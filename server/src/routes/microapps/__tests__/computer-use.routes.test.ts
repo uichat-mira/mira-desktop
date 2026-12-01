@@ -19,7 +19,6 @@ import microappsRoute, {
   type ComputerUseRuntimeRouteService,
   type ComfyUiStudioRouteService,
   type ImageGenerationRouteService,
-  type MailCenterRouteService,
   type CodeGraphStudioRouteService,
   type TtsRouteService,
 } from "../index.js";
@@ -67,31 +66,6 @@ const imageGenerationService: ImageGenerationRouteService = {
   },
 };
 
-const mailCenterService: MailCenterRouteService = {
-  getOverview() {
-    return {
-      accounts: [],
-      selectedAccountId: null,
-      inbox: null,
-    };
-  },
-  getMessageDetail() {
-    throw new Error("not used in computer use route tests");
-  },
-  deleteAccount() {
-    throw new Error("not used in computer use route tests");
-  },
-  saveAccount() {
-    throw new Error("not used in computer use route tests");
-  },
-  async sendTestMail() {
-    throw new Error("not used in computer use route tests");
-  },
-  async syncInbox() {
-    throw new Error("not used in computer use route tests");
-  },
-};
-
 const codeGraphStudioService: CodeGraphStudioRouteService = {
   async getReport() {
     return {
@@ -132,7 +106,6 @@ const createApp = async (input: {
     imageGenerationService,
     comfyUiStudioService: {} as ComfyUiStudioRouteService,
     computerUseRuntimeService: input.computerUseRuntimeService,
-    mailCenterService,
     codeGraphStudioService,
     ttsService,
   });

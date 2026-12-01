@@ -76,10 +76,6 @@ const app = {
           name: "Notion",
           description: "Connect a Notion workspace and manage pages, databases, and knowledge sync."
         },
-        mailCenter: {
-          name: "Mail Center",
-          description: "Configure mail accounts and browse and manage messages."
-        },
         touchRealm: {
           name: "Touch Realm",
           description: "Connect your current Chrome, authorize the extension, and use browser actions and clipping."

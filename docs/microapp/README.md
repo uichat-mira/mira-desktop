@@ -60,7 +60,6 @@ evolving_knowledge
 | TTS | Studio + Domain Runtime | Windows / Piper / GPT-SoVITS / API Provider 已接 | [[microapp/tts-studio-runtime-notes]] |
 | CodeGraph | Studio + Managed Runtime + Tool | Agent 只看 `codebase_explore`；无 external invoke | [[TOOL_CURRENT_TRUTH]] |
 | 智识进化库 | Experimental Studio + Service | 有真实入口，稳定产品合同仍在演进 | [[MICROAPP_CURRENT_TRUTH]] |
-| Mail Center | Product Studio + Domain Service + Tool | 有 SMTP / IMAP、本地缓存和 `mail_query`；不在 strict registry | [[MICROAPP_CURRENT_TRUTH]] |
 | 文枢 | Studio + Domain Runtime + Skill-private Runtime | Office Runtime 与 Skill-owned execution 已成立 | [[microapp/office-runtime-task-contract]] / [[microapp/wenshu-skill-runtime]] |
 | GitHub | Connection UI + Governed Tool Pack | Device Flow、installation 与四领域工具已成立 | [[microapp/github-capability-design]] |
 | 问策 | External Expert Bridge + Tool | 网页桥接可用，Provider 独立握手仍有限 | [[microapp/external-expert-bridge-design]] |
@@ -78,11 +77,6 @@ evolving_knowledge
 
 - [[microapp/tts-studio-runtime-notes]]：Windows、Piper、GPT-SoVITS、API Provider；
 - [[microapp/gpt-sovits-microapp-poc]]：当前 GPT-SoVITS bridge 细节。
-
-### Mail Center
-
-- Mail Center 保存本地邮箱账号配置，通过 SMTP 发送测试邮件，通过 IMAP 拉取并缓存真实收件箱邮件。
-- 原 Dashboard 邮件摘要接口及聚合实现已退役（DSK-020）；邮件领域服务保持独立。
 
 ### GitHub
 
@@ -125,7 +119,7 @@ Agent 必须通过明确 Tool 或 Skill contract 使用能力。
 
 ### 4. 不从 Agent access 推断 Integration invoke
 
-`mail_query`、GitHub tools、Browser tools 和文枢 Skill 都不因此成为 `MicroAppDefinition.invoke()`。
+GitHub tools、Browser tools 和文枢 Skill 都不因此成为 `MicroAppDefinition.invoke()`。
 
 ## 历史归档
 

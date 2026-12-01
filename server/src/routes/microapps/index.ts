@@ -3,7 +3,6 @@ import { getAuthUserFromRequest } from "@/db/auth.db.js";
 import type { FastifyPluginAsync } from "fastify";
 import { requireAuth } from "@/db/auth.db.js";
 import { errorResponse, ErrorCodes } from "@/utils/index.js";
-import type { createMailCenterService } from "@/microapps/mail-center/index.js";
 import type { TtsService } from "@/microapps/tts/index.js";
 import type { CodeGraphStudioService } from "@/microapps/codegraph/index.js";
 import type {
@@ -30,7 +29,6 @@ import computerUseRoutes from "./computer-use/index.js";
 import codeGraphRoutes from "./codegraph/index.js";
 import evolvingKnowledgeRoutes from "./evolving-knowledge/index.js";
 import externalExpertRoutes from "./external-expert/index.js";
-import mailCenterRoutes from "./mail-center/index.js";
 import officeSuiteRoutes from "./office-suite/index.js";
 import ttsRoutes from "./tts/index.js";
 import { imageGenerationRouteSchemas } from "./schemas.js";
@@ -98,14 +96,12 @@ export type ComputerUseRuntimeRouteService = {
   installRuntime(request?: { force?: boolean }): Promise<ComputerUseRuntimeState>;
 };
 
-export type MailCenterRouteService = ReturnType<typeof createMailCenterService>;
 
 type MicroappsRouteOptions = {
   imageGenerationService?: ImageGenerationRouteService;
   comfyUiStudioService?: ComfyUiStudioRouteService;
   computerUseRuntimeService?: ComputerUseRuntimeRouteService;
   codeGraphStudioService?: CodeGraphStudioService;
-  mailCenterService?: MailCenterRouteService;
   ttsService?: TtsService;
   evolvingKnowledgeService?: EvolvingKnowledgeService;
   externalExpertService?: ExternalExpertService;
@@ -233,7 +229,6 @@ const microappsRoute: FastifyPluginAsync<MicroappsRouteOptions> = async (
   const comfyUiStudioService = options.comfyUiStudioService;
   const computerUseRuntimeService = options.computerUseRuntimeService;
   const codeGraphStudioService = options.codeGraphStudioService;
-  const mailCenterService = options.mailCenterService;
   const ttsService = options.ttsService;
   if (!imageGenerationService) {
     throw new Error(
@@ -248,11 +243,6 @@ const microappsRoute: FastifyPluginAsync<MicroappsRouteOptions> = async (
   if (!computerUseRuntimeService) {
     throw new Error(
       "microappsRoute requires computerUseRuntimeService to be injected from the server composition root.",
-    );
-  }
-  if (!mailCenterService) {
-    throw new Error(
-      "microappsRoute requires mailCenterService to be injected from the server composition root.",
     );
   }
   if (!codeGraphStudioService) {
@@ -579,9 +569,6 @@ const microappsRoute: FastifyPluginAsync<MicroappsRouteOptions> = async (
   });
   await app.register(codeGraphRoutes, {
     codeGraphStudioService,
-  });
-  await app.register(mailCenterRoutes, {
-    mailCenterService,
   });
   await app.register(ttsRoutes, {
     ttsService,

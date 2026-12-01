@@ -26,7 +26,6 @@ import {
   createInMemoryImageGenerationRealtimeStore,
   comfyUiStudioService,
 } from "@/microapps/image-generation/index.js";
-import { createMailCenterService } from "@/microapps/mail-center/index.js";
 import {
   createCodeGraphStudioService,
   setActiveCodeGraphStudioService,
@@ -79,9 +78,6 @@ import { integrationInstancesRepository } from "@/db/repositories/integration-in
 import { notionConnectionRepository } from "@/db/repositories/notion-connection.repository.js";
 import { notionAccessPointsRepository } from "@/db/repositories/notion-access-points.repository.js";
 import { notionActivitiesRepository } from "@/db/repositories/notion-activities.repository.js";
-import { mailAccountsRepository } from "@/db/repositories/mail-accounts.repository.js";
-import { mailFoldersRepository } from "@/db/repositories/mail-folders.repository.js";
-import { mailMessagesRepository } from "@/db/repositories/mail-messages.repository.js";
 import { comfyUiStudioRepository } from "@/db/repositories/comfyui-studio.repository.js";
 import { microAppsRepository } from "@/db/repositories/micro-apps.repository.js";
 import { evolvingKnowledgeRepository } from "@/db/repositories/evolving-knowledge.repository.js";
@@ -288,7 +284,6 @@ const computerUseRuntimeService = {
   },
 };
 
-const mailCenterService = createMailCenterService();
 const codeGraphStudioService = createCodeGraphStudioService({
   getCapabilityRegistrationState: () =>
     Boolean(getToolImplementation("codebase_explore")),
@@ -492,7 +487,6 @@ const setupRoutes = async () => {
     comfyUiStudioService,
     computerUseRuntimeService,
     codeGraphStudioService,
-    mailCenterService,
     ttsService,
     evolvingKnowledgeService,
     externalExpertService,
@@ -553,9 +547,6 @@ const setupDatabase = async () => {
   evolvingKnowledgeRepository.initialize();
   comfyUiStudioRepository.initialize();
   integrationCapabilityMicroAppsRepository.initialize();
-  mailAccountsRepository.initialize();
-  mailFoldersRepository.initialize();
-  mailMessagesRepository.initialize();
   ttsProviderConfigsRepository.initialize();
   ttsSynthesisJobsRepository.initialize();
   chatMediaRepository.initialize();

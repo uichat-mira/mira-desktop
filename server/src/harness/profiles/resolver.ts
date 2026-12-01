@@ -201,15 +201,6 @@ const INTERNAL_PROFILE_BLUEPRINTS: Array<{
     supportingToolIds: ["ask_external_expert"],
   },
   {
-    id: "mail_reading",
-    title: "Mail Reading",
-    description: "Search and inspect the current user's locally cached mail.",
-    domain: "mail",
-    tags: ["mail", "email", "inbox", "邮件", "收件箱", "未读", "附件"],
-    preferredToolId: "mail_query",
-    supportingToolIds: ["mail_query"],
-  },
-  {
     id: "terminal_execution",
     title: "Terminal Execution",
     description: "Run local terminal commands or inspect command output in the workspace runtime.",

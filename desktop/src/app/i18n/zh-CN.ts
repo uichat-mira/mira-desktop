@@ -75,10 +75,6 @@ const app = {
           name: "Notion",
           description: "连接 Notion 工作区，管理页面、数据库与知识同步。"
         },
-        mailCenter: {
-          name: "邮件中心",
-          description: "配置邮件账户，浏览和管理邮件。"
-        },
         touchRealm: {
           name: "触界",
           description: "连接当前 Chrome，配置扩展授权并使用见行与剪藏。"

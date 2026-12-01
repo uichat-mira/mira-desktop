@@ -387,18 +387,7 @@ browser_attached_transfer
 
 Managed Browser 和 Attached Browser 不能混写成同一个 session contract。
 
-## 8. Mail、GitHub 与问策
-
-### `mail_query`
-
-- 查询当前 authenticated user 的邮件缓存、过滤条件、正文与分页；
-- definition 当前 `requiresApproval = false`；
-- `sync=none` 只查缓存；
-- `sync=if-stale` 按条件同步；
-- `sync=force` 会在工具执行内部要求 explicit approval；
-- 返回内容会限幅并排除敏感字段。
-
-这说明 **静态 metadata 不是所有动态审批条件的完整表达**。工具内部仍可针对具体 operation 抛出 approval requirement。
+## 8. GitHub 与问策
 
 ### GitHub
 
@@ -616,7 +605,6 @@ toolId + inputHash
 `requiresApproval` metadata 不是唯一来源：
 
 - GitHub 远程写操作；
-- `mail_query sync=force`；
 - 其他 operation-specific runtime requirement；
 
 可以在具体 invocation 中提出额外审批。

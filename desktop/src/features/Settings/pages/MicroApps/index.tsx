@@ -1,6 +1,6 @@
 import { useEffect, useState } from "react";
 import { useTranslation } from "react-i18next";
-import { AudioLines, BookOpen, Boxes, BrainCircuit, ChevronRight, FileText, Image, Mail, MonitorSmartphone, MoreHorizontal, PlugZap, Search, Settings } from "lucide-react";
+import { AudioLines, BookOpen, Boxes, BrainCircuit, ChevronRight, FileText, Image, MonitorSmartphone, MoreHorizontal, PlugZap, Search, Settings } from "lucide-react";
 import { Link } from "react-router-dom";
 import SettingsPageLayout from "../../components/SettingsPageLayout";
 import Alert from "@/shared/ui/Alert";
@@ -57,12 +57,6 @@ const featuredStudioEntries = [
     capabilityTags: [],
   },
   {
-    key: "mailCenter",
-    route: "/settings/micro-apps/mail-center",
-    capability: undefined,
-    capabilityTags: ["mcp"],
-  },
-  {
     key: "computerUse",
     route: "/settings/micro-apps/computer-use-studio",
     capability: undefined,
@@ -102,7 +96,6 @@ const featuredStudioIcons = {
   notion: NotionIcon,
   officeSuite: FileText,
   evolvingKnowledge: BrainCircuit,
-  mailCenter: Mail,
   computerUse: MonitorSmartphone,
   imageGeneration: Image,
   ttsStudio: AudioLines,

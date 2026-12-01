@@ -37,11 +37,12 @@ const resetRuntime = () => {
 describe("initializeHarnessRuntime tool registration", () => {
   afterEach(resetRuntime);
 
-  it("keeps public web tools and does not register retired local news search", () => {
+  it("keeps public web tools and does not register retired local news and mail search", () => {
     initializeHarnessRuntime();
     const ids = listToolDefinitions().map((definition) => definition.id);
     expect(ids).toEqual(expect.arrayContaining(["web_search", "web_fetch"]));
     expect(ids).not.toContain("news_search");
+    expect(ids).not.toContain("mail_query");
   });
 
   it("keeps codebase_explore registered by default", () => {

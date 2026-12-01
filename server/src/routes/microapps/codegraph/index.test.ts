@@ -21,7 +21,6 @@ import microappsRoute, {
   type CodeGraphStudioRouteService,
   type ComfyUiStudioRouteService,
   type ImageGenerationRouteService,
-  type MailCenterRouteService,
 } from "../index.js";
 import type { TtsService } from "@/microapps/tts/index.js";
 
@@ -96,26 +95,6 @@ const createApp = async (codeGraphStudioService: CodeGraphStudioRouteService) =>
       throw new Error("not implemented");
     },
   };
-  const mailCenterService: MailCenterRouteService = {
-    getOverview() {
-      throw new Error("not implemented");
-    },
-    getMessageDetail() {
-      throw new Error("not implemented");
-    },
-    deleteAccount() {
-      throw new Error("not implemented");
-    },
-    saveAccount() {
-      throw new Error("not implemented");
-    },
-    async sendTestMail() {
-      throw new Error("not implemented");
-    },
-    async syncInbox() {
-      throw new Error("not implemented");
-    },
-  };
   const ttsService: TtsService = {
     async getOverview() {
       throw new Error("not implemented");
@@ -158,7 +137,6 @@ const createApp = async (codeGraphStudioService: CodeGraphStudioRouteService) =>
       },
     },
     codeGraphStudioService,
-    mailCenterService,
     ttsService,
   });
   return app;

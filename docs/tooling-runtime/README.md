@@ -89,7 +89,6 @@ Registry
 
 - Managed Computer Use：`browser_observe / browser_act / browser_assert`；
 - Attached Browser：`browser_attached_look / browse / act / transfer`；
-- Mail：`mail_query`；
 - GitHub：`github_repository / issue / pull_request / actions`；
 - External Expert：`ask_external_expert`，仅连接真实可用时暴露；
 - External MCP：`mcp:<serverId>:tool:<toolName>`，需要连接、discovery 和 Agent Access；

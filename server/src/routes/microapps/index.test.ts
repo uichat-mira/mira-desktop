@@ -14,7 +14,6 @@ import {
   ImageGenerationRequestValidationError,
   type ImageGenerationJob,
 } from "@/microapps/image-generation/index.js";
-import type { MailCenterRouteService } from "./index.js";
 import { getLoggerConfig } from "@/logger";
 import { createTimestampedTestArtifactPath } from "@/test-support/artifacts.js";
 import { sendRouteError } from "@/utils/route-errors.js";
@@ -79,34 +78,8 @@ const createTestJob = (
   ...overrides,
 });
 
-const createMailCenterServiceStub = (): MailCenterRouteService => ({
-  getOverview() {
-    return {
-      accounts: [],
-      selectedAccountId: null,
-      inbox: null,
-    };
-  },
-  getMessageDetail() {
-    throw new Error("not implemented");
-  },
-  deleteAccount() {
-    throw new Error("not implemented");
-  },
-  saveAccount() {
-    throw new Error("not implemented");
-  },
-  async sendTestMail() {
-    throw new Error("not implemented");
-  },
-  async syncInbox() {
-    throw new Error("not implemented");
-  },
-});
-
 const createApp = async (
   service: ImageGenerationRouteService,
-  mailCenterService: MailCenterRouteService = createMailCenterServiceStub(),
   comfyUiStudioService: ComfyUiStudioRouteService = {
     listConnections() {
       return [];
@@ -400,7 +373,6 @@ const createApp = async (
       },
     },
     codeGraphStudioService,
-    mailCenterService,
     ttsService,
   });
   return app;
@@ -421,12 +393,12 @@ const createToken = () => {
   });
 };
 
-test("retired News Hub endpoints are not registered", async () => {
+test("retired News Hub and Mail Center endpoints are not registered", async () => {
   const app = await createApp({
     async createGeneration() { return createTestJob(); },
     async getGeneration() { return createTestJob(); },
   });
-  for (const url of ["/microapps/news-hub/overview", "/microapps/news-hub/config", "/microapps/news-hub/feeds"]) {
+  for (const url of ["/microapps/news-hub/overview", "/microapps/news-hub/config", "/microapps/news-hub/feeds", "/microapps/mail-center/overview", "/microapps/mail-center/accounts/legacy/messages/legacy"]) {
     const response = await app.inject({ method: "GET", url, headers: { authorization: "Bearer " + createToken() } });
     assert.equal(response.statusCode, 404, response.body);
   }
@@ -727,7 +699,6 @@ test("microapps comfyui connection routes list, create, update, and test connect
         return createTestJob();
       },
     },
-    createMailCenterServiceStub(),
     {
       listConnections() {
         return [
@@ -861,7 +832,6 @@ test("microapps comfyui flow routes list, create, and update flows", async () =>
         return createTestJob();
       },
     },
-    createMailCenterServiceStub(),
     {
       listConnections() {
         return [];
@@ -996,241 +966,6 @@ test("microapps comfyui flow routes list, create, and update flows", async () =>
   await app.close();
 });
 
-test("microapps mail center overview route returns sanitized account list", async () => {
-  const app = await createApp(
-    {
-      async createGeneration() {
-        return createTestJob();
-      },
-      async getGeneration() {
-        return createTestJob();
-      },
-    },
-    {
-      getOverview() {
-        return {
-          accounts: [
-            {
-              id: "mail-1",
-              userId: 1,
-              name: "Main Inbox",
-              emailAddress: "main@example.com",
-              smtpHost: "smtp.example.com",
-              smtpPort: 465,
-              smtpSecure: true,
-              smtpUsername: "main@example.com",
-              smtpPassword: "smtp-secret",
-              imapHost: "imap.example.com",
-              imapPort: 993,
-              imapSecure: true,
-              imapUsername: "main@example.com",
-              imapPassword: "imap-secret",
-              inboxFolderPath: "INBOX",
-              status: "connected",
-              lastError: null,
-              lastSyncedAt: "2026-07-06T12:00:00.000Z",
-              isDefault: true,
-              createdAt: "2026-07-06T10:00:00.000Z",
-              updatedAt: "2026-07-06T12:00:00.000Z",
-            },
-          ],
-          selectedAccountId: "mail-1",
-          inbox: {
-            messageCount: 20,
-            unreadCount: 2,
-            lastSyncedAt: "2026-07-06T12:00:00.000Z",
-            syncStatus: "succeeded",
-            lastError: null,
-            messages: [
-              {
-                id: "msg-1",
-                remoteUid: 101,
-                messageId: "<message-1@example.com>",
-                subject: "Hello",
-                fromDisplay: "Sender",
-                fromAddress: "sender@example.com",
-                previewText: "Preview",
-                sentAt: "2026-07-06T11:58:00.000Z",
-                receivedAt: "2026-07-06T11:59:00.000Z",
-                isRead: false,
-                isFlagged: false,
-                hasAttachments: false,
-              },
-            ],
-          },
-        };
-      },
-      saveAccount() {
-        throw new Error("not implemented");
-      },
-      getMessageDetail() {
-        throw new Error("not implemented");
-      },
-      deleteAccount() {
-        throw new Error("not implemented");
-      },
-      async sendTestMail() {
-        throw new Error("not implemented");
-      },
-      async syncInbox() {
-        throw new Error("not implemented");
-      },
-    },
-  );
-  const token = createToken();
-
-  const response = await app.inject({
-    method: "GET",
-    url: "/microapps/mail-center/overview",
-    headers: {
-      authorization: `Bearer ${token}`,
-    },
-  });
-
-  assert.equal(response.statusCode, 200, response.body);
-  assert.equal(response.json().data.accounts[0].hasSmtpPassword, true);
-  assert.equal(response.json().data.accounts[0].hasImapPassword, true);
-  assert.equal(response.json().data.inbox.messages[0].subject, "Hello");
-
-  await app.close();
-});
-
-test("microapps mail center message detail route returns stored plain text body", async () => {
-  const app = await createApp(
-    {
-      async createGeneration() {
-        return createTestJob();
-      },
-      async getGeneration() {
-        return createTestJob();
-      },
-    },
-    {
-      getOverview() {
-        return {
-          accounts: [],
-          selectedAccountId: null,
-          inbox: null,
-        };
-      },
-      getMessageDetail(_userId, accountId, messageId) {
-        assert.equal(accountId, "mail-1");
-        assert.equal(messageId, "msg-1");
-
-        return {
-          id: "msg-1",
-          remoteUid: 101,
-          messageId: "<message-1@example.com>",
-          subject: "Hello",
-          fromDisplay: "Sender",
-          fromAddress: "sender@example.com",
-          to: [
-            {
-              name: "Receiver",
-              address: "receiver@example.com",
-            },
-          ],
-          previewText: "Preview",
-          textContent: "Full plain text body",
-          htmlContent: "<p>Full <strong>HTML</strong> body</p>",
-          sentAt: "2026-07-06T11:58:00.000Z",
-          receivedAt: "2026-07-06T11:59:00.000Z",
-          isRead: false,
-          isFlagged: false,
-          hasAttachments: false,
-          rawHeaders: {
-            subject: "Hello",
-          },
-        };
-      },
-      saveAccount() {
-        throw new Error("not implemented");
-      },
-      deleteAccount() {
-        throw new Error("not implemented");
-      },
-      async sendTestMail() {
-        throw new Error("not implemented");
-      },
-      async syncInbox() {
-        throw new Error("not implemented");
-      },
-    },
-  );
-  const token = createToken();
-
-  const response = await app.inject({
-    method: "GET",
-    url: "/microapps/mail-center/accounts/mail-1/messages/msg-1",
-    headers: {
-      authorization: `Bearer ${token}`,
-    },
-  });
-
-  assert.equal(response.statusCode, 200, response.body);
-  assert.equal(response.json().data.message.textContent, "Full plain text body");
-  assert.equal(response.json().data.message.htmlContent, "<p>Full <strong>HTML</strong> body</p>");
-  assert.equal(response.json().data.message.to[0].address, "receiver@example.com");
-
-  await app.close();
-});
-
-test("microapps mail center delete account route returns deletion result", async () => {
-  const app = await createApp(
-    {
-      async createGeneration() {
-        return createTestJob();
-      },
-      async getGeneration() {
-        return createTestJob();
-      },
-    },
-    {
-      getOverview() {
-        return {
-          accounts: [],
-          selectedAccountId: null,
-          inbox: null,
-        };
-      },
-      getMessageDetail() {
-        throw new Error("not implemented");
-      },
-      deleteAccount(_userId, accountId) {
-        assert.equal(accountId, "mail-1");
-        return {
-          accountId: "mail-1",
-          deleted: true,
-        };
-      },
-      saveAccount() {
-        throw new Error("not implemented");
-      },
-      async sendTestMail() {
-        throw new Error("not implemented");
-      },
-      async syncInbox() {
-        throw new Error("not implemented");
-      },
-    },
-  );
-  const token = createToken();
-
-  const response = await app.inject({
-    method: "DELETE",
-    url: "/microapps/mail-center/accounts/mail-1",
-    headers: {
-      authorization: `Bearer ${token}`,
-    },
-  });
-
-  assert.equal(response.statusCode, 200, response.body);
-  assert.equal(response.json().data.accountId, "mail-1");
-  assert.equal(response.json().data.deleted, true);
-
-  await app.close();
-});
-
 test("microapps tts overview route returns provider and recent job state", async () => {
   const app = await createApp(
     {
@@ -1241,7 +976,6 @@ test("microapps tts overview route returns provider and recent job state", async
         return createTestJob();
       },
     },
-    createMailCenterServiceStub(),
     undefined,
     {
       async getOverview() {
@@ -1369,7 +1103,6 @@ test("microapps GPT-SoVITS synthesis route returns bad request when synthesis jo
         return createTestJob();
       },
     },
-    createMailCenterServiceStub(),
     undefined,
     {
       async getOverview() {

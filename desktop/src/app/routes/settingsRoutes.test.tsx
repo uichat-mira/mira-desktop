@@ -51,9 +51,6 @@ vi.mock("@/features/Settings/pages/MicroApps/ImageGeneration", () => ({
 vi.mock("@/features/Settings/pages/MicroApps/ComputerUse", () => ({
   default: () => <div data-testid="computer-use-debugger-page">computer-use-debugger-page</div>,
 }));
-vi.mock("@/features/Settings/pages/MicroApps/MailCenter", () => ({
-  default: () => <div data-testid="mail-center-page">mail-center-page</div>,
-}));
 vi.mock("@/features/Settings/pages/MicroApps/Tts", () => ({
   default: () => <div data-testid="tts-studio-page">tts-studio-page</div>,
 }));
@@ -246,32 +243,15 @@ describe("settings routes", () => {
     expect(screen.getByTestId("computer-use-debugger-page")).toBeInTheDocument();
   });
 
-  it("includes the mail center route under the micro apps path", () => {
+  it("does not include the retired mail center route under the micro apps path", () => {
     const microAppsRoute = settingsRoutes.find((route) => route.path === "micro-apps");
     expect(
       microAppsRoute?.children?.some(
         (route) => route.path === "mail-center",
       ),
-    ).toBe(true);
+    ).toBe(false);
   });
 
-  it("mounts the mail center page at /settings/micro-apps/mail-center", () => {
-    const router = createMemoryRouter(
-      [
-        {
-          path: "/settings",
-          children: settingsRoutes,
-        },
-      ],
-      {
-        initialEntries: ["/settings/micro-apps/mail-center"],
-      },
-    );
-
-    render(<RouterProvider router={router} />);
-
-    expect(screen.getByTestId("mail-center-page")).toBeInTheDocument();
-  });
 
   it("includes the tts studio route under the micro apps path", () => {
     const microAppsRoute = settingsRoutes.find((route) => route.path === "micro-apps");

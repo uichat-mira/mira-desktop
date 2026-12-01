@@ -200,7 +200,7 @@ UIChat Mira 是一个 **本地优先、桌面优先、多 Provider 的个人 AI 
 - 公共 Edit 面是 canonical `write / edit / delete / move`，四者统一经过 File Mutation Runtime；旧本地 mutation wrapper/runtime 已退出可执行 registry；
 - Search 使用公共互联网 `web_search`；本地观澜已退役；
 - `terminal` 是完整 host shell / PTY runtime，不是强隔离 sandbox；
-- Managed Browser、Attached Browser、Mail、GitHub、问策和 External MCP 可以按真实 availability 进入工具面；
+- Managed Browser、Attached Browser、GitHub、问策和 External MCP 可以按真实 availability 进入工具面；
 - Harness authority+readiness envelope 在 <=20 时全部作为 compact metadata catalog discoverable（无需 Tool Search），Planner 只对 Progressive Resolution 选中的 capability 的 Tool 披露 full schema，并受默认 8 步 disclosure budget 约束；<=20 与 >20 都运行 exact/structural/lexical 的确定性 selection，只有 genuine ambiguity 才复用一次 bounded cheap semantic Resolver，候选列表只保留给 trace/metadata，metadata-only Tool 不作为 callable Planner Tool；
 - Mira 以 MCP Host 为主，external MCP 必须 connected、discovered、显式 Agent Access、approval 后执行；
 - `delegate_task` 属于 Agent Runtime，不是普通 Harness Tool；
@@ -257,11 +257,10 @@ MicroApps Hub
 - strict `MicroAppDefinition` registry 当前有六种 definition；
 - 只有 `knowledge_query` 完成统一 external AccessPoint invoke，并且只支持 `wecom.smart_robot`；
 - Image Generation、Computer Use、TTS、CodeGraph 与智识进化库都有各自 Studio / service，但统一 MicroApp invoke 仍为 Studio-only 或未实现；
-- Mail Center、文枢、GitHub 和问策在产品中心有真实能力，但不属于当前六种 strict definition；
+- 文枢、GitHub 和问策在产品中心有真实能力，但不属于当前六种 strict definition；
 - Image Generation 已有任务、实时进度、Artifact、Provider / ComfyUI；
 - Computer Use 已有 managed browser、持久任务与 Evidence、模型执行器、审批和 Browser tools；
 - TTS 已有 Windows、Piper、GPT-SoVITS 与 API Provider；
-- Mail Center 通过 `mail_query` 进入 Agent 工具面；
 - 文枢通过 Skill-owned execution 与 private Runtime 工作；
 - GitHub 通过连接入口和四领域 Harness tools 工作；
 - Notion、智识进化库等能力仍需按部分实现或实验状态单独说明。

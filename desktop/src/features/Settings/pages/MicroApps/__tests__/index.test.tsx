@@ -132,7 +132,7 @@ describe("MicroAppsSettings", () => {
       }).parentElement,
     ).toHaveClass("min-h-[132px]");
     expect(screen.queryByTestId("studio-entry-icon-newsHub")).not.toBeInTheDocument();
-    expect(screen.getByTestId("studio-entry-icon-mailCenter")).toBeInTheDocument();
+    expect(screen.queryByTestId("studio-entry-icon-mailCenter")).not.toBeInTheDocument();
     expect(screen.getByTestId("studio-entry-icon-imageGeneration")).toBeInTheDocument();
     expect(screen.getByTestId("studio-entry-icon-ttsStudio")).toBeInTheDocument();
     const notionIcon = screen.getByTestId("studio-entry-icon-notion");
@@ -154,7 +154,7 @@ describe("MicroAppsSettings", () => {
     expect(screen.getByTestId("studio-entry-capability-notion-basic")).toBeInTheDocument();
     expect(screen.getByTestId("studio-entry-capability-officeSuite-skill")).toBeInTheDocument();
     expect(screen.queryByTestId("studio-entry-capability-newsHub-mcp")).not.toBeInTheDocument();
-    expect(screen.getByTestId("studio-entry-capability-mailCenter-mcp")).toBeInTheDocument();
+    expect(screen.queryByTestId("studio-entry-capability-mailCenter-mcp")).not.toBeInTheDocument();
     expect(screen.getByTestId("studio-entry-capability-computerUse-toolkit")).toBeInTheDocument();
     expect(screen.getByTestId("studio-entry-capability-imageGeneration-basic")).toBeInTheDocument();
     expect(screen.getByTestId("studio-entry-capability-ttsStudio-basic")).toBeInTheDocument();

@@ -259,16 +259,9 @@ DSK-021：本地资讯服务、专属 Tool 和 MicroApp definition 已移除；�
 
 以下入口出现在 MicroApps Hub，但不是当前六种 `MicroAppDefinition`：
 
-### Mail Center
+### 已退役的本地邮件中心
 
-- 有多账号 SMTP / IMAP 配置；
-- 密码加密存储；
-- SMTP 诊断；
-- IMAP 同步和本地缓存；
-- 邮件列表与详情；
-- Agent 通过独立 `mail_query` 能力受控读取。
-
-Mail Center 是领域服务和产品入口，不需要为了进入 Agent 而伪装成 Integration MicroAPP。
+DSK-022：本地邮件账户、SMTP/IMAP、缓存服务及专属 Tool 已退役；既有 SQLite 数据不迁移、不清空。邮件业务由独立狐邮承接。
 
 ### 文枢 / Office Suite
 

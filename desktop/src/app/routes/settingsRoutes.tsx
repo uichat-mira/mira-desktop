@@ -23,7 +23,6 @@ import MicroAppsSettings from "@/features/Settings/pages/MicroApps/index";
 import MicroAppDetailPage from "@/features/Settings/pages/MicroApps/Detail";
 import ImageGenerationStudioPage from "@/features/Settings/pages/MicroApps/ImageGeneration";
 import ComputerUseDebuggerPage from "@/features/Settings/pages/MicroApps/ComputerUse";
-import MailCenterPage from "@/features/Settings/pages/MicroApps/MailCenter";
 import TtsStudioPage from "@/features/Settings/pages/MicroApps/Tts";
 import CodeGraphStudioPage from "@/features/Settings/pages/MicroApps/CodeGraph";
 import EvolvingKnowledgeStudioPage from "@/features/Settings/pages/MicroApps/EvolvingKnowledge";
@@ -139,10 +138,6 @@ const settingsRouteTree: SettingsRouteConfig[] = [
       {
         path: "jian-xing",
         element: <JianXingPage />,
-      },
-      {
-        path: "mail-center",
-        element: <MailCenterPage />,
       },
       {
         path: "tts-studio",
