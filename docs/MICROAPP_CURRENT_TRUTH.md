@@ -99,14 +99,13 @@ MicroApps product hub
 
 ## 3. 严格 MicroApp Registry
 
-当前 `MicroAppType` 只有六种：
+当前 `MicroAppType` 只有五种：
 
 ```text
 knowledge_query
 image_generation
 computer_use
 tts
-codegraph
 evolving_knowledge
 ```
 
@@ -119,7 +118,7 @@ evolving_knowledge
 - `bindingSchema`；
 - `invoke(...)`。
 
-数据库会为六种 definition 建立 seed，但 seed 的 `enabled=true` 只表示定义启用，不表示对应领域 Runtime、外部连接或 Agent access 已经 ready。
+数据库会为五种 definition 建立 seed，但 seed 的 `enabled=true` 只表示定义启用，不表示对应领域 Runtime、外部连接或 Agent access 已经 ready。
 
 ## 4. 当前唯一真实的 Integration MicroAPP
 
@@ -157,7 +156,6 @@ Integration API 当前也只公开 `knowledge_query` 的列表、启停、Access
 | `image_generation` | 有 Provider 配置、持久任务、实时进度、Artifact、OpenAI-compatible 与 ComfyUI Studio | 未实现 |
 | `computer_use` | 有 managed browser runtime 与其运行时管理 Studio、结构化原子 Browser tools、审批；Manual Debug 已退役 | 未实现 |
 | `tts` | 有 Windows、Piper、GPT-SoVITS、API Provider、参考音频与合成 Artifact | 未实现 |
-| `codegraph` | 有 CodeGraph Studio；Agent 通过 `codebase_explore` wrapper 使用受控能力 | 不承接外部调用 |
 | `evolving_knowledge` | 有可选 service 与桌面 Studio，仍处于实验和演进阶段 | 不承接外部调用 |
 
 这不是说六项能力“没有实现”，而是说：
@@ -230,21 +228,9 @@ Integration API 当前也只公开 `knowledge_query` 的列表、启停、Access
 
 DSK-021：本地资讯服务、专属 Tool 和 MicroApp definition 已移除；既有本地数据不迁移、不清除。云端观澜独立于 Desktop。
 
-### CodeGraph Studio
+### 已退役的 CodeGraph
 
-当前已经成立：
-
-- Provider / runtime 配置和状态；
-- 受控 Managed CodeGraph runtime；
-- Harness 中的单一公共入口 `codebase_explore`；
-- workspace source verification；
-- provider 不可用时的结构化降级。
-
-当前边界：
-
-- Studio readiness 不等于 Agent E2E 成功；
-- 原生命令不暴露给 Main Planner；
-- `codegraph` definition 不承接外部 MicroApp invocation。
+AGT-074：移除 Studio、托管运行时及专属工具。代码探索使用通用文件工具，既有索引及历史数据保留。
 
 ### 智识进化库
 
@@ -257,7 +243,7 @@ DSK-021：本地资讯服务、专属 Tool 和 MicroApp definition 已移除；�
 
 ## 7. 产品中心中不属于 strict registry 的能力
 
-以下入口出现在 MicroApps Hub，但不是当前六种 `MicroAppDefinition`：
+以下入口出现在 MicroApps Hub，但不是当前五种 `MicroAppDefinition`：
 
 ### 已退役的本地邮件中心
 
@@ -278,7 +264,7 @@ Product Studio
 + Skill-private Runtime
 ```
 
-而不是六种 Integration MicroApp definition 之一。
+而不是五种 Integration MicroApp definition 之一。
 
 ### GitHub
 

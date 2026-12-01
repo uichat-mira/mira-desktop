@@ -42,7 +42,6 @@ knowledge_query
 image_generation
 computer_use
 tts
-codegraph
 evolving_knowledge
 ```
 
@@ -58,7 +57,6 @@ evolving_knowledge
 | Image Generation | Studio + Domain Runtime | 有任务、实时进度、Artifact、Provider / ComfyUI；无 external invoke | [[microapp/image-generation-comfyui-smoke-guide]] |
 | Computer Use | Studio + Managed Browser Runtime + Tool | 有持久任务、Evidence、模型执行器、审批；无 external invoke | [[microapp/computer-use-frontend-manual-smoke-guide]] |
 | TTS | Studio + Domain Runtime | Windows / Piper / GPT-SoVITS / API Provider 已接 | [[microapp/tts-studio-runtime-notes]] |
-| CodeGraph | Studio + Managed Runtime + Tool | Agent 只看 `codebase_explore`；无 external invoke | [[TOOL_CURRENT_TRUTH]] |
 | 智识进化库 | Experimental Studio + Service | 有真实入口，稳定产品合同仍在演进 | [[MICROAPP_CURRENT_TRUTH]] |
 | 文枢 | Studio + Domain Runtime + Skill-private Runtime | Office Runtime 与 Skill-owned execution 已成立 | [[microapp/office-runtime-task-contract]] / [[microapp/wenshu-skill-runtime]] |
 | GitHub | Connection UI + Governed Tool Pack | Device Flow、installation 与四领域工具已成立 | [[microapp/github-capability-design]] |

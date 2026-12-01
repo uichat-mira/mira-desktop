@@ -66,7 +66,6 @@ Universal Read 当前只存在 canonical `read / list / glob / grep` executable 
 
 - Managed Computer Use browser tools；
 - Attached Browser tools；
-- `codebase_explore`；
 - 已连接且符合条件的 external MCP projected tools；
 - 其他运行时按真实服务状态注册或过滤的能力。
 
@@ -92,7 +91,6 @@ grep
 当前真实 Agent exposure 中：
 
 - canonical Universal Read 只暴露 `read / list / glob / grep`；
-- `codebase_explore`：独立 Code / Work Context 能力，不属于 Universal Read；
 
 ### `read`
 
@@ -156,16 +154,7 @@ grep   content query   -> matching content locations
 
 它们追求首选意图清晰，不追求为了“绝对互斥”而削弱能力。
 
-### `codebase_explore`
-
-用于代码架构、关系、调用链和影响面探索：
-
-- 原生 CodeGraph 命令留在 wrapper 内；
-- 候选会回到当前 workspace 做 source verification；
-- 已核验 excerpt 可以进入 retrieval Evidence；
-- provider 不可用时工具仍存在，并返回结构化 degraded / fallback signal。
-
-它不是 Universal Read，也不是第二个 Planner。
+代码架构与调用链调查使用通用 list/glob/grep/read，按明确目标补充原始代码证据。AGT-074 已退役 CodeGraph 专属工具和运行时。
 
 ## 4. 当前公共 Edit 面
 
@@ -475,7 +464,7 @@ profiles：Workspace Lookup / Workspace Edit / Web / Browser / Terminal
 Execution）、runtime readiness 与 Remote V1 设备/Cloud Host Grant 准入，不新建
 Tool Registry 或执行链。核心标记同时投影为 `/mcp/tools` 的
 `coreCapability`，供 Desktop 能力页面显示「核心」；普通注册但非核心的 Tool
-（GitHub、Mail、News、问策、Attached Browser、CodeGraph、External MCP 等）不会
+（GitHub、问策、Attached Browser、External MCP 等）不会
 仅因注册或 Agent Access 进入远程目录。`editFacade: "all"` 避免 `apply_patch`
 被第二套展示筛选排除；具体执行仍走既有 Policy / exact-call Approval。
 可选 `mira://service/mira-desktop/capabilities` Resource 只引用同一
@@ -636,7 +625,7 @@ Harness result
   -> Generate
 ```
 
-CodeGraph verified retrieval 会走 retrieval Evidence；普通工具、Mail、GitHub、Browser、External MCP 等走 tool execution Evidence。
+知识库检索走 retrieval Evidence；普通工具、GitHub、Browser、External MCP 等走 tool execution Evidence。
 
 ## 15. 当前明确没有
 
@@ -650,7 +639,6 @@ CodeGraph verified retrieval 会走 retrieval Evidence；普通工具、Mail、G
 - 所有 network 调用都静态要求审批；
 - Terminal 被严格限制在 workspace 内；
 - 当前已经有强隔离 sandbox；
-- CodeGraph 仍停留在 docs-only plan；
 - External MCP 安装后自动获得 Agent Access；
 - `delegate_task` 是 Harness Tool；
 - Skill-private Runtime 是第二个 Harness。

@@ -196,7 +196,7 @@ UIChat Mira 是一个 **本地优先、桌面优先、多 Provider 的个人 AI 
 当前已经成立：
 
 - Harness 是 registry、公共面、暴露、边界、审批、执行、结果和审计控制平面；
-- 公共 Read 面是 `read_discover / grep / read_open / codebase_explore`；
+- 公共 Read 面是 `read / list / glob / grep`；
 - 公共 Edit 面是 canonical `write / edit / delete / move`，四者统一经过 File Mutation Runtime；旧本地 mutation wrapper/runtime 已退出可执行 registry；
 - Search 使用公共互联网 `web_search`；本地观澜已退役；
 - `terminal` 是完整 host shell / PTY runtime，不是强隔离 sandbox；
@@ -254,10 +254,10 @@ MicroApps Hub
 当前已经成立：
 
 - 设置页 MicroApps Hub 是宽产品入口，包含 Studio、领域 Runtime、Skill、Tool / MCP 集成和外部连接；
-- strict `MicroAppDefinition` registry 当前有六种 definition；
+- strict `MicroAppDefinition` registry 当前有五种 definition；
 - 只有 `knowledge_query` 完成统一 external AccessPoint invoke，并且只支持 `wecom.smart_robot`；
-- Image Generation、Computer Use、TTS、CodeGraph 与智识进化库都有各自 Studio / service，但统一 MicroApp invoke 仍为 Studio-only 或未实现；
-- 文枢、GitHub 和问策在产品中心有真实能力，但不属于当前六种 strict definition；
+- Image Generation、Computer Use、TTS 与智识进化库都有各自 Studio / service，但统一 MicroApp invoke 仍为 Studio-only 或未实现；
+- 文枢、GitHub 和问策在产品中心有真实能力，但不属于当前五种 strict definition；
 - Image Generation 已有任务、实时进度、Artifact、Provider / ComfyUI；
 - Computer Use 已有 managed browser、持久任务与 Evidence、模型执行器、审批和 Browser tools；
 - TTS 已有 Windows、Piper、GPT-SoVITS 与 API Provider；
@@ -299,7 +299,6 @@ MicroApps Hub
 - “已经完成通用长期记忆系统”；
 - “已经完成强隔离 Sandbox”；
 - “Terminal 只能在 workspace 内执行”；
-- “CodeGraph 仍只是文档计划”；
 - “external MCP 安装后自动获得 Agent Access”；
 - “手机端、服务器端和网页端已经是正式交付形态”；
 - “文档里写过的计划就是产品承诺”。

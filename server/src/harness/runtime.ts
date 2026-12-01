@@ -1,7 +1,4 @@
 import { workspaceResource } from "../mcp/resources/workspace-resource.js";
-import {
-  codebaseExploreTool,
-} from "../mcp/managed-codegraph/codebase-explore.tool.js";
 import { writeTool } from "../mcp/tools/write.tool.js";
 import { editTool } from "../mcp/tools/edit.tool.js";
 import { moveTool } from "../mcp/tools/move.tool.js";
@@ -27,7 +24,6 @@ import {
   registerAllExternalMcpCapabilities,
 } from "../mcp/external.js";
 import { webSearchSettingsRepository } from "@/db/repositories/web-search-settings.repository.js";
-import { reconcileCodeGraphHarnessCapability } from "./codegraph-capability.js";
 import { registerTool, registerReadableResource } from "./registry.js";
 import { reconcileWenshuOfficeHarnessCapabilities } from "./wenshu-office-capability.js";
 import { resolveWebSearchHarnessRuntimeReadiness } from "./web-search-readiness.js";
@@ -78,7 +74,6 @@ export const initializeHarnessRuntime = () => {
     registerTool(tool);
   }
   registerTool(askExternalExpertTool);
-  reconcileCodeGraphHarnessCapability();
   // External MCP persistence is optional at bootstrap time. Some callers
   // (notably route-level tests and early app startup before DB wiring) only
   // need the built-in harness tools. In those cases we should not fail

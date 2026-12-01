@@ -7,7 +7,6 @@ export type MicroAppType =
   | "image_generation"
   | "computer_use"
   | "tts"
-  | "codegraph"
   | "evolving_knowledge";
 
 export type MicroAppSupportedAccessPoint =
@@ -15,7 +14,6 @@ export type MicroAppSupportedAccessPoint =
   | "desktop.image_generation_studio"
   | "desktop.computer_use_studio"
   | "desktop.tts_studio"
-  | "desktop.codegraph_studio"
   | "desktop.evolving_knowledge_studio";
 
 export type MicroAppBindingFieldType =
@@ -183,29 +181,6 @@ export const ttsBindingSchema: MicroAppBindingSchema = {
   ],
 };
 
-export const codeGraphBindingSchema: MicroAppBindingSchema = {
-  fields: [
-    {
-      key: "command",
-      label: "CodeGraph Command",
-      type: "text",
-      required: true,
-      description: "工作台默认使用的 CodeGraph provider 命令。",
-      placeholder: "codegraph",
-      defaultValue: "codegraph",
-    },
-    {
-      key: "appDataRoot",
-      label: "App Data Root",
-      type: "text",
-      required: false,
-      description: "CodeGraph 工作台默认使用的 app-data 根目录。",
-      placeholder: "C:\\Users\\<user>\\AppData\\Local\\UIChat-Mira",
-      defaultValue: "",
-    },
-  ],
-};
-
 const defaultDefinitionSeeds: Array<
   Omit<MicroAppRecord, "id" | "createdAt" | "updatedAt">
 > = [
@@ -245,16 +220,6 @@ const defaultDefinitionSeeds: Array<
     supportedAccessPoints: ["desktop.tts_studio"],
     bindingSchema: ttsBindingSchema,
     runtimeKey: "tts",
-    enabled: true,
-  },
-  {
-    type: "codegraph",
-    name: "CodeGraph Studio",
-    description:
-      "为桌面内的 CodeGraph 调试工作台保留共享注册定义和稳定 runtime key，不在这里改动 Planner 主链或默认启用 provider。",
-    supportedAccessPoints: ["desktop.codegraph_studio"],
-    bindingSchema: codeGraphBindingSchema,
-    runtimeKey: "codegraph",
     enabled: true,
   },
   {

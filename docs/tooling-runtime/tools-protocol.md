@@ -368,7 +368,6 @@ Invocation result
 ```
 
 - 普通 tools 形成 tool execution Evidence；
-- `codebase_explore` 的 verified chunks 形成 retrieval Evidence；
 - Child tool result 仍必须通过其受治理 Evidence 路径；
 - Generate 不重新调用 Tool。
 
@@ -414,13 +413,6 @@ Tool 协议不擅自修改 Agent 的 settled recovery-exhausted C contract。
 - 不参与全局 ranking；
 - execution profile 只声明需求；
 - readiness / approval / workspace / audit 必须真实成立。
-
-### CodeGraph
-
-- public tool 是 `codebase_explore`；
-- native query / explore / affected 留在 provider wrapper；
-- candidate 先核验 source；
-- provider unavailable 返回 degraded signal，不伪造结果。
 
 ## 13. 当前代码锚点
 

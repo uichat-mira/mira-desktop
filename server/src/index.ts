@@ -26,10 +26,6 @@ import {
   createInMemoryImageGenerationRealtimeStore,
   comfyUiStudioService,
 } from "@/microapps/image-generation/index.js";
-import {
-  createCodeGraphStudioService,
-  setActiveCodeGraphStudioService,
-} from "@/microapps/codegraph/index.js";
 import { createTtsService } from "@/microapps/tts/index.js";
 import { createEvolvingKnowledgeService } from "@/microapps/evolving-knowledge/index.js";
 import { externalExpertService } from "@/microapps/external-expert/index.js";
@@ -115,9 +111,7 @@ import { configureInvocationRetention } from "@/mcp/core/invocations.js";
 import {
   migrateLegacyMicroAppBindings,
 } from "@/microapps/legacy-sync.js";
-import { reconcileCodeGraphHarnessCapability } from "@/harness/codegraph-capability.js";
 import { createManagedBrowserRuntimeReadinessResolver } from "@/harness/managed-browser-readiness.js";
-import { getToolImplementation } from "@/harness/registry.js";
 import { registerTool } from "@/harness/registry.js";
 import { computerUseRepository } from "@/db/repositories/computer-use/repository.js";
 import {
@@ -284,14 +278,6 @@ const computerUseRuntimeService = {
   },
 };
 
-const codeGraphStudioService = createCodeGraphStudioService({
-  getCapabilityRegistrationState: () =>
-    Boolean(getToolImplementation("codebase_explore")),
-  onStateChanged: () => {
-    reconcileCodeGraphHarnessCapability();
-  },
-});
-setActiveCodeGraphStudioService(codeGraphStudioService);
 const ttsService = createTtsService({ artifactRoot: ttsArtifactRoot });
 chatMediaService.configureRoots({ imageGenerationRoot: imageGenerationArtifactRoot, ttsRoot: ttsArtifactRoot });
 managedMediaCleanupService.configureRoots({ imageGenerationRoot: imageGenerationArtifactRoot, ttsRoot: ttsArtifactRoot });
@@ -486,7 +472,6 @@ const setupRoutes = async () => {
     imageGenerationService,
     comfyUiStudioService,
     computerUseRuntimeService,
-    codeGraphStudioService,
     ttsService,
     evolvingKnowledgeService,
     externalExpertService,
@@ -561,7 +546,6 @@ const setupDatabase = async () => {
   initializeExternalMcpDatabase();
   registerAllExternalMcpCapabilities();
   evaluationService.initializePersistence();
-  reconcileCodeGraphHarnessCapability();
 
   const vectorStoreHealth = initializeVectorStore();
   if (vectorStoreHealth.ok) {

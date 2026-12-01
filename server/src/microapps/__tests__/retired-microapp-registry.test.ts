@@ -32,6 +32,16 @@ describe("retired microapp registry", () => {
     expect(microAppsRepository.getByType("knowledge_query")).not.toBeNull();
   });
 
+  it("does not expose or delete a persisted CodeGraph definition", () => {
+    const db = getSqlite();
+    db.prepare("INSERT INTO micro_app_definitions (id, type, name, runtime_key) VALUES (?, ?, ?, ?)").run("legacy-cg", "codegraph", "CodeGraph", "codegraph");
+    microAppsRepository.initialize();
+    expect(microAppsRepository.getById("legacy-cg")).toBeNull();
+    expect(microAppsRepository.list().some((item) => item.id === "legacy-cg")).toBe(false);
+    expect(microAppRuntime.getDefinition("codegraph")).toBeNull();
+    expect(db.prepare("SELECT id FROM micro_app_definitions WHERE id = ?").get("legacy-cg")).toEqual({ id: "legacy-cg" });
+  });
+
   it("does not expose or delete a persisted News Hub definition on restart", () => {
     const db = getSqlite();
     db.prepare("INSERT INTO micro_app_definitions (id, type, name, runtime_key) VALUES (?, ?, ?, ?)").run("legacy-news", "news_hub", "News Hub", "news_hub");

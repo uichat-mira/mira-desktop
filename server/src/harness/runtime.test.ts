@@ -1,13 +1,5 @@
-import fs from "node:fs";
-import path from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 
-import {
-  createCodeGraphStudioService,
-  setActiveCodeGraphStudioService,
-} from "@/microapps/codegraph/index.js";
-import { getTestArtifactDir } from "@/test-support/artifacts.js";
-import { reconcileCodeGraphHarnessCapability } from "./codegraph-capability.js";
 import { resolveHarnessToolExposure } from "./exposure.js";
 import {
   clearHarnessRegistry,
@@ -15,23 +7,9 @@ import {
 } from "./registry.js";
 import { initializeHarnessRuntime, resetHarnessRuntime } from "./runtime.js";
 
-const fixturePath = path.resolve(
-  "src/mcp/managed-codegraph/__tests__/fixtures/fake-codegraph-provider.mjs",
-);
-
-const storageRoot = getTestArtifactDir("harness-runtime-codegraph-storage");
-const appDataRoot = getTestArtifactDir("harness-runtime-codegraph-appdata");
-let activeWorkspaceRoot = "";
-let activeService: ReturnType<typeof createCodeGraphStudioService> | null = null;
-
 const resetRuntime = () => {
-  void activeService?.stop();
-  activeService = null;
-  setActiveCodeGraphStudioService(null);
   clearHarnessRegistry();
   resetHarnessRuntime();
-  fs.rmSync(storageRoot, { recursive: true, force: true });
-  fs.rmSync(appDataRoot, { recursive: true, force: true });
 };
 
 describe("initializeHarnessRuntime tool registration", () => {
@@ -45,10 +23,10 @@ describe("initializeHarnessRuntime tool registration", () => {
     expect(ids).not.toContain("mail_query");
   });
 
-  it("keeps codebase_explore registered by default", () => {
+  it("does not expose retired codebase exploration", () => {
     initializeHarnessRuntime();
 
-    expect(listToolDefinitions().map((definition) => definition.id)).toContain(
+    expect(listToolDefinitions().map((definition) => definition.id)).not.toContain(
       "codebase_explore",
     );
 
@@ -56,7 +34,7 @@ describe("initializeHarnessRuntime tool registration", () => {
       source: "agent_intent",
       query: "请梳理 agent planner 和 tool node 的关系",
     });
-    expect(decision.exposedToolIds).toContain("codebase_explore");
+    expect(decision.exposedToolIds).not.toContain("codebase_explore");
   });
 
   it("registers only canonical read tools and retires legacy read wrappers", () => {

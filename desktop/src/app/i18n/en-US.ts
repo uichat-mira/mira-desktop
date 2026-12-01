@@ -80,10 +80,6 @@ const app = {
           name: "Touch Realm",
           description: "Connect your current Chrome, authorize the extension, and use browser actions and clipping."
         },
-        codeGraph: {
-          name: "CodeGraph",
-          description: "Review code indexing capabilities, runtime requirements, and configuration."
-        }
       }
     },
     navigation: {

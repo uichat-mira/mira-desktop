@@ -19,7 +19,6 @@ import microappsRoute, {
   type ComputerUseRuntimeRouteService,
   type ComfyUiStudioRouteService,
   type ImageGenerationRouteService,
-  type CodeGraphStudioRouteService,
   type TtsRouteService,
 } from "../index.js";
 
@@ -66,25 +65,6 @@ const imageGenerationService: ImageGenerationRouteService = {
   },
 };
 
-const codeGraphStudioService: CodeGraphStudioRouteService = {
-  async getReport() {
-    return {
-      status: "stopped",
-      blockedReasons: [],
-      config: {
-        workspaceRoot: "/tmp/computer-use-routes",
-        appDataRoot: "",
-        appDataRootResolved: null,
-        logRoot: null,
-        indexRoot: null,
-        microAppEnabled: true,
-        agentCapabilityEnabled: false,
-      },
-      index: null,
-    };
-  },
-} as unknown as CodeGraphStudioRouteService;
-
 const ttsService = {
   async getOverview() {
     return { providers: [], recentJobs: [] };
@@ -106,7 +86,6 @@ const createApp = async (input: {
     imageGenerationService,
     comfyUiStudioService: {} as ComfyUiStudioRouteService,
     computerUseRuntimeService: input.computerUseRuntimeService,
-    codeGraphStudioService,
     ttsService,
   });
   return app;

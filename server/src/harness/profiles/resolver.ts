@@ -21,29 +21,11 @@ const INTERNAL_PROFILE_BLUEPRINTS: Array<{
     id: "workspace_lookup",
     title: "Workspace Lookup",
     description:
-      "Inspect workspace paths and contents when local file context is relevant to the current task.",
+      "Inspect workspace paths, file contents, symbols, references, architecture and cross-file relationships using targeted file discovery and reads.",
     domain: "read",
     tags: ["workspace", "read", "list", "directory", "glob", "pattern", "lookup", "locate", "search", "grep", "symbol", "reference", "open"],
     core: true,
     supportingToolIds: ["glob", "grep", "list", "read"],
-  },
-  {
-    id: "codebase_understanding",
-    title: "Codebase Understanding",
-    description:
-      "Explore codebase architecture, affected areas, and cross-file relationships through the controlled CodeGraph wrapper.",
-    domain: "read",
-    tags: [
-      "codebase",
-      "architecture",
-      "dependency",
-      "impact",
-      "flow",
-      "codegraph",
-      "explore",
-    ],
-    preferredToolId: "codebase_explore",
-    supportingToolIds: ["codebase_explore"],
   },
   {
     id: "workspace_edit",

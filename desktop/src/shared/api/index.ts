@@ -6,7 +6,6 @@ export * from "./knowledgeBase";
 export * from "./system";
 export * from "./imageGeneration";
 export * from "./computerUse";
-export * from "./codegraphStudio";
 export * from "./tts";
 export * from "./evolvingKnowledge";
 export * from "./skills";

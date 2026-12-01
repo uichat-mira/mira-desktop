@@ -147,7 +147,7 @@ describe("MicroAppsSettings", () => {
     expect(screen.getByTestId("studio-entry-menu-imageGeneration")).toHaveClass("md:opacity-0");
     expect(screen.getByTestId("studio-entry-menu-imageGeneration")).toHaveClass("md:group-hover/card:opacity-100");
     expect(screen.getByTestId("studio-entry-menu-ttsStudio")).toBeInTheDocument();
-    expect(screen.getByTestId("studio-entry-icon-codeGraph")).toBeInTheDocument();
+    expect(screen.queryByTestId("studio-entry-icon-codeGraph")).not.toBeInTheDocument();
     expect(screen.getByTestId("studio-entry-capability-jianXing-toolkit")).toHaveTextContent(
       "settings.microApps.capabilityTags.toolkit",
     );
@@ -158,7 +158,7 @@ describe("MicroAppsSettings", () => {
     expect(screen.getByTestId("studio-entry-capability-computerUse-toolkit")).toBeInTheDocument();
     expect(screen.getByTestId("studio-entry-capability-imageGeneration-basic")).toBeInTheDocument();
     expect(screen.getByTestId("studio-entry-capability-ttsStudio-basic")).toBeInTheDocument();
-    expect(screen.getByTestId("studio-entry-capability-codeGraph-toolkit")).toBeInTheDocument();
+    expect(screen.queryByTestId("studio-entry-capability-codeGraph-toolkit")).not.toBeInTheDocument();
     expect(screen.getByTestId("studio-entry-capability-github-toolkit")).toBeInTheDocument();
     expect(
       screen.queryByTestId(/studio-entry-capability-evolvingKnowledge/),
@@ -317,25 +317,4 @@ describe("MicroAppsSettings", () => {
     });
   });
 
-  it("renders a visible CodeGraph Studio entry with a dedicated route", async () => {
-    render(
-      <MemoryRouter initialEntries={["/settings/micro-apps"]}>
-        <Routes>
-          <Route path="/settings/micro-apps" element={<MicroAppsSettings />} />
-        </Routes>
-      </MemoryRouter>,
-    );
-
-    const entryLink = await screen.findByRole("link", {
-      name: /settings\.microApps\.studioEntries\.codeGraph\.actions\.open/,
-    });
-
-    expect(
-      screen.getByText("settings.microApps.studioEntries.codeGraph.title"),
-    ).toBeInTheDocument();
-    expect(entryLink).toHaveAttribute(
-      "href",
-      "/settings/micro-apps/codegraph-studio",
-    );
-  });
 });

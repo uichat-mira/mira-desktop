@@ -19,7 +19,6 @@ import { createTimestampedTestArtifactPath } from "@/test-support/artifacts.js";
 import { sendRouteError } from "@/utils/route-errors.js";
 import microappsRoute, { type ImageGenerationRouteService } from "./index.js";
 import type { ComfyUiStudioRouteService } from "./index.js";
-import type { CodeGraphStudioRouteService } from "./index.js";
 import type { TtsService } from "@/microapps/tts/index.js";
 import { createImageGenerationService } from "@/microapps/image-generation/core/service.js";
 import { LocalImageGenerationArtifactStore } from "@/microapps/image-generation/artifacts/store.js";
@@ -237,118 +236,6 @@ const createApp = async (
       throw new Error("not implemented");
     },
   },
-  codeGraphStudioService: CodeGraphStudioRouteService = {
-    async getReport() {
-      return {
-        status: "stopped",
-        blockedReasons: [],
-        config: {
-          workspaceRoot: "D:\\workspace\\rag-demo",
-          appDataRoot: "",
-          appDataRootResolved: null,
-          logRoot: null,
-          indexRoot: null,
-          microAppEnabled: true,
-          agentCapabilityEnabled: false,
-          command: "codegraph",
-          startArgs: [],
-          versionProbeArgs: ["--version"],
-          telemetryProbeArgs: ["--telemetry-status"],
-          timeoutMs: 2000,
-          maxResults: 5,
-          queryLimit: 5,
-          capabilityRegistered: false,
-        },
-        capability: {
-          available: false,
-          registered: false,
-          reasons: [],
-          checks: {
-            microAppEnabled: true,
-            agentCapabilityEnabled: false,
-            runtimeReady: false,
-            telemetryVerifiedOff: false,
-            workspaceMatched: true,
-            repoPollutionSafe: true,
-            appDataRootValid: false,
-            capabilityRegistrationReady: false,
-          },
-        },
-        pollutionGuard: {
-          status: "ready",
-          repoDataDirName: ".codegraph",
-          repoDataDirPath: "D:\\workspace\\rag-demo\\.codegraph",
-          exists: false,
-          blockedReason: null,
-        },
-        runtime: {
-          providerVersion: null,
-          telemetryStatus: "unavailable",
-          handshakeStatus: "not_started",
-          initializedNotificationSent: false,
-          processAlive: false,
-          startedAt: null,
-          stoppedAt: null,
-          durationMs: null,
-          exitCode: null,
-          lastStatus: null,
-          lastError: null,
-          crashCount: 0,
-          startDisposition: null,
-        },
-        debug: {
-          workspaceHash: "workspace-hash",
-          plannerStorage: {},
-          externalIndexSupport: {},
-          detectReasons: [],
-          rawManagerStatus: "stopped",
-        },
-      };
-    },
-    saveConfig() {},
-    async detect() {
-      return { report: await this.getReport() };
-    },
-    async start() {
-      return { report: await this.getReport() };
-    },
-    async health() {
-      return { report: await this.getReport() };
-    },
-    async stop() {
-      return { report: await this.getReport() };
-    },
-    async smokeStatus() {
-      return {
-        kind: "status",
-        ok: true,
-        message: "ok",
-        payload: {},
-        report: await this.getReport(),
-      };
-    },
-    async smokeQuery(query) {
-      return {
-        kind: "query",
-        ok: true,
-        message: query,
-        payload: {},
-        report: await this.getReport(),
-      };
-    },
-    getDraft() {
-      throw new Error("not implemented");
-    },
-    getStoragePath() {
-      return "";
-    },
-    getCapabilityGate() {
-      throw new Error("not implemented");
-    },
-    getManagedCapabilityContext() {
-      throw new Error("not implemented");
-    },
-  },
 ) => {
   const app = Fastify({
     logger: getLoggerConfig(),
@@ -372,7 +259,6 @@ const createApp = async (
         };
       },
     },
-    codeGraphStudioService,
     ttsService,
   });
   return app;
@@ -398,7 +284,7 @@ test("retired News Hub and Mail Center endpoints are not registered", async () =
     async createGeneration() { return createTestJob(); },
     async getGeneration() { return createTestJob(); },
   });
-  for (const url of ["/microapps/news-hub/overview", "/microapps/news-hub/config", "/microapps/news-hub/feeds", "/microapps/mail-center/overview", "/microapps/mail-center/accounts/legacy/messages/legacy"]) {
+  for (const url of ["/microapps/news-hub/overview", "/microapps/news-hub/config", "/microapps/news-hub/feeds", "/microapps/mail-center/overview", "/microapps/mail-center/accounts/legacy/messages/legacy", "/microapps/codegraph/report"]) {
     const response = await app.inject({ method: "GET", url, headers: { authorization: "Bearer " + createToken() } });
     assert.equal(response.statusCode, 404, response.body);
   }

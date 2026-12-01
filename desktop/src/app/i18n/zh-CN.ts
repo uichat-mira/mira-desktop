@@ -79,10 +79,6 @@ const app = {
           name: "触界",
           description: "连接当前 Chrome，配置扩展授权并使用见行与剪藏。"
         },
-        codeGraph: {
-          name: "CodeGraph",
-          description: "查看代码索引能力、运行条件和配置。"
-        }
       }
     },
     navigation: {

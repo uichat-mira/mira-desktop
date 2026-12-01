@@ -24,7 +24,6 @@ import MicroAppDetailPage from "@/features/Settings/pages/MicroApps/Detail";
 import ImageGenerationStudioPage from "@/features/Settings/pages/MicroApps/ImageGeneration";
 import ComputerUseDebuggerPage from "@/features/Settings/pages/MicroApps/ComputerUse";
 import TtsStudioPage from "@/features/Settings/pages/MicroApps/Tts";
-import CodeGraphStudioPage from "@/features/Settings/pages/MicroApps/CodeGraph";
 import EvolvingKnowledgeStudioPage from "@/features/Settings/pages/MicroApps/EvolvingKnowledge";
 import NotionMicroAppPage from "@/features/Settings/pages/MicroApps/Notion";
 import GitHubMicroAppPage from "@/features/Settings/pages/MicroApps/GitHub";
@@ -142,10 +141,6 @@ const settingsRouteTree: SettingsRouteConfig[] = [
       {
         path: "tts-studio",
         element: <TtsStudioPage />,
-      },
-      {
-        path: "codegraph-studio",
-        element: <CodeGraphStudioPage />,
       },
       {
         path: "evolving-knowledge-studio",

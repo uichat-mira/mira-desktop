@@ -1,6 +1,6 @@
 import { useEffect, useState } from "react";
 import { useTranslation } from "react-i18next";
-import { AudioLines, BookOpen, Boxes, BrainCircuit, ChevronRight, FileText, Image, MonitorSmartphone, MoreHorizontal, PlugZap, Search, Settings } from "lucide-react";
+import { AudioLines, BookOpen, BrainCircuit, ChevronRight, FileText, Image, MonitorSmartphone, MoreHorizontal, PlugZap, Search, Settings } from "lucide-react";
 import { Link } from "react-router-dom";
 import SettingsPageLayout from "../../components/SettingsPageLayout";
 import Alert from "@/shared/ui/Alert";
@@ -75,12 +75,6 @@ const featuredStudioEntries = [
     capabilityTags: ["basic"],
   },
   {
-    key: "codeGraph",
-    route: "/settings/micro-apps/codegraph-studio",
-    capability: undefined,
-    capabilityTags: ["toolkit"],
-  },
-  {
     key: "github",
     route: "/settings/micro-apps/github",
     capability: undefined,
@@ -99,7 +93,6 @@ const featuredStudioIcons = {
   computerUse: MonitorSmartphone,
   imageGeneration: Image,
   ttsStudio: AudioLines,
-  codeGraph: Boxes,
   github: Github,
 } as const;
 
