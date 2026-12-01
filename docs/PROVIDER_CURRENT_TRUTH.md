@@ -402,7 +402,6 @@ Mira 当前没有承诺：
 - `server/src/providers/catalog.ts`；
 - `server/src/services/provider-settings.service.ts`；
 - `server/src/services/provider-proxy.service/`；
-- `server/src/services/local-model-runtime/`；
 - `server/src/services/evaluation-package-generator.service.ts`；
 - `server/src/routes/microapps/index.ts`。
 

@@ -1,6 +1,6 @@
-# Local Model Packaging
+# Local Model Packaging (historical; retired DSK-023)
 
-Status: Implemented
+Status: Archived
 Owner: build
 Last verified: 2026-06-29
 Layer: packaged-resource

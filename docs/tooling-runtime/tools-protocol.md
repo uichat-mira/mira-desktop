@@ -290,7 +290,6 @@ Definition 可声明：
 具体 operation 仍可提出额外要求：
 
 - GitHub remote write；
-- `mail_query sync=force`；
 - 未来其他 operation-specific side effect。
 
 所以 `requiresApproval=false` 不代表所有 operation 永远免审。

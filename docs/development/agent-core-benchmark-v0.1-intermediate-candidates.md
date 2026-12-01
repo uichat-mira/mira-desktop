@@ -15,6 +15,8 @@ related:
 
 # Mira Agent Core Benchmark v0.1 — Intermediate Candidate Pack
 
+> 历史说明（DSK-024）：此处保留当时的设计/校准证据，不代表当前内置能力。五项退役后的现行工具和连接器以 TOOL_CURRENT_TRUTH、MICROAPP_CURRENT_TRUTH 为准；不得据此重新启用退役模块。
+
 > Issue #218 working deliverable. This document defines candidate cases only. Scoring semantics come exclusively from the canonical v0.1 contract. #220 owns cross-calibration, timing calibration, deduplication, and the final frozen case set.
 
 ## 1. Grounding and design boundary

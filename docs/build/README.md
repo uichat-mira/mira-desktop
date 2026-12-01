@@ -555,7 +555,7 @@ server/test-report/
 - 合并时同步处理重复字段、共享 metadata、scope 分区和可选裁剪策略。
 - 目标是减少磁盘重复拷贝、降低打包体积，并为后续前端按需加载打基础。
 
-在该债务落地前，不要把这批 `test-report.json / coverage-report.json` 视为普通脏产物删除。
+DSK-024：旧的 Git 跟踪报告已过期，移除版本控制中的生成快照。报告仍由现有生成器按实际源代码重新生成，release 仍按验证链路提供真实报告；没有报告时不得用历史数据冒充当前覆盖率。
 
 如果某次完整测试在失败退出前没有产出 coverage artifacts，脚本仍会生成一个 `coverage-report.json` 占位文件，并显式标记覆盖率明细当前不可用；这样开发页和 release 包至少还能稳定展示该次测试结果本体。
 

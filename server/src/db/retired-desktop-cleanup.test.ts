@@ -1,0 +1,83 @@
+import fs from "node:fs";
+import Database from "better-sqlite3";
+import { describe, expect, it } from "vitest";
+import { createTimestampedTestArtifactPath } from "@/test-support/artifacts.js";
+import { cleanRetiredDesktopData } from "./retired-desktop-cleanup.js";
+
+const fixture = fs.readFileSync(new URL("./__fixtures__/retired-desktop-schema.sql", import.meta.url), "utf8");
+const openFixture = () => {
+  const db = new Database(createTimestampedTestArtifactPath("db", "retirement-cleanup", ".sqlite"));
+  db.pragma("foreign_keys = ON");
+  db.exec(
+    "CREATE TABLE users (id INTEGER PRIMARY KEY); INSERT INTO users VALUES (1);" +
+    "CREATE TABLE threads (id TEXT PRIMARY KEY, title TEXT); INSERT INTO threads VALUES ('keep','Conversation');" +
+    "CREATE TABLE knowledge_bases (id TEXT PRIMARY KEY); INSERT INTO knowledge_bases VALUES ('keep');" +
+    "CREATE TABLE micro_app_definitions (id TEXT PRIMARY KEY, type TEXT NOT NULL);" +
+    "INSERT INTO micro_app_definitions VALUES ('legacy-news','news_hub'),('legacy-cg','codegraph'),('keep-kb','knowledge_query'),('keep-tts','tts');" +
+    "CREATE TABLE integration_capability_micro_app_bindings (id TEXT PRIMARY KEY, micro_app_definition_id TEXT REFERENCES micro_app_definitions(id) ON DELETE CASCADE);" +
+    "INSERT INTO integration_capability_micro_app_bindings VALUES ('old-binding','legacy-news'),('keep-binding','keep-kb');" +
+    "CREATE TABLE micro_app_provider_configs (app TEXT PRIMARY KEY); INSERT INTO micro_app_provider_configs VALUES ('news_hub'),('tts');" +
+    "CREATE TABLE micro_app_capability_bindings (micro_app_code TEXT PRIMARY KEY); INSERT INTO micro_app_capability_bindings VALUES ('codegraph'),('image_generation');"
+  );
+  db.exec(fixture);
+  db.exec(
+    "INSERT INTO mail_accounts(id,user_id,smtp_password_encrypted) VALUES ('a',1,'fixture');" +
+    "INSERT INTO mail_folders(id,account_id) VALUES ('f','a');" +
+    "INSERT INTO mail_messages(id,account_id,folder_id,remote_uid,subject) VALUES ('m','a','f',1,'fixture');" +
+    "INSERT INTO news_items(id,title) VALUES ('n','fixture');" +
+    "INSERT INTO news_item_embeddings(news_item_id,embedding_json) VALUES ('n','[0.1]');" +
+    "INSERT INTO news_hub_settings DEFAULT VALUES;" +
+    "INSERT INTO news_hub_source_states(source_key) VALUES ('rss');" +
+    "INSERT INTO news_feed_subscriptions(id,source_key,name,feed_url,format,created_at,updated_at) VALUES ('r','rss','fixture','https://example.invalid/rss','rss','2026-01-01','2026-01-01');"
+  );
+  return db;
+};
+const tables = (db: Database.Database) => db.prepare("SELECT name FROM sqlite_master WHERE type='table' ORDER BY name").pluck().all();
+
+describe("DSK-024 explicit retirement cleanup", () => {
+  it("drops only the eight legacy tables, their indexes and retired bindings; repeated execution is a no-op", () => {
+    const db = openFixture();
+    try {
+      const before = tables(db);
+      const result = cleanRetiredDesktopData(db);
+      expect(result.droppedTables).toHaveLength(8);
+      expect(result.removedDefinitions).toBe(2);
+      expect(result.removedBindings).toBe(3);
+      expect(tables(db)).toEqual(before.filter(name => !result.droppedTables.includes(String(name))));
+      expect(db.prepare("SELECT id FROM micro_app_definitions ORDER BY id").pluck().all()).toEqual(["keep-kb", "keep-tts"]);
+      expect(db.prepare("SELECT id FROM integration_capability_micro_app_bindings").pluck().all()).toEqual(["keep-binding"]);
+      expect(db.prepare("SELECT app FROM micro_app_provider_configs").pluck().all()).toEqual(["tts"]);
+      expect(db.prepare("SELECT micro_app_code FROM micro_app_capability_bindings").pluck().all()).toEqual(["image_generation"]);
+      expect(db.prepare("SELECT * FROM threads").all()).toEqual([{id:"keep", title:"Conversation"}]);
+      expect(db.prepare("SELECT * FROM knowledge_bases").all()).toEqual([{id:"keep"}]);
+      expect(db.prepare("SELECT * FROM users").all()).toEqual([{id:1}]);
+      for (const name of result.droppedTables) {
+        expect(db.prepare("SELECT name FROM sqlite_master WHERE tbl_name=?").all(name)).toEqual([]);
+      }
+      expect(db.pragma("foreign_key_check")).toEqual([]);
+      expect(db.pragma("integrity_check", {simple:true})).toBe("ok");
+      expect(cleanRetiredDesktopData(db)).toEqual({droppedTables:[],removedDefinitions:0,removedBindings:0});
+    } finally { db.close(); }
+  });
+
+  it("rejects an unexpected incoming foreign key before modifying anything", () => {
+    const db = openFixture();
+    try {
+      db.exec("CREATE TABLE unexpected_shared(id TEXT PRIMARY KEY, mail_id TEXT REFERENCES mail_accounts(id) ON DELETE CASCADE); INSERT INTO unexpected_shared VALUES ('keep','a')");
+      const before = tables(db);
+      expect(() => cleanRetiredDesktopData(db)).toThrow(/Unexpected foreign key/);
+      expect(tables(db)).toEqual(before);
+      expect(db.prepare("SELECT id FROM unexpected_shared").pluck().all()).toEqual(["keep"]);
+      expect(db.prepare("SELECT COUNT(*) FROM micro_app_definitions").pluck().get()).toBe(4);
+    } finally { db.close(); }
+  });
+
+  it("is a no-op for a fresh database without retired tables", () => {
+    const db = new Database(createTimestampedTestArtifactPath("db", "retirement-fresh", ".sqlite"));
+    try {
+      db.pragma("foreign_keys = ON");
+      expect(cleanRetiredDesktopData(db)).toEqual({droppedTables:[],removedDefinitions:0,removedBindings:0});
+      expect(tables(db)).toEqual([]);
+    } finally { db.close(); }
+  });
+});

@@ -438,4 +438,3 @@ providerCode = volcengine
 - `server/src/routes/proxy-provider/`；
 - `server/src/services/shared-nodes/llm.node.ts`；
 - `server/src/services/rag-node-observation.ts`；
-- `server/src/services/local-model-runtime/`。

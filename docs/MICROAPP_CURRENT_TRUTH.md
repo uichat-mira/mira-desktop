@@ -226,11 +226,11 @@ Integration API 当前也只公开 `knowledge_query` 的列表、启停、Access
 
 ### 已退役的本地观澜
 
-DSK-021：本地资讯服务、专属 Tool 和 MicroApp definition 已移除；既有本地数据不迁移、不清除。云端观澜独立于 Desktop。
+DSK-021：本地资讯服务、专属 Tool 和 MicroApp definition 已移除。旧资讯表由 DSK-024 显式备份清理入口处理，不在普通启动时删除。云端观澜独立于 Desktop。
 
 ### 已退役的 CodeGraph
 
-AGT-074：移除 Studio、托管运行时及专属工具。代码探索使用通用文件工具，既有索引及历史数据保留。
+AGT-074：移除 Studio、托管运行时及专属工具。代码探索使用通用文件工具；用户工作区索引及历史执行记录保留，废弃的 SQLite 注册由 DSK-024 清理。
 
 ### 智识进化库
 
@@ -243,11 +243,21 @@ AGT-074：移除 Studio、托管运行时及专属工具。代码探索使用通
 
 ## 7. 产品中心中不属于 strict registry 的能力
 
-以下入口出现在 MicroApps Hub，但不是当前五种 `MicroAppDefinition`：
+MicroApps Hub 中仍有不属于当前五种 `MicroAppDefinition` 的入口；本节另记录已退役的邮件中心，不代表现行入口。
 
 ### 已退役的本地邮件中心
 
-DSK-022：本地邮件账户、SMTP/IMAP、缓存服务及专属 Tool 已退役；既有 SQLite 数据不迁移、不清空。邮件业务由独立狐邮承接。
+DSK-022：本地邮件账户、SMTP/IMAP、缓存服务及专属 Tool 已退役。旧邮件表由 DSK-024 显式备份清理入口处理。邮件业务由独立狐邮承接。
+
+### 退役数据库清理（DSK-024）
+
+普通启动不执行破坏性迁移。需要清理旧数据库时，先关闭 Desktop 与该库的 backend，确认目标文件和备份路径，由维护者明确授权后执行：
+
+```bash
+pnpm --dir server exec tsx scripts/retire-desktop-data.ts --apply /path/to/existing.db /path/to/new-backup.sqlite
+```
+
+路径相对 server 工作目录解析，推荐使用绝对路径。入口先执行 SQLite 备份，再在事务内清理八张旧业务表及其索引、两类废弃注册与专属关联配置。未知入向外键或相关共享表触发器、完整性/外键校验失败均中止。再次执行不会重复删除；备份不得覆盖现有文件。备份包含原有数据与可能存在的加密凭据，应按用户数据库同等保护。回退时保持 backend 停止并使用清理前备份恢复，不应覆盖运行中的数据库。
 
 ### 文枢 / Office Suite
 
