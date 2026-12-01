@@ -75,22 +75,10 @@ const app = {
           name: "Notion",
           description: "连接 Notion 工作区，管理页面、数据库与知识同步。"
         },
-        mailCenter: {
-          name: "邮件中心",
-          description: "配置邮件账户，浏览和管理邮件。"
-        },
-        newsHub: {
-          name: "观澜",
-          description: "管理资讯来源，浏览、检索与阅读新闻。"
-        },
         touchRealm: {
           name: "触界",
           description: "连接当前 Chrome，配置扩展授权并使用见行与剪藏。"
         },
-        codeGraph: {
-          name: "CodeGraph",
-          description: "查看代码索引能力、运行条件和配置。"
-        }
       }
     },
     navigation: {
@@ -98,7 +86,6 @@ const app = {
       forge: "淬行",
       remoteAccess: "远程连接",
       cloudAccount: "云账号",
-      dashboard: "工作台",
       extensions: "扩展",
       capabilities: "能力",
       connectors: "连接器",

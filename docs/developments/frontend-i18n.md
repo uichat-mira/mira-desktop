@@ -59,9 +59,9 @@ Related:
 示例：
 
 ```ts
-const dashboard = {
-  dashboard: {
-    home: {
+const home = {
+  home: {
+    page: {
       enterChat: "进入对话",
       logout: "退出登录",
     },
@@ -74,7 +74,7 @@ const dashboard = {
 ```tsx
 const { t } = useTranslation();
 
-return <Button>{t("dashboard.home.enterChat")}</Button>;
+return <Button>{t("home.page.enterChat")}</Button>;
 ```
 
 页面或大型子域需要完全隔离时，可以使用独立 namespace。比如角色页在页面入口导入自己的 `i18n` 注册文件，再通过局部 hook 使用：
@@ -93,12 +93,12 @@ const t = useRoleTranslation();
 feature 级 shard 需要在 `desktop/src/shared/i18n/index.ts` 中显式引入，并加入对应语言的 `shards` 数组：
 
 ```ts
-import dashboardZh from "@/features/dashboard/i18n/zh-CN";
-import dashboardEn from "@/features/dashboard/i18n/en-US";
+import homeZh from "@/features/home/i18n/zh-CN";
+import homeEn from "@/features/home/i18n/en-US";
 
 const shards = {
-  "zh-CN": [dashboardZh],
-  "en-US": [dashboardEn],
+  "zh-CN": [homeZh],
+  "en-US": [homeEn],
 } as const;
 ```
 

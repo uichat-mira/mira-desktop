@@ -261,10 +261,12 @@ describe("Connectors", () => {
     await user.click(screen.getByRole("button", { name: "app.connectors.views.internal" }));
     const destinations = [
       ["knowledgeBase", "/knowledge-base"], ["github", "/settings/micro-apps/github"],
-      ["notion", "/settings/micro-apps/notion"], ["mailCenter", "/settings/micro-apps/mail-center"],
-      ["newsHub", "/settings/micro-apps/news-hub"], ["touchRealm", "/settings/micro-apps/jian-xing"],
-      ["codeGraph", "/settings/micro-apps/codegraph-studio"],
+      ["notion", "/settings/micro-apps/notion"],
+      ["touchRealm", "/settings/micro-apps/jian-xing"],
     ];
+    expect(screen.queryByRole("link", { name: "app.connectors.builtins.newsHub.name" })).not.toBeInTheDocument();
+    expect(screen.queryByRole("link", { name: "app.connectors.builtins.mailCenter.name" })).not.toBeInTheDocument();
+    expect(screen.queryByRole("link", { name: "app.connectors.builtins.codeGraph.name" })).not.toBeInTheDocument();
     for (const [id, href] of destinations) {
       expect(await screen.findByRole("link", { name: `app.connectors.builtins.${id}.name` })).toHaveAttribute("href", href);
     }

@@ -1,7 +1,5 @@
 import assert from "node:assert/strict";
 import { afterEach, beforeEach, test, vi } from "vitest";
-import * as embedding from "@/services/internal-capabilities/local-embedding.js";
-import * as rerank from "@/services/internal-capabilities/local-rerank.js";
 import * as harnessInvocations from "@/harness/invocations";
 import * as registry from "@/harness/registry";
 import { clearHarnessRegistry, registerTool } from "@/harness/registry";
@@ -185,32 +183,6 @@ const setupToolExposure = (
   );
 };
 
-const mockRecallOrder = (preferredCapabilityIds: string[] = []) => {
-  vi.spyOn(embedding, "executeLocalEmbedding").mockRejectedValue(
-    new Error("LOCAL_MODEL_RAW_ROOT is not set."),
-  );
-  vi.spyOn(rerank, "executeLocalRerank").mockImplementation(async ({ candidates }) => {
-    const scored = candidates
-      .map((candidate) => {
-        const orderIndex = preferredCapabilityIds.indexOf(candidate.id);
-        return {
-          id: candidate.id,
-          text: candidate.text,
-          score: orderIndex === -1 ? 0.1 : 1 - orderIndex * 0.1,
-          probability: orderIndex === -1 ? 0.1 : 0.95 - orderIndex * 0.1,
-          rank: orderIndex === -1 ? preferredCapabilityIds.length + 1 : orderIndex + 1,
-        };
-      })
-      .sort((left, right) => right.probability - left.probability);
-
-    return {
-      rerankedCandidates: scored,
-      rerankModel: "test-rerank",
-      rerankModelConfigId: "test-rerank-config",
-    };
-  });
-};
-
 beforeEach(() => {
   clearHarnessRegistry();
   vi.spyOn(contextBudgetService, "pack").mockImplementation((input) => ({
@@ -266,7 +238,6 @@ test("diagnostics closure explains workspace-local web_search hiding with blocke
       return {};
     },
   });
-  mockRecallOrder(["read"]);
 
   const result = await resolveHarnessCapabilityDiagnostics({
     query: "请打开 README.md 看看 Runtime 部分",

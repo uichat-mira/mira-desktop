@@ -16,14 +16,8 @@ import EvaluationNew from "@/features/Evaluation/New";
 import RemoteAccessSettings from "@/features/RemoteAccess/index";
 import CloudAccountPage from "@/features/CloudAccount/index";
 import SkillsPage from "@/features/Skills/index";
-import DashboardPage from "@/features/dashboard/DashboardPage";
 
 export const standaloneRoutes = [
-  {
-    path: "dashboard",
-    element: <StandaloneWorkspace />,
-    children: [{ index: true, element: <DashboardPage /> }],
-  },
   {
     path: "remote-access",
     element: <StandaloneWorkspace />,

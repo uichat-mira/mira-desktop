@@ -61,8 +61,7 @@ const getSemanticActionKey = (observation: AgentExecutionObservation) => {
     const query = observation.argsPreview.query;
 
     if (
-      (observation.actionType === "retrieve" ||
-        observation.toolId === "codebase_explore") &&
+      observation.actionType === "retrieve" &&
       typeof query === "string" &&
       query.trim()
     ) {

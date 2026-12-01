@@ -13,9 +13,6 @@ vi.mock("@/app/Layouts/StandaloneWorkspace", () => ({
   default: () => <Outlet />,
 }));
 
-vi.mock("@/features/dashboard/DashboardPage", () => ({
-  default: () => null,
-}));
 vi.mock("@/features/RemoteAccess/index", () => ({
   default: () => null,
 }));
@@ -75,6 +72,10 @@ function renderStandaloneRoute(path: string) {
 }
 
 describe("standalone routes", () => {
+  it("does not register the retired dashboard route", () => {
+    expect(standaloneRoutes.some((route) => route.path === "dashboard")).toBe(false);
+  });
+
   it("mounts the canonical connectors route", async () => {
     renderStandaloneRoute("/extensions/connectors");
     expect(await screen.findByTestId("extensions-connectors")).toBeInTheDocument();

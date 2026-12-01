@@ -147,7 +147,6 @@ const DEFAULT_ARGS: Record<string, Record<string, unknown>> = {
   apply_patch: { patchText: "*** Begin Patch\n*** End Patch\n" },
   web_search: { queries: [""] },
   web_fetch: { url: "" },
-  news_search: { query: "" },
   github_repository: {
     operation: "get",
     repository: "owner/repository",

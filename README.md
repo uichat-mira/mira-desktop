@@ -82,33 +82,9 @@ pnpm package:electron:mac
 pnpm package:electron:mac-arm64
 ```
 
-## Local Model Packs
+## Embedding / Rerank
 
-本地构建默认不联网拉 Hugging Face。
-
-开发时请在自己的 `.env` 里配置：
-
-```text
-LOCAL_MODEL_RAW_ROOT=<你的本地模型目录>
-LOCAL_ONNX_WASM_ROOT=<onnxruntime-web/dist 目录>
-```
-
-`.env.example` 里有一组可直接参考的路径示例。
-
-模型文件下载来源：
-
-- `Xenova/multilingual-e5-small`
-- `Xenova/ms-marco-MiniLM-L-6-v2`（可选）
-
-你把下载好的文件放到 `LOCAL_MODEL_RAW_ROOT` 指向的目录下，再运行：
-
-```bash
-pnpm prepare:local-model-packs
-```
-
-如果本地目录已存在，它只会校验并生成 `manifest.json`。
-本地没有这两个环境变量就直接报错，不会回退到 `.artifacts/`。
-CI 构建阶段才允许设置 `LOCAL_MODEL_ALLOW_NETWORK=1` 自动下载。
+通过已配置的 Provider 使用 Embedding / Rerank；不再内置 ONNX/WASM 模型包（DSK-023）。
 
 ## Bundled Piper Runtime
 

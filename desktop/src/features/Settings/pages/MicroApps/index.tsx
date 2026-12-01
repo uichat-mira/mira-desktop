@@ -1,6 +1,6 @@
 import { useEffect, useState } from "react";
 import { useTranslation } from "react-i18next";
-import { AudioLines, BookOpen, Boxes, BrainCircuit, ChevronRight, FileText, Image, Mail, MonitorSmartphone, MoreHorizontal, Newspaper, PlugZap, Search, Settings } from "lucide-react";
+import { AudioLines, BookOpen, BrainCircuit, ChevronRight, FileText, Image, MonitorSmartphone, MoreHorizontal, PlugZap, Search, Settings } from "lucide-react";
 import { Link } from "react-router-dom";
 import SettingsPageLayout from "../../components/SettingsPageLayout";
 import Alert from "@/shared/ui/Alert";
@@ -57,18 +57,6 @@ const featuredStudioEntries = [
     capabilityTags: [],
   },
   {
-    key: "newsHub",
-    route: "/settings/micro-apps/news-hub",
-    capability: undefined,
-    capabilityTags: ["mcp"],
-  },
-  {
-    key: "mailCenter",
-    route: "/settings/micro-apps/mail-center",
-    capability: undefined,
-    capabilityTags: ["mcp"],
-  },
-  {
     key: "computerUse",
     route: "/settings/micro-apps/computer-use-studio",
     capability: undefined,
@@ -87,12 +75,6 @@ const featuredStudioEntries = [
     capabilityTags: ["basic"],
   },
   {
-    key: "codeGraph",
-    route: "/settings/micro-apps/codegraph-studio",
-    capability: undefined,
-    capabilityTags: ["toolkit"],
-  },
-  {
     key: "github",
     route: "/settings/micro-apps/github",
     capability: undefined,
@@ -108,12 +90,9 @@ const featuredStudioIcons = {
   notion: NotionIcon,
   officeSuite: FileText,
   evolvingKnowledge: BrainCircuit,
-  newsHub: Newspaper,
-  mailCenter: Mail,
   computerUse: MonitorSmartphone,
   imageGeneration: Image,
   ttsStudio: AudioLines,
-  codeGraph: Boxes,
   github: Github,
 } as const;
 

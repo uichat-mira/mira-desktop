@@ -38,14 +38,6 @@ extraResources:
     to: micro-apps/tts/piper
     filter:
       - "**/*"
-  - from: ./model-packs
-    to: model-packs
-    filter:
-      - "**/*"
-  - from: ./model-runtime
-    to: model-runtime
-    filter:
-      - "**/*"
   - from: ./backend
     to: server
   - from: ./browser-extension

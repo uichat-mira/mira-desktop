@@ -2,7 +2,6 @@ import fs from "node:fs";
 import path from "node:path";
 import {
   artifactsRoot,
-  copyOptional,
   copyRequired,
   listFilesRecursive,
   payloadRoot,
@@ -77,17 +76,6 @@ for (const name of [
     `payload ${name}`,
   );
 }
-copyOptional(
-  path.join(payloadRoot, "model-packs"),
-  path.join(electronRoot, "model-packs"),
-  "payload model packs",
-);
-copyOptional(
-  path.join(payloadRoot, "model-runtime"),
-  path.join(electronRoot, "model-runtime"),
-  "payload model runtime",
-);
-
 const relativeOutputPath = path.relative(electronRoot, outputRoot);
 const electronBuilderCli = path.join(
   projectRoot,

@@ -7,7 +7,6 @@ import {
   ExternalLink,
   GitBranch,
   Info,
-  LayoutDashboard,
   LogOut,
   MessageSquareText,
   Puzzle,
@@ -25,7 +24,7 @@ import { message } from "@/shared/ui/Message";
 import { openExternalUrl } from "@/shared/platform/desktopRuntime";
 import logoIcon from "@/assets/branding/uichat-logo-icon.png";
 
-type RailLinkId = "home" | "dashboard" | "forge" | "settings";
+type RailLinkId = "home" | "forge" | "settings";
 
 type RailLinkItem = {
   id: RailLinkId;
@@ -46,12 +45,6 @@ const primaryItems: PrimaryRailItem[] = [
     to: "/chat",
   },
   { id: "remote-access" },
-  {
-    id: "dashboard",
-    label: "app.navigation.dashboard",
-    icon: LayoutDashboard,
-    to: "/dashboard",
-  },
   { id: "extensions" },
   {
     id: "forge",
@@ -72,7 +65,6 @@ function resolveActiveItem(pathname: string): RailLinkId | null {
   }
   if (matchesRoute(pathname, "/settings")) return "settings";
   if (matchesRoute(pathname, "/forge")) return "forge";
-  if (matchesRoute(pathname, "/dashboard")) return "dashboard";
   return null;
 }
 

@@ -86,6 +86,14 @@ describe("AppNavigationRail extensions menu", () => {
   });
 });
 
+describe("AppNavigationRail retired dashboard", () => {
+  it("does not expose the dashboard navigation entry", () => {
+    renderRail();
+    expect(screen.queryByRole("link", { name: "工作台" })).not.toBeInTheDocument();
+    expect(document.querySelector('a[href="/dashboard"]')).toBeNull();
+  });
+});
+
 describe("AppNavigationRail knowledge base entry", () => {
   it("no longer exposes the knowledge and evaluation entry", () => {
     renderRail("/knowledge-base");

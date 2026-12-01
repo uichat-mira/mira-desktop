@@ -5,7 +5,6 @@ import {
   Globe,
   Mail,
   MousePointerClick,
-  Newspaper,
   PencilLine,
   SquareTerminal,
   Wrench,
@@ -25,7 +24,6 @@ const groupIcons: Record<string, typeof FileSearch> = {
   wrench: Wrench,
   external_expert: Bot,
   mail: Mail,
-  news_research: Newspaper,
 };
 
 type ToolsSidebarProps = {
