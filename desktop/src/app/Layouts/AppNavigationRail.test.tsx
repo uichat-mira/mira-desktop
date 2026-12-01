@@ -123,7 +123,7 @@ describe("AppNavigationRail active highlight", () => {
   it("applies the theme color highlight to the active rail link", () => {
     renderRail("/chat");
 
-    const railHomeLink = screen.getAllByRole("link", { name: "主页" })[1];
+    const railHomeLink = screen.getByRole("link", { name: "主页" });
 
     expect(railHomeLink).toHaveAttribute("aria-current", "page");
     expect(railHomeLink.className).toContain("bg-primary/10");
@@ -133,16 +133,14 @@ describe("AppNavigationRail active highlight", () => {
 });
 
 describe("AppNavigationRail brand mark", () => {
-  it("shows the product logo instead of the previous letter monogram", () => {
+  it("keeps branding out of the rail while preserving the single chat home entry", () => {
     renderRail();
 
-    const [brandLink] = screen.getAllByRole("link", { name: "主页" });
-    const logo = brandLink.querySelector("img");
+    const homeLinks = screen.getAllByRole("link", { name: "主页" });
 
-    expect(logo).not.toBeNull();
-    expect(logo?.getAttribute("src")).toContain("uichat-logo-icon");
-    expect(logo?.getAttribute("aria-hidden")).toBe("true");
-    expect(brandLink).not.toHaveTextContent("M");
+    expect(homeLinks).toHaveLength(1);
+    expect(homeLinks[0].querySelector("img")).toBeNull();
+    expect(homeLinks[0].querySelector("svg")).not.toBeNull();
   });
 });
 

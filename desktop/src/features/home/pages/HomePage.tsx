@@ -5,6 +5,7 @@ import { ArrowRight, Circle, LogOut, Settings } from "lucide-react";
 import { useAuth } from "@/app/providers/AuthProvider";
 import { useRuntimeHealth } from "../../system/hooks/useRuntimeHealth";
 import { Button } from "@/shared/ui/Button";
+import { WindowChromeRegion } from "@/app/Layouts/WindowChromeRegion";
 
 function HomePage() {
   const { t } = useTranslation();
@@ -64,8 +65,9 @@ function HomePage() {
   }
 
   return (
-    <div className="min-h-screen bg-surface-secondary">
-      <main className="mx-auto flex max-w-6xl flex-col px-5 py-8 sm:px-6 lg:px-8">
+    <div className="flex min-h-screen flex-col bg-surface-secondary">
+      <WindowChromeRegion className="w-full bg-surface-secondary" />
+      <main className="mx-auto flex w-full max-w-6xl flex-col px-5 py-8 sm:px-6 lg:px-8">
         <section className="rounded-ui-overlay border border-border bg-surface-primary shadow-shadow-sm">
           <div className="px-8 py-10 sm:px-10 sm:py-11">
             <div className="max-w-3xl">
