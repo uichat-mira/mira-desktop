@@ -4,7 +4,6 @@ import { microApps } from "../schema";
 
 export type MicroAppType =
   | "knowledge_query"
-  | "news_hub"
   | "image_generation"
   | "computer_use"
   | "tts"
@@ -13,7 +12,6 @@ export type MicroAppType =
 
 export type MicroAppSupportedAccessPoint =
   | "wecom.smart_robot"
-  | "desktop.news_hub"
   | "desktop.image_generation_studio"
   | "desktop.computer_use_studio"
   | "desktop.tts_studio"
@@ -84,10 +82,6 @@ const defaultKnowledgeQuerySchema: MicroAppBindingSchema = {
       defaultValue: "",
     },
   ],
-};
-
-export const newsHubBindingSchema: MicroAppBindingSchema = {
-  fields: [],
 };
 
 export const imageGenerationBindingSchema: MicroAppBindingSchema = {
@@ -222,16 +216,6 @@ const defaultDefinitionSeeds: Array<
     supportedAccessPoints: ["wecom.smart_robot"],
     bindingSchema: defaultKnowledgeQuerySchema,
     runtimeKey: "knowledge-query",
-    enabled: true,
-  },
-  {
-    type: "news_hub",
-    name: "News Hub",
-    description:
-      "为桌面内的 NewsHub 新闻聚合设置页保留共享注册定义和稳定 runtime key，不在这里承接外部接入点执行逻辑。",
-    supportedAccessPoints: ["desktop.news_hub"],
-    bindingSchema: newsHubBindingSchema,
-    runtimeKey: "news_hub",
     enabled: true,
   },
   {
@@ -460,6 +444,8 @@ const migrateFromLegacyMicroAppsTable = () => {
     .run();
 };
 
+const supportedTypes = new Set<string>(defaultDefinitionSeeds.map((definition) => definition.type));
+
 const toRecord = (row: typeof microApps.$inferSelect): MicroAppRecord => ({
   id: row.id,
   type: row.type as MicroAppType,
@@ -501,7 +487,7 @@ export const microAppsRepository = {
           .orderBy(asc(microApps.type), asc(microApps.createdAt))
           .all();
 
-    return rows.map(toRecord);
+    return rows.filter((row) => supportedTypes.has(row.type)).map(toRecord);
   },
 
   getById(id: string) {
@@ -510,7 +496,7 @@ export const microAppsRepository = {
       .from(microApps)
       .where(eq(microApps.id, id))
       .get();
-    return row ? toRecord(row) : null;
+    return row && supportedTypes.has(row.type) ? toRecord(row) : null;
   },
 
   getByType(type: MicroAppType) {
@@ -519,7 +505,7 @@ export const microAppsRepository = {
       .from(microApps)
       .where(eq(microApps.type, type))
       .get();
-    return row ? toRecord(row) : null;
+    return row && supportedTypes.has(row.type) ? toRecord(row) : null;
   },
 
   update(id: string, input: MicroAppInput) {

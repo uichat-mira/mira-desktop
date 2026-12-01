@@ -1,6 +1,8 @@
 # 观澜 RSS / Atom 订阅
 
-Status: Implemented
+Status: Archived
+
+2026-12-01 DSK-021：以下为已退役的本地观澜历史合同，不代表当前 Desktop 能力。
 Last verified: 2026-07-30
 Layer: MicroAPP
 Module: Guanlan

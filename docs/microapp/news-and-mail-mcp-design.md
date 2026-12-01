@@ -20,9 +20,9 @@ related:
 
 当前阅读入口：
 
-- [[MICROAPP_CURRENT_TRUTH]]：News Hub 与 Mail Center 的领域服务和产品入口；
-- [[TOOL_CURRENT_TRUTH]]：当前 `news_search` 与 `mail_query` 工具合同；
+- [[MICROAPP_CURRENT_TRUTH]]：Mail Center 的领域服务和产品入口及本地观澜退役说明；
+- [[TOOL_CURRENT_TRUTH]]：当前 `mail_query` 工具合同；
 - [[microapp/README]]：MicroApp 当前模块入口；
 - [[archive/microapp/README]]：原 MCP / Tool 实现前设计全文。
 
-当前 `news_search` 和 `mail_query` 已经进入 Harness 公共能力面。不要继续引用本页原有的“相关能力尚未实现”口径。
+DSK-021 已退役本地观澜与 `news_search`；`mail_query` 仍属于 Harness 公共能力面。

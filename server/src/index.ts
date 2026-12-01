@@ -27,7 +27,6 @@ import {
   comfyUiStudioService,
 } from "@/microapps/image-generation/index.js";
 import { createMailCenterService } from "@/microapps/mail-center/index.js";
-import { createNewsHubService } from "@/microapps/news-hub/index.js";
 import {
   createCodeGraphStudioService,
   setActiveCodeGraphStudioService,
@@ -83,12 +82,9 @@ import { notionActivitiesRepository } from "@/db/repositories/notion-activities.
 import { mailAccountsRepository } from "@/db/repositories/mail-accounts.repository.js";
 import { mailFoldersRepository } from "@/db/repositories/mail-folders.repository.js";
 import { mailMessagesRepository } from "@/db/repositories/mail-messages.repository.js";
-import { newsHubSettingsRepository } from "@/db/repositories/news-hub-settings.repository.js";
-import { newsFeedSubscriptionsRepository } from "@/db/repositories/news-feed-subscriptions.repository.js";
 import { comfyUiStudioRepository } from "@/db/repositories/comfyui-studio.repository.js";
 import { microAppsRepository } from "@/db/repositories/micro-apps.repository.js";
 import { evolvingKnowledgeRepository } from "@/db/repositories/evolving-knowledge.repository.js";
-import { newsItemsRepository } from "@/db/repositories/news-items.repository.js";
 import { generalSettingsRepository } from "@/db/repositories/general-settings.repository.js";
 import { webSearchSettingsRepository } from "@/db/repositories/web-search-settings.repository.js";
 import { wecomSettingsRepository } from "@/db/repositories/wecom-settings.repository.js";
@@ -293,7 +289,6 @@ const computerUseRuntimeService = {
 };
 
 const mailCenterService = createMailCenterService();
-const newsHubService = createNewsHubService();
 const codeGraphStudioService = createCodeGraphStudioService({
   getCapabilityRegistrationState: () =>
     Boolean(getToolImplementation("codebase_explore")),
@@ -498,7 +493,6 @@ const setupRoutes = async () => {
     computerUseRuntimeService,
     codeGraphStudioService,
     mailCenterService,
-    newsHubService,
     ttsService,
     evolvingKnowledgeService,
     externalExpertService,
@@ -562,9 +556,6 @@ const setupDatabase = async () => {
   mailAccountsRepository.initialize();
   mailFoldersRepository.initialize();
   mailMessagesRepository.initialize();
-  newsHubSettingsRepository.initialize();
-  newsFeedSubscriptionsRepository.initialize();
-  newsItemsRepository.initialize();
   ttsProviderConfigsRepository.initialize();
   ttsSynthesisJobsRepository.initialize();
   chatMediaRepository.initialize();

@@ -52,7 +52,7 @@ export const webSearchTool: ToolImplementation = {
     id: "web_search",
     title: "Web Search",
     description:
-      "Search the current public web when relevant sources or URLs are not yet known. Provide 1-4 distinct queries; they run concurrently and their results are merged with duplicate links removed. Use web_fetch when a concrete URL is already known, news_search for the local News Hub cache, and Browser for interactive or login-required pages.",
+      "Search the current public web when relevant sources or URLs are not yet known. Provide 1-4 distinct queries; they run concurrently and their results are merged with duplicate links removed. Use web_fetch when a concrete URL is already known and Browser for interactive or login-required pages.",
     domain: "web_search",
     source: "internal",
     mode: "sync",

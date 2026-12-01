@@ -262,9 +262,10 @@ describe("Connectors", () => {
     const destinations = [
       ["knowledgeBase", "/knowledge-base"], ["github", "/settings/micro-apps/github"],
       ["notion", "/settings/micro-apps/notion"], ["mailCenter", "/settings/micro-apps/mail-center"],
-      ["newsHub", "/settings/micro-apps/news-hub"], ["touchRealm", "/settings/micro-apps/jian-xing"],
+      ["touchRealm", "/settings/micro-apps/jian-xing"],
       ["codeGraph", "/settings/micro-apps/codegraph-studio"],
     ];
+    expect(screen.queryByRole("link", { name: "app.connectors.builtins.newsHub.name" })).not.toBeInTheDocument();
     for (const [id, href] of destinations) {
       expect(await screen.findByRole("link", { name: `app.connectors.builtins.${id}.name` })).toHaveAttribute("href", href);
     }

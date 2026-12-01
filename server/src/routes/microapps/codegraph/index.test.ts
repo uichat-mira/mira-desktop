@@ -22,7 +22,6 @@ import microappsRoute, {
   type ComfyUiStudioRouteService,
   type ImageGenerationRouteService,
   type MailCenterRouteService,
-  type NewsHubRouteService,
 } from "../index.js";
 import type { TtsService } from "@/microapps/tts/index.js";
 
@@ -117,20 +116,6 @@ const createApp = async (codeGraphStudioService: CodeGraphStudioRouteService) =>
       throw new Error("not implemented");
     },
   };
-  const newsHubService: NewsHubRouteService = {
-    async getOverview() {
-      throw new Error("not implemented");
-    },
-    getConfig() {
-      throw new Error("not implemented");
-    },
-    updateConfig() {
-      throw new Error("not implemented");
-    },
-    async refresh() {
-      throw new Error("not implemented");
-    },
-  };
   const ttsService: TtsService = {
     async getOverview() {
       throw new Error("not implemented");
@@ -174,7 +159,6 @@ const createApp = async (codeGraphStudioService: CodeGraphStudioRouteService) =>
     },
     codeGraphStudioService,
     mailCenterService,
-    newsHubService,
     ttsService,
   });
   return app;

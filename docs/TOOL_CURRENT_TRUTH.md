@@ -260,8 +260,7 @@ primitive 结果统一进入 `file_mutation` Evidence。旧 `write_file / replac
 约束：未配置有效的 Tavily / SearXNG provider 时，
 `server/src/harness/web-search-readiness.ts` 将其标记不可用，由
 `server/src/harness/exposure-core/filters.ts` 在暴露前过滤。
-所以“Registry 有工具”不等于“Mobile 远程目录可发现”；这里的
-`news_search` 也不会自动替代公网搜索。
+所以“Registry 有工具”不等于“Mobile 远程目录可发现”。
 
 ### `web_fetch`
 
@@ -281,16 +280,6 @@ primitive 结果统一进入 `file_mutation` Evidence。旧 `write_file / replac
 - `sideEffect = network`，definition 当前 `requiresApproval = false`。
 
 `web_fetch` 不会因为页面依赖 JavaScript 或登录状态而自动升级为浏览器自动化；Attached / Managed Browser 仍是独立能力面。
-
-### `news_search`
-
-- 查询本地 News Hub 已收集缓存；
-- 使用关键词、向量、融合与 rerank；
-- 不等于实时公网搜索；
-- 默认 4 条，限幅 1–10；
-- `sideEffect = none`，不需要审批。
-
-不得再根据用户措辞把 `web_search` 偷换成 `news_search`，反之亦然。
 
 ## 6. Terminal 是完整 Host Runtime
 

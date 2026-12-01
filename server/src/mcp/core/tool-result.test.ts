@@ -502,23 +502,6 @@ describe("ToolResult B-prime normalization", () => {
       citationsPreview: [{ title: "Mira", link: "https://example.com" }],
     });
 
-    const newsSearch = projectToolEvidence(
-      definition("news_search", "internal", "news_search"),
-      normalizeToolResult({
-        structuredContent: {
-          query: "mira",
-          provider: "tavily",
-          capabilityId: "tavily-news",
-          results: [{ title: "Mira", link: "https://example.com", snippet: "A result" }],
-        },
-      }),
-    );
-    expect(newsSearch?.data).toMatchObject({
-      kind: "web_search",
-      query: "mira",
-      resultCount: 1,
-      citationsPreview: [{ title: "Mira", link: "https://example.com" }],
-    });
   });
 
   it("keeps image base64 out of structured Evidence", () => {

@@ -235,7 +235,6 @@ move
 ### Search
 
 - `web_search`：公共互联网，Tavily / SearXNG；
-- `news_search`：本地 News Hub 缓存。
 
 ### Terminal
 

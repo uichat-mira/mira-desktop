@@ -15,7 +15,6 @@ import {
   type ImageGenerationJob,
 } from "@/microapps/image-generation/index.js";
 import type { MailCenterRouteService } from "./index.js";
-import type { NewsHubRouteService } from "./index.js";
 import { getLoggerConfig } from "@/logger";
 import { createTimestampedTestArtifactPath } from "@/test-support/artifacts.js";
 import { sendRouteError } from "@/utils/route-errors.js";
@@ -105,61 +104,9 @@ const createMailCenterServiceStub = (): MailCenterRouteService => ({
   },
 });
 
-const createNewsHubServiceStub = (): NewsHubRouteService => ({
-  async getOverview() {
-    return {
-      sources: [],
-      items: [],
-      total: 0,
-      generatedAt: "2026-07-06T12:00:00.000Z",
-    };
-  },
-  getConfig() {
-    return {
-      newsDataEnabled: false,
-      newsDataApiKey: "",
-      currentsEnabled: false,
-      currentsApiKey: "",
-      redditEnabled: false,
-      redditClientId: "",
-      redditClientSecret: "",
-      redditUserAgent: "UIChat-Mira-NewsHub/0.1",
-      redditSubreddits: "technology",
-      refreshTtlMinutes: 60,
-    };
-  },
-  updateConfig(input) {
-    return {
-      newsDataEnabled: input.newsDataEnabled ?? false,
-      newsDataApiKey: input.newsDataApiKey ?? "",
-      currentsEnabled: input.currentsEnabled ?? false,
-      currentsApiKey: input.currentsApiKey ?? "",
-      redditEnabled: input.redditEnabled ?? false,
-      redditClientId: input.redditClientId ?? "",
-      redditClientSecret: input.redditClientSecret ?? "",
-      redditUserAgent: input.redditUserAgent ?? "UIChat-Mira-NewsHub/0.1",
-      redditSubreddits: input.redditSubreddits ?? "technology",
-      refreshTtlMinutes: input.refreshTtlMinutes ?? 60,
-    };
-  },
-  async refresh() {
-    return {
-      startedAt: "2026-07-06T12:00:00.000Z",
-      finishedAt: "2026-07-06T12:00:01.000Z",
-      fetchedCount: 0,
-      insertedCount: 0,
-      updatedCount: 0,
-      skippedCount: 0,
-      ttlMinutes: 60,
-      sources: [],
-    };
-  },
-});
-
 const createApp = async (
   service: ImageGenerationRouteService,
   mailCenterService: MailCenterRouteService = createMailCenterServiceStub(),
-  newsHubService: NewsHubRouteService = createNewsHubServiceStub(),
   comfyUiStudioService: ComfyUiStudioRouteService = {
     listConnections() {
       return [];
@@ -454,7 +401,6 @@ const createApp = async (
     },
     codeGraphStudioService,
     mailCenterService,
-    newsHubService,
     ttsService,
   });
   return app;
@@ -474,6 +420,18 @@ const createToken = () => {
     role: user.role,
   });
 };
+
+test("retired News Hub endpoints are not registered", async () => {
+  const app = await createApp({
+    async createGeneration() { return createTestJob(); },
+    async getGeneration() { return createTestJob(); },
+  });
+  for (const url of ["/microapps/news-hub/overview", "/microapps/news-hub/config", "/microapps/news-hub/feeds"]) {
+    const response = await app.inject({ method: "GET", url, headers: { authorization: "Bearer " + createToken() } });
+    assert.equal(response.statusCode, 404, response.body);
+  }
+  await app.close();
+});
 
 test("microapps provider config routes save and reload TTS configuration", async () => {
   const app = await createApp({
@@ -770,7 +728,6 @@ test("microapps comfyui connection routes list, create, update, and test connect
       },
     },
     createMailCenterServiceStub(),
-    createNewsHubServiceStub(),
     {
       listConnections() {
         return [
@@ -905,7 +862,6 @@ test("microapps comfyui flow routes list, create, and update flows", async () =>
       },
     },
     createMailCenterServiceStub(),
-    createNewsHubServiceStub(),
     {
       listConnections() {
         return [];
@@ -1139,203 +1095,6 @@ test("microapps mail center overview route returns sanitized account list", asyn
   await app.close();
 });
 
-test("microapps news hub overview route returns aggregated items", async () => {
-  const app = await createApp(
-    {
-      async createGeneration() {
-        return createTestJob();
-      },
-      async getGeneration() {
-        return createTestJob();
-      },
-    },
-    createMailCenterServiceStub(),
-    {
-      async getOverview() {
-        return {
-          sources: [
-            {
-              key: "hn-frontpage",
-              name: "Hacker News Front Page",
-              sourceType: "api",
-              fetchUrl: "https://hn.algolia.com/api/v1/search?tags=front_page",
-              siteUrl: "https://news.ycombinator.com/",
-              topic: "technology",
-              lang: "en",
-              tags: ["hacker-news", "community"],
-              itemCount: 12,
-              lastPublishedAt: "2026-07-06T11:00:00.000Z",
-              lastIngestedAt: "2026-07-06T11:05:00.000Z",
-              lastFetchedAt: "2026-07-06T11:05:00.000Z",
-              lastFetchStatus: "succeeded",
-              lastFetchError: null,
-            },
-          ],
-          items: [
-            {
-              id: "news-1",
-              sourceType: "api",
-              sourceName: "Hacker News Front Page",
-              sourceKey: "hn-frontpage",
-              externalId: "123",
-              title: "A good post",
-              summary: "Short summary",
-              contentText: "Longer summary",
-              url: "https://example.com/post",
-              author: "dang",
-              publishedAt: "2026-07-06T11:00:00.000Z",
-              ingestedAt: "2026-07-06T11:05:00.000Z",
-              lang: "en",
-              topic: "technology",
-              tags: ["hacker-news"],
-              rawPayload: {},
-              createdAt: "2026-07-06T11:05:00.000Z",
-              updatedAt: "2026-07-06T11:05:00.000Z",
-            },
-          ],
-          total: 1,
-          generatedAt: "2026-07-06T11:05:00.000Z",
-        };
-      },
-      getConfig() {
-        return createNewsHubServiceStub().getConfig();
-      },
-      updateConfig(input) {
-        return createNewsHubServiceStub().updateConfig(input);
-      },
-      async refresh() {
-        return {
-          startedAt: "2026-07-06T11:00:00.000Z",
-          finishedAt: "2026-07-06T11:05:00.000Z",
-          fetchedCount: 1,
-          insertedCount: 1,
-          updatedCount: 0,
-          skippedCount: 0,
-          ttlMinutes: 60,
-          sources: [],
-        };
-      },
-    },
-  );
-  const token = createToken();
-
-  const response = await app.inject({
-    method: "GET",
-    url: "/microapps/news-hub/overview?limit=20",
-    headers: {
-      authorization: `Bearer ${token}`,
-    },
-  });
-
-  assert.equal(response.statusCode, 200, response.body);
-  assert.equal(response.json().data.total, 1);
-  assert.equal(response.json().data.items[0].title, "A good post");
-  assert.equal(response.json().data.sources[0].key, "hn-frontpage");
-
-  await app.close();
-});
-
-test("microapps news hub config routes return and persist provider config", async () => {
-  const app = await createApp(
-    {
-      async createGeneration() {
-        return createTestJob();
-      },
-      async getGeneration() {
-        return createTestJob();
-      },
-    },
-    createMailCenterServiceStub(),
-    {
-      async getOverview() {
-        return {
-          sources: [],
-          items: [],
-          total: 0,
-          generatedAt: "2026-07-06T12:00:00.000Z",
-        };
-      },
-      getConfig() {
-        return {
-          newsDataEnabled: false,
-          newsDataApiKey: "",
-          currentsEnabled: true,
-          currentsApiKey: "currents-key",
-          redditEnabled: false,
-          redditClientId: "",
-          redditClientSecret: "",
-          redditUserAgent: "UIChat-Mira-NewsHub/0.1",
-          redditSubreddits: "technology",
-          refreshTtlMinutes: 60,
-        };
-      },
-      updateConfig(input) {
-        assert.equal(input.newsDataEnabled, true);
-        assert.equal(input.newsDataApiKey, "newsdata-key");
-        assert.equal(input.redditEnabled, true);
-        assert.equal(input.redditClientId, "reddit-client-id");
-        assert.equal(input.refreshTtlMinutes, 180);
-        return input;
-      },
-      async refresh() {
-        return {
-          startedAt: "2026-07-06T11:00:00.000Z",
-          finishedAt: "2026-07-06T11:05:00.000Z",
-          fetchedCount: 0,
-          insertedCount: 0,
-          updatedCount: 0,
-          skippedCount: 2,
-          ttlMinutes: 60,
-          sources: [],
-        };
-      },
-    },
-  );
-  const token = createToken();
-
-  const getResponse = await app.inject({
-    method: "GET",
-    url: "/microapps/news-hub/config",
-    headers: {
-      authorization: `Bearer ${token}`,
-    },
-  });
-
-  assert.equal(getResponse.statusCode, 200, getResponse.body);
-  assert.equal(getResponse.json().data.currentsEnabled, true);
-  assert.equal(getResponse.json().data.refreshTtlMinutes, 60);
-
-  const payload = {
-    newsDataEnabled: true,
-    newsDataApiKey: "newsdata-key",
-    currentsEnabled: true,
-    currentsApiKey: "currents-key",
-    redditEnabled: true,
-    redditClientId: "reddit-client-id",
-    redditClientSecret: "reddit-client-secret",
-    redditUserAgent: "UIChat-Mira-NewsHub/0.2",
-    redditSubreddits: "technology+programming",
-    refreshTtlMinutes: 180,
-  };
-
-  const saveResponse = await app.inject({
-    method: "PUT",
-    url: "/microapps/news-hub/config",
-    headers: {
-      authorization: `Bearer ${token}`,
-      "content-type": "application/json",
-    },
-    payload,
-  });
-
-  assert.equal(saveResponse.statusCode, 200, saveResponse.body);
-  assert.equal(saveResponse.json().data.redditEnabled, true);
-  assert.equal(saveResponse.json().data.newsDataApiKey, "newsdata-key");
-  assert.equal(saveResponse.json().data.refreshTtlMinutes, 180);
-
-  await app.close();
-});
-
 test("microapps mail center message detail route returns stored plain text body", async () => {
   const app = await createApp(
     {
@@ -1483,7 +1242,6 @@ test("microapps tts overview route returns provider and recent job state", async
       },
     },
     createMailCenterServiceStub(),
-    createNewsHubServiceStub(),
     undefined,
     {
       async getOverview() {
@@ -1612,7 +1370,6 @@ test("microapps GPT-SoVITS synthesis route returns bad request when synthesis jo
       },
     },
     createMailCenterServiceStub(),
-    createNewsHubServiceStub(),
     undefined,
     {
       async getOverview() {

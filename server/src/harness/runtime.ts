@@ -16,7 +16,6 @@ import {
   githubPullRequestTool,
   githubRepositoryTool,
 } from "../mcp/tools/github-domain.tool.js";
-import { newsSearchTool } from "../mcp/tools/news-search.tool.js";
 import { readTool } from "../mcp/tools/read.tool.js";
 import { terminalSessionCompatibilityTool, terminalTool } from "../mcp/tools/terminal-session.tool.js";
 import { webSearchTool } from "../mcp/tools/web-search.tool.js";
@@ -62,7 +61,6 @@ export const initializeHarnessRuntime = () => {
     resolveReadiness: resolveWebSearchHarnessRuntimeReadiness,
   });
   registerTool(webFetchTool);
-  registerTool(newsSearchTool);
   registerTool(mailQueryTool);
 
   // GitHub exposes exactly four stable domain tools. Legacy *_read implementations

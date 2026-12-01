@@ -80,10 +80,6 @@ const app = {
           name: "Mail Center",
           description: "Configure mail accounts and browse and manage messages."
         },
-        newsHub: {
-          name: "News Hub",
-          description: "Manage sources, browse news, and search articles."
-        },
         touchRealm: {
           name: "Touch Realm",
           description: "Connect your current Chrome, authorize the extension, and use browser actions and clipping."

@@ -201,15 +201,6 @@ const INTERNAL_PROFILE_BLUEPRINTS: Array<{
     supportingToolIds: ["ask_external_expert"],
   },
   {
-    id: "news_research",
-    title: "News Research",
-    description: "Search the locally collected News Hub cache from configured news feeds and sources.",
-    domain: "web_search",
-    tags: ["news", "local-news", "news-hub", "feed", "rss", "headline", "资讯", "新闻", "订阅源"],
-    preferredToolId: "news_search",
-    supportingToolIds: ["news_search"],
-  },
-  {
     id: "mail_reading",
     title: "Mail Reading",
     description: "Search and inspect the current user's locally cached mail.",

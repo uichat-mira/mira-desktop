@@ -79,10 +79,6 @@ const app = {
           name: "邮件中心",
           description: "配置邮件账户，浏览和管理邮件。"
         },
-        newsHub: {
-          name: "观澜",
-          description: "管理资讯来源，浏览、检索与阅读新闻。"
-        },
         touchRealm: {
           name: "触界",
           description: "连接当前 Chrome，配置扩展授权并使用见行与剪藏。"

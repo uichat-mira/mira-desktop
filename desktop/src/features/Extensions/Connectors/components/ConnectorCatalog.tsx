@@ -1,5 +1,5 @@
 import {
-  Boxes, ChevronRight, LibraryBig, Mail, MousePointerClick, Newspaper, PlugZap, Search,
+  Boxes, ChevronRight, LibraryBig, Mail, MousePointerClick, PlugZap, Search,
 } from "lucide-react";
 import { Link } from "react-router-dom";
 import { useTranslation } from "react-i18next";
@@ -16,7 +16,6 @@ const builtinEntries = [
   { id: "github", to: "/settings/micro-apps/github", icon: GithubIcon },
   { id: "notion", to: "/settings/micro-apps/notion", icon: NotionIcon },
   { id: "mailCenter", to: "/settings/micro-apps/mail-center", icon: Mail },
-  { id: "newsHub", to: "/settings/micro-apps/news-hub", icon: Newspaper },
   { id: "touchRealm", to: "/settings/micro-apps/jian-xing", icon: MousePointerClick },
   { id: "codeGraph", to: "/settings/micro-apps/codegraph-studio", icon: Boxes },
 ] as const;

@@ -131,7 +131,7 @@ describe("MicroAppsSettings", () => {
         name: /settings\.microApps\.studioEntries\.computerUse\.actions\.open/,
       }).parentElement,
     ).toHaveClass("min-h-[132px]");
-    expect(screen.getByTestId("studio-entry-icon-newsHub")).toBeInTheDocument();
+    expect(screen.queryByTestId("studio-entry-icon-newsHub")).not.toBeInTheDocument();
     expect(screen.getByTestId("studio-entry-icon-mailCenter")).toBeInTheDocument();
     expect(screen.getByTestId("studio-entry-icon-imageGeneration")).toBeInTheDocument();
     expect(screen.getByTestId("studio-entry-icon-ttsStudio")).toBeInTheDocument();
@@ -153,7 +153,7 @@ describe("MicroAppsSettings", () => {
     );
     expect(screen.getByTestId("studio-entry-capability-notion-basic")).toBeInTheDocument();
     expect(screen.getByTestId("studio-entry-capability-officeSuite-skill")).toBeInTheDocument();
-    expect(screen.getByTestId("studio-entry-capability-newsHub-mcp")).toBeInTheDocument();
+    expect(screen.queryByTestId("studio-entry-capability-newsHub-mcp")).not.toBeInTheDocument();
     expect(screen.getByTestId("studio-entry-capability-mailCenter-mcp")).toBeInTheDocument();
     expect(screen.getByTestId("studio-entry-capability-computerUse-toolkit")).toBeInTheDocument();
     expect(screen.getByTestId("studio-entry-capability-imageGeneration-basic")).toBeInTheDocument();

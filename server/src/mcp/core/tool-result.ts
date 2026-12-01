@@ -833,37 +833,6 @@ export const projectToolEvidence = (
     });
   }
 
-  if (definition.id === "news_search" && typeof result.query === "string" && Array.isArray(result.results)) {
-    const results = result.results.filter(asRecord);
-    const topFindings = results.slice(0, 5).map((item) =>
-      textPreview([item.title, item.snippet].filter((part) => typeof part === "string").join(": "), 180),
-    );
-    return baseEvidence({
-      result,
-      isError: normalized.isError,
-      actionTaken: `Searched the web for "${result.query}".`,
-      facts: [
-        `query=${result.query}`,
-        `resultCount=${results.length}`,
-        ...(typeof result.provider === "string" ? [`provider=${result.provider}`] : []),
-        ...topFindings,
-      ],
-      gaps: results.length === 0 ? ["No web results were returned."] : undefined,
-      data: {
-        kind: "web_search",
-        query: result.query,
-        resultCount: results.length,
-        topFindings,
-        citationsPreview: results.slice(0, 5).map((item) => ({
-          title: typeof item.title === "string" ? textPreview(item.title, 180) : "",
-          link: typeof item.link === "string" ? item.link : "",
-        })),
-        ...(typeof result.provider === "string" ? { provider: result.provider } : {}),
-        ...(typeof result.capabilityId === "string" ? { capabilityId: result.capabilityId } : {}),
-      },
-    });
-  }
-
   if (definition.id === "terminal" || definition.id === "terminal_session") {
     const exitCode = typeof result.exitCode === "number" || result.exitCode === null ? result.exitCode : null;
     const timedOut = result.timedOut === true;

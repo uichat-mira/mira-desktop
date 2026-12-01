@@ -76,7 +76,6 @@ Registry
 ### Search
 
 - `web_search`：公共互联网，Tavily / SearXNG 由受信任配置选择；
-- `news_search`：本地 News Hub 缓存，不是实时公网搜索。
 
 ### Terminal
 

@@ -99,11 +99,10 @@ MicroApps product hub
 
 ## 3. 严格 MicroApp Registry
 
-当前 `MicroAppType` 只有七种：
+当前 `MicroAppType` 只有六种：
 
 ```text
 knowledge_query
-news_hub
 image_generation
 computer_use
 tts
@@ -120,7 +119,7 @@ evolving_knowledge
 - `bindingSchema`；
 - `invoke(...)`。
 
-数据库会为七种 definition 建立 seed，但 seed 的 `enabled=true` 只表示定义启用，不表示对应领域 Runtime、外部连接或 Agent access 已经 ready。
+数据库会为六种 definition 建立 seed，但 seed 的 `enabled=true` 只表示定义启用，不表示对应领域 Runtime、外部连接或 Agent access 已经 ready。
 
 ## 4. 当前唯一真实的 Integration MicroAPP
 
@@ -155,7 +154,6 @@ Integration API 当前也只公开 `knowledge_query` 的列表、启停、Access
 
 | Definition | 产品 / Runtime 当前事实 | Integration invoke |
 | --- | --- | --- |
-| `news_hub` | 有来源配置、抓取、TTL、去重、本地持久化、列表与搜索；可通过 `news_search` 进入 Harness | 未实现 |
 | `image_generation` | 有 Provider 配置、持久任务、实时进度、Artifact、OpenAI-compatible 与 ComfyUI Studio | 未实现 |
 | `computer_use` | 有 managed browser runtime 与其运行时管理 Studio、结构化原子 Browser tools、审批；Manual Debug 已退役 | 未实现 |
 | `tts` | 有 Windows、Piper、GPT-SoVITS、API Provider、参考音频与合成 Artifact | 未实现 |
@@ -228,20 +226,9 @@ Integration API 当前也只公开 `knowledge_query` 的列表、启停、Access
 - GPT-SoVITS 当前依赖用户已启动的本地上游；
 - `tts` definition 不承接外部 AccessPoint invocation。
 
-### News Hub
+### 已退役的本地观澜
 
-当前已经成立：
-
-- 多来源配置与拉取；
-- TTL、来源状态、去重和本地持久化；
-- overview、refresh 和查询；
-- `news_search` 读取本地 News Hub 缓存。
-
-当前边界：
-
-- `news_search` 不等于实时公网 `web_search`；
-- 页面刷新和纯读取 Tool 的语义必须分开；
-- `news_hub` definition 不承接外部 AccessPoint invocation。
+DSK-021：本地资讯服务、专属 Tool 和 MicroApp definition 已移除；既有本地数据不迁移、不清除。云端观澜独立于 Desktop。
 
 ### CodeGraph Studio
 
@@ -270,7 +257,7 @@ Integration API 当前也只公开 `knowledge_query` 的列表、启停、Access
 
 ## 7. 产品中心中不属于 strict registry 的能力
 
-以下入口出现在 MicroApps Hub，但不是当前七种 `MicroAppDefinition`：
+以下入口出现在 MicroApps Hub，但不是当前六种 `MicroAppDefinition`：
 
 ### Mail Center
 
@@ -298,7 +285,7 @@ Product Studio
 + Skill-private Runtime
 ```
 
-而不是七种 Integration MicroApp definition 之一。
+而不是六种 Integration MicroApp definition 之一。
 
 ### GitHub
 

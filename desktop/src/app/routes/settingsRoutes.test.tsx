@@ -45,9 +45,6 @@ vi.mock("@/features/Settings/pages/MicroApps/Detail", () => ({
 vi.mock("@/features/Settings/pages/MicroApps/Notion", () => ({
   default: () => <div data-testid="notion-micro-app-page">notion-micro-app-page</div>,
 }));
-vi.mock("@/features/Settings/pages/MicroApps/NewsHub", () => ({
-  default: () => <div data-testid="news-hub-page">news-hub-page</div>,
-}));
 vi.mock("@/features/Settings/pages/MicroApps/ImageGeneration", () => ({
   default: () => <div data-testid="image-generation-studio-page">image-generation-studio-page</div>,
 }));
@@ -166,32 +163,15 @@ describe("settings routes", () => {
     ).toBeInTheDocument();
   });
 
-  it("includes the news hub route under the micro apps path", () => {
+  it("does not include the retired news hub route under the micro apps path", () => {
     const microAppsRoute = settingsRoutes.find((route) => route.path === "micro-apps");
     expect(
       microAppsRoute?.children?.some(
         (route) => route.path === "news-hub",
       ),
-    ).toBe(true);
+    ).toBe(false);
   });
 
-  it("mounts the news hub page at /settings/micro-apps/news-hub", () => {
-    const router = createMemoryRouter(
-      [
-        {
-          path: "/settings",
-          children: settingsRoutes,
-        },
-      ],
-      {
-        initialEntries: ["/settings/micro-apps/news-hub"],
-      },
-    );
-
-    render(<RouterProvider router={router} />);
-
-    expect(screen.getByTestId("news-hub-page")).toBeInTheDocument();
-  });
 
 
   it("mounts the Notion micro app at /settings/micro-apps/notion", () => {
