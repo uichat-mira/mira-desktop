@@ -1,6 +1,8 @@
 import type Database from "better-sqlite3";
 
-// DSK-024: explicit administrative cleanup, never invoked during normal startup.
+// DSK-024: one-time upgrade migration. No migration ledger is necessary:
+// absent retired objects are the completion condition. Remove this migration
+// once pre-retirement databases are no longer supported for direct upgrades.
 // Children precede parents. All table names are an exact retired-domain allowlist.
 const retiredTables = [
   "mail_messages",
@@ -14,7 +16,7 @@ const retiredTables = [
 ] as const;
 const retiredTypes = ["news_hub", "codegraph"] as const;
 
-export const cleanRetiredDesktopData = (db: Database.Database) => {
+export const migrateRetiredDesktopData = (db: Database.Database) => {
   if (db.pragma("foreign_keys", { simple: true }) !== 1) {
     throw new Error("Retirement cleanup requires foreign_keys=ON");
   }
@@ -22,8 +24,18 @@ export const cleanRetiredDesktopData = (db: Database.Database) => {
     "SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = ?",
   ).get(name));
   const types = [...retiredTypes];
-  const hasDefinitions = exists("micro_app_definitions");
+  const hasRetiredRows = (table: string, column: string) =>
+    exists(table) && Boolean(db.prepare(
+      "SELECT 1 FROM " + table + " WHERE " + column + " IN (?, ?) LIMIT 1",
+    ).get(...types));
   return db.transaction(() => {
+    const hasDefinitions = exists("micro_app_definitions");
+    if (!retiredTables.some(exists) &&
+        !hasRetiredRows("micro_app_definitions", "type") &&
+        !hasRetiredRows("micro_app_provider_configs", "app") &&
+        !hasRetiredRows("micro_app_capability_bindings", "micro_app_code")) {
+      return { droppedTables: [], removedDefinitions: 0, removedBindings: 0 };
+    }
     const allTables = db.prepare("SELECT name FROM sqlite_master WHERE type = 'table'").all() as Array<{ name: string }>;
     const targets = new Set<string>(retiredTables);
     const quote = (name: string) => '"' + name.replaceAll('"', '""') + '"';

@@ -1,7 +1,5 @@
 # Mira Agent Core Benchmark v0.1 — Cross-calibration
 
-> 历史说明（DSK-024）：此处保留当时的设计/校准证据，不代表当前内置能力。五项退役后的现行工具和连接器以 TOOL_CURRENT_TRUTH、MICROAPP_CURRENT_TRUTH 为准；不得据此重新启用退役模块。
-
 Issue: #220  
 Frozen case-set version: `core-v0.1`  
 Final freeze base: `dev@772aae996cac1d3e4d25747923434f0220c0059c`  

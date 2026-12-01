@@ -2,7 +2,7 @@ import fs from "node:fs";
 import Database from "better-sqlite3";
 import { describe, expect, it } from "vitest";
 import { createTimestampedTestArtifactPath } from "@/test-support/artifacts.js";
-import { cleanRetiredDesktopData } from "./retired-desktop-cleanup.js";
+import { migrateRetiredDesktopData } from "./retired-desktop-cleanup.js";
 
 const fixture = fs.readFileSync(new URL("./__fixtures__/retired-desktop-schema.sql", import.meta.url), "utf8");
 const openFixture = () => {
@@ -34,12 +34,12 @@ const openFixture = () => {
 };
 const tables = (db: Database.Database) => db.prepare("SELECT name FROM sqlite_master WHERE type='table' ORDER BY name").pluck().all();
 
-describe("DSK-024 explicit retirement cleanup", () => {
+describe("DSK-024 one-time retirement migration", () => {
   it("drops only the eight legacy tables, their indexes and retired bindings; repeated execution is a no-op", () => {
     const db = openFixture();
     try {
       const before = tables(db);
-      const result = cleanRetiredDesktopData(db);
+      const result = migrateRetiredDesktopData(db);
       expect(result.droppedTables).toHaveLength(8);
       expect(result.removedDefinitions).toBe(2);
       expect(result.removedBindings).toBe(3);
@@ -56,7 +56,10 @@ describe("DSK-024 explicit retirement cleanup", () => {
       }
       expect(db.pragma("foreign_key_check")).toEqual([]);
       expect(db.pragma("integrity_check", {simple:true})).toBe("ok");
-      expect(cleanRetiredDesktopData(db)).toEqual({droppedTables:[],removedDefinitions:0,removedBindings:0});
+      // An unrelated inbound FK would reject a real cleanup. Once migrated,
+      // the absent-target fast path must skip the expensive migration checks.
+      db.exec("CREATE TABLE post_upgrade(id TEXT PRIMARY KEY, definition_id TEXT REFERENCES micro_app_definitions(id))");
+      expect(migrateRetiredDesktopData(db)).toEqual({droppedTables:[],removedDefinitions:0,removedBindings:0});
     } finally { db.close(); }
   });
 
@@ -65,7 +68,7 @@ describe("DSK-024 explicit retirement cleanup", () => {
     try {
       db.exec("CREATE TABLE unexpected_shared(id TEXT PRIMARY KEY, mail_id TEXT REFERENCES mail_accounts(id) ON DELETE CASCADE); INSERT INTO unexpected_shared VALUES ('keep','a')");
       const before = tables(db);
-      expect(() => cleanRetiredDesktopData(db)).toThrow(/Unexpected foreign key/);
+      expect(() => migrateRetiredDesktopData(db)).toThrow(/Unexpected foreign key/);
       expect(tables(db)).toEqual(before);
       expect(db.prepare("SELECT id FROM unexpected_shared").pluck().all()).toEqual(["keep"]);
       expect(db.prepare("SELECT COUNT(*) FROM micro_app_definitions").pluck().get()).toBe(4);
@@ -76,7 +79,7 @@ describe("DSK-024 explicit retirement cleanup", () => {
     const db = new Database(createTimestampedTestArtifactPath("db", "retirement-fresh", ".sqlite"));
     try {
       db.pragma("foreign_keys = ON");
-      expect(cleanRetiredDesktopData(db)).toEqual({droppedTables:[],removedDefinitions:0,removedBindings:0});
+      expect(migrateRetiredDesktopData(db)).toEqual({droppedTables:[],removedDefinitions:0,removedBindings:0});
       expect(tables(db)).toEqual([]);
     } finally { db.close(); }
   });

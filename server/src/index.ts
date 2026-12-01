@@ -92,7 +92,8 @@ import { managedMediaCleanupService } from "@/services/managed-media-cleanup.ser
 import { microAppCapabilityBindingsRepository } from "@/db/repositories/micro-app-capability-bindings.repository.js";
 import { ttsRefAudiosRepository } from "@/db/repositories/tts-ref-audios.repository.js";
 import { ttsRefAudioBindingsRepository } from "@/db/repositories/tts-ref-audio-bindings.repository.js";
-import { initializeVectorStore } from "@/db";
+import { getSqlite, initializeVectorStore } from "@/db";
+import { migrateRetiredDesktopData } from "@/db/retired-desktop-cleanup.js";
 import CONFIG from "@/config";
 import { isAuthExemptPath, OPENAPI_PUBLIC_TAGS } from "@/config/public-api.js";
 import { getLoggerConfig } from "@/logger";
@@ -548,6 +549,10 @@ const setupDatabase = async () => {
   evaluationService.initializePersistence();
 
   const vectorStoreHealth = initializeVectorStore();
+  const retirement = migrateRetiredDesktopData(getSqlite());
+  if (retirement.droppedTables.length || retirement.removedDefinitions || retirement.removedBindings) {
+    app.log.info(retirement, "Retired desktop database objects migrated");
+  }
   if (vectorStoreHealth.ok) {
     app.log.info(
       {
