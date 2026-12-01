@@ -10,7 +10,6 @@ Doc Type: current-contract
 Canonical: true
 Related:
   - ../../README.md
-  - local-model-packaging.md
   - terminal-dev-runtime.md
   - ../developments/release-management.md
   - ../../scripts/build-dist.js
@@ -125,11 +124,9 @@ R2_PUBLIC_BASE_URL
 
 Windows 公开镜像：`${R2_PUBLIC_BASE_URL}/mira/latest/<asset-name>`；Intel macOS 镜像：`${R2_PUBLIC_BASE_URL}/mira/macos-intel/latest/<asset-name>`；Apple Silicon macOS 镜像：`${R2_PUBLIC_BASE_URL}/mira/macos-arm64/latest/<asset-name>`。离线发布校验回归：`node --test scripts/release/verify-release-mirror.test.mjs`。
 
-## 本地模型资源
+## Embedding / Rerank
 
-本地 embedding / rerank 模型包、`onnxruntime-web` WASM runtime、Electron resources 复制、首启解压和 checksum 校验规则，见：
-
-- `local-model-packaging.md`
+DSK-023：构建不再下载、归档或携带内置 Embedding/Rerank 模型与 WASM runtime。Piper 独立语音运行时不受影响。
 
 ## Piper 运行时资源
 

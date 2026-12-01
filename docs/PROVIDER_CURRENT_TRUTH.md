@@ -274,24 +274,9 @@ Evaluation Run 的 Faithfulness、Relevance 和 Completeness 当前使用本地�
 
 Rerank 不从 Chat 兼容性推断。只有 Template 明确声明 `rerankAdapter: openai-compatible` 时，Provider Proxy 才会解析 `/rerank` 调用。
 
-## 9. 内置本地模型 Runtime
+## 9. Embedding / Rerank 运行时
 
-Mira 还包含一条不依赖 Provider Connection 的本地 ONNX / WASM 路径：
-
-| role | 内置模型 | 当前状态 |
-| --- | --- | --- |
-| Embedding | `multilingual-e5-small`，384 维 | 内置本地能力 |
-| Rerank | `ms-marco-MiniLM-L-6-v2` | 可选内置能力 |
-
-它们由 Local Model Runtime 加载本地资源，Observation 中使用：
-
-```text
-providerCode: local
-modelConfigId: local:<model-id>
-runtime: onnxruntime-web/wasm
-```
-
-“内置本地能力 ready”和“远程 Embedding/Rerank role 已绑定”是两种不同状态，不能混写。
+DSK-023 退役内置 ONNX/WASM 模型包；知识库通过 Provider Proxy 使用现有 Embedding/Rerank role，不改变模型身份与索引维度约束。
 
 ## 10. Image 与 Voice 的独立配置
 
