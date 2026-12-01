@@ -1,4 +1,5 @@
 const { app, BrowserWindow, dialog, ipcMain, shell, safeStorage, net } = require("electron");
+const { getWindowShellOptions } = require("./window-shell.cjs");
 const path = require("path");
 const fs = require("fs");
 const { spawn, execFileSync } = require("child_process");
@@ -291,6 +292,7 @@ function createWindow() {
     height: 800,
     show: false,
     autoHideMenuBar: true,
+    ...getWindowShellOptions(process.platform),
     webPreferences: {
       preload: path.join(__dirname, "preload.cjs"),
       sandbox: false,

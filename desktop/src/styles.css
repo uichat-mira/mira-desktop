@@ -319,6 +319,31 @@
     height: 100dvh;
   }
 
+  [data-mira-window-platform="darwin"] {
+    --mira-window-chrome-height: 44px;
+  }
+
+  [data-mira-window-platform="win32"] {
+    --mira-window-chrome-height: env(titlebar-area-height, 44px);
+  }
+
+  [data-mira-window-platform="browser"] {
+    --mira-window-chrome-height: 0px;
+  }
+
+  .mira-window-chrome-region {
+    height: var(--mira-window-chrome-height, 0px);
+  }
+
+  .mira-window-drag-region {
+    -webkit-app-region: drag;
+    user-select: none;
+  }
+
+  .mira-window-no-drag {
+    -webkit-app-region: no-drag;
+  }
+
   * {
     scrollbar-width: thin;
     scrollbar-color: rgb(var(--scrollbar-thumb) / var(--scrollbar-thumb-alpha))

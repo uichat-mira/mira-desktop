@@ -2,7 +2,7 @@
 
 Status: Current
 Owner: runtime
-Last verified: 2026-11-19
+Last verified: 2026-12-01
 Layer: raw-source
 Module: Develoments
 Feature: RuntimeArchitecture
@@ -16,6 +16,7 @@ Related:
   - chat-agent-fast-review-2026-06-27.md
   - mcp-marketplace-agent-integration.md
   - multi-agent-execution-truth.md
+  - mira-desktop-workbench-browser-poc.md
 
 ## 单点真相范围
 
@@ -42,6 +43,21 @@ Related:
 | Backend | Fastify bundled Node service |
 | Database | SQLite (`better-sqlite3`) |
 | Workspace | pnpm workspace |
+
+## Desktop Window Shell
+
+Electron Main 持有桌面窗口 Chrome 的平台事实，不由 renderer 模拟系统窗口按钮。
+
+当前实现：
+
+- macOS 使用 `titleBarStyle: "hiddenInset"` 与原生 traffic lights；
+- Windows 使用 `titleBarStyle: "hidden"` + `titleBarOverlay` 保留原生 Window Controls Overlay；
+- renderer 只提供应用自有的可拖 Chrome 区域，Browser Preview 不创建 native window chrome；
+- `AppNavigationRail`、Context Sidebar、Workspace 与 UChat runtime ownership 不因窗口 Chrome 改造而改变。
+
+这层只定义窗口壳与平台窗口控制边界。Workbench Surface Registry、Browser Host、`WebContentsView` 与 Agent Browser capability 仍属于规划 / POC，不是当前产品真相，见 `mira-desktop-workbench-browser-poc.md`。
+
+当前 macOS dev runtime 已可用于人工 Window Shell smoke；Windows 的原生 Snap / maximize / restore 等平台行为必须在 Windows Electron runtime 另行验证，不能由 macOS 结果替代。
 
 ## 运行时边界
 

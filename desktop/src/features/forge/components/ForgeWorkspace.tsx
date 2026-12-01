@@ -153,10 +153,15 @@ export function ForgeWorkspace({
   if (!snapshot || snapshot.projects.length === 0) {
     return (
       <div className="flex h-full min-h-0 flex-col bg-surface-secondary text-text-primary">
-        <header className="flex h-14 shrink-0 items-center justify-between border-b border-border bg-surface-primary px-4 sm:px-6">
+        <header className="mira-window-drag-region flex h-14 shrink-0 items-center gap-3 border-b border-border bg-surface-primary px-4 sm:px-6">
           <div className="flex items-center gap-3">
             {onBackToChat ? (
-              <IconButton ariaLabel="Back to chat" size="sm" onClick={onBackToChat}>
+              <IconButton
+                ariaLabel="Back to chat"
+                className="mira-window-no-drag"
+                size="sm"
+                onClick={onBackToChat}
+              >
                 <ArrowLeft className="h-4 w-4" />
               </IconButton>
             ) : null}
@@ -168,7 +173,7 @@ export function ForgeWorkspace({
               Mira Desktop / Forge
             </span>
           </div>
-          <div className="flex items-center gap-1">
+          <div className="mira-window-no-drag ml-auto flex items-center gap-1">
             {onSwitchView ? (
               <Button size="sm" variant="ghost" onClick={onSwitchView}>
                 <Terminal className="h-4 w-4" />
@@ -216,10 +221,10 @@ export function ForgeWorkspace({
 
   return (
     <div className="flex h-full min-h-0 flex-col bg-surface-secondary text-text-primary">
-      <header className="flex h-14 shrink-0 items-center gap-3 border-b border-border bg-surface-primary px-3 sm:px-5">
+      <header className="mira-window-drag-region flex h-14 shrink-0 items-center gap-3 border-b border-border bg-surface-primary px-3 sm:px-5">
         <IconButton
           ariaLabel="Open project rail"
-          className="md:hidden"
+          className="mira-window-no-drag md:hidden"
           onClick={() => setMobileRailOpen(true)}
         >
           <Menu className="h-4 w-4" />
@@ -227,7 +232,7 @@ export function ForgeWorkspace({
         {onBackToChat ? (
           <IconButton
             ariaLabel="Back to chat"
-            className="hidden md:inline-flex"
+            className="mira-window-no-drag hidden md:inline-flex"
             size="sm"
             onClick={onBackToChat}
           >
@@ -247,7 +252,7 @@ export function ForgeWorkspace({
           )?.name ?? "Workspace"}
         </span>
 
-        <div className="ml-auto flex min-w-0 items-center gap-1">
+        <div className="mira-window-no-drag ml-auto flex min-w-0 items-center gap-1">
           {activeRuntime ? (
             <Button
               size="sm"

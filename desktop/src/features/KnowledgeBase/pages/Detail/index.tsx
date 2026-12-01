@@ -146,11 +146,11 @@ export default function KnowledgeBaseDetail() {
   if (notFound || !document) {
     return (
       <div className="stable-scrollbar mx-auto flex h-full min-h-0 w-full max-w-[1180px] flex-col gap-3 overflow-y-auto px-4 py-4">
-        <div className="shrink-0">
+        <div className="mira-window-drag-region shrink-0">
           <Button
             variant="ghost"
             size="sm"
-            className="w-fit"
+            className="mira-window-no-drag w-fit"
             onClick={backToKnowledgeBase}
           >
             <ArrowLeft className="h-4 w-4" />
@@ -198,15 +198,17 @@ export default function KnowledgeBaseDetail() {
   return (
     <div className="mx-auto flex h-full min-h-0 w-full max-w-[1180px] flex-col gap-3 overflow-hidden px-4 py-4">
       <section className="shrink-0 space-y-2.5">
-        <Button
-          variant="ghost"
-          size="sm"
-          className="w-fit"
-          onClick={backToKnowledgeBase}
-        >
-          <ArrowLeft className="h-4 w-4" />
-          {t("settings.knowledgeBase.actions.backToKnowledgeBase")}
-        </Button>
+        <div className="mira-window-drag-region">
+          <Button
+            variant="ghost"
+            size="sm"
+            className="mira-window-no-drag w-fit"
+            onClick={backToKnowledgeBase}
+          >
+            <ArrowLeft className="h-4 w-4" />
+            {t("settings.knowledgeBase.actions.backToKnowledgeBase")}
+          </Button>
+        </div>
 
         <Card className="p-3.5 shadow-[0_1px_2px_rgba(15,23,42,0.025)]">
           <div className="flex flex-col gap-3">

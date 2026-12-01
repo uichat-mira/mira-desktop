@@ -41,7 +41,7 @@ export function WorkspaceShell({
       style={{
         display: "grid",
         gridTemplateColumns: "256px 1fr",
-        height: "100dvh",
+        height: "100%",
       }}
     >
       <Sidebar showHeader={showSidebarHeader}>
