@@ -1,6 +1,6 @@
-const dashboard = {
-  dashboard: {
-    home: {
+const home = {
+  home: {
+    page: {
       previewLabel: "Dev Preview",
       welcomeBack: "Welcome back, {{username}}",
       enterChat: "Enter Chat",
@@ -18,4 +18,4 @@ const dashboard = {
   },
 } as const;
 
-export default dashboard;
+export default home;

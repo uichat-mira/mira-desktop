@@ -28,7 +28,6 @@ import {
 } from "@/microapps/image-generation/index.js";
 import { createMailCenterService } from "@/microapps/mail-center/index.js";
 import { createNewsHubService } from "@/microapps/news-hub/index.js";
-import { resetDashboardNewsSummaryCache } from "@/dashboard/dashboard-service.js";
 import {
   createCodeGraphStudioService,
   setActiveCodeGraphStudioService,
@@ -62,7 +61,6 @@ import wecomRoute from "@/routes/integrations/wecom.js";
 import agentRoute from "@/agent/routes.js";
 import mcpRoutes from "@/mcp/routes.js";
 import webbridgeRoute from "@/routes/webbridge.js";
-import dashboardController from "@/dashboard/dashboard-controller.js";
 import {
   initializeExternalMcpDatabase,
   registerAllExternalMcpCapabilities,
@@ -295,9 +293,7 @@ const computerUseRuntimeService = {
 };
 
 const mailCenterService = createMailCenterService();
-const newsHubService = createNewsHubService({
-  onContentChanged: resetDashboardNewsSummaryCache,
-});
+const newsHubService = createNewsHubService();
 const codeGraphStudioService = createCodeGraphStudioService({
   getCapabilityRegistrationState: () =>
     Boolean(getToolImplementation("codebase_explore")),
@@ -512,7 +508,6 @@ const setupRoutes = async () => {
   await app.register(mcpRoutes);
   await app.register(webbridgeRoute);
   await app.register(forgeRoutes);
-  await app.register(dashboardController, { newsHubService, mailCenterService });
 };
 
 const setupDatabase = async () => {

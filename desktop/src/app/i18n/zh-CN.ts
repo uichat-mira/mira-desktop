@@ -98,7 +98,6 @@ const app = {
       forge: "淬行",
       remoteAccess: "远程连接",
       cloudAccount: "云账号",
-      dashboard: "工作台",
       extensions: "扩展",
       capabilities: "能力",
       connectors: "连接器",

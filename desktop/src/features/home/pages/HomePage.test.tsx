@@ -35,7 +35,7 @@ describe("HomePage", () => {
 
   it("renders the authenticated runtime overview", () => {
     render(<HomePage />);
-    expect(screen.getByText("dashboard.home.welcomeBack:Mira")).toBeInTheDocument();
+    expect(screen.getByText("home.page.welcomeBack:Mira")).toBeInTheDocument();
     expect(screen.getByText("http://127.0.0.1:3000")).toBeInTheDocument();
     expect(screen.getByText("database offline")).toBeInTheDocument();
     expect(screen.getByText(/Electron/)).toBeInTheDocument();
@@ -44,9 +44,9 @@ describe("HomePage", () => {
   it("navigates to chat/settings and logs out", async () => {
     const user = userEvent.setup();
     render(<HomePage />);
-    await user.click(screen.getByRole("button", { name: "dashboard.home.enterChat" }));
-    await user.click(screen.getByRole("button", { name: "dashboard.home.checkSettings" }));
-    await user.click(screen.getByRole("button", { name: "dashboard.home.logout" }));
+    await user.click(screen.getByRole("button", { name: "home.page.enterChat" }));
+    await user.click(screen.getByRole("button", { name: "home.page.checkSettings" }));
+    await user.click(screen.getByRole("button", { name: "home.page.logout" }));
     expect(navigate).toHaveBeenNthCalledWith(1, "/chat");
     expect(navigate).toHaveBeenNthCalledWith(2, "/settings/general");
     expect(logout).toHaveBeenCalledOnce();

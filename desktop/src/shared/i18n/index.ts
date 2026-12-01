@@ -5,8 +5,8 @@ import zhCN from "./zh-CN";
 import enUS from "./en-US";
 
 /* ── Feature-level i18n shards ─────────────────────────────── */
-import dashboardZh from "@/features/dashboard/i18n/zh-CN";
-import dashboardEn from "@/features/dashboard/i18n/en-US";
+import homeZh from "@/features/home/i18n/zh-CN";
+import homeEn from "@/features/home/i18n/en-US";
 import chatPendingZh from "@/features/chat/i18n/zh-CN";
 import chatPendingEn from "@/features/chat/i18n/en-US";
 import settingsPendingZh from "@/features/Settings/i18n/zh-CN";
@@ -65,7 +65,7 @@ const baseResources = {
 
 const shards = {
   "zh-CN": [
-    dashboardZh,
+    homeZh,
     chatPendingZh,
     settingsPendingZh,
     remoteAccessZh,
@@ -77,7 +77,7 @@ const shards = {
     uiZh,
   ],
   "en-US": [
-    dashboardEn,
+    homeEn,
     chatPendingEn,
     settingsPendingEn,
     remoteAccessEn,

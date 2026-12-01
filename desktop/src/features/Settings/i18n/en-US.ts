@@ -52,7 +52,6 @@ const settingsPending = {
       general: "General",
       personalization: "Personalization",
       tailscaleRemoteAccess: "Tailscale Remote Access",
-      dashboard: "Dashboard",
       model: "Model",
       knowledgeBase: "Knowledge Base",
       roles: "Roles",

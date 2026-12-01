@@ -32,19 +32,19 @@ function HomePage() {
     () => [
       {
         key: "backend",
-        label: t("dashboard.home.backendService"),
+        label: t("home.page.backendService"),
         status: backendState.status,
         value: backendSummary,
       },
       {
         key: "database",
-        label: t("dashboard.home.databaseConnection"),
+        label: t("home.page.databaseConnection"),
         status: databaseState.status,
         value: databaseState.detail,
       },
       {
         key: "runtime",
-        label: t("dashboard.home.runtime"),
+        label: t("home.page.runtime"),
         status: backendState.status,
         value: runtimeSummary,
       },
@@ -70,17 +70,17 @@ function HomePage() {
           <div className="px-8 py-10 sm:px-10 sm:py-11">
             <div className="max-w-3xl">
               <div className="text-caption text-primary">
-                {t("dashboard.home.previewLabel")}
+                {t("home.page.previewLabel")}
               </div>
 
               <h1 className="mt-4 text-[34px] font-semibold leading-[1.18] text-text-primary sm:text-[38px]">
-                {t("dashboard.home.welcomeBack", {
+                {t("home.page.welcomeBack", {
                   username: session.user.username,
                 })}
               </h1>
 
               <p className="mt-4 max-w-2xl text-[15px] leading-7 text-text-secondary">
-                {t("dashboard.home.subtitle")}
+                {t("home.page.subtitle")}
               </p>
 
               <div className="mt-8 flex flex-wrap gap-3">
@@ -90,7 +90,7 @@ function HomePage() {
                   onClick={() => navigate("/chat")}
                   className="min-w-[112px]"
                 >
-                  {t("dashboard.home.enterChat")}
+                  {t("home.page.enterChat")}
                 </Button>
                 <Button
                   variant="secondary"
@@ -99,7 +99,7 @@ function HomePage() {
                   className="min-w-[112px]"
                 >
                   <Settings className="h-4 w-4" />
-                  {t("dashboard.home.checkSettings")}
+                  {t("home.page.checkSettings")}
                 </Button>
                 <Button
                   variant="secondary"
@@ -108,7 +108,7 @@ function HomePage() {
                   className="min-w-[112px]"
                 >
                   <ArrowRight className="h-4 w-4" />
-                  {t("dashboard.home.logout")}
+                  {t("home.page.logout")}
                 </Button>
               </div>
             </div>

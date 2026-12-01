@@ -99,7 +99,6 @@ const app = {
       forge: "Forge",
       remoteAccess: "Remote connection",
       cloudAccount: "Cloud Account",
-      dashboard: "Workbench",
       extensions: "Extensions",
       capabilities: "Capabilities",
       connectors: "Connectors",

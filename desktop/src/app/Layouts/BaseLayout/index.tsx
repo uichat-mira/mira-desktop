@@ -6,7 +6,6 @@ import {
   ChatRouteModelConfigRefresher,
 } from "./chatRuntime";
 import { SettingsWorkspace } from "./SettingsWorkspace";
-import { DashboardWorkspace } from "./DashboardWorkspace";
 
 /**
  * AppWorkspaceLayout is the authenticated shell that orchestrates long-lived
@@ -16,14 +15,12 @@ import { DashboardWorkspace } from "./DashboardWorkspace";
 function AppWorkspaceLayout() {
   const location = useLocation();
   const isSettingsRoute = location.pathname.startsWith("/settings");
-  const isDashboardRoute = location.pathname === "/dashboard";
 
   return (
     <>
       <ChatRouteModelConfigRefresher />
-      <ChatWorkspace visible={!isSettingsRoute && !isDashboardRoute} />
+      <ChatWorkspace visible={!isSettingsRoute} />
       <SettingsWorkspace visible={isSettingsRoute} />
-      <DashboardWorkspace visible={isDashboardRoute} />
     </>
   );
 }

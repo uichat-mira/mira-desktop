@@ -53,7 +53,6 @@ const settingsPending = {
       general: "通用",
       personalization: "个性化",
       tailscaleRemoteAccess: "Tailscale 远程连接",
-      dashboard: "工作台",
       model: "模型设置",
       knowledgeBase: "知识库",
       roles: "角色",

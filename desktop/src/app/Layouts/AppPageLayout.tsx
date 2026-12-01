@@ -3,7 +3,7 @@ import Header from "@/app/Layouts/PageHeader";
 /**
  * Page gutter for the app-level page shell. Keep this as the single source of
  * truth so every page shares the same horizontal rhythm instead of overriding
- * per page. Mirrors the former dashboard override, which was the correct value.
+ * per page.
  */
 export const PAGE_GUTTER_CLASS = "px-5 sm:px-6 xl:px-8";
 

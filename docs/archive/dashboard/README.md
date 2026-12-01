@@ -1,15 +1,17 @@
 ---
-status: current
+status: archived
 owner: dashboard
 last_verified: 2026-08-01
 layer: api
 module: Dashboard
 feature: WeatherWidget
-doc_type: current-contract
-canonical: true
+doc_type: historical
+canonical: false
 ---
 
-# Mira 工作台天气数据契约
+# Mira 工作台天气数据契约（历史）
+
+2026-12-01 DSK-020：Dashboard 产品模块及其天气 API 已退役。以下为历史合同，不代表现行能力。
 
 Mira 工作台通过无 `/api` 前缀的后端路由 `GET /dashboard/weather` 获取天气数据。开发环境中的 `/api` 仅由 Vite 代理添加。
 
