@@ -15,7 +15,7 @@ export function ChatApplicationStateBoundary() {
   }
 
   return (
-    <div className="flex h-[100dvh] min-h-0 w-full overflow-hidden bg-surface-secondary">
+    <div className="flex h-full min-h-0 w-full overflow-hidden bg-surface-secondary">
       <AppNavigationRail />
       <div className="flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden">
         <AppChatRuntimeProvider sessionKey={session.user.id}>

@@ -44,7 +44,7 @@ export default function ExtensionAuthorizePage() {
   if (!session) {
     const returnTo = `/oauth/authorize?${searchParams.toString()}`;
     return (
-      <main className="flex min-h-screen items-center justify-center bg-surface-secondary px-4 py-8">
+      <main className="flex min-h-full items-center justify-center bg-surface-secondary px-4 py-8">
         <Card className="w-full max-w-md space-y-5 p-6">
           <div className="flex items-center gap-3">
             <ShieldCheck className="h-7 w-7 text-primary" />
@@ -62,7 +62,7 @@ export default function ExtensionAuthorizePage() {
   }
 
   return (
-    <main className="flex min-h-screen items-center justify-center bg-surface-secondary px-4 py-8">
+    <main className="flex min-h-full items-center justify-center bg-surface-secondary px-4 py-8">
       <Card className="w-full max-w-md space-y-5 p-6">
         <div className="flex items-center gap-3">
           <ShieldCheck className="h-7 w-7 text-primary" />

@@ -2,7 +2,7 @@
 
 Status: Current
 Owner: runtime
-Last verified: 2026-11-19
+Last verified: 2026-12-01
 Layer: raw-source
 Module: Develoments
 Feature: NativeBridge
@@ -31,27 +31,39 @@ renderer 代码是不受信任的。native 能力和 runtime 配置应通过 pre
 
 当前项目使用 HTTP 访问 backend API。IPC 只保留给桌面 / native 能力，以及少量 runtime 信息暴露。
 
-renderer 应通过单一适配层读取 host / runtime 细节，而不是在业务代码里直接分支判断 `window.desktopApi`或 `file:` URL。
+renderer 应通过 shared platform adapter 读取 host / runtime 细节，而不是在业务代码里直接读取 preload globals 或按 `file:` URL 分支。
 
 ## 当前 preload 契约
 
-当前 Electron preload 暴露的核心 runtime 信息包括：
+Electron preload 只暴露具名、按 capability 划分的最小 surface：
 
-- `platform`
-- `isPackaged`
-- `backendUrl`
+- `window.desktopRuntime`
+  - `hostKind`
+  - `platform`
+  - `isPackaged`
+  - `backendUrl`
+- `window.desktopShell`
+  - `openExternal(url)`
+- `window.chujieNative`
+  - `downloadBrowserExtension()`
+  - `installNativeMessagingHost()`
+  - `getNativeMessagingHostStatus()`
+  - `uninstallNativeMessagingHost()`
+- `window.cloudAccount`
+  - Cloud Account 的既有窄能力合同；账号凭据仍只由 Electron Main 持有
+
+`window.desktopApi` legacy runtime bridge 与 `window.electronAPI` generic IPC passthrough 已退役。renderer 不应知道或拼写 `desktop:*` / `cloud-account:*` channel；这些 channel 只是 preload 与 Electron Main 之间的内部实现细节。
 
 Electron 直接暴露 Node 平台值，Windows 为 `win32`、macOS 为
-`darwin`。renderer 使用统一的 `desktopRuntime.platform` 合同。
-
-这类信息用于让 renderer 判断当前运行上下文，但不应把更多业务逻辑堆回 preload。
+`darwin`。renderer 通过 shared platform adapter 消费统一的 `desktopRuntime` 合同；业务代码不直接读取 preload globals。
 
 ### Native Messaging 状态
 
 触界的 Native Messaging Host 是本机集成能力，由桌面壳层检查，不由 renderer 推测或缓存：
 
-- Electron IPC：`desktop:get-native-host-status`
-- renderer 统一通过 `desktopRuntime.getNativeMessagingHostStatus()` 调用
+- preload 内部 IPC：`desktop:get-native-host-status`
+- preload surface：`window.chujieNative.getNativeMessagingHostStatus()`
+- renderer shared adapter：`getNativeMessagingHostStatus()`
 
 返回状态为 `installed`、`not_installed`、`repair_needed` 或 `unsupported`。检查会验证 Chrome 注册表、Native manifest、Host exe 和同目录 `host.mjs`；页面进入、安装和解除注册后都重新读取该状态。
 
@@ -160,7 +172,10 @@ Remote V1 Tailscale pairing and cloud account remain separate.
 ## 当前禁止事项
 
 - renderer 直接访问 Node API
-- 在业务组件里散落读取 `window.desktopApi`
+- 在业务组件里直接读取 `window.desktopRuntime`、`window.desktopShell` 或 `window.chujieNative`；这些能力统一经 shared platform adapter 消费
+- 扩大 `window.cloudAccount` 到非 Cloud Account / Remote Access owning feature；其现有专属 surface 本卡保持不变
+- 暴露 `invoke(channel)` / `send(channel)` / `on(channel)` 这类 generic renderer IPC passthrough
+- renderer 持有或拼写 native IPC channel 字符串
 - 用 IPC 包一层普通 HTTP 路由
 - 把 host / port 常量写死在前端代码里
 

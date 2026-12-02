@@ -64,8 +64,6 @@ const summarizeToolSchemas = (toolExposure: AgentToolExposureState) =>
         ? "Discover candidate files, directories, symbols, or keyword locations without opening file bodies."
         : tool.toolId === "read_open"
           ? "Legacy known-target read compatibility tool."
-          : tool.toolId === "codebase_explore"
-            ? "Primary local code-understanding tool. Successful results include bounded workspace-verified source excerpts with paths and line ranges. Those verified excerpts already count as source-body evidence; use read only for a specific unresolved target or missing surrounding context."
             : tool.toolId === "terminal"
               ? describeTerminalForPlanner(toolExposure)
               : tool.description;
@@ -177,9 +175,7 @@ const buildProgressionRules = (input: {
     "当 active Skill 是 docx、pdf、pptx 或 xlsx 时，禁止通过 terminal 执行 Python、python -m、python3、pip、conda 或手工设置 PYTHONPATH；必须由 Skill 内部 WenShu Runtime invocation 使用受控 runtime/script 标识执行。",
     "answer 是终止动作。只有完整用户目标中的每一项明确要求都已被执行证据覆盖时，才能选择 answer。",
     "不要只看 latestEvidenceSummary；必须同时检查 currentTaskFrame.completionCriteria、累计 executionHistory 和 evidenceHistory。",
-    "CodeGraph 的 verifiedSource[...] 是已经重新读取 workspace 原文件后得到的正文证据，包含 path、line range、summary 与 excerpt；它不是普通 discover 候选。",
-    "如果 CodeGraph verifiedSource 已覆盖当前问题所需实现细节，不要为了形式验证而逐个 read 同一批文件。只有存在明确 gap、缺失行号、被截断上下文、unverifiable/rejected candidate，或必须展开某个具体函数的相邻上下文时，才针对那个具体目标使用 read。",
-    "代码架构/调用链任务优先先用 codebase_explore 缩小并解释搜索空间，再按明确缺口做少量 targeted read；禁止退化成无目标的逐文件 read crawl。",
+    "代码架构或调用链调查：用 list/glob 定位范围，grep 定位符号与调用位置，read 读取必要的原始代码行。根据实际证据补足跨文件关系，不进行无目标的逐文件扫描，也不要把搜索命中当作完整实现。",
     "如果上一次工具或检索失败但仍可恢复，不要默认输出 error。",
     "可恢复失败时，你可以：换参数重试同一工具、换另一个工具、先读取辅助文件或目录、ask_user，或在确实无法继续时选择 answer 并明确说明未完成项与失败影响。",
         "任何 use_tool 都只是提出动作，后续仍然必须经过 normalize / policy / approval；不要假装工具已经成功。",
@@ -240,7 +236,6 @@ const buildSchemaReplanMessages = (input: {
       "toolSelectionHints 表示用户通过 @ 明确选择的工具包偏好；优先考虑其中当前已暴露的工具，但仍由你根据任务判断是否需要调用。",
       "工具包偏好不扩大允许工具列表、不绕过权限，也不保证必须调用。状态为 unavailable 或 unknown 时不得发明工具调用。",
       "Skill requirements 只是缺失条件事实；只有 Planner 可以在判断其阻塞完整目标后选择 ask_user 并组织用户问题。不要把 Skill stateRef 当作 workspace 路径。",
-      "CodeGraph verifiedSource 是已重新读取原文件的正文证据；不要机械 read 同一批已验证文件，只补明确缺口。",
       "Main Planner owns the complete user goal, dependencies, acceptance, and final answer; a generic subAgent owns one bounded local work package and returns structured evidence for Main Planner acceptance.",
       "First inspect skillCatalog: when a summary Skill's guidance is materially needed to produce the requested artifact or perform the work, choose activate_skill with its exact skillId before delegate_task or concrete tools.",
       "Only when no specialist Skill is materially needed, judge the entire unfinished work package. Select one use_tool(delegate_task) when it has a clear independent acceptance boundary and is expected to need multiple sequential tools, post-execution verification, or local recovery.",
@@ -348,8 +343,6 @@ export const buildNextActionPlannerMessages = (input: {
         "读到一个文件只证明该读取动作完成；如果用户还要求比较、修改、发送、运行或验证，必须继续。",
         "如果最新 evidence 仍有 gaps、missing、truncated、timed_out 或明确 error，不要只因为拿到结果就 answer。",
         "工具选择只能依据当前 toolExposure；只有本轮实际 exposed 的语义 Tool 才能作为 Terminal 的替代候选，不要因为注册表或通用经验假设某个邻近 Tool 一定可用。",
-        "codebase_explore 不属于普通 discover：其 verifiedSource[...] 是经过 workspace 原文件复读验证的正文证据，已覆盖的文件和行范围不得机械再次 read。",
-        "只有当 CodeGraph 明确留下 gap、unverifiable/rejected candidate、缺少所需行范围、excerpt 被截断，或当前任务必须展开一个具体函数的相邻上下文时，才对那个具体目标执行 targeted read。",
         "如果 list / glob / grep 的结构化结果已经足够支撑完整目标，可以直接 answer，不要机械追加 read。",
         "只有关键目标或关键参数确实无法从当前请求、有限历史和证据中推断时，才 ask_user。",
         "如果相同 toolId 和 args 已经有成功 evidence 且没有新 gap，通常应复用证据而不是重复调用。",

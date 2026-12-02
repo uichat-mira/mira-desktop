@@ -189,6 +189,8 @@ const inferLifecycle = (relativePath, metadata) => {
   ) return "current";
 
   if (
+    // project-control/ is an evidence archive per its README, even when old cards retain current metadata.
+    normalizedPath.startsWith("project-control/") ||
     normalizedPath.startsWith("archive/") ||
     normalizedPath.includes("/archive/") ||
     historicalStatuses.has(status) ||

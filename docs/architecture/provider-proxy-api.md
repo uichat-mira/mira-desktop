@@ -338,25 +338,9 @@ Provider Template rerankAdapter = openai-compatible
 
 Chat adapter 可用不能替代 Rerank adapter 声明。
 
-## 14. 内置本地模型例外
+## 14. 本地模型运行时退役
 
-Local Embedding / Rerank 不经过 Provider Connection Resolution。
-
-```text
-Local Model Resource
-→ ONNX / WASM Runtime
-→ local model result
-→ Model Call Observation
-```
-
-它使用：
-
-```text
-providerCode = local
-endpoint = local:model-runtime
-```
-
-因此 Provider Proxy 文档中的 Connection、API Key、模型目录同步不适用于该路径。
+DSK-023：Embedding / Rerank 使用 Provider Connection，内置 ONNX/WASM 路径已退役。
 
 ## 15. Observation
 
@@ -454,4 +438,3 @@ providerCode = volcengine
 - `server/src/routes/proxy-provider/`；
 - `server/src/services/shared-nodes/llm.node.ts`；
 - `server/src/services/rag-node-observation.ts`；
-- `server/src/services/local-model-runtime/`。

@@ -167,8 +167,8 @@ The current core profiles are:
 
 Only Tools that are both in a core profile and currently registered create this
 projection. Acceptance placeholders are not core Tools. A registered Tool that
-is outside these profiles (for example GitHub, Mail, News, External Expert,
-Attached Browser, CodeGraph, or an external MCP capability) does not become
+is outside these profiles (for example GitHub, External Expert,
+Attached Browser, or an external MCP capability) does not become
 remotely available merely because it was registered or granted Agent access.
 
 The same core mark is projected as `coreCapability` on

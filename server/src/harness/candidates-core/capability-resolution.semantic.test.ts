@@ -10,29 +10,29 @@ import { createTaskModelCapabilityResolver } from "./capability-resolution.seman
 
 const capabilities = [
   {
-    capabilityId: "news",
-    title: "News",
-    description: "Read general news.",
+    capabilityId: "fixture_document",
+    title: "Document",
+    description: "Read a document.",
     domain: "read",
-    tags: ["news"],
-    toolIds: ["news"],
-    aliases: ["news"],
+    tags: ["fixture_document"],
+    toolIds: ["fixture_document"],
+    aliases: ["fixture_document"],
   },
   {
-    capabilityId: "news_research",
-    title: "News Research",
-    description: "Research and compare news sources.",
+    capabilityId: "fixture_document_search",
+    title: "Document Search",
+    description: "Search and compare document sources.",
     domain: "web_search",
-    tags: ["news", "research"],
-    toolIds: ["news_research"],
-    aliases: ["news_research"],
+    tags: ["fixture_document", "research"],
+    toolIds: ["fixture_document_search"],
+    aliases: ["fixture_document_search"],
   },
 ] as const;
 
 const candidates = [
-  { capabilityId: "news", score: 1, reason: "ambiguous lexical match" },
+  { capabilityId: "fixture_document", score: 1, reason: "ambiguous lexical match" },
   {
-    capabilityId: "news_research",
+    capabilityId: "fixture_document_search",
     score: 1,
     reason: "ambiguous lexical match",
   },
@@ -44,42 +44,42 @@ describe("task-model capability resolver parsing", () => {
   });
 
   it("accepts a single exact candidate id wrapped in punctuation", async () => {
-    taskModel.collectTaskModelText.mockResolvedValue("`news_research`");
+    taskModel.collectTaskModelText.mockResolvedValue("`fixture_document_search`");
     const resolver = createTaskModelCapabilityResolver(capabilities);
 
     await expect(
-      resolver({ query: "research the news", candidates }),
-    ).resolves.toBe("news_research");
+      resolver({ query: "search documents", candidates }),
+    ).resolves.toBe("fixture_document_search");
   });
 
   it("does not substring-match a sibling id when multiple candidate ids appear", async () => {
     taskModel.collectTaskModelText.mockResolvedValue(
-      "news_research is better than news",
+      "fixture_document_search is better than fixture_document",
     );
     const resolver = createTaskModelCapabilityResolver(capabilities);
 
     await expect(
-      resolver({ query: "research the news", candidates }),
+      resolver({ query: "search documents", candidates }),
     ).resolves.toBeUndefined();
   });
 
   it("rejects explanatory prose even when it mentions only one candidate id", async () => {
     taskModel.collectTaskModelText.mockResolvedValue(
-      "NONE; news_research is not appropriate",
+      "NONE; fixture_document_search is not appropriate",
     );
     const resolver = createTaskModelCapabilityResolver(capabilities);
 
     await expect(
-      resolver({ query: "show news", candidates }),
+      resolver({ query: "show document", candidates }),
     ).resolves.toBeUndefined();
   });
 
   it("matches the short sibling only when that exact id is the sole candidate token", async () => {
-    taskModel.collectTaskModelText.mockResolvedValue("news");
+    taskModel.collectTaskModelText.mockResolvedValue("fixture_document");
     const resolver = createTaskModelCapabilityResolver(capabilities);
 
     await expect(
-      resolver({ query: "show news", candidates }),
-    ).resolves.toBe("news");
+      resolver({ query: "show document", candidates }),
+    ).resolves.toBe("fixture_document");
   });
 });
