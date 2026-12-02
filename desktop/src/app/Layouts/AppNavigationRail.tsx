@@ -366,7 +366,7 @@ export function AppNavigationRail() {
   return (
     <nav
       aria-label={t("app.navigation.primary")}
-      className="flex h-[100dvh] w-[52px] shrink-0 flex-col items-center bg-surface-tertiary"
+      className="flex h-full w-[52px] shrink-0 flex-col items-center bg-surface-tertiary"
     >
       <WindowChromeRegion className="w-full" />
       <div className="flex min-h-0 w-full flex-1 flex-col items-center border-r border-border/70 px-1.5 pb-3">

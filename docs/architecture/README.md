@@ -2,7 +2,7 @@
 
 Status: Current
 Owner: runtime
-Last verified: 2026-12-01
+Last verified: 2026-12-02
 Layer: raw-source
 Module: Develoments
 Feature: RuntimeArchitecture
@@ -50,14 +50,15 @@ Electron Main 持有桌面窗口 Chrome 的平台事实，不由 renderer 模拟
 
 当前实现：
 
-- macOS 使用 `titleBarStyle: "hiddenInset"` 与原生 traffic lights；
-- Windows 使用 `titleBarStyle: "hidden"` + `titleBarOverlay` 保留原生 Window Controls Overlay；
-- renderer 只提供应用自有的可拖 Chrome 区域，Browser Preview 不创建 native window chrome；
+- macOS 使用 `titleBarStyle: "hiddenInset"` 与原生 traffic lights；各 Surface 在顶部保留局部 traffic-light clearance，业务内容从其下方开始；
+- Windows 使用 `titleBarStyle: "hidden"` + `titleBarOverlay` 保留原生 Window Controls Overlay；App Shell 持有唯一一条全宽顶部 drag band，右侧保留系统最小化 / 最大化 / 关闭按钮，品牌区与业务 Surface 均为普通内容区，不再承担窗口拖拽；
+- Windows 顶部 drag band 与应用内容之间使用主题 border token 绘制底部分隔线；
+- Browser Preview 不创建 native window chrome；
 - `AppNavigationRail`、Context Sidebar、Workspace 与 UChat runtime ownership 不因窗口 Chrome 改造而改变。
 
 这层只定义窗口壳与平台窗口控制边界。Workbench Surface Registry、Browser Host、`WebContentsView` 与 Agent Browser capability 仍属于规划 / POC，不是当前产品真相，见 `mira-desktop-workbench-browser-poc.md`。
 
-当前 macOS dev runtime 已可用于人工 Window Shell smoke；Windows 的原生 Snap / maximize / restore 等平台行为必须在 Windows Electron runtime 另行验证，不能由 macOS 结果替代。
+当前 macOS 与 Windows dev runtime 均已用于 Window Shell 实机验证。Windows 已验证原生 WCO 呈现与平台布局分流；如发布验收要求逐项证明 minimize / maximize / restore / Snap 等原生行为，仍需单独记录对应 Windows runtime smoke 证据。
 
 ## 运行时边界
 

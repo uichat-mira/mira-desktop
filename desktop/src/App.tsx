@@ -15,13 +15,19 @@ function App() {
 
   return (
     <div
-      className="relative h-[100dvh] min-h-0 w-full overflow-hidden"
+      className="relative flex h-[100dvh] min-h-0 w-full flex-col overflow-hidden"
       data-mira-window-platform={runtime.hostKind === "electron" ? runtime.platform : "browser"}
     >
-      {!usesAuthenticatedWindowShell ? (
-        <WindowChromeRegion className="absolute inset-x-0 top-0 z-50" />
-      ) : null}
-      <Outlet />
+      <WindowChromeRegion
+        variant="global"
+        className="w-full bg-surface-tertiary"
+      />
+      <div className="relative min-h-0 flex-1 overflow-hidden">
+        {!usesAuthenticatedWindowShell ? (
+          <WindowChromeRegion className="absolute inset-x-0 top-0 z-50" />
+        ) : null}
+        <Outlet />
+      </div>
     </div>
   );
 }
