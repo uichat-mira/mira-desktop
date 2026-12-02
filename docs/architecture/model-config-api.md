@@ -2,7 +2,7 @@
 
 Status: Current
 Owner: runtime
-Last verified: 2026-06-26
+Last verified: 2026-12-01
 Layer: raw-source
 Module: ModelSetting
 Feature: ModelConfig
@@ -32,10 +32,10 @@ http://<backend-host>:<backend-port>
 /api/models -> backend /models
 ```
 
-生产态 renderer 直接通过 `window.desktopApi.backendUrl` 调用：
+生产态 renderer 通过 shared request/runtime adapter 调用；`getApiBaseUrl()` 从 `desktopRuntime` preload contract 解析 Electron base URL：
 
 ```text
-${window.desktopApi.backendUrl}/models
+getApiBaseUrl() + "/models"
 ```
 
 ## 路由列表
@@ -170,7 +170,7 @@ baseURL = /api
 生产态：
 
 ```text
-baseURL = window.desktopApi.backendUrl
+baseURL = getApiBaseUrl()
 ```
 
 所以 feature 代码里应只写路由 path：

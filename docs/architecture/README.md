@@ -76,7 +76,7 @@ renderer 不应直接持有 native 或 Node 级能力真相。
 - 开发态 renderer 请求使用 `/api/...`
 - `/api` 只是 Vite proxy 前缀
 - backend route 本身不带 `/api`
-- 生产态 renderer 通过 `window.desktopApi.backendUrl` 访问 backend
+- 生产态 renderer 通过 shared request/runtime adapter 访问 backend；Electron base URL 来自 `window.desktopRuntime.backendUrl`
 - backend host / port 统一来自 `runtime.config.cjs`
 
 ## 进程模型

@@ -2,7 +2,7 @@
 
 Status: Current
 Owner: runtime
-Last verified: 2026-06-26
+Last verified: 2026-12-01
 Layer: raw-source
 Module: Develoments
 Feature: RequestWrapper
@@ -19,7 +19,7 @@ Related:
 
 - Feature code uses backend route paths such as `/login`, `/me`, `/models`.
 - Development base URL is `/api`.
-- Production base URL is `window.desktopApi.backendUrl`.
+- Production base URL is resolved by `getApiBaseUrl()` from the `desktopRuntime` preload contract.
 - The backend never exposes `/api` routes.
 - Do not hardcode backend host or port in renderer code.
 
