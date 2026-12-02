@@ -319,20 +319,33 @@
     height: 100dvh;
   }
 
+  /* macOS clears traffic lights inside each surface; Windows owns one
+     full-width WCO drag band at the App shell level. */
   [data-mira-window-platform="darwin"] {
     --mira-window-chrome-height: 44px;
+    --mira-window-global-chrome-height: 0px;
   }
 
   [data-mira-window-platform="win32"] {
-    --mira-window-chrome-height: env(titlebar-area-height, 44px);
+    --mira-window-chrome-height: 0px;
+    --mira-window-global-chrome-height: env(titlebar-area-height, 44px);
   }
 
   [data-mira-window-platform="browser"] {
     --mira-window-chrome-height: 0px;
+    --mira-window-global-chrome-height: 0px;
   }
 
   .mira-window-chrome-region {
     height: var(--mira-window-chrome-height, 0px);
+  }
+
+  .mira-window-global-chrome-region {
+    height: var(--mira-window-global-chrome-height, 0px);
+  }
+
+  [data-mira-window-platform="win32"] .mira-window-global-chrome-region {
+    border-bottom: 1px solid rgb(var(--color-border) / 0.7);
   }
 
   .mira-window-drag-region {
@@ -341,6 +354,10 @@
   }
 
   .mira-window-no-drag {
+    -webkit-app-region: no-drag;
+  }
+
+  [data-mira-window-platform="win32"] .mira-window-brand-region {
     -webkit-app-region: no-drag;
   }
 

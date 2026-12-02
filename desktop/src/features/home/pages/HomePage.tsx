@@ -65,7 +65,7 @@ function HomePage() {
   }
 
   return (
-    <div className="flex min-h-screen flex-col bg-surface-secondary">
+    <div className="flex h-full min-h-0 flex-col overflow-auto bg-surface-secondary">
       <WindowChromeRegion className="w-full bg-surface-secondary" />
       <main className="mx-auto flex w-full max-w-6xl flex-col px-5 py-8 sm:px-6 lg:px-8">
         <section className="rounded-ui-overlay border border-border bg-surface-primary shadow-shadow-sm">

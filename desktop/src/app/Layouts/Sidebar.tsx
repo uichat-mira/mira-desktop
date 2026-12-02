@@ -13,7 +13,7 @@ function Sidebar({ children, showHeader = true }: {
       {showHeader ? (
         <div className="shrink-0 bg-surface-tertiary">
           <WindowChromeRegion className="w-full" />
-          <div className="mira-window-drag-region flex h-11 items-center px-3 text-[15px] font-semibold">
+          <div className="mira-window-drag-region mira-window-brand-region flex h-11 items-center px-3 text-[15px] font-semibold">
             <img
               src={logoIcon}
               alt=""

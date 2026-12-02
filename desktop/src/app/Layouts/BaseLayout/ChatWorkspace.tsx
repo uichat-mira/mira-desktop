@@ -25,7 +25,6 @@ export function ChatWorkspace({ visible }: { visible: boolean }) {
           showBackToChatLink={false}
           sidebarContent={<UChatThreadListSidebar />}
           mainContent={<UChatThread />}
-          shellClassName="rounded-l-[24px] bg-surface-primary"
         />
       </div>
     </ChatKnowledgeBaseStateProvider>
