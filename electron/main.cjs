@@ -1,4 +1,5 @@
 const { app, BrowserWindow, dialog, ipcMain, shell, safeStorage, net } = require("electron");
+const { getWindowShellOptions } = require("./window-shell.cjs");
 const path = require("path");
 const fs = require("fs");
 const { spawn, execFileSync } = require("child_process");
@@ -291,6 +292,7 @@ function createWindow() {
     height: 800,
     show: false,
     autoHideMenuBar: true,
+    ...getWindowShellOptions(process.platform),
     webPreferences: {
       preload: path.join(__dirname, "preload.cjs"),
       sandbox: false,
@@ -700,12 +702,6 @@ async function startBackend() {
     "node-runtime",
     bundledNodeBinary,
   );
-  const localModelResourceRoot = path.join(process.resourcesPath, "model-packs");
-  const localOnnxWasmRoot = path.join(
-    process.resourcesPath,
-    "model-runtime",
-    "onnxruntime-web",
-  );
   if (!fs.existsSync(bundledNodePath)) {
     throw new Error(
       `Required bundled Node runtime is missing: ${bundledNodePath}. ` +
@@ -758,9 +754,6 @@ async function startBackend() {
       UI_CHAT_DATABASE_DIR: dataDir,
       UI_CHAT_LOG_DIR: logDir,
       UI_CHAT_WORKSPACE_ROOT: defaultWorkspaceRoot,
-      LOCAL_MODEL_RESOURCE_ROOT: localModelResourceRoot,
-      LOCAL_MODEL_USER_DATA_DIR: userDataDir,
-      LOCAL_ONNX_WASM_ROOT: localOnnxWasmRoot,
     },
     // Private parent/child IPC: never exposed via HTTP, preload or Renderer.
     stdio: ["ignore", "pipe", "pipe", "ipc"],

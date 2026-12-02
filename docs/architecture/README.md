@@ -2,7 +2,7 @@
 
 Status: Current
 Owner: runtime
-Last verified: 2026-11-19
+Last verified: 2026-12-02
 Layer: raw-source
 Module: Develoments
 Feature: RuntimeArchitecture
@@ -16,6 +16,7 @@ Related:
   - chat-agent-fast-review-2026-06-27.md
   - mcp-marketplace-agent-integration.md
   - multi-agent-execution-truth.md
+  - mira-desktop-workbench-browser-poc.md
 
 ## 单点真相范围
 
@@ -43,6 +44,22 @@ Related:
 | Database | SQLite (`better-sqlite3`) |
 | Workspace | pnpm workspace |
 
+## Desktop Window Shell
+
+Electron Main 持有桌面窗口 Chrome 的平台事实，不由 renderer 模拟系统窗口按钮。
+
+当前实现：
+
+- macOS 使用 `titleBarStyle: "hiddenInset"` 与原生 traffic lights；各 Surface 在顶部保留局部 traffic-light clearance，业务内容从其下方开始；
+- Windows 使用 `titleBarStyle: "hidden"` + `titleBarOverlay` 保留原生 Window Controls Overlay；App Shell 持有唯一一条全宽顶部 drag band，右侧保留系统最小化 / 最大化 / 关闭按钮，品牌区与业务 Surface 均为普通内容区，不再承担窗口拖拽；
+- Windows 顶部 drag band 与应用内容之间使用主题 border token 绘制底部分隔线；
+- Browser Preview 不创建 native window chrome；
+- `AppNavigationRail`、Context Sidebar、Workspace 与 UChat runtime ownership 不因窗口 Chrome 改造而改变。
+
+这层只定义窗口壳与平台窗口控制边界。Workbench Surface Registry、Browser Host、`WebContentsView` 与 Agent Browser capability 仍属于规划 / POC，不是当前产品真相，见 `mira-desktop-workbench-browser-poc.md`。
+
+当前 macOS 与 Windows dev runtime 均已用于 Window Shell 实机验证。Windows 已验证原生 WCO 呈现与平台布局分流；如发布验收要求逐项证明 minimize / maximize / restore / Snap 等原生行为，仍需单独记录对应 Windows runtime smoke 证据。
+
 ## 运行时边界
 
 当前项目是一个“桌面壳层 + 本地 backend”的结构。
@@ -60,7 +77,7 @@ renderer 不应直接持有 native 或 Node 级能力真相。
 - 开发态 renderer 请求使用 `/api/...`
 - `/api` 只是 Vite proxy 前缀
 - backend route 本身不带 `/api`
-- 生产态 renderer 通过 `window.desktopApi.backendUrl` 访问 backend
+- 生产态 renderer 通过 shared request/runtime adapter 访问 backend；Electron base URL 来自 `window.desktopRuntime.backendUrl`
 - backend host / port 统一来自 `runtime.config.cjs`
 
 ## 进程模型

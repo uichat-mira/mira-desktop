@@ -472,12 +472,12 @@ export default function EvaluationWorkbench() {
   return (
     <div className="mx-auto flex h-full min-h-0 w-full flex-col overflow-hidden">
       <div className="shrink-0 px-2 pt-6">
-        <div className="mx-auto flex w-full max-w-none flex-col gap-2">
+        <div className="mira-window-drag-region mx-auto flex w-full max-w-none flex-col gap-2">
           <div>
             <Button
               variant="link"
               size="sm"
-              className="justify-start gap-1 self-start text-caption text-text-secondary hover:no-underline"
+              className="mira-window-no-drag justify-start gap-1 self-start text-caption text-text-secondary hover:no-underline"
               onClick={() => navigate(`${routeBase}/center`)}
             >
               <ArrowLeft className="h-4 w-4" />
@@ -488,7 +488,7 @@ export default function EvaluationWorkbench() {
             <div className="text-[18px] font-semibold leading-[1.4] text-text-primary">
               {t("settings.evaluation.workbench.page.title")}
             </div>
-            <div className="flex shrink-0 items-center gap-2">
+            <div className="mira-window-no-drag flex shrink-0 items-center gap-2">
               <Button
                 size="sm"
                 onClick={openPackageGenerator}

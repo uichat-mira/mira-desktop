@@ -50,15 +50,17 @@ contextBridge.exposeInMainWorld("cloudAccount", {
 
 contextBridge.exposeInMainWorld("desktopRuntime", desktopRuntime);
 
-contextBridge.exposeInMainWorld("desktopApi", {
-  platform: desktopRuntime.platform,
-  isPackaged: desktopRuntime.isPackaged,
-  backendUrl,
+contextBridge.exposeInMainWorld("desktopShell", {
+  openExternal: (url) => ipcRenderer.invoke("desktop:open-external", url),
 });
 
-contextBridge.exposeInMainWorld("electronAPI", {
-  send: (channel, data) => ipcRenderer.send(channel, data),
-  on: (channel, func) =>
-    ipcRenderer.on(channel, (event, ...args) => func(...args)),
-  invoke: (channel, data) => ipcRenderer.invoke(channel, data),
+contextBridge.exposeInMainWorld("chujieNative", {
+  downloadBrowserExtension: () =>
+    ipcRenderer.invoke("desktop:download-browser-extension"),
+  installNativeMessagingHost: () =>
+    ipcRenderer.invoke("desktop:install-native-host"),
+  getNativeMessagingHostStatus: () =>
+    ipcRenderer.invoke("desktop:get-native-host-status"),
+  uninstallNativeMessagingHost: () =>
+    ipcRenderer.invoke("desktop:uninstall-native-host"),
 });

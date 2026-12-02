@@ -8,11 +8,9 @@ import {
   migrateLegacyMicroAppBindings,
 } from "./legacy-sync.js";
 import { computerUseMicroApp } from "./apps/computer-use.microapp.js";
-import { codeGraphMicroApp } from "./apps/codegraph.microapp.js";
 import { evolvingKnowledgeMicroApp } from "./apps/evolving-knowledge.microapp.js";
 import { imageGenerationMicroApp } from "./apps/image-generation.microapp.js";
 import { knowledgeQueryMicroApp } from "./apps/knowledge-query.microapp.js";
-import { newsHubMicroApp } from "./apps/news-hub.microapp.js";
 import { ttsMicroApp } from "./apps/tts.microapp.js";
 import type {
   MicroAppDefinition,
@@ -22,10 +20,8 @@ import type {
 
 const definitions = new Map<string, MicroAppDefinition>([
   [knowledgeQueryMicroApp.type, knowledgeQueryMicroApp],
-  [newsHubMicroApp.type, newsHubMicroApp],
   [imageGenerationMicroApp.type, imageGenerationMicroApp],
   [computerUseMicroApp.type, computerUseMicroApp],
-  [codeGraphMicroApp.type, codeGraphMicroApp],
   [ttsMicroApp.type, ttsMicroApp],
   [evolvingKnowledgeMicroApp.type, evolvingKnowledgeMicroApp],
 ]);

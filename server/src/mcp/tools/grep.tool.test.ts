@@ -6,6 +6,7 @@ import { createHarnessEnvironmentSnapshot } from "../../harness/environment.js";
 import { createTimestampedTestArtifactPath } from "@/test-support/artifacts.js";
 import { clearWorkspaceSelection } from "../workspace.js";
 import { grepTool } from "./grep.tool.js";
+import { readTool } from "./read.tool.js";
 
 const tempRoot = createTimestampedTestArtifactPath("workspace", "grep-tool");
 
@@ -69,6 +70,20 @@ describe("grep tool", () => {
         },
       ],
     });
+  });
+
+  it("traces a cross-file call from search locations to original source evidence", async () => {
+    fs.writeFileSync(path.join(tempRoot, "src", "entry.ts"), "import { resolvePolicy } from './policy';\nexport const run = () => resolvePolicy();\n");
+    fs.writeFileSync(path.join(tempRoot, "src", "policy.ts"), "export const resolvePolicy = () => 'approved';\n");
+    const hits = await grepTool.execute(context({ pattern: "resolvePolicy", literal: true, path: "src", include: "**/*.ts" }));
+    expect(hits.structuredContent).toMatchObject({ type: "grep", matches: expect.arrayContaining([
+      expect.objectContaining({ path: "src/entry.ts", line: 2 }),
+      expect.objectContaining({ path: "src/policy.ts", line: 1 }),
+    ]) });
+    const caller = await readTool.execute(context({ path: "src/entry.ts", offset: 0, limit: 2 }));
+    const callee = await readTool.execute(context({ path: "src/policy.ts", offset: 0, limit: 1 }));
+    expect(caller.structuredContent).toMatchObject({ path: "src/entry.ts", startLine: 1, endLine: 2, source: { text: expect.stringContaining("run = () => resolvePolicy()") } });
+    expect(callee.structuredContent).toMatchObject({ path: "src/policy.ts", startLine: 1, source: { text: expect.stringContaining("resolvePolicy = () => 'approved'") } });
   });
 
   it("uses a compact but capable search contract", () => {

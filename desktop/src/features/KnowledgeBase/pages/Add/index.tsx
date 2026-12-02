@@ -64,9 +64,10 @@ export default function KnowledgeBaseAddWizard() {
 
   return (
     <div className="mx-auto flex h-full min-h-0 w-full max-w-[1180px] flex-col gap-4 overflow-hidden px-4 py-5">
-      <div className="shrink-0 flex items-center justify-between gap-3">
+      <div className="mira-window-drag-region shrink-0 flex items-center justify-between gap-3">
         <Button
           variant="ghost"
+          className="mira-window-no-drag"
           onClick={() => navigate(routeBase)}
         >
           <ArrowLeft className="h-4 w-4" />

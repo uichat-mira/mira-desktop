@@ -218,7 +218,6 @@ describe("progressive capability resolution in turn resolution", () => {
     }
     registerTool(createEligibleTool("web_search"));
     registerTool(createEligibleTool("web_fetch"));
-    registerTool(createEligibleTool("news_search"));
     const semanticResolver = vi.fn(async () => undefined);
 
     const result = await resolveHarnessToolCandidatesForTurn({
@@ -238,7 +237,7 @@ describe("progressive capability resolution in turn resolution", () => {
     // list for trace/metadata only.
     expect(candidateIds[0]).toBe("workspace_lookup");
     expect(candidateIds.length).toBeGreaterThan(1);
-    expect(candidateIds).toContain("news_research");
+    expect(candidateIds).not.toContain("news_research");
   });
 
   it("uses exactly one bounded semantic fallback for genuine <=20 ambiguity", async () => {

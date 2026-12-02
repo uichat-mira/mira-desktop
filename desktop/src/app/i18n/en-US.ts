@@ -76,22 +76,10 @@ const app = {
           name: "Notion",
           description: "Connect a Notion workspace and manage pages, databases, and knowledge sync."
         },
-        mailCenter: {
-          name: "Mail Center",
-          description: "Configure mail accounts and browse and manage messages."
-        },
-        newsHub: {
-          name: "News Hub",
-          description: "Manage sources, browse news, and search articles."
-        },
         touchRealm: {
           name: "Touch Realm",
           description: "Connect your current Chrome, authorize the extension, and use browser actions and clipping."
         },
-        codeGraph: {
-          name: "CodeGraph",
-          description: "Review code indexing capabilities, runtime requirements, and configuration."
-        }
       }
     },
     navigation: {
@@ -99,7 +87,6 @@ const app = {
       forge: "Forge",
       remoteAccess: "Remote connection",
       cloudAccount: "Cloud Account",
-      dashboard: "Workbench",
       extensions: "Extensions",
       capabilities: "Capabilities",
       connectors: "Connectors",

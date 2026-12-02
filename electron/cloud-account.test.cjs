@@ -56,6 +56,9 @@ test("secondary Electron instance cannot initialize Cloud OAuth, Backend or a wi
       attachCloudRelayTicketIpc: () => {},
       attachCloudHostGrantIpc: () => {},
     };
+    if (name === "./window-shell.cjs") return {
+      getWindowShellOptions: () => ({}),
+    };
     if (name === "./dev-backend.cjs") return {
       DEV_BACKEND_NODE_BINARY_ENV: "UI_CHAT_DEV_NODE_BINARY",
       DEV_BACKEND_OWNER_ENV: "UI_CHAT_DEV_OWN_BACKEND",

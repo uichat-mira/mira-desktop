@@ -26,7 +26,7 @@ export function SettingsWorkspace({ visible }: { visible: boolean }) {
         showBackToChatLink={false}
         sidebarContent={<SettingsNavigation showBackToChatLink={false} />}
         mainContent={<SettingsContent />}
-        shellClassName="rounded-l-[28px] border border-border/70 bg-surface-secondary shadow-[0_1px_2px_rgba(15,23,42,0.03)]"
+        shellClassName="rounded-tl-[14px] rounded-bl-[28px] border-x border-b border-border/70 bg-surface-secondary"
         contentClassName="px-3 sm:px-4 lg:px-5 xl:px-6"
       />
     </div>

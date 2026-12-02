@@ -10,25 +10,16 @@ const webSearchSettingsMock = vi.hoisted(() => ({
   })),
 }));
 
-const newsSearchMock = vi.hoisted(() => ({
-  hasNewsIntent: vi.fn(() => true),
-  searchNewsHubCache: vi.fn(async () => ({
-    results: [{ title: "cached", link: "cached", snippet: "cached" }],
-    diagnostics: {},
-  })),
-}));
-
 vi.mock("@/db/repositories/web-search-settings.repository.js", () => ({
   webSearchSettingsRepository: webSearchSettingsMock,
 }));
-vi.mock("@/microapps/news-hub/news-search.adapter.js", () => newsSearchMock);
 
 describe("web/news search separation", () => {
   afterEach(() => {
     vi.restoreAllMocks();
   });
 
-  it("uses public web providers even for news-like wording and never consults News Hub", async () => {
+  it("uses public web providers even for news-like wording", async () => {
     const fetchSpy = vi.spyOn(globalThis, "fetch").mockResolvedValue({
       ok: true,
       json: async () => ({
@@ -62,8 +53,6 @@ describe("web/news search separation", () => {
     });
 
     expect(fetchSpy).toHaveBeenCalledOnce();
-    expect(newsSearchMock.hasNewsIntent).not.toHaveBeenCalled();
-    expect(newsSearchMock.searchNewsHubCache).not.toHaveBeenCalled();
     expect(result.structuredContent).toMatchObject({
       queries: ["latest AI news"],
     });
