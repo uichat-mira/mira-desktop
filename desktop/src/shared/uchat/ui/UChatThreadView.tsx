@@ -316,7 +316,6 @@ function MessagePartContent({
 export function UChatThreadView({
   activeThreadId,
   title,
-  badges,
   messages,
   composer,
   runStatus,
@@ -348,11 +347,6 @@ export function UChatThreadView({
 }: {
   activeThreadId: string | null;
   title: string;
-  badges: Array<{
-    key: string;
-    name: string;
-    icon: React.ComponentType<React.SVGProps<SVGSVGElement>>;
-  }>;
   messages: ChatMessage[];
   composer: ChatComposerState;
   runStatus: ChatRunStatus;
@@ -508,7 +502,7 @@ export function UChatThreadView({
 
         <div className="relative flex min-h-0 flex-1">
           <div className="relative flex min-h-0 min-w-0 flex-1 overflow-hidden rounded-tl-[14px] border-l border-border/70 bg-surface-secondary">
-            <UChatThreadHeader title={title} badges={badges} />
+            <UChatThreadHeader title={title} />
 
             <div className="relative flex min-h-0 min-w-0 flex-1">
               <div className="relative flex min-h-0 min-w-0 flex-1 overflow-hidden">
@@ -518,7 +512,7 @@ export function UChatThreadView({
                 >
                   <div
                     key={activeThreadId ?? "empty-thread"}
-                    className="flex min-h-0 flex-1 flex-col bg-surface-secondary pt-14"
+                    className="flex min-h-0 flex-1 flex-col bg-surface-secondary pt-[var(--mira-workspace-header-height)]"
                   >
                     <div
                       className={`${contentColumnClassName} max-w-3xl xl:max-w-4xl`}

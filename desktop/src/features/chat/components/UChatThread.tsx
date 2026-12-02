@@ -2,12 +2,6 @@
 
 import React, { useEffect, useMemo, useState } from "react";
 import { useTranslation } from "react-i18next";
-import {
-  BowArrow,
-  EthernetPort,
-  FileImage,
-  MessageCircleCode,
-} from "lucide-react";
 import { useRoleModelConfigs } from "@/app/providers/RoleModelConfigProvider";
 import { useChatKnowledgeBaseState } from "@/features/chat/core/knowledgeBaseState";
 import {
@@ -67,22 +61,6 @@ const desktopChatThreadSlots = {
   MessageExtensions: DesktopChatMessageExtensions,
 } satisfies UChatThreadSlots;
 
-const modelBadgeMeta = {
-  llm: { label: "LLM", icon: EthernetPort },
-  task: { label: "Task", icon: MessageCircleCode },
-  embedding: { label: "Embedding", icon: BowArrow },
-  rerank: { label: "Rerank", icon: FileImage },
-} as const;
-
-const isConfiguredModelName = (name: string) => {
-  const normalized = name.trim();
-  return Boolean(
-    normalized &&
-      !normalized.startsWith("未配置") &&
-      !normalized.startsWith("Unconfigured"),
-  );
-};
-
 export default function UChatThread() {
   const { t } = useTranslation();
   const runtime = useChatRuntime();
@@ -113,7 +91,7 @@ export default function UChatThread() {
           status?: "waiting_approval" | "blocked" | "completed" | "failed";
         })
       : null;
-  const { configMap, hasDefaultEmbedding, hasDefaultLlm } =
+  const { hasDefaultEmbedding, hasDefaultLlm } =
     useRoleModelConfigs();
   const { knowledgeBases } = useChatKnowledgeBaseState();
   const {
@@ -180,23 +158,6 @@ export default function UChatThread() {
       hasDefaultLlm,
       hasDefaultEmbedding,
     });
-
-  const modelBadges = useMemo(() => {
-    const items = [
-      { key: "llm", name: configMap.llm?.name ?? t("chat.thread.models.llm") },
-      { key: "task", name: configMap.task?.name ?? t("chat.thread.models.task") },
-      { key: "embedding", name: configMap.embedding?.name ?? t("chat.thread.models.embedding") },
-      { key: "rerank", name: configMap.rerank?.name ?? t("chat.thread.models.rerank") },
-    ] as const;
-
-    return items
-      .filter((item) => isConfiguredModelName(item.name))
-      .map((item) => ({
-        ...item,
-        label: modelBadgeMeta[item.key].label,
-        icon: modelBadgeMeta[item.key].icon,
-      }));
-  }, [configMap, t]);
 
   const activeKnowledgeBase = useMemo(
     () =>
@@ -588,7 +549,6 @@ export default function UChatThread() {
               ? t("chat.thread.header.newConversation")
               : t("chat.thread.header.untitledConversation"))
           }
-          badges={modelBadges}
           messages={messages}
           composer={composer}
           runStatus={currentThreadRunStatus}

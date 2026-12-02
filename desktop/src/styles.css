@@ -203,6 +203,10 @@
     --primary: rgb(var(--color-text-primary));
     --primary-foreground: rgb(var(--color-text-inverted));
     --radius: 0.875rem;
+
+    /* Shared first-level workspace header rhythm: brand row, thread title,
+       and content offset beneath an absolute header stay aligned. */
+    --mira-workspace-header-height: 2.75rem;
   }
 
   .dark {
@@ -295,7 +299,6 @@
 
   html {
     font-family: var(--font-sans);
-    scrollbar-gutter: stable;
   }
 
   body {
@@ -357,8 +360,9 @@
     -webkit-app-region: no-drag;
   }
 
-  [data-mira-window-platform="win32"] .mira-window-brand-region {
-    -webkit-app-region: no-drag;
+  [data-mira-window-platform="darwin"] .mira-window-workspace-header-region {
+    -webkit-app-region: drag;
+    user-select: none;
   }
 
   * {
