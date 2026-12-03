@@ -340,6 +340,20 @@ test("browser state events stay display-safe and report load/crash diagnostics",
     description: "NAME_NOT_RESOLVED",
   });
 
+  contents.emit("did-stop-loading");
+  assert.deepEqual(emitted.at(-1).payload.state.error, {
+    code: -105,
+    description: "NAME_NOT_RESOLVED",
+  });
+  contents.emit("page-title-updated");
+  assert.deepEqual(emitted.at(-1).payload.state.error, {
+    code: -105,
+    description: "NAME_NOT_RESOLVED",
+  });
+
+  contents.emit("did-start-loading");
+  assert.equal(emitted.at(-1).payload.state.error, undefined);
+
   contents.emit("render-process-gone", {}, { reason: "crashed" });
   assert.equal(emitted.at(-1).payload.state.crashed, true);
   assert.equal(emitted.at(-1).payload.state.error.code, "renderer-gone");
