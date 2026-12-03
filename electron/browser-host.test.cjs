@@ -198,6 +198,28 @@ test("acquire creates a Main-owned secure WebContentsView and exposes no partiti
   host.dispose();
 });
 
+test("host disposal revokes every lease and removes profile security handlers", () => {
+  const { host, profileSession, latestView } = createHarness();
+  const first = host.acquire();
+  const firstContents = latestView().webContents;
+  const second = host.acquire();
+  const secondContents = latestView().webContents;
+
+  assert.equal(profileSession.listenerCount("will-download"), 1);
+  assert.equal(typeof profileSession.permissionCheckHandler, "function");
+  assert.equal(typeof profileSession.permissionRequestHandler, "function");
+
+  host.dispose();
+
+  assert.equal(firstContents.destroyed, true);
+  assert.equal(secondContents.destroyed, true);
+  assert.throws(() => host.getState(first.lease), /Invalid browser lease/);
+  assert.throws(() => host.getState(second.lease), /Invalid browser lease/);
+  assert.equal(profileSession.permissionCheckHandler, null);
+  assert.equal(profileSession.permissionRequestHandler, null);
+  assert.equal(profileSession.listenerCount("will-download"), 0);
+});
+
 test("lease-scoped navigation revalidates targets in Main and uses navigationHistory", () => {
   const { host, latestView } = createHarness();
   const { lease } = host.acquire();
