@@ -1,5 +1,13 @@
 import type { ReactNode } from "react";
 
+export type WorkbenchEntry = {
+  title: string;
+  description?: string;
+  icon?: ReactNode;
+  order?: number;
+  instanceId?: string;
+};
+
 export type WorkbenchSurfaceGroupId = "auxiliary";
 
 export type WorkbenchSurfaceInstance = {
@@ -9,6 +17,7 @@ export type WorkbenchSurfaceInstance = {
   title: string;
   groupId: WorkbenchSurfaceGroupId;
   keepAlive: boolean;
+  closable: boolean;
   nativeSurface: boolean;
   payload?: unknown;
 };
@@ -33,7 +42,9 @@ export type WorkbenchSurfaceDefinition = {
     | string
     | ((input: { payload?: unknown; instanceId: string }) => string);
   keepAlive?: boolean;
+  closable?: boolean;
   nativeSurface?: boolean;
+  entry?: WorkbenchEntry;
   create: (context: WorkbenchSurfaceContext) => ReactNode;
 };
 

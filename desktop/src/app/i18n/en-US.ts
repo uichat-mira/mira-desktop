@@ -84,6 +84,15 @@ const app = {
     },
     workbench: {
       title: "Workbench",
+      start: {
+        kicker: "Mira Workbench",
+        title: "Start",
+        description: "Choose a workspace surface. Open content stays here so you can return to it anytime.",
+        available: "Open",
+        empty: "No entries are available yet",
+        emptyHint: "New workspace surfaces will appear here when they are connected.",
+        open: "Open {{name}}",
+      },
       empty: "No auxiliary surface is open.",
       showAuxiliary: "Show auxiliary workspace",
       hideAuxiliary: "Hide auxiliary workspace",

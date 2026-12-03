@@ -117,6 +117,33 @@ describe("WorkbenchRuntime", () => {
     expect(runtime.store.getState().auxiliaryVisible).toBe(true);
   });
 
+  it("keeps non-closable surfaces alive and sorts launcher definitions", () => {
+    const runtime = new WorkbenchRuntime();
+    runtime.registerSurface(
+      definition("home", {
+        closable: false,
+      }),
+    );
+    runtime.registerSurface(
+      definition("later", {
+        entry: { title: "Later", order: 20 },
+      }),
+    );
+    runtime.registerSurface(
+      definition("first", {
+        entry: { title: "First", order: 10 },
+      }),
+    );
+
+    const homeId = runtime.openSurface("home", { instanceId: "home:root" });
+    expect(runtime.closeSurface(homeId)).toBe(false);
+    expect(runtime.store.getState().instances[homeId]).toBeDefined();
+    expect(runtime.getLauncherDefinitions().map((item) => item.id)).toEqual([
+      "first",
+      "later",
+    ]);
+  });
+
   it("rejects duplicate definitions and unknown providers", () => {
     const runtime = new WorkbenchRuntime();
     runtime.registerSurface(definition("demo"));

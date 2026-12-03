@@ -55,7 +55,10 @@ describe("WorkbenchApplicationStateProvider", () => {
     );
     const second = observed.at(-1);
     expect(second).not.toBe(first);
-    expect(second?.store.getState().auxiliaryGroup.activeSurfaceId).toBeNull();
+    expect(second?.store.getState().auxiliaryGroup.activeSurfaceId).toBe(
+      "workbench-home:root",
+    );
+    expect(second?.store.getState().auxiliaryVisible).toBe(false);
     expect(first?.store.getState().registeredDefinitionIds).toEqual([]);
   });
 });

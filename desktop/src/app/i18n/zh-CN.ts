@@ -83,6 +83,15 @@ const app = {
     },
     workbench: {
       title: "工作台",
+      start: {
+        kicker: "Mira Workbench",
+        title: "开始",
+        description: "选择一个工作面向。打开的内容会留在这里，随时切换回来。",
+        available: "打开",
+        empty: "暂时没有可用入口",
+        emptyHint: "接入新的工作面向后，会自动出现在这里。",
+        open: "打开 {{name}}",
+      },
       empty: "当前没有打开的辅助内容。",
       showAuxiliary: "显示辅助工作区",
       hideAuxiliary: "隐藏辅助工作区",

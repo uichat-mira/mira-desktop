@@ -7,6 +7,7 @@ import {
 } from "react";
 import { useStore } from "zustand";
 import { WorkbenchRuntime } from "./runtime";
+import { registerWorkbenchBuiltins } from "./builtins";
 import type { WorkbenchRuntimeState } from "./types";
 
 const WorkbenchRuntimeContext = createContext<WorkbenchRuntime | null>(null);
@@ -30,6 +31,7 @@ function WorkbenchApplicationStateScope({ children }: { children: ReactNode }) {
 
   if (!runtimeRef.current) {
     runtimeRef.current = new WorkbenchRuntime();
+    registerWorkbenchBuiltins(runtimeRef.current);
   }
 
   const runtime = runtimeRef.current;

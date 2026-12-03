@@ -152,7 +152,7 @@ export function WorkbenchSurfaceHost({
             <div className="min-w-0 flex-1 truncate text-sm font-medium text-text-primary">
               {auxiliaryTitle}
             </div>
-            {activeInstance ? (
+            {activeInstance?.closable ? (
               <div className="mira-window-no-drag">
                 <IconButton
                   size="xs"

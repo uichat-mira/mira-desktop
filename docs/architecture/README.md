@@ -74,11 +74,13 @@ Electron Main 持有桌面窗口 Chrome 的平台事实，不由 renderer 模拟
 - `SurfaceDefinition` 描述可注册能力，`SurfaceInstance` 表示一次具体打开实例，`SurfaceGroup` 持有实例顺序与 active identity；
 - 当前只有 `auxiliary` Group；一个 Definition 可产生多个 Instance，稳定 `instanceId` 可用于未来 Tab / Resource identity；
 - Chat 继续作为既有 Primary，不强行注册成 Provider；Chat workspace 通过 `WorkbenchSurfaceHost` 只渲染当前 active auxiliary instance；
-- Group 为空时保持原有 Single 布局；有 active instance 时使用 Split-right。辅助区默认 420px、最小目标 320px、最大不超过当前 Workbench 宽度的 50%，分隔条支持指针和键盘调整；
-- Chat Header 右上角提供 Workbench toggle，作为 app-owned `HeaderCorner` slot 渲染在明确的 `no-drag` seat；macOS 与 Windows 都不把该业务按钮叠加到原生 caption / traffic-light 热区。toggle 始终可用，可渐变打开空 Workbench，也可显隐已有 auxiliary Group；它不关闭 SurfaceInstance，再次显示会恢复原 active Surface；关闭最后一个 Surface 只留下空 Workbench，只有 toggle 才控制布局收起；
-- `keepAlive` instance 在 inactive 时保留挂载，非 keepAlive instance 切走时卸载；关闭 active instance 会回退到组内剩余的最后一个实例；
+- Application session 内建一个 `workbench-home:root` Home Surface：`keepAlive=true`、`closable=false`，默认作为 auxiliary Group 的 active instance 但保持隐藏；首次打开 Workbench 直接进入「开始」，而不是空容器；
+- Surface Definition 可声明 `entry`（title / description / icon / order / optional stable instanceId）。Workbench Home 从 Registry 动态读取 entry，不硬编码 Browser / File / Git 等业务类型；未来 Provider 注册后即可自动出现在启动页；
+- auxiliary Group 隐藏时保持原有 Single 布局，显示时使用 Split-right。辅助区默认 420px、最小目标 320px、最大不超过当前 Workbench 宽度的 50%，分隔条支持指针和键盘调整；
+- Chat Header 右上角提供 Workbench toggle，作为 app-owned `HeaderCorner` slot 渲染在明确的 `no-drag` seat；macOS 与 Windows 都不把该业务按钮叠加到原生 caption / traffic-light 热区。toggle 只渐变显隐 auxiliary Group，不关闭 SurfaceInstance；再次显示会恢复原 active Surface；
+- `keepAlive` instance 在 inactive 时保留挂载，非 keepAlive instance 切走时卸载；关闭普通 active instance 会回退到组内剩余的最后一个实例，因此 Browser / File 等关闭后可自然回到 Home；
 - Workbench Runtime 与 UChat Runtime 都由登录应用 session 持有，路由切换不重建；身份变化会重建并清理旧 Workbench；
-- 当前没有产品级 Surface Provider、没有可见 Tab strip、没有 Native Surface、Browser、Dock / Float 或 Agent 接入。P3 才开始 Native Surface + Browser Host。
+- 当前正式入口只有内建 Workbench Home；还没有 Browser / File / Git 等产品级 Surface Provider，也没有可见 Tab strip、Native Surface、Dock / Float 或 Agent 接入。P3 才开始 Native Surface + Browser Host，并让 Browser 通过 `entry` 出现在 Home。
 
 P2 的核心命名不使用 `RightSidebar` / `RightPanel`；split-right 只是当前 Placement 呈现，不是 Runtime 的永久结构约束。
 

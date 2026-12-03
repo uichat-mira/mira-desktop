@@ -101,6 +101,19 @@ export class WorkbenchRuntime {
     return this.definitions.get(definitionId) ?? null;
   }
 
+  getLauncherDefinitions() {
+    return [...this.definitions.values()]
+      .filter((definition) => Boolean(definition.entry))
+      .sort((left, right) => {
+        const leftOrder = left.entry?.order ?? Number.MAX_SAFE_INTEGER;
+        const rightOrder = right.entry?.order ?? Number.MAX_SAFE_INTEGER;
+        if (leftOrder !== rightOrder) return leftOrder - rightOrder;
+        return (left.entry?.title ?? left.id).localeCompare(
+          right.entry?.title ?? right.id,
+        );
+      });
+  }
+
   openSurface(
     definitionId: string,
     options: OpenWorkbenchSurfaceOptions = {},
@@ -136,6 +149,7 @@ export class WorkbenchRuntime {
       title: resolveTitle(definition, instanceId, options),
       groupId,
       keepAlive: definition.keepAlive ?? false,
+      closable: definition.closable ?? true,
       nativeSurface: definition.nativeSurface ?? false,
       payload: options.payload,
     };
@@ -185,7 +199,8 @@ export class WorkbenchRuntime {
 
   closeSurface(instanceId: string) {
     const state = this.store.getState();
-    if (!state.instances[instanceId]) {
+    const instance = state.instances[instanceId];
+    if (!instance || !instance.closable) {
       return false;
     }
 

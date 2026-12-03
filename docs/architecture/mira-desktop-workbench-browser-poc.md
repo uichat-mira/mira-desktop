@@ -505,6 +505,7 @@ interface WorkbenchSurfaceDefinition {
   icon?: SurfaceIcon
 
   keepAlive?: boolean
+  closable?: boolean
   nativeSurface?: boolean
 
   entry?: WorkbenchEntry
@@ -532,6 +533,8 @@ SurfaceGroup
 一个 Definition 可以产生多个 Instance；稳定的 `instanceId` 是未来 Tab / Resource identity 的基础。P2 UI 仍只渲染 Group 的 active instance，不显示 Tab strip。这样以后增加 Workbench Tabs 时只需要暴露既有实例集合，而不是推翻 Runtime。
 
 当前 P2 只建立 `auxiliary` Group。它的 UI placement 是 split-right，但 Runtime 命名不使用 `RightSidebar` / `RightPanel`，避免把 Surface 生命周期绑定到当前视觉方位。
+
+Workbench 同时内建一个 `workbench-home:root` Home Surface。Home 是真实 SurfaceInstance，而不是 Host 的 empty state：`keepAlive=true`、`closable=false`，默认 active 但辅助区隐藏。Surface Provider 可通过 `entry` 声明启动页入口；Home 从 Registry 动态读取 entry，因此 Browser / File / Git / Artifact 后续接入时不需要修改 Home 的业务分支。未来 Tab strip 出现后，Home 可自然成为固定的第一个 Tab。
 
 ---
 
@@ -1176,7 +1179,7 @@ register A + B
 
 P2 Runtime 是 tab-capable，但 P2 产品 UI 不显示 Tab strip；也不决定未来 Browser Tab 与 Workbench Tab 的最终映射。只支持 Single / Split-right，不引入 DSH 的 Float、Dock、Recursive split、Layout undo / replay、Resource resolver、Extension takeover。
 
-Workbench toggle 作为 app-owned HeaderCorner 控件进入 Chat 自己的 Header，并由整块 `no-drag` corner seat 从窗口拖拽几何中扣除；不使用 fixed overlay 去覆盖 macOS traffic-light / Windows caption 热区。toggle 始终可用，可以先打开一个空 Workbench；其语义是渐变显示 / 隐藏 auxiliary Group，不等价于 close Surface。隐藏期间实例与 active identity 保留；关闭最后一个 Surface 只留下空 Workbench，真正收起布局仍由 toggle 负责。
+Workbench toggle 作为 app-owned HeaderCorner 控件进入 Chat 自己的 Header，并由整块 `no-drag` corner seat 从窗口拖拽几何中扣除；不使用 fixed overlay 去覆盖 macOS traffic-light / Windows caption 热区。toggle 始终可用；首次显示进入内建 Workbench Home，其语义是渐变显示 / 隐藏 auxiliary Group，不等价于 close Surface。隐藏期间实例与 active identity 保留；关闭普通 Surface 会回退到 Home，真正收起布局仍由 toggle 负责。
 
 ### P3：Native Surface + Browser Host
 
