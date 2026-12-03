@@ -106,6 +106,26 @@ describe("WorkbenchRuntime", () => {
     expect(runtime.store.getState().auxiliaryGroup.activeSurfaceId).toBe(instanceId);
   });
 
+  it("selects the right neighbor when closing the active tab, then falls back left", () => {
+    const runtime = new WorkbenchRuntime();
+    runtime.registerSurface(definition("demo"));
+
+    runtime.openSurface("demo", { instanceId: "tab:a" });
+    runtime.openSurface("demo", { instanceId: "tab:b" });
+    runtime.openSurface("demo", { instanceId: "tab:c" });
+    runtime.focusSurface("tab:b");
+
+    expect(runtime.closeSurface("tab:b")).toBe(true);
+    expect(runtime.store.getState().auxiliaryGroup.activeSurfaceId).toBe(
+      "tab:c",
+    );
+
+    expect(runtime.closeSurface("tab:c")).toBe(true);
+    expect(runtime.store.getState().auxiliaryGroup.activeSurfaceId).toBe(
+      "tab:a",
+    );
+  });
+
   it("keeps an explicitly opened empty workbench visible after the last surface closes", () => {
     const runtime = new WorkbenchRuntime();
     runtime.registerSurface(definition("demo"));

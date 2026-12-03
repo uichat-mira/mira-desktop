@@ -530,7 +530,7 @@ SurfaceGroup
       └─ activeSurfaceId
 ```
 
-一个 Definition 可以产生多个 Instance；稳定的 `instanceId` 是未来 Tab / Resource identity 的基础。P2 UI 仍只渲染 Group 的 active instance，不显示 Tab strip。这样以后增加 Workbench Tabs 时只需要暴露既有实例集合，而不是推翻 Runtime。
+一个 Definition 可以产生多个 Instance；稳定的 `instanceId` 同时承担 Tab / Resource identity。P2.1 直接把 Group 的 `instanceIds[] + activeSurfaceId` 产品化为 Workbench Tab Strip：只渲染 active instance，其他 instance 保留 Tab identity；不再把 Tabs 延后到 Browser Chrome。
 
 当前 P2 只建立 `auxiliary` Group。它的 UI placement 是 split-right，但 Runtime 命名不使用 `RightSidebar` / `RightPanel`，避免把 Surface 生命周期绑定到当前视觉方位。
 
@@ -1177,9 +1177,9 @@ register A + B
 
 整个过程不要求 WorkspaceShell 知道 Demo 的业务类型。
 
-P2 Runtime 是 tab-capable，但 P2 产品 UI 不显示 Tab strip；也不决定未来 Browser Tab 与 Workbench Tab 的最终映射。只支持 Single / Split-right，不引入 DSH 的 Float、Dock、Recursive split、Layout undo / replay、Resource resolver、Extension takeover。
+P2.1 将 tab-capable Runtime 正式暴露成 Chrome 式 Workbench Tab Strip：固定的「开始」Tab 不可关闭，普通 SurfaceInstance 各占一个 Tab，`+` 回到「开始」，关闭 active Tab 优先切到右邻、无右邻时回到左邻。P2.1 不做拖拽排序、Tab 持久化、Float、Dock、Recursive split、Layout undo / replay、Resource resolver 或 Extension takeover。
 
-Workbench toggle 作为 app-owned HeaderCorner 控件进入 Chat 自己的 Header，并由整块 `no-drag` corner seat 从窗口拖拽几何中扣除；不使用 fixed overlay 去覆盖 macOS traffic-light / Windows caption 热区。toggle 始终可用；首次显示进入内建 Workbench Home，其语义是渐变显示 / 隐藏 auxiliary Group，不等价于 close Surface。隐藏期间实例与 active identity 保留；关闭普通 Surface 会回退到 Home，真正收起布局仍由 toggle 负责。
+Workbench toggle 作为 app-owned HeaderCorner 控件进入 Chat 自己的 Header，并由整块 `no-drag` corner seat 从窗口拖拽几何中扣除；不使用 fixed overlay 去覆盖 macOS traffic-light / Windows caption 热区。收起态入口位于 Chat Header；展开后，收起控件进入 Workbench Tab Strip 右侧。toggle 只渐变显示 / 隐藏 auxiliary Group，不等价于 close Surface。隐藏期间 Tabs、active identity 与 SurfaceInstance 保留。
 
 ### P3：Native Surface + Browser Host
 
@@ -1229,7 +1229,7 @@ Browser WebContentsView 默认 sandbox=true、contextIsolation=true、nodeIntegr
 
 只有 P3 的 Browser Host Harness 稳定后才进入 Browser Chrome 产品化。P3 阶段允许只使用朴素的 Back / Forward / Reload / URL / Go 调试 UI。
 
-P4 再实现 Tab strip、New Tab、Address Bar、Back / Forward、Reload / Stop、页面标题、Loading、Close Tab、Open in system browser、Profile 状态、恢复与错误呈现。
+P4 再实现 Browser Address Bar、Back / Forward、Reload / Stop、页面标题、Loading、Open in system browser、Profile 状态、恢复与错误呈现。Browser 不再维护第二套 Tab strip；每个 Browser 页面实例直接占用一个 Workbench Tab。
 
 Browser Chrome 属于 React；真实网页始终由 WebContentsView 承载。
 

@@ -84,11 +84,14 @@ const app = {
     },
     workbench: {
       title: "Workbench",
+      tabs: {
+        label: "Workbench tabs",
+        new: "New workspace surface",
+        close: "Close {{name}}",
+      },
       start: {
-        kicker: "Mira Workbench",
         title: "Start",
-        description: "Choose a workspace surface. Open content stays here so you can return to it anytime.",
-        available: "Open",
+        more: "More",
         empty: "No entries are available yet",
         emptyHint: "New workspace surfaces will appear here when they are connected.",
         open: "Open {{name}}",

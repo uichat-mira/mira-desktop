@@ -6,9 +6,8 @@ import {
   type PointerEvent,
   type ReactNode,
 } from "react";
-import { X } from "lucide-react";
 import { useTranslation } from "react-i18next";
-import { IconButton } from "@/shared/ui/Button";
+import { WorkbenchTabStrip } from "./WorkbenchTabStrip";
 import {
   useWorkbenchRuntime,
   useWorkbenchSelector,
@@ -148,22 +147,8 @@ export function WorkbenchSurfaceHost({
             pointerEvents: auxiliaryOpen ? "auto" : "none",
           }}
         >
-          <header className="mira-window-drag-region flex h-[var(--mira-workspace-header-height)] shrink-0 items-center gap-2 border-b border-border/70 px-3">
-            <div className="min-w-0 flex-1 truncate text-sm font-medium text-text-primary">
-              {auxiliaryTitle}
-            </div>
-            {activeInstance?.closable ? (
-              <div className="mira-window-no-drag">
-                <IconButton
-                  size="xs"
-                  ariaLabel={`${t("common.actions.close")} ${activeInstance.title}`}
-                  title={t("common.actions.close")}
-                  onClick={() => runtime.closeSurface(activeInstance.id)}
-                >
-                  <X className="h-4 w-4" />
-                </IconButton>
-              </div>
-            ) : null}
+          <header className="mira-window-drag-region flex h-[var(--mira-workspace-header-height)] shrink-0 items-center border-b border-border/70 px-2">
+            <WorkbenchTabStrip />
           </header>
           <div
             className="relative min-h-0 flex-1 overflow-hidden transition-transform duration-[220ms] ease-[cubic-bezier(0.22,1,0.36,1)]"

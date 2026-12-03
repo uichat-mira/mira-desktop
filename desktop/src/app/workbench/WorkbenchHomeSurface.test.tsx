@@ -1,6 +1,7 @@
 // @vitest-environment jsdom
 import "@/shared/i18n";
 import { fireEvent, render, screen } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
 import { Globe2, FileText } from "lucide-react";
 import { describe, expect, it } from "vitest";
 import { WorkbenchRuntime } from "./runtime";
@@ -48,6 +49,29 @@ describe("WorkbenchHomeSurface", () => {
       definitionId: "browser",
       kind: "browser",
     });
+  });
+
+  it("folds launcher entries beyond the direct grid into More", async () => {
+    const runtime = new WorkbenchRuntime();
+    for (let index = 1; index <= 10; index += 1) {
+      runtime.registerSurface({
+        id: `entry-${index}`,
+        kind: "demo",
+        title: `Entry ${index}`,
+        entry: {
+          title: `入口 ${index}`,
+          order: index,
+        },
+        create: () => null,
+      });
+    }
+
+    render(<WorkbenchHomeSurface runtime={runtime} />);
+    expect(screen.getByRole("button", { name: "更多" })).toBeInTheDocument();
+    expect(screen.queryByText("入口 10")).not.toBeInTheDocument();
+
+    await userEvent.click(screen.getByRole("button", { name: "更多" }));
+    expect(screen.getByRole("menuitem", { name: "入口 10" })).toBeInTheDocument();
   });
 
   it("shows a quiet empty state when no surface exposes a launcher entry", () => {

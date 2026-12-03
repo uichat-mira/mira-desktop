@@ -1,6 +1,7 @@
 // @vitest-environment jsdom
 import { fireEvent, render, screen } from "@testing-library/react";
 import { describe, expect, it } from "vitest";
+import "@/shared/i18n";
 import { WorkbenchRuntime } from "./runtime";
 import { WorkbenchRuntimeProvider } from "./react";
 import { WorkbenchWindowToggle } from "./WorkbenchWindowToggle";
@@ -14,46 +15,32 @@ function renderToggle(runtime: WorkbenchRuntime) {
 }
 
 describe("WorkbenchWindowToggle", () => {
-  it("opens an empty auxiliary workbench even without a surface instance", () => {
+  it("renders only while the auxiliary workbench is collapsed", () => {
     const runtime = new WorkbenchRuntime();
     renderToggle(runtime);
-    const button = screen.getByRole("button");
 
-    expect(button).toBeEnabled();
-    expect(button).toHaveAttribute("aria-pressed", "false");
-    fireEvent.click(button);
-    expect(runtime.store.getState().auxiliaryVisible).toBe(true);
-    expect(button).toHaveAttribute("aria-pressed", "true");
-  });
-
-  it("hides and restores the auxiliary group without closing the instance", () => {
-    const runtime = new WorkbenchRuntime();
-    runtime.registerSurface({
-      id: "demo",
-      kind: "demo",
-      title: "Demo",
-      create: () => null,
+    const button = screen.getByRole("button", {
+      name: /显示辅助工作区|show auxiliary workspace/i,
     });
-    runtime.openSurface("demo", { instanceId: "demo:one" });
-
-    renderToggle(runtime);
-    const button = screen.getByRole("button");
-    expect(button).toHaveAttribute("aria-pressed", "true");
-
-    fireEvent.click(button);
-    expect(runtime.store.getState().auxiliaryVisible).toBe(false);
-    expect(runtime.store.getState().instances["demo:one"]).toBeDefined();
-    expect(button).toHaveAttribute("aria-pressed", "false");
+    expect(button).toBeEnabled();
+    expect(button).toHaveAttribute("aria-expanded", "false");
+    expect(button).not.toHaveClass("fixed");
 
     fireEvent.click(button);
     expect(runtime.store.getState().auxiliaryVisible).toBe(true);
-    expect(button).toHaveAttribute("aria-pressed", "true");
+    expect(
+      screen.queryByRole("button", {
+        name: /显示辅助工作区|show auxiliary workspace/i,
+      }),
+    ).not.toBeInTheDocument();
   });
 
-  it("is layout-neutral so the owning header seat controls placement", () => {
-    renderToggle(new WorkbenchRuntime());
-    const button = screen.getByRole("button");
-    expect(button).not.toHaveClass("fixed");
-    expect(button).toHaveClass("mira-window-no-drag");
+  it("stays out of the chat header while the auxiliary workbench is visible", () => {
+    const runtime = new WorkbenchRuntime();
+    runtime.setAuxiliaryVisible(true);
+
+    renderToggle(runtime);
+
+    expect(screen.queryByRole("button")).not.toBeInTheDocument();
   });
 });

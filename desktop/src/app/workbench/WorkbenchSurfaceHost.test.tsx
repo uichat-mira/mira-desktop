@@ -77,7 +77,7 @@ describe("WorkbenchSurfaceHost", () => {
     ).toBeNull();
   });
 
-  it("animates to single layout when hidden without unmounting a keep-alive surface", () => {
+  it("collapses from the panel chrome without closing a keep-alive surface", () => {
     const runtime = new WorkbenchRuntime();
     runtime.registerSurface({
       id: "demo",
@@ -89,7 +89,12 @@ describe("WorkbenchSurfaceHost", () => {
     runtime.openSurface("demo", { instanceId: "demo:one" });
 
     const view = renderHost(runtime);
-    act(() => runtime.setAuxiliaryVisible(false));
+    const collapse = screen.getByRole("button", {
+      name: /隐藏辅助工作区|hide auxiliary workspace/i,
+    });
+    expect(collapse).toHaveAttribute("aria-expanded", "true");
+
+    fireEvent.click(collapse);
 
     expect(
       view.container.querySelector("[data-workbench-layout='single']"),
@@ -100,6 +105,7 @@ describe("WorkbenchSurfaceHost", () => {
     expect(
       view.container.querySelector("[data-workbench-surface-id='demo:one']"),
     ).not.toBeNull();
+    expect(runtime.store.getState().instances["demo:one"]).toBeDefined();
   });
 
   it("closes the active surface and falls back to the previous instance", () => {

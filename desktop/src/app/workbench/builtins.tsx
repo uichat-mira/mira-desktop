@@ -1,3 +1,4 @@
+import { Compass } from "lucide-react";
 import i18n from "@/shared/i18n";
 import type { WorkbenchRuntime } from "./runtime";
 import { WorkbenchHomeSurface } from "./WorkbenchHomeSurface";
@@ -9,6 +10,7 @@ export function registerWorkbenchBuiltins(runtime: WorkbenchRuntime) {
   const unregisterHome = runtime.registerSurface({
     id: WORKBENCH_HOME_DEFINITION_ID,
     kind: "workbench-home",
+    icon: <Compass className="h-3.5 w-3.5" aria-hidden="true" />,
     title: () => i18n.t("app.workbench.start.title"),
     keepAlive: true,
     closable: false,

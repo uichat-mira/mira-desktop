@@ -7,33 +7,31 @@ export function WorkbenchWindowToggle() {
   const runtime = useWorkbenchRuntime();
   const visible = useWorkbenchSelector((state) => state.auxiliaryVisible);
 
-  const label = visible
-    ? t("app.workbench.hideAuxiliary")
-    : t("app.workbench.showAuxiliary");
+  if (visible) {
+    return null;
+  }
+
+  const label = t("app.workbench.showAuxiliary");
 
   return (
     <button
       type="button"
       aria-label={label}
       title={label}
-      aria-pressed={visible}
-      onClick={() => runtime.toggleAuxiliary()}
+      aria-expanded={false}
+      onClick={() => runtime.setAuxiliaryVisible(true)}
       className={[
         "mira-workbench-window-toggle mira-window-no-drag",
-        "inline-flex h-8 w-8 items-center justify-center rounded-[9px] border",
-        "transition-[background-color,border-color,color,opacity,transform] duration-200",
-        "ease-[cubic-bezier(0.22,1,0.36,1)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/25",
-        visible
-          ? "border-border bg-surface-primary text-text-primary shadow-shadow-sm"
-          : "border-border/70 bg-surface-primary/75 text-text-secondary shadow-[0_1px_2px_rgba(15,23,42,0.05)] hover:border-border hover:bg-surface-primary hover:text-text-primary",
+        "inline-flex h-7 w-7 shrink-0 items-center justify-center rounded-[8px]",
+        "bg-transparent text-text-secondary",
+        "transition-[background-color,color,opacity,transform] duration-200",
+        "ease-[cubic-bezier(0.22,1,0.36,1)]",
+        "hover:bg-surface-primary hover:text-text-primary",
+        "focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/25",
         "active:scale-[0.96]",
       ].join(" ")}
     >
-      <PanelRight
-        className="h-[18px] w-[18px] transition-transform duration-200 ease-[cubic-bezier(0.22,1,0.36,1)]"
-        strokeWidth={1.8}
-        style={{ transform: visible ? "translateX(0)" : "translateX(1px)" }}
-      />
+      <PanelRight className="h-[15px] w-[15px]" strokeWidth={1.8} />
     </button>
   );
 }

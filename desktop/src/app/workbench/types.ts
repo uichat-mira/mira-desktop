@@ -38,6 +38,7 @@ export type WorkbenchSurfaceContext = {
 export type WorkbenchSurfaceDefinition = {
   id: string;
   kind: string;
+  icon?: ReactNode;
   title:
     | string
     | ((input: { payload?: unknown; instanceId: string }) => string);

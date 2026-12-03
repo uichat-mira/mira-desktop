@@ -204,21 +204,25 @@ export class WorkbenchRuntime {
       return false;
     }
 
-    const remainingIds = state.auxiliaryGroup.instanceIds.filter(
-      (id) => id !== instanceId,
-    );
+    const previousIds = state.auxiliaryGroup.instanceIds;
+    const closingIndex = previousIds.indexOf(instanceId);
+    const remainingIds = previousIds.filter((id) => id !== instanceId);
     const nextInstances = { ...state.instances };
     delete nextInstances[instanceId];
+
+    const nextActiveSurfaceId =
+      state.auxiliaryGroup.activeSurfaceId === instanceId
+        ? (previousIds[closingIndex + 1] ??
+          previousIds[closingIndex - 1] ??
+          null)
+        : state.auxiliaryGroup.activeSurfaceId;
 
     this.store.setState({
       instances: nextInstances,
       auxiliaryGroup: {
         ...state.auxiliaryGroup,
         instanceIds: remainingIds,
-        activeSurfaceId:
-          state.auxiliaryGroup.activeSurfaceId === instanceId
-            ? (remainingIds.at(-1) ?? null)
-            : state.auxiliaryGroup.activeSurfaceId,
+        activeSurfaceId: nextActiveSurfaceId,
       },
       auxiliaryVisible: state.auxiliaryVisible,
     });
