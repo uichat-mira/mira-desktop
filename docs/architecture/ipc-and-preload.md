@@ -98,6 +98,8 @@ P3.2 security baseline：
 - `window.open()` / target=_blank 永远不直接创建 native window；允许的 HTTP(S) 地址只投影为 lease-scoped `openRequested` 事件，后续由 Mira Browser Provider 决定是否新开 Workbench Tab；
 - Main renderer crash / top-level reload / window close 会回收当前全部 Browser leases；应用退出会 dispose Browser Host。
 
+Renderer 的正常消费者统一走 `desktop/src/shared/platform/desktopBrowser.ts`；该 adapter 在 Browser Preview 或 bridge 缺失时明确返回 unavailable / 抛错，不提供模拟 native target 的 fallback。
+
 P3.2 仍没有把 WebContentsView attach 到主窗口，也没有 Browser UI；bounds / present / hide 属于 P3.3，用户可见 Browser Provider / Chrome 属于 P3.4。
 
 ### Native Messaging 状态
