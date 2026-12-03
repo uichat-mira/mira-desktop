@@ -321,8 +321,8 @@ function createWindow() {
 
   mainWindow.webContents.on(
     "did-start-navigation",
-    (_event, _url, _isInPlace, isMainFrame) => {
-      if (isMainFrame) desktopBrowserHost?.releaseAll();
+    (_event, _url, isInPlace, isMainFrame) => {
+      if (isMainFrame && !isInPlace) desktopBrowserHost?.releaseAll();
     },
   );
 
