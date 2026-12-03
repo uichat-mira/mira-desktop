@@ -19,7 +19,23 @@ export interface DesktopBrowserReservation {
   state: DesktopBrowserState;
 }
 
-type DesktopBrowserBridge = NonNullable<Window["desktopBrowser"]>;
+export interface DesktopBrowserBridge {
+  acquire(): Promise<DesktopBrowserReservation>;
+  release(lease: string): Promise<boolean>;
+  navigate(lease: string, url: string): Promise<boolean>;
+  goBack(lease: string): Promise<boolean>;
+  goForward(lease: string): Promise<boolean>;
+  reload(lease: string): Promise<boolean>;
+  getState(lease: string): Promise<DesktopBrowserState>;
+  subscribe(
+    lease: string,
+    listener: (state: DesktopBrowserState) => void,
+  ): () => void;
+  onOpenRequested(
+    lease: string,
+    listener: (url: string) => void,
+  ): () => void;
+}
 
 const getDesktopBrowserBridge = (): DesktopBrowserBridge => {
   if (getDesktopRuntime().hostKind !== "electron") {
