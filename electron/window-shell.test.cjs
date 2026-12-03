@@ -9,7 +9,6 @@ test("macOS keeps native traffic lights in an inset hidden title bar", () => {
   assert.deepEqual(getWindowShellOptions("darwin"), {
     titleBarStyle: "hiddenInset",
     trafficLightPosition: { x: 16, y: 16 },
-    titleBarOverlay: true,
   });
 });
 

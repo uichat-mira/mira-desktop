@@ -505,6 +505,7 @@ interface WorkbenchSurfaceDefinition {
   icon?: SurfaceIcon
 
   keepAlive?: boolean
+  closable?: boolean
   nativeSurface?: boolean
 
   entry?: WorkbenchEntry
@@ -516,6 +517,24 @@ interface WorkbenchSurfaceDefinition {
 ```
 
 Workbench Runtime 负责 Open、Close、Focus、Tab identity、Placement、Restore、Lifetime、Layout。
+
+P2 从第一版就区分 Definition、Instance 与 Group，避免把辅助区写死成单值 `rightPanel`：
+
+```text
+SurfaceDefinition
+      ↓ open
+SurfaceInstance
+      ↓ belongs to
+SurfaceGroup
+      ├─ instances[]
+      └─ activeSurfaceId
+```
+
+一个 Definition 可以产生多个 Instance；稳定的 `instanceId` 同时承担 Tab / Resource identity。P2.1 直接把 Group 的 `instanceIds[] + activeSurfaceId` 产品化为 Workbench Tab Strip：只渲染 active instance，其他 instance 保留 Tab identity；不再把 Tabs 延后到 Browser Chrome。
+
+当前 P2 只建立 `auxiliary` Group。它的 UI placement 是 split-right，但 Runtime 命名不使用 `RightSidebar` / `RightPanel`，避免把 Surface 生命周期绑定到当前视觉方位。
+
+Workbench 同时内建一个 `workbench-home:root` Home Surface。Home 是真实 SurfaceInstance，而不是 Host 的 empty state：`keepAlive=true`、`closable=false`，默认 active 但辅助区隐藏。Surface Provider 可通过 `entry` 声明启动页入口；Home 从 Registry 动态读取 entry，因此 Browser / File / Git / Artifact 后续接入时不需要修改 Home 的业务分支。未来 Tab strip 出现后，Home 可自然成为固定的第一个 Tab。
 
 ---
 
@@ -1122,27 +1141,45 @@ Workbench
 ├─ Primary Surface
 │    └─ Existing UChat
 │
-└─ Auxiliary Surface Host
-     └─ Registry providers
+└─ Auxiliary Surface Group
+     ├─ SurfaceInstance[]
+     └─ activeSurfaceId
+          ↓
+     Auxiliary Surface Host
 ```
 
-普通模式只有 Chat；打开辅助 Surface 后变成 Chat | Surface。
+普通模式只有 Chat；Group 有 active instance 时变成 Chat | Surface。
 
-第一版 Registry 只需最小 contract：id、kind、title、keepAlive、nativeSurface、create(context)。Workbench Runtime 负责 Open、Close、Focus、Placement、Restore、Lifetime。
+第一版 Registry 保留最小 Definition contract：id、kind、title、keepAlive、nativeSurface、create(context)。打开 Definition 会创建独立 SurfaceInstance；调用方可提供稳定 instanceId，使同一资源的重复 open 成为 focus 而不是重复实例。
 
-先实现一个不依赖 Browser 的 Demo Surface。必须证明：
+P2 的施工顺序调整为：
 
 ```text
-register demo
-→ open
-→ split-right
-→ close
-→ unregister
+Surface contract
+→ Instance / Group state model
+→ Registry + lifecycle
+→ multiple-instance behavior
+→ Single / Split-right Host
+→ Demo providers verification
+```
+
+至少用两个不依赖 Browser 的 Demo Provider 证明：
+
+```text
+register A + B
+→ open A
+→ open B
+→ switch active
+→ close active
+→ fallback to remaining instance
+→ unregister provider
 ```
 
 整个过程不要求 WorkspaceShell 知道 Demo 的业务类型。
 
-P2 只支持 Single / Split-right，暂不引入 DSH 的 Float、Dock、Recursive split、Layout undo / replay、Resource resolver、Extension takeover。
+P2.1 将 tab-capable Runtime 正式暴露成 Chrome 式 Workbench Tab Strip：固定的「开始」Tab 不可关闭，普通 SurfaceInstance 各占一个 Tab，`+` 回到「开始」，关闭 active Tab 优先切到右邻、无右邻时回到左邻。P2.1 不做拖拽排序、Tab 持久化、Float、Dock、Recursive split、Layout undo / replay、Resource resolver 或 Extension takeover。
+
+Workbench toggle 作为 app-owned HeaderCorner 控件进入 Chat 自己的 Header，并由整块 `no-drag` corner seat 从窗口拖拽几何中扣除；不使用 fixed overlay 去覆盖 macOS traffic-light / Windows caption 热区。收起态入口位于 Chat Header；展开后，收起控件进入 Workbench Tab Strip 右侧。toggle 只渐变显示 / 隐藏 auxiliary Group，不等价于 close Surface。隐藏期间 Tabs、active identity 与 SurfaceInstance 保留。
 
 ### P3：Native Surface + Browser Host
 
@@ -1192,7 +1229,7 @@ Browser WebContentsView 默认 sandbox=true、contextIsolation=true、nodeIntegr
 
 只有 P3 的 Browser Host Harness 稳定后才进入 Browser Chrome 产品化。P3 阶段允许只使用朴素的 Back / Forward / Reload / URL / Go 调试 UI。
 
-P4 再实现 Tab strip、New Tab、Address Bar、Back / Forward、Reload / Stop、页面标题、Loading、Close Tab、Open in system browser、Profile 状态、恢复与错误呈现。
+P4 再实现 Browser Address Bar、Back / Forward、Reload / Stop、页面标题、Loading、Open in system browser、Profile 状态、恢复与错误呈现。Browser 不再维护第二套 Tab strip；每个 Browser 页面实例直接占用一个 Workbench Tab。
 
 Browser Chrome 属于 React；真实网页始终由 WebContentsView 承载。
 

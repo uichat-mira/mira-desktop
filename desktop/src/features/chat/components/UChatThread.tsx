@@ -28,6 +28,7 @@ import {
   type UChatThreadSlots,
 } from "@/shared/uchat/ui";
 import type { ChatComposerAction, ChatThreadContextTag } from "@/shared/uchat/core";
+import { WorkbenchWindowToggle } from "@/app/workbench/WorkbenchWindowToggle";
 import { Modal, SearchSelectModal, message, TextInput, Button } from "@/shared/ui";
 import {
   buildThreadContextTags,
@@ -59,6 +60,7 @@ import {
 
 const desktopChatThreadSlots = {
   MessageExtensions: DesktopChatMessageExtensions,
+  HeaderCorner: WorkbenchWindowToggle,
 } satisfies UChatThreadSlots;
 
 export default function UChatThread() {

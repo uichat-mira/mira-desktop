@@ -82,6 +82,24 @@ const app = {
         },
       }
     },
+    workbench: {
+      title: "Workbench",
+      tabs: {
+        label: "Workbench tabs",
+        new: "New workspace surface",
+        close: "Close {{name}}",
+      },
+      start: {
+        title: "Start",
+        more: "More",
+        empty: "No entries are available yet",
+        emptyHint: "New workspace surfaces will appear here when they are connected.",
+        open: "Open {{name}}",
+      },
+      empty: "No auxiliary surface is open.",
+      showAuxiliary: "Show auxiliary workspace",
+      hideAuxiliary: "Hide auxiliary workspace",
+    },
     navigation: {
       home: "Home",
       forge: "Forge",

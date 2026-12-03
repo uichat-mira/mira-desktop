@@ -5,7 +5,6 @@ function getWindowShellOptions(platform = process.platform) {
     return {
       titleBarStyle: "hiddenInset",
       trafficLightPosition: { x: 16, y: 16 },
-      titleBarOverlay: true,
     };
   }
 

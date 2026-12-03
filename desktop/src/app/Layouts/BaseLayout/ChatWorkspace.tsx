@@ -6,6 +6,7 @@ import { ChatKnowledgeBaseStateProvider } from "@/features/chat/core/knowledgeBa
 import { ChatRuntimeKnowledgeBaseBinding } from "@/features/chat/core/runtime";
 import { WorkspaceShell } from "./WorkspaceShell";
 import { ChatRouteKnowledgeBaseRefresher } from "./chatRuntime";
+import { WorkbenchSurfaceHost } from "@/app/workbench/WorkbenchSurfaceHost";
 
 /**
  * Chat workspace owns only the visible chat surface. The application-scoped
@@ -23,7 +24,7 @@ export function ChatWorkspace({ visible }: { visible: boolean }) {
       <div className="flex min-h-0 flex-1">
         <WorkspaceShell
           sidebarContent={<UChatThreadListSidebar />}
-          mainContent={<UChatThread />}
+          mainContent={<WorkbenchSurfaceHost primary={<UChatThread />} />}
         />
       </div>
     </ChatKnowledgeBaseStateProvider>

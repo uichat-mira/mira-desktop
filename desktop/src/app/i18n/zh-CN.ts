@@ -81,6 +81,24 @@ const app = {
         },
       }
     },
+    workbench: {
+      title: "工作台",
+      tabs: {
+        label: "工作台标签页",
+        new: "新建工作面向",
+        close: "关闭 {{name}}",
+      },
+      start: {
+        title: "开始",
+        more: "更多",
+        empty: "暂时没有可用入口",
+        emptyHint: "接入新的工作面向后，会自动出现在这里。",
+        open: "打开 {{name}}",
+      },
+      empty: "当前没有打开的辅助内容。",
+      showAuxiliary: "显示辅助工作区",
+      hideAuxiliary: "隐藏辅助工作区",
+    },
     navigation: {
       home: "主页",
       forge: "淬行",

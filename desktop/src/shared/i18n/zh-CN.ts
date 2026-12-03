@@ -10,6 +10,7 @@ const zhCN = {
       imageAttachment: "图片附件",
       backToChat: "返回聊天",
       close: "关闭",
+      resize: "调整大小",
       view: "查看",
       download: "下载",
       delete: "删除",
