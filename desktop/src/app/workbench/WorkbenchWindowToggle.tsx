@@ -32,13 +32,13 @@ export function WorkbenchWindowToggle() {
         "transition-[background-color,border-color,color,opacity,transform] duration-200",
         "ease-[cubic-bezier(0.22,1,0.36,1)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/25",
         visible
-          ? "border-border/80 bg-surface-primary/90 text-text-primary shadow-shadow-sm"
-          : "border-transparent bg-transparent text-text-tertiary hover:bg-surface-primary/75 hover:text-text-primary",
+          ? "border-border bg-surface-primary text-text-primary shadow-shadow-sm"
+          : "border-border/70 bg-surface-primary/75 text-text-secondary shadow-[0_1px_2px_rgba(15,23,42,0.05)] hover:border-border hover:bg-surface-primary hover:text-text-primary",
         "active:scale-[0.96]",
       ].join(" ")}
     >
       <PanelRight
-        className="h-[17px] w-[17px] transition-transform duration-200 ease-[cubic-bezier(0.22,1,0.36,1)]"
+        className="h-[18px] w-[18px] transition-transform duration-200 ease-[cubic-bezier(0.22,1,0.36,1)]"
         strokeWidth={1.8}
         style={{ transform: visible ? "translateX(0)" : "translateX(1px)" }}
       />
