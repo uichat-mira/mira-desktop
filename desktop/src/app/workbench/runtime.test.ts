@@ -88,10 +88,16 @@ describe("WorkbenchRuntime", () => {
     expect(second).toBe(first);
     expect(runtime.store.getState().auxiliaryGroup.instanceIds).toEqual([first]);
     expect(runtime.store.getState().instances[first]).toMatchObject({
+      occurrenceId: "surface-occurrence:1",
       title: "README.md",
       resourceAddress: "workspace-file://README.md",
       payload: { path: "/README.md" },
     });
+
+    runtime.openSurface("file", { instanceId: "file:tab-2" });
+    expect(
+      runtime.store.getState().instances["file:tab-2"]?.occurrenceId,
+    ).toBe("surface-occurrence:2");
   });
 
   it("allows separate tabs to reference the same semantic resource", () => {
@@ -324,14 +330,22 @@ describe("WorkbenchRuntime", () => {
     runtime.activateSession("chat:thread:a", { discardCurrent: true });
     runtime.openSurface("home", { instanceId: "home:root" });
 
+    const threadAOccurrence =
+      runtime.store.getState().instances["home:root"]?.occurrenceId;
+
     runtime.activateSession("chat:thread:b");
     expect(runtime.store.getState().instances["home:root"]).toBeUndefined();
     runtime.openSurface("home", { instanceId: "home:root" });
+    const threadBOccurrence =
+      runtime.store.getState().instances["home:root"]?.occurrenceId;
 
     expect(
       runtime.tabs("chat:thread:a").some((tab) => tab.id === "home:root"),
     ).toBe(true);
     expect(runtime.store.getState().instances["home:root"]).toBeDefined();
+    expect(threadAOccurrence).toBe("surface-occurrence:1");
+    expect(threadBOccurrence).toBe("surface-occurrence:2");
+    expect(threadBOccurrence).not.toBe(threadAOccurrence);
   });
 
   it("removes an unregistered provider from active and inactive sessions", () => {

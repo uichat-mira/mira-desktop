@@ -119,13 +119,16 @@ export class WorkbenchRuntime {
   >();
   private readonly lifecycleListeners = new Set<WorkbenchLifecycleListener>();
   private nextInstanceSequence = 1;
+  private nextOccurrenceSequence = 1;
 
   constructor() {
     this.store = createStore<WorkbenchRuntimeState>()(() => createInitialState());
   }
 
   // Internal integration seam for native/long-lived surface coordinators.
-  // Consumers should initialize from runtime state, then follow edge events.
+  // P2.3 is edge-only: the first native consumer must attach before native
+  // surfaces can open. If late attachment becomes a requirement, P3 must add an
+  // explicit bootstrap snapshot instead of reconstructing lifetime from UI state.
   subscribeLifecycle(listener: WorkbenchLifecycleListener) {
     this.lifecycleListeners.add(listener);
     return () => {
@@ -143,8 +146,15 @@ export class WorkbenchRuntime {
     }
   }
 
-  private surfaceOwner(sessionId: string, instanceId: string) {
-    return { sessionId, instanceId };
+  private surfaceOwner(
+    sessionId: string,
+    instance: Pick<WorkbenchSurfaceInstance, "id" | "occurrenceId">,
+  ) {
+    return {
+      sessionId,
+      instanceId: instance.id,
+      occurrenceId: instance.occurrenceId,
+    };
   }
 
   private emitDisposedSession(
@@ -160,7 +170,7 @@ export class WorkbenchRuntime {
       if (!instance) continue;
       this.emitLifecycle({
         type: "surface-disposed",
-        owner: this.surfaceOwner(sessionId, instanceId),
+        owner: this.surfaceOwner(sessionId, instance),
         definitionId: instance.definitionId,
         cause,
       });
@@ -169,22 +179,27 @@ export class WorkbenchRuntime {
 
   private emitSelectionChange(
     sessionId: string,
+    instances: Record<string, WorkbenchSurfaceInstance>,
     previousInstanceId: string | null,
     nextInstanceId: string | null,
   ) {
     if (previousInstanceId === nextInstanceId) {
       return;
     }
-    if (previousInstanceId) {
+    const previousInstance = previousInstanceId
+      ? instances[previousInstanceId]
+      : undefined;
+    if (previousInstance) {
       this.emitLifecycle({
         type: "surface-deactivated",
-        owner: this.surfaceOwner(sessionId, previousInstanceId),
+        owner: this.surfaceOwner(sessionId, previousInstance),
       });
     }
-    if (nextInstanceId) {
+    const nextInstance = nextInstanceId ? instances[nextInstanceId] : undefined;
+    if (nextInstance) {
       this.emitLifecycle({
         type: "surface-activated",
-        owner: this.surfaceOwner(sessionId, nextInstanceId),
+        owner: this.surfaceOwner(sessionId, nextInstance),
       });
     }
   }
@@ -200,7 +215,7 @@ export class WorkbenchRuntime {
       if (instance?.definitionId !== definitionId) continue;
       this.emitLifecycle({
         type: "surface-disposed",
-        owner: this.surfaceOwner(sessionId, instanceId),
+        owner: this.surfaceOwner(sessionId, instance),
         definitionId,
         cause: "definition-unregister",
       });
@@ -213,10 +228,13 @@ export class WorkbenchRuntime {
     ) {
       const nextActive = after.auxiliaryGroup.activeSurfaceId;
       if (nextActive) {
-        this.emitLifecycle({
-          type: "surface-activated",
-          owner: this.surfaceOwner(sessionId, nextActive),
-        });
+        const nextInstance = after.instances[nextActive];
+        if (nextInstance) {
+          this.emitLifecycle({
+            type: "surface-activated",
+            owner: this.surfaceOwner(sessionId, nextInstance),
+          });
+        }
       }
     }
   }
@@ -487,6 +505,7 @@ export class WorkbenchRuntime {
 
     const instance: WorkbenchSurfaceInstance = {
       id: instanceId,
+      occurrenceId: `surface-occurrence:${this.nextOccurrenceSequence++}`,
       definitionId,
       kind: definition.kind,
       title: resolveTitle(definition, instanceId, options),
@@ -500,11 +519,12 @@ export class WorkbenchRuntime {
 
     const previousActive = state.auxiliaryGroup.activeSurfaceId;
     const wasVisible = state.auxiliaryVisible;
+    const nextInstances = {
+      ...state.instances,
+      [instanceId]: instance,
+    };
     this.store.setState({
-      instances: {
-        ...state.instances,
-        [instanceId]: instance,
-      },
+      instances: nextInstances,
       auxiliaryGroup: {
         ...state.auxiliaryGroup,
         instanceIds: [...state.auxiliaryGroup.instanceIds, instanceId],
@@ -515,12 +535,17 @@ export class WorkbenchRuntime {
 
     this.emitLifecycle({
       type: "surface-opened",
-      owner: this.surfaceOwner(sessionId, instanceId),
+      owner: this.surfaceOwner(sessionId, instance),
       definitionId,
       nativeSurface: instance.nativeSurface,
       resourceAddress: instance.resourceAddress ?? null,
     });
-    this.emitSelectionChange(sessionId, previousActive, instanceId);
+    this.emitSelectionChange(
+      sessionId,
+      nextInstances,
+      previousActive,
+      instanceId,
+    );
     if (!wasVisible) {
       this.emitLifecycle({
         type: "group-shown",
@@ -560,7 +585,12 @@ export class WorkbenchRuntime {
       auxiliaryVisible: true,
     });
 
-    this.emitSelectionChange(sessionId, previousActive, instanceId);
+    this.emitSelectionChange(
+      sessionId,
+      state.instances,
+      previousActive,
+      instanceId,
+    );
     if (!wasVisible) {
       this.emitLifecycle({
         type: "group-shown",
@@ -605,15 +635,18 @@ export class WorkbenchRuntime {
 
     this.emitLifecycle({
       type: "surface-disposed",
-      owner: this.surfaceOwner(sessionId, instanceId),
+      owner: this.surfaceOwner(sessionId, instance),
       definitionId: instance.definitionId,
       cause: "close",
     });
     if (wasActive && nextActiveSurfaceId) {
-      this.emitLifecycle({
-        type: "surface-activated",
-        owner: this.surfaceOwner(sessionId, nextActiveSurfaceId),
-      });
+      const nextActiveInstance = nextInstances[nextActiveSurfaceId];
+      if (nextActiveInstance) {
+        this.emitLifecycle({
+          type: "surface-activated",
+          owner: this.surfaceOwner(sessionId, nextActiveInstance),
+        });
+      }
     }
     return true;
   }

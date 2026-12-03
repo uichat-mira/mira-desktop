@@ -13,10 +13,14 @@ export type WorkbenchSurfaceGroupId = "auxiliary";
 export type WorkbenchSurfaceOwner = {
   sessionId: string;
   instanceId: string;
+  // Runtime-local lifetime identity only. This is not an authorization token,
+  // security lease, or durable cross-restart identifier.
+  occurrenceId: string;
 };
 
 export type WorkbenchSurfaceInstance = {
   id: string;
+  occurrenceId: string;
   definitionId: string;
   kind: string;
   title: string;
@@ -82,8 +86,9 @@ export type OpenWorkbenchSurfaceOptions = {
 };
 
 // Edge-triggered Workbench lifetime/presentation events. Runtime mutations
-// commit state first; surface-disposed is terminal for an owner. Session
-// deactivate/activate retains its SurfaceInstances and never implies disposal.
+// commit state first; surface-disposed is terminal for one occurrence owner.
+// Session deactivate/activate retains its SurfaceInstances and never implies
+// disposal. Reopening the same instanceId creates a new occurrenceId.
 export type WorkbenchLifecycleEvent =
   | {
       type: "session-activated";
@@ -106,6 +111,9 @@ export type WorkbenchLifecycleEvent =
       resourceAddress: string | null;
     }
   | {
+      // Selection inside the owning Session, not global screen visibility.
+      // A native surface is presentable only when its Session is active and its
+      // group is shown as well.
       type: "surface-activated" | "surface-deactivated";
       owner: WorkbenchSurfaceOwner;
     }

@@ -86,7 +86,9 @@ describe("WorkbenchSurfaceHost", () => {
       title: "Demo",
       keepAlive: true,
       create: ({ owner }) => {
-        owners.push(`${owner.sessionId}/${owner.instanceId}`);
+        owners.push(
+          `${owner.sessionId}/${owner.instanceId}/${owner.occurrenceId}`,
+        );
         return <div>Owned surface</div>;
       },
     });
@@ -94,13 +96,17 @@ describe("WorkbenchSurfaceHost", () => {
     runtime.openSurface("demo", { instanceId: "demo:one" });
 
     renderHost(runtime);
-    expect(owners.at(-1)).toBe("chat:welcome/demo:one");
+    expect(owners.at(-1)).toBe(
+      "chat:welcome/demo:one/surface-occurrence:1",
+    );
 
     act(() => {
       runtime.activateSession("chat:thread:new", { migrateCurrent: true });
     });
 
-    expect(owners.at(-1)).toBe("chat:thread:new/demo:one");
+    expect(owners.at(-1)).toBe(
+      "chat:thread:new/demo:one/surface-occurrence:1",
+    );
     expect(screen.getByText("Owned surface")).toBeVisible();
   });
 

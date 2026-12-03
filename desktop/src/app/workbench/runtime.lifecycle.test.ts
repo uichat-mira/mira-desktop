@@ -46,14 +46,14 @@ describe("WorkbenchRuntime lifecycle contract", () => {
     expect(events).toEqual([
       {
         type: "surface-opened",
-        owner: { sessionId: "chat:thread:a", instanceId: "tab:a" },
+        owner: { sessionId: "chat:thread:a", instanceId: "tab:a", occurrenceId: "surface-occurrence:1" },
         definitionId: "demo",
         nativeSurface: true,
         resourceAddress: "browser-target://a",
       },
       {
         type: "surface-activated",
-        owner: { sessionId: "chat:thread:a", instanceId: "tab:a" },
+        owner: { sessionId: "chat:thread:a", instanceId: "tab:a", occurrenceId: "surface-occurrence:1" },
       },
       {
         type: "group-shown",
@@ -62,18 +62,18 @@ describe("WorkbenchRuntime lifecycle contract", () => {
       },
       {
         type: "surface-opened",
-        owner: { sessionId: "chat:thread:a", instanceId: "tab:b" },
+        owner: { sessionId: "chat:thread:a", instanceId: "tab:b", occurrenceId: "surface-occurrence:2" },
         definitionId: "demo",
         nativeSurface: true,
         resourceAddress: "browser-target://b",
       },
       {
         type: "surface-deactivated",
-        owner: { sessionId: "chat:thread:a", instanceId: "tab:a" },
+        owner: { sessionId: "chat:thread:a", instanceId: "tab:a", occurrenceId: "surface-occurrence:1" },
       },
       {
         type: "surface-activated",
-        owner: { sessionId: "chat:thread:a", instanceId: "tab:b" },
+        owner: { sessionId: "chat:thread:a", instanceId: "tab:b", occurrenceId: "surface-occurrence:2" },
       },
       {
         type: "group-hidden",
@@ -82,11 +82,11 @@ describe("WorkbenchRuntime lifecycle contract", () => {
       },
       {
         type: "surface-deactivated",
-        owner: { sessionId: "chat:thread:a", instanceId: "tab:b" },
+        owner: { sessionId: "chat:thread:a", instanceId: "tab:b", occurrenceId: "surface-occurrence:2" },
       },
       {
         type: "surface-activated",
-        owner: { sessionId: "chat:thread:a", instanceId: "tab:a" },
+        owner: { sessionId: "chat:thread:a", instanceId: "tab:a", occurrenceId: "surface-occurrence:1" },
       },
       {
         type: "group-shown",
@@ -95,15 +95,54 @@ describe("WorkbenchRuntime lifecycle contract", () => {
       },
       {
         type: "surface-disposed",
-        owner: { sessionId: "chat:thread:a", instanceId: "tab:a" },
+        owner: { sessionId: "chat:thread:a", instanceId: "tab:a", occurrenceId: "surface-occurrence:1" },
         definitionId: "demo",
         cause: "close",
       },
       {
         type: "surface-activated",
-        owner: { sessionId: "chat:thread:a", instanceId: "tab:b" },
+        owner: { sessionId: "chat:thread:a", instanceId: "tab:b", occurrenceId: "surface-occurrence:2" },
       },
     ]);
+  });
+
+  it("gives a reopened tab identity a fresh occurrence lifetime", () => {
+    const runtime = new WorkbenchRuntime();
+    runtime.activateSession("chat:thread:a", { discardCurrent: true });
+    runtime.registerSurface(definition("demo"));
+    const { events } = collectLifecycle(runtime);
+
+    runtime.openSurface("demo", { instanceId: "demo:stable" });
+    const firstOccurrence =
+      runtime.store.getState().instances["demo:stable"]?.occurrenceId;
+    events.length = 0;
+
+    runtime.closeSurface("demo:stable");
+    runtime.openSurface("demo", { instanceId: "demo:stable" });
+
+    const secondOccurrence =
+      runtime.store.getState().instances["demo:stable"]?.occurrenceId;
+    expect(firstOccurrence).toBe("surface-occurrence:1");
+    expect(secondOccurrence).toBe("surface-occurrence:2");
+    expect(secondOccurrence).not.toBe(firstOccurrence);
+    expect(events[0]).toEqual({
+      type: "surface-disposed",
+      owner: {
+        sessionId: "chat:thread:a",
+        instanceId: "demo:stable",
+        occurrenceId: "surface-occurrence:1",
+      },
+      definitionId: "demo",
+      cause: "close",
+    });
+    expect(events[1]).toMatchObject({
+      type: "surface-opened",
+      owner: {
+        sessionId: "chat:thread:a",
+        instanceId: "demo:stable",
+        occurrenceId: "surface-occurrence:2",
+      },
+    });
   });
 
   it("deactivates and reactivates sessions without disposing their surfaces", () => {
@@ -165,6 +204,7 @@ describe("WorkbenchRuntime lifecycle contract", () => {
       owner: {
         sessionId: "chat:thread:new",
         instanceId: "browser:draft",
+        occurrenceId: "surface-occurrence:1",
       },
       definitionId: "browser",
       cause: "close",
@@ -188,13 +228,13 @@ describe("WorkbenchRuntime lifecycle contract", () => {
     expect(events).toEqual([
       {
         type: "surface-disposed",
-        owner: { sessionId: "chat:thread:a", instanceId: "alpha:a" },
+        owner: { sessionId: "chat:thread:a", instanceId: "alpha:a", occurrenceId: "surface-occurrence:1" },
         definitionId: "alpha",
         cause: "session-reset",
       },
       {
         type: "surface-disposed",
-        owner: { sessionId: "chat:thread:a", instanceId: "beta:a" },
+        owner: { sessionId: "chat:thread:a", instanceId: "beta:a", occurrenceId: "surface-occurrence:2" },
         definitionId: "beta",
         cause: "session-reset",
       },
@@ -206,7 +246,7 @@ describe("WorkbenchRuntime lifecycle contract", () => {
       { type: "session-deactivated", sessionId: "chat:thread:b" },
       {
         type: "surface-disposed",
-        owner: { sessionId: "chat:thread:b", instanceId: "alpha:b" },
+        owner: { sessionId: "chat:thread:b", instanceId: "alpha:b", occurrenceId: "surface-occurrence:3" },
         definitionId: "alpha",
         cause: "session-discard",
       },
@@ -221,13 +261,13 @@ describe("WorkbenchRuntime lifecycle contract", () => {
     expect(events).toEqual([
       {
         type: "surface-disposed",
-        owner: { sessionId: "chat:thread:c", instanceId: "beta:c" },
+        owner: { sessionId: "chat:thread:c", instanceId: "beta:c", occurrenceId: "surface-occurrence:5" },
         definitionId: "beta",
         cause: "definition-unregister",
       },
       {
         type: "surface-activated",
-        owner: { sessionId: "chat:thread:c", instanceId: "alpha:c" },
+        owner: { sessionId: "chat:thread:c", instanceId: "alpha:c", occurrenceId: "surface-occurrence:4" },
       },
     ]);
   });
@@ -248,13 +288,13 @@ describe("WorkbenchRuntime lifecycle contract", () => {
       { type: "session-deactivated", sessionId: "chat:thread:b" },
       {
         type: "surface-disposed",
-        owner: { sessionId: "chat:thread:b", instanceId: "tab:b" },
+        owner: { sessionId: "chat:thread:b", instanceId: "tab:b", occurrenceId: "surface-occurrence:2" },
         definitionId: "demo",
         cause: "runtime-dispose",
       },
       {
         type: "surface-disposed",
-        owner: { sessionId: "chat:thread:a", instanceId: "tab:a" },
+        owner: { sessionId: "chat:thread:a", instanceId: "tab:a", occurrenceId: "surface-occurrence:1" },
         definitionId: "demo",
         cause: "runtime-dispose",
       },

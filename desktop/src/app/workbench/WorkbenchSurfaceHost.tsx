@@ -177,6 +177,7 @@ export function WorkbenchSurfaceHost({
                       owner: {
                         sessionId: activeSessionId,
                         instanceId: instance.id,
+                        occurrenceId: instance.occurrenceId,
                       },
                       instance,
                       active,
