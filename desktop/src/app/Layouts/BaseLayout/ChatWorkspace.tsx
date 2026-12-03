@@ -4,7 +4,7 @@ import UChatThread from "@/features/chat/components/UChatThread";
 import { UChatThreadListSidebar } from "@/features/chat/components/UChatThreadListSidebar";
 import { ChatKnowledgeBaseStateProvider } from "@/features/chat/core/knowledgeBaseState";
 import { ChatRuntimeKnowledgeBaseBinding } from "@/features/chat/core/runtime";
-import { WorkspaceShell } from "./layoutShared";
+import { WorkspaceShell } from "./WorkspaceShell";
 import { ChatRouteKnowledgeBaseRefresher } from "./chatRuntime";
 
 /**
@@ -22,7 +22,6 @@ export function ChatWorkspace({ visible }: { visible: boolean }) {
       <ChatRuntimeKnowledgeBaseBinding />
       <div className="flex min-h-0 flex-1">
         <WorkspaceShell
-          showBackToChatLink={false}
           sidebarContent={<UChatThreadListSidebar />}
           mainContent={<UChatThread />}
         />

@@ -2,7 +2,7 @@
 import { render, screen } from "@testing-library/react";
 import { MemoryRouter } from "react-router-dom";
 import { describe, expect, it, vi } from "vitest";
-import { SettingsNavigation } from "./layoutShared";
+import { SettingsNavigation } from "./SettingsNavigation";
 
 vi.mock("react-i18next", async (importOriginal) => {
   const actual = await importOriginal<typeof import("react-i18next")>();
@@ -38,6 +38,7 @@ describe("SettingsNavigation", () => {
     );
 
     expect(screen.getByText("settings.navigation.basicConfig")).toBeInTheDocument();
+    expect(screen.queryByRole("link", { name: "common.actions.backToChat" })).not.toBeInTheDocument();
     expect(screen.getByText("settings.navigation.knowledgeGroup")).toBeInTheDocument();
     expect(screen.getByText("settings.navigation.appGroup")).toBeInTheDocument();
     expect(screen.getByText("settings.navigation.otherGroup")).toBeInTheDocument();

@@ -2,7 +2,7 @@
 
 Status: Current
 Owner: runtime
-Last verified: 2026-12-02
+Last verified: 2026-12-03
 Layer: raw-source
 Module: Develoments
 Feature: RuntimeArchitecture
@@ -59,6 +59,14 @@ Electron Main 持有桌面窗口 Chrome 的平台事实，不由 renderer 模拟
 这层只定义窗口壳与平台窗口控制边界。Workbench Surface Registry、Browser Host、`WebContentsView` 与 Agent Browser capability 仍属于规划 / POC，不是当前产品真相，见 `mira-desktop-workbench-browser-poc.md`。
 
 当前 macOS 与 Windows dev runtime 均已用于 Window Shell 实机验证。Windows 已验证原生 WCO 呈现与平台布局分流；如发布验收要求逐项证明 minimize / maximize / restore / Snap 等原生行为，仍需单独记录对应 Windows runtime smoke 证据。
+
+## App Shell
+
+- `AppNavigationRail` 持有一级产品导航；Chat / Settings 的 Context Sidebar 由各自 workspace 提供内容。
+- `WorkspaceShell` 只拥有布局与内容插槽；Context Sidebar track 宽度来自 `--mira-context-sidebar-width`，Sidebar 自身填满 track。品牌行与 UChat 标题 / 内容偏移共享 `--mira-workspace-header-height`。Chat 与 Settings 保留各自已有的 surface 样式。
+- `SettingsNavigation` 持有 Settings 路由导航，不进入通用 WorkspaceShell；返回聊天使用现有一级导航。
+- `ChatApplicationStateBoundary` 持有已登录应用级 `AppChatRuntimeProvider`。Chat / Settings view 可随路由卸载，不改变同一 session 内的 Thread、Draft 或 Run 生命周期，参见 `../uchat.md`。
+- 当前未建立右侧辅助 Surface Host；该能力属于 P2 Workbench Runtime。
 
 ## 运行时边界
 

@@ -1,76 +1,12 @@
 "use client";
 
-import type { ReactNode } from "react";
 import { NavLink, useLocation, type To } from "react-router-dom";
 import { useTranslation } from "react-i18next";
 import { useMemo } from "react";
-import { ArrowLeft } from "lucide-react";
-import Sidebar from "../Sidebar";
-import NavItem from "@/shared/ui/NavItem";
 import Divider from "@/shared/ui/Divider";
 import { type SettingsNavGroup, type SettingsNavigationItem, useSettingsNavigationItems } from "@/app/routes/settingsRoutes";
 
-/**
- * Shared shell for workspace-style pages.
- *
- * Risk note:
- * This shell is intentionally presentation-only. Runtime ownership stays in the
- * chat/settings workspace files so future route changes do not accidentally
- * couple visual layout changes with the chat runtime lifecycle.
- */
-export function WorkspaceShell({
-  sidebarContent,
-  showBackToChatLink,
-  mainContent,
-  shellClassName,
-  contentClassName,
-  showSidebarHeader = true,
-}: {
-  sidebarContent: ReactNode;
-  showBackToChatLink: boolean;
-  mainContent: ReactNode;
-  shellClassName?: string;
-  contentClassName?: string;
-  showSidebarHeader?: boolean;
-}) {
-  const { t } = useTranslation();
-
-  return (
-    <div
-      className="w-full min-w-0"
-      style={{
-        display: "grid",
-        gridTemplateColumns: "256px 1fr",
-        height: "100%",
-      }}
-    >
-      <Sidebar showHeader={showSidebarHeader}>
-        {showBackToChatLink ? (
-          <NavItem to="/chat" icon={<ArrowLeft size={16} />}>
-            {t("common.actions.backToChat")}
-          </NavItem>
-        ) : null}
-        {sidebarContent}
-      </Sidebar>
-
-      <main
-        className={`flex h-full w-full min-w-0 flex-col overflow-hidden px-0 ${
-          shellClassName ?? "rounded-tl-[12px] rounded-bl-[24px] bg-surface-primary"
-        }`}
-      >
-        <section className="flex min-h-0 flex-1">
-          <div
-            className={`flex min-h-0 min-w-0 flex-1 ${contentClassName ?? ""}`}
-          >
-            {mainContent}
-          </div>
-        </section>
-      </main>
-    </div>
-  );
-}
-
-export function SettingsNavigation({ showBackToChatLink = true }: { showBackToChatLink?: boolean }) {
+export function SettingsNavigation() {
   const { t } = useTranslation();
   const settingsNavigationItems = useSettingsNavigationItems();
   const groupedItems = useMemo(() => {
@@ -96,16 +32,6 @@ export function SettingsNavigation({ showBackToChatLink = true }: { showBackToCh
 
   return (
     <div className="flex min-h-0 flex-1 flex-col">
-      {showBackToChatLink ? (
-        <NavLink
-          to="/chat"
-          className="mb-3 inline-flex items-center gap-2 rounded-[10px] px-2 py-2 text-sm text-text-secondary transition-colors duration-150 hover:bg-primary/10 hover:text-primary focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/20"
-        >
-          <ArrowLeft size={15} />
-          {t("common.actions.backToChat")}
-        </NavLink>
-      ) : null}
-
       <div className="stable-scrollbar min-h-0 flex-1 overflow-x-hidden overflow-y-auto">
         {orderedGroups.map((group, index) => {
           const items = groupedItems.get(group) ?? [];
@@ -164,7 +90,6 @@ function SettingsNavigationGroup({
   items: SettingsNavigationItem[];
 }) {
   const location = useLocation();
-  const { t } = useTranslation();
 
   return (
     <div className="space-y-1">
