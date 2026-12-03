@@ -1,4 +1,4 @@
-const { app, BrowserWindow, dialog, ipcMain, shell, safeStorage, net } = require("electron");
+const { app, BrowserWindow, WebContentsView, dialog, ipcMain, shell, safeStorage, net, session } = require("electron");
 const { getWindowShellOptions } = require("./window-shell.cjs");
 const path = require("path");
 const fs = require("fs");
@@ -6,12 +6,15 @@ const { spawn, execFileSync } = require("child_process");
 const { createCloudAccountController } = require("./cloud-account.cjs");
 const { attachCloudRelayTicketIpc, attachCloudHostGrantIpc,
   attachCloudSessionStateIpc, projectCloudSessionState } = require("./cloud-relay-ticket-ipc.cjs");
+const { createDesktopBrowserHost, attachDesktopBrowserIpc } = require("./browser-host.cjs");
 
 let mainWindow;
 let backendProcess;
 let cloudRelayTicketBridge = null;
 let cloudHostGrantBridge = null;
 let cloudSessionStateBridge = null;
+let desktopBrowserHost = null;
+let desktopBrowserIpc = null;
 // Until the encrypted Cloud Session restore has settled, the controller's
 // default view is not proof of sign-out. Keep Direct closed during restore.
 let cloudSessionRestoreSettled = false;
@@ -307,12 +310,21 @@ function createWindow() {
   });
 
   mainWindow.on("closed", () => {
+    desktopBrowserHost?.releaseAll();
     mainWindow = null;
   });
 
   mainWindow.webContents.on("render-process-gone", (_event, details) => {
+    desktopBrowserHost?.releaseAll();
     console.error("Renderer process exited:", details);
   });
+
+  mainWindow.webContents.on(
+    "did-start-navigation",
+    (_event, _url, _isInPlace, isMainFrame) => {
+      if (isMainFrame) desktopBrowserHost?.releaseAll();
+    },
+  );
 
   mainWindow.webContents.on("unresponsive", () => {
     console.error("Renderer became unresponsive");
@@ -775,6 +787,28 @@ app.whenReady().then(async () => {
   // A secondary process must never initialize a competing Backend or OAuth owner.
   if (!hasSingleInstanceLock) return;
 
+  // P3.2: Main exclusively owns Browser WebContentsView instances, the
+  // process-local profile and opaque security leases. Renderer IPC receives no
+  // partition name, WebContents object/id or arbitrary native channel access.
+  desktopBrowserHost = createDesktopBrowserHost({
+    WebContentsView,
+    session,
+    getApplicationUrl: () =>
+      mainWindow && !mainWindow.isDestroyed()
+        ? mainWindow.webContents.getURL()
+        : "",
+    emit: (channel, payload) => {
+      if (mainWindow && !mainWindow.isDestroyed()) {
+        mainWindow.webContents.send(channel, payload);
+      }
+    },
+  });
+  desktopBrowserIpc = attachDesktopBrowserIpc({
+    ipcMain,
+    host: desktopBrowserHost,
+    getMainWindow: () => mainWindow,
+  });
+
   // Electron owns the Cloud credential, browser callback and network exchange.
   // No bearer, PKCE verifier, password, or callback code is exposed to React.
   cloudAccount = createCloudAccountController({
@@ -867,6 +901,10 @@ app.on("window-all-closed", () => {
 });
 
 app.on("before-quit", () => {
+  desktopBrowserIpc?.dispose();
+  desktopBrowserIpc = null;
+  desktopBrowserHost?.dispose();
+  desktopBrowserHost = null;
   devBackendWatcher?.close();
   devBackendWatcher = null;
   cloudRelayTicketBridge?.dispose();
