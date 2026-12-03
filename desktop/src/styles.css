@@ -362,20 +362,6 @@
     -webkit-app-region: no-drag;
   }
 
-  .mira-workbench-window-toggle {
-    top: calc((var(--mira-workspace-header-height) - 2rem) / 2);
-    right: 0.75rem;
-  }
-
-  [data-mira-window-platform="win32"] .mira-workbench-window-toggle {
-    top: calc((var(--mira-window-global-chrome-height) - 2rem) / 2);
-    right: calc(100vw - env(titlebar-area-x, 0px) - env(titlebar-area-width, 100vw) + 0.5rem);
-  }
-
-  [data-mira-window-platform="browser"] .mira-workbench-window-toggle {
-    top: 0.375rem;
-  }
-
   [data-mira-window-platform="darwin"] .mira-window-workspace-header-region {
     -webkit-app-region: drag;
     user-select: none;

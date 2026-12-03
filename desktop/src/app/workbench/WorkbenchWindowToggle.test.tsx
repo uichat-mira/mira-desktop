@@ -1,18 +1,15 @@
 // @vitest-environment jsdom
 import { fireEvent, render, screen } from "@testing-library/react";
-import { MemoryRouter } from "react-router-dom";
 import { describe, expect, it } from "vitest";
 import { WorkbenchRuntime } from "./runtime";
 import { WorkbenchRuntimeProvider } from "./react";
 import { WorkbenchWindowToggle } from "./WorkbenchWindowToggle";
 
-function renderToggle(runtime: WorkbenchRuntime, route = "/chat") {
+function renderToggle(runtime: WorkbenchRuntime) {
   return render(
-    <MemoryRouter initialEntries={[route]}>
-      <WorkbenchRuntimeProvider runtime={runtime}>
-        <WorkbenchWindowToggle />
-      </WorkbenchRuntimeProvider>
-    </MemoryRouter>,
+    <WorkbenchRuntimeProvider runtime={runtime}>
+      <WorkbenchWindowToggle />
+    </WorkbenchRuntimeProvider>,
   );
 }
 
@@ -53,8 +50,10 @@ describe("WorkbenchWindowToggle", () => {
     expect(button).toHaveAttribute("aria-pressed", "true");
   });
 
-  it("does not render on non-chat routes", () => {
-    renderToggle(new WorkbenchRuntime(), "/settings/general");
-    expect(screen.queryByRole("button")).not.toBeInTheDocument();
+  it("is layout-neutral so the owning header seat controls placement", () => {
+    renderToggle(new WorkbenchRuntime());
+    const button = screen.getByRole("button");
+    expect(button).not.toHaveClass("fixed");
+    expect(button).toHaveClass("mira-window-no-drag");
   });
 });

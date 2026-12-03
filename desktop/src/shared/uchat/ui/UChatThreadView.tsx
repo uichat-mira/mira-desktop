@@ -392,6 +392,7 @@ export function UChatThreadView({
   slots?: UChatThreadSlots;
 }) {
   const { t } = useTranslation();
+  const HeaderCorner = slots?.HeaderCorner;
   const { themeMode } = useThemePreferences();
   const chatStartLogo = themeMode === "dark" ? chatStartLogoDark : chatStartLogoLight;
   const isRunning = runStatus.type === "running";
@@ -502,7 +503,10 @@ export function UChatThreadView({
 
         <div className="relative flex min-h-0 flex-1">
           <div className="relative flex min-h-0 min-w-0 flex-1 overflow-hidden rounded-tl-[14px] border-l border-border/70 bg-surface-secondary">
-            <UChatThreadHeader title={title} />
+            <UChatThreadHeader
+              title={title}
+              corner={HeaderCorner ? <HeaderCorner /> : undefined}
+            />
 
             <div className="relative flex min-h-0 min-w-0 flex-1">
               <div className="relative flex min-h-0 min-w-0 flex-1 overflow-hidden">

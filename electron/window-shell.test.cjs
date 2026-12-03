@@ -5,9 +5,9 @@ const {
   getWindowShellOptions,
 } = require("./window-shell.cjs");
 
-test("macOS keeps native traffic lights with a renderer-owned hidden title bar", () => {
+test("macOS keeps native traffic lights in an inset hidden title bar", () => {
   assert.deepEqual(getWindowShellOptions("darwin"), {
-    titleBarStyle: "hidden",
+    titleBarStyle: "hiddenInset",
     trafficLightPosition: { x: 16, y: 16 },
   });
 });

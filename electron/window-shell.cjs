@@ -3,7 +3,7 @@ const WINDOW_CHROME_HEIGHT = 44;
 function getWindowShellOptions(platform = process.platform) {
   if (platform === "darwin") {
     return {
-      titleBarStyle: "hidden",
+      titleBarStyle: "hiddenInset",
       trafficLightPosition: { x: 16, y: 16 },
     };
   }

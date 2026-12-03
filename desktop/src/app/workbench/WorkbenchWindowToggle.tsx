@@ -1,19 +1,11 @@
 import { PanelRight } from "lucide-react";
 import { useTranslation } from "react-i18next";
-import { useLocation } from "react-router-dom";
 import { useWorkbenchRuntime, useWorkbenchSelector } from "./react";
 
 export function WorkbenchWindowToggle() {
   const { t } = useTranslation();
-  const location = useLocation();
   const runtime = useWorkbenchRuntime();
   const visible = useWorkbenchSelector((state) => state.auxiliaryVisible);
-  const isChatRoute =
-    location.pathname === "/" || location.pathname.startsWith("/chat");
-
-  if (!isChatRoute) {
-    return null;
-  }
 
   const label = visible
     ? t("app.workbench.hideAuxiliary")
@@ -27,7 +19,7 @@ export function WorkbenchWindowToggle() {
       aria-pressed={visible}
       onClick={() => runtime.toggleAuxiliary()}
       className={[
-        "mira-workbench-window-toggle mira-window-no-drag fixed z-[70]",
+        "mira-workbench-window-toggle mira-window-no-drag",
         "inline-flex h-8 w-8 items-center justify-center rounded-[9px] border",
         "transition-[background-color,border-color,color,opacity,transform] duration-200",
         "ease-[cubic-bezier(0.22,1,0.36,1)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/25",

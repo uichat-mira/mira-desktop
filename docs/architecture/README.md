@@ -50,7 +50,7 @@ Electron Main 持有桌面窗口 Chrome 的平台事实，不由 renderer 模拟
 
 当前实现：
 
-- macOS 使用 `titleBarStyle: "hidden"` + `trafficLightPosition` 保留原生 traffic lights，同时让 renderer 持有完整标题栏内容区；各 Surface 在顶部保留局部 traffic-light clearance，业务内容从其下方开始；
+- macOS 使用 `titleBarStyle: "hiddenInset"` + `trafficLightPosition` 保留原生 traffic lights；可交互窗口控件进入各自 Header 的明确 `no-drag` seat，不以 fixed overlay 覆盖 drag geometry；各 Surface 在顶部保留局部 traffic-light clearance；
 - Windows 使用 `titleBarStyle: "hidden"` + `titleBarOverlay` 保留原生 Window Controls Overlay；App Shell 持有唯一一条全宽顶部 drag band，右侧保留系统最小化 / 最大化 / 关闭按钮，品牌区与业务 Surface 均为普通内容区，不再承担窗口拖拽；
 - Windows 顶部 drag band 与应用内容之间使用主题 border token 绘制底部分隔线；
 - Browser Preview 不创建 native window chrome；
@@ -75,7 +75,7 @@ Electron Main 持有桌面窗口 Chrome 的平台事实，不由 renderer 模拟
 - 当前只有 `auxiliary` Group；一个 Definition 可产生多个 Instance，稳定 `instanceId` 可用于未来 Tab / Resource identity；
 - Chat 继续作为既有 Primary，不强行注册成 Provider；Chat workspace 通过 `WorkbenchSurfaceHost` 只渲染当前 active auxiliary instance；
 - Group 为空时保持原有 Single 布局；有 active instance 时使用 Split-right。辅助区默认 420px、最小目标 320px、最大不超过当前 Workbench 宽度的 50%，分隔条支持指针和键盘调整；
-- App Chrome 右上角提供 Workbench toggle：macOS 位于 Workspace Header 右侧，Windows 位于全局 WCO drag band 且避让原生窗口按钮。toggle 始终可用，可渐变打开空 Workbench，也可显隐已有 auxiliary Group；它不关闭 SurfaceInstance，再次显示会恢复原 active Surface；关闭最后一个 Surface 只留下空 Workbench，只有 toggle 才控制布局收起；
+- Chat Header 右上角提供 Workbench toggle，作为 app-owned `HeaderCorner` slot 渲染在明确的 `no-drag` seat；macOS 与 Windows 都不把该业务按钮叠加到原生 caption / traffic-light 热区。toggle 始终可用，可渐变打开空 Workbench，也可显隐已有 auxiliary Group；它不关闭 SurfaceInstance，再次显示会恢复原 active Surface；关闭最后一个 Surface 只留下空 Workbench，只有 toggle 才控制布局收起；
 - `keepAlive` instance 在 inactive 时保留挂载，非 keepAlive instance 切走时卸载；关闭 active instance 会回退到组内剩余的最后一个实例；
 - Workbench Runtime 与 UChat Runtime 都由登录应用 session 持有，路由切换不重建；身份变化会重建并清理旧 Workbench；
 - 当前没有产品级 Surface Provider、没有可见 Tab strip、没有 Native Surface、Browser、Dock / Float 或 Agent 接入。P3 才开始 Native Surface + Browser Host。

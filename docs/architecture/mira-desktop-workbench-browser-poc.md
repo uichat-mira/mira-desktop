@@ -468,7 +468,7 @@ Mira 不建议走 `frame: false` 加完全自行模拟系统窗口按钮。
 ### macOS
 
 ```text
-titleBarStyle: hidden
+titleBarStyle: hiddenInset
 trafficLightPosition
 ```
 
@@ -1089,7 +1089,7 @@ POC 的目标不是一次把这座楼盖完。
 
 ```text
 macOS
-→ titleBarStyle: hidden
+→ titleBarStyle: hiddenInset
 → trafficLightPosition
 
 Windows
@@ -1176,7 +1176,7 @@ register A + B
 
 P2 Runtime 是 tab-capable，但 P2 产品 UI 不显示 Tab strip；也不决定未来 Browser Tab 与 Workbench Tab 的最终映射。只支持 Single / Split-right，不引入 DSH 的 Float、Dock、Recursive split、Layout undo / replay、Resource resolver、Extension takeover。
 
-App Chrome 提供统一 Workbench toggle：macOS 放在 Workspace Header 右侧，Windows 放在原生 Window Controls 左侧的全局 titlebar 区域。toggle 始终可用，可以先打开一个空 Workbench；其语义是渐变显示 / 隐藏 auxiliary Group，不等价于 close Surface。隐藏期间实例与 active identity 保留；关闭最后一个 Surface 只留下空 Workbench，真正收起布局仍由 toggle 负责。
+Workbench toggle 作为 app-owned HeaderCorner 控件进入 Chat 自己的 Header，并由整块 `no-drag` corner seat 从窗口拖拽几何中扣除；不使用 fixed overlay 去覆盖 macOS traffic-light / Windows caption 热区。toggle 始终可用，可以先打开一个空 Workbench；其语义是渐变显示 / 隐藏 auxiliary Group，不等价于 close Surface。隐藏期间实例与 active identity 保留；关闭最后一个 Surface 只留下空 Workbench，真正收起布局仍由 toggle 负责。
 
 ### P3：Native Surface + Browser Host
 

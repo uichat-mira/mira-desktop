@@ -11,6 +11,21 @@ describe("UChatThreadHeader", () => {
     expect(title.closest(".mira-window-workspace-header-region")).not.toBeNull();
   });
 
+  it("renders app-owned controls inside an explicit no-drag corner seat", () => {
+    render(
+      <UChatThreadHeader
+        title="Thread A"
+        corner={<button type="button">Workbench</button>}
+      />,
+    );
+
+    const button = screen.getByRole("button", { name: "Workbench" });
+    const corner = button.closest("[data-uchat-thread-header-corner]");
+    expect(corner).not.toBeNull();
+    expect(corner).toHaveClass("mira-window-no-drag");
+    expect(corner?.closest(".mira-window-workspace-header-region")).not.toBeNull();
+  });
+
   it("truncates long title", () => {
     render(
       <UChatThreadHeader title="A very long thread title that should be truncated" />,
