@@ -1,7 +1,7 @@
 import type { BrowserTarget } from "./url";
 
 export type BrowserLoadError = {
-  readonly code?: number;
+  readonly code?: number | string;
   readonly description?: string;
 };
 
