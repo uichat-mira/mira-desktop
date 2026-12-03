@@ -8,6 +8,7 @@ const {
   buildBackendEnv,
   buildElectronEnv,
   findAvailableTcpPort,
+  mergeNoProxy,
   resolveShellCommand,
   resolveBackendWorkspaceRoot,
   waitForReadySignal,
@@ -35,6 +36,23 @@ test("Windows child commands keep the existing cmd invocation", () => {
       args: ["/d", "/s", "/c", "pnpm dev"],
     },
   );
+});
+
+test("mergeNoProxy preserves user bypasses and always includes local loopback hosts", () => {
+  const env = mergeNoProxy({
+    HTTP_PROXY: "http://127.0.0.1:1080",
+    NODE_USE_ENV_PROXY: "1",
+    NO_PROXY: "example.com,localhost",
+    no_proxy: "internal.test",
+  });
+
+  assert.equal(env.HTTP_PROXY, "http://127.0.0.1:1080");
+  assert.equal(env.NODE_USE_ENV_PROXY, "1");
+  assert.equal(
+    env.NO_PROXY,
+    "example.com,localhost,internal.test,127.0.0.1,::1",
+  );
+  assert.equal(env.no_proxy, env.NO_PROXY);
 });
 
 test("buildBackendEnv creates and exports the owned default workspace", (t) => {
