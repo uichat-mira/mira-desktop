@@ -50,7 +50,7 @@ Electron Main 持有桌面窗口 Chrome 的平台事实，不由 renderer 模拟
 
 当前实现：
 
-- macOS 使用 `titleBarStyle: "hiddenInset"` 与原生 traffic lights；各 Surface 在顶部保留局部 traffic-light clearance，业务内容从其下方开始；
+- macOS 使用 `titleBarStyle: "hidden"` + `trafficLightPosition` 保留原生 traffic lights，同时让 renderer 持有完整标题栏内容区；各 Surface 在顶部保留局部 traffic-light clearance，业务内容从其下方开始；
 - Windows 使用 `titleBarStyle: "hidden"` + `titleBarOverlay` 保留原生 Window Controls Overlay；App Shell 持有唯一一条全宽顶部 drag band，右侧保留系统最小化 / 最大化 / 关闭按钮，品牌区与业务 Surface 均为普通内容区，不再承担窗口拖拽；
 - Windows 顶部 drag band 与应用内容之间使用主题 border token 绘制底部分隔线；
 - Browser Preview 不创建 native window chrome；

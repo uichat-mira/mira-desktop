@@ -468,7 +468,7 @@ Mira 不建议走 `frame: false` 加完全自行模拟系统窗口按钮。
 ### macOS
 
 ```text
-titleBarStyle: hiddenInset
+titleBarStyle: hidden
 trafficLightPosition
 ```
 
@@ -1089,7 +1089,7 @@ POC 的目标不是一次把这座楼盖完。
 
 ```text
 macOS
-→ titleBarStyle: hiddenInset
+→ titleBarStyle: hidden
 → trafficLightPosition
 
 Windows
