@@ -7,9 +7,14 @@ import type {
 } from "./types";
 
 export const DEFAULT_AUXILIARY_WIDTH_PX = 420;
+export const WORKBENCH_BOOTSTRAP_SESSION_ID = "__workbench_bootstrap__";
 
-const createInitialState = (): WorkbenchRuntimeState => ({
-  registeredDefinitionIds: [],
+type WorkbenchSessionSnapshot = Pick<
+  WorkbenchRuntimeState,
+  "instances" | "auxiliaryGroup" | "auxiliaryVisible" | "auxiliaryWidthPx"
+>;
+
+const createInitialSessionState = (): WorkbenchSessionSnapshot => ({
   instances: {},
   auxiliaryGroup: {
     id: "auxiliary",
@@ -19,6 +24,72 @@ const createInitialState = (): WorkbenchRuntimeState => ({
   auxiliaryVisible: false,
   auxiliaryWidthPx: DEFAULT_AUXILIARY_WIDTH_PX,
 });
+
+const cloneSessionState = (
+  session: WorkbenchSessionSnapshot,
+): WorkbenchSessionSnapshot => ({
+  instances: { ...session.instances },
+  auxiliaryGroup: {
+    ...session.auxiliaryGroup,
+    instanceIds: [...session.auxiliaryGroup.instanceIds],
+  },
+  auxiliaryVisible: session.auxiliaryVisible,
+  auxiliaryWidthPx: session.auxiliaryWidthPx,
+});
+
+const captureSessionState = (
+  state: WorkbenchRuntimeState,
+): WorkbenchSessionSnapshot =>
+  cloneSessionState({
+    instances: state.instances,
+    auxiliaryGroup: state.auxiliaryGroup,
+    auxiliaryVisible: state.auxiliaryVisible,
+    auxiliaryWidthPx: state.auxiliaryWidthPx,
+  });
+
+const createInitialState = (): WorkbenchRuntimeState => ({
+  registeredDefinitionIds: [],
+  activeSessionId: WORKBENCH_BOOTSTRAP_SESSION_ID,
+  ...createInitialSessionState(),
+});
+
+const stripDefinitionFromSession = (
+  session: WorkbenchSessionSnapshot,
+  definitionId: string,
+): WorkbenchSessionSnapshot => {
+  const removedIds = new Set(
+    session.auxiliaryGroup.instanceIds.filter(
+      (instanceId) =>
+        session.instances[instanceId]?.definitionId === definitionId,
+    ),
+  );
+  if (removedIds.size === 0) {
+    return session;
+  }
+
+  const remainingIds = session.auxiliaryGroup.instanceIds.filter(
+    (instanceId) => !removedIds.has(instanceId),
+  );
+  const activeSurfaceId = removedIds.has(
+    session.auxiliaryGroup.activeSurfaceId ?? "",
+  )
+    ? (remainingIds.at(-1) ?? null)
+    : session.auxiliaryGroup.activeSurfaceId;
+  const instances = { ...session.instances };
+  for (const instanceId of removedIds) {
+    delete instances[instanceId];
+  }
+
+  return {
+    ...session,
+    instances,
+    auxiliaryGroup: {
+      ...session.auxiliaryGroup,
+      instanceIds: remainingIds,
+      activeSurfaceId,
+    },
+  };
+};
 
 const resolveTitle = (
   definition: WorkbenchSurfaceDefinition,
@@ -30,9 +101,18 @@ const resolveTitle = (
     ? definition.title({ payload: options.payload, instanceId })
     : definition.title);
 
+export type ActivateWorkbenchSessionOptions = {
+  migrateCurrent?: boolean;
+  discardCurrent?: boolean;
+};
+
 export class WorkbenchRuntime {
   readonly store: StoreApi<WorkbenchRuntimeState>;
   private readonly definitions = new Map<string, WorkbenchSurfaceDefinition>();
+  private readonly inactiveSessions = new Map<
+    string,
+    WorkbenchSessionSnapshot
+  >();
   private nextInstanceSequence = 1;
 
   constructor() {
@@ -64,36 +144,23 @@ export class WorkbenchRuntime {
     }
 
     const state = this.store.getState();
-    const removedIds = new Set(
-      state.auxiliaryGroup.instanceIds.filter(
-        (instanceId) => state.instances[instanceId]?.definitionId === definitionId,
-      ),
+    const activeSession = stripDefinitionFromSession(
+      captureSessionState(state),
+      definitionId,
     );
-    const remainingIds = state.auxiliaryGroup.instanceIds.filter(
-      (instanceId) => !removedIds.has(instanceId),
-    );
-    const activeSurfaceId = removedIds.has(
-      state.auxiliaryGroup.activeSurfaceId ?? "",
-    )
-      ? (remainingIds.at(-1) ?? null)
-      : state.auxiliaryGroup.activeSurfaceId;
 
-    const nextInstances = { ...state.instances };
-    for (const instanceId of removedIds) {
-      delete nextInstances[instanceId];
+    for (const [sessionId, session] of this.inactiveSessions) {
+      this.inactiveSessions.set(
+        sessionId,
+        stripDefinitionFromSession(session, definitionId),
+      );
     }
 
     this.store.setState({
       registeredDefinitionIds: state.registeredDefinitionIds.filter(
         (id) => id !== definitionId,
       ),
-      instances: nextInstances,
-      auxiliaryGroup: {
-        ...state.auxiliaryGroup,
-        instanceIds: remainingIds,
-        activeSurfaceId,
-      },
-      auxiliaryVisible: state.auxiliaryVisible,
+      ...activeSession,
     });
   }
 
@@ -112,6 +179,83 @@ export class WorkbenchRuntime {
           right.entry?.title ?? right.id,
         );
       });
+  }
+
+  getActiveSessionId() {
+    return this.store.getState().activeSessionId;
+  }
+
+  hasSession(sessionId: string) {
+    return (
+      this.store.getState().activeSessionId === sessionId ||
+      this.inactiveSessions.has(sessionId)
+    );
+  }
+
+  getSessionState(sessionId: string) {
+    const state = this.store.getState();
+    if (state.activeSessionId === sessionId) {
+      return captureSessionState(state);
+    }
+    const snapshot = this.inactiveSessions.get(sessionId);
+    return snapshot ? cloneSessionState(snapshot) : null;
+  }
+
+  activateSession(
+    sessionId: string,
+    options: ActivateWorkbenchSessionOptions = {},
+  ) {
+    const normalizedSessionId = sessionId.trim();
+    if (!normalizedSessionId) {
+      throw new Error("Workbench session id must not be empty");
+    }
+
+    const state = this.store.getState();
+    if (state.activeSessionId === normalizedSessionId) {
+      return false;
+    }
+
+    const targetExists = this.inactiveSessions.has(normalizedSessionId);
+    if (options.migrateCurrent && !targetExists) {
+      this.inactiveSessions.delete(state.activeSessionId);
+      this.store.setState({ activeSessionId: normalizedSessionId });
+      return true;
+    }
+
+    if (options.discardCurrent) {
+      this.inactiveSessions.delete(state.activeSessionId);
+    } else {
+      this.inactiveSessions.set(
+        state.activeSessionId,
+        captureSessionState(state),
+      );
+    }
+
+    const targetSession =
+      this.inactiveSessions.get(normalizedSessionId) ??
+      createInitialSessionState();
+    this.inactiveSessions.delete(normalizedSessionId);
+
+    this.store.setState({
+      activeSessionId: normalizedSessionId,
+      ...cloneSessionState(targetSession),
+    });
+    return true;
+  }
+
+  resetSession(sessionId: string) {
+    const normalizedSessionId = sessionId.trim();
+    if (!normalizedSessionId) {
+      return false;
+    }
+
+    const state = this.store.getState();
+    if (state.activeSessionId === normalizedSessionId) {
+      this.store.setState(createInitialSessionState());
+      return true;
+    }
+
+    return this.inactiveSessions.delete(normalizedSessionId);
   }
 
   openSurface(
@@ -250,6 +394,7 @@ export class WorkbenchRuntime {
 
   dispose() {
     this.definitions.clear();
+    this.inactiveSessions.clear();
     this.store.setState(createInitialState());
   }
 }

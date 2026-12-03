@@ -58,6 +58,7 @@ export type OpenWorkbenchSurfaceOptions = {
 
 export type WorkbenchRuntimeState = {
   registeredDefinitionIds: string[];
+  activeSessionId: string;
   instances: Record<string, WorkbenchSurfaceInstance>;
   auxiliaryGroup: WorkbenchSurfaceGroup;
   auxiliaryVisible: boolean;

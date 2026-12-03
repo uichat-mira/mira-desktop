@@ -81,8 +81,10 @@ Electron Main 持有桌面窗口 Chrome 的平台事实，不由 renderer 模拟
 - Chat Header 右上角提供 Workbench toggle，作为 app-owned `HeaderCorner` slot 渲染在明确的 `no-drag` seat；Workbench 收起时入口位于 Chat Header，展开后收起控件进入 Tab Strip 右侧。toggle 只渐变显隐 auxiliary Group，不关闭 Tabs / SurfaceInstance；
 - `keepAlive` instance 在 inactive 时保留挂载，非 keepAlive instance 切走时卸载；Tab 切换只改变 active identity，不改变实例顺序；
 - Workbench Runtime 与 UChat Runtime 都由登录应用 session 持有，路由切换不重建；身份变化会重建并清理旧 Workbench；
+- P2.2 在同一个应用级 Workbench Runtime 内按 Chat Thread 隔离 Workbench Session。当前 Thread 的 `instances / activeSurfaceId / visible / width` 存在 Zustand store，非当前 Thread 以 Runtime 内存 snapshot 保留；切回 Thread 时原样恢复；Surface Definition / Provider 注册仍是应用级，不复制到各 Thread；
+- Welcome（`activeThreadId=null`）使用独立 transient Workbench Session。用户点击已有 Thread 时先预切到目标 Session，再由 UChat hydrate；Welcome 首次发送创建新 Thread 时，当前 Workbench Session 迁移到新 Thread，避免发送瞬间丢失 Tabs；重新进入“新对话”会创建干净 Welcome Workbench；
+- P2.2 只保证当前登录应用会话内的线程级恢复，不做跨应用重启的 durable Tab restore；持久化恢复仍属于后续 Restore 能力；
 - 当前正式入口只有内建 Workbench Home；P2.1 已有可见 Workbench Tab Strip，但还没有 Browser / File / Git 等产品级 Surface Provider，也没有 Native Surface、Dock / Float 或 Agent 接入。P3 才开始 Native Surface + Browser Host，并让 Browser 通过 `entry` 出现在 Home、通过 SurfaceInstance 直接占用 Workbench Tab；
-- P2.1 仍使用登录应用 session 级 Workbench 状态；“每个对话线程拥有独立 Tabs / active / visible / width”属于紧随其后的 P2.2，不在 P2.1 内提前实现。
 
 P2 的核心命名不使用 `RightSidebar` / `RightPanel`；split-right 只是当前 Placement 呈现，不是 Runtime 的永久结构约束。
 

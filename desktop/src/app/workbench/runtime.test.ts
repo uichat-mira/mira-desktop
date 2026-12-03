@@ -164,6 +164,117 @@ describe("WorkbenchRuntime", () => {
     ]);
   });
 
+  it("restores tabs, active surface, visibility, and width per session", () => {
+    const runtime = new WorkbenchRuntime();
+    runtime.registerSurface(definition("demo", { keepAlive: true }));
+
+    runtime.activateSession("chat:thread:a", { discardCurrent: true });
+    runtime.openSurface("demo", { instanceId: "tab:a1" });
+    runtime.openSurface("demo", { instanceId: "tab:a2" });
+    runtime.focusSurface("tab:a1");
+    runtime.setAuxiliaryWidth(512);
+    runtime.setAuxiliaryVisible(false);
+
+    runtime.activateSession("chat:thread:b");
+    expect(runtime.store.getState()).toMatchObject({
+      activeSessionId: "chat:thread:b",
+      instances: {},
+      auxiliaryGroup: {
+        instanceIds: [],
+        activeSurfaceId: null,
+      },
+      auxiliaryVisible: false,
+      auxiliaryWidthPx: 420,
+    });
+
+    runtime.openSurface("demo", { instanceId: "tab:b1" });
+    runtime.setAuxiliaryWidth(360);
+
+    runtime.activateSession("chat:thread:a");
+    expect(runtime.store.getState()).toMatchObject({
+      activeSessionId: "chat:thread:a",
+      auxiliaryGroup: {
+        instanceIds: ["tab:a1", "tab:a2"],
+        activeSurfaceId: "tab:a1",
+      },
+      auxiliaryVisible: false,
+      auxiliaryWidthPx: 512,
+    });
+    expect(runtime.store.getState().instances["tab:a1"]).toBeDefined();
+    expect(runtime.store.getState().instances["tab:b1"]).toBeUndefined();
+
+    runtime.activateSession("chat:thread:b");
+    expect(runtime.store.getState()).toMatchObject({
+      activeSessionId: "chat:thread:b",
+      auxiliaryGroup: {
+        instanceIds: ["tab:b1"],
+        activeSurfaceId: "tab:b1",
+      },
+      auxiliaryVisible: true,
+      auxiliaryWidthPx: 360,
+    });
+  });
+
+  it("migrates the current welcome session into a newly created thread", () => {
+    const runtime = new WorkbenchRuntime();
+    runtime.registerSurface(definition("browser", { keepAlive: true }));
+
+    runtime.activateSession("chat:welcome", { discardCurrent: true });
+    runtime.openSurface("browser", { instanceId: "browser:draft" });
+    runtime.setAuxiliaryWidth(488);
+
+    expect(
+      runtime.activateSession("chat:thread:new", { migrateCurrent: true }),
+    ).toBe(true);
+
+    expect(runtime.getActiveSessionId()).toBe("chat:thread:new");
+    expect(runtime.hasSession("chat:welcome")).toBe(false);
+    expect(runtime.store.getState()).toMatchObject({
+      auxiliaryGroup: {
+        instanceIds: ["browser:draft"],
+        activeSurfaceId: "browser:draft",
+      },
+      auxiliaryVisible: true,
+      auxiliaryWidthPx: 488,
+    });
+  });
+
+  it("allows the same stable instance id in different conversation sessions", () => {
+    const runtime = new WorkbenchRuntime();
+    runtime.registerSurface(definition("home", { closable: false }));
+
+    runtime.activateSession("chat:thread:a", { discardCurrent: true });
+    runtime.openSurface("home", { instanceId: "home:root" });
+
+    runtime.activateSession("chat:thread:b");
+    expect(runtime.store.getState().instances["home:root"]).toBeUndefined();
+    runtime.openSurface("home", { instanceId: "home:root" });
+
+    expect(runtime.getSessionState("chat:thread:a")?.instances["home:root"]).toBeDefined();
+    expect(runtime.store.getState().instances["home:root"]).toBeDefined();
+  });
+
+  it("removes an unregistered provider from active and inactive sessions", () => {
+    const runtime = new WorkbenchRuntime();
+    runtime.registerSurface(definition("alpha"));
+    runtime.registerSurface(definition("beta"));
+
+    runtime.activateSession("chat:thread:a", { discardCurrent: true });
+    runtime.openSurface("alpha", { instanceId: "alpha:a" });
+
+    runtime.activateSession("chat:thread:b");
+    runtime.openSurface("alpha", { instanceId: "alpha:b" });
+    runtime.openSurface("beta", { instanceId: "beta:b" });
+
+    runtime.unregisterSurface("alpha");
+
+    expect(runtime.store.getState().instances["alpha:b"]).toBeUndefined();
+    expect(runtime.store.getState().instances["beta:b"]).toBeDefined();
+    expect(
+      runtime.getSessionState("chat:thread:a")?.instances["alpha:a"],
+    ).toBeUndefined();
+  });
+
   it("rejects duplicate definitions and unknown providers", () => {
     const runtime = new WorkbenchRuntime();
     runtime.registerSurface(definition("demo"));

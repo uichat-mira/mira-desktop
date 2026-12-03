@@ -534,7 +534,11 @@ SurfaceGroup
 
 当前 P2 只建立 `auxiliary` Group。它的 UI placement 是 split-right，但 Runtime 命名不使用 `RightSidebar` / `RightPanel`，避免把 Surface 生命周期绑定到当前视觉方位。
 
-Workbench 同时内建一个 `workbench-home:root` Home Surface。Home 是真实 SurfaceInstance，而不是 Host 的 empty state：`keepAlive=true`、`closable=false`，默认 active 但辅助区隐藏。Surface Provider 可通过 `entry` 声明启动页入口；Home 从 Registry 动态读取 entry，因此 Browser / File / Git / Artifact 后续接入时不需要修改 Home 的业务分支。未来 Tab strip 出现后，Home 可自然成为固定的第一个 Tab。
+Workbench 同时内建一个 `workbench-home:root` Home Surface。Home 是真实 SurfaceInstance，而不是 Host 的 empty state：`keepAlive=true`、`closable=false`，默认 active 但辅助区隐藏。Surface Provider 可通过 `entry` 声明启动页入口；Home 从 Registry 动态读取 entry，因此 Browser / File / Git / Artifact 后续接入时不需要修改 Home 的业务分支。P2.1 中 Home 已成为固定的第一个 Workbench Tab。
+
+P2.2 将 Workbench Session scope 绑定到 Chat Thread，而不是把整个应用只当成一套 Tabs。Runtime 仍只有一个应用级 Definition Registry；当前 Thread Session 的 `instances / activeSurfaceId / auxiliaryVisible / auxiliaryWidthPx` 保持在 active store，非当前 Thread Session 以 Runtime 内存 snapshot 保存。切换 Thread 时只交换 Session state，不重注册 Provider，也不要求 Provider 把 threadId 拼进自己的 instanceId。
+
+Welcome（`activeThreadId=null`）拥有独立 transient Session。选择已有历史 Thread 时先切到它自己的 Workbench Session，再触发 UChat hydration；Welcome 首次发送新建持久 Thread 时，将当前 Welcome Workbench Session 迁移到新 Thread。重新进入“新对话”则重置 Welcome Session。P2.2 不包含跨应用重启的 durable restore；这一层只保证同一登录应用会话内的 Thread 往返恢复。
 
 ---
 
@@ -703,7 +707,7 @@ Workbench 不能把 Browser View 当普通 div，应设计：
 NativeSurfaceCoordinator
 ```
 
-负责 bounds、visibility、occlusion、focus、window resize、surface activation。
+负责 bounds、visibility、occlusion、focus、window resize、surface activation，以及 P2.2 Thread Session 切换时 native surface 的 hide / restore。
 
 例如出现 Modal、Command Palette、Fullscreen Overlay、Critical Dialog 时，Workbench 应通知 NativeSurfaceCoordinator 暂时 occlude / hide Browser View，Overlay 消失后再恢复。
 
