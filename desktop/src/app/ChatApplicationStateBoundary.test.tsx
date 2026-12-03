@@ -63,6 +63,8 @@ const createWorkspaceRouter = () =>
         children: [
           { path: "/chat", element: <CurrentRoute /> },
           { path: "/settings/general", element: <CurrentRoute /> },
+          { path: "/forge", element: <CurrentRoute /> },
+          { path: "/extensions/capabilities", element: <CurrentRoute /> },
         ],
       },
     ],
@@ -89,6 +91,14 @@ test("keeps the application chat state boundary mounted across workspace routes"
   await act(() => router.navigate("/settings/general"));
 
   expect(screen.getByText("/settings/general")).toBeInTheDocument();
+  expect(boundaryState).toMatchObject({ mounts: 1, unmounts: 0 });
+
+  await act(() => router.navigate("/forge"));
+  expect(screen.getByText("/forge")).toBeInTheDocument();
+  expect(boundaryState).toMatchObject({ mounts: 1, unmounts: 0 });
+
+  await act(() => router.navigate("/extensions/capabilities"));
+  expect(screen.getByText("/extensions/capabilities")).toBeInTheDocument();
   expect(boundaryState).toMatchObject({ mounts: 1, unmounts: 0 });
 
   await act(() => router.navigate("/chat"));
