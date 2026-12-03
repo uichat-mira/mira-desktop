@@ -12,6 +12,7 @@ test("secondary Electron instance cannot initialize Cloud OAuth, Backend or a wi
   let quits = 0;
   let controllerStarts = 0;
   let backendStarts = 0;
+  let browserHostStarts = 0;
   let windowStarts = 0;
   const app = {
     isPackaged: true,
@@ -56,6 +57,16 @@ test("secondary Electron instance cannot initialize Cloud OAuth, Backend or a wi
       attachCloudRelayTicketIpc: () => {},
       attachCloudHostGrantIpc: () => {},
     };
+    if (name === "./browser-host.cjs") return {
+      createDesktopBrowserHost: () => {
+        browserHostStarts += 1;
+        return { releaseAll: () => {}, dispose: () => {} };
+      },
+      attachDesktopBrowserIpc: () => {
+        browserHostStarts += 1;
+        return { dispose: () => {} };
+      },
+    };
     if (name === "./window-shell.cjs") return {
       getWindowShellOptions: () => ({}),
     };
@@ -89,6 +100,7 @@ test("secondary Electron instance cannot initialize Cloud OAuth, Backend or a wi
   assert.equal(quits, 1, "a secondary instance requests termination");
   assert.equal(controllerStarts, 0, "secondary must not own Cloud OAuth");
   assert.equal(backendStarts, 0, "secondary must not start the Backend");
+  assert.equal(browserHostStarts, 0, "secondary must not initialize Browser Host");
   assert.equal(windowStarts, 0, "secondary must not open a competing window");
 });
 

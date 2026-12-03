@@ -1,0 +1,448 @@
+"use strict";
+
+const { randomUUID: defaultRandomUUID } = require("node:crypto");
+
+const DESKTOP_BROWSER_PROFILE_ID = "default";
+const MAX_BROWSER_URL_LENGTH = 16 * 1024;
+
+const DESKTOP_BROWSER_CHANNELS = Object.freeze({
+  acquire: "desktop-browser:acquire",
+  release: "desktop-browser:release",
+  navigate: "desktop-browser:navigate",
+  back: "desktop-browser:back",
+  forward: "desktop-browser:forward",
+  reload: "desktop-browser:reload",
+  state: "desktop-browser:state",
+  getState: "desktop-browser:get-state",
+  openRequested: "desktop-browser:open-requested",
+});
+
+function parseBrowserUrl(input, applicationUrl) {
+  if (typeof input !== "string") return null;
+  const trimmed = input.trim();
+  if (!trimmed || trimmed.length > MAX_BROWSER_URL_LENGTH) return null;
+
+  let target;
+  try {
+    target = new URL(trimmed);
+  } catch {
+    return null;
+  }
+
+  if (target.protocol !== "http:" && target.protocol !== "https:") return null;
+  if (target.username || target.password) return null;
+
+  if (typeof applicationUrl === "string" && applicationUrl) {
+    try {
+      const applicationOrigin = new URL(applicationUrl).origin;
+      if (applicationOrigin !== "null" && target.origin === applicationOrigin) {
+        return null;
+      }
+    } catch {
+      // An unavailable application URL must never broaden browser access.
+    }
+  }
+
+  return target.href;
+}
+
+function browserState(record) {
+  const contents = record.view.webContents;
+  if (contents.isDestroyed()) {
+    return {
+      url: null,
+      title: "",
+      loading: false,
+      canGoBack: false,
+      canGoForward: false,
+      crashed: true,
+      error:
+        record.error ?? {
+          code: "destroyed",
+          description: "Browser page was destroyed",
+        },
+    };
+  }
+
+  const currentUrl = contents.getURL();
+  return {
+    url:
+      typeof currentUrl === "string" &&
+      currentUrl !== "" &&
+      currentUrl !== "about:blank"
+        ? currentUrl
+        : null,
+    title: contents.getTitle() || "",
+    loading: contents.isLoading(),
+    canGoBack: contents.navigationHistory.canGoBack(),
+    canGoForward: contents.navigationHistory.canGoForward(),
+    crashed: record.crashed,
+    error: record.error,
+  };
+}
+
+function configureProfileSession(profileSession) {
+  profileSession.setPermissionCheckHandler(() => false);
+  profileSession.setPermissionRequestHandler(
+    (_webContents, _permission, callback) => callback(false),
+  );
+
+  const cancelDownload = (event) => {
+    event.preventDefault();
+  };
+  profileSession.on("will-download", cancelDownload);
+
+  return () => {
+    profileSession.removeListener("will-download", cancelDownload);
+    profileSession.setPermissionCheckHandler(null);
+    profileSession.setPermissionRequestHandler(null);
+  };
+}
+
+function createDesktopBrowserHost({
+  WebContentsView,
+  session,
+  getApplicationUrl = () => "",
+  emit = () => {},
+  randomUUID = defaultRandomUUID,
+}) {
+  if (typeof WebContentsView !== "function") {
+    throw new Error("WebContentsView is required");
+  }
+  if (!session || typeof session.fromPartition !== "function") {
+    throw new Error("Electron session module is required");
+  }
+
+  // No persist: prefix: Browser tabs share one in-memory profile for this app
+  // process, but P3 does not promise cross-restart sign-in persistence.
+  const partition = `mira-browser-${randomUUID()}`;
+  const profileSession = session.fromPartition(partition);
+  const cleanupProfileSession = configureProfileSession(profileSession);
+  const records = new Map();
+  let disposed = false;
+
+  const emitState = (record) => {
+    if (record.released || disposed) return;
+    emit(DESKTOP_BROWSER_CHANNELS.state, {
+      lease: record.lease,
+      state: browserState(record),
+    });
+  };
+
+  const blockNavigation = (record, event) => {
+    event.preventDefault();
+    record.error = {
+      code: "blocked",
+      description: "Navigation blocked by browser policy",
+    };
+    emitState(record);
+  };
+
+  const installWebContentsPolicy = (record) => {
+    const contents = record.view.webContents;
+
+    contents.setWindowOpenHandler(({ url }) => {
+      const approved = parseBrowserUrl(url, getApplicationUrl());
+      if (approved) {
+        emit(DESKTOP_BROWSER_CHANNELS.openRequested, {
+          lease: record.lease,
+          url: approved,
+        });
+      }
+      return { action: "deny" };
+    });
+
+    contents.on("will-navigate", (details) => {
+      if (!parseBrowserUrl(details.url, getApplicationUrl())) {
+        blockNavigation(record, details);
+      }
+    });
+
+    contents.on("will-redirect", (details) => {
+      if (!parseBrowserUrl(details.url, getApplicationUrl())) {
+        blockNavigation(record, details);
+      }
+    });
+
+    contents.on("login", (event, _details, _authInfo, callback) => {
+      event.preventDefault();
+      callback();
+    });
+
+    contents.on("did-start-loading", () => {
+      record.crashed = false;
+      record.error = undefined;
+      emitState(record);
+    });
+
+    const publishSuccessfulNavigation = () => {
+      record.crashed = false;
+      record.error = undefined;
+      emitState(record);
+    };
+    contents.on("did-navigate", publishSuccessfulNavigation);
+    contents.on("did-navigate-in-page", publishSuccessfulNavigation);
+    contents.on("did-stop-loading", () => emitState(record));
+    contents.on("page-title-updated", () => emitState(record));
+
+    contents.on(
+      "did-fail-load",
+      (_event, errorCode, errorDescription, _validatedUrl, isMainFrame) => {
+        if (!isMainFrame) return;
+        record.error = {
+          code: Number.isFinite(errorCode) ? errorCode : "load-failed",
+          description:
+            typeof errorDescription === "string" && errorDescription
+              ? errorDescription
+              : "Browser page failed to load",
+        };
+        emitState(record);
+      },
+    );
+
+    contents.on("render-process-gone", () => {
+      record.crashed = true;
+      record.error = {
+        code: "renderer-gone",
+        description: "Browser renderer stopped",
+      };
+      emitState(record);
+    });
+
+    contents.on("destroyed", () => {
+      if (!record.released && !disposed) {
+        record.crashed = true;
+        record.error = {
+          code: "destroyed",
+          description: "Browser page was destroyed",
+        };
+        emitState(record);
+      }
+      if (records.get(record.lease) === record) {
+        records.delete(record.lease);
+      }
+    });
+  };
+
+  const requireRecord = (lease) => {
+    if (
+      disposed ||
+      typeof lease !== "string" ||
+      lease.length < 16 ||
+      lease.length > 160
+    ) {
+      throw new Error("Invalid browser lease");
+    }
+    const record = records.get(lease);
+    if (!record || record.released || record.view.webContents.isDestroyed()) {
+      throw new Error("Invalid browser lease");
+    }
+    return record;
+  };
+
+  const acquire = () => {
+    if (disposed) throw new Error("Browser host is disposed");
+
+    let lease;
+    do {
+      lease = `mira-browser:${randomUUID()}`;
+    } while (records.has(lease));
+
+    const view = new WebContentsView({
+      webPreferences: {
+        partition,
+        sandbox: true,
+        contextIsolation: true,
+        nodeIntegration: false,
+        webSecurity: true,
+        allowRunningInsecureContent: false,
+        experimentalFeatures: false,
+        webviewTag: false,
+      },
+    });
+    const record = {
+      lease,
+      view,
+      crashed: false,
+      released: false,
+      error: undefined,
+    };
+    records.set(lease, record);
+    installWebContentsPolicy(record);
+
+    return {
+      lease,
+      profileId: DESKTOP_BROWSER_PROFILE_ID,
+      state: browserState(record),
+    };
+  };
+
+  const release = (lease) => {
+    const record = requireRecord(lease);
+    record.released = true;
+    records.delete(lease);
+    if (!record.view.webContents.isDestroyed()) {
+      record.view.webContents.close({ waitForBeforeUnload: false });
+    }
+    return true;
+  };
+
+  const navigate = (lease, url) => {
+    const record = requireRecord(lease);
+    const approved = parseBrowserUrl(url, getApplicationUrl());
+    if (!approved) throw new Error("Browser navigation target is not allowed");
+
+    record.error = undefined;
+    const pending = record.view.webContents.loadURL(approved);
+    if (pending && typeof pending.catch === "function") {
+      pending.catch(() => {
+        // did-fail-load owns the renderer-facing diagnostic.
+      });
+    }
+    return true;
+  };
+
+  const goBack = (lease) => {
+    const contents = requireRecord(lease).view.webContents;
+    if (!contents.navigationHistory.canGoBack()) return false;
+    contents.navigationHistory.goBack();
+    return true;
+  };
+
+  const goForward = (lease) => {
+    const contents = requireRecord(lease).view.webContents;
+    if (!contents.navigationHistory.canGoForward()) return false;
+    contents.navigationHistory.goForward();
+    return true;
+  };
+
+  const reload = (lease) => {
+    const contents = requireRecord(lease).view.webContents;
+    if (!contents.getURL() || contents.getURL() === "about:blank") return false;
+    contents.reload();
+    return true;
+  };
+
+  const getState = (lease) => browserState(requireRecord(lease));
+
+  const releaseAll = () => {
+    for (const lease of [...records.keys()]) {
+      try {
+        release(lease);
+      } catch {
+        // A concurrently destroyed WebContents is already terminal.
+      }
+    }
+  };
+
+  const dispose = () => {
+    if (disposed) return;
+    releaseAll();
+    disposed = true;
+    cleanupProfileSession();
+  };
+
+  return {
+    acquire,
+    release,
+    navigate,
+    goBack,
+    goForward,
+    reload,
+    getState,
+    releaseAll,
+    dispose,
+    // Main-only integration seam for P3.3. Never expose the View via preload.
+    resolveView(lease) {
+      return requireRecord(lease).view;
+    },
+  };
+}
+
+function attachDesktopBrowserIpc({ ipcMain, host, getMainWindow }) {
+  const authenticate = (event) => {
+    const mainWindow = getMainWindow();
+    if (
+      !mainWindow ||
+      (typeof mainWindow.isDestroyed === "function" && mainWindow.isDestroyed()) ||
+      event.sender !== mainWindow.webContents
+    ) {
+      throw new Error(
+        "Desktop Browser IPC is only available to Mira's main window",
+      );
+    }
+  };
+
+  const handlers = [
+    [
+      DESKTOP_BROWSER_CHANNELS.acquire,
+      (event) => {
+        authenticate(event);
+        return host.acquire();
+      },
+    ],
+    [
+      DESKTOP_BROWSER_CHANNELS.release,
+      (event, lease) => {
+        authenticate(event);
+        return host.release(lease);
+      },
+    ],
+    [
+      DESKTOP_BROWSER_CHANNELS.navigate,
+      (event, lease, url) => {
+        authenticate(event);
+        return host.navigate(lease, url);
+      },
+    ],
+    [
+      DESKTOP_BROWSER_CHANNELS.back,
+      (event, lease) => {
+        authenticate(event);
+        return host.goBack(lease);
+      },
+    ],
+    [
+      DESKTOP_BROWSER_CHANNELS.forward,
+      (event, lease) => {
+        authenticate(event);
+        return host.goForward(lease);
+      },
+    ],
+    [
+      DESKTOP_BROWSER_CHANNELS.reload,
+      (event, lease) => {
+        authenticate(event);
+        return host.reload(lease);
+      },
+    ],
+    [
+      DESKTOP_BROWSER_CHANNELS.getState,
+      (event, lease) => {
+        authenticate(event);
+        return host.getState(lease);
+      },
+    ],
+  ];
+
+  for (const [channel, handler] of handlers) {
+    ipcMain.handle(channel, handler);
+  }
+
+  return {
+    dispose() {
+      for (const [channel] of handlers) {
+        ipcMain.removeHandler(channel);
+      }
+    },
+  };
+}
+
+module.exports = {
+  DESKTOP_BROWSER_CHANNELS,
+  DESKTOP_BROWSER_PROFILE_ID,
+  MAX_BROWSER_URL_LENGTH,
+  attachDesktopBrowserIpc,
+  createDesktopBrowserHost,
+  parseBrowserUrl,
+};

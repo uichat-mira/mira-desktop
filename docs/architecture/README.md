@@ -56,7 +56,7 @@ Electron Main 持有桌面窗口 Chrome 的平台事实，不由 renderer 模拟
 - Browser Preview 不创建 native window chrome；
 - `AppNavigationRail`、Context Sidebar、Workspace 与 UChat runtime ownership 不因窗口 Chrome 改造而改变。
 
-这层只定义窗口壳与平台窗口控制边界。Workbench Runtime 已进入 P2 实现；Browser Host、`WebContentsView` 与 Agent Browser capability 仍属于后续 P3–P5，见 `mira-desktop-workbench-browser-poc.md`。
+这层只定义窗口壳与平台窗口控制边界。Workbench Runtime 已完成 P2 基础，P3.1 Browser Core 与 P3.2 Main Browser Host 已建立；Native Presentation、可见 Browser Provider 与 Agent Browser capability 仍属于后续 P3–P5，见 `mira-desktop-workbench-browser-poc.md`。
 
 当前 macOS 与 Windows dev runtime 均已用于 Window Shell 实机验证。Windows 已验证原生 WCO 呈现与平台布局分流；如发布验收要求逐项证明 minimize / maximize / restore / Snap 等原生行为，仍需单独记录对应 Windows runtime smoke 证据。
 
@@ -86,7 +86,9 @@ Electron Main 持有桌面窗口 Chrome 的平台事实，不由 renderer 模拟
 - P2.3 第二轮建立正式 lifecycle contract：`subscribeLifecycle()` 发出 Session activate/deactivate/migrate、Surface open/activate/deactivate/dispose 与 Group show/hide 事件。Thread Session 切换只 deactivate/activate Session，**不会** dispose 其 Surface；Welcome 首次发送迁移为 `session-migrated`，不经过 destroy/recreate；只有 close、session reset/discard、provider unregister、runtime dispose 才产生 terminal `surface-disposed`。第三轮收口将 owner 修正为 `{ sessionId, instanceId, occurrenceId }`：`instanceId` 可在关闭后复用，而 `occurrenceId` 在一次打开生命周期内稳定、重开必换，因此 terminal dispose 不会被后续同名 Tab“复活”。`surface-activated` 只表示“在所属 Session 内被选中”，不等于全局可见；Native Surface 的实际 present 条件是 active Session × shown Group × active Surface。当前 lifecycle stream 是 edge-only，P3 首个 Native coordinator 必须在 native Surface 可打开前订阅；若未来允许晚挂载，则应增加显式 bootstrap snapshot，而不是从 React/UI mount 状态反推资源寿命；
 - Welcome（`activeThreadId=null`）使用独立 transient Workbench Session。用户点击已有 Thread 时先预切到目标 Session，再由 UChat hydrate；Welcome 首次发送创建新 Thread 时，当前 Workbench Session 迁移到新 Thread，避免发送瞬间丢失 Tabs；重新进入“新对话”会创建干净 Welcome Workbench；
 - P2.2 只保证当前登录应用会话内的线程级恢复，不做跨应用重启的 durable Tab restore；持久化恢复仍属于后续 Restore 能力；
-- 当前正式入口只有内建 Workbench Home；P2.1 已有可见 Workbench Tab Strip，但还没有 Browser / File / Git 等产品级 Surface Provider，也没有 Native Surface、Dock / Float 或 Agent 接入。P3 才开始 Native Surface + Browser Host，并让 Browser 通过 `entry` 出现在 Home、通过 SurfaceInstance 直接占用 Workbench Tab；
+- P3.1 已建立 carrier-neutral Browser Core（`desktop/src/features/browser/core`）：`BrowserController` 负责地址校验、命令、occurrence lifetime 与 Session binding rebind；`BrowserFrame` 负责 live navigation state；`BrowserPresentation` 只负责 native bounds 的 present/hide；`BrowserTabState` 只保存可恢复 checkpoint。该层不依赖 Electron、IPC、Workbench Session、lease 或 DOM，也尚未注册任何可见 Browser Surface；
+- P3.2 已建立 Electron Main Browser Host：每个页面由 Main 创建 sandboxed `WebContentsView`，所有页面共享本应用进程内随机、非持久 `default` Browser profile；Renderer 只通过 `window.desktopBrowser` 的 capability-specific bridge 持有 Main-issued lease 与 display-safe state，不获得 partition、`webContents.id` 或 generic IPC；正常业务消费者再经 `desktop/src/shared/platform/desktopBrowser.ts` 访问该 bridge。Main 对导航 / redirect / popup 重新校验 HTTP(S) target，permission check/request、download、HTTP auth 默认 fail closed；popup 只转成 lease-scoped open-request 事件。lease 与 Workbench `occurrenceId` 明确分离；
+- 当前正式入口仍只有内建 Workbench Home；P2.1 已有可见 Workbench Tab Strip，但 Browser Host 的 WebContentsView 仍处于 detached 状态。P3.3 才接 Native Presentation 与 Workbench lifecycle/bounds，P3.4 才注册用户可见 Browser Provider / Chrome；
 
 P2 的核心命名不使用 `RightSidebar` / `RightPanel`；split-right 只是当前 Placement 呈现，不是 Runtime 的永久结构约束。
 

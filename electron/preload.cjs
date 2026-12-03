@@ -1,6 +1,7 @@
 const { contextBridge, ipcRenderer } = require("electron");
 const path = require("path");
 const fs = require("fs");
+const { DESKTOP_BROWSER_CHANNELS } = require("./browser-host.cjs");
 
 function loadRuntimeConfig() {
   const candidates = [
@@ -52,6 +53,49 @@ contextBridge.exposeInMainWorld("desktopRuntime", desktopRuntime);
 
 contextBridge.exposeInMainWorld("desktopShell", {
   openExternal: (url) => ipcRenderer.invoke("desktop:open-external", url),
+});
+
+contextBridge.exposeInMainWorld("desktopBrowser", {
+  acquire: () => ipcRenderer.invoke(DESKTOP_BROWSER_CHANNELS.acquire),
+  release: (lease) =>
+    ipcRenderer.invoke(DESKTOP_BROWSER_CHANNELS.release, lease),
+  navigate: (lease, url) =>
+    ipcRenderer.invoke(DESKTOP_BROWSER_CHANNELS.navigate, lease, url),
+  goBack: (lease) =>
+    ipcRenderer.invoke(DESKTOP_BROWSER_CHANNELS.back, lease),
+  goForward: (lease) =>
+    ipcRenderer.invoke(DESKTOP_BROWSER_CHANNELS.forward, lease),
+  reload: (lease) =>
+    ipcRenderer.invoke(DESKTOP_BROWSER_CHANNELS.reload, lease),
+  getState: (lease) =>
+    ipcRenderer.invoke(DESKTOP_BROWSER_CHANNELS.getState, lease),
+  subscribe: (lease, callback) => {
+    if (typeof lease !== "string" || typeof callback !== "function") {
+      return () => {};
+    }
+    const listener = (_event, payload) => {
+      if (payload?.lease === lease) callback(payload.state);
+    };
+    ipcRenderer.on(DESKTOP_BROWSER_CHANNELS.state, listener);
+    return () =>
+      ipcRenderer.removeListener(DESKTOP_BROWSER_CHANNELS.state, listener);
+  },
+  onOpenRequested: (lease, callback) => {
+    if (typeof lease !== "string" || typeof callback !== "function") {
+      return () => {};
+    }
+    const listener = (_event, payload) => {
+      if (payload?.lease === lease && typeof payload.url === "string") {
+        callback(payload.url);
+      }
+    };
+    ipcRenderer.on(DESKTOP_BROWSER_CHANNELS.openRequested, listener);
+    return () =>
+      ipcRenderer.removeListener(
+        DESKTOP_BROWSER_CHANNELS.openRequested,
+        listener,
+      );
+  },
 });
 
 contextBridge.exposeInMainWorld("chujieNative", {
