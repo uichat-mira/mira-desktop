@@ -6,6 +6,7 @@ import { AppChatRuntimeProvider } from "@/features/chat/core/runtime";
 import { ChatWorkbenchScopeBinding } from "@/features/chat/core/ChatWorkbenchScopeBinding";
 import { AppNavigationRail } from "@/app/Layouts/AppNavigationRail";
 import { WorkbenchApplicationStateProvider } from "@/app/workbench/react";
+import { BrowserWorkbenchNativeProvider } from "@/features/browser/workbench/BrowserWorkbenchNativeProvider";
 
 // ChatApplicationStateBoundary keeps one UChat runtime for the authenticated
 // user while child workspace routes mount and unmount their visible surfaces.
@@ -21,10 +22,12 @@ export function ChatApplicationStateBoundary() {
       <AppNavigationRail />
       <div className="flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden">
         <WorkbenchApplicationStateProvider sessionKey={session.user.id}>
-          <AppChatRuntimeProvider sessionKey={session.user.id}>
-            <ChatWorkbenchScopeBinding />
-            <Outlet />
-          </AppChatRuntimeProvider>
+          <BrowserWorkbenchNativeProvider>
+            <AppChatRuntimeProvider sessionKey={session.user.id}>
+              <ChatWorkbenchScopeBinding />
+              <Outlet />
+            </AppChatRuntimeProvider>
+          </BrowserWorkbenchNativeProvider>
         </WorkbenchApplicationStateProvider>
       </div>
     </div>
