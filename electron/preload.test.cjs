@@ -5,6 +5,7 @@ const fs = require("node:fs");
 const path = require("node:path");
 const test = require("node:test");
 const vm = require("node:vm");
+const { DESKTOP_BROWSER_CHANNELS } = require("./browser-host.cjs");
 
 function loadPreload() {
   const source = fs.readFileSync(path.join(__dirname, "preload.cjs"), "utf8");
@@ -36,6 +37,7 @@ function loadPreload() {
 
   const mockedRequire = (name) => {
     if (name === "electron") return { contextBridge, ipcRenderer };
+    if (name === "./browser-host.cjs") return { DESKTOP_BROWSER_CHANNELS };
     if (name === "path") return path;
     if (name === "fs") {
       return {
@@ -59,7 +61,7 @@ function loadPreload() {
     },
   });
 
-  return { exposed, invocations };
+  return { exposed, invocations, listeners };
 }
 
 test("preload exposes capability-specific native bridges and no generic IPC passthrough", () => {
@@ -68,6 +70,7 @@ test("preload exposes capability-specific native bridges and no generic IPC pass
   assert.deepEqual([...exposed.keys()].sort(), [
     "chujieNative",
     "cloudAccount",
+    "desktopBrowser",
     "desktopRuntime",
     "desktopShell",
   ]);
@@ -76,6 +79,19 @@ test("preload exposes capability-specific native bridges and no generic IPC pass
 
   const desktopShell = exposed.get("desktopShell");
   assert.deepEqual(Object.keys(desktopShell), ["openExternal"]);
+
+  const desktopBrowser = exposed.get("desktopBrowser");
+  assert.deepEqual(Object.keys(desktopBrowser).sort(), [
+    "acquire",
+    "getState",
+    "goBack",
+    "goForward",
+    "navigate",
+    "onOpenRequested",
+    "release",
+    "reload",
+    "subscribe",
+  ]);
 
   const chujieNative = exposed.get("chujieNative");
   assert.deepEqual(Object.keys(chujieNative).sort(), [
@@ -90,6 +106,14 @@ test("preload maps named bridges to internal desktop IPC channels", async () => 
   const { exposed, invocations } = loadPreload();
 
   await exposed.get("desktopShell").openExternal("https://example.com");
+  const desktopBrowser = exposed.get("desktopBrowser");
+  await desktopBrowser.acquire();
+  await desktopBrowser.navigate("lease-a", "https://example.com");
+  await desktopBrowser.goBack("lease-a");
+  await desktopBrowser.goForward("lease-a");
+  await desktopBrowser.reload("lease-a");
+  await desktopBrowser.getState("lease-a");
+  await desktopBrowser.release("lease-a");
   await exposed.get("chujieNative").downloadBrowserExtension();
   await exposed.get("chujieNative").installNativeMessagingHost();
   await exposed.get("chujieNative").getNativeMessagingHostStatus();
@@ -97,9 +121,60 @@ test("preload maps named bridges to internal desktop IPC channels", async () => 
 
   assert.deepEqual(invocations, [
     ["desktop:open-external", "https://example.com"],
+    [DESKTOP_BROWSER_CHANNELS.acquire],
+    [
+      DESKTOP_BROWSER_CHANNELS.navigate,
+      "lease-a",
+      "https://example.com",
+    ],
+    [DESKTOP_BROWSER_CHANNELS.back, "lease-a"],
+    [DESKTOP_BROWSER_CHANNELS.forward, "lease-a"],
+    [DESKTOP_BROWSER_CHANNELS.reload, "lease-a"],
+    [DESKTOP_BROWSER_CHANNELS.getState, "lease-a"],
+    [DESKTOP_BROWSER_CHANNELS.release, "lease-a"],
     ["desktop:download-browser-extension"],
     ["desktop:install-native-host"],
     ["desktop:get-native-host-status"],
     ["desktop:uninstall-native-host"],
   ]);
+});
+
+
+test("desktopBrowser subscriptions are lease-scoped and removable", () => {
+  const { exposed, listeners } = loadPreload();
+  const desktopBrowser = exposed.get("desktopBrowser");
+
+  const states = [];
+  const opens = [];
+  const unsubscribeState = desktopBrowser.subscribe("lease-a", (state) => {
+    states.push(state);
+  });
+  const unsubscribeOpen = desktopBrowser.onOpenRequested("lease-a", (url) => {
+    opens.push(url);
+  });
+
+  listeners.get(DESKTOP_BROWSER_CHANNELS.state)(
+    {},
+    { lease: "lease-b", state: { url: "https://ignored.example/" } },
+  );
+  listeners.get(DESKTOP_BROWSER_CHANNELS.state)(
+    {},
+    { lease: "lease-a", state: { url: "https://example.com/" } },
+  );
+  listeners.get(DESKTOP_BROWSER_CHANNELS.openRequested)(
+    {},
+    { lease: "lease-b", url: "https://ignored.example/" },
+  );
+  listeners.get(DESKTOP_BROWSER_CHANNELS.openRequested)(
+    {},
+    { lease: "lease-a", url: "https://example.org/" },
+  );
+
+  assert.deepEqual(states, [{ url: "https://example.com/" }]);
+  assert.deepEqual(opens, ["https://example.org/"]);
+
+  unsubscribeState();
+  unsubscribeOpen();
+  assert.equal(listeners.has(DESKTOP_BROWSER_CHANNELS.state), false);
+  assert.equal(listeners.has(DESKTOP_BROWSER_CHANNELS.openRequested), false);
 });
