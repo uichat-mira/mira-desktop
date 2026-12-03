@@ -77,6 +77,33 @@ describe("WorkbenchSurfaceHost", () => {
     ).toBeNull();
   });
 
+  it("updates the provider owner when a Welcome session migrates to a real thread", () => {
+    const runtime = new WorkbenchRuntime();
+    const owners: string[] = [];
+    runtime.registerSurface({
+      id: "demo",
+      kind: "demo",
+      title: "Demo",
+      keepAlive: true,
+      create: ({ owner }) => {
+        owners.push(`${owner.sessionId}/${owner.instanceId}`);
+        return <div>Owned surface</div>;
+      },
+    });
+    runtime.activateSession("chat:welcome", { discardCurrent: true });
+    runtime.openSurface("demo", { instanceId: "demo:one" });
+
+    renderHost(runtime);
+    expect(owners.at(-1)).toBe("chat:welcome/demo:one");
+
+    act(() => {
+      runtime.activateSession("chat:thread:new", { migrateCurrent: true });
+    });
+
+    expect(owners.at(-1)).toBe("chat:thread:new/demo:one");
+    expect(screen.getByText("Owned surface")).toBeVisible();
+  });
+
   it("collapses from the panel chrome without closing a keep-alive surface", () => {
     const runtime = new WorkbenchRuntime();
     runtime.registerSurface({

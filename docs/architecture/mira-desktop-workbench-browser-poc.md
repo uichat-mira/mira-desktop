@@ -540,6 +540,8 @@ P2.2 将 Workbench Session scope 绑定到 Chat Thread，而不是把整个应�
 
 P2.3 第一轮增加一个与内部 snapshot 分离的语义 read model：`view(sessionId?)` 返回 `WorkbenchSessionView`，`tabs(sessionId?)` 返回有序 `WorkbenchTabRecord[]`，`active(sessionId?)` 返回该 Session 当前 active Tab。显式传入 `sessionId` 时可以读取非当前、但仍属于 Runtime 的后台 Thread Session；这是为了让 Thread/Agent 未来不依赖“当前屏幕正在看哪个 Thread”。Read model 只暴露 Tab identity、kind、title、resourceAddress 与 activeTabId，不暴露 Provider `payload`、布局树、width 或其他 UI 内部状态。
 
+P2.3 第二轮把资源生命周期从 React mount/unmount 中独立出来。Runtime 通过 `subscribeLifecycle()` 发出三类边缘事件：Session 的 activate/deactivate/migrate，Surface 的 open/activate/deactivate/dispose，以及 Group 的 show/hide。Thread A → B 只产生 Session deactivate/activate，A 的 SurfaceInstance 继续由 A Workbench Session 持有；collapse 只产生 Group hide；Tab switch 只改变 Surface active identity；只有 close、Session reset/discard、Provider unregister 或整个 Runtime dispose 才产生 terminal `surface-disposed`。Welcome → 首次持久 Thread 使用 `session-migrated` 原地改 owner，不 destroy/recreate。每个 Provider 创建时获得 `WorkbenchSurfaceContext.owner = { sessionId, instanceId }`，P3 Native Surface Coordinator 应以该 owner key 管理长期 native resource，并以 lifecycle 事件而不是 React component unmount 决定 hide/retain/destroy。
+
 Welcome（`activeThreadId=null`）拥有独立 transient Session。选择已有历史 Thread 时先切到它自己的 Workbench Session，再触发 UChat hydration；Welcome 首次发送新建持久 Thread 时，将当前 Welcome Workbench Session 迁移到新 Thread。重新进入“新对话”则重置 Welcome Session。P2.2 不包含跨应用重启的 durable restore；这一层只保证同一登录应用会话内的 Thread 往返恢复。
 
 ---
@@ -1156,7 +1158,7 @@ Workbench
 
 普通模式只有 Chat；Group 有 active instance 时变成 Chat | Surface。
 
-第一版 Registry 保留最小 Definition contract：id、kind、title、keepAlive、nativeSurface、create(context)。打开 Definition 会创建独立 SurfaceInstance；调用方可提供稳定 instanceId，使同一资源的重复 open 成为 focus 而不是重复实例。
+第一版 Registry 保留最小 Definition contract：id、kind、title、keepAlive、nativeSurface、create(context)。打开 Definition 会创建独立 SurfaceInstance；调用方可提供稳定 instanceId 表达 Tab / lifecycle identity。P2.3 起资源身份由独立 `resourceAddress` 表达，同一 resource 可以对应多个 Tab；是否复用已有 Tab 由 Provider / navigation policy 决定，不由 Runtime 依据 resourceAddress 全局去重。
 
 P2 的施工顺序调整为：
 

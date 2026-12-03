@@ -10,6 +10,11 @@ export type WorkbenchEntry = {
 
 export type WorkbenchSurfaceGroupId = "auxiliary";
 
+export type WorkbenchSurfaceOwner = {
+  sessionId: string;
+  instanceId: string;
+};
+
 export type WorkbenchSurfaceInstance = {
   id: string;
   definitionId: string;
@@ -47,6 +52,7 @@ export type WorkbenchSessionView = {
 };
 
 export type WorkbenchSurfaceContext = {
+  owner: WorkbenchSurfaceOwner;
   instance: WorkbenchSurfaceInstance;
   active: boolean;
   close: () => void;
@@ -74,6 +80,55 @@ export type OpenWorkbenchSurfaceOptions = {
   payload?: unknown;
   groupId?: WorkbenchSurfaceGroupId;
 };
+
+// Edge-triggered Workbench lifetime/presentation events. Runtime mutations
+// commit state first; surface-disposed is terminal for an owner. Session
+// deactivate/activate retains its SurfaceInstances and never implies disposal.
+export type WorkbenchLifecycleEvent =
+  | {
+      type: "session-activated";
+      sessionId: string;
+    }
+  | {
+      type: "session-deactivated";
+      sessionId: string;
+    }
+  | {
+      type: "session-migrated";
+      fromSessionId: string;
+      toSessionId: string;
+    }
+  | {
+      type: "surface-opened";
+      owner: WorkbenchSurfaceOwner;
+      definitionId: string;
+      nativeSurface: boolean;
+      resourceAddress: string | null;
+    }
+  | {
+      type: "surface-activated" | "surface-deactivated";
+      owner: WorkbenchSurfaceOwner;
+    }
+  | {
+      type: "group-shown" | "group-hidden";
+      sessionId: string;
+      groupId: WorkbenchSurfaceGroupId;
+    }
+  | {
+      type: "surface-disposed";
+      owner: WorkbenchSurfaceOwner;
+      definitionId: string;
+      cause:
+        | "close"
+        | "session-reset"
+        | "session-discard"
+        | "definition-unregister"
+        | "runtime-dispose";
+    };
+
+export type WorkbenchLifecycleListener = (
+  event: WorkbenchLifecycleEvent,
+) => void;
 
 export type WorkbenchRuntimeState = {
   registeredDefinitionIds: string[];

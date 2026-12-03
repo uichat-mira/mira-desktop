@@ -33,6 +33,9 @@ export function WorkbenchSurfaceHost({
   const { t } = useTranslation();
   const runtime = useWorkbenchRuntime();
   const containerRef = useRef<HTMLDivElement | null>(null);
+  const activeSessionId = useWorkbenchSelector(
+    (state) => state.activeSessionId,
+  );
   const group = useWorkbenchSelector((state) => state.auxiliaryGroup);
   const instances = useWorkbenchSelector((state) => state.instances);
   const auxiliaryVisible = useWorkbenchSelector(
@@ -171,6 +174,10 @@ export function WorkbenchSurfaceHost({
                     className="h-full min-h-0 w-full overflow-hidden"
                   >
                     {definition.create({
+                      owner: {
+                        sessionId: activeSessionId,
+                        instanceId: instance.id,
+                      },
                       instance,
                       active,
                       close: () => runtime.closeSurface(instance.id),
