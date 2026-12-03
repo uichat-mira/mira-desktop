@@ -7,9 +7,6 @@ export function WorkbenchWindowToggle() {
   const { t } = useTranslation();
   const location = useLocation();
   const runtime = useWorkbenchRuntime();
-  const activeSurfaceId = useWorkbenchSelector(
-    (state) => state.auxiliaryGroup.activeSurfaceId,
-  );
   const visible = useWorkbenchSelector((state) => state.auxiliaryVisible);
   const isChatRoute =
     location.pathname === "/" || location.pathname.startsWith("/chat");
@@ -18,7 +15,6 @@ export function WorkbenchWindowToggle() {
     return null;
   }
 
-  const disabled = !activeSurfaceId;
   const label = visible
     ? t("app.workbench.hideAuxiliary")
     : t("app.workbench.showAuxiliary");
@@ -29,7 +25,6 @@ export function WorkbenchWindowToggle() {
       aria-label={label}
       title={label}
       aria-pressed={visible}
-      disabled={disabled}
       onClick={() => runtime.toggleAuxiliary()}
       className={[
         "mira-workbench-window-toggle mira-window-no-drag fixed z-[70]",
@@ -39,7 +34,7 @@ export function WorkbenchWindowToggle() {
         visible
           ? "border-border/80 bg-surface-primary/90 text-text-primary shadow-shadow-sm"
           : "border-transparent bg-transparent text-text-tertiary hover:bg-surface-primary/75 hover:text-text-primary",
-        disabled ? "cursor-default opacity-35" : "active:scale-[0.96]",
+        "active:scale-[0.96]",
       ].join(" ")}
     >
       <PanelRight

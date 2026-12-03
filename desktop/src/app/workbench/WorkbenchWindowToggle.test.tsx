@@ -17,9 +17,16 @@ function renderToggle(runtime: WorkbenchRuntime, route = "/chat") {
 }
 
 describe("WorkbenchWindowToggle", () => {
-  it("is disabled without an auxiliary instance", () => {
-    renderToggle(new WorkbenchRuntime());
-    expect(screen.getByRole("button")).toBeDisabled();
+  it("opens an empty auxiliary workbench even without a surface instance", () => {
+    const runtime = new WorkbenchRuntime();
+    renderToggle(runtime);
+    const button = screen.getByRole("button");
+
+    expect(button).toBeEnabled();
+    expect(button).toHaveAttribute("aria-pressed", "false");
+    fireEvent.click(button);
+    expect(runtime.store.getState().auxiliaryVisible).toBe(true);
+    expect(button).toHaveAttribute("aria-pressed", "true");
   });
 
   it("hides and restores the auxiliary group without closing the instance", () => {

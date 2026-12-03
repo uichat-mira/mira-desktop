@@ -93,7 +93,7 @@ export class WorkbenchRuntime {
         instanceIds: remainingIds,
         activeSurfaceId,
       },
-      auxiliaryVisible: remainingIds.length > 0 ? state.auxiliaryVisible : false,
+      auxiliaryVisible: state.auxiliaryVisible,
     });
   }
 
@@ -205,19 +205,17 @@ export class WorkbenchRuntime {
             ? (remainingIds.at(-1) ?? null)
             : state.auxiliaryGroup.activeSurfaceId,
       },
-      auxiliaryVisible: remainingIds.length > 0 ? state.auxiliaryVisible : false,
+      auxiliaryVisible: state.auxiliaryVisible,
     });
     return true;
   }
 
   setAuxiliaryVisible(visible: boolean) {
     const state = this.store.getState();
-    const canShow = Boolean(state.auxiliaryGroup.activeSurfaceId);
-    const nextVisible = visible && canShow;
-    if (state.auxiliaryVisible === nextVisible) {
+    if (state.auxiliaryVisible === visible) {
       return;
     }
-    this.store.setState({ auxiliaryVisible: nextVisible });
+    this.store.setState({ auxiliaryVisible: visible });
   }
 
   toggleAuxiliary() {

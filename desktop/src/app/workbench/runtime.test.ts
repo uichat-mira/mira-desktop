@@ -106,6 +106,17 @@ describe("WorkbenchRuntime", () => {
     expect(runtime.store.getState().auxiliaryGroup.activeSurfaceId).toBe(instanceId);
   });
 
+  it("keeps an explicitly opened empty workbench visible after the last surface closes", () => {
+    const runtime = new WorkbenchRuntime();
+    runtime.registerSurface(definition("demo"));
+    const instanceId = runtime.openSurface("demo", { instanceId: "demo:one" });
+
+    runtime.closeSurface(instanceId);
+
+    expect(runtime.store.getState().auxiliaryGroup.activeSurfaceId).toBeNull();
+    expect(runtime.store.getState().auxiliaryVisible).toBe(true);
+  });
+
   it("rejects duplicate definitions and unknown providers", () => {
     const runtime = new WorkbenchRuntime();
     runtime.registerSurface(definition("demo"));

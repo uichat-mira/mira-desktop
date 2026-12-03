@@ -45,7 +45,8 @@ export function WorkbenchSurfaceHost({
   const activeInstance = group.activeSurfaceId
     ? instances[group.activeSurfaceId] ?? null
     : null;
-  const auxiliaryOpen = Boolean(activeInstance && auxiliaryVisible);
+  const auxiliaryOpen = auxiliaryVisible;
+  const auxiliaryTitle = activeInstance?.title ?? t("app.workbench.title");
 
   const renderedInstances = useMemo(
     () =>
@@ -120,38 +121,38 @@ export function WorkbenchSurfaceHost({
         {primary}
       </div>
 
-      {activeInstance ? (
-        <>
-          <div
-            role="separator"
-            aria-orientation="vertical"
-            aria-label={`${t("common.actions.resize")} ${activeInstance.title}`}
-            aria-hidden={!auxiliaryOpen}
-            tabIndex={auxiliaryOpen ? 0 : -1}
-            className="mira-window-no-drag shrink-0 cursor-col-resize bg-border/70 outline-none transition-[width,opacity,background-color] duration-[220ms] ease-[cubic-bezier(0.22,1,0.36,1)] hover:bg-primary/35 focus-visible:bg-primary/45"
-            style={{
-              width: auxiliaryOpen ? 4 : 0,
-              opacity: auxiliaryOpen ? 1 : 0,
-              pointerEvents: auxiliaryOpen ? "auto" : "none",
-            }}
-            onPointerDown={handleResizePointerDown}
-            onKeyDown={handleResizeKeyDown}
-          />
-          <aside
-            aria-label={activeInstance.title}
-            aria-hidden={!auxiliaryOpen}
-            className="flex min-h-0 shrink-0 flex-col overflow-hidden bg-surface-primary transition-[width,opacity] duration-[220ms] ease-[cubic-bezier(0.22,1,0.36,1)]"
-            style={{
-              width: auxiliaryOpen ? `min(${auxiliaryWidthPx}px, 50%)` : 0,
-              minWidth: 0,
-              opacity: auxiliaryOpen ? 1 : 0,
-              pointerEvents: auxiliaryOpen ? "auto" : "none",
-            }}
-          >
-            <header className="mira-window-drag-region flex h-[var(--mira-workspace-header-height)] shrink-0 items-center gap-2 border-b border-border/70 px-3">
-              <div className="min-w-0 flex-1 truncate text-sm font-medium text-text-primary">
-                {activeInstance.title}
-              </div>
+      <>
+        <div
+          role="separator"
+          aria-orientation="vertical"
+          aria-label={`${t("common.actions.resize")} ${auxiliaryTitle}`}
+          aria-hidden={!auxiliaryOpen}
+          tabIndex={auxiliaryOpen ? 0 : -1}
+          className="mira-window-no-drag shrink-0 cursor-col-resize bg-border/70 outline-none transition-[width,opacity,background-color] duration-[220ms] ease-[cubic-bezier(0.22,1,0.36,1)] hover:bg-primary/35 focus-visible:bg-primary/45"
+          style={{
+            width: auxiliaryOpen ? 4 : 0,
+            opacity: auxiliaryOpen ? 1 : 0,
+            pointerEvents: auxiliaryOpen ? "auto" : "none",
+          }}
+          onPointerDown={handleResizePointerDown}
+          onKeyDown={handleResizeKeyDown}
+        />
+        <aside
+          aria-label={auxiliaryTitle}
+          aria-hidden={!auxiliaryOpen}
+          className="flex min-h-0 shrink-0 flex-col overflow-hidden bg-surface-primary transition-[width,opacity] duration-[220ms] ease-[cubic-bezier(0.22,1,0.36,1)]"
+          style={{
+            width: auxiliaryOpen ? `min(${auxiliaryWidthPx}px, 50%)` : 0,
+            minWidth: 0,
+            opacity: auxiliaryOpen ? 1 : 0,
+            pointerEvents: auxiliaryOpen ? "auto" : "none",
+          }}
+        >
+          <header className="mira-window-drag-region flex h-[var(--mira-workspace-header-height)] shrink-0 items-center gap-2 border-b border-border/70 px-3">
+            <div className="min-w-0 flex-1 truncate text-sm font-medium text-text-primary">
+              {auxiliaryTitle}
+            </div>
+            {activeInstance ? (
               <div className="mira-window-no-drag">
                 <IconButton
                   size="xs"
@@ -162,14 +163,16 @@ export function WorkbenchSurfaceHost({
                   <X className="h-4 w-4" />
                 </IconButton>
               </div>
-            </header>
-            <div
-              className="relative min-h-0 flex-1 overflow-hidden transition-transform duration-[220ms] ease-[cubic-bezier(0.22,1,0.36,1)]"
-              style={{
-                transform: auxiliaryOpen ? "translateX(0)" : "translateX(12px)",
-              }}
-            >
-              {renderedInstances.map((instance) => {
+            ) : null}
+          </header>
+          <div
+            className="relative min-h-0 flex-1 overflow-hidden transition-transform duration-[220ms] ease-[cubic-bezier(0.22,1,0.36,1)]"
+            style={{
+              transform: auxiliaryOpen ? "translateX(0)" : "translateX(12px)",
+            }}
+          >
+            {activeInstance ? (
+              renderedInstances.map((instance) => {
                 const definition = runtime.getSurfaceDefinition(
                   instance.definitionId,
                 );
@@ -190,11 +193,15 @@ export function WorkbenchSurfaceHost({
                     })}
                   </div>
                 );
-              })}
-            </div>
-          </aside>
-        </>
-      ) : null}
+              })
+            ) : (
+              <div className="flex h-full items-center justify-center px-6 text-center text-sm text-text-tertiary">
+                {t("app.workbench.empty")}
+              </div>
+            )}
+          </div>
+        </aside>
+      </>
     </div>
   );
 }

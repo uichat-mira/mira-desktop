@@ -27,6 +27,17 @@ describe("WorkbenchSurfaceHost", () => {
     expect(screen.queryByRole("separator")).not.toBeInTheDocument();
   });
 
+  it("opens an empty auxiliary workbench before any provider surface exists", () => {
+    const runtime = new WorkbenchRuntime();
+    act(() => runtime.setAuxiliaryVisible(true));
+    const view = renderHost(runtime);
+
+    expect(
+      view.container.querySelector("[data-workbench-layout='split-right']"),
+    ).not.toBeNull();
+    expect(screen.getByText(/没有打开的辅助内容/)).toBeVisible();
+  });
+
   it("shows only the active surface while retaining keep-alive instances for future tab switching", () => {
     const runtime = new WorkbenchRuntime();
     runtime.registerSurface({

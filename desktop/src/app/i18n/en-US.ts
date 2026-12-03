@@ -83,6 +83,8 @@ const app = {
       }
     },
     workbench: {
+      title: "Workbench",
+      empty: "No auxiliary surface is open.",
       showAuxiliary: "Show auxiliary workspace",
       hideAuxiliary: "Hide auxiliary workspace",
     },

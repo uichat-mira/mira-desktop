@@ -82,6 +82,8 @@ const app = {
       }
     },
     workbench: {
+      title: "工作台",
+      empty: "当前没有打开的辅助内容。",
       showAuxiliary: "显示辅助工作区",
       hideAuxiliary: "隐藏辅助工作区",
     },
