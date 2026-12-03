@@ -1,3 +1,22 @@
+type DesktopBrowserState = {
+  url: string | null;
+  title: string;
+  loading: boolean;
+  canGoBack: boolean;
+  canGoForward: boolean;
+  crashed: boolean;
+  error?: {
+    code: number | string;
+    description: string;
+  };
+};
+
+type DesktopBrowserReservation = {
+  lease: string;
+  profileId: "default";
+  state: DesktopBrowserState;
+};
+
 declare global {
   interface Window {
     cloudAccount?: {
@@ -32,6 +51,23 @@ declare global {
     };
     desktopShell?: {
       openExternal: (url: string) => Promise<unknown>;
+    };
+    desktopBrowser?: {
+      acquire: () => Promise<DesktopBrowserReservation>;
+      release: (lease: string) => Promise<boolean>;
+      navigate: (lease: string, url: string) => Promise<boolean>;
+      goBack: (lease: string) => Promise<boolean>;
+      goForward: (lease: string) => Promise<boolean>;
+      reload: (lease: string) => Promise<boolean>;
+      getState: (lease: string) => Promise<DesktopBrowserState>;
+      subscribe: (
+        lease: string,
+        listener: (state: DesktopBrowserState) => void,
+      ) => () => void;
+      onOpenRequested: (
+        lease: string,
+        listener: (url: string) => void,
+      ) => () => void;
     };
     chujieNative?: {
       downloadBrowserExtension: () => Promise<unknown>;
