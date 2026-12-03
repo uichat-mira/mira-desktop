@@ -31,7 +31,7 @@ describe("desktopBrowser platform adapter", () => {
     vi.stubGlobal("window", undefined);
 
     expect(isDesktopBrowserAvailable()).toBe(false);
-    await expect(acquireDesktopBrowser()).rejects.toThrow(
+    expect(() => acquireDesktopBrowser()).toThrow(
       "Mira 内置浏览器仅支持 Electron 桌面端",
     );
   });
@@ -47,7 +47,7 @@ describe("desktopBrowser platform adapter", () => {
     });
 
     expect(isDesktopBrowserAvailable()).toBe(false);
-    await expect(acquireDesktopBrowser()).rejects.toThrow(
+    expect(() => acquireDesktopBrowser()).toThrow(
       "Electron Browser native bridge 不可用",
     );
   });
