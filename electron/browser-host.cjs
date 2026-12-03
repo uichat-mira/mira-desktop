@@ -152,15 +152,15 @@ function createDesktopBrowserHost({
       return { action: "deny" };
     });
 
-    contents.on("will-navigate", (event, url) => {
-      if (!parseBrowserUrl(url, getApplicationUrl())) {
-        blockNavigation(record, event);
+    contents.on("will-navigate", (details) => {
+      if (!parseBrowserUrl(details.url, getApplicationUrl())) {
+        blockNavigation(record, details);
       }
     });
 
-    contents.on("will-redirect", (event, url) => {
-      if (!parseBrowserUrl(url, getApplicationUrl())) {
-        blockNavigation(record, event);
+    contents.on("will-redirect", (details) => {
+      if (!parseBrowserUrl(details.url, getApplicationUrl())) {
+        blockNavigation(record, details);
       }
     });
 
