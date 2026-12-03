@@ -97,10 +97,10 @@ describe("ChatWorkbenchScopeBinding", () => {
     );
     expect(runtime.store.getState().instances["browser:draft"]).toBeUndefined();
     expect(
-      runtime.getSessionState(CHAT_WORKBENCH_WELCOME_SESSION_ID)?.instances[
-        "browser:draft"
-      ],
-    ).toBeDefined();
+      runtime
+        .tabs(CHAT_WORKBENCH_WELCOME_SESSION_ID)
+        .some((tab) => tab.id === "browser:draft"),
+    ).toBe(true);
   });
 
   it("creates a fresh welcome workbench after leaving a persisted thread", () => {

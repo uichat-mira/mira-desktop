@@ -15,6 +15,9 @@ export type WorkbenchSurfaceInstance = {
   definitionId: string;
   kind: string;
   title: string;
+  // Provider-owned semantic resource/target identity. Workbench keeps this
+  // opaque and never derives it from payload or instanceId.
+  resourceAddress?: string;
   groupId: WorkbenchSurfaceGroupId;
   keepAlive: boolean;
   closable: boolean;
@@ -26,6 +29,21 @@ export type WorkbenchSurfaceGroup = {
   id: WorkbenchSurfaceGroupId;
   instanceIds: string[];
   activeSurfaceId: string | null;
+};
+
+// Stable semantic read model for Thread/runtime observers. It intentionally
+// omits provider payload and layout internals.
+export type WorkbenchTabRecord = {
+  id: string;
+  kind: string;
+  title: string;
+  resourceAddress: string | null;
+};
+
+export type WorkbenchSessionView = {
+  sessionId: string;
+  activeTabId: string | null;
+  tabs: WorkbenchTabRecord[];
 };
 
 export type WorkbenchSurfaceContext = {
@@ -52,6 +70,7 @@ export type WorkbenchSurfaceDefinition = {
 export type OpenWorkbenchSurfaceOptions = {
   instanceId?: string;
   title?: string;
+  resourceAddress?: string;
   payload?: unknown;
   groupId?: WorkbenchSurfaceGroupId;
 };

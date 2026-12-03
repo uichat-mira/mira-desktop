@@ -69,26 +69,104 @@ describe("WorkbenchRuntime", () => {
     expect(runtime.store.getState().instances["alpha:two"]).toBeUndefined();
   });
 
-  it("treats a stable instance id as tab identity and focuses it instead of duplicating it", () => {
+  it("treats instance id as tab identity independently from resource identity", () => {
     const runtime = new WorkbenchRuntime();
     runtime.registerSurface(definition("file"));
 
     const first = runtime.openSurface("file", {
-      instanceId: "file:/README.md",
+      instanceId: "file:tab-1",
       title: "README.md",
+      resourceAddress: "workspace-file://README.md",
       payload: { path: "/README.md" },
     });
     const second = runtime.openSurface("file", {
-      instanceId: "file:/README.md",
+      instanceId: "file:tab-1",
       title: "ignored replacement",
+      resourceAddress: "workspace-file://OTHER.md",
     });
 
     expect(second).toBe(first);
     expect(runtime.store.getState().auxiliaryGroup.instanceIds).toEqual([first]);
     expect(runtime.store.getState().instances[first]).toMatchObject({
       title: "README.md",
+      resourceAddress: "workspace-file://README.md",
       payload: { path: "/README.md" },
     });
+  });
+
+  it("allows separate tabs to reference the same semantic resource", () => {
+    const runtime = new WorkbenchRuntime();
+    runtime.registerSurface(definition("file"));
+
+    runtime.openSurface("file", {
+      instanceId: "file:tab-1",
+      resourceAddress: "workspace-file://README.md",
+    });
+    runtime.openSurface("file", {
+      instanceId: "file:tab-2",
+      resourceAddress: "workspace-file://README.md",
+    });
+
+    expect(runtime.tabs()).toEqual([
+      expect.objectContaining({
+        id: "file:tab-1",
+        resourceAddress: "workspace-file://README.md",
+      }),
+      expect.objectContaining({
+        id: "file:tab-2",
+        resourceAddress: "workspace-file://README.md",
+      }),
+    ]);
+  });
+
+  it("exposes a semantic session view for active or background threads without payload internals", () => {
+    const runtime = new WorkbenchRuntime();
+    runtime.registerSurface(definition("file"));
+    runtime.registerSurface(definition("browser"));
+
+    runtime.activateSession("chat:thread:a", { discardCurrent: true });
+    runtime.openSurface("file", {
+      instanceId: "file:tab-1",
+      title: "README.md",
+      resourceAddress: "workspace-file://README.md",
+      payload: { privateInternalState: "not-for-session-view" },
+    });
+    runtime.openSurface("browser", {
+      instanceId: "browser:tab-1",
+      title: "GitHub",
+      resourceAddress: "browser-target://17",
+    });
+    runtime.focusSurface("file:tab-1");
+    runtime.setAuxiliaryVisible(false);
+
+    runtime.activateSession("chat:thread:b");
+
+    expect(runtime.view("chat:thread:a")).toEqual({
+      sessionId: "chat:thread:a",
+      activeTabId: "file:tab-1",
+      tabs: [
+        {
+          id: "file:tab-1",
+          kind: "file",
+          title: "README.md",
+          resourceAddress: "workspace-file://README.md",
+        },
+        {
+          id: "browser:tab-1",
+          kind: "browser",
+          title: "GitHub",
+          resourceAddress: "browser-target://17",
+        },
+      ],
+    });
+    expect(runtime.tabs("chat:thread:a")[0]).not.toHaveProperty("payload");
+    expect(runtime.active("chat:thread:a")).toMatchObject({
+      id: "file:tab-1",
+      resourceAddress: "workspace-file://README.md",
+    });
+    expect(runtime.view("chat:thread:missing")).toBeUndefined();
+    expect(runtime.tabs("chat:thread:missing")).toEqual([]);
+    expect(runtime.active("chat:thread:missing")).toBeUndefined();
   });
 
   it("hides the auxiliary group without closing instances and focus reveals it again", () => {
@@ -250,7 +328,9 @@ describe("WorkbenchRuntime", () => {
     expect(runtime.store.getState().instances["home:root"]).toBeUndefined();
     runtime.openSurface("home", { instanceId: "home:root" });
 
-    expect(runtime.getSessionState("chat:thread:a")?.instances["home:root"]).toBeDefined();
+    expect(
+      runtime.tabs("chat:thread:a").some((tab) => tab.id === "home:root"),
+    ).toBe(true);
     expect(runtime.store.getState().instances["home:root"]).toBeDefined();
   });
 
@@ -271,7 +351,7 @@ describe("WorkbenchRuntime", () => {
     expect(runtime.store.getState().instances["alpha:b"]).toBeUndefined();
     expect(runtime.store.getState().instances["beta:b"]).toBeDefined();
     expect(
-      runtime.getSessionState("chat:thread:a")?.instances["alpha:a"],
+      runtime.tabs("chat:thread:a").find((tab) => tab.id === "alpha:a"),
     ).toBeUndefined();
   });
 

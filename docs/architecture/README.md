@@ -72,7 +72,7 @@ Electron Main 持有桌面窗口 Chrome 的平台事实，不由 renderer 模拟
 当前 P2 Runtime 已建立应用会话级 Workbench 状态边界：
 
 - `SurfaceDefinition` 描述可注册能力，`SurfaceInstance` 表示一次具体打开实例，`SurfaceGroup` 持有实例顺序与 active identity；
-- 当前只有 `auxiliary` Group；一个 Definition 可产生多个 Instance，稳定 `instanceId` 同时承担 Workbench Tab / Resource identity；
+- 当前只有 `auxiliary` Group；一个 Definition 可产生多个 Instance。`instanceId` 只承担 Workbench Tab / lifecycle identity；Provider 可为实例提供独立 `resourceAddress` 作为语义资源/target identity。Workbench 将该地址视为 opaque value，不从 `payload` 或 `instanceId` 推导，也不按地址做全局 Tab 去重；
 - Chat 继续作为既有 Primary，不强行注册成 Provider；Chat workspace 通过 `WorkbenchSurfaceHost` 只渲染当前 active auxiliary instance；
 - Application session 内建一个 `workbench-home:root` Home Surface：`keepAlive=true`、`closable=false`，默认作为 auxiliary Group 的 active instance 但保持隐藏；首次打开 Workbench 直接进入「开始」，而不是空容器；
 - Surface Definition 可声明 `entry`（title / description / icon / order / optional stable instanceId）。Workbench Home 从 Registry 动态读取 entry，不硬编码 Browser / File / Git 等业务类型；未来 Provider 注册后即可自动出现在启动页；
@@ -82,6 +82,7 @@ Electron Main 持有桌面窗口 Chrome 的平台事实，不由 renderer 模拟
 - `keepAlive` instance 在 inactive 时保留挂载，非 keepAlive instance 切走时卸载；Tab 切换只改变 active identity，不改变实例顺序；
 - Workbench Runtime 与 UChat Runtime 都由登录应用 session 持有，路由切换不重建；身份变化会重建并清理旧 Workbench；
 - P2.2 在同一个应用级 Workbench Runtime 内按 Chat Thread 隔离 Workbench Session。当前 Thread 的 `instances / activeSurfaceId / visible / width` 存在 Zustand store，非当前 Thread 以 Runtime 内存 snapshot 保留；切回 Thread 时原样恢复；Surface Definition / Provider 注册仍是应用级，不复制到各 Thread；
+- P2.3 第一轮为 Workbench 增加稳定只读观察面：`view(sessionId?)`、`tabs(sessionId?)`、`active(sessionId?)`。这些接口既能读取当前 Thread，也能读取仍在后台运行的已知 Thread Session；返回 `WorkbenchSessionView / WorkbenchTabRecord`，只包含 `sessionId / activeTabId / id / kind / title / resourceAddress`，不暴露 Provider `payload`、Zustand store 或布局内部结构。它是线程工作环境的语义 read model，不是 capability/permission contract；
 - Welcome（`activeThreadId=null`）使用独立 transient Workbench Session。用户点击已有 Thread 时先预切到目标 Session，再由 UChat hydrate；Welcome 首次发送创建新 Thread 时，当前 Workbench Session 迁移到新 Thread，避免发送瞬间丢失 Tabs；重新进入“新对话”会创建干净 Welcome Workbench；
 - P2.2 只保证当前登录应用会话内的线程级恢复，不做跨应用重启的 durable Tab restore；持久化恢复仍属于后续 Restore 能力；
 - 当前正式入口只有内建 Workbench Home；P2.1 已有可见 Workbench Tab Strip，但还没有 Browser / File / Git 等产品级 Surface Provider，也没有 Native Surface、Dock / Float 或 Agent 接入。P3 才开始 Native Surface + Browser Host，并让 Browser 通过 `entry` 出现在 Home、通过 SurfaceInstance 直接占用 Workbench Tab；

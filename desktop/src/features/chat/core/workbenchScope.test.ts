@@ -29,10 +29,10 @@ describe("chat Workbench scope helpers", () => {
     );
     expect(runtime.store.getState().instances["welcome:demo"]).toBeUndefined();
     expect(
-      runtime.getSessionState(CHAT_WORKBENCH_WELCOME_SESSION_ID)?.instances[
-        "welcome:demo"
-      ],
-    ).toBeDefined();
+      runtime
+        .tabs(CHAT_WORKBENCH_WELCOME_SESSION_ID)
+        .some((tab) => tab.id === "welcome:demo"),
+    ).toBe(true);
   });
 
   it("drops an inactive deleted thread session", () => {

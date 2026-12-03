@@ -2,8 +2,10 @@ import { createStore, type StoreApi } from "zustand/vanilla";
 import type {
   OpenWorkbenchSurfaceOptions,
   WorkbenchRuntimeState,
+  WorkbenchSessionView,
   WorkbenchSurfaceDefinition,
   WorkbenchSurfaceInstance,
+  WorkbenchTabRecord,
 } from "./types";
 
 export const DEFAULT_AUXILIARY_WIDTH_PX = 420;
@@ -192,13 +194,51 @@ export class WorkbenchRuntime {
     );
   }
 
-  getSessionState(sessionId: string) {
+  private getSessionSnapshot(sessionId: string) {
     const state = this.store.getState();
     if (state.activeSessionId === sessionId) {
       return captureSessionState(state);
     }
     const snapshot = this.inactiveSessions.get(sessionId);
     return snapshot ? cloneSessionState(snapshot) : null;
+  }
+
+  view(sessionId = this.getActiveSessionId()): WorkbenchSessionView | undefined {
+    const session = this.getSessionSnapshot(sessionId);
+    if (!session) {
+      return undefined;
+    }
+
+    const activeTabId = session.auxiliaryGroup.activeSurfaceId;
+    const tabs = session.auxiliaryGroup.instanceIds
+      .map((instanceId) => session.instances[instanceId])
+      .filter(
+        (instance): instance is WorkbenchSurfaceInstance => Boolean(instance),
+      )
+      .map<WorkbenchTabRecord>((instance) => ({
+        id: instance.id,
+        kind: instance.kind,
+        title: instance.title,
+        resourceAddress: instance.resourceAddress ?? null,
+      }));
+
+    return {
+      sessionId,
+      activeTabId,
+      tabs,
+    };
+  }
+
+  tabs(sessionId = this.getActiveSessionId()) {
+    return this.view(sessionId)?.tabs ?? [];
+  }
+
+  active(sessionId = this.getActiveSessionId()) {
+    const view = this.view(sessionId);
+    if (!view?.activeTabId) {
+      return undefined;
+    }
+    return view.tabs.find((tab) => tab.id === view.activeTabId);
   }
 
   activateSession(
@@ -291,6 +331,7 @@ export class WorkbenchRuntime {
       definitionId,
       kind: definition.kind,
       title: resolveTitle(definition, instanceId, options),
+      resourceAddress: options.resourceAddress,
       groupId,
       keepAlive: definition.keepAlive ?? false,
       closable: definition.closable ?? true,
