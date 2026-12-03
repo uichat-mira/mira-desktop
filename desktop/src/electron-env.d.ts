@@ -1,21 +1,7 @@
-type DesktopBrowserState = {
-  url: string | null;
-  title: string;
-  loading: boolean;
-  canGoBack: boolean;
-  canGoForward: boolean;
-  crashed: boolean;
-  error?: {
-    code: number | string;
-    description: string;
-  };
-};
-
-type DesktopBrowserReservation = {
-  lease: string;
-  profileId: "default";
-  state: DesktopBrowserState;
-};
+import type {
+  DesktopBrowserReservation,
+  DesktopBrowserState,
+} from "./shared/platform/desktopBrowser";
 
 declare global {
   interface Window {
