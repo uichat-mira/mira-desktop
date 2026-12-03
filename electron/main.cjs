@@ -319,12 +319,11 @@ function createWindow() {
     console.error("Renderer process exited:", details);
   });
 
-  mainWindow.webContents.on(
-    "did-start-navigation",
-    (_event, _url, isInPlace, isMainFrame) => {
-      if (isMainFrame && !isInPlace) desktopBrowserHost?.releaseAll();
-    },
-  );
+  mainWindow.webContents.on("did-start-navigation", (details) => {
+    if (details.isMainFrame && !details.isSameDocument) {
+      desktopBrowserHost?.releaseAll();
+    }
+  });
 
   mainWindow.webContents.on("unresponsive", () => {
     console.error("Renderer became unresponsive");
