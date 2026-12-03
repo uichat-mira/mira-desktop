@@ -530,7 +530,7 @@ SurfaceGroup
       └─ activeSurfaceId
 ```
 
-一个 Definition 可以产生多个 Instance。P2.3 起，`instanceId` 只承担 Tab / lifecycle identity，不再兼任 Resource identity；Provider 可为 SurfaceInstance 提供独立的 `resourceAddress` 表达语义资源或 target。Workbench 将 `resourceAddress` 作为 opaque value 保存，不从 `payload` 推导，不规定 URI scheme，也不按地址做全局去重，因此同一资源可以由多个 Tab 实例引用。P2.1 仍把 Group 的 `instanceIds[] + activeSurfaceId` 产品化为 Workbench Tab Strip：只渲染 active instance，其他 instance 保留 Tab identity；不再把 Tabs 延后到 Browser Chrome。
+一个 Definition 可以产生多个 Instance。P2.3 起，`instanceId` 只承担 Tab identity，不再兼任 Resource identity；第三轮收口再引入 `occurrenceId` 作为一次真实 open 的 lifetime identity：同一 `instanceId` 在仍打开时重复 open 仍是 focus，但 close 后重开会产生新的 occurrence。Provider 可为 SurfaceInstance 提供独立的 `resourceAddress` 表达语义资源或 target。Workbench 将 `resourceAddress` 作为 opaque value 保存，不从 `payload` 推导，不规定 URI scheme，也不按地址做全局去重，因此同一资源可以由多个 Tab 实例引用。P2.1 仍把 Group 的 `instanceIds[] + activeSurfaceId` 产品化为 Workbench Tab Strip：只渲染 active instance，其他 instance 保留 Tab identity；不再把 Tabs 延后到 Browser Chrome。
 
 当前 P2 只建立 `auxiliary` Group。它的 UI placement 是 split-right，但 Runtime 命名不使用 `RightSidebar` / `RightPanel`，避免把 Surface 生命周期绑定到当前视觉方位。
 
@@ -539,6 +539,8 @@ Workbench 同时内建一个 `workbench-home:root` Home Surface。Home 是真实
 P2.2 将 Workbench Session scope 绑定到 Chat Thread，而不是把整个应用只当成一套 Tabs。Runtime 仍只有一个应用级 Definition Registry；当前 Thread Session 的 `instances / activeSurfaceId / auxiliaryVisible / auxiliaryWidthPx` 保持在 active store，非当前 Thread Session 以 Runtime 内存 snapshot 保存。切换 Thread 时只交换 Session state，不重注册 Provider，也不要求 Provider 把 threadId 拼进自己的 instanceId。
 
 P2.3 第一轮增加一个与内部 snapshot 分离的语义 read model：`view(sessionId?)` 返回 `WorkbenchSessionView`，`tabs(sessionId?)` 返回有序 `WorkbenchTabRecord[]`，`active(sessionId?)` 返回该 Session 当前 active Tab。显式传入 `sessionId` 时可以读取非当前、但仍属于 Runtime 的后台 Thread Session；这是为了让 Thread/Agent 未来不依赖“当前屏幕正在看哪个 Thread”。Read model 只暴露 Tab identity、kind、title、resourceAddress 与 activeTabId，不暴露 Provider `payload`、布局树、width 或其他 UI 内部状态。
+
+P2.3 第二轮把资源生命周期从 React mount/unmount 中独立出来。Runtime 通过 `subscribeLifecycle()` 发出三类边缘事件：Session 的 activate/deactivate/migrate，Surface 的 open/activate/deactivate/dispose，以及 Group 的 show/hide。Thread A → B 只产生 Session deactivate/activate，A 的 SurfaceInstance 继续由 A Workbench Session 持有；collapse 只产生 Group hide；Tab switch 只改变 Surface active identity；只有 close、Session reset/discard、Provider unregister 或整个 Runtime dispose 才产生 terminal `surface-disposed`。Welcome → 首次持久 Thread 使用 `session-migrated` 原地改 owner，不 destroy/recreate。第三轮将 Provider owner 收紧为 `WorkbenchSurfaceContext.owner = { sessionId, instanceId, occurrenceId }`：session migration 改 sessionId 但保留 occurrenceId，同名 Tab close/reopen、或不同 Thread 使用相同 instanceId 时都必须是不同 occurrence。`occurrenceId` 只是 Runtime-local lifetime identity，不是安全 lease、capability 或 durable ID。`surface-activated` 只表示该 Surface 在自己的 Session 内被选中；Native Surface 真正可 present 需要同时满足 active Session × shown Group × active Surface。P2.3 lifecycle stream 目前是 edge-only，因此 P3 首个 Native coordinator 必须先于 native Surface open 建立订阅；若未来允许 coordinator 晚挂载，应增加显式 bootstrap snapshot，而不是从 React/UI mount 反推资源寿命。P3 Native Surface Coordinator 应以 occurrence lifetime 区分旧、新 native resource，并以 lifecycle 事件而不是 React component unmount 决定 hide/retain/destroy；安全 lease 仍由 Electron Main 的 Native/Browser security contract 单独建立。
 
 Welcome（`activeThreadId=null`）拥有独立 transient Session。选择已有历史 Thread 时先切到它自己的 Workbench Session，再触发 UChat hydration；Welcome 首次发送新建持久 Thread 时，将当前 Welcome Workbench Session 迁移到新 Thread。重新进入“新对话”则重置 Welcome Session。P2.2 不包含跨应用重启的 durable restore；这一层只保证同一登录应用会话内的 Thread 往返恢复。
 
@@ -1156,7 +1158,7 @@ Workbench
 
 普通模式只有 Chat；Group 有 active instance 时变成 Chat | Surface。
 
-第一版 Registry 保留最小 Definition contract：id、kind、title、keepAlive、nativeSurface、create(context)。打开 Definition 会创建独立 SurfaceInstance；调用方可提供稳定 instanceId，使同一资源的重复 open 成为 focus 而不是重复实例。
+第一版 Registry 保留最小 Definition contract：id、kind、title、keepAlive、nativeSurface、create(context)。打开 Definition 会创建独立 SurfaceInstance；调用方可提供稳定 instanceId 表达 Tab identity，而 Runtime 为每次真实打开分配独立 occurrenceId 表达 lifetime identity。P2.3 起资源身份由独立 `resourceAddress` 表达，同一 resource 可以对应多个 Tab；是否复用已有 Tab 由 Provider / navigation policy 决定，不由 Runtime 依据 resourceAddress 全局去重。
 
 P2 的施工顺序调整为：
 

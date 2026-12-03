@@ -4,6 +4,7 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 import { registerWorkbenchBuiltins } from "@/app/workbench/builtins";
 import { WorkbenchRuntime } from "@/app/workbench/runtime";
 import { WorkbenchRuntimeProvider } from "@/app/workbench/react";
+import type { WorkbenchLifecycleEvent } from "@/app/workbench/types";
 
 const chatState = vi.hoisted(() => ({
   activeThreadId: null as string | null,
@@ -50,8 +51,14 @@ describe("ChatWorkbenchScopeBinding", () => {
       CHAT_WORKBENCH_WELCOME_SESSION_ID,
     );
 
+    const lifecycleEvents: WorkbenchLifecycleEvent[] = [];
+    runtime.subscribeLifecycle((event) => {
+      lifecycleEvents.push(event);
+    });
+
     runtime.openSurface("browser", { instanceId: "browser:draft" });
     runtime.setAuxiliaryWidth(506);
+    lifecycleEvents.length = 0;
 
     chatState.activeThreadId = "thread-created";
     view.rerender(
@@ -66,6 +73,13 @@ describe("ChatWorkbenchScopeBinding", () => {
     expect(runtime.store.getState().instances["browser:draft"]).toBeDefined();
     expect(runtime.store.getState().auxiliaryWidthPx).toBe(506);
     expect(runtime.hasSession(CHAT_WORKBENCH_WELCOME_SESSION_ID)).toBe(false);
+    expect(lifecycleEvents).toEqual([
+      {
+        type: "session-migrated",
+        fromSessionId: CHAT_WORKBENCH_WELCOME_SESSION_ID,
+        toSessionId: chatWorkbenchThreadSessionId("thread-created"),
+      },
+    ]);
   });
 
   it("does not migrate welcome tabs when an existing thread is preselected", () => {
