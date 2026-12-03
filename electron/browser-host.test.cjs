@@ -283,41 +283,38 @@ test("popup and page navigation policy fail closed while approved popup becomes 
   assert.equal(emitted.length, eventCount);
 
   let blocked = false;
-  contents.emit(
-    "will-navigate",
-    {
-      preventDefault() {
-        blocked = true;
-      },
+  contents.emit("will-navigate", {
+    url: "javascript:alert(1)",
+    isMainFrame: true,
+    isSameDocument: false,
+    preventDefault() {
+      blocked = true;
     },
-    "javascript:alert(1)",
-  );
+  });
   assert.equal(blocked, true);
   assert.equal(emitted.at(-1).channel, DESKTOP_BROWSER_CHANNELS.state);
   assert.equal(emitted.at(-1).payload.state.error.code, "blocked");
 
   blocked = false;
-  contents.emit(
-    "will-navigate",
-    {
-      preventDefault() {
-        blocked = true;
-      },
+  contents.emit("will-navigate", {
+    url: "https://example.org/",
+    isMainFrame: true,
+    isSameDocument: false,
+    preventDefault() {
+      blocked = true;
     },
-    "https://example.org/",
-  );
+  });
   assert.equal(blocked, false);
 
   let redirected = false;
-  contents.emit(
-    "will-redirect",
-    {
-      preventDefault() {
-        redirected = true;
-      },
+  contents.emit("will-redirect", {
+    url: "http://127.0.0.1:5757/internal",
+    isMainFrame: true,
+    isSameDocument: false,
+    preventDefault() {
+      redirected = true;
     },
-    "http://127.0.0.1:5757/internal",
-  );
+  });
   assert.equal(redirected, true);
 });
 
