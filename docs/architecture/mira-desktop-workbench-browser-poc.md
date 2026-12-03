@@ -517,6 +517,22 @@ interface WorkbenchSurfaceDefinition {
 
 Workbench Runtime 负责 Open、Close、Focus、Tab identity、Placement、Restore、Lifetime、Layout。
 
+P2 从第一版就区分 Definition、Instance 与 Group，避免把辅助区写死成单值 `rightPanel`：
+
+```text
+SurfaceDefinition
+      ↓ open
+SurfaceInstance
+      ↓ belongs to
+SurfaceGroup
+      ├─ instances[]
+      └─ activeSurfaceId
+```
+
+一个 Definition 可以产生多个 Instance；稳定的 `instanceId` 是未来 Tab / Resource identity 的基础。P2 UI 仍只渲染 Group 的 active instance，不显示 Tab strip。这样以后增加 Workbench Tabs 时只需要暴露既有实例集合，而不是推翻 Runtime。
+
+当前 P2 只建立 `auxiliary` Group。它的 UI placement 是 split-right，但 Runtime 命名不使用 `RightSidebar` / `RightPanel`，避免把 Surface 生命周期绑定到当前视觉方位。
+
 ---
 
 ## 11. POC 不应一开始复制完整 DockKit
@@ -1122,27 +1138,43 @@ Workbench
 ├─ Primary Surface
 │    └─ Existing UChat
 │
-└─ Auxiliary Surface Host
-     └─ Registry providers
+└─ Auxiliary Surface Group
+     ├─ SurfaceInstance[]
+     └─ activeSurfaceId
+          ↓
+     Auxiliary Surface Host
 ```
 
-普通模式只有 Chat；打开辅助 Surface 后变成 Chat | Surface。
+普通模式只有 Chat；Group 有 active instance 时变成 Chat | Surface。
 
-第一版 Registry 只需最小 contract：id、kind、title、keepAlive、nativeSurface、create(context)。Workbench Runtime 负责 Open、Close、Focus、Placement、Restore、Lifetime。
+第一版 Registry 保留最小 Definition contract：id、kind、title、keepAlive、nativeSurface、create(context)。打开 Definition 会创建独立 SurfaceInstance；调用方可提供稳定 instanceId，使同一资源的重复 open 成为 focus 而不是重复实例。
 
-先实现一个不依赖 Browser 的 Demo Surface。必须证明：
+P2 的施工顺序调整为：
 
 ```text
-register demo
-→ open
-→ split-right
-→ close
-→ unregister
+Surface contract
+→ Instance / Group state model
+→ Registry + lifecycle
+→ multiple-instance behavior
+→ Single / Split-right Host
+→ Demo providers verification
+```
+
+至少用两个不依赖 Browser 的 Demo Provider 证明：
+
+```text
+register A + B
+→ open A
+→ open B
+→ switch active
+→ close active
+→ fallback to remaining instance
+→ unregister provider
 ```
 
 整个过程不要求 WorkspaceShell 知道 Demo 的业务类型。
 
-P2 只支持 Single / Split-right，暂不引入 DSH 的 Float、Dock、Recursive split、Layout undo / replay、Resource resolver、Extension takeover。
+P2 Runtime 是 tab-capable，但 P2 产品 UI 不显示 Tab strip；也不决定未来 Browser Tab 与 Workbench Tab 的最终映射。只支持 Single / Split-right，不引入 DSH 的 Float、Dock、Recursive split、Layout undo / replay、Resource resolver、Extension takeover。
 
 ### P3：Native Surface + Browser Host
 

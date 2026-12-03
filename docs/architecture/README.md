@@ -56,7 +56,7 @@ Electron Main 持有桌面窗口 Chrome 的平台事实，不由 renderer 模拟
 - Browser Preview 不创建 native window chrome；
 - `AppNavigationRail`、Context Sidebar、Workspace 与 UChat runtime ownership 不因窗口 Chrome 改造而改变。
 
-这层只定义窗口壳与平台窗口控制边界。Workbench Surface Registry、Browser Host、`WebContentsView` 与 Agent Browser capability 仍属于规划 / POC，不是当前产品真相，见 `mira-desktop-workbench-browser-poc.md`。
+这层只定义窗口壳与平台窗口控制边界。Workbench Runtime 已进入 P2 实现；Browser Host、`WebContentsView` 与 Agent Browser capability 仍属于后续 P3–P5，见 `mira-desktop-workbench-browser-poc.md`。
 
 当前 macOS 与 Windows dev runtime 均已用于 Window Shell 实机验证。Windows 已验证原生 WCO 呈现与平台布局分流；如发布验收要求逐项证明 minimize / maximize / restore / Snap 等原生行为，仍需单独记录对应 Windows runtime smoke 证据。
 
@@ -66,7 +66,20 @@ Electron Main 持有桌面窗口 Chrome 的平台事实，不由 renderer 模拟
 - `WorkspaceShell` 只拥有布局与内容插槽；Context Sidebar track 宽度来自 `--mira-context-sidebar-width`，Sidebar 自身填满 track。品牌行与 UChat 标题 / 内容偏移共享 `--mira-workspace-header-height`。Chat 与 Settings 保留各自已有的 surface 样式。
 - `SettingsNavigation` 持有 Settings 路由导航，不进入通用 WorkspaceShell；返回聊天使用现有一级导航。
 - `ChatApplicationStateBoundary` 持有已登录应用级 `AppChatRuntimeProvider`。Chat / Settings view 可随路由卸载，不改变同一 session 内的 Thread、Draft 或 Run 生命周期，参见 `../uchat.md`。
-- 当前未建立右侧辅助 Surface Host；该能力属于 P2 Workbench Runtime。
+
+## Workbench Runtime
+
+当前 P2 Runtime 已建立应用会话级 Workbench 状态边界：
+
+- `SurfaceDefinition` 描述可注册能力，`SurfaceInstance` 表示一次具体打开实例，`SurfaceGroup` 持有实例顺序与 active identity；
+- 当前只有 `auxiliary` Group；一个 Definition 可产生多个 Instance，稳定 `instanceId` 可用于未来 Tab / Resource identity；
+- Chat 继续作为既有 Primary，不强行注册成 Provider；Chat workspace 通过 `WorkbenchSurfaceHost` 只渲染当前 active auxiliary instance；
+- Group 为空时保持原有 Single 布局；有 active instance 时使用 Split-right。辅助区默认 420px、最小目标 320px、最大不超过当前 Workbench 宽度的 50%，分隔条支持指针和键盘调整；
+- `keepAlive` instance 在 inactive 时保留挂载，非 keepAlive instance 切走时卸载；关闭 active instance 会回退到组内剩余的最后一个实例；
+- Workbench Runtime 与 UChat Runtime 都由登录应用 session 持有，路由切换不重建；身份变化会重建并清理旧 Workbench；
+- 当前没有产品级 Surface Provider、没有可见 Tab strip、没有 Native Surface、Browser、Dock / Float 或 Agent 接入。P3 才开始 Native Surface + Browser Host。
+
+P2 的核心命名不使用 `RightSidebar` / `RightPanel`；split-right 只是当前 Placement 呈现，不是 Runtime 的永久结构约束。
 
 ## 运行时边界
 

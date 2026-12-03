@@ -1,0 +1,118 @@
+import { describe, expect, it } from "vitest";
+import { WorkbenchRuntime } from "./runtime";
+import type { WorkbenchSurfaceDefinition } from "./types";
+
+const definition = (
+  id: string,
+  options: Partial<WorkbenchSurfaceDefinition> = {},
+): WorkbenchSurfaceDefinition => ({
+  id,
+  kind: id,
+  title: id.toUpperCase(),
+  create: () => null,
+  ...options,
+});
+
+describe("WorkbenchRuntime", () => {
+  it("registers two providers and keeps multiple auxiliary instances with one active surface", () => {
+    const runtime = new WorkbenchRuntime();
+    runtime.registerSurface(definition("alpha", { keepAlive: true }));
+    runtime.registerSurface(definition("beta"));
+
+    const alpha = runtime.openSurface("alpha", { instanceId: "alpha:one" });
+    const beta = runtime.openSurface("beta", { instanceId: "beta:one" });
+
+    expect(runtime.store.getState()).toMatchObject({
+      registeredDefinitionIds: ["alpha", "beta"],
+      auxiliaryGroup: {
+        instanceIds: [alpha, beta],
+        activeSurfaceId: beta,
+      },
+    });
+
+    expect(runtime.focusSurface(alpha)).toBe(true);
+    expect(runtime.store.getState().auxiliaryGroup.activeSurfaceId).toBe(alpha);
+
+    expect(runtime.closeSurface(alpha)).toBe(true);
+    expect(runtime.store.getState().auxiliaryGroup).toEqual({
+      id: "auxiliary",
+      instanceIds: [beta],
+      activeSurfaceId: beta,
+    });
+  });
+
+  it("unregisters a provider without disturbing instances owned by another provider", () => {
+    const runtime = new WorkbenchRuntime();
+    runtime.registerSurface(definition("alpha"));
+    runtime.registerSurface(definition("beta"));
+
+    runtime.openSurface("alpha", { instanceId: "alpha:one" });
+    runtime.openSurface("alpha", { instanceId: "alpha:two" });
+    runtime.openSurface("beta", { instanceId: "beta:one" });
+    runtime.focusSurface("alpha:two");
+
+    runtime.unregisterSurface("alpha");
+
+    expect(runtime.store.getState()).toMatchObject({
+      registeredDefinitionIds: ["beta"],
+      instances: {
+        "beta:one": {
+          definitionId: "beta",
+        },
+      },
+      auxiliaryGroup: {
+        instanceIds: ["beta:one"],
+        activeSurfaceId: "beta:one",
+      },
+    });
+    expect(runtime.store.getState().instances["alpha:one"]).toBeUndefined();
+    expect(runtime.store.getState().instances["alpha:two"]).toBeUndefined();
+  });
+
+  it("treats a stable instance id as tab identity and focuses it instead of duplicating it", () => {
+    const runtime = new WorkbenchRuntime();
+    runtime.registerSurface(definition("file"));
+
+    const first = runtime.openSurface("file", {
+      instanceId: "file:/README.md",
+      title: "README.md",
+      payload: { path: "/README.md" },
+    });
+    const second = runtime.openSurface("file", {
+      instanceId: "file:/README.md",
+      title: "ignored replacement",
+    });
+
+    expect(second).toBe(first);
+    expect(runtime.store.getState().auxiliaryGroup.instanceIds).toEqual([first]);
+    expect(runtime.store.getState().instances[first]).toMatchObject({
+      title: "README.md",
+      payload: { path: "/README.md" },
+    });
+  });
+
+  it("rejects duplicate definitions and unknown providers", () => {
+    const runtime = new WorkbenchRuntime();
+    runtime.registerSurface(definition("demo"));
+
+    expect(() => runtime.registerSurface(definition("demo"))).toThrow(
+      /already registered/,
+    );
+    expect(() => runtime.openSurface("missing")).toThrow(/not registered/);
+  });
+
+  it("does not let a stale registration cleanup remove a replacement provider", () => {
+    const runtime = new WorkbenchRuntime();
+    const first = definition("demo", { title: "First" });
+    const cleanupFirst = runtime.registerSurface(first);
+    runtime.unregisterSurface("demo");
+
+    const replacement = definition("demo", { title: "Replacement" });
+    runtime.registerSurface(replacement);
+    cleanupFirst();
+
+    expect(runtime.getSurfaceDefinition("demo")).toBe(replacement);
+    expect(runtime.store.getState().registeredDefinitionIds).toEqual(["demo"]);
+  });
+
+});

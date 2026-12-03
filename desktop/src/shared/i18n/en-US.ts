@@ -9,6 +9,7 @@ const enUS = {
       save: "Save",
       backToChat: "Back to Chat",
       close: "Close",
+      resize: "Resize",
       view: "View",
       download: "Download",
       delete: "Delete",
