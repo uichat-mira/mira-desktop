@@ -698,6 +698,8 @@ interface DesktopBrowserState {
 
 P3.2 的 lease 是 Main-issued、随机、仅本进程有效的 native capability；它不是 Workbench `instanceId` / `occurrenceId`，也不是未来 Agent Browser target。P3.3 才负责在 Renderer runtime 中建立 occurrence → lease 的生命周期 binding。
 
+业务/feature 代码不直接读取 `window.desktopBrowser`；P3.2 已提供 `desktop/src/shared/platform/desktopBrowser.ts` 作为 renderer 的唯一正常消费入口。Browser Preview 不创建假 lease 或 fake target。
+
 Browser Host 是 native page / Electron Session / security lease 的单一真相源；P3.1 BrowserController 仍是 Browser 产品命令与 carrier-neutral state projection 的 owning layer。
 
 ---
