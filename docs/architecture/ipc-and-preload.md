@@ -44,6 +44,14 @@ Electron preload 只暴露具名、按 capability 划分的最小 surface：
   - `backendUrl`
 - `window.desktopShell`
   - `openExternal(url)`
+- `window.desktopBrowser`
+  - `acquire()`
+  - `release(lease)`
+  - `navigate(lease, url)`
+  - `goBack(lease)` / `goForward(lease)` / `reload(lease)`
+  - `getState(lease)`
+  - `subscribe(lease, listener)`
+  - `onOpenRequested(lease, listener)`
 - `window.chujieNative`
   - `downloadBrowserExtension()`
   - `installNativeMessagingHost()`
@@ -56,6 +64,41 @@ Electron preload 只暴露具名、按 capability 划分的最小 surface：
 
 Electron 直接暴露 Node 平台值，Windows 为 `win32`、macOS 为
 `darwin`。renderer 通过 shared platform adapter 消费统一的 `desktopRuntime` 合同；业务代码不直接读取 preload globals。
+
+### Desktop Browser native boundary
+
+P3.2 引入 `window.desktopBrowser`，它是 capability-specific preload bridge，不是 generic IPC。
+
+Main Process 独占：
+
+- `WebContentsView` 对象与 `webContents.id`；
+- Browser profile 对应的 Electron Session / partition；
+- 每个页面的随机 security lease；
+- URL / popup / permission / download / HTTP auth 的最终安全判定。
+
+Renderer 的 `acquire()` 只得到：
+
+```text
+lease
+profileId = "default"
+display-safe Browser state
+```
+
+不会得到 partition、WebContents object/id 或任意 Electron channel。lease 是 Main-issued、不可猜测的本进程 capability，和 Workbench `occurrenceId` 不是同一个身份；P3.3 才负责建立 occurrence → lease 的 runtime binding。
+
+当前 `default` profile 在每次应用进程启动时创建一个随机、**非 `persist:`** 的 partition，同一进程内 Browser tabs 共享 Cookie / Storage，但 P3 不承诺应用重启后保留登录态。需要 durable profile 时必须另立明确的 Profile policy，不能靠 Electron partition 命名偶然持久化。
+
+P3.2 security baseline：
+
+- Main 对 renderer `navigate`、页面主导航 / redirect、popup URL 再次校验，只允许 credential-free HTTP(S)，并拒绝 Mira 当前 application origin；
+- remote WebContentsView 固定 `sandbox=true`、`contextIsolation=true`、`nodeIntegration=false`、`webSecurity=true`；
+- Browser profile 同时安装 permission check / request handler，默认全部拒绝；
+- native download 默认取消；
+- HTTP Basic Auth 明确取消；
+- `window.open()` / target=_blank 永远不直接创建 native window；允许的 HTTP(S) 地址只投影为 lease-scoped `openRequested` 事件，后续由 Mira Browser Provider 决定是否新开 Workbench Tab；
+- Main renderer crash / top-level reload / window close 会回收当前全部 Browser leases；应用退出会 dispose Browser Host。
+
+P3.2 仍没有把 WebContentsView attach 到主窗口，也没有 Browser UI；bounds / present / hide 属于 P3.3，用户可见 Browser Provider / Chrome 属于 P3.4。
 
 ### Native Messaging 状态
 
@@ -172,7 +215,7 @@ Remote V1 Tailscale pairing and cloud account remain separate.
 ## 当前禁止事项
 
 - renderer 直接访问 Node API
-- 在业务组件里直接读取 `window.desktopRuntime`、`window.desktopShell` 或 `window.chujieNative`；这些能力统一经 shared platform adapter 消费
+- 在业务组件里直接读取 `window.desktopRuntime`、`window.desktopShell`、`window.desktopBrowser` 或 `window.chujieNative`；这些能力统一经 shared platform adapter 消费
 - 扩大 `window.cloudAccount` 到非 Cloud Account / Remote Access owning feature；其现有专属 surface 本卡保持不变
 - 暴露 `invoke(channel)` / `send(channel)` / `on(channel)` 这类 generic renderer IPC passthrough
 - renderer 持有或拼写 native IPC channel 字符串
