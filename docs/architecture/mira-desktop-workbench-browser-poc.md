@@ -600,9 +600,33 @@ Browser 自己不拥有 Workspace Layout。
 
 ---
 
-## 13. Browser Chrome 与 Browser Host 分离
+## 13. Browser Core、Chrome 与 Host 分离
 
-Browser 必须拆成两部分。
+P3.1 起 Browser 不再只拆成“Chrome / Host”两块，而是先建立 carrier-neutral Core：
+
+```text
+Workbench Surface occurrence
+        │
+        ▼
+BrowserController
+        │
+        ▼
+BrowserPage
+   ├── BrowserFrame
+   └── BrowserPresentation
+```
+
+当前实现位于 `desktop/src/features/browser/core`：
+
+- `BrowserController`：地址校验、Back / Forward / Reload 命令、occurrence lifetime、saved checkpoint restore、Session binding rebind；
+- `BrowserFrame`：live navigation state 的统一接口；P3.2 的 WebContentsView carrier 只能实现它，不能把 Electron 对象暴露给 Controller；
+- `BrowserPresentation`：只接受 renderer-reported bounds，负责 present / hide / dispose；不负责导航、历史、权限或 occurrence lifetime；
+- `BrowserTabState`：只保存可恢复 checkpoint；它不是 live page memory，也不承诺恢复表单、JS heap 或 Chromium history；
+- `BrowserTarget`：Controller 层只接受规范化 HTTP(S) target；Main 在 P3.2 仍必须再次执行自己的安全校验。
+
+P3.1 不依赖 Electron / IPC / Workbench Session / security lease / DOM。Workbench `occurrenceId` 将在后续 integration 层绑定 Controller；Main-issued lease 仍是独立安全身份。
+
+Welcome → persisted Thread 迁移时，Controller 不销毁；`rebind()` 会把 persistence 与 source-tab open binding 一并迁移，并立即把当前 checkpoint 投递给新 binding。
 
 ### Browser Chrome
 
@@ -699,23 +723,33 @@ POC 即使只有 `profile = default`，也应从 contract 中保留 `profileId`�
 
 ---
 
-## 16. Native Surface Coordinator
+## 16. Native Surface Presentation / Coordinator
 
-`WebContentsView` 不属于 DOM。
+`WebContentsView` 不属于 DOM，因此 React `z-index` 不能天然覆盖它；但 Native Surface Coordinator 不应成为 Browser 的总 Runtime。
 
-因此 React `z-index` 不能天然覆盖 `WebContentsView`。
-
-Workbench 不能把 Browser View 当普通 div，应设计：
+P3.1 已把 Browser lifetime 拆成 Controller / Frame / Presentation。后续 Native Surface 层只负责 placement / visibility：
 
 ```text
-NativeSurfaceCoordinator
+BrowserController      → navigation + occurrence lifetime
+BrowserFrame           → live page/navigation state
+BrowserPresentation    → bounds + present/hide
+Electron Main Host     → WebContentsView + security lease
 ```
 
-负责 bounds、visibility、occlusion、focus、window resize、surface activation，以及 P2.2 Thread Session 切换时 native surface 的 hide / restore。
+Native Surface Coordinator / Presentation 负责 bounds、visibility、occlusion、window resize，以及 P2.2 Thread Session 切换时 native surface 的 hide / restore；它不拥有 Browser history、URL validation、checkpoint、permission policy 或 Controller lifetime。
 
-例如出现 Modal、Command Palette、Fullscreen Overlay、Critical Dialog 时，Workbench 应通知 NativeSurfaceCoordinator 暂时 occlude / hide Browser View，Overlay 消失后再恢复。
+实际 present 条件仍是：
 
-这一能力未来也可以复用于其他 native surface，而不是 Browser 私有 hack。
+```text
+active Workbench Session
+× shown Group
+× active Surface
+× not occluded
+```
+
+例如出现 Modal、Command Palette、Fullscreen Overlay、Critical Dialog 时，只改变 Presentation 的可见性；页面 occurrence 与 WebContentsView 是否继续保留由对应 lifecycle/security contract 决定，不能从 React unmount 推断。
+
+这一 placement 能力未来也可以复用于其他 native surface，而不是 Browser 私有 hack。
 
 ---
 
