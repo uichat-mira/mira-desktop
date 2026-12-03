@@ -31,12 +31,18 @@ function WorkbenchApplicationStateScope({ children }: { children: ReactNode }) {
 
   if (!runtimeRef.current) {
     runtimeRef.current = new WorkbenchRuntime();
-    registerWorkbenchBuiltins(runtimeRef.current);
   }
 
   const runtime = runtimeRef.current;
 
-  useEffect(() => () => runtime.dispose(), [runtime]);
+  useEffect(() => {
+    const unregisterBuiltins = registerWorkbenchBuiltins(runtime);
+
+    return () => {
+      unregisterBuiltins();
+      runtime.dispose();
+    };
+  }, [runtime]);
 
   return (
     <WorkbenchRuntimeProvider runtime={runtime}>

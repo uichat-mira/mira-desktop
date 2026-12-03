@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import { act, render } from "@testing-library/react";
-import { useEffect } from "react";
+import { StrictMode, useEffect } from "react";
 import { describe, expect, it } from "vitest";
 import {
   WorkbenchApplicationStateProvider,
@@ -21,12 +21,21 @@ describe("WorkbenchApplicationStateProvider", () => {
     }
 
     const view = render(
-      <WorkbenchApplicationStateProvider sessionKey={7}>
-        <Probe />
-      </WorkbenchApplicationStateProvider>,
+      <StrictMode>
+        <WorkbenchApplicationStateProvider sessionKey={7}>
+          <Probe />
+        </WorkbenchApplicationStateProvider>
+      </StrictMode>,
     );
     const first = observed.at(-1);
     expect(first).toBeDefined();
+    expect(first?.store.getState()).toMatchObject({
+      registeredDefinitionIds: ["workbench-home"],
+      auxiliaryGroup: {
+        activeSurfaceId: "workbench-home:root",
+      },
+      auxiliaryVisible: false,
+    });
 
     act(() => {
       first?.registerSurface({
@@ -39,9 +48,11 @@ describe("WorkbenchApplicationStateProvider", () => {
     });
 
     view.rerender(
-      <WorkbenchApplicationStateProvider sessionKey={7}>
-        <Probe />
-      </WorkbenchApplicationStateProvider>,
+      <StrictMode>
+        <WorkbenchApplicationStateProvider sessionKey={7}>
+          <Probe />
+        </WorkbenchApplicationStateProvider>
+      </StrictMode>,
     );
     expect(observed.at(-1)).toBe(first);
     expect(first?.store.getState().auxiliaryGroup.activeSurfaceId).toBe(
@@ -49,9 +60,11 @@ describe("WorkbenchApplicationStateProvider", () => {
     );
 
     view.rerender(
-      <WorkbenchApplicationStateProvider sessionKey={8}>
-        <Probe />
-      </WorkbenchApplicationStateProvider>,
+      <StrictMode>
+        <WorkbenchApplicationStateProvider sessionKey={8}>
+          <Probe />
+        </WorkbenchApplicationStateProvider>
+      </StrictMode>,
     );
     const second = observed.at(-1);
     expect(second).not.toBe(first);
