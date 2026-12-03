@@ -175,15 +175,15 @@ function createDesktopBrowserHost({
       emitState(record);
     });
 
-    const publishNavigation = () => {
+    const publishSuccessfulNavigation = () => {
       record.crashed = false;
       record.error = undefined;
       emitState(record);
     };
-    contents.on("did-stop-loading", publishNavigation);
-    contents.on("did-navigate", publishNavigation);
-    contents.on("did-navigate-in-page", publishNavigation);
-    contents.on("page-title-updated", publishNavigation);
+    contents.on("did-navigate", publishSuccessfulNavigation);
+    contents.on("did-navigate-in-page", publishSuccessfulNavigation);
+    contents.on("did-stop-loading", () => emitState(record));
+    contents.on("page-title-updated", () => emitState(record));
 
     contents.on(
       "did-fail-load",
