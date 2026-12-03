@@ -91,6 +91,21 @@ describe("WorkbenchRuntime", () => {
     });
   });
 
+  it("hides the auxiliary group without closing instances and focus reveals it again", () => {
+    const runtime = new WorkbenchRuntime();
+    runtime.registerSurface(definition("demo", { keepAlive: true }));
+    const instanceId = runtime.openSurface("demo", { instanceId: "demo:one" });
+
+    expect(runtime.store.getState().auxiliaryVisible).toBe(true);
+    runtime.toggleAuxiliary();
+    expect(runtime.store.getState().auxiliaryVisible).toBe(false);
+    expect(runtime.store.getState().instances[instanceId]).toBeDefined();
+
+    runtime.focusSurface(instanceId);
+    expect(runtime.store.getState().auxiliaryVisible).toBe(true);
+    expect(runtime.store.getState().auxiliaryGroup.activeSurfaceId).toBe(instanceId);
+  });
+
   it("rejects duplicate definitions and unknown providers", () => {
     const runtime = new WorkbenchRuntime();
     runtime.registerSurface(definition("demo"));

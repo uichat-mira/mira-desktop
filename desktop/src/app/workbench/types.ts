@@ -48,5 +48,6 @@ export type WorkbenchRuntimeState = {
   registeredDefinitionIds: string[];
   instances: Record<string, WorkbenchSurfaceInstance>;
   auxiliaryGroup: WorkbenchSurfaceGroup;
+  auxiliaryVisible: boolean;
   auxiliaryWidthPx: number;
 };

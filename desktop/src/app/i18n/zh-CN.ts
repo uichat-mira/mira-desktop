@@ -81,6 +81,10 @@ const app = {
         },
       }
     },
+    workbench: {
+      showAuxiliary: "显示辅助工作区",
+      hideAuxiliary: "隐藏辅助工作区",
+    },
     navigation: {
       home: "主页",
       forge: "淬行",

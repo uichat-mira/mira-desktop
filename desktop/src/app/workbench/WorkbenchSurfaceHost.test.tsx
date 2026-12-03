@@ -66,6 +66,31 @@ describe("WorkbenchSurfaceHost", () => {
     ).toBeNull();
   });
 
+  it("animates to single layout when hidden without unmounting a keep-alive surface", () => {
+    const runtime = new WorkbenchRuntime();
+    runtime.registerSurface({
+      id: "demo",
+      kind: "demo",
+      title: "Demo",
+      keepAlive: true,
+      create: () => <div>Demo surface</div>,
+    });
+    runtime.openSurface("demo", { instanceId: "demo:one" });
+
+    const view = renderHost(runtime);
+    act(() => runtime.setAuxiliaryVisible(false));
+
+    expect(
+      view.container.querySelector("[data-workbench-layout='single']"),
+    ).not.toBeNull();
+    expect(
+      view.container.querySelector("[data-workbench-auxiliary='hidden']"),
+    ).not.toBeNull();
+    expect(
+      view.container.querySelector("[data-workbench-surface-id='demo:one']"),
+    ).not.toBeNull();
+  });
+
   it("closes the active surface and falls back to the previous instance", () => {
     const runtime = new WorkbenchRuntime();
     runtime.registerSurface({

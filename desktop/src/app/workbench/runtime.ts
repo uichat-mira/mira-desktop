@@ -16,6 +16,7 @@ const createInitialState = (): WorkbenchRuntimeState => ({
     instanceIds: [],
     activeSurfaceId: null,
   },
+  auxiliaryVisible: false,
   auxiliaryWidthPx: DEFAULT_AUXILIARY_WIDTH_PX,
 });
 
@@ -92,6 +93,7 @@ export class WorkbenchRuntime {
         instanceIds: remainingIds,
         activeSurfaceId,
       },
+      auxiliaryVisible: remainingIds.length > 0 ? state.auxiliaryVisible : false,
     });
   }
 
@@ -148,6 +150,7 @@ export class WorkbenchRuntime {
         instanceIds: [...state.auxiliaryGroup.instanceIds, instanceId],
         activeSurfaceId: instanceId,
       },
+      auxiliaryVisible: true,
     });
 
     return instanceId;
@@ -163,7 +166,10 @@ export class WorkbenchRuntime {
       return false;
     }
 
-    if (state.auxiliaryGroup.activeSurfaceId === instanceId) {
+    if (
+      state.auxiliaryGroup.activeSurfaceId === instanceId &&
+      state.auxiliaryVisible
+    ) {
       return true;
     }
 
@@ -172,6 +178,7 @@ export class WorkbenchRuntime {
         ...state.auxiliaryGroup,
         activeSurfaceId: instanceId,
       },
+      auxiliaryVisible: true,
     });
     return true;
   }
@@ -198,8 +205,23 @@ export class WorkbenchRuntime {
             ? (remainingIds.at(-1) ?? null)
             : state.auxiliaryGroup.activeSurfaceId,
       },
+      auxiliaryVisible: remainingIds.length > 0 ? state.auxiliaryVisible : false,
     });
     return true;
+  }
+
+  setAuxiliaryVisible(visible: boolean) {
+    const state = this.store.getState();
+    const canShow = Boolean(state.auxiliaryGroup.activeSurfaceId);
+    const nextVisible = visible && canShow;
+    if (state.auxiliaryVisible === nextVisible) {
+      return;
+    }
+    this.store.setState({ auxiliaryVisible: nextVisible });
+  }
+
+  toggleAuxiliary() {
+    this.setAuxiliaryVisible(!this.store.getState().auxiliaryVisible);
   }
 
   setAuxiliaryWidth(widthPx: number) {

@@ -82,6 +82,10 @@ const app = {
         },
       }
     },
+    workbench: {
+      showAuxiliary: "Show auxiliary workspace",
+      hideAuxiliary: "Hide auxiliary workspace",
+    },
     navigation: {
       home: "Home",
       forge: "Forge",
