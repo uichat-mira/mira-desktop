@@ -6,6 +6,21 @@ import { WorkbenchHomeSurface } from "./WorkbenchHomeSurface";
 export const WORKBENCH_HOME_DEFINITION_ID = "workbench-home";
 export const WORKBENCH_HOME_INSTANCE_ID = "workbench-home:root";
 
+export function ensureWorkbenchHome(runtime: WorkbenchRuntime) {
+  if (!runtime.getSurfaceDefinition(WORKBENCH_HOME_DEFINITION_ID)) {
+    return false;
+  }
+  if (runtime.store.getState().instances[WORKBENCH_HOME_INSTANCE_ID]) {
+    return false;
+  }
+
+  runtime.openSurface(WORKBENCH_HOME_DEFINITION_ID, {
+    instanceId: WORKBENCH_HOME_INSTANCE_ID,
+  });
+  runtime.setAuxiliaryVisible(false);
+  return true;
+}
+
 export function registerWorkbenchBuiltins(runtime: WorkbenchRuntime) {
   const unregisterHome = runtime.registerSurface({
     id: WORKBENCH_HOME_DEFINITION_ID,
@@ -17,10 +32,7 @@ export function registerWorkbenchBuiltins(runtime: WorkbenchRuntime) {
     create: () => <WorkbenchHomeSurface runtime={runtime} />,
   });
 
-  runtime.openSurface(WORKBENCH_HOME_DEFINITION_ID, {
-    instanceId: WORKBENCH_HOME_INSTANCE_ID,
-  });
-  runtime.setAuxiliaryVisible(false);
+  ensureWorkbenchHome(runtime);
 
   return () => {
     unregisterHome();

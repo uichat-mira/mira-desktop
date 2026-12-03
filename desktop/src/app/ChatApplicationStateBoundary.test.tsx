@@ -32,6 +32,12 @@ vi.mock("@/app/providers/AuthProvider", () => ({
   }),
 }));
 
+vi.mock("@/features/chat/core/ChatWorkbenchScopeBinding", () => ({
+  ChatWorkbenchScopeBinding: () => (
+    <div data-testid="chat-workbench-scope-binding" />
+  ),
+}));
+
 vi.mock("@/features/chat/core/runtime", () => ({
   AppChatRuntimeProvider: ({
     sessionKey,
@@ -86,6 +92,7 @@ test("keeps the application chat state boundary mounted across workspace routes"
   render(<RouterProvider router={router} />);
 
   expect(screen.getByText("/chat")).toBeInTheDocument();
+  expect(screen.getByTestId("chat-workbench-scope-binding")).toBeInTheDocument();
   expect(boundaryState).toMatchObject({ mounts: 1, unmounts: 0 });
 
   await act(() => router.navigate("/settings/general"));

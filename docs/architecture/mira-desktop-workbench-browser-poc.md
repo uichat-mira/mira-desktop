@@ -530,11 +530,17 @@ SurfaceGroup
       └─ activeSurfaceId
 ```
 
-一个 Definition 可以产生多个 Instance；稳定的 `instanceId` 同时承担 Tab / Resource identity。P2.1 直接把 Group 的 `instanceIds[] + activeSurfaceId` 产品化为 Workbench Tab Strip：只渲染 active instance，其他 instance 保留 Tab identity；不再把 Tabs 延后到 Browser Chrome。
+一个 Definition 可以产生多个 Instance。P2.3 起，`instanceId` 只承担 Tab / lifecycle identity，不再兼任 Resource identity；Provider 可为 SurfaceInstance 提供独立的 `resourceAddress` 表达语义资源或 target。Workbench 将 `resourceAddress` 作为 opaque value 保存，不从 `payload` 推导，不规定 URI scheme，也不按地址做全局去重，因此同一资源可以由多个 Tab 实例引用。P2.1 仍把 Group 的 `instanceIds[] + activeSurfaceId` 产品化为 Workbench Tab Strip：只渲染 active instance，其他 instance 保留 Tab identity；不再把 Tabs 延后到 Browser Chrome。
 
 当前 P2 只建立 `auxiliary` Group。它的 UI placement 是 split-right，但 Runtime 命名不使用 `RightSidebar` / `RightPanel`，避免把 Surface 生命周期绑定到当前视觉方位。
 
-Workbench 同时内建一个 `workbench-home:root` Home Surface。Home 是真实 SurfaceInstance，而不是 Host 的 empty state：`keepAlive=true`、`closable=false`，默认 active 但辅助区隐藏。Surface Provider 可通过 `entry` 声明启动页入口；Home 从 Registry 动态读取 entry，因此 Browser / File / Git / Artifact 后续接入时不需要修改 Home 的业务分支。未来 Tab strip 出现后，Home 可自然成为固定的第一个 Tab。
+Workbench 同时内建一个 `workbench-home:root` Home Surface。Home 是真实 SurfaceInstance，而不是 Host 的 empty state：`keepAlive=true`、`closable=false`，默认 active 但辅助区隐藏。Surface Provider 可通过 `entry` 声明启动页入口；Home 从 Registry 动态读取 entry，因此 Browser / File / Git / Artifact 后续接入时不需要修改 Home 的业务分支。P2.1 中 Home 已成为固定的第一个 Workbench Tab。
+
+P2.2 将 Workbench Session scope 绑定到 Chat Thread，而不是把整个应用只当成一套 Tabs。Runtime 仍只有一个应用级 Definition Registry；当前 Thread Session 的 `instances / activeSurfaceId / auxiliaryVisible / auxiliaryWidthPx` 保持在 active store，非当前 Thread Session 以 Runtime 内存 snapshot 保存。切换 Thread 时只交换 Session state，不重注册 Provider，也不要求 Provider 把 threadId 拼进自己的 instanceId。
+
+P2.3 第一轮增加一个与内部 snapshot 分离的语义 read model：`view(sessionId?)` 返回 `WorkbenchSessionView`，`tabs(sessionId?)` 返回有序 `WorkbenchTabRecord[]`，`active(sessionId?)` 返回该 Session 当前 active Tab。显式传入 `sessionId` 时可以读取非当前、但仍属于 Runtime 的后台 Thread Session；这是为了让 Thread/Agent 未来不依赖“当前屏幕正在看哪个 Thread”。Read model 只暴露 Tab identity、kind、title、resourceAddress 与 activeTabId，不暴露 Provider `payload`、布局树、width 或其他 UI 内部状态。
+
+Welcome（`activeThreadId=null`）拥有独立 transient Session。选择已有历史 Thread 时先切到它自己的 Workbench Session，再触发 UChat hydration；Welcome 首次发送新建持久 Thread 时，将当前 Welcome Workbench Session 迁移到新 Thread。重新进入“新对话”则重置 Welcome Session。P2.2 不包含跨应用重启的 durable restore；这一层只保证同一登录应用会话内的 Thread 往返恢复。
 
 ---
 
@@ -703,7 +709,7 @@ Workbench 不能把 Browser View 当普通 div，应设计：
 NativeSurfaceCoordinator
 ```
 
-负责 bounds、visibility、occlusion、focus、window resize、surface activation。
+负责 bounds、visibility、occlusion、focus、window resize、surface activation，以及 P2.2 Thread Session 切换时 native surface 的 hide / restore。
 
 例如出现 Modal、Command Palette、Fullscreen Overlay、Critical Dialog 时，Workbench 应通知 NativeSurfaceCoordinator 暂时 occlude / hide Browser View，Overlay 消失后再恢复。
 
