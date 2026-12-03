@@ -661,37 +661,44 @@ Renderer 不直接拥有 Electron `webContents`。
 
 ## 14. Browser Host API
 
-Renderer 只应该看到明确 Browser contract，例如：
+P3.2 已实现 capability-specific `window.desktopBrowser` bridge。Renderer 只看到 Main-issued lease，不看到 Electron objects / ids / partition，也不持有 generic IPC channel：
 
 ```ts
-browser.open(...)
-browser.close(tabId)
-browser.activate(tabId)
+desktopBrowser.acquire()
+  -> { lease, profileId: "default", state }
 
-browser.navigate(tabId, url)
+desktopBrowser.release(lease)
 
-browser.back(tabId)
-browser.forward(tabId)
-browser.reload(tabId)
+desktopBrowser.navigate(lease, url)
+desktopBrowser.goBack(lease)
+desktopBrowser.goForward(lease)
+desktopBrowser.reload(lease)
 
-browser.setViewport(tabId, rect)
+desktopBrowser.getState(lease)
+desktopBrowser.subscribe(lease, listener)
+desktopBrowser.onOpenRequested(lease, listener)
 ```
 
-状态示意：
+display-safe state：
 
 ```ts
-interface BrowserTabSnapshot {
-  tabId: string
-  url: string
+interface DesktopBrowserState {
+  url: string | null
   title: string
   loading: boolean
   canGoBack: boolean
   canGoForward: boolean
   crashed: boolean
+  error?: {
+    code: number | string
+    description: string
+  }
 }
 ```
 
-Browser Host 是 Browser runtime 的单一真相源。
+P3.2 的 lease 是 Main-issued、随机、仅本进程有效的 native capability；它不是 Workbench `instanceId` / `occurrenceId`，也不是未来 Agent Browser target。P3.3 才负责在 Renderer runtime 中建立 occurrence → lease 的生命周期 binding。
+
+Browser Host 是 native page / Electron Session / security lease 的单一真相源；P3.1 BrowserController 仍是 Browser 产品命令与 carrier-neutral state projection 的 owning layer。
 
 ---
 
@@ -706,20 +713,22 @@ BrowserProfile
      │
  Electron Session / Partition
      │
- BrowserTab
+ Browser lease / WebContentsView
 ```
 
 即：
 
 ```text
-Tab lifetime
+Tab / occurrence lifetime
+≠
+lease lifetime
 ≠
 Storage lifetime
 ```
 
-POC 即使只有 `profile = default`，也应从 contract 中保留 `profileId`。
+P3.2 当前只有 `profileId = "default"`。Main 在每次应用进程启动时创建一个随机、**不带 `persist:` 前缀** 的 partition；同一进程内所有 Browser leases 共享该 Session，因此关掉一个 Tab 不会顺便清空其它 Tab 的 Cookie / Storage。
 
-未来才可能扩展 personal、work、temporary、agent-isolated 等 Profile。
+Renderer 不获得 partition 名称。应用完全退出后，P3 当前不承诺保留 Browser 登录态；这是明确 policy，不依赖 Electron 偶然落盘。未来如增加 durable personal / work / temporary / agent-isolated Profile，必须单独定义 storage、migration、reset 与安全合同。
 
 ---
 
@@ -757,18 +766,32 @@ active Workbench Session
 
 互联网网页默认属于不可信内容。
 
-每个 Browser `WebContentsView` 默认：
+P3.2 的每个 Main-owned Browser `WebContentsView` 固定：
 
 ```text
 sandbox = true
 contextIsolation = true
 nodeIntegration = false
 webSecurity = true
+allowRunningInsecureContent = false
+experimentalFeatures = false
+webviewTag = false
 ```
 
-默认禁止或受控：Node、Mira application preload、Mira internal protocols、`file:`、device access、camera、microphone、display capture、HTTP auth、uncontrolled popup、automatic download、unknown schemes。
+Main 使用双重边界，而不是相信 P3.1 Renderer Controller 的输入校验：
 
-`window.open()` 等行为由 Browser Host 决定是否转成新的 Mira Browser tab，而不是直接创建 arbitrary native window。
+- Renderer `navigate(lease, url)` 到 Main 后再次只允许 credential-free HTTP(S)，并拒绝 Mira 当前 application origin；
+- 页面自己的 main-frame navigation / redirect 也走同一 policy，非法 target 直接 `preventDefault()`；
+- Browser profile 同时安装 Electron permission **check + request** handlers，默认全部拒绝；
+- `will-download` 默认 `preventDefault()`，P3 不存在隐式下载；
+- HTTP Basic Auth 明确取消；
+- `setWindowOpenHandler` 永远返回 `deny`，不会创建 arbitrary native window；只有通过 policy 的 HTTP(S) URL 才以 lease-scoped `openRequested` 事件回到 Renderer，P3.4 再决定是否创建新的 Workbench Browser Tab；
+- Main renderer crash / top-level reload / window close 回收全部现存 Browser leases，避免 renderer 丢失 controller 后遗留不可达 native guest；
+- release 使用 `webContents.close({ waitForBeforeUnload: false })`，网页不能用 `beforeunload` 阻止 native lease 回收。
+
+`occurrenceId` 不是 security lease。lease 也不是未来 Agent capability；Agent Browser Target Broker 仍属于后续独立合同。
+
+P3.2 的 WebContentsView 目前保持 detached：尚未加入主窗口 `contentView`，也没有 bounds / show / hide。Native Presentation 与 occlusion 属于 P3.3。
 
 ---
 
