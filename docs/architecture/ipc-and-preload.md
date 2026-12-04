@@ -49,6 +49,7 @@ Electron preload 只暴露具名、按 capability 划分的最小 surface：
   - `release(lease)`
   - `navigate(lease, url)`
   - `goBack(lease)` / `goForward(lease)` / `reload(lease)`
+  - `present(lease, bounds)` / `hide(lease)`
   - `getState(lease)`
   - `subscribe(lease, listener)`
   - `onOpenRequested(lease, listener)`
@@ -100,7 +101,9 @@ P3.2 security baseline：
 
 Renderer 的正常消费者统一走 `desktop/src/shared/platform/desktopBrowser.ts`；该 adapter 在 Browser Preview 或 bridge 缺失时明确返回 unavailable / 抛错，不提供模拟 native target 的 fallback。
 
-P3.2 仍没有把 WebContentsView attach 到主窗口，也没有 Browser UI；bounds / present / hide 属于 P3.3，用户可见 Browser Provider / Chrome 属于 P3.4。
+P3.3 已把 presentation 接入这条窄 bridge：`present(lease, bounds)` 只接受 display geometry，由 Main 把对应 WebContentsView attach/reorder 到当前主窗口 `contentView` 并 show；`hide(lease)` 只隐藏，保留 WebContentsView、页面 JS、表单、scroll 与 profile state。只有 terminal `release(lease)` 才 detach + close。Renderer 不获得 `contentView`、View object 或 native id。
+
+Workbench occurrence → lease ownership 位于 `desktop/src/features/browser/workbench/BrowserWorkbenchNativeCoordinator.ts`；Main 不反向认识 Workbench Session。用户可见 Browser Provider / Chrome 仍属于 P3.4。
 
 ### Native Messaging 状态
 
