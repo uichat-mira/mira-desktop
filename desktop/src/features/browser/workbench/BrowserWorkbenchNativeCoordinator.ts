@@ -3,10 +3,16 @@ import type {
   WorkbenchLifecycleEvent,
   WorkbenchSurfaceOwner,
 } from "@/app/workbench/types";
+import {
+  BrowserController,
+  type BrowserControllerBinding,
+} from "@/features/browser/core/controller";
+import type { BrowserTabState } from "@/features/browser/core/persistence";
 import type {
   BrowserPresentation,
   BrowserViewportBounds,
 } from "@/features/browser/core/presentation";
+import { createDesktopBrowserPageFactory } from "@/features/browser/native/DesktopBrowserPage";
 import {
   acquireDesktopBrowser,
   hideDesktopBrowser,
@@ -36,10 +42,46 @@ type BrowserNativePlatform = {
   hide: typeof hideDesktopBrowser;
 };
 
+export type BrowserOccurrenceController = Pick<
+  BrowserController,
+  | "occurrenceId"
+  | "getSnapshot"
+  | "subscribe"
+  | "present"
+  | "hide"
+  | "start"
+  | "restore"
+  | "loadUrl"
+  | "goBack"
+  | "goForward"
+  | "reload"
+  | "rebind"
+  | "dispose"
+>;
+
+export type BrowserOccurrenceControllerConfig = {
+  initial?: BrowserTabState;
+  initialUrl?: string;
+  createBinding: (owner: WorkbenchSurfaceOwner) => BrowserControllerBinding;
+};
+
+type BrowserControllerFactory = (input: {
+  owner: WorkbenchSurfaceOwner;
+  reservation: DesktopBrowserReservation;
+  presentation: BrowserPresentation;
+  signal: AbortSignal;
+  config: BrowserOccurrenceControllerConfig;
+}) => BrowserOccurrenceController;
+
+
 type BrowserNativeRecord = {
   owner: WorkbenchSurfaceOwner;
   snapshot: BrowserNativeTargetSnapshot;
   lease: string | null;
+  reservation: DesktopBrowserReservation | null;
+  controllerConfig: BrowserOccurrenceControllerConfig | null;
+  controller: BrowserOccurrenceController | null;
+  controllerAbort: AbortController;
   sessionActive: boolean;
   groupVisible: boolean;
   selected: boolean;
@@ -62,6 +104,25 @@ const defaultPlatform: BrowserNativePlatform = {
   hide: hideDesktopBrowser,
 };
 
+const defaultControllerFactory: BrowserControllerFactory = ({
+  owner,
+  reservation,
+  presentation,
+  signal,
+  config,
+}) =>
+  new BrowserController({
+    occurrenceId: owner.occurrenceId,
+    signal,
+    initial: config.initial,
+    binding: config.createBinding(owner),
+    createPage: createDesktopBrowserPageFactory({
+      reservation,
+      presentation,
+    }),
+  });
+
+
 const errorMessage = (error: unknown) =>
   error instanceof Error ? error.message : String(error);
 
@@ -81,8 +142,9 @@ export class BrowserWorkbenchNativeCoordinator {
     private readonly onError: (error: unknown) => void = (error) => {
       console.error("[BrowserWorkbenchNativeCoordinator]", error);
     },
-  ) {
-  }
+    private readonly createController: BrowserControllerFactory =
+      defaultControllerFactory,
+  ) {}
 
   start() {
     if (this.disposed) {
@@ -132,6 +194,27 @@ export class BrowserWorkbenchNativeCoordinator {
 
   getTarget(occurrenceId: string): BrowserNativeTargetSnapshot {
     return this.records.get(occurrenceId)?.snapshot ?? MISSING_TARGET;
+  }
+
+  getController(occurrenceId: string): BrowserOccurrenceController | null {
+    return this.records.get(occurrenceId)?.controller ?? null;
+  }
+
+  configureController(
+    occurrenceId: string,
+    config: BrowserOccurrenceControllerConfig,
+  ) {
+    const record = this.records.get(occurrenceId);
+    if (!record || record.disposed) return null;
+
+    record.controllerConfig = config;
+    if (record.controller) {
+      record.controller.rebind(config.createBinding(record.owner));
+      return record.controller;
+    }
+
+    this.ensureController(record);
+    return record.controller;
   }
 
   createPresentation(occurrenceId: string): BrowserPresentation {
@@ -252,6 +335,11 @@ export class BrowserWorkbenchNativeCoordinator {
             ...record.owner,
             sessionId: event.toSessionId,
           };
+          if (record.controller && record.controllerConfig) {
+            record.controller.rebind(
+              record.controllerConfig.createBinding(record.owner),
+            );
+          }
           record.sessionActive = true;
           record.groupVisible = visible;
           this.scheduleSync(record);
@@ -282,6 +370,10 @@ export class BrowserWorkbenchNativeCoordinator {
       owner,
       snapshot: { status: "acquiring" },
       lease: null,
+      reservation: null,
+      controllerConfig: null,
+      controller: null,
+      controllerAbort: new AbortController(),
       sessionActive,
       groupVisible:
         initial.groupVisible ??
@@ -311,10 +403,12 @@ export class BrowserWorkbenchNativeCoordinator {
         }
 
         record.lease = reservation.lease;
+        record.reservation = reservation;
         this.setSnapshot(record, {
           status: "ready",
           reservation,
         });
+        this.ensureController(record);
         this.scheduleSync(record);
       })
       .catch((error) => {
@@ -325,6 +419,28 @@ export class BrowserWorkbenchNativeCoordinator {
         });
         this.onError(error);
       });
+  }
+
+  private ensureController(record: BrowserNativeRecord) {
+    if (
+      record.disposed ||
+      record.controller ||
+      !record.reservation ||
+      !record.controllerConfig
+    ) {
+      return;
+    }
+
+    const controller = this.createController({
+      owner: record.owner,
+      reservation: record.reservation,
+      presentation: this.createPresentation(record.owner.occurrenceId),
+      signal: record.controllerAbort.signal,
+      config: record.controllerConfig,
+    });
+    record.controller = controller;
+    controller.start(record.controllerConfig.initialUrl);
+    this.notify();
   }
 
   private shouldPresent(record: BrowserNativeRecord) {
@@ -382,8 +498,13 @@ export class BrowserWorkbenchNativeCoordinator {
     this.records.delete(record.owner.occurrenceId);
     this.notify();
 
+    record.controllerAbort.abort();
+    record.controller = null;
+    record.controllerConfig = null;
+
     const lease = record.lease;
     record.lease = null;
+    record.reservation = null;
     if (!lease) return;
 
     record.queue = record.queue
