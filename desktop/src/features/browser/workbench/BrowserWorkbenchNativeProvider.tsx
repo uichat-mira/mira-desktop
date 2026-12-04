@@ -10,6 +10,8 @@ import { useWorkbenchRuntime } from "@/app/workbench/react";
 import {
   BrowserWorkbenchNativeCoordinator,
   type BrowserNativeTargetSnapshot,
+  type BrowserOccurrenceController,
+  type BrowserOccurrenceControllerConfig,
 } from "./BrowserWorkbenchNativeCoordinator";
 
 const BrowserWorkbenchNativeContext =
@@ -46,6 +48,23 @@ export function useBrowserWorkbenchNativeCoordinator() {
     );
   }
   return coordinator;
+}
+
+export function useBrowserOccurrenceController(
+  occurrenceId: string,
+  config: BrowserOccurrenceControllerConfig,
+): BrowserOccurrenceController | null {
+  const coordinator = useBrowserWorkbenchNativeCoordinator();
+
+  useEffect(() => {
+    coordinator.configureController(occurrenceId, config);
+  }, [coordinator, occurrenceId, config]);
+
+  return useSyncExternalStore(
+    coordinator.subscribe,
+    () => coordinator.getController(occurrenceId),
+    () => coordinator.getController(occurrenceId),
+  );
 }
 
 export function useBrowserNativePresentation(occurrenceId: string) {
