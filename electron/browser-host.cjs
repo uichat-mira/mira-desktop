@@ -309,10 +309,21 @@ function createDesktopBrowserHost({
     const record = requireRecord(lease);
     record.released = true;
     records.delete(lease);
-    detach(record);
-    if (!record.view.webContents.isDestroyed()) {
-      record.view.webContents.close({ waitForBeforeUnload: false });
+
+    let detachError;
+    try {
+      detach(record);
+    } catch (error) {
+      detachError = error;
+      record.parentView = null;
+      record.visible = false;
+    } finally {
+      if (!record.view.webContents.isDestroyed()) {
+        record.view.webContents.close({ waitForBeforeUnload: false });
+      }
     }
+
+    if (detachError) throw detachError;
     return true;
   };
 
