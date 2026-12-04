@@ -187,12 +187,18 @@ const BACKEND_START_POLL_INTERVAL_MS = 300;
 const isDev = !app.isPackaged;
 
 function configureDevChromiumPaths() {
-  if (!isDev) return;
+  if (!isDev || !hasSingleInstanceLock) return;
 
-  // 每个开发实例使用独立的 Chromium 临时目录，避免旧 Electron 进程锁住 cache/session 数据导致新窗口白屏。
-  const devSessionRoot = path.join(app.getPath("temp"), `uichat-mira-electron-${process.pid}`);
-  app.setPath("cache", path.join(devSessionRoot, "cache"));
-  app.setPath("sessionData", path.join(devSessionRoot, "session"));
+  // The single-instance lock is scoped to userData. Keep dev Chromium
+  // session data durable under that same owner; only transient cache stays
+  // process-local. A PID-scoped sessionData path defeats persistent Browser
+  // partitions and Workbench localStorage across real app restarts.
+  const devSessionRoot = path.join(app.getPath("userData"), "chromium-dev-session");
+  const devCacheRoot = path.join(app.getPath("temp"), `uichat-mira-electron-${process.pid}`, "cache");
+  fs.mkdirSync(devSessionRoot, { recursive: true });
+  fs.mkdirSync(devCacheRoot, { recursive: true });
+  app.setPath("cache", devCacheRoot);
+  app.setPath("sessionData", devSessionRoot);
 }
 
 configureDevChromiumPaths();

@@ -174,7 +174,7 @@ export class BrowserWorkbenchNativeCoordinator {
       if (
         !instance ||
         instance.definitionId !== BROWSER_WORKBENCH_DEFINITION_ID ||
-        !instance.nativeSurface
+        !instance.nativeSurface || instance.dormant
       ) {
         continue;
       }

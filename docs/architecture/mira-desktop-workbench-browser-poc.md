@@ -1332,6 +1332,8 @@ Workbench.openSurface("browser")
 
 **P4.1 实现落点**：Profile lifetime 独立于 Tab 与进程。复用本地密码登录签发流程，为新登录增加账号实例 claim；Main 通过 Backend 验证该 claim 与当前活跃账号记录，按持久 UUID 创建独立 partition。退出登录关闭活页面但保留网站数据；清除网站数据须经 native confirmation。P4.2 恢复 Tab 记录与 live page，P4.3 产品验收；P5 不在本包。
 
+**P4.2 实现落点**：采用 DSH 的 per-session layout checkpoint + Provider recovery；不另建 Browser tab store，不迁移聊天数据库。设备侧 localStorage 按本地账号实例与正式线程隔离；旧版本、无效记录隔离，Provider checkpoint 可版本化并在 Provider 暂不可用时保留。Native 恢复必须用户主动，Browser 只保存 URL/title，不恢复历史、JS heap 或未提交表单。重启与关闭语义使用 `pnpm smoke:electron:chat:mac --workbench-recovery` 验证。见 architecture README 的当前合同。开发态 sessionData 从 PID 临时目录改为同一 userData 锁保护下的稳定目录，保持临时 cache 分离。
+
 ### P5：触界与 Agent Broker
 
 前五个工程包完成前不合并 Browser 与 Agent Runtime。

@@ -14,10 +14,14 @@ export function ensureWorkbenchHome(runtime: WorkbenchRuntime) {
     return false;
   }
 
+  const previous = runtime.store.getState();
   runtime.openSurface(WORKBENCH_HOME_DEFINITION_ID, {
     instanceId: WORKBENCH_HOME_INSTANCE_ID,
   });
-  runtime.setAuxiliaryVisible(false);
+  if (previous.auxiliaryGroup.activeSurfaceId) {
+    runtime.focusSurface(previous.auxiliaryGroup.activeSurfaceId);
+  }
+  runtime.setAuxiliaryVisible(previous.auxiliaryVisible);
   return true;
 }
 
@@ -29,6 +33,7 @@ export function registerWorkbenchBuiltins(runtime: WorkbenchRuntime) {
     title: () => i18n.t("app.workbench.start.title"),
     keepAlive: true,
     closable: false,
+    recovery: { capture: () => null, restore: (checkpoint) => checkpoint === null ? {} : null },
     create: () => <WorkbenchHomeSurface runtime={runtime} />,
   });
 

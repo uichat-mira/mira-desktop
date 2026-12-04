@@ -9,6 +9,7 @@ import { useStore } from "zustand";
 import { WorkbenchRuntime } from "./runtime";
 import { registerWorkbenchBuiltins } from "./builtins";
 import type { WorkbenchRuntimeState } from "./types";
+import type { WorkbenchRecoveryStore } from "./recovery";
 
 const WorkbenchRuntimeContext = createContext<WorkbenchRuntime | null>(null);
 
@@ -26,11 +27,11 @@ export function WorkbenchRuntimeProvider({
   );
 }
 
-function WorkbenchApplicationStateScope({ children }: { children: ReactNode }) {
+function WorkbenchApplicationStateScope({ children, recovery }: { children: ReactNode; recovery?: WorkbenchRecoveryStore }) {
   const runtimeRef = useRef<WorkbenchRuntime | null>(null);
 
   if (!runtimeRef.current) {
-    runtimeRef.current = new WorkbenchRuntime();
+    runtimeRef.current = new WorkbenchRuntime(recovery);
   }
 
   const runtime = runtimeRef.current;
@@ -54,13 +55,15 @@ function WorkbenchApplicationStateScope({ children }: { children: ReactNode }) {
 export function WorkbenchApplicationStateProvider({
   sessionKey,
   children,
+  recovery,
 }: {
   sessionKey: string | number;
   children: ReactNode;
+  recovery?: WorkbenchRecoveryStore;
 }) {
   const scopeKey = `${typeof sessionKey}:${String(sessionKey)}`;
   return (
-    <WorkbenchApplicationStateScope key={scopeKey}>
+    <WorkbenchApplicationStateScope key={scopeKey} recovery={recovery}>
       {children}
     </WorkbenchApplicationStateScope>
   );

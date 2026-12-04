@@ -108,6 +108,8 @@ P3.3 已把 presentation 接入这条窄 bridge：`present(lease, bounds)` 只�
 
 Workbench occurrence → lease ownership 位于 `desktop/src/features/browser/workbench/BrowserWorkbenchNativeCoordinator.ts`；Main 不反向认识 Workbench Session。P3.4 的 Browser Provider / Chrome 已通过该 adapter 消费 Controller；Stop 仍由 Main 校验同一 lease，仅停止加载，正常 ERR_ABORTED 不作为加载失败。系统浏览器打开使用既有 desktopShell bridge。
 
+P4.2 不新增 Browser IPC。Workbench 保存的只是 renderer-origin 本地布局与 Provider checkpoint；重启恢复的 Browser Tab 不调用 `acquire`，只有用户在当前可见选中 Tab 点击恢复才申请新 lease。开发态 stable sessionData 位于持有 Electron single-instance lock 的 userData 下，临时 cache 保持 PID 隔离；正式包路径不变。见 architecture README 的 Workbench Recovery 合同。
+
 ### Native Messaging 状态
 
 触界的 Native Messaging Host 是本机集成能力，由桌面壳层检查，不由 renderer 推测或缓存：

@@ -1,4 +1,5 @@
 import { createStore, type StoreApi } from "zustand/vanilla";
+import type { WorkbenchRecoveryStore, WorkbenchSavedTab } from "./recovery";
 import type {
   OpenWorkbenchSurfaceOptions,
   WorkbenchLifecycleEvent,
@@ -122,8 +123,149 @@ export class WorkbenchRuntime {
   private nextInstanceSequence = 1;
   private nextOccurrenceSequence = 1;
 
-  constructor() {
+  constructor(private readonly recovery?: WorkbenchRecoveryStore) {
     this.store = createStore<WorkbenchRuntimeState>()(() => createInitialState());
+  }
+
+  private savedTab(instance: WorkbenchSurfaceInstance): WorkbenchSavedTab | null {
+    const codec = this.definitions.get(instance.definitionId)?.recovery;
+    if (!instance.unavailableRecovery && !codec) return null;
+    try {
+      return {
+        id: instance.id, definitionId: instance.definitionId,
+        title: instance.title.slice(0, 1024),
+        checkpoint: instance.unavailableRecovery
+          ? instance.unavailableRecovery.checkpoint : codec!.capture(instance),
+      };
+    } catch (error) {
+      console.error("[Workbench checkpoint capture]", error);
+      return null;
+    }
+  }
+
+  private persistSession(sessionId: string) {
+    if (!this.recovery) return;
+    const session = this.getSessionSnapshot(sessionId);
+    if (!session) return;
+    const tabs = session.auxiliaryGroup.instanceIds.flatMap((id) => {
+      const instance = session.instances[id];
+      const tab = instance && this.savedTab(instance);
+      return tab ? [tab] : [];
+    });
+    this.recovery.write(sessionId, {
+      version: 1, tabs,
+      activeId: tabs.some((tab) => tab.id === session.auxiliaryGroup.activeSurfaceId)
+        ? session.auxiliaryGroup.activeSurfaceId : tabs.at(-1)?.id ?? null,
+      visible: session.auxiliaryVisible, width: session.auxiliaryWidthPx,
+    });
+  }
+
+  private unavailableTab(tab: WorkbenchSavedTab): WorkbenchSurfaceInstance {
+    return {
+      id: tab.id, definitionId: tab.definitionId, kind: tab.definitionId,
+      occurrenceId: `surface-occurrence:${this.nextOccurrenceSequence++}`,
+      title: tab.title, groupId: "auxiliary", keepAlive: false,
+      closable: true, nativeSurface: false, dormant: true,
+      unavailableRecovery: { checkpoint: tab.checkpoint },
+    };
+  }
+
+  private adoptTab(tab: WorkbenchSavedTab): WorkbenchSurfaceInstance {
+    const definition = this.definitions.get(tab.definitionId);
+    const codec = definition?.recovery;
+    if (!definition || !codec) return this.unavailableTab(tab);
+    try {
+      const options = codec.restore(tab.checkpoint);
+      if (!options) return this.unavailableTab(tab);
+      return {
+        id: tab.id, definitionId: definition.id, kind: definition.kind,
+        occurrenceId: `surface-occurrence:${this.nextOccurrenceSequence++}`,
+        title: tab.title, groupId: "auxiliary",
+        keepAlive: definition.keepAlive ?? false, closable: definition.closable ?? true,
+        nativeSurface: definition.nativeSurface ?? false,
+        // Native carriers never materialize merely because metadata was read.
+        dormant: (definition.nativeSurface ?? false) || (codec.manual ?? false),
+        ...options,
+      };
+    } catch (error) {
+      console.error("[Workbench checkpoint restore]", error);
+      return this.unavailableTab(tab);
+    }
+  }
+
+  private restoreSession(sessionId: string): WorkbenchSessionSnapshot | null {
+    const saved = this.recovery?.read(sessionId);
+    if (!saved) return null;
+    const result = createInitialSessionState();
+    for (const tab of saved.tabs) {
+      result.instances[tab.id] = this.adoptTab(tab);
+      result.auxiliaryGroup.instanceIds.push(tab.id);
+    }
+    result.auxiliaryGroup.activeSurfaceId = saved.activeId && result.instances[saved.activeId]
+      ? saved.activeId : result.auxiliaryGroup.instanceIds.at(-1) ?? null;
+    result.auxiliaryVisible = saved.visible;
+    result.auxiliaryWidthPx = saved.width;
+    return result;
+  }
+
+  // Registration/unregistration changes availability, not tab membership.
+  // Keep the checkpoint in the same instance seat and mint a fresh occurrence
+  // whenever the provider is reattached. Non-recoverable providers retain
+  // their previous terminal unregister behavior.
+  private remapRecoveryInstances(
+    definitionId: string,
+    transform: (instance: WorkbenchSurfaceInstance) => WorkbenchSurfaceInstance | null,
+    registration: "register" | "unregister",
+  ) {
+    const state = this.store.getState();
+    const changes: Array<{ sessionId: string; before: WorkbenchSurfaceInstance; after: WorkbenchSurfaceInstance }> = [];
+    const remap = (sessionId: string, session: WorkbenchSessionSnapshot) => {
+      const instances = { ...session.instances };
+      for (const id of session.auxiliaryGroup.instanceIds) {
+        const before = instances[id];
+        if (before?.definitionId !== definitionId) continue;
+        const after = transform(before);
+        if (!after) continue;
+        instances[id] = after;
+        changes.push({ sessionId, before, after });
+      }
+      return { ...session, instances };
+    };
+    for (const [id, snapshot] of this.inactiveSessions) {
+      this.inactiveSessions.set(id, remap(id, snapshot));
+    }
+    const active = remap(state.activeSessionId, captureSessionState(state));
+    const registeredDefinitionIds = registration === "register"
+      ? [...state.registeredDefinitionIds, definitionId]
+      : state.registeredDefinitionIds.filter((id) => id !== definitionId);
+    this.store.setState({ ...active, registeredDefinitionIds });
+    for (const { sessionId, before, after } of changes) {
+      this.emitLifecycle({
+        type: "surface-disposed", owner: this.surfaceOwner(sessionId, before),
+        definitionId, cause: "definition-unregister",
+      });
+      if (!after.dormant) {
+        const owner = this.surfaceOwner(sessionId, after);
+        this.emitLifecycle({ type: "surface-opened", owner, definitionId,
+          nativeSurface: after.nativeSurface, resourceAddress: after.resourceAddress ?? null });
+        if (this.getSessionSnapshot(sessionId)?.auxiliaryGroup.activeSurfaceId === after.id) {
+          this.emitLifecycle({ type: "surface-activated", owner });
+        }
+      }
+    }
+  }
+
+  resumeSurface(owner: WorkbenchSurfaceOwner) {
+    const state = this.store.getState();
+    const instance = state.instances[owner.instanceId];
+    if (state.activeSessionId !== owner.sessionId || !state.auxiliaryVisible ||
+        state.auxiliaryGroup.activeSurfaceId !== owner.instanceId ||
+        instance?.occurrenceId !== owner.occurrenceId || !instance.dormant || instance.unavailableRecovery) return false;
+    this.store.setState({ instances: { ...state.instances, [instance.id]: { ...instance, dormant: false } } });
+    this.emitLifecycle({ type: "surface-opened", owner, definitionId: instance.definitionId,
+      nativeSurface: instance.nativeSurface, resourceAddress: instance.resourceAddress ?? null });
+    this.emitLifecycle({ type: "surface-activated", owner });
+    return true;
   }
 
   // Internal integration seam for native/long-lived surface coordinators.
@@ -249,9 +391,13 @@ export class WorkbenchRuntime {
     }
 
     this.definitions.set(definition.id, definition);
-    this.store.setState((state) => ({
-      registeredDefinitionIds: [...state.registeredDefinitionIds, definition.id],
-    }));
+    this.remapRecoveryInstances(definition.id, (instance) => {
+      if (!instance.unavailableRecovery || !definition.recovery) return null;
+      return this.adoptTab({
+        id: instance.id, definitionId: instance.definitionId, title: instance.title,
+        checkpoint: instance.unavailableRecovery.checkpoint,
+      });
+    }, "register");
 
     return () => {
       if (this.definitions.get(definition.id) === definition) {
@@ -261,16 +407,24 @@ export class WorkbenchRuntime {
   }
 
   unregisterSurface(definitionId: string) {
-    if (!this.definitions.delete(definitionId)) {
+    const definition = this.definitions.get(definitionId);
+    if (!definition) return;
+    if (this.recovery && definition.recovery) {
+      this.remapRecoveryInstances(definitionId, (instance) => {
+        const saved = this.savedTab(instance);
+        return saved ? this.unavailableTab(saved) : null;
+      }, "unregister");
+      this.definitions.delete(definitionId);
       return;
     }
-
+    this.definitions.delete(definitionId);
     this.removeDefinitionInstances(definitionId, true);
   }
 
   closeDefinitionInstances(definitionId: string) {
     if (this.definitions.has(definitionId)) {
       this.removeDefinitionInstances(definitionId, false);
+      this.recovery?.removeDefinition(definitionId);
     }
   }
 
@@ -344,7 +498,7 @@ export class WorkbenchRuntime {
   hasSession(sessionId: string) {
     return (
       this.store.getState().activeSessionId === sessionId ||
-      this.inactiveSessions.has(sessionId)
+      this.inactiveSessions.has(sessionId) || Boolean(this.recovery?.read(sessionId))
     );
   }
 
@@ -411,10 +565,13 @@ export class WorkbenchRuntime {
     }
 
     const previousSession = captureSessionState(state);
-    const targetExists = this.inactiveSessions.has(normalizedSessionId);
+    const restored = this.inactiveSessions.has(normalizedSessionId) ? null : this.restoreSession(normalizedSessionId);
+    const targetExists = this.inactiveSessions.has(normalizedSessionId) || restored !== null;
     if (options.migrateCurrent && !targetExists) {
       this.inactiveSessions.delete(previousSessionId);
       this.store.setState({ activeSessionId: normalizedSessionId });
+      this.recovery?.remove(previousSessionId);
+      this.persistSession(normalizedSessionId);
       this.emitLifecycle({
         type: "session-migrated",
         fromSessionId: previousSessionId,
@@ -425,12 +582,13 @@ export class WorkbenchRuntime {
 
     if (options.discardCurrent) {
       this.inactiveSessions.delete(previousSessionId);
+      this.recovery?.remove(previousSessionId);
     } else {
       this.inactiveSessions.set(previousSessionId, previousSession);
     }
 
     const targetSession =
-      this.inactiveSessions.get(normalizedSessionId) ??
+      this.inactiveSessions.get(normalizedSessionId) ?? restored ??
       createInitialSessionState();
     this.inactiveSessions.delete(normalizedSessionId);
 
@@ -450,6 +608,14 @@ export class WorkbenchRuntime {
         "session-discard",
       );
     }
+    // Restored records have no live native occurrence yet. Non-manual
+    // providers may establish their own runtime on adoption.
+    if (restored) for (const instance of Object.values(restored.instances)) {
+      if (instance.dormant) continue;
+      this.emitLifecycle({ type: "surface-opened", owner: this.surfaceOwner(normalizedSessionId, instance),
+        definitionId: instance.definitionId, nativeSurface: instance.nativeSurface,
+        resourceAddress: instance.resourceAddress ?? null });
+    }
     this.emitLifecycle({
       type: "session-activated",
       sessionId: normalizedSessionId,
@@ -463,6 +629,7 @@ export class WorkbenchRuntime {
       return false;
     }
 
+    this.recovery?.remove(normalizedSessionId);
     const state = this.store.getState();
     if (state.activeSessionId === normalizedSessionId) {
       const previousSession = captureSessionState(state);
@@ -502,9 +669,11 @@ export class WorkbenchRuntime {
     const state = this.store.getState();
     const sessionId = state.activeSessionId;
     const groupId = options.groupId ?? "auxiliary";
-    const instanceId =
-      options.instanceId ??
-      `${definitionId}:${this.nextInstanceSequence++}`;
+    let instanceId = options.instanceId;
+    if (!instanceId) {
+      do { instanceId = `${definitionId}:${this.nextInstanceSequence++}`; }
+      while (state.instances[instanceId]);
+    }
     const existing = state.instances[instanceId];
 
     if (existing) {
@@ -547,6 +716,7 @@ export class WorkbenchRuntime {
       auxiliaryVisible: true,
     });
 
+    this.persistSession(sessionId);
     this.emitLifecycle({
       type: "surface-opened",
       owner: this.surfaceOwner(sessionId, instance),
@@ -591,6 +761,7 @@ export class WorkbenchRuntime {
     const instances = { ...session.instances, [owner.instanceId]: next };
     if (active) this.store.setState({ instances });
     else this.inactiveSessions.set(owner.sessionId, { ...session, instances });
+    this.persistSession(owner.sessionId);
     return true;
   }
 
@@ -622,6 +793,7 @@ export class WorkbenchRuntime {
       auxiliaryVisible: true,
     });
 
+    this.persistSession(sessionId);
     this.emitSelectionChange(
       sessionId,
       state.instances,
@@ -670,6 +842,7 @@ export class WorkbenchRuntime {
       auxiliaryVisible: state.auxiliaryVisible,
     });
 
+    this.persistSession(sessionId);
     this.emitLifecycle({
       type: "surface-disposed",
       owner: this.surfaceOwner(sessionId, instance),
@@ -694,6 +867,7 @@ export class WorkbenchRuntime {
       return;
     }
     this.store.setState({ auxiliaryVisible: visible });
+    this.persistSession(state.activeSessionId);
     this.emitLifecycle({
       type: visible ? "group-shown" : "group-hidden",
       sessionId: state.activeSessionId,
@@ -710,6 +884,7 @@ export class WorkbenchRuntime {
       return;
     }
     this.store.setState({ auxiliaryWidthPx: Math.round(widthPx) });
+    this.persistSession(this.getActiveSessionId());
   }
 
   dispose() {

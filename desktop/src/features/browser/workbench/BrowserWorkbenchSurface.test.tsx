@@ -8,6 +8,7 @@ import { WorkbenchApplicationStateProvider, useWorkbenchRuntime } from "@/app/wo
 import { WorkbenchSurfaceHost } from "@/app/workbench/WorkbenchSurfaceHost";
 import { WorkbenchHomeSurface } from "@/app/workbench/WorkbenchHomeSurface";
 import { WorkbenchRuntime } from "@/app/workbench/runtime";
+import { createLocalWorkbenchRecovery } from "@/app/workbench/recovery";
 import type { DesktopBrowserBridge, DesktopBrowserState } from "@/shared/platform/desktopBrowser";
 import { BrowserWorkbenchNativeProvider } from "./BrowserWorkbenchNativeProvider";
 import { BrowserWorkbenchRegistration, registerBrowserWorkbench } from "./BrowserWorkbenchSurface";
@@ -174,6 +175,38 @@ describe("Browser Workbench product integration", () => {
       expect(runtime.tabs().some((tab) => tab.kind === "browser")).toBe(false);
     });
     expect(runtime.getSurfaceDefinition("browser")).not.toBeNull();
+  });
+
+
+  it("recovers the selected record without acquiring until explicit restore", async () => {
+    const { bridge } = createNative();
+    const recovery = createLocalWorkbenchRecovery(localStorage, "test", (id) => id.startsWith("chat:thread:"));
+    const sessionId = "chat:thread:recovery";
+    const seed = new WorkbenchRuntime(recovery);
+    registerBrowserWorkbench(seed, true);
+    seed.activateSession(sessionId);
+    seed.openSurface("browser", { instanceId: "saved", title: "Saved page", resourceAddress: "https://example.org/recovered" });
+    seed.openSurface("browser", { instanceId: "closed", title: "Closed page" });
+    seed.closeSurface("closed");
+    seed.dispose();
+    let runtime!: WorkbenchRuntime;
+    function Probe() {
+      runtime = useWorkbenchRuntime();
+      useEffect(() => { runtime.activateSession(sessionId); }, [runtime]);
+      return <WorkbenchSurfaceHost primary={<div>Chat</div>} />;
+    }
+    const view = render(<WorkbenchApplicationStateProvider sessionKey={1} recovery={recovery}>
+      <BrowserWorkbenchNativeProvider><BrowserWorkbenchRegistration /><Probe /></BrowserWorkbenchNativeProvider>
+    </WorkbenchApplicationStateProvider>);
+    await screen.findByRole("button", { name: "恢复页面" });
+    expect(runtime.tabs().some((tab) => tab.title === "Closed page")).toBe(false);
+    expect(bridge.acquire).not.toHaveBeenCalled();
+    await userEvent.click(screen.getByRole("button", { name: "恢复页面" }));
+    await waitFor(() => expect(bridge.navigate).toHaveBeenCalledWith("lease:1", "https://example.org/recovered"));
+    expect(bridge.acquire).toHaveBeenCalledTimes(1);
+    view.unmount();
+    await waitFor(() => expect(bridge.release).toHaveBeenCalledWith("lease:1"));
+    expect(recovery.read(sessionId)?.tabs.some((tab) => tab.id === "saved")).toBe(true);
   });
 
   it("offers an explicit unavailable surface in Browser Preview without native acquisition", () => {

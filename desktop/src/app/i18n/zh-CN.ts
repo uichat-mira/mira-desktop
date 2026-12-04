@@ -82,6 +82,8 @@ const app = {
       }
     },
     workbench: {
+      recoveryUnavailable: "此标签页的功能暂不可用，恢复记录已保留。",
+      recoveryFailed: "工作区恢复记录无法读取或保存，本次工作仍可继续。",
       title: "工作台",
       browser: {
         title: "浏览器",
@@ -99,6 +101,7 @@ const app = {
         manageExtensions: "管理扩展程序",
         comingLater: "暂未开放",
         more: "更多浏览器操作",
+        restorePage: "恢复页面",
         profilePersistent: "重启后保留",
         clearProfile: "清除浏览器数据",
         clearFailed: "无法清除浏览器数据，请重试。",

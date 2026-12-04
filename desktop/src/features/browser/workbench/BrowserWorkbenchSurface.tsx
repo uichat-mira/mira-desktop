@@ -1,5 +1,7 @@
 import { useEffect, useMemo } from "react";
 import { Globe } from "lucide-react";
+import { Button } from "@/shared/ui/Button";
+import { parseBrowserAddress } from "@/features/browser/core/url";
 import { useTranslation } from "react-i18next";
 import i18n from "@/shared/i18n";
 import { clearDesktopBrowserProfile, isDesktopBrowserAvailable } from "@/shared/platform/desktopBrowser";
@@ -49,7 +51,24 @@ export function registerBrowserWorkbench(
     entry: { title: i18n.t(key + ".title"), description: i18n.t(key + ".entry"), icon },
     nativeSurface: native,
     keepAlive: true,
-    create: (context) => <BrowserWorkbenchSurface key={context.owner.occurrenceId} context={context} native={native} />,
+    recovery: {
+      manual: true,
+      capture: (instance) => {
+        const payload = instance.payload as { initialUrl?: unknown } | undefined;
+        const url = instance.resourceAddress ?? payload?.initialUrl;
+        if (typeof url !== "string") return { version: 1, url: null };
+        const parsed = parseBrowserAddress(url);
+        return { version: 1, url: parsed.ok ? parsed.target.url : null };
+      },
+      restore: (checkpoint) => {
+        if (!checkpoint || typeof checkpoint !== "object" || !("url" in checkpoint) || !("version" in checkpoint) || checkpoint.version !== 1) return null;
+        if (checkpoint.url === null) return {};
+        if (typeof checkpoint.url !== "string") return null;
+        const parsed = parseBrowserAddress(checkpoint.url);
+        return parsed.ok ? { resourceAddress: parsed.target.url, payload: { initialUrl: parsed.target.url } } : null;
+      },
+    },
+    create: (context) => <BrowserWorkbenchSurface key={context.owner.occurrenceId} context={context} native={native} runtime={runtime} />,
   });
 }
 
@@ -59,13 +78,22 @@ export function BrowserWorkbenchRegistration() {
   return null;
 }
 
-function BrowserWorkbenchSurface({ context, native }: {
+function BrowserWorkbenchSurface({ context, native, runtime }: {
   context: WorkbenchSurfaceContext;
   native: boolean;
+  runtime: WorkbenchRuntime;
 }) {
   const { t } = useTranslation();
   if (!native) {
     return <BrowserMessage>{t(key + ".unavailable")}</BrowserMessage>;
+  }
+  if (context.instance.dormant) {
+    return <BrowserMessage><div className="flex min-w-0 flex-col items-center gap-3">
+      <Globe className="h-8 w-8 text-icon-tertiary" aria-hidden="true" />
+      <div className="max-w-full truncate text-text-primary">{context.instance.title}</div>
+      {context.instance.resourceAddress && <div className="max-w-full break-all text-xs">{context.instance.resourceAddress}</div>}
+      <Button size="sm" onClick={() => runtime.resumeSurface(context.owner)}>{t(key + ".restorePage")}</Button>
+    </div></BrowserMessage>;
   }
   return <NativeBrowserSurface context={context} />;
 }
