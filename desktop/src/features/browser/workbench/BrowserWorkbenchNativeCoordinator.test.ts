@@ -1,0 +1,285 @@
+import { describe, expect, it, vi } from "vitest";
+import { WorkbenchRuntime } from "@/app/workbench/runtime";
+import type { WorkbenchSurfaceDefinition } from "@/app/workbench/types";
+import type { DesktopBrowserReservation } from "@/shared/platform/desktopBrowser";
+import {
+  BrowserWorkbenchNativeCoordinator,
+  BROWSER_WORKBENCH_DEFINITION_ID,
+} from "./BrowserWorkbenchNativeCoordinator";
+
+const browserDefinition: WorkbenchSurfaceDefinition = {
+  id: BROWSER_WORKBENCH_DEFINITION_ID,
+  kind: "browser",
+  title: "Browser",
+  keepAlive: true,
+  nativeSurface: true,
+  create: () => null,
+};
+
+const reservation = (lease: string): DesktopBrowserReservation => ({
+  lease,
+  profileId: "default",
+  state: {
+    url: null,
+    title: "",
+    loading: false,
+    canGoBack: false,
+    canGoForward: false,
+    crashed: false,
+  },
+});
+
+const flush = async () => {
+  await Promise.resolve();
+  await Promise.resolve();
+  await Promise.resolve();
+};
+
+const createPlatform = () => {
+  let sequence = 0;
+  const present = vi.fn(async () => true);
+  const hide = vi.fn(async () => true);
+  const release = vi.fn(async () => true);
+  const acquire = vi.fn(async () => reservation(`lease:${++sequence}`));
+
+  return {
+    platform: { acquire, present, hide, release },
+    acquire,
+    present,
+    hide,
+    release,
+  };
+};
+
+const setup = () => {
+  const runtime = new WorkbenchRuntime();
+  runtime.activateSession("chat:thread:a", { discardCurrent: true });
+  runtime.registerSurface(browserDefinition);
+  const native = createPlatform();
+  const errors: unknown[] = [];
+  const coordinator = new BrowserWorkbenchNativeCoordinator(
+    runtime,
+    native.platform,
+    (error) => errors.push(error),
+  );
+  coordinator.start();
+  return { runtime, coordinator, native, errors };
+};
+
+const openBrowser = (runtime: WorkbenchRuntime, instanceId = "browser:a") => {
+  runtime.openSurface(BROWSER_WORKBENCH_DEFINITION_ID, { instanceId });
+  const instance = runtime.store.getState().instances[instanceId];
+  if (!instance) throw new Error("Browser instance did not open");
+  return instance;
+};
+
+describe("BrowserWorkbenchNativeCoordinator", () => {
+  it("hides on collapse or Thread switch and releases only on terminal dispose", async () => {
+    const { runtime, coordinator, native } = setup();
+    const instance = openBrowser(runtime);
+    await flush();
+
+    const presentation = coordinator.createPresentation(instance.occurrenceId);
+    presentation.present({ x: 500, y: 80, width: 420, height: 700 });
+    await flush();
+
+    expect(native.present).toHaveBeenLastCalledWith("lease:1", {
+      x: 500,
+      y: 80,
+      width: 420,
+      height: 700,
+    });
+    expect(native.release).not.toHaveBeenCalled();
+
+    runtime.setAuxiliaryVisible(false);
+    await flush();
+    expect(native.hide).toHaveBeenCalledWith("lease:1");
+    expect(native.release).not.toHaveBeenCalled();
+
+    runtime.setAuxiliaryVisible(true);
+    await flush();
+    expect(native.present).toHaveBeenCalledTimes(2);
+
+    runtime.activateSession("chat:thread:b");
+    await flush();
+    expect(native.hide).toHaveBeenCalledTimes(2);
+    expect(native.release).not.toHaveBeenCalled();
+
+    runtime.activateSession("chat:thread:a");
+    await flush();
+    expect(native.present).toHaveBeenCalledTimes(3);
+    expect(native.release).not.toHaveBeenCalled();
+
+    runtime.closeSurface(instance.id);
+    await flush();
+    expect(native.release).toHaveBeenCalledTimes(1);
+    expect(native.release).toHaveBeenCalledWith("lease:1");
+    expect(coordinator.getTarget(instance.occurrenceId)).toEqual({
+      status: "missing",
+    });
+  });
+
+  it("keeps the same native lease across Welcome to persisted Thread migration", async () => {
+    const runtime = new WorkbenchRuntime();
+    runtime.activateSession("chat:welcome", { discardCurrent: true });
+    runtime.registerSurface(browserDefinition);
+    const native = createPlatform();
+    const coordinator = new BrowserWorkbenchNativeCoordinator(
+      runtime,
+      native.platform,
+    );
+    coordinator.start();
+
+    const instance = openBrowser(runtime, "browser:draft");
+    await flush();
+
+    coordinator
+      .createPresentation(instance.occurrenceId)
+      .present({ x: 400, y: 70, width: 500, height: 640 });
+    await flush();
+
+    expect(coordinator.getTarget(instance.occurrenceId)).toMatchObject({
+      status: "ready",
+      reservation: { lease: "lease:1" },
+    });
+
+    runtime.activateSession("chat:thread:new", { migrateCurrent: true });
+    await flush();
+
+    expect(native.acquire).toHaveBeenCalledTimes(1);
+    expect(native.release).not.toHaveBeenCalled();
+    expect(native.hide).not.toHaveBeenCalled();
+    expect(coordinator.getTarget(instance.occurrenceId)).toMatchObject({
+      status: "ready",
+      reservation: { lease: "lease:1" },
+    });
+
+    runtime.closeSurface("browser:draft");
+    await flush();
+    expect(native.release).toHaveBeenCalledWith("lease:1");
+  });
+
+  it("switches active Browser tabs by hide/show without destroying either lease", async () => {
+    const { runtime, coordinator, native } = setup();
+    const first = openBrowser(runtime, "browser:first");
+    await flush();
+
+    coordinator
+      .createPresentation(first.occurrenceId)
+      .present({ x: 500, y: 80, width: 420, height: 700 });
+    await flush();
+    expect(native.present).toHaveBeenLastCalledWith("lease:1", {
+      x: 500,
+      y: 80,
+      width: 420,
+      height: 700,
+    });
+
+    const second = openBrowser(runtime, "browser:second");
+    await flush();
+    coordinator
+      .createPresentation(second.occurrenceId)
+      .present({ x: 500, y: 80, width: 420, height: 700 });
+    await flush();
+
+    expect(native.hide).toHaveBeenCalledWith("lease:1");
+    expect(native.present).toHaveBeenLastCalledWith("lease:2", {
+      x: 500,
+      y: 80,
+      width: 420,
+      height: 700,
+    });
+    expect(native.release).not.toHaveBeenCalled();
+
+    runtime.focusSurface("browser:first");
+    await flush();
+    expect(native.hide).toHaveBeenCalledWith("lease:2");
+    expect(native.present).toHaveBeenLastCalledWith("lease:1", {
+      x: 500,
+      y: 80,
+      width: 420,
+      height: 700,
+    });
+    expect(native.release).not.toHaveBeenCalled();
+  });
+
+  it("occludes and restores the active native surface without changing its lease", async () => {
+    const { runtime, coordinator, native } = setup();
+    const instance = openBrowser(runtime);
+    await flush();
+
+    coordinator
+      .createPresentation(instance.occurrenceId)
+      .present({ x: 500, y: 80, width: 420, height: 700 });
+    await flush();
+
+    coordinator.setOccluded(true);
+    await flush();
+    expect(native.hide).toHaveBeenLastCalledWith("lease:1");
+    expect(native.release).not.toHaveBeenCalled();
+
+    coordinator.setOccluded(false);
+    await flush();
+    expect(native.present).toHaveBeenCalledTimes(2);
+    expect(native.acquire).toHaveBeenCalledTimes(1);
+  });
+
+  it("releases a late acquire result after the occurrence already died", async () => {
+    const runtime = new WorkbenchRuntime();
+    runtime.activateSession("chat:thread:a", { discardCurrent: true });
+    runtime.registerSurface(browserDefinition);
+
+    let resolveAcquire:
+      | ((value: DesktopBrowserReservation) => void)
+      | undefined;
+    const acquire = vi.fn(
+      () =>
+        new Promise<DesktopBrowserReservation>((resolve) => {
+          resolveAcquire = resolve;
+        }),
+    );
+    const release = vi.fn(async () => true);
+    const coordinator = new BrowserWorkbenchNativeCoordinator(runtime, {
+      acquire,
+      release,
+      present: vi.fn(async () => true),
+      hide: vi.fn(async () => true),
+    });
+    coordinator.start();
+
+    const instance = openBrowser(runtime);
+    runtime.closeSurface(instance.id);
+    expect(coordinator.getTarget(instance.occurrenceId)).toEqual({
+      status: "missing",
+    });
+
+    resolveAcquire?.(reservation("lease:late"));
+    await flush();
+
+    expect(release).toHaveBeenCalledTimes(1);
+    expect(release).toHaveBeenCalledWith("lease:late");
+  });
+
+  it("does not acquire leases for non-browser native surface definitions", async () => {
+    const runtime = new WorkbenchRuntime();
+    runtime.activateSession("chat:thread:a", { discardCurrent: true });
+    runtime.registerSurface({
+      id: "native-demo",
+      kind: "native-demo",
+      title: "Native demo",
+      nativeSurface: true,
+      create: () => null,
+    });
+    const native = createPlatform();
+    const coordinator = new BrowserWorkbenchNativeCoordinator(
+      runtime,
+      native.platform,
+    );
+    coordinator.start();
+
+    runtime.openSurface("native-demo", { instanceId: "native:one" });
+    await flush();
+
+    expect(native.acquire).not.toHaveBeenCalled();
+  });
+});
