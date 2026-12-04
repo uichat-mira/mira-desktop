@@ -90,7 +90,6 @@ Registry
 - Managed Computer Use：`browser_observe / browser_act / browser_assert`；
 - Attached Browser：`browser_attached_look / browse / act / transfer`；
 - GitHub：`github_repository / issue / pull_request / actions`；
-- External Expert：`ask_external_expert`，仅连接真实可用时暴露；
 - External MCP：`mcp:<serverId>:tool:<toolName>`，需要连接、discovery 和 Agent Access；
 - WenShu / Office private runtime：只进入 Skill-owned execution，不进入普通 Main Tool Exposure。
 

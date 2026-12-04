@@ -247,7 +247,7 @@ move
 
 ### 扩展能力
 
-Managed Browser、Attached Browser、Mail、GitHub、External Expert 与 External MCP 可以按真实 availability 进入 public surface。
+Managed Browser、Attached Browser、Mail、GitHub 与 External MCP 可以按真实 availability 进入 public surface。
 
 ## 10. Tool Exposure 不变量
 

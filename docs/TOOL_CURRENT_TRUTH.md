@@ -376,7 +376,7 @@ browser_attached_transfer
 
 Managed Browser 和 Attached Browser 不能混写成同一个 session contract。
 
-## 8. GitHub 与问策
+## 8. GitHub
 
 ### GitHub
 
@@ -411,14 +411,6 @@ github_actions
   补根 `type: "object"`，不修改原始 Host Manifest、权限或审批。
   已有 iOS 模拟器真实链路通过；不代表 Android / 公网搜索已验收，
   也不代表可直接删除 Mobile 兼容层。
-
-### `ask_external_expert`
-
-- 只有当前用户已经建立问策连接时才进入 exposure；
-- provider、conversation 和连接由内部服务管理；
-- 外部专家返回的是 Evidence；
-- 外部专家不能执行 Mira 工具；
-- 当前 definition 不需要审批。
 
 ## 9. External MCP
 
@@ -464,7 +456,7 @@ profiles：Workspace Lookup / Workspace Edit / Web / Browser / Terminal
 Execution）、runtime readiness 与 Remote V1 设备/Cloud Host Grant 准入，不新建
 Tool Registry 或执行链。核心标记同时投影为 `/mcp/tools` 的
 `coreCapability`，供 Desktop 能力页面显示「核心」；普通注册但非核心的 Tool
-（GitHub、问策、Attached Browser、External MCP 等）不会
+（GitHub、Attached Browser、External MCP 等）不会
 仅因注册或 Agent Access 进入远程目录。`editFacade: "all"` 避免 `apply_patch`
 被第二套展示筛选排除；具体执行仍走既有 Policy / exact-call Approval。
 可选 `mira://service/mira-desktop/capabilities` Resource 只引用同一

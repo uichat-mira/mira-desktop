@@ -278,14 +278,6 @@ Product Studio
 - Agent 能力由四个领域工具提供：`github_repository / github_issue / github_pull_request / github_actions`；
 - GitHub 页面本身不是 Harness Tool，也不是 Integration MicroAPP。
 
-### 问策 / External Expert
-
-- 有 External Expert service、WebBridge 和 Provider adapter；
-- 可连接用户已登录网页并发送咨询；
-- 外部专家只提供建议，Mira 决定是否继续执行；
-- 页面 ready 不等于 Provider 独立握手已经完成；
-- Agent 通过独立工具能力使用它，不依赖 `MicroAppDefinition` registry。
-
 ### Notion
 
 当前是部分实现：
@@ -368,7 +360,6 @@ current code + repeatable tests
 - `microapp/image-generation-comfyui-smoke-guide.md`；
 - `microapp/computer-use-frontend-manual-smoke-guide.md`；
 - `microapp/github-capability-design.md`；
-- `microapp/external-expert-bridge-design.md`；
 - `microapp/notion-microapp-functional-design.md`。
 
 ## 12. 本轮不做

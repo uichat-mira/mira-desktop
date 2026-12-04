@@ -60,7 +60,6 @@ evolving_knowledge
 | 智识进化库 | Experimental Studio + Service | 有真实入口，稳定产品合同仍在演进 | [[MICROAPP_CURRENT_TRUTH]] |
 | 文枢 | Studio + Domain Runtime + Skill-private Runtime | Office Runtime 与 Skill-owned execution 已成立 | [[microapp/office-runtime-task-contract]] / [[microapp/wenshu-skill-runtime]] |
 | GitHub | Connection UI + Governed Tool Pack | Device Flow、installation 与四领域工具已成立 | [[microapp/github-capability-design]] |
-| 问策 | External Expert Bridge + Tool | 网页桥接可用，Provider 独立握手仍有限 | [[microapp/external-expert-bridge-design]] |
 | Notion | Connection / AccessPoint partial implementation | 连接和部分资源能力存在；完整 Agent / sync 未完成 | [[microapp/notion-microapp-functional-design]] |
 
 ## 当前合同
@@ -79,10 +78,6 @@ evolving_knowledge
 ### GitHub
 
 - [[microapp/github-capability-design]]：连接入口、仓库边界和四个领域工具。
-
-### 问策
-
-- [[microapp/external-expert-bridge-design]]：External Expert / WebBridge 当前边界。
 
 ## 验收与操作指引
 
