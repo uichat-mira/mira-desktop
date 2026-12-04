@@ -498,9 +498,13 @@ export class BrowserWorkbenchNativeCoordinator {
     this.records.delete(record.owner.occurrenceId);
     this.notify();
 
+    const controller = record.controller;
     record.controllerAbort.abort();
     record.controller = null;
     record.controllerConfig = null;
+    if (controller) {
+      void controller.dispose().catch(this.onError);
+    }
 
     const lease = record.lease;
     record.lease = null;
