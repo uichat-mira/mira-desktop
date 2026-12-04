@@ -78,7 +78,6 @@ read_slice
 只使用事实条件，例如：
 
 - authenticated user 是否存在；
-- External Expert 连接是否存在；
 - External MCP 是否 connected / discovered / Agent Access enabled；
 - managed runtime 是否可解析；
 - tool implementation 是否仍在 registry。

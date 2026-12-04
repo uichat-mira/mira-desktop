@@ -82,7 +82,6 @@ GitHub 当前合同例外：原路径继续承载 current contract，迁移前�
 - 当前文枢 Skill Runtime；
 - TTS Runtime 与 GPT-SoVITS 当前接入；
 - Image Generation / Computer Use 真实 smoke guide；
-- 问策当前边界；
 - Notion 部分实现与后续方案；
 - `project-control/tasks`、reviews、testEvidence；
 - 当前缺陷和验收记录。
