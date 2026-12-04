@@ -1,5 +1,9 @@
 "use client";
 
+import { useMemo } from "react";
+import { message } from "@/shared/ui/Message";
+import i18n from "@/shared/i18n";
+import { createLocalWorkbenchRecovery, localWorkbenchAccountKey } from "@/app/workbench/recovery";
 import { Outlet } from "react-router-dom";
 import { useAuth } from "@/app/providers/AuthProvider";
 import { AppChatRuntimeProvider } from "@/features/chat/core/runtime";
@@ -13,6 +17,20 @@ import { BrowserWorkbenchNativeProvider } from "@/features/browser/workbench/Bro
 // user while child workspace routes mount and unmount their visible surfaces.
 export function ChatApplicationStateBoundary() {
   const { session } = useAuth();
+  const accountKey = session ? localWorkbenchAccountKey(session.token) : null;
+  const recovery = useMemo(() => {
+    if (!accountKey) return undefined;
+    let reported = false;
+    return createLocalWorkbenchRecovery(globalThis.localStorage, accountKey,
+      (id) => id.startsWith("chat:thread:") && id.length > "chat:thread:".length,
+      (error) => {
+        console.error("[Workbench recovery]", error);
+        if (!reported) {
+          reported = true;
+          message.warning(i18n.t("app.workbench.recoveryFailed"), 6);
+        }
+      });
+  }, [accountKey]);
 
   if (!session) {
     return <Outlet />;
@@ -22,7 +40,7 @@ export function ChatApplicationStateBoundary() {
     <div className="flex h-full min-h-0 w-full overflow-hidden bg-surface-secondary">
       <AppNavigationRail />
       <div className="flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden">
-        <WorkbenchApplicationStateProvider sessionKey={session.user.id}>
+        <WorkbenchApplicationStateProvider sessionKey={accountKey ?? session.user.id} recovery={recovery}>
           <BrowserWorkbenchNativeProvider>
             <BrowserWorkbenchRegistration />
             <AppChatRuntimeProvider sessionKey={session.user.id}>

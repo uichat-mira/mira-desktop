@@ -57,7 +57,7 @@ export function WorkbenchSurfaceHost({
         .filter(
           (instance) =>
             Boolean(instance) &&
-            (instance.id === group.activeSurfaceId || instance.keepAlive),
+            (instance.id === group.activeSurfaceId || (instance.keepAlive && !instance.dormant)),
         ),
     [group.activeSurfaceId, group.instanceIds, instances],
   );
@@ -164,7 +164,6 @@ export function WorkbenchSurfaceHost({
                 const definition = runtime.getSurfaceDefinition(
                   instance.definitionId,
                 );
-                if (!definition) return null;
                 const active = instance.id === activeInstance.id;
                 return (
                   <div
@@ -173,7 +172,11 @@ export function WorkbenchSurfaceHost({
                     hidden={!active}
                     className="h-full min-h-0 w-full overflow-hidden"
                   >
-                    {definition.create({
+                    {!definition || instance.unavailableRecovery ? (
+                      <div role="status" className="flex h-full items-center justify-center px-6 text-center text-sm text-text-secondary">
+                        {t("app.workbench.recoveryUnavailable")}
+                      </div>
+                    ) : definition.create({
                       owner: {
                         sessionId: activeSessionId,
                         instanceId: instance.id,

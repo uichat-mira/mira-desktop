@@ -31,6 +31,10 @@ export type WorkbenchSurfaceInstance = {
   keepAlive: boolean;
   closable: boolean;
   nativeSurface: boolean;
+  // Restored metadata is not a live resource until explicitly resumed.
+  dormant?: boolean;
+  // Opaque checkpoint retained while its Provider cannot adopt it.
+  unavailableRecovery?: { checkpoint: unknown };
   payload?: unknown;
 };
 
@@ -74,6 +78,11 @@ export type WorkbenchSurfaceDefinition = {
   closable?: boolean;
   nativeSurface?: boolean;
   entry?: WorkbenchEntry;
+  recovery?: {
+    capture(instance: WorkbenchSurfaceInstance): unknown;
+    restore(checkpoint: unknown): Pick<OpenWorkbenchSurfaceOptions, "payload" | "resourceAddress"> | null;
+    manual?: boolean;
+  };
   create: (context: WorkbenchSurfaceContext) => ReactNode;
 };
 

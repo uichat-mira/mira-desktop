@@ -83,6 +83,8 @@ const app = {
       }
     },
     workbench: {
+      recoveryUnavailable: "This tab provider is unavailable. Its recovery record has been retained.",
+      recoveryFailed: "Could not read or save the workspace recovery record. You can continue working.",
       title: "Workbench",
       browser: {
         title: "Browser",
@@ -100,6 +102,7 @@ const app = {
         manageExtensions: "Manage extensions",
         comingLater: "Not available yet",
         more: "More browser actions",
+        restorePage: "Restore page",
         profilePersistent: "Retained after restart",
         clearProfile: "Clear browser data",
         clearFailed: "Could not clear browser data. Please try again.",

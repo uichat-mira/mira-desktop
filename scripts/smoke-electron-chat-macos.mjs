@@ -5,6 +5,7 @@ import path from "node:path";
 import { createRequire } from "node:module";
 import { fileURLToPath } from "node:url";
 import { smokeBrowserWorkbench } from "./smoke-browser-workbench-flow.mjs";
+import { smokeWorkbenchRecovery } from "./smoke-workbench-recovery-flow.mjs";
 
 if (process.platform !== "darwin") {
   throw new Error("Electron Chat macOS smoke requires darwin");
@@ -203,12 +204,13 @@ try {
     waitForHttp("desktop", desktopOrigin, desktop),
   ]);
 
-  electronApp = await electron.launch({
+  const launch = () => electron.launch({
     executablePath: electronBinary,
     args: [".", `--user-data-dir=${path.join(smokeRoot, "electron-user-data")}`],
     cwd: path.join(repositoryRoot, "electron"),
     env: smokeEnv,
   });
+  electronApp = await launch();
   const page = await waitForRendererWindow();
   const rendererErrors = [];
   page.on("pageerror", (error) => rendererErrors.push(error.message));
@@ -363,6 +365,17 @@ try {
       },
     }),
   );
+  if (process.argv.includes("--workbench-recovery")) {
+    await smokeWorkbenchRecovery({ page, backendOrigin, authToken,
+      getApp: () => electronApp,
+      restart: async () => {
+        await electronApp.close();
+        electronApp = await launch();
+        return waitForRendererWindow();
+      },
+    });
+  }
+
 } catch (error) {
   const logs = Array.from(serviceLogs.entries())
     .map(([name, output]) => `\n--- ${name} ---\n${output}`)
