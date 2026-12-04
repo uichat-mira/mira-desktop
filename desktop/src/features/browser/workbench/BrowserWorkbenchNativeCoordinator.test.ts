@@ -30,9 +30,8 @@ const reservation = (lease: string): DesktopBrowserReservation => ({
 });
 
 const flush = async () => {
-  await Promise.resolve();
-  await Promise.resolve();
-  await Promise.resolve();
+  await new Promise<void>((resolve) => setTimeout(resolve, 0));
+  await new Promise<void>((resolve) => setTimeout(resolve, 0));
 };
 
 const createPlatform = () => {
@@ -248,6 +247,9 @@ describe("BrowserWorkbenchNativeCoordinator", () => {
     coordinator.start();
 
     const instance = openBrowser(runtime);
+    await flush();
+    expect(acquire).toHaveBeenCalledTimes(1);
+
     runtime.closeSurface(instance.id);
     expect(coordinator.getTarget(instance.occurrenceId)).toEqual({
       status: "missing",
