@@ -115,6 +115,7 @@ const app = {
         loading: "Loading…",
         crashed: "Page renderer stopped.",
         failed: "Browser error: {{error}}",
+        retryAction: "Retry",
         retry: "Try reloading or entering a new URL.",
         empty: "Enter an address to start browsing.",
       },

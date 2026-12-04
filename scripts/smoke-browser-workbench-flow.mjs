@@ -12,10 +12,17 @@ const until = async (label, predicate, timeout = 12_000) => {
 };
 
 export async function smokeBrowserWorkbench(electronApp, page) {
+  let rejectFlaky = true;
+  let failedRequests = 0;
   const fixture = http.createServer((req, res) => {
+    if (req.url === "/flaky" && rejectFlaky) {
+      failedRequests++;
+      req.socket.destroy();
+      return;
+    }
     const second = req.url === "/second";
     res.writeHead(200, { "content-type": "text/html; charset=utf-8", "cache-control": "no-store" });
-    res.end(second
+    res.end(req.url === "/flaky" ? '<!doctype html><title>Mira Smoke Recovered</title><p>recovered</p>' : second
       ? '<!doctype html><title>Mira Smoke Second</title><p>second</p>'
       : '<!doctype html><title>Mira Smoke First</title><a href="/second" target="_blank">new tab</a><input id="draft"><script>globalThis.marker = 41</script>');
   });
@@ -105,7 +112,72 @@ export async function smokeBrowserWorkbench(electronApp, page) {
     await page.getByRole("button", { name: /^(关闭 Mira Smoke First|Close Mira Smoke First)$/ }).click();
     await until("closed native page destroyed", async () =>
       electronApp.evaluate(({ webContents }, id) => !webContents.fromId(id), first.id));
-    console.log(JSON.stringify({ browserWorkbench: "passed", nativeView: true, bounds: aligned.bounds, retained, actualModal: true, toolbarMenus: true, addressEditing: true, popup: true, tabClose: true }));
+    const retry = page.getByRole("button", { name: /^(重试|Retry)$/ });
+    const activeAddress = page.getByRole("textbox", { name: /^(网址|Address)$/ });
+    console.log("P4.3 testing a failed navigation");
+    await electronApp.evaluate(({ webContents }, id) => {
+      const contents = webContents.fromId(id);
+      globalThis.__browserSmokeEvents = [];
+      for (const event of ["did-start-loading", "did-navigate", "did-fail-load", "did-stop-loading", "render-process-gone", "destroyed"]) {
+        contents.on(event, () => globalThis.__browserSmokeEvents.push({
+          event, url: event === "destroyed" || contents.isDestroyed() ? null : contents.getURL(),
+          crashed: event !== "destroyed" && !contents.isDestroyed() && contents.isCrashed(),
+        }));
+      }
+    }, second.id);
+    await activeAddress.click();
+    await until("full URL selected for editing", async () => {
+      return await activeAddress.evaluate((input) => input.selectionStart === 0 && input.selectionEnd === input.value.length);
+    });
+    await activeAddress.fill(origin + "/flaky");
+    await activeAddress.press("Enter");
+    try {
+      await retry.waitFor({ state: "visible", timeout: 12000 });
+    } catch (error) {
+      console.log(JSON.stringify({ failedRequests, toolbar: await page.locator("[data-browser-toolbar]:visible").first().innerText().catch(() => ""), views: await views(), events: await electronApp.evaluate(() => globalThis.__browserSmokeEvents) }));
+      throw error;
+    }
+    assert.ok(failedRequests > 0);
+    assert.equal(await activeAddress.getAttribute("title"), origin + "/flaky");
+    rejectFlaky = false;
+    await retry.click();
+    const recovered = await until("failed destination retried", async () =>
+      (await views()).find((view) => view.url === origin + "/flaky" && view.visible));
+    assert.equal(recovered.id, second.id);
+    await page.getByRole("tab", { name: "Mira Smoke Recovered" }).waitFor();
+
+    console.log("P4.3 failed URL recovered; testing renderer crash");
+    // Crash only the disposable Browser renderer, not the application renderer.
+    await electronApp.evaluate(({ webContents }, id) => {
+      webContents.fromId(id).forcefullyCrashRenderer();
+    }, recovered.id);
+    await retry.waitFor({ state: "visible" });
+    await retry.click();
+    await until("crashed page recovered in the same native carrier", async () =>
+      electronApp.evaluate(({ webContents }, id) => {
+        const contents = webContents.fromId(id);
+        return Boolean(contents && !contents.isCrashed() && !contents.isLoading() && contents.getTitle() === "Mira Smoke Recovered");
+      }, recovered.id));
+    await until("crash recovery visible", async () =>
+      (await views()).find((view) => view.id === recovered.id && view.visible));
+
+    console.log("P4.3 renderer crash recovered; testing destroyed carrier");
+    // A destroyed carrier cannot reload; a fresh Main-verified lease must
+    // replace it without closing or duplicating its Workbench tab.
+    await electronApp.evaluate(({ webContents }, id) => {
+      webContents.fromId(id).close({ waitForBeforeUnload: false });
+    }, recovered.id);
+    await retry.waitFor({ state: "visible" });
+    await retry.click();
+    const replacement = await until("destroyed page replaced", async () =>
+      (await views()).find((view) => view.id !== recovered.id && view.url === origin + "/flaky" && view.visible));
+    assert.equal(await page.getByRole("tab", { name: "Mira Smoke Recovered" }).count(), 1);
+    await page.getByRole("button", { name: /^(关闭 Mira Smoke Recovered|Close Mira Smoke Recovered)$/ }).click();
+    await until("last live page destroyed", async () =>
+      electronApp.evaluate(({ webContents }, id) => !webContents.fromId(id), replacement.id));
+    assert.equal((await views()).length, 0);
+    console.log(JSON.stringify({ browserWorkbench: "passed", nativeView: true, bounds: aligned.bounds, retained, actualModal: true, toolbarMenus: true, addressEditing: true, popup: true, tabClose: true,
+      retryFailedDestination: true, rendererCrashRecovery: true, destroyedCarrierRecovery: true, remainingFixtureViews: 0 }));
   } finally {
     fixture.closeAllConnections?.();
     await new Promise((resolve) => fixture.close(resolve));

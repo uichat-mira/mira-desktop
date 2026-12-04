@@ -311,6 +311,8 @@ macOS 开发态 smoke：
 
 ```bash
 pnpm smoke:electron:chat:mac
+# Browser / Workbench readiness (Windows use smoke:electron:chat:win)
+pnpm smoke:electron:chat:mac --browser-workbench --workbench-recovery
 pnpm smoke:terminal:mac
 ```
 

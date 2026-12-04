@@ -1,7 +1,7 @@
-import { useMemo, useRef, useState, useSyncExternalStore } from "react";
+import { useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import { ArrowLeft, ArrowRight, Ellipsis, ExternalLink, Puzzle, RotateCw, X } from "lucide-react";
 import { useTranslation } from "react-i18next";
-import { IconButton } from "@/shared/ui/Button";
+import { Button, IconButton } from "@/shared/ui/Button";
 import DropdownMenu from "@/shared/ui/DropdownMenu";
 import { openExternalUrl } from "@/shared/platform/desktopRuntime";
 import type { BrowserOccurrenceController } from "./BrowserWorkbenchNativeCoordinator";
@@ -19,10 +19,11 @@ export function BrowserMessage({ children }: { children: React.ReactNode }) {
   );
 }
 
-export function BrowserChrome({ controller, visible, onClearProfile }: {
+export function BrowserChrome({ controller, visible, onClearProfile, onRetryTarget }: {
   controller: BrowserOccurrenceController;
   visible: boolean;
   onClearProfile?: () => Promise<void>;
+  onRetryTarget?: () => boolean;
 }) {
   const { t } = useTranslation();
   const state = useSyncExternalStore(
@@ -36,6 +37,12 @@ export function BrowserChrome({ controller, visible, onClearProfile }: {
   const [clearError, setClearError] = useState(false);
   const [clearing, setClearing] = useState(false);
   const addressRef = useRef<HTMLInputElement>(null);
+  const selectOnFocus = useRef(false);
+  useLayoutEffect(() => {
+    if (!selectOnFocus.current || draft === null) return;
+    selectOnFocus.current = false;
+    addressRef.current?.select();
+  }, [draft]);
   const presentation = useMemo(() => ({
     present: (bounds: Parameters<BrowserOccurrenceController["present"]>[0]) => controller.present(bounds),
     hide: () => controller.hide(),
@@ -53,7 +60,13 @@ export function BrowserChrome({ controller, visible, onClearProfile }: {
     if (controller.getSnapshot().addressFailure) setSubmittedInvalid(true);
     else finishEditing();
   };
-  const canOpenExternal = frame.address === "observed" && Boolean(frame.target);
+  const canOpenExternal = frame.address === "observed" && Boolean(frame.target) && !frame.error && !frame.crashed;
+  const retry = () => {
+    finishEditing();
+    if (frame.error?.code === "destroyed") {
+      onRetryTarget?.();
+    } else if (current) controller.loadUrl(current);
+  };
   const openExternal = () => {
     setExternalError(false);
     if (canOpenExternal && frame.target) {
@@ -84,10 +97,10 @@ export function BrowserChrome({ controller, visible, onClearProfile }: {
           </IconButton>
           <span aria-hidden="true" className="mx-0.5 h-3.5 w-px bg-border/70" />
           <IconButton size="xs" className="rounded-full" ariaLabel={reloadLabel} title={reloadLabel}
-            disabled={!current && !frame.loading} onClick={() => {
+            disabled={!current && !frame.loading && frame.error?.code !== "destroyed"} onClick={() => {
               finishEditing();
               if (frame.loading) controller.stop();
-              else if (frame.error || frame.crashed) controller.loadUrl(current);
+              else if (frame.error || frame.crashed) retry();
               else controller.reload();
             }}>
             {frame.loading ? <X className="h-3.5 w-3.5" /> : <RotateCw className="h-3.5 w-3.5" />}
@@ -105,12 +118,16 @@ export function BrowserChrome({ controller, visible, onClearProfile }: {
             spellCheck={false}
             value={draft ?? displayAddress}
             className="h-8 w-full min-w-0 rounded-full border border-border/70 bg-surface-primary px-3 text-center text-[13px] text-text-primary placeholder:text-text-tertiary focus:border-primary focus:text-left focus:outline-none focus:ring-2 focus:ring-primary/20"
-            onFocus={() => setDraft(current)}
+            onFocus={() => {
+              selectOnFocus.current = true;
+              setDraft(current);
+            }}
             onChange={(event) => {
               setDraft(event.target.value);
               setSubmittedInvalid(false);
             }}
             onBlur={() => {
+              selectOnFocus.current = false;
               setDraft(null);
               setSubmittedInvalid(false);
             }}
@@ -158,7 +175,12 @@ export function BrowserChrome({ controller, visible, onClearProfile }: {
       {status ? <div className="shrink-0 px-3 py-1.5 text-xs text-text-secondary" role="status">{status}</div> : null}
       <div className="relative min-h-0 flex-1 overflow-hidden">
         {showPage ? <BrowserNativeViewport presentation={presentation} /> : (
-          visible ? <BrowserMessage>{frame.crashed || frame.error ? t(key + ".retry") : t(key + ".empty")}</BrowserMessage> : null
+          visible ? <BrowserMessage>{frame.crashed || frame.error ? (
+            <div className="flex flex-col items-center gap-3">
+              <span>{t(key + ".retry")}</span>
+              <Button size="sm" onClick={retry} disabled={!current && frame.error?.code !== "destroyed"}>{t(key + ".retryAction")}</Button>
+            </div>
+          ) : t(key + ".empty")}</BrowserMessage> : null
         )}
       </div>
     </div>

@@ -93,7 +93,7 @@ function browserState(record) {
         ? currentUrl
         : null,
     title: contents.getTitle() || "",
-    loading: contents.isLoading(),
+    loading: !record.crashed && contents.isLoading(),
     canGoBack: contents.navigationHistory.canGoBack(),
     canGoForward: contents.navigationHistory.canGoForward(),
     crashed: record.crashed,
@@ -153,11 +153,11 @@ function createDesktopBrowserHost({
     return profile;
   };
 
-  const emitState = (record) => {
+  const emitState = (record, state) => {
     if (record.released || disposed) return;
     emit(DESKTOP_BROWSER_CHANNELS.state, {
       lease: record.lease,
-      state: browserState(record),
+      state: state ?? browserState(record),
     });
   };
 
@@ -219,12 +219,14 @@ function createDesktopBrowserHost({
 
     contents.on(
       "did-fail-load",
-      (_event, errorCode, errorDescription, _validatedUrl, isMainFrame) => {
+      (_event, errorCode, errorDescription, validatedUrl, isMainFrame) => {
         if (!isMainFrame) return;
         // Chromium ERR_ABORTED is normal for Stop or superseded navigation.
         if (errorCode === -3) { emitState(record); return; }
+        const failedUrl = parseBrowserUrl(validatedUrl, getApplicationUrl());
         record.error = {
           code: Number.isFinite(errorCode) ? errorCode : "load-failed",
+          ...(failedUrl ? { url: failedUrl } : {}),
           description:
             typeof errorDescription === "string" && errorDescription
               ? errorDescription
@@ -250,10 +252,23 @@ function createDesktopBrowserHost({
           code: "destroyed",
           description: "Browser page was destroyed",
         };
-        emitState(record);
+        // Electron may already have cleared view.webContents at this
+        // boundary. Do not query any native properties in the terminal event.
+        emitState(record, {
+          url: null, title: "", loading: false, canGoBack: false,
+          canGoForward: false, crashed: true, error: record.error,
+        });
       }
       if (records.get(record.lease) === record) {
+        // Reject late state events from the terminal native object.
+        record.released = true;
         records.delete(record.lease);
+        // Unexpected destruction must not leave a dead native child attached.
+        try { detach(record); } catch (error) {
+          record.parentView = null;
+          record.visible = false;
+          console.error("[Browser Host] Could not detach destroyed page", error);
+        }
       }
     });
   };

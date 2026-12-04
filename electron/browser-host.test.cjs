@@ -487,17 +487,20 @@ test("browser state events stay display-safe and report load/crash diagnostics",
   assert.deepEqual(emitted.at(-1).payload.state.error, {
     code: -105,
     description: "NAME_NOT_RESOLVED",
+    url: "https://missing.invalid/",
   });
 
   contents.emit("did-stop-loading");
   assert.deepEqual(emitted.at(-1).payload.state.error, {
     code: -105,
     description: "NAME_NOT_RESOLVED",
+    url: "https://missing.invalid/",
   });
   contents.emit("page-title-updated");
   assert.deepEqual(emitted.at(-1).payload.state.error, {
     code: -105,
     description: "NAME_NOT_RESOLVED",
+    url: "https://missing.invalid/",
   });
 
   contents.emit("did-start-loading");
@@ -694,5 +697,25 @@ test("pending acquisition cannot survive account revocation or renderer navigati
   handlers.get(DESKTOP_BROWSER_CHANNELS.revoke)({ sender });
   resolve(ownerA);
   await assert.rejects(pending, /Browser account changed/);
+  host.dispose();
+});
+
+test("unexpected destruction detaches the dead view and revokes only its lease", () => {
+  const { host, latestView, emitted } = createHarness();
+  const { lease } = host.acquire(ownerA);
+  const view = latestView();
+  const parent = createFakeParentView();
+  host.present(lease, { x: 0, y: 0, width: 400, height: 600 }, parent);
+  const other = host.acquire(ownerA);
+  const contents = view.webContents;
+  view.webContents = null; // Electron can clear the reference before emitting destroyed.
+  contents.close();
+  assert.deepEqual(parent.children, []);
+  assert.equal(emitted.at(-1).payload.state.error.code, "destroyed");
+  const eventCount = emitted.length;
+  contents.emit("did-stop-loading");
+  assert.equal(emitted.length, eventCount);
+  assert.throws(() => host.getState(lease), /Invalid browser lease/);
+  assert.equal(host.getState(other.lease).crashed, false);
   host.dispose();
 });

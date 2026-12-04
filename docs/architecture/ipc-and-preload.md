@@ -110,6 +110,8 @@ Workbench occurrence → lease ownership 位于 `desktop/src/features/browser/wo
 
 P4.2 不新增 Browser IPC。Workbench 保存的只是 renderer-origin 本地布局与 Provider checkpoint；重启恢复的 Browser Tab 不调用 `acquire`，只有用户在当前可见选中 Tab 点击恢复才申请新 lease。开发态 stable sessionData 位于持有 Electron single-instance lock 的 userData 下，临时 cache 保持 PID 隔离；正式包路径不变。见 architecture README 的 Workbench Recovery 合同。
 
+P4.3 补充 display-safe error contract：`error.url?` 只允许 Main 已校验的 HTTP(S) 失败目标，不是 committed URL。Renderer 不用失败/崩溃投影写成功 checkpoint。unexpected destroyed 发送独立 terminal state 并清除旧 native view/lease，晚到事件不再投影；用户在前台明确重试时通过原 `acquire(localLoginToken)` 获取新 reservation，不新增 IPC 或放宽权限。网页 renderer crash 本身可在存活 carrier 上重试。
+
 ### Native Messaging 状态
 
 触界的 Native Messaging Host 是本机集成能力，由桌面壳层检查，不由 renderer 推测或缓存：

@@ -60,16 +60,24 @@ const targetFromUrl = (url: string | null): BrowserTarget | undefined => {
 const frameStateFromNative = (
   state: DesktopBrowserState,
   fallbackTarget?: BrowserTarget,
-): BrowserFrameState => ({
-  target: targetFromUrl(state.url) ?? fallbackTarget,
-  title: state.title,
-  address: state.url ? "observed" : fallbackTarget ? "requested" : "empty",
-  loading: state.loading,
-  crashed: state.crashed,
-  canGoBack: state.canGoBack,
-  canGoForward: state.canGoForward,
-  error: state.error,
-});
+): BrowserFrameState => {
+  // Chromium getURL may still be the previous committed page after a
+  // failed provisional navigation. Retry must target the failed URL,
+  // not silently load that previous page.
+  const failed = targetFromUrl(state.error?.url ?? null);
+  const observed = targetFromUrl(state.url);
+  const target = failed ?? observed ?? fallbackTarget;
+  return {
+    target,
+    title: failed ? failed.title : state.title,
+    address: failed ? "requested" : observed ? "observed" : target ? "requested" : "empty",
+    loading: !state.crashed && state.loading,
+    crashed: state.crashed,
+    canGoBack: state.canGoBack,
+    canGoForward: state.canGoForward,
+    error: state.error,
+  };
+};
 
 export class DesktopBrowserFrame implements BrowserFrame {
   private readonly store: StoreApi<BrowserFrameState>;
@@ -155,6 +163,8 @@ export class DesktopBrowserFrame implements BrowserFrame {
     const next = frameStateFromNative(state, previous.target);
     this.store.setState(next, true);
 
+    // Failed/crashed states are diagnostics, not successful checkpoints.
+    if (state.error || state.crashed) return;
     const target = targetFromUrl(state.url);
     if (!target || target.url === this.lastPersistedUrl) return;
 

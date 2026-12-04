@@ -129,9 +129,16 @@ function NativeBrowserSurface({ context }: { context: WorkbenchSurfaceContext })
   const target = useBrowserNativeTarget(context.owner.occurrenceId);
   const controller = useBrowserOccurrenceController(context.owner.occurrenceId, config);
   const groupVisible = useWorkbenchSelector((state) => state.auxiliaryVisible);
-  if (target.status === "failed") return <BrowserMessage>{t(key + ".failed", { error: target.error })}</BrowserMessage>;
+  const retryTarget = () => coordinator.retryTarget(context.owner);
+  if (target.status === "failed") return <BrowserMessage>
+    <div className="flex min-w-0 flex-col items-center gap-3">
+      <div className="max-w-full break-words">{t(key + ".failed", { error: target.error })}</div>
+      <Button size="sm" onClick={retryTarget}>{t(key + ".retryAction")}</Button>
+    </div>
+  </BrowserMessage>;
   if (!controller) return <BrowserMessage>{t(key + ".starting")}</BrowserMessage>;
   return <BrowserChrome controller={controller} visible={context.active && groupVisible}
+    onRetryTarget={retryTarget}
     onClearProfile={target.status === "ready" ? async () => {
       if (await clearDesktopBrowserProfile(target.reservation.lease)) {
         runtime.closeDefinitionInstances(BROWSER_WORKBENCH_DEFINITION_ID);

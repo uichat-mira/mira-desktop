@@ -114,6 +114,7 @@ const app = {
         loading: "页面加载中…",
         crashed: "网页进程已停止。",
         failed: "浏览器错误：{{error}}",
+        retryAction: "重试",
         retry: "可以尝试刷新或重新输入网址。",
         empty: "输入网址，开始浏览。",
       },

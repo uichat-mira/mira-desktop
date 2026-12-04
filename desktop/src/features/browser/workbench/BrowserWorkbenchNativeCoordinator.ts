@@ -231,6 +231,27 @@ export class BrowserWorkbenchNativeCoordinator {
     return record.controller;
   }
 
+  retryTarget(owner: WorkbenchSurfaceOwner) {
+    const record = this.records.get(owner.occurrenceId);
+    const state = this.runtime.store.getState();
+    const instance = state.instances[owner.instanceId];
+    if (!record || record.disposed || this.disposed ||
+        state.activeSessionId !== owner.sessionId || !state.auxiliaryVisible ||
+        state.auxiliaryGroup.activeSurfaceId !== owner.instanceId ||
+        instance?.occurrenceId !== owner.occurrenceId || this.occluded ||
+        record.owner.sessionId !== owner.sessionId ||
+        record.owner.instanceId !== owner.instanceId) return false;
+    const frame = record.controller?.getSnapshot().frame;
+    if (record.snapshot.status !== "failed" && frame?.error?.code !== "destroyed") return false;
+    const config = record.controllerConfig;
+    const initialUrl = instance.resourceAddress ?? config?.initialUrl;
+    this.disposeRecord(record);
+    if (config) this.pendingControllerConfigs.set(owner.occurrenceId, { ...config, initialUrl });
+    // Same tab/occurrence, but a new native reservation validated by Main.
+    this.openRecord(owner, { selected: true, groupVisible: true });
+    return true;
+  }
+
   createPresentation(occurrenceId: string): BrowserPresentation {
     return {
       present: (bounds) => {
