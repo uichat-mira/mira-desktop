@@ -22,6 +22,7 @@ import {
   navigateDesktopBrowser,
   onDesktopBrowserOpenRequested,
   reloadDesktopBrowser,
+  stopDesktopBrowser,
   subscribeDesktopBrowser,
   type DesktopBrowserReservation,
   type DesktopBrowserState,
@@ -32,6 +33,7 @@ type DesktopBrowserFramePlatform = {
   goBack: typeof goBackDesktopBrowser;
   goForward: typeof goForwardDesktopBrowser;
   reload: typeof reloadDesktopBrowser;
+  stop: typeof stopDesktopBrowser;
   subscribe: typeof subscribeDesktopBrowser;
   onOpenRequested: typeof onDesktopBrowserOpenRequested;
 };
@@ -41,6 +43,7 @@ const defaultPlatform: DesktopBrowserFramePlatform = {
   goBack: goBackDesktopBrowser,
   goForward: goForwardDesktopBrowser,
   reload: reloadDesktopBrowser,
+  stop: stopDesktopBrowser,
   subscribe: subscribeDesktopBrowser,
   onOpenRequested: onDesktopBrowserOpenRequested,
 };
@@ -132,6 +135,10 @@ export class DesktopBrowserFrame implements BrowserFrame {
 
   reload() {
     this.runCommand(() => this.platform.reload(this.reservation.lease));
+  }
+
+  stop() {
+    this.runCommand(() => this.platform.stop(this.reservation.lease));
   }
 
   async dispose() {

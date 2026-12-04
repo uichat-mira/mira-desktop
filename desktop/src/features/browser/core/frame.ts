@@ -26,6 +26,7 @@ export interface BrowserFrame extends BrowserObservable<BrowserFrameState> {
   goBack(): void;
   goForward(): void;
   reload(): void;
+  stop(): void;
   dispose(): Promise<void>;
 }
 

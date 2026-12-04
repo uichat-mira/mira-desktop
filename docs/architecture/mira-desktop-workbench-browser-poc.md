@@ -780,7 +780,7 @@ Welcome → persisted Thread 的 `session-migrated` 只改 Session owner，保�
 
 Modal、Command Palette、Fullscreen Overlay、Critical Dialog 等 React 浮层使用 coordinator 的 occlusion contract 统一 hide / restore。P3.3 只定义该 contract，不把具体 overlay 产品状态硬编码进 Browser Runtime。
 
-Browser coordinator 只消费 `definitionId=browser` 且 `nativeSurface=true` 的 Surface，不把所有 future native surfaces 错当 Browser。P3.4 才注册真正可见的 Browser Provider / Chrome。
+Browser coordinator 只消费 `definitionId=browser` 且 `nativeSurface=true` 的 Surface，不把所有 future native surfaces 错当 Browser。P3.4 在此基础上注册真正可见的 Browser Provider / Chrome，复用 Workbench Home 与 Tab strip。
 ---
 
 ## 17. Browser Security Baseline
@@ -812,7 +812,7 @@ Main 使用双重边界，而不是相信 P3.1 Renderer Controller 的输入校�
 
 `occurrenceId` 不是 security lease。lease 也不是未来 Agent capability；Agent Browser Target Broker 仍属于后续独立合同。
 
-P3.3 已允许受控 lease 进入主窗口 `contentView`，但只有 renderer coordinator 的三轴 Workbench visibility + viewport + occlusion 条件满足时才 present；其它时间保持 hidden/retained。用户可见 Browser Provider / Chrome 仍属于 P3.4。
+P3.3 已允许受控 lease 进入主窗口 `contentView`，但只有 renderer coordinator 的三轴 Workbench visibility + viewport + occlusion 条件满足时才 present；其它时间保持 hidden/retained。P3.4 已接入用户可见 Browser Provider / Chrome，并通过应用级遮挡观察器消费共享浮层合同。
 
 ---
 
@@ -1326,6 +1326,9 @@ Workbench.openSurface("browser")
 ```
 
 而不是在 Chat 页面内增加 showBrowser 特判。
+
+**P3.4 实现落点（2026-12-04）**：`BrowserWorkbenchRegistration` 在应用级 Provider 内注册 Browser Definition；Home 每次打开生成独立 Tab，不建立第二套 Browser Tab strip。Browser Chrome 消费同一 occurrence 的 Controller；URL checkpoint 与页面标题通过 owner-scoped metadata 更新 Workbench read model，包括非当前 Thread；后台、收起或被遮挡页面的 popup 不抢占当前焦点。Browser Preview 使用不可用提示，不申请 native lease。Default profile 仍为本次应用运行内共享的临时 profile，关闭 Tab 不清理 profile，不承诺跨重启恢复。Native overlay observer 识别标准 Modal、Drawer、Radix menu/listbox 和显式 occluder 标记。真实 Electron 纵切可执行 `pnpm smoke:electron:chat:mac --browser-workbench`，验证 DOM/native bounds、表单与 JS heap 保留、实际 Modal 遮挡、popup 新 Tab 和 terminal close。
+
 
 ### P5：触界与 Agent Broker
 

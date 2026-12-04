@@ -12,6 +12,7 @@ const DESKTOP_BROWSER_CHANNELS = Object.freeze({
   back: "desktop-browser:back",
   forward: "desktop-browser:forward",
   reload: "desktop-browser:reload",
+  stop: "desktop-browser:stop",
   present: "desktop-browser:present",
   hide: "desktop-browser:hide",
   state: "desktop-browser:state",
@@ -206,6 +207,8 @@ function createDesktopBrowserHost({
       "did-fail-load",
       (_event, errorCode, errorDescription, _validatedUrl, isMainFrame) => {
         if (!isMainFrame) return;
+        // Chromium ERR_ABORTED is normal for Stop or superseded navigation.
+        if (errorCode === -3) { emitState(record); return; }
         record.error = {
           code: Number.isFinite(errorCode) ? errorCode : "load-failed",
           description:
@@ -363,6 +366,13 @@ function createDesktopBrowserHost({
     return true;
   };
 
+  const stop = (lease) => {
+    const contents = requireRecord(lease).view.webContents;
+    if (!contents.isLoading()) return false;
+    contents.stop();
+    return true;
+  };
+
   const present = (lease, bounds, parentView) => {
     const record = requireRecord(lease);
     const normalized = normalizeBrowserBounds(bounds);
@@ -425,6 +435,7 @@ function createDesktopBrowserHost({
     goBack,
     goForward,
     reload,
+    stop,
     present,
     hide,
     getState,
@@ -493,6 +504,13 @@ function attachDesktopBrowserIpc({ ipcMain, host, getMainWindow }) {
       (event, lease) => {
         authenticate(event);
         return host.reload(lease);
+      },
+    ],
+    [
+      DESKTOP_BROWSER_CHANNELS.stop,
+      (event, lease) => {
+        authenticate(event);
+        return host.stop(lease);
       },
     ],
     [

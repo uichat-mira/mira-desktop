@@ -4,6 +4,7 @@ import net from "node:net";
 import path from "node:path";
 import { createRequire } from "node:module";
 import { fileURLToPath } from "node:url";
+import { smokeBrowserWorkbench } from "./smoke-browser-workbench-flow.mjs";
 
 if (process.platform !== "darwin") {
   throw new Error("Electron Chat macOS smoke requires darwin");
@@ -204,7 +205,7 @@ try {
 
   electronApp = await electron.launch({
     executablePath: electronBinary,
-    args: ["."],
+    args: [".", `--user-data-dir=${path.join(smokeRoot, "electron-user-data")}`],
     cwd: path.join(repositoryRoot, "electron"),
     env: smokeEnv,
   });
@@ -229,6 +230,10 @@ try {
     runtime?.backendUrl !== backendOrigin
   ) {
     throw new Error(`Unexpected desktop runtime: ${JSON.stringify(runtime)}`);
+  }
+
+  if (process.argv.includes("--browser-workbench")) {
+    await smokeBrowserWorkbench(electronApp, page);
   }
 
   await page

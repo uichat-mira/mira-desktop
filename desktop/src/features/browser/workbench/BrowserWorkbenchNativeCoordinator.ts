@@ -6,6 +6,7 @@ import type {
 import {
   BrowserController,
   type BrowserControllerBinding,
+  type BrowserControllerState,
 } from "@/features/browser/core/controller";
 import type { BrowserTabState } from "@/features/browser/core/persistence";
 import type {
@@ -55,6 +56,7 @@ export type BrowserOccurrenceController = Pick<
   | "goBack"
   | "goForward"
   | "reload"
+  | "stop"
   | "rebind"
   | "dispose"
 >;
@@ -63,6 +65,7 @@ export type BrowserOccurrenceControllerConfig = {
   initial?: BrowserTabState;
   initialUrl?: string;
   createBinding: (owner: WorkbenchSurfaceOwner) => BrowserControllerBinding;
+  onState?: (owner: WorkbenchSurfaceOwner, state: BrowserControllerState) => void;
 };
 
 type BrowserControllerFactory = (input: {
@@ -81,6 +84,7 @@ type BrowserNativeRecord = {
   reservation: DesktopBrowserReservation | null;
   controllerConfig: BrowserOccurrenceControllerConfig | null;
   controller: BrowserOccurrenceController | null;
+  unsubscribeController: (() => void) | null;
   controllerAbort: AbortController;
   sessionActive: boolean;
   groupVisible: boolean;
@@ -253,6 +257,11 @@ export class BrowserWorkbenchNativeCoordinator {
     this.scheduleSync(record);
   }
 
+  isPresentable(occurrenceId: string) {
+    const record = this.records.get(occurrenceId);
+    return Boolean(record && this.shouldPresent(record));
+  }
+
   setOccluded(occluded: boolean) {
     if (this.occluded === occluded) return;
     this.occluded = occluded;
@@ -386,6 +395,7 @@ export class BrowserWorkbenchNativeCoordinator {
       controllerConfig:
         this.pendingControllerConfigs.get(owner.occurrenceId) ?? null,
       controller: null,
+      unsubscribeController: null,
       controllerAbort: new AbortController(),
       sessionActive,
       groupVisible:
@@ -453,7 +463,12 @@ export class BrowserWorkbenchNativeCoordinator {
       config: record.controllerConfig,
     });
     record.controller = controller;
+    const publish = () => {
+      if (!record.disposed) record.controllerConfig?.onState?.(record.owner, controller.getSnapshot());
+    };
+    record.unsubscribeController = controller.subscribe(publish);
     controller.start(record.controllerConfig.initialUrl);
+    publish();
     this.notify();
   }
 
@@ -513,6 +528,8 @@ export class BrowserWorkbenchNativeCoordinator {
     this.notify();
 
     const controller = record.controller;
+    record.unsubscribeController?.();
+    record.unsubscribeController = null;
     record.controllerAbort.abort();
     record.controller = null;
     record.controllerConfig = null;

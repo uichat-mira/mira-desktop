@@ -92,6 +92,7 @@ test("preload exposes capability-specific native bridges and no generic IPC pass
     "present",
     "release",
     "reload",
+    "stop",
     "subscribe",
   ]);
 
@@ -114,6 +115,7 @@ test("preload maps named bridges to internal desktop IPC channels", async () => 
   await desktopBrowser.goBack("lease-a");
   await desktopBrowser.goForward("lease-a");
   await desktopBrowser.reload("lease-a");
+  await desktopBrowser.stop("lease-a");
   await desktopBrowser.present("lease-a", {
     x: 10,
     y: 20,
@@ -139,6 +141,7 @@ test("preload maps named bridges to internal desktop IPC channels", async () => 
     [DESKTOP_BROWSER_CHANNELS.back, "lease-a"],
     [DESKTOP_BROWSER_CHANNELS.forward, "lease-a"],
     [DESKTOP_BROWSER_CHANNELS.reload, "lease-a"],
+    [DESKTOP_BROWSER_CHANNELS.stop, "lease-a"],
     [
       DESKTOP_BROWSER_CHANNELS.present,
       "lease-a",

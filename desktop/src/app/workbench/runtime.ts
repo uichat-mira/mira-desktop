@@ -7,6 +7,7 @@ import type {
   WorkbenchSessionView,
   WorkbenchSurfaceDefinition,
   WorkbenchSurfaceInstance,
+  WorkbenchSurfaceOwner,
   WorkbenchTabRecord,
 } from "./types";
 
@@ -555,6 +556,29 @@ export class WorkbenchRuntime {
     }
 
     return instanceId;
+  }
+
+  // Provider-owned semantic metadata. A stale owner cannot modify a newer
+  // occurrence with the same tab identity, including in inactive sessions.
+  updateSurfaceMetadata(
+    owner: WorkbenchSurfaceOwner,
+    patch: Pick<Partial<WorkbenchSurfaceInstance>, "title" | "resourceAddress">,
+  ) {
+    const state = this.store.getState();
+    const active = state.activeSessionId === owner.sessionId;
+    const session = active ? state : this.inactiveSessions.get(owner.sessionId);
+    const instance = session?.instances[owner.instanceId];
+    if (!session || !instance || instance.occurrenceId !== owner.occurrenceId) {
+      return false;
+    }
+    const next = { ...instance, ...patch };
+    if (next.title === instance.title && next.resourceAddress === instance.resourceAddress) {
+      return true;
+    }
+    const instances = { ...session.instances, [owner.instanceId]: next };
+    if (active) this.store.setState({ instances });
+    else this.inactiveSessions.set(owner.sessionId, { ...session, instances });
+    return true;
   }
 
   focusSurface(instanceId: string) {

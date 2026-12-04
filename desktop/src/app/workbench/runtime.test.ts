@@ -14,6 +14,22 @@ const definition = (
 });
 
 describe("WorkbenchRuntime", () => {
+  it("updates metadata for the exact occurrence even in an inactive session, rejecting stale owners", () => {
+    const runtime = new WorkbenchRuntime();
+    runtime.registerSurface(definition("browser"));
+    runtime.activateSession("a");
+    const id = runtime.openSurface("browser", { instanceId: "tab" });
+    const owner = { sessionId: "a", instanceId: id, occurrenceId: runtime.store.getState().instances[id].occurrenceId };
+    runtime.activateSession("b");
+    expect(runtime.updateSurfaceMetadata(owner, { title: "Updated", resourceAddress: "https://example.com/" })).toBe(true);
+    expect(runtime.tabs("a")[0]).toMatchObject({ title: "Updated", resourceAddress: "https://example.com/" });
+    runtime.activateSession("a");
+    runtime.closeSurface(id);
+    runtime.openSurface("browser", { instanceId: id });
+    expect(runtime.updateSurfaceMetadata(owner, { title: "Stale" })).toBe(false);
+    expect(runtime.active()?.title).toBe("BROWSER");
+  });
+
   it("registers two providers and keeps multiple auxiliary instances with one active surface", () => {
     const runtime = new WorkbenchRuntime();
     runtime.registerSurface(definition("alpha", { keepAlive: true }));

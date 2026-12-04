@@ -169,6 +169,10 @@ export class BrowserController
     this.publishSaved();
   }
 
+  stop() {
+    this.command(() => this.page.frame.stop());
+  }
+
   dispose(): Promise<void> {
     if (this.disposal) {
       return this.disposal;
