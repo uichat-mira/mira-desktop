@@ -88,7 +88,13 @@ describe("Browser Workbench product integration", () => {
     expect(screen.getByText("请输入有效的 HTTP(S) 网址。")).toBeInTheDocument();
     expect(bridge.navigate).toHaveBeenCalledTimes(1);
     fireEvent.keyDown(address, { key: "Escape" });
+    expect(address).toHaveValue("example.com");
+    fireEvent.focus(address);
     expect(address).toHaveValue("https://example.com/");
+    fireEvent.change(address, { target: { value: "discard.example" } });
+    fireEvent.blur(address);
+    expect(address).toHaveValue("example.com");
+    expect(bridge.navigate).toHaveBeenCalledTimes(1);
 
     const overlay = document.createElement("div");
     overlay.setAttribute("data-native-surface-occluder", "");
@@ -115,7 +121,7 @@ describe("Browser Workbench product integration", () => {
     expect(bridge.release).not.toHaveBeenCalled();
     act(() => runtime.activateSession(firstSession));
     expect(runtime.active()).toMatchObject({ id: firstId, title: "Updated" });
-    await waitFor(() => expect(screen.getByRole("textbox", { name: "网址" })).toHaveValue("https://example.com/updated"));
+    await waitFor(() => expect(screen.getByRole("textbox", { name: "网址" })).toHaveValue("example.com"));
     expect(bridge.acquire).toHaveBeenCalledTimes(2);
     act(() => runtime.closeSurface(firstId));
     await waitFor(() => expect(bridge.release).toHaveBeenCalledWith("lease:1"));

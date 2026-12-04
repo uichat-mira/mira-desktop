@@ -1327,7 +1327,7 @@ Workbench.openSurface("browser")
 
 而不是在 Chat 页面内增加 showBrowser 特判。
 
-**P3.4 实现落点（2026-12-04）**：`BrowserWorkbenchRegistration` 在应用级 Provider 内注册 Browser Definition；Home 每次打开生成独立 Tab，不建立第二套 Browser Tab strip。Browser Chrome 消费同一 occurrence 的 Controller；URL checkpoint 与页面标题通过 owner-scoped metadata 更新 Workbench read model，包括非当前 Thread；后台、收起或被遮挡页面的 popup 不抢占当前焦点。Browser Preview 使用不可用提示，不申请 native lease。Default profile 仍为本次应用运行内共享的临时 profile，关闭 Tab 不清理 profile，不承诺跨重启恢复。Native overlay observer 识别标准 Modal、Drawer、Radix menu/listbox 和显式 occluder 标记。真实 Electron 纵切可执行 `pnpm smoke:electron:chat:mac --browser-workbench`，验证 DOM/native bounds、表单与 JS heap 保留、实际 Modal 遮挡、popup 新 Tab 和 terminal close。
+**P3.4 实现落点（2026-12-04）**：`BrowserWorkbenchRegistration` 在应用级 Provider 内注册 Browser Definition；Home 每次打开生成独立 Tab，不建立第二套 Browser Tab strip。Browser Chrome 消费同一 occurrence 的 Controller；工具栏采用紧凑导航组、弹性居中地址栏（非编辑态显示 host，编辑态完整 URL）、扩展入口与更多菜单。扩展入口明确未开放扩展运行时；系统浏览器打开与临时 Profile 状态收纳于更多菜单；P5 Agent 入口暂不显示。URL checkpoint 与页面标题通过 owner-scoped metadata 更新 Workbench read model，包括非当前 Thread；后台、收起或被遮挡页面的 popup 不抢占当前焦点。Browser Preview 使用不可用提示，不申请 native lease。Default profile 仍为本次应用运行内共享的临时 profile，关闭 Tab 不清理 profile，不承诺跨重启恢复。Native overlay observer 识别标准 Modal、Drawer、Radix menu/listbox 和显式 occluder 标记。真实 Electron 纵切可执行 `pnpm smoke:electron:chat:mac --browser-workbench`，验证 DOM/native bounds、表单与 JS heap 保留、实际 Modal 遮挡、popup 新 Tab 和 terminal close。
 
 
 ### P5：触界与 Agent Broker
