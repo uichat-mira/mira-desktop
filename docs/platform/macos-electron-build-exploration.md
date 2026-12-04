@@ -71,7 +71,7 @@ build-dist.js --mac
 mira-clipper-ext: prod                      -> 打包扩展（跨平台）
 mira-clipper-ext: native:build              -> 编译 Native Host ①OS 阻塞
 writeAppMetaJsons / generateDesktopIcons    -> 跨平台
-prepare/archive:local-model-packs           -> 仅当配置了 LOCAL_MODEL_* 时
+[historical] prepare/archive:local-model-packs -> DSK-023 已退役，不是当前构建步骤
 generateReleaseTestReports                  -> 纯 JS，跨平台
 internal:build:desktop                      -> 纯 JS/TS，跨平台
 internal:build:server                       -> esbuild + native 复制 ②架构阻塞

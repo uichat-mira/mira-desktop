@@ -66,7 +66,6 @@ Universal Read 当前只存在 canonical `read / list / glob / grep` executable 
 
 - Managed Computer Use browser tools；
 - Attached Browser tools；
-- `codebase_explore`；
 - 已连接且符合条件的 external MCP projected tools；
 - 其他运行时按真实服务状态注册或过滤的能力。
 
@@ -92,7 +91,6 @@ grep
 当前真实 Agent exposure 中：
 
 - canonical Universal Read 只暴露 `read / list / glob / grep`；
-- `codebase_explore`：独立 Code / Work Context 能力，不属于 Universal Read；
 
 ### `read`
 
@@ -156,16 +154,7 @@ grep   content query   -> matching content locations
 
 它们追求首选意图清晰，不追求为了“绝对互斥”而削弱能力。
 
-### `codebase_explore`
-
-用于代码架构、关系、调用链和影响面探索：
-
-- 原生 CodeGraph 命令留在 wrapper 内；
-- 候选会回到当前 workspace 做 source verification；
-- 已核验 excerpt 可以进入 retrieval Evidence；
-- provider 不可用时工具仍存在，并返回结构化 degraded / fallback signal。
-
-它不是 Universal Read，也不是第二个 Planner。
+代码架构与调用链调查使用通用 list/glob/grep/read，按明确目标补充原始代码证据。AGT-074 已退役 CodeGraph 专属工具和运行时。
 
 ## 4. 当前公共 Edit 面
 
@@ -260,8 +249,7 @@ primitive 结果统一进入 `file_mutation` Evidence。旧 `write_file / replac
 约束：未配置有效的 Tavily / SearXNG provider 时，
 `server/src/harness/web-search-readiness.ts` 将其标记不可用，由
 `server/src/harness/exposure-core/filters.ts` 在暴露前过滤。
-所以“Registry 有工具”不等于“Mobile 远程目录可发现”；这里的
-`news_search` 也不会自动替代公网搜索。
+所以“Registry 有工具”不等于“Mobile 远程目录可发现”。
 
 ### `web_fetch`
 
@@ -281,16 +269,6 @@ primitive 结果统一进入 `file_mutation` Evidence。旧 `write_file / replac
 - `sideEffect = network`，definition 当前 `requiresApproval = false`。
 
 `web_fetch` 不会因为页面依赖 JavaScript 或登录状态而自动升级为浏览器自动化；Attached / Managed Browser 仍是独立能力面。
-
-### `news_search`
-
-- 查询本地 News Hub 已收集缓存；
-- 使用关键词、向量、融合与 rerank；
-- 不等于实时公网搜索；
-- 默认 4 条，限幅 1–10；
-- `sideEffect = none`，不需要审批。
-
-不得再根据用户措辞把 `web_search` 偷换成 `news_search`，反之亦然。
 
 ## 6. Terminal 是完整 Host Runtime
 
@@ -398,18 +376,7 @@ browser_attached_transfer
 
 Managed Browser 和 Attached Browser 不能混写成同一个 session contract。
 
-## 8. Mail、GitHub 与问策
-
-### `mail_query`
-
-- 查询当前 authenticated user 的邮件缓存、过滤条件、正文与分页；
-- definition 当前 `requiresApproval = false`；
-- `sync=none` 只查缓存；
-- `sync=if-stale` 按条件同步；
-- `sync=force` 会在工具执行内部要求 explicit approval；
-- 返回内容会限幅并排除敏感字段。
-
-这说明 **静态 metadata 不是所有动态审批条件的完整表达**。工具内部仍可针对具体 operation 抛出 approval requirement。
+## 8. GitHub 与问策
 
 ### GitHub
 
@@ -492,12 +459,23 @@ External MCP projected tool：
 ### Remote MCP outlet
 
 Desktop 另有面向已授权 Mobile 的受控标准 MCP Server：`POST /mcp`。它复用
-`remote-tool-gateway` 的同一 `agent_intent` exposure、runtime readiness 与
-Remote V1 设备/Cloud Host Grant 准入，不新建 Tool Registry 或执行链。可选
-`mira://service/mira-desktop/capabilities` Resource 只引用同一 `tools/list`
-中的真实工具；无 authored capability group 时按普通 MCP 扁平工具降级。
-Remote V1 工具路由仍保留，尚未完成受支持消费者 cutover。完整合同见
-[`remote-access/desktop-mcp-server-v1.md`](remote-access/desktop-mcp-server-v1.md)。
+`remote-tool-gateway` 的同一套核心准入投影（authored core capability
+profiles：Workspace Lookup / Workspace Edit / Web / Browser / Terminal
+Execution）、runtime readiness 与 Remote V1 设备/Cloud Host Grant 准入，不新建
+Tool Registry 或执行链。核心标记同时投影为 `/mcp/tools` 的
+`coreCapability`，供 Desktop 能力页面显示「核心」；普通注册但非核心的 Tool
+（GitHub、问策、Attached Browser、External MCP 等）不会
+仅因注册或 Agent Access 进入远程目录。`editFacade: "all"` 避免 `apply_patch`
+被第二套展示筛选排除；具体执行仍走既有 Policy / exact-call Approval。
+可选 `mira://service/mira-desktop/capabilities` Resource 只引用同一
+`tools/list` 中的真实工具；无 authored capability group 时按普通 MCP 扁平工具
+降级。官方 Cloud MCP 的 workspace-bound 调用还需携带线程上下文；首次实际获准
+执行才惰性创建该线程的独立工作空间，显式结束只停止所属执行并保留成果，Direct
+路径保持原有执行语义。Remote V1 工具路由仍保留，尚未完成受支持消费者
+cutover。完整合同见
+[`remote-access/desktop-mcp-server-v1.md`](remote-access/desktop-mcp-server-v1.md)
+与
+[`remote-access/remote-thread-workspace-v1.md`](remote-access/remote-thread-workspace-v1.md)。
 
 ## 10. WenShu / Skill-private Runtime 不属于普通 Tool Exposure
 
@@ -616,7 +594,6 @@ toolId + inputHash
 `requiresApproval` metadata 不是唯一来源：
 
 - GitHub 远程写操作；
-- `mail_query sync=force`；
 - 其他 operation-specific runtime requirement；
 
 可以在具体 invocation 中提出额外审批。
@@ -648,7 +625,7 @@ Harness result
   -> Generate
 ```
 
-CodeGraph verified retrieval 会走 retrieval Evidence；普通工具、Mail、GitHub、Browser、External MCP 等走 tool execution Evidence。
+知识库检索走 retrieval Evidence；普通工具、GitHub、Browser、External MCP 等走 tool execution Evidence。
 
 ## 15. 当前明确没有
 
@@ -662,7 +639,6 @@ CodeGraph verified retrieval 会走 retrieval Evidence；普通工具、Mail、G
 - 所有 network 调用都静态要求审批；
 - Terminal 被严格限制在 workspace 内；
 - 当前已经有强隔离 sandbox；
-- CodeGraph 仍停留在 docs-only plan；
 - External MCP 安装后自动获得 Agent Access；
 - `delegate_task` 是 Harness Tool；
 - Skill-private Runtime 是第二个 Harness。

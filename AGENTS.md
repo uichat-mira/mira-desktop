@@ -61,7 +61,7 @@ If other docs, comments, or legacy files still mention `UI Chat RAG Tester`, tre
 1. Development renderer requests must use `/api/xxx`.
 2. `/api` is only the Vite proxy prefix.
 3. Backend routes never include `/api`, in development or production.
-4. Production renderer requests use `window.desktopApi.backendUrl` directly.
+4. Production renderer requests use the shared request/runtime adapter; feature code must not read preload globals directly.
 5. Backend host and port come from `runtime.config.cjs`; do not duplicate numeric ports in code.
 6. Backend should bind to a local host only, not a public network interface.
 

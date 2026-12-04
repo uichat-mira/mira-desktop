@@ -1,7 +1,6 @@
 /**
  * 上下文准备节点：收集线程消息、可用工具、策略允许的自动工具列表和按需 Skill 语义。
  */
-import { reconcileCodeGraphHarnessCapability } from "@/harness/codegraph-capability";
 import {
   createMainAgentCapabilityScope,
   projectAgentCapabilityView,
@@ -454,7 +453,6 @@ export const prepareContextNode = async (
     summary: "正在读取线程上下文、可用工具和任务 Skill",
   });
 
-  reconcileCodeGraphHarnessCapability();
   const wenshuCapabilityState = reconcileWenshuOfficeHarnessCapabilities();
   const externalExpertAvailable = externalExpertService.isAgentAvailable(state.userId);
 
@@ -788,7 +786,6 @@ export const prepareContextNode = async (
       skillToolExposureMutation: false,
       wenshuRuntimePackAvailable: wenshuCapabilityState.runtimePackAvailable,
       wenshuRegisteredCapabilityIds: wenshuCapabilityState.registeredCapabilityIds,
-      codebaseExploreExposed: toolExposure.exposedTools.includes("codebase_explore"),
       externalExpertAvailable,
       capabilityResolutionPath: matcherResult.resolution?.path ?? null,
       capabilityResolutionModelCalls:

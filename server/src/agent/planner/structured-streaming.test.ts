@@ -7,15 +7,15 @@ describe("streamed planner structured output", () => {
   it("extracts the public reason while the structured JSON is still streaming", () => {
     expect(
       extractPlannerVisibleThought(
-        '{"type":"use_tool","reason":"正在检查 CodeGraph 当前工作区绑定',
+        '{"type":"use_tool","reason":"正在检查当前工作区文件',
       ),
-    ).toBe("正在检查 CodeGraph 当前工作区绑定");
+    ).toBe("正在检查当前工作区文件");
 
     expect(
       extractPlannerVisibleThought(
-        '{"type":"use_tool","reason":"正在检查 CodeGraph 当前工作区绑定，接下来确认 manager 创建路径。","query":null',
+        '{"type":"use_tool","reason":"正在检查当前工作区文件，接下来确认 manager 创建路径。","query":null',
       ),
-    ).toBe("正在检查 CodeGraph 当前工作区绑定，接下来确认 manager 创建路径。");
+    ).toBe("正在检查当前工作区文件，接下来确认 manager 创建路径。");
   });
 
   it("strips strict-schema synthetic null fields from streamed tool args before Harness validation", () => {

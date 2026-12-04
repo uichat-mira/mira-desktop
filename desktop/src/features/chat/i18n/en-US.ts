@@ -56,12 +56,6 @@ const chatPending = {
         newConversation: "Start New Conversation",
         untitledConversation: "New Conversation",
       },
-      models: {
-        llm: "Unconfigured LLM",
-        task: "Unconfigured Task",
-        embedding: "Unconfigured Embedding",
-        rerank: "Unconfigured Rerank",
-      },
       welcome: {
         titlePrefix: "From documents to",
         titleHighlight: " answers",

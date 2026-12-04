@@ -182,7 +182,7 @@ describe("resolveHarnessCapabilityProfiles", () => {
     ]);
   });
 
-  it("maps web, local news, and mail research to distinct governed tools", () => {
+  it("maps public web research to its governed tool", () => {
     const profiles = resolveHarnessCapabilityProfiles([
       {
         id: "web_search",
@@ -195,35 +195,11 @@ describe("resolveHarnessCapabilityProfiles", () => {
         tags: ["search", "web"],
         capabilities: { sideEffect: "network", requiresApproval: false },
       },
-      {
-        id: "news_search",
-        title: "News Search",
-        description: "local news search",
-        domain: "web_search",
-        source: "internal",
-        mode: "sync",
-        inputSchema: {},
-        tags: ["news", "local-news"],
-        capabilities: { sideEffect: "none", requiresApproval: false },
-      },
-      {
-        id: "mail_query",
-        title: "Mail Query",
-        description: "mail",
-        domain: "mail",
-        source: "internal",
-        mode: "sync",
-        inputSchema: {},
-        tags: ["mail"],
-        capabilities: { sideEffect: "network", requiresApproval: false },
-      },
     ]);
 
     expect(profiles).toEqual(
       expect.arrayContaining([
         expect.objectContaining({ id: "web", preferredToolId: "web_search" }),
-        expect.objectContaining({ id: "news_research", preferredToolId: "news_search" }),
-        expect.objectContaining({ id: "mail_reading", preferredToolId: "mail_query" }),
       ]),
     );
   });

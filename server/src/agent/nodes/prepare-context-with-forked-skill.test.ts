@@ -84,13 +84,13 @@ describe("prepareContextWithForkedSkillAgentNode", () => {
         exposedTools: [
           "read",
           "terminal",
-          "codebase_explore",
+          "grep",
           "edit",
         ],
         toolMeta: [
           { toolId: "read", title: "Read", description: "read" },
           { toolId: "terminal", title: "Terminal", description: "run" },
-          { toolId: "codebase_explore", title: "Explore", description: "explore" },
+          { toolId: "grep", title: "Explore", description: "explore" },
           { toolId: "edit", title: "Edit", description: "edit" },
         ],
       },

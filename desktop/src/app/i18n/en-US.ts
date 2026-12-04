@@ -76,30 +76,64 @@ const app = {
           name: "Notion",
           description: "Connect a Notion workspace and manage pages, databases, and knowledge sync."
         },
-        mailCenter: {
-          name: "Mail Center",
-          description: "Configure mail accounts and browse and manage messages."
-        },
-        newsHub: {
-          name: "News Hub",
-          description: "Manage sources, browse news, and search articles."
-        },
         touchRealm: {
           name: "Touch Realm",
           description: "Connect your current Chrome, authorize the extension, and use browser actions and clipping."
         },
-        codeGraph: {
-          name: "CodeGraph",
-          description: "Review code indexing capabilities, runtime requirements, and configuration."
-        }
       }
+    },
+    workbench: {
+      title: "Workbench",
+      browser: {
+        title: "Browser",
+        entry: "Browse the web in Workbench",
+        unavailable: "Built-in browser requires Electron desktop.",
+        starting: "Starting browser…",
+        back: "Back",
+        forward: "Forward",
+        reload: "Reload",
+        stop: "Stop loading",
+        external: "Open in system browser",
+        navigation: "Browser navigation",
+        extensions: "Extensions",
+        extensionsUnavailable: "Browser extensions are not supported yet",
+        manageExtensions: "Manage extensions",
+        comingLater: "Not available yet",
+        more: "More browser actions",
+        profileEphemeral: "Not retained after restart",
+        externalFailed: "Could not open the system browser.",
+        profile: "Default temporary session",
+        profileHint: "Shared for this app run; closing a tab does not clear the session. Not retained across restarts.",
+        address: "Address",
+        placeholder: "Enter a URL and press Enter",
+        invalidAddress: "Enter a valid HTTP(S) URL.",
+        loading: "Loading…",
+        crashed: "Page renderer stopped.",
+        failed: "Browser error: {{error}}",
+        retry: "Try reloading or entering a new URL.",
+        empty: "Enter an address to start browsing.",
+      },
+      tabs: {
+        label: "Workbench tabs",
+        new: "New workspace surface",
+        close: "Close {{name}}",
+      },
+      start: {
+        title: "Start",
+        more: "More",
+        empty: "No entries are available yet",
+        emptyHint: "New workspace surfaces will appear here when they are connected.",
+        open: "Open {{name}}",
+      },
+      empty: "No auxiliary surface is open.",
+      showAuxiliary: "Show auxiliary workspace",
+      hideAuxiliary: "Hide auxiliary workspace",
     },
     navigation: {
       home: "Home",
       forge: "Forge",
       remoteAccess: "Remote connection",
       cloudAccount: "Cloud Account",
-      dashboard: "Workbench",
       extensions: "Extensions",
       capabilities: "Capabilities",
       connectors: "Connectors",

@@ -87,7 +87,6 @@ Historical、Archived、Superseded、Deprecated、Completed，以及 `archive/` 
 
 ## 当前模块入口
 
-- [[dashboard/README]]：Mira 工作台天气 Widget 数据契约；
 - [[PROVIDER_CURRENT_TRUTH]]：Provider、模型角色与调用总真相；
 - [[provider/FIRST_MODEL_SETUP]]：第一次模型配置；
 - [[provider/README]]：Provider 模块阅读入口；
@@ -120,6 +119,7 @@ Historical、Archived、Superseded、Deprecated、Completed，以及 `archive/` 
 - [[microapp/README]]：MicroApps Hub、Integration binding、Studio 与领域 Runtime 入口；
 - [[chat/README]]：Chat 与 Agent UI 入口；
 - [[remote-access/desktop-mcp-server-v1]]：Desktop 标准 MCP Server 出口、认证/scope、能力 Resource、审批与 Direct/Relay 传输矩阵；
+- [[remote-access/remote-thread-workspace-v1]]：官方 Cloud MCP 线程上下文、按需独立工作空间、稳定审批目标与显式线程结束合同；
 - [[remote-access/push-broker-v1]]：Push Broker V1 独立服务、身份授权、event ingest 与 Relay 边界；
 - [[remote-access/host-notification-outbox-v1]]：Host canonical notification eligibility、durable outbox、binding 与 Broker delivery；
 - [[build/README]]：当前三平台构建、测试报告、正式发布与分发合同；

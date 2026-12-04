@@ -2,7 +2,7 @@
 
 Status: Current
 Owner: runtime
-Last verified: 2026-11-24
+Last verified: 2026-12-03
 Layer: raw-source
 Module: Develoments
 Feature: RuntimeArchitecture
@@ -16,6 +16,7 @@ Related:
   - chat-agent-fast-review-2026-06-27.md
   - mcp-marketplace-agent-integration.md
   - multi-agent-execution-truth.md
+  - mira-desktop-workbench-browser-poc.md
 
 ## 单点真相范围
 
@@ -43,6 +44,56 @@ Related:
 | Database | SQLite (`better-sqlite3`) |
 | Workspace | pnpm workspace |
 
+## Desktop Window Shell
+
+Electron Main 持有桌面窗口 Chrome 的平台事实，不由 renderer 模拟系统窗口按钮。
+
+当前实现：
+
+- macOS 使用 `titleBarStyle: "hiddenInset"` + `trafficLightPosition` 保留原生 traffic lights；可交互窗口控件进入各自 Header 的明确 `no-drag` seat，不以 fixed overlay 覆盖 drag geometry；各 Surface 在顶部保留局部 traffic-light clearance；
+- Windows 使用 `titleBarStyle: "hidden"` + `titleBarOverlay` 保留原生 Window Controls Overlay；App Shell 持有唯一一条全宽顶部 drag band，右侧保留系统最小化 / 最大化 / 关闭按钮，品牌区与业务 Surface 均为普通内容区，不再承担窗口拖拽；
+- Windows 顶部 drag band 与应用内容之间使用主题 border token 绘制底部分隔线；
+- Browser Preview 不创建 native window chrome；
+- `AppNavigationRail`、Context Sidebar、Workspace 与 UChat runtime ownership 不因窗口 Chrome 改造而改变。
+
+这层只定义窗口壳与平台窗口控制边界。Workbench Runtime 已完成 P2 基础，P3.1 Browser Core 与 P3.2 Main Browser Host 已建立；Native Presentation、可见 Browser Provider 与 Agent Browser capability 仍属于后续 P3–P5，见 `mira-desktop-workbench-browser-poc.md`。
+
+当前 macOS 与 Windows dev runtime 均已用于 Window Shell 实机验证。Windows 已验证原生 WCO 呈现与平台布局分流；如发布验收要求逐项证明 minimize / maximize / restore / Snap 等原生行为，仍需单独记录对应 Windows runtime smoke 证据。
+
+## App Shell
+
+- `AppNavigationRail` 持有一级产品导航；Chat / Settings 的 Context Sidebar 由各自 workspace 提供内容。
+- `WorkspaceShell` 只拥有布局与内容插槽；Context Sidebar track 宽度来自 `--mira-context-sidebar-width`，Sidebar 自身填满 track。品牌行与 UChat 标题 / 内容偏移共享 `--mira-workspace-header-height`。Chat 与 Settings 保留各自已有的 surface 样式。
+- `SettingsNavigation` 持有 Settings 路由导航，不进入通用 WorkspaceShell；返回聊天使用现有一级导航。
+- `ChatApplicationStateBoundary` 持有已登录应用级 `AppChatRuntimeProvider`。Chat / Settings view 可随路由卸载，不改变同一 session 内的 Thread、Draft 或 Run 生命周期，参见 `../uchat.md`。
+
+## Workbench Runtime
+
+当前 P2 Runtime 已建立应用会话级 Workbench 状态边界：
+
+- `SurfaceDefinition` 描述可注册能力，`SurfaceInstance` 表示一次具体打开实例，`SurfaceGroup` 持有实例顺序与 active identity；
+- 当前只有 `auxiliary` Group；一个 Definition 可产生多个 Instance。`instanceId` 只承担 Workbench Tab identity；每次真正 open 会分配独立 `occurrenceId` 作为该次打开的 lifetime identity，同一 `instanceId` close 后重开必须得到新的 occurrence；Provider 可为实例提供独立 `resourceAddress` 作为语义资源/target identity。Workbench 将该地址视为 opaque value，不从 `payload` 或 `instanceId` 推导，也不按地址做全局 Tab 去重；
+- Chat 继续作为既有 Primary，不强行注册成 Provider；Chat workspace 通过 `WorkbenchSurfaceHost` 只渲染当前 active auxiliary instance；
+- Application session 内建一个 `workbench-home:root` Home Surface：`keepAlive=true`、`closable=false`，默认作为 auxiliary Group 的 active instance 但保持隐藏；首次打开 Workbench 直接进入「开始」，而不是空容器；
+- Surface Definition 可声明 `entry`（title / description / icon / order / optional stable instanceId）。Workbench Home 从 Registry 动态读取 entry，不硬编码 Browser / File / Git 等业务类型；未来 Provider 注册后即可自动出现在启动页；
+- auxiliary Group 隐藏时保持原有 Single 布局，显示时使用 Split-right。辅助区默认 420px、最小目标 320px、最大不超过当前 Workbench 宽度的 50%，分隔条支持指针和键盘调整；
+- P2.1 将 `instanceIds[] + activeSurfaceId` 显式呈现为 Chrome 式 Workbench Tab Strip：固定「开始」Tab 不可关闭，普通 SurfaceInstance 各占一个 Tab，`+` 回到「开始」；关闭 active Tab 优先切到右邻，无右邻时回到左邻；
+- Chat Header 右上角提供 Workbench toggle，作为 app-owned `HeaderCorner` slot 渲染在明确的 `no-drag` seat；Workbench 收起时入口位于 Chat Header，展开后收起控件进入 Tab Strip 右侧。toggle 只渐变显隐 auxiliary Group，不关闭 Tabs / SurfaceInstance；
+- `keepAlive` 目前只控制**当前 mounted Workbench Session 内**的 React body：同一 Session 切 Tab 时 keepAlive instance 保留挂载，非 keepAlive instance 可卸载。它不是跨 Thread 的资源生命周期真相；Session 切换导致的 React unmount 不等于 Surface dispose；
+- Workbench Runtime 与 UChat Runtime 都由登录应用 session 持有，路由切换不重建；身份变化会重建并清理旧 Workbench；
+- P2.2 在同一个应用级 Workbench Runtime 内按 Chat Thread 隔离 Workbench Session。当前 Thread 的 `instances / activeSurfaceId / visible / width` 存在 Zustand store，非当前 Thread 以 Runtime 内存 snapshot 保留；切回 Thread 时原样恢复；Surface Definition / Provider 注册仍是应用级，不复制到各 Thread；
+- P2.3 第一轮为 Workbench 增加稳定只读观察面：`view(sessionId?)`、`tabs(sessionId?)`、`active(sessionId?)`。这些接口既能读取当前 Thread，也能读取仍在后台运行的已知 Thread Session；返回 `WorkbenchSessionView / WorkbenchTabRecord`，只包含 `sessionId / activeTabId / id / kind / title / resourceAddress`，不暴露 Provider `payload`、Zustand store 或布局内部结构。它是线程工作环境的语义 read model，不是 capability/permission contract；
+- P2.3 第二轮建立正式 lifecycle contract：`subscribeLifecycle()` 发出 Session activate/deactivate/migrate、Surface open/activate/deactivate/dispose 与 Group show/hide 事件。Thread Session 切换只 deactivate/activate Session，**不会** dispose 其 Surface；Welcome 首次发送迁移为 `session-migrated`，不经过 destroy/recreate；只有 close、session reset/discard、provider unregister、runtime dispose 才产生 terminal `surface-disposed`。第三轮收口将 owner 修正为 `{ sessionId, instanceId, occurrenceId }`：`instanceId` 可在关闭后复用，而 `occurrenceId` 在一次打开生命周期内稳定、重开必换，因此 terminal dispose 不会被后续同名 Tab“复活”。`surface-activated` 只表示“在所属 Session 内被选中”，不等于全局可见；Native Surface 的实际 present 条件是 active Session × shown Group × active Surface。当前 lifecycle stream 是 edge-only，P3 首个 Native coordinator 必须在 native Surface 可打开前订阅；若未来允许晚挂载，则应增加显式 bootstrap snapshot，而不是从 React/UI mount 状态反推资源寿命；
+- Welcome（`activeThreadId=null`）使用独立 transient Workbench Session。用户点击已有 Thread 时先预切到目标 Session，再由 UChat hydrate；Welcome 首次发送创建新 Thread 时，当前 Workbench Session 迁移到新 Thread，避免发送瞬间丢失 Tabs；重新进入“新对话”会创建干净 Welcome Workbench；
+- P2.2 只保证当前登录应用会话内的线程级恢复，不做跨应用重启的 durable Tab restore；持久化恢复仍属于后续 Restore 能力；
+- P3.1 已建立 carrier-neutral Browser Core（`desktop/src/features/browser/core`）：`BrowserController` 负责地址校验、命令、occurrence lifetime 与 Session binding rebind；`BrowserFrame` 负责 live navigation state；`BrowserPresentation` 只负责 native bounds 的 present/hide；`BrowserTabState` 只保存可恢复 checkpoint。该层不依赖 Electron、IPC、Workbench Session、lease 或 DOM，也尚未注册任何可见 Browser Surface；
+- P3.2 已建立 Electron Main Browser Host：每个页面由 Main 创建 sandboxed `WebContentsView`，所有页面共享本应用进程内随机、非持久 `default` Browser profile；Renderer 只通过 `window.desktopBrowser` 的 capability-specific bridge 持有 Main-issued lease 与 display-safe state，不获得 partition、`webContents.id` 或 generic IPC；正常业务消费者再经 `desktop/src/shared/platform/desktopBrowser.ts` 访问该 bridge。Main 对导航 / redirect / popup 重新校验 HTTP(S) target，permission check/request、download、HTTP auth 默认 fail closed；popup 只转成 lease-scoped open-request 事件。lease 与 Workbench `occurrenceId` 明确分离；
+- P3.3 已建立 Native Presentation + Workbench lifecycle integration：Main Browser Host 新增 lease-scoped `present(bounds)` / `hide()`，present 将 Main-owned WebContentsView attach/reorder 到当前 BrowserWindow `contentView`、设置 DIP bounds 并 show；hide 只 `setVisible(false)`，不会 detach 或 destroy；terminal `release` 才 removeChildView + close。Renderer 的 `BrowserWorkbenchNativeCoordinator` 只为 `definitionId=browser` 的 native Surface 建立 occurrence → lease binding，并按 active Session × shown Group × active Surface × requested viewport × !occluded 决定 present/hide；Thread 切换、collapse、Tab 切换均 retain lease，Welcome → persisted Thread migration 保持同一 occurrence/lease；
+- P3.3 同时提供 `DesktopBrowserFrame` carrier adapter，把 lease 的 display-safe native state 投影为 P3.1 `BrowserFrame`；`BrowserController` 本身也由 Workbench occurrence coordinator 持有，而不是由 React Surface mount 持有：Browser Provider 后续只 bind/rebind `initialUrl / checkpoint / createBinding(owner)`，Thread/route 导致 React body 卸载不会 dispose Controller。Frame dispose 只退订 state/open-request，lease release 仍由 Workbench occurrence coordinator 唯一负责；`BrowserNativeViewport` 将 renderer `getBoundingClientRect()` 投影为 BrowserWindow content coordinates，并监听 resize/scroll/transition；
+- P3.4 在应用级 Workbench Registry 注册 Browser Provider，Home launcher 创建独立 Browser Tab；地址栏、前进后退、刷新/停止、系统浏览器打开、错误与临时 Profile 状态均由 React Chrome 消费 occurrence-owned Controller。Provider 通过 owner-scoped metadata 写入更新当前及后台 Session 的 title/resourceAddress；过期 occurrence 无权更新新 Tab。仅前台可呈现 Browser 的安全 popup request 可开新 Tab。Browser Preview 明确不可用，不模拟 native target。共享 Modal、Drawer、Radix menu/listbox 和显式 occluder 标记消费遮挡合同。P3.4 不接 Agent、触界或跨重启恢复；
+
+P2 的核心命名不使用 `RightSidebar` / `RightPanel`；split-right 只是当前 Placement 呈现，不是 Runtime 的永久结构约束。
+
 ## 运行时边界
 
 当前项目是一个“桌面壳层 + 本地 backend”的结构。
@@ -60,7 +111,7 @@ renderer 不应直接持有 native 或 Node 级能力真相。
 - 开发态 renderer 请求使用 `/api/...`
 - `/api` 只是 Vite proxy 前缀
 - backend route 本身不带 `/api`
-- 生产态 renderer 通过 `window.desktopApi.backendUrl` 访问 backend
+- 生产态 renderer 通过 shared request/runtime adapter 访问 backend；Electron base URL 来自 `window.desktopRuntime.backendUrl`
 - backend host / port 统一来自 `runtime.config.cjs`
 
 ## 进程模型
@@ -124,7 +175,7 @@ Electron 使用平台原生的 `node-runtime/` staging 输入（Windows 为 `nod
 - 模型调用前的上下文预算与审计应由 backend runtime 统一处理
 - Main Agent、forked Skill Agent、private Runtime、审批恢复和 Parent recovery 的当前合同见 `multi-agent-execution-truth.md`
 
-当前构建链支持 Windows x64、macOS Intel x64 与 Apple Silicon arm64，三平台 dev 安装包均已构建成功。Windows 保持既有正式发行基线；macOS DMG 尚未完成 Developer ID 签名、公证及当前候选包的干净机安装启动验收，不等同于已完成正式发行。构建与发布合同以 [Build](../build/README.md) 为准。Electron 开发态对 renderer 暴露宿主
+当前构建链支持 Windows x64、macOS Intel x64 与 Apple Silicon arm64，2026-11-24 的三平台 dev 安装包均已构建成功（历史构建证据，不代表当前提交的全平台验收）。Windows 保持既有正式发行基线；macOS DMG 尚未完成 Developer ID 签名、公证及当前候选包的干净机安装启动验收，不等同于已完成正式发行。构建与发布合同以 [Build](../build/README.md) 为准。Electron 开发态对 renderer 暴露宿主
 `process.platform`，已验证 `win32` 与 `darwin`。
 
 工作空间根目录由 backend 按宿主平台校验：Windows 接受盘符绝对路径或

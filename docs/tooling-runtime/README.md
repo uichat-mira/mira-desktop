@@ -17,7 +17,7 @@ related:
 
 # Tool 运行时总览
 
-> 这页是 Tool 模块的阅读入口。当前工具面、暴露、审批和 CodeGraph 状态以 [[TOOL_CURRENT_TRUTH]] 为准。
+> 这页是 Tool 模块的阅读入口。当前工具面、暴露、审批以 [[TOOL_CURRENT_TRUTH]] 为准。
 
 ## 推荐阅读顺序
 
@@ -57,12 +57,12 @@ Registry
 
 ### Read
 
-- `read_discover`
+- `read`
+- `list`
+- `glob`
 - `grep`
-- `read_open`
-- `codebase_explore`
 
-旧 `read_list / read_locate / read_extract / read_slice / read` 是内部 primitive 或兼容面，不进入当前 Agent exposure。
+旧 `read_discover / read_open / read_list / read_locate / read_extract / read_slice` 是内部 primitive 或兼容面，不进入当前 Agent exposure。
 
 ### Edit
 
@@ -76,7 +76,6 @@ Registry
 ### Search
 
 - `web_search`：公共互联网，Tavily / SearXNG 由受信任配置选择；
-- `news_search`：本地 News Hub 缓存，不是实时公网搜索。
 
 ### Terminal
 
@@ -90,7 +89,6 @@ Registry
 
 - Managed Computer Use：`browser_observe / browser_act / browser_assert`；
 - Attached Browser：`browser_attached_look / browse / act / transfer`；
-- Mail：`mail_query`；
 - GitHub：`github_repository / issue / pull_request / actions`；
 - External Expert：`ask_external_expert`，仅连接真实可用时暴露；
 - External MCP：`mcp:<serverId>:tool:<toolName>`，需要连接、discovery 和 Agent Access；
@@ -118,21 +116,13 @@ public eligible tools > 20
 
 公开 Edit、Terminal、Browser act/transfer 与 External MCP 具有明确审批要求。
 
-GitHub 远程写、Mail force sync 等还会按具体 operation 动态要求审批。
+GitHub 远程写等还会按具体 operation 动态要求审批。
 
 当前 core matcher 实际使用 `toolId + inputHash`，而 settled exact-invocation 目标还包含 `toolCallId`。这是已知实现漂移，详见 [[TOOL_CURRENT_TRUTH]]。
 
-## CodeGraph 当前状态
+## 代码探索
 
-`codebase_explore` 已经是当前公共 Read 工具，不再是 docs-only plan：
-
-- 常驻稳定工具 id；
-- provider / runtime 由 CodeGraph Studio 配置；
-- Agent workspace 拥有实际 runtime context；
-- 原生结果必须经过 workspace source verification；
-- 不可用时返回 structured degraded / fallback signal。
-
-旧的 benchmark、spike、wrapper 与 implementation plan 已转入历史归档，保留它们用于解释演进。
+AGT-074 已退役 CodeGraph，使用通用 Read 工具完成代码探索。
 
 ## 历史与施工资料
 

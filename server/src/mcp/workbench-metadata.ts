@@ -1,4 +1,5 @@
 import type { ToolDefinition } from "./core/definitions.js";
+import { resolveCoreCapabilityToolIds } from "../harness/core-capability-scope.js";
 import { resolveHarnessCapabilityProfiles } from "../harness/profiles/resolver.js";
 
 type WorkbenchPresentation = Omit<
@@ -146,7 +147,6 @@ const DEFAULT_ARGS: Record<string, Record<string, unknown>> = {
   apply_patch: { patchText: "*** Begin Patch\n*** End Patch\n" },
   web_search: { queries: [""] },
   web_fetch: { url: "" },
-  news_search: { query: "" },
   github_repository: {
     operation: "get",
     repository: "owner/repository",
@@ -201,6 +201,7 @@ export const withWorkbenchMetadata = (
     string,
     { groupId: string; presentation: WorkbenchPresentation }
   >();
+  const coreToolIds = resolveCoreCapabilityToolIds(ownershipDefinitions);
 
   for (const profile of resolveHarnessCapabilityProfiles(ownershipDefinitions)) {
     if (!profile.workbench) {
@@ -223,6 +224,7 @@ export const withWorkbenchMetadata = (
     const ownership = explicitOwnership.get(definition.id);
     return {
       ...definition,
+      ...(coreToolIds.has(definition.id) ? { coreCapability: true } : {}),
       workbench: {
         groupId: ownership?.groupId ?? definition.domain,
         ...(ownership?.presentation ??

@@ -1,0 +1,156 @@
+// @vitest-environment jsdom
+import "@/shared/i18n";
+import { act, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { StrictMode, useEffect } from "react";
+import userEvent from "@testing-library/user-event";
+import { afterEach, describe, expect, it, vi } from "vitest";
+import { WorkbenchApplicationStateProvider, useWorkbenchRuntime } from "@/app/workbench/react";
+import { WorkbenchSurfaceHost } from "@/app/workbench/WorkbenchSurfaceHost";
+import { WorkbenchHomeSurface } from "@/app/workbench/WorkbenchHomeSurface";
+import { WorkbenchRuntime } from "@/app/workbench/runtime";
+import type { DesktopBrowserBridge, DesktopBrowserState } from "@/shared/platform/desktopBrowser";
+import { BrowserWorkbenchNativeProvider } from "./BrowserWorkbenchNativeProvider";
+import { BrowserWorkbenchRegistration, registerBrowserWorkbench } from "./BrowserWorkbenchSurface";
+
+const blank: DesktopBrowserState = {
+  url: null, title: "", loading: false, crashed: false,
+  canGoBack: false, canGoForward: false,
+};
+
+function createNative() {
+  let sequence = 0;
+  const states = new Map<string, (state: DesktopBrowserState) => void>();
+  const popups = new Map<string, (url: string) => void>();
+  const bridge: DesktopBrowserBridge = {
+    acquire: vi.fn(async () => ({ lease: `lease:${++sequence}`, profileId: "default", state: blank })),
+    release: vi.fn(async () => true),
+    present: vi.fn(async () => true),
+    hide: vi.fn(async () => true),
+    navigate: vi.fn(async () => true),
+    goBack: vi.fn(async () => true),
+    goForward: vi.fn(async () => true),
+    reload: vi.fn(async () => true),
+    stop: vi.fn(async () => true),
+    getState: vi.fn(async () => blank),
+    subscribe: vi.fn((lease, listener) => { states.set(lease, listener); return () => { states.delete(lease); }; }),
+    onOpenRequested: vi.fn((lease, listener) => { popups.set(lease, listener); return () => { popups.delete(lease); }; }),
+  };
+  vi.stubGlobal("desktopRuntime", { hostKind: "electron", platform: "darwin", isPackaged: false, backendUrl: "" });
+  vi.stubGlobal("desktopBrowser", bridge);
+  return { bridge, states, popups };
+}
+
+afterEach(() => {
+  vi.restoreAllMocks();
+  vi.unstubAllGlobals();
+});
+
+describe("Browser Workbench product integration", () => {
+  it("opens from Start, navigates, projects metadata, routes foreground popup, retains on thread switch and hides for an overlay", async () => {
+    const { bridge, states, popups } = createNative();
+    const openExternal = vi.fn(async () => undefined);
+    vi.stubGlobal("desktopShell", { openExternal });
+    vi.spyOn(HTMLElement.prototype, "getBoundingClientRect").mockReturnValue({
+      x: 400, y: 100, left: 400, top: 100, right: 800, bottom: 600, width: 400, height: 500,
+    } as DOMRect);
+    let runtime!: WorkbenchRuntime;
+    function Probe() {
+      const value = useWorkbenchRuntime();
+      useEffect(() => { runtime = value; }, [value]);
+      return <WorkbenchSurfaceHost primary={<div>Chat</div>} />;
+    }
+    const view = render(
+      <StrictMode>
+        <WorkbenchApplicationStateProvider sessionKey={1}>
+          <BrowserWorkbenchNativeProvider>
+            <BrowserWorkbenchRegistration />
+            <Probe />
+          </BrowserWorkbenchNativeProvider>
+        </WorkbenchApplicationStateProvider>
+      </StrictMode>,
+    );
+    act(() => runtime.setAuxiliaryVisible(true));
+    fireEvent.click(screen.getByRole("button", { name: "打开 浏览器" }));
+    const firstId = runtime.active()!.id;
+    const firstSession = runtime.getActiveSessionId();
+    const address = await screen.findByRole("textbox", { name: "网址" });
+    fireEvent.change(address, { target: { value: "example.com" } });
+    fireEvent.submit(address.closest("form")!);
+    expect(bridge.navigate).toHaveBeenCalledWith("lease:1", "https://example.com/");
+    act(() => states.get("lease:1")?.({ ...blank, url: "https://example.com/", title: "Example", canGoBack: true, canGoForward: true }));
+    await waitFor(() => expect(runtime.active()).toMatchObject({ title: "Example", resourceAddress: "https://example.com/" }));
+    await waitFor(() => expect(bridge.present).toHaveBeenCalledWith("lease:1", expect.any(Object)));
+    fireEvent.click(screen.getByRole("button", { name: "后退" }));
+    fireEvent.click(screen.getByRole("button", { name: "前进" }));
+    fireEvent.click(screen.getByRole("button", { name: "刷新" }));
+    expect(bridge.goBack).toHaveBeenCalledWith("lease:1");
+    expect(bridge.goForward).toHaveBeenCalledWith("lease:1");
+    expect(bridge.reload).toHaveBeenCalledWith("lease:1");
+    fireEvent.change(address, { target: { value: "javascript:alert(1)" } });
+    fireEvent.submit(address.closest("form")!);
+    expect(screen.getByText("请输入有效的 HTTP(S) 网址。")).toBeInTheDocument();
+    expect(bridge.navigate).toHaveBeenCalledTimes(1);
+    fireEvent.keyDown(address, { key: "Escape" });
+    expect(address).toHaveValue("example.com");
+    fireEvent.focus(address);
+    expect(address).toHaveValue("https://example.com/");
+    expect(screen.queryByText("请输入有效的 HTTP(S) 网址。")).not.toBeInTheDocument();
+    expect(address).toHaveAttribute("aria-invalid", "false");
+    fireEvent.change(address, { target: { value: "discard.example" } });
+    fireEvent.blur(address);
+    expect(address).toHaveValue("example.com");
+    expect(bridge.navigate).toHaveBeenCalledTimes(1);
+
+    const overlay = document.createElement("div");
+    overlay.setAttribute("data-native-surface-occluder", "");
+    document.body.append(overlay);
+    await waitFor(() => expect(bridge.hide).toHaveBeenCalledWith("lease:1"));
+    const shown = vi.mocked(bridge.present).mock.calls.length;
+    overlay.remove();
+    await waitFor(() => expect(vi.mocked(bridge.present).mock.calls.length).toBeGreaterThan(shown));
+    expect(bridge.release).not.toHaveBeenCalled();
+
+    act(() => popups.get("lease:1")?.("https://example.org/new"));
+    const popupId = runtime.active()!.id;
+    expect(popupId).not.toBe(firstId);
+    await waitFor(() => expect(bridge.navigate).toHaveBeenCalledWith("lease:2", "https://example.org/new"));
+    const count = runtime.tabs().length;
+    act(() => popups.get("lease:1")?.("https://example.org/background"));
+    expect(runtime.tabs()).toHaveLength(count);
+    act(() => runtime.focusSurface(firstId));
+    act(() => runtime.activateSession("chat:other"));
+    act(() => states.get("lease:1")?.({ ...blank, url: "https://example.com/updated", title: "Updated" }));
+    expect(runtime.tabs(firstSession).find((tab) => tab.id === firstId)).toMatchObject({
+      title: "Updated", resourceAddress: "https://example.com/updated",
+    });
+    expect(bridge.release).not.toHaveBeenCalled();
+    act(() => runtime.activateSession(firstSession));
+    expect(runtime.active()).toMatchObject({ id: firstId, title: "Updated" });
+    await waitFor(() => expect(screen.getByRole("textbox", { name: "网址" })).toHaveValue("example.com"));
+    // The address abbreviation must never leak into navigation or external open.
+    await userEvent.click(screen.getByRole("button", { name: "更多浏览器操作" }));
+    await userEvent.click(await screen.findByRole("menuitem", { name: "在系统浏览器打开" }));
+    expect(openExternal).toHaveBeenCalledWith("https://example.com/updated");
+    expect(bridge.acquire).toHaveBeenCalledTimes(2);
+    act(() => runtime.closeSurface(firstId));
+    await waitFor(() => expect(bridge.release).toHaveBeenCalledWith("lease:1"));
+    view.unmount();
+    await waitFor(() => expect(bridge.release).toHaveBeenCalledWith("lease:2"));
+  });
+
+  it("offers an explicit unavailable surface in Browser Preview without native acquisition", () => {
+    const runtime = new WorkbenchRuntime();
+    registerBrowserWorkbench(runtime, false);
+    render(<WorkbenchHomeSurface runtime={runtime} />);
+    fireEvent.click(screen.getByRole("button", { name: "打开 浏览器" }));
+    const state = runtime.store.getState();
+    const instance = state.instances[state.auxiliaryGroup.activeSurfaceId!];
+    expect(instance.nativeSurface).toBe(false);
+    const definition = runtime.getSurfaceDefinition(instance.definitionId)!;
+    render(definition.create({
+      owner: { sessionId: state.activeSessionId, instanceId: instance.id, occurrenceId: instance.occurrenceId },
+      instance, active: true, close: () => {}, focus: () => {},
+    }));
+    expect(screen.getByText("仅 Electron 桌面端支持内置浏览器。")).toBeInTheDocument();
+  });
+});

@@ -1,3 +1,8 @@
+import type {
+  DesktopBrowserReservation,
+  DesktopBrowserState,
+} from "./shared/platform/desktopBrowser";
+
 declare global {
   interface Window {
     cloudAccount?: {
@@ -30,13 +35,41 @@ declare global {
       isPackaged: boolean;
       backendUrl: string;
     };
-    desktopApi?: {
-      platform: string;
-      isPackaged: boolean;
-      backendUrl: string;
+    desktopShell?: {
+      openExternal: (url: string) => Promise<unknown>;
     };
-    electronAPI?: {
-      invoke: (channel: string, data?: unknown) => Promise<unknown>;
+    desktopBrowser?: {
+      acquire: () => Promise<DesktopBrowserReservation>;
+      release: (lease: string) => Promise<boolean>;
+      navigate: (lease: string, url: string) => Promise<boolean>;
+      goBack: (lease: string) => Promise<boolean>;
+      goForward: (lease: string) => Promise<boolean>;
+      reload: (lease: string) => Promise<boolean>;
+      stop: (lease: string) => Promise<boolean>;
+      present: (
+        lease: string,
+        bounds: import("./shared/platform/desktopBrowser").DesktopBrowserBounds,
+      ) => Promise<boolean>;
+      hide: (lease: string) => Promise<boolean>;
+      getState: (lease: string) => Promise<DesktopBrowserState>;
+      subscribe: (
+        lease: string,
+        listener: (state: DesktopBrowserState) => void,
+      ) => () => void;
+      onOpenRequested: (
+        lease: string,
+        listener: (url: string) => void,
+      ) => () => void;
+    };
+    chujieNative?: {
+      downloadBrowserExtension: () => Promise<unknown>;
+      installNativeMessagingHost: () => Promise<unknown>;
+      getNativeMessagingHostStatus: () => Promise<{
+        status: "installed" | "not_installed" | "repair_needed" | "unsupported";
+        installed: boolean;
+        reason?: string;
+      }>;
+      uninstallNativeMessagingHost: () => Promise<unknown>;
     };
   }
 }
