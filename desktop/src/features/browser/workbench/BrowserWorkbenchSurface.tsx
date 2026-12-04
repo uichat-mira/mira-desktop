@@ -2,7 +2,7 @@ import { useEffect, useMemo } from "react";
 import { Globe } from "lucide-react";
 import { useTranslation } from "react-i18next";
 import i18n from "@/shared/i18n";
-import { isDesktopBrowserAvailable } from "@/shared/platform/desktopBrowser";
+import { clearDesktopBrowserProfile, isDesktopBrowserAvailable } from "@/shared/platform/desktopBrowser";
 import { useWorkbenchRuntime, useWorkbenchSelector } from "@/app/workbench/react";
 import type { WorkbenchRuntime } from "@/app/workbench/runtime";
 import type { WorkbenchSurfaceContext, WorkbenchSurfaceOwner } from "@/app/workbench/types";
@@ -103,5 +103,10 @@ function NativeBrowserSurface({ context }: { context: WorkbenchSurfaceContext })
   const groupVisible = useWorkbenchSelector((state) => state.auxiliaryVisible);
   if (target.status === "failed") return <BrowserMessage>{t(key + ".failed", { error: target.error })}</BrowserMessage>;
   if (!controller) return <BrowserMessage>{t(key + ".starting")}</BrowserMessage>;
-  return <BrowserChrome controller={controller} visible={context.active && groupVisible} />;
+  return <BrowserChrome controller={controller} visible={context.active && groupVisible}
+    onClearProfile={target.status === "ready" ? async () => {
+      if (await clearDesktopBrowserProfile(target.reservation.lease)) {
+        runtime.closeDefinitionInstances(BROWSER_WORKBENCH_DEFINITION_ID);
+      }
+    } : undefined} />;
 }

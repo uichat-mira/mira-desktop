@@ -59,7 +59,7 @@ export async function smokeBrowserWorkbench(electronApp, page) {
     assert.equal((await until("extension menu restores page", () => firstView(true))).id, first.id);
     await page.getByRole("button", { name: /^(更多浏览器操作|More browser actions)$/ }).click();
     const moreMenu = page.getByRole("menu");
-    await moreMenu.getByText(/^(默认临时会话|Default temporary session)$/).waitFor();
+    await moreMenu.getByText(/^(当前账号会话|Current account session)$/).waitFor();
     await moreMenu.getByText(/^(在系统浏览器打开|Open in system browser)$/).waitFor();
     await until("more menu hides native page", () => firstView(false));
     await page.keyboard.press("Escape");

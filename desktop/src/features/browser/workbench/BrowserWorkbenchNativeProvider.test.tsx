@@ -14,7 +14,7 @@ import {
 } from "./BrowserWorkbenchNativeProvider";
 import type { BrowserWorkbenchNativeCoordinator } from "./BrowserWorkbenchNativeCoordinator";
 
-afterEach(() => vi.unstubAllGlobals());
+afterEach(() => { vi.unstubAllGlobals(); localStorage.clear(); });
 
 describe("BrowserWorkbenchNativeProvider", () => {
   it("survives StrictMode replay and releases the old application scope on identity change", async () => {
@@ -33,6 +33,8 @@ describe("BrowserWorkbenchNativeProvider", () => {
         profileId: "default" as const,
         state,
       })),
+      revoke: vi.fn(async () => undefined),
+      clearProfile: vi.fn(async () => true),
       release: vi.fn(async () => true),
       present: vi.fn(async () => true),
       hide: vi.fn(async () => true),
@@ -52,6 +54,7 @@ describe("BrowserWorkbenchNativeProvider", () => {
       backendUrl: "",
     });
     vi.stubGlobal("desktopBrowser", bridge);
+  localStorage.setItem("rag-demo-auth-session", JSON.stringify({token: "local-token", user: {id: 1, username: "fixture", role: "user"}}));
 
     const scopes: Array<{
       runtime: WorkbenchRuntime;

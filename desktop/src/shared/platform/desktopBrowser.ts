@@ -1,4 +1,5 @@
 import { getDesktopRuntime } from "./desktopRuntime";
+import { getSession } from "../lib/sessionStorage";
 
 export interface DesktopBrowserBounds {
   x: number;
@@ -27,7 +28,9 @@ export interface DesktopBrowserReservation {
 }
 
 export interface DesktopBrowserBridge {
-  acquire(): Promise<DesktopBrowserReservation>;
+  acquire(token: string): Promise<DesktopBrowserReservation>;
+  revoke(): Promise<void>;
+  clearProfile(lease: string): Promise<boolean>;
   release(lease: string): Promise<boolean>;
   navigate(lease: string, url: string): Promise<boolean>;
   goBack(lease: string): Promise<boolean>;
@@ -53,7 +56,7 @@ const getDesktopBrowserBridge = (): DesktopBrowserBridge => {
   }
 
   const bridge = globalThis.window?.desktopBrowser;
-  if (!bridge) {
+  if (!bridge || typeof bridge.revoke !== "function" || typeof bridge.clearProfile !== "function") {
     throw new Error("Electron Browser native bridge 不可用");
   }
 
@@ -63,12 +66,25 @@ const getDesktopBrowserBridge = (): DesktopBrowserBridge => {
 export function isDesktopBrowserAvailable() {
   return (
     getDesktopRuntime().hostKind === "electron" &&
-    Boolean(globalThis.window?.desktopBrowser)
+    typeof globalThis.window?.desktopBrowser?.revoke === "function" &&
+    typeof globalThis.window?.desktopBrowser?.clearProfile === "function"
   );
 }
 
 export function acquireDesktopBrowser(): Promise<DesktopBrowserReservation> {
-  return getDesktopBrowserBridge().acquire();
+  const bridge = getDesktopBrowserBridge();
+  const token = getSession()?.token;
+  if (!token) throw new Error("Mira 本地登录状态不可用");
+  return bridge.acquire(token);
+}
+
+export async function revokeDesktopBrowserScope(): Promise<void> {
+  if (!isDesktopBrowserAvailable()) return Promise.resolve();
+  return getDesktopBrowserBridge().revoke();
+}
+
+export function clearDesktopBrowserProfile(lease: string): Promise<boolean> {
+  return getDesktopBrowserBridge().clearProfile(lease);
 }
 
 export function releaseDesktopBrowser(lease: string): Promise<boolean> {

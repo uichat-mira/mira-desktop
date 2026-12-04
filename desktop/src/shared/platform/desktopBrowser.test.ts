@@ -64,6 +64,8 @@ describe("desktopBrowser platform adapter", () => {
         profileId: "default" as const,
         state,
       })),
+      revoke: vi.fn(async () => undefined),
+      clearProfile: vi.fn(async () => true),
       release: vi.fn(async () => true),
       navigate: vi.fn(async () => true),
       goBack: vi.fn(async () => true),
@@ -87,12 +89,14 @@ describe("desktopBrowser platform adapter", () => {
       desktopBrowser: bridge,
     });
 
+    vi.stubGlobal("localStorage", { getItem: () => JSON.stringify({token: "local-token", user: {username: "fixture", role: "user"}}) });
     expect(isDesktopBrowserAvailable()).toBe(true);
     await expect(acquireDesktopBrowser()).resolves.toEqual({
       lease: "lease-a",
       profileId: "default",
       state,
     });
+    expect(bridge.acquire).toHaveBeenCalledWith("local-token");
     await navigateDesktopBrowser("lease-a", "https://example.com/");
     await goBackDesktopBrowser("lease-a");
     await goForwardDesktopBrowser("lease-a");

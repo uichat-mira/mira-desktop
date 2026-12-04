@@ -300,4 +300,26 @@ describe("WorkbenchRuntime lifecycle contract", () => {
       },
     ]);
   });
+  it("closes all Browser occurrences without unregistering the provider or touching unrelated surfaces", () => {
+    const runtime = new WorkbenchRuntime();
+    runtime.registerSurface(definition("browser"));
+    runtime.registerSurface(definition("files"));
+    runtime.activateSession("chat:thread:a", { discardCurrent: true });
+    runtime.openSurface("browser", { instanceId: "browser:a" });
+    runtime.openSurface("files", { instanceId: "files:a" });
+    runtime.activateSession("chat:thread:b");
+    runtime.openSurface("browser", { instanceId: "browser:b" });
+    const { events } = collectLifecycle(runtime);
+    runtime.closeDefinitionInstances("browser");
+    expect(runtime.tabs("chat:thread:a").map((tab) => tab.id)).toEqual(["files:a"]);
+    expect(runtime.tabs("chat:thread:b")).toEqual([]);
+    expect(runtime.getSurfaceDefinition("browser")).not.toBeNull();
+    expect(events.filter((event) => event.type === "surface-disposed")).toMatchObject([
+      { owner: { instanceId: "browser:b" }, cause: "close" },
+      { owner: { instanceId: "browser:a" }, cause: "close" },
+    ]);
+    runtime.openSurface("browser", { instanceId: "browser:new" });
+    expect(runtime.active()?.id).toBe("browser:new");
+  });
+
 });
