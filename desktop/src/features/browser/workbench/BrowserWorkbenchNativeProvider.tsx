@@ -2,7 +2,7 @@ import {
   createContext,
   useContext,
   useEffect,
-  useMemo,
+  useState,
   type ReactNode,
 } from "react";
 import { useSyncExternalStore } from "react";
@@ -23,15 +23,24 @@ export function BrowserWorkbenchNativeProvider({
   children: ReactNode;
 }) {
   const runtime = useWorkbenchRuntime();
-  const coordinator = useMemo(
-    () => new BrowserWorkbenchNativeCoordinator(runtime),
-    [runtime],
-  );
+  const [scope, setScope] = useState<{
+    runtime: typeof runtime;
+    coordinator: BrowserWorkbenchNativeCoordinator;
+  } | null>(null);
 
   useEffect(() => {
+    // Each setup owns a fresh coordinator. StrictMode replays effect cleanup
+    // and setup; a terminally disposed coordinator must never be restarted.
+    const coordinator = new BrowserWorkbenchNativeCoordinator(runtime);
     coordinator.start();
+    setScope({ runtime, coordinator });
     return () => coordinator.dispose();
-  }, [coordinator]);
+  }, [runtime]);
+
+  // Descendants may open native surfaces in their effects. Expose only the
+  // coordinator already subscribed to the current application Workbench.
+  if (!scope || scope.runtime !== runtime) return null;
+  const { coordinator } = scope;
 
   return (
     <BrowserWorkbenchNativeContext.Provider value={coordinator}>
