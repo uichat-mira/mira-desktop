@@ -1147,12 +1147,6 @@ export const projectToolEvidence = (
     });
   }
 
-  if (definition.id === "ask_external_expert") {
-    const status = typeof result.status === "string" ? result.status : "completed";
-    const latencyMs = typeof result.latencyMs === "number" ? result.latencyMs : undefined;
-    return baseEvidence({ result, isError: normalized.isError, actionTaken: "Received advice from the configured external expert.", facts: ["tool=ask_external_expert", `status=${status}`, ...(latencyMs === undefined ? [] : [`latencyMs=${latencyMs}`])], data: result });
-  }
-
   const bounded = boundedStructuredPreview(result);
   return baseEvidence({
     result,

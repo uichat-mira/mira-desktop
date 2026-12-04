@@ -18,7 +18,6 @@ import { terminalSessionCompatibilityTool, terminalTool } from "../mcp/tools/ter
 import { webSearchTool } from "../mcp/tools/web-search.tool.js";
 import { webFetchTool } from "../mcp/tools/web-fetch.tool.js";
 import { createBrowserAttachedTools } from "../mcp/tools/browser-attached.tool.js";
-import { askExternalExpertTool } from "../mcp/tools/ask-external-expert.tool.js";
 import {
   initializeExternalMcpDatabase,
   registerAllExternalMcpCapabilities,
@@ -73,7 +72,6 @@ export const initializeHarnessRuntime = () => {
   for (const tool of createBrowserAttachedTools()) {
     registerTool(tool);
   }
-  registerTool(askExternalExpertTool);
   // External MCP persistence is optional at bootstrap time. Some callers
   // (notably route-level tests and early app startup before DB wiring) only
   // need the built-in harness tools. In those cases we should not fail

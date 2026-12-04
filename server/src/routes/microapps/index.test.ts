@@ -279,6 +279,27 @@ const createToken = () => {
   });
 };
 
+test("retired external expert endpoints are not registered", async () => {
+  const app = await createApp({
+    async createGeneration() { return createTestJob(); },
+    async getGeneration() { return createTestJob(); },
+  });
+  try {
+    const headers = { authorization: "Bearer " + createToken() };
+    for (const { method, url } of [
+      { method: "GET", url: "/microapps/external-experts" },
+      { method: "POST", url: "/microapps/external-experts" },
+      { method: "POST", url: "/microapps/external-experts/legacy/connect" },
+      { method: "POST", url: "/microapps/external-experts/legacy/consult" },
+    ] as const) {
+      const response = await app.inject({ method, url, headers });
+      assert.equal(response.statusCode, 404, response.body);
+    }
+  } finally {
+    await app.close();
+  }
+});
+
 test("retired News Hub and Mail Center endpoints are not registered", async () => {
   const app = await createApp({
     async createGeneration() { return createTestJob(); },

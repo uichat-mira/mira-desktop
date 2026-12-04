@@ -165,24 +165,6 @@ const INTERNAL_PROFILE_BLUEPRINTS: Array<{
     },
   },
   {
-    id: "external_expert",
-    title: "External Expert",
-    description:
-      "Ask the user's connected external expert for a second opinion and return the advice as evidence for Mira.",
-    domain: "external_expert",
-    tags: [
-      "external-expert",
-      "expert-advice",
-      "consult",
-      "问策",
-      "专家",
-      "第二意见",
-      "咨询建议",
-    ],
-    preferredToolId: "ask_external_expert",
-    supportingToolIds: ["ask_external_expert"],
-  },
-  {
     id: "terminal_execution",
     title: "Terminal Execution",
     description: "Run local terminal commands or inspect command output in the workspace runtime.",
