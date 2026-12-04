@@ -156,23 +156,29 @@ describe("BrowserWorkbenchNativeCoordinator", () => {
     const instance = openBrowser(runtime, "browser:draft");
     await flush();
 
+    const createBinding = vi.fn(() => ({
+      save: vi.fn(),
+      openRequested: vi.fn(),
+    }));
     const created = coordinator.configureController(instance.occurrenceId, {
       initialUrl: "https://example.com/",
-      createBinding: (owner) => ({
-        save: vi.fn(),
-        openRequested: vi.fn(),
-        owner,
-      }) as never,
+      createBinding,
     });
     expect(created).toBe(controller);
     expect(createController).toHaveBeenCalledTimes(1);
     expect(start).toHaveBeenCalledWith("https://example.com/");
+    expect(createBinding).toHaveBeenLastCalledWith(
+      expect.objectContaining({ sessionId: "chat:welcome" }),
+    );
 
     runtime.activateSession("chat:thread:new", { migrateCurrent: true });
     await flush();
 
     expect(createController).toHaveBeenCalledTimes(1);
     expect(rebind).toHaveBeenCalledTimes(1);
+    expect(createBinding).toHaveBeenLastCalledWith(
+      expect.objectContaining({ sessionId: "chat:thread:new" }),
+    );
     expect(dispose).not.toHaveBeenCalled();
 
     coordinator.configureController(instance.occurrenceId, {
