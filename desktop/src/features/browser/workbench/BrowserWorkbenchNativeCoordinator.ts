@@ -131,6 +131,10 @@ const boundsKey = (bounds: BrowserViewportBounds) =>
 
 export class BrowserWorkbenchNativeCoordinator {
   private readonly records = new Map<string, BrowserNativeRecord>();
+  private readonly pendingControllerConfigs = new Map<
+    string,
+    BrowserOccurrenceControllerConfig
+  >();
   private readonly listeners = new Set<() => void>();
   private unsubscribeLifecycle: (() => void) | null = null;
   private occluded = false;
@@ -204,8 +208,14 @@ export class BrowserWorkbenchNativeCoordinator {
     occurrenceId: string,
     config: BrowserOccurrenceControllerConfig,
   ) {
+    if (this.disposed) return null;
+
     const record = this.records.get(occurrenceId);
-    if (!record || record.disposed) return null;
+    if (!record) {
+      this.pendingControllerConfigs.set(occurrenceId, config);
+      return null;
+    }
+    if (record.disposed) return null;
 
     record.controllerConfig = config;
     if (record.controller) {
@@ -260,6 +270,7 @@ export class BrowserWorkbenchNativeCoordinator {
     for (const record of [...this.records.values()]) {
       this.disposeRecord(record);
     }
+    this.pendingControllerConfigs.clear();
     this.listeners.clear();
   }
 
@@ -348,6 +359,7 @@ export class BrowserWorkbenchNativeCoordinator {
       }
 
       case "surface-disposed": {
+        this.pendingControllerConfigs.delete(event.owner.occurrenceId);
         const record = this.records.get(event.owner.occurrenceId);
         if (record) this.disposeRecord(record);
         return;
@@ -371,7 +383,8 @@ export class BrowserWorkbenchNativeCoordinator {
       snapshot: { status: "acquiring" },
       lease: null,
       reservation: null,
-      controllerConfig: null,
+      controllerConfig:
+        this.pendingControllerConfigs.get(owner.occurrenceId) ?? null,
       controller: null,
       controllerAbort: new AbortController(),
       sessionActive,
@@ -388,6 +401,7 @@ export class BrowserWorkbenchNativeCoordinator {
     };
 
     this.records.set(owner.occurrenceId, record);
+    this.pendingControllerConfigs.delete(owner.occurrenceId);
     this.notify();
 
     Promise.resolve()
