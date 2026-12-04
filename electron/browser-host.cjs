@@ -12,6 +12,8 @@ const DESKTOP_BROWSER_CHANNELS = Object.freeze({
   back: "desktop-browser:back",
   forward: "desktop-browser:forward",
   reload: "desktop-browser:reload",
+  present: "desktop-browser:present",
+  hide: "desktop-browser:hide",
   state: "desktop-browser:state",
   getState: "desktop-browser:get-state",
   openRequested: "desktop-browser:open-requested",
@@ -44,6 +46,21 @@ function parseBrowserUrl(input, applicationUrl) {
   }
 
   return target.href;
+}
+
+function normalizeBrowserBounds(bounds) {
+  if (!bounds || typeof bounds !== "object") return null;
+
+  const values = ["x", "y", "width", "height"].map((key) => Number(bounds[key]));
+  if (values.some((value) => !Number.isFinite(value))) return null;
+
+  const [x, y, width, height] = values.map((value) => Math.round(value));
+  if (x < 0 || y < 0 || width <= 0 || height <= 0) return null;
+  if (x > 100000 || y > 100000 || width > 100000 || height > 100000) {
+    return null;
+  }
+
+  return { x, y, width, height };
 }
 
 function browserState(record) {
@@ -266,6 +283,9 @@ function createDesktopBrowserHost({
       crashed: false,
       released: false,
       error: undefined,
+      parentView: null,
+      visible: false,
+      bounds: null,
     };
     records.set(lease, record);
     installWebContentsPolicy(record);
@@ -277,13 +297,33 @@ function createDesktopBrowserHost({
     };
   };
 
+  const detach = (record) => {
+    if (record.parentView) {
+      record.parentView.removeChildView(record.view);
+      record.parentView = null;
+    }
+    record.visible = false;
+  };
+
   const release = (lease) => {
     const record = requireRecord(lease);
     record.released = true;
     records.delete(lease);
-    if (!record.view.webContents.isDestroyed()) {
-      record.view.webContents.close({ waitForBeforeUnload: false });
+
+    let detachError;
+    try {
+      detach(record);
+    } catch (error) {
+      detachError = error;
+      record.parentView = null;
+      record.visible = false;
+    } finally {
+      if (!record.view.webContents.isDestroyed()) {
+        record.view.webContents.close({ waitForBeforeUnload: false });
+      }
     }
+
+    if (detachError) throw detachError;
     return true;
   };
 
@@ -323,6 +363,42 @@ function createDesktopBrowserHost({
     return true;
   };
 
+  const present = (lease, bounds, parentView) => {
+    const record = requireRecord(lease);
+    const normalized = normalizeBrowserBounds(bounds);
+    if (!normalized) throw new Error("Invalid browser presentation bounds");
+    if (!parentView || typeof parentView.addChildView !== "function") {
+      throw new Error("Browser presentation parent is unavailable");
+    }
+
+    if (record.parentView && record.parentView !== parentView) {
+      record.parentView.removeChildView(record.view);
+      record.parentView = null;
+    }
+
+    if (record.parentView !== parentView) {
+      parentView.addChildView(record.view);
+      record.parentView = parentView;
+    } else if (!record.visible) {
+      // Re-adding an existing child moves it to the top, which is the desired
+      // ordering when a hidden native surface becomes active again.
+      parentView.addChildView(record.view);
+    }
+
+    record.view.setBounds(normalized);
+    record.view.setVisible(true);
+    record.bounds = normalized;
+    record.visible = true;
+    return true;
+  };
+
+  const hide = (lease) => {
+    const record = requireRecord(lease);
+    record.view.setVisible(false);
+    record.visible = false;
+    return true;
+  };
+
   const getState = (lease) => browserState(requireRecord(lease));
 
   const releaseAll = () => {
@@ -349,6 +425,8 @@ function createDesktopBrowserHost({
     goBack,
     goForward,
     reload,
+    present,
+    hide,
     getState,
     releaseAll,
     dispose,
@@ -371,6 +449,7 @@ function attachDesktopBrowserIpc({ ipcMain, host, getMainWindow }) {
         "Desktop Browser IPC is only available to Mira's main window",
       );
     }
+    return mainWindow;
   };
 
   const handlers = [
@@ -414,6 +493,20 @@ function attachDesktopBrowserIpc({ ipcMain, host, getMainWindow }) {
       (event, lease) => {
         authenticate(event);
         return host.reload(lease);
+      },
+    ],
+    [
+      DESKTOP_BROWSER_CHANNELS.present,
+      (event, lease, bounds) => {
+        const mainWindow = authenticate(event);
+        return host.present(lease, bounds, mainWindow.contentView);
+      },
+    ],
+    [
+      DESKTOP_BROWSER_CHANNELS.hide,
+      (event, lease) => {
+        authenticate(event);
+        return host.hide(lease);
       },
     ],
     [

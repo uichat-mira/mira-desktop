@@ -674,6 +674,9 @@ desktopBrowser.goBack(lease)
 desktopBrowser.goForward(lease)
 desktopBrowser.reload(lease)
 
+desktopBrowser.present(lease, { x, y, width, height })
+desktopBrowser.hide(lease)
+
 desktopBrowser.getState(lease)
 desktopBrowser.subscribe(lease, listener)
 desktopBrowser.onOpenRequested(lease, listener)
@@ -738,30 +741,46 @@ Renderer 不获得 partition 名称。应用完全退出后，P3 当前不承诺
 
 `WebContentsView` 不属于 DOM，因此 React `z-index` 不能天然覆盖它；但 Native Surface Coordinator 不应成为 Browser 的总 Runtime。
 
-P3.1 已把 Browser lifetime 拆成 Controller / Frame / Presentation。后续 Native Surface 层只负责 placement / visibility：
+P3.1 已把 Browser lifetime 拆成 Controller / Frame / Presentation。P3.3 将 native placement 与 Workbench lifetime 正式接通：
 
 ```text
 BrowserController      → navigation + occurrence lifetime
 BrowserFrame           → live page/navigation state
-BrowserPresentation    → bounds + present/hide
-Electron Main Host     → WebContentsView + security lease
+BrowserPresentation    → requested bounds + present/hide
+BrowserWorkbenchNativeCoordinator
+                      → occurrence → lease
+                      → Session / Group / Tab visibility
+                      → occlusion
+Electron Main Host     → contentView + WebContentsView + security lease
 ```
 
-Native Surface Coordinator / Presentation 负责 bounds、visibility、occlusion、window resize，以及 P2.2 Thread Session 切换时 native surface 的 hide / restore；它不拥有 Browser history、URL validation、checkpoint、permission policy 或 Controller lifetime。
+Main Browser Host 的 presentation contract：
 
-实际 present 条件仍是：
+- `present(lease, bounds)`：把对应 WebContentsView attach/reorder 到当前主窗口 `contentView`，设置 BrowserWindow content DIP bounds，并 `setVisible(true)`；
+- `hide(lease)`：只 `setVisible(false)`，不 detach、不 reload、不销毁页面；
+- `release(lease)`：terminal path，先 `removeChildView`，再 close WebContents。
+
+Renderer coordinator 的真实 present 条件是：
 
 ```text
 active Workbench Session
-× shown Group
-× active Surface
+× shown auxiliary Group
+× active Browser Surface
+× Browser viewport mounted
 × not occluded
 ```
 
-例如出现 Modal、Command Palette、Fullscreen Overlay、Critical Dialog 时，只改变 Presentation 的可见性；页面 occurrence 与 WebContentsView 是否继续保留由对应 lifecycle/security contract 决定，不能从 React unmount 推断。
+Thread 切换、Workbench collapse、Browser Tab 切换与 React viewport unmount 都只改变 Presentation visibility，**不是** Browser occurrence 的 terminal lifetime。只有 Workbench `surface-disposed`（close / session reset / discard / definition unregister / runtime dispose）才 release lease。
 
-这一 placement 能力未来也可以复用于其他 native surface，而不是 Browser 私有 hack。
+Welcome → persisted Thread 的 `session-migrated` 只改 Session owner，保持同一 `occurrenceId` 与同一 Main lease，不 destroy/recreate Browser page。
 
+`BrowserNativeViewport` 用 renderer `getBoundingClientRect()` 作为 BrowserWindow content DIP coordinates，并监听 ResizeObserver、window resize/scroll 与 transition 边缘；Main 对 bounds 再做有限、正尺寸校验，renderer 永远不能指定 parent View。
+
+`DesktopBrowserFrame` 把 P3.2 display-safe native state / popup request 投影为 P3.1 Browser Core contract。P3.3 进一步让 `BrowserController` 本身也由 occurrence coordinator 持有：lease 与 Browser bind config 都就绪后创建一次，React Surface 后续 mount 只获取/重绑同一个 Controller；`session-migrated` 自动以新 owner 重绑，Thread / route unmount 不结束 Controller。只有 terminal `surface-disposed` 才 abort + dispose Controller，并 release lease。Frame dispose 只退订 native state，不拥有 native lifetime。
+
+Modal、Command Palette、Fullscreen Overlay、Critical Dialog 等 React 浮层使用 coordinator 的 occlusion contract 统一 hide / restore。P3.3 只定义该 contract，不把具体 overlay 产品状态硬编码进 Browser Runtime。
+
+Browser coordinator 只消费 `definitionId=browser` 且 `nativeSurface=true` 的 Surface，不把所有 future native surfaces 错当 Browser。P3.4 才注册真正可见的 Browser Provider / Chrome。
 ---
 
 ## 17. Browser Security Baseline
@@ -793,7 +812,7 @@ Main 使用双重边界，而不是相信 P3.1 Renderer Controller 的输入校�
 
 `occurrenceId` 不是 security lease。lease 也不是未来 Agent capability；Agent Browser Target Broker 仍属于后续独立合同。
 
-P3.2 的 WebContentsView 目前保持 detached：尚未加入主窗口 `contentView`，也没有 bounds / show / hide。Native Presentation 与 occlusion 属于 P3.3。
+P3.3 已允许受控 lease 进入主窗口 `contentView`，但只有 renderer coordinator 的三轴 Workbench visibility + viewport + occlusion 条件满足时才 present；其它时间保持 hidden/retained。用户可见 Browser Provider / Chrome 仍属于 P3.4。
 
 ---
 

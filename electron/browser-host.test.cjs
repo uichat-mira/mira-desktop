@@ -93,8 +93,46 @@ class FakeWebContentsView {
   constructor(options) {
     this.options = options;
     this.webContents = new FakeWebContents();
+    this.bounds = null;
+    this.visible = false;
     FakeWebContentsView.instances.push(this);
   }
+
+  setBounds(bounds) {
+    this.bounds = { ...bounds };
+  }
+
+  getBounds() {
+    return this.bounds;
+  }
+
+  setVisible(visible) {
+    this.visible = visible;
+  }
+
+  getVisible() {
+    return this.visible;
+  }
+}
+
+function createFakeParentView() {
+  const children = [];
+  return {
+    children,
+    addCalls: 0,
+    removeCalls: 0,
+    addChildView(view) {
+      this.addCalls += 1;
+      const index = children.indexOf(view);
+      if (index >= 0) children.splice(index, 1);
+      children.push(view);
+    },
+    removeChildView(view) {
+      this.removeCalls += 1;
+      const index = children.indexOf(view);
+      if (index >= 0) children.splice(index, 1);
+    },
+  };
 }
 
 function createHarness({ applicationUrl = "http://127.0.0.1:5757/chat" } = {}) {
@@ -196,6 +234,75 @@ test("acquire creates a Main-owned secure WebContentsView and exposes no partiti
   assert.equal(downloadPrevented, true);
 
   host.dispose();
+});
+
+test("presentation attaches, hides without destroying, and releases terminally", () => {
+  const { host, latestView } = createHarness();
+  const { lease } = host.acquire();
+  const view = latestView();
+  const parent = createFakeParentView();
+
+  assert.throws(
+    () => host.present(lease, { x: -1, y: 0, width: 100, height: 100 }, parent),
+    /Invalid browser presentation bounds/,
+  );
+  assert.equal(parent.children.length, 0);
+
+  assert.equal(
+    host.present(
+      lease,
+      { x: 10.4, y: 20.6, width: 640.2, height: 480.8 },
+      parent,
+    ),
+    true,
+  );
+  assert.deepEqual(view.getBounds(), {
+    x: 10,
+    y: 21,
+    width: 640,
+    height: 481,
+  });
+  assert.equal(view.getVisible(), true);
+  assert.deepEqual(parent.children, [view]);
+
+  assert.equal(host.hide(lease), true);
+  assert.equal(view.getVisible(), false);
+  assert.deepEqual(parent.children, [view]);
+  assert.equal(view.webContents.destroyed, false);
+
+  assert.equal(
+    host.present(lease, { x: 20, y: 30, width: 320, height: 240 }, parent),
+    true,
+  );
+  assert.equal(view.getVisible(), true);
+  assert.equal(parent.addCalls, 2);
+
+  assert.equal(host.release(lease), true);
+  assert.equal(parent.children.length, 0);
+  assert.equal(parent.removeCalls, 1);
+  assert.equal(view.webContents.destroyed, true);
+});
+
+test("terminal release still closes WebContents when parent detach throws", () => {
+  const { host, latestView } = createHarness();
+  const { lease } = host.acquire();
+  const view = latestView();
+  const parent = {
+    addChildView() {},
+    removeChildView() {
+      throw new Error("parent destroyed");
+    },
+  };
+
+  host.present(
+    lease,
+    { x: 10, y: 20, width: 320, height: 240 },
+    parent,
+  );
+
+  assert.throws(() => host.release(lease), /parent destroyed/);
+  assert.equal(view.webContents.destroyed, true);
+  assert.throws(() => host.getState(lease), /Invalid browser lease/);
 });
 
 test("host disposal revokes every lease and removes profile security handlers", () => {
@@ -420,8 +527,10 @@ test("IPC handlers accept only Mira's current main renderer", () => {
   };
 
   const trustedSender = {};
+  const contentView = createFakeParentView();
   const mainWindow = {
     webContents: trustedSender,
+    contentView,
     isDestroyed: () => false,
   };
   const calls = [];
@@ -448,6 +557,14 @@ test("IPC handlers accept only Mira's current main renderer", () => {
     },
     reload(lease) {
       calls.push(["reload", lease]);
+      return true;
+    },
+    present(lease, bounds, parentView) {
+      calls.push(["present", lease, bounds, parentView]);
+      return true;
+    },
+    hide(lease) {
+      calls.push(["hide", lease]);
       return true;
     },
     getState(lease) {
@@ -481,9 +598,25 @@ test("IPC handlers accept only Mira's current main renderer", () => {
     "lease",
     "https://example.com",
   );
+  handlers.get(DESKTOP_BROWSER_CHANNELS.present)(
+    { sender: trustedSender },
+    "lease",
+    { x: 1, y: 2, width: 300, height: 200 },
+  );
+  handlers.get(DESKTOP_BROWSER_CHANNELS.hide)(
+    { sender: trustedSender },
+    "lease",
+  );
   assert.deepEqual(calls, [
     ["acquire"],
     ["navigate", "lease", "https://example.com"],
+    [
+      "present",
+      "lease",
+      { x: 1, y: 2, width: 300, height: 200 },
+      contentView,
+    ],
+    ["hide", "lease"],
   ]);
 
   bridge.dispose();

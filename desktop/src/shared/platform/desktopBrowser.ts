@@ -1,5 +1,12 @@
 import { getDesktopRuntime } from "./desktopRuntime";
 
+export interface DesktopBrowserBounds {
+  x: number;
+  y: number;
+  width: number;
+  height: number;
+}
+
 export interface DesktopBrowserState {
   url: string | null;
   title: string;
@@ -26,6 +33,8 @@ export interface DesktopBrowserBridge {
   goBack(lease: string): Promise<boolean>;
   goForward(lease: string): Promise<boolean>;
   reload(lease: string): Promise<boolean>;
+  present(lease: string, bounds: DesktopBrowserBounds): Promise<boolean>;
+  hide(lease: string): Promise<boolean>;
   getState(lease: string): Promise<DesktopBrowserState>;
   subscribe(
     lease: string,
@@ -82,6 +91,17 @@ export function goForwardDesktopBrowser(lease: string): Promise<boolean> {
 
 export function reloadDesktopBrowser(lease: string): Promise<boolean> {
   return getDesktopBrowserBridge().reload(lease);
+}
+
+export function presentDesktopBrowser(
+  lease: string,
+  bounds: DesktopBrowserBounds,
+): Promise<boolean> {
+  return getDesktopBrowserBridge().present(lease, bounds);
+}
+
+export function hideDesktopBrowser(lease: string): Promise<boolean> {
+  return getDesktopBrowserBridge().hide(lease);
 }
 
 export function getDesktopBrowserState(

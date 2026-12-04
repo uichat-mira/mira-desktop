@@ -7,6 +7,8 @@ import {
   isDesktopBrowserAvailable,
   navigateDesktopBrowser,
   onDesktopBrowserOpenRequested,
+  presentDesktopBrowser,
+  hideDesktopBrowser,
   releaseDesktopBrowser,
   reloadDesktopBrowser,
   subscribeDesktopBrowser,
@@ -66,6 +68,8 @@ describe("desktopBrowser platform adapter", () => {
       goBack: vi.fn(async () => true),
       goForward: vi.fn(async () => false),
       reload: vi.fn(async () => true),
+      present: vi.fn(async () => true),
+      hide: vi.fn(async () => true),
       getState: vi.fn(async () => state),
       subscribe: vi.fn(() => unsubscribeState),
       onOpenRequested: vi.fn(() => unsubscribeOpen),
@@ -91,6 +95,13 @@ describe("desktopBrowser platform adapter", () => {
     await goBackDesktopBrowser("lease-a");
     await goForwardDesktopBrowser("lease-a");
     await reloadDesktopBrowser("lease-a");
+    await presentDesktopBrowser("lease-a", {
+      x: 10,
+      y: 20,
+      width: 640,
+      height: 480,
+    });
+    await hideDesktopBrowser("lease-a");
     await expect(getDesktopBrowserState("lease-a")).resolves.toEqual(state);
 
     const stateListener = vi.fn();
@@ -107,6 +118,13 @@ describe("desktopBrowser platform adapter", () => {
       "lease-a",
       "https://example.com/",
     );
+    expect(bridge.present).toHaveBeenCalledWith("lease-a", {
+      x: 10,
+      y: 20,
+      width: 640,
+      height: 480,
+    });
+    expect(bridge.hide).toHaveBeenCalledWith("lease-a");
     expect(bridge.subscribe).toHaveBeenCalledWith("lease-a", stateListener);
     expect(bridge.onOpenRequested).toHaveBeenCalledWith(
       "lease-a",

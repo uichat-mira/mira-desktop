@@ -45,6 +45,11 @@ declare global {
       goBack: (lease: string) => Promise<boolean>;
       goForward: (lease: string) => Promise<boolean>;
       reload: (lease: string) => Promise<boolean>;
+      present: (
+        lease: string,
+        bounds: import("./shared/platform/desktopBrowser").DesktopBrowserBounds,
+      ) => Promise<boolean>;
+      hide: (lease: string) => Promise<boolean>;
       getState: (lease: string) => Promise<DesktopBrowserState>;
       subscribe: (
         lease: string,
