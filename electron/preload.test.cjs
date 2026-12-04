@@ -86,8 +86,10 @@ test("preload exposes capability-specific native bridges and no generic IPC pass
     "getState",
     "goBack",
     "goForward",
+    "hide",
     "navigate",
     "onOpenRequested",
+    "present",
     "release",
     "reload",
     "subscribe",
@@ -112,6 +114,13 @@ test("preload maps named bridges to internal desktop IPC channels", async () => 
   await desktopBrowser.goBack("lease-a");
   await desktopBrowser.goForward("lease-a");
   await desktopBrowser.reload("lease-a");
+  await desktopBrowser.present("lease-a", {
+    x: 10,
+    y: 20,
+    width: 640,
+    height: 480,
+  });
+  await desktopBrowser.hide("lease-a");
   await desktopBrowser.getState("lease-a");
   await desktopBrowser.release("lease-a");
   await exposed.get("chujieNative").downloadBrowserExtension();
@@ -130,6 +139,12 @@ test("preload maps named bridges to internal desktop IPC channels", async () => 
     [DESKTOP_BROWSER_CHANNELS.back, "lease-a"],
     [DESKTOP_BROWSER_CHANNELS.forward, "lease-a"],
     [DESKTOP_BROWSER_CHANNELS.reload, "lease-a"],
+    [
+      DESKTOP_BROWSER_CHANNELS.present,
+      "lease-a",
+      { x: 10, y: 20, width: 640, height: 480 },
+    ],
+    [DESKTOP_BROWSER_CHANNELS.hide, "lease-a"],
     [DESKTOP_BROWSER_CHANNELS.getState, "lease-a"],
     [DESKTOP_BROWSER_CHANNELS.release, "lease-a"],
     ["desktop:download-browser-extension"],
