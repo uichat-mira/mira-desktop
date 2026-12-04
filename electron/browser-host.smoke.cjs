@@ -2,7 +2,7 @@
 
 const assert = require("node:assert/strict");
 const http = require("node:http");
-const { app, WebContentsView, session } = require("electron");
+const { app, BrowserWindow, WebContentsView, session } = require("electron");
 const { createDesktopBrowserHost } = require("./browser-host.cjs");
 
 app.commandLine.appendSwitch("disable-gpu");
@@ -67,10 +67,22 @@ async function run() {
   });
 
   let host;
+  let nativeWindow;
   try {
     const address = await listen(server);
     assert.equal(typeof address, "object");
     const targetUrl = `http://127.0.0.1:${address.port}/smoke`;
+
+    nativeWindow = new BrowserWindow({
+      show: false,
+      width: 900,
+      height: 700,
+      webPreferences: {
+        sandbox: true,
+        contextIsolation: true,
+        nodeIntegration: false,
+      },
+    });
 
     host = createDesktopBrowserHost({
       WebContentsView,
@@ -94,15 +106,49 @@ async function run() {
     assert.equal(state.crashed, false);
     assert.equal(state.error, undefined);
 
+    assert.equal(
+      host.present(
+        reservation.lease,
+        { x: 320, y: 72, width: 540, height: 560 },
+        nativeWindow.contentView,
+      ),
+      true,
+    );
+    assert.equal(nativeWindow.contentView.children.includes(view), true);
+    assert.deepEqual(view.getBounds(), {
+      x: 320,
+      y: 72,
+      width: 540,
+      height: 560,
+    });
+    assert.equal(view.getVisible(), true);
+
+    assert.equal(host.hide(reservation.lease), true);
+    assert.equal(view.getVisible(), false);
+    assert.equal(view.webContents.isDestroyed(), false);
+    assert.equal(nativeWindow.contentView.children.includes(view), true);
+
+    assert.equal(
+      host.present(
+        reservation.lease,
+        { x: 300, y: 72, width: 560, height: 560 },
+        nativeWindow.contentView,
+      ),
+      true,
+    );
+    assert.equal(view.getVisible(), true);
+
     assert.equal(host.release(reservation.lease), true);
+    assert.equal(nativeWindow.contentView.children.includes(view), false);
     assert.throws(
       () => host.getState(reservation.lease),
       /Invalid browser lease/,
     );
 
-    process.stdout.write("Browser Host Electron smoke passed\n");
+    process.stdout.write("Browser Host Electron presentation smoke passed\n");
   } finally {
     host?.dispose();
+    nativeWindow?.destroy();
     await closeServer(server);
   }
 }
