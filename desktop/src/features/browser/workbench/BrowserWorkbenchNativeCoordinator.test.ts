@@ -73,6 +73,39 @@ const openBrowser = (runtime: WorkbenchRuntime, instanceId = "browser:a") => {
 };
 
 describe("BrowserWorkbenchNativeCoordinator", () => {
+  it("bootstraps an already-open Browser occurrence before following edge events", async () => {
+    const runtime = new WorkbenchRuntime();
+    runtime.activateSession("chat:thread:a", { discardCurrent: true });
+    runtime.registerSurface(browserDefinition);
+    const instance = openBrowser(runtime);
+
+    const native = createPlatform();
+    const coordinator = new BrowserWorkbenchNativeCoordinator(
+      runtime,
+      native.platform,
+    );
+    coordinator.start();
+    await flush();
+
+    expect(native.acquire).toHaveBeenCalledTimes(1);
+    expect(coordinator.getTarget(instance.occurrenceId)).toMatchObject({
+      status: "ready",
+      reservation: { lease: "lease:1" },
+    });
+
+    coordinator
+      .createPresentation(instance.occurrenceId)
+      .present({ x: 500, y: 80, width: 420, height: 700 });
+    await flush();
+
+    expect(native.present).toHaveBeenCalledWith("lease:1", {
+      x: 500,
+      y: 80,
+      width: 420,
+      height: 700,
+    });
+  });
+
   it("hides on collapse or Thread switch and releases only on terminal dispose", async () => {
     const { runtime, coordinator, native } = setup();
     const instance = openBrowser(runtime);
