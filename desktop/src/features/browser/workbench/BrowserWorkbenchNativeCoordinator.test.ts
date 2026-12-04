@@ -5,6 +5,7 @@ import type { DesktopBrowserReservation } from "@/shared/platform/desktopBrowser
 import {
   BrowserWorkbenchNativeCoordinator,
   BROWSER_WORKBENCH_DEFINITION_ID,
+  type BrowserOccurrenceController,
 } from "./BrowserWorkbenchNativeCoordinator";
 
 const browserDefinition: WorkbenchSurfaceDefinition = {
@@ -104,6 +105,95 @@ describe("BrowserWorkbenchNativeCoordinator", () => {
       width: 420,
       height: 700,
     });
+  });
+
+  it("owns BrowserController by occurrence instead of React mount lifetime", async () => {
+    const runtime = new WorkbenchRuntime();
+    runtime.activateSession("chat:welcome", { discardCurrent: true });
+    runtime.registerSurface(browserDefinition);
+    const native = createPlatform();
+
+    const start = vi.fn();
+    const rebind = vi.fn();
+    const dispose = vi.fn(async () => {});
+    const controller: BrowserOccurrenceController = {
+      occurrenceId: "surface-occurrence:1",
+      getSnapshot: vi.fn(() => ({
+        frame: {
+          title: "",
+          address: "empty",
+          loading: false,
+          crashed: false,
+          canGoBack: false,
+          canGoForward: false,
+        },
+        restoreTarget: undefined,
+        addressFailure: undefined,
+        addressRevision: 0,
+      })),
+      subscribe: vi.fn(() => () => {}),
+      present: vi.fn(),
+      hide: vi.fn(),
+      start,
+      restore: vi.fn(),
+      loadUrl: vi.fn(),
+      goBack: vi.fn(),
+      goForward: vi.fn(),
+      reload: vi.fn(),
+      rebind,
+      dispose,
+    };
+    const createController = vi.fn(() => controller);
+
+    const coordinator = new BrowserWorkbenchNativeCoordinator(
+      runtime,
+      native.platform,
+      vi.fn(),
+      createController,
+    );
+    coordinator.start();
+
+    const instance = openBrowser(runtime, "browser:draft");
+    await flush();
+
+    const created = coordinator.configureController(instance.occurrenceId, {
+      initialUrl: "https://example.com/",
+      createBinding: (owner) => ({
+        save: vi.fn(),
+        openRequested: vi.fn(),
+        owner,
+      }) as never,
+    });
+    expect(created).toBe(controller);
+    expect(createController).toHaveBeenCalledTimes(1);
+    expect(start).toHaveBeenCalledWith("https://example.com/");
+
+    runtime.activateSession("chat:thread:new", { migrateCurrent: true });
+    await flush();
+
+    expect(createController).toHaveBeenCalledTimes(1);
+    expect(rebind).toHaveBeenCalledTimes(1);
+    expect(dispose).not.toHaveBeenCalled();
+
+    coordinator.configureController(instance.occurrenceId, {
+      createBinding: () => ({
+        save: vi.fn(),
+        openRequested: vi.fn(),
+      }),
+    });
+    expect(createController).toHaveBeenCalledTimes(1);
+    expect(rebind).toHaveBeenCalledTimes(2);
+
+    runtime.activateSession("chat:thread:other");
+    await flush();
+    expect(dispose).not.toHaveBeenCalled();
+
+    runtime.activateSession("chat:thread:new");
+    runtime.closeSurface("browser:draft");
+    await flush();
+
+    expect(dispose).toHaveBeenCalledTimes(1);
+    expect(coordinator.getController(instance.occurrenceId)).toBeNull();
   });
 
   it("hides on collapse or Thread switch and releases only on terminal dispose", async () => {
