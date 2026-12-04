@@ -776,7 +776,7 @@ Welcome → persisted Thread 的 `session-migrated` 只改 Session owner，保�
 
 `BrowserNativeViewport` 用 renderer `getBoundingClientRect()` 作为 BrowserWindow content DIP coordinates，并监听 ResizeObserver、window resize/scroll 与 transition 边缘；Main 对 bounds 再做有限、正尺寸校验，renderer 永远不能指定 parent View。
 
-`DesktopBrowserFrame` 把 P3.2 display-safe native state / popup request 投影为 P3.1 Browser Core contract。Frame dispose 只退订 native state；lease release 仍由 Workbench occurrence coordinator 唯一负责，因此 React / Controller disposal 不会偷偷终结仍属于 Workbench 的 native resource。
+`DesktopBrowserFrame` 把 P3.2 display-safe native state / popup request 投影为 P3.1 Browser Core contract。P3.3 进一步让 `BrowserController` 本身也由 occurrence coordinator 持有：lease 与 Browser bind config 都就绪后创建一次，React Surface 后续 mount 只获取/重绑同一个 Controller；`session-migrated` 自动以新 owner 重绑，Thread / route unmount 不结束 Controller。只有 terminal `surface-disposed` 才 abort + dispose Controller，并 release lease。Frame dispose 只退订 native state，不拥有 native lifetime。
 
 Modal、Command Palette、Fullscreen Overlay、Critical Dialog 等 React 浮层使用 coordinator 的 occlusion contract 统一 hide / restore。P3.3 只定义该 contract，不把具体 overlay 产品状态硬编码进 Browser Runtime。
 
