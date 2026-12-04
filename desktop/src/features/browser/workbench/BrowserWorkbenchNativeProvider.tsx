@@ -48,6 +48,14 @@ export function useBrowserWorkbenchNativeCoordinator() {
   return coordinator;
 }
 
+export function useBrowserNativePresentation(occurrenceId: string) {
+  const coordinator = useBrowserWorkbenchNativeCoordinator();
+  return useMemo(
+    () => coordinator.createPresentation(occurrenceId),
+    [coordinator, occurrenceId],
+  );
+}
+
 export function useBrowserNativeTarget(
   occurrenceId: string,
 ): BrowserNativeTargetSnapshot {
