@@ -72,7 +72,6 @@ export class BrowserWorkbenchNativeCoordinator {
   private readonly records = new Map<string, BrowserNativeRecord>();
   private readonly listeners = new Set<() => void>();
   private unsubscribeLifecycle: (() => void) | null = null;
-  private activeSessionId: string;
   private occluded = false;
   private disposed = false;
 
@@ -83,7 +82,6 @@ export class BrowserWorkbenchNativeCoordinator {
       console.error("[BrowserWorkbenchNativeCoordinator]", error);
     },
   ) {
-    this.activeSessionId = runtime.getActiveSessionId();
   }
 
   start() {
@@ -92,7 +90,6 @@ export class BrowserWorkbenchNativeCoordinator {
     }
     if (this.unsubscribeLifecycle) return;
 
-    this.activeSessionId = this.runtime.getActiveSessionId();
     this.unsubscribeLifecycle = this.runtime.subscribeLifecycle((event) => {
       this.handleLifecycle(event);
     });
@@ -209,7 +206,6 @@ export class BrowserWorkbenchNativeCoordinator {
         return;
 
       case "session-activated": {
-        this.activeSessionId = event.sessionId;
         const visible = this.runtime.store.getState().auxiliaryVisible;
         for (const record of this.records.values()) {
           const active = record.owner.sessionId === event.sessionId;
@@ -221,7 +217,6 @@ export class BrowserWorkbenchNativeCoordinator {
       }
 
       case "session-migrated": {
-        this.activeSessionId = event.toSessionId;
         const visible = this.runtime.store.getState().auxiliaryVisible;
         for (const record of this.records.values()) {
           if (record.owner.sessionId !== event.fromSessionId) continue;
