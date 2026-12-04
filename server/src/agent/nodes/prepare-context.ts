@@ -28,7 +28,6 @@ import {
   reconcileProgressiveResolutionState,
   resolveAndDiscloseCapability,
 } from "@/harness/progressive-resolution-state";
-import { externalExpertService } from "@/microapps/external-expert/index.js";
 import { withWorkbenchMetadata } from "@/mcp/workbench-metadata.js";
 import { resolveAgentTaskProvider } from "@/services/provider-proxy.service/resolution.js";
 import { prepareSkillContext, type SkillContext } from "@/skills/context/index.js";
@@ -43,40 +42,6 @@ import type { AgentNodeState, EmitAgentExecutionNode } from "../node-runtime";
 import { matchToolCandidatesByEmbedding } from "../intent/embedding-capability-matcher";
 import type { AgentRequestedToolGroupHint } from "../types";
 import { getLatestUserQuestion } from "./shared";
-
-const EXTERNAL_EXPERT_TOOL_ID = "ask_external_expert";
-
-const filterExternalExpertExposure = <T extends Awaited<
-  ReturnType<typeof matchToolCandidatesByEmbedding>
->>(matcherResult: T, available: boolean): T => {
-  if (available) return matcherResult;
-
-  const unavailableReason =
-    "ask_external_expert is unavailable until the current user creates a connection in 问策";
-  return {
-    ...matcherResult,
-    topCandidates: matcherResult.topCandidates.filter(
-      (candidate) => candidate.toolId !== EXTERNAL_EXPERT_TOOL_ID,
-    ),
-    toolCandidates: matcherResult.toolCandidates.filter(
-      (candidate) => candidate.toolId !== EXTERNAL_EXPERT_TOOL_ID,
-    ),
-    eligibleToolIds: matcherResult.eligibleToolIds?.filter(
-      (toolId) => toolId !== EXTERNAL_EXPERT_TOOL_ID,
-    ),
-    toolExposure: {
-      ...matcherResult.toolExposure,
-      exposedToolIds: matcherResult.toolExposure.exposedToolIds.filter(
-        (toolId) => toolId !== EXTERNAL_EXPERT_TOOL_ID,
-      ),
-      exposedDefinitions: matcherResult.toolExposure.exposedDefinitions.filter(
-        (definition) => definition.id !== EXTERNAL_EXPERT_TOOL_ID,
-      ),
-      reason: [...matcherResult.toolExposure.reason, unavailableReason],
-    },
-    exposureReasons: [...(matcherResult.exposureReasons ?? []), unavailableReason],
-  };
-};
 
 const resolveRequestedToolGroupHints = (
   definitions: ReturnType<typeof listToolDefinitions>,
@@ -454,27 +419,22 @@ export const prepareContextNode = async (
   });
 
   const wenshuCapabilityState = reconcileWenshuOfficeHarnessCapabilities();
-  const externalExpertAvailable = externalExpertService.isAgentAvailable(state.userId);
 
   const toolDefinitions = listToolDefinitions();
   const autoAllowedTools = toolDefinitions
     .filter((definition) =>
-      evaluateAgentToolPolicy(definition).type === "allow"
-      && (definition.id !== EXTERNAL_EXPERT_TOOL_ID || externalExpertAvailable))
+      evaluateAgentToolPolicy(definition).type === "allow")
     .map((definition) => definition.id);
   const query = getLatestUserQuestion(state.messages) || state.goal.text;
   const requestedToolGroups = resolveRequestedToolGroupHints(
     toolDefinitions,
     state.requestedToolGroupIds,
   );
-  const matcherResult = filterExternalExpertExposure(
-    await matchToolCandidatesByEmbedding({
-      query: buildToolGroupBiasedQuery(query, requestedToolGroups),
-      config: state.intentConfig,
-      modelHint: resolveAgentToolModelHint(),
-    }),
-    externalExpertAvailable,
-  );
+  const matcherResult = await matchToolCandidatesByEmbedding({
+    query: buildToolGroupBiasedQuery(query, requestedToolGroups),
+    config: state.intentConfig,
+    modelHint: resolveAgentToolModelHint(),
+  });
   const requestedToolGroupsWithAvailability = resolveRequestedToolGroupAvailability(
     requestedToolGroups,
     matcherResult.toolExposure.exposedToolIds,
@@ -786,7 +746,6 @@ export const prepareContextNode = async (
       skillToolExposureMutation: false,
       wenshuRuntimePackAvailable: wenshuCapabilityState.runtimePackAvailable,
       wenshuRegisteredCapabilityIds: wenshuCapabilityState.registeredCapabilityIds,
-      externalExpertAvailable,
       capabilityResolutionPath: matcherResult.resolution?.path ?? null,
       capabilityResolutionModelCalls:
         matcherResult.resolution?.trace.modelCalls ?? 0,

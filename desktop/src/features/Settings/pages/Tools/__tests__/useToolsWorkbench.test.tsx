@@ -748,7 +748,7 @@ describe("useToolsWorkbench", () => {
       },
     });
     getMcpToolsMock.mockResolvedValueOnce([
-      createTool("ask_external_expert", "Ask External Expert", "external_expert", "问策", 70),
+      createTool("github_repository", "GitHub Repository", "github", "GitHub", 50),
       createTool("read", "Read", "read", "阅读", 10),
     ]);
 
@@ -761,7 +761,7 @@ describe("useToolsWorkbench", () => {
 
     expect(result.current.groupSummaries.map((group) => group.id)).toEqual([
       "read",
-      "external_expert",
+      "github",
     ]);
     expect(result.current.activeGroupId).toBe("read");
     expect(result.current.selectedTool?.id).toBe("read");

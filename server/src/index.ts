@@ -28,7 +28,6 @@ import {
 } from "@/microapps/image-generation/index.js";
 import { createTtsService } from "@/microapps/tts/index.js";
 import { createEvolvingKnowledgeService } from "@/microapps/evolving-knowledge/index.js";
-import { externalExpertService } from "@/microapps/external-expert/index.js";
 import healthRoute from "@/routes/health";
 import appMetaRoute from "@/routes/app-meta";
 import dbHealthRoute from "@/routes/dbHealth";
@@ -68,7 +67,6 @@ import { initializeThreadDatabase } from "@/db/thread.db";
 import { retireLegacyRemoteRelaySettings } from "@/db/remote-relay-retirement.js";
 import { agentRunRepository } from "@/db/repositories/agent-run.repository.js";
 import { integrationCapabilitiesRepository } from "@/db/repositories/integration-capabilities.repository.js";
-import { externalExpertsRepository } from "@/db/repositories/external-experts.repository.js";
 import { integrationCapabilityMicroAppsRepository } from "@/db/repositories/integration-capability-micro-apps.repository.js";
 import { integrationInstancesRepository } from "@/db/repositories/integration-instances.repository.js";
 import { notionConnectionRepository } from "@/db/repositories/notion-connection.repository.js";
@@ -475,7 +473,6 @@ const setupRoutes = async () => {
     computerUseRuntimeService,
     ttsService,
     evolvingKnowledgeService,
-    externalExpertService,
   });
   await app.register(wecomRoute);
   await app.register(agentRoute);
@@ -542,7 +539,6 @@ const setupDatabase = async () => {
   ttsRefAudiosRepository.initialize();
   ttsRefAudioBindingsRepository.initialize();
   computerUseRepository.initialize();
-  externalExpertsRepository.initialize();
   migrateLegacyMicroAppBindings();
   initializeExternalMcpDatabase();
   registerAllExternalMcpCapabilities();

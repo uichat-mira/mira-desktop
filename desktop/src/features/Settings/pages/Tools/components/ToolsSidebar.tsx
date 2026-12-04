@@ -1,5 +1,4 @@
 import {
-  Bot,
   FileSearch,
   GitBranch,
   Globe,
@@ -22,7 +21,6 @@ const groupIcons: Record<string, typeof FileSearch> = {
   "mouse-pointer": MousePointerClick,
   github: GitBranch,
   wrench: Wrench,
-  external_expert: Bot,
   mail: Mail,
 };
 

@@ -1,6 +1,7 @@
 import { afterEach, describe, expect, it } from "vitest";
 
 import { resolveHarnessToolExposure } from "./exposure.js";
+import { resolveHarnessCapabilityProfiles } from "./profiles/resolver.js";
 import {
   clearHarnessRegistry,
   listToolDefinitions,
@@ -35,6 +36,24 @@ describe("initializeHarnessRuntime tool registration", () => {
       query: "请梳理 agent planner 和 tool node 的关系",
     });
     expect(decision.exposedToolIds).not.toContain("codebase_explore");
+  });
+
+  it("retires the external expert while preserving all attached-browser tools", () => {
+    initializeHarnessRuntime();
+
+    const definitions = listToolDefinitions();
+    const ids = definitions.map((definition) => definition.id);
+    expect(ids).not.toContain("ask_external_expert");
+    expect(definitions.some((definition) => definition.domain === "external_expert")).toBe(false);
+    expect(ids).toEqual(expect.arrayContaining([
+      "browser_attached_look",
+      "browser_attached_browse",
+      "browser_attached_act",
+      "browser_attached_transfer",
+    ]));
+    const profiles = resolveHarnessCapabilityProfiles(definitions);
+    expect(profiles.map((profile) => profile.id)).not.toContain("external_expert");
+    expect(profiles.map((profile) => profile.id)).toContain("browser_attached");
   });
 
   it("registers only canonical read tools and retires legacy read wrappers", () => {
