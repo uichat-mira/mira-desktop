@@ -10,6 +10,11 @@ import type {
   BrowserViewportBounds,
 } from "@/features/browser/core/presentation";
 
+type BrowserViewportPresentation = Pick<
+  BrowserPresentation,
+  "present" | "hide"
+>;
+
 export function browserViewportBoundsFromRect(
   rect: Pick<DOMRect, "left" | "top" | "width" | "height">,
 ): BrowserViewportBounds | null {
@@ -30,7 +35,7 @@ export function BrowserNativeViewport({
   className,
   ...props
 }: {
-  presentation: BrowserPresentation;
+  presentation: BrowserViewportPresentation;
 } & Omit<HTMLAttributes<HTMLDivElement>, "children">) {
   const ref = useRef<HTMLDivElement | null>(null);
 
