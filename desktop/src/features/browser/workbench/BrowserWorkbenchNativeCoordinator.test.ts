@@ -74,6 +74,69 @@ const openBrowser = (runtime: WorkbenchRuntime, instanceId = "browser:a") => {
 };
 
 describe("BrowserWorkbenchNativeCoordinator", () => {
+  it("retains controller config that arrives before coordinator start", async () => {
+    const runtime = new WorkbenchRuntime();
+    runtime.activateSession("chat:thread:a", { discardCurrent: true });
+    runtime.registerSurface(browserDefinition);
+    const instance = openBrowser(runtime);
+
+    const native = createPlatform();
+    const start = vi.fn();
+    const controller: BrowserOccurrenceController = {
+      occurrenceId: instance.occurrenceId,
+      getSnapshot: vi.fn(() => ({
+        frame: {
+          title: "",
+          address: "empty",
+          loading: false,
+          crashed: false,
+          canGoBack: false,
+          canGoForward: false,
+        },
+        restoreTarget: undefined,
+        addressFailure: undefined,
+        addressRevision: 0,
+      })),
+      subscribe: vi.fn(() => () => {}),
+      present: vi.fn(),
+      hide: vi.fn(),
+      start,
+      restore: vi.fn(),
+      loadUrl: vi.fn(),
+      goBack: vi.fn(),
+      goForward: vi.fn(),
+      reload: vi.fn(),
+      rebind: vi.fn(),
+      dispose: vi.fn(async () => {}),
+    };
+    const createController = vi.fn(() => controller);
+    const coordinator = new BrowserWorkbenchNativeCoordinator(
+      runtime,
+      native.platform,
+      vi.fn(),
+      createController,
+    );
+
+    const createBinding = vi.fn(() => ({
+      save: vi.fn(),
+      openRequested: vi.fn(),
+    }));
+    expect(
+      coordinator.configureController(instance.occurrenceId, {
+        initialUrl: "https://example.com/",
+        createBinding,
+      }),
+    ).toBeNull();
+
+    coordinator.start();
+    await flush();
+
+    expect(native.acquire).toHaveBeenCalledTimes(1);
+    expect(createController).toHaveBeenCalledTimes(1);
+    expect(start).toHaveBeenCalledWith("https://example.com/");
+    expect(coordinator.getController(instance.occurrenceId)).toBe(controller);
+  });
+
   it("bootstraps an already-open Browser occurrence before following edge events", async () => {
     const runtime = new WorkbenchRuntime();
     runtime.activateSession("chat:thread:a", { discardCurrent: true });
