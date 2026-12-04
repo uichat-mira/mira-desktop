@@ -206,7 +206,10 @@ describe("BrowserWorkbenchNativeCoordinator", () => {
       rebind,
       dispose,
     };
-    const createController = vi.fn(() => controller);
+    const createController = vi.fn((input) => {
+      input.config.createBinding(input.owner);
+      return controller;
+    });
 
     const coordinator = new BrowserWorkbenchNativeCoordinator(
       runtime,
