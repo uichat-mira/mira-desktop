@@ -2,6 +2,7 @@
 import "@/shared/i18n";
 import { act, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { StrictMode, useEffect } from "react";
+import userEvent from "@testing-library/user-event";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { WorkbenchApplicationStateProvider, useWorkbenchRuntime } from "@/app/workbench/react";
 import { WorkbenchSurfaceHost } from "@/app/workbench/WorkbenchSurfaceHost";
@@ -47,6 +48,8 @@ afterEach(() => {
 describe("Browser Workbench product integration", () => {
   it("opens from Start, navigates, projects metadata, routes foreground popup, retains on thread switch and hides for an overlay", async () => {
     const { bridge, states, popups } = createNative();
+    const openExternal = vi.fn(async () => undefined);
+    vi.stubGlobal("desktopShell", { openExternal });
     vi.spyOn(HTMLElement.prototype, "getBoundingClientRect").mockReturnValue({
       x: 400, y: 100, left: 400, top: 100, right: 800, bottom: 600, width: 400, height: 500,
     } as DOMRect);
@@ -91,6 +94,8 @@ describe("Browser Workbench product integration", () => {
     expect(address).toHaveValue("example.com");
     fireEvent.focus(address);
     expect(address).toHaveValue("https://example.com/");
+    expect(screen.queryByText("请输入有效的 HTTP(S) 网址。")).not.toBeInTheDocument();
+    expect(address).toHaveAttribute("aria-invalid", "false");
     fireEvent.change(address, { target: { value: "discard.example" } });
     fireEvent.blur(address);
     expect(address).toHaveValue("example.com");
@@ -122,6 +127,10 @@ describe("Browser Workbench product integration", () => {
     act(() => runtime.activateSession(firstSession));
     expect(runtime.active()).toMatchObject({ id: firstId, title: "Updated" });
     await waitFor(() => expect(screen.getByRole("textbox", { name: "网址" })).toHaveValue("example.com"));
+    // The address abbreviation must never leak into navigation or external open.
+    await userEvent.click(screen.getByRole("button", { name: "更多浏览器操作" }));
+    await userEvent.click(await screen.findByRole("menuitem", { name: "在系统浏览器打开" }));
+    expect(openExternal).toHaveBeenCalledWith("https://example.com/updated");
     expect(bridge.acquire).toHaveBeenCalledTimes(2);
     act(() => runtime.closeSurface(firstId));
     await waitFor(() => expect(bridge.release).toHaveBeenCalledWith("lease:1"));

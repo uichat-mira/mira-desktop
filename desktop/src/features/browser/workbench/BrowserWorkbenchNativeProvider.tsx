@@ -3,9 +3,9 @@ import {
   useContext,
   useEffect,
   useState,
+  useSyncExternalStore,
   type ReactNode,
 } from "react";
-import { useSyncExternalStore } from "react";
 import { observeBrowserOverlayOcclusion } from "./browserOverlayOcclusion";
 import { useWorkbenchRuntime } from "@/app/workbench/react";
 import {

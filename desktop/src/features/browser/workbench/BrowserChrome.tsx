@@ -1,0 +1,155 @@
+import { useMemo, useRef, useState, useSyncExternalStore } from "react";
+import { ArrowLeft, ArrowRight, Ellipsis, ExternalLink, Puzzle, RotateCw, X } from "lucide-react";
+import { useTranslation } from "react-i18next";
+import { IconButton } from "@/shared/ui/Button";
+import DropdownMenu from "@/shared/ui/DropdownMenu";
+import { openExternalUrl } from "@/shared/platform/desktopRuntime";
+import type { BrowserOccurrenceController } from "./BrowserWorkbenchNativeCoordinator";
+import { BrowserNativeViewport } from "./BrowserNativeViewport";
+
+const key = "app.workbench.browser";
+const MENU_TRIGGER_CLASS =
+  "shrink-0 rounded-full flex h-8 w-8 items-center justify-center border border-border/70 bg-surface-primary text-icon-secondary hover:bg-surface-secondary hover:text-icon-primary focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/20";
+
+export function BrowserMessage({ children }: { children: React.ReactNode }) {
+  return (
+    <div className="flex h-full min-h-0 items-center justify-center px-5 text-center text-sm text-text-secondary" role="status">
+      {children}
+    </div>
+  );
+}
+
+export function BrowserChrome({ controller, visible }: {
+  controller: BrowserOccurrenceController;
+  visible: boolean;
+}) {
+  const { t } = useTranslation();
+  const state = useSyncExternalStore(
+    controller.subscribe, controller.getSnapshot, controller.getSnapshot,
+  );
+  const { frame, addressFailure } = state;
+  const current = frame.target?.url ?? state.restoreTarget?.url ?? "";
+  const [draft, setDraft] = useState<string | null>(null);
+  const [submittedInvalid, setSubmittedInvalid] = useState(false);
+  const [externalError, setExternalError] = useState(false);
+  const addressRef = useRef<HTMLInputElement>(null);
+  const presentation = useMemo(() => ({
+    present: (bounds: Parameters<BrowserOccurrenceController["present"]>[0]) => controller.present(bounds),
+    hide: () => controller.hide(),
+  }), [controller]);
+  const displayAddress = current ? new URL(current).host : "";
+  const finishEditing = () => {
+    setDraft(null);
+    setSubmittedInvalid(false);
+    addressRef.current?.blur();
+  };
+  const submit = () => {
+    setExternalError(false);
+    // The abbreviated, unfocused address is never a navigation target.
+    controller.loadUrl(draft ?? current);
+    if (controller.getSnapshot().addressFailure) setSubmittedInvalid(true);
+    else finishEditing();
+  };
+  const canOpenExternal = frame.address === "observed" && Boolean(frame.target);
+  const openExternal = () => {
+    setExternalError(false);
+    if (canOpenExternal && frame.target) {
+      void openExternalUrl(frame.target.url).catch(() => setExternalError(true));
+    }
+  };
+  const invalidAddress = submittedInvalid && Boolean(addressFailure);
+  const status = externalError ? t(key + ".externalFailed") :
+    invalidAddress ? t(key + ".invalidAddress") :
+    frame.crashed ? t(key + ".crashed") :
+    frame.error ? t(key + ".failed", { error: frame.error.description ?? String(frame.error.code ?? "") }) :
+    frame.loading ? t(key + ".loading") : null;
+  const showPage = visible && Boolean(frame.target) && !frame.crashed && !frame.error;
+  const reloadLabel = t(key + (frame.loading ? ".stop" : ".reload"));
+  return (
+    <div className="flex h-full min-h-0 flex-col bg-surface-primary" data-browser-chrome="">
+      <div className="mira-window-no-drag flex shrink-0 items-center gap-1.5 border-b border-border/60 px-2 py-1.5"
+        data-browser-toolbar="">
+        <div className="flex shrink-0 items-center rounded-full border border-border/70 bg-surface-primary px-0.5"
+          role="group" aria-label={t(key + ".navigation")}>
+          <IconButton size="xs" className="rounded-full" ariaLabel={t(key + ".back")} title={t(key + ".back")}
+            disabled={!frame.canGoBack} onClick={() => { finishEditing(); controller.goBack(); }}>
+            <ArrowLeft className="h-3.5 w-3.5" />
+          </IconButton>
+          <IconButton size="xs" className="rounded-full" ariaLabel={t(key + ".forward")} title={t(key + ".forward")}
+            disabled={!frame.canGoForward} onClick={() => { finishEditing(); controller.goForward(); }}>
+            <ArrowRight className="h-3.5 w-3.5" />
+          </IconButton>
+          <span aria-hidden="true" className="mx-0.5 h-3.5 w-px bg-border/70" />
+          <IconButton size="xs" className="rounded-full" ariaLabel={reloadLabel} title={reloadLabel}
+            disabled={!current && !frame.loading} onClick={() => {
+              finishEditing();
+              if (frame.loading) controller.stop();
+              else if (frame.error || frame.crashed) controller.loadUrl(current);
+              else controller.reload();
+            }}>
+            {frame.loading ? <X className="h-3.5 w-3.5" /> : <RotateCw className="h-3.5 w-3.5" />}
+          </IconButton>
+        </div>
+        {/* A future Agent affordance can be inserted between navigation and address. */}
+        <form className="min-w-0 flex-1" onSubmit={(event) => { event.preventDefault(); submit(); }}>
+          <input
+            ref={addressRef}
+            aria-label={t(key + ".address")}
+            aria-invalid={invalidAddress}
+            title={current || undefined}
+            placeholder={t(key + ".placeholder")}
+            autoComplete="off"
+            spellCheck={false}
+            value={draft ?? displayAddress}
+            className="h-8 w-full min-w-0 rounded-full border border-border/70 bg-surface-primary px-3 text-center text-[13px] text-text-primary placeholder:text-text-tertiary focus:border-primary focus:text-left focus:outline-none focus:ring-2 focus:ring-primary/20"
+            onFocus={() => setDraft(current)}
+            onChange={(event) => {
+              setDraft(event.target.value);
+              setSubmittedInvalid(false);
+            }}
+            onBlur={() => {
+              setDraft(null);
+              setSubmittedInvalid(false);
+            }}
+            onKeyDown={(event) => {
+              if (event.key === "Escape") {
+                event.preventDefault();
+                finishEditing();
+              }
+            }}
+          />
+        </form>
+        <DropdownMenu
+          align="end" sideOffset={6}
+          trigger={<button type="button" className={MENU_TRIGGER_CLASS}
+            aria-label={t(key + ".extensions")} title={t(key + ".extensions")}>
+            <Puzzle className="h-4 w-4" aria-hidden="true" />
+          </button>}
+          items={[
+            { id: "extensions-unavailable", label: t(key + ".extensionsUnavailable"), disabled: true },
+            { id: "manage-extensions", label: t(key + ".manageExtensions"), disabled: true, trailingText: t(key + ".comingLater") },
+          ]}
+          onSelect={() => {}}
+        />
+        <DropdownMenu
+          align="end" sideOffset={6}
+          trigger={<button type="button" className={MENU_TRIGGER_CLASS}
+            aria-label={t(key + ".more")} title={t(key + ".more")}>
+            <Ellipsis className="h-4 w-4" aria-hidden="true" />
+          </button>}
+          items={[
+            { id: "external", label: t(key + ".external"), leadingIcon: <ExternalLink className="h-4 w-4" />, disabled: !canOpenExternal },
+            { id: "profile", label: t(key + ".profile"), title: t(key + ".profileHint"), trailingText: t(key + ".profileEphemeral"), disabled: true },
+          ]}
+          onSelect={(item) => { if (item.id === "external") openExternal(); }}
+        />
+      </div>
+      {status ? <div className="shrink-0 px-3 py-1.5 text-xs text-text-secondary" role="status">{status}</div> : null}
+      <div className="relative min-h-0 flex-1 overflow-hidden">
+        {showPage ? <BrowserNativeViewport presentation={presentation} /> : (
+          visible ? <BrowserMessage>{frame.crashed || frame.error ? t(key + ".retry") : t(key + ".empty")}</BrowserMessage> : null
+        )}
+      </div>
+    </div>
+  );
+}

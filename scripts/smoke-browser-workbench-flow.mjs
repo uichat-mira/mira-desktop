@@ -65,12 +65,16 @@ export async function smokeBrowserWorkbench(electronApp, page) {
     await page.keyboard.press("Escape");
     await moreMenu.waitFor({ state: "hidden" });
     assert.equal((await until("more menu restores page", () => firstView(true))).id, first.id);
-    const anchor = await page.locator("[data-browser-native-viewport]").boundingBox();
-    assert.ok(anchor);
-    assert.ok(Math.abs(first.bounds.x - anchor.x) <= 2);
-    assert.ok(Math.abs(first.bounds.y - anchor.y) <= 2);
-    assert.ok(Math.abs(first.bounds.width - anchor.width) <= 2);
-    assert.ok(Math.abs(first.bounds.height - anchor.height) <= 2);
+    // Loading status and menu visibility can change geometry asynchronously.
+    // Compare the current view to the current anchor, not an earlier snapshot.
+    const aligned = await until("native bounds match current viewport", async () => {
+      const currentView = await firstView(true);
+      const anchor = await page.locator("[data-browser-native-viewport]").boundingBox();
+      if (!currentView || !anchor || currentView.id !== first.id) return false;
+      return ["x", "y", "width", "height"].every(
+        (key) => Math.abs(currentView.bounds[key] - anchor[key]) <= 2,
+      ) && currentView;
+    });
     await electronApp.evaluate(async ({ webContents }, id) => {
       await webContents.fromId(id).executeJavaScript("document.querySelector('#draft').value = 'retained'; globalThis.marker = 42");
     }, first.id);
@@ -101,7 +105,7 @@ export async function smokeBrowserWorkbench(electronApp, page) {
     await page.getByRole("button", { name: /^(关闭 Mira Smoke First|Close Mira Smoke First)$/ }).click();
     await until("closed native page destroyed", async () =>
       electronApp.evaluate(({ webContents }, id) => !webContents.fromId(id), first.id));
-    console.log(JSON.stringify({ browserWorkbench: "passed", nativeView: true, bounds: first.bounds, retained, actualModal: true, toolbarMenus: true, addressEditing: true, popup: true, tabClose: true }));
+    console.log(JSON.stringify({ browserWorkbench: "passed", nativeView: true, bounds: aligned.bounds, retained, actualModal: true, toolbarMenus: true, addressEditing: true, popup: true, tabClose: true }));
   } finally {
     fixture.closeAllConnections?.();
     await new Promise((resolve) => fixture.close(resolve));
