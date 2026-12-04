@@ -173,8 +173,10 @@ describe("BrowserController", () => {
     controller.loadUrl("https://example.com");
     frame.publish({
       target: target("https://example.com/"),
+      title: "Example",
       address: "observed",
       loading: false,
+      crashed: false,
       canGoBack: true,
       canGoForward: false,
       error: undefined,
@@ -260,8 +262,10 @@ describe("BrowserController", () => {
     const live = createHarness();
     live.frame.publish({
       target: target("https://live.example/"),
+      title: "Example",
       address: "observed",
       loading: false,
+      crashed: false,
       canGoBack: true,
       canGoForward: true,
       error: undefined,
