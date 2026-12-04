@@ -106,6 +106,7 @@ describe("BrowserWorkbenchNativeCoordinator", () => {
       goBack: vi.fn(),
       goForward: vi.fn(),
       reload: vi.fn(),
+      stop: vi.fn(),
       rebind: vi.fn(),
       dispose: vi.fn(async () => {}),
     };
@@ -203,6 +204,7 @@ describe("BrowserWorkbenchNativeCoordinator", () => {
       goBack: vi.fn(),
       goForward: vi.fn(),
       reload: vi.fn(),
+      stop: vi.fn(),
       rebind,
       dispose,
     };

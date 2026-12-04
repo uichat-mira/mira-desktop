@@ -11,6 +11,7 @@ import {
   hideDesktopBrowser,
   releaseDesktopBrowser,
   reloadDesktopBrowser,
+  stopDesktopBrowser,
   subscribeDesktopBrowser,
   type DesktopBrowserState,
 } from "./desktopBrowser";
@@ -68,6 +69,7 @@ describe("desktopBrowser platform adapter", () => {
       goBack: vi.fn(async () => true),
       goForward: vi.fn(async () => false),
       reload: vi.fn(async () => true),
+      stop: vi.fn(async () => true),
       present: vi.fn(async () => true),
       hide: vi.fn(async () => true),
       getState: vi.fn(async () => state),
@@ -95,6 +97,8 @@ describe("desktopBrowser platform adapter", () => {
     await goBackDesktopBrowser("lease-a");
     await goForwardDesktopBrowser("lease-a");
     await reloadDesktopBrowser("lease-a");
+    await stopDesktopBrowser("lease-a");
+    expect(bridge.stop).toHaveBeenCalledWith("lease-a");
     await presentDesktopBrowser("lease-a", {
       x: 10,
       y: 20,

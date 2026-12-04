@@ -33,6 +33,7 @@ export interface DesktopBrowserBridge {
   goBack(lease: string): Promise<boolean>;
   goForward(lease: string): Promise<boolean>;
   reload(lease: string): Promise<boolean>;
+  stop(lease: string): Promise<boolean>;
   present(lease: string, bounds: DesktopBrowserBounds): Promise<boolean>;
   hide(lease: string): Promise<boolean>;
   getState(lease: string): Promise<DesktopBrowserState>;
@@ -91,6 +92,10 @@ export function goForwardDesktopBrowser(lease: string): Promise<boolean> {
 
 export function reloadDesktopBrowser(lease: string): Promise<boolean> {
   return getDesktopBrowserBridge().reload(lease);
+}
+
+export function stopDesktopBrowser(lease: string): Promise<boolean> {
+  return getDesktopBrowserBridge().stop(lease);
 }
 
 export function presentDesktopBrowser(

@@ -40,6 +40,7 @@ describe("BrowserWorkbenchNativeProvider", () => {
       goBack: vi.fn(async () => true),
       goForward: vi.fn(async () => true),
       reload: vi.fn(async () => true),
+      stop: vi.fn(async () => true),
       getState: vi.fn(async () => state),
       subscribe: vi.fn(() => () => {}),
       onOpenRequested: vi.fn(() => () => {}),

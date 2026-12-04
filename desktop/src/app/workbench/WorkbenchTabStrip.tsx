@@ -1,3 +1,4 @@
+import { useLayoutEffect, useRef } from "react";
 import { PanelRight, Plus, X } from "lucide-react";
 import { useTranslation } from "react-i18next";
 import { WORKBENCH_HOME_INSTANCE_ID } from "./builtins";
@@ -8,6 +9,11 @@ export function WorkbenchTabStrip() {
   const runtime = useWorkbenchRuntime();
   const group = useWorkbenchSelector((state) => state.auxiliaryGroup);
   const instances = useWorkbenchSelector((state) => state.instances);
+  const tabListRef = useRef<HTMLDivElement>(null);
+  useLayoutEffect(() => {
+    tabListRef.current?.querySelector('[aria-selected="true"]')
+      ?.scrollIntoView?.({ block: "nearest", inline: "nearest" });
+  }, [group.activeSurfaceId, group.instanceIds.length]);
 
   const tabs = group.instanceIds
     .map((instanceId) => instances[instanceId])
@@ -16,9 +22,10 @@ export function WorkbenchTabStrip() {
   return (
     <div className="flex min-w-0 flex-1 items-center gap-1">
       <div
+        ref={tabListRef}
         role="tablist"
         aria-label={t("app.workbench.tabs.label")}
-        className="flex min-w-0 flex-1 items-center gap-1 overflow-hidden"
+        className="flex min-w-0 flex-1 items-center gap-1 overflow-x-auto hide-scrollbar"
       >
         {tabs.map((instance) => {
           const active = instance.id === group.activeSurfaceId;
@@ -29,7 +36,7 @@ export function WorkbenchTabStrip() {
             <div
               key={instance.id}
               className={[
-                "mira-window-no-drag group flex h-8 min-w-[72px] max-w-[148px] items-center rounded-[8px]",
+                "mira-window-no-drag group flex h-8 shrink-0 min-w-[72px] max-w-[148px] items-center rounded-[8px]",
                 "border transition-[background-color,border-color,color] duration-150",
                 active
                   ? "border-border/70 bg-surface-secondary text-text-primary"

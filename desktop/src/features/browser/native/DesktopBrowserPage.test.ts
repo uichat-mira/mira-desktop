@@ -44,6 +44,7 @@ const createPlatform = () => {
       goBack: vi.fn(async () => true),
       goForward: vi.fn(async () => true),
       reload: vi.fn(async () => true),
+      stop: vi.fn(async () => true),
       subscribe: vi.fn((_lease: string, listener: (state: DesktopBrowserState) => void) => {
         stateListener = listener;
         return unsubscribeState;

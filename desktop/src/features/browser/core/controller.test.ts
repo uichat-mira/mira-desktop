@@ -29,6 +29,7 @@ class FakeFrame implements BrowserFrame {
   backCalls = 0;
   forwardCalls = 0;
   reloadCalls = 0;
+  stopCalls = 0;
   disposeCalls = 0;
 
   getSnapshot = () => this.store.getState();
@@ -53,6 +54,10 @@ class FakeFrame implements BrowserFrame {
 
   reload() {
     this.reloadCalls += 1;
+  }
+
+  stop() {
+    this.stopCalls += 1;
   }
 
   async dispose() {
@@ -273,10 +278,12 @@ describe("BrowserController", () => {
     live.controller.goBack();
     live.controller.goForward();
     live.controller.reload();
+    live.controller.stop();
 
     expect(live.frame.backCalls).toBe(1);
     expect(live.frame.forwardCalls).toBe(1);
     expect(live.frame.reloadCalls).toBe(1);
+    expect(live.frame.stopCalls).toBe(1);
   });
 
   it("disposes on occurrence abort and makes disposal idempotent", async () => {

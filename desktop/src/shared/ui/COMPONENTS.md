@@ -347,6 +347,8 @@
 
 ## Drawer
 
+Drawer 的 portal 根节点声明 `data-native-surface-occluder`，用于 Native Surface 的遮挡协调（包含退场动画），不依赖 Browser 或 Workbench。
+
 用于从页面右侧滑出展示详情，适合表格行详情、运行记录复盘和保持当前列表上下文的查看场景。
 
 ### 使用建议

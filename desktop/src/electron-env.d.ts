@@ -45,6 +45,7 @@ declare global {
       goBack: (lease: string) => Promise<boolean>;
       goForward: (lease: string) => Promise<boolean>;
       reload: (lease: string) => Promise<boolean>;
+      stop: (lease: string) => Promise<boolean>;
       present: (
         lease: string,
         bounds: import("./shared/platform/desktopBrowser").DesktopBrowserBounds,

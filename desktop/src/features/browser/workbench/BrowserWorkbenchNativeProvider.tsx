@@ -3,9 +3,10 @@ import {
   useContext,
   useEffect,
   useState,
+  useSyncExternalStore,
   type ReactNode,
 } from "react";
-import { useSyncExternalStore } from "react";
+import { observeBrowserOverlayOcclusion } from "./browserOverlayOcclusion";
 import { useWorkbenchRuntime } from "@/app/workbench/react";
 import {
   BrowserWorkbenchNativeCoordinator,
@@ -33,8 +34,15 @@ export function BrowserWorkbenchNativeProvider({
     // and setup; a terminally disposed coordinator must never be restarted.
     const coordinator = new BrowserWorkbenchNativeCoordinator(runtime);
     coordinator.start();
+    const stopOcclusion = observeBrowserOverlayOcclusion(
+      document.body,
+      (value) => coordinator.setOccluded(value),
+    );
     setScope({ runtime, coordinator });
-    return () => coordinator.dispose();
+    return () => {
+      stopOcclusion();
+      coordinator.dispose();
+    };
   }, [runtime]);
 
   // Descendants may open native surfaces in their effects. Expose only the

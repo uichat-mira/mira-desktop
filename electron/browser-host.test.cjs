@@ -33,6 +33,7 @@ class FakeWebContents extends EventEmitter {
     this.destroyed = false;
     this.loaded = [];
     this.reloadCalls = 0;
+    this.stopCalls = 0;
     this.windowOpenHandler = null;
     this.backCalls = 0;
     this.forwardCalls = 0;
@@ -78,6 +79,13 @@ class FakeWebContents extends EventEmitter {
 
   reload() {
     this.reloadCalls += 1;
+  }
+
+  stop() {
+    this.stopCalls += 1;
+    this.loading = false;
+    this.emit("did-fail-load", {}, -3, "ERR_ABORTED", this.url, true);
+    this.emit("did-stop-loading");
   }
 
   close() {
@@ -360,6 +368,11 @@ test("lease-scoped navigation revalidates targets in Main and uses navigationHis
 
   assert.equal(host.reload(lease), true);
   assert.equal(contents.reloadCalls, 1);
+  assert.equal(host.stop(lease), false);
+  contents.loading = true;
+  assert.equal(host.stop(lease), true);
+  assert.equal(contents.stopCalls, 1);
+  assert.equal(host.getState(lease).error, undefined);
 
   host.release(lease);
   assert.throws(() => host.getState(lease), /Invalid browser lease/);
@@ -559,6 +572,7 @@ test("IPC handlers accept only Mira's current main renderer", () => {
       calls.push(["reload", lease]);
       return true;
     },
+    stop(lease) { calls.push(["stop", lease]); return true; },
     present(lease, bounds, parentView) {
       calls.push(["present", lease, bounds, parentView]);
       return true;
@@ -598,6 +612,7 @@ test("IPC handlers accept only Mira's current main renderer", () => {
     "lease",
     "https://example.com",
   );
+  handlers.get(DESKTOP_BROWSER_CHANNELS.stop)({ sender: trustedSender }, "lease");
   handlers.get(DESKTOP_BROWSER_CHANNELS.present)(
     { sender: trustedSender },
     "lease",
@@ -610,6 +625,7 @@ test("IPC handlers accept only Mira's current main renderer", () => {
   assert.deepEqual(calls, [
     ["acquire"],
     ["navigate", "lease", "https://example.com"],
+    ["stop", "lease"],
     [
       "present",
       "lease",
