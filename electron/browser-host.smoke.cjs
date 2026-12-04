@@ -6,6 +6,8 @@ const { app, BrowserWindow, WebContentsView, session } = require("electron");
 const { createDesktopBrowserHost } = require("./browser-host.cjs");
 
 app.commandLine.appendSwitch("disable-gpu");
+if (!process.env.MIRA_BROWSER_SMOKE_USER_DATA) throw new Error("Isolated browser smoke userData required");
+app.setPath("userData", process.env.MIRA_BROWSER_SMOKE_USER_DATA);
 
 const listen = (server) =>
   new Promise((resolve, reject) => {
@@ -90,7 +92,7 @@ async function run() {
       getApplicationUrl: () => "file:///mira/index.html",
     });
 
-    const reservation = host.acquire();
+    const reservation = host.acquire("10000000-0000-4000-8000-000000000001");
     assert.match(reservation.lease, /^mira-browser:/);
     assert.equal(reservation.profileId, "default");
     assert.equal(reservation.state.url, null);

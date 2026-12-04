@@ -7,6 +7,8 @@ const MAX_BROWSER_URL_LENGTH = 16 * 1024;
 
 const DESKTOP_BROWSER_CHANNELS = Object.freeze({
   acquire: "desktop-browser:acquire",
+  revoke: "desktop-browser:revoke",
+  clearProfile: "desktop-browser:clear-profile",
   release: "desktop-browser:release",
   navigate: "desktop-browser:navigate",
   back: "desktop-browser:back",
@@ -131,13 +133,25 @@ function createDesktopBrowserHost({
     throw new Error("Electron session module is required");
   }
 
-  // No persist: prefix: Browser tabs share one in-memory profile for this app
-  // process, but P3 does not promise cross-restart sign-in persistence.
-  const partition = `mira-browser-${randomUUID()}`;
-  const profileSession = session.fromPartition(partition);
-  const cleanupProfileSession = configureProfileSession(profileSession);
+  // Only a Main-verified local user can select a profile. Keep the Session
+  // security handlers installed for the host lifetime, including while signed out.
+  const profiles = new Map();
   const records = new Map();
+  let activeOwner = null;
+  let scopeRevision = 0;
+  let clearing = false;
   let disposed = false;
+
+  const profileFor = (owner) => {
+    let profile = profiles.get(owner);
+    if (!profile) {
+      const partition = `persist:mira-browser-v1-user-${owner}`;
+      const nativeSession = session.fromPartition(partition);
+      profile = { partition, nativeSession, cleanup: configureProfileSession(nativeSession) };
+      profiles.set(owner, profile);
+    }
+    return profile;
+  };
 
   const emitState = (record) => {
     if (record.released || disposed) return;
@@ -260,8 +274,16 @@ function createDesktopBrowserHost({
     return record;
   };
 
-  const acquire = () => {
+  const acquire = (verifiedOwner) => {
     if (disposed) throw new Error("Browser host is disposed");
+    if (clearing) throw new Error("Browser profile is being cleared");
+    if (typeof verifiedOwner !== "string" ||
+        !/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(verifiedOwner)) {
+      throw new Error("Verified local Mira account required");
+    }
+    if (activeOwner !== null && activeOwner !== verifiedOwner) releaseAll();
+    const { partition } = profileFor(verifiedOwner);
+    activeOwner = verifiedOwner;
 
     let lease;
     do {
@@ -412,6 +434,9 @@ function createDesktopBrowserHost({
   const getState = (lease) => browserState(requireRecord(lease));
 
   const releaseAll = () => {
+    // Invalidate pending identity verification as well as already-live pages.
+    scopeRevision += 1;
+    activeOwner = null;
     for (const lease of [...records.keys()]) {
       try {
         release(lease);
@@ -421,11 +446,28 @@ function createDesktopBrowserHost({
     }
   };
 
+  const clearProfile = async (lease) => {
+    requireRecord(lease);
+    if (clearing || activeOwner === null) throw new Error("Browser profile unavailable");
+    const profile = profiles.get(activeOwner);
+    clearing = true;
+    try {
+      releaseAll();
+      await profile.nativeSession.closeAllConnections();
+      await profile.nativeSession.clearData();
+      await profile.nativeSession.clearAuthCache();
+      profile.nativeSession.flushStorageData();
+    } finally {
+      clearing = false;
+    }
+  };
+
   const dispose = () => {
     if (disposed) return;
     releaseAll();
     disposed = true;
-    cleanupProfileSession();
+    for (const profile of profiles.values()) profile.cleanup();
+    profiles.clear();
   };
 
   return {
@@ -440,6 +482,9 @@ function createDesktopBrowserHost({
     hide,
     getState,
     releaseAll,
+    clearProfile,
+    getScopeRevision: () => scopeRevision,
+    hasLease: (lease) => records.has(lease),
     dispose,
     // Main-only integration seam for P3.3. Never expose the View via preload.
     resolveView(lease) {
@@ -448,7 +493,7 @@ function createDesktopBrowserHost({
   };
 }
 
-function attachDesktopBrowserIpc({ ipcMain, host, getMainWindow }) {
+function attachDesktopBrowserIpc({ ipcMain, host, getMainWindow, verifyLocalOwner, confirmClearProfile, reportClearFailure }) {
   const authenticate = (event) => {
     const mainWindow = getMainWindow();
     if (
@@ -466,15 +511,49 @@ function attachDesktopBrowserIpc({ ipcMain, host, getMainWindow }) {
   const handlers = [
     [
       DESKTOP_BROWSER_CHANNELS.acquire,
+      async (event, token) => {
+        authenticate(event);
+        const revision = host.getScopeRevision();
+        const owner = await verifyLocalOwner(token);
+        authenticate(event);
+        if (revision !== host.getScopeRevision()) throw new Error("Browser account changed");
+        return host.acquire(owner);
+      },
+    ],
+    [
+      DESKTOP_BROWSER_CHANNELS.revoke,
       (event) => {
         authenticate(event);
-        return host.acquire();
+        host.releaseAll();
+      },
+    ],
+    [
+      DESKTOP_BROWSER_CHANNELS.clearProfile,
+      async (event, lease) => {
+        const window = authenticate(event);
+        host.getState(lease);
+        const revision = host.getScopeRevision();
+        if (!await confirmClearProfile(window)) return false;
+        authenticate(event);
+        if (revision !== host.getScopeRevision()) return false;
+        host.getState(lease);
+        try {
+          await host.clearProfile(lease);
+        } catch {
+          // The confirmed operation already invalidated all pages. Tell the
+          // user explicitly that storage deletion may have failed.
+          await reportClearFailure(window);
+        }
+        return true;
       },
     ],
     [
       DESKTOP_BROWSER_CHANNELS.release,
       (event, lease) => {
         authenticate(event);
+        // Logout / profile clear can revoke a lease before its renderer
+        // occurrence finishes disposal. Release is idempotent at this boundary.
+        if (!host.hasLease(lease)) return false;
         return host.release(lease);
       },
     ],

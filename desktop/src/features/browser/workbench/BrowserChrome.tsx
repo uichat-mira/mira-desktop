@@ -19,9 +19,10 @@ export function BrowserMessage({ children }: { children: React.ReactNode }) {
   );
 }
 
-export function BrowserChrome({ controller, visible }: {
+export function BrowserChrome({ controller, visible, onClearProfile }: {
   controller: BrowserOccurrenceController;
   visible: boolean;
+  onClearProfile?: () => Promise<void>;
 }) {
   const { t } = useTranslation();
   const state = useSyncExternalStore(
@@ -32,6 +33,8 @@ export function BrowserChrome({ controller, visible }: {
   const [draft, setDraft] = useState<string | null>(null);
   const [submittedInvalid, setSubmittedInvalid] = useState(false);
   const [externalError, setExternalError] = useState(false);
+  const [clearError, setClearError] = useState(false);
+  const [clearing, setClearing] = useState(false);
   const addressRef = useRef<HTMLInputElement>(null);
   const presentation = useMemo(() => ({
     present: (bounds: Parameters<BrowserOccurrenceController["present"]>[0]) => controller.present(bounds),
@@ -58,7 +61,7 @@ export function BrowserChrome({ controller, visible }: {
     }
   };
   const invalidAddress = submittedInvalid && Boolean(addressFailure);
-  const status = externalError ? t(key + ".externalFailed") :
+  const status = clearError ? t(key + ".clearFailed") : externalError ? t(key + ".externalFailed") :
     invalidAddress ? t(key + ".invalidAddress") :
     frame.crashed ? t(key + ".crashed") :
     frame.error ? t(key + ".failed", { error: frame.error.description ?? String(frame.error.code ?? "") }) :
@@ -139,9 +142,17 @@ export function BrowserChrome({ controller, visible }: {
           </button>}
           items={[
             { id: "external", label: t(key + ".external"), leadingIcon: <ExternalLink className="h-4 w-4" />, disabled: !canOpenExternal },
-            { id: "profile", label: t(key + ".profile"), title: t(key + ".profileHint"), trailingText: t(key + ".profileEphemeral"), disabled: true },
+            { id: "profile", label: t(key + ".profile"), title: t(key + ".profileHint"), trailingText: t(key + ".profilePersistent"), disabled: true },
+            { id: "clear-profile", label: t(key + ".clearProfile"), disabled: !onClearProfile || clearing },
           ]}
-          onSelect={(item) => { if (item.id === "external") openExternal(); }}
+          onSelect={(item) => {
+            if (item.id === "external") openExternal();
+            if (item.id === "clear-profile" && onClearProfile && !clearing) {
+              setClearError(false);
+              setClearing(true);
+              void onClearProfile().catch(() => setClearError(true)).finally(() => setClearing(false));
+            }
+          }}
         />
       </div>
       {status ? <div className="shrink-0 px-3 py-1.5 text-xs text-text-secondary" role="status">{status}</div> : null}

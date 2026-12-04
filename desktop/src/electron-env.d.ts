@@ -1,8 +1,3 @@
-import type {
-  DesktopBrowserReservation,
-  DesktopBrowserState,
-} from "./shared/platform/desktopBrowser";
-
 declare global {
   interface Window {
     cloudAccount?: {
@@ -38,29 +33,7 @@ declare global {
     desktopShell?: {
       openExternal: (url: string) => Promise<unknown>;
     };
-    desktopBrowser?: {
-      acquire: () => Promise<DesktopBrowserReservation>;
-      release: (lease: string) => Promise<boolean>;
-      navigate: (lease: string, url: string) => Promise<boolean>;
-      goBack: (lease: string) => Promise<boolean>;
-      goForward: (lease: string) => Promise<boolean>;
-      reload: (lease: string) => Promise<boolean>;
-      stop: (lease: string) => Promise<boolean>;
-      present: (
-        lease: string,
-        bounds: import("./shared/platform/desktopBrowser").DesktopBrowserBounds,
-      ) => Promise<boolean>;
-      hide: (lease: string) => Promise<boolean>;
-      getState: (lease: string) => Promise<DesktopBrowserState>;
-      subscribe: (
-        lease: string,
-        listener: (state: DesktopBrowserState) => void,
-      ) => () => void;
-      onOpenRequested: (
-        lease: string,
-        listener: (url: string) => void,
-      ) => () => void;
-    };
+    desktopBrowser?: import("./shared/platform/desktopBrowser").DesktopBrowserBridge;
     chujieNative?: {
       downloadBrowserExtension: () => Promise<unknown>;
       installNativeMessagingHost: () => Promise<unknown>;

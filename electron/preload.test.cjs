@@ -83,6 +83,7 @@ test("preload exposes capability-specific native bridges and no generic IPC pass
   const desktopBrowser = exposed.get("desktopBrowser");
   assert.deepEqual(Object.keys(desktopBrowser).sort(), [
     "acquire",
+    "clearProfile",
     "getState",
     "goBack",
     "goForward",
@@ -92,6 +93,7 @@ test("preload exposes capability-specific native bridges and no generic IPC pass
     "present",
     "release",
     "reload",
+    "revoke",
     "stop",
     "subscribe",
   ]);
@@ -110,7 +112,9 @@ test("preload maps named bridges to internal desktop IPC channels", async () => 
 
   await exposed.get("desktopShell").openExternal("https://example.com");
   const desktopBrowser = exposed.get("desktopBrowser");
-  await desktopBrowser.acquire();
+  await desktopBrowser.acquire("local-token");
+  await desktopBrowser.clearProfile("lease-a");
+  await desktopBrowser.revoke();
   await desktopBrowser.navigate("lease-a", "https://example.com");
   await desktopBrowser.goBack("lease-a");
   await desktopBrowser.goForward("lease-a");
@@ -132,7 +136,9 @@ test("preload maps named bridges to internal desktop IPC channels", async () => 
 
   assert.deepEqual(invocations, [
     ["desktop:open-external", "https://example.com"],
-    [DESKTOP_BROWSER_CHANNELS.acquire],
+    [DESKTOP_BROWSER_CHANNELS.acquire, "local-token"],
+    [DESKTOP_BROWSER_CHANNELS.clearProfile, "lease-a"],
+    [DESKTOP_BROWSER_CHANNELS.revoke],
     [
       DESKTOP_BROWSER_CHANNELS.navigate,
       "lease-a",

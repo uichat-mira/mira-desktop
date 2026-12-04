@@ -1,5 +1,5 @@
 import { FastifyPluginAsync } from "fastify";
-import { authenticateUser, createAccessToken } from "@/db/auth.db.js";
+import { authenticateUser, createLocalLoginAccessToken } from "@/db/auth.db.js";
 import { successEnvelope, errorEnvelope, userSchema } from "@/routes/schema-helpers.js";
 import {
   success,
@@ -68,7 +68,7 @@ const loginRoute: FastifyPluginAsync = async (app) => {
         throw unauthorized("Invalid username or password");
       }
 
-      const token = createAccessToken(found);
+      const token = createLocalLoginAccessToken(found);
 
       return success(
         {

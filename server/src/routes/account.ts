@@ -1,5 +1,5 @@
 import { FastifyPluginAsync } from "fastify";
-import { changeUserPassword, requireAuth } from "@/db/auth.db.js";
+import { changeUserPassword, requireAuth, verifyLocalBrowserProfileToken } from "@/db/auth.db.js";
 import { successEnvelope, errorEnvelope, userSchema } from "@/routes/schema-helpers.js";
 import {
   success,
@@ -18,6 +18,29 @@ type ChangePasswordBody = {
 };
 
 const accountRoute: FastifyPluginAsync = async (app) => {
+  app.get("/account/browser-profile", {
+    schema: {
+      tags: ["Auth"],
+      summary: "Resolve the authenticated local browser profile identity",
+      security: [{ bearerAuth: [] }],
+      response: {
+        200: successEnvelope({
+          type: "object",
+          required: ["profileId"],
+          properties: { profileId: { type: "string", format: "uuid" } },
+        }),
+        401: errorEnvelope,
+      },
+    },
+  }, routeHandler("Failed to verify browser profile", async (request) => {
+    const header = request.headers.authorization;
+    const profileId = header?.startsWith("Bearer ")
+      ? verifyLocalBrowserProfileToken(header.slice(7))
+      : null;
+    if (!profileId) throw unauthorized("Local browser profile requires a fresh Mira login");
+    return success({ profileId });
+  }));
+
   app.post<{ Body: ChangePasswordBody }>(
     "/account/change-password",
     {

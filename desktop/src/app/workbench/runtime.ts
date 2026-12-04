@@ -210,6 +210,7 @@ export class WorkbenchRuntime {
     before: WorkbenchSessionSnapshot,
     after: WorkbenchSessionSnapshot,
     definitionId: string,
+    cause: "definition-unregister" | "close",
   ) {
     for (const instanceId of before.auxiliaryGroup.instanceIds) {
       const instance = before.instances[instanceId];
@@ -218,7 +219,7 @@ export class WorkbenchRuntime {
         type: "surface-disposed",
         owner: this.surfaceOwner(sessionId, instance),
         definitionId,
-        cause: "definition-unregister",
+        cause,
       });
     }
 
@@ -264,6 +265,16 @@ export class WorkbenchRuntime {
       return;
     }
 
+    this.removeDefinitionInstances(definitionId, true);
+  }
+
+  closeDefinitionInstances(definitionId: string) {
+    if (this.definitions.has(definitionId)) {
+      this.removeDefinitionInstances(definitionId, false);
+    }
+  }
+
+  private removeDefinitionInstances(definitionId: string, unregister: boolean) {
     const state = this.store.getState();
     const activeSessionId = state.activeSessionId;
     const activeBefore = captureSessionState(state);
@@ -285,9 +296,9 @@ export class WorkbenchRuntime {
     }
 
     this.store.setState({
-      registeredDefinitionIds: state.registeredDefinitionIds.filter(
-        (id) => id !== definitionId,
-      ),
+      registeredDefinitionIds: unregister
+        ? state.registeredDefinitionIds.filter((id) => id !== definitionId)
+        : state.registeredDefinitionIds,
       ...activeAfter,
     });
 
@@ -296,6 +307,7 @@ export class WorkbenchRuntime {
       activeBefore,
       activeAfter,
       definitionId,
+      unregister ? "definition-unregister" : "close",
     );
     for (const change of inactiveChanges) {
       this.emitDefinitionRemoval(
@@ -303,6 +315,7 @@ export class WorkbenchRuntime {
         change.before,
         change.after,
         definitionId,
+        unregister ? "definition-unregister" : "close",
       );
     }
   }

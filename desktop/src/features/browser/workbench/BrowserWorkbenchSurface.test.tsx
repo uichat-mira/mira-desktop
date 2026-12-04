@@ -23,6 +23,8 @@ function createNative() {
   const popups = new Map<string, (url: string) => void>();
   const bridge: DesktopBrowserBridge = {
     acquire: vi.fn(async () => ({ lease: `lease:${++sequence}`, profileId: "default", state: blank })),
+    revoke: vi.fn(async () => undefined),
+    clearProfile: vi.fn(async () => true),
     release: vi.fn(async () => true),
     present: vi.fn(async () => true),
     hide: vi.fn(async () => true),
@@ -37,10 +39,12 @@ function createNative() {
   };
   vi.stubGlobal("desktopRuntime", { hostKind: "electron", platform: "darwin", isPackaged: false, backendUrl: "" });
   vi.stubGlobal("desktopBrowser", bridge);
+  localStorage.setItem("rag-demo-auth-session", JSON.stringify({token: "local-token", user: {id: 1, username: "fixture", role: "user"}}));
   return { bridge, states, popups };
 }
 
 afterEach(() => {
+  localStorage.clear();
   vi.restoreAllMocks();
   vi.unstubAllGlobals();
 });
@@ -136,6 +140,40 @@ describe("Browser Workbench product integration", () => {
     await waitFor(() => expect(bridge.release).toHaveBeenCalledWith("lease:1"));
     view.unmount();
     await waitFor(() => expect(bridge.release).toHaveBeenCalledWith("lease:2"));
+  });
+
+
+  it("closes browser tabs across threads only after confirmed profile clear", async () => {
+    const { bridge } = createNative();
+    let runtime!: WorkbenchRuntime;
+    function Probe() {
+      runtime = useWorkbenchRuntime();
+      return <WorkbenchSurfaceHost primary={<div>Chat</div>} />;
+    }
+    render(<WorkbenchApplicationStateProvider sessionKey={1}>
+      <BrowserWorkbenchNativeProvider><BrowserWorkbenchRegistration /><Probe /></BrowserWorkbenchNativeProvider>
+    </WorkbenchApplicationStateProvider>);
+    const first = runtime.getActiveSessionId();
+    act(() => runtime.openSurface("browser", { instanceId: "browser:a" }));
+    await screen.findByRole("textbox", { name: "网址" });
+    act(() => {
+      runtime.activateSession("chat:other");
+      runtime.openSurface("browser", { instanceId: "browser:b" });
+    });
+    await screen.findByRole("textbox", { name: "网址" });
+    vi.mocked(bridge.clearProfile).mockResolvedValueOnce(false);
+    await userEvent.click(screen.getByRole("button", { name: "更多浏览器操作" }));
+    await userEvent.click(await screen.findByRole("menuitem", { name: "清除浏览器数据" }));
+    await waitFor(() => expect(bridge.clearProfile).toHaveBeenCalledTimes(1));
+    expect(runtime.tabs(first).some((tab) => tab.kind === "browser")).toBe(true);
+    expect(runtime.tabs().some((tab) => tab.kind === "browser")).toBe(true);
+    await userEvent.click(screen.getByRole("button", { name: "更多浏览器操作" }));
+    await userEvent.click(await screen.findByRole("menuitem", { name: "清除浏览器数据" }));
+    await waitFor(() => {
+      expect(runtime.tabs(first).some((tab) => tab.kind === "browser")).toBe(false);
+      expect(runtime.tabs().some((tab) => tab.kind === "browser")).toBe(false);
+    });
+    expect(runtime.getSurfaceDefinition("browser")).not.toBeNull();
   });
 
   it("offers an explicit unavailable surface in Browser Preview without native acquisition", () => {

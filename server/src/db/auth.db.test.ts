@@ -8,6 +8,8 @@ import {
   authenticateUser,
   changeUserPassword,
   createAccessToken,
+  createLocalLoginAccessToken,
+  verifyLocalBrowserProfileToken,
   initializeAuthDatabase,
   verifyAccessToken,
 } from "./auth.db.js";
@@ -93,4 +95,21 @@ describe("authentication database", () => {
     expect(verifyAccessToken(token)).toEqual(user);
     expect(verifyAccessToken(`${token}tampered`)).toBeNull();
   });
+  it("binds browser authority to a stable active account instance, never just a numeric user id", () => {
+    const user = authenticateUser("p0-admin", "next-secret")!;
+    const token = createLocalLoginAccessToken(user);
+    const identity = verifyLocalBrowserProfileToken(token);
+    expect(identity).toMatch(/^[0-9a-f-]{36}$/);
+    expect(verifyLocalBrowserProfileToken(createLocalLoginAccessToken(user))).toBe(identity);
+    expect(verifyLocalBrowserProfileToken(createAccessToken(user))).toBeNull();
+    expect(verifyLocalBrowserProfileToken(token + "tampered")).toBeNull();
+    userRepository.update(user.id, { isActive: false });
+    expect(verifyLocalBrowserProfileToken(token)).toBeNull();
+    userRepository.update(user.id, { isActive: true });
+    getSqlite().prepare("DELETE FROM browser_profile_identities WHERE user_id = ?").run(user.id);
+    const newToken = createLocalLoginAccessToken(user);
+    expect(verifyLocalBrowserProfileToken(newToken)).not.toBe(identity);
+    expect(verifyLocalBrowserProfileToken(token)).toBeNull();
+  });
+
 });

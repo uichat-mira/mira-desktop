@@ -89,6 +89,24 @@ async function verifyCloudLocalOwner(token) {
   return user.id;
 }
 
+async function verifyBrowserLocalOwner(token) {
+  if (typeof token !== "string" || token.length < 20 || token.length > 4096) {
+    throw new Error("Mira local login required");
+  }
+  const response = await net.fetch(getBackendUrl() + "/account/browser-profile", {
+    headers: { authorization: "Bearer " + token, accept: "application/json" },
+    redirect: "error",
+    signal: AbortSignal.timeout(8000),
+  });
+  if (!response.ok) throw new Error("请重新登录 Mira 以启用浏览器会话 / Sign in to Mira again to enable Browser");
+  const body = await response.json();
+  const id = body?.success === true ? body.data?.profileId : null;
+  if (typeof id !== "string" || !/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(id)) {
+    throw new Error("Invalid local browser profile identity");
+  }
+  return id;
+}
+
 ipcMain.handle("cloud-account:login", async (event, scopes, localAccessToken, reenroll) => {
   cloudIpcAuth(event);
   if (!cloudAccount) throw new Error("Cloud Account not initialized");
@@ -787,7 +805,7 @@ app.whenReady().then(async () => {
   if (!hasSingleInstanceLock) return;
 
   // P3.2: Main exclusively owns Browser WebContentsView instances, the
-  // process-local profile and opaque security leases. Renderer IPC receives no
+  // local-account persistent profiles and opaque security leases. Renderer IPC receives no
   // partition name, WebContents object/id or arbitrary native channel access.
   desktopBrowserHost = createDesktopBrowserHost({
     WebContentsView,
@@ -806,6 +824,24 @@ app.whenReady().then(async () => {
     ipcMain,
     host: desktopBrowserHost,
     getMainWindow: () => mainWindow,
+    verifyLocalOwner: verifyBrowserLocalOwner,
+    confirmClearProfile: async (window) => {
+      const { response } = await dialog.showMessageBox(window, {
+        type: "warning",
+        title: "清除内置浏览器数据 / Clear browser data",
+        message: "关闭当前账号的全部浏览器标签页并清除网站数据？",
+        detail: "All browser tabs for this local Mira account will close. Website sign-ins and stored site data will be removed.",
+        buttons: ["取消 / Cancel", "清除 / Clear"],
+        defaultId: 0,
+        cancelId: 0,
+      });
+      return response === 1;
+    },
+    reportClearFailure: (window) => dialog.showMessageBox(window, {
+      type: "error",
+      message: "浏览器数据未能完全清除 / Browser data could not be fully cleared",
+      detail: "请重试。Please try again.",
+    }),
   });
 
   // Electron owns the Cloud credential, browser callback and network exchange.

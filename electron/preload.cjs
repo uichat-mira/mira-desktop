@@ -56,7 +56,9 @@ contextBridge.exposeInMainWorld("desktopShell", {
 });
 
 contextBridge.exposeInMainWorld("desktopBrowser", {
-  acquire: () => ipcRenderer.invoke(DESKTOP_BROWSER_CHANNELS.acquire),
+  acquire: (token) => ipcRenderer.invoke(DESKTOP_BROWSER_CHANNELS.acquire, token),
+  revoke: () => ipcRenderer.invoke(DESKTOP_BROWSER_CHANNELS.revoke),
+  clearProfile: (lease) => ipcRenderer.invoke(DESKTOP_BROWSER_CHANNELS.clearProfile, lease),
   release: (lease) =>
     ipcRenderer.invoke(DESKTOP_BROWSER_CHANNELS.release, lease),
   navigate: (lease, url) =>

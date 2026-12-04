@@ -11,7 +11,15 @@ const {
   parseBrowserUrl,
 } = require("./browser-host.cjs");
 
+const ownerA = "10000000-0000-4000-8000-000000000001";
+const ownerB = "10000000-0000-4000-8000-000000000002";
+
 class FakeSession extends EventEmitter {
+  cleared = 0;
+  async clearData() { this.cleared += 1; }
+  async closeAllConnections() {}
+  async clearAuthCache() {}
+  flushStorageData() {}
   permissionCheckHandler = undefined;
   permissionRequestHandler = undefined;
 
@@ -146,14 +154,16 @@ function createFakeParentView() {
 function createHarness({ applicationUrl = "http://127.0.0.1:5757/chat" } = {}) {
   FakeWebContentsView.instances = [];
   const profileSession = new FakeSession();
+  const profileSessions = new Map();
   const partitions = [];
   const session = {
     fromPartition(partition) {
       partitions.push(partition);
-      return profileSession;
+      if (!profileSessions.has(partition)) profileSessions.set(partition, profileSessions.size ? new FakeSession() : profileSession);
+      return profileSessions.get(partition);
     },
   };
-  const ids = ["profile-uuid", "lease-uuid-1", "lease-uuid-2", "lease-uuid-3"];
+  const ids = ["lease-uuid-1", "lease-uuid-2", "lease-uuid-3", "lease-uuid-4", "lease-uuid-5", "lease-uuid-6"];
   const emitted = [];
   const host = createDesktopBrowserHost({
     WebContentsView: FakeWebContentsView,
@@ -166,6 +176,7 @@ function createHarness({ applicationUrl = "http://127.0.0.1:5757/chat" } = {}) {
   return {
     host,
     profileSession,
+    profileSessions,
     partitions,
     emitted,
     latestView: () => FakeWebContentsView.instances.at(-1),
@@ -195,7 +206,7 @@ test("browser URL policy allows only credential-free HTTP(S) outside the app ori
 
 test("acquire creates a Main-owned secure WebContentsView and exposes no partition/native id", () => {
   const { host, profileSession, partitions, latestView } = createHarness();
-  const reservation = host.acquire();
+  const reservation = host.acquire(ownerA);
   const view = latestView();
 
   assert.deepEqual(Object.keys(reservation).sort(), [
@@ -208,8 +219,7 @@ test("acquire creates a Main-owned secure WebContentsView and exposes no partiti
   assert.equal(reservation.state.url, null);
 
   assert.equal(partitions.length, 1);
-  assert.match(partitions[0], /^mira-browser-/);
-  assert.equal(partitions[0].startsWith("persist:"), false);
+  assert.equal(partitions[0], `persist:mira-browser-v1-user-${ownerA}`);
 
   assert.deepEqual(view.options.webPreferences, {
     partition: partitions[0],
@@ -246,7 +256,7 @@ test("acquire creates a Main-owned secure WebContentsView and exposes no partiti
 
 test("presentation attaches, hides without destroying, and releases terminally", () => {
   const { host, latestView } = createHarness();
-  const { lease } = host.acquire();
+  const { lease } = host.acquire(ownerA);
   const view = latestView();
   const parent = createFakeParentView();
 
@@ -293,7 +303,7 @@ test("presentation attaches, hides without destroying, and releases terminally",
 
 test("terminal release still closes WebContents when parent detach throws", () => {
   const { host, latestView } = createHarness();
-  const { lease } = host.acquire();
+  const { lease } = host.acquire(ownerA);
   const view = latestView();
   const parent = {
     addChildView() {},
@@ -315,9 +325,9 @@ test("terminal release still closes WebContents when parent detach throws", () =
 
 test("host disposal revokes every lease and removes profile security handlers", () => {
   const { host, profileSession, latestView } = createHarness();
-  const first = host.acquire();
+  const first = host.acquire(ownerA);
   const firstContents = latestView().webContents;
-  const second = host.acquire();
+  const second = host.acquire(ownerA);
   const secondContents = latestView().webContents;
 
   assert.equal(profileSession.listenerCount("will-download"), 1);
@@ -337,7 +347,7 @@ test("host disposal revokes every lease and removes profile security handlers", 
 
 test("lease-scoped navigation revalidates targets in Main and uses navigationHistory", () => {
   const { host, latestView } = createHarness();
-  const { lease } = host.acquire();
+  const { lease } = host.acquire(ownerA);
   const contents = latestView().webContents;
 
   assert.throws(
@@ -380,7 +390,7 @@ test("lease-scoped navigation revalidates targets in Main and uses navigationHis
 
 test("popup and page navigation policy fail closed while approved popup becomes a scoped request", () => {
   const { host, latestView, emitted } = createHarness();
-  const { lease } = host.acquire();
+  const { lease } = host.acquire(ownerA);
   const contents = latestView().webContents;
 
   assert.deepEqual(
@@ -440,7 +450,7 @@ test("popup and page navigation policy fail closed while approved popup becomes 
 
 test("browser state events stay display-safe and report load/crash diagnostics", () => {
   const { host, latestView, emitted } = createHarness();
-  const { lease } = host.acquire();
+  const { lease } = host.acquire(ownerA);
   const contents = latestView().webContents;
 
   contents.url = "https://example.com/";
@@ -500,7 +510,7 @@ test("browser state events stay display-safe and report load/crash diagnostics",
 
 test("HTTP auth is explicitly cancelled and release closes without beforeunload veto", () => {
   const { host, latestView } = createHarness();
-  const { lease } = host.acquire();
+  const { lease } = host.acquire(ownerA);
   const contents = latestView().webContents;
 
   let prevented = false;
@@ -526,7 +536,7 @@ test("HTTP auth is explicitly cancelled and release closes without beforeunload 
   assert.equal(contents.destroyed, true);
 });
 
-test("IPC handlers accept only Mira's current main renderer", () => {
+test("IPC handlers accept only Mira's current main renderer", async () => {
   const handlers = new Map();
   const removed = [];
   const ipcMain = {
@@ -548,8 +558,9 @@ test("IPC handlers accept only Mira's current main renderer", () => {
   };
   const calls = [];
   const host = {
-    acquire() {
-      calls.push(["acquire"]);
+    getScopeRevision: () => 0,
+    acquire(owner) {
+      calls.push(["acquire", owner]);
       return { lease: "lease" };
     },
     release(lease) {
@@ -591,20 +602,21 @@ test("IPC handlers accept only Mira's current main renderer", () => {
     ipcMain,
     host,
     getMainWindow: () => mainWindow,
+    verifyLocalOwner: async (token) => { assert.equal(token, "local-token"); return ownerA; },
   });
 
-  assert.throws(
+  await assert.rejects(
     () =>
       handlers.get(DESKTOP_BROWSER_CHANNELS.acquire)({
         sender: {},
-      }),
+      }, "local-token"),
     /only available to Mira's main window/,
   );
 
   assert.deepEqual(
-    handlers.get(DESKTOP_BROWSER_CHANNELS.acquire)({
+    await handlers.get(DESKTOP_BROWSER_CHANNELS.acquire)({
       sender: trustedSender,
-    }),
+    }, "local-token"),
     { lease: "lease" },
   );
   handlers.get(DESKTOP_BROWSER_CHANNELS.navigate)(
@@ -623,7 +635,7 @@ test("IPC handlers accept only Mira's current main renderer", () => {
     "lease",
   );
   assert.deepEqual(calls, [
-    ["acquire"],
+    ["acquire", ownerA],
     ["navigate", "lease", "https://example.com"],
     ["stop", "lease"],
     [
@@ -638,4 +650,49 @@ test("IPC handlers accept only Mira's current main renderer", () => {
   bridge.dispose();
   assert.equal(handlers.size, 0);
   assert.equal(removed.includes(DESKTOP_BROWSER_CHANNELS.acquire), true);
+});
+
+test("account partitions are stable across releases, isolated, and cleared only explicitly", async () => {
+  const { host, profileSession, profileSessions, partitions, latestView } = createHarness();
+  assert.throws(() => host.acquire("invalid"), /Verified local Mira account/);
+  const a = host.acquire(ownerA);
+  const aView = latestView();
+  host.releaseAll();
+  assert.equal(aView.webContents.destroyed, true);
+  assert.throws(() => host.getState(a.lease), /Invalid browser lease/);
+  const b = host.acquire(ownerB);
+  const bView = latestView();
+  assert.notEqual(partitions[0], partitions[1]);
+  const bSession = profileSessions.get(partitions[1]);
+  const a2 = host.acquire(ownerA);
+  assert.equal(bView.webContents.destroyed, true);
+  assert.throws(() => host.getState(b.lease), /Invalid browser lease/);
+  assert.equal(latestView().options.webPreferences.partition, partitions[0]);
+  assert.equal(partitions.length, 2);
+  const pendingClear = host.clearProfile(a2.lease);
+  assert.throws(() => host.acquire(ownerA), /being cleared/);
+  await pendingClear;
+  assert.equal(profileSession.cleared, 1);
+  assert.equal(bSession.cleared, 0);
+  assert.throws(() => host.getState(a2.lease), /Invalid browser lease/);
+  host.dispose();
+});
+
+test("pending acquisition cannot survive account revocation or renderer navigation", async () => {
+  const { host } = createHarness();
+  const handlers = new Map();
+  const sender = {};
+  const window = { webContents: sender };
+  let resolve;
+  attachDesktopBrowserIpc({
+    ipcMain: { handle: (channel, handler) => handlers.set(channel, handler) },
+    host,
+    getMainWindow: () => window,
+    verifyLocalOwner: () => new Promise((done) => { resolve = done; }),
+  });
+  const pending = handlers.get(DESKTOP_BROWSER_CHANNELS.acquire)({ sender }, "local-token");
+  handlers.get(DESKTOP_BROWSER_CHANNELS.revoke)({ sender });
+  resolve(ownerA);
+  await assert.rejects(pending, /Browser account changed/);
+  host.dispose();
 });

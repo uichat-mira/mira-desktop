@@ -45,7 +45,8 @@ Electron preload 只暴露具名、按 capability 划分的最小 surface：
 - `window.desktopShell`
   - `openExternal(url)`
 - `window.desktopBrowser`
-  - `acquire()`
+  - `acquire(localLoginToken)`
+  - `revoke()` / `clearProfile(lease)`
   - `release(lease)`
   - `navigate(lease, url)`
   - `goBack(lease)` / `goForward(lease)` / `reload(lease)` / `stop(lease)`
@@ -77,7 +78,7 @@ Main Process 独占：
 - 每个页面的随机 security lease；
 - URL / popup / permission / download / HTTP auth 的最终安全判定。
 
-Renderer 的 `acquire()` 只得到：
+Renderer 的 `acquire(localLoginToken)` 只得到：
 
 ```text
 lease
@@ -87,7 +88,9 @@ display-safe Browser state
 
 不会得到 partition、WebContents object/id 或任意 Electron channel。lease 是 Main-issued、不可猜测的本进程 capability，和 Workbench `occurrenceId` 不是同一个身份；P3.3 才负责建立 occurrence → lease 的 runtime binding。
 
-当前 `default` profile 在每次应用进程启动时创建一个随机、**非 `persist:`** 的 partition，同一进程内 Browser tabs 共享 Cookie / Storage，但 P3 不承诺应用重启后保留登录态。需要 durable profile 时必须另立明确的 Profile policy，不能靠 Electron partition 命名偶然持久化。
+P4.1 Profile policy：`default` 是 UI 语义标识，并非实际存储身份。Main 每次 acquire 使用本地登录 bearer 调用 `/account/browser-profile`，Backend 验证签名、JWT 内的账号实例 UUID、当前 active user 与数据库中的 UUID 相符；远程设备/Cloud/旧未带 claim JWT 不具备 Browser authority。Main 为已验证 UUID 选择稳定的 `persist:mira-browser-v1-user-<uuid>` partition。Profile 跨重启保留 Chromium 持久 Cookie 与站点存储（不承诺站点 session cookie 或服务端登录有效期）；不跨本地账号、不跨设备同步。重建用户库不会重用旧 UUID。退出本地登录、账号 token 变化、主窗口 reload/crash/close 撤销全部旧 lease 和待校验 acquisition；不清理持久网站数据。
+
+`clearProfile(lease)` 只允许可信主 Renderer 当前 lease，Main 原生确认后撤销全部 Browser lease，阻止清理期间 acquire，关闭连接、执行 Session.clearData / clearAuthCache 并 flush；前端关闭所有 Browser Surface，保留其他 Provider 与注册。取消不变更状态；失败显式提示。不存在 Renderer 指定 partition 或直接读取 Cookie 的入口。
 
 P3.2 security baseline：
 
