@@ -122,6 +122,9 @@ async function run() {
       height: 560,
     });
     assert.equal(view.getVisible(), true);
+    await view.webContents.executeJavaScript(
+      "globalThis.__miraBrowserSmokeState = 41",
+    );
 
     assert.equal(host.hide(reservation.lease), true);
     assert.equal(view.getVisible(), false);
@@ -137,6 +140,18 @@ async function run() {
       true,
     );
     assert.equal(view.getVisible(), true);
+    assert.deepEqual(view.getBounds(), {
+      x: 300,
+      y: 72,
+      width: 560,
+      height: 560,
+    });
+    assert.equal(
+      await view.webContents.executeJavaScript(
+        "globalThis.__miraBrowserSmokeState",
+      ),
+      41,
+    );
 
     assert.equal(host.release(reservation.lease), true);
     assert.equal(nativeWindow.contentView.children.includes(view), false);
