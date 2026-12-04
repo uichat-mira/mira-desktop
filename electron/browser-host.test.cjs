@@ -283,6 +283,28 @@ test("presentation attaches, hides without destroying, and releases terminally",
   assert.equal(view.webContents.destroyed, true);
 });
 
+test("terminal release still closes WebContents when parent detach throws", () => {
+  const { host, latestView } = createHarness();
+  const { lease } = host.acquire();
+  const view = latestView();
+  const parent = {
+    addChildView() {},
+    removeChildView() {
+      throw new Error("parent destroyed");
+    },
+  };
+
+  host.present(
+    lease,
+    { x: 10, y: 20, width: 320, height: 240 },
+    parent,
+  );
+
+  assert.throws(() => host.release(lease), /parent destroyed/);
+  assert.equal(view.webContents.destroyed, true);
+  assert.throws(() => host.getState(lease), /Invalid browser lease/);
+});
+
 test("host disposal revokes every lease and removes profile security handlers", () => {
   const { host, profileSession, latestView } = createHarness();
   const first = host.acquire();
