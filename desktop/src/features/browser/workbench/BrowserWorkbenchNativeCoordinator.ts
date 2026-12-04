@@ -93,6 +93,34 @@ export class BrowserWorkbenchNativeCoordinator {
     this.unsubscribeLifecycle = this.runtime.subscribeLifecycle((event) => {
       this.handleLifecycle(event);
     });
+
+    // React child effects are not an ownership ordering guarantee. Bootstrap
+    // any Browser occurrences that already exist in the active Workbench
+    // Session so a provider registered during the same commit cannot outrun
+    // this edge-only lifecycle subscription.
+    const state = this.runtime.store.getState();
+    for (const instanceId of state.auxiliaryGroup.instanceIds) {
+      const instance = state.instances[instanceId];
+      if (
+        !instance ||
+        instance.definitionId !== BROWSER_WORKBENCH_DEFINITION_ID ||
+        !instance.nativeSurface
+      ) {
+        continue;
+      }
+
+      this.openRecord(
+        {
+          sessionId: state.activeSessionId,
+          instanceId: instance.id,
+          occurrenceId: instance.occurrenceId,
+        },
+        {
+          selected: instance.id === state.auxiliaryGroup.activeSurfaceId,
+          groupVisible: state.auxiliaryVisible,
+        },
+      );
+    }
   }
 
   subscribe = (listener: () => void) => {
@@ -239,7 +267,13 @@ export class BrowserWorkbenchNativeCoordinator {
     }
   }
 
-  private openRecord(owner: WorkbenchSurfaceOwner) {
+  private openRecord(
+    owner: WorkbenchSurfaceOwner,
+    initial: {
+      selected?: boolean;
+      groupVisible?: boolean;
+    } = {},
+  ) {
     if (this.records.has(owner.occurrenceId) || this.disposed) return;
 
     const state = this.runtime.store.getState();
@@ -249,8 +283,10 @@ export class BrowserWorkbenchNativeCoordinator {
       snapshot: { status: "acquiring" },
       lease: null,
       sessionActive,
-      groupVisible: sessionActive ? state.auxiliaryVisible : false,
-      selected: false,
+      groupVisible:
+        initial.groupVisible ??
+        (sessionActive ? state.auxiliaryVisible : false),
+      selected: initial.selected ?? false,
       requestedVisible: false,
       bounds: null,
       appliedVisible: false,
