@@ -464,6 +464,8 @@ test("browser state events stay display-safe and report load/crash diagnostics",
   assert.deepEqual(navigationEvent.payload, {
     lease,
     state: {
+      control: "human",
+      controlRevision: 0,
       url: "https://example.com/",
       title: "Example",
       loading: false,
@@ -725,6 +727,7 @@ test("native observation rejects stale asynchronous results after navigation, ca
   try {
     const { lease } = host.acquire(ownerA);
     host.navigate(lease, "https://example.com/fixture");
+    await host.setControl(lease,"ai");
     const contents = latestView().webContents;
     const waiters = [];
     contents.executeJavaScriptInIsolatedWorld = (world, scripts, gesture) => {
@@ -735,7 +738,9 @@ test("native observation rejects stale asynchronous results after navigation, ca
     };
 
     const first = host.observe(lease, "page");
+    await host.setControl(lease,"human");
     host.reload(lease);
+    await host.setControl(lease,"ai");
     waiters.shift()({ selection: "old document" });
     await assert.rejects(first, /target changed/);
 
@@ -758,10 +763,50 @@ test("native observation rejects unsupported modes and uncommitted pages", async
   const { host } = createHarness();
   try {
     const { lease } = host.acquire(ownerA);
+    await host.setControl(lease,"ai");
     await assert.rejects(host.observe(lease, "execute"), /Unknown browser observation mode/);
     await assert.rejects(host.observe(lease, "page"), /not ready/);
     assert.equal(await host.isCurrentElementRef(lease, "invalid"), false);
   } finally {
     host.dispose();
   }
+});
+
+test("handoff drains raw native mutation even after caller cancellation and stays per lease",async()=>{
+ const {host,latestView}=createHarness();
+ try{
+  const {lease}=host.acquire(ownerA);
+  host.navigate(lease,"https://example.com/fixture");
+  await host.setControl(lease,"ai");
+  const contents=latestView().webContents;
+  let prevented=0;
+  contents.emit("before-mouse-event",{preventDefault(){prevented++;}});
+  contents.emit("before-input-event",{preventDefault(){prevented++;}});
+  assert.equal(prevented,2);
+  contents.executeJavaScriptInIsolatedWorld=async()=>({elements:[{ref:"fixture"}],text:"fixture"});
+  const snapshot=await host.observe(lease,"snapshot");
+  let resolveNative;
+  contents.executeJavaScriptInIsolatedWorld=()=>new Promise(resolve=>{resolveNative=resolve;});
+  const controller=new AbortController();
+  const action=host.interact(lease,{kind:"click",ref:snapshot.snapshotId+":1"},{signal:controller.signal});
+  controller.abort();
+  assert.equal((await action).outcome,"uncertain");
+  const handoff=host.setControl(lease,"human");
+  assert.equal(host.getState(lease).control,"handoff");
+  assert.equal((await host.interact(lease,{kind:"navigate",url:"https://example.com/next"})).reason,"human_control");
+  await assert.rejects(host.observe(lease,"snapshot"),/human control/);
+  const other=host.acquire(ownerA);
+  await host.setControl(other.lease,"ai");
+  assert.equal((await host.interact(other.lease,{kind:"navigate",url:"https://example.com/other"})).outcome,"dispatched");
+  assert.equal(host.getState(lease).control,"handoff");
+  assert.equal(host.navigate(lease,"https://example.com/manual"),false);
+  resolveNative({outcome:"dispatched"});
+  assert.equal(await handoff,true);
+  assert.equal(host.getState(lease).control,"human");
+  contents.emit("before-mouse-event",{preventDefault(){prevented++;}});
+  assert.equal(prevented,2);
+  assert.equal(host.navigate(lease,"https://example.com/manual"),true);
+  await host.setControl(lease,"ai");
+  assert.equal((await host.interact(lease,{kind:"click",ref:snapshot.snapshotId+":1"})).reason,"stale_snapshot");
+ }finally{host.dispose();}
 });

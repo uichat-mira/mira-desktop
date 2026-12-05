@@ -21,6 +21,7 @@ const DESKTOP_BROWSER_CHANNELS = Object.freeze({
   hide: "desktop-browser:hide",
   state: "desktop-browser:state",
   getState: "desktop-browser:get-state",
+  setControl: "desktop-browser:set-control",
   openRequested: "desktop-browser:open-requested",
   observationQuery: "desktop-browser:observation-query",
   observationReply: "desktop-browser:observation-reply",
@@ -72,8 +73,10 @@ function normalizeBrowserBounds(bounds) {
 
 function browserState(record) {
   const contents = record.view.webContents;
+  const ownership = {control:record.control,controlRevision:record.controlRevision};
   if (contents.isDestroyed()) {
     return {
+      ...ownership,
       url: null,
       title: "",
       loading: false,
@@ -90,6 +93,7 @@ function browserState(record) {
 
   const currentUrl = contents.getURL();
   return {
+    ...ownership,
     url:
       typeof currentUrl === "string" &&
       currentUrl !== "" &&
@@ -143,6 +147,7 @@ function createDesktopBrowserHost({
   const records = new Map();
   let activeOwner = null;
   let scopeRevision = 0;
+  let controlRevision = 0;
   let clearing = false;
   let disposed = false;
 
@@ -181,6 +186,11 @@ function createDesktopBrowserHost({
 
   const installWebContentsPolicy = (record) => {
     const contents = record.view.webContents;
+
+    // These are native user events, not the fixed isolated-world AI actions.
+    const guardInput = event => { if (record.control !== "human") event.preventDefault(); };
+    contents.on("before-input-event",guardInput);
+    contents.on("before-mouse-event",guardInput);
 
     contents.setWindowOpenHandler(({ url }) => {
       const approved = parseBrowserUrl(url, getApplicationUrl());
@@ -340,6 +350,10 @@ function createDesktopBrowserHost({
       navigationRevision: 0,
       snapshotId: null,
       interacting: false,
+      control: "human",
+      controlRevision: 0,
+      actionDone: null,
+      nativeMutation: null,
       error: undefined,
       parentView: null,
       visible: false,
@@ -396,6 +410,7 @@ function createDesktopBrowserHost({
   };
 
   const navigate = (lease, url) => {
+    if (requireRecord(lease).control !== "human") return false;
     const pending = startNavigation(lease, url);
     if (pending && typeof pending.catch === "function") {
       pending.catch(() => {
@@ -407,6 +422,7 @@ function createDesktopBrowserHost({
 
   const goBack = (lease) => {
     const record = requireRecord(lease);
+    if (record.control !== "human") return false;
     const contents = record.view.webContents;
     if (!contents.navigationHistory.canGoBack()) return false;
     invalidateObservation(record);
@@ -416,6 +432,7 @@ function createDesktopBrowserHost({
 
   const goForward = (lease) => {
     const record = requireRecord(lease);
+    if (record.control !== "human") return false;
     const contents = record.view.webContents;
     if (!contents.navigationHistory.canGoForward()) return false;
     invalidateObservation(record);
@@ -425,6 +442,7 @@ function createDesktopBrowserHost({
 
   const reload = (lease) => {
     const record = requireRecord(lease);
+    if (record.control !== "human") return false;
     const contents = record.view.webContents;
     if (!contents.getURL() || contents.getURL() === "about:blank") return false;
     invalidateObservation(record);
@@ -433,7 +451,9 @@ function createDesktopBrowserHost({
   };
 
   const stop = (lease) => {
-    const contents = requireRecord(lease).view.webContents;
+    const record = requireRecord(lease);
+    if (record.control !== "human") return false;
+    const contents = record.view.webContents;
     if (!contents.isLoading()) return false;
     contents.stop();
     return true;
@@ -492,13 +512,52 @@ function createDesktopBrowserHost({
 
   const getState = (lease) => browserState(requireRecord(lease));
 
+  // A cancellation/deadline on the caller does not cancel Chromium's raw
+  // dispatch. Keep its settlement separately until the native operation ends.
+  const trackMutation = (record,pending) => {
+    const settled = Promise.resolve(pending).then(()=>{},()=>{});
+    record.nativeMutation = settled;
+    void settled.then(()=>{if(record.nativeMutation===settled)record.nativeMutation=null;});
+  };
+
+  const setControl = async (lease,next) => {
+    if (next !== "ai" && next !== "human") throw new Error("Invalid browser controller");
+    const record = requireRecord(lease);
+    if (record.control === next) return true;
+    if (record.control === "handoff") return false;
+    record.controlRevision = ++controlRevision;
+    invalidateObservation(record);
+    if (next === "ai") {
+      record.control = "ai";
+      emitState(record);
+      return true;
+    }
+    // Close the AI gate synchronously, before waiting on any old dispatch.
+    record.control = "handoff";
+    emitState(record);
+    const drain = async () => {
+      await record.actionDone;
+      await record.nativeMutation;
+      if (!records.has(lease) || records.get(lease)!==record || record.released ||
+          record.view.webContents.isDestroyed()) return false;
+      record.control = "human";
+      emitState(record);
+      return true;
+    };
+    // Keep the gate closed if Chromium stalls. A late settlement may finish
+    // handoff; closing the Tab remains available. Never report it as Human
+    // merely because a bounded IPC waiter timed out.
+    return withObservationDeadline(drain()).catch(()=>false);
+  };
+
   // Main-only Observe seam. The caller must already have a validated lease;
   // no page content or native object is exposed through the renderer bridge.
   const beginObservation = (lease) => {
     const record = requireRecord(lease);
     const contents = record.view.webContents;
     const url = parseBrowserUrl(contents.getURL(), getApplicationUrl());
-    if (!url || record.crashed || record.error || record.interacting || contents.isLoading()) {
+    if (record.control !== "ai") throw new Error("Browser is under human control");
+    if (!url || record.crashed || record.error || record.interacting || record.nativeMutation || contents.isLoading()) {
       throw new Error("Browser page is not ready for observation");
     }
     return { record, contents, url, revision: record.navigationRevision };
@@ -508,7 +567,7 @@ function createDesktopBrowserHost({
     if (signal?.aborted) throw new Error("Browser observation cancelled");
     const current = requireRecord(lease);
     if (current !== observed.record ||
-        current.navigationRevision !== observed.revision ||
+        current.control !== "ai" || current.navigationRevision !== observed.revision ||
         current.crashed || current.error || observed.contents.isLoading() ||
         observed.contents.getURL() !== observed.url) {
       throw new Error("Browser observation target changed");
@@ -552,7 +611,8 @@ function createDesktopBrowserHost({
     if (!validBrowserAction(action)) throw new Error("Invalid browser action");
     const record = requireRecord(lease);
     const contents = record.view.webContents;
-    if (signal?.aborted || record.interacting || record.crashed || contents.isLoading()) {
+    if (record.control !== "ai") return {outcome:"rejected",reason:"human_control",control:record.control};
+    if (signal?.aborted || record.interacting || record.nativeMutation || record.crashed || contents.isLoading()) {
       return {outcome:"rejected",reason:"target_busy_or_unavailable"};
     }
     let observed;
@@ -567,15 +627,19 @@ function createDesktopBrowserHost({
     }
     const snapshotId = record.snapshotId;
     record.interacting = true;
+    let finishAction;
+    record.actionDone = new Promise(resolve=>{finishAction=resolve;});
     invalidateObservation(record);
     try {
       let result;
       if (action.kind === "navigate") {
         if (signal?.aborted) return {outcome:"rejected",reason:"cancelled_before_dispatch"};
-        await withObservationDeadline(startNavigation(lease,action.url),signal);
+        const pending = startNavigation(lease,action.url);
+        trackMutation(record,pending);
+        await withObservationDeadline(pending,signal);
         result = {outcome:"dispatched"};
       } else {
-        result = await interactContents(contents,action,snapshotId,observed.url,signal);
+        result = await interactContents(contents,action,snapshotId,observed.url,signal,pending=>trackMutation(record,pending));
       }
       if (result.outcome !== "dispatched") return result;
       // A click can initiate navigation after the DOM call resolves. Give
@@ -585,6 +649,7 @@ function createDesktopBrowserHost({
       while (contents.isLoading() && Date.now() < deadline && !signal?.aborted) {
         await new Promise(resolve => setTimeout(resolve,50));
       }
+      if (record.control !== "ai") return {outcome:"uncertain",reason:"handoff_after_dispatch",control:record.control};
       if (signal?.aborted || requireRecord(lease) !== record || record.crashed || record.error || contents.isLoading()) {
         return {outcome:"uncertain",reason:"action_dispatched_target_not_ready"};
       }
@@ -595,7 +660,7 @@ function createDesktopBrowserHost({
       // IPC cancellation cannot undo a previously dispatched DOM/network
       // mutation. Never advertise failure as proof that no effect occurred.
       return {outcome:"uncertain",reason:"action_may_have_taken_effect_observe_before_retry"};
-    } finally { record.interacting = false; }
+    } finally { record.interacting = false; record.actionDone = null; finishAction(); }
   };
 
   const releaseAll = () => {
@@ -646,6 +711,8 @@ function createDesktopBrowserHost({
     present,
     hide,
     getState,
+    setControl,
+    getControlRevision:()=>controlRevision,
     observe,
     interact,
     prepareBackground,
@@ -780,6 +847,10 @@ function attachDesktopBrowserIpc({ ipcMain, host, getMainWindow, verifyLocalOwne
         authenticate(event);
         return host.hide(lease);
       },
+    ],
+    [
+      DESKTOP_BROWSER_CHANNELS.setControl,
+      (event,lease,next) => { authenticate(event); return host.setControl(lease,next); },
     ],
     [
       DESKTOP_BROWSER_CHANNELS.getState,

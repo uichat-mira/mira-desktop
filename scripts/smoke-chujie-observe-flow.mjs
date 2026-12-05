@@ -80,6 +80,8 @@ export async function smokeChujieObserve({electronApp,page,backendOrigin}) {
     await page.getByRole("tab",{name:"P5.1 Observe fixture"}).waitFor();
     const viewId=await electronApp.evaluate(({webContents},url)=>webContents.getAllWebContents().find(w=>w.getURL()===url)?.id,origin+"/page");
     assert.ok(viewId);
+    await page.getByRole("button",{name:/人类接管 · 交还 AI|Human control · give to AI/}).click();
+    await page.getByRole("button",{name:/AI 接管 · 人类接管|AI control · take over/}).waitFor();
     await page.getByRole("button",{name:/^(隐藏辅助工作区|Hide auxiliary workspace)$/}).click();
     const composer=page.locator("textarea").last();
     await composer.waitFor({timeout:15000});

@@ -95,6 +95,7 @@ test("preload exposes capability-specific native bridges and no generic IPC pass
     "release",
     "reload",
     "revoke",
+    "setControl",
     "stop",
     "subscribe",
   ]);
@@ -129,6 +130,7 @@ test("preload maps named bridges to internal desktop IPC channels", async () => 
   });
   await desktopBrowser.hide("lease-a");
   await desktopBrowser.getState("lease-a");
+  await desktopBrowser.setControl("lease-a","human");
   await desktopBrowser.release("lease-a");
   await exposed.get("chujieNative").downloadBrowserExtension();
   await exposed.get("chujieNative").installNativeMessagingHost();
@@ -156,6 +158,7 @@ test("preload maps named bridges to internal desktop IPC channels", async () => 
     ],
     [DESKTOP_BROWSER_CHANNELS.hide, "lease-a"],
     [DESKTOP_BROWSER_CHANNELS.getState, "lease-a"],
+    [DESKTOP_BROWSER_CHANNELS.setControl,"lease-a","human"],
     [DESKTOP_BROWSER_CHANNELS.release, "lease-a"],
     ["desktop:download-browser-extension"],
     ["desktop:install-native-host"],

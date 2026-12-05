@@ -74,6 +74,7 @@ contextBridge.exposeInMainWorld("desktopBrowser", {
     ipcRenderer.invoke(DESKTOP_BROWSER_CHANNELS.present, lease, bounds),
   hide: (lease) =>
     ipcRenderer.invoke(DESKTOP_BROWSER_CHANNELS.hide, lease),
+  setControl: (lease,next) => ipcRenderer.invoke(DESKTOP_BROWSER_CHANNELS.setControl,lease,next),
   getState: (lease) =>
     ipcRenderer.invoke(DESKTOP_BROWSER_CHANNELS.getState, lease),
   subscribe: (lease, callback) => {

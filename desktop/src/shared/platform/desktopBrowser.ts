@@ -8,7 +8,10 @@ export interface DesktopBrowserBounds {
   height: number;
 }
 
+export type BrowserControl = "ai" | "human" | "handoff";
 export interface DesktopBrowserState {
+  control?: BrowserControl;
+  controlRevision?: number;
   url: string | null;
   title: string;
   loading: boolean;
@@ -51,6 +54,7 @@ export interface DesktopBrowserBridge {
   present(lease: string, bounds: DesktopBrowserBounds): Promise<boolean>;
   hide(lease: string): Promise<boolean>;
   getState(lease: string): Promise<DesktopBrowserState>;
+  setControl(lease:string,next:"ai"|"human"):Promise<boolean>;
   subscribe(
     lease: string,
     listener: (state: DesktopBrowserState) => void,
@@ -134,6 +138,10 @@ export function presentDesktopBrowser(
 
 export function hideDesktopBrowser(lease: string): Promise<boolean> {
   return getDesktopBrowserBridge().hide(lease);
+}
+
+export function setDesktopBrowserControl(lease:string,next:"ai"|"human"):Promise<boolean> {
+  return getDesktopBrowserBridge().setControl(lease,next);
 }
 
 export function getDesktopBrowserState(

@@ -15,6 +15,7 @@ async function run(){
   const loginUrl=new URL("/session-check",url).href;
   const open=async owner=>{
     const {lease}=host.acquire(owner);
+    await host.setControl(lease,"ai");
     host.prepareBackground(lease,win.contentView);
     const view=host.resolveView(lease);
     const result=await host.interact(lease,{kind:"navigate",url:loginUrl});

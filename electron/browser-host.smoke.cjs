@@ -138,6 +138,7 @@ async function run() {
       window.getSelection().removeAllRanges();
       window.getSelection().addRange(range);
     })()`);
+    await host.setControl(reservation.lease,"ai");
     const page = await host.observe(reservation.lease, "page");
     assert.equal(page.url, targetUrl);
     assert.equal(page.title, "Mira Browser Host Smoke");
@@ -209,8 +210,10 @@ async function run() {
     const beforeNavigation = await host.observe(reservation.lease, "snapshot");
     const oldRef = beforeNavigation.elements[0].ref;
     const reloaded = waitForLoad(view.webContents);
+    await host.setControl(reservation.lease,"human");
     assert.equal(host.reload(reservation.lease), true);
     await reloaded;
+    await host.setControl(reservation.lease,"ai");
     assert.equal(await host.isCurrentElementRef(reservation.lease, oldRef), false);
     const cancelled = new AbortController();
     cancelled.abort();

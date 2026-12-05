@@ -21,7 +21,9 @@ function fixture() {
     }
   } };
   const window = { isDestroyed: () => false, webContents: wc };
-  let owner = PROFILE, revision = 0, navigation = 0, autoReply = true;
+  let owner = PROFILE, revision = 0, navigation = 0, autoReply = true, controlRevision=0;
+  const control=new Map([["mira-browser:owned",{control:"ai",controlRevision:0}]]);
+  const setControl=(lease,next)=>{control.set(lease,{control:next,controlRevision:++controlRevision});return true;};
   let targets = { openable:true, activeTabId: "surface-occurrence:1", tabs: [
     { id: "surface-occurrence:1", title: "A", url: "https://example.com/", status: "live", lease: "mira-browser:owned" },
     { id: "checkpoint:1", title: "Dormant", url: "https://example.org/", status: "checkpoint", lease: null },
@@ -30,7 +32,8 @@ function fixture() {
   const host = { getScopeRevision: () => revision, getActiveOwner: () => owner,
     hasLease: lease => ["mira-browser:owned","mira-browser:new"].includes(lease),
     canNavigate: url=>url.startsWith("https://"), prepareBackground:()=>{},
-    getState: () => ({ title: "A", url: "https://example.com/" }),
+    getControlRevision:()=>controlRevision, setControl,
+    getState: lease => ({ title:"A",url:lease==="mira-browser:new"?null:"https://example.com/",...(control.get(lease)??{control:"human",controlRevision:0}) }),
     getObservationIdentity: () => ({ revision: navigation, url: "https://example.com/", snapshotId: null }),
     observe: (lease, mode, {signal}) => { observeCalls.push({lease, mode, signal}); return observed; },
     interact: async (lease,action,{signal}) => { actionCalls.push({lease,action,signal}); return {outcome:"dispatched",observeAgain:true}; },
@@ -45,6 +48,7 @@ function fixture() {
     return requestId;
   }
   return { child, ipcMain, sent, queried, wc, request, respond, observeCalls, actionCalls, bridge,
+    setControl:next=>setControl("mira-browser:owned",next),
     setOwner: value => {owner = value; revision++;}, setTargets: value => {targets = value;},
     reload: () => {navigation++;}, setObserved: value => {observed = value;}, setAutoReply: value => {autoReply = value;} };
 }
@@ -124,4 +128,21 @@ test("new background tab is created only in the requested authorized Thread and 
   assert.equal(f.actionCalls.length,1);
   assert.equal(f.actionCalls[0].lease,"mira-browser:new");
   assert.doesNotMatch(JSON.stringify(f.sent[2]),/mira-browser:new/);
+});
+
+test("human control redacts page data, rejects observe/action and drops pre-handoff queued work",async t=>{
+ const f=fixture();t.after(()=>f.bridge.dispose());
+ f.setControl("human");
+ f.request("tabs");await tick();
+ assert.equal(f.sent[0].result.tabs[0].control,"human");
+ assert.equal(f.sent[0].result.tabs[0].url,null);
+ f.request("snapshot");await tick();
+ assert.equal(f.sent[1].result.reason,"human_control");assert.equal(f.observeCalls.length,0);
+ f.request("act",{tabId:"surface-occurrence:1",action:{kind:"navigate",url:"https://example.com/"}});await tick();
+ assert.equal(f.sent[2].result.reason,"human_control");assert.equal(f.actionCalls.length,0);
+ f.setControl("ai");f.setAutoReply(false);
+ f.request("act",{tabId:"surface-occurrence:1",action:{kind:"navigate",url:"https://example.com/"}});
+ f.setControl("human");f.setControl("ai");
+ f.respond(f.queried.at(-1));await tick();
+ assert.equal(f.sent[3].result.reason,"control_changed");assert.equal(f.actionCalls.length,0);
 });

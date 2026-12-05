@@ -78,6 +78,7 @@ function attachBrowserObservationIpc({ child, ipcMain, host, getMainWindow }) {
     const window = getMainWindow();
     if (!validWindow(window)) throw new Error("Browser Workbench unavailable");
     const revision = host.getScopeRevision();
+    const controlAtRequest = host.getControlRevision();
     const assertCurrent = () => {
       const owner = host.getActiveOwner();
       if (disposed || signal.aborted || !validWindow(window) ||
@@ -100,7 +101,8 @@ function attachBrowserObservationIpc({ child, ipcMain, host, getMainWindow }) {
             return { id, title, url: null, status: "unavailable" };
           }
           const state = host.getState(lease);
-          return { id, title: state.title.slice(0, 512), url: state.url, status: state.crashed ? "unavailable" : "live" };
+          const human = state.control !== "ai";
+          return { id, title: human ? "Human-controlled tab" : state.title.slice(0,512), url: human ? null : state.url, control:state.control, status:state.crashed ? "unavailable" : "live" };
         }
         return { id, title, url, status };
       }) };
@@ -122,21 +124,39 @@ function attachBrowserObservationIpc({ child, ipcMain, host, getMainWindow }) {
       } while (Date.now()<deadline);
       if (target?.status !== "live" || host.getActiveOwner() !== request.profileId || !host.hasLease(target.lease)) throw new Error("Background tab unavailable");
       assertCurrent();
+      // Only the newly created, still-unclaimed blank occurrence can be
+      // assigned to AI by this authorized open operation.
+      const fresh=host.getState(target.lease);
+      if (fresh.control!=="human" || fresh.controlRevision!==0 || fresh.url!==null || fresh.loading) throw new Error("New tab already changed");
+      if (!await host.setControl(target.lease,"ai")) throw new Error("New tab control unavailable");
+      const claimed=host.getState(target.lease);
+      if(claimed.control!=="ai") throw new Error("New tab control changed");
+      assertCurrent();
       host.prepareBackground(target.lease,window.contentView);
       const result = await host.interact(target.lease,request.action,{signal});
       const after = await getTargets();
       if (!after.tabs.some(tab=>tab.id===id && tab.lease===target.lease && tab.status==="live") || !host.hasLease(target.lease)) throw new Error("Background tab changed");
+      const afterControl=host.getState(target.lease);
+      if(afterControl.control!=="ai" || afterControl.controlRevision!==claimed.controlRevision) return {tabId:id,outcome:"uncertain",reason:"control_changed_after_dispatch",control:afterControl.control};
       return {tabId:id,...result};
     }
     const target = current.tabs.find(tab => tab.id === (request.tabId ?? current.activeTabId));
     if (!target || target.status !== "live" || host.getActiveOwner() !== request.profileId ||
         !host.hasLease(target.lease)) throw new Error("Select a live Browser tab; checkpoints require manual restore");
+    const control = host.getState(target.lease);
+    if (control.control !== "ai" || control.controlRevision > controlAtRequest) {
+      return {tabId:target.id,outcome:"rejected",reason:control.control==="ai"?"control_changed":"human_control",control:control.control};
+    }
     if (request.mode === "act") {
       const result = await host.interact(target.lease,request.action,{signal});
       const after = await getTargets();
       if (!after.tabs.some(tab => tab.id === target.id && tab.lease === target.lease && tab.status === "live") ||
           !host.hasLease(target.lease) || host.getActiveOwner() !== request.profileId) {
         throw new Error("Browser action target changed; effect may be uncertain");
+      }
+      const afterControl=host.getState(target.lease);
+      if (afterControl.control !== "ai" || afterControl.controlRevision !== control.controlRevision) {
+        return {tabId:target.id,outcome:"uncertain",reason:"control_changed_after_dispatch",control:afterControl.control};
       }
       return {tabId:target.id,...result};
     }
@@ -146,6 +166,10 @@ function attachBrowserObservationIpc({ child, ipcMain, host, getMainWindow }) {
     if (!after.tabs.some(tab => tab.id === target.id && tab.lease === target.lease && tab.status === "live") ||
         !host.hasLease(target.lease) || host.getActiveOwner() !== request.profileId) {
       throw new Error("Browser target changed");
+    }
+    const afterControl=host.getState(target.lease);
+    if (afterControl.control !== "ai" || afterControl.controlRevision !== control.controlRevision) {
+      return {tabId:target.id,outcome:"rejected",reason:"control_changed",control:afterControl.control};
     }
     const identity = host.getObservationIdentity(target.lease);
     if (identity.revision !== before.revision || identity.url !== before.url ||
