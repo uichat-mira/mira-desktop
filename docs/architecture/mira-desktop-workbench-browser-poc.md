@@ -20,7 +20,7 @@ related:
 
 > 这份文档记录 2026-12-01 围绕 Mira Desktop 自定义 Window Chrome、Workbench 扩展模型、内置 Browser Chrome、触界与 Agent Browser 能力的调查与 POC 设计。
 >
-> **2026-12-05 更新：本 POC 原始 P5 Chrome 双载体 / Broker 优先方案已被 chujie-browser-p5-direction.md 修订；第 18–21 节仅供历史推导，不再直接作为 P5 施工前提。**
+> **2026-12-05 更新：本 POC 原始 P5 Chrome 双载体 / Broker 优先方案已被 chujie-browser-p5-direction.md 修订；第 18–21 节仅供历史推导。第 24 节实施顺序及第 30 节 P5 工程包已按新方向修订，不再以 Target Broker 为施工前提。**
 > 它不是当前实现真相，也不是正式任务合同。后续实施仍应以当前代码、GitHub Issue / task contract 与仓库规则为准。
 
 ## 1. 目标
@@ -1018,16 +1018,14 @@ POC 的目的只是证明：
         ↓
 09 Browser Profile
         ↓
-10 Chujie Native Observe
+10 P5.1 Observe（真实内置 Browser → Agent）
         ↓
-11 Target Broker
+11 P5.2 Interact
         ↓
-12 Agent Observe
-        ↓
-13 Agent Interact
+12 P5.3 Handoff
 ```
 
-前九步都可以在不改 Agent runtime 的情况下独立建设和验收。
+前九步均可在不改 Agent runtime 的情况下独立建设和验收。第 10–12 步为 2026-12-05 修订后的建议纵切，具体合同以 chujie-browser-p5-direction.md 和后续 Issue 为准。
 
 ---
 
@@ -1171,7 +1169,7 @@ POC 的目标不是一次把这座楼盖完。
 | P2 Workbench Runtime | Surface Registry、Single / Split-right、Surface lifecycle | 不做 Native Browser、不做 Float / Dock | 新 Surface 可注册、打开、关闭、注销 |
 | P3 Native Surface + Browser Host | WebContentsView、Profile、Security、Bounds、Lifecycle | 不做完整 Browser Chrome、不接 Agent | 真网页稳定运行，安全与生命周期成立 |
 | P4 Browser Chrome | Tabs、地址栏、导航、状态、恢复 | 不接触界、不接 computer-use | Browser 成为可实际使用的人类 Surface |
-| P5 Chujie / Agent Broker | Observe、Target Broker、Interact | 前五包完成前不进入 | 用户所见 Tab 与 Agent Target 为同一对象 |
+| P5 触界浏览器（2026-12-05 修订） | P5.1 Observe → P5.2 Interact → P5.3 Handoff | 不先建通用 Broker，不迁移 Chrome Extension | 同一真实 Tab 的 Agent 观察、操作与人机接管逐片验证 |
 
 ### P0：Window Shell
 
