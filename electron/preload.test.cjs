@@ -83,6 +83,8 @@ test("preload exposes capability-specific native bridges and no generic IPC pass
   const desktopBrowser = exposed.get("desktopBrowser");
   assert.deepEqual(Object.keys(desktopBrowser).sort(), [
     "acquire",
+    "clearAccountCache",
+    "clearAccountProfile",
     "clearProfile",
     "getState",
     "goBack",
@@ -92,12 +94,14 @@ test("preload exposes capability-specific native bridges and no generic IPC pass
     "onObservationQuery",
     "onOpenRequested",
     "present",
+    "readSettings",
     "release",
     "reload",
     "revoke",
     "setControl",
     "stop",
     "subscribe",
+    "updateProxy",
   ]);
 
   const chujieNative = exposed.get("chujieNative");
@@ -116,6 +120,10 @@ test("preload maps named bridges to internal desktop IPC channels", async () => 
   const desktopBrowser = exposed.get("desktopBrowser");
   await desktopBrowser.acquire("local-token");
   await desktopBrowser.clearProfile("lease-a");
+  await desktopBrowser.readSettings("local-token");
+  await desktopBrowser.updateProxy("local-token",{mode:"direct"});
+  await desktopBrowser.clearAccountProfile("local-token");
+  await desktopBrowser.clearAccountCache("local-token");
   await desktopBrowser.revoke();
   await desktopBrowser.navigate("lease-a", "https://example.com");
   await desktopBrowser.goBack("lease-a");
@@ -141,6 +149,10 @@ test("preload maps named bridges to internal desktop IPC channels", async () => 
     ["desktop:open-external", "https://example.com"],
     [DESKTOP_BROWSER_CHANNELS.acquire, "local-token"],
     [DESKTOP_BROWSER_CHANNELS.clearProfile, "lease-a"],
+    [DESKTOP_BROWSER_CHANNELS.readSettings,"local-token"],
+    [DESKTOP_BROWSER_CHANNELS.updateProxy,"local-token",{mode:"direct"}],
+    [DESKTOP_BROWSER_CHANNELS.clearAccountProfile,"local-token"],
+    [DESKTOP_BROWSER_CHANNELS.clearAccountCache,"local-token"],
     [DESKTOP_BROWSER_CHANNELS.revoke],
     [
       DESKTOP_BROWSER_CHANNELS.navigate,

@@ -1,3 +1,7 @@
+import Fastify from "fastify";
+import accountRoute from "@/routes/account.js";
+import { sendRouteError } from "@/utils/route-errors.js";
+import { browserSettingsRepository } from "@/db/repositories/browser-settings.repository.js";
 import { createHash } from "node:crypto";
 import fs from "node:fs";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
@@ -94,6 +98,34 @@ describe("authentication database", () => {
     const token = createAccessToken(user);
     expect(verifyAccessToken(token)).toEqual(user);
     expect(verifyAccessToken(`${token}tampered`)).toBeNull();
+  });
+  it("persists browser proxy per local account and rejects unverified or malformed changes", async () => {
+    const user = authenticateUser("p0-admin", "next-secret")!;
+    const other = authenticateUser("legacy-user", "legacy-secret")!;
+    const token = createLocalLoginAccessToken(user);
+    const otherToken = createLocalLoginAccessToken(other);
+    const id = verifyLocalBrowserProfileToken(token)!;
+    const otherId = verifyLocalBrowserProfileToken(otherToken)!;
+    const app = Fastify();
+    app.setErrorHandler(sendRouteError);
+    await app.register(accountRoute);
+    try {
+      const request = (bearer: string, payload?: object) => app.inject({
+        method: payload ? "PUT" : "GET", url: "/account/browser-settings",
+        headers: { authorization: "Bearer " + bearer }, ...(payload ? {payload} : {}),
+      });
+      expect((await request(createAccessToken(user))).statusCode).toBe(401);
+      expect((await request(token)).json().data).toEqual({profileId:id,proxy:{mode:"system"}});
+      const proxy = { mode:"socks5", host:"127.0.0.1", port:1080 };
+      expect((await request(token,proxy)).json().data).toEqual({profileId:id,proxy});
+      expect((await request(otherToken)).json().data).toEqual({profileId:otherId,proxy:{mode:"system"}});
+      expect((await request(token,{mode:"http",host:"x;DIRECT",port:80})).statusCode).toBe(400);
+      expect((await request(token,{mode:"http",host:"localhost",port:0})).statusCode).toBe(400);
+      resetDatabaseClients();
+      expect(browserSettingsRepository.get(id)).toEqual(proxy);
+      expect(browserSettingsRepository.get(otherId)).toEqual({mode:"system"});
+      expect((await request(token,{mode:"direct"})).json().data.proxy).toEqual({mode:"direct"});
+    } finally { await app.close(); }
   });
   it("binds browser authority to a stable active account instance, never just a numeric user id", () => {
     const user = authenticateUser("p0-admin", "next-secret")!;

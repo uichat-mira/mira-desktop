@@ -131,6 +131,10 @@ Main 按存活 lease 持有 control（ai/human/handoff）与单调 controlRevisi
 
 AI 控制时拦截 native before-mouse-event / before-input-event，并拒绝人工导航、前进后退、刷新与停止入口。转 Human 时先关闭新 AI 动作入口，等待已派发原生调用及原动作完成；调用者取消或超时不等同于 Chromium 原生操作取消。等待超时仍为 handoff，晚到完成可继续交接；不能证明网页自身异步副作用可撤销。Human 期间 child IPC 拒绝该 Tab 观察和操作，tabs 仅返回脱敏标题、空 URL 与控制状态，不向模型披露人工登录正文。其它 Tab 保持独立。控制权改变使旧 snapshot/ref 失效；请求跨交接 revision 不得执行，返回前复核控制权与目标。交还 AI 后重新观察当前网页，不自动重放。沿用 Agent ask_user 及同 Thread 新一轮继续任务，不修改通用 resume/approval 协议。
 
+### P5.4 Browser Settings（配置页、代理与数据管理）
+
+设置路由 /settings/browser 和地址栏齿轮使用同一页面。Backend 通过 /account/browser-settings 复核本地登录 token，按已验证 profile UUID 持久化代理；Main 通过固定 IPC 读/写配置、清缓存、清全部网站数据。配置只应用于该账户的 Electron Browser partition，不覆盖默认 session、Cloud、模型或外部浏览器。新 lease 发放前应用配置；存在 live Tab 时拒绝代理变更。持久化成功但应用失败时显式报错，不静默直连。系统/直连/HTTP/SOCKS5 支持无认证代理；本地地址遵循 Chromium 默认绕过规则。清缓存不撤销 live lease；清全部数据经原生确认后关闭该账号所有 Browser lease 与 checkpoint，不影响其他账号。当前自动放行策略只读展示，通用审批/恢复不变。
+
 ### Native Messaging 状态
 
 触界的 Native Messaging Host 是本机集成能力，由桌面壳层检查，不由 renderer 推测或缓存：

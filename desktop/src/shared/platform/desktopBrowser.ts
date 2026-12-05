@@ -40,11 +40,18 @@ export type DesktopBrowserObservationTargets = {
   tabs: Array<{ id: string; title: string; url: string | null; status: "live" | "checkpoint" | "unavailable"; lease: string | null }>;
 };
 
+export type BrowserProxy = { mode: "system" | "direct" } | { mode: "http" | "socks5"; host: string; port: number };
+export type BrowserSettings = { proxy: BrowserProxy; hasLiveTabs: boolean };
+
 export interface DesktopBrowserBridge {
   onObservationQuery?(listener: (request: DesktopBrowserObservationRequest) => DesktopBrowserObservationTargets | null): () => void;
   acquire(token: string): Promise<DesktopBrowserReservation>;
   revoke(): Promise<void>;
   clearProfile(lease: string): Promise<boolean>;
+  readSettings(token: string): Promise<BrowserSettings>;
+  updateProxy(token: string, proxy: BrowserProxy): Promise<BrowserSettings>;
+  clearAccountProfile(token: string): Promise<"cleared" | "cancelled" | "failed">;
+  clearAccountCache(token: string): Promise<void>;
   release(lease: string): Promise<boolean>;
   navigate(lease: string, url: string): Promise<boolean>;
   goBack(lease: string): Promise<boolean>;
@@ -84,6 +91,25 @@ export function isDesktopBrowserAvailable() {
     typeof globalThis.window?.desktopBrowser?.revoke === "function" &&
     typeof globalThis.window?.desktopBrowser?.clearProfile === "function"
   );
+}
+
+function localBrowserToken() {
+  const token = getSession()?.token;
+  if (!token) throw new Error("Mira 本地登录状态不可用");
+  return token;
+}
+
+export function readDesktopBrowserSettings() {
+  return getDesktopBrowserBridge().readSettings(localBrowserToken());
+}
+export function updateDesktopBrowserProxy(proxy: BrowserProxy) {
+  return getDesktopBrowserBridge().updateProxy(localBrowserToken(), proxy);
+}
+export function clearDesktopBrowserAccountProfile() {
+  return getDesktopBrowserBridge().clearAccountProfile(localBrowserToken());
+}
+export function clearDesktopBrowserAccountCache() {
+  return getDesktopBrowserBridge().clearAccountCache(localBrowserToken());
 }
 
 export function acquireDesktopBrowser(): Promise<DesktopBrowserReservation> {

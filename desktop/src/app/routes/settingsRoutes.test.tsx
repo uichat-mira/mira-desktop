@@ -30,6 +30,7 @@ vi.mock("@/features/Settings/pages/Personalization/index", () => ({
 vi.mock("@/features/Settings/pages/ModelSetting", () => ({
   default: () => null,
 }));
+vi.mock("@/features/Settings/pages/Browser", () => ({ default: () => <div data-testid="browser-settings-page" /> }));
 vi.mock("@/features/Settings/pages/Tools/index", () => ({
   default: () => null,
 }));
@@ -70,6 +71,13 @@ function NavigationProbe() {
 }
 
 describe("settings routes", () => {
+  it("exposes the browser as a first-level settings destination", () => {
+    render(<MemoryRouter><NavigationProbe /></MemoryRouter>);
+    expect(screen.getByText("settings.navigation.browser:/settings/browser:basic:25:exact:false")).toBeInTheDocument();
+    const router=createMemoryRouter([{path:"/settings",children:settingsRoutes}],{initialEntries:["/settings/browser"]});
+    render(<RouterProvider router={router} />);
+    expect(screen.getByTestId("browser-settings-page")).toBeInTheDocument();
+  });
   it("removes Cloud Account from settings routes and navigation", () => {
     expect(settingsRoutes.some((route) => route.path === "account")).toBe(false);
     render(<MemoryRouter><NavigationProbe /></MemoryRouter>);

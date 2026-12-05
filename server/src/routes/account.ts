@@ -1,4 +1,5 @@
 import { FastifyPluginAsync } from "fastify";
+import { browserSettingsRepository, isBrowserProxy } from "@/db/repositories/browser-settings.repository.js";
 import { changeUserPassword, requireAuth, verifyLocalBrowserProfileToken } from "@/db/auth.db.js";
 import { successEnvelope, errorEnvelope, userSchema } from "@/routes/schema-helpers.js";
 import {
@@ -39,6 +40,33 @@ const accountRoute: FastifyPluginAsync = async (app) => {
       : null;
     if (!profileId) throw unauthorized("Local browser profile requires a fresh Mira login");
     return success({ profileId });
+  }));
+
+  const proxySchema = { type: "object", required: ["mode"], properties: {
+    mode: { enum: ["system", "direct", "http", "socks5"] },
+    host: { type: "string", minLength: 1, maxLength: 253 },
+    port: { type: "integer", minimum: 1, maximum: 65535 },
+  } };
+  const settingsSchema = { type: "object", required: ["profileId", "proxy"],
+    properties: { profileId: { type: "string", format: "uuid" }, proxy: proxySchema } };
+  const profileFromHeader = (header?: string) => {
+    const profileId = header?.startsWith("Bearer ") ? verifyLocalBrowserProfileToken(header.slice(7)) : null;
+    if (!profileId) throw unauthorized("Local browser settings require a fresh Mira login");
+    return profileId;
+  };
+  app.get("/account/browser-settings", {
+    schema: { tags: ["Auth"], security: [{ bearerAuth: [] }], response: { 200: successEnvelope(settingsSchema), 401: errorEnvelope } },
+  }, routeHandler("Failed to read browser settings", async request => {
+    const profileId = profileFromHeader(request.headers.authorization);
+    return success({ profileId, proxy: browserSettingsRepository.get(profileId) });
+  }));
+  app.put<{ Body: unknown }>("/account/browser-settings", {
+    schema: { tags: ["Auth"], security: [{ bearerAuth: [] }], body: proxySchema,
+      response: { 200: successEnvelope(settingsSchema), 400: errorEnvelope, 401: errorEnvelope } },
+  }, routeHandler("Failed to save browser settings", async request => {
+    const profileId = profileFromHeader(request.headers.authorization);
+    if (!isBrowserProxy(request.body)) throw badRequest("Invalid browser proxy");
+    return success({ profileId, proxy: browserSettingsRepository.update(profileId, request.body) });
   }));
 
   app.post<{ Body: ChangePasswordBody }>(

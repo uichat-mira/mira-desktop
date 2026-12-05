@@ -6,6 +6,7 @@ import { Navigate, Outlet } from "react-router-dom";
 import type { LucideIcon } from "lucide-react";
 import {
   Blend,
+  Globe,
   Bolt,
   PanelsTopLeft,
   SlidersHorizontal,
@@ -18,6 +19,7 @@ import PersonalizationSettings from "@/features/Settings/pages/Personalization/i
 import ModelSettings from "@/features/Settings/pages/ModelSetting";
 import IntegrationsSettings from "@/features/Settings/pages/Integrations/index";
 import ToolsSettings from "@/features/Settings/pages/Tools/index";
+import BrowserSettings from "@/features/Settings/pages/Browser";
 import RoleSettings from "@/features/Settings/pages/Personas/index";
 import MicroAppsSettings from "@/features/Settings/pages/MicroApps/index";
 import MicroAppDetailPage from "@/features/Settings/pages/MicroApps/Detail";
@@ -166,6 +168,11 @@ const settingsRouteTree: SettingsRouteConfig[] = [
     path: "tools",
     element: <ToolsSettings />,
     nav: { labelKey: "settings.navigation.tools", icon: Wrench, group: "basic", order: 20 },
+  },
+  {
+    path: "browser",
+    element: <BrowserSettings />,
+    nav: { labelKey: "settings.navigation.browser", icon: Globe, group: "basic", order: 25 },
   },
 ];
 

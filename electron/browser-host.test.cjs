@@ -16,6 +16,10 @@ const ownerB = "10000000-0000-4000-8000-000000000002";
 
 class FakeSession extends EventEmitter {
   cleared = 0;
+  cacheCleared = 0;
+  proxyConfigs = [];
+  async clearCache() { this.cacheCleared += 1; }
+  async setProxy(config) { this.proxyConfigs.push(config); }
   async clearData() { this.cleared += 1; }
   async closeAllConnections() {}
   async clearAuthCache() {}
@@ -564,6 +568,7 @@ test("IPC handlers accept only Mira's current main renderer", async () => {
   const calls = [];
   const host = {
     getScopeRevision: () => 0,
+    async ensureProxy(owner, proxy) { calls.push(["proxy", owner, proxy]); },
     acquire(owner) {
       calls.push(["acquire", owner]);
       return { lease: "lease" };
@@ -607,7 +612,7 @@ test("IPC handlers accept only Mira's current main renderer", async () => {
     ipcMain,
     host,
     getMainWindow: () => mainWindow,
-    verifyLocalOwner: async (token) => { assert.equal(token, "local-token"); return ownerA; },
+    readSettings: async (token) => { assert.equal(token, "local-token"); return {profileId:ownerA,proxy:{mode:"system"}}; },
   });
 
   await assert.rejects(
@@ -640,6 +645,7 @@ test("IPC handlers accept only Mira's current main renderer", async () => {
     "lease",
   );
   assert.deepEqual(calls, [
+    ["proxy", ownerA, {mode:"system"}],
     ["acquire", ownerA],
     ["navigate", "lease", "https://example.com"],
     ["stop", "lease"],
@@ -693,11 +699,11 @@ test("pending acquisition cannot survive account revocation or renderer navigati
     ipcMain: { handle: (channel, handler) => handlers.set(channel, handler) },
     host,
     getMainWindow: () => window,
-    verifyLocalOwner: () => new Promise((done) => { resolve = done; }),
+    readSettings: () => new Promise((done) => { resolve = done; }),
   });
   const pending = handlers.get(DESKTOP_BROWSER_CHANNELS.acquire)({ sender }, "local-token");
   handlers.get(DESKTOP_BROWSER_CHANNELS.revoke)({ sender });
-  resolve(ownerA);
+  resolve({profileId:ownerA,proxy:{mode:"system"}});
   await assert.rejects(pending, /Browser account changed/);
   host.dispose();
 });
@@ -809,4 +815,32 @@ test("handoff drains raw native mutation even after caller cancellation and stay
   await host.setControl(lease,"ai");
   assert.equal((await host.interact(lease,{kind:"click",ref:snapshot.snapshotId+":1"})).reason,"stale_snapshot");
  }finally{host.dispose();}
+});
+
+test("settings maintenance works with no live tab and isolates native sessions", async () => {
+  const {host, profileSession, profileSessions, partitions}=createHarness();
+  try {
+    await host.ensureProxy(ownerA,{mode:"system"});
+    assert.deepEqual(profileSession.proxyConfigs,[{mode:"system"}]);
+    const custom={mode:"socks5",host:"127.0.0.1",port:1080};
+    const persist=async proxy=>({profileId:ownerA,proxy});
+    assert.deepEqual(await host.updateProxy(ownerA,custom,persist),custom);
+    assert.deepEqual(profileSession.proxyConfigs.at(-1),{mode:"fixed_servers",proxyRules:"socks5://127.0.0.1:1080"});
+    const a=host.acquire(ownerA);
+    await assert.rejects(host.updateProxy(ownerA,{mode:"direct"},persist),/Close all browser tabs/);
+    await assert.rejects(host.clearOwnerProfile(ownerB),/unavailable/);
+    await host.clearOwnerCache(ownerA);
+    assert.equal(profileSession.cacheCleared,1);assert.equal(profileSession.cleared,0);
+    assert.ok(host.hasLease(a.lease));
+    await host.clearOwnerProfile(ownerA);
+    assert.equal(profileSession.cleared,1);assert.equal(host.hasLease(a.lease),false);
+    await host.ensureProxy(ownerB,{mode:"direct"});
+    const other=profileSessions.get(partitions.at(-1));
+    assert.notEqual(other,profileSession);assert.equal(other.cleared,0);
+    assert.deepEqual(other.proxyConfigs,[{mode:"direct"}]);
+    await host.clearOwnerProfile(ownerB);
+    assert.equal(other.cleared,1);
+    assert.equal(profileSession.cleared,1);
+    await assert.rejects(host.ensureProxy(ownerA,{mode:"http",host:"evil;DIRECT",port:80}),/Invalid browser proxy/);
+  } finally {host.dispose();}
 });
