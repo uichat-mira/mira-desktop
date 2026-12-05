@@ -4,6 +4,7 @@ import path from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import loadLocalEnv from "./load-local-env.cjs";
 import { stageTerminalDevRuntime } from "./terminal-runtime-staging.js";
+import { stageElectronShell } from "./electron-shell-staging.mjs";
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -218,36 +219,7 @@ if (isWindowsHost) {
 
 removeDir(electronArtifactsRoot, "old staged Electron app");
 fs.mkdirSync(electronArtifactsRoot, { recursive: true });
-copyPath(
-  path.join(projectRoot, "electron", "main.cjs"),
-  path.join(electronArtifactsRoot, "main.cjs"),
-  "Electron main entry",
-);
-copyPath(
-  path.join(projectRoot, "electron", "cloud-account.cjs"),
-  path.join(electronArtifactsRoot, "cloud-account.cjs"),
-  "Electron Cloud OAuth controller",
-);
-copyPath(
-  path.join(projectRoot, "electron", "cloud-relay-ticket-ipc.cjs"),
-  path.join(electronArtifactsRoot, "cloud-relay-ticket-ipc.cjs"),
-  "Electron private Cloud Relay IPC broker",
-);
-copyPath(
-  path.join(projectRoot, "electron", "preload.cjs"),
-  path.join(electronArtifactsRoot, "preload.cjs"),
-  "Electron preload entry",
-);
-copyPath(
-  path.join(projectRoot, "electron", "package.json"),
-  path.join(electronArtifactsRoot, "package.json"),
-  "Electron package manifest",
-);
-copyPath(
-  path.join(projectRoot, "electron-builder.yml"),
-  path.join(electronArtifactsRoot, "electron-builder.yml"),
-  "electron-builder config",
-);
+stageElectronShell(projectRoot, electronArtifactsRoot);
 copyPath(
   desktopArtifactsRoot,
   path.join(electronArtifactsRoot, "desktop", "dist"),
