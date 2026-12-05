@@ -1,7 +1,7 @@
 "use strict";
 
 // This code runs in a dedicated isolated world, never in the page's script
-// world. Only fixed, read-only extraction is allowed; no caller-provided JS.
+// world. Fixed extraction and interaction share the same scoped references.
 const OBSERVE_WORLD = 1001;
 const OBSERVE_TIMEOUT_MS = 5000;
 const MAX_SCREENSHOT_BYTES = 1536 * 1024;
@@ -72,7 +72,8 @@ function extractPage(mode, snapshotId) {
     });
   }
   globalThis.__miraChujieObserveRefs = refs;
-  return { selection: selectedText, text, elements, truncated };
+  globalThis.__miraChujieSnapshotId = snapshotId;
+  return { selection: selectedText, text, elements, truncated, viewport: {scrollX:window.scrollX,scrollY:window.scrollY,width:window.innerWidth,height:window.innerHeight} };
 }
 
 function withObservationDeadline(pending, signal) {
@@ -119,4 +120,4 @@ async function isLiveElementRef(contents, ref, signal) {
   return withObservationDeadline(contents.executeJavaScriptInIsolatedWorld(OBSERVE_WORLD, [{ code }], false), signal);
 }
 
-module.exports = { observeContents, captureContents, isLiveElementRef };
+module.exports = { observeContents, captureContents, isLiveElementRef, withObservationDeadline, OBSERVE_WORLD };

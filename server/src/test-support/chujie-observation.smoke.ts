@@ -8,6 +8,7 @@ import { initializeThreadDatabase } from "@/db/thread.db.js";
 import { userRepository } from "@/db/repositories/user.repository.js";
 import { threadRepository } from "@/db/repositories/thread.repository.js";
 import { withLocalChujieAuthority, resolveChujieReadiness } from "@/services/chujie-observation.service.js";
+import { chujieActTool } from "@/mcp/tools/chujie-act.tool.js";
 import { chujieLookTool } from "@/mcp/tools/chujie-look.tool.js";
 import { registerTool } from "@/harness/registry.js";
 import { executeHarnessInvocation, getHarnessInvocationModelContent } from "@/harness/invocations.js";
@@ -26,13 +27,15 @@ async function run() {
   assert.ok(profileId);
   const thread = threadRepository.create({ userId: user.id, title: "Observe smoke", status: "active" });
   registerTool(chujieLookTool, { resolveReadiness: resolveChujieReadiness });
+  registerTool(chujieActTool, { resolveReadiness: resolveChujieReadiness });
   assert.ok(!resolveHarnessToolExposure({source:"agent_intent"}).exposedToolIds.includes("chujie_look"));
   const go = new Promise<void>(resolve => process.once("message", () => resolve()));
   process.send({type:"smoke-ready",profileId,threadId:thread.id});
   await go;
   await withLocalChujieAuthority({token,userId:user.id,threadId:thread.id}, async () => {
     assert.ok(resolveHarnessToolExposure({source:"agent_intent"}).exposedToolIds.includes("chujie_look"));
-    for (const mode of ["tabs","page","snapshot","screenshot"]) {
+    if (process.env.MIRA_BROWSER_SMOKE_PHASE !== "interact") {
+      for (const mode of ["tabs","page","snapshot","screenshot"]) {
       const result = await executeHarnessInvocation({toolId:"chujie_look",args:{mode,...(mode === "tabs" ? {} : {tabId:"fixture-target"})},userId:user.id,threadId:thread.id});
       assert.equal(result.status,"completed", JSON.stringify(result));
       const blocks = getHarnessInvocationModelContent(result.id)?.blocks;
@@ -50,7 +53,53 @@ async function run() {
         assert.ok(!serialized.includes(image.data));
       }
       console.log("Native Harness observation passed:",mode);
+      }
+      return;
     }
+    const invoke = async (toolId:string,args:Record<string,unknown>) => {
+      const result = await executeHarnessInvocation({toolId,args,userId:user.id,threadId:thread.id});
+      assert.equal(result.status,"completed",JSON.stringify(result));
+      return result.result as Record<string,any>;
+    };
+    const snapshot = () => invoke("chujie_look",{mode:"snapshot",tabId:"fixture-target"});
+    const act = (action:Record<string,unknown>) => invoke("chujie_act",{tabId:"fixture-target",action});
+    const ref = (page:Record<string,any>,name:string) => {
+      const result = page.elements.find((e:{name:string})=>e.name===name)?.ref;
+      assert.ok(result,name); return result;
+    };
+    const tabs=await invoke("chujie_look",{mode:"tabs"});
+    assert.deepEqual(tabs.tabs.map((tab:{id:string})=>tab.id),["fixture-target","fixture-other"]);
+    const otherPage=await invoke("chujie_look",{mode:"snapshot",tabId:"fixture-other"});
+    const first = await snapshot();
+    const crossTab=await invoke("chujie_act",{tabId:"fixture-other",action:{kind:"click",ref:ref(first,"Continue")}});
+    assert.equal(crossTab.reason,"stale_snapshot");
+    const otherResult=await invoke("chujie_act",{tabId:"fixture-other",action:{kind:"fill",ref:ref(otherPage,"Query fixture"),value:"OTHER-TAB"}});
+    assert.equal(otherResult.outcome,"dispatched");
+    assert.match((await invoke("chujie_look",{mode:"snapshot",tabId:"fixture-other"})).text,/Entered: OTHER-TAB/);
+    assert.doesNotMatch((await snapshot()).text,/OTHER-TAB/);
+    const current=await snapshot();
+    const inputRef = ref(current,"Query fixture");
+    const oldButton = ref(current,"Continue");
+    assert.equal((await act({kind:"fill",ref:inputRef,value:"P52-fixture"})).outcome,"dispatched");
+    assert.equal((await act({kind:"click",ref:oldButton})).reason,"stale_snapshot");
+    const filled = await snapshot();
+    assert.match(filled.text,/Entered: P52-fixture/);
+    assert.equal((await act({kind:"click",ref:ref(filled,"Continue")})).outcome,"dispatched");
+    const applied = await snapshot();
+    assert.match(applied.text,/Applied: P52-fixture/);
+    const scroll = await act({kind:"scroll",snapshotId:applied.snapshotId,x:0,y:500});
+    assert.equal(scroll.outcome,"dispatched",JSON.stringify(scroll));
+    assert.equal(scroll.scroll.moved,true,JSON.stringify(scroll));
+    const scrolled = await snapshot();
+    assert.ok(scrolled.viewport.scrollY >= 450, JSON.stringify(scrolled.viewport));
+    assert.equal((await act({kind:"click",ref:ref(scrolled,"Next fixture")})).outcome,"dispatched");
+    assert.equal((await act({kind:"click",ref:ref(scrolled,"Next fixture")})).reason,"stale_snapshot");
+    const destination = await snapshot();
+    assert.match(destination.text,/Navigation complete/);
+    assert.equal((await act({kind:"navigate",url:first.url})).outcome,"dispatched");
+    assert.match((await snapshot()).text,/Native observation fixture/);
+    assert.equal((await act({kind:"navigate",url:"file:///tmp/not-allowed"})).reason,"navigation_blocked");
+    console.log("Native Harness Interact passed: fill / click / stale ref / scroll / link navigation / explicit navigation / blocked scheme");
   });
   assert.equal(resolveChujieReadiness().state,"unavailable");
 }

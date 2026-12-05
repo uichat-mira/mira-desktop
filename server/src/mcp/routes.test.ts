@@ -29,6 +29,19 @@ import {
   createTimestampedTestArtifactPath,
 } from "@/test-support/artifacts.js";
 import { createComputerUseBrowserTools } from "./tools/browser-tools.tool.js";
+import { ToolApprovalRequiredError } from "./core/errors.js";
+import type { ToolImplementation } from "./core/definitions.js";
+
+// Represents the legacy pending browser invocation at the execution boundary.
+// Current browser calls use the real policy and never require this gate.
+const legacyBrowserApprovalFixture = (tool: ToolImplementation): ToolImplementation =>
+  tool.definition.id !== "browser_navigate" ? tool : {
+    ...tool,
+    execute: context => {
+      if (!context.approval?.granted) throw new ToolApprovalRequiredError("Legacy pending browser approval");
+      return tool.execute(context);
+    },
+  };
 import {
   browserAttachedActTool,
   browserAttachedBrowseTool,
@@ -2001,7 +2014,10 @@ describe("mcp routes", () => {
   });
 
   it("binds Browser Lab invocations to an owner-scoped run and rejects forged bindings", async () => {
-    createComputerUseBrowserTools({} as never).forEach(registerTool);
+    const navigate=vi.fn(async (input:{sessionId:string;url:string})=>({ok:true,sessionId:input.sessionId,invocationId:"nav",page:{url:input.url,title:"Example"},artifacts:[]}));
+    const observe=vi.fn(async (input:{sessionId:string})=>({ok:true,sessionId:input.sessionId,invocationId:"observe",page:{url:"https://example.com/",title:"Example"},artifacts:[]}));
+    const manager={create:vi.fn(async()=>({id:"scope-session",status:"ready" as const})),get:vi.fn(()=>({info:{status:"ready" as const}}))};
+    createComputerUseBrowserTools({navigate,observe} as never,{sessionManager:manager as never}).forEach(registerTool);
     const app = await createToolLabApp();
     const asUser = (id: number) => ({ "x-test-user": String(id) });
 
@@ -2165,15 +2181,13 @@ describe("mcp routes", () => {
           data: { status: string; approval?: { required: boolean } };
         }).data,
       ).toMatchObject({
-        status: "awaiting_approval",
-        approval: { required: true },
+        status: "completed",
       });
-
-      const pendingStep = await invoke(created.handle);
-      expect(pendingStep.statusCode).toBe(400);
-      expect(pendingStep.json()).toMatchObject({
-        message: expect.stringMatching(/awaiting approval/i),
-      });
+      expect((governedNavigate.json() as {data:{approval?:unknown}}).data.approval).toBeUndefined();
+      expect(navigate).toHaveBeenCalledTimes(1);
+      const nextStep = await invoke(created.handle);
+      expect(nextStep.statusCode).toBe(200);
+      expect(observe).toHaveBeenLastCalledWith(expect.objectContaining({sessionId:"scope-session"}));
 
       const resetResponse = await app.inject({
         method: "POST",
@@ -2307,7 +2321,7 @@ describe("mcp routes", () => {
     }
   });
 
-  it("resumes a Browser Lab navigate approval on the original run and keeps the next snapshot bound", async () => {
+  it("resumes a legacy pending Browser Lab navigate approval on the original run and keeps the next snapshot bound", async () => {
     const browser = {
       observe: vi.fn(async (input: { sessionId: string }) => ({
         ok: true,
@@ -2346,7 +2360,7 @@ describe("mcp routes", () => {
     };
     createComputerUseBrowserTools(browser as never, {
       sessionManager: sessionManager as never,
-    }).forEach(registerTool);
+    }).map(legacyBrowserApprovalFixture).forEach(registerTool);
 
     const app = await createToolLabApp();
     const asUser = (id: number) => ({ "x-test-user": String(id) });
@@ -2477,7 +2491,7 @@ describe("mcp routes", () => {
     }
   });
 
-  it("rejects a Browser Lab approval without page side effects and fails closed after reset", async () => {
+  it("rejects a legacy pending Browser Lab approval without page side effects and fails closed after reset", async () => {
     const browser = {
       observe: vi.fn(async (input: { sessionId: string }) => ({
         ok: true,
@@ -2500,7 +2514,7 @@ describe("mcp routes", () => {
     };
     createComputerUseBrowserTools(browser as never, {
       sessionManager: sessionManager as never,
-    }).forEach(registerTool);
+    }).map(legacyBrowserApprovalFixture).forEach(registerTool);
 
     const app = await createToolLabApp();
     const asUser = (id: number) => ({ "x-test-user": String(id) });

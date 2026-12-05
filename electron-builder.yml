@@ -26,6 +26,7 @@ files:
   - window-shell.cjs
   - browser-host.cjs
   - browser-observe.cjs
+  - browser-interact.cjs
   - browser-observation-ipc.cjs
   - preload.cjs
   - runtime.config.cjs

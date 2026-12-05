@@ -1,3 +1,4 @@
+import { isBrowserActionAutoAllowed } from "@/mcp/core/permissions.js";
 import { ConversationTrimmer } from "@/services/conversation-trimmer.js";
 import type { NormalizedChatMessage } from "@/services/provider-proxy.message-protocol";
 import type {
@@ -74,7 +75,7 @@ const summarizeToolSchemas = (toolExposure: AgentToolExposureState) =>
       domain: tool.domain ?? null,
       source: tool.source ?? null,
       risk: {
-        requiresApproval: capabilities?.requiresApproval ?? false,
+        requiresApproval: !isBrowserActionAutoAllowed(tool) && (capabilities?.requiresApproval ?? false),
         sideEffect: capabilities?.sideEffect ?? "unknown",
         workspaceBound: capabilities?.workspaceBound ?? false,
         longRunning: capabilities?.longRunning ?? false,

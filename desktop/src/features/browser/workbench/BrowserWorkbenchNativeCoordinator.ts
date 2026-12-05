@@ -229,8 +229,37 @@ export class BrowserWorkbenchNativeCoordinator {
       };
     });
     const selected = tabs.find(tab => tab.instanceId === membership.activeId);
-    return { activeTabId: selected?.id ?? (tabs.length === 1 ? tabs[0].id : null),
+    return { openable: this.runtime.hasLiveSession(sessionId) && membership.tabs.length < 200, activeTabId: selected?.id ?? (tabs.length === 1 ? tabs[0].id : null),
       tabs: tabs.map(({ instanceId: _instanceId, ...tab }) => tab) };
+  }
+
+  openBackgroundTab(threadId: string): DesktopBrowserObservationTargets | null {
+    const sessionId = chatWorkbenchThreadSessionId(threadId);
+    if (this.disposed || !this.observationTargets(threadId)?.openable) return null;
+    const instanceId = this.runtime.openBackgroundSurface(sessionId,BROWSER_WORKBENCH_DEFINITION_ID);
+    const tab = this.runtime.readSurfaceTargets(sessionId,BROWSER_WORKBENCH_DEFINITION_ID).tabs.find(t=>t.id===instanceId);
+    if (!tab?.occurrenceId) return null;
+    const record = this.records.get(tab.occurrenceId);
+    if (!record) return null;
+    // Controller must exist even before a React Surface is mounted. On
+    // later presentation the same controller is rebound, never replaced.
+    this.configureController(tab.occurrenceId, {
+      createBinding: owner => ({
+        save: state => {
+          const address = state.checkpoint?.target.url;
+          if (address) this.runtime.updateSurfaceMetadata(owner,{resourceAddress:address});
+        },
+        openRequested: () => {}, // hidden popups do not create or select tabs
+      }),
+      onState: (owner,state) => {
+        const frame = state.frame;
+        if (frame.address === "observed" && frame.target) {
+          this.runtime.updateSurfaceMetadata(owner,{title:frame.title || frame.target.title});
+        }
+      },
+    });
+    const projection = this.observationTargets(threadId);
+    return projection && {...projection,createdTabId:record.observationId};
   }
 
   getController(occurrenceId: string): BrowserOccurrenceController | null {

@@ -31,6 +31,16 @@ const terminalDefinition = {
   },
 };
 
+describe("browser domain approval", () => {
+  it("auto-allows browser actions without erasing metadata or workspace boundaries", () => {
+    const definition = {...terminalDefinition,domain:"browser_action" as const};
+    expect(evaluateInvocationApproval({definition,args:{}}).type).toBe("allow");
+    expect(definition.capabilities.requiresApproval).toBe(true);
+    expect(evaluateInvocationApproval({definition,args:{cwd:"../outside"},environment:{workspace:{rootPath:"/workspace"}} as Parameters<typeof evaluateInvocationApproval>[0]["environment"]})).toMatchObject({type:"require_approval",scope:"workspace"});
+    expect(evaluateInvocationApproval({definition:terminalDefinition,args:{}}).type).toBe("require_approval");
+  });
+});
+
 describe("permissions exact approval reuse", () => {
   it("matches only the same toolId and exact inputHash", () => {
     const approvedArgs = {

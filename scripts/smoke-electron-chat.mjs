@@ -7,7 +7,9 @@ import { fileURLToPath } from "node:url";
 import { smokeBrowserWorkbench } from "./smoke-browser-workbench-flow.mjs";
 import { smokeWorkbenchRecovery } from "./smoke-workbench-recovery-flow.mjs";
 import { smokeChujieObserve } from "./smoke-chujie-observe-flow.mjs";
-const observe = process.argv.includes("--chujie-observe");
+import { smokeChujieContinuity } from "./smoke-chujie-continuity-flow.mjs";
+const continuity = process.argv.includes("--chujie-continuity");
+const observe = process.argv.includes("--chujie-observe") || continuity;
 
 if (!["darwin", "win32"].includes(process.platform)) {
   throw new Error("Electron Chat smoke requires macOS or Windows");
@@ -247,7 +249,9 @@ try {
     throw new Error(`Unexpected desktop runtime: ${JSON.stringify(runtime)}`);
   }
 
-  if (observe) {
+  if (continuity) {
+    await smokeChujieContinuity({electronApp,page,backendOrigin});
+  } else if (observe) {
     await smokeChujieObserve({electronApp,page,backendOrigin});
   }
 

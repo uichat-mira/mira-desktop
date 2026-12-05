@@ -15,8 +15,13 @@ async function run() {
   const host = createDesktopBrowserHost({WebContentsView,session});
   const child = spawn(node,[path.join(server,"node_modules","tsx","dist","cli.mjs"),"src/test-support/chujie-observation.smoke.ts"],{
     cwd:server, stdio:["ignore","inherit","inherit","ipc"],
-    env:{...process.env,NODE_ENV:"test",DATABASE_URL:"file:"+path.join(userData,"observe-fixture.sqlite"),JWT_SECRET:"isolated-observation-smoke-secret",SEED_ADMIN_USERNAME:"smoke-admin",SEED_ADMIN_PASSWORD:"isolated-fixture-password",UI_CHAT_CLOUD_IPC_CHILD:"1"},
+    env:{...process.env,NODE_ENV:"test",DATABASE_URL:"file:"+path.join(userData,process.env.MIRA_BROWSER_SMOKE_PHASE === "interact" ? "interact-fixture.sqlite" : "observe-fixture.sqlite"),JWT_SECRET:"isolated-observation-smoke-secret",SEED_ADMIN_USERNAME:"smoke-admin",SEED_ADMIN_PASSWORD:"isolated-fixture-password",UI_CHAT_CLOUD_IPC_CHILD:"1"},
   });
+  const observe = host.observe;
+  host.observe = async (...args) => {
+    try { return await observe(...args); }
+    catch (error) { console.error("Native Observe smoke diagnostic:",args[1],error); throw error; }
+  };
   const bridge = attachBrowserObservationIpc({child,ipcMain,host,getMainWindow:()=>win});
   const exit = new Promise((resolve,reject)=>{
     child.once("error",reject); child.once("exit",(code,signal)=>code===0?resolve():reject(new Error("Observation child exited: "+(code??signal))));
@@ -34,6 +39,15 @@ async function run() {
     win.showInactive(); await new Promise(resolve=>setTimeout(resolve,300));
     host.hide(lease);
     const projection={activeTabId:"fixture-target",tabs:[{id:"fixture-target",title:"Profile fixture",url,status:"live",lease}]};
+    if (process.env.MIRA_BROWSER_SMOKE_PHASE === "interact") {
+      const other=host.acquire(fixture.profileId);
+      const otherView=host.resolveView(other.lease);
+      const otherLoaded=new Promise(resolve=>otherView.webContents.once("did-finish-load",resolve));
+      host.navigate(other.lease,url); await otherLoaded;
+      host.present(other.lease,{x:320,y:72,width:540,height:560},win.contentView);
+      host.hide(other.lease);
+      projection.tabs.push({id:"fixture-other",title:"Profile fixture",url,status:"live",lease:other.lease});
+    }
     await win.webContents.executeJavaScript("window.desktopBrowser.onObservationQuery(request => request.threadId === "+JSON.stringify(fixture.threadId)+" && request.profileId === "+JSON.stringify(fixture.profileId)+" ? "+JSON.stringify(projection)+" : null); true");
     child.send({type:"smoke-go"});
     await exit;

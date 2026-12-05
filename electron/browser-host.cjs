@@ -1,7 +1,8 @@
 "use strict";
 
 const { randomUUID: defaultRandomUUID } = require("node:crypto");
-const { observeContents, captureContents, isLiveElementRef } = require("./browser-observe.cjs");
+const { observeContents, captureContents, isLiveElementRef, withObservationDeadline } = require("./browser-observe.cjs");
+const { validBrowserAction, interactContents } = require("./browser-interact.cjs");
 
 const DESKTOP_BROWSER_PROFILE_ID = "default";
 const MAX_BROWSER_URL_LENGTH = 16 * 1024;
@@ -338,6 +339,7 @@ function createDesktopBrowserHost({
       released: false,
       navigationRevision: 0,
       snapshotId: null,
+      interacting: false,
       error: undefined,
       parentView: null,
       visible: false,
@@ -383,14 +385,18 @@ function createDesktopBrowserHost({
     return true;
   };
 
-  const navigate = (lease, url) => {
+  const startNavigation = (lease, url) => {
     const record = requireRecord(lease);
     const approved = parseBrowserUrl(url, getApplicationUrl());
     if (!approved) throw new Error("Browser navigation target is not allowed");
 
     record.error = undefined;
     invalidateObservation(record);
-    const pending = record.view.webContents.loadURL(approved);
+    return record.view.webContents.loadURL(approved);
+  };
+
+  const navigate = (lease, url) => {
+    const pending = startNavigation(lease, url);
     if (pending && typeof pending.catch === "function") {
       pending.catch(() => {
         // did-fail-load owns the renderer-facing diagnostic.
@@ -462,6 +468,21 @@ function createDesktopBrowserHost({
     return true;
   };
 
+  // Give a never-presented background tab a bounded layout viewport without
+  // ever making it visible. User presentation still owns foreground bounds.
+  const prepareBackground = (lease,parentView) => {
+    const record = requireRecord(lease);
+    if (record.bounds || record.visible) return;
+    // Chromium does not propagate an initial size to an already-hidden View.
+    // Set geometry while detached, then hide before mounting it in the window.
+    const bounds = {x:0,y:0,width:1024,height:768};
+    record.view.setBounds(bounds);
+    record.view.setVisible(false);
+    parentView.addChildView(record.view);
+    record.parentView = parentView;
+    record.bounds = bounds;
+  };
+
   const hide = (lease) => {
     const record = requireRecord(lease);
     record.view.setVisible(false);
@@ -477,7 +498,7 @@ function createDesktopBrowserHost({
     const record = requireRecord(lease);
     const contents = record.view.webContents;
     const url = parseBrowserUrl(contents.getURL(), getApplicationUrl());
-    if (!url || record.crashed || record.error || contents.isLoading()) {
+    if (!url || record.crashed || record.error || record.interacting || contents.isLoading()) {
       throw new Error("Browser page is not ready for observation");
     }
     return { record, contents, url, revision: record.navigationRevision };
@@ -523,6 +544,58 @@ function createDesktopBrowserHost({
     const live = await isLiveElementRef(observed.contents, ref, signal);
     assertObservationCurrent(lease, observed, signal);
     return observed.record.snapshotId === snapshotId && live === true;
+  };
+
+  // One mutation per lease at a time. The latest snapshot is consumed
+  // before dispatch; navigation/refresh and concurrent Observe invalidate it.
+  const interact = async (lease, action, {signal} = {}) => {
+    if (!validBrowserAction(action)) throw new Error("Invalid browser action");
+    const record = requireRecord(lease);
+    const contents = record.view.webContents;
+    if (signal?.aborted || record.interacting || record.crashed || contents.isLoading()) {
+      return {outcome:"rejected",reason:"target_busy_or_unavailable"};
+    }
+    let observed;
+    if (action.kind !== "navigate") {
+      observed = beginObservation(lease);
+      const snapshotId = record.snapshotId;
+      if (!snapshotId || (action.kind === "scroll" ? action.snapshotId !== snapshotId : !action.ref.startsWith(snapshotId + ":"))) {
+        return {outcome:"rejected",reason:"stale_snapshot"};
+      }
+    } else if (!parseBrowserUrl(action.url,getApplicationUrl())) {
+      return {outcome:"rejected",reason:"navigation_blocked"};
+    }
+    const snapshotId = record.snapshotId;
+    record.interacting = true;
+    invalidateObservation(record);
+    try {
+      let result;
+      if (action.kind === "navigate") {
+        if (signal?.aborted) return {outcome:"rejected",reason:"cancelled_before_dispatch"};
+        await withObservationDeadline(startNavigation(lease,action.url),signal);
+        result = {outcome:"dispatched"};
+      } else {
+        result = await interactContents(contents,action,snapshotId,observed.url,signal);
+      }
+      if (result.outcome !== "dispatched") return result;
+      // A click can initiate navigation after the DOM call resolves. Give
+      // Chromium a bounded settling window, not a fixed success assumption.
+      const deadline = Date.now() + 3500;
+      await new Promise(resolve => setTimeout(resolve,100));
+      while (contents.isLoading() && Date.now() < deadline && !signal?.aborted) {
+        await new Promise(resolve => setTimeout(resolve,50));
+      }
+      if (signal?.aborted || requireRecord(lease) !== record || record.crashed || record.error || contents.isLoading()) {
+        return {outcome:"uncertain",reason:"action_dispatched_target_not_ready"};
+      }
+      const url = parseBrowserUrl(contents.getURL(),getApplicationUrl());
+      if (!url) return {outcome:"uncertain",reason:"action_dispatched_target_not_ready"};
+      return {...result,action:action.kind,url,title:contents.getTitle().slice(0,512),observeAgain:true};
+    } catch {
+      // IPC cancellation cannot undo a previously dispatched DOM/network
+      // mutation. Never advertise failure as proof that no effect occurred.
+      return {outcome:"uncertain",reason:"action_may_have_taken_effect_observe_before_retry"};
+    } finally { record.interacting = false; }
   };
 
   const releaseAll = () => {
@@ -574,6 +647,9 @@ function createDesktopBrowserHost({
     hide,
     getState,
     observe,
+    interact,
+    prepareBackground,
+    canNavigate: url => Boolean(parseBrowserUrl(url,getApplicationUrl())),
     getObservationIdentity(lease) {
       const { record, revision, url } = beginObservation(lease);
       return { revision, url, snapshotId: record.snapshotId };

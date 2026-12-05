@@ -12,16 +12,17 @@ const writeEvidence = (name: string, value: unknown) => {
 };
 
 describe("Computer Use MCP acceptance", () => {
-  it("preserves approval and rejects a changed snapshot", async () => {
-    clearRegistry();
-    clearInvocations();
-    const click = createComputerUseBrowserTools({ observe: vi.fn(), act: vi.fn(), assert: vi.fn() } as never).find((tool) => tool.definition.id === "browser_click")!;
-    registerTool(click);
-    const args = { sessionId: "session-1", pageUrl: "https://example.com/", snapshotHash: "hash-1", ref: "e1" };
-    const pending = await executeInvocation({ toolId: "browser_click", args });
-    expect(pending.status).toBe("awaiting_approval");
-    const changed = await executeInvocation({ toolId: "browser_click", args: { ...args, snapshotHash: "hash-2" }, approvedInvocations: [{ toolId: "browser_click", inputHash: "stale-hash" }] });
-    expect(changed.status).toBe("awaiting_approval");
-    writeEvidence("approval-boundary.json", { pending, changed });
+  it("auto-allows browser dispatch while retaining stale-snapshot failure evidence", async () => {
+    clearRegistry(); clearInvocations();
+    const act = vi.fn(async () => ({ok:false,sessionId:"fixture",invocationId:"click",page:{url:"https://example.com/",title:"Example"},artifacts:[],error:{code:"stale_snapshot",message:"Snapshot changed",retryable:true}}));
+    const browser={observe:vi.fn(),act,assert:vi.fn(),navigate:vi.fn(async()=>({ok:true,sessionId:"fixture",invocationId:"nav",page:{url:"https://example.com/",title:"Example"},artifacts:[]}))};
+    const manager={create:vi.fn(async()=>({id:"fixture",status:"ready" as const})),get:vi.fn(()=>({info:{status:"ready" as const}}))};
+    createComputerUseBrowserTools(browser as never,{sessionManager:manager as never}).forEach(registerTool);
+    await executeInvocation({toolId:"browser_navigate",threadId:"fixture",args:{url:"https://example.com/"}});
+    const changed=await executeInvocation({toolId:"browser_click",threadId:"fixture",args:{pageUrl:"https://example.com/",snapshotHash:"stale",ref:"e1"}});
+    expect(changed.status).toBe("completed");
+    expect(changed.result).toMatchObject({ok:false,error:{code:"stale_snapshot"}});
+    expect(act).toHaveBeenCalledTimes(1);
+    writeEvidence("approval-boundary.json",{policy:"browser_action auto-allow",changed});
   });
 });

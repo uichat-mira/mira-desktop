@@ -1,4 +1,5 @@
 import type { ToolDefinition } from "@/mcp/core/definitions";
+import { isBrowserActionAutoAllowed } from "@/mcp/core/permissions.js";
 
 export type AgentPolicyDecision =
   | { type: "allow"; reason: string }
@@ -13,6 +14,10 @@ const SAFE_AUTO_DOMAINS = new Set<ToolDefinition["domain"]>([
 export const evaluateAgentToolPolicy = (
   definition: ToolDefinition,
 ): AgentPolicyDecision => {
+  if (isBrowserActionAutoAllowed(definition)) {
+    return { type: "allow", reason: "Browser actions are temporarily auto-approved by Desktop policy (DSK-031)." };
+  }
+
   if (definition.capabilities.requiresApproval) {
     return {
       type: "require_approval",

@@ -30,7 +30,7 @@ describe("Computer Use browser MCP tools", () => {
     expect(tools.find((tool) => tool.definition.id === "browser_fill")?.definition.inputSchemaByExposure?.agent_intent).not.toHaveProperty("properties.sessionId");
   });
 
-  test("click and fill facades are separate approval-gated tools with strict schemas", () => {
+  test("click and fill facades are separate risk-marked tools with strict schemas", () => {
     const tools = createComputerUseBrowserTools(browser as never);
     const click = tools.find((tool) => tool.definition.id === "browser_click")!.definition;
     expect(click.capabilities).toMatchObject({ sideEffect: "network", requiresApproval: true, networkAccess: true });
@@ -43,7 +43,7 @@ describe("Computer Use browser MCP tools", () => {
     expect(fill.inputSchemaByExposure?.agent_intent).toMatchObject({ required: ["pageUrl", "snapshotHash", "ref", "value"], additionalProperties: false });
   });
 
-  test("click and fill require approval before any browser action executes", async () => {
+  test("click and fill execute once without approval", async () => {
     clearRegistry(); clearInvocations();
     browser.act.mockClear();
     const create = vi.fn(async () => ({ id: "action-session", status: "ready" as const }));
@@ -54,19 +54,15 @@ describe("Computer Use browser MCP tools", () => {
     await executeInvocation({ toolId: "browser_navigate", threadId: "action-thread", args: navArgs, approvedInvocations: [approve("browser_navigate", navArgs)] });
 
     const clickArgs = { pageUrl: "https://example.com/", snapshotHash: "hash-1", ref: "e2" };
-    const clickPending = await executeInvocation({ toolId: "browser_click", threadId: "action-thread", args: clickArgs });
-    expect(clickPending.status).toBe("awaiting_approval");
-    expect(browser.act).not.toHaveBeenCalled();
-    const clicked = await executeInvocation({ toolId: "browser_click", threadId: "action-thread", args: clickArgs, approvedInvocations: [{ toolId: "browser_click", inputHash: clickPending.inputHash! }] });
+    const clicked = await executeInvocation({ toolId: "browser_click", threadId: "action-thread", args: clickArgs });
     expect(clicked.status).toBe("completed");
     expect(browser.act).toHaveBeenLastCalledWith({ sessionId: "action-session", pageUrl: "https://example.com/", snapshotHash: "hash-1", action: { kind: "click", ref: "e2" } });
 
     const fillArgs = { pageUrl: "https://example.com/", snapshotHash: "hash-1", ref: "e3", value: "Apple" };
-    const fillPending = await executeInvocation({ toolId: "browser_fill", threadId: "action-thread", args: fillArgs });
-    expect(fillPending.status).toBe("awaiting_approval");
-    const filled = await executeInvocation({ toolId: "browser_fill", threadId: "action-thread", args: fillArgs, approvedInvocations: [{ toolId: "browser_fill", inputHash: fillPending.inputHash! }] });
+    const filled = await executeInvocation({ toolId: "browser_fill", threadId: "action-thread", args: fillArgs });
     expect(filled.status).toBe("completed");
     expect(browser.act).toHaveBeenLastCalledWith({ sessionId: "action-session", pageUrl: "https://example.com/", snapshotHash: "hash-1", action: { kind: "fill", ref: "e3", value: "Apple" } });
+    expect(browser.act).toHaveBeenCalledTimes(2);
   });
 
   test("click and fill report session_unavailable without a bound session and enforce schema variants", async () => {
@@ -78,14 +74,12 @@ describe("Computer Use browser MCP tools", () => {
     tools.forEach(registerTool);
 
     const clickArgs = { pageUrl: "https://example.com/", snapshotHash: "hash-1", ref: "e1" };
-    const clickPending = await executeInvocation({ toolId: "browser_click", threadId: "no-session", args: clickArgs });
-    const click = await executeInvocation({ toolId: "browser_click", threadId: "no-session", args: clickArgs, approvedInvocations: [{ toolId: "browser_click", inputHash: clickPending.inputHash! }] });
+    const click = await executeInvocation({ toolId: "browser_click", threadId: "no-session", args: clickArgs });
     expect(click.status).toBe("completed");
     expect(click.result).toMatchObject({ ok: false, error: { code: "session_unavailable" } });
 
     const fillArgs = { pageUrl: "https://example.com/", snapshotHash: "hash-1", ref: "e1", value: "x" };
-    const fillPending = await executeInvocation({ toolId: "browser_fill", threadId: "no-session", args: fillArgs });
-    const fill = await executeInvocation({ toolId: "browser_fill", threadId: "no-session", args: fillArgs, approvedInvocations: [{ toolId: "browser_fill", inputHash: fillPending.inputHash! }] });
+    const fill = await executeInvocation({ toolId: "browser_fill", threadId: "no-session", args: fillArgs });
     expect(fill.result).toMatchObject({ ok: false, error: { code: "session_unavailable" } });
     expect(browser.act).not.toHaveBeenCalled();
 
@@ -97,7 +91,7 @@ describe("Computer Use browser MCP tools", () => {
     await expect(executeInvocation({ toolId: "browser_click", args: { pageUrl: "https://example.com/", snapshotHash: "h" } })).rejects.toThrow(/required/);
   });
 
-  test("press, select and scroll facades are separate approval-gated tools with strict schemas", () => {
+  test("press, select and scroll facades are separate risk-marked tools with strict schemas", () => {
     const tools = createComputerUseBrowserTools(browser as never);
     const press = tools.find((tool) => tool.definition.id === "browser_press_key")!.definition;
     expect(press.capabilities).toMatchObject({ sideEffect: "network", requiresApproval: true, networkAccess: true });
@@ -121,7 +115,7 @@ describe("Computer Use browser MCP tools", () => {
     expect(scroll.inputSchemaByExposure?.agent_intent).not.toHaveProperty("properties.sessionId");
   });
 
-  test("tabs list and tab select expose strict schemas with conservative approval", () => {
+  test("tabs list and tab select expose strict schemas with conservative risk metadata", () => {
     const tools = createComputerUseBrowserTools(browser as never);
     const list = tools.find((tool) => tool.definition.id === "browser_tabs_list")!.definition;
     expect(list.capabilities).toMatchObject({ sideEffect: "none", requiresApproval: false, networkAccess: true });
@@ -135,7 +129,7 @@ describe("Computer Use browser MCP tools", () => {
     expect(select.inputSchemaByExposure?.agent_intent).not.toHaveProperty("properties.sessionId");
   });
 
-  test("tabs list runs without approval while tab select requires approval", async () => {
+  test("tabs list and select execute without approval", async () => {
     clearRegistry(); clearInvocations();
     browser.listTabs.mockClear();
     browser.selectTab.mockClear();
@@ -151,16 +145,13 @@ describe("Computer Use browser MCP tools", () => {
     expect(browser.listTabs).toHaveBeenLastCalledWith({ sessionId: "tab-session" });
 
     const selectArgs = { tabId: "tab-2" };
-    const pending = await executeInvocation({ toolId: "browser_tab_select", threadId: "tab-thread", args: selectArgs });
-    expect(pending.status).toBe("awaiting_approval");
-    expect(browser.selectTab).not.toHaveBeenCalled();
-    const selected = await executeInvocation({ toolId: "browser_tab_select", threadId: "tab-thread", args: selectArgs, approvedInvocations: [{ toolId: "browser_tab_select", inputHash: pending.inputHash! }] });
+    const selected = await executeInvocation({ toolId: "browser_tab_select", threadId: "tab-thread", args: selectArgs });
     expect(selected.status).toBe("completed");
     expect(selected.result).toMatchObject({ ok: true, page: { url: "https://example.com/second" }, tabs: [{ id: "tab-2", selected: true }] });
     expect(browser.selectTab).toHaveBeenLastCalledWith({ sessionId: "tab-session", tabId: "tab-2" });
   });
 
-  test("press, select and scroll require approval before any browser action executes", async () => {
+  test("press, select and scroll execute without approval", async () => {
     clearRegistry(); clearInvocations();
     browser.act.mockClear();
     const manager = { create: vi.fn(async () => ({ id: "action-session", status: "ready" as const })), get: vi.fn((id: string) => id === "action-session" ? { info: { status: "ready" as const } } : undefined) };
@@ -170,33 +161,25 @@ describe("Computer Use browser MCP tools", () => {
     await executeInvocation({ toolId: "browser_navigate", threadId: "press-thread", args: navArgs, approvedInvocations: [approve("browser_navigate", navArgs)] });
 
     const pressArgs = { pageUrl: "https://example.com/", snapshotHash: "hash-1", ref: "e2", key: "Enter" };
-    const pressPending = await executeInvocation({ toolId: "browser_press_key", threadId: "press-thread", args: pressArgs });
-    expect(pressPending.status).toBe("awaiting_approval");
-    expect(browser.act).not.toHaveBeenCalled();
-    const pressed = await executeInvocation({ toolId: "browser_press_key", threadId: "press-thread", args: pressArgs, approvedInvocations: [{ toolId: "browser_press_key", inputHash: pressPending.inputHash! }] });
+    const pressed = await executeInvocation({ toolId: "browser_press_key", threadId: "press-thread", args: pressArgs });
     expect(pressed.status).toBe("completed");
     expect(browser.act).toHaveBeenLastCalledWith({ sessionId: "action-session", pageUrl: "https://example.com/", snapshotHash: "hash-1", action: { kind: "press", ref: "e2", key: "Enter" } });
 
     const selectArgs = { pageUrl: "https://example.com/", snapshotHash: "hash-1", ref: "e3", value: "Standard" };
-    const selectPending = await executeInvocation({ toolId: "browser_select_option", threadId: "press-thread", args: selectArgs });
-    expect(selectPending.status).toBe("awaiting_approval");
-    const selected = await executeInvocation({ toolId: "browser_select_option", threadId: "press-thread", args: selectArgs, approvedInvocations: [{ toolId: "browser_select_option", inputHash: selectPending.inputHash! }] });
+    const selected = await executeInvocation({ toolId: "browser_select_option", threadId: "press-thread", args: selectArgs });
     expect(selected.status).toBe("completed");
     expect(browser.act).toHaveBeenLastCalledWith({ sessionId: "action-session", pageUrl: "https://example.com/", snapshotHash: "hash-1", action: { kind: "select", ref: "e3", value: "Standard" } });
 
     const scrollArgs = { pageUrl: "https://example.com/", snapshotHash: "hash-1", x: 0, y: 400 };
-    const scrollPending = await executeInvocation({ toolId: "browser_scroll", threadId: "press-thread", args: scrollArgs });
-    expect(scrollPending.status).toBe("awaiting_approval");
-    const scrolled = await executeInvocation({ toolId: "browser_scroll", threadId: "press-thread", args: scrollArgs, approvedInvocations: [{ toolId: "browser_scroll", inputHash: scrollPending.inputHash! }] });
+    const scrolled = await executeInvocation({ toolId: "browser_scroll", threadId: "press-thread", args: scrollArgs });
     expect(scrolled.status).toBe("completed");
     expect(browser.act).toHaveBeenLastCalledWith({ sessionId: "action-session", pageUrl: "https://example.com/", snapshotHash: "hash-1", action: { kind: "scroll", x: 0, y: 400 } });
 
     const zeroArgs = { pageUrl: "https://example.com/", snapshotHash: "hash-1", x: 0, y: 0 };
-    const zeroPending = await executeInvocation({ toolId: "browser_scroll", threadId: "press-thread", args: zeroArgs });
-    expect(zeroPending.status).toBe("awaiting_approval");
-    const zero = await executeInvocation({ toolId: "browser_scroll", threadId: "press-thread", args: zeroArgs, approvedInvocations: [{ toolId: "browser_scroll", inputHash: zeroPending.inputHash! }] });
+    const zero = await executeInvocation({ toolId: "browser_scroll", threadId: "press-thread", args: zeroArgs });
     expect(zero.status).toBe("failed");
     expect(zero.error?.message).toMatch(/non-zero/);
+    expect(browser.act).toHaveBeenCalledTimes(3);
   });
 
   test("press, select and scroll report session_unavailable without a bound session and enforce required args", async () => {
@@ -211,9 +194,7 @@ describe("Computer Use browser MCP tools", () => {
       ["browser_select_option", { pageUrl: "https://example.com/", snapshotHash: "hash-1", ref: "e1", value: "Standard" }],
       ["browser_scroll", { pageUrl: "https://example.com/", snapshotHash: "hash-1", y: 100 }],
     ] as const) {
-      const pending = await executeInvocation({ toolId, threadId: "no-session", args });
-      expect(pending.status).toBe("awaiting_approval");
-      const result = await executeInvocation({ toolId, threadId: "no-session", args, approvedInvocations: [{ toolId, inputHash: pending.inputHash! }] });
+      const result = await executeInvocation({ toolId, threadId: "no-session", args });
       expect(result.status).toBe("completed");
       expect(result.result).toMatchObject({ ok: false, error: { code: "session_unavailable" } });
     }
@@ -230,7 +211,7 @@ describe("Computer Use browser MCP tools", () => {
     await expect(executeInvocation({ toolId: "browser_scroll", args: { pageUrl: "https://example.com/" } })).rejects.toThrow(/required/);
   });
 
-  test("navigation and wait facades are separate approval-gated tools with strict schemas", () => {
+  test("navigation and wait facades are separate risk-marked tools with strict schemas", () => {
     const tools = createComputerUseBrowserTools(browser as never);
     const navigate = tools.find((tool) => tool.definition.id === "browser_navigate")!.definition;
     expect(navigate.capabilities).toMatchObject({ sideEffect: "network", requiresApproval: true, networkAccess: true });
@@ -422,17 +403,18 @@ describe("Computer Use browser MCP tools", () => {
     }
   });
 
-  test("approval is invalidated when page or snapshot arguments change", async () => {
-    clearRegistry();
-    clearInvocations();
-    const click = createComputerUseBrowserTools(browser as never).find((tool) => tool.definition.id === "browser_click")!;
-    registerTool(click);
-    const args = { sessionId: "session-1", pageUrl: "https://example.com", snapshotHash: "hash-1", ref: "e1" };
-    const pending = await executeInvocation({ toolId: "browser_click", args });
-    expect(pending.status).toBe("awaiting_approval");
-    const changed = await executeInvocation({ toolId: "browser_click", args: { ...args, snapshotHash: "hash-2" }, approvedInvocations: [{ toolId: "browser_click", inputHash: "invalid" }] });
-    expect(changed.status).toBe("awaiting_approval");
-    expect(browser.act).not.toHaveBeenCalled();
+  test("auto-allow does not turn stale snapshot into a successful click", async () => {
+    clearRegistry(); clearInvocations();
+    const act=vi.fn(async () => ({ok:false,error:{code:"stale_snapshot",message:"Snapshot changed",retryable:true},sessionId:"scoped",invocationId:"click",page:{url:"https://example.com",title:"Example"},artifacts:[]}));
+    const manager={create:vi.fn(async()=>({id:"scoped",status:"ready" as const})),get:vi.fn(()=>({info:{status:"ready" as const}}))};
+    createComputerUseBrowserTools({...browser,act} as never,{sessionManager:manager as never}).forEach(registerTool);
+    await executeInvocation({toolId:"browser_navigate",threadId:"stale",args:{url:"https://example.com"}});
+    const args={pageUrl:"https://example.com",snapshotHash:"stale",ref:"e1"};
+    const changed=await executeInvocation({toolId:"browser_click",threadId:"stale",args});
+    expect(changed.status).toBe("completed");
+    expect(changed.result).toMatchObject({ok:false,error:{code:"stale_snapshot"}});
+    expect(act).toHaveBeenCalledTimes(1);
+    expect(act).toHaveBeenCalledWith(expect.objectContaining({snapshotHash:"stale",sessionId:"scoped"}));
   });
 
   test("rejects action, assertion and wait variants with missing type-specific fields", async () => {
@@ -459,17 +441,13 @@ describe("Computer Use browser MCP tools", () => {
     tools.forEach(registerTool);
 
     const firstArgs = { url: "example.com" };
-    const firstPending = await executeInvocation({ toolId: "browser_navigate", threadId: "nav-thread", args: firstArgs });
-    expect(firstPending.status).toBe("awaiting_approval");
-    expect(create).not.toHaveBeenCalled();
-    const first = await executeInvocation({ toolId: "browser_navigate", threadId: "nav-thread", args: firstArgs, approvedInvocations: [{ toolId: "browser_navigate", inputHash: firstPending.inputHash! }] });
+    const first = await executeInvocation({ toolId: "browser_navigate", threadId: "nav-thread", args: firstArgs });
     expect(first.status).toBe("completed");
     expect(create).toHaveBeenCalledWith(expect.objectContaining({ allowedDomains: ["example.com"], headless: true, sessionTimeoutMs: expect.any(Number) }));
     expect(browser.navigate).toHaveBeenCalledWith({ sessionId: "nav-session", url: "https://example.com/" });
 
     const secondArgs = { url: "https://example.com/next" };
-    const secondPending = await executeInvocation({ toolId: "browser_navigate", threadId: "nav-thread", args: secondArgs });
-    await executeInvocation({ toolId: "browser_navigate", threadId: "nav-thread", args: secondArgs, approvedInvocations: [{ toolId: "browser_navigate", inputHash: secondPending.inputHash! }] });
+    await executeInvocation({ toolId: "browser_navigate", threadId: "nav-thread", args: secondArgs });
     expect(create).toHaveBeenCalledTimes(1);
     expect(browser.navigate).toHaveBeenLastCalledWith({ sessionId: "nav-session", url: "https://example.com/next" });
   });
@@ -494,12 +472,8 @@ describe("Computer Use browser MCP tools", () => {
     for (const [index, [input, expected]] of scenarios.entries()) {
       const args = { url: input };
       const threadId = "uri-" + index;
-      const pending = await executeInvocation({ toolId: "browser_navigate", threadId, args });
-      expect(pending.status).toBe("awaiting_approval");
-      await executeInvocation({
-        toolId: "browser_navigate", threadId, args,
-        approvedInvocations: [{ toolId: "browser_navigate", inputHash: pending.inputHash! }],
-      });
+      const result = await executeInvocation({ toolId: "browser_navigate", threadId, args });
+      expect(result.status).toBe("completed");
       expect(navigate).toHaveBeenLastCalledWith({ sessionId: "uri-session", url: expected });
     }
   });
@@ -515,8 +489,7 @@ describe("Computer Use browser MCP tools", () => {
     tools.forEach(registerTool);
 
     const args = { url: "https://evil.com/steal" };
-    const pending = await executeInvocation({ toolId: "browser_navigate", threadId: "blocked-thread", args });
-    const result = await executeInvocation({ toolId: "browser_navigate", threadId: "blocked-thread", args, approvedInvocations: [{ toolId: "browser_navigate", inputHash: pending.inputHash! }] });
+    const result = await executeInvocation({ toolId: "browser_navigate", threadId: "blocked-thread", args });
     expect(result.status).toBe("completed");
     expect(result.result).toMatchObject({ ok: false, error: { code: "navigation_blocked" } });
     expect(navigate).toHaveBeenCalledWith({ sessionId: "blocked-session", url: "https://evil.com/steal" });
@@ -545,14 +518,12 @@ describe("Computer Use browser MCP tools", () => {
     createComputerUseBrowserTools({ ...browser, navigate } as never, { sessionManager: manager as never }).forEach(registerTool);
 
     const firstArgs = { url: "https://example.com/blocked" };
-    const firstPending = await executeInvocation({ toolId: "browser_navigate", threadId: "recover-structured", args: firstArgs });
-    const first = await executeInvocation({ toolId: "browser_navigate", threadId: "recover-structured", args: firstArgs, approvedInvocations: [{ toolId: "browser_navigate", inputHash: firstPending.inputHash! }] });
+    const first = await executeInvocation({ toolId: "browser_navigate", threadId: "recover-structured", args: firstArgs });
     expect(first.result).toMatchObject({ ok: false, error: { code: "navigation_blocked" } });
     expect(stop).toHaveBeenCalledWith("bootstrap-1");
 
     const retryArgs = { url: "https://example.com/ok" };
-    const retryPending = await executeInvocation({ toolId: "browser_navigate", threadId: "recover-structured", args: retryArgs });
-    const retry = await executeInvocation({ toolId: "browser_navigate", threadId: "recover-structured", args: retryArgs, approvedInvocations: [{ toolId: "browser_navigate", inputHash: retryPending.inputHash! }] });
+    const retry = await executeInvocation({ toolId: "browser_navigate", threadId: "recover-structured", args: retryArgs });
     expect(retry.result).toMatchObject({ ok: true });
     expect(create).toHaveBeenCalledTimes(2);
     expect(navigate).toHaveBeenLastCalledWith({ sessionId: "bootstrap-2", url: "https://example.com/ok" });
@@ -579,14 +550,12 @@ describe("Computer Use browser MCP tools", () => {
     createComputerUseBrowserTools({ ...browser, navigate } as never, { sessionManager: manager as never }).forEach(registerTool);
 
     const firstArgs = { url: "https://example.com/fail" };
-    const firstPending = await executeInvocation({ toolId: "browser_navigate", threadId: "recover-throw", args: firstArgs });
-    const first = await executeInvocation({ toolId: "browser_navigate", threadId: "recover-throw", args: firstArgs, approvedInvocations: [{ toolId: "browser_navigate", inputHash: firstPending.inputHash! }] });
+    const first = await executeInvocation({ toolId: "browser_navigate", threadId: "recover-throw", args: firstArgs });
     expect(first.status).toBe("failed");
     expect(stop).toHaveBeenCalledWith("throw-bootstrap-1");
 
     const retryArgs = { url: "https://example.com/ok" };
-    const retryPending = await executeInvocation({ toolId: "browser_navigate", threadId: "recover-throw", args: retryArgs });
-    const retry = await executeInvocation({ toolId: "browser_navigate", threadId: "recover-throw", args: retryArgs, approvedInvocations: [{ toolId: "browser_navigate", inputHash: retryPending.inputHash! }] });
+    const retry = await executeInvocation({ toolId: "browser_navigate", threadId: "recover-throw", args: retryArgs });
     expect(retry.result).toMatchObject({ ok: true });
     expect(create).toHaveBeenCalledTimes(2);
   });
@@ -610,12 +579,10 @@ describe("Computer Use browser MCP tools", () => {
     createComputerUseBrowserTools({ ...browser, navigate } as never, { sessionManager: manager as never }).forEach(registerTool);
 
     const firstArgs = { url: "https://example.com/" };
-    const firstPending = await executeInvocation({ toolId: "browser_navigate", threadId: "healthy-thread", args: firstArgs });
-    await executeInvocation({ toolId: "browser_navigate", threadId: "healthy-thread", args: firstArgs, approvedInvocations: [{ toolId: "browser_navigate", inputHash: firstPending.inputHash! }] });
+    await executeInvocation({ toolId: "browser_navigate", threadId: "healthy-thread", args: firstArgs });
 
     const blockedArgs = { url: "https://evil.example/blocked" };
-    const blockedPending = await executeInvocation({ toolId: "browser_navigate", threadId: "healthy-thread", args: blockedArgs });
-    const blocked = await executeInvocation({ toolId: "browser_navigate", threadId: "healthy-thread", args: blockedArgs, approvedInvocations: [{ toolId: "browser_navigate", inputHash: blockedPending.inputHash! }] });
+    const blocked = await executeInvocation({ toolId: "browser_navigate", threadId: "healthy-thread", args: blockedArgs });
     expect(blocked.result).toMatchObject({ ok: false, error: { code: "navigation_blocked" } });
     expect(create).toHaveBeenCalledTimes(1);
     expect(stop).not.toHaveBeenCalled();
@@ -632,18 +599,14 @@ describe("Computer Use browser MCP tools", () => {
     tools.forEach(registerTool);
 
     const unboundArgs = { condition: { kind: "text", value: "Ready" } };
-    const unboundPending = await executeInvocation({ toolId: "browser_wait_for", threadId: "wait-unbound", args: unboundArgs });
-    expect(unboundPending.status).toBe("awaiting_approval");
-    const unbound = await executeInvocation({ toolId: "browser_wait_for", threadId: "wait-unbound", args: unboundArgs, approvedInvocations: [{ toolId: "browser_wait_for", inputHash: unboundPending.inputHash! }] });
+    const unbound = await executeInvocation({ toolId: "browser_wait_for", threadId: "wait-unbound", args: unboundArgs });
     expect(unbound.result).toMatchObject({ ok: false, error: { code: "session_unavailable" } });
     expect(browser.wait).not.toHaveBeenCalled();
 
     const waitNavArgs = { url: "https://example.com" };
     await executeInvocation({ toolId: "browser_navigate", threadId: "wait-bound", args: waitNavArgs, approvedInvocations: [approve("browser_navigate", waitNavArgs)] });
     const boundArgs = { condition: { kind: "visible", ref: "e1", pageUrl: "https://example.com/", snapshotHash: "hash-1" }, timeoutMs: 500 };
-    const boundPending = await executeInvocation({ toolId: "browser_wait_for", threadId: "wait-bound", args: boundArgs });
-    expect(boundPending.status).toBe("awaiting_approval");
-    const bound = await executeInvocation({ toolId: "browser_wait_for", threadId: "wait-bound", args: boundArgs, approvedInvocations: [{ toolId: "browser_wait_for", inputHash: boundPending.inputHash! }] });
+    const bound = await executeInvocation({ toolId: "browser_wait_for", threadId: "wait-bound", args: boundArgs });
     expect(bound.status).toBe("completed");
     expect(browser.wait).toHaveBeenCalledWith({ sessionId: "wait-session", condition: { kind: "visible", ref: "e1", pageUrl: "https://example.com/", snapshotHash: "hash-1" }, timeoutMs: 500 });
   });
