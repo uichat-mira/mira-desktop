@@ -24,7 +24,7 @@ const currentScope = () => {
   return scope?.active && scope.available && hasTransport(scope.transport) ? scope : undefined;
 };
 
-async function request(scope: Scope, mode: Mode | "act", tabId?: string, signal?: AbortSignal, action?: ChujieAction): Promise<Record<string, unknown>> {
+async function request(scope: Scope, mode: Mode | "act" | "open", tabId?: string, signal?: AbortSignal, action?: ChujieAction): Promise<Record<string, unknown>> {
   const transport = scope.transport;
   if (!hasTransport(transport) || signal?.aborted || !scope.active) throw new Error("Native Chujie unavailable");
   if (verifyLocalBrowserProfileToken(scope.token) !== scope.profileId ||
@@ -47,7 +47,7 @@ async function request(scope: Scope, mode: Mode | "act", tabId?: string, signal?
     };
     const cancel = () => {
       try { send({ channel: CHANNEL, type: "cancel", requestId }, () => {}); } catch { /* child disconnected */ }
-      finish(new Error(mode === "act" ? "Browser action cancelled or timed out; outcome uncertain. Observe before retry." : "Native Chujie observation cancelled or timed out"));
+      finish(new Error((mode === "act" || mode === "open") ? "Browser action cancelled or timed out; outcome uncertain. Observe before retry." : "Native Chujie observation cancelled or timed out"));
     };
     const onDisconnect = () => finish(new Error("Native Chujie disconnected"));
     const onMessage = (raw: unknown) => {
@@ -56,7 +56,7 @@ async function request(scope: Scope, mode: Mode | "act", tabId?: string, signal?
       if (m.channel !== CHANNEL || m.type !== "result" || m.requestId !== requestId) return;
       if (!scope.active || signal?.aborted || m.ok !== true || !m.result || typeof m.result !== "object" ||
           Array.isArray(m.result)) {
-        finish(new Error(mode === "act" ? "Browser action unavailable or target changed; outcome uncertain. Observe before retry." : "Native Chujie observation unavailable or target changed")); return;
+        finish(new Error((mode === "act" || mode === "open") ? "Browser action unavailable or target changed; outcome uncertain. Observe before retry." : "Native Chujie observation unavailable or target changed")); return;
       }
       try {
         if (verifyLocalBrowserProfileToken(scope.token) !== scope.profileId ||
@@ -92,14 +92,14 @@ export async function withLocalChujieAuthority<T>(input: {
   try {
     // Metadata-only preflight: no page content or screenshots until requested.
     const result = await request(scope, "tabs").catch(() => null);
-    scope.available = Array.isArray(result?.tabs) && result.tabs.length > 0;
+    scope.available = Array.isArray(result?.tabs) && (result.tabs.length > 0 || result.openable === true);
     return await authority.run(scope, execute);
   } finally { scope.active = false; scope.token = ""; }
 }
 
 export const resolveChujieReadiness = () => currentScope()
-  ? { state: "ready" as const, reason: "Local Thread has Chujie Browser targets." }
-  : { state: "unavailable" as const, reason: "Native Chujie is only available in an authorized local Agent turn with Browser tabs." };
+  ? { state: "ready" as const, reason: "Local Thread can use Chujie Browser." }
+  : { state: "unavailable" as const, reason: "Native Chujie is only available in an authorized local Agent turn with a live Workbench or Browser tabs." };
 
 export async function observeChujie(context: ToolInvocationContext, mode: Mode, tabId?: string) {
   const scope = currentScope();
@@ -115,5 +115,10 @@ export async function interactChujie(context:ToolInvocationContext,tabId:string,
     throw new Error("Native Chujie requires the authorized local Agent Thread");
   }
   if (typeof tabId !== "string" || !tabId || !action || typeof action !== "object") throw new Error("Invalid browser action target");
+  // A distinct target sentinel cannot collide with opaque UUIDs or checkpoint IDs.
+  if (tabId === "new") {
+    if (action.kind !== "navigate") throw new Error("New tab requires navigate");
+    return request(scope,"open",undefined,context.signal,action);
+  }
   return request(scope,"act",tabId,context.signal,action);
 }

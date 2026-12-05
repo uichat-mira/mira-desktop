@@ -22,15 +22,15 @@ afterEach(() => {
   clearHarnessRegistry(); clearHarnessInvocations();
   vi.restoreAllMocks();
 });
-function transport(tabs = [{id:"target",status:"live"}]) {
+function transport(tabs = [{id:"target",status:"live"}],openable=false) {
   const channel = Object.assign(new EventEmitter(), { connected: true });
   const send = vi.fn((m: any, callback?: (error: null) => void) => {
     callback?.(null);
     if (m.type === "request") queueMicrotask(() => channel.emit("message", {
       channel:m.channel,type:"result",requestId:m.requestId,ok:true,
-      result:m.mode === "tabs" ? {tabs} : m.mode === "screenshot"
+      result:m.mode === "tabs" ? {tabs,openable} : m.mode === "screenshot"
         ? {title:"fixture",screenshot:{mimeType:"image/jpeg",data:"YWJj",width:1,height:1,cropped:false}}
-        : m.mode === "act" ? {outcome:"dispatched",tabId:m.tabId,observeAgain:true}
+        : m.mode === "act" || m.mode === "open" ? {outcome:"dispatched",tabId:m.tabId ?? "created",observeAgain:true}
         : {title:"fixture",text:"observed fixture"},
     }, undefined));
     return true;
@@ -77,6 +77,21 @@ describe("local Chujie authority and Harness", () => {
       expect(result.status).toBe("completed");
       expect(result.result).toMatchObject({outcome:"dispatched",tabId:"target"});
       expect(channel.send.mock.calls.at(-1)?.[0]).toMatchObject({mode:"act",tabId:"target",action});
+    },channel);
+  });
+  it("exposes background navigation on an authorized live empty Workbench only",async()=>{
+    const channel=transport([],true);
+    registerTool(chujieActTool,{resolveReadiness:resolveChujieReadiness});
+    await withLocalChujieAuthority(scope,async()=>{
+      expect(resolveChujieReadiness().state).toBe("ready");
+      const action={kind:"navigate",url:"https://example.com/"} as const;
+      await expect(interactChujie(context(8),"new",action)).rejects.toThrow("authorized");
+      await expect(interactChujie(context(),"new",{kind:"click",ref:"invalid"})).rejects.toThrow("navigate");
+      const result=await executeHarnessInvocation({toolId:"chujie_act",args:{tabId:"new",action},userId:7,threadId:"thread-a"});
+      expect(result.status).toBe("completed");
+      expect(result.result).toMatchObject({tabId:"created",outcome:"dispatched"});
+      expect(channel.send.mock.calls.at(-1)?.[0]).toMatchObject({mode:"open",action,threadId:"thread-a"});
+      expect(channel.send.mock.calls.at(-1)?.[0]).not.toHaveProperty("tabId");
     },channel);
   });
   it("discloses and executes through Harness, with images confined to model content", async () => {

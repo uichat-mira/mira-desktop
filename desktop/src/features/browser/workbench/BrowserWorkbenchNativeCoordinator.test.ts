@@ -96,6 +96,38 @@ describe("BrowserWorkbenchNativeCoordinator", () => {
     coordinator.dispose();
   });
 
+  it("opens background occurrences in a live inactive Thread without selecting or revealing them",async()=>{
+    const runtime=new WorkbenchRuntime();
+    runtime.activateSession("chat:thread:a",{discardCurrent:true});
+    runtime.registerSurface(browserDefinition);
+    const native=createPlatform();
+    const controllerFactory=vi.fn(({owner}:{owner:{occurrenceId:string}})=>({
+      occurrenceId:owner.occurrenceId,getSnapshot:()=>({frame:{title:"",address:"empty",loading:false,crashed:false,canGoBack:false,canGoForward:false},addressRevision:0}),
+      subscribe:()=>()=>{},start:vi.fn(),rebind:vi.fn(),dispose:vi.fn(async()=>{}),
+    } as unknown as BrowserOccurrenceController));
+    const coordinator=new BrowserWorkbenchNativeCoordinator(runtime,native.platform,vi.fn(),controllerFactory);
+    coordinator.start();
+    const original=openBrowser(runtime,"browser:original");
+    runtime.setAuxiliaryVisible(false);
+    runtime.activateSession("chat:thread:b");
+    const other=openBrowser(runtime,"browser:other");
+    const state=runtime.store.getState();
+    expect(coordinator.openBackgroundTab("unknown")).toBeNull();
+    const result=coordinator.openBackgroundTab("a");
+    expect(result?.createdTabId).toBeTruthy();
+    await flush();
+    expect(runtime.getActiveSessionId()).toBe("chat:thread:b");
+    expect(runtime.store.getState().auxiliaryGroup).toEqual(state.auxiliaryGroup);
+    expect(runtime.view("chat:thread:a")?.activeTabId).toBe(original.id);
+    expect(coordinator.observationTargets("a")?.tabs.find(t=>t.id===result?.createdTabId)?.status).toBe("live");
+    expect(coordinator.observationTargets("b")?.tabs).toHaveLength(1);
+    expect(runtime.store.getState().instances[other.id]).toBe(other);
+    expect(controllerFactory).toHaveBeenCalledTimes(1);
+    expect(native.present).not.toHaveBeenCalled();
+    runtime.activateSession("chat:thread:a");
+    expect(runtime.store.getState().auxiliaryVisible).toBe(false);
+    coordinator.dispose();
+  });
   it("retains controller config that arrives before coordinator start", async () => {
     const runtime = new WorkbenchRuntime();
     runtime.activateSession("chat:thread:a", { discardCurrent: true });

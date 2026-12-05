@@ -13,17 +13,23 @@ function fixture() {
   child.connected = true; child.send = m => sent.push(m);
   const wc = { mainFrame: {}, isDestroyed: () => false, send: (channel, payload) => {
     assert.equal(channel, C.observationQuery); queried.push(payload);
-    if (autoReply) respond(payload);
+    if (autoReply) {
+      if (payload.createTab) {
+        targets = {...targets, createdTabId:"new-target",tabs:[...targets.tabs,{id:"new-target",title:"",url:null,status:"live",lease:"mira-browser:new"}]};
+      }
+      respond(payload);
+    }
   } };
   const window = { isDestroyed: () => false, webContents: wc };
   let owner = PROFILE, revision = 0, navigation = 0, autoReply = true;
-  let targets = { activeTabId: "surface-occurrence:1", tabs: [
+  let targets = { openable:true, activeTabId: "surface-occurrence:1", tabs: [
     { id: "surface-occurrence:1", title: "A", url: "https://example.com/", status: "live", lease: "mira-browser:owned" },
     { id: "checkpoint:1", title: "Dormant", url: "https://example.org/", status: "checkpoint", lease: null },
   ] };
   let actionCalls = [], observeCalls = [], observed = Promise.resolve({ url: "https://example.com/", title: "A", text: "fixture" });
   const host = { getScopeRevision: () => revision, getActiveOwner: () => owner,
-    hasLease: lease => lease === "mira-browser:owned",
+    hasLease: lease => ["mira-browser:owned","mira-browser:new"].includes(lease),
+    canNavigate: url=>url.startsWith("https://"), prepareBackground:()=>{},
     getState: () => ({ title: "A", url: "https://example.com/" }),
     getObservationIdentity: () => ({ revision: navigation, url: "https://example.com/", snapshotId: null }),
     observe: (lease, mode, {signal}) => { observeCalls.push({lease, mode, signal}); return observed; },
@@ -103,4 +109,19 @@ test("action is dispatched only to an explicitly scoped live Tab, never a foreig
   assert.doesNotMatch(JSON.stringify(f.sent[2]),/mira-browser:owned/);
   f.request("act",{tabId:"surface-occurrence:1",action:{kind:"click",ref:"arbitrary selector"}}); await tick();
   assert.equal(f.actionCalls.length,1);
+});
+
+test("new background tab is created only in the requested authorized Thread and never exposes its lease",async t=>{
+  const f=fixture();t.after(()=>f.bridge.dispose());
+  f.request("open",{action:{kind:"navigate",url:"file:///blocked"}});await tick();
+  assert.equal(f.sent[0].ok,false);
+  assert.equal(f.queried.some(q=>q.createTab),false);
+  f.request("open",{threadId:"thread-b",action:{kind:"navigate",url:"https://example.com/"}});await tick();
+  assert.equal(f.sent[1].ok,false);
+  f.request("open",{action:{kind:"navigate",url:"https://example.com/"}});await tick();
+  assert.equal(f.sent[2].ok,true);
+  assert.equal(f.sent[2].result.tabId,"new-target");
+  assert.equal(f.actionCalls.length,1);
+  assert.equal(f.actionCalls[0].lease,"mira-browser:new");
+  assert.doesNotMatch(JSON.stringify(f.sent[2]),/mira-browser:new/);
 });

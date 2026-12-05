@@ -29,9 +29,11 @@ export interface DesktopBrowserReservation {
   state: DesktopBrowserState;
 }
 
-export type DesktopBrowserObservationRequest = { threadId: string; profileId: string };
+export type DesktopBrowserObservationRequest = { threadId: string; profileId: string; createTab?: boolean; expiresAt?: number };
 export type DesktopBrowserObservationTargets = {
   activeTabId: string | null;
+  createdTabId?: string;
+  openable?: boolean;
   tabs: Array<{ id: string; title: string; url: string | null; status: "live" | "checkpoint" | "unavailable"; lease: string | null }>;
 };
 

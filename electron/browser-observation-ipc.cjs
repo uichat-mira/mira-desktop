@@ -6,14 +6,15 @@ const { validBrowserAction } = require("./browser-interact.cjs");
 
 const CHANNEL = "mira:chujie:observe:v1";
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
-const MODES = new Set(["tabs", "page", "snapshot", "screenshot", "act"]);
+const MODES = new Set(["tabs", "page", "snapshot", "screenshot", "act", "open"]);
 const record = (v) => v !== null && typeof v === "object" && !Array.isArray(v);
 const bounded = (v, max) => typeof v === "string" && v.length > 0 && v.length <= max;
 const uuid = (v) => typeof v === "string" && UUID.test(v);
 const validRequest = (m) => record(m) && m.channel === CHANNEL && m.type === "request" &&
   uuid(m.requestId) && uuid(m.profileId) && bounded(m.threadId, 256) &&
   MODES.has(m.mode) && (m.tabId === undefined || bounded(m.tabId, 300)) &&
-  (m.mode === "act" ? bounded(m.tabId,300) && validBrowserAction(m.action) : m.action === undefined) &&
+  (m.mode === "act" ? bounded(m.tabId,300) && validBrowserAction(m.action) :
+    m.mode === "open" ? m.tabId === undefined && validBrowserAction(m.action) && m.action.kind === "navigate" : m.action === undefined) &&
   Object.keys(m).every(k => ["channel", "type", "requestId", "profileId", "threadId", "mode", "tabId", "action"].includes(k));
 
 function attachBrowserObservationIpc({ child, ipcMain, host, getMainWindow }) {
@@ -35,7 +36,7 @@ function attachBrowserObservationIpc({ child, ipcMain, host, getMainWindow }) {
     q.signal.removeEventListener("abort", q.abort);
     if (error) q.reject(error); else q.resolve(value);
   };
-  const query = (window, request, signal) => new Promise((resolve, reject) => {
+  const query = (window, request, signal, createTab = false) => new Promise((resolve, reject) => {
     if (signal.aborted || !validWindow(window)) { reject(new Error("Browser unavailable")); return; }
     const id = randomUUID();
     const abort = () => finishQuery(id, new Error("Browser observation cancelled"));
@@ -44,7 +45,7 @@ function attachBrowserObservationIpc({ child, ipcMain, host, getMainWindow }) {
     signal.addEventListener("abort", abort, { once: true });
     try {
       window.webContents.send(DESKTOP_BROWSER_CHANNELS.observationQuery, {
-        id, threadId: request.threadId, profileId: request.profileId,
+        id, threadId: request.threadId, profileId: request.profileId, ...(createTab ? {createTab:true,expiresAt:Date.now()+1000} : {}),
       });
     } catch { finishQuery(id, new Error("Browser Workbench unavailable")); }
   });
@@ -67,7 +68,7 @@ function attachBrowserObservationIpc({ child, ipcMain, host, getMainWindow }) {
       }
       ids.add(tab.id);
     }
-    if (value.activeTabId !== null && !ids.has(value.activeTabId)) {
+    if ((value.createdTabId !== undefined && !ids.has(value.createdTabId)) || (value.activeTabId !== null && !ids.has(value.activeTabId))) {
       finishQuery(id, new Error("Invalid Workbench active target")); return;
     }
     finishQuery(id, null, value);
@@ -92,7 +93,7 @@ function attachBrowserObservationIpc({ child, ipcMain, host, getMainWindow }) {
     };
     const current = await getTargets();
     if (request.mode === "tabs") {
-      return { activeTabId: current.activeTabId, tabs: current.tabs.map(tab => {
+      return { openable: current.openable === true, activeTabId: current.activeTabId, tabs: current.tabs.map(tab => {
         const { id, title, url, status, lease } = tab;
         if (status === "live") {
           if (host.getActiveOwner() !== request.profileId || !host.hasLease(lease)) {
@@ -103,6 +104,29 @@ function attachBrowserObservationIpc({ child, ipcMain, host, getMainWindow }) {
         }
         return { id, title, url, status };
       }) };
+    }
+    if (request.mode === "open") {
+      if (current.openable !== true || !host.canNavigate(request.action.url)) throw new Error("Background tab cannot open");
+      const created = await query(window,request,signal,true);
+      assertCurrent();
+      const id = created.createdTabId;
+      if (!id || current.tabs.some(tab=>tab.id===id)) throw new Error("Background tab creation not confirmed");
+      const deadline = Date.now()+4000;
+      let target;
+      do {
+        const projection = await getTargets();
+        target = projection.tabs.find(tab=>tab.id===id);
+        if (!target || target.status === "checkpoint") throw new Error("Background tab removed");
+        if (target.status === "live") break;
+        await new Promise(resolve=>setTimeout(resolve,80));
+      } while (Date.now()<deadline);
+      if (target?.status !== "live" || host.getActiveOwner() !== request.profileId || !host.hasLease(target.lease)) throw new Error("Background tab unavailable");
+      assertCurrent();
+      host.prepareBackground(target.lease,window.contentView);
+      const result = await host.interact(target.lease,request.action,{signal});
+      const after = await getTargets();
+      if (!after.tabs.some(tab=>tab.id===id && tab.lease===target.lease && tab.status==="live") || !host.hasLease(target.lease)) throw new Error("Background tab changed");
+      return {tabId:id,...result};
     }
     const target = current.tabs.find(tab => tab.id === (request.tabId ?? current.activeTabId));
     if (!target || target.status !== "live" || host.getActiveOwner() !== request.profileId ||

@@ -680,9 +680,24 @@ export class WorkbenchRuntime {
     return true;
   }
 
-  openSurface(
+  openSurface(definitionId: string, options: OpenWorkbenchSurfaceOptions = {}) {
+    return this.createSurface(definitionId, options);
+  }
+
+  // An Agent-created surface belongs to an already-live session, never a
+  // restored checkpoint. Do not activate the session or reveal its group.
+  openBackgroundSurface(sessionId: string, definitionId: string) {
+    return this.createSurface(definitionId, {}, sessionId);
+  }
+
+  hasLiveSession(sessionId: string) {
+    return this.getSessionSnapshot(sessionId) !== null;
+  }
+
+  private createSurface(
     definitionId: string,
-    options: OpenWorkbenchSurfaceOptions = {},
+    options: OpenWorkbenchSurfaceOptions,
+    backgroundSessionId?: string,
   ) {
     const definition = this.definitions.get(definitionId);
     if (!definition) {
@@ -691,8 +706,12 @@ export class WorkbenchRuntime {
       );
     }
 
-    const state = this.store.getState();
-    const sessionId = state.activeSessionId;
+    const activeState = this.store.getState();
+    const background = backgroundSessionId !== undefined;
+    const sessionId = backgroundSessionId ?? activeState.activeSessionId;
+    const active = sessionId === activeState.activeSessionId;
+    const state = active ? activeState : this.inactiveSessions.get(sessionId);
+    if (!state || (background && !definition.nativeSurface)) throw new Error("Background surface session unavailable");
     const groupId = options.groupId ?? "auxiliary";
     let instanceId = options.instanceId;
     if (!instanceId) {
@@ -707,6 +726,7 @@ export class WorkbenchRuntime {
           `Workbench surface instance "${instanceId}" already belongs to "${existing.definitionId}"`,
         );
       }
+      if (background) throw new Error("Background surface must be new");
       this.focusSurface(instanceId);
       return instanceId;
     }
@@ -731,15 +751,17 @@ export class WorkbenchRuntime {
       ...state.instances,
       [instanceId]: instance,
     };
-    this.store.setState({
+    const nextSession = {
       instances: nextInstances,
       auxiliaryGroup: {
         ...state.auxiliaryGroup,
         instanceIds: [...state.auxiliaryGroup.instanceIds, instanceId],
-        activeSurfaceId: instanceId,
+        activeSurfaceId: background ? previousActive : instanceId,
       },
-      auxiliaryVisible: true,
-    });
+      auxiliaryVisible: background ? wasVisible : true,
+    };
+    if (active) this.store.setState(nextSession);
+    else this.inactiveSessions.set(sessionId, { ...state, ...nextSession });
 
     this.persistSession(sessionId);
     this.emitLifecycle({
@@ -749,6 +771,7 @@ export class WorkbenchRuntime {
       nativeSurface: instance.nativeSurface,
       resourceAddress: instance.resourceAddress ?? null,
     });
+    if (background) return instanceId;
     this.emitSelectionChange(
       sessionId,
       nextInstances,

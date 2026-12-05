@@ -92,7 +92,7 @@ contextBridge.exposeInMainWorld("desktopBrowser", {
     const listener = (_event, request) => {
       if (typeof request?.id !== "string") return;
       let result = null;
-      try { result = callback({ threadId: request.threadId, profileId: request.profileId }); } catch { /* fail closed */ }
+      try { result = callback({ threadId: request.threadId, profileId: request.profileId, ...(request.createTab === true ? {createTab:true,expiresAt:request.expiresAt} : {}) }); } catch { /* fail closed */ }
       ipcRenderer.send(DESKTOP_BROWSER_CHANNELS.observationReply, request.id, result);
     };
     ipcRenderer.on(DESKTOP_BROWSER_CHANNELS.observationQuery, listener);

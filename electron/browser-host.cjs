@@ -468,6 +468,21 @@ function createDesktopBrowserHost({
     return true;
   };
 
+  // Give a never-presented background tab a bounded layout viewport without
+  // ever making it visible. User presentation still owns foreground bounds.
+  const prepareBackground = (lease,parentView) => {
+    const record = requireRecord(lease);
+    if (record.bounds || record.visible) return;
+    // Chromium does not propagate an initial size to an already-hidden View.
+    // Set geometry while detached, then hide before mounting it in the window.
+    const bounds = {x:0,y:0,width:1024,height:768};
+    record.view.setBounds(bounds);
+    record.view.setVisible(false);
+    parentView.addChildView(record.view);
+    record.parentView = parentView;
+    record.bounds = bounds;
+  };
+
   const hide = (lease) => {
     const record = requireRecord(lease);
     record.view.setVisible(false);
@@ -633,6 +648,8 @@ function createDesktopBrowserHost({
     getState,
     observe,
     interact,
+    prepareBackground,
+    canNavigate: url => Boolean(parseBrowserUrl(url,getApplicationUrl())),
     getObservationIdentity(lease) {
       const { record, revision, url } = beginObservation(lease);
       return { revision, url, snapshotId: record.snapshotId };

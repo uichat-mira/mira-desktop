@@ -1,6 +1,7 @@
 import { spawn } from "node:child_process";
 import { createRequire } from "node:module";
 import { createServer } from "node:http";
+import { randomUUID } from "node:crypto";
 import { mkdir, mkdtemp, rm } from "node:fs/promises";
 import path from "node:path";
 import process from "node:process";
@@ -9,6 +10,7 @@ import { fileURLToPath } from "node:url";
 const args = new Set(process.argv.slice(2));
 const ciIfSupported = args.has("--ci-if-supported");
 const interactOnly = args.has("--interact-only");
+const profileLoginOnly = args.has("--profile-login-only");
 const supportedCiRuntime = process.env.CI === "true" && process.platform === "win32";
 
 if (ciIfSupported && !supportedCiRuntime) {
@@ -24,7 +26,18 @@ const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 const artifactRoot = path.join(root, ".test-artifact");
 await mkdir(artifactRoot, { recursive: true });
 const userData = await mkdtemp(path.join(artifactRoot, "browser-profile-smoke-"));
+const fixtureSession = randomUUID();
 const server = createServer((req, res) => {
+  if (req.url === "/session-start") {
+    res.writeHead(303, {"Set-Cookie":"mira_fixture_session="+fixtureSession+"; Max-Age=3600; Path=/; HttpOnly; SameSite=Lax",Location:"/session-check","Cache-Control":"no-store"});
+    res.end(); return;
+  }
+  if (req.url === "/session-check") {
+    const authenticated=(req.headers.cookie??"").split(";").some(v=>v.trim()==="mira_fixture_session="+fixtureSession);
+    res.writeHead(200,{"Content-Type":"text/html; charset=utf-8","Cache-Control":"no-store"});
+    res.end(authenticated ? "<title>Test account</title><h1>Authenticated test session</h1>" : '<title>Test account</title><h1>Not authenticated</h1><a href="/session-start">Start disposable test session</a>');
+    return;
+  }
   res.writeHead(200, { "Content-Type": "text/html", "Cache-Control": "no-store" });
   if (req.url === "/interact-next") {
     res.end("<!doctype html><title>Interact destination</title><h1>Navigation complete</h1>");
@@ -68,13 +81,17 @@ function run(file, phase = "") {
 }
 
 try {
-  if (!interactOnly) {
+  if (!interactOnly && !profileLoginOnly) {
     await run("browser-host.smoke.cjs");
     await run("browser-observation.smoke.cjs");
     await run("browser-profile.smoke.cjs", "seed");
     await run("browser-profile.smoke.cjs", "verify");
   }
-  await run("browser-observation.smoke.cjs", "interact");
+  if (!profileLoginOnly) await run("browser-observation.smoke.cjs", "interact");
+  if (!interactOnly) {
+    await run("browser-session-login.smoke.cjs","login-seed");
+    await run("browser-session-login.smoke.cjs","login-verify");
+  }
 } finally {
   await new Promise((resolve) => server.close(resolve));
   await rm(userData, { recursive: true, force: true, maxRetries: 3 });

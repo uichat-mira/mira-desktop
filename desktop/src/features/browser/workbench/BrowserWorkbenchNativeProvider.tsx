@@ -37,9 +37,13 @@ export function BrowserWorkbenchNativeProvider({
     // and setup; a terminally disposed coordinator must never be restarted.
     const coordinator = new BrowserWorkbenchNativeCoordinator(runtime);
     coordinator.start();
-    const stopObservation = onDesktopBrowserObservationQuery(({ threadId, profileId }) => {
+    const stopObservation = onDesktopBrowserObservationQuery(({ threadId, profileId, createTab, expiresAt }) => {
       const token = getSession()?.token;
       if (!token || localWorkbenchAccountKey(token) !== profileId) return null;
+      if (createTab) {
+        if (!expiresAt || Date.now() >= expiresAt) return null;
+        return coordinator.openBackgroundTab(threadId);
+      }
       return coordinator.observationTargets(threadId);
     });
     const stopOcclusion = observeBrowserOverlayOcclusion(
