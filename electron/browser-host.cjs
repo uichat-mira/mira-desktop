@@ -1,6 +1,7 @@
 "use strict";
 
 const { randomUUID: defaultRandomUUID } = require("node:crypto");
+const { observeContents, captureContents, isLiveElementRef } = require("./browser-observe.cjs");
 
 const DESKTOP_BROWSER_PROFILE_ID = "default";
 const MAX_BROWSER_URL_LENGTH = 16 * 1024;
@@ -20,6 +21,8 @@ const DESKTOP_BROWSER_CHANNELS = Object.freeze({
   state: "desktop-browser:state",
   getState: "desktop-browser:get-state",
   openRequested: "desktop-browser:open-requested",
+  observationQuery: "desktop-browser:observation-query",
+  observationReply: "desktop-browser:observation-reply",
 });
 
 function parseBrowserUrl(input, applicationUrl) {
@@ -170,6 +173,11 @@ function createDesktopBrowserHost({
     emitState(record);
   };
 
+  const invalidateObservation = (record) => {
+    record.navigationRevision += 1;
+    record.snapshotId = null;
+  };
+
   const installWebContentsPolicy = (record) => {
     const contents = record.view.webContents;
 
@@ -201,13 +209,18 @@ function createDesktopBrowserHost({
       callback();
     });
 
+    contents.on("did-start-navigation", (details) => {
+      if (details.isMainFrame) invalidateObservation(record);
+    });
     contents.on("did-start-loading", () => {
+      invalidateObservation(record);
       record.crashed = false;
       record.error = undefined;
       emitState(record);
     });
 
     const publishSuccessfulNavigation = () => {
+      invalidateObservation(record);
       record.crashed = false;
       record.error = undefined;
       emitState(record);
@@ -237,6 +250,7 @@ function createDesktopBrowserHost({
     );
 
     contents.on("render-process-gone", () => {
+      invalidateObservation(record);
       record.crashed = true;
       record.error = {
         code: "renderer-gone",
@@ -322,6 +336,8 @@ function createDesktopBrowserHost({
       view,
       crashed: false,
       released: false,
+      navigationRevision: 0,
+      snapshotId: null,
       error: undefined,
       parentView: null,
       visible: false,
@@ -373,6 +389,7 @@ function createDesktopBrowserHost({
     if (!approved) throw new Error("Browser navigation target is not allowed");
 
     record.error = undefined;
+    invalidateObservation(record);
     const pending = record.view.webContents.loadURL(approved);
     if (pending && typeof pending.catch === "function") {
       pending.catch(() => {
@@ -383,22 +400,28 @@ function createDesktopBrowserHost({
   };
 
   const goBack = (lease) => {
-    const contents = requireRecord(lease).view.webContents;
+    const record = requireRecord(lease);
+    const contents = record.view.webContents;
     if (!contents.navigationHistory.canGoBack()) return false;
+    invalidateObservation(record);
     contents.navigationHistory.goBack();
     return true;
   };
 
   const goForward = (lease) => {
-    const contents = requireRecord(lease).view.webContents;
+    const record = requireRecord(lease);
+    const contents = record.view.webContents;
     if (!contents.navigationHistory.canGoForward()) return false;
+    invalidateObservation(record);
     contents.navigationHistory.goForward();
     return true;
   };
 
   const reload = (lease) => {
-    const contents = requireRecord(lease).view.webContents;
+    const record = requireRecord(lease);
+    const contents = record.view.webContents;
     if (!contents.getURL() || contents.getURL() === "about:blank") return false;
+    invalidateObservation(record);
     contents.reload();
     return true;
   };
@@ -448,6 +471,60 @@ function createDesktopBrowserHost({
 
   const getState = (lease) => browserState(requireRecord(lease));
 
+  // Main-only Observe seam. The caller must already have a validated lease;
+  // no page content or native object is exposed through the renderer bridge.
+  const beginObservation = (lease) => {
+    const record = requireRecord(lease);
+    const contents = record.view.webContents;
+    const url = parseBrowserUrl(contents.getURL(), getApplicationUrl());
+    if (!url || record.crashed || record.error || contents.isLoading()) {
+      throw new Error("Browser page is not ready for observation");
+    }
+    return { record, contents, url, revision: record.navigationRevision };
+  };
+
+  const assertObservationCurrent = (lease, observed, signal) => {
+    if (signal?.aborted) throw new Error("Browser observation cancelled");
+    const current = requireRecord(lease);
+    if (current !== observed.record ||
+        current.navigationRevision !== observed.revision ||
+        current.crashed || current.error || observed.contents.isLoading() ||
+        observed.contents.getURL() !== observed.url) {
+      throw new Error("Browser observation target changed");
+    }
+  };
+
+  const observe = async (lease, mode, { signal } = {}) => {
+    if (!["page", "snapshot", "screenshot"].includes(mode)) throw new Error("Unknown browser observation mode");
+    if (signal?.aborted) throw new Error("Browser observation cancelled");
+    const observed = beginObservation(lease);
+    const { record, contents, url } = observed;
+    const snapshotId = mode === "snapshot" ? defaultRandomUUID() : null;
+    if (snapshotId) record.snapshotId = snapshotId;
+    try {
+      const payload = mode === "screenshot"
+        ? await captureContents(contents, record.bounds, signal)
+        : await observeContents(contents, mode, snapshotId, signal);
+      assertObservationCurrent(lease, observed, signal);
+      if (snapshotId && record.snapshotId !== snapshotId) throw new Error("Browser snapshot superseded");
+      return { url, title: contents.getTitle().slice(0, 512), ...payload, ...(snapshotId ? { snapshotId } : {}) };
+    } catch (error) {
+      if (snapshotId && record.snapshotId === snapshotId) record.snapshotId = null;
+      throw error;
+    }
+  };
+
+  const isCurrentElementRef = async (lease, ref, { signal } = {}) => {
+    if (signal?.aborted) throw new Error("Browser observation cancelled");
+    const snapshotId = requireRecord(lease).snapshotId;
+    if (!snapshotId || typeof ref !== "string" || !ref.startsWith(snapshotId + ":") ||
+        !/^\d{1,3}$/.test(ref.slice(snapshotId.length + 1))) return false;
+    const observed = beginObservation(lease);
+    const live = await isLiveElementRef(observed.contents, ref, signal);
+    assertObservationCurrent(lease, observed, signal);
+    return observed.record.snapshotId === snapshotId && live === true;
+  };
+
   const releaseAll = () => {
     // Invalidate pending identity verification as well as already-live pages.
     scopeRevision += 1;
@@ -496,9 +573,16 @@ function createDesktopBrowserHost({
     present,
     hide,
     getState,
+    observe,
+    getObservationIdentity(lease) {
+      const { record, revision, url } = beginObservation(lease);
+      return { revision, url, snapshotId: record.snapshotId };
+    },
+    isCurrentElementRef,
     releaseAll,
     clearProfile,
     getScopeRevision: () => scopeRevision,
+    getActiveOwner: () => activeOwner,
     hasLease: (lease) => records.has(lease),
     dispose,
     // Main-only integration seam for P3.3. Never expose the View via preload.

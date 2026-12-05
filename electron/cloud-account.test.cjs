@@ -67,6 +67,12 @@ test("secondary Electron instance cannot initialize Cloud OAuth, Backend or a wi
         return { dispose: () => {} };
       },
     };
+    if (name === "./browser-observation-ipc.cjs") return {
+      attachBrowserObservationIpc: () => {
+        browserHostStarts += 1;
+        return { dispose: () => {} };
+      },
+    };
     if (name === "./window-shell.cjs") return {
       getWindowShellOptions: () => ({}),
     };

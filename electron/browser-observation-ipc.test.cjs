@@ -1,0 +1,90 @@
+"use strict";
+const test = require("node:test");
+const assert = require("node:assert/strict");
+const { EventEmitter } = require("node:events");
+const { randomUUID } = require("node:crypto");
+const { CHANNEL, attachBrowserObservationIpc } = require("./browser-observation-ipc.cjs");
+const { DESKTOP_BROWSER_CHANNELS: C } = require("./browser-host.cjs");
+const PROFILE = "10000000-0000-4000-8000-000000000001";
+const OTHER = "10000000-0000-4000-8000-000000000002";
+const tick = () => new Promise(resolve => setImmediate(resolve));
+function fixture() {
+  const child = new EventEmitter(), ipcMain = new EventEmitter(), sent = [], queried = [];
+  child.connected = true; child.send = m => sent.push(m);
+  const wc = { mainFrame: {}, isDestroyed: () => false, send: (channel, payload) => {
+    assert.equal(channel, C.observationQuery); queried.push(payload);
+    if (autoReply) respond(payload);
+  } };
+  const window = { isDestroyed: () => false, webContents: wc };
+  let owner = PROFILE, revision = 0, navigation = 0, autoReply = true;
+  let targets = { activeTabId: "surface-occurrence:1", tabs: [
+    { id: "surface-occurrence:1", title: "A", url: "https://example.com/", status: "live", lease: "mira-browser:owned" },
+    { id: "checkpoint:1", title: "Dormant", url: "https://example.org/", status: "checkpoint", lease: null },
+  ] };
+  let observeCalls = [], observed = Promise.resolve({ url: "https://example.com/", title: "A", text: "fixture" });
+  const host = { getScopeRevision: () => revision, getActiveOwner: () => owner,
+    hasLease: lease => lease === "mira-browser:owned",
+    getState: () => ({ title: "A", url: "https://example.com/" }),
+    getObservationIdentity: () => ({ revision: navigation, url: "https://example.com/", snapshotId: null }),
+    observe: (lease, mode, {signal}) => { observeCalls.push({lease, mode, signal}); return observed; },
+  };
+  const bridge = attachBrowserObservationIpc({child, ipcMain, host, getMainWindow: () => window});
+  function respond(q, event = { sender: wc, senderFrame: wc.mainFrame }, value = q.threadId === "thread-a" && q.profileId === PROFILE ? targets : null) {
+    ipcMain.emit(C.observationReply, event, q.id, value);
+  }
+  function request(mode, fields = {}) {
+    const requestId = randomUUID();
+    child.emit("message", {channel: CHANNEL, type: "request", requestId, profileId: PROFILE, threadId: "thread-a", mode, ...fields});
+    return requestId;
+  }
+  return { child, ipcMain, sent, queried, wc, request, respond, observeCalls, bridge,
+    setOwner: value => {owner = value; revision++;}, setTargets: value => {targets = value;},
+    reload: () => {navigation++;}, setObserved: value => {observed = value;}, setAutoReply: value => {autoReply = value;} };
+}
+test("lists only scoped Workbench tabs without exposing leases; checkpoint cannot observe", async t => {
+  const f = fixture(); t.after(() => f.bridge.dispose());
+  const id = f.request("tabs"); await tick();
+  assert.equal(f.sent[0].requestId, id);
+  assert.equal(f.sent[0].ok, true);
+  assert.deepEqual(f.sent[0].result.tabs.map(tab => tab.status), ["live", "checkpoint"]);
+  assert.doesNotMatch(JSON.stringify(f.sent), /mira-browser:owned/);
+  f.request("snapshot", {tabId:"checkpoint:1"}); await tick();
+  assert.equal(f.sent[1].ok, false); assert.equal(f.observeCalls.length, 0);
+  f.request("snapshot", {threadId:"thread-b"}); await tick();
+  assert.equal(f.sent[2].ok, false); assert.equal(f.observeCalls.length, 0);
+  f.request("snapshot", {profileId:OTHER}); await tick();
+  assert.equal(f.sent[3].ok, false); assert.equal(f.observeCalls.length, 0);
+});
+test("reads only the selected live lease and confirms membership again", async t => {
+  const f = fixture(); t.after(() => f.bridge.dispose());
+  f.request("snapshot"); await tick();
+  assert.equal(f.sent[0].ok, true); assert.equal(f.sent[0].result.text, "fixture");
+  assert.equal(f.queried.length, 2); assert.equal(f.observeCalls[0].lease, "mira-browser:owned");
+  assert.doesNotMatch(JSON.stringify(f.sent), /mira-browser:owned/);
+});
+test("drops results if membership changes while native observation is in flight", async t => {
+  const f = fixture(); t.after(() => f.bridge.dispose());
+  let release; f.setObserved(new Promise(resolve => { release = resolve; }));
+  f.request("snapshot"); await tick();
+  f.setTargets({activeTabId:null,tabs:[]}); release({text:"private fixture"}); await tick();
+  assert.equal(f.sent[0].ok, false); assert.doesNotMatch(JSON.stringify(f.sent), /private fixture/);
+});
+test("rejects a same-URL navigation during the final membership query", async t => {
+  const f = fixture(); t.after(() => f.bridge.dispose());
+  f.setAutoReply(false);
+  f.request("page"); f.respond(f.queried[0]); await tick();
+  assert.equal(f.queried.length, 2);
+  f.reload(); f.respond(f.queried[1]); await tick();
+  assert.equal(f.sent[0].ok, false);
+});
+test("cancellation and account switch fail closed, and forged renderer frames cannot answer", async t => {
+  const f = fixture(); t.after(() => f.bridge.dispose());
+  f.setAutoReply(false);
+  const id = f.request("page");
+  f.respond(f.queried[0], {sender:f.wc,senderFrame:{}});
+  await tick(); assert.equal(f.observeCalls.length, 0); assert.equal(f.sent.length, 0);
+  f.child.emit("message",{channel:CHANNEL,type:"cancel",requestId:id}); await tick();
+  assert.equal(f.sent[0].ok, false);
+  f.request("page"); f.setOwner(OTHER); f.respond(f.queried.at(-1)); await tick();
+  assert.equal(f.sent[1].ok, false); assert.equal(f.observeCalls.length, 0);
+});

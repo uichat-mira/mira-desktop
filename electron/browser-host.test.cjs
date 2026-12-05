@@ -719,3 +719,49 @@ test("unexpected destruction detaches the dead view and revokes only its lease",
   assert.equal(host.getState(other.lease).crashed, false);
   host.dispose();
 });
+
+test("native observation rejects stale asynchronous results after navigation, cancellation and revocation", async () => {
+  const { host, latestView } = createHarness();
+  try {
+    const { lease } = host.acquire(ownerA);
+    host.navigate(lease, "https://example.com/fixture");
+    const contents = latestView().webContents;
+    const waiters = [];
+    contents.executeJavaScriptInIsolatedWorld = (world, scripts, gesture) => {
+      assert.equal(world, 1001);
+      assert.equal(gesture, false);
+      assert.equal(scripts.length, 1);
+      return new Promise(resolve => waiters.push(resolve));
+    };
+
+    const first = host.observe(lease, "page");
+    host.reload(lease);
+    waiters.shift()({ selection: "old document" });
+    await assert.rejects(first, /target changed/);
+
+    const controller = new AbortController();
+    const second = host.observe(lease, "page", { signal: controller.signal });
+    controller.abort();
+    await assert.rejects(second, /cancelled/);
+    waiters.shift()({ selection: "late data" });
+
+    const third = host.observe(lease, "snapshot");
+    host.releaseAll();
+    waiters.shift()({ text: "revoked data", elements: [] });
+    await assert.rejects(third, /Invalid browser lease/);
+  } finally {
+    host.dispose();
+  }
+});
+
+test("native observation rejects unsupported modes and uncommitted pages", async () => {
+  const { host } = createHarness();
+  try {
+    const { lease } = host.acquire(ownerA);
+    await assert.rejects(host.observe(lease, "execute"), /Unknown browser observation mode/);
+    await assert.rejects(host.observe(lease, "page"), /not ready/);
+    assert.equal(await host.isCurrentElementRef(lease, "invalid"), false);
+  } finally {
+    host.dispose();
+  }
+});

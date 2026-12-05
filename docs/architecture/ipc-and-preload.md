@@ -54,6 +54,7 @@ Electron preload 只暴露具名、按 capability 划分的最小 surface：
   - `getState(lease)`
   - `subscribe(lease, listener)`
   - `onOpenRequested(lease, listener)`
+  - `onObservationQuery(listener)`：仅回复 Main 发起的一次性 Thread Browser membership 查询，不向 Renderer 开放 Agent 调用、页面脚本或通用 IPC。
 - `window.chujieNative`
   - `downloadBrowserExtension()`
   - `installNativeMessagingHost()`
@@ -111,6 +112,10 @@ Workbench occurrence → lease ownership 位于 `desktop/src/features/browser/wo
 P4.2 不新增 Browser IPC。Workbench 保存的只是 renderer-origin 本地布局与 Provider checkpoint；重启恢复的 Browser Tab 不调用 `acquire`，只有用户在当前可见选中 Tab 点击恢复才申请新 lease。开发态 stable sessionData 位于持有 Electron single-instance lock 的 userData 下，临时 cache 保持 PID 隔离；正式包路径不变。见 architecture README 的 Workbench Recovery 合同。
 
 P4.3 补充 display-safe error contract：`error.url?` 只允许 Main 已校验的 HTTP(S) 失败目标，不是 committed URL。Renderer 不用失败/崩溃投影写成功 checkpoint。unexpected destroyed 发送独立 terminal state 并清除旧 native view/lease，晚到事件不再投影；用户在前台明确重试时通过原 `acquire(localLoginToken)` 获取新 reservation，不新增 IPC 或放宽权限。网页 renderer crash 本身可在存活 carrier 上重试。
+
+### P5.1 native Observe
+
+本地密码登录发起的 Agent 回合经 Backend 验证 profile UUID 和 Thread owner；仅在真实 Workbench 目标存在时，通过该回合的临时 execution scope 披露 `chujie_look`。远程设备、Cloud Mobile、独立 Backend、MCP/Tool Lab 和未重新授权的审批恢复不继承该 scope。通过 Electron-owned child IPC 传递模式、Thread 与 opaque Tab ID，Main 向当前主 Renderer 请求对应 Workbench membership，不建立第二套 Tab 注册表。Main 复核 active profile、scope revision、live lease 与请求后 membership，再返回有界观察结果；隐藏不等于释放。Checkpoint 仅为 metadata，观察不触发恢复。截图复用 Harness image block；截图可能包含当前网页可见的敏感信息，DOM 提取不读取表单值。Observe 工具归属现有只读域，复用既有审批策略。macOS 正式 Chat UI 的真实模型 snapshot 和 screenshot 回合均 completed；同一隐藏 View 的随机 DOM 文本和仅图像可见的 Canvas 数字均正确返回。Windows 实机尚未验证。
 
 ### Native Messaging 状态
 

@@ -25,7 +25,7 @@ await mkdir(artifactRoot, { recursive: true });
 const userData = await mkdtemp(path.join(artifactRoot, "browser-profile-smoke-"));
 const server = createServer((_req, res) => {
   res.writeHead(200, { "Content-Type": "text/html", "Cache-Control": "no-store" });
-  res.end("<!doctype html><title>Profile fixture</title>");
+  res.end("<!doctype html><title>Profile fixture</title><body style=\"background:#c02040;color:white\"><h1>Native observation fixture</h1><button>Continue</button></body>");
 });
 await new Promise((resolve, reject) => {
   server.once("error", reject);
@@ -37,7 +37,7 @@ function run(file, phase = "") {
   return new Promise((resolve, reject) => {
     const child = spawn(electronExecutable, [path.join(root, "electron", file)], {
       cwd: root,
-      env: { ...process.env, ELECTRON_ENABLE_LOGGING: "1", MIRA_BROWSER_SMOKE_USER_DATA: userData, MIRA_BROWSER_SMOKE_URL: url, MIRA_BROWSER_SMOKE_PHASE: phase },
+      env: { ...process.env, ELECTRON_ENABLE_LOGGING: "1", MIRA_BROWSER_SMOKE_USER_DATA: userData, MIRA_BROWSER_SMOKE_URL: url, MIRA_BROWSER_SMOKE_PHASE: phase, MIRA_BROWSER_SMOKE_NODE_PATH: process.execPath },
       stdio: "inherit",
     });
     const timeout = setTimeout(() => child.kill(), 30_000);
@@ -52,6 +52,7 @@ function run(file, phase = "") {
 
 try {
   await run("browser-host.smoke.cjs");
+  await run("browser-observation.smoke.cjs");
   await run("browser-profile.smoke.cjs", "seed");
   await run("browser-profile.smoke.cjs", "verify");
 } finally {

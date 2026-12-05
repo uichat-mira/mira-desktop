@@ -6,6 +6,8 @@ import { createRequire } from "node:module";
 import { fileURLToPath } from "node:url";
 import { smokeBrowserWorkbench } from "./smoke-browser-workbench-flow.mjs";
 import { smokeWorkbenchRecovery } from "./smoke-workbench-recovery-flow.mjs";
+import { smokeChujieObserve } from "./smoke-chujie-observe-flow.mjs";
+const observe = process.argv.includes("--chujie-observe");
 
 if (!["darwin", "win32"].includes(process.platform)) {
   throw new Error("Electron Chat smoke requires macOS or Windows");
@@ -88,6 +90,7 @@ const smokeEnv = {
   UI_CHAT_WORKSPACE_ROOT: workspaceRoot,
   JWT_SECRET: "macos-electron-chat-smoke-jwt",
   SETTINGS_SECRET: "macos-electron-chat-smoke-settings",
+  ...(observe ? { UI_CHAT_DEV_OWN_BACKEND:"1", UI_CHAT_DEV_NODE_BINARY:process.execPath, DATABASE_URL:"file:"+path.join(databaseDir,"uichat-rag-test.db") } : {}),
 };
 
 const serviceProcesses = [];
@@ -198,7 +201,7 @@ const waitForRendererWindow = async () => {
 };
 
 try {
-  const backend = startService(
+  const backend = observe ? null : startService(
     "backend",
     path.join(repositoryRoot, "server"),
     "pnpm dev",
@@ -209,7 +212,7 @@ try {
     "pnpm dev",
   );
   await Promise.all([
-    waitForHttp("backend", `${backendOrigin}/health`, backend),
+    ...(backend ? [waitForHttp("backend", `${backendOrigin}/health`, backend)] : []),
     waitForHttp("desktop", desktopOrigin, desktop),
   ]);
 
@@ -242,6 +245,10 @@ try {
     runtime?.backendUrl !== backendOrigin
   ) {
     throw new Error(`Unexpected desktop runtime: ${JSON.stringify(runtime)}`);
+  }
+
+  if (observe) {
+    await smokeChujieObserve({electronApp,page,backendOrigin});
   }
 
   if (process.argv.includes("--browser-workbench")) {

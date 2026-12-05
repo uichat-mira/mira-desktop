@@ -1,3 +1,5 @@
+import { chatWorkbenchThreadSessionId } from "@/features/chat/core/workbenchScope";
+import type { DesktopBrowserObservationTargets } from "@/shared/platform/desktopBrowser";
 import type { WorkbenchRuntime } from "@/app/workbench/runtime";
 import type {
   WorkbenchLifecycleEvent,
@@ -78,6 +80,7 @@ type BrowserControllerFactory = (input: {
 
 
 type BrowserNativeRecord = {
+  observationId: string;
   owner: WorkbenchSurfaceOwner;
   snapshot: BrowserNativeTargetSnapshot;
   lease: string | null;
@@ -205,6 +208,29 @@ export class BrowserWorkbenchNativeCoordinator {
 
   getTarget(occurrenceId: string): BrowserNativeTargetSnapshot {
     return this.records.get(occurrenceId)?.snapshot ?? MISSING_TARGET;
+  }
+
+  observationTargets(threadId: string): DesktopBrowserObservationTargets | null {
+    if (this.disposed) return null;
+    const sessionId = chatWorkbenchThreadSessionId(threadId);
+    const membership = this.runtime.readSurfaceTargets(sessionId, BROWSER_WORKBENCH_DEFINITION_ID);
+    const tabs = membership.tabs.slice(0, 200).map(tab => {
+      const record = tab.occurrenceId ? this.records.get(tab.occurrenceId) : undefined;
+      const lease = !tab.dormant && record && !record.disposed &&
+        record.owner.sessionId === sessionId && record.owner.instanceId === tab.id &&
+        record.snapshot.status === "ready" ? record.lease : null;
+      return {
+        id: record?.observationId ?? (tab.dormant ? "checkpoint:" + tab.id : "unavailable:" + tab.id),
+        title: tab.title.slice(0, 512),
+        url: tab.url?.slice(0, 16384) ?? null,
+        status: lease ? "live" as const : tab.dormant ? "checkpoint" as const : "unavailable" as const,
+        lease,
+        instanceId: tab.id,
+      };
+    });
+    const selected = tabs.find(tab => tab.instanceId === membership.activeId);
+    return { activeTabId: selected?.id ?? (tabs.length === 1 ? tabs[0].id : null),
+      tabs: tabs.map(({ instanceId: _instanceId, ...tab }) => tab) };
   }
 
   getController(occurrenceId: string): BrowserOccurrenceController | null {
@@ -414,6 +440,7 @@ export class BrowserWorkbenchNativeCoordinator {
     const state = this.runtime.store.getState();
     const sessionActive = owner.sessionId === state.activeSessionId;
     const record: BrowserNativeRecord = {
+      observationId: globalThis.crypto.randomUUID(),
       owner,
       snapshot: { status: "acquiring" },
       lease: null,

@@ -56,7 +56,7 @@ Electron Main 持有桌面窗口 Chrome 的平台事实，不由 renderer 模拟
 - Browser Preview 不创建 native window chrome；
 - `AppNavigationRail`、Context Sidebar、Workspace 与 UChat runtime ownership 不因窗口 Chrome 改造而改变。
 
-这层只定义窗口壳与平台窗口控制边界。Workbench P2、Native Browser P3.1–P3.4 与 Profile / 恢复 P4.1–P4.3 已进入当前实现；**Agent 对同一原生 Browser Target 的 Observe、Interact 与人机接管仍是未实施 P5**。旧 POC 保留历史设计，新的产品方向见 chujie-browser-p5-direction.md。
+这层只定义窗口壳与平台窗口控制边界。Workbench P2、Native Browser P3.1–P3.4 与 Profile / 恢复 P4.1–P4.3 已进入当前实现；**P5.1 Observe 已进入实现与验证，Interact 与人机接管仍未实施**。旧 POC 保留历史设计，新的产品方向见 chujie-browser-p5-direction.md。
 
 当前 macOS 与 Windows dev runtime 均已用于 Window Shell 实机验证。Windows 已验证原生 WCO 呈现与平台布局分流；如发布验收要求逐项证明 minimize / maximize / restore / Snap 等原生行为，仍需单独记录对应 Windows runtime smoke 证据。
 
@@ -104,7 +104,7 @@ P2 的核心命名不使用 `RightSidebar` / `RightPanel`；split-right 只是�
 
 ## 触界浏览器 · P5 的当前边界（方向核对：2026-12-05）
 
-当前可用的 Workbench Browser 是原生网页 Surface，**还不是可由 Agent 直接观察或操作的触界浏览器**。Managed/Attached Browser 工具以及外部 Chrome 触界均不能证明这个新能力已成立。
+P5.1 已接入本地 Agent 回合的 `chujie_look`，通过 Electron-owned child IPC 查询当前 Thread 的原生 Browser Surface 并观察页面。真实 Electron 隐藏 View 的四种观察模式已通过 Harness 联调；macOS 正式聊天 UI 与真实模型已验证 snapshot 读取随机页面文本、screenshot 识别仅绘制于 Canvas 的随机数字，均不改变隐藏状态。Windows 实机验证尚未覆盖。Managed/Attached Browser 与外部 Chrome 触界保持独立，不能代替原生观察验收。
 
 维护者已将 P5 定位收敛为「触界浏览器（Chujie Browser）」：主要供 Mira 使用的网页工作环境，人类可随时查看和接管。P4.1 的持久 Profile 可跨 Tab 与应用重启保存站点数据，但网站登录仍受 Cookie 类型、站点服务端有效期限制；P4.2 仅恢复 Tab/URL checkpoint，不恢复网页运行现场。
 

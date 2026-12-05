@@ -2,7 +2,7 @@
 
 const assert = require("node:assert/strict");
 const http = require("node:http");
-const { app, BrowserWindow, WebContentsView, session } = require("electron");
+const { app, BrowserWindow, WebContentsView, session, nativeImage } = require("electron");
 const { createDesktopBrowserHost } = require("./browser-host.cjs");
 
 app.commandLine.appendSwitch("disable-gpu");
@@ -64,7 +64,11 @@ async function run() {
       "cache-control": "no-store",
     });
     response.end(
-      "<!doctype html><html><head><title>Mira Browser Host Smoke</title></head><body>ok</body></html>",
+      `<!doctype html><html><head><title>Mira Browser Host Smoke</title></head>
+      <body style="background:#c02040;color:white"><h1>Observe fixture</h1><p id="selection">selected fixture text</p>
+      <button id="action">Continue fixture</button><input type="password" value="private-password-fixture">
+      <textarea>private-textarea-fixture</textarea><div contenteditable="true">private-editable-fixture</div>
+      <p hidden>private-hidden-fixture</p></body></html>`,
     );
   });
 
@@ -128,10 +132,53 @@ async function run() {
       "globalThis.__miraBrowserSmokeState = 41",
     );
 
+    await view.webContents.executeJavaScript(`(() => {
+      const range = document.createRange();
+      range.selectNodeContents(document.getElementById("selection"));
+      window.getSelection().removeAllRanges();
+      window.getSelection().addRange(range);
+    })()`);
+    const page = await host.observe(reservation.lease, "page");
+    assert.equal(page.url, targetUrl);
+    assert.equal(page.title, "Mira Browser Host Smoke");
+    assert.equal(page.selection, "selected fixture text");
+    const snapshot = await host.observe(reservation.lease, "snapshot");
+    assert.match(snapshot.text, /Observe fixture/);
+    assert.doesNotMatch(JSON.stringify(snapshot), /private-(password|textarea|editable|hidden)-fixture/);
+    const button = snapshot.elements.find(element => element.name === "Continue fixture");
+    assert.ok(button?.ref);
+    assert.equal(await host.isCurrentElementRef(reservation.lease, button.ref), true);
+    assert.equal(await view.webContents.executeJavaScript("typeof globalThis.__miraChujieObserveRefs"), "undefined");
+
+    const verifyScreenshot = async () => {
+      const result = await host.observe(reservation.lease, "screenshot");
+      const bytes = Buffer.from(result.screenshot.data, "base64");
+      assert.equal(result.screenshot.mimeType, "image/jpeg");
+      assert.ok(bytes.length > 1000 && bytes.length < 1536 * 1024);
+      const image = nativeImage.createFromBuffer(bytes);
+      assert.equal(image.isEmpty(), false);
+      const { width, height } = image.getSize();
+      assert.ok(width > 0 && height > 0);
+      const bitmap = image.toBitmap();
+      // Chromium's native bitmap is BGRA. The bottom-right fixture region is
+      // solid red; nonempty but blank/black captures must fail this check.
+      const offset = (Math.floor(height * 0.9) * width + Math.floor(width * 0.9)) * 4;
+      assert.ok(bitmap[offset + 2] > 120 && bitmap[offset + 1] < 100, "screenshot must include fixture background");
+    };
+    nativeWindow.showInactive();
+    await new Promise(resolve => setTimeout(resolve, 300));
+    console.log("Observe screenshot: presented");
+    await verifyScreenshot();
     assert.equal(host.hide(reservation.lease), true);
     assert.equal(view.getVisible(), false);
     assert.equal(view.webContents.isDestroyed(), false);
     assert.equal(nativeWindow.contentView.children.includes(view), true);
+    const hidden = await host.observe(reservation.lease, "snapshot");
+    assert.match(hidden.text, /Observe fixture/);
+    assert.equal(await host.isCurrentElementRef(reservation.lease, button.ref), false);
+    console.log("Observe screenshot: hidden");
+    await verifyScreenshot();
+    assert.equal(view.getVisible(), false);
 
     assert.equal(
       host.present(
@@ -155,14 +202,28 @@ async function run() {
       41,
     );
 
+    const current = await host.observe(reservation.lease, "snapshot");
+    const currentRef = current.elements.find(element => element.name === "Continue fixture").ref;
+    await view.webContents.executeJavaScript('document.getElementById("action").remove()');
+    assert.equal(await host.isCurrentElementRef(reservation.lease, currentRef), false);
+    const beforeNavigation = await host.observe(reservation.lease, "snapshot");
+    const oldRef = beforeNavigation.elements[0].ref;
+    const reloaded = waitForLoad(view.webContents);
+    assert.equal(host.reload(reservation.lease), true);
+    await reloaded;
+    assert.equal(await host.isCurrentElementRef(reservation.lease, oldRef), false);
+    const cancelled = new AbortController();
+    cancelled.abort();
+    await assert.rejects(host.observe(reservation.lease, "page", { signal: cancelled.signal }), /cancelled/);
     assert.equal(host.release(reservation.lease), true);
+    await assert.rejects(host.observe(reservation.lease, "snapshot"), /Invalid browser lease/);
     assert.equal(nativeWindow.contentView.children.includes(view), false);
     assert.throws(
       () => host.getState(reservation.lease),
       /Invalid browser lease/,
     );
 
-    process.stdout.write("Browser Host Electron presentation smoke passed\n");
+    process.stdout.write("Browser Host Electron presentation + native Observe smoke passed\n");
   } finally {
     host?.dispose();
     nativeWindow?.destroy();

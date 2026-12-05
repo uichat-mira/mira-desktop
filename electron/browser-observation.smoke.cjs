@@ -1,0 +1,44 @@
+"use strict";
+const assert = require("node:assert/strict");
+const path = require("node:path");
+const { spawn } = require("node:child_process");
+const { app, BrowserWindow, WebContentsView, session, ipcMain } = require("electron");
+const { createDesktopBrowserHost } = require("./browser-host.cjs");
+const { attachBrowserObservationIpc } = require("./browser-observation-ipc.cjs");
+const { MIRA_BROWSER_SMOKE_USER_DATA: userData, MIRA_BROWSER_SMOKE_URL: url, MIRA_BROWSER_SMOKE_NODE_PATH: node } = process.env;
+if (!userData || !url || !node) throw new Error("Isolated smoke configuration required");
+app.setPath("userData", userData);
+app.commandLine.appendSwitch("disable-gpu");
+async function run() {
+  const server = path.join(__dirname,"..","server");
+  const win = new BrowserWindow({show:false,width:900,height:700,webPreferences:{sandbox:false,contextIsolation:true,nodeIntegration:false,preload:path.join(__dirname,"preload.cjs")}});
+  const host = createDesktopBrowserHost({WebContentsView,session});
+  const child = spawn(node,[path.join(server,"node_modules","tsx","dist","cli.mjs"),"src/test-support/chujie-observation.smoke.ts"],{
+    cwd:server, stdio:["ignore","inherit","inherit","ipc"],
+    env:{...process.env,NODE_ENV:"test",DATABASE_URL:"file:"+path.join(userData,"observe-fixture.sqlite"),JWT_SECRET:"isolated-observation-smoke-secret",SEED_ADMIN_USERNAME:"smoke-admin",SEED_ADMIN_PASSWORD:"isolated-fixture-password",UI_CHAT_CLOUD_IPC_CHILD:"1"},
+  });
+  const bridge = attachBrowserObservationIpc({child,ipcMain,host,getMainWindow:()=>win});
+  const exit = new Promise((resolve,reject)=>{
+    child.once("error",reject); child.once("exit",(code,signal)=>code===0?resolve():reject(new Error("Observation child exited: "+(code??signal))));
+  });
+  try {
+    const ready = new Promise(resolve=>child.once("message",resolve));
+    const fixture = await Promise.race([ready,exit.then(()=>{throw new Error("Child exited before setup");})]);
+    assert.equal(fixture.type,"smoke-ready");
+    await win.loadURL("data:text/html,<title>Workbench fixture</title>");
+    const {lease} = host.acquire(fixture.profileId);
+    const view=host.resolveView(lease);
+    const loaded=new Promise(resolve=>view.webContents.once("did-finish-load",resolve));
+    host.navigate(lease,url); await loaded;
+    assert.equal(host.present(lease,{x:320,y:72,width:540,height:560},win.contentView),true);
+    win.showInactive(); await new Promise(resolve=>setTimeout(resolve,300));
+    host.hide(lease);
+    const projection={activeTabId:"fixture-target",tabs:[{id:"fixture-target",title:"Profile fixture",url,status:"live",lease}]};
+    await win.webContents.executeJavaScript("window.desktopBrowser.onObservationQuery(request => request.threadId === "+JSON.stringify(fixture.threadId)+" && request.profileId === "+JSON.stringify(fixture.profileId)+" ? "+JSON.stringify(projection)+" : null); true");
+    child.send({type:"smoke-go"});
+    await exit;
+    assert.equal(view.getVisible(),false);
+    console.log("Real Electron preload / owned Node child IPC / Harness observation smoke passed (hidden view)");
+  } finally {bridge.dispose(); if(child.exitCode===null) child.kill(); host.dispose(); win.destroy();}
+}
+app.whenReady().then(run).then(()=>app.quit()).catch(error=>{console.error(error);app.exit(1);});

@@ -68,7 +68,7 @@ pnpm version:sync
 
 普通桌面打包与 Release Factory 的 Electron 壳层 staging 共用 `scripts/electron-shell-staging.mjs`，以 `electron-builder.yml` 的显式文件清单为唯一来源。新增 production Main/Preload 本地模块必须在此清单登记；开发专属模块及测试不入包。
 
-`pnpm check:browser-host` 包含壳层 staging 与本地模块依赖回归测试，避免原生 Browser Host、Window Shell 等模块在开发态可用却被正式包遗漏。
+`pnpm check:browser-host` 包含壳层 staging 与本地模块依赖回归测试，避免原生 Browser Host、Window Shell 或 Observe 等模块在开发态可用却被正式包遗漏。
 
 ## GitHub Actions 发布流程
 

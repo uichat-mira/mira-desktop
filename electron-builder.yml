@@ -25,6 +25,8 @@ files:
   - cloud-relay-ticket-ipc.cjs
   - window-shell.cjs
   - browser-host.cjs
+  - browser-observe.cjs
+  - browser-observation-ipc.cjs
   - preload.cjs
   - runtime.config.cjs
   - package.json
