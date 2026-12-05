@@ -1334,6 +1334,8 @@ Workbench.openSurface("browser")
 
 **P4.2 实现落点**：采用 DSH 的 per-session layout checkpoint + Provider recovery；不另建 Browser tab store，不迁移聊天数据库。设备侧 localStorage 按本地账号实例与正式线程隔离；旧版本、无效记录隔离，Provider checkpoint 可版本化并在 Provider 暂不可用时保留。Native 恢复必须用户主动，Browser 只保存 URL/title，不恢复历史、JS heap 或未提交表单。重启与关闭语义使用 `pnpm smoke:electron:chat:mac --workbench-recovery` 验证。见 architecture README 的当前合同。开发态 sessionData 从 PID 临时目录改为同一 userData 锁保护下的稳定目录，保持临时 cache 分离。
 
+**P4.3 实现落点**：补齐用户可主动触发的导航/原生 carrier 错误恢复，区分失败目标与成功 checkpoint，保持原 Workbench Tab 归属；修复原生销毁后的 terminal 状态与 late event 清理。使用同一套 Electron Chat smoke harness 在 macOS/Windows 验证 Browser Profile、Workbench 恢复、导航故障、renderer crash、carrier destroy、overlay、popup 和 terminal close。命令：`pnpm smoke:electron:chat:mac --browser-workbench --workbench-recovery` 或 `pnpm smoke:electron:chat:win --browser-workbench --workbench-recovery`；harness 使用隔离 userData、数据库与动态端口，平台证据以实际运行结果为准。没有建设 Browser Extension API、全局快捷键抢占、后台自动回收或 Agent capability。
+
 ### P5：触界与 Agent Broker
 
 前五个工程包完成前不合并 Browser 与 Agent Runtime。

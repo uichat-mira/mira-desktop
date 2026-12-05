@@ -98,6 +98,8 @@ Electron Main 持有桌面窗口 Chrome 的平台事实，不由 renderer 模拟
 - Definition 可声明独立 recovery capture/restore 合同；只保存明确的 checkpoint，不序列化 payload、occurrence、lease 或 live resource。未知/不兼容 Provider 显示不可用占位并保留原始 checkpoint；临时 unregister 回收旧 occurrence 但保留 seat，重新注册生成新 occurrence。Browser v1 保存标题及 HTTP(S) URL，不保存 Chromium History、JS heap、表单或 Cookie（P4.1 独立管理）。恢复线程只采用 metadata；任何 recovered native Surface 处于 dormant，直到用户在前台明确恢复才发出 surface-opened 和 surface-activated，创建新的 lease。切换 Tab、切换线程、收起侧栏依然保留已启动 live page。
 - 开发态 Electron 在现有 userData 单实例锁保护下采用稳定的 `chromium-dev-session` 目录，cache 仍按进程隔离；此前 PID 临时 sessionData 不迁移。此修正同时使 P4.1 持久 Partition 与 P4.2 localStorage 在真实开发端重启时成立。不同 renderer origin（例如切换 Vite 端口）不共享 localStorage。正式包原有 sessionData 路径不变。
 
+- P4.3：浏览器失败状态与已提交 URL/checkpoint 分离。Main 只向 renderer 投影经过原 URL policy 校验的失败目标；错误/崩溃不覆盖成功 checkpoint，刷新或明确重试失败目标。网页进程 crash 可在原 carrier 上重试；acquire 失败、WebContents 已销毁时允许用户在当前可见前台 Tab 重试，由 occurrence coordinator 撤销旧 reservation 后重新走 Main 账号校验，不改 Tab/occurrence identity。销毁事件直接发布 terminal 状态、拒绝晚到事件并 detach，绝不读取已释放 native object。地址栏进入编辑时选中完整 URL，重试时禁止将未观察成功的 URL 当作外部打开目标。无需新增 Agent、通用 IPC、自动 LRU 或后台资源回收规则。
+
 P2 的核心命名不使用 `RightSidebar` / `RightPanel`；split-right 只是当前 Placement 呈现，不是 Runtime 的永久结构约束。
 
 ## 运行时边界

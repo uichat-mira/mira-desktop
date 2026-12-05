@@ -6,6 +6,13 @@ import { afterAll, beforeAll, beforeEach, describe, test, vi } from "vitest";
 import "@/shared/i18n";
 import i18n from "@/shared/i18n";
 import UChatThread from "./UChatThread";
+import { WorkbenchApplicationStateProvider } from "@/app/workbench/react";
+
+// Match the real application-owned Workbench context. Keep the existing
+// chat mocks and assertions; do not stub the WindowToggle or runtime.
+function WorkbenchFixture({ children }: { children: React.ReactNode }) {
+  return <WorkbenchApplicationStateProvider sessionKey={1}>{children}</WorkbenchApplicationStateProvider>;
+}
 
 const sendMock = vi.fn();
 const updateThreadRuntimeMock = vi.fn();
@@ -192,7 +199,7 @@ describe("UChatThread", () => {
     draftWorkspaceState.value = null;
 
     await act(async () => {
-      render(<UChatThread />);
+      render(<UChatThread />, { wrapper: WorkbenchFixture });
     });
 
     fireEvent.click(screen.getByRole("button", { name: i18n.t("chat.thread.actions.send") }));
@@ -207,7 +214,7 @@ describe("UChatThread", () => {
     composerTextState.value = "请使用 @(xlsx) 分析";
 
     await act(async () => {
-      render(<UChatThread />);
+      render(<UChatThread />, { wrapper: WorkbenchFixture });
     });
     fireEvent.click(screen.getByRole("button", { name: i18n.t("chat.thread.actions.send") }));
 
@@ -221,7 +228,7 @@ describe("UChatThread", () => {
     draftAgentEnabledState.value = false;
 
     await act(async () => {
-      render(<UChatThread />);
+      render(<UChatThread />, { wrapper: WorkbenchFixture });
     });
 
     const button = screen.getByRole("button", { name: "Return to Agent" });
@@ -239,7 +246,7 @@ describe("UChatThread", () => {
     draftAgentEnabledState.value = false;
 
     await act(async () => {
-      render(<UChatThread />);
+      render(<UChatThread />, { wrapper: WorkbenchFixture });
     });
 
     const button = screen.getByRole("button", { name: "Return to Agent" });
@@ -255,7 +262,7 @@ describe("UChatThread", () => {
     draftAgentEnabledState.value = false;
 
     await act(async () => {
-      render(<UChatThread />);
+      render(<UChatThread />, { wrapper: WorkbenchFixture });
     });
 
     const button = screen.getByRole("button", { name: i18n.t("chat.thread.actions.send") });
@@ -298,7 +305,7 @@ describe("UChatThread", () => {
     ];
 
     await act(async () => {
-      render(<UChatThread />);
+      render(<UChatThread />, { wrapper: WorkbenchFixture });
     });
 
     assert.ok(screen.getByText(i18n.t("chat.thread.agent.running")));
@@ -343,7 +350,7 @@ describe("UChatThread", () => {
     ];
 
     await act(async () => {
-      render(<UChatThread />);
+      render(<UChatThread />, { wrapper: WorkbenchFixture });
     });
 
     assert.ok(
@@ -370,7 +377,7 @@ describe("UChatThread", () => {
     ];
 
     await act(async () => {
-      render(<UChatThread />);
+      render(<UChatThread />, { wrapper: WorkbenchFixture });
     });
 
     const editor = screen.getByRole("textbox");

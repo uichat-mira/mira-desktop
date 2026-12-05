@@ -183,6 +183,40 @@ describe("DesktopBrowserPage", () => {
     });
   });
 
+  it("keeps a validated failed destination distinct from the previous committed page", () => {
+    const native = createPlatform();
+    const binding = pageOptions();
+    const frame = new DesktopBrowserFrame(reservation, binding.options, native.platform);
+    native.emitState({ ...initialState, url: "https://example.com/", title: "Old page" });
+    frame.loadUrl({ kind: "https", url: "https://example.org/failed", title: "example.org" });
+    native.emitState({ ...initialState, url: "https://example.com/", title: "Old page",
+      error: { code: -105, description: "NAME_NOT_RESOLVED", url: "https://example.org/failed" } });
+    expect(frame.getSnapshot()).toMatchObject({ target: { url: "https://example.org/failed" }, address: "requested", loading: false });
+    expect(binding.saves).toHaveLength(1);
+    native.emitState({ ...initialState, url: "https://example.org/failed", title: "Recovered" });
+    expect(frame.getSnapshot()).toMatchObject({ address: "observed", error: undefined });
+    expect(binding.saves).toHaveLength(2);
+  });
+
+  it("never overwrites terminal destruction with a late command error or state", async () => {
+    const native = createPlatform();
+    const binding = pageOptions();
+    const frame = new DesktopBrowserFrame(reservation, binding.options, native.platform);
+    let reject!: (error: Error) => void;
+    native.platform.navigate.mockImplementationOnce(() => new Promise<boolean>((_, fail) => { reject = fail; }));
+    frame.loadUrl(target);
+    native.emitState({ ...initialState, crashed: true, error: { code: "destroyed", description: "Page destroyed" } });
+    reject(new Error("Invalid browser lease"));
+    await Promise.resolve();
+    frame.loadUrl(target);
+    frame.reload();
+    native.emitState({ ...initialState, url: "https://example.com/" });
+    expect(frame.getSnapshot()).toMatchObject({ crashed: true, error: { code: "destroyed" } });
+    expect(native.platform.navigate).toHaveBeenCalledTimes(1);
+    expect(native.platform.reload).not.toHaveBeenCalled();
+    expect(binding.saves).toHaveLength(0);
+  });
+
   it("keeps native lease ownership outside BrowserFrame disposal", async () => {
     const native = createPlatform();
     const binding = pageOptions();

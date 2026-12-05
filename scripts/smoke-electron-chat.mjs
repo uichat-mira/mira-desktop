@@ -1,4 +1,4 @@
-import { spawn } from "node:child_process";
+import { spawn, execFileSync } from "node:child_process";
 import fs from "node:fs";
 import net from "node:net";
 import path from "node:path";
@@ -7,9 +7,11 @@ import { fileURLToPath } from "node:url";
 import { smokeBrowserWorkbench } from "./smoke-browser-workbench-flow.mjs";
 import { smokeWorkbenchRecovery } from "./smoke-workbench-recovery-flow.mjs";
 
-if (process.platform !== "darwin") {
-  throw new Error("Electron Chat macOS smoke requires darwin");
+if (!["darwin", "win32"].includes(process.platform)) {
+  throw new Error("Electron Chat smoke requires macOS or Windows");
 }
+const windows = process.platform === "win32";
+const platformLabel = windows ? "Windows" : "macOS";
 
 const repositoryRoot = path.resolve(
   path.dirname(fileURLToPath(import.meta.url)),
@@ -45,17 +47,17 @@ const desktopPort = await getFreePort();
 const testArtifactRoot = path.join(repositoryRoot, ".test-artifact");
 fs.mkdirSync(testArtifactRoot, { recursive: true });
 const smokeRoot = fs.mkdtempSync(
-  path.join(testArtifactRoot, "macos-electron-chat-"),
+  path.join(testArtifactRoot, "electron-chat-" + process.platform + "-"),
 );
 const databaseDir = path.join(smokeRoot, "database");
 const logDir = path.join(smokeRoot, "logs");
 const attachmentsDir = path.join(smokeRoot, "attachments");
-const workspaceRoot = path.join(smokeRoot, "Workspace macOS 中文");
+const workspaceRoot = path.join(smokeRoot, "Workspace " + platformLabel + " 中文");
 const customWorkspaceRoot = path.join(
   smokeRoot,
-  "深度使用 Workspace macOS",
+  "深度使用 Workspace " + platformLabel,
 );
-const customWorkspaceName = "Mac 深度使用 Workspace";
+const customWorkspaceName = platformLabel + " 深度使用 Workspace";
 for (const directory of [
   databaseDir,
   logDir,
@@ -66,9 +68,9 @@ for (const directory of [
   fs.mkdirSync(directory, { recursive: true });
 }
 
-const sampleFileName = "普通附件 macOS.txt";
+const sampleFileName = "普通附件 " + platformLabel + ".txt";
 const sampleFilePath = path.join(smokeRoot, sampleFileName);
-const sampleContents = "macOS attachment smoke ok\n";
+const sampleContents = platformLabel + " attachment smoke ok\n";
 fs.writeFileSync(sampleFilePath, sampleContents);
 
 const backendOrigin = `http://127.0.0.1:${backendPort}`;
@@ -98,10 +100,11 @@ const appendLog = (name, chunk) => {
 };
 
 const startService = (name, cwd, command) => {
-  const child = spawn("sh", ["-c", command], {
+  const child = spawn(windows ? "cmd.exe" : "sh", windows ? ["/d", "/s", "/c", command] : ["-c", command], {
     cwd,
     env: smokeEnv,
     detached: true,
+    windowsHide: true,
     stdio: ["ignore", "pipe", "pipe"],
   });
   child.stdout?.on("data", (chunk) => appendLog(name, chunk));
@@ -147,6 +150,12 @@ const isPortOpen = (port) =>
 
 const stopService = async ({ child }) => {
   if (child.exitCode !== null || !child.pid) return;
+  if (windows) {
+    // Only terminate the process tree launched by this isolated harness.
+    try { execFileSync("taskkill.exe", ["/PID", String(child.pid), "/T", "/F"], { stdio: "ignore", windowsHide: true }); }
+    catch (error) { if (child.exitCode === null) throw error; }
+    return;
+  }
   try {
     process.kill(-child.pid, "SIGTERM");
   } catch {
@@ -211,6 +220,7 @@ try {
     env: smokeEnv,
   });
   electronApp = await launch();
+  electronApp.process().stderr?.on("data", (chunk) => appendLog("electron", chunk));
   const page = await waitForRendererWindow();
   const rendererErrors = [];
   page.on("pageerror", (error) => rendererErrors.push(error.message));
@@ -228,7 +238,7 @@ try {
   const runtime = await page.evaluate(() => globalThis.window.desktopRuntime);
   if (
     runtime?.hostKind !== "electron" ||
-    runtime?.platform !== "darwin" ||
+    runtime?.platform !== process.platform ||
     runtime?.backendUrl !== backendOrigin
   ) {
     throw new Error(`Unexpected desktop runtime: ${JSON.stringify(runtime)}`);
@@ -264,8 +274,8 @@ try {
 
   const composer = page.locator("textarea").last();
   await composer.waitFor({ state: "visible", timeout: 30_000 });
-  await composer.fill("macOS Chat smoke draft");
-  if ((await composer.inputValue()) !== "macOS Chat smoke draft") {
+  await composer.fill("Electron Chat smoke draft");
+  if ((await composer.inputValue()) !== "Electron Chat smoke draft") {
     throw new Error("Chat composer did not retain the smoke draft");
   }
 
@@ -303,7 +313,7 @@ try {
   const createdWorkspace = workspacePayload?.data?.find(
     (workspace) => workspace?.name === customWorkspaceName,
   );
-  if (createdWorkspace?.rootPath !== customWorkspaceRoot) {
+  if (typeof createdWorkspace?.rootPath !== "string" || path.resolve(createdWorkspace.rootPath) !== path.resolve(customWorkspaceRoot)) {
     throw new Error(
       `Workspace created by UI was not persisted: ${JSON.stringify(workspacePayload)}`,
     );
@@ -371,6 +381,7 @@ try {
       restart: async () => {
         await electronApp.close();
         electronApp = await launch();
+        electronApp.process().stderr?.on("data", (chunk) => appendLog("electron", chunk));
         return waitForRendererWindow();
       },
     });
@@ -394,7 +405,7 @@ try {
     await new Promise((resolve) => setTimeout(resolve, 100));
   }
   if ((await isPortOpen(backendPort)) || (await isPortOpen(desktopPort))) {
-    throw new Error("macOS Electron Chat smoke left a listener running");
+    throw new Error("Electron Chat smoke left a listener running");
   }
-  fs.rmSync(smokeRoot, { recursive: true, force: true });
+  fs.rmSync(smokeRoot, { recursive: true, force: true, maxRetries: 10, retryDelay: 200 });
 }

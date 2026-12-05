@@ -18,6 +18,8 @@ export interface DesktopBrowserState {
   error?: {
     code: number | string;
     description: string;
+    // Main-validated HTTP(S) target of a failed navigation, if known.
+    url?: string;
   };
 }
 

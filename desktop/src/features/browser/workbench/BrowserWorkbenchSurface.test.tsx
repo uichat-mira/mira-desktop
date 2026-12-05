@@ -144,6 +144,56 @@ describe("Browser Workbench product integration", () => {
   });
 
 
+  it("retries a failed acquisition or destroyed carrier in the same tab and retries the actual failed URL", async () => {
+    const { bridge, states } = createNative();
+    vi.mocked(bridge.acquire).mockRejectedValueOnce(new Error("temporary backend outage"));
+    const consoleError = vi.spyOn(console, "error").mockImplementation(() => {});
+    let runtime!: WorkbenchRuntime;
+    function Probe() {
+      runtime = useWorkbenchRuntime();
+      return <WorkbenchSurfaceHost primary={<div>Chat</div>} />;
+    }
+    const view = render(<WorkbenchApplicationStateProvider sessionKey={1}>
+      <BrowserWorkbenchNativeProvider><BrowserWorkbenchRegistration /><Probe /></BrowserWorkbenchNativeProvider>
+    </WorkbenchApplicationStateProvider>);
+    act(() => runtime.openSurface("browser", { instanceId: "retry", payload: { initialUrl: "https://example.com/" } }));
+    await screen.findByRole("button", { name: "重试" });
+    const owner = runtime.store.getState().instances.retry.occurrenceId;
+    fireEvent.click(screen.getByRole("button", { name: "重试" }));
+    await screen.findByRole("textbox", { name: "网址" });
+    await waitFor(() => expect(bridge.navigate).toHaveBeenCalledWith("lease:1", "https://example.com/"));
+    act(() => states.get("lease:1")?.({ ...blank, url: "https://example.com/", title: "Old" }));
+    act(() => states.get("lease:1")?.({ ...blank, url: "https://example.com/", title: "Old",
+      error: { code: -105, description: "NAME_NOT_RESOLVED", url: "https://example.org/retry" } }));
+    expect(screen.getByRole("textbox", { name: "网址" })).toHaveValue("example.org");
+    fireEvent.click(screen.getByRole("button", { name: "重试" }));
+    expect(bridge.navigate).toHaveBeenLastCalledWith("lease:1", "https://example.org/retry");
+    act(() => states.get("lease:1")?.({ ...blank, url: "https://example.org/retry", title: "Recovered" }));
+    act(() => states.get("lease:1")?.({ ...blank, crashed: true, error: { code: "destroyed", description: "Page destroyed" } }));
+    const address = screen.getByRole("textbox", { name: "网址" });
+    fireEvent.change(address, { target: { value: "javascript:alert(1)" } });
+    fireEvent.submit(address.closest("form")!);
+    expect(address).toHaveAttribute("aria-invalid", "true");
+    expect(bridge.acquire).toHaveBeenCalledTimes(2);
+    expect(bridge.navigate).toHaveBeenCalledTimes(2);
+    fireEvent.change(address, { target: { value: "https://example.net/new" } });
+    // A failed reacquisition must retain this new destination for the next retry.
+    vi.mocked(bridge.acquire).mockRejectedValueOnce(new Error("temporary backend outage"));
+    fireEvent.submit(address.closest("form")!);
+    await waitFor(() => expect(bridge.acquire).toHaveBeenCalledTimes(3));
+    expect(bridge.navigate).toHaveBeenCalledTimes(2);
+    fireEvent.click(await screen.findByRole("button", { name: "重试" }));
+    await waitFor(() => expect(bridge.navigate).toHaveBeenCalledWith("lease:2", "https://example.net/new"));
+    expect(runtime.store.getState().instances.retry.occurrenceId).toBe(owner);
+    expect(runtime.tabs().filter((tab) => tab.kind === "browser")).toHaveLength(1);
+    expect(bridge.acquire).toHaveBeenCalledTimes(4);
+    expect(bridge.navigate).not.toHaveBeenCalledWith("lease:1", "https://example.net/new");
+    await waitFor(() => expect(bridge.release).toHaveBeenCalledWith("lease:1"));
+    view.unmount();
+    await waitFor(() => expect(bridge.release).toHaveBeenCalledWith("lease:2"));
+    consoleError.mockRestore();
+  });
+
   it("closes browser tabs across threads only after confirmed profile clear", async () => {
     const { bridge } = createNative();
     let runtime!: WorkbenchRuntime;
