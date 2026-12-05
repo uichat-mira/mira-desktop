@@ -97,6 +97,9 @@ describe("RemoteDevicePairingModal", () => {
     expect(screen.getByText("K70 · android")).toBeInTheDocument();
     expect(screen.getByText("申请通道: Tailscale Direct")).toBeInTheDocument();
     expect(screen.getByText(/0123456789abcdef/)).toBeInTheDocument();
+    expect(screen.getByText("部分开放 · 2/7")).toBeInTheDocument();
+    expect(screen.getByRole("checkbox", { name: "工具模式" })).toBeDisabled();
+    await userEvent.click(screen.getByText(/权限明细 · 2/));
     expect(screen.getByText("读取会话")).toBeInTheDocument();
     expect(screen.getByText("读取消息")).toBeInTheDocument();
     expect(screen.getByText(claimedChallenge.pairingUri)).toBeInTheDocument();
@@ -128,7 +131,10 @@ describe("RemoteDevicePairingModal", () => {
       />,
     );
 
-    expect(await screen.findByText("查看远程工具")).toBeInTheDocument();
+    expect(await screen.findByRole("checkbox", { name: "工具模式" })).toBeChecked();
+    expect(screen.getByRole("checkbox", { name: "直连模式" })).toBeDisabled();
+    await userEvent.click(screen.getByText(/权限明细 · 4/));
+    expect(screen.getByText("查看远程工具")).toBeInTheDocument();
     expect(screen.getByText("调用远程工具")).toBeInTheDocument();
     expect(screen.getByText("审批远程工具")).toBeInTheDocument();
     expect(screen.getByText("取消远程工具")).toBeInTheDocument();
@@ -178,7 +184,8 @@ describe("RemoteDevicePairingModal", () => {
       />,
     );
 
-    await userEvent.click(await screen.findByRole("checkbox", { name: "读取消息" }));
+    await userEvent.click(await screen.findByText(/权限明细 · 2/));
+    await userEvent.click(screen.getByRole("checkbox", { name: "读取消息" }));
     await userEvent.click(screen.getByRole("button", { name: "批准设备" }));
 
     await waitFor(() => {
@@ -197,12 +204,28 @@ describe("RemoteDevicePairingModal", () => {
       />,
     );
 
-    await userEvent.click(await screen.findByRole("checkbox", { name: "读取会话" }));
+    await userEvent.click(await screen.findByText(/权限明细 · 2/));
+    await userEvent.click(screen.getByRole("checkbox", { name: "读取会话" }));
     await userEvent.click(screen.getByRole("checkbox", { name: "读取消息" }));
 
     expect(screen.getByText("至少保留一项权限才能批准设备。")).toBeInTheDocument();
     expect(screen.getByRole("button", { name: "批准设备" })).toBeDisabled();
     expect(apiMocks.approve).not.toHaveBeenCalled();
+  });
+
+  it("toggles an incomplete requested mode without inventing unrequested scopes", async () => {
+    render(<RemoteDevicePairingModal open onClose={() => void 0} onPaired={() => void 0} />);
+    const direct = await screen.findByRole("checkbox", { name: "直连模式" });
+    expect(direct).toBePartiallyChecked();
+    expect(screen.getByText(/此设备仅申请 2\/7 项权限/)).toBeInTheDocument();
+    await userEvent.click(direct);
+    expect(direct).not.toBeChecked();
+    expect(screen.getByRole("button", { name: "批准设备" })).toBeDisabled();
+    await userEvent.click(direct);
+    expect(direct).toBePartiallyChecked();
+    await userEvent.click(screen.getByRole("button", { name: "批准设备" }));
+    await waitFor(() => expect(apiMocks.approve).toHaveBeenCalledWith("claim-1",
+      ["threads:read", "messages:read"]));
   });
 
   it("shows the create error when the pairing challenge cannot be created", async () => {
