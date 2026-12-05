@@ -330,6 +330,7 @@ export const nextActionPlannerNode = async (
       appendHarnessImagesToLatestUserMessage(
         withPlannerTaskPlanContract(
           buildNextActionPlannerMessages({
+            userId:state.userId,
             question,
             messages: state.messages,
             observationContext,

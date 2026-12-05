@@ -15,15 +15,15 @@ export async function smokeBrowserSettings(electronApp,page) {
     const token=await page.evaluate(()=>JSON.parse(localStorage.getItem("rag-demo-auth-session")).token);
     await page.evaluate(()=>location.hash="/settings/browser");
     await page.getByText(/^(触界浏览器|Chujie Browser)$/).first().waitFor();
-    await page.getByRole("combobox").click();
+    await page.getByRole("combobox",{name:/代理方式|Proxy mode/}).click();
     await page.getByRole("option",{name:/^(直接连接|Direct)$/}).click();
     await page.getByRole("button",{name:/^(保存|Save)$/}).click();
     await page.getByText(/^(浏览器代理已保存并生效。|Browser proxy saved and applied.)$/).waitFor();
     const state=await page.evaluate(token=>window.desktopBrowser.readSettings(token),token);
     assert.deepEqual(state.proxy,{mode:"direct"});
     await page.reload();
-    await page.getByRole("combobox").waitFor();
-    await page.getByRole("combobox").getByText(/^(直接连接|Direct)$/).waitFor();
+    await page.getByRole("combobox",{name:/代理方式|Proxy mode/}).waitFor();
+    await page.getByRole("combobox",{name:/代理方式|Proxy mode/}).getByText(/^(直接连接|Direct)$/).waitFor();
     await page.evaluate(hash=>location.hash=hash,chatHash);
     const openButton=page.getByRole("button",{name:/^(显示辅助工作区|Show auxiliary workspace)$/});
     await page.getByRole("button",{name:/^(显示辅助工作区|隐藏辅助工作区|Show auxiliary workspace|Hide auxiliary workspace)$/}).waitFor();
@@ -52,7 +52,7 @@ export async function smokeBrowserSettings(electronApp,page) {
     await page.evaluate(hash=>location.hash=hash,chatHash);
     await page.getByRole("button",{name:/^(关闭 P54 Settings Fixture|Close P54 Settings Fixture)$/}).click();
     await page.evaluate(()=>location.hash="/settings/browser");
-    await page.getByRole("combobox").click();
+    await page.getByRole("combobox",{name:/代理方式|Proxy mode/}).click();
     await page.getByRole("option",{name:/^(跟随系统|System)$/}).click();
     await page.getByRole("button",{name:/^(保存|Save)$/}).click();
     await page.getByText(/^(浏览器代理已保存并生效。|Browser proxy saved and applied.)$/).waitFor();

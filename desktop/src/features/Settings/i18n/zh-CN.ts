@@ -50,6 +50,11 @@ const settingsPending = {
       },
     },
     browser: {
+      approvalLabel: "浏览器操作策略",
+      approvalMode: {"auto": "自主执行（默认）", "confirm": "操作前确认", "observe": "仅观察"},
+      approvalHint: {"auto": "在任务授权范围内自主操作网页，无需逐次确认。", "confirm": "允许自主观察网页，每次交互操作需要批准。", "observe": "允许读取已交给 Mira 的网页，不允许主动操作。"},
+      approvalSaved: "浏览器操作策略已保存。",
+      approvalScope: "适用于内置、Managed 和 Attached 浏览器。人机接管及其他工具权限保持不变。",
       "title": "触界浏览器",
       "description": "管理 Mira 的网页工作环境",
       "behavior": "浏览器行为",

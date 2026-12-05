@@ -49,6 +49,11 @@ const settingsPending = {
       },
     },
     browser: {
+      approvalLabel: "Browser action policy",
+      approvalMode: {"auto": "Autonomous (default)", "confirm": "Confirm before acting", "observe": "Observe only"},
+      approvalHint: {"auto": "Act within the task without confirming each interaction.", "confirm": "Observe freely; confirm each page interaction before execution.", "observe": "Read pages entrusted to Mira, without performing page actions."},
+      approvalSaved: "Browser action policy saved.",
+      approvalScope: "Applies to built-in, Managed and Attached browsers. Human handoff and other tool permissions remain unchanged.",
       "title": "Chujie Browser",
       "description": "Manage Mira's web workspace",
       "behavior": "Browser behavior",

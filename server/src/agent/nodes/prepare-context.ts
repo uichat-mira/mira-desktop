@@ -423,7 +423,7 @@ export const prepareContextNode = async (
   const toolDefinitions = listToolDefinitions();
   const autoAllowedTools = toolDefinitions
     .filter((definition) =>
-      evaluateAgentToolPolicy(definition).type === "allow")
+      evaluateAgentToolPolicy(definition,state.userId).type === "allow")
     .map((definition) => definition.id);
   const query = getLatestUserQuestion(state.messages) || state.goal.text;
   const requestedToolGroups = resolveRequestedToolGroupHints(

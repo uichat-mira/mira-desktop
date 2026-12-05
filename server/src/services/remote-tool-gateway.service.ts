@@ -511,6 +511,7 @@ const runRemoteToolInvocation = async (input: {
         const approvalDecision = evaluateInvocationApproval({
           definition,
           args: input.args,
+          userId: input.userId,
           environment,
           inputHash,
           ...(input.approvedInputHash

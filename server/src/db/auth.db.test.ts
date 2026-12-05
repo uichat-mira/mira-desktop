@@ -125,6 +125,22 @@ describe("authentication database", () => {
       expect(browserSettingsRepository.get(id)).toEqual(proxy);
       expect(browserSettingsRepository.get(otherId)).toEqual({mode:"system"});
       expect((await request(token,{mode:"direct"})).json().data.proxy).toEqual({mode:"direct"});
+      const policy = (bearer:string, mode?:string)=>app.inject({
+        method:mode?"PUT":"GET",url:"/account/browser-policy",headers:{authorization:"Bearer "+bearer},...(mode?{payload:{mode}}:{}),
+      });
+      expect((await policy(token)).json().data).toEqual({mode:"auto"});
+      expect((await policy(token,"confirm")).json().data).toEqual({mode:"confirm"});
+      expect((await policy(otherToken)).json().data).toEqual({mode:"auto"});
+      expect((await policy(createAccessToken(user),"observe")).statusCode).toBe(401);
+      expect((await policy(token,"invalid")).statusCode).toBe(400);
+      expect(browserSettingsRepository.getApprovalModeForUser(user.id)).toBe("confirm");
+      expect(browserSettingsRepository.get(id)).toEqual({mode:"direct"});
+      expect((await request(token,{mode:"system"})).json().data.proxy).toEqual({mode:"system"});
+      resetDatabaseClients();
+      expect(browserSettingsRepository.getApprovalModeForUser(user.id)).toBe("confirm");
+      expect((await policy(token,"observe")).json().data).toEqual({mode:"observe"});
+      expect(browserSettingsRepository.getApprovalModeForUser(other.id)).toBe("auto");
+
     } finally { await app.close(); }
   });
   it("binds browser authority to a stable active account instance, never just a numeric user id", () => {

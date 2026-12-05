@@ -478,9 +478,9 @@ export default function UChatThread() {
     setDraftAgentEnabled(nextEnabled);
   };
 
-  const handleApproveAgentRun = async (runId: string) => {
+  const handleApproveAgentRun = async (runId: string, approvalId?: string) => {
     try {
-      await approveAgentRun(runId);
+      await approveAgentRun(runId, approvalId);
       if (activeThreadId) {
         await runtime.refreshThread(activeThreadId);
       }
@@ -495,9 +495,9 @@ export default function UChatThread() {
     }
   };
 
-  const handleRejectAgentRun = async (runId: string) => {
+  const handleRejectAgentRun = async (runId: string, approvalId?: string) => {
     try {
-      await rejectAgentRun(runId);
+      await rejectAgentRun(runId, approvalId);
       if (activeThreadId) {
         await runtime.refreshThread(activeThreadId);
       }

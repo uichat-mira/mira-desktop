@@ -1,5 +1,5 @@
 import { FastifyPluginAsync } from "fastify";
-import { browserSettingsRepository, isBrowserProxy } from "@/db/repositories/browser-settings.repository.js";
+import { browserSettingsRepository, isBrowserProxy, isBrowserApprovalMode } from "@/db/repositories/browser-settings.repository.js";
 import { changeUserPassword, requireAuth, verifyLocalBrowserProfileToken } from "@/db/auth.db.js";
 import { successEnvelope, errorEnvelope, userSchema } from "@/routes/schema-helpers.js";
 import {
@@ -67,6 +67,22 @@ const accountRoute: FastifyPluginAsync = async (app) => {
     const profileId = profileFromHeader(request.headers.authorization);
     if (!isBrowserProxy(request.body)) throw badRequest("Invalid browser proxy");
     return success({ profileId, proxy: browserSettingsRepository.update(profileId, request.body) });
+  }));
+
+  const approvalSchema = { type:"object", required:["mode"], additionalProperties:false,
+    properties:{mode:{type:"string",enum:["auto","confirm","observe"]}} };
+  app.get("/account/browser-policy", {
+    schema:{tags:["Auth"],security:[{bearerAuth:[]}],response:{200:successEnvelope(approvalSchema),401:errorEnvelope}},
+  },routeHandler("Failed to read browser policy",async request=>{
+    const profileId=profileFromHeader(request.headers.authorization);
+    return success({mode:browserSettingsRepository.getApprovalMode(profileId)});
+  }));
+  app.put<{Body:{mode:unknown}}>("/account/browser-policy", {
+    schema:{tags:["Auth"],security:[{bearerAuth:[]}],body:approvalSchema,response:{200:successEnvelope(approvalSchema),400:errorEnvelope,401:errorEnvelope}},
+  },routeHandler("Failed to save browser policy",async request=>{
+    const profileId=profileFromHeader(request.headers.authorization);
+    if(!isBrowserApprovalMode(request.body.mode))throw badRequest("Invalid browser approval mode");
+    return success({mode:browserSettingsRepository.updateApprovalMode(profileId,request.body.mode)});
   }));
 
   app.post<{ Body: ChangePasswordBody }>(

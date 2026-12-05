@@ -1,5 +1,8 @@
 import { EventEmitter } from "node:events";
-import { describe, it, expect, vi, afterEach } from "vitest";
+import { describe, it, expect, vi, afterEach, beforeEach } from "vitest";
+import { getSqlite, resetDatabaseClients } from "@/db/index.js";
+import { browserSettingsRepository } from "@/db/repositories/browser-settings.repository.js";
+import { createInvocationInputHash } from "@/agent/approval-fingerprint.js";
 import type { ToolInvocationContext } from "@/mcp/core/definitions.js";
 import { withLocalChujieAuthority, resolveChujieReadiness, observeChujie, interactChujie } from "./chujie-observation.service.js";
 import { evaluateAgentToolPolicy } from "@/agent/policy.js";
@@ -18,9 +21,17 @@ vi.mock("@/db/repositories/thread.repository.js", () => ({
 }));
 const scope = {token:"local-test-token",userId:7,threadId:"thread-a"};
 const context = (userId = 7, threadId = "thread-a") => ({userId,threadId,signal:new AbortController().signal} as ToolInvocationContext);
+beforeEach(()=>{
+  resetDatabaseClients();
+  const db=getSqlite();
+  db.exec("CREATE TABLE IF NOT EXISTS browser_profile_identities (user_id INTEGER PRIMARY KEY, profile_id TEXT NOT NULL UNIQUE)");
+  db.prepare("INSERT OR IGNORE INTO browser_profile_identities VALUES (?,?)").run(7,"10000000-0000-4000-8000-000000000001");
+  browserSettingsRepository.updateApprovalMode("10000000-0000-4000-8000-000000000001","auto");
+});
 afterEach(() => {
   clearHarnessRegistry(); clearHarnessInvocations();
   vi.restoreAllMocks();
+  resetDatabaseClients();
 });
 function transport(tabs = [{id:"target",status:"live"}],openable=false) {
   const channel = Object.assign(new EventEmitter(), { connected: true });
@@ -92,6 +103,30 @@ describe("local Chujie authority and Harness", () => {
       expect(result.result).toMatchObject({tabId:"created",outcome:"dispatched"});
       expect(channel.send.mock.calls.at(-1)?.[0]).toMatchObject({mode:"open",action,threadId:"thread-a"});
       expect(channel.send.mock.calls.at(-1)?.[0]).not.toHaveProperty("tabId");
+    },channel);
+  });
+  it("requires exact approval, and observation-only denies even previously approved native actions",async()=>{
+    const channel=transport();
+    const profile="10000000-0000-4000-8000-000000000001";
+    registerTool(chujieActTool,{resolveReadiness:resolveChujieReadiness});
+    registerTool(chujieLookTool,{resolveReadiness:resolveChujieReadiness});
+    const args={tabId:"target",action:{kind:"navigate",url:"https://example.com/"}};
+    const input={toolId:"chujie_act",args,userId:7,threadId:"thread-a"};
+    const exact=[{toolId:"chujie_act",inputHash:createInvocationInputHash(args)}];
+    const count=()=>channel.send.mock.calls.filter(([m])=>m.mode==="act").length;
+    await withLocalChujieAuthority(scope,async()=>{
+      browserSettingsRepository.updateApprovalMode(profile,"confirm");
+      expect(evaluateAgentToolPolicy(chujieActTool.definition,7).type).toBe("require_approval");
+      expect((await executeHarnessInvocation(input)).status).toBe("awaiting_approval");
+      expect(count()).toBe(0);
+      expect((await executeHarnessInvocation({...input,approvedInvocations:exact})).status).toBe("completed");
+      expect(count()).toBe(1);
+      expect((await executeHarnessInvocation({...input,args:{...args,action:{kind:"navigate",url:"https://example.com/other"}},approvedInvocations:exact})).status).toBe("awaiting_approval");
+      browserSettingsRepository.updateApprovalMode(profile,"observe");
+      expect(evaluateAgentToolPolicy(chujieActTool.definition,7).type).toBe("deny");
+      expect((await executeHarnessInvocation({...input,approvedInvocations:exact})).status).toBe("failed");
+      expect(count()).toBe(1);
+      expect((await executeHarnessInvocation({toolId:"chujie_look",args:{mode:"snapshot",tabId:"target"},userId:7,threadId:"thread-a"})).status).toBe("completed");
     },channel);
   });
   it("discloses and executes through Harness, with images confined to model content", async () => {

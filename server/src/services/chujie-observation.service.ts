@@ -79,8 +79,8 @@ async function request(scope: Scope, mode: Mode | "act" | "open", tabId?: string
 }
 
 // The local authenticated chat entry grants ephemeral execution authority,
-// not a persisted Agent/approval field. Resumed or remote requests cannot
-// inherit it, and it never enters a tool's model-supplied arguments.
+// not a persisted Agent/approval field. Approval resume can explicitly reacquire
+// it from a fresh authenticated local request; remote requests cannot inherit it.
 export async function withLocalChujieAuthority<T>(input: {
   token?: string; userId: number; threadId: string;
 }, execute: () => Promise<T>, transport = nativeTransport): Promise<T> {

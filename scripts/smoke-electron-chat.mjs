@@ -10,10 +10,12 @@ import { smokeChujieObserve } from "./smoke-chujie-observe-flow.mjs";
 import { smokeChujieContinuity } from "./smoke-chujie-continuity-flow.mjs";
 import { smokeChujieHandoff } from "./smoke-chujie-handoff-flow.mjs";
 import { smokeBrowserSettings } from "./smoke-browser-settings-flow.mjs";
+import { smokeChujiePolicy } from "./smoke-chujie-policy-flow.mjs";
+const browserPolicy = process.argv.includes("--browser-policy");
 const browserSettings = process.argv.includes("--browser-settings");
 const handoff = process.argv.includes("--chujie-handoff");
 const continuity = process.argv.includes("--chujie-continuity");
-const observe = process.argv.includes("--chujie-observe") || continuity || handoff || browserSettings;
+const observe = process.argv.includes("--chujie-observe") || continuity || handoff || browserSettings || browserPolicy;
 
 if (!["darwin", "win32"].includes(process.platform)) {
   throw new Error("Electron Chat smoke requires macOS or Windows");
@@ -253,7 +255,9 @@ try {
     throw new Error(`Unexpected desktop runtime: ${JSON.stringify(runtime)}`);
   }
 
-  if (browserSettings) {
+  if (browserPolicy) {
+    await smokeChujiePolicy({electronApp,page,backendOrigin});
+  } else if (browserSettings) {
     await smokeBrowserSettings(electronApp, page);
   } else if (handoff) {
     await smokeChujieHandoff({electronApp,page,backendOrigin});

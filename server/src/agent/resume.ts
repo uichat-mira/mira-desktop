@@ -20,6 +20,7 @@ import {
 import { registerAgentWorkspaceOutputs } from "./workspace-artifact-registration";
 import type { ConversationArtifactReference } from "@/services/conversation-artifact.service.js";
 import { getAgentRuntimeCheckpoint } from "./runtime-checkpoint";
+import { withLocalChujieAuthority } from "@/services/chujie-observation.service.js";
 
 const buildAssistantMetadata = (input: {
   runId: string;
@@ -702,7 +703,7 @@ export const resumeApprovedAgentRun = async (runId: string) => {
  * Starts approval resume work without holding the HTTP request open. The run is
  * synchronously moved to `running`; execution continues in the next microtask.
  */
-export const scheduleApprovedAgentRunResume = (runId: string) => {
+export const scheduleApprovedAgentRunResume = (runId: string, localBrowserToken?:string) => {
   let prepared: PreparedApprovedAgentRunResume;
   try {
     prepared = prepareApprovedAgentRunResume(runId, {
@@ -714,10 +715,14 @@ export const scheduleApprovedAgentRunResume = (runId: string) => {
 
   const runControl = startAgentRunControlLease(runId);
   queueMicrotask(() => {
-    void executePreparedApprovedAgentRunResume(prepared, {
+    const execute=()=>executePreparedApprovedAgentRunResume(prepared, {
       persistIncrementally: true,
       runControlLeaseId: runControl.leaseId,
-    })
+    });
+    const execution=localBrowserToken && prepared.pendingApproval.toolId==="chujie_act"
+      ? withLocalChujieAuthority({token:localBrowserToken,userId:prepared.run.userId,threadId:prepared.run.threadId},execute)
+      : execute();
+    void execution
       .catch((error) => {
         failScheduledApprovedAgentRunResume(prepared, error);
       })

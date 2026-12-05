@@ -1,4 +1,6 @@
 import { useEffect, useState } from "react";
+import { get, put } from "@/shared/lib/request";
+type ApprovalMode = "auto" | "confirm" | "observe";
 import { useTranslation } from "react-i18next";
 import { Bot, Globe, Database } from "lucide-react";
 import { Button } from "@/shared/ui/Button";
@@ -20,6 +22,7 @@ export default function BrowserSettings() {
   const runtime = useWorkbenchRuntime();
   const available = isDesktopBrowserAvailable();
   const [busy, setBusy] = useState(false);
+  const [approval,setApproval]=useState<ApprovalMode|null>(null);
   const [mode, setMode] = useState<BrowserProxy["mode"]>("system");
   const [host, setHost] = useState("");
   const [port, setPort] = useState("");
@@ -33,8 +36,8 @@ export default function BrowserSettings() {
   useEffect(() => {
     if (!available) return;
     let current = true;
-    void readDesktopBrowserSettings().then(result => {
-      if (current) adopt(result.proxy, result.hasLiveTabs);
+    void Promise.all([readDesktopBrowserSettings(),get<{mode:ApprovalMode}>("/account/browser-policy")]).then(([result,policy]) => {
+      if (current) {adopt(result.proxy, result.hasLiveTabs);setApproval(policy.mode);}
     }).catch(() => { if (current) setNotice({ error: true, text: t(key + "loadFailed") }); });
     return () => { current = false; };
   }, [available, t]);
@@ -49,19 +52,24 @@ export default function BrowserSettings() {
     finally { setBusy(false); }
   };
   const refresh = async () => {
-    const result = await readDesktopBrowserSettings();
-    adopt(result.proxy, result.hasLiveTabs);
+    const [result,policy] = await Promise.all([readDesktopBrowserSettings(),get<{mode:ApprovalMode}>("/account/browser-policy")]);
+    adopt(result.proxy, result.hasLiveTabs);setApproval(policy.mode);
   };
   return <SettingsPageLayout miniTitle="Browser" title={t(key + "title")} description={t(key + "description")} contentMode="flow">
     <div className="max-w-3xl space-y-4">
       {!available && <SettingsNotice tone="danger">{t(key + "unavailable")}</SettingsNotice>}
       {notice && <SettingsNotice tone={notice.error ? "danger" : "success"}>{notice.text}</SettingsNotice>}
       <SectionCard title={t(key + "behavior")} icon={<Bot className="h-4 w-4" />}>
-        <SectionCardRow>
-          <div><div className="text-sm font-medium">{t(key + "autonomy")}</div>
-            <p className="mt-1 text-xs leading-relaxed text-text-secondary">{t(key + "autonomyHint")}</p></div>
-          <span className="text-xs text-text-secondary">{t(key + "automatic")}</span>
-        </SectionCardRow>
+        <div className="space-y-3 p-4">
+          <Select label={t(key+"approvalLabel")} value={approval??""} disabled={!approval||busy||!available}
+            options={["auto","confirm","observe"].map(value=>({value,label:t(key+"approvalMode."+value)}))}
+            onChange={value=>void run(async()=>{
+              const result=await put<{mode:ApprovalMode}>("/account/browser-policy",{mode:value});
+              setApproval(result.mode);setNotice({error:false,text:t(key+"approvalSaved")});
+            })} />
+          {approval&&<p className="text-xs leading-relaxed text-text-secondary">{t(key+"approvalHint."+approval)}</p>}
+          <p className="text-xs text-text-secondary">{t(key+"approvalScope")}</p>
+        </div>
       </SectionCard>
       <SectionCard title={t(key + "network")} icon={<Globe className="h-4 w-4" />}>
         <div className="space-y-3 p-4">
