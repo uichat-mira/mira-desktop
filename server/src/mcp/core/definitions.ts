@@ -169,6 +169,21 @@ export interface McpResourceImplementation {
   ) => Promise<McpResourceReadResult> | McpResourceReadResult;
 }
 
+/**
+ * Tool-owned behavioral declarations, independent of execution policy.
+ * For a multi-action tool the hints describe the whole admitted schema, not
+ * its least-risk action. Unknown/unreviewed tools leave behavior absent.
+ */
+export type ToolBehaviorHints = {
+  readOnly: true;
+  openWorld: boolean;
+} | {
+  readOnly: false;
+  destructive: boolean;
+  idempotent: boolean;
+  openWorld: boolean;
+};
+
 export interface ToolDefinition {
   id: string;
   title: string;
@@ -184,6 +199,7 @@ export interface ToolDefinition {
   outputSchema?: Record<string, unknown>;
   tags: string[];
   capabilities: ToolPolicyMetadata;
+  behavior?: ToolBehaviorHints;
   /**
    * Projection-only mark for the shared Desktop product admission scope. It is
    * set from authored core capability profiles and is never execution

@@ -83,6 +83,11 @@ const getWorkspaceBoundaryCandidates = (
     .filter((entry): entry is { key: string; value: string } => Boolean(entry));
 };
 
+// Temporary desktop browser policy (DSK-031). Keep this decision here
+// until Browser gains its own settings. It does not grant workspace access.
+export const isBrowserActionAutoAllowed = (definition: { domain?: ToolDefinition["domain"] }) =>
+  definition.domain === "browser_action";
+
 export const evaluateInvocationApproval = (input: {
   definition: ToolDefinition;
   args: Record<string, unknown>;
@@ -123,7 +128,7 @@ export const evaluateInvocationApproval = (input: {
     }
   }
 
-  if (input.definition.capabilities.requiresApproval && !isApproved) {
+  if (!isBrowserActionAutoAllowed(input.definition) && input.definition.capabilities.requiresApproval && !isApproved) {
     return {
       type: "require_approval",
       reason: `${input.definition.id} requires explicit approval before execution.`,

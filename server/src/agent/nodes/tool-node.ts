@@ -21,14 +21,11 @@ import {
   type EmitAgentExecutionNode,
 } from "../node-runtime";
 import type {
-  AgentEvidenceSummary,
   AgentObservation,
-  AgentRetrievalEvidence,
   AgentToolCallRequest,
   AgentToolExecutionResult,
   PendingToolCall,
 } from "../types";
-import type { CodebaseExploreToolResult } from "@/mcp/managed-codegraph/types";
 import { redactExternalMcpValue } from "@/mcp/external-redaction";
 
 const nowIso = () => new Date().toISOString();
@@ -143,40 +140,6 @@ const getDurationMs = (startedAt: string, finishedAt: string) => {
 
   return Math.max(0, endMs - startMs);
 };
-
-const isCodebaseExploreToolResult = (
-  value: unknown,
-): value is CodebaseExploreToolResult => {
-  if (!value || typeof value !== "object") {
-    return false;
-  }
-
-  const record = value as Record<string, unknown>;
-  return (
-    record.capabilityId === "codebase_explore" &&
-    record.plannerExposure === "controlled_tool_only" &&
-    typeof record.verifiedEvidenceInput === "object" &&
-    record.verifiedEvidenceInput !== null &&
-    typeof record.trace === "object" &&
-    record.trace !== null
-  );
-};
-
-const toCodebaseRetrievalEvidence = (
-  value: CodebaseExploreToolResult["verifiedEvidenceInput"],
-): AgentRetrievalEvidence => ({
-  query: value.query,
-  chunkCount: value.chunkCount,
-  chunks: value.chunks.map((chunk) => ({
-    chunkId: chunk.chunkId,
-    documentId: String(chunk.documentName),
-    documentName: chunk.documentName,
-    score: chunk.score,
-    content: chunk.content,
-  })),
-  summary: value.summary as AgentEvidenceSummary | undefined,
-  createdAt: value.createdAt,
-});
 
 const toHarnessApprovedInvocations = (
   approvedInvocations: AgentNodeState["approvedInvocations"],
@@ -552,17 +515,10 @@ export const toolNode = async (
       durationMs: durationMs ?? null,
     },
   });
-  const codebaseRetrieval =
-    pendingToolCall.toolId === "codebase_explore" &&
-    isCodebaseExploreToolResult(invocation.result) &&
-    invocation.result.verifiedEvidenceInput.chunkCount > 0
-      ? toCodebaseRetrievalEvidence(invocation.result.verifiedEvidenceInput)
-      : null;
   return {
     approvedInvocations: remainingApprovedInvocations,
     observations: [...(state.observations ?? []), observation],
     pendingEvidenceObservation: observation,
-    pendingRetrievalEvidence: codebaseRetrieval ?? undefined,
     pendingToolCall: undefined,
     lastToolExecution: executionRecord,
     pendingToolExecution: executionRecord,

@@ -1,6 +1,7 @@
 const { contextBridge, ipcRenderer } = require("electron");
 const path = require("path");
 const fs = require("fs");
+const { DESKTOP_BROWSER_CHANNELS } = require("./browser-host.cjs");
 
 function loadRuntimeConfig() {
   const candidates = [
@@ -50,15 +51,78 @@ contextBridge.exposeInMainWorld("cloudAccount", {
 
 contextBridge.exposeInMainWorld("desktopRuntime", desktopRuntime);
 
-contextBridge.exposeInMainWorld("desktopApi", {
-  platform: desktopRuntime.platform,
-  isPackaged: desktopRuntime.isPackaged,
-  backendUrl,
+contextBridge.exposeInMainWorld("desktopShell", {
+  openExternal: (url) => ipcRenderer.invoke("desktop:open-external", url),
 });
 
-contextBridge.exposeInMainWorld("electronAPI", {
-  send: (channel, data) => ipcRenderer.send(channel, data),
-  on: (channel, func) =>
-    ipcRenderer.on(channel, (event, ...args) => func(...args)),
-  invoke: (channel, data) => ipcRenderer.invoke(channel, data),
+contextBridge.exposeInMainWorld("desktopBrowser", {
+  acquire: (token) => ipcRenderer.invoke(DESKTOP_BROWSER_CHANNELS.acquire, token),
+  revoke: () => ipcRenderer.invoke(DESKTOP_BROWSER_CHANNELS.revoke),
+  clearProfile: (lease) => ipcRenderer.invoke(DESKTOP_BROWSER_CHANNELS.clearProfile, lease),
+  release: (lease) =>
+    ipcRenderer.invoke(DESKTOP_BROWSER_CHANNELS.release, lease),
+  navigate: (lease, url) =>
+    ipcRenderer.invoke(DESKTOP_BROWSER_CHANNELS.navigate, lease, url),
+  goBack: (lease) =>
+    ipcRenderer.invoke(DESKTOP_BROWSER_CHANNELS.back, lease),
+  goForward: (lease) =>
+    ipcRenderer.invoke(DESKTOP_BROWSER_CHANNELS.forward, lease),
+  reload: (lease) =>
+    ipcRenderer.invoke(DESKTOP_BROWSER_CHANNELS.reload, lease),
+  stop: (lease) => ipcRenderer.invoke(DESKTOP_BROWSER_CHANNELS.stop, lease),
+  present: (lease, bounds) =>
+    ipcRenderer.invoke(DESKTOP_BROWSER_CHANNELS.present, lease, bounds),
+  hide: (lease) =>
+    ipcRenderer.invoke(DESKTOP_BROWSER_CHANNELS.hide, lease),
+  getState: (lease) =>
+    ipcRenderer.invoke(DESKTOP_BROWSER_CHANNELS.getState, lease),
+  subscribe: (lease, callback) => {
+    if (typeof lease !== "string" || typeof callback !== "function") {
+      return () => {};
+    }
+    const listener = (_event, payload) => {
+      if (payload?.lease === lease) callback(payload.state);
+    };
+    ipcRenderer.on(DESKTOP_BROWSER_CHANNELS.state, listener);
+    return () =>
+      ipcRenderer.removeListener(DESKTOP_BROWSER_CHANNELS.state, listener);
+  },
+  onObservationQuery: (callback) => {
+    if (typeof callback !== "function") return () => {};
+    const listener = (_event, request) => {
+      if (typeof request?.id !== "string") return;
+      let result = null;
+      try { result = callback({ threadId: request.threadId, profileId: request.profileId, ...(request.createTab === true ? {createTab:true,expiresAt:request.expiresAt} : {}) }); } catch { /* fail closed */ }
+      ipcRenderer.send(DESKTOP_BROWSER_CHANNELS.observationReply, request.id, result);
+    };
+    ipcRenderer.on(DESKTOP_BROWSER_CHANNELS.observationQuery, listener);
+    return () => ipcRenderer.removeListener(DESKTOP_BROWSER_CHANNELS.observationQuery, listener);
+  },
+  onOpenRequested: (lease, callback) => {
+    if (typeof lease !== "string" || typeof callback !== "function") {
+      return () => {};
+    }
+    const listener = (_event, payload) => {
+      if (payload?.lease === lease && typeof payload.url === "string") {
+        callback(payload.url);
+      }
+    };
+    ipcRenderer.on(DESKTOP_BROWSER_CHANNELS.openRequested, listener);
+    return () =>
+      ipcRenderer.removeListener(
+        DESKTOP_BROWSER_CHANNELS.openRequested,
+        listener,
+      );
+  },
+});
+
+contextBridge.exposeInMainWorld("chujieNative", {
+  downloadBrowserExtension: () =>
+    ipcRenderer.invoke("desktop:download-browser-extension"),
+  installNativeMessagingHost: () =>
+    ipcRenderer.invoke("desktop:install-native-host"),
+  getNativeMessagingHostStatus: () =>
+    ipcRenderer.invoke("desktop:get-native-host-status"),
+  uninstallNativeMessagingHost: () =>
+    ipcRenderer.invoke("desktop:uninstall-native-host"),
 });

@@ -19,9 +19,6 @@ import microappsRoute, {
   type ComputerUseRuntimeRouteService,
   type ComfyUiStudioRouteService,
   type ImageGenerationRouteService,
-  type MailCenterRouteService,
-  type NewsHubRouteService,
-  type CodeGraphStudioRouteService,
   type TtsRouteService,
 } from "../index.js";
 
@@ -68,101 +65,6 @@ const imageGenerationService: ImageGenerationRouteService = {
   },
 };
 
-const mailCenterService: MailCenterRouteService = {
-  getOverview() {
-    return {
-      accounts: [],
-      selectedAccountId: null,
-      inbox: null,
-    };
-  },
-  getMessageDetail() {
-    throw new Error("not used in computer use route tests");
-  },
-  deleteAccount() {
-    throw new Error("not used in computer use route tests");
-  },
-  saveAccount() {
-    throw new Error("not used in computer use route tests");
-  },
-  async sendTestMail() {
-    throw new Error("not used in computer use route tests");
-  },
-  async syncInbox() {
-    throw new Error("not used in computer use route tests");
-  },
-};
-
-const newsHubService: NewsHubRouteService = {
-  async getOverview() {
-    return {
-      sources: [],
-      items: [],
-      total: 0,
-      generatedAt: "2026-07-06T12:00:00.000Z",
-    };
-  },
-  getConfig() {
-    return {
-      newsDataEnabled: false,
-      newsDataApiKey: "",
-      currentsEnabled: false,
-      currentsApiKey: "",
-      redditEnabled: false,
-      redditClientId: "",
-      redditClientSecret: "",
-      redditUserAgent: "UIChat-Mira-NewsHub/0.1",
-      redditSubreddits: "technology",
-      refreshTtlMinutes: 60,
-    };
-  },
-  updateConfig(input) {
-    return {
-      newsDataEnabled: input.newsDataEnabled ?? false,
-      newsDataApiKey: input.newsDataApiKey ?? "",
-      currentsEnabled: input.currentsEnabled ?? false,
-      currentsApiKey: input.currentsApiKey ?? "",
-      redditEnabled: input.redditEnabled ?? false,
-      redditClientId: input.redditClientId ?? "",
-      redditClientSecret: input.redditClientSecret ?? "",
-      redditUserAgent: input.redditUserAgent ?? "UIChat-Mira-NewsHub/0.1",
-      redditSubreddits: input.redditSubreddits ?? "technology",
-      refreshTtlMinutes: input.refreshTtlMinutes ?? 60,
-    };
-  },
-  async refresh() {
-    return {
-      startedAt: "2026-07-06T12:00:00.000Z",
-      finishedAt: "2026-07-06T12:00:01.000Z",
-      fetchedCount: 0,
-      insertedCount: 0,
-      updatedCount: 0,
-      skippedCount: 0,
-      ttlMinutes: 60,
-      sources: [],
-    };
-  },
-};
-
-const codeGraphStudioService: CodeGraphStudioRouteService = {
-  async getReport() {
-    return {
-      status: "stopped",
-      blockedReasons: [],
-      config: {
-        workspaceRoot: "/tmp/computer-use-routes",
-        appDataRoot: "",
-        appDataRootResolved: null,
-        logRoot: null,
-        indexRoot: null,
-        microAppEnabled: true,
-        agentCapabilityEnabled: false,
-      },
-      index: null,
-    };
-  },
-} as unknown as CodeGraphStudioRouteService;
-
 const ttsService = {
   async getOverview() {
     return { providers: [], recentJobs: [] };
@@ -184,9 +86,6 @@ const createApp = async (input: {
     imageGenerationService,
     comfyUiStudioService: {} as ComfyUiStudioRouteService,
     computerUseRuntimeService: input.computerUseRuntimeService,
-    mailCenterService,
-    newsHubService,
-    codeGraphStudioService,
     ttsService,
   });
   return app;

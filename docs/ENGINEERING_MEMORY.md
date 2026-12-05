@@ -213,13 +213,13 @@ Skill-private Runtime 不暴露给 Main Planner，也不能绕过 Parent 治理�
 ### Read
 
 ```text
-read_discover
+read
+list
+glob
 grep
-read_open
-codebase_explore
 ```
 
-旧 `read / read_list / read_locate / read_extract / read_slice` 是内部 primitive 或兼容面，不进入当前 Agent exposure。
+旧 `read_discover / read_open / read_list / read_locate / read_extract / read_slice` 是内部 primitive 或兼容面，不进入当前 Agent exposure。
 
 ### Edit
 
@@ -235,7 +235,6 @@ move
 ### Search
 
 - `web_search`：公共互联网，Tavily / SearXNG；
-- `news_search`：本地 News Hub 缓存。
 
 ### Terminal
 
@@ -248,7 +247,7 @@ move
 
 ### 扩展能力
 
-Managed Browser、Attached Browser、Mail、GitHub、External Expert 与 External MCP 可以按真实 availability 进入 public surface。
+Managed Browser、Attached Browser、Mail、GitHub 与 External MCP 可以按真实 availability 进入 public surface。
 
 ## 10. Tool Exposure 不变量
 
@@ -306,29 +305,9 @@ mcp:<serverId>:tool:<toolName>
 
 安装或连接不等于自动获得 Agent 权限。
 
-## 13. CodeGraph
+## 13. 代码探索
 
-Planner 只看见 `codebase_explore`。
-
-当前事实：
-
-- 工具稳定注册；
-- CodeGraph Studio 提供 provider/runtime config；
-- 当前 Agent workspace 拥有实际 runtime context；
-- 原生 query / explore / affected 留在 wrapper；
-- candidate 必须回 workspace source verification；
-- verified excerpts 才进入 retrieval Evidence；
-- provider 不可用时返回 structured degraded / fallback signal。
-
-当前 fallback 认知动作是：
-
-```text
-codebase_explore
-  -> grep / read_discover
-  -> read_open
-```
-
-CodeGraph 是代码理解加速器，不是第二个 Planner。
+AGT-074 已退役 CodeGraph；通用 list/glob/grep/read 提供文件定位、符号搜索与原始正文证据。
 
 ## 14. Skill 与 SubAgent
 

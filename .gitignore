@@ -60,3 +60,9 @@ server/app-meta.json
 # WorkBuddy local memory / state 垃圾腾讯 麻花疼死全家
 .workbuddy/*
 
+
+# Generated test reports: regenerate for the exact source revision, never commit stale snapshots.
+/desktop/test-report/
+/server/test-report/
+/server/client-coverage/
+/server/server-coverage/

@@ -66,6 +66,13 @@ UIChat Mira 是一个 **本地优先、桌面优先、多 Provider 的个人 AI 
 - 主项目提供统一开发、构建、校验和发布脚本；
 - 桌面端是当前主要产品形态。
 
+### Workbench 与原生 Browser（局部事实核对：2026-12-05）
+
+- Workbench 已有 Thread 关联的 Surface/Tab、Main-owned Electron WebContentsView Browser Host 和 Browser Chrome（P3）；Browser Preview 不提供原生网页替身。
+- P4.1 按本地账号实例隔离并持久保存 Browser Profile 的 Cookie/站点数据；P4.2 保存 Tab 的 URL/标题与布局 checkpoint；P4.3 提供导航/Native Carrier 失败恢复。网站登录期限不保证，恢复 Tab 不等于恢复 DOM、表单、JS heap 或 Agent 任务。
+- **未交付**：Agent 对内置 Browser Target 的 Observe/Interact、人类与 AI 的控制权交接。现有 Chrome 触界/managed/attached browser tools 是独立的既有路径，不代表内置触界已实现。
+- 新的「触界浏览器」方向：供 Mira 工作、人类可介入的第一方网页环境；这属于 P5 规划而不是本节已经成立的产品能力。方向与接力见 [[architecture/chujie-browser-p5-direction]]，工程实现真相见 [[architecture/README]]。
+
 ### Chat 与 Provider
 
 完整事实见 [[PROVIDER_CURRENT_TRUTH]]。
@@ -196,11 +203,11 @@ UIChat Mira 是一个 **本地优先、桌面优先、多 Provider 的个人 AI 
 当前已经成立：
 
 - Harness 是 registry、公共面、暴露、边界、审批、执行、结果和审计控制平面；
-- 公共 Read 面是 `read_discover / grep / read_open / codebase_explore`；
+- 公共 Read 面是 `read / list / glob / grep`；
 - 公共 Edit 面是 canonical `write / edit / delete / move`，四者统一经过 File Mutation Runtime；旧本地 mutation wrapper/runtime 已退出可执行 registry；
-- Search 区分公共互联网 `web_search` 与本地 News Hub `news_search`；
+- Search 使用公共互联网 `web_search`；本地观澜已退役；
 - `terminal` 是完整 host shell / PTY runtime，不是强隔离 sandbox；
-- Managed Browser、Attached Browser、Mail、GitHub、问策和 External MCP 可以按真实 availability 进入工具面；
+- Managed Browser、Attached Browser、GitHub 和 External MCP 可以按真实 availability 进入工具面；
 - Harness authority+readiness envelope 在 <=20 时全部作为 compact metadata catalog discoverable（无需 Tool Search），Planner 只对 Progressive Resolution 选中的 capability 的 Tool 披露 full schema，并受默认 8 步 disclosure budget 约束；<=20 与 >20 都运行 exact/structural/lexical 的确定性 selection，只有 genuine ambiguity 才复用一次 bounded cheap semantic Resolver，候选列表只保留给 trace/metadata，metadata-only Tool 不作为 callable Planner Tool；
 - Mira 以 MCP Host 为主，external MCP 必须 connected、discovered、显式 Agent Access、approval 后执行；
 - `delegate_task` 属于 Agent Runtime，不是普通 Harness Tool；
@@ -254,14 +261,13 @@ MicroApps Hub
 当前已经成立：
 
 - 设置页 MicroApps Hub 是宽产品入口，包含 Studio、领域 Runtime、Skill、Tool / MCP 集成和外部连接；
-- strict `MicroAppDefinition` registry 当前有七种 definition；
+- strict `MicroAppDefinition` registry 当前有五种 definition；
 - 只有 `knowledge_query` 完成统一 external AccessPoint invoke，并且只支持 `wecom.smart_robot`；
-- Image Generation、Computer Use、TTS、News Hub、CodeGraph 与智识进化库都有各自 Studio / service，但统一 MicroApp invoke 仍为 Studio-only 或未实现；
-- Mail Center、文枢、GitHub 和问策在产品中心有真实能力，但不属于当前七种 strict definition；
+- Image Generation、Computer Use、TTS 与智识进化库都有各自 Studio / service，但统一 MicroApp invoke 仍为 Studio-only 或未实现；
+- 文枢和 GitHub 在产品中心有真实能力，但不属于当前五种 strict definition；
 - Image Generation 已有任务、实时进度、Artifact、Provider / ComfyUI；
 - Computer Use 已有 managed browser、持久任务与 Evidence、模型执行器、审批和 Browser tools；
 - TTS 已有 Windows、Piper、GPT-SoVITS 与 API Provider；
-- News Hub 与 Mail Center 分别通过 `news_search` 与 `mail_query` 进入 Agent 工具面；
 - 文枢通过 Skill-owned execution 与 private Runtime 工作；
 - GitHub 通过连接入口和四领域 Harness tools 工作；
 - Notion、智识进化库等能力仍需按部分实现或实验状态单独说明。
@@ -300,7 +306,6 @@ MicroApps Hub
 - “已经完成通用长期记忆系统”；
 - “已经完成强隔离 Sandbox”；
 - “Terminal 只能在 workspace 内执行”；
-- “CodeGraph 仍只是文档计划”；
 - “external MCP 安装后自动获得 Agent Access”；
 - “手机端、服务器端和网页端已经是正式交付形态”；
 - “文档里写过的计划就是产品承诺”。

@@ -13,4 +13,5 @@ export type UChatMessageExtensionProps = {
 export type UChatThreadSlots = {
   MessageExtensions?: ComponentType<UChatMessageExtensionProps>;
   ComposerTools?: ComponentType;
+  HeaderCorner?: ComponentType;
 };

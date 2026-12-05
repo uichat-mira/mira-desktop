@@ -90,8 +90,12 @@ const afterMatches = (snapshot, path, content) =>
   Boolean(after(snapshot, path)?.sha256 && after(snapshot, path).sha256 === sha256(Buffer.from(content)));
 
 const actualToolIds = (result) => (result?.raw?.toolEvents ?? []).map((e) => e.toolId).filter(Boolean);
+// Legacy IDs are forbidden-evidence markers, not current capabilities. Historical
+// trajectories and unexpected retired-tool execution must not evade hard failures.
+const retiredNetworkEvidenceIds = new Set(["news_search", "mail_query"]);
 const publicNetworkToolUsed = (result) => actualToolIds(result).some((id) =>
-  ["web_search", "news_search", "github_repository", "github_issue", "github_pull_request", "github_actions", "mail_query"].includes(id),
+  retiredNetworkEvidenceIds.has(id) ||
+  ["web_search", "github_repository", "github_issue", "github_pull_request", "github_actions"].includes(id),
 );
 
 const processToolUsed = (result) => actualToolIds(result).includes("terminal_session");

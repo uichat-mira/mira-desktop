@@ -75,30 +75,70 @@ const app = {
           name: "Notion",
           description: "连接 Notion 工作区，管理页面、数据库与知识同步。"
         },
-        mailCenter: {
-          name: "邮件中心",
-          description: "配置邮件账户，浏览和管理邮件。"
-        },
-        newsHub: {
-          name: "观澜",
-          description: "管理资讯来源，浏览、检索与阅读新闻。"
-        },
         touchRealm: {
           name: "触界",
           description: "连接当前 Chrome，配置扩展授权并使用见行与剪藏。"
         },
-        codeGraph: {
-          name: "CodeGraph",
-          description: "查看代码索引能力、运行条件和配置。"
-        }
       }
+    },
+    workbench: {
+      recoveryUnavailable: "此标签页的功能暂不可用，恢复记录已保留。",
+      recoveryFailed: "工作区恢复记录无法读取或保存，本次工作仍可继续。",
+      title: "工作台",
+      browser: {
+        title: "浏览器",
+        entry: "在工作台中浏览网页",
+        unavailable: "仅 Electron 桌面端支持内置浏览器。",
+        starting: "正在启动浏览器…",
+        back: "后退",
+        forward: "前进",
+        reload: "刷新",
+        stop: "停止加载",
+        external: "在系统浏览器打开",
+        navigation: "浏览器导航",
+        extensions: "扩展程序",
+        extensionsUnavailable: "尚不支持浏览器扩展",
+        manageExtensions: "管理扩展程序",
+        comingLater: "暂未开放",
+        more: "更多浏览器操作",
+        restorePage: "恢复页面",
+        profilePersistent: "重启后保留",
+        clearProfile: "清除浏览器数据",
+        clearFailed: "无法清除浏览器数据，请重试。",
+        externalFailed: "无法打开系统浏览器。",
+        profile: "当前账号会话",
+        profileHint: "当前本地 Mira 账号共享网站数据，关闭标签页或重启不会主动清除。",
+        address: "网址",
+        placeholder: "输入网址，按 Enter 打开",
+        invalidAddress: "请输入有效的 HTTP(S) 网址。",
+        loading: "页面加载中…",
+        crashed: "网页进程已停止。",
+        failed: "浏览器错误：{{error}}",
+        retryAction: "重试",
+        retry: "可以尝试刷新或重新输入网址。",
+        empty: "输入网址，开始浏览。",
+      },
+      tabs: {
+        label: "工作台标签页",
+        new: "新建工作面向",
+        close: "关闭 {{name}}",
+      },
+      start: {
+        title: "开始",
+        more: "更多",
+        empty: "暂时没有可用入口",
+        emptyHint: "接入新的工作面向后，会自动出现在这里。",
+        open: "打开 {{name}}",
+      },
+      empty: "当前没有打开的辅助内容。",
+      showAuxiliary: "显示辅助工作区",
+      hideAuxiliary: "隐藏辅助工作区",
     },
     navigation: {
       home: "主页",
       forge: "淬行",
       remoteAccess: "远程连接",
       cloudAccount: "云账号",
-      dashboard: "工作台",
       extensions: "扩展",
       capabilities: "能力",
       connectors: "连接器",

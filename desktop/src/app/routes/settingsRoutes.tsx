@@ -23,10 +23,7 @@ import MicroAppsSettings from "@/features/Settings/pages/MicroApps/index";
 import MicroAppDetailPage from "@/features/Settings/pages/MicroApps/Detail";
 import ImageGenerationStudioPage from "@/features/Settings/pages/MicroApps/ImageGeneration";
 import ComputerUseDebuggerPage from "@/features/Settings/pages/MicroApps/ComputerUse";
-import MailCenterPage from "@/features/Settings/pages/MicroApps/MailCenter";
-import NewsHubPage from "@/features/Settings/pages/MicroApps/NewsHub";
 import TtsStudioPage from "@/features/Settings/pages/MicroApps/Tts";
-import CodeGraphStudioPage from "@/features/Settings/pages/MicroApps/CodeGraph";
 import EvolvingKnowledgeStudioPage from "@/features/Settings/pages/MicroApps/EvolvingKnowledge";
 import NotionMicroAppPage from "@/features/Settings/pages/MicroApps/Notion";
 import GitHubMicroAppPage from "@/features/Settings/pages/MicroApps/GitHub";
@@ -130,10 +127,6 @@ const settingsRouteTree: SettingsRouteConfig[] = [
         element: <MicroAppDetailPage />,
       },
       {
-        path: "news-hub",
-        element: <NewsHubPage />,
-      },
-      {
         path: "image-generation-studio",
         element: <ImageGenerationStudioPage />,
       },
@@ -146,16 +139,8 @@ const settingsRouteTree: SettingsRouteConfig[] = [
         element: <JianXingPage />,
       },
       {
-        path: "mail-center",
-        element: <MailCenterPage />,
-      },
-      {
         path: "tts-studio",
         element: <TtsStudioPage />,
-      },
-      {
-        path: "codegraph-studio",
-        element: <CodeGraphStudioPage />,
       },
       {
         path: "evolving-knowledge-studio",

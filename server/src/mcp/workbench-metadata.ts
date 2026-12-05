@@ -39,12 +39,6 @@ const DOMAIN_METADATA: Record<string, WorkbenchPresentation> = {
     groupOrder: 50,
     icon: "github",
   },
-  external_expert: {
-    groupLabel: "问策",
-    groupDescription: "向已连接的外部专家请求第二意见。",
-    groupOrder: 70,
-    icon: "external-expert",
-  },
 };
 
 type WorkbenchCase = NonNullable<
@@ -147,7 +141,6 @@ const DEFAULT_ARGS: Record<string, Record<string, unknown>> = {
   apply_patch: { patchText: "*** Begin Patch\n*** End Patch\n" },
   web_search: { queries: [""] },
   web_fetch: { url: "" },
-  news_search: { query: "" },
   github_repository: {
     operation: "get",
     repository: "owner/repository",

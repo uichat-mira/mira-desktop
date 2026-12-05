@@ -36,6 +36,7 @@ export const writeTool: ToolImplementation = {
     },
     outputSchema: { type: "object" },
     tags: ["workspace", "edit", "write", "file"],
+    behavior: { readOnly: false, destructive: true, idempotent: false, openWorld: false },
     capabilities: {
       sideEffect: "local-write",
       requiresApproval: true,

@@ -30,6 +30,7 @@ export const applyPatchTool: ToolImplementation = {
     },
     outputSchema: { type: "object" },
     tags: ["workspace", "edit", "patch", "apply_patch", "multi-file"],
+    behavior: { readOnly: false, destructive: true, idempotent: false, openWorld: false },
     capabilities: {
       sideEffect: "local-write",
       requiresApproval: true,

@@ -1,0 +1,767 @@
+"use strict";
+
+const assert = require("node:assert/strict");
+const { EventEmitter } = require("node:events");
+const test = require("node:test");
+
+const {
+  DESKTOP_BROWSER_CHANNELS,
+  attachDesktopBrowserIpc,
+  createDesktopBrowserHost,
+  parseBrowserUrl,
+} = require("./browser-host.cjs");
+
+const ownerA = "10000000-0000-4000-8000-000000000001";
+const ownerB = "10000000-0000-4000-8000-000000000002";
+
+class FakeSession extends EventEmitter {
+  cleared = 0;
+  async clearData() { this.cleared += 1; }
+  async closeAllConnections() {}
+  async clearAuthCache() {}
+  flushStorageData() {}
+  permissionCheckHandler = undefined;
+  permissionRequestHandler = undefined;
+
+  setPermissionCheckHandler(handler) {
+    this.permissionCheckHandler = handler;
+  }
+
+  setPermissionRequestHandler(handler) {
+    this.permissionRequestHandler = handler;
+  }
+}
+
+class FakeWebContents extends EventEmitter {
+  constructor() {
+    super();
+    this.url = "about:blank";
+    this.title = "";
+    this.loading = false;
+    this.destroyed = false;
+    this.loaded = [];
+    this.reloadCalls = 0;
+    this.stopCalls = 0;
+    this.windowOpenHandler = null;
+    this.backCalls = 0;
+    this.forwardCalls = 0;
+    this.canBack = false;
+    this.canForward = false;
+    this.navigationHistory = {
+      canGoBack: () => this.canBack,
+      canGoForward: () => this.canForward,
+      goBack: () => {
+        this.backCalls += 1;
+      },
+      goForward: () => {
+        this.forwardCalls += 1;
+      },
+    };
+  }
+
+  setWindowOpenHandler(handler) {
+    this.windowOpenHandler = handler;
+  }
+
+  getURL() {
+    return this.url;
+  }
+
+  getTitle() {
+    return this.title;
+  }
+
+  isLoading() {
+    return this.loading;
+  }
+
+  isDestroyed() {
+    return this.destroyed;
+  }
+
+  loadURL(url) {
+    this.loaded.push(url);
+    this.url = url;
+    return Promise.resolve();
+  }
+
+  reload() {
+    this.reloadCalls += 1;
+  }
+
+  stop() {
+    this.stopCalls += 1;
+    this.loading = false;
+    this.emit("did-fail-load", {}, -3, "ERR_ABORTED", this.url, true);
+    this.emit("did-stop-loading");
+  }
+
+  close() {
+    if (this.destroyed) return;
+    this.destroyed = true;
+    this.emit("destroyed");
+  }
+}
+
+class FakeWebContentsView {
+  static instances = [];
+
+  constructor(options) {
+    this.options = options;
+    this.webContents = new FakeWebContents();
+    this.bounds = null;
+    this.visible = false;
+    FakeWebContentsView.instances.push(this);
+  }
+
+  setBounds(bounds) {
+    this.bounds = { ...bounds };
+  }
+
+  getBounds() {
+    return this.bounds;
+  }
+
+  setVisible(visible) {
+    this.visible = visible;
+  }
+
+  getVisible() {
+    return this.visible;
+  }
+}
+
+function createFakeParentView() {
+  const children = [];
+  return {
+    children,
+    addCalls: 0,
+    removeCalls: 0,
+    addChildView(view) {
+      this.addCalls += 1;
+      const index = children.indexOf(view);
+      if (index >= 0) children.splice(index, 1);
+      children.push(view);
+    },
+    removeChildView(view) {
+      this.removeCalls += 1;
+      const index = children.indexOf(view);
+      if (index >= 0) children.splice(index, 1);
+    },
+  };
+}
+
+function createHarness({ applicationUrl = "http://127.0.0.1:5757/chat" } = {}) {
+  FakeWebContentsView.instances = [];
+  const profileSession = new FakeSession();
+  const profileSessions = new Map();
+  const partitions = [];
+  const session = {
+    fromPartition(partition) {
+      partitions.push(partition);
+      if (!profileSessions.has(partition)) profileSessions.set(partition, profileSessions.size ? new FakeSession() : profileSession);
+      return profileSessions.get(partition);
+    },
+  };
+  const ids = ["lease-uuid-1", "lease-uuid-2", "lease-uuid-3", "lease-uuid-4", "lease-uuid-5", "lease-uuid-6"];
+  const emitted = [];
+  const host = createDesktopBrowserHost({
+    WebContentsView: FakeWebContentsView,
+    session,
+    getApplicationUrl: () => applicationUrl,
+    emit: (channel, payload) => emitted.push({ channel, payload }),
+    randomUUID: () => ids.shift() ?? "fallback-uuid",
+  });
+
+  return {
+    host,
+    profileSession,
+    profileSessions,
+    partitions,
+    emitted,
+    latestView: () => FakeWebContentsView.instances.at(-1),
+  };
+}
+
+test("browser URL policy allows only credential-free HTTP(S) outside the app origin", () => {
+  assert.equal(
+    parseBrowserUrl("https://example.com/a", "http://127.0.0.1:5757/chat"),
+    "https://example.com/a",
+  );
+  assert.equal(
+    parseBrowserUrl("http://127.0.0.1:8888/health", "http://127.0.0.1:5757"),
+    "http://127.0.0.1:8888/health",
+  );
+  assert.equal(parseBrowserUrl("file:///tmp/demo", ""), null);
+  assert.equal(parseBrowserUrl("javascript:alert(1)", ""), null);
+  assert.equal(parseBrowserUrl("https://user:pass@example.com", ""), null);
+  assert.equal(
+    parseBrowserUrl(
+      "http://127.0.0.1:5757/settings",
+      "http://127.0.0.1:5757/chat",
+    ),
+    null,
+  );
+});
+
+test("acquire creates a Main-owned secure WebContentsView and exposes no partition/native id", () => {
+  const { host, profileSession, partitions, latestView } = createHarness();
+  const reservation = host.acquire(ownerA);
+  const view = latestView();
+
+  assert.deepEqual(Object.keys(reservation).sort(), [
+    "lease",
+    "profileId",
+    "state",
+  ]);
+  assert.equal(reservation.lease, "mira-browser:lease-uuid-1");
+  assert.equal(reservation.profileId, "default");
+  assert.equal(reservation.state.url, null);
+
+  assert.equal(partitions.length, 1);
+  assert.equal(partitions[0], `persist:mira-browser-v1-user-${ownerA}`);
+
+  assert.deepEqual(view.options.webPreferences, {
+    partition: partitions[0],
+    sandbox: true,
+    contextIsolation: true,
+    nodeIntegration: false,
+    webSecurity: true,
+    allowRunningInsecureContent: false,
+    experimentalFeatures: false,
+    webviewTag: false,
+  });
+
+  assert.equal(profileSession.permissionCheckHandler(null, "notifications"), false);
+  let permissionResult = true;
+  profileSession.permissionRequestHandler(
+    view.webContents,
+    "media",
+    (allowed) => {
+      permissionResult = allowed;
+    },
+  );
+  assert.equal(permissionResult, false);
+
+  let downloadPrevented = false;
+  profileSession.emit("will-download", {
+    preventDefault() {
+      downloadPrevented = true;
+    },
+  });
+  assert.equal(downloadPrevented, true);
+
+  host.dispose();
+});
+
+test("presentation attaches, hides without destroying, and releases terminally", () => {
+  const { host, latestView } = createHarness();
+  const { lease } = host.acquire(ownerA);
+  const view = latestView();
+  const parent = createFakeParentView();
+
+  assert.throws(
+    () => host.present(lease, { x: -1, y: 0, width: 100, height: 100 }, parent),
+    /Invalid browser presentation bounds/,
+  );
+  assert.equal(parent.children.length, 0);
+
+  assert.equal(
+    host.present(
+      lease,
+      { x: 10.4, y: 20.6, width: 640.2, height: 480.8 },
+      parent,
+    ),
+    true,
+  );
+  assert.deepEqual(view.getBounds(), {
+    x: 10,
+    y: 21,
+    width: 640,
+    height: 481,
+  });
+  assert.equal(view.getVisible(), true);
+  assert.deepEqual(parent.children, [view]);
+
+  assert.equal(host.hide(lease), true);
+  assert.equal(view.getVisible(), false);
+  assert.deepEqual(parent.children, [view]);
+  assert.equal(view.webContents.destroyed, false);
+
+  assert.equal(
+    host.present(lease, { x: 20, y: 30, width: 320, height: 240 }, parent),
+    true,
+  );
+  assert.equal(view.getVisible(), true);
+  assert.equal(parent.addCalls, 2);
+
+  assert.equal(host.release(lease), true);
+  assert.equal(parent.children.length, 0);
+  assert.equal(parent.removeCalls, 1);
+  assert.equal(view.webContents.destroyed, true);
+});
+
+test("terminal release still closes WebContents when parent detach throws", () => {
+  const { host, latestView } = createHarness();
+  const { lease } = host.acquire(ownerA);
+  const view = latestView();
+  const parent = {
+    addChildView() {},
+    removeChildView() {
+      throw new Error("parent destroyed");
+    },
+  };
+
+  host.present(
+    lease,
+    { x: 10, y: 20, width: 320, height: 240 },
+    parent,
+  );
+
+  assert.throws(() => host.release(lease), /parent destroyed/);
+  assert.equal(view.webContents.destroyed, true);
+  assert.throws(() => host.getState(lease), /Invalid browser lease/);
+});
+
+test("host disposal revokes every lease and removes profile security handlers", () => {
+  const { host, profileSession, latestView } = createHarness();
+  const first = host.acquire(ownerA);
+  const firstContents = latestView().webContents;
+  const second = host.acquire(ownerA);
+  const secondContents = latestView().webContents;
+
+  assert.equal(profileSession.listenerCount("will-download"), 1);
+  assert.equal(typeof profileSession.permissionCheckHandler, "function");
+  assert.equal(typeof profileSession.permissionRequestHandler, "function");
+
+  host.dispose();
+
+  assert.equal(firstContents.destroyed, true);
+  assert.equal(secondContents.destroyed, true);
+  assert.throws(() => host.getState(first.lease), /Invalid browser lease/);
+  assert.throws(() => host.getState(second.lease), /Invalid browser lease/);
+  assert.equal(profileSession.permissionCheckHandler, null);
+  assert.equal(profileSession.permissionRequestHandler, null);
+  assert.equal(profileSession.listenerCount("will-download"), 0);
+});
+
+test("lease-scoped navigation revalidates targets in Main and uses navigationHistory", () => {
+  const { host, latestView } = createHarness();
+  const { lease } = host.acquire(ownerA);
+  const contents = latestView().webContents;
+
+  assert.throws(
+    () => host.navigate(lease, "file:///tmp/demo"),
+    /not allowed/,
+  );
+  assert.throws(
+    () => host.navigate(lease, "https://user:pass@example.com"),
+    /not allowed/,
+  );
+  assert.throws(
+    () => host.navigate(lease, "http://127.0.0.1:5757/settings"),
+    /not allowed/,
+  );
+
+  assert.equal(host.navigate(lease, "https://example.com/path"), true);
+  assert.deepEqual(contents.loaded, ["https://example.com/path"]);
+
+  assert.equal(host.goBack(lease), false);
+  contents.canBack = true;
+  assert.equal(host.goBack(lease), true);
+  assert.equal(contents.backCalls, 1);
+
+  assert.equal(host.goForward(lease), false);
+  contents.canForward = true;
+  assert.equal(host.goForward(lease), true);
+  assert.equal(contents.forwardCalls, 1);
+
+  assert.equal(host.reload(lease), true);
+  assert.equal(contents.reloadCalls, 1);
+  assert.equal(host.stop(lease), false);
+  contents.loading = true;
+  assert.equal(host.stop(lease), true);
+  assert.equal(contents.stopCalls, 1);
+  assert.equal(host.getState(lease).error, undefined);
+
+  host.release(lease);
+  assert.throws(() => host.getState(lease), /Invalid browser lease/);
+});
+
+test("popup and page navigation policy fail closed while approved popup becomes a scoped request", () => {
+  const { host, latestView, emitted } = createHarness();
+  const { lease } = host.acquire(ownerA);
+  const contents = latestView().webContents;
+
+  assert.deepEqual(
+    contents.windowOpenHandler({ url: "https://example.com/new" }),
+    { action: "deny" },
+  );
+  assert.deepEqual(emitted.at(-1), {
+    channel: DESKTOP_BROWSER_CHANNELS.openRequested,
+    payload: {
+      lease,
+      url: "https://example.com/new",
+    },
+  });
+
+  const eventCount = emitted.length;
+  assert.deepEqual(
+    contents.windowOpenHandler({ url: "file:///tmp/demo" }),
+    { action: "deny" },
+  );
+  assert.equal(emitted.length, eventCount);
+
+  let blocked = false;
+  contents.emit("will-navigate", {
+    url: "javascript:alert(1)",
+    isMainFrame: true,
+    isSameDocument: false,
+    preventDefault() {
+      blocked = true;
+    },
+  });
+  assert.equal(blocked, true);
+  assert.equal(emitted.at(-1).channel, DESKTOP_BROWSER_CHANNELS.state);
+  assert.equal(emitted.at(-1).payload.state.error.code, "blocked");
+
+  blocked = false;
+  contents.emit("will-navigate", {
+    url: "https://example.org/",
+    isMainFrame: true,
+    isSameDocument: false,
+    preventDefault() {
+      blocked = true;
+    },
+  });
+  assert.equal(blocked, false);
+
+  let redirected = false;
+  contents.emit("will-redirect", {
+    url: "http://127.0.0.1:5757/internal",
+    isMainFrame: true,
+    isSameDocument: false,
+    preventDefault() {
+      redirected = true;
+    },
+  });
+  assert.equal(redirected, true);
+});
+
+test("browser state events stay display-safe and report load/crash diagnostics", () => {
+  const { host, latestView, emitted } = createHarness();
+  const { lease } = host.acquire(ownerA);
+  const contents = latestView().webContents;
+
+  contents.url = "https://example.com/";
+  contents.title = "Example";
+  contents.loading = false;
+  contents.canBack = true;
+  contents.emit("did-navigate");
+
+  const navigationEvent = emitted.at(-1);
+  assert.equal(navigationEvent.channel, DESKTOP_BROWSER_CHANNELS.state);
+  assert.deepEqual(navigationEvent.payload, {
+    lease,
+    state: {
+      url: "https://example.com/",
+      title: "Example",
+      loading: false,
+      canGoBack: true,
+      canGoForward: false,
+      crashed: false,
+      error: undefined,
+    },
+  });
+  assert.equal("webContentsId" in navigationEvent.payload.state, false);
+  assert.equal("partition" in navigationEvent.payload.state, false);
+
+  contents.emit(
+    "did-fail-load",
+    {},
+    -105,
+    "NAME_NOT_RESOLVED",
+    "https://missing.invalid/",
+    true,
+  );
+  assert.deepEqual(emitted.at(-1).payload.state.error, {
+    code: -105,
+    description: "NAME_NOT_RESOLVED",
+    url: "https://missing.invalid/",
+  });
+
+  contents.emit("did-stop-loading");
+  assert.deepEqual(emitted.at(-1).payload.state.error, {
+    code: -105,
+    description: "NAME_NOT_RESOLVED",
+    url: "https://missing.invalid/",
+  });
+  contents.emit("page-title-updated");
+  assert.deepEqual(emitted.at(-1).payload.state.error, {
+    code: -105,
+    description: "NAME_NOT_RESOLVED",
+    url: "https://missing.invalid/",
+  });
+
+  contents.emit("did-start-loading");
+  assert.equal(emitted.at(-1).payload.state.error, undefined);
+
+  contents.emit("render-process-gone", {}, { reason: "crashed" });
+  assert.equal(emitted.at(-1).payload.state.crashed, true);
+  assert.equal(emitted.at(-1).payload.state.error.code, "renderer-gone");
+});
+
+test("HTTP auth is explicitly cancelled and release closes without beforeunload veto", () => {
+  const { host, latestView } = createHarness();
+  const { lease } = host.acquire(ownerA);
+  const contents = latestView().webContents;
+
+  let prevented = false;
+  let callbackArgs = null;
+  contents.emit(
+    "login",
+    {
+      preventDefault() {
+        prevented = true;
+      },
+    },
+    {},
+    {},
+    (...args) => {
+      callbackArgs = args;
+    },
+  );
+
+  assert.equal(prevented, true);
+  assert.deepEqual(callbackArgs, []);
+
+  host.release(lease);
+  assert.equal(contents.destroyed, true);
+});
+
+test("IPC handlers accept only Mira's current main renderer", async () => {
+  const handlers = new Map();
+  const removed = [];
+  const ipcMain = {
+    handle(channel, handler) {
+      handlers.set(channel, handler);
+    },
+    removeHandler(channel) {
+      handlers.delete(channel);
+      removed.push(channel);
+    },
+  };
+
+  const trustedSender = {};
+  const contentView = createFakeParentView();
+  const mainWindow = {
+    webContents: trustedSender,
+    contentView,
+    isDestroyed: () => false,
+  };
+  const calls = [];
+  const host = {
+    getScopeRevision: () => 0,
+    acquire(owner) {
+      calls.push(["acquire", owner]);
+      return { lease: "lease" };
+    },
+    release(lease) {
+      calls.push(["release", lease]);
+      return true;
+    },
+    navigate(lease, url) {
+      calls.push(["navigate", lease, url]);
+      return true;
+    },
+    goBack(lease) {
+      calls.push(["back", lease]);
+      return true;
+    },
+    goForward(lease) {
+      calls.push(["forward", lease]);
+      return true;
+    },
+    reload(lease) {
+      calls.push(["reload", lease]);
+      return true;
+    },
+    stop(lease) { calls.push(["stop", lease]); return true; },
+    present(lease, bounds, parentView) {
+      calls.push(["present", lease, bounds, parentView]);
+      return true;
+    },
+    hide(lease) {
+      calls.push(["hide", lease]);
+      return true;
+    },
+    getState(lease) {
+      calls.push(["state", lease]);
+      return { url: null };
+    },
+  };
+
+  const bridge = attachDesktopBrowserIpc({
+    ipcMain,
+    host,
+    getMainWindow: () => mainWindow,
+    verifyLocalOwner: async (token) => { assert.equal(token, "local-token"); return ownerA; },
+  });
+
+  await assert.rejects(
+    () =>
+      handlers.get(DESKTOP_BROWSER_CHANNELS.acquire)({
+        sender: {},
+      }, "local-token"),
+    /only available to Mira's main window/,
+  );
+
+  assert.deepEqual(
+    await handlers.get(DESKTOP_BROWSER_CHANNELS.acquire)({
+      sender: trustedSender,
+    }, "local-token"),
+    { lease: "lease" },
+  );
+  handlers.get(DESKTOP_BROWSER_CHANNELS.navigate)(
+    { sender: trustedSender },
+    "lease",
+    "https://example.com",
+  );
+  handlers.get(DESKTOP_BROWSER_CHANNELS.stop)({ sender: trustedSender }, "lease");
+  handlers.get(DESKTOP_BROWSER_CHANNELS.present)(
+    { sender: trustedSender },
+    "lease",
+    { x: 1, y: 2, width: 300, height: 200 },
+  );
+  handlers.get(DESKTOP_BROWSER_CHANNELS.hide)(
+    { sender: trustedSender },
+    "lease",
+  );
+  assert.deepEqual(calls, [
+    ["acquire", ownerA],
+    ["navigate", "lease", "https://example.com"],
+    ["stop", "lease"],
+    [
+      "present",
+      "lease",
+      { x: 1, y: 2, width: 300, height: 200 },
+      contentView,
+    ],
+    ["hide", "lease"],
+  ]);
+
+  bridge.dispose();
+  assert.equal(handlers.size, 0);
+  assert.equal(removed.includes(DESKTOP_BROWSER_CHANNELS.acquire), true);
+});
+
+test("account partitions are stable across releases, isolated, and cleared only explicitly", async () => {
+  const { host, profileSession, profileSessions, partitions, latestView } = createHarness();
+  assert.throws(() => host.acquire("invalid"), /Verified local Mira account/);
+  const a = host.acquire(ownerA);
+  const aView = latestView();
+  host.releaseAll();
+  assert.equal(aView.webContents.destroyed, true);
+  assert.throws(() => host.getState(a.lease), /Invalid browser lease/);
+  const b = host.acquire(ownerB);
+  const bView = latestView();
+  assert.notEqual(partitions[0], partitions[1]);
+  const bSession = profileSessions.get(partitions[1]);
+  const a2 = host.acquire(ownerA);
+  assert.equal(bView.webContents.destroyed, true);
+  assert.throws(() => host.getState(b.lease), /Invalid browser lease/);
+  assert.equal(latestView().options.webPreferences.partition, partitions[0]);
+  assert.equal(partitions.length, 2);
+  const pendingClear = host.clearProfile(a2.lease);
+  assert.throws(() => host.acquire(ownerA), /being cleared/);
+  await pendingClear;
+  assert.equal(profileSession.cleared, 1);
+  assert.equal(bSession.cleared, 0);
+  assert.throws(() => host.getState(a2.lease), /Invalid browser lease/);
+  host.dispose();
+});
+
+test("pending acquisition cannot survive account revocation or renderer navigation", async () => {
+  const { host } = createHarness();
+  const handlers = new Map();
+  const sender = {};
+  const window = { webContents: sender };
+  let resolve;
+  attachDesktopBrowserIpc({
+    ipcMain: { handle: (channel, handler) => handlers.set(channel, handler) },
+    host,
+    getMainWindow: () => window,
+    verifyLocalOwner: () => new Promise((done) => { resolve = done; }),
+  });
+  const pending = handlers.get(DESKTOP_BROWSER_CHANNELS.acquire)({ sender }, "local-token");
+  handlers.get(DESKTOP_BROWSER_CHANNELS.revoke)({ sender });
+  resolve(ownerA);
+  await assert.rejects(pending, /Browser account changed/);
+  host.dispose();
+});
+
+test("unexpected destruction detaches the dead view and revokes only its lease", () => {
+  const { host, latestView, emitted } = createHarness();
+  const { lease } = host.acquire(ownerA);
+  const view = latestView();
+  const parent = createFakeParentView();
+  host.present(lease, { x: 0, y: 0, width: 400, height: 600 }, parent);
+  const other = host.acquire(ownerA);
+  const contents = view.webContents;
+  view.webContents = null; // Electron can clear the reference before emitting destroyed.
+  contents.close();
+  assert.deepEqual(parent.children, []);
+  assert.equal(emitted.at(-1).payload.state.error.code, "destroyed");
+  const eventCount = emitted.length;
+  contents.emit("did-stop-loading");
+  assert.equal(emitted.length, eventCount);
+  assert.throws(() => host.getState(lease), /Invalid browser lease/);
+  assert.equal(host.getState(other.lease).crashed, false);
+  host.dispose();
+});
+
+test("native observation rejects stale asynchronous results after navigation, cancellation and revocation", async () => {
+  const { host, latestView } = createHarness();
+  try {
+    const { lease } = host.acquire(ownerA);
+    host.navigate(lease, "https://example.com/fixture");
+    const contents = latestView().webContents;
+    const waiters = [];
+    contents.executeJavaScriptInIsolatedWorld = (world, scripts, gesture) => {
+      assert.equal(world, 1001);
+      assert.equal(gesture, false);
+      assert.equal(scripts.length, 1);
+      return new Promise(resolve => waiters.push(resolve));
+    };
+
+    const first = host.observe(lease, "page");
+    host.reload(lease);
+    waiters.shift()({ selection: "old document" });
+    await assert.rejects(first, /target changed/);
+
+    const controller = new AbortController();
+    const second = host.observe(lease, "page", { signal: controller.signal });
+    controller.abort();
+    await assert.rejects(second, /cancelled/);
+    waiters.shift()({ selection: "late data" });
+
+    const third = host.observe(lease, "snapshot");
+    host.releaseAll();
+    waiters.shift()({ text: "revoked data", elements: [] });
+    await assert.rejects(third, /Invalid browser lease/);
+  } finally {
+    host.dispose();
+  }
+});
+
+test("native observation rejects unsupported modes and uncommitted pages", async () => {
+  const { host } = createHarness();
+  try {
+    const { lease } = host.acquire(ownerA);
+    await assert.rejects(host.observe(lease, "execute"), /Unknown browser observation mode/);
+    await assert.rejects(host.observe(lease, "page"), /not ready/);
+    assert.equal(await host.isCurrentElementRef(lease, "invalid"), false);
+  } finally {
+    host.dispose();
+  }
+});

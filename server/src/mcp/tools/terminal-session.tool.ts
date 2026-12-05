@@ -91,6 +91,7 @@ export const terminalTool: ToolImplementation = {
       chat_surface: terminalSessionLlmInputSchema,
     },
     tags: ["terminal", "pty", "host-runtime", "process-tree"],
+    behavior: { readOnly: false, destructive: true, idempotent: false, openWorld: true },
     capabilities: {
       sideEffect: "process",
       requiresApproval: true,

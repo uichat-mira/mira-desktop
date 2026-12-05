@@ -19,10 +19,6 @@ vi.mock("@/shared/ui/Modal", () => ({
   },
 }));
 
-vi.mock("@/shared/business/localModels", () => ({
-  getBuiltInLocalModel: () => null,
-}));
-
 vi.mock("@/shared/business/modelAccess", () => ({
   hasConfiguredProviderBinding: (config: RoleModelConfig | null) =>
     Boolean(config?.remoteModelId),

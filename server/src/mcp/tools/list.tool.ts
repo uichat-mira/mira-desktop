@@ -37,6 +37,7 @@ export const listTool: ToolImplementation = {
     },
     outputSchema: { type: "object" },
     tags: ["list", "directory"],
+    behavior: { readOnly: true, openWorld: false },
     capabilities: {
       sideEffect: "none",
       requiresApproval: false,

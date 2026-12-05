@@ -281,25 +281,6 @@ describe("ToolResult B-prime normalization", () => {
     expect(evidence?.facts).toContain("cleanupCompleted=true");
   });
 
-  it("preserves degraded codebase exploration as partial evidence", () => {
-    const evidence = projectToolEvidence(
-      definition("codebase_explore"),
-      normalizeToolResult({
-        structuredContent: {
-          verifiedEvidenceInput: { query: "runtime", chunks: [] },
-          retrievalEvidence: { query: "runtime", chunkCount: 0, chunks: [] },
-          exploreResult: {
-            status: "degraded",
-            degraded: true,
-            fallbackSignal: { reason: "provider unavailable" },
-          },
-        },
-      }),
-    );
-    expect(evidence?.status).toBe("partial");
-    expect(evidence?.facts).toContain("degraded=true");
-    expect(evidence?.gaps?.join(" ")).toMatch(/partial/i);
-  });
 
   it("routes External MCP only through the explicit external MCP boundary", () => {
     const remote = projectToolEvidence(
@@ -502,23 +483,6 @@ describe("ToolResult B-prime normalization", () => {
       citationsPreview: [{ title: "Mira", link: "https://example.com" }],
     });
 
-    const newsSearch = projectToolEvidence(
-      definition("news_search", "internal", "news_search"),
-      normalizeToolResult({
-        structuredContent: {
-          query: "mira",
-          provider: "tavily",
-          capabilityId: "tavily-news",
-          results: [{ title: "Mira", link: "https://example.com", snippet: "A result" }],
-        },
-      }),
-    );
-    expect(newsSearch?.data).toMatchObject({
-      kind: "web_search",
-      query: "mira",
-      resultCount: 1,
-      citationsPreview: [{ title: "Mira", link: "https://example.com" }],
-    });
   });
 
   it("keeps image base64 out of structured Evidence", () => {
@@ -575,35 +539,5 @@ describe("ToolResult B-prime normalization", () => {
     expect(JSON.stringify(evidence?.data)).not.toContain(secret);
     expect(evidence?.data).not.toBe(value);
 
-    const codebase = projectToolEvidence(
-      definition("codebase_explore"),
-      normalizeToolResult({
-        structuredContent: {
-          query: "planner",
-          verifiedEvidenceInput: {
-            query: "planner",
-            chunkCount: 1,
-            chunks: [{ documentName: "planner.ts", content: "x".repeat(2_000) }],
-          },
-          retrievalEvidence: {
-            query: "planner",
-            chunkCount: 1,
-            chunks: [{ documentName: "planner.ts", content: "x".repeat(2_000) }],
-          },
-          exploreResult: { status: "ok", degraded: false, truncated: false },
-        },
-      }),
-    );
-    expect(codebase?.data).toMatchObject({
-      kind: "codebase_explore",
-      query: "planner",
-      verifiedChunkCount: 1,
-      fallbackRequired: false,
-    });
-    expect(codebase?.facts).toEqual(expect.arrayContaining([
-      "capabilityId=codebase_explore",
-      "verifiedChunkCount=1",
-    ]));
-    expect(JSON.stringify(codebase?.data)).not.toContain("x".repeat(100));
   });
 });

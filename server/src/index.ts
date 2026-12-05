@@ -26,16 +26,8 @@ import {
   createInMemoryImageGenerationRealtimeStore,
   comfyUiStudioService,
 } from "@/microapps/image-generation/index.js";
-import { createMailCenterService } from "@/microapps/mail-center/index.js";
-import { createNewsHubService } from "@/microapps/news-hub/index.js";
-import { resetDashboardNewsSummaryCache } from "@/dashboard/dashboard-service.js";
-import {
-  createCodeGraphStudioService,
-  setActiveCodeGraphStudioService,
-} from "@/microapps/codegraph/index.js";
 import { createTtsService } from "@/microapps/tts/index.js";
 import { createEvolvingKnowledgeService } from "@/microapps/evolving-knowledge/index.js";
-import { externalExpertService } from "@/microapps/external-expert/index.js";
 import healthRoute from "@/routes/health";
 import appMetaRoute from "@/routes/app-meta";
 import dbHealthRoute from "@/routes/dbHealth";
@@ -62,7 +54,6 @@ import wecomRoute from "@/routes/integrations/wecom.js";
 import agentRoute from "@/agent/routes.js";
 import mcpRoutes from "@/mcp/routes.js";
 import webbridgeRoute from "@/routes/webbridge.js";
-import dashboardController from "@/dashboard/dashboard-controller.js";
 import {
   initializeExternalMcpDatabase,
   registerAllExternalMcpCapabilities,
@@ -76,21 +67,14 @@ import { initializeThreadDatabase } from "@/db/thread.db";
 import { retireLegacyRemoteRelaySettings } from "@/db/remote-relay-retirement.js";
 import { agentRunRepository } from "@/db/repositories/agent-run.repository.js";
 import { integrationCapabilitiesRepository } from "@/db/repositories/integration-capabilities.repository.js";
-import { externalExpertsRepository } from "@/db/repositories/external-experts.repository.js";
 import { integrationCapabilityMicroAppsRepository } from "@/db/repositories/integration-capability-micro-apps.repository.js";
 import { integrationInstancesRepository } from "@/db/repositories/integration-instances.repository.js";
 import { notionConnectionRepository } from "@/db/repositories/notion-connection.repository.js";
 import { notionAccessPointsRepository } from "@/db/repositories/notion-access-points.repository.js";
 import { notionActivitiesRepository } from "@/db/repositories/notion-activities.repository.js";
-import { mailAccountsRepository } from "@/db/repositories/mail-accounts.repository.js";
-import { mailFoldersRepository } from "@/db/repositories/mail-folders.repository.js";
-import { mailMessagesRepository } from "@/db/repositories/mail-messages.repository.js";
-import { newsHubSettingsRepository } from "@/db/repositories/news-hub-settings.repository.js";
-import { newsFeedSubscriptionsRepository } from "@/db/repositories/news-feed-subscriptions.repository.js";
 import { comfyUiStudioRepository } from "@/db/repositories/comfyui-studio.repository.js";
 import { microAppsRepository } from "@/db/repositories/micro-apps.repository.js";
 import { evolvingKnowledgeRepository } from "@/db/repositories/evolving-knowledge.repository.js";
-import { newsItemsRepository } from "@/db/repositories/news-items.repository.js";
 import { generalSettingsRepository } from "@/db/repositories/general-settings.repository.js";
 import { webSearchSettingsRepository } from "@/db/repositories/web-search-settings.repository.js";
 import { wecomSettingsRepository } from "@/db/repositories/wecom-settings.repository.js";
@@ -106,7 +90,8 @@ import { managedMediaCleanupService } from "@/services/managed-media-cleanup.ser
 import { microAppCapabilityBindingsRepository } from "@/db/repositories/micro-app-capability-bindings.repository.js";
 import { ttsRefAudiosRepository } from "@/db/repositories/tts-ref-audios.repository.js";
 import { ttsRefAudioBindingsRepository } from "@/db/repositories/tts-ref-audio-bindings.repository.js";
-import { initializeVectorStore } from "@/db";
+import { getSqlite, initializeVectorStore } from "@/db";
+import { migrateRetiredDesktopData } from "@/db/retired-desktop-cleanup.js";
 import CONFIG from "@/config";
 import { isAuthExemptPath, OPENAPI_PUBLIC_TAGS } from "@/config/public-api.js";
 import { getLoggerConfig } from "@/logger";
@@ -125,9 +110,7 @@ import { configureInvocationRetention } from "@/mcp/core/invocations.js";
 import {
   migrateLegacyMicroAppBindings,
 } from "@/microapps/legacy-sync.js";
-import { reconcileCodeGraphHarnessCapability } from "@/harness/codegraph-capability.js";
 import { createManagedBrowserRuntimeReadinessResolver } from "@/harness/managed-browser-readiness.js";
-import { getToolImplementation } from "@/harness/registry.js";
 import { registerTool } from "@/harness/registry.js";
 import { computerUseRepository } from "@/db/repositories/computer-use/repository.js";
 import {
@@ -294,18 +277,6 @@ const computerUseRuntimeService = {
   },
 };
 
-const mailCenterService = createMailCenterService();
-const newsHubService = createNewsHubService({
-  onContentChanged: resetDashboardNewsSummaryCache,
-});
-const codeGraphStudioService = createCodeGraphStudioService({
-  getCapabilityRegistrationState: () =>
-    Boolean(getToolImplementation("codebase_explore")),
-  onStateChanged: () => {
-    reconcileCodeGraphHarnessCapability();
-  },
-});
-setActiveCodeGraphStudioService(codeGraphStudioService);
 const ttsService = createTtsService({ artifactRoot: ttsArtifactRoot });
 chatMediaService.configureRoots({ imageGenerationRoot: imageGenerationArtifactRoot, ttsRoot: ttsArtifactRoot });
 managedMediaCleanupService.configureRoots({ imageGenerationRoot: imageGenerationArtifactRoot, ttsRoot: ttsArtifactRoot });
@@ -500,19 +471,14 @@ const setupRoutes = async () => {
     imageGenerationService,
     comfyUiStudioService,
     computerUseRuntimeService,
-    codeGraphStudioService,
-    mailCenterService,
-    newsHubService,
     ttsService,
     evolvingKnowledgeService,
-    externalExpertService,
   });
   await app.register(wecomRoute);
   await app.register(agentRoute);
   await app.register(mcpRoutes);
   await app.register(webbridgeRoute);
   await app.register(forgeRoutes);
-  await app.register(dashboardController, { newsHubService, mailCenterService });
 };
 
 const setupDatabase = async () => {
@@ -564,12 +530,6 @@ const setupDatabase = async () => {
   evolvingKnowledgeRepository.initialize();
   comfyUiStudioRepository.initialize();
   integrationCapabilityMicroAppsRepository.initialize();
-  mailAccountsRepository.initialize();
-  mailFoldersRepository.initialize();
-  mailMessagesRepository.initialize();
-  newsHubSettingsRepository.initialize();
-  newsFeedSubscriptionsRepository.initialize();
-  newsItemsRepository.initialize();
   ttsProviderConfigsRepository.initialize();
   ttsSynthesisJobsRepository.initialize();
   chatMediaRepository.initialize();
@@ -579,14 +539,16 @@ const setupDatabase = async () => {
   ttsRefAudiosRepository.initialize();
   ttsRefAudioBindingsRepository.initialize();
   computerUseRepository.initialize();
-  externalExpertsRepository.initialize();
   migrateLegacyMicroAppBindings();
   initializeExternalMcpDatabase();
   registerAllExternalMcpCapabilities();
   evaluationService.initializePersistence();
-  reconcileCodeGraphHarnessCapability();
 
   const vectorStoreHealth = initializeVectorStore();
+  const retirement = migrateRetiredDesktopData(getSqlite());
+  if (retirement.droppedTables.length || retirement.removedDefinitions || retirement.removedBindings) {
+    app.log.info(retirement, "Retired desktop database objects migrated");
+  }
   if (vectorStoreHealth.ok) {
     app.log.info(
       {
