@@ -396,7 +396,7 @@ const prepareApprovedAgentRunResume = (
   if(Boolean(native)!==Boolean(options.nativeCandidate))throw Error("Approval resume requires its original runtime owner.");
   if(native){
     validateNativeWaitingApproval(run,native);
-    if(options.nativeCandidate!.connection.model.id!==native.modelId||options.nativeCandidate!.maxRequests!==native.maxRequests)throw Error("Native approval continuation configuration mismatch.");
+    if(options.nativeCandidate!.connection.model.id!==native.modelId||options.nativeCandidate!.connection.bindingIdentity!==native.bindingIdentity||options.nativeCandidate!.maxRequests!==native.maxRequests)throw Error("Native approval continuation configuration mismatch.");
   }
   const pendingApproval = run.pendingApproval;
   const pendingToolCall = run.pendingToolCall;

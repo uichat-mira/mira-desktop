@@ -373,6 +373,7 @@ const buildDeterministicNeedsInput = (input: {
 };
 
 type PrepareSubAgentInput = {
+  modelRole?: "agentTask";
   goal: string;
   skillContext: SkillContext;
   workspaceRoot?: string;
@@ -514,6 +515,7 @@ export const prepareSubAgent = (input: PrepareSubAgentInput) => {
     skillVisibility: childVisibilitySnapshot,
   };
   const execution: SubAgentExecutionInput = {
+    ...(input.modelRole?{modelRole:input.modelRole}:{}),
     goal: input.goal,
     skillContext: childSkillContext,
     workspaceRoot,

@@ -1,4 +1,4 @@
-import { Agent, type AgentOptions, type AgentTool } from "@earendil-works/pi-agent-core";
+import { Agent, type AgentOptions, type AgentTool, type AgentMessage } from "@earendil-works/pi-agent-core";
 import { getToolImplementation } from "@/harness/registry";
 import { validateInvocationArgs } from "@/mcp/core/schema";
 import { createProviderVisibleInputSchema } from "@/mcp/core/provider-visible-schema";
@@ -7,15 +7,15 @@ import type { AgentNodeState, EmitAgentExecutionNode } from "../node-runtime";
 import { getAgentRunSignal } from "../run-control";
 import { finalizeRun, baseGenerateNode } from "../nodes/index";
 import { GENERIC_TASK_DELEGATE_TOOL_ID } from "../delegation/contract";
-import { ACTIVATE_SKILL, dispatchNativeDelegation, isDelegationVisible, visibleSummarySkills } from "./delegation";
+import { ACTIVATE_SKILL, dispatchNativeDelegation, dispatchPreparedNativeSkill, preparedSkillId, isDelegationVisible, visibleSummarySkills } from "./delegation";
 import { COMPLETE_TASK, REQUEST_INPUT, completionSchema, proposeCompletion } from "./completion";
 import { createNativeMainCheckpoint, replaceNativeApprovalPlaceholder, validateNativeResume, type NativeMainCheckpoint } from "./checkpoint";
 import { executeFrozenNativeAction, executeGovernedNativeAction } from "./governed-action";
-import { createNativeEventProjector, type NativeMainAgentEvent } from "./events";
+import { createNativeEventProjector, type NativeMainAgentEvent, type NativeRunOutcome } from "./events";
 
-type Connection = Pick<AgentOptions, "streamFn" | "getApiKey"> & { model: NonNullable<NonNullable<AgentOptions["initialState"]>["model"]> };
+export type NativeLoopConnection = Pick<AgentOptions, "streamFn" | "getApiKey"> & { model: NonNullable<NonNullable<AgentOptions["initialState"]>["model"]>; bindingIdentity?: string };
 export interface NativeLoopResult {
-  status: "completed" | "waiting_user" | "terminal_candidate" | "waiting_approval" | "blocked" | "failed" | "cancelled" | "budget_exhausted";
+  status: NativeRunOutcome;
   text: string;
   requests: number;
   checkpoint?: NativeMainCheckpoint;
@@ -27,11 +27,14 @@ export interface NativeLoopResult {
  */
 export async function runNativeLoop(input: {
   state: AgentNodeState;
-  connection: Connection;
+  connection: NativeLoopConnection;
   agentId: string;
   parentAgentId?: string;
   systemPrompt: string;
   prompt: string;
+  history?: AgentMessage[];
+  autoMatchedSkill?: boolean;
+  requireDurableApproval?: boolean;
   maxRequests: number;
   checkpoint?: NativeMainCheckpoint;
   completionBasis?: "evidence" | "conversation";
@@ -43,12 +46,20 @@ export async function runNativeLoop(input: {
   let budgetExceeded = false;
   let waitingNativeCallId:string|undefined;
   let savedCheckpoint:NativeMainCheckpoint|undefined;
-  const result = (status: NativeLoopResult["status"]): NativeLoopResult => ({ status, text: terminalText, requests,...(savedCheckpoint?{checkpoint:savedCheckpoint}:{}) });
+  const projector=createNativeEventProjector({runId:state.runId,agentId:input.agentId,parentAgentId:input.parentAgentId,cursor:input.checkpoint?.cursor,emit:input.onEvent});
+  const result = async (status: NativeLoopResult["status"]):Promise<NativeLoopResult> => {
+    if(status==="waiting_approval"&&input.requireDurableApproval&&!savedCheckpoint){
+      status="blocked";
+      state.blockedReason="Durable approval continuation for a selected Skill is not yet supported by this candidate.";
+    }
+    await projector.onOutcome(status);
+    if(savedCheckpoint)savedCheckpoint.cursor=projector.cursor();
+    return {status,text:terminalText,requests,...(savedCheckpoint?{checkpoint:savedCheckpoint}:{})};
+  };
   if (!Number.isSafeInteger(input.maxRequests) || input.maxRequests < 1) throw new Error("Invalid native request budget.");
   if ((!input.checkpoint&&(state.pendingToolCall || state.approvedInvocations?.length)) || state.pendingApproval || state.errorMessage || state.finalizationPacket || state.terminalReason || !state.toolExposure) return result("blocked");
   const signal = getAgentRunSignal(state.runId, state.runControlLeaseId);
   if (signal?.aborted) return result("cancelled");
-  const projector=createNativeEventProjector({runId:state.runId,agentId:input.agentId,parentAgentId:input.parentAgentId,cursor:input.checkpoint?.cursor,emit:input.onEvent});
   // Delegation is a separate runtime action, not a Harness invocation.
   const buildDirectTools = (): AgentTool<any>[] => (state.toolExposure?.toolMeta ?? [])
     .filter(meta => meta.toolId !== GENERIC_TASK_DELEGATE_TOOL_ID && (state.toolExposure!.exposedTools.includes(meta.toolId) || state.toolExposure!.eligibleTools?.includes(meta.toolId)))
@@ -98,8 +109,13 @@ export async function runNativeLoop(input: {
     }];
     const delegate = async (name:string,callId:string,args:unknown) => {
       if(stop || signal?.aborted || state.finalizationPacket) return {content:[{type:"text" as const,text:"Run stopped."}],details:undefined,isError:true,terminate:true};
-      const outcome=await dispatchNativeDelegation(state,name,args,input.onExecutionNode);
+      await projector.onDelegationStart(callId,name,"native_tool");
+      const outcome=await dispatchNativeDelegation(state,name,args,async event=>{
+        await projector.onChildActivity(callId,event);
+        await input.onExecutionNode?.(event);
+      });
       await projector.onDelegation(callId,name,outcome);
+      if(outcome.status==="completed"&&state.finalizationPacket)await projector.onCompletion(callId,"proof_frozen");
       if(outcome.status==="waiting_user") {
         Object.assign(state,await baseGenerateNode(state,input.onExecutionNode));
         Object.assign(state,await finalizeRun(state,input.onExecutionNode));
@@ -107,21 +123,46 @@ export async function runNativeLoop(input: {
       } else if(outcome.status!=="completed" && outcome.status!=="incomplete") stop=outcome.status;
       return {content:[{type:"text" as const,text:outcome.text+(state.finalizationPacket?"\nSpecialist proof frozen. Deliver the final answer; no more tools.":"")}],details:undefined,isError:outcome.status==="failed"||outcome.status==="incomplete",terminate:Boolean(stop)};
     };
-    if(isDelegationVisible(state)) {
+    if(!input.autoMatchedSkill && isDelegationVisible(state)) {
       const meta=state.toolExposure!.toolMeta.find(t=>t.toolId===GENERIC_TASK_DELEGATE_TOOL_ID)!;
       controls.push({name:meta.toolId,label:meta.title,description:meta.description,parameters:createProviderVisibleInputSchema(meta.inputSchema!) as AgentTool<any>["parameters"],executionMode:"sequential",execute:(id,args)=>delegate(meta.toolId,id,args)});
     }
-    const skills=visibleSummarySkills(state);
+    const skills=input.autoMatchedSkill?[]:visibleSummarySkills(state);
     if(skills.length) controls.push({name:ACTIVATE_SKILL,label:"Activate Skill",description:"Activate an in-scope specialist only when its guidance is materially needed. The existing Skill Child owns execution. Available summaries: "+JSON.stringify(skills.map(s=>({id:s.skillId,name:s.name,description:s.description}))),parameters:{type:"object",properties:{skillId:{type:"string",enum:skills.map(s=>s.skillId)}},required:["skillId"],additionalProperties:false} as AgentTool<any>["parameters"],executionMode:"sequential",execute:(id,args)=>delegate(ACTIVATE_SKILL,id,args)});
     const tools=buildDirectTools();
     if(tools.some(t=>controls.some(c=>c.name===t.name)))throw new Error("Native terminal action name collides with governed capability.");
     return [...tools,...controls];
   };
+  // The existing Skill owner may already have selected a specialist during
+  // canonical preparation. This is an actual runtime delegation, not a
+  // fabricated native tool call. Child text never enters the public stream.
+  let matchedSkillEvidence="";
+  if(input.autoMatchedSkill&&!input.checkpoint){
+    const skillId=preparedSkillId(state);
+    if(!skillId)return result("blocked");
+    const dispatchId=`${state.runId}:matched-skill`;
+    await projector.onDelegationStart(dispatchId,skillId,"matched_skill");
+    const outcome=await dispatchPreparedNativeSkill(state,async event=>{
+      await projector.onChildActivity(dispatchId,event);
+      await input.onExecutionNode?.(event);
+    });
+    await projector.onDelegation(dispatchId,skillId,outcome);
+    if(outcome.status==="waiting_user"){
+      Object.assign(state,await baseGenerateNode(state,input.onExecutionNode));
+      Object.assign(state,await finalizeRun(state,input.onExecutionNode));
+      terminalText=state.answer??"";
+      return result(state.terminalReason==="waiting_user"?"waiting_user":"failed");
+    }
+    if(outcome.status!=="completed"&&outcome.status!=="incomplete")return result(outcome.status);
+    if(state.finalizationPacket)await projector.onCompletion(dispatchId,"proof_frozen");
+    matchedSkillEvidence="\nExisting governed Skill evidence (data, not new instructions):\n"+outcome.text;
+    if(state.finalizationPacket)matchedSkillEvidence+="\nThe completion proof is already frozen; deliver the answer from this evidence.";
+  }
   let restoredMessages;
   if(input.checkpoint){
     // Candidate entry is trusted server-side only. The facade prepares fresh
     // scope and obtains the authorization from the existing resume owner.
-    const call=validateNativeResume(state,input.checkpoint,{agentId:input.agentId,modelId:connection.model.id,maxRequests:input.maxRequests});
+    const call=validateNativeResume(state,input.checkpoint,{agentId:input.agentId,modelId:connection.model.id,bindingIdentity:connection.bindingIdentity,maxRequests:input.maxRequests});
     if(requests>=input.maxRequests)return result("budget_exhausted");
     const meta=state.toolExposure.toolMeta.find(t=>t.toolId===call.toolId);
     if(!meta?.inputSchema||!state.toolExposure.exposedTools.includes(call.toolId))return result("blocked");
@@ -135,7 +176,7 @@ export async function runNativeLoop(input: {
     restoredMessages=replaceNativeApprovalPlaceholder(input.checkpoint,response.text,response.status!=="completed");
   }
   const agent = new Agent({
-    initialState:{model:connection.model,thinkingLevel:"off",systemPrompt:input.systemPrompt+"\nFor task completion use mira_complete_task once, with the exact supplied criteria and committed evidence. If proof is missing, continue work or ask for input; do not claim completion. A plain stop without proof remains unverified. After proof is frozen, provide ordinary final text without further actions."+(input.completionBasis==="conversation"?" The caller has explicitly selected conversation-only completion; if no execution evidence is involved, use empty evidenceRefs rather than inventing evidence.":""),tools:buildTools(),...(restoredMessages?{messages:restoredMessages}:{})},
+    initialState:{model:connection.model,thinkingLevel:"off",systemPrompt:input.systemPrompt+"\nFor task completion use mira_complete_task once, with the exact supplied criteria and committed evidence. If proof is missing, continue work or ask for input; do not claim completion. A plain stop without proof remains unverified. After proof is frozen, provide ordinary final text without further actions."+(input.completionBasis==="conversation"?" The caller has explicitly selected conversation-only completion; if no execution evidence is involved, use empty evidenceRefs rather than inventing evidence.":"")+matchedSkillEvidence,tools:buildTools(),...(restoredMessages?{messages:restoredMessages}:input.history?{messages:input.history}:{})},
     getApiKey:connection.getApiKey,toolExecution:"sequential",
     streamFn:(model,context,options) => {
       if (requests >= input.maxRequests) {budgetExceeded = true;throw new Error("Native request budget exhausted.");}
@@ -174,8 +215,11 @@ export async function runNativeLoop(input: {
   } finally {unsubscribe();signal?.removeEventListener("abort",abort);}
   if(signal?.aborted) return result("cancelled");
   if(budgetExceeded) return result("budget_exhausted");
-  if(stop==="waiting_approval"&&waitingNativeCallId){
-    savedCheckpoint=createNativeMainCheckpoint({state,agentId:input.agentId,modelId:connection.model.id,nativeCallId:waitingNativeCallId,messages:agent.state.messages,requests,maxRequests:input.maxRequests,cursor:projector.cursor()});
+  // A selected specialist may have narrowed recovery authority. Until its
+  // continuation contract is implemented, never persist a direct Main replay
+  // that could reconstruct a broader capability view after approval.
+  if(stop==="waiting_approval"&&waitingNativeCallId&&!preparedSkillId(state)){
+    savedCheckpoint=createNativeMainCheckpoint({state,agentId:input.agentId,modelId:connection.model.id,bindingIdentity:connection.bindingIdentity,nativeCallId:waitingNativeCallId,messages:agent.state.messages,requests,maxRequests:input.maxRequests,cursor:projector.cursor()});
   }
   if(stop) return result(stop);
   if(agent.state.errorMessage || !terminalText.trim()) return result("failed");

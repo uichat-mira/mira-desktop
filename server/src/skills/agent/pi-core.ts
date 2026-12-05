@@ -12,7 +12,7 @@ import { createInvocationInputHash } from "@/agent/approval-fingerprint.js";
 import { createProviderVisibleInputSchema } from "@/mcp/core/provider-visible-schema.js";
 import { validateInvocationArgs } from "@/mcp/core/schema";
 import { getProviderDefinition } from "@/providers/catalog.js";
-import { resolveAgentTaskProvider } from "@/services/provider-proxy.service/resolution.js";
+import { resolveAgentTaskProvider, resolveProviderForRole } from "@/services/provider-proxy.service/resolution.js";
 import type {
   SkillAgentCheckpoint,
   SkillAgentExecutionInput,
@@ -81,13 +81,16 @@ const isArkPlanProvider = (providerTemplateCode: string) =>
 const isOpenAiCompatibleProvider = (chatAdapter: string) =>
   chatAdapter === "openai-compatible";
 
-const resolvePiModel = (): {
+export const resolvePiModel = (role?: "llm" | "agentTask"): {
   model: PiModel;
   apiKey: string;
   projectComplexToolSchemas: boolean;
+  bindingIdentity?: string;
+  temperature?: number;
 } => {
-  const resolved = resolveAgentTaskProvider("default");
+  const resolved = role ? resolveProviderForRole(role, "default") : resolveAgentTaskProvider("default");
   const provider = getProviderDefinition(resolved.providerCode);
+  if (role && !isOpenAiCompatibleProvider(provider.chatAdapter)) throw Error("Native candidate requires an explicitly supported OpenAI-compatible connection.");
   const configuredBaseUrl = resolved.baseUrl.replace(/\/+$/, "");
   const baseUrl =
     provider.chatAdapter === "ollama" && !/\/v1$/i.test(configuredBaseUrl)
@@ -141,7 +144,16 @@ const resolvePiModel = (): {
       : {}),
   } as PiModel;
 
-  return { model, apiKey: resolved.apiKey, projectComplexToolSchemas };
+  // Binding identity contains no secret. Only the explicit candidate uses it
+  // to prevent restoring an approved call against a different model binding.
+  const bindingIdentity = role ? crypto.createHash("sha256").update(JSON.stringify({
+    role, connection: resolved.providerConnectionId, config: resolved.modelConfigId,
+    provider: resolved.providerCode, protocol: model.api, endpoint: baseUrl, model: model.id,
+    contextWindow, maxTokens, temperature: resolved.params.temperature,
+  })).digest("hex") : undefined;
+  return { model, apiKey: resolved.apiKey, projectComplexToolSchemas, bindingIdentity,
+    temperature: typeof resolved.params.temperature === "number" && Number.isFinite(resolved.params.temperature) ? resolved.params.temperature : undefined };
+
 };
 
 const extractAssistantText = (messages: unknown[]) => {
@@ -826,7 +838,7 @@ export const runPiSkillAgent = async (input: {
   const requirements: SkillAgentRequirement[] = [];
   const toolCalls: string[] = checkpoint ? [...checkpoint.toolCalls] : [];
   const ledger = createLedger({ execution: input.execution, skillId: primary.id });
-  const { model, apiKey, projectComplexToolSchemas } = resolvePiModel();
+  const { model, apiKey, projectComplexToolSchemas, temperature } = resolvePiModel(input.execution.modelRole);
   const disclosedToolIds = input.disclosedToolIds
     ? new Set(input.disclosedToolIds)
     : undefined;
@@ -1064,7 +1076,9 @@ export const runPiSkillAgent = async (input: {
       };
     },
     sessionId,
-    streamFn: createSkillAgentStreamFn(sessionId),
+    streamFn: input.execution.modelRole && temperature!==undefined
+      ? (m,c,o)=>createSkillAgentStreamFn(sessionId)(m,c,{...o,temperature})
+      : createSkillAgentStreamFn(sessionId),
   });
 
   try {

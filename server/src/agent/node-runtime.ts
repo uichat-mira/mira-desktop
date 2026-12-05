@@ -65,6 +65,9 @@ const getCurrentTaskFrameGlobalGoalText = (input: {
 }) => input.frame?.globalGoal?.trim() || input.goal.text;
 
 export interface AgentNodeState {
+  /** Candidate-local role selection, not a model credential or Tool grant. */
+  childModelRole?: "agentTask";
+  mainModelHint?: string;
   runId: string;
   runControlLeaseId?: string;
   threadId: string;
