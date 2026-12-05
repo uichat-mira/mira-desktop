@@ -1,4 +1,5 @@
 import type { ToolDefinition } from "@/mcp/core/definitions";
+import { evaluateBrowserPolicy } from "@/mcp/core/permissions.js";
 
 export type AgentPolicyDecision =
   | { type: "allow"; reason: string }
@@ -12,7 +13,11 @@ const SAFE_AUTO_DOMAINS = new Set<ToolDefinition["domain"]>([
 
 export const evaluateAgentToolPolicy = (
   definition: ToolDefinition,
+  userId?: number,
 ): AgentPolicyDecision => {
+  const browser=evaluateBrowserPolicy(definition,userId);
+  if(browser)return {type:browser.type,reason:browser.reason??"Allowed by browser policy."};
+
   if (definition.capabilities.requiresApproval) {
     return {
       type: "require_approval",

@@ -374,10 +374,12 @@ export const executeInvocation = async (
     const approvalDecision = evaluateInvocationApproval({
       definition: tool.definition,
       args,
+      userId: input.userId,
       environment: input.environment,
       approvedInvocations: input.approvedInvocations,
       inputHash,
     });
+    if (approvalDecision.type === "deny") throw mcpBadRequest(approvalDecision.reason ?? "Tool is denied by policy.");
     if (approvalDecision.type === "require_approval") {
       throw new ToolApprovalRequiredError(
         approvalDecision.reason ?? `${input.toolId} requires approval.`,

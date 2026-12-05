@@ -6,6 +6,7 @@ import { Navigate, Outlet } from "react-router-dom";
 import type { LucideIcon } from "lucide-react";
 import {
   Blend,
+  Globe,
   Bolt,
   PanelsTopLeft,
   SlidersHorizontal,
@@ -18,15 +19,13 @@ import PersonalizationSettings from "@/features/Settings/pages/Personalization/i
 import ModelSettings from "@/features/Settings/pages/ModelSetting";
 import IntegrationsSettings from "@/features/Settings/pages/Integrations/index";
 import ToolsSettings from "@/features/Settings/pages/Tools/index";
+import BrowserSettings from "@/features/Settings/pages/Browser";
 import RoleSettings from "@/features/Settings/pages/Personas/index";
 import MicroAppsSettings from "@/features/Settings/pages/MicroApps/index";
 import MicroAppDetailPage from "@/features/Settings/pages/MicroApps/Detail";
 import ImageGenerationStudioPage from "@/features/Settings/pages/MicroApps/ImageGeneration";
 import ComputerUseDebuggerPage from "@/features/Settings/pages/MicroApps/ComputerUse";
-import MailCenterPage from "@/features/Settings/pages/MicroApps/MailCenter";
-import NewsHubPage from "@/features/Settings/pages/MicroApps/NewsHub";
 import TtsStudioPage from "@/features/Settings/pages/MicroApps/Tts";
-import CodeGraphStudioPage from "@/features/Settings/pages/MicroApps/CodeGraph";
 import EvolvingKnowledgeStudioPage from "@/features/Settings/pages/MicroApps/EvolvingKnowledge";
 import NotionMicroAppPage from "@/features/Settings/pages/MicroApps/Notion";
 import GitHubMicroAppPage from "@/features/Settings/pages/MicroApps/GitHub";
@@ -130,10 +129,6 @@ const settingsRouteTree: SettingsRouteConfig[] = [
         element: <MicroAppDetailPage />,
       },
       {
-        path: "news-hub",
-        element: <NewsHubPage />,
-      },
-      {
         path: "image-generation-studio",
         element: <ImageGenerationStudioPage />,
       },
@@ -146,16 +141,8 @@ const settingsRouteTree: SettingsRouteConfig[] = [
         element: <JianXingPage />,
       },
       {
-        path: "mail-center",
-        element: <MailCenterPage />,
-      },
-      {
         path: "tts-studio",
         element: <TtsStudioPage />,
-      },
-      {
-        path: "codegraph-studio",
-        element: <CodeGraphStudioPage />,
       },
       {
         path: "evolving-knowledge-studio",
@@ -181,6 +168,11 @@ const settingsRouteTree: SettingsRouteConfig[] = [
     path: "tools",
     element: <ToolsSettings />,
     nav: { labelKey: "settings.navigation.tools", icon: Wrench, group: "basic", order: 20 },
+  },
+  {
+    path: "browser",
+    element: <BrowserSettings />,
+    nav: { labelKey: "settings.navigation.browser", icon: Globe, group: "basic", order: 25 },
   },
 ];
 

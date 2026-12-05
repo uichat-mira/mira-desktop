@@ -310,18 +310,9 @@ Read / Edit 继续遵守 workspace boundary。
 
 External MCP 必须成为 eligible capability、投影为 concrete tool、进入受治理 surface、形成 exact invocation、经过 Policy / Approval，并把结果写入 Evidence。
 
-## 13. CodeGraph
+## 13. 代码探索
 
-Planner 只看见 `codebase_explore`。
-
-```text
-CodeGraph
-  -> scoped search_text
-  -> workspace_inventory
-  -> read_file_slice
-```
-
-CodeGraph 是受控代码理解入口，不是第二个 Planner；候选和 verified excerpts 不能穿透成 capability invocation。
+AGT-074 已退役 CodeGraph；代码探索使用通用 Read 工具，权限边界保持不变。
 
 ## 14. Trace 与 UI
 

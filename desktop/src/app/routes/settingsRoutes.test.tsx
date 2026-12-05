@@ -30,6 +30,7 @@ vi.mock("@/features/Settings/pages/Personalization/index", () => ({
 vi.mock("@/features/Settings/pages/ModelSetting", () => ({
   default: () => null,
 }));
+vi.mock("@/features/Settings/pages/Browser", () => ({ default: () => <div data-testid="browser-settings-page" /> }));
 vi.mock("@/features/Settings/pages/Tools/index", () => ({
   default: () => null,
 }));
@@ -45,17 +46,11 @@ vi.mock("@/features/Settings/pages/MicroApps/Detail", () => ({
 vi.mock("@/features/Settings/pages/MicroApps/Notion", () => ({
   default: () => <div data-testid="notion-micro-app-page">notion-micro-app-page</div>,
 }));
-vi.mock("@/features/Settings/pages/MicroApps/NewsHub", () => ({
-  default: () => <div data-testid="news-hub-page">news-hub-page</div>,
-}));
 vi.mock("@/features/Settings/pages/MicroApps/ImageGeneration", () => ({
   default: () => <div data-testid="image-generation-studio-page">image-generation-studio-page</div>,
 }));
 vi.mock("@/features/Settings/pages/MicroApps/ComputerUse", () => ({
   default: () => <div data-testid="computer-use-debugger-page">computer-use-debugger-page</div>,
-}));
-vi.mock("@/features/Settings/pages/MicroApps/MailCenter", () => ({
-  default: () => <div data-testid="mail-center-page">mail-center-page</div>,
 }));
 vi.mock("@/features/Settings/pages/MicroApps/Tts", () => ({
   default: () => <div data-testid="tts-studio-page">tts-studio-page</div>,
@@ -76,6 +71,13 @@ function NavigationProbe() {
 }
 
 describe("settings routes", () => {
+  it("exposes the browser as a first-level settings destination", () => {
+    render(<MemoryRouter><NavigationProbe /></MemoryRouter>);
+    expect(screen.getByText("settings.navigation.browser:/settings/browser:basic:25:exact:false")).toBeInTheDocument();
+    const router=createMemoryRouter([{path:"/settings",children:settingsRoutes}],{initialEntries:["/settings/browser"]});
+    render(<RouterProvider router={router} />);
+    expect(screen.getByTestId("browser-settings-page")).toBeInTheDocument();
+  });
   it("removes Cloud Account from settings routes and navigation", () => {
     expect(settingsRoutes.some((route) => route.path === "account")).toBe(false);
     render(<MemoryRouter><NavigationProbe /></MemoryRouter>);
@@ -166,32 +168,15 @@ describe("settings routes", () => {
     ).toBeInTheDocument();
   });
 
-  it("includes the news hub route under the micro apps path", () => {
+  it("does not include the retired news hub route under the micro apps path", () => {
     const microAppsRoute = settingsRoutes.find((route) => route.path === "micro-apps");
     expect(
       microAppsRoute?.children?.some(
         (route) => route.path === "news-hub",
       ),
-    ).toBe(true);
+    ).toBe(false);
   });
 
-  it("mounts the news hub page at /settings/micro-apps/news-hub", () => {
-    const router = createMemoryRouter(
-      [
-        {
-          path: "/settings",
-          children: settingsRoutes,
-        },
-      ],
-      {
-        initialEntries: ["/settings/micro-apps/news-hub"],
-      },
-    );
-
-    render(<RouterProvider router={router} />);
-
-    expect(screen.getByTestId("news-hub-page")).toBeInTheDocument();
-  });
 
 
   it("mounts the Notion micro app at /settings/micro-apps/notion", () => {
@@ -266,32 +251,15 @@ describe("settings routes", () => {
     expect(screen.getByTestId("computer-use-debugger-page")).toBeInTheDocument();
   });
 
-  it("includes the mail center route under the micro apps path", () => {
+  it("does not include the retired mail center route under the micro apps path", () => {
     const microAppsRoute = settingsRoutes.find((route) => route.path === "micro-apps");
     expect(
       microAppsRoute?.children?.some(
         (route) => route.path === "mail-center",
       ),
-    ).toBe(true);
+    ).toBe(false);
   });
 
-  it("mounts the mail center page at /settings/micro-apps/mail-center", () => {
-    const router = createMemoryRouter(
-      [
-        {
-          path: "/settings",
-          children: settingsRoutes,
-        },
-      ],
-      {
-        initialEntries: ["/settings/micro-apps/mail-center"],
-      },
-    );
-
-    render(<RouterProvider router={router} />);
-
-    expect(screen.getByTestId("mail-center-page")).toBeInTheDocument();
-  });
 
   it("includes the tts studio route under the micro apps path", () => {
     const microAppsRoute = settingsRoutes.find((route) => route.path === "micro-apps");

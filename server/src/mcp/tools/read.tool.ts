@@ -126,6 +126,7 @@ export const readTool: ToolImplementation = {
     },
     outputSchema: { type: "object" },
     tags: ["read", "file", "content"],
+    behavior: { readOnly: true, openWorld: false },
     capabilities: {
       sideEffect: "none",
       requiresApproval: false,

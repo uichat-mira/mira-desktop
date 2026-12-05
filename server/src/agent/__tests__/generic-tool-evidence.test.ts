@@ -1,12 +1,7 @@
 import { describe, expect, it, vi } from "vitest";
-import { createMailCenterService } from "@/microapps/mail-center/index.js";
 import { createComputerUseBrowserTools } from "@/mcp/tools/browser-tools.tool.js";
 import { normalizeToolResult, projectToolEvidence } from "@/mcp/core/tool-result.js";
 import { createToolExecutionEvidenceSummary } from "../evidence";
-
-vi.mock("@/microapps/mail-center/index.js", () => ({
-  createMailCenterService: vi.fn(),
-}));
 
 describe("generic MCP tool evidence", () => {
   it("passes standardized evidence through without knowing the tool id", () => {
@@ -141,57 +136,6 @@ describe("generic MCP tool evidence", () => {
     expect(summary.status).toBe("partial");
     expect(summary.gaps?.join(" ")).toMatch(/truncated/i);
     expect(summary.facts).toContain("total=20");
-  });
-
-  it("converts the real mail_query adapter result into non-empty Evidence", async () => {
-    vi.mocked(createMailCenterService).mockReturnValue({
-      queryMail: vi.fn().mockResolvedValue({
-        sync: { requested: "none", performed: false, status: "skipped", syncedCount: 0, lastSyncedAt: null, error: null },
-        items: [{
-          id: "message-1",
-          accountId: "account-1",
-          subject: "Quarterly report",
-          from: { name: "Sender", address: "sender@example.com" },
-          to: [],
-          previewText: "The report is ready.",
-          sentAt: null,
-          receivedAt: "2026-07-15T00:00:00.000Z",
-          isRead: false,
-          isFlagged: false,
-          hasAttachments: false,
-        }],
-        total: 1,
-        nextCursor: null,
-      }),
-    } as never);
-    const adapterOutput = await (await import("@/mcp/tools/mail-query.tool.js")).mailQueryTool.execute({
-      invocationId: "mail-evidence-test",
-      args: {},
-      userId: 42,
-      approval: { inputHash: "hash", granted: false },
-      pushEvent: vi.fn(),
-      addArtifact: vi.fn(),
-      trace: { startSpan: vi.fn(() => ({ end: vi.fn() })) },
-      signal: new AbortController().signal,
-    } as never);
-    const summary = createToolExecutionEvidenceSummary({
-      evidenceIndex: 0,
-      execution: {
-        toolId: "mail_query",
-        args: {},
-        status: "completed",
-        result: adapterOutput.structuredContent,
-        startedAt: "2026-07-15T00:00:00.000Z",
-        finishedAt: "2026-07-15T00:00:01.000Z",
-      },
-    });
-
-    expect(["completed", "partial"]).toContain(summary.status);
-    expect(summary.data?.kind).toBe("generic_structured");
-    expect(summary.data?.itemCount).toBe(1);
-    expect(summary.facts).toContain("total=1");
-    expect(summary.gaps ?? []).not.toContain("The structured result contains no items.");
-    expect(JSON.stringify(summary.data?.preview)).toContain("Quarterly report");
   });
 
   it("passes the real browser_navigate evidence fields into the unified summary", async () => {

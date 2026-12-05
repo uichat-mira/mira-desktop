@@ -6,19 +6,8 @@ import SectionCard, { SectionCardRow } from "@/shared/ui/SectionCard";
 import AppPageLayout from "@/app/Layouts/AppPageLayout";
 import { useAuth } from "@/app/providers/AuthProvider";
 
-const SCOPE_OPTIONS = [
-  ["threads:read", "读取会话", "Read threads"],
-  ["messages:read", "读取消息", "Read messages"],
-  ["messages:write", "发送消息", "Write messages"],
-  ["agent:read", "查看 Agent", "Read Agent"],
-  ["agent:approve", "Agent 审批", "Approve Agent"],
-  ["agent:control", "控制 Agent", "Control Agent"],
-  ["tools:read", "查看工具", "Read tools"],
-  ["tools:invoke", "调用工具", "Invoke tools"],
-  ["tools:approve", "工具审批", "Approve tools"],
-  ["tools:control", "控制工具", "Control tools"],
-  ["artifacts:read", "读取产物", "Read artifacts"],
-] as const;
+import MobileAccessPermissions from "@/features/RemoteAccess/MobileAccessPermissions";
+import { MOBILE_ACCESS_SCOPES } from "@/features/RemoteAccess/mobileAccessModes";
 
 type CloudView = Awaited<ReturnType<NonNullable<Window["cloudAccount"]>["status"]>>;
 const emptyView: CloudView = {
@@ -144,16 +133,6 @@ export default function CloudAccountPage() {
       setBusy(false);
     }
   };
-  const togglePolicyScope = (scope: string) => {
-    setPolicyScopes((current) => current.includes(scope)
-      ? current.filter((item) => item !== scope)
-      : [...current, scope]);
-  };
-  const toggle = (scope: string) => {
-    setSelected((current) => current.includes(scope)
-      ? current.filter((item) => item !== scope)
-      : [...current, scope]);
-  };
   const hasNative = Boolean(api);
   const canSignIn = hasNative && !busy && !isCheckingSession &&
     Boolean(session?.token) &&
@@ -221,14 +200,9 @@ export default function CloudAccountPage() {
           <SectionCard title={english ? "Authorized Mobile scopes" : "已保存的手机访问权限"}>
             <div className="space-y-2 px-4 py-4 text-sm">
               <p className="text-text-secondary">授权仅代表云端允许范围。具体执行还必须通过 Desktop Gateway 和 Harness 检查。</p>
-              <div className="flex flex-wrap gap-2">
-                {view.scopes.length === 0 ? <span>未开放任何权限</span> :
-                  view.scopes.map((scope) => (
-                    <span key={scope} className="rounded-ui-control border border-border bg-surface-secondary px-2 py-1 text-xs">
-                      {SCOPE_OPTIONS.find(([id]) => id === scope)?.[english ? 2 : 1] ?? scope}
-                    </span>
-                  ))}
-              </div>
+              {!editingPolicy ? (
+                <MobileAccessPermissions scopes={view.scopes} available={MOBILE_ACCESS_SCOPES} english={english} />
+              ) : null}
               {view.localOwnerBound !== true ? (
                 <p role="alert" className="text-xs text-danger-text">
                   此云登录早于本地用户绑定，手机访问仍被拒绝。请退出云账号，再以当前 Mira 本地账户重新登录云账号。
@@ -249,16 +223,8 @@ export default function CloudAccountPage() {
                           ? "The editor loads the latest Cloud Auth policy. Widening requires a separate native confirmation, and current or future eligible devices may inherit the new ceiling."
                           : "正在编辑 Cloud Auth 最新权限策略。扩大权限需要再次在系统确认框中授权，现有或未来符合条件的手机可能继承新的上限。"}
                       </p>
-                      <div className="grid gap-2 sm:grid-cols-2">
-                        {SCOPE_OPTIONS.map(([id, zh, en]) => (
-                          <label key={id} className="flex cursor-pointer items-center gap-3 rounded-ui-control border border-border px-3 py-2 text-sm text-text-primary">
-                            <input type="checkbox" checked={policyScopes.includes(id)}
-                              disabled={busy} onChange={() => togglePolicyScope(id)}
-                              aria-label={english ? en : zh} />
-                            <span>{english ? en : zh}</span>
-                          </label>
-                        ))}
-                      </div>
+                      <MobileAccessPermissions scopes={policyScopes} available={MOBILE_ACCESS_SCOPES}
+                        english={english} disabled={busy} onChange={setPolicyScopes} />
                       <div className="flex flex-wrap gap-2">
                         <Button variant="primary" disabled={busy || isCheckingSession || !session?.token}
                           onClick={() => void updateHostPolicy()}>
@@ -280,19 +246,11 @@ export default function CloudAccountPage() {
             icon={<LockKeyhole size={16} />}>
             <div className="space-y-4 p-4">
               <p className="text-sm leading-6 text-text-secondary">
-                {english ? "Choose initial Mobile scopes before sign-in; all start disabled. If this Host already has a Cloud policy, existing scopes are preserved. After login change the Host ceiling here; individual device restrictions remain in Cloud Portal. No QR pairing is needed."
-                  : "首次登录可选择手机可调用的权限，默认全部关闭；若云端已有此 Host 的权限策略，将保留原设置；登录后可在本页修改权限上限，单台手机权限在 Cloud Portal 管理。不需要二维码或现场配对。"}
+                {english ? "Choose how your phone may use this computer; both modes start disabled. If this Host already has a Cloud policy, existing scopes are preserved. After login change the Host ceiling here; individual device restrictions remain in Cloud Portal. No QR pairing is needed."
+                  : "首次登录可选择手机使用这台电脑的方式，两种模式默认关闭；若云端已有此 Host 的权限策略，将保留原设置；登录后可在本页修改权限上限，单台手机权限在 Cloud Portal 管理。不需要二维码或现场配对。"}
               </p>
-              <div className="grid gap-2 sm:grid-cols-2">
-                {SCOPE_OPTIONS.map(([id, zh, en]) => (
-                  <label key={id} className="flex cursor-pointer items-center gap-3 rounded-ui-control border border-border px-3 py-2 text-sm text-text-primary">
-                    <input type="checkbox" checked={selected.includes(id)}
-                      disabled={!canSignIn} onChange={() => toggle(id)}
-                      aria-label={english ? en : zh} />
-                    <span>{english ? en : zh}</span>
-                  </label>
-                ))}
-              </div>
+              <MobileAccessPermissions scopes={selected} available={MOBILE_ACCESS_SCOPES}
+                english={english} disabled={!canSignIn} onChange={setSelected} />
               <Button variant="primary" disabled={!canSignIn} onClick={() => void signIn()}>
                 {busy ? <RefreshCw size={16} /> : <Cloud size={16} />}
                 {view.canReenroll

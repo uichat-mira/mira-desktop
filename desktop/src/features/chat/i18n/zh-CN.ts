@@ -56,12 +56,6 @@ const chatPending = {
         newConversation: "开始新对话",
         untitledConversation: "新对话",
       },
-      models: {
-        llm: "未配置LLM",
-        task: "未配置Task",
-        embedding: "未配置Embedding",
-        rerank: "未配置Rerank",
-      },
       welcome: {
         titlePrefix: "从文档到",
         titleHighlight: "答案",

@@ -11,6 +11,14 @@ describe("SettingsLayoutFrame", () => {
       </SettingsLayoutFrame>,
     );
 
+    const miniTitle = screen.getByText("Settings");
+    expect(miniTitle.closest(".mira-window-chrome-region")).toBeNull();
+    expect(
+      miniTitle
+        .closest(".shrink-0")
+        ?.querySelector(".mira-window-chrome-region"),
+    ).not.toBeNull();
+
     const contentLayer = screen.getByTestId("page-content").parentElement;
     const scrollLayer = contentLayer?.parentElement;
     expect(scrollLayer).toHaveClass("overflow-y-auto");

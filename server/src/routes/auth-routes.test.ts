@@ -7,6 +7,8 @@ const authMocks = vi.hoisted(() => ({
   authenticateUser: vi.fn(),
   changeUserPassword: vi.fn(),
   createAccessToken: vi.fn(),
+  createLocalLoginAccessToken: vi.fn(),
+  verifyLocalBrowserProfileToken: vi.fn(),
   requireAuth: vi.fn(async (request: { authUser?: unknown }) => {
     request.authUser = { id: 7, username: "alice", role: "user" };
   }),
@@ -32,6 +34,7 @@ describe("authentication routes", () => {
   beforeEach(() => {
     vi.clearAllMocks();
     authMocks.createAccessToken.mockReturnValue("signed-token");
+    authMocks.createLocalLoginAccessToken.mockReturnValue("signed-token");
   });
 
   it("issues a token only for valid non-blank credentials", async () => {
@@ -56,7 +59,7 @@ describe("authentication routes", () => {
       user: { id: 7, username: "alice", role: "user" },
     });
     expect(authMocks.authenticateUser).toHaveBeenCalledWith("alice", "secret");
-    expect(authMocks.createAccessToken).toHaveBeenCalledOnce();
+    expect(authMocks.createLocalLoginAccessToken).toHaveBeenCalledOnce();
 
     const blank = await app.inject({
       method: "POST",
@@ -79,7 +82,7 @@ describe("authentication routes", () => {
 
     expect(response.statusCode).toBe(401);
     expect(response.json()).toMatchObject({ success: false, code: "UNAUTHORIZED" });
-    expect(authMocks.createAccessToken).not.toHaveBeenCalled();
+    expect(authMocks.createLocalLoginAccessToken).not.toHaveBeenCalled();
     await app.close();
   });
 
@@ -169,6 +172,20 @@ describe("authentication routes", () => {
     const replay = await exchange();
     expect(replay.statusCode).toBe(401);
     expect(authMocks.createAccessToken).toHaveBeenCalledOnce();
+    await app.close();
+  });
+});
+
+describe("browser profile identity route", () => {
+  it("requires a verified local-login bearer and returns only its opaque profile identity", async () => {
+    const app = await createApp(accountRoute);
+    const id = "12e45678-1234-4123-8123-123456789abc";
+    authMocks.verifyLocalBrowserProfileToken.mockImplementation((token) => token === "local-token" ? id : null);
+    expect((await app.inject({url: "/account/browser-profile"})).statusCode).toBe(401);
+    expect((await app.inject({url: "/account/browser-profile", headers: {authorization: "Bearer remote-token"}})).statusCode).toBe(401);
+    const result = await app.inject({url: "/account/browser-profile", headers: {authorization: "Bearer local-token"}});
+    expect(result.statusCode).toBe(200);
+    expect(result.json().data).toEqual({profileId: id});
     await app.close();
   });
 });

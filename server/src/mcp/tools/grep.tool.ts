@@ -59,6 +59,7 @@ export const grepTool: ToolImplementation = {
     },
     outputSchema: { type: "object" },
     tags: ["grep", "content", "search"],
+    behavior: { readOnly: true, openWorld: false },
     capabilities: {
       sideEffect: "none",
       requiresApproval: false,

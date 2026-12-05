@@ -57,7 +57,7 @@ pnpm clean:artifacts
 
 `dev:electron:mac` 当前用于 Apple Silicon Electron Core 开发态验证，不构建仅支持 Windows 的 Native Messaging Host。启动前会为 npm 下载的 `Electron.app` 准备本机 ad-hoc 开发签名，并恢复 node-pty macOS `spawn-helper` 的执行位；这些动作只用于本地开发，macOS 正式包仍需 Developer ID、公证及独立 payload 验证。未签名内部包可通过 `pnpm package:electron:mac`（Intel）或 `pnpm package:electron:mac-arm64`（Apple Silicon）构建，当前进度见 `docs/platform/macos-implementation-phases.md`。
 
-`smoke:electron:chat:mac` 使用隔离数据库、Workspace、附件目录和动态端口启动真实 Electron，验证登录、Chat Composer、普通附件选择、鉴权上传、落盘与退出清理。`smoke:terminal:mac` 验证带中文和空格的 Workspace、临时 POSIX 命令、持久 PTY 续跑及进程清理。
+`smoke:electron:chat:mac` / `smoke:electron:chat:win` 使用同一隔离数据库、Workspace、附件目录和动态端口启动真实 Electron，验证登录、Chat Composer、普通附件选择、鉴权上传、落盘与退出清理。可追加 `--browser-workbench --workbench-recovery` 验证 native Browser 故障重试与跨重启 checkpoint。`smoke:terminal:mac` 验证带中文和空格的 Workspace、临时 POSIX 命令、持久 PTY 续跑及进程清理。
 
 ## Branch Flow
 
@@ -82,33 +82,9 @@ pnpm package:electron:mac
 pnpm package:electron:mac-arm64
 ```
 
-## Local Model Packs
+## Embedding / Rerank
 
-本地构建默认不联网拉 Hugging Face。
-
-开发时请在自己的 `.env` 里配置：
-
-```text
-LOCAL_MODEL_RAW_ROOT=<你的本地模型目录>
-LOCAL_ONNX_WASM_ROOT=<onnxruntime-web/dist 目录>
-```
-
-`.env.example` 里有一组可直接参考的路径示例。
-
-模型文件下载来源：
-
-- `Xenova/multilingual-e5-small`
-- `Xenova/ms-marco-MiniLM-L-6-v2`（可选）
-
-你把下载好的文件放到 `LOCAL_MODEL_RAW_ROOT` 指向的目录下，再运行：
-
-```bash
-pnpm prepare:local-model-packs
-```
-
-如果本地目录已存在，它只会校验并生成 `manifest.json`。
-本地没有这两个环境变量就直接报错，不会回退到 `.artifacts/`。
-CI 构建阶段才允许设置 `LOCAL_MODEL_ALLOW_NETWORK=1` 自动下载。
+通过已配置的 Provider 使用 Embedding / Rerank；不再内置 ONNX/WASM 模型包（DSK-023）。
 
 ## Bundled Piper Runtime
 

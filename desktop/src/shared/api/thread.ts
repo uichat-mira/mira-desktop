@@ -347,15 +347,15 @@ export async function getAgentRun(runId: string): Promise<AgentRun> {
   return get<AgentRun>(`/agent/runs/${runId}`, CHAT_REQUEST_CONFIG);
 }
 
-export async function approveAgentRun(runId: string): Promise<AgentRun> {
-  const run = await post<AgentRun>(`/agent/runs/${runId}/approve`, {}, CHAT_REQUEST_CONFIG);
+export async function approveAgentRun(runId: string, approvalId?: string): Promise<AgentRun> {
+  const run = await post<AgentRun>(`/agent/runs/${runId}/approve`, approvalId ? { approvalId } : {}, CHAT_REQUEST_CONFIG);
   notifyAgentRunUpdated(run);
   startAgentRunPolling(run);
   return run;
 }
 
-export async function rejectAgentRun(runId: string): Promise<AgentRun> {
-  return post<AgentRun>(`/agent/runs/${runId}/reject`, {}, CHAT_REQUEST_CONFIG);
+export async function rejectAgentRun(runId: string, approvalId?: string): Promise<AgentRun> {
+  return post<AgentRun>(`/agent/runs/${runId}/reject`, approvalId ? { approvalId } : {}, CHAT_REQUEST_CONFIG);
 }
 
 export async function cancelAgentRun(runId: string): Promise<AgentRun> {

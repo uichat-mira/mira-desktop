@@ -1,4 +1,4 @@
-import { describe, expect, test, vi } from "vitest";
+import { describe, expect, test } from "vitest";
 import { createInvocationInputHash } from "@/agent/approval-fingerprint.js";
 import {
   claimInvocationApproval,
@@ -9,21 +9,25 @@ import {
   resolveInvocationApproval,
 } from "../invocations.js";
 import { clearRegistry, registerTool } from "../registry.js";
-import { createComputerUseBrowserTools } from "@/mcp/tools/browser-tools.tool.js";
+import type { ToolImplementation } from "../definitions.js";
 
-const args = { pageUrl: "https://example.com", snapshotHash: "hash-1", ref: "e1" };
-const registerClick = () =>
-  registerTool(
-    createComputerUseBrowserTools({ observe: vi.fn(), act: vi.fn(), assert: vi.fn() } as never).find(
-      (tool) => tool.definition.id === "browser_click",
-    )!,
-  );
+const args = { path: "fixture.txt", value: "fixture" };
+const registerClick = () => registerTool({
+  definition: {
+    id:"fixture_edit", title:"Fixture edit", description:"Test-only approval-bound edit.",
+    domain:"edit", source:"internal", mode:"sync",
+    inputSchema:{type:"object",additionalProperties:false,required:["path","value"],properties:{path:{type:"string"},value:{type:"string"}}},
+    capabilities:{sideEffect:"local-write",requiresApproval:true},
+    behavior:{readOnly:false,destructive:true,idempotent:false,openWorld:false},
+  },
+  execute:async()=>({structuredContent:{ok:true}}),
+} as ToolImplementation);
 
 describe("MCP approval resolution", () => {
   test("persists a rejected original invocation as cancelled", async () => {
     clearRegistry(); clearInvocations();
     registerClick();
-    const pending = await executeInvocation({ toolId: "browser_click", args });
+    const pending = await executeInvocation({ toolId: "fixture_edit", args });
     expect(pending.status).toBe("awaiting_approval");
     const resolved = resolveInvocationApproval({ invocationId: pending.id, decision: "rejected", reason: "Unsafe action" });
     expect(resolved.status).toBe("cancelled");
@@ -34,7 +38,7 @@ describe("MCP approval resolution", () => {
   test("claims an approval exactly once before resumed execution", async () => {
     clearRegistry(); clearInvocations();
     registerClick();
-    const pending = await executeInvocation({ toolId: "browser_click", args, userId: 7 });
+    const pending = await executeInvocation({ toolId: "fixture_edit", args, userId: 7 });
     expect(pending.status).toBe("awaiting_approval");
 
     const claimed = claimInvocationApproval({
@@ -64,7 +68,7 @@ describe("MCP approval resolution", () => {
   test("hides claimed approvals from a different user", async () => {
     clearRegistry(); clearInvocations();
     registerClick();
-    const pending = await executeInvocation({ toolId: "browser_click", args, userId: 7 });
+    const pending = await executeInvocation({ toolId: "fixture_edit", args, userId: 7 });
 
     expect(() =>
       claimInvocationApproval({
@@ -77,9 +81,9 @@ describe("MCP approval resolution", () => {
 
   test("links an approved original invocation to its resumed invocation", async () => {
     clearRegistry(); clearInvocations();
-    registerTool(createComputerUseBrowserTools({ observe: vi.fn(), act: vi.fn(async () => ({ ok: true, sessionId: "session-1", invocationId: "click", page: { url: "https://example.com", title: "Example", snapshotHash: "hash-1" }, artifacts: [] })), assert: vi.fn() } as never).find((tool) => tool.definition.id === "browser_click")!);
-    const pending = await executeInvocation({ toolId: "browser_click", args });
-    const resumed = await executeInvocation({ toolId: "browser_click", args, approvedInvocations: [{ toolId: "browser_click", inputHash: createInvocationInputHash(args) }] });
+    registerClick();
+    const pending = await executeInvocation({ toolId: "fixture_edit", args });
+    const resumed = await executeInvocation({ toolId: "fixture_edit", args, approvedInvocations: [{ toolId: "fixture_edit", inputHash: createInvocationInputHash(args) }] });
     const resolved = resolveInvocationApproval({ invocationId: pending.id, decision: "approved", resolutionInvocationId: resumed.id });
     expect(resolved.status).toBe("completed");
     expect(getInvocation(pending.id)?.approval?.resolution?.resolutionInvocationId).toBe(resumed.id);

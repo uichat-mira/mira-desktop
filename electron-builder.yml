@@ -23,6 +23,11 @@ files:
   - main.cjs
   - cloud-account.cjs
   - cloud-relay-ticket-ipc.cjs
+  - window-shell.cjs
+  - browser-host.cjs
+  - browser-observe.cjs
+  - browser-interact.cjs
+  - browser-observation-ipc.cjs
   - preload.cjs
   - runtime.config.cjs
   - package.json
@@ -36,14 +41,6 @@ extraResources:
     to: terminal-runtime
   - from: ./micro-apps/tts/piper
     to: micro-apps/tts/piper
-    filter:
-      - "**/*"
-  - from: ./model-packs
-    to: model-packs
-    filter:
-      - "**/*"
-  - from: ./model-runtime
-    to: model-runtime
     filter:
       - "**/*"
   - from: ./backend

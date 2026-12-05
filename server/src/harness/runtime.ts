@@ -1,7 +1,4 @@
 import { workspaceResource } from "../mcp/resources/workspace-resource.js";
-import {
-  codebaseExploreTool,
-} from "../mcp/managed-codegraph/codebase-explore.tool.js";
 import { writeTool } from "../mcp/tools/write.tool.js";
 import { editTool } from "../mcp/tools/edit.tool.js";
 import { moveTool } from "../mcp/tools/move.tool.js";
@@ -16,20 +13,19 @@ import {
   githubPullRequestTool,
   githubRepositoryTool,
 } from "../mcp/tools/github-domain.tool.js";
-import { newsSearchTool } from "../mcp/tools/news-search.tool.js";
 import { readTool } from "../mcp/tools/read.tool.js";
 import { terminalSessionCompatibilityTool, terminalTool } from "../mcp/tools/terminal-session.tool.js";
 import { webSearchTool } from "../mcp/tools/web-search.tool.js";
 import { webFetchTool } from "../mcp/tools/web-fetch.tool.js";
-import { mailQueryTool } from "../mcp/tools/mail-query.tool.js";
 import { createBrowserAttachedTools } from "../mcp/tools/browser-attached.tool.js";
-import { askExternalExpertTool } from "../mcp/tools/ask-external-expert.tool.js";
+import { chujieLookTool } from "../mcp/tools/chujie-look.tool.js";
+import { chujieActTool } from "../mcp/tools/chujie-act.tool.js";
+import { resolveChujieReadiness } from "@/services/chujie-observation.service.js";
 import {
   initializeExternalMcpDatabase,
   registerAllExternalMcpCapabilities,
 } from "../mcp/external.js";
 import { webSearchSettingsRepository } from "@/db/repositories/web-search-settings.repository.js";
-import { reconcileCodeGraphHarnessCapability } from "./codegraph-capability.js";
 import { registerTool, registerReadableResource } from "./registry.js";
 import { reconcileWenshuOfficeHarnessCapabilities } from "./wenshu-office-capability.js";
 import { resolveWebSearchHarnessRuntimeReadiness } from "./web-search-readiness.js";
@@ -62,8 +58,6 @@ export const initializeHarnessRuntime = () => {
     resolveReadiness: resolveWebSearchHarnessRuntimeReadiness,
   });
   registerTool(webFetchTool);
-  registerTool(newsSearchTool);
-  registerTool(mailQueryTool);
 
   // GitHub exposes exactly four stable domain tools. Legacy *_read implementations
   // remain internal delegates but are intentionally not registered as tools.
@@ -78,11 +72,11 @@ export const initializeHarnessRuntime = () => {
   // new Agent planning. Remove it once no supported persisted run can contain
   // toolId "terminal_session" in pending approval/tool-call state.
   registerTool(terminalSessionCompatibilityTool);
+  registerTool(chujieLookTool, { resolveReadiness: resolveChujieReadiness });
+  registerTool(chujieActTool, { resolveReadiness: resolveChujieReadiness });
   for (const tool of createBrowserAttachedTools()) {
     registerTool(tool);
   }
-  registerTool(askExternalExpertTool);
-  reconcileCodeGraphHarnessCapability();
   // External MCP persistence is optional at bootstrap time. Some callers
   // (notably route-level tests and early app startup before DB wiring) only
   // need the built-in harness tools. In those cases we should not fail

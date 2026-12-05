@@ -2,7 +2,6 @@ import fs from "node:fs";
 import path from "node:path";
 import {
   artifactsRoot,
-  copyOptional,
   copyRequired,
   listFilesRecursive,
   payloadRoot,
@@ -11,6 +10,7 @@ import {
   verifyPayload,
 } from "./payload-utils.mjs";
 import { runNode, runPnpm } from "./process-utils.mjs";
+import { stageElectronShell } from "../electron-shell-staging.mjs";
 
 if (process.platform !== "win32") {
   throw new Error(
@@ -40,18 +40,7 @@ removePath(outputRoot);
 fs.mkdirSync(electronRoot, { recursive: true });
 fs.mkdirSync(outputRoot, { recursive: true });
 
-for (const filename of ["main.cjs", "cloud-account.cjs", "cloud-relay-ticket-ipc.cjs", "preload.cjs", "package.json"]) {
-  copyRequired(
-    path.join(projectRoot, "electron", filename),
-    path.join(electronRoot, filename),
-    `Electron ${filename}`,
-  );
-}
-copyRequired(
-  path.join(projectRoot, "electron-builder.yml"),
-  path.join(electronRoot, "electron-builder.yml"),
-  "Electron builder configuration",
-);
+stageElectronShell(projectRoot, electronRoot);
 copyRequired(
   path.join(payloadRoot, "app"),
   path.join(electronRoot, "desktop", "dist"),
@@ -77,17 +66,6 @@ for (const name of [
     `payload ${name}`,
   );
 }
-copyOptional(
-  path.join(payloadRoot, "model-packs"),
-  path.join(electronRoot, "model-packs"),
-  "payload model packs",
-);
-copyOptional(
-  path.join(payloadRoot, "model-runtime"),
-  path.join(electronRoot, "model-runtime"),
-  "payload model runtime",
-);
-
 const relativeOutputPath = path.relative(electronRoot, outputRoot);
 const electronBuilderCli = path.join(
   projectRoot,

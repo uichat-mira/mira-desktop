@@ -2,12 +2,6 @@
 
 import React, { useEffect, useMemo, useState } from "react";
 import { useTranslation } from "react-i18next";
-import {
-  BowArrow,
-  EthernetPort,
-  FileImage,
-  MessageCircleCode,
-} from "lucide-react";
 import { useRoleModelConfigs } from "@/app/providers/RoleModelConfigProvider";
 import { useChatKnowledgeBaseState } from "@/features/chat/core/knowledgeBaseState";
 import {
@@ -34,6 +28,7 @@ import {
   type UChatThreadSlots,
 } from "@/shared/uchat/ui";
 import type { ChatComposerAction, ChatThreadContextTag } from "@/shared/uchat/core";
+import { WorkbenchWindowToggle } from "@/app/workbench/WorkbenchWindowToggle";
 import { Modal, SearchSelectModal, message, TextInput, Button } from "@/shared/ui";
 import {
   buildThreadContextTags,
@@ -65,23 +60,8 @@ import {
 
 const desktopChatThreadSlots = {
   MessageExtensions: DesktopChatMessageExtensions,
+  HeaderCorner: WorkbenchWindowToggle,
 } satisfies UChatThreadSlots;
-
-const modelBadgeMeta = {
-  llm: { label: "LLM", icon: EthernetPort },
-  task: { label: "Task", icon: MessageCircleCode },
-  embedding: { label: "Embedding", icon: BowArrow },
-  rerank: { label: "Rerank", icon: FileImage },
-} as const;
-
-const isConfiguredModelName = (name: string) => {
-  const normalized = name.trim();
-  return Boolean(
-    normalized &&
-      !normalized.startsWith("未配置") &&
-      !normalized.startsWith("Unconfigured"),
-  );
-};
 
 export default function UChatThread() {
   const { t } = useTranslation();
@@ -113,7 +93,7 @@ export default function UChatThread() {
           status?: "waiting_approval" | "blocked" | "completed" | "failed";
         })
       : null;
-  const { configMap, hasDefaultEmbedding, hasDefaultLlm } =
+  const { hasDefaultEmbedding, hasDefaultLlm } =
     useRoleModelConfigs();
   const { knowledgeBases } = useChatKnowledgeBaseState();
   const {
@@ -180,23 +160,6 @@ export default function UChatThread() {
       hasDefaultLlm,
       hasDefaultEmbedding,
     });
-
-  const modelBadges = useMemo(() => {
-    const items = [
-      { key: "llm", name: configMap.llm?.name ?? t("chat.thread.models.llm") },
-      { key: "task", name: configMap.task?.name ?? t("chat.thread.models.task") },
-      { key: "embedding", name: configMap.embedding?.name ?? t("chat.thread.models.embedding") },
-      { key: "rerank", name: configMap.rerank?.name ?? t("chat.thread.models.rerank") },
-    ] as const;
-
-    return items
-      .filter((item) => isConfiguredModelName(item.name))
-      .map((item) => ({
-        ...item,
-        label: modelBadgeMeta[item.key].label,
-        icon: modelBadgeMeta[item.key].icon,
-      }));
-  }, [configMap, t]);
 
   const activeKnowledgeBase = useMemo(
     () =>
@@ -515,9 +478,9 @@ export default function UChatThread() {
     setDraftAgentEnabled(nextEnabled);
   };
 
-  const handleApproveAgentRun = async (runId: string) => {
+  const handleApproveAgentRun = async (runId: string, approvalId?: string) => {
     try {
-      await approveAgentRun(runId);
+      await approveAgentRun(runId, approvalId);
       if (activeThreadId) {
         await runtime.refreshThread(activeThreadId);
       }
@@ -532,9 +495,9 @@ export default function UChatThread() {
     }
   };
 
-  const handleRejectAgentRun = async (runId: string) => {
+  const handleRejectAgentRun = async (runId: string, approvalId?: string) => {
     try {
-      await rejectAgentRun(runId);
+      await rejectAgentRun(runId, approvalId);
       if (activeThreadId) {
         await runtime.refreshThread(activeThreadId);
       }
@@ -588,7 +551,6 @@ export default function UChatThread() {
               ? t("chat.thread.header.newConversation")
               : t("chat.thread.header.untitledConversation"))
           }
-          badges={modelBadges}
           messages={messages}
           composer={composer}
           runStatus={currentThreadRunStatus}

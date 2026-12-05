@@ -49,11 +49,27 @@ function resolveBackendWorkspaceRoot(
   return assertExistingDirectory(resolvedDefaultRoot, "Default workspace");
 }
 
+function mergeNoProxy(baseEnv = process.env) {
+  const existing = [baseEnv.NO_PROXY, baseEnv.no_proxy]
+    .filter((value) => typeof value === "string" && value.trim().length > 0)
+    .flatMap((value) => value.split(","))
+    .map((value) => value.trim())
+    .filter(Boolean);
+  const requiredLoopbackHosts = ["127.0.0.1", "localhost", "::1"];
+  const merged = [...new Set([...existing, ...requiredLoopbackHosts])].join(",");
+
+  return {
+    ...baseEnv,
+    NO_PROXY: merged,
+    no_proxy: merged,
+  };
+}
+
 function buildBackendEnv(baseEnv = process.env, defaultWorkspaceRoot) {
   const { UI_CHAT_WORKSPACE_ROOT: _ignoredWorkspaceRoot, ...restEnv } = baseEnv;
 
   return {
-    ...restEnv,
+    ...mergeNoProxy(restEnv),
     // The standard dev Backend is always Electron-owned. A healthy listener
     // already on the port is never reused because it cannot receive the
     // private Cloud IPC channel.
@@ -360,6 +376,7 @@ module.exports = {
   buildBackendEnv,
   buildElectronEnv,
   findAvailableTcpPort,
+  mergeNoProxy,
   resolveShellCommand,
   resolveBackendWorkspaceRoot,
   waitForReadySignal,

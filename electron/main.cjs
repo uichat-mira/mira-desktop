@@ -1,16 +1,22 @@
-const { app, BrowserWindow, dialog, ipcMain, shell, safeStorage, net } = require("electron");
+const { app, BrowserWindow, WebContentsView, dialog, ipcMain, shell, safeStorage, net, session } = require("electron");
+const { getWindowShellOptions } = require("./window-shell.cjs");
 const path = require("path");
 const fs = require("fs");
 const { spawn, execFileSync } = require("child_process");
 const { createCloudAccountController } = require("./cloud-account.cjs");
 const { attachCloudRelayTicketIpc, attachCloudHostGrantIpc,
   attachCloudSessionStateIpc, projectCloudSessionState } = require("./cloud-relay-ticket-ipc.cjs");
+const { createDesktopBrowserHost, attachDesktopBrowserIpc } = require("./browser-host.cjs");
+const { attachBrowserObservationIpc } = require("./browser-observation-ipc.cjs");
 
 let mainWindow;
 let backendProcess;
 let cloudRelayTicketBridge = null;
 let cloudHostGrantBridge = null;
 let cloudSessionStateBridge = null;
+let desktopBrowserHost = null;
+let desktopBrowserIpc = null;
+let browserObservationBridge = null;
 // Until the encrypted Cloud Session restore has settled, the controller's
 // default view is not proof of sign-out. Keep Direct closed during restore.
 let cloudSessionRestoreSettled = false;
@@ -83,6 +89,25 @@ async function verifyCloudLocalOwner(token) {
     throw new Error("本地 Mira 用户身份无效，拒绝关联云账号");
   }
   return user.id;
+}
+
+async function fetchBrowserSettings(token, proxy) {
+  if (typeof token !== "string" || token.length < 20 || token.length > 4096) {
+    throw new Error("Mira local login required");
+  }
+  const response = await net.fetch(getBackendUrl() + "/account/browser-settings", {
+    ...(proxy === undefined ? {} : { method: "PUT", body: JSON.stringify(proxy) }),
+    headers: { authorization: "Bearer " + token, accept: "application/json", "content-type": "application/json" },
+    redirect: "error",
+    signal: AbortSignal.timeout(8000),
+  });
+  if (!response.ok) throw new Error("请重新登录 Mira 以启用浏览器会话 / Sign in to Mira again to enable Browser");
+  const body = await response.json();
+  const id = body?.success === true ? body.data?.profileId : null;
+  if (typeof id !== "string" || !/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(id)) {
+    throw new Error("Invalid local browser profile identity");
+  }
+  return { profileId: id, proxy: body.data.proxy };
 }
 
 ipcMain.handle("cloud-account:login", async (event, scopes, localAccessToken, reenroll) => {
@@ -165,12 +190,18 @@ const BACKEND_START_POLL_INTERVAL_MS = 300;
 const isDev = !app.isPackaged;
 
 function configureDevChromiumPaths() {
-  if (!isDev) return;
+  if (!isDev || !hasSingleInstanceLock) return;
 
-  // 每个开发实例使用独立的 Chromium 临时目录，避免旧 Electron 进程锁住 cache/session 数据导致新窗口白屏。
-  const devSessionRoot = path.join(app.getPath("temp"), `uichat-mira-electron-${process.pid}`);
-  app.setPath("cache", path.join(devSessionRoot, "cache"));
-  app.setPath("sessionData", path.join(devSessionRoot, "session"));
+  // The single-instance lock is scoped to userData. Keep dev Chromium
+  // session data durable under that same owner; only transient cache stays
+  // process-local. A PID-scoped sessionData path defeats persistent Browser
+  // partitions and Workbench localStorage across real app restarts.
+  const devSessionRoot = path.join(app.getPath("userData"), "chromium-dev-session");
+  const devCacheRoot = path.join(app.getPath("temp"), `uichat-mira-electron-${process.pid}`, "cache");
+  fs.mkdirSync(devSessionRoot, { recursive: true });
+  fs.mkdirSync(devCacheRoot, { recursive: true });
+  app.setPath("cache", devCacheRoot);
+  app.setPath("sessionData", devSessionRoot);
 }
 
 configureDevChromiumPaths();
@@ -291,6 +322,7 @@ function createWindow() {
     height: 800,
     show: false,
     autoHideMenuBar: true,
+    ...getWindowShellOptions(process.platform),
     webPreferences: {
       preload: path.join(__dirname, "preload.cjs"),
       sandbox: false,
@@ -305,11 +337,19 @@ function createWindow() {
   });
 
   mainWindow.on("closed", () => {
+    desktopBrowserHost?.releaseAll();
     mainWindow = null;
   });
 
   mainWindow.webContents.on("render-process-gone", (_event, details) => {
+    desktopBrowserHost?.releaseAll();
     console.error("Renderer process exited:", details);
+  });
+
+  mainWindow.webContents.on("did-start-navigation", (details) => {
+    if (details.isMainFrame && !details.isSameDocument) {
+      desktopBrowserHost?.releaseAll();
+    }
   });
 
   mainWindow.webContents.on("unresponsive", () => {
@@ -507,6 +547,8 @@ function attachBackendProcessHandlers(child) {
   cloudRelayTicketBridge = relayBridge;
   cloudHostGrantBridge = grantBridge;
   cloudSessionStateBridge = sessionBridge;
+  const observationBridge = attachBrowserObservationIpc({ child, ipcMain, host: desktopBrowserHost, getMainWindow: () => mainWindow });
+  browserObservationBridge = observationBridge;
 
   if (child.stdout) {
     child.stdout.on("data", (data) => {
@@ -526,6 +568,8 @@ function attachBackendProcessHandlers(child) {
     relayBridge.dispose();
     grantBridge.dispose();
     sessionBridge.dispose();
+    observationBridge.dispose();
+    if (browserObservationBridge === observationBridge) browserObservationBridge = null;
     if (cloudRelayTicketBridge === relayBridge) {
       cloudRelayTicketBridge = null;
     }
@@ -546,6 +590,8 @@ function attachBackendProcessHandlers(child) {
 async function stopDevBackendChild() {
   const child = backendProcess;
   backendProcess = null;
+  browserObservationBridge?.dispose();
+  browserObservationBridge = null;
   cloudRelayTicketBridge?.dispose();
   cloudRelayTicketBridge = null;
   cloudHostGrantBridge?.dispose();
@@ -700,12 +746,6 @@ async function startBackend() {
     "node-runtime",
     bundledNodeBinary,
   );
-  const localModelResourceRoot = path.join(process.resourcesPath, "model-packs");
-  const localOnnxWasmRoot = path.join(
-    process.resourcesPath,
-    "model-runtime",
-    "onnxruntime-web",
-  );
   if (!fs.existsSync(bundledNodePath)) {
     throw new Error(
       `Required bundled Node runtime is missing: ${bundledNodePath}. ` +
@@ -758,9 +798,6 @@ async function startBackend() {
       UI_CHAT_DATABASE_DIR: dataDir,
       UI_CHAT_LOG_DIR: logDir,
       UI_CHAT_WORKSPACE_ROOT: defaultWorkspaceRoot,
-      LOCAL_MODEL_RESOURCE_ROOT: localModelResourceRoot,
-      LOCAL_MODEL_USER_DATA_DIR: userDataDir,
-      LOCAL_ONNX_WASM_ROOT: localOnnxWasmRoot,
     },
     // Private parent/child IPC: never exposed via HTTP, preload or Renderer.
     stdio: ["ignore", "pipe", "pipe", "ipc"],
@@ -781,6 +818,47 @@ async function startBackend() {
 app.whenReady().then(async () => {
   // A secondary process must never initialize a competing Backend or OAuth owner.
   if (!hasSingleInstanceLock) return;
+
+  // P3.2: Main exclusively owns Browser WebContentsView instances, the
+  // local-account persistent profiles and opaque security leases. Renderer IPC receives no
+  // partition name, WebContents object/id or arbitrary native channel access.
+  desktopBrowserHost = createDesktopBrowserHost({
+    WebContentsView,
+    session,
+    getApplicationUrl: () =>
+      mainWindow && !mainWindow.isDestroyed()
+        ? mainWindow.webContents.getURL()
+        : "",
+    emit: (channel, payload) => {
+      if (mainWindow && !mainWindow.isDestroyed()) {
+        mainWindow.webContents.send(channel, payload);
+      }
+    },
+  });
+  desktopBrowserIpc = attachDesktopBrowserIpc({
+    ipcMain,
+    host: desktopBrowserHost,
+    getMainWindow: () => mainWindow,
+    readSettings: token => fetchBrowserSettings(token),
+    persistSettings: (token, proxy) => fetchBrowserSettings(token, proxy),
+    confirmClearProfile: async (window) => {
+      const { response } = await dialog.showMessageBox(window, {
+        type: "warning",
+        title: "清除内置浏览器数据 / Clear browser data",
+        message: "关闭当前账号的全部浏览器标签页并清除网站数据？",
+        detail: "All browser tabs for this local Mira account will close. Website sign-ins and stored site data will be removed.",
+        buttons: ["取消 / Cancel", "清除 / Clear"],
+        defaultId: 0,
+        cancelId: 0,
+      });
+      return response === 1;
+    },
+    reportClearFailure: (window) => dialog.showMessageBox(window, {
+      type: "error",
+      message: "浏览器数据未能完全清除 / Browser data could not be fully cleared",
+      detail: "请重试。Please try again.",
+    }),
+  });
 
   // Electron owns the Cloud credential, browser callback and network exchange.
   // No bearer, PKCE verifier, password, or callback code is exposed to React.
@@ -874,6 +952,12 @@ app.on("window-all-closed", () => {
 });
 
 app.on("before-quit", () => {
+  browserObservationBridge?.dispose();
+  browserObservationBridge = null;
+  desktopBrowserIpc?.dispose();
+  desktopBrowserIpc = null;
+  desktopBrowserHost?.dispose();
+  desktopBrowserHost = null;
   devBackendWatcher?.close();
   devBackendWatcher = null;
   cloudRelayTicketBridge?.dispose();

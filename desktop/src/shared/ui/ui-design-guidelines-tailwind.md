@@ -2,6 +2,10 @@
 
 > 适用范围：`desktop/src/shared/ui` 以及所有依赖这套 UI token 的前端页面。
 
+## Native Surface 浮层
+
+原生工作面向在 DOM 之上绘制。全屏遮罩 / 自定义 portal 浮层应声明 `data-native-surface-occluder`（标准 Modal 的 aria-modal、Radix open menu/listbox 亦被识别）；浮层消失后由 native coordinator 恢复原页面，不由组件管理 lease。
+
 ## 1. 目标
 
 - 低噪音：减少无意义装饰，让内容本身更突出

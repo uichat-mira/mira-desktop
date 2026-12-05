@@ -194,6 +194,9 @@ export const createComputerUseBrowserTools = (
     error: { code: "session_unavailable", message: "No active Managed Browser session for this thread. Navigate first.", retryable: true },
   });
 
+  // Observation tools read the existing page; interaction tools can change
+  // browser state and trigger arbitrary site handlers (including on focus or
+  // scroll). Do not promise additive-only or repeat-safe behavior for actions.
   const snapshot: ToolImplementation = {
     definition: {
       id: "browser_snapshot", title: "Browser Snapshot",
@@ -208,6 +211,7 @@ export const createComputerUseBrowserTools = (
       },
       outputSchema: browserResultSchema,
       tags: ["computer-use", "browser", "snapshot", "aria", "read", "inspect", "page", "快照", "读取", "页面"],
+      behavior: { readOnly: true, openWorld: true },
       capabilities: { sideEffect: "none", requiresApproval: false, networkAccess: true },
     },
     execute: async (context) => {
@@ -232,6 +236,7 @@ export const createComputerUseBrowserTools = (
       },
       outputSchema: browserResultSchema,
       tags: ["computer-use", "browser", "screenshot", "capture", "image", "截图"],
+      behavior: { readOnly: true, openWorld: true },
       capabilities: { sideEffect: "none", requiresApproval: false, networkAccess: true },
     },
     execute: async (context) => {
@@ -268,6 +273,7 @@ export const createComputerUseBrowserTools = (
       inputSchemaByExposure: { agent_intent: agentAssertSchema },
       outputSchema: browserResultSchema,
       tags: ["computer-use", "browser", "assert", "verify", "title", "url", "text", "visible", "value", "断言", "验证"],
+      behavior: { readOnly: true, openWorld: true },
       capabilities: { sideEffect: "none", requiresApproval: false, networkAccess: true },
     },
     execute: async (context) => {
@@ -285,7 +291,7 @@ export const createComputerUseBrowserTools = (
     definition: {
       id: "browser_navigate",
       title: "Browser Navigate",
-      description: "Navigate the Managed Browser to an explicit URL, or bootstrap the first Managed Browser session for this thread when none is bound. Enforces the session's configured scheme and domain restrictions: a disallowed URL is rejected, never silently allowed or rewritten. Returns the resulting page observation so the agent can observe the destination before acting. Requires approval.",
+      description: "Navigate the Managed Browser to an explicit URL, or bootstrap the first Managed Browser session for this thread when none is bound. Enforces the session's configured scheme and domain restrictions: a disallowed URL is rejected, never silently allowed or rewritten. Returns the resulting page observation so the agent can observe the destination before acting.",
       domain: "browser_action",
       source: "internal",
       mode: "sync",
@@ -301,6 +307,7 @@ export const createComputerUseBrowserTools = (
       inputSchemaByExposure: { agent_intent: agentNavigateSchema },
       outputSchema: browserResultSchema,
       tags: ["computer-use", "browser", "navigate", "open", "visit", "url", "goto", "打开", "访问", "导航"],
+      behavior: { readOnly: false, destructive: true, idempotent: false, openWorld: true },
       capabilities: { sideEffect: "network", requiresApproval: true, networkAccess: true },
     },
     execute: async (context) => {
@@ -363,7 +370,7 @@ export const createComputerUseBrowserTools = (
     definition: {
       id: "browser_wait_for",
       title: "Browser Wait For",
-      description: "Wait, up to a bounded timeout, for a future page condition. condition.kind=text waits for visible text; kind=url waits for the page URL to match; kind=visible validates pageUrl and snapshotHash from the accepted observation, then follows Playwright getByRef() for that AI-snapshot ref without rebinding to a replacement node. Waiting on UI that was never observed should use text/url conditions followed by a fresh snapshot. A timeout is a failure (wait_timeout), never a false success. Requires approval.",
+      description: "Wait, up to a bounded timeout, for a future page condition. condition.kind=text waits for visible text; kind=url waits for the page URL to match; kind=visible validates pageUrl and snapshotHash from the accepted observation, then follows Playwright getByRef() for that AI-snapshot ref without rebinding to a replacement node. Waiting on UI that was never observed should use text/url conditions followed by a fresh snapshot. A timeout is a failure (wait_timeout), never a false success.",
       domain: "browser_action",
       source: "internal",
       mode: "sync",
@@ -380,6 +387,7 @@ export const createComputerUseBrowserTools = (
       inputSchemaByExposure: { agent_intent: agentWaitSchema },
       outputSchema: browserResultSchema,
       tags: ["computer-use", "browser", "wait", "condition", "timeout", "等待"],
+      behavior: { readOnly: true, openWorld: true },
       capabilities: { sideEffect: "none", requiresApproval: true, networkAccess: true },
     },
     execute: async (context) => {
@@ -397,7 +405,7 @@ export const createComputerUseBrowserTools = (
     definition: {
       id: "browser_click",
       title: "Browser Click",
-      description: "Click exactly the element identified by ref from the latest accepted observation (pageUrl + snapshotHash). Element identity is resolved by Playwright getByRef() against the latest AI snapshot, so a stale, missing or replaced ref is rejected before any click. Do not guess selectors or coordinates. Navigate first; the tool manages sessionId internally, requires approval, and returns the resulting page state.",
+      description: "Click exactly the element identified by ref from the latest accepted observation (pageUrl + snapshotHash). Element identity is resolved by Playwright getByRef() against the latest AI snapshot, so a stale, missing or replaced ref is rejected before any click. Do not guess selectors or coordinates. Navigate first; the tool manages sessionId internally and returns the resulting page state.",
       domain: "browser_action",
       source: "internal",
       mode: "sync",
@@ -415,6 +423,7 @@ export const createComputerUseBrowserTools = (
       inputSchemaByExposure: { agent_intent: agentClickSchema },
       outputSchema: browserResultSchema,
       tags: ["computer-use", "browser", "click", "button", "link", "tap", "点击"],
+      behavior: { readOnly: false, destructive: true, idempotent: false, openWorld: true },
       capabilities: { sideEffect: "network", requiresApproval: true, networkAccess: true },
     },
     execute: async (context) => {
@@ -443,7 +452,7 @@ export const createComputerUseBrowserTools = (
     definition: {
       id: "browser_fill",
       title: "Browser Fill",
-      description: "Set an input/textarea element identified by ref from the latest accepted observation (pageUrl + snapshotHash) to an exact value. This replaces the previous value in one action (unlike character-by-character typing) and never re-targets a different element: the ref is resolved by Playwright getByRef() against the latest AI snapshot, so a stale, missing or replaced ref is rejected before writing. A non-fillable target fails explicitly. Navigate and observe first; the tool manages sessionId internally and requires approval.",
+      description: "Set an input/textarea element identified by ref from the latest accepted observation (pageUrl + snapshotHash) to an exact value. This replaces the previous value in one action (unlike character-by-character typing) and never re-targets a different element: the ref is resolved by Playwright getByRef() against the latest AI snapshot, so a stale, missing or replaced ref is rejected before writing. A non-fillable target fails explicitly. Navigate and observe first; the tool manages sessionId internally.",
       domain: "browser_action",
       source: "internal",
       mode: "sync",
@@ -462,6 +471,7 @@ export const createComputerUseBrowserTools = (
       inputSchemaByExposure: { agent_intent: agentFillSchema },
       outputSchema: browserResultSchema,
       tags: ["computer-use", "browser", "fill", "input", "type", "value", "填写", "输入"],
+      behavior: { readOnly: false, destructive: true, idempotent: false, openWorld: true },
       capabilities: { sideEffect: "network", requiresApproval: true, networkAccess: true },
     },
     execute: async (context) => {
@@ -490,7 +500,7 @@ export const createComputerUseBrowserTools = (
     definition: {
       id: "browser_press_key",
       title: "Browser Press Key",
-      description: "Send one keyboard key or key combination (Playwright key notation, for example Enter, Escape, Tab or Control+A) to the observed control identified by ref from the latest accepted observation (pageUrl + snapshotHash). This is a discrete key action, not text entry: use browser_fill to set a field value. The ref is resolved by Playwright getByRef() against the latest AI snapshot, so a stale, missing or replaced ref is rejected before any key is sent. Navigate and observe first; the tool manages sessionId internally and requires approval because a key such as Enter may submit a form.",
+      description: "Send one keyboard key or key combination (Playwright key notation, for example Enter, Escape, Tab or Control+A) to the observed control identified by ref from the latest accepted observation (pageUrl + snapshotHash). This is a discrete key action, not text entry: use browser_fill to set a field value. The ref is resolved by Playwright getByRef() against the latest AI snapshot, so a stale, missing or replaced ref is rejected before any key is sent. Navigate and observe first; the tool manages sessionId internally; a key such as Enter may submit a form.",
       domain: "browser_action",
       source: "internal",
       mode: "sync",
@@ -509,6 +519,7 @@ export const createComputerUseBrowserTools = (
       inputSchemaByExposure: { agent_intent: agentPressKeySchema },
       outputSchema: browserResultSchema,
       tags: ["computer-use", "browser", "press", "key", "keyboard", "enter", "按键"],
+      behavior: { readOnly: false, destructive: true, idempotent: false, openWorld: true },
       capabilities: { sideEffect: "network", requiresApproval: true, networkAccess: true },
     },
     execute: async (context) => {
@@ -537,7 +548,7 @@ export const createComputerUseBrowserTools = (
     definition: {
       id: "browser_select_option",
       title: "Browser Select Option",
-      description: "Select an option in a native HTML <select> control identified by ref from the latest accepted observation (pageUrl + snapshotHash). This is real option selection, not fill or typing simulation. The ref is resolved by Playwright getByRef() against the latest AI snapshot, so a stale, missing or replaced ref is rejected before selecting, and a target that is not a <select> or an option that does not exist fails explicitly. Navigate and observe first; the tool manages sessionId internally and requires approval.",
+      description: "Select an option in a native HTML <select> control identified by ref from the latest accepted observation (pageUrl + snapshotHash). This is real option selection, not fill or typing simulation. The ref is resolved by Playwright getByRef() against the latest AI snapshot, so a stale, missing or replaced ref is rejected before selecting, and a target that is not a <select> or an option that does not exist fails explicitly. Navigate and observe first; the tool manages sessionId internally.",
       domain: "browser_action",
       source: "internal",
       mode: "sync",
@@ -556,6 +567,7 @@ export const createComputerUseBrowserTools = (
       inputSchemaByExposure: { agent_intent: agentSelectOptionSchema },
       outputSchema: browserResultSchema,
       tags: ["computer-use", "browser", "select", "option", "dropdown", "选择"],
+      behavior: { readOnly: false, destructive: true, idempotent: false, openWorld: true },
       capabilities: { sideEffect: "network", requiresApproval: true, networkAccess: true },
     },
     execute: async (context) => {
@@ -584,7 +596,7 @@ export const createComputerUseBrowserTools = (
     definition: {
       id: "browser_scroll",
       title: "Browser Scroll",
-      description: "Move the current Managed Browser viewport by a bounded offset using pageUrl and snapshotHash from the latest accepted observation. Provide at least one non-zero finite offset as x and/or y in CSS pixels; this scrolls the page, it does not navigate or wait. A stale observation is rejected instead of scrolling a changed page, and the result reports the truthful resulting page state. Requires approval because scrolling may trigger lazy loading.",
+      description: "Move the current Managed Browser viewport by a bounded offset using pageUrl and snapshotHash from the latest accepted observation. Provide at least one non-zero finite offset as x and/or y in CSS pixels; this scrolls the page, it does not navigate or wait. A stale observation is rejected instead of scrolling a changed page, and the result reports the truthful resulting page state. Scrolling may trigger lazy loading.",
       domain: "browser_action",
       source: "internal",
       mode: "sync",
@@ -603,6 +615,7 @@ export const createComputerUseBrowserTools = (
       inputSchemaByExposure: { agent_intent: agentScrollSchema },
       outputSchema: browserResultSchema,
       tags: ["computer-use", "browser", "scroll", "viewport", "滚动"],
+      behavior: { readOnly: false, destructive: true, idempotent: false, openWorld: true },
       capabilities: { sideEffect: "network", requiresApproval: true, networkAccess: true },
     },
     execute: async (context) => {
@@ -646,6 +659,7 @@ export const createComputerUseBrowserTools = (
       inputSchemaByExposure: { agent_intent: agentTabsListSchema },
       outputSchema: browserResultSchema,
       tags: ["computer-use", "browser", "tabs", "tab", "list", "window", "标签", "标签页"],
+      behavior: { readOnly: true, openWorld: true },
       capabilities: { sideEffect: "none", requiresApproval: false, networkAccess: true },
     },
     execute: async (context) => {
@@ -663,7 +677,7 @@ export const createComputerUseBrowserTools = (
     definition: {
       id: "browser_tab_select",
       title: "Browser Tab Select",
-      description: "Select one tab inside the current Managed Browser session using a tabId returned by browser_tabs_list. Only same-session tabs are accepted; an unknown, closed or foreign tab ID fails explicitly and never starts, re-parents or switches to another session. The selection invalidates the previous page's snapshot refs and returns the selected page observation. Requires approval.",
+      description: "Select one tab inside the current Managed Browser session using a tabId returned by browser_tabs_list. Only same-session tabs are accepted; an unknown, closed or foreign tab ID fails explicitly and never starts, re-parents or switches to another session. The selection invalidates the previous page's snapshot refs and returns the selected page observation.",
       domain: "browser_action",
       source: "internal",
       mode: "sync",
@@ -677,6 +691,7 @@ export const createComputerUseBrowserTools = (
       inputSchemaByExposure: { agent_intent: agentTabSelectSchema },
       outputSchema: browserResultSchema,
       tags: ["computer-use", "browser", "tab", "tabs", "select", "switch", "focus", "标签", "标签页", "切换"],
+      behavior: { readOnly: false, destructive: true, idempotent: false, openWorld: true },
       capabilities: { sideEffect: "none", requiresApproval: true, networkAccess: true },
     },
     execute: async (context) => {

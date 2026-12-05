@@ -281,6 +281,31 @@ describe("agent routes", () => {
     await app.close();
   });
 
+  test("browser approvals require the current approval ID, not only the run ID", async () => {
+    const app = Fastify();
+    app.setErrorHandler(sendRouteError);
+    await app.register(agentRoute);
+    const run = createRun();
+    agentRunStore.update(run.id, {
+      status: "waiting_approval",
+      pendingApproval: { id:"next-approval",runId:run.id,stepId:"approval",toolId:"browser_click",reason:"Confirm browser action",createdAt:new Date().toISOString() },
+    });
+    const scheduleSpy=mockScheduledResume();
+    try {
+      for(const action of ["approve","reject"]) {
+        for(const payload of [{},{approvalId:"old-approval"}]) {
+          const result=await app.inject({method:"POST",url:"/agent/runs/"+run.id+"/"+action,payload});
+          expect(result.statusCode).toBe(400);
+          expect(agentRunStore.get(run.id)?.pendingApproval?.id).toBe("next-approval");
+        }
+      }
+      expect(scheduleSpy).not.toHaveBeenCalled();
+      const result=await app.inject({method:"POST",url:"/agent/runs/"+run.id+"/approve",payload:{approvalId:"next-approval"}});
+      expect(result.statusCode).toBe(200);
+      expect(scheduleSpy).toHaveBeenCalledOnce();
+    } finally { await app.close(); }
+  });
+
   test("approve returns running before the resumed graph completes", async () => {
     const app = Fastify({
       logger: getLoggerConfig(),

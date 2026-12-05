@@ -10,6 +10,8 @@ import {
 } from "@/shared/lib/sessionStorage";
 import type { SessionState } from "@/shared/types/auth";
 import { AuthProvider, useAuth } from "../AuthProvider";
+import { revokeDesktopBrowserScope } from "@/shared/platform/desktopBrowser";
+vi.mock("@/shared/platform/desktopBrowser", () => ({ revokeDesktopBrowserScope: vi.fn(async () => undefined) }));
 
 vi.mock("@/shared/api/auth", () => ({
   getCurrentUser: vi.fn(),
@@ -27,6 +29,7 @@ const wrapper = ({ children }: { children: ReactNode }) => (
 describe("AuthProvider", () => {
   beforeEach(() => {
     localStorage.clear();
+    vi.mocked(revokeDesktopBrowserScope).mockClear();
     vi.mocked(getCurrentUser).mockReset();
     vi.mocked(getCurrentUser).mockResolvedValue({ user: session.user });
   });
@@ -82,4 +85,15 @@ describe("AuthProvider", () => {
     expect(result.current.authErrorMessage).toBe("token expired");
     expect(readSessionFromStorage()).toBeNull();
   });
+  it("revokes native browser scope on local login change and logout, not on same-token validation", async () => {
+    writeSessionToStorage(session);
+    const { result } = renderHook(() => useAuth(), { wrapper });
+    await waitFor(() => expect(result.current.isCheckingSession).toBe(false));
+    expect(revokeDesktopBrowserScope).not.toHaveBeenCalled();
+    act(() => result.current.login({ ...session, token: "fresh-token" }));
+    expect(revokeDesktopBrowserScope).toHaveBeenCalledTimes(1);
+    act(() => result.current.logout());
+    expect(revokeDesktopBrowserScope).toHaveBeenCalledTimes(2);
+  });
+
 });

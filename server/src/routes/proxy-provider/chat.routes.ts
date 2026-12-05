@@ -31,6 +31,7 @@ import {
 } from "./stream-protocol.js";
 import { executeDefaultChatToolLoop } from "./chat-tool-loop.js";
 import { createAndRunAgent } from "@/agent/index.js";
+import { withLocalChujieAuthority } from "@/services/chujie-observation.service.js";
 import {
   getFallbackThreadTitle,
   generateThreadTitleFromMessages,
@@ -279,6 +280,7 @@ const sendPersistedDefaultChatStream = ({
   reply,
   threadId,
   authUserId,
+  localChujieToken,
   userMessageId,
   prePersistedUserMessage,
   messages,
@@ -294,6 +296,7 @@ const sendPersistedDefaultChatStream = ({
   reply: FastifyReply;
   threadId: string;
   authUserId: number;
+  localChujieToken?: string;
   userMessageId?: string;
   prePersistedUserMessage?: { id: string; message: NormalizedChatMessage };
   messages: ReturnType<typeof normalizeProxyChatMessages>;
@@ -340,7 +343,7 @@ const sendPersistedDefaultChatStream = ({
             throw new Error("Agent workspace is unavailable");
           }
           const goalText = latestUserMessage.content.trim();
-          const { run, output } = await createAndRunAgent({
+          const { run, output } = await withLocalChujieAuthority({ token: localChujieToken, userId: authUserId, threadId }, () => createAndRunAgent({
             threadId,
             userId: authUserId,
             goalText: goalText || "回答用户当前问题",
@@ -353,7 +356,7 @@ const sendPersistedDefaultChatStream = ({
             workspaceRoot: resolvedAgentWorkspaceRoot,
             requestedToolGroupIds,
             onExecutionNode: emitExecutionNode,
-          });
+          }));
 
           agentAssistantMetadata = {
             agent: {
@@ -649,6 +652,8 @@ export const registerProxyProviderChatRoutes = async (
             reply,
             threadId,
             authUserId: authUser.id,
+            localChujieToken: !isRemoteCaller && request.headers.authorization?.startsWith("Bearer ")
+              ? request.headers.authorization.slice(7) : undefined,
             userMessageId: request.body.messageId,
             ...(appended ? {
               prePersistedUserMessage: {

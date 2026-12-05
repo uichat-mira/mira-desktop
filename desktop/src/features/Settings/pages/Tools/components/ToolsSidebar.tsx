@@ -1,11 +1,9 @@
 import {
-  Bot,
   FileSearch,
   GitBranch,
   Globe,
   Mail,
   MousePointerClick,
-  Newspaper,
   PencilLine,
   SquareTerminal,
   Wrench,
@@ -23,9 +21,7 @@ const groupIcons: Record<string, typeof FileSearch> = {
   "mouse-pointer": MousePointerClick,
   github: GitBranch,
   wrench: Wrench,
-  external_expert: Bot,
   mail: Mail,
-  news_research: Newspaper,
 };
 
 type ToolsSidebarProps = {

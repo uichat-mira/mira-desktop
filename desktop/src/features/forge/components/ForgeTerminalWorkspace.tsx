@@ -202,11 +202,11 @@ export function ForgeTerminalWorkspace({
         className="flex h-full min-h-0 flex-col bg-ink font-mono text-text-inverted"
         data-testid="forge-terminal-view"
       >
-        <header className="flex h-10 shrink-0 items-center gap-3 border-b border-text-inverted/15 px-3 text-[10px]">
+        <header className="mira-window-drag-region flex h-10 shrink-0 items-center gap-3 border-b border-text-inverted/15 px-3 text-[10px]">
           {onBackToChat ? (
             <button
               type="button"
-              className="text-text-inverted/55 hover:text-text-inverted focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-primary"
+              className="mira-window-no-drag text-text-inverted/55 hover:text-text-inverted focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-primary"
               onClick={onBackToChat}
             >
               ← CHAT
@@ -216,7 +216,7 @@ export function ForgeTerminalWorkspace({
           <span className="text-text-inverted/40">
             / empty workspace
           </span>
-          <div className="ml-auto flex items-center gap-3">
+          <div className="mira-window-no-drag ml-auto flex items-center gap-3">
             {onSwitchView ? (
               <button
                 type="button"
@@ -279,11 +279,11 @@ export function ForgeTerminalWorkspace({
       className="flex h-full min-h-0 flex-col bg-ink font-mono text-text-inverted"
       data-testid="forge-terminal-view"
     >
-      <header className="flex h-10 shrink-0 items-center gap-3 border-b border-text-inverted/15 px-3 text-[10px]">
+      <header className="mira-window-drag-region flex h-10 shrink-0 items-center gap-3 border-b border-text-inverted/15 px-3 text-[10px]">
         {onBackToChat ? (
           <button
             type="button"
-            className="text-text-inverted/55 hover:text-text-inverted focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-primary"
+            className="mira-window-no-drag text-text-inverted/55 hover:text-text-inverted focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-primary"
             onClick={onBackToChat}
           >
             ← CHAT
@@ -304,7 +304,7 @@ export function ForgeTerminalWorkspace({
         {onSwitchView ? (
           <button
             type="button"
-            className="text-text-inverted/55 hover:text-text-inverted"
+            className="mira-window-no-drag text-text-inverted/55 hover:text-text-inverted"
             onClick={onSwitchView}
             aria-label="Switch to standard Forge view"
           >

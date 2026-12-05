@@ -1,7 +1,8 @@
 "use client";
 
 import { Outlet } from "react-router-dom";
-import { SettingsNavigation, WorkspaceShell } from "./layoutShared";
+import { SettingsNavigation } from "./SettingsNavigation";
+import { WorkspaceShell } from "./WorkspaceShell";
 
 function SettingsContent() {
   return (
@@ -13,7 +14,8 @@ function SettingsContent() {
 
 /**
  * Settings workspace is intentionally runtime-free. It only renders settings
- * routes and lets the chat workspace stay mounted elsewhere.
+ * routes. The Chat view may unmount; the authenticated application-scoped
+ * UChat runtime remains mounted above both workspaces.
  */
 export function SettingsWorkspace({ visible }: { visible: boolean }) {
   if (!visible) {
@@ -23,10 +25,9 @@ export function SettingsWorkspace({ visible }: { visible: boolean }) {
   return (
     <div className="flex min-h-0 flex-1">
       <WorkspaceShell
-        showBackToChatLink={false}
-        sidebarContent={<SettingsNavigation showBackToChatLink={false} />}
+        sidebarContent={<SettingsNavigation />}
         mainContent={<SettingsContent />}
-        shellClassName="rounded-l-[28px] border border-border/70 bg-surface-secondary shadow-[0_1px_2px_rgba(15,23,42,0.03)]"
+        shellClassName="rounded-tl-[14px] rounded-bl-[28px] border-x border-b border-border/70 bg-surface-secondary"
         contentClassName="px-3 sm:px-4 lg:px-5 xl:px-6"
       />
     </div>

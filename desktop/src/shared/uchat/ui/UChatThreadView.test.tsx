@@ -58,7 +58,6 @@ test("UChatThreadView hides legacy tool trace card when execution trace parts ex
     <UChatThreadView
       activeThreadId="thread-1"
       title="Thread"
-      badges={[]}
       messages={[
         baseAssistantMessage({
           parts: [
@@ -124,7 +123,6 @@ test("UChatThreadView mounts named message extensions in content and action posi
     <UChatThreadView
       activeThreadId="thread-1"
       title="Thread"
-      badges={[]}
       messages={[baseAssistantMessage()]}
       composer={{ text: "", attachments: [] }}
       runStatus={{ type: "idle" }}
@@ -161,7 +159,6 @@ test("UChatThreadView keeps attachments functional in the compact user message e
     <UChatThreadView
       activeThreadId="thread-1"
       title="Thread"
-      badges={[]}
       messages={[
         baseUserMessage({
           parts: [
@@ -239,7 +236,6 @@ test("UChatThreadView shows loading skeleton instead of welcome hero while hydra
     <UChatThreadView
       activeThreadId="thread-1"
       title="Thread"
-      badges={[]}
       messages={[]}
       composer={{ text: "", attachments: [] }}
       runStatus={{ type: "idle" }}
@@ -266,7 +262,6 @@ test("UChatThreadView still shows welcome hero for the draft welcome state", () 
     <UChatThreadView
       activeThreadId={null}
       title="Thread"
-      badges={[]}
       messages={[]}
       composer={{ text: "", attachments: [] }}
       runStatus={{ type: "idle" }}
@@ -294,7 +289,6 @@ test("UChatThreadView still shows legacy tool trace card when no execution trace
     <UChatThreadView
       activeThreadId="thread-1"
       title="Thread"
-      badges={[]}
       messages={[
         baseAssistantMessage({
           toolTrace: [
@@ -333,7 +327,6 @@ test("UChatThreadView calls onAgentSend when the Agent button is clicked", () =>
     <UChatThreadView
       activeThreadId="thread-1"
       title="Thread"
-      badges={[]}
       messages={[]}
       composer={{ text: "hello", attachments: [] }}
       runStatus={{ type: "idle" }}
@@ -375,7 +368,6 @@ test("UChatThreadView renders Agent mode through the composer tools slot", () =>
     <UChatThreadView
       activeThreadId="thread-1"
       title="Thread"
-      badges={[]}
       messages={[]}
       composer={{ text: "hello", attachments: [] }}
       runStatus={{ type: "idle" }}
@@ -417,7 +409,6 @@ test("UChatThreadView disables send arrow when Agent is enabled but workspace is
     <UChatThreadView
       activeThreadId={null}
       title="Thread"
-      badges={[]}
       messages={[]}
       composer={{ text: "hello", attachments: [] }}
       runStatus={{ type: "idle" }}
@@ -462,7 +453,6 @@ test("UChatThreadView keeps normal send enabled when Agent toggle is off", () =>
     <UChatThreadView
       activeThreadId={null}
       title="Thread"
-      badges={[]}
       messages={[]}
       composer={{ text: "hello", attachments: [] }}
       runStatus={{ type: "idle" }}
@@ -504,7 +494,6 @@ test("UChatThreadView renders the ComposerTools slot", () => {
     <UChatThreadView
       activeThreadId="thread-1"
       title="Thread"
-      badges={[]}
       messages={[]}
       composer={{ text: "hello", attachments: [] }}
       runStatus={{ type: "idle" }}
@@ -533,7 +522,6 @@ test("UChatThreadView renders app-owned composer suggestions above the composer"
     <UChatThreadView
       activeThreadId="thread-1"
       title="Thread"
-      badges={[]}
       messages={[]}
       composer={{ text: "$", attachments: [] }}
       runStatus={{ type: "idle" }}
@@ -568,7 +556,6 @@ test("UChatThreadView exposes workspace submenu actions from composer menu", asy
     <UChatThreadView
       activeThreadId={null}
       title="Thread"
-      badges={[]}
       messages={[]}
       composer={{ text: "hello", attachments: [] }}
       runStatus={{ type: "idle" }}
@@ -622,7 +609,6 @@ test("UChatThreadView renders blocked agent status", () => {
     <UChatThreadView
       activeThreadId="thread-1"
       title="Thread"
-      badges={[]}
       messages={[
         baseAssistantMessage({
           metadata: {
@@ -658,7 +644,6 @@ test("UChatThreadView renders failed agent status when failure card is not prese
     <UChatThreadView
       activeThreadId="thread-1"
       title="Thread"
-      badges={[]}
       messages={[
         baseAssistantMessage({
           metadata: {
@@ -694,7 +679,6 @@ test("UChatThreadView shows agent running copy for streaming agent reply", () =>
     <UChatThreadView
       activeThreadId="thread-1"
       title="Thread"
-      badges={[]}
       messages={[
         baseAssistantMessage({
           status: "streaming",
@@ -733,7 +717,6 @@ test("UChatThreadView shows approve and reject actions for waiting approval agen
     <UChatThreadView
       activeThreadId="thread-1"
       title="Thread"
-      badges={[]}
       messages={[
         baseAssistantMessage({
           metadata: {
@@ -780,7 +763,6 @@ test("UChatThreadView calls approve action for waiting approval agent messages",
     <UChatThreadView
       activeThreadId="thread-1"
       title="Thread"
-      badges={[]}
       messages={[
         baseAssistantMessage({
           metadata: {
@@ -832,7 +814,6 @@ test("UChatThreadView calls reject action for waiting approval agent messages", 
     <UChatThreadView
       activeThreadId="thread-1"
       title="Thread"
-      badges={[]}
       messages={[
         baseAssistantMessage({
           metadata: {
@@ -886,7 +867,6 @@ test("UChatThreadView shows inline error and re-enables buttons when approval fa
     <UChatThreadView
       activeThreadId="thread-1"
       title="Thread"
-      badges={[]}
       messages={[
         baseAssistantMessage({
           metadata: {

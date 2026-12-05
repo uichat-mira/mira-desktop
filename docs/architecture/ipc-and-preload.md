@@ -2,7 +2,7 @@
 
 Status: Current
 Owner: runtime
-Last verified: 2026-11-19
+Last verified: 2026-12-01
 Layer: raw-source
 Module: Develoments
 Feature: NativeBridge
@@ -31,27 +31,117 @@ renderer 代码是不受信任的。native 能力和 runtime 配置应通过 pre
 
 当前项目使用 HTTP 访问 backend API。IPC 只保留给桌面 / native 能力，以及少量 runtime 信息暴露。
 
-renderer 应通过单一适配层读取 host / runtime 细节，而不是在业务代码里直接分支判断 `window.desktopApi`或 `file:` URL。
+renderer 应通过 shared platform adapter 读取 host / runtime 细节，而不是在业务代码里直接读取 preload globals 或按 `file:` URL 分支。
 
 ## 当前 preload 契约
 
-当前 Electron preload 暴露的核心 runtime 信息包括：
+Electron preload 只暴露具名、按 capability 划分的最小 surface：
 
-- `platform`
-- `isPackaged`
-- `backendUrl`
+- `window.desktopRuntime`
+  - `hostKind`
+  - `platform`
+  - `isPackaged`
+  - `backendUrl`
+- `window.desktopShell`
+  - `openExternal(url)`
+- `window.desktopBrowser`
+  - `acquire(localLoginToken)`
+  - `revoke()` / `clearProfile(lease)`
+  - `release(lease)`
+  - `navigate(lease, url)`
+  - `goBack(lease)` / `goForward(lease)` / `reload(lease)` / `stop(lease)`
+  - `present(lease, bounds)` / `hide(lease)`
+  - `getState(lease)`
+  - `subscribe(lease, listener)`
+  - `onOpenRequested(lease, listener)`
+  - `onObservationQuery(listener)`：仅处理 Main 发起的一次性 Thread Browser membership 查询与 P5.2 新建后台 Tab 请求，不向 Renderer 开放 Agent 调用、页面脚本或通用 IPC。
+- `window.chujieNative`
+  - `downloadBrowserExtension()`
+  - `installNativeMessagingHost()`
+  - `getNativeMessagingHostStatus()`
+  - `uninstallNativeMessagingHost()`
+- `window.cloudAccount`
+  - Cloud Account 的既有窄能力合同；账号凭据仍只由 Electron Main 持有
+
+`window.desktopApi` legacy runtime bridge 与 `window.electronAPI` generic IPC passthrough 已退役。renderer 不应知道或拼写 `desktop:*` / `cloud-account:*` channel；这些 channel 只是 preload 与 Electron Main 之间的内部实现细节。
 
 Electron 直接暴露 Node 平台值，Windows 为 `win32`、macOS 为
-`darwin`。renderer 使用统一的 `desktopRuntime.platform` 合同。
+`darwin`。renderer 通过 shared platform adapter 消费统一的 `desktopRuntime` 合同；业务代码不直接读取 preload globals。
 
-这类信息用于让 renderer 判断当前运行上下文，但不应把更多业务逻辑堆回 preload。
+### Desktop Browser native boundary
+
+P3.2 引入 `window.desktopBrowser`，它是 capability-specific preload bridge，不是 generic IPC。
+
+Main Process 独占：
+
+- `WebContentsView` 对象与 `webContents.id`；
+- Browser profile 对应的 Electron Session / partition；
+- 每个页面的随机 security lease；
+- URL / popup / permission / download / HTTP auth 的最终安全判定。
+
+Renderer 的 `acquire(localLoginToken)` 只得到：
+
+```text
+lease
+profileId = "default"
+display-safe Browser state
+```
+
+不会得到 partition、WebContents object/id 或任意 Electron channel。lease 是 Main-issued、不可猜测的本进程 capability，和 Workbench `occurrenceId` 不是同一个身份；P3.3 才负责建立 occurrence → lease 的 runtime binding。
+
+P4.1 Profile policy：`default` 是 UI 语义标识，并非实际存储身份。Main 每次 acquire 使用本地登录 bearer 调用 `/account/browser-profile`，Backend 验证签名、JWT 内的账号实例 UUID、当前 active user 与数据库中的 UUID 相符；远程设备/Cloud/旧未带 claim JWT 不具备 Browser authority。Main 为已验证 UUID 选择稳定的 `persist:mira-browser-v1-user-<uuid>` partition。Profile 跨重启保留 Chromium 持久 Cookie 与站点存储（不承诺站点 session cookie 或服务端登录有效期）；不跨本地账号、不跨设备同步。重建用户库不会重用旧 UUID。退出本地登录、账号 token 变化、主窗口 reload/crash/close 撤销全部旧 lease 和待校验 acquisition；不清理持久网站数据。
+
+`clearProfile(lease)` 只允许可信主 Renderer 当前 lease，Main 原生确认后撤销全部 Browser lease，阻止清理期间 acquire，关闭连接、执行 Session.clearData / clearAuthCache 并 flush；前端关闭所有 Browser Surface，保留其他 Provider 与注册。取消不变更状态；失败显式提示。不存在 Renderer 指定 partition 或直接读取 Cookie 的入口。
+
+P3.2 security baseline：
+
+- Main 对 renderer `navigate`、页面主导航 / redirect、popup URL 再次校验，只允许 credential-free HTTP(S)，并拒绝 Mira 当前 application origin；
+- remote WebContentsView 固定 `sandbox=true`、`contextIsolation=true`、`nodeIntegration=false`、`webSecurity=true`；
+- Browser profile 同时安装 permission check / request handler，默认全部拒绝；
+- native download 默认取消；
+- HTTP Basic Auth 明确取消；
+- `window.open()` / target=_blank 永远不直接创建 native window；允许的 HTTP(S) 地址只投影为 lease-scoped `openRequested` 事件，后续由 Mira Browser Provider 决定是否新开 Workbench Tab；
+- Main renderer crash / top-level reload / window close 会回收当前全部 Browser leases；应用退出会 dispose Browser Host。
+
+Renderer 的正常消费者统一走 `desktop/src/shared/platform/desktopBrowser.ts`；该 adapter 在 Browser Preview 或 bridge 缺失时明确返回 unavailable / 抛错，不提供模拟 native target 的 fallback。
+
+P3.3 已把 presentation 接入这条窄 bridge：`present(lease, bounds)` 只接受 display geometry，由 Main 把对应 WebContentsView attach/reorder 到当前主窗口 `contentView` 并 show；`hide(lease)` 只隐藏，保留 WebContentsView、页面 JS、表单、scroll 与 profile state。只有 terminal `release(lease)` 才 detach + close。Renderer 不获得 `contentView`、View object 或 native id。
+
+Workbench occurrence → lease ownership 位于 `desktop/src/features/browser/workbench/BrowserWorkbenchNativeCoordinator.ts`；Main 不反向认识 Workbench Session。P3.4 的 Browser Provider / Chrome 已通过该 adapter 消费 Controller；Stop 仍由 Main 校验同一 lease，仅停止加载，正常 ERR_ABORTED 不作为加载失败。系统浏览器打开使用既有 desktopShell bridge。
+
+P4.2 不新增 Browser IPC。Workbench 保存的只是 renderer-origin 本地布局与 Provider checkpoint；重启恢复的 Browser Tab 不调用 `acquire`，只有用户在当前可见选中 Tab 点击恢复才申请新 lease。开发态 stable sessionData 位于持有 Electron single-instance lock 的 userData 下，临时 cache 保持 PID 隔离；正式包路径不变。见 architecture README 的 Workbench Recovery 合同。
+
+P4.3 补充 display-safe error contract：`error.url?` 只允许 Main 已校验的 HTTP(S) 失败目标，不是 committed URL。Renderer 不用失败/崩溃投影写成功 checkpoint。unexpected destroyed 发送独立 terminal state 并清除旧 native view/lease，晚到事件不再投影；用户在前台明确重试时通过原 `acquire(localLoginToken)` 获取新 reservation，不新增 IPC 或放宽权限。网页 renderer crash 本身可在存活 carrier 上重试。
+
+### P5.1 native Observe
+
+本地密码登录发起的 Agent 回合经 Backend 验证 profile UUID 和 Thread owner；仅在真实 Workbench 可新建目标或已有 Browser Tab 时，通过该回合的临时 execution scope 披露 `chujie_look`。远程设备、Cloud Mobile、独立 Backend、MCP/Tool Lab 和未重新授权的审批恢复不继承该 scope。通过 Electron-owned child IPC 传递模式、Thread 与 opaque Tab ID，Main 向当前主 Renderer 请求对应 Workbench membership，不建立第二套 Tab 注册表。Main 复核 active profile、scope revision、live lease 与请求后 membership，再返回有界观察结果；隐藏不等于释放。Checkpoint 仅为 metadata，观察不触发恢复。截图复用 Harness image block；截图可能包含当前网页可见的敏感信息，DOM 提取不读取表单值。Observe 工具归属现有只读域，复用既有审批策略。macOS 正式 Chat UI 的真实模型 snapshot 和 screenshot 回合均 completed；同一隐藏 View 的随机 DOM 文本和仅图像可见的 Canvas 数字均正确返回。Windows 实机尚未验证。
+
+### P5.2 Native Interact
+
+新增 Harness 工具 \`chujie_act\`，复用 P5.1 临时本地执行授权、同一 child IPC 和 Workbench membership 查询。显式 opaque Tab ID 定位既有 live lease，不切换用户当前 Tab，不恢复 checkpoint。Main 校验 navigate 的 HTTP(S) URL；click/fill 只消费最新 snapshot ref，scroll 消费 snapshotId。每次动作使旧 snapshot 失效，操作后重新观察；取消或超时不能撤销已派发动作，不自动重放。固定 isolated-world DOM 调用不是任意 JS/CDP，不支持原生文件选择器、密码填充，合成 click/input 的 isTrusted=false；部分网站可能拒绝。隐藏 View 滚动返回实际坐标，不依赖后台 scroll 事件刷新。新增模块进入共享 shell staging。
+
+#553 历史维护者决策：P5.2 暂时由 Tool Core 的域级策略使 browser_action 自动放行，Agent Policy 复用此判断；P5.4 已以账号级浏览器策略取代，见下文。仍保留真实 sideEffect、静态风险标记、workspace 边界、账号/Thread/lease 及原生安全策略；其他工具域审批不变。浏览器配置页归 P5.4，AI/Human 接管归 P5.3，均不在本卡。
+
+`chujie_act` 的 `tabId: "new"` + navigate 可在已经存在的 live Thread Workbench 内主动创建后台 Tab，不激活 Thread、不改变当前选中 Tab 或辅助区可见性。Main 发起带截止时间的一次性创建请求，Renderer Coordinator 使用原有 occurrence 与 Controller 归属，Main 复核新 ID、账号、lease 与 membership 后才导航。无有效 live Session 或超过目标数量上限时拒绝；不会恢复 checkpoint。先在未挂载 View 设置 1024×768 初始布局再隐藏挂载，避免 Chromium viewport 为零；用户显示后仍以正常 presentation geometry 为准。新建后超时/取消可能留下已创建的空 Tab，不自动重放。真实模型已在无 Browser Tab 的 Thread 中主动创建并观察隐藏页；从未呈现的 View 截图可能因 Chromium 无 display surface 失败，不能假称可见图像或强制显示。维护者明确不为 Electron 上游缺陷引入强制补偿，记录此限制；以同一页面及任务连续性为交付目标。真实 HTTP 测试账号登录、跨 Tab、Electron 重启及本地账号隔离已验证；不是任意第三方账号有效期保证。
+
+### P5.3 AI / Human Handoff
+
+Main 按存活 lease 持有 control（ai/human/handoff）与单调 controlRevision；人工创建/恢复默认 Human，Agent 一次性创建的新空 Tab 由 Main 在校验 membership 后赋予 AI。Renderer 仅经具名 desktop-browser:set-control / desktopBrowser.setControl 请求交接并消费 state 投影，不拥有控制权真相。切换 Tab、隐藏或显示不变更控制权；释放/账号变更后不继承旧 lease。
+
+AI 控制时拦截 native before-mouse-event / before-input-event，并拒绝人工导航、前进后退、刷新与停止入口。转 Human 时先关闭新 AI 动作入口，等待已派发原生调用及原动作完成；调用者取消或超时不等同于 Chromium 原生操作取消。等待超时仍为 handoff，晚到完成可继续交接；不能证明网页自身异步副作用可撤销。Human 期间 child IPC 拒绝该 Tab 观察和操作，tabs 仅返回脱敏标题、空 URL 与控制状态，不向模型披露人工登录正文。其它 Tab 保持独立。控制权改变使旧 snapshot/ref 失效；请求跨交接 revision 不得执行，返回前复核控制权与目标。交还 AI 后重新观察当前网页，不自动重放。沿用 Agent ask_user 及同 Thread 新一轮继续任务，不修改通用 resume/approval 协议。
+
+### P5.4 Browser Settings（配置页、代理与数据管理）
+
+设置路由 /settings/browser 和地址栏齿轮使用同一页面。Backend 通过 /account/browser-settings 复核本地登录 token，按已验证 profile UUID 持久化代理；Main 通过固定 IPC 读/写配置、清缓存、清全部网站数据。配置只应用于该账户的 Electron Browser partition，不覆盖默认 session、Cloud、模型或外部浏览器。新 lease 发放前应用配置；存在 live Tab 时拒绝代理变更。持久化成功但应用失败时显式报错，不静默直连。系统/直连/HTTP/SOCKS5 支持无认证代理；本地地址遵循 Chromium 默认绕过规则。清缓存不撤销 live lease；清全部数据经原生确认后关闭该账号所有 Browser lease 与 checkpoint，不影响其他账号。浏览器审批模式通过本地登录限定的 GET/PUT /account/browser-policy 按同一 profile UUID 持久化，与代理独立更新。Agent Policy、Tool Core 使用同一明确的浏览器工具分类与账号策略：auto（默认）放行、confirm 逐次确认交互、observe 禁止交互（旧批准不可绕过）。浏览器动作批准/拒绝 POST /agent/runs/:runId/approve 或 reject 需传当前 approvalId；过期或缺失返回 400。chujie_act 批准恢复通过当前本地登录身份重新取得短期 native authority，沿用 Thread 与目标校验；不保存 token、不自动重放。旧子 Agent 同参批准重用风险保留到新架构处理；企业微信机器人不改。
 
 ### Native Messaging 状态
 
 触界的 Native Messaging Host 是本机集成能力，由桌面壳层检查，不由 renderer 推测或缓存：
 
-- Electron IPC：`desktop:get-native-host-status`
-- renderer 统一通过 `desktopRuntime.getNativeMessagingHostStatus()` 调用
+- preload 内部 IPC：`desktop:get-native-host-status`
+- preload surface：`window.chujieNative.getNativeMessagingHostStatus()`
+- renderer shared adapter：`getNativeMessagingHostStatus()`
 
 返回状态为 `installed`、`not_installed`、`repair_needed` 或 `unsupported`。检查会验证 Chrome 注册表、Native manifest、Host exe 和同目录 `host.mjs`；页面进入、安装和解除注册后都重新读取该状态。
 
@@ -160,7 +250,10 @@ Remote V1 Tailscale pairing and cloud account remain separate.
 ## 当前禁止事项
 
 - renderer 直接访问 Node API
-- 在业务组件里散落读取 `window.desktopApi`
+- 在业务组件里直接读取 `window.desktopRuntime`、`window.desktopShell`、`window.desktopBrowser` 或 `window.chujieNative`；这些能力统一经 shared platform adapter 消费
+- 扩大 `window.cloudAccount` 到非 Cloud Account / Remote Access owning feature；其现有专属 surface 本卡保持不变
+- 暴露 `invoke(channel)` / `send(channel)` / `on(channel)` 这类 generic renderer IPC passthrough
+- renderer 持有或拼写 native IPC channel 字符串
 - 用 IPC 包一层普通 HTTP 路由
 - 把 host / port 常量写死在前端代码里
 

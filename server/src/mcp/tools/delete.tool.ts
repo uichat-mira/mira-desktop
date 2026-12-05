@@ -32,6 +32,7 @@ export const deleteTool: ToolImplementation = {
     },
     outputSchema: { type: "object" },
     tags: ["workspace", "edit", "delete", "file", "directory"],
+    behavior: { readOnly: false, destructive: true, idempotent: false, openWorld: false },
     capabilities: {
       sideEffect: "local-write",
       requiresApproval: true,

@@ -17,8 +17,14 @@ import {
   type ChatWorkspace,
 } from "@/shared/api/thread";
 import { getDesktopRuntime } from "@/shared/platform/desktopRuntime";
+import { useWorkbenchRuntime } from "@/app/workbench/react";
 import { UChatSidebarToolsModal } from "./UChatSidebarToolsModal";
 import { isValidWorkspaceRootPath } from "../core/runtimePolicies";
+import {
+  activateExistingChatWorkbenchSession,
+  activateFreshChatWorkbenchWelcomeSession,
+  discardDeletedChatWorkbenchSession,
+} from "../core/workbenchScope";
 
 type WorkspaceGroup = {
   id: string;
@@ -41,6 +47,7 @@ const isSystemDefaultWorkspace = (
 export function UChatThreadListSidebar() {
   const { t } = useTranslation();
   const runtime = useChatRuntime();
+  const workbenchRuntime = useWorkbenchRuntime();
   const { resetDraft } = useChatThreadDraftState();
   const threads = useChatRuntimeSelector((state) => state.threads);
   const activeThreadId = useChatRuntimeSelector((state) => state.activeThreadId);
@@ -107,12 +114,14 @@ export function UChatThreadListSidebar() {
   );
 
   const handleCreateThread = () => {
+    activateFreshChatWorkbenchWelcomeSession(workbenchRuntime);
     resetDraft();
     runtime.enterWelcomeState();
     runtime.store.getState().resetComposer();
   };
 
   const handleSelectThread = async (threadId: string) => {
+    activateExistingChatWorkbenchSession(workbenchRuntime, threadId);
     resetDraft();
     await runtime.selectThread(threadId);
   };
@@ -136,6 +145,7 @@ export function UChatThreadListSidebar() {
       tone: "danger",
       onConfirm: async () => {
         await runtime.deleteThread(threadId);
+        discardDeletedChatWorkbenchSession(workbenchRuntime, threadId);
         if (wasActive) {
           runtime.store.getState().setActiveThreadId(null);
         }
