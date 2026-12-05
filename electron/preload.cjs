@@ -87,6 +87,17 @@ contextBridge.exposeInMainWorld("desktopBrowser", {
     return () =>
       ipcRenderer.removeListener(DESKTOP_BROWSER_CHANNELS.state, listener);
   },
+  onObservationQuery: (callback) => {
+    if (typeof callback !== "function") return () => {};
+    const listener = (_event, request) => {
+      if (typeof request?.id !== "string") return;
+      let result = null;
+      try { result = callback({ threadId: request.threadId, profileId: request.profileId }); } catch { /* fail closed */ }
+      ipcRenderer.send(DESKTOP_BROWSER_CHANNELS.observationReply, request.id, result);
+    };
+    ipcRenderer.on(DESKTOP_BROWSER_CHANNELS.observationQuery, listener);
+    return () => ipcRenderer.removeListener(DESKTOP_BROWSER_CHANNELS.observationQuery, listener);
+  },
   onOpenRequested: (lease, callback) => {
     if (typeof lease !== "string" || typeof callback !== "function") {
       return () => {};

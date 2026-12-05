@@ -7,6 +7,7 @@ const { createCloudAccountController } = require("./cloud-account.cjs");
 const { attachCloudRelayTicketIpc, attachCloudHostGrantIpc,
   attachCloudSessionStateIpc, projectCloudSessionState } = require("./cloud-relay-ticket-ipc.cjs");
 const { createDesktopBrowserHost, attachDesktopBrowserIpc } = require("./browser-host.cjs");
+const { attachBrowserObservationIpc } = require("./browser-observation-ipc.cjs");
 
 let mainWindow;
 let backendProcess;
@@ -15,6 +16,7 @@ let cloudHostGrantBridge = null;
 let cloudSessionStateBridge = null;
 let desktopBrowserHost = null;
 let desktopBrowserIpc = null;
+let browserObservationBridge = null;
 // Until the encrypted Cloud Session restore has settled, the controller's
 // default view is not proof of sign-out. Keep Direct closed during restore.
 let cloudSessionRestoreSettled = false;
@@ -544,6 +546,8 @@ function attachBackendProcessHandlers(child) {
   cloudRelayTicketBridge = relayBridge;
   cloudHostGrantBridge = grantBridge;
   cloudSessionStateBridge = sessionBridge;
+  const observationBridge = attachBrowserObservationIpc({ child, ipcMain, host: desktopBrowserHost, getMainWindow: () => mainWindow });
+  browserObservationBridge = observationBridge;
 
   if (child.stdout) {
     child.stdout.on("data", (data) => {
@@ -563,6 +567,8 @@ function attachBackendProcessHandlers(child) {
     relayBridge.dispose();
     grantBridge.dispose();
     sessionBridge.dispose();
+    observationBridge.dispose();
+    if (browserObservationBridge === observationBridge) browserObservationBridge = null;
     if (cloudRelayTicketBridge === relayBridge) {
       cloudRelayTicketBridge = null;
     }
@@ -583,6 +589,8 @@ function attachBackendProcessHandlers(child) {
 async function stopDevBackendChild() {
   const child = backendProcess;
   backendProcess = null;
+  browserObservationBridge?.dispose();
+  browserObservationBridge = null;
   cloudRelayTicketBridge?.dispose();
   cloudRelayTicketBridge = null;
   cloudHostGrantBridge?.dispose();
@@ -942,6 +950,8 @@ app.on("window-all-closed", () => {
 });
 
 app.on("before-quit", () => {
+  browserObservationBridge?.dispose();
+  browserObservationBridge = null;
   desktopBrowserIpc?.dispose();
   desktopBrowserIpc = null;
   desktopBrowserHost?.dispose();

@@ -6,6 +6,9 @@ import {
   useSyncExternalStore,
   type ReactNode,
 } from "react";
+import { getSession } from "@/shared/lib/sessionStorage";
+import { localWorkbenchAccountKey } from "@/app/workbench/recovery";
+import { onDesktopBrowserObservationQuery } from "@/shared/platform/desktopBrowser";
 import { observeBrowserOverlayOcclusion } from "./browserOverlayOcclusion";
 import { useWorkbenchRuntime } from "@/app/workbench/react";
 import {
@@ -34,12 +37,18 @@ export function BrowserWorkbenchNativeProvider({
     // and setup; a terminally disposed coordinator must never be restarted.
     const coordinator = new BrowserWorkbenchNativeCoordinator(runtime);
     coordinator.start();
+    const stopObservation = onDesktopBrowserObservationQuery(({ threadId, profileId }) => {
+      const token = getSession()?.token;
+      if (!token || localWorkbenchAccountKey(token) !== profileId) return null;
+      return coordinator.observationTargets(threadId);
+    });
     const stopOcclusion = observeBrowserOverlayOcclusion(
       document.body,
       (value) => coordinator.setOccluded(value),
     );
     setScope({ runtime, coordinator });
     return () => {
+      stopObservation();
       stopOcclusion();
       coordinator.dispose();
     };

@@ -21,6 +21,8 @@ const DESKTOP_BROWSER_CHANNELS = Object.freeze({
   state: "desktop-browser:state",
   getState: "desktop-browser:get-state",
   openRequested: "desktop-browser:open-requested",
+  observationQuery: "desktop-browser:observation-query",
+  observationReply: "desktop-browser:observation-reply",
 });
 
 function parseBrowserUrl(input, applicationUrl) {
@@ -572,10 +574,15 @@ function createDesktopBrowserHost({
     hide,
     getState,
     observe,
+    getObservationIdentity(lease) {
+      const { record, revision, url } = beginObservation(lease);
+      return { revision, url, snapshotId: record.snapshotId };
+    },
     isCurrentElementRef,
     releaseAll,
     clearProfile,
     getScopeRevision: () => scopeRevision,
+    getActiveOwner: () => activeOwner,
     hasLease: (lease) => records.has(lease),
     dispose,
     // Main-only integration seam for P3.3. Never expose the View via preload.

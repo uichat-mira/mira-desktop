@@ -18,6 +18,8 @@ import { terminalSessionCompatibilityTool, terminalTool } from "../mcp/tools/ter
 import { webSearchTool } from "../mcp/tools/web-search.tool.js";
 import { webFetchTool } from "../mcp/tools/web-fetch.tool.js";
 import { createBrowserAttachedTools } from "../mcp/tools/browser-attached.tool.js";
+import { chujieLookTool } from "../mcp/tools/chujie-look.tool.js";
+import { resolveChujieReadiness } from "@/services/chujie-observation.service.js";
 import {
   initializeExternalMcpDatabase,
   registerAllExternalMcpCapabilities,
@@ -69,6 +71,7 @@ export const initializeHarnessRuntime = () => {
   // new Agent planning. Remove it once no supported persisted run can contain
   // toolId "terminal_session" in pending approval/tool-call state.
   registerTool(terminalSessionCompatibilityTool);
+  registerTool(chujieLookTool, { resolveReadiness: resolveChujieReadiness });
   for (const tool of createBrowserAttachedTools()) {
     registerTool(tool);
   }

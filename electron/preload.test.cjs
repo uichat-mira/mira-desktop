@@ -89,6 +89,7 @@ test("preload exposes capability-specific native bridges and no generic IPC pass
     "goForward",
     "hide",
     "navigate",
+    "onObservationQuery",
     "onOpenRequested",
     "present",
     "release",

@@ -74,6 +74,28 @@ const openBrowser = (runtime: WorkbenchRuntime, instanceId = "browser:a") => {
 };
 
 describe("BrowserWorkbenchNativeCoordinator", () => {
+  it("projects only the requested Thread without activating it or exposing a closed occurrence", async () => {
+    const { runtime, coordinator, native } = setup();
+    const a = openBrowser(runtime, "browser:shared");
+    await flush();
+    runtime.activateSession("chat:thread:b");
+    const b = openBrowser(runtime, "browser:shared");
+    await flush();
+    expect(coordinator.observationTargets("a")?.tabs).toEqual([
+      expect.objectContaining({ id: expect.any(String), status: "live", lease: "lease:1" }),
+    ]);
+    expect(coordinator.observationTargets("b")?.tabs).toEqual([
+      expect.objectContaining({ id: expect.any(String), status: "live", lease: "lease:2" }),
+    ]);
+    expect(coordinator.observationTargets("a")?.tabs[0]?.id).not.toBe(coordinator.observationTargets("b")?.tabs[0]?.id);
+    expect(runtime.getActiveSessionId()).toBe("chat:thread:b");
+    expect(coordinator.observationTargets("unrelated")?.tabs).toEqual([]);
+    runtime.closeSurface("browser:shared");
+    expect(coordinator.observationTargets("b")?.tabs).toEqual([]);
+    expect(native.acquire).toHaveBeenCalledTimes(2);
+    coordinator.dispose();
+  });
+
   it("retains controller config that arrives before coordinator start", async () => {
     const runtime = new WorkbenchRuntime();
     runtime.activateSession("chat:thread:a", { discardCurrent: true });

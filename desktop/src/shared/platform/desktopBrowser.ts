@@ -29,7 +29,14 @@ export interface DesktopBrowserReservation {
   state: DesktopBrowserState;
 }
 
+export type DesktopBrowserObservationRequest = { threadId: string; profileId: string };
+export type DesktopBrowserObservationTargets = {
+  activeTabId: string | null;
+  tabs: Array<{ id: string; title: string; url: string | null; status: "live" | "checkpoint" | "unavailable"; lease: string | null }>;
+};
+
 export interface DesktopBrowserBridge {
+  onObservationQuery?(listener: (request: DesktopBrowserObservationRequest) => DesktopBrowserObservationTargets | null): () => void;
   acquire(token: string): Promise<DesktopBrowserReservation>;
   revoke(): Promise<void>;
   clearProfile(lease: string): Promise<boolean>;
@@ -138,6 +145,13 @@ export function subscribeDesktopBrowser(
   listener: (state: DesktopBrowserState) => void,
 ) {
   return getDesktopBrowserBridge().subscribe(lease, listener);
+}
+
+export function onDesktopBrowserObservationQuery(
+  listener: (request: DesktopBrowserObservationRequest) => DesktopBrowserObservationTargets | null,
+) {
+  if (!isDesktopBrowserAvailable()) return () => {};
+  return getDesktopBrowserBridge().onObservationQuery?.(listener) ?? (() => {});
 }
 
 export function onDesktopBrowserOpenRequested(

@@ -537,6 +537,31 @@ export class WorkbenchRuntime {
     };
   }
 
+  // Read one provider's membership without activating the Session or adopting
+  // a saved checkpoint. Native carriers and occurrence identities remain runtime-owned.
+  readSurfaceTargets(sessionId: string, definitionId: string) {
+    const session = this.getSessionSnapshot(sessionId);
+    if (session) return {
+      activeId: session.auxiliaryGroup.activeSurfaceId,
+      tabs: session.auxiliaryGroup.instanceIds.flatMap(id => {
+        const tab = session.instances[id];
+        return tab?.definitionId === definitionId ? [{
+          id, occurrenceId: tab.occurrenceId, title: tab.title,
+          url: tab.resourceAddress ?? null, dormant: !!tab.dormant,
+        }] : [];
+      }),
+    };
+    const saved = this.recovery?.read(sessionId);
+    return {
+      activeId: saved?.activeId ?? null,
+      tabs: (saved?.tabs ?? []).filter(tab => tab.definitionId === definitionId).map(tab => ({
+        id: tab.id, occurrenceId: null, title: tab.title,
+        url: this.definitions.get(definitionId)?.recovery?.restore(tab.checkpoint)?.resourceAddress ?? null,
+        dormant: true,
+      })),
+    };
+  }
+
   tabs(sessionId = this.getActiveSessionId()) {
     return this.view(sessionId)?.tabs ?? [];
   }
