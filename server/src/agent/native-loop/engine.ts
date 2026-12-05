@@ -1,4 +1,6 @@
 import { Agent, type AgentOptions, type AgentTool } from "@earendil-works/pi-agent-core";
+import { getToolImplementation } from "@/harness/registry";
+import { validateInvocationArgs } from "@/mcp/core/schema";
 import { createProviderVisibleInputSchema } from "@/mcp/core/provider-visible-schema";
 import { ThinkTagFilter } from "@/services/provider-proxy.service/stream-normalizer";
 import type { AgentNodeState, EmitAgentExecutionNode } from "../node-runtime";
@@ -7,7 +9,8 @@ import { finalizeRun, baseGenerateNode } from "../nodes/index";
 import { GENERIC_TASK_DELEGATE_TOOL_ID } from "../delegation/contract";
 import { ACTIVATE_SKILL, dispatchNativeDelegation, isDelegationVisible, visibleSummarySkills } from "./delegation";
 import { COMPLETE_TASK, REQUEST_INPUT, completionSchema, proposeCompletion } from "./completion";
-import { executeGovernedNativeAction } from "./governed-action";
+import { createNativeMainCheckpoint, replaceNativeApprovalPlaceholder, validateNativeResume, type NativeMainCheckpoint } from "./checkpoint";
+import { executeFrozenNativeAction, executeGovernedNativeAction } from "./governed-action";
 import { createNativeEventProjector, type NativeMainAgentEvent } from "./events";
 
 type Connection = Pick<AgentOptions, "streamFn" | "getApiKey"> & { model: NonNullable<NonNullable<AgentOptions["initialState"]>["model"]> };
@@ -15,11 +18,12 @@ export interface NativeLoopResult {
   status: "completed" | "waiting_user" | "terminal_candidate" | "waiting_approval" | "blocked" | "failed" | "cancelled" | "budget_exhausted";
   text: string;
   requests: number;
+  checkpoint?: NativeMainCheckpoint;
 }
 
 /** Explicit candidate entry, not the default product runtime. Accepts the
- * canonical prepared state, and deliberately refuses checkpoint replay until
- * the native resume contract is implemented. Terminal text is not acceptance.
+ * canonical prepared state and explicitly owned direct-approval continuation.
+ * Terminal text is not acceptance.
  */
 export async function runNativeLoop(input: {
   state: AgentNodeState;
@@ -29,19 +33,22 @@ export async function runNativeLoop(input: {
   systemPrompt: string;
   prompt: string;
   maxRequests: number;
+  checkpoint?: NativeMainCheckpoint;
   completionBasis?: "evidence" | "conversation";
   onEvent: (event: NativeMainAgentEvent) => void | Promise<void>;
   onExecutionNode?: EmitAgentExecutionNode;
 }): Promise<NativeLoopResult> {
   const { state, connection } = input;
-  let requests = 0, terminalText = "", stop: NativeLoopResult["status"] | undefined;
+  let requests = input.checkpoint?.requests ?? 0, terminalText = "", stop: NativeLoopResult["status"] | undefined;
   let budgetExceeded = false;
-  const result = (status: NativeLoopResult["status"]): NativeLoopResult => ({ status, text: terminalText, requests });
+  let waitingNativeCallId:string|undefined;
+  let savedCheckpoint:NativeMainCheckpoint|undefined;
+  const result = (status: NativeLoopResult["status"]): NativeLoopResult => ({ status, text: terminalText, requests,...(savedCheckpoint?{checkpoint:savedCheckpoint}:{}) });
   if (!Number.isSafeInteger(input.maxRequests) || input.maxRequests < 1) throw new Error("Invalid native request budget.");
-  if (state.pendingToolCall || state.pendingApproval || state.approvedInvocations?.length || state.errorMessage || state.finalizationPacket || state.terminalReason || !state.toolExposure) return result("blocked");
+  if ((!input.checkpoint&&(state.pendingToolCall || state.approvedInvocations?.length)) || state.pendingApproval || state.errorMessage || state.finalizationPacket || state.terminalReason || !state.toolExposure) return result("blocked");
   const signal = getAgentRunSignal(state.runId, state.runControlLeaseId);
   if (signal?.aborted) return result("cancelled");
-  const projector=createNativeEventProjector({runId:state.runId,agentId:input.agentId,parentAgentId:input.parentAgentId,emit:input.onEvent});
+  const projector=createNativeEventProjector({runId:state.runId,agentId:input.agentId,parentAgentId:input.parentAgentId,cursor:input.checkpoint?.cursor,emit:input.onEvent});
   // Delegation is a separate runtime action, not a Harness invocation.
   const buildDirectTools = (): AgentTool<any>[] => (state.toolExposure?.toolMeta ?? [])
     .filter(meta => meta.toolId !== GENERIC_TASK_DELEGATE_TOOL_ID && (state.toolExposure!.exposedTools.includes(meta.toolId) || state.toolExposure!.eligibleTools?.includes(meta.toolId)))
@@ -55,6 +62,7 @@ export async function runNativeLoop(input: {
           if (stop || signal?.aborted) return {content:[{type:"text",text:"Run stopped."}],details:undefined,isError:true,terminate:true};
           const response = await executeGovernedNativeAction(state,{toolId:meta.toolId,args:args as Record<string,unknown>},input.onExecutionNode);
           if (response.stop) stop = response.status === "waiting_approval" ? "waiting_approval" : "blocked";
+          if(response.status==="waiting_approval")waitingNativeCallId=callId;
           await projector.onGovernedAction(callId,meta.toolId,response);
           return {content:[{type:"text",text:response.text}],details:undefined,isError:response.status !== "completed" && response.status !== "disclosed",terminate:response.stop};
         },
@@ -109,8 +117,25 @@ export async function runNativeLoop(input: {
     if(tools.some(t=>controls.some(c=>c.name===t.name)))throw new Error("Native terminal action name collides with governed capability.");
     return [...tools,...controls];
   };
+  let restoredMessages;
+  if(input.checkpoint){
+    // Candidate entry is trusted server-side only. The facade prepares fresh
+    // scope and obtains the authorization from the existing resume owner.
+    const call=validateNativeResume(state,input.checkpoint,{agentId:input.agentId,modelId:connection.model.id,maxRequests:input.maxRequests});
+    if(requests>=input.maxRequests)return result("budget_exhausted");
+    const meta=state.toolExposure.toolMeta.find(t=>t.toolId===call.toolId);
+    if(!meta?.inputSchema||!state.toolExposure.exposedTools.includes(call.toolId))return result("blocked");
+    const definition=getToolImplementation(call.toolId)?.definition;
+    if(!definition || !state.toolExposure.eligibleTools?.includes(call.toolId))return result("blocked");
+    try {validateInvocationArgs(call.args,definition.inputSchema);} catch {return result("blocked");}
+    if(signal?.aborted)return result("cancelled");
+    const response=await executeFrozenNativeAction(state,call,input.onExecutionNode);
+    await projector.onGovernedAction(input.checkpoint.nativeCallId,call.toolId,response);
+    if(response.stop||state.approvedInvocations?.length)return result("blocked");
+    restoredMessages=replaceNativeApprovalPlaceholder(input.checkpoint,response.text,response.status!=="completed");
+  }
   const agent = new Agent({
-    initialState:{model:connection.model,thinkingLevel:"off",systemPrompt:input.systemPrompt+"\nFor task completion use mira_complete_task once, with the exact supplied criteria and committed evidence. If proof is missing, continue work or ask for input; do not claim completion. A plain stop without proof remains unverified. After proof is frozen, provide ordinary final text without further actions."+(input.completionBasis==="conversation"?" The caller has explicitly selected conversation-only completion; if no execution evidence is involved, use empty evidenceRefs rather than inventing evidence.":""),tools:buildTools()},
+    initialState:{model:connection.model,thinkingLevel:"off",systemPrompt:input.systemPrompt+"\nFor task completion use mira_complete_task once, with the exact supplied criteria and committed evidence. If proof is missing, continue work or ask for input; do not claim completion. A plain stop without proof remains unverified. After proof is frozen, provide ordinary final text without further actions."+(input.completionBasis==="conversation"?" The caller has explicitly selected conversation-only completion; if no execution evidence is involved, use empty evidenceRefs rather than inventing evidence.":""),tools:buildTools(),...(restoredMessages?{messages:restoredMessages}:{})},
     getApiKey:connection.getApiKey,toolExecution:"sequential",
     streamFn:(model,context,options) => {
       if (requests >= input.maxRequests) {budgetExceeded = true;throw new Error("Native request budget exhausted.");}
@@ -143,12 +168,15 @@ export async function runNativeLoop(input: {
   const unsubscribe=agent.subscribe(projector.onAgentEvent);
   const abort=()=>agent.abort();signal?.addEventListener("abort",abort,{once:true});
   try {
-    await agent.prompt(input.prompt);await agent.waitForIdle();
+    if(restoredMessages)await agent.continue();else await agent.prompt(input.prompt);await agent.waitForIdle();
   } catch {
     return result(signal?.aborted?"cancelled":budgetExceeded?"budget_exhausted":stop??"failed");
   } finally {unsubscribe();signal?.removeEventListener("abort",abort);}
   if(signal?.aborted) return result("cancelled");
   if(budgetExceeded) return result("budget_exhausted");
+  if(stop==="waiting_approval"&&waitingNativeCallId){
+    savedCheckpoint=createNativeMainCheckpoint({state,agentId:input.agentId,modelId:connection.model.id,nativeCallId:waitingNativeCallId,messages:agent.state.messages,requests,maxRequests:input.maxRequests,cursor:projector.cursor()});
+  }
   if(stop) return result(stop);
   if(agent.state.errorMessage || !terminalText.trim()) return result("failed");
   return result("terminal_candidate");

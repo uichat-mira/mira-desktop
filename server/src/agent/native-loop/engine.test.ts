@@ -1,7 +1,7 @@
 import fs from "node:fs";
 import path from "node:path";
 import { afterEach, beforeEach, expect, test } from "vitest";
-import { createAssistantMessageEventStream, type AssistantMessage, type Model } from "@earendil-works/pi-ai";
+import { call, fixture } from "./test-model-fixture";
 import { clearHarnessRegistry, registerTool } from "@/harness/registry";
 import { clearHarnessInvocations } from "@/harness/invocations";
 import { readTool } from "@/mcp/tools/read.tool";
@@ -14,23 +14,12 @@ import { runNativeLoop } from "./engine";
 import type { NativeMainAgentEvent } from "./events";
 import { startAgentRunControlLease, finishAgentRunControl } from "../run-control";
 
-const model: Model<"openai-completions"> = {id:"fixture",name:"fixture",api:"openai-completions",provider:"openai",baseUrl:"https://fixture.invalid/v1",reasoning:false,input:["text"],cost:{input:0,output:0,cacheRead:0,cacheWrite:0},contextWindow:8192,maxTokens:512};
-const usage = {input:0,output:0,cacheRead:0,cacheWrite:0,totalTokens:0,cost:{input:0,output:0,cacheRead:0,cacheWrite:0,total:0}};
 let workspace: string;
 beforeEach(() => {clearHarnessRegistry();clearHarnessInvocations();registerTool(readTool);registerTool(editTool);workspace=createTimestampedTestArtifactPath("workspace","native-loop");fs.mkdirSync(workspace,{recursive:true});fs.writeFileSync(path.join(workspace,"a.txt"),"ALPHA 37\n");});
 afterEach(()=>{clearHarnessInvocations();clearHarnessRegistry();fs.rmSync(workspace,{recursive:true,force:true});});
 const stateFor=(exposed:string[]=[],visible=[readTool,editTool])=> {
  const state=createInitialAgentGraphState({runId:crypto.randomUUID(),threadId:"native-test",userId:1,goal:createAgentGoal("Inspect a.txt"),messages:[],workspaceRoot:workspace});
  state.toolExposure={exposedTools:exposed,eligibleTools:visible.map(t=>t.definition.id),toolMeta:visible.map(({definition:d})=>({toolId:d.id,title:d.title,description:d.description,domain:d.domain,source:d.source,capabilities:d.capabilities,...(exposed.includes(d.id)?{inputSchema:d.inputSchema}:{})}))};return state;
-};
-type Call={type:"toolCall";id:string;name:string;arguments:Record<string,unknown>};
-const call=(id:string,name:string,args:Record<string,unknown>):Call=>({type:"toolCall",id,name,arguments:args});
-const fixture=(turns:Array<{text?:string;calls?:Call[]}>)=> {
- let count=0;return {model,getApiKey:()=>"fixture-only",streamFn:()=> {
-  const item=turns[count++];if(!item)throw Error("Unexpected fixture turn");
-  const stream=createAssistantMessageEventStream();const message:AssistantMessage={role:"assistant",content:[],api:model.api,provider:model.provider,model:model.id,usage,stopReason:item.calls?.length?"toolUse":"stop",timestamp:Date.now()};
-  queueMicrotask(()=>{stream.push({type:"start",partial:message});if(item.text){message.content.push({type:"text",text:""});stream.push({type:"text_start",contentIndex:0,partial:message});for(const delta of [item.text.slice(0,3),item.text.slice(3)]){(message.content[0] as {type:"text";text:string}).text+=delta;stream.push({type:"text_delta",contentIndex:0,delta,partial:message});}stream.push({type:"text_end",contentIndex:0,content:item.text,partial:message});}for(const c of item.calls??[]){const contentIndex=message.content.length;message.content.push(c);stream.push({type:"toolcall_start",contentIndex,partial:message});stream.push({type:"toolcall_end",contentIndex,toolCall:c,partial:message});}stream.push({type:"done",reason:item.calls?.length?"toolUse":"stop",message});stream.end();});return stream;
- }};
 };
 const run=async(state:ReturnType<typeof stateFor>,turns:Parameters<typeof fixture>[0],maxRequests=6,completionBasis?:"evidence"|"conversation")=>{const events:NativeMainAgentEvent[]=[];const result=await runNativeLoop({state,connection:fixture(turns),agentId:"main",systemPrompt:"Test native transport only",prompt:"Inspect a.txt",maxRequests,completionBasis,onEvent:e=>{events.push(e);}});return {result,events};};
 

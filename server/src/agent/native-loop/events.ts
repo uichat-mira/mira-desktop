@@ -3,6 +3,7 @@ import type { GovernedNativeActionResult } from "./governed-action";
 import type { AgentEvent } from "@earendil-works/pi-agent-core";
 import { ThinkTagFilter } from "@/services/provider-proxy.service/stream-normalizer";
 
+export interface NativeEventCursor {sequence:number;turn:number;message:number}
 interface Identity { runId: string; agentId: string; parentAgentId?: string; sequence: number; turn: number }
 export type NativeMainAgentEvent = Identity & (
   | { type: "turn_start" | "turn_end" | "agent_start" | "agent_end" }
@@ -19,8 +20,8 @@ type Payload = NativeMainAgentEvent extends infer E ? E extends Identity ? Omit<
  * mutable partial object, reasoning content, tool arguments, results or errors.
  * A terminal candidate is not a completion verdict; governance owns that edge.
  */
-export const createNativeEventProjector = (input: {runId: string; agentId: string; parentAgentId?: string; emit: (event: NativeMainAgentEvent) => void | Promise<void>}) => {
-  let sequence = 0, turn = 0, message = 0;
+export const createNativeEventProjector = (input: {runId: string; agentId: string; parentAgentId?: string; cursor?:NativeEventCursor; emit: (event: NativeMainAgentEvent) => void | Promise<void>}) => {
+  let {sequence=0,turn=0,message=0}=input.cursor??{};
   const filters = new Map<number, ThinkTagFilter>();
   const emit = async (payload: Payload) => input.emit({runId: input.runId, agentId: input.agentId, parentAgentId: input.parentAgentId, sequence: ++sequence, turn, ...payload} as NativeMainAgentEvent);
   const blockId = (index: number) => `${input.agentId}:${turn}:${message}:${index}`;
@@ -49,5 +50,5 @@ export const createNativeEventProjector = (input: {runId: string; agentId: strin
       case "tool_execution_end": await emit({type:"tool_end",callId:event.toolCallId,toolName:event.toolName,isError:event.isError}); break;
     }
   };
-  return {onAgentEvent, onDelegation:(callId:string,action:string,outcome:NativeDelegationOutcome)=>emit({type:"delegation_result",callId,action,childRunId:outcome.childRunId,evidenceRef:outcome.evidenceRef,status:outcome.status}), onCompletion:(callId:string|undefined,status:"proof_frozen"|"rejected"|"delivered")=>emit({type:"completion",callId,status}), onGovernedAction: (callId:string,toolName:string,outcome:GovernedNativeActionResult) => emit({type:"governed_action",callId,toolName,status:outcome.status,frozenCallId:outcome.frozenCallId})};
+  return {cursor:()=>({sequence,turn,message}),onAgentEvent, onDelegation:(callId:string,action:string,outcome:NativeDelegationOutcome)=>emit({type:"delegation_result",callId,action,childRunId:outcome.childRunId,evidenceRef:outcome.evidenceRef,status:outcome.status}), onCompletion:(callId:string|undefined,status:"proof_frozen"|"rejected"|"delivered")=>emit({type:"completion",callId,status}), onGovernedAction: (callId:string,toolName:string,outcome:GovernedNativeActionResult) => emit({type:"governed_action",callId,toolName,status:outcome.status,frozenCallId:outcome.frozenCallId})};
 };
