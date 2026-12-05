@@ -30,8 +30,15 @@ vi.mock("@/mcp/external.js", () => ({
 
 import {
   clearHarnessRegistry,
+  getToolImplementation,
+  listInternalToolDefinitions,
   registerTool,
 } from "@/harness/registry.js";
+import { initializeHarnessRuntime, resetHarnessRuntime } from "@/harness/runtime.js";
+import { resolveCoreCapabilityToolIds } from "@/harness/core-capability-scope.js";
+import { createComputerUseBrowserTools } from "@/mcp/tools/browser-tools.tool.js";
+import { BrowserService } from "@/microapps/computer-use/browser/service.js";
+import { BrowserSessionManager } from "@/microapps/computer-use/session/manager.js";
 import { clearHarnessInvocations } from "@/harness/invocations.js";
 import { describeRemoteToolAdmission } from "@/services/remote-tool-gateway.service.js";
 import remoteMcpRoute, { MCP_PROTOCOL_VERSION } from "./remote-mcp.js";
@@ -49,6 +56,7 @@ const readDefinition: ToolDefinition = {
     additionalProperties: true,
   },
   tags: ["read"],
+  behavior: { readOnly: true, openWorld: false },
   capabilities: { sideEffect: "none", requiresApproval: false },
 };
 
@@ -65,6 +73,7 @@ const writeDefinition: ToolDefinition = {
     required: ["path", "content"],
   },
   tags: ["write"],
+  behavior: { readOnly: false, destructive: true, idempotent: false, openWorld: false },
   capabilities: { sideEffect: "local-write", requiresApproval: true },
 };
 
@@ -338,11 +347,63 @@ describe("remote MCP outlet", () => {
       inputSchema: readDefinition.inputSchema,
       annotations: { readOnlyHint: true },
     });
+    expect(tools.find((tool) => tool.name === "write")?.annotations).toEqual({
+      readOnlyHint: false, destructiveHint: true, idempotentHint: false, openWorldHint: false,
+    });
+    // A newly registered core tool without reviewed behavior must stay unknown,
+    // never become low-risk by inference from sideEffect.
+    expect(tools.find((tool) => tool.name === "apply_patch")).not.toHaveProperty("annotations");
     expect(tools.some((tool) => tool.name === "github_repository")).toBe(false);
     expect(tools.some((tool) => tool.name === "unavailable_tool")).toBe(false);
     expect(tools.some((tool) => tool.name === "terminal")).toBe(false);
     expect(tools.some((tool) => String(tool.name).startsWith("mcp"))).toBe(false);
     await app.close();
+  });
+
+  it("projects authored behavior for every registered core tool on both Direct and Cloud", async () => {
+    clearHarnessRegistry();
+    resetHarnessRuntime();
+    // Catalog-only test: no database, provider or browser is needed to list
+    // tools. Register the actual implementations and model all runtimes ready.
+    vi.stubEnv("DATABASE_URL", undefined);
+    try {
+      initializeHarnessRuntime();
+      const sessions = new BrowserSessionManager();
+      for (const tool of createComputerUseBrowserTools(new BrowserService(sessions), { sessionManager: sessions })) {
+        registerTool(tool);
+      }
+      const webSearch = getToolImplementation("web_search");
+      assert.ok(webSearch);
+      registerTool(webSearch); // Replace readiness resolver for this fixture.
+      const closedReads = ["glob", "grep", "list", "read"];
+      const openReads = ["web_fetch", "web_search", "browser_assert", "browser_snapshot",
+        "browser_screenshot", "browser_wait_for", "browser_tabs_list"];
+      const closedWrites = ["write", "edit", "delete", "move", "apply_patch"];
+      const openActions = ["terminal", "browser_navigate", "browser_click", "browser_fill",
+        "browser_press_key", "browser_select_option", "browser_scroll", "browser_tab_select"];
+      const expected = new Map<string, Record<string, boolean>>([
+        ...closedReads.map((id) => [id, { readOnlyHint: true, openWorldHint: false }] as const),
+        ...openReads.map((id) => [id, { readOnlyHint: true, openWorldHint: true }] as const),
+        ...closedWrites.map((id) => [id, { readOnlyHint: false, destructiveHint: true, idempotentHint: false, openWorldHint: false }] as const),
+        ...openActions.map((id) => [id, { readOnlyHint: false, destructiveHint: true, idempotentHint: false, openWorldHint: true }] as const),
+      ]);
+      expect([...resolveCoreCapabilityToolIds(listInternalToolDefinitions())].sort()).toEqual([...expected.keys()].sort());
+      for (const cloud of [false, true]) {
+        const app = await createApp({ cloud });
+        try {
+          const { response, body } = await rpc(app, "tools/list");
+          expect(response.statusCode).toBe(200);
+          const tools = body.result.tools as Array<{ name: string; annotations?: unknown }>;
+          expect(tools.map((tool) => tool.name).sort()).toEqual([...expected.keys()].sort());
+          for (const tool of tools) expect(tool.annotations, tool.name).toEqual(expected.get(tool.name));
+        } finally {
+          await app.close();
+        }
+      }
+    } finally {
+      resetHarnessRuntime();
+      vi.unstubAllEnvs();
+    }
   });
 
   it("reports the core mapping and the exact reason a registered core Tool is unavailable", async () => {

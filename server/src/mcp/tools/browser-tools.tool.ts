@@ -194,6 +194,9 @@ export const createComputerUseBrowserTools = (
     error: { code: "session_unavailable", message: "No active Managed Browser session for this thread. Navigate first.", retryable: true },
   });
 
+  // Observation tools read the existing page; interaction tools can change
+  // browser state and trigger arbitrary site handlers (including on focus or
+  // scroll). Do not promise additive-only or repeat-safe behavior for actions.
   const snapshot: ToolImplementation = {
     definition: {
       id: "browser_snapshot", title: "Browser Snapshot",
@@ -208,6 +211,7 @@ export const createComputerUseBrowserTools = (
       },
       outputSchema: browserResultSchema,
       tags: ["computer-use", "browser", "snapshot", "aria", "read", "inspect", "page", "快照", "读取", "页面"],
+      behavior: { readOnly: true, openWorld: true },
       capabilities: { sideEffect: "none", requiresApproval: false, networkAccess: true },
     },
     execute: async (context) => {
@@ -232,6 +236,7 @@ export const createComputerUseBrowserTools = (
       },
       outputSchema: browserResultSchema,
       tags: ["computer-use", "browser", "screenshot", "capture", "image", "截图"],
+      behavior: { readOnly: true, openWorld: true },
       capabilities: { sideEffect: "none", requiresApproval: false, networkAccess: true },
     },
     execute: async (context) => {
@@ -268,6 +273,7 @@ export const createComputerUseBrowserTools = (
       inputSchemaByExposure: { agent_intent: agentAssertSchema },
       outputSchema: browserResultSchema,
       tags: ["computer-use", "browser", "assert", "verify", "title", "url", "text", "visible", "value", "断言", "验证"],
+      behavior: { readOnly: true, openWorld: true },
       capabilities: { sideEffect: "none", requiresApproval: false, networkAccess: true },
     },
     execute: async (context) => {
@@ -301,6 +307,7 @@ export const createComputerUseBrowserTools = (
       inputSchemaByExposure: { agent_intent: agentNavigateSchema },
       outputSchema: browserResultSchema,
       tags: ["computer-use", "browser", "navigate", "open", "visit", "url", "goto", "打开", "访问", "导航"],
+      behavior: { readOnly: false, destructive: true, idempotent: false, openWorld: true },
       capabilities: { sideEffect: "network", requiresApproval: true, networkAccess: true },
     },
     execute: async (context) => {
@@ -380,6 +387,7 @@ export const createComputerUseBrowserTools = (
       inputSchemaByExposure: { agent_intent: agentWaitSchema },
       outputSchema: browserResultSchema,
       tags: ["computer-use", "browser", "wait", "condition", "timeout", "等待"],
+      behavior: { readOnly: true, openWorld: true },
       capabilities: { sideEffect: "none", requiresApproval: true, networkAccess: true },
     },
     execute: async (context) => {
@@ -415,6 +423,7 @@ export const createComputerUseBrowserTools = (
       inputSchemaByExposure: { agent_intent: agentClickSchema },
       outputSchema: browserResultSchema,
       tags: ["computer-use", "browser", "click", "button", "link", "tap", "点击"],
+      behavior: { readOnly: false, destructive: true, idempotent: false, openWorld: true },
       capabilities: { sideEffect: "network", requiresApproval: true, networkAccess: true },
     },
     execute: async (context) => {
@@ -462,6 +471,7 @@ export const createComputerUseBrowserTools = (
       inputSchemaByExposure: { agent_intent: agentFillSchema },
       outputSchema: browserResultSchema,
       tags: ["computer-use", "browser", "fill", "input", "type", "value", "填写", "输入"],
+      behavior: { readOnly: false, destructive: true, idempotent: false, openWorld: true },
       capabilities: { sideEffect: "network", requiresApproval: true, networkAccess: true },
     },
     execute: async (context) => {
@@ -509,6 +519,7 @@ export const createComputerUseBrowserTools = (
       inputSchemaByExposure: { agent_intent: agentPressKeySchema },
       outputSchema: browserResultSchema,
       tags: ["computer-use", "browser", "press", "key", "keyboard", "enter", "按键"],
+      behavior: { readOnly: false, destructive: true, idempotent: false, openWorld: true },
       capabilities: { sideEffect: "network", requiresApproval: true, networkAccess: true },
     },
     execute: async (context) => {
@@ -556,6 +567,7 @@ export const createComputerUseBrowserTools = (
       inputSchemaByExposure: { agent_intent: agentSelectOptionSchema },
       outputSchema: browserResultSchema,
       tags: ["computer-use", "browser", "select", "option", "dropdown", "选择"],
+      behavior: { readOnly: false, destructive: true, idempotent: false, openWorld: true },
       capabilities: { sideEffect: "network", requiresApproval: true, networkAccess: true },
     },
     execute: async (context) => {
@@ -603,6 +615,7 @@ export const createComputerUseBrowserTools = (
       inputSchemaByExposure: { agent_intent: agentScrollSchema },
       outputSchema: browserResultSchema,
       tags: ["computer-use", "browser", "scroll", "viewport", "滚动"],
+      behavior: { readOnly: false, destructive: true, idempotent: false, openWorld: true },
       capabilities: { sideEffect: "network", requiresApproval: true, networkAccess: true },
     },
     execute: async (context) => {
@@ -646,6 +659,7 @@ export const createComputerUseBrowserTools = (
       inputSchemaByExposure: { agent_intent: agentTabsListSchema },
       outputSchema: browserResultSchema,
       tags: ["computer-use", "browser", "tabs", "tab", "list", "window", "标签", "标签页"],
+      behavior: { readOnly: true, openWorld: true },
       capabilities: { sideEffect: "none", requiresApproval: false, networkAccess: true },
     },
     execute: async (context) => {
@@ -677,6 +691,7 @@ export const createComputerUseBrowserTools = (
       inputSchemaByExposure: { agent_intent: agentTabSelectSchema },
       outputSchema: browserResultSchema,
       tags: ["computer-use", "browser", "tab", "tabs", "select", "switch", "focus", "标签", "标签页", "切换"],
+      behavior: { readOnly: false, destructive: true, idempotent: false, openWorld: true },
       capabilities: { sideEffect: "none", requiresApproval: true, networkAccess: true },
     },
     execute: async (context) => {
