@@ -1,0 +1,90 @@
+---
+status: planned
+owner: desktop / runtime
+last_verified: 2026-12-05
+layer: raw-source
+module: Desktop
+feature: ChujieBrowser
+doc_type: design
+canonical: false
+related:
+  - README.md
+  - mira-desktop-workbench-browser-poc.md
+  - ipc-and-preload.md
+  - ../CURRENT_PRODUCT_TRUTH.md
+  - ../TOOL_CURRENT_TRUTH.md
+---
+
+# 触界浏览器 · P5 产品方向与接力（2026-12-05）
+
+> **这是已讨论的产品方向与建议施工路径，不是已实现功能或正式 Issue 合同。**
+> 实现真相见架构总览、IPC 合同和当前 dev 代码。2026-12-01 POC 的原始 Chrome 双载体 / Browser Broker 优先路线已被本轮方向讨论修订，不能直接照旧施工。
+
+## 1. 已确定的产品方向
+
+**触界浏览器（Chujie Browser）主要是 Mira 工作的网页环境；Agent-first，Human-accessible。**
+
+- Mira 负责接任务、自己打开网页、查阅与操作，用户很少将触界当日常主浏览器；不追求成为完整 Chrome、Edge 或通用扩展生态。
+- 它是 Mira 的第一方网页工作现场，而不是浏览器里再创造一个独立的 Agent。真实网页、登录态与人机接管比开发调试工具栏更重要。
+- TRAE 的工具栏/交互作为参考，不照抄开发功能。触界不承担写代码、跑自动化 UI 测试的主要责任，这些由 Mira 其他工程工具负责。
+- 不优先直接把现有 Chrome Extension 装入 Electron。现有外部 Chrome 触界是否长期保留或退役，尚未决定。
+- 衡量价值的是**真实网页任务完成率、失败恢复和人类介入成本**，不是浏览器功能齐备程度或浏览时长。
+
+## 2. 人机协作的产品原则
+
+- **AI 接管 / 人类接管**：参照知薇式接管体验。AI 接管时自行操作；人类接管某页面后，AI 停止对该页面的新操作，明确交还后继续。
+- **控制归 Tab，进度归任务**：接管一个 Tab 不必停止其他 Tab 的工作；Tab 的关闭和切换不等于任务生命周期结束。这是设计原则，尚无 P5 运行时实现。
+- **简单自由**：不增加「跟随 AI」「后台陪同」「前台/后台授权」等额外用户模式；用户查看 Tab 不构成接管。已交给 Mira 的页面可以直接在眼前发生变化。
+- **自主工作但不无限授权**：在明确任务范围内不逐次审批普通浏览和点击；付款、删除、对外发送/上传及其他高风险副作用保留当前审批策略。不能把共享 Cookie 当成全面许可。
+- **上下文与读取分开**：可让 Mira 发现工作区中的页面目标，但不把所有用户页面内容默认注入模型上下文。任务授权的细则要用真实 P5.1 验证，避免提前制造复杂逐 Tab 权限矩阵。
+- **无需强制抢焦点**：Mira 应可以在用户不观看时继续网页工作；能否在隐藏 WebContentsView 稳定交互属于待验证的技术问题，不先承诺。
+
+## 3. 已有实现基础（2026-12-05 对 dev 代码与文档核对）
+
+| 能力 | 当前状态 | 重要界限 |
+| --- | --- | --- |
+| 原生网页 | Main-owned sandboxed Electron WebContentsView、受限 preload、opaque security lease、Workbench Browser Provider/Chrome（P3） | 不代表 Agent 已可读取或控制这个 WebContentsView |
+| 站点身份 | P4.1 按本地账号实例 UUID 隔离的持久 Session/Partition，保留持久 Cookie 和站点存储 | 不承诺 session cookie、服务端登录有效期或跨设备同步 |
+| Tab 恢复 | P4.2 保留正式 Thread 的标题/URL、Tab/布局 checkpoint；P4.3 导航失败和 Native Carrier 恢复 | 不恢复 DOM、JS heap、未提交表单或 Agent 任务状态 |
+| 旧触界 | Chrome Extension + Native Messaging 外部 Chrome 路径仍存在 | 并未安装到内置 Browser |
+| Computer Use | Managed/Attached Browser 工具已存在 | 不是内置触界 Target 已完成 Agent 集成的证据 |
+
+当前锚点：electron/browser-host.cjs、electron/preload.cjs、desktop/src/features/browser/、desktop/src/shared/platform/desktopBrowser.ts、server/src/mcp/tools/browser-attached.tool.ts、mira-clipper-ext/、docs/architecture/ipc-and-preload.md。
+
+**持久化分层：站点身份由 Browser Profile 保留；Tab 的 UI checkpoint 由 Workbench 保留；任务的执行进度由 Agent 保留。** 不先为 P5 另建通用 Browser Automation Platform 或任务数据库。
+
+## 4. 建议 P5 纵切（待建卡，尚未施工）
+
+### P5.1 Observe —— Mira 真正看见网页
+
+让 Mira 在真实 WebContentsView 上发现目标并获取 URL、title、selection、结构化快照、截图、元素引用。P5.1 本身兼做最小技术 POC，不另开漫长的概念验证阶段。
+
+**验收**：无需复制 URL 或安装额外 Chrome 插件，Mira 能解释一个真实任务页面；元素引用在导航或关闭后会失效，网页内容不能冒充工具指令。
+
+### P5.2 Interact —— Mira 真正使用网页
+
+基于同一稳定 Target 做 navigate、click、fill、scroll、Tab 协作，利用已持久化的站点身份完成一个低风险真实任务；在现有执行、授权和可观测边界内实现，而非新建第二套 Agent Runtime。
+
+**验收**：自主完成真实多步骤网站任务，并正确处理导航、元素失效、失败恢复。能用既有 API/MCP 更可靠完成的任务不应强制走浏览器，但自动选择的具体产品策略尚未冻结。
+
+### P5.3 Handoff —— AI / Human 接管
+
+按 Tab 独立管理控制权，允许人工登录/验证、交还后 Agent 在同一站点身份继续工作。避免在途旧操作误写已交由人类控制的新页面。状态展示保持简洁，不引入额外观看模式。
+
+**验收**：真实登录站点上的人工接管、交还、继续任务纵切成立；高风险审批不被绕过。
+
+每一片都应从当时最新 dev 创建独立 feature branch、提交 PR 和定向测试，优先证明真实 Electron 运行时能力，再根据事实调整下一片。三个切片是施工建议，不是冻结的 Issue 或验收结论。
+
+## 5. 接力需要调查的问题
+
+1. 如何通过 Main-owned 限定执行通道读写真实页面；旧触界提取器、browser-attached 工具可复用什么，不直接向 Agent 暴露 Electron webContents、Cookie 或全局调试对象。
+2. iframe、跨域、Shadow DOM、动态页面、元素引用、页面截图、目标导航与授权失效如何处理；真实网站验证，而不是只测 mock。
+3. 在隐藏的 WebContentsView 上继续导航/操作是否可靠；资源、节流、崩溃、后台 Tab 及 native presentation 边界。
+4. AI/Human 接管瞬间取消在途操作和目标身份校验；控制权由可靠的执行边界保证，不仅靠前端遮罩。
+5. 原 Chrome 触界是否保留、Browser 与 API/MCP 的选择策略、读取上下文的披露与外部副作用边界，均需后续证据与产品裁决。
+
+## 6. 截止本轮的状态
+
+- 已讨论确认：名称、AI-first 定位、网站登录态长期保存、人机双态接管与低心智、按 Tab 控制、避免把浏览器变为 IDE 或通用 UI 测试平台。
+- 尚未做：P5 任一能力的产品落地、真实内置 Browser Observe/Interact/接管纵切、P5 新工作卡。
+- 下个线程：先读 Organization main AGENTS、Desktop dev AGENTS、架构总览与本页，再研究实际 Browser Host / Workbench / 旧触界代码，先确定 P5.1 可验证的最小 Observe 合同。**不要重开已确认的产品定位，也不要把 P4 当成 P5 已完成。**

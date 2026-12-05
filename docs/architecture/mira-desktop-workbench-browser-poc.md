@@ -20,6 +20,7 @@ related:
 
 > 这份文档记录 2026-12-01 围绕 Mira Desktop 自定义 Window Chrome、Workbench 扩展模型、内置 Browser Chrome、触界与 Agent Browser 能力的调查与 POC 设计。
 >
+> **2026-12-05 更新：本 POC 原始 P5 Chrome 双载体 / Broker 优先方案已被 chujie-browser-p5-direction.md 修订；第 18–21 节仅供历史推导，不再直接作为 P5 施工前提。**
 > 它不是当前实现真相，也不是正式任务合同。后续实施仍应以当前代码、GitHub Issue / task contract 与仓库规则为准。
 
 ## 1. 目标
@@ -1336,26 +1337,11 @@ Workbench.openSurface("browser")
 
 **P4.3 实现落点**：补齐用户可主动触发的导航/原生 carrier 错误恢复，区分失败目标与成功 checkpoint，保持原 Workbench Tab 归属；修复原生销毁后的 terminal 状态与 late event 清理。使用同一套 Electron Chat smoke harness 在 macOS/Windows 验证 Browser Profile、Workbench 恢复、导航故障、renderer crash、carrier destroy、overlay、popup 和 terminal close。命令：`pnpm smoke:electron:chat:mac --browser-workbench --workbench-recovery` 或 `pnpm smoke:electron:chat:win --browser-workbench --workbench-recovery`；harness 使用隔离 userData、数据库与动态端口，平台证据以实际运行结果为准。没有建设 Browser Extension API、全局快捷键抢占、后台自动回收或 Agent capability。
 
-### P5：触界与 Agent Broker
+### P5：触界浏览器（2026-12-05 修订）
 
-前五个工程包完成前不合并 Browser 与 Agent Runtime。
+原始「外部 Chrome + 内置 Browser 双载体优先 / 大型 Browser Target Broker」方案保留于本 POC 历史章节，不再作为默认施工顺序。当前产品定位是 Mira 主要使用、人类可介入的原生触界浏览器，具体已确认方向和开放问题以 chujie-browser-p5-direction.md 为准。
 
-第一步重新定义触界：
-
-```text
-Chujie Capability
-      │
-      ├─ External Chrome carrier
-      └─ Mira Browser carrier
-```
-
-Mira Browser 第一阶段只接 Observe：current URL、title、selection、snapshot、screenshot、element refs。
-
-默认保持 User browsing ≠ Model sees page。只有用户明确要求“看看这个页面”时，Browser Target Broker 才生成 target-scoped Observe handle。
-
-之后再增加 Interact：click、fill、scroll、navigate、tab switch。
-
-Agent 不直接获得 Browser Host 或所有 webContents。网页提交、发送、上传及其他外部副作用必须继续服从明确授权与高风险操作规则。
+推荐 P5.1 Observe（最小真实网页 POC）→ P5.2 Interact（真实低风险任务）→ P5.3 Handoff（AI/Human 双态接管）；逐片验证、按运行证据修正。不直接移植 Chrome 扩展、不先造通用 Browser Automation Platform；不将浏览器工具等同于写代码和自动化 UI 测试。保留现有安全、授权与高风险审批合同。
 
 ---
 
