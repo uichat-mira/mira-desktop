@@ -170,11 +170,24 @@ describe("Browser Workbench product integration", () => {
     expect(bridge.navigate).toHaveBeenLastCalledWith("lease:1", "https://example.org/retry");
     act(() => states.get("lease:1")?.({ ...blank, url: "https://example.org/retry", title: "Recovered" }));
     act(() => states.get("lease:1")?.({ ...blank, crashed: true, error: { code: "destroyed", description: "Page destroyed" } }));
-    fireEvent.click(screen.getByRole("button", { name: "重试" }));
-    await waitFor(() => expect(bridge.navigate).toHaveBeenCalledWith("lease:2", "https://example.org/retry"));
+    const address = screen.getByRole("textbox", { name: "网址" });
+    fireEvent.change(address, { target: { value: "javascript:alert(1)" } });
+    fireEvent.submit(address.closest("form")!);
+    expect(address).toHaveAttribute("aria-invalid", "true");
+    expect(bridge.acquire).toHaveBeenCalledTimes(2);
+    expect(bridge.navigate).toHaveBeenCalledTimes(2);
+    fireEvent.change(address, { target: { value: "https://example.net/new" } });
+    // A failed reacquisition must retain this new destination for the next retry.
+    vi.mocked(bridge.acquire).mockRejectedValueOnce(new Error("temporary backend outage"));
+    fireEvent.submit(address.closest("form")!);
+    await waitFor(() => expect(bridge.acquire).toHaveBeenCalledTimes(3));
+    expect(bridge.navigate).toHaveBeenCalledTimes(2);
+    fireEvent.click(await screen.findByRole("button", { name: "重试" }));
+    await waitFor(() => expect(bridge.navigate).toHaveBeenCalledWith("lease:2", "https://example.net/new"));
     expect(runtime.store.getState().instances.retry.occurrenceId).toBe(owner);
     expect(runtime.tabs().filter((tab) => tab.kind === "browser")).toHaveLength(1);
-    expect(bridge.acquire).toHaveBeenCalledTimes(3);
+    expect(bridge.acquire).toHaveBeenCalledTimes(4);
+    expect(bridge.navigate).not.toHaveBeenCalledWith("lease:1", "https://example.net/new");
     await waitFor(() => expect(bridge.release).toHaveBeenCalledWith("lease:1"));
     view.unmount();
     await waitFor(() => expect(bridge.release).toHaveBeenCalledWith("lease:2"));

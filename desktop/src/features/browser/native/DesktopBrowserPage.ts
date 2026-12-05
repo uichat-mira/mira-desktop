@@ -113,7 +113,7 @@ export class DesktopBrowserFrame implements BrowserFrame {
   subscribe = (listener: () => void) => this.store.subscribe(listener);
 
   loadUrl(target: BrowserTarget) {
-    if (this.disposed) return;
+    if (this.disposed || this.store.getState().error?.code === "destroyed") return;
 
     const current = this.store.getState();
     this.store.setState(
@@ -157,7 +157,7 @@ export class DesktopBrowserFrame implements BrowserFrame {
   }
 
   private acceptNativeState(state: DesktopBrowserState) {
-    if (this.disposed) return;
+    if (this.disposed || this.store.getState().error?.code === "destroyed") return;
 
     const previous = this.store.getState();
     const next = frameStateFromNative(state, previous.target);
@@ -174,9 +174,11 @@ export class DesktopBrowserFrame implements BrowserFrame {
   }
 
   private runCommand(command: () => Promise<boolean>) {
-    if (this.disposed) return;
+    // A destroyed carrier is terminal. Only the occurrence coordinator can
+    // replace its lease; no late command failure may erase this distinction.
+    if (this.disposed || this.store.getState().error?.code === "destroyed") return;
     void command().catch((error) => {
-      if (this.disposed) return;
+      if (this.disposed || this.store.getState().error?.code === "destroyed") return;
       const current = this.store.getState();
       this.store.setState(
         {

@@ -172,12 +172,26 @@ export async function smokeBrowserWorkbench(electronApp, page) {
     const replacement = await until("destroyed page replaced", async () =>
       (await views()).find((view) => view.id !== recovered.id && view.url === origin + "/flaky" && view.visible));
     assert.equal(await page.getByRole("tab", { name: "Mira Smoke Recovered" }).count(), 1);
-    await page.getByRole("button", { name: /^(关闭 Mira Smoke Recovered|Close Mira Smoke Recovered)$/ }).click();
+    // Address submission after destruction is the other explicit recovery path.
+    await electronApp.evaluate(({ webContents }, id) => {
+      webContents.fromId(id).close({ waitForBeforeUnload: false });
+    }, replacement.id);
+    await retry.waitFor({ state: "visible" });
+    await activeAddress.click();
+    await until("destroyed page address selected", () => activeAddress.evaluate((input) =>
+      input.selectionStart === 0 && input.selectionEnd === input.value.length));
+    await activeAddress.fill(origin + "/second");
+    await activeAddress.press("Enter");
+    const renavigated = await until("destroyed page address submitted to new carrier", async () =>
+      (await views()).find((view) => view.id !== replacement.id && view.url === origin + "/second" && view.visible));
+    await page.getByRole("tab", { name: "Mira Smoke Second" }).waitFor();
+    assert.equal(await page.getByRole("tab", { name: "Mira Smoke Second" }).count(), 1);
+    await page.getByRole("button", { name: /^(关闭 Mira Smoke Second|Close Mira Smoke Second)$/ }).click();
     await until("last live page destroyed", async () =>
-      electronApp.evaluate(({ webContents }, id) => !webContents.fromId(id), replacement.id));
+      electronApp.evaluate(({ webContents }, id) => !webContents.fromId(id), renavigated.id));
     assert.equal((await views()).length, 0);
     console.log(JSON.stringify({ browserWorkbench: "passed", nativeView: true, bounds: aligned.bounds, retained, actualModal: true, toolbarMenus: true, addressEditing: true, popup: true, tabClose: true,
-      retryFailedDestination: true, rendererCrashRecovery: true, destroyedCarrierRecovery: true, remainingFixtureViews: 0 }));
+      retryFailedDestination: true, rendererCrashRecovery: true, destroyedCarrierRecovery: true, destroyedCarrierAddressSubmission: true, remainingFixtureViews: 0 }));
   } finally {
     fixture.closeAllConnections?.();
     await new Promise((resolve) => fixture.close(resolve));

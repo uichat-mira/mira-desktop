@@ -6,6 +6,7 @@ import DropdownMenu from "@/shared/ui/DropdownMenu";
 import { openExternalUrl } from "@/shared/platform/desktopRuntime";
 import type { BrowserOccurrenceController } from "./BrowserWorkbenchNativeCoordinator";
 import { BrowserNativeViewport } from "./BrowserNativeViewport";
+import { parseBrowserAddress } from "@/features/browser/core/url";
 
 const key = "app.workbench.browser";
 const MENU_TRIGGER_CLASS =
@@ -23,7 +24,7 @@ export function BrowserChrome({ controller, visible, onClearProfile, onRetryTarg
   controller: BrowserOccurrenceController;
   visible: boolean;
   onClearProfile?: () => Promise<void>;
-  onRetryTarget?: () => boolean;
+  onRetryTarget?: (url?: string) => boolean;
 }) {
   const { t } = useTranslation();
   const state = useSyncExternalStore(
@@ -56,6 +57,15 @@ export function BrowserChrome({ controller, visible, onClearProfile, onRetryTarg
   const submit = () => {
     setExternalError(false);
     // The abbreviated, unfocused address is never a navigation target.
+    if (frame.error?.code === "destroyed") {
+      const parsed = parseBrowserAddress(draft ?? current);
+      if (!parsed.ok) {
+        setSubmittedInvalid(true);
+        return;
+      }
+      if (onRetryTarget?.(parsed.target.url)) finishEditing();
+      return;
+    }
     controller.loadUrl(draft ?? current);
     if (controller.getSnapshot().addressFailure) setSubmittedInvalid(true);
     else finishEditing();
@@ -73,7 +83,7 @@ export function BrowserChrome({ controller, visible, onClearProfile, onRetryTarg
       void openExternalUrl(frame.target.url).catch(() => setExternalError(true));
     }
   };
-  const invalidAddress = submittedInvalid && Boolean(addressFailure);
+  const invalidAddress = submittedInvalid && (Boolean(addressFailure) || frame.error?.code === "destroyed");
   const status = clearError ? t(key + ".clearFailed") : externalError ? t(key + ".externalFailed") :
     invalidAddress ? t(key + ".invalidAddress") :
     frame.crashed ? t(key + ".crashed") :
@@ -160,7 +170,7 @@ export function BrowserChrome({ controller, visible, onClearProfile, onRetryTarg
           items={[
             { id: "external", label: t(key + ".external"), leadingIcon: <ExternalLink className="h-4 w-4" />, disabled: !canOpenExternal },
             { id: "profile", label: t(key + ".profile"), title: t(key + ".profileHint"), trailingText: t(key + ".profilePersistent"), disabled: true },
-            { id: "clear-profile", label: t(key + ".clearProfile"), disabled: !onClearProfile || clearing },
+            { id: "clear-profile", label: t(key + ".clearProfile"), disabled: !onClearProfile || clearing || frame.error?.code === "destroyed" },
           ]}
           onSelect={(item) => {
             if (item.id === "external") openExternal();

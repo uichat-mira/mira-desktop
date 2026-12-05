@@ -83,6 +83,9 @@ type BrowserNativeRecord = {
   lease: string | null;
   reservation: DesktopBrowserReservation | null;
   controllerConfig: BrowserOccurrenceControllerConfig | null;
+  // Explicit recovery intent survives config rebinding and acquisition failure,
+  // but is not a successful checkpoint or a persisted resource address.
+  recoveryUrl?: string;
   controller: BrowserOccurrenceController | null;
   unsubscribeController: (() => void) | null;
   controllerAbort: AbortController;
@@ -231,7 +234,7 @@ export class BrowserWorkbenchNativeCoordinator {
     return record.controller;
   }
 
-  retryTarget(owner: WorkbenchSurfaceOwner) {
+  retryTarget(owner: WorkbenchSurfaceOwner, submittedUrl?: string) {
     const record = this.records.get(owner.occurrenceId);
     const state = this.runtime.store.getState();
     const instance = state.instances[owner.instanceId];
@@ -244,11 +247,12 @@ export class BrowserWorkbenchNativeCoordinator {
     const frame = record.controller?.getSnapshot().frame;
     if (record.snapshot.status !== "failed" && frame?.error?.code !== "destroyed") return false;
     const config = record.controllerConfig;
-    const initialUrl = instance.resourceAddress ?? config?.initialUrl;
+    const recoveryUrl = submittedUrl ?? (record.snapshot.status === "failed"
+      ? record.recoveryUrl : frame?.target?.url) ?? instance.resourceAddress ?? config?.initialUrl;
     this.disposeRecord(record);
-    if (config) this.pendingControllerConfigs.set(owner.occurrenceId, { ...config, initialUrl });
+    if (config) this.pendingControllerConfigs.set(owner.occurrenceId, config);
     // Same tab/occurrence, but a new native reservation validated by Main.
-    this.openRecord(owner, { selected: true, groupVisible: true });
+    this.openRecord(owner, { selected: true, groupVisible: true, recoveryUrl });
     return true;
   }
 
@@ -402,6 +406,7 @@ export class BrowserWorkbenchNativeCoordinator {
     initial: {
       selected?: boolean;
       groupVisible?: boolean;
+      recoveryUrl?: string;
     } = {},
   ) {
     if (this.records.has(owner.occurrenceId) || this.disposed) return;
@@ -415,6 +420,7 @@ export class BrowserWorkbenchNativeCoordinator {
       reservation: null,
       controllerConfig:
         this.pendingControllerConfigs.get(owner.occurrenceId) ?? null,
+      recoveryUrl: initial.recoveryUrl,
       controller: null,
       unsubscribeController: null,
       controllerAbort: new AbortController(),
@@ -488,7 +494,7 @@ export class BrowserWorkbenchNativeCoordinator {
       if (!record.disposed) record.controllerConfig?.onState?.(record.owner, controller.getSnapshot());
     };
     record.unsubscribeController = controller.subscribe(publish);
-    controller.start(record.controllerConfig.initialUrl);
+    controller.start(record.recoveryUrl ?? record.controllerConfig.initialUrl);
     publish();
     this.notify();
   }

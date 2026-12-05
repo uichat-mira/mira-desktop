@@ -198,6 +198,25 @@ describe("DesktopBrowserPage", () => {
     expect(binding.saves).toHaveLength(2);
   });
 
+  it("never overwrites terminal destruction with a late command error or state", async () => {
+    const native = createPlatform();
+    const binding = pageOptions();
+    const frame = new DesktopBrowserFrame(reservation, binding.options, native.platform);
+    let reject!: (error: Error) => void;
+    native.platform.navigate.mockImplementationOnce(() => new Promise<boolean>((_, fail) => { reject = fail; }));
+    frame.loadUrl(target);
+    native.emitState({ ...initialState, crashed: true, error: { code: "destroyed", description: "Page destroyed" } });
+    reject(new Error("Invalid browser lease"));
+    await Promise.resolve();
+    frame.loadUrl(target);
+    frame.reload();
+    native.emitState({ ...initialState, url: "https://example.com/" });
+    expect(frame.getSnapshot()).toMatchObject({ crashed: true, error: { code: "destroyed" } });
+    expect(native.platform.navigate).toHaveBeenCalledTimes(1);
+    expect(native.platform.reload).not.toHaveBeenCalled();
+    expect(binding.saves).toHaveLength(0);
+  });
+
   it("keeps native lease ownership outside BrowserFrame disposal", async () => {
     const native = createPlatform();
     const binding = pageOptions();
