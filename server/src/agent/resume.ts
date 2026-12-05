@@ -1,5 +1,7 @@
 import fs from "node:fs";
 import path from "node:path";
+import type { NativeCandidateOptions } from "./native-loop/candidate";
+import { validateNativeWaitingApproval } from "./native-loop/checkpoint";
 import { agentGraph } from "./graph";
 import { agentRunStore } from "./run-store";
 import { getAgentRunById } from "./run-read";
@@ -378,7 +380,7 @@ type PreparedApprovedAgentRunResume = {
 
 const prepareApprovedAgentRunResume = (
   runId: string,
-  options: { persistRunningState: boolean },
+  options: { persistRunningState: boolean; nativeCandidate?:NativeCandidateOptions },
 ): PreparedApprovedAgentRunResume => {
   const run = getAgentRunById(runId);
   if (!run) {
@@ -390,6 +392,12 @@ const prepareApprovedAgentRunResume = (
     throw new Error(`AgentRun missing runtime input: ${runId}`);
   }
 
+  const native=getAgentRuntimeCheckpoint(runtimeInput)?.nativeMain;
+  if(Boolean(native)!==Boolean(options.nativeCandidate))throw Error("Approval resume requires its original runtime owner.");
+  if(native){
+    validateNativeWaitingApproval(run,native);
+    if(options.nativeCandidate!.connection.model.id!==native.modelId||options.nativeCandidate!.connection.bindingIdentity!==native.bindingIdentity||options.nativeCandidate!.maxRequests!==native.maxRequests)throw Error("Native approval continuation configuration mismatch.");
+  }
   const pendingApproval = run.pendingApproval;
   const pendingToolCall = run.pendingToolCall;
   if (!pendingApproval || !pendingToolCall) {
@@ -527,6 +535,7 @@ const executePreparedApprovedAgentRunResume = async (
   options: {
     persistIncrementally: boolean;
     runControlLeaseId: string;
+    nativeCandidate?:NativeCandidateOptions;
   },
 ) => {
   const { run, runtimeInput, pendingApproval, pendingToolCall, approvedInvocations } =
@@ -557,7 +566,7 @@ const executePreparedApprovedAgentRunResume = async (
         persistIncrementalResumeNode(run.id, event);
       }
     },
-  });
+  }, options.nativeCandidate);
 
   const currentRun = getAgentRunById(run.id);
   if (currentRun?.status === "cancelled") {
@@ -680,14 +689,14 @@ const failScheduledApprovedAgentRunResume = (
  * Compatibility path used by existing callers and tests that need the resumed
  * result synchronously. The public approve route uses the scheduled variant.
  */
-export const resumeApprovedAgentRun = async (runId: string) => {
+export const resumeApprovedAgentRun = async (runId: string,nativeCandidate?:NativeCandidateOptions) => {
   const prepared = prepareApprovedAgentRunResume(runId, {
-    persistRunningState: false,
+    persistRunningState: false,nativeCandidate,
   });
   const runControl = startAgentRunControlLease(runId);
   try {
     return await executePreparedApprovedAgentRunResume(prepared, {
-      persistIncrementally: false,
+      persistIncrementally: false,nativeCandidate,
       runControlLeaseId: runControl.leaseId,
     });
   } catch (error) {

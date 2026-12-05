@@ -340,6 +340,7 @@ export const forkedSkillAgentNode = async (
   }
 
   const result = await runSubAgent({
+    ...(state.childModelRole?{modelRole:state.childModelRole}:{}),
     goal: state.question?.trim() || state.goal.text,
     skillContext,
     workspaceRoot: state.workspaceRoot ?? undefined,

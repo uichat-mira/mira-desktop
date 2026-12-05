@@ -1,7 +1,7 @@
 import { createAssistantTextStream } from "@/services/chat-stream-events.js";
 import { getErrorMessage } from "@/utils/errors.js";
 
-class ThinkTagFilter {
+export class ThinkTagFilter {
   private buffer = "";
   private inThink = false;
 

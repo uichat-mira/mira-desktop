@@ -433,7 +433,7 @@ export const prepareContextNode = async (
   const matcherResult = await matchToolCandidatesByEmbedding({
     query: buildToolGroupBiasedQuery(query, requestedToolGroups),
     config: state.intentConfig,
-    modelHint: resolveAgentToolModelHint(),
+    modelHint: state.mainModelHint ?? resolveAgentToolModelHint(),
   });
   const requestedToolGroupsWithAvailability = resolveRequestedToolGroupAvailability(
     requestedToolGroups,
