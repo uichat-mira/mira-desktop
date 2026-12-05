@@ -67,6 +67,7 @@ export const editTool: ToolImplementation = {
     },
     outputSchema: { type: "object" },
     tags: ["workspace", "edit", "file", "text"],
+    behavior: { readOnly: false, destructive: true, idempotent: false, openWorld: false },
     capabilities: {
       sideEffect: "local-write",
       requiresApproval: true,

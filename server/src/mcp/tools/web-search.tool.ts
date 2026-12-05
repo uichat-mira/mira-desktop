@@ -95,6 +95,7 @@ export const webSearchTool: ToolImplementation = {
         },
       },
     },
+    behavior: { readOnly: true, openWorld: true },
     capabilities: {
       sideEffect: "network",
       requiresApproval: false,

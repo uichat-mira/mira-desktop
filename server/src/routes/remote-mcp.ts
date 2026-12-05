@@ -211,20 +211,23 @@ const listToolsResult = (catalog: RemoteToolCatalog) => ({
     const definition = catalog.definitions.find(
       (candidate) => candidate.id === manifest.id,
     );
-    const sideEffect = definition?.capabilities.sideEffect ?? "none";
-    const annotations = {
-      readOnlyHint: sideEffect === "none",
-      destructiveHint:
-        sideEffect === "local-write" || sideEffect === "process",
-      idempotentHint: false,
-      openWorldHint: sideEffect === "network" || sideEffect === "process",
-    };
+    // Hints describe authored behavior, not Policy's execution sideEffect.
+    // Missing declarations stay absent so the consumer can report unknown.
+    const behavior = definition?.behavior;
+    const annotations = behavior ? {
+      readOnlyHint: behavior.readOnly,
+      openWorldHint: behavior.openWorld,
+      ...(behavior.readOnly ? {} : {
+        destructiveHint: behavior.destructive,
+        idempotentHint: behavior.idempotent,
+      }),
+    } : undefined;
     return {
       name: manifest.name,
       title: definition?.title ?? manifest.id,
       description: manifest.description,
       inputSchema: manifest.parameters,
-      annotations,
+      ...(annotations ? { annotations } : {}),
     };
   }),
 });

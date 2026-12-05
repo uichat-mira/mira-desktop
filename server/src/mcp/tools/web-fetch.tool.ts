@@ -62,6 +62,7 @@ export const webFetchTool: ToolImplementation = {
         reason: { type: "string" },
       },
     },
+    behavior: { readOnly: true, openWorld: true },
     capabilities: {
       sideEffect: "network",
       requiresApproval: false,

@@ -42,6 +42,7 @@ export const globTool: ToolImplementation = {
     },
     outputSchema: { type: "object" },
     tags: ["glob", "path", "file"],
+    behavior: { readOnly: true, openWorld: false },
     capabilities: {
       sideEffect: "none",
       requiresApproval: false,
