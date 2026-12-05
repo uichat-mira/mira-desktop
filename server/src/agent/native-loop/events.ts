@@ -1,3 +1,4 @@
+import type { NativeDelegationOutcome } from "./delegation";
 import type { GovernedNativeActionResult } from "./governed-action";
 import type { AgentEvent } from "@earendil-works/pi-agent-core";
 import { ThinkTagFilter } from "@/services/provider-proxy.service/stream-normalizer";
@@ -8,6 +9,7 @@ export type NativeMainAgentEvent = Identity & (
   | { type: "text_delta"; blockId: string; delta: string }
   | { type: "tool_start" | "tool_end"; callId: string; toolName: string; isError?: boolean }
   | { type: "governed_action"; callId: string; toolName: string; status: GovernedNativeActionResult["status"]; frozenCallId?: string }
+  | { type: "delegation_result"; callId:string; action:string; childRunId?:string; evidenceRef?:string; status:NativeDelegationOutcome["status"] }
   | { type: "completion"; callId?: string; status: "proof_frozen" | "rejected" | "delivered" }
   | { type: "message_end"; messageId: string; disposition: "activity" | "terminal_candidate"; inputTokens: number; outputTokens: number; totalTokens: number }
 );
@@ -47,5 +49,5 @@ export const createNativeEventProjector = (input: {runId: string; agentId: strin
       case "tool_execution_end": await emit({type:"tool_end",callId:event.toolCallId,toolName:event.toolName,isError:event.isError}); break;
     }
   };
-  return {onAgentEvent, onCompletion:(callId:string|undefined,status:"proof_frozen"|"rejected"|"delivered")=>emit({type:"completion",callId,status}), onGovernedAction: (callId:string,toolName:string,outcome:GovernedNativeActionResult) => emit({type:"governed_action",callId,toolName,status:outcome.status,frozenCallId:outcome.frozenCallId})};
+  return {onAgentEvent, onDelegation:(callId:string,action:string,outcome:NativeDelegationOutcome)=>emit({type:"delegation_result",callId,action,childRunId:outcome.childRunId,evidenceRef:outcome.evidenceRef,status:outcome.status}), onCompletion:(callId:string|undefined,status:"proof_frozen"|"rejected"|"delivered")=>emit({type:"completion",callId,status}), onGovernedAction: (callId:string,toolName:string,outcome:GovernedNativeActionResult) => emit({type:"governed_action",callId,toolName,status:outcome.status,frozenCallId:outcome.frozenCallId})};
 };

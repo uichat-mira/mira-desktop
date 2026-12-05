@@ -4,6 +4,8 @@ import { ThinkTagFilter } from "@/services/provider-proxy.service/stream-normali
 import type { AgentNodeState, EmitAgentExecutionNode } from "../node-runtime";
 import { getAgentRunSignal } from "../run-control";
 import { finalizeRun, baseGenerateNode } from "../nodes/index";
+import { GENERIC_TASK_DELEGATE_TOOL_ID } from "../delegation/contract";
+import { ACTIVATE_SKILL, dispatchNativeDelegation, isDelegationVisible, visibleSummarySkills } from "./delegation";
 import { COMPLETE_TASK, REQUEST_INPUT, completionSchema, proposeCompletion } from "./completion";
 import { executeGovernedNativeAction } from "./governed-action";
 import { createNativeEventProjector, type NativeMainAgentEvent } from "./events";
@@ -40,10 +42,9 @@ export async function runNativeLoop(input: {
   const signal = getAgentRunSignal(state.runId, state.runControlLeaseId);
   if (signal?.aborted) return result("cancelled");
   const projector=createNativeEventProjector({runId:state.runId,agentId:input.agentId,parentAgentId:input.parentAgentId,emit:input.onEvent});
-  // Direct governed Tool actions only in this first integration slice. Parent
-  // delegation and Skill activation have separate owners, not direct MCP calls.
+  // Delegation is a separate runtime action, not a Harness invocation.
   const buildDirectTools = (): AgentTool<any>[] => (state.toolExposure?.toolMeta ?? [])
-    .filter(meta => meta.toolId !== "delegate_task" && (state.toolExposure!.exposedTools.includes(meta.toolId) || state.toolExposure!.eligibleTools?.includes(meta.toolId)))
+    .filter(meta => meta.toolId !== GENERIC_TASK_DELEGATE_TOOL_ID && (state.toolExposure!.exposedTools.includes(meta.toolId) || state.toolExposure!.eligibleTools?.includes(meta.toolId)))
     .map(meta => {
       const schemaReady = state.toolExposure!.exposedTools.includes(meta.toolId) && Boolean(meta.inputSchema);
       return {
@@ -87,6 +88,23 @@ export async function runNativeLoop(input: {
         return {content:[{type:"text",text:"User input requested."}],details:undefined,terminate:true};
       },
     }];
+    const delegate = async (name:string,callId:string,args:unknown) => {
+      if(stop || signal?.aborted || state.finalizationPacket) return {content:[{type:"text" as const,text:"Run stopped."}],details:undefined,isError:true,terminate:true};
+      const outcome=await dispatchNativeDelegation(state,name,args,input.onExecutionNode);
+      await projector.onDelegation(callId,name,outcome);
+      if(outcome.status==="waiting_user") {
+        Object.assign(state,await baseGenerateNode(state,input.onExecutionNode));
+        Object.assign(state,await finalizeRun(state,input.onExecutionNode));
+        terminalText=state.answer??"";stop=state.terminalReason==="waiting_user"?"waiting_user":"failed";
+      } else if(outcome.status!=="completed" && outcome.status!=="incomplete") stop=outcome.status;
+      return {content:[{type:"text" as const,text:outcome.text+(state.finalizationPacket?"\nSpecialist proof frozen. Deliver the final answer; no more tools.":"")}],details:undefined,isError:outcome.status==="failed"||outcome.status==="incomplete",terminate:Boolean(stop)};
+    };
+    if(isDelegationVisible(state)) {
+      const meta=state.toolExposure!.toolMeta.find(t=>t.toolId===GENERIC_TASK_DELEGATE_TOOL_ID)!;
+      controls.push({name:meta.toolId,label:meta.title,description:meta.description,parameters:createProviderVisibleInputSchema(meta.inputSchema!) as AgentTool<any>["parameters"],executionMode:"sequential",execute:(id,args)=>delegate(meta.toolId,id,args)});
+    }
+    const skills=visibleSummarySkills(state);
+    if(skills.length) controls.push({name:ACTIVATE_SKILL,label:"Activate Skill",description:"Activate an in-scope specialist only when its guidance is materially needed. The existing Skill Child owns execution. Available summaries: "+JSON.stringify(skills.map(s=>({id:s.skillId,name:s.name,description:s.description}))),parameters:{type:"object",properties:{skillId:{type:"string",enum:skills.map(s=>s.skillId)}},required:["skillId"],additionalProperties:false} as AgentTool<any>["parameters"],executionMode:"sequential",execute:(id,args)=>delegate(ACTIVATE_SKILL,id,args)});
     const tools=buildDirectTools();
     if(tools.some(t=>controls.some(c=>c.name===t.name)))throw new Error("Native terminal action name collides with governed capability.");
     return [...tools,...controls];

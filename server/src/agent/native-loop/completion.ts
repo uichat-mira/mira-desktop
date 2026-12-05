@@ -1,7 +1,7 @@
 import { getEvidencePayload } from "../evidence";
 import { validateAndFreezeFinalizationPacket } from "../finalization";
 import type { AgentNodeState } from "../node-runtime";
-import type { AgentEvidenceReference, AgentFinalizationPacket } from "../types";
+import type { AgentEvidenceReference, AgentFinalizationPacket, AgentObservation } from "../types";
 
 export const COMPLETE_TASK = "mira_complete_task";
 export const REQUEST_INPUT = "mira_request_input";
@@ -27,6 +27,17 @@ export const completionSchema = (state: AgentNodeState) => ({
     unresolvedGaps: { type: "array", items: { type: "string" } },
   }, required: ["reason", "completionProof", "unresolvedGaps"], additionalProperties: false,
 });
+
+// An existing Child can report completed without doing any work. For an
+// evidence-backed Main task require the runtime's successful execution trace,
+// not just the Child's model-authored summary or an administrative observation.
+export const isSuccessfulChildObservation = (item: AgentObservation | undefined): boolean => {
+  if (!item?.stepId.startsWith("subagent:") || item.status !== "ok" || item.summary?.status !== "completed" || item.summary.gaps?.length || item.summary.error) return false;
+  const data = item.summary.data;
+  if (data?.kind !== "generic_structured" || !data.preview || typeof data.preview !== "object") return false;
+  const preview = data.preview as {status?:unknown;trace?:{events?:Array<{type?:unknown;details?:{bindingExecuted?:unknown;evidenceAdded?:unknown;artifactCount?:number}}>}};
+  return preview.status === "completed" && Array.isArray(preview.trace?.events) && preview.trace.events.some(e => e.type === "tool.completed" && e.details?.bindingExecuted === true && (e.details.evidenceAdded === true || (e.details.artifactCount ?? 0) > 0));
+};
 
 /** Reuse the canonical packet validator, with the stricter candidate rule
  * that only successful, committed execution evidence can support completion.
@@ -57,7 +68,7 @@ export const proposeCompletion = (state: AgentNodeState, args: unknown, basis: "
       return Boolean(item && item.chunkCount > 0 && item.chunks.length > 0 && goodSummary(item.summary));
     }
     const item = evidence.observations[index];
-    return Boolean(item?.stepId.startsWith("subagent:") && item.status === "ok" && item.summary?.status === "completed" && goodSummary(item.summary));
+    return isSuccessfulChildObservation(item);
   };
   const proof: AgentFinalizationPacket["completionProof"] = [];
   for (const item of completionProof) {
