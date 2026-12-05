@@ -56,7 +56,7 @@ Electron Main 持有桌面窗口 Chrome 的平台事实，不由 renderer 模拟
 - Browser Preview 不创建 native window chrome；
 - `AppNavigationRail`、Context Sidebar、Workspace 与 UChat runtime ownership 不因窗口 Chrome 改造而改变。
 
-这层只定义窗口壳与平台窗口控制边界。Workbench Runtime 已完成 P2 基础，P3.1 Browser Core 与 P3.2 Main Browser Host 已建立；Native Presentation、可见 Browser Provider 与 Agent Browser capability 仍属于后续 P3–P5，见 `mira-desktop-workbench-browser-poc.md`。
+这层只定义窗口壳与平台窗口控制边界。Workbench P2、Native Browser P3.1–P3.4 与 Profile / 恢复 P4.1–P4.3 已进入当前实现；**Agent 对同一原生 Browser Target 的 Observe、Interact 与人机接管仍是未实施 P5**。旧 POC 保留历史设计，新的产品方向见 chujie-browser-p5-direction.md。
 
 当前 macOS 与 Windows dev runtime 均已用于 Window Shell 实机验证。Windows 已验证原生 WCO 呈现与平台布局分流；如发布验收要求逐项证明 minimize / maximize / restore / Snap 等原生行为，仍需单独记录对应 Windows runtime smoke 证据。
 
@@ -101,6 +101,17 @@ Electron Main 持有桌面窗口 Chrome 的平台事实，不由 renderer 模拟
 - P4.3：浏览器失败状态与已提交 URL/checkpoint 分离。Main 只向 renderer 投影经过原 URL policy 校验的失败目标；错误/崩溃不覆盖成功 checkpoint，刷新或明确重试失败目标。网页进程 crash 可在原 carrier 上重试；acquire 失败、WebContents 已销毁时允许用户在当前可见前台 Tab 重试，由 occurrence coordinator 撤销旧 reservation 后重新走 Main 账号校验，不改 Tab/occurrence identity。销毁事件直接发布 terminal 状态、拒绝晚到事件并 detach，绝不读取已释放 native object。地址栏进入编辑时选中完整 URL，重试时禁止将未观察成功的 URL 当作外部打开目标。无需新增 Agent、通用 IPC、自动 LRU 或后台资源回收规则。
 
 P2 的核心命名不使用 `RightSidebar` / `RightPanel`；split-right 只是当前 Placement 呈现，不是 Runtime 的永久结构约束。
+
+## 触界浏览器 · P5 的当前边界（方向核对：2026-12-05）
+
+当前可用的 Workbench Browser 是原生网页 Surface，**还不是可由 Agent 直接观察或操作的触界浏览器**。Managed/Attached Browser 工具以及外部 Chrome 触界均不能证明这个新能力已成立。
+
+维护者已将 P5 定位收敛为「触界浏览器（Chujie Browser）」：主要供 Mira 使用的网页工作环境，人类可随时查看和接管。P4.1 的持久 Profile 可跨 Tab 与应用重启保存站点数据，但网站登录仍受 Cookie 类型、站点服务端有效期限制；P4.2 仅恢复 Tab/URL checkpoint，不恢复网页运行现场。
+
+产品原则为 Mira 在任务授权范围自主工作，AI / Human 双态接管，控制权按 Tab、任务进度归 Agent；不堆砌前台/后台观看模式，不把触界做成 IDE、完整 Chrome 扩展市场或 UI 测试平台。**这是产品规划，不是当前代码已交付。** 高风险网页副作用仍受现有授权/审批合同约束。
+
+建议 P5.1 Observe（兼最小 POC）→ P5.2 Interact → P5.3 Handoff，逐片真实 Electron 验证并允许后续改案。旧双载体 Broker 路线不再是默认实施顺序，Chrome 插件去留待定。完整交接见 chujie-browser-p5-direction.md。
+
 
 ## 运行时边界
 

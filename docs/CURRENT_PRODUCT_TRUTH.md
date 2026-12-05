@@ -66,6 +66,13 @@ UIChat Mira 是一个 **本地优先、桌面优先、多 Provider 的个人 AI 
 - 主项目提供统一开发、构建、校验和发布脚本；
 - 桌面端是当前主要产品形态。
 
+### Workbench 与原生 Browser（局部事实核对：2026-12-05）
+
+- Workbench 已有 Thread 关联的 Surface/Tab、Main-owned Electron WebContentsView Browser Host 和 Browser Chrome（P3）；Browser Preview 不提供原生网页替身。
+- P4.1 按本地账号实例隔离并持久保存 Browser Profile 的 Cookie/站点数据；P4.2 保存 Tab 的 URL/标题与布局 checkpoint；P4.3 提供导航/Native Carrier 失败恢复。网站登录期限不保证，恢复 Tab 不等于恢复 DOM、表单、JS heap 或 Agent 任务。
+- **未交付**：Agent 对内置 Browser Target 的 Observe/Interact、人类与 AI 的控制权交接。现有 Chrome 触界/managed/attached browser tools 是独立的既有路径，不代表内置触界已实现。
+- 新的「触界浏览器」方向：供 Mira 工作、人类可介入的第一方网页环境；这属于 P5 规划而不是本节已经成立的产品能力。方向与接力见 [[architecture/chujie-browser-p5-direction]]，工程实现真相见 [[architecture/README]]。
+
 ### Chat 与 Provider
 
 完整事实见 [[PROVIDER_CURRENT_TRUTH]]。
