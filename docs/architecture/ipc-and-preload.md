@@ -117,6 +117,12 @@ P4.3 补充 display-safe error contract：`error.url?` 只允许 Main 已校验�
 
 本地密码登录发起的 Agent 回合经 Backend 验证 profile UUID 和 Thread owner；仅在真实 Workbench 目标存在时，通过该回合的临时 execution scope 披露 `chujie_look`。远程设备、Cloud Mobile、独立 Backend、MCP/Tool Lab 和未重新授权的审批恢复不继承该 scope。通过 Electron-owned child IPC 传递模式、Thread 与 opaque Tab ID，Main 向当前主 Renderer 请求对应 Workbench membership，不建立第二套 Tab 注册表。Main 复核 active profile、scope revision、live lease 与请求后 membership，再返回有界观察结果；隐藏不等于释放。Checkpoint 仅为 metadata，观察不触发恢复。截图复用 Harness image block；截图可能包含当前网页可见的敏感信息，DOM 提取不读取表单值。Observe 工具归属现有只读域，复用既有审批策略。macOS 正式 Chat UI 的真实模型 snapshot 和 screenshot 回合均 completed；同一隐藏 View 的随机 DOM 文本和仅图像可见的 Canvas 数字均正确返回。Windows 实机尚未验证。
 
+### P5.2 Native Interact（实施候选）
+
+新增 Harness 工具 \`chujie_act\`，复用 P5.1 临时本地执行授权、同一 child IPC 和 Workbench membership 查询。显式 opaque Tab ID 定位既有 live lease，不切换用户当前 Tab，不恢复 checkpoint。Main 校验 navigate 的 HTTP(S) URL；click/fill 只消费最新 snapshot ref，scroll 消费 snapshotId。每次动作使旧 snapshot 失效，操作后重新观察；取消或超时不能撤销已派发动作，不自动重放。固定 isolated-world DOM 调用不是任意 JS/CDP，不支持原生文件选择器、密码填充，合成 click/input 的 isTrusted=false；部分网站可能拒绝。隐藏 View 滚动返回实际坐标，不依赖后台 scroll 事件刷新。新增模块进入共享 shell staging。
+
+#553 维护者决策：暂时由 Tool Core 的域级策略使 browser_action 自动放行，Agent Policy 复用此判断。仍保留真实 sideEffect、静态风险标记、workspace 边界、账号/Thread/lease 及原生安全策略；其他工具域审批不变。浏览器配置页与 AI/Human 接管不在本卡。主动后台创建新 Tab 尚未完成。
+
 ### Native Messaging 状态
 
 触界的 Native Messaging Host 是本机集成能力，由桌面壳层检查，不由 renderer 推测或缓存：

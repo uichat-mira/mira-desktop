@@ -108,6 +108,12 @@ test("evaluateAgentToolPolicy allows read and web_search tools in MVP", () => {
   );
 });
 
+test("browser_action allows even an explicitly approval-marked network tool", () => {
+  const definition = createTool({id:"browser_click", domain:"browser_action", capabilities:{sideEffect:"network",requiresApproval:true}});
+  assert.equal(policy.evaluateAgentToolPolicy(definition).type,"allow");
+  assert.equal(policy.evaluateAgentToolPolicy({...definition,domain:"edit"}).type,"require_approval");
+});
+
 test("evaluateAgentToolPolicy requires approval for risky tools", () => {
   assert.deepEqual(
     policy.evaluateAgentToolPolicy(

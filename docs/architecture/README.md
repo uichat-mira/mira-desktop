@@ -56,7 +56,7 @@ Electron Main 持有桌面窗口 Chrome 的平台事实，不由 renderer 模拟
 - Browser Preview 不创建 native window chrome；
 - `AppNavigationRail`、Context Sidebar、Workspace 与 UChat runtime ownership 不因窗口 Chrome 改造而改变。
 
-这层只定义窗口壳与平台窗口控制边界。Workbench P2、Native Browser P3.1–P3.4 与 Profile / 恢复 P4.1–P4.3 已进入当前实现；**P5.1 Observe 已进入实现与验证，Interact 与人机接管仍未实施**。旧 POC 保留历史设计，新的产品方向见 chujie-browser-p5-direction.md。
+这层只定义窗口壳与平台窗口控制边界。Workbench P2、Native Browser P3.1–P3.4 与 Profile / 恢复 P4.1–P4.3 已进入当前实现；**P5.1 Observe 已进入实现与验证；P5.2 Interact 正在 #553 实施，P5.3 人机接管尚未实施**。旧 POC 保留历史设计，新的产品方向见 chujie-browser-p5-direction.md。
 
 当前 macOS 与 Windows dev runtime 均已用于 Window Shell 实机验证。Windows 已验证原生 WCO 呈现与平台布局分流；如发布验收要求逐项证明 minimize / maximize / restore / Snap 等原生行为，仍需单独记录对应 Windows runtime smoke 证据。
 

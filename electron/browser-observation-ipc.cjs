@@ -2,17 +2,19 @@
 
 const { randomUUID } = require("node:crypto");
 const { DESKTOP_BROWSER_CHANNELS } = require("./browser-host.cjs");
+const { validBrowserAction } = require("./browser-interact.cjs");
 
 const CHANNEL = "mira:chujie:observe:v1";
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
-const MODES = new Set(["tabs", "page", "snapshot", "screenshot"]);
+const MODES = new Set(["tabs", "page", "snapshot", "screenshot", "act"]);
 const record = (v) => v !== null && typeof v === "object" && !Array.isArray(v);
 const bounded = (v, max) => typeof v === "string" && v.length > 0 && v.length <= max;
 const uuid = (v) => typeof v === "string" && UUID.test(v);
 const validRequest = (m) => record(m) && m.channel === CHANNEL && m.type === "request" &&
   uuid(m.requestId) && uuid(m.profileId) && bounded(m.threadId, 256) &&
   MODES.has(m.mode) && (m.tabId === undefined || bounded(m.tabId, 300)) &&
-  Object.keys(m).every(k => ["channel", "type", "requestId", "profileId", "threadId", "mode", "tabId"].includes(k));
+  (m.mode === "act" ? bounded(m.tabId,300) && validBrowserAction(m.action) : m.action === undefined) &&
+  Object.keys(m).every(k => ["channel", "type", "requestId", "profileId", "threadId", "mode", "tabId", "action"].includes(k));
 
 function attachBrowserObservationIpc({ child, ipcMain, host, getMainWindow }) {
   const pending = new Map();
@@ -105,6 +107,15 @@ function attachBrowserObservationIpc({ child, ipcMain, host, getMainWindow }) {
     const target = current.tabs.find(tab => tab.id === (request.tabId ?? current.activeTabId));
     if (!target || target.status !== "live" || host.getActiveOwner() !== request.profileId ||
         !host.hasLease(target.lease)) throw new Error("Select a live Browser tab; checkpoints require manual restore");
+    if (request.mode === "act") {
+      const result = await host.interact(target.lease,request.action,{signal});
+      const after = await getTargets();
+      if (!after.tabs.some(tab => tab.id === target.id && tab.lease === target.lease && tab.status === "live") ||
+          !host.hasLease(target.lease) || host.getActiveOwner() !== request.profileId) {
+        throw new Error("Browser action target changed; effect may be uncertain");
+      }
+      return {tabId:target.id,...result};
+    }
     const before = host.getObservationIdentity(target.lease);
     const result = await host.observe(target.lease, request.mode, { signal });
     const after = await getTargets();

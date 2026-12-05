@@ -8,6 +8,7 @@ import { fileURLToPath } from "node:url";
 
 const args = new Set(process.argv.slice(2));
 const ciIfSupported = args.has("--ci-if-supported");
+const interactOnly = args.has("--interact-only");
 const supportedCiRuntime = process.env.CI === "true" && process.platform === "win32";
 
 if (ciIfSupported && !supportedCiRuntime) {
@@ -23,9 +24,25 @@ const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 const artifactRoot = path.join(root, ".test-artifact");
 await mkdir(artifactRoot, { recursive: true });
 const userData = await mkdtemp(path.join(artifactRoot, "browser-profile-smoke-"));
-const server = createServer((_req, res) => {
+const server = createServer((req, res) => {
   res.writeHead(200, { "Content-Type": "text/html", "Cache-Control": "no-store" });
-  res.end("<!doctype html><title>Profile fixture</title><body style=\"background:#c02040;color:white\"><h1>Native observation fixture</h1><button>Continue</button></body>");
+  if (req.url === "/interact-next") {
+    res.end("<!doctype html><title>Interact destination</title><h1>Navigation complete</h1>");
+    return;
+  }
+  res.end(`<!doctype html><title>Profile fixture</title>
+    <body style="background:#c02040;color:white;min-height:2400px">
+    <h1>Native observation fixture</h1><label for="query">Query fixture</label><input id="query">
+    <button id="continue">Continue</button><p id="result">Pending</p><a href="/interact-next">Next fixture</a>
+    <script>
+      const input=document.querySelector("#query"), result=document.querySelector("#result");
+      input.addEventListener("input",()=>{result.textContent="Entered: "+input.value});
+      document.querySelector("#continue").addEventListener("click",()=>{
+        result.textContent="Applied: "+input.value;
+        const old=document.querySelector("#continue");old.replaceWith(old.cloneNode(true));
+      });
+      window.addEventListener("scroll",()=>{document.querySelector("h1").textContent="Native observation fixture; scrolled "+Math.round(window.scrollY)});
+    </script></body>`);
 });
 await new Promise((resolve, reject) => {
   server.once("error", reject);
@@ -51,10 +68,13 @@ function run(file, phase = "") {
 }
 
 try {
-  await run("browser-host.smoke.cjs");
-  await run("browser-observation.smoke.cjs");
-  await run("browser-profile.smoke.cjs", "seed");
-  await run("browser-profile.smoke.cjs", "verify");
+  if (!interactOnly) {
+    await run("browser-host.smoke.cjs");
+    await run("browser-observation.smoke.cjs");
+    await run("browser-profile.smoke.cjs", "seed");
+    await run("browser-profile.smoke.cjs", "verify");
+  }
+  await run("browser-observation.smoke.cjs", "interact");
 } finally {
   await new Promise((resolve) => server.close(resolve));
   await rm(userData, { recursive: true, force: true, maxRetries: 3 });

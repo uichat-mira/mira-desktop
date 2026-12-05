@@ -21,12 +21,13 @@ function fixture() {
     { id: "surface-occurrence:1", title: "A", url: "https://example.com/", status: "live", lease: "mira-browser:owned" },
     { id: "checkpoint:1", title: "Dormant", url: "https://example.org/", status: "checkpoint", lease: null },
   ] };
-  let observeCalls = [], observed = Promise.resolve({ url: "https://example.com/", title: "A", text: "fixture" });
+  let actionCalls = [], observeCalls = [], observed = Promise.resolve({ url: "https://example.com/", title: "A", text: "fixture" });
   const host = { getScopeRevision: () => revision, getActiveOwner: () => owner,
     hasLease: lease => lease === "mira-browser:owned",
     getState: () => ({ title: "A", url: "https://example.com/" }),
     getObservationIdentity: () => ({ revision: navigation, url: "https://example.com/", snapshotId: null }),
     observe: (lease, mode, {signal}) => { observeCalls.push({lease, mode, signal}); return observed; },
+    interact: async (lease,action,{signal}) => { actionCalls.push({lease,action,signal}); return {outcome:"dispatched",observeAgain:true}; },
   };
   const bridge = attachBrowserObservationIpc({child, ipcMain, host, getMainWindow: () => window});
   function respond(q, event = { sender: wc, senderFrame: wc.mainFrame }, value = q.threadId === "thread-a" && q.profileId === PROFILE ? targets : null) {
@@ -37,7 +38,7 @@ function fixture() {
     child.emit("message", {channel: CHANNEL, type: "request", requestId, profileId: PROFILE, threadId: "thread-a", mode, ...fields});
     return requestId;
   }
-  return { child, ipcMain, sent, queried, wc, request, respond, observeCalls, bridge,
+  return { child, ipcMain, sent, queried, wc, request, respond, observeCalls, actionCalls, bridge,
     setOwner: value => {owner = value; revision++;}, setTargets: value => {targets = value;},
     reload: () => {navigation++;}, setObserved: value => {observed = value;}, setAutoReply: value => {autoReply = value;} };
 }
@@ -87,4 +88,19 @@ test("cancellation and account switch fail closed, and forged renderer frames ca
   assert.equal(f.sent[0].ok, false);
   f.request("page"); f.setOwner(OTHER); f.respond(f.queried.at(-1)); await tick();
   assert.equal(f.sent[1].ok, false); assert.equal(f.observeCalls.length, 0);
+});
+
+test("action is dispatched only to an explicitly scoped live Tab, never a foreign or checkpoint Tab", async t => {
+  const f = fixture(); t.after(() => f.bridge.dispose());
+  const action = {kind:"navigate",url:"https://example.org/"};
+  f.request("act",{tabId:"checkpoint:1",action}); await tick();
+  f.request("act",{tabId:"surface-occurrence:1",threadId:"thread-b",action}); await tick();
+  assert.equal(f.actionCalls.length,0);
+  assert.equal(f.sent[0].ok,false); assert.equal(f.sent[1].ok,false);
+  f.request("act",{tabId:"surface-occurrence:1",action}); await tick();
+  assert.equal(f.sent[2].ok,true);
+  assert.equal(f.actionCalls[0].lease,"mira-browser:owned");
+  assert.doesNotMatch(JSON.stringify(f.sent[2]),/mira-browser:owned/);
+  f.request("act",{tabId:"surface-occurrence:1",action:{kind:"click",ref:"arbitrary selector"}}); await tick();
+  assert.equal(f.actionCalls.length,1);
 });

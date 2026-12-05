@@ -1,8 +1,9 @@
 import { EventEmitter } from "node:events";
 import { describe, it, expect, vi, afterEach } from "vitest";
 import type { ToolInvocationContext } from "@/mcp/core/definitions.js";
-import { withLocalChujieAuthority, resolveChujieReadiness, observeChujie } from "./chujie-observation.service.js";
+import { withLocalChujieAuthority, resolveChujieReadiness, observeChujie, interactChujie } from "./chujie-observation.service.js";
 import { evaluateAgentToolPolicy } from "@/agent/policy.js";
+import { chujieActTool } from "@/mcp/tools/chujie-act.tool.js";
 import { chujieLookTool } from "@/mcp/tools/chujie-look.tool.js";
 import { registerTool, clearHarnessRegistry } from "@/harness/registry.js";
 import { executeHarnessInvocation, getHarnessInvocationModelContent, clearHarnessInvocations } from "@/harness/invocations.js";
@@ -29,6 +30,7 @@ function transport(tabs = [{id:"target",status:"live"}]) {
       channel:m.channel,type:"result",requestId:m.requestId,ok:true,
       result:m.mode === "tabs" ? {tabs} : m.mode === "screenshot"
         ? {title:"fixture",screenshot:{mimeType:"image/jpeg",data:"YWJj",width:1,height:1,cropped:false}}
+        : m.mode === "act" ? {outcome:"dispatched",tabId:m.tabId,observeAgain:true}
         : {title:"fixture",text:"observed fixture"},
     }, undefined));
     return true;
@@ -36,9 +38,9 @@ function transport(tabs = [{id:"target",status:"live"}]) {
   return Object.assign(channel, { send });
 }
 describe("local Chujie authority and Harness", () => {
-  it("uses the existing read-only Agent policy without changing browser interaction approval", () => {
+  it("uses the read policy and current browser-domain auto-approval", () => {
     expect(evaluateAgentToolPolicy(chujieLookTool.definition).type).toBe("allow");
-    expect(evaluateAgentToolPolicy({...chujieLookTool.definition,domain:"browser_action"}).type).toBe("require_approval");
+    expect(evaluateAgentToolPolicy({...chujieLookTool.definition,domain:"browser_action"}).type).toBe("allow");
   });
   it("fails closed for standalone/remote/invalid token/no targets; denies foreign scope", async () => {
     expect(resolveChujieReadiness().state).toBe("unavailable");
@@ -62,6 +64,20 @@ describe("local Chujie authority and Harness", () => {
     await withLocalChujieAuthority(scope, async () => {
       expect(resolveChujieReadiness().state).toBe("unavailable");
     }, empty);
+  });
+  it("allows native actions only inside the authenticated current Thread and sends bounded action arguments through Harness", async () => {
+    const channel = transport();
+    registerTool(chujieActTool,{resolveReadiness:resolveChujieReadiness});
+    const action = {kind:"navigate",url:"https://example.com/"} as const;
+    await expect(interactChujie(context(),"target",action)).rejects.toThrow("authorized");
+    await withLocalChujieAuthority(scope, async () => {
+      expect(resolveHarnessToolExposure({source:"agent_intent"}).exposedToolIds).toContain("chujie_act");
+      await expect(interactChujie(context(7,"thread-b"),"target",action)).rejects.toThrow("authorized");
+      const result = await executeHarnessInvocation({toolId:"chujie_act",args:{tabId:"target",action},userId:7,threadId:"thread-a"});
+      expect(result.status).toBe("completed");
+      expect(result.result).toMatchObject({outcome:"dispatched",tabId:"target"});
+      expect(channel.send.mock.calls.at(-1)?.[0]).toMatchObject({mode:"act",tabId:"target",action});
+    },channel);
   });
   it("discloses and executes through Harness, with images confined to model content", async () => {
     const channel = transport();
