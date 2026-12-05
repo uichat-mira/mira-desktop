@@ -23,6 +23,9 @@ files:
   - main.cjs
   - cloud-account.cjs
   - cloud-relay-ticket-ipc.cjs
+  - window-shell.cjs
+  - browser-host.cjs
+  - browser-observe.cjs
   - preload.cjs
   - runtime.config.cjs
   - package.json

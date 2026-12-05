@@ -10,6 +10,7 @@ import {
   verifyPayload,
 } from "./payload-utils.mjs";
 import { runNode, runPnpm } from "./process-utils.mjs";
+import { stageElectronShell } from "../electron-shell-staging.mjs";
 
 if (process.platform !== "win32") {
   throw new Error(
@@ -39,18 +40,7 @@ removePath(outputRoot);
 fs.mkdirSync(electronRoot, { recursive: true });
 fs.mkdirSync(outputRoot, { recursive: true });
 
-for (const filename of ["main.cjs", "cloud-account.cjs", "cloud-relay-ticket-ipc.cjs", "preload.cjs", "package.json"]) {
-  copyRequired(
-    path.join(projectRoot, "electron", filename),
-    path.join(electronRoot, filename),
-    `Electron ${filename}`,
-  );
-}
-copyRequired(
-  path.join(projectRoot, "electron-builder.yml"),
-  path.join(electronRoot, "electron-builder.yml"),
-  "Electron builder configuration",
-);
+stageElectronShell(projectRoot, electronRoot);
 copyRequired(
   path.join(payloadRoot, "app"),
   path.join(electronRoot, "desktop", "dist"),
