@@ -22,23 +22,10 @@ import { ApiError } from "@/shared/lib/request";
 import { Button, IconButton } from "@/shared/ui";
 import { ModalShell } from "@/shared/ui/Modal";
 import AppNotice from "@/app/Layouts/AppNotice";
+import MobileAccessPermissions from "./MobileAccessPermissions";
 
 const readError = (error: unknown, fallback: string) =>
   error instanceof ApiError || error instanceof Error ? error.message : fallback;
-
-const scopeLabels: Record<RemoteDeviceScope, { zh: string; en: string }> = {
-  "threads:read": { zh: "读取会话", en: "Read threads" },
-  "messages:read": { zh: "读取消息", en: "Read messages" },
-  "messages:write": { zh: "发送消息", en: "Send messages" },
-  "agent:read": { zh: "读取 Agent 状态", en: "Read agent state" },
-  "agent:approve": { zh: "审批工具调用", en: "Approve tool calls" },
-  "agent:control": { zh: "停止 Agent", en: "Control agent runs" },
-  "tools:read": { zh: "查看远程工具", en: "Discover remote tools" },
-  "tools:invoke": { zh: "调用远程工具", en: "Invoke remote tools" },
-  "tools:approve": { zh: "审批远程工具", en: "Approve remote tools" },
-  "tools:control": { zh: "取消远程工具", en: "Cancel remote tools" },
-  "artifacts:read": { zh: "读取产物", en: "Read artifacts" },
-};
 
 export default function RemoteDevicePairingModal({
   open,
@@ -83,7 +70,7 @@ export default function RemoteDevicePairingModal({
             transport: "申请通道",
             transportDirect: "Tailscale Direct",
             transportUnknown: "未知",
-            scopes: "申请权限",
+            scopes: "允许手机使用这台电脑",
             scopeHint: "批准前可以缩减权限，不能增加手机未申请的权限。",
             scopeRequired: "至少保留一项权限才能批准设备。",
             approve: "批准设备",
@@ -113,7 +100,7 @@ export default function RemoteDevicePairingModal({
             transport: "Request channel",
             transportDirect: "Tailscale Direct",
             transportUnknown: "Unknown",
-            scopes: "Requested access",
+            scopes: "Allow this phone to use the computer",
             scopeHint:
               "You may reduce access before approval, but cannot add permissions the phone did not request.",
             scopeRequired: "Select at least one permission before approval.",
@@ -199,20 +186,14 @@ export default function RemoteDevicePairingModal({
   const requestedScopes = current?.claim?.requestedScopes ?? [];
   const selectedScopes =
     scopeSelection.claimId === current?.claim?.claimId
-      ? scopeSelection.scopes
+      ? requestedScopes.filter((scope) => scopeSelection.scopes.includes(scope))
       : requestedScopes;
 
-  const toggleScope = (scope: RemoteDeviceScope, checked: boolean) => {
+  const updateScopeSelection = (scopes: RemoteDeviceScope[]) => {
     if (!current?.claim) return;
-    const nextScopes = checked
-      ? requestedScopes.filter(
-          (requestedScope) =>
-            requestedScope === scope || selectedScopes.includes(requestedScope),
-        )
-      : selectedScopes.filter((selectedScope) => selectedScope !== scope);
     setScopeSelection({
       claimId: current.claim.claimId,
-      scopes: nextScopes,
+      scopes: requestedScopes.filter((scope) => scopes.includes(scope)),
     });
   };
 
@@ -367,24 +348,9 @@ export default function RemoteDevicePairingModal({
                     <div className="mt-1 text-xs leading-5 text-text-tertiary">
                       {copy.scopeHint}
                     </div>
-                    <div className="mt-2 grid gap-2 sm:grid-cols-2">
-                      {requestedScopes.map((scope) => (
-                        <label
-                          key={scope}
-                          className="flex items-center gap-2 rounded-ui-control border border-border bg-surface-secondary px-3 py-2 text-xs text-text-secondary"
-                        >
-                          <input
-                            type="checkbox"
-                            checked={selectedScopes.includes(scope)}
-                            aria-label={scopeLabels[scope][zh ? "zh" : "en"]}
-                            className="h-4 w-4 rounded border-border accent-primary focus:ring-primary/20"
-                            onChange={(event) =>
-                              toggleScope(scope, event.target.checked)
-                            }
-                          />
-                          {scopeLabels[scope][zh ? "zh" : "en"]}
-                        </label>
-                      ))}
+                    <div className="mt-3">
+                      <MobileAccessPermissions scopes={selectedScopes} available={requestedScopes}
+                        english={!zh} disabled={approving || rejecting} onChange={updateScopeSelection} />
                     </div>
                     {selectedScopes.length === 0 ? (
                       <div className="mt-2 text-xs text-status-danger">

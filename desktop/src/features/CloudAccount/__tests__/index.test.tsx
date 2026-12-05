@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { act, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import CloudAccountPage from "../index";
 
@@ -43,12 +43,41 @@ describe("DSK-005 Cloud Account page", () => {
       resetLocalCredentials: vi.fn(), signOut, status, subscribe };
     render(<CloudAccountPage />);
     await screen.findByText("当前未登录云账号");
+    fireEvent.click(screen.getByText(/权限明细 · 0/));
     fireEvent.click(screen.getByLabelText("读取会话"));
     fireEvent.click(screen.getByRole("button", { name: /使用系统浏览器登录云账号/ }));
     await waitFor(() => expect(signIn).toHaveBeenCalledWith(
       ["threads:read"], "signed.local.jwt"));
     expect(signIn.mock.calls[0][0]).not.toContain("tools:invoke");
     expect(subscribe).toHaveBeenCalled();
+  });
+
+  it("offers two independent modes and submits only the explicit tool mode", async () => {
+    const signIn = vi.fn().mockResolvedValue({ ...empty, status: "authorizing" });
+    window.cloudAccount = {
+      status: vi.fn().mockResolvedValue(empty), signIn,
+      cancelSignIn: vi.fn(), retryHostSetup: vi.fn(), resetLocalCredentials: vi.fn(),
+      signOut: vi.fn(), subscribe: vi.fn().mockReturnValue(() => {}),
+    };
+    render(<CloudAccountPage />);
+    await screen.findByText("当前未登录云账号");
+    const tools = screen.getByRole("checkbox", { name: "工具模式" });
+    const direct = screen.getByRole("checkbox", { name: "直连模式" });
+    expect(tools).not.toBeChecked();
+    expect(direct).not.toBeChecked();
+    expect(screen.getByText(/权限明细 · 0/).closest("details")).not.toHaveAttribute("open");
+    fireEvent.click(tools);
+    expect(tools).toBeChecked();
+    expect(direct).not.toBeChecked();
+    fireEvent.click(direct);
+    expect(tools).toBeChecked();
+    expect(direct).toBeChecked();
+    fireEvent.click(direct);
+    expect(tools).toBeChecked();
+    expect(direct).not.toBeChecked();
+    fireEvent.click(screen.getByRole("button", { name: /使用系统浏览器登录云账号/ }));
+    await waitFor(() => expect(signIn).toHaveBeenCalledWith(
+      ["tools:read", "tools:invoke", "tools:approve", "tools:control"], "signed.local.jwt"));
   });
 
   it("offers re-enrollment after Cloud Auth identifies a revoked device", async () => {
@@ -140,11 +169,12 @@ describe("DSK-005 Cloud Account page", () => {
     };
     render(<CloudAccountPage />);
     await screen.findByText("当前未登录云账号");
-    fireEvent.click(screen.getByLabelText("控制工具"));
-    notify?.({ ...empty, status: "signed_in",
+    fireEvent.click(screen.getByText(/权限明细 · 0/));
+    fireEvent.click(screen.getByLabelText("取消远程工具"));
+    act(() => notify?.({ ...empty, status: "signed_in",
       account: { id: "user-a", username: "owner-a" },
       hostId: "host-a", permissionsConfigured: true,
-      scopes: ["tools:control"] });
+      scopes: ["tools:control"] }));
     fireEvent.click(await screen.findByRole("button", { name: "退出云账号" }));
     await waitFor(() => expect(signOut).toHaveBeenCalledOnce());
     fireEvent.click(await screen.findByRole("button", { name: /使用系统浏览器登录云账号/ }));
@@ -194,13 +224,17 @@ describe("DSK-005 Cloud Account page", () => {
     expect(updateHostPolicy).not.toHaveBeenCalled();
     fireEvent.click(edit);
     await waitFor(() => expect(readHostPolicy).toHaveBeenCalledWith("signed.local.jwt"));
-    fireEvent.click(await screen.findByLabelText("读取消息"));
+    await screen.findByLabelText("直连模式");
+    fireEvent.click(screen.getByText(/权限明细 · 1/));
+    fireEvent.click(screen.getByLabelText("读取消息"));
     expect(updateHostPolicy).not.toHaveBeenCalled();
     fireEvent.click(screen.getByRole("button", { name: "保存 Host 授权" }));
     await waitFor(() => expect(updateHostPolicy).toHaveBeenCalledWith(
       ["threads:read", "messages:read"], 7, "signed.local.jwt",
     ));
-    expect(await screen.findByText("读取消息")).toBeInTheDocument();
+    expect(await screen.findByText("部分开放 · 2/7")).toBeInTheDocument();
+    fireEvent.click(screen.getByText(/权限明细 · 2/));
+    expect(screen.getByText("读取消息")).toBeInTheDocument();
   });
 
   it("seeds editor from fresh server scopes, not an older wider local cache", async () => {
@@ -221,13 +255,38 @@ describe("DSK-005 Cloud Account page", () => {
     };
     render(<CloudAccountPage />);
     fireEvent.click(await screen.findByRole("button", { name: "调整 Host 权限上限" }));
-    const input = await screen.findByLabelText("读取消息");
+    const mode = await screen.findByLabelText("直连模式");
+    expect(mode).toBePartiallyChecked();
+    fireEvent.click(screen.getByText(/权限明细 · 1/));
+    const input = screen.getByLabelText("读取消息");
     expect(input).not.toBeChecked();
     fireEvent.click(screen.getByRole("button", { name: "保存 Host 授权" }));
     await waitFor(() => expect(write).toHaveBeenCalledWith(
       ["threads:read"], 18, "signed.local.jwt",
     ));
     expect(latest).toHaveBeenCalledOnce();
+  });
+
+  it("cancels edited mode selections without updating the saved ceiling", async () => {
+    const owned = {
+      ...empty, status: "signed_in" as const,
+      account: { id: "cloud-a", username: "owner" }, hostId: "host-1",
+      scopes: ["threads:read"], permissionsConfigured: true, localOwnerBound: true,
+    };
+    const updateHostPolicy = vi.fn();
+    window.cloudAccount = {
+      status: vi.fn().mockResolvedValue(owned),
+      readHostPolicy: vi.fn().mockResolvedValue({ revision: 18, scopes: ["threads:read"] }),
+      updateHostPolicy, signIn: vi.fn(), cancelSignIn: vi.fn(), retryHostSetup: vi.fn(),
+      resetLocalCredentials: vi.fn(), signOut: vi.fn(), subscribe: vi.fn().mockReturnValue(() => {}),
+    };
+    render(<CloudAccountPage />);
+    fireEvent.click(await screen.findByRole("button", { name: "调整 Host 权限上限" }));
+    fireEvent.click(await screen.findByRole("checkbox", { name: "工具模式" }));
+    fireEvent.click(screen.getByRole("button", { name: "取消", exact: true }));
+    expect(updateHostPolicy).not.toHaveBeenCalled();
+    expect(screen.getByText("部分开放 · 1/7")).toBeInTheDocument();
+    expect(screen.getByText("未开放 · 0/4")).toBeInTheDocument();
   });
 
   it("does not expose the editor when the fresh Cloud Auth policy fails to load", async () => {
@@ -290,6 +349,8 @@ describe("DSK-005 Cloud Account page", () => {
     };
     render(<CloudAccountPage />);
     expect(await screen.findByText("cloud-owner")).toBeInTheDocument();
+    expect(screen.getByText("部分开放 · 1/7")).toBeInTheDocument();
+    fireEvent.click(screen.getByText(/权限明细 · 1/));
     expect(screen.getByText("读取会话")).toBeInTheDocument();
     expect(screen.queryByRole("button", { name: /使用系统浏览器登录云账号/ })).not.toBeInTheDocument();
   });
