@@ -135,7 +135,7 @@ const INTERNAL_PROFILE_BLUEPRINTS: Array<{
     id: "chujie_native",
     title: "Chujie Browser",
     description: "Observe native Chujie Browser tabs in the current local task, including the selected page, DOM snapshot and screenshot.",
-    domain: "browser_action",
+    domain: "read",
     tags: ["chujie", "browser", "current-page", "existing-tab", "snapshot", "screenshot", "触界", "当前网页", "观察", "截图"],
     preferredToolId: "chujie_look",
     supportingToolIds: ["chujie_look"],

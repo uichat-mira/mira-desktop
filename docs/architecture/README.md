@@ -104,7 +104,7 @@ P2 的核心命名不使用 `RightSidebar` / `RightPanel`；split-right 只是�
 
 ## 触界浏览器 · P5 的当前边界（方向核对：2026-12-05）
 
-P5.1 已接入本地 Agent 回合的 `chujie_look`，通过 Electron-owned child IPC 查询当前 Thread 的原生 Browser Surface 并观察页面。真实 Electron 隐藏 View 的四种观察模式已通过 Harness 联调；正式聊天 UI 与真实模型完整验收仍待完成。Managed/Attached Browser 与外部 Chrome 触界保持独立，不能代替原生观察验收。
+P5.1 已接入本地 Agent 回合的 `chujie_look`，通过 Electron-owned child IPC 查询当前 Thread 的原生 Browser Surface 并观察页面。真实 Electron 隐藏 View 的四种观察模式已通过 Harness 联调；macOS 正式聊天 UI 与真实模型已验证 snapshot 读取随机页面文本、screenshot 识别仅绘制于 Canvas 的随机数字，均不改变隐藏状态。Windows 实机验证尚未覆盖。Managed/Attached Browser 与外部 Chrome 触界保持独立，不能代替原生观察验收。
 
 维护者已将 P5 定位收敛为「触界浏览器（Chujie Browser）」：主要供 Mira 使用的网页工作环境，人类可随时查看和接管。P4.1 的持久 Profile 可跨 Tab 与应用重启保存站点数据，但网站登录仍受 Cookie 类型、站点服务端有效期限制；P4.2 仅恢复 Tab/URL checkpoint，不恢复网页运行现场。
 

@@ -2,6 +2,7 @@ import { EventEmitter } from "node:events";
 import { describe, it, expect, vi, afterEach } from "vitest";
 import type { ToolInvocationContext } from "@/mcp/core/definitions.js";
 import { withLocalChujieAuthority, resolveChujieReadiness, observeChujie } from "./chujie-observation.service.js";
+import { evaluateAgentToolPolicy } from "@/agent/policy.js";
 import { chujieLookTool } from "@/mcp/tools/chujie-look.tool.js";
 import { registerTool, clearHarnessRegistry } from "@/harness/registry.js";
 import { executeHarnessInvocation, getHarnessInvocationModelContent, clearHarnessInvocations } from "@/harness/invocations.js";
@@ -35,6 +36,10 @@ function transport(tabs = [{id:"target",status:"live"}]) {
   return Object.assign(channel, { send });
 }
 describe("local Chujie authority and Harness", () => {
+  it("uses the existing read-only Agent policy without changing browser interaction approval", () => {
+    expect(evaluateAgentToolPolicy(chujieLookTool.definition).type).toBe("allow");
+    expect(evaluateAgentToolPolicy({...chujieLookTool.definition,domain:"browser_action"}).type).toBe("require_approval");
+  });
   it("fails closed for standalone/remote/invalid token/no targets; denies foreign scope", async () => {
     expect(resolveChujieReadiness().state).toBe("unavailable");
     await expect(observeChujie(context(),"page")).rejects.toThrow("authorized");
