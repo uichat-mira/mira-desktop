@@ -91,12 +91,13 @@ async function verifyCloudLocalOwner(token) {
   return user.id;
 }
 
-async function verifyBrowserLocalOwner(token) {
+async function fetchBrowserSettings(token, proxy) {
   if (typeof token !== "string" || token.length < 20 || token.length > 4096) {
     throw new Error("Mira local login required");
   }
-  const response = await net.fetch(getBackendUrl() + "/account/browser-profile", {
-    headers: { authorization: "Bearer " + token, accept: "application/json" },
+  const response = await net.fetch(getBackendUrl() + "/account/browser-settings", {
+    ...(proxy === undefined ? {} : { method: "PUT", body: JSON.stringify(proxy) }),
+    headers: { authorization: "Bearer " + token, accept: "application/json", "content-type": "application/json" },
     redirect: "error",
     signal: AbortSignal.timeout(8000),
   });
@@ -106,7 +107,7 @@ async function verifyBrowserLocalOwner(token) {
   if (typeof id !== "string" || !/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(id)) {
     throw new Error("Invalid local browser profile identity");
   }
-  return id;
+  return { profileId: id, proxy: body.data.proxy };
 }
 
 ipcMain.handle("cloud-account:login", async (event, scopes, localAccessToken, reenroll) => {
@@ -838,7 +839,8 @@ app.whenReady().then(async () => {
     ipcMain,
     host: desktopBrowserHost,
     getMainWindow: () => mainWindow,
-    verifyLocalOwner: verifyBrowserLocalOwner,
+    readSettings: token => fetchBrowserSettings(token),
+    persistSettings: (token, proxy) => fetchBrowserSettings(token, proxy),
     confirmClearProfile: async (window) => {
       const { response } = await dialog.showMessageBox(window, {
         type: "warning",

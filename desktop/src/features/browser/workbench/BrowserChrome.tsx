@@ -1,6 +1,7 @@
 import { useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
-import { Bot, UserRound, ArrowLeft, ArrowRight, Ellipsis, ExternalLink, Puzzle, RotateCw, X } from "lucide-react";
+import { Bot, UserRound, ArrowLeft, ArrowRight, Ellipsis, ExternalLink, Puzzle, RotateCw, Settings, X } from "lucide-react";
 import { useTranslation } from "react-i18next";
+import { Link, useInRouterContext } from "react-router-dom";
 import { Button, IconButton } from "@/shared/ui/Button";
 import DropdownMenu from "@/shared/ui/DropdownMenu";
 import { openExternalUrl } from "@/shared/platform/desktopRuntime";
@@ -27,6 +28,7 @@ export function BrowserChrome({ controller, visible, onClearProfile, onRetryTarg
   onRetryTarget?: (url?: string) => boolean;
 }) {
   const { t } = useTranslation();
+  const inRouter = useInRouterContext();
   const state = useSyncExternalStore(
     controller.subscribe, controller.getSnapshot, controller.getSnapshot,
   );
@@ -166,6 +168,10 @@ export function BrowserChrome({ controller, visible, onClearProfile, onRetryTarg
             }}
           />
         </form>
+        {inRouter && <Link to="/settings/browser" className={MENU_TRIGGER_CLASS}
+          aria-label={t("settings.navigation.browser")} title={t("settings.browser.title")}>
+          <Settings className="h-4 w-4" aria-hidden="true" />
+        </Link>}
         <DropdownMenu
           align="end" sideOffset={6}
           trigger={<button type="button" className={MENU_TRIGGER_CLASS}

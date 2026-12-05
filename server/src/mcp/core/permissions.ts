@@ -1,4 +1,5 @@
 import path from "node:path";
+import { browserSettingsRepository } from "@/db/repositories/browser-settings.repository.js";
 import type {
   ToolPolicyMetadata,
   ToolExecutionEnvironment,
@@ -23,7 +24,7 @@ export const describeRisk = (capabilities: ToolPolicyMetadata) => {
 };
 
 export interface InvocationApprovalDecision {
-  type: "allow" | "require_approval";
+  type: "allow" | "require_approval" | "deny";
   reason?: string;
   scope?: string;
 }
@@ -83,14 +84,30 @@ const getWorkspaceBoundaryCandidates = (
     .filter((entry): entry is { key: string; value: string } => Boolean(entry));
 };
 
-// Temporary desktop browser policy (DSK-031). Keep this decision here
-// until Browser gains its own settings. It does not grant workspace access.
-export const isBrowserActionAutoAllowed = (definition: { domain?: ToolDefinition["domain"] }) =>
-  definition.domain === "browser_action";
+// Explicit built-in capability membership; a generic domain is not a
+// security boundary. Preserve the unrelated legacy WeCom decision until its
+// owning refactor. Observation never expands existing account/Tab authority.
+const browserReads = new Set(["chujie_look","browser_snapshot","browser_screenshot","browser_assert","browser_tabs_list","browser_wait_for","browser_attached_look"]);
+const browserWrites = new Set(["chujie_act","browser_navigate","browser_click","browser_fill","browser_press_key","browser_select_option","browser_scroll","browser_tab_select","browser_attached_browse","browser_attached_act","browser_attached_transfer"]);
+export const isBrowserMutationTool = (id: string) => browserWrites.has(id);
+type BrowserPolicyTool = {id?: string;toolId?:string;domain?:ToolDefinition["domain"];source?:ToolDefinition["source"]};
+export const evaluateBrowserPolicy = (definition:BrowserPolicyTool,userId?:number):InvocationApprovalDecision|undefined => {
+  if(definition.source === "external")return undefined;
+  const id=definition.id??definition.toolId??"";
+  if (definition.domain !== "browser_action" && !(id==="chujie_look" && definition.domain==="read")) return undefined;
+  if(id==="wecom_robot_notify")return {type:"allow"};
+  if(browserReads.has(id))return {type:"allow"};
+  if(!browserWrites.has(id))return undefined;
+  const mode=userId===undefined?"auto":browserSettingsRepository.getApprovalModeForUser(userId);
+  if(mode==="observe")return {type:"deny",reason:"Browser policy is observation-only; no page actions are allowed.",scope:"browser_action"};
+  if(mode==="confirm")return {type:"require_approval",reason:"Browser policy requires confirmation for this exact action.",scope:"browser_action"};
+  return {type:"allow"};
+};
 
 export const evaluateInvocationApproval = (input: {
   definition: ToolDefinition;
   args: Record<string, unknown>;
+  userId?: number;
   environment?: ToolExecutionEnvironment;
   approvedInvocations?: ApprovedInvocation[];
   inputHash?: string;
@@ -104,6 +121,9 @@ export const evaluateInvocationApproval = (input: {
     inputHash: input.inputHash,
     approvedInvocations: input.approvedInvocations,
   });
+
+  const browser = evaluateBrowserPolicy(input.definition,input.userId);
+  if(browser?.type==="deny")return browser;
 
   if (input.definition.capabilities.workspaceBound) {
     const workspaceRoot = input.environment?.workspace.rootPath;
@@ -128,7 +148,8 @@ export const evaluateInvocationApproval = (input: {
     }
   }
 
-  if (!isBrowserActionAutoAllowed(input.definition) && input.definition.capabilities.requiresApproval && !isApproved) {
+  if(browser) return browser.type==="require_approval" && isApproved ? {type:"allow"} : browser;
+  if (input.definition.capabilities.requiresApproval && !isApproved) {
     return {
       type: "require_approval",
       reason: `${input.definition.id} requires explicit approval before execution.`,

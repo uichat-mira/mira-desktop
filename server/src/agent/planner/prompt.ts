@@ -1,4 +1,4 @@
-import { isBrowserActionAutoAllowed } from "@/mcp/core/permissions.js";
+import { evaluateBrowserPolicy } from "@/mcp/core/permissions.js";
 import { ConversationTrimmer } from "@/services/conversation-trimmer.js";
 import type { NormalizedChatMessage } from "@/services/provider-proxy.message-protocol";
 import type {
@@ -47,9 +47,10 @@ const describeTerminalForPlanner = (toolExposure: AgentToolExposureState) => {
   return `Run host commands and manage persistent terminal sessions for real process/shell work such as builds, tests, package managers, Git/CLI operations, scripts, dev servers, and system commands. Use terminal as the execution escape hatch when no currently exposed semantic Tool directly fits.${neighborGuidance}`;
 };
 
-const summarizeToolSchemas = (toolExposure: AgentToolExposureState) =>
+const summarizeToolSchemas = (toolExposure: AgentToolExposureState,userId?:number) =>
   toolExposure.toolMeta.map((tool) => {
     const capabilities = tool.capabilities;
+    const browser = evaluateBrowserPolicy(tool,userId);
     const plannerDescription =
       tool.toolId === GENERIC_TASK_DELEGATE_TOOL_ID
         ? "Planner-only protocol: delegate one bounded, independently verifiable work package when it has a clear boundary, requires multiple sequential tool calls, execution-time verification, or local recovery. The child owns that package's tool loop and returns structured evidence; do not split the same package into Main Planner tool-by-tool turns."
@@ -75,7 +76,8 @@ const summarizeToolSchemas = (toolExposure: AgentToolExposureState) =>
       domain: tool.domain ?? null,
       source: tool.source ?? null,
       risk: {
-        requiresApproval: !isBrowserActionAutoAllowed(tool) && (capabilities?.requiresApproval ?? false),
+        requiresApproval: browser ? browser.type==="require_approval" : (capabilities?.requiresApproval ?? false),
+        ...(browser?.type==="deny"?{denied:true,reason:browser.reason}:{}),
         sideEffect: capabilities?.sideEffect ?? "unknown",
         workspaceBound: capabilities?.workspaceBound ?? false,
         longRunning: capabilities?.longRunning ?? false,
@@ -220,6 +222,7 @@ const buildProgressionRules = (input: {
 
 const buildSchemaReplanMessages = (input: {
   question: string;
+  userId?:number;
   toolExposure: AgentToolExposureState;
   observationContext: PlannerObservationContext;
 }): NormalizedChatMessage[] => [
@@ -259,7 +262,7 @@ const buildSchemaReplanMessages = (input: {
         remainingRecoveryAttempts: getRemainingRecoveryAttempts(
           input.observationContext,
         ),
-        allowedTools: summarizeToolSchemas(input.toolExposure),
+        allowedTools: summarizeToolSchemas(input.toolExposure,input.userId),
         skillCatalog: summarizeDiscoverableSkills(input.observationContext),
         toolSelectionHints: input.toolExposure.requestedToolGroups ?? [],
         observationContext: input.observationContext,
@@ -275,6 +278,7 @@ const buildSchemaReplanMessages = (input: {
 
 export const buildNextActionPlannerMessages = (input: {
   question: string;
+  userId?:number;
   messages?: NormalizedChatMessage[];
   observationContext: PlannerObservationContext;
   toolExposure: AgentToolExposureState;
@@ -287,6 +291,7 @@ export const buildNextActionPlannerMessages = (input: {
   ) {
     return buildSchemaReplanMessages({
       question: input.question,
+      userId:input.userId,
       toolExposure: input.toolExposure,
       observationContext: input.observationContext,
     });
@@ -395,7 +400,7 @@ export const buildNextActionPlannerMessages = (input: {
           skillCatalog: summarizeDiscoverableSkills(input.observationContext),
           toolExposure: {
             exposedTools: input.toolExposure.exposedTools,
-            toolMeta: summarizeToolSchemas(input.toolExposure),
+            toolMeta: summarizeToolSchemas(input.toolExposure,input.userId),
           },
           toolSelectionHints: input.toolExposure.requestedToolGroups ?? [],
           iteration: input.iteration,

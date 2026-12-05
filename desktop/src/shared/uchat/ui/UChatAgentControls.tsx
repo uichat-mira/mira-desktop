@@ -16,8 +16,8 @@ export type UChatAgentUIController = {
   submissionAvailability?: UChatAgentAvailability;
   onToggle?: () => void | Promise<void>;
   onSubmit?: () => void | Promise<void>;
-  onApprove?: (runId: string) => void | Promise<void>;
-  onReject?: (runId: string) => void | Promise<void>;
+  onApprove?: (runId: string, approvalId?: string) => void | Promise<void>;
+  onReject?: (runId: string, approvalId?: string) => void | Promise<void>;
 };
 
 export function UChatAgentModeControl({

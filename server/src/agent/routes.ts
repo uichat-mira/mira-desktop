@@ -1,10 +1,11 @@
 import type { FastifyInstance, FastifyPluginAsync } from "fastify";
-import { requireAuth } from "@/db/auth.db";
+import { requireAuth, verifyLocalBrowserProfileToken } from "@/db/auth.db";
 import { routeHandler } from "@/utils/route-errors";
 import { success } from "@/utils/index";
 import { successEnvelope, errorEnvelope } from "@/routes/schema-helpers";
 import { agentRunStore } from "./run-store";
-import { notFound } from "@/utils/route-errors";
+import { notFound, unauthorized, badRequest } from "@/utils/route-errors";
+import { isBrowserMutationTool } from "@/mcp/core/permissions.js";
 import type { AgentRun } from "./types";
 import {
   persistAgentAssistantState,
@@ -127,7 +128,7 @@ const registerAgentRoutes: FastifyPluginAsync = async (app: FastifyInstance) => 
     }),
   );
 
-  app.post<{ Params: AgentRouteParams }>(
+  app.post<{ Params: AgentRouteParams; Body: { approvalId?: string } }>(
     "/agent/runs/:runId/approve",
     {
       schema: {
@@ -156,12 +157,25 @@ const registerAgentRoutes: FastifyPluginAsync = async (app: FastifyInstance) => 
         return success(visibleRun);
       }
 
-      const runningRun = scheduleApprovedAgentRunResume(visibleRun.id);
+      const approvalId = request.body?.approvalId;
+      if ((isBrowserMutationTool(visibleRun.pendingApproval.toolId) || approvalId !== undefined) &&
+          approvalId !== visibleRun.pendingApproval.id) {
+        throw badRequest("Approval request changed; refresh before approving.");
+      }
+      // Native approval must reacquire authority from this authenticated
+      // local request, never a persisted token or the prior turn's scope.
+      const native = visibleRun.pendingApproval.toolId === "chujie_act";
+      const header=request.headers.authorization;
+      const token=header?.startsWith("Bearer ")?header.slice(7):undefined;
+      if(native && (!token || !verifyLocalBrowserProfileToken(token))) throw unauthorized("Native browser approval requires local login");
+      const runningRun = native
+        ? scheduleApprovedAgentRunResume(visibleRun.id,token)
+        : scheduleApprovedAgentRunResume(visibleRun.id);
       return success(runningRun);
     }),
   );
 
-  app.post<{ Params: AgentRouteParams }>(
+  app.post<{ Params: AgentRouteParams; Body: { approvalId?: string } }>(
     "/agent/runs/:runId/reject",
     {
       schema: {
@@ -190,6 +204,11 @@ const registerAgentRoutes: FastifyPluginAsync = async (app: FastifyInstance) => 
         return success(visibleRun);
       }
 
+      const approvalId = request.body?.approvalId;
+      if ((isBrowserMutationTool(visibleRun.pendingApproval.toolId) || approvalId !== undefined) &&
+          approvalId !== visibleRun.pendingApproval.id) {
+        throw badRequest("Approval request changed; refresh before rejecting.");
+      }
       const next = agentRunStore.complete(visibleRun.id, {
         status: "blocked",
         pendingApproval: undefined,

@@ -56,7 +56,7 @@ Electron Main 持有桌面窗口 Chrome 的平台事实，不由 renderer 模拟
 - Browser Preview 不创建 native window chrome；
 - `AppNavigationRail`、Context Sidebar、Workspace 与 UChat runtime ownership 不因窗口 Chrome 改造而改变。
 
-这层只定义窗口壳与平台窗口控制边界。Workbench P2、Native Browser P3.1–P3.4 与 Profile / 恢复 P4.1–P4.3 已进入当前实现；**P5.1 Observe、P5.2 Interact 已合并 dev；P5.3 人机接管已实现并完成真实模型纵切（#556），P5.4 独立浏览器配置页尚未实施**。旧 POC 保留历史设计，新的产品方向见 chujie-browser-p5-direction.md。
+这层只定义窗口壳与平台窗口控制边界。Workbench P2、Native Browser P3.1–P3.4 与 Profile / 恢复 P4.1–P4.3 已进入当前实现；**P5.1 Observe、P5.2 Interact 已合并 dev；P5.3 人机接管已实现并完成真实模型纵切（#556），P5.4 独立浏览器配置页与账号级浏览器策略已实现**。旧 POC 保留历史设计，新的产品方向见 chujie-browser-p5-direction.md。
 
 当前 macOS 与 Windows dev runtime 均已用于 Window Shell 实机验证。Windows 已验证原生 WCO 呈现与平台布局分流；如发布验收要求逐项证明 minimize / maximize / restore / Snap 等原生行为，仍需单独记录对应 Windows runtime smoke 证据。
 
@@ -108,7 +108,7 @@ P5.1 已接入本地 Agent 回合的 `chujie_look`，通过 Electron-owned child
 
 维护者已将 P5 定位收敛为「触界浏览器（Chujie Browser）」：主要供 Mira 使用的网页工作环境，人类可随时查看和接管。P4.1 的持久 Profile 可跨 Tab 与应用重启保存站点数据，但网站登录仍受 Cookie 类型、站点服务端有效期限制；P4.2 仅恢复 Tab/URL checkpoint，不恢复网页运行现场。
 
-产品原则为 Mira 在任务授权范围自主工作，AI / Human 双态接管，控制权按 Tab、任务进度归 Agent；不堆砌前台/后台观看模式，不把触界做成 IDE、完整 Chrome 扩展市场或 UI 测试平台。P5.3 已实现逐 Tab 双态控制；P5.4 尚未实施。网页操作仍受当前任务授权、身份边界及现行审批合同约束。
+产品原则为 Mira 在任务授权范围自主工作，AI / Human 双态接管，控制权按 Tab、任务进度归 Agent；不堆砌前台/后台观看模式，不把触界做成 IDE、完整 Chrome 扩展市场或 UI 测试平台。P5.3 已实现逐 Tab 双态控制；P5.4 已实现独立配置、代理、网站数据管理与三档浏览器策略。网页操作仍受当前任务授权、身份边界及现行审批合同约束。
 
 建议 P5.1 Observe（兼最小 POC）→ P5.2 Interact → P5.3 Handoff → P5.4 Browser Settings，逐片真实 Electron 验证并允许后续改案。旧双载体 Broker 路线不再是默认实施顺序，Chrome 插件去留待定。完整交接见 chujie-browser-p5-direction.md。
 

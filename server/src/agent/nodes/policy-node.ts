@@ -258,7 +258,7 @@ export const policyNode = async (
   }
 
   const risk = getPolicyRiskDetails(selectedDefinition);
-  const decision = evaluateAgentToolPolicy(selectedDefinition);
+  const decision = evaluateAgentToolPolicy(selectedDefinition,state.userId);
   if (decision.type === "allow") {
     await emitStepNode(emit, {
       runId: state.runId,

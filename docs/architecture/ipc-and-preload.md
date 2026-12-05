@@ -121,7 +121,7 @@ P4.3 补充 display-safe error contract：`error.url?` 只允许 Main 已校验�
 
 新增 Harness 工具 \`chujie_act\`，复用 P5.1 临时本地执行授权、同一 child IPC 和 Workbench membership 查询。显式 opaque Tab ID 定位既有 live lease，不切换用户当前 Tab，不恢复 checkpoint。Main 校验 navigate 的 HTTP(S) URL；click/fill 只消费最新 snapshot ref，scroll 消费 snapshotId。每次动作使旧 snapshot 失效，操作后重新观察；取消或超时不能撤销已派发动作，不自动重放。固定 isolated-world DOM 调用不是任意 JS/CDP，不支持原生文件选择器、密码填充，合成 click/input 的 isTrusted=false；部分网站可能拒绝。隐藏 View 滚动返回实际坐标，不依赖后台 scroll 事件刷新。新增模块进入共享 shell staging。
 
-#553 维护者决策：暂时由 Tool Core 的域级策略使 browser_action 自动放行，Agent Policy 复用此判断。仍保留真实 sideEffect、静态风险标记、workspace 边界、账号/Thread/lease 及原生安全策略；其他工具域审批不变。浏览器配置页归 P5.4，AI/Human 接管归 P5.3，均不在本卡。
+#553 历史维护者决策：P5.2 暂时由 Tool Core 的域级策略使 browser_action 自动放行，Agent Policy 复用此判断；P5.4 已以账号级浏览器策略取代，见下文。仍保留真实 sideEffect、静态风险标记、workspace 边界、账号/Thread/lease 及原生安全策略；其他工具域审批不变。浏览器配置页归 P5.4，AI/Human 接管归 P5.3，均不在本卡。
 
 `chujie_act` 的 `tabId: "new"` + navigate 可在已经存在的 live Thread Workbench 内主动创建后台 Tab，不激活 Thread、不改变当前选中 Tab 或辅助区可见性。Main 发起带截止时间的一次性创建请求，Renderer Coordinator 使用原有 occurrence 与 Controller 归属，Main 复核新 ID、账号、lease 与 membership 后才导航。无有效 live Session 或超过目标数量上限时拒绝；不会恢复 checkpoint。先在未挂载 View 设置 1024×768 初始布局再隐藏挂载，避免 Chromium viewport 为零；用户显示后仍以正常 presentation geometry 为准。新建后超时/取消可能留下已创建的空 Tab，不自动重放。真实模型已在无 Browser Tab 的 Thread 中主动创建并观察隐藏页；从未呈现的 View 截图可能因 Chromium 无 display surface 失败，不能假称可见图像或强制显示。维护者明确不为 Electron 上游缺陷引入强制补偿，记录此限制；以同一页面及任务连续性为交付目标。真实 HTTP 测试账号登录、跨 Tab、Electron 重启及本地账号隔离已验证；不是任意第三方账号有效期保证。
 
@@ -130,6 +130,10 @@ P4.3 补充 display-safe error contract：`error.url?` 只允许 Main 已校验�
 Main 按存活 lease 持有 control（ai/human/handoff）与单调 controlRevision；人工创建/恢复默认 Human，Agent 一次性创建的新空 Tab 由 Main 在校验 membership 后赋予 AI。Renderer 仅经具名 desktop-browser:set-control / desktopBrowser.setControl 请求交接并消费 state 投影，不拥有控制权真相。切换 Tab、隐藏或显示不变更控制权；释放/账号变更后不继承旧 lease。
 
 AI 控制时拦截 native before-mouse-event / before-input-event，并拒绝人工导航、前进后退、刷新与停止入口。转 Human 时先关闭新 AI 动作入口，等待已派发原生调用及原动作完成；调用者取消或超时不等同于 Chromium 原生操作取消。等待超时仍为 handoff，晚到完成可继续交接；不能证明网页自身异步副作用可撤销。Human 期间 child IPC 拒绝该 Tab 观察和操作，tabs 仅返回脱敏标题、空 URL 与控制状态，不向模型披露人工登录正文。其它 Tab 保持独立。控制权改变使旧 snapshot/ref 失效；请求跨交接 revision 不得执行，返回前复核控制权与目标。交还 AI 后重新观察当前网页，不自动重放。沿用 Agent ask_user 及同 Thread 新一轮继续任务，不修改通用 resume/approval 协议。
+
+### P5.4 Browser Settings（配置页、代理与数据管理）
+
+设置路由 /settings/browser 和地址栏齿轮使用同一页面。Backend 通过 /account/browser-settings 复核本地登录 token，按已验证 profile UUID 持久化代理；Main 通过固定 IPC 读/写配置、清缓存、清全部网站数据。配置只应用于该账户的 Electron Browser partition，不覆盖默认 session、Cloud、模型或外部浏览器。新 lease 发放前应用配置；存在 live Tab 时拒绝代理变更。持久化成功但应用失败时显式报错，不静默直连。系统/直连/HTTP/SOCKS5 支持无认证代理；本地地址遵循 Chromium 默认绕过规则。清缓存不撤销 live lease；清全部数据经原生确认后关闭该账号所有 Browser lease 与 checkpoint，不影响其他账号。浏览器审批模式通过本地登录限定的 GET/PUT /account/browser-policy 按同一 profile UUID 持久化，与代理独立更新。Agent Policy、Tool Core 使用同一明确的浏览器工具分类与账号策略：auto（默认）放行、confirm 逐次确认交互、observe 禁止交互（旧批准不可绕过）。浏览器动作批准/拒绝 POST /agent/runs/:runId/approve 或 reject 需传当前 approvalId；过期或缺失返回 400。chujie_act 批准恢复通过当前本地登录身份重新取得短期 native authority，沿用 Thread 与目标校验；不保存 token、不自动重放。旧子 Agent 同参批准重用风险保留到新架构处理；企业微信机器人不改。
 
 ### Native Messaging 状态
 

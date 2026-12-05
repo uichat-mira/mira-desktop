@@ -59,6 +59,10 @@ contextBridge.exposeInMainWorld("desktopBrowser", {
   acquire: (token) => ipcRenderer.invoke(DESKTOP_BROWSER_CHANNELS.acquire, token),
   revoke: () => ipcRenderer.invoke(DESKTOP_BROWSER_CHANNELS.revoke),
   clearProfile: (lease) => ipcRenderer.invoke(DESKTOP_BROWSER_CHANNELS.clearProfile, lease),
+  readSettings: token => ipcRenderer.invoke(DESKTOP_BROWSER_CHANNELS.readSettings, token),
+  updateProxy: (token, proxy) => ipcRenderer.invoke(DESKTOP_BROWSER_CHANNELS.updateProxy, token, proxy),
+  clearAccountProfile: token => ipcRenderer.invoke(DESKTOP_BROWSER_CHANNELS.clearAccountProfile, token),
+  clearAccountCache: token => ipcRenderer.invoke(DESKTOP_BROWSER_CHANNELS.clearAccountCache, token),
   release: (lease) =>
     ipcRenderer.invoke(DESKTOP_BROWSER_CHANNELS.release, lease),
   navigate: (lease, url) =>

@@ -11,6 +11,10 @@ const DESKTOP_BROWSER_CHANNELS = Object.freeze({
   acquire: "desktop-browser:acquire",
   revoke: "desktop-browser:revoke",
   clearProfile: "desktop-browser:clear-profile",
+  readSettings: "desktop-browser:read-settings",
+  updateProxy: "desktop-browser:update-proxy",
+  clearAccountProfile: "desktop-browser:clear-account-profile",
+  clearAccountCache: "desktop-browser:clear-account-cache",
   release: "desktop-browser:release",
   navigate: "desktop-browser:navigate",
   back: "desktop-browser:back",
@@ -125,6 +129,16 @@ function configureProfileSession(profileSession) {
     profileSession.setPermissionCheckHandler(null);
     profileSession.setPermissionRequestHandler(null);
   };
+}
+
+// Revalidate at the native boundary; no arbitrary proxy rules or credentials.
+function browserProxyConfig(proxy) {
+  if (!proxy || typeof proxy !== "object" || Array.isArray(proxy)) throw new Error("Invalid browser proxy");
+  if ((proxy.mode === "system" || proxy.mode === "direct") && Object.keys(proxy).length === 1) return { mode: proxy.mode };
+  if ((proxy.mode !== "http" && proxy.mode !== "socks5") || Object.keys(proxy).length !== 3 ||
+      typeof proxy.host !== "string" || proxy.host.length > 253 || !/^[a-zA-Z0-9][a-zA-Z0-9.-]*$/.test(proxy.host) ||
+      !Number.isInteger(proxy.port) || proxy.port < 1 || proxy.port > 65535) throw new Error("Invalid browser proxy");
+  return { mode: "fixed_servers", proxyRules: proxy.mode + "://" + proxy.host + ":" + proxy.port };
 }
 
 function createDesktopBrowserHost({
@@ -314,13 +328,17 @@ function createDesktopBrowserHost({
     return record;
   };
 
-  const acquire = (verifiedOwner) => {
-    if (disposed) throw new Error("Browser host is disposed");
-    if (clearing) throw new Error("Browser profile is being cleared");
+  const assertVerifiedOwner = verifiedOwner => {
     if (typeof verifiedOwner !== "string" ||
         !/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(verifiedOwner)) {
       throw new Error("Verified local Mira account required");
     }
+  };
+
+  const acquire = (verifiedOwner) => {
+    if (disposed) throw new Error("Browser host is disposed");
+    if (clearing) throw new Error("Browser profile is being cleared");
+    assertVerifiedOwner(verifiedOwner);
     if (activeOwner !== null && activeOwner !== verifiedOwner) releaseAll();
     const { partition } = profileFor(verifiedOwner);
     activeOwner = verifiedOwner;
@@ -676,10 +694,55 @@ function createDesktopBrowserHost({
     }
   };
 
-  const clearProfile = async (lease) => {
-    requireRecord(lease);
-    if (clearing || activeOwner === null) throw new Error("Browser profile unavailable");
-    const profile = profiles.get(activeOwner);
+  const maintenanceProfile = owner => {
+    assertVerifiedOwner(owner);
+    if (disposed || clearing || (activeOwner !== null && activeOwner !== owner)) throw new Error("Browser profile unavailable");
+    return profileFor(owner);
+  };
+
+  // Backend owns persisted configuration. Main applies it to the verified
+  // account partition before issuing any live lease. No silent direct fallback.
+  const applyProxy = async (owner, proxy) => {
+    assertVerifiedOwner(owner);
+    if (disposed) throw new Error("Browser host is disposed");
+    const config = browserProxyConfig(proxy);
+    const key = JSON.stringify(config);
+    const profile = profileFor(owner);
+    while (profile.proxyPending) await profile.proxyPending;
+    if (profile.appliedProxy === key) return;
+    if (activeOwner === owner && records.size) throw new Error("Close all browser tabs before changing proxy");
+    profile.appliedProxy = undefined;
+    const pending = (async () => {
+      await profile.nativeSession.setProxy(config);
+      await profile.nativeSession.closeAllConnections();
+      profile.appliedProxy = key;
+    })();
+    profile.proxyPending = pending;
+    try { await pending; }
+    finally { if (profile.proxyPending === pending) profile.proxyPending = null; }
+  };
+
+  const ensureProxy = async (owner, proxy) => {
+    if (clearing) throw new Error("Browser profile is being cleared");
+    await applyProxy(owner, proxy);
+  };
+
+  const updateProxy = async (owner, proxy, persist) => {
+    maintenanceProfile(owner);
+    browserProxyConfig(proxy);
+    if (records.size) throw new Error("Close all browser tabs before changing proxy");
+    clearing = true;
+    scopeRevision += 1;
+    try {
+      const saved = await persist(proxy);
+      if (saved.profileId !== owner) throw new Error("Browser account changed");
+      await applyProxy(owner, saved.proxy);
+      return saved.proxy;
+    } finally { clearing = false; }
+  };
+
+  const clearOwnerProfile = async owner => {
+    const profile = maintenanceProfile(owner);
     clearing = true;
     try {
       releaseAll();
@@ -690,6 +753,16 @@ function createDesktopBrowserHost({
     } finally {
       clearing = false;
     }
+  };
+
+  const clearProfile = async lease => {
+    requireRecord(lease);
+    return clearOwnerProfile(activeOwner);
+  };
+
+  const clearOwnerCache = async owner => {
+    const profile = maintenanceProfile(owner);
+    await profile.nativeSession.clearCache();
   };
 
   const dispose = () => {
@@ -724,6 +797,11 @@ function createDesktopBrowserHost({
     isCurrentElementRef,
     releaseAll,
     clearProfile,
+    clearOwnerProfile,
+    clearOwnerCache,
+    ensureProxy,
+    updateProxy,
+    hasLiveTabs: () => records.size > 0,
     getScopeRevision: () => scopeRevision,
     getActiveOwner: () => activeOwner,
     hasLease: (lease) => records.has(lease),
@@ -735,7 +813,7 @@ function createDesktopBrowserHost({
   };
 }
 
-function attachDesktopBrowserIpc({ ipcMain, host, getMainWindow, verifyLocalOwner, confirmClearProfile, reportClearFailure }) {
+function attachDesktopBrowserIpc({ ipcMain, host, getMainWindow, readSettings, persistSettings, confirmClearProfile, reportClearFailure }) {
   const authenticate = (event) => {
     const mainWindow = getMainWindow();
     if (
@@ -750,16 +828,70 @@ function attachDesktopBrowserIpc({ ipcMain, host, getMainWindow, verifyLocalOwne
     return mainWindow;
   };
 
+  const verifiedSettings = async (event, token) => {
+    authenticate(event);
+    const revision = host.getScopeRevision();
+    const settings = await readSettings(token);
+    authenticate(event);
+    if (revision !== host.getScopeRevision()) throw new Error("Browser account changed");
+    return { ...settings, revision };
+  };
+  const assertCurrentAccount = (event, settings) => {
+    authenticate(event);
+    if (settings.revision !== host.getScopeRevision() ||
+        (host.getActiveOwner() !== null && host.getActiveOwner() !== settings.profileId)) throw new Error("Browser account changed");
+  };
   const handlers = [
+    [
+      DESKTOP_BROWSER_CHANNELS.readSettings,
+      async (event, token) => {
+        const settings = await verifiedSettings(event, token);
+        assertCurrentAccount(event, settings);
+        return { proxy: settings.proxy, hasLiveTabs: host.hasLiveTabs() };
+      },
+    ],
+    [
+      DESKTOP_BROWSER_CHANNELS.updateProxy,
+      async (event, token, proxy) => {
+        const settings = await verifiedSettings(event, token);
+        assertCurrentAccount(event, settings);
+        const saved = await host.updateProxy(settings.profileId, proxy, next => persistSettings(token, next));
+        return { proxy: saved, hasLiveTabs: host.hasLiveTabs() };
+      },
+    ],
+    [
+      DESKTOP_BROWSER_CHANNELS.clearAccountProfile,
+      async (event, token) => {
+        const settings = await verifiedSettings(event, token);
+        assertCurrentAccount(event, settings);
+        const window = authenticate(event);
+        if (!await confirmClearProfile(window)) return "cancelled";
+        assertCurrentAccount(event, settings);
+        try {
+          await host.clearOwnerProfile(settings.profileId);
+          return "cleared";
+        } catch {
+          await reportClearFailure(window);
+          return "failed";
+        }
+      },
+    ],
+    [
+      DESKTOP_BROWSER_CHANNELS.clearAccountCache,
+      async (event, token) => {
+        const settings = await verifiedSettings(event, token);
+        assertCurrentAccount(event, settings);
+        await host.clearOwnerCache(settings.profileId);
+      },
+    ],
     [
       DESKTOP_BROWSER_CHANNELS.acquire,
       async (event, token) => {
+        const settings = await verifiedSettings(event, token);
+        await host.ensureProxy(settings.profileId, settings.proxy);
         authenticate(event);
-        const revision = host.getScopeRevision();
-        const owner = await verifyLocalOwner(token);
-        authenticate(event);
-        if (revision !== host.getScopeRevision()) throw new Error("Browser account changed");
-        return host.acquire(owner);
+        if (settings.revision !== host.getScopeRevision()) throw new Error("Browser account changed");
+        return host.acquire(settings.profileId);
       },
     ],
     [
