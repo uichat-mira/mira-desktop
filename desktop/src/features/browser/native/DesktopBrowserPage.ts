@@ -24,6 +24,7 @@ import {
   reloadDesktopBrowser,
   stopDesktopBrowser,
   subscribeDesktopBrowser,
+  setDesktopBrowserControl,
   type DesktopBrowserReservation,
   type DesktopBrowserState,
 } from "@/shared/platform/desktopBrowser";
@@ -36,6 +37,7 @@ type DesktopBrowserFramePlatform = {
   stop: typeof stopDesktopBrowser;
   subscribe: typeof subscribeDesktopBrowser;
   onOpenRequested: typeof onDesktopBrowserOpenRequested;
+  setControl?: typeof setDesktopBrowserControl;
 };
 
 const defaultPlatform: DesktopBrowserFramePlatform = {
@@ -46,6 +48,7 @@ const defaultPlatform: DesktopBrowserFramePlatform = {
   stop: stopDesktopBrowser,
   subscribe: subscribeDesktopBrowser,
   onOpenRequested: onDesktopBrowserOpenRequested,
+  setControl: setDesktopBrowserControl,
 };
 
 const errorDescription = (error: unknown) =>
@@ -76,6 +79,7 @@ const frameStateFromNative = (
     canGoBack: state.canGoBack,
     canGoForward: state.canGoForward,
     error: state.error,
+    control: state.control,
   };
 };
 
@@ -147,6 +151,11 @@ export class DesktopBrowserFrame implements BrowserFrame {
 
   stop() {
     this.runCommand(() => this.platform.stop(this.reservation.lease));
+  }
+
+  setControl(next:"ai"|"human") {
+    if(this.disposed || !this.platform.setControl) return Promise.reject(new Error("Browser control unavailable"));
+    return this.platform.setControl(this.reservation.lease,next);
   }
 
   async dispose() {

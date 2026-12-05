@@ -163,6 +163,11 @@ export class BrowserController
     });
   }
 
+  setControl(next:"ai"|"human") {
+    if(this.disposed || !this.page.frame.setControl) return Promise.reject(new Error("Browser control unavailable"));
+    return this.page.frame.setControl(next);
+  }
+
   rebind(binding: BrowserControllerBinding) {
     if (this.disposed) return;
     this.binding = binding;

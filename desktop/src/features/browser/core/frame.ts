@@ -14,6 +14,7 @@ export type BrowserFrameState = {
   readonly canGoBack: boolean;
   readonly canGoForward: boolean;
   readonly error?: BrowserLoadError;
+  readonly control?: "ai" | "human" | "handoff";
 };
 
 export type BrowserObservable<T> = {
@@ -27,6 +28,7 @@ export interface BrowserFrame extends BrowserObservable<BrowserFrameState> {
   goForward(): void;
   reload(): void;
   stop(): void;
+  setControl?(next:"ai"|"human"):Promise<boolean>;
   dispose(): Promise<void>;
 }
 

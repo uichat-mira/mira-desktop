@@ -1,5 +1,5 @@
 import { useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
-import { ArrowLeft, ArrowRight, Ellipsis, ExternalLink, Puzzle, RotateCw, X } from "lucide-react";
+import { Bot, UserRound, ArrowLeft, ArrowRight, Ellipsis, ExternalLink, Puzzle, RotateCw, X } from "lucide-react";
 import { useTranslation } from "react-i18next";
 import { Button, IconButton } from "@/shared/ui/Button";
 import DropdownMenu from "@/shared/ui/DropdownMenu";
@@ -31,6 +31,15 @@ export function BrowserChrome({ controller, visible, onClearProfile, onRetryTarg
     controller.subscribe, controller.getSnapshot, controller.getSnapshot,
   );
   const { frame, addressFailure } = state;
+  const [controlError,setControlError]=useState(false);
+  const [switching,setSwitching]=useState(false);
+  const human=frame.control==="human" || frame.control===undefined;
+  const handoff=frame.control==="handoff";
+  const toggleControl=async()=>{
+    setSwitching(true);setControlError(false);
+    try { if (!await controller.setControl(human?"ai":"human")) setControlError(true); }
+    catch {setControlError(true)} finally{setSwitching(false)}
+  };
   const current = frame.target?.url ?? state.restoreTarget?.url ?? "";
   const [draft, setDraft] = useState<string | null>(null);
   const [submittedInvalid, setSubmittedInvalid] = useState(false);
@@ -55,6 +64,7 @@ export function BrowserChrome({ controller, visible, onClearProfile, onRetryTarg
     addressRef.current?.blur();
   };
   const submit = () => {
+    if (!human) return;
     setExternalError(false);
     // The abbreviated, unfocused address is never a navigation target.
     if (frame.error?.code === "destroyed") {
@@ -84,7 +94,7 @@ export function BrowserChrome({ controller, visible, onClearProfile, onRetryTarg
     }
   };
   const invalidAddress = submittedInvalid && (Boolean(addressFailure) || frame.error?.code === "destroyed");
-  const status = clearError ? t(key + ".clearFailed") : externalError ? t(key + ".externalFailed") :
+  const status = handoff ? t(key+".handoffPending") : controlError ? t(key+".handoffFailed") : clearError ? t(key + ".clearFailed") : externalError ? t(key + ".externalFailed") :
     invalidAddress ? t(key + ".invalidAddress") :
     frame.crashed ? t(key + ".crashed") :
     frame.error ? t(key + ".failed", { error: frame.error.description ?? String(frame.error.code ?? "") }) :
@@ -98,16 +108,16 @@ export function BrowserChrome({ controller, visible, onClearProfile, onRetryTarg
         <div className="flex shrink-0 items-center rounded-full border border-border/70 bg-surface-primary px-0.5"
           role="group" aria-label={t(key + ".navigation")}>
           <IconButton size="xs" className="rounded-full" ariaLabel={t(key + ".back")} title={t(key + ".back")}
-            disabled={!frame.canGoBack} onClick={() => { finishEditing(); controller.goBack(); }}>
+            disabled={!human || !frame.canGoBack} onClick={() => { finishEditing(); controller.goBack(); }}>
             <ArrowLeft className="h-3.5 w-3.5" />
           </IconButton>
           <IconButton size="xs" className="rounded-full" ariaLabel={t(key + ".forward")} title={t(key + ".forward")}
-            disabled={!frame.canGoForward} onClick={() => { finishEditing(); controller.goForward(); }}>
+            disabled={!human || !frame.canGoForward} onClick={() => { finishEditing(); controller.goForward(); }}>
             <ArrowRight className="h-3.5 w-3.5" />
           </IconButton>
           <span aria-hidden="true" className="mx-0.5 h-3.5 w-px bg-border/70" />
           <IconButton size="xs" className="rounded-full" ariaLabel={reloadLabel} title={reloadLabel}
-            disabled={!current && !frame.loading && frame.error?.code !== "destroyed"} onClick={() => {
+            disabled={!human || (!current && !frame.loading && frame.error?.code !== "destroyed")} onClick={() => {
               finishEditing();
               if (frame.loading) controller.stop();
               else if (frame.error || frame.crashed) retry();
@@ -116,7 +126,13 @@ export function BrowserChrome({ controller, visible, onClearProfile, onRetryTarg
             {frame.loading ? <X className="h-3.5 w-3.5" /> : <RotateCw className="h-3.5 w-3.5" />}
           </IconButton>
         </div>
-        {/* A future Agent affordance can be inserted between navigation and address. */}
+        {frame.control && <IconButton size="xs" className="rounded-full border border-border/70"
+          ariaLabel={t(key+(human?".giveToAi":".takeControl"))}
+          title={t(key+(handoff?".handoffPending":human?".giveToAi":".takeControl"))}
+          disabled={handoff || switching || frame.crashed}
+          onClick={()=>void toggleControl()}>
+          {human ? <UserRound className="h-4 w-4"/> : <Bot className="h-4 w-4"/>}
+        </IconButton>}
         <form className="min-w-0 flex-1" onSubmit={(event) => { event.preventDefault(); submit(); }}>
           <input
             ref={addressRef}
@@ -124,6 +140,7 @@ export function BrowserChrome({ controller, visible, onClearProfile, onRetryTarg
             aria-invalid={invalidAddress}
             title={current || undefined}
             placeholder={t(key + ".placeholder")}
+            readOnly={!human}
             autoComplete="off"
             spellCheck={false}
             value={draft ?? displayAddress}
@@ -188,7 +205,7 @@ export function BrowserChrome({ controller, visible, onClearProfile, onRetryTarg
           visible ? <BrowserMessage>{frame.crashed || frame.error ? (
             <div className="flex flex-col items-center gap-3">
               <span>{t(key + ".retry")}</span>
-              <Button size="sm" onClick={retry} disabled={!current && frame.error?.code !== "destroyed"}>{t(key + ".retryAction")}</Button>
+              <Button size="sm" onClick={retry} disabled={!human || (!current && frame.error?.code !== "destroyed")}>{t(key + ".retryAction")}</Button>
             </div>
           ) : t(key + ".empty")}</BrowserMessage> : null
         )}

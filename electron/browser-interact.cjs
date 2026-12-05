@@ -64,11 +64,13 @@ function executeFixedAction(action, snapshotId, expectedUrl, expiresAt) {
   return reject("unsupported_action");
 }
 
-async function interactContents(contents, action, snapshotId, url, signal) {
+async function interactContents(contents, action, snapshotId, url, signal, onDispatch) {
   if (signal?.aborted) throw new Error("Browser action cancelled before dispatch");
   const expiresAt = Date.now() + 4000;
   const code = "(" + executeFixedAction.toString() + ")(" + [action,snapshotId,url,expiresAt].map(v=>JSON.stringify(v)).join(",") + ")";
-  return withObservationDeadline(contents.executeJavaScriptInIsolatedWorld(OBSERVE_WORLD,[{code}],false),signal);
+  const pending=contents.executeJavaScriptInIsolatedWorld(OBSERVE_WORLD,[{code}],false);
+  onDispatch(pending);
+  return withObservationDeadline(pending,signal);
 }
 
 module.exports = {validBrowserAction, interactContents};

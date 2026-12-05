@@ -59,6 +59,7 @@ export type BrowserOccurrenceController = Pick<
   | "goForward"
   | "reload"
   | "stop"
+  | "setControl"
   | "rebind"
   | "dispose"
 >;

@@ -35,6 +35,7 @@ async function run() {
     const view=host.resolveView(lease);
     const loaded=new Promise(resolve=>view.webContents.once("did-finish-load",resolve));
     host.navigate(lease,url); await loaded;
+    await host.setControl(lease,"ai");
     assert.equal(host.present(lease,{x:320,y:72,width:540,height:560},win.contentView),true);
     win.showInactive(); await new Promise(resolve=>setTimeout(resolve,300));
     host.hide(lease);
@@ -44,6 +45,7 @@ async function run() {
       const otherView=host.resolveView(other.lease);
       const otherLoaded=new Promise(resolve=>otherView.webContents.once("did-finish-load",resolve));
       host.navigate(other.lease,url); await otherLoaded;
+      await host.setControl(other.lease,"ai");
       host.present(other.lease,{x:320,y:72,width:540,height:560},win.contentView);
       host.hide(other.lease);
       projection.tabs.push({id:"fixture-other",title:"Profile fixture",url,status:"live",lease:other.lease});
