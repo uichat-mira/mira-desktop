@@ -12,7 +12,10 @@ import type {
 import type { RetrievedChunk } from "@/services/rag-nodes";
 import type { ProgressiveResolutionState } from "@/harness/progressive-resolution-state";
 
+import type { NativeMainCheckpoint } from "./native-loop/checkpoint";
+
 export interface AgentRuntimeCheckpoint {
+  nativeMain?: NativeMainCheckpoint;
   currentTaskFrame?: CurrentTaskFrame;
   observations?: AgentObservation[];
   evidence?: AgentEvidencePayload;
@@ -31,6 +34,7 @@ type RuntimeInputWithCheckpoint = PersistedRuntimeInput & {
 
 export type AgentInputWithCheckpoint = AgentGraphInput & AgentRuntimeCheckpoint;
 type AgentOutputWithCheckpoint = AgentGraphOutput & {
+  nativeMain?: NativeMainCheckpoint;
   iterationCount?: number;
 };
 
@@ -90,6 +94,7 @@ export const persistAgentRuntimeCheckpoint = (
   return {
     ...runtimeInput,
     checkpoint: {
+      ...(checkpointOutput.nativeMain ? {nativeMain:checkpointOutput.nativeMain}:{}),
       currentTaskFrame: output.currentTaskFrame,
       observations: output.observations,
       evidence: output.evidence,

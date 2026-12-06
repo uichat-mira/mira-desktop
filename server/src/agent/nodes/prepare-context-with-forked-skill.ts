@@ -290,13 +290,11 @@ const getFlowBackedDelegation = async (
  * deterministic Flow/Reducer as that Skill's single subAgent controller rather
  * than stacking a second free-form model loop on top.
  */
-export const prepareContextWithForkedSkillAgentNode = async (
-  state: AgentNodeState,
+export const executePreparedForkedSkillAgentNode = async (
+  preparedState: AgentNodeState,
   emit?: EmitAgentExecutionNode,
 ): Promise<Partial<AgentNodeState>> => {
-  const prepared = await basePrepareContextNode(state, emit);
-  const preparedState: AgentNodeState = { ...state, ...prepared };
-  if (preparedState.errorMessage) return prepared;
+  if (preparedState.errorMessage) return {};
 
   const flowDelegated = await getFlowBackedDelegation(preparedState, emit);
   const delegated =
@@ -304,7 +302,6 @@ export const prepareContextWithForkedSkillAgentNode = async (
   const delegatedObservation = delegated.pendingEvidenceObservation;
   if (!delegatedObservation) {
     return {
-      ...prepared,
       ...delegated,
     };
   }
@@ -313,7 +310,6 @@ export const prepareContextWithForkedSkillAgentNode = async (
   const observationIndex = preparedState.evidence?.observations.length ?? 0;
   const evidence = await evidenceNode(delegatedState, emit);
   const committed = {
-    ...prepared,
     ...delegated,
     ...evidence,
   };
@@ -403,4 +399,17 @@ export const prepareContextWithForkedSkillAgentNode = async (
     nextAction: finalizationPacket,
     finalizationPacket,
   };
+};
+
+// Keep the existing preparation/delegation owner for the legacy runtime.
+// The native candidate can reuse the already prepared portion without
+// performing context discovery a second time.
+export const prepareContextWithForkedSkillAgentNode = async (
+  state: AgentNodeState,
+  emit?: EmitAgentExecutionNode,
+): Promise<Partial<AgentNodeState>> => {
+  const prepared = await basePrepareContextNode(state, emit);
+  const preparedState = { ...state, ...prepared };
+  if (preparedState.errorMessage) return prepared;
+  return { ...prepared, ...await executePreparedForkedSkillAgentNode(preparedState, emit) };
 };

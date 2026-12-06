@@ -148,6 +148,8 @@ export type SkillAgentApprovedInvocation = {
 };
 
 export type SkillAgentExecutionInput = {
+  /** Explicit native candidate only; legacy owners retain their existing resolver. */
+  modelRole?: "agentTask";
   goal: string;
   skillContext: SkillContext;
   workspaceRoot?: string;

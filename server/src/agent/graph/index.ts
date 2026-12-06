@@ -1,5 +1,6 @@
 import { runWithAgentRunSpan } from "../observability";
 import { resolveAgentRuntimeName } from "../runtime-selection";
+import { runNativeCandidate, type NativeCandidateOptions } from "../native-loop/candidate";
 import { piAgentLoop } from "../pi-loop";
 import { agentRunStore } from "../run-store";
 import {
@@ -72,8 +73,10 @@ const persistRuntimeOutput = (input: {
  * explicit compatibility option and is never selected by NODE_ENV.
  */
 export const agentGraph = {
-  async run(input: AgentGraphInput): Promise<AgentGraphOutput> {
+  async run(input: AgentGraphInput, nativeCandidate?: NativeCandidateOptions): Promise<AgentGraphOutput> {
+    if(nativeCandidate)return runNativeCandidate(input,nativeCandidate);
     const restored = restorePersistedRuntimeInput(input);
+    if(getAgentRuntimeCheckpoint(restored.run?.runtimeInput)?.nativeMain)throw Error("Native approval checkpoint requires the explicit candidate runtime.");
     const output = resolveAgentRuntimeName() === "langgraph"
       ? await langGraphAgent.run(restored.input)
       : await piAgentLoop.run(restored.input);

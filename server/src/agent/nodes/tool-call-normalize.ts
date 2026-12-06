@@ -39,7 +39,7 @@ const sortJson = (value: unknown): unknown => {
   return value;
 };
 
-const createPendingToolInputHash = (input: {
+export const createPendingToolInputHash = (input: {
   toolId: string;
   args: Record<string, unknown>;
   source: PendingToolCall["source"];
