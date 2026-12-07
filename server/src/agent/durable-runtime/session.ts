@@ -1,6 +1,7 @@
 import { createHash } from "node:crypto";
 import { mkdir, realpath } from "node:fs/promises";
 import path from "node:path";
+import { DatabaseSync } from "node:sqlite";
 import { BACKGROUND_CONTEXT } from "@earendil-works/chord/context";
 import { Harness, createRegistry, type HarnessOptions, type ModelRef } from "@earendil-works/pi-durable";
 import { openNodeSqliteStorage } from "@earendil-works/pi-durable/storage/sqlite/node";
@@ -8,7 +9,7 @@ import { openNodeSqliteStorage } from "@earendil-works/pi-durable/storage/sqlite
 export type DurableCandidateOwner = Readonly<{ userId: number; runId: string }>;
 
 // A candidate Session has a single driving backend process. This set prevents
-// duplicate opens in that process; it is not a cross-process lock or task ledger.
+// duplicate opens in that process; the OS-backed lock below covers other processes.
 const openStores = new Map<string, symbol>();
 
 export async function openDurableCandidate(input: {
@@ -39,10 +40,20 @@ export async function openDurableCandidate(input: {
     if (openStores.get(file) === lease) openStores.delete(file);
   };
 
+  // A separate empty SQLite file is an OS-backed driver mutex, not a state
+  // store. SQLite releases its write lock on process death, including SIGKILL.
+  // Do not unlink the file: concurrent contenders must lock the same inode.
+  let driverLock: DatabaseSync | undefined;
+  const releaseDriver = () => {
+    try { driverLock?.close(); }
+    finally { driverLock = undefined; release(); }
+  };
   const context = BACKGROUND_CONTEXT;
   let storage: Awaited<ReturnType<typeof openNodeSqliteStorage>> | undefined;
   let harness: Harness | undefined;
   try {
+    driverLock = new DatabaseSync(file + ".driver-lock");
+    driverLock.exec("PRAGMA busy_timeout=0; BEGIN IMMEDIATE");
     storage = await openNodeSqliteStorage(file);
     harness = await Harness.open(storage, {
       models: input.models,
@@ -53,7 +64,7 @@ export async function openDurableCandidate(input: {
       // would disable automatic timer wakeups, including generation retries.
     }, context);
     const session = harness;
-    void session.closed.then(release);
+    void session.closed.then(releaseDriver);
     const conversation = await session.root(context, { agent: { model: input.model } });
     const bound = (await conversation.agent(context)).model;
     if (bound?.provider !== input.model.provider || bound.modelId !== input.model.modelId) {
@@ -65,7 +76,7 @@ export async function openDurableCandidate(input: {
       if (harness) await harness.close(context);
       else if (storage) await storage.close(context);
     } finally {
-      release();
+      releaseDriver();
     }
     throw error;
   }

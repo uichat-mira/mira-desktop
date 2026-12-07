@@ -11,12 +11,17 @@ import { getEvidencePayload } from "../evidence";
 import { projectConfiguredNativeContext } from "../native-loop/configured-context";
 import { resolveDurableMainModel } from "./configured-model";
 import { openDurableCandidate } from "./session";
-import { createDurableGovernance } from "./governance";
+import { createDurableGovernance, isUncertainToolResult } from "./governance";
+import { listDurableApprovals, resolveDurableApproval, type DurableApprovalIdentity } from "./approval-gate";
+import { getToolImplementation } from "@/harness/registry";
+import { createInvocationInputHash } from "../approval-fingerprint";
+import type { JsonValue } from "@earendil-works/chord/json";
 
 type Binding = ReturnType<typeof resolveDurableMainModel>;
 type CandidateOptions = {
   storageRoot: string;
   maxTurns: number;
+  approval?: "start" | "resume";
 };
 
 export async function runConfiguredDurableMain(input: AgentGraphInput, options: CandidateOptions) {
@@ -28,7 +33,7 @@ export async function runConfiguredDurableMain(input: AgentGraphInput, options: 
  * exercise the real registry/normalization/policy/invocation/evidence chain.
  * No durable approval continuation or existing run adoption in AGT-078.
  */
-export async function runPreparedDurableMain(
+export async function openPreparedDurableMain(
   input: AgentGraphInput,
   options: CandidateOptions,
   binding: { models: Models; model: ModelRef; sourceModel: Binding["sourceModel"] },
@@ -44,6 +49,10 @@ export async function runPreparedDurableMain(
     throw new Error("Durable candidate requires a fresh, owned running AgentRun without an approval boundary.");
   }
   if (!Number.isSafeInteger(options.maxTurns) || options.maxTurns < 1) throw new Error("Invalid candidate turn bound.");
+  // In the approval candidate the persisted AgentRun is the canonical request
+  // owner, not caller-supplied workspace or messages on resume.
+  if (options.approval) input = { ...run.runtimeInput, runId: run.id, userId: run.userId, threadId: run.threadId,
+    goal: run.goal, runControlLeaseId: input.runControlLeaseId, onExecutionNode: input.onExecutionNode };
   const state: AgentNodeState = createInitialAgentGraphState(input);
   state.mainModelHint = binding.sourceModel.id;
   const projected = projectConfiguredNativeContext(state, binding.sourceModel);
@@ -52,7 +61,7 @@ export async function runPreparedDurableMain(
     throw new Error("Canonical capability preparation did not produce a fresh governed scope.");
   }
   if (isAgentRunCancellationRequested(input.runId, input.runControlLeaseId)) throw new Error("Run cancelled.");
-  const governance = createDurableGovernance(state, input.onExecutionNode);
+  const governance = createDurableGovernance(state, input.onExecutionNode, Boolean(options.approval));
   const session = await openDurableCandidate({
     storageRoot: options.storageRoot,
     owner: { userId: input.userId, runId: input.runId },
@@ -60,15 +69,74 @@ export async function runPreparedDurableMain(
     settings: { toolExecution: "sequential" },
   });
   const { conversation, context: ctx } = session;
-  const onAbort = () => { void conversation.abort(ctx).catch(() => {}); };
+  let activeGovernance = governance;
+  let submission: Awaited<ReturnType<typeof conversation.submit>>;
+  const scopeKind = "mira.main.approval-scope.v1";
+  const requestHash = createInvocationInputHash({ runtimeInput: run.runtimeInput, goal: run.goal });
+  const owner = { userId: run.userId, threadId: run.threadId, runId: run.id };
+  let closed = false;
+  let cancelled = false;
+  const close = async () => {
+    if (closed) return;
+    closed = true;
+    signal.removeEventListener("abort", onAbort);
+    await session.close();
+  };
+  const onAbort = () => { cancelled = true; void conversation.abort(ctx).catch(() => {}); };
   try {
-    if ((await conversation.context(ctx)).entries.length) throw new Error("AGT-078 cannot resume an existing Durable submission.");
+    const entries = (await conversation.context(ctx)).entries;
+    if (options.approval === "resume") {
+      const manifest = entries.find(e => e.kind === scopeKind)?.data as unknown as
+        { requestHash:string; maxTurns:number; eligible:string[]; offered:string[]; visible:string[] } | undefined;
+      if (!manifest || manifest.requestHash !== requestHash || manifest.maxTurns !== options.maxTurns)
+        throw new Error("Durable approval scope or request binding mismatch.");
+      const view = state.toolExposure;
+      const eligible = (view.eligibleTools ?? []).filter(id => manifest.eligible.includes(id));
+      const meta = view.toolMeta.filter(m => eligible.includes(m.toolId) && manifest.visible.includes(m.toolId));
+      const disclosed = new Set(manifest.offered);
+      let beforeLatestBatch = new Set(disclosed);
+      for (const entry of entries) for (const message of entry.model ?? []) {
+        if (message.role === "assistant" && message.content.some(c => c.type === "toolCall")) beforeLatestBatch = new Set(disclosed);
+        if (message.role === "toolResult") {
+          const d = message.details as {status?:string;toolId?:string} | undefined;
+          if (d?.status === "disclosed" && d.toolId) disclosed.add(d.toolId);
+        }
+      }
+      const inspection = await session.harness.inspect(ctx);
+      const activeToolBatch = inspection.tasks.some(t => t.record.kind === "pi.tool");
+      state.toolExposure = {
+        ...view, eligibleTools: eligible, exposedTools: [...disclosed].filter(id => meta.some(m => m.toolId === id)),
+        toolMeta: meta.map(m => {
+          const d = getToolImplementation(m.toolId)?.definition;
+          return {...m, inputSchema: disclosed.has(m.toolId) ? d?.inputSchemaByExposure?.agent_intent ?? d?.inputSchema : undefined};
+        }),
+      };
+      activeGovernance = createDurableGovernance(state, input.onExecutionNode, true,
+        activeToolBatch ? [...beforeLatestBatch] : [...disclosed], governance.registry);
+      // The original registry belongs to the open Harness. Install the
+      // reconstructed projection before enabling scheduling.
+      governance.registry.install(activeGovernance.extension);
+      if (entries.some(isUncertainToolResult)) activeGovernance.stop();
+      const original = await conversation.commit(tx => tx.submissionByRequest(conversation.id, input.runId), ctx);
+      if (!original) throw new Error("Original Durable submission is missing.");
+      const handle = await session.harness.submission(original.id, ctx);
+      if (!handle) throw new Error("Original Durable submission cannot be reopened.");
+      submission = handle;
+    } else {
+    if (entries.length) throw new Error("Cannot start an existing Durable submission.");
     await conversation.configure({
       extensions: [governance.extension],
       instructions: projected.systemPrompt,
       maxTurns: options.maxTurns,
       compaction: { enabled: false },
     }, ctx);
+    if (options.approval) {
+      const view = state.toolExposure;
+      await (await conversation.submit({type:"write",entry:{kind:scopeKind,data:{
+        requestHash, maxTurns:options.maxTurns, eligible:view.eligibleTools ?? [],
+        offered:view.exposedTools, visible:view.toolMeta.map(m => m.toolId),
+      } as JsonValue}},ctx)).wait(ctx);
+    }
     // Prior user/assistant text is passive native context, not additional model calls.
     for (const message of projected.history) {
       if (message.role !== "assistant" && message.role !== "user") throw new Error("Unsupported historical role.");
@@ -87,30 +155,60 @@ export async function runPreparedDurableMain(
           };
       await (await conversation.submit({ type: "write", entry: { kind: "mira.history", model: [modelMessage] } }, ctx)).wait(ctx);
     }
-    signal.addEventListener("abort", onAbort, { once: true });
     if (signal.aborted) throw new Error("Run cancelled.");
-    const submission = await conversation.submit({ type: "input", requestId: input.runId, content: projected.prompt, whenBusy: "reject" }, ctx);
+    submission = await conversation.submit({ type: "input", requestId: input.runId, content: projected.prompt, whenBusy: "reject" }, ctx);
+    }
+    signal.addEventListener("abort", onAbort, { once: true });
     if (signal.aborted) onAbort();
+    const wait = async () => {
     const settlement = await submission.wait(ctx);
     await conversation.waitForIdle(ctx);
     const entries = (await conversation.context(ctx)).entries;
     const answerEntry = settlement.status === "done" && settlement.type !== "write" ? entries.find(entry => entry.id === settlement.answer) : undefined;
     const answer = answerEntry?.model?.flatMap(message => message.role === "assistant" ? message.content : [])
       .filter(block => block.type === "text").map(block => block.text).join("\n") ?? "";
+    const uncertain = Boolean(options.approval && entries.some(isUncertainToolResult));
     return {
-      status: signal.aborted ? "cancelled" as const : governance.stopped() ? "blocked" as const :
+      status: signal.aborted || cancelled ? "cancelled" as const : uncertain || activeGovernance.stopped() ? "blocked" as const :
         settlement.status === "done" && answer.trim() ? "answered" as const : "unanswered" as const,
-      answer,
+      answer: uncertain
+        ? "Tool execution was interrupted; its external effects are uncertain. Reconcile before retrying." : answer,
       evidence: getEvidencePayload(state),
       entries,
-      requests: governance.requestCount(),
+      requests: activeGovernance.requestCount(),
       usage: await session.harness.usage(ctx),
       settlement,
       exposure: state.toolExposure,
       policyDecision: state.policyDecision,
     };
-  } finally {
-    signal.removeEventListener("abort", onAbort);
-    await session.close();
+    };
+    return {
+      conversationId: conversation.id, submissionId: submission.id,
+      pending: () => listDurableApprovals(session.harness, owner, conversation.id),
+      decide: async (actor:number, request:DurableApprovalIdentity, allow:boolean) => {
+        if (closed || cancelled || signal.aborted) return "not_pending" as const;
+        if (actor !== owner.userId ||
+            request.runId !== owner.runId || request.threadId !== owner.threadId)
+          throw new Error("Approval owner identity mismatch.");
+        return resolveDurableApproval(session.harness, actor, request, allow, conversation.id);
+      },
+      cancel: async () => { cancelled = true; await conversation.abort(ctx); },
+      wait, close,
+    };
+  } catch (error) {
+    await close();
+    throw error;
   }
+}
+
+export async function runPreparedDurableMain(
+  ...args: Parameters<typeof openPreparedDurableMain>
+) {
+  const opened = await openPreparedDurableMain(...args);
+  try { return await opened.wait(); }
+  finally { await opened.close(); }
+}
+
+export function openConfiguredDurableApprovalMain(input:AgentGraphInput, options:CandidateOptions & {approval:"start"|"resume"}) {
+  return openPreparedDurableMain(input,options,resolveDurableMainModel(),basePrepareContextNode);
 }
