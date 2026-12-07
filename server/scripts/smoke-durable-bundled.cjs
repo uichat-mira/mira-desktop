@@ -73,7 +73,7 @@ async function main() {
   for (const dir of ["data", "logs", "attachments"]) fs.mkdirSync(path.join(fixture, dir));
   Object.assign(process.env, {
     HOME: home, USERPROFILE: home, APPDATA: home, LOCALAPPDATA: home,
-    DATABASE_URL: "file::memory:", UI_CHAT_DATABASE_DIR: path.join(fixture, "data"),
+    DATABASE_URL: "file:" + path.join(fixture, "data", "smoke.sqlite"), UI_CHAT_DATABASE_DIR: path.join(fixture, "data"),
     UI_CHAT_LOG_DIR: path.join(fixture, "logs"), UI_CHAT_ATTACHMENTS_DIR: path.join(fixture, "attachments"),
     UI_CHAT_BACKEND_HOST: "127.0.0.1", UI_CHAT_BACKEND_PORT: String(port),
     UI_CHAT_DESKTOP_RESOURCES_ROOT: resources, SEED_ADMIN_USERNAME: username,
