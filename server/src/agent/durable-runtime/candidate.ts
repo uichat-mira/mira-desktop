@@ -1,6 +1,7 @@
 import type { Models, Message } from "pi-ai-durable";
 import { createRegistry, section, type ModelRef } from "@earendil-works/pi-durable";
 import { durableSkillDiscovery, preparedSkillContext, hasPreparedSkillFlow, resolveDurableSkill } from "./skill";
+import { createDurableBudget, nativeRunAccounting, DurableBudgetDoc, type DurableBudgetLimits } from "./budget";
 import { createDurableDelegation } from "./delegation";
 import type { AgentGraphInput } from "../types";
 import type { AgentNodeState } from "../node-runtime";
@@ -26,6 +27,7 @@ type CandidateOptions = {
   approval?: "start" | "resume";
   child?: boolean;
   skills?: boolean;
+  budget?: DurableBudgetLimits;
 };
 
 export async function runConfiguredDurableMain(input: AgentGraphInput, options: CandidateOptions) {
@@ -45,7 +47,8 @@ export async function openPreparedDurableMain(
 ) {
   const run = agentRunStore.get(input.runId);
   const signal = getAgentRunSignal(input.runId, input.runControlLeaseId);
-  if (!run?.runtimeInput || run.status !== "running" || run.threadId !== input.threadId || run.userId !== input.userId ||
+  const recoverCancelled=Boolean(options.budget&&options.approval==="resume"&&run?.status==="cancelled");
+  if (!run?.runtimeInput || (run.status !== "running"&&!recoverCancelled) || run.threadId !== input.threadId || run.userId !== input.userId ||
       !input.runControlLeaseId || !signal || signal.aborted ||
       getAgentRuntimeCheckpoint(run.runtimeInput) ||
       run.pendingApproval || run.pendingToolCall || run.approvedInvocations?.length ||
@@ -60,53 +63,82 @@ export async function openPreparedDurableMain(
   const state: AgentNodeState = createInitialAgentGraphState(input);
   state.mainModelHint = binding.sourceModel.id;
   const projected = projectConfiguredNativeContext(state, binding.sourceModel);
-  Object.assign(state, await prepare(state, input.onExecutionNode));
-  if (!state.toolExposure || state.errorMessage || state.pendingApproval || state.pendingToolCall) {
-    throw new Error("Canonical capability preparation did not produce a fresh governed scope.");
-  }
-  if (isAgentRunCancellationRequested(input.runId, input.runControlLeaseId)) throw new Error("Run cancelled.");
-  if (options.child && !binding.childModel) {
-    throw new Error("Child candidate requires an explicit agentTask binding.");
-  }
-  if(options.skills&&!options.child)throw Error("Skill candidate requires native Child.");
-  const selected=options.skills?preparedSkillContext(state)?.primary:undefined;
-  if(options.skills&&hasPreparedSkillFlow(state))throw Error("Stateful Skill Flow is not migrated.");
-  const skillBinding=selected?await resolveDurableSkill(state,selected.id):undefined;
-  // Preserve the specialist boundary: Main retains the parent authority
-  // projection for delegation but may not directly execute specialist tools.
-  const parentAllows=selected?(name:string)=>name==="delegate_task":undefined;
-  const discovery=options.skills?await durableSkillDiscovery(state):"";
-  const sections=discovery?[section("skills",()=>discovery)]:undefined;
+  const budget=options.budget?createDurableBudget(options.budget,input.runId):undefined;
   const registry = createRegistry();
-  const delegation = options.child && binding.childModel ? createDurableDelegation({
-    parent: state, registry, model: binding.childModel, maxTurns: options.maxTurns, durableApproval: Boolean(options.approval), skills:options.skills,
-  }) : undefined;
-  const governance = createDurableGovernance(state, input.onExecutionNode, Boolean(options.approval), undefined, registry,
-    { delegation: delegation?.tool,parentAllows,sections });
-
   const session = await openDurableCandidate({
     storageRoot: options.storageRoot,
     owner: { userId: input.userId, runId: input.runId },
-    model: binding.model, models: binding.models, registry: governance.registry,
+    model: binding.model, models: budget?budget.wrapModels(binding.models):binding.models, registry,
     settings: { toolExecution: "sequential" },
   });
   const { conversation, context: ctx } = session;
-  let activeGovernance = governance;
+  let activeGovernance:ReturnType<typeof createDurableGovernance>|undefined;
   let submission: Awaited<ReturnType<typeof conversation.submit>>;
   const scopeKind = "mira.main.approval-scope.v1";
   const requestHash = createInvocationInputHash({ runtimeInput: run.runtimeInput, goal: run.goal });
   const owner = { userId: run.userId, threadId: run.threadId, runId: run.id };
   let closed = false;
   let cancelled = false;
+  let abortOperation:Promise<void>|undefined;
   const close = async () => {
     if (closed) return;
     closed = true;
     signal.removeEventListener("abort", onAbort);
-    await session.close();
+    budget?.clearTimer();
+    try{await abortOperation;await budget?.settle();}finally{budget?.disarm();await session.close();}
   };
-  const onAbort = () => { cancelled = true; void conversation.abort(ctx).catch(() => {}); };
+  const onAbort = () => {
+    cancelled=true;
+    abortOperation??=budget?budget.stop("cancelled"):conversation.abort(ctx);
+    void abortOperation.catch(()=>{ /* propagated by wait/close */ });
+  };
   try {
     const entries = (await conversation.context(ctx)).entries;
+    if(budget)await budget.attach(session.harness,conversation,ctx,options.approval==="resume");
+    else if(await session.harness.snapshot(DurableBudgetDoc,ctx))throw Error("Durable budget binding missing on resume.");
+    const persistedBudget=await budget?.state();
+    const terminalResume=Boolean(options.approval==="resume"&&budget&&(
+      recoverCancelled||persistedBudget?.stop||
+      (persistedBudget?.deadlineAt!=null&&Date.now()>=persistedBudget.deadlineAt)));
+    if(terminalResume){
+      // Verify the immutable owner/request and native original submission
+      // before cleanup. Do not prepare capabilities or install executable
+      // extensions for an already stopped task.
+      const manifest=entries.find(e=>e.kind===scopeKind)?.data as {requestHash?:string;maxTurns?:number;childModelHash?:string;skills?:boolean}|undefined;
+      if(!manifest||manifest.requestHash!==requestHash||manifest.maxTurns!==options.maxTurns||
+        manifest.childModelHash!==(options.child?createInvocationInputHash(binding.childModel!):undefined)||
+        Boolean(manifest.skills)!==Boolean(options.skills))throw Error("Durable approval scope or request binding mismatch.");
+      const original=await conversation.commit(tx=>tx.submissionByRequest(conversation.id,input.runId),ctx);
+      const handle=original&&await session.harness.submission(original.id,ctx);
+      if(!handle)throw Error("Original Durable submission cannot be reopened.");
+      submission=handle;
+      if(recoverCancelled){cancelled=true;await budget!.stop("cancelled");}
+      else await budget!.arm();
+    }else{
+      Object.assign(state, await prepare(state, input.onExecutionNode));
+      if (!state.toolExposure || state.errorMessage || state.pendingApproval || state.pendingToolCall) {
+        throw new Error("Canonical capability preparation did not produce a fresh governed scope.");
+      }
+      if (isAgentRunCancellationRequested(input.runId, input.runControlLeaseId)) throw new Error("Run cancelled.");
+      if (options.child && !binding.childModel) {
+        throw new Error("Child candidate requires an explicit agentTask binding.");
+      }
+      if(options.skills&&!options.child)throw Error("Skill candidate requires native Child.");
+      const selected=options.skills?preparedSkillContext(state)?.primary:undefined;
+      if(options.skills&&hasPreparedSkillFlow(state))throw Error("Stateful Skill Flow is not migrated.");
+      const skillBinding=selected?await resolveDurableSkill(state,selected.id):undefined;
+      // Preserve the specialist boundary: Main retains the parent authority
+      // projection for delegation but may not directly execute specialist tools.
+      const parentAllows=selected?(name:string)=>name==="delegate_task":undefined;
+      const discovery=options.skills?await durableSkillDiscovery(state):"";
+      const sections=discovery?[section("skills",()=>discovery)]:undefined;
+      const delegation = options.child && binding.childModel ? createDurableDelegation({
+        parent: state, registry, model: binding.childModel, maxTurns: options.maxTurns, durableApproval: Boolean(options.approval), skills:options.skills,budget,
+      }) : undefined;
+      const governance = createDurableGovernance(state, input.onExecutionNode, Boolean(options.approval), undefined, registry,
+        { delegation: delegation?.tool,parentAllows,sections,budget });
+
+    activeGovernance=governance;
     if (options.approval === "resume") {
       const manifest = entries.find(e => e.kind === scopeKind)?.data as unknown as
         { requestHash:string; maxTurns:number; eligible:string[]; offered:string[]; visible:string[]; childModelHash?:string; skills?:boolean; skillHash?:string } | undefined;
@@ -136,7 +168,7 @@ export async function openPreparedDurableMain(
         }),
       };
       activeGovernance = createDurableGovernance(state, input.onExecutionNode, true,
-        activeToolBatch ? [...beforeLatestBatch] : [...disclosed], governance.registry,{delegation:delegation?.tool,parentAllows,sections});
+        activeToolBatch ? [...beforeLatestBatch] : [...disclosed], governance.registry,{delegation:delegation?.tool,parentAllows,sections,budget});
       // The original registry belongs to the open Harness. Install the
       // reconstructed projection before enabling scheduling.
       governance.registry.install(activeGovernance.extension);
@@ -185,24 +217,32 @@ export async function openPreparedDurableMain(
     if (signal.aborted) throw new Error("Run cancelled.");
     submission = await conversation.submit({ type: "input", requestId: input.runId, content: projected.prompt, whenBusy: "reject" }, ctx);
     }
+    await budget?.arm();
+    }
     signal.addEventListener("abort", onAbort, { once: true });
     if (signal.aborted) onAbort();
     const wait = async () => {
     const settlement = await submission.wait(ctx);
     await conversation.waitForIdle(ctx);
+    budget?.clearTimer();
+    await abortOperation;
+    await budget?.settle();
+    const budgetState=await budget?.state();
     const entries = (await conversation.context(ctx)).entries;
     const answerEntry = settlement.status === "done" && settlement.type !== "write" ? entries.find(entry => entry.id === settlement.answer) : undefined;
     const answer = answerEntry?.model?.flatMap(message => message.role === "assistant" ? message.content : [])
       .filter(block => block.type === "text").map(block => block.text).join("\n") ?? "";
-    const uncertain = Boolean((options.approval || options.child) && entries.some(isUncertainToolResult));
+    const accounting=await nativeRunAccounting(session.harness,ctx,budgetState?.admissions.length);
+    const uncertain=Boolean((options.approval||options.child)&&entries.some(isUncertainToolResult))||accounting.effectsUncertain;
     return {
-      status: signal.aborted || cancelled ? "cancelled" as const : uncertain || activeGovernance.stopped() ? "blocked" as const :
+      status: signal.aborted || cancelled || budgetState?.stop==="cancelled" ? "cancelled" as const : budgetState?.stop ? "budget_exhausted" as const : uncertain || activeGovernance?.stopped() ? "blocked" as const :
         settlement.status === "done" && answer.trim() ? "answered" as const : "unanswered" as const,
       answer: uncertain
         ? "Tool execution was interrupted; its external effects are uncertain. Reconcile before retrying." : answer,
       evidence: getEvidencePayload(state),
       entries,
-      requests: activeGovernance.requestCount(),
+      requests: budgetState?.admissions.length ?? accounting.committedResponses,
+      budget:budgetState,accounting,effectsUncertain:uncertain,
       usage: await session.harness.usage(ctx),
       settlement,
       exposure: state.toolExposure,
@@ -211,15 +251,16 @@ export async function openPreparedDurableMain(
     };
     return {
       conversationId: conversation.id, submissionId: submission.id,
-      pending: () => listDurableApprovals(session.harness, owner, conversation.id, Boolean(options.child && options.approval)),
+      pending: async () => (await budget?.state())?.stop ? [] : listDurableApprovals(session.harness, owner, conversation.id, Boolean(options.child && options.approval)),
       decide: async (actor:number, request:DurableApprovalIdentity, allow:boolean) => {
         if (closed || cancelled || signal.aborted) return "not_pending" as const;
         if (actor !== owner.userId ||
             request.runId !== owner.runId || request.threadId !== owner.threadId)
           throw new Error("Approval owner identity mismatch.");
+        if(budget&&!(await budget.permitsApproval()))return "not_pending" as const;
         return resolveDurableApproval(session.harness, actor, request, allow, conversation.id, Boolean(options.child && options.approval));
       },
-      cancel: async () => { cancelled = true; await conversation.abort(ctx); },
+      cancel: async () => { onAbort();await abortOperation;await budget?.settle(); },
       wait, close,
     };
   } catch (error) {

@@ -11,6 +11,7 @@ import { agentRunStore } from "../run-store";
 import { isAgentRunCancellationRequested } from "../run-control";
 import { executeGovernedNativeAction, type GovernedNativeActionResult } from "../native-loop/governed-action";
 
+import type { DurableBudget } from "./budget";
 import { gateBeforeTool, executeGatedTool } from "./approval-gate";
 
 /** Native diagnostics survive even when restart-limit handling skips afterTool. */
@@ -33,10 +34,10 @@ export function createDurableGovernance(state: AgentNodeState, emit?: EmitAgentE
   parentAllows?: (name: string) => boolean;
   delegation?: ToolRegistration;
   sections?: readonly PromptSection[];
+  budget?: DurableBudget;
 } = {}) {
   const guardUncertain = durableApproval || Boolean(options.parentAllows || options.delegation);
   let stopped = false;
-  let requests = 0;
   const allowed = (name: string) => {
     if (options.parentAllows && !options.parentAllows(name)) return false;
     if (options.delegation?.name === name) return true;
@@ -54,7 +55,11 @@ export function createDurableGovernance(state: AgentNodeState, emit?: EmitAgentE
   let offeredSchemas = new Set<string>();
   const hooks = [
     hook(GenerationTask, {
-      afterResponse() { requests += 1; },
+      async beforeRequest(_request,api,context) {
+        if(options.budget&&blocked())throw Error("Run no longer active.");
+        await options.budget?.admit(api,context);
+        return undefined;
+      },
       async afterTools(_assistant, results, api, context) {
         if (guardUncertain && !stopped) {
           for (const id of results) {
@@ -71,6 +76,7 @@ export function createDurableGovernance(state: AgentNodeState, emit?: EmitAgentE
     hook(ToolTask, {
       async beforeTool(call, api, context) {
         if (blocked() || !allowed(call.name)) return { block: "Tool is unavailable in the current governed scope." };
+        if(options.budget&&!(await options.budget.toolAllowed()))return {block:"Global Durable run budget exhausted."};
         if (guardUncertain) {
           // A previous sequential call may have reached the restart limit
           // without invoking its afterTool hook. Read the authoritative
@@ -117,6 +123,8 @@ export function createDurableGovernance(state: AgentNodeState, emit?: EmitAgentE
           let result: GovernedNativeActionResult;
           if (blocked() || context.abortSignal?.aborted || !allowed(meta.toolId)) {
             result = { status: "blocked", text: "Tool is unavailable in the current governed scope.", stop: true };
+          } else if (options.budget&&!(await options.budget.toolAllowed())) {
+            result={status:"blocked",text:"Global Durable run budget exhausted.",stop:true};
           } else if (!args || typeof args !== "object" || Array.isArray(args)) {
             result = { status: "failed", text: "Tool arguments must be an object.", stop: false };
           } else if (!ready && state.toolExposure!.exposedTools.includes(meta.toolId)) {
@@ -126,7 +134,7 @@ export function createDurableGovernance(state: AgentNodeState, emit?: EmitAgentE
           } else {
             result = durableApproval && ready
               ? await executeGatedTool(state, meta.toolId, args as Record<string, unknown>, api, context, emit)
-              : await executeGovernedNativeAction(state, { toolId: meta.toolId, args: args as Record<string, unknown> }, emit, "reject");
+              : await executeGovernedNativeAction(state, { toolId: meta.toolId, args: args as Record<string, unknown> }, emit, "reject", context.abortSignal);
           }
           if (result.stop) stopped = true;
           const execution = result.frozenCallId
@@ -160,5 +168,5 @@ export function createDurableGovernance(state: AgentNodeState, emit?: EmitAgentE
   };
   const extension = project(initialOffered);
   registry.install(extension);
-  return { registry, extension, requestCount: () => requests, stopped: () => stopped, stop: () => { stopped = true; } };
+  return { registry, extension, stopped: () => stopped, stop: () => { stopped = true; } };
 }

@@ -104,7 +104,7 @@ export async function executeGatedTool(state:AgentNodeState, name:string,args:Re
   // in the AgentRun or another ToolTask. Native unsafe intent prevents replay.
   Object.assign(state,freshState(state,b.frozen));
   if(b.approval) state.approvedInvocations = [{approvalId:b.approval.id,approvedAt:new Date().toISOString(),toolId:b.frozen.toolId,inputHash:b.frozen.inputHash,input:b.frozen.args}];
-  try { return await executeFrozenNativeAction(state,b.frozen,emit,"reject"); }
+  try { return await executeFrozenNativeAction(state,b.frozen,emit,"reject",context.abortSignal); }
   finally { state.approvedInvocations = []; }
 }
 

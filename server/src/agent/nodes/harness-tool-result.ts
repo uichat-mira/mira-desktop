@@ -58,8 +58,9 @@ export const attachHarnessLlmContentToExecution = (
 export const harnessAwareToolNode = async (
   state: AgentNodeState,
   emit?: EmitAgentExecutionNode,
+  nativeSignal?: AbortSignal,
 ): Promise<Partial<AgentNodeState>> => {
-  const patch = await baseToolNode(state, emit);
+  const patch = await baseToolNode(state, emit,nativeSignal);
   const pendingToolExecution = attachHarnessLlmContentToExecution(
     patch.pendingToolExecution,
   );

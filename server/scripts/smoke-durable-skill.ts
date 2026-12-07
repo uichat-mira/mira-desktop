@@ -24,6 +24,9 @@ import { resolveDurableMainModel } from "../src/agent/durable-runtime/configured
 import { openDurableCandidate } from "../src/agent/durable-runtime/session";
 
 async function main() {
+  const budgetMode=process.argv[2];
+  assert.ok(budgetMode===undefined||["complete","limit","cancel"].includes(budgetMode));
+  const budget=budgetMode?{maxRequests:budgetMode==="limit"?2:8,maxWallMs:70_000}:undefined;
   assert.equal(process.env.DATABASE_URL, "file::memory:");
   assert.equal(process.version, "v26.13.1");
   const key = process.env.RESEARCH_API_KEY, baseUrl = process.env.RESEARCH_BASE_URL, model = process.env.RESEARCH_MODELS?.split(",")[0]?.trim();
@@ -54,7 +57,14 @@ async function main() {
   const marker = "MIRA-" + crypto.randomUUID().slice(0, 12);
   const filename = "note-" + crypto.randomUUID().slice(0, 8) + ".txt";
   fs.writeFileSync(path.join(workspace, filename), marker + "\n");
-  clearHarnessRegistry(); registerTool(readTool); registerTool(listTool);
+  let readAttempts=0;
+  let cancelFixture:()=>void=()=>{};
+  clearHarnessRegistry(); registerTool({...readTool,execute:async input=>{
+    readAttempts++;
+    const result=await readTool.execute(input);
+    if(budgetMode==="cancel")cancelFixture();
+    return result;
+  }}); registerTool(listTool);
   const skillId="agt-082-note-specialist";
   const formatMarker="FORMAT-"+crypto.randomUUID().slice(0,8);
   const skillRoot=path.join(root,"system-skills");
@@ -82,13 +92,14 @@ async function main() {
   const run = agentRunStore.create({ userId: 1, threadId: thread.id, goal, runtimeInput: { messages, requestContextMessages, workspaceRoot: workspace } });
   agentRunStore.update(run.id, { status: "running" });
   const lease = startAgentRunControlLease(run.id);
+  cancelFixture=()=>{cancelAgentRunExecution(run.id);};
   const timer = setTimeout(() => cancelAgentRunExecution(run.id), 75_000);
   const started = performance.now();
   try {
     const result = await runConfiguredDurableMain({
       runId: run.id, runControlLeaseId: lease.leaseId, threadId: thread.id,
       userId: 1, goal, messages, requestContextMessages, workspaceRoot: workspace,
-    }, { storageRoot: path.join(root, "durable"), maxTurns: 8, child: true, skills:true });
+    }, { storageRoot: path.join(root, "durable"), maxTurns: 8, child: true, skills:true,budget });
     const mainResults = result.entries.flatMap(e=>e.model??[]).filter(m=>m.role==="toolResult");
     const binding=resolveDurableMainModel(true);
     const session=await openDurableCandidate({storageRoot:path.join(root,"durable"),owner:{userId:1,runId:run.id},...binding});
@@ -122,11 +133,22 @@ async function main() {
         return d?.skillId===skillId&&!!d.skillHash&&!!child&&JSON.stringify(child.entries).includes(formatMarker)&&
           JSON.stringify(child.entries).includes("Read the workspace file "+filename);
       });
-      const pass=skillProof&&result.answer.includes(formatMarker)&&result.status==="answered"&&result.answer.includes(marker)&&result.answer.includes(filename)&&result.answer.includes(label)&&list&&read&&correlated&&roleIsolation&&isolated&&result.evidence.toolExecutions.length===0;
-      const report={pass,skillProof,formatMatches:result.answer.includes(formatMarker),node:process.version,arch:process.arch,model,runId:run.id,status:result.status,list,read,correlated,roleIsolation,isolated,markerMatches:result.answer.includes(marker),filenameMatches:result.answer.includes(filename),historyMatches:result.answer.includes(label),requests:result.requests,usage:result.usage,children:childReports.map(c=>({id:c.id,owner:c.owner,models:c.models,tools:c.tools.map(t=>({name:t.toolName,isError:t.isError,details:t.details}))})),parentResults:mainResults,answer:result.answer,elapsedMs:Math.round(performance.now()-started)};
+      const normalPass=skillProof&&result.answer.includes(formatMarker)&&result.status==="answered"&&result.answer.includes(marker)&&result.answer.includes(filename)&&result.answer.includes(label)&&list&&read&&correlated&&roleIsolation&&isolated&&result.evidence.toolExecutions.length===0;
+      const activeTasks=(await harness.inspect(context)).tasks.length;
+      const nativeTokens=Object.values(result.usage.models).reduce((n,u)=>n+u.totalTokens,0);
+      const perConversationTokens=result.accounting.perConversation.reduce((n,c)=>n+Object.values(c.usage.models).reduce((a,u)=>a+u.totalTokens,0),0);
+      const receiptTokens=result.accounting.perConversation.flatMap(c=>c.responses).reduce((n,r)=>n+(r.reportedTokens??0),0);
+      const accountingPass=activeTasks===0&&nativeTokens===perConversationTokens&&nativeTokens===receiptTokens&&
+        (!budget||result.requests===result.budget?.admissions.length&&result.requests<=budget.maxRequests);
+      const pass=accountingPass&&(budgetMode==="limit"
+        ?result.status==="budget_exhausted"&&result.budget?.stop==="request_limit"&&result.requests===2&&readAttempts===0&&children.length===1
+        :budgetMode==="cancel"
+          ?result.status==="cancelled"&&result.budget?.stop==="cancelled"&&readAttempts===1&&children.length===1
+          :normalPass);
+      const report={pass,budgetMode,accountingPass,activeTasks,nativeTokens,perConversationTokens,receiptTokens,readAttempts,budget:result.budget,accounting:result.accounting,effectsUncertain:result.effectsUncertain,skillProof,formatMatches:result.answer.includes(formatMarker),node:process.version,arch:process.arch,model,runId:run.id,status:result.status,list,read,correlated,roleIsolation,isolated,markerMatches:result.answer.includes(marker),filenameMatches:result.answer.includes(filename),historyMatches:result.answer.includes(label),requests:result.requests,usage:result.usage,children:childReports.map(c=>({id:c.id,owner:c.owner,models:c.models,tools:c.tools.map(t=>({name:t.toolName,isError:t.isError,details:t.details}))})),parentResults:mainResults,answer:result.answer,elapsedMs:Math.round(performance.now()-started)};
       const reportPath=path.join(root,"report.json");
       fs.writeFileSync(reportPath,JSON.stringify(report,null,2),{mode:0o600});
-      console.log(JSON.stringify({...report,answer:undefined,parentResults:undefined,report:reportPath}));
+      console.log(JSON.stringify({...report,answer:undefined,parentResults:undefined,accounting:undefined,report:reportPath}));
       if(!pass)process.exitCode=1;
     } finally {await session.close();}
   } finally {

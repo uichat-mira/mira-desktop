@@ -33,10 +33,11 @@ export const executeGovernedNativeAction = async (
   request: { toolId: string; args: Record<string, unknown> },
   emit?: EmitAgentExecutionNode,
   approvalMode: "pause" | "reject" = "pause",
+  nativeSignal?: AbortSignal,
 ): Promise<GovernedNativeActionResult> => {
   const blocked = (text: string): GovernedNativeActionResult => ({ status: "blocked", text, stop: true });
   const failed = (text: string, stop = false): GovernedNativeActionResult => ({ status: "failed", text, stop });
-  const cancelled = () => isAgentRunCancellationRequested(state.runId, state.runControlLeaseId) || Boolean(getAgentRunSignal(state.runId, state.runControlLeaseId)?.aborted);
+  const cancelled = () => Boolean(nativeSignal?.aborted) || isAgentRunCancellationRequested(state.runId, state.runControlLeaseId) || Boolean(getAgentRunSignal(state.runId, state.runControlLeaseId)?.aborted);
   if (cancelled()) return blocked("Run cancelled.");
   if (state.pendingApproval || state.pendingToolCall || state.errorMessage) {
     return blocked("Existing governed boundary must be resolved by its owner before another action.");
@@ -64,15 +65,15 @@ export const executeGovernedNativeAction = async (
   if (state.schemaReplanDiagnostics) return failed(state.schemaReplanDiagnostics.schemaError);
   const frozen = normalized.pendingToolCall;
   if (!frozen || !('id' in frozen) || frozen.source !== 'planner' || frozen.status !== 'frozen') return blocked("No canonical frozen invocation was produced.");
-  return executeFrozenNativeAction(state,frozen,emit,approvalMode);
+  return executeFrozenNativeAction(state,frozen,emit,approvalMode,nativeSignal);
 };
 
 // Both new calls and explicit approval continuation enter the same existing
 // policy/execution/evidence chain. Never re-normalize into a new invocation ID.
-export const executeFrozenNativeAction = async (state:AgentNodeState,frozen:PendingToolCall,emit?:EmitAgentExecutionNode,approvalMode: "pause" | "reject" = "pause"):Promise<GovernedNativeActionResult>=>{
+export const executeFrozenNativeAction = async (state:AgentNodeState,frozen:PendingToolCall,emit?:EmitAgentExecutionNode,approvalMode: "pause" | "reject" = "pause",nativeSignal?:AbortSignal):Promise<GovernedNativeActionResult>=>{
   const blocked = (text:string):GovernedNativeActionResult=>({status:"blocked",text,stop:true});
   const failed = (text:string,stop=false):GovernedNativeActionResult=>({status:"failed",text,stop});
-  const cancelled=()=>isAgentRunCancellationRequested(state.runId,state.runControlLeaseId)||Boolean(getAgentRunSignal(state.runId,state.runControlLeaseId)?.aborted);
+  const cancelled=()=>Boolean(nativeSignal?.aborted)||isAgentRunCancellationRequested(state.runId,state.runControlLeaseId)||Boolean(getAgentRunSignal(state.runId,state.runControlLeaseId)?.aborted);
   const apply=(patch:Partial<AgentNodeState>)=>Object.assign(state,patch);
   if(state.pendingApproval||state.errorMessage||state.pendingToolCall!==frozen)return blocked("Frozen invocation boundary is unavailable.");
   if (cancelled()) return blocked("Run cancelled before policy evaluation.");
@@ -88,7 +89,7 @@ export const executeFrozenNativeAction = async (state:AgentNodeState,frozen:Pend
   }
   if (state.errorMessage || state.policyDecision?.type !== "allow") return { ...failed(state.errorMessage ?? "Policy did not allow the invocation.", true), frozenCallId: frozen.id, inputHash: frozen.inputHash };
   if (cancelled()) return { ...blocked("Run cancelled before execution."), frozenCallId: frozen.id, inputHash: frozen.inputHash };
-  apply(await toolNode(state, emit));
+  apply(await toolNode(state, emit, nativeSignal));
   if (state.pendingApproval) {
     if (approvalMode === "reject") {
       state.pendingApproval = undefined;

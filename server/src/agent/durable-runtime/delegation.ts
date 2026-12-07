@@ -14,6 +14,7 @@ import type { GenericTaskSpec } from "../delegation/contract";
 import { createAgentGoal } from "../nodes/goal-plan";
 import { appendObservationEvidence } from "../evidence";
 import type { AgentNodeState } from "../node-runtime";
+import type { DurableBudget } from "./budget";
 import { resolveDurableSkill, type DurableSkill } from "./skill";
 import { createDurableGovernance, isUncertainToolResult } from "./governance";
 
@@ -45,6 +46,7 @@ export function createDurableDelegation(input: {
   maxTurns: number;
   durableApproval?: boolean;
   skills?: boolean;
+  budget?: DurableBudget;
 }) {
   const { parent, registry } = input;
   const live = new Map<number, {state: AgentNodeState; governance: ReturnType<typeof createDurableGovernance>; skill?:DurableSkill}>();
@@ -82,6 +84,7 @@ export function createDurableDelegation(input: {
     const governance=createDurableGovernance(state,undefined,Boolean(input.durableApproval),activeBatch?[...beforeLatestBatch]:undefined,registry,{
       extensionName:"mira.governed-child."+ownerTask,
       sections:skill?[section("skill",()=>skill.instructions)]:undefined,
+      budget:input.budget,
       parentAllows:name=>Boolean(parent.toolExposure?.eligibleTools?.includes(name)),
     });
     if(entries.some(isUncertainToolResult))governance.stop();
@@ -221,6 +224,7 @@ export function createDurableDelegation(input: {
           ...(uncertain?{control:{terminate:true}}:{})};
       }
       if (settled !== undefined) return fail("Child settlement without owned Conversation.");
+      if(input.budget&&!(await input.budget.toolAllowed()))return fail("Global Durable run budget exhausted.");
       let skill:DurableSkill|undefined;
       if(input.skills){
         const requested=(args as {skillId?:string}).skillId;
