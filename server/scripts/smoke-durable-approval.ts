@@ -1,0 +1,124 @@
+/** AGT-079 isolated real-model or deterministic crash-injection fixture.
+ * Each invocation is a separate project Node process; no live user DB.
+ */
+import assert from "node:assert/strict";
+import fs from "node:fs";
+import path from "node:path";
+import { randomUUID } from "node:crypto";
+import { createModels } from "pi-ai-durable";
+import { fauxProvider, fauxToolCall, fauxAssistantMessage } from "pi-ai-durable/providers/faux";
+import { initializeAuthDatabase } from "../src/db/auth.db";
+import { initializeModelConfigDatabase } from "../src/db/model-config.db";
+import { initializeKnowledgeBaseDatabase } from "../src/db/knowledge-base.db";
+import { initializeRoleDatabase } from "../src/db/role.db";
+import { initializeThreadDatabase } from "../src/db/thread.db";
+import { agentRunRepository } from "../src/db/repositories/agent-run.repository";
+import { resetDatabaseClients, modelConfigRepository } from "../src/db";
+import { providerSettingsService } from "../src/services/provider-settings.service";
+import { threadService } from "../src/services/thread.service";
+import { clearHarnessRegistry, registerTool } from "../src/harness/registry";
+import { editTool } from "../src/mcp/tools/edit.tool";
+import { agentRunStore, configureAgentRunPersistence } from "../src/agent/run-store";
+import { createAgentGoal } from "../src/agent/nodes/goal-plan";
+import { startAgentRunControlLease, finishAgentRunControl } from "../src/agent/run-control";
+import { getTestArtifactDir } from "../src/test-support/artifacts";
+import { openConfiguredDurableApprovalMain, openPreparedDurableMain } from "../src/agent/durable-runtime/candidate";
+import type { NativeLoopConnection } from "../src/agent/native-loop/engine";
+import type { DurableApprovalIdentity } from "../src/agent/durable-runtime/approval-gate";
+
+async function main() {
+  const [phase, name, mode = "real"] = process.argv.slice(2);
+  assert.equal(process.version,"v26.13.1");
+  assert.ok(["start","approve","crash","recover","deny"].includes(phase));
+  assert.ok(name && name === path.basename(name) && name !== "." && name !== "..");
+  assert.ok(mode === "real" || mode === "faux");
+  assert.ok(mode === "faux" || phase === "start" || phase === "approve" || phase === "deny");
+  const root = getTestArtifactDir("durable-approval",name);
+  const workspace = path.join(root,"workspace");
+  const filename = "note.txt";
+  const note = path.join(workspace,filename);
+  const receipts = path.join(root,"effects.jsonl");
+  const start = phase === "start";
+  const receiptFile = path.join(root,"start.json");
+  assert.equal(process.env.DATABASE_URL, "file:" + path.join(root,"application.sqlite"));
+  if(start) assert.ok(!fs.existsSync(receiptFile) && !fs.existsSync(note));
+  else assert.ok(fs.existsSync(receiptFile) && fs.existsSync(note));
+  fs.mkdirSync(workspace,{recursive:true});
+  initializeAuthDatabase(); initializeModelConfigDatabase(); initializeKnowledgeBaseDatabase();
+  initializeRoleDatabase(); initializeThreadDatabase();
+  configureAgentRunPersistence({
+    create: run=>{agentRunRepository.createPersistedRun(run);},get:agentRunRepository.get.bind(agentRunRepository),update:agentRunRepository.update.bind(agentRunRepository),
+  });
+  const oldText=start?"OLD-"+randomUUID().slice(0,8):JSON.parse(fs.readFileSync(receiptFile,"utf8")).oldText;
+  const newText=start?"NEW-"+randomUUID().slice(0,8):JSON.parse(fs.readFileSync(receiptFile,"utf8")).newText;
+  if(start)fs.writeFileSync(note,oldText+"\n");
+  const args={path:filename,edits:[{oldText,newText}]};
+  // Instrument the actual production tool at its external effect boundary.
+  // SIGKILL only this disposable process AFTER the real edit returns.
+  clearHarnessRegistry();registerTool({...editTool,execute:async input=>{
+    const result=await editTool.execute(input);
+    fs.appendFileSync(receipts,JSON.stringify({pid:process.pid,invocationId:input.invocationId})+"\n");
+    if(phase==="crash")process.kill(process.pid,"SIGKILL");
+    return result;
+  }});
+  if(start&&mode==="real"){
+    const key=process.env.RESEARCH_API_KEY, baseUrl=process.env.RESEARCH_BASE_URL,model=process.env.RESEARCH_MODELS?.split(",")[0]?.trim();
+    assert.ok(key&&baseUrl&&model);const url=new URL(baseUrl);assert.equal(url.protocol,"https:");assert.ok(!url.username&&!url.password&&!url.search&&!url.hash);
+    const provider=providerSettingsService.createProviderConnection({templateCode:"openai-compatible-custom",displayName:"AGT-079 isolated fixture",baseUrl,apiKey:key});
+    for(const type of ["llm","task"] as const)modelConfigRepository.upsertDefault({type,name:model,providerConnectionId:provider.id,remoteModelId:model,
+      params:JSON.stringify({maxTokens:type==="llm"?2048:512,contextWindow:128000,temperature:0})});
+  }
+  const previous=start?undefined:JSON.parse(fs.readFileSync(receiptFile,"utf8"));
+  const messages=[{role:"user" as const,content:"Please edit the existing workspace file note.txt, replacing "+oldText+" with "+newText+". Then tell me the exact new text based on the tool result."}];
+  const run=start?agentRunStore.create({userId:1,threadId:threadService.createThread({userId:1,title:"AGT-079 approval"}).id,
+    goal:createAgentGoal(messages[0].content),runtimeInput:{messages,workspaceRoot:workspace}}):agentRunStore.get(previous.runId);
+  assert.ok(run?.runtimeInput);
+  if(start)agentRunStore.update(run.id,{status:"running"});
+  const lease=startAgentRunControlLease(run.id);
+  const input={...run.runtimeInput,runId:run.id,threadId:run.threadId,userId:run.userId,goal:run.goal,runControlLeaseId:lease.leaseId};
+  const options={storageRoot:path.join(root,"durable"),maxTurns:8,approval:start?"start" as const:"resume" as const};
+  const timer=setTimeout(()=>{console.error("Approval fixture deadline");process.exit(2)},90000);
+  const faux=fauxProvider(), models=createModels();models.setProvider(faux.provider);
+  if(start)faux.setResponses([fauxAssistantMessage(fauxToolCall("edit",args,{id:"edit-once"}),{stopReason:"toolUse"}),fauxAssistantMessage(newText)]);
+  else faux.setResponses([fauxAssistantMessage(phase==="recover"?"Execution interrupted; reconcile before retry.":newText)]);
+  const handle=mode==="real"?await openConfiguredDurableApprovalMain(input,options):await openPreparedDurableMain(input,options,{
+    models,model:{provider:"faux",modelId:"faux-1"},sourceModel:{...faux.getModel(),api:"openai-completions",input:["text"]} as NativeLoopConnection["model"],
+  },async()=>({toolExposure:{eligibleTools:["edit"],exposedTools:["edit"],toolMeta:[{toolId:"edit",title:editTool.definition.title,description:editTool.definition.description,domain:editTool.definition.domain,
+    source:editTool.definition.source,inputSchema:editTool.definition.inputSchema,capabilities:editTool.definition.capabilities}]}}));
+  try{
+    if(start){
+      let pending:Awaited<ReturnType<typeof handle.pending>>[number]|undefined;
+      for(let i=0;i<800&&!pending;i++){pending=(await handle.pending())[0];if(!pending)await new Promise(r=>setTimeout(r,100));}
+      assert.ok(pending,"Native approval wait not reached.");
+      assert.deepEqual(pending.approval.input,args);assert.equal(fs.readFileSync(note,"utf8"),oldText+"\n");assert.equal(fs.existsSync(receipts),false);
+      const report={pass:true,phase,pid:process.pid,node:process.version,mode,runId:run.id,submissionId:handle.submissionId,conversationId:handle.conversationId,approval:pending,oldText,newText,effectCount:0};
+      fs.writeFileSync(receiptFile,JSON.stringify(report,null,2),{mode:0o600});console.log(JSON.stringify(report));
+      return;
+    }
+    assert.notEqual(previous.pid,process.pid);assert.equal(handle.submissionId,previous.submissionId);assert.equal(handle.conversationId,previous.conversationId);
+    const identity=previous.approval.identity as DurableApprovalIdentity;
+    let delivered:string|undefined;
+    if(phase!=="recover"){
+      assert.equal(fs.readFileSync(note,"utf8"),oldText+"\n");assert.deepEqual(await handle.pending(),[previous.approval]);
+      await assert.rejects(handle.decide(2,identity,true));assert.equal(await handle.decide(1,{...identity,inputHash:"wrong"},true),"not_pending");
+      delivered=await handle.decide(1,identity,phase!=="deny");assert.equal(delivered,"delivered");
+      assert.notEqual(await handle.decide(1,identity,true),"delivered");
+    }
+    const result=await handle.wait();
+    const effectCount=fs.existsSync(receipts)?fs.readFileSync(receipts,"utf8").trim().split("\n").length:0;
+    const results=result.entries.flatMap(e=>e.model??[]).filter(m=>m.role==="toolResult");
+    const match=results.find(m=>(m.details as {frozenCallId?:string}|undefined)?.frozenCallId===identity.frozenCallId);
+    if(phase==="approve"){
+      assert.equal(result.status,"answered");assert.ok(result.answer.includes(newText));assert.equal(effectCount,1);assert.equal(fs.readFileSync(note,"utf8"),newText+"\n");
+      assert.equal(result.evidence.toolExecutions.length,1);assert.ok(match&&!match.isError);
+    }else if(phase==="recover"){
+      assert.equal(effectCount,1);assert.equal(fs.readFileSync(note,"utf8"),newText+"\n");assert.notEqual(result.status,"answered");
+      assert.ok(results.some(m=>m.isError&&(m.details as {status?:string}|undefined)?.status==="uncertain"));
+    }else if(phase==="deny"){assert.equal(effectCount,0);assert.equal(fs.readFileSync(note,"utf8"),oldText+"\n");}
+    const report={pass:true,phase,pid:process.pid,startPid:previous.pid,node:process.version,mode,runId:run.id,submissionId:handle.submissionId,
+      conversationId:handle.conversationId,identity,delivered,effectCount,status:result.status,answer:result.answer,usage:result.usage,evidence:result.evidence,results};
+    fs.writeFileSync(path.join(root,phase+".json"),JSON.stringify(report,null,2),{mode:0o600});
+    console.log(JSON.stringify({...report,evidence:result.evidence.toolExecutions.map(e=>({toolId:e.toolId,toolCallId:e.toolCallId,inputHash:e.inputHash,invocationId:e.invocationId,status:e.status})),results:results.map(r=>({isError:r.isError,details:r.details})),answer:result.answer}));
+  }finally{clearTimeout(timer);await handle.close();finishAgentRunControl(run.id,lease.leaseId);resetDatabaseClients();clearHarnessRegistry();}
+}
+main().catch(e=>{console.error("Approval fixture failed:",e instanceof Error?e.message:"unknown");process.exit(1)});

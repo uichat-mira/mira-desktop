@@ -11,14 +11,15 @@ import { agentRunStore } from "../run-store";
 import { isAgentRunCancellationRequested } from "../run-control";
 import { executeGovernedNativeAction, type GovernedNativeActionResult } from "../native-loop/governed-action";
 
+import { gateBeforeTool, executeGatedTool } from "./approval-gate";
+
 const emptySchema = { type: "object", properties: {}, additionalProperties: false };
 
 /** A run-local projection of Mira's already prepared capability view. The
  * Durable registry is only the model/tool transport; it grants no authority.
  * Native sequential rounds own execution order, not a second scheduler.
  */
-export function createDurableGovernance(state: AgentNodeState, emit?: EmitAgentExecutionNode) {
-  const registry = createRegistry();
+export function createDurableGovernance(state: AgentNodeState, emit?: EmitAgentExecutionNode, durableApproval = false, initialOffered?: string[], registry = createRegistry()) {
   let stopped = false;
   let requests = 0;
   const allowed = (name: string) => {
@@ -33,24 +34,35 @@ export function createDurableGovernance(state: AgentNodeState, emit?: EmitAgentE
     return stopped || isAgentRunCancellationRequested(state.runId, state.runControlLeaseId) ||
       run?.status !== "running" || run.userId !== state.userId || run.threadId !== state.threadId;
   };
+  let offeredSchemas = new Set<string>();
   const hooks = [
     hook(GenerationTask, {
       afterResponse() { requests += 1; },
       afterTools() { registry.install(project()); return undefined; },
     }),
     hook(ToolTask, {
-      beforeTool(call) {
+      async beforeTool(call, api, context) {
         if (blocked() || !allowed(call.name)) return { block: "Tool is unavailable in the current governed scope." };
+        if (durableApproval && offeredSchemas.has(call.name)) return gateBeforeTool(state, call, api, context, emit);
+        return undefined;
+      },
+      afterTool(call, result, api) {
+        if (durableApproval && result.diagnostics?.some(d => d.code === "interrupted")) {
+          stopped = true;
+          return {...result, isError:true, details:{status:"uncertain",runId:state.runId,nativeCallId:call.id,nativeTaskId:api.taskId,toolId:call.name,reason:"Unsafe tool execution interrupted; reconcile effects before retry."}};
+        }
         return undefined;
       },
     }),
   ];
 
-  const project = () => defineExtension({
+  const project = (offered = state.toolExposure?.exposedTools ?? []) => {
+    offeredSchemas = new Set(offered);
+    return defineExtension({
     name: "mira.governed-main",
     hooks,
     tools: (state.toolExposure?.toolMeta ?? []).filter(meta => allowed(meta.toolId)).map(meta => {
-      const ready = state.toolExposure!.exposedTools.includes(meta.toolId) && Boolean(meta.inputSchema);
+      const ready = offeredSchemas.has(meta.toolId) && Boolean(meta.inputSchema);
       return defineTool({
         name: meta.toolId,
         description: meta.description + (ready ? "" : " Metadata only. Call with {} to disclose its schema; this does not execute the tool."),
@@ -69,7 +81,9 @@ export function createDurableGovernance(state: AgentNodeState, emit?: EmitAgentE
             // in this same batch cannot turn this call into an invocation.
             result = { status: "disclosed", text: "Schema disclosed for the next model request. No tool executed.", stop: false };
           } else {
-            result = await executeGovernedNativeAction(state, { toolId: meta.toolId, args: args as Record<string, unknown> }, emit, "reject");
+            result = durableApproval && ready
+              ? await executeGatedTool(state, meta.toolId, args as Record<string, unknown>, api, context, emit)
+              : await executeGovernedNativeAction(state, { toolId: meta.toolId, args: args as Record<string, unknown> }, emit, "reject");
           }
           if (result.stop) stopped = true;
           const execution = result.frozenCallId
@@ -100,7 +114,8 @@ export function createDurableGovernance(state: AgentNodeState, emit?: EmitAgentE
       }) satisfies ToolRegistration;
     }),
   });
-  const extension = project();
+  };
+  const extension = project(initialOffered);
   registry.install(extension);
-  return { registry, extension, requestCount: () => requests, stopped: () => stopped };
+  return { registry, extension, requestCount: () => requests, stopped: () => stopped, stop: () => { stopped = true; } };
 }
