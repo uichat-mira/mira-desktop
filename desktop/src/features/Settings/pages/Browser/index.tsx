@@ -55,48 +55,57 @@ export default function BrowserSettings() {
     const [result,policy] = await Promise.all([readDesktopBrowserSettings(),get<{mode:ApprovalMode}>("/account/browser-policy")]);
     adopt(result.proxy, result.hasLiveTabs);setApproval(policy.mode);
   };
-  return <SettingsPageLayout miniTitle="Browser" title={t(key + "title")} description={t(key + "description")} contentMode="flow">
-    <div className="max-w-3xl space-y-4">
+  return <SettingsPageLayout miniTitle="Reach" title={t(key + "title")} description={t(key + "description")} contentMode="flow" contentClassName="space-y-4 pt-6">
       {!available && <SettingsNotice tone="danger">{t(key + "unavailable")}</SettingsNotice>}
       {notice && <SettingsNotice tone={notice.error ? "danger" : "success"}>{notice.text}</SettingsNotice>}
-      <SectionCard title={t(key + "behavior")} icon={<Bot className="h-4 w-4" />}>
-        <div className="space-y-3 p-4">
-          <Select label={t(key+"approvalLabel")} value={approval??""} disabled={!approval||busy||!available}
-            options={["auto","confirm","observe"].map(value=>({value,label:t(key+"approvalMode."+value)}))}
-            onChange={value=>void run(async()=>{
-              const result=await put<{mode:ApprovalMode}>("/account/browser-policy",{mode:value});
-              setApproval(result.mode);setNotice({error:false,text:t(key+"approvalSaved")});
-            })} />
-          {approval&&<p className="text-xs leading-relaxed text-text-secondary">{t(key+"approvalHint."+approval)}</p>}
-          <p className="text-xs text-text-secondary">{t(key+"approvalScope")}</p>
-        </div>
-      </SectionCard>
-      <SectionCard title={t(key + "network")} icon={<Globe className="h-4 w-4" />}>
-        <div className="space-y-3 p-4">
-          <Select label={t(key + "proxy")} value={mode} disabled={!saved || busy || !available}
-            onChange={value => setMode(value as BrowserProxy["mode"])}
-            options={["system", "direct", "http", "socks5"].map(value => ({ value, label: t(key + "proxyMode." + value) }))} />
-          {custom && <div className="grid grid-cols-[minmax(0,1fr)_110px] gap-3">
-            <TextInput label={t(key + "host")} value={host} onChange={setHost} disabled={busy || !saved} />
-            <TextInput label={t(key + "port")} value={port} onChange={setPort} disabled={busy || !saved} />
-          </div>}
-          <p className="text-xs leading-relaxed text-text-secondary">{t(key + "proxyHint")}</p>
-          {hasTabs && <p className="text-xs text-text-secondary">{t(key + "tabsHint")}</p>}
-          <div className="flex justify-end gap-2">
-            <Button variant="outline" size="sm" disabled={busy || !available} onClick={() => void run(refresh)}>{t(key + "refresh")}</Button>
-            <Button variant="primary" size="sm" disabled={!saved || busy || !valid || !changed} onClick={() => void run(async () => {
-              let result;
-              try { result = await updateDesktopBrowserProxy(desired); }
-              catch (error) {
-                // The desired policy may already be saved even if native apply failed.
-                // Reload the canonical persisted value so the user can correct it.
-                await refresh().catch(() => {});
-                throw error;
-              }
-              adopt(result.proxy, result.hasLiveTabs);
-              setNotice({ error: false, text: t(key + "saved") });
-            })}>{t(key + "save")}</Button>
+      <SectionCard title={t(key + "behavior")} icon={<Bot className="h-4 w-4" />} divided>
+        <SectionCardRow>
+          <div className="min-w-0">
+            <div className="text-sm font-medium text-text-primary">{t(key + "approvalLabel")}</div>
+            {approval && <p className="mt-0.5 text-xs leading-5 text-text-secondary">{t(key + "approvalHint." + approval)}</p>}
+            <p className="mt-0.5 text-xs leading-5 text-text-secondary">{t(key + "approvalScope")}</p>
           </div>
+          <div className="w-full max-w-[190px] shrink-0" role="group" aria-label={t(key + "approvalLabel")}>
+            <Select compact value={approval ?? ""} disabled={!approval || busy || !available}
+              options={["auto", "confirm", "observe"].map(value => ({ value, label: t(key + "approvalMode." + value) }))}
+              onChange={value => void run(async () => {
+                const result = await put<{mode: ApprovalMode}>("/account/browser-policy", { mode: value });
+                setApproval(result.mode); setNotice({ error: false, text: t(key + "approvalSaved") });
+              })} />
+          </div>
+        </SectionCardRow>
+      </SectionCard>
+      <SectionCard title={t(key + "network")} icon={<Globe className="h-4 w-4" />} divided>
+        <SectionCardRow>
+          <div className="min-w-0">
+            <div className="text-sm font-medium text-text-primary">{t(key + "proxy")}</div>
+            <p className="mt-0.5 text-xs leading-5 text-text-secondary">{t(key + "proxyHint")}</p>
+            {hasTabs && <p className="mt-0.5 text-xs leading-5 text-text-secondary">{t(key + "tabsHint")}</p>}
+          </div>
+          <div className="w-full max-w-[190px] shrink-0" role="group" aria-label={t(key + "proxy")}>
+            <Select compact value={mode} disabled={!saved || busy || !available}
+              onChange={value => setMode(value as BrowserProxy["mode"])}
+              options={["system", "direct", "http", "socks5"].map(value => ({ value, label: t(key + "proxyMode." + value) }))} />
+          </div>
+        </SectionCardRow>
+        {custom && <div className="grid grid-cols-[minmax(0,1fr)_110px] gap-3 px-4 py-3">
+          <TextInput label={t(key + "host")} value={host} onChange={setHost} disabled={busy || !saved} />
+          <TextInput label={t(key + "port")} value={port} onChange={setPort} disabled={busy || !saved} />
+        </div>}
+        <div className="flex justify-end gap-2 px-4 py-3">
+          <Button variant="outline" size="sm" disabled={busy || !available} onClick={() => void run(refresh)}>{t(key + "refresh")}</Button>
+          <Button variant="primary" size="sm" disabled={!saved || busy || !valid || !changed} onClick={() => void run(async () => {
+            let result;
+            try { result = await updateDesktopBrowserProxy(desired); }
+            catch (error) {
+              // The desired policy may already be saved even if native apply failed.
+              // Reload the canonical persisted value so the user can correct it.
+              await refresh().catch(() => {});
+              throw error;
+            }
+            adopt(result.proxy, result.hasLiveTabs);
+            setNotice({ error: false, text: t(key + "saved") });
+          })}>{t(key + "save")}</Button>
         </div>
       </SectionCard>
       <SectionCard title={t(key + "data")} icon={<Database className="h-4 w-4" />} divided>
@@ -118,6 +127,5 @@ export default function BrowserSettings() {
         </SectionCardRow>
       </SectionCard>
       <p className="text-xs text-text-tertiary">{t(key + "profileHint")}</p>
-    </div>
   </SettingsPageLayout>;
 }

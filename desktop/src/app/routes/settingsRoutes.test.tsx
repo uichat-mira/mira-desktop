@@ -71,9 +71,10 @@ function NavigationProbe() {
 }
 
 describe("settings routes", () => {
-  it("exposes the browser as a first-level settings destination", () => {
+  it("exposes Reach under integrations as a first-level settings destination", () => {
     render(<MemoryRouter><NavigationProbe /></MemoryRouter>);
-    expect(screen.getByText("settings.navigation.browser:/settings/browser:basic:25:exact:false")).toBeInTheDocument();
+    expect(screen.getByText("settings.navigation.browser:/settings/browser:integration:10:exact:false")).toBeInTheDocument();
+    expect(screen.getByText("settings.navigation.enterpriseIntegrations:/settings/integrations:integration:20:exact:false")).toBeInTheDocument();
     const router=createMemoryRouter([{path:"/settings",children:settingsRoutes}],{initialEntries:["/settings/browser"]});
     render(<RouterProvider router={router} />);
     expect(screen.getByTestId("browser-settings-page")).toBeInTheDocument();

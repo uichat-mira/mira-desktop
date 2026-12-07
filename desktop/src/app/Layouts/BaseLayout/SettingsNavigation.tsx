@@ -25,10 +25,11 @@ export function SettingsNavigation() {
     basic: t("settings.navigation.basicConfig"),
     knowledge: t("settings.navigation.knowledgeGroup"),
     app: t("settings.navigation.appGroup"),
+    integration: t("settings.navigation.integrationGroup"),
     other: t("settings.navigation.otherGroup"),
   };
 
-  const orderedGroups: SettingsNavGroup[] = ["general", "basic", "knowledge", "app", "other"];
+  const orderedGroups: SettingsNavGroup[] = ["general", "basic", "knowledge", "app", "integration", "other"];
 
   return (
     <div className="flex min-h-0 flex-1 flex-col">

@@ -35,17 +35,23 @@ Related:
 
 ## 当前命令
 
-Electron Windows release：
+当前宿主平台自动选择 Windows x64、macOS Intel 或 Apple Silicon：
 
 ```bash
-pnpm package:electron:win
+pnpm build
+```
+
+显式 Windows release：
+
+```bash
+pnpm build win
 ```
 
 macOS release：
 
 ```bash
-pnpm package:electron:mac       # Intel x64
-pnpm package:electron:mac-arm64 # Apple Silicon
+pnpm build mac       # Intel x64
+pnpm build mac-arm64 # Apple Silicon
 ```
 
 macOS 打包要求宿主 Node 的平台与架构匹配目标（darwin/x64 或 darwin/arm64）；不支持混合架构或交叉打包，错误目标在 staging 前直接失败。
@@ -53,7 +59,7 @@ macOS 打包要求宿主 Node 的平台与架构匹配目标（darwin/x64 或 da
 清理临时构建产物：
 
 ```bash
-pnpm clean:artifacts
+pnpm clean
 ```
 
 同步版本号：
@@ -61,6 +67,8 @@ pnpm clean:artifacts
 ```bash
 pnpm version:sync
 ```
+
+`packages/deepagents-spike` 是保留研究证据的历史实验包，不再参与产品 workspace 安装、递归 typecheck 或构建；原始实验代码与报告保留在原路径。需要复现原实验时使用对应历史提交及其锁文件。
 
 ## Electron 原生模块封装边界
 
@@ -253,9 +261,11 @@ win
 windows
 mac
 macos
+mac-arm64
+macos-arm64
 ```
 
-未知平台会直接失败，不再静默回退到 Windows 包。
+未指定目标时自动识别宿主平台与架构；未知平台会直接失败，不再静默回退到 Windows 包。
 
 Electron staged app 位于：
 
@@ -307,7 +317,7 @@ pnpm --dir mira-clipper-ext prod
 
 `dev` 保持 Windows 开发流程：先构建 `MiraWebBridgeHost.exe`，再打包开发版扩展。`dev:extension` 只打包开发版 CRX，不构建 Native Host；它仍要求有效的开发签名密钥。macOS Electron Core 开发命令不自动执行扩展打包，Native Messaging 在对应平台实现完成前保持明确不可用。
 
-`pnpm dev:electron:mac` 会在启动前执行 `scripts/prepare-electron-macos-dev.mjs`。该脚本只在 Darwin 上为 npm 下载的 `Electron.app` 补本机 ad-hoc 开发签名，用于通过本地 Gatekeeper 执行检查；它不会进入 release payload，也不能替代正式包的 Developer ID 签名、公证与 staple。
+macOS 上的 `pnpm dev` 会在启动前执行 `scripts/prepare-electron-macos-dev.mjs`。该脚本只在 Darwin 上为 npm 下载的 `Electron.app` 补本机 ad-hoc 开发签名，用于通过本地 Gatekeeper 执行检查；它不会进入 release payload，也不能替代正式包的 Developer ID 签名、公证与 staple。
 
 随后执行的 `scripts/prepare-node-pty-macos-dev.mjs` 只恢复当前 `darwin-${arch}` node-pty `spawn-helper` 的执行位，用于修复上游 npm 包权限缺失导致的 `posix_spawnp failed`。它不读取或修改 `win32-*` 预构建目录；正式 macOS payload 仍需在 staging 阶段独立验证文件模式。
 
@@ -575,8 +585,8 @@ scripts/generate-dev-coverage.js
 
 规则如下：
 
-1. 默认优先复用已有的 `desktop/test-report` 和 `server/test-report`。
-2. 如果官方报告缺失，则自动补跑一次完整测试并生成它们。
+1. `pnpm dev` 自动识别 Windows/macOS，只同步已有的 `desktop/test-report` 和 `server/test-report`。
+2. 如果官方报告缺失，仅创建静态目录并明确提示；不运行全量测试，也不阻塞启动。
 3. 只把官方 JSON 同步到：
 
    ```text
@@ -587,10 +597,10 @@ scripts/generate-dev-coverage.js
 4. 日常单独执行 `vitest` 不会修改官方报告目录，除非显式运行：
 
    ```bash
-   node scripts/generate-dev-coverage.js --test
+   pnpm test:report
    ```
 
-5. `pnpm dev:electron:win` 启动前只会同步官方报告，因此开发页看到的是上一次完整测试留下的稳定轨迹。
+5. `pnpm test:report` 显式生成并同步真实完整报告；已启动的开发环境可以刷新页面读取新报告。没有报告时显示暂无报告，不使用伪造数据。正式打包和 Release Factory 的验证规则不变。
 
 ## Vitest 失败时的覆盖率策略
 
@@ -627,14 +637,14 @@ release/v<version>_<YYYYMMDD>_<HHMMSS>/electron/
 覆盖保留数量：
 
 ```bash
-RELEASE_KEEP_COUNT=5 pnpm package:electron:win
+RELEASE_KEEP_COUNT=5 pnpm build win
 ```
 
 PowerShell：
 
 ```powershell
 $env:RELEASE_KEEP_COUNT=5
-pnpm package:electron:win
+pnpm build win
 ```
 
 旧目录被 Windows 锁定时，清理应跳过该目录，不让 release 构建失败。
@@ -654,7 +664,7 @@ Electron 另有独立的 Intel 与 Apple Silicon macOS CI / GitHub Release 路�
 
 其余边界：
 
-- 根命令暴露 `package:electron:win`、`package:electron:mac` 与 `package:electron:mac-arm64`；CI 也可直接调用对应的 `build-dist.js` 参数；
+- 根命令 `pnpm build` 自动选择当前宿主平台及架构；显式 `pnpm build win`、`pnpm build mac`、`pnpm build mac-arm64` 与 CI 的 `build-dist.js` 参数等价；
 - `build-dist.js` 接受 `win/windows/mac/macos/mac-arm64/macos-arm64`，未知平台直接失败。
 
 ## 改造优先级

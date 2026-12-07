@@ -37,6 +37,7 @@ export type SettingsNavGroup =
   | "basic"
   | "knowledge"
   | "app"
+  | "integration"
   | "other";
 
 export type SettingsNavMatchMode = "exact" | "prefix";
@@ -160,7 +161,7 @@ const settingsRouteTree: SettingsRouteConfig[] = [
     nav: {
       labelKey: "settings.navigation.enterpriseIntegrations",
       icon: ShieldCheck,
-      group: "app",
+      group: "integration",
       order: 20,
     },
   },
@@ -172,7 +173,7 @@ const settingsRouteTree: SettingsRouteConfig[] = [
   {
     path: "browser",
     element: <BrowserSettings />,
-    nav: { labelKey: "settings.navigation.browser", icon: Globe, group: "basic", order: 25 },
+    nav: { labelKey: "settings.navigation.browser", icon: Globe, group: "integration", order: 10 },
   },
 ];
 

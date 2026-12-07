@@ -54,8 +54,8 @@ const settingsPending = {
       approvalHint: {"auto": "Act within the task without confirming each interaction.", "confirm": "Observe freely; confirm each page interaction before execution.", "observe": "Read pages entrusted to Mira, without performing page actions."},
       approvalSaved: "Browser action policy saved.",
       approvalScope: "Applies to built-in, Managed and Attached browsers. Human handoff and other tool permissions remain unchanged.",
-      "title": "Chujie Browser",
-      "description": "Manage Mira's web workspace",
+      "title": "Reach",
+      "description": "Manage Reach, Mira's web workspace",
       "behavior": "Browser behavior",
       "autonomy": "Mira autonomous browsing",
       "autonomyHint": "Browser actions follow the current automatic policy. Switch an individual tab to human control from its toolbar.",
@@ -85,13 +85,13 @@ const settingsPending = {
       "cacheCleared": "Browser cache cleared.",
       "dataCleared": "Website data cleared.",
       "clearFailed": "Website data may not have been fully cleared. Retry.",
-      "unavailable": "The built-in browser is only available in the Electron desktop app.",
-      "loadFailed": "Could not load browser settings. Sign in again or refresh status.",
+      "unavailable": "Reach is only available in the Electron desktop app.",
+      "loadFailed": "Could not load Reach settings. Sign in again or refresh status.",
       "operationFailed": "Browser operation failed.",
       "profileHint": "Website data and proxy settings are isolated by local Mira account and are not synced across devices."
     },
     navigation: {
-      browser: "Browser",
+      browser: "Reach",
       general: "General",
       personalization: "Personalization",
       tailscaleRemoteAccess: "Tailscale Remote Access",
@@ -110,6 +110,7 @@ const settingsPending = {
       basicConfig: "Basic Config",
       knowledgeGroup: "Knowledge & Evaluation",
       appGroup: "App",
+      integrationGroup: "Integrations",
       otherGroup: "Other",
     },
     personalization: {
@@ -2136,14 +2137,14 @@ const settingsPending = {
         description: "Run and inspect frontend debug test cases.",
         reportTitle: "Frontend Test Report",
         reportNotAvailable:
-          "Coverage report is not available. Run pnpm test:coverage first.",
+          "Test report is not available. Run pnpm test:report from the project root.",
         openFullReport: "Open full report",
       },
       serverTests: {
         title: "Server Tests",
         description: "Run and inspect server-side debug test cases.",
         reportTitle: "Server Test Report",
-        reportNotAvailable: "Coverage report is not available. Run pnpm test:coverage first.",
+        reportNotAvailable: "Test report is not available. Run pnpm test:report from the project root.",
         openFullReport: "Open full report",
       },
       testResults: {

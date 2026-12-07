@@ -11,8 +11,7 @@
   },
   "scripts": {
     "start": "electron .",
-    "dev": "node dev-launcher.cjs",
-    "build": "echo 'Electron packaging is handled by the root package:electron:win script'"
+    "dev": "node dev-launcher.cjs"
   },
   "devDependencies": {
     "concurrently": "^9.0.1",

@@ -7,6 +7,7 @@ const path = require("node:path");
 const {
   buildBackendEnv,
   buildElectronEnv,
+  developmentPreparationCommands,
   findAvailableTcpPort,
   mergeNoProxy,
   resolveShellCommand,
@@ -20,6 +21,19 @@ const {
 
 const createTempRoot = () =>
   fs.mkdtempSync(path.join(os.tmpdir(), "mira-electron-launcher-"));
+
+test("standard development prepares only the current platform without running full tests", () => {
+  assert.deepEqual(developmentPreparationCommands("win32"), [
+    "node scripts/generate-dev-coverage.js",
+    "pnpm --dir mira-clipper-ext dev",
+  ]);
+  assert.deepEqual(developmentPreparationCommands("darwin"), [
+    "node scripts/generate-dev-coverage.js",
+    "node scripts/prepare-electron-macos-dev.mjs",
+    "node scripts/prepare-node-pty-macos-dev.mjs",
+  ]);
+  assert.throws(() => developmentPreparationCommands("linux"), /not supported/);
+});
 
 test("POSIX child commands inherit the current PATH without a login shell", () => {
   assert.deepEqual(resolveShellCommand("pnpm dev", "darwin"), {

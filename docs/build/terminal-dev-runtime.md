@@ -123,7 +123,7 @@ pnpm smoke:terminal-runtime:staged
 完整 Electron Installer 只在 Release Gate、CI 或人工明确批准后执行：
 
 ```bash
-pnpm package:electron:win
+pnpm build win
 ```
 
 ## 2026-07-22 体积记录

@@ -75,7 +75,7 @@ describe("Browser Workbench product integration", () => {
       </StrictMode>,
     );
     act(() => runtime.setAuxiliaryVisible(true));
-    fireEvent.click(screen.getByRole("button", { name: "打开 浏览器" }));
+    fireEvent.click(screen.getByRole("button", { name: "打开 触界" }));
     const firstId = runtime.active()!.id;
     const firstSession = runtime.getActiveSessionId();
     const address = await screen.findByRole("textbox", { name: "网址" });
@@ -263,7 +263,7 @@ describe("Browser Workbench product integration", () => {
     const runtime = new WorkbenchRuntime();
     registerBrowserWorkbench(runtime, false);
     render(<WorkbenchHomeSurface runtime={runtime} />);
-    fireEvent.click(screen.getByRole("button", { name: "打开 浏览器" }));
+    fireEvent.click(screen.getByRole("button", { name: "打开 触界" }));
     const state = runtime.store.getState();
     const instance = state.instances[state.auxiliaryGroup.activeSurfaceId!];
     expect(instance.nativeSurface).toBe(false);
@@ -272,6 +272,6 @@ describe("Browser Workbench product integration", () => {
       owner: { sessionId: state.activeSessionId, instanceId: instance.id, occurrenceId: instance.occurrenceId },
       instance, active: true, close: () => {}, focus: () => {},
     }));
-    expect(screen.getByText("仅 Electron 桌面端支持内置浏览器。")).toBeInTheDocument();
+    expect(screen.getByText("仅 Electron 桌面端支持触界。")).toBeInTheDocument();
   });
 });
