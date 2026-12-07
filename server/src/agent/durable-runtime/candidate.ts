@@ -63,12 +63,12 @@ export async function openPreparedDurableMain(
     throw new Error("Canonical capability preparation did not produce a fresh governed scope.");
   }
   if (isAgentRunCancellationRequested(input.runId, input.runControlLeaseId)) throw new Error("Run cancelled.");
-  if (options.child && (!binding.childModel || options.approval)) {
-    throw new Error("Child candidate requires agentTask binding; joint persistent approval is not yet supported.");
+  if (options.child && !binding.childModel) {
+    throw new Error("Child candidate requires an explicit agentTask binding.");
   }
   const registry = createRegistry();
   const delegation = options.child && binding.childModel ? createDurableDelegation({
-    parent: state, registry, model: binding.childModel, maxTurns: options.maxTurns,
+    parent: state, registry, model: binding.childModel, maxTurns: options.maxTurns, durableApproval: Boolean(options.approval),
   }) : undefined;
   const governance = createDurableGovernance(state, input.onExecutionNode, Boolean(options.approval), undefined, registry,
     { delegation: delegation?.tool });
@@ -98,8 +98,9 @@ export async function openPreparedDurableMain(
     const entries = (await conversation.context(ctx)).entries;
     if (options.approval === "resume") {
       const manifest = entries.find(e => e.kind === scopeKind)?.data as unknown as
-        { requestHash:string; maxTurns:number; eligible:string[]; offered:string[]; visible:string[] } | undefined;
-      if (!manifest || manifest.requestHash !== requestHash || manifest.maxTurns !== options.maxTurns)
+        { requestHash:string; maxTurns:number; eligible:string[]; offered:string[]; visible:string[]; childModelHash?:string } | undefined;
+      if (!manifest || manifest.requestHash !== requestHash || manifest.maxTurns !== options.maxTurns ||
+          manifest.childModelHash !== (options.child ? createInvocationInputHash(binding.childModel!) : undefined))
         throw new Error("Durable approval scope or request binding mismatch.");
       const view = state.toolExposure;
       const eligible = (view.eligibleTools ?? []).filter(id => manifest.eligible.includes(id));
@@ -114,7 +115,7 @@ export async function openPreparedDurableMain(
         }
       }
       const inspection = await session.harness.inspect(ctx);
-      const activeToolBatch = inspection.tasks.some(t => t.record.kind === "pi.tool");
+      const activeToolBatch = inspection.tasks.some(t => t.record.kind === "pi.tool" && t.record.conversationId === conversation.id);
       state.toolExposure = {
         ...view, eligibleTools: eligible, exposedTools: [...disclosed].filter(id => meta.some(m => m.toolId === id)),
         toolMeta: meta.map(m => {
@@ -123,11 +124,12 @@ export async function openPreparedDurableMain(
         }),
       };
       activeGovernance = createDurableGovernance(state, input.onExecutionNode, true,
-        activeToolBatch ? [...beforeLatestBatch] : [...disclosed], governance.registry);
+        activeToolBatch ? [...beforeLatestBatch] : [...disclosed], governance.registry,{delegation:delegation?.tool});
       // The original registry belongs to the open Harness. Install the
       // reconstructed projection before enabling scheduling.
       governance.registry.install(activeGovernance.extension);
       if (entries.some(isUncertainToolResult)) activeGovernance.stop();
+      if(delegation)await delegation.restore(session.harness,conversation.id,ctx);
       const original = await conversation.commit(tx => tx.submissionByRequest(conversation.id, input.runId), ctx);
       if (!original) throw new Error("Original Durable submission is missing.");
       const handle = await session.harness.submission(original.id, ctx);
@@ -146,6 +148,7 @@ export async function openPreparedDurableMain(
       await (await conversation.submit({type:"write",entry:{kind:scopeKind,data:{
         requestHash, maxTurns:options.maxTurns, eligible:view.eligibleTools ?? [],
         offered:view.exposedTools, visible:view.toolMeta.map(m => m.toolId),
+        ...(options.child?{childModelHash:createInvocationInputHash(binding.childModel!)}:{}),
       } as JsonValue}},ctx)).wait(ctx);
     }
     // Prior user/assistant text is passive native context, not additional model calls.
@@ -195,13 +198,13 @@ export async function openPreparedDurableMain(
     };
     return {
       conversationId: conversation.id, submissionId: submission.id,
-      pending: () => listDurableApprovals(session.harness, owner, conversation.id),
+      pending: () => listDurableApprovals(session.harness, owner, conversation.id, Boolean(options.child && options.approval)),
       decide: async (actor:number, request:DurableApprovalIdentity, allow:boolean) => {
         if (closed || cancelled || signal.aborted) return "not_pending" as const;
         if (actor !== owner.userId ||
             request.runId !== owner.runId || request.threadId !== owner.threadId)
           throw new Error("Approval owner identity mismatch.");
-        return resolveDurableApproval(session.harness, actor, request, allow, conversation.id);
+        return resolveDurableApproval(session.harness, actor, request, allow, conversation.id, Boolean(options.child && options.approval));
       },
       cancel: async () => { cancelled = true; await conversation.abort(ctx); },
       wait, close,
@@ -221,5 +224,5 @@ export async function runPreparedDurableMain(
 }
 
 export function openConfiguredDurableApprovalMain(input:AgentGraphInput, options:CandidateOptions & {approval:"start"|"resume"}) {
-  return openPreparedDurableMain(input,options,resolveDurableMainModel(),basePrepareContextNode);
+  return openPreparedDurableMain(input,options,resolveDurableMainModel(options.child),basePrepareContextNode);
 }

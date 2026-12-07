@@ -23,7 +23,9 @@ import { createAgentGoal } from "../nodes/goal-plan";
 import { openPreparedDurableMain } from "./candidate";
 import type { NativeLoopConnection } from "../native-loop/engine";
 import { openDurableCandidate } from "./session";
+import { ToolResultEntry } from "@earendil-works/pi-durable";
 import type { AgentToolExposureState } from "../types";
+import { registerToolRuntimeReadiness, unregisterToolRuntimeReadiness } from "@/harness/runtime-readiness";
 
 let root: string;
 const priorDb = process.env.DATABASE_URL;
@@ -47,6 +49,7 @@ beforeEach(() => {
   tools.forEach(tool => registerTool(tool));
 });
 afterEach(() => {
+  unregisterToolRuntimeReadiness("edit");
   configureAgentRunPersistence(undefined); agentRunStore.clear();
   resetDatabaseClients(); clearHarnessInvocations(); clearHarnessRegistry();
   if (priorDb === undefined) delete process.env.DATABASE_URL;
@@ -70,7 +73,7 @@ const turn = (...calls: ReturnType<typeof call>[]) => fauxAssistantMessage(calls
 
 const task = {goal:"Read note.txt",acceptanceCriteria:["Return exact contents"]};
 type Responses=Parameters<ReturnType<typeof fauxProvider>["setResponses"]>[0];
-async function fixture(view:AgentToolExposureState, parentResponses:Responses, childResponses:Responses) {
+async function fixture(view:AgentToolExposureState, parentResponses:Responses, childResponses:Responses,approval?:"start"|"resume") {
   const main=fauxProvider({provider:"fixture-llm"});
   const child=fauxProvider({provider:"fixture-agentTask"});
   const models=createModels();models.setProvider(main.provider);models.setProvider(child.provider);
@@ -85,9 +88,10 @@ async function fixture(view:AgentToolExposureState, parentResponses:Responses, c
   agentRunStore.update(owner.id,{status:"running"});
   const lease=startAgentRunControlLease(owner.id);
   const storageRoot=path.join(root,"durable");
-  const handle=await openPreparedDurableMain({runId:owner.id,runControlLeaseId:lease.leaseId,userId:1,threadId:thread.id,goal,messages,workspaceRoot:root},
-    {storageRoot,maxTurns:8,child:true},{models,model,sourceModel,childModel},async()=>({toolExposure:view}));
-  return {handle,owner,lease,models,model,storageRoot};
+  const open=(approval?:"start"|"resume")=>openPreparedDurableMain({runId:owner.id,runControlLeaseId:lease.leaseId,userId:1,threadId:thread.id,goal,messages,workspaceRoot:root},
+    {storageRoot,maxTurns:8,child:true,approval},{models,model,sourceModel,childModel},async()=>({toolExposure:view}));
+  const handle=await open(approval);
+  return {handle,open,owner,lease,models,model,storageRoot};
 }
 async function run(view:AgentToolExposureState,parentResponses:Responses,childResponses:Responses,cancelWhen?:Promise<void>) {
   const f=await fixture(view,parentResponses,childResponses);
@@ -182,4 +186,121 @@ test("cancel running Child through Parent abort without orphan tasks",async()=>{
   expect(r.children).toHaveLength(1);
   expect(r.tasks).toHaveLength(0);
   expect(results(r.childEntries[0]).filter(m=>!m.isError)).toHaveLength(0);
+},20000);
+
+
+const editArgs={path:"note.txt",edits:[{oldText:marker,newText:"APPROVED"}]};
+async function pendingChild(h:Awaited<ReturnType<typeof openPreparedDurableMain>>, previous?:number) {
+  for(let i=0;i<300;i++){
+    const p=(await h.pending()).find(x=>x.identity.taskId!==previous);
+    if(p)return p;
+    await new Promise(r=>setTimeout(r,10));
+  }
+  throw new Error("Child approval wait not observed");
+}
+test.each(["approve","deny","cancel","duplicate"] as const)("joint native Child approval %s is exact and scoped",async(mode)=>{
+  const f=await fixture(exposure(["edit","read"],["edit","read"]),[
+    turn(call("parent","delegate_task",{goal:"Edit note.txt",acceptanceCriteria:["Exact edit"]})),
+    fauxAssistantMessage("Parent result.")
+  ],[
+    mode==="duplicate"?turn(call("edit-a","edit",editArgs),call("edit-b","edit",editArgs)):turn(call("edit-a","edit",editArgs)),
+    fauxAssistantMessage("Child result.")
+  ],"start");
+  const h=f.handle;
+  try{
+    const p=await pendingChild(h);
+    expect(p.identity.conversationId).not.toBe(h.conversationId);
+    expect(p.approval.input).toEqual(editArgs);
+    expect(fs.readFileSync(path.join(root,"note.txt"),"utf8")).toBe(marker);
+    await expect(h.decide(2,p.identity,true)).rejects.toThrow("owner");
+    expect(await h.decide(1,{...p.identity,conversationId:h.conversationId},true)).toBe("not_pending");
+    expect(await h.decide(1,{...p.identity,nativeCallId:"wrong"},true)).toBe("not_pending");
+    expect(await h.decide(1,{...p.identity,inputHash:"wrong"},true)).toBe("not_pending");
+    if(mode==="cancel") await h.cancel();
+    else {
+      expect(await h.decide(1,p.identity,mode!=="deny")).toBe("delivered");
+      expect(await h.decide(1,p.identity,true)).not.toBe("delivered");
+      if(mode==="duplicate"){
+        const q=await pendingChild(h,p.identity.taskId);
+        expect(q.identity.inputHash).toBe(p.identity.inputHash);
+        expect(q.identity.frozenCallId).not.toBe(p.identity.frozenCallId);
+        expect(q.identity.conversationId).toBe(p.identity.conversationId);
+        expect(await h.decide(1,{...p.identity,taskId:q.identity.taskId},true)).toBe("not_pending");
+        expect(await h.decide(1,q.identity,false)).toBe("delivered");
+      }
+    }
+    const r=await h.wait();
+    expect(await h.decide(1,p.identity,true)).not.toBe("delivered");
+    expect(fs.readFileSync(path.join(root,"note.txt"),"utf8")).toBe(mode==="approve"||mode==="duplicate"?"APPROVED":marker);
+    if(mode==="cancel") expect(r.status).toBe("cancelled");
+    else {
+      const result=results(r.entries)[0];
+      expect(result.isError).toBe(mode==="deny");
+      if(mode!=="deny") expect(result.details).toMatchObject({status:"returned",childConversationId:p.identity.conversationId,evidence:[{nativeTaskId:p.identity.taskId,frozenCallId:p.identity.frozenCallId,inputHash:p.identity.inputHash}]});
+    }
+  }finally{await h.close();finishAgentRunControl(f.owner.id,f.lease.leaseId);}
+},20000);
+
+
+test.each(["approve","deny","revoke","cancel"] as const)("same owned Child restores before %s",async(mode)=>{
+  const f=await fixture(exposure(["edit","read"],["edit","read"]),[
+    turn(call("parent","delegate_task",{goal:"Edit note.txt",acceptanceCriteria:["Exact edit"]})),
+    fauxAssistantMessage("Parent result.")
+  ],[
+    turn(call("read-before","read",{path:"note.txt"})),
+    turn(call("edit-a","edit",editArgs)),
+    fauxAssistantMessage("Child result.")
+  ],"start");
+  let h=f.handle;
+  try{
+    const p=await pendingChild(h);
+    const submission=h.submissionId;
+    expect(fs.readFileSync(path.join(root,"note.txt"),"utf8")).toBe(marker);
+    await h.close();
+    h=await f.open("resume");
+    expect(h.submissionId).toBe(submission);
+    expect(await h.pending()).toEqual([p]);
+    if(mode==="cancel")await h.cancel();
+    else{
+      if(mode==="revoke")registerToolRuntimeReadiness("edit",()=>({state:"unavailable",reason:"Revoked"}));
+      expect(await h.decide(1,p.identity,mode!=="deny")).toBe("delivered");
+      expect(await h.decide(1,p.identity,true)).not.toBe("delivered");
+    }
+    const r=await h.wait();
+    expect(fs.readFileSync(path.join(root,"note.txt"),"utf8")).toBe(mode==="approve"?"APPROVED":marker);
+    if(mode==="cancel")expect(r.status).toBe("cancelled");
+    else{
+      const result=results(r.entries)[0];
+      if(mode==="approve")expect(result.details).toMatchObject({status:"returned",childConversationId:p.identity.conversationId,evidence:expect.arrayContaining([{entryId:expect.any(Number),nativeCallId:"read-before",nativeTaskId:expect.any(Number),toolId:"read",frozenCallId:expect.any(String),invocationId:expect.any(String),inputHash:expect.any(String)},{entryId:expect.any(Number),nativeCallId:"edit-a",nativeTaskId:p.identity.taskId,toolId:"edit",frozenCallId:p.identity.frozenCallId,invocationId:expect.any(String),inputHash:p.identity.inputHash}])});
+      else expect(JSON.stringify(result.details)).not.toContain(p.identity.frozenCallId);
+    }
+  }finally{await h.close();finishAgentRunControl(f.owner.id,f.lease.leaseId);}
+},20000);
+
+
+test("Child native restart-limit without afterTool marker blocks the whole parent run",async()=>{
+  const f=await fixture(exposure(["edit","read"],["edit","read"]),[
+    turn(call("parent","delegate_task",{goal:"Edit note.txt",acceptanceCriteria:["Exact edit"]})),
+    turn(call("later-parent","edit",editArgs)),fauxAssistantMessage("Do not claim success.")
+  ],[
+    turn(call("edit-a","edit",editArgs)),fauxAssistantMessage("Interrupted.")
+  ],"start");
+  let h=f.handle;
+  try{
+    const p=await pendingChild(h);
+    await h.close();
+    const native=await openDurableCandidate({storageRoot:f.storageRoot,owner:{userId:1,runId:f.owner.id},models:f.models,model:f.model});
+    try{
+      await native.harness.commit(tx=>tx.appendEntry(ToolResultEntry,p.identity.conversationId,{
+        data:{diagnostics:[{severity:"error",code:"restart_limit",message:"Native child interrupted too often"}]}
+      }),native.context);
+    }finally{await native.close();}
+    h=await f.open("resume");
+    expect(await h.decide(1,p.identity,true)).toBe("delivered");
+    const r=await h.wait();
+    expect(r.status).toBe("blocked");expect(r.answer).toContain("uncertain");
+    expect(fs.readFileSync(path.join(root,"note.txt"),"utf8")).toBe(marker);
+    expect(r.evidence.toolExecutions).toHaveLength(0);
+    expect(results(r.entries).some(m=>m.isError&&(m.details as {status?:string}|undefined)?.status==="uncertain")).toBe(true);
+  }finally{await h.close();finishAgentRunControl(f.owner.id,f.lease.leaseId);}
 },20000);
