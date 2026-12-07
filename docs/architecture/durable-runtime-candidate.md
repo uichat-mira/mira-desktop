@@ -1,0 +1,41 @@
+---
+status: draft
+owner: agent-runtime
+last_verified: 2026-12-07
+layer: raw-source
+module: Agent
+feature: DurableRuntimeCandidate
+doc_type: implementation-evidence
+canonical: false
+related:
+  - native-main-loop-candidate.md
+  - ../AGENT_CURRENT_TRUTH.md
+---
+
+# Pi Durable 候选运行时底座（AGT-077）
+
+This is the server-only candidate checkpoint for [AGT-077 #559](https://github.com/uichat-mira/mira-desktop/issues/559). The default pi_loop, existing Pi Core candidate, user routes, approval ownership and formal application database are not migrated by this work. The maintainer has chosen Durable as the target; the Pi Core candidate is not a new long-term engine.
+
+## Implemented boundary
+
+- `server/src/agent/durable-runtime/session.ts` opens a real Durable Harness over its native Node SQLite storage. The trusted host supplies a server-owned storage root and authenticated run ownership. Each user/run tuple resolves to its own file; concurrent duplicate opens in the same backend process fail. The storage is not a public path selector. Only one driving process is allowed per Session; concurrent multi-process writers and a production storage placement/migration contract are not claimed.
+- The existing Mira model role resolver supplies the explicitly configured llm binding. `configured-model.ts` projects that binding into the Pi AI 1.8 catalog and in-memory auth, without a second credentials store. A non-secret binding identity selects the native conversation model. An incompatible reopen is rejected rather than restarting a new conversation or silently changing model.
+- `server/src/index.ts` exports one lazy, server-internal candidate entry. The build can include and exercise it without invoking it at default startup or exposing an HTTP endpoint.
+- Pin Durable and Chord to 1.8.0. A pnpm alias selects the matching Pi AI 1.8.0 while the existing Pi Core/AI 1.0.2 path remains untouched. This is a migration isolation boundary, not a permanent dual-model dependency contract; remove the alias and obsolete dependencies when the legacy engine retires. Chord's optional React/esbuild peer warnings need not be resolved by upgrading unrelated frontend dependencies; validate the actual used backend surface.
+- No new loop, intent classifier, lifecycle store, checkpoint system, prompt-specific routing or tools are introduced. Durable owns native Conversation, Submission and Entry. Real tool governance is AGT-078; exact approval persistence is AGT-079. Provider-specific parity, multi-modal input, Child and Skill are not accepted here.
+
+## Original counterexample and repair
+
+The AGT-076 historical POC on Node 26 entered a persistent `pi.generation` retry state after the first request hit `UND_ERR_CONNECT_TIMEOUT` (10s connection timeout). It then timed out waiting for quiescence. Its `onWake: () => {}` replaced the upstream native sleep timer without scheduling a wake. The published 1.8.0 HarnessOptions contract explicitly assigns wake scheduling to the host when onWake is supplied. The new candidate leaves native timers in charge. A deterministic provider transport test exercises a transient model error and the next real Durable generation attempt without polling or a second retry loop. The underlying transient network connection timeout itself has not been attributed to a Node defect; retain the failure as evidence and do not claim every provider/network condition is repaired.
+
+The first source smoke launches accidentally resolved Node 22.23.2 (ABI 127) in the subdirectory despite the repository's Node 26 (ABI 147) native module. They failed at database initialization, before model execution. Direct loading with the repository Node worked. Re-run with the actual Node 26 executable pinned by absolute path and the tsx import hook; verify version in the process. Do not recompile to the wrong ABI. Failures are retained in ignored `.test-artifact/agt-077/`.
+
+## Reproduction and evidence
+
+Research fixtures from AGT-076: `server/scripts/research/pi-durable-poc/`. The original standalone lock and source are versioned; generated SQLite, logs and credentials are never committed.
+
+T2/T3, Mac arm64: `pnpm --dir server exec vitest run src/agent/durable-runtime/session.test.ts`: two tests passed. Actual Durable/SQLite reopens a committed conversation, continues model context with deterministic provider transport, isolates users/runs, refuses duplicate opens and changed binding, and retries a transient error. `pnpm --dir server typecheck` and `pnpm check` passed after installing all workspace dependencies; an earlier filtered-install check failed at missing desktop vitest. Full server/desktop acceptance is separate from these checks.
+
+Explicit paid real-model smoke, source path: in server/, use `DATABASE_URL=file::memory:` and the absolute project Node 26 executable with `--env-file=<authorized-research-env> --import tsx scripts/smoke-durable-main.ts start <unique-run-id>`, then the same command with resume and the same run ID. The fixture config is in-memory with stable non-secret identities; the authorized credential never enters the durable artifact or a Git commit. On 2026-12-07, run agt077-real-1796603496 completed both processes on Node 26.13.1 arm64 ABI 147, PIDs 96928 and 96939, each exit 0. Real deepseek-v4.1-flash repeated a random reference and recovered it on a new input after restart; same conversation ID 1, Entry IDs [7,10] then [7,10,11,14], 266 cumulative provider tokens. Receipts are under `.test-artifact/server/durable-real/agt077-real-1796603496/`. The real initial network error from the prior POC is not reproduced in these two successful calls; this is reachability and persistence evidence, not a reliability rate.
+
+CJS bundle probe and actual `pnpm internal:build:server` completed. Full packaged backend smoke remains required: build mac-arm64 using the repository command, then invoke the packaged `resources/node-runtime/node` on `server/scripts/smoke-durable-bundled.cjs <resources-root> <new-empty-test-artifact-dir>` with the authorized research env. The script starts the actual server.cjs in an isolated in-memory app DB, checks health, configures llm through its existing authenticated API, exercises two native submissions across close/reopen, and checks health again. It does not install the app, modify an existing user's DB or expose the internal candidate over HTTP.

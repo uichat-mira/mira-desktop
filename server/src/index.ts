@@ -119,6 +119,15 @@ import {
 } from "@/forge/runtime/index.js";
 import forgeRoutes from "@/forge/routes/index.js";
 
+// Explicit server-internal candidate entry retained in the bundled backend.
+// No default route or startup path calls this. The legacy runtime is unchanged.
+export async function openConfiguredDurableMainCandidate(
+  input: Parameters<typeof import("@/agent/durable-runtime/configured-model").openConfiguredDurableMain>[0],
+) {
+  const { openConfiguredDurableMain } = await import("@/agent/durable-runtime/configured-model");
+  return openConfiguredDurableMain(input);
+}
+
 const app = Fastify({
   bodyLimit: MAX_UPLOAD_FILE_BYTES,
   logger: getLoggerConfig(),
