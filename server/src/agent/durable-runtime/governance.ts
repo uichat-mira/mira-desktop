@@ -1,6 +1,6 @@
 import {
   createRegistry, defineExtension, defineTool, GenerationTask, ToolTask, hook,
-  ToolResultEntry, type EntryRecord, type Cursor, type ToolRegistration,
+  ToolResultEntry, type EntryRecord, type Cursor, type ToolRegistration, type PromptSection,
 } from "@earendil-works/pi-durable";
 import { getToolImplementation } from "@/harness/registry";
 import { resolveToolRuntimeReadiness } from "@/harness/runtime-readiness";
@@ -32,6 +32,7 @@ export function createDurableGovernance(state: AgentNodeState, emit?: EmitAgentE
   extensionName?: string;
   parentAllows?: (name: string) => boolean;
   delegation?: ToolRegistration;
+  sections?: readonly PromptSection[];
 } = {}) {
   const guardUncertain = durableApproval || Boolean(options.parentAllows || options.delegation);
   let stopped = false;
@@ -102,6 +103,7 @@ export function createDurableGovernance(state: AgentNodeState, emit?: EmitAgentE
     return defineExtension({
     name: options.extensionName ?? "mira.governed-main",
     hooks,
+    sections:options.sections,
     tools: [...(options.delegation ? [options.delegation] : []), ...(state.toolExposure?.toolMeta ?? []).filter(meta => meta.toolId !== options.delegation?.name && allowed(meta.toolId)).map(meta => {
       const ready = offeredSchemas.has(meta.toolId) && Boolean(meta.inputSchema);
       return defineTool({
