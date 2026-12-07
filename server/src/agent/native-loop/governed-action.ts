@@ -17,6 +17,7 @@ export type GovernedNativeActionResult = {
   text: string;
   stop: boolean;
   frozenCallId?: string;
+  inputHash?: string;
 };
 
 /**
@@ -31,6 +32,7 @@ export const executeGovernedNativeAction = async (
   state: AgentNodeState,
   request: { toolId: string; args: Record<string, unknown> },
   emit?: EmitAgentExecutionNode,
+  approvalMode: "pause" | "reject" = "pause",
 ): Promise<GovernedNativeActionResult> => {
   const blocked = (text: string): GovernedNativeActionResult => ({ status: "blocked", text, stop: true });
   const failed = (text: string, stop = false): GovernedNativeActionResult => ({ status: "failed", text, stop });
@@ -62,12 +64,12 @@ export const executeGovernedNativeAction = async (
   if (state.schemaReplanDiagnostics) return failed(state.schemaReplanDiagnostics.schemaError);
   const frozen = normalized.pendingToolCall;
   if (!frozen || !('id' in frozen) || frozen.source !== 'planner' || frozen.status !== 'frozen') return blocked("No canonical frozen invocation was produced.");
-  return executeFrozenNativeAction(state,frozen,emit);
+  return executeFrozenNativeAction(state,frozen,emit,approvalMode);
 };
 
 // Both new calls and explicit approval continuation enter the same existing
 // policy/execution/evidence chain. Never re-normalize into a new invocation ID.
-export const executeFrozenNativeAction = async (state:AgentNodeState,frozen:PendingToolCall,emit?:EmitAgentExecutionNode):Promise<GovernedNativeActionResult>=>{
+export const executeFrozenNativeAction = async (state:AgentNodeState,frozen:PendingToolCall,emit?:EmitAgentExecutionNode,approvalMode: "pause" | "reject" = "pause"):Promise<GovernedNativeActionResult>=>{
   const blocked = (text:string):GovernedNativeActionResult=>({status:"blocked",text,stop:true});
   const failed = (text:string,stop=false):GovernedNativeActionResult=>({status:"failed",text,stop});
   const cancelled=()=>isAgentRunCancellationRequested(state.runId,state.runControlLeaseId)||Boolean(getAgentRunSignal(state.runId,state.runControlLeaseId)?.aborted);
@@ -76,26 +78,36 @@ export const executeFrozenNativeAction = async (state:AgentNodeState,frozen:Pend
   if (cancelled()) return blocked("Run cancelled before policy evaluation.");
   apply(await policyNode(state, emit));
   if (state.pendingApproval) {
+    if (approvalMode === "reject") {
+      state.pendingApproval = undefined;
+      state.pendingToolCall = undefined;
+      return { status: "blocked", text: "Approval required; this candidate cannot approve or resume this invocation.", stop: true, frozenCallId: frozen.id, inputHash: frozen.inputHash };
+    }
     apply(await pauseForApproval(state, emit));
-    return { status: "waiting_approval", text: "Waiting for approval of the frozen invocation.", stop: true, frozenCallId: frozen.id };
+    return { status: "waiting_approval", text: "Waiting for approval of the frozen invocation.", stop: true, frozenCallId: frozen.id, inputHash: frozen.inputHash };
   }
-  if (state.errorMessage || state.policyDecision?.type !== "allow") return failed(state.errorMessage ?? "Policy did not allow the invocation.", true);
-  if (cancelled()) return blocked("Run cancelled before execution.");
+  if (state.errorMessage || state.policyDecision?.type !== "allow") return { ...failed(state.errorMessage ?? "Policy did not allow the invocation.", true), frozenCallId: frozen.id, inputHash: frozen.inputHash };
+  if (cancelled()) return { ...blocked("Run cancelled before execution."), frozenCallId: frozen.id, inputHash: frozen.inputHash };
   apply(await toolNode(state, emit));
   if (state.pendingApproval) {
+    if (approvalMode === "reject") {
+      state.pendingApproval = undefined;
+      state.pendingToolCall = undefined;
+      return { status: "blocked", text: "Approval required; this candidate cannot approve or resume this invocation.", stop: true, frozenCallId: frozen.id, inputHash: frozen.inputHash };
+    }
     apply(await pauseForApproval(state, emit));
-    return { status: "waiting_approval", text: "Waiting for approval of the frozen invocation.", stop: true, frozenCallId: frozen.id };
+    return { status: "waiting_approval", text: "Waiting for approval of the frozen invocation.", stop: true, frozenCallId: frozen.id, inputHash: frozen.inputHash };
   }
   const execution = state.pendingToolExecution;
   if (state.pendingEvidenceObservation || state.pendingToolExecution || state.pendingRetrievalEvidence) {
     apply(await appendPendingEvidence(state, emit));
   }
-  if (state.errorMessage) return { ...failed(state.errorMessage, true), frozenCallId: frozen.id };
-  if (!execution || execution.toolCallId !== frozen.id) return blocked("No evidence-producing invocation result was recorded.");
-  if (execution.status !== "completed") return { ...failed(execution.errorMessage ?? "Tool execution did not complete.", execution.failureKind === "terminal"), frozenCallId: frozen.id };
+  if (state.errorMessage) return { ...failed(state.errorMessage, true), frozenCallId: frozen.id, inputHash: frozen.inputHash };
+  if (!execution || execution.toolCallId !== frozen.id) return { ...blocked("No evidence-producing invocation result was recorded."), frozenCallId: frozen.id, inputHash: frozen.inputHash };
+  if (execution.status !== "completed") return { ...failed(execution.errorMessage ?? "Tool execution did not complete.", execution.failureKind === "terminal"), frozenCallId: frozen.id, inputHash: frozen.inputHash };
   const evidence = getEvidencePayload(state);
   const index = evidence.toolExecutions.findIndex(item => item.toolCallId === frozen.id);
-  if (index < 0) return blocked("Tool completed without committed evidence.");
+  if (index < 0) return { ...blocked("Tool completed without committed evidence."), frozenCallId: frozen.id, inputHash: frozen.inputHash };
   const projected = execution as typeof execution & { llmContent?: Parameters<typeof getHarnessLlmContentText>[0] };
-  return { status: "completed", text: `Evidence ref: tool:${index}\n${getHarnessLlmContentText(projected.llmContent) || JSON.stringify(execution.summary ?? {status: execution.status})}`, stop: false, frozenCallId: frozen.id };
+  return { status: "completed", text: `Evidence ref: tool:${index}\n${getHarnessLlmContentText(projected.llmContent) || JSON.stringify(execution.summary ?? {status: execution.status})}`, stop: false, frozenCallId: frozen.id, inputHash: frozen.inputHash };
 };

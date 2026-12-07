@@ -17,6 +17,7 @@ export async function openDurableCandidate(input: {
   owner: DurableCandidateOwner;
   model: ModelRef;
   models: HarnessOptions["models"];
+  registry?: HarnessOptions["registry"];
   settings?: HarnessOptions["settings"];
   onReport?: HarnessOptions["onReport"];
 }) {
@@ -45,7 +46,7 @@ export async function openDurableCandidate(input: {
     storage = await openNodeSqliteStorage(file);
     harness = await Harness.open(storage, {
       models: input.models,
-      registry: createRegistry(),
+      registry: input.registry ?? createRegistry(),
       settings: input.settings,
       onReport: input.onReport,
       // Keep Durable's native timer-based wake scheduling. A no-op onWake

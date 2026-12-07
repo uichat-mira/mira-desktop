@@ -54,7 +54,7 @@ export function resolveDurableMainModel() {
       },
     } },
   }));
-  return { models, model: { provider, modelId: model.id } };
+  return { models, model: { provider, modelId: model.id }, sourceModel: source };
 }
 
 /** Not reachable from the default product runtime or an HTTP route. */
