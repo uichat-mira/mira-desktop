@@ -1,4 +1,4 @@
-import { defineSignal, type Harness, type HookApi, type TaskId, type ConversationId, type ToolHookCall, type ToolExecutionApi } from "@earendil-works/pi-durable";
+import { defineSignal, SubmissionSettled, type Harness, type HookApi, type TaskId, type ConversationId, type ToolHookCall, type ToolExecutionApi, type Tx, type EntryId } from "@earendil-works/pi-durable";
 import { BACKGROUND_CONTEXT as ctx, type Context } from "@earendil-works/chord/context";
 import { obj, bool } from "@earendil-works/pi-schema";
 import type { JsonValue } from "@earendil-works/chord/json";
@@ -11,6 +11,7 @@ import { normalizeAndFreezeToolCall, policyNode } from "../nodes";
 import type { AgentNodeState, EmitAgentExecutionNode } from "../node-runtime";
 import type { AgentApprovalRequest, PendingToolCall } from "../types";
 import { agentRunStore } from "../run-store";
+import { GENERIC_TASK_DELEGATE_TOOL_ID } from "../delegation/contract";
 import { executeFrozenNativeAction } from "../native-loop/governed-action";
 
 const approvalSignal = defineSignal({ name: "mira.main.approval", version: 1, schema: obj({ allow: bool() }) });
@@ -107,23 +108,52 @@ export async function executeGatedTool(state:AgentNodeState, name:string,args:Re
   finally { state.approvedInvocations = []; }
 }
 
-export async function listDurableApprovals(harness:Harness, owner:{userId:number;runId:string;threadId:string}, conversationId:ConversationId) {
+/** Only the root or a live, directly owned native delegate_task child
+ * belongs to this approval surface. Resolve ownership and task identity
+ * in the same native transaction as admission of the approval signal. */
+async function belongsToApprovalScope(tx:Tx, root:ConversationId, target:ConversationId, includeChild:boolean) {
+  if (target === root) return true;
+  if (!includeChild) return false;
+  const child = await tx.conversation(target);
+  if (!child || child.parent || child.owner?.conversationId !== root) return false;
+  const owner = await tx.task(child.owner.taskId);
+  if (!owner || owner.conversationId !== root || owner.kind !== "pi.tool" || owner.abortRequested ||
+      owner.state.status !== "sleeping" ||
+      (owner.state.checkpoint as {phase?:string}).phase !== "parked" ||
+      !owner.state.signals?.some(s=>s.signal===SubmissionSettled.name && s.key==="answered")) return false;
+  const input = owner.input as {kind?:string;assistant?:EntryId;callId?:string} | null;
+  if (input?.kind !== "model" || !input.assistant || !input.callId) return false;
+  const entry = await tx.entry(input.assistant);
+  if (entry?.conversationId !== root || !entry.model?.some(m => m.role === "assistant" &&
+      m.content.some(b => b.type === "toolCall" && b.id === input.callId && b.name === GENERIC_TASK_DELEGATE_TOOL_ID))) return false;
+  const submission = await tx.submissionByRequest(target, "delegate:"+owner.id);
+  return submission?.type === "input" && (submission.status === "placed" || submission.status === "queued") &&
+    submission.notify?.taskId === owner.id && submission.notify.key === "answered";
+}
+
+export async function listDurableApprovals(harness:Harness, owner:{userId:number;runId:string;threadId:string}, conversationId:ConversationId, includeChild = false) {
   const run = agentRunStore.get(owner.runId);
   if (!run || run.userId !== owner.userId || run.threadId !== owner.threadId || run.status !== "running") throw new Error("Approval owner mismatch.");
   const {tasks} = await harness.inspect(ctx);
-  return tasks.flatMap(({record}) => {
+  return harness.commit(async tx => {
+  const pending = [];
+  for (const {record: observed} of tasks) {
+    const record = await tx.task(observed.id);
+    if (!record || record.kind !== "pi.tool") continue;
     const b = record.memos?.[memoName] as unknown as Boundary | undefined;
-    if (!b?.approval || record.abortRequested || record.state.status !== "sleeping" || record.conversationId !== conversationId ||
-        b.taskId !== record.id || b.conversationId !== conversationId || b.userId !== owner.userId || b.runId !== owner.runId || b.threadId !== owner.threadId ||
-        !record.state.signals?.some(s=>s.signal===approvalSignal.name && s.key===key(b))) return [];
-    return [{identity:identity(b),approval:b.approval}];
-  });
+    if (!b?.approval || record.abortRequested || record.state.status !== "sleeping" ||
+        b.taskId !== record.id || b.conversationId !== record.conversationId || b.userId !== owner.userId || b.runId !== owner.runId || b.threadId !== owner.threadId ||
+        !record.state.signals?.some(s=>s.signal===approvalSignal.name && s.key===key(b))) continue;
+    if (await belongsToApprovalScope(tx,conversationId,record.conversationId,includeChild)) pending.push({identity:identity(b),approval:b.approval});
+  }
+  return pending;
+  },ctx);
 }
 
 /** Internal authenticated caller supplies actor separately from the requested
  * identity. No public raw-signal endpoint, no caller-chosen signal key. */
-export async function resolveDurableApproval(harness:Harness, actorUserId:number, request:DurableApprovalIdentity, allow:boolean, conversationId:ConversationId) {
-  if (actorUserId !== request.userId || typeof allow !== "boolean" || conversationId !== request.conversationId) throw new Error("Approval identity mismatch.");
+export async function resolveDurableApproval(harness:Harness, actorUserId:number, request:DurableApprovalIdentity, allow:boolean, conversationId:ConversationId, includeChild = false) {
+  if (actorUserId !== request.userId || typeof allow !== "boolean" || (!includeChild && conversationId !== request.conversationId)) throw new Error("Approval identity mismatch.");
   const run = agentRunStore.get(request.runId);
   if (!run || run.userId !== actorUserId || run.threadId !== request.threadId || run.status !== "running")
     throw new Error("Approval owner mismatch.");
@@ -131,10 +161,11 @@ export async function resolveDurableApproval(harness:Harness, actorUserId:number
     const record = await tx.task(request.taskId);
     const b = record?.memos?.[memoName] as unknown as Boundary | undefined;
     if (!record || record.kind !== "pi.tool" || !b?.approval || record.abortRequested ||
-        record.state.status !== "sleeping" || record.conversationId !== conversationId ||
-        b.taskId !== record.id || b.conversationId !== conversationId ||
+        record.state.status !== "sleeping" ||
+        b.taskId !== record.id || b.conversationId !== record.conversationId ||
         createInvocationInputHash(identity(b)) !== createInvocationInputHash(request) ||
         !record.state.signals?.some(s => s.signal === approvalSignal.name && s.key === key(b))) return "not_pending" as const;
+    if (!(await belongsToApprovalScope(tx,conversationId,record.conversationId,includeChild))) return "not_pending" as const;
     return tx.signal(record.id, approvalSignal, key(b), {allow});
   }, ctx);
   // Resume only after a validated signal has been durably admitted.

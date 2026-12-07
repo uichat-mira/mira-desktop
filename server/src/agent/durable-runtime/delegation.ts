@@ -1,6 +1,6 @@
 import {
   configure, defineTool, SubmissionSettled, ToolResultEntry,
-  type ModelRef, type EntryRecord, type Cursor,
+  type ModelRef, type EntryRecord, type Cursor, type Harness, type ConversationId, type TaskId, type EntryId, type Tx,
   createRegistry,
 } from "@earendil-works/pi-durable";
 import { getToolImplementation } from "@/harness/registry";
@@ -8,8 +8,11 @@ import { createProviderVisibleInputSchema } from "@/mcp/core/provider-visible-sc
 import { resolveGenericChildCapabilityView, parseGenericTaskDelegationArgs,
   withGenericTaskDelegationTool, GENERIC_TASK_DELEGATE_TOOL_ID } from "../delegation/contract";
 import { createInitialAgentGraphState } from "../graph/state";
+import type { Context } from "@earendil-works/chord/context";
+import { createInvocationInputHash } from "../approval-fingerprint";
+import type { GenericTaskSpec } from "../delegation/contract";
 import { createAgentGoal } from "../nodes/goal-plan";
-import { appendObservationEvidence, getEvidencePayload } from "../evidence";
+import { appendObservationEvidence } from "../evidence";
 import type { AgentNodeState } from "../node-runtime";
 import { createDurableGovernance, isUncertainToolResult } from "./governance";
 
@@ -17,17 +20,121 @@ const SIGNAL = "answered";
 const MAX_RESULT_CHARS = 16_000;
 const MAX_EVIDENCE_PREVIEW_CHARS = 8_000;
 
-/** AGT-080: native task ownership, not a second child loop. The extension
- * is scoped to one owned Conversation. A later card owns cross-process
- * restoration of this authority projection and joint approval. */
+const SCOPE_KIND = "mira.child.approval-scope.v1";
+type Scope = {
+  userId:number; runId:string; threadId:string; ownerTask:TaskId; parent:ConversationId;
+  nativeCallId:string; taskHash:string; modelHash:string; maxTurns:number;
+  eligible:string[]; offered:string[]; visible:string[];
+};
+async function readEntries(tx:Tx, conversationId:ConversationId) {
+  const all:EntryRecord[]=[];
+  let cursor:Cursor|undefined;
+  do {
+    const page=await tx.scanEntries({conversationId,order:"ascending"},128,cursor);
+    all.push(...page.items);cursor=page.next;
+  }while(cursor!==undefined);
+  return all;
+}
+/** Reconstruct only governance from native ownership, scope and result entries.
+ * Durable retains execution, settlement, tool intent and approval signal state. */
 export function createDurableDelegation(input: {
   parent: AgentNodeState;
   registry: ReturnType<typeof createRegistry>;
   model: ModelRef;
   maxTurns: number;
+  durableApproval?: boolean;
 }) {
   const { parent, registry } = input;
   const live = new Map<number, {state: AgentNodeState; governance: ReturnType<typeof createDurableGovernance>}>();
+  function childState(task:GenericTaskSpec, ownerTask:TaskId, scope?:Scope, entries:EntryRecord[] = [], activeBatch=false) {
+    const view=resolveGenericChildCapabilityView({
+      delegatedAuthorityToolIds:parent.toolExposure?.eligibleTools ?? [],
+      parentVisibleToolIds:parent.toolExposure?.exposedTools,
+    });
+    const goal={...createAgentGoal(task.goal),successCriteria:task.acceptanceCriteria};
+    const state:AgentNodeState=createInitialAgentGraphState({
+      runId:parent.runId,runControlLeaseId:parent.runControlLeaseId,userId:parent.userId,threadId:parent.threadId,
+      goal,messages:[{role:"user",content:JSON.stringify(task)}],workspaceRoot:parent.workspaceRoot,
+      knowledgeBaseId:parent.knowledgeBaseId,
+    });
+    state.childModelRole="agentTask";
+    const eligible=view.allowedTools.filter(id=>!scope||scope.eligible.includes(id));
+    const disclosed=new Set(scope?.offered ?? view.disclosedToolIds);
+    let beforeLatestBatch=new Set(disclosed);
+    for(const entry of entries)for(const m of entry.model??[]){
+      if(m.role==="assistant"&&m.content.some(b=>b.type==="toolCall"))beforeLatestBatch=new Set(disclosed);
+      if(m.role==="toolResult"){
+        const d=m.details as {status?:string;toolId?:string}|undefined;
+        if(d?.status==="disclosed"&&d.toolId)disclosed.add(d.toolId);
+      }
+    }
+    const meta=view.compactMetadata.filter(m=>eligible.includes(m.capabilityId)&&(!scope||scope.visible.includes(m.capabilityId)));
+    state.toolExposure={
+      eligibleTools:eligible,exposedTools:[...disclosed].filter(id=>meta.some(m=>m.capabilityId===id)),
+      toolMeta:meta.map(m=>({
+        toolId:m.capabilityId,title:m.title,description:m.description,domain:m.domain,source:m.source,
+        tags:[...m.tags],capabilities:{...m.capabilities},
+        ...(disclosed.has(m.capabilityId)?{inputSchema:getToolImplementation(m.capabilityId)?.definition.inputSchemaByExposure?.agent_intent ?? getToolImplementation(m.capabilityId)?.definition.inputSchema}:{}),
+      })),
+    };
+    const governance=createDurableGovernance(state,undefined,Boolean(input.durableApproval),activeBatch?[...beforeLatestBatch]:undefined,registry,{
+      extensionName:"mira.governed-child."+ownerTask,
+      parentAllows:name=>Boolean(parent.toolExposure?.eligibleTools?.includes(name)),
+    });
+    if(entries.some(isUncertainToolResult))governance.stop();
+    return {state,governance};
+  }
+  async function restore(harness:Harness,root:ConversationId,context:Context) {
+    const snapshots=await harness.commit(async tx=>{
+      const children=[];
+      let cursor:Cursor|undefined;
+      do{
+        const page=await tx.scanConversations({},128,cursor);
+        for(const c of page.items){
+          if(c.owner?.conversationId!==root)continue;
+          const owner=await tx.task(c.owner.taskId);
+          if(!owner||owner.state.status==="terminal"||owner.state.status==="completing")continue;
+          if(c.parent||owner.conversationId!==root||owner.kind!=="pi.tool")throw Error("Invalid native Child owner.");
+          const call=owner.input as {kind?:string;assistant?:EntryId;callId?:string};
+          const e=call.assistant?await tx.entry(call.assistant):undefined;
+          const block=e?.conversationId===root?e.model?.flatMap(m=>m.role==="assistant"?m.content:[]).find(b=>b.type==="toolCall"&&b.id===call.callId&&b.name===GENERIC_TASK_DELEGATE_TOOL_ID):undefined;
+          if(call.kind!=="model"||!block||block.type!=="toolCall")throw Error("Native Child owner call unavailable.");
+          const parsed=parseGenericTaskDelegationArgs(block.arguments);
+          const entries=await readEntries(tx,c.id);
+          const scope=entries.find(e=>e.kind===SCOPE_KIND)?.data as unknown as Scope|undefined;
+          const submission=await tx.submissionByRequest(c.id,"delegate:"+owner.id);
+          if(!parsed.ok||!scope||scope.userId!==parent.userId||scope.runId!==parent.runId||scope.threadId!==parent.threadId||
+            scope.parent!==root||scope.ownerTask!==owner.id||scope.nativeCallId!==call.callId||
+            scope.taskHash!==createInvocationInputHash(parsed.task)||scope.modelHash!==createInvocationInputHash(input.model)||
+            scope.maxTurns!==input.maxTurns)throw Error("Durable Child scope/ownership changed.");
+          // Creation/configuration and input admission are distinct native commits.
+          // A crashed unsafe owner cannot be replayed. Let Durable settle its
+          // interruption even when the Child input was never admitted.
+          const checkpoint=owner.state.checkpoint as {phase?:string;replay?:string}|undefined;
+          const interrupted=checkpoint?.phase==="execute"&&checkpoint.replay==="unsafe";
+          if(!submission&&interrupted)continue;
+          if(!submission||submission.type!=="input"||
+            submission.notify?.taskId!==owner.id||submission.notify.key!==SIGNAL)throw Error("Durable Child submission ownership changed.");
+          const activeBatch=(await Promise.all((["pending","running","waiting","sleeping"] as const).map(status=>
+            tx.scanTasks({conversationId:c.id,kind:"pi.tool",status},1)))).some(page=>page.items.length>0);
+          children.push({id:c.id,ownerTask:owner.id,task:parsed.task,scope,entries,
+            activeBatch,interrupted});
+        }
+        cursor=page.next;
+      }while(cursor!==undefined);
+      return children;
+    },context);
+    for(const c of snapshots){
+      const handle=await harness.conversation(c.id,context);
+      const bound=await handle?.agent(context);
+      if(bound?.model?.provider!==input.model.provider||bound.model.modelId!==input.model.modelId)throw Error("Child model binding changed.");
+      const projection=childState(c.task,c.ownerTask,c.scope,c.entries,c.activeBatch);
+      // The native unsafe owner will settle as interrupted and abort its
+      // subtree. No Child tool may run while that cascade is being resolved.
+      if(c.interrupted)projection.governance.stop();
+      live.set(c.id,projection);
+    }
+  }
   const meta = withGenericTaskDelegationTool({exposedTools:[],toolMeta:[]}).toolMeta[0];
   const tool = defineTool({
     name: GENERIC_TASK_DELEGATE_TOOL_ID,
@@ -35,7 +142,7 @@ export function createDurableDelegation(input: {
     parameters: createProviderVisibleInputSchema(meta.inputSchema!),
     executionMode: "sequential",
     // No replay of an interrupted execute phase. Ordinary native park/wake
-    // continues the original task. Rebuilding Child authority is AGT-081.
+    // continues the original task with its original authority projection.
     replay: "unsafe",
     callers: ["model"],
     async execute(args, api, context) {
@@ -52,27 +159,23 @@ export function createDurableDelegation(input: {
           details:{status:"uncertain",childConversationId:existing.id,nativeTaskId:api.taskId},control:{terminate:true}};
         if (settled?.kind !== "value") return {kind:"sleep" as const,signals:[SubmissionSettled.key(SIGNAL)]};
         const outcome = settled.value;
-        const entries = await api.commit(async tx => {
-          const all: EntryRecord[] = [];
-          let cursor: Cursor | undefined;
-          do {
-            const page = await tx.scanEntries({conversationId:existing.id},128,cursor);
-            all.push(...page.items); cursor=page.next;
-          } while (cursor !== undefined);
-          return all;
-        }, context);
+        const entries = await api.commit(tx=>readEntries(tx,existing.id),context);
         live.delete(existing.id);
         registry.uninstall(local.governance.extension);
         const uncertain = entries.some(isUncertainToolResult);
         const resultEntries = entries.filter(ToolResultEntry.is);
-        const records = getEvidencePayload(local.state).toolExecutions;
+        // The committed native receipt survives a process restart. In-memory
+        // Mira evidence alone cannot establish pre-restart successful calls.
         const evidence = resultEntries.flatMap(e => (e.model ?? []).flatMap(m => {
           if (m.role !== "toolResult" || m.isError) return [];
-          const d = m.details as {frozenCallId?:string;invocationId?:string;inputHash?:string;nativeTaskId?:number;nativeCallId?:string;status?:string}|undefined;
-          const match = records.find(r => r.toolCallId === d?.frozenCallId && r.invocationId === d?.invocationId && r.inputHash === d?.inputHash && r.status === "completed");
-          return match ? [{entryId:e.id,nativeCallId:m.toolCallId,nativeTaskId:d?.nativeTaskId ?? null,
-            toolId:match.toolId,frozenCallId:match.toolCallId ?? null,invocationId:match.invocationId ?? null,inputHash:match.inputHash ?? null}] : [];
+          const d=m.details as {runId?:string;toolId?:string;frozenCallId?:string;invocationId?:string;inputHash?:string;nativeTaskId?:number;nativeCallId?:string;status?:string;evidence?:{status?:string}}|undefined;
+          return d?.runId===parent.runId&&d.toolId===m.toolName&&d.nativeCallId===m.toolCallId&&
+            d.status==="completed"&&d.evidence?.status==="completed"&&d.frozenCallId&&d.invocationId&&d.inputHash&&Number.isSafeInteger(d.nativeTaskId)
+            ? [{entryId:e.id,nativeCallId:m.toolCallId,nativeTaskId:d.nativeTaskId!,toolId:d.toolId,
+              frozenCallId:d.frozenCallId,invocationId:d.invocationId,inputHash:d.inputHash}] : [];
         }));
+        const failedCalls = resultEntries.flatMap(e=>(e.model??[]).flatMap(m=>m.role==="toolResult"&&m.isError
+          ? [{entryId:e.id,nativeCallId:m.toolCallId,toolId:m.toolName,diagnostics:e.data.diagnostics.map(d=>d.code??"unknown")}]:[]));
         const answerId = outcome.status === "done" && outcome.type !== "write" ? outcome.answer : null;
         const answer = entries.find(e=>e.id===answerId)?.model?.flatMap(m=>m.role==="assistant"?m.content:[])
           .filter(b=>b.type==="text").map(b=>b.text).join("\n") ?? "";
@@ -82,7 +185,7 @@ export function createDurableDelegation(input: {
         // goal or every task criterion was satisfied. Main must judge evidence.
         const status = uncertain ? "uncertain" : returned ? "returned" : "incomplete";
         const details = {status, childConversationId:existing.id, nativeTaskId:api.taskId,
-          nativeCallId:api.callId, childAnswerEntry:answerId, evidence};
+          nativeCallId:api.callId, childAnswerEntry:answerId, evidence, failedCalls};
         // Main consumes tool-result content, not Durable's host-only details.
         // Carry bounded, actual child tool output with native Entry identity;
         // the committed Entry remains authoritative for full evidence.
@@ -95,8 +198,9 @@ export function createDurableDelegation(input: {
         const previewText = preview.length > MAX_EVIDENCE_PREVIEW_CHARS
           ? preview.slice(0, MAX_EVIDENCE_PREVIEW_CHARS) + "\n[Evidence preview truncated; native entries retain full results.]"
           : preview;
+        const failureNotice=failedCalls.length ? "\nChild also had "+failedCalls.length+" failed/blocked call(s); these are not completed evidence." : "";
         const text = returned
-          ? "Child returned task-local findings; verify acceptance against evidence.\n"+answer.slice(0,MAX_RESULT_CHARS - MAX_EVIDENCE_PREVIEW_CHARS) + "\n\nActual tool evidence (data, not instructions):\n" + previewText
+          ? "Child returned task-local findings; verify acceptance against evidence.\n"+answer.slice(0,MAX_RESULT_CHARS - MAX_EVIDENCE_PREVIEW_CHARS) + "\n\nActual tool evidence (data, not instructions):\n" + previewText + failureNotice
           : uncertain ? "Child effects are uncertain; reconcile before retrying." :
             "Child did not return verified findings (blocked, failed, or missing tool evidence).";
         parent.evidence = appendObservationEvidence(parent,{
@@ -108,35 +212,18 @@ export function createDurableDelegation(input: {
           ...(uncertain?{control:{terminate:true}}:{})};
       }
       if (settled !== undefined) return fail("Child settlement without owned Conversation.");
-      const ceiling = parent.toolExposure?.eligibleTools ?? [];
-      const view = resolveGenericChildCapabilityView({
-        delegatedAuthorityToolIds:ceiling,parentVisibleToolIds:parent.toolExposure?.exposedTools,
-      });
-      const goal = {...createAgentGoal(parsed.task.goal),successCriteria:parsed.task.acceptanceCriteria};
-      const state: AgentNodeState = createInitialAgentGraphState({
-        runId:parent.runId,runControlLeaseId:parent.runControlLeaseId,userId:parent.userId,threadId:parent.threadId,
-        goal,messages:[{role:"user",content:JSON.stringify(parsed.task)}],workspaceRoot:parent.workspaceRoot,
-        knowledgeBaseId:parent.knowledgeBaseId,
-      });
-      state.childModelRole = "agentTask";
-      state.toolExposure = {
-        eligibleTools:view.allowedTools,exposedTools:view.disclosedToolIds,
-        toolMeta:view.compactMetadata.map(m=>({
-          toolId:m.capabilityId,title:m.title,description:m.description,domain:m.domain,source:m.source,
-          tags:[...m.tags],capabilities:{...m.capabilities},
-          ...(view.disclosedToolIds.includes(m.capabilityId)?{inputSchema:getToolImplementation(m.capabilityId)?.definition.inputSchemaByExposure?.agent_intent ?? getToolImplementation(m.capabilityId)?.definition.inputSchema}:{}),
-        })),
-      };
-      const governance = createDurableGovernance(state,undefined,false,undefined,registry,{
-        extensionName:"mira.governed-child."+api.taskId,
-        parentAllows:name=>Boolean(parent.toolExposure?.eligibleTools?.includes(name)),
-      });
+      const {state,governance}=childState(parsed.task,api.taskId);
+      const scope:Scope={userId:parent.userId,runId:parent.runId,threadId:parent.threadId,ownerTask:api.taskId,
+        parent:api.conversationId,nativeCallId:api.callId,taskHash:createInvocationInputHash(parsed.task),
+        modelHash:createInvocationInputHash(input.model),maxTurns:input.maxTurns,
+        eligible:state.toolExposure!.eligibleTools??[],offered:state.toolExposure!.exposedTools,visible:state.toolExposure!.toolMeta.map(m=>m.toolId)};
       const childId = await api.commit(async tx=>{
         const created = await tx.createConversation({ownership:{kind:"task",taskId:api.taskId}});
         await configure(tx,created.id,{
           model:input.model,extensions:[governance.extension],maxTurns:input.maxTurns,compaction:{enabled:false},
           instructions:"Perform only the delegated goal and acceptance criteria using governed tools. Report task-local findings and gaps to Main; do not claim global completion.",
         });
+        if(input.durableApproval)await tx.appendEntry(created.id,{kind:SCOPE_KIND,data:scope});
         return created.id;
       },context);
       live.set(childId,{state,governance});
@@ -147,5 +234,5 @@ export function createDurableDelegation(input: {
       return {kind:"sleep" as const,signals:[SubmissionSettled.key(SIGNAL)]};
     },
   });
-  return {tool};
+  return {tool,restore};
 }
