@@ -1,6 +1,6 @@
 import {
   createRegistry, defineExtension, defineTool, GenerationTask, ToolTask, hook,
-  type ToolRegistration,
+  ToolResultEntry, type EntryRecord, type Cursor, type ToolRegistration,
 } from "@earendil-works/pi-durable";
 import { getToolImplementation } from "@/harness/registry";
 import { resolveToolRuntimeReadiness } from "@/harness/runtime-readiness";
@@ -12,6 +12,15 @@ import { isAgentRunCancellationRequested } from "../run-control";
 import { executeGovernedNativeAction, type GovernedNativeActionResult } from "../native-loop/governed-action";
 
 import { gateBeforeTool, executeGatedTool } from "./approval-gate";
+
+/** Native diagnostics survive even when restart-limit handling skips afterTool. */
+export function isUncertainToolResult(entry: EntryRecord | undefined): boolean {
+  return ToolResultEntry.is(entry) && (
+    entry.data.diagnostics.some(d => d.code === "interrupted" || d.code === "restart_limit") ||
+    Boolean(entry.model?.some(m => m.role === "toolResult" &&
+      (m.details as {status?: string} | undefined)?.status === "uncertain"))
+  );
+}
 
 const emptySchema = { type: "object", properties: {}, additionalProperties: false };
 
@@ -38,16 +47,41 @@ export function createDurableGovernance(state: AgentNodeState, emit?: EmitAgentE
   const hooks = [
     hook(GenerationTask, {
       afterResponse() { requests += 1; },
-      afterTools() { registry.install(project()); return undefined; },
+      async afterTools(_assistant, results, api, context) {
+        if (durableApproval && !stopped) {
+          for (const id of results) {
+            if (isUncertainToolResult(await api.entry(id, context))) {
+              stopped = true;
+              break;
+            }
+          }
+        }
+        registry.install(project());
+        return undefined;
+      },
     }),
     hook(ToolTask, {
       async beforeTool(call, api, context) {
         if (blocked() || !allowed(call.name)) return { block: "Tool is unavailable in the current governed scope." };
-        if (durableApproval && offeredSchemas.has(call.name)) return gateBeforeTool(state, call, api, context, emit);
+        if (durableApproval) {
+          // A previous sequential call may have reached the restart limit
+          // without invoking its afterTool hook. Read the authoritative
+          // native entries before any later tool in the same or next round.
+          let cursor: Cursor | undefined;
+          do {
+            const page = await api.entries({order: "descending"}, 128, cursor, context);
+            if (page.items.some(isUncertainToolResult)) {
+              stopped = true;
+              return {block: "Prior tool effects are uncertain; reconcile before retrying."};
+            }
+            cursor = page.next;
+          } while (cursor !== undefined);
+          if (offeredSchemas.has(call.name)) return gateBeforeTool(state, call, api, context, emit);
+        }
         return undefined;
       },
       afterTool(call, result, api) {
-        if (durableApproval && result.diagnostics?.some(d => d.code === "interrupted")) {
+        if (durableApproval && result.diagnostics?.some(d => (d.code === "interrupted" || d.code === "restart_limit"))) {
           stopped = true;
           return {...result, isError:true, details:{status:"uncertain",runId:state.runId,nativeCallId:call.id,nativeTaskId:api.taskId,toolId:call.name,reason:"Unsafe tool execution interrupted; reconcile effects before retry."}};
         }

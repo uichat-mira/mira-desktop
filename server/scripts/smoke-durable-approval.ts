@@ -38,6 +38,7 @@ async function main() {
   const filename = "note.txt";
   const note = path.join(workspace,filename);
   const receipts = path.join(root,"effects.jsonl");
+  const attempts = path.join(root,"attempts.jsonl");
   const start = phase === "start";
   const receiptFile = path.join(root,"start.json");
   assert.equal(process.env.DATABASE_URL, "file:" + path.join(root,"application.sqlite"));
@@ -56,6 +57,7 @@ async function main() {
   // Instrument the actual production tool at its external effect boundary.
   // SIGKILL only this disposable process AFTER the real edit returns.
   clearHarnessRegistry();registerTool({...editTool,execute:async input=>{
+    fs.appendFileSync(attempts,JSON.stringify({pid:process.pid,invocationId:input.invocationId})+"\n");
     const result=await editTool.execute(input);
     fs.appendFileSync(receipts,JSON.stringify({pid:process.pid,invocationId:input.invocationId})+"\n");
     if(phase==="crash")process.kill(process.pid,"SIGKILL");
@@ -90,8 +92,8 @@ async function main() {
       let pending:Awaited<ReturnType<typeof handle.pending>>[number]|undefined;
       for(let i=0;i<800&&!pending;i++){pending=(await handle.pending())[0];if(!pending)await new Promise(r=>setTimeout(r,100));}
       assert.ok(pending,"Native approval wait not reached.");
-      assert.deepEqual(pending.approval.input,args);assert.equal(fs.readFileSync(note,"utf8"),oldText+"\n");assert.equal(fs.existsSync(receipts),false);
-      const report={pass:true,phase,pid:process.pid,node:process.version,mode,runId:run.id,submissionId:handle.submissionId,conversationId:handle.conversationId,approval:pending,oldText,newText,effectCount:0};
+      assert.deepEqual(pending.approval.input,args);assert.equal(fs.readFileSync(note,"utf8"),oldText+"\n");assert.equal(fs.existsSync(receipts),false);assert.equal(fs.existsSync(attempts),false);
+      const report={pass:true,phase,pid:process.pid,node:process.version,mode,runId:run.id,submissionId:handle.submissionId,conversationId:handle.conversationId,approval:pending,oldText,newText,attemptCount:0,effectCount:0};
       fs.writeFileSync(receiptFile,JSON.stringify(report,null,2),{mode:0o600});console.log(JSON.stringify(report));
       return;
     }
@@ -105,18 +107,19 @@ async function main() {
       assert.notEqual(await handle.decide(1,identity,true),"delivered");
     }
     const result=await handle.wait();
+    const attemptCount=fs.existsSync(attempts)?fs.readFileSync(attempts,"utf8").trim().split("\n").length:0;
     const effectCount=fs.existsSync(receipts)?fs.readFileSync(receipts,"utf8").trim().split("\n").length:0;
     const results=result.entries.flatMap(e=>e.model??[]).filter(m=>m.role==="toolResult");
     const match=results.find(m=>(m.details as {frozenCallId?:string}|undefined)?.frozenCallId===identity.frozenCallId);
     if(phase==="approve"){
-      assert.equal(result.status,"answered");assert.ok(result.answer.includes(newText));assert.equal(effectCount,1);assert.equal(fs.readFileSync(note,"utf8"),newText+"\n");
+      assert.equal(result.status,"answered");assert.ok(result.answer.includes(newText));assert.equal(attemptCount,1);assert.equal(effectCount,1);assert.equal(fs.readFileSync(note,"utf8"),newText+"\n");
       assert.equal(result.evidence.toolExecutions.length,1);assert.ok(match&&!match.isError);
     }else if(phase==="recover"){
-      assert.equal(effectCount,1);assert.equal(fs.readFileSync(note,"utf8"),newText+"\n");assert.notEqual(result.status,"answered");
+      assert.equal(attemptCount,1);assert.equal(effectCount,1);assert.equal(fs.readFileSync(note,"utf8"),newText+"\n");assert.notEqual(result.status,"answered");
       assert.ok(results.some(m=>m.isError&&(m.details as {status?:string}|undefined)?.status==="uncertain"));
-    }else if(phase==="deny"){assert.equal(effectCount,0);assert.equal(fs.readFileSync(note,"utf8"),oldText+"\n");}
+    }else if(phase==="deny"){assert.equal(attemptCount,0);assert.equal(effectCount,0);assert.equal(fs.readFileSync(note,"utf8"),oldText+"\n");}
     const report={pass:true,phase,pid:process.pid,startPid:previous.pid,node:process.version,mode,runId:run.id,submissionId:handle.submissionId,
-      conversationId:handle.conversationId,identity,delivered,effectCount,status:result.status,answer:result.answer,usage:result.usage,evidence:result.evidence,results};
+      conversationId:handle.conversationId,identity,delivered,attemptCount,effectCount,status:result.status,answer:result.answer,usage:result.usage,evidence:result.evidence,results};
     fs.writeFileSync(path.join(root,phase+".json"),JSON.stringify(report,null,2),{mode:0o600});
     console.log(JSON.stringify({...report,evidence:result.evidence.toolExecutions.map(e=>({toolId:e.toolId,toolCallId:e.toolCallId,inputHash:e.inputHash,invocationId:e.invocationId,status:e.status})),results:results.map(r=>({isError:r.isError,details:r.details})),answer:result.answer}));
   }finally{clearTimeout(timer);await handle.close();finishAgentRunControl(run.id,lease.leaseId);resetDatabaseClients();clearHarnessRegistry();}

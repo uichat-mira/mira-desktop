@@ -21,6 +21,8 @@ import { agentRunStore, configureAgentRunPersistence } from "../run-store";
 import { startAgentRunControlLease, finishAgentRunControl } from "../run-control";
 import { createAgentGoal } from "../nodes/goal-plan";
 import { openPreparedDurableMain } from "./candidate";
+import { openDurableCandidate } from "./session";
+import { ToolResultEntry } from "@earendil-works/pi-durable";
 import { registerToolRuntimeReadiness, unregisterToolRuntimeReadiness } from "@/harness/runtime-readiness";
 import type { AgentGraphInput, AgentToolExposureState } from "../types";
 import type { NativeLoopConnection } from "../native-loop/engine";
@@ -157,3 +159,33 @@ test.each(["deny","cancel","revoke"] as const)("%s does not execute protected fi
     expect(await h.decide(1,a.identity,true)).not.toBe("delivered");
   }finally{await h.close();f.finish();}
 },20000);
+
+// Reproduce the persisted result shape produced when native restart-limit
+// handling skips afterTool. The real Session and governed tool are used;
+// repeated host kills are not required to exercise this recovery boundary.
+test("native restart-limit diagnostic without Mira details blocks later execution on reopen", async () => {
+  const f = await fixture([turn(call("next", "edit", args)), fauxAssistantMessage("Edited.")]);
+  let h = await f.open("start");
+  try {
+    const p = await pending(h);
+    await h.close();
+    const faux = fauxProvider();
+    const models = createModels(); models.setProvider(faux.provider);
+    const native = await openDurableCandidate({
+      storageRoot: path.join(root, "durable"), owner: {userId: 1, runId: f.owner.id},
+      model: {provider: "faux", modelId: "faux-1"}, models,
+    });
+    try {
+      await native.conversation.commit(tx => tx.appendEntry(ToolResultEntry, native.conversation.id, {
+        data: {diagnostics: [{severity: "error", code: "restart_limit", message: "Native tool interrupted too often"}]},
+      }), native.context);
+    } finally { await native.close(); }
+    h = await f.open("resume");
+    expect(await h.decide(1, p.identity, true)).toBe("delivered");
+    const r = await h.wait();
+    expect(r.status).toBe("blocked");
+    expect(r.answer).toContain("uncertain");
+    expect(r.evidence.toolExecutions).toHaveLength(0);
+    expect(fs.readFileSync(path.join(root,"note.txt"),"utf8")).toBe(marker);
+  } finally { await h.close(); f.finish(); }
+}, 20000);

@@ -11,7 +11,7 @@ import { getEvidencePayload } from "../evidence";
 import { projectConfiguredNativeContext } from "../native-loop/configured-context";
 import { resolveDurableMainModel } from "./configured-model";
 import { openDurableCandidate } from "./session";
-import { createDurableGovernance } from "./governance";
+import { createDurableGovernance, isUncertainToolResult } from "./governance";
 import { listDurableApprovals, resolveDurableApproval, type DurableApprovalIdentity } from "./approval-gate";
 import { getToolImplementation } from "@/harness/registry";
 import { createInvocationInputHash } from "../approval-fingerprint";
@@ -116,8 +116,7 @@ export async function openPreparedDurableMain(
       // The original registry belongs to the open Harness. Install the
       // reconstructed projection before enabling scheduling.
       governance.registry.install(activeGovernance.extension);
-      if (entries.some(e => e.model?.some(m => m.role === "toolResult" &&
-        (m.details as {status?:string}|undefined)?.status === "uncertain"))) activeGovernance.stop();
+      if (entries.some(isUncertainToolResult)) activeGovernance.stop();
       const original = await conversation.commit(tx => tx.submissionByRequest(conversation.id, input.runId), ctx);
       if (!original) throw new Error("Original Durable submission is missing.");
       const handle = await session.harness.submission(original.id, ctx);
@@ -168,11 +167,11 @@ export async function openPreparedDurableMain(
     const answerEntry = settlement.status === "done" && settlement.type !== "write" ? entries.find(entry => entry.id === settlement.answer) : undefined;
     const answer = answerEntry?.model?.flatMap(message => message.role === "assistant" ? message.content : [])
       .filter(block => block.type === "text").map(block => block.text).join("\n") ?? "";
+    const uncertain = Boolean(options.approval && entries.some(isUncertainToolResult));
     return {
-      status: signal.aborted || cancelled ? "cancelled" as const : activeGovernance.stopped() ? "blocked" as const :
+      status: signal.aborted || cancelled ? "cancelled" as const : uncertain || activeGovernance.stopped() ? "blocked" as const :
         settlement.status === "done" && answer.trim() ? "answered" as const : "unanswered" as const,
-      answer: entries.some(e => e.model?.some(m => m.role === "toolResult" &&
-        (m.details as {status?:string}|undefined)?.status === "uncertain"))
+      answer: uncertain
         ? "Tool execution was interrupted; its external effects are uncertain. Reconcile before retrying." : answer,
       evidence: getEvidencePayload(state),
       entries,
