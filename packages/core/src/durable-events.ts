@@ -90,7 +90,7 @@ const exact=(obj:Record<string,unknown>,keys:readonly string[])=>Object.keys(obj
 
 /** Reject malformed or private extra fields at the transport boundary. The
  * backend still owns authentication and filtering of ordinary model text. */
-function isPublicActivity(value:unknown):value is PublicActivity{
+export function isPublicActivity(value:unknown):value is PublicActivity{
   if(!record(value)||!identifier(value.id)||!integer(value.conversationId)||
     !optional(value.parentConversationId,integer)||!optional(value.parentTaskId,integer))return false;
   const base=["id","kind","conversationId","parentConversationId","parentTaskId"];

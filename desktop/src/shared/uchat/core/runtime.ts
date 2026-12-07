@@ -122,6 +122,9 @@ const mergeThreadMessagesPreservingRuntimeState = (
       return persistedMessage;
     }
 
+    if((persistedMessage.metadata?.agent as {runtime?:string}|undefined)?.runtime==="durable"){
+      return persistedMessage;
+    }
     return {
       ...persistedMessage,
       parts: mergeMessagePartsPreservingRuntimeData(
@@ -632,7 +635,7 @@ export class ChatRuntime {
       status: "complete",
     };
 
-    const assistantMessageId = overrides.assistantMessageId ?? this.createId();
+    let assistantMessageId = overrides.assistantMessageId ?? this.createId();
     const assistantMessage: ChatMessage = {
       id: assistantMessageId,
       threadId: thread.id,
@@ -668,6 +671,7 @@ export class ChatRuntime {
     onRunStarted?.();
     try {
       let streamErrorMessage: string | null = null;
+      let runCancelled=false;
       await this.runDriver.run(
         {
           thread: activeThread,
@@ -677,6 +681,24 @@ export class ChatRuntime {
           options: overrides.runOptions,
         },
         async (event) => {
+          if(event.type==="message:start"&&event.messageId&&event.messageId!==assistantMessageId){
+            const current=this.getMessage(thread.id,assistantMessageId);
+            const persisted=this.getMessage(thread.id,event.messageId);
+            if(current&&persisted?.parentId===current.parentId&&persisted.role==="assistant"){
+              this.store.getState().removeMessage(thread.id,assistantMessageId);
+              assistantMessageId=event.messageId;
+            }else if(current&&!persisted){
+              this.store.getState().replaceMessage(thread.id,assistantMessageId,{...current,id:event.messageId});
+              assistantMessageId=event.messageId;
+            }
+            return;
+          }
+          if(event.type==="run:cancelled"){
+            runCancelled=true;
+            this.store.getState().patchMessage(thread.id,assistantMessageId,{status:"cancelled"});
+            this.store.getState().setRunStatus({type:"cancelled"});
+            return;
+          }
           if (event.type === "message:part") {
             this.store
               .getState()
@@ -769,6 +791,7 @@ export class ChatRuntime {
           }
         },
       );
+      if(runCancelled){await this.reconcileThreadAfterSend(thread.id);return;}
       if (streamErrorMessage) {
         const streamError = new Error(streamErrorMessage);
         await this.policies.sendLifecycle?.afterSendError?.({

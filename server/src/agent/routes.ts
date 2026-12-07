@@ -12,6 +12,8 @@ import {
   scheduleApprovedAgentRunResume,
 } from "./resume";
 import { getAgentRunById } from "./run-read";
+import { attachDurableChat, cancelDurableChat, decideDurableChat, isDurableChatRun, readDurableChatRun } from "./durable-runtime/chat-transport";
+import { prepareEventStreamReply } from "@/routes/proxy-provider/stream-protocol";
 import { cancelAgentRunExecution } from "./run-control";
 
 const agentApprovalRequestSchema = {
@@ -124,9 +126,22 @@ const registerAgentRoutes: FastifyPluginAsync = async (app: FastifyInstance) => 
         throw notFound("Agent run not found");
       }
 
+      if(isDurableChatRun(visibleRun)){
+        if(request.remoteDevice||request.cloudRemoteCaller||!request.headers.authorization?.startsWith("Bearer ")||!verifyLocalBrowserProfileToken(request.headers.authorization.slice(7)))throw notFound("Agent run not found");
+        return success(await readDurableChatRun(visibleRun,authUser.id));
+      }
       return success(visibleRun);
     }),
   );
+
+  app.get<{Params:AgentRouteParams}>("/agent/runs/:runId/events",routeHandler("获取 Durable 事件失败",async(request,reply)=>{
+    if(!request.authUser)throw notFound("Agent run not found");
+    const run=verifyRunOwnership(getAgentRunById((request.params as AgentRouteParams).runId),request.authUser.id);
+    if(!run||request.remoteDevice||request.cloudRemoteCaller||!request.headers.authorization?.startsWith("Bearer ")||!verifyLocalBrowserProfileToken(request.headers.authorization.slice(7)))throw notFound("Agent run not found");
+    const stream=attachDurableChat(run,request.authUser.id);
+    prepareEventStreamReply(reply);
+    return reply.send(stream);
+  }));
 
   app.post<{ Params: AgentRouteParams; Body: { approvalId?: string } }>(
     "/agent/runs/:runId/approve",
@@ -153,6 +168,10 @@ const registerAgentRoutes: FastifyPluginAsync = async (app: FastifyInstance) => 
         throw notFound("Agent run not found");
       }
 
+      if(isDurableChatRun(visibleRun)){
+        if(request.remoteDevice||request.cloudRemoteCaller||!request.headers.authorization?.startsWith("Bearer ")||!verifyLocalBrowserProfileToken(request.headers.authorization.slice(7)))throw unauthorized("Candidate approval requires local login");
+        return success(await decideDurableChat(visibleRun,authUser.id,request.body?.approvalId,true));
+      }
       if (!visibleRun.pendingApproval) {
         return success(visibleRun);
       }
@@ -200,6 +219,10 @@ const registerAgentRoutes: FastifyPluginAsync = async (app: FastifyInstance) => 
         throw notFound("Agent run not found");
       }
 
+      if(isDurableChatRun(visibleRun)){
+        if(request.remoteDevice||request.cloudRemoteCaller||!request.headers.authorization?.startsWith("Bearer ")||!verifyLocalBrowserProfileToken(request.headers.authorization.slice(7)))throw unauthorized("Candidate approval requires local login");
+        return success(await decideDurableChat(visibleRun,authUser.id,request.body?.approvalId,false));
+      }
       if (visibleRun.status !== "waiting_approval" || !visibleRun.pendingApproval) {
         return success(visibleRun);
       }
@@ -254,6 +277,10 @@ const registerAgentRoutes: FastifyPluginAsync = async (app: FastifyInstance) => 
         throw notFound("Agent run not found");
       }
 
+      if(isDurableChatRun(visibleRun)){
+        if(request.remoteDevice||request.cloudRemoteCaller||!request.headers.authorization?.startsWith("Bearer ")||!verifyLocalBrowserProfileToken(request.headers.authorization.slice(7)))throw unauthorized("Candidate cancellation requires local login");
+        return success(await cancelDurableChat(visibleRun,authUser.id));
+      }
       if (TERMINAL_AGENT_RUN_STATUSES.has(visibleRun.status)) {
         return success(visibleRun);
       }

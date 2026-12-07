@@ -648,7 +648,7 @@ export interface AgentRun {
     | "workspaceRoot"
     | "workspaceOutputs"
     | "requestedToolGroupIds"
-  >;
+  > & {durableCandidate?:true};
   createdAt: string;
   updatedAt: string;
 }

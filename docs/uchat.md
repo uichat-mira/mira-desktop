@@ -91,13 +91,15 @@ data
 
 `data` part 当前用于 execution node 等运行时展示信息。
 
-### Durable 候选事件合同（AGT-085 第一轮）
+### Durable 候选事件合同（AGT-085）
 
-候选事件的共享合同位于 `@ui-chat-mira/core/durable-events`。Server 原生投影与 Desktop adapter 使用同一类型和归并器；SSE 候选 envelope 为 `data-durable-public`。既有默认聊天路由尚未启用该 envelope。
+候选事件的共享合同位于 `@ui-chat-mira/core/durable-events`。Server 原生投影与 Desktop adapter 使用同一类型和归并器；SSE 候选 envelope 为 `data-durable-public`。既有默认聊天路由不启用该 envelope；仅本地登录、服务端 MIRA_DEBUG_DURABLE_CHAT=1 与显式 runtimeCandidate=durable 请求选择候选。Desktop 开发态通过 VITE_MIRA_DEBUG_DURABLE_CHAT=1 选择该候选，正式默认路径不变。候选目前只接收无知识库的文本对话，预算为独立验证配置。
 
 归并器按账号、Thread、Run、Stream 身份拒绝串线，使用原生提交序号拒绝重复和过时的增量，断流后以新 stream 的 snapshot 替换旧投影。Text part 可携带可选的原生块身份 `id`，活动使用 `durable-activity` data part；历史只持久化已提交文本，按相同顺序读回现有 partsJson，不追加旧活动状态。旧消息不需要 text id。
 
-当前仅有隔离候选的合同测试。正式 route/driver 生命周期、刷新重连、审批及取消联合验证和 Electron 实机尚未接入验收；084 的流式隐私边界仍是启用传输前的阻断条件。Activity 视觉设计留给 086。
+候选 SSE 先绑定服务端 Run/Thread/Message 身份，断流只通过已认证的 GET /agent/runs/:runId/events 重新订阅，不重复 POST。已终结的 Run 从原有消息 partsJson 读取安全快照；审批和取消使用原有 Agent API，转交精确的 native handle，不调用旧恢复器。原生提交前的文本末尾 ASCII 词片段暂缓公开，已知凭据格式过滤回归通过；不承诺识别任意未标记正文中的秘密。原生候选与应用消息投影仍分别拥有执行与展示真相。
+
+当前已通过真实 Durable + 确定性模型的直接 transport/审批/持久化联调与 DOM 顺序测试。真实 Electron/模型、完整 HTTP 路由、应用刷新后的自动重订阅及独立进程恢复尚未验收；不可视为正式切换完成。Activity 视觉设计留给 086。
 
 ### 持久化边界
 

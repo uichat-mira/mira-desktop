@@ -43,14 +43,24 @@ function publicText(message:Pick<AssistantMessage,"content">,committed:boolean){
   // Collapse adjacent ordinary text into one stable public block; native
   // content indices are retained for single-block messages.
   const joined=blocks.map(b=>b.text).join("");
-  const text=String(redactExternalMcpValue(joined
+  // A trailing fragment can become a credential prefix in the next native
+  // revision. Hold the unfinished lexical fragment BEFORE sanitizing. The
+  // committed Entry will release ordinary trailing prose. Never rely on
+  // retroactive redaction of text already sent to a client.
+  const publishable=committed?joined:joined.replace(/[\x21-\x7e]+$/u,"");
+  const text=String(redactExternalMcpValue(publishable
     .replace(/(["']?(?:api[-_]?key|authorization|password|secret|access[-_]?token|refresh[-_]?token)["']?\s*:\s*)["'][^"']*(?:["']|$)/giu,"$1[REDACTED]")
     .replace(/\bBearer\s+[A-Za-z0-9._~+\/-]+=*/giu,"Bearer [REDACTED]")
     .replace(/\b(?:sk-(?:proj-)?[A-Za-z0-9_-]+|gh[pousr]_[A-Za-z0-9_]+)\b/gu,"[REDACTED]")));
   // Redaction can cross content-block boundaries. Coalesce only in that
   // case rather than expose one half of a secret in a different block.
-  void committed;
-  return text===joined?blocks:text?[{block:blocks[0].block,text}]:[];
+  if(text!==publishable)return text?[{block:blocks[0].block,text}]:[];
+  let remaining=publishable.length;
+  return blocks.flatMap(b=>{
+    const safe=b.text.slice(0,remaining);
+    remaining=Math.max(0,remaining-b.text.length);
+    return safe?[{block:b.block,text:safe}]:[];
+  });
 }
 
 /** Pure, run-local projection. Only indexes needed for identity correlation
@@ -105,7 +115,7 @@ export function createPublicProjection(root:ConversationId,requestId:string){
     let status=toolStatus(t);
     if(result&&ToolResultEntry.is(result)&&m){
       const codes=result.data.diagnostics.map(d=>d.code);
-      status=codes.some(c=>c==="interrupted"||c==="restart_limit"||c==="aborted")?"uncertain":m.isError?"failed":"completed";
+      status=codes.some(c=>c==="interrupted"||c==="restart_limit"||c==="aborted")||(m.details as {status?:string}|undefined)?.status==="uncertain"?"uncertain":m.isError?"failed":"completed";
     }
     upsert({...identity("tool:"+t.id,t.conversationId),kind:"tool",taskId:t.id,
       assistantEntryId:input.assistant,callId:safeCall(call.id),toolId:publicTool(call.name),status,entryId:result?.id},ops);

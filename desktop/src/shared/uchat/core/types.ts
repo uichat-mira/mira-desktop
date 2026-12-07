@@ -261,6 +261,7 @@ export type ChatRunEvent =
   | { type: "message:error"; messageId?: string; errorMessage: string }
   | { type: "message:finish"; messageId?: string }
   | { type: "run:error"; errorMessage: string }
+  | { type: "run:cancelled" }
   | { type: "run:finish" };
 
 // ChatRunContext provides the driver with the current thread snapshot and the

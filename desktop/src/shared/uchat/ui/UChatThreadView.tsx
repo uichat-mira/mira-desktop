@@ -25,6 +25,7 @@ import {
   Square,
   X,
 } from "lucide-react";
+import { isPublicActivity } from "@ui-chat-mira/core/durable-events";
 import type {
   ChatComposerAction,
   ChatComposerState,
@@ -308,6 +309,14 @@ function MessagePartContent({
     );
   }
 
+  if(part.type==="data"&&part.name==="durable-activity"&&isPublicActivity(part.value)){
+    const activity=part.value;
+    if(activity.kind==="tool"||activity.kind==="child"){
+      return <div className="py-1 text-xs text-text-secondary" data-durable-activity-id={activity.id}>
+        {activity.kind==="child"?"Child":activity.toolId} · {activity.status}
+      </div>;
+    }
+  }
   return null;
 }
 
@@ -858,8 +867,10 @@ function UChatMessageRow({
     messagePresentation.userMaxWidth,
   );
   const MessageExtensions = slots?.MessageExtensions;
-  const assistantContentParts =
-    message.role === "assistant" &&
+  const hasDurableParts=message.role==="assistant"&&message.parts.some(p=>p.type==="data"&&p.name==="durable-activity");
+  const assistantContentParts = hasDurableParts
+    ? message.parts.filter(p=>p.type!=="data"||p.name==="durable-activity"&&isPublicActivity(p.value)&&(p.value.kind==="tool"||p.value.kind==="child"))
+    : message.role === "assistant" &&
     message.status === "streaming" &&
     textAndMediaParts.length === 0
       ? ([{ type: "text", text: "" }] satisfies ChatMessagePart[])
@@ -1010,7 +1021,7 @@ function UChatMessageRow({
 
             {assistantContentParts.map((part, index) => (
               <MessagePartContent
-                key={`${presentationKey}-${part.type}-${index}`}
+                key={part.type==="text"&&part.id?part.id:part.type==="data"&&isPublicActivity(part.value)?part.value.id:`${presentationKey}-${part.type}-${index}`}
                 part={part}
                 preferMarkdownForText={preferMarkdownForText}
                 isStreamingText={message.status === "streaming" && isRunning}
