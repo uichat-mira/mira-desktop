@@ -7,13 +7,13 @@ import { openDurableCandidate, type DurableCandidateOwner } from "./session";
  * configured model resolver; Durable gets an in-memory provider, not a second
  * persisted credentials store. Pi Core 1.0.2 remains untouched during migration.
  */
-export function resolveDurableMainModel() {
-  const binding = resolvePiModel("llm");
+function bindDurableRole(role: "llm" | "agentTask", models: ReturnType<typeof createModels>) {
+  const binding = resolvePiModel(role);
   const source = binding.model;
   if (!binding.bindingIdentity || source.api !== "openai-completions") {
-    throw new Error("Durable candidate requires a configured OpenAI-compatible llm.");
+    throw new Error("Durable candidate requires a configured OpenAI-compatible model role.");
   }
-  const provider = "mira-llm-" + binding.bindingIdentity;
+  const provider = "mira-" + role + "-" + binding.bindingIdentity;
   const model: Model<"openai-completions"> = {
     id: source.id,
     name: source.name,
@@ -38,14 +38,13 @@ export function resolveDurableMainModel() {
       ...("supportsUsageInStreaming" in compat ? { supportsUsageInStreaming: compat.supportsUsageInStreaming } : {}),
     };
   }
-  const models = createModels();
   models.setProvider(createProvider({
     id: provider,
-    name: "Mira configured llm",
+    name: "Mira configured " + role,
     models: [model],
     api: openAICompletionsApi(),
     auth: { apiKey: {
-      name: "Mira configured llm",
+      name: "Mira configured " + role,
       async resolve({ signal }) {
         signal.throwIfAborted();
         return binding.apiKey
@@ -55,6 +54,13 @@ export function resolveDurableMainModel() {
     } },
   }));
   return { models, model: { provider, modelId: model.id }, sourceModel: source };
+}
+
+export function resolveDurableMainModel(includeChild = false) {
+  const models = createModels();
+  const main = bindDurableRole("llm", models);
+  const childModel = includeChild ? bindDurableRole("agentTask", models).model : undefined;
+  return { ...main, childModel };
 }
 
 /** Not reachable from the default product runtime or an HTTP route. */

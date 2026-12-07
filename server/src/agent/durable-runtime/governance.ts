@@ -28,10 +28,17 @@ const emptySchema = { type: "object", properties: {}, additionalProperties: fals
  * Durable registry is only the model/tool transport; it grants no authority.
  * Native sequential rounds own execution order, not a second scheduler.
  */
-export function createDurableGovernance(state: AgentNodeState, emit?: EmitAgentExecutionNode, durableApproval = false, initialOffered?: string[], registry = createRegistry()) {
+export function createDurableGovernance(state: AgentNodeState, emit?: EmitAgentExecutionNode, durableApproval = false, initialOffered?: string[], registry = createRegistry(), options: {
+  extensionName?: string;
+  parentAllows?: (name: string) => boolean;
+  delegation?: ToolRegistration;
+} = {}) {
+  const guardUncertain = durableApproval || Boolean(options.parentAllows || options.delegation);
   let stopped = false;
   let requests = 0;
   const allowed = (name: string) => {
+    if (options.parentAllows && !options.parentAllows(name)) return false;
+    if (options.delegation?.name === name) return true;
     const exposure = state.toolExposure;
     return Boolean(exposure?.eligibleTools?.includes(name) &&
       exposure.toolMeta.some(meta => meta.toolId === name) &&
@@ -48,7 +55,7 @@ export function createDurableGovernance(state: AgentNodeState, emit?: EmitAgentE
     hook(GenerationTask, {
       afterResponse() { requests += 1; },
       async afterTools(_assistant, results, api, context) {
-        if (durableApproval && !stopped) {
+        if (guardUncertain && !stopped) {
           for (const id of results) {
             if (isUncertainToolResult(await api.entry(id, context))) {
               stopped = true;
@@ -63,7 +70,7 @@ export function createDurableGovernance(state: AgentNodeState, emit?: EmitAgentE
     hook(ToolTask, {
       async beforeTool(call, api, context) {
         if (blocked() || !allowed(call.name)) return { block: "Tool is unavailable in the current governed scope." };
-        if (durableApproval) {
+        if (guardUncertain) {
           // A previous sequential call may have reached the restart limit
           // without invoking its afterTool hook. Read the authoritative
           // native entries before any later tool in the same or next round.
@@ -76,12 +83,12 @@ export function createDurableGovernance(state: AgentNodeState, emit?: EmitAgentE
             }
             cursor = page.next;
           } while (cursor !== undefined);
-          if (offeredSchemas.has(call.name)) return gateBeforeTool(state, call, api, context, emit);
+          if (durableApproval && offeredSchemas.has(call.name)) return gateBeforeTool(state, call, api, context, emit);
         }
         return undefined;
       },
       afterTool(call, result, api) {
-        if (durableApproval && result.diagnostics?.some(d => (d.code === "interrupted" || d.code === "restart_limit"))) {
+        if (guardUncertain && result.diagnostics?.some(d => (d.code === "interrupted" || d.code === "restart_limit"))) {
           stopped = true;
           return {...result, isError:true, details:{status:"uncertain",runId:state.runId,nativeCallId:call.id,nativeTaskId:api.taskId,toolId:call.name,reason:"Unsafe tool execution interrupted; reconcile effects before retry."}};
         }
@@ -93,9 +100,9 @@ export function createDurableGovernance(state: AgentNodeState, emit?: EmitAgentE
   const project = (offered = state.toolExposure?.exposedTools ?? []) => {
     offeredSchemas = new Set(offered);
     return defineExtension({
-    name: "mira.governed-main",
+    name: options.extensionName ?? "mira.governed-main",
     hooks,
-    tools: (state.toolExposure?.toolMeta ?? []).filter(meta => allowed(meta.toolId)).map(meta => {
+    tools: [...(options.delegation ? [options.delegation] : []), ...(state.toolExposure?.toolMeta ?? []).filter(meta => meta.toolId !== options.delegation?.name && allowed(meta.toolId)).map(meta => {
       const ready = offeredSchemas.has(meta.toolId) && Boolean(meta.inputSchema);
       return defineTool({
         name: meta.toolId,
@@ -146,7 +153,7 @@ export function createDurableGovernance(state: AgentNodeState, emit?: EmitAgentE
           };
         },
       }) satisfies ToolRegistration;
-    }),
+    })],
   });
   };
   const extension = project(initialOffered);
