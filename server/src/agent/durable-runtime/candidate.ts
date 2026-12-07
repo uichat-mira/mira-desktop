@@ -1,5 +1,6 @@
 import type { Models, Message } from "pi-ai-durable";
-import type { ModelRef } from "@earendil-works/pi-durable";
+import { createRegistry, type ModelRef } from "@earendil-works/pi-durable";
+import { createDurableDelegation } from "./delegation";
 import type { AgentGraphInput } from "../types";
 import type { AgentNodeState } from "../node-runtime";
 import { createInitialAgentGraphState } from "../graph/state";
@@ -22,10 +23,11 @@ type CandidateOptions = {
   storageRoot: string;
   maxTurns: number;
   approval?: "start" | "resume";
+  child?: boolean;
 };
 
 export async function runConfiguredDurableMain(input: AgentGraphInput, options: CandidateOptions) {
-  const binding = resolveDurableMainModel();
+  const binding = resolveDurableMainModel(options.child);
   return runPreparedDurableMain(input, options, binding, basePrepareContextNode);
 }
 
@@ -36,7 +38,7 @@ export async function runConfiguredDurableMain(input: AgentGraphInput, options: 
 export async function openPreparedDurableMain(
   input: AgentGraphInput,
   options: CandidateOptions,
-  binding: { models: Models; model: ModelRef; sourceModel: Binding["sourceModel"] },
+  binding: { models: Models; model: ModelRef; sourceModel: Binding["sourceModel"]; childModel?: ModelRef },
   prepare: (state: AgentNodeState, emit?: AgentGraphInput["onExecutionNode"]) => Promise<Partial<AgentNodeState>>,
 ) {
   const run = agentRunStore.get(input.runId);
@@ -61,7 +63,16 @@ export async function openPreparedDurableMain(
     throw new Error("Canonical capability preparation did not produce a fresh governed scope.");
   }
   if (isAgentRunCancellationRequested(input.runId, input.runControlLeaseId)) throw new Error("Run cancelled.");
-  const governance = createDurableGovernance(state, input.onExecutionNode, Boolean(options.approval));
+  if (options.child && (!binding.childModel || options.approval)) {
+    throw new Error("Child candidate requires agentTask binding; joint persistent approval is not yet supported.");
+  }
+  const registry = createRegistry();
+  const delegation = options.child && binding.childModel ? createDurableDelegation({
+    parent: state, registry, model: binding.childModel, maxTurns: options.maxTurns,
+  }) : undefined;
+  const governance = createDurableGovernance(state, input.onExecutionNode, Boolean(options.approval), undefined, registry,
+    { delegation: delegation?.tool });
+
   const session = await openDurableCandidate({
     storageRoot: options.storageRoot,
     owner: { userId: input.userId, runId: input.runId },
@@ -167,7 +178,7 @@ export async function openPreparedDurableMain(
     const answerEntry = settlement.status === "done" && settlement.type !== "write" ? entries.find(entry => entry.id === settlement.answer) : undefined;
     const answer = answerEntry?.model?.flatMap(message => message.role === "assistant" ? message.content : [])
       .filter(block => block.type === "text").map(block => block.text).join("\n") ?? "";
-    const uncertain = Boolean(options.approval && entries.some(isUncertainToolResult));
+    const uncertain = Boolean((options.approval || options.child) && entries.some(isUncertainToolResult));
     return {
       status: signal.aborted || cancelled ? "cancelled" as const : uncertain || activeGovernance.stopped() ? "blocked" as const :
         settlement.status === "done" && answer.trim() ? "answered" as const : "unanswered" as const,
