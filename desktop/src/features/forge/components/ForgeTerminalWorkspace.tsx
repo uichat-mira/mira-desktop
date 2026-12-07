@@ -196,58 +196,65 @@ export function ForgeTerminalWorkspace({
     snapshot?.selectedProjectId,
   ]);
 
+  const sidebar = (
+    <ForgeTerminalProjectRail
+      projects={snapshot?.projects ?? []}
+      selectedProjectId={snapshot?.selectedProjectId}
+      onSelectProject={onSelectProject}
+      onRegisterProject={() => setRegisterOpen(true)}
+      header={(
+        <div className="flex shrink-0 flex-col gap-2 px-2 py-3 text-[10px] md:px-3">
+          <strong className="hidden truncate tracking-[0.16em] md:block">MIRA / FORGE</strong>
+          <strong aria-hidden="true" className="text-primary md:hidden">FORGE</strong>
+          <nav aria-label="Forge terminal actions" className="flex flex-col gap-2">
+            {onBackToChat ? (
+              <button type="button" aria-label="Back to chat" title="Back to chat" className="text-left text-text-inverted/55 hover:text-text-inverted focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-primary" onClick={onBackToChat}>
+                ← <span className="hidden md:inline">CHAT</span>
+              </button>
+            ) : null}
+            {onSwitchView ? (
+              <button type="button" className="text-left text-text-inverted/55 hover:text-text-inverted focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-primary" onClick={onSwitchView} aria-label="Switch to standard Forge view" title="Switch to standard Forge view">
+                [ UI ]
+              </button>
+            ) : null}
+          </nav>
+          {activeRuntime ? (
+            <span title={`${builderLabel(activeRuntime.builder)} · ${activeRuntime.taskId}`} className="hidden truncate text-warning md:block">{builderLabel(activeRuntime.builder)} · {activeRuntime.taskId}</span>
+          ) : null}
+          <span className="text-success" title="LOCAL">● <span className="hidden md:inline">LOCAL</span></span>
+        </div>
+      )}
+    />
+  );
+
   if (!snapshot || snapshot.projects.length === 0) {
     return (
       <div
         className="flex h-full min-h-0 flex-col bg-ink font-mono text-text-inverted"
         data-testid="forge-terminal-view"
       >
-        <header className="mira-window-drag-region flex h-10 shrink-0 items-center gap-3 border-b border-text-inverted/15 px-3 text-[10px]">
-          {onBackToChat ? (
-            <button
-              type="button"
-              className="mira-window-no-drag text-text-inverted/55 hover:text-text-inverted focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-primary"
-              onClick={onBackToChat}
-            >
-              ← CHAT
-            </button>
-          ) : null}
-          <strong className="tracking-[0.16em]">MIRA / FORGE</strong>
-          <span className="text-text-inverted/40">
-            / empty workspace
-          </span>
-          <div className="mira-window-no-drag ml-auto flex items-center gap-3">
-            {onSwitchView ? (
+        <div className="flex min-h-0 flex-1">
+          {sidebar}
+          <main className="flex min-h-0 min-w-0 flex-1 items-center justify-center p-6">
+            <div className="max-w-lg border-l-2 border-primary pl-4">
+              <div className="text-primary">›</div>
+              <h1 className="mt-2 text-sm font-semibold tracking-wide">
+                workspace is empty
+              </h1>
+              <p className="mt-2 text-xs leading-6 text-text-inverted/55">
+                Register a local repository. Forge keeps Repository Task
+                truth and Runtime truth separate.
+              </p>
               <button
                 type="button"
-                className="text-text-inverted/55 hover:text-text-inverted"
-                onClick={onSwitchView}
+                className="mt-4 border border-text-inverted/20 px-3 py-2 text-xs hover:border-primary hover:text-primary"
+                onClick={() => setRegisterOpen(true)}
               >
-                [ UI ]
+                + new project <TerminalKey>n</TerminalKey>
               </button>
-            ) : null}
-            <span className="text-success">● LOCAL</span>
-          </div>
-        </header>
-        <main className="flex min-h-0 flex-1 items-center justify-center p-6">
-          <div className="max-w-lg border-l-2 border-primary pl-4">
-            <div className="text-primary">›</div>
-            <h1 className="mt-2 text-sm font-semibold tracking-wide">
-              workspace is empty
-            </h1>
-            <p className="mt-2 text-xs leading-6 text-text-inverted/55">
-              Register a local repository. Forge keeps Repository Task
-              truth and Runtime truth separate.
-            </p>
-            <button
-              type="button"
-              className="mt-4 border border-text-inverted/20 px-3 py-2 text-xs hover:border-primary hover:text-primary"
-              onClick={() => setRegisterOpen(true)}
-            >
-              + new project <TerminalKey>n</TerminalKey>
-            </button>
-          </div>
-        </main>
+            </div>
+          </main>
+        </div>
         <footer className="border-t border-text-inverted/15 px-3 py-2 text-[9px] text-text-inverted/45">
           <TerminalKey>n</TerminalKey> new project ·{" "}
           <TerminalKey>esc</TerminalKey> close
@@ -279,48 +286,8 @@ export function ForgeTerminalWorkspace({
       className="flex h-full min-h-0 flex-col bg-ink font-mono text-text-inverted"
       data-testid="forge-terminal-view"
     >
-      <header className="mira-window-drag-region flex h-10 shrink-0 items-center gap-3 border-b border-text-inverted/15 px-3 text-[10px]">
-        {onBackToChat ? (
-          <button
-            type="button"
-            className="mira-window-no-drag text-text-inverted/55 hover:text-text-inverted focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-primary"
-            onClick={onBackToChat}
-          >
-            ← CHAT
-          </button>
-        ) : null}
-        <span className="h-1.5 w-1.5 rounded-full bg-primary" />
-        <strong className="tracking-[0.16em]">MIRA / FORGE</strong>
-        <span className="min-w-0 flex-1 truncate text-text-inverted/45">
-          / {selectedProject?.name ?? "workspace"}
-        </span>
-        {activeRuntime ? (
-          <span className="hidden text-warning sm:inline">
-            {builderLabel(activeRuntime.builder) +
-              " · " +
-              activeRuntime.taskId}
-          </span>
-        ) : null}
-        {onSwitchView ? (
-          <button
-            type="button"
-            className="mira-window-no-drag text-text-inverted/55 hover:text-text-inverted"
-            onClick={onSwitchView}
-            aria-label="Switch to standard Forge view"
-          >
-            [ UI ]
-          </button>
-        ) : null}
-        <span className="text-success">● LOCAL</span>
-      </header>
-
       <div className="flex min-h-0 flex-1">
-        <ForgeTerminalProjectRail
-          projects={snapshot.projects}
-          selectedProjectId={snapshot.selectedProjectId}
-          onSelectProject={onSelectProject}
-          onRegisterProject={registerProject}
-        />
+        {sidebar}
 
         <div className="flex min-w-0 flex-1 flex-col xl:grid xl:grid-cols-[minmax(0,1fr)_380px]">
           <ForgeTerminalControlPane

@@ -2,7 +2,7 @@ const net = require("net");
 const path = require("path");
 const fs = require("fs");
 const os = require("os");
-const { spawn } = require("child_process");
+const { execFileSync, spawn } = require("child_process");
 const electronBinary = require("electron");
 const { pathToFileURL } = require("url");
 const {
@@ -194,6 +194,24 @@ function resolveShellCommand(
     : { file: "sh", args: ["-c", command] };
 }
 
+function developmentPreparationCommands(platform = process.platform) {
+  const reports = "node scripts/generate-dev-coverage.js";
+  if (platform === "win32") {
+    return [reports, "pnpm --dir mira-clipper-ext dev"];
+  }
+  if (platform === "darwin") {
+    return [reports, "node scripts/prepare-electron-macos-dev.mjs", "node scripts/prepare-node-pty-macos-dev.mjs"];
+  }
+  throw new Error(`Desktop development is not supported on ${platform}. Use Windows or macOS.`);
+}
+
+function prepareDevelopment(workspaceRoot) {
+  for (const command of developmentPreparationCommands()) {
+    const { file, args } = resolveShellCommand(command);
+    execFileSync(file, args, { cwd: workspaceRoot, stdio: "inherit", windowsHide: false });
+  }
+}
+
 function spawnManagedProcess(name, cwd, command, options = {}) {
   const shellCommand = resolveShellCommand(command);
 
@@ -312,6 +330,7 @@ async function main() {
   // Fail before starting Vite when another Backend owns the port. Reusing it
   // would produce a Cloud-hostless session that looks superficially healthy.
   await assertBackendPortAvailable(backendHost, backendPort);
+  prepareDevelopment(workspaceRoot);
   console.log(
     "Dev Backend ownership: Electron Main will start the source Backend with its private Cloud IPC channel.",
   );
@@ -375,6 +394,7 @@ if (require.main?.filename === __filename) {
 module.exports = {
   buildBackendEnv,
   buildElectronEnv,
+  developmentPreparationCommands,
   findAvailableTcpPort,
   mergeNoProxy,
   resolveShellCommand,

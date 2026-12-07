@@ -137,7 +137,7 @@ renderer 不应直接持有 native 或 Node 级能力真相。
 
 ### 开发态
 
-标准开发入口（`pnpm dev:electron:win` / `pnpm dev:electron:mac`）只有一个进程模型：
+标准开发入口（`pnpm dev`）只有一个进程模型：
 
 ```text
 renderer (Vite dev server) -- /api proxy --> Fastify backend
@@ -160,8 +160,8 @@ Backend 源码热重载由 Main 负责：直接执行 `node <tsx>/cli.mjs src/in
 
 直接通过其它方式启动 Electron、或由测试 harness 自行管理 Backend 时，该 Backend
 没有 Electron-owned IPC channel，Cloud Host 会按既有契约失败关闭；只有标准
-`pnpm dev:electron:<platform>` 入口提供 Cloud-capable development。
-`dev:electron:*:cloud-pilot` 仅保留为指向标准命令的兼容别名。
+`pnpm dev` 入口提供 Cloud-capable development。
+Cloud 功能直接由标准开发入口提供，不再保留额外启动别名。
 
 官方 Cloud Relay 的 Backend WebSocket 仅在 Mira「通用」已配置 SOCKS5
 Host/Port 时使用独立的 `socks5h` 代理连接（DNS 在代理侧解析）；未配置则保持原有直连，

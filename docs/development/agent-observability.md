@@ -247,7 +247,7 @@ AGENT_TRACE_VERBOSE=true
 开发命令：
 
 ```bash
-pnpm dev:electron:win:trace
+pnpm dev:trace
 ```
 
 ## 10. 最小真实验收

@@ -214,7 +214,7 @@ T010 目标平台为当前 Windows desktop release。
 至少完成一次当前 HEAD 的 packaging build：
 
 ```bash
-pnpm package:electron:win
+pnpm build win
 ```
 
 

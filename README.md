@@ -42,22 +42,21 @@ root/
 
 ```bash
 pnpm install
-pnpm dev:electron:win
-pnpm dev:electron:mac
-pnpm smoke:electron:chat:mac
-pnpm smoke:terminal:mac
+pnpm dev
+pnpm build
+pnpm test
 pnpm check
-pnpm check:no-db-in-index
-pnpm clean:artifacts
+pnpm test:report
+pnpm clean
 ```
 
-`pnpm dev:electron:win` / `pnpm dev:electron:mac` 是唯一标准开发入口，并直接提供 Cloud-capable Desktop Host：Vite renderer 保持 HMR；Electron Main 作为唯一属主启动源码 Backend，并通过现有私有 child IPC 挂载 Cloud Relay Ticket 与 Host Grant bridge。因此登录 Mira Cloud 后无需额外的 `:cloud-pilot` 命令或 `UI_CHAT_CLOUD_PILOT` 开关。该入口要求 Backend 端口空闲，不会复用独立 Backend；若配置的 Vite 端口已被占用，会为本次启动分配独立的开发端口。Backend 源码变更由 Main 安全重启子进程并重新挂载私有 IPC，Vite HMR 不受影响。Cloud Relay 默认使用应用内置的官方 Cloud-only endpoint `https://cloud-relay.tomz.io`，开发与 packaged 运行时不依赖本机 `.env`；受控部署/联调仍可通过 operator-only `UI_CHAT_CLOUD_RELAY_URL` 覆盖，但 Legacy `relay.tomz.io` 与不安全配置会失败关闭。启动脚本不写死 endpoint。
+`pnpm dev` 是唯一标准开发入口，自动识别 Windows 或 macOS，并直接提供 Cloud-capable Desktop Host：Vite renderer 保持 HMR；Electron Main 作为唯一属主启动源码 Backend，并通过现有私有 child IPC 挂载 Cloud Relay Ticket 与 Host Grant bridge。因此登录 Mira Cloud 后无需额外的启动命令或 `UI_CHAT_CLOUD_PILOT` 开关。该入口要求 Backend 端口空闲，不会复用独立 Backend；若配置的 Vite 端口已被占用，会为本次启动分配独立的开发端口。Backend 源码变更由 Main 安全重启子进程并重新挂载私有 IPC，Vite HMR 不受影响。Cloud Relay 默认使用应用内置的官方 Cloud-only endpoint `https://cloud-relay.tomz.io`，开发与 packaged 运行时不依赖本机 `.env`；受控部署/联调仍可通过 operator-only `UI_CHAT_CLOUD_RELAY_URL` 覆盖，但 Legacy `relay.tomz.io` 与不安全配置会失败关闭。启动脚本不写死 endpoint。
 
-`dev:electron:win:cloud-pilot` / `dev:electron:mac:cloud-pilot` 仅作为指向标准命令的兼容别名保留；它们不再启用第二套启动路径。
-
-`dev:electron:mac` 当前用于 Apple Silicon Electron Core 开发态验证，不构建仅支持 Windows 的 Native Messaging Host。启动前会为 npm 下载的 `Electron.app` 准备本机 ad-hoc 开发签名，并恢复 node-pty macOS `spawn-helper` 的执行位；这些动作只用于本地开发，macOS 正式包仍需 Developer ID、公证及独立 payload 验证。未签名内部包可通过 `pnpm package:electron:mac`（Intel）或 `pnpm package:electron:mac-arm64`（Apple Silicon）构建，当前进度见 `docs/platform/macos-implementation-phases.md`。
+macOS 上的 `pnpm dev` 当前用于 Electron Core 开发态验证，不构建仅支持 Windows 的 Native Messaging Host。启动前会为 npm 下载的 `Electron.app` 准备本机 ad-hoc 开发签名，并恢复 node-pty macOS `spawn-helper` 的执行位；这些动作只用于本地开发，macOS 正式包仍需 Developer ID、公证及独立 payload 验证。未签名内部包可通过 `pnpm build mac`（Intel）或 `pnpm build mac-arm64`（Apple Silicon）构建，当前进度见 `docs/platform/macos-implementation-phases.md`。
 
 `smoke:electron:chat:mac` / `smoke:electron:chat:win` 使用同一隔离数据库、Workspace、附件目录和动态端口启动真实 Electron，验证登录、Chat Composer、普通附件选择、鉴权上传、落盘与退出清理。可追加 `--browser-workbench --workbench-recovery` 验证 native Browser 故障重试与跨重启 checkpoint。`smoke:terminal:mac` 验证带中文和空格的 Workspace、临时 POSIX 命令、持久 PTY 续跑及进程清理。
+
+`pnpm test` 执行 Desktop 和 Server 的完整 Vitest 测试；`pnpm check` 保留快速门禁与专项检查。启动时仅同步已有的官方测试报告；没有报告也能启动。需要完整测试报告时，单独执行 `pnpm test:report`。Windows 启动仍准备浏览器扩展及 Native Host。
 
 ## Branch Flow
 
@@ -77,9 +76,8 @@ hotfix/* -> test or prod
 - `docs/build/README.md`
 
 ```bash
-pnpm package:electron:win
-pnpm package:electron:mac
-pnpm package:electron:mac-arm64
+pnpm build              # 当前平台
+# 可显式指定目标：win / mac / mac-arm64
 ```
 
 ## Embedding / Rerank

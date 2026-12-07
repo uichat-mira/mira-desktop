@@ -1234,7 +1234,7 @@ Electron 打包态通过内置 Node runtime 跑 backend。
 
 ```bash
 pnpm check
-pnpm package:electron:win
+pnpm build win
 ```
 
 涉及打包影响时，还要按 `runtime.config.cjs` 里的 host / port 检查打包后 backend health。

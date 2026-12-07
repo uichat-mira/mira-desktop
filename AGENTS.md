@@ -67,7 +67,7 @@ If other docs, comments, or legacy files still mention `UI Chat RAG Tester`, tre
 
 ### Backend Startup
 
-- Development: use the root `pnpm dev:electron:win` or `pnpm dev:electron:mac` command for the host platform.
+- Development: use the root `pnpm dev` command, which prepares the current host platform and starts Electron.
 - Do not refactor or replace the existing desktop dev startup chains unless you verify the full flow end-to-end. In particular, avoid changing the backend launch path, watch mode, or workspace invocation style without confirming that the relevant dev command still brings up Vite, backend health (`/health`), and the desktop shell together on Windows.
 - Production: Electron main starts the bundled Node backend using `resources/node-runtime/node.exe` on Windows or `resources/node-runtime/node` on macOS, with `resources/server/server.cjs`. The bundled runtime is independent of Electron's embedded Node; version and checksums are owned by `scripts/node-runtime.lock.json`. See `docs/build/README.md` for supported packaging targets.
 - Native dependencies for the backend are copied into `resources/server/node_modules` during packaging.
@@ -95,8 +95,8 @@ pnpm check
 
 Packaging notes:
 
-- Do not run `pnpm package:electron:win` by default after every task. Run it only when the current task explicitly requires packaging verification or changes packaging/runtime behavior enough that a packaged build is part of the acceptance criteria.
-- `pnpm package:electron:win` keeps the most recent `3` release directories by default.
+- Do not run `pnpm build win` by default after every task. Run it only when the current task explicitly requires packaging verification or changes packaging/runtime behavior enough that a packaged build is part of the acceptance criteria.
+- `pnpm build win` keeps the most recent `3` release directories by default.
 - Use `RELEASE_KEEP_COUNT` to change the retention count for a run.
 - If an old release directory is locked by Windows, cleanup is skipped instead of failing the build.
 - For GitHub Actions builds, a successful desktop package build is the completion condition; GitHub CI does not need to run a packaged-app smoke test.

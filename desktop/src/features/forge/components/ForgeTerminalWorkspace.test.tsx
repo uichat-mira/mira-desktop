@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { fireEvent, render, screen } from "@testing-library/react";
+import { fireEvent, render, screen, within } from "@testing-library/react";
 import { describe, expect, it, vi } from "vitest";
 import type { ForgeWorkspaceSnapshot } from "../types";
 import ForgeTerminalWorkspace from "./ForgeTerminalWorkspace";
@@ -80,6 +80,19 @@ const snapshot: ForgeWorkspaceSnapshot = {
 };
 
 describe("ForgeTerminalWorkspace", () => {
+  it("keeps navigation and view switching in the left project rail", () => {
+    const onBackToChat = vi.fn();
+    const onSwitchView = vi.fn();
+    const { rerender } = render(<ForgeTerminalWorkspace snapshot={snapshot} onBackToChat={onBackToChat} onSwitchView={onSwitchView} />);
+    const rail = within(screen.getByRole("complementary", { name: "Terminal workspace navigator" }));
+    fireEvent.click(rail.getByRole("button", { name: "Back to chat" }));
+    fireEvent.click(rail.getByRole("button", { name: "Switch to standard Forge view" }));
+    expect(onBackToChat).toHaveBeenCalledTimes(1);
+    expect(onSwitchView).toHaveBeenCalledTimes(1);
+    rerender(<ForgeTerminalWorkspace snapshot={null} onBackToChat={onBackToChat} onSwitchView={onSwitchView} />);
+    expect(within(screen.getByRole("complementary", { name: "Terminal workspace navigator" })).getByRole("button", { name: "Switch to standard Forge view" })).toBeInTheDocument();
+  });
+
   it("renders the legacy TUI structure from the current Forge snapshot", () => {
     render(<ForgeTerminalWorkspace snapshot={snapshot} />);
 

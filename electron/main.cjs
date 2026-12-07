@@ -672,7 +672,7 @@ async function startOwnedDevBackend() {
   if (!nodeBinary || !path.isAbsolute(nodeBinary) || !fs.existsSync(nodeBinary)) {
     throw new Error(
       "The standard Desktop dev launch must start through electron/dev-launcher.cjs " +
-      "(pnpm dev:electron:win or pnpm dev:electron:mac). No Electron-owned Backend was started.",
+      "(pnpm dev). No Electron-owned Backend was started.",
     );
   }
 
@@ -733,7 +733,7 @@ async function startBackend() {
     // remains unavailable instead of falling back to HTTP credentials.
     console.log(
       "Dev mode: Backend is managed outside this Electron process; " +
-      "Cloud Host requires the standard pnpm dev:electron:<platform> launch.",
+      "Cloud Host requires the standard pnpm dev launch.",
     );
     return true;
   }

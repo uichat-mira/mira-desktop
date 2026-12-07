@@ -147,7 +147,7 @@ AI 控制时拦截 native before-mouse-event / before-input-event，并拒绝人
 
 ## Dev Backend private IPC ownership
 
-标准开发入口（`pnpm dev:electron:win` / `pnpm dev:electron:mac`）不通过 preload
+标准开发入口（`pnpm dev`）不通过 preload
 或 renderer 暴露 Cloud 凭证。`electron/dev-launcher.cjs` 只启动 Vite；Electron
 Main 以唯一属主启动源码 Backend，并使用 `stdio: ["ignore","pipe","pipe","ipc"]`
 建立仅供该子进程使用的私有通道。Cloud Relay Ticket 与 Host Grant 的请求/响应
@@ -174,7 +174,7 @@ Remote V1 Tailscale pairing and cloud account remain separate.
 - Native callback: `mira-desktop://oauth/callback`, checked for exact URI,
   one pending state, and single use. Packaged Electron declares the scheme via
   `electron-builder.yml`. The supported macOS development entry
-  (`pnpm dev:electron:mac`) prepares Electron.app with a dev-only Mira bundle
+  (`pnpm dev` on macOS) prepares Electron.app with a dev-only Mira bundle
   identity and the same `CFBundleURLTypes` scheme, re-signs it ad hoc, refreshes
   LaunchServices, and then registers the handler in Electron main. Bypassing that
   preparation fails closed instead of starting an OAuth flow that cannot return.
