@@ -143,3 +143,12 @@ test("chat stream preserves ordinary text and think-tag attributes", () => {
 
   assert.equal(visible, "Answer");
 });
+
+test("ThinkTagFilter releases ordinary text immediately without a tag prefix", () => {
+  const filter = new __streamNormalizerTestUtils.ThinkTagFilter();
+  assert.deepEqual(filter.push("ordinary text"), ["ordinary text"]);
+  assert.deepEqual(filter.push(" continues <thi"), [" continues "]);
+  assert.deepEqual(filter.push("nk>private</think>public"), ["public"]);
+  assert.deepEqual(filter.push(" answer"), [" answer"]);
+  assert.deepEqual(filter.finish(), []);
+});

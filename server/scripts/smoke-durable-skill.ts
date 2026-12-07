@@ -21,6 +21,7 @@ import { startAgentRunControlLease, finishAgentRunControl, cancelAgentRunExecuti
 import { createTimestampedTestArtifactPath } from "../src/test-support/artifacts";
 import { runConfiguredDurableMain } from "../src/agent/durable-runtime/candidate";
 import { resolveDurableMainModel } from "../src/agent/durable-runtime/configured-model";
+import type { DurablePublicFrame, PublicActivity } from "../src/agent/durable-runtime/public-events";
 import { openDurableCandidate } from "../src/agent/durable-runtime/session";
 
 async function main() {
@@ -95,11 +96,13 @@ async function main() {
   cancelFixture=()=>{cancelAgentRunExecution(run.id);};
   const timer = setTimeout(() => cancelAgentRunExecution(run.id), 75_000);
   const started = performance.now();
+  const publicEvents=process.env.RESEARCH_PUBLIC_EVENTS==="1";
+  const frames:{elapsedMs:number;frame:DurablePublicFrame}[]=[];
   try {
     const result = await runConfiguredDurableMain({
       runId: run.id, runControlLeaseId: lease.leaseId, threadId: thread.id,
       userId: 1, goal, messages, requestContextMessages, workspaceRoot: workspace,
-    }, { storageRoot: path.join(root, "durable"), maxTurns: 8, child: true, skills:true,budget });
+    }, { storageRoot: path.join(root, "durable"), maxTurns: 8, child: true, skills:true,budget, ...(publicEvents?{onPublicEvent:(frame:DurablePublicFrame)=>frames.push({elapsedMs:Math.round(performance.now()-started),frame})}:{}) });
     const mainResults = result.entries.flatMap(e=>e.model??[]).filter(m=>m.role==="toolResult");
     const binding=resolveDurableMainModel(true);
     const session=await openDurableCandidate({storageRoot:path.join(root,"durable"),owner:{userId:1,runId:run.id},...binding});
@@ -140,12 +143,39 @@ async function main() {
       const receiptTokens=result.accounting.perConversation.flatMap(c=>c.responses).reduce((n,r)=>n+(r.reportedTokens??0),0);
       const accountingPass=activeTasks===0&&nativeTokens===perConversationTokens&&nativeTokens===receiptTokens&&
         (!budget||result.requests===result.budget?.admissions.length&&result.requests<=budget.maxRequests);
-      const pass=accountingPass&&(budgetMode==="limit"
+      const runtimePass=accountingPass&&(budgetMode==="limit"
         ?result.status==="budget_exhausted"&&result.budget?.stop==="request_limit"&&result.requests===2&&readAttempts===0&&children.length===1
         :budgetMode==="cancel"
           ?result.status==="cancelled"&&result.budget?.stop==="cancelled"&&readAttempts===1&&children.length===1
           :normalPass);
-      const report={pass,budgetMode,accountingPass,activeTasks,nativeTokens,perConversationTokens,receiptTokens,readAttempts,budget:result.budget,accounting:result.accounting,effectsUncertain:result.effectsUncertain,skillProof,formatMatches:result.answer.includes(formatMarker),node:process.version,arch:process.arch,model,runId:run.id,status:result.status,list,read,correlated,roleIsolation,isolated,markerMatches:result.answer.includes(marker),filenameMatches:result.answer.includes(filename),historyMatches:result.answer.includes(label),requests:result.requests,usage:result.usage,children:childReports.map(c=>({id:c.id,owner:c.owner,models:c.models,tools:c.tools.map(t=>({name:t.toolName,isError:t.isError,details:t.details}))})),parentResults:mainResults,answer:result.answer,elapsedMs:Math.round(performance.now()-started)};
+      const publicRows=new Map<string,PublicActivity>();
+      const commits=frames.flatMap(({frame})=>frame.kind==="commit"?[frame]:[]);
+      const ordered=commits.flatMap(c=>c.operations.flatMap(o=>o.op==="upsert"?[o.item]:[]));
+      for(const {frame} of frames){
+        if(frame.kind==="snapshot"){publicRows.clear();for(const item of frame.items)publicRows.set(item.id,item);}
+        if(frame.kind==="commit")for(const op of frame.operations){if(op.op==="remove")publicRows.delete(op.id);else publicRows.set(op.item.id,op.item);}
+        if(frame.kind==="terminal")publicRows.set(frame.item.id,frame.item);
+      }
+      const terminal=frames.at(-1)?.frame;
+      const final=terminal?.kind==="terminal"&&terminal.item.answerEntryId;
+      const visible=[...publicRows.values()].filter(r=>r.kind==="text");
+      const finalText=visible.filter(r=>r.entryId===final).map(r=>r.text).join("");
+      const childStart=ordered.findIndex(r=>r.kind==="child"&&r.status==="started");
+      const toolStart=ordered.findIndex(r=>r.kind==="tool"&&r.toolId==="read"&&r.status==="running");
+      const toolEnd=ordered.findIndex(r=>r.kind==="tool"&&r.toolId==="read"&&r.status==="completed");
+      const finalIndex=ordered.findIndex(r=>r.kind==="text"&&r.committed&&r.entryId===final);
+      const autonomousBeforeTool=ordered.some((r,i)=>i<childStart&&r.kind==="text"&&r.committed);
+      const streamPass=frames[0]?.frame.kind==="snapshot"&&terminal?.kind==="terminal"&&terminal.item.status===result.status&&
+        frames.every(({frame})=>frame.runId===run.id&&frame.threadId===thread.id&&frame.userId===1)&&
+        commits.every((c,i)=>i===0||c.seq>commits[i-1].seq)&&
+        visible.every(r=>r.committed)&&childStart>=0&&
+        (budgetMode==="limit"?toolStart<0:toolStart>childStart)&&
+        (budgetMode==="complete"||!budgetMode?toolEnd>toolStart&&finalIndex>toolEnd&&finalText.includes(marker)&&finalText.includes(formatMarker):true)&&
+        !JSON.stringify(frames).match(/"arguments"|"inputHash"|"rawHash"|"thinking"|"errorMessage"|"apiKey"/);
+      const eventEvidence={pass:streamPass,frames:frames.length,commits:commits.length,partialUpdates:ordered.filter(r=>r.kind==="text"&&!r.committed).length,committedTexts:visible.length,autonomousBeforeTool,childStart,toolStart,toolEnd,finalIndex,finalEntryId:final||null};
+      const pass=runtimePass&&(!publicEvents||streamPass);
+      if(publicEvents)fs.writeFileSync(path.join(root,"public-events.json"),JSON.stringify(frames,null,2),{mode:0o600});
+      const report={pass,runtimePass,eventEvidence:publicEvents?eventEvidence:undefined,budgetMode,accountingPass,activeTasks,nativeTokens,perConversationTokens,receiptTokens,readAttempts,budget:result.budget,accounting:result.accounting,effectsUncertain:result.effectsUncertain,skillProof,formatMatches:result.answer.includes(formatMarker),node:process.version,arch:process.arch,model,runId:run.id,status:result.status,list,read,correlated,roleIsolation,isolated,markerMatches:result.answer.includes(marker),filenameMatches:result.answer.includes(filename),historyMatches:result.answer.includes(label),requests:result.requests,usage:result.usage,children:childReports.map(c=>({id:c.id,owner:c.owner,models:c.models,tools:c.tools.map(t=>({name:t.toolName,isError:t.isError,details:t.details}))})),parentResults:mainResults,answer:result.answer,elapsedMs:Math.round(performance.now()-started)};
       const reportPath=path.join(root,"report.json");
       fs.writeFileSync(reportPath,JSON.stringify(report,null,2),{mode:0o600});
       console.log(JSON.stringify({...report,answer:undefined,parentResults:undefined,accounting:undefined,report:reportPath}));

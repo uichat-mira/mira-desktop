@@ -2,7 +2,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { beforeEach, afterEach, test, expect } from "vitest";
 import { createModels } from "pi-ai-durable";
-import { fauxProvider, fauxToolCall, fauxAssistantMessage } from "pi-ai-durable/providers/faux";
+import { fauxProvider, fauxToolCall, fauxAssistantMessage, fauxText, fauxThinking } from "pi-ai-durable/providers/faux";
 import { clearHarnessRegistry, registerTool } from "@/harness/registry";
 import { clearHarnessInvocations } from "@/harness/invocations";
 import { readTool } from "@/mcp/tools/read.tool";
@@ -24,8 +24,9 @@ import { openPreparedDurableMain } from "./candidate";
 import type { NativeLoopConnection } from "../native-loop/engine";
 import { openDurableCandidate } from "./session";
 import { getDefaultSkillContextProvider, prepareSkillContext } from "@/skills/context";
+import { createPublicProjection, type DurablePublicFrame, type DurablePublicSink, type PublicActivity } from "./public-events";
 import type { DurableBudgetLimits } from "./budget";
-import { ToolResultEntry } from "@earendil-works/pi-durable";
+import { ToolResultEntry, type CommitPublication, type ConversationId } from "@earendil-works/pi-durable";
 import type { AgentToolExposureState } from "../types";
 import { registerToolRuntimeReadiness, unregisterToolRuntimeReadiness } from "@/harness/runtime-readiness";
 
@@ -75,8 +76,8 @@ const turn = (...calls: ReturnType<typeof call>[]) => fauxAssistantMessage(calls
 
 const task = {goal:"Read note.txt",acceptanceCriteria:["Return exact contents"]};
 type Responses=Parameters<ReturnType<typeof fauxProvider>["setResponses"]>[0];
-async function fixture(view:AgentToolExposureState, parentResponses:Responses, childResponses:Responses,approval?:"start"|"resume",skillQuery?:string,budget?:DurableBudgetLimits) {
-  const main=fauxProvider({provider:"fixture-llm"});
+async function fixture(view:AgentToolExposureState, parentResponses:Responses, childResponses:Responses,approval?:"start"|"resume",skillQuery?:string,budget?:DurableBudgetLimits,onPublicEvent?:DurablePublicSink, tokensPerSecond?:number) {
+  const main=fauxProvider({provider:"fixture-llm",tokensPerSecond});
   const child=fauxProvider({provider:"fixture-agentTask"});
   const models=createModels();models.setProvider(main.provider);models.setProvider(child.provider);
   main.setResponses(parentResponses);child.setResponses(childResponses);
@@ -92,7 +93,7 @@ async function fixture(view:AgentToolExposureState, parentResponses:Responses, c
   const storageRoot=path.join(root,"durable");
   let prepareCount=0;
   const open=(approval?:"start"|"resume",limits=budget)=>openPreparedDurableMain({runId:owner.id,runControlLeaseId:lease.leaseId,userId:1,threadId:thread.id,goal,messages,workspaceRoot:root},
-    {storageRoot,maxTurns:8,child:true,approval,skills:skillQuery!==undefined,budget:limits},{models,model,sourceModel,childModel},async state=>(prepareCount++,{
+    {storageRoot,maxTurns:8,child:true,approval,skills:skillQuery!==undefined,budget:limits,onPublicEvent},{models,model,sourceModel,childModel},async state=>(prepareCount++,{
     toolExposure:view,...(skillQuery!==undefined?{currentTaskFrame:{...state.currentTaskFrame,skillContext:await prepareSkillContext({query:skillQuery,messages})} as typeof state.currentTaskFrame}:{})
   }));
   const handle=await open(approval);
@@ -565,5 +566,160 @@ test("native cancellation reaches actual governed tool signal after its irrevers
     expect(r.status).toBe("cancelled");expect(r.effectsUncertain).toBe(true);
     expect(r.answer).toContain("uncertain");expect(cancellationSeen).toBe(true);
     expect(fs.readFileSync(path.join(root,"note.txt"),"utf8")).toBe("APPROVED");
+  }finally{await f.handle.close();finishAgentRunControl(f.owner.id,f.lease.leaseId);}
+},20000);
+
+function publicItems(frames:DurablePublicFrame[]){
+  const items=new Map<string,PublicActivity>();
+  for(const f of frames){
+    if(f.kind==="snapshot"){items.clear();for(const item of f.items)items.set(item.id,item);}
+    if(f.kind==="commit")for(const op of f.operations){if(op.op==="remove")items.delete(op.id);else items.set(op.item.id,op.item);}
+    if(f.kind==="terminal")items.set(f.item.id,f.item);
+  }
+  return [...items.values()];
+}
+
+test("native public events express model text, owned Child lifecycle and actual tool receipts in commit order",async()=>{
+  const frames:DurablePublicFrame[]=[];
+  const f=await fixture(exposure(["read"],["read"]),[
+    fauxAssistantMessage([fauxThinking("HIDDEN-REASONING"),fauxText("I will inspect the note. <thi"),fauxText("nk>PRIVATE-THINK</think>"),call("parent","delegate_task",task)],{stopReason:"toolUse"}),
+    fauxAssistantMessage("Finished. "+marker)
+  ],[
+    turn(call("child-read","read",{path:"note.txt"})),
+    fauxAssistantMessage("PRIVATE-CHILD-ANSWER "+marker)
+  ],undefined,undefined,{maxRequests:8},v=>frames.push(v));
+  try{
+    const r=await f.handle.wait();
+    expect(r.status).toBe("answered");
+    expect(frames[0].kind).toBe("snapshot");
+    expect(frames.at(-1)?.kind).toBe("terminal");
+    const seq=frames.flatMap(x=>x.kind==="commit"?[x.seq]:[]);
+    expect(seq).toEqual([...new Set(seq)].sort((a,b)=>a-b));
+    expect(frames.every(x=>x.runId===f.owner.id&&x.threadId===f.owner.threadId&&x.userId===1)).toBe(true);
+    const rows=publicItems(frames);
+    expect(rows.filter(x=>x.kind==="text").map(x=>x.text)).toEqual(["I will inspect the note. ","Finished. "+marker]);
+    expect(rows.some(x=>x.kind==="child"&&x.status==="completed")).toBe(true);
+    expect(rows.some(x=>x.kind==="tool"&&x.toolId==="read"&&x.status==="completed"&&x.parentConversationId===f.handle.conversationId)).toBe(true);
+    const ordered=frames.flatMap(x=>x.kind==="commit"?x.operations.flatMap(o=>o.op==="upsert"?[o.item]:[]):[]);
+    const first=ordered.findIndex(x=>x.kind==="text"&&x.committed&&x.text.startsWith("I will inspect"));
+    const child=ordered.findIndex(x=>x.kind==="child"&&x.status==="started");
+    const read=ordered.findIndex(x=>x.kind==="tool"&&x.toolId==="read"&&x.status==="running");
+    const done=ordered.findIndex(x=>x.kind==="tool"&&x.toolId==="read"&&x.status==="completed");
+    const last=ordered.findIndex(x=>x.kind==="text"&&x.committed&&x.text.startsWith("Finished."));
+    expect(first).toBeGreaterThanOrEqual(0);expect(child).toBeGreaterThan(first);expect(read).toBeGreaterThan(child);expect(done).toBeGreaterThan(read);expect(last).toBeGreaterThan(done);
+    const serialized=JSON.stringify(frames);
+    for(const secret of ["HIDDEN-REASONING","PRIVATE-THINK","PRIVATE-CHILD-ANSWER","PRIVATE-PARENT-HISTORY","note.txt","acceptanceCriteria","arguments","rawHash"])expect(serialized).not.toContain(secret);
+  }finally{await f.handle.close();finishAgentRunControl(f.owner.id,f.lease.leaseId);}
+},20000);
+
+test("native approval wait survives event-stream reopen with stable identities and no repeated text",async()=>{
+  const frames:DurablePublicFrame[]=[];
+  const f=await fixture(exposure(["edit"],["edit"]),[
+    fauxAssistantMessage([fauxText("Preparing the edit."),call("parent","delegate_task",{goal:"Edit note",acceptanceCriteria:["Exact edit"]})],{stopReason:"toolUse"}),
+    fauxAssistantMessage("The edit finished.")
+  ],[
+    turn(call("child-edit","edit",editArgs)),fauxAssistantMessage("Private child")
+  ],"start",undefined,{maxRequests:4},v=>frames.push(v));
+  let h=f.handle;
+  try{
+    const pending=await pendingChild(h);
+    const before=publicItems(frames);
+    const waiting=before.find(x=>x.kind==="tool"&&x.toolId==="edit"&&x.status==="approval_wait");
+    expect(waiting).toMatchObject({kind:"tool",taskId:pending.identity.taskId});
+    const originalText=before.find(x=>x.kind==="text"&&x.committed);
+    expect(originalText).toMatchObject({text:"Preparing the edit."});
+    await h.close();expect(frames.at(-1)?.kind).toBe("disconnected");
+    h=await f.open("resume");
+    const snapshots=frames.filter(x=>x.kind==="snapshot");
+    expect(snapshots).toHaveLength(2);
+    expect(snapshots[0].streamId).not.toBe(snapshots[1].streamId);
+    expect(snapshots[1].items).toContainEqual(waiting);
+    expect(snapshots[1].items).toContainEqual(originalText);
+    expect(await h.decide(1,pending.identity,true)).toBe("delivered");
+    const r=await h.wait();expect(r.status).toBe("answered");
+    expect(publicItems(frames).filter(x=>x.kind==="text").map(x=>x.text)).toEqual(["Preparing the edit.","The edit finished."]);
+    expect(publicItems(frames).find(x=>x.id===waiting?.id)).toMatchObject({status:"completed"});
+    expect(frames.some(x=>x.kind==="commit"&&x.operations.some(o=>o.op==="upsert"&&o.item.kind==="tool"&&o.item.status==="approval_resumed"))).toBe(true);
+    expect(JSON.stringify(frames)).not.toContain(pending.identity.inputHash);
+  }finally{await h.close();finishAgentRunControl(f.owner.id,f.lease.leaseId);}
+},20000);
+
+test("public projection never invents progress for a model with tool-only turns, and sink failure does not control execution",async()=>{
+  const frames:DurablePublicFrame[]=[];
+  const f=await fixture(exposure(["read"],["read"]),[turn(call("parent","delegate_task",task)),fauxAssistantMessage("Finished.")],
+    [turn(call("child-read","read",{path:"note.txt"})),fauxAssistantMessage(marker)],undefined,undefined,undefined,
+    v=>{frames.push(v);if(v.kind==="commit")throw Error("presentation sink disconnected");});
+  try{const r=await f.handle.wait();expect(r.status).toBe("answered");expect(r.answer).toBe("Finished.");expect(frames).toHaveLength(2);expect(publicItems(frames).filter(x=>x.kind==="text")).toEqual([]);}
+  finally{await f.handle.close();finishAgentRunControl(f.owner.id,f.lease.leaseId);}
+},20000);
+
+test("persisted native partial snapshots are replaced by final Entry without duplicated text",async()=>{
+  const frames:DurablePublicFrame[]=[];
+  const answer="This is an ordinary streamed response, with enough text to observe the actual native partial and then its final committed entry.";
+  const f=await fixture(exposure([],[]),[fauxAssistantMessage(answer)],[],undefined,undefined,undefined,v=>frames.push(v),12);
+  try{
+    const r=await f.handle.wait();
+    expect(r.status).toBe("answered");expect(r.answer).toBe(answer);
+    const changes=frames.flatMap(x=>x.kind==="commit"?x.operations:[]);
+    const interim=changes.flatMap(o=>o.op==="upsert"&&o.item.kind==="text"&&!o.item.committed?[o.item]:[]);
+    expect(interim.length).toBeGreaterThan(0);
+    expect(interim.every(t=>answer.startsWith(t.text))).toBe(true);
+    const final=publicItems(frames).filter(x=>x.kind==="text");
+    expect(final).toHaveLength(1);expect(final[0]).toMatchObject({text:answer,committed:true});
+    expect(changes.some(o=>o.op==="remove"&&o.id===interim[0].id)).toBe(true);
+    const terminal=frames.at(-1);
+    expect(terminal).toMatchObject({kind:"terminal",item:{answerEntryId:final[0].entryId,status:"answered"}});
+  }finally{await f.handle.close();finishAgentRunControl(f.owner.id,f.lease.leaseId);}
+},20000);
+
+test("native approval denial projects only safe terminal boundaries",async()=>{
+  const frames:DurablePublicFrame[]=[];
+  const f=await fixture(exposure(["edit"],["edit"]),[
+    turn(call("parent","delegate_task",{goal:"Edit note",acceptanceCriteria:["Exact edit"]})),fauxAssistantMessage("No edit.")
+  ],[turn(call("child-edit","edit",editArgs)),fauxAssistantMessage("Private child")],
+  "start",undefined,{maxRequests:8},v=>frames.push(v));
+  try{
+    const p=await pendingChild(f.handle);
+    expect(await f.handle.decide(1,p.identity,false)).toBe("delivered");
+    const r=await f.handle.wait();expect(fs.readFileSync(path.join(root,"note.txt"),"utf8")).toBe(marker);
+    expect(publicItems(frames).find(x=>x.kind==="tool"&&x.taskId===p.identity.taskId)).toMatchObject({status:"failed"});
+    expect(frames.at(-1)).toMatchObject({kind:"terminal",item:{status:r.status}});
+    expect(JSON.stringify(frames)).not.toContain(JSON.stringify(editArgs));
+  }finally{await f.handle.close();finishAgentRunControl(f.owner.id,f.lease.leaseId);}
+},20000);
+
+test("public projection rejects duplicate and older native commits and excludes unowned or forked records",()=>{
+  const projector=createPublicProjection(1 as ConversationId,"run-a");
+  const assistant=(id:number,conversationId:number,content:string)=>({type:"entry",value:{id,conversationId,kind:"pi.assistant",model:[fauxAssistantMessage(content)]}});
+  const initial={seq:5,changes:[
+    {type:"conversation",value:{id:1}},
+    {type:"conversation",value:{id:2}},
+    {type:"conversation",value:{id:3,parent:{conversationId:1,at:1}}},
+    assistant(10,1,"Public text."),
+    assistant(11,2,"OTHER-RUN-SECRET"),
+    assistant(12,3,"FORK-PRIVATE"),
+    {type:"submission",value:{id:13,conversationId:1,requestId:"run-b",type:"input",status:"done",answer:10}}
+  ]} as unknown as CommitPublication;
+  const result=projector.advance(initial);
+  expect(result).toHaveLength(1);
+  expect(result?.[0]).toMatchObject({op:"upsert",item:{text:"Public text.",entryId:10}});
+  expect(projector.advance(initial)).toBeUndefined();
+  expect(projector.advance({seq:4,changes:[assistant(14,1,"STALE")]} as unknown as CommitPublication)).toBeUndefined();
+  expect(JSON.stringify(result)).not.toMatch(/OTHER-RUN-SECRET|FORK-PRIVATE|run-b/);
+});
+
+test("native cancellation publishes terminal outcome without exposing private approval data",async()=>{
+  const frames:DurablePublicFrame[]=[];
+  const f=await fixture(exposure(["edit"],["edit"]),[
+    fauxAssistantMessage([fauxText("Preparing."),call("parent","delegate_task",{goal:"Edit note",acceptanceCriteria:["Exact edit"]})],{stopReason:"toolUse"})
+  ],[turn(call("child-edit","edit",editArgs))],"start",undefined,{maxRequests:8},v=>frames.push(v));
+  try{
+    const p=await pendingChild(f.handle);await f.handle.cancel();
+    const r=await f.handle.wait();
+    expect(r.status).toBe("cancelled");
+    expect(frames.at(-1)).toMatchObject({kind:"terminal",item:{status:"cancelled"}});
+    expect(publicItems(frames).find(x=>x.kind==="tool"&&x.taskId===p.identity.taskId)).not.toMatchObject({status:"approval_wait"});
+    expect(fs.readFileSync(path.join(root,"note.txt"),"utf8")).toBe(marker);
+    expect(JSON.stringify(frames)).not.toContain(p.identity.inputHash);
   }finally{await f.handle.close();finishAgentRunControl(f.owner.id,f.lease.leaseId);}
 },20000);

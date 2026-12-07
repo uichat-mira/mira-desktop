@@ -2,6 +2,7 @@ import type { Models, Message } from "pi-ai-durable";
 import { createRegistry, section, type ModelRef } from "@earendil-works/pi-durable";
 import { durableSkillDiscovery, preparedSkillContext, hasPreparedSkillFlow, resolveDurableSkill } from "./skill";
 import { createDurableBudget, nativeRunAccounting, DurableBudgetDoc, type DurableBudgetLimits } from "./budget";
+import { openPublicEvents, type DurablePublicSink } from "./public-events";
 import { createDurableDelegation } from "./delegation";
 import type { AgentGraphInput } from "../types";
 import type { AgentNodeState } from "../node-runtime";
@@ -28,6 +29,7 @@ type CandidateOptions = {
   child?: boolean;
   skills?: boolean;
   budget?: DurableBudgetLimits;
+  onPublicEvent?: DurablePublicSink;
 };
 
 export async function runConfiguredDurableMain(input: AgentGraphInput, options: CandidateOptions) {
@@ -80,9 +82,14 @@ export async function openPreparedDurableMain(
   let closed = false;
   let cancelled = false;
   let abortOperation:Promise<void>|undefined;
+  let publicEvents:Awaited<ReturnType<typeof openPublicEvents>>|undefined;
+  const attachPublicEvents=async()=>{
+    if(options.onPublicEvent&&!publicEvents)publicEvents=await openPublicEvents(session.harness,conversation.id,ctx,owner,options.onPublicEvent);
+  };
   const close = async () => {
     if (closed) return;
     closed = true;
+    publicEvents?.close();
     signal.removeEventListener("abort", onAbort);
     budget?.clearTimer();
     try{await abortOperation;await budget?.settle();}finally{budget?.disarm();await session.close();}
@@ -112,6 +119,7 @@ export async function openPreparedDurableMain(
       const handle=original&&await session.harness.submission(original.id,ctx);
       if(!handle)throw Error("Original Durable submission cannot be reopened.");
       submission=handle;
+      await attachPublicEvents();
       if(recoverCancelled){cancelled=true;await budget!.stop("cancelled");}
       else await budget!.arm();
     }else{
@@ -179,8 +187,10 @@ export async function openPreparedDurableMain(
       const handle = await session.harness.submission(original.id, ctx);
       if (!handle) throw new Error("Original Durable submission cannot be reopened.");
       submission = handle;
+      await attachPublicEvents();
     } else {
     if (entries.length) throw new Error("Cannot start an existing Durable submission.");
+    await attachPublicEvents();
     await conversation.configure({
       extensions: [governance.extension],
       instructions: projected.systemPrompt,
@@ -234,7 +244,7 @@ export async function openPreparedDurableMain(
       .filter(block => block.type === "text").map(block => block.text).join("\n") ?? "";
     const accounting=await nativeRunAccounting(session.harness,ctx,budgetState?.admissions.length);
     const uncertain=Boolean((options.approval||options.child)&&entries.some(isUncertainToolResult))||accounting.effectsUncertain;
-    return {
+    const outcome = {
       status: signal.aborted || cancelled || budgetState?.stop==="cancelled" ? "cancelled" as const : budgetState?.stop ? "budget_exhausted" as const : uncertain || activeGovernance?.stopped() ? "blocked" as const :
         settlement.status === "done" && answer.trim() ? "answered" as const : "unanswered" as const,
       answer: uncertain
@@ -248,6 +258,8 @@ export async function openPreparedDurableMain(
       exposure: state.toolExposure,
       policyDecision: state.policyDecision,
     };
+    publicEvents?.terminal({kind:"run_outcome",status:outcome.status,effectsUncertain:uncertain,...(outcome.status==="answered"&&answerEntry?{answerEntryId:answerEntry.id}:{})});
+    return outcome;
     };
     return {
       conversationId: conversation.id, submissionId: submission.id,
