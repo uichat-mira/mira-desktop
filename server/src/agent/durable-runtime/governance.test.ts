@@ -1,0 +1,184 @@
+import fs from "node:fs";
+import path from "node:path";
+import { beforeEach, afterEach, test, expect } from "vitest";
+import { createModels } from "pi-ai-durable";
+import { fauxProvider, fauxToolCall, fauxAssistantMessage } from "pi-ai-durable/providers/faux";
+import { clearHarnessRegistry, registerTool, unregisterTool } from "@/harness/registry";
+import { clearHarnessInvocations } from "@/harness/invocations";
+import { readTool } from "@/mcp/tools/read.tool";
+import { listTool } from "@/mcp/tools/list.tool";
+import { editTool } from "@/mcp/tools/edit.tool";
+import { initializeAuthDatabase } from "@/db/auth.db";
+import { initializeModelConfigDatabase } from "@/db/model-config.db";
+import { initializeKnowledgeBaseDatabase } from "@/db/knowledge-base.db";
+import { initializeRoleDatabase } from "@/db/role.db";
+import { initializeThreadDatabase } from "@/db/thread.db";
+import { resetDatabaseClients } from "@/db";
+import { agentRunRepository } from "@/db/repositories/agent-run.repository";
+import { threadService } from "@/services/thread.service";
+import { createTimestampedTestArtifactPath } from "@/test-support/artifacts";
+import { agentRunStore, configureAgentRunPersistence } from "../run-store";
+import { startAgentRunControlLease, finishAgentRunControl } from "../run-control";
+import { createAgentGoal } from "../nodes/goal-plan";
+import { runPreparedDurableMain } from "./candidate";
+import type { AgentGraphInput, AgentToolExposureState } from "../types";
+import type { NativeLoopConnection } from "../native-loop/engine";
+
+let root: string;
+const priorDb = process.env.DATABASE_URL;
+const tools = [readTool, listTool, editTool];
+const marker = "MIRA-078-FIXTURE";
+beforeEach(() => {
+  root = createTimestampedTestArtifactPath("durable", "governance");
+  fs.mkdirSync(root, { recursive: true });
+  fs.writeFileSync(path.join(root, "note.txt"), marker);
+  process.env.DATABASE_URL = "file:" + path.join(root, "application.sqlite");
+  resetDatabaseClients();
+  initializeAuthDatabase(); initializeModelConfigDatabase(); initializeKnowledgeBaseDatabase();
+  initializeRoleDatabase(); initializeThreadDatabase();
+  agentRunStore.clear();
+  configureAgentRunPersistence({
+    create: run => { agentRunRepository.createPersistedRun(run); },
+    get: agentRunRepository.get.bind(agentRunRepository),
+    update: agentRunRepository.update.bind(agentRunRepository),
+  });
+  clearHarnessRegistry(); clearHarnessInvocations();
+  tools.forEach(tool => registerTool(tool));
+});
+afterEach(() => {
+  configureAgentRunPersistence(undefined); agentRunStore.clear();
+  resetDatabaseClients(); clearHarnessInvocations(); clearHarnessRegistry();
+  if (priorDb === undefined) delete process.env.DATABASE_URL;
+  else process.env.DATABASE_URL = priorDb;
+  fs.rmSync(root, { recursive: true, force: true });
+});
+
+function exposure(visible: string[], ready: string[], eligible = visible): AgentToolExposureState {
+  return {
+    exposedTools: ready, eligibleTools: eligible,
+    toolMeta: tools.filter(t => visible.includes(t.definition.id)).map(({ definition: d }) => ({
+      toolId: d.id, title: d.title, description: d.description, domain: d.domain,
+      source: d.source, capabilities: d.capabilities,
+      ...(ready.includes(d.id) ? { inputSchema: d.inputSchema } : {}),
+    })),
+  };
+}
+const call = (id: string, name: string, args: Record<string, unknown>) =>
+  fauxToolCall(name, args, { id });
+const turn = (...calls: ReturnType<typeof call>[]) => fauxAssistantMessage(calls, { stopReason: "toolUse" });
+const toolResults = (result: Awaited<ReturnType<typeof runPreparedDurableMain>>) =>
+  result.entries.flatMap(e => e.model ?? []).filter(m => m.role === "toolResult");
+
+async function run(
+  view: AgentToolExposureState,
+  responses: Parameters<ReturnType<typeof fauxProvider>["setResponses"]>[0],
+  mutateInput?: (input: AgentGraphInput) => AgentGraphInput,
+) {
+  const faux = fauxProvider();
+  const models = createModels(); models.setProvider(faux.provider);
+  faux.setResponses(responses);
+  const model = { provider: "faux", modelId: "faux-1" };
+  const sourceModel: NativeLoopConnection["model"] = {
+    ...faux.getModel(), api: "openai-completions", input: ["text"],
+  } as NativeLoopConnection["model"];
+  const messages = [{ role: "user" as const, content: "Inspect the workspace." }];
+  const thread = threadService.createThread({ userId: 1, title: "Durable tool fixture" });
+  const goal = createAgentGoal(messages[0].content);
+  const owner = agentRunStore.create({ userId: 1, threadId: thread.id, goal, runtimeInput: { messages, workspaceRoot: root } });
+  agentRunStore.update(owner.id, { status: "running" });
+  const lease = startAgentRunControlLease(owner.id);
+  const input: AgentGraphInput = { runId: owner.id, runControlLeaseId: lease.leaseId, userId: 1, threadId: thread.id, goal, messages, workspaceRoot: root };
+  try {
+    const result = await runPreparedDurableMain(mutateInput?.(input) ?? input,
+      { storageRoot: path.join(root, "durable"), maxTurns: 8 },
+      { models, model, sourceModel }, async () => ({ toolExposure: view }));
+    return { result, owner, faux };
+  } finally { finishAgentRunControl(owner.id, lease.leaseId); }
+}
+
+test("metadata-only same-batch repeats never execute, next round uses actual schema and commits evidence", async () => {
+  const { result, owner } = await run(exposure(["list", "read"], ["read"]), [
+    turn(call("disclose-1", "list", {}), call("disclose-2", "list", {})),
+    (context) => {
+      expect(JSON.stringify(context)).toContain("Maximum direct children");
+      return turn(call("list-1", "list", { path: "." }), call("read-1", "read", { path: "note.txt" }));
+    },
+    fauxAssistantMessage(marker),
+  ]);
+  expect(result.status).toBe("answered");
+  expect(result.answer).toBe(marker);
+  expect(result.requests).toBe(3);
+  expect(result.evidence.toolExecutions.map(e => e.toolId)).toEqual(["list", "read"]);
+  const records = toolResults(result);
+  expect(records).toHaveLength(4);
+  expect(records.slice(0, 2).every(r => !r.isError && JSON.stringify(r.details).includes("disclosed"))).toBe(true);
+  expect(records[0].details).not.toHaveProperty("frozenCallId");
+  expect(records[1].details).not.toHaveProperty("frozenCallId");
+  for (const [i, evidence] of result.evidence.toolExecutions.entries()) {
+    expect(evidence.status).toBe("completed");
+    expect(records[i + 2].details).toMatchObject({
+      runId: owner.id, frozenCallId: evidence.toolCallId, inputHash: evidence.inputHash, invocationId: evidence.invocationId,
+    });
+  }
+  expect(JSON.stringify(records[3].content)).toContain(marker);
+  // The old AgentRun DB has no full evidence column. Verify native committed
+  // tool-result entries retain the Evidence node's records instead.
+  for (const record of records.slice(2)) {
+    expect(record.details).toHaveProperty("evidence.status", "completed");
+    expect(record.details).toHaveProperty("evidence.summary");
+  }
+  const { BACKGROUND_CONTEXT } = await import("@earendil-works/chord/context");
+  const { openDurableCandidate } = await import("./session");
+  const faux = fauxProvider();
+  const models = createModels(); models.setProvider(faux.provider);
+  const reopened = await openDurableCandidate({ storageRoot: path.join(root, "durable"), owner: { userId: 1, runId: owner.id }, model: { provider: "faux", modelId: "faux-1" }, models });
+  try {
+    const entries = (await reopened.conversation.context(BACKGROUND_CONTEXT)).entries;
+    const committed = entries.flatMap(e => e.model ?? []).filter(m => m.role === "toolResult");
+    expect(committed).toEqual(records);
+  } finally { await reopened.close(); }
+}, 20_000);
+
+test("unregistered, invisible, ineligible and invalid schema calls never invoke", async () => {
+  const { result } = await run(exposure(["read", "edit"], ["read", "edit"], ["read", "list"]), [
+    turn(call("unknown", "not_registered", {}), call("hidden", "list", {}),
+      call("ineligible", "edit", { path: "note.txt", edits: [] }), call("invalid", "read", {})),
+    fauxAssistantMessage("Unable to invoke."),
+  ]);
+  expect(result.evidence.toolExecutions).toHaveLength(0);
+  expect(toolResults(result)).toHaveLength(4);
+  expect(toolResults(result).every(r => r.isError)).toBe(true);
+  expect(fs.readFileSync(path.join(root, "note.txt"), "utf8")).toBe(marker);
+}, 20_000);
+
+test("required approval blocks before effect, never consumes a later same-batch action", async () => {
+  const { result, owner } = await run(exposure(["edit", "read"], ["edit", "read"]), [
+    turn(call("approval", "edit", { path: "note.txt", edits: [{ oldText: marker, newText: "CHANGED" }] }),
+      call("after", "read", { path: "note.txt" })),
+    fauxAssistantMessage("Not executed."),
+  ]);
+  expect(result.status).toBe("blocked");
+  expect(result.policyDecision?.type).toBe("require_approval");
+  expect(result.evidence.toolExecutions).toHaveLength(0);
+  expect(toolResults(result).every(r => r.isError)).toBe(true);
+  expect(toolResults(result)[0].details).toMatchObject({ nativeCallId: "approval", status: "blocked" });
+  expect(toolResults(result)[0].details).toHaveProperty("frozenCallId");
+  expect(agentRunRepository.get(owner.id)?.pendingApproval).toBeUndefined();
+  expect(fs.readFileSync(path.join(root, "note.txt"), "utf8")).toBe(marker);
+}, 20_000);
+
+test("registry revocation after disclosure does not grant execution", async () => {
+  const { result } = await run(exposure(["read"], ["read"]), [
+    () => { unregisterTool("read"); return turn(call("revoked", "read", { path: "note.txt" })); },
+    fauxAssistantMessage("Revoked."),
+  ]);
+  expect(toolResults(result)[0].isError).toBe(true);
+  expect(result.evidence.toolExecutions).toHaveLength(0);
+}, 20_000);
+
+test("foreign owner and supplied approval cannot adopt a run", async () => {
+  await expect(run(exposure(["read"], ["read"]), [], input => ({ ...input, userId: 2 }))).rejects.toThrow("fresh, owned");
+  await expect(run(exposure(["read"], ["read"]), [], input => ({ ...input,
+    approvedInvocations: [{ toolId: "read", input: { path: "note.txt" }, inputHash: "forged", approvalId: "forged", approvedAt: new Date().toISOString() }],
+  }))).rejects.toThrow("fresh, owned");
+});

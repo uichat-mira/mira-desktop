@@ -128,6 +128,14 @@ export async function openConfiguredDurableMainCandidate(
   return openConfiguredDurableMain(input);
 }
 
+// Explicit governed execution candidate; never selected by normal requests.
+export async function runConfiguredDurableMainCandidate(
+  ...args: Parameters<typeof import("@/agent/durable-runtime/candidate").runConfiguredDurableMain>
+) {
+  const { runConfiguredDurableMain } = await import("@/agent/durable-runtime/candidate");
+  return runConfiguredDurableMain(...args);
+}
+
 const app = Fastify({
   bodyLimit: MAX_UPLOAD_FILE_BYTES,
   logger: getLoggerConfig(),
