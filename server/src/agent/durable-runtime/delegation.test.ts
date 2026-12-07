@@ -24,6 +24,7 @@ import { openPreparedDurableMain } from "./candidate";
 import type { NativeLoopConnection } from "../native-loop/engine";
 import { openDurableCandidate } from "./session";
 import { getDefaultSkillContextProvider, prepareSkillContext } from "@/skills/context";
+import type { DurableBudgetLimits } from "./budget";
 import { ToolResultEntry } from "@earendil-works/pi-durable";
 import type { AgentToolExposureState } from "../types";
 import { registerToolRuntimeReadiness, unregisterToolRuntimeReadiness } from "@/harness/runtime-readiness";
@@ -74,7 +75,7 @@ const turn = (...calls: ReturnType<typeof call>[]) => fauxAssistantMessage(calls
 
 const task = {goal:"Read note.txt",acceptanceCriteria:["Return exact contents"]};
 type Responses=Parameters<ReturnType<typeof fauxProvider>["setResponses"]>[0];
-async function fixture(view:AgentToolExposureState, parentResponses:Responses, childResponses:Responses,approval?:"start"|"resume",skillQuery?:string) {
+async function fixture(view:AgentToolExposureState, parentResponses:Responses, childResponses:Responses,approval?:"start"|"resume",skillQuery?:string,budget?:DurableBudgetLimits) {
   const main=fauxProvider({provider:"fixture-llm"});
   const child=fauxProvider({provider:"fixture-agentTask"});
   const models=createModels();models.setProvider(main.provider);models.setProvider(child.provider);
@@ -89,12 +90,13 @@ async function fixture(view:AgentToolExposureState, parentResponses:Responses, c
   agentRunStore.update(owner.id,{status:"running"});
   const lease=startAgentRunControlLease(owner.id);
   const storageRoot=path.join(root,"durable");
-  const open=(approval?:"start"|"resume")=>openPreparedDurableMain({runId:owner.id,runControlLeaseId:lease.leaseId,userId:1,threadId:thread.id,goal,messages,workspaceRoot:root},
-    {storageRoot,maxTurns:8,child:true,approval,skills:skillQuery!==undefined},{models,model,sourceModel,childModel},async state=>({
+  let prepareCount=0;
+  const open=(approval?:"start"|"resume",limits=budget)=>openPreparedDurableMain({runId:owner.id,runControlLeaseId:lease.leaseId,userId:1,threadId:thread.id,goal,messages,workspaceRoot:root},
+    {storageRoot,maxTurns:8,child:true,approval,skills:skillQuery!==undefined,budget:limits},{models,model,sourceModel,childModel},async state=>(prepareCount++,{
     toolExposure:view,...(skillQuery!==undefined?{currentTaskFrame:{...state.currentTaskFrame,skillContext:await prepareSkillContext({query:skillQuery,messages})} as typeof state.currentTaskFrame}:{})
   }));
   const handle=await open(approval);
-  return {handle,open,owner,lease,models,model,storageRoot};
+  return {handle,open,owner,lease,models,model,storageRoot,prepareCount:()=>prepareCount};
 }
 async function run(view:AgentToolExposureState,parentResponses:Responses,childResponses:Responses,cancelWhen?:Promise<void>) {
   const f=await fixture(view,parentResponses,childResponses);
@@ -404,4 +406,164 @@ test("foreign resource URI is rejected before Child creation",async()=>{
   ],[],undefined,"$"+skillId+" read the test note");
   try{const r=await f.handle.wait();expect(results(r.entries)[0]).toMatchObject({isError:true});expect(JSON.stringify(results(r.entries)[0].content)).toContain("not discoverable");}
   finally{await f.handle.close();finishAgentRunControl(f.owner.id,f.lease.leaseId);}
+},20000);
+
+test("one global native request budget across Main and Child",async()=>{
+  let dispatched=0;
+  const f=await fixture(exposure(["read"],["read"]),[
+    ()=>{dispatched++;return turn(call("parent","delegate_task",task));},
+    ()=>{dispatched++;return turn(call("second-child","delegate_task",task));},
+  ],[
+    ()=>{dispatched++;return turn(call("child-read","read",{path:"note.txt"}));},
+    ()=>{dispatched++;return fauxAssistantMessage(marker);},
+  ],"start",undefined,{maxRequests:3});
+  try{
+    const r=await f.handle.wait();
+    expect(dispatched).toBe(3);
+    expect(r.status).toBe("budget_exhausted");
+    expect(r.budget?.stop).toBe("request_limit");
+    expect(r.requests).toBe(3);
+    expect(r.accounting.committedResponses).toBe(3);
+    expect(r.accounting.perConversation).toHaveLength(2);
+    expect(r.accounting.perConversation.flatMap(c=>c.calls).filter(c=>c.executed).map(c=>c.toolId)).toEqual(["read"]);
+    expect(r.budget?.admissions.map(a=>a.conversationId)).toEqual([f.handle.conversationId,expect.any(Number),expect.any(Number)]);
+    expect(r.budget?.admissions[1].conversationId).not.toBe(f.handle.conversationId);
+    expect(r.budget?.admissions[1].conversationId).toBe(r.budget?.admissions[2].conversationId);
+    expect(await f.handle.pending()).toEqual([]);
+  }finally{await f.handle.close();finishAgentRunControl(f.owner.id,f.lease.leaseId);}
+},20000);
+
+test("last admitted response asking for a write cannot execute the write",async()=>{
+  let dispatched=0;
+  const f=await fixture(exposure(["edit"],["edit"]),[
+    ()=>{dispatched++;return turn(call("parent","delegate_task",{goal:"Edit note",acceptanceCriteria:["Exact edit"]}));},
+  ],[
+    ()=>{dispatched++;return turn(call("child-edit","edit",editArgs));},
+  ],"start",undefined,{maxRequests:2});
+  try{
+    const r=await f.handle.wait();
+    expect(dispatched).toBe(2);expect(r.status).toBe("budget_exhausted");
+    expect(fs.readFileSync(path.join(root,"note.txt"),"utf8")).toBe(marker);
+    expect(await f.handle.pending()).toEqual([]);
+  }finally{await f.handle.close();finishAgentRunControl(f.owner.id,f.lease.leaseId);}
+},20000);
+
+test("approval resume preserves shared request admissions and rejects changed budget",async()=>{
+  let dispatched=0;
+  const f=await fixture(exposure(["edit"],["edit"]),[
+    ()=>{dispatched++;return turn(call("parent","delegate_task",{goal:"Edit note",acceptanceCriteria:["Exact edit"]}));},
+    ()=>{dispatched++;return fauxAssistantMessage("Parent result.");}
+  ],[
+    ()=>{dispatched++;return turn(call("child-edit","edit",editArgs));},
+    ()=>{dispatched++;return fauxAssistantMessage("Child result.");}
+  ],"start",undefined,{maxRequests:4});
+  let h=f.handle;
+  try{
+    const p=await pendingChild(h);
+    expect(dispatched).toBe(2);
+    await h.close();await expect(f.open("resume",{maxRequests:9})).rejects.toThrow("budget binding mismatch");
+    h=await f.open("resume");
+    expect(await h.pending()).toEqual([p]);
+    expect(await h.decide(1,p.identity,true)).toBe("delivered");
+    const r=await h.wait();
+    expect(r.status).toBe("answered");expect(r.requests).toBe(4);expect(dispatched).toBe(4);
+    expect(r.accounting.committedResponses).toBe(4);
+    expect(fs.readFileSync(path.join(root,"note.txt"),"utf8")).toBe("APPROVED");
+    expect(r.budget?.admissions.map(a=>a.conversationId)).toEqual([h.conversationId,p.identity.conversationId,p.identity.conversationId,h.conversationId]);
+  }finally{await h.close();finishAgentRunControl(f.owner.id,f.lease.leaseId);}
+},20000);
+
+test("deadline includes persisted approval wait across reopen",async()=>{
+  let dispatched=0;
+  const f=await fixture(exposure(["edit"],["edit"]),[
+    ()=>{dispatched++;return turn(call("parent","delegate_task",{goal:"Edit note",acceptanceCriteria:["Exact edit"]}));},
+  ],[
+    ()=>{dispatched++;return turn(call("child-edit","edit",editArgs));},
+  ],"start",undefined,{maxRequests:8,maxWallMs:1500});
+  let h=f.handle;
+  try{
+    const p=await pendingChild(h);expect(dispatched).toBe(2);
+    await h.close();
+    await new Promise(r=>setTimeout(r,1700));
+    h=await f.open("resume");
+    expect(f.prepareCount()).toBe(1);
+    expect(await h.decide(1,p.identity,true)).toBe("not_pending");
+    const r=await h.wait();
+    expect(r.status).toBe("budget_exhausted");expect(r.budget?.stop).toBe("deadline");
+    expect(dispatched).toBe(2);expect(await h.pending()).toEqual([]);
+    expect(fs.readFileSync(path.join(root,"note.txt"),"utf8")).toBe(marker);
+  }finally{await h.close();finishAgentRunControl(f.owner.id,f.lease.leaseId);}
+},20000);
+
+test("native budget cancellation persists while Child waits on approval",async()=>{
+  let dispatched=0;
+  const f=await fixture(exposure(["edit"],["edit"]),[
+    ()=>{dispatched++;return turn(call("parent","delegate_task",{goal:"Edit note",acceptanceCriteria:["Exact edit"]}));},
+  ],[
+    ()=>{dispatched++;return turn(call("child-edit","edit",editArgs));},
+  ],"start",undefined,{maxRequests:8});
+  let h=f.handle;
+  try{
+    const p=await pendingChild(h);
+    await h.cancel();
+    const first=await h.wait();expect(first.status).toBe("cancelled");
+    await h.close();h=await f.open("resume");
+    const r=await h.wait();
+    expect(r.status).toBe("cancelled");expect(r.budget?.stop).toBe("cancelled");expect(dispatched).toBe(2);
+    expect(await h.decide(1,p.identity,true)).toBe("not_pending");
+    expect(fs.readFileSync(path.join(root,"note.txt"),"utf8")).toBe(marker);
+  }finally{await h.close();finishAgentRunControl(f.owner.id,f.lease.leaseId);}
+},20000);
+
+test("offline persisted AgentRun cancellation cleans the original native tree without preparation",async()=>{
+  let dispatched=0;
+  const f=await fixture(exposure(["edit"],["edit"]),[
+    ()=>{dispatched++;return turn(call("parent","delegate_task",{goal:"Edit note",acceptanceCriteria:["Exact edit"]}));},
+  ],[
+    ()=>{dispatched++;return turn(call("child-edit","edit",editArgs));},
+  ],"start",undefined,{maxRequests:8});
+  let h=f.handle;
+  try{
+    const p=await pendingChild(h);await h.close();
+    // Simulate the existing public cancel route persisting cancellation
+    // while the Durable driver is not running.
+    agentRunStore.update(f.owner.id,{status:"cancelled"});
+    h=await f.open("resume");
+    expect(f.prepareCount()).toBe(1);
+    const r=await h.wait();
+    expect(r.status).toBe("cancelled");expect(r.budget?.stop).toBe("cancelled");
+    expect(dispatched).toBe(2);expect(await h.pending()).toEqual([]);
+    expect(await h.decide(1,p.identity,true)).toBe("not_pending");
+    expect(fs.readFileSync(path.join(root,"note.txt"),"utf8")).toBe(marker);
+    await h.close();
+    const s=await openDurableCandidate({storageRoot:f.storageRoot,owner:{userId:1,runId:f.owner.id},models:f.models,model:f.model});
+    try{expect((await s.harness.inspect(s.context)).tasks).toEqual([]);}finally{await s.close();}
+  }finally{await h.close();finishAgentRunControl(f.owner.id,f.lease.leaseId);}
+},20000);
+
+test("native cancellation reaches actual governed tool signal after its irreversible effect",async()=>{
+  let notify!:()=>void;const effected=new Promise<void>(r=>notify=r);
+  let cancellationSeen=false;
+  registerTool({...editTool,execute:async context=>{
+    const result=await editTool.execute(context);
+    notify();
+    await new Promise<void>(resolve=>{
+      if(context.signal?.aborted){cancellationSeen=true;resolve();}
+      else context.signal?.addEventListener("abort",()=>{cancellationSeen=true;resolve();},{once:true});
+    });
+    return result;
+  }});
+  const f=await fixture(exposure(["edit"],["edit"]),[
+    turn(call("parent","delegate_task",{goal:"Edit note",acceptanceCriteria:["Exact edit"]})),
+  ],[
+    turn(call("child-edit","edit",editArgs)),
+  ],"start",undefined,{maxRequests:8});
+  try{
+    const p=await pendingChild(f.handle);expect(await f.handle.decide(1,p.identity,true)).toBe("delivered");
+    await effected;await f.handle.cancel();
+    const r=await f.handle.wait();
+    expect(r.status).toBe("cancelled");expect(r.effectsUncertain).toBe(true);
+    expect(r.answer).toContain("uncertain");expect(cancellationSeen).toBe(true);
+    expect(fs.readFileSync(path.join(root,"note.txt"),"utf8")).toBe("APPROVED");
+  }finally{await f.handle.close();finishAgentRunControl(f.owner.id,f.lease.leaseId);}
 },20000);

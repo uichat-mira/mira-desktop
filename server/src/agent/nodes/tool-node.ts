@@ -163,6 +163,7 @@ const consumeApprovedInvocation = (
 export const toolNode = async (
   state: AgentNodeState,
   emit?: EmitAgentExecutionNode,
+  nativeSignal?: AbortSignal,
 ): Promise<Partial<AgentNodeState>> => {
   const nodeId = getIterativeNodeId("agent-tool", state);
   const traceAttemptMeta = getTraceAttemptMeta("agent-tool", state);
@@ -286,6 +287,8 @@ export const toolNode = async (
       })
     : undefined;
 
+  const runSignal=getAgentRunSignal(state.runId,state.runControlLeaseId);
+  const invocationSignal=runSignal&&nativeSignal?AbortSignal.any([runSignal,nativeSignal]):runSignal??nativeSignal;
   const invocation = await runWithWorkspaceRootOverride(
     state.workspaceRoot,
     async () =>
@@ -296,14 +299,7 @@ export const toolNode = async (
         threadId: state.threadId,
         ...(invocationEnvironment ? { environment: invocationEnvironment } : {}),
         approvedInvocations: toHarnessApprovedInvocations(state.approvedInvocations),
-        ...(getAgentRunSignal(state.runId, state.runControlLeaseId)
-          ? {
-              signal: getAgentRunSignal(
-                state.runId,
-                state.runControlLeaseId,
-              ),
-            }
-          : {}),
+        ...(invocationSignal?{signal:invocationSignal}:{}),
       }),
   );
 
