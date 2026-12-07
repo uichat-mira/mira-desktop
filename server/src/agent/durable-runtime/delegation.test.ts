@@ -23,6 +23,7 @@ import { createAgentGoal } from "../nodes/goal-plan";
 import { openPreparedDurableMain } from "./candidate";
 import type { NativeLoopConnection } from "../native-loop/engine";
 import { openDurableCandidate } from "./session";
+import { getDefaultSkillContextProvider, prepareSkillContext } from "@/skills/context";
 import { ToolResultEntry } from "@earendil-works/pi-durable";
 import type { AgentToolExposureState } from "../types";
 import { registerToolRuntimeReadiness, unregisterToolRuntimeReadiness } from "@/harness/runtime-readiness";
@@ -73,7 +74,7 @@ const turn = (...calls: ReturnType<typeof call>[]) => fauxAssistantMessage(calls
 
 const task = {goal:"Read note.txt",acceptanceCriteria:["Return exact contents"]};
 type Responses=Parameters<ReturnType<typeof fauxProvider>["setResponses"]>[0];
-async function fixture(view:AgentToolExposureState, parentResponses:Responses, childResponses:Responses,approval?:"start"|"resume") {
+async function fixture(view:AgentToolExposureState, parentResponses:Responses, childResponses:Responses,approval?:"start"|"resume",skillQuery?:string) {
   const main=fauxProvider({provider:"fixture-llm"});
   const child=fauxProvider({provider:"fixture-agentTask"});
   const models=createModels();models.setProvider(main.provider);models.setProvider(child.provider);
@@ -81,7 +82,7 @@ async function fixture(view:AgentToolExposureState, parentResponses:Responses, c
   const model={provider:"fixture-llm",modelId:main.getModel().id};
   const childModel={provider:"fixture-agentTask",modelId:child.getModel().id};
   const sourceModel={...main.getModel(),api:"openai-completions",input:["text"]} as NativeLoopConnection["model"];
-  const messages=[{role:"user" as const,content:"PRIVATE-PARENT-HISTORY"},{role:"assistant" as const,content:"Understood."},{role:"user" as const,content:"Delegate a bounded workspace task."}];
+  const messages=[{role:"user" as const,content:"PRIVATE-PARENT-HISTORY"},{role:"assistant" as const,content:"Understood."},{role:"user" as const,content:skillQuery??"Delegate a bounded workspace task."}];
   const thread=threadService.createThread({userId:1,title:"Native child fixture"});
   const goal=createAgentGoal(messages.at(-1)!.content);
   const owner=agentRunStore.create({userId:1,threadId:thread.id,goal,runtimeInput:{messages,workspaceRoot:root}});
@@ -89,7 +90,9 @@ async function fixture(view:AgentToolExposureState, parentResponses:Responses, c
   const lease=startAgentRunControlLease(owner.id);
   const storageRoot=path.join(root,"durable");
   const open=(approval?:"start"|"resume")=>openPreparedDurableMain({runId:owner.id,runControlLeaseId:lease.leaseId,userId:1,threadId:thread.id,goal,messages,workspaceRoot:root},
-    {storageRoot,maxTurns:8,child:true,approval},{models,model,sourceModel,childModel},async()=>({toolExposure:view}));
+    {storageRoot,maxTurns:8,child:true,approval,skills:skillQuery!==undefined},{models,model,sourceModel,childModel},async state=>({
+    toolExposure:view,...(skillQuery!==undefined?{currentTaskFrame:{...state.currentTaskFrame,skillContext:await prepareSkillContext({query:skillQuery,messages})} as typeof state.currentTaskFrame}:{})
+  }));
   const handle=await open(approval);
   return {handle,open,owner,lease,models,model,storageRoot};
 }
@@ -303,4 +306,102 @@ test("Child native restart-limit without afterTool marker blocks the whole paren
     expect(r.evidence.toolExecutions).toHaveLength(0);
     expect(results(r.entries).some(m=>m.isError&&(m.details as {status?:string}|undefined)?.status==="uncertain")).toBe(true);
   }finally{await h.close();finishAgentRunControl(f.owner.id,f.lease.leaseId);}
+},20000);
+
+const skillId="agt-082-note-fixture";
+const instructionMarker="SPECIALIST-INSTRUCTION-082";
+const savedSkillRoot=process.env.MIRA_SKILLS_ROOT;
+const savedUserRoot=process.env.MIRA_USER_SKILLS_ROOT;
+function skillFixture(origin:"external"|"user"="external",allowed="read",visibility="public"){
+  const system=path.join(root,"system-skills");
+  const user=path.join(root,"user-skills");
+  process.env.MIRA_SKILLS_ROOT=system;
+  process.env.MIRA_USER_SKILLS_ROOT=user;
+  const dir=path.join(origin==="user"?user:system,"fixture",skillId);
+  fs.mkdirSync(dir,{recursive:true});
+  const entry=path.join(dir,"SKILL.md");
+  fs.writeFileSync(entry,["---","id: "+skillId,"name: "+skillId,"displayName: 082 Note Fixture","description: Isolated specialist for a test note","version: 1.0.0","visibility: "+visibility,"allowedTools: "+allowed,"workspaceBound: true","---","Read note.txt and report its contents with "+instructionMarker+"."].join("\n"));
+  getDefaultSkillContextProvider().invalidate();
+  return entry;
+}
+afterEach(()=>{
+  if(savedSkillRoot===undefined)delete process.env.MIRA_SKILLS_ROOT;else process.env.MIRA_SKILLS_ROOT=savedSkillRoot;
+  if(savedUserRoot===undefined)delete process.env.MIRA_USER_SKILLS_ROOT;else process.env.MIRA_USER_SKILLS_ROOT=savedUserRoot;
+  getDefaultSkillContextProvider().invalidate();
+});
+test("explicit Markdown Skill executes in native Child with profile intersection",async()=>{
+  skillFixture();
+  const f=await fixture(exposure(["edit","read"],["edit","read"]),[
+    ctx=>{expect(JSON.stringify(ctx.messages)).toContain(skillId);expect(ctx.messages.flatMap(m=>m.role==="system"?m.toolsAdded??[]:[]).map(t=>t.name)).toEqual(["delegate_task"]);return turn(call("skill-parent","delegate_task",{...task,skillId}));},
+    ctx=>{expect(JSON.stringify(ctx.messages)).toContain(marker);return fauxAssistantMessage(marker+" "+instructionMarker);}
+  ],[
+    ctx=>{expect(JSON.stringify(ctx.messages)).toContain(instructionMarker);expect(JSON.stringify(ctx.messages)).not.toContain("PRIVATE-PARENT-HISTORY");expect(ctx.messages.flatMap(m=>m.role==="system"?m.toolsAdded??[]:[]).map(t=>t.name)).toEqual(["read"]);return turn(call("skill-read","read",{path:"note.txt"}));},
+    fauxAssistantMessage(marker+" "+instructionMarker)
+  ],undefined,"$"+skillId+" read the test note");
+  try{
+    const r=await f.handle.wait();
+    expect(r.status).toBe("answered");
+    expect(results(r.entries)[0]).toMatchObject({isError:false,details:{skillId,status:"returned",evidence:[{nativeCallId:"skill-read",toolId:"read"}]}});
+  }finally{await f.handle.close();finishAgentRunControl(f.owner.id,f.lease.leaseId);}
+},20000);
+test("summary-stage unknown Skill cannot create a Child",async()=>{
+  skillFixture();
+  const f=await fixture(exposure(["read"],["read"]),[
+    turn(call("unknown","delegate_task",{...task,skillId:"unavailable-test-skill"})),fauxAssistantMessage("Unavailable.")
+  ],[],undefined,"Perform a bounded workspace task.");
+  try{const r=await f.handle.wait();expect(results(r.entries)[0]).toMatchObject({isError:true});expect(JSON.stringify(results(r.entries)[0].content)).toContain("not discoverable");}
+  finally{await f.handle.close();finishAgentRunControl(f.owner.id,f.lease.leaseId);}
+},20000);
+test("user Markdown cannot grant read authority",async()=>{
+  skillFixture("user");
+  const f=await fixture(exposure(["read"],["read"]),[
+    turn(call("user-skill","delegate_task",{...task,skillId})),fauxAssistantMessage("Local findings.")
+  ],[ctx=>{expect(ctx.messages.flatMap(m=>m.role==="system"?m.toolsAdded??[]:[])).toHaveLength(0);return fauxAssistantMessage(instructionMarker);}],undefined,"$"+skillId+" inspect");
+  try{const r=await f.handle.wait();expect(results(r.entries)[0]).toMatchObject({details:{skillId,evidence:[]}});expect(r.evidence.toolExecutions).toHaveLength(0);}
+  finally{await f.handle.close();finishAgentRunControl(f.owner.id,f.lease.leaseId);}
+},20000);
+test("Skill approval is bound across resume and cannot change its instruction/profile",async()=>{
+  const entry=skillFixture("external","edit");
+  const f=await fixture(exposure(["edit","read"],["edit","read"]),[
+    turn(call("skill-parent","delegate_task",{goal:"Edit note.txt",acceptanceCriteria:["Exact edit"],skillId})),fauxAssistantMessage("Parent result.")
+  ],[turn(call("skill-edit","edit",editArgs)),fauxAssistantMessage("Child result.")],"start","$"+skillId+" edit the note");
+  let h=f.handle;
+  try{
+    const p=await pendingChild(h);
+    await h.close();
+    const original=fs.readFileSync(entry,"utf8");
+    fs.writeFileSync(entry,original+"\nChanged instruction.");
+    getDefaultSkillContextProvider().invalidate();
+    await expect(f.open("resume")).rejects.toThrow(/binding mismatch|Skill binding changed/);
+    expect(fs.readFileSync(path.join(root,"note.txt"),"utf8")).toBe(marker);
+    fs.writeFileSync(entry,original);getDefaultSkillContextProvider().invalidate();
+    h=await f.open("resume");expect(await h.pending()).toEqual([p]);expect(await h.decide(1,p.identity,true)).toBe("delivered");
+    const r=await h.wait();expect(fs.readFileSync(path.join(root,"note.txt"),"utf8")).toBe("APPROVED");
+    expect(results(r.entries)[0]).toMatchObject({details:{skillId,evidence:[{nativeCallId:"skill-edit",toolId:"edit"}]}});
+  }finally{await h.close();finishAgentRunControl(f.owner.id,f.lease.leaseId);}
+},20000);
+
+
+test("selected Skill loads only exact discovered text resource into native Child",async()=>{
+  const entry=skillFixture();
+  const reference=path.join(path.dirname(entry),"references","format.md");
+  fs.mkdirSync(path.dirname(reference),{recursive:true});fs.writeFileSync(reference,"RESOURCE-ONLY-082");
+  const uri="skill://"+skillId+"/references/format.md";
+  const f=await fixture(exposure(["read"],["read"]),[
+    ctx=>{expect(JSON.stringify(ctx.messages)).toContain(uri);expect(JSON.stringify(ctx.messages)).not.toContain("RESOURCE-ONLY-082");return turn(call("skill-resource","delegate_task",{...task,skillId,resourceUris:[uri]}));},
+    fauxAssistantMessage(marker+" RESOURCE-ONLY-082")
+  ],[
+    ctx=>{expect(JSON.stringify(ctx.messages)).toContain("RESOURCE-ONLY-082");return turn(call("skill-read","read",{path:"note.txt"}));},
+    fauxAssistantMessage(marker+" RESOURCE-ONLY-082")
+  ],undefined,"$"+skillId+" read the test note");
+  try{const r=await f.handle.wait();expect(results(r.entries)[0]).toMatchObject({isError:false,details:{skillId,evidence:[{toolId:"read"}]}});}
+  finally{await f.handle.close();finishAgentRunControl(f.owner.id,f.lease.leaseId);}
+},20000);
+test("foreign resource URI is rejected before Child creation",async()=>{
+  skillFixture();
+  const f=await fixture(exposure(["read"],["read"]),[
+    turn(call("foreign","delegate_task",{...task,skillId,resourceUris:["skill://other/references/private.md"]})),fauxAssistantMessage("Unavailable.")
+  ],[],undefined,"$"+skillId+" read the test note");
+  try{const r=await f.handle.wait();expect(results(r.entries)[0]).toMatchObject({isError:true});expect(JSON.stringify(results(r.entries)[0].content)).toContain("not discoverable");}
+  finally{await f.handle.close();finishAgentRunControl(f.owner.id,f.lease.leaseId);}
 },20000);
