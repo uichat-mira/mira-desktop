@@ -7,6 +7,7 @@ export type ChatRole = "system" | "user" | "assistant";
 export type ChatMessagePart =
   | {
       type: "text";
+      id?: string;
       text: string;
     }
   | {

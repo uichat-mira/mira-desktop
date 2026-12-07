@@ -77,6 +77,9 @@ importers:
       '@tanstack/react-table':
         specifier: ^8.21.3
         version: 8.21.3(react-dom@18.3.1(react@18.3.1))(react@18.3.1)
+      '@ui-chat-mira/core':
+        specifier: workspace:^
+        version: link:../packages/core
       axios:
         specifier: ^1.17.0
         version: 1.17.0
@@ -332,6 +335,9 @@ importers:
       '@orama/tokenizers':
         specifier: ^3.1.18
         version: 3.1.18
+      '@ui-chat-mira/core':
+        specifier: workspace:^
+        version: link:../packages/core
       '@wecom/aibot-node-sdk':
         specifier: ^1.0.7
         version: 1.0.7

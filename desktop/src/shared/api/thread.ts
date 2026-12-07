@@ -40,6 +40,7 @@ export interface Message {
   parts: Array<
     | {
         type: "text";
+        id?: string;
         text: string;
       }
     | {

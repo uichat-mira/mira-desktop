@@ -91,6 +91,14 @@ data
 
 `data` part 当前用于 execution node 等运行时展示信息。
 
+### Durable 候选事件合同（AGT-085 第一轮）
+
+候选事件的共享合同位于 `@ui-chat-mira/core/durable-events`。Server 原生投影与 Desktop adapter 使用同一类型和归并器；SSE 候选 envelope 为 `data-durable-public`。既有默认聊天路由尚未启用该 envelope。
+
+归并器按账号、Thread、Run、Stream 身份拒绝串线，使用原生提交序号拒绝重复和过时的增量，断流后以新 stream 的 snapshot 替换旧投影。Text part 可携带可选的原生块身份 `id`，活动使用 `durable-activity` data part；历史只持久化已提交文本，按相同顺序读回现有 partsJson，不追加旧活动状态。旧消息不需要 text id。
+
+当前仅有隔离候选的合同测试。正式 route/driver 生命周期、刷新重连、审批及取消联合验证和 Electron 实机尚未接入验收；084 的流式隐私边界仍是启用传输前的阻断条件。Activity 视觉设计留给 086。
+
 ### 持久化边界
 
 Backend Message 表没有 `parent_id`。桌面 hydration 时按返回数组顺序重建线性 parentId。

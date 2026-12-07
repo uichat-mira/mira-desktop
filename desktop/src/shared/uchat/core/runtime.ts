@@ -64,7 +64,13 @@ const mergeMessagePartsPreservingRuntimeData = (
   persistedParts: ChatMessagePart[],
   currentParts: ChatMessagePart[],
 ) => {
-  const runtimeDataParts = currentParts.filter((part) => part.type === "data");
+  // Durable activity is an authoritative ordered snapshot, not a collection
+  // of append-only legacy trace fragments. Never reappend stale activity
+  // statuses to the persisted message during reconciliation.
+  const isDurable = (part: ChatMessagePart) =>
+    part.type === "data" && part.name === "durable-activity";
+  if (persistedParts.some(isDurable)) return persistedParts;
+  const runtimeDataParts = currentParts.filter((part): part is Extract<ChatMessagePart, { type: "data" }> => part.type === "data" && !isDurable(part));
   if (runtimeDataParts.length === 0) {
     return persistedParts;
   }

@@ -12,27 +12,8 @@ import { redactExternalMcpValue } from "@/mcp/external-redaction";
 import { getToolImplementation } from "@/harness/registry";
 
 type NativeTask=TaskRecord<JsonValue,JsonValue,JsonValue>;
-export type PublicRunOwner=Readonly<{userId:number;runId:string;threadId:string}>;
-type Identity={id:string;conversationId:number;parentConversationId?:number;parentTaskId?:number};
-type ToolStatus="requested"|"running"|"approval_wait"|"approval_resumed"|"waiting"|"completed"|"failed"|"cancelled"|"uncertain";
-export type PublicActivity=Identity & (
-  | {kind:"text";entryId?:number;taskId?:number;attempt?:number;block:number;text:string;committed:boolean;interrupted?:boolean}
-  | {kind:"child";taskId:number;status:"started"|"completed"|"failed"|"cancelled"}
-  | {kind:"tool";taskId:number;assistantEntryId?:number;callId:string;toolId:string;status:ToolStatus;entryId?:number}
-  | {kind:"native_settlement";submissionId:number;status:"done"|"unanswered";answerEntryId?:number;reason?:"aborted"|"turn_limit"|"model_error"|"interrupted"|"other"}
-  | {kind:"run_outcome";status:"answered"|"unanswered"|"blocked"|"cancelled"|"budget_exhausted";answerEntryId?:number;effectsUncertain:boolean}
-);
-export type PublicOperation={op:"upsert";item:PublicActivity}|{op:"remove";id:string};
-/** A new stream always begins with a replacement snapshot. Only commit frames
- * have Pi's persistent sequence; gaps between commits are normal. No history of
- * transient revisions is promised. Terminal is the host's governed outcome. */
-export type DurablePublicFrame=PublicRunOwner & {version:1;streamId:string} & (
-  | {kind:"snapshot";items:PublicActivity[]}
-  | {kind:"commit";seq:number;operations:PublicOperation[]}
-  | {kind:"terminal";item:Extract<PublicActivity,{kind:"run_outcome"}>}
-  | {kind:"disconnected"}
-);
-export type DurablePublicSink=(frame:DurablePublicFrame)=>void;
+import type { PublicRunOwner, PublicActivityIdentity as Identity, PublicToolStatus as ToolStatus, PublicActivity, PublicOperation, DurablePublicFrame, DurablePublicSink } from "@ui-chat-mira/core/durable-events";
+export type { PublicRunOwner, PublicActivity, PublicOperation, DurablePublicFrame, DurablePublicSink } from "@ui-chat-mira/core/durable-events";
 const toolStatus=(task:NativeTask):ToolStatus=>{
   const s=task.state;
   if(s.status==="terminal"||s.status==="completing"){

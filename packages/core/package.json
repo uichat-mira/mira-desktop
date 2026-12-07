@@ -6,7 +6,8 @@
   "author": "Tomz Dang <dangjingtao@163.com>",
   "exports": {
     ".": "./src/index.ts",
-    "./chat-core": "./src/chat-core/index.ts"
+    "./chat-core": "./src/chat-core/index.ts",
+    "./durable-events": "./src/durable-events.ts"
   },
   "scripts": {
     "build": "tsc -p tsconfig.json",

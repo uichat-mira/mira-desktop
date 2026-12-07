@@ -103,7 +103,7 @@ export const normalizeMessageParts = (
 ): CoreChatMessagePart[] => {
   return message.parts.flatMap<CoreChatMessagePart>((part) => {
     if (part.type === "text") {
-      return [{ type: "text" as const, text: part.text }];
+      return [{ type: "text" as const, text: part.text, ...(typeof part.id === "string" ? { id: part.id } : {}) }];
     }
 
     if (part.type === "image") {

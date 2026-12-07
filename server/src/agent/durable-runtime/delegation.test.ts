@@ -1,3 +1,5 @@
+import { createPublicMessageProjection, parseDurablePublicFrame, publicMessageParts, reducePublicFrame } from "@ui-chat-mira/core/durable-events";
+import { assistantDurablePublicChunk } from "@/services/chat-stream-events";
 import fs from "node:fs";
 import path from "node:path";
 import { beforeEach, afterEach, test, expect } from "vitest";
@@ -721,5 +723,40 @@ test("native cancellation publishes terminal outcome without exposing private ap
     expect(publicItems(frames).find(x=>x.kind==="tool"&&x.taskId===p.identity.taskId)).not.toMatchObject({status:"approval_wait"});
     expect(fs.readFileSync(path.join(root,"note.txt"),"utf8")).toBe(marker);
     expect(JSON.stringify(frames)).not.toContain(p.identity.inputHash);
+  }finally{await f.handle.close();finishAgentRunControl(f.owner.id,f.lease.leaseId);}
+},20000);
+
+test("native safe event transport reduces to ordered message parts and survives SQLite history readback",async()=>{
+  const frames:DurablePublicFrame[]=[];
+  const f=await fixture(exposure(["read"],["read"]),[
+    fauxAssistantMessage([fauxText("Checking the note. "),call("parent","delegate_task",task)],{stopReason:"toolUse"}),
+    fauxAssistantMessage("Finished. "+marker)
+  ],[turn(call("child-read","read",{path:"note.txt"})),fauxAssistantMessage(marker)],
+  undefined,undefined,{maxRequests:8},frame=>frames.push(frame));
+  try{
+    const r=await f.handle.wait();
+    expect(r.status).toBe("answered");
+    let view=createPublicMessageProjection({userId:1,threadId:f.owner.threadId,runId:f.owner.id});
+    for(const frame of frames){
+      const wire=assistantDurablePublicChunk(frame);
+      expect(wire.endsWith("\n\n")).toBe(true);
+      const envelope=JSON.parse(wire.slice(6));
+      expect(envelope.type).toBe("data-durable-public");
+      const parsed=parseDurablePublicFrame(envelope.data);
+      expect(parsed).not.toBeNull();
+      view=reducePublicFrame(view,parsed!);
+    }
+    expect(view.connection).toBe("terminal");
+    const parts=publicMessageParts(view,true);
+    expect(parts.filter(p=>p.type==="text").map(p=>p.text)).toEqual(["Checking the note. ","Finished. "+marker]);
+    const first=parts.findIndex(p=>p.type==="text");
+    const child=parts.findIndex(p=>p.type==="data"&&p.value.kind==="child");
+    const read=parts.findIndex(p=>p.type==="data"&&p.value.kind==="tool"&&p.value.toolId==="read"&&p.value.status==="completed");
+    const final=parts.findIndex(p=>p.type==="text"&&p.text.startsWith("Finished."));
+    expect(first).toBeLessThan(child);expect(child).toBeLessThan(read);expect(read).toBeLessThan(final);
+    const saved=threadService.createMessage(f.owner.threadId,1,{id:"candidate-assistant",role:"assistant",content:r.answer,parts});
+    const history=threadService.getThreadById(f.owner.threadId,1);
+    expect(history?.messages.find(m=>m.id===saved.id)?.parts).toEqual(parts);
+    expect(threadService.getThreadById(f.owner.threadId,999999)).toBeNull();
   }finally{await f.handle.close();finishAgentRunControl(f.owner.id,f.lease.leaseId);}
 },20000);
