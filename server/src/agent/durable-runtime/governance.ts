@@ -1,6 +1,6 @@
 import {
   createRegistry, defineExtension, defineTool, GenerationTask, ToolTask, hook,
-  type ToolRegistration,
+  ToolResultEntry, type EntryRecord, type Cursor, type ToolRegistration, type PromptSection,
 } from "@earendil-works/pi-durable";
 import { getToolImplementation } from "@/harness/registry";
 import { resolveToolRuntimeReadiness } from "@/harness/runtime-readiness";
@@ -11,17 +11,36 @@ import { agentRunStore } from "../run-store";
 import { isAgentRunCancellationRequested } from "../run-control";
 import { executeGovernedNativeAction, type GovernedNativeActionResult } from "../native-loop/governed-action";
 
+import type { DurableBudget } from "./budget";
+import { gateBeforeTool, executeGatedTool } from "./approval-gate";
+
+/** Native diagnostics survive even when restart-limit handling skips afterTool. */
+export function isUncertainToolResult(entry: EntryRecord | undefined): boolean {
+  return ToolResultEntry.is(entry) && (
+    entry.data.diagnostics.some(d => d.code === "interrupted" || d.code === "restart_limit") ||
+    Boolean(entry.model?.some(m => m.role === "toolResult" &&
+      (m.details as {status?: string} | undefined)?.status === "uncertain"))
+  );
+}
+
 const emptySchema = { type: "object", properties: {}, additionalProperties: false };
 
 /** A run-local projection of Mira's already prepared capability view. The
  * Durable registry is only the model/tool transport; it grants no authority.
  * Native sequential rounds own execution order, not a second scheduler.
  */
-export function createDurableGovernance(state: AgentNodeState, emit?: EmitAgentExecutionNode) {
-  const registry = createRegistry();
+export function createDurableGovernance(state: AgentNodeState, emit?: EmitAgentExecutionNode, durableApproval = false, initialOffered?: string[], registry = createRegistry(), options: {
+  extensionName?: string;
+  parentAllows?: (name: string) => boolean;
+  delegation?: ToolRegistration;
+  sections?: readonly PromptSection[];
+  budget?: DurableBudget;
+} = {}) {
+  const guardUncertain = durableApproval || Boolean(options.parentAllows || options.delegation);
   let stopped = false;
-  let requests = 0;
   const allowed = (name: string) => {
+    if (options.parentAllows && !options.parentAllows(name)) return false;
+    if (options.delegation?.name === name) return true;
     const exposure = state.toolExposure;
     return Boolean(exposure?.eligibleTools?.includes(name) &&
       exposure.toolMeta.some(meta => meta.toolId === name) &&
@@ -33,24 +52,66 @@ export function createDurableGovernance(state: AgentNodeState, emit?: EmitAgentE
     return stopped || isAgentRunCancellationRequested(state.runId, state.runControlLeaseId) ||
       run?.status !== "running" || run.userId !== state.userId || run.threadId !== state.threadId;
   };
+  let offeredSchemas = new Set<string>();
   const hooks = [
     hook(GenerationTask, {
-      afterResponse() { requests += 1; },
-      afterTools() { registry.install(project()); return undefined; },
+      async beforeRequest(_request,api,context) {
+        if(options.budget&&blocked())throw Error("Run no longer active.");
+        await options.budget?.admit(api,context);
+        return undefined;
+      },
+      async afterTools(_assistant, results, api, context) {
+        if (guardUncertain && !stopped) {
+          for (const id of results) {
+            if (isUncertainToolResult(await api.entry(id, context))) {
+              stopped = true;
+              break;
+            }
+          }
+        }
+        registry.install(project());
+        return undefined;
+      },
     }),
     hook(ToolTask, {
-      beforeTool(call) {
+      async beforeTool(call, api, context) {
         if (blocked() || !allowed(call.name)) return { block: "Tool is unavailable in the current governed scope." };
+        if(options.budget&&!(await options.budget.toolAllowed()))return {block:"Global Durable run budget exhausted."};
+        if (guardUncertain) {
+          // A previous sequential call may have reached the restart limit
+          // without invoking its afterTool hook. Read the authoritative
+          // native entries before any later tool in the same or next round.
+          let cursor: Cursor | undefined;
+          do {
+            const page = await api.entries({order: "descending"}, 128, cursor, context);
+            if (page.items.some(isUncertainToolResult)) {
+              stopped = true;
+              return {block: "Prior tool effects are uncertain; reconcile before retrying."};
+            }
+            cursor = page.next;
+          } while (cursor !== undefined);
+          if (durableApproval && offeredSchemas.has(call.name)) return gateBeforeTool(state, call, api, context, emit);
+        }
+        return undefined;
+      },
+      afterTool(call, result, api) {
+        if (guardUncertain && result.diagnostics?.some(d => (d.code === "interrupted" || d.code === "restart_limit"))) {
+          stopped = true;
+          return {...result, isError:true, details:{status:"uncertain",runId:state.runId,nativeCallId:call.id,nativeTaskId:api.taskId,toolId:call.name,reason:"Unsafe tool execution interrupted; reconcile effects before retry."}};
+        }
         return undefined;
       },
     }),
   ];
 
-  const project = () => defineExtension({
-    name: "mira.governed-main",
+  const project = (offered = state.toolExposure?.exposedTools ?? []) => {
+    offeredSchemas = new Set(offered);
+    return defineExtension({
+    name: options.extensionName ?? "mira.governed-main",
     hooks,
-    tools: (state.toolExposure?.toolMeta ?? []).filter(meta => allowed(meta.toolId)).map(meta => {
-      const ready = state.toolExposure!.exposedTools.includes(meta.toolId) && Boolean(meta.inputSchema);
+    sections:options.sections,
+    tools: [...(options.delegation ? [options.delegation] : []), ...(state.toolExposure?.toolMeta ?? []).filter(meta => meta.toolId !== options.delegation?.name && allowed(meta.toolId)).map(meta => {
+      const ready = offeredSchemas.has(meta.toolId) && Boolean(meta.inputSchema);
       return defineTool({
         name: meta.toolId,
         description: meta.description + (ready ? "" : " Metadata only. Call with {} to disclose its schema; this does not execute the tool."),
@@ -62,6 +123,8 @@ export function createDurableGovernance(state: AgentNodeState, emit?: EmitAgentE
           let result: GovernedNativeActionResult;
           if (blocked() || context.abortSignal?.aborted || !allowed(meta.toolId)) {
             result = { status: "blocked", text: "Tool is unavailable in the current governed scope.", stop: true };
+          } else if (options.budget&&!(await options.budget.toolAllowed())) {
+            result={status:"blocked",text:"Global Durable run budget exhausted.",stop:true};
           } else if (!args || typeof args !== "object" || Array.isArray(args)) {
             result = { status: "failed", text: "Tool arguments must be an object.", stop: false };
           } else if (!ready && state.toolExposure!.exposedTools.includes(meta.toolId)) {
@@ -69,7 +132,9 @@ export function createDurableGovernance(state: AgentNodeState, emit?: EmitAgentE
             // in this same batch cannot turn this call into an invocation.
             result = { status: "disclosed", text: "Schema disclosed for the next model request. No tool executed.", stop: false };
           } else {
-            result = await executeGovernedNativeAction(state, { toolId: meta.toolId, args: args as Record<string, unknown> }, emit, "reject");
+            result = durableApproval && ready
+              ? await executeGatedTool(state, meta.toolId, args as Record<string, unknown>, api, context, emit)
+              : await executeGovernedNativeAction(state, { toolId: meta.toolId, args: args as Record<string, unknown> }, emit, "reject", context.abortSignal);
           }
           if (result.stop) stopped = true;
           const execution = result.frozenCallId
@@ -98,9 +163,10 @@ export function createDurableGovernance(state: AgentNodeState, emit?: EmitAgentE
           };
         },
       }) satisfies ToolRegistration;
-    }),
+    })],
   });
-  const extension = project();
+  };
+  const extension = project(initialOffered);
   registry.install(extension);
-  return { registry, extension, requestCount: () => requests, stopped: () => stopped };
+  return { registry, extension, stopped: () => stopped, stop: () => { stopped = true; } };
 }
