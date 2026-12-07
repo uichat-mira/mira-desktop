@@ -106,12 +106,19 @@ export function createDurableDelegation(input: {
           if(!parsed.ok||!scope||scope.userId!==parent.userId||scope.runId!==parent.runId||scope.threadId!==parent.threadId||
             scope.parent!==root||scope.ownerTask!==owner.id||scope.nativeCallId!==call.callId||
             scope.taskHash!==createInvocationInputHash(parsed.task)||scope.modelHash!==createInvocationInputHash(input.model)||
-            scope.maxTurns!==input.maxTurns||!submission||submission.type!=="input"||
-            submission.notify?.taskId!==owner.id||submission.notify.key!==SIGNAL)throw Error("Durable Child scope/ownership changed.");
+            scope.maxTurns!==input.maxTurns)throw Error("Durable Child scope/ownership changed.");
+          // Creation/configuration and input admission are distinct native commits.
+          // A crashed unsafe owner cannot be replayed. Let Durable settle its
+          // interruption even when the Child input was never admitted.
+          const checkpoint=owner.state.checkpoint as {phase?:string;replay?:string}|undefined;
+          const interrupted=checkpoint?.phase==="execute"&&checkpoint.replay==="unsafe";
+          if(!submission&&interrupted)continue;
+          if(!submission||submission.type!=="input"||
+            submission.notify?.taskId!==owner.id||submission.notify.key!==SIGNAL)throw Error("Durable Child submission ownership changed.");
           const activeBatch=(await Promise.all((["pending","running","waiting","sleeping"] as const).map(status=>
             tx.scanTasks({conversationId:c.id,kind:"pi.tool",status},1)))).some(page=>page.items.length>0);
           children.push({id:c.id,ownerTask:owner.id,task:parsed.task,scope,entries,
-            activeBatch});
+            activeBatch,interrupted});
         }
         cursor=page.next;
       }while(cursor!==undefined);
@@ -121,7 +128,11 @@ export function createDurableDelegation(input: {
       const handle=await harness.conversation(c.id,context);
       const bound=await handle?.agent(context);
       if(bound?.model?.provider!==input.model.provider||bound.model.modelId!==input.model.modelId)throw Error("Child model binding changed.");
-      live.set(c.id,childState(c.task,c.ownerTask,c.scope,c.entries,c.activeBatch));
+      const projection=childState(c.task,c.ownerTask,c.scope,c.entries,c.activeBatch);
+      // The native unsafe owner will settle as interrupted and abort its
+      // subtree. No Child tool may run while that cascade is being resolved.
+      if(c.interrupted)projection.governance.stop();
+      live.set(c.id,projection);
     }
   }
   const meta = withGenericTaskDelegationTool({exposedTools:[],toolMeta:[]}).toolMeta[0];

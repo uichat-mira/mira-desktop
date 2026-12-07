@@ -1,4 +1,4 @@
-import { defineSignal, type Harness, type HookApi, type TaskId, type ConversationId, type ToolHookCall, type ToolExecutionApi, type Tx, type EntryId } from "@earendil-works/pi-durable";
+import { defineSignal, SubmissionSettled, type Harness, type HookApi, type TaskId, type ConversationId, type ToolHookCall, type ToolExecutionApi, type Tx, type EntryId } from "@earendil-works/pi-durable";
 import { BACKGROUND_CONTEXT as ctx, type Context } from "@earendil-works/chord/context";
 import { obj, bool } from "@earendil-works/pi-schema";
 import type { JsonValue } from "@earendil-works/chord/json";
@@ -118,7 +118,9 @@ async function belongsToApprovalScope(tx:Tx, root:ConversationId, target:Convers
   if (!child || child.parent || child.owner?.conversationId !== root) return false;
   const owner = await tx.task(child.owner.taskId);
   if (!owner || owner.conversationId !== root || owner.kind !== "pi.tool" || owner.abortRequested ||
-      owner.state.status === "terminal" || owner.state.status === "completing") return false;
+      owner.state.status !== "sleeping" ||
+      (owner.state.checkpoint as {phase?:string}).phase !== "parked" ||
+      !owner.state.signals?.some(s=>s.signal===SubmissionSettled.name && s.key==="answered")) return false;
   const input = owner.input as {kind?:string;assistant?:EntryId;callId?:string} | null;
   if (input?.kind !== "model" || !input.assistant || !input.callId) return false;
   const entry = await tx.entry(input.assistant);

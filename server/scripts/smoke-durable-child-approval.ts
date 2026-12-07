@@ -5,6 +5,8 @@ import assert from "node:assert/strict";
 import fs from "node:fs";
 import path from "node:path";
 import { randomUUID } from "node:crypto";
+import { Harness } from "@earendil-works/pi-durable";
+import { openDurableCandidate } from "../src/agent/durable-runtime/session";
 import { createModels } from "pi-ai-durable";
 import { fauxProvider, fauxToolCall, fauxAssistantMessage } from "pi-ai-durable/providers/faux";
 import { initializeAuthDatabase } from "../src/db/auth.db";
@@ -31,7 +33,7 @@ import type { DurableApprovalIdentity } from "../src/agent/durable-runtime/appro
 async function main() {
   const [phase, name, mode = "real"] = process.argv.slice(2);
   assert.equal(process.version,"v26.13.1");
-  assert.ok(["start","approve","crash","recover","deny"].includes(phase));
+  assert.ok(["start","approve","crash","recover","deny","create-crash","submit-crash","recover-create"].includes(phase));
   assert.ok(name && name === path.basename(name) && name !== "." && name !== "..");
   assert.ok(mode === "real" || mode === "faux");
   assert.ok(mode === "faux" || phase === "start" || phase === "approve" || phase === "deny");
@@ -41,7 +43,7 @@ async function main() {
   const note = path.join(workspace,filename);
   const receipts = path.join(root,"effects.jsonl");
   const attempts = path.join(root,"attempts.jsonl");
-  const start = phase === "start";
+  const start = phase === "start" || phase === "create-crash" || phase === "submit-crash";
   const receiptFile = path.join(root,"start.json");
   assert.equal(process.env.DATABASE_URL, "file:" + path.join(root,"application.sqlite"));
   if(start) assert.ok(!fs.existsSync(receiptFile) && !fs.existsSync(note));
@@ -91,11 +93,50 @@ async function main() {
     faux.setResponses([fauxAssistantMessage(phase==="recover"?"Execution interrupted; reconcile before retry.":newText)]);
     child.setResponses([fauxAssistantMessage(phase==="recover"?"Execution interrupted; reconcile before retry.":newText)]);
   }
+  if(phase==="create-crash"||phase==="submit-crash"){
+    // Kill only this isolated fixture after the native Child creation commit,
+    // before the delegate's continuation can submit the Child input.
+    const open=Harness.open.bind(Harness);
+    Harness.open=async(...args:Parameters<typeof Harness.open>)=>{
+      const h=await open(...args);
+      h.observeCommits({advance(publication){
+        const child=publication.changes.find(c=>phase==="create-crash"
+          ? c.type==="entry"&&c.value.kind==="mira.child.approval-scope.v1"
+          : c.type==="submission"&&c.value.requestId?.startsWith("delegate:")&&c.value.type==="input");
+        if(child&&(child.type==="entry"||child.type==="submission")){
+          fs.writeFileSync(receiptFile,JSON.stringify({pid:process.pid,runId:run.id,oldText,newText,childConversationId:child.value.conversationId}),{mode:0o600});
+          process.kill(process.pid,"SIGKILL");
+        }
+      },end(){}});
+      return h;
+    };
+  }
   const handle=mode==="real"?await openConfiguredDurableApprovalMain(input,options):await openPreparedDurableMain(input,options,{
     models,model:{provider:"fixture-llm",modelId:faux.getModel().id},childModel:{provider:"fixture-agentTask",modelId:child.getModel().id},sourceModel:{...faux.getModel(),api:"openai-completions",input:["text"]} as NativeLoopConnection["model"],
   },async()=>({toolExposure:{eligibleTools:["edit"],exposedTools:["edit"],toolMeta:[{toolId:"edit",title:editTool.definition.title,description:editTool.definition.description,domain:editTool.definition.domain,
     source:editTool.definition.source,inputSchema:editTool.definition.inputSchema,capabilities:editTool.definition.capabilities}]}}));
   try{
+    if(phase==="recover-create"){
+      assert.notEqual(previous.pid,process.pid);
+      const result=await handle.wait();
+      assert.equal(result.status,"blocked");
+      assert.ok(result.answer.includes("uncertain"));
+      assert.equal(fs.existsSync(attempts),false);
+      assert.equal(fs.existsSync(receipts),false);
+      assert.equal(fs.readFileSync(note,"utf8"),oldText+"\n");
+      assert.deepEqual(await handle.pending(),[]);
+      await handle.close();
+      const native=await openDurableCandidate({storageRoot:options.storageRoot,owner:{userId:1,runId:run.id},
+        models,model:{provider:"fixture-llm",modelId:faux.getModel().id}});
+      try {
+        assert.equal((await native.harness.inspect(native.context)).tasks.length,0);
+        const created=await native.harness.commit(tx=>tx.scanConversations({},30),native.context);
+        assert.equal(created.items.length,2);
+        assert.ok(created.items.some(c=>c.id===previous.childConversationId&&c.owner?.conversationId===handle.conversationId));
+      }finally{await native.close();}
+      console.log(JSON.stringify({pass:true,phase,pid:process.pid,startPid:previous.pid,runId:run.id,childConversationId:previous.childConversationId,status:result.status,attemptCount:0,effectCount:0,activeTasks:0}));
+      return;
+    }
     if(start){
       let pending:Awaited<ReturnType<typeof handle.pending>>[number]|undefined;
       for(let i=0;i<800&&!pending;i++){pending=(await handle.pending())[0];if(!pending)await new Promise(r=>setTimeout(r,100));}
