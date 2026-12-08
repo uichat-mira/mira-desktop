@@ -1,0 +1,29 @@
+{
+  "name": "@ui-chat-mira/atlas",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "description": "Atlas knowledge data foundation: collections, documents, versioned index generations and persistent index jobs. Independent of desktop, server and Agent.",
+  "engines": {
+    "node": ">=26.13.1"
+  },
+  "bin": {
+    "atlas": "./src/cli.ts"
+  },
+  "exports": {
+    ".": "./src/index.ts"
+  },
+  "scripts": {
+    "typecheck": "tsc --noEmit -p tsconfig.json",
+    "test": "node --import ./test/setup.ts --test --test-concurrency=1 test/*.test.ts",
+    "smoke": "node src/cli.ts smoke --data-dir ../../.test-artifact/atlas",
+    "atlas": "node src/cli.ts"
+  },
+  "dependencies": {
+    "sqlite-vec": "^0.1.9"
+  },
+  "devDependencies": {
+    "@types/node": "^22.7.6",
+    "typescript": "^5.6.3"
+  }
+}
