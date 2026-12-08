@@ -1,7 +1,7 @@
 import { spawn } from "node:child_process";
 import { createRequire } from "node:module";
 import { createServer } from "node:http";
-import { randomUUID } from "node:crypto";
+import { randomUUID, randomInt } from "node:crypto";
 import { mkdir, mkdtemp, rm } from "node:fs/promises";
 import path from "node:path";
 import process from "node:process";
@@ -11,6 +11,7 @@ const args = new Set(process.argv.slice(2));
 const ciIfSupported = args.has("--ci-if-supported");
 const interactOnly = args.has("--interact-only");
 const durableOnly = args.has("--durable-only");
+const durableVisionOnly = args.has("--durable-vision-only");
 const profileLoginOnly = args.has("--profile-login-only");
 const supportedCiRuntime = process.env.CI === "true" && process.platform === "win32";
 
@@ -28,7 +29,7 @@ const artifactRoot = path.join(root, ".test-artifact");
 await mkdir(artifactRoot, { recursive: true });
 const userData = await mkdtemp(path.join(artifactRoot, "browser-profile-smoke-"));
 const fixtureSession = randomUUID();
-const marker="DURABLE-"+randomUUID().slice(0,12);
+const marker=durableVisionOnly?String(randomInt(100000,1000000)):"DURABLE-"+randomUUID().slice(0,12);
 const server = createServer((req, res) => {
   if (req.url === "/session-start") {
     res.writeHead(303, {"Set-Cookie":"mira_fixture_session="+fixtureSession+"; Max-Age=3600; Path=/; HttpOnly; SameSite=Lax",Location:"/session-check","Cache-Control":"no-store"});
@@ -41,6 +42,11 @@ const server = createServer((req, res) => {
     return;
   }
   res.writeHead(200, { "Content-Type": "text/html", "Cache-Control": "no-store" });
+  if (durableVisionOnly) {
+    // The receipt exists only in rendered pixels, not DOM text or metadata.
+    res.end(`<!doctype html><title>Visual fixture</title><body style="margin:0;background:white"><canvas width="520" height="240"></canvas><script>const c=document.querySelector("canvas").getContext("2d");c.fillStyle="white";c.fillRect(0,0,520,240);c.fillStyle="black";c.font="bold 90px Arial";c.fillText(${JSON.stringify(marker)},30,145);</script></body>`);
+    return;
+  }
   if (req.url === "/interact-next") {
     res.end("<!doctype html><title>Interact destination</title><h1>Navigation complete</h1>");
     return;
@@ -72,7 +78,7 @@ function run(file, phase = "") {
       env: { ...process.env, ELECTRON_ENABLE_LOGGING: "1", MIRA_BROWSER_SMOKE_USER_DATA: userData, MIRA_BROWSER_SMOKE_URL: url, MIRA_BROWSER_SMOKE_PHASE: phase, MIRA_BROWSER_SMOKE_NODE_PATH: process.execPath, MIRA_BROWSER_SMOKE_MARKER: marker },
       stdio: "inherit",
     });
-    const timeout = setTimeout(() => child.kill(), durableOnly ? 240_000 : 30_000);
+    const timeout = setTimeout(() => child.kill(), durableOnly || durableVisionOnly ? 240_000 : 30_000);
     child.once("error", (error) => { clearTimeout(timeout); reject(error); });
     child.once("exit", (code, signal) => {
       clearTimeout(timeout);
@@ -83,7 +89,8 @@ function run(file, phase = "") {
 }
 
 try {
-  if(durableOnly){await run("browser-observation.smoke.cjs","durable");}
+  if(durableVisionOnly){await run("browser-observation.smoke.cjs","durable-vision");}
+  else if(durableOnly){await run("browser-observation.smoke.cjs","durable");}
   else {
   if (!interactOnly && !profileLoginOnly) {
     await run("browser-host.smoke.cjs");
