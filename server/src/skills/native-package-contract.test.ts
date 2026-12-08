@@ -56,6 +56,23 @@ describe("AGT-091.2-A installed package contract", () => {
     }
   });
 
+  it("loads DOCX/PDF only from an eligible domain scope without exposing deferred Office packages", async () => {
+    const unavailable = await discoverNativeSkills("");
+    expect(unavailable.scope.has("docx")).toBe(false);
+    expect(unavailable.scope.has("pdf")).toBe(false);
+    await expect(discoverNativeSkills("/skill:docx")).rejects.toThrow("unavailable");
+    const doc = await discoverNativeSkills("/skill:docx", ["read", "office_document"]);
+    expect(doc.scope.has("docx")).toBe(true);
+    expect(doc.scope.has("pdf")).toBe(false);
+    const ready = await discoverNativeSkills("", ["read", "office_document", "office_pdf", "office_presentation", "office_spreadsheet"]);
+    expect(ready.scope.has("docx")).toBe(true);
+    expect(ready.scope.has("pdf")).toBe(true);
+    expect(ready.scope.has("pptx")).toBe(false);
+    expect(ready.scope.has("xlsx")).toBe(false);
+    expect((await readScopedSkill(ready.scope, "skill://docx/references/office-runtime-reference.md")).content).toContain("workspace");
+    expect((await readScopedSkill(ready.scope, "skill://pdf/references/toc-layout.md")).content.length).toBeGreaterThan(0);
+  });
+
   it("keeps standard imported manifests byte-identical and explicit-only semantics intact", async () => {
     const raw = "---\nname: standard-example\ndescription: >-\n  Use this exact\n  original package.\ndisable-model-invocation: true\nmetadata:\n  author: upstream\n  version: '2026.12'\n---\n\n# Original\n\nNo private instructions.\n";
     const installed = await importMarkdownSkill({ fileName: "SKILL.md", content: raw });

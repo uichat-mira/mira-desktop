@@ -10,7 +10,7 @@ import { createInvocationInputHash } from "../approval-fingerprint";
 
 export type NativeSkillCatalog = Awaited<ReturnType<typeof discoverNativeSkills>>;
 
-export async function discoverNativeSkills(query: string) {
+export async function discoverNativeSkills(query: string, eligibleToolIds: readonly string[] = []) {
   const explicit = /^(?:\/skill:|\$)([a-z0-9-]+)(?:\s|$)/.exec(query.trim())?.[1];
   // The host owns these install roots. Never use the conversation workspace
   // or Pi's default ancestor, user and project discovery.
@@ -22,7 +22,13 @@ export async function discoverNativeSkills(query: string) {
     const file = entry.skillFile;
     const name = entry.directoryId;
     const builtin = getBuiltInSkillPackage(name);
-    if (isUnavailableSkillId(name) || claimed.has(name) || builtin?.runtimeCapabilities.length ||
+    // B/C are deliberately separate. DOCX/PDF use existing domain tools only
+    // when the canonical Harness scope has admitted them; discovery grants no
+    // tool authority. PPTX/XLSX stay deferred until their own migration.
+    const domainReady = !builtin?.runtimeCapabilities.length ||
+      (!entry.userInstalled && (name === "docx" || name === "pdf") &&
+        builtin.runtimeCapabilities.every(id => eligibleToolIds.includes(id)));
+    if (isUnavailableSkillId(name) || claimed.has(name) || !domainReady ||
         getSkillConversationFlowRuntime(name) || getSkillDirectiveHandoffRuntime(name)) continue;
     let body: string;
     try {

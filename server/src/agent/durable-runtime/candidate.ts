@@ -154,7 +154,7 @@ export async function openPreparedDurableMain(
       }
       if (readSkillDirectiveFromRequestContext(state.requestContextMessages)) throw Error("Stateful Skill Flow is not migrated.");
       const latest = state.messages.at(-1);
-      const catalog = options.skills ? await discoverNativeSkills(latest?.role === "user" ? latest.content : "") : undefined;
+      const catalog = options.skills ? await discoverNativeSkills(latest?.role === "user" ? latest.content : "", state.toolExposure.eligibleTools ?? []) : undefined;
       const sections = catalog?.prompt && state.toolExposure.eligibleTools?.includes("read")
         ? [section("skills", () => catalog.prompt)] : undefined;
       const delegation = options.child && binding.childModel ? createDurableDelegation({

@@ -5,6 +5,9 @@ description: "Create and process PDF files through Mira WenShu. Supports profess
 
 # Routing
 
+Use the deterministic domain tool only when `office_pdf` is already admitted in the current tool scope. Read its schema and respect its workspace and approval contract. A Skill does not register tools, start a private Agent, install dependencies or grant permission. If the tool or managed runtime is unavailable, report the gap.
+
+
 ## Route A — Create a new PDF
 Use `office_pdf` with `operation=create` and a structured `spec`.
 

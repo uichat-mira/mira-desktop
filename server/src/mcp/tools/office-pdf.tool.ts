@@ -3,7 +3,7 @@ import path from "node:path";
 import type { ToolImplementation } from "../core/definitions.js";
 import { mcpBadRequest } from "../core/errors.js";
 import {
-  resolveWorkspacePath,
+  resolveWorkspaceFilePath,
   resolveWorkspaceWritePath,
 } from "../workspace.js";
 import { executePdfSkillRuntime } from "@/microapps/office-suite/skill-runtime.js";
@@ -42,11 +42,24 @@ const defaultOutputPath = (inputPath: string, suffix: string) => {
 const resolveInputPdf = (value: unknown, field = "inputPath") => {
   const inputPath = requireString(value, field);
   ensureExtension(inputPath, ".pdf", field);
-  const resolved = resolveWorkspacePath(inputPath);
+  const resolved = resolveWorkspaceFilePath(inputPath);
   if (!fs.existsSync(resolved) || !fs.statSync(resolved).isFile()) {
     throw mcpBadRequest(`${field} does not exist: ${inputPath}`);
   }
   return { inputPath, resolved };
+};
+
+const assertDistinctPdfOutput = (input: string, output: string) => {
+  if (path.resolve(input) === path.resolve(output)) {
+    throw mcpBadRequest("outputPath must not overwrite the source PDF");
+  }
+  if (fs.existsSync(output)) {
+    const source = fs.statSync(input);
+    const target = fs.statSync(output);
+    if (source.dev === target.dev && source.ino === target.ino) {
+      throw mcpBadRequest("outputPath must not overwrite the source PDF");
+    }
+  }
 };
 
 const resolveOutputPdf = (value: string) => {
@@ -66,7 +79,7 @@ const preparePdfCreateSpec = (value: Record<string, unknown>) => {
       continue;
     }
     const source = requireString(block.src, "spec.blocks[].src");
-    const resolved = resolveWorkspacePath(source);
+    const resolved = resolveWorkspaceFilePath(source);
     if (!fs.existsSync(resolved) || !fs.statSync(resolved).isFile()) {
       throw mcpBadRequest(`PDF image source does not exist: ${source}`);
     }
@@ -195,6 +208,7 @@ export const officePdfTool: ToolImplementation = {
       );
       const outputPath = requireString(context.args.outputPath, "outputPath");
       const resolvedOutput = resolveOutputPdf(outputPath);
+      for (const input of inputPaths) assertDistinctPdfOutput(input.resolved, resolvedOutput);
       const result = await executePdfSkillRuntime({
         operation: "merge",
         inputPaths: inputPaths.map((item) => item.resolved),
@@ -217,7 +231,7 @@ export const officePdfTool: ToolImplementation = {
 
     if (operation === "md2pdf") {
       const inputPath = requireString(context.args.inputPath, "inputPath");
-      const resolvedInput = resolveWorkspacePath(inputPath);
+      const resolvedInput = resolveWorkspaceFilePath(inputPath);
       if (!fs.existsSync(resolvedInput) || !fs.statSync(resolvedInput).isFile()) {
         throw mcpBadRequest(`inputPath does not exist: ${inputPath}`);
       }
@@ -262,6 +276,10 @@ export const officePdfTool: ToolImplementation = {
       }`;
       const outputDir = optionalString(context.args.outputDir) ?? defaultDir;
       const resolvedOutputDir = resolveWorkspaceWritePath(outputDir);
+      if (fs.existsSync(resolvedOutputDir) &&
+          (!fs.statSync(resolvedOutputDir).isDirectory() || fs.readdirSync(resolvedOutputDir).length > 0)) {
+        throw mcpBadRequest("outputDir must be a new or empty workspace directory");
+      }
       fs.mkdirSync(resolvedOutputDir, { recursive: true });
       const result = await executePdfSkillRuntime({
         operation,
@@ -300,9 +318,7 @@ export const officePdfTool: ToolImplementation = {
       optionalString(context.args.outputPath) ??
       defaultOutputPath(inputPath, operation.replace(/_/g, "-"));
     const resolvedOutput = resolveOutputPdf(outputPath);
-    if (path.resolve(resolved) === path.resolve(resolvedOutput)) {
-      throw mcpBadRequest("outputPath must not overwrite the source PDF");
-    }
+    assertDistinctPdfOutput(resolved, resolvedOutput);
 
     let result: unknown;
     if (operation === "form_fill") {

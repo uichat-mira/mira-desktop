@@ -3,21 +3,15 @@ name: docx
 description: "Create and review Word documents (.docx) through Mira WenShu. Covers structured DOCX creation, native comments, tracked changes, non-destructive review copies, and safe format-preserving routing boundaries."
 ---
 
-# Package status
+# DOCX workflow
 
-This directory is the bundled DOCX **Skill Package** for WenShu.
+Use the deterministic Node/OOXML domain engine via `office_document` only if
+that tool is already available in the current governed tool scope. Read its
+schema before execution. No Skill grants authority or requires a Child, private
+runtime lifecycle, package installation, Python or terminal workaround. If the
+tool is unavailable, report the missing capability instead of claiming success.
 
-It ships with Mira and does not require the optional `wenshu-office` Python Runtime Pack.
-
-Current execution is provided by WenShu's deterministic Office Domain Runtime. The package itself is **not** an active `SkillInstance`, and installing/shipping it does not imply formal Agent Skill Runtime integration.
-
-DOCX currently has no Python Runtime Pack dependency. Its Node/OOXML domain runtime is the only execution path. Do not introduce a Python command, `PYTHONPATH`, package installation, or `terminal` workaround for DOCX.
-
-Formal Agent integration remains deferred until the Skill Runtime contract provides versioned `SkillDefinition`, active `SkillInstance`, state/stage, Evidence-driven reducer, stage-specific tool constraints, and completion evaluation.
-
-# Part 1: Routing semantics
-
-These rules describe the business method that a future formal DOCX Skill Runtime should enforce and the MicroAPP can already use for deterministic execution.
+Read `skill://docx/references/office-runtime-reference.md` for domain details.
 
 ## Route A — Existing DOCX whose formatting matters
 
@@ -71,7 +65,7 @@ Capabilities include:
 - non-destructive output copies;
 - refusal of unsafe complex-run rewrites.
 
-A task-level `office_document` implementation exists in the codebase, but this Skill Package does not automatically register, expose, or inject it as part of a formal Skill Runtime lifecycle.
+Use `office_document` with `operation=create` or `operation=review`, according to its disclosed schema. The existing approval and workspace boundary applies to every write.
 
 # Hard Rules
 
@@ -80,15 +74,14 @@ A task-level `office_document` implementation exists in the codebase, but this S
 3. Do not force lossy rewrites when the exact edit target cannot be localized safely.
 4. Keep large document bytes out of semantic Skill state; use file/artifact references at the runtime boundary.
 5. Do not claim arbitrary lossless Word editing beyond the current deterministic contract.
-6. Package presence does not equal Agent Skill activation.
-7. Formal Skill integration must only narrow Harness-eligible tools through stage-specific constraints; it must never expand canonical `toolExposure` merely because DOCX was selected.
+6. Package presence never grants a tool. Do not bypass an unavailable tool or approval.
 
 # Quality Standard
 
 A completed deterministic DOCX operation should satisfy all applicable checks:
 
 - the requested output file exists;
-- the document is readable by a normal DOCX consumer / Mira verification path;
+- the document is readable by a normal DOCX consumer / available verification path;
 - requested content is present;
 - review tasks preserve the source file and create a distinct output;
 - comments/revisions use native Word structures when those semantics are requested;

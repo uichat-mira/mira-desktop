@@ -9,7 +9,7 @@ import type { ToolImplementation } from "../core/definitions.js";
 import { mcpBadRequest, mcpInternalError } from "../core/errors.js";
 import {
   ensureParentDir,
-  resolveWorkspacePath,
+  resolveWorkspaceFilePath,
   resolveWorkspaceWritePath,
 } from "../workspace.js";
 
@@ -249,9 +249,14 @@ export const officeDocumentTool: ToolImplementation = {
     const outputPath =
       optionalString(context.args.outputPath) ?? defaultReviewOutputPath(inputPath);
     assertDocxPath(outputPath, "outputPath");
-    const resolvedInput = resolveWorkspacePath(inputPath);
+    const resolvedInput = resolveWorkspaceFilePath(inputPath);
     const resolvedOutput = resolveWorkspaceWritePath(outputPath);
-    if (path.resolve(resolvedInput) === path.resolve(resolvedOutput)) {
+    if (path.resolve(resolvedInput) === path.resolve(resolvedOutput) ||
+        (fs.existsSync(resolvedOutput) && (() => {
+          const source = fs.statSync(resolvedInput);
+          const target = fs.statSync(resolvedOutput);
+          return source.dev === target.dev && source.ino === target.ino;
+        })())) {
       throw mcpBadRequest("outputPath must not overwrite the source document");
     }
     if (!fs.existsSync(resolvedInput) || !fs.statSync(resolvedInput).isFile()) {
