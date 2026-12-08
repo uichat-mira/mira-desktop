@@ -12,7 +12,7 @@ import { getAgentRuntimeCheckpoint } from "../runtime-checkpoint";
 import { getAgentRunSignal, isAgentRunCancellationRequested } from "../run-control";
 import { basePrepareContextNode } from "../nodes";
 import { getEvidencePayload } from "../evidence";
-import { projectConfiguredNativeContext } from "../native-loop/configured-context";
+import { projectDurableContext } from "./configured-context";
 import { resolveDurableMainModel } from "./configured-model";
 import { openDurableCandidate } from "./session";
 import { DurableNotAdmittedError } from "./admission";
@@ -70,7 +70,7 @@ export async function openPreparedDurableMain(
     goal: run.goal, runControlLeaseId: input.runControlLeaseId, onExecutionNode: input.onExecutionNode };
   const state: AgentNodeState = createInitialAgentGraphState(input);
   state.mainModelHint = binding.sourceModel.id;
-  const projected = projectConfiguredNativeContext(state, binding.sourceModel);
+  const projected = projectDurableContext(state, binding.sourceModel);
   const budget=options.budget?createDurableBudget(options.budget,input.runId):undefined;
   const registry = createRegistry();
   const session = await openDurableCandidate({
@@ -228,7 +228,7 @@ export async function openPreparedDurableMain(
     // Prior user/assistant text is passive native context, not additional model calls.
     for (const message of projected.history) {
       if (message.role !== "assistant" && message.role !== "user") throw new Error("Unsupported historical role.");
-      // The canonical projection is deliberately text-only. Convert the legacy
+      // Historical context follows existing attachment trimming. Convert the legacy
       // Pi-AI 1.0 message explicitly rather than sharing incompatible types.
       const modelMessage: Message = message.role === "user"
         ? { role: "user", content: message.content as string, timestamp: message.timestamp }

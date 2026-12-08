@@ -113,7 +113,11 @@ Durable 准备阶段使用现有确定性能力匹配预算（maxSemanticCalls=0
 
 验收证据分层：同进程 transport 与数据库故障注入回归、真实 Native Main/Child 跨进程批准/取消与预算/用量、独立 Server 进程实际 HTTP/SSE 恢复（loopback model fixture）。后者经原账号恢复原审批、异账号拒绝、只读订阅拒绝未附着任务、批准一次/取消零副作用并读取原消息终态。完整真实模型 + Electron 联合纵切仍属于 094/087；候选不切默认。多模态、知识库、Mobile/远程合同、触界本地授权及配置模型兼容仍须完成验证.
 
-AGT-090 模型绑定切片：Main 使用当前 llm 配置和原 Run 持久化的线程角色 LLM 参数，Child 独立使用 agentTask 配置，不回退 task。Pi AI 1.8.0 的 Model.samplingParams 传递现有 OpenAI-compatible 聊天适配器已支持的采样参数，maxTokens 由原生传输映射至协议字段。身份指纹包含实际采样参数，拒绝用不同绑定恢复；不改普通问答、旧执行器和准入策略。topK 不是现有 OpenAI-compatible 参数合同中的字段，Ollama、Provider 端点兼容性、模型能力来源及图像附件仍待核实。
+AGT-090 模型绑定切片：Main 使用当前 llm 配置和原 Run 持久化的线程角色 LLM 参数，Child 独立使用 agentTask 配置，不回退 task。Pi AI 1.8.0 的 Model.samplingParams 传递现有 OpenAI-compatible 聊天适配器已支持的采样参数，maxTokens 由原生传输映射至协议字段。身份指纹包含实际采样参数，拒绝用不同绑定恢复；不改普通问答、旧执行器和准入策略。topK 不是现有 OpenAI-compatible 参数合同中的字段。
+
+AGT-090 第二段：Durable 复用现有九类 Provider 连接与端点规范化（含 Ark coding/plan、Google、Cloudflare）。Pi AI 原生 OpenAI-compatible 传输保持既有 API 形态；Ollama 使用其文档化的 /v1/chat/completions，max_tokens、reasoning_effort 及 usage 由 Pi 传输，原生 topK 与无法等价映射的 think 值明确拒绝，不回退 /api/chat。Ollama 文档：https://docs.ollama.com/api/openai-compatibility；实际本地 Ollama 服务尚未验证。
+
+图像能力以连接同步的输入模态声明优先，缺失时仅采用 Pi 1.8.0 精确 ID 一致的模型目录证据；未知/冲突模型不声明视觉，不按模型名称模糊猜测。候选仅限既有本地认证准入：当前用户图片支持上传得到的 UUID 相对地址或有效 inline data URL，沿用上传大小上限、校验 MIME/编码，拒绝任意网络 URL、路径穿越、文件和符号链接；不扩大原附件存储权限。既有上传存储没有账号级附件所有权台账，本次不新增 ACL，不能据此宣称账号级附件隔离。原用户消息保留引用，Run 固化当前图片字节，Pi 原生 input/Session 持有实际图文，不从历史图片或恢复路径重新读取本地文件。历史附件按现有 Provider 剪裁规则移除，保留文本；无视觉 Main 在写入会话前明确拒绝。KB、非图像文档、远程入口及默认运行时保持原边界。
 
 ### Durable Activity 候选表达（AGT-086）
 
