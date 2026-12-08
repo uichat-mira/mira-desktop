@@ -1,3 +1,4 @@
+import { createDurablePublicAdapter } from "./durable-public-adapter";
 import type { ChatMessagePart, ChatRunEvent } from "@/shared/uchat/core";
 import { getApiBaseUrl, getChatApiUrl } from "@/shared/platform/desktopRuntime";
 import { getSession } from "@/shared/lib/sessionStorage";
@@ -103,7 +104,7 @@ export const normalizeMessageParts = (
 ): CoreChatMessagePart[] => {
   return message.parts.flatMap<CoreChatMessagePart>((part) => {
     if (part.type === "text") {
-      return [{ type: "text" as const, text: part.text }];
+      return [{ type: "text" as const, text: part.text, ...(typeof part.id === "string" ? { id: part.id } : {}) }];
     }
 
     if (part.type === "image") {
@@ -186,6 +187,10 @@ const normalizeMessage = (
         })
     : [];
 
+  const agent=message.metadata?.agent as {runtime?:string;status?:string}|undefined;
+  const durableStatus=agent?.runtime==="durable"
+    ?agent.status==="running"||agent.status==="waiting_approval"?"streaming":agent.status==="cancelled"?"cancelled":agent.status==="failed"||agent.status==="blocked"?"error":"complete"
+    : "complete";
   return {
     id: message.id,
     threadId,
@@ -193,7 +198,7 @@ const normalizeMessage = (
     parts: normalizeMessageParts(message),
     createdAt: message.createdAt,
     parentId: previousMessageId,
-    status: "complete",
+    status: durableStatus,
     ...(legacyTools.length > 0 ? { toolTrace: legacyTools } : {}),
     metadata: message.metadata,
   };
@@ -665,7 +670,14 @@ export class DesktopChatAttachmentDriver implements ChatAttachmentDriver {
 // events. This keeps protocol coupling outside the core package.
 export class DesktopChatRunDriver implements ChatRunDriver {
   async run(context: ChatRunContext, onEvent: (event: ChatRunEvent) => void | Promise<void>) {
-    const token = getSession()?.token ?? "";
+    const session=getSession();
+    const token=session?.token??"";
+    const candidate=import.meta.env.DEV&&import.meta.env.VITE_MIRA_DEBUG_DURABLE_CHAT==="1"&&
+      (context.options?.agentEnabled??context.thread.metadata?.agentEnabled)===true;
+    if(candidate&&!session)throw Error("Durable candidate requires local login");
+    if(candidate){
+      return this.runDurableCandidate(context,onEvent,session!);
+    }
     const response = await fetch(getChatApiUrl(), {
       method: "POST",
       headers: {
@@ -737,6 +749,110 @@ export class DesktopChatRunDriver implements ChatRunDriver {
 
     await onEvent({ type: "run:finish" });
   }
+  async reattach(context:{thread:ChatThread;assistant:ChatMessage;signal:AbortSignal},onEvent:(event:ChatRunEvent)=>void|Promise<void>){
+    const session=getSession();
+    const agent=context.assistant.metadata?.agent as {runtime?:string;runId?:string}|undefined;
+    const user=context.thread.messages.find(m=>m.id===context.assistant.parentId&&m.role==="user");
+    if(!session||agent?.runtime!=="durable"||!agent.runId||!user)throw Error("Invalid Durable reattachment");
+    return this.runDurableCandidate({thread:context.thread,message:user,history:[],signal:context.signal},onEvent,session,{runId:agent.runId,messageId:context.assistant.id});
+  }
+  private async runDurableCandidate(context:ChatRunContext,onEvent:(event:ChatRunEvent)=>void|Promise<void>,session:NonNullable<ReturnType<typeof getSession>>,resume?:{runId:string;messageId:string}){
+    const headers={Authorization:"Bearer "+session.token,"Content-Type":"application/json"};
+    const owner={userId:session.user.id,threadId:context.thread.id};
+    let runId=resume?.runId,messageId=resume?.messageId;
+    let adapter=runId?createDurablePublicAdapter({...owner,runId}):undefined;
+    let lastApprovalState="";
+    const base=getApiBaseUrl();
+    const assertSession=()=>{
+      if(getSession()?.token!==session.token)throw Error("Chat login changed");
+    };
+    const consume=async(response:Response)=>{
+      if(!response.ok||!response.body)throw Error("Durable chat transport unavailable: "+response.status);
+      const reader=response.body.getReader(),decoder=new TextDecoder();
+      let buffer="";
+      const process=async(raw:string)=>{
+        const payload=parseEventPayload(raw);
+        if(!payload)return;
+        assertSession();
+        if(payload.type==="data-durable-binding"){
+          const b=payload.data as Record<string,unknown>|undefined;
+          if(!b||b.userId!==owner.userId||b.threadId!==owner.threadId||typeof b.runId!=="string"||typeof b.messageId!=="string"||
+            (runId!==undefined&&(runId!==b.runId||messageId!==b.messageId)))throw Error("Durable run binding mismatch");
+          if(!runId){
+            runId=b.runId;messageId=b.messageId;
+            adapter=createDurablePublicAdapter({...owner,runId});
+            await onEvent({type:"message:start",messageId});
+            await onEvent({type:"message:metadata",metadata:{agent:{runtime:"durable",runId,status:"running"}}});
+          }
+          return;
+        }
+        if(!adapter||payload.type!=="data-durable-public")return;
+        for(const event of adapter.accept(payload))await onEvent(event);
+        const outcome=adapter.outcome();
+        if(outcome)return;
+        const waiting=adapter.committedParts().find(p=>p.type==="data"&&p.value.kind==="tool"&&p.value.status==="approval_wait");
+        const state=waiting&&waiting.type==="data"?waiting.value.id:"running";
+        if(state===lastApprovalState)return;
+        lastApprovalState=state;
+        if(!waiting){
+          await onEvent({type:"message:metadata",metadata:{agent:{runtime:"durable",runId,status:"running"}}});
+          return;
+        }
+        const reply=await fetch(base+"/agent/runs/"+encodeURIComponent(runId!),{headers,signal:context.signal});
+        if(!reply.ok)throw Error("Durable approval status unavailable");
+        const result=await reply.json() as {data?:{id?:string;threadId?:string;status?:string;pendingApproval?:{id?:string;toolId?:string}}};
+        const run=result.data;
+        if(!run||run.id!==runId||run.threadId!==owner.threadId)throw Error("Durable approval owner mismatch");
+        if(run.status==="waiting_approval"&&run.pendingApproval?.id){
+          await onEvent({type:"message:metadata",metadata:{agent:{runtime:"durable",runId,status:"waiting_approval",
+            pendingApproval:{id:run.pendingApproval.id,toolId:run.pendingApproval.toolId,reason:"The tool requires your approval."}}}});
+        }else lastApprovalState="";
+      };
+      try{
+        for(;;){
+          const {value,done}=await reader.read();
+          if(done)break;
+          buffer+=decoder.decode(value,{stream:true});
+          const parsed=readSseFrames(buffer);buffer=parsed.rest;
+          for(const raw of parsed.frames)await process(raw);
+        }
+        buffer+=decoder.decode();
+        for(const raw of readSseFrames(buffer+"\n\n").frames)await process(raw);
+      }finally{await reader.cancel().catch(()=>{});reader.releaseLock();}
+    };
+    try{
+      // POST is never retried: a disconnected transport does not authorize a
+      // second run. Reattach only to the bound native run via a read-only GET.
+      const response=resume?await fetch(base+"/agent/runs/"+encodeURIComponent(resume.runId)+"/events",{headers,signal:context.signal}):await fetch(getChatApiUrl(),{
+        method:"POST",headers,signal:context.signal,
+        body:JSON.stringify({id:owner.threadId,messageId:context.message.id,agentEnabled:true,runtimeCandidate:"durable",
+          messages:toProxyMessages([...context.history,context.message]),requestedToolGroupIds:context.options?.requestedToolGroupIds}),
+      });
+      let lastError:unknown;
+      try{await consume(response);}catch(error){lastError=error;}
+      for(let attempt=0;!adapter?.outcome()&&runId&&!context.signal?.aborted&&attempt<3;attempt++){
+        assertSession();adapter?.detach();lastApprovalState="";
+        try{await consume(await fetch(base+"/agent/runs/"+encodeURIComponent(runId)+"/events",{headers,signal:context.signal}));}
+        catch(error){lastError=error;}
+      }
+      if(context.signal?.aborted)throw new DOMException("Chat cancelled","AbortError");
+      const outcome=adapter?.outcome();
+      if(!outcome)throw lastError??Error("Durable stream ended without a governed outcome; refresh history");
+      await onEvent({type:"message:metadata",metadata:{agent:{runtime:"durable",runId,status:outcome.status==="answered"?"completed":outcome.status==="cancelled"?"cancelled":outcome.status==="blocked"||outcome.status==="budget_exhausted"?"blocked":"failed"}}});
+      if(outcome.status==="answered"){await onEvent({type:"message:finish"});await onEvent({type:"run:finish"});}
+      else if(outcome.status==="cancelled")await onEvent({type:"run:cancelled"});
+      else await onEvent({type:"run:error",errorMessage:outcome.status});
+    }catch(error){
+      if(context.signal?.aborted&&runId){
+        // Explicit UI Stop is not a transport disconnect. Use the existing
+        // authenticated native cancellation route, outside the aborted fetch.
+        const response=await fetch(base+"/agent/runs/"+encodeURIComponent(runId)+"/cancel",{method:"POST",headers,body:"{}"});
+        if(!response.ok)throw Error("Native cancellation was not confirmed");
+      }
+      throw error;
+    }
+  }
+
 }
 
 // resolveAttachmentSource expands relative attachment URLs for packaged shells.

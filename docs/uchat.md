@@ -91,6 +91,16 @@ data
 
 `data` part 当前用于 execution node 等运行时展示信息。
 
+### Durable 候选事件合同（AGT-085）
+
+候选事件的共享合同位于 `@ui-chat-mira/core/durable-events`。Server 原生投影与 Desktop adapter 使用同一类型和归并器；SSE 候选 envelope 为 `data-durable-public`。既有默认聊天路由不启用该 envelope；仅本地登录、服务端 MIRA_DEBUG_DURABLE_CHAT=1 与显式 runtimeCandidate=durable 请求选择候选。Desktop 开发态通过 VITE_MIRA_DEBUG_DURABLE_CHAT=1 选择该候选，正式默认路径不变。候选目前只接收无知识库的文本对话，预算为独立验证配置。
+
+归并器按账号、Thread、Run、Stream 身份拒绝串线，使用原生提交序号拒绝重复和过时的增量，断流后以新 stream 的 snapshot 替换旧投影。Text part 可携带可选的原生块身份 `id`，活动使用 `durable-activity` data part；历史只持久化已提交文本，按相同顺序读回现有 partsJson，不追加旧活动状态。旧消息不需要 text id。
+
+候选 SSE 先绑定服务端 Run/Thread/Message 身份，断流只通过已认证的 GET /agent/runs/:runId/events 重新订阅，不重复 POST。已终结的 Run 从原有消息 partsJson 读取安全快照；审批和取消使用原有 Agent API，转交精确的 native handle，不调用旧恢复器。原生提交前的文本末尾 ASCII 词片段暂缓公开，已知凭据格式过滤回归通过；不承诺识别任意未标记正文中的秘密。原生候选与应用消息投影仍分别拥有执行与展示真相。
+
+当前已通过真实 Durable + 确定性模型的 transport/审批/持久化联调与 DOM 顺序测试。Mac Electron 使用显式 loopback 模型 fixture 走实际 HTTP/SSE、真实 read、切 Thread、运行中刷新及原 Run 自动重订阅，历史读回一致且没有重复 POST。另在同一候选代码上验证真实模型 Main/Child/Skill 与原生事件出口。两项证据分别成立，并非真实模型与 Electron 联合纵切；真实模型自主工具前发言、Electron 取消/审批联合场景、独立进程恢复仍需在 087 默认切换验收前核实。候选保持显式启用，Activity 视觉设计留给 086。
+
 ### 持久化边界
 
 Backend Message 表没有 `parent_id`。桌面 hydration 时按返回数组顺序重建线性 parentId。

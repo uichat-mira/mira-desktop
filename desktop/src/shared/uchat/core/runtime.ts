@@ -64,7 +64,13 @@ const mergeMessagePartsPreservingRuntimeData = (
   persistedParts: ChatMessagePart[],
   currentParts: ChatMessagePart[],
 ) => {
-  const runtimeDataParts = currentParts.filter((part) => part.type === "data");
+  // Durable activity is an authoritative ordered snapshot, not a collection
+  // of append-only legacy trace fragments. Never reappend stale activity
+  // statuses to the persisted message during reconciliation.
+  const isDurable = (part: ChatMessagePart) =>
+    part.type === "data" && part.name === "durable-activity";
+  if (persistedParts.some(isDurable)) return persistedParts;
+  const runtimeDataParts = currentParts.filter((part): part is Extract<ChatMessagePart, { type: "data" }> => part.type === "data" && !isDurable(part));
   if (runtimeDataParts.length === 0) {
     return persistedParts;
   }
@@ -116,6 +122,9 @@ const mergeThreadMessagesPreservingRuntimeState = (
       return persistedMessage;
     }
 
+    if((persistedMessage.metadata?.agent as {runtime?:string}|undefined)?.runtime==="durable"){
+      return persistedMessage;
+    }
     return {
       ...persistedMessage,
       parts: mergeMessagePartsPreservingRuntimeData(
@@ -233,6 +242,7 @@ export class ChatRuntime {
   readonly now: () => string;
   private currentRunController: AbortController | null = null;
   private isSendPreparing = false;
+  private restoredRunId:string|undefined;
 
   constructor(options: ChatRuntimeOptions) {
     this.store = createChatRuntimeStore();
@@ -365,6 +375,39 @@ export class ChatRuntime {
     return thread;
   }
 
+  private attachPersistedRun(thread:ChatThread){
+    if(this.currentRunController||this.isSendPreparing||!this.runDriver.reattach)return;
+    const assistant=thread.messages.at(-1);
+    const agent=assistant?.metadata?.agent as {runtime?:string;runId?:string;status?:string}|undefined;
+    if(!assistant||assistant.role!=="assistant"||agent?.runtime!=="durable"||!agent.runId||
+      !["running","waiting_approval"].includes(agent.status??"")||this.restoredRunId===agent.runId)return;
+    this.restoredRunId=agent.runId;
+    const controller=new AbortController();
+    this.currentRunController=controller;
+    this.store.getState().setRunStatus({type:"running"},thread.id);
+    void (async()=>{
+      try{
+        await this.runDriver.reattach!({thread,assistant,signal:controller.signal},event=>{
+          if(this.currentRunController!==controller)return;
+          const current=this.getMessage(thread.id,assistant.id);
+          if(!current)return;
+          if(event.type==="message:replace")this.store.getState().replaceMessage(thread.id,assistant.id,{...current,parts:event.parts});
+          else if(event.type==="message:metadata")this.store.getState().patchMessage(thread.id,assistant.id,{metadata:mergeMetadata(current.metadata,event.metadata)});
+          else if(event.type==="message:finish")this.store.getState().patchMessage(thread.id,assistant.id,{status:"complete"});
+          else if(event.type==="run:error")this.store.getState().setRunStatus({type:"error",message:event.errorMessage});
+          else if(event.type==="run:cancelled")this.store.getState().setRunStatus({type:"cancelled"});
+        });
+        if(this.getState().runStatus.type==="running")this.store.getState().setRunStatus({type:"idle"});
+      }catch(error){
+        if(!controller.signal.aborted)this.store.getState().setRunStatus({type:"error",message:error instanceof Error?error.message:String(error)});
+      }finally{
+        if(this.currentRunController===controller)this.currentRunController=null;
+        await this.refreshThread(thread.id).catch(()=>{});
+        this.restoredRunId=undefined;
+      }
+    })();
+  }
+
   // Hydrates a thread on first entry and reuses cached history afterwards.
   async selectThread(threadId: string) {
     this.store.getState().activateComposerForThread(threadId);
@@ -375,7 +418,9 @@ export class ChatRuntime {
     }
 
     if (this.getState().hydratedThreadIds.includes(threadId)) {
-      return this.getActiveThread();
+      const thread=this.getActiveThread();
+      if(thread)this.attachPersistedRun(thread);
+      return thread;
     }
 
     this.store.getState().setThreadStatus("loading");
@@ -384,6 +429,7 @@ export class ChatRuntime {
       this.store.getState().upsertThread(thread);
       this.store.getState().markHydrated(threadId);
       this.store.getState().setThreadStatus("ready");
+      this.attachPersistedRun(thread);
       return thread;
     } catch (error) {
       this.store.getState().setThreadStatus("error");
@@ -410,6 +456,7 @@ export class ChatRuntime {
     const merged = mergeThreadMessagesPreservingRuntimeState(refreshed, current);
     this.store.getState().upsertThread(merged);
     this.store.getState().markHydrated(threadId);
+    this.attachPersistedRun(merged);
     return merged;
   }
 
@@ -482,7 +529,6 @@ export class ChatRuntime {
     }
 
     this.currentRunController.abort();
-    this.currentRunController = null;
     this.store.getState().setRunStatus({ type: "cancelled" });
   }
 
@@ -626,7 +672,7 @@ export class ChatRuntime {
       status: "complete",
     };
 
-    const assistantMessageId = overrides.assistantMessageId ?? this.createId();
+    let assistantMessageId = overrides.assistantMessageId ?? this.createId();
     const assistantMessage: ChatMessage = {
       id: assistantMessageId,
       threadId: thread.id,
@@ -662,6 +708,7 @@ export class ChatRuntime {
     onRunStarted?.();
     try {
       let streamErrorMessage: string | null = null;
+      let runCancelled=false;
       await this.runDriver.run(
         {
           thread: activeThread,
@@ -671,6 +718,24 @@ export class ChatRuntime {
           options: overrides.runOptions,
         },
         async (event) => {
+          if(event.type==="message:start"&&event.messageId&&event.messageId!==assistantMessageId){
+            const current=this.getMessage(thread.id,assistantMessageId);
+            const persisted=this.getMessage(thread.id,event.messageId);
+            if(current&&persisted?.parentId===current.parentId&&persisted.role==="assistant"){
+              this.store.getState().removeMessage(thread.id,assistantMessageId);
+              assistantMessageId=event.messageId;
+            }else if(current&&!persisted){
+              this.store.getState().replaceMessage(thread.id,assistantMessageId,{...current,id:event.messageId});
+              assistantMessageId=event.messageId;
+            }
+            return;
+          }
+          if(event.type==="run:cancelled"){
+            runCancelled=true;
+            this.store.getState().patchMessage(thread.id,assistantMessageId,{status:"cancelled"});
+            this.store.getState().setRunStatus({type:"cancelled"});
+            return;
+          }
           if (event.type === "message:part") {
             this.store
               .getState()
@@ -763,6 +828,7 @@ export class ChatRuntime {
           }
         },
       );
+      if(runCancelled){await this.reconcileThreadAfterSend(thread.id);return;}
       if (streamErrorMessage) {
         const streamError = new Error(streamErrorMessage);
         await this.policies.sendLifecycle?.afterSendError?.({

@@ -119,6 +119,7 @@ export const chatMessagesBodySchema = {
         },
       },
     },
+    runtimeCandidate: { type: "string", enum: ["durable"] },
     agentEnabled: {
       type: "boolean",
       description: "Per-send Agent mode request from the desktop composer.",

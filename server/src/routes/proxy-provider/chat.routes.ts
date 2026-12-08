@@ -30,6 +30,8 @@ import {
   prepareEventStreamReply,
 } from "./stream-protocol.js";
 import { executeDefaultChatToolLoop } from "./chat-tool-loop.js";
+import { durableChatEnabled, hasActiveDurableChat, startDurableChat } from "@/agent/durable-runtime/chat-transport";
+import { verifyLocalBrowserProfileToken } from "@/db/auth.db";
 import { createAndRunAgent } from "@/agent/index.js";
 import { withLocalChujieAuthority } from "@/services/chujie-observation.service.js";
 import {
@@ -537,6 +539,7 @@ export const registerProxyProviderChatRoutes = async (
       if (messages.length === 0) {
         throw badRequest("No valid chat messages provided");
       }
+      if(request.body.runtimeCandidate&&request.params.provider!=="default")throw badRequest("Candidate requires default provider");
       const appendRequest = request.body.appendAtTail;
       // Paired devices and Cloud Mobile both enter this same business route.
       // Neither may use Desktop branch-edit persistence by omitting the
@@ -567,6 +570,13 @@ export const registerProxyProviderChatRoutes = async (
           : typeof request.body.agentEnabled === "boolean"
             ? request.body.agentEnabled
             : resolveThreadAgentEnabled(threadId, authUser?.id);
+        const candidate=request.body.runtimeCandidate==="durable";
+        if(candidate&&(!durableChatEnabled()||isRemoteCaller||appendRequest||!thread||!authUser||!agentEnabled||
+          !request.headers.authorization?.startsWith("Bearer ")||
+          !verifyLocalBrowserProfileToken(request.headers.authorization.slice(7))))throw badRequest("Durable chat requires explicit local candidate authorization");
+        if(threadId&&authUser&&hasActiveDurableChat(threadId,authUser.id))throw badRequest("A Durable candidate is active in this thread");
+        if(candidate&&(thread?.knowledgeBaseId||messages.some(m=>m.parts?.some(p=>p.type!=="text"))))
+          throw badRequest("This candidate supports text conversations without a Knowledge Base");
         if (agentEnabled && typeof threadId === "string" && authUser) {
           const workspaceRoot = threadService.ensureEffectiveAgentWorkspaceRoot(
             threadId,
@@ -607,6 +617,17 @@ export const registerProxyProviderChatRoutes = async (
           threadId,
           hasAuthUser: Boolean(authUser),
         });
+
+        if(candidate&&threadId&&authUser){
+          const workspaceRoot=resolveAgentWorkspaceRoot(threadId,authUser.id);
+          if(!workspaceRoot)throw badRequest("Agent workspace unavailable");
+          const latest=persistVisibleUserMessage({threadId,userId:authUser.id,userMessageId:request.body.messageId,messages});
+          const started=startDurableChat({threadId,userId:authUser.id,assistantMessageId:crypto.randomUUID(),parentId:latest.latestUserMessageId,
+            goalText:latest.latestUserMessage.content.trim(),runtimeInput:{messages,requestContextMessages,params:roleLlmParams,
+              workspaceRoot,requestedToolGroupIds:request.body.requestedToolGroupIds}});
+          prepareEventStreamReply(reply);
+          return reply.send(started.stream);
+        }
 
         if (!agentEnabled && useThreadRag && authUser && ragInput && typeof threadId === "string") {
           return sendRagChatStream({

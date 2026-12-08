@@ -50,6 +50,7 @@ export interface MessageResponse {
   parts: Array<
     | {
         type: "text";
+        id?: string;
         text: string;
       }
     | {
@@ -121,6 +122,7 @@ export interface CreateMessageInput {
   parts?: Array<
     | {
         type: "text";
+        id?: string;
         text: string;
       }
     | {

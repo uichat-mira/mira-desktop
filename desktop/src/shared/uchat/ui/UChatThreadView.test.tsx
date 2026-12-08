@@ -912,3 +912,19 @@ test("UChatThreadView shows inline error and re-enables buttons when approval fa
   assert.equal(screen.getByRole("button", { name: "Approve" }).hasAttribute("disabled"), false);
   assert.equal(screen.getByRole("button", { name: "Reject" }).hasAttribute("disabled"), false);
 });
+
+test("Durable assistant displays native text and tool anchors in message order",()=>{
+  render(<UChatThreadView activeThreadId="thread-1" title="Thread" messages={[baseAssistantMessage({parts:[
+    {type:"text",id:"entry:3:0",text:"Checking the note."},
+    {type:"data",name:"durable-activity",value:{id:"tool:4",kind:"tool",conversationId:1,taskId:4,callId:"read-4",toolId:"read",status:"completed",entryId:8}},
+    {type:"text",id:"entry:9:0",text:"Finished the note."},
+  ]})]} composer={{text:"",attachments:[]}} runStatus={{type:"idle"}} threadStatus="ready"
+    capabilities={{composerActions:[],messagePresentation:{}}} hasKnowledgeBase={false} placeholder="Type" isSendDisabled={false}
+    onComposerTextChange={()=>{}} onComposerAttachmentsChange={()=>{}} onSend={()=>{}} onComposerAction={()=>{}}
+    threadContextTags={[]} resolveAttachmentSource={v=>v}/>);
+  const first=screen.getByText("Checking the note.");
+  const tool=screen.getByText("read · completed");
+  const last=screen.getByText("Finished the note.");
+  assert.ok(first.compareDocumentPosition(tool)&Node.DOCUMENT_POSITION_FOLLOWING);
+  assert.ok(tool.compareDocumentPosition(last)&Node.DOCUMENT_POSITION_FOLLOWING);
+});

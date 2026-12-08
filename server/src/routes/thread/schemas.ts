@@ -121,6 +121,7 @@ export const messageSchema = {
             additionalProperties: false,
             properties: {
               type: { const: "text" },
+              id: { type: "string" },
               text: { type: "string" },
             },
           },

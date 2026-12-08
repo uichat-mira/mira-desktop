@@ -24,6 +24,7 @@ export interface ProviderChatBody extends ChatMessagesBody {
   /** Per-send Agent mode request from the composer Agent button. */
   agentEnabled?: boolean;
   requestedToolGroupIds?: string[];
+  runtimeCandidate?: "durable";
 }
 
 /** Embedding route body. Strings are normalized into a one-item input array. */

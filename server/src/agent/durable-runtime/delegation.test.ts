@@ -1,3 +1,5 @@
+import { createPublicMessageProjection, parseDurablePublicFrame, publicMessageParts, reducePublicFrame } from "@ui-chat-mira/core/durable-events";
+import { assistantDurablePublicChunk } from "@/services/chat-stream-events";
 import fs from "node:fs";
 import path from "node:path";
 import { beforeEach, afterEach, test, expect } from "vitest";
@@ -722,4 +724,128 @@ test("native cancellation publishes terminal outcome without exposing private ap
     expect(fs.readFileSync(path.join(root,"note.txt"),"utf8")).toBe(marker);
     expect(JSON.stringify(frames)).not.toContain(p.identity.inputHash);
   }finally{await f.handle.close();finishAgentRunControl(f.owner.id,f.lease.leaseId);}
+},20000);
+
+test("native safe event transport reduces to ordered message parts and survives SQLite history readback",async()=>{
+  const frames:DurablePublicFrame[]=[];
+  const f=await fixture(exposure(["read"],["read"]),[
+    fauxAssistantMessage([fauxText("Checking the note. "),call("parent","delegate_task",task)],{stopReason:"toolUse"}),
+    fauxAssistantMessage("Finished. "+marker)
+  ],[turn(call("child-read","read",{path:"note.txt"})),fauxAssistantMessage(marker)],
+  undefined,undefined,{maxRequests:8},frame=>frames.push(frame));
+  try{
+    const r=await f.handle.wait();
+    expect(r.status).toBe("answered");
+    let view=createPublicMessageProjection({userId:1,threadId:f.owner.threadId,runId:f.owner.id});
+    for(const frame of frames){
+      const wire=assistantDurablePublicChunk(frame);
+      expect(wire.endsWith("\n\n")).toBe(true);
+      const envelope=JSON.parse(wire.slice(6));
+      expect(envelope.type).toBe("data-durable-public");
+      const parsed=parseDurablePublicFrame(envelope.data);
+      expect(parsed).not.toBeNull();
+      view=reducePublicFrame(view,parsed!);
+    }
+    expect(view.connection).toBe("terminal");
+    const parts=publicMessageParts(view,true);
+    expect(parts.filter(p=>p.type==="text").map(p=>p.text)).toEqual(["Checking the note. ","Finished. "+marker]);
+    const first=parts.findIndex(p=>p.type==="text");
+    const child=parts.findIndex(p=>p.type==="data"&&p.value.kind==="child");
+    const read=parts.findIndex(p=>p.type==="data"&&p.value.kind==="tool"&&p.value.toolId==="read"&&p.value.status==="completed");
+    const final=parts.findIndex(p=>p.type==="text"&&p.text.startsWith("Finished."));
+    expect(first).toBeLessThan(child);expect(child).toBeLessThan(read);expect(read).toBeLessThan(final);
+    const saved=threadService.createMessage(f.owner.threadId,1,{id:"candidate-assistant",role:"assistant",content:r.answer,parts});
+    const history=threadService.getThreadById(f.owner.threadId,1);
+    expect(history?.messages.find(m=>m.id===saved.id)?.parts).toEqual(parts);
+    expect(threadService.getThreadById(f.owner.threadId,999999)).toBeNull();
+  }finally{await f.handle.close();finishAgentRunControl(f.owner.id,f.lease.leaseId);}
+},20000);
+
+test("in-flight public text does not publish an unfinished credential fragment",()=>{
+  const projector=createPublicProjection(1 as ConversationId,"run-fragment");
+  const update=(seq:number,text:string)=>({
+    seq,changes:[{type:"document",kind:"change",record:{kind:"pi.live"},conversationId:1,
+      value:{run:{taskId:7},generation:{attempt:1,message:fauxAssistantMessage(text)}}}]
+  }) as unknown as CommitPublication;
+  const first=projector.advance(update(1,"Checking pass"));
+  expect(first).toMatchObject([{op:"upsert",item:{kind:"text",text:"Checking "}}]);
+  const second=projector.advance(update(2,"Checking password: example"));
+  const third=projector.advance(update(3,"Checking password: example-value "));
+  for(const frame of [first,second,third])expect(JSON.stringify(frame??[])).not.toContain("example");
+  const final=projector.advance({seq:4,changes:[{type:"entry",value:{id:11,byTaskId:7,conversationId:1,kind:"pi.assistant",
+    model:[fauxAssistantMessage("Checking password: example-value Finished.")]}}]} as unknown as CommitPublication);
+  expect(JSON.stringify(final)).not.toContain("example-value");
+  expect(final?.some(o=>o.op==="upsert"&&o.item.kind==="text"&&o.item.text.endsWith("Finished."))).toBe(true);
+});
+
+test("candidate chat SSE survives detach, native approval and terminal history replay without reexecution",async()=>{
+  const {startDurableChat,attachDurableChat,readDurableChatRun,decideDurableChat,cancelDurableChat}=await import("./chat-transport");
+  const prior=process.env.MIRA_DEBUG_DURABLE_CHAT;
+  process.env.MIRA_DEBUG_DURABLE_CHAT="1";
+  const main=fauxProvider({provider:"transport-main"});
+  const child=fauxProvider({provider:"transport-child"});
+  const models=createModels();models.setProvider(main.provider);models.setProvider(child.provider);
+  let calls=0;
+  main.setResponses([()=>{calls++;return fauxAssistantMessage([fauxText("Checking. "),call("parent","delegate_task",{goal:"Edit note",acceptanceCriteria:["Exact edit"]})],{stopReason:"toolUse"});},()=>{calls++;return fauxAssistantMessage("Finished.");}]);
+  child.setResponses([()=>{calls++;return turn(call("edit-child","edit",editArgs));},()=>{calls++;return fauxAssistantMessage("Edited.");}]);
+  const model={provider:"transport-main",modelId:main.getModel().id};
+  const childModel={provider:"transport-child",modelId:child.getModel().id};
+  const sourceModel={...main.getModel(),api:"openai-completions",input:["text"]} as NativeLoopConnection["model"];
+  const thread=threadService.createThread({userId:1,title:"Candidate transport"});
+  const messages=[{role:"user" as const,content:"Edit the note."}];
+  threadService.createMessage(thread.id,1,{id:"transport-user",role:"user",content:messages[0].content,parts:[{type:"text",text:messages[0].content}]});
+  const started=startDurableChat({threadId:thread.id,userId:1,assistantMessageId:"transport-assistant",parentId:"transport-user",goalText:messages[0].content,runtimeInput:{messages,workspaceRoot:root}},
+    (input,options)=>openPreparedDurableMain(input,{...options,storageRoot:path.join(root,"durable-transport"),skills:false},
+      {models,model,sourceModel,childModel},async()=>({toolExposure:exposure(["edit"],["edit"])})));
+  const frames:DurablePublicFrame[]=[];
+  const capture=(chunk:Buffer|string)=>{
+    for(const line of String(chunk).split("\n")){
+      if(!line.startsWith("data: {"))continue;
+      const envelope=JSON.parse(line.slice(6));
+      if(envelope.type==="data-durable-public"){
+        const frame=parseDurablePublicFrame(envelope.data);
+        expect(frame).not.toBeNull();frames.push(frame!);
+      }
+    }
+  };
+  started.stream.on("data",capture);
+  let reattached:ReturnType<typeof attachDurableChat>|undefined;
+  try{
+    let pending:Awaited<ReturnType<typeof readDurableChatRun>>|undefined;
+    for(let i=0;i<200;i++){
+      const observed=await readDurableChatRun(agentRunStore.get(started.run.id)!,1);
+      if(observed.pendingApproval){pending=observed;break;}
+      await new Promise(r=>setTimeout(r,25));
+    }
+    expect(pending?.status).toBe("waiting_approval");expect(calls).toBe(2);
+    expect(fs.readFileSync(path.join(root,"note.txt"),"utf8")).toBe(marker);
+    started.stream.destroy();
+    expect(()=>attachDurableChat(started.run,2)).toThrow();
+    reattached=attachDurableChat(started.run,1);reattached.on("data",capture);
+    await expect(decideDurableChat(started.run,1,"wrong-approval",true)).rejects.toThrow();
+    await decideDurableChat(started.run,1,pending!.pendingApproval!.id,true);
+    await started.settled;
+    expect(agentRunStore.get(started.run.id)?.status).toBe("completed");
+    expect(calls).toBe(4);expect(fs.readFileSync(path.join(root,"note.txt"),"utf8")).toBe("APPROVED");
+    const message=threadService.getMessageById("transport-assistant",1)!;
+    expect(message.parts.filter(p=>p.type==="text").map(p=>p.text)).toEqual(["Checking. ","Finished."]);
+    expect((message.metadata.agent as {status:string}).status).toBe("completed");
+    const terminalFrames:DurablePublicFrame[]=[];
+    for await(const chunk of attachDurableChat(agentRunStore.get(started.run.id)!,1)){
+      for(const line of String(chunk).split("\n"))if(line.startsWith("data: {")){
+        const packet=JSON.parse(line.slice(6));if(packet.type==="data-durable-public")terminalFrames.push(parseDurablePublicFrame(packet.data)!);
+      }
+    }
+    let view=createPublicMessageProjection({userId:1,threadId:thread.id,runId:started.run.id});
+    for(const frame of terminalFrames)view=reducePublicFrame(view,frame);
+    expect(view.connection).toBe("terminal");
+    expect(publicMessageParts(view,true)).toEqual(message.parts);
+    expect(calls).toBe(4);
+    expect(JSON.stringify(frames)).not.toContain("note.txt");
+  }finally{
+    started.stream.destroy();reattached?.destroy();
+    if(agentRunStore.get(started.run.id)?.status==="running")await cancelDurableChat(started.run,1).catch(()=>{});
+    await started.settled.catch(()=>{});
+    if(prior===undefined)delete process.env.MIRA_DEBUG_DURABLE_CHAT;else process.env.MIRA_DEBUG_DURABLE_CHAT=prior;
+  }
 },20000);

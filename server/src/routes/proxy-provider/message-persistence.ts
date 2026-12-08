@@ -129,6 +129,7 @@ export interface PersistAssistantMessageInput {
   parts?: Array<
     | {
         type: "text";
+        id?: string;
         text: string;
       }
     | {
