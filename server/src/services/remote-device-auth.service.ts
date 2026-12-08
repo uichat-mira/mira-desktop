@@ -209,7 +209,7 @@ export const getRequiredRemoteScope = (
 
   if (
     normalizedMethod === "GET" &&
-    parts.length === 3 &&
+    (parts.length === 3 || (parts.length === 4 && parts[3] === "events")) &&
     parts[0] === "agent" &&
     parts[1] === "runs"
   ) {
@@ -231,7 +231,7 @@ export const getRequiredRemoteScope = (
     parts.length === 4 &&
     parts[0] === "agent" &&
     parts[1] === "runs" &&
-    parts[3] === "cancel"
+    (parts[3] === "cancel" || parts[3] === "recover")
   ) {
     return "agent:control";
   }

@@ -75,9 +75,11 @@ const persistRuntimeOutput = (input: {
 export const agentGraph = {
   async run(input: AgentGraphInput, nativeCandidate?: NativeCandidateOptions): Promise<AgentGraphOutput> {
     if(nativeCandidate)return runNativeCandidate(input,nativeCandidate);
+    const selected=resolveAgentRuntimeName();
+    if(selected==="durable")throw Error("Durable Host does not admit legacy Agent execution");
     const restored = restorePersistedRuntimeInput(input);
     if(getAgentRuntimeCheckpoint(restored.run?.runtimeInput)?.nativeMain)throw Error("Native approval checkpoint requires the explicit candidate runtime.");
-    const output = resolveAgentRuntimeName() === "langgraph"
+    const output = selected === "langgraph"
       ? await langGraphAgent.run(restored.input)
       : await piAgentLoop.run(restored.input);
 

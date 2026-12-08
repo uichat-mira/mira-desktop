@@ -242,7 +242,7 @@ AGENT_TRACE_VERBOSE=true
 | `PHOENIX_COLLECTOR_ENDPOINT` | collector 根地址 |
 | `AGENT_TRACE_PROJECT` | project name |
 | `AGENT_TRACE_VERBOSE` | 增加脱敏结构化摘要 |
-| `MIRA_AGENT_RUNTIME` | `pi_loop` 或 `langgraph` |
+| `MIRA_AGENT_RUNTIME` | `pi_loop`、`langgraph` 或显式 `durable`（AGT-093.2） |
 
 开发命令：
 

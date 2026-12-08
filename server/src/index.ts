@@ -304,7 +304,7 @@ const setupPlugins = async () => {
   await app.register(cors, {
     origin: true,
     methods: ["GET", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"],
-    exposedHeaders: ["Content-Disposition", "Content-Length"],
+    exposedHeaders: ["Content-Disposition", "Content-Length", "X-Mira-Agent-Runtime"],
   });
 
   await app.register(multipart, {

@@ -36,7 +36,7 @@ async function run(){
   assert.ok(process.env.DATABASE_URL?.startsWith("file:"+root));
   const endpoint=new URL(baseUrl);
   assert.equal(endpoint.protocol,"https:");assert.ok(!endpoint.username&&!endpoint.password&&!endpoint.search&&!endpoint.hash);
-  process.env.MIRA_DEBUG_DURABLE_CHAT="1";
+  process.env.MIRA_AGENT_RUNTIME="durable";
   initializeAuthDatabase();initializeRoleDatabase();initializeModelConfigDatabase();initializeKnowledgeBaseDatabase();initializeThreadDatabase();
   const user=userRepository.create({username:"durable-browser-fixture",passwordHash:"unused",role:"user",isActive:true});
   const token=createLocalLoginAccessToken({id:user.id,username:user.username,role:"user"});

@@ -103,7 +103,7 @@ const smokeEnv = {
   ...(durableRestart ? {UI_CHAT_WEBBRIDGE_PIPE:path.join(smokeRoot,"webbridge.sock"),UI_CHAT_ALLOW_BACKEND_REUSE:"0"} : {}),
   JWT_SECRET: "macos-electron-chat-smoke-jwt",
   SETTINGS_SECRET: "macos-electron-chat-smoke-settings",
-  ...(durableFixture ? { MIRA_DEBUG_DURABLE_CHAT:"1",VITE_MIRA_DEBUG_DURABLE_CHAT:"1" } : {}),
+  ...(durableFixture ? { MIRA_AGENT_RUNTIME:"durable" } : {}),
   ...(observe ? { UI_CHAT_DEV_OWN_BACKEND:"1", UI_CHAT_DEV_NODE_BINARY:process.execPath, DATABASE_URL:"file:"+path.join(databaseDir,"uichat-rag-test.db") } : {}),
 };
 

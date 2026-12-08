@@ -93,7 +93,9 @@ data
 
 ### Durable 候选事件合同（AGT-085）
 
-候选事件的共享合同位于 `@ui-chat-mira/core/durable-events`。Server 原生投影与 Desktop adapter 使用同一类型和归并器；SSE 候选 envelope 为 `data-durable-public`。既有默认聊天路由不启用该 envelope；仅本地登录、服务端 MIRA_DEBUG_DURABLE_CHAT=1 与显式 runtimeCandidate=durable 请求选择候选。Desktop 开发态通过 VITE_MIRA_DEBUG_DURABLE_CHAT=1 选择该候选，正式默认路径不变。候选目前只接收无知识库的文本对话，预算为独立验证配置。
+候选事件的共享合同位于 `@ui-chat-mira/core/durable-events`。Server 原生投影与 Desktop adapter 使用同一类型和归并器；SSE 候选 envelope 为 `data-durable-public`。AGT-093.2 由 Host 的 MIRA_AGENT_RUNTIME=durable 选择正式聊天入口的 Agent 执行器，未设置时仍为 pi_loop，087 才切换默认。Desktop 不再选择执行器，通过 x-mira-agent-runtime 响应头识别 native SSE。配对设备与 Cloud Remote 共用入口，沿用 canonical append、已有 scope 及线程所有权；本地触界授权独立。普通问答保持直达模型。支持当前原生文本与图像边界，不兼容旧知识库；知语待 ATLAS 宿主接线。256 次请求 / 300 秒仅为候选紧急共享上限，并非正式产品预算。
+
+093.2 正式入口以 Desktop 的 clientRequestId 区分一次发送与主动重新生成，Remote 使用原有 canonical append 的 messageId / expectedTailMessageId。原生 binding 与 public frames 是实际运行的权威；同时投影已提交文本和真实终态 finish 供现有 Remote Host V1 客户端消费，不合成旧 Planner 活动。Mobile 现有 adapter 的 approve/reject 缺少 approvalId，尚未消费原生 binding 或显式 recover；不得以省略审批身份来兼容。需独立 Mobile 仓库授权后完成适配及实机验证，093 的联合产品验收不得将 Host 路由测试视为 Mobile 实机通过。
 
 归并器按账号、Thread、Run、Stream 身份拒绝串线，使用原生提交序号拒绝重复和过时的增量，断流后以新 stream 的 snapshot 替换旧投影。Text part 可携带可选的原生块身份 `id`，活动使用 `durable-activity` data part；历史只持久化已提交文本，按相同顺序读回现有 partsJson，不追加旧活动状态。旧消息不需要 text id。
 

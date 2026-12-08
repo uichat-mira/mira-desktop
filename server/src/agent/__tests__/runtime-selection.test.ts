@@ -41,3 +41,11 @@ test("the real agentGraph facade dispatches to Pi by default, LangGraph only by 
   assert.equal(pi.mock.calls.length, 1);
   assert.equal(legacy.mock.calls.length, 1);
 });
+
+test("explicit Durable Host cannot dispatch through either historical execution engine",async()=>{
+  process.env.MIRA_AGENT_RUNTIME="durable";
+  assert.equal(resolveAgentRuntimeName(),"durable");
+  const pi=vi.spyOn(piAgentLoop,"run"),legacy=vi.spyOn(langGraphAgent,"run");
+  await assert.rejects(agentGraph.run({runId:"native-host"} as AgentGraphInput),/does not admit legacy/);
+  assert.equal(pi.mock.calls.length,0);assert.equal(legacy.mock.calls.length,0);
+});

@@ -108,6 +108,7 @@ export const chatMessagesBodySchema = {
         additionalProperties: false,
       },
     },
+    clientRequestId: { type: "string", minLength: 1, maxLength: 128 },
     appendAtTail: {
       type: "object",
       required: ["expectedTailMessageId"],
@@ -119,7 +120,6 @@ export const chatMessagesBodySchema = {
         },
       },
     },
-    runtimeCandidate: { type: "string", enum: ["durable"] },
     agentEnabled: {
       type: "boolean",
       description: "Per-send Agent mode request from the desktop composer.",

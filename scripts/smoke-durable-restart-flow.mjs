@@ -32,6 +32,8 @@ export async function smokeDurableRestart({backendOrigin,workspaceRoot,restart})
           assert.equal(body.max_tokens??body.max_completion_tokens,777);
           scenario.imageVerified=true;
           content="Image fixture received.";
+        }else if(scenario.fullCalls===0&&!edit&&body.tools?.some(t=>t.function?.name==="tool_search")){
+          toolCall={id:"search-"+scenario.calls,type:"function",function:{name:"tool_search",arguments:JSON.stringify({query:"edit file replace text"})}};
         }else if(scenario.fullCalls===0&&edit){
           const full=Boolean(edit.function.parameters?.properties?.path);
           if(full)scenario.fullCalls++;
@@ -91,7 +93,7 @@ export async function smokeDurableRestart({backendOrigin,workspaceRoot,restart})
     assert.equal(uploadResponse.status,200);
     const uploaded=(await uploadResponse.json()).data;
     const visionUser=randomUUID();
-    const visionResponse=await request("/proxy/chat/default","POST",{id:visionThread.id,messageId:visionUser,agentEnabled:true,runtimeCandidate:"durable",messages:[{id:visionUser,role:"user",parts:[{type:"text",text:"Describe this attached image."},{type:"image",image:uploaded.url,fileId:uploaded.id,mediaType:uploaded.contentType}]}]});
+    const visionResponse=await request("/proxy/chat/default","POST",{id:visionThread.id,messageId:visionUser,clientRequestId:randomUUID(),agentEnabled:true,messages:[{id:visionUser,role:"user",parts:[{type:"text",text:"Describe this attached image."},{type:"image",image:uploaded.url,fileId:uploaded.id,mediaType:uploaded.contentType}]}]});
     assert.equal(visionResponse.status,200);
     const visionStream=await visionResponse.text();
     const visionMessages=(await api("/threads/"+visionThread.id)).messages;
@@ -111,7 +113,7 @@ export async function smokeDurableRestart({backendOrigin,workspaceRoot,restart})
       const thread=await api("/threads","POST",{title:"Restart "+mode,agentEnabled:true,workspaceId:w.id});
       const userId=randomUUID(),prompt="Use edit on "+scenario.filename+" to replace "+scenario.oldText+" with "+scenario.newText+". Wait for approval.";
       const initialSubscription=new AbortController();
-      const chat=await request("/proxy/chat/default","POST",{id:thread.id,messageId:userId,agentEnabled:true,runtimeCandidate:"durable",messages:[{id:userId,role:"user",parts:[{type:"text",text:prompt}]}]},initialSubscription.signal);
+      const chat=await request("/proxy/chat/default","POST",{id:thread.id,messageId:userId,clientRequestId:randomUUID(),agentEnabled:true,messages:[{id:userId,role:"user",parts:[{type:"text",text:prompt}]}]},initialSubscription.signal);
       assert.equal(chat.status,200);
       const first=chat.text().catch(()=>null);
       const detail=()=>api("/threads/"+thread.id);

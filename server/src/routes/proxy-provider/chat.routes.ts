@@ -1,3 +1,4 @@
+import { createHash } from "node:crypto";
 import type { FastifyInstance, FastifyReply } from "fastify";
 import { PUBLIC_API_ROUTES } from "@/config/public-api.js";
 import { getHarnessEnvironmentSnapshot } from "@/harness/environment.js";
@@ -22,7 +23,7 @@ import {
 import {
   handleValidationError,
 } from "@/utils/index.js";
-import { badRequest, routeHandler } from "@/utils/route-errors.js";
+import { badRequest, createRouteError, routeHandler } from "@/utils/route-errors.js";
 import { createRagAssistantStream, toRagInput } from "./rag-thread.js";
 import { proxyProviderRouteSchemas } from "./schemas.js";
 import {
@@ -30,8 +31,8 @@ import {
   prepareEventStreamReply,
 } from "./stream-protocol.js";
 import { executeDefaultChatToolLoop } from "./chat-tool-loop.js";
+import { agentRunRepository } from "@/db/repositories/agent-run.repository";
 import { durableChatEnabled, hasActiveDurableChat, startDurableChat } from "@/agent/durable-runtime/chat-transport";
-import { verifyLocalBrowserProfileToken } from "@/db/auth.db";
 import { createAndRunAgent } from "@/agent/index.js";
 import { withLocalChujieAuthority } from "@/services/chujie-observation.service.js";
 import {
@@ -539,7 +540,6 @@ export const registerProxyProviderChatRoutes = async (
       if (messages.length === 0) {
         throw badRequest("No valid chat messages provided");
       }
-      if(request.body.runtimeCandidate&&request.params.provider!=="default")throw badRequest("Candidate requires default provider");
       const appendRequest = request.body.appendAtTail;
       // Paired devices and Cloud Mobile both enter this same business route.
       // Neither may use Desktop branch-edit persistence by omitting the
@@ -570,12 +570,17 @@ export const registerProxyProviderChatRoutes = async (
           : typeof request.body.agentEnabled === "boolean"
             ? request.body.agentEnabled
             : resolveThreadAgentEnabled(threadId, authUser?.id);
-        const candidate=request.body.runtimeCandidate==="durable";
-        if(candidate&&(!durableChatEnabled()||isRemoteCaller||appendRequest||!thread||!authUser||!agentEnabled||
-          !request.headers.authorization?.startsWith("Bearer ")||
-          !verifyLocalBrowserProfileToken(request.headers.authorization.slice(7))))throw badRequest("Durable chat requires explicit local candidate authorization");
+        // The Host selects the candidate for every authenticated Agent turn,
+        // independently of the client. Ordinary non-Agent chat stays direct.
+        const candidate=durableChatEnabled()&&agentEnabled;
+        if(candidate&&(!thread||!authUser||!threadId))
+          throw badRequest("Durable Agent chat requires an authenticated owned thread");
         if(threadId&&authUser&&hasActiveDurableChat(threadId,authUser.id))throw badRequest("An unsettled Durable run owns this thread; resolve the existing run before sending a new turn");
-        if(candidate&&thread?.knowledgeBaseId)
+        if(candidate&&threadId&&authUser&&agentRunRepository.findUnsettledRun(threadId,authUser.id))
+          throw badRequest("An unsettled historical Agent run owns this thread");
+        if(candidate&&!appendRequest&&!request.body.clientRequestId?.trim())
+          throw badRequest("Durable Desktop chat requires a stable clientRequestId for this send");
+        if(durableChatEnabled()&&thread?.knowledgeBaseId)
           throw badRequest("This candidate does not support a Knowledge Base");
         if (agentEnabled && typeof threadId === "string" && authUser) {
           const workspaceRoot = threadService.ensureEffectiveAgentWorkspaceRoot(
@@ -586,11 +591,16 @@ export const registerProxyProviderChatRoutes = async (
             throw badRequest("Agent workspace is unavailable");
           }
         }
-        // Append intentionally has a distinct contract from Desktop's
-        // branch-from-ancestor edit. Compare tail and append atomically before
-        // invoking any provider/Harness code. A race fails with 409 and never
-        // deletes or silently replays a non-idempotent turn.
-        const appended = appendRequest && threadId && authUser
+        // Preflight against a read-only canonical snapshot. The actual
+        // append/branch edit and Run binding commit together after preflight.
+        const before=candidate&&threadId&&authUser?threadService.getMessages(threadId,authUser.id):undefined;
+        const appendMessage=appendRequest?messages[0]:undefined;
+        const tailConflict=()=>createRouteError({statusCode:409,code:"THREAD_TAIL_CONFLICT",message:"Desktop conversation changed; reload history before sending"});
+        if(candidate&&appendRequest&&before){
+          if((before.at(-1)?.id??null)!==appendRequest.expectedTailMessageId)throw tailConflict();
+          messages=[...hostHistoryForProvider(before),{...appendMessage!,id:request.body.messageId}];
+        }
+        const appended = !candidate&&appendRequest && threadId && authUser
           ? threadService.appendMessageAtTail(
               threadId, authUser.id, appendRequest.expectedTailMessageId, {
                 id: request.body.messageId,
@@ -600,9 +610,7 @@ export const registerProxyProviderChatRoutes = async (
               },
             )
           : null;
-        if (appended) {
-          messages = hostHistoryForProvider(appended.messages);
-        }
+        if (appended) messages = hostHistoryForProvider(appended.messages);
         const requestContextContext = collectThreadRequestContext(
           threadId,
           authUser?.id,
@@ -635,11 +643,29 @@ export const registerProxyProviderChatRoutes = async (
             throw badRequest("An unsettled Durable run owns this thread; resolve the existing run before sending a new turn");
           const workspaceRoot=resolveAgentWorkspaceRoot(threadId,authUser.id);
           if(!workspaceRoot)throw badRequest("Agent workspace unavailable");
-          const latest=persistVisibleUserMessage({threadId,userId:authUser.id,userMessageId:request.body.messageId,messages});
-          const started=startDurableChat({threadId,userId:authUser.id,assistantMessageId:crypto.randomUUID(),parentId:latest.latestUserMessageId,
-            goalText:latest.latestUserMessage.content.trim(),runtimeInput:{messages:runtimeMessages,requestContextMessages,params:roleLlmParams,
-              workspaceRoot,requestedToolGroupIds:request.body.requestedToolGroupIds}},undefined,request.headers.authorization!.slice(7));
+          const latest=messages.at(-1);
+          if(latest?.role!=="user")throw badRequest("Durable chat requires a final user turn");
+          const parentId=appendRequest?request.body.messageId!:(latest.id?.trim()?latest.id:request.body.messageId?.trim()?request.body.messageId:crypto.randomUUID());
+          const assistantMessageId=request.body.clientRequestId&&!appendRequest
+            ?"durable-"+createHash("sha256").update(JSON.stringify([authUser.id,threadId,request.body.clientRequestId])).digest("hex")
+            :crypto.randomUUID();
+          const started=startDurableChat({threadId,userId:authUser.id,assistantMessageId,parentId,
+            goalText:getNormalizedMessageText(latest).trim()||"回答用户当前问题",
+            runtimeInput:{messages:runtimeMessages,requestContextMessages,params:roleLlmParams,
+              workspaceRoot,requestedToolGroupIds:request.body.requestedToolGroupIds},
+            persistParent:()=>{
+              // The append implementation checks tail, duplicate and pending
+              // user turn itself. Desktop also rejects changes during async
+              // preflight, without converting a deliberate edit into append.
+              if(JSON.stringify(threadService.getMessages(threadId,authUser.id))!==JSON.stringify(before))throw tailConflict();
+              if(appendRequest)threadService.appendMessageAtTail(threadId,authUser.id,appendRequest.expectedTailMessageId,{
+                id:parentId,role:"user",content:getNormalizedMessageText(appendMessage!),parts:appendMessage!.parts,
+              });
+              else persistVisibleUserMessage({threadId,userId:authUser.id,userMessageId:parentId,messages});
+            },
+          },undefined,!isRemoteCaller&&request.headers.authorization?.startsWith("Bearer ")?request.headers.authorization.slice(7):undefined);
           prepareEventStreamReply(reply);
+          reply.header("x-mira-agent-runtime","durable");
           return reply.send(started.stream);
         }
 

@@ -1,11 +1,10 @@
-/** Production, development and tests share one default Agent engine.
- * LangGraph is retained only for explicit historical compatibility.
- */
-export type AgentRuntimeName = "pi_loop" | "langgraph";
+/** Host-owned execution selection. Until AGT-087, the existing implicit
+ * default remains pi_loop. The explicit Durable candidate never falls back. */
+export type AgentRuntimeName = "pi_loop" | "langgraph" | "durable";
 
 export const resolveAgentRuntimeName = (
   env: NodeJS.ProcessEnv = process.env,
-): AgentRuntimeName =>
-  env.MIRA_AGENT_RUNTIME?.trim().toLowerCase() === "langgraph"
-    ? "langgraph"
-    : "pi_loop";
+): AgentRuntimeName => {
+  const selected=env.MIRA_AGENT_RUNTIME?.trim().toLowerCase();
+  return selected==="durable"?"durable":selected==="langgraph"?"langgraph":"pi_loop";
+};
