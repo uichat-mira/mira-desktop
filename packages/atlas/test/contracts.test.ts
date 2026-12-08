@@ -158,3 +158,41 @@ test('Cloudflare adapter rejects non-success responses without echoing request d
   );
   await assert.rejects(provider.embed(['a', 'b']), { code: 'EMBEDDING_FAILED' });
 });
+
+test('SDK bounds batches, preserves sequence and reports actual wire requests', async(t)=>{
+  const provider=new OpenAiCompatibleEmbeddingProvider({baseUrl:'https://example.invalid/v1',apiKey:'synthetic',model:'test',dimensions:2});
+  const sizes:number[]=[];
+  const input=Array.from({length:71},(_,i)=>String(i));
+  t.mock.method(globalThis,'fetch',async(_url:unknown,init:RequestInit)=>{
+    assert.equal(init.redirect,'error');
+    const body=JSON.parse(String(init.body)) as {input:string[]};
+    sizes.push(body.input.length);
+    return new Response(JSON.stringify({data:body.input.map((x,i)=>({index:i,embedding:Number(x)%2?[0,1]:[1,0]})).reverse()}));
+  });
+  const vectors=await provider.embed(input);
+  assert.deepEqual(sizes,[32,32,7]);
+  assert.deepEqual(vectors.map(x=>Array.from(x)),input.map(x=>Number(x)%2?[0,1]:[1,0]));
+  assert.equal(provider.stats.providerRequests,3);
+  assert.equal(provider.stats.textsSent,71);
+  assert.throws(()=>new OpenAiCompatibleEmbeddingProvider({baseUrl:'https://example.invalid/v1',apiKey:'',model:'test',dimensions:2}),{code:'EMBEDDING_NOT_CONFIGURED'});
+  const abort=new AbortController();abort.abort();
+  await assert.rejects(provider.embed(['no request'],abort.signal));
+  assert.deepEqual(sizes,[32,32,7]);
+});
+
+test('native Cloudflare adapter has bounded batches and no automatic retry',async(t)=>{
+  const provider=new CloudflareEmbeddingProvider({accountId:'synthetic',apiToken:'synthetic-token',dimensions:2});
+  const sizes:number[]=[];
+  t.mock.method(globalThis,'fetch',async(_url:unknown,init:RequestInit)=>{
+    const body=JSON.parse(String(init.body)) as {text:string[]};
+    sizes.push(body.text.length);
+    return new Response(JSON.stringify({success:true,result:{data:body.text.map(()=>[1,0])}}));
+  });
+  const vectors=await provider.embed(Array.from({length:23},(_,i)=>String(i)));
+  assert.deepEqual(sizes,[10,10,3]);
+  assert.equal(vectors.length,23);
+  assert.equal(provider.stats.providerRequests,3);
+  const abort=new AbortController();abort.abort();
+  await assert.rejects(provider.embed(['no request'],abort.signal));
+  assert.deepEqual(sizes,[10,10,3]);
+});

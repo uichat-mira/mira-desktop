@@ -1,9 +1,9 @@
 # @ui-chat-mira/atlas
 
-Atlas 知屿的数据底座候选实现（ATLAS-02）。它在 `mira-desktop` workspace 内独立运行，拥有自己的入口、配置、数据库和测试；不导入 `desktop`、`server`、`core`、Agent/Pi/Harness，也不依赖旧知识库或实验 POC 运行时。
+Atlas 知屿的数据底座候选实现（ATLAS-02）。它在 `mira-desktop` workspace 内独立运行，拥有自己的入口、配置、数据库和测试；不导入 `desktop`、`server`、`core` 或 Agent/Harness，不依赖旧知识库或实验 POC 运行时。生产 schema 校验复用 Pi Schema，Embedding 复用 AI SDK；Pi Durable 仍处于独立验证阶段。
 
 - 工作项：Issue #592 `[DSK-034] 知屿 ATLAS-02 — 独立工程与数据底座`
-- 交付基线：`251c0730e6a10dad9b179b129d90e487d6a88365`（`dev`）
+- 交付基线：`3ef55ed04aba95688124170ba5fe790358c682f7`（`dev`）
 - 状态：candidate implementation，未包含 ATLAS-03/04/05 的检索服务、MCP 发布或 UI。
 
 ## 1. 边界
@@ -78,12 +78,12 @@ node packages/atlas/src/cli.ts smoke --db /path/to/.test-artifact/atlas-smoke.sq
 - Collection 支持 create / update / disable / enable / delete。删除时若仍有非删除文档则 `CONFLICT`；仅剩 tombstone 时连同 tombstone 一起移除。
 - Document 只支持 Markdown / TXT。导入保存原始 UTF-8 `content`、规范化文本、来源路径、媒体类型和 `content_version`。
 - 内容变化 → 版本 +1，写入 `document_versions` 并入队索引任务；仅标题/来源变化不重建索引。相同内容重复导入不增加版本。
-- 禁用/删除立即影响可访问性：检索与阅读在结果后验中检查文档/集合状态和当前内容版本；不依赖引擎过滤是否正确。
+- 禁用/删除立即影响可访问性：FTS 与向量候选在 LIMIT/KNN 前过滤文档及集合状态和当前版本，结果仍再次校验。集合重新启用与文档重新激活触发索引请求。
 - 删除会清空原始内容并保留 tombstone；下一个完整代会移除其分片。索引失败不会删除原始资产。
 
 ### 索引代
 
-1. 管理写入在**同一写事务**内提交资产变更和 queued job（有 provider 时）。
+1. 管理写入在**同一写事务**内提交资产变更和 queued job（存在已持久化目标或显式 provider 时）。
 2. `index run` claim 一个匹配当前 provider fingerprint 的 queued job；claim 是短写事务。
 3. 读取当前可索引文档快照，切片并在**写事务之外**调用 Embedding（内容寻址缓存可跨任务/重启复用）。
 4. 提交时在一个写事务中复核：claim 仍属于本 worker 且未过期；job 的 provider/model/维度/fingerprint 与当前 provider 一致；文档集合、每个 `content_version` 与访问状态未变化；每个分片区间可在原始内容中精确切片。
@@ -94,7 +94,7 @@ node packages/atlas/src/cli.ts smoke --db /path/to/.test-artifact/atlas-smoke.sq
 
 ### 任务并发与恢复
 
-- 同一 fingerprint 最多一个 queued job（partial unique index）；重复管理写入不会产生重复排队。
+- 同一目标最多一个 running claim 与一个 queued 后继任务；重复管理写入不会产生重复排队。显式 requestIndex 切换持久化 index_target，并废止旧目标未完成任务；提交时再次校验目标与 claim。
 - claim 使用 lease。提交超过 lease、或被其他进程恢复后，旧 worker 得到 `JOB_CLAIM_LOST`，不能覆盖新状态。
 - 提交发现文档版本/集合状态变化 → `SOURCE_CHANGED`；不会覆盖新版本，并保留/补建 queued job。
 - 打开数据库时只恢复**已过期**的 running claim（`INTERRUPTED`）；仍持有有效 lease 的其他进程不会被抢占。失败任务需显式 `index retry`。
@@ -125,7 +125,7 @@ atlas.close();
 ```
 
 - `AtlasManager` 是唯一管理写入面：collection/document 变更、任务 request/run/retry/recover、状态统计。
-- `AtlasReader` 是 ATLAS-03 可直接复用的只读消费面：`listCollections`、`search`、`read`、`stats`。它使用同一数据库和活动索引代，不做写入。
+- `AtlasReader` 是 ATLAS-03 可直接复用的只读消费面：`listCollections`、`search`、`read`、`stats`。它使用同一数据库和活动索引代，不修改原始资产；查询向量缓存可产生内部写入。list/read 不要求 Embedding 模型，只有 search 要求模型。
 - 检索为 ATLAS-01 已验证基线：FTS5 + sqlite-vec 共享索引、collection prefilter、RRF（k=60）；`rerank` 明确为 `not_configured`，生成调用为 0。
 - 检索结果包含原始字符区间；阅读时再次校验区间与原始内容完全一致，否则 `DATA_INTEGRITY`。
 
@@ -147,7 +147,7 @@ export ATLAS_OPENAI_EMBED_MODEL=...
 export ATLAS_OPENAI_EMBED_DIM=...
 ```
 
-- 缺少 provider / 缺少 egress 授权 / 未知 provider / 非法 URL → `EMBEDDING_NOT_CONFIGURED`，不发起请求。
+- 需要 Embedding 时，缺少 provider / 缺少 egress 授权 / 未知 provider / 非法 URL → `EMBEDDING_NOT_CONFIGURED`，不发起请求。
 - 响应必须成功、数量匹配、维度匹配、数值有限且非全零；否则 `EMBEDDING_FAILED`。
 - 错误响应体不进入错误信息；消息中的 `Bearer`/`sk-*`/key-token-secret 片段在持久化前脱敏。
 - 凭证只从进程环境或调用方注入，不写数据库、不写日志、不进入指纹明文（OpenAI-compatible 仅记录 endpoint 的 SHA-256 身份）。
@@ -159,7 +159,7 @@ export ATLAS_OPENAI_EMBED_DIM=...
 - 一个数据库同一时刻只服务一个活动 provider fingerprint；模型切换需要完整重建并原子切换。
 - 没有多用户 ACL；访问边界是本地数据库内的 collection/document 状态。
 - claim 恢复依赖 lease 到期，没有进程心跳或守护进程；这是刻意的无守护设计。
-- 本候选在 Linux x64、GitHub Hosted Runner、Node `v24.22.3`、SQLite `3.54.1`、sqlite-vec `0.1.9` 上执行验证；Desktop 锁定 runtime 为 Node `26.13.1`，尚未在该版本、macOS、Windows 实机或打包产物中复验。
+- 第一轮 Linux 验证见技术报告；第二轮在 Mac Apple Silicon、Node 26.13.1、SQLite 3.54.1 上完成 40 项测试和原生扩展 smoke。Windows 与打包产物尚未复验。
 - 未执行真实 Cloudflare/OpenAI-compatible live 调用；未验证生产规模、账单、限流、Windows 原生扩展加载和打包成本。
 - 正式 MCP search/read/list、检索服务全量交付、Rerank、管理 UI 属于 ATLAS-03/04/05。
 
@@ -168,10 +168,13 @@ export ATLAS_OPENAI_EMBED_DIM=...
 最近一次候选验证（详见 `docs/atlas/ATLAS-02-data-foundation.md`）：
 
 ```text
-corepack pnpm -r --workspace-concurrency=1 typecheck  -> exit 0 (6 workspace projects)
-pnpm --filter @ui-chat-mira/atlas typecheck           -> exit 0
-pnpm --filter @ui-chat-mira/atlas test                -> 32 tests, 32 pass, 0 fail
-pnpm --filter @ui-chat-mira/atlas smoke               -> FTS5/sqlite-vec load, write, reopen, integrity ok
+pnpm --filter @ui-chat-mira/atlas check -> typecheck, 40 tests / 40 pass, FTS5/sqlite-vec reopen / integrity ok
 ```
 
 测试运行产物位于仓库根 `.test-artifact/atlas/`，不进入业务数据或版本控制。
+
+### 第二轮限制
+
+- OpenAI-compatible 使用 AI SDK 7.0.16 / adapter 3.0.5，串行分批最多 32；Cloudflare 原生端点串行分批最多 10。无隐式重试，保留严格响应索引、维度及取消校验。
+- Pi Durable 1.8.0 原生任务验证脚本位于 test/support/pi-native-task-probe.mjs；尚未替换生产索引执行路径。恢复期间 waitForTask 曾返回 pending，必须解决原生终态契约与真实资产事务衔接后才能验收。
+- 首轮候选数据库若缺少 index_target，须显式 requestIndex；未验旧候选库迁移（无已发布 Atlas 库迁移承诺）。

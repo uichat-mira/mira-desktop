@@ -78,6 +78,8 @@ export class AtlasManager {
   }
 
   private enqueueInCurrentTransaction(): IndexJob | null {
+    const target = this.store.getIndexTarget();
+    if (target) return this.store.enqueueJob(target.descriptor, target.chunkStrategy).job;
     if (!this.provider) return null;
     return this.store.enqueueJob(this.provider.descriptor, CHUNK_STRATEGY.id).job;
   }
@@ -98,11 +100,21 @@ export class AtlasManager {
     id: string,
     patch: { name?: string; description?: string; tags?: string[]; status?: CollectionStatus },
   ): CollectionRecord {
-    return this.store.write(() => this.store.updateCollection(id, patch));
+    return this.store.write(() => {
+      const before = this.store.requireCollection(id).status;
+      const result = this.store.updateCollection(id, patch);
+      if (before !== result.status) this.enqueueInCurrentTransaction();
+      return result;
+    });
   }
 
   setCollectionStatus(id: string, status: CollectionStatus): CollectionRecord {
-    return this.store.write(() => this.store.setCollectionStatus(id, status));
+    return this.store.write(() => {
+      const before = this.store.requireCollection(id).status;
+      const result = this.store.setCollectionStatus(id, status);
+      if (before !== result.status) this.enqueueInCurrentTransaction();
+      return result;
+    });
   }
 
   disableCollection(id: string): CollectionRecord {
@@ -114,16 +126,21 @@ export class AtlasManager {
   }
 
   deleteCollection(id: string): void {
-    this.store.write(() => this.store.deleteCollection(id));
+    this.store.write(() => {
+      this.store.deleteCollection(id);
+      this.enqueueInCurrentTransaction();
+    });
   }
 
   // Documents -------------------------------------------------------------
 
   importDocument(input: DocumentImportInput): DocumentMutationOutcome {
     return this.store.write(() => {
+      const previous = input.id ? this.store.getDocument(input.id) : null;
       const result: DocumentMutationResult = this.store.upsertDocument(input);
-      // New or edited content needs a generation; metadata-only updates do not.
-      const job = result.contentChanged ? this.enqueueInCurrentTransaction() : null;
+      // Reactivation also changes the set of indexable documents.
+      const changed = result.contentChanged || previous?.status === 'disabled';
+      const job = changed ? this.enqueueInCurrentTransaction() : null;
       return { ...result, job };
     });
   }
@@ -180,7 +197,10 @@ export class AtlasManager {
   /** Explicitly enqueue a rebuild for the configured provider. */
   requestIndex(): { job: IndexJob; created: boolean } {
     const provider = this.requireProvider();
-    return this.store.write(() => this.store.enqueueJob(provider.descriptor, CHUNK_STRATEGY.id));
+    return this.store.write(() => {
+      this.store.setIndexTarget(provider.descriptor, CHUNK_STRATEGY.id);
+      return this.store.enqueueJob(provider.descriptor, CHUNK_STRATEGY.id);
+    });
   }
 
   /**
@@ -202,7 +222,7 @@ export class AtlasManager {
     try {
       snapshot = this.store.read(() => this.store.snapshotForIndex());
     } catch (error) {
-      this.failClaimedJob(job, owner, error, descriptor, false);
+      this.failClaimedJob(job, owner, error, false);
       throw error;
     }
 
@@ -217,7 +237,7 @@ export class AtlasManager {
     try {
       vectors = await provider.embed(texts);
     } catch (error) {
-      this.failClaimedJob(job, owner, error, descriptor, false);
+      this.failClaimedJob(job, owner, error, false);
       throw error instanceof AtlasError
         ? error
         : new AtlasError('EMBEDDING_FAILED', failureDetail(error).message);
@@ -229,7 +249,7 @@ export class AtlasManager {
         expected: texts.length,
         received: vectors.length,
       });
-      this.failClaimedJob(job, owner, error, descriptor, false);
+      this.failClaimedJob(job, owner, error, false);
       throw error;
     }
 
@@ -244,7 +264,7 @@ export class AtlasManager {
             expected: descriptor.dimensions,
             received: vector.length,
           });
-          this.failClaimedJob(job, owner, error, descriptor, false);
+          this.failClaimedJob(job, owner, error, false);
           throw error;
         }
         chunks.push({
@@ -283,7 +303,7 @@ export class AtlasManager {
       };
     } catch (error) {
       const code = error instanceof AtlasError ? error.code : 'INTERNAL';
-      this.failClaimedJob(job, owner, error, descriptor, code === 'SOURCE_CHANGED');
+      this.failClaimedJob(job, owner, error, code === 'SOURCE_CHANGED');
       throw error;
     }
   }
@@ -292,14 +312,13 @@ export class AtlasManager {
     job: IndexJob,
     owner: string,
     error: unknown,
-    descriptor: EmbeddingDescriptor,
     requeue: boolean,
   ): void {
     const detail = failureDetail(error);
     try {
       this.store.write(() => {
         this.store.failJob(job.id, owner, detail.code, detail.message);
-        if (requeue) this.store.enqueueJob(descriptor, CHUNK_STRATEGY.id);
+        if (requeue) this.enqueueInCurrentTransaction();
       });
     } catch (failure) {
       // Another worker may already have recovered the expired claim; never

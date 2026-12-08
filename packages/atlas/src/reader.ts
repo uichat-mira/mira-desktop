@@ -142,9 +142,9 @@ export function fuseRrf(
  */
 export class AtlasReader {
   private readonly store: AtlasStore;
-  private readonly provider: EmbeddingProvider;
+  private readonly provider: EmbeddingProvider | null;
 
-  constructor(store: AtlasStore, provider: EmbeddingProvider) {
+  constructor(store: AtlasStore, provider: EmbeddingProvider | null) {
     this.store = store;
     this.provider = provider;
   }
@@ -206,24 +206,26 @@ export class AtlasReader {
   }
 
   async search(request: { query: string; scope?: SearchScope; limit?: number }): Promise<SearchResponse> {
+    const provider = this.provider;
+    if (!provider) throw new AtlasError('EMBEDDING_NOT_CONFIGURED', 'search requires an explicitly configured embedding provider');
     const query = request.query?.trim() ?? '';
     if (!query) throw new AtlasError('INVALID_ARGUMENT', 'query must not be empty');
     const limit = clampInt(request.limit, SEARCH_LIMITS.defaultResults, 1, SEARCH_LIMITS.maxResults);
     const started = performance.now();
 
     // Reject before any provider call when the database has no compatible index.
-    this.store.read(() => this.activeGenerationFor(this.provider));
+    this.store.read(() => this.activeGenerationFor(provider));
     let resolvedScope = this.store.read(() => this.resolveScope(request.scope));
     if (resolvedScope.collectionIds.length === 0) {
-      return this.emptyResponse(query, resolvedScope, limit, started);
+      return this.emptyResponse(query, resolvedScope, limit, started, provider);
     }
 
-    const statsBefore = this.provider.stats;
+    const statsBefore = provider.stats;
     const embeddingStarted = performance.now();
-    const [queryVector] = await this.provider.embed([query]);
+    const [queryVector] = await provider.embed([query]);
     const embeddingMs = performance.now() - embeddingStarted;
-    const statsAfter = this.provider.stats;
-    if (!queryVector || queryVector.length !== this.provider.descriptor.dimensions) {
+    const statsAfter = provider.stats;
+    if (!queryVector || queryVector.length !== provider.descriptor.dimensions) {
       throw new AtlasError('EMBEDDING_FAILED', 'query embedding dimensions do not match the provider');
     }
 
@@ -233,7 +235,7 @@ export class AtlasReader {
     return this.store.read(() => {
       // Re-check after the asynchronous embedding call: scope or model may
       // have changed while the provider was running.
-      const generation = this.activeGenerationFor(this.provider);
+      const generation = this.activeGenerationFor(provider);
       resolvedScope = this.resolveScope(request.scope);
       const candidateLimit = Math.min(
         Math.max(limit * 5, SEARCH_LIMITS.defaultCandidates),
@@ -313,10 +315,10 @@ export class AtlasReader {
           rerank: { configured: false, status: 'not_configured' },
           generation: { calls: 0 },
           embedding: {
-            providerId: this.provider.descriptor.id,
-            model: this.provider.descriptor.model,
-            dimensions: this.provider.descriptor.dimensions,
-            fingerprint: this.provider.descriptor.fingerprint,
+            providerId: provider.descriptor.id,
+            model: provider.descriptor.model,
+            dimensions: provider.descriptor.dimensions,
+            fingerprint: provider.descriptor.fingerprint,
             providerRequests: statsAfter.providerRequests - statsBefore.providerRequests,
             textsSent: statsAfter.textsSent - statsBefore.textsSent,
             cacheHits: statsAfter.cacheHits - statsBefore.cacheHits,
@@ -337,9 +339,10 @@ export class AtlasReader {
     resolvedScope: ResolvedScope,
     limit: number,
     started: number,
+    provider: EmbeddingProvider,
   ): SearchResponse {
     const generation = this.store.getActiveGeneration();
-    const descriptor = this.provider.descriptor;
+    const descriptor = provider.descriptor;
     return {
       results: [],
       meta: {
@@ -388,7 +391,8 @@ export class AtlasReader {
 
       let chunk: ChunkRecord | null = null;
       if (input.chunkId) {
-        const generation = this.activeGenerationFor(this.provider);
+        const generation = this.store.getActiveGeneration();
+        if (!generation) throw new AtlasError('INDEX_NOT_READY', 'no index generation has been published for this database');
         const candidate = this.store.getChunk(generation.id, input.chunkId);
         if (
           !candidate ||

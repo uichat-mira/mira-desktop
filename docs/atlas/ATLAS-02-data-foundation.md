@@ -133,3 +133,27 @@ corepack pnpm --filter @ui-chat-mira/atlas smoke
 1. ATLAS-03 直接使用 `AtlasReader` 或同一 schema 实现 MCP `list/search/read`，不复制数据库。
 2. ATLAS-04 通过 `AtlasManager`/CLI 相同语义实现管理界面；索引任务由显式 worker 驱动，不新增守护服务。
 3. ATLAS-05 在维护者提供授权配置后补真实 provider、macOS/Windows、真实语料与打包验证。
+
+
+## 第二轮整改证据（候选，未验收）
+
+基线 dev 3ef55ed04aba95688124170ba5fe790358c682f7；第一轮整合提交 e914e9624251b657354f64de3e34801585e8aa6f。
+Mac Apple Silicon，Node 26.13.1，pnpm 9.12.0，SQLite 3.54.1。
+
+- 持久化 index_target / claim 双重 fencing，A→B→A 不复活旧执行；旧目标编辑只入队当前目标。集合恢复与文档重新激活触发重建。Reader 的 list/read 不依赖模型。
+- FTS 与向量查询在候选数量限制之前过滤失效文档、集合及版本；并发冷库初始化和单目标单 claim 验证通过。
+- 复用 Pi Schema 1.8.0 验证持久化目标及 embedding 响应。OpenAI-compatible 复用 AI SDK 7.0.16 与 adapter 3.0.5 的 embedMany，32 条串行批次；Cloudflare 保留原生端点，10 条串行批次。严格排序、完整性、维度、取消、错误脱敏及请求预算不被 SDK 替代。未调用真实云模型。
+- 曾尝试直接固定 Zod 3，但 pnpm 会改动其他包的绑定，已撤销；最终 lockfile 由 pnpm 生成，相对于 dev 只新增 Atlas importer 及其 SDK peer snapshots。
+
+### 原生 Durable 决策门
+
+使用已安装的 Pi Durable / Chord / Pi AI 1.8.0，零生成模型；独立 SQLite 测试库前缀隔离；业务意图落库后、native admission 后、业务发布后均模拟进程退出。defineDoc 与 createTask 同一 native commit 记录映射，恢复复用同一 native task ID（实测 ID 8），幂等发布只有一条记录；竞争 driver mutex、取消、失败与 integrity 均通过。脚本 test/support/pi-native-task-probe.mjs，须显式指定 PI_PROBE_PACKAGE_JSON 指向已安装 Pi 依赖的 server/package.json，仅写 .test-artifact/atlas/。
+
+两次观察到恢复期间 waitForTask 返回 pending；随后读到 completed。当前 scheduler 在恢复尚未载入 live map 时可直接返回持久化记录，故不能将 waitForTask 返回值无条件视作终态。探针有有界观测轮询，仅用于验证，不作为生产补丁。共用物理 SQLite 文件不意味着两套事务原子；原生任务接入仍须真实 Atlas 事务中的意图、native admission、发布回执与恢复不变量验证。当前生产候选保留唯一既有索引执行路径，没有并行第二套调度器，不宣称 Pi Durable 已接入或已获例外批准。
+
+### 验证与缺口
+
+- 冻结依赖安装、Atlas check：40/40，typecheck 通过，FTS5 与 sqlite-vec 匹配为 true，integrity ok（.test-artifact/atlas/round2-check-final.log）。
+- 根 pnpm check 已尝试（此前 lockfile / ignore-scripts 安装环境），触界 observation suite 因 better-sqlite3 原生绑定未构建失败，未获得全仓通过证据；最终 lockfile 尚未完成全仓 check。
+- Windows、真实云端 embedding、生产规模、首轮候选库迁移未验证。缺少 index_target 的首轮候选库需显式 requestIndex。
+- 本轮修复提交是可复审候选，不代表 #592 已验收。禁止自动合并或关闭。

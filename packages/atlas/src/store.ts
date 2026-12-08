@@ -3,10 +3,13 @@ import fs from 'node:fs';
 import { AtlasError } from './errors.ts';
 import { SUPPORTED_MEDIA_TYPES, type SupportedMediaType } from './config.ts';
 import type { AtlasDatabase } from './db.ts';
-import { sha256Hex, type EmbeddingDescriptor } from './embeddings.ts';
+import { sha256Hex, embeddingDescriptorSchema, type EmbeddingDescriptor } from './embeddings.ts';
+import { compile, obj, str } from '@earendil-works/pi-schema';
 import { normalizeText } from './chunker.ts';
 import { tokenizeForStorage } from './tokenizer.ts';
 import { ftsTableName, vectorTableName } from './tables.ts';
+
+const indexTargetSchema = compile(obj({descriptor:embeddingDescriptorSchema,chunkStrategy:str({minLength:1})}));
 
 export type CollectionStatus = 'active' | 'disabled';
 export type DocumentStatus = 'active' | 'disabled' | 'deleted';
@@ -827,6 +830,10 @@ export class AtlasStore {
         throw new AtlasError('JOB_CLAIM_LOST', 'index job claim expired before commit', { jobId: input.jobId });
       }
       const descriptor = input.descriptor;
+      const target = this.getIndexTarget();
+      if (!target || target.descriptor.fingerprint !== descriptor.fingerprint || target.chunkStrategy !== input.chunkStrategy) {
+        throw new AtlasError('INDEX_FINGERPRINT_MISMATCH', 'index target changed before publication');
+      }
       if (
         job.fingerprint !== descriptor.fingerprint ||
         job.providerId !== descriptor.id ||
@@ -1007,12 +1014,16 @@ export class AtlasStore {
     const placeholders = collectionIds.map(() => '?').join(',');
     const rows = this.database.db
       .prepare(
-        `SELECT chunk_id, bm25(${table}) AS rank
+        `SELECT ${table}.chunk_id, bm25(${table}) AS rank
          FROM ${table}
-         WHERE tokens MATCH ? AND collection_id IN (${placeholders})
+         JOIN chunks ch ON ch.generation_id = ? AND ch.id = ${table}.chunk_id
+         JOIN documents d ON d.id = ch.document_id AND d.collection_id = ch.collection_id
+         JOIN collections c ON c.id = d.collection_id
+         WHERE tokens MATCH ? AND ch.collection_id IN (${placeholders})
+           AND d.status = 'active' AND c.status = 'active' AND d.content_version = ch.document_version
          ORDER BY rank LIMIT ?`,
       )
-      .all(expression, ...collectionIds, limit) as Array<{ chunk_id: string; rank: number }>;
+      .all(generationId, expression, ...collectionIds, limit) as Array<{ chunk_id: string; rank: number }>;
     return rows.map((row) => ({ chunkId: row.chunk_id, score: Number(row.rank) }));
   }
 
@@ -1032,13 +1043,22 @@ export class AtlasStore {
     const table = vectorTableName(generation.id);
     const statement = this.database.db.prepare(
       `SELECT chunk_id, distance FROM ${table}
-       WHERE embedding MATCH ? AND k = ? AND collection_id = ?`,
+       WHERE embedding MATCH ? AND k = ? AND collection_id = ?
+         AND chunk_id IN (
+           SELECT ch.id FROM chunks ch
+           JOIN documents d ON d.id = ch.document_id AND d.collection_id = ch.collection_id
+           JOIN collections c ON c.id = d.collection_id
+           WHERE ch.generation_id = ? AND ch.collection_id = ?
+             AND d.status = 'active' AND c.status = 'active' AND d.content_version = ch.document_version
+         )`,
     );
     const hits: Array<{ chunkId: string; distance: number }> = [];
     for (const collectionId of collectionIds) {
       const rows = statement.all(
         new Uint8Array(queryVector.buffer, queryVector.byteOffset, queryVector.byteLength),
         limit,
+        collectionId,
+        generation.id,
         collectionId,
       ) as Array<{ chunk_id: string; distance: number }>;
       for (const row of rows) hits.push({ chunkId: row.chunk_id, distance: Number(row.distance) });
@@ -1059,6 +1079,35 @@ export class AtlasStore {
     return current.some((document) => generation.documentVersions[document.id] !== document.version);
   }
 
+  // Index target is business intent, not execution state. Only explicit rebuild
+  // can change an established target; other writers enqueue for that target.
+  getIndexTarget(): { descriptor: EmbeddingDescriptor; chunkStrategy: string } | null {
+    const raw = this.database.getMeta('index_target');
+    if (!raw) return null;
+    let parsed: unknown;
+    try { parsed = JSON.parse(raw); } catch {
+      throw new AtlasError('DATA_INTEGRITY', 'invalid persisted index target');
+    }
+    if (!indexTargetSchema.check(parsed)) throw new AtlasError('DATA_INTEGRITY', 'invalid persisted index target');
+    return parsed;
+  }
+
+  setIndexTarget(descriptor: EmbeddingDescriptor, chunkStrategy: string): void {
+    if (!indexTargetSchema.check({descriptor,chunkStrategy})) {
+      throw new AtlasError('INVALID_ARGUMENT', 'invalid index target');
+    }
+    const previous = this.getIndexTarget();
+    if (previous?.descriptor.fingerprint === descriptor.fingerprint && previous.chunkStrategy === chunkStrategy) return;
+    this.database.setMeta('index_target', JSON.stringify({ descriptor, chunkStrategy }));
+    // Fencing uses job identity and terminal state, including A -> B -> A.
+    // An obsolete invocation must never revive a superseded job.
+    this.database.db.prepare(
+      `UPDATE index_jobs SET status='failed', failure_code='INDEX_TARGET_SUPERSEDED',
+        failure_reason='index target changed', finished_at=?, claimed_by=NULL, claim_expires_at=NULL
+        WHERE status IN ('queued','running')`
+    ).run(now());
+  }
+
   // Index jobs ------------------------------------------------------------
 
   /**
@@ -1067,6 +1116,11 @@ export class AtlasStore {
    * caller can atomically pair a document mutation with its job.
    */
   enqueueJob(descriptor: EmbeddingDescriptor, chunkStrategy: string): { job: IndexJob; created: boolean } {
+    const target = this.getIndexTarget();
+    if (!target) this.setIndexTarget(descriptor, chunkStrategy);
+    else if (target.descriptor.fingerprint !== descriptor.fingerprint || target.chunkStrategy !== chunkStrategy) {
+      throw new AtlasError('INDEX_FINGERPRINT_MISMATCH', 'index job does not match the requested target');
+    }
     const timestamp = now();
     const result = this.database.db
       .prepare(
@@ -1100,6 +1154,10 @@ export class AtlasStore {
     const claimedAt = input.now ?? now();
     return this.write(() => {
       this.recoverExpiredClaimsRaw(claimedAt);
+      if (this.getIndexTarget()?.descriptor.fingerprint !== input.fingerprint) return null;
+      if (this.database.db.prepare(
+        "SELECT 1 FROM index_jobs WHERE status='running' AND fingerprint=? LIMIT 1"
+      ).get(input.fingerprint)) return null;
       const row = this.database.db
         .prepare(
           `${JOB_SELECT} WHERE status = 'queued' AND fingerprint = ?
@@ -1177,6 +1235,10 @@ export class AtlasStore {
     return this.write(() => {
       const job = this.getJob(jobId);
       if (!job) throw new AtlasError('NOT_FOUND', 'index job not found', { jobId });
+      if (job.failureCode === 'INDEX_TARGET_SUPERSEDED' ||
+          this.getIndexTarget()?.descriptor.fingerprint !== job.fingerprint) {
+        throw new AtlasError('INDEX_FINGERPRINT_MISMATCH', 'superseded job cannot be retried; request an explicit rebuild');
+      }
       if (job.status === 'queued' || job.status === 'running') return job;
       if (job.status === 'succeeded') {
         throw new AtlasError('CONFLICT', 'a succeeded index job cannot be retried', { jobId });
@@ -1210,6 +1272,7 @@ export class AtlasStore {
   stats(): {
     database: { databaseId: string; schemaVersion: number; sqliteVersion: string; sizeBytes: number; integrity: string };
     corpusVersion: number;
+    indexTarget: ReturnType<AtlasStore['getIndexTarget']>;
     collections: { total: number; active: number; disabled: number };
     documents: { active: number; disabled: number; deleted: number; pending: number; indexed: number };
     activeGeneration: {
@@ -1238,6 +1301,7 @@ export class AtlasStore {
         integrity: this.integrityCheck(),
       },
       corpusVersion: this.corpusVersion(),
+      indexTarget: this.getIndexTarget(),
       collections: {
         total: count('SELECT COUNT(*) AS count FROM collections'),
         active: count("SELECT COUNT(*) AS count FROM collections WHERE status = 'active'"),

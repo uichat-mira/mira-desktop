@@ -158,12 +158,15 @@ export class AtlasDatabase {
     try {
       this.db.enableLoadExtension(true);
       sqliteVec.load(this.db);
+      this.db.enableLoadExtension(false);
+      this.db.exec('PRAGMA busy_timeout = 5000');
       this.db.exec('PRAGMA journal_mode = WAL');
       this.db.exec('PRAGMA foreign_keys = ON');
-      this.db.exec('PRAGMA busy_timeout = 5000');
       this.db.exec('PRAGMA synchronous = NORMAL');
-      this.migrate();
-      this.ensureIdentity();
+      this.transaction(() => {
+        this.migrate();
+        this.ensureIdentity();
+      });
     } catch (error) {
       this.db.close();
       throw error;
@@ -198,24 +201,17 @@ export class AtlasDatabase {
 
     for (const migration of MIGRATIONS) {
       if (migration.version <= userVersion) continue;
-      this.db.exec('BEGIN IMMEDIATE');
-      try {
-        migration.apply(this.db);
-        this.db.prepare('INSERT INTO schema_migrations(version, applied_at) VALUES (?, ?)').run(
-          migration.version,
-          new Date().toISOString(),
-        );
-        this.db.prepare('INSERT INTO meta(key, value) VALUES (?, ?)').run(
-          'schema_applied_at',
-          new Date().toISOString(),
-        );
-        this.db.exec(`PRAGMA user_version = ${migration.version}`);
-        this.db.exec(`PRAGMA application_id = ${ATLAS_APPLICATION_ID}`);
-        this.db.exec('COMMIT');
-      } catch (error) {
-        this.db.exec('ROLLBACK');
-        throw error;
-      }
+      migration.apply(this.db);
+      this.db.prepare('INSERT INTO schema_migrations(version, applied_at) VALUES (?, ?)').run(
+        migration.version,
+        new Date().toISOString(),
+      );
+      this.db.prepare('INSERT INTO meta(key, value) VALUES (?, ?)').run(
+        'schema_applied_at',
+        new Date().toISOString(),
+      );
+      this.db.exec(`PRAGMA user_version = ${migration.version}`);
+      this.db.exec(`PRAGMA application_id = ${ATLAS_APPLICATION_ID}`);
     }
 
     if (readPragmaNumber(this.db, 'user_version') !== ATLAS_SCHEMA_VERSION) {

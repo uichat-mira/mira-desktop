@@ -19,7 +19,7 @@ export interface AtlasRuntime {
   database: AtlasDatabase;
   store: AtlasStore;
   manager: AtlasManager;
-  reader: AtlasReader | null;
+  reader: AtlasReader;
   provider: EmbeddingProvider | null;
   providerNote: string;
   close(): void;
@@ -55,7 +55,7 @@ export function openAtlas(options: OpenAtlasOptions = {}): AtlasRuntime {
     if (provider) provider = new CachedEmbeddingProvider(provider, database);
 
     const manager = new AtlasManager(store, provider);
-    const reader = provider ? new AtlasReader(store, provider) : null;
+    const reader = new AtlasReader(store, provider);
     return {
       database,
       store,

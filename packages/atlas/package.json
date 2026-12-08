@@ -17,10 +17,14 @@
     "typecheck": "tsc --noEmit -p tsconfig.json",
     "test": "node --import ./test/setup.ts --test --test-concurrency=1 test/*.test.ts",
     "smoke": "node src/cli.ts smoke --data-dir ../../.test-artifact/atlas",
-    "atlas": "node src/cli.ts"
+    "atlas": "node src/cli.ts",
+    "check": "pnpm typecheck && pnpm test && pnpm smoke"
   },
   "dependencies": {
-    "sqlite-vec": "^0.1.9"
+    "sqlite-vec": "^0.1.9",
+    "@earendil-works/pi-schema": "1.8.0",
+    "@ai-sdk/openai-compatible": "^3.0.5",
+    "ai": "^7.0.16"
   },
   "devDependencies": {
     "@types/node": "^22.7.6",
