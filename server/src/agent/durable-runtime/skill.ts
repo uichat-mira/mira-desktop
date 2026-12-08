@@ -22,11 +22,10 @@ export async function discoverNativeSkills(query: string, eligibleToolIds: reado
     const file = entry.skillFile;
     const name = entry.directoryId;
     const builtin = getBuiltInSkillPackage(name);
-    // B/C are deliberately separate. DOCX/PDF use existing domain tools only
-    // when the canonical Harness scope has admitted them; discovery grants no
-    // tool authority. PPTX/XLSX stay deferred until their own migration.
+    // Only trusted built-in domain packages whose tools are eligible can enter
+    // the native catalog; discovery grants no tool authority.
     const domainReady = !builtin?.runtimeCapabilities.length ||
-      (!entry.userInstalled && (name === "docx" || name === "pdf") &&
+      (!entry.userInstalled && (["docx","pdf","pptx","xlsx"].includes(name)) &&
         builtin.runtimeCapabilities.every(id => eligibleToolIds.includes(id)));
     if (isUnavailableSkillId(name) || claimed.has(name) || !domainReady ||
         getSkillConversationFlowRuntime(name) || getSkillDirectiveHandoffRuntime(name)) continue;

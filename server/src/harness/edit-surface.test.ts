@@ -35,6 +35,8 @@ describe("public edit tool surface", () => {
       "move",
       "office_document",
       "office_pdf",
+      "office_presentation",
+      "office_spreadsheet",
       "write",
     ]);
 

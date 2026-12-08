@@ -232,11 +232,15 @@ describe("mcp routes", () => {
         expect(response.statusCode).toBe(200);
         expect(response.body).not.toContain('"id":"office_document"');
         expect(response.body).not.toContain('"id":"office_pdf"');
+        expect(response.body).not.toContain('"id":"office_presentation"');
+        expect(response.body).not.toContain('"id":"office_spreadsheet"');
       }
       for (const url of ["/mcp/invocations", "/mcp/invocations/stream"]) {
-        const response = await app.inject({ method: "POST", url, headers: {"x-test-user":"1"},
-          payload: {toolId:"office_document",args:{operation:"create",outputPath:"forged.docx",title:"No"}} });
-        expect(response.statusCode).toBe(404);
+        for (const toolId of ["office_document","office_pdf","office_presentation","office_spreadsheet"]) {
+          const response = await app.inject({ method: "POST", url, headers: {"x-test-user":"1"},
+            payload: {toolId,args:{operation:"create",outputPath:"forged.docx",title:"No"}} });
+          expect(response.statusCode).toBe(404);
+        }
       }
       expect(fs.existsSync(path.join(tempRoot,"forged.docx"))).toBe(false);
     } finally { await app.close(); }

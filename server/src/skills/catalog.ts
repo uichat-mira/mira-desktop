@@ -34,6 +34,7 @@ const MAX_FRONTMATTER_BYTES = 32 * 1024;
 
 const EXTERNAL_PACKAGE_FILE_MAP: Record<string, Record<string, string>> = {
   xlsx: {
+    "runtime/xml_package_runtime.py": "xlsx/xml_package_runtime.py",
     "runtime/xlsx_runtime.py": "xlsx/xlsx_runtime.py",
     "runtime/xlsx_finalize.py": "xlsx/xlsx_finalize.py",
     "runtime/xlsx_tools.py": "xlsx/xlsx_tools.py",

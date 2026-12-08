@@ -1,5 +1,6 @@
 import fs from "node:fs";
 import path from "node:path";
+import { resolveSkillRootCandidates } from "@/skills/context/scanner.js";
 import {
   runWenshuPython,
   withWenshuTempDir,
@@ -163,3 +164,28 @@ export const readSkillArtifact = (filePath: string) => {
   }
   return fs.readFileSync(filePath);
 };
+
+// Fixed domain entry point. The bundled MiniMax template/scripts belong to the
+// installed system package; neither the model nor a user Skill chooses them.
+export const executeXmlSpreadsheetRuntime = async (input: {
+  operation: "template" | "inspect" | "read_part" | "create" | "modify" | "verify" | "recalc";
+  inputPath?: string;
+  outputPath?: string;
+  part?: string;
+  parts?: Record<string, unknown>;
+}) => await withWenshuTempDir("xlsx-xml", async tempDir => {
+  const root = path.join(resolveSkillRootCandidates()[0]!, "xlsx");
+  if (!fs.existsSync(path.join(root,"templates/minimal_xlsx/[Content_Types].xml"))) {
+    throw new Error("Bundled XLSX template is unavailable.");
+  }
+  const args = [input.operation, "--package-root", root];
+  if (input.inputPath) args.push("--input", input.inputPath);
+  if (input.outputPath) args.push("--output", input.outputPath);
+  if (input.part) args.push("--part", input.part);
+  if (input.parts) {
+    const spec = path.join(tempDir, "parts.json");
+    writeJsonFile(spec, input.parts);
+    args.push("--spec", spec);
+  }
+  return getData(await runWenshuPython({runtime:"wenshu-office",script:"xlsx/xml_package_runtime.py",args,timeoutMs:180_000}));
+});
