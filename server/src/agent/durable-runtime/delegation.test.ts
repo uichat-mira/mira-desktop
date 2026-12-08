@@ -1,3 +1,4 @@
+import sharp from "sharp";
 import { initializeExternalMcpDatabase,createExternalMcpServer,connectExternalMcpServer,discoverExternalMcpServer,updateExternalMcpAccess,clearExternalMcpServers } from "@/mcp/external";
 import { externalMcpModelName } from "@/mcp/external-tool-adapter";
 import { getToolImplementation } from "@/harness/registry";
@@ -83,14 +84,14 @@ const turn = (...calls: ReturnType<typeof call>[]) => fauxAssistantMessage(calls
 
 const task = {goal:"Read note.txt",acceptanceCriteria:["Return exact contents"]};
 type Responses=Parameters<ReturnType<typeof fauxProvider>["setResponses"]>[0];
-async function fixture(view:AgentToolExposureState, parentResponses:Responses, childResponses:Responses,approval?:"start"|"resume",skillQuery?:string,budget?:DurableBudgetLimits,onPublicEvent?:DurablePublicSink, tokensPerSecond?:number) {
-  const main=fauxProvider({provider:"fixture-llm",tokensPerSecond});
-  const child=fauxProvider({provider:"fixture-agentTask"});
+async function fixture(view:AgentToolExposureState, parentResponses:Responses, childResponses:Responses,approval?:"start"|"resume",skillQuery?:string,budget?:DurableBudgetLimits,onPublicEvent?:DurablePublicSink, tokensPerSecond?:number,vision=false) {
+  const main=fauxProvider({provider:"fixture-llm",tokensPerSecond,models:[{id:"faux-1",input:vision?["text","image"]:["text"]}]});
+  const child=fauxProvider({provider:"fixture-agentTask",models:[{id:"faux-1",input:vision?["text","image"]:["text"]}]});
   const models=createModels();models.setProvider(main.provider);models.setProvider(child.provider);
   main.setResponses(parentResponses);child.setResponses(childResponses);
   const model={provider:"fixture-llm",modelId:main.getModel().id};
   const childModel={provider:"fixture-agentTask",modelId:child.getModel().id};
-  const sourceModel={...main.getModel(),api:"openai-completions",input:["text"]} as NativeLoopConnection["model"];
+  const sourceModel={...main.getModel(),api:"openai-completions",input:vision?["text","image"]:["text"]} as NativeLoopConnection["model"];
   const messages=[{role:"user" as const,content:"PRIVATE-PARENT-HISTORY"},{role:"assistant" as const,content:"Understood."},{role:"user" as const,content:skillQuery??"Delegate a bounded workspace task."}];
   const thread=threadService.createThread({userId:1,title:"Native child fixture"});
   const goal=createAgentGoal(messages.at(-1)!.content);
@@ -803,8 +804,8 @@ test("in-flight public text does not publish an unfinished credential fragment",
 
 test("candidate chat SSE survives detach, native approval and terminal history replay without reexecution",async()=>{
   const {startDurableChat,attachDurableChat,readDurableChatRun,decideDurableChat,cancelDurableChat}=await import("./chat-transport");
-  const prior=process.env.MIRA_DEBUG_DURABLE_CHAT;
-  process.env.MIRA_DEBUG_DURABLE_CHAT="1";
+  const prior=process.env.MIRA_AGENT_RUNTIME;
+  process.env.MIRA_AGENT_RUNTIME="durable";
   const main=fauxProvider({provider:"transport-main"});
   const child=fauxProvider({provider:"transport-child"});
   const models=createModels();models.setProvider(main.provider);models.setProvider(child.provider);
@@ -873,7 +874,7 @@ test("candidate chat SSE survives detach, native approval and terminal history r
     started.stream.destroy();reattached?.destroy();
     if(agentRunStore.get(started.run.id)?.status==="running")await cancelDurableChat(started.run,1).catch(()=>{});
     await started.settled.catch(()=>{});
-    if(prior===undefined)delete process.env.MIRA_DEBUG_DURABLE_CHAT;else process.env.MIRA_DEBUG_DURABLE_CHAT=prior;
+    if(prior===undefined)delete process.env.MIRA_AGENT_RUNTIME;else process.env.MIRA_AGENT_RUNTIME=prior;
   }
 },20000);
 
@@ -1035,8 +1036,8 @@ test.each([false,true])("recovery proves native pre-admission absence; observed 
 
 test("application Run and assistant binding roll back together when the binding write fails",async()=>{
   const {startDurableChat,hasActiveDurableChat}=await import("./chat-transport");
-  const prior=process.env.MIRA_DEBUG_DURABLE_CHAT;
-  process.env.MIRA_DEBUG_DURABLE_CHAT="1";
+  const prior=process.env.MIRA_AGENT_RUNTIME;
+  process.env.MIRA_AGENT_RUNTIME="durable";
   const thread=threadService.createThread({userId:1,title:"Atomic admission"});
   const messages=[{role:"user" as const,content:"Inspect"}];
   threadService.createMessage(thread.id,1,{id:"atomic-user",role:"user",content:"Inspect",parts:[{type:"text",text:"Inspect"}]});
@@ -1052,7 +1053,7 @@ test("application Run and assistant binding roll back together when the binding 
     expect(threadService.getMessages(thread.id,1)).toEqual(before);
   }finally{
     sqlite.exec("DROP TRIGGER reject_assistant_binding");
-    if(prior===undefined)delete process.env.MIRA_DEBUG_DURABLE_CHAT;else process.env.MIRA_DEBUG_DURABLE_CHAT=prior;
+    if(prior===undefined)delete process.env.MIRA_AGENT_RUNTIME;else process.env.MIRA_AGENT_RUNTIME=prior;
   }
 });
 
@@ -1079,7 +1080,7 @@ test("native completed receipt recovers without preparation, resubmit or relabel
 
 test.each(["prepare-failure","cancel","settlement-write-failure"] as const)("native transport failure boundary: %s",async(mode)=>{
   const {startDurableChat,recoverDurableChat,cancelDurableChat,hasActiveDurableChat}=await import("./chat-transport");
-  const prior=process.env.MIRA_DEBUG_DURABLE_CHAT;process.env.MIRA_DEBUG_DURABLE_CHAT="1";
+  const prior=process.env.MIRA_AGENT_RUNTIME;process.env.MIRA_AGENT_RUNTIME="durable";
   const main=fauxProvider({provider:"boundary-main"}),child=fauxProvider({provider:"boundary-child"});
   const models=createModels();models.setProvider(main.provider);models.setProvider(child.provider);
   main.setResponses([fauxAssistantMessage("Only answer.")]);
@@ -1133,7 +1134,7 @@ test.each(["prepare-failure","cancel","settlement-write-failure"] as const)("nat
   }finally{
     release();started.stream.destroy();stream?.destroy();
     getSqlite().exec("DROP TRIGGER IF EXISTS reject_settlement");
-    if(prior===undefined)delete process.env.MIRA_DEBUG_DURABLE_CHAT;else process.env.MIRA_DEBUG_DURABLE_CHAT=prior;
+    if(prior===undefined)delete process.env.MIRA_AGENT_RUNTIME;else process.env.MIRA_AGENT_RUNTIME=prior;
   }
 },20000);
 
@@ -1176,4 +1177,36 @@ test("Child native search and actual stdio call stay inside parent's MCP authori
       expect(results(r.entries)[0].details).toMatchObject({status:"returned",evidence:[{toolId:allowed,nativeCallId:"allowed"}]});
     }finally{await h.close();finishAgentRunControl(f.owner.id,f.lease.leaseId);}
   }finally{clearExternalMcpServers();}
+},20000);
+
+test.each([false,true])("Child sees actual image; Main image transfer is explicitly requested=%s",async(includeImageEvidence)=>{
+  const png=await sharp({create:{width:48,height:48,channels:3,background:"blue"}}).png().toBuffer();
+  fs.writeFileSync(path.join(root,"fixture.png"),png);
+  const f=await fixture(exposure(["read"],["read"]),[
+    turn(call("parent","delegate_task",{goal:"Inspect fixture.png",acceptanceCriteria:["Report image"],includeImageEvidence})),
+    ctx=>{
+      const result=ctx.messages.find(m=>m.role==="toolResult"&&m.toolCallId==="parent");
+      if(result?.role!=="toolResult")throw Error("Missing delegate result");
+      expect(result.isError).toBe(false);
+      expect(result.content.some(b=>b.type==="image")).toBe(includeImageEvidence);
+      expect(JSON.stringify(result.details)).toContain("entryId");
+      return fauxAssistantMessage("Verified findings.");
+    }
+  ],[
+    turn(call("child","read",{path:"fixture.png"})),
+    ctx=>{
+      const result=ctx.messages.find(m=>m.role==="toolResult"&&m.toolCallId==="child");
+      if(result?.role!=="toolResult")throw Error("Missing child image");
+      expect(result.content.some(b=>b.type==="image")).toBe(true);
+      return fauxAssistantMessage("Child inspected the image.");
+    }
+  ],undefined,undefined,undefined,undefined,undefined,true);
+  try{
+    const r=await f.handle.wait();
+    expect(r.status).toBe("answered");
+    expect(JSON.stringify(r.evidence)).not.toContain(png.toString("base64"));
+    const m=r.entries.flatMap(e=>e.model??[]).find(m=>m.role==="toolResult"&&m.toolCallId==="parent");
+    expect(m?.role).toBe("toolResult");
+    if(m?.role==="toolResult")expect(m.content.some(b=>b.type==="image")).toBe(includeImageEvidence);
+  }finally{await f.handle.close();finishAgentRunControl(f.owner.id,f.lease.leaseId);}
 },20000);

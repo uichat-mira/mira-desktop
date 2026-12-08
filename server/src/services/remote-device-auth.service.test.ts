@@ -64,6 +64,8 @@ describe("remote device route gateway", () => {
     expect(
       getRequiredRemoteScope("POST", "/agent/runs/run-1/approve"),
     ).toBe("agent:approve");
+    expect(getRequiredRemoteScope("GET","/agent/runs/run-1/events")).toBe("agent:read");
+    expect(getRequiredRemoteScope("POST","/agent/runs/run-1/recover")).toBe("agent:control");
     expect(
       getRequiredRemoteScope(
         "GET",

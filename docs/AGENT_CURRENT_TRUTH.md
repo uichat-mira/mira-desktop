@@ -75,10 +75,11 @@ Conversation / Skill Flow preparation
 | --- | --- |
 | 正常应用启动，未设置环境变量 | `pi_loop` |
 | `MIRA_AGENT_RUNTIME=pi_loop` | `pi_loop` |
-| `MIRA_AGENT_RUNTIME=langgraph` | LangGraph 兼容运行时 |
+| `MIRA_AGENT_RUNTIME=langgraph` | LangGraph 历史运行时 |
+| `MIRA_AGENT_RUNTIME=durable` | Pi Durable 正式入口候选（仅显式启用） |
 | 测试环境且未显式指定 | `pi_loop`（与开发、正式运行一致） |
 
-Pi Loop 与 LangGraph 都通过：
+历史 Pi Loop 与 LangGraph 都通过（Durable 候选禁止回退至此门面）：
 
 ```ts
 agentGraph.run(input)

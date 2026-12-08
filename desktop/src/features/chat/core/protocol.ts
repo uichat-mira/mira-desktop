@@ -672,12 +672,6 @@ export class DesktopChatRunDriver implements ChatRunDriver {
   async run(context: ChatRunContext, onEvent: (event: ChatRunEvent) => void | Promise<void>) {
     const session=getSession();
     const token=session?.token??"";
-    const candidate=import.meta.env.DEV&&import.meta.env.VITE_MIRA_DEBUG_DURABLE_CHAT==="1"&&
-      (context.options?.agentEnabled??context.thread.metadata?.agentEnabled)===true;
-    if(candidate&&!session)throw Error("Durable candidate requires local login");
-    if(candidate){
-      return this.runDurableCandidate(context,onEvent,session!);
-    }
     const response = await fetch(getChatApiUrl(), {
       method: "POST",
       headers: {
@@ -687,6 +681,7 @@ export class DesktopChatRunDriver implements ChatRunDriver {
       body: JSON.stringify({
         id: context.thread.id,
         messageId: context.message.id,
+        clientRequestId: crypto.randomUUID(),
         messages: toProxyMessages([...context.history, context.message]),
         ...(typeof context.options?.agentEnabled === "boolean"
           ? { agentEnabled: context.options.agentEnabled }
@@ -697,6 +692,11 @@ export class DesktopChatRunDriver implements ChatRunDriver {
       }),
       signal: context.signal,
     });
+
+    if(response.ok&&response.headers?.get("x-mira-agent-runtime")==="durable"){
+      if(!session)throw Error("Durable run requires authenticated session");
+      return this.consumeDurableRun(context,onEvent,session,undefined,response);
+    }
 
     if (!response.ok) {
       throw new Error(`Chat request failed: ${response.status}`);
@@ -754,9 +754,9 @@ export class DesktopChatRunDriver implements ChatRunDriver {
     const agent=context.assistant.metadata?.agent as {runtime?:string;runId?:string}|undefined;
     const user=context.thread.messages.find(m=>m.id===context.assistant.parentId&&m.role==="user");
     if(!session||agent?.runtime!=="durable"||!agent.runId||!user)throw Error("Invalid Durable reattachment");
-    return this.runDurableCandidate({thread:context.thread,message:user,history:[],signal:context.signal},onEvent,session,{runId:agent.runId,messageId:context.assistant.id});
+    return this.consumeDurableRun({thread:context.thread,message:user,history:[],signal:context.signal},onEvent,session,{runId:agent.runId,messageId:context.assistant.id});
   }
-  private async runDurableCandidate(context:ChatRunContext,onEvent:(event:ChatRunEvent)=>void|Promise<void>,session:NonNullable<ReturnType<typeof getSession>>,resume?:{runId:string;messageId:string}){
+  private async consumeDurableRun(context:ChatRunContext,onEvent:(event:ChatRunEvent)=>void|Promise<void>,session:NonNullable<ReturnType<typeof getSession>>,resume?:{runId:string;messageId:string},initialResponse?:Response){
     const headers={Authorization:"Bearer "+session.token,"Content-Type":"application/json"};
     const owner={userId:session.user.id,threadId:context.thread.id};
     let runId=resume?.runId,messageId=resume?.messageId;
@@ -834,11 +834,8 @@ export class DesktopChatRunDriver implements ChatRunDriver {
     try{
       // POST is never retried: a disconnected transport does not authorize a
       // second run. GET subscribes; explicit recovery reopens the bound native run.
-      const response=resume?await reattach(resume.runId):await fetch(getChatApiUrl(),{
-        method:"POST",headers,signal:context.signal,
-        body:JSON.stringify({id:owner.threadId,messageId:context.message.id,agentEnabled:true,runtimeCandidate:"durable",
-          messages:toProxyMessages([...context.history,context.message]),requestedToolGroupIds:context.options?.requestedToolGroupIds}),
-      });
+      const response=resume?await reattach(resume.runId):initialResponse;
+      if(!response)throw Error("Durable run was not admitted by Host");
       let lastError:unknown;
       try{await consume(response);}catch(error){lastError=error;}
       for(let attempt=0;!adapter?.outcome()&&runId&&!context.signal?.aborted&&attempt<3;attempt++){

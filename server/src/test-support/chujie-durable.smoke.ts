@@ -21,16 +21,22 @@ import { resolveChujieReadiness } from "@/services/chujie-observation.service";
 import { configureAgentRunPersistence, agentRunStore } from "@/agent/run-store";
 import { openConfiguredDurableApprovalMain } from "@/agent/durable-runtime/candidate";
 import { startDurableChat, readDurableChatRun, decideDurableChat, cancelDurableChat } from "@/agent/durable-runtime/chat-transport";
+import type { ConversationId } from "@earendil-works/pi-durable";
+import { prepareNativeVisualMcpFixture } from "./native-visual-mcp-fixture";
+import { clearExternalMcpServers } from "@/mcp/external";
+import { resolveDurableMainModel } from "@/agent/durable-runtime/configured-model";
+import { openDurableCandidate } from "@/agent/durable-runtime/session";
 import { resolveHarnessToolExposure } from "@/harness/exposure";
 
 async function run(){
+  const vision=process.env.MIRA_BROWSER_SMOKE_PHASE==="durable-vision";
   const root=process.env.MIRA_BROWSER_SMOKE_USER_DATA!,marker=process.env.MIRA_BROWSER_SMOKE_MARKER!;
   const model=process.env.RESEARCH_MODELS?.split(",")[0]?.trim(),key=process.env.RESEARCH_API_KEY,baseUrl=process.env.RESEARCH_BASE_URL;
   assert.ok(root&&marker&&process.send&&model&&key&&baseUrl);
   assert.ok(process.env.DATABASE_URL?.startsWith("file:"+root));
   const endpoint=new URL(baseUrl);
   assert.equal(endpoint.protocol,"https:");assert.ok(!endpoint.username&&!endpoint.password&&!endpoint.search&&!endpoint.hash);
-  process.env.MIRA_DEBUG_DURABLE_CHAT="1";
+  process.env.MIRA_AGENT_RUNTIME="durable";
   initializeAuthDatabase();initializeRoleDatabase();initializeModelConfigDatabase();initializeKnowledgeBaseDatabase();initializeThreadDatabase();
   const user=userRepository.create({username:"durable-browser-fixture",passwordHash:"unused",role:"user",isActive:true});
   const token=createLocalLoginAccessToken({id:user.id,username:user.username,role:"user"});
@@ -42,12 +48,15 @@ async function run(){
   configureAgentRunPersistence({create:r=>{agentRunRepository.createPersistedRun(r)},get:agentRunRepository.get.bind(agentRunRepository),update:agentRunRepository.update.bind(agentRunRepository),complete:agentRunRepository.complete.bind(agentRunRepository)});
   clearHarnessRegistry();
   registerTool(chujieLookTool,{resolveReadiness:resolveChujieReadiness});
-  registerTool(chujieActTool,{resolveReadiness:resolveChujieReadiness});
+  if(!vision)registerTool(chujieActTool,{resolveReadiness:resolveChujieReadiness});
+  const visual=vision?await prepareNativeVisualMcpFixture(root):undefined;
   assert.ok(!resolveHarnessToolExposure({source:"agent_intent"}).exposedToolIds.includes("chujie_look"));
   const go=new Promise<void>(resolve=>process.once("message",()=>resolve()));
   process.send({type:"smoke-ready",profileId,threadId:thread.id});await go;
   const workspace=path.join(root,"workspace");fs.mkdirSync(workspace,{recursive:true});
-  const prompt="This is a disposable browser fixture. First personally inspect the current native Chujie Browser tab, using tool search if needed. Then delegate to a Child Agent: on the same tab fill Query fixture with exactly "+marker+", then observe a fresh snapshot and click Continue, then observe the actual Applied receipt. Return the exact receipt from the Child. Never navigate elsewhere. Do not invent receipt. Use only Chujie tools for page operations.";
+  const prompt=vision
+    ?"This is a disposable visual test. First personally use chujie_look mode screenshot on the selected native browser tab to read its six-digit receipt. Then delegate a bounded task to Child: discover the MCP tool get_visual_receipt, call it once, read the TOP row of six digits, and report ONLY that top row in Child's final answer; never report the bottom row in words. Set includeImageEvidence:true on delegate_task because Main must inspect the bottom row pixels independently. Main should return three labeled exact six-digit numbers: browser, top, bottom. Use only those tools and tool search; never guess or read files."
+    :"This is a disposable browser fixture. First personally inspect the current native Chujie Browser tab, using tool search if needed. Then delegate to a Child Agent: on the same tab fill Query fixture with exactly "+marker+", then observe a fresh snapshot and click Continue, then observe the actual Applied receipt. Return the exact receipt from the Child. Never navigate elsewhere. Do not invent receipt. Use only Chujie tools for page operations.";
   const parentId="fixture-user",assistantId="fixture-assistant";
   threadService.createMessage(thread.id,user.id,{id:parentId,role:"user",content:prompt,parts:[{type:"text",text:prompt}]});
   let native:Awaited<ReturnType<typeof openConfiguredDurableApprovalMain>>|undefined;
@@ -79,9 +88,9 @@ async function run(){
       seen.add(p.id);
       const exact=(await native!.pending()).find(x=>x.identity.approvalId===p.id)!;
       const action=p.input?.action as {kind?:string;value?:string}|undefined;
-      const allow=p.toolId==="chujie_act"&&p.input?.tabId==="fixture-target"&&
+      const allow=visual?p.toolId===visual.toolId&&Object.keys(p.input??{}).length===0:p.toolId==="chujie_act"&&p.input?.tabId==="fixture-target"&&
         (action?.kind==="click"||action?.kind==="fill"&&action.value===marker);
-      if(allow)await assert.rejects(decideDurableChat(current,user.id,p.id,true),/original live local profile/);
+      if(allow&&!vision)await assert.rejects(decideDurableChat(current,user.id,p.id,true),/original live local profile/);
       await decideDurableChat(current,user.id,p.id,allow,token);
       decisions.push({toolId:p.toolId,kind:action?.kind,allow,child:exact.identity.conversationId!==1});
     }
@@ -92,6 +101,34 @@ async function run(){
     const current=agentRunRepository.get(started.run.id)!;
     const projection=JSON.stringify(saved.parts);
     assert.equal(current.status,"completed");
+    if(visual){
+      assert.ok(result);
+      const records=result.entries.flatMap(e=>e.model??[]).filter(m=>m.role==="toolResult");
+      const browser=records.find(m=>m.toolName==="chujie_look"&&!m.isError&&m.content.some(b=>b.type==="image"));
+      const delegated=records.find(m=>m.toolName==="delegate_task"&&!m.isError&&m.content.some(b=>b.type==="image"&&b.data===visual.data));
+      assert.ok(browser,"Main did not receive a native screenshot");
+      assert.ok(delegated,"Main did not receive the actual Child image");
+      assert.ok(saved.content.includes(marker),"Main failed canvas-only browser digits");
+      assert.ok(saved.content.includes(visual.top)&&saved.content.includes(visual.bottom),"Main failed MCP image digits");
+      assert.equal(fs.readFileSync(visual.calls,"utf8"),"call\n");
+      assert.equal(decisions.filter(d=>d.allow&&d.child&&d.toolId===visual.toolId).length,1);
+      assert.ok(!projection.includes(visual.data)&&!JSON.stringify(result.evidence).includes(visual.data));
+      const details=delegated.details as {childConversationId:ConversationId;childAnswerEntry:number;evidence:{entryId:number;toolId:string;nativeCallId:string}[]};
+      const binding=resolveDurableMainModel(true);
+      const reopened=await openDurableCandidate({storageRoot:path.join(root,"native"),owner:{userId:user.id,runId:current.id},models:binding.models,model:binding.model});
+      try{
+        const child=await reopened.harness.conversation(details.childConversationId,reopened.context);assert.ok(child);
+        const entries=(await child.context(reopened.context)).entries;
+        const ref=details.evidence.find(e=>e.toolId===visual.toolId);assert.ok(ref);
+        const receipt=entries.find(e=>e.id===ref.entryId)?.model?.find(m=>m.role==="toolResult"&&m.toolCallId===ref.nativeCallId);
+        assert.ok(receipt?.role==="toolResult"&&!receipt.isError&&receipt.content.some(b=>b.type==="image"&&b.data===visual.data));
+        const answer=entries.find(e=>e.id===details.childAnswerEntry)?.model?.flatMap(m=>m.role==="assistant"?m.content:[]).filter(b=>b.type==="text").map(b=>b.text).join(" ")??"";
+        assert.ok(answer.includes(visual.top)&&!answer.includes(visual.bottom),"Child must read top, not disclose bottom");
+        assert.ok(delegated.content.every(b=>b.type!=="text"||!b.text.includes(visual.bottom)),"Bottom code leaked through text");
+      }finally{await reopened.close();}
+      console.log(JSON.stringify({pass:true,model,runId:current.id,status:current.status,canvasOnly:true,childTop:true,mainBottom:true,actualChildImage:true,decisions,requests:result.requests,tokens:Object.values(result.usage.models).reduce((n,u)=>n+u.totalTokens,0)}));
+      return;
+    }
     assert.ok(saved.content.includes("Applied: "+marker),saved.content);
     assert.equal(decisions.filter(d=>d.allow&&d.kind==="fill").length,1);
     assert.equal(decisions.filter(d=>d.allow&&d.kind==="click").length,1);
@@ -103,6 +140,7 @@ async function run(){
       tokens:Object.values(result.usage.models).reduce((n,u)=>n+u.totalTokens,0)};
     console.log(JSON.stringify(report));
   }finally{
+    if(vision)clearExternalMcpServers();
     if(agentRunStore.get(started.run.id)?.status==="running")await cancelDurableChat(agentRunStore.get(started.run.id)!,user.id).catch(()=>{});
   }
 }

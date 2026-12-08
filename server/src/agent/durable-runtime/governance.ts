@@ -18,6 +18,7 @@ import { executeGovernedNativeAction, type GovernedNativeActionResult } from "..
 
 import { skillReadScope, parseSkillPath, type SkillReadScope, type SkillReadInvocation } from "@/skills/native-read";
 import type { DurableBudget } from "./budget";
+import { projectNativeResult } from "./native-images";
 import { gateBeforeTool, executeGatedTool } from "./approval-gate";
 
 /** Native diagnostics survive even when restart-limit handling skips afterTool. */
@@ -61,6 +62,7 @@ export function createDurableGovernance(state: AgentNodeState, emit?: EmitAgentE
   budget?: DurableBudget;
   fingerprints?: Record<string,string>;
   browserAuthority?:LocalChujieAuthorityBinding;
+  vision?:boolean;
 } = {}) {
   const withAuthority=options.browserAuthority??captureLocalChujieAuthority();
   const guardUncertain = durableApproval || Boolean(options.parentAllows || options.delegation);
@@ -221,9 +223,11 @@ export function createDurableGovernance(state: AgentNodeState, emit?: EmitAgentE
           const execution = result.frozenCallId
             ? getEvidencePayload(state).toolExecutions.find(item => item.toolCallId === result.frozenCallId)
             : undefined;
+          const projected=await projectNativeResult(result.text,result.images??[],options.vision===true,context.abortSignal);
           const details = {
             runId: state.runId, nativeCallId: api.callId, nativeTaskId: api.taskId,
             toolId: meta.toolId, status: (execution?.failureCode==="external_mcp_outcome_uncertain"||execution?.failureCode==="chujie_outcome_uncertain")?"uncertain":result.status,
+            ...(projected.imageError?{imageProjection:"withheld"}:{}),
             ...(execution?.status === "completed" && skillRead.receipt ? {skillRead: skillRead.receipt} : {}),
             ...(result.frozenCallId ? { frozenCallId: result.frozenCallId } : {}),
             ...(result.inputHash ? { inputHash: result.inputHash } : {}),
@@ -238,9 +242,9 @@ export function createDurableGovernance(state: AgentNodeState, emit?: EmitAgentE
           // A persisted native tool result retains the canonical correlation.
           // It is not an additional execution or authorization ledger.
           return {
-            output: [{ type: "text", text: result.text }],
+            output: projected.output,
             details,
-            isError: result.status !== "completed",
+            isError: result.status !== "completed" || projected.imageError,
             ...(result.stop ? { control: { terminate: true } } : {}),
           };
           });

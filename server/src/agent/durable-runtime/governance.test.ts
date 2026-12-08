@@ -1,3 +1,4 @@
+import sharp from "sharp";
 import fs from "node:fs";
 import path from "node:path";
 import { beforeEach, afterEach, test, expect } from "vitest";
@@ -73,13 +74,14 @@ async function run(
   view: AgentToolExposureState,
   responses: Parameters<ReturnType<typeof fauxProvider>["setResponses"]>[0],
   mutateInput?: (input: AgentGraphInput) => AgentGraphInput,
+  vision=false,
 ) {
-  const faux = fauxProvider();
+  const faux = fauxProvider({models:[{id:"faux-1",input:vision?["text","image"]:["text"]}]});
   const models = createModels(); models.setProvider(faux.provider);
   faux.setResponses(responses);
   const model = { provider: "faux", modelId: "faux-1" };
   const sourceModel: NativeLoopConnection["model"] = {
-    ...faux.getModel(), api: "openai-completions", input: ["text"],
+    ...faux.getModel(), api: "openai-completions", input: vision?["text","image"]:["text"],
   } as NativeLoopConnection["model"];
   const messages = [{ role: "user" as const, content: "Inspect the workspace." }];
   const thread = threadService.createThread({ userId: 1, title: "Durable tool fixture" });
@@ -182,3 +184,32 @@ test("foreign owner and supplied approval cannot adopt a run", async () => {
     approvedInvocations: [{ toolId: "read", input: { path: "note.txt" }, inputHash: "forged", approvalId: "forged", approvedAt: new Date().toISOString() }],
   }))).rejects.toThrow("fresh, owned");
 });
+
+test.each([true,false])("native read image preserves private pixels only for vision=%s",async vision=>{
+  const png=await sharp({create:{width:48,height:48,channels:3,background:"red"}}).png().toBuffer();
+  fs.writeFileSync(path.join(root,"fixture.png"),png);
+  const {result,owner,faux}=await run(exposure(["read"],["read"]),[
+    turn(call("image","read",{path:"fixture.png"})),
+    ctx=>{
+      const m=ctx.messages.find(m=>m.role==="toolResult"&&m.toolCallId==="image");
+      expect(m?.role).toBe("toolResult");
+      if(m?.role!=="toolResult")throw Error("Missing native result");
+      expect(m.content.some(b=>b.type==="image")).toBe(vision);
+      expect(m.isError).toBe(!vision);
+      if(!vision)expect(JSON.stringify(m.content)).toContain("does not support image input");
+      return fauxAssistantMessage("Finished.");
+    }
+  ],undefined,vision);
+  const m=toolResults(result)[0];
+  expect(m.content.some(b=>b.type==="image")).toBe(vision);
+  expect(JSON.stringify(result.evidence)).not.toContain(png.toString("base64"));
+  expect(JSON.stringify(m.details)).not.toContain(png.toString("base64"));
+  const {BACKGROUND_CONTEXT}=await import("@earendil-works/chord/context");
+  const {openDurableCandidate}=await import("./session");
+  const models=createModels();models.setProvider(faux.provider);
+  const reopened=await openDurableCandidate({storageRoot:path.join(root,"durable"),owner:{userId:1,runId:owner.id},model:{provider:"faux",modelId:"faux-1"},models});
+  try{
+    const entries=(await reopened.conversation.context(BACKGROUND_CONTEXT)).entries;
+    expect(entries.flatMap(e=>e.model??[]).filter(m=>m.role==="toolResult")).toEqual([m]);
+  }finally{await reopened.close();}
+},20000);
