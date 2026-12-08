@@ -289,3 +289,48 @@ test('explicit scope is rechecked after an asynchronous embedding call', async (
     await assert.rejects(pending, { code: 'SCOPE_NOT_ACCESSIBLE' });
   } finally { release(); writer.close(); runtime.close(); }
 });
+
+
+test('failed incremental import preserves the ready generation and is retryable', async () => {
+  const { dbPath } = await prepareSeededDb('retrieval-incremental-failure');
+  const inner = new DeterministicEmbeddingProvider(256);
+  let fail = true;
+  const provider: EmbeddingProvider = {
+    descriptor: inner.descriptor, stats: inner.stats,
+    async embed(texts) {
+      if (fail) throw new AtlasError('EMBEDDING_FAILED', 'synthetic temporary outage');
+      return inner.embed(texts);
+    },
+  };
+  const runtime = openRuntime({ dbPath, provider });
+  const doc = { id: 'new-retry-doc', collectionId: 'zh-ops', title: 'Retry', content: '临时失败后重新导入。' };
+  try {
+    const version = runtime.store.corpusVersion();
+    await assert.rejects(runtime.service.importDocuments([doc]), { code: 'EMBEDDING_FAILED' });
+    assert.equal(runtime.store.getDocument(doc.id), null);
+    assert.equal(runtime.store.corpusVersion(), version);
+    assert.equal(runtime.store.getIndexState(inner.descriptor.fingerprint)?.status, 'ready');
+    assert.match(runtime.store.getMeta('last_import_failure') ?? '', /temporary outage/);
+    const old = await runtime.service.search({ query: '备份', mode: 'lexical' });
+    assert.ok(old.results.length > 0);
+    fail = false;
+    await runtime.service.importDocuments([doc]);
+    assert.equal(runtime.store.corpusVersion(), version + 1);
+    assert.ok(runtime.store.getDocument(doc.id));
+  } finally { runtime.close(); }
+});
+
+test('CRLF documents retain exact original source offsets', async () => {
+  const runtime = openRuntime({ dbPath: path.join(freshDir('crlf-offset'), 'atlas.sqlite') });
+  const content = '第一段内容。\r\n第二行文字。\r\n\r\n独立段落。';
+  try {
+    runtime.service.ensureCollection({id:'crlf',name:'CRLF'});
+    await runtime.service.importDocuments([{id:'crlf-doc',collectionId:'crlf',title:'CRLF',content}]);
+    const result = await runtime.service.search({query:'独立段落',mode:'lexical'});
+    assert.ok(result.results.length > 0);
+    for (const r of result.results) {
+      assert.equal(content.slice(r.startOffset,r.endOffset),r.text);
+    }
+    assert.ok(result.results.some(r=>r.startOffset>0));
+  } finally {runtime.close();}
+});

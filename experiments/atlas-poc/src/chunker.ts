@@ -37,7 +37,8 @@ function segmentsOf(paragraph: string, offset: number): Segment[] {
  * original document so `atlas_read` can return locatable source text.
  */
 export function chunkText(text: string): ChunkSpan[] {
-  const normalized = text.replace(/\r\n/g, '\n');
+  // Preserve the original UTF-16 offsets, including CRLF.
+  const normalized = text;
   const paragraphPattern = /[^\n]+(?:\n(?!\s*\n)[^\n]+)*/g;
   const windows: Array<{ start: number; end: number }> = [];
 

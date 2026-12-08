@@ -219,7 +219,7 @@ export class AtlasService {
    * Import documents, then embed and index them.
    *
    * Embeddings are computed before the write transaction. A provider failure
-   * records an explicit failed index state and leaves documents untouched. A
+   * records the failure without invalidating an intact ready index and leaves documents untouched. A
    * successful import writes documents, chunks, FTS rows, vectors, and the
    * corpus version in one transaction.
    */
@@ -253,15 +253,26 @@ export class AtlasService {
       vectors = await this.provider.embed(allTexts);
     } catch (error) {
       const reason = error instanceof Error ? error.message : String(error);
-      this.store.setIndexState({
-        fingerprint: this.provider.descriptor.fingerprint,
-        provider_id: this.provider.descriptor.id,
-        model: this.provider.descriptor.model,
-        dimensions: this.provider.descriptor.dimensions,
-        chunk_strategy: CHUNK_STRATEGY.id,
-        status: 'failed',
-        corpus_version: this.store.corpusVersion(),
-        failure_reason: reason,
+      this.store.transaction(() => {
+        const descriptor = this.provider.descriptor;
+        const version = this.store.corpusVersion();
+        const current = this.store.getIndexState(descriptor.fingerprint);
+        // No corpus mutation occurred. Preserve the last complete generation
+        // (including one committed by another writer while embedding awaited).
+        if (current?.status === 'ready' && current.corpus_version === version) {
+          this.store.setMeta('last_import_failure', JSON.stringify({ fingerprint: descriptor.fingerprint, corpusVersion: version, reason }));
+          return;
+        }
+        this.store.setIndexState({
+          fingerprint: descriptor.fingerprint,
+          provider_id: descriptor.id,
+          model: descriptor.model,
+          dimensions: descriptor.dimensions,
+          chunk_strategy: CHUNK_STRATEGY.id,
+          status: 'failed',
+          corpus_version: version,
+          failure_reason: reason,
+        });
       });
       if (error instanceof AtlasError) throw error;
       throw new AtlasError('EMBEDDING_FAILED', `embedding failed during import: ${reason}`);

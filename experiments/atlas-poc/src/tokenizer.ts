@@ -10,10 +10,10 @@ const TOKEN_PATTERN = /[a-z0-9]+(?:[._-][a-z0-9]+)*|[\u3400-\u4dbf\u4e00-\u9fff\
  * classic CJK bigram scheme: a CJK run becomes overlapping two-character
  * tokens (single character runs stay as-is), and Latin/number runs stay as
  * word tokens. The same tokenizer is applied to FTS5 storage/query and to
- * the Orama index so the engine comparison is not contaminated by differing
- * tokenization.
+ * the Orama index. FTS5 unicode61 can additionally split punctuation-joined
+ * Latin tokens; exact lexical token parity is not guaranteed.
  *
- * Token sets are deduplicated so both engines see the same bag of tokens.
+ * The input token sets are deduplicated before engine-specific tokenization.
  * Known limitation: single-character Chinese queries and non-contiguous
  * phrase matching are weaker than a dictionary/ICU segmenter.
  */
