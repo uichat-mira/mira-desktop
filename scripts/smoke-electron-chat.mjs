@@ -12,9 +12,11 @@ import { smokeChujieHandoff } from "./smoke-chujie-handoff-flow.mjs";
 import { smokeBrowserSettings } from "./smoke-browser-settings-flow.mjs";
 import { smokeChujiePolicy } from "./smoke-chujie-policy-flow.mjs";
 import { smokeDurableFixture } from "./smoke-durable-fixture-flow.mjs";
+import { smokeDurableReal } from "./smoke-durable-real-flow.mjs";
 import { smokeDurableRestart } from "./smoke-durable-restart-flow.mjs";
 const durableRestart=process.argv.includes("--durable-restart");
-const durableFixture=durableRestart||process.argv.includes("--durable-fixture");
+const durableReal=process.argv.includes("--durable-real");
+const durableFixture=durableRestart||durableReal||process.argv.includes("--durable-fixture");
 const browserPolicy = process.argv.includes("--browser-policy");
 const browserSettings = process.argv.includes("--browser-settings");
 const handoff = process.argv.includes("--chujie-handoff");
@@ -101,6 +103,7 @@ const smokeEnv = {
   UI_CHAT_ATTACHMENTS_DIR: attachmentsDir,
   UI_CHAT_WORKSPACE_ROOT: workspaceRoot,
   ...(durableRestart ? {UI_CHAT_WEBBRIDGE_PIPE:path.join(smokeRoot,"webbridge.sock"),UI_CHAT_ALLOW_BACKEND_REUSE:"0"} : {}),
+  ...(durableReal?{MIRA_USER_SKILLS_ROOT:path.join(smokeRoot,"user-skills")}:{}),
   JWT_SECRET: "macos-electron-chat-smoke-jwt",
   SETTINGS_SECRET: "macos-electron-chat-smoke-settings",
   ...(durableFixture ? { MIRA_AGENT_RUNTIME:"durable" } : {}),
@@ -250,11 +253,14 @@ try {
 
   const launch = () => electron.launch({
     executablePath: electronBinary,
+    timeout: 30000,
     args: [".", `--user-data-dir=${path.join(smokeRoot, "electron-user-data")}`],
     cwd: path.join(repositoryRoot, "electron"),
     env: smokeEnv,
   });
+  console.log(JSON.stringify({phase:"launch",backendPort,desktopPort,smokeRoot}));
   electronApp = await launch();
+  console.log(JSON.stringify({phase:"electron-launched"}));
   electronApp.process().stderr?.on("data", (chunk) => appendLog("electron", chunk));
   const page = await waitForRendererWindow();
   const rendererErrors = [];
@@ -280,7 +286,8 @@ try {
   }
 
   if(durableFixture){
-    await smokeDurableFixture({page,backendOrigin,workspaceRoot,artifactRoot:testArtifactRoot});
+    if(durableReal)await smokeDurableReal({page,backendOrigin,workspaceRoot,artifactRoot:testArtifactRoot});
+    else await smokeDurableFixture({page,backendOrigin,workspaceRoot,artifactRoot:testArtifactRoot});
   }else{
   if (browserPolicy) {
     await smokeChujiePolicy({electronApp,page,backendOrigin});
