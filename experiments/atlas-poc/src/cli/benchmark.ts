@@ -5,6 +5,8 @@ import path from 'node:path';
 import { repoRoot, resolveDataDir, SEARCH_LIMITS } from '../config.ts';
 import { CachedEmbeddingProvider, DeterministicEmbeddingProvider, createEmbeddingFromEnv, sha256Hex } from '../embeddings.ts';
 import { AtlasStore } from '../store.ts';
+import { chunkText } from '../chunker.ts';
+import { RecordedEmbeddingProvider } from './recorded-embeddings.ts';
 import { loadCorpus, loadQueries, seedCorpus, type QueryFixture } from '../fixtures.ts';
 import { openRuntime, type LexicalEngine } from '../runtime.ts';
 import type { SearchMode, SearchScope } from '../service.ts';
@@ -117,16 +119,21 @@ function fileBytes(file: string): number {
 
 const REPEATS = Number(process.env.ATLAS_BENCH_REPEATS ?? '4');
 if (!Number.isInteger(REPEATS) || REPEATS < 1 || REPEATS > 20) throw new Error('ATLAS_BENCH_REPEATS must be in 1..20');
-const real = process.env.ATLAS_BENCH_REAL === '1';
-const baseProvider = real ? createEmbeddingFromEnv() : new DeterministicEmbeddingProvider(Number(process.env.ATLAS_BENCH_DIM ?? '256'));
+const live = process.env.ATLAS_BENCH_REAL === '1';
+const recordedFile = process.env.ATLAS_BENCH_RECORDED_FILE;
+if (live && recordedFile) throw new Error('live and recorded benchmarks are mutually exclusive');
+const corpus = loadCorpus();
+const queries = loadQueries().queries;
+const recorded = recordedFile ? new RecordedEmbeddingProvider(recordedFile,
+  [...corpus.documents.flatMap(doc => chunkText(doc.content).map(chunk => chunk.text)), ...queries.map(query => query.query)]) : null;
+const real = live || recorded !== null;
+const baseProvider = recorded ?? (live ? createEmbeddingFromEnv() : new DeterministicEmbeddingProvider(Number(process.env.ATLAS_BENCH_DIM ?? '256')));
 if (real && baseProvider.descriptor.id === 'deterministic') throw new Error('ATLAS_BENCH_REAL=1 requires an explicitly configured real embedding provider');
 const DIMENSIONS = baseProvider.descriptor.dimensions;
 const engines: LexicalEngine[] = ['fts5', 'orama'];
 const layouts: VectorLayout[] = ['shared', 'per-collection'];
 const modess: SearchMode[] = ['hybrid', 'lexical', 'vector'];
 
-const corpus = loadCorpus();
-const queries = loadQueries().queries;
 const benchmarkDir = path.join(resolveDataDir(), real ? 'benchmark-real-' + sha256Hex(baseProvider.descriptor.fingerprint).slice(0, 12) : 'benchmark');
 resetDir(benchmarkDir);
 // Share the exact returned real vectors across all four comparisons. Each
@@ -382,6 +389,8 @@ const evidence = {
     embeddingProvider: real ? baseProvider.descriptor.id + '/' + baseProvider.descriptor.model + ' (real model on synthetic fixtures)' : 'deterministic/hash-token-v1 (synthetic; NOT a real model quality claim)',
     embeddingFingerprint: baseProvider.descriptor.fingerprint,
     sharedRealVectors: real,
+    embeddingExecution: recorded ? 'recorded-provider-vectors' : live ? 'live-provider' : 'deterministic',
+    collectionEvidence: recorded?.collectionEvidence ?? null,
     embeddingDimensions: DIMENSIONS,
     chunkStrategy: 'sentence-window-v1 max=240 overlap=48',
     fusion: 'RRF k=60',
@@ -398,9 +407,11 @@ const evidence = {
   integrity: results.integrity,
   cost: {
     currency: null,
-    basis: real ? 'Real provider request and text counts; actual billing and token charges require provider usage evidence.' : 'Deterministic fixture run; no external requests or model charge.',
-    actualExternalRequests: real ? baseProvider.stats.providerRequests : 0,
-    actualExternalTexts: real ? baseProvider.stats.textsSent : 0,
+    basis: recorded ? 'Real vectors collected separately via authorized Cloudflare connector; local benchmark performs no external requests. Actual billing not available.' : live ? 'Real provider request and text counts; actual billing and token charges require provider usage evidence.' : 'Deterministic fixture run; no external requests or model charge.',
+    actualExternalRequests: live ? baseProvider.stats.providerRequests : 0,
+    actualExternalTexts: live ? baseProvider.stats.textsSent : 0,
+    recordedCollectionRequests: recorded?.collectionEvidence.requests ?? 0,
+    recordedCollectionTexts: recorded?.collectionEvidence.texts ?? 0,
     warmProviderRequests: results.configs.reduce(
       (sum, config) => sum + config.perQuery.reduce((inner, run) => inner + run.providerRequests, 0),
       0,
@@ -424,7 +435,8 @@ lines.push(`- generated: ${startedAt}`);
 lines.push(`- baseline sha: ${evidence.baseline.sha}`);
 lines.push(`- node: ${evidence.baseline.node}; sqlite: ${sqliteVersion.v}; sqlite-vec: ${sqliteVersion.vec}`);
 lines.push('- embedding: ' + evidence.setup.embeddingProvider);
-lines.push('- external embedding requests: ' + evidence.cost.actualExternalRequests + '; texts: ' + evidence.cost.actualExternalTexts);
+lines.push('- external embedding requests during benchmark: ' + evidence.cost.actualExternalRequests + '; texts: ' + evidence.cost.actualExternalTexts);
+if (recorded) lines.push('- recorded Cloudflare batches: ' + recorded.collectionEvidence.requests + '; texts: ' + recorded.collectionEvidence.texts + '; local timings exclude cloud inference');
 lines.push('- rerank: not configured; generation calls: 0');
 lines.push('');
 lines.push('| engine | layout | mode | R@5 | R@10 | nDCG@5 | nDCG@10 | P50 ms | P95 ms |');

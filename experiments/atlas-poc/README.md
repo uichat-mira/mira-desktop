@@ -164,3 +164,7 @@ The default benchmark is offline and never sends external requests.
   behavior or production resource budgets.
 - QMD was not installed; see the report for the reference-only comparison.
 - macOS/Windows runs, packaging cost, and rerank are out of scope for this card.
+
+### Recorded real-vector benchmark (maintainer verification)
+
+The benchmark accepts `ATLAS_BENCH_RECORDED_FILE=/absolute/path/to/recording.jsonl` instead of `ATLAS_BENCH_REAL=1`. Each JSONL batch contains `model`, `dimensions`, `latencyMs`, `source` (Cloudflare authorized connector), `texts`, and base64 Float32 little-endian `vectors`. Recordings must cover exactly the fixed synthetic chunk/query texts, and are kept in ignored `.test-artifact/atlas-poc/`. Never place secrets or user documents in the recording. This mode validates actual retrieved model vectors with the same retrieval pipeline and local timing methodology; it is **not** live inference or proof of the application's authentication path. The recorded source request counts and timings are reported separately from local benchmark timings. Live and recorded modes are mutually exclusive.
