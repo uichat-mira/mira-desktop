@@ -820,10 +820,21 @@ export class DesktopChatRunDriver implements ChatRunDriver {
         for(const raw of readSseFrames(buffer+"\n\n").frames)await process(raw);
       }finally{await reader.cancel().catch(()=>{});reader.releaseLock();}
     };
+    const reattach=async(id:string)=>{
+      assertSession();
+      const url=base+"/agent/runs/"+encodeURIComponent(id);
+      const response=await fetch(url+"/events",{headers,signal:context.signal});
+      if(response.status!==404)return response;
+      // A missing live subscription after backend restart is distinct from
+      // admission. Recover only the already bound run; never POST chat again.
+      await response.body?.cancel();
+      assertSession();
+      return fetch(url+"/recover",{method:"POST",headers,signal:context.signal,body:"{}"});
+    };
     try{
       // POST is never retried: a disconnected transport does not authorize a
-      // second run. Reattach only to the bound native run via a read-only GET.
-      const response=resume?await fetch(base+"/agent/runs/"+encodeURIComponent(resume.runId)+"/events",{headers,signal:context.signal}):await fetch(getChatApiUrl(),{
+      // second run. GET subscribes; explicit recovery reopens the bound native run.
+      const response=resume?await reattach(resume.runId):await fetch(getChatApiUrl(),{
         method:"POST",headers,signal:context.signal,
         body:JSON.stringify({id:owner.threadId,messageId:context.message.id,agentEnabled:true,runtimeCandidate:"durable",
           messages:toProxyMessages([...context.history,context.message]),requestedToolGroupIds:context.options?.requestedToolGroupIds}),
@@ -832,7 +843,7 @@ export class DesktopChatRunDriver implements ChatRunDriver {
       try{await consume(response);}catch(error){lastError=error;}
       for(let attempt=0;!adapter?.outcome()&&runId&&!context.signal?.aborted&&attempt<3;attempt++){
         assertSession();adapter?.detach();lastApprovalState="";
-        try{await consume(await fetch(base+"/agent/runs/"+encodeURIComponent(runId)+"/events",{headers,signal:context.signal}));}
+        try{await consume(await reattach(runId));}
         catch(error){lastError=error;}
       }
       if(context.signal?.aborted)throw new DOMException("Chat cancelled","AbortError");
