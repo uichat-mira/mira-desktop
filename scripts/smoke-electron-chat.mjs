@@ -11,11 +11,13 @@ import { smokeChujieContinuity } from "./smoke-chujie-continuity-flow.mjs";
 import { smokeChujieHandoff } from "./smoke-chujie-handoff-flow.mjs";
 import { smokeBrowserSettings } from "./smoke-browser-settings-flow.mjs";
 import { smokeChujiePolicy } from "./smoke-chujie-policy-flow.mjs";
+import { smokeDurableFixture } from "./smoke-durable-fixture-flow.mjs";
+const durableFixture=process.argv.includes("--durable-fixture");
 const browserPolicy = process.argv.includes("--browser-policy");
 const browserSettings = process.argv.includes("--browser-settings");
 const handoff = process.argv.includes("--chujie-handoff");
 const continuity = process.argv.includes("--chujie-continuity");
-const observe = process.argv.includes("--chujie-observe") || continuity || handoff || browserSettings || browserPolicy;
+const observe = durableFixture || process.argv.includes("--chujie-observe") || continuity || handoff || browserSettings || browserPolicy;
 
 if (!["darwin", "win32"].includes(process.platform)) {
   throw new Error("Electron Chat smoke requires macOS or Windows");
@@ -98,6 +100,7 @@ const smokeEnv = {
   UI_CHAT_WORKSPACE_ROOT: workspaceRoot,
   JWT_SECRET: "macos-electron-chat-smoke-jwt",
   SETTINGS_SECRET: "macos-electron-chat-smoke-settings",
+  ...(durableFixture ? { MIRA_DEBUG_DURABLE_CHAT:"1",VITE_MIRA_DEBUG_DURABLE_CHAT:"1" } : {}),
   ...(observe ? { UI_CHAT_DEV_OWN_BACKEND:"1", UI_CHAT_DEV_NODE_BINARY:process.execPath, DATABASE_URL:"file:"+path.join(databaseDir,"uichat-rag-test.db") } : {}),
 };
 
@@ -255,6 +258,9 @@ try {
     throw new Error(`Unexpected desktop runtime: ${JSON.stringify(runtime)}`);
   }
 
+  if(durableFixture){
+    await smokeDurableFixture({page,backendOrigin,workspaceRoot,artifactRoot:testArtifactRoot});
+  }else{
   if (browserPolicy) {
     await smokeChujiePolicy({electronApp,page,backendOrigin});
   } else if (browserSettings) {
@@ -410,6 +416,7 @@ try {
     });
   }
 
+  }
 } catch (error) {
   const logs = Array.from(serviceLogs.entries())
     .map(([name, output]) => `\n--- ${name} ---\n${output}`)

@@ -749,11 +749,18 @@ export class DesktopChatRunDriver implements ChatRunDriver {
 
     await onEvent({ type: "run:finish" });
   }
-  private async runDurableCandidate(context:ChatRunContext,onEvent:(event:ChatRunEvent)=>void|Promise<void>,session:NonNullable<ReturnType<typeof getSession>>){
+  async reattach(context:{thread:ChatThread;assistant:ChatMessage;signal:AbortSignal},onEvent:(event:ChatRunEvent)=>void|Promise<void>){
+    const session=getSession();
+    const agent=context.assistant.metadata?.agent as {runtime?:string;runId?:string}|undefined;
+    const user=context.thread.messages.find(m=>m.id===context.assistant.parentId&&m.role==="user");
+    if(!session||agent?.runtime!=="durable"||!agent.runId||!user)throw Error("Invalid Durable reattachment");
+    return this.runDurableCandidate({thread:context.thread,message:user,history:[],signal:context.signal},onEvent,session,{runId:agent.runId,messageId:context.assistant.id});
+  }
+  private async runDurableCandidate(context:ChatRunContext,onEvent:(event:ChatRunEvent)=>void|Promise<void>,session:NonNullable<ReturnType<typeof getSession>>,resume?:{runId:string;messageId:string}){
     const headers={Authorization:"Bearer "+session.token,"Content-Type":"application/json"};
     const owner={userId:session.user.id,threadId:context.thread.id};
-    let runId:string|undefined,messageId:string|undefined;
-    let adapter:ReturnType<typeof createDurablePublicAdapter>|undefined;
+    let runId=resume?.runId,messageId=resume?.messageId;
+    let adapter=runId?createDurablePublicAdapter({...owner,runId}):undefined;
     let lastApprovalState="";
     const base=getApiBaseUrl();
     const assertSession=()=>{
@@ -816,7 +823,7 @@ export class DesktopChatRunDriver implements ChatRunDriver {
     try{
       // POST is never retried: a disconnected transport does not authorize a
       // second run. Reattach only to the bound native run via a read-only GET.
-      const response=await fetch(getChatApiUrl(),{
+      const response=resume?await fetch(base+"/agent/runs/"+encodeURIComponent(resume.runId)+"/events",{headers,signal:context.signal}):await fetch(getChatApiUrl(),{
         method:"POST",headers,signal:context.signal,
         body:JSON.stringify({id:owner.threadId,messageId:context.message.id,agentEnabled:true,runtimeCandidate:"durable",
           messages:toProxyMessages([...context.history,context.message]),requestedToolGroupIds:context.options?.requestedToolGroupIds}),

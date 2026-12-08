@@ -2275,3 +2275,53 @@ test("uchat runtime forwards per-send agentEnabled to the run driver", async () 
 
   assert.deepEqual(capturedOptions, { agentEnabled: true });
 });
+
+test("hydration attaches the existing Durable run once and does not resubmit on thread switches",async()=>{
+  const createdAt="2026-12-08T00:00:00Z";
+  const user:ChatMessage={id:"durable-user",threadId:"thread-1",role:"user",parentId:null,parts:[{type:"text",text:"Inspect the note."}],status:"complete",createdAt};
+  const assistant:ChatMessage={id:"durable-assistant",threadId:"thread-1",role:"assistant",parentId:user.id,parts:[{type:"text",id:"entry:3:0",text:"Checking."}],status:"streaming",createdAt,
+    metadata:{agent:{runtime:"durable",runId:"durable-run",status:"running"}}};
+  const final:ChatMessage={...assistant,parts:[{type:"text",id:"entry:9:0",text:"Finished."}],status:"complete",metadata:{agent:{runtime:"durable",runId:"durable-run",status:"completed"}}};
+  let settled=false,subscriptions=0,submissions=0;
+  let finish!:()=>void;
+  const gate=new Promise<void>(resolve=>{finish=resolve;});
+  const runtime=new ChatRuntime({repository:createRepositoryStub({
+    summaries:[createThreadSummary(),createThreadSummary({id:"thread-2",title:"Other"})],
+    getThreadImpl:id=>createThread({id,messages:id==="thread-1"?[user,settled?final:assistant]:[]}),
+  }),runDriver:{
+    async run(){submissions++;throw Error("Existing run must not be submitted again");},
+    async reattach(context,onEvent){
+      subscriptions++;
+      assert.equal(context.assistant.id,assistant.id);
+      assert.equal(context.thread.id,"thread-1");
+      await onEvent({type:"message:replace",parts:[{type:"text",id:"entry:3:0",text:"Checking."}]});
+      await gate;
+      settled=true;
+      await onEvent({type:"message:replace",parts:final.parts});
+      await onEvent({type:"message:metadata",metadata:final.metadata!});
+      await onEvent({type:"message:finish"});
+      await onEvent({type:"run:finish"});
+    }
+  }});
+  await runtime.loadThreads();
+  await runtime.selectThread("thread-1");
+  assert.equal(runtime.getState().runStatus.type,"running");
+  assert.equal(runtime.getState().activeRunThreadId,"thread-1");
+  await runtime.selectThread("thread-2");
+  assert.equal(runtime.getState().activeThreadId,"thread-2");
+  assert.equal(runtime.getState().activeRunThreadId,"thread-1");
+  await runtime.selectThread("thread-1");
+  assert.equal(subscriptions,1);
+  assert.equal(submissions,0);
+  finish();
+  await new Promise(r=>setTimeout(r,0));
+  assert.equal(runtime.getState().runStatus.type,"idle");
+  const persisted=runtime.getState().threads.find(t=>t.id==="thread-1")?.messages;
+  assert.deepEqual(persisted?.map(m=>m.id),[user.id,final.id]);
+  assert.deepEqual(persisted?.[0].parts,user.parts);
+  assert.equal(persisted?.[0].status,user.status);
+  assert.deepEqual(persisted?.[1],final);
+  assert.equal(runtime.getState().threads.find(t=>t.id==="thread-2")?.messages.length,0);
+  await runtime.selectThread("thread-1");
+  assert.equal(subscriptions,1);
+});

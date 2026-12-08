@@ -99,7 +99,7 @@ data
 
 候选 SSE 先绑定服务端 Run/Thread/Message 身份，断流只通过已认证的 GET /agent/runs/:runId/events 重新订阅，不重复 POST。已终结的 Run 从原有消息 partsJson 读取安全快照；审批和取消使用原有 Agent API，转交精确的 native handle，不调用旧恢复器。原生提交前的文本末尾 ASCII 词片段暂缓公开，已知凭据格式过滤回归通过；不承诺识别任意未标记正文中的秘密。原生候选与应用消息投影仍分别拥有执行与展示真相。
 
-当前已通过真实 Durable + 确定性模型的直接 transport/审批/持久化联调与 DOM 顺序测试。真实 Electron/模型、完整 HTTP 路由、应用刷新后的自动重订阅及独立进程恢复尚未验收；不可视为正式切换完成。Activity 视觉设计留给 086。
+当前已通过真实 Durable + 确定性模型的 transport/审批/持久化联调与 DOM 顺序测试。Mac Electron 使用显式 loopback 模型 fixture 走实际 HTTP/SSE、真实 read、切 Thread、运行中刷新及原 Run 自动重订阅，历史读回一致且没有重复 POST。另在同一候选代码上验证真实模型 Main/Child/Skill 与原生事件出口。两项证据分别成立，并非真实模型与 Electron 联合纵切；真实模型自主工具前发言、Electron 取消/审批联合场景、独立进程恢复仍需在 087 默认切换验收前核实。候选保持显式启用，Activity 视觉设计留给 086。
 
 ### 持久化边界
 

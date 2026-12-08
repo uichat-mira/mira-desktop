@@ -280,6 +280,8 @@ export interface ChatRunContext {
 // ChatRunDriver is the assistant execution boundary. It can be implemented by
 // SSE, WebSocket, polling, local mocks, or any future transport.
 export interface ChatRunDriver {
+  /** Optional read-only subscription to an already admitted assistant run. */
+  reattach?(context:{thread:ChatThread;assistant:ChatMessage;signal:AbortSignal},onEvent:(event:ChatRunEvent)=>void|Promise<void>):Promise<void>;
   run(
     context: ChatRunContext,
     onEvent: (event: ChatRunEvent) => void | Promise<void>,
