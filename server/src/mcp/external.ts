@@ -1381,7 +1381,8 @@ const registerProjectedTool = (
         content:safe.content.map(block=>({...block})),
         isError:safe.isError===true,
         structuredContent:{type:"external_mcp",serverId:server.id,remoteToolName:tool.name,
-          invocationStatus:"completed",recoveryOccurred,result:safe},
+          invocationStatus:"completed",recoveryOccurred,result:{...safe,content:safe.content.map(block=>
+            block.type==="image"?{type:"image",mimeType:block.mimeType,omittedFromStructuredResult:true}:block)}},
       };
     },
   };

@@ -189,9 +189,11 @@ export async function openPreparedDurableMain(
       const delegation=options.child&&binding.childModel?createDurableDelegation({
         parent:state,registry,model:binding.childModel,maxTurns:options.maxTurns,durableApproval:Boolean(options.approval),catalog,budget,
         parentAllows:id=>activeGovernance?.allowed(id)===true,
+        parentVision:binding.sourceModel.input.includes("image"),
+        childVision:binding.models.getModel(binding.childModel.provider,binding.childModel.modelId)?.input.includes("image")===true,
       }):undefined;
       const governance=createDurableGovernance(state,input.onExecutionNode,Boolean(options.approval),originalOffered,registry,
-        {delegation:delegation?.tool,skillScope:catalog?.scope,sections,budget,fingerprints});
+        {delegation:delegation?.tool,skillScope:catalog?.scope,sections,budget,fingerprints,vision:binding.sourceModel.input.includes("image")});
       activeGovernance=governance;
       if(options.approval==="resume"){
         if(entries.some(isUncertainToolResult))governance.stop();
