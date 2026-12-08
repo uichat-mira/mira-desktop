@@ -1,7 +1,12 @@
 import { randomUUID } from 'node:crypto';
 import fs from 'node:fs';
 import { AtlasError } from './errors.ts';
-import { SUPPORTED_MEDIA_TYPES, type SupportedMediaType } from './config.ts';
+import {
+  SUPPORTED_MEDIA_TYPES,
+  UNCATEGORIZED_COLLECTION,
+  isUncategorizedCollectionId,
+  type SupportedMediaType,
+} from './config.ts';
 import type { AtlasDatabase } from './db.ts';
 import { sha256Hex, embeddingDescriptorSchema, type EmbeddingDescriptor } from './embeddings.ts';
 import { compile, obj, str } from '@earendil-works/pi-schema';
@@ -454,6 +459,12 @@ export class AtlasStore {
   }): CollectionRecord {
     const id = input.id ? requireText(input.id, 'collection id') : randomUUID();
     const name = requireText(input.name, 'collection name');
+    if (isUncategorizedCollectionId(id) && name !== UNCATEGORIZED_COLLECTION.name) {
+      throw new AtlasError('CONFLICT', 'the uncategorized collection name is fixed', { collectionId: id });
+    }
+    if (!isUncategorizedCollectionId(id) && name === UNCATEGORIZED_COLLECTION.name) {
+      throw new AtlasError('CONFLICT', 'the uncategorized collection name is reserved', { name });
+    }
     const tags = input.tags ?? [];
     if (tags.some((tag) => typeof tag !== 'string')) {
       throw new AtlasError('INVALID_ARGUMENT', 'collection tags must be strings');
@@ -481,6 +492,17 @@ export class AtlasStore {
   ): CollectionRecord {
     const existing = this.requireCollection(id);
     const name = patch.name === undefined ? existing.name : requireText(patch.name, 'collection name');
+    if (isUncategorizedCollectionId(id)) {
+      if (name !== UNCATEGORIZED_COLLECTION.name) {
+        throw new AtlasError('CONFLICT', 'the uncategorized collection cannot be renamed', { collectionId: id });
+      }
+      if (patch.status !== undefined && patch.status !== 'active') {
+        throw new AtlasError('CONFLICT', 'the uncategorized collection cannot be disabled', { collectionId: id });
+      }
+    }
+    if (!isUncategorizedCollectionId(id) && name === UNCATEGORIZED_COLLECTION.name) {
+      throw new AtlasError('CONFLICT', 'the uncategorized collection name is reserved', { name });
+    }
     const description = patch.description ?? existing.description;
     const tags = patch.tags ?? existing.tags;
     if (tags.some((tag) => typeof tag !== 'string')) {
@@ -512,6 +534,9 @@ export class AtlasStore {
       throw new AtlasError('INVALID_ARGUMENT', 'invalid collection status');
     }
     const existing = this.requireCollection(id);
+    if (isUncategorizedCollectionId(id) && status !== 'active') {
+      throw new AtlasError('CONFLICT', 'the uncategorized collection cannot be disabled', { collectionId: id });
+    }
     if (existing.status === status) return existing;
     this.database.db
       .prepare('UPDATE collections SET status = ?, updated_at = ? WHERE id = ?')
@@ -522,6 +547,9 @@ export class AtlasStore {
 
   deleteCollection(id: string): void {
     this.requireCollection(id);
+    if (isUncategorizedCollectionId(id)) {
+      throw new AtlasError('CONFLICT', 'the uncategorized collection cannot be deleted', { collectionId: id });
+    }
     const count = this.countDocuments(id);
     const live = this.database.db
       .prepare("SELECT COUNT(*) AS count FROM documents WHERE collection_id = ? AND status != 'deleted'")
@@ -548,6 +576,50 @@ export class AtlasStore {
   requireCollection(id: string): CollectionRecord {
     const collection = this.getCollection(requireText(id, 'collection id'));
     if (!collection) throw new AtlasError('NOT_FOUND', 'collection not found', { collectionId: id });
+    return collection;
+  }
+
+  /**
+   * Idempotently create the management-only uncategorized collection.
+   *
+   * The stable id makes concurrent imports land in one collection without a
+   * second lookup key. A user collection that already owns the reserved name
+   * is not adopted or renamed; the conflict is surfaced instead.
+   */
+  ensureUncategorizedCollection(): CollectionRecord {
+    const timestamp = now();
+    const existing = this.getCollection(UNCATEGORIZED_COLLECTION.id);
+    if (!existing) {
+      try {
+        this.database.db
+          .prepare(
+            `INSERT INTO collections(id, name, description, tags, status, created_at, updated_at)
+             VALUES (?, ?, '', '[]', 'active', ?, ?)`,
+          )
+          .run(UNCATEGORIZED_COLLECTION.id, UNCATEGORIZED_COLLECTION.name, timestamp, timestamp);
+      } catch (error) {
+        if (String(error).includes('UNIQUE')) {
+          throw new AtlasError('CONFLICT', 'the uncategorized collection name is already in use', {
+            collectionId: UNCATEGORIZED_COLLECTION.id,
+          });
+        }
+        throw error;
+      }
+    }
+    const collection = this.requireCollection(UNCATEGORIZED_COLLECTION.id);
+    if (collection.name !== UNCATEGORIZED_COLLECTION.name) {
+      throw new AtlasError('DATA_INTEGRITY', 'the uncategorized collection has an unexpected name', {
+        collectionId: collection.id,
+      });
+    }
+    if (collection.status !== 'active') {
+      // Older databases may have disabled it before protection existed.
+      this.database.db
+        .prepare("UPDATE collections SET status = 'active', updated_at = ? WHERE id = ?")
+        .run(timestamp, collection.id);
+      this.bumpCorpusVersion();
+      return this.requireCollection(collection.id);
+    }
     return collection;
   }
 
@@ -1255,25 +1327,18 @@ export class AtlasStore {
     }
   }
 
-  stats(): {
-    database: { databaseId: string; schemaVersion: number; sqliteVersion: string; sizeBytes: number; integrity: string };
-    corpusVersion: number;
-    indexTarget: ReturnType<AtlasStore['getIndexTarget']>;
-    collections: { total: number; active: number; disabled: number };
-    documents: { active: number; disabled: number; deleted: number; pending: number; indexed: number };
-    activeGeneration: {
-      id: string;
-      fingerprint: string;
-      model: string;
-      dimensions: number;
-      chunkStrategy: string;
-      corpusVersion: number;
-      createdAt: string;
-      chunks: number;
-      stale: boolean;
-    } | null;
-    jobs: { queued: number; dispatched: number; succeeded: number; failed: number };
-  } {
+  /** Full diagnostic snapshot. `integrityCheck` is expensive; callers should
+   * use `statusSnapshot()` for frequent status reads. */
+  stats() {
+    return this.statsPayload(this.integrityCheck());
+  }
+
+  /** Lightweight status snapshot without a synchronous integrity check. */
+  statusSnapshot() {
+    return this.statsPayload(null);
+  }
+
+  private statsPayload(integrity: string | null) {
     const count = (sql: string, ...args: string[]): number =>
       Number((this.database.db.prepare(sql).get(...args) as { count: number }).count);
     const generation = this.getActiveGeneration();
@@ -1284,7 +1349,7 @@ export class AtlasStore {
       database: {
         ...this.dbVersion,
         sizeBytes: this.databaseSizeBytes(),
-        integrity: this.integrityCheck(),
+        integrity,
       },
       corpusVersion: this.corpusVersion(),
       indexTarget: this.getIndexTarget(),

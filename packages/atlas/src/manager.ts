@@ -7,6 +7,7 @@ import type {
   DocumentMutationResult,
   DocumentRecord,
   DocumentVersionRecord,
+  DocumentIndexStatus,
   IndexGeneration,
   IndexJob,
   EmbeddingReceipt,
@@ -27,6 +28,35 @@ export interface DocumentMutationOutcome {
   created: boolean;
   contentChanged: boolean;
   job: IndexJob | null;
+}
+
+/** Management list shape. Deliberately excludes content and normalizedText. */
+export interface DocumentSummary {
+  id: string;
+  collectionId: string;
+  title: string;
+  sourcePath: string;
+  mediaType: DocumentRecord['mediaType'];
+  contentVersion: number;
+  status: DocumentRecord['status'];
+  createdAt: string;
+  updatedAt: string;
+  indexStatus: DocumentIndexStatus;
+}
+
+export interface DocumentVersionSummary {
+  version: number;
+  contentHash: string;
+  sourcePath: string;
+  mediaType: DocumentRecord['mediaType'];
+  createdAt: string;
+  chars: number;
+}
+
+export interface DocumentDetail {
+  document: DocumentRecord;
+  indexStatus: DocumentIndexStatus;
+  versions: DocumentVersionSummary[];
 }
 
 export interface PublicationResult {
@@ -87,6 +117,11 @@ export class AtlasManager {
   }
 
   // Collections -----------------------------------------------------------
+
+  /** Idempotent management bootstrap; safe to call on every startup. */
+  ensureUncategorizedCollection(): CollectionRecord {
+    return this.store.write(() => this.store.ensureUncategorizedCollection());
+  }
 
   createCollection(input: {
     id?: string;
@@ -150,8 +185,24 @@ export class AtlasManager {
   editDocument(
     id: string,
     patch: { title?: string; sourcePath?: string; mediaType?: string; content?: string },
+    options: { expectedVersion?: number } = {},
   ): DocumentMutationOutcome {
     return this.store.write(() => {
+      if (options.expectedVersion !== undefined) {
+        // The read and the write share this transaction: a concurrent source
+        // version cannot slip between the optimistic check and the update.
+        const current = this.store.getDocument(id);
+        if (!current || current.status === 'deleted') {
+          throw new AtlasError('NOT_FOUND', 'document not found', { documentId: id });
+        }
+        if (current.contentVersion !== options.expectedVersion) {
+          throw new AtlasError('SOURCE_CHANGED', 'document version changed; reload before editing', {
+            documentId: id,
+            expectedVersion: options.expectedVersion,
+            currentVersion: current.contentVersion,
+          });
+        }
+      }
       const result = this.store.updateDocument(id, patch);
       const job = result.contentChanged ? this.enqueueInCurrentTransaction() : null;
       return { ...result, job };
@@ -180,7 +231,7 @@ export class AtlasManager {
   }
 
   listDocuments(options: { collectionId?: string; includeDeleted?: boolean } = {}): Array<
-    DocumentRecord & { indexStatus: ReturnType<AtlasStore['documentIndexStatus']> }
+    DocumentRecord & { indexStatus: DocumentIndexStatus }
   > {
     return this.store.read(() =>
       this.store.listDocuments(options).map((document) => ({
@@ -188,6 +239,63 @@ export class AtlasManager {
         indexStatus: this.store.documentIndexStatus(document),
       })),
     );
+  }
+
+  /** Lightweight management list: never returns source content. */
+  listDocumentSummaries(options: { collectionId?: string; includeDeleted?: boolean } = {}): DocumentSummary[] {
+    return this.store.read(() =>
+      this.store.listDocuments(options).map((document) => ({
+        id: document.id,
+        collectionId: document.collectionId,
+        title: document.title,
+        sourcePath: document.sourcePath,
+        mediaType: document.mediaType,
+        contentVersion: document.contentVersion,
+        status: document.status,
+        createdAt: document.createdAt,
+        updatedAt: document.updatedAt,
+        indexStatus: this.store.documentIndexStatus(document),
+      })),
+    );
+  }
+
+  /**
+   * On-demand management detail. Disabled sources remain readable here, but
+   * tombstones are rejected: deletion is not a recoverable archive.
+   */
+  documentDetail(id: string): DocumentDetail {
+    return this.store.read(() => {
+      const document = this.store.getDocument(id);
+      if (!document || document.status === 'deleted') {
+        throw new AtlasError('NOT_FOUND', 'document not found', { documentId: id });
+      }
+      return {
+        document,
+        indexStatus: this.store.documentIndexStatus(document),
+        versions: this.store.documentVersions(id).map((version) => ({
+          version: version.version,
+          contentHash: version.contentHash,
+          sourcePath: version.sourcePath,
+          mediaType: version.mediaType,
+          createdAt: version.createdAt,
+          chars: version.content.length,
+        })),
+      };
+    });
+  }
+
+  documentVersion(id: string, version: number): DocumentVersionRecord {
+    return this.store.read(() => {
+      const document = this.store.getDocument(id);
+      if (!document || document.status === 'deleted') {
+        throw new AtlasError('NOT_FOUND', 'document not found', { documentId: id });
+      }
+      const record = this.store.getDocumentVersion(id, version);
+      if (!record) {
+        throw new AtlasError('NOT_FOUND', 'document version not found', { documentId: id, version });
+      }
+      return record;
+    });
   }
 
   documentVersions(id: string): DocumentVersionRecord[] {
@@ -236,7 +344,9 @@ export class AtlasManager {
     return inspectNativeTasks(this.store,jobs);
   }
 
-  indexStatus(): ReturnType<AtlasStore['stats']> & { recentJobs: IndexJob[] } {
-    return { ...this.store.stats(), recentJobs: this.store.listJobs({ limit: 20 }) };
+  /** Status for UI polling. Integrity checks are opt-in, not a heartbeat. */
+  indexStatus(includeIntegrity = false): ReturnType<AtlasStore['stats']> & { recentJobs: IndexJob[] } {
+    const stats = includeIntegrity ? this.store.stats() : this.store.statusSnapshot();
+    return { ...stats, recentJobs: this.store.listJobs({ limit: 20 }) };
   }
 }

@@ -34,3 +34,25 @@ Test-only deterministic vectors are not semantic quality evidence.
 - Independent stdio MCP retains its own explicit environment/authorization contract; no Desktop credentials exported.
 
 Evidence: Mac Node 26.13.1, real SQLite/Durable, both provider wire adapters with only the HTTP boundary stubbed. 8 model-config tests + 7 host tests passed. Final targeted typecheck passed; full root check passed before the final malformed-body redaction hardening, which was then covered by targeted tests/typecheck. Isolated source Backend twice started, authenticated via real local login, saved encrypted settings, refused unauthorized connection test (503), preserved grant across restart, and exited 0. Captured logs contained no test credential. No real paid cloud calls, actual Electron package, or user documents were used. No semantic retrieval-quality claim.
+
+## Management HTTP bridge (04B.1-C)
+
+`server/src/atlas/admin-service.ts` and `admin-routes.ts` expose the documented
+management contract in [ATLAS-04B-management-api.md](ATLAS-04B-management-api.md):
+collections including disabled/system uncategorized protection, lightweight
+document lists with on-demand detail/version reads, user-provided MD/TXT and
+paste/create imports with explicit identity/limits and per-item receipts,
+atomic `expectedVersion` edits, Reader-delegated search/read, and lightweight
+index status plus explicit rebuild/resume/cancel/retry. All routes reuse the
+fresh local-login authority and sanitize errors/malformed bodies. The existing
+Host, Manager, Reader, Durable driver and model settings were not semantically
+changed; only `AtlasStore` status snapshots, Manager management helpers and the
+miniature route registration in `server/src/index.ts` were added.
+
+Evidence: real temporary SQLite plus Manager/Reader/Durable; test provider only
+(no cloud calls, no real documents). New package management tests and five
+server HTTP tests cover concurrent uncategorized imports, system protection,
+non-empty deletion, no-model operation, partial import failures, atomic version
+conflicts, disabled/deleted source isolation, same-database search/continuation
+fencing, native/business index receipts, retry, auth rejection and secret-free
+malformed bodies. See the final task report for exact commands and counts.
