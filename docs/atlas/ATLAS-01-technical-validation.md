@@ -1,7 +1,7 @@
 ---
 status: poc
 owner: Atlas
-last_verified: 2026-12-07
+last_verified: 2026-12-08
 layer: raw-source
 module: Atlas
 feature: LocalKnowledgeMCP
@@ -14,8 +14,8 @@ related:
 
 # ATLAS-01 独立 MCP 检索技术验证报告
 
-状态：**实验候选，未验收**。本报告记录 Worker 在隔离 POC 中实际执行过的证据。
-真实 Embedding、维护者 Mac 实测、rerank、打包与规模验证尚未完成，不能据此关闭
+状态：**实验候选，未验收**。本报告记录 Worker 原始证据与维护者 Mac 接管后的复测。
+真实 Embedding、rerank、Windows 运行、打包与规模验证尚未完成，不能据此关闭
 ATLAS-01，也不能把其中任何合成指标解释为真实模型质量。
 
 ## 1. 结论摘要
@@ -31,7 +31,7 @@ ATLAS-01，也不能把其中任何合成指标解释为真实模型质量。
 - 同一切片、token、向量和查询下对比 `SQLite + sqlite-vec + FTS5` 与
   `SQLite + sqlite-vec + Orama`，记录 Recall@k、nDCG@k、P50/P95、构建耗时与占用。
 - 共享/分集合物理索引与候选过滤时机（prefilter / postfilter）均有可重复数据。
-- 同 fingerprint 同文本的查询向量只调用一次模型，并跨进程重启复用缓存；检索
+- 单次查询同 fingerprint 只生成一次查询向量，后续缓存命中跨进程重启复用；不同进程并发冷缓存仍可能重复请求；检索
   元数据显式标记 `rerank: not_configured`、`generation.calls = 0`。
 - 两个 MCP 客户端进程 + 一个独立管理写入进程共享同一数据库；写入后两个客户端
   都可见；重启后新数据仍可见；写入进程被 `SIGKILL` 后部分写入回滚，数据库
@@ -39,11 +39,11 @@ ATLAS-01，也不能把其中任何合成指标解释为真实模型质量。
 - 模型指纹 / 语料版本不匹配时明确报错（`INDEX_FINGERPRINT_MISMATCH` /
   `INDEX_STALE`），不会把失效索引冒充为有效结果。
 
-尚未证明（详见第 10 节）：
+尚未证明（详见第 12 节）：
 
 - 未执行任何真实 Cloudflare / OpenCode Embedding。Worker 没有获授权凭证，只交付
   可执行 probe 和离线确定性证据。
-- 未执行维护者 Mac 上的真实模型索引/查询、macOS/Windows 运行与打包验证。
+- 维护者 Mac 的确定性 POC 已复测；真实模型索引/查询、Windows 运行与打包仍未验证。
 - 未启用 rerank，未验证生成式调用为零之外的成本事实。
 - 语料仅 12 篇固定合成文档 / 36 个分片 / 13 条查询，不能代表规模、真实资料或
   真实中文语料分布。
@@ -55,7 +55,7 @@ ATLAS-01，也不能把其中任何合成指标解释为真实模型质量。
 | `experiments/atlas-poc/` | 隔离 POC（不在 workspace、不改根构建/CI/依赖），自带 `package.json`、`package-lock.json` |
 | `experiments/atlas-poc/src/` | MCP stdio server/client、SQLite 存储、FTS5/Orama 词法索引、sqlite-vec 向量索引、RRF、Embedding adapter、admin/probe/benchmark CLI |
 | `experiments/atlas-poc/fixtures/` | 固定中英混合语料、查询与相关性标注 |
-| `experiments/atlas-poc/test/` | 15 个自动化测试（协议、scope、指纹、失败、重导入、快照、并发/重启/崩溃） |
+| `experiments/atlas-poc/test/` | 21 个自动化测试（协议、scope、指纹、失败、重导入、快照、并发/重启/崩溃、模型响应合同） |
 | `experiments/atlas-poc/evidence/` | 原始指标 JSON、benchmark 摘要、MCP 调用日志、稳定性证据、probe 输出 |
 | `docs/atlas/ATLAS-01-technical-validation.md` | 本报告 |
 
@@ -103,7 +103,7 @@ POC 数据统一落在仓库根 `.test-artifact/atlas-poc/`（已 git-ignore）�
 - Recall@k = 命中相关分片数 / 全部标注相关分片数，再对查询取均值；
 - nDCG@k 使用标注 grade（2 / 1），`gain = 2^grade - 1`，按查询取均值；
 - P50/P95 为端到端 `atlas_search` 服务耗时（含缓存命中的 embedding lookup、词法、
-  向量、融合和结果组装），每条查询重复 4 次后统计；
+  向量、融合和结果组装），Worker 历史数据先对每条查询的 4 次重复取均值，再计算分位数；Mac 复测修正为所有单次请求耗时的真实分位数；
 - 构建耗时包含切片、Embedding（确定性 provider）和索引写入；
 - 占用为 `wal_checkpoint(TRUNCATE)` 后的 SQLite 主文件大小（Orama 额外记录快照大小）。
 
@@ -134,7 +134,7 @@ POC 数据统一落在仓库根 `.test-artifact/atlas-poc/`（已 git-ignore）�
 
 ## 6. 检索引擎对比（确定性向量）
 
-原始数据：`evidence/benchmark.json`；摘要：`evidence/benchmark-summary.md`。
+以下历史 Worker 数据保留于恢复提交 `e8427c4` 中的 `evidence/benchmark.json` 与摘要；当前文件已更新为 Mac 复测数据（见第 15 节）。
 下表为 `shared` 物理索引布局（每种配置 13 条查询 × 4 次重复）：
 
 | engine | mode | R@5 | R@10 | nDCG@5 | nDCG@10 | P50 ms | P95 ms |
@@ -154,8 +154,8 @@ Hybrid 分语言结果：
 
 观察：
 
-1. 在本语料上 FTS5 的 hybrid Recall@10 与 nDCG@10 略高于 Orama；Orama 的
-   lexical-only nDCG@5 略高，但 hybrid 未超过 FTS5。差异幅度不足以据此锁定最终
+1. 在本语料上 FTS5 的 hybrid Recall@10 与 nDCG@10 略高于 Orama；FTS5 的
+   lexical-only nDCG@5 也较高，但 hybrid 未超过 FTS5。差异幅度不足以据此锁定最终
    引擎。
 2. 两种引擎在中文查询上表现一致，说明统一 CJK bigram token 方案本身可工作；
    英文 hybrid 的 nDCG 偏低来自分片级标注和排序位置，而非零召回。
@@ -205,8 +205,7 @@ P50/P95 有毫秒级波动；P95 在小样本上尤其不稳定（per-collection
 - OpenAI-compatible（OpenCode）provider：`{base}/embeddings`，维度由
   `ATLAS_OPENCODE_EMBED_DIM` 显式声明；请求失败、形状错误、维度不匹配都返回
   `EMBEDDING_FAILED`，无备用 provider、无静默降级；
-- 错误信息过滤已出现的 token 字符串，不记录 Authorization header 或响应体中的敏感
-  内容。
+- Mac 接管后禁止返回远端错误响应体；不记录 Authorization header，OpenAI-compatible 指纹增加 endpoint identity，响应向量按 index 对齐并验证数值及维度。
 
 离线 probe 证据：
 
@@ -226,7 +225,7 @@ npm run probe -- --out evidence/probe-cloudflare.json
 ```
 
 同一组变量可让 `admin seed`、MCP server/client 使用真实向量。切换模型后 fingerprint
-变化，旧索引不会被当作有效索引；需重建并记录新的 probe 输出。
+变化，旧索引不会被当作有效索引。POC 禁止非空库切换模型或物理布局后增量导入；对每种配置使用独立的可丢弃数据库，正式原地重建由 ATLAS-02 决定。
 
 ## 9. 进程生命周期、并发与异常退出
 
@@ -240,7 +239,7 @@ npm run probe -- --out evidence/probe-cloudflare.json
 - 写入进程在 `BEGIN IMMEDIATE` 事务中插入文档后立即 `SIGKILL`：部分文档与分片均
   不可见，`PRAGMA integrity_check = ok`，其他客户端继续检索成功。
 - Orama 版本一致性：每次查询检查 SQLite `corpus_version`；版本不匹配时重建，
-  过期快照不加载（测试断言 `snapshotLoads`）。FTS5 与 chunk 行同事务，无需重建。
+  过期或不同数据库身份的快照不加载（测试断言 `snapshotLoads`）。FTS5 与 chunk 行同事务，无需重建。
 - 导入失败：Embedding 在写事务前执行；失败时记录 `index_state.status = failed`
   与原因，文档/分片不写入（测试断言）。
 
@@ -306,7 +305,7 @@ MCP 只读工具面。不可比之处：本地 GGUF 模型、query expansion、L
 | 真实 Cloudflare BGE-M3 / Qwen3 Embedding | 未执行（无授权凭证） | 模型质量、维度、费用、限流、失败模式未知；最终验收必须补验 |
 | OpenCode Embedding | 未执行（无凭证/entitlement） | 仅实现 adapter 与 probe，未证明可用性 |
 | 维护者 Mac 真实索引/查询 | 未执行 | 本报告不能替代 ATLAS-01 要求的 Mac 真实模型验收 |
-| macOS/Windows POC 运行与打包 | 未执行 | sqlite-vec 二进制、bundled Node、路径与签名成本未知 |
+| macOS/Windows POC 运行与打包 | Mac 确定性运行已通过；Windows/打包未执行 | sqlite-vec 二进制、bundled Node、路径与签名成本未知 |
 | Rerank | 未配置且未模拟 | 无 rerank 质量结论；正式能力需单独验证 |
 | 真实语料与规模 | 未执行（仅 12 篇合成文档） | 召回、延迟、存储、并发结论不能外推到生产 |
 | 中文分词质量 | 仅 bigram 基线 | 单字查询、词典词、专有名词可能弱于 ICU/词典方案 |
@@ -322,9 +321,9 @@ MCP 同时写入时需要明确队列与失败语义；真实云端 Embedding �
 
 ```bash
 cd experiments/atlas-poc
-npm install
+npm ci
 npm run typecheck
-npm test                 # 15 tests
+npm test                 # 21 tests
 npm run benchmark        # 生成 evidence/benchmark.json + benchmark-summary.md
 npm run admin -- seed --reset
 npm run client -- tools
@@ -364,3 +363,25 @@ npm run benchmark  -> exit 0, wrote evidence/benchmark.json
 未运行：`pnpm check`、`pnpm build`、任何桌面/后端/打包/CI 命令。原因是 POC 不在
 workspace、未修改根构建/CI/生产依赖，按 AGENTS.md 不需要也不应触发产品级验证；
 产品侧验证仍由维护者在候选 PR 上执行。
+
+
+## 15. 维护者 Mac 接管及复测（2026-12-08）
+
+- 原 Worker 运行：[47797771094](https://github.com/uichat-mira/mira-desktop/actions/runs/47797771094)，在最后 Web Search 交互时退出失败；候选补丁已保存。SHA256 `2cb65cb41d1e23d832aca552527cc078a8626910fc6e170c13fea2b99929b350` 与运行记录一致，恢复 Git tree `c3aff5f3818eded626a40dbd1b08bf45ea0c697e`，原始候选提交 `e8427c4`。
+
+- 在原生 Issue 关联分支 `feat/580-atlas-poc` 隔离复测。修正 Orama 快照路径/数据库身份、非空库模型或布局不兼容时的导入保护、异步 Embedding 后重新校验 scope 与索引状态、读事务一致性、模型响应索引顺序/数值/错误保密、测试环境与凭证隔离。没有修改产品 workspace、Agent、旧知识库或 CI。
+
+- 代码提交 `f2044825435e24ffedebfaca19ba0d1bf94adce7`，Mac Apple Silicon，Node 26.13.1，SQLite 3.54.1，sqlite-vec 0.1.9；`npm ci --ignore-scripts`（锁文件无 install scripts）成功，`npm run typecheck` 通过，`npm test` 21/21 通过，`npm run benchmark` 成功，四个数据库 integrity_check 均 ok；确定性 probe 256 维，未配置 Cloudflare probe 按预期拒绝（EMBEDDING_NOT_CONFIGURED）。
+
+- 当前 `evidence/benchmark.json` 及摘要归属该 Mac 代码提交，P50/P95 采用每种配置 13 条查询 × 4 次独立耗时样本。固定合成语料与确定性哈希向量不代表真实模型语义质量。
+
+| 引擎（shared） | 模式 | Recall@10 | nDCG@10 | P50 ms | P95 ms | 样本数 |
+|---|---|---:|---:|---:|---:|---:|
+| fts5 | hybrid | 1.0000 | 0.8597 | 0.686 | 1.310 | 52 |
+| fts5 | lexical | 1.0000 | 0.9298 | 0.337 | 0.526 | 52 |
+| orama | hybrid | 0.9231 | 0.8323 | 0.584 | 2.324 | 52 |
+| orama | lexical | 1.0000 | 0.9135 | 0.208 | 0.300 | 52 |
+
+结论：离线合成证据仍支持以 FTS5 + sqlite-vec 共享布局 / prefilter + RRF 为下一轮候选；不作为正式选型定论。真实模型通过明确配置后，`ATLAS_BENCH_REAL=1 npm run benchmark` 仅外发固定合成语料与查询，四种配置复用相同真实向量，真实结果输出到独立 `.test-artifact/atlas-poc/benchmark-real-*/evidence`。本次尚无专用配置，未调用外部模型。真实模型首次索引/查询、真实质量和账单、Windows 运行及生产规模仍未验证。
+
+并发冷缓存不保证跨进程 single-flight；POC 访问范围是单一本地数据实例内的 active 集合，不代表生产级多用户 ACL。停用文档查询后验避免泄漏，但可能挤占有限候选；正式引擎需验证高比例停用数据下的召回与访问策略。失败导入在 POC 中 fail-closed，完整恢复/重建和用户级权限属于后续正式实现。

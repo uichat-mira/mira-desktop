@@ -2,7 +2,7 @@
   "dbPath": ".test-artifact/atlas-poc/tests/stability/atlas.sqlite",
   "concurrentSearches": {
     "count": 12,
-    "totalMs": 39.2,
+    "totalMs": 30.55,
     "errors": 0,
     "consistent": true
   },
@@ -11,11 +11,11 @@
     "exitCode": 0,
     "corpusVersion": 2,
     "chunks": 2,
-    "totalMs": 134.5
+    "totalMs": 111.92
   },
   "writeVisibility": {
     "seenByBothClients": true,
-    "ms": 23.67,
+    "ms": 10.63,
     "mechanism": "SQLite corpus_version checked before every Orama query; stale in-process index rebuilds"
   },
   "restart": {
