@@ -62,7 +62,7 @@ export async function discoverNativeSkills(query: string) {
 
 // On recovery, revalidate consumed resource bytes against the actual read
 // receipts. Unread references and scripts stay on disk until requested.
-export async function verifySkillReads(catalog: NativeSkillCatalog | undefined, entries: EntryRecord[]) {
+export async function verifySkillReads(catalog: NativeSkillCatalog | undefined, entries: readonly EntryRecord[]) {
   if (!catalog) return;
   for (const entry of entries) for (const message of entry.model ?? []) {
     if (message.role !== "toolResult" || message.toolName !== "read" || message.isError) continue;
