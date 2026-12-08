@@ -48,6 +48,7 @@ function buildIndex(chunks: ChunkRow[]): OramaDatabase {
 
 export interface OramaSnapshot {
   version: number;
+  databaseId: string;
   data: RawData;
 }
 
@@ -102,8 +103,8 @@ export class OramaLexicalIndex implements LexicalIndex {
     if (!this.snapshotPath || !this.db) return;
     try {
       fs.mkdirSync(path.dirname(this.snapshotPath), { recursive: true });
-      const payload: OramaSnapshot = { version, data: save(this.db) };
-      const temporary = `${this.snapshotPath}.tmp`;
+      const payload: OramaSnapshot = { version, databaseId: this.store.getMeta('database_id')!, data: save(this.db) };
+      const temporary = `${this.snapshotPath}.${process.pid}.tmp`;
       fs.writeFileSync(temporary, JSON.stringify(payload));
       fs.renameSync(temporary, this.snapshotPath);
     } catch {
@@ -117,7 +118,7 @@ export class OramaLexicalIndex implements LexicalIndex {
     if (!this.snapshotPath || !fs.existsSync(this.snapshotPath)) return false;
     try {
       const payload = JSON.parse(fs.readFileSync(this.snapshotPath, 'utf8')) as OramaSnapshot;
-      if (payload.version !== this.currentVersion()) return false;
+      if (payload.version !== this.currentVersion() || payload.databaseId !== this.store.getMeta('database_id')) return false;
       const db = create({ schema, components: { tokenizer: customTokenizer() } });
       load(db, payload.data);
       this.db = db;

@@ -1,12 +1,14 @@
 import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import path from 'node:path';
 import { test } from 'node:test';
 import { AtlasError } from '../src/errors.ts';
-import type { EmbeddingProvider, EmbeddingProviderStats } from '../src/embeddings.ts';
+import { DeterministicEmbeddingProvider, type EmbeddingProvider, type EmbeddingProviderStats } from '../src/embeddings.ts';
 import { fuseRrf } from '../src/service.ts';
 import { openRuntime } from '../src/runtime.ts';
 import { AtlasStore } from '../src/store.ts';
 import { tokenize } from '../src/tokenizer.ts';
-import { prepareSeededDb } from './helpers.ts';
+import { freshDir, prepareSeededDb } from './helpers.ts';
 
 test('tokenizer produces CJK bigrams and Latin word tokens', () => {
   assert.deepEqual(tokenize('备份保留 14 天'), ['备份', '份保', '保留', '14', '天']);
@@ -188,7 +190,7 @@ test('Orama snapshot is reused only when its version matches SQLite', async () =
 });
 
 test('embedding failure is recorded and does not insert documents', async () => {
-  const { dbPath } = await prepareSeededDb('retrieval-failure');
+  const dbPath = path.join(freshDir('retrieval-failure'), 'atlas.sqlite');
   class FailingProvider implements EmbeddingProvider {
     readonly descriptor = {
       id: 'failing',
@@ -203,6 +205,7 @@ test('embedding failure is recorded and does not insert documents', async () => 
     }
   }
   const runtime = openRuntime({ dbPath, engine: 'fts5', provider: new FailingProvider() });
+  runtime.service.ensureCollection({ id: 'zh-ops', name: 'Synthetic' });
   try {
     await assert.rejects(
       runtime.service.importDocuments([
@@ -228,4 +231,61 @@ test('embedding failure is recorded and does not insert documents', async () => 
   } finally {
     runtime.close();
   }
+});
+
+test('model or layout changes cannot promote a partial index', async () => {
+  const { dbPath } = await prepareSeededDb('retrieval-index-identity');
+  assert.throws(() => openRuntime({ dbPath, layout: 'per-collection' }), { code: 'INDEX_FINGERPRINT_MISMATCH' });
+  const provider = new DeterministicEmbeddingProvider(128);
+  const runtime = openRuntime({ dbPath, provider });
+  try {
+    await assert.rejects(runtime.service.importDocuments([
+      { id: 'partial', collectionId: 'zh-ops', title: 'partial', content: 'synthetic content' },
+    ]), { code: 'INDEX_FINGERPRINT_MISMATCH' });
+    assert.equal(provider.stats.providerRequests, 0);
+    assert.equal(runtime.store.getDocument('partial'), null);
+    assert.equal(runtime.store.getIndexState(provider.descriptor.fingerprint), null);
+  } finally { runtime.close(); }
+});
+
+test('Orama snapshot never crosses database identity even at the same version', async () => {
+  const { dbPath, dir } = await prepareSeededDb('retrieval-snapshot-identity', { engine: 'orama' });
+  const original = openRuntime({ dbPath, engine: 'orama' });
+  await original.service.search({ query: '备份', mode: 'lexical' });
+  original.close();
+  const otherPath = path.join(dir, 'other.sqlite');
+  const other = openRuntime({ dbPath: otherPath, engine: 'orama' });
+  other.service.ensureCollection({ id: 'zh-ops', name: 'Other' });
+  await other.service.importDocuments([{ id: 'other', collectionId: 'zh-ops', title: 'Other', content: '独立知识库。' }]);
+  other.close();
+  fs.copyFileSync(dbPath + '.orama-index.json', otherPath + '.orama-index.json');
+  const reopened = openRuntime({ dbPath: otherPath, engine: 'orama' });
+  try {
+    assert.equal(reopened.lexicalIndex.stats().snapshotLoads, 0);
+    const result = await reopened.service.search({ query: '独立知识库', mode: 'lexical' });
+    assert.equal(result.results[0]?.documentId, 'other');
+  } finally { reopened.close(); }
+});
+
+test('explicit scope is rechecked after an asynchronous embedding call', async () => {
+  const { dbPath } = await prepareSeededDb('retrieval-scope-race');
+  const inner = new DeterministicEmbeddingProvider(256);
+  let notify!: () => void;
+  let release!: () => void;
+  const entered = new Promise<void>(resolve => { notify = resolve; });
+  const resumed = new Promise<void>(resolve => { release = resolve; });
+  const delayed: EmbeddingProvider = {
+    descriptor: inner.descriptor,
+    stats: inner.stats,
+    async embed(texts) { notify(); await resumed; return inner.embed(texts); },
+  };
+  const runtime = openRuntime({ dbPath, provider: delayed });
+  const writer = new AtlasStore(dbPath);
+  try {
+    const pending = runtime.service.search({ query: 'unique synthetic query not cached', scope: { type: 'collections', ids: ['zh-ops'] } });
+    await entered;
+    writer.setCollectionStatus('zh-ops', 'disabled');
+    release();
+    await assert.rejects(pending, { code: 'SCOPE_NOT_ACCESSIBLE' });
+  } finally { release(); writer.close(); runtime.close(); }
 });

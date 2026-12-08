@@ -9,13 +9,13 @@
   },
   "scripts": {
     "typecheck": "tsc --noEmit -p tsconfig.json",
-    "test": "node --test --test-concurrency=1 test/*.test.ts",
+    "test": "node --import ./test/setup.ts --test --test-concurrency=1 test/*.test.ts",
     "mcp": "node src/mcp/server.ts",
     "client": "node src/mcp/client.ts",
     "admin": "node src/cli/admin.ts",
     "benchmark": "node src/cli/benchmark.ts",
     "probe": "node src/cli/probe.ts",
-    "stability": "node --test --test-concurrency=1 test/stability.test.ts"
+    "stability": "node --import ./test/setup.ts --test --test-concurrency=1 test/stability.test.ts"
   },
   "dependencies": {
     "@modelcontextprotocol/sdk": "^1.32.2",

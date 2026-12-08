@@ -31,6 +31,9 @@ export function sha256Hex(value: string): string {
 }
 
 function buildFingerprint(id: string, model: string, dimensions: number): string {
+  if (!Number.isInteger(dimensions) || dimensions <= 0 || dimensions > 8192) {
+    throw new AtlasError('EMBEDDING_NOT_CONFIGURED', 'embedding dimensions must be an integer in 1..8192');
+  }
   return `atlas-poc/${id}/${model}/d${dimensions}/${EMBEDDING_CONTRACT_VERSION}/${CHUNK_STRATEGY.id}`;
 }
 
@@ -82,6 +85,20 @@ export class DeterministicEmbeddingProvider implements EmbeddingProvider {
   }
 }
 
+// Validate before coercion to Float32Array: JSON null, strings, NaN or
+// overflow must never become apparently valid indexed vectors.
+function decodeVector(values: unknown, dimensions: number): Float32Array {
+  if (!Array.isArray(values) || values.length !== dimensions ||
+      !values.every(value => typeof value === 'number' && Number.isFinite(value) && Number.isFinite(Math.fround(value)))) {
+    throw new AtlasError('EMBEDDING_FAILED', 'embedding vector shape, dimension or numeric values invalid', {
+      configured: dimensions, received: Array.isArray(values) ? values.length : null,
+    });
+  }
+  const vector = Float32Array.from(values);
+  if (!vector.some(value => value !== 0)) throw new AtlasError('EMBEDDING_FAILED', 'embedding vector is all zero');
+  return normalize(vector);
+}
+
 interface HttpResponsePayload {
   status: number;
   ok: boolean;
@@ -108,6 +125,7 @@ async function postJson(
       method: 'POST',
       headers: { 'content-type': 'application/json', ...headers },
       body: JSON.stringify(body),
+      redirect: 'error',
       signal: AbortSignal.timeout(30_000),
     });
   } catch (error) {
@@ -116,7 +134,8 @@ async function postJson(
       urlHost: new URL(url).host,
     });
   }
-  const text = await response.text();
+  // Error bodies may contain echoed credentials or caller text. Never publish them.
+  const text = response.ok ? await response.text() : '';
   return { status: response.status, ok: response.ok, body: text };
 }
 
@@ -165,7 +184,6 @@ export class CloudflareEmbeddingProvider implements EmbeddingProvider {
     if (!payload.ok) {
       throw new AtlasError('EMBEDDING_FAILED', `Cloudflare embedding HTTP ${payload.status}`, {
         status: payload.status,
-        body: redact(payload.body.slice(0, 500), [this.apiToken]),
       });
     }
     let parsed: { result?: { data?: number[][] }; success?: boolean; errors?: unknown };
@@ -177,23 +195,13 @@ export class CloudflareEmbeddingProvider implements EmbeddingProvider {
       });
     }
     const data = parsed.result?.data;
-    if (!Array.isArray(data) || data.length !== texts.length) {
+    if (parsed.success !== true || !Array.isArray(data) || data.length !== texts.length) {
       throw new AtlasError('EMBEDDING_FAILED', 'Cloudflare embedding response shape mismatch', {
         expected: texts.length,
         received: Array.isArray(data) ? data.length : null,
-        errors: parsed.errors ?? null,
       });
     }
-    return data.map((values) => {
-      if (values.length !== this.descriptor.dimensions) {
-        throw new AtlasError(
-          'EMBEDDING_FAILED',
-          `Cloudflare embedding dimension mismatch: configured ${this.descriptor.dimensions}, received ${values.length}`,
-          { configured: this.descriptor.dimensions, received: values.length },
-        );
-      }
-      return normalize(Float32Array.from(values));
-    });
+    return data.map(values => decodeVector(values, this.descriptor.dimensions));
   }
 }
 
@@ -217,13 +225,19 @@ export class OpenAiCompatibleEmbeddingProvider implements EmbeddingProvider {
         'OpenCode embedding requires ATLAS_OPENCODE_BASE_URL and ATLAS_OPENCODE_EMBED_MODEL',
       );
     }
-    this.baseUrl = options.baseUrl.replace(/\/$/, '');
+    let endpoint: URL;
+    try { endpoint = new URL(options.baseUrl); }
+    catch { throw new AtlasError('EMBEDDING_NOT_CONFIGURED', 'invalid OpenCode embedding base URL'); }
+    if (endpoint.protocol !== 'https:' || endpoint.username || endpoint.password || endpoint.search || endpoint.hash) {
+      throw new AtlasError('EMBEDDING_NOT_CONFIGURED', 'embedding base URL must use HTTPS without embedded credentials, query or fragment');
+    }
+    this.baseUrl = endpoint.href.replace(/\/+$/, '');
     this.apiKey = options.apiKey;
     this.descriptor = {
       id: options.id ?? 'opencode',
       model: options.model,
       dimensions: options.dimensions,
-      fingerprint: buildFingerprint(options.id ?? 'opencode', options.model, options.dimensions),
+      fingerprint: buildFingerprint(options.id ?? 'opencode', options.model, options.dimensions) + '/endpoint-' + sha256Hex(this.baseUrl),
     };
   }
 
@@ -240,10 +254,9 @@ export class OpenAiCompatibleEmbeddingProvider implements EmbeddingProvider {
     if (!payload.ok) {
       throw new AtlasError('EMBEDDING_FAILED', `OpenCode embedding HTTP ${payload.status}`, {
         status: payload.status,
-        body: redact(payload.body.slice(0, 500), [this.apiKey]),
       });
     }
-    let parsed: { data?: Array<{ embedding?: number[] }> };
+    let parsed: { data?: Array<{ index?: number; embedding?: number[] }> };
     try {
       parsed = JSON.parse(payload.body) as typeof parsed;
     } catch {
@@ -257,20 +270,16 @@ export class OpenAiCompatibleEmbeddingProvider implements EmbeddingProvider {
         received: Array.isArray(parsed.data) ? parsed.data.length : null,
       });
     }
-    return parsed.data.map((item) => {
-      const values = item.embedding;
-      if (!Array.isArray(values)) {
-        throw new AtlasError('EMBEDDING_FAILED', 'OpenCode embedding item has no embedding array');
+    const ordered: Array<Float32Array | undefined> = Array(texts.length).fill(undefined);
+    for (const item of parsed.data) {
+      const index = item?.index;
+      if (typeof index !== 'number' || !Number.isInteger(index) || index < 0 || index >= texts.length || ordered[index]) {
+        throw new AtlasError('EMBEDDING_FAILED', 'OpenCode embedding response has missing, duplicate or invalid index');
       }
-      if (values.length !== this.descriptor.dimensions) {
-        throw new AtlasError(
-          'EMBEDDING_FAILED',
-          `OpenCode embedding dimension mismatch: configured ${this.descriptor.dimensions}, received ${values.length}`,
-          { configured: this.descriptor.dimensions, received: values.length },
-        );
-      }
-      return normalize(Float32Array.from(values));
-    });
+      ordered[index] = decodeVector(item.embedding, this.descriptor.dimensions);
+    }
+    if (ordered.some(value => value === undefined)) throw new AtlasError('EMBEDDING_FAILED', 'OpenCode embedding response is incomplete');
+    return ordered as Float32Array[];
   }
 }
 
@@ -278,8 +287,10 @@ export class OpenAiCompatibleEmbeddingProvider implements EmbeddingProvider {
  * Content-addressed embedding cache.
  *
  * A query with the same provider fingerprint and text is embedded at most
- * once across searches, clients, and restarts because the cache lives in the
- * shared SQLite file. Provider-level stats only count real network requests.
+ * once within one request and reused on later cache hits across clients and
+ * restarts. Concurrent cold requests in distinct processes may both miss;
+ * single-flight across processes is not a POC guarantee. Provider-level stats
+ * count actual underlying requests.
  */
 export class CachedEmbeddingProvider implements EmbeddingProvider {
   readonly descriptor: EmbeddingDescriptor;

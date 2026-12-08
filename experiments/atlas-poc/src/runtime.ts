@@ -1,4 +1,4 @@
-import path from 'node:path';
+import { AtlasError } from './errors.ts';
 import { resolveDbPath } from './config.ts';
 import { CachedEmbeddingProvider, createEmbeddingFromEnv, type EmbeddingProvider } from './embeddings.ts';
 import { FtsLexicalIndex } from './lexical-fts.ts';
@@ -53,29 +53,40 @@ export function openRuntime(options: RuntimeOptions = {}): AtlasRuntime {
   const layout = options.layout ?? resolveLayout();
   const candidateTiming = options.candidateTiming ?? resolveCandidateTiming();
   const store = new AtlasStore(dbPath);
-  const provider = new CachedEmbeddingProvider(options.provider ?? createEmbeddingFromEnv(), store);
-  const snapshotPath = options.snapshot === false
-    ? undefined
-    : path.join(path.dirname(dbPath), 'orama-index.json');
-  const lexicalIndex =
-    engine === 'orama'
-      ? new OramaLexicalIndex(store, { snapshotPath })
-      : new FtsLexicalIndex(store);
-  if (lexicalIndex instanceof OramaLexicalIndex) lexicalIndex.loadSnapshotIfFresh();
-  const service = new AtlasService({
-    store,
-    provider,
-    lexicalIndex,
-    engine,
-    layout,
-    candidateTiming,
-  });
-  return {
-    store,
-    provider,
-    lexicalIndex,
-    service,
-    engine,
-    close: () => store.close(),
-  };
+  try {
+    // A POC database owns one physical vector layout. Changing it needs a
+    // separate benchmark database, not an apparently ready but empty table.
+    store.db.prepare('INSERT OR IGNORE INTO meta(key, value) VALUES (?, ?)').run('vector_layout', layout);
+    if (store.getMeta('vector_layout') !== layout) {
+      throw new AtlasError('INDEX_FINGERPRINT_MISMATCH', 'vector layout differs from database; use a separate POC database');
+    }
+    const provider = new CachedEmbeddingProvider(options.provider ?? createEmbeddingFromEnv(), store);
+    const snapshotPath = options.snapshot === false
+      ? undefined
+      : `${dbPath}.orama-index.json`;
+    const lexicalIndex =
+      engine === 'orama'
+        ? new OramaLexicalIndex(store, { snapshotPath })
+        : new FtsLexicalIndex(store);
+    if (lexicalIndex instanceof OramaLexicalIndex) lexicalIndex.loadSnapshotIfFresh();
+    const service = new AtlasService({
+      store,
+      provider,
+      lexicalIndex,
+      engine,
+      layout,
+      candidateTiming,
+    });
+    return {
+      store,
+      provider,
+      lexicalIndex,
+      service,
+      engine,
+      close: () => store.close(),
+    };
+  } catch (error) {
+    store.close();
+    throw error;
+  }
 }

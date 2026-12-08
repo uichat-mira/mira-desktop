@@ -18,8 +18,11 @@ export interface ConnectOptions {
 export async function connectAtlasClient(options: ConnectOptions): Promise<AtlasClientHandle> {
   const serverPath = path.join(import.meta.dirname, 'server.ts');
   const env: Record<string, string> = {};
+  // Pass the process essentials and explicit Atlas configuration, not unrelated
+  // application/provider credentials in the caller's environment.
+  const essentials = new Set(['PATH', 'HOME', 'USER', 'LOGNAME', 'TMPDIR', 'TMP', 'TEMP', 'SYSTEMROOT', 'WINDIR', 'USERPROFILE', 'APPDATA', 'LOCALAPPDATA', 'LANG', 'LC_ALL', 'HTTPS_PROXY', 'HTTP_PROXY', 'NO_PROXY', 'NODE_EXTRA_CA_CERTS']);
   for (const [key, value] of Object.entries(process.env)) {
-    if (typeof value === 'string' && !key.startsWith('npm_')) env[key] = value;
+    if (typeof value === 'string' && (essentials.has(key.toUpperCase()) || key.startsWith('ATLAS_'))) env[key] = value;
   }
   env.ATLAS_POC_DB = options.dbPath;
   if (options.engine) env.ATLAS_POC_ENGINE = options.engine;

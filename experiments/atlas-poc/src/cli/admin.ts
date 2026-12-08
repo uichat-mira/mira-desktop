@@ -1,6 +1,5 @@
 #!/usr/bin/env node
 import fs from 'node:fs';
-import path from 'node:path';
 import { resolveDbPath } from '../config.ts';
 import { loadCorpus, seedCorpus } from '../fixtures.ts';
 import { openRuntime } from '../runtime.ts';
@@ -26,7 +25,7 @@ function resetDatabase(dbPath: string): void {
   for (const suffix of ['', '-wal', '-shm']) {
     fs.rmSync(`${dbPath}${suffix}`, { force: true });
   }
-  fs.rmSync(path.join(path.dirname(dbPath), 'orama-index.json'), { force: true });
+  fs.rmSync(`${dbPath}.orama-index.json`, { force: true });
 }
 
 const [command, ...rest] = process.argv.slice(2);

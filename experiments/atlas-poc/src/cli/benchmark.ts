@@ -3,7 +3,8 @@ import { execSync } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
 import { repoRoot, resolveDataDir, SEARCH_LIMITS } from '../config.ts';
-import { DeterministicEmbeddingProvider } from '../embeddings.ts';
+import { CachedEmbeddingProvider, DeterministicEmbeddingProvider, createEmbeddingFromEnv, sha256Hex } from '../embeddings.ts';
+import { AtlasStore } from '../store.ts';
 import { loadCorpus, loadQueries, seedCorpus, type QueryFixture } from '../fixtures.ts';
 import { openRuntime, type LexicalEngine } from '../runtime.ts';
 import type { SearchMode, SearchScope } from '../service.ts';
@@ -20,6 +21,7 @@ interface QueryRun {
   id: string;
   language: string;
   latencyMs: number;
+  latencySamples: number[];
   results: string[];
   providerRequests: number;
   cacheHits: number;
@@ -69,10 +71,11 @@ function mean(values: number[]): number {
   return Number((values.reduce((sum, value) => sum + value, 0) / values.length).toFixed(4));
 }
 
-function aggregate(runs: Array<{ metrics: QueryMetrics; latencyMs: number }>): {
+function aggregate(runs: Array<{ metrics: QueryMetrics; latencySamples: number[] }>): {
   metrics: QueryMetrics;
   latency: { p50: number; p95: number; samples: number };
 } {
+  const samples = runs.flatMap(run => run.latencySamples);
   return {
     metrics: {
       recall5: mean(runs.map((run) => run.metrics.recall5)),
@@ -81,9 +84,9 @@ function aggregate(runs: Array<{ metrics: QueryMetrics; latencyMs: number }>): {
       ndcg10: mean(runs.map((run) => run.metrics.ndcg10)),
     },
     latency: {
-      p50: percentile(runs.map((run) => run.latencyMs), 50),
-      p95: percentile(runs.map((run) => run.latencyMs), 95),
-      samples: runs.length,
+      p50: percentile(samples, 50),
+      p95: percentile(samples, 95),
+      samples: samples.length,
     },
   };
 }
@@ -113,15 +116,24 @@ function fileBytes(file: string): number {
 }
 
 const REPEATS = Number(process.env.ATLAS_BENCH_REPEATS ?? '4');
-const DIMENSIONS = Number(process.env.ATLAS_BENCH_DIM ?? '256');
+if (!Number.isInteger(REPEATS) || REPEATS < 1 || REPEATS > 20) throw new Error('ATLAS_BENCH_REPEATS must be in 1..20');
+const real = process.env.ATLAS_BENCH_REAL === '1';
+const baseProvider = real ? createEmbeddingFromEnv() : new DeterministicEmbeddingProvider(Number(process.env.ATLAS_BENCH_DIM ?? '256'));
+if (real && baseProvider.descriptor.id === 'deterministic') throw new Error('ATLAS_BENCH_REAL=1 requires an explicitly configured real embedding provider');
+const DIMENSIONS = baseProvider.descriptor.dimensions;
 const engines: LexicalEngine[] = ['fts5', 'orama'];
 const layouts: VectorLayout[] = ['shared', 'per-collection'];
 const modess: SearchMode[] = ['hybrid', 'lexical', 'vector'];
 
 const corpus = loadCorpus();
 const queries = loadQueries().queries;
-const benchmarkDir = path.join(resolveDataDir(), 'benchmark');
+const benchmarkDir = path.join(resolveDataDir(), real ? 'benchmark-real-' + sha256Hex(baseProvider.descriptor.fingerprint).slice(0, 12) : 'benchmark');
 resetDir(benchmarkDir);
+// Share the exact returned real vectors across all four comparisons. Each
+// configuration retains its own storage/index; the common cache is only for
+// this synthetic-fixture benchmark, not a second product knowledge engine.
+const commonCache = real ? new AtlasStore(path.join(benchmarkDir, 'common-embedding-cache.sqlite')) : null;
+const commonProvider = commonCache ? new CachedEmbeddingProvider(baseProvider, commonCache) : null;
 
 const results: {
   configs: EvaluatedConfig[];
@@ -187,7 +199,7 @@ for (const engine of engines) {
       dbPath,
       engine,
       layout,
-      provider: new DeterministicEmbeddingProvider(DIMENSIONS),
+      provider: commonProvider ?? new DeterministicEmbeddingProvider(DIMENSIONS),
     });
     try {
       const buildStarted = performance.now();
@@ -243,6 +255,7 @@ for (const engine of engines) {
             id: fixture.id,
             language: fixture.language,
             latencyMs: mean(evaluated.map((run) => run.latencyMs)),
+            latencySamples: evaluated.map(run => Number(run.latencyMs.toFixed(3))),
             results: first.results,
             providerRequests: evaluated.reduce((sum, run) => sum + run.providerRequests, 0),
             cacheHits: evaluated.reduce((sum, run) => sum + run.cacheHits, 0),
@@ -281,6 +294,7 @@ for (const engine of engines) {
             id: run.id,
             language: run.language,
             latencyMs: Number(run.latencyMs.toFixed(3)),
+            latencySamples: run.latencySamples,
             results: run.results,
             providerRequests: run.providerRequests,
             cacheHits: run.cacheHits,
@@ -317,7 +331,7 @@ for (const engine of engines) {
         chunks: chunks.length,
         dbBytes: fileBytes(dbPath),
         walBytes: fileBytes(`${dbPath}-wal`),
-        oramaSnapshotBytes: fileBytes(path.join(path.dirname(dbPath), 'orama-index.json')),
+        oramaSnapshotBytes: fileBytes(`${dbPath}.orama-index.json`),
         oramaStats: runtime.lexicalIndex.stats(),
         seed: seed as unknown as Record<string, number>,
       });
@@ -328,8 +342,10 @@ for (const engine of engines) {
   }
 }
 
+commonCache?.close();
+
 const sqliteVersion = (() => {
-  const runtime = openRuntime({ dbPath: path.join(benchmarkDir, 'fts5-shared.sqlite'), engine: 'fts5' });
+  const runtime = openRuntime({ dbPath: path.join(benchmarkDir, 'fts5-shared.sqlite'), engine: 'fts5', provider: baseProvider });
   const row = runtime.store.db.prepare('SELECT sqlite_version() AS v, vec_version() AS vec').get() as {
     v: string;
     vec: string;
@@ -363,7 +379,9 @@ const evidence = {
       accumulator[query.language] = (accumulator[query.language] ?? 0) + 1;
       return accumulator;
     }, {}),
-    embeddingProvider: 'deterministic/hash-token-v1 (synthetic; NOT a real model quality claim)',
+    embeddingProvider: real ? baseProvider.descriptor.id + '/' + baseProvider.descriptor.model + ' (real model on synthetic fixtures)' : 'deterministic/hash-token-v1 (synthetic; NOT a real model quality claim)',
+    embeddingFingerprint: baseProvider.descriptor.fingerprint,
+    sharedRealVectors: real,
     embeddingDimensions: DIMENSIONS,
     chunkStrategy: 'sentence-window-v1 max=240 overlap=48',
     fusion: 'RRF k=60',
@@ -380,7 +398,9 @@ const evidence = {
   integrity: results.integrity,
   cost: {
     currency: null,
-    basis: 'No authorized real-model credentials in the Worker runner; request/text counts are recorded so cost can be computed after maintainer Mac probe.',
+    basis: real ? 'Real provider request and text counts; actual billing and token charges require provider usage evidence.' : 'Deterministic fixture run; no external requests or model charge.',
+    actualExternalRequests: real ? baseProvider.stats.providerRequests : 0,
+    actualExternalTexts: real ? baseProvider.stats.textsSent : 0,
     warmProviderRequests: results.configs.reduce(
       (sum, config) => sum + config.perQuery.reduce((inner, run) => inner + run.providerRequests, 0),
       0,
@@ -389,7 +409,7 @@ const evidence = {
   },
 };
 
-const evidenceDir = path.join(import.meta.dirname, '../../evidence');
+const evidenceDir = real ? path.join(benchmarkDir, 'evidence') : path.join(import.meta.dirname, '../../evidence');
 fs.mkdirSync(evidenceDir, { recursive: true });
 fs.writeFileSync(path.join(evidenceDir, 'benchmark.json'), `${JSON.stringify(evidence, null, 2)}\n`);
 
@@ -398,12 +418,13 @@ function formatMetrics(metrics: QueryMetrics): string {
 }
 
 const lines: string[] = [];
-lines.push('# ATLAS-01 offline benchmark summary');
+lines.push(real ? '# ATLAS-01 real-model benchmark on synthetic fixtures' : '# ATLAS-01 offline benchmark summary');
 lines.push('');
 lines.push(`- generated: ${startedAt}`);
 lines.push(`- baseline sha: ${evidence.baseline.sha}`);
 lines.push(`- node: ${evidence.baseline.node}; sqlite: ${sqliteVersion.v}; sqlite-vec: ${sqliteVersion.vec}`);
-lines.push('- embedding: deterministic hashing vectors (synthetic; not a real model quality claim)');
+lines.push('- embedding: ' + evidence.setup.embeddingProvider);
+lines.push('- external embedding requests: ' + evidence.cost.actualExternalRequests + '; texts: ' + evidence.cost.actualExternalTexts);
 lines.push('- rerank: not configured; generation calls: 0');
 lines.push('');
 lines.push('| engine | layout | mode | R@5 | R@10 | nDCG@5 | nDCG@10 | P50 ms | P95 ms |');

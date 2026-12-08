@@ -1,4 +1,5 @@
 import fs from 'node:fs';
+import { randomUUID } from 'node:crypto';
 import path from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import * as sqliteVec from 'sqlite-vec';
@@ -158,7 +159,9 @@ export class AtlasStore {
         failure_reason TEXT
       );
     `);
-    if (this.getMeta('corpus_version') === null) this.setMeta('corpus_version', '0');
+    const ensureMeta = this.db.prepare('INSERT OR IGNORE INTO meta(key, value) VALUES (?, ?)');
+    ensureMeta.run('corpus_version', '0');
+    ensureMeta.run('database_id', randomUUID());
   }
 
   close(): void {

@@ -68,7 +68,7 @@ npm run stability   # two clients + admin write + restart + SIGKILL writer
 npm run benchmark   # rewrites evidence/benchmark.json and benchmark-summary.md
 ```
 
-The test suite writes `evidence/mcp-call-log.jsonl` and `evidence/stability.json`
+The test suite always uses deterministic embeddings, clears inherited Atlas configuration, and writes `evidence/mcp-call-log.jsonl` and `evidence/stability.json`
 on every run (synthetic data only, no credentials).
 
 ## Real embedding probe
@@ -84,7 +84,7 @@ export ATLAS_CF_ACCOUNT_ID=...
 export ATLAS_CF_API_TOKEN=...
 export ATLAS_CF_EMBED_MODEL=@cf/baai/bge-m3
 export ATLAS_CF_EMBED_DIM=1024
-npm run probe -- --out evidence/probe-cloudflare.json
+npm run probe -- --out /absolute/disposable/path/probe-cloudflare.json
 
 # OpenCode / OpenAI-compatible embedding endpoint
 export ATLAS_POC_EMBED_PROVIDER=opencode
@@ -92,7 +92,7 @@ export ATLAS_OPENCODE_BASE_URL=...
 export ATLAS_OPENCODE_API_KEY=...
 export ATLAS_OPENCODE_EMBED_MODEL=...
 export ATLAS_OPENCODE_EMBED_DIM=...
-npm run probe -- --out evidence/probe-opencode.json
+npm run probe -- --out /absolute/disposable/path/probe-opencode.json
 ```
 
 The probe prints provider/model/fingerprint, configured vs observed dimensions,
@@ -101,9 +101,18 @@ credentials. A credential or model-entitlement failure is reported as
 `ok: false` with a stable code and exit code 1; there is no fallback provider.
 
 To index and search with a real model, set the same variables for the admin seed
-and the MCP client. The embedding fingerprint includes provider, model,
-dimensions, embedding contract version, and chunk strategy; a mismatched
-fingerprint is rejected with `INDEX_FINGERPRINT_MISMATCH`.
+and the MCP client. Use a fresh disposable database for each model and layout.
+The embedding fingerprint includes provider, model, dimensions, embedding
+contract version, chunk strategy, and (OpenAI-compatible) endpoint identity.
+An incompatible existing index or layout fails closed; in-place model reindex
+is outside this POC.
+
+To compare real model retrieval over the fixed synthetic fixtures, configure
+the provider as above and run `ATLAS_BENCH_REAL=1 npm run benchmark`. This
+explicitly sends only the versioned synthetic corpus and queries to the chosen
+provider, shares identical returned vectors across all engine/layout variants,
+and writes its results under `.test-artifact/atlas-poc/benchmark-real-*/evidence`.
+The default benchmark is offline and never sends external requests.
 
 ## Environment variables
 
@@ -114,6 +123,7 @@ fingerprint is rejected with `INDEX_FINGERPRINT_MISMATCH`.
 | `ATLAS_POC_VECTOR_LAYOUT` | `shared` | `shared` or `per-collection` sqlite-vec layout |
 | `ATLAS_POC_FILTER_TIMING` | `prefilter` | `prefilter` or `postfilter` candidate filtering |
 | `ATLAS_POC_EMBED_PROVIDER` | `deterministic` | `deterministic`, `cloudflare`, `opencode` |
+| `ATLAS_BENCH_REAL` | unset | Explicit real provider benchmark; default sends no external requests |
 | `ATLAS_POC_DIM` | `256` | Deterministic vector dimension |
 | `ATLAS_CF_ACCOUNT_ID` / `ATLAS_CF_API_TOKEN` | unset | Cloudflare credentials (never logged) |
 | `ATLAS_CF_EMBED_MODEL` / `ATLAS_CF_EMBED_DIM` | `@cf/baai/bge-m3` / `1024` | Cloudflare model and expected dimension |
@@ -130,13 +140,15 @@ fingerprint is rejected with `INDEX_FINGERPRINT_MISMATCH`.
 - `src/embeddings.ts` provides deterministic hashing, Cloudflare, and
   OpenAI-compatible providers behind one interface, plus a fingerprint-scoped
   content-addressed cache in SQLite. Same fingerprint + same text is embedded at
-  most once across queries, clients, and restarts.
+  most once within a request; later cache hits reuse it across clients and
+  restarts. Concurrent cold misses across processes can duplicate calls.
 - `src/lexical-fts.ts` stores CJK bigram + Latin word tokens (deduplicated) in
   FTS5 `unicode61`; `src/lexical-orama.ts` feeds the same tokenizer to Orama.
   This isolates engine comparison from tokenizer differences. Single-character
   Chinese queries and dictionary segmentation remain weaker than ICU.
 - Orama is an in-process index. Every query checks SQLite `corpus_version`; a
-  stale in-process index is rebuilt before use, and a stale snapshot is ignored.
+  stale in-process index is rebuilt before use, and a stale or different-database
+  snapshot is ignored. Each database has its own snapshot path and identity.
   FTS5 is transactionally consistent with the chunk rows.
 - Embedding runs before the write transaction. Provider failure records a
   `failed` index state with the reason and leaves documents untouched. A
