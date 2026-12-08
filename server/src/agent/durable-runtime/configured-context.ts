@@ -1,6 +1,6 @@
 import fs from "node:fs/promises";
 import path from "node:path";
-import sharp from "sharp";
+import { validateNativeImages } from "./native-images";
 import type { ImageContent, TextContent, UserMessage } from "pi-ai-durable";
 import type { AgentNodeState } from "../node-runtime";
 import type { NativeLoopConnection } from "../native-loop/engine";
@@ -34,9 +34,7 @@ async function resolveImage(part:ImagePart){
     value=await providerAttachmentResolver.resolveImage(value);
   }
   const image=parseImage(value);
-  const metadata=await sharp(Buffer.from(image.data,"base64")).metadata();
-  if(metadata.format!==image.mimeType.slice("image/".length)||!metadata.width||!metadata.height)
-    throw Error("Durable image data does not match its declared MIME type.");
+  await validateNativeImages([image]).catch(()=>{throw Error("Durable image data does not match its declared MIME type or image limits.");});
   return {...part,image:value,mediaType:image.mimeType};
 }
 

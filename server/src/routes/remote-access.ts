@@ -1206,6 +1206,8 @@ const remoteAccessRoute: FastifyPluginAsync = async (app) => {
           messages: ["GET /threads/:id/messages", "POST /proxy/chat/default"],
           agent: [
             "GET /agent/runs/:runId",
+            "GET /agent/runs/:runId/events",
+            "POST /agent/runs/:runId/recover",
             "POST /agent/runs/:runId/approve",
             "POST /agent/runs/:runId/reject",
             "POST /agent/runs/:runId/cancel",

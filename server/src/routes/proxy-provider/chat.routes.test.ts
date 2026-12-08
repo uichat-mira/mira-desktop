@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import { createHash, randomBytes } from "node:crypto";
+import http from "node:http";
 import { Readable } from "node:stream";
 import fs from "node:fs";
 import os from "node:os";
@@ -46,6 +47,10 @@ import {
   cloudLocalRequestAuthority,
 } from "@/services/cloud-local-request-authority.service.js";
 import { createTimestampedTestArtifactPath } from "@/test-support/artifacts.js";
+import { configureAgentRunPersistence } from "@/agent/run-store";
+import { agentRunRepository } from "@/db/repositories/agent-run.repository";
+import { providerSettingsService } from "@/services/provider-settings.service";
+import { modelConfigRepository } from "@/db";
 import { cloudRemoteAccessMode } from "@/services/cloud-remote-access-mode.service.js";
 
 const testDbPath = createTimestampedTestArtifactPath(
@@ -139,6 +144,7 @@ const createRemoteGatewayApp = async () => {
     request.authUser = user;
   });
   await app.register(proxyProviderRoute);
+  await app.register((await import("@/agent/routes")).default);
   // DSK-018 fixture: paired Direct devices are admitted only while the native
   // Cloud lifecycle confirms a signed-out Desktop. Tests that exercise the
   // denial path switch this to signed_in explicitly.
@@ -152,7 +158,7 @@ const createPairedDeviceCredential = (
     username: string;
     role: "admin" | "user";
   },
-  permissions: Array<"messages:write" | "messages:read"> = [
+  permissions: Array<"messages:write" | "messages:read" | "agent:read" | "agent:approve" | "agent:control" | "threads:read"> = [
     "messages:write",
     "messages:read",
   ],
@@ -2780,14 +2786,14 @@ test("Durable cutover admission refuses an unsupported model before changing exi
   threadService.createMessage(thread.id,user.id,{id:"original-assistant-"+thread.id,role:"assistant",content:"Original answer",parts:[{type:"text",text:"Original answer"}]});
   const before=threadService.getMessages(thread.id,user.id);
   const app=await createAuthedApp(user);
-  const prior=process.env.MIRA_DEBUG_DURABLE_CHAT;
-  process.env.MIRA_DEBUG_DURABLE_CHAT="1";
+  const prior=process.env.MIRA_AGENT_RUNTIME;
+  process.env.MIRA_AGENT_RUNTIME="durable";
   const resolver=vi.spyOn(providerResolution,"resolveProviderForRole").mockImplementation(()=>{throw Error("Unsupported configured provider");});
   const legacy=vi.spyOn(agentModule,"createAndRunAgent");
   try{
     const result=await app.inject({method:"POST",url:"/proxy/chat/default",
       headers:{authorization:"Bearer "+createLocalLoginAccessToken(user)},
-      payload:{id:thread.id,messageId:before[0].id,agentEnabled:true,runtimeCandidate:"durable",
+      payload:{id:thread.id,messageId:before[0].id,clientRequestId:crypto.randomUUID(),agentEnabled:true,
         messages:[{id:before[0].id,role:"user",parts:[{type:"text",text:"Replacement request"}]}]}});
     assert.equal(result.statusCode,400);
     assert.match(result.body,/model roles or conversation context/);
@@ -2795,7 +2801,7 @@ test("Durable cutover admission refuses an unsupported model before changing exi
     assert.equal(legacy.mock.calls.length,0);
   }finally{
     resolver.mockRestore();legacy.mockRestore();
-    if(prior===undefined)delete process.env.MIRA_DEBUG_DURABLE_CHAT;else process.env.MIRA_DEBUG_DURABLE_CHAT=prior;
+    if(prior===undefined)delete process.env.MIRA_AGENT_RUNTIME;else process.env.MIRA_AGENT_RUNTIME=prior;
     await app.close();
   }
 });
@@ -2811,13 +2817,13 @@ test("persisted unsettled native run fences ordinary and candidate POST before h
     runtimeInput:{messages:[{role:"user",content:"Original request"}],workspaceRoot:defaultWorkspaceRoot,durableCandidate:true}});
   agentRunRepository.update(run.id,{status:"running"});
   const app=await createAuthedApp(user);
-  const prior=process.env.MIRA_DEBUG_DURABLE_CHAT;
-  process.env.MIRA_DEBUG_DURABLE_CHAT="1";
+  const prior=process.env.MIRA_AGENT_RUNTIME;
+  process.env.MIRA_AGENT_RUNTIME="durable";
   try{
-    for(const candidate of [false,true]){
+    for(const agentEnabled of [false,true]){
       const result=await app.inject({method:"POST",url:"/proxy/chat/default",
         headers:{authorization:"Bearer "+createLocalLoginAccessToken(user)},
-        payload:{id:thread.id,messageId:before[0].id,agentEnabled:true,...(candidate?{runtimeCandidate:"durable"}:{}),
+        payload:{id:thread.id,messageId:before[0].id,clientRequestId:crypto.randomUUID(),agentEnabled,
           messages:[{id:before[0].id,role:"user",parts:[{type:"text",text:"Replacement request"}]}]}});
       assert.equal(result.statusCode,400);
       assert.match(result.body,/unsettled Durable run/);
@@ -2825,7 +2831,7 @@ test("persisted unsettled native run fences ordinary and candidate POST before h
       assert.equal(agentRunRepository.get(run.id)?.status,"running");
     }
   }finally{
-    if(prior===undefined)delete process.env.MIRA_DEBUG_DURABLE_CHAT;else process.env.MIRA_DEBUG_DURABLE_CHAT=prior;
+    if(prior===undefined)delete process.env.MIRA_AGENT_RUNTIME;else process.env.MIRA_AGENT_RUNTIME=prior;
     await app.close();
   }
 });
@@ -2837,8 +2843,8 @@ test("Durable image admission rejects text-only and unsafe images before visible
   threadService.createMessage(thread.id,user.id,{id:"original-assistant-"+thread.id,role:"assistant",content:"Original answer",parts:[{type:"text",text:"Original answer"}]});
   const before=threadService.getMessages(thread.id,user.id);
   const app=await createAuthedApp(user);
-  const prior=process.env.MIRA_DEBUG_DURABLE_CHAT;
-  process.env.MIRA_DEBUG_DURABLE_CHAT="1";
+  const prior=process.env.MIRA_AGENT_RUNTIME;
+  process.env.MIRA_AGENT_RUNTIME="durable";
   let model="text-only-fixture";
   const resolver=vi.spyOn(providerResolution,"resolveProviderForRole").mockImplementation(role=>({
     providerCode:"volcengine",providerTemplateCode:"openai-compatible-custom",providerConnectionId:"fixture-vision-admission",modelConfigId:"fixture-"+role,
@@ -2847,7 +2853,7 @@ test("Durable image admission rejects text-only and unsafe images before visible
   const legacy=vi.spyOn(agentModule,"createAndRunAgent");
   const request=(image:string)=>app.inject({method:"POST",url:"/proxy/chat/default",
     headers:{authorization:"Bearer "+createLocalLoginAccessToken(user)},
-    payload:{id:thread.id,messageId:before[0].id,agentEnabled:true,runtimeCandidate:"durable",
+    payload:{id:thread.id,messageId:before[0].id,clientRequestId:crypto.randomUUID(),agentEnabled:true,
       messages:[{id:before[0].id,role:"user",parts:[{type:"image",image}]}]}});
   try{
     const result=await request("data:image/png;base64,AAAA");
@@ -2863,7 +2869,103 @@ test("Durable image admission rejects text-only and unsafe images before visible
     assert.equal(legacy.mock.calls.length,0);
   }finally{
     resolver.mockRestore();legacy.mockRestore();
-    if(prior===undefined)delete process.env.MIRA_DEBUG_DURABLE_CHAT;else process.env.MIRA_DEBUG_DURABLE_CHAT=prior;
+    if(prior===undefined)delete process.env.MIRA_AGENT_RUNTIME;else process.env.MIRA_AGENT_RUNTIME=prior;
     await app.close();
   }
 });
+
+test("Host-selected Durable admits authenticated local, paired and Cloud turns through canonical chat; remote scopes and tail conflicts are enforced",async()=>{
+  const prior=process.env.MIRA_AGENT_RUNTIME;
+  process.env.MIRA_AGENT_RUNTIME="durable";
+  configureAgentRunPersistence({get:agentRunRepository.get.bind(agentRunRepository),update:agentRunRepository.update.bind(agentRunRepository),complete:agentRunRepository.complete.bind(agentRunRepository)});
+  let calls=0;
+  const endpoint=http.createServer((req,res)=>{
+    let raw="";req.on("data",c=>raw+=c);req.on("end",()=>{
+      const body=JSON.parse(raw);calls++;
+      if(!body.stream){
+        res.writeHead(200,{"Content-Type":"application/json"});
+        res.end(JSON.stringify({id:"direct-entry",object:"chat.completion",created:1,model:body.model,choices:[{index:0,message:{role:"assistant",content:"Direct answer"},finish_reason:"stop"}],usage:{prompt_tokens:10,completion_tokens:3,total_tokens:13}}));
+        return;
+      }
+      const direct=JSON.stringify(body.messages).includes("Answer directly");
+      if(direct)assert.equal(Boolean(body.tools?.length),false,"Ordinary chat must not expose Agent tools");
+      const base={id:"host-entry",object:"chat.completion.chunk",created:1,model:body.model};
+      res.writeHead(200,{"Content-Type":"text/event-stream"});
+      res.write("data: "+JSON.stringify({...base,choices:[{index:0,delta:{role:"assistant",content:direct?"Direct answer":"Actual Host answer"},finish_reason:null}]})+"\n\n");
+      res.write("data: "+JSON.stringify({...base,choices:[{index:0,delta:{},finish_reason:"stop"}]})+"\n\n");
+      res.end("data: [DONE]\n\n");
+    });
+  });
+  await new Promise<void>(r=>endpoint.listen(0,"127.0.0.1",r));
+  const app=await createRemoteGatewayApp();
+  const user=userRepository.create({username:"native-host-"+crypto.randomUUID(),passwordHash:"hash",role:"user",isActive:true});
+  const other=userRepository.create({username:"native-foreign-"+crypto.randomUUID(),passwordHash:"hash",role:"user",isActive:true});
+  const connection=providerSettingsService.createProviderConnection({templateCode:"openai-compatible-custom",displayName:"Isolated Host entry",baseUrl:"http://127.0.0.1:"+(endpoint.address() as {port:number}).port+"/v1",apiKey:"fixture-only"});
+  for(const type of ["llm","task","agentTask"] as const)modelConfigRepository.upsertDefault({type,name:"gpt-4o",providerConnectionId:connection.id,remoteModelId:"gpt-4o",params:JSON.stringify({maxTokens:256,contextWindow:8192})});
+  const legacy=vi.spyOn(agentModule,"createAndRunAgent");
+  // Isolate the existing asynchronous memory consolidation from counts of
+  // synchronous chat and Agent requests. Memory has its own tests.
+  const {memoryService}=await import("@/memory/runtime");
+  const memory=vi.spyOn(memoryService,"commitTurn").mockResolvedValue({created:0,replaced:0,deleted:0});
+  const auth={authorization:"Bearer "+createAccessToken(user)};
+  const paired={authorization:"Bearer "+createPairedDeviceCredential(user,["messages:write","agent:read","agent:approve","agent:control"])};
+  const readOnly={authorization:"Bearer "+createPairedDeviceCredential(user,["agent:read"])};
+  const noRead={authorization:"Bearer "+createPairedDeviceCredential(user,["messages:write"])};
+  const cloud=()=>({[CLOUD_INTERNAL_REQUEST_HEADER]:issueCloudChatCapability(user)});
+  try{
+    for(const source of ["local","paired","cloud"] as const){
+      const thread=threadService.createThread({userId:user.id,title:"Host "+source,agentEnabled:true});
+      const id=crypto.randomUUID(),payload={id:thread.id,messageId:id,clientRequestId:crypto.randomUUID(),messages:[{id,role:"user",parts:[{type:"text",text:"Answer in plain text"}]}],...(source==="local"?{agentEnabled:true}:{appendAtTail:{expectedTailMessageId:null},agentEnabled:false})};
+      const headers=source==="local"?auth:source==="paired"?paired:cloud();
+      const response=await app.inject({method:"POST",url:"/proxy/chat/default",headers,payload});
+      assert.equal(response.statusCode,200,response.body);
+      assert.equal(response.headers["x-mira-agent-runtime"],"durable");
+      const packets=response.body.split("\n").filter(l=>l.startsWith("data: {")).map(l=>JSON.parse(l.slice(6)));
+      const binding=packets.find(p=>p.type==="data-durable-binding")?.data;
+      assert.ok(binding?.runId);
+      assert.equal(packets.filter(p=>p.type==="text-delta").map(p=>p.delta).join(""),"Actual Host answer");
+      assert.equal(packets.find(p=>p.type==="finish")?.finishReason,"stop");
+      assert.equal(agentRunRepository.get(binding.runId)?.status,"completed");
+      const persisted=threadService.getMessages(thread.id,user.id);
+      assert.equal(persisted.length,2);assert.equal(persisted[0].id,id);
+      assert.equal(persisted[1].id,binding.messageId);
+      const url="/agent/runs/"+binding.runId;
+      assert.equal((await app.inject({method:"GET",url,headers:readOnly})).statusCode,200);
+      assert.equal((await app.inject({method:"GET",url:url+"/events",headers:readOnly})).statusCode,200);
+      assert.equal((await app.inject({method:"POST",url:url+"/recover",headers:readOnly,payload:{}})).statusCode,403);
+      assert.equal((await app.inject({method:"POST",url:url+"/recover",headers:paired,payload:{}})).statusCode,200);
+      assert.equal((await app.inject({method:"GET",url,headers:noRead})).statusCode,403);
+      assert.equal((await app.inject({method:"GET",url,headers:{authorization:"Bearer "+createAccessToken(other)}})).statusCode,404);
+      {
+        const conflict=await app.inject({method:"POST",url:"/proxy/chat/default",headers:source==="local"?auth:source==="paired"?paired:cloud(),payload});
+        assert.equal(conflict.statusCode,409,conflict.body);
+        assert.deepEqual(threadService.getMessages(thread.id,user.id),persisted);
+      }
+    }
+    assert.equal(calls,3);
+    const direct=threadService.createThread({userId:user.id,title:"Ordinary Host",agentEnabled:false});
+    const directId=crypto.randomUUID();
+    const ordinary=await app.inject({method:"POST",url:"/proxy/chat/default",headers:auth,payload:{id:direct.id,messageId:directId,agentEnabled:false,messages:[{id:directId,role:"user",parts:[{type:"text",text:"Answer directly"}]}]}});
+    assert.equal(ordinary.statusCode,200,ordinary.body);
+    assert.notEqual(ordinary.headers["x-mira-agent-runtime"],"durable");
+    assert.ok(ordinary.body.includes("Direct answer"));
+    assert.equal(calls,4);
+    const race=threadService.createThread({userId:user.id,title:"Concurrent append",agentEnabled:true});
+    const sends=[0,1].map(()=>{
+      const id=crypto.randomUUID();
+      return app.inject({method:"POST",url:"/proxy/chat/default",headers:paired,payload:{id:race.id,messageId:id,appendAtTail:{expectedTailMessageId:null},messages:[{id,role:"user",parts:[{type:"text",text:"Concurrent append"}]}]}});
+    });
+    const results=await Promise.all(sends);
+    assert.equal(results.filter(r=>r.statusCode===200).length,1);
+    assert.ok(results.some(r=>r.statusCode===400||r.statusCode===409));
+    assert.equal(threadService.getMessages(race.id,user.id).length,2);
+    assert.equal(calls,5);
+    assert.equal(legacy.mock.calls.length,0);
+  }finally{
+    memory.mockRestore();
+    legacy.mockRestore();
+    configureAgentRunPersistence(undefined);
+    if(prior===undefined)delete process.env.MIRA_AGENT_RUNTIME;else process.env.MIRA_AGENT_RUNTIME=prior;
+    await app.close();endpoint.closeAllConnections();await new Promise<void>(r=>endpoint.close(()=>r()));
+  }
+},30000);

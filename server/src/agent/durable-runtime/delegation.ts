@@ -1,3 +1,4 @@
+import { projectNativeResult } from "./native-images";
 import { captureLocalChujieAuthority } from "@/services/chujie-observation.service";
 import {
   configure, defineTool, section, SubmissionSettled, ToolResultEntry,
@@ -20,6 +21,8 @@ import { type NativeSkillCatalog, verifySkillReads } from "./skill";
 import { createDurableGovernance, isUncertainToolResult } from "./governance";
 
 const SIGNAL = "answered";
+const wantsImages=(args:unknown)=>!!args&&typeof args==="object"&&(args as {includeImageEvidence?:unknown}).includeImageEvidence===true;
+const delegationHash=(task:GenericTaskSpec,args:unknown)=>createInvocationInputHash(wantsImages(args)?{...task,includeImageEvidence:true}:task);
 const MAX_RESULT_CHARS = 16_000;
 const MAX_EVIDENCE_PREVIEW_CHARS = 8_000;
 
@@ -49,6 +52,8 @@ export function createDurableDelegation(input: {
   catalog?: NativeSkillCatalog;
   budget?: DurableBudget;
   parentAllows?: (id:string)=>boolean;
+  parentVision?:boolean;
+  childVision?:boolean;
 }) {
   const { parent, registry } = input;
   const withAuthority=captureLocalChujieAuthority();
@@ -84,6 +89,7 @@ export function createDurableDelegation(input: {
       budget:input.budget,
       fingerprints:scope?.fingerprints,
       browserAuthority:withAuthority,
+      vision:input.childVision===true,
       parentAllows:name=>Boolean(parent.toolExposure?.eligibleTools?.includes(name))&&(input.parentAllows?.(name)??true),
     });
     if(entries.some(isUncertainToolResult))governance.stop();
@@ -111,7 +117,7 @@ export function createDurableDelegation(input: {
           const submission=await tx.submissionByRequest(c.id,"delegate:"+owner.id);
           if(!parsed.ok||!scope||scope.userId!==parent.userId||scope.runId!==parent.runId||scope.threadId!==parent.threadId||
             scope.parent!==root||scope.ownerTask!==owner.id||scope.nativeCallId!==call.callId||
-            scope.taskHash!==createInvocationInputHash(parsed.task)||scope.modelHash!==createInvocationInputHash(input.model)||
+            scope.taskHash!==delegationHash(parsed.task,block.arguments)||scope.modelHash!==createInvocationInputHash(input.model)||
             scope.maxTurns!==input.maxTurns||!scope.fingerprints)throw Error("Durable Child scope/ownership changed.");
           // Creation/configuration and input admission are distinct native commits.
           // A crashed unsafe owner cannot be replayed. Let Durable settle its
@@ -143,8 +149,9 @@ export function createDurableDelegation(input: {
   const meta = withGenericTaskDelegationTool({exposedTools:[],toolMeta:[]}).toolMeta[0];
   const tool = defineTool({
     name: GENERIC_TASK_DELEGATE_TOOL_ID,
-    description: meta.description,
-    parameters: createProviderVisibleInputSchema(meta.inputSchema!),
+    description: meta.description+" Return bounded actual image evidence only when Main needs to inspect pixels itself; set includeImageEvidence explicitly. Otherwise return findings and Entry references.",
+    parameters: createProviderVisibleInputSchema({...meta.inputSchema!,
+      properties:{...(meta.inputSchema!.properties as Record<string,unknown>),includeImageEvidence:{type:"boolean",description:"Include actual image evidence in the result only if Main must directly inspect pixels. Defaults to false."}}}),
     executionMode: "sequential",
     // No replay of an interrupted execute phase. Ordinary native park/wake
     // continues the original task with its original authority projection.
@@ -154,6 +161,7 @@ export function createDurableDelegation(input: {
       const fail = (text: string) => ({output:[{type:"text" as const,text}],isError:true});
       const parsed = parseGenericTaskDelegationArgs(args);
       if (!parsed.ok) return fail(parsed.error);
+      if(wantsImages(args)&&!input.parentVision)return fail("Main model does not support image input; delegate without image transfer if Child can verify the task.");
       if (context.abortSignal?.aborted || parent.pendingApproval || parent.pendingToolCall ||
           parent.errorMessage || parent.finalizationPacket) return fail("Parent is blocked or cancelled.");
       const existing = await api.commit(async tx => (await tx.scanConversations({ownerTaskId:api.taskId},1)).items[0],context);
@@ -198,7 +206,9 @@ export function createDurableDelegation(input: {
           const entry = entries.find(e => e.id === ref.entryId);
           const content = entry?.model?.filter(m => m.role === "toolResult")
             .flatMap(m => m.content).filter(b => b.type === "text").map(b => b.text).join("\n") ?? "";
-          return "Entry " + ref.entryId + " (" + ref.toolId + "):\n" + content;
+          const hasImage=entry?.model?.some(m=>m.role==="toolResult"&&m.toolCallId===ref.nativeCallId&&m.content.some(b=>b.type==="image"));
+          return "Entry " + ref.entryId + " (" + ref.toolId + "):\n" + content+
+            (hasImage?"\n[Actual image retained in the Child Entry; this text preview is not a pixel inspection by Main.]":"");
         }).join("\n\n");
         const previewText = preview.length > MAX_EVIDENCE_PREVIEW_CHARS
           ? preview.slice(0, MAX_EVIDENCE_PREVIEW_CHARS) + "\n[Evidence preview truncated; native entries retain full results.]"
@@ -213,7 +223,18 @@ export function createDurableDelegation(input: {
           status:returned?"partial":uncertain?"blocked":"failed",facts:[text],
           rawRef:"durable-conversation:"+existing.id,createdAt:new Date().toISOString(),
         });
-        return {output:[{type:"text" as const,text}],details,isError:!returned,
+        // Only successful, exactly correlated native receipts of this owned
+        // Child may transfer pixels, and only if Main explicitly requested
+        // them. Live parent authority is checked again at the handoff.
+        const imageBlocks=returned&&wantsImages(args)?evidence.flatMap(ref=>{
+          if(input.parentAllows&&!input.parentAllows(ref.toolId))return [];
+          return (entries.find(e=>e.id===ref.entryId)?.model??[]).flatMap(m=>
+            m.role==="toolResult"&&m.toolCallId===ref.nativeCallId&&!m.isError
+              ?m.content.filter(b=>b.type==="image") : []);
+        }):[];
+        const projected=await projectNativeResult(text+(wantsImages(args)&&!imageBlocks.length?"\nNo eligible actual image evidence was returned; Main has not inspected pixels.":""),imageBlocks,input.parentVision===true,context.abortSignal);
+        const imageMissing=wantsImages(args)&&!imageBlocks.length;
+        return {output:projected.output,details:{...details,...(wantsImages(args)?{imageEvidence:projected.imageError||imageMissing?"withheld":"included"}:{})},isError:!returned||projected.imageError||imageMissing,
           ...(uncertain?{control:{terminate:true}}:{})};
       }
       if (settled !== undefined) return fail("Child settlement without owned Conversation.");
@@ -221,7 +242,7 @@ export function createDurableDelegation(input: {
       const projection=childState(parsed.task,api.taskId);
       const {state,governance}=projection;
       const scope:Scope={userId:parent.userId,runId:parent.runId,threadId:parent.threadId,ownerTask:api.taskId,
-        parent:api.conversationId,nativeCallId:api.callId,taskHash:createInvocationInputHash(parsed.task),
+        parent:api.conversationId,nativeCallId:api.callId,taskHash:delegationHash(parsed.task,args),
         modelHash:createInvocationInputHash(input.model),maxTurns:input.maxTurns,
         eligible:state.toolExposure!.eligibleTools??[],offered:governance.initialOffered,visible:state.toolExposure!.toolMeta.map(m=>m.toolId),fingerprints:governance.fingerprints};
       const childId = await api.commit(async tx=>{

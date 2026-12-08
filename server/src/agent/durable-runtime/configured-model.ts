@@ -1,3 +1,4 @@
+import { readSkillDirectiveFromRequestContext } from "@/skills/flow/context";
 import { createModels, createProvider, type Model } from "pi-ai-durable";
 import { openAICompletionsApi } from "pi-ai-durable/api/openai-completions.lazy";
 import { getBuiltinModels, getBuiltinProviders } from "pi-ai-durable/providers/all";
@@ -117,6 +118,7 @@ export function resolveDurableMainModel(includeChild = false, mainOverrides?: Re
  * bindings and canonical current context without opening a Session or sending
  * a model request. Do not persist a new user turn on known unsupported input. */
 export async function preflightConfiguredDurableChat(input:Pick<AgentNodeState,"messages"|"requestContextMessages"|"params">){
+  if(readSkillDirectiveFromRequestContext(input.requestContextMessages))throw Error("Stateful Skill Flow is not migrated.");
   const binding=resolveDurableMainModel(true,input.params);
   const messages=await prepareDurableImageMessages(input.messages,binding.sourceModel);
   projectDurableContext({...input,messages},binding.sourceModel);

@@ -290,3 +290,43 @@ test("configured SOCKS5 is honored by native Pi stream, including incremental ou
     endpoint.closeAllConnections?.();await Promise.all([new Promise<void>(r=>endpoint.close(()=>r())),new Promise<void>(r=>relay.close(()=>r()))]);
   }
 },30000);
+
+test("Pi OpenAI-compatible tool result really serializes actual image_url and keeps it out of tool text",async()=>{
+  const sharp=(await import("sharp")).default;
+  const {projectNativeResult}=await import("./native-images");
+  const data=(await sharp({create:{width:32,height:32,channels:3,background:"blue"}}).png().toBuffer()).toString("base64");
+  const received:Record<string,unknown>[]=[];
+  const endpoint=http.createServer((req,res)=>{
+    let raw="";req.on("data",c=>raw+=c);req.on("end",()=>{
+      const body=JSON.parse(raw);received.push(body);
+      res.writeHead(200,{"Content-Type":"text/event-stream"});
+      const base={id:"tool-image-fixture",object:"chat.completion.chunk",created:1,model:body.model};
+      res.write("data: "+JSON.stringify({...base,choices:[{index:0,delta:{role:"assistant",content:"Fixture reply"},finish_reason:null}]})+"\n\n");
+      res.write("data: "+JSON.stringify({...base,choices:[{index:0,delta:{},finish_reason:"stop"}]})+"\n\n");
+      res.end("data: [DONE]\n\n");
+    });
+  });
+  await new Promise<void>(r=>endpoint.listen(0,"127.0.0.1",r));
+  try{
+    const c=connection("http://127.0.0.1:"+(endpoint.address() as {port:number}).port);
+    bind("llm",c.id,"gpt-4o",{maxTokens:256});
+    const binding=resolveDurableMainModel();
+    const model=binding.models.getModel(binding.model.provider,binding.model.modelId)!;
+    const projected=await projectNativeResult("Actual image result",[{data,mimeType:"image/png"}],true);
+    expect(projected.imageError).toBe(false);
+    const context={systemPrompt:"Inspect result",messages:[
+      {role:"user" as const,content:"Inspect image",timestamp:0},
+      {role:"assistant" as const,content:[{type:"toolCall" as const,id:"call_1",name:"fixture_image",arguments:{}}],api:model.api,provider:model.provider,model:model.id,usage:{input:1,output:1,cacheRead:0,cacheWrite:0,totalTokens:2,cost:{input:0,output:0,cacheRead:0,cacheWrite:0,total:0}},stopReason:"toolUse" as const,timestamp:1},
+      {role:"toolResult" as const,toolCallId:"call_1",toolName:"fixture_image",content:projected.output,isError:false,timestamp:2}
+    ]};
+    const answer=await binding.models.completeSimple(model,context);
+    expect(answer.stopReason).toBe("stop");
+    expect(received).toHaveLength(1);
+    expect(received[0].messages).toEqual(expect.arrayContaining([
+      expect.objectContaining({role:"tool",content:expect.stringContaining("Actual image result")}),
+      expect.objectContaining({role:"user",content:expect.arrayContaining([expect.objectContaining({type:"image_url",image_url:expect.objectContaining({url:"data:image/png;base64,"+data})})])})
+    ]));
+    const msgs=received[0].messages as Array<{role:string;content:unknown}>;
+    expect(JSON.stringify(msgs.filter(m=>m.role==="tool"))).not.toContain(data);
+  }finally{endpoint.closeAllConnections();await new Promise<void>(r=>endpoint.close(()=>r()));}
+},20000);

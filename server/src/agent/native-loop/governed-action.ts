@@ -1,4 +1,5 @@
-import { getHarnessLlmContentText } from "@/harness/llm-content";
+import { getHarnessInvocation, getHarnessInvocationModelContent } from "@/harness/invocations";
+import { getHarnessLlmContentImages, type HarnessLlmImageBlock, getHarnessLlmContentText } from "@/harness/llm-content";
 import { getAgentRunSignal, isAgentRunCancellationRequested } from "../run-control";
 import { getEvidencePayload } from "../evidence";
 import type { PendingToolCall } from "../types";
@@ -18,6 +19,8 @@ export type GovernedNativeActionResult = {
   stop: boolean;
   frozenCallId?: string;
   inputHash?: string;
+  /** Private, invocation-local transport only; never copied into application evidence. */
+  images?: HarnessLlmImageBlock[];
 };
 
 /**
@@ -110,5 +113,13 @@ export const executeFrozenNativeAction = async (state:AgentNodeState,frozen:Pend
   const index = evidence.toolExecutions.findIndex(item => item.toolCallId === frozen.id);
   if (index < 0) return { ...blocked("Tool completed without committed evidence."), frozenCallId: frozen.id, inputHash: frozen.inputHash };
   const projected = execution as typeof execution & { llmContent?: Parameters<typeof getHarnessLlmContentText>[0] };
-  return { status: "completed", text: `Evidence ref: tool:${index}\n${getHarnessLlmContentText(projected.llmContent) || JSON.stringify(execution.summary ?? {status: execution.status})}`, stop: false, frozenCallId: frozen.id, inputHash: frozen.inputHash };
+  // Harness deliberately keeps image blocks out of serializable invocation
+  // records. Retrieve only the just-completed, owned invocation's private
+  // model content. Do not read images from public evidence or user paths.
+  const invocation=execution.invocationId?getHarnessInvocation(execution.invocationId):undefined;
+  const images=invocation?.status==="completed"&&invocation.userId===state.userId&&
+    invocation.threadId===state.threadId&&invocation.toolId===frozen.toolId&&
+    invocation.evidence?.status!=="failed"&&!cancelled()
+    ?getHarnessLlmContentImages(getHarnessInvocationModelContent(invocation.id)):[];
+  return { status: "completed", text: `Evidence ref: tool:${index}\n${getHarnessLlmContentText(projected.llmContent) || (images.length?"Image returned by the governed tool.":JSON.stringify(execution.summary ?? {status: execution.status}))}`, stop: false, frozenCallId: frozen.id, inputHash: frozen.inputHash,...(images.length?{images}:{}) };
 };

@@ -4,7 +4,8 @@ import http from "node:http";
 import path from "node:path";
 import { afterEach, beforeEach, describe, test } from "vitest";
 import { createInvocationInputHash } from "@/agent/approval-fingerprint";
-import { executeHarnessInvocation } from "@/harness/invocations";
+import sharp from "sharp";
+import { executeHarnessInvocation, getHarnessInvocationModelContent } from "@/harness/invocations";
 import { clearHarnessRegistry } from "@/harness/registry";
 import {
   clearExternalMcpServers,
@@ -33,7 +34,7 @@ const jsonResponse = (body: unknown, headers: Record<string, string> = {}) => ({
   body: JSON.stringify(body),
 });
 
-const startRemoteMcp = async (mode: RemoteMode) => {
+const startRemoteMcp = async (mode: RemoteMode, imageData?:string) => {
   let toolsCallCount = 0;
   let initializeCount = 0;
   let listCount = 0;
@@ -100,7 +101,7 @@ const startRemoteMcp = async (mode: RemoteMode) => {
           jsonrpc: "2.0",
           id: message.id,
           result: {
-            content: [{ type: "text", text: "healthy token=secret-value" }],
+            content: imageData?[{type:"image",mimeType:"image/png",data:imageData}]:[{ type: "text", text: "healthy token=secret-value" }],
             secret: "secret-value",
           },
         });
@@ -173,6 +174,21 @@ describe("external MCP Agent blackbox", () => {
     }
   });
 
+  test("actual HTTP MCP image remains in private Harness model content, not structured records",async()=>{
+    const data=(await sharp({create:{width:64,height:64,channels:3,background:"green"}}).png().toBuffer()).toString("base64");
+    const remote=await startRemoteMcp("success",data);
+    try{
+      const created=createExternalMcpServer({id:"image-http",displayName:"Image HTTP",transport:{kind:"streamable-http",url:remote.url},disclaimerAccepted:true});
+      await connectExternalMcpServer(created.id);await discoverExternalMcpServer(created.id);
+      updateExternalMcpAccess(created.id,{agentEnabled:true});
+      const toolId="mcp:image-http:tool:health_check";
+      const result=await executeHarnessInvocation({toolId,args:{},approvedInvocations:[{toolId,inputHash:createInvocationInputHash({})}]});
+      assert.equal(result.status,"completed");
+      assert.equal(remote.stats().toolsCallCount,1);
+      assert.equal(JSON.stringify(result).includes(data),false);
+      assert.deepEqual(getHarnessInvocationModelContent(result.id)?.blocks,[{type:"image",mimeType:"image/png",data}]);
+    }finally{clearExternalMcpServers();await remote.close();}
+  });
   test.each([
     ["stale-once", 1, "failed"],
     ["stale-always", 1, "failed"],

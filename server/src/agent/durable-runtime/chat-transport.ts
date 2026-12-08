@@ -5,8 +5,9 @@ import {
   createPublicMessageProjection, parseDurablePublicFrame, publicMessageParts, reducePublicFrame,
   type DurablePublicFrame, type PublicActivity,
 } from "@ui-chat-mira/core/durable-events";
-import { assistantDurablePublicChunk, assistantDoneChunk, toAssistantSseChunk } from "@/services/chat-stream-events";
+import { assistantDurablePublicChunk, assistantDoneChunk, assistantTextDeltaChunk, assistantFinishChunk, toAssistantSseChunk } from "@/services/chat-stream-events";
 import { getSqlite } from "@/db";
+import { messageRepository } from "@/db/repositories";
 import { agentRunRepository } from "@/db/repositories/agent-run.repository";
 import { threadService } from "@/services/thread.service";
 import { resolveAppDataStorageRoot } from "@/utils/app-data-storage-root";
@@ -16,14 +17,15 @@ import { createAgentGoal } from "../nodes/goal-plan";
 import type { AgentRun } from "../types";
 import type { openConfiguredDurableApprovalMain } from "./candidate";
 import { withLocalChujieAuthority, type RefreshLocalChujieAuthority } from "@/services/chujie-observation.service";
+import { resolveAgentRuntimeName } from "../runtime-selection";
 import { DurableNotAdmittedError } from "./admission";
-import { badRequest, notFound } from "@/utils/route-errors";
+import { badRequest, notFound, createRouteError } from "@/utils/route-errors";
 
-export const durableChatEnabled=()=>process.env.MIRA_DEBUG_DURABLE_CHAT==="1";
+export const durableChatEnabled=()=>resolveAgentRuntimeName()==="durable";
 export const isDurableChatRun=(run:AgentRun)=>run.runtimeInput?.durableCandidate===true;
 type NativeHandle=Awaited<ReturnType<typeof openConfiguredDurableApprovalMain>>;
 type PublicRunInput=NonNullable<AgentRun["runtimeInput"]>;
-type Attachment={stream:Readable;streamId:string};
+type Attachment={stream:Readable;streamId:string;committed:Set<string>};
 type Terminal=Extract<PublicActivity,{kind:"run_outcome"}>;
 
 // This object owns only the presentation subscription and canonical message
@@ -66,6 +68,21 @@ class ChatProjection {
     if(a.stream.readableLength>1024*1024){a.stream.destroy();return;}
     a.stream.push(chunk);
   }
+  // Remote Host V1 consumers observe the same committed public text and
+  // truthful terminal finish; no fabricated legacy Planner/tool events.
+  private publishCommitted(a:Attachment){
+    for(const part of publicMessageParts(this.view,true)){
+      if(part.type!=="text"||!part.id||a.committed.has(part.id))continue;
+      const separator=a.committed.size?"\n":"";
+      a.committed.add(part.id);
+      this.write(a,assistantTextDeltaChunk(separator+part.text,part.id));
+    }
+  }
+  private finishAttachment(a:Attachment){
+    this.publishCommitted(a);
+    this.write(a,assistantFinishChunk({finishReason:this.terminal?.status==="answered"?"stop":"error"}));
+    this.write(a,assistantDoneChunk());a.stream.push(null);
+  }
   accept=(frame:DurablePublicFrame)=>{
     if(this.failure||this.finished)return;
     const next=reducePublicFrame(this.view,frame);
@@ -73,7 +90,7 @@ class ChatProjection {
     this.view=next;
     if(frame.kind==="terminal"){this.terminal=frame.item;this.approval=undefined;}
     try{this.persist();}catch(error){this.failure=error;this.disconnect();return;}
-    for(const a of this.listeners)this.write(a,assistantDurablePublicChunk({...frame,streamId:a.streamId}));
+    for(const a of this.listeners){this.write(a,assistantDurablePublicChunk({...frame,streamId:a.streamId}));this.publishCommitted(a);}
   };
   setApproval(approval:ChatProjection["approval"]){
     if(this.finished||this.terminal||this.failure||JSON.stringify(approval)===JSON.stringify(this.approval))return;
@@ -89,7 +106,7 @@ class ChatProjection {
   attach(){
     if(this.failure)throw Error("Durable message projection unavailable.");
     const stream=new Readable({read(){}});
-    const a={stream,streamId:randomUUID()};
+    const a={stream,streamId:randomUUID(),committed:new Set<string>()};
     this.listeners.add(a);
     stream.once("close",()=>this.listeners.delete(a));
     this.write(a,toAssistantSseChunk({type:"data-durable-binding",data:{runId:this.run.id,threadId:this.run.threadId,userId:this.run.userId,messageId:this.run.assistantMessageId}}));
@@ -100,7 +117,8 @@ class ChatProjection {
       }));
       if(this.terminal)this.write(a,assistantDurablePublicChunk({version:1,userId:this.run.userId,threadId:this.run.threadId,runId:this.run.id,streamId:a.streamId,kind:"terminal",item:this.terminal}));
     }
-    if(this.finished){this.write(a,assistantDoneChunk());stream.push(null);}
+    this.publishCommitted(a);
+    if(this.finished)this.finishAttachment(a);
     return stream;
   }
   assertTerminal(){
@@ -110,7 +128,7 @@ class ChatProjection {
   finish(){
     this.assertTerminal();
     this.finished=true;
-    for(const a of this.listeners){this.write(a,assistantDoneChunk());a.stream.push(null);}
+    for(const a of this.listeners)this.finishAttachment(a);
   }
   disconnect(){for(const a of this.listeners)a.stream.push(null);}
   // Native snapshot is the authority. No client input can write this view.
@@ -133,12 +151,20 @@ const nativeOptions=()=>({storageRoot:path.join(resolveAppDataStorageRoot(),"dur
 export function startDurableChat(input:{
   threadId:string;userId:number;assistantMessageId:string;parentId:string;
   goalText:string;runtimeInput:PublicRunInput;
+  persistParent?:()=>void;
 },open?:typeof openConfiguredDurableApprovalMain,localBrowserToken?:string){
   if(!durableChatEnabled())throw badRequest("Durable chat candidate is disabled");
   // The application binding is one SQLite transaction, not a second
   // execution ledger. No native driver can start before it commits.
   const {run,projection}=getSqlite().transaction(()=>{
-    if(hasActiveDurableChat(input.threadId,input.userId))throw badRequest("A Durable candidate is already active in this thread");
+    if(hasActiveDurableChat(input.threadId,input.userId)||agentRunRepository.findUnsettledRun(input.threadId,input.userId))
+      throw badRequest("An unsettled Agent run already owns this thread");
+    if(agentRunRepository.findRunByAssistantMessage(input.threadId,input.userId,input.assistantMessageId))
+      throw createRouteError({statusCode:409,code:"AGENT_REQUEST_DUPLICATE",message:"This Agent request was already admitted; reload its original run"});
+
+    if(input.assistantMessageId===input.parentId||messageRepository.findById(input.assistantMessageId))
+      throw createRouteError({statusCode:409,code:"AGENT_REQUEST_DUPLICATE",message:"Assistant message identity is already in use"});
+    if(input.persistParent)input.persistParent();
     const parent=threadService.getMessageById(input.parentId,input.userId);
     if(!parent||parent.threadId!==input.threadId||parent.role!=="user")throw badRequest("Durable chat requires its original user message");
     const runtimeInput:PublicRunInput={...input.runtimeInput,durableCandidate:true};
@@ -281,7 +307,7 @@ export function attachDurableChat(run:AgentRun,userId:number){
   const snapshot=parseDurablePublicFrame({...identity,kind:"snapshot",items});
   const terminal=parseDurablePublicFrame({...identity,kind:"terminal",item:outcome});
   if(!snapshot||!terminal)throw Error("Persisted Durable projection is invalid");
-  return Readable.from([toAssistantSseChunk({type:"data-durable-binding",data:{runId:run.id,threadId:run.threadId,userId,messageId:run.assistantMessageId}}),assistantDurablePublicChunk(snapshot),assistantDurablePublicChunk(terminal),assistantDoneChunk()]);
+  return Readable.from([toAssistantSseChunk({type:"data-durable-binding",data:{runId:run.id,threadId:run.threadId,userId,messageId:run.assistantMessageId}}),assistantDurablePublicChunk(snapshot),...message.parts.filter(p=>p.type==="text").map((p,i)=>assistantTextDeltaChunk((i?"\n":"")+p.text,p.id)),assistantDurablePublicChunk(terminal),assistantFinishChunk({finishReason:outcome.status==="answered"?"stop":"error"}),assistantDoneChunk()]);
 }
 async function refreshApproval(live:Active){
   if(!live.handle||agentRunStore.get(live.run.id)?.status!=="running")return [];
