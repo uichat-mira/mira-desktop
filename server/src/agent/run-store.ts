@@ -189,6 +189,11 @@ export class InMemoryAgentRunStore implements AgentRunStore {
     return next;
   }
 
+  /** Drop only the cached projection; the persisted Run remains authoritative. */
+  evictCachedRun(runId: string): void {
+    this.runs.delete(runId);
+  }
+
   clear(): void {
     this.runs.clear();
   }

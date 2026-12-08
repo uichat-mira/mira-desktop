@@ -2,6 +2,7 @@ import OpenAI from "openai";
 import { createOpenAICompatible } from "@ai-sdk/openai-compatible";
 import { embedMany, streamText, type ModelMessage } from "ai";
 import fetch from "node-fetch";
+import { Readable } from "node:stream";
 import { SocksProxyAgent } from "socks-proxy-agent";
 import { generalSettingsRepository } from "@/db/repositories/general-settings.repository.js";
 import {
@@ -100,8 +101,8 @@ const toWebResponse = async (response: Awaited<ReturnType<typeof fetch>>) => {
   });
 };
 
-export const createProxyAwareFetch = (): typeof globalThis.fetch => {
-  const proxyUrl = buildSocks5ProxyUrl(getStoredProxySettings());
+export const createProxyAwareFetch = (options?: {streamResponse?: boolean; strictSettings?: boolean}): typeof globalThis.fetch => {
+  const proxyUrl = buildSocks5ProxyUrl(options?.strictSettings ? generalSettingsRepository.get() : getStoredProxySettings());
   if (!proxyUrl) {
     return globalThis.fetch.bind(globalThis);
   }
@@ -114,6 +115,17 @@ export const createProxyAwareFetch = (): typeof globalThis.fetch => {
       agent,
     });
 
+    if (options?.streamResponse) {
+      // Native Pi AI consumes SSE incrementally. Do not buffer the response
+      // until EOF merely to adapt node-fetch's Node stream to a Web Response.
+      const body = response.body && ![204,205,304].includes(response.status)
+        ? Readable.toWeb(response.body as Readable) as ReadableStream<Uint8Array>
+        : null;
+      return new Response(body, {
+        status: response.status, statusText: response.statusText,
+        headers: Object.fromEntries(response.headers.entries()),
+      });
+    }
     return toWebResponse(response);
   }) as typeof globalThis.fetch;
 };

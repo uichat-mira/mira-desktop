@@ -30,7 +30,7 @@ const isOllamaThinkParam = (
   value === "medium" ||
   value === "high";
 
-const resolveChatBaseUrl = (resolved: ProviderResolution) => {
+export const resolveChatBaseUrl = (resolved: ProviderResolution) => {
   if (resolved.providerTemplateCode === "volcengine-code-plan") {
     return resolveArkPlanBaseUrl("code-plan", resolved.baseUrl);
   }

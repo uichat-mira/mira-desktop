@@ -107,7 +107,21 @@ data
 
 Durable 聊天的持久 AgentRun 所有权阻止同线程未结算任务被新请求覆盖。GET `/agent/runs/:runId/events` 仍是只读订阅；本地已认证用户在订阅不可用时可以 POST `/agent/runs/:runId/recover`，重新打开原有原生 Submission。校验原 Run、Thread、账号、assistant message 与 user parent 的身份；原生层复核原请求、模型、预算、能力范围及 driver lock。重新挂接失败不创建新任务、不删除或重写原历史、不伪造终态。候选开发态已接入该恢复入口；尚未切换默认入口。新消息显式保存 lineage。无需为此前无真实用户的旧候选记录增加兼容迁移。
 
-已验证同进程关闭 native handle 后清除应用内存 Run 缓存、恢复原审批、准确执行一次并持久化终态；此前独立进程真实模型审批烟测是原生层证据。完整后端进程重启 + HTTP + Electron 联合恢复尚未验收。多模态、知识库、Mobile/远程合同、触界本地授权及配置模型兼容仍须完成验证。
+AGT-089：应用 Run 与 assistant 占位绑定通过同一个 SQLite 事务提交；绑定失败则一起回滚，原生驱动尚未启动。开始失败或显式恢复时，在 driver lock 内使用原生 `submissionByRequest` 核实原输入是否准入。仅成功查询证明未准入且应用仍是原始空占位时，以应用层 `durable_not_admitted` 失败或已确认取消结算；不制造原生终态。查询失败、锁竞争、已观察历史矛盾或持久化失败均保留保护。原生已终结且任务树已空闲时直接从持久 Submission、Entry、Task receipts 和预算恢复结算，不重新准备能力、不重复生成。应用结算持久化失败时清除旧内存缓存，保留数据库准入，允许恢复同一 Run。晚到取消不能把已完成的原生结果重标为取消。
+
+Durable 准备阶段使用现有确定性能力匹配预算（maxSemanticCalls=0），模型语义选择归入原生 Main 请求；既有默认执行器不受影响。模型配置备份导入与数据库初始化使用相同的受管 Task/AgentTask 参数，避免未发生实际配置变更却在重启时触发模型身份漂移；真实配置变更仍拒绝恢复。
+
+验收证据分层：同进程 transport 与数据库故障注入回归、真实 Native Main/Child 跨进程批准/取消与预算/用量、独立 Server 进程实际 HTTP/SSE 恢复（loopback model fixture）。后者经原账号恢复原审批、异账号拒绝、只读订阅拒绝未附着任务、批准一次/取消零副作用并读取原消息终态。完整真实模型 + Electron 联合纵切仍属于 094/087；候选不切默认。多模态、知识库、Mobile/远程合同、触界本地授权及配置模型兼容仍须完成验证.
+
+AGT-090 模型绑定切片：Main 使用当前 llm 配置和原 Run 持久化的线程角色 LLM 参数，Child 独立使用 agentTask 配置，不回退 task。Pi AI 1.8.0 的 Model.samplingParams 传递现有 OpenAI-compatible 聊天适配器已支持的采样参数，maxTokens 由原生传输映射至协议字段。身份指纹包含实际采样参数，拒绝用不同绑定恢复；不改普通问答、旧执行器和准入策略。topK 不是现有 OpenAI-compatible 参数合同中的字段。
+
+AGT-090 第二段：Durable 复用现有九类 Provider 连接与端点规范化（含 Ark coding/plan、Google、Cloudflare）。Pi AI 原生 OpenAI-compatible 传输保持既有 API 形态；Ollama 使用其文档化的 /v1/chat/completions，max_tokens、reasoning_effort 及 usage 由 Pi 传输，原生 topK 与无法等价映射的 think 值明确拒绝，不回退 /api/chat。Ollama 文档：https://docs.ollama.com/api/openai-compatibility；实际本地 Ollama 服务尚未验证。
+
+图像能力以连接同步的输入模态声明优先，缺失时仅采用 Pi 1.8.0 精确 ID 一致的模型目录证据；未知/冲突模型不声明视觉，不按模型名称模糊猜测。候选仅限既有本地认证准入：当前用户图片支持上传得到的 UUID 相对地址或有效 inline data URL，沿用上传大小上限、校验 MIME/编码，拒绝任意网络 URL、路径穿越、文件和符号链接；不扩大原附件存储权限。既有上传存储没有账号级附件所有权台账，本次不新增 ACL，不能据此宣称账号级附件隔离。原用户消息保留引用，Run 固化当前图片字节，Pi 原生 input/Session 持有实际图文，不从历史图片或恢复路径重新读取本地文件。历史附件按现有 Provider 剪裁规则移除，保留文本；无视觉 Main 在写入会话前明确拒绝。KB、非图像文档、远程入口及默认运行时保持原边界。
+
+AGT-090 第三段：Main/Child 使用显式 llm/agentTask 绑定，不走旧的 resolveAgentTaskProvider 回退逻辑；Durable 预匹配的 maxSemanticCalls=0，不引入额外 Task 模型调用。task 配置仍有现存兼容消费者：resolveAgentTaskProvider 在未配置 agentTask 时回退 task，覆盖旧 Planner、普通标题的 task 调用、RAG rewrite、bounded-task-model（语义匹配及专业业务 Skill）、结构化 task 输出以及现有 task HTTP 入口。现有 agentTask 已配置时这些消费者使用 agentTask，并非总是调用 task。保留旧消费者与普通问答路径；不创建第三个 Durable 角色，旧引擎及配置退役由后续任务决定。
+
+OpenAI-compatible 原生 Provider 通过 Pi AI 1.8.0 ProviderRequestOptions.fetch 注入现有 createProxyAwareFetch 网络设置。候选使用严格配置读取与流式 Node→Web Response，不在 SOCKS5 代理失败后直连，不等待完整 SSE 结束才交付增量；普通路径保留既有行为。Ollama 继续保持原本的本地直连语义。当前真实 Provider 验证使用已授权自定义连接 deepseek-v4.1-flash，九类配置及代理是独立协议/运行合同验证，不等于全部真实 Provider 可用。真实模型与 Electron/远程入口联合验收留给 AGT-094 等既定任务。
 
 ### Durable Activity 候选表达（AGT-086）
 
