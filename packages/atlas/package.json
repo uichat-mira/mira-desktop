@@ -1,0 +1,39 @@
+{
+  "name": "@ui-chat-mira/atlas",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "description": "Atlas knowledge data foundation: collections, documents, versioned index generations and persistent index jobs. Independent of desktop, server and Agent.",
+  "engines": {
+    "node": ">=26.13.1"
+  },
+  "bin": {
+    "atlas": "./src/cli.ts",
+    "atlas-mcp": "./src/mcp-bin.ts"
+  },
+  "exports": {
+    ".": "./src/index.ts"
+  },
+  "scripts": {
+    "typecheck": "tsc --noEmit -p tsconfig.json",
+    "test": "node --import ./test/setup.ts --test --test-concurrency=1 test/*.test.ts",
+    "smoke": "node src/cli.ts smoke --data-dir ../../.test-artifact/atlas",
+    "atlas": "node src/cli.ts",
+    "mcp": "node src/mcp-bin.ts",
+    "check": "pnpm typecheck && pnpm test && pnpm smoke"
+  },
+  "dependencies": {
+    "sqlite-vec": "^0.1.9",
+    "@modelcontextprotocol/sdk": "1.29.0",
+    "@earendil-works/pi-schema": "1.8.0",
+    "@ai-sdk/openai-compatible": "^3.0.5",
+    "ai": "^7.0.16",
+    "@earendil-works/pi-durable": "1.8.0",
+    "@earendil-works/chord": "1.8.0",
+    "pi-ai-durable": "npm:@earendil-works/pi-ai@1.8.0"
+  },
+  "devDependencies": {
+    "@types/node": "^22.7.6",
+    "typescript": "^5.6.3"
+  }
+}

@@ -1,0 +1,70 @@
+export { AtlasDatabase, ATLAS_APPLICATION_ID, ATLAS_SCHEMA_VERSION } from './db.ts';
+export {
+  CHUNK_STRATEGY,
+  SEARCH_LIMITS,
+  mediaTypeForName,
+  resolveDatabasePath,
+  type DatabasePathOptions,
+  type SupportedMediaType,
+} from './config.ts';
+export { AtlasError, failureDetail, type AtlasErrorCode } from './errors.ts';
+export { chunkText, normalizeText, type ChunkSpan } from './chunker.ts';
+export {
+  CachedEmbeddingProvider,
+  CloudflareEmbeddingProvider,
+  OpenAiCompatibleEmbeddingProvider,
+  buildEmbeddingFingerprint,
+  createEmbeddingFromEnv,
+  createEmbeddingFromEnvIfConfigured,
+  sha256Hex,
+  type EmbeddingDescriptor,
+  type EmbeddingProvider,
+  type EmbeddingProviderStats,
+} from './embeddings.ts';
+export {
+  AtlasStore,
+  type ChunkRecord,
+  type CollectionRecord,
+  type CollectionStatus,
+  type DocumentIndexStatus,
+  type DocumentRecord,
+  type DocumentVersionRecord,
+  type IndexGeneration,
+  type IndexJob,
+  type IndexSnapshot,
+  type JobStatus,
+  type PreparedChunk,
+} from './store.ts';
+export {
+  AtlasManager,
+  type DocumentImportInput,
+  type DocumentMutationOutcome,
+  type JobRunResult,
+  type NativeTaskView,
+} from './manager.ts';
+export {
+  AtlasReader,
+  fuseRrf,
+  type ReadResponse,
+  type ResolvedScope,
+  type SearchResponse,
+  type SearchResult,
+  type SearchScope,
+} from './reader.ts';
+export { openAtlas, type AtlasRuntime, type OpenAtlasOptions } from './runtime.ts';
+export {
+  ATLAS_MCP_BOUNDARY,
+  ATLAS_MCP_CONTRACT_VERSION,
+  ATLAS_MCP_SERVER,
+  ATLAS_MCP_TOOLS,
+  atlasListInputSchema,
+  atlasReadInputSchema,
+  atlasSearchInputSchema,
+  createAtlasMcpServer,
+  type AtlasListInput,
+  type AtlasReadInput,
+  type AtlasSearchInput,
+  type CreateAtlasMcpServerOptions,
+} from './mcp.ts';
+export { runAtlasMcpMain, type AtlasMcpMainOptions } from './mcp-main.ts';
+export { runRuntimeSmoke, type RuntimeSmokeReport } from './smoke.ts';
