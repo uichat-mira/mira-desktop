@@ -251,11 +251,12 @@ test.each(["approve","deny","cancel","duplicate"] as const)("joint native Child 
 
 
 test.each(["approve","deny","revoke","cancel"] as const)("same owned Child restores before %s",async(mode)=>{
-  const f=await fixture(exposure(["edit","read"],["edit","read"]),[
+  const f=await fixture(exposure(["edit","read"],["read"]),[
     turn(call("parent","delegate_task",{goal:"Edit note.txt",acceptanceCriteria:["Exact edit"]})),
     fauxAssistantMessage("Parent result.")
   ],[
     turn(call("read-before","read",{path:"note.txt"})),
+    turn(call("search-before","tool_search",{query:"edit file replace text"})),
     turn(call("edit-a","edit",editArgs)),
     fauxAssistantMessage("Child result.")
   ],"start");

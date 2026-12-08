@@ -2,12 +2,14 @@ import {
   createRegistry, defineExtension, defineTool, GenerationTask, ToolTask, hook,
   ToolResultEntry, type EntryRecord, type Cursor, type ToolRegistration, type PromptSection,
 } from "@earendil-works/pi-durable";
+import { createToolSearchTool, TOOL_SEARCH_TOOL_NAME } from "@earendil-works/pi-durable/tool-search";
 import { createNativeToolNameMap } from "@/mcp/external-tool-adapter";
 import { externalMcpBindingFingerprint } from "@/mcp/external";
 import { getToolImplementation } from "@/harness/registry";
 import { resolveToolRuntimeReadiness } from "@/harness/runtime-readiness";
 import { createProviderVisibleInputSchema } from "@/mcp/core/provider-visible-schema";
 import type { AgentNodeState, EmitAgentExecutionNode } from "../node-runtime";
+import { createInvocationInputHash } from "../approval-fingerprint";
 import { getEvidencePayload } from "../evidence";
 import { agentRunStore } from "../run-store";
 import { isAgentRunCancellationRequested } from "../run-control";
@@ -26,7 +28,23 @@ export function isUncertainToolResult(entry: EntryRecord | undefined): boolean {
   );
 }
 
-const emptySchema = { type: "object", properties: {}, additionalProperties: false };
+// The existing eligible view remains the sole authorization envelope. The
+// native conversation owns disclosure: initial non-deferred registrations
+// and later modelTools.add entries. No additional disclosure ledger.
+const fingerprint=(id:string)=>{
+  const d=getToolImplementation(id)?.definition;
+  if(!d)return undefined;
+  const binding=d.source==="external"?externalMcpBindingFingerprint(id):undefined;
+  if(d.source==="external"&&!binding)return undefined;
+  return createInvocationInputHash({id:d.id,source:d.source,domain:d.domain,capabilities:d.capabilities,
+    inputSchema:d.inputSchemaByExposure?.agent_intent??d.inputSchema,binding:binding??null});
+};
+export const nativeToolScopeFingerprints = (state: AgentNodeState):Record<string,string> => Object.fromEntries(
+  (state.toolExposure?.toolMeta??[]).filter(m=>state.toolExposure?.eligibleTools?.includes(m.toolId)).flatMap(m=>{
+    const hash=fingerprint(m.toolId);
+    return hash?[[m.toolId,hash]]:[];
+  })
+);
 
 /** A run-local projection of Mira's already prepared capability view. The
  * Durable registry is only the model/tool transport; it grants no authority.
@@ -39,29 +57,62 @@ export function createDurableGovernance(state: AgentNodeState, emit?: EmitAgentE
   delegation?: ToolRegistration;
   sections?: readonly PromptSection[];
   budget?: DurableBudget;
+  fingerprints?: Record<string,string>;
 } = {}) {
   const guardUncertain = durableApproval || Boolean(options.parentAllows || options.delegation);
   let stopped = false;
   const names=createNativeToolNameMap([...(state.toolExposure?.toolMeta??[]).map(m=>m.toolId),...(options.delegation?[options.delegation.name]:[])]);
-  const externalBindings=new Map((state.toolExposure?.toolMeta??[]).filter(m=>m.source==="external")
-    .map(m=>[m.toolId,externalMcpBindingFingerprint(m.toolId)]));
+  const fingerprints=options.fingerprints??nativeToolScopeFingerprints(state);
+  // On resume, the initial non-deferred set is immutable. Pi owns all
+  // subsequent loads through the persisted modelTools filter.
+  const initial=new Set(initialOffered??state.toolExposure?.exposedTools??[]);
+  for(const id of [...initial])if(getToolImplementation(id)?.definition.source==="external")initial.delete(id);
   const canonicalId=(name:string)=>names.id(name);
+  const revoked=new Set<string>();
   const allowed = (name: string) => {
+    if(revoked.has(name))return false;
     if (options.parentAllows && !options.parentAllows(name)) return false;
     if (options.delegation?.name === name) return true;
     const exposure = state.toolExposure;
-    return Boolean(exposure?.eligibleTools?.includes(name) &&
+    const eligible=Boolean(exposure?.eligibleTools?.includes(name) &&
       exposure.toolMeta.some(meta => meta.toolId === name) &&
       getToolImplementation(name) &&
-      (!externalBindings.has(name) || !!externalBindings.get(name) && externalBindings.get(name)===externalMcpBindingFingerprint(name)) &&
+      !!fingerprints[name] && fingerprints[name] === fingerprint(name) &&
       resolveToolRuntimeReadiness(name).state !== "unavailable");
+    if(!eligible)revoked.add(name);
+    return eligible;
   };
   const blocked = () => {
     const run = agentRunStore.get(state.runId);
     return stopped || isAgentRunCancellationRequested(state.runId, state.runControlLeaseId) ||
       run?.status !== "running" || run.userId !== state.userId || run.threadId !== state.threadId;
   };
-  let offeredSchemas = new Set<string>();
+  // Canonical normalization still expects a materialized schema. Supply it
+  // only for a tool that Pi has resolved from the request's offered set.
+  // This is an invocation-local adapter, not model visibility state.
+  const invocationExposure=(id:string)=>{
+    const view=state.toolExposure!;
+    const d=getToolImplementation(id)!.definition;
+    return {...view,exposedTools:[...new Set([...view.exposedTools,id])],
+      toolMeta:view.toolMeta.map(m=>m.toolId===id?{...m,inputSchema:d.inputSchemaByExposure?.agent_intent??d.inputSchema}:m)};
+  };
+  const nativeSearch=createToolSearchTool();
+  const search=defineTool({...nativeSearch,executionMode:"sequential",
+    async execute(args,api,context){
+      // Use upstream search/ranking/control.addTools unchanged; only clamp
+      // the native search input to live authorization and readiness.
+      const scoped=Object.create(api) as typeof api;
+      Object.defineProperty(scoped,"agent",{value:async(c:typeof context)=>{
+        const agent=await api.agent(c);
+        return {...agent,deferred:agent.deferred.filter(tool=>{
+          const id=canonicalId(tool.name);
+          return !!id&&allowed(id)&&!blocked();
+        })};
+      }});
+      return nativeSearch.execute(args,scoped,context);
+    }
+  });
+
   const hooks = [
     hook(GenerationTask, {
       async beforeRequest(_request,api,context) {
@@ -85,7 +136,8 @@ export function createDurableGovernance(state: AgentNodeState, emit?: EmitAgentE
     hook(ToolTask, {
       async beforeTool(call, api, context) {
         const id=canonicalId(call.name);
-        if (blocked() || !id || !allowed(id)) return { block: "Tool is unavailable in the current governed scope." };
+        const discovery=call.name===TOOL_SEARCH_TOOL_NAME;
+        if (blocked() || (!discovery && (!id || !allowed(id)))) return { block: "Tool is unavailable in the current governed scope." };
         if (call.name === "read" && typeof call.arguments.path === "string" && call.arguments.path.trim().startsWith("skill:/")) {
           try {
             const {id} = parseSkillPath(call.arguments.path.trim());
@@ -108,7 +160,10 @@ export function createDurableGovernance(state: AgentNodeState, emit?: EmitAgentE
             }
             cursor = page.next;
           } while (cursor !== undefined);
-          if (durableApproval && offeredSchemas.has(id)) return gateBeforeTool(state, {...call,name:id}, api, context, emit);
+          if (discovery || id===options.delegation?.name) return undefined;
+          if (durableApproval && id) {
+            return gateBeforeTool({...state,toolExposure:invocationExposure(id)}, {...call,name:id}, api, context, emit);
+          }
         }
         return undefined;
       },
@@ -122,18 +177,18 @@ export function createDurableGovernance(state: AgentNodeState, emit?: EmitAgentE
     }),
   ];
 
-  const project = (offered = state.toolExposure?.exposedTools ?? []) => {
-    offeredSchemas = new Set(offered);
+  const project = () => {
     return defineExtension({
     name: options.extensionName ?? "mira.governed-main",
     hooks,
     sections:options.sections,
-    tools: [...(options.delegation ? [options.delegation] : []), ...(state.toolExposure?.toolMeta ?? []).filter(meta => meta.toolId !== options.delegation?.name && allowed(meta.toolId)).map(meta => {
-      const ready = offeredSchemas.has(meta.toolId) && Boolean(meta.inputSchema);
+    tools: [...(options.delegation ? [options.delegation] : []), ...(state.toolExposure?.toolMeta.some(m=>allowed(m.toolId)&&!initial.has(m.toolId))?[search]:[]), ...(state.toolExposure?.toolMeta ?? []).filter(meta => meta.toolId !== options.delegation?.name && allowed(meta.toolId)).map(meta => {
+      const definition=getToolImplementation(meta.toolId)!.definition;
       return defineTool({
         name: names.name(meta.toolId)!,
-        description: meta.description + (ready ? "" : " Metadata only. Call with {} to disclose its schema; this does not execute the tool."),
-        parameters: ready ? createProviderVisibleInputSchema(meta.inputSchema!) : emptySchema,
+        description: meta.description,
+        parameters: createProviderVisibleInputSchema(definition.inputSchemaByExposure?.agent_intent??definition.inputSchema),
+        ...(!initial.has(meta.toolId)?{deferred:true as const}:{}),
         executionMode: "sequential",
         replay: "unsafe",
         callers: ["model"],
@@ -146,14 +201,14 @@ export function createDurableGovernance(state: AgentNodeState, emit?: EmitAgentE
             result={status:"blocked",text:"Global Durable run budget exhausted.",stop:true};
           } else if (!args || typeof args !== "object" || Array.isArray(args)) {
             result = { status: "failed", text: "Tool arguments must be an object.", stop: false };
-          } else if (!ready && state.toolExposure!.exposedTools.includes(meta.toolId)) {
-            // The round still owns the metadata-only schema. An earlier call
-            // in this same batch cannot turn this call into an invocation.
-            result = { status: "disclosed", text: "Schema disclosed for the next model request. No tool executed.", stop: false };
           } else {
-            result = await skillReadScope.run(skillRead, async () => durableApproval && ready
-              ? await executeGatedTool(state, meta.toolId, args as Record<string, unknown>, api, context, emit)
-              : await executeGovernedNativeAction(state, { toolId: meta.toolId, args: args as Record<string, unknown> }, emit, "reject", context.abortSignal));
+            const prior=state.toolExposure;
+            state.toolExposure=invocationExposure(meta.toolId);
+            try {
+              result = await skillReadScope.run(skillRead, async () => durableApproval
+                ? await executeGatedTool(state, meta.toolId, args as Record<string, unknown>, api, context, emit)
+                : await executeGovernedNativeAction(state, { toolId: meta.toolId, args: args as Record<string, unknown> }, emit, "reject", context.abortSignal));
+            } finally {state.toolExposure=prior;}
           }
           if (result.stop) stopped = true;
           const execution = result.frozenCallId
@@ -178,7 +233,7 @@ export function createDurableGovernance(state: AgentNodeState, emit?: EmitAgentE
           return {
             output: [{ type: "text", text: result.text }],
             details,
-            isError: result.status !== "completed" && result.status !== "disclosed",
+            isError: result.status !== "completed",
             ...(result.stop ? { control: { terminate: true } } : {}),
           };
         },
@@ -186,7 +241,7 @@ export function createDurableGovernance(state: AgentNodeState, emit?: EmitAgentE
     })],
   });
   };
-  const extension = project(initialOffered);
+  const extension = project();
   registry.install(extension);
-  return { registry, extension, canonicalId, stopped: () => stopped, stop: () => { stopped = true; } };
+  return { registry, extension, canonicalId, allowed, initialOffered:[...initial], fingerprints, stopped: () => stopped, stop: () => { stopped = true; } };
 }

@@ -22,11 +22,11 @@ const SIGNAL = "answered";
 const MAX_RESULT_CHARS = 16_000;
 const MAX_EVIDENCE_PREVIEW_CHARS = 8_000;
 
-const SCOPE_KIND = "mira.child.approval-scope.v1";
+const SCOPE_KIND = "mira.child.approval-scope.v2";
 type Scope = {
   userId:number; runId:string; threadId:string; ownerTask:TaskId; parent:ConversationId;
   nativeCallId:string; taskHash:string; modelHash:string; maxTurns:number;
-  eligible:string[]; offered:string[]; visible:string[];
+  eligible:string[]; offered:string[]; visible:string[]; fingerprints:Record<string,string>;
 };
 async function readEntries(tx:Tx, conversationId:ConversationId) {
   const all:EntryRecord[]=[];
@@ -47,10 +47,11 @@ export function createDurableDelegation(input: {
   durableApproval?: boolean;
   catalog?: NativeSkillCatalog;
   budget?: DurableBudget;
+  parentAllows?: (id:string)=>boolean;
 }) {
   const { parent, registry } = input;
   const live = new Map<number, {state: AgentNodeState; governance: ReturnType<typeof createDurableGovernance>}>();
-  function childState(task:GenericTaskSpec, ownerTask:TaskId, scope?:Scope, entries:EntryRecord[] = [], activeBatch=false) {
+  function childState(task:GenericTaskSpec, ownerTask:TaskId, scope?:Scope, entries:EntryRecord[] = []) {
     const view=resolveGenericChildCapabilityView({
       delegatedAuthorityToolIds:parent.toolExposure?.eligibleTools ?? [],
       parentVisibleToolIds:parent.toolExposure?.exposedTools,
@@ -63,30 +64,23 @@ export function createDurableDelegation(input: {
     });
     state.childModelRole="agentTask";
     const eligible=view.allowedTools.filter(id=>!scope||scope.eligible.includes(id));
-    const disclosed=new Set(scope?.offered ?? view.disclosedToolIds);
-    let beforeLatestBatch=new Set(disclosed);
-    for(const entry of entries)for(const m of entry.model??[]){
-      if(m.role==="assistant"&&m.content.some(b=>b.type==="toolCall"))beforeLatestBatch=new Set(disclosed);
-      if(m.role==="toolResult"){
-        const d=m.details as {status?:string;toolId?:string}|undefined;
-        if(d?.status==="disclosed"&&d.toolId)disclosed.add(d.toolId);
-      }
-    }
+    const offered=scope?.offered??view.disclosedToolIds;
     const meta=view.compactMetadata.filter(m=>eligible.includes(m.capabilityId)&&(!scope||scope.visible.includes(m.capabilityId)));
     state.toolExposure={
-      eligibleTools:eligible,exposedTools:[...disclosed].filter(id=>meta.some(m=>m.capabilityId===id)),
+      eligibleTools:eligible,exposedTools:offered.filter(id=>meta.some(m=>m.capabilityId===id)),
       toolMeta:meta.map(m=>({
         toolId:m.capabilityId,title:m.title,description:m.description,domain:m.domain,source:m.source,
         tags:[...m.tags],capabilities:{...m.capabilities},
-        ...(disclosed.has(m.capabilityId)?{inputSchema:getToolImplementation(m.capabilityId)?.definition.inputSchemaByExposure?.agent_intent ?? getToolImplementation(m.capabilityId)?.definition.inputSchema}:{}),
+        ...(offered.includes(m.capabilityId)?{inputSchema:getToolImplementation(m.capabilityId)?.definition.inputSchemaByExposure?.agent_intent ?? getToolImplementation(m.capabilityId)?.definition.inputSchema}:{}),
       })),
     };
-    const governance=createDurableGovernance(state,undefined,Boolean(input.durableApproval),activeBatch?[...beforeLatestBatch]:undefined,registry,{
+    const governance=createDurableGovernance(state,undefined,Boolean(input.durableApproval),offered,registry,{
       extensionName:"mira.governed-child."+ownerTask,
       sections:input.catalog?.prompt && eligible.includes("read") ? [section("skills",()=>input.catalog!.prompt)] : undefined,
       skillScope:input.catalog?.scope,
       budget:input.budget,
-      parentAllows:name=>Boolean(parent.toolExposure?.eligibleTools?.includes(name)),
+      fingerprints:scope?.fingerprints,
+      parentAllows:name=>Boolean(parent.toolExposure?.eligibleTools?.includes(name))&&(input.parentAllows?.(name)??true),
     });
     if(entries.some(isUncertainToolResult))governance.stop();
     return {state,governance};
@@ -113,7 +107,7 @@ export function createDurableDelegation(input: {
           if(!parsed.ok||!scope||scope.userId!==parent.userId||scope.runId!==parent.runId||scope.threadId!==parent.threadId||
             scope.parent!==root||scope.ownerTask!==owner.id||scope.nativeCallId!==call.callId||
             scope.taskHash!==createInvocationInputHash(parsed.task)||scope.modelHash!==createInvocationInputHash(input.model)||
-            scope.maxTurns!==input.maxTurns)throw Error("Durable Child scope/ownership changed.");
+            scope.maxTurns!==input.maxTurns||!scope.fingerprints)throw Error("Durable Child scope/ownership changed.");
           // Creation/configuration and input admission are distinct native commits.
           // A crashed unsafe owner cannot be replayed. Let Durable settle its
           // interruption even when the Child input was never admitted.
@@ -122,10 +116,8 @@ export function createDurableDelegation(input: {
           if(!submission&&interrupted)continue;
           if(!submission||submission.type!=="input"||
             submission.notify?.taskId!==owner.id||submission.notify.key!==SIGNAL)throw Error("Durable Child submission ownership changed.");
-          const activeBatch=(await Promise.all((["pending","running","waiting","sleeping"] as const).map(status=>
-            tx.scanTasks({conversationId:c.id,kind:"pi.tool",status},1)))).some(page=>page.items.length>0);
           children.push({id:c.id,ownerTask:owner.id,task:parsed.task,scope,entries,
-            activeBatch,interrupted});
+            interrupted});
         }
         cursor=page.next;
       }while(cursor!==undefined);
@@ -136,7 +128,7 @@ export function createDurableDelegation(input: {
       const bound=await handle?.agent(context);
       if(bound?.model?.provider!==input.model.provider||bound.model.modelId!==input.model.modelId)throw Error("Child model binding changed.");
       await verifySkillReads(input.catalog, c.entries);
-      const projection=childState(c.task,c.ownerTask,c.scope,c.entries,c.activeBatch);
+      const projection=childState(c.task,c.ownerTask,c.scope,c.entries);
       // The native unsafe owner will settle as interrupted and abort its
       // subtree. No Child tool may run while that cascade is being resolved.
       if(c.interrupted)projection.governance.stop();
@@ -226,7 +218,7 @@ export function createDurableDelegation(input: {
       const scope:Scope={userId:parent.userId,runId:parent.runId,threadId:parent.threadId,ownerTask:api.taskId,
         parent:api.conversationId,nativeCallId:api.callId,taskHash:createInvocationInputHash(parsed.task),
         modelHash:createInvocationInputHash(input.model),maxTurns:input.maxTurns,
-        eligible:state.toolExposure!.eligibleTools??[],offered:state.toolExposure!.exposedTools,visible:state.toolExposure!.toolMeta.map(m=>m.toolId)};
+        eligible:state.toolExposure!.eligibleTools??[],offered:governance.initialOffered,visible:state.toolExposure!.toolMeta.map(m=>m.toolId),fingerprints:governance.fingerprints};
       const childId = await api.commit(async tx=>{
         const created = await tx.createConversation({ownership:{kind:"task",taskId:api.taskId}});
         await configure(tx,created.id,{

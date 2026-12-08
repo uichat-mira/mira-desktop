@@ -75,7 +75,7 @@ const toolResults = (result: Awaited<ReturnType<Awaited<ReturnType<typeof openPr
 
 
 const args = {path:"note.txt", edits:[{oldText:marker,newText:"APPROVED"}]};
-async function fixture(responses: Parameters<ReturnType<typeof fauxProvider>["setResponses"]>[0]) {
+async function fixture(responses: Parameters<ReturnType<typeof fauxProvider>["setResponses"]>[0],deferEdit=false) {
   const faux = fauxProvider(); const models = createModels(); models.setProvider(faux.provider);
   faux.setResponses(responses);
   const binding = {models, model:{provider:"faux",modelId:"faux-1"},
@@ -87,7 +87,7 @@ async function fixture(responses: Parameters<ReturnType<typeof fauxProvider>["se
   agentRunStore.update(owner.id,{status:"running"});
   const lease=startAgentRunControlLease(owner.id);
   const input={runId:owner.id,runControlLeaseId:lease.leaseId,userId:1,threadId:thread.id,goal,messages,workspaceRoot:root};
-  const prepare=async()=>({toolExposure:exposure(["edit","read"],["edit","read"])});
+  const prepare=async()=>({toolExposure:exposure(["edit","read"],deferEdit?["read"]:["edit","read"])});
   const open=(approval:"start"|"resume")=>openPreparedDurableMain(input,{storageRoot:path.join(root,"durable"),maxTurns:8,approval},binding,prepare);
   return {open, owner, faux, finish:()=>finishAgentRunControl(owner.id,lease.leaseId)};
 }
@@ -189,3 +189,25 @@ test("native restart-limit diagnostic without Mira details blocks later executio
     expect(fs.readFileSync(path.join(root,"note.txt"),"utf8")).toBe(marker);
   } finally { await h.close(); f.finish(); }
 }, 20000);
+
+
+test("native search disclosure survives actual approval reopen without another search",async()=>{
+  const f=await fixture([
+    turn(call("search","tool_search",{query:"edit file replace text"})),
+    turn(call("edit","edit",args)),
+    fauxAssistantMessage("Edited.")
+  ],true);
+  let h=await f.open("start");
+  try{
+    const p=await pending(h);expect(p.identity.toolId).toBe("edit");
+    expect(fs.readFileSync(path.join(root,"note.txt"),"utf8")).toBe(marker);
+    await h.close();h=await f.open("resume");
+    expect(await h.pending()).toEqual([p]);
+    expect(await h.decide(1,p.identity,true)).toBe("delivered");
+    const r=await h.wait();
+    expect(r.status).toBe("answered");
+    expect(toolResults(r).map(m=>m.toolName)).toEqual(["tool_search","edit"]);
+    expect(r.evidence.toolExecutions).toHaveLength(1);
+    expect(fs.readFileSync(path.join(root,"note.txt"),"utf8")).toBe("APPROVED");
+  }finally{await h.close();f.finish();}
+},20000);
