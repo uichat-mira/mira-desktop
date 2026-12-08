@@ -68,6 +68,10 @@ const app = {
           name: "Knowledge Base",
           description: "Manage local documents and indexes for grounded retrieval."
         },
+        atlas: {
+          name: "Atlas",
+          description: "Organize local documents and expose knowledge retrieval; the existing Knowledge Base stays independent."
+        },
         github: {
           name: "GitHub",
           description: "Connect GitHub and manage project access and collaboration."

@@ -260,7 +260,8 @@ describe("Connectors", () => {
     renderPage(route);
     await user.click(screen.getByRole("button", { name: "app.connectors.views.internal" }));
     const destinations = [
-      ["knowledgeBase", "/knowledge-base"], ["github", "/settings/micro-apps/github"],
+      ["knowledgeBase", "/knowledge-base"], ["atlas", "/atlas"],
+      ["github", "/settings/micro-apps/github"],
       ["notion", "/settings/micro-apps/notion"],
       ["touchRealm", "/settings/micro-apps/jian-xing"],
     ];

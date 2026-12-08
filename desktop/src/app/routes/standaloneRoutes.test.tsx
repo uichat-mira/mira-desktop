@@ -58,6 +58,9 @@ vi.mock("@/features/Extensions/Connectors/index", () => ({
 vi.mock("@/features/Skills/index", () => ({
   default: () => <div data-testid="extensions-skills">extensions-skills</div>,
 }));
+vi.mock("@/features/Atlas/index", () => ({
+  default: () => <div data-testid="atlas-workbench">atlas-workbench</div>,
+}));
 
 function renderStandaloneRoute(path: string) {
   // These routes have no data loaders. MemoryRouter exercises redirects without
@@ -125,6 +128,12 @@ describe("standalone routes", () => {
     renderStandaloneRoute("/extensions/skills");
 
     expect(await screen.findByTestId("extensions-skills")).toBeInTheDocument();
+  });
+
+  it("mounts the standalone Atlas workbench at /atlas", async () => {
+    renderStandaloneRoute("/atlas");
+
+    expect(await screen.findByTestId("atlas-workbench")).toBeInTheDocument();
   });
 
   it("redirects the legacy tools route to the Capabilities surface", async () => {
