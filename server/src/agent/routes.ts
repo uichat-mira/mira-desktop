@@ -12,7 +12,7 @@ import {
   scheduleApprovedAgentRunResume,
 } from "./resume";
 import { getAgentRunById } from "./run-read";
-import { attachDurableChat, cancelDurableChat, decideDurableChat, isDurableChatRun, readDurableChatRun } from "./durable-runtime/chat-transport";
+import { attachDurableChat, cancelDurableChat, decideDurableChat, isDurableChatRun, readDurableChatRun, recoverDurableChat } from "./durable-runtime/chat-transport";
 import { prepareEventStreamReply } from "@/routes/proxy-provider/stream-protocol";
 import { cancelAgentRunExecution } from "./run-control";
 
@@ -139,6 +139,17 @@ const registerAgentRoutes: FastifyPluginAsync = async (app: FastifyInstance) => 
     const run=verifyRunOwnership(getAgentRunById((request.params as AgentRouteParams).runId),request.authUser.id);
     if(!run||request.remoteDevice||request.cloudRemoteCaller||!request.headers.authorization?.startsWith("Bearer ")||!verifyLocalBrowserProfileToken(request.headers.authorization.slice(7)))throw notFound("Agent run not found");
     const stream=attachDurableChat(run,request.authUser.id);
+    prepareEventStreamReply(reply);
+    return reply.send(stream);
+  }));
+
+  app.post<{Params:AgentRouteParams}>("/agent/runs/:runId/recover",routeHandler("恢复 Durable 运行失败",async(request,reply)=>{
+    if(!request.authUser||request.remoteDevice||request.cloudRemoteCaller||
+      !request.headers.authorization?.startsWith("Bearer ")||
+      !verifyLocalBrowserProfileToken(request.headers.authorization.slice(7)))throw notFound("Agent run not found");
+    const run=verifyRunOwnership(getAgentRunById((request.params as AgentRouteParams).runId),request.authUser.id);
+    if(!run||!isDurableChatRun(run))throw notFound("Agent run not found");
+    const stream=await recoverDurableChat(run,request.authUser.id);
     prepareEventStreamReply(reply);
     return reply.send(stream);
   }));

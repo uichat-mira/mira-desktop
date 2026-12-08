@@ -6,6 +6,7 @@ import {
   type DurablePublicFrame, type PublicActivity,
 } from "@ui-chat-mira/core/durable-events";
 import { assistantDurablePublicChunk, assistantDoneChunk, toAssistantSseChunk } from "@/services/chat-stream-events";
+import { agentRunRepository } from "@/db/repositories/agent-run.repository";
 import { threadService } from "@/services/thread.service";
 import { resolveAppDataStorageRoot } from "@/utils/app-data-storage-root";
 import { agentRunStore } from "../run-store";
@@ -34,7 +35,8 @@ class ChatProjection {
   private failedStatus:"failed"|"cancelled"|undefined;
   private persisted=false;
   private lastPersisted="";
-  constructor(private readonly run:AgentRun){
+  constructor(private readonly run:AgentRun,restoring=false){
+    this.persisted=restoring;
     this.view=createPublicMessageProjection({userId:run.userId,runId:run.id,threadId:run.threadId});
   }
   persist(){
@@ -43,7 +45,7 @@ class ChatProjection {
     const status=this.terminal?.status;
     const publicStatus=this.failedStatus??(this.approval?"waiting_approval":status==="answered"?"completed":status==="cancelled"?"cancelled":status==="blocked"||status==="budget_exhausted"?"blocked":status?"failed":"running");
     const safeParts=parts.length?parts:[{type:"data" as const,name:"durable-binding",value:{runId:this.run.id}}];
-    const metadata={agent:{runId:this.run.id,traceId:this.run.traceId,runtime:"durable",status:publicStatus,...(this.approval?{pendingApproval:this.approval}:{})}};
+    const metadata={lineage:{parentId:this.run.assistantParentId},agent:{runId:this.run.id,traceId:this.run.traceId,runtime:"durable",status:publicStatus,...(this.approval?{pendingApproval:this.approval}:{})}};
     const fingerprint=JSON.stringify([safeParts,metadata]);
     if(fingerprint===this.lastPersisted)return;
     if(this.persisted&&!threadService.getMessageById(this.run.assistantMessageId!,this.run.userId))
@@ -111,7 +113,8 @@ class ChatProjection {
 type Active={run:AgentRun;projection:ChatProjection;handle?:NativeHandle;cancelled:boolean;ready:Promise<void>;settled:Promise<void>};
 const active=new Map<string,Active>();
 export function hasActiveDurableChat(threadId:string,userId:number){
-  return [...active.values()].some(x=>x.run.threadId===threadId&&x.run.userId===userId);
+  return [...active.values()].some(x=>x.run.threadId===threadId&&x.run.userId===userId) ||
+    Boolean(agentRunRepository.findUnsettledDurableRun(threadId,userId));
 }
 const owner=(run:AgentRun,userId:number)=>{
   if(run.userId!==userId||!isDurableChatRun(run))throw notFound("Agent run not found");
@@ -126,16 +129,20 @@ export function startDurableChat(input:{
   const run=agentRunStore.create({threadId:input.threadId,userId:input.userId,assistantMessageId:input.assistantMessageId,
     assistantParentId:input.parentId,goal:createAgentGoal(input.goalText),runtimeInput:{...input.runtimeInput,durableCandidate:true}});
   agentRunStore.update(run.id,{status:"running"});
+  const state=driveDurableChat(run,"start",open);
+  return {run,stream:state.projection.attach(),settled:state.settled};
+}
+
+function driveDurableChat(run:AgentRun,phase:"start"|"resume",open?:typeof openConfiguredDurableApprovalMain):Active{
   const lease=startAgentRunControlLease(run.id);
-  const projection=new ChatProjection(run);
-  try{projection.persist();}catch(error){
+  const projection=new ChatProjection(run,phase==="resume");
+  if(phase==="start")try{projection.persist();}catch(error){
     agentRunStore.complete(run.id,{status:"failed",terminalReason:"durable_message_persistence_failed"});
     finishAgentRunControl(run.id,lease.leaseId);
     throw error;
   }
   const state:Active={run,projection,cancelled:false,ready:Promise.resolve(),settled:Promise.resolve()};
   active.set(run.id,state);
-  const stream=projection.attach();
   state.ready=(async()=>{
     const openNative=open??(await import("./candidate")).openConfiguredDurableApprovalMain;
     const onPublicEvent=(frame:DurablePublicFrame)=>{
@@ -147,7 +154,7 @@ export function startDurableChat(input:{
       }
     };
     state.handle=await openNative({...run.runtimeInput!,runId:run.id,goal:run.goal,userId:run.userId,threadId:run.threadId,runControlLeaseId:lease.leaseId},
-      {...nativeOptions(),approval:"start",onPublicEvent});
+      {...nativeOptions(),approval:phase,onPublicEvent});
     if(state.cancelled)await state.handle.cancel();
   })();
   state.settled=(async()=>{
@@ -159,8 +166,14 @@ export function startDurableChat(input:{
       agentRunStore.complete(run.id,{status});
       projection.finish();
     }catch{
-      agentRunStore.complete(run.id,{status:state.cancelled?"cancelled":"failed",terminalReason:"durable_candidate_failed"});
-      projection.fail(state.cancelled?"cancelled":"failed");
+      // A rejected reopen (changed binding, missing original Submission,
+      // another process holding the native driver lock) is not a native
+      // terminal outcome. Preserve the existing run and committed history.
+      if(phase==="resume"&&!state.handle)projection.disconnect();
+      else{
+        agentRunStore.complete(run.id,{status:state.cancelled?"cancelled":"failed",terminalReason:"durable_candidate_failed"});
+        projection.fail(state.cancelled?"cancelled":"failed");
+      }
     }finally{
       try{await state.handle?.close();}finally{finishAgentRunControl(run.id,lease.leaseId);active.delete(run.id);}
     }
@@ -168,7 +181,34 @@ export function startDurableChat(input:{
   // An unexpected close failure is surfaced through the route caller's
   // awaited cancel and does not become an unhandled rejection.
   void state.settled.catch(()=>{});
-  return {run,stream,settled:state.settled};
+  return state;
+}
+
+/** Explicit authenticated recovery of an admitted Run, not a retry of POST
+ * chat. GET events remains read-only. Native resume verifies persisted request,
+ * scope, model, budget and the original Submission under its driver lock. */
+export async function recoverDurableChat(run:AgentRun,userId:number,open?:typeof openConfiguredDurableApprovalMain){
+  owner(run,userId);
+  const current=agentRunStore.get(run.id);
+  if(!current)throw notFound("Agent run not found");
+  owner(current,userId);
+  const live=active.get(run.id);
+  if(live){await live.ready;return attachDurableChat(agentRunStore.get(run.id)!,userId);}
+  if(current.status!=="running")return attachDurableChat(current,userId);
+  const message=current.assistantMessageId?threadService.getMessageById(current.assistantMessageId,userId):null;
+  const meta=message?.metadata?.agent as {runtime?:string;runId?:string}|undefined;
+  const lineage=message?.metadata?.lineage as {parentId?:string|null}|undefined;
+  const parent=current.assistantParentId?threadService.getMessageById(current.assistantParentId,userId):null;
+  if(!message||message.threadId!==current.threadId||message.role!=="assistant"||
+      !parent||parent.threadId!==current.threadId||parent.role!=="user"||
+      lineage?.parentId!==current.assistantParentId||meta?.runtime!=="durable"||meta.runId!==current.id)
+    throw badRequest("Durable recovery requires the original assistant message binding");
+  const state=driveDurableChat(current,"resume",open);
+  try{await state.ready;}catch{
+    await state.settled.catch(()=>{});
+    throw badRequest("Original Durable submission could not be recovered; no new task was submitted");
+  }
+  return active.has(run.id)?state.projection.attach():attachDurableChat(agentRunStore.get(run.id)!,userId);
 }
 
 export function attachDurableChat(run:AgentRun,userId:number){

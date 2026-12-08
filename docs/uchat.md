@@ -101,6 +101,14 @@ data
 
 当前已通过真实 Durable + 确定性模型的 transport/审批/持久化联调与 DOM 顺序测试。Mac Electron 使用显式 loopback 模型 fixture 走实际 HTTP/SSE、真实 read、切 Thread、运行中刷新及原 Run 自动重订阅，历史读回一致且没有重复 POST。另在同一候选代码上验证真实模型 Main/Child/Skill 与原生事件出口。两项证据分别成立，并非真实模型与 Electron 联合纵切；真实模型自主工具前发言、Electron 取消/审批联合场景、独立进程恢复仍需在 087 默认切换验收前核实。候选保持显式启用，Activity 视觉设计留给 086。
 
+### Durable 正式切换准备（AGT-087）
+
+维护者裁决：按新项目切换，不迁移旧 Planner 执行现场、待审批任务及 checkpoint，不建双引擎兼容层；保留历史消息读合同与 Git 回滚锚点。旧执行器删除属于 088。新 Agent Run 的正式默认所有权待必要能力验收完成后切换。
+
+Durable 聊天的持久 AgentRun 所有权阻止同线程未结算任务被新请求覆盖。GET `/agent/runs/:runId/events` 仍是只读订阅；本地已认证用户在订阅不可用时可以 POST `/agent/runs/:runId/recover`，重新打开原有原生 Submission。校验原 Run、Thread、账号、assistant message 与 user parent 的身份；原生层复核原请求、模型、预算、能力范围及 driver lock。重新挂接失败不创建新任务、不删除或重写原历史、不伪造终态。候选开发态已接入该恢复入口；尚未切换默认入口。新消息显式保存 lineage。无需为此前无真实用户的旧候选记录增加兼容迁移。
+
+已验证同进程关闭 native handle 后清除应用内存 Run 缓存、恢复原审批、准确执行一次并持久化终态；此前独立进程真实模型审批烟测是原生层证据。完整后端进程重启 + HTTP + Electron 联合恢复尚未验收。多模态、知识库、Mobile/远程合同、触界本地授权及配置模型兼容仍须完成验证。
+
 ### Durable Activity 候选表达（AGT-086）
 
 UChat UI 只消费现有 canonical parts 的公开安全合同。Main 的每个公开正文块是顺序边界；连续真实 tool/child anchor 组成可折叠的紧凑 Activity 段，不跨正文移动活动。Child 只将连续、身份匹配的自有工具缩进；被其他活动或正文打断的后续工具保持原位置，并标注已知归属。状态直接映射 native anchor；折叠摘要仅统计可观察状态，不推断任务进展。已完成的 Child 默认收起，进行中或具有异常/待审批后代时默认展开。现有精确审批入口独立保留；普通成功问答不增加 Activity 或结算装饰。仅原生可公开的结果身份可用，目前没有安全结果 URL 合同，不制造链接、不展示调用参数、JSON、私有推理或 Child 私有正文。默认运行时及权限未改变。

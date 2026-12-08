@@ -49,6 +49,7 @@ beforeEach(() => {
     create: run => { agentRunRepository.createPersistedRun(run); },
     get: agentRunRepository.get.bind(agentRunRepository),
     update: agentRunRepository.update.bind(agentRunRepository),
+    complete: agentRunRepository.complete.bind(agentRunRepository),
   });
   clearHarnessRegistry(); clearHarnessInvocations();
   tools.forEach(tool => registerTool(tool));
@@ -847,5 +848,109 @@ test("candidate chat SSE survives detach, native approval and terminal history r
     if(agentRunStore.get(started.run.id)?.status==="running")await cancelDurableChat(started.run,1).catch(()=>{});
     await started.settled.catch(()=>{});
     if(prior===undefined)delete process.env.MIRA_DEBUG_DURABLE_CHAT;else process.env.MIRA_DEBUG_DURABLE_CHAT=prior;
+  }
+},20000);
+
+
+test("persisted unsettled Durable ownership survives an empty in-memory driver table",async()=>{
+  const {hasActiveDurableChat}=await import("./chat-transport");
+  const first=threadService.createThread({userId:1,title:"Existing native owner"});
+  const other=threadService.createThread({userId:1,title:"Other thread"});
+  const run=agentRunRepository.create({threadId:first.id,userId:1,goal:createAgentGoal("Inspect"),runtimeInput:{
+    messages:[{role:"user",content:"Inspect"}],workspaceRoot:root,durableCandidate:true,
+  }});
+  agentRunRepository.update(run.id,{status:"running"});
+  agentRunStore.clear();
+  expect(hasActiveDurableChat(first.id,1)).toBe(true);
+  expect(hasActiveDurableChat(other.id,1)).toBe(false);
+  expect(hasActiveDurableChat(first.id,2)).toBe(false);
+  agentRunRepository.update(run.id,{status:"waiting_approval"});
+  expect(hasActiveDurableChat(first.id,1)).toBe(true);
+  agentRunRepository.complete(run.id,{status:"cancelled"});
+  expect(hasActiveDurableChat(first.id,1)).toBe(false);
+  const old=agentRunRepository.create({threadId:first.id,userId:1,goal:createAgentGoal("Legacy"),runtimeInput:{
+    messages:[{role:"user",content:"Legacy"}],workspaceRoot:root,
+  }});
+  agentRunRepository.update(old.id,{status:"waiting_approval"});
+  expect(hasActiveDurableChat(first.id,1)).toBe(false);
+  expect(agentRunRepository.get(old.id)?.status).toBe("waiting_approval");
+});
+
+test("recover an original parked native Submission through chat adapter, never submit a new turn",async()=>{
+  const {recoverDurableChat,attachDurableChat,readDurableChatRun,decideDurableChat,cancelDurableChat}=await import("./chat-transport");
+  const main=fauxProvider({provider:"recover-main"}),child=fauxProvider({provider:"recover-child"});
+  const models=createModels();models.setProvider(main.provider);models.setProvider(child.provider);
+  let calls=0;
+  main.setResponses([()=>{calls++;return fauxAssistantMessage([fauxText("Preparing. "),call("parent","delegate_task",{goal:"Edit note",acceptanceCriteria:["Exact edit"]})],{stopReason:"toolUse"});},()=>{calls++;return fauxAssistantMessage("Finished.");}]);
+  child.setResponses([()=>{calls++;return turn(call("child-edit","edit",editArgs));},()=>{calls++;return fauxAssistantMessage("Edited.");}]);
+  const binding={models,model:{provider:"recover-main",modelId:main.getModel().id},
+    childModel:{provider:"recover-child",modelId:child.getModel().id},
+    sourceModel:{...main.getModel(),api:"openai-completions",input:["text"]} as NativeLoopConnection["model"]};
+  const thread=threadService.createThread({userId:1,title:"Restart recovery"});
+  const messages=[{role:"user" as const,content:"Edit note"}];
+  threadService.createMessage(thread.id,1,{id:"recover-user",role:"user",content:messages[0].content,parts:[{type:"text",text:messages[0].content}]});
+  const run=agentRunStore.create({threadId:thread.id,userId:1,goal:createAgentGoal(messages[0].content),assistantMessageId:"recover-assistant",assistantParentId:"recover-user",runtimeInput:{messages,workspaceRoot:root,durableCandidate:true}});
+  agentRunStore.update(run.id,{status:"running"});
+  const lease=startAgentRunControlLease(run.id);
+  const open=(input:Parameters<typeof openPreparedDurableMain>[0],options:Parameters<typeof openPreparedDurableMain>[1])=>openPreparedDurableMain(input,
+    {...options,storageRoot:path.join(root,"recover-native"),skills:false},binding,async()=>({toolExposure:exposure(["edit"],["edit"])}));
+  const frames:DurablePublicFrame[]=[];
+  const handle=await open({...run.runtimeInput!,runId:run.id,goal:run.goal,userId:1,threadId:thread.id,runControlLeaseId:lease.leaseId},
+    {storageRoot:path.join(root,"recover-native"),maxTurns:8,approval:"start",child:true,skills:false,budget:{maxRequests:8,maxWallMs:300_000},onPublicEvent:f=>frames.push(f)});
+  let stream:ReturnType<typeof attachDurableChat>|undefined;
+  let closed=false;
+  try{
+    const pending=await pendingChild(handle);
+    expect(calls).toBe(2);
+    const original=handle.submissionId;
+    const items=publicItems(frames);
+    let view=createPublicMessageProjection({userId:1,threadId:thread.id,runId:run.id});
+    for(const f of frames)view=reducePublicFrame(view,f);
+    const parts=publicMessageParts(view,true);
+    threadService.createMessage(thread.id,1,{id:"recover-assistant",parentId:"recover-user",role:"assistant",content:"Preparing. ",parts,
+      metadata:{lineage:{parentId:"recover-user"},agent:{runtime:"durable",runId:run.id,status:"waiting_approval"}}});
+    await handle.close();closed=true;finishAgentRunControl(run.id,lease.leaseId);agentRunStore.clear();
+    const persisted=agentRunRepository.get(run.id)!;
+    const before=threadService.getMessageById("recover-assistant",1);
+    expect(()=>attachDurableChat(persisted,1)).toThrow();
+    await expect(recoverDurableChat(persisted,2,open)).rejects.toThrow();
+    await expect(recoverDurableChat(persisted,1,async()=>{throw Error("Driver locked");})).rejects.toThrow(/could not be recovered/);
+    expect(agentRunRepository.get(run.id)?.status).toBe("running");
+    expect(threadService.getMessageById("recover-assistant",1)).toEqual(before);
+    let resumedId:number|undefined;
+    stream=await recoverDurableChat(persisted,1,async(input,options)=>{
+      expect(options.approval).toBe("resume");
+      const reopened=await open(input,options);resumedId=reopened.submissionId;expect((await reopened.pending()).map(p=>p.identity.approvalId)).toEqual([pending.approval.id]);return reopened;
+    });
+    expect(resumedId).toBe(original);
+    let restored=await readDurableChatRun(persisted,1);
+    for(let i=0;i<100&&!restored.pendingApproval&&restored.status==="running";i++){
+      await new Promise(r=>setTimeout(r,10));
+      restored=await readDurableChatRun(persisted,1);
+    }
+    expect(restored.pendingApproval?.id).toBe(pending.approval.id);
+    expect(calls).toBe(2);
+    expect(fs.readFileSync(path.join(root,"note.txt"),"utf8")).toBe(marker);
+    const replay:DurablePublicFrame[]=[];
+    const drain=(async()=>{for await(const chunk of stream!){
+      for(const line of String(chunk).split("\n"))if(line.startsWith("data: {")){
+        const p=JSON.parse(line.slice(6));if(p.type==="data-durable-public")replay.push(parseDurablePublicFrame(p.data)!);
+      }
+    }})();
+    await expect(decideDurableChat(persisted,1,"stale",true)).rejects.toThrow();
+    await decideDurableChat(persisted,1,pending.approval.id,true);
+    await drain;
+    expect(calls).toBe(4);
+    expect(agentRunRepository.get(run.id)?.status).toBe("completed");
+    expect(fs.readFileSync(path.join(root,"note.txt"),"utf8")).toBe("APPROVED");
+    expect(replay[0]).toMatchObject({kind:"snapshot"});
+    expect(replay[0].kind==="snapshot"&&replay[0].items).toEqual(expect.arrayContaining(items.filter(i=>i.kind==="text"&&i.committed)));
+    const saved=threadService.getMessageById("recover-assistant",1)!;
+    expect(saved.parts.filter(p=>p.type==="text").map(p=>p.text)).toEqual(["Preparing. ","Finished."]);
+    expect(threadService.getMessages(thread.id,1).map(m=>m.id)).toEqual(["recover-user","recover-assistant"]);
+  }finally{
+    stream?.destroy();
+    if(!closed){await handle.close();finishAgentRunControl(run.id,lease.leaseId);}
+    if(agentRunStore.get(run.id)?.status==="running")await cancelDurableChat(agentRunStore.get(run.id)!,1).catch(()=>{});
   }
 },20000);

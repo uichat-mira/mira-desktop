@@ -1,5 +1,7 @@
 import { createModels, createProvider, type Model } from "pi-ai-durable";
 import { openAICompletionsApi } from "pi-ai-durable/api/openai-completions.lazy";
+import { projectConfiguredNativeContext } from "../native-loop/configured-context";
+import type { AgentNodeState } from "../node-runtime";
 import { resolvePiModel } from "@/skills/agent/pi-core";
 import { openDurableCandidate, type DurableCandidateOwner } from "./session";
 
@@ -61,6 +63,14 @@ export function resolveDurableMainModel(includeChild = false) {
   const main = bindDurableRole("llm", models);
   const childModel = includeChild ? bindDurableRole("agentTask", models).model : undefined;
   return { ...main, childModel };
+}
+
+/** Pure admission preflight: validate the actual configured Main/Child
+ * bindings and canonical current context without opening a Session or sending
+ * a model request. Do not persist a new user turn on known unsupported input. */
+export function preflightConfiguredDurableChat(input:Pick<AgentNodeState,"messages"|"requestContextMessages">){
+  const binding=resolveDurableMainModel(true);
+  projectConfiguredNativeContext(input,binding.sourceModel);
 }
 
 /** Not reachable from the default product runtime or an HTTP route. */
