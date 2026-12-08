@@ -78,6 +78,19 @@ describe("WenShu existing domain boundaries", () => {
     await expect(binding("office_pdf", args).execute(args)).rejects.toThrow("new or empty workspace directory");
     expect(fs.readFileSync(path.join(workspace, "existing", "keep.txt"), "utf8")).toBe("keep");
   });
+  it("rejects hidden resource loads and incomplete PDF specs before execution", async () => {
+    const args = { operation: "create", outputPath: "out.pdf", spec: {
+      title: "Boundary", blocks: [{type:"paragraph",text:'<img src="/outside.png"/>'}]
+    }};
+    await expect(binding("office_pdf", args).execute(args)).rejects.toThrow("Inline PDF markup");
+    expect(fs.existsSync(path.join(workspace,"out.pdf"))).toBe(false);
+  });
+  it.skipIf(process.platform === "win32")("rejects dangling symlink output", async () => {
+    fs.symlinkSync(path.join(root,"outside.docx"), path.join(workspace,"alias.docx"));
+    const args = {operation:"create",outputPath:"alias.docx",title:"No"};
+    await expect(binding("office_document",args).execute(args)).rejects.toThrow("linked path");
+    expect(fs.existsSync(path.join(root,"outside.docx"))).toBe(false);
+  });
   it.skipIf(process.platform === "win32")("rejects linked external DOCX/PDF/image inputs", async () => {
     const original = await createDoc();
     for (const [name, bytes] of [["outside.docx", original], ["outside.pdf", Buffer.from("fixture")], ["outside.png", Buffer.from("fixture")]] as const) {

@@ -45,6 +45,7 @@ export const resolveHarnessToolCandidatesForTurn = async (
       (source === "tools_list"
         ? "all"
         : resolveWorkspaceEditFacadeForModel(input.modelHint)),
+    nativeAgent: input.nativeAgent,
     allowExternal: input.allowExternal,
     allowedExternalToolIds: input.allowedExternalToolIds,
     sandboxProfiles: input.sandboxProfiles,

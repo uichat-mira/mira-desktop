@@ -1,5 +1,7 @@
 import fs from "node:fs";
-import os from "node:os";
+import { createTimestampedTestArtifactPath } from "@/test-support/artifacts";
+import { resolveHarnessToolExposure } from "./exposure.js";
+import { resolveCoreCapabilityToolIds } from "./core-capability-scope.js";
 import path from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import {
@@ -16,7 +18,8 @@ const previousRuntimePacksDir = process.env.MIRA_RUNTIME_PACKS_DIR;
 let tempRoot = "";
 
 beforeEach(() => {
-  tempRoot = fs.mkdtempSync(path.join(os.tmpdir(), "mira-wenshu-harness-test-"));
+  tempRoot = createTimestampedTestArtifactPath("harness", "wenshu");
+  fs.mkdirSync(tempRoot, { recursive: true });
   process.env.MIRA_RUNTIME_PACKS_DIR = tempRoot;
   clearHarnessRegistry();
 });
@@ -32,39 +35,28 @@ afterEach(() => {
 });
 
 describe("WenShu Office Harness capability reconciliation", () => {
-  it("keeps optional Office capabilities absent while the runtime pack is unavailable", () => {
+  const native = () => resolveHarnessToolExposure({ source: "agent_intent", nativeAgent: true });
+  const ordinary = () => resolveHarnessToolExposure({ source: "agent_intent" });
+  it("admits only DOCX while the managed runtime pack is unavailable", () => {
     const state = reconcileWenshuOfficeHarnessCapabilities();
-
     expect(state.runtimePackAvailable).toBe(false);
-    expect(state.registeredCapabilityIds).toEqual([]);
-    expect(listToolDefinitions().map((definition) => definition.id)).toEqual([]);
+    expect(state.registeredCapabilityIds).toEqual(["office_document", "office_pdf"]);
+    expect(native().exposedToolIds).toEqual(["office_document"]);
+    expect(ordinary().exposedToolIds).toEqual([]);
+    expect(resolveCoreCapabilityToolIds(listToolDefinitions()).size).toBe(0);
   });
-
-  it("keeps optional Office capabilities absent even when the Runtime Pack is ready", () => {
+  it("admits PDF after provisioning and revokes it when readiness is lost", () => {
     const packRoot = resolveWenshuOfficePackRoot();
     fs.mkdirSync(resolveWenshuOfficeSitePackages(), { recursive: true });
-    fs.writeFileSync(
-      path.join(packRoot, "manifest.json"),
-      JSON.stringify({ id: "wenshu-office", version: "1.0.0" }),
-      "utf8",
-    );
-
-    const available = reconcileWenshuOfficeHarnessCapabilities();
-    expect(available.runtimePackAvailable).toBe(true);
-    expect(available.registeredCapabilityIds).toEqual([]);
-    expect(
-      listToolDefinitions()
-        .map((definition) => definition.id)
-        .filter((id) => WENSHU_OPTIONAL_CAPABILITY_IDS.includes(id)),
-    ).toEqual([]);
-
+    fs.writeFileSync(path.join(packRoot, "manifest.json"), JSON.stringify({ id: "wenshu-office", version: "1.1.0" }));
+    const ready = reconcileWenshuOfficeHarnessCapabilities();
+    expect(ready.runtimePackAvailable).toBe(true);
+    expect(native().exposedToolIds).toEqual(["office_document", "office_pdf"]);
+    expect(ordinary().exposedToolIds).toEqual([]);
+    expect(resolveHarnessToolExposure({ source: "tools_list" }).exposedToolIds).toEqual([]);
+    expect(listToolDefinitions().map(d=>d.id)).toEqual(["office_document","office_pdf"]);
+    expect(WENSHU_OPTIONAL_CAPABILITY_IDS).toContain("office_presentation");
     fs.rmSync(packRoot, { recursive: true, force: true });
-    const unavailable = reconcileWenshuOfficeHarnessCapabilities();
-    expect(unavailable.runtimePackAvailable).toBe(false);
-    expect(
-      listToolDefinitions()
-        .map((definition) => definition.id)
-        .filter((id) => WENSHU_OPTIONAL_CAPABILITY_IDS.includes(id)),
-    ).toEqual([]);
+    expect(native().exposedToolIds).toEqual(["office_document"]);
   });
 });

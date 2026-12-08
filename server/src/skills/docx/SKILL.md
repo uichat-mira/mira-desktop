@@ -29,7 +29,7 @@ Current safe editing boundary: review anchors must resolve to exact visible text
 
 ## Route B — DOCX used only as a content source
 
-If the `.docx` is only reference material and formatting does not matter, reading/extraction should remain a separate concern. Do not create a modified DOCX artifact unless the task actually requests one.
+If the `.docx` is only reference material and formatting does not matter, use `office_document` with `operation=inspect` for a bounded text preview. Do not create a modified DOCX artifact unless the task actually requests one.
 
 ## Route C — Create a new DOCX
 
@@ -65,7 +65,7 @@ Capabilities include:
 - non-destructive output copies;
 - refusal of unsafe complex-run rewrites.
 
-Use `office_document` with `operation=create` or `operation=review`, according to its disclosed schema. The existing approval and workspace boundary applies to every write.
+Use `office_document` with `operation=create`, `operation=review`, or `operation=inspect`, according to its disclosed schema. The existing approval and workspace boundary applies to every write.
 
 # Hard Rules
 

@@ -437,6 +437,7 @@ export const prepareContextNode = async (
     config: state.intentConfig,
     modelHint: state.mainModelHint ?? resolveAgentToolModelHint(),
     resolutionBudget,
+    nativeAgent: skillMode === "native",
   });
   const requestedToolGroupsWithAvailability = resolveRequestedToolGroupAvailability(
     requestedToolGroups,

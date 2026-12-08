@@ -222,6 +222,26 @@ describe("mcp routes", () => {
     stdioMockHandlers.length = 0;
   });
 
+  it("keeps native Office tools out of direct MCP enumeration and execution", async () => {
+    const app = await createToolLabApp();
+    try {
+      expect(getToolImplementation("office_document")).toBeDefined();
+      expect(getToolImplementation("office_pdf")).toBeDefined();
+      for (const url of ["/mcp/tools", "/mcp/tools?source=agent_intent"]) {
+        const response = await app.inject({ method: "GET", url, headers: {"x-test-user":"1"} });
+        expect(response.statusCode).toBe(200);
+        expect(response.body).not.toContain('"id":"office_document"');
+        expect(response.body).not.toContain('"id":"office_pdf"');
+      }
+      for (const url of ["/mcp/invocations", "/mcp/invocations/stream"]) {
+        const response = await app.inject({ method: "POST", url, headers: {"x-test-user":"1"},
+          payload: {toolId:"office_document",args:{operation:"create",outputPath:"forged.docx",title:"No"}} });
+        expect(response.statusCode).toBe(404);
+      }
+      expect(fs.existsSync(path.join(tempRoot,"forged.docx"))).toBe(false);
+    } finally { await app.close(); }
+  });
+
   it("lists tools/resources and streams invocation events", async () => {
     fs.writeFileSync(path.join(tempRoot, "a.txt"), "hello");
     createComputerUseBrowserTools({

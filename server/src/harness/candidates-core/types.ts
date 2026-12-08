@@ -57,6 +57,8 @@ export interface ResolveHarnessToolCandidatesForTurnInput {
   maxTools?: number;
   topK?: number;
   minScore?: number;
+  /** Server-owned native Agent admission; never a client request option. */
+  nativeAgent?: boolean;
   allowExternal?: boolean;
   allowedExternalToolIds?: string[];
   sandboxProfiles?: Partial<Record<SandboxProfile, boolean>>;

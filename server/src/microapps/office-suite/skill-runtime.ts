@@ -11,6 +11,7 @@ const getData = (result: {
 }) => result.result.data ?? result.result;
 
 export const executePdfSkillRuntime = async (input: {
+  workspaceRoot?: string;
   operation:
     | "create"
     | "extract_text"
@@ -37,6 +38,7 @@ export const executePdfSkillRuntime = async (input: {
 }) =>
   await withWenshuTempDir("pdf", async (tempDir) => {
     const args: string[] = [input.operation];
+    if (input.operation === "md2pdf" && input.workspaceRoot) args.push("--workspace-root", input.workspaceRoot);
     if (input.inputPath) args.push("--input", input.inputPath);
     if (input.inputPaths?.length) args.push("--inputs", ...input.inputPaths);
     if (input.outputPath) args.push("--output", input.outputPath);
