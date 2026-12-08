@@ -6,10 +6,10 @@ Use this route only for a brand-new workbook.
 
 ```text
 plan sheets / formulas / strings / styles
-→ copy skill://xlsx/templates/minimal_xlsx/
-→ edit OOXML directly
-→ scripts/xlsx_pack.py
-→ scripts/formula_check.py
+→ read template XML via office_spreadsheet read_part (omit inputPath)
+→ construct only changed XML parts
+→ office_spreadsheet create(outputPath, parts)
+→ runtime copies template, packs and checks formulas
 → optional scripts/libreoffice_recalc.py when real recalculation is required and available
 → deliver .xlsx
 ```

@@ -1,4 +1,5 @@
 import fs from "node:fs";
+import { resolveOfficeOutputPath } from "./office-output-path.js";
 import path from "node:path";
 import { executeOfficeRuntimeTask } from "@/microapps/office-suite/runtime.js";
 import type {
@@ -9,7 +10,7 @@ import type { ToolImplementation } from "../core/definitions.js";
 import { mcpBadRequest, mcpInternalError } from "../core/errors.js";
 import {
   ensureParentDir,
-  resolveWorkspacePath,
+  resolveWorkspaceFilePath,
   resolveWorkspaceWritePath,
 } from "../workspace.js";
 
@@ -102,7 +103,7 @@ export const officeDocumentTool: ToolImplementation = {
     id: "office_document",
     title: "Office Document",
     description:
-      "Task-level Word/DOCX capability used by the docx Skill. Create a structured .docx or review an existing .docx with native comments and tracked changes while producing a new file.",
+      "Task-level Word/DOCX capability used by the docx Skill. Inspect a .docx, create a structured .docx or review an existing .docx with native comments and tracked changes while producing a new file.",
     domain: "edit",
     source: "internal",
     mode: "sync",
@@ -112,7 +113,7 @@ export const officeDocumentTool: ToolImplementation = {
       properties: {
         operation: {
           type: "string",
-          enum: ["create", "review"],
+          enum: ["create", "review", "inspect"],
         },
         inputPath: {
           type: "string",
@@ -189,7 +190,7 @@ export const officeDocumentTool: ToolImplementation = {
     if (operation === "create") {
       const outputPath = requireString(context.args.outputPath, "outputPath");
       assertDocxPath(outputPath, "outputPath");
-      const resolvedOutput = resolveWorkspaceWritePath(outputPath);
+      const resolvedOutput = resolveOfficeOutputPath(outputPath);
       const paragraphs = parseParagraphs(context.args.paragraphs);
       const tables = parseTables(context.args.tables);
       const title = optionalString(context.args.title);
@@ -240,8 +241,22 @@ export const officeDocumentTool: ToolImplementation = {
       };
     }
 
+    if (operation === "inspect") {
+      const inputPath = requireString(context.args.inputPath, "inputPath");
+      assertDocxPath(inputPath, "inputPath");
+      const resolved = resolveWorkspaceFilePath(inputPath);
+      const result = await executeOfficeRuntimeTask({
+        operation: "inspect",
+        input: { fileName: path.basename(inputPath), mimeType: WORD_MIME, buffer: fs.readFileSync(resolved) },
+      });
+      if (result.status !== "completed" || !result.inspection) {
+        throw mcpBadRequest(result.status === "failed" ? result.error.message : "DOCX inspection returned no result");
+      }
+      return { structuredContent: { operation, inputPath, inspection: result.inspection } };
+    }
+
     if (operation !== "review") {
-      throw mcpBadRequest("operation must be create or review");
+      throw mcpBadRequest("operation must be create, review or inspect");
     }
 
     const inputPath = requireString(context.args.inputPath, "inputPath");
@@ -249,15 +264,21 @@ export const officeDocumentTool: ToolImplementation = {
     const outputPath =
       optionalString(context.args.outputPath) ?? defaultReviewOutputPath(inputPath);
     assertDocxPath(outputPath, "outputPath");
-    const resolvedInput = resolveWorkspacePath(inputPath);
+    const resolvedInput = resolveWorkspaceFilePath(inputPath);
     const resolvedOutput = resolveWorkspaceWritePath(outputPath);
-    if (path.resolve(resolvedInput) === path.resolve(resolvedOutput)) {
+    if (path.resolve(resolvedInput) === path.resolve(resolvedOutput) ||
+        (fs.existsSync(resolvedOutput) && (() => {
+          const source = fs.statSync(resolvedInput);
+          const target = fs.statSync(resolvedOutput);
+          return source.dev === target.dev && source.ino === target.ino;
+        })())) {
       throw mcpBadRequest("outputPath must not overwrite the source document");
     }
     if (!fs.existsSync(resolvedInput) || !fs.statSync(resolvedInput).isFile()) {
       throw mcpBadRequest(`inputPath does not exist: ${inputPath}`);
     }
 
+    resolveOfficeOutputPath(outputPath);
     const targetText = requireString(context.args.targetText, "targetText");
     const commentText = optionalString(context.args.commentText);
     const replacementText = optionalString(context.args.replacementText);

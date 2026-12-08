@@ -23,6 +23,8 @@ export const cosineSimilarity = (left: number[], right: number[]) => {
 };
 
 export const matchToolCandidatesByEmbedding = async (input: {
+  /** Server-owned native Agent admission; never a client request option. */
+  nativeAgent?: boolean;
   query: string;
   config?: AgentIntentEmbeddingConfig;
   modelHint?: string;
@@ -37,6 +39,7 @@ export const matchToolCandidatesByEmbedding = async (input: {
     source: "agent_intent",
     topK: input.config?.topK,
     minScore: input.config?.minScore,
+    nativeAgent: input.nativeAgent,
     allowExternal: true,
     allowedExternalToolIds: eligibleExternalToolIds,
     modelHint: input.modelHint,

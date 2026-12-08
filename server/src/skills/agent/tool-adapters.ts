@@ -1,5 +1,4 @@
 import crypto from "node:crypto";
-import fs from "node:fs";
 import { createInvocationInputHash } from "@/agent/approval-fingerprint.js";
 import { getHarnessEnvironmentSnapshot } from "@/harness/environment.js";
 import { executeHarnessInvocation } from "@/harness/invocations.js";
@@ -11,7 +10,6 @@ import { officePdfTool } from "@/mcp/tools/office-pdf.tool.js";
 import { officePresentationTool } from "@/mcp/tools/office-presentation.tool.js";
 import { officeSpreadsheetTool } from "@/mcp/tools/office-spreadsheet.tool.js";
 import {
-  resolveWorkspacePath,
   runWithWorkspaceRootOverride,
 } from "@/mcp/workspace.js";
 import type {
@@ -107,102 +105,6 @@ const validatePdfCreateSpec = (args: Record<string, unknown>) => {
     if (!record || typeof record.type !== "string" || !record.type.trim()) {
       throw new Error(`office_pdf create spec.blocks[${index}].type is required.`);
     }
-  }
-};
-
-const collectStringValues = (value: unknown, output: string[]) => {
-  if (typeof value === "string") {
-    const trimmed = value.trim();
-    if (trimmed) output.push(trimmed);
-    return;
-  }
-  if (Array.isArray(value)) {
-    for (const item of value) collectStringValues(item, output);
-    return;
-  }
-  const record = asRecord(value);
-  if (!record) return;
-  for (const nested of Object.values(record)) collectStringValues(nested, output);
-};
-
-const collectExpectedPdfText = (spec: Record<string, unknown>) => {
-  const expected: string[] = [];
-  for (const key of ["title", "subtitle", "author", "subject"]) {
-    collectStringValues(spec[key], expected);
-  }
-  const blocks = Array.isArray(spec.blocks) ? spec.blocks : [];
-  for (const block of blocks) {
-    const record = asRecord(block);
-    if (!record) continue;
-    for (const key of ["text", "title", "caption", "data", "rows", "headers"]) {
-      collectStringValues(record[key], expected);
-    }
-  }
-  return [...new Set(expected)].filter((text) => text.replace(/\s/g, "").length >= 2);
-};
-
-const normalizeExtractedText = (value: unknown) => {
-  const values: string[] = [];
-  collectStringValues(value, values);
-  return values.join("\n").normalize("NFKC").replace(/\s+/g, "").toLowerCase();
-};
-
-const verifyCreatedPdf = async (input: {
-  implementation: ToolImplementation;
-  args: Record<string, unknown>;
-  execution: SkillAgentExecutionInput;
-  signal?: AbortSignal;
-}) => {
-  if (input.args.operation !== "create") return;
-  const outputPath =
-    typeof input.args.outputPath === "string" ? input.args.outputPath.trim() : "";
-  const spec = asRecord(input.args.spec);
-  if (!outputPath || !spec) return;
-
-  const verificationArgs = { operation: "extract_text", inputPath: outputPath };
-  try {
-    const verification = await input.implementation.execute({
-      invocationId: crypto.randomUUID(),
-      args: verificationArgs,
-      userId: input.execution.userId,
-      approval: {
-        inputHash: createInvocationInputHash(verificationArgs),
-        granted: true,
-      },
-      threadId: input.execution.threadId,
-      turnId: input.execution.turnId,
-      signal: input.signal ?? new AbortController().signal,
-      environment: getHarnessEnvironmentSnapshot(),
-      pushEvent: () => undefined,
-      addArtifact: (artifact) => ({ id: crypto.randomUUID(), ...artifact }),
-      trace: {
-        startSpan: () => ({
-          spanId: crypto.randomUUID(),
-          end: () => undefined,
-        }),
-      },
-    });
-    const extracted = normalizeExtractedText(verification.structuredContent);
-    const missing = collectExpectedPdfText(spec).filter(
-      (expected) =>
-        !extracted.includes(expected.normalize("NFKC").replace(/\s+/g, "").toLowerCase()),
-    );
-    if (missing.length > 0) {
-      throw new Error(
-        `PDF verification did not find requested content: ${missing.slice(0, 8).join(" | ")}`,
-      );
-    }
-  } catch (error) {
-    try {
-      fs.rmSync(resolveWorkspacePath(outputPath), { force: true });
-    } catch {
-      // Best-effort cleanup: never replace the verification failure with cleanup noise.
-    }
-    throw new Error(
-      `office_pdf create produced an incomplete or unreadable artifact: ${
-        error instanceof Error ? error.message : String(error)
-      }`,
-    );
   }
 };
 
@@ -350,14 +252,6 @@ export const createPrivateWenShuRuntimeToolBinding = (input: {
               }),
             },
           });
-          if (definition.id === "office_pdf") {
-            await verifyCreatedPdf({
-              implementation,
-              args,
-              execution: input.execution,
-              signal,
-            });
-          }
           return executed;
         },
       );

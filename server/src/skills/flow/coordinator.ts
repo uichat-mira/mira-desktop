@@ -1,4 +1,5 @@
 import crypto from "node:crypto";
+import { isUnavailableSkillId } from "../availability.js";
 import type { NormalizedChatMessage } from "@/services/provider-proxy.message-protocol.js";
 import { prepareSkillContext } from "../context/index.js";
 import {
@@ -97,6 +98,10 @@ export const prepareSkillConversationFlow = async (input: {
     threadId: input.threadId,
     userId: input.userId,
   });
+
+  // Do not replay directives, resume, or clear stored state for a suspended
+  // business flow. Historical data remains readable through existing routes.
+  if (session && isUnavailableSkillId(session.skillId)) return undefined;
 
   if (session && FLOW_CANCEL_PATTERN.test(input.query.trim())) {
     await clearSkillFlowSession({ threadId: input.threadId, userId: input.userId });

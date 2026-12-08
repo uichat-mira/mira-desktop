@@ -125,7 +125,10 @@ export function hasActiveDurableChat(threadId:string,userId:number){
 const owner=(run:AgentRun,userId:number)=>{
   if(run.userId!==userId||!isDurableChatRun(run))throw notFound("Agent run not found");
 };
-const nativeOptions=()=>({storageRoot:path.join(resolveAppDataStorageRoot(),"durable-chat-candidate"),maxTurns:8,child:true,skills:true,budget:{maxRequests:8,maxWallMs:300_000}});
+// A high emergency ceiling, not a task-complexity heuristic. Main and Child
+// share the request budget; the native turn cap must not truncate it earlier.
+const NATIVE_CHAT_REQUEST_CEILING=256;
+const nativeOptions=()=>({storageRoot:path.join(resolveAppDataStorageRoot(),"durable-chat-candidate"),maxTurns:NATIVE_CHAT_REQUEST_CEILING,child:true,skills:true,budget:{maxRequests:NATIVE_CHAT_REQUEST_CEILING,maxWallMs:300_000}});
 export function startDurableChat(input:{
   threadId:string;userId:number;assistantMessageId:string;parentId:string;
   goalText:string;runtimeInput:PublicRunInput;

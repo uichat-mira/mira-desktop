@@ -21,6 +21,7 @@ export type WenshuPythonScript =
   | "pdf/pdf_create_runtime.py"
   | "pdf/pdf_runtime.py"
   | "pptx/pptx_runtime.py"
+  | "xlsx/xml_package_runtime.py"
   | "xlsx/xlsx_finalize.py"
   | "xlsx/xlsx_runtime.py"
   | "xlsx/xlsx_tools.py";
@@ -29,6 +30,7 @@ const WENSHU_RUNTIME_SCRIPT_PATHS: Record<WenshuPythonScript, string> = {
   "pdf/pdf_create_runtime.py": "pdf/pdf_create_runtime.py",
   "pdf/pdf_runtime.py": "pdf/pdf_runtime.py",
   "pptx/pptx_runtime.py": "pptx/pptx_runtime.py",
+  "xlsx/xml_package_runtime.py": "xlsx/xml_package_runtime.py",
   "xlsx/xlsx_finalize.py": "xlsx/xlsx_finalize.py",
   "xlsx/xlsx_runtime.py": "xlsx/xlsx_runtime.py",
   "xlsx/xlsx_tools.py": "xlsx/xlsx_tools.py",

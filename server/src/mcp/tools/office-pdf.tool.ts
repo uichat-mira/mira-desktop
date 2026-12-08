@@ -1,12 +1,16 @@
 import fs from "node:fs";
+import { resolveOfficeOutputPath } from "./office-output-path.js";
 import path from "node:path";
 import type { ToolImplementation } from "../core/definitions.js";
 import { mcpBadRequest } from "../core/errors.js";
 import {
-  resolveWorkspacePath,
+  getWorkspaceRoot,
+  resolveWorkspaceFilePath,
   resolveWorkspaceWritePath,
 } from "../workspace.js";
 import { executePdfSkillRuntime } from "@/microapps/office-suite/skill-runtime.js";
+import { withWenshuTempDir } from "@/microapps/office-suite/python-runtime.js";
+import { ensureParentDir } from "../workspace.js";
 
 const PDF_MIME = "application/pdf";
 
@@ -42,11 +46,24 @@ const defaultOutputPath = (inputPath: string, suffix: string) => {
 const resolveInputPdf = (value: unknown, field = "inputPath") => {
   const inputPath = requireString(value, field);
   ensureExtension(inputPath, ".pdf", field);
-  const resolved = resolveWorkspacePath(inputPath);
+  const resolved = resolveWorkspaceFilePath(inputPath);
   if (!fs.existsSync(resolved) || !fs.statSync(resolved).isFile()) {
     throw mcpBadRequest(`${field} does not exist: ${inputPath}`);
   }
   return { inputPath, resolved };
+};
+
+const assertDistinctPdfOutput = (input: string, output: string) => {
+  if (path.resolve(input) === path.resolve(output)) {
+    throw mcpBadRequest("outputPath must not overwrite the source PDF");
+  }
+  if (fs.existsSync(output)) {
+    const source = fs.statSync(input);
+    const target = fs.statSync(output);
+    if (source.dev === target.dev && source.ino === target.ino) {
+      throw mcpBadRequest("outputPath must not overwrite the source PDF");
+    }
+  }
 };
 
 const resolveOutputPdf = (value: string) => {
@@ -56,6 +73,33 @@ const resolveOutputPdf = (value: string) => {
 
 const preparePdfCreateSpec = (value: Record<string, unknown>) => {
   const spec = structuredClone(value);
+  if (typeof spec.title !== "string" || !spec.title.trim() ||
+      !Array.isArray(spec.blocks) || spec.blocks.length === 0) {
+    throw mcpBadRequest("PDF create requires title and non-empty body blocks");
+  }
+  // ReportLab Paragraph supports resource-loading tags. Structured image
+  // blocks are the only allowed asset input on this tool surface.
+  const check = (v: unknown): void => {
+    if (typeof v === "string" && /<\s*[!/?a-z]/i.test(v)) {
+      throw mcpBadRequest("Inline PDF markup is not supported; use structured blocks and workspace image paths.");
+    }
+    if (Array.isArray(v)) v.forEach(check);
+    else if (v && typeof v === "object") Object.values(v).forEach(check);
+  };
+  const supported = new Set(["paragraph", "heading1", "heading2", "heading3", "caption", "reference",
+    "table", "image", "chart", "equation", "code", "spacer", "pageBreak"]);
+  for (const block of spec.blocks) {
+    if (!block || typeof block !== "object" || Array.isArray(block) ||
+        !supported.has(String(block.type))) throw mcpBadRequest("Unsupported PDF block type.");
+  }
+  const { blocks: _blocks, ...documentFields } = spec;
+  check(documentFields);
+  for (const block of spec.blocks) {
+    if (block.type === "code") {
+      const { code: _code, text: _text, ...other } = block;
+      check(other);
+    } else check(block);
+  }
   const blocks = Array.isArray(spec.blocks) ? spec.blocks : [];
   for (const blockValue of blocks) {
     if (!blockValue || typeof blockValue !== "object" || Array.isArray(blockValue)) {
@@ -66,7 +110,7 @@ const preparePdfCreateSpec = (value: Record<string, unknown>) => {
       continue;
     }
     const source = requireString(block.src, "spec.blocks[].src");
-    const resolved = resolveWorkspacePath(source);
+    const resolved = resolveWorkspaceFilePath(source);
     if (!fs.existsSync(resolved) || !fs.statSync(resolved).isFile()) {
       throw mcpBadRequest(`PDF image source does not exist: ${source}`);
     }
@@ -75,12 +119,27 @@ const preparePdfCreateSpec = (value: Record<string, unknown>) => {
   return spec;
 };
 
-const summarize = (value: unknown) => {
-  try {
-    return JSON.stringify(value).slice(0, 4000);
-  } catch {
-    return String(value).slice(0, 4000);
+const normalizePdfText = (value: string) => value.normalize("NFKC").replace(/\s+/g, "").toLowerCase();
+const verifyPdfBody = async (spec: Record<string, unknown>, file: string) => {
+  const result = await executePdfSkillRuntime({ operation: "extract_text", inputPath: file }) as {
+    pages?: Array<{ text?: string }>;
+  };
+  if (!result.pages?.length) throw mcpBadRequest("PDF verification returned no pages.");
+  const actual = normalizePdfText(result.pages.map(page => page.text ?? "").join("\n"));
+  const expected: string[] = [];
+  const add = (value: unknown) => {
+    if (typeof value === "string" && value.trim()) expected.push(value);
+    else if (Array.isArray(value)) value.forEach(add);
+    else if (value && typeof value === "object" && "text" in value) add(value.text);
+  };
+  add(spec.title); add(spec.subtitle); add(spec.author);
+  for (const item of spec.blocks as Record<string, unknown>[]) {
+    if (["paragraph", "heading1", "heading2", "heading3", "caption", "reference"].includes(String(item.type))) add(item.text);
+    if (item.type === "table") add(item.rows);
+    add(item.caption);
   }
+  const missing = expected.filter(text => !actual.includes(normalizePdfText(text)));
+  if (missing.length) throw mcpBadRequest("PDF verification did not find requested content: " + missing.slice(0, 4).join(" | "));
 };
 
 const addPdfArtifact = (
@@ -173,11 +232,17 @@ export const officePdfTool: ToolImplementation = {
     if (operation === "create") {
       const outputPath = requireString(context.args.outputPath, "outputPath");
       const resolvedOutput = resolveOutputPdf(outputPath);
+      resolveOfficeOutputPath(outputPath);
       const spec = preparePdfCreateSpec(requireObject(context.args.spec, "spec"));
-      const result = await executePdfSkillRuntime({
-        operation: "create",
-        outputPath: resolvedOutput,
-        spec,
+      const result = await withWenshuTempDir("verified-pdf", async (tempDir) => {
+        const staged = path.join(tempDir, "verified.pdf");
+        const created = await executePdfSkillRuntime({ operation: "create", outputPath: staged, spec });
+        await verifyPdfBody(spec, staged);
+        if (context.signal.aborted) throw mcpBadRequest("PDF invocation was cancelled before publication.");
+        resolveOfficeOutputPath(outputPath);
+        ensureParentDir(resolvedOutput);
+        fs.copyFileSync(staged, resolvedOutput);
+        return { ...(created as Record<string, unknown>), output: outputPath };
       });
       addPdfArtifact(context, outputPath, { officeOperation: operation });
       return {
@@ -195,6 +260,8 @@ export const officePdfTool: ToolImplementation = {
       );
       const outputPath = requireString(context.args.outputPath, "outputPath");
       const resolvedOutput = resolveOutputPdf(outputPath);
+      for (const input of inputPaths) assertDistinctPdfOutput(input.resolved, resolvedOutput);
+      resolveOfficeOutputPath(outputPath);
       const result = await executePdfSkillRuntime({
         operation: "merge",
         inputPaths: inputPaths.map((item) => item.resolved),
@@ -217,14 +284,17 @@ export const officePdfTool: ToolImplementation = {
 
     if (operation === "md2pdf") {
       const inputPath = requireString(context.args.inputPath, "inputPath");
-      const resolvedInput = resolveWorkspacePath(inputPath);
+      const resolvedInput = resolveWorkspaceFilePath(inputPath);
       if (!fs.existsSync(resolvedInput) || !fs.statSync(resolvedInput).isFile()) {
         throw mcpBadRequest(`inputPath does not exist: ${inputPath}`);
       }
       const outputPath = requireString(context.args.outputPath, "outputPath");
       const resolvedOutput = resolveOutputPdf(outputPath);
+      assertDistinctPdfOutput(resolvedInput, resolvedOutput);
+      resolveOfficeOutputPath(outputPath);
       const result = await executePdfSkillRuntime({
         operation: "md2pdf",
+        workspaceRoot: getWorkspaceRoot(),
         inputPath: resolvedInput,
         outputPath: resolvedOutput,
       });
@@ -261,7 +331,11 @@ export const officePdfTool: ToolImplementation = {
         operation === "split" ? "split" : "images"
       }`;
       const outputDir = optionalString(context.args.outputDir) ?? defaultDir;
-      const resolvedOutputDir = resolveWorkspaceWritePath(outputDir);
+      const resolvedOutputDir = resolveOfficeOutputPath(outputDir);
+      if (fs.existsSync(resolvedOutputDir) &&
+          (!fs.statSync(resolvedOutputDir).isDirectory() || fs.readdirSync(resolvedOutputDir).length > 0)) {
+        throw mcpBadRequest("outputDir must be a new or empty workspace directory");
+      }
       fs.mkdirSync(resolvedOutputDir, { recursive: true });
       const result = await executePdfSkillRuntime({
         operation,
@@ -300,9 +374,8 @@ export const officePdfTool: ToolImplementation = {
       optionalString(context.args.outputPath) ??
       defaultOutputPath(inputPath, operation.replace(/_/g, "-"));
     const resolvedOutput = resolveOutputPdf(outputPath);
-    if (path.resolve(resolved) === path.resolve(resolvedOutput)) {
-      throw mcpBadRequest("outputPath must not overwrite the source PDF");
-    }
+    assertDistinctPdfOutput(resolved, resolvedOutput);
+    resolveOfficeOutputPath(outputPath);
 
     let result: unknown;
     if (operation === "form_fill") {

@@ -49,9 +49,8 @@ export const initializeHarnessRuntime = () => {
   registerTool(deleteTool);
   registerTool(applyPatchTool);
 
-  // WenShu document types are exposed as Skills, not duplicate Harness tools.
-  // Keep runtime-pack readiness observable while ensuring legacy office_* wrappers
-  // are not left registered from older bootstrap paths or persisted processes.
+  // Register domain execution independently of Skills; only the native Agent
+  // admission scope can disclose the migrated Office tools.
   reconcileWenshuOfficeHarnessCapabilities();
 
   registerTool(webSearchTool, {

@@ -62,7 +62,7 @@ ChatWorkspace
 - `AgentRun`：Agent 的运行、审批、Evidence 与 checkpoint 真相；
 - `ChatMedia`：成功 Assistant 后附加的音频或图片结果。
 
-默认空间的目录创建、自定义路径缺失语义和 MiraDocs staging 以 [[chat/workspace]] 为准。
+默认空间的目录创建及自定义路径缺失语义以 [[chat/workspace]] 为准。
 
 ## 三条真实发送链
 
@@ -190,7 +190,6 @@ ON DELETE CASCADE
 其他已知漂移：
 
 - 生产 launcher 传入默认 Workspace 路径前未明确创建物理目录；
-- MiraDocs GitHub 模式此前没有独立 task staging 合同；
 - Normal Chat Tool Loop 当前不可达；
 - `Thread.modelName` 不驱动默认 Chat；
 - Stop 不保证后台工作停止；

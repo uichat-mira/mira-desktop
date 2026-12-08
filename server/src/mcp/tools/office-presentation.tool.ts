@@ -2,7 +2,9 @@ import fs from "node:fs";
 import path from "node:path";
 import type { ToolImplementation } from "../core/definitions.js";
 import { mcpBadRequest } from "../core/errors.js";
-import { resolveWorkspacePath, resolveWorkspaceWritePath } from "../workspace.js";
+import { resolveWorkspaceFilePath, ensureParentDir } from "../workspace.js";
+import { resolveOfficeOutputPath } from "./office-output-path.js";
+import { withWenshuTempDir } from "@/microapps/office-suite/python-runtime.js";
 import { executePresentationSkillRuntime } from "@/microapps/office-suite/skill-runtime.js";
 
 const PPTX_MIME = "application/vnd.openxmlformats-officedocument.presentationml.presentation";
@@ -34,37 +36,18 @@ const resolveAssetPath = (value: string) => {
   if (value.startsWith("data:")) {
     throw mcpBadRequest("Presentation data URI assets are not supported; use a workspace file");
   }
-  const resolved = resolveWorkspacePath(value);
+  const resolved = resolveWorkspaceFilePath(value);
   if (!fs.existsSync(resolved) || !fs.statSync(resolved).isFile()) {
     throw mcpBadRequest(`Presentation asset does not exist: ${value}`);
   }
   return resolved;
 };
 
-const resolveImageSource = (value: unknown) => {
-  if (!isRecord(value) || value.type !== "image" || typeof value.src !== "string") return;
-  value.src = resolveAssetPath(value.src);
-};
-
-const resolvePageAssets = (page: JsonRecord) => {
-  resolveImageSource(page.background);
-  const elements = Array.isArray(page.elements) ? page.elements : [];
-  for (const value of elements) {
-    if (!isRecord(value)) continue;
-    const elementType = String(value.elementType ?? "").toLowerCase();
-    if (elementType === "image" && typeof value.src === "string") {
-      value.src = resolveAssetPath(value.src);
-    }
-    resolveImageSource(value.fill);
-    if (elementType === "table" && Array.isArray(value.rows)) {
-      for (const row of value.rows) {
-        if (!Array.isArray(row)) continue;
-        for (const cell of row) {
-          if (isRecord(cell)) resolveImageSource(cell.fill);
-        }
-      }
-    }
-  }
+const resolveProjectAssets = (value: unknown): void => {
+  if (Array.isArray(value)) {value.forEach(resolveProjectAssets);return;}
+  if (!isRecord(value)) return;
+  if ("src" in value) value.src=resolveAssetPath(requireString(value.src,"PPTD src"));
+  for (const [key, item] of Object.entries(value)) if (key !== "src") resolveProjectAssets(item);
 };
 
 const preparePresentationSpec = (value: JsonRecord) => {
@@ -81,41 +64,48 @@ const preparePresentationSpec = (value: JsonRecord) => {
   }
   const referenced = new Set<string>();
   for (const item of pages) {
-    const pagePath = (item as string).replace(/\\/g, "/").trim();
-    if (!pagePath.endsWith(".page") || pagePath.startsWith("/") || pagePath.includes("..")) {
+    const pagePath = item as string;
+    if (!pagePath.endsWith(".page") || pagePath.startsWith("/") || pagePath.split("/").some(part=>!part||part==="."||part==="..") || /[\\:\x00-\x1f]/.test(pagePath)) {
       throw mcpBadRequest(`Invalid PPTD page path: ${item}`);
     }
     if (referenced.has(pagePath)) throw mcpBadRequest(`Duplicate PPTD page path: ${pagePath}`);
     referenced.add(pagePath);
     const page = spec.pageFiles[pagePath];
     if (!isRecord(page)) throw mcpBadRequest(`spec.pageFiles is missing ${pagePath}`);
-    resolvePageAssets(page);
+
   }
   for (const pagePath of Object.keys(spec.pageFiles)) {
     if (!referenced.has(pagePath)) {
       throw mcpBadRequest(`spec.pageFiles contains an unreferenced page: ${pagePath}`);
     }
   }
+  resolveProjectAssets(spec);
   return spec;
 };
 
 const assertNoBlockingValidationErrors = (validation: unknown, label = "Presentation") => {
   const record = isRecord(validation) ? validation : {};
-  if (typeof record.errors === "number" && record.errors > 0) {
+  if (typeof record.errors !== "number") throw mcpBadRequest("Missing Kimi PPTD validation result");
+  if (record.errors > 0) {
     throw mcpBadRequest(`${label} validation failed with ${record.errors} blocking issue(s)`);
   }
 };
 
-const createOne = async (input: { outputPath: string; spec: JsonRecord }) => {
+const createOne = async (input: { outputPath: string; spec: JsonRecord; signal: AbortSignal }) => {
   if (!input.outputPath.toLowerCase().endsWith(".pptx")) {
     throw mcpBadRequest("outputPath must be a .pptx file");
   }
-  const resolvedOutput = resolveWorkspaceWritePath(input.outputPath);
+  const resolvedOutput = resolveOfficeOutputPath(input.outputPath);
   const preparedSpec = preparePresentationSpec(input.spec);
-  const created = await executePresentationSkillRuntime({
-    operation: "create",
-    outputPath: resolvedOutput,
-    spec: preparedSpec,
+  const created: JsonRecord = await withWenshuTempDir("pptx-verified",async dir=>{
+    const staged=path.join(dir,"verified.pptx");
+    const result=await executePresentationSkillRuntime({operation:"create",outputPath:staged,spec:preparedSpec});
+    if (input.signal.aborted) throw mcpBadRequest("Presentation cancelled before publication");
+    assertNoBlockingValidationErrors(isRecord(result)?result.validation:undefined);
+    resolveOfficeOutputPath(input.outputPath);
+    ensureParentDir(resolvedOutput);
+    fs.copyFileSync(staged,resolvedOutput);
+    return {...(isRecord(result)?result:{}),output:input.outputPath};
   });
   const validation = isRecord(created) ? created.validation : undefined;
   return { outputPath: input.outputPath, validation, created };
@@ -196,7 +186,7 @@ export const officePresentationTool: ToolImplementation = {
     if (operation === "inspect") {
       const inputPath = requireString(context.args.inputPath, "inputPath");
       if (!inputPath.toLowerCase().endsWith(".pptx")) throw mcpBadRequest("inputPath must be a .pptx file");
-      const resolvedInput = resolveWorkspacePath(inputPath);
+      const resolvedInput = resolveWorkspaceFilePath(inputPath);
       if (!fs.existsSync(resolvedInput) || !fs.statSync(resolvedInput).isFile()) {
         throw mcpBadRequest(`inputPath does not exist: ${inputPath}`);
       }
@@ -215,9 +205,11 @@ export const officePresentationTool: ToolImplementation = {
         if (!isRecord(value)) throw mcpBadRequest(`presentations[${index}] must be an object`);
         const outputPath = requireString(value.outputPath, `presentations[${index}].outputPath`);
         const spec = preparePresentationSpec(requireSpec(value.spec, `presentations[${index}].spec`));
-        return { outputPath, spec };
+        if(!outputPath.toLowerCase().endsWith(".pptx"))throw mcpBadRequest("Batch output must be .pptx");
+        return { outputPath, spec, resolvedOutput:resolveOfficeOutputPath(outputPath) };
       });
 
+      if(new Set(entries.map(e=>e.resolvedOutput.toLowerCase())).size!==entries.length)throw mcpBadRequest("Duplicate batch output path");
       const validations: Array<{ outputPath: string; validation: unknown }> = [];
       for (const entry of entries) {
         const validation = await executePresentationSkillRuntime({ operation: "validate", spec: entry.spec });
@@ -225,35 +217,26 @@ export const officePresentationTool: ToolImplementation = {
         validations.push({ outputPath: entry.outputPath, validation });
       }
 
-      const outputs: Array<{
-        outputPath: string;
-        validation: unknown;
-        created: unknown;
-      }> = [];
-      for (let index = 0; index < entries.length; index += 1) {
-        const entry = entries[index]!;
-        if (!entry.outputPath.toLowerCase().endsWith(".pptx")) {
-          throw mcpBadRequest(`presentations[${index}].outputPath must be a .pptx file`);
+      const outputs = await withWenshuTempDir("pptx-batch",async dir=>{
+        const staged = [];
+        for (const [index, entry] of entries.entries()) {
+          if (context.signal.aborted) throw mcpBadRequest("Presentation batch cancelled");
+          const stagedPath=path.join(dir,index+".pptx");
+          const created=await executePresentationSkillRuntime({operation:"create",outputPath:stagedPath,spec:entry.spec});
+          assertNoBlockingValidationErrors(isRecord(created)?created.validation:undefined,entry.outputPath);
+          staged.push({entry,stagedPath,created});
         }
-        const resolvedOutput = resolveWorkspaceWritePath(entry.outputPath);
-        const created = await executePresentationSkillRuntime({
-          operation: "create",
-          outputPath: resolvedOutput,
-          spec: entry.spec,
+        if(context.signal.aborted)throw mcpBadRequest("Presentation batch cancelled");
+        for(const item of staged)resolveOfficeOutputPath(item.entry.outputPath);
+        return staged.map(({entry,stagedPath,created},index)=>{
+          ensureParentDir(entry.resolvedOutput);
+          fs.copyFileSync(stagedPath,entry.resolvedOutput);
+          const validation=validations[index]!.validation;
+          context.addArtifact({kind:"document",title:path.basename(entry.outputPath),mimeType:PPTX_MIME,
+            metadata:{path:entry.outputPath,officeOperation:"create_batch",validation}});
+          return {outputPath:entry.outputPath,validation,created:{...(isRecord(created)?created:{}),output:entry.outputPath}};
         });
-        const validation = validations[index]!.validation;
-        outputs.push({ outputPath: entry.outputPath, validation, created });
-        context.addArtifact({
-          kind: "document",
-          title: path.basename(entry.outputPath),
-          mimeType: PPTX_MIME,
-          metadata: {
-            path: entry.outputPath,
-            officeOperation: "create_batch",
-            validation,
-          },
-        });
-      }
+      });
 
       return {
         structuredContent: { operation, count: outputs.length, outputs },
@@ -266,7 +249,7 @@ export const officePresentationTool: ToolImplementation = {
     }
 
     const outputPath = requireString(context.args.outputPath, "outputPath");
-    const result = await createOne({ outputPath, spec: requireSpec(context.args.spec) });
+    const result = await createOne({ outputPath, spec: requireSpec(context.args.spec), signal:context.signal });
     context.addArtifact({
       kind: "document",
       title: path.basename(outputPath),

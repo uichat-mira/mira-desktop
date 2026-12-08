@@ -26,7 +26,7 @@ const stateFor = () => {
 };
 const observation=(id="mira.generic-task",status="completed",executed=true):AgentObservation=>({id:"obs",runId:"parent",stepId:`subagent:${id}`,status:status==="completed"?"ok":"partial",facts:["Child result"],summary:{source:"observation",status:status==="completed"?"completed":"partial",actionTaken:"Child",keyFindings:[],data:{kind:"generic_structured",preview:{status,requirements:status==="needs_input"?[{kind:"user_input",description:"Which file?"}]:[],trace:{runId:"child-run",events:executed?[{type:"tool.completed",details:{bindingExecuted:true,evidenceAdded:true}}]:[]}},truncated:false,redacted:false,unsupported:false}},createdAt:"2026-12-05T00:00:00Z"});
 const proof=(s:ReturnType<typeof stateFor>)=>({reason:"Done",completionProof:(s.currentTaskFrame?.completionCriteria??s.goal.successCriteria).map(criterion=>({criterion,evidenceRefs:["observation:0"]})),unresolvedGaps:[]});
-const specialistContext:SkillContext={instruction:"Summary only",resources:[],disclosedResources:[],skillVisibility:{scopeId:"main",scopeKind:"main_agent",maxSkillDisclosure:"body",maxResourceDisclosure:"content",skills:[{skillId:"miradocs",name:"MiraDocs",description:"Site maintenance",version:"1",discoverable:true,disclosure:"summary",resources:[]}]}};
+const specialistContext:SkillContext={instruction:"Summary only",resources:[],disclosedResources:[],skillVisibility:{scopeId:"main",scopeKind:"main_agent",maxSkillDisclosure:"body",maxResourceDisclosure:"content",skills:[{skillId:"fixture-site-maintenance",name:"Fixture Site Maintenance",description:"Site maintenance",version:"1",discoverable:true,disclosure:"summary",resources:[]}]}};
 const specialistState=()=>{const s=stateFor();s.currentTaskFrame={...s.currentTaskFrame!,skillContext:specialistContext} as typeof s.currentTaskFrame;return s;};
 beforeEach(()=>{vi.resetAllMocks();});
 
@@ -37,11 +37,11 @@ test("missing criteria and undisclosed delegate requests do not start Child",asy
 test.each([["completed",false],["insufficient_evidence",true]] as const)("Child %s with execution=%s cannot prove completion",async(status,executed)=>{const s=stateFor();child.mockResolvedValue({pendingEvidenceObservation:observation("mira.generic-task",status,executed)});expect((await dispatchNativeDelegation(s,"delegate_task",request)).status).toBe("incomplete");expect(proposeCompletion(s,proof(s),"evidence").ok).toBe(false);});
 test("needs input preserves Child question",async()=>{const s=stateFor();child.mockResolvedValue({pendingEvidenceObservation:observation("mira.generic-task","needs_input")});expect(await dispatchNativeDelegation(s,"delegate_task",request)).toMatchObject({status:"waiting_user",text:"Which file?"});expect(s.nextAction).toMatchObject({type:"ask_user",question:"Which file?"});});
 test("pending Child approval remains the existing frozen boundary",async()=>{const s=stateFor();const approval={id:"approval",runId:s.runId,stepId:"subagent:mira.generic-task",toolId:"edit",toolCallId:"exact",inputHash:"hash",reason:"Needs approval",createdAt:"2026-12-05T00:00:00Z"};child.mockResolvedValue({pendingEvidenceObservation:observation("mira.generic-task","needs_input"),pendingApproval:approval});expect(await dispatchNativeDelegation(s,"delegate_task",request)).toMatchObject({status:"waiting_approval",evidenceRef:"observation:0"});expect(s.pendingApproval).toEqual(approval);expect(proposeCompletion(s,proof(s),"evidence").ok).toBe(false);await dispatchNativeDelegation(s,"delegate_task",request);expect(child).toHaveBeenCalledTimes(1);});
-test("specialist summary activation preserves canonical Child handoff",async()=>{const s=specialistState();prepare.mockResolvedValue({...specialistContext,primary:{id:"miradocs",name:"MiraDocs",version:"1",body:"Specialist instructions"}});child.mockResolvedValue({pendingEvidenceObservation:observation("miradocs")});expect(visibleSummarySkills(s).map(x=>x.skillId)).toEqual(["miradocs"]);expect((await dispatchNativeDelegation(s,ACTIVATE_SKILL,{skillId:"unknown"})).status).toBe("incomplete");expect(child).not.toHaveBeenCalled();expect(await dispatchNativeDelegation(s,ACTIVATE_SKILL,{skillId:"miradocs"})).toMatchObject({status:"completed",evidenceRef:"observation:0"});expect(child).toHaveBeenCalledTimes(1);expect(s.finalizationPacket?.completionProof[0]?.evidenceRefs).toEqual(["observation:0"]);expect(Object.isFrozen(s.finalizationPacket)).toBe(true);});
+test("specialist summary activation preserves canonical Child handoff",async()=>{const s=specialistState();prepare.mockResolvedValue({...specialistContext,primary:{id:"fixture-site-maintenance",name:"Fixture Site Maintenance",version:"1",body:"Specialist instructions"}});child.mockResolvedValue({pendingEvidenceObservation:observation("fixture-site-maintenance")});expect(visibleSummarySkills(s).map(x=>x.skillId)).toEqual(["fixture-site-maintenance"]);expect((await dispatchNativeDelegation(s,ACTIVATE_SKILL,{skillId:"unknown"})).status).toBe("incomplete");expect(child).not.toHaveBeenCalled();expect(await dispatchNativeDelegation(s,ACTIVATE_SKILL,{skillId:"fixture-site-maintenance"})).toMatchObject({status:"completed",evidenceRef:"observation:0"});expect(child).toHaveBeenCalledTimes(1);expect(s.finalizationPacket?.completionProof[0]?.evidenceRefs).toEqual(["observation:0"]);expect(Object.isFrozen(s.finalizationPacket)).toBe(true);});
 
 const matchedState=()=>{
  const s=specialistState();
- const context={...specialistContext,primary:{id:"miradocs",name:"MiraDocs",version:"1",body:"Specialist body",execution:{context:"fork" as const,allowedTools:["read"],runtimeBindings:[]}}};
+ const context={...specialistContext,primary:{id:"fixture-site-maintenance",name:"Fixture Site Maintenance",version:"1",body:"Specialist body",execution:{context:"fork" as const,allowedTools:["read"],runtimeBindings:[]}}};
  s.currentTaskFrame={...s.currentTaskFrame!,skillContext:context} as typeof s.currentTaskFrame;
  s.childModelRole="agentTask";
  return s;
@@ -51,7 +51,7 @@ test("already matched Skill reuses the existing owner and delivers once through 
  child.mockImplementation(async (local,emit)=>{
   expect(local.childModelRole).toBe("agentTask");
   await emit?.(toAgentExecutionNode({runId:s.runId,nodeId:"child-event",nodeType:"tool",phase:"done",label:"PRIVATE CHILD TEXT",details:{subAgentTraceEvent:true,subAgentRunId:"child-run",subAgentSeq:1,subAgentEventType:"tool.completed",traceDetails:{toolId:"read",toolCallId:"read-1",args:"PRIVATE ARGS"}}}));
-  return {pendingEvidenceObservation:observation("miradocs")};
+  return {pendingEvidenceObservation:observation("fixture-site-maintenance")};
  });
  const conn=fixture([{text:"Final Main answer."}]);
  const requests:unknown[]=[];
@@ -71,13 +71,13 @@ test("already matched Skill reuses the existing owner and delivers once through 
 });
 test("matched Skill lacking actual execution proof is not delivered as completed",async()=>{
  const s=matchedState();
- child.mockResolvedValue({pendingEvidenceObservation:observation("miradocs","completed",false)});
+ child.mockResolvedValue({pendingEvidenceObservation:observation("fixture-site-maintenance","completed",false)});
  expect(await dispatchPreparedNativeSkill(s)).toMatchObject({status:"failed"});
  expect(s.finalizationPacket).toBeUndefined();
 });
 test("unimplemented durable Skill approval is blocked rather than exposed as resumable",async()=>{
  const s=matchedState(),events:NativeMainAgentEvent[]=[];
- child.mockResolvedValue({pendingEvidenceObservation:observation("miradocs","needs_input"),pendingApproval:{id:"skill-approval",runId:s.runId,stepId:"subagent:miradocs",toolId:"edit",toolCallId:"exact",inputHash:"hash",reason:"Needs approval",createdAt:"2026-12-05T00:00:00Z"}});
+ child.mockResolvedValue({pendingEvidenceObservation:observation("fixture-site-maintenance","needs_input"),pendingApproval:{id:"skill-approval",runId:s.runId,stepId:"subagent:fixture-site-maintenance",toolId:"edit",toolCallId:"exact",inputHash:"hash",reason:"Needs approval",createdAt:"2026-12-05T00:00:00Z"}});
  const result=await runNativeLoop({state:s,autoMatchedSkill:true,requireDurableApproval:true,connection:fixture([]),agentId:"main",systemPrompt:"Mira",prompt:"Inspect the selected site",maxRequests:4,onEvent:e=>{events.push(e);}});
  expect(result).toMatchObject({status:"blocked",requests:0});
  expect(result.checkpoint).toBeUndefined();

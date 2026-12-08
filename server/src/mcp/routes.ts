@@ -16,6 +16,7 @@ import {
   listInternalToolDefinitions,
   listReadableResourceDefinitions,
 } from "../harness/registry.js";
+import { isNativeOfficeTool } from "../harness/native-office-scope.js";
 import { resolveHarnessToolExposure } from "../harness/exposure.js";
 import { resolveHarnessCapabilityDiagnostics } from "../harness/capability-diagnostics.js";
 import { resolveHarnessToolCandidatesForTurn } from "../harness/tool-candidates.js";
@@ -972,7 +973,7 @@ const mcpRoutes: FastifyPluginAsync = async (app) => {
       },
     },
     routeHandler("Failed to list MCP tools", async (request) => {
-      const internalDefinitions = listInternalToolDefinitions();
+      const internalDefinitions = listInternalToolDefinitions().filter(definition => !isNativeOfficeTool(definition.id));
       if (!request.query.query && !request.query.source) {
         return success(
           projectToolDefinitionsRuntimeReadiness(
@@ -1171,6 +1172,7 @@ const mcpRoutes: FastifyPluginAsync = async (app) => {
       },
     },
     routeHandler("Failed to execute MCP invocation", async (request) => {
+      if (isNativeOfficeTool(request.body.toolId)) throw mcpNotFound("Tool is unavailable on this surface.");
       const runStep = resolveToolLabBrowserRunStep({
         toolId: request.body.toolId,
         args: request.body.args,
@@ -1239,6 +1241,7 @@ const mcpRoutes: FastifyPluginAsync = async (app) => {
       },
     },
     routeHandler("Failed to stream MCP invocation", async (request, reply) => {
+      if (isNativeOfficeTool(request.body.toolId)) throw mcpNotFound("Tool is unavailable on this surface.");
       const runStep = resolveToolLabBrowserRunStep({
         toolId: request.body.toolId,
         args: request.body.args,
@@ -1363,6 +1366,7 @@ const mcpRoutes: FastifyPluginAsync = async (app) => {
       },
     },
     routeHandler("Failed to resolve MCP invocation approval", async (request) => {
+      if (isNativeOfficeTool(request.body.toolId)) throw mcpNotFound("Tool is unavailable on this surface.");
       const resolution = await resolveHarnessInvocationApproval({
         invocationId: request.params.id,
         decision: request.body.decision,

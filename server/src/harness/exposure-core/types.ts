@@ -7,6 +7,8 @@ export interface HarnessExposurePolicyInput {
   source: HarnessExposureSource;
   editFacade?: import("../edit-facade.js").WorkspaceEditFacade;
   query?: string;
+  /** Server-owned native Agent admission; never a client request option. */
+  nativeAgent?: boolean;
   allowExternal?: boolean;
   allowedExternalToolIds?: string[];
   sandboxProfiles?: Partial<Record<SandboxProfile, boolean>>;

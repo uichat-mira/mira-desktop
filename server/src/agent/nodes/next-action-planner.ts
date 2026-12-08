@@ -1,3 +1,4 @@
+import { isUnavailableSkillId } from "@/skills/availability.js";
 import {
   readSkillDeliveryFromRequestContext,
   readSkillDirectiveFromRequestContext,
@@ -107,6 +108,7 @@ const runSkillDirectivePlannerPath = async (
     state.requestContextMessages,
   );
   if (!directive) return null;
+  if (isUnavailableSkillId(directive.skillId)) return { errorMessage: "Skill is no longer available for execution.", errorSourceNodeId: "agent-next-action-planner" };
 
   let nextAction: AgentNextAction | undefined;
   let finalizationPacket: AgentFinalizationPacket | undefined;

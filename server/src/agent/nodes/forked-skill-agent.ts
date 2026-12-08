@@ -1,3 +1,4 @@
+import { isUnavailableSkillId } from "@/skills/availability.js";
 import crypto from "node:crypto";
 import { emitStepNode } from "../node-runtime.js";
 import type { AgentNodeState, EmitAgentExecutionNode } from "../node-runtime.js";
@@ -282,6 +283,7 @@ export const forkedSkillAgentNode = async (
   const primary = skillContext?.primary;
   const skillId = primary?.id;
   if (!skillContext || !primary || !skillId) return {};
+  if (isUnavailableSkillId(skillId)) return { errorMessage: "Skill is no longer available for execution.", errorSourceNodeId: "agent-forked-skill-agent" };
 
   const profile = resolveSubAgentExecutionProfile(primary);
   const checkpoint = getReplayCheckpoint(state, skillId);

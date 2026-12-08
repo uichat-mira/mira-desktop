@@ -1,3 +1,4 @@
+import { isUnavailableSkillId } from "../availability.js";
 import crypto from "node:crypto";
 import fs from "node:fs/promises";
 import path from "node:path";
@@ -460,6 +461,7 @@ export const prepareSubAgent = (input: PrepareSubAgentInput) => {
   if (!primary || !skillId) {
     throw new Error("subAgent requires one primary SkillContext");
   }
+  if (isUnavailableSkillId(skillId)) throw new Error("Skill is no longer available for execution.");
   const profile = resolveSubAgentExecutionProfile(primary);
 
   const selectedWorkspace = getWorkspaceSelection();

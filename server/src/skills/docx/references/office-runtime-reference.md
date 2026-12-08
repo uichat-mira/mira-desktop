@@ -2,7 +2,7 @@
 
 This reference documents the deterministic DOCX runtime surface bundled with Mira WenShu.
 
-It does **not** declare a live formal SkillInstance or a Planner-visible Skill tool contract.
+This reference is domain guidance, not a permission or execution lifecycle.
 
 ## Runtime ownership
 
@@ -67,18 +67,11 @@ Examples of structures that must not be claimed as generally lossless today incl
 
 This is a safety boundary, not a claim of complete arbitrary DOCX editing.
 
-## Formal Skill Runtime boundary
+## Execution boundary
 
-The DOCX Skill Package is bundled, but formal Agent Skill integration remains deferred until the shared Skill Runtime contract provides:
-
-- versioned `SkillDefinition`;
-- active `SkillInstance`;
-- state/stage;
-- accepted-Evidence-driven reducer;
-- stage-specific tool constraints;
-- completion evaluation and lifecycle/version truth.
-
-When integrated, Skill constraints may only narrow already Harness-eligible tools. The Skill must not push tools into canonical `toolExposure` merely because DOCX semantics were selected.
+The native Agent can use the deterministic domain tool only when it has been
+admitted by the existing Harness scope. Read its current schema, use workspace
+paths, and respect approval. A package must not expand tool exposure.
 
 ## Verification
 
