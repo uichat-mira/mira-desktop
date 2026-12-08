@@ -177,13 +177,13 @@ export function createDurableDelegation(input: {
         const evidence = resultEntries.flatMap(e => (e.model ?? []).flatMap(m => {
           if (m.role !== "toolResult" || m.isError) return [];
           const d=m.details as {runId?:string;toolId?:string;frozenCallId?:string;invocationId?:string;inputHash?:string;nativeTaskId?:number;nativeCallId?:string;status?:string;evidence?:{status?:string}}|undefined;
-          return d?.runId===parent.runId&&d.toolId===m.toolName&&d.nativeCallId===m.toolCallId&&
+          return d?.runId===parent.runId&&!!d.toolId&&d.toolId===local.governance.canonicalId(m.toolName)&&d.nativeCallId===m.toolCallId&&
             d.status==="completed"&&d.evidence?.status==="completed"&&d.frozenCallId&&d.invocationId&&d.inputHash&&Number.isSafeInteger(d.nativeTaskId)
             ? [{entryId:e.id,nativeCallId:m.toolCallId,nativeTaskId:d.nativeTaskId!,toolId:d.toolId,
               frozenCallId:d.frozenCallId,invocationId:d.invocationId,inputHash:d.inputHash}] : [];
         }));
         const failedCalls = resultEntries.flatMap(e=>(e.model??[]).flatMap(m=>m.role==="toolResult"&&m.isError
-          ? [{entryId:e.id,nativeCallId:m.toolCallId,toolId:m.toolName,diagnostics:e.data.diagnostics.map(d=>d.code??"unknown")}]:[]));
+          ? [{entryId:e.id,nativeCallId:m.toolCallId,toolId:local.governance.canonicalId(m.toolName)??"unavailable_tool",diagnostics:e.data.diagnostics.map(d=>d.code??"unknown")}]:[]));
         const answerId = outcome.status === "done" && outcome.type !== "write" ? outcome.answer : null;
         const answer = entries.find(e=>e.id===answerId)?.model?.flatMap(m=>m.role==="assistant"?m.content:[])
           .filter(b=>b.type==="text").map(b=>b.text).join("\n") ?? "";

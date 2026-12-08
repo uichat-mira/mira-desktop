@@ -112,6 +112,7 @@ const classifyHarnessFailure = (input: {
 
   if (input.failureCode) {
     switch (input.failureCode) {
+      case "external_mcp_outcome_uncertain":
       case "approval_mismatch":
       case "policy_denied":
       case "schema_invalid":

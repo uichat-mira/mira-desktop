@@ -2,6 +2,8 @@ import {
   createRegistry, defineExtension, defineTool, GenerationTask, ToolTask, hook,
   ToolResultEntry, type EntryRecord, type Cursor, type ToolRegistration, type PromptSection,
 } from "@earendil-works/pi-durable";
+import { createNativeToolNameMap } from "@/mcp/external-tool-adapter";
+import { externalMcpBindingFingerprint } from "@/mcp/external";
 import { getToolImplementation } from "@/harness/registry";
 import { resolveToolRuntimeReadiness } from "@/harness/runtime-readiness";
 import { createProviderVisibleInputSchema } from "@/mcp/core/provider-visible-schema";
@@ -40,6 +42,10 @@ export function createDurableGovernance(state: AgentNodeState, emit?: EmitAgentE
 } = {}) {
   const guardUncertain = durableApproval || Boolean(options.parentAllows || options.delegation);
   let stopped = false;
+  const names=createNativeToolNameMap([...(state.toolExposure?.toolMeta??[]).map(m=>m.toolId),...(options.delegation?[options.delegation.name]:[])]);
+  const externalBindings=new Map((state.toolExposure?.toolMeta??[]).filter(m=>m.source==="external")
+    .map(m=>[m.toolId,externalMcpBindingFingerprint(m.toolId)]));
+  const canonicalId=(name:string)=>names.id(name);
   const allowed = (name: string) => {
     if (options.parentAllows && !options.parentAllows(name)) return false;
     if (options.delegation?.name === name) return true;
@@ -47,6 +53,7 @@ export function createDurableGovernance(state: AgentNodeState, emit?: EmitAgentE
     return Boolean(exposure?.eligibleTools?.includes(name) &&
       exposure.toolMeta.some(meta => meta.toolId === name) &&
       getToolImplementation(name) &&
+      (!externalBindings.has(name) || !!externalBindings.get(name) && externalBindings.get(name)===externalMcpBindingFingerprint(name)) &&
       resolveToolRuntimeReadiness(name).state !== "unavailable");
   };
   const blocked = () => {
@@ -77,7 +84,8 @@ export function createDurableGovernance(state: AgentNodeState, emit?: EmitAgentE
     }),
     hook(ToolTask, {
       async beforeTool(call, api, context) {
-        if (blocked() || !allowed(call.name)) return { block: "Tool is unavailable in the current governed scope." };
+        const id=canonicalId(call.name);
+        if (blocked() || !id || !allowed(id)) return { block: "Tool is unavailable in the current governed scope." };
         if (call.name === "read" && typeof call.arguments.path === "string" && call.arguments.path.trim().startsWith("skill:/")) {
           try {
             const {id} = parseSkillPath(call.arguments.path.trim());
@@ -100,14 +108,14 @@ export function createDurableGovernance(state: AgentNodeState, emit?: EmitAgentE
             }
             cursor = page.next;
           } while (cursor !== undefined);
-          if (durableApproval && offeredSchemas.has(call.name)) return gateBeforeTool(state, call, api, context, emit);
+          if (durableApproval && offeredSchemas.has(id)) return gateBeforeTool(state, {...call,name:id}, api, context, emit);
         }
         return undefined;
       },
       afterTool(call, result, api) {
         if (guardUncertain && result.diagnostics?.some(d => (d.code === "interrupted" || d.code === "restart_limit"))) {
           stopped = true;
-          return {...result, isError:true, details:{status:"uncertain",runId:state.runId,nativeCallId:call.id,nativeTaskId:api.taskId,toolId:call.name,reason:"Unsafe tool execution interrupted; reconcile effects before retry."}};
+          return {...result, isError:true, details:{status:"uncertain",runId:state.runId,nativeCallId:call.id,nativeTaskId:api.taskId,toolId:canonicalId(call.name)??"unavailable_tool",reason:"Unsafe tool execution interrupted; reconcile effects before retry."}};
         }
         return undefined;
       },
@@ -123,7 +131,7 @@ export function createDurableGovernance(state: AgentNodeState, emit?: EmitAgentE
     tools: [...(options.delegation ? [options.delegation] : []), ...(state.toolExposure?.toolMeta ?? []).filter(meta => meta.toolId !== options.delegation?.name && allowed(meta.toolId)).map(meta => {
       const ready = offeredSchemas.has(meta.toolId) && Boolean(meta.inputSchema);
       return defineTool({
-        name: meta.toolId,
+        name: names.name(meta.toolId)!,
         description: meta.description + (ready ? "" : " Metadata only. Call with {} to disclose its schema; this does not execute the tool."),
         parameters: ready ? createProviderVisibleInputSchema(meta.inputSchema!) : emptySchema,
         executionMode: "sequential",
@@ -153,7 +161,7 @@ export function createDurableGovernance(state: AgentNodeState, emit?: EmitAgentE
             : undefined;
           const details = {
             runId: state.runId, nativeCallId: api.callId, nativeTaskId: api.taskId,
-            toolId: meta.toolId, status: result.status,
+            toolId: meta.toolId, status: execution?.failureCode==="external_mcp_outcome_uncertain"?"uncertain":result.status,
             ...(execution?.status === "completed" && skillRead.receipt ? {skillRead: skillRead.receipt} : {}),
             ...(result.frozenCallId ? { frozenCallId: result.frozenCallId } : {}),
             ...(result.inputHash ? { inputHash: result.inputHash } : {}),
@@ -180,5 +188,5 @@ export function createDurableGovernance(state: AgentNodeState, emit?: EmitAgentE
   };
   const extension = project(initialOffered);
   registry.install(extension);
-  return { registry, extension, stopped: () => stopped, stop: () => { stopped = true; } };
+  return { registry, extension, canonicalId, stopped: () => stopped, stop: () => { stopped = true; } };
 }
