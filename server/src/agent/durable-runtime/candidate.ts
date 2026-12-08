@@ -15,6 +15,7 @@ import { getEvidencePayload } from "../evidence";
 import { projectConfiguredNativeContext } from "../native-loop/configured-context";
 import { resolveDurableMainModel } from "./configured-model";
 import { openDurableCandidate } from "./session";
+import { DurableNotAdmittedError } from "./admission";
 import { createDurableGovernance, isUncertainToolResult } from "./governance";
 import { listDurableApprovals, resolveDurableApproval, type DurableApprovalIdentity } from "./approval-gate";
 import { getToolImplementation } from "@/harness/registry";
@@ -100,6 +101,13 @@ export async function openPreparedDurableMain(
     void abortOperation.catch(()=>{ /* propagated by wait/close */ });
   };
   try {
+    // Check the native admission before preparation (which can call a model)
+    // or budget/scope reconstruction. No other driver can submit while this
+    // session owns the lock. Never infer absence from a failed lookup.
+    const original = options.approval === "resume"
+      ? await conversation.commit(tx => tx.submissionByRequest(conversation.id, input.runId), ctx)
+      : undefined;
+    if (options.approval === "resume" && !original) throw new DurableNotAdmittedError();
     const entries = (await conversation.context(ctx)).entries;
     if(budget)await budget.attach(session.harness,conversation,ctx,options.approval==="resume");
     else if(await session.harness.snapshot(DurableBudgetDoc,ctx))throw Error("Durable budget binding missing on resume.");
@@ -115,7 +123,6 @@ export async function openPreparedDurableMain(
       if(!manifest||manifest.requestHash!==requestHash||manifest.maxTurns!==options.maxTurns||
         manifest.childModelHash!==(options.child?createInvocationInputHash(binding.childModel!):undefined)||
         Boolean(manifest.skills)!==Boolean(options.skills))throw Error("Durable approval scope or request binding mismatch.");
-      const original=await conversation.commit(tx=>tx.submissionByRequest(conversation.id,input.runId),ctx);
       const handle=original&&await session.harness.submission(original.id,ctx);
       if(!handle)throw Error("Original Durable submission cannot be reopened.");
       submission=handle;
@@ -182,7 +189,6 @@ export async function openPreparedDurableMain(
       governance.registry.install(activeGovernance.extension);
       if (entries.some(isUncertainToolResult)) activeGovernance.stop();
       if(delegation)await delegation.restore(session.harness,conversation.id,ctx);
-      const original = await conversation.commit(tx => tx.submissionByRequest(conversation.id, input.runId), ctx);
       if (!original) throw new Error("Original Durable submission is missing.");
       const handle = await session.harness.submission(original.id, ctx);
       if (!handle) throw new Error("Original Durable submission cannot be reopened.");

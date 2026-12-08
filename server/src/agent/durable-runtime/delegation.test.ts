@@ -954,3 +954,55 @@ test("recover an original parked native Submission through chat adapter, never s
     if(agentRunStore.get(run.id)?.status==="running")await cancelDurableChat(agentRunStore.get(run.id)!,1).catch(()=>{});
   }
 },20000);
+
+test.each([false,true])("recovery proves native pre-admission absence; observed history=%s",async(observedHistory)=>{
+  const {recoverDurableChat,hasActiveDurableChat}=await import("./chat-transport");
+  const main=fauxProvider({provider:"unadmitted-main"}),child=fauxProvider({provider:"unadmitted-child"});
+  const models=createModels();models.setProvider(main.provider);models.setProvider(child.provider);
+  const binding={models,model:{provider:"unadmitted-main",modelId:main.getModel().id},
+    childModel:{provider:"unadmitted-child",modelId:child.getModel().id},
+    sourceModel:{...main.getModel(),api:"openai-completions",input:["text"]} as NativeLoopConnection["model"]};
+  const thread=threadService.createThread({userId:1,title:"Interrupted admission"});
+  const messages=[{role:"user" as const,content:"Inspect"}];
+  threadService.createMessage(thread.id,1,{id:"unadmitted-user",role:"user",content:"Inspect",parts:[{type:"text",text:"Inspect"}]});
+  const run=agentRunStore.create({threadId:thread.id,userId:1,goal:createAgentGoal("Inspect"),
+    assistantMessageId:"unadmitted-assistant",assistantParentId:"unadmitted-user",runtimeInput:{messages,workspaceRoot:root,durableCandidate:true}});
+  agentRunStore.update(run.id,{status:"running"});
+  threadService.createMessage(thread.id,1,{id:"unadmitted-assistant",parentId:"unadmitted-user",role:"assistant",content:"",
+    parts:observedHistory?[{type:"text",text:"Previously observed native text",id:"entry:99:0"}]:[{type:"data",name:"durable-binding",value:{runId:run.id}}],
+    metadata:{lineage:{parentId:"unadmitted-user"},agent:{runtime:"durable",runId:run.id,status:"running"}}});
+  const storageRoot=path.join(root,"unadmitted-native");
+  const session=await openDurableCandidate({storageRoot,owner:{userId:1,runId:run.id},model:binding.model,models});
+  let closed=false;
+  try{
+    // Preparation left passive native state but never admitted the input.
+    await (await session.conversation.submit({type:"write",entry:{kind:"mira.history",data:"passive"}},session.context)).wait(session.context);
+    expect(await session.conversation.commit(tx=>tx.submissionByRequest(session.conversation.id,run.id),session.context)).toBeUndefined();
+    agentRunStore.clear();
+    const persisted=agentRunRepository.get(run.id)!;
+    const before=threadService.getMessageById("unadmitted-assistant",1);
+    let preparations=0;
+    const open=(input:Parameters<typeof openPreparedDurableMain>[0],options:Parameters<typeof openPreparedDurableMain>[1])=>openPreparedDurableMain(input,
+      {...options,storageRoot},binding,async()=>{preparations++;throw Error("Preparation must not run for unadmitted recovery");});
+    await expect(recoverDurableChat(persisted,2,open)).rejects.toThrow();
+    await expect(recoverDurableChat(persisted,1,open)).rejects.toThrow(/could not be recovered/);
+    expect(agentRunRepository.get(run.id)?.status).toBe("running");
+    expect(threadService.getMessageById("unadmitted-assistant",1)).toEqual(before);
+    await session.close();closed=true;
+    if(observedHistory){
+      await expect(recoverDurableChat(persisted,1,open)).rejects.toThrow(/could not be recovered/);
+      expect(agentRunRepository.get(run.id)?.status).toBe("running");
+      expect(hasActiveDurableChat(thread.id,1)).toBe(true);
+      expect(threadService.getMessageById("unadmitted-assistant",1)).toEqual(before);
+    }else{
+      await expect(recoverDurableChat(persisted,1,open)).rejects.toThrow(/never admitted/);
+      expect(agentRunRepository.get(run.id)).toMatchObject({status:"failed",terminalReason:"durable_not_admitted"});
+      expect(hasActiveDurableChat(thread.id,1)).toBe(false);
+      expect(threadService.getMessageById("unadmitted-assistant",1)?.metadata?.agent).toMatchObject({status:"failed",runId:run.id});
+    }
+    expect(threadService.getMessages(thread.id,1).map(m=>m.id)).toEqual(["unadmitted-user","unadmitted-assistant"]);
+    expect(preparations).toBe(0);
+    expect(main.state.callCount+child.state.callCount).toBe(0);
+    expect(fs.readFileSync(path.join(root,"note.txt"),"utf8")).toBe(marker);
+  }finally{if(!closed)await session.close();}
+},20000);

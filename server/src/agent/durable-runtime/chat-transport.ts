@@ -14,6 +14,7 @@ import { startAgentRunControlLease, finishAgentRunControl, cancelAgentRunExecuti
 import { createAgentGoal } from "../nodes/goal-plan";
 import type { AgentRun } from "../types";
 import type { openConfiguredDurableApprovalMain } from "./candidate";
+import { DurableNotAdmittedError } from "./admission";
 import { badRequest, notFound } from "@/utils/route-errors";
 
 export const durableChatEnabled=()=>process.env.MIRA_DEBUG_DURABLE_CHAT==="1";
@@ -81,6 +82,7 @@ class ChatProjection {
     this.failedStatus=status;this.approval=undefined;
     if(!this.failure)try{this.persist();}catch(error){this.failure=error;}
     this.disconnect();
+    return !this.failure;
   }
   attach(){
     if(this.failure)throw Error("Durable message projection unavailable.");
@@ -165,11 +167,25 @@ function driveDurableChat(run:AgentRun,phase:"start"|"resume",open?:typeof openC
       const status=result.status==="answered"?"completed":result.status==="cancelled"?"cancelled":result.status==="blocked"||result.status==="budget_exhausted"?"blocked":"failed";
       agentRunStore.complete(run.id,{status});
       projection.finish();
-    }catch{
+    }catch(error){
       // A rejected reopen (changed binding, missing original Submission,
       // another process holding the native driver lock) is not a native
       // terminal outcome. Preserve the existing run and committed history.
-      if(phase==="resume"&&!state.handle)projection.disconnect();
+      if(phase==="resume"&&!state.handle){
+        const message=run.assistantMessageId&&threadService.getMessageById(run.assistantMessageId,run.userId);
+        // Never erase observed native activity if storage is missing or
+        // inconsistent. Only the original empty application placeholder can
+        // be settled as an unadmitted request. No invented native outcome.
+        const emptyBinding=message&&message.content===""&&message.parts.length===1&&
+          message.parts[0].type==="data"&&message.parts[0].name==="durable-binding"&&
+          (message.parts[0].value as {runId?:string})?.runId===run.id;
+        if(error instanceof DurableNotAdmittedError&&emptyBinding){
+          // Keep the admission fence if the message projection cannot be
+          // persisted; a later explicit recovery can retry this settlement.
+          if(projection.fail("failed"))
+            agentRunStore.complete(run.id,{status:"failed",terminalReason:"durable_not_admitted"});
+        }else projection.disconnect();
+      }
       else{
         agentRunStore.complete(run.id,{status:state.cancelled?"cancelled":"failed",terminalReason:"durable_candidate_failed"});
         projection.fail(state.cancelled?"cancelled":"failed");
@@ -206,6 +222,8 @@ export async function recoverDurableChat(run:AgentRun,userId:number,open?:typeof
   const state=driveDurableChat(current,"resume",open);
   try{await state.ready;}catch{
     await state.settled.catch(()=>{});
+    if(agentRunStore.get(run.id)?.terminalReason==="durable_not_admitted")
+      throw badRequest("Original Durable submission was never admitted; the run was settled without execution");
     throw badRequest("Original Durable submission could not be recovered; no new task was submitted");
   }
   return active.has(run.id)?state.projection.attach():attachDurableChat(agentRunStore.get(run.id)!,userId);

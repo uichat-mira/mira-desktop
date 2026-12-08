@@ -107,6 +107,8 @@ data
 
 Durable 聊天的持久 AgentRun 所有权阻止同线程未结算任务被新请求覆盖。GET `/agent/runs/:runId/events` 仍是只读订阅；本地已认证用户在订阅不可用时可以 POST `/agent/runs/:runId/recover`，重新打开原有原生 Submission。校验原 Run、Thread、账号、assistant message 与 user parent 的身份；原生层复核原请求、模型、预算、能力范围及 driver lock。重新挂接失败不创建新任务、不删除或重写原历史、不伪造终态。候选开发态已接入该恢复入口；尚未切换默认入口。新消息显式保存 lineage。无需为此前无真实用户的旧候选记录增加兼容迁移。
 
+AGT-089 首个切片：显式恢复在 driver lock 内先使用原生 `submissionByRequest` 核查原始输入是否准入，再进入预算与能力准备。仅当成功的查询证明未准入且应用中仍是原始空占位消息，才以应用层 `durable_not_admitted` 失败结算并释放线程准入，不制造原生终态。查询错误、锁竞争、已观察正文或消息投影持久化失败均保留准入保护。尚不覆盖无 assistant 绑定的崩溃窗口。
+
 已验证同进程关闭 native handle 后清除应用内存 Run 缓存、恢复原审批、准确执行一次并持久化终态；此前独立进程真实模型审批烟测是原生层证据。完整后端进程重启 + HTTP + Electron 联合恢复尚未验收。多模态、知识库、Mobile/远程合同、触界本地授权及配置模型兼容仍须完成验证。
 
 ### Durable Activity 候选表达（AGT-086）
