@@ -84,7 +84,7 @@ export function importFixtureDocuments(runtime: AtlasRuntime): void {
 export async function runAllJobs(runtime: AtlasRuntime): Promise<number> {
   let count = 0;
   for (let iteration = 0; iteration < 100; iteration += 1) {
-    const result = await runtime.manager.runNextJob({ owner: `test-${process.pid}-${iteration}` });
+    const result = await runtime.manager.runNextJob();
     if (!result) break;
     count += 1;
   }

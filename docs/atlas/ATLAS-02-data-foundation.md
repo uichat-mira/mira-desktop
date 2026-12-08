@@ -17,6 +17,8 @@ related:
 
 本报告对应 Issue #592，交付基线 `251c0730e6a10dad9b179b129d90e487d6a88365`（`dev`）。实现位于 `packages/atlas`，是候选实现与验证记录，不代表 Issue 已验收，也不包含 ATLAS-03 的 MCP/检索服务发布。
 
+> 以下首轮、第二轮内容为历史候选证据；当前合同以第三轮记录、packages/atlas/README.md 和代码为准。
+
 ## 1. 交付范围
 
 | 面 | 位置 | 状态 |
@@ -157,3 +159,15 @@ Mac Apple Silicon，Node 26.13.1，pnpm 9.12.0，SQLite 3.54.1。
 - 根 pnpm check 已尝试（此前 lockfile / ignore-scripts 安装环境），触界 observation suite 因 better-sqlite3 原生绑定未构建失败，未获得全仓通过证据；最终 lockfile 尚未完成全仓 check。
 - Windows、真实云端 embedding、生产规模、首轮候选库迁移未验证。缺少 index_target 的首轮候选库需显式 requestIndex。
 - 本轮修复提交是可复审候选，不代表 #592 已验收。禁止自动合并或关闭。
+
+
+## 第三轮：Pi Durable 正式接管（候选未验收）
+
+- 基线 e61a44a962760860357eb1f11b2017e7b6f9356b；正式唯一索引路径为 AtlasManager.runNextJob → src/native-index.ts → Pi Durable 1.8.0 Harness / defineTask / defineDocFamily / SQLite storage。旧 claim、lease、超时回收和 CLI recover 已移除。v2 将 index_jobs 替换为业务投递意图与发布回执 index_requests。
+- OS SQLite driver mutex 仅约束单 active scheduler；原生 admission 文档按 requestId + attempt 寻址，与 createTask 同一 native commit。资产发布事务校验 nativeTaskId、attempt、target、源版本并保存回执；两次提交之间靠持久意图和幂等回执恢复，不宣称跨事务原子。
+- 原生管理观察读取真实 Task 状态；storage read-only 模式因幂等迁移元数据写入而失败，管理接口使用 native storage，不启动 Harness。waitForTask 的提前 pending 返回使用原生 waitForIdle/getTask 有界复核，不另建调度器。
+- Mac Apple Silicon / Node 26.13.1 / SQLite 3.54.1 / sqlite-vec 0.1.9 / pnpm 9.12.0，冻结安装、Atlas check：42/42、typecheck、FTS5/vec reopen、integrity ok。
+- 真实子进程在 outbox 冻结、native admission、embedding 中、业务发布后四处退出并恢复；每个请求仅一个 native Task，真实 terminal completed。发布后恢复同一 generation ID，providerRequests=0。并发子进程返回 CONFLICT；运行中取消得到原生 aborted，重试新 attempt 和新 Task；崩溃后切换模型，旧 Task failed，不调用旧模型，新代成功发布。
+- schema-v1.sql 历史 fixture 回归；另用 git archive e61a44a9 旧生产代码生成真实 v1 库，升级 v2 后身份、原文和原有效索引保持，旧 running 标 INTERRUPTED，queued 原生完成，integrity ok。
+- lockfile 由 pnpm install、官方分支 lockfile merge、prefer-frozen-lockfile 生成；深比较确认其他 importer、既有 package/snapshot/settings 完全不变，含工具生成额外未引用 peer snapshots；全仓冻结安装通过。
+- 全仓 pnpm check 初次在 better-sqlite3 原生绑定缺失处失败，另尝试 server scope 重建；Server 范围 rebuild 后实际加载 SQLite 3.53.1，重跑根 check 已通过此前触界失败位置，但 Cloud Account 测试进程长时间未退出，主动终止本次验证，未获全仓通过证据。最终 Atlas check 仍 42/42。Windows、打包、真实云端模型、生产规模未验证；无生成模型调用。未改 Agent、旧 RAG、CI、产品构建。

@@ -18,27 +18,30 @@ test('an obsolete generation is fenced even after A -> B -> A; old writers canno
     a.manager.createCollection({id:'c',name:'Corpus'});
     const imported = a.manager.importDocument({id:'d',collectionId:'c',title:'Source',mediaType:'text/plain',content:'First synthetic document'});
     slow.block();
-    pending = a.manager.runNextJob({owner:'slow-a'});
-    // Attach immediately, since switch explicitly supersedes the old claim.
-    const rejected = assert.rejects(pending,{code:'JOB_CLAIM_LOST'});
+    pending = a.manager.runNextJob();
+    // Attach immediately, since switch explicitly supersedes the old request.
+    const rejected = assert.rejects(pending,{code:'INDEX_TARGET_SUPERSEDED'});
     await slow.entered;
     b = openAtlas({dbPath,provider:new DeterministicTestProvider(384,'test','B')});
     b.manager.requestIndex();
-    await runAllJobs(b);
-    assert.equal(b.store.getActiveGeneration()?.model,'B');
+    await assert.rejects(b.manager.runNextJob(),{code:'CONFLICT'});
     assert.equal(a.store.getJob(imported.job!.id)?.failureCode,'INDEX_TARGET_SUPERSEDED');
     a.manager.editDocument('d',{content:'Edited by a process still configured with A'});
     assert.equal(a.store.getIndexTarget()?.descriptor.model,'B');
     assert.equal(a.manager.listJobs('queued')[0].model,'B');
+    slow.release();
+    await rejected;
     await runAllJobs(b);
+    assert.equal(b.store.getActiveGeneration()?.model,'B');
+    const bGeneration=b.store.getActiveGeneration()!.id;
+    await assert.rejects(a.manager.runNextJob(),{code:'INDEX_FINGERPRINT_MISMATCH'});
+    assert.equal(b.store.getActiveGeneration()?.id,bGeneration);
     again = openAtlas({dbPath,provider:new DeterministicTestProvider(256,'test','A')});
     again.manager.requestIndex();
     await runAllJobs(again);
     const published = again.store.getActiveGeneration()!;
     assert.equal(published.model,'A');
     assert.throws(()=>again!.manager.retryJob(imported.job!.id),{code:'INDEX_FINGERPRINT_MISMATCH'});
-    slow.release();
-    await rejected;
     assert.equal(again.store.getActiveGeneration()?.id,published.id);
     assert.equal(again.store.integrityCheck(),'ok');
   } finally {
@@ -92,7 +95,7 @@ test('two cold initializers converge on one database identity',async()=>{
   try{
     assert.equal(r.store.integrityCheck(),'ok');
     const row=r.database.db.prepare("SELECT count(*) AS n FROM schema_migrations").get() as {n:number};
-    assert.equal(row.n,1);
+    assert.equal(row.n,2);
   }finally{r.close()}
 });
 
@@ -112,7 +115,7 @@ test('obsolete rows cannot consume lexical or vector top-k slots',async()=>{
   } finally{r.close()}
 });
 
-test('the current target has at most one executing claim; queued successor is preserved',async()=>{
+test('the current target has at most one native driver; queued successor is preserved',async()=>{
   const dbPath=freshDatabasePath('r2-single-claim');
   const provider=new BarrierProvider(new DeterministicTestProvider(256));
   const a=openAtlas({dbPath,provider});
@@ -122,11 +125,11 @@ test('the current target has at most one executing claim; queued successor is pr
     a.manager.createCollection({id:'c',name:'C'});
     a.manager.importDocument({id:'d',collectionId:'c',title:'D',mediaType:'text/plain',content:'Synthetic one'});
     provider.block();
-    pending=a.manager.runNextJob({owner:'a'});
+    pending=a.manager.runNextJob();
     const rejected=assert.rejects(pending,{code:'SOURCE_CHANGED'});
     await provider.entered;
     b.manager.editDocument('d',{content:'Synthetic two'});
-    assert.equal(await b.manager.runNextJob({owner:'b'}),null);
+    await assert.rejects(b.manager.runNextJob(),{code:'CONFLICT'});
     assert.equal(b.manager.listJobs('queued').length,1);
     provider.release();
     await rejected;

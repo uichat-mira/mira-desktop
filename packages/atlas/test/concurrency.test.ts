@@ -7,14 +7,10 @@ import { test } from 'node:test';
 import { AtlasError } from '../src/errors.ts';
 import { openAtlas } from '../src/runtime.ts';
 import { BarrierProvider, DeterministicTestProvider } from './support/providers.ts';
-import { freshDir, openTestAtlas, runAllJobs } from './helpers.ts';
+import { openTestAtlas, runAllJobs } from './helpers.ts';
 
 const execFileAsync = promisify(execFile);
 const cliPath = path.resolve(import.meta.dirname, '../src/cli.ts');
-
-function sleep(ms: number): Promise<void> {
-  return new Promise((resolve) => setTimeout(resolve, ms));
-}
 
 function cleanEnvironment(): NodeJS.ProcessEnv {
   return Object.fromEntries(
@@ -87,7 +83,7 @@ test('a concurrent newer document version rejects the stale index commit and is 
 
     barrier.block();
     runtime.manager.editDocument('race-doc', { content: '第一版修改：白鹭计划保留十天。' });
-    const pending = runtime.manager.runNextJob({ owner: 'race-a' });
+    const pending = runtime.manager.runNextJob();
     await barrier.entered;
 
     // A newer management write lands while the first job is embedding.
@@ -123,106 +119,118 @@ test('a concurrent newer document version rejects the stale index commit and is 
   }
 });
 
-test('an expired job claim cannot be committed after another process recovers it', async () => {
-  const inner = new DeterministicTestProvider(256);
-  const barrier = new BarrierProvider(inner);
-  const { runtime, dbPath } = openTestAtlas('concurrency-stale-claim', { provider: barrier });
-  const recoverer = openAtlas({ dbPath, provider: new DeterministicTestProvider(256) });
+
+test('native cancellation aborts embedding and keeps the last valid generation', async()=>{
+  const provider=new BarrierProvider(new DeterministicTestProvider(256));
+  const {runtime:r}=openTestAtlas('native-cancel',{provider});
+  let pending:Promise<unknown>|undefined;
   try {
-    runtime.manager.createCollection({ id: 'claim', name: 'Claim' });
-    runtime.manager.importDocument({
-      id: 'claim-doc',
-      collectionId: 'claim',
-      title: 'Claim',
-      mediaType: 'text/plain',
-      content: '初始内容：灰熊计划。',
-    });
-    await runAllJobs(runtime);
-    const generationBefore = runtime.store.getActiveGeneration()!.id;
+    r.manager.createCollection({id:'c',name:'C'});
+    r.manager.importDocument({id:'d',collectionId:'c',title:'D',mediaType:'text/plain',content:'First synthetic source'});
+    await runAllJobs(r);
+    const generation=r.store.getActiveGeneration()!.id;
+    provider.block();
+    r.manager.editDocument('d',{content:'Second synthetic source'});
+    const controller=new AbortController();
+    pending=r.manager.runNextJob({signal:controller.signal});
+    const rejected=assert.rejects(pending,{code:'CANCELLED'});
+    await provider.entered;
+    const running=(await r.manager.inspectJobs('dispatched'))[0];
+    assert.equal(running.nativeTask?.status,'running');
+    // A separate process cannot start a second Harness on the same storage.
+    const contender=path.resolve(import.meta.dirname,'support/native-crash.ts');
+    await assert.rejects(execFileAsync(process.execPath,[contender,r.store.dbPath,'contend'],{
+      env:cleanEnvironment(),cwd:path.dirname(cliPath),timeout:15000,
+    }),(error:unknown)=>(error as {code:number}).code===75);
+    controller.abort();
+    provider.release();
+    await rejected;
+    assert.equal(r.store.getActiveGeneration()?.id,generation);
+    const failed=r.manager.listJobs('failed')[0];
+    assert.equal(failed.failureCode,'CANCELLED');
+    assert.ok(failed.nativeTaskId);
+    const nativeFailed=(await r.manager.inspectJobs('failed'))[0].nativeTask;
+    assert.equal(nativeFailed?.status,'terminal');
+    assert.equal(nativeFailed?.outcome,'aborted');
+    const retried=r.manager.retryJob(failed.id);
+    assert.equal(retried.attempt,2);
+    await runAllJobs(r);
+    assert.equal(r.store.getActiveGeneration()?.documentVersions.d,2);
+    const latest=(await r.manager.inspectJobs('succeeded')).find(j=>j.id===failed.id)!;
+    assert.notEqual(latest.nativeTaskId,failed.nativeTaskId);
+    assert.equal(latest.nativeTask?.outcome,'completed');
+  }finally{provider.release();if(pending)await pending.catch(()=>{});r.close()}
+});
 
-    barrier.block();
-    runtime.manager.editDocument('claim-doc', { content: '新内容：灰熊计划保留五天。' });
-    const pending = runtime.manager.runNextJob({ owner: 'slow-worker', leaseMs: 40 });
-    await barrier.entered;
-    await sleep(120);
-    assert.equal(recoverer.manager.recoverInterruptedJobs(), 1);
-
-    barrier.release();
-    await assert.rejects(pending, (error: unknown) => {
-      assert.equal((error as AtlasError).code, 'JOB_CLAIM_LOST');
-      return true;
-    });
-    assert.equal(runtime.store.getActiveGeneration()!.id, generationBefore);
-    const failed = recoverer.manager.listJobs('failed');
-    assert.equal(failed.length, 1);
-    assert.equal(failed[0].failureCode, 'INTERRUPTED');
-    assert.equal(recoverer.manager.listJobs('succeeded').length, 1);
-
-    const retried = recoverer.manager.retryJob(failed[0].id);
-    assert.equal(retried.status, 'queued');
-    await runAllJobs(recoverer);
-    const response = await recoverer.reader!.search({ query: '灰熊计划保留五天', limit: 10 });
-    assert.ok(response.results.some((result) => result.documentId === 'claim-doc' && result.documentVersion === 2));
-  } finally {
-    recoverer.close();
-    runtime.close();
+test('real subprocess exits at each native delivery/publication crash boundary and resumes exactly once',async()=>{
+  const child=path.resolve(import.meta.dirname,'support/native-crash.ts');
+  for(const mode of ['dispatch','admission','embedding','publication']){
+    const {runtime:r,dbPath}=openTestAtlas('native-crash-'+mode);
+    r.manager.createCollection({id:'c',name:'C'});
+    const request=r.manager.importDocument({id:'d',collectionId:'c',title:'D',mediaType:'text/plain',content:'Synthetic durable restart'});
+    const id=request.job!.id;
+    r.close();
+    await assert.rejects(execFileAsync(process.execPath,[child,dbPath,mode],{
+      env:cleanEnvironment(),cwd:path.dirname(cliPath),timeout:15000,
+    }),(error:unknown)=>(error as {code:number}).code===73);
+    const reopened=openAtlas({dbPath,provider:new DeterministicTestProvider(256)});
+    try {
+      const before=reopened.store.getJob(id)!;
+      const generationBefore=reopened.store.getActiveGeneration()?.id;
+      const run=await reopened.manager.runNextJob();
+      assert.ok(run,mode);
+      assert.equal(run.job.id,id,mode);
+      assert.ok(run.job.nativeTaskId,mode);
+      assert.equal(run.nativeTask.outcome,'completed',mode);
+      assert.equal(run.job.status,'succeeded',mode);
+      if(mode==='publication'){
+        assert.equal(run.generation.id,generationBefore,mode);
+        assert.equal(reopened.provider!.stats.providerRequests,0,mode);
+      }
+      if(before.nativeTaskId!==null)assert.equal(run.job.nativeTaskId,before.nativeTaskId,mode);
+      assert.equal(await reopened.manager.runNextJob(),null,mode);
+      assert.equal(reopened.manager.listJobs().length,1,mode);
+      const {openNodeSqliteStorage}=await import('@earendil-works/pi-durable/storage/sqlite/node');
+      const {BACKGROUND_CONTEXT}=await import('@earendil-works/chord/context');
+      const storage=await openNodeSqliteStorage(dbPath,{prefix:'atlas_pi_'});
+      try {
+        const tasks=await storage.scanTasks({kind:'atlas.index'},10,undefined,BACKGROUND_CONTEXT);
+        assert.equal(tasks.items.length,1,mode);
+        assert.equal(tasks.items[0].state.status,'terminal',mode);
+        assert.equal(tasks.items[0].state.outcome?.status,'completed',mode);
+        assert.equal(tasks.items[0].id,run.job.nativeTaskId,mode);
+      }finally{await storage.close(BACKGROUND_CONTEXT)}
+      assert.equal(reopened.store.integrityCheck(),'ok',mode);
+      assert.ok((await reopened.reader.search({query:'durable restart'})).results.some(x=>x.documentId==='d'),mode);
+    }finally{reopened.close()}
   }
 });
 
-test('an interrupted running job becomes explicitly retryable after reopen', async () => {
-  const { runtime, dbPath, provider } = openTestAtlas('concurrency-restart-recovery');
-  const descriptor = provider.descriptor;
-  let jobId = '';
-  try {
-    runtime.manager.createCollection({ id: 'restart', name: 'Restart' });
-    runtime.manager.importDocument({
-      id: 'restart-doc',
-      collectionId: 'restart',
-      title: 'Restart',
-      mediaType: 'text/plain',
-      content: '重启恢复：雪豹计划保留七天。',
-    });
-    const queued = runtime.manager.listJobs('queued');
-    assert.equal(queued.length, 1);
-    jobId = queued[0].id;
-  } finally {
-    runtime.close();
-  }
 
-  // A separate process claims the job and exits without committing; this is
-  // the same durable state a crash leaves behind.
-  const claimed = await execFileAsync(
-    process.execPath,
-    [
-      path.resolve(import.meta.dirname, 'support/claim-job.ts'),
-      '--db',
-      dbPath,
-      '--owner',
-      'crashed-process',
-      '--fingerprint',
-      descriptor.fingerprint,
-      '--lease-ms',
-      '1',
-    ],
-    { env: cleanEnvironment(), cwd: path.dirname(cliPath) },
-  );
-  const claim = JSON.parse(claimed.stdout) as { jobId: string | null; status: string | null };
-  assert.equal(claim.jobId, jobId);
-  assert.equal(claim.status, 'running');
-  await sleep(20);
-
-  const reopened = openAtlas({ dbPath, provider: new DeterministicTestProvider(256) });
-  try {
-    const failed = reopened.manager.listJobs('failed');
-    assert.equal(failed.length, 1);
-    assert.equal(failed[0].id, jobId);
-    assert.equal(failed[0].failureCode, 'INTERRUPTED');
-    const retried = reopened.manager.retryJob(jobId);
-    assert.equal(retried.status, 'queued');
-    await runAllJobs(reopened);
-    const response = await reopened.reader!.search({ query: '雪豹计划保留七天', limit: 5 });
-    assert.ok(response.results.some((result) => result.documentId === 'restart-doc'));
-  } finally {
-    reopened.close();
+test('model switch after a native process crash settles the obsolete task without embedding it',async()=>{
+  for(const crash of ['admission','embedding']){
+  const {runtime:r,dbPath}=openTestAtlas('native-crash-switch-'+crash);
+  r.manager.createCollection({id:'c',name:'C'});
+  const a=r.manager.importDocument({id:'d',collectionId:'c',title:'D',mediaType:'text/plain',content:'Target switch across restart'}).job!;
+  r.close();
+  const child=path.resolve(import.meta.dirname,'support/native-crash.ts');
+  await assert.rejects(execFileAsync(process.execPath,[child,dbPath,crash],{
+    env:cleanEnvironment(),cwd:path.dirname(cliPath),timeout:15000,
+  }),(error:unknown)=>(error as {code:number}).code===73);
+  const b=openAtlas({dbPath,provider:new DeterministicTestProvider(128,'test','B')});
+  try{
+    const requested=b.manager.requestIndex().job;
+    assert.equal(b.store.getJob(a.id)?.failureCode,'INDEX_TARGET_SUPERSEDED');
+    const run=await b.manager.runNextJob();
+    assert.equal(run?.job.id,requested.id);
+    assert.equal(run?.nativeTask.outcome,'completed');
+    assert.equal(b.provider!.stats.providerRequests,1);
+    assert.equal(b.store.getActiveGeneration()?.model,'B');
+    const old=(await b.manager.inspectJobs('failed')).find(j=>j.id===a.id);
+    assert.equal(old?.nativeTask?.status,'terminal');
+    assert.equal(old?.nativeTask?.outcome,'failed');
+    assert.equal(await b.manager.runNextJob(),null);
+    assert.equal(b.store.integrityCheck(),'ok');
+  }finally{b.close()}
   }
 });

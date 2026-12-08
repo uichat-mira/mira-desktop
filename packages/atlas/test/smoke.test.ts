@@ -63,7 +63,7 @@ test('CLI init creates a versioned database that reopens with the same identity'
   };
   assert.equal(parsed.ok, true);
   assert.equal(parsed.database.path, dbPath);
-  assert.equal(parsed.database.schemaVersion, 1);
+  assert.equal(parsed.database.schemaVersion, 2);
   assert.equal(parsed.database.integrity, 'ok');
 
   const database = new AtlasDatabase({ dbPath });
@@ -79,7 +79,7 @@ test('CLI init creates a versioned database that reopens with the same identity'
   });
   const reparsed = JSON.parse(second.stdout) as { database: { databaseId: string; schemaVersion: number } };
   assert.equal(reparsed.database.databaseId, parsed.database.databaseId);
-  assert.equal(reparsed.database.schemaVersion, 1);
+  assert.equal(reparsed.database.schemaVersion, 2);
 });
 
 test('CLI smoke command exits successfully on a real database', async () => {

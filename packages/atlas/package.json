@@ -24,7 +24,10 @@
     "sqlite-vec": "^0.1.9",
     "@earendil-works/pi-schema": "1.8.0",
     "@ai-sdk/openai-compatible": "^3.0.5",
-    "ai": "^7.0.16"
+    "ai": "^7.0.16",
+    "@earendil-works/pi-durable": "1.8.0",
+    "@earendil-works/chord": "1.8.0",
+    "pi-ai-durable": "npm:@earendil-works/pi-ai@1.8.0"
   },
   "devDependencies": {
     "@types/node": "^22.7.6",

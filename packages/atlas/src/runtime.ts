@@ -25,23 +25,13 @@ export interface AtlasRuntime {
   close(): void;
 }
 
-/**
- * Open the Atlas data foundation.
- *
- * Multiple processes may open the same database: readers use read
- * transactions, management writes are serialized with BEGIN IMMEDIATE, and
- * index jobs are claimed with a lease. Opening also recovers claims whose
- * lease already expired, which makes an interrupted job explicitly retryable.
- */
+/** Source management and reads never start a native scheduler.
+ * The explicit indexing driver opens its isolated Durable session. */
 export function openAtlas(options: OpenAtlasOptions = {}): AtlasRuntime {
   const dbPath = resolveDatabasePath(options);
   const database = new AtlasDatabase({ dbPath });
   try {
     const store = new AtlasStore(database);
-    // Recover only claims that are already past their lease. A live worker in
-    // another process is never pre-empted.
-    store.recoverExpiredClaims();
-
     let provider: EmbeddingProvider | null;
     let providerNote: string;
     if (options.provider !== undefined) {

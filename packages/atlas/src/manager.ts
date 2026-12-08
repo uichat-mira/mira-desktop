@@ -1,7 +1,5 @@
-import { randomUUID } from 'node:crypto';
-import { CHUNK_STRATEGY, DEFAULT_JOB_LEASE_MS } from './config.ts';
-import { chunkText } from './chunker.ts';
-import { AtlasError, failureDetail } from './errors.ts';
+import { CHUNK_STRATEGY } from './config.ts';
+import { AtlasError } from './errors.ts';
 import type { EmbeddingDescriptor, EmbeddingProvider, EmbeddingProviderStats } from './embeddings.ts';
 import type {
   CollectionRecord,
@@ -11,8 +9,7 @@ import type {
   DocumentVersionRecord,
   IndexGeneration,
   IndexJob,
-  IndexSnapshot,
-  PreparedChunk,
+  EmbeddingReceipt,
 } from './store.ts';
 import type { AtlasStore } from './store.ts';
 
@@ -32,23 +29,28 @@ export interface DocumentMutationOutcome {
   job: IndexJob | null;
 }
 
-export interface JobRunResult {
+export interface PublicationResult {
   job: IndexJob;
   generation: IndexGeneration;
-  embedding: {
-    texts: number;
-    chunks: number;
-    providerRequests: number;
-    textsSent: number;
-    cacheHits: number;
-    embeddingMs: number;
-  };
+  embedding: EmbeddingReceipt;
+}
+
+export interface JobRunResult extends PublicationResult {
+  nativeTask: NativeTaskView;
+}
+
+export interface NativeTaskView {
+  id: number;
+  status: string;
+  outcome: string | null;
+  abortRequested: boolean;
+  restarts: number;
 }
 
 /**
  * Management write API. Every source mutation and its queued index job share
  * one SQLite write transaction; embedding happens later, outside any write
- * transaction, in a claimed persistent job.
+ * transaction, inside a native Durable task.
  */
 export class AtlasManager {
   private readonly store: AtlasStore;
@@ -203,128 +205,11 @@ export class AtlasManager {
     });
   }
 
-  /**
-   * Claim and execute at most one queued job.
-   *
-   * The write claim is a separate short transaction. Document chunking and
-   * embedding run without holding a write transaction; the final commit
-   * re-validates the claim, provider identity and every source version.
-   */
-  async runNextJob(options: { owner?: string; leaseMs?: number } = {}): Promise<JobRunResult | null> {
-    const provider = this.requireProvider();
-    const descriptor = provider.descriptor;
-    const owner = options.owner ?? `${process.pid}:${randomUUID()}`;
-    const leaseMs = options.leaseMs ?? DEFAULT_JOB_LEASE_MS;
-    const job = this.store.claimNextJob({ owner, fingerprint: descriptor.fingerprint, leaseMs });
-    if (!job) return null;
-
-    let snapshot: IndexSnapshot;
-    try {
-      snapshot = this.store.read(() => this.store.snapshotForIndex());
-    } catch (error) {
-      this.failClaimedJob(job, owner, error, false);
-      throw error;
-    }
-
-    const prepared = snapshot.documents.map((document) => ({
-      document,
-      spans: chunkText(document.content),
-    }));
-    const texts = prepared.flatMap((entry) => entry.spans.map((span) => span.text));
-    const statsBefore = provider.stats;
-    const embeddingStarted = performance.now();
-    let vectors: Float32Array[];
-    try {
-      vectors = await provider.embed(texts);
-    } catch (error) {
-      this.failClaimedJob(job, owner, error, false);
-      throw error instanceof AtlasError
-        ? error
-        : new AtlasError('EMBEDDING_FAILED', failureDetail(error).message);
-    }
-    const embeddingMs = performance.now() - embeddingStarted;
-    const statsAfter = provider.stats;
-    if (vectors.length !== texts.length) {
-      const error = new AtlasError('EMBEDDING_FAILED', 'embedding provider returned the wrong number of vectors', {
-        expected: texts.length,
-        received: vectors.length,
-      });
-      this.failClaimedJob(job, owner, error, false);
-      throw error;
-    }
-
-    const chunks: PreparedChunk[] = [];
-    let vectorOffset = 0;
-    for (const { document, spans } of prepared) {
-      for (const span of spans) {
-        const vector = vectors[vectorOffset];
-        vectorOffset += 1;
-        if (vector.length !== descriptor.dimensions) {
-          const error = new AtlasError('EMBEDDING_FAILED', 'embedding vector dimensions do not match the provider', {
-            expected: descriptor.dimensions,
-            received: vector.length,
-          });
-          this.failClaimedJob(job, owner, error, false);
-          throw error;
-        }
-        chunks.push({
-          documentId: document.id,
-          collectionId: document.collectionId,
-          documentVersion: document.version,
-          ordinal: span.ordinal,
-          startOffset: span.start,
-          endOffset: span.end,
-          text: span.text,
-          vector,
-        });
-      }
-    }
-
-    try {
-      const generation = this.store.commitGeneration({
-        jobId: job.id,
-        owner,
-        descriptor,
-        chunkStrategy: CHUNK_STRATEGY.id,
-        snapshot,
-        chunks,
-      });
-      return {
-        job: this.store.getJob(job.id)!,
-        generation,
-        embedding: {
-          texts: texts.length,
-          chunks: chunks.length,
-          providerRequests: statsAfter.providerRequests - statsBefore.providerRequests,
-          textsSent: statsAfter.textsSent - statsBefore.textsSent,
-          cacheHits: statsAfter.cacheHits - statsBefore.cacheHits,
-          embeddingMs,
-        },
-      };
-    } catch (error) {
-      const code = error instanceof AtlasError ? error.code : 'INTERNAL';
-      this.failClaimedJob(job, owner, error, code === 'SOURCE_CHANGED');
-      throw error;
-    }
-  }
-
-  private failClaimedJob(
-    job: IndexJob,
-    owner: string,
-    error: unknown,
-    requeue: boolean,
-  ): void {
-    const detail = failureDetail(error);
-    try {
-      this.store.write(() => {
-        this.store.failJob(job.id, owner, detail.code, detail.message);
-        if (requeue) this.enqueueInCurrentTransaction();
-      });
-    } catch (failure) {
-      // Another worker may already have recovered the expired claim; never
-      // overwrite its state. The commit path reports JOB_CLAIM_LOST.
-      if (!(failure instanceof AtlasError) || failure.code !== 'JOB_CLAIM_LOST') throw failure;
-    }
+  /** Drive one native durable index task, or resume an interrupted one. */
+  async runNextJob(options:{signal?:AbortSignal}={}):Promise<JobRunResult|null> {
+    const provider=this.requireProvider();
+    const {runNativeIndex}=await import('./native-index.ts');
+    return runNativeIndex(this.store,provider,options);
   }
 
   retryJob(jobId: string): IndexJob {
@@ -340,12 +225,15 @@ export class AtlasManager {
     return this.store.retryJob(jobId);
   }
 
-  recoverInterruptedJobs(): number {
-    return this.store.recoverExpiredClaims();
-  }
-
   listJobs(status?: IndexJob['status']): IndexJob[] {
     return this.store.listJobs({ status });
+  }
+
+  async inspectJobs(status?:IndexJob['status']):Promise<Array<IndexJob & {nativeTask:NativeTaskView|null}>> {
+    const jobs=this.listJobs(status);
+    if(!jobs.some(job=>job.nativeTaskId!==null))return jobs.map(job=>({...job,nativeTask:null}));
+    const {inspectNativeTasks}=await import('./native-index.ts');
+    return inspectNativeTasks(this.store,jobs);
   }
 
   indexStatus(): ReturnType<AtlasStore['stats']> & { recentJobs: IndexJob[] } {

@@ -4,6 +4,9 @@ import { DatabaseSync } from 'node:sqlite';
 import { test } from 'node:test';
 import { ATLAS_APPLICATION_ID, ATLAS_SCHEMA_VERSION, AtlasDatabase } from '../src/db.ts';
 import { freshDatabasePath } from './helpers.ts';
+import { openAtlas } from '../src/runtime.ts';
+import { DeterministicTestProvider } from './support/providers.ts';
+import { CHUNK_STRATEGY } from '../src/config.ts';
 
 test('fresh database initializes a versioned, identifiable schema and reopens unchanged', () => {
   const dbPath = freshDatabasePath('schema-fresh');
@@ -16,7 +19,7 @@ test('fresh database initializes a versioned, identifiable schema and reopens un
     const migrations = first.db.prepare('SELECT version FROM schema_migrations ORDER BY version').all() as Array<{
       version: number;
     }>;
-    assert.deepEqual(migrations.map((row) => Number(row.version)), [ATLAS_SCHEMA_VERSION]);
+    assert.deepEqual(migrations.map((row) => Number(row.version)), [1,ATLAS_SCHEMA_VERSION]);
     const pragmaId = first.db.prepare('PRAGMA application_id').get() as { application_id: number };
     assert.equal(Number(pragmaId.application_id), ATLAS_APPLICATION_ID);
   } finally {
@@ -28,7 +31,7 @@ test('fresh database initializes a versioned, identifiable schema and reopens un
     assert.equal(second.databaseId(), firstId);
     assert.equal(second.schemaVersion(), ATLAS_SCHEMA_VERSION);
     const count = second.db.prepare('SELECT COUNT(*) AS count FROM schema_migrations').get() as { count: number };
-    assert.equal(Number(count.count), 1, 'reopening must not re-run an applied migration');
+    assert.equal(Number(count.count), 2, 'reopening must not re-run an applied migration');
   } finally {
     second.close();
   }
@@ -72,4 +75,48 @@ test('two independent databases keep distinct identities', () => {
     first.close();
     second.close();
   }
+});
+
+
+test('v1 candidate migrates original assets and requests without retaining a lease scheduler',async()=>{
+  const dbPath=freshDatabasePath('schema-v1-to-v2');
+  const provider=new DeterministicTestProvider(256);
+  const raw=new DatabaseSync(dbPath);
+  const time=new Date().toISOString();
+  try {
+    raw.exec(fs.readFileSync(new URL('./support/schema-v1.sql',import.meta.url),'utf8'));
+    raw.exec('PRAGMA application_id = '+ATLAS_APPLICATION_ID+'; PRAGMA user_version=1;');
+    const meta=raw.prepare('INSERT INTO meta(key,value) VALUES (?,?)');
+    meta.run('database_id','v1-migration-fixture');
+    meta.run('corpus_version','1');
+    meta.run('created_at',time);
+    meta.run('schema_applied_at',time);
+    meta.run('index_target',JSON.stringify({descriptor:provider.descriptor,chunkStrategy:CHUNK_STRATEGY.id}));
+    raw.prepare('INSERT INTO schema_migrations(version,applied_at) VALUES(1,?)').run(time);
+    raw.prepare("INSERT INTO collections(id,name,status,created_at,updated_at) VALUES('c','Old collection','active',?,?)").run(time,time);
+    raw.prepare(`INSERT INTO documents(id,collection_id,title,media_type,content,normalized_text,content_hash,content_version,status,created_at,updated_at)
+      VALUES('d','c','Old document','text/plain','Existing synthetic knowledge','Existing synthetic knowledge','fixture',1,'active',?,?)`).run(time,time);
+    raw.prepare(`INSERT INTO document_versions(document_id,version,content,normalized_text,content_hash,source_path,media_type,created_at)
+      VALUES('d',1,'Existing synthetic knowledge','Existing synthetic knowledge','fixture','','text/plain',?)`).run(time);
+    const insert=raw.prepare(`INSERT INTO index_jobs(id,fingerprint,provider_id,model,dimensions,chunk_strategy,status,created_at,claimed_by,claim_expires_at)
+      VALUES(?,?,?,?,?,?,?,?,?,?)`);
+    const {fingerprint,id,model,dimensions}=provider.descriptor;
+    insert.run('interrupted',fingerprint,id,model,dimensions,CHUNK_STRATEGY.id,'running',time,'legacy-worker',time);
+    insert.run('pending',fingerprint,id,model,dimensions,CHUNK_STRATEGY.id,'queued',time,null,null);
+  }finally{raw.close()}
+  const r=openAtlas({dbPath,provider});
+  try{
+    assert.equal(r.database.schemaVersion(),2);
+    assert.equal(r.database.databaseId(),'v1-migration-fixture');
+    assert.equal(r.reader.read({documentId:'d'}).content,'Existing synthetic knowledge');
+    assert.equal(r.manager.documentVersions('d').length,1);
+    assert.equal(r.store.getJob('interrupted')?.failureCode,'INTERRUPTED');
+    assert.equal(r.store.getJob('pending')?.status,'queued');
+    assert.equal((r.database.db.prepare("SELECT count(*) AS n FROM sqlite_master WHERE name='index_jobs'").get() as {n:number}).n,0);
+    const run=await r.manager.runNextJob();
+    assert.equal(run?.job.id,'pending');
+    assert.equal(run?.nativeTask.outcome,'completed');
+    assert.ok((await r.reader.search({query:'Existing synthetic knowledge'})).results.some(x=>x.documentId==='d'));
+    assert.equal(r.store.integrityCheck(),'ok');
+  }finally{r.close()}
 });

@@ -7,7 +7,7 @@ import { AtlasError } from './errors.ts';
 
 /** 'ATLS' identifies an Atlas database independently of its file name. */
 export const ATLAS_APPLICATION_ID = 0x41544c53;
-export const ATLAS_SCHEMA_VERSION = 1;
+export const ATLAS_SCHEMA_VERSION = 2;
 
 const MIGRATIONS: Array<{ version: number; apply: (db: DatabaseSync) => void }> = [
   {
@@ -121,6 +121,54 @@ const MIGRATIONS: Array<{ version: number; apply: (db: DatabaseSync) => void }> 
       `);
     },
   },
+  {
+    version: 2,
+    apply: (db) => {
+      // Retire the candidate lease scheduler. Preserve source assets, the
+      // active generation and historical receipts; a legacy in-flight claim
+      // cannot be recovered by a different runtime and must be retried.
+      db.exec(`
+        CREATE TABLE index_requests (
+          id TEXT PRIMARY KEY,
+          fingerprint TEXT NOT NULL,
+          provider_id TEXT NOT NULL,
+          model TEXT NOT NULL,
+          dimensions INTEGER NOT NULL,
+          chunk_strategy TEXT NOT NULL,
+          status TEXT NOT NULL CHECK (status IN ('queued','dispatched','succeeded','failed')),
+          attempt INTEGER NOT NULL DEFAULT 1 CHECK (attempt >= 1),
+          generation_id TEXT REFERENCES index_generations(id) ON DELETE SET NULL,
+          native_task_id INTEGER,
+          created_at TEXT NOT NULL,
+          dispatched_at TEXT,
+          finished_at TEXT,
+          failure_code TEXT,
+          failure_reason TEXT,
+          embedding_receipt TEXT
+        );
+        INSERT INTO index_requests(id,fingerprint,provider_id,model,dimensions,chunk_strategy,status,attempt,
+          generation_id,created_at,finished_at,failure_code,failure_reason)
+        SELECT id,fingerprint,provider_id,model,dimensions,chunk_strategy,
+          CASE WHEN status='running' THEN 'failed'
+               WHEN status='queued' AND fingerprint IS NOT json_extract((SELECT value FROM meta WHERE key='index_target'),'$.descriptor.fingerprint') THEN 'failed'
+               ELSE status END,
+          attempt,generation_id,created_at,
+          CASE WHEN status='running' OR (status='queued' AND fingerprint IS NOT json_extract((SELECT value FROM meta WHERE key='index_target'),'$.descriptor.fingerprint'))
+               THEN strftime('%Y-%m-%dT%H:%M:%fZ','now') ELSE finished_at END,
+          CASE WHEN status='running' THEN 'INTERRUPTED'
+               WHEN status='queued' AND fingerprint IS NOT json_extract((SELECT value FROM meta WHERE key='index_target'),'$.descriptor.fingerprint') THEN 'INDEX_TARGET_SUPERSEDED'
+               ELSE failure_code END,
+          CASE WHEN status='running' THEN 'legacy execution retired; explicit retry required'
+               WHEN status='queued' AND fingerprint IS NOT json_extract((SELECT value FROM meta WHERE key='index_target'),'$.descriptor.fingerprint') THEN 'request has no current index target; request explicit rebuild'
+               ELSE failure_reason END
+        FROM index_jobs;
+        DROP TABLE index_jobs;
+        CREATE UNIQUE INDEX index_requests_queued_idx ON index_requests(fingerprint) WHERE status='queued';
+        CREATE UNIQUE INDEX index_requests_dispatched_idx ON index_requests(status) WHERE status='dispatched';
+        CREATE INDEX index_requests_status_idx ON index_requests(status,created_at);
+      `);
+    },
+  },
 ];
 
 function readPragmaNumber(db: DatabaseSync, name: 'user_version' | 'application_id'): number {
@@ -206,7 +254,7 @@ export class AtlasDatabase {
         migration.version,
         new Date().toISOString(),
       );
-      this.db.prepare('INSERT INTO meta(key, value) VALUES (?, ?)').run(
+      this.db.prepare('INSERT INTO meta(key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value=excluded.value').run(
         'schema_applied_at',
         new Date().toISOString(),
       );

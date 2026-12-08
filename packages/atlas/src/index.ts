@@ -1,7 +1,6 @@
 export { AtlasDatabase, ATLAS_APPLICATION_ID, ATLAS_SCHEMA_VERSION } from './db.ts';
 export {
   CHUNK_STRATEGY,
-  DEFAULT_JOB_LEASE_MS,
   SEARCH_LIMITS,
   mediaTypeForName,
   resolveDatabasePath,
@@ -41,6 +40,7 @@ export {
   type DocumentImportInput,
   type DocumentMutationOutcome,
   type JobRunResult,
+  type NativeTaskView,
 } from './manager.ts';
 export {
   AtlasReader,

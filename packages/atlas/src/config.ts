@@ -21,12 +21,6 @@ export const SEARCH_LIMITS = {
   maxReadChars: 12_000,
 } as const;
 
-/**
- * A claimed job must be renewed by being committed. With no daemon, the lease
- * is intentionally generous; a commit after the lease is rejected as stale.
- */
-export const DEFAULT_JOB_LEASE_MS = 10 * 60 * 1000;
-
 export const SUPPORTED_MEDIA_TYPES = ['text/markdown', 'text/plain'] as const;
 export type SupportedMediaType = (typeof SUPPORTED_MEDIA_TYPES)[number];
 

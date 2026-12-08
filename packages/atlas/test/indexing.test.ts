@@ -93,11 +93,10 @@ test('a failed generation commit rolls back derived tables and keeps the active 
       (name) => name.startsWith('fts_g_') || name.startsWith('vec_g_'),
     );
     runtime.manager.requestIndex();
-    const job = runtime.store.claimNextJob({
-      owner: 'rollback-worker',
-      fingerprint: runtime.provider!.descriptor.fingerprint,
-      leaseMs: 60_000,
-    })!;
+    // Isolated transaction test: native task ownership is represented by
+    // a dispatched request and its explicit task linkage.
+    const job = runtime.store.nextDispatch(runtime.provider!.descriptor.fingerprint)!;
+    runtime.store.bindNativeTask(job.id,job.attempt,1);
     const snapshot = runtime.store.read(() => runtime.store.snapshotForIndex());
     const document = snapshot.documents.find((item) => item.id === 'zh-backup')!;
     const span = chunkText(document.content)[0];
@@ -115,7 +114,9 @@ test('a failed generation commit rolls back derived tables and keeps the active 
       () =>
         runtime.store.commitGeneration({
           jobId: job.id,
-          owner: 'rollback-worker',
+          attempt: job.attempt,
+          nativeTaskId: 1,
+          embedding: {texts:1,chunks:2,providerRequests:0,textsSent:0,cacheHits:0,embeddingMs:0},
           descriptor: runtime.provider!.descriptor,
           chunkStrategy: CHUNK_STRATEGY.id,
           snapshot,
@@ -130,7 +131,7 @@ test('a failed generation commit rolls back derived tables and keeps the active 
       'virtual tables created by a rolled-back commit must not remain',
     );
     assert.equal(runtime.store.integrityCheck(), 'ok');
-    runtime.store.failJob(job.id, 'rollback-worker', 'INTERNAL', 'synthetic rollback');
+    runtime.store.write(()=>runtime.store.rejectRequest(job.id,job.attempt,1,'INTERNAL','synthetic rollback'));
   } finally {
     runtime.close();
   }
@@ -218,7 +219,7 @@ test('editing a document rejects stale chunks before and after the next generati
     );
     assert.match(runtime.reader!.read({ documentId: 'zh-backup' }).content ?? '', /保留 30 天/);
 
-    const result = await runtime.manager.runNextJob({ owner: 'edit-job' });
+    const result = await runtime.manager.runNextJob();
     assert.ok(result);
     assert.ok(result.embedding.textsSent < result.embedding.chunks, 'unchanged chunks use the content cache');
     assert.ok(result.embedding.cacheHits > 0);
@@ -245,13 +246,13 @@ test('embedding failure keeps the last complete generation and is retryable with
   try {
     const edit = runtime.manager.editDocument('zh-backup', { content: '失败期间的新备份说明：保留 60 天。' });
     assert.ok(edit.job);
-    await assert.rejects(runtime.manager.runNextJob({ owner: 'failure-job' }), (error: { code?: string }) => {
+    await assert.rejects(runtime.manager.runNextJob(), (error: { code?: string }) => {
       assert.equal(error.code, 'EMBEDDING_FAILED');
       return true;
     });
     const failed = runtime.manager.listJobs('failed');
     assert.equal(failed.length, 1);
-    assert.equal(failed[0].failureCode, 'INTERNAL');
+    assert.equal(failed[0].failureCode, 'EMBEDDING_FAILED');
     assert.match(failed[0].failureReason ?? '', /synthetic temporary provider outage/);
     assert.doesNotMatch(failed[0].failureReason ?? '', /sk-live-should-not-persist/);
 
@@ -288,7 +289,7 @@ test('a failed model switch preserves the previous complete generation', async (
       code: 'INDEX_FINGERPRINT_MISMATCH',
     });
     next.manager.requestIndex();
-    await assert.rejects(next.manager.runNextJob({ owner: 'switch-failure' }), { code: 'EMBEDDING_FAILED' });
+    await assert.rejects(next.manager.runNextJob(), { code: 'EMBEDDING_FAILED' });
   } finally {
     next.close();
   }
@@ -316,7 +317,7 @@ test('model switch builds a new full generation and rejects the old fingerprint'
       code: 'INDEX_FINGERPRINT_MISMATCH',
     });
     next.manager.requestIndex();
-    const run = await next.manager.runNextJob({ owner: 'model-switch' });
+    const run = await next.manager.runNextJob();
     assert.ok(run);
     assert.equal(run.generation.dimensions, 128);
     assert.equal(run.generation.fingerprint, nextProvider.descriptor.fingerprint);

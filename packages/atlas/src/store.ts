@@ -13,7 +13,18 @@ const indexTargetSchema = compile(obj({descriptor:embeddingDescriptorSchema,chun
 
 export type CollectionStatus = 'active' | 'disabled';
 export type DocumentStatus = 'active' | 'disabled' | 'deleted';
-export type JobStatus = 'queued' | 'running' | 'succeeded' | 'failed';
+/** Business outbox / publication receipt, not the native Task lifecycle.
+ * dispatched means reserved for native admission, not necessarily running. */
+export type JobStatus = 'queued' | 'dispatched' | 'succeeded' | 'failed';
+
+export interface EmbeddingReceipt {
+  texts: number;
+  chunks: number;
+  providerRequests: number;
+  textsSent: number;
+  cacheHits: number;
+  embeddingMs: number;
+}
 export type DocumentIndexStatus = 'indexed' | 'pending' | 'excluded';
 
 export interface CollectionRecord {
@@ -78,10 +89,10 @@ export interface IndexJob {
   status: JobStatus;
   attempt: number;
   generationId: string | null;
-  claimedBy: string | null;
-  claimExpiresAt: string | null;
+  nativeTaskId: number | null;
+  embeddingReceipt: EmbeddingReceipt | null;
   createdAt: string;
-  startedAt: string | null;
+  dispatchedAt: string | null;
   finishedAt: string | null;
   failureCode: string | null;
   failureReason: string | null;
@@ -184,10 +195,10 @@ interface JobRow {
   status: JobStatus;
   attempt: number;
   generation_id: string | null;
-  claimed_by: string | null;
-  claim_expires_at: string | null;
+  native_task_id: number | null;
+  embedding_receipt: string | null;
   created_at: string;
-  started_at: string | null;
+  dispatched_at: string | null;
   finished_at: string | null;
   failure_code: string | null;
   failure_reason: string | null;
@@ -322,10 +333,10 @@ function toJob(row: JobRow): IndexJob {
     status: row.status,
     attempt: Number(row.attempt),
     generationId: row.generation_id,
-    claimedBy: row.claimed_by,
-    claimExpiresAt: row.claim_expires_at,
+    nativeTaskId: row.native_task_id,
+    embeddingReceipt: row.embedding_receipt ? JSON.parse(row.embedding_receipt) as EmbeddingReceipt : null,
     createdAt: row.created_at,
-    startedAt: row.started_at,
+    dispatchedAt: row.dispatched_at,
     finishedAt: row.finished_at,
     failureCode: row.failure_code,
     failureReason: row.failure_reason,
@@ -365,9 +376,9 @@ const GENERATION_SELECT = `
 
 const JOB_SELECT = `
   SELECT id, fingerprint, provider_id, model, dimensions, chunk_strategy, status, attempt,
-         generation_id, claimed_by, claim_expires_at, created_at, started_at, finished_at,
+         generation_id, native_task_id, embedding_receipt, created_at, dispatched_at, finished_at,
          failure_code, failure_reason
-  FROM index_jobs`;
+  FROM index_requests`;
 
 export interface UpsertDocumentInput {
   id?: string;
@@ -805,13 +816,15 @@ export class AtlasStore {
    * Atomically publish a complete generation.
    *
    * The previous ready generation remains active until every chunk, FTS row
-   * and vector is written. Commit re-checks the job claim, provider identity
+   * and vector is written. Commit re-checks the native task linkage, provider identity
    * and source document versions, so a stale or concurrently edited snapshot
    * is rejected instead of overwriting newer data.
    */
   commitGeneration(input: {
     jobId: string;
-    owner: string;
+    attempt: number;
+    nativeTaskId: number;
+    embedding: EmbeddingReceipt;
     descriptor: EmbeddingDescriptor;
     chunkStrategy: string;
     snapshot: IndexSnapshot;
@@ -821,13 +834,11 @@ export class AtlasStore {
     const committedAt = input.now ?? now();
     return this.write(() => {
       const job = this.getJob(input.jobId);
-      if (!job || job.status !== 'running' || job.claimedBy !== input.owner) {
-        throw new AtlasError('JOB_CLAIM_LOST', 'index job claim is no longer held by this worker', {
+      if (!job || job.attempt !== input.attempt || job.status !== 'dispatched' ||
+          job.nativeTaskId !== input.nativeTaskId) {
+        throw new AtlasError('INDEX_REQUEST_SUPERSEDED', 'index publication intent no longer belongs to this native task', {
           jobId: input.jobId,
         });
-      }
-      if (!job.claimExpiresAt || job.claimExpiresAt <= committedAt) {
-        throw new AtlasError('JOB_CLAIM_LOST', 'index job claim expired before commit', { jobId: input.jobId });
       }
       const descriptor = input.descriptor;
       const target = this.getIndexTarget();
@@ -976,11 +987,11 @@ export class AtlasStore {
       this.database.db.prepare('DELETE FROM index_generations WHERE id != ?').run(generationId);
       this.database.db
         .prepare(
-          `UPDATE index_jobs SET status = 'succeeded', generation_id = ?, finished_at = ?,
-             failure_code = NULL, failure_reason = NULL, claimed_by = NULL, claim_expires_at = NULL
-           WHERE id = ? AND status = 'running' AND claimed_by = ?`,
+          `UPDATE index_requests SET status = 'succeeded', generation_id = ?, finished_at = ?,
+             failure_code = NULL, failure_reason = NULL, embedding_receipt = ?
+           WHERE id = ? AND status = 'dispatched' AND attempt = ? AND native_task_id = ?`,
         )
-        .run(generationId, committedAt, input.jobId, input.owner);
+        .run(generationId, committedAt, JSON.stringify(input.embedding), input.jobId, input.attempt, input.nativeTaskId);
       // Record which generation replaced which, without retaining derived rows.
       if (previousId && previousId !== generationId) {
         this.database.setMeta('last_replaced_generation', previousId);
@@ -1102,9 +1113,9 @@ export class AtlasStore {
     // Fencing uses job identity and terminal state, including A -> B -> A.
     // An obsolete invocation must never revive a superseded job.
     this.database.db.prepare(
-      `UPDATE index_jobs SET status='failed', failure_code='INDEX_TARGET_SUPERSEDED',
-        failure_reason='index target changed', finished_at=?, claimed_by=NULL, claim_expires_at=NULL
-        WHERE status IN ('queued','running')`
+      `UPDATE index_requests SET status='failed', failure_code='INDEX_TARGET_SUPERSEDED',
+        failure_reason='index target changed', finished_at=?
+        WHERE status IN ('queued','dispatched')`
     ).run(now());
   }
 
@@ -1124,7 +1135,7 @@ export class AtlasStore {
     const timestamp = now();
     const result = this.database.db
       .prepare(
-        `INSERT OR IGNORE INTO index_jobs(id, fingerprint, provider_id, model, dimensions, chunk_strategy,
+        `INSERT OR IGNORE INTO index_requests(id, fingerprint, provider_id, model, dimensions, chunk_strategy,
            status, attempt, created_at)
          VALUES (?, ?, ?, ?, ?, ?, 'queued', 1, ?)`,
       )
@@ -1145,39 +1156,35 @@ export class AtlasStore {
     return { job: toJob(job), created };
   }
 
-  claimNextJob(input: {
-    owner: string;
-    fingerprint: string;
-    leaseMs: number;
-    now?: string;
-  }): IndexJob | null {
-    const claimedAt = input.now ?? now();
+  /** Freeze the outbox entry while the OS-owned driver mutex is held.
+   * This is business delivery state, never a runnable task or a lease. */
+  nextDispatch(fingerprint: string): IndexJob | null {
     return this.write(() => {
-      this.recoverExpiredClaimsRaw(claimedAt);
-      if (this.getIndexTarget()?.descriptor.fingerprint !== input.fingerprint) return null;
-      if (this.database.db.prepare(
-        "SELECT 1 FROM index_jobs WHERE status='running' AND fingerprint=? LIMIT 1"
-      ).get(input.fingerprint)) return null;
-      const row = this.database.db
-        .prepare(
-          `${JOB_SELECT} WHERE status = 'queued' AND fingerprint = ?
-           ORDER BY created_at, id LIMIT 1`,
-        )
-        .get(input.fingerprint) as JobRow | undefined;
-      if (!row) return null;
-      const expiresAt = new Date(Date.parse(claimedAt) + input.leaseMs).toISOString();
-      this.database.db
-        .prepare(
-          `UPDATE index_jobs SET status = 'running', claimed_by = ?, claim_expires_at = ?,
-             started_at = ?, finished_at = NULL, failure_code = NULL, failure_reason = NULL
-           WHERE id = ? AND status = 'queued'`,
-        )
-        .run(input.owner, expiresAt, claimedAt, row.id);
-      const claimed = this.getJob(row.id);
-      if (!claimed || claimed.status !== 'running' || claimed.claimedBy !== input.owner) {
-        throw new AtlasError('CONFLICT', 'index job could not be claimed');
+      if (this.getIndexTarget()?.descriptor.fingerprint !== fingerprint) return null;
+      const frozen = this.database.db.prepare(`${JOB_SELECT} WHERE status='dispatched'`).get() as JobRow | undefined;
+      if (frozen) {
+        if (frozen.fingerprint !== fingerprint) throw new AtlasError('DATA_INTEGRITY', 'dispatched request has wrong target');
+        return toJob(frozen);
       }
-      return claimed;
+      const row = this.database.db.prepare(`${JOB_SELECT} WHERE status='queued' AND fingerprint=? ORDER BY created_at,id LIMIT 1`).get(fingerprint) as JobRow | undefined;
+      if (!row) return null;
+      this.database.db.prepare("UPDATE index_requests SET status='dispatched', dispatched_at=? WHERE id=?").run(now(),row.id);
+      return this.getJob(row.id)!;
+    });
+  }
+
+  /** Idempotent linkage from the native task to its business request. */
+  bindNativeTask(jobId: string, attempt: number, nativeTaskId: number): IndexJob {
+    return this.write(() => {
+      const job = this.getJob(jobId);
+      if (!job || job.attempt !== attempt || job.status === 'queued' ||
+          (job.nativeTaskId !== null && job.nativeTaskId !== nativeTaskId)) {
+        throw new AtlasError('INDEX_REQUEST_SUPERSEDED', 'native task no longer owns this request', {jobId});
+      }
+      if (job.nativeTaskId === null) {
+        this.database.db.prepare('UPDATE index_requests SET native_task_id=? WHERE id=?').run(nativeTaskId,jobId);
+      }
+      return this.getJob(jobId)!;
     });
   }
 
@@ -1201,34 +1208,13 @@ export class AtlasStore {
     ).map(toJob);
   }
 
-  recoverExpiredClaims(nowValue?: string): number {
-    return this.write(() => this.recoverExpiredClaimsRaw(nowValue ?? now()));
-  }
-
-  private recoverExpiredClaimsRaw(recoveredAt: string): number {
-    const result = this.database.db
-      .prepare(
-        `UPDATE index_jobs SET status = 'failed', failure_code = 'INTERRUPTED',
-           failure_reason = 'index job claim expired before completion; retry is required',
-           finished_at = ?, claimed_by = NULL, claim_expires_at = NULL
-         WHERE status = 'running' AND claim_expires_at IS NOT NULL AND claim_expires_at <= ?`,
-      )
-      .run(recoveredAt, recoveredAt);
-    return Number(result.changes);
-  }
-
-  failJob(jobId: string, owner: string, code: string, reason: string, failedAt?: string): IndexJob {
-    const result = this.database.db
-      .prepare(
-        `UPDATE index_jobs SET status = 'failed', failure_code = ?, failure_reason = ?,
-           finished_at = ?, claimed_by = NULL, claim_expires_at = NULL
-         WHERE id = ? AND status = 'running' AND claimed_by = ?`,
-      )
-      .run(code, reason, failedAt ?? now(), jobId, owner);
-    if (Number(result.changes) === 0) {
-      throw new AtlasError('JOB_CLAIM_LOST', 'cannot fail an index job owned by another worker', { jobId });
-    }
-    return this.getJob(jobId)!;
+  /** A business rejection receipt. Stale attempts cannot reject successors. */
+  rejectRequest(jobId: string, attempt: number, nativeTaskId: number, code: string, reason: string): IndexJob | null {
+    const result = this.database.db.prepare(
+      `UPDATE index_requests SET status='failed', native_task_id=?, failure_code=?, failure_reason=?, finished_at=?
+       WHERE id=? AND attempt=? AND status='dispatched' AND (native_task_id IS NULL OR native_task_id=?)`
+    ).run(nativeTaskId,code,reason,now(),jobId,attempt,nativeTaskId);
+    return Number(result.changes) ? this.getJob(jobId) : null;
   }
 
   retryJob(jobId: string): IndexJob {
@@ -1239,7 +1225,7 @@ export class AtlasStore {
           this.getIndexTarget()?.descriptor.fingerprint !== job.fingerprint) {
         throw new AtlasError('INDEX_FINGERPRINT_MISMATCH', 'superseded job cannot be retried; request an explicit rebuild');
       }
-      if (job.status === 'queued' || job.status === 'running') return job;
+      if (job.status === 'queued' || job.status === 'dispatched') return job;
       if (job.status === 'succeeded') {
         throw new AtlasError('CONFLICT', 'a succeeded index job cannot be retried', { jobId });
       }
@@ -1249,8 +1235,8 @@ export class AtlasStore {
       if (queued) return toJob(queued);
       this.database.db
         .prepare(
-          `UPDATE index_jobs SET status = 'queued', attempt = attempt + 1, claimed_by = NULL,
-             claim_expires_at = NULL, started_at = NULL, finished_at = NULL,
+          `UPDATE index_requests SET status = 'queued', attempt = attempt + 1, native_task_id = NULL,
+             dispatched_at = NULL, finished_at = NULL, embedding_receipt = NULL,
              failure_code = NULL, failure_reason = NULL, generation_id = NULL
            WHERE id = ? AND status = 'failed'`,
         )
@@ -1286,7 +1272,7 @@ export class AtlasStore {
       chunks: number;
       stale: boolean;
     } | null;
-    jobs: { queued: number; running: number; succeeded: number; failed: number };
+    jobs: { queued: number; dispatched: number; succeeded: number; failed: number };
   } {
     const count = (sql: string, ...args: string[]): number =>
       Number((this.database.db.prepare(sql).get(...args) as { count: number }).count);
@@ -1328,10 +1314,10 @@ export class AtlasStore {
           }
         : null,
       jobs: {
-        queued: count("SELECT COUNT(*) AS count FROM index_jobs WHERE status = 'queued'"),
-        running: count("SELECT COUNT(*) AS count FROM index_jobs WHERE status = 'running'"),
-        succeeded: count("SELECT COUNT(*) AS count FROM index_jobs WHERE status = 'succeeded'"),
-        failed: count("SELECT COUNT(*) AS count FROM index_jobs WHERE status = 'failed'"),
+        queued: count("SELECT COUNT(*) AS count FROM index_requests WHERE status = 'queued'"),
+        dispatched: count("SELECT COUNT(*) AS count FROM index_requests WHERE status = 'dispatched'"),
+        succeeded: count("SELECT COUNT(*) AS count FROM index_requests WHERE status = 'succeeded'"),
+        failed: count("SELECT COUNT(*) AS count FROM index_requests WHERE status = 'failed'"),
       },
     };
   }

@@ -81,12 +81,20 @@ export class BarrierProvider implements EmbeddingProvider {
     this.releaseResolver?.();
   }
 
-  async embed(texts: string[]): Promise<Float32Array[]> {
+  async embed(texts: string[], signal?:AbortSignal): Promise<Float32Array[]> {
+    signal?.throwIfAborted();
     if (this.waitForRelease) {
       this.enteredResolver?.();
-      await this.released;
+      let onAbort:(()=>void)|undefined;
+      try {
+        await Promise.race([this.released,new Promise<void>((_,reject)=>{
+          onAbort=()=>reject(signal?.reason);
+          signal?.addEventListener('abort',onAbort,{once:true});
+        })]);
+      }finally{if(onAbort)signal?.removeEventListener('abort',onAbort);}
     }
-    return this.inner.embed(texts);
+    signal?.throwIfAborted();
+    return this.inner.embed(texts,signal);
   }
 }
 

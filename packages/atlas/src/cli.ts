@@ -113,6 +113,7 @@ function jobSummary(job: IndexJob | null) {
     id: job.id,
     status: job.status,
     attempt: job.attempt,
+    nativeTaskId: job.nativeTaskId,
     fingerprint: job.fingerprint,
     model: job.model,
     dimensions: job.dimensions,
@@ -139,9 +140,8 @@ function usage(): void {
       `  documents disable|enable|delete --id <id>\n` +
       `  documents show --id <id> [--version <n>]\n` +
       `  index request\n` +
-      `  index run [--all] [--owner <name>] [--lease-ms <n>]\n` +
+      `  index run [--all]\n` +
       `  index retry --job <id>\n` +
-      `  index recover\n` +
       `  index status [--status queued|running|succeeded|failed]\n` +
       `  probe [--repeat <n>]\n`,
   );
@@ -406,51 +406,57 @@ async function main(): Promise<void> {
       }
       if (action === 'run') {
         requireProvider(runtime);
-        const owner = stringFlag(flags, 'owner') ?? undefined;
-        const leaseMs = numberFlag(flags, 'lease-ms');
-        if (flags.all) {
-          const runs: Array<Record<string, unknown>> = [];
-          for (let iteration = 0; iteration < 100; iteration += 1) {
-            const result = await runtime.manager.runNextJob({ owner, leaseMs });
-            if (!result) break;
-            runs.push({
-              job: jobSummary(result.job),
-              generation: {
-                id: result.generation.id,
-                fingerprint: result.generation.fingerprint,
-                model: result.generation.model,
-                dimensions: result.generation.dimensions,
-                corpusVersion: result.generation.corpusVersion,
-              },
-              embedding: result.embedding,
-            });
+        if (flags.owner || flags['lease-ms']) throw new AtlasError('INVALID_ARGUMENT','native index execution does not accept owner or lease options');
+        const cancel = new AbortController();
+        const onInterrupt = () => cancel.abort();
+        process.once('SIGINT',onInterrupt);
+        try {
+          if (flags.all) {
+            const runs: Array<Record<string, unknown>> = [];
+            for (let iteration = 0; iteration < 100; iteration += 1) {
+              const result = await runtime.manager.runNextJob({signal:cancel.signal});
+              if (!result) break;
+              runs.push({
+                job: jobSummary(result.job),
+                generation: {
+                  id: result.generation.id,
+                  fingerprint: result.generation.fingerprint,
+                  model: result.generation.model,
+                  dimensions: result.generation.dimensions,
+                  corpusVersion: result.generation.corpusVersion,
+                },
+                embedding: result.embedding,
+                nativeTask: result.nativeTask,
+              });
+            }
+            process.stdout.write(`${JSON.stringify({ command: 'index run', runs }, null, 2)}\n`);
+            return;
           }
-          process.stdout.write(`${JSON.stringify({ command: 'index run', runs }, null, 2)}\n`);
+          const result = await runtime.manager.runNextJob({signal:cancel.signal});
+          process.stdout.write(
+            `${JSON.stringify(
+              {
+                command: 'index run',
+                ran: Boolean(result),
+                job: result ? jobSummary(result.job) : null,
+                generation: result
+                  ? {
+                      id: result.generation.id,
+                      fingerprint: result.generation.fingerprint,
+                      model: result.generation.model,
+                      dimensions: result.generation.dimensions,
+                      corpusVersion: result.generation.corpusVersion,
+                    }
+                  : null,
+                embedding: result?.embedding ?? null,
+                nativeTask: result?.nativeTask ?? null,
+              },
+              null,
+              2,
+            )}\n`,
+          );
           return;
-        }
-        const result = await runtime.manager.runNextJob({ owner, leaseMs });
-        process.stdout.write(
-          `${JSON.stringify(
-            {
-              command: 'index run',
-              ran: Boolean(result),
-              job: result ? jobSummary(result.job) : null,
-              generation: result
-                ? {
-                    id: result.generation.id,
-                    fingerprint: result.generation.fingerprint,
-                    model: result.generation.model,
-                    dimensions: result.generation.dimensions,
-                    corpusVersion: result.generation.corpusVersion,
-                  }
-                : null,
-              embedding: result?.embedding ?? null,
-            },
-            null,
-            2,
-          )}\n`,
-        );
-        return;
+        } finally {process.removeListener('SIGINT',onInterrupt);}
       }
       if (action === 'retry') {
         requireProvider(runtime);
@@ -458,25 +464,20 @@ async function main(): Promise<void> {
         process.stdout.write(`${JSON.stringify({ command: 'index retry', job: jobSummary(job) }, null, 2)}\n`);
         return;
       }
-      if (action === 'recover') {
-        const recovered = runtime.manager.recoverInterruptedJobs();
-        process.stdout.write(`${JSON.stringify({ command: 'index recover', recovered }, null, 2)}\n`);
-        return;
-      }
       if (action === 'status') {
         const statusFlag = stringFlag(flags, 'status');
         if (
           statusFlag &&
-          !['queued', 'running', 'succeeded', 'failed'].includes(statusFlag)
+          !['queued', 'dispatched', 'succeeded', 'failed'].includes(statusFlag)
         ) {
-          throw new AtlasError('INVALID_ARGUMENT', '--status must be queued, running, succeeded or failed');
+          throw new AtlasError('INVALID_ARGUMENT', '--status must be queued, dispatched, succeeded or failed');
         }
         process.stdout.write(
           `${JSON.stringify(
             {
               command: 'index status',
               ...runtime.store.stats(),
-              jobs: runtime.manager.listJobs(statusFlag as IndexJob['status'] | undefined),
+              jobs: await runtime.manager.inspectJobs(statusFlag as IndexJob['status'] | undefined),
               providerNote: runtime.providerNote,
             },
             null,
