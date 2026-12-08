@@ -1,7 +1,8 @@
 import { formatSkillsForPrompt, loadSkills, parseFrontmatter, type Skill } from "@earendil-works/pi-coding-agent";
 import type { EntryRecord } from "@earendil-works/pi-durable";
 import path from "node:path";
-import { installedSkillEntries, resolveUserSkillsRoot } from "@/skills/context/scanner";
+import { installedSkillEntries, resolveSkillRootCandidates } from "@/skills/context/scanner";
+import { isUnavailableSkillId } from "@/skills/availability";
 import { getBuiltInSkillPackage } from "@/skills/registry";
 import { getSkillConversationFlowRuntime, getSkillDirectiveHandoffRuntime } from "@/skills/flow/registry";
 import { hashSkillBody, readPackageText, type PackageBinding, readScopedSkill, type SkillReadReceipt } from "@/skills/native-read";
@@ -13,9 +14,7 @@ export async function discoverNativeSkills(query: string) {
   const explicit = /^(?:\/skill:|\$)([a-z0-9-]+)(?:\s|$)/.exec(query.trim())?.[1];
   // The host owns these install roots. Never use the conversation workspace
   // or Pi's default ancestor, user and project discovery.
-  const source = typeof __dirname === "string"
-    ? path.join(__dirname, "skills") : path.resolve(import.meta.dirname, "../../skills");
-  const roots = [...new Set([path.resolve(process.env.MIRA_SKILLS_ROOT?.trim() || source), resolveUserSkillsRoot()])];
+  const roots = resolveSkillRootCandidates();
   const scope = new Map<string, PackageBinding>();
   const claimed = new Set<string>();
   const visible: Skill[] = [];
@@ -23,7 +22,7 @@ export async function discoverNativeSkills(query: string) {
     const file = entry.skillFile;
     const name = entry.directoryId;
     const builtin = getBuiltInSkillPackage(name);
-    if (claimed.has(name) || builtin?.runtimeCapabilities.length ||
+    if (isUnavailableSkillId(name) || claimed.has(name) || builtin?.runtimeCapabilities.length ||
         getSkillConversationFlowRuntime(name) || getSkillDirectiveHandoffRuntime(name)) continue;
     let body: string;
     try {
@@ -37,11 +36,12 @@ export async function discoverNativeSkills(query: string) {
     const skill = result.skills[0];
     if (!skill || result.diagnostics.length || skill.name !== name) continue;
     const {frontmatter: meta} = parseFrontmatter(body);
+    const visibility = meta.visibility ?? (meta.metadata as Record<string, unknown> | undefined)?.visibility;
     if (meta.description !== skill.description || (meta.name ?? name) !== name ||
-        (!entry.userInstalled && !builtin && (entry.legacyFlat || meta.visibility !== "public"))) continue;
+        (!entry.userInstalled && !builtin && (entry.legacyFlat || visibility !== "public"))) continue;
     // The first installed identity wins, including when it is explicit-only.
     claimed.add(name);
-    if ((meta.visibility !== undefined && meta.visibility !== "public") ||
+    if ((visibility !== undefined && visibility !== "public") ||
         (meta.id !== undefined && meta.id !== name) ||
         (entry.userInstalled && meta.name !== name) ||
         (meta["disable-model-invocation"] !== undefined && typeof meta["disable-model-invocation"] !== "boolean") ||

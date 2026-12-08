@@ -1,3 +1,5 @@
+import { parseFrontmatter as parsePiFrontmatter } from "@earendil-works/pi-coding-agent";
+import { isUnavailableSkillId } from "../availability.js";
 import type { Dirent } from "node:fs";
 import fs from "node:fs/promises";
 import os from "node:os";
@@ -117,18 +119,12 @@ export const resolveUserSkillsRoot = () => {
 
 export const resolveSkillRootCandidates = () => {
   const configured = process.env.MIRA_SKILLS_ROOT?.trim();
-  const entryDir = process.argv[1] ? path.dirname(path.resolve(process.argv[1])) : null;
-
-  // System/package roots are scanned before the user root so an installed user
-  // package cannot shadow an official/external Skill identity merely by reusing
-  // its id. User packages remain fully discoverable when their id is unique.
-  return unique([
-    configured ? path.resolve(configured) : null,
-    entryDir ? path.join(entryDir, "skills") : null,
-    path.join(process.cwd(), "src", "skills"),
-    path.join(process.cwd(), "server", "src", "skills"),
-    resolveUserSkillsRoot(),
-  ]);
+  // Same host-owned roots for management and Pi discovery; never inspect cwd
+  // or implicit project/user paths chosen by the model.
+  const source = typeof import.meta.dirname === "string"
+    ? path.resolve(import.meta.dirname, "..")
+    : path.join(__dirname, "skills");
+  return unique([path.resolve(configured || source), resolveUserSkillsRoot()]);
 };
 
 const isDirectory = async (target: string) => {
@@ -177,6 +173,7 @@ const resolveOrigin = (input: {
 const resolveExecution = (input: {
   frontmatter: Record<string, string>;
   fallbackRuntimeCapabilities: string[];
+  skillId: string;
   origin: SkillPackageOrigin;
 }): SkillExecutionManifest => {
   const declaredTools = parseList(
@@ -201,7 +198,14 @@ const resolveExecution = (input: {
   // receive a subAgent, but no Tool/Runtime is made visible merely because the
   // Markdown asked for it. A later governed binding flow may satisfy those
   // requirements explicitly.
-  const allowedTools = input.origin === "user" ? [] : declaredTools;
+  // Legacy Planner compatibility only; remove with AGT-088. The native
+  // Durable catalog never interprets this allowlist as a grant.
+  const legacyTools = input.origin === "built-in"
+    ? input.skillId === "github-collaboration"
+      ? ["github_repository", "github_issue", "github_pull_request", "github_actions"]
+      : input.skillId === "wechat-article-layout" ? ["read", "terminal"] : undefined
+    : undefined;
+  const allowedTools = input.origin === "user" ? [] : legacyTools ?? declaredTools;
   const runtimeBindings =
     input.origin === "user"
       ? []
@@ -212,6 +216,7 @@ const resolveExecution = (input: {
   const workspaceBound =
     input.origin === "user"
       ? false
+      : legacyTools ? input.skillId === "wechat-article-layout"
       : declaredWorkspaceBound
         ? parseBoolean(declaredWorkspaceBound, runtimeBindings.length > 0)
         : runtimeBindings.length > 0
@@ -235,7 +240,18 @@ const readCandidateManifest = async (candidate: SkillCandidate): Promise<SkillMa
     return null;
   }
 
-  const frontmatter = parseFrontmatter(manifestWindow);
+  let frontmatter = parseFrontmatter(manifestWindow);
+  try {
+    const { frontmatter: native } = parsePiFrontmatter(manifestWindow);
+    if (typeof native.name === "string" && typeof native.description === "string") {
+      const metadata = native.metadata && typeof native.metadata === "object" ? native.metadata : {};
+      frontmatter = Object.fromEntries(Object.entries({ ...metadata, ...native })
+        .filter(([, value]) => typeof value === "string" || typeof value === "boolean" || typeof value === "number")
+        .map(([key, value]) => [key, String(value)]));
+    }
+  } catch {
+    // Older local manifests are still consumed by the legacy scanner.
+  }
   const fallback = candidate.userInstalled
     ? undefined
     : getBuiltInSkillPackage(candidate.directoryId);
@@ -254,7 +270,7 @@ const readCandidateManifest = async (candidate: SkillCandidate): Promise<SkillMa
   const id = String(
     frontmatter.id || frontmatter.name || fallback?.id || candidate.directoryId,
   ).trim();
-  if (!id) return null;
+  if (!id || isUnavailableSkillId(id) || isUnavailableSkillId(candidate.directoryId)) return null;
 
   const rawSource = String(frontmatter.source || fallback?.source || "").trim();
   const rawCategory = String(
@@ -279,6 +295,7 @@ const readCandidateManifest = async (candidate: SkillCandidate): Promise<SkillMa
     version: String(frontmatter.version || fallback?.version || "1.0.0"),
     entry: candidate.skillFile,
     origin,
+    ...(frontmatter["disable-model-invocation"] === "true" ? { disableModelInvocation: true } : {}),
     ...(rawSource ? { source: normalizeSkillSource(rawSource) } : {}),
     ...(rawCategory ? { category: normalizeCategoryLabel(rawCategory) } : {}),
     ...(frontmatter.license ? { license: String(frontmatter.license).trim() } : {}),
@@ -288,6 +305,7 @@ const readCandidateManifest = async (candidate: SkillCandidate): Promise<SkillMa
     execution: resolveExecution({
       frontmatter,
       fallbackRuntimeCapabilities: fallback?.runtimeCapabilities ?? [],
+      skillId: id,
       origin,
     }),
   };
@@ -385,6 +403,7 @@ export class SkillRegistry {
   }
 
   register(manifest: SkillManifest) {
+    if (isUnavailableSkillId(manifest.id)) return;
     this.manifests.set(manifest.id, {
       ...manifest,
       execution: manifest.execution

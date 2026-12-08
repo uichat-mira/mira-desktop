@@ -1,3 +1,4 @@
+import { isUnavailableSkillId } from "./availability.js";
 import { AsyncLocalStorage } from "node:async_hooks";
 import { createHash } from "node:crypto";
 import { constants } from "node:fs";
@@ -40,6 +41,7 @@ export async function readPackageText(file: string) {
 
 export async function readScopedSkill(scope: SkillReadScope, uri: string) {
   const { id, parts } = parseSkillPath(uri);
+  if (isUnavailableSkillId(id)) throw Error("Skill is unavailable in this scope.");
   const entry = scope.get(id);
   if (!entry) throw Error("Skill is unavailable in this scope.");
   const isBody = parts.length === 1 && parts[0] === "SKILL.md";

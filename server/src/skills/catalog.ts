@@ -188,6 +188,7 @@ const parseRuntimeRequirements = (value: string | undefined) =>
     : [];
 
 const resolveOrigin = (manifest: SkillManifest): SkillPackageOrigin => {
+  if (manifest.origin) return manifest.origin;
   if (getBuiltInSkillPackage(manifest.id)) return "built-in";
   return isPathWithin(resolveUserSkillsRoot(), manifest.entry) ? "user" : "external";
 };

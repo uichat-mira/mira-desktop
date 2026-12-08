@@ -42,9 +42,23 @@ describe("nextActionPlannerNode active Skill conversation flow", () => {
     vi.clearAllMocks();
   });
 
+  it("blocks a persisted directive belonging to a suspended business flow", async () => {
+    const result = await nextActionPlannerNode(createState({
+      skillId: "fertility-assessment",
+      sessionId: "historical-session",
+      phase: "collecting",
+      flowCompleted: false,
+      requiredAction: "ask_user",
+      question: "Historical question",
+    }));
+    expect(result.errorMessage).toContain("no longer available");
+    expect(result.nextAction).toBeUndefined();
+    expect(mocks.basePlanner).not.toHaveBeenCalled();
+  });
+
   it("turns structured user-input requirements into a Parent ask_user without Main Planner tools", async () => {
     const state = createState({
-      skillId: "fertility-assessment",
+      skillId: "fixture-assessment",
       sessionId: "fertility-session-1",
       phase: "collecting",
       flowCompleted: false,
@@ -80,7 +94,7 @@ describe("nextActionPlannerNode active Skill conversation flow", () => {
     const userPrompt =
       "谢谢你已经把AMH和AFC说得很清楚。我还想了解一次既往取卵结果，因为它最能帮助我们理解实际反应；记得多少说多少，不方便回答也没关系。";
     const state = createState({
-      skillId: "fertility-assessment",
+      skillId: "fixture-assessment",
       sessionId: "fertility-session-1",
       phase: "collecting",
       flowCompleted: false,
@@ -115,7 +129,7 @@ describe("nextActionPlannerNode active Skill conversation flow", () => {
 
   it("keeps final confirmation as one Parent question and accepts an explicit no-more answer", async () => {
     const state = createState({
-      skillId: "fertility-assessment",
+      skillId: "fixture-assessment",
       sessionId: "fertility-session-1",
       phase: "final_confirmation",
       flowCompleted: false,
@@ -150,7 +164,7 @@ describe("nextActionPlannerNode active Skill conversation flow", () => {
 
   it("keeps completed deterministic report delivery out of Main Planner", async () => {
     const state = createState({
-      skillId: "fertility-assessment",
+      skillId: "fixture-assessment",
       sessionId: "fertility-session-1",
       phase: "ready",
       flowCompleted: true,
@@ -158,7 +172,7 @@ describe("nextActionPlannerNode active Skill conversation flow", () => {
       maxRounds: 10,
       next: {
         intent: "deliver_report",
-        targetSkillId: "fertility-assessment",
+        targetSkillId: "fixture-assessment",
         args: { format: "inline_html", htmlAvailable: true },
       },
       delivery: {
