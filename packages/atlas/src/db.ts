@@ -7,7 +7,7 @@ import { AtlasError } from './errors.ts';
 
 /** 'ATLS' identifies an Atlas database independently of its file name. */
 export const ATLAS_APPLICATION_ID = 0x41544c53;
-export const ATLAS_SCHEMA_VERSION = 2;
+export const ATLAS_SCHEMA_VERSION = 3;
 
 const MIGRATIONS: Array<{ version: number; apply: (db: DatabaseSync) => void }> = [
   {
@@ -167,6 +167,15 @@ const MIGRATIONS: Array<{ version: number; apply: (db: DatabaseSync) => void }> 
         CREATE UNIQUE INDEX index_requests_dispatched_idx ON index_requests(status) WHERE status='dispatched';
         CREATE INDEX index_requests_status_idx ON index_requests(status,created_at);
       `);
+    },
+  },
+  {
+    version: 3,
+    apply: (db) => {
+      // Legacy assets have no trustworthy upload/paste/create attribution.
+      // Preserve them without guessing, and keep provenance with the source.
+      db.exec("ALTER TABLE documents ADD COLUMN origin TEXT NOT NULL DEFAULT 'unknown' CHECK (origin IN ('unknown','upload','paste','create'))");
+      db.exec("ALTER TABLE document_versions ADD COLUMN origin TEXT NOT NULL DEFAULT 'unknown' CHECK (origin IN ('unknown','upload','paste','create'))");
     },
   },
 ];

@@ -4,6 +4,7 @@ import { execFile } from 'node:child_process';
 import { promisify } from 'node:util';
 import path from 'node:path';
 import { openAtlas } from '../src/runtime.ts';
+import { ATLAS_SCHEMA_VERSION } from '../src/db.ts';
 import { BarrierProvider, DeterministicTestProvider } from './support/providers.ts';
 import { freshDatabasePath, runAllJobs, seedFixtureAtlas } from './helpers.ts';
 
@@ -95,7 +96,7 @@ test('two cold initializers converge on one database identity',async()=>{
   try{
     assert.equal(r.store.integrityCheck(),'ok');
     const row=r.database.db.prepare("SELECT count(*) AS n FROM schema_migrations").get() as {n:number};
-    assert.equal(row.n,2);
+    assert.equal(row.n,ATLAS_SCHEMA_VERSION);
   }finally{r.close()}
 });
 
