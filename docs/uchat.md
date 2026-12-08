@@ -113,6 +113,8 @@ Durable 准备阶段使用现有确定性能力匹配预算（maxSemanticCalls=0
 
 验收证据分层：同进程 transport 与数据库故障注入回归、真实 Native Main/Child 跨进程批准/取消与预算/用量、独立 Server 进程实际 HTTP/SSE 恢复（loopback model fixture）。后者经原账号恢复原审批、异账号拒绝、只读订阅拒绝未附着任务、批准一次/取消零副作用并读取原消息终态。完整真实模型 + Electron 联合纵切仍属于 094/087；候选不切默认。多模态、知识库、Mobile/远程合同、触界本地授权及配置模型兼容仍须完成验证.
 
+AGT-090 模型绑定切片：Main 使用当前 llm 配置和原 Run 持久化的线程角色 LLM 参数，Child 独立使用 agentTask 配置，不回退 task。Pi AI 1.8.0 的 Model.samplingParams 传递现有 OpenAI-compatible 聊天适配器已支持的采样参数，maxTokens 由原生传输映射至协议字段。身份指纹包含实际采样参数，拒绝用不同绑定恢复；不改普通问答、旧执行器和准入策略。topK 不是现有 OpenAI-compatible 参数合同中的字段，Ollama、Provider 端点兼容性、模型能力来源及图像附件仍待核实。
+
 ### Durable Activity 候选表达（AGT-086）
 
 UChat UI 只消费现有 canonical parts 的公开安全合同。Main 的每个公开正文块是顺序边界；连续真实 tool/child anchor 组成可折叠的紧凑 Activity 段，不跨正文移动活动。Child 只将连续、身份匹配的自有工具缩进；被其他活动或正文打断的后续工具保持原位置，并标注已知归属。状态直接映射 native anchor；折叠摘要仅统计可观察状态，不推断任务进展。已完成的 Child 默认收起，进行中或具有异常/待审批后代时默认展开。现有精确审批入口独立保留；普通成功问答不增加 Activity 或结算装饰。仅原生可公开的结果身份可用，目前没有安全结果 URL 合同，不制造链接、不展示调用参数、JSON、私有推理或 Child 私有正文。默认运行时及权限未改变。

@@ -39,7 +39,7 @@ type CandidateOptions = {
 };
 
 export async function runConfiguredDurableMain(input: AgentGraphInput, options: CandidateOptions) {
-  const binding = resolveDurableMainModel(options.child);
+  const binding = resolveDurableMainModel(options.child, options.approval ? agentRunStore.get(input.runId)?.runtimeInput?.params : input.params);
   return runPreparedDurableMain(input, options, binding, prepareDurableContext);
 }
 
@@ -333,5 +333,5 @@ export async function runPreparedDurableMain(
 }
 
 export function openConfiguredDurableApprovalMain(input:AgentGraphInput, options:CandidateOptions & {approval:"start"|"resume"}) {
-  return openPreparedDurableMain(input,options,resolveDurableMainModel(options.child),prepareDurableContext);
+  return openPreparedDurableMain(input,options,resolveDurableMainModel(options.child,agentRunStore.get(input.runId)?.runtimeInput?.params),prepareDurableContext);
 }

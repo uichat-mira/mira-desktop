@@ -623,7 +623,7 @@ export const registerProxyProviderChatRoutes = async (
           // native execution path. A failure must precede message persistence.
           const { preflightConfiguredDurableChat } = await import("@/agent/durable-runtime/configured-model");
           try {
-            preflightConfiguredDurableChat({messages,requestContextMessages});
+            preflightConfiguredDurableChat({messages,requestContextMessages,params:roleLlmParams});
           } catch {
             throw badRequest("The configured model roles or conversation context are not supported by the Durable candidate");
           }
