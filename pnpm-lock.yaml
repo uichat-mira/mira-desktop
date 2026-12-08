@@ -372,6 +372,9 @@ importers:
       '@orama/tokenizers':
         specifier: ^3.1.18
         version: 3.1.18
+      '@ui-chat-mira/atlas':
+        specifier: workspace:^
+        version: link:../packages/atlas
       '@ui-chat-mira/core':
         specifier: workspace:^
         version: link:../packages/core

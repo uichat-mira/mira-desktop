@@ -1,7 +1,10 @@
 export { AtlasDatabase, ATLAS_APPLICATION_ID, ATLAS_SCHEMA_VERSION } from './db.ts';
 export {
   CHUNK_STRATEGY,
+  DOCUMENT_LIMITS,
   SEARCH_LIMITS,
+  UNCATEGORIZED_COLLECTION,
+  isUncategorizedCollectionId,
   mediaTypeForName,
   resolveDatabasePath,
   type DatabasePathOptions,
@@ -28,6 +31,7 @@ export {
   type CollectionStatus,
   type DocumentIndexStatus,
   type DocumentRecord,
+  type DocumentOrigin,
   type DocumentVersionRecord,
   type IndexGeneration,
   type IndexJob,
@@ -37,8 +41,11 @@ export {
 } from './store.ts';
 export {
   AtlasManager,
+  type DocumentDetail,
   type DocumentImportInput,
   type DocumentMutationOutcome,
+  type DocumentSummary,
+  type DocumentVersionSummary,
   type JobRunResult,
   type NativeTaskView,
 } from './manager.ts';

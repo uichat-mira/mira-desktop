@@ -1,4 +1,10 @@
 import "@/bootstrap-env.js";
+import { resolveAppDataStorageRoot } from "@/utils/app-data-storage-root.js";
+import { AtlasHost, atlasDatabasePath } from "@/atlas/host.js";
+import { AtlasModelSettings } from "@/atlas/model-config.js";
+import { registerAtlasModelRoutes } from "@/atlas/model-routes.js";
+import { AtlasAdminService } from "@/atlas/admin-service.js";
+import { registerAtlasAdminRoutes } from "@/atlas/admin-routes.js";
 import Fastify from "fastify";
 import cors from "@fastify/cors";
 import multipart from "@fastify/multipart";
@@ -142,6 +148,11 @@ const app = Fastify({
   serializerOpts: { encoding: "utf8" },
 });
 const allowBackendReuse = process.env.UI_CHAT_ALLOW_BACKEND_REUSE === "1";
+const atlasHost = new AtlasHost(atlasDatabasePath(resolveAppDataStorageRoot()), (code) => {
+  app.log.warn({ code }, "Atlas index driver stopped");
+});
+const atlasModelSettings = new AtlasModelSettings(atlasHost);
+const atlasAdmin = new AtlasAdminService(atlasHost);
 const builtinAvatarRoot = path.resolve(process.cwd(), "static", "avatars");
 const clientCoverageRoot = path.resolve(process.cwd(), "client-coverage");
 const serverCoverageRoot = path.resolve(process.cwd(), "server-coverage");
@@ -184,7 +195,12 @@ app.setErrorHandler(sendRouteError);
 app.addHook("onClose", async () => {
   canonicalMessageCleanupService.stop();
   hostNotificationDeliveryService.stop();
-  await shutdownForgeRuntime();
+  try {
+    await atlasModelSettings.close();
+    await atlasHost.close();
+  } finally {
+    await shutdownForgeRuntime();
+  }
 });
 
 const createImageGenerationAdapterRegistry = () => {
@@ -475,6 +491,8 @@ const setupRoutes = async () => {
   await app.register(attachmentRoute);
   await app.register(accountRoute);
   await app.register(knowledgeBaseRoute);
+  await registerAtlasModelRoutes(app, atlasModelSettings);
+  await registerAtlasAdminRoutes(app, atlasAdmin);
   await app.register(modelConfigRoute);
   await app.register(providerSettingsRoute);
   await app.register(roleRoute);
@@ -620,6 +638,17 @@ const start = async () => {
     await setupDatabase();
     await setupRoutes();
     await startServer();
+    try {
+      atlasHost.start(null);
+      try {
+        await atlasAdmin.initialize();
+      } catch {
+        app.log.error("Atlas management initialization failed; inspect the Atlas database");
+      }
+      await atlasModelSettings.restore();
+    } catch {
+      app.log.error("Atlas host or model initialization failed; inspect Atlas settings");
+    }
     canonicalMessageCleanupService.start();
     hostNotificationDeliveryService.start();
     await setupForgeRuntime();

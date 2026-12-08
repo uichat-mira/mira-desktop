@@ -25,6 +25,30 @@ export const SEARCH_LIMITS = {
 export const SUPPORTED_MEDIA_TYPES = ['text/markdown', 'text/plain'] as const;
 export type SupportedMediaType = (typeof SUPPORTED_MEDIA_TYPES)[number];
 
+/**
+ * Management-only default collection for sources without an explicit
+ * category. The id is stable across databases and process restarts. The
+ * management layer initializes it idempotently; core Atlas opens remain
+ * neutral so standalone CLI/MCP databases are not rewritten on open.
+ */
+export const UNCATEGORIZED_COLLECTION = {
+  id: 'atlas-uncategorized',
+  name: '未分类',
+} as const;
+
+export function isUncategorizedCollectionId(id: string): boolean {
+  return id === UNCATEGORIZED_COLLECTION.id;
+}
+
+/** Explicit management import bounds. Content is user-supplied text only. */
+export const DOCUMENT_LIMITS = {
+  maxContentBytes: 2 * 1024 * 1024,
+  maxContentChars: 1_000_000,
+  maxBatchItems: 50,
+  maxTitleChars: 300,
+  maxFileNameChars: 255,
+} as const;
+
 export interface DatabasePathOptions {
   dbPath?: string;
   dataDir?: string;

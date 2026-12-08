@@ -19,7 +19,7 @@ test('fresh database initializes a versioned, identifiable schema and reopens un
     const migrations = first.db.prepare('SELECT version FROM schema_migrations ORDER BY version').all() as Array<{
       version: number;
     }>;
-    assert.deepEqual(migrations.map((row) => Number(row.version)), [1,ATLAS_SCHEMA_VERSION]);
+    assert.deepEqual(migrations.map((row) => Number(row.version)), [1,2,ATLAS_SCHEMA_VERSION]);
     const pragmaId = first.db.prepare('PRAGMA application_id').get() as { application_id: number };
     assert.equal(Number(pragmaId.application_id), ATLAS_APPLICATION_ID);
   } finally {
@@ -31,7 +31,7 @@ test('fresh database initializes a versioned, identifiable schema and reopens un
     assert.equal(second.databaseId(), firstId);
     assert.equal(second.schemaVersion(), ATLAS_SCHEMA_VERSION);
     const count = second.db.prepare('SELECT COUNT(*) AS count FROM schema_migrations').get() as { count: number };
-    assert.equal(Number(count.count), 2, 'reopening must not re-run an applied migration');
+    assert.equal(Number(count.count), ATLAS_SCHEMA_VERSION, 'reopening must not re-run an applied migration');
   } finally {
     second.close();
   }
@@ -106,10 +106,12 @@ test('v1 candidate migrates original assets and requests without retaining a lea
   }finally{raw.close()}
   const r=openAtlas({dbPath,provider});
   try{
-    assert.equal(r.database.schemaVersion(),2);
+    assert.equal(r.database.schemaVersion(),ATLAS_SCHEMA_VERSION);
     assert.equal(r.database.databaseId(),'v1-migration-fixture');
     assert.equal(r.reader.read({documentId:'d'}).content,'Existing synthetic knowledge');
     assert.equal(r.manager.documentVersions('d').length,1);
+    assert.equal(r.store.getDocument('d')?.origin,'unknown');
+    assert.equal(r.manager.documentVersions('d')[0].origin,'unknown');
     assert.equal(r.store.getJob('interrupted')?.failureCode,'INTERRUPTED');
     assert.equal(r.store.getJob('pending')?.status,'queued');
     assert.equal((r.database.db.prepare("SELECT count(*) AS n FROM sqlite_master WHERE name='index_jobs'").get() as {n:number}).n,0);
@@ -119,4 +121,30 @@ test('v1 candidate migrates original assets and requests without retaining a lea
     assert.ok((await r.reader.search({query:'Existing synthetic knowledge'})).results.some(x=>x.documentId==='d'));
     assert.equal(r.store.integrityCheck(),'ok');
   }finally{r.close()}
+});
+
+
+test('v2 migration preserves database identity, source versions and active index', async () => {
+  const dbPath = freshDatabasePath('schema-v2-origin');
+  const provider = new DeterministicTestProvider();
+  const before = openAtlas({dbPath, provider});
+  before.manager.createCollection({id:'c', name:'Legacy'});
+  before.manager.importDocument({id:'d', collectionId:'c', title:'Legacy', sourcePath:'legacy.md', mediaType:'text/markdown', content:'Legacy searchable source'});
+  await before.manager.runNextJob();
+  const identity = before.database.databaseId();
+  const generation = before.store.getActiveGeneration()?.id;
+  before.close();
+  const raw = new DatabaseSync(dbPath);
+  try {
+    raw.exec('ALTER TABLE documents DROP COLUMN origin; ALTER TABLE document_versions DROP COLUMN origin; DELETE FROM schema_migrations WHERE version=3; PRAGMA user_version=2;');
+  } finally { raw.close(); }
+  const after = openAtlas({dbPath,provider});
+  try {
+    assert.equal(after.database.databaseId(),identity);
+    assert.equal(after.store.getActiveGeneration()?.id,generation);
+    assert.equal(after.store.getDocument('d')?.origin,'unknown');
+    assert.equal(after.manager.documentVersions('d')[0].origin,'unknown');
+    assert.equal(after.reader.read({documentId:'d'}).content,'Legacy searchable source');
+    assert.ok((await after.reader.search({query:'Legacy searchable source'})).results.some(x=>x.documentId==='d'));
+  } finally {after.close();}
 });

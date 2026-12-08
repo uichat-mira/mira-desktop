@@ -1,0 +1,191 @@
+# ATLAS-04B.1-C — Management HTTP API
+
+Owning work item: #598. This document is the direct consumption contract for
+04B.2. Routes live in the Electron-owned Fastify backend and never include the
+development Vite `/api` prefix. All responses use the server-wide envelope:
+
+```json
+{ "success": true, "data": {}, "timestamp": "ISO-8601" }
+{ "success": false, "message": "safe text", "code": "ATLAS_CODE", "timestamp": "ISO-8601" }
+```
+
+## Authentication and errors
+
+Every route requires `Authorization: Bearer <fresh local Mira login token>`
+(`verifyLocalBrowserProfileToken`). General JWTs are not accepted. There is no
+remote-device or public access.
+
+Errors return only a fixed safe message and an Atlas error code; source text,
+credentials, original provider bodies, details and server paths are never
+returned in errors. Job failure reasons use fixed code-based messages rather
+than persisted arbitrary provider text. Malformed JSON, body-parser failures and oversized bodies are
+answered as `INVALID_ARGUMENT`/413 without echoing the body.
+
+| Code | HTTP |
+|---|---|
+| `INVALID_ARGUMENT` | 400 |
+| `NOT_FOUND` | 404 |
+| `SCOPE_NOT_ACCESSIBLE` | 403 |
+| `CONFLICT`, `SOURCE_CHANGED`, `INDEX_*`, `CANCELLED`, `INDEX_NOT_READY` | 409 |
+| `EMBEDDING_FAILED` | 502 |
+| `EMBEDDING_NOT_CONFIGURED`, `INTERRUPTED` | 503 |
+| other data/integrity failures | 500 |
+
+Management remains fully usable with `provider: null`; only search and index
+execution require a bound model.
+
+## Collections
+
+`GET /atlas/collections` — includes disabled collections. The system
+uncategorized collection (`id: atlas-uncategorized`, `name: 未分类`) is created
+idempotently at startup and marked `isSystem: true`. It cannot be renamed,
+disabled, or deleted; its description/tags may be edited via `PATCH`.
+
+```json
+{
+  "id": "atlas-uncategorized", "name": "未分类", "description": "",
+  "tags": [], "status": "active", "isSystem": true,
+  "activeDocuments": 3, "disabledDocuments": 1, "deletedDocuments": 0,
+  "createdAt": "...", "updatedAt": "..."
+}
+```
+
+- `POST /atlas/collections` `{ name, description?, tags? }` — never accepts a
+  client id or initial status.
+- `PATCH /atlas/collections/:id` `{ name?, description?, tags?, status? }`.
+  Background status changes use the existing Manager enqueue path.
+- `POST /atlas/collections/:id/enable` / `.../disable`.
+- `DELETE /atlas/collections/:id` — non-empty collections are rejected with
+  `CONFLICT`; tombstones alone do not block deletion.
+
+The reserved name `未分类` is available only to the system id. Importing into a
+disabled collection is rejected.
+
+## Documents
+
+`GET /atlas/documents?collectionId=&includeDeleted=` returns lightweight
+metadata only: `id`, `collectionId`, `title`, `sourcePath`, `mediaType`,
+`contentVersion`, `status`, `createdAt`, `updatedAt`, `indexStatus`. It never
+returns `content` or `normalizedText`. Deleted tombstones are excluded by
+default.
+
+`GET /atlas/documents/:id` returns on-demand management detail:
+`{ document, indexStatus, versions: [{ version, contentHash, sourcePath, origin,
+mediaType, createdAt, chars }] }`. Disabled source content is readable here.
+Deleted documents return `NOT_FOUND`; deletion purges content and versions and
+never touches an external original file.
+
+`GET /atlas/documents/:id/versions/:version` returns the immutable version
+content on demand.
+
+`PATCH /atlas/documents/:id` requires `expectedVersion` (positive integer) plus
+any of `title`, `mediaType`, `content`. The optimistic check and the update run
+inside one Manager write transaction; a stale version returns
+`SOURCE_CHANGED` and changes nothing. `collectionId`/`sourcePath` patches are
+rejected, so no cross-collection move exists.
+
+`POST /atlas/documents/:id/enable` / `.../disable`, `DELETE
+/atlas/documents/:id` use the existing Manager status/delete semantics and
+queue index work through the same transaction.
+
+### Import, create and paste
+
+`POST /atlas/documents/import` accepts only user-supplied text. It never reads
+or scans a server filesystem path. Batch failure is per item; a partial batch
+still returns HTTP 200.
+
+```json
+{
+  "items": [
+    { "origin": "upload", "fileName": "runbook.md", "content": "# ...", "collectionId": "optional" },
+    { "origin": "paste", "title": "Clipboard", "content": "..." },
+    { "origin": "create", "title": "New note", "content": "", "mediaType": "text/markdown" }
+  ]
+}
+```
+
+```json
+{
+  "results": [
+    { "index": 0, "ok": true, "origin": "upload",
+      "document": { "id": "uuid", "collectionId": "atlas-uncategorized", "...": "summary fields" },
+      "created": true, "contentChanged": true, "job": null },
+    { "index": 1, "ok": false, "error": { "code": "INVALID_ARGUMENT", "message": "Invalid Atlas management request" } }
+  ],
+  "succeeded": 1,
+  "failed": 1
+}
+```
+
+Limits (`DOCUMENT_LIMITS`): 50 items per request, 16 MiB request body, 2 MiB
+and 1,000,000 characters per document, 300 title characters, 255 filename
+characters. Uploads accept `.md`/`.markdown`/`.txt`, must be valid UTF-8 and
+must provide a bare filename (no `/` or `\`). `sourcePath` is that user-provided
+filename for display provenance only. Paste/create always store an empty
+`sourcePath`; the API has no field for inventing one.
+
+Identity and duplicate strategy is explicit:
+
+- Omit `documentId`: the server generates a UUID and returns it. Re-sending the
+  same text creates a new document; there is no content-hash deduplication.
+- Supply a stable `documentId`: the same id with identical content is a no-op
+  (no version bump, no new job); changed content creates the next content
+  version and queues one index job. Reactivating a deleted id stores only the
+  newly supplied text, never the purged original.
+- An active document id cannot be moved to another collection; omit
+  `collectionId` to use the system uncategorized collection.
+
+## Search and bounded source reads
+
+`POST /atlas/search` `{ query, scope?, limit? }` delegates to `AtlasReader`:
+scope is `{ "type": "global" }` or `{ "type": "collections", "ids": [...] }`.
+It returns the Reader's real `results` and `meta` (resolved scope, index
+fingerprint/generation, stale flag, RRF ranks, timings, embedding receipt).
+Unavailable scope is rejected, never widened.
+
+`POST /atlas/read` `{ documentId, chunkId?, documentVersion?, startOffset?,
+maxChars? }` also delegates unchanged to `AtlasReader`: `chunkId` and
+`startOffset` are mutually exclusive, a nonzero continuation requires
+`documentVersion`, and a stale version fails with `SOURCE_CHANGED`. Disabled or
+deleted documents are not readable through the Reader even though management
+detail can read a disabled source. Chunks from an old content version are
+fenced by the Reader.
+
+## Index status and explicit actions
+
+`GET /atlas/index` is a lightweight polling snapshot. It deliberately does not
+run `PRAGMA integrity_check` and omits the `integrity` field. It returns
+`database` identity/version/size, `corpusVersion`, `indexTarget`,
+`activeGeneration` (including `stale`), collection/document/job counters,
+`recentJobs`, and the process-local `driverFailure`. Target and active
+generation are separate fields and must not be conflated.
+
+`GET /atlas/index/jobs?status=queued|dispatched|succeeded|failed` returns
+business receipts with their real native task view (`inspectJobs`), including
+`nativeTask.id/status/outcome/abortRequested/restarts` and the embedding
+receipt. A `dispatched` job with no native task is not running.
+
+- `POST /atlas/index/rebuild` → existing `Manager.requestIndex` (explicit target
+  change and queued job).
+- `POST /atlas/index/resume` → existing `AtlasHost.wake`; recovers persisted
+  work without manufacturing an attempt. Returns \`{requested, reason}\` with
+  \`admitted\`, \`already-running\`, or \`no-pending-work\`; without an authorized
+  provider it returns EMBEDDING_NOT_CONFIGURED. Admission is not completion.
+- `POST /atlas/index/cancel` → existing `AtlasHost.cancelIndex`; aborts only
+  the active locally owned run and does not roll back a published generation.
+  Returns \`{cancellationRequested}\`; false means there was no locally owned run
+  to signal. The actual native/business receipt determines the outcome.
+- `POST /atlas/index/jobs/:id/retry` → existing `Manager.retryJob`; succeeded
+  or superseded jobs are rejected, a failed job gets a new attempt.
+
+No second database, scheduler, lease, heartbeat or provider egress path is
+introduced. Job execution is driven by the existing Host/Manager/Durable path.
+When no model is configured, imports still persist and management still works;
+no document text leaves the process.
+
+## Known boundary
+
+The independent stdio MCP package entry (`atlas-mcp`) is not started or
+validated by this HTTP delivery, and no UI entry is claimed here. MCP actual
+entry/command availability must be verified separately before documenting it as
+a usable product surface. Full product integration belongs to 04B.2/later work.
