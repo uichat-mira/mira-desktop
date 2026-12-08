@@ -814,8 +814,12 @@ test("candidate chat SSE survives detach, native approval and terminal history r
   const messages=[{role:"user" as const,content:"Edit the note."}];
   threadService.createMessage(thread.id,1,{id:"transport-user",role:"user",content:messages[0].content,parts:[{type:"text",text:messages[0].content}]});
   const started=startDurableChat({threadId:thread.id,userId:1,assistantMessageId:"transport-assistant",parentId:"transport-user",goalText:messages[0].content,runtimeInput:{messages,workspaceRoot:root}},
-    (input,options)=>openPreparedDurableMain(input,{...options,storageRoot:path.join(root,"durable-transport"),skills:false},
-      {models,model,sourceModel,childModel},async()=>({toolExposure:exposure(["edit"],["edit"])})));
+    (input,options)=>{
+      expect(options.maxTurns).toBe(256);
+      expect(options.budget).toEqual({maxRequests:256,maxWallMs:300_000});
+      return openPreparedDurableMain(input,{...options,storageRoot:path.join(root,"durable-transport"),skills:false},
+        {models,model,sourceModel,childModel},async()=>({toolExposure:exposure(["edit"],["edit"])}));
+    });
   const frames:DurablePublicFrame[]=[];
   const capture=(chunk:Buffer|string)=>{
     for(const line of String(chunk).split("\n")){
@@ -914,7 +918,7 @@ test("recover an original parked native Submission through chat adapter, never s
     {...options,storageRoot:path.join(root,"recover-native"),skills:false},binding,async()=>({toolExposure:exposure(["edit"],["edit"])}));
   const frames:DurablePublicFrame[]=[];
   const handle=await open({...run.runtimeInput!,runId:run.id,goal:run.goal,userId:1,threadId:thread.id,runControlLeaseId:lease.leaseId},
-    {storageRoot:path.join(root,"recover-native"),maxTurns:8,approval:"start",child:true,skills:false,budget:{maxRequests:8,maxWallMs:300_000},onPublicEvent:f=>frames.push(f)});
+    {storageRoot:path.join(root,"recover-native"),maxTurns:256,approval:"start",child:true,skills:false,budget:{maxRequests:256,maxWallMs:300_000},onPublicEvent:f=>frames.push(f)});
   let stream:ReturnType<typeof attachDurableChat>|undefined;
   let closed=false;
   try{
