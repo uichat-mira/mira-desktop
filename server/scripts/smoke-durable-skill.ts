@@ -185,15 +185,31 @@ async function main() {
       const roleIsolation=childReports.length>0&&childReports.every(c=>c.models.length>0&&c.models.every(m=>m.provider===binding.childModel?.provider))&&
         result.entries.flatMap(e=>e.model??[]).filter(m=>m.role==="assistant"&&m.timestamp!==0).every(m=>m.provider===binding.model.provider);
       const isolated=childReports.every(c=>!JSON.stringify(c.entries).includes(label));
-      const actorResults = direct || critic ? mainResults : childReports.flatMap(c=>c.tools);
+      const actorResults = direct || critic || scripted ? mainResults : childReports.flatMap(c=>c.tools);
       const readText = actorResults.filter(r=>r.toolName==="read"&&!r.isError).map(r=>JSON.stringify(r.content)).join("\n");
       const skillProof = readText.includes("Read the workspace file "+filename) && readText.includes(formatMarker) && readText.includes(marker);
-      const normalPass = result.status === "answered" && (scripted ? children.length===0 && approvals.join(",")==="write,terminal" && result.answer.includes(digest) && mainResults.some(r=>r.toolName==="terminal"&&!r.isError&&JSON.stringify(r.content).includes(digest)) : simple
-        ? result.requests===1 && result.answer.trim()==="HELLO" && !mainResults.length
-        : critic ? children.length===0 && readText.includes("最小下一步") && /审批/.test(result.answer)
-        : skillProof && result.answer.includes(formatMarker) && result.answer.includes(marker) && result.answer.includes(filename) &&
-          (direct ? children.length===0 && readText.includes("Anthropic Brand Styling") && /#d97757/i.test(result.answer) && result.answer.includes("Poppins")
-            : correlated && roleIsolation && isolated && result.answer.includes(label)));
+      const initialCatalogs = [result.entries, ...childReports.map(c=>c.entries)].map(entries=>{
+        const initial = JSON.stringify(entries.find(e=>e.kind==="pi.system")?.model ?? []);
+        return {hasLocation: initial.includes("skill://"+skillId+"/SKILL.md"),
+          hasBody: initial.includes("Read the workspace file "+filename),
+          hasReference: initial.includes(formatMarker), hasNote: initial.includes(marker)};
+      });
+      const progressive = initialCatalogs.every(c=>c.hasLocation && !c.hasBody && !c.hasReference && !c.hasNote);
+      let taskPass: boolean;
+      if (scripted) {
+        taskPass = children.length===0 && approvals.join(",")==="write,terminal" && result.answer.includes(digest) &&
+          mainResults.some(r=>r.toolName==="terminal"&&!r.isError&&JSON.stringify(r.content).includes(digest));
+      } else if (simple) {
+        taskPass = result.requests===1 && result.answer.trim()==="HELLO" && !mainResults.length;
+      } else if (critic) {
+        taskPass = children.length===0 && readText.includes("最小下一步") && /审批/.test(result.answer);
+      } else {
+        const delivery = direct
+          ? children.length===0 && readText.includes("Anthropic Brand Styling") && /#d97757/i.test(result.answer) && result.answer.includes("Poppins")
+          : correlated && roleIsolation && isolated && result.answer.includes(label);
+        taskPass = delivery && skillProof && [filename,formatMarker,marker].every(value=>result.answer.includes(value));
+      }
+      const normalPass = result.status === "answered" && progressive && taskPass;
       const activeTasks=(await harness.inspect(context)).tasks.length;
       const nativeTokens=Object.values(result.usage.models).reduce((n,u)=>n+u.totalTokens,0);
       const perConversationTokens=result.accounting.perConversation.reduce((n,c)=>n+Object.values(c.usage.models).reduce((a,u)=>a+u.totalTokens,0),0);
@@ -218,8 +234,8 @@ async function main() {
       const visible=[...publicRows.values()].filter(r=>r.kind==="text");
       const finalText=visible.filter(r=>r.entryId===final).map(r=>r.text).join("");
       const childStart=ordered.findIndex(r=>r.kind==="child"&&r.status==="started");
-      const toolStart=ordered.findIndex(r=>r.kind==="tool"&&r.toolId==="read"&&r.status==="running");
-      const toolEnd=ordered.findIndex(r=>r.kind==="tool"&&r.toolId==="read"&&r.status==="completed");
+      const toolStart=ordered.findIndex(r=>r.kind==="tool"&&r.conversationId===ordered[childStart]?.conversationId&&r.toolId==="read"&&r.status==="running");
+      const toolEnd=ordered.findIndex(r=>r.kind==="tool"&&r.conversationId===ordered[childStart]?.conversationId&&r.toolId==="read"&&r.status==="completed");
       const finalIndex=ordered.findIndex(r=>r.kind==="text"&&r.committed&&r.entryId===final);
       const autonomousBeforeTool=ordered.some((r,i)=>i<childStart&&r.kind==="text"&&r.committed);
       const streamPass=frames[0]?.frame.kind==="snapshot"&&terminal?.kind==="terminal"&&terminal.item.status===result.status&&
@@ -232,7 +248,7 @@ async function main() {
       const eventEvidence={pass:streamPass,frames:frames.length,commits:commits.length,partialUpdates:ordered.filter(r=>r.kind==="text"&&!r.committed).length,committedTexts:visible.length,autonomousBeforeTool,childStart,toolStart,toolEnd,finalIndex,finalEntryId:final||null};
       const pass=runtimePass&&(!publicEvents||streamPass);
       if(publicEvents)fs.writeFileSync(path.join(root,"public-events.json"),JSON.stringify(frames,null,2),{mode:0o600});
-      const report={pass,approvals,runtimePass,eventEvidence:publicEvents?eventEvidence:undefined,budgetMode,accountingPass,activeTasks,nativeTokens,perConversationTokens,receiptTokens,readAttempts,budget:result.budget,accounting:result.accounting,effectsUncertain:result.effectsUncertain,skillProof,formatMatches:result.answer.includes(formatMarker),node:process.version,arch:process.arch,model,runId:run.id,status:result.status,list,read,correlated,roleIsolation,isolated,markerMatches:result.answer.includes(marker),filenameMatches:result.answer.includes(filename),historyMatches:result.answer.includes(label),requests:result.requests,usage:result.usage,children:childReports.map(c=>({id:c.id,owner:c.owner,models:c.models,tools:c.tools.map(t=>({name:t.toolName,isError:t.isError,details:t.details}))})),parentResults:mainResults,answer:result.answer,elapsedMs:Math.round(performance.now()-started)};
+      const report={pass,approvals,initialCatalogs,progressive,runtimePass,eventEvidence:publicEvents?eventEvidence:undefined,budgetMode,accountingPass,activeTasks,nativeTokens,perConversationTokens,receiptTokens,readAttempts,budget:result.budget,accounting:result.accounting,effectsUncertain:result.effectsUncertain,skillProof,formatMatches:result.answer.includes(formatMarker),node:process.version,arch:process.arch,model,runId:run.id,status:result.status,list,read,correlated,roleIsolation,isolated,markerMatches:result.answer.includes(marker),filenameMatches:result.answer.includes(filename),historyMatches:result.answer.includes(label),requests:result.requests,usage:result.usage,children:childReports.map(c=>({id:c.id,owner:c.owner,models:c.models,tools:c.tools.map(t=>({name:t.toolName,isError:t.isError,details:t.details}))})),parentResults:mainResults,answer:result.answer,elapsedMs:Math.round(performance.now()-started)};
       const reportPath=path.join(root,"report.json");
       fs.writeFileSync(reportPath,JSON.stringify(report,null,2),{mode:0o600});
       console.log(JSON.stringify({...report,answer:undefined,parentResults:undefined,accounting:undefined,report:reportPath}));
