@@ -1,0 +1,109 @@
+{
+  "version": 1,
+  "collections": [
+    {
+      "id": "zh-ops",
+      "name": "中文运维手册",
+      "description": "Synthetic Chinese operations notes for ATLAS-01.",
+      "tags": ["zh", "ops"]
+    },
+    {
+      "id": "en-api",
+      "name": "English API Handbook",
+      "description": "Synthetic English API contract notes for ATLAS-01.",
+      "tags": ["en", "api"]
+    },
+    {
+      "id": "mixed-product",
+      "name": "Bilingual Product Notes",
+      "description": "Synthetic mixed Chinese/English product notes for ATLAS-01.",
+      "tags": ["mixed", "product"]
+    }
+  ],
+  "documents": [
+    {
+      "id": "zh-ops-backup",
+      "collectionId": "zh-ops",
+      "title": "数据库备份与恢复",
+      "sourcePath": "fixtures/zh-ops/backup.md",
+      "content": "生产数据库采用 SQLite WAL 模式运行，每日凌晨执行一次全量备份，增量备份每四小时一次。\n\n备份文件在本地保留 14 天，超过保留期的文件由清理脚本自动删除。恢复演练每月进行一次，演练结果记录在运维台账中。\n\n备份目录不得放在源代码仓库内，所有临时数据库文件统一放在 .test-artifact 目录，避免误提交。"
+    },
+    {
+      "id": "zh-ops-incident",
+      "collectionId": "zh-ops",
+      "title": "夜间告警处理流程",
+      "sourcePath": "fixtures/zh-ops/incident.md",
+      "content": "夜间告警分为 P1、P2、P3 三个级别。P1 表示核心服务完全不可用，值班工程师必须在 15 分钟内响应并拉起应急会议。\n\nP2 表示部分功能降级，响应时限为 30 分钟。所有告警必须记录处理人、根因和恢复时间，未关闭的告警在早会同步。\n\n值班表由运维负责人每周五更新，节假日采用双人值班，交接班时必须确认当前未关闭告警的数量。"
+    },
+    {
+      "id": "zh-ops-network",
+      "collectionId": "zh-ops",
+      "title": "前后端网络约束",
+      "sourcePath": "fixtures/zh-ops/network.md",
+      "content": "桌面端后端只绑定 127.0.0.1，不监听公网地址。开发环境的端口由 runtime.config.cjs 统一管理，代码里不要重复写死数字端口。\n\n开发渲染进程通过 /api 前缀访问后端，/api 只是 Vite 代理前缀，真实后端路由不带这个前缀。生产环境走统一的请求适配器，不直接读取 preload 全局对象。\n\n如果健康检查失败，先确认 node 运行时与 server.cjs 是否来自同一次打包产物，再检查本地防火墙规则。"
+    },
+    {
+      "id": "zh-ops-release",
+      "collectionId": "zh-ops",
+      "title": "发布与回滚规则",
+      "sourcePath": "fixtures/zh-ops/release.md",
+      "content": "正式发布以候选分支合并到 dev 后触发打包。发布目录默认只保留最近 3 个版本，可以通过 RELEASE_KEEP_COUNT 调整保留数量。\n\n回滚时优先使用上一个通过健康检查的安装包，不直接修改生产数据库结构。若旧发布目录被 Windows 文件锁占用，清理会被跳过而不是让构建失败。\n\n每次发布都需要记录提交 SHA、构建编号和验证结果，未验证的构建不得标记为可发布。"
+    },
+    {
+      "id": "en-api-auth",
+      "collectionId": "en-api",
+      "title": "Authentication and token lifecycle",
+      "sourcePath": "fixtures/en-api/auth.md",
+      "content": "The public API uses OAuth-style bearer tokens. A bearer token stays valid for 90 days after issuance, and clients should rotate it before expiry. Refresh tokens are single-use and stored in an HttpOnly cookie.\n\nTokens are scoped to a workspace. A request that presents a token for another workspace must fail with 403 instead of falling back to anonymous access. Never log Authorization headers.\n\nService accounts use the same token format but cannot request refresh tokens."
+    },
+    {
+      "id": "en-api-rate",
+      "collectionId": "en-api",
+      "title": "Rate limits and retry behavior",
+      "sourcePath": "fixtures/en-api/rate.md",
+      "content": "Each workspace may issue 60 requests per minute across all API keys. When the limit is exceeded the API responds with HTTP 429 and a Retry-After header.\n\nClients must honor Retry-After instead of retrying immediately. Burst allowances are not granted by default; request them through the support portal with a concrete traffic estimate.\n\nRate limit counters reset on a rolling 60 second window and are shared between REST and webhook management endpoints."
+    },
+    {
+      "id": "en-api-webhook",
+      "collectionId": "en-api",
+      "title": "Webhook signing and retries",
+      "sourcePath": "fixtures/en-api/webhook.md",
+      "content": "Webhook deliveries are signed with an HMAC-SHA256 signature in the X-Atlas-Signature header. Receivers must verify the signature against the raw request body before parsing JSON.\n\nFailed deliveries are retried with exponential backoff for five attempts in total. A 2xx response acknowledges the event; a 4xx response stops retries immediately.\n\nAfter the final attempt the event is parked in the dead letter queue for seven days."
+    },
+    {
+      "id": "en-api-errors",
+      "collectionId": "en-api",
+      "title": "Common API error codes",
+      "sourcePath": "fixtures/en-api/errors.md",
+      "content": "The API uses HTTP status codes to describe common failures. A 400 response means the request body failed validation and no state changed.\n\nA 409 response means the resource already exists or a concurrent version conflict was detected; clients should re-read the resource before retrying. A 503 response means a dependency is temporarily unavailable and the request may be retried with backoff.\n\nError bodies include a stable code string and a request id. Do not branch on the human readable message."
+    },
+    {
+      "id": "mixed-scope",
+      "collectionId": "mixed-product",
+      "title": "检索范围与访问边界",
+      "sourcePath": "fixtures/mixed/scope.md",
+      "content": "检索支持三种范围：单集合、多集合和全局。调用方显式指定集合时，如果集合不存在或已被停用，服务必须直接返回范围错误，不得自动扩大检索范围。\n\nGlobal scope only includes collections the caller can currently access. Scope resolution happens before ranking, and results are verified again after fusion so disabled documents never leak.\n\n管理界面和 MCP 客户端共享同一份数据和索引，不建设第二套知识服务。"
+    },
+    {
+      "id": "mixed-index",
+      "collectionId": "mixed-product",
+      "title": "索引版本与模型指纹",
+      "sourcePath": "fixtures/mixed/index.md",
+      "content": "索引是可重建的派生数据。每条索引记录必须保存文档版本、切片策略和 Embedding 模型指纹。\n\n切换 Embedding 模型后，旧向量不得复用；模型指纹不一致时，查询应该明确报错，而不是悄悄返回无效结果。索引任务失败时必须记录失败原因并保持可重试状态。\n\n重建索引不会删除原始文档，异常退出后可以通过完整性检查恢复。"
+    },
+    {
+      "id": "mixed-read",
+      "collectionId": "mixed-product",
+      "title": "原文阅读与返回上限",
+      "sourcePath": "fixtures/mixed/read.md",
+      "content": "原文阅读按文档标识和可选的分片标识返回内容，并携带精确的字符偏移量，方便客户端定位原文。\n\n单次读取默认最多返回 4000 字符，硬上限为 12000 字符，超出部分必须标记 truncated，不能静默截断。已停用或删除的文档不可读取。\n\n搜索结果本身只返回有限长度的片段，完整原文需要通过阅读接口获取。"
+    },
+    {
+      "id": "mixed-cost",
+      "collectionId": "mixed-product",
+      "title": "查询向量复用与零生成调用",
+      "sourcePath": "fixtures/mixed/cost.md",
+      "content": "相同 Embedding 指纹下，同一段文本只向量化一次。查询向量在缓存命中时不会重复调用模型接口。\n\n检索流程只做关键词与向量召回、RRF 全局融合和可选 Rerank，不调用生成式大模型生成答案。未配置 Rerank 时，响应必须明确标记 not_configured。\n\n所有模型请求计数都会写入检索元数据，便于核对成本。"
+    }
+  ]
+}
