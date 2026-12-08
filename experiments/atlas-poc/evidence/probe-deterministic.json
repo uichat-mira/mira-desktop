@@ -1,0 +1,40 @@
+{
+  "ok": true,
+  "provider": {
+    "id": "deterministic",
+    "model": "hash-token-v1",
+    "configuredDimensions": 256,
+    "fingerprint": "atlas-poc/deterministic/hash-token-v1/d256/v1/sentence-window-v1"
+  },
+  "input": {
+    "texts": 2,
+    "sampleCharacters": [
+      18,
+      57
+    ]
+  },
+  "output": {
+    "vectors": 2,
+    "observedDimensions": 256,
+    "norms": [
+      1,
+      1
+    ]
+  },
+  "timing": {
+    "calls": 2,
+    "latencyMs": [
+      1.223,
+      1.262
+    ],
+    "totalMs": 2.753
+  },
+  "diagnostics": {
+    "note": "No secret values are read into or printed by this probe; credentials stay in the caller environment.",
+    "providerStats": {
+      "providerRequests": 2,
+      "textsSent": 4,
+      "cacheHits": 0
+    }
+  }
+}

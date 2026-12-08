@@ -1,0 +1,31 @@
+{
+  "dbPath": ".test-artifact/atlas-poc/tests/stability/atlas.sqlite",
+  "concurrentSearches": {
+    "count": 12,
+    "totalMs": 39.2,
+    "errors": 0,
+    "consistent": true
+  },
+  "adminWrite": {
+    "process": "separate node process (src/cli/admin.ts import)",
+    "exitCode": 0,
+    "corpusVersion": 2,
+    "chunks": 2,
+    "totalMs": 134.5
+  },
+  "writeVisibility": {
+    "seenByBothClients": true,
+    "ms": 23.67,
+    "mechanism": "SQLite corpus_version checked before every Orama query; stale in-process index rebuilds"
+  },
+  "restart": {
+    "serverRestarted": true,
+    "newDocumentStillVisible": true
+  },
+  "crashRecovery": {
+    "writerSignal": "SIGKILL",
+    "partialDocumentVisible": false,
+    "integrityCheck": "ok",
+    "searchAfterCrash": true
+  }
+}

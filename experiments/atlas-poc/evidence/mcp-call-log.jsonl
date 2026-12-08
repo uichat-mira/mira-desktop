@@ -1,0 +1,6 @@
+{"step":"initialize","server":{"name":"atlas-poc","version":"0.1.0"},"capabilities":{"tools":{"listChanged":true}}}
+{"step":"tools/list","tools":["atlas_list","atlas_search","atlas_read"]}
+{"step":"tools/call atlas_list","collections":["mixed-product","en-api","zh-ops"]}
+{"step":"tools/call atlas_search","scope":{"type":"collections","collectionIds":["zh-ops"]},"resultCount":3,"topDocument":"zh-ops-backup","providerRequests":1,"cacheHits":0,"generationCalls":0,"rerank":{"configured":false,"status":"not_configured"}}
+{"step":"tools/call atlas_read chunk","documentId":"zh-ops-backup","chunk":{"id":"zh-ops-backup#c1","ordinal":1,"startOffset":50,"endOffset":107,"text":"备份文件在本地保留 14 天，超过保留期的文件由清理脚本自动删除。恢复演练每月进行一次，演练结果记录在运维台账中。"}}
+{"step":"tools/call atlas_read bounds","maxChars":40,"contentLength":40,"truncated":true}
