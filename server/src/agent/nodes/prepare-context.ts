@@ -408,6 +408,7 @@ const resolveAgentToolModelHint = () => {
 export const prepareContextNode = async (
   state: AgentNodeState,
   emit?: EmitAgentExecutionNode,
+  resolutionBudget?: import("@/harness/candidates-core/capability-resolution.js").CapabilityResolutionBudget,
 ): Promise<Partial<AgentNodeState>> => {
   await emitStepNode(emit, {
     runId: state.runId,
@@ -434,6 +435,7 @@ export const prepareContextNode = async (
     query: buildToolGroupBiasedQuery(query, requestedToolGroups),
     config: state.intentConfig,
     modelHint: state.mainModelHint ?? resolveAgentToolModelHint(),
+    resolutionBudget,
   });
   const requestedToolGroupsWithAvailability = resolveRequestedToolGroupAvailability(
     requestedToolGroups,

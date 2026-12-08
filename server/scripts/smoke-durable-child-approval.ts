@@ -31,12 +31,13 @@ import type { NativeLoopConnection } from "../src/agent/native-loop/engine";
 import type { DurableApprovalIdentity } from "../src/agent/durable-runtime/approval-gate";
 
 async function main() {
-  const [phase, name, mode = "real"] = process.argv.slice(2);
+  const [phase, name, mode = "real", budgetMode] = process.argv.slice(2);
+  assert.ok(budgetMode === undefined || budgetMode === "budget");
   assert.equal(process.version,"v26.13.1");
-  assert.ok(["start","approve","crash","recover","deny","create-crash","submit-crash","recover-create"].includes(phase));
+  assert.ok(["start","approve","crash","recover","deny","create-crash","submit-crash","recover-create","cancel"].includes(phase));
   assert.ok(name && name === path.basename(name) && name !== "." && name !== "..");
   assert.ok(mode === "real" || mode === "faux");
-  assert.ok(mode === "faux" || phase === "start" || phase === "approve" || phase === "deny");
+  assert.ok(mode === "faux" || phase === "start" || phase === "approve" || phase === "deny" || phase === "cancel");
   const root = getTestArtifactDir("durable-child-approval",name);
   const workspace = path.join(root,"workspace");
   const filename = "note.txt";
@@ -82,7 +83,7 @@ async function main() {
   if(start)agentRunStore.update(run.id,{status:"running"});
   const lease=startAgentRunControlLease(run.id);
   const input={...run.runtimeInput,runId:run.id,threadId:run.threadId,userId:run.userId,goal:run.goal,runControlLeaseId:lease.leaseId};
-  const options={storageRoot:path.join(root,"durable"),maxTurns:8,child:true,approval:start?"start" as const:"resume" as const};
+  const options={storageRoot:path.join(root,"durable"),maxTurns:8,child:true,approval:start?"start" as const:"resume" as const,...(budgetMode?{budget:{maxRequests:8,maxWallMs:240_000}}:{})};
   const timer=setTimeout(()=>{console.error("Approval fixture deadline");process.exit(2)},90000);
   const faux=fauxProvider({provider:"fixture-llm"}),child=fauxProvider({provider:"fixture-agentTask"}),models=createModels();
   models.setProvider(faux.provider);models.setProvider(child.provider);
@@ -152,7 +153,8 @@ async function main() {
     if(phase!=="recover"){
       assert.equal(fs.readFileSync(note,"utf8"),oldText+"\n");assert.deepEqual(await handle.pending(),[previous.approval]);
       await assert.rejects(handle.decide(2,identity,true));assert.equal(await handle.decide(1,{...identity,inputHash:"wrong"},true),"not_pending");
-      delivered=await handle.decide(1,identity,phase!=="deny");assert.equal(delivered,"delivered");
+      if(phase==="cancel")await handle.cancel();
+      else {delivered=await handle.decide(1,identity,phase!=="deny");assert.equal(delivered,"delivered");}
       assert.notEqual(await handle.decide(1,identity,true),"delivered");
     }
     let finished=false;
@@ -182,10 +184,26 @@ async function main() {
       assert.equal(result.evidence.toolExecutions.length,0);assert.equal(result.evidence.observations.length,1);assert.ok(match&&!match.isError);
     }else if(phase==="recover"){
       assert.equal(attemptCount,1);assert.equal(effectCount,1);assert.equal(fs.readFileSync(note,"utf8"),newText+"\n");assert.notEqual(result.status,"answered");
-      assert.ok(results.some(m=>m.isError&&(m.details as {status?:string}|undefined)?.status==="uncertain"));
-    }else if(phase==="deny"){assert.equal(attemptCount,0);assert.equal(effectCount,0);assert.equal(fs.readFileSync(note,"utf8"),oldText+"\n");}
+      // The parent may be natively aborted when its owned Child is stopped.
+      // Verify the exact interrupted Child ToolTask, not a synthesized parent detail.
+      assert.equal(result.status,"blocked");assert.equal(result.effectsUncertain,true);
+      assert.ok(results.some(m=>m.toolName==="delegate_task"&&m.isError));
+      assert.ok(result.accounting.perConversation.some(c=>c.conversationId===identity.conversationId&&c.calls.some(call=>
+        call.taskId===identity.taskId&&call.callId===identity.nativeCallId&&call.toolId==="edit"&&
+        call.isError&&call.effectsUncertain&&call.diagnostics.includes("interrupted"))));
+
+    }else if(phase==="deny"||phase==="cancel"){if(phase==="cancel")assert.equal(result.status,"cancelled");assert.equal(attemptCount,0);assert.equal(effectCount,0);assert.equal(fs.readFileSync(note,"utf8"),oldText+"\n");}
+    if(budgetMode){
+      assert.ok(result.budget);
+      assert.equal(result.requests,result.budget.admissions.length);
+      assert.ok(result.requests<=8);
+      const nativeTokens=Object.values(result.usage.models).reduce((n,u)=>n+u.totalTokens,0);
+      const receiptTokens=result.accounting.perConversation.flatMap(c=>c.responses).reduce((n,r)=>n+(r.reportedTokens??0),0);
+      assert.equal(nativeTokens,receiptTokens);
+      if(phase==="cancel")assert.equal(result.budget.stop,"cancelled");
+    }
     const report={pass:true,phase,pid:process.pid,startPid:previous.pid,node:process.version,mode,runId:run.id,submissionId:handle.submissionId,
-      conversationId:handle.conversationId,identity,delivered,attemptCount,effectCount,status:result.status,unexpectedApprovalsDenied:unexpected.length,answer:result.answer,usage:result.usage,evidence:result.evidence,results};
+      conversationId:handle.conversationId,identity,delivered,attemptCount,effectCount,status:result.status,requests:result.requests,budget:result.budget,unexpectedApprovalsDenied:unexpected.length,answer:result.answer,usage:result.usage,evidence:result.evidence,results};
     fs.writeFileSync(path.join(root,phase+".json"),JSON.stringify(report,null,2),{mode:0o600});
     console.log(JSON.stringify({...report,evidence:result.evidence.toolExecutions.map(e=>({toolId:e.toolId,toolCallId:e.toolCallId,inputHash:e.inputHash,invocationId:e.invocationId,status:e.status})),results:results.map(r=>({isError:r.isError,details:r.details})),answer:result.answer}));
   }finally{clearTimeout(timer);await handle.close();finishAgentRunControl(run.id,lease.leaseId);resetDatabaseClients();clearHarnessRegistry();}

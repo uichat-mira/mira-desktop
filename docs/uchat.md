@@ -107,7 +107,11 @@ data
 
 Durable 聊天的持久 AgentRun 所有权阻止同线程未结算任务被新请求覆盖。GET `/agent/runs/:runId/events` 仍是只读订阅；本地已认证用户在订阅不可用时可以 POST `/agent/runs/:runId/recover`，重新打开原有原生 Submission。校验原 Run、Thread、账号、assistant message 与 user parent 的身份；原生层复核原请求、模型、预算、能力范围及 driver lock。重新挂接失败不创建新任务、不删除或重写原历史、不伪造终态。候选开发态已接入该恢复入口；尚未切换默认入口。新消息显式保存 lineage。无需为此前无真实用户的旧候选记录增加兼容迁移。
 
-已验证同进程关闭 native handle 后清除应用内存 Run 缓存、恢复原审批、准确执行一次并持久化终态；此前独立进程真实模型审批烟测是原生层证据。完整后端进程重启 + HTTP + Electron 联合恢复尚未验收。多模态、知识库、Mobile/远程合同、触界本地授权及配置模型兼容仍须完成验证。
+AGT-089：应用 Run 与 assistant 占位绑定通过同一个 SQLite 事务提交；绑定失败则一起回滚，原生驱动尚未启动。开始失败或显式恢复时，在 driver lock 内使用原生 `submissionByRequest` 核实原输入是否准入。仅成功查询证明未准入且应用仍是原始空占位时，以应用层 `durable_not_admitted` 失败或已确认取消结算；不制造原生终态。查询失败、锁竞争、已观察历史矛盾或持久化失败均保留保护。原生已终结且任务树已空闲时直接从持久 Submission、Entry、Task receipts 和预算恢复结算，不重新准备能力、不重复生成。应用结算持久化失败时清除旧内存缓存，保留数据库准入，允许恢复同一 Run。晚到取消不能把已完成的原生结果重标为取消。
+
+Durable 准备阶段使用现有确定性能力匹配预算（maxSemanticCalls=0），模型语义选择归入原生 Main 请求；既有默认执行器不受影响。模型配置备份导入与数据库初始化使用相同的受管 Task/AgentTask 参数，避免未发生实际配置变更却在重启时触发模型身份漂移；真实配置变更仍拒绝恢复。
+
+验收证据分层：同进程 transport 与数据库故障注入回归、真实 Native Main/Child 跨进程批准/取消与预算/用量、独立 Server 进程实际 HTTP/SSE 恢复（loopback model fixture）。后者经原账号恢复原审批、异账号拒绝、只读订阅拒绝未附着任务、批准一次/取消零副作用并读取原消息终态。完整真实模型 + Electron 联合纵切仍属于 094/087；候选不切默认。多模态、知识库、Mobile/远程合同、触界本地授权及配置模型兼容仍须完成验证.
 
 ### Durable Activity 候选表达（AGT-086）
 

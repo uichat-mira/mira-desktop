@@ -27,6 +27,7 @@ export const matchToolCandidatesByEmbedding = async (input: {
   config?: AgentIntentEmbeddingConfig;
   modelHint?: string;
   editFacade?: import("@/harness/edit-facade.js").WorkspaceEditFacade;
+  resolutionBudget?: import("@/harness/candidates-core/capability-resolution.js").CapabilityResolutionBudget;
 }): Promise<ToolIntentResult> => {
   const eligibleExternalToolIds = resolveAgentEligibleExternalMcpCapabilities().map(
     (definition) => definition.id,
@@ -40,6 +41,7 @@ export const matchToolCandidatesByEmbedding = async (input: {
     allowedExternalToolIds: eligibleExternalToolIds,
     modelHint: input.modelHint,
     editFacade: input.editFacade,
+    resolutionBudget: input.resolutionBudget,
   });
   const topK = Math.max(1, input.config?.topK ?? 10);
   const topCandidates: ToolIntentCandidate[] = (candidateResolution.toolCandidates ?? [])

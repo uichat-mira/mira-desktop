@@ -1,5 +1,5 @@
 import type { Models, Message } from "pi-ai-durable";
-import { createRegistry, section, type ModelRef } from "@earendil-works/pi-durable";
+import { createRegistry, section, type ModelRef, type Cursor } from "@earendil-works/pi-durable";
 import { durableSkillDiscovery, preparedSkillContext, hasPreparedSkillFlow, resolveDurableSkill } from "./skill";
 import { createDurableBudget, nativeRunAccounting, DurableBudgetDoc, type DurableBudgetLimits } from "./budget";
 import { openPublicEvents, type DurablePublicSink } from "./public-events";
@@ -15,6 +15,7 @@ import { getEvidencePayload } from "../evidence";
 import { projectConfiguredNativeContext } from "../native-loop/configured-context";
 import { resolveDurableMainModel } from "./configured-model";
 import { openDurableCandidate } from "./session";
+import { DurableNotAdmittedError } from "./admission";
 import { createDurableGovernance, isUncertainToolResult } from "./governance";
 import { listDurableApprovals, resolveDurableApproval, type DurableApprovalIdentity } from "./approval-gate";
 import { getToolImplementation } from "@/harness/registry";
@@ -22,6 +23,11 @@ import { createInvocationInputHash } from "../approval-fingerprint";
 import type { JsonValue } from "@earendil-works/chord/json";
 
 type Binding = ReturnType<typeof resolveDurableMainModel>;
+// Do not spend provider calls outside the native generation budget. Existing
+// deterministic disclosure keeps the eligible metadata discoverable; the Main
+// model can request a schema in its ordinary governed native round.
+const prepareDurableContext = (state: AgentNodeState, emit?: AgentGraphInput["onExecutionNode"]) =>
+  basePrepareContextNode(state, emit, { maxSemanticCalls: 0 });
 type CandidateOptions = {
   storageRoot: string;
   maxTurns: number;
@@ -34,7 +40,7 @@ type CandidateOptions = {
 
 export async function runConfiguredDurableMain(input: AgentGraphInput, options: CandidateOptions) {
   const binding = resolveDurableMainModel(options.child);
-  return runPreparedDurableMain(input, options, binding, basePrepareContextNode);
+  return runPreparedDurableMain(input, options, binding, prepareDurableContext);
 }
 
 /** Explicit candidate only. Prepared-state and transport seams allow T2 to
@@ -51,7 +57,7 @@ export async function openPreparedDurableMain(
   const signal = getAgentRunSignal(input.runId, input.runControlLeaseId);
   const recoverCancelled=Boolean(options.budget&&options.approval==="resume"&&run?.status==="cancelled");
   if (!run?.runtimeInput || (run.status !== "running"&&!recoverCancelled) || run.threadId !== input.threadId || run.userId !== input.userId ||
-      !input.runControlLeaseId || !signal || signal.aborted ||
+      !input.runControlLeaseId || !signal || (signal.aborted && options.approval !== "start") ||
       getAgentRuntimeCheckpoint(run.runtimeInput) ||
       run.pendingApproval || run.pendingToolCall || run.approvedInvocations?.length ||
       input.pendingToolCall || input.approvedInvocations?.length || input.policyDecision) {
@@ -100,11 +106,24 @@ export async function openPreparedDurableMain(
     void abortOperation.catch(()=>{ /* propagated by wait/close */ });
   };
   try {
+    // Check the native admission before preparation (which can call a model)
+    // or budget/scope reconstruction. No other driver can submit while this
+    // session owns the lock. Never infer absence from a failed lookup.
+    const original = options.approval === "resume"
+      ? await conversation.commit(tx => tx.submissionByRequest(conversation.id, input.runId), ctx)
+      : undefined;
+    if (options.approval === "resume" && !original) throw new DurableNotAdmittedError();
+    if (options.approval === "start" && signal.aborted) throw new Error("Run cancelled before admission.");
     const entries = (await conversation.context(ctx)).entries;
     if(budget)await budget.attach(session.harness,conversation,ctx,options.approval==="resume");
     else if(await session.harness.snapshot(DurableBudgetDoc,ctx))throw Error("Durable budget binding missing on resume.");
     const persistedBudget=await budget?.state();
-    const terminalResume=Boolean(options.approval==="resume"&&budget&&(
+    // A terminal native receipt needs no capability or Skill reconstruction
+    // when its owned task tree is already idle. It survives app projection
+    // failure or process death between native settlement and app settlement.
+    const settledResume=Boolean(original&&(original.status==="done"||original.status==="unanswered")&&
+      (await session.harness.inspect(ctx)).tasks.length===0);
+    const terminalResume=settledResume||Boolean(options.approval==="resume"&&budget&&(
       recoverCancelled||persistedBudget?.stop||
       (persistedBudget?.deadlineAt!=null&&Date.now()>=persistedBudget.deadlineAt)));
     if(terminalResume){
@@ -115,13 +134,14 @@ export async function openPreparedDurableMain(
       if(!manifest||manifest.requestHash!==requestHash||manifest.maxTurns!==options.maxTurns||
         manifest.childModelHash!==(options.child?createInvocationInputHash(binding.childModel!):undefined)||
         Boolean(manifest.skills)!==Boolean(options.skills))throw Error("Durable approval scope or request binding mismatch.");
-      const original=await conversation.commit(tx=>tx.submissionByRequest(conversation.id,input.runId),ctx);
       const handle=original&&await session.harness.submission(original.id,ctx);
       if(!handle)throw Error("Original Durable submission cannot be reopened.");
       submission=handle;
       await attachPublicEvents();
-      if(recoverCancelled){cancelled=true;await budget!.stop("cancelled");}
-      else await budget!.arm();
+      if(!settledResume){
+        if(recoverCancelled){cancelled=true;await budget!.stop("cancelled");}
+        else await budget!.arm();
+      }
     }else{
       Object.assign(state, await prepare(state, input.onExecutionNode));
       if (!state.toolExposure || state.errorMessage || state.pendingApproval || state.pendingToolCall) {
@@ -182,7 +202,6 @@ export async function openPreparedDurableMain(
       governance.registry.install(activeGovernance.extension);
       if (entries.some(isUncertainToolResult)) activeGovernance.stop();
       if(delegation)await delegation.restore(session.harness,conversation.id,ctx);
-      const original = await conversation.commit(tx => tx.submissionByRequest(conversation.id, input.runId), ctx);
       if (!original) throw new Error("Original Durable submission is missing.");
       const handle = await session.harness.submission(original.id, ctx);
       if (!handle) throw new Error("Original Durable submission cannot be reopened.");
@@ -244,8 +263,24 @@ export async function openPreparedDurableMain(
       .filter(block => block.type === "text").map(block => block.text).join("\n") ?? "";
     const accounting=await nativeRunAccounting(session.harness,ctx,budgetState?.admissions.length);
     const uncertain=Boolean((options.approval||options.child)&&entries.some(isUncertainToolResult))||accounting.effectsUncertain;
+    // Native ToolTask terminal receipts retain the tool's termination
+    // decision even after the in-memory governance extension is gone.
+    const nativeStopped=await session.harness.commit(async tx=>{
+      let cursor:Cursor|undefined;
+      do{
+        const page=await tx.scanTasks({conversationId:conversation.id,kind:"pi.tool",status:"terminal"},128,cursor);
+        if(page.items.some(task=>{
+          if(task.state.status!=="terminal"||task.state.outcome.status!=="completed")return false;
+          const result=task.state.outcome.result as {control?:{terminate?:boolean}}|null;
+          return result?.control?.terminate===true;
+        }))return true;
+        cursor=page.next;
+      }while(cursor!==undefined);
+      return false;
+    },ctx);
+    const wasCancelled=budget?budgetState?.stop==="cancelled":settlement.status!=="done"&&(signal.aborted||cancelled);
     const outcome = {
-      status: signal.aborted || cancelled || budgetState?.stop==="cancelled" ? "cancelled" as const : budgetState?.stop ? "budget_exhausted" as const : uncertain || activeGovernance?.stopped() ? "blocked" as const :
+      status: wasCancelled ? "cancelled" as const : budgetState?.stop ? "budget_exhausted" as const : uncertain || nativeStopped || activeGovernance?.stopped() ? "blocked" as const :
         settlement.status === "done" && answer.trim() ? "answered" as const : "unanswered" as const,
       answer: uncertain
         ? "Tool execution was interrupted; its external effects are uncertain. Reconcile before retrying." : answer,
@@ -276,7 +311,15 @@ export async function openPreparedDurableMain(
       wait, close,
     };
   } catch (error) {
+    // A failed preparation or submit acknowledgement is not itself proof
+    // that the input was never admitted. Query while the driver lock is held.
+    let absent = false;
+    if(options.approval==="start"){
+      try{absent=!(await conversation.commit(tx=>tx.submissionByRequest(conversation.id,input.runId),ctx));}
+      catch{/* unknown native state retains the original failure */}
+    }
     await close();
+    if(absent)throw new DurableNotAdmittedError();
     throw error;
   }
 }
@@ -290,5 +333,5 @@ export async function runPreparedDurableMain(
 }
 
 export function openConfiguredDurableApprovalMain(input:AgentGraphInput, options:CandidateOptions & {approval:"start"|"resume"}) {
-  return openPreparedDurableMain(input,options,resolveDurableMainModel(options.child),basePrepareContextNode);
+  return openPreparedDurableMain(input,options,resolveDurableMainModel(options.child),prepareDurableContext);
 }
