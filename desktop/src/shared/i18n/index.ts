@@ -19,6 +19,8 @@ import jianXingZh from "@/features/Settings/pages/MicroApps/JianXing/i18n/zh-CN"
 import jianXingEn from "@/features/Settings/pages/MicroApps/JianXing/i18n/en-US";
 import integrationsZh from "@/features/Settings/pages/Integrations/i18n/zh-CN";
 import integrationsEn from "@/features/Settings/pages/Integrations/i18n/en-US";
+import atlasZh from "@/features/Atlas/i18n/zh-CN";
+import atlasEn from "@/features/Atlas/i18n/en-US";
 
 /* ── App & shared UI i18n shards ──────────────────────────── */
 import appZh from "@/app/i18n/zh-CN";
@@ -70,6 +72,7 @@ const shards = {
     skillsZh,
     jianXingZh,
     integrationsZh,
+    atlasZh,
     appZh,
     uiZh,
   ],
@@ -81,6 +84,7 @@ const shards = {
     skillsEn,
     jianXingEn,
     integrationsEn,
+    atlasEn,
     appEn,
     uiEn,
   ],

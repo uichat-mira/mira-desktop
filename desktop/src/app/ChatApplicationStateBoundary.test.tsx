@@ -141,6 +141,7 @@ test("production routes place home, chat, and settings below one application sta
       "remote-access",
       "cloud-account",
       "knowledge-base",
+      "atlas",
       "evaluation",
       "about",
       "extensions",

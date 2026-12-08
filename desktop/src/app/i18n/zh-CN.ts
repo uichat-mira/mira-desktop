@@ -67,6 +67,10 @@ const app = {
           name: "知识库",
           description: "管理本地文档与索引，为对话提供检索依据。"
         },
+        atlas: {
+          name: "知屿",
+          description: "组织本地资料并开放知识检索；旧知识库保持独立可用。"
+        },
         github: {
           name: "GitHub",
           description: "连接 GitHub，管理项目访问与仓库协作。"

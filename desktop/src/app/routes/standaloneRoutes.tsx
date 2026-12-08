@@ -16,6 +16,7 @@ import EvaluationNew from "@/features/Evaluation/New";
 import RemoteAccessSettings from "@/features/RemoteAccess/index";
 import CloudAccountPage from "@/features/CloudAccount/index";
 import SkillsPage from "@/features/Skills/index";
+import AtlasWorkbench from "@/features/Atlas/index";
 
 export const standaloneRoutes = [
   {
@@ -36,6 +37,11 @@ export const standaloneRoutes = [
       { path: "add", element: <KnowledgeBaseAddWizard /> },
       { path: "detail", element: <KnowledgeBaseDetail /> },
     ],
+  },
+  {
+    path: "atlas",
+    element: <StandaloneWorkspace />,
+    children: [{ index: true, element: <AtlasWorkbench /> }],
   },
   {
     path: "evaluation",
