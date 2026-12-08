@@ -638,7 +638,7 @@ export const registerProxyProviderChatRoutes = async (
           const latest=persistVisibleUserMessage({threadId,userId:authUser.id,userMessageId:request.body.messageId,messages});
           const started=startDurableChat({threadId,userId:authUser.id,assistantMessageId:crypto.randomUUID(),parentId:latest.latestUserMessageId,
             goalText:latest.latestUserMessage.content.trim(),runtimeInput:{messages:runtimeMessages,requestContextMessages,params:roleLlmParams,
-              workspaceRoot,requestedToolGroupIds:request.body.requestedToolGroupIds}});
+              workspaceRoot,requestedToolGroupIds:request.body.requestedToolGroupIds}},undefined,request.headers.authorization!.slice(7));
           prepareEventStreamReply(reply);
           return reply.send(started.stream);
         }

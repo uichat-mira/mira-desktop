@@ -149,7 +149,7 @@ const registerAgentRoutes: FastifyPluginAsync = async (app: FastifyInstance) => 
       !verifyLocalBrowserProfileToken(request.headers.authorization.slice(7)))throw notFound("Agent run not found");
     const run=verifyRunOwnership(getAgentRunById((request.params as AgentRouteParams).runId),request.authUser.id);
     if(!run||!isDurableChatRun(run))throw notFound("Agent run not found");
-    const stream=await recoverDurableChat(run,request.authUser.id);
+    const stream=await recoverDurableChat(run,request.authUser.id,undefined,request.headers.authorization.slice(7));
     prepareEventStreamReply(reply);
     return reply.send(stream);
   }));
@@ -181,7 +181,7 @@ const registerAgentRoutes: FastifyPluginAsync = async (app: FastifyInstance) => 
 
       if(isDurableChatRun(visibleRun)){
         if(request.remoteDevice||request.cloudRemoteCaller||!request.headers.authorization?.startsWith("Bearer ")||!verifyLocalBrowserProfileToken(request.headers.authorization.slice(7)))throw unauthorized("Candidate approval requires local login");
-        return success(await decideDurableChat(visibleRun,authUser.id,request.body?.approvalId,true));
+        return success(await decideDurableChat(visibleRun,authUser.id,request.body?.approvalId,true,request.headers.authorization.slice(7)));
       }
       if (!visibleRun.pendingApproval) {
         return success(visibleRun);

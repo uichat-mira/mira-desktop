@@ -1,3 +1,4 @@
+import { captureLocalChujieAuthority } from "@/services/chujie-observation.service";
 import {
   configure, defineTool, section, SubmissionSettled, ToolResultEntry,
   type ModelRef, type EntryRecord, type Cursor, type Harness, type ConversationId, type TaskId, type EntryId, type Tx,
@@ -50,8 +51,10 @@ export function createDurableDelegation(input: {
   parentAllows?: (id:string)=>boolean;
 }) {
   const { parent, registry } = input;
+  const withAuthority=captureLocalChujieAuthority();
   const live = new Map<number, {state: AgentNodeState; governance: ReturnType<typeof createDurableGovernance>}>();
   function childState(task:GenericTaskSpec, ownerTask:TaskId, scope?:Scope, entries:EntryRecord[] = []) {
+    return withAuthority(()=>{
     const view=resolveGenericChildCapabilityView({
       delegatedAuthorityToolIds:parent.toolExposure?.eligibleTools ?? [],
       parentVisibleToolIds:parent.toolExposure?.exposedTools,
@@ -80,10 +83,12 @@ export function createDurableDelegation(input: {
       skillScope:input.catalog?.scope,
       budget:input.budget,
       fingerprints:scope?.fingerprints,
+      browserAuthority:withAuthority,
       parentAllows:name=>Boolean(parent.toolExposure?.eligibleTools?.includes(name))&&(input.parentAllows?.(name)??true),
     });
     if(entries.some(isUncertainToolResult))governance.stop();
     return {state,governance};
+    });
   }
   async function restore(harness:Harness,root:ConversationId,context:Context) {
     const snapshots=await harness.commit(async tx=>{

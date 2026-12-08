@@ -1,3 +1,6 @@
+import { initializeExternalMcpDatabase,createExternalMcpServer,connectExternalMcpServer,discoverExternalMcpServer,updateExternalMcpAccess,clearExternalMcpServers } from "@/mcp/external";
+import { externalMcpModelName } from "@/mcp/external-tool-adapter";
+import { getToolImplementation } from "@/harness/registry";
 import { createPublicMessageProjection, parseDurablePublicFrame, publicMessageParts, reducePublicFrame } from "@ui-chat-mira/core/durable-events";
 import { assistantDurablePublicChunk } from "@/services/chat-stream-events";
 import fs from "node:fs";
@@ -1132,4 +1135,45 @@ test.each(["prepare-failure","cancel","settlement-write-failure"] as const)("nat
     getSqlite().exec("DROP TRIGGER IF EXISTS reject_settlement");
     if(prior===undefined)delete process.env.MIRA_DEBUG_DURABLE_CHAT;else process.env.MIRA_DEBUG_DURABLE_CHAT=prior;
   }
+},20000);
+
+
+test("Child native search and actual stdio call stay inside parent's MCP authority",async()=>{
+  initializeExternalMcpDatabase();
+  const ids=["child-allowed","child-forbidden"];
+  const markers=ids.map(id=>path.join(root,id+".calls"));
+  try{
+    for(let i=0;i<ids.length;i++){
+      const s=createExternalMcpServer({id:ids[i],displayName:ids[i],transport:{kind:"stdio",command:process.execPath,
+        args:[path.resolve("src/test-support/mcp-stdio-fixture.cjs"),"normal",markers[i]]},disclaimerAccepted:true});
+      await connectExternalMcpServer(s.id);await discoverExternalMcpServer(s.id);updateExternalMcpAccess(s.id,{agentEnabled:true});
+    }
+    const [allowed,forbidden]=ids.map(id=>"mcp:"+id+":tool:health_check");
+    const [allowedName,forbiddenName]=[allowed,forbidden].map(externalMcpModelName);
+    const d=getToolImplementation(allowed)!.definition;
+    const view:AgentToolExposureState={eligibleTools:[allowed],exposedTools:[],toolMeta:[{
+      toolId:d.id,title:d.title,description:d.description,domain:d.domain,source:d.source,capabilities:d.capabilities
+    }]};
+    const f=await fixture(view,[turn(call("parent","delegate_task",{goal:"Check allowed fixture",acceptanceCriteria:["Actual healthy result"]})),fauxAssistantMessage("Checked.")],[
+      turn(call("search","tool_search",{query:"health check fixture"})),
+      ctx=>{
+        const visible=ctx.messages.flatMap(m=>m.role==="system"?m.toolsAdded??[]:[]).map(t=>t.name);
+        expect(visible).toContain(allowedName);expect(visible).not.toContain(forbiddenName);
+        return turn(call("forged",forbiddenName,{}),call("allowed",allowedName,{}));
+      },
+      fauxAssistantMessage("Healthy.")
+    ],"start");
+    const h=f.handle;
+    try{
+      const p=await pendingChild(h);expect(p.identity.toolId).toBe(allowed);
+      expect(fs.existsSync(markers[0])).toBe(false);
+      expect(fs.existsSync(markers[1])).toBe(false);
+      expect(await h.decide(1,p.identity,true)).toBe("delivered");
+      const r=await h.wait();
+      expect(r.status).toBe("answered");
+      expect(fs.readFileSync(markers[0],"utf8")).toBe("call\n");
+      expect(fs.existsSync(markers[1])).toBe(false);
+      expect(results(r.entries)[0].details).toMatchObject({status:"returned",evidence:[{toolId:allowed,nativeCallId:"allowed"}]});
+    }finally{await h.close();finishAgentRunControl(f.owner.id,f.lease.leaseId);}
+  }finally{clearExternalMcpServers();}
 },20000);

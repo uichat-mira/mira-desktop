@@ -30,6 +30,7 @@ export type ToolInvocationFailureCode =
   | "policy_denied"
   | "schema_invalid"
   | "workspace_escape"
+  | "chujie_outcome_uncertain"
   | "external_mcp_outcome_uncertain"
   | "tool_runtime_failed"
   | "command_exit_nonzero"

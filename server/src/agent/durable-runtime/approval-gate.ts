@@ -25,11 +25,13 @@ export type DurableApprovalIdentity = {
   userId: number; threadId: string; runId: string; taskId: TaskId; conversationId: ConversationId;
   nativeCallId: string; approvalId: string; frozenCallId: string; toolId: string; inputHash: string;
 };
+import { currentChujieProfileBinding } from "@/services/chujie-observation.service";
 import { externalMcpBindingFingerprint } from "@/mcp/external";
 const definitionHash = (name: string) => {
   const d = getToolImplementation(name)?.definition;
-  const binding=d?.source==="external"?externalMcpBindingFingerprint(name):undefined;
-  return d && (d.source!=="external" || binding) && createInvocationInputHash({ id: d.id, source: d.source, domain: d.domain, capabilities: d.capabilities, inputSchema: d.inputSchema,...(binding?{binding}:{}) });
+  const browser=name==="chujie_look"||name==="chujie_act";
+  const binding=d?.source==="external"?externalMcpBindingFingerprint(name):browser?currentChujieProfileBinding():undefined;
+  return d && ((d.source!=="external"&&!browser) || binding) && createInvocationInputHash({ id: d.id, source: d.source, domain: d.domain, capabilities: d.capabilities, inputSchema: d.inputSchema,...(binding?{binding}:{}) });
 };
 function freshState(state: AgentNodeState, frozen: PendingToolCall): AgentNodeState {
   return { ...state, pendingToolCall: frozen, pendingApproval: undefined, approvedInvocations: [], policyDecision: undefined, errorMessage: undefined };

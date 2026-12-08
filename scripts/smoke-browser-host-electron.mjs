@@ -10,6 +10,7 @@ import { fileURLToPath } from "node:url";
 const args = new Set(process.argv.slice(2));
 const ciIfSupported = args.has("--ci-if-supported");
 const interactOnly = args.has("--interact-only");
+const durableOnly = args.has("--durable-only");
 const profileLoginOnly = args.has("--profile-login-only");
 const supportedCiRuntime = process.env.CI === "true" && process.platform === "win32";
 
@@ -27,6 +28,7 @@ const artifactRoot = path.join(root, ".test-artifact");
 await mkdir(artifactRoot, { recursive: true });
 const userData = await mkdtemp(path.join(artifactRoot, "browser-profile-smoke-"));
 const fixtureSession = randomUUID();
+const marker="DURABLE-"+randomUUID().slice(0,12);
 const server = createServer((req, res) => {
   if (req.url === "/session-start") {
     res.writeHead(303, {"Set-Cookie":"mira_fixture_session="+fixtureSession+"; Max-Age=3600; Path=/; HttpOnly; SameSite=Lax",Location:"/session-check","Cache-Control":"no-store"});
@@ -67,10 +69,10 @@ function run(file, phase = "") {
   return new Promise((resolve, reject) => {
     const child = spawn(electronExecutable, [path.join(root, "electron", file)], {
       cwd: root,
-      env: { ...process.env, ELECTRON_ENABLE_LOGGING: "1", MIRA_BROWSER_SMOKE_USER_DATA: userData, MIRA_BROWSER_SMOKE_URL: url, MIRA_BROWSER_SMOKE_PHASE: phase, MIRA_BROWSER_SMOKE_NODE_PATH: process.execPath },
+      env: { ...process.env, ELECTRON_ENABLE_LOGGING: "1", MIRA_BROWSER_SMOKE_USER_DATA: userData, MIRA_BROWSER_SMOKE_URL: url, MIRA_BROWSER_SMOKE_PHASE: phase, MIRA_BROWSER_SMOKE_NODE_PATH: process.execPath, MIRA_BROWSER_SMOKE_MARKER: marker },
       stdio: "inherit",
     });
-    const timeout = setTimeout(() => child.kill(), 30_000);
+    const timeout = setTimeout(() => child.kill(), durableOnly ? 240_000 : 30_000);
     child.once("error", (error) => { clearTimeout(timeout); reject(error); });
     child.once("exit", (code, signal) => {
       clearTimeout(timeout);
@@ -81,6 +83,8 @@ function run(file, phase = "") {
 }
 
 try {
+  if(durableOnly){await run("browser-observation.smoke.cjs","durable");}
+  else {
   if (!interactOnly && !profileLoginOnly) {
     await run("browser-host.smoke.cjs");
     await run("browser-observation.smoke.cjs");
@@ -91,6 +95,7 @@ try {
   if (!interactOnly) {
     await run("browser-session-login.smoke.cjs","login-seed");
     await run("browser-session-login.smoke.cjs","login-verify");
+  }
   }
 } finally {
   await new Promise((resolve) => server.close(resolve));

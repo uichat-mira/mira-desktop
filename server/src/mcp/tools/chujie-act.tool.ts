@@ -27,6 +27,7 @@ export const chujieActTool: ToolImplementation = {
   },
   execute: async context => {
     const result = await interactChujie(context,context.args.tabId as string,context.args.action as ChujieAction);
+    if(result.outcome==="uncertain")throw Object.assign(new Error("Browser action outcome uncertain; observe the same tab before retrying."),{code:"chujie_outcome_uncertain",retryable:false});
     const failed = result.outcome !== "dispatched";
     return {structuredContent:result,content:[{type:"text",text:JSON.stringify(result)}],...(failed ? {isError:true}: {})};
   },

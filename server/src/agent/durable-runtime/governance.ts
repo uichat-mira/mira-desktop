@@ -4,6 +4,7 @@ import {
 } from "@earendil-works/pi-durable";
 import { createToolSearchTool, TOOL_SEARCH_TOOL_NAME } from "@earendil-works/pi-durable/tool-search";
 import { createNativeToolNameMap } from "@/mcp/external-tool-adapter";
+import { currentChujieProfileBinding, captureLocalChujieAuthority, type LocalChujieAuthorityBinding } from "@/services/chujie-observation.service";
 import { externalMcpBindingFingerprint } from "@/mcp/external";
 import { getToolImplementation } from "@/harness/registry";
 import { resolveToolRuntimeReadiness } from "@/harness/runtime-readiness";
@@ -34,8 +35,9 @@ export function isUncertainToolResult(entry: EntryRecord | undefined): boolean {
 const fingerprint=(id:string)=>{
   const d=getToolImplementation(id)?.definition;
   if(!d)return undefined;
-  const binding=d.source==="external"?externalMcpBindingFingerprint(id):undefined;
-  if(d.source==="external"&&!binding)return undefined;
+  const browser=id==="chujie_look"||id==="chujie_act";
+  const binding=d.source==="external"?externalMcpBindingFingerprint(id):browser?currentChujieProfileBinding():undefined;
+  if((d.source==="external"||browser)&&!binding)return undefined;
   return createInvocationInputHash({id:d.id,source:d.source,domain:d.domain,capabilities:d.capabilities,
     inputSchema:d.inputSchemaByExposure?.agent_intent??d.inputSchema,binding:binding??null});
 };
@@ -58,18 +60,20 @@ export function createDurableGovernance(state: AgentNodeState, emit?: EmitAgentE
   sections?: readonly PromptSection[];
   budget?: DurableBudget;
   fingerprints?: Record<string,string>;
+  browserAuthority?:LocalChujieAuthorityBinding;
 } = {}) {
+  const withAuthority=options.browserAuthority??captureLocalChujieAuthority();
   const guardUncertain = durableApproval || Boolean(options.parentAllows || options.delegation);
   let stopped = false;
   const names=createNativeToolNameMap([...(state.toolExposure?.toolMeta??[]).map(m=>m.toolId),...(options.delegation?[options.delegation.name]:[])]);
-  const fingerprints=options.fingerprints??nativeToolScopeFingerprints(state);
+  const fingerprints=options.fingerprints??withAuthority(()=>nativeToolScopeFingerprints(state));
   // On resume, the initial non-deferred set is immutable. Pi owns all
   // subsequent loads through the persisted modelTools filter.
   const initial=new Set(initialOffered??state.toolExposure?.exposedTools??[]);
   for(const id of [...initial])if(getToolImplementation(id)?.definition.source==="external")initial.delete(id);
   const canonicalId=(name:string)=>names.id(name);
   const revoked=new Set<string>();
-  const allowed = (name: string) => {
+  const allowed = (name: string) => withAuthority(()=>{
     if(revoked.has(name))return false;
     if (options.parentAllows && !options.parentAllows(name)) return false;
     if (options.delegation?.name === name) return true;
@@ -81,7 +85,7 @@ export function createDurableGovernance(state: AgentNodeState, emit?: EmitAgentE
       resolveToolRuntimeReadiness(name).state !== "unavailable");
     if(!eligible)revoked.add(name);
     return eligible;
-  };
+  });
   const blocked = () => {
     const run = agentRunStore.get(state.runId);
     return stopped || isAgentRunCancellationRequested(state.runId, state.runControlLeaseId) ||
@@ -135,6 +139,7 @@ export function createDurableGovernance(state: AgentNodeState, emit?: EmitAgentE
     }),
     hook(ToolTask, {
       async beforeTool(call, api, context) {
+        return withAuthority(async()=>{
         const id=canonicalId(call.name);
         const discovery=call.name===TOOL_SEARCH_TOOL_NAME;
         if (blocked() || (!discovery && (!id || !allowed(id)))) return { block: "Tool is unavailable in the current governed scope." };
@@ -166,6 +171,7 @@ export function createDurableGovernance(state: AgentNodeState, emit?: EmitAgentE
           }
         }
         return undefined;
+        });
       },
       afterTool(call, result, api) {
         if (guardUncertain && result.diagnostics?.some(d => (d.code === "interrupted" || d.code === "restart_limit"))) {
@@ -193,6 +199,7 @@ export function createDurableGovernance(state: AgentNodeState, emit?: EmitAgentE
         replay: "unsafe",
         callers: ["model"],
         async execute(args, api, context) {
+          return withAuthority(async()=>{
           const skillRead: SkillReadInvocation = {scope: options.skillScope ?? new Map()};
           let result: GovernedNativeActionResult;
           if (blocked() || context.abortSignal?.aborted || !allowed(meta.toolId)) {
@@ -216,7 +223,7 @@ export function createDurableGovernance(state: AgentNodeState, emit?: EmitAgentE
             : undefined;
           const details = {
             runId: state.runId, nativeCallId: api.callId, nativeTaskId: api.taskId,
-            toolId: meta.toolId, status: execution?.failureCode==="external_mcp_outcome_uncertain"?"uncertain":result.status,
+            toolId: meta.toolId, status: (execution?.failureCode==="external_mcp_outcome_uncertain"||execution?.failureCode==="chujie_outcome_uncertain")?"uncertain":result.status,
             ...(execution?.status === "completed" && skillRead.receipt ? {skillRead: skillRead.receipt} : {}),
             ...(result.frozenCallId ? { frozenCallId: result.frozenCallId } : {}),
             ...(result.inputHash ? { inputHash: result.inputHash } : {}),
@@ -236,6 +243,7 @@ export function createDurableGovernance(state: AgentNodeState, emit?: EmitAgentE
             isError: result.status !== "completed",
             ...(result.stop ? { control: { terminate: true } } : {}),
           };
+          });
         },
       }) satisfies ToolRegistration;
     })],
