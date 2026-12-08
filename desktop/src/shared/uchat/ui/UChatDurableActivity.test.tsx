@@ -1,0 +1,119 @@
+// @vitest-environment jsdom
+import assert from "node:assert/strict";
+import { fireEvent, render, screen, within } from "@testing-library/react";
+import { afterAll, beforeAll, test } from "vitest";
+import "@/shared/i18n";
+import i18n from "@/shared/i18n";
+import { UChatDurableActivity, UChatDurableOutcome } from "./UChatDurableActivity";
+import {
+  projectActivity, nestActivity, flattenActivity,
+  type ActivityAnchor, type ChildAnchor, type RunOutcome,
+} from "./durableActivityPresentation";
+import type { ChatMessagePart } from "../core";
+
+beforeAll(async () => { await i18n.changeLanguage("en-US"); });
+afterAll(async () => { await i18n.changeLanguage("zh-CN"); });
+
+const parent: ActivityAnchor = {
+  id: "tool:3", kind: "tool", conversationId: 1, taskId: 3,
+  callId: "call-parent", toolId: "delegate_task", status: "completed",
+};
+const child: ChildAnchor = {
+  id: "child:5", kind: "child", conversationId: 5, taskId: 3,
+  parentConversationId: 1, parentTaskId: 3, status: "completed",
+};
+const read: ActivityAnchor = {
+  id: "tool:7", kind: "tool", conversationId: 5, taskId: 7,
+  parentConversationId: 1, parentTaskId: 3, callId: "call-child", toolId: "read", status: "completed", entryId: 8,
+};
+const second: ActivityAnchor = {
+  id: "tool:9", kind: "tool", conversationId: 1, taskId: 9,
+  callId: "call-main", toolId: "list", status: "completed",
+};
+const outcome: RunOutcome = {
+  id: "outcome:run", kind: "run_outcome", conversationId: 1,
+  status: "answered", answerEntryId: 12, effectsUncertain: false,
+};
+const data = (value: unknown): ChatMessagePart => ({ type: "data", name: "durable-activity", value });
+const prose = (text: string): ChatMessagePart => ({ type: "text", id: "text:" + text, text });
+const ids = (nodes: ReturnType<typeof nestActivity>) => flattenActivity(nodes).map(item => item.id);
+
+test("presentation never groups across public prose or changes native activity ordering", () => {
+  const view = projectActivity([prose("Before"), data(parent), data(child), data(read), prose("Between"),
+    data(second), data({ ...read, id: "tool:10", taskId: 10 }), prose("After"), data(outcome)]);
+  assert.deepEqual(view.segments.map(s => s.kind), ["content", "activity", "content", "activity", "content", "outcome"]);
+  const groups = view.segments.flatMap(s => s.kind === "activity" ? [s] : []);
+  assert.deepEqual(ids(nestActivity(groups[0].items)), [parent.id, child.id, read.id]);
+  assert.equal(nestActivity(groups[0].items)[1].children[0].item.id, read.id);
+  assert.deepEqual(ids(nestActivity(groups[1].items)), [second.id, "tool:10"]);
+  const interleaved = nestActivity([child, second, read]);
+  assert.equal(interleaved.length, 3);
+  assert.deepEqual(ids(interleaved), [child.id, second.id, read.id]);
+  assert.equal(interleaved[0].children.length, 0);
+});
+
+test("completed direct answer has no ornamental activity or raw settlement", () => {
+  const view = projectActivity([prose("Direct answer"), data(outcome), data({
+    id: "settlement:1", conversationId: 1, kind: "native_settlement", submissionId: 1, status: "done",
+  }), data({ ...read, raw: { reasoning: "PRIVATE" } })]);
+  assert.equal(view.hasActivity, false);
+  assert.deepEqual(view.segments.map(s => s.kind), ["content"]);
+  assert.equal(projectActivity([data({ ...outcome, status: "cancelled", answerEntryId: undefined })]).segments[0].kind, "outcome");
+});
+
+test("collaborator expands only its own contiguous tools and preserves disclosure on updates", () => {
+  const parts = [data(parent), data(child), data(read), data(second)];
+  const view = projectActivity(parts);
+  const { container, rerender } = render(<UChatDurableActivity items={[parent, child, read, second]} owners={view.childLabels} />);
+  const row = screen.getByRole("button", { name: "Collaborator 1 · Completed" });
+  assert.equal(row.getAttribute("aria-expanded"), "false");
+  assert.equal(screen.queryByText("Read file"), null);
+  fireEvent.click(row);
+  assert.equal(row.getAttribute("aria-expanded"), "true");
+  assert.ok(screen.getByText("Read file"));
+  const childRow = container.querySelector('[data-durable-activity-id="child:5"]')!;
+  assert.ok(childRow.querySelector('[data-durable-activity-id="tool:7"]'));
+  assert.equal(childRow.querySelector('[data-durable-activity-id="tool:9"]'), null);
+  const updated = { ...read, status: "failed" as const };
+  rerender(<UChatDurableActivity items={[parent, child, updated, second]} owners={view.childLabels} />);
+  assert.equal(row.getAttribute("aria-expanded"), "true");
+  assert.equal(within(container.querySelector('[data-durable-activity-id="tool:7"]') as HTMLElement).getByText("Failed").textContent, "Failed");
+  const group = screen.getByRole("button", { name: "Activity · 4" });
+  fireEvent.click(group);
+  assert.equal(group.getAttribute("aria-expanded"), "false");
+  assert.equal(screen.queryByText("Read file"), null);
+  assert.ok(screen.getByText("1 Failed"));
+});
+
+test("late child tools retain explicit owner and waiting status instead of being moved", () => {
+  const view = projectActivity([data(child), prose("Another update"), data(read)]);
+  const waiting = { ...read, status: "approval_wait" as const };
+  render(<UChatDurableActivity items={[waiting]} owners={view.childLabels} />);
+  assert.ok(screen.getByText("Collaborator 1 /"));
+  assert.ok(screen.getByText("Awaiting approval"));
+  assert.ok(screen.getByText("Read file"));
+});
+
+test("terminal failure and uncertain effects use governed status, not inferred success", () => {
+  const { rerender } = render(<UChatDurableOutcome item={{ ...outcome, status: "cancelled", effectsUncertain: true }} />);
+  assert.ok(screen.getByText("Task cancelled"));
+  assert.ok(screen.getByText("Some effects are unconfirmed"));
+  rerender(<UChatDurableOutcome item={{ ...outcome, status: "budget_exhausted" }} />);
+  assert.ok(screen.getByText("Task budget reached"));
+  assert.equal(screen.queryByText("Task completed"), null);
+});
+
+
+test("native approval resumes and cancellation remain exact status updates", () => {
+  const view = projectActivity([data(child), data(read)]);
+  const waiting = { ...read, status: "approval_wait" as const };
+  const active = { ...child, status: "started" as const };
+  const { rerender } = render(<UChatDurableActivity items={[active, waiting]} owners={view.childLabels} />);
+  assert.ok(screen.getByText("Awaiting approval"));
+  rerender(<UChatDurableActivity items={[active, { ...read, status: "approval_resumed" }]} owners={view.childLabels} />);
+  assert.ok(screen.getByText("Resumed"));
+  assert.equal(screen.queryByText("Awaiting approval"), null);
+  rerender(<UChatDurableActivity items={[{ ...child, status: "cancelled" }, { ...read, status: "cancelled" }]} owners={view.childLabels} />);
+  assert.ok(screen.getAllByText("Cancelled").length >= 1);
+  assert.equal(screen.queryByText("Completed"), null);
+});
