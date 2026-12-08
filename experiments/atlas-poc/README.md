@@ -63,7 +63,7 @@ defaults to `<repo>/.test-artifact/atlas-poc/atlas.sqlite`. Override with
 ```bash
 cd experiments/atlas-poc
 npm run typecheck   # tsc --noEmit
-npm test            # 15 tests: protocol, scope, retrieval, failure, stability
+npm test            # 24 tests: protocol, scope, retrieval, failure, stability
 npm run stability   # two clients + admin write + restart + SIGKILL writer
 npm run benchmark   # rewrites evidence/benchmark.json and benchmark-summary.md
 ```
@@ -167,4 +167,4 @@ The default benchmark is offline and never sends external requests.
 
 ### Recorded real-vector benchmark (maintainer verification)
 
-The benchmark accepts `ATLAS_BENCH_RECORDED_FILE=/absolute/path/to/recording.jsonl` instead of `ATLAS_BENCH_REAL=1`. Each JSONL batch contains `model`, `dimensions`, `latencyMs`, `source` (Cloudflare authorized connector), `texts`, and base64 Float32 little-endian `vectors`. Recordings must cover exactly the fixed synthetic chunk/query texts, and are kept in ignored `.test-artifact/atlas-poc/`. Never place secrets or user documents in the recording. This mode validates actual retrieved model vectors with the same retrieval pipeline and local timing methodology; it is **not** live inference or proof of the application's authentication path. The recorded source request counts and timings are reported separately from local benchmark timings. Live and recorded modes are mutually exclusive.
+The benchmark accepts `ATLAS_BENCH_RECORDED_FILE=/absolute/path/to/recording.jsonl` instead of `ATLAS_BENCH_REAL=1`. Each JSONL batch contains `model`, `dimensions`, `latencyMs`, `source` (Cloudflare authorized connector), `texts`, and base64 Float32 little-endian `vectors`. Recordings must cover exactly the fixed synthetic chunk/query texts. Runtime recordings stay in ignored `.test-artifact/atlas-poc/`; the two reviewed synthetic recordings are frozen in `fixtures/recordings/` for reproducibility. Run `ATLAS_BENCH_RECORDED_FILE="$PWD/fixtures/recordings/bge-m3.jsonl" npm run benchmark` (or bge-small-en.jsonl). Never place secrets or user documents in the recording. This mode validates actual retrieved model vectors with the same retrieval pipeline and local timing methodology; it is **not** live inference or proof of the application's authentication path. The recorded source request counts and timings are reported separately from local benchmark timings. Live and recorded modes are mutually exclusive.

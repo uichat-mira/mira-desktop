@@ -14,9 +14,7 @@ related:
 
 # ATLAS-01 独立 MCP 检索技术验证报告
 
-状态：**实验候选，未验收**。本报告记录 Worker 原始证据与维护者 Mac 接管后的复测。
-真实 Embedding、rerank、Windows 运行、打包与规模验证尚未完成，不能据此关闭
-ATLAS-01，也不能把其中任何合成指标解释为真实模型质量。
+本报告汇总 Worker、维护者 Mac 复测和真实向量对照证据。真实 Cloudflare 推理及 Mac 索引/检索已完成（第 16 节）；直接 live adapter、Windows、打包、生产规模、账单及 Rerank 仍未验证。合成哈希向量仅用于协议与行为验证。Issue #580 记录验收决定。
 
 ## 1. 结论摘要
 
@@ -41,9 +39,8 @@ ATLAS-01，也不能把其中任何合成指标解释为真实模型质量。
 
 尚未证明（详见第 12 节）：
 
-- 未执行任何真实 Cloudflare / OpenCode Embedding。Worker 没有获授权凭证，只交付
-  可执行 probe 和离线确定性证据。
-- 维护者 Mac 的确定性 POC 已复测；真实模型索引/查询、Windows 运行与打包仍未验证。
+- Worker 阶段没有获授权凭证；维护者随后通过独立 Cloudflare 授权通道取得两款真实模型向量，并在 Mac 完成真实向量索引/检索（第 16 节）。
+- OpenCode、Qwen3、Atlas 直接 live adapter、Windows 运行与打包未验证。
 - 未启用 rerank，未验证生成式调用为零之外的成本事实。
 - 语料仅 12 篇固定合成文档 / 36 个分片 / 13 条查询，不能代表规模、真实资料或
   真实中文语料分布。
@@ -55,7 +52,7 @@ ATLAS-01，也不能把其中任何合成指标解释为真实模型质量。
 | `experiments/atlas-poc/` | 隔离 POC（不在 workspace、不改根构建/CI/依赖），自带 `package.json`、`package-lock.json` |
 | `experiments/atlas-poc/src/` | MCP stdio server/client、SQLite 存储、FTS5/Orama 词法索引、sqlite-vec 向量索引、RRF、Embedding adapter、admin/probe/benchmark CLI |
 | `experiments/atlas-poc/fixtures/` | 固定中英混合语料、查询与相关性标注 |
-| `experiments/atlas-poc/test/` | 21 个自动化测试（协议、scope、指纹、失败、重导入、快照、并发/重启/崩溃、模型响应合同） |
+| `experiments/atlas-poc/test/` | 24 个自动化测试（协议、scope、指纹、失败、重导入、快照、并发/重启/崩溃、模型响应合同） |
 | `experiments/atlas-poc/evidence/` | 原始指标 JSON、benchmark 摘要、MCP 调用日志、稳定性证据、probe 输出 |
 | `docs/atlas/ATLAS-01-technical-validation.md` | 本报告 |
 
@@ -108,8 +105,7 @@ POC 数据统一落在仓库根 `.test-artifact/atlas-poc/`（已 git-ignore）�
 - 占用为 `wal_checkpoint(TRUNCATE)` 后的 SQLite 主文件大小（Orama 额外记录快照大小）。
 
 **重要限制**：离线 benchmark 使用 `deterministic/hash-token-v1` 哈希向量，它只证明
-协议、索引、融合、缓存和可重复性，不代表语义质量。真实模型质量必须在维护者 Mac 上
-用授权凭证重跑；本报告不会把合成指标写成模型结论。
+协议、索引、融合、缓存和可重复性，不代表语义质量。真实模型对照见第 16 节；本报告不会把合成指标写成模型结论。
 
 ## 5. MCP 契约结果
 
@@ -240,8 +236,7 @@ npm run probe -- --out evidence/probe-cloudflare.json
   不可见，`PRAGMA integrity_check = ok`，其他客户端继续检索成功。
 - Orama 版本一致性：每次查询检查 SQLite `corpus_version`；版本不匹配时重建，
   过期或不同数据库身份的快照不加载（测试断言 `snapshotLoads`）。FTS5 与 chunk 行同事务，无需重建。
-- 导入失败：Embedding 在写事务前执行；失败时记录 `index_state.status = failed`
-  与原因，文档/分片不写入（测试断言）。
+- 导入失败：Embedding 在写事务前执行；首次导入失败记录 `index_state.status = failed`；增量失败保留完整 ready 索引，单独记录 `last_import_failure`，文档/分片不写入，允许重试（回归测试）。
 
 方案比较与建议：
 
@@ -279,8 +274,7 @@ MCP 只读工具面。不可比之处：本地 GGUF 模型、query expansion、L
 
 1. **检索引擎**：本语料上 FTS5 hybrid 的 Recall@10/nDCG@10 不低于 Orama，且少一个
    进程内索引、版本重载和快照一致性问题；建议将 FTS5 作为 ATLAS-02 的默认候选，
-   保留 Orama 作为对照/回退选项。最终决定须在真实 Embedding、更大真实语料和维护者
-   Mac 上复核。
+   保留 Orama 作为对照/回退选项。维护者 Mac 的真实向量复核见第 16 节；生产规模仍须后续验证。
 2. **物理索引**：暂用单个 sqlite-vec 表 + collection partition key + prefilter。
    per-collection 在本语料无质量收益，且增加表数量与 fanout；共享索引的规模上限
    和迁移成本留到真实数据量测试。
@@ -302,9 +296,9 @@ MCP 只读工具面。不可比之处：本地 GGUF 模型、query expansion、L
 
 | 项 | 状态 | 影响 |
 |---|---|---|
-| 真实 Cloudflare BGE-M3 / Qwen3 Embedding | 未执行（无授权凭证） | 模型质量、维度、费用、限流、失败模式未知；最终验收必须补验 |
+| 真实 Cloudflare Embedding | BGE-M3 / BGE-Small-EN 推理、维度及固定语料质量已验证；Qwen3 未测 | Atlas 直接 live adapter、计费及限流仍待验证 |
 | OpenCode Embedding | 未执行（无凭证/entitlement） | 仅实现 adapter 与 probe，未证明可用性 |
-| 维护者 Mac 真实索引/查询 | 未执行 | 本报告不能替代 ATLAS-01 要求的 Mac 真实模型验收 |
+| 维护者 Mac 真实索引/查询 | 两款模型的真实记录向量已完成四组索引/检索对照 | 本地耗时不含外部推理；live MCP 链路未验 |
 | macOS/Windows POC 运行与打包 | Mac 确定性运行已通过；Windows/打包未执行 | sqlite-vec 二进制、bundled Node、路径与签名成本未知 |
 | Rerank | 未配置且未模拟 | 无 rerank 质量结论；正式能力需单独验证 |
 | 真实语料与规模 | 未执行（仅 12 篇合成文档） | 召回、延迟、存储、并发结论不能外推到生产 |
@@ -323,7 +317,7 @@ MCP 同时写入时需要明确队列与失败语义；真实云端 Embedding �
 cd experiments/atlas-poc
 npm ci
 npm run typecheck
-npm test                 # 21 tests
+npm test                 # 24 tests
 npm run benchmark        # 生成 evidence/benchmark.json + benchmark-summary.md
 npm run admin -- seed --reset
 npm run client -- tools
@@ -373,7 +367,7 @@ workspace、未修改根构建/CI/生产依赖，按 AGENTS.md 不需要也不�
 
 - 代码提交 `f2044825435e24ffedebfaca19ba0d1bf94adce7`，Mac Apple Silicon，Node 26.13.1，SQLite 3.54.1，sqlite-vec 0.1.9；`npm ci --ignore-scripts`（锁文件无 install scripts）成功，`npm run typecheck` 通过，`npm test` 21/21 通过，`npm run benchmark` 成功，四个数据库 integrity_check 均 ok；确定性 probe 256 维，未配置 Cloudflare probe 按预期拒绝（EMBEDDING_NOT_CONFIGURED）。
 
-- 当前 `evidence/benchmark.json` 及摘要归属该 Mac 代码提交，P50/P95 采用每种配置 13 条查询 × 4 次独立耗时样本。固定合成语料与确定性哈希向量不代表真实模型语义质量。
+- 该次历史 `evidence/benchmark.json` 及摘要归属该 Mac 代码提交（现文件已刷新至最终 b6b3f70d 复测），P50/P95 采用每种配置 13 条查询 × 4 次独立耗时样本。固定合成语料与确定性哈希向量不代表真实模型语义质量。
 
 | 引擎（shared） | 模式 | Recall@10 | nDCG@10 | P50 ms | P95 ms | 样本数 |
 |---|---|---:|---:|---:|---:|---:|
@@ -382,38 +376,58 @@ workspace、未修改根构建/CI/生产依赖，按 AGENTS.md 不需要也不�
 | orama | hybrid | 0.9231 | 0.8323 | 0.584 | 2.324 | 52 |
 | orama | lexical | 1.0000 | 0.9135 | 0.208 | 0.300 | 52 |
 
-结论：离线合成证据仍支持以 FTS5 + sqlite-vec 共享布局 / prefilter + RRF 为下一轮候选；不作为正式选型定论。真实模型通过明确配置后，`ATLAS_BENCH_REAL=1 npm run benchmark` 仅外发固定合成语料与查询，四种配置复用相同真实向量，真实结果输出到独立 `.test-artifact/atlas-poc/benchmark-real-*/evidence`。本次尚无专用配置，未调用外部模型。真实模型首次索引/查询、真实质量和账单、Windows 运行及生产规模仍未验证。
+结论：离线合成证据仍支持以 FTS5 + sqlite-vec 共享布局 / prefilter + RRF 为下一轮候选；不作为正式选型定论。真实模型通过明确配置后，`ATLAS_BENCH_REAL=1 npm run benchmark` 仅外发固定合成语料与查询，四种配置复用相同真实向量，真实结果输出到独立 `.test-artifact/atlas-poc/benchmark-real-*/evidence`。第 15 节为离线历史复测；后续真实模型对照见第 16 节，账单、Windows 和生产规模仍未验证。
 
-并发冷缓存不保证跨进程 single-flight；POC 访问范围是单一本地数据实例内的 active 集合，不代表生产级多用户 ACL。停用文档查询后验避免泄漏，但可能挤占有限候选；正式引擎需验证高比例停用数据下的召回与访问策略。失败导入在 POC 中 fail-closed，完整恢复/重建和用户级权限属于后续正式实现。
+并发冷缓存不保证跨进程 single-flight；POC 访问范围是单一本地数据实例内的 active 集合，不代表生产级多用户 ACL。停用文档查询后验避免泄漏，但可能挤占有限候选；正式引擎需验证高比例停用数据下的召回与访问策略。首次失败导入 fail-closed；增量失败保持上次有效索引可检索可重试。完整恢复/重建和用户级权限属于后续正式实现。
 
 
 ## 16. 真实向量对照补验（2026-12-08）
 
 维护者授权使用已连接的 Cloudflare 账号执行固定合成语料的推理。与原 Mira 配置的 Cloudflare account 匹配；不读取或解密应用内凭证、不读取旧知识库。使用独立的 Cloudflare connector 授权调用，不是通过 Mira 本地 API（该接口仍返回 HTTP 401，不能认定 Mira 内保存的 API Token 已通过推理验证）。当前默认 bge-small-en-v1.5 的实际返回为 384 维，旧设置记录为 768；BGE-M3 为 1024 维。未修改 Mira 的模型设置。
 
-两模型分别取得同一 36 个分片及 13 条查询的全部 49 个真实向量；small-en 4 批，BGE-M3 5 批。原始 Float32 向量记录在 Mac 的 git-ignore 测试目录，未提交。新增显式 benchmark-only recorded provider，对固定文本、维度、有限数值、完整性与重复输入做校验；不允许缺失时回退到模型或假向量。四组本地真实向量检索结果如下。延迟只包括 Mac 上的本地检索，Cloudflare 批次耗时单独记录。
+两模型分别取得同一 36 个分片及 13 条查询的全部 49 个真实向量；small-en 4 批，BGE-M3 5 批。原始 Float32 向量最初保存在 Mac 的 git-ignore 测试目录；收口时逐条与固定合成语料核对、校验字段及 SHA256 后冻结为 `fixtures/recordings/` 中的可复现实验样本（不含账号、凭证或业务资料）。数据库等运行产物仍不提交。新增显式 benchmark-only recorded provider，对固定文本、维度、有限数值、完整性与重复输入做校验；不允许缺失时回退到模型或假向量。四组本地真实向量检索结果如下。延迟只包括 Mac 上的本地检索，Cloudflare 批次耗时单独记录。
 
 | 模型 | 引擎（shared） | 模式 | Recall@5 | Recall@10 | nDCG@10 | P50 ms | P95 ms |
 |---|---|---|---:|---:|---:|---:|---:|
-| bge-small-en | fts5 | hybrid | 1.0000 | 1.0000 | 0.8162 | 1.137 | 5.389 |
-| bge-small-en | fts5 | lexical | 1.0000 | 1.0000 | 0.9298 | 0.365 | 0.460 |
-| bge-small-en | fts5 | vector | 0.7308 | 1.0000 | 0.7167 | 1.212 | 4.750 |
-| bge-small-en | orama | hybrid | 1.0000 | 1.0000 | 0.8061 | 0.634 | 1.291 |
-| bge-small-en | orama | lexical | 0.9231 | 1.0000 | 0.9135 | 0.173 | 0.306 |
-| bge-small-en | orama | vector | 0.7308 | 1.0000 | 0.7167 | 0.591 | 0.961 |
-| bge-m3 | fts5 | hybrid | 1.0000 | 1.0000 | 0.9398 | 1.958 | 6.132 |
-| bge-m3 | fts5 | lexical | 1.0000 | 1.0000 | 0.9298 | 0.382 | 1.417 |
-| bge-m3 | fts5 | vector | 1.0000 | 1.0000 | 0.8732 | 1.476 | 5.889 |
-| bge-m3 | orama | hybrid | 1.0000 | 1.0000 | 0.8927 | 1.338 | 3.368 |
-| bge-m3 | orama | lexical | 0.9231 | 1.0000 | 0.9135 | 0.177 | 0.337 |
-| bge-m3 | orama | vector | 1.0000 | 1.0000 | 0.8732 | 1.143 | 3.108 |
+| bge-small-en | fts5 | hybrid | 1.0000 | 1.0000 | 0.8162 | 0.902 | 2.076 |
+| bge-small-en | fts5 | lexical | 1.0000 | 1.0000 | 0.9298 | 0.355 | 0.502 |
+| bge-small-en | fts5 | vector | 0.7308 | 1.0000 | 0.7167 | 0.577 | 1.348 |
+| bge-small-en | orama | hybrid | 1.0000 | 1.0000 | 0.8061 | 1.010 | 3.616 |
+| bge-small-en | orama | lexical | 0.9231 | 1.0000 | 0.9135 | 0.188 | 0.314 |
+| bge-small-en | orama | vector | 0.7308 | 1.0000 | 0.7167 | 0.666 | 1.279 |
+| bge-m3 | fts5 | hybrid | 1.0000 | 1.0000 | 0.9398 | 2.079 | 6.154 |
+| bge-m3 | fts5 | lexical | 1.0000 | 1.0000 | 0.9298 | 0.348 | 0.504 |
+| bge-m3 | fts5 | vector | 1.0000 | 1.0000 | 0.8732 | 1.462 | 5.535 |
+| bge-m3 | orama | hybrid | 1.0000 | 1.0000 | 0.8927 | 1.525 | 4.112 |
+| bge-m3 | orama | lexical | 0.9231 | 1.0000 | 0.9135 | 0.182 | 0.292 |
+| bge-m3 | orama | vector | 1.0000 | 1.0000 | 0.8732 | 1.022 | 3.356 |
 
 两模型的四种配置 integrity_check 均为 ok。BGE-M3 + FTS5 hybrid 的 nDCG@10 为 0.940，优于 FTS5 lexical 的 0.930 和 BGE-M3 vector 的 0.873；small-en hybrid 仅 0.816。推荐 BGE-M3 + FTS5 + sqlite-vec 共享布局 + prefilter + RRF 作为 ATLAS-02 首选，保留可更换模型的合同。13 条查询仅为固定合成小样本，不能外推真实生产语料；Windows、规模、生产级 ACL、计费账单及 Atlas 直接 live adapter 调用仍未验证。
 
-代码提交：8ea94372；Mac Apple Silicon / Node 26.13.1。TypeScript 通过；自动化测试 22/22；两次 recorded benchmark 成功。量化证据：
+最终代码提交：b6b3f70d；Mac Apple Silicon / Node 26.13.1。TypeScript 通过；自动化测试 24/24；离线及两次 recorded benchmark 成功。量化证据：
 
 - `experiments/atlas-poc/evidence/benchmark-real-bge-small-en.json`
 
 - `experiments/atlas-poc/evidence/benchmark-real-bge-m3.json`
 
-实际模型推理与 Mac 真实向量索引/检索均已完成；MCP stdio 的协议与独立进程测试仍使用确定性向量，不能冒称实时云端 MCP 端到端调用已验证。本轮无生成式 LLM 调用，Rerank 未配置。未合并、未关卡。
+实际模型推理与 Mac 真实向量索引/检索均已完成；MCP stdio 的协议与独立进程测试仍使用确定性向量，不能冒称实时云端 MCP 端到端调用已验证。本轮无生成式 LLM 调用，Rerank 未配置。
+
+
+## 17. 收口补验与复现
+
+增量 Embedding 失败不得破坏已有完整索引：同事务检查当前 ready 版本并记录最后失败，回归测试证明旧库仍可检索且可重试。修复 CRLF 源文偏移，保留原始字符位置。FTS5 unicode61 可能额外拆分含标点英文词，Orama 不一定拆分，不能声称所有 lexical token 完全等价；现有评测为实际两种词法引擎表现。
+
+在 `experiments/atlas-poc` 中运行：
+
+```bash
+npm ci
+npm run typecheck
+npm test
+npm run benchmark
+ATLAS_BENCH_RECORDED_FILE="$PWD/fixtures/recordings/bge-m3.jsonl" npm run benchmark
+ATLAS_BENCH_RECORDED_FILE="$PWD/fixtures/recordings/bge-small-en.jsonl" npm run benchmark
+```
+
+真实记录向量的复现不需要密钥。输出位于根 `.test-artifact/atlas-poc/benchmark-real-*/evidence/`；版本化 JSON 是对应输出的快照，耗时会随机器与运行变化。基准报告记录录制 SHA256；仅保留固定合成输入及模型向量，未提交运行数据库。
+
+本阶段技术建议：FTS5 + sqlite-vec 共享索引 / prefilter + RRF，BGE-M3 优先，独立 MCP stdio + 串行管理写入。正式存储实现、驱动与打包、实际凭证注入及实时推理、生产规模评测由后续卡负责。
