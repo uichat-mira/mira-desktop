@@ -101,6 +101,12 @@ data
 
 当前已通过真实 Durable + 确定性模型的 transport/审批/持久化联调与 DOM 顺序测试。Mac Electron 使用显式 loopback 模型 fixture 走实际 HTTP/SSE、真实 read、切 Thread、运行中刷新及原 Run 自动重订阅，历史读回一致且没有重复 POST。另在同一候选代码上验证真实模型 Main/Child/Skill 与原生事件出口。两项证据分别成立，并非真实模型与 Electron 联合纵切；真实模型自主工具前发言、Electron 取消/审批联合场景、独立进程恢复仍需在 087 默认切换验收前核实。候选保持显式启用，Activity 视觉设计留给 086。
 
+### Durable Activity 候选表达（AGT-086）
+
+UChat UI 只消费现有 canonical parts 的公开安全合同。Main 的每个公开正文块是顺序边界；连续真实 tool/child anchor 组成可折叠的紧凑 Activity 段，不跨正文移动活动。Child 只将连续、身份匹配的自有工具缩进；被其他活动或正文打断的后续工具保持原位置，并标注已知归属。状态直接映射 native anchor；折叠摘要仅统计可观察状态，不推断任务进展。已完成的 Child 默认收起，进行中或具有异常/待审批后代时默认展开。现有精确审批入口独立保留；普通成功问答不增加 Activity 或结算装饰。仅原生可公开的结果身份可用，目前没有安全结果 URL 合同，不制造链接、不展示调用参数、JSON、私有推理或 Child 私有正文。默认运行时及权限未改变。
+
+Mac 实机可通过 `pnpm smoke:electron:chat:mac --durable-fixture --durable-child` 重现实际 native Child/read、折叠、Thread 切换与运行中刷新；该模式使用 loopback 协议 fixture 而非真实模型。真实模型后端烟测独立验证原生事件；真实模型与 Electron 联合验证和维护者视觉验收仍需完成。单独的 renderer 回归覆盖审批可达、等待/恢复、失败/取消、顺序和无活动问答。
+
 ### 持久化边界
 
 Backend Message 表没有 `parent_id`。桌面 hydration 时按返回数组顺序重建线性 parentId。

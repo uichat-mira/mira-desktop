@@ -243,6 +243,41 @@ const chatPending = {
           "Please configure a default embedding model before enabling the knowledge base...",
         inputPlaceholder: "Type a question and press Enter...",
       },
+      durableActivity: {
+        "title": "Activity · {{count}}",
+        "child": "Collaborator {{number}}",
+        "effectsUncertain": "Some effects are unconfirmed",
+        "status": {
+          "requested": "Requested",
+          "started": "Running",
+          "running": "Running",
+          "approval_wait": "Awaiting approval",
+          "approval_resumed": "Resumed",
+          "waiting": "Waiting",
+          "completed": "Completed",
+          "failed": "Failed",
+          "cancelled": "Cancelled",
+          "uncertain": "Unconfirmed"
+        },
+        "tool": {
+          "read": "Read file",
+          "list": "List files",
+          "edit": "Edit file",
+          "write": "Write file",
+          "search": "Search web",
+          "fetch": "Read webpage",
+          "terminal": "Terminal",
+          "delegate": "Delegate task",
+          "unavailable": "Unavailable tool"
+        },
+        "outcome": {
+          "answered": "Task completed",
+          "unanswered": "Task ended without an answer",
+          "blocked": "Task blocked",
+          "cancelled": "Task cancelled",
+          "budget_exhausted": "Task budget reached"
+        }
+      },
       agent: {
         workspaceRequired: "Bind a workspace before using Agent.",
         enableFirst: "Enable Agent first.",

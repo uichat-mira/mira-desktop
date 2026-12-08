@@ -9,7 +9,8 @@ import {randomUUID} from "node:crypto";
 export async function smokeDurableFixture({page,backendOrigin,workspaceRoot,artifactRoot}){
   const suffix=randomUUID().slice(0,8),filename="note-"+suffix+".txt",marker="NATIVE-"+randomUUID().slice(0,12);
   fs.writeFileSync(path.join(workspaceRoot,filename),marker+"\n");
-  let nativeCalls=0,realRead=false;
+  const childMode=process.argv.includes("--durable-child");
+  let nativeCalls=0,realRead=false,delegated=false;
   const model="durable-local-fixture";
   const site=http.createServer((req,res)=>{
     if(req.url==="/v1/models"){
@@ -23,10 +24,15 @@ export async function smokeDurableFixture({page,backendOrigin,workspaceRoot,arti
       try{
         const body=JSON.parse(raw),messages=body.messages??[],tools=body.tools??[];
         const read=tools.find(t=>t.function?.name==="read");
+        const delegate=tools.find(t=>t.function?.name==="delegate_task");
         const evidence=messages.some(m=>m.role==="tool"&&JSON.stringify(m.content).includes(marker));
         let content="Fixture response",toolCall;
         if(evidence){
           realRead=true;nativeCalls++;content="Read complete. "+marker;
+        }else if(childMode&&delegate&&!delegated){
+          nativeCalls++;delegated=true;
+          content="I will inspect the workspace note with a collaborator. ";
+          toolCall={id:"call_fixture_delegate",type:"function",function:{name:"delegate_task",arguments:JSON.stringify({goal:"Read "+filename+" and return exact contents.",acceptanceCriteria:["Read the file and return its exact contents."]})}};
         }else if(read){
           nativeCalls++;
           const params=read.function.parameters?.properties??{};
@@ -109,11 +115,48 @@ export async function smokeDurableFixture({page,backendOrigin,workspaceRoot,arti
     await page.getByText(marker,{exact:false}).first().waitFor({timeout:20000});
     assert.equal(posts,1);assert.ok(subscriptions>=1,"Renderer did not reattach");
     assert.equal((await api("/threads/"+other.id)).messages.length,0);
-    const screenshot=path.join(artifactRoot,"agt-085-fixture-"+suffix+".png");
-    await page.screenshot({path:screenshot});
+    const screenshot=path.join(artifactRoot,(childMode?"agt-086-child-":"agt-085-fixture-")+suffix+".png");
+    if(childMode){
+      assert.ok(delegated,"Native delegation was not offered");
+      const anchors=final.parts.flatMap(p=>p.type==="data"&&p.name==="durable-activity"?[p.value]:[]);
+      const child=anchors.find(a=>a.kind==="child");
+      assert.ok(child&&child.status==="completed","Owned native Child did not complete");
+      const read=anchors.find(a=>a.kind==="tool"&&a.toolId==="read"&&a.conversationId===child.conversationId);
+      assert.ok(read&&read.parentTaskId===child.taskId&&read.status==="completed","Child read ownership mismatch");
+      const group=page.locator("[data-durable-activity-group]").first();
+      await group.waitFor();
+      const childRow=page.locator('[data-durable-activity-id="'+child.id+'"]');
+      await childRow.waitFor();
+      const button=childRow.locator("button").first();
+      if(await button.getAttribute("aria-expanded")==="false")await button.click();
+      await childRow.locator('[data-durable-activity-id="'+read.id+'"]').waitFor();
+      const visibleOrder=await page.locator("[data-durable-activity-id]").evaluateAll(nodes=>nodes.map(n=>n.getAttribute("data-durable-activity-id")));
+      assert.deepEqual(visibleOrder,anchors.filter(a=>a.kind==="tool"||a.kind==="child").map(a=>a.id));
+      assert.equal(await page.locator('[data-durable-outcome="answered"]').count(),1);
+      await page.screenshot({path:screenshot});
+      await button.click();
+      assert.equal(await childRow.locator('[data-durable-activity-id="'+read.id+'"]').count(),0);
+      await button.click();
+      // Narrow the actual renderer viewport. The activity itself may not
+      // introduce a horizontal scrollbar, regardless of long tool names.
+      const original=page.viewportSize();
+      await page.setViewportSize({width:760,height:760});
+      await page.waitForTimeout(200);
+      const layout=await group.evaluate(el=>({width:el.clientWidth,scroll:el.scrollWidth}));
+      assert.ok(layout.width>0&&layout.scroll<=layout.width+2,JSON.stringify(layout));
+      await page.screenshot({path:path.join(artifactRoot,"agt-086-narrow-"+suffix+".png")});
+      if(original)await page.setViewportSize(original);
+      console.log(JSON.stringify({phase:"activity-verified",visibleOrder,child:child.id,read:read.id,layout}));
+    }
+    if(!childMode)await page.screenshot({path:screenshot});
     await page.reload();await select((await detail()).title);
     await page.getByText(marker,{exact:false}).first().waitFor({timeout:20000});
     assert.deepEqual((await latest()).parts,final.parts);
+    if(childMode){
+      const child=final.parts.find(p=>p.type==="data"&&p.value?.kind==="child").value;
+      await page.locator('[data-durable-activity-id="'+child.id+'"]').waitFor();
+      assert.equal(await page.locator('[data-durable-activity-id="'+child.id+'"] button').first().getAttribute("aria-expanded"),"false");
+    }
     assert.equal((await detail()).messages.filter(m=>m.role==="assistant").length,1);
     console.log(JSON.stringify({pass:true,model:"loopback fixture",posts,subscriptions,nativeCalls,realRead,runId:initial.metadata.agent.runId,screenshot,historyIdentical:true}));
   }finally{site.closeAllConnections?.();await new Promise(resolve=>site.close(resolve));}

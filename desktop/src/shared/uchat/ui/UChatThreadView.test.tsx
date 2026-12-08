@@ -923,8 +923,57 @@ test("Durable assistant displays native text and tool anchors in message order",
     onComposerTextChange={()=>{}} onComposerAttachmentsChange={()=>{}} onSend={()=>{}} onComposerAction={()=>{}}
     threadContextTags={[]} resolveAttachmentSource={v=>v}/>);
   const first=screen.getByText("Checking the note.");
-  const tool=screen.getByText("read · completed");
+  const tool=screen.getByText("Read file");
   const last=screen.getByText("Finished the note.");
   assert.ok(first.compareDocumentPosition(tool)&Node.DOCUMENT_POSITION_FOLLOWING);
   assert.ok(tool.compareDocumentPosition(last)&Node.DOCUMENT_POSITION_FOLLOWING);
+});
+
+test("Durable approval is reachable with exact identity even when activity is collapsed", async () => {
+  const onApprove = vi.fn(() => Promise.resolve());
+  const child = { id: "child:5", kind: "child", conversationId: 5, taskId: 3, parentConversationId: 1, parentTaskId: 3, status: "started" };
+  const tool = { id: "tool:7", kind: "tool", conversationId: 5, taskId: 7, parentConversationId: 1, parentTaskId: 3, callId: "call-7", toolId: "edit", status: "approval_wait" };
+  const { container } = render(<UChatThreadView activeThreadId="thread-1" title="Thread" messages={[baseAssistantMessage({
+    status:"streaming",
+    parts:[{type:"data",name:"durable-activity",value:child},{type:"data",name:"durable-activity",value:tool}],
+    metadata:{agent:{runtime:"durable",status:"waiting_approval",runId:"native-run",pendingApproval:{id:"exact-approval",toolId:"edit",reason:"Manual approval"}}},
+  })]} composer={{text:"",attachments:[]}} runStatus={{type:"running"}} threadStatus="ready"
+    capabilities={{composerActions:[],messagePresentation:{}}} hasKnowledgeBase={false} placeholder="Type" isSendDisabled={false}
+    onComposerTextChange={()=>{}} onComposerAttachmentsChange={()=>{}} onSend={()=>{}} onComposerAction={()=>{}}
+    agent={{enabled:true,onApprove,onReject:()=>Promise.resolve()}} threadContextTags={[]} resolveAttachmentSource={v=>v}/>);
+  const group=screen.getByRole("button",{name:"Activity · 2"});
+  assert.ok(container.querySelector('[data-durable-status="approval_wait"]'));
+  fireEvent.click(group);
+  assert.ok(screen.getByText("1 Awaiting approval"));
+  assert.equal(screen.queryByText("Agent is running..."),null);
+  await act(async()=>{fireEvent.click(screen.getByRole("button",{name:"Approve"}));});
+  assert.deepEqual(onApprove.mock.calls,[["native-run","exact-approval"]]);
+});
+
+test("Durable direct answer does not create extra activity, legacy trace or settlement cards",()=>{
+  const {container}=render(<UChatThreadView activeThreadId="thread-1" title="Thread" messages={[baseAssistantMessage({parts:[
+    {type:"text",id:"entry:1:0",text:"Direct answer."},
+    {type:"data",name:"durable-activity",value:{id:"outcome:run",conversationId:1,kind:"run_outcome",status:"answered",answerEntryId:1,effectsUncertain:false}},
+    {type:"data",name:"durable-activity",value:{kind:"tool",raw:{reasoning:"PRIVATE"}}},
+  ]})]} composer={{text:"",attachments:[]}} runStatus={{type:"idle"}} threadStatus="ready"
+    capabilities={{composerActions:[],messagePresentation:{}}} hasKnowledgeBase={false} placeholder="Type" isSendDisabled={false}
+    onComposerTextChange={()=>{}} onComposerAttachmentsChange={()=>{}} onSend={()=>{}} onComposerAction={()=>{}}
+    threadContextTags={[]} resolveAttachmentSource={v=>v}/>);
+  assert.ok(screen.getByText("Direct answer."));
+  assert.equal(container.querySelector("[data-durable-activity-group]"),null);
+  assert.equal(container.querySelector("[data-durable-outcome]"),null);
+  assert.equal(screen.queryByText("PRIVATE"),null);
+});
+
+
+test("Durable terminal failure is expressed once without the redundant legacy failure card",()=>{
+  render(<UChatThreadView activeThreadId="thread-1" title="Thread" messages={[baseAssistantMessage({
+    status:"error",metadata:{agent:{runtime:"durable",status:"failed",runId:"native-run"}},
+    parts:[{type:"data",name:"durable-activity",value:{id:"outcome:run",conversationId:1,kind:"run_outcome",status:"unanswered",effectsUncertain:false}}],
+  })]} composer={{text:"",attachments:[]}} runStatus={{type:"idle"}} threadStatus="ready"
+    capabilities={{composerActions:[],messagePresentation:{}}} hasKnowledgeBase={false} placeholder="Type" isSendDisabled={false}
+    onComposerTextChange={()=>{}} onComposerAttachmentsChange={()=>{}} onSend={()=>{}} onComposerAction={()=>{}}
+    threadContextTags={[]} resolveAttachmentSource={v=>v}/>);
+  assert.ok(screen.getByText("Task ended without an answer"));
+  assert.equal(screen.queryByText("Agent failed"),null);
 });
