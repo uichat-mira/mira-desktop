@@ -17,6 +17,7 @@ import { ftsTableName, vectorTableName } from './tables.ts';
 const indexTargetSchema = compile(obj({descriptor:embeddingDescriptorSchema,chunkStrategy:str({minLength:1})}));
 
 export type CollectionStatus = 'active' | 'disabled';
+export type DocumentOrigin = 'unknown' | 'upload' | 'paste' | 'create';
 export type DocumentStatus = 'active' | 'disabled' | 'deleted';
 /** Business outbox / publication receipt, not the native Task lifecycle.
  * dispatched means reserved for native admission, not necessarily running. */
@@ -47,6 +48,7 @@ export interface DocumentRecord {
   collectionId: string;
   title: string;
   sourcePath: string;
+  origin: DocumentOrigin;
   mediaType: SupportedMediaType;
   content: string;
   normalizedText: string;
@@ -64,6 +66,7 @@ export interface DocumentVersionRecord {
   normalizedText: string;
   contentHash: string;
   sourcePath: string;
+  origin: DocumentOrigin;
   mediaType: SupportedMediaType;
   createdAt: string;
 }
@@ -153,6 +156,7 @@ interface DocumentRow {
   collection_id: string;
   title: string;
   source_path: string;
+  origin: DocumentOrigin;
   media_type: SupportedMediaType;
   content: string;
   normalized_text: string;
@@ -170,6 +174,7 @@ interface DocumentVersionRow {
   normalized_text: string;
   content_hash: string;
   source_path: string;
+  origin: DocumentOrigin;
   media_type: SupportedMediaType;
   created_at: string;
 }
@@ -285,6 +290,7 @@ function toDocument(row: DocumentRow): DocumentRecord {
     collectionId: row.collection_id,
     title: row.title,
     sourcePath: row.source_path,
+    origin: row.origin,
     mediaType: row.media_type,
     content: row.content,
     normalizedText: row.normalized_text,
@@ -304,6 +310,7 @@ function toVersion(row: DocumentVersionRow): DocumentVersionRecord {
     normalizedText: row.normalized_text,
     contentHash: row.content_hash,
     sourcePath: row.source_path,
+    origin: row.origin,
     mediaType: row.media_type,
     createdAt: row.created_at,
   };
@@ -370,7 +377,7 @@ function validateMediaType(value: unknown): SupportedMediaType {
 }
 
 const DOCUMENT_SELECT = `
-  SELECT id, collection_id, title, source_path, media_type, content, normalized_text,
+  SELECT id, collection_id, title, source_path, origin, media_type, content, normalized_text,
          content_hash, content_version, status, created_at, updated_at
   FROM documents`;
 
@@ -390,6 +397,7 @@ export interface UpsertDocumentInput {
   collectionId: string;
   title: string;
   sourcePath?: string;
+  origin?: DocumentOrigin;
   mediaType: string;
   content: string;
 }
@@ -459,7 +467,7 @@ export class AtlasStore {
   }): CollectionRecord {
     const id = input.id ? requireText(input.id, 'collection id') : randomUUID();
     const name = requireText(input.name, 'collection name');
-    if (isUncategorizedCollectionId(id) && name !== UNCATEGORIZED_COLLECTION.name) {
+    if (isUncategorizedCollectionId(id) && (name !== UNCATEGORIZED_COLLECTION.name || input.status === "disabled")) {
       throw new AtlasError('CONFLICT', 'the uncategorized collection name is fixed', { collectionId: id });
     }
     if (!isUncategorizedCollectionId(id) && name === UNCATEGORIZED_COLLECTION.name) {
@@ -613,12 +621,7 @@ export class AtlasStore {
       });
     }
     if (collection.status !== 'active') {
-      // Older databases may have disabled it before protection existed.
-      this.database.db
-        .prepare("UPDATE collections SET status = 'active', updated_at = ? WHERE id = ?")
-        .run(timestamp, collection.id);
-      this.bumpCorpusVersion();
-      return this.requireCollection(collection.id);
+      throw new AtlasError('DATA_INTEGRITY', 'the uncategorized collection is unexpectedly disabled');
     }
     return collection;
   }
@@ -667,16 +670,18 @@ export class AtlasStore {
     const id = input.id !== undefined ? requireDocumentId(input.id) : randomUUID();
     const existing = input.id !== undefined ? this.getDocument(id) : null;
     const timestamp = now();
+    const origin = input.origin ?? existing?.origin ?? "unknown";
+    if (!["unknown", "upload", "paste", "create"].includes(origin)) throw new AtlasError("INVALID_ARGUMENT", "invalid document origin");
 
     if (!existing) {
       this.database.db
         .prepare(
-          `INSERT INTO documents(id, collection_id, title, source_path, media_type, content, normalized_text,
+          `INSERT INTO documents(id, collection_id, title, source_path, origin, media_type, content, normalized_text,
              content_hash, content_version, status, created_at, updated_at)
-           VALUES (?, ?, ?, ?, ?, ?, ?, ?, 1, 'active', ?, ?)`,
+           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 1, 'active', ?, ?)`,
         )
-        .run(id, collection.id, title, sourcePath, mediaType, content, normalizeText(content), contentHash, timestamp, timestamp);
-      this.insertVersion(id, 1, content, sourcePath, mediaType, timestamp);
+        .run(id, collection.id, title, sourcePath, origin, mediaType, content, normalizeText(content), contentHash, timestamp, timestamp);
+      this.insertVersion(id, 1, content, sourcePath, mediaType, timestamp, origin);
       this.bumpCorpusVersion();
       return { document: this.getDocument(id)!, created: true, contentChanged: true };
     }
@@ -685,16 +690,17 @@ export class AtlasStore {
       const version = existing.contentVersion + 1;
       this.database.db
         .prepare(
-          `UPDATE documents SET collection_id = ?, title = ?, source_path = ?, media_type = ?, content = ?,
+          `UPDATE documents SET collection_id = ?, title = ?, source_path = ?, origin = ?, media_type = ?, content = ?,
              normalized_text = ?, content_hash = ?, content_version = ?, status = 'active', updated_at = ?
            WHERE id = ?`,
         )
-        .run(collection.id, title, sourcePath, mediaType, content, normalizeText(content), contentHash, version, timestamp, id);
-      this.insertVersion(id, version, content, sourcePath, mediaType, timestamp);
+        .run(collection.id, title, sourcePath, origin, mediaType, content, normalizeText(content), contentHash, version, timestamp, id);
+      this.insertVersion(id, version, content, sourcePath, mediaType, timestamp, origin);
       this.bumpCorpusVersion();
       return { document: this.getDocument(id)!, created: false, contentChanged: true };
     }
 
+    if (origin !== existing.origin) throw new AtlasError("CONFLICT", "document origin cannot change; create a new document id");
     const contentChanged = existing.contentHash !== contentHash;
     const version = contentChanged ? existing.contentVersion + 1 : existing.contentVersion;
     if (existing.collectionId !== collection.id) {
@@ -710,7 +716,7 @@ export class AtlasStore {
          WHERE id = ?`,
       )
       .run(title, sourcePath, mediaType, content, normalizeText(content), contentHash, version, timestamp, id);
-    if (contentChanged) this.insertVersion(id, version, content, sourcePath, mediaType, timestamp);
+    if (contentChanged) this.insertVersion(id, version, content, sourcePath, mediaType, timestamp, origin);
     this.bumpCorpusVersion();
     return { document: this.getDocument(id)!, created: false, contentChanged };
   }
@@ -741,7 +747,7 @@ export class AtlasStore {
          WHERE id = ?`,
       )
       .run(title, sourcePath, mediaType, content, normalizeText(content), contentHash, version, timestamp, existing.id);
-    if (contentChanged) this.insertVersion(existing.id, version, content, sourcePath, mediaType, timestamp);
+    if (contentChanged) this.insertVersion(existing.id, version, content, sourcePath, mediaType, timestamp, existing.origin);
     this.bumpCorpusVersion();
     return { document: this.getDocument(existing.id)!, created: false, contentChanged };
   }
@@ -753,14 +759,15 @@ export class AtlasStore {
     sourcePath: string,
     mediaType: SupportedMediaType,
     createdAt: string,
+    origin: DocumentOrigin,
   ): void {
     this.database.db
       .prepare(
         `INSERT INTO document_versions(document_id, version, content, normalized_text, content_hash,
-           source_path, media_type, created_at)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
+           source_path, media_type, created_at, origin)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
       )
-      .run(documentId, version, content, normalizeText(content), sha256Hex(content), sourcePath, mediaType, createdAt);
+      .run(documentId, version, content, normalizeText(content), sha256Hex(content), sourcePath, mediaType, createdAt, origin);
   }
 
   setDocumentStatus(id: string, status: 'active' | 'disabled'): DocumentRecord {

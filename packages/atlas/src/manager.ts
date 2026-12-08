@@ -8,6 +8,7 @@ import type {
   DocumentRecord,
   DocumentVersionRecord,
   DocumentIndexStatus,
+  DocumentOrigin,
   IndexGeneration,
   IndexJob,
   EmbeddingReceipt,
@@ -19,6 +20,7 @@ export interface DocumentImportInput {
   collectionId: string;
   title: string;
   sourcePath?: string;
+  origin?: DocumentOrigin;
   mediaType: string;
   content: string;
 }
@@ -36,6 +38,7 @@ export interface DocumentSummary {
   collectionId: string;
   title: string;
   sourcePath: string;
+  origin: DocumentOrigin;
   mediaType: DocumentRecord['mediaType'];
   contentVersion: number;
   status: DocumentRecord['status'];
@@ -48,6 +51,7 @@ export interface DocumentVersionSummary {
   version: number;
   contentHash: string;
   sourcePath: string;
+  origin: DocumentOrigin;
   mediaType: DocumentRecord['mediaType'];
   createdAt: string;
   chars: number;
@@ -249,6 +253,7 @@ export class AtlasManager {
         collectionId: document.collectionId,
         title: document.title,
         sourcePath: document.sourcePath,
+        origin: document.origin,
         mediaType: document.mediaType,
         contentVersion: document.contentVersion,
         status: document.status,
@@ -276,6 +281,7 @@ export class AtlasManager {
           version: version.version,
           contentHash: version.contentHash,
           sourcePath: version.sourcePath,
+          origin: version.origin,
           mediaType: version.mediaType,
           createdAt: version.createdAt,
           chars: version.content.length,
@@ -345,7 +351,7 @@ export class AtlasManager {
   }
 
   /** Status for UI polling. Integrity checks are opt-in, not a heartbeat. */
-  indexStatus(includeIntegrity = false): ReturnType<AtlasStore['stats']> & { recentJobs: IndexJob[] } {
+  indexStatus(includeIntegrity = true): ReturnType<AtlasStore['stats']> & { recentJobs: IndexJob[] } {
     const stats = includeIntegrity ? this.store.stats() : this.store.statusSnapshot();
     return { ...stats, recentJobs: this.store.listJobs({ limit: 20 }) };
   }

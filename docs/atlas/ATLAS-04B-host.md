@@ -56,3 +56,20 @@ non-empty deletion, no-model operation, partial import failures, atomic version
 conflicts, disabled/deleted source isolation, same-database search/continuation
 fencing, native/business index receipts, retry, auth rejection and secret-free
 malformed bodies. See the final task report for exact commands and counts.
+
+
+## Maintainer rectification — 04B.1-C
+
+The candidate from OMP was retained. Provenance is stored in the Atlas
+database schema v3 (documents and document_versions), preserving v2 identity,
+source versions and active generation; unrecorded origins remain unknown.
+Resume and cancel acknowledge admission/signaling only, with native/business
+receipts as the source of truth. Explicit resume rejects missing provider;
+cancel with no local active run returns false. No Durable semantics or MCP
+wire contract changed. HTTP search bounds align with MCP, job error reasons
+are fixed code-based messages, and the full diagnostic default on Manager
+indexStatus remains compatible while the management polling route explicitly
+opts out of integrity checks. Independent stdio same-DB verification uses
+the production entry for no-model list/read, and the test-only launcher for
+search with a deterministic provider. Actual packaged Electron experience
+and cloud quality remain separate acceptance evidence.

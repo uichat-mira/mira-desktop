@@ -19,8 +19,11 @@ import { AtlasAdminService } from "./admin-service.js";
 import { registerAtlasAdminRoutes } from "./admin-routes.js";
 import {
   DeterministicTestProvider,
+  BarrierProvider,
   FlakyProvider,
 } from "../../../packages/atlas/test/support/providers.ts";
+
+import { connectAtlasForTest } from "../../../packages/atlas/test/support/mcp-client.ts";
 
 const root = path.resolve(import.meta.dirname, "../../../.test-artifact/atlas-admin");
 const cleanup: Array<() => void | Promise<void>> = [];
@@ -387,6 +390,71 @@ describe("Atlas management HTTP bridge", () => {
       (await app.inject({ method: "POST", url: "/atlas/read", headers, payload: { documentId: "runbook" } })).statusCode,
     ).toBe(404);
   }, 30000);
+
+  it("persists true source categories and reports only admitted index actions", async () => {
+    await setup(null);
+    const importReply = await app.inject({method:"POST",url:"/atlas/documents/import",headers,payload:{items:[
+      {origin:"paste",documentId:"p",title:"Pasted",content:"pasted"},
+      {origin:"create",documentId:"n",title:"New",content:"created"},
+      {origin:"upload",documentId:"u",fileName:"sample.txt",content:"uploaded"},
+    ]}});
+    expect(responseData<{succeeded:number}>(importReply).succeeded).toBe(3);
+    expect((await app.inject({method:"POST",url:"/atlas/index/resume",headers})).statusCode).toBe(503);
+    expect(responseData(await app.inject({method:"POST",url:"/atlas/index/cancel",headers}))).toEqual({cancellationRequested:false});
+    await app.inject({method:"PATCH",url:"/atlas/documents/p",headers,payload:{expectedVersion:1,content:"edited"}});
+    await host.close();
+    const reopened = new AtlasHost(atlasDatabasePath(dir),()=>{});
+    cleanup.unshift(()=>reopened.close());
+    reopened.start(null);
+    expect(await reopened.access(r=>r.manager.listDocumentSummaries())).toEqual(expect.arrayContaining([
+      expect.objectContaining({id:"p",origin:"paste",sourcePath:""}),
+      expect.objectContaining({id:"n",origin:"create",sourcePath:""}),
+      expect.objectContaining({id:"u",origin:"upload",sourcePath:"sample.txt"}),
+    ]));
+    expect(await reopened.access(r=>r.manager.documentVersions("p").map(v=>v.origin))).toEqual(["paste","paste"]);
+    await expect(reopened.access(r=>r.manager.importDocument({id:"p",collectionId:UNCATEGORIZED_COLLECTION.id,title:"Replaced",content:"replacement",mediaType:"text/plain",origin:"create"}))).rejects.toMatchObject({code:"CONFLICT"});
+  });
+
+  it("only acknowledges active cancellation; the native receipt determines outcome", async () => {
+    const provider = new BarrierProvider(new DeterministicTestProvider());
+    await setup(provider);
+    cleanup.unshift(()=>provider.release());
+    expect(responseData(await app.inject({method:"POST",url:"/atlas/index/resume",headers}))).toEqual({requested:false,reason:"no-pending-work"});
+    provider.block();
+    await app.inject({method:"POST",url:"/atlas/documents/import",headers,payload:{items:[{origin:"paste",title:"Cancel",content:"synthetic cancellation"}]}});
+    await provider.entered;
+    expect(responseData(await app.inject({method:"POST",url:"/atlas/index/resume",headers}))).toEqual({requested:false,reason:"already-running"});
+    expect(responseData(await app.inject({method:"POST",url:"/atlas/index/cancel",headers}))).toEqual({cancellationRequested:true});
+    expect(responseData(await app.inject({method:"POST",url:"/atlas/index/cancel",headers}))).toEqual({cancellationRequested:false});
+    expect(responseData(await app.inject({method:"GET",url:"/atlas/index/jobs?status=failed",headers}))).toEqual(expect.arrayContaining([expect.objectContaining({failureCode:"CANCELLED",nativeTask:expect.objectContaining({outcome:"aborted"})})]));
+    expect(responseData(await app.inject({method:"POST",url:"/atlas/index/resume",headers}))).toEqual({requested:false,reason:"no-pending-work"});
+  },20000);
+
+  it("HTTP mutations and two independent stdio MCP processes share the same database and source fencing", async () => {
+    await setup(new DeterministicTestProvider());
+    await app.inject({method:"POST",url:"/atlas/documents/import",headers,payload:{items:[{origin:"paste",documentId:"mcp-doc",title:"Shared",content:"蓝鲸计划第一版"}]}});
+    await host.idle();
+    const mcp = await connectAtlasForTest(atlasDatabasePath(dir));
+    const plain = await connectAtlasForTest(atlasDatabasePath(dir),false);
+    cleanup.unshift(()=>mcp.close(),()=>plain.close());
+    expect((await mcp.list()).tools.map(t=>t.name).sort()).toEqual(["atlas_list","atlas_read","atlas_search"]);
+    const result = await mcp.call("atlas_search",{query:"蓝鲸计划"});
+    expect(result.isError).toBe(false);
+    expect(result.payload.results).toEqual(expect.arrayContaining([expect.objectContaining({documentId:"mcp-doc",documentVersion:1})]));
+    const http = responseData<{results:Array<{chunkId:string}>}>(await app.inject({method:"POST",url:"/atlas/search",headers,payload:{query:"蓝鲸计划"}}));
+    expect(http.results[0].chunkId).toBe(result.payload.results[0].chunkId);
+    expect((await plain.call("atlas_read",{document_id:"mcp-doc"})).payload.content).toBe("蓝鲸计划第一版");
+    expect((await plain.call("atlas_search",{query:"蓝鲸计划"})).isError).toBe(true);
+    await app.inject({method:"PATCH",url:"/atlas/documents/mcp-doc",headers,payload:{expectedVersion:1,content:"蓝鲸计划第二版"}});
+    expect((await mcp.call("atlas_read",{document_id:"mcp-doc",document_version:1})).isError).toBe(true);
+    await host.idle();
+    expect((await mcp.call("atlas_search",{query:"蓝鲸计划"})).payload.results).toEqual(expect.arrayContaining([expect.objectContaining({documentId:"mcp-doc",documentVersion:2})]));
+    await app.inject({method:"POST",url:"/atlas/documents/mcp-doc/disable",headers});
+    expect((await plain.call("atlas_read",{document_id:"mcp-doc"})).isError).toBe(true);
+    expect((await app.inject({method:"GET",url:"/atlas/documents/mcp-doc",headers})).statusCode).toBe(200);
+    await app.inject({method:"DELETE",url:"/atlas/documents/mcp-doc",headers});
+    expect((await plain.call("atlas_read",{document_id:"mcp-doc"})).isError).toBe(true);
+  },30000);
 
   it("surfaces sanitized native failure and retries through the existing manager", async () => {
     const provider = new FlakyProvider(new DeterministicTestProvider());

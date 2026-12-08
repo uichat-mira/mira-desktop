@@ -31,6 +31,7 @@ export {
   type CollectionStatus,
   type DocumentIndexStatus,
   type DocumentRecord,
+  type DocumentOrigin,
   type DocumentVersionRecord,
   type IndexGeneration,
   type IndexJob,

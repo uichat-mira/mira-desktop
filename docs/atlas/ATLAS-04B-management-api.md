@@ -17,7 +17,8 @@ remote-device or public access.
 
 Errors return only a fixed safe message and an Atlas error code; source text,
 credentials, original provider bodies, details and server paths are never
-returned. Malformed JSON, body-parser failures and oversized bodies are
+returned in errors. Job failure reasons use fixed code-based messages rather
+than persisted arbitrary provider text. Malformed JSON, body-parser failures and oversized bodies are
 answered as `INVALID_ARGUMENT`/413 without echoing the body.
 
 | Code | HTTP |
@@ -69,7 +70,7 @@ returns `content` or `normalizedText`. Deleted tombstones are excluded by
 default.
 
 `GET /atlas/documents/:id` returns on-demand management detail:
-`{ document, indexStatus, versions: [{ version, contentHash, sourcePath,
+`{ document, indexStatus, versions: [{ version, contentHash, sourcePath, origin,
 mediaType, createdAt, chars }] }`. Disabled source content is readable here.
 Deleted documents return `NOT_FOUND`; deletion purges content and versions and
 never touches an external original file.
@@ -167,9 +168,13 @@ receipt. A `dispatched` job with no native task is not running.
 - `POST /atlas/index/rebuild` → existing `Manager.requestIndex` (explicit target
   change and queued job).
 - `POST /atlas/index/resume` → existing `AtlasHost.wake`; recovers persisted
-  work without manufacturing an attempt.
+  work without manufacturing an attempt. Returns \`{requested, reason}\` with
+  \`admitted\`, \`already-running\`, or \`no-pending-work\`; without an authorized
+  provider it returns EMBEDDING_NOT_CONFIGURED. Admission is not completion.
 - `POST /atlas/index/cancel` → existing `AtlasHost.cancelIndex`; aborts only
-  the active native task and does not roll back a published generation.
+  the active locally owned run and does not roll back a published generation.
+  Returns \`{cancellationRequested}\`; false means there was no locally owned run
+  to signal. The actual native/business receipt determines the outcome.
 - `POST /atlas/index/jobs/:id/retry` → existing `Manager.retryJob`; succeeded
   or superseded jobs are rejected, a failed job gets a new attempt.
 

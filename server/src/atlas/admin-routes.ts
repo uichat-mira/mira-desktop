@@ -86,7 +86,7 @@ export async function registerAtlasAdminRoutes(app: FastifyInstance, admin: Atla
     options,
     (request) => safe(() => admin.documentVersion(request.params.id, Number(request.params.version))),
   );
-  app.patch<{ Params: { id: string }; Body: unknown }>("/atlas/documents/:id", options, (request) =>
+  app.patch<{ Params: { id: string }; Body: unknown }>("/atlas/documents/:id", { ...options, bodyLimit: MAX_IMPORT_BODY_BYTES }, (request) =>
     safe(() => admin.editDocument(request.params.id, request.body)),
   );
   app.post<{ Params: { id: string } }>("/atlas/documents/:id/enable", options, (request) =>

@@ -86,6 +86,7 @@ function documentSummary(document: DocumentRecord) {
     collectionId: document.collectionId,
     title: document.title,
     sourcePath: document.sourcePath,
+    origin: document.origin,
     mediaType: document.mediaType,
     contentVersion: document.contentVersion,
     status: document.status,
@@ -112,7 +113,7 @@ function safeJob(job: IndexJob) {
   return {
     ...job,
     // Business receipts only; provider bodies never enter the response.
-    failureReason: job.failureReason ? job.failureReason.slice(0, 300) : null,
+    failureReason: job.failureCode ? (SAFE_MESSAGES[job.failureCode] ?? SAFE_MESSAGES.INTERNAL) : null,
   };
 }
 
@@ -335,6 +336,7 @@ export class AtlasAdminService {
             collectionId: parsed.collectionId ?? uncategorized.id,
             title: parsed.title,
             sourcePath: parsed.sourcePath,
+            origin: parsed.origin,
             mediaType: parsed.mediaType,
             content: parsed.content,
           }),
@@ -393,20 +395,20 @@ export class AtlasAdminService {
 
   async search(body: unknown) {
     const input = record(body, "search request");
-    const query = requiredText(input.query, "query", 10_000);
+    const query = requiredText(input.query, "query", 2_000);
     let scope: { type: "global" } | { type: "collections"; ids: string[] } | undefined;
     if (input.scope !== undefined) {
       const raw = record(input.scope, "scope");
       if (raw.type === "global") scope = { type: "global" };
       else if (raw.type === "collections") {
-        if (!Array.isArray(raw.ids) || raw.ids.some((id) => typeof id !== "string")) {
+        if (!Array.isArray(raw.ids) || raw.ids.length < 1 || raw.ids.length > 50 || raw.ids.some((id) => typeof id !== "string" || !id.trim() || id.length > MAX_COLLECTION_ID_CHARS)) {
           invalid("scope.ids must be a string array");
         }
         scope = { type: "collections", ids: raw.ids.map((id) => String(id)) };
       } else invalid("scope.type must be global or collections");
     }
-    const limit = input.limit === undefined ? undefined : Number(input.limit);
-    if (limit !== undefined && !Number.isFinite(limit)) invalid("limit must be a number");
+    const limit = input.limit;
+    if (limit !== undefined && (typeof limit !== "number" || !Number.isSafeInteger(limit) || limit < 1 || limit > 20)) invalid("limit must be an integer from 1 to 20");
     return this.host.access((runtime) => runtime.reader.search({ query, scope, limit }));
   }
 
@@ -463,13 +465,11 @@ export class AtlasAdminService {
   }
 
   resume() {
-    this.host.wake();
-    return { requested: true, driverFailure: this.host.lastDriverFailure };
+    return this.host.resumeIndex();
   }
 
   async cancel() {
-    await this.host.cancelIndex();
-    return { cancelled: true };
+    return this.host.cancelIndex();
   }
 
   async retry(jobId: string) {

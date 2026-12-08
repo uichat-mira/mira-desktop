@@ -145,12 +145,28 @@ export class AtlasHost {
     while (this.driver) await this.driver;
   }
 
-  /** Explicit user cancellation only; host shutdown must not mark a job aborted. */
-  async cancelIndex(): Promise<void> {
+  /** Acknowledges admission, never promises completion or retries a failed job. */
+  resumeIndex() {
+    const runtime = this.requireRuntime();
+    if (!runtime.provider) throw new AtlasError("EMBEDDING_NOT_CONFIGURED", "Atlas requires an authorized model");
+    if (this.driver) return { requested: false, reason: "already-running" as const };
+    if (!runtime.manager.listJobs("queued").length && !runtime.manager.listJobs("dispatched").length) {
+      return { requested: false, reason: "no-pending-work" as const };
+    }
+    this.wake();
+    return { requested: true, reason: "admitted" as const };
+  }
+
+  /** Only signal a locally owned active run, not a foreign or terminal task.
+   * The Manager's subsequent native/business receipt decides its outcome. */
+  async cancelIndex() {
     this.requireRuntime();
+    const controller = this.controller;
+    if (!controller || controller.signal.aborted) return { cancellationRequested: false };
     this.requested = false;
-    this.controller?.abort();
+    controller.abort();
     await this.idle();
+    return { cancellationRequested: true };
   }
 
   /** Configuration owner calls this only after validating its dedicated config.
