@@ -9,6 +9,7 @@ import Fastify from "fastify";
 import {
   initializeAuthDatabase,
   createAccessToken,
+  createLocalLoginAccessToken,
   getAuthUserFromRequest,
 } from "@/db/auth.db";
 import { initializeKnowledgeBaseDatabase } from "@/db/knowledge-base.db";
@@ -2768,6 +2769,63 @@ test("POST /proxy/chat/default falls back to the user's first sentence when task
   } finally {
     providerProxyService.generateTextForRole = originalGenerateTextForRole;
     providerProxyService.streamTaskChatText = originalStreamTaskChatText;
+    await app.close();
+  }
+});
+
+test("Durable cutover admission refuses an unsupported model before changing existing conversation history",async()=>{
+  const user=userRepository.create({username:"cutover-"+crypto.randomUUID(),passwordHash:"hash",role:"user",isActive:true});
+  const thread=threadService.createThread({userId:user.id,title:"Cutover admission",agentEnabled:true});
+  threadService.createMessage(thread.id,user.id,{id:"original-user-"+thread.id,role:"user",content:"Original request",parts:[{type:"text",text:"Original request"}]});
+  threadService.createMessage(thread.id,user.id,{id:"original-assistant-"+thread.id,role:"assistant",content:"Original answer",parts:[{type:"text",text:"Original answer"}]});
+  const before=threadService.getMessages(thread.id,user.id);
+  const app=await createAuthedApp(user);
+  const prior=process.env.MIRA_DEBUG_DURABLE_CHAT;
+  process.env.MIRA_DEBUG_DURABLE_CHAT="1";
+  const resolver=vi.spyOn(providerResolution,"resolveProviderForRole").mockImplementation(()=>{throw Error("Unsupported configured provider");});
+  const legacy=vi.spyOn(agentModule,"createAndRunAgent");
+  try{
+    const result=await app.inject({method:"POST",url:"/proxy/chat/default",
+      headers:{authorization:"Bearer "+createLocalLoginAccessToken(user)},
+      payload:{id:thread.id,messageId:before[0].id,agentEnabled:true,runtimeCandidate:"durable",
+        messages:[{id:before[0].id,role:"user",parts:[{type:"text",text:"Replacement request"}]}]}});
+    assert.equal(result.statusCode,400);
+    assert.match(result.body,/model roles or conversation context/);
+    assert.deepEqual(threadService.getMessages(thread.id,user.id),before);
+    assert.equal(legacy.mock.calls.length,0);
+  }finally{
+    resolver.mockRestore();legacy.mockRestore();
+    if(prior===undefined)delete process.env.MIRA_DEBUG_DURABLE_CHAT;else process.env.MIRA_DEBUG_DURABLE_CHAT=prior;
+    await app.close();
+  }
+});
+
+test("persisted unsettled native run fences ordinary and candidate POST before history mutation",async()=>{
+  const {agentRunRepository}=await import("@/db/repositories/agent-run.repository");
+  const {createAgentGoal}=await import("@/agent/nodes/goal-plan");
+  const user=userRepository.create({username:"cutover-"+crypto.randomUUID(),passwordHash:"hash",role:"user",isActive:true});
+  const thread=threadService.createThread({userId:user.id,title:"Unsettled native",agentEnabled:true});
+  threadService.createMessage(thread.id,user.id,{id:"original-user-"+thread.id,role:"user",content:"Original request",parts:[{type:"text",text:"Original request"}]});
+  const before=threadService.getMessages(thread.id,user.id);
+  const run=agentRunRepository.create({threadId:thread.id,userId:user.id,goal:createAgentGoal("Original request"),
+    runtimeInput:{messages:[{role:"user",content:"Original request"}],workspaceRoot:defaultWorkspaceRoot,durableCandidate:true}});
+  agentRunRepository.update(run.id,{status:"running"});
+  const app=await createAuthedApp(user);
+  const prior=process.env.MIRA_DEBUG_DURABLE_CHAT;
+  process.env.MIRA_DEBUG_DURABLE_CHAT="1";
+  try{
+    for(const candidate of [false,true]){
+      const result=await app.inject({method:"POST",url:"/proxy/chat/default",
+        headers:{authorization:"Bearer "+createLocalLoginAccessToken(user)},
+        payload:{id:thread.id,messageId:before[0].id,agentEnabled:true,...(candidate?{runtimeCandidate:"durable"}:{}),
+          messages:[{id:before[0].id,role:"user",parts:[{type:"text",text:"Replacement request"}]}]}});
+      assert.equal(result.statusCode,400);
+      assert.match(result.body,/unsettled Durable run/);
+      assert.deepEqual(threadService.getMessages(thread.id,user.id),before);
+      assert.equal(agentRunRepository.get(run.id)?.status,"running");
+    }
+  }finally{
+    if(prior===undefined)delete process.env.MIRA_DEBUG_DURABLE_CHAT;else process.env.MIRA_DEBUG_DURABLE_CHAT=prior;
     await app.close();
   }
 });

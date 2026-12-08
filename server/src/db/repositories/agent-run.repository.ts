@@ -1,4 +1,4 @@
-import { eq } from "drizzle-orm";
+import { and, eq, inArray } from "drizzle-orm";
 import { getDb } from "../index";
 import { agentRuns } from "../schema";
 import { nowIso } from "@/utils/time.js";
@@ -168,6 +168,7 @@ const createPersistedRun = (run: AgentRun) => {
 
 export const agentRunRepository: AgentRunStore & {
   createPersistedRun(run: AgentRun): AgentRun;
+  findUnsettledDurableRun(threadId: string, userId: number): AgentRun | undefined;
 } = {
   create(input) {
     const now = nowIso();
@@ -192,6 +193,17 @@ export const agentRunRepository: AgentRunStore & {
 
   createPersistedRun(run) {
     return createPersistedRun(run);
+  },
+
+  findUnsettledDurableRun(threadId, userId) {
+    // The existing durable AgentRun binding is the admission fence, including
+    // after the in-process presentation subscriber table has disappeared.
+    const rows = getDb().select().from(agentRuns).where(and(
+      eq(agentRuns.threadId, threadId),
+      eq(agentRuns.userId, userId),
+      inArray(agentRuns.status, ["queued", "running", "waiting_approval", "waiting_user"]),
+    )).all();
+    return rows.map(rowToRun).find(run => run.runtimeInput?.durableCandidate === true);
   },
 
   get(runId) {

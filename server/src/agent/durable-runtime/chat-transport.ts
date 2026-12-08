@@ -6,6 +6,7 @@ import {
   type DurablePublicFrame, type PublicActivity,
 } from "@ui-chat-mira/core/durable-events";
 import { assistantDurablePublicChunk, assistantDoneChunk, toAssistantSseChunk } from "@/services/chat-stream-events";
+import { agentRunRepository } from "@/db/repositories/agent-run.repository";
 import { threadService } from "@/services/thread.service";
 import { resolveAppDataStorageRoot } from "@/utils/app-data-storage-root";
 import { agentRunStore } from "../run-store";
@@ -111,7 +112,8 @@ class ChatProjection {
 type Active={run:AgentRun;projection:ChatProjection;handle?:NativeHandle;cancelled:boolean;ready:Promise<void>;settled:Promise<void>};
 const active=new Map<string,Active>();
 export function hasActiveDurableChat(threadId:string,userId:number){
-  return [...active.values()].some(x=>x.run.threadId===threadId&&x.run.userId===userId);
+  return [...active.values()].some(x=>x.run.threadId===threadId&&x.run.userId===userId) ||
+    Boolean(agentRunRepository.findUnsettledDurableRun(threadId,userId));
 }
 const owner=(run:AgentRun,userId:number)=>{
   if(run.userId!==userId||!isDurableChatRun(run))throw notFound("Agent run not found");

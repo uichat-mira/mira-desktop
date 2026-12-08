@@ -849,3 +849,28 @@ test("candidate chat SSE survives detach, native approval and terminal history r
     if(prior===undefined)delete process.env.MIRA_DEBUG_DURABLE_CHAT;else process.env.MIRA_DEBUG_DURABLE_CHAT=prior;
   }
 },20000);
+
+
+test("persisted unsettled Durable ownership survives an empty in-memory driver table",async()=>{
+  const {hasActiveDurableChat}=await import("./chat-transport");
+  const first=threadService.createThread({userId:1,title:"Existing native owner"});
+  const other=threadService.createThread({userId:1,title:"Other thread"});
+  const run=agentRunRepository.create({threadId:first.id,userId:1,goal:createAgentGoal("Inspect"),runtimeInput:{
+    messages:[{role:"user",content:"Inspect"}],workspaceRoot:root,durableCandidate:true,
+  }});
+  agentRunRepository.update(run.id,{status:"running"});
+  agentRunStore.clear();
+  expect(hasActiveDurableChat(first.id,1)).toBe(true);
+  expect(hasActiveDurableChat(other.id,1)).toBe(false);
+  expect(hasActiveDurableChat(first.id,2)).toBe(false);
+  agentRunRepository.update(run.id,{status:"waiting_approval"});
+  expect(hasActiveDurableChat(first.id,1)).toBe(true);
+  agentRunRepository.complete(run.id,{status:"cancelled"});
+  expect(hasActiveDurableChat(first.id,1)).toBe(false);
+  const old=agentRunRepository.create({threadId:first.id,userId:1,goal:createAgentGoal("Legacy"),runtimeInput:{
+    messages:[{role:"user",content:"Legacy"}],workspaceRoot:root,
+  }});
+  agentRunRepository.update(old.id,{status:"waiting_approval"});
+  expect(hasActiveDurableChat(first.id,1)).toBe(false);
+  expect(agentRunRepository.get(old.id)?.status).toBe("waiting_approval");
+});

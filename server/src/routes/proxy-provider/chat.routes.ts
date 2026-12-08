@@ -574,7 +574,7 @@ export const registerProxyProviderChatRoutes = async (
         if(candidate&&(!durableChatEnabled()||isRemoteCaller||appendRequest||!thread||!authUser||!agentEnabled||
           !request.headers.authorization?.startsWith("Bearer ")||
           !verifyLocalBrowserProfileToken(request.headers.authorization.slice(7))))throw badRequest("Durable chat requires explicit local candidate authorization");
-        if(threadId&&authUser&&hasActiveDurableChat(threadId,authUser.id))throw badRequest("A Durable candidate is active in this thread");
+        if(threadId&&authUser&&hasActiveDurableChat(threadId,authUser.id))throw badRequest("An unsettled Durable run owns this thread; resolve the existing run before sending a new turn");
         if(candidate&&(thread?.knowledgeBaseId||messages.some(m=>m.parts?.some(p=>p.type!=="text"))))
           throw badRequest("This candidate supports text conversations without a Knowledge Base");
         if (agentEnabled && typeof threadId === "string" && authUser) {
@@ -619,6 +619,18 @@ export const registerProxyProviderChatRoutes = async (
         });
 
         if(candidate&&threadId&&authUser){
+          // Preflight the same resolver and context projection used by the
+          // native execution path. A failure must precede message persistence.
+          const { preflightConfiguredDurableChat } = await import("@/agent/durable-runtime/configured-model");
+          try {
+            preflightConfiguredDurableChat({messages,requestContextMessages});
+          } catch {
+            throw badRequest("The configured model roles or conversation context are not supported by the Durable candidate");
+          }
+          // The lazy module load yields. Recheck ownership immediately before
+          // the synchronous persistence/admission boundary.
+          if(hasActiveDurableChat(threadId,authUser.id))
+            throw badRequest("An unsettled Durable run owns this thread; resolve the existing run before sending a new turn");
           const workspaceRoot=resolveAgentWorkspaceRoot(threadId,authUser.id);
           if(!workspaceRoot)throw badRequest("Agent workspace unavailable");
           const latest=persistVisibleUserMessage({threadId,userId:authUser.id,userMessageId:request.body.messageId,messages});
