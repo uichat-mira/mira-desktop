@@ -385,3 +385,35 @@ workspace、未修改根构建/CI/生产依赖，按 AGENTS.md 不需要也不�
 结论：离线合成证据仍支持以 FTS5 + sqlite-vec 共享布局 / prefilter + RRF 为下一轮候选；不作为正式选型定论。真实模型通过明确配置后，`ATLAS_BENCH_REAL=1 npm run benchmark` 仅外发固定合成语料与查询，四种配置复用相同真实向量，真实结果输出到独立 `.test-artifact/atlas-poc/benchmark-real-*/evidence`。本次尚无专用配置，未调用外部模型。真实模型首次索引/查询、真实质量和账单、Windows 运行及生产规模仍未验证。
 
 并发冷缓存不保证跨进程 single-flight；POC 访问范围是单一本地数据实例内的 active 集合，不代表生产级多用户 ACL。停用文档查询后验避免泄漏，但可能挤占有限候选；正式引擎需验证高比例停用数据下的召回与访问策略。失败导入在 POC 中 fail-closed，完整恢复/重建和用户级权限属于后续正式实现。
+
+
+## 16. 真实向量对照补验（2026-12-08）
+
+维护者授权使用已连接的 Cloudflare 账号执行固定合成语料的推理。与原 Mira 配置的 Cloudflare account 匹配；不读取或解密应用内凭证、不读取旧知识库。使用独立的 Cloudflare connector 授权调用，不是通过 Mira 本地 API（该接口仍返回 HTTP 401，不能认定 Mira 内保存的 API Token 已通过推理验证）。当前默认 bge-small-en-v1.5 的实际返回为 384 维，旧设置记录为 768；BGE-M3 为 1024 维。未修改 Mira 的模型设置。
+
+两模型分别取得同一 36 个分片及 13 条查询的全部 49 个真实向量；small-en 4 批，BGE-M3 5 批。原始 Float32 向量记录在 Mac 的 git-ignore 测试目录，未提交。新增显式 benchmark-only recorded provider，对固定文本、维度、有限数值、完整性与重复输入做校验；不允许缺失时回退到模型或假向量。四组本地真实向量检索结果如下。延迟只包括 Mac 上的本地检索，Cloudflare 批次耗时单独记录。
+
+| 模型 | 引擎（shared） | 模式 | Recall@5 | Recall@10 | nDCG@10 | P50 ms | P95 ms |
+|---|---|---|---:|---:|---:|---:|---:|
+| bge-small-en | fts5 | hybrid | 1.0000 | 1.0000 | 0.8162 | 1.137 | 5.389 |
+| bge-small-en | fts5 | lexical | 1.0000 | 1.0000 | 0.9298 | 0.365 | 0.460 |
+| bge-small-en | fts5 | vector | 0.7308 | 1.0000 | 0.7167 | 1.212 | 4.750 |
+| bge-small-en | orama | hybrid | 1.0000 | 1.0000 | 0.8061 | 0.634 | 1.291 |
+| bge-small-en | orama | lexical | 0.9231 | 1.0000 | 0.9135 | 0.173 | 0.306 |
+| bge-small-en | orama | vector | 0.7308 | 1.0000 | 0.7167 | 0.591 | 0.961 |
+| bge-m3 | fts5 | hybrid | 1.0000 | 1.0000 | 0.9398 | 1.958 | 6.132 |
+| bge-m3 | fts5 | lexical | 1.0000 | 1.0000 | 0.9298 | 0.382 | 1.417 |
+| bge-m3 | fts5 | vector | 1.0000 | 1.0000 | 0.8732 | 1.476 | 5.889 |
+| bge-m3 | orama | hybrid | 1.0000 | 1.0000 | 0.8927 | 1.338 | 3.368 |
+| bge-m3 | orama | lexical | 0.9231 | 1.0000 | 0.9135 | 0.177 | 0.337 |
+| bge-m3 | orama | vector | 1.0000 | 1.0000 | 0.8732 | 1.143 | 3.108 |
+
+两模型的四种配置 integrity_check 均为 ok。BGE-M3 + FTS5 hybrid 的 nDCG@10 为 0.940，优于 FTS5 lexical 的 0.930 和 BGE-M3 vector 的 0.873；small-en hybrid 仅 0.816。推荐 BGE-M3 + FTS5 + sqlite-vec 共享布局 + prefilter + RRF 作为 ATLAS-02 首选，保留可更换模型的合同。13 条查询仅为固定合成小样本，不能外推真实生产语料；Windows、规模、生产级 ACL、计费账单及 Atlas 直接 live adapter 调用仍未验证。
+
+代码提交：8ea94372；Mac Apple Silicon / Node 26.13.1。TypeScript 通过；自动化测试 22/22；两次 recorded benchmark 成功。量化证据：
+
+- `experiments/atlas-poc/evidence/benchmark-real-bge-small-en.json`
+
+- `experiments/atlas-poc/evidence/benchmark-real-bge-m3.json`
+
+实际模型推理与 Mac 真实向量索引/检索均已完成；MCP stdio 的协议与独立进程测试仍使用确定性向量，不能冒称实时云端 MCP 端到端调用已验证。本轮无生成式 LLM 调用，Rerank 未配置。未合并、未关卡。
