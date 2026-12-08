@@ -575,8 +575,8 @@ export const registerProxyProviderChatRoutes = async (
           !request.headers.authorization?.startsWith("Bearer ")||
           !verifyLocalBrowserProfileToken(request.headers.authorization.slice(7))))throw badRequest("Durable chat requires explicit local candidate authorization");
         if(threadId&&authUser&&hasActiveDurableChat(threadId,authUser.id))throw badRequest("An unsettled Durable run owns this thread; resolve the existing run before sending a new turn");
-        if(candidate&&(thread?.knowledgeBaseId||messages.some(m=>m.parts?.some(p=>p.type!=="text"))))
-          throw badRequest("This candidate supports text conversations without a Knowledge Base");
+        if(candidate&&thread?.knowledgeBaseId)
+          throw badRequest("This candidate does not support a Knowledge Base");
         if (agentEnabled && typeof threadId === "string" && authUser) {
           const workspaceRoot = threadService.ensureEffectiveAgentWorkspaceRoot(
             threadId,
@@ -622,10 +622,12 @@ export const registerProxyProviderChatRoutes = async (
           // Preflight the same resolver and context projection used by the
           // native execution path. A failure must precede message persistence.
           const { preflightConfiguredDurableChat } = await import("@/agent/durable-runtime/configured-model");
+          let runtimeMessages:typeof messages;
           try {
-            preflightConfiguredDurableChat({messages,requestContextMessages});
-          } catch {
-            throw badRequest("The configured model roles or conversation context are not supported by the Durable candidate");
+            runtimeMessages=await preflightConfiguredDurableChat({messages,requestContextMessages,params:roleLlmParams});
+          } catch (error) {
+            const detail=error instanceof Error&&/^(Configured Main model does not declare image input support|Durable images require|Invalid (?:or oversized )?Durable image|Durable document attachments)/.test(error.message)?": "+error.message:"";
+            throw badRequest("The configured model roles or conversation context are not supported by the Durable candidate"+detail);
           }
           // The lazy module load yields. Recheck ownership immediately before
           // the synchronous persistence/admission boundary.
@@ -635,7 +637,7 @@ export const registerProxyProviderChatRoutes = async (
           if(!workspaceRoot)throw badRequest("Agent workspace unavailable");
           const latest=persistVisibleUserMessage({threadId,userId:authUser.id,userMessageId:request.body.messageId,messages});
           const started=startDurableChat({threadId,userId:authUser.id,assistantMessageId:crypto.randomUUID(),parentId:latest.latestUserMessageId,
-            goalText:latest.latestUserMessage.content.trim(),runtimeInput:{messages,requestContextMessages,params:roleLlmParams,
+            goalText:latest.latestUserMessage.content.trim(),runtimeInput:{messages:runtimeMessages,requestContextMessages,params:roleLlmParams,
               workspaceRoot,requestedToolGroupIds:request.body.requestedToolGroupIds}});
           prepareEventStreamReply(reply);
           return reply.send(started.stream);

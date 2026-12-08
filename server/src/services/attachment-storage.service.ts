@@ -4,6 +4,8 @@ import path from "node:path";
 import sharp from "sharp";
 import CONFIG from "@/config/index.js";
 
+export const MAX_CHAT_ATTACHMENT_BYTES = 8 * 1024 * 1024;
+
 const MIME_EXTENSION_MAP: Record<string, string> = {
   "image/webp": ".webp",
   "image/png": ".png",

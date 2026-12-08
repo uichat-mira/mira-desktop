@@ -2829,3 +2829,41 @@ test("persisted unsettled native run fences ordinary and candidate POST before h
     await app.close();
   }
 });
+
+test("Durable image admission rejects text-only and unsafe images before visible history or model dispatch",async()=>{
+  const user=userRepository.create({username:"vision-admission-"+crypto.randomUUID(),passwordHash:"hash",role:"user",isActive:true});
+  const thread=threadService.createThread({userId:user.id,title:"Vision admission",agentEnabled:true});
+  threadService.createMessage(thread.id,user.id,{id:"original-user-"+thread.id,role:"user",content:"Original request",parts:[{type:"text",text:"Original request"}]});
+  threadService.createMessage(thread.id,user.id,{id:"original-assistant-"+thread.id,role:"assistant",content:"Original answer",parts:[{type:"text",text:"Original answer"}]});
+  const before=threadService.getMessages(thread.id,user.id);
+  const app=await createAuthedApp(user);
+  const prior=process.env.MIRA_DEBUG_DURABLE_CHAT;
+  process.env.MIRA_DEBUG_DURABLE_CHAT="1";
+  let model="text-only-fixture";
+  const resolver=vi.spyOn(providerResolution,"resolveProviderForRole").mockImplementation(role=>({
+    providerCode:"volcengine",providerTemplateCode:"openai-compatible-custom",providerConnectionId:"fixture-vision-admission",modelConfigId:"fixture-"+role,
+    baseUrl:"https://must-not-fetch.invalid/v1",apiKey:"fixture-only",model:role==="llm"?model:"text-child",params:{maxTokens:256,contextWindow:8192},
+  }));
+  const legacy=vi.spyOn(agentModule,"createAndRunAgent");
+  const request=(image:string)=>app.inject({method:"POST",url:"/proxy/chat/default",
+    headers:{authorization:"Bearer "+createLocalLoginAccessToken(user)},
+    payload:{id:thread.id,messageId:before[0].id,agentEnabled:true,runtimeCandidate:"durable",
+      messages:[{id:before[0].id,role:"user",parts:[{type:"image",image}]}]}});
+  try{
+    const result=await request("data:image/png;base64,AAAA");
+    assert.equal(result.statusCode,400);
+    assert.match(result.body,/does not declare image input support/);
+    model="gpt-4o";
+    const unsafe=await request("https://must-not-fetch.invalid/attachments/other.png");
+    assert.equal(unsafe.statusCode,400);
+    assert.match(unsafe.body,/remote URLs are not fetched/);
+    const malformed=await request("data:image/png;base64,AAAA");
+    assert.equal(malformed.statusCode,400);
+    assert.deepEqual(threadService.getMessages(thread.id,user.id),before);
+    assert.equal(legacy.mock.calls.length,0);
+  }finally{
+    resolver.mockRestore();legacy.mockRestore();
+    if(prior===undefined)delete process.env.MIRA_DEBUG_DURABLE_CHAT;else process.env.MIRA_DEBUG_DURABLE_CHAT=prior;
+    await app.close();
+  }
+});

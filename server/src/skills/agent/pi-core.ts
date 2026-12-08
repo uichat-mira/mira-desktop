@@ -81,16 +81,19 @@ const isArkPlanProvider = (providerTemplateCode: string) =>
 const isOpenAiCompatibleProvider = (chatAdapter: string) =>
   chatAdapter === "openai-compatible";
 
-export const resolvePiModel = (role?: "llm" | "agentTask"): {
+export const resolvePiModel = (role?: "llm" | "agentTask", overrides?: Record<string, unknown>, durable = false): {
   model: PiModel;
   apiKey: string;
   projectComplexToolSchemas: boolean;
   bindingIdentity?: string;
   temperature?: number;
+  effectiveParams: Record<string, unknown>;
+  resolved: ReturnType<typeof resolveProviderForRole>;
 } => {
   const resolved = role ? resolveProviderForRole(role, "default") : resolveAgentTaskProvider("default");
+  const effectiveParams = { ...resolved.params, ...overrides };
   const provider = getProviderDefinition(resolved.providerCode);
-  if (role && !isOpenAiCompatibleProvider(provider.chatAdapter)) throw Error("Native candidate requires an explicitly supported OpenAI-compatible connection.");
+  if (role && !durable && !isOpenAiCompatibleProvider(provider.chatAdapter)) throw Error("Native candidate requires an explicitly supported OpenAI-compatible connection.");
   const configuredBaseUrl = resolved.baseUrl.replace(/\/+$/, "");
   const baseUrl =
     provider.chatAdapter === "ollama" && !/\/v1$/i.test(configuredBaseUrl)
@@ -98,11 +101,11 @@ export const resolvePiModel = (role?: "llm" | "agentTask"): {
       : configuredBaseUrl;
 
   const contextWindow = asPositiveNumber(
-    resolved.params.contextWindow ?? resolved.params.context_window,
+    effectiveParams.contextWindow ?? effectiveParams.context_window,
     128_000,
   );
   const maxTokens = asPositiveNumber(
-    resolved.params.maxTokens ?? resolved.params.max_tokens,
+    effectiveParams.maxTokens ?? effectiveParams.max_tokens,
     8_192,
   );
 
@@ -149,10 +152,10 @@ export const resolvePiModel = (role?: "llm" | "agentTask"): {
   const bindingIdentity = role ? crypto.createHash("sha256").update(JSON.stringify({
     role, connection: resolved.providerConnectionId, config: resolved.modelConfigId,
     provider: resolved.providerCode, protocol: model.api, endpoint: baseUrl, model: model.id,
-    contextWindow, maxTokens, temperature: resolved.params.temperature,
+    contextWindow, maxTokens, temperature: effectiveParams.temperature,
   })).digest("hex") : undefined;
-  return { model, apiKey: resolved.apiKey, projectComplexToolSchemas, bindingIdentity,
-    temperature: typeof resolved.params.temperature === "number" && Number.isFinite(resolved.params.temperature) ? resolved.params.temperature : undefined };
+  return { model, apiKey: resolved.apiKey, projectComplexToolSchemas, bindingIdentity, effectiveParams, resolved,
+    temperature: typeof effectiveParams.temperature === "number" && Number.isFinite(effectiveParams.temperature) ? effectiveParams.temperature : undefined };
 
 };
 

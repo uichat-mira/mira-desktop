@@ -1,35 +1,75 @@
 import { createModels, createProvider, type Model } from "pi-ai-durable";
 import { openAICompletionsApi } from "pi-ai-durable/api/openai-completions.lazy";
-import { projectConfiguredNativeContext } from "../native-loop/configured-context";
+import { getBuiltinModels, getBuiltinProviders } from "pi-ai-durable/providers/all";
+import { providerModelRepository } from "@/db/repositories";
+import { getProviderDefinition } from "@/providers/catalog";
+import { resolveChatBaseUrl } from "@/services/provider-proxy.service/chat-adapters";
+import { createProxyAwareFetch, normalizeOpenAICompatibleBaseUrl } from "@/services/openai-compatible-provider";
+import { prepareDurableImageMessages, projectDurableContext } from "./configured-context";
 import type { AgentNodeState } from "../node-runtime";
+import { toOpenAICompatibleChatOptions } from "@/services/provider-proxy.service/params";
+import { createInvocationInputHash } from "../approval-fingerprint";
 import { resolvePiModel } from "@/skills/agent/pi-core";
 import { openDurableCandidate, type DurableCandidateOwner } from "./session";
 
 /** Explicit candidate binding. Credentials continue to belong to Mira's
  * configured model resolver; Durable gets an in-memory provider, not a second
- * persisted credentials store. Pi Core 1.0.2 remains untouched during migration.
+ * persisted credentials store. Existing Pi Core 1.0.2 execution remains unchanged.
  */
-function bindDurableRole(role: "llm" | "agentTask", models: ReturnType<typeof createModels>) {
-  const binding = resolvePiModel(role);
+// Prefer the exact connection's advertised input modalities. For a model
+// catalog ID, require agreement across Pi's exact matches; aliases and fuzzy
+// name heuristics are not capability evidence. Unknown models are text only.
+function supportsImage(resolved: ReturnType<typeof resolvePiModel>["resolved"]) {
+  const record=providerModelRepository.findByConnectionAndRemoteModelId(resolved.providerConnectionId,resolved.model);
+  if(record?.rawPayloadJson){
+    const raw=JSON.parse(record.rawPayloadJson);
+    const modalities=raw?.input_modalities??raw?.architecture?.input_modalities;
+    if(Array.isArray(modalities))return modalities.includes("image");
+    if(typeof raw?.capabilities?.vision==="boolean")return raw.capabilities.vision;
+    if(Array.isArray(raw?.capabilities))return raw.capabilities.includes("vision");
+  }
+  const matches=getBuiltinProviders().flatMap(provider=>getBuiltinModels(provider).filter(model=>model.id===resolved.model));
+  return matches.length>0&&matches.every(model=>model.input.includes("image"));
+}
+
+function bindDurableRole(role: "llm" | "agentTask", models: ReturnType<typeof createModels>, overrides?: Record<string, unknown>) {
+  const binding = resolvePiModel(role, overrides, true);
   const source = binding.model;
   if (!binding.bindingIdentity || source.api !== "openai-completions") {
     throw new Error("Durable candidate requires a configured OpenAI-compatible model role.");
   }
-  const provider = "mira-" + role + "-" + binding.bindingIdentity;
+  // Preserve the existing chat adapter's supported sampling fields. Pi owns
+  // the actual wire request and the provider-specific output token field.
+  const resolved=binding.resolved;
+  const isOllama=getProviderDefinition(resolved.providerCode).chatAdapter==="ollama";
+  // Pi 1.8 has no Ollama-native /api/chat API. Its explicitly supported
+  // OpenAI-compatible endpoint is not a fallback after a failed request.
+  const think=binding.effectiveParams.think;
+  if(isOllama&&(binding.effectiveParams.topK!==undefined||
+    (think!==false&&think!==undefined&&think!=="low"&&think!=="medium"&&think!=="high")))
+    throw Error("Durable Ollama OpenAI-compatible transport cannot preserve native think/topK parameters.");
+  const baseUrl=normalizeOpenAICompatibleBaseUrl(resolveChatBaseUrl(resolved));
+  const input:("text"|"image")[]=supportsImage(resolved)?["text","image"]:["text"];
+  const {max_tokens: _maxTokens, ...samplingParams} = toOpenAICompatibleChatOptions(binding.effectiveParams);
+  // Ollama documents max_tokens and reasoning_effort on /v1/chat/completions;
+  // boolean false requests "none" (models that cannot disable thinking retain
+  // the provider-defined behavior). No unverified translation of true/topK.
+  if(isOllama&&think!==undefined)samplingParams.reasoning_effort=think===false?"none":think;
+  const provider = "mira-" + role + "-" + createInvocationInputHash({
+    binding: binding.bindingIdentity, samplingParams, baseUrl, input,
+  });
   const model: Model<"openai-completions"> = {
     id: source.id,
     name: source.name,
     api: "openai-completions",
     provider,
-    baseUrl: source.baseUrl,
+    baseUrl,
     reasoning: source.reasoning,
-    input: ["text"],
+    input,
     cost: source.cost,
     contextWindow: source.contextWindow,
     maxTokens: source.maxTokens,
-    ...(binding.temperature === undefined ? {} : {
-      samplingParams: { temperature: binding.temperature },
-    }),
+    samplingParams,
   };
   const compat = source.compat;
   if (compat && "maxTokensField" in compat) {
@@ -40,37 +80,47 @@ function bindDurableRole(role: "llm" | "agentTask", models: ReturnType<typeof cr
       ...("supportsUsageInStreaming" in compat ? { supportsUsageInStreaming: compat.supportsUsageInStreaming } : {}),
     };
   }
+  if(isOllama)model.compat={...model.compat,maxTokensField:"max_tokens",supportsStore:false,supportsDeveloperRole:false};
+  const nativeApi=openAICompletionsApi();
+  // Preserve the existing OpenAI-compatible connection's network settings.
+  // Native Ollama used its local transport without the global SOCKS setting.
+  const providerFetch=isOllama?undefined:createProxyAwareFetch({streamResponse:true,strictSettings:true});
+  const api=providerFetch?{
+    ...nativeApi,
+    stream:(...args:Parameters<typeof nativeApi.stream>)=>nativeApi.stream(args[0],args[1],{...args[2],fetch:providerFetch}),
+    streamSimple:(...args:Parameters<typeof nativeApi.streamSimple>)=>nativeApi.streamSimple(args[0],args[1],{...args[2],fetch:providerFetch}),
+  }:nativeApi;
   models.setProvider(createProvider({
     id: provider,
     name: "Mira configured " + role,
     models: [model],
-    api: openAICompletionsApi(),
+    api,
     auth: { apiKey: {
       name: "Mira configured " + role,
       async resolve({ signal }) {
         signal.throwIfAborted();
-        return binding.apiKey
-          ? { auth: { apiKey: binding.apiKey }, source: "Mira model configuration" }
-          : undefined;
+        return { auth: { apiKey: binding.apiKey.trim() || "not-needed" }, source: "Mira model configuration" };
       },
     } },
   }));
-  return { models, model: { provider, modelId: model.id }, sourceModel: source };
+  return { models, model: { provider, modelId: model.id }, sourceModel: {...source,baseUrl,input} };
 }
 
-export function resolveDurableMainModel(includeChild = false) {
+export function resolveDurableMainModel(includeChild = false, mainOverrides?: Record<string, unknown>) {
   const models = createModels();
-  const main = bindDurableRole("llm", models);
+  const main = bindDurableRole("llm", models, mainOverrides);
   const childModel = includeChild ? bindDurableRole("agentTask", models).model : undefined;
   return { ...main, childModel };
 }
 
-/** Pure admission preflight: validate the actual configured Main/Child
+/** Admission preflight: validate the actual configured Main/Child
  * bindings and canonical current context without opening a Session or sending
  * a model request. Do not persist a new user turn on known unsupported input. */
-export function preflightConfiguredDurableChat(input:Pick<AgentNodeState,"messages"|"requestContextMessages">){
-  const binding=resolveDurableMainModel(true);
-  projectConfiguredNativeContext(input,binding.sourceModel);
+export async function preflightConfiguredDurableChat(input:Pick<AgentNodeState,"messages"|"requestContextMessages"|"params">){
+  const binding=resolveDurableMainModel(true,input.params);
+  const messages=await prepareDurableImageMessages(input.messages,binding.sourceModel);
+  projectDurableContext({...input,messages},binding.sourceModel);
+  return messages;
 }
 
 /** Not reachable from the default product runtime or an HTTP route. */
