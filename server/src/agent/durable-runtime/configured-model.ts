@@ -4,7 +4,7 @@ import { getBuiltinModels, getBuiltinProviders } from "pi-ai-durable/providers/a
 import { providerModelRepository } from "@/db/repositories";
 import { getProviderDefinition } from "@/providers/catalog";
 import { resolveChatBaseUrl } from "@/services/provider-proxy.service/chat-adapters";
-import { normalizeOpenAICompatibleBaseUrl } from "@/services/openai-compatible-provider";
+import { createProxyAwareFetch, normalizeOpenAICompatibleBaseUrl } from "@/services/openai-compatible-provider";
 import { prepareDurableImageMessages, projectDurableContext } from "./configured-context";
 import type { AgentNodeState } from "../node-runtime";
 import { toOpenAICompatibleChatOptions } from "@/services/provider-proxy.service/params";
@@ -81,11 +81,20 @@ function bindDurableRole(role: "llm" | "agentTask", models: ReturnType<typeof cr
     };
   }
   if(isOllama)model.compat={...model.compat,maxTokensField:"max_tokens",supportsStore:false,supportsDeveloperRole:false};
+  const nativeApi=openAICompletionsApi();
+  // Preserve the existing OpenAI-compatible connection's network settings.
+  // Native Ollama used its local transport without the global SOCKS setting.
+  const providerFetch=isOllama?undefined:createProxyAwareFetch({streamResponse:true,strictSettings:true});
+  const api=providerFetch?{
+    ...nativeApi,
+    stream:(...args:Parameters<typeof nativeApi.stream>)=>nativeApi.stream(args[0],args[1],{...args[2],fetch:providerFetch}),
+    streamSimple:(...args:Parameters<typeof nativeApi.streamSimple>)=>nativeApi.streamSimple(args[0],args[1],{...args[2],fetch:providerFetch}),
+  }:nativeApi;
   models.setProvider(createProvider({
     id: provider,
     name: "Mira configured " + role,
     models: [model],
-    api: openAICompletionsApi(),
+    api,
     auth: { apiKey: {
       name: "Mira configured " + role,
       async resolve({ signal }) {

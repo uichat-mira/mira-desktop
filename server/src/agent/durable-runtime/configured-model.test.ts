@@ -215,3 +215,78 @@ test("image-only, uploaded snapshot and malformed/remote/foreign path boundaries
     await expect(preflightConfiguredDurableChat({messages:current("data:image/png;base64,"+image.toString("base64"))})).rejects.toThrow(/does not declare image input/);
   }finally{await attachmentStorageService.remove(saved.fileName);}
 });
+
+test("configured SOCKS5 is honored by native Pi stream, including incremental output and no direct fallback",async()=>{
+  const net=await import("node:net");
+  const {generalSettingsRepository}=await import("@/db/repositories/general-settings.repository");
+  let directRequests=0,proxyConnections=0,proxiedRequests=0,finished=false,release:()=>void=()=>{};
+  let allowEnd:Promise<void>=Promise.resolve();
+  const endpoint=http.createServer((req,res)=>{
+    directRequests++;
+    req.resume();req.once("end",async()=>{
+      if(proxyConnections>0)proxiedRequests++;
+      res.writeHead(200,{"Content-Type":"text/event-stream"});
+      const base={id:"proxy-fixture",object:"chat.completion.chunk",created:1,model:"proxy-fixture"};
+      const send=(delta:object,finish_reason:string|null)=>res.write("data: "+JSON.stringify({...base,choices:[{index:0,delta,finish_reason}]})+"\n\n");
+      send({role:"assistant",content:"First delta"},null);
+      await allowEnd;
+      send({content:" second"},null);send({},"stop");
+      res.end("data: [DONE]\n\n");finished=true;
+    });
+  });
+  const sockets=new Set<import("node:net").Socket>();
+  let deny=false;
+  // Test-only SOCKS5 relay restricted to this single loopback HTTP fixture.
+  // Actual SocksProxyAgent and Pi transport are exercised; no internet route.
+  const relay=net.createServer(socket=>{
+    proxyConnections++;sockets.add(socket);socket.once("close",()=>sockets.delete(socket));
+    socket.on("error",()=>{});
+    if(deny){socket.destroy();return;}
+    let phase=0,buffer=Buffer.alloc(0);
+    const handshake=(chunk:Buffer)=>{
+      buffer=Buffer.concat([buffer,chunk]);
+      if(phase===0){
+        if(buffer.length<2||buffer.length<2+buffer[1])return;
+        if(buffer[0]!==5||!buffer.subarray(2,2+buffer[1]).includes(0)){socket.destroy();return;}
+        buffer=buffer.subarray(2+buffer[1]);phase=1;socket.write(Buffer.from([5,0]));
+      }
+      if(phase===1&&buffer.length>=10){
+        const port=buffer.readUInt16BE(8);
+        if(buffer[0]!==5||buffer[1]!==1||buffer[3]!==1||buffer.subarray(4,8).join(".")!=="127.0.0.1"||port!==(endpoint.address() as {port:number}).port){socket.destroy();return;}
+        socket.off("data",handshake);
+        const upstream=net.createConnection({host:"127.0.0.1",port},()=>{
+          socket.write(Buffer.from([5,0,0,1,127,0,0,1,0,0]));
+          if(buffer.length>10)upstream.write(buffer.subarray(10));
+          socket.pipe(upstream);upstream.pipe(socket);
+        });
+        sockets.add(upstream);upstream.once("close",()=>{sockets.delete(upstream);socket.destroy();});
+        upstream.on("error",()=>socket.destroy());socket.once("close",()=>upstream.destroy());
+      }
+    };
+    socket.on("data",handshake);
+  });
+  const listen=(server:import("node:net").Server)=>new Promise<void>((resolve,reject)=>{server.once("error",reject);server.listen(0,"127.0.0.1",resolve);});
+  await listen(endpoint);await listen(relay);
+  try{
+    const c=connection("http://127.0.0.1:"+(endpoint.address() as {port:number}).port+"/v1");
+    bind("llm",c.id,"proxy-fixture",{maxTokens:256});
+    generalSettingsRepository.update({socks5Host:"127.0.0.1",socks5Port:(relay.address() as {port:number}).port});
+    const binding=resolveDurableMainModel(),model=binding.models.getModel(binding.model.provider,binding.model.modelId)!;
+    const context={messages:[{role:"user" as const,content:"Fixture",timestamp:0}]};
+    allowEnd=new Promise<void>(resolve=>{release=resolve;});
+    const stream=binding.models.streamSimple(model,context,{signal:AbortSignal.timeout(10000)});
+    let delta=false;
+    for await(const event of stream){
+      if(event.type==="text_delta"&&!delta){delta=true;expect(finished).toBe(false);release();}
+    }
+    const answer=await stream.result();
+    expect(delta).toBe(true);expect(answer.stopReason).toBe("stop");expect(proxiedRequests).toBe(1);expect(directRequests).toBe(1);
+    // A configured proxy failure must never dispatch straight to the provider.
+    deny=true;
+    const rejected=await binding.models.completeSimple(model,context,{signal:AbortSignal.timeout(10000)});
+    expect(rejected.stopReason).toBe("error");expect(proxyConnections).toBeGreaterThan(1);expect(directRequests).toBe(1);
+  }finally{
+    release();for(const socket of sockets)socket.destroy();
+    endpoint.closeAllConnections?.();await Promise.all([new Promise<void>(r=>endpoint.close(()=>r())),new Promise<void>(r=>relay.close(()=>r()))]);
+  }
+},30000);

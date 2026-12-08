@@ -119,6 +119,10 @@ AGT-090 第二段：Durable 复用现有九类 Provider 连接与端点规范化
 
 图像能力以连接同步的输入模态声明优先，缺失时仅采用 Pi 1.8.0 精确 ID 一致的模型目录证据；未知/冲突模型不声明视觉，不按模型名称模糊猜测。候选仅限既有本地认证准入：当前用户图片支持上传得到的 UUID 相对地址或有效 inline data URL，沿用上传大小上限、校验 MIME/编码，拒绝任意网络 URL、路径穿越、文件和符号链接；不扩大原附件存储权限。既有上传存储没有账号级附件所有权台账，本次不新增 ACL，不能据此宣称账号级附件隔离。原用户消息保留引用，Run 固化当前图片字节，Pi 原生 input/Session 持有实际图文，不从历史图片或恢复路径重新读取本地文件。历史附件按现有 Provider 剪裁规则移除，保留文本；无视觉 Main 在写入会话前明确拒绝。KB、非图像文档、远程入口及默认运行时保持原边界。
 
+AGT-090 第三段：Main/Child 使用显式 llm/agentTask 绑定，不走旧的 resolveAgentTaskProvider 回退逻辑；Durable 预匹配的 maxSemanticCalls=0，不引入额外 Task 模型调用。task 配置仍有现存兼容消费者：resolveAgentTaskProvider 在未配置 agentTask 时回退 task，覆盖旧 Planner、普通标题的 task 调用、RAG rewrite、bounded-task-model（语义匹配及专业业务 Skill）、结构化 task 输出以及现有 task HTTP 入口。现有 agentTask 已配置时这些消费者使用 agentTask，并非总是调用 task。保留旧消费者与普通问答路径；不创建第三个 Durable 角色，旧引擎及配置退役由后续任务决定。
+
+OpenAI-compatible 原生 Provider 通过 Pi AI 1.8.0 ProviderRequestOptions.fetch 注入现有 createProxyAwareFetch 网络设置。候选使用严格配置读取与流式 Node→Web Response，不在 SOCKS5 代理失败后直连，不等待完整 SSE 结束才交付增量；普通路径保留既有行为。Ollama 继续保持原本的本地直连语义。当前真实 Provider 验证使用已授权自定义连接 deepseek-v4.1-flash，九类配置及代理是独立协议/运行合同验证，不等于全部真实 Provider 可用。真实模型与 Electron/远程入口联合验收留给 AGT-094 等既定任务。
+
 ### Durable Activity 候选表达（AGT-086）
 
 UChat UI 只消费现有 canonical parts 的公开安全合同。Main 的每个公开正文块是顺序边界；连续真实 tool/child anchor 组成可折叠的紧凑 Activity 段，不跨正文移动活动。Child 只将连续、身份匹配的自有工具缩进；被其他活动或正文打断的后续工具保持原位置，并标注已知归属。状态直接映射 native anchor；折叠摘要仅统计可观察状态，不推断任务进展。已完成的 Child 默认收起，进行中或具有异常/待审批后代时默认展开。现有精确审批入口独立保留；普通成功问答不增加 Activity 或结算装饰。仅原生可公开的结果身份可用，目前没有安全结果 URL 合同，不制造链接、不展示调用参数、JSON、私有推理或 Child 私有正文。默认运行时及权限未改变。

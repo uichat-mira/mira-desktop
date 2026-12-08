@@ -5,9 +5,13 @@ import http from "node:http";
 import fs from "node:fs";
 import path from "node:path";
 import {randomUUID} from "node:crypto";
+import {createRequire} from "node:module";
+const sharp=createRequire(new URL("../server/package.json",import.meta.url))("sharp");
 
 export async function smokeDurableRestart({backendOrigin,workspaceRoot,restart}){
-  const model="durable-restart-fixture";
+  // Exact catalog ID enables the same vision declaration as the product resolver.
+  // The endpoint is still the isolated loopback fixture, never the real OpenAI API.
+  const model="gpt-4o";
   let scenario;
   const fixture=http.createServer((req,res)=>{
     if(req.url==="/v1/models")return res.end(JSON.stringify({object:"list",data:[{id:model,object:"model"}]}));
@@ -20,7 +24,15 @@ export async function smokeDurableRestart({backendOrigin,workspaceRoot,restart})
         if(!body.stream)throw Error("Unexpected preparation model request");
         scenario.calls++;
         let content="",toolCall;
-        if(scenario.fullCalls===0&&edit){
+        if(scenario.vision){
+          const image=body.messages?.flatMap(m=>Array.isArray(m.content)?m.content:[]).find(p=>p.type==="image_url");
+          assert.ok(image?.image_url?.url.startsWith("data:image/webp;base64,"));
+          assert.equal(body.temperature,0.13);
+          assert.equal(body.top_p,0.81);
+          assert.equal(body.max_tokens??body.max_completion_tokens,777);
+          scenario.imageVerified=true;
+          content="Image fixture received.";
+        }else if(scenario.fullCalls===0&&edit){
           const full=Boolean(edit.function.parameters?.properties?.path);
           if(full)scenario.fullCalls++;
           content=full?"Waiting for the edit. ":"";
@@ -32,6 +44,7 @@ export async function smokeDurableRestart({backendOrigin,workspaceRoot,restart})
         chunk({role:"assistant",content});
         if(toolCall)chunk({tool_calls:[{index:0,...toolCall}]});
         chunk({},toolCall?"tool_calls":"stop");
+        if(scenario.vision)res.write("data: "+JSON.stringify({...common,choices:[],usage:{prompt_tokens:122,completion_tokens:4,total_tokens:126}})+"\n\n");
         res.end("data: [DONE]\n\n");
       }catch{res.writeHead(500);res.end();}
     });
@@ -66,6 +79,31 @@ export async function smokeDurableRestart({backendOrigin,workspaceRoot,restart})
       assert.equal(after.maxTokens,before.maxTokens);assert.equal(after.temperature,before.temperature);
     }
     const w=await api("/chat-workspaces","POST",{name:"Restart fixture",rootPath:workspaceRoot});
+    // Real authenticated upload and canonical chat admission with a protocol
+    // fixture. Real provider vision is tested separately by the paid smoke.
+    scenario={vision:true,calls:0,fullCalls:0,imageVerified:false};
+    const role=await api("/roles","POST",{name:"Vision fixture",llmProfile:{temperature:0.13,topP:0.81,maxTokens:777}});
+    const visionThread=await api("/threads","POST",{title:"Vision fixture",agentEnabled:true,workspaceId:w.id});
+    await api("/threads/"+visionThread.id,"PATCH",{roleId:role.id});
+    const png=await sharp({create:{width:32,height:32,channels:3,background:"#fa0000"}}).png().toBuffer();
+    const form=new FormData();form.append("file",new Blob([png],{type:"image/png"}),"fixture.png");
+    const uploadResponse=await fetch(backendOrigin+"/attachments",{method:"POST",headers:{Authorization:"Bearer "+owner},body:form,signal:AbortSignal.timeout(10000)});
+    assert.equal(uploadResponse.status,200);
+    const uploaded=(await uploadResponse.json()).data;
+    const visionUser=randomUUID();
+    const visionResponse=await request("/proxy/chat/default","POST",{id:visionThread.id,messageId:visionUser,agentEnabled:true,runtimeCandidate:"durable",messages:[{id:visionUser,role:"user",parts:[{type:"text",text:"Describe this attached image."},{type:"image",image:uploaded.url,fileId:uploaded.id,mediaType:uploaded.contentType}]}]});
+    assert.equal(visionResponse.status,200);
+    const visionStream=await visionResponse.text();
+    const visionMessages=(await api("/threads/"+visionThread.id)).messages;
+    const visionAssistant=visionMessages.find(m=>m.role==="assistant");
+    assert.ok(visionAssistant?.metadata?.agent?.runId);
+    const visionRun=await api("/agent/runs/"+visionAssistant.metadata.agent.runId);
+    assert.equal(visionRun.status,"completed");
+    assert.equal(visionAssistant.content,"Image fixture received.");
+    assert.equal(visionMessages[0].parts.find(p=>p.type==="image").image,uploaded.url);
+    assert.ok(scenario.imageVerified);assert.equal(scenario.calls,1);
+    assert.ok(visionStream.includes('"kind":"terminal"'));
+    console.log(JSON.stringify({pass:true,mode:"vision",runId:visionRun.id,actualHttpUpload:true,nativeImageWire:true,roleParams:true,visibleAttachmentPreserved:true,status:visionRun.status,calls:scenario.calls}));
     for(const mode of ["approve","cancel"]){
       scenario={filename:mode+".txt",oldText:"OLD-"+randomUUID(),newText:"NEW-"+randomUUID(),calls:0,fullCalls:0};
       const note=path.join(workspaceRoot,scenario.filename);
