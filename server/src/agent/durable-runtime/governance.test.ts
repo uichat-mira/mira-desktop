@@ -96,48 +96,48 @@ async function run(
   } finally { finishAgentRunControl(owner.id, lease.leaseId); }
 }
 
-test("metadata-only same-batch repeats never execute, next round uses actual schema and commits evidence", async () => {
-  const { result, owner } = await run(exposure(["list", "read"], ["read"]), [
-    turn(call("disclose-1", "list", {}), call("disclose-2", "list", {})),
-    (context) => {
-      expect(JSON.stringify(context)).toContain("Maximum direct children");
-      return turn(call("list-1", "list", { path: "." }), call("read-1", "read", { path: "note.txt" }));
+test("native search loads a full deferred schema only next round; guessed same-batch call cannot execute", async () => {
+  const {result,owner}=await run(exposure(["edit","read"],["read"]),[
+    ctx=>{
+      const offered=ctx.messages.flatMap(m=>m.role==="system"?m.toolsAdded??[]:[]).map(t=>t.name);
+      expect(offered).toContain("tool_search");expect(offered).toContain("read");expect(offered).not.toContain("edit");
+      return turn(call("search","tool_search",{query:"edit file replace text"}),call("guess","edit",{path:"note.txt",edits:[{oldText:marker,newText:"BAD"}]}));
     },
-    fauxAssistantMessage(marker),
+    ctx=>{
+      expect(ctx.messages.flatMap(m=>m.role==="system"?m.toolsAdded??[]:[]).map(t=>t.name)).toContain("edit");
+      expect(fs.readFileSync(path.join(root,"note.txt"),"utf8")).toBe(marker);
+      return turn(call("read-1","read",{path:"note.txt"}));
+    },
+    fauxAssistantMessage(marker)
   ]);
   expect(result.status).toBe("answered");
-  expect(result.answer).toBe(marker);
   expect(result.requests).toBe(3);
-  expect(result.evidence.toolExecutions.map(e => e.toolId)).toEqual(["list", "read"]);
-  const records = toolResults(result);
-  expect(records).toHaveLength(4);
-  expect(records.slice(0, 2).every(r => !r.isError && JSON.stringify(r.details).includes("disclosed"))).toBe(true);
+  expect(result.evidence.toolExecutions.map(e=>e.toolId)).toEqual(["read"]);
+  const records=toolResults(result);
+  expect(records).toHaveLength(3);
+  expect(records[0]).toMatchObject({toolName:"tool_search",isError:false,details:{loaded:["edit"]}});
   expect(records[0].details).not.toHaveProperty("frozenCallId");
-  expect(records[1].details).not.toHaveProperty("frozenCallId");
-  for (const [i, evidence] of result.evidence.toolExecutions.entries()) {
-    expect(evidence.status).toBe("completed");
-    expect(records[i + 2].details).toMatchObject({
-      runId: owner.id, frozenCallId: evidence.toolCallId, inputHash: evidence.inputHash, invocationId: evidence.invocationId,
-    });
-  }
-  expect(JSON.stringify(records[3].content)).toContain(marker);
-  // The old AgentRun DB has no full evidence column. Verify native committed
-  // tool-result entries retain the Evidence node's records instead.
-  for (const record of records.slice(2)) {
-    expect(record.details).toHaveProperty("evidence.status", "completed");
-    expect(record.details).toHaveProperty("evidence.summary");
-  }
-  const { BACKGROUND_CONTEXT } = await import("@earendil-works/chord/context");
-  const { openDurableCandidate } = await import("./session");
-  const faux = fauxProvider();
-  const models = createModels(); models.setProvider(faux.provider);
-  const reopened = await openDurableCandidate({ storageRoot: path.join(root, "durable"), owner: { userId: 1, runId: owner.id }, model: { provider: "faux", modelId: "faux-1" }, models });
-  try {
-    const entries = (await reopened.conversation.context(BACKGROUND_CONTEXT)).entries;
-    const committed = entries.flatMap(e => e.model ?? []).filter(m => m.role === "toolResult");
-    expect(committed).toEqual(records);
-  } finally { await reopened.close(); }
-}, 20_000);
+  expect(records[1].isError).toBe(true);
+  expect(records[2].details).toMatchObject({runId:owner.id,evidence:{status:"completed"}});
+  expect(JSON.stringify(records[2].content)).toContain(marker);
+  const {BACKGROUND_CONTEXT}=await import("@earendil-works/chord/context");
+  const {openDurableCandidate}=await import("./session");
+  const faux=fauxProvider(),models=createModels();models.setProvider(faux.provider);
+  const reopened=await openDurableCandidate({storageRoot:path.join(root,"durable"),owner:{userId:1,runId:owner.id},model:{provider:"faux",modelId:"faux-1"},models});
+  try{
+    const entries=(await reopened.conversation.context(BACKGROUND_CONTEXT)).entries;
+    expect(entries.flatMap(e=>e.model??[]).filter(m=>m.role==="toolResult")).toEqual(records);
+  }finally{await reopened.close();}
+},20000);
+
+test("revoked deferred tools cannot be returned by native search",async()=>{
+  const {result}=await run(exposure(["read","edit"],["read"]),[
+    ()=>{unregisterTool("edit");return turn(call("search","tool_search",{query:"edit file"}));},
+    fauxAssistantMessage("Unavailable.")
+  ]);
+  expect(toolResults(result)[0]).toMatchObject({details:{loaded:[]}});
+  expect(result.evidence.toolExecutions).toHaveLength(0);
+},20000);
 
 test("unregistered, invisible, ineligible and invalid schema calls never invoke", async () => {
   const { result } = await run(exposure(["read", "edit"], ["read", "edit"], ["read", "list"]), [

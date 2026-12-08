@@ -13,9 +13,10 @@ async function run() {
   const server = path.join(__dirname,"..","server");
   const win = new BrowserWindow({show:false,width:900,height:700,webPreferences:{sandbox:false,contextIsolation:true,nodeIntegration:false,preload:path.join(__dirname,"preload.cjs")}});
   const host = createDesktopBrowserHost({WebContentsView,session});
-  const child = spawn(node,[path.join(server,"node_modules","tsx","dist","cli.mjs"),"src/test-support/chujie-observation.smoke.ts"],{
+  const durable=process.env.MIRA_BROWSER_SMOKE_PHASE==="durable";
+  const child = spawn(node,[path.join(server,"node_modules","tsx","dist","cli.mjs"),durable?"src/test-support/chujie-durable.smoke.ts":"src/test-support/chujie-observation.smoke.ts"],{
     cwd:server, stdio:["ignore","inherit","inherit","ipc"],
-    env:{...process.env,NODE_ENV:"test",DATABASE_URL:"file:"+path.join(userData,process.env.MIRA_BROWSER_SMOKE_PHASE === "interact" ? "interact-fixture.sqlite" : "observe-fixture.sqlite"),JWT_SECRET:"isolated-observation-smoke-secret",SEED_ADMIN_USERNAME:"smoke-admin",SEED_ADMIN_PASSWORD:"isolated-fixture-password",UI_CHAT_CLOUD_IPC_CHILD:"1"},
+    env:{...process.env,NODE_ENV:"test",DATABASE_URL:"file:"+path.join(userData,durable?"durable-fixture.sqlite":process.env.MIRA_BROWSER_SMOKE_PHASE === "interact" ? "interact-fixture.sqlite" : "observe-fixture.sqlite"),JWT_SECRET:"isolated-observation-smoke-secret",SEED_ADMIN_USERNAME:"smoke-admin",SEED_ADMIN_PASSWORD:"isolated-fixture-password",UI_CHAT_CLOUD_IPC_CHILD:"1"},
   });
   const observe = host.observe;
   host.observe = async (...args) => {
@@ -54,6 +55,10 @@ async function run() {
     child.send({type:"smoke-go"});
     await exit;
     assert.equal(view.getVisible(),false);
+    if(durable){
+      assert.equal(await view.webContents.executeJavaScript("document.querySelector('#result').textContent"),"Applied: "+process.env.MIRA_BROWSER_SMOKE_MARKER);
+      console.log("Independent native DOM verification passed");
+    }
     console.log("Real Electron preload / owned Node child IPC / Harness observation smoke passed (hidden view)");
   } finally {bridge.dispose(); if(child.exitCode===null) child.kill(); host.dispose(); win.destroy();}
 }

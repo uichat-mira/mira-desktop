@@ -4,7 +4,7 @@ import { getSqlite, resetDatabaseClients } from "@/db/index.js";
 import { browserSettingsRepository } from "@/db/repositories/browser-settings.repository.js";
 import { createInvocationInputHash } from "@/agent/approval-fingerprint.js";
 import type { ToolInvocationContext } from "@/mcp/core/definitions.js";
-import { withLocalChujieAuthority, resolveChujieReadiness, observeChujie, interactChujie } from "./chujie-observation.service.js";
+import { withLocalChujieAuthority, resolveChujieReadiness, observeChujie, interactChujie, currentChujieProfileBinding, captureLocalChujieAuthority } from "./chujie-observation.service.js";
 import { evaluateAgentToolPolicy } from "@/agent/policy.js";
 import { chujieActTool } from "@/mcp/tools/chujie-act.tool.js";
 import { chujieLookTool } from "@/mcp/tools/chujie-look.tool.js";
@@ -75,6 +75,47 @@ describe("local Chujie authority and Harness", () => {
     await withLocalChujieAuthority(scope, async () => {
       expect(resolveChujieReadiness().state).toBe("unavailable");
     }, empty);
+  });
+  it("keeps authority for the async driver only, renews exact profile, and never inherits into an unauthenticated nested scope",async()=>{
+    const channel=transport();
+    let late!:()=>Promise<unknown>;
+    let renew:((token:string)=>Promise<boolean>)|undefined;
+    await withLocalChujieAuthority(scope,async refresh=>{
+      renew=refresh;
+      expect(currentChujieProfileBinding()).toBe("10000000-0000-4000-8000-000000000001");
+      await new Promise(r=>setTimeout(r,5));
+      expect(await refresh!("remote")).toBe(false);
+      expect(await refresh!("local-test-token")).toBe(true);
+      await withLocalChujieAuthority({...scope,token:undefined},async()=>{
+        expect(resolveChujieReadiness().state).toBe("unavailable");
+        await expect(observeChujie(context(),"snapshot")).rejects.toThrow("authorized");
+      },channel);
+      expect(await observeChujie(context(),"snapshot")).toMatchObject({text:"observed fixture"});
+      const bind=captureLocalChujieAuthority();
+      await withLocalChujieAuthority({...scope,token:undefined},async()=>{
+        expect(resolveChujieReadiness().state).toBe("unavailable");
+        expect(await bind(()=>observeChujie(context(),"snapshot"))).toMatchObject({text:"observed fixture"});
+        expect(resolveChujieReadiness().state).toBe("unavailable");
+      },channel);
+      late=()=>bind(()=>observeChujie(context(),"snapshot"));
+    },channel);
+    expect(await renew!("local-test-token")).toBe(false);
+    await expect(late()).rejects.toThrow("authorized");
+  });
+  it("marks a dispatched action with a lost reply uncertain, without replay",async()=>{
+    const channel=transport();
+    registerTool(chujieActTool,{resolveReadiness:resolveChujieReadiness});
+    await withLocalChujieAuthority(scope,async()=>{
+      channel.send.mockImplementation((m:any,cb?:any)=>{
+        cb?.(null);
+        if(m.mode==="act")queueMicrotask(()=>channel.emit("disconnect"));
+        return true;
+      });
+      const r=await executeHarnessInvocation({toolId:"chujie_act",args:{tabId:"target",action:{kind:"navigate",url:"https://example.com/"}},userId:7,threadId:"thread-a"});
+      expect(r.status).toBe("failed");
+      expect(r.error).toMatchObject({code:"chujie_outcome_uncertain",failureCode:"chujie_outcome_uncertain",retryable:false});
+      expect(channel.send.mock.calls.filter(([m])=>m.mode==="act")).toHaveLength(1);
+    },channel);
   });
   it("allows native actions only inside the authenticated current Thread and sends bounded action arguments through Harness", async () => {
     const channel = transport();

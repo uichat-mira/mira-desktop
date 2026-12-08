@@ -544,7 +544,7 @@ export const executeInvocation = async (
     const structuredError = getStructuredInvocationError(error);
     record.status = signal.aborted ? "cancelled" : "failed";
     record.error = {
-      message,
+      message: safeMessage,
       failureCode,
       ...structuredError,
     };
@@ -580,6 +580,8 @@ const inferInvocationFailureCode = (input: {
   message: string;
   signal: AbortSignal;
 }): ToolInvocationFailureCode => {
+  if (getStructuredInvocationError(input.error)?.code === "chujie_outcome_uncertain") return "chujie_outcome_uncertain";
+  if (getStructuredInvocationError(input.error)?.code === "external_mcp_outcome_uncertain") return "external_mcp_outcome_uncertain";
   if (input.signal.aborted) {
     return "cancelled";
   }

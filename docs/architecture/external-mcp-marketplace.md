@@ -41,6 +41,10 @@ UIChat Mira 怎样消费第三方 MCP server，以及市场目录怎样更新。
 - 想知道 Tool、MCP、marketplace、external server、builtin MCP 这些产品概念怎么区分
 - 准备给 扩展 -> 连接器 扩市场、安装、连接、调试能力
 
+## AGT-092.1 原生协议客户端（2026-12-08）
+
+外部连接器由现有 backend runtime 持有 Pi MCP 1.8.0 的 McpClient 与 StreamableHttpTransport / StdioTransport，不另建配置、授权、Registry 或审批体系。保持现有 session-based 协议及请求范围 POST/SSE；尚未验证 stateless revision 的续步/重发安全性，故不准入该 revision。保留 canonical projected ID，Durable 使用 Pi 命名函数生成稳定 provider alias，审批和证据仍使用 canonical ID。连接失效时可在下一次合法调用前重新建立连接并核对工具定义；已发出的 tools/call 结果不确定时不自动重发，明确记录 non-retryable uncertain 并终止当前 Agent 行动。HTTP redirect 不自动跟随，避免跨目标转移授权。已配置 header/env/bearer 值在错误和结果中脱敏。
+
 ## 当前事实
 
 当前项目已经有内部 MCP / harness 基座，位于 `server/src/mcp`，并且已经具备：
@@ -210,7 +214,7 @@ renderer 的刷新按钮表示“请求更新市场”，不是直接绕过本�
 - chat_surface 自动暴露 MCP capability（默认持续屏蔽）
 - Agent 通过候选结果选择 external capability；执行必须进入现有 Planner -> Normalize -> Policy -> ToolNode -> Harness -> Evidence 链路
 - external MCP 首次执行进入现有 approval 流程，批准后只执行冻结的 pendingToolCall
-- 执行前重新核验 server、Agent Access、Discover 条目和 Harness Registry；stdio / streamable-http session 失效时最多自动恢复一次
+- 执行前重新核验 server、Agent Access、Discover 条目和 Harness Registry；仅在调用前安全重建连接并核对 Discover；不重放已发出的调用
 - 完整 secret 管理面板
 - 非核心内置 MCP package 管理闭环
 

@@ -13,23 +13,33 @@ export type ChujieObservationTransport = {
 };
 const nativeTransport = process as unknown as ChujieObservationTransport;
 type Scope = { transport: ChujieObservationTransport; userId: number; threadId: string; profileId: string; token: string; active: boolean; available: boolean };
-const authority = new AsyncLocalStorage<Scope>();
+const authority = new AsyncLocalStorage<Scope | undefined>();
 type Mode = "tabs" | "page" | "snapshot" | "screenshot";
 export type ChujieAction = {kind:"navigate";url:string} | {kind:"click";ref:string} | {kind:"fill";ref:string;value:string} | {kind:"scroll";snapshotId:string;x:number;y:number};
 const hasTransport = (transport: ChujieObservationTransport) =>
   (transport !== nativeTransport || process.env.UI_CHAT_CLOUD_IPC_CHILD === "1") &&
   transport.connected === true && typeof transport.send === "function";
+const validScope = (scope:Scope) => {
+  try {
+    return scope.active && hasTransport(scope.transport) &&
+      verifyAccessToken(scope.token)?.id === scope.userId &&
+      verifyLocalBrowserProfileToken(scope.token) === scope.profileId &&
+      !!threadRepository.findById(scope.threadId,scope.userId);
+  }catch{return false;}
+};
 const currentScope = () => {
   const scope = authority.getStore();
-  return scope?.active && scope.available && hasTransport(scope.transport) ? scope : undefined;
+  return scope?.available && validScope(scope) ? scope : undefined;
 };
 
 async function request(scope: Scope, mode: Mode | "act" | "open", tabId?: string, signal?: AbortSignal, action?: ChujieAction): Promise<Record<string, unknown>> {
   const transport = scope.transport;
   if (!hasTransport(transport) || signal?.aborted || !scope.active) throw new Error("Native Chujie unavailable");
-  if (verifyLocalBrowserProfileToken(scope.token) !== scope.profileId ||
-      !threadRepository.findById(scope.threadId, scope.userId)) throw new Error("Native Chujie authority expired");
+  if (!validScope(scope)) throw new Error("Native Chujie authority expired");
   const requestId = randomUUID();
+  const mutating=mode==="act"||mode==="open";
+  const uncertain=(message:string)=>Object.assign(new Error(message),
+    {code:"chujie_outcome_uncertain",retryable:false,suggestedAction:"Observe the same tab and reconcile effects before retrying."});
   return new Promise((resolve, reject) => {
     let settled = false;
     const finish = (error?: Error, result?: Record<string, unknown>) => {
@@ -47,23 +57,22 @@ async function request(scope: Scope, mode: Mode | "act" | "open", tabId?: string
     };
     const cancel = () => {
       try { send({ channel: CHANNEL, type: "cancel", requestId }, () => {}); } catch { /* child disconnected */ }
-      finish(new Error((mode === "act" || mode === "open") ? "Browser action cancelled or timed out; outcome uncertain. Observe before retry." : "Native Chujie observation cancelled or timed out"));
+      finish(mutating?uncertain("Browser action cancelled or timed out; outcome uncertain. Observe before retry."):new Error("Native Chujie observation cancelled or timed out"));
     };
-    const onDisconnect = () => finish(new Error("Native Chujie disconnected"));
+    const onDisconnect = () => finish(mutating?uncertain("Browser disconnected; action outcome uncertain. Observe before retry."):new Error("Native Chujie disconnected"));
     const onMessage = (raw: unknown) => {
       if (!raw || typeof raw !== "object" || Array.isArray(raw)) return;
       const m = raw as Record<string, unknown>;
       if (m.channel !== CHANNEL || m.type !== "result" || m.requestId !== requestId) return;
       if (!scope.active || signal?.aborted || m.ok !== true || !m.result || typeof m.result !== "object" ||
           Array.isArray(m.result)) {
-        finish(new Error((mode === "act" || mode === "open") ? "Browser action unavailable or target changed; outcome uncertain. Observe before retry." : "Native Chujie observation unavailable or target changed")); return;
+        finish(mutating?uncertain("Browser action unavailable or target changed; outcome uncertain. Observe before retry."):new Error("Native Chujie observation unavailable or target changed")); return;
       }
       try {
-        if (verifyLocalBrowserProfileToken(scope.token) !== scope.profileId ||
-            !threadRepository.findById(scope.threadId, scope.userId)) {
-          finish(new Error("Native Chujie authority expired")); return;
+        if (!validScope(scope)) {
+          finish(mutating?uncertain("Browser authority expired after dispatch; outcome uncertain. Observe before retry."):new Error("Native Chujie authority expired")); return;
         }
-      } catch { finish(new Error("Native Chujie authority expired")); return; }
+      } catch { finish(mutating?uncertain("Browser authority expired after dispatch; outcome uncertain. Observe before retry."):new Error("Native Chujie authority expired")); return; }
       finish(undefined, m.result as Record<string, unknown>);
     };
     const timer = setTimeout(cancel, 12000);
@@ -73,29 +82,62 @@ async function request(scope: Scope, mode: Mode | "act" | "open", tabId?: string
     try {
       send({ channel: CHANNEL, type: "request", requestId, profileId: scope.profileId,
         threadId: scope.threadId, mode, ...(tabId ? { tabId } : {}), ...(action ? {action} : {}) },
-        error => { if (error) finish(new Error("Native Chujie unavailable")); });
-    } catch { finish(new Error("Native Chujie unavailable")); }
+        error => { if (error) finish(mutating?uncertain("Browser dispatch unconfirmed; outcome uncertain. Observe before retry."):new Error("Native Chujie unavailable")); });
+    } catch { finish(mutating?uncertain("Browser dispatch unconfirmed; outcome uncertain. Observe before retry."):new Error("Native Chujie unavailable")); }
   });
 }
 
-// The local authenticated chat entry grants ephemeral execution authority,
-// not a persisted Agent/approval field. Approval resume can explicitly reacquire
-// it from a fresh authenticated local request; remote requests cannot inherit it.
+// The local authenticated chat entry owns ephemeral authority for its
+// entire execution lifetime. No persisted Agent or approval field carries
+// a bearer token. Refresh may only renew the SAME profile/thread scope.
+export type RefreshLocalChujieAuthority = (token:string) => Promise<boolean>;
 export async function withLocalChujieAuthority<T>(input: {
   token?: string; userId: number; threadId: string;
-}, execute: () => Promise<T>, transport = nativeTransport): Promise<T> {
+}, execute: (refresh?:RefreshLocalChujieAuthority) => Promise<T>, transport = nativeTransport): Promise<T> {
   const token = input.token;
-  if (!token || !hasTransport(transport)) return execute();
-  const profileId = verifyLocalBrowserProfileToken(token);
-  if (!profileId || verifyAccessToken(token)?.id !== input.userId || !threadRepository.findById(input.threadId, input.userId)) return execute();
-  const scope: Scope = { ...input, token, profileId, transport, active: true, available: false };
+  const unprivileged = () => authority.run(undefined,()=>execute());
+  if (!token || !hasTransport(transport)) return unprivileged();
+  let profileId:string|null;
   try {
-    // Metadata-only preflight: no page content or screenshots until requested.
-    const result = await request(scope, "tabs").catch(() => null);
-    scope.available = Array.isArray(result?.tabs) && (result.tabs.length > 0 || result.openable === true);
-    return await authority.run(scope, execute);
-  } finally { scope.active = false; scope.token = ""; }
+    profileId=verifyLocalBrowserProfileToken(token);
+    if(!profileId||verifyAccessToken(token)?.id!==input.userId||!threadRepository.findById(input.threadId,input.userId))return unprivileged();
+  }catch{return unprivileged();}
+  const scope: Scope = { ...input, token, profileId, transport, active: true, available: false };
+  const preflight=async()=>{
+    const result=await request(scope,"tabs").catch(()=>null);
+    return validScope(scope)&&Array.isArray(result?.tabs)&&
+      (result.tabs.some(t=>t?.status==="live")||result.openable===true);
+  };
+  const refresh:RefreshLocalChujieAuthority=async fresh=>{
+    try {
+      if(!scope.active||!scope.available||!hasTransport(transport)||
+         verifyAccessToken(fresh)?.id!==scope.userId||verifyLocalBrowserProfileToken(fresh)!==scope.profileId||
+         !threadRepository.findById(scope.threadId,scope.userId))return false;
+    }catch{return false;}
+    scope.token=fresh;
+    scope.available=await preflight();
+    return scope.available;
+  };
+  try {
+    scope.available=await preflight();
+    return await authority.run(scope,()=>execute(refresh));
+  } finally { scope.active = false; scope.available=false; scope.token = ""; }
 }
+
+// Used only to bind a native capability fingerprint to its original
+// authenticated profile, never to grant authority from a stored identity.
+export const currentChujieProfileBinding=()=>currentScope()?.profileId;
+
+// Native scheduling can be woken by unrelated HTTP/IPC callbacks. Bind the
+// existing driver-owned scope, not the scheduler's ambient async context.
+// No token or identity is accepted from the caller; expiry/revocation and
+// driver close still invalidate the captured object.
+export type LocalChujieAuthorityBinding = <T>(execute:()=>T)=>T;
+export function captureLocalChujieAuthority():LocalChujieAuthorityBinding {
+  const scope=currentScope();
+  return execute=>authority.run(scope&&validScope(scope)&&scope.available?scope:undefined,execute);
+}
+
 
 export const resolveChujieReadiness = () => currentScope()
   ? { state: "ready" as const, reason: "Local Thread can use Chujie Browser." }

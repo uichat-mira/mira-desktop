@@ -1,3 +1,10 @@
+import { EventEmitter } from "node:events";
+import { createLocalLoginAccessToken, verifyLocalBrowserProfileToken } from "@/db/auth.db";
+import { userRepository } from "@/db/repositories/user.repository";
+import { browserSettingsRepository } from "@/db/repositories/browser-settings.repository";
+import { withLocalChujieAuthority, resolveChujieReadiness } from "@/services/chujie-observation.service";
+import { chujieActTool } from "@/mcp/tools/chujie-act.tool";
+import { chujieLookTool } from "@/mcp/tools/chujie-look.tool";
 import fs from "node:fs";
 import path from "node:path";
 import { beforeEach, afterEach, test, expect } from "vitest";
@@ -13,7 +20,7 @@ import { initializeModelConfigDatabase } from "@/db/model-config.db";
 import { initializeKnowledgeBaseDatabase } from "@/db/knowledge-base.db";
 import { initializeRoleDatabase } from "@/db/role.db";
 import { initializeThreadDatabase } from "@/db/thread.db";
-import { resetDatabaseClients } from "@/db";
+import { resetDatabaseClients, getSqlite } from "@/db";
 import { agentRunRepository } from "@/db/repositories/agent-run.repository";
 import { threadService } from "@/services/thread.service";
 import { createTimestampedTestArtifactPath } from "@/test-support/artifacts";
@@ -75,7 +82,7 @@ const toolResults = (result: Awaited<ReturnType<Awaited<ReturnType<typeof openPr
 
 
 const args = {path:"note.txt", edits:[{oldText:marker,newText:"APPROVED"}]};
-async function fixture(responses: Parameters<ReturnType<typeof fauxProvider>["setResponses"]>[0]) {
+async function fixture(responses: Parameters<ReturnType<typeof fauxProvider>["setResponses"]>[0],deferEdit=false,overrideView?:AgentToolExposureState) {
   const faux = fauxProvider(); const models = createModels(); models.setProvider(faux.provider);
   faux.setResponses(responses);
   const binding = {models, model:{provider:"faux",modelId:"faux-1"},
@@ -87,7 +94,7 @@ async function fixture(responses: Parameters<ReturnType<typeof fauxProvider>["se
   agentRunStore.update(owner.id,{status:"running"});
   const lease=startAgentRunControlLease(owner.id);
   const input={runId:owner.id,runControlLeaseId:lease.leaseId,userId:1,threadId:thread.id,goal,messages,workspaceRoot:root};
-  const prepare=async()=>({toolExposure:exposure(["edit","read"],["edit","read"])});
+  const prepare=async()=>({toolExposure:overrideView??exposure(["edit","read"],deferEdit?["read"]:["edit","read"])});
   const open=(approval:"start"|"resume")=>openPreparedDurableMain(input,{storageRoot:path.join(root,"durable"),maxTurns:8,approval},binding,prepare);
   return {open, owner, faux, finish:()=>finishAgentRunControl(owner.id,lease.leaseId)};
 }
@@ -189,3 +196,90 @@ test("native restart-limit diagnostic without Mira details blocks later executio
     expect(fs.readFileSync(path.join(root,"note.txt"),"utf8")).toBe(marker);
   } finally { await h.close(); f.finish(); }
 }, 20000);
+
+
+test("native search disclosure survives actual approval reopen without another search",async()=>{
+  const f=await fixture([
+    turn(call("search","tool_search",{query:"edit file replace text"})),
+    turn(call("edit","edit",args)),
+    fauxAssistantMessage("Edited.")
+  ],true);
+  let h=await f.open("start");
+  try{
+    const p=await pending(h);expect(p.identity.toolId).toBe("edit");
+    expect(fs.readFileSync(path.join(root,"note.txt"),"utf8")).toBe(marker);
+    await h.close();h=await f.open("resume");
+    expect(await h.pending()).toEqual([p]);
+    expect(await h.decide(1,p.identity,true)).toBe("delivered");
+    const r=await h.wait();
+    expect(r.status).toBe("answered");
+    expect(toolResults(r).map(m=>m.toolName)).toEqual(["tool_search","edit"]);
+    expect(r.evidence.toolExecutions).toHaveLength(1);
+    expect(fs.readFileSync(path.join(root,"note.txt"),"utf8")).toBe("APPROVED");
+  }finally{await h.close();f.finish();}
+},20000);
+
+
+test.each(["same-profile","no-authority","rotated-profile"] as const)("native browser approval reopens under %s",async(mode)=>{
+  const user=userRepository.findById(1);
+  assertUser(user);
+  const login=()=>createLocalLoginAccessToken({id:user.id,username:user.username,role:user.role as "admin"|"user"});
+  const token=login(),profile=verifyLocalBrowserProfileToken(token)!;
+  browserSettingsRepository.updateApprovalMode(profile,"confirm");
+  registerTool(chujieActTool,{resolveReadiness:resolveChujieReadiness});
+  registerTool(chujieLookTool,{resolveReadiness:resolveChujieReadiness});
+  const defs=[chujieLookTool.definition,chujieActTool.definition];
+  const view:AgentToolExposureState={eligibleTools:defs.map(d=>d.id),exposedTools:[],toolMeta:defs.map(d=>({
+    toolId:d.id,title:d.title,description:d.description,domain:d.domain,source:d.source,capabilities:d.capabilities
+  }))};
+  const args={tabId:"target",action:{kind:"navigate",url:"https://example.com/"}};
+  const f=await fixture([
+    turn(call("search","tool_search",{query:"chujie browser navigate action"})),
+    turn(call("act","chujie_act",args)),
+    fauxAssistantMessage("Finished.")
+  ],false,view);
+  let actions=0;
+  const channel=Object.assign(new EventEmitter(),{connected:true,send(m:any,cb:(e:null)=>void){
+    cb?.(null);
+    if(m.type==="request"){
+      if(m.mode==="act")actions++;
+      queueMicrotask(()=>this.emit("message",{channel:m.channel,type:"result",requestId:m.requestId,ok:true,
+        result:m.mode==="tabs"?{tabs:[{id:"target",status:"live"}]}:{tabId:"target",outcome:"dispatched"}}));
+    }
+    return true;
+  }});
+  const grant={token,userId:1,threadId:f.owner.threadId};
+  let identity:Awaited<ReturnType<typeof pending>>["identity"];
+  try{
+    await withLocalChujieAuthority(grant,async()=>{
+      const h=await f.open("start");
+      try{
+        identity=(await pending(h)).identity;
+        expect(identity.toolId).toBe("chujie_act");expect(actions).toBe(0);
+      }finally{await h.close();}
+    },channel);
+    let fresh:string|undefined=token;
+    if(mode==="no-authority")fresh=undefined;
+    if(mode==="rotated-profile"){
+      getSqlite().prepare("DELETE FROM browser_profile_identities WHERE user_id=?").run(1);
+      fresh=login();
+      browserSettingsRepository.updateApprovalMode(verifyLocalBrowserProfileToken(fresh)!,"confirm");
+    }
+    await withLocalChujieAuthority({...grant,token:fresh},async()=>{
+      const h=await f.open("resume");
+      try{
+        if(mode==="same-profile")expect(await h.decide(1,identity!,true)).toBe("delivered");
+        else await h.decide(1,identity!,true).catch(()=>undefined);
+        const r=await h.wait();
+        expect(actions).toBe(mode==="same-profile"?1:0);
+        const action=toolResults(r).find(x=>x.toolName==="chujie_act");
+        expect(action?.isError).toBe(mode!=="same-profile");
+        expect(JSON.stringify(r.entries)).not.toContain(token);
+      }finally{await h.close();}
+    },channel);
+  }finally{f.finish();}
+},20000);
+
+function assertUser(user:ReturnType<typeof userRepository.findById>):asserts user{
+  if(!user)throw Error("Fixture user is unavailable");
+}
