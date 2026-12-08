@@ -1,6 +1,5 @@
 import fs from "node:fs";
 import path from "node:path";
-import { PassThrough } from "node:stream";
 import Fastify from "fastify";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import mcpRoutes from "./routes.js";
@@ -48,107 +47,6 @@ import {
   browserAttachedLookTool,
   browserAttachedTransferTool,
 } from "./tools/browser-attached.tool.js";
-
-type StdioMockHandler = (request: {
-  method?: string;
-  params?: Record<string, unknown>;
-}) => {
-  result?: unknown;
-  error?: { code?: number; message?: string };
-} | null;
-
-const stdioMockHandlers: StdioMockHandler[] = [];
-
-const encodeStdioFrame = (payload: unknown) => {
-  return Buffer.from(`${JSON.stringify(payload)}\n`, "utf8");
-};
-
-vi.mock("node:child_process", async (importOriginal) => {
-  const actual = await importOriginal<typeof import("node:child_process")>();
-  return {
-    ...actual,
-    spawn: vi.fn((_command: string, _args: string[]) => {
-      const stdout = new PassThrough();
-      const stderr = new PassThrough();
-      const stdin = new PassThrough();
-      const exitHandlers: Array<(code: number | null, signal: NodeJS.Signals | null) => void> = [];
-      const errorHandlers: Array<(error: Error) => void> = [];
-      const handler = stdioMockHandlers.shift();
-      let buffer = "";
-      let killed = false;
-
-      const processMock = {
-        stdout,
-        stderr,
-        stdin,
-        killed,
-        kill: vi.fn(() => {
-          killed = true;
-          processMock.killed = true;
-          for (const exitHandler of exitHandlers) {
-            exitHandler(0, null);
-          }
-          return true;
-        }),
-        on: vi.fn((event: string, callback: (...args: unknown[]) => void) => {
-          if (event === "exit") {
-            exitHandlers.push(callback as (code: number | null, signal: NodeJS.Signals | null) => void);
-          }
-          if (event === "error") {
-            errorHandlers.push(callback as (error: Error) => void);
-          }
-          return processMock;
-        }),
-      };
-
-      stdin.on("data", (chunk: Buffer) => {
-        buffer += chunk.toString("utf8");
-        while (true) {
-          const newlineIndex = buffer.indexOf("\n");
-          if (newlineIndex === -1) {
-            return;
-          }
-
-          const line = buffer.slice(0, newlineIndex).trim();
-          buffer = buffer.slice(newlineIndex + 1);
-          if (!line) {
-            continue;
-          }
-
-          let request: { id?: string | number; method?: string; params?: Record<string, unknown> };
-          try {
-            request = JSON.parse(line) as {
-              id?: string | number;
-              method?: string;
-              params?: Record<string, unknown>;
-            };
-          } catch (error) {
-            for (const errorHandler of errorHandlers) {
-              errorHandler(error instanceof Error ? error : new Error(String(error)));
-            }
-            return;
-          }
-
-          const response = handler?.({
-            method: request.method,
-            params: request.params,
-          });
-          if (request.id !== undefined && response) {
-            stdout.write(
-              encodeStdioFrame({
-                jsonrpc: "2.0",
-                id: request.id,
-                ...(response.error ? { error: response.error } : { result: response.result }),
-              }),
-            );
-          }
-        }
-      });
-
-      return processMock;
-    }),
-  };
-});
 
 const tempRoot = createTimestampedTestArtifactPath("workspace", "rag-demo-mcp-routes");
 const tempDatabasePath = createTimestampedTestArtifactPath("db", "rag-demo-mcp-routes", ".sqlite");
@@ -203,7 +101,6 @@ describe("mcp routes", () => {
     clearExternalMcpServers();
     clearToolLabBrowserRuns();
     vi.unstubAllGlobals();
-    stdioMockHandlers.length = 0;
     initializeModelConfigDatabase();
     initializeKnowledgeBaseDatabase();
     wecomSettingsRepository.initialize();
@@ -212,6 +109,7 @@ describe("mcp routes", () => {
   });
 
   afterEach(() => {
+    clearExternalMcpServers();
     fs.rmSync(tempRoot, { recursive: true, force: true });
     delete process.env.DATABASE_URL;
     delete process.env.UI_CHAT_DATABASE_DIR;
@@ -219,7 +117,6 @@ describe("mcp routes", () => {
     restoreWebSearchEnv();
     clearWorkspaceSelection();
     vi.unstubAllGlobals();
-    stdioMockHandlers.length = 0;
   });
 
   it("keeps native Office tools out of direct MCP enumeration and execution", async () => {
@@ -993,6 +890,7 @@ describe("mcp routes", () => {
       }
 
       const body = JSON.parse(String(init?.body ?? "{}")) as {
+        id?: string | number;
         method?: string;
         params?: Record<string, unknown>;
       };
@@ -1001,7 +899,7 @@ describe("mcp routes", () => {
         return new Response(
           JSON.stringify({
             jsonrpc: "2.0",
-            id: "init-1",
+            id: body.id,
             result: {
               protocolVersion: "2025-06-18",
               serverInfo: {
@@ -1033,7 +931,7 @@ describe("mcp routes", () => {
         return new Response(
           JSON.stringify({
             jsonrpc: "2.0",
-            id: "list-1",
+            id: body.id,
             result: {
               tools: [
                 {
@@ -1065,7 +963,7 @@ describe("mcp routes", () => {
         return new Response(
           JSON.stringify({
             jsonrpc: "2.0",
-            id: "call-1",
+            id: body.id,
             result: {
               content: [
                 {
@@ -1370,6 +1268,7 @@ describe("mcp routes", () => {
       }
 
       const body = JSON.parse(String(init?.body ?? "{}")) as {
+        id?: string | number;
         method?: string;
         params?: Record<string, unknown>;
       };
@@ -1384,7 +1283,7 @@ describe("mcp routes", () => {
         return new Response(
           JSON.stringify({
             jsonrpc: "2.0",
-            id: "init-1",
+            id: body.id,
             result: {
               protocolVersion: "2025-06-18",
               serverInfo: {
@@ -1529,34 +1428,6 @@ describe("mcp routes", () => {
   });
 
   it("updates stdio server config with command and args", async () => {
-    stdioMockHandlers.push(({ method, params }) => {
-      if (method === "initialize") {
-        return {
-          result: {
-            protocolVersion: "2025-06-18",
-            serverInfo: {
-              name: "demo-stdio",
-              title: "Demo Stdio",
-              version: "0.2.0",
-            },
-            capabilities: {
-              tools: {},
-            },
-          },
-        };
-      }
-
-      if (method === "tools/list") {
-        return {
-          result: {
-            tools: [],
-          },
-        };
-      }
-
-      return null;
-    });
-
     const app = Fastify({
       logger: getLoggerConfig(),
       serializerOpts: { encoding: "utf8" },
@@ -1617,60 +1488,6 @@ describe("mcp routes", () => {
   it(
     "creates, connects, discovers, and invokes a stdio external MCP capability",
     async () => {
-    stdioMockHandlers.push(({ method, params }) => {
-      if (method === "initialize") {
-        return {
-          result: {
-            protocolVersion: "2025-06-18",
-            serverInfo: {
-              name: "demo-stdio",
-              title: "Demo Stdio",
-              version: "0.2.0",
-            },
-            capabilities: {
-              tools: {},
-            },
-          },
-        };
-      }
-
-      if (method === "tools/list") {
-        return {
-          result: {
-            tools: [
-              {
-                name: "read_local_docs",
-                title: "Read Local Docs",
-                description: "Read from local stdio MCP",
-                inputSchema: {
-                  type: "object",
-                  properties: {
-                    path: { type: "string" },
-                  },
-                  required: ["path"],
-                },
-              },
-            ],
-          },
-        };
-      }
-
-      if (method === "tools/call") {
-        return {
-          result: {
-            content: [
-              {
-                type: "text",
-                text: `stdio:${String(params?.name)}:${String((params?.arguments as Record<string, unknown>)?.path)}`,
-              },
-            ],
-          },
-        };
-      }
-
-      return null;
-    });
-
     const app = Fastify({
       logger: getLoggerConfig(),
       serializerOpts: { encoding: "utf8" },
@@ -1685,8 +1502,8 @@ describe("mcp routes", () => {
         displayName: "Local Docs",
         transport: {
           kind: "stdio",
-          command: "npx",
-          args: ["-y", "@demo/local-docs-mcp"],
+          command: process.execPath,
+          args: [path.resolve("src/test-support/mcp-stdio-fixture.cjs"),"routes"],
         },
         disclaimerAccepted: true,
       },
@@ -1696,7 +1513,7 @@ describe("mcp routes", () => {
       .toMatchObject({
         transport: {
           kind: "stdio",
-          command: "npx",
+          command: process.execPath,
         },
       });
 
@@ -1764,8 +1581,8 @@ describe("mcp routes", () => {
       id: "local-docs",
       transport: {
         kind: "stdio",
-        command: "npx",
-        args: ["-y", "@demo/local-docs-mcp"],
+        command: process.execPath,
+        args: [path.resolve("src/test-support/mcp-stdio-fixture.cjs"),"routes"],
       },
       sessionId: "stdio:local-docs",
       protocolVersion: "2025-06-18",
@@ -1814,6 +1631,7 @@ describe("mcp routes", () => {
 
     const fetchMock = vi.fn(async (_input: RequestInfo | URL, init?: RequestInit) => {
       const body = JSON.parse(String(init?.body ?? "{}")) as {
+        id?: string | number;
         method?: string;
       };
 
@@ -1821,7 +1639,7 @@ describe("mcp routes", () => {
         return new Response(
           JSON.stringify({
             jsonrpc: "2.0",
-            id: "init-1",
+            id: body.id,
             result: {
               protocolVersion: "2025-06-18",
               serverInfo: {
@@ -1856,7 +1674,7 @@ describe("mcp routes", () => {
         return new Response(
           JSON.stringify({
             jsonrpc: "2.0",
-            id: `list-${toolsListRound}`,
+            id: body.id,
             result: {
               tools: [
                 {

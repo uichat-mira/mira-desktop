@@ -1,5 +1,5 @@
-import { PassThrough } from "node:stream";
-import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import path from "node:path";
+import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { createTimestampedTestArtifactPath } from "@/test-support/artifacts.js";
 import { getSqlite } from "@/db";
 import { clearHarnessRegistry, getToolImplementation } from "../harness/registry.js";
@@ -20,47 +20,6 @@ import {
   updateExternalMcpEnabled,
 } from "./external.js";
 
-vi.mock("node:child_process", async (importOriginal) => {
-  const actual = await importOriginal<typeof import("node:child_process")>();
-  return {
-    ...actual,
-    spawn: vi.fn(() => {
-      const stdout = new PassThrough();
-      const stderr = new PassThrough();
-      const stdin = new PassThrough();
-      const handlers = {
-        error: [] as Array<(error: Error) => void>,
-        exit: [] as Array<(code: number | null, signal: NodeJS.Signals | null) => void>,
-      };
-      const processMock = {
-        stdout,
-        stderr,
-        stdin,
-        killed: false,
-        kill: vi.fn(() => true),
-        on: vi.fn((event: string, callback: (...args: unknown[]) => void) => {
-          if (event === "error") {
-            handlers.error.push(callback as (error: Error) => void);
-          }
-          if (event === "exit") {
-            handlers.exit.push(callback as (code: number | null, signal: NodeJS.Signals | null) => void);
-          }
-          return processMock;
-        }),
-      };
-
-      queueMicrotask(() => {
-        const error = new Error("spawn npx ENOENT");
-        for (const handler of handlers.error) {
-          handler(error);
-        }
-      });
-
-      return processMock;
-    }),
-  };
-});
-
 describe("external MCP connect", () => {
   const tempDb = createTimestampedTestArtifactPath("db", "rag-demo-mcp-connect", ".sqlite");
 
@@ -77,19 +36,19 @@ describe("external MCP connect", () => {
     clearHarnessRegistry();
   });
 
-  it("surfaces a friendly launcher hint when stdio command is missing", async () => {
+  it("surfaces a friendly launcher error when stdio command is missing", async () => {
     const server = createExternalMcpServer({
       displayName: "Slideshot",
       transport: {
         kind: "stdio",
-        command: "npx",
-        args: ["-y", "slideshot-mcp"],
+        command: "mira-nonexistent-mcp-launcher-092",
+        args: [],
       },
       disclaimerAccepted: true,
     });
 
     await expect(connectExternalMcpServer(server.id)).rejects.toThrow(
-      /找不到 npx/,
+      /启动 mira-nonexistent-mcp-launcher-092/,
     );
   });
 
@@ -122,99 +81,14 @@ describe("external MCP connect", () => {
   });
 
   it("resets prior runtime state when reinstalling the same server id", async () => {
-    vi.doUnmock("node:child_process");
-    vi.resetModules();
-
-    vi.doMock("node:child_process", async (importOriginal) => {
-      const actual = await importOriginal<typeof import("node:child_process")>();
-      return {
-        ...actual,
-        spawnSync: vi.fn(() => ({ status: 0 })),
-        spawn: vi.fn(() => {
-          const stdout = new PassThrough();
-          const stderr = new PassThrough();
-          const stdin = new PassThrough();
-          const handlers = {
-            error: [] as Array<(error: Error) => void>,
-            exit: [] as Array<(code: number | null, signal: NodeJS.Signals | null) => void>,
-          };
-
-          const processMock = {
-            stdout,
-            stderr,
-            stdin,
-            killed: false,
-            kill: vi.fn(() => {
-              processMock.killed = true;
-              return true;
-            }),
-            on: vi.fn((event: string, callback: (...args: unknown[]) => void) => {
-              if (event === "error") {
-                handlers.error.push(callback as (error: Error) => void);
-              }
-              if (event === "exit") {
-                handlers.exit.push(
-                  callback as (code: number | null, signal: NodeJS.Signals | null) => void,
-                );
-              }
-              return processMock;
-            }),
-          };
-
-          stdin.on("data", (chunk: Buffer) => {
-            const message = chunk.toString("utf8").trim();
-            if (!message) {
-              return;
-            }
-            const parsed = JSON.parse(message) as { id?: string; method?: string };
-            if (parsed.method === "initialize") {
-              stdout.write(
-                `${JSON.stringify({
-                  jsonrpc: "2.0",
-                  id: parsed.id,
-                  result: {
-                    protocolVersion: "2025-06-18",
-                    serverInfo: { name: "slideshot", version: "4.4.0" },
-                    capabilities: { tools: {} },
-                  },
-                })}\n`,
-              );
-              return;
-            }
-
-            if (parsed.method === "tools/list") {
-              stdout.write(
-                `${JSON.stringify({
-                  jsonrpc: "2.0",
-                  id: parsed.id,
-                  result: {
-                    tools: [
-                      {
-                        name: "health_check",
-                        title: "Health Check",
-                        description: "Checks the server",
-                        inputSchema: { type: "object", properties: {} },
-                      },
-                    ],
-                  },
-                })}\n`,
-              );
-            }
-          });
-
-          return processMock;
-        }),
-      };
-    });
-
-    const external = await import("./external.js");
+    const external=await import("./external.js");
     const first = external.createExternalMcpServer({
       id: "slideshot",
       displayName: "Slideshot",
       transport: {
         kind: "stdio",
-        command: "npx",
-        args: ["-y", "slideshot-mcp"],
+        command: process.execPath,
+        args: [path.resolve("src/test-support/mcp-stdio-fixture.cjs")],
       },
       disclaimerAccepted: true,
     });
@@ -229,8 +103,8 @@ describe("external MCP connect", () => {
       displayName: "Slideshot",
       transport: {
         kind: "stdio",
-        command: "npx",
-        args: ["-y", "slideshot-mcp"],
+        command: process.execPath,
+        args: [path.resolve("src/test-support/mcp-stdio-fixture.cjs")],
       },
       disclaimerAccepted: true,
     });

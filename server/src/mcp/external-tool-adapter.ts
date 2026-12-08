@@ -1,3 +1,4 @@
+import { createMcpToolName } from "@earendil-works/pi-mcp";
 import type { ToolDefinition } from "./core/definitions.js";
 
 /**
@@ -113,3 +114,23 @@ export const toExternalMcpToolDefinition = (
     longRunning: true,
   },
 });
+
+
+// Keep the provider alias deterministic independent of the admitted subset.
+// Always use Pi's hash suffix, including short names, so a-b/a_b and
+// cross-server sanitized collisions do not change a previously offered name.
+export const externalMcpModelName = (id:string):string => {
+  const match=/^mcp:([^:]+):tool:(.+)$/.exec(id);
+  if(!match)throw new Error("Invalid canonical MCP tool identity");
+  return createMcpToolName(match[1]!,match[2]!,()=>true);
+};
+
+export function createNativeToolNameMap(ids:readonly string[]){
+  const names=new Map<string,string>(), canonical=new Map<string,string>();
+  for(const id of [...new Set(ids)]){
+    const name=id.startsWith("mcp:")?externalMcpModelName(id):id;
+    if(canonical.has(name))throw new Error("Native model tool name collision");
+    names.set(id,name);canonical.set(name,id);
+  }
+  return {name:(id:string)=>names.get(id),id:(name:string)=>canonical.get(name)};
+}

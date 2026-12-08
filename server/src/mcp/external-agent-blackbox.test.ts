@@ -41,14 +41,15 @@ const startRemoteMcp = async (mode: RemoteMode) => {
   const server = http.createServer(async (request, response) => {
     let body = "";
     for await (const chunk of request) body += chunk;
-    const message = body ? (JSON.parse(body) as { method?: string }) : { method: undefined };
+    const message = body ? (JSON.parse(body) as {method?:string;id?:number|string}) : {method:undefined,id:undefined};
+    if(request.method==="DELETE"){response.writeHead(204);response.end();return;}
     let result: ReturnType<typeof jsonResponse>;
 
     if (message.method === "initialize") {
       initializeCount += 1;
       result = jsonResponse({
         jsonrpc: "2.0",
-        id: "initialize",
+        id: message.id,
         result: {
           protocolVersion: "2025-06-18",
           serverInfo: { name: "blackbox", version: "1.0.0" },
@@ -63,7 +64,7 @@ const startRemoteMcp = async (mode: RemoteMode) => {
       listCount += 1;
       result = jsonResponse({
         jsonrpc: "2.0",
-        id: "tools-list",
+        id: message.id,
         result: {
           tools: listCount > 1 && currentMode === "empty-result"
             ? []
@@ -81,7 +82,7 @@ const startRemoteMcp = async (mode: RemoteMode) => {
         await new Promise((resolve) => setTimeout(resolve, 100));
         result = jsonResponse({
           jsonrpc: "2.0",
-          id: "tools-call",
+          id: message.id,
           result: { content: [{ type: "text", text: "late response" }] },
         });
       } else if (currentMode === "stale-once" && toolsCallCount === 1 || currentMode === "stale-always") {
@@ -89,15 +90,15 @@ const startRemoteMcp = async (mode: RemoteMode) => {
       } else if (currentMode === "rpc-error") {
         result = jsonResponse({
           jsonrpc: "2.0",
-          id: "tools-call",
+          id: message.id,
           error: { code: -32000, message: "remote tool failed token=secret-value" },
         });
       } else if (currentMode === "empty-result") {
-        result = jsonResponse({ jsonrpc: "2.0", id: "tools-call" });
+        result = jsonResponse({ jsonrpc: "2.0", id: message.id });
       } else {
         result = jsonResponse({
           jsonrpc: "2.0",
-          id: "tools-call",
+          id: message.id,
           result: {
             content: [{ type: "text", text: "healthy token=secret-value" }],
             secret: "secret-value",
@@ -105,7 +106,7 @@ const startRemoteMcp = async (mode: RemoteMode) => {
         });
       }
     } else {
-      result = jsonResponse({ jsonrpc: "2.0", id: "unknown", result: {} });
+      result = jsonResponse({ jsonrpc: "2.0", id: message.id, result: {} });
     }
 
     response.writeHead(result.statusCode, result.headers);
@@ -124,6 +125,7 @@ const startRemoteMcp = async (mode: RemoteMode) => {
 
 describe("external MCP Agent blackbox", () => {
   beforeEach(() => {
+    fs.mkdirSync(path.dirname(dbPath),{recursive:true});
     process.env.DATABASE_URL = `file:${dbPath}`;
     initializeExternalMcpDatabase();
     clearExternalMcpServers();
@@ -166,13 +168,14 @@ describe("external MCP Agent blackbox", () => {
       assert.equal(remote.stats().toolsCallCount, 1);
       assert.equal(JSON.stringify(second).includes("secret-value"), false);
     } finally {
+      clearExternalMcpServers();
       await remote.close();
     }
   });
 
   test.each([
-    ["stale-once", 2, "completed"],
-    ["stale-always", 2, "failed"],
+    ["stale-once", 1, "failed"],
+    ["stale-always", 1, "failed"],
     ["rpc-error", 1, "failed"],
     ["empty-result", 1, "failed"],
   ] as const)("keeps %s bounded with %d tools/call attempt(s)", async (mode, expectedCalls, expectedStatus) => {
@@ -184,6 +187,7 @@ describe("external MCP Agent blackbox", () => {
         transport: { kind: "streamable-http", url: remote.url },
         disclaimerAccepted: true,
       });
+      updateExternalMcpServerConfig(created.id,{endpointUrl:remote.url,timeoutMs:500,authType:"none",customHeadersJson:"{}"});
       await connectExternalMcpServer(created.id);
       await discoverExternalMcpServer(created.id);
       updateExternalMcpAccess(created.id, { agentEnabled: true });
@@ -197,9 +201,10 @@ describe("external MCP Agent blackbox", () => {
       assert.equal(invocation.status, expectedStatus);
       assert.equal(remote.stats().toolsCallCount, expectedCalls);
       if (mode === "stale-always") {
-        assert.match(invocation.error?.message ?? "", /recovery exhausted/i);
+        assert.match(invocation.error?.message ?? "", /outcome uncertain/i);
       }
     } finally {
+      clearExternalMcpServers();
       await remote.close();
     }
   });
@@ -234,8 +239,9 @@ describe("external MCP Agent blackbox", () => {
       });
       assert.equal(invocation.status, "failed");
       assert.equal(remote.stats().toolsCallCount, 1);
-      assert.match(invocation.error?.message ?? "", /timeout/i);
+      assert.match(invocation.error?.message ?? "", /timed out|timeout/i);
     } finally {
+      clearExternalMcpServers();
       await remote.close();
     }
   });
@@ -263,6 +269,7 @@ describe("external MCP Agent blackbox", () => {
       assert.equal(invocation.status, "failed");
       assert.equal(remote.stats().toolsCallCount, 0);
     } finally {
+      clearExternalMcpServers();
       await remote.close();
     }
   });
@@ -291,43 +298,27 @@ describe("external MCP Agent blackbox", () => {
       }), /Tool not found/);
       assert.equal(remote.stats().toolsCallCount, 0);
     } finally {
+      clearExternalMcpServers();
       await remote.close();
     }
   });
 
-  test("restarts a stdio process once after it exits during tools/call", async () => {
-    const marker = path.resolve(".test-artifact", `stdio-recovery-${crypto.randomUUID()}.marker`);
-    const fixture = path.resolve(".test-artifact", `stdio-recovery-${crypto.randomUUID()}.cjs`);
-    const script = [
-      "const fs=require('fs');",
-      "process.stdin.on('data',chunk=>{const m=JSON.parse(chunk.toString());",
-      "if(m.method==='initialize') process.stdout.write(JSON.stringify({jsonrpc:'2.0',id:m.id,result:{protocolVersion:'2025-06-18',capabilities:{tools:{}},serverInfo:{name:'stdio-blackbox'}}})+'\\n');",
-      "if(m.method==='tools/list') process.stdout.write(JSON.stringify({jsonrpc:'2.0',id:m.id,result:{tools:[{name:'health_check',title:'Health Check',description:'Read-only health check',inputSchema:{type:'object',additionalProperties:false}}]}})+'\\n');",
-      "if(m.method==='tools/call'){if(!fs.existsSync(process.argv[1])){fs.writeFileSync(process.argv[1],'1');process.exit(1)}else process.stdout.write(JSON.stringify({jsonrpc:'2.0',id:m.id,result:{status:'ok'}})+'\\n');}});",
-    ].join("");
-    fs.writeFileSync(fixture, script, "utf8");
+  test("does not restart and replay stdio after the server records an effect then exits", async () => {
+    const marker=path.resolve(".test-artifact","stdio-effect-"+crypto.randomUUID()+".marker");
     try {
-      const created = createExternalMcpServer({
-        id: "blackbox-stdio",
-        displayName: "Blackbox stdio",
-        transport: { kind: "stdio", command: "node", args: [fixture, marker] },
-        disclaimerAccepted: true,
-      });
+      const created=createExternalMcpServer({id:"blackbox-stdio",displayName:"Blackbox stdio",
+        transport:{kind:"stdio",command:process.execPath,args:[path.resolve("src/test-support/mcp-stdio-fixture.cjs"),"exit",marker]},
+        disclaimerAccepted:true});
       await connectExternalMcpServer(created.id);
       await discoverExternalMcpServer(created.id);
-      updateExternalMcpAccess(created.id, { agentEnabled: true });
-      registerAllExternalMcpCapabilities();
-      const toolId = "mcp:blackbox-stdio:tool:health_check";
-      const invocation = await executeHarnessInvocation({
-        toolId,
-        args: {},
-        approvedInvocations: [{ toolId, inputHash: createInvocationInputHash({}) }],
-      });
-      assert.equal(invocation.status, "completed");
-      assert.equal((invocation.result as { type?: string }).type, "external_mcp");
-    } finally {
-      try { fs.rmSync(marker, { force: true }); } catch { /* test cleanup */ }
-      try { fs.rmSync(fixture, { force: true }); } catch { /* test cleanup */ }
-    }
+      updateExternalMcpAccess(created.id,{agentEnabled:true});
+      const toolId="mcp:blackbox-stdio:tool:health_check";
+      const result=await executeHarnessInvocation({toolId,args:{},approvedInvocations:[{toolId,inputHash:createInvocationInputHash({})}]});
+      assert.equal(result.status,"failed");
+      assert.equal(result.error?.code,"external_mcp_outcome_uncertain");
+      assert.equal(result.error?.retryable,false);
+      assert.equal(fs.readFileSync(marker,"utf8"),"call\n");
+    }finally{fs.rmSync(marker,{force:true});}
   });
+
 });

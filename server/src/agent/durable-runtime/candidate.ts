@@ -17,18 +17,29 @@ import { projectDurableContext } from "./configured-context";
 import { resolveDurableMainModel } from "./configured-model";
 import { openDurableCandidate } from "./session";
 import { DurableNotAdmittedError } from "./admission";
-import { createDurableGovernance, isUncertainToolResult } from "./governance";
+import { createDurableGovernance, isUncertainToolResult, nativeToolScopeFingerprints } from "./governance";
 import { listDurableApprovals, resolveDurableApproval, type DurableApprovalIdentity } from "./approval-gate";
 import { getToolImplementation } from "@/harness/registry";
 import { createInvocationInputHash } from "../approval-fingerprint";
 import type { JsonValue } from "@earendil-works/chord/json";
 
 type Binding = ReturnType<typeof resolveDurableMainModel>;
-// Do not spend provider calls outside the native generation budget. Existing
-// deterministic disclosure keeps the eligible metadata discoverable; the Main
-// model can request a schema in its ordinary governed native round.
-const prepareDurableContext = (state: AgentNodeState, emit?: AgentGraphInput["onExecutionNode"]) =>
-  basePrepareContextNode(state, emit, { maxSemanticCalls: 0 }, "native");
+// Prepare the existing authority envelope without an extra provider request.
+const prepareDurableContext = async (state: AgentNodeState, emit?: AgentGraphInput["onExecutionNode"]) => {
+  const prepared=await basePrepareContextNode(state,emit,{maxSemanticCalls:0},"native");
+  if(prepared.toolExposure){
+    const view=prepared.toolExposure;
+    // A small workspace inspection baseline; Pi searches the remaining
+    // authorized catalog. The old semantic ranking does not select native
+    // model-visible schemas or spend additional model requests.
+    const initial=(view.eligibleTools??[]).filter(id=>["read","list"].includes(id));
+    prepared.toolExposure={...view,exposedTools:initial,toolMeta:view.toolMeta.map(m=>{
+      const {inputSchema,...meta}=m;
+      return initial.includes(m.toolId)?{...meta,inputSchema:getToolImplementation(m.toolId)?.definition.inputSchema}:meta;
+    })};
+  }
+  return prepared;
+};
 type CandidateOptions = {
   storageRoot: string;
   maxTurns: number;
@@ -83,7 +94,7 @@ export async function openPreparedDurableMain(
   const { conversation, context: ctx } = session;
   let activeGovernance:ReturnType<typeof createDurableGovernance>|undefined;
   let submission: Awaited<ReturnType<typeof conversation.submit>>;
-  const scopeKind = "mira.main.approval-scope.v1";
+  const scopeKind = "mira.main.approval-scope.v2";
   const requestHash = createInvocationInputHash({ runtimeInput: run.runtimeInput, goal: run.goal });
   const owner = { userId: run.userId, threadId: run.threadId, runId: run.id };
   let closed = false;
@@ -157,49 +168,34 @@ export async function openPreparedDurableMain(
       const catalog = options.skills ? await discoverNativeSkills(latest?.role === "user" ? latest.content : "", state.toolExposure.eligibleTools ?? []) : undefined;
       const sections = catalog?.prompt && state.toolExposure.eligibleTools?.includes("read")
         ? [section("skills", () => catalog.prompt)] : undefined;
-      const delegation = options.child && binding.childModel ? createDurableDelegation({
-        parent: state, registry, model: binding.childModel, maxTurns: options.maxTurns, durableApproval: Boolean(options.approval), catalog,budget,
-      }) : undefined;
-      const governance = createDurableGovernance(state, input.onExecutionNode, Boolean(options.approval), undefined, registry,
-        { delegation: delegation?.tool,skillScope:catalog?.scope,sections,budget });
-
-    activeGovernance=governance;
-    if (options.approval === "resume") {
-      const manifest = entries.find(e => e.kind === scopeKind)?.data as unknown as
-        { requestHash:string; maxTurns:number; eligible:string[]; offered:string[]; visible:string[]; childModelHash?:string; skills?:boolean; skillHash?:string } | undefined;
-      if (!manifest || manifest.requestHash !== requestHash || manifest.maxTurns !== options.maxTurns ||
-          manifest.childModelHash !== (options.child ? createInvocationInputHash(binding.childModel!) : undefined) ||
-          Boolean(manifest.skills)!==Boolean(options.skills)||manifest.skillHash!==catalog?.hash)
-        throw new Error("Durable approval scope or request binding mismatch.");
-      await verifySkillReads(catalog, entries);
-      const view = state.toolExposure;
-      const eligible = (view.eligibleTools ?? []).filter(id => manifest.eligible.includes(id));
-      const meta = view.toolMeta.filter(m => eligible.includes(m.toolId) && manifest.visible.includes(m.toolId));
-      const disclosed = new Set(manifest.offered);
-      let beforeLatestBatch = new Set(disclosed);
-      for (const entry of entries) for (const message of entry.model ?? []) {
-        if (message.role === "assistant" && message.content.some(c => c.type === "toolCall")) beforeLatestBatch = new Set(disclosed);
-        if (message.role === "toolResult") {
-          const d = message.details as {status?:string;toolId?:string} | undefined;
-          if (d?.status === "disclosed" && d.toolId) disclosed.add(d.toolId);
-        }
+      let originalOffered:string[]|undefined;
+      let fingerprints:Record<string,string>|undefined;
+      if(options.approval==="resume"){
+        const manifest=entries.find(e=>e.kind===scopeKind)?.data as unknown as
+          {requestHash:string;maxTurns:number;eligible:string[];offered:string[];visible:string[];fingerprints:Record<string,string>;childModelHash?:string;skills?:boolean;skillHash?:string}|undefined;
+        if(!manifest||manifest.requestHash!==requestHash||manifest.maxTurns!==options.maxTurns||
+          manifest.childModelHash!==(options.child?createInvocationInputHash(binding.childModel!):undefined)||
+          Boolean(manifest.skills)!==Boolean(options.skills)||manifest.skillHash!==catalog?.hash||!manifest.fingerprints)
+          throw Error("Durable approval scope or request binding mismatch.");
+        await verifySkillReads(catalog,entries);
+        const view=state.toolExposure;
+        const current=nativeToolScopeFingerprints(state);
+        fingerprints=manifest.fingerprints;
+        const eligible=(view.eligibleTools??[]).filter(id=>manifest.eligible.includes(id)&&!!fingerprints![id]&&current[id]===fingerprints![id]);
+        const meta=view.toolMeta.filter(m=>eligible.includes(m.toolId)&&manifest.visible.includes(m.toolId));
+        originalOffered=manifest.offered;
+        state.toolExposure={...view,eligibleTools:eligible,exposedTools:originalOffered.filter(id=>eligible.includes(id)),toolMeta:meta};
       }
-      const inspection = await session.harness.inspect(ctx);
-      const activeToolBatch = inspection.tasks.some(t => t.record.kind === "pi.tool" && t.record.conversationId === conversation.id);
-      state.toolExposure = {
-        ...view, eligibleTools: eligible, exposedTools: [...disclosed].filter(id => meta.some(m => m.toolId === id)),
-        toolMeta: meta.map(m => {
-          const d = getToolImplementation(m.toolId)?.definition;
-          return {...m, inputSchema: disclosed.has(m.toolId) ? d?.inputSchemaByExposure?.agent_intent ?? d?.inputSchema : undefined};
-        }),
-      };
-      activeGovernance = createDurableGovernance(state, input.onExecutionNode, true,
-        activeToolBatch ? [...beforeLatestBatch] : [...disclosed], governance.registry,{delegation:delegation?.tool,skillScope:catalog?.scope,sections,budget});
-      // The original registry belongs to the open Harness. Install the
-      // reconstructed projection before enabling scheduling.
-      governance.registry.install(activeGovernance.extension);
-      if (entries.some(isUncertainToolResult)) activeGovernance.stop();
-      if(delegation)await delegation.restore(session.harness,conversation.id,ctx);
+      const delegation=options.child&&binding.childModel?createDurableDelegation({
+        parent:state,registry,model:binding.childModel,maxTurns:options.maxTurns,durableApproval:Boolean(options.approval),catalog,budget,
+        parentAllows:id=>activeGovernance?.allowed(id)===true,
+      }):undefined;
+      const governance=createDurableGovernance(state,input.onExecutionNode,Boolean(options.approval),originalOffered,registry,
+        {delegation:delegation?.tool,skillScope:catalog?.scope,sections,budget,fingerprints});
+      activeGovernance=governance;
+      if(options.approval==="resume"){
+        if(entries.some(isUncertainToolResult))governance.stop();
+        if(delegation)await delegation.restore(session.harness,conversation.id,ctx);
       if (!original) throw new Error("Original Durable submission is missing.");
       const handle = await session.harness.submission(original.id, ctx);
       if (!handle) throw new Error("Original Durable submission cannot be reopened.");
@@ -218,7 +214,7 @@ export async function openPreparedDurableMain(
       const view = state.toolExposure;
       await (await conversation.submit({type:"write",entry:{kind:scopeKind,data:{
         requestHash, maxTurns:options.maxTurns, eligible:view.eligibleTools ?? [],
-        offered:view.exposedTools, visible:view.toolMeta.map(m => m.toolId),
+        offered:governance.initialOffered, visible:view.toolMeta.map(m => m.toolId),fingerprints:governance.fingerprints,
         ...(options.child?{childModelHash:createInvocationInputHash(binding.childModel!)}:{}),
         ...(options.skills?{skills:true,skillHash:catalog?.hash}:{}),
       } as JsonValue}},ctx)).wait(ctx);

@@ -15,6 +15,7 @@ import { startAgentRunControlLease, finishAgentRunControl, cancelAgentRunExecuti
 import { createAgentGoal } from "../nodes/goal-plan";
 import type { AgentRun } from "../types";
 import type { openConfiguredDurableApprovalMain } from "./candidate";
+import { withLocalChujieAuthority, type RefreshLocalChujieAuthority } from "@/services/chujie-observation.service";
 import { DurableNotAdmittedError } from "./admission";
 import { badRequest, notFound } from "@/utils/route-errors";
 
@@ -116,7 +117,7 @@ class ChatProjection {
   get outcome(){return this.terminal;}
 }
 
-type Active={run:AgentRun;projection:ChatProjection;handle?:NativeHandle;cancelled:boolean;ready:Promise<void>;settled:Promise<void>};
+type Active={run:AgentRun;projection:ChatProjection;handle?:NativeHandle;cancelled:boolean;ready:Promise<void>;settled:Promise<void>;refreshBrowserAuthority?:RefreshLocalChujieAuthority};
 const active=new Map<string,Active>();
 export function hasActiveDurableChat(threadId:string,userId:number){
   return [...active.values()].some(x=>x.run.threadId===threadId&&x.run.userId===userId) ||
@@ -132,7 +133,7 @@ const nativeOptions=()=>({storageRoot:path.join(resolveAppDataStorageRoot(),"dur
 export function startDurableChat(input:{
   threadId:string;userId:number;assistantMessageId:string;parentId:string;
   goalText:string;runtimeInput:PublicRunInput;
-},open?:typeof openConfiguredDurableApprovalMain){
+},open?:typeof openConfiguredDurableApprovalMain,localBrowserToken?:string){
   if(!durableChatEnabled())throw badRequest("Durable chat candidate is disabled");
   // The application binding is one SQLite transaction, not a second
   // execution ledger. No native driver can start before it commits.
@@ -148,15 +149,24 @@ export function startDurableChat(input:{
     projection.persist();
     return {run,projection};
   }).immediate();
-  const state=driveDurableChat(run,"start",open,projection);
+  const state=driveDurableChat(run,"start",open,projection,localBrowserToken);
   return {run,stream:state.projection.attach(),settled:state.settled};
 }
 
-function driveDurableChat(run:AgentRun,phase:"start"|"resume",open?:typeof openConfiguredDurableApprovalMain,projection=new ChatProjection(run,true)):Active{
+function driveDurableChat(run:AgentRun,phase:"start"|"resume",open?:typeof openConfiguredDurableApprovalMain,projection=new ChatProjection(run,true),localBrowserToken?:string):Active{
   const lease=startAgentRunControlLease(run.id);
   const state:Active={run,projection,cancelled:false,ready:Promise.resolve(),settled:Promise.resolve()};
   active.set(run.id,state);
-  state.ready=(async()=>{
+  // The ready promise reports admission; the scope is owned by the driver
+  // until native wait/close settles, independently of SSE readers.
+  let admitted!:()=>void;
+  let admissionFailed!:(error:unknown)=>void;
+  state.ready=new Promise<void>((resolve,reject)=>{admitted=resolve;admissionFailed=reject;});
+  void state.ready.catch(()=>{});
+  state.settled=withLocalChujieAuthority({token:localBrowserToken,userId:run.userId,threadId:run.threadId},async refresh=>{
+    state.refreshBrowserAuthority=refresh;
+    try{
+
     const openNative=open??(await import("./candidate")).openConfiguredDurableApprovalMain;
     const onPublicEvent=(frame:DurablePublicFrame)=>{
       projection.accept(frame);
@@ -169,16 +179,14 @@ function driveDurableChat(run:AgentRun,phase:"start"|"resume",open?:typeof openC
     state.handle=await openNative({...run.runtimeInput!,runId:run.id,goal:run.goal,userId:run.userId,threadId:run.threadId,runControlLeaseId:lease.leaseId},
       {...nativeOptions(),approval:phase,onPublicEvent});
     if(state.cancelled)await state.handle.cancel();
-  })();
-  state.settled=(async()=>{
-    try{
-      await state.ready;
+    admitted();
       const result=await state.handle!.wait();
       projection.assertTerminal();
       const status=result.status==="answered"?"completed":result.status==="cancelled"?"cancelled":result.status==="blocked"||result.status==="budget_exhausted"?"blocked":"failed";
       agentRunStore.complete(run.id,{status});
       projection.finish();
     }catch(error){
+      admissionFailed(error);
       // A rejected reopen or interrupted driver is not a native terminal
       // outcome. Preserve ownership and committed history until explicit
       // recovery can establish what the native store actually committed.
@@ -204,10 +212,11 @@ function driveDurableChat(run:AgentRun,phase:"start"|"resume",open?:typeof openC
         // A persistence exception must not leave the cached Run terminal
         // while the canonical database still owns an unsettled Run.
         agentRunStore.evictCachedRun(run.id);
+        state.refreshBrowserAuthority=undefined;
         finishAgentRunControl(run.id,lease.leaseId);active.delete(run.id);
       }
     }
-  })();
+  });
   // An unexpected close failure is surfaced through the route caller's
   // awaited cancel and does not become an unhandled rejection.
   void state.settled.catch(()=>{});
@@ -217,7 +226,7 @@ function driveDurableChat(run:AgentRun,phase:"start"|"resume",open?:typeof openC
 /** Explicit authenticated recovery of an admitted Run, not a retry of POST
  * chat. GET events remains read-only. Native resume verifies persisted request,
  * scope, model, budget and the original Submission under its driver lock. */
-export async function recoverDurableChat(run:AgentRun,userId:number,open?:typeof openConfiguredDurableApprovalMain){
+export async function recoverDurableChat(run:AgentRun,userId:number,open?:typeof openConfiguredDurableApprovalMain,localBrowserToken?:string){
   owner(run,userId);
   const current=agentRunStore.get(run.id);
   if(!current)throw notFound("Agent run not found");
@@ -233,7 +242,7 @@ export async function recoverDurableChat(run:AgentRun,userId:number,open?:typeof
       !parent||parent.threadId!==current.threadId||parent.role!=="user"||
       lineage?.parentId!==current.assistantParentId||meta?.runtime!=="durable"||meta.runId!==current.id)
     throw badRequest("Durable recovery requires the original assistant message binding");
-  const state=driveDurableChat(current,"resume",open);
+  const state=driveDurableChat(current,"resume",open,undefined,localBrowserToken);
   try{await state.ready;}catch{
     await state.settled.catch(()=>{});
     if(agentRunStore.get(run.id)?.terminalReason==="durable_not_admitted")
@@ -293,11 +302,14 @@ export async function readDurableChatRun(run:AgentRun,userId:number){
   // is the authorized surface for the exact frozen approval request.
   return {...run,status:"waiting_approval" as const,pendingApproval:pending[0].approval};
 }
-export async function decideDurableChat(run:AgentRun,userId:number,approvalId:string|undefined,allow:boolean){
+export async function decideDurableChat(run:AgentRun,userId:number,approvalId:string|undefined,allow:boolean,localBrowserToken?:string){
   owner(run,userId);
   const live=active.get(run.id);
   if(!live?.handle||!approvalId)throw badRequest("Durable approval is no longer attached");
   const pending=(await live.handle.pending()).find(p=>p.identity.approvalId===approvalId);
+  if(pending&&allow&&pending.identity.toolId==="chujie_act"&&
+     (!localBrowserToken||!live.refreshBrowserAuthority||!await live.refreshBrowserAuthority(localBrowserToken)))
+    throw badRequest("Native browser approval requires the original live local profile and thread");
   if(!pending||await live.handle.decide(userId,pending.identity,allow)!=="delivered")throw badRequest("Approval request changed; refresh before approving.");
   return readDurableChatRun(agentRunStore.get(run.id)!,userId);
 }
