@@ -408,10 +408,18 @@ export class AtlasReader {
     maxChars?: number;
     /** Zero-based offset into the original document content. Only valid without chunkId. */
     startOffset?: number;
+    /** Expected source version, mandatory for a nonzero document offset. */
+    documentVersion?: number;
   }): ReadResponse {
     if (!input.documentId) throw new AtlasError('INVALID_ARGUMENT', 'document_id is required');
     if (input.chunkId && input.startOffset !== undefined) {
       throw new AtlasError('INVALID_ARGUMENT', 'start_offset cannot be combined with chunk_id');
+    }
+    if (input.documentVersion !== undefined && (!Number.isSafeInteger(input.documentVersion) || input.documentVersion < 1)) {
+      throw new AtlasError('INVALID_ARGUMENT', 'document_version must be a positive integer');
+    }
+    if (input.startOffset !== undefined && input.startOffset > 0 && input.documentVersion === undefined) {
+      throw new AtlasError('INVALID_ARGUMENT', 'document_version is required when continuing a document read');
     }
     return this.store.read(() => {
       const maxChars = clampInt(
@@ -423,6 +431,14 @@ export class AtlasReader {
       const document = this.store.getActiveDocument(input.documentId);
       if (!document) {
         throw new AtlasError('NOT_FOUND', 'document is not available', { documentId: input.documentId });
+      }
+
+      if (input.documentVersion !== undefined && input.documentVersion !== document.contentVersion) {
+        throw new AtlasError('SOURCE_CHANGED', 'document version changed; restart the read or search again', {
+          documentId: document.id,
+          expectedVersion: input.documentVersion,
+          currentVersion: document.contentVersion,
+        });
       }
 
       if (input.chunkId) {

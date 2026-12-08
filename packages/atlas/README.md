@@ -144,7 +144,7 @@ atlas.close();
 - `AtlasManager` 是唯一管理写入面：collection/document 变更、任务 request/run/retry/inspect、状态统计。
 - `AtlasReader` 是只读消费面：`listCollections`、`search`、`read`、`stats`。它使用同一数据库和活动索引代，不修改原始资产；查询向量缓存可产生内部写入。list/read 不要求 Embedding 模型，只有 search 要求模型。
 - 检索为 ATLAS-01 已验证基线：FTS5 + sqlite-vec 共享索引、collection prefilter、RRF（k=60）；`rerank` 明确为 `not_configured`，生成调用为 0。
-- 检索结果包含原始字符区间；阅读时再次校验区间与原始内容完全一致，否则 `DATA_INTEGRITY`。`read` 支持 `startOffset` 和 `nextOffset`，用于按字符预算续读长文档。
+- 检索结果包含原始字符区间；阅读时再次校验区间与原始内容完全一致，否则 `DATA_INTEGRITY`。`read` 支持 `startOffset` 和 `nextOffset`，用于按字符预算续读长文档。非零 startOffset 必须提供 documentVersion，在同一读取事务内校验当前版本。
 - MCP 服务只包装 `AtlasReader`，不暴露 `AtlasManager`，因此无法通过协议创建、修改或删除知识。
 
 ## 6. 独立 MCP 服务（ATLAS-03）
@@ -171,7 +171,7 @@ node packages/atlas/src/mcp-bin.ts --db /path/to/atlas.sqlite
 |---|---|---|
 | `atlas_list` | 无（closed object） | active 集合、描述、标签、状态、`documentCount` |
 | `atlas_search` | `query`、可选 `scope`、可选 `limit` | 全局/多集合/单集合融合结果、来源、版本、区间、排序与耗时 |
-| `atlas_read` | `document_id`、可选 `chunk_id`/`start_offset`/`max_chars` | 原始内容或当前版本分片、字符区间、截断与续读位置 |
+| `atlas_read` | `document_id`、可选 `document_version`/`chunk_id`/`start_offset`/`max_chars` | 原始内容或当前版本分片、字符区间、截断与续读位置 |
 
 `scope`：
 
@@ -188,8 +188,8 @@ node packages/atlas/src/mcp-bin.ts --db /path/to/atlas.sqlite
 
 - 每次 search 默认 8 条、最多 20 条；每条片段最多 600 字符。
 - `atlas_read` 默认 4000 字符、最多 12000 字符。
-- 文档阅读被截断时返回 `range`、`nextOffset` 和 `continuation`；用 `continuation.arguments`（`start_offset`）继续读取下一段。`start_offset` 是原始文档的绝对字符位置，不能与 `chunk_id` 同时使用。
-- search 结果若单个片段被截断，也带 `continuation`（读取同一 chunk）；当前片段上限 600 大于默认切片长度，因此正常情况下不会触发。
+- 文档阅读被截断时返回 `range`、`nextOffset` 和 `continuation`；用完整的 `continuation.arguments`（含 `document_version` 与 `start_offset`）继续读取下一段。非零偏移必须绑定版本；内容已改变时返回 `SOURCE_CHANGED`，重新检索/阅读，不返回不同版本片段。`start_offset` 是原始文档的绝对 UTF-16 code unit 位置，不能与 `chunk_id` 同时使用。
+- search 结果或 chunk 阅读若被截断，也带版本绑定的 `continuation`（重新读取完整的同版本 chunk，替换原截断预览而不是拼接）；当前片段上限 600 大于默认切片长度，因此正常情况下不会触发。
 - search 结果中的 `startOffset` / `endOffset` 始终指向原始文档内容；`documentVersion` 是当前可读版本。
 - 分片来自旧文档版本、文档被停用/删除、集合被停用或模型指纹不匹配时，不会作为有效结果返回。
 
@@ -294,20 +294,20 @@ export ATLAS_OPENAI_EMBED_DIM=...
 - 原生任务由显式 index run 驱动，无守护进程；远程响应返回但缓存未提交时崩溃可能重复实际模型调用，发布回执存在时不会重复发布。
 - 第一轮 Linux 验证见技术报告；第三轮在 Mac Apple Silicon、Node 26.13.1、SQLite 3.54.1 上完成 42 项测试、跨进程恢复、v1 迁移和原生扩展 smoke。Windows 与打包产物尚未复验。
 - 未执行真实 Cloudflare/OpenAI-compatible live 调用；未验证生产规模、账单、限流、Windows 原生扩展加载和打包成本。
-- MCP 自动化证据在 Linux 上使用官方 Node 26.13.1（与 Desktop 锁定 runtime 对齐）和 Node 24.22.3 均通过；macOS/Windows 真实客户端联合验收仍归 ATLAS-05。Rerank 未实现，当前只有 `not_configured` 状态。
+- MCP 自动化证据在 Linux 上使用官方 Node 26.13.1（与 Desktop 锁定 runtime 对齐）和 Node 24.22.3 均通过；Mac Node 26.13.1 已复验独立 stdio 协议；真实模型、Windows 实机与产品包联合验收仍归 ATLAS-05。Rerank 未实现，当前只有 `not_configured` 状态。
 - 管理 UI、检索测试面板与产品打包属于 ATLAS-04/05。
 
 ## 9. 验证
 
-最近一次候选验证（详见 `docs/atlas/ATLAS-02-data-foundation.md`）：
+最近一次维护者整改验证（详见 `docs/atlas/ATLAS-03-mcp-service.md`）：
 
 ```text
 pnpm --filter @ui-chat-mira/atlas typecheck -> exit 0
-pnpm --filter @ui-chat-mira/atlas test -> 48 tests / 48 pass
+pnpm --filter @ui-chat-mira/atlas test -> 49 tests / 49 pass
 pnpm --filter @ui-chat-mira/atlas smoke -> FTS5/sqlite-vec reopen / integrity ok
 ```
 
-其中 5 项为真实 stdio 子进程 + 官方 MCP 客户端 + 真实 SQLite 索引的 MCP 协议/边界测试；确定性哈希向量只证明协议与行为，不代表真实语义质量。同一测试在官方 Node `v26.13.1` 与 `v24.22.3` 上均为 48/48 通过。完整证据见 `docs/atlas/ATLAS-03-mcp-service.md`。
+其中 6 项为真实 stdio 子进程 + 官方 MCP 客户端 + 真实 SQLite 索引的 MCP 协议/边界测试；确定性哈希向量只证明协议与行为，不代表真实语义质量。Worker 初始候选在 Linux Node v26.13.1 与 v24.22.3 报告 48/48；维护者在 Mac Node v26.13.1 原始候选独立复验 48/48，整改后 49/49。完整证据见 `docs/atlas/ATLAS-03-mcp-service.md`。
 
 测试运行产物位于仓库根 `.test-artifact/atlas/`，不进入业务数据或版本控制。
 

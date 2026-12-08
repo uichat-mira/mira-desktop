@@ -60,6 +60,10 @@ export const atlasSearchInputSchema = obj({
 
 export const atlasReadInputSchema = obj({
   document_id: str({ minLength: 1, maxLength: 200, description: 'Document id returned by atlas_search.' }),
+  document_version: opt(
+    int({ minimum: 1, maximum: Number.MAX_SAFE_INTEGER,
+      description: 'Expected document version from atlas_search or a prior read. Required for a nonzero start_offset; changed versions fail with SOURCE_CHANGED.' }),
+  ),
   chunk_id: opt(
     str({
       minLength: 1,
@@ -70,7 +74,7 @@ export const atlasReadInputSchema = obj({
   start_offset: opt(
     int({
       minimum: 0,
-      description: 'Absolute character offset into the original document content. Do not combine with chunk_id.',
+      description: 'Absolute UTF-16 offset into the original document content. A nonzero offset requires document_version. Do not combine with chunk_id.',
     }),
   ),
   max_chars: opt(
@@ -134,7 +138,7 @@ export const ATLAS_MCP_TOOLS: Tool[] = [
   tool(
     'atlas_read',
     'Read Atlas original content',
-    'Read the original document content or one search chunk from the current document version. Disabled or deleted material is not readable. Output is bounded by max_chars; a truncated document read returns nextOffset and a continuation call for the next segment.',
+    'Read the original document content or one search chunk from the current document version. Disabled or deleted material is not readable. Output is bounded by max_chars; a truncated document read returns nextOffset and a version-bound continuation call for the next segment. A changed source returns SOURCE_CHANGED; truncated chunk reads return the complete same-version chunk on continuation.',
     atlasReadInputSchema,
   ),
 ];
@@ -196,6 +200,7 @@ function readContinuation(response: ReadResponse): Record<string, unknown> | nul
       tool: 'atlas_read',
       arguments: {
         document_id: response.document.id,
+        document_version: response.document.contentVersion,
         chunk_id: response.chunk.id,
         max_chars: SEARCH_LIMITS.maxReadChars,
       },
@@ -205,6 +210,7 @@ function readContinuation(response: ReadResponse): Record<string, unknown> | nul
     tool: 'atlas_read',
     arguments: {
       document_id: response.document.id,
+      document_version: response.document.contentVersion,
       start_offset: response.nextOffset,
       max_chars: SEARCH_LIMITS.maxReadChars,
     },
@@ -282,6 +288,7 @@ export function createAtlasMcpServer(
                 tool: 'atlas_read',
                 arguments: {
                   document_id: result.documentId,
+                  document_version: result.documentVersion,
                   chunk_id: result.chunkId,
                   max_chars: SEARCH_LIMITS.maxReadChars,
                 },
@@ -302,6 +309,7 @@ export function createAtlasMcpServer(
         const input = validate<AtlasReadInput>(readValidator, args, name);
         const response = runtime.reader.read({
           documentId: input.document_id,
+          documentVersion: input.document_version,
           chunkId: input.chunk_id,
           startOffset: input.start_offset,
           maxChars: input.max_chars,

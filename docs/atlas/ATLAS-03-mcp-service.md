@@ -18,6 +18,8 @@ related:
 
 本报告对应 Issue #596，交付基线 `e9c7891b76b6361b77549b155a1124e350ec4c0f`（`dev`）。实现位于 `packages/atlas`，是候选实现与验证记录，不代表 Issue 已验收，也不包含 ATLAS-04 管理 UI、ATLAS-05 真实规模/跨平台联合验收。
 
+> 第 1–7 节记录 Worker 初始候选；最新维护者整改与协议约束见第 8 节。
+
 ## 1. 交付范围
 
 | 面 | 位置 | 状态 |
@@ -154,3 +156,13 @@ ATLAS-01 / Issue #580 的真实记录向量基线（Mac Apple Silicon，Node 26.
 - 未验证 macOS/Windows、生产规模、账单、限流和打包成本。
 - MCP 是只读单用户服务；没有多用户 ACL、远程传输或写入工具。
 - 依赖锁文件由 `corepack pnpm install --no-frozen-lockfile` 生成；除新增 `packages/atlas` 的 SDK importer 外，pnpm 还刷新了既有 server 传递依赖的补丁版本元数据。没有修改其他 workspace 的 `package.json` 或源码。
+
+
+## 8. 技术负责人收尾整改（候选待验收）
+
+原始 Worker head 4a8c4ee9b7ff59abae80afb45331d093f374bc38，tree c438ea42817e09241b88bffdd85c3a34116f7312。Mac Node 26.13.1 实际独立冻结安装及 Atlas check 48/48；候选真实 stdio 复现：先读取 v1 的前 5 字符，管理进程编辑为 v2 后执行原 continuation，错误地返回 v2 后续文本。另核实 lockfile 更改了非 Atlas 的旧 Pi、LangChain 与 cross-spawn 依赖。
+
+整改：
+- AtlasReader.read 新增 documentVersion；MCP Pi Schema 新增 document_version，所有生成的 continuation 绑定来源版本，非零 start_offset 必须带版本。校验在读取事务内、通过 active document 权限后进行；版本变化返回 SOURCE_CHANGED（expectedVersion/currentVersion），不返回文本。删除/停用仍为 NOT_FOUND。读取截断 chunk 的 continuation 是完整同版本 chunk 的替换预览而非拼接，文档续读才按 nextOffset 追加；offset 为 JS UTF-16 code units。atlas-mcp/v1 尚未发布，保留 v1，正式合同以 README 与 schema 为准。
+- 用独立临时 workspace（.test-artifact）让 pnpm 生成仅 MCP SDK 的依赖闭包，再用 pnpm 自带分支 lockfile 合并和 prefer-frozen-lockfile 与 dev 合并。没有手工编辑 lockfile。相比 dev 仅新增 Atlas SDK 1.29.0 importer 和既有 @cfworker/json-schema 4.1.1 snapshot 的 optional 标记；逐项深比较其他 importer、所有 package 版本、其余 snapshot、settings 一致；旧 Pi、LangChain、cross-spawn 绑定保持。
+- Mac Apple Silicon / Node 26.13.1 / pnpm 9.12.0 / SQLite 3.54.1，冻结依赖安装、Atlas check（typecheck、49/49、FTS5/sqlite-vec reopen、integrity ok）全部通过。新增真实 stdio 客户端回归：同版本续读、无版本偏移拒绝、截断 chunk 补全、编辑后版本冲突、删除后不可读；既有 48 项保留。无生成模型或真实云模型调用。原始 Worker 验证/交付通过，trusted_reporter 失败，CodeRabbit 跳过；本轮独立验证不能替代后续全仓 CI。实际 Windows / 真实云端模型 / 生产规模 / 打包产品联合验收仍归 ATLAS-05。未修改 Desktop/Server/Agent/旧 RAG、未重新派工。

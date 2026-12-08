@@ -200,6 +200,7 @@ test('independent stdio MCP client completes initialize, tools/list and all thre
     assert.equal(continuation.tool, 'atlas_read');
     const continuationArgs = asRecord(continuation.arguments, 'continuation arguments');
     assert.equal(continuationArgs.start_offset, 5);
+    assert.equal(continuationArgs.document_version, documentRead.payload.document && asRecord(documentRead.payload.document, 'document').contentVersion);
     const nextSegment = await callTool(connection.client, 'atlas_read', continuationArgs);
     assert.deepEqual(asRecord(nextSegment.payload.range, 'range'), {
       startOffset: 5,
@@ -281,6 +282,7 @@ test('MCP returns structured errors for invalid scopes, arguments, ids and acces
     const outOfRangeOffset = await callTool(connection.client, 'atlas_read', {
       document_id: 'zh-backup',
       start_offset: 999_999,
+      document_version: 1,
     });
     assert.equal(outOfRangeOffset.raw.isError, true);
     assert.equal(asRecord(outOfRangeOffset.payload.error, 'error').code, 'INVALID_ARGUMENT');
@@ -570,4 +572,55 @@ test('stdio stdout carries only MCP JSON-RPC and startup failures stay on stderr
   assert.equal(brokenStdout, '');
   assert.match(brokenStderr, /INVALID_ARGUMENT/);
   assert.match(brokenStderr, /explicit database location is required/);
+});
+
+
+test('version-bound MCP continuation refuses source edits, including chunk re-read and deletion', { timeout: 30_000 }, async () => {
+  const seeded = await seedFixtureAtlas('mcp-continuation-version');
+  const connection = await connect(MCP_TEST_SERVER, seeded.dbPath);
+  try {
+    const client = connection.client;
+    const first = await callTool(client, 'atlas_read', { document_id: 'zh-backup', max_chars: 5 });
+    const doc = asRecord(first.payload.document, 'document');
+    const args = asRecord(asRecord(first.payload.continuation, 'continuation').arguments, 'arguments');
+    assert.equal(args.document_version, doc.contentVersion);
+    const next = await callTool(client, 'atlas_read', args);
+    assert.equal(next.payload.ok, true);
+    assert.equal(asRecord(next.payload.document, 'document').contentVersion, doc.contentVersion);
+    const missingVersion = await callTool(client, 'atlas_read', { document_id: 'zh-backup', start_offset: 5 });
+    assert.equal(missingVersion.raw.isError, true);
+    assert.equal(asRecord(missingVersion.payload.error, 'error').code, 'INVALID_ARGUMENT');
+    const search = await callTool(client, 'atlas_search', { query: '备份保留多少天' });
+    const hit = asArray(search.payload.results, 'results').find(x => x.documentId === 'zh-backup')!;
+    assert.ok(hit);
+    const chunk = await callTool(client, 'atlas_read', {
+      document_id: 'zh-backup', document_version: hit.documentVersion, chunk_id: hit.chunkId, max_chars: 1,
+    });
+    assert.equal(chunk.payload.truncated, true);
+    const chunkArgs = asRecord(asRecord(chunk.payload.continuation, 'continuation').arguments, 'arguments');
+    assert.equal(chunkArgs.document_version, hit.documentVersion);
+    const fullChunk = await callTool(client, 'atlas_read', chunkArgs);
+    assert.equal(fullChunk.payload.ok, true);
+    assert.equal(fullChunk.payload.truncated, false);
+    assert.equal(asRecord(fullChunk.payload.chunk, 'chunk').text, hit.text);
+    seeded.runtime.manager.editDocument('zh-backup', { content: '更新后的备份策略，不得混入旧版本续读。' });
+    for (const staleArgs of [args, chunkArgs, { document_id: 'zh-backup', document_version: doc.contentVersion }]) {
+      const stale = await callTool(client, 'atlas_read', staleArgs);
+      assert.equal(stale.raw.isError, true);
+      assert.equal(asRecord(stale.payload.error, 'error').code, 'SOURCE_CHANGED');
+      assert.equal(stale.payload.content, undefined);
+      const details = asRecord(asRecord(stale.payload.error, 'error').details, 'details');
+      assert.equal(details.expectedVersion, doc.contentVersion);
+      assert.equal(details.currentVersion, Number(doc.contentVersion) + 1);
+    }
+    const current = await callTool(client, 'atlas_read', { document_id: 'zh-backup', max_chars: 5 });
+    const currentArgs = asRecord(asRecord(current.payload.continuation, 'continuation').arguments, 'arguments');
+    seeded.runtime.manager.deleteDocument('zh-backup');
+    const deleted = await callTool(client, 'atlas_read', currentArgs);
+    assert.equal(deleted.raw.isError, true);
+    assert.equal(asRecord(deleted.payload.error, 'error').code, 'NOT_FOUND');
+  } finally {
+    await connection.close();
+    seeded.runtime.close();
+  }
 });
