@@ -109,3 +109,31 @@ Atlas 53/53, Backend 23/23, renderer 82/82, root check passed before the final
 dialog refresh fix; renderer regression rerun passed after it. Four Desktop
 failures reproduced on unchanged base (DefaultModelCard and three route guards).
 No Electron or real cloud model acceptance claimed by 04B.2.
+
+## 04B.3 native acceptance investigation
+
+Candidate `63bfefc80016d37b28181e648eec9b8a9fbe168e`, macOS arm64, Node
+26.13.1, Electron 45.1.0. The isolated native harness started the actual
+Electron-owned source Backend (private IPC attached, `/health` 200, native
+sqlite-vec loaded, isolated database and WebBridge). The renderer connection
+timed out before login. Standard `prepare-electron-macos-dev.mjs` succeeded
+and URL-based renderer discovery still timed out; Main IPC also timed out.
+The Main process sample at `.test-artifact/atlas-ui-worker/electron-lEXrYG/main-sample.txt`
+shows `SecItemAdd`, `SecKeychainItemCreateFromContent`, `makeLoginAuthUI`, and
+`AuthorizationCopyRights` waiting synchronously. Main logs stop at
+`safeStorage.isEncryptionAvailable`; cloud-account initialization calls this
+synchronous API even before checking whether a stored session exists. This
+establishes a Keychain authorization wait, not a failed Atlas route; whether
+an OS prompt is visible or the login keychain is locked was not observed.
+Only the owned isolated processes were stopped. No Keychain bypass, fake
+storage, cloud-account change, or application security change was made.
+
+Independent production stdio entry was exercised against the actual SQLite
+file produced by the 04B.2 browser journey (`browser-hisacT/db/atlas/atlas.sqlite`):
+three tools discovered, original version 2 read, version 1 rejected,
+search without a configured provider rejected. Backend Atlas 23/23 rerun
+passed, including controlled-provider same-DB Reader/MCP tests, cancellation,
+and authorization. These are source/runtime evidence, not an Electron UI
+journey. Local HTTPS fixture launch was blocked; no real cloud or bypass
+was attempted. Actual native UI operations, configured-index UI/MCP parity,
+reopen, packaged entry and maintainer hands-on acceptance remain unverified.
