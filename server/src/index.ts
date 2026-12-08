@@ -1,4 +1,6 @@
 import "@/bootstrap-env.js";
+import { resolveAppDataStorageRoot } from "@/utils/app-data-storage-root.js";
+import { AtlasHost, atlasDatabasePath } from "@/atlas/host.js";
 import Fastify from "fastify";
 import cors from "@fastify/cors";
 import multipart from "@fastify/multipart";
@@ -142,6 +144,9 @@ const app = Fastify({
   serializerOpts: { encoding: "utf8" },
 });
 const allowBackendReuse = process.env.UI_CHAT_ALLOW_BACKEND_REUSE === "1";
+const atlasHost = new AtlasHost(atlasDatabasePath(resolveAppDataStorageRoot()), (code) => {
+  app.log.warn({ code }, "Atlas index driver stopped");
+});
 const builtinAvatarRoot = path.resolve(process.cwd(), "static", "avatars");
 const clientCoverageRoot = path.resolve(process.cwd(), "client-coverage");
 const serverCoverageRoot = path.resolve(process.cwd(), "server-coverage");
@@ -184,7 +189,11 @@ app.setErrorHandler(sendRouteError);
 app.addHook("onClose", async () => {
   canonicalMessageCleanupService.stop();
   hostNotificationDeliveryService.stop();
-  await shutdownForgeRuntime();
+  try {
+    await atlasHost.close();
+  } finally {
+    await shutdownForgeRuntime();
+  }
 });
 
 const createImageGenerationAdapterRegistry = () => {
@@ -620,6 +629,12 @@ const start = async () => {
     await setupDatabase();
     await setupRoutes();
     await startServer();
+    try {
+      // Dedicated provider configuration is wired in 04B.1-B; no env fallback.
+      atlasHost.start(null);
+    } catch {
+      app.log.error("Atlas host initialization failed; knowledge service unavailable");
+    }
     canonicalMessageCleanupService.start();
     hostNotificationDeliveryService.start();
     await setupForgeRuntime();
