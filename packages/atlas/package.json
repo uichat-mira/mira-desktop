@@ -8,7 +8,8 @@
     "node": ">=26.13.1"
   },
   "bin": {
-    "atlas": "./src/cli.ts"
+    "atlas": "./src/cli.ts",
+    "atlas-mcp": "./src/mcp-bin.ts"
   },
   "exports": {
     ".": "./src/index.ts"
@@ -18,10 +19,12 @@
     "test": "node --import ./test/setup.ts --test --test-concurrency=1 test/*.test.ts",
     "smoke": "node src/cli.ts smoke --data-dir ../../.test-artifact/atlas",
     "atlas": "node src/cli.ts",
+    "mcp": "node src/mcp-bin.ts",
     "check": "pnpm typecheck && pnpm test && pnpm smoke"
   },
   "dependencies": {
     "sqlite-vec": "^0.1.9",
+    "@modelcontextprotocol/sdk": "1.29.0",
     "@earendil-works/pi-schema": "1.8.0",
     "@ai-sdk/openai-compatible": "^3.0.5",
     "ai": "^7.0.16",

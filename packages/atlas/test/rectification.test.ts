@@ -115,6 +115,25 @@ test('obsolete rows cannot consume lexical or vector top-k slots',async()=>{
   } finally{r.close()}
 });
 
+test('stale document versions cannot consume lexical or vector top-k slots',async()=>{
+  const dbPath=freshDatabasePath('r3-stale-prefilter');
+  const r=openAtlas({dbPath,provider:new DeterministicTestProvider(256)});
+  try {
+    r.manager.createCollection({id:'c',name:'C'});
+    for(let i=0;i<45;i++)r.manager.importDocument({id:'old'+i,collectionId:'c',title:'old'+i,mediaType:'text/plain',content:'exact stale token'});
+    r.manager.importDocument({id:'live',collectionId:'c',title:'Live',mediaType:'text/plain',content:'exact stale token with current version'});
+    await runAllJobs(r);
+    // Change every old document without rebuilding the active generation. Its
+    // v1 chunks are now stale but still physically present in FTS/vec tables.
+    for(let i=0;i<45;i++)r.manager.editDocument('old'+i,{content:'exact stale token rewritten '+i});
+    const result=await r.reader.search({query:'exact stale token',limit:1});
+    assert.equal(result.meta.index.stale,true);
+    assert.equal(result.results[0]?.documentId,'live');
+    assert.equal(result.results[0]?.ranks.lexical,1);
+    assert.equal(result.results[0]?.ranks.vector,1);
+  } finally{r.close()}
+});
+
 test('the current target has at most one native driver; queued successor is preserved',async()=>{
   const dbPath=freshDatabasePath('r2-single-claim');
   const provider=new BarrierProvider(new DeterministicTestProvider(256));

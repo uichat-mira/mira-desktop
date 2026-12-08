@@ -1,10 +1,10 @@
 # @ui-chat-mira/atlas
 
-Atlas 知屿的数据底座候选实现（ATLAS-02）。它在 `mira-desktop` workspace 内独立运行，拥有自己的入口、配置、数据库和测试；不导入 `desktop`、`server`、`core` 或 Agent/Harness，不依赖旧知识库或实验 POC 运行时。生产 schema 校验复用 Pi Schema，Embedding 复用 AI SDK；索引执行仅由独立 Pi Durable 1.8.0 Harness 原生 Task 承担，不共享 Mira Agent 的 Harness。
+Atlas 知屿的数据底座与只读 MCP 候选实现（ATLAS-02 / ATLAS-03）。它在 `mira-desktop` workspace 内独立运行，拥有自己的入口、配置、数据库和测试；不导入 `desktop`、`server`、`core` 或 Agent/Harness，不依赖旧知识库或实验 POC 运行时。生产 schema 校验复用 Pi Schema，Embedding 复用 AI SDK，MCP 传输复用官方 `@modelcontextprotocol/sdk`；索引执行仅由独立 Pi Durable 1.8.0 Harness 原生 Task 承担，不共享 Mira Agent 的 Harness。
 
-- 工作项：Issue #592 `[DSK-034] 知屿 ATLAS-02 — 独立工程与数据底座`
-- 交付基线：`3ef55ed04aba95688124170ba5fe790358c682f7`（`dev`）
-- 状态：candidate implementation，未包含 ATLAS-03/04/05 的检索服务、MCP 发布或 UI。
+- 工作项：Issue #592 `[DSK-034] 知屿 ATLAS-02 — 独立工程与数据底座`；Issue #596 `[DSK-035] 知屿 ATLAS-03 — 正式混合检索与独立 MCP 服务`
+- 交付基线：`e9c7891b76b6361b77549b155a1124e350ec4c0f`（`dev`）
+- 状态：candidate implementation；包含独立 stdio MCP 只读服务，不包含 ATLAS-04/05 的管理 UI、产品打包或真实规模验收。
 
 ## 1. 边界
 
@@ -15,9 +15,10 @@ Atlas 知屿的数据底座候选实现（ATLAS-02）。它在 `mira-desktop` wo
 - FTS5（CJK bigram）+ sqlite-vec 共享索引代（generation）；
 - 原生 Durable 持久索引任务、失败/取消/重试/重启恢复；
 - 只读消费接口与管理写入接口；
+- 独立 stdio MCP 服务：`atlas_list` / `atlas_search` / `atlas_read`；
 - 显式 Embedding Provider 配置与响应校验。
 
-不负责：MCP tools、Agent 接入、Rerank、生成模型、Desktop 管理 UI、生产打包、旧知识库迁移、云端知识库。POC `experiments/atlas-poc/` 保留为历史实验基线，本包不导入它。
+不负责：MCP 写入/管理工具、Agent 接入、Rerank 实现、生成模型、Desktop 管理 UI、生产打包、旧知识库迁移、云端知识库。POC `experiments/atlas-poc/` 保留为历史实验基线，本包不导入它。
 
 ## 2. 快速开始
 
@@ -45,6 +46,16 @@ node packages/atlas/src/cli.ts smoke --db /path/to/.test-artifact/atlas-smoke.sq
 ```
 
 `--db` / `ATLAS_DB_PATH` 优先；否则可用 `--data-dir` / `ATLAS_DATA_DIR` 指向包含 `atlas.sqlite` 的目录。没有隐式默认路径，避免两个进程误用不同数据库。
+
+独立 MCP 服务（stdio；stdout 仅 MCP JSON-RPC，诊断写 stderr）：
+
+```bash
+node packages/atlas/src/mcp-bin.ts --db /path/to/atlas.sqlite
+# 或
+corepack pnpm --filter @ui-chat-mira/atlas mcp -- --db /path/to/atlas.sqlite
+```
+
+`atlas_list` / `atlas_read` 不需要模型；`atlas_search` 需要显式 Embedding provider 配置。工具契约、调用示例和错误边界见第 6 节。
 
 ## 3. 数据库合同
 
@@ -79,7 +90,7 @@ node packages/atlas/src/cli.ts smoke --db /path/to/.test-artifact/atlas-smoke.sq
 - Collection 支持 create / update / disable / enable / delete。删除时若仍有非删除文档则 `CONFLICT`；仅剩 tombstone 时连同 tombstone 一起移除。
 - Document 只支持 Markdown / TXT。导入保存原始 UTF-8 `content`、规范化文本、来源路径、媒体类型和 `content_version`。
 - 内容变化 → 版本 +1，写入 `document_versions` 并入队索引任务；仅标题/来源变化不重建索引。相同内容重复导入不增加版本。
-- 禁用/删除立即影响可访问性：FTS 与向量候选在 LIMIT/KNN 前过滤文档及集合状态和当前版本，结果仍再次校验。集合重新启用与文档重新激活触发索引请求。
+- 禁用/删除立即影响可访问性：FTS join 与向量候选子查询在 LIMIT/KNN 前按集合/文档状态和当前版本过滤，失效/旧版本分片不会占用 top-k 名额；结果返回前仍再次校验。集合重新启用与文档重新激活触发索引请求。
 - 删除会清空原始内容并保留 tombstone；下一个完整代会移除其分片。索引失败不会删除原始资产。
 
 ### 索引代与唯一执行路径
@@ -131,11 +142,127 @@ atlas.close();
 ```
 
 - `AtlasManager` 是唯一管理写入面：collection/document 变更、任务 request/run/retry/inspect、状态统计。
-- `AtlasReader` 是 ATLAS-03 可直接复用的只读消费面：`listCollections`、`search`、`read`、`stats`。它使用同一数据库和活动索引代，不修改原始资产；查询向量缓存可产生内部写入。list/read 不要求 Embedding 模型，只有 search 要求模型。
+- `AtlasReader` 是只读消费面：`listCollections`、`search`、`read`、`stats`。它使用同一数据库和活动索引代，不修改原始资产；查询向量缓存可产生内部写入。list/read 不要求 Embedding 模型，只有 search 要求模型。
 - 检索为 ATLAS-01 已验证基线：FTS5 + sqlite-vec 共享索引、collection prefilter、RRF（k=60）；`rerank` 明确为 `not_configured`，生成调用为 0。
-- 检索结果包含原始字符区间；阅读时再次校验区间与原始内容完全一致，否则 `DATA_INTEGRITY`。
+- 检索结果包含原始字符区间；阅读时再次校验区间与原始内容完全一致，否则 `DATA_INTEGRITY`。`read` 支持 `startOffset` 和 `nextOffset`，用于按字符预算续读长文档。非零 startOffset 必须提供 documentVersion，在同一读取事务内校验当前版本。
+- MCP 服务只包装 `AtlasReader`，不暴露 `AtlasManager`，因此无法通过协议创建、修改或删除知识。
 
-## 6. Provider 与安全
+## 6. 独立 MCP 服务（ATLAS-03）
+
+入口：`src/mcp-bin.ts`（bin `atlas-mcp`）。服务只读，复用官方 `@modelcontextprotocol/sdk@1.29.0` 的 `Server` + `StdioServerTransport`，工具输入 schema 直接使用 Pi Schema 1.8.0 生成的 JSON Schema，并用同一 schema 的 `compile().validate()` 做服务端校验；不维护第二套 Zod 工具 schema，也不另造协议。
+
+### 启动与传输
+
+```bash
+# 显式数据库路径；也可 --data-dir <dir> / ATLAS_DB_PATH / ATLAS_DATA_DIR
+node packages/atlas/src/mcp-bin.ts --db /path/to/atlas.sqlite
+```
+
+- 没有隐式数据库默认路径；启动前必须能解析出唯一数据库。
+- stdout 只写 MCP JSON-RPC；启动、就绪和错误诊断只写 stderr。
+- 管理进程与 MCP 进程使用同一个 SQLite 文件和活动索引代；MCP 不启动索引 scheduler。
+- `atlas_list` / `atlas_read` 不要求模型。没有 provider 时服务仍启动，`atlas_search` 返回 `EMBEDDING_NOT_CONFIGURED`。
+- provider 配置存在但无效（缺凭证、缺外发授权、非法 URL）时同样只降级 search；错误在 search 调用时明确返回，不替换模型、不静默回退。
+- 凭证只从进程环境或调用方注入，不写日志、数据库或工具返回。云端文本外发仍要求 `ATLAS_ALLOW_CLOUD_TEXT_EGRESS=1`。
+
+### 工具契约 `atlas-mcp/v1`
+
+| 工具 | 参数 | 返回 |
+|---|---|---|
+| `atlas_list` | 无（closed object） | active 集合、描述、标签、状态、`documentCount` |
+| `atlas_search` | `query`、可选 `scope`、可选 `limit` | 全局/多集合/单集合融合结果、来源、版本、区间、排序与耗时 |
+| `atlas_read` | `document_id`、可选 `document_version`/`chunk_id`/`start_offset`/`max_chars` | 原始内容或当前版本分片、字符区间、截断与续读位置 |
+
+`scope`：
+
+```json
+{ "type": "global" }
+{ "type": "collections", "ids": ["zh-ops", "en-api"] }
+```
+
+- 省略 `scope` 等同全局；全局只搜索 active 集合。
+- 显式集合不存在或已停用 → `SCOPE_NOT_ACCESSIBLE`，不会扩大为全局。
+- 单集合就是 `ids` 只有一个元素。
+
+边界与预算：
+
+- 每次 search 默认 8 条、最多 20 条；每条片段最多 600 字符。
+- `atlas_read` 默认 4000 字符、最多 12000 字符。
+- 文档阅读被截断时返回 `range`、`nextOffset` 和 `continuation`；用完整的 `continuation.arguments`（含 `document_version` 与 `start_offset`）继续读取下一段。非零偏移必须绑定版本；内容已改变时返回 `SOURCE_CHANGED`，重新检索/阅读，不返回不同版本片段。`start_offset` 是原始文档的绝对 UTF-16 code unit 位置，不能与 `chunk_id` 同时使用。
+- search 结果或 chunk 阅读若被截断，也带版本绑定的 `continuation`（重新读取完整的同版本 chunk，替换原截断预览而不是拼接）；当前片段上限 600 大于默认切片长度，因此正常情况下不会触发。
+- search 结果中的 `startOffset` / `endOffset` 始终指向原始文档内容；`documentVersion` 是当前可读版本。
+- 分片来自旧文档版本、文档被停用/删除、集合被停用或模型指纹不匹配时，不会作为有效结果返回。
+
+排序与状态（`meta`）：
+
+- `mode: "hybrid"`，`fusion: { method: "rrf", rrfK: 60, candidateLimit }`；跨集合统一融合排序。
+- 查询文本只生成一次查询向量；同一 fingerprint 下按内容哈希复用，`meta.embedding` 报告实际 `providerRequests`、`textsSent`、`cacheHits`。
+- `meta.index.stale` 表示当前活动代与原始资产版本不一致；失效/旧版本分片在 FTS/向量候选阶段已被过滤，不会返回或挤占 top-k。
+- `meta.rerank` 当前固定为 `{ configured: false, status: "not_configured" }`；没有可验证 rerank provider 时不冒充重排。
+- `meta.generation.calls` 固定为 0；`meta.timings` 报告 embedding、lexical、vector、total 毫秒。
+
+成功结果：
+
+```json
+{
+  "contractVersion": "atlas-mcp/v1",
+  "tool": "atlas_search",
+  "ok": true,
+  "results": [],
+  "meta": {}
+}
+```
+
+错误结果统一为 `isError: true` 和同一 JSON 结构；`details` 只包含有界诊断，不包含凭证：
+
+```json
+{
+  "contractVersion": "atlas-mcp/v1",
+  "tool": "atlas_search",
+  "ok": false,
+  "error": {
+    "code": "SCOPE_NOT_ACCESSIBLE",
+    "message": "requested scope contains unavailable collections; scope is not widened",
+    "details": { "unavailable": [{ "id": "missing", "reason": "not_found" }] }
+  }
+}
+```
+
+错误码沿用 `AtlasError`：`INVALID_ARGUMENT`、`NOT_FOUND`、`SCOPE_NOT_ACCESSIBLE`、`EMBEDDING_NOT_CONFIGURED`、`EMBEDDING_FAILED`、`INDEX_NOT_READY`、`INDEX_FINGERPRINT_MISMATCH`、`DATA_INTEGRITY` 等。
+
+### 客户端接入示例
+
+```json
+{
+  "mcpServers": {
+    "atlas": {
+      "command": "node",
+      "args": ["/absolute/path/to/mira-desktop/packages/atlas/src/mcp-bin.ts", "--db", "/absolute/path/to/atlas.sqlite"],
+      "env": {
+        "ATLAS_EMBED_PROVIDER": "cloudflare",
+        "ATLAS_ALLOW_CLOUD_TEXT_EGRESS": "1",
+        "ATLAS_CF_ACCOUNT_ID": "<account>",
+        "ATLAS_CF_API_TOKEN": "<token>",
+        "ATLAS_CF_EMBED_MODEL": "@cf/baai/bge-m3",
+        "ATLAS_CF_EMBED_DIM": "1024"
+      }
+    }
+  }
+}
+```
+
+调用示例（MCP `tools/call` 参数）：
+
+```json
+{ "name": "atlas_list", "arguments": {} }
+{ "name": "atlas_search", "arguments": { "query": "备份保留多少天", "limit": 5 } }
+{ "name": "atlas_search", "arguments": { "query": "rate limit 429", "scope": { "type": "collections", "ids": ["en-api"] } } }
+{ "name": "atlas_read", "arguments": { "document_id": "zh-backup", "chunk_id": "zh-backup#v1#c0", "max_chars": 4000 } }
+```
+
+安全边界：这是**本地单用户**只读服务，没有多用户 ACL，也不虚构权限模型；可访问范围就是显式数据库中的 active collection/document。若需要多用户隔离、远程暴露或写入工具，属于后续独立设计，不在本包当前合同内。
+
+## 7. Provider 与安全
 
 生产代码没有假模型默认值、mock provider 或静默降级。自动测试的确定性哈希模型只存在于 `test/support/`。
 
@@ -159,7 +286,7 @@ export ATLAS_OPENAI_EMBED_DIM=...
 - 凭证只从进程环境或调用方注入，不写数据库、不写日志、不进入指纹明文（OpenAI-compatible 仅记录 endpoint 的 SHA-256 身份）。
 - 自动化测试不调用真实模型；确定性向量只证明协议、索引、缓存和并发语义，不代表真实语义质量。真实 live 调用需要维护者明确提供授权配置后另补验证。
 
-## 7. 已知限制与未验证项
+## 8. 已知限制与未验证项
 
 - 中文词法仍为显式 CJK bigram；单字查询、词典分词、专有名词召回弱于 ICU/词典方案。
 - 一个数据库同一时刻只服务一个活动 provider fingerprint；模型切换需要完整重建并原子切换。
@@ -167,15 +294,20 @@ export ATLAS_OPENAI_EMBED_DIM=...
 - 原生任务由显式 index run 驱动，无守护进程；远程响应返回但缓存未提交时崩溃可能重复实际模型调用，发布回执存在时不会重复发布。
 - 第一轮 Linux 验证见技术报告；第三轮在 Mac Apple Silicon、Node 26.13.1、SQLite 3.54.1 上完成 42 项测试、跨进程恢复、v1 迁移和原生扩展 smoke。Windows 与打包产物尚未复验。
 - 未执行真实 Cloudflare/OpenAI-compatible live 调用；未验证生产规模、账单、限流、Windows 原生扩展加载和打包成本。
-- 正式 MCP search/read/list、检索服务全量交付、Rerank、管理 UI 属于 ATLAS-03/04/05。
+- MCP 自动化证据在 Linux 上使用官方 Node 26.13.1（与 Desktop 锁定 runtime 对齐）和 Node 24.22.3 均通过；Mac Node 26.13.1 已复验独立 stdio 协议；真实模型、Windows 实机与产品包联合验收仍归 ATLAS-05。Rerank 未实现，当前只有 `not_configured` 状态。
+- 管理 UI、检索测试面板与产品打包属于 ATLAS-04/05。
 
-## 8. 验证
+## 9. 验证
 
-最近一次候选验证（详见 `docs/atlas/ATLAS-02-data-foundation.md`）：
+最近一次维护者整改验证（详见 `docs/atlas/ATLAS-03-mcp-service.md`）：
 
 ```text
-pnpm --filter @ui-chat-mira/atlas check -> typecheck, 42 tests / 42 pass, FTS5/sqlite-vec reopen / integrity ok
+pnpm --filter @ui-chat-mira/atlas typecheck -> exit 0
+pnpm --filter @ui-chat-mira/atlas test -> 49 tests / 49 pass
+pnpm --filter @ui-chat-mira/atlas smoke -> FTS5/sqlite-vec reopen / integrity ok
 ```
+
+其中 6 项为真实 stdio 子进程 + 官方 MCP 客户端 + 真实 SQLite 索引的 MCP 协议/边界测试；确定性哈希向量只证明协议与行为，不代表真实语义质量。Worker 初始候选在 Linux Node v26.13.1 与 v24.22.3 报告 48/48；维护者在 Mac Node v26.13.1 原始候选独立复验 48/48，整改后 49/49。完整证据见 `docs/atlas/ATLAS-03-mcp-service.md`。
 
 测试运行产物位于仓库根 `.test-artifact/atlas/`，不进入业务数据或版本控制。
 

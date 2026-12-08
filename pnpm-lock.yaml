@@ -228,6 +228,9 @@ importers:
       '@earendil-works/pi-schema':
         specifier: 1.8.0
         version: 1.8.0
+      '@modelcontextprotocol/sdk':
+        specifier: 1.29.0
+        version: 1.29.0(@cfworker/json-schema@4.1.1)(zod@4.4.3)
       ai:
         specifier: ^7.0.16
         version: 7.0.16(zod@4.4.3)
@@ -8775,7 +8778,8 @@ snapshots:
       - encoding
       - utf-8-validate
 
-  '@cfworker/json-schema@4.1.1': {}
+  '@cfworker/json-schema@4.1.1':
+    optional: true
 
   '@chevrotain/types@11.1.2': {}
 

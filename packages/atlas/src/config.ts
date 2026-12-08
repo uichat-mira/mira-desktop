@@ -19,6 +19,7 @@ export const SEARCH_LIMITS = {
   maxCandidates: 200,
   defaultReadChars: 4_000,
   maxReadChars: 12_000,
+  snippetChars: 600,
 } as const;
 
 export const SUPPORTED_MEDIA_TYPES = ['text/markdown', 'text/plain'] as const;
