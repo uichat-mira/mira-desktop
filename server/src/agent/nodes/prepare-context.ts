@@ -409,6 +409,7 @@ export const prepareContextNode = async (
   state: AgentNodeState,
   emit?: EmitAgentExecutionNode,
   resolutionBudget?: import("@/harness/candidates-core/capability-resolution.js").CapabilityResolutionBudget,
+  skillMode: "planner" | "native" = "planner",
 ): Promise<Partial<AgentNodeState>> => {
   await emitStepNode(emit, {
     runId: state.runId,
@@ -449,7 +450,7 @@ export const prepareContextNode = async (
   // expands the canonical Planner-visible toolExposure produced by Harness.
   // A stateful flow contributes only a bounded runtime projection; Planner keeps
   // ownership of ask_user, tool choice, global completion and final answer.
-  const skillContext = await prepareSkillContext({
+  const skillContext = skillMode === "native" ? undefined : await prepareSkillContext({
     query: skillDirective ? `$${skillDirective.skillId} ${query}` : query,
     messages: state.messages,
   });
@@ -655,7 +656,7 @@ export const prepareContextNode = async (
 
   // Skill matching/disclosure is a first-class observable event. Do not force
   // operators to infer Skill activation from model behavior or buried fields.
-  await emitStepNode(emit, {
+  if (skillMode === "planner") await emitStepNode(emit, {
     runId: state.runId,
     nodeId: "agent-skill-context",
     nodeType: "reason",

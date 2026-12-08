@@ -1,3 +1,4 @@
+import { skillReadScope, readScopedSkill, hashSkillBody } from "@/skills/native-read";
 import { loadSkillResource } from "@/skills/context/index.js";
 import { createArtifact } from "../core/artifacts.js";
 import type { ToolInvocationEventInput, ToolImplementation } from "../core/definitions.js";
@@ -29,7 +30,9 @@ const executeSkillResourceRead = async (input: {
   pushEvent?: (event: ToolInvocationEventInput) => void;
 }) => {
   const skillId = parseSkillId(input.uri);
-  const loaded = await loadSkillResource({ skillId, uri: input.uri });
+  const binding = skillReadScope.getStore();
+  const loaded = binding ? await readScopedSkill(binding.scope, input.uri) : await loadSkillResource({ skillId, uri: input.uri });
+  if (binding) binding.receipt = {uri: input.uri, hash: hashSkillBody(loaded.content)};
   const sliced = sliceGenericText(loaded.content, {
     offset: input.offset,
     limit: input.limit,

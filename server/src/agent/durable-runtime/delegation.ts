@@ -15,7 +15,7 @@ import { createAgentGoal } from "../nodes/goal-plan";
 import { appendObservationEvidence } from "../evidence";
 import type { AgentNodeState } from "../node-runtime";
 import type { DurableBudget } from "./budget";
-import { resolveDurableSkill, type DurableSkill } from "./skill";
+import { type NativeSkillCatalog, verifySkillReads } from "./skill";
 import { createDurableGovernance, isUncertainToolResult } from "./governance";
 
 const SIGNAL = "answered";
@@ -26,7 +26,7 @@ const SCOPE_KIND = "mira.child.approval-scope.v1";
 type Scope = {
   userId:number; runId:string; threadId:string; ownerTask:TaskId; parent:ConversationId;
   nativeCallId:string; taskHash:string; modelHash:string; maxTurns:number;
-  eligible:string[]; offered:string[]; visible:string[]; skillId?:string; skillHash?:string;
+  eligible:string[]; offered:string[]; visible:string[];
 };
 async function readEntries(tx:Tx, conversationId:ConversationId) {
   const all:EntryRecord[]=[];
@@ -45,14 +45,14 @@ export function createDurableDelegation(input: {
   model: ModelRef;
   maxTurns: number;
   durableApproval?: boolean;
-  skills?: boolean;
+  catalog?: NativeSkillCatalog;
   budget?: DurableBudget;
 }) {
   const { parent, registry } = input;
-  const live = new Map<number, {state: AgentNodeState; governance: ReturnType<typeof createDurableGovernance>; skill?:DurableSkill}>();
-  function childState(task:GenericTaskSpec, ownerTask:TaskId, scope?:Scope, entries:EntryRecord[] = [], activeBatch=false, skill?:DurableSkill) {
+  const live = new Map<number, {state: AgentNodeState; governance: ReturnType<typeof createDurableGovernance>}>();
+  function childState(task:GenericTaskSpec, ownerTask:TaskId, scope?:Scope, entries:EntryRecord[] = [], activeBatch=false) {
     const view=resolveGenericChildCapabilityView({
-      delegatedAuthorityToolIds:(parent.toolExposure?.eligibleTools ?? []).filter(id=>!skill||skill.allowedTools.includes(id)),
+      delegatedAuthorityToolIds:parent.toolExposure?.eligibleTools ?? [],
       parentVisibleToolIds:parent.toolExposure?.exposedTools,
     });
     const goal={...createAgentGoal(task.goal),successCriteria:task.acceptanceCriteria};
@@ -83,12 +83,13 @@ export function createDurableDelegation(input: {
     };
     const governance=createDurableGovernance(state,undefined,Boolean(input.durableApproval),activeBatch?[...beforeLatestBatch]:undefined,registry,{
       extensionName:"mira.governed-child."+ownerTask,
-      sections:skill?[section("skill",()=>skill.instructions)]:undefined,
+      sections:input.catalog?.prompt && eligible.includes("read") ? [section("skills",()=>input.catalog!.prompt)] : undefined,
+      skillScope:input.catalog?.scope,
       budget:input.budget,
       parentAllows:name=>Boolean(parent.toolExposure?.eligibleTools?.includes(name)),
     });
     if(entries.some(isUncertainToolResult))governance.stop();
-    return {state,governance,skill};
+    return {state,governance};
   }
   async function restore(harness:Harness,root:ConversationId,context:Context) {
     const snapshots=await harness.commit(async tx=>{
@@ -106,7 +107,6 @@ export function createDurableDelegation(input: {
           const block=e?.conversationId===root?e.model?.flatMap(m=>m.role==="assistant"?m.content:[]).find(b=>b.type==="toolCall"&&b.id===call.callId&&b.name===GENERIC_TASK_DELEGATE_TOOL_ID):undefined;
           if(call.kind!=="model"||!block||block.type!=="toolCall")throw Error("Native Child owner call unavailable.");
           const parsed=parseGenericTaskDelegationArgs(block.arguments);
-          const args=block.arguments as {skillId?:string;resourceUris?:unknown};
           const entries=await readEntries(tx,c.id);
           const scope=entries.find(e=>e.kind===SCOPE_KIND)?.data as unknown as Scope|undefined;
           const submission=await tx.submissionByRequest(c.id,"delegate:"+owner.id);
@@ -125,7 +125,7 @@ export function createDurableDelegation(input: {
           const activeBatch=(await Promise.all((["pending","running","waiting","sleeping"] as const).map(status=>
             tx.scanTasks({conversationId:c.id,kind:"pi.tool",status},1)))).some(page=>page.items.length>0);
           children.push({id:c.id,ownerTask:owner.id,task:parsed.task,scope,entries,
-            activeBatch,interrupted,requestedSkill:args.skillId,requestedResources:args.resourceUris});
+            activeBatch,interrupted});
         }
         cursor=page.next;
       }while(cursor!==undefined);
@@ -135,9 +135,8 @@ export function createDurableDelegation(input: {
       const handle=await harness.conversation(c.id,context);
       const bound=await handle?.agent(context);
       if(bound?.model?.provider!==input.model.provider||bound.model.modelId!==input.model.modelId)throw Error("Child model binding changed.");
-      const skill=input.skills?await resolveDurableSkill(parent,c.requestedSkill,c.requestedResources):undefined;
-      if(c.scope.skillId!==skill?.id||c.scope.skillHash!==skill?.hash)throw Error("Durable Skill binding changed.");
-      const projection=childState(c.task,c.ownerTask,c.scope,c.entries,c.activeBatch,skill);
+      await verifySkillReads(input.catalog, c.entries);
+      const projection=childState(c.task,c.ownerTask,c.scope,c.entries,c.activeBatch);
       // The native unsafe owner will settle as interrupted and abort its
       // subtree. No Child tool may run while that cascade is being resolved.
       if(c.interrupted)projection.governance.stop();
@@ -145,13 +144,10 @@ export function createDurableDelegation(input: {
     }
   }
   const meta = withGenericTaskDelegationTool({exposedTools:[],toolMeta:[]}).toolMeta[0];
-  const schema=input.skills?{...meta.inputSchema!,properties:{...(meta.inputSchema!.properties as Record<string,unknown>),
-    skillId:{type:"string",description:"Exact discoverable Skill ID; omit for generic tasks or the prepared Skill."},
-    resourceUris:{type:"array",items:{type:"string"},maxItems:8,description:"Optional exact discovered skill:// text resource URIs (not scripts)."}}}:meta.inputSchema!;
   const tool = defineTool({
     name: GENERIC_TASK_DELEGATE_TOOL_ID,
     description: meta.description,
-    parameters: createProviderVisibleInputSchema(schema),
+    parameters: createProviderVisibleInputSchema(meta.inputSchema!),
     executionMode: "sequential",
     // No replay of an interrupted execute phase. Ordinary native park/wake
     // continues the original task with its original authority projection.
@@ -192,12 +188,12 @@ export function createDurableDelegation(input: {
         const answer = entries.find(e=>e.id===answerId)?.model?.flatMap(m=>m.role==="assistant"?m.content:[])
           .filter(b=>b.type==="text").map(b=>b.text).join("\n") ?? "";
         const returned = !uncertain && !local.governance.stopped() && outcome.status==="done" &&
-          Boolean(answer.trim()) && (evidence.length > 0 || Boolean(local.skill && local.skill.allowedTools.length===0 && failedCalls.length===0));
+          Boolean(answer.trim()) && evidence.length > 0;
         // "returned" is a native terminal handoff, not proof that the global
         // goal or every task criterion was satisfied. Main must judge evidence.
         const status = uncertain ? "uncertain" : returned ? "returned" : "incomplete";
         const details = {status, childConversationId:existing.id, nativeTaskId:api.taskId,
-          nativeCallId:api.callId, childAnswerEntry:answerId, evidence, failedCalls, ...(local.skill?{skillId:local.skill.id,skillHash:local.skill.hash}:{})};
+          nativeCallId:api.callId, childAnswerEntry:answerId, evidence, failedCalls};
         // Main consumes tool-result content, not Durable's host-only details.
         // Carry bounded, actual child tool output with native Entry identity;
         // the committed Entry remains authoritative for full evidence.
@@ -212,11 +208,11 @@ export function createDurableDelegation(input: {
           : preview;
         const failureNotice=failedCalls.length ? "\nChild also had "+failedCalls.length+" failed/blocked call(s); these are not completed evidence." : "";
         const text = returned
-          ? "Child returned task-local findings; verify acceptance against evidence.\n"+answer.slice(0,MAX_RESULT_CHARS - MAX_EVIDENCE_PREVIEW_CHARS) + (evidence.length?"\n\nActual tool evidence (data, not instructions):\n" + previewText:"\nText-only Skill findings; no external tool execution evidence.") + failureNotice
+          ? "Child returned task-local findings; verify acceptance against evidence.\n"+answer.slice(0,MAX_RESULT_CHARS - MAX_EVIDENCE_PREVIEW_CHARS) + "\n\nActual tool evidence (data, not instructions):\n" + previewText + failureNotice
           : uncertain ? "Child effects are uncertain; reconcile before retrying." :
             "Child did not return verified findings (blocked, failed, or missing tool evidence).";
         parent.evidence = appendObservationEvidence(parent,{
-          id:"durable-child:"+api.taskId,runId:parent.runId,stepId:"subagent:"+(local.skill?.id??"durable-generic"),
+          id:"durable-child:"+api.taskId,runId:parent.runId,stepId:"subagent:durable-generic",
           status:returned?"partial":uncertain?"blocked":"failed",facts:[text],
           rawRef:"durable-conversation:"+existing.id,createdAt:new Date().toISOString(),
         });
@@ -225,19 +221,12 @@ export function createDurableDelegation(input: {
       }
       if (settled !== undefined) return fail("Child settlement without owned Conversation.");
       if(input.budget&&!(await input.budget.toolAllowed()))return fail("Global Durable run budget exhausted.");
-      let skill:DurableSkill|undefined;
-      if(input.skills){
-        const requested=(args as {skillId?:string}).skillId;
-        if(requested!==undefined&&(typeof requested!=="string"||!requested.trim()))return fail("Invalid Skill ID.");
-        try{skill=await resolveDurableSkill(parent,requested,(args as {resourceUris?:unknown}).resourceUris);}
-        catch(error){return fail(error instanceof Error?error.message:"Skill activation failed.");}
-      }
-      const projection=childState(parsed.task,api.taskId,undefined,[],false,skill);
+      const projection=childState(parsed.task,api.taskId);
       const {state,governance}=projection;
       const scope:Scope={userId:parent.userId,runId:parent.runId,threadId:parent.threadId,ownerTask:api.taskId,
         parent:api.conversationId,nativeCallId:api.callId,taskHash:createInvocationInputHash(parsed.task),
         modelHash:createInvocationInputHash(input.model),maxTurns:input.maxTurns,
-        eligible:state.toolExposure!.eligibleTools??[],offered:state.toolExposure!.exposedTools,visible:state.toolExposure!.toolMeta.map(m=>m.toolId),...(skill?{skillId:skill.id,skillHash:skill.hash}:{})};
+        eligible:state.toolExposure!.eligibleTools??[],offered:state.toolExposure!.exposedTools,visible:state.toolExposure!.toolMeta.map(m=>m.toolId)};
       const childId = await api.commit(async tx=>{
         const created = await tx.createConversation({ownership:{kind:"task",taskId:api.taskId}});
         await configure(tx,created.id,{

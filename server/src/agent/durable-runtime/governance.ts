@@ -11,6 +11,7 @@ import { agentRunStore } from "../run-store";
 import { isAgentRunCancellationRequested } from "../run-control";
 import { executeGovernedNativeAction, type GovernedNativeActionResult } from "../native-loop/governed-action";
 
+import { skillReadScope, parseSkillPath, type SkillReadScope, type SkillReadInvocation } from "@/skills/native-read";
 import type { DurableBudget } from "./budget";
 import { gateBeforeTool, executeGatedTool } from "./approval-gate";
 
@@ -31,6 +32,7 @@ const emptySchema = { type: "object", properties: {}, additionalProperties: fals
  */
 export function createDurableGovernance(state: AgentNodeState, emit?: EmitAgentExecutionNode, durableApproval = false, initialOffered?: string[], registry = createRegistry(), options: {
   extensionName?: string;
+  skillScope?: SkillReadScope;
   parentAllows?: (name: string) => boolean;
   delegation?: ToolRegistration;
   sections?: readonly PromptSection[];
@@ -76,6 +78,14 @@ export function createDurableGovernance(state: AgentNodeState, emit?: EmitAgentE
     hook(ToolTask, {
       async beforeTool(call, api, context) {
         if (blocked() || !allowed(call.name)) return { block: "Tool is unavailable in the current governed scope." };
+        if (call.name === "read" && typeof call.arguments.path === "string" && call.arguments.path.trim().startsWith("skill:/")) {
+          try {
+            const {id} = parseSkillPath(call.arguments.path.trim());
+            if (!options.skillScope?.has(id)) throw Error();
+          } catch {
+            return {block: "Skill resource is unavailable in the current governed scope."};
+          }
+        }
         if(options.budget&&!(await options.budget.toolAllowed()))return {block:"Global Durable run budget exhausted."};
         if (guardUncertain) {
           // A previous sequential call may have reached the restart limit
@@ -120,6 +130,7 @@ export function createDurableGovernance(state: AgentNodeState, emit?: EmitAgentE
         replay: "unsafe",
         callers: ["model"],
         async execute(args, api, context) {
+          const skillRead: SkillReadInvocation = {scope: options.skillScope ?? new Map()};
           let result: GovernedNativeActionResult;
           if (blocked() || context.abortSignal?.aborted || !allowed(meta.toolId)) {
             result = { status: "blocked", text: "Tool is unavailable in the current governed scope.", stop: true };
@@ -132,9 +143,9 @@ export function createDurableGovernance(state: AgentNodeState, emit?: EmitAgentE
             // in this same batch cannot turn this call into an invocation.
             result = { status: "disclosed", text: "Schema disclosed for the next model request. No tool executed.", stop: false };
           } else {
-            result = durableApproval && ready
+            result = await skillReadScope.run(skillRead, async () => durableApproval && ready
               ? await executeGatedTool(state, meta.toolId, args as Record<string, unknown>, api, context, emit)
-              : await executeGovernedNativeAction(state, { toolId: meta.toolId, args: args as Record<string, unknown> }, emit, "reject", context.abortSignal);
+              : await executeGovernedNativeAction(state, { toolId: meta.toolId, args: args as Record<string, unknown> }, emit, "reject", context.abortSignal));
           }
           if (result.stop) stopped = true;
           const execution = result.frozenCallId
@@ -143,6 +154,7 @@ export function createDurableGovernance(state: AgentNodeState, emit?: EmitAgentE
           const details = {
             runId: state.runId, nativeCallId: api.callId, nativeTaskId: api.taskId,
             toolId: meta.toolId, status: result.status,
+            ...(execution?.status === "completed" && skillRead.receipt ? {skillRead: skillRead.receipt} : {}),
             ...(result.frozenCallId ? { frozenCallId: result.frozenCallId } : {}),
             ...(result.inputHash ? { inputHash: result.inputHash } : {}),
             ...(execution?.invocationId ? { invocationId: execution.invocationId } : {}),

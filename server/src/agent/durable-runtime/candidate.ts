@@ -1,6 +1,7 @@
 import type { Models, Message } from "pi-ai-durable";
 import { createRegistry, section, type ModelRef, type Cursor } from "@earendil-works/pi-durable";
-import { durableSkillDiscovery, preparedSkillContext, hasPreparedSkillFlow, resolveDurableSkill } from "./skill";
+import { discoverNativeSkills, verifySkillReads } from "./skill";
+import { readSkillDirectiveFromRequestContext } from "@/skills/flow/context";
 import { createDurableBudget, nativeRunAccounting, DurableBudgetDoc, type DurableBudgetLimits } from "./budget";
 import { openPublicEvents, type DurablePublicSink } from "./public-events";
 import { createDurableDelegation } from "./delegation";
@@ -27,7 +28,7 @@ type Binding = ReturnType<typeof resolveDurableMainModel>;
 // deterministic disclosure keeps the eligible metadata discoverable; the Main
 // model can request a schema in its ordinary governed native round.
 const prepareDurableContext = (state: AgentNodeState, emit?: AgentGraphInput["onExecutionNode"]) =>
-  basePrepareContextNode(state, emit, { maxSemanticCalls: 0 });
+  basePrepareContextNode(state, emit, { maxSemanticCalls: 0 }, "native");
 type CandidateOptions = {
   storageRoot: string;
   maxTurns: number;
@@ -151,20 +152,16 @@ export async function openPreparedDurableMain(
       if (options.child && !binding.childModel) {
         throw new Error("Child candidate requires an explicit agentTask binding.");
       }
-      if(options.skills&&!options.child)throw Error("Skill candidate requires native Child.");
-      const selected=options.skills?preparedSkillContext(state)?.primary:undefined;
-      if(options.skills&&hasPreparedSkillFlow(state))throw Error("Stateful Skill Flow is not migrated.");
-      const skillBinding=selected?await resolveDurableSkill(state,selected.id):undefined;
-      // Preserve the specialist boundary: Main retains the parent authority
-      // projection for delegation but may not directly execute specialist tools.
-      const parentAllows=selected?(name:string)=>name==="delegate_task":undefined;
-      const discovery=options.skills?await durableSkillDiscovery(state):"";
-      const sections=discovery?[section("skills",()=>discovery)]:undefined;
+      if (readSkillDirectiveFromRequestContext(state.requestContextMessages)) throw Error("Stateful Skill Flow is not migrated.");
+      const latest = state.messages.at(-1);
+      const catalog = options.skills ? await discoverNativeSkills(latest?.role === "user" ? latest.content : "") : undefined;
+      const sections = catalog?.prompt && state.toolExposure.eligibleTools?.includes("read")
+        ? [section("skills", () => catalog.prompt)] : undefined;
       const delegation = options.child && binding.childModel ? createDurableDelegation({
-        parent: state, registry, model: binding.childModel, maxTurns: options.maxTurns, durableApproval: Boolean(options.approval), skills:options.skills,budget,
+        parent: state, registry, model: binding.childModel, maxTurns: options.maxTurns, durableApproval: Boolean(options.approval), catalog,budget,
       }) : undefined;
       const governance = createDurableGovernance(state, input.onExecutionNode, Boolean(options.approval), undefined, registry,
-        { delegation: delegation?.tool,parentAllows,sections,budget });
+        { delegation: delegation?.tool,skillScope:catalog?.scope,sections,budget });
 
     activeGovernance=governance;
     if (options.approval === "resume") {
@@ -172,8 +169,9 @@ export async function openPreparedDurableMain(
         { requestHash:string; maxTurns:number; eligible:string[]; offered:string[]; visible:string[]; childModelHash?:string; skills?:boolean; skillHash?:string } | undefined;
       if (!manifest || manifest.requestHash !== requestHash || manifest.maxTurns !== options.maxTurns ||
           manifest.childModelHash !== (options.child ? createInvocationInputHash(binding.childModel!) : undefined) ||
-          Boolean(manifest.skills)!==Boolean(options.skills)||manifest.skillHash!==skillBinding?.hash)
+          Boolean(manifest.skills)!==Boolean(options.skills)||manifest.skillHash!==catalog?.hash)
         throw new Error("Durable approval scope or request binding mismatch.");
+      await verifySkillReads(catalog, entries);
       const view = state.toolExposure;
       const eligible = (view.eligibleTools ?? []).filter(id => manifest.eligible.includes(id));
       const meta = view.toolMeta.filter(m => eligible.includes(m.toolId) && manifest.visible.includes(m.toolId));
@@ -196,7 +194,7 @@ export async function openPreparedDurableMain(
         }),
       };
       activeGovernance = createDurableGovernance(state, input.onExecutionNode, true,
-        activeToolBatch ? [...beforeLatestBatch] : [...disclosed], governance.registry,{delegation:delegation?.tool,parentAllows,sections,budget});
+        activeToolBatch ? [...beforeLatestBatch] : [...disclosed], governance.registry,{delegation:delegation?.tool,skillScope:catalog?.scope,sections,budget});
       // The original registry belongs to the open Harness. Install the
       // reconstructed projection before enabling scheduling.
       governance.registry.install(activeGovernance.extension);
@@ -222,7 +220,7 @@ export async function openPreparedDurableMain(
         requestHash, maxTurns:options.maxTurns, eligible:view.eligibleTools ?? [],
         offered:view.exposedTools, visible:view.toolMeta.map(m => m.toolId),
         ...(options.child?{childModelHash:createInvocationInputHash(binding.childModel!)}:{}),
-        ...(options.skills?{skills:true,...(skillBinding?{skillHash:skillBinding.hash}:{})}:{}),
+        ...(options.skills?{skills:true,skillHash:catalog?.hash}:{}),
       } as JsonValue}},ctx)).wait(ctx);
     }
     // Prior user/assistant text is passive native context, not additional model calls.

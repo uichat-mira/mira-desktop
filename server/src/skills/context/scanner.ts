@@ -293,6 +293,53 @@ const readCandidateManifest = async (candidate: SkillCandidate): Promise<SkillMa
   };
 };
 
+export async function* installedSkillEntries(paths: string[]) {
+  const userSkillsRoot = resolveUserSkillsRoot();
+
+  for (const root of paths) {
+    if (!(await isDirectory(root))) continue;
+    const userInstalledRoot = samePath(root, userSkillsRoot);
+    const entries = await fs.readdir(root, { withFileTypes: true });
+
+    for (const entry of entries) {
+      if (!entry.isDirectory() || isReservedDirectory(entry.name)) continue;
+      const firstLevelDir = path.join(root, entry.name);
+      const flatSkillFile = path.join(firstLevelDir, "SKILL.md");
+
+      if (await isFile(flatSkillFile)) {
+        yield {
+          directoryId: entry.name,
+          skillFile: flatSkillFile,
+          userInstalled: userInstalledRoot,
+          legacyFlat: true,
+        };
+        continue;
+      }
+
+      let skillEntries: Dirent[];
+      try {
+        skillEntries = await fs.readdir(firstLevelDir, { withFileTypes: true });
+      } catch {
+        continue;
+      }
+
+      for (const skillEntry of skillEntries) {
+        if (!skillEntry.isDirectory() || isReservedDirectory(skillEntry.name)) continue;
+        const skillFile = path.join(firstLevelDir, skillEntry.name, "SKILL.md");
+        if (!(await isFile(skillFile))) continue;
+
+        yield {
+          directoryId: skillEntry.name,
+          skillFile,
+          categoryFromDirectory: entry.name,
+          userInstalled: userInstalledRoot,
+          legacyFlat: false,
+        };
+      }
+    }
+  }
+}
+
 /**
  * Public Skill discovery contract:
  *
@@ -308,58 +355,13 @@ export class SkillScanner {
   async scan(paths = resolveSkillRootCandidates()): Promise<SkillManifest[]> {
     const manifests: SkillManifest[] = [];
     const seen = new Set<string>();
-    const userSkillsRoot = resolveUserSkillsRoot();
-
-    for (const root of paths) {
-      if (!(await isDirectory(root))) continue;
-      const userInstalledRoot = samePath(root, userSkillsRoot);
-      const entries = await fs.readdir(root, { withFileTypes: true });
-
-      for (const entry of entries) {
-        if (!entry.isDirectory() || isReservedDirectory(entry.name)) continue;
-        const firstLevelDir = path.join(root, entry.name);
-        const flatSkillFile = path.join(firstLevelDir, "SKILL.md");
-
-        if (await isFile(flatSkillFile)) {
-          const manifest = await readCandidateManifest({
-            directoryId: entry.name,
-            skillFile: flatSkillFile,
-            userInstalled: userInstalledRoot,
-            legacyFlat: true,
-          });
-          if (manifest && !seen.has(manifest.id)) {
-            seen.add(manifest.id);
-            manifests.push(manifest);
-          }
-          continue;
-        }
-
-        let skillEntries: Dirent[];
-        try {
-          skillEntries = await fs.readdir(firstLevelDir, { withFileTypes: true });
-        } catch {
-          continue;
-        }
-
-        for (const skillEntry of skillEntries) {
-          if (!skillEntry.isDirectory() || isReservedDirectory(skillEntry.name)) continue;
-          const skillFile = path.join(firstLevelDir, skillEntry.name, "SKILL.md");
-          if (!(await isFile(skillFile))) continue;
-
-          const manifest = await readCandidateManifest({
-            directoryId: skillEntry.name,
-            skillFile,
-            categoryFromDirectory: entry.name,
-            userInstalled: userInstalledRoot,
-            legacyFlat: false,
-          });
-          if (!manifest || seen.has(manifest.id)) continue;
-          seen.add(manifest.id);
-          manifests.push(manifest);
-        }
+    for await (const candidate of installedSkillEntries(paths)) {
+      const manifest = await readCandidateManifest(candidate);
+      if (manifest && !seen.has(manifest.id)) {
+        seen.add(manifest.id);
+        manifests.push(manifest);
       }
     }
-
     return manifests;
   }
 }
