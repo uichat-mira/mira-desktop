@@ -15,6 +15,8 @@ import type {
 import {
   DEFAULT_PROVIDER_CONNECTIONS,
   buildDefaultParams,
+  MANAGED_TASK_PARAMS,
+  MANAGED_AGENT_TASK_PARAMS,
 } from "@/services/model-config.defaults.js";
 import {
   getProviderCapabilities,
@@ -467,7 +469,12 @@ export const providerSettingsService = {
           providerCode: connection?.providerCode ?? null,
           providerConnectionId: connection?.id ?? null,
           remoteModelId: assignment.remoteModelId,
-          params: JSON.stringify(assignment.params),
+          // Apply the same managed-role policy as database initialization;
+          // importing a backup must not create a binding that changes on restart.
+          params: JSON.stringify({
+            ...assignment.params,
+            ...(assignment.type === "task" ? MANAGED_TASK_PARAMS : assignment.type === "agentTask" ? MANAGED_AGENT_TASK_PARAMS : {}),
+          }),
         });
       }
     });

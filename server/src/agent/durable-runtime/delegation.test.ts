@@ -15,7 +15,7 @@ import { initializeModelConfigDatabase } from "@/db/model-config.db";
 import { initializeKnowledgeBaseDatabase } from "@/db/knowledge-base.db";
 import { initializeRoleDatabase } from "@/db/role.db";
 import { initializeThreadDatabase } from "@/db/thread.db";
-import { resetDatabaseClients } from "@/db";
+import { resetDatabaseClients, getSqlite } from "@/db";
 import { agentRunRepository } from "@/db/repositories/agent-run.repository";
 import { threadService } from "@/services/thread.service";
 import { createTimestampedTestArtifactPath } from "@/test-support/artifacts";
@@ -1005,4 +1005,108 @@ test.each([false,true])("recovery proves native pre-admission absence; observed 
     expect(main.state.callCount+child.state.callCount).toBe(0);
     expect(fs.readFileSync(path.join(root,"note.txt"),"utf8")).toBe(marker);
   }finally{if(!closed)await session.close();}
+},20000);
+
+test("application Run and assistant binding roll back together when the binding write fails",async()=>{
+  const {startDurableChat,hasActiveDurableChat}=await import("./chat-transport");
+  const prior=process.env.MIRA_DEBUG_DURABLE_CHAT;
+  process.env.MIRA_DEBUG_DURABLE_CHAT="1";
+  const thread=threadService.createThread({userId:1,title:"Atomic admission"});
+  const messages=[{role:"user" as const,content:"Inspect"}];
+  threadService.createMessage(thread.id,1,{id:"atomic-user",role:"user",content:"Inspect",parts:[{type:"text",text:"Inspect"}]});
+  const before=threadService.getMessages(thread.id,1);
+  let opened=0;
+  const sqlite=getSqlite();
+  // Fail the actual SQLite insert, not the transaction adapter.
+  sqlite.exec("CREATE TEMP TRIGGER reject_assistant_binding BEFORE INSERT ON messages WHEN NEW.id = 'atomic-assistant' BEGIN SELECT RAISE(ABORT, 'injected binding failure'); END;");
+  try{
+    expect(()=>startDurableChat({threadId:thread.id,userId:1,assistantMessageId:"atomic-assistant",parentId:"atomic-user",goalText:"Inspect",runtimeInput:{messages,workspaceRoot:root}},async()=>{opened++;throw Error("Unexpected native open");})).toThrow(/injected binding failure/);
+    expect(opened).toBe(0);
+    expect(hasActiveDurableChat(thread.id,1)).toBe(false);
+    expect(threadService.getMessages(thread.id,1)).toEqual(before);
+  }finally{
+    sqlite.exec("DROP TRIGGER reject_assistant_binding");
+    if(prior===undefined)delete process.env.MIRA_DEBUG_DURABLE_CHAT;else process.env.MIRA_DEBUG_DURABLE_CHAT=prior;
+  }
+});
+
+test("native completed receipt recovers without preparation, resubmit or relabelling after late cancel",async()=>{
+  const f=await fixture(exposure(["read"],["read"]),[fauxAssistantMessage("Completed once.")],[],"start",undefined,{maxRequests:8});
+  let h=f.handle;
+  try{
+    const first=await h.wait();
+    expect(first.status).toBe("answered");
+    const id=h.submissionId;
+    await h.close();
+    agentRunStore.clear();
+    h=await f.open("resume");
+    expect(h.submissionId).toBe(id);
+    await h.cancel();
+    const recovered=await h.wait();
+    expect(recovered.status).toBe("answered");
+    expect(recovered.answer).toBe(first.answer);
+    expect(recovered.requests).toBe(1);
+    expect(recovered.budget?.stop).toBeNull();
+    expect(f.prepareCount()).toBe(1);
+  }finally{await h.close();finishAgentRunControl(f.owner.id,f.lease.leaseId);}
+},20000);
+
+test.each(["prepare-failure","cancel","settlement-write-failure"] as const)("native transport failure boundary: %s",async(mode)=>{
+  const {startDurableChat,recoverDurableChat,cancelDurableChat,hasActiveDurableChat}=await import("./chat-transport");
+  const prior=process.env.MIRA_DEBUG_DURABLE_CHAT;process.env.MIRA_DEBUG_DURABLE_CHAT="1";
+  const main=fauxProvider({provider:"boundary-main"}),child=fauxProvider({provider:"boundary-child"});
+  const models=createModels();models.setProvider(main.provider);models.setProvider(child.provider);
+  main.setResponses([fauxAssistantMessage("Only answer.")]);
+  const binding={models,model:{provider:"boundary-main",modelId:main.getModel().id},childModel:{provider:"boundary-child",modelId:child.getModel().id},
+    sourceModel:{...main.getModel(),api:"openai-completions",input:["text"]} as NativeLoopConnection["model"]};
+  const thread=threadService.createThread({userId:1,title:"Boundary "+mode});
+  const messages=[{role:"user" as const,content:"Inspect"}];
+  threadService.createMessage(thread.id,1,{id:"boundary-user",role:"user",content:"Inspect",parts:[{type:"text",text:"Inspect"}]});
+  let entered!:()=>void,release!:()=>void;
+  const preparing=new Promise<void>(r=>{entered=r;});
+  const gate=new Promise<void>(r=>{release=r;});
+  let preparations=0;
+  const storageRoot=path.join(root,"boundary-native");
+  const open=(input:Parameters<typeof openPreparedDurableMain>[0],options:Parameters<typeof openPreparedDurableMain>[1])=>openPreparedDurableMain(input,
+    {...options,storageRoot,skills:false},binding,async()=>{
+      preparations++;entered();
+      if(mode==="prepare-failure")throw Error("Preparation failed");
+      if(mode==="cancel")await gate;
+      return {toolExposure:exposure(["read"],["read"])};
+    });
+  if(mode==="settlement-write-failure")getSqlite().exec("CREATE TEMP TRIGGER reject_settlement BEFORE UPDATE ON agent_runs WHEN NEW.status = 'completed' BEGIN SELECT RAISE(ABORT, 'injected settlement failure'); END;");
+  const started=startDurableChat({threadId:thread.id,userId:1,assistantMessageId:"boundary-assistant",parentId:"boundary-user",goalText:"Inspect",runtimeInput:{messages,workspaceRoot:root}},open);
+  let stream:Awaited<ReturnType<typeof recoverDurableChat>>|undefined;
+  try{
+    await preparing;
+    if(mode==="cancel"){
+      const cancelled=cancelDurableChat(started.run,1);release();
+      expect((await cancelled).status).toBe("cancelled");
+    }
+    await started.settled;
+    if(mode==="settlement-write-failure"){
+      expect(agentRunRepository.get(started.run.id)?.status).toBe("running");
+      expect(agentRunStore.get(started.run.id)?.status).toBe("running");
+      expect(hasActiveDurableChat(thread.id,1)).toBe(true);
+      expect(threadService.getMessageById("boundary-assistant",1)?.content).toBe("Only answer.");
+      getSqlite().exec("DROP TRIGGER reject_settlement");
+      stream=await recoverDurableChat(agentRunRepository.get(started.run.id)!,1,open);
+      for await(const _ of stream){}
+      expect(agentRunRepository.get(started.run.id)?.status).toBe("completed");
+      expect(main.state.callCount).toBe(1);
+    }else{
+      expect(agentRunRepository.get(started.run.id)).toMatchObject({status:mode==="cancel"?"cancelled":"failed",terminalReason:"durable_not_admitted"});
+      expect(main.state.callCount).toBe(0);
+      const native=await openDurableCandidate({storageRoot,owner:{userId:1,runId:started.run.id},model:binding.model,models});
+      try{expect(await native.conversation.commit(tx=>tx.submissionByRequest(native.conversation.id,started.run.id),native.context)).toBeUndefined();}
+      finally{await native.close();}
+    }
+    expect(preparations).toBe(1);
+    expect(hasActiveDurableChat(thread.id,1)).toBe(false);
+    expect(threadService.getMessages(thread.id,1).map(m=>m.id)).toEqual(["boundary-user","boundary-assistant"]);
+  }finally{
+    release();started.stream.destroy();stream?.destroy();
+    getSqlite().exec("DROP TRIGGER IF EXISTS reject_settlement");
+    if(prior===undefined)delete process.env.MIRA_DEBUG_DURABLE_CHAT;else process.env.MIRA_DEBUG_DURABLE_CHAT=prior;
+  }
 },20000);

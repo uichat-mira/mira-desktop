@@ -12,7 +12,9 @@ import { smokeChujieHandoff } from "./smoke-chujie-handoff-flow.mjs";
 import { smokeBrowserSettings } from "./smoke-browser-settings-flow.mjs";
 import { smokeChujiePolicy } from "./smoke-chujie-policy-flow.mjs";
 import { smokeDurableFixture } from "./smoke-durable-fixture-flow.mjs";
-const durableFixture=process.argv.includes("--durable-fixture");
+import { smokeDurableRestart } from "./smoke-durable-restart-flow.mjs";
+const durableRestart=process.argv.includes("--durable-restart");
+const durableFixture=durableRestart||process.argv.includes("--durable-fixture");
 const browserPolicy = process.argv.includes("--browser-policy");
 const browserSettings = process.argv.includes("--browser-settings");
 const handoff = process.argv.includes("--chujie-handoff");
@@ -98,6 +100,7 @@ const smokeEnv = {
   UI_CHAT_LOG_DIR: logDir,
   UI_CHAT_ATTACHMENTS_DIR: attachmentsDir,
   UI_CHAT_WORKSPACE_ROOT: workspaceRoot,
+  ...(durableRestart ? {UI_CHAT_WEBBRIDGE_PIPE:path.join(smokeRoot,"webbridge.sock"),UI_CHAT_ALLOW_BACKEND_REUSE:"0"} : {}),
   JWT_SECRET: "macos-electron-chat-smoke-jwt",
   SETTINGS_SECRET: "macos-electron-chat-smoke-settings",
   ...(durableFixture ? { MIRA_DEBUG_DURABLE_CHAT:"1",VITE_MIRA_DEBUG_DURABLE_CHAT:"1" } : {}),
@@ -212,6 +215,24 @@ const waitForRendererWindow = async () => {
 };
 
 try {
+  if(durableRestart){
+    let backend;
+    const start=async()=>{
+      backend=startService("durable-backend",path.join(repositoryRoot,"server"),JSON.stringify(process.execPath)+" --import tsx src/index.ts");
+      await waitForHttp("durable-backend",backendOrigin+"/health",backend);
+    };
+    await start();
+    await smokeDurableRestart({backendOrigin,workspaceRoot,restart:async()=>{
+      await stopService({child:backend});
+      const until=Date.now()+10000;
+      while(await isPortOpen(backendPort)){
+        if(Date.now()>until)throw Error("Owned backend did not stop");
+        await new Promise(r=>setTimeout(r,100));
+      }
+      await start();
+    }});
+    fs.copyFileSync(path.join(logDir,"server.log"),path.join(testArtifactRoot,"agt-089-http-"+path.basename(smokeRoot)+".log"));
+  }else{
   const backend = observe ? null : startService(
     "backend",
     path.join(repositoryRoot, "server"),
@@ -417,7 +438,9 @@ try {
   }
 
   }
+  }
 } catch (error) {
+  if(durableRestart&&fs.existsSync(path.join(logDir,"server.log")))fs.copyFileSync(path.join(logDir,"server.log"),path.join(testArtifactRoot,"agt-089-http-"+path.basename(smokeRoot)+".log"));
   const logs = Array.from(serviceLogs.entries())
     .map(([name, output]) => `\n--- ${name} ---\n${output}`)
     .join("");
