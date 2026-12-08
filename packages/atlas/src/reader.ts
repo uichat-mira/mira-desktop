@@ -78,10 +78,13 @@ export interface ReadResponse {
   content: string | null;
   truncated: boolean;
   maxChars: number;
+  /** Character range of the returned text in the original document content. */
+  range: { startOffset: number; endOffset: number };
+  /** Absolute document offset for the next bounded read, or null when complete. */
+  nextOffset: number | null;
 }
 
 const RRF_K = 60;
-const SNIPPET_CHARS = 600;
 
 function clampInt(value: number | undefined, fallback: number, min: number, max: number): number {
   if (value === undefined || !Number.isFinite(value)) return fallback;
@@ -91,6 +94,29 @@ function clampInt(value: number | undefined, fallback: number, min: number, max:
 function truncate(text: string, maxChars: number): { text: string; truncated: boolean } {
   if (text.length <= maxChars) return { text, truncated: false };
   return { text: text.slice(0, maxChars), truncated: true };
+}
+
+function readDocumentSummary(document: DocumentRecord): ReadResponse['document'] {
+  return {
+    id: document.id,
+    collectionId: document.collectionId,
+    title: document.title,
+    sourcePath: document.sourcePath,
+    mediaType: document.mediaType,
+    contentVersion: document.contentVersion,
+    updatedAt: document.updatedAt,
+  };
+}
+
+function readStartOffset(value: number | undefined, contentLength: number): number {
+  if (value === undefined) return 0;
+  if (!Number.isInteger(value) || value < 0 || value > contentLength) {
+    throw new AtlasError('INVALID_ARGUMENT', 'start_offset must be an integer within the document content', {
+      startOffset: value,
+      contentLength,
+    });
+  }
+  return value;
 }
 
 interface RrfCandidate {
@@ -237,6 +263,7 @@ export class AtlasReader {
       // have changed while the provider was running.
       const generation = this.activeGenerationFor(provider);
       resolvedScope = this.resolveScope(request.scope);
+      const stale = this.store.hasStaleDocuments(generation);
       const candidateLimit = Math.min(
         Math.max(limit * 5, SEARCH_LIMITS.defaultCandidates),
         SEARCH_LIMITS.maxCandidates,
@@ -278,7 +305,7 @@ export class AtlasReader {
         const collection = this.store.getCollection(chunk.collectionId);
         if (!collection || collection.status !== 'active') continue;
         this.assertChunkOffsets(document, chunk);
-        const bounded = truncate(chunk.text, SNIPPET_CHARS);
+        const bounded = truncate(chunk.text, SEARCH_LIMITS.snippetChars);
         results.push({
           chunkId: chunk.id,
           documentId: chunk.documentId,
@@ -309,7 +336,7 @@ export class AtlasReader {
             model: generation.model,
             dimensions: generation.dimensions,
             chunkStrategy: generation.chunkStrategy,
-            stale: this.store.hasStaleDocuments(generation),
+            stale,
           },
           fusion: { method: 'rrf', rrfK: RRF_K, candidateLimit },
           rerank: { configured: false, status: 'not_configured' },
@@ -375,8 +402,17 @@ export class AtlasReader {
     };
   }
 
-  read(input: { documentId: string; chunkId?: string; maxChars?: number }): ReadResponse {
+  read(input: {
+    documentId: string;
+    chunkId?: string;
+    maxChars?: number;
+    /** Zero-based offset into the original document content. Only valid without chunkId. */
+    startOffset?: number;
+  }): ReadResponse {
     if (!input.documentId) throw new AtlasError('INVALID_ARGUMENT', 'document_id is required');
+    if (input.chunkId && input.startOffset !== undefined) {
+      throw new AtlasError('INVALID_ARGUMENT', 'start_offset cannot be combined with chunk_id');
+    }
     return this.store.read(() => {
       const maxChars = clampInt(
         input.maxChars,
@@ -389,7 +425,6 @@ export class AtlasReader {
         throw new AtlasError('NOT_FOUND', 'document is not available', { documentId: input.documentId });
       }
 
-      let chunk: ChunkRecord | null = null;
       if (input.chunkId) {
         const generation = this.store.getActiveGeneration();
         if (!generation) throw new AtlasError('INDEX_NOT_READY', 'no index generation has been published for this database');
@@ -405,33 +440,37 @@ export class AtlasReader {
           });
         }
         this.assertChunkOffsets(document, candidate);
-        chunk = candidate;
+        const bounded = truncate(candidate.text, maxChars);
+        return {
+          document: readDocumentSummary(document),
+          chunk: {
+            id: candidate.id,
+            ordinal: candidate.ordinal,
+            startOffset: candidate.startOffset,
+            endOffset: candidate.endOffset,
+            text: bounded.text,
+          },
+          content: null,
+          truncated: bounded.truncated,
+          maxChars,
+          range: {
+            startOffset: candidate.startOffset,
+            endOffset: candidate.startOffset + bounded.text.length,
+          },
+          nextOffset: bounded.truncated ? candidate.startOffset + bounded.text.length : null,
+        };
       }
 
-      const source = chunk ? chunk.text : document.content;
-      const bounded = truncate(source, maxChars);
+      const startOffset = readStartOffset(input.startOffset, document.content.length);
+      const bounded = truncate(document.content.slice(startOffset), maxChars);
       return {
-        document: {
-          id: document.id,
-          collectionId: document.collectionId,
-          title: document.title,
-          sourcePath: document.sourcePath,
-          mediaType: document.mediaType,
-          contentVersion: document.contentVersion,
-          updatedAt: document.updatedAt,
-        },
-        chunk: chunk
-          ? {
-              id: chunk.id,
-              ordinal: chunk.ordinal,
-              startOffset: chunk.startOffset,
-              endOffset: chunk.endOffset,
-              text: truncate(chunk.text, maxChars).text,
-            }
-          : null,
-        content: chunk ? null : bounded.text,
+        document: readDocumentSummary(document),
+        chunk: null,
+        content: bounded.text,
         truncated: bounded.truncated,
         maxChars,
+        range: { startOffset, endOffset: startOffset + bounded.text.length },
+        nextOffset: bounded.truncated ? startOffset + bounded.text.length : null,
       };
     });
   }

@@ -52,4 +52,19 @@ export {
   type SearchScope,
 } from './reader.ts';
 export { openAtlas, type AtlasRuntime, type OpenAtlasOptions } from './runtime.ts';
+export {
+  ATLAS_MCP_BOUNDARY,
+  ATLAS_MCP_CONTRACT_VERSION,
+  ATLAS_MCP_SERVER,
+  ATLAS_MCP_TOOLS,
+  atlasListInputSchema,
+  atlasReadInputSchema,
+  atlasSearchInputSchema,
+  createAtlasMcpServer,
+  type AtlasListInput,
+  type AtlasReadInput,
+  type AtlasSearchInput,
+  type CreateAtlasMcpServerOptions,
+} from './mcp.ts';
+export { runAtlasMcpMain, type AtlasMcpMainOptions } from './mcp-main.ts';
 export { runRuntimeSmoke, type RuntimeSmokeReport } from './smoke.ts';
