@@ -12,7 +12,7 @@ import {
   registerTool,
 } from "../../harness/registry.js";
 import { createHarnessEnvironmentSnapshot } from "../../harness/environment.js";
-import { readTool } from "../../mcp/tools/read.tool.js";
+import { readTool } from "../../tools/native/read.tool.js";
 import {
   buildPlannerEvidenceCatalog,
   materializeFinalizationEvidence,

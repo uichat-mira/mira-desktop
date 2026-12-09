@@ -174,7 +174,7 @@ compound facade
 `tools_list` / Tool Lab 可以查看两种 facade 以便验收；Main Agent 不会同时拿到两套重叠入口。
 当前 model adapter 对 patch-friendly GPT/Codex family materialize `apply_patch`，其他模型保持
 `write / edit / delete / move`。无论 facade 如何选择，唯一执行权都落在
-`server/src/mcp/file-mutation/` 的 File Mutation Runtime，不存在第二套本地写 runtime。
+`server/src/tools/file-mutation/` 的 File Mutation Runtime，不存在第二套本地写 runtime。
 
 ### `write`
 
@@ -394,7 +394,7 @@ github_actions
 不得重新拆成几十个 GitHub 原子工具，也不得绕过 installation repository scope。
 
 **跨端 Schema 兼容债（2026-11-23 实测）：**
-四个 GitHub 工具在 `server/src/mcp/tools/github-domain.schemas.ts` 的
+四个 GitHub 工具在 `server/src/tools/native/github-domain.schemas.ts` 的
 顶层采用 `oneOf`，各分支均为 `type: "object"`，但根节点未显式声明
 `type`。这种 JSON Schema 在语义上可以成立；然而
 `server/src/services/remote-tool-gateway.service.ts` 原样导出

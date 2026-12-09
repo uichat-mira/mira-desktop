@@ -1,5 +1,5 @@
-import type { ToolDefinition } from "@/mcp/core/definitions";
-import { evaluateBrowserPolicy } from "@/mcp/core/permissions.js";
+import type { ToolDefinition } from "@/tools/core/definitions";
+import { evaluateBrowserPolicy } from "@/tools/core/permissions.js";
 
 export type AgentPolicyDecision =
   | { type: "allow"; reason: string }

@@ -8,7 +8,7 @@ import {
   githubIssueTool,
   githubPullRequestTool,
   githubRepositoryTool,
-} from "@/mcp/tools/github-domain.tool.js";
+} from "@/tools/native/github-domain.tool.js";
 import type { SkillContext, SkillPackageOrigin } from "@/skills/context/types.js";
 import {
   prepareSubAgent,

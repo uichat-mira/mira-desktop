@@ -4,8 +4,8 @@
 import { executeHarnessInvocation, type HarnessInvocationRecord } from "@/harness/invocations";
 import { getToolImplementation } from "@/harness/registry";
 import { createHarnessEnvironmentSnapshot } from "@/harness/environment";
-import { runWithWorkspaceRootOverride } from "@/mcp/workspace";
-import type { ToolInvocationFailureCode } from "@/mcp/core/definitions";
+import { runWithWorkspaceRootOverride } from "@/tools/workspace";
+import type { ToolInvocationFailureCode } from "@/tools/core/definitions";
 import { createInvocationInputHash } from "../approval-fingerprint";
 import { getAgentRunSignal } from "../run-control";
 import {
@@ -26,7 +26,7 @@ import type {
   AgentToolExecutionResult,
   PendingToolCall,
 } from "../types";
-import { redactExternalMcpValue } from "@/mcp/external-redaction";
+import { redactSensitiveValue } from "@/tools/core/redaction";
 
 const nowIso = () => new Date().toISOString();
 
@@ -86,7 +86,7 @@ const buildExecutionRecord = (input: {
   args:
     (getToolImplementation(input.toolId)?.definition.source === "external" ||
       input.toolId.startsWith("mcp:"))
-      ? (redactExternalMcpValue(input.pendingToolCall.args) as Record<string, unknown>)
+      ? (redactSensitiveValue(input.pendingToolCall.args) as Record<string, unknown>)
       : input.pendingToolCall.args,
   invocationId: input.invocationId,
   status: input.status,

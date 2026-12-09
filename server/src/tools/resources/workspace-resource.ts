@@ -1,12 +1,12 @@
 import fs from "node:fs";
-import type { McpResourceImplementation } from "../core/definitions.js";
+import type { ToolResourceImplementation } from "../core/definitions.js";
 import { mcpBadRequest } from "../core/errors.js";
 import { assertReadEnvironment, assertPathExists } from "../document-readers.js";
 import { executeGenericRead } from "../read/generic.js";
 import { executeList } from "../read/list.js";
 import { resolveWorkspacePath } from "../workspace.js";
 
-export const workspaceResource: McpResourceImplementation = {
+export const workspaceResource: ToolResourceImplementation = {
   definition: {
     id: "workspace",
     title: "Workspace Resource",

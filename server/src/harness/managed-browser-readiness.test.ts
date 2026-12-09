@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import type { BrowserRuntimeResolver } from "@/microapps/computer-use/browser/types.js";
-import { createComputerUseBrowserTools } from "@/mcp/tools/browser-tools.tool.js";
+import { createComputerUseBrowserTools } from "@/tools/native/browser-tools.tool.js";
 import {
   createMainAgentCapabilityScope,
   projectAgentCapabilityView,

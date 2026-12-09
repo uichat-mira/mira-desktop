@@ -1,4 +1,4 @@
-import { evaluateBrowserPolicy } from "@/mcp/core/permissions.js";
+import { evaluateBrowserPolicy } from "@/tools/core/permissions.js";
 import { ConversationTrimmer } from "@/services/conversation-trimmer.js";
 import type { NormalizedChatMessage } from "@/services/provider-proxy.message-protocol";
 import type {

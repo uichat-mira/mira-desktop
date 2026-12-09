@@ -4,7 +4,7 @@ import {
   clearHarnessRegistry,
   registerTool,
 } from "@/harness/registry";
-import type { ToolImplementation } from "@/mcp/core/definitions";
+import type { ToolImplementation } from "@/tools/core/definitions";
 import { createAgentGoal } from "../nodes/goal-plan";
 import {
   createPiAgentLoop,

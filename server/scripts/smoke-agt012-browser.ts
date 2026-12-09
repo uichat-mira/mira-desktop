@@ -8,7 +8,7 @@ import { createAgentGoal } from "@/agent/nodes/goal-plan.js";
 import type { AgentGraphInput, AgentGraphOutput } from "@/agent/types.js";
 import type { AgentInputWithCheckpoint } from "@/agent/runtime-checkpoint.js";
 import { clearHarnessRegistry, registerTool } from "@/harness/registry.js";
-import { createComputerUseBrowserTools } from "@/mcp/tools/browser-tools.tool.js";
+import { createComputerUseBrowserTools } from "@/tools/native/browser-tools.tool.js";
 import { BrowserService } from "@/microapps/computer-use/browser/service.js";
 import type { BrowserSessionConfig } from "@/microapps/computer-use/browser/types.js";
 import { isAgt012SmokeAutoApprovableTool, isExpectedAgt012FinalBrowserState } from "@/microapps/computer-use/agt012-smoke-evidence.js";

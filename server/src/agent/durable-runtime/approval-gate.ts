@@ -4,7 +4,7 @@ import { obj, bool } from "@earendil-works/pi-schema";
 import type { JsonValue } from "@earendil-works/chord/json";
 import { getToolImplementation } from "@/harness/registry";
 import { createHarnessEnvironmentSnapshot } from "@/harness/environment";
-import { evaluateInvocationApproval } from "@/mcp/core/permissions";
+import { evaluateInvocationApproval } from "@/tools/core/permissions";
 import { createInvocationInputHash } from "../approval-fingerprint";
 import { createPendingToolInputHash } from "../nodes/tool-call-normalize";
 import { normalizeAndFreezeToolCall, policyNode } from "../nodes";

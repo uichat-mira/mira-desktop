@@ -2,8 +2,8 @@
  * 工具调用规范化节点：校验并冻结 Planner 输出的工具调用参数，生成 pending tool call。
  */
 import crypto from "node:crypto";
-import { validateInvocationArgs } from "@/mcp/core/schema";
-import { normalizeWorkspaceBoundaryArgs } from "@/mcp/workspace-path-args";
+import { validateInvocationArgs } from "@/tools/core/schema";
+import { normalizeWorkspaceBoundaryArgs } from "@/tools/workspace-path-args";
 import { toAgentExecutionNode } from "../trace";
 import {
   getTraceAttemptMeta,

@@ -1,7 +1,7 @@
 import { Agent, type AgentOptions, type AgentTool, type AgentMessage } from "@earendil-works/pi-agent-core";
 import { getToolImplementation } from "@/harness/registry";
-import { validateInvocationArgs } from "@/mcp/core/schema";
-import { createProviderVisibleInputSchema } from "@/mcp/core/provider-visible-schema";
+import { validateInvocationArgs } from "@/tools/core/schema";
+import { createProviderVisibleInputSchema } from "@/tools/core/provider-visible-schema";
 import { ThinkTagFilter } from "@/services/provider-proxy.service/stream-normalizer";
 import type { AgentNodeState, EmitAgentExecutionNode } from "../node-runtime";
 import { getAgentRunSignal } from "../run-control";

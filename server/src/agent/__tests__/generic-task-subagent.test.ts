@@ -4,8 +4,8 @@ import {
   clearHarnessRegistry,
   registerTool,
 } from "@/harness/registry.js";
-import { readTool } from "@/mcp/tools/read.tool.js";
-import { writeTool } from "@/mcp/tools/write.tool.js";
+import { readTool } from "@/tools/native/read.tool.js";
+import { writeTool } from "@/tools/native/write.tool.js";
 import {
   createGenericTaskSkillContext,
   GENERIC_TASK_DELEGATE_TOOL_ID,

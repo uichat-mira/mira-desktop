@@ -1,6 +1,6 @@
 import { describe, expect, it, vi } from "vitest";
-import { createComputerUseBrowserTools } from "@/mcp/tools/browser-tools.tool.js";
-import { normalizeToolResult, projectToolEvidence } from "@/mcp/core/tool-result.js";
+import { createComputerUseBrowserTools } from "@/tools/native/browser-tools.tool.js";
+import { normalizeToolResult, projectToolEvidence } from "@/tools/core/tool-result.js";
 import { createToolExecutionEvidenceSummary } from "../evidence";
 
 describe("generic MCP tool evidence", () => {

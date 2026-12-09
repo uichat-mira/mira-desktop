@@ -3,7 +3,7 @@ import path from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 
 import { createInvocationInputHash } from "../agent/approval-fingerprint.js";
-import { clearWorkspaceSelection } from "../mcp/workspace.js";
+import { clearWorkspaceSelection } from "../tools/workspace.js";
 import { createTimestampedTestArtifactPath } from "@/test-support/artifacts.js";
 import { createHarnessEnvironmentSnapshot } from "./environment.js";
 import {

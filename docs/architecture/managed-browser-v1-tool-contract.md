@@ -40,7 +40,7 @@ related:
 
 源码锚点：
 
-- `server/src/mcp/tools/browser-tools.tool.ts`：当前只注册原子 Browser Tool。旧 `browser_observe / browser_act` 已于 AGT-012 final cut 移除，不再注册、不再进入 Main / Generic Agent 的 `agent_intent` 暴露，也没有 Computer Use Studio / Debugger 消费者。`browser_assert` 保留为正式 v1 Tool。
+- `server/src/tools/native/browser-tools.tool.ts`：当前只注册原子 Browser Tool。旧 `browser_observe / browser_act` 已于 AGT-012 final cut 移除，不再注册、不再进入 Main / Generic Agent 的 `agent_intent` 暴露，也没有 Computer Use Studio / Debugger 消费者。`browser_assert` 保留为正式 v1 Tool。
 - `server/src/microapps/computer-use/browser/service.ts`：自制可见 DOM 清单（不是完整 ARIA/Accessibility Snapshot），`data-cu-ref` 元素引用、snapshot 文本哈希、可见正文、全页截图 Artifact；BrowserService 有单会话动作排队和基础超时。
 - `server/src/microapps/computer-use/session/manager.ts`：Playwright session 支持启动/关闭、domain/scheme 检查；`context.pages()` 中的同会话页面拥有稳定的 per-session tab ID，可列出并通过 `browser_tab_select` 切换当前活动页，切页不复用旧页面 observation。已有可选 `sessionTimeoutMs`；Agent 自动创建时的有限空闲时长由 Tool 层配置。
 - `server/src/microapps/computer-use/browser/types.ts`：`BrowserToolResult` 已包含 `ok / sessionId / invocationId / page / tabs? / observation? / assertion? / artifacts / error?`。

@@ -7,7 +7,7 @@ import {
   getWorkspaceSelection,
   resolveWorkspaceWritePath,
   runWithWorkspaceRootOverride,
-} from "@/mcp/workspace.js";
+} from "@/tools/workspace.js";
 import {
   createSkillChildSkillVisibilityScope,
   projectSkillVisibilityView,

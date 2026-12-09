@@ -1,4 +1,4 @@
-import type { ToolDefinition } from "../../mcp/core/definitions.js";
+import type { ToolDefinition } from "../../tools/core/definitions.js";
 import type { HarnessExposurePolicyInput } from "./types.js";
 import { isNativeOfficeTool } from "../native-office-scope.js";
 import { resolveToolRuntimeReadiness } from "../runtime-readiness.js";

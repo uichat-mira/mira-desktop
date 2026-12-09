@@ -12,10 +12,10 @@ import {
   clearHarnessInvocations,
   getHarnessInvocation,
 } from "../harness/invocations.js";
-import { resetHarnessRuntime } from "./bootstrap.js";
-import { clearWorkspaceSelection } from "./workspace.js";
+import { resetHarnessRuntime } from "@/harness/runtime.js";
+import { clearWorkspaceSelection } from "../tools/workspace.js";
 import { clearExternalMcpServers } from "./external.js";
-import { clearToolLabBrowserRuns, createToolLabBrowserRun } from "./tool-lab-browser-runs.js";
+import { clearToolLabBrowserRuns, createToolLabBrowserRun } from "../tools/tool-lab-browser-runs.js";
 import { sendRouteError } from "@/utils/route-errors.js";
 import { getLoggerConfig } from "@/logger";
 import { initializeKnowledgeBaseDatabase } from "@/db/knowledge-base.db";
@@ -27,9 +27,9 @@ import { resolveWecomConfig } from "@/integrations/wecom/config.js";
 import {
   createTimestampedTestArtifactPath,
 } from "@/test-support/artifacts.js";
-import { createComputerUseBrowserTools } from "./tools/browser-tools.tool.js";
-import { ToolApprovalRequiredError } from "./core/errors.js";
-import type { ToolImplementation } from "./core/definitions.js";
+import { createComputerUseBrowserTools } from "../tools/native/browser-tools.tool.js";
+import { ToolApprovalRequiredError } from "../tools/core/errors.js";
+import type { ToolImplementation } from "../tools/core/definitions.js";
 
 // Represents the legacy pending browser invocation at the execution boundary.
 // Current browser calls use the real policy and never require this gate.
@@ -46,7 +46,7 @@ import {
   browserAttachedBrowseTool,
   browserAttachedLookTool,
   browserAttachedTransferTool,
-} from "./tools/browser-attached.tool.js";
+} from "../tools/native/browser-attached.tool.js";
 
 const tempRoot = createTimestampedTestArtifactPath("workspace", "rag-demo-mcp-routes");
 const tempDatabasePath = createTimestampedTestArtifactPath("db", "rag-demo-mcp-routes", ".sqlite");

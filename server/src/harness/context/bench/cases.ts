@@ -4,15 +4,15 @@ import { createHarnessEnvironmentSnapshot } from "../../environment.js";
 import { planContextRead } from "../planner.js";
 import type { ContextReadBenchCaseResult } from "./contract.js";
 import { createContextReadBenchFixture, type ContextReadBenchFixture } from "./fixtures.js";
-import { runWithWorkspaceRootOverride } from "../../../mcp/workspace.js";
+import { runWithWorkspaceRootOverride } from "../../../tools/workspace.js";
 import {
   executeGenericRead,
   sliceGenericText,
   type GenericReadResult,
   type GenericReadTextResult,
-} from "../../../mcp/read/generic.js";
-import { executeGrep } from "../../../mcp/read/grep.js";
-import { executeList, type ListResult } from "../../../mcp/read/list.js";
+} from "../../../tools/read/generic.js";
+import { executeGrep } from "../../../tools/read/grep.js";
+import { executeList, type ListResult } from "../../../tools/read/list.js";
 
 const createBenchEnvironment = () => createHarnessEnvironmentSnapshot();
 

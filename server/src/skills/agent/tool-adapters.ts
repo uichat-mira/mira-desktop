@@ -3,15 +3,15 @@ import { createInvocationInputHash } from "@/agent/approval-fingerprint.js";
 import { getHarnessEnvironmentSnapshot } from "@/harness/environment.js";
 import { executeHarnessInvocation } from "@/harness/invocations.js";
 import { getToolImplementation } from "@/harness/registry.js";
-import type { ToolArtifact, ToolImplementation } from "@/mcp/core/definitions.js";
-import { normalizeToolResult, projectToolEvidence } from "@/mcp/core/tool-result.js";
-import { officeDocumentTool } from "@/mcp/tools/office-document.tool.js";
-import { officePdfTool } from "@/mcp/tools/office-pdf.tool.js";
-import { officePresentationTool } from "@/mcp/tools/office-presentation.tool.js";
-import { officeSpreadsheetTool } from "@/mcp/tools/office-spreadsheet.tool.js";
+import type { ToolArtifact, ToolImplementation } from "@/tools/core/definitions.js";
+import { normalizeToolResult, projectToolEvidence } from "@/tools/core/tool-result.js";
+import { officeDocumentTool } from "@/tools/native/office-document.tool.js";
+import { officePdfTool } from "@/tools/native/office-pdf.tool.js";
+import { officePresentationTool } from "@/tools/native/office-presentation.tool.js";
+import { officeSpreadsheetTool } from "@/tools/native/office-spreadsheet.tool.js";
 import {
   runWithWorkspaceRootOverride,
-} from "@/mcp/workspace.js";
+} from "@/tools/workspace.js";
 import type {
   SkillAgentApprovedInvocation,
   SkillAgentExecutionInput,

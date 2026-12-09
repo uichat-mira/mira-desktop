@@ -31,7 +31,7 @@ import { ErrorCodes } from "@/utils/response.js";
 import { evaluateInvocationApproval, hasExactApprovedInvocation } from "./permissions.js";
 import { createInvocationInputHash } from "@/agent/approval-fingerprint.js";
 import { validateInvocationArgs } from "./schema.js";
-import { redactExternalMcpValue } from "../external-redaction.js";
+import { redactSensitiveValue } from "./redaction.js";
 import { computerUseRepository } from "@/db/repositories/computer-use/repository.js";
 import { normalizeToolResult, projectToolEvidence } from "./tool-result.js";
 
@@ -325,7 +325,7 @@ export const executeInvocation = async (
     toolId: input.toolId,
     status: "running",
     args: tool.definition.source === "external"
-      ? redactExternalMcpValue(args) as Record<string, unknown>
+      ? redactSensitiveValue(args) as Record<string, unknown>
       : args,
     inputHash,
     ...(typeof input.userId === "number" ? { userId: input.userId } : {}),
@@ -345,7 +345,7 @@ export const executeInvocation = async (
 
   const emit = async (event: ToolInvocationEventInput) => {
     const safeEvent = tool.definition.source === "external"
-      ? redactExternalMcpValue(event) as ToolInvocationEventInput
+      ? redactSensitiveValue(event) as ToolInvocationEventInput
       : event;
     const full = withEventMeta(invocationId, safeEvent);
     appendEvent(invocationId, full);
@@ -423,7 +423,7 @@ export const executeInvocation = async (
         });
         const next = createArtifact(artifact);
         const safeArtifact = tool.definition.source === "external"
-          ? redactExternalMcpValue(next) as typeof next
+          ? redactSensitiveValue(next) as typeof next
           : next;
         artifacts.push(safeArtifact);
         void emit({
@@ -443,7 +443,7 @@ export const executeInvocation = async (
             invocationId,
             ...spanInput,
             ...(tool.definition.source === "external" && spanInput.metadata
-              ? { metadata: redactExternalMcpValue(spanInput.metadata) as Record<string, unknown> }
+              ? { metadata: redactSensitiveValue(spanInput.metadata) as Record<string, unknown> }
               : {}),
           }),
       },
@@ -452,15 +452,15 @@ export const executeInvocation = async (
     const safeNormalized = tool.definition.source === "external"
       ? {
           ...normalized,
-          content: redactExternalMcpValue(normalized.content) as typeof normalized.content,
-          structuredContent: redactExternalMcpValue(normalized.structuredContent),
+          content: redactSensitiveValue(normalized.content) as typeof normalized.content,
+          structuredContent: redactSensitiveValue(normalized.structuredContent),
         }
       : normalized;
     input.onResultContent?.(safeNormalized.content, safeNormalized.isError);
     const projectedEvidence = projectToolEvidence(tool.definition, safeNormalized);
     if (projectedEvidence !== undefined) {
       record.evidence = tool.definition.source === "external"
-        ? redactExternalMcpValue(projectedEvidence) as typeof projectedEvidence
+        ? redactSensitiveValue(projectedEvidence) as typeof projectedEvidence
         : projectedEvidence;
     }
 
@@ -472,7 +472,7 @@ export const executeInvocation = async (
         kind: "result_normalization",
       });
       record.result = tool.definition.source === "external"
-        ? redactExternalMcpValue(safeNormalized.structuredContent)
+        ? redactSensitiveValue(safeNormalized.structuredContent)
         : safeNormalized.structuredContent;
       await emit({
         type: "invocation:result",
@@ -502,7 +502,7 @@ export const executeInvocation = async (
   } catch (error) {
     const message = error instanceof Error ? error.message : String(error);
     const safeMessage = tool.definition.source === "external"
-      ? String(redactExternalMcpValue(message))
+      ? String(redactSensitiveValue(message))
       : message;
     if (error instanceof ToolApprovalRequiredError) {
       record.status = "awaiting_approval";

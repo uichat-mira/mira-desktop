@@ -9,8 +9,8 @@ import {
 import type { JsonValue } from "@earendil-works/pi-ai";
 import { streamSimple as streamOpenAICompletions } from "@earendil-works/pi-ai/api/openai-completions";
 import { createInvocationInputHash } from "@/agent/approval-fingerprint.js";
-import { createProviderVisibleInputSchema } from "@/mcp/core/provider-visible-schema.js";
-import { validateInvocationArgs } from "@/mcp/core/schema";
+import { createProviderVisibleInputSchema } from "@/tools/core/provider-visible-schema.js";
+import { validateInvocationArgs } from "@/tools/core/schema";
 import { getProviderDefinition } from "@/providers/catalog.js";
 import { resolveAgentTaskProvider, resolveProviderForRole } from "@/services/provider-proxy.service/resolution.js";
 import type {

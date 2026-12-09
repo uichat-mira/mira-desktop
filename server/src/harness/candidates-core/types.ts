@@ -1,4 +1,4 @@
-import type { SandboxProfile, ToolDefinition } from "../../mcp/core/definitions.js";
+import type { SandboxProfile, ToolDefinition } from "../../tools/core/definitions.js";
 import type { HarnessTurnSource } from "../shared/types.js";
 import type {
   CapabilityResolutionBudget,

@@ -47,8 +47,8 @@ Related:
 
 代码证据：
 
-- `server/src/mcp/core/permissions.ts`
-- `server/src/mcp/core/invocations.ts`
+- `server/src/tools/core/permissions.ts`
+- `server/src/tools/core/invocations.ts`
 - `server/src/agent/routes.ts`
 - `server/src/agent/resume.ts`
 

@@ -10,16 +10,16 @@ import { resetDatabaseClients } from "@/db/index.js";
 import {
   userRepository,
 } from "@/db/repositories/index.js";
-import { initializeHarnessRuntime, resetHarnessRuntime } from "@/mcp/bootstrap.js";
+import { initializeHarnessRuntime, resetHarnessRuntime } from "@/harness/runtime.js";
 import { getHarnessInvocation } from "@/harness/invocations.js";
 import {
   getTerminalSession,
   stopTerminalSessionsForThread,
-} from "@/mcp/terminal-sessions.js";
+} from "@/tools/terminal-sessions.js";
 import {
   clearWorkspaceSelection,
   selectWorkspaceRoot,
-} from "@/mcp/workspace.js";
+} from "@/tools/workspace.js";
 import {
   executeRemoteToolInvocation,
   cancelRemoteToolInvocation,
@@ -272,7 +272,7 @@ describe("official Cloud MCP thread workspace execution", () => {
 
     // The persistent PTY is still owned by the thread after the invocation
     // itself completed. Explicit end must stop it.
-    const sessions = await import("@/mcp/terminal-sessions.js");
+    const sessions = await import("@/tools/terminal-sessions.js");
     const threadSessions = sessions
       .listTerminalSessions()
       .map((session) => session.id);

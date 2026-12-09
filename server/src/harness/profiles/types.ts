@@ -1,4 +1,4 @@
-import type { ToolDefinition } from "../../mcp/core/definitions.js";
+import type { ToolDefinition } from "../../tools/core/definitions.js";
 import type { HarnessDefinitionSource } from "../shared/types.js";
 
 export interface HarnessCapabilityProfile {

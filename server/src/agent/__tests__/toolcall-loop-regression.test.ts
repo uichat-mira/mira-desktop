@@ -18,7 +18,7 @@ import * as policyModule from "../policy";
 import * as runnablesModule from "../runnables";
 import { agentGraph } from "../graph";
 import type { AgentGraphOutput } from "../types";
-import { normalizeToolResult, projectToolEvidence } from "@/mcp/core/tool-result.js";
+import { normalizeToolResult, projectToolEvidence } from "@/tools/core/tool-result.js";
 
 const baseGoal = {
   id: "goal-1",

@@ -2,7 +2,12 @@ import assert from "node:assert/strict";
 import Fastify, { type FastifyInstance } from "fastify";
 import { afterAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { sendRouteError } from "@/utils/route-errors.js";
-import type { ToolDefinition } from "@/mcp/core/definitions.js";
+import type { ToolDefinition } from "@/tools/core/definitions.js";
+import type * as HarnessRuntime from "@/harness/runtime.js";
+
+const harnessRuntimeMocks = vi.hoisted(() => ({
+  initializeHarnessRuntime: vi.fn(),
+}));
 
 const externalTool = vi.hoisted((): ToolDefinition => ({
   id: "mcp:test-server:tool:lookup",
@@ -20,8 +25,9 @@ const externalTool = vi.hoisted((): ToolDefinition => ({
   capabilities: { sideEffect: "none", requiresApproval: false },
 }));
 
-vi.mock("@/mcp/bootstrap.js", () => ({
-  initializeHarnessRuntime: vi.fn(),
+vi.mock("@/harness/runtime.js", async (importOriginal) => ({
+  ...(await importOriginal<typeof HarnessRuntime>()),
+  initializeHarnessRuntime: harnessRuntimeMocks.initializeHarnessRuntime,
 }));
 
 vi.mock("@/mcp/external.js", () => ({
@@ -36,7 +42,7 @@ import {
 } from "@/harness/registry.js";
 import { initializeHarnessRuntime, resetHarnessRuntime } from "@/harness/runtime.js";
 import { resolveCoreCapabilityToolIds } from "@/harness/core-capability-scope.js";
-import { createComputerUseBrowserTools } from "@/mcp/tools/browser-tools.tool.js";
+import { createComputerUseBrowserTools } from "@/tools/native/browser-tools.tool.js";
 import { BrowserService } from "@/microapps/computer-use/browser/service.js";
 import { BrowserSessionManager } from "@/microapps/computer-use/session/manager.js";
 import { clearHarnessInvocations } from "@/harness/invocations.js";
@@ -367,7 +373,9 @@ describe("remote MCP outlet", () => {
     // tools. Register the actual implementations and model all runtimes ready.
     vi.stubEnv("DATABASE_URL", undefined);
     try {
-      initializeHarnessRuntime();
+      const { initializeHarnessRuntime: initializeActualHarnessRuntime } =
+        await vi.importActual<typeof HarnessRuntime>("@/harness/runtime.js");
+      initializeActualHarnessRuntime();
       const sessions = new BrowserSessionManager();
       for (const tool of createComputerUseBrowserTools(new BrowserService(sessions), { sessionManager: sessions })) {
         registerTool(tool);
