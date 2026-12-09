@@ -5,9 +5,8 @@ import {
   type ModelRef, type EntryRecord, type Cursor, type Harness, type ConversationId, type TaskId, type EntryId, type Tx,
   createRegistry,
 } from "@earendil-works/pi-durable";
-import { getToolImplementation } from "@/harness/registry";
 import { createProviderVisibleInputSchema } from "@/tools/core/provider-visible-schema";
-import { resolveGenericChildCapabilityView, parseGenericTaskDelegationArgs,
+import { parseGenericTaskDelegationArgs,
   withGenericTaskDelegationTool, GENERIC_TASK_DELEGATE_TOOL_ID } from "../delegation/contract";
 import { createInitialAgentGraphState } from "../graph/state";
 import type { Context } from "@earendil-works/chord/context";
@@ -19,6 +18,7 @@ import type { AgentNodeState } from "../node-runtime";
 import type { DurableBudget } from "./budget";
 import { type NativeSkillCatalog, verifySkillReads } from "./skill";
 import { createDurableGovernance, isUncertainToolResult } from "./governance";
+import { projectDurableExposure } from "./capability-projection";
 
 const SIGNAL = "answered";
 const wantsImages=(args:unknown)=>!!args&&typeof args==="object"&&(args as {includeImageEvidence?:unknown}).includeImageEvidence===true;
@@ -60,10 +60,6 @@ export function createDurableDelegation(input: {
   const live = new Map<number, {state: AgentNodeState; governance: ReturnType<typeof createDurableGovernance>}>();
   function childState(task:GenericTaskSpec, ownerTask:TaskId, scope?:Scope, entries:EntryRecord[] = []) {
     return withAuthority(()=>{
-    const view=resolveGenericChildCapabilityView({
-      delegatedAuthorityToolIds:parent.toolExposure?.eligibleTools ?? [],
-      parentVisibleToolIds:parent.toolExposure?.exposedTools,
-    });
     const goal={...createAgentGoal(task.goal),successCriteria:task.acceptanceCriteria};
     const state:AgentNodeState=createInitialAgentGraphState({
       runId:parent.runId,runControlLeaseId:parent.runControlLeaseId,userId:parent.userId,threadId:parent.threadId,
@@ -71,17 +67,11 @@ export function createDurableDelegation(input: {
       knowledgeBaseId:parent.knowledgeBaseId,
     });
     state.childModelRole="agentTask";
-    const eligible=view.allowedTools.filter(id=>!scope||scope.eligible.includes(id));
-    const offered=scope?.offered??view.disclosedToolIds;
-    const meta=view.compactMetadata.filter(m=>eligible.includes(m.capabilityId)&&(!scope||scope.visible.includes(m.capabilityId)));
-    state.toolExposure={
-      eligibleTools:eligible,exposedTools:offered.filter(id=>meta.some(m=>m.capabilityId===id)),
-      toolMeta:meta.map(m=>({
-        toolId:m.capabilityId,title:m.title,description:m.description,domain:m.domain,source:m.source,
-        tags:[...m.tags],capabilities:{...m.capabilities},
-        ...(offered.includes(m.capabilityId)?{inputSchema:getToolImplementation(m.capabilityId)?.definition.inputSchemaByExposure?.agent_intent ?? getToolImplementation(m.capabilityId)?.definition.inputSchema}:{}),
-      })),
-    };
+    const delegated = (parent.toolExposure?.eligibleTools ?? []).filter(id =>
+      id !== GENERIC_TASK_DELEGATE_TOOL_ID && (!scope || scope.eligible.includes(id)));
+    state.toolExposure = projectDurableExposure(delegated, scope?.offered ?? parent.toolExposure?.exposedTools ?? [], scope?.visible);
+    const offered = scope?.offered ?? state.toolExposure.exposedTools;
+    const eligible = state.toolExposure.eligibleTools ?? [];
     const governance=createDurableGovernance(state,undefined,Boolean(input.durableApproval),offered,registry,{
       extensionName:"mira.governed-child."+ownerTask,
       sections:input.catalog?.prompt && eligible.includes("read") ? [section("skills",()=>input.catalog!.prompt)] : undefined,

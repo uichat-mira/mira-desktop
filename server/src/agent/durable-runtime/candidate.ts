@@ -11,9 +11,8 @@ import { createInitialAgentGraphState } from "../graph/state";
 import { agentRunStore } from "../run-store";
 import { getAgentRuntimeCheckpoint } from "../runtime-checkpoint";
 import { getAgentRunSignal, isAgentRunCancellationRequested } from "../run-control";
-import { basePrepareContextNode } from "../nodes";
 import { getEvidencePayload } from "../evidence";
-import { projectDurableInitialExposure } from "./capability-projection";
+import { prepareDurableContext } from "./capability-projection";
 import { projectDurableContext } from "./configured-context";
 import { resolveDurableMainModel } from "./configured-model";
 import { openDurableCandidate } from "./session";
@@ -24,14 +23,6 @@ import { createInvocationInputHash } from "../approval-fingerprint";
 import type { JsonValue } from "@earendil-works/chord/json";
 
 type Binding = ReturnType<typeof resolveDurableMainModel>;
-// Prepare the existing authority envelope without an extra provider request.
-const prepareDurableContext = async (state: AgentNodeState, emit?: AgentGraphInput["onExecutionNode"]) => {
-  const prepared=await basePrepareContextNode(state,emit,{maxSemanticCalls:0},"native");
-  if(prepared.toolExposure){
-    prepared.toolExposure=projectDurableInitialExposure(prepared.toolExposure);
-  }
-  return prepared;
-};
 type CandidateOptions = {
   storageRoot: string;
   maxTurns: number;

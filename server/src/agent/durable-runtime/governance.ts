@@ -20,6 +20,7 @@ import { skillReadScope, parseSkillPath, type SkillReadScope, type SkillReadInvo
 import type { DurableBudget } from "./budget";
 import { projectNativeResult } from "./native-images";
 import { gateBeforeTool, executeGatedTool } from "./approval-gate";
+import { createDurableCapabilitySections } from "./capability-projection";
 
 /** Native diagnostics survive even when restart-limit handling skips afterTool. */
 export function isUncertainToolResult(entry: EntryRecord | undefined): boolean {
@@ -259,8 +260,9 @@ export function createDurableGovernance(state: AgentNodeState, emit?: EmitAgentE
   // frozen fingerprint, and a failed check revokes the tool for this run.
   // Reuse the extension and its registrations unless that set actually
   // changes; Pi resolves selection/modelTools by name, not by object.
+  const sections = [...createDurableCapabilitySections(state, allowed), ...(options.sections ?? [])];
   let extension = defineExtension({
-    name: options.extensionName ?? "mira.governed-main", hooks, sections: options.sections, tools: [],
+    name: options.extensionName ?? "mira.governed-main", hooks, sections, tools: [],
   });
   let publishedScope = "";
   let published = false;
@@ -278,7 +280,7 @@ export function createDurableGovernance(state: AgentNodeState, emit?: EmitAgentE
     }
     const scope = tools.map(tool => tool.name).join("\u0000");
     if (published && scope === publishedScope) return;
-    extension = defineExtension({ name: extension.name, hooks, sections: options.sections, tools });
+    extension = defineExtension({ name: extension.name, hooks, sections, tools });
     publishedScope = scope;
     published = true;
     registry.install(extension);

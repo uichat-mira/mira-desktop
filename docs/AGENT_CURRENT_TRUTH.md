@@ -90,6 +90,10 @@ agentGraph.run(input)
 
 进入同一稳定门面。
 
+### Durable 渐进式披露（AGT-098）
+
+Main 通过既有 Harness exposure policy 解析实际就绪及 Agent Access 范围；Child 使用父级授权上限及原有恢复 scope。两者共用 `agent/durable-runtime/capability-projection.ts`，由 Pi 原生 `environment` / `capabilities` PromptSection 披露环境、能力摘要，Skill 仍通过原生 Section。Capability Profiles 和工具定义仍由 Mira 所有；当前作用域外或不可用的工具不进入能力摘要。 目录参数使用既有 workspace 相对路径合同；用户显式选中的工具包偏好通过同一 Workbench 分组事实源进入 Main Section，不改变准入或初始工具集合。工具注册、按需加载和后续可见性由 Pi Registry / deferred / tool_search / modelTools 管理，不额外做 Planner 候选匹配、Schema promotion、二次排序或披露预算。既有整体任务预算、实际调用治理、冻结审批/恢复合同不变。旧 Planner 仍有消费者的 Progressive Resolution 随 AGT-088 退役；下文涉及 Planner 的说明仅适用于显式旧执行器。
+
 ### Durable 候选任务预算
 
 设置 → 智能体：当前 Host 本地账号配置每个新 Durable Run 的最大模型请求次数（默认 32，上限 256）与最长墙钟时间（默认 300 秒，上限 300 秒，包含审批等待）。配置在 Host SQLite 持久化，新 Run 准入时绑定预算快照；Main/Child 共享既有原生预算治理。恢复沿用原快照，旧候选 Run 无快照时保留原 256/300 秒合同。普通问答不受此限制；新 Agent Run 默认 Durable。设置接口仅本地认证账号可读写，不扩大远程 scope。

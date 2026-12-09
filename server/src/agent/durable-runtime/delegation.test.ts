@@ -132,6 +132,11 @@ test("formal candidate delegates native owned Child, isolated model/scope and co
   ],[
     ctx=>{
       expect(JSON.stringify(ctx.messages)).not.toContain("PRIVATE-PARENT-HISTORY");
+      const sections=Object.assign({},...ctx.messages.filter(m=>m.role==="system").map(m=>m.sections??{}));
+      expect(sections.environment).toContain(`Workspace root: ${root}`);
+      expect(sections.capabilities).toContain("Workspace Lookup");
+      expect(sections.capabilities).not.toContain("Workspace Edit");
+      expect(sections.capabilities).not.toContain("tool_search");
       expect(ctx.messages.flatMap(m=>m.role==="system"?m.toolsAdded??[]:[]).map(t=>t.name)).toEqual(["read"]);
       return turn(call("child-read","read",{path:"note.txt"}));
     },
