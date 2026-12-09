@@ -158,6 +158,7 @@ const request = (route, method = "GET", body, token) => new Promise((resolve, re
 });
 const logPath = path.join(fixture, "backend.log");
 const logFd = fs.openSync(logPath, "w");
+const backendStartedAt = performance.now();
 const child = spawn(stagedNode, [stagedServerEntry], {
   cwd: serverRoot, env, stdio: ["ignore", logFd, logFd], windowsHide: true,
 });
@@ -180,6 +181,7 @@ try {
     await delay(200);
   }
   assert.equal(ready, true, "Staged backend did not return HTTP 200: " + lastHealth);
+  console.log("Staged backend health ready (ms): " + Math.round(performance.now() - backendStartedAt));
   const login = await request("/login", "POST", {username: "isolated-smoke", password});
   assert.equal(login.status, 200, "Staged backend login failed");
   assert.ok(login.body.data?.token, "Staged login did not issue a token");
