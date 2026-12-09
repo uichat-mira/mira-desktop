@@ -9,7 +9,7 @@ import type { ConversationArtifactReference } from "@/services/conversation-arti
 import type {
   AgentIntentEmbeddingConfig,
   ToolIntentResult,
-} from "./intent/index";
+} from "./intent/types";
 
 export type AgentRunStatus =
   | "queued"
