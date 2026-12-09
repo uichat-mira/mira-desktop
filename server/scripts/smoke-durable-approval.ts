@@ -19,11 +19,11 @@ import { threadService } from "../src/services/thread.service";
 import { clearHarnessRegistry, registerTool } from "../src/harness/registry";
 import { editTool } from "../src/tools/native/edit.tool";
 import { agentRunStore, configureAgentRunPersistence } from "../src/agent/run-store";
-import { createAgentGoal } from "../src/agent/nodes/goal-plan";
+import { createAgentGoal } from "../src/agent/run-goal";
 import { startAgentRunControlLease, finishAgentRunControl } from "../src/agent/run-control";
 import { getTestArtifactDir } from "../src/test-support/artifacts";
 import { openConfiguredDurableApprovalMain, openPreparedDurableMain } from "../src/agent/durable-runtime/candidate";
-import type { NativeLoopConnection } from "../src/agent/native-loop/engine";
+import type { Model } from "pi-ai-durable";
 import type { DurableApprovalIdentity } from "../src/agent/durable-runtime/approval-gate";
 
 async function main() {
@@ -84,7 +84,7 @@ async function main() {
   if(start)faux.setResponses([fauxAssistantMessage(fauxToolCall("edit",args,{id:"edit-once"}),{stopReason:"toolUse"}),fauxAssistantMessage(newText)]);
   else faux.setResponses([fauxAssistantMessage(phase==="recover"?"Execution interrupted; reconcile before retry.":newText)]);
   const handle=mode==="real"?await openConfiguredDurableApprovalMain(input,options):await openPreparedDurableMain(input,options,{
-    models,model:{provider:"faux",modelId:"faux-1"},sourceModel:{...faux.getModel(),api:"openai-completions",input:["text"]} as NativeLoopConnection["model"],
+    models,model:{provider:"faux",modelId:"faux-1"},sourceModel:{...faux.getModel(),api:"openai-completions",input:["text"]} as Model<"openai-completions">,
   },async()=>({toolExposure:{eligibleTools:["edit"],exposedTools:["edit"],toolMeta:[{toolId:"edit",title:editTool.definition.title,description:editTool.definition.description,domain:editTool.definition.domain,
     source:editTool.definition.source,inputSchema:editTool.definition.inputSchema,capabilities:editTool.definition.capabilities}]}}));
   try{

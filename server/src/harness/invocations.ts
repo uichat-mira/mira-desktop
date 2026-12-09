@@ -37,6 +37,8 @@ import { runWithWorkspaceRootOverride } from "../tools/workspace.js";
 
 export type HarnessInvocationRecord = ToolInvocation & {
   llmContent?: HarnessLlmContent;
+  /** Tool-reported failure is distinct from the transport/invocation lifecycle. */
+  toolIsError?: true;
 };
 
 const modelContentByInvocation = new WeakMap<ToolInvocation, HarnessLlmContent>();
@@ -85,8 +87,8 @@ export const executeHarnessInvocation = async (
     modelContentByInvocation.set(record, llmContent);
   }
   const serializableLlmContent = projectHarnessTextOnlyContent(llmContent);
-  return serializableLlmContent
-    ? { ...record, llmContent: serializableLlmContent }
+  return serializableLlmContent || toolIsError
+    ? { ...record, ...(serializableLlmContent ? {llmContent: serializableLlmContent} : {}), ...(toolIsError ? {toolIsError: true as const} : {}) }
     : record;
 };
 

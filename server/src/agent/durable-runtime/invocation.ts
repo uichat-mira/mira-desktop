@@ -64,17 +64,20 @@ export async function invokeFrozenNativeCall(state:DurableHostContext,call:Froze
     ...(environment?{environment}:{}),...(signal?{signal}:{}),
     ...(approved?{approvedInvocations:[{toolId:call.toolId,inputHash:createInvocationInputHash(call.args)}]}:{}),
   }));
-  const completed=invocation.status==="completed";
+  const settled=invocation.status==="completed";
+  const completed=settled&&!invocation.toolIsError;
   const awaiting=invocation.status==="awaiting_approval";
   const failureCode=invocation.error?.failureCode;
-  const errorMessage=completed?undefined:invocation.error?.message??invocation.approval?.reason??"Tool execution did not complete.";
+  const errorMessage=completed?undefined:invocation.toolIsError
+    ? getHarnessLlmContentText(invocation.llmContent)||"Tool returned an error outcome."
+    : invocation.error?.message??invocation.approval?.reason??"Tool execution did not complete.";
   const finishedAt=invocation.finishedAt??new Date().toISOString();
   const execution:AgentToolExecutionResult={
     toolCallId:call.id,toolId:call.toolId,inputHash:call.inputHash,invocationId:invocation.id,
     args:getToolImplementation(call.toolId)?.definition.source==="external"||call.toolId.startsWith("mcp:")?redactSensitiveValue(call.args) as Record<string,unknown>:call.args,
     status:completed?"completed":awaiting?"awaiting_approval":"failed",
     ...(failureCode?{failureCode}:{}),...(errorMessage?{errorMessage}:{}),
-    ...(completed?{result:invocation.result,evidence:invocation.evidence}:{}),
+    ...(settled?{result:invocation.result,evidence:invocation.evidence}:{}),
     startedAt:invocation.startedAt??call.createdAt,finishedAt,
   };
   state.evidence=appendObservationEvidence(state,{id:crypto.randomUUID(),runId:state.runId,stepId:"tool",status:completed?"ok":awaiting?"blocked":"failed",facts:[completed?`${call.toolId} completed through Harness.`:`${call.toolId} did not complete.`],...(errorMessage?{errorMessage}:{}),createdAt:finishedAt});

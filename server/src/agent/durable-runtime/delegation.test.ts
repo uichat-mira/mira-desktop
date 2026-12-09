@@ -1333,3 +1333,15 @@ test("Child corrects a real grep directory argument error, then returns evidence
     expect(results(r.entries)[0]).toMatchObject({isError:false,details:{status:"returned",failedCalls:[expect.objectContaining({nativeCallId:"bad-dir"})],evidence:[expect.objectContaining({nativeCallId:"fixed-dir",toolId:"grep"})]}});
   }finally{await f.handle.close();finishAgentRunControl(f.owner.id,f.lease.leaseId);}
 },20000);
+
+
+test("tool-reported error is not accepted as Child success evidence",async()=>{
+  registerTool({...readTool,execute:()=>({content:[{type:"text",text:"Fixture tool failed to retrieve content."}],isError:true})});
+  const r=await run(exposure(["read"],["read"]),[
+    turn(call("parent-tool-error","delegate_task",task)),
+    fauxAssistantMessage("The Child could not verify the resource.")
+  ],[turn(call("child-tool-error","read",{path:"note.txt"})),fauxAssistantMessage("Resource could not be read.")]);
+  expect(r.result.status).toBe("answered");
+  expect(results(r.childEntries[0])[0]).toMatchObject({isError:true,details:{status:"failed",evidence:{status:"failed"}}});
+  expect(results(r.result.entries)[0]).toMatchObject({isError:true,details:{status:"incomplete",evidence:[],failedCalls:[expect.objectContaining({nativeCallId:"child-tool-error",toolId:"read"})]}});
+},20000);

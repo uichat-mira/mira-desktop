@@ -13,10 +13,6 @@
     "test:memory": "vitest run src/memory/file-memory.repository.test.ts src/memory/memory-policy.test.ts src/memory/memory.service.test.ts src/memory/turn-commit-policy.test.ts src/routes/memory.test.ts src/services/shared-nodes/thread-request-context-memory.resolver.test.ts src/services/shared-nodes/thread-request-context.node.test.ts",
     "test:coverage": "vitest run --coverage",
     "test:protocol": "tsx --tsconfig tsconfig.test.json --test src/**/*.test.ts",
-    "smoke:pi-skill-agent": "tsx scripts/smoke-pi-skill-agent.ts",
-    "smoke:subagent-skill": "tsx scripts/smoke-subagent-skill.ts",
-    "smoke:planner-delegation": "node --env-file-if-exists=../.env ./node_modules/tsx/dist/cli.mjs scripts/smoke-planner-delegation-selection.ts 5",
-    "smoke:planner-skill-vs-delegation": "node --env-file-if-exists=../.env ./node_modules/tsx/dist/cli.mjs scripts/smoke-planner-skill-vs-delegation.ts 3",
     "bench:sandbox:direct": "tsx src/harness/sandbox/bench/runner.ts",
     "bench:context:read": "tsx src/harness/context/bench/runner.ts"
   },

@@ -19,7 +19,7 @@ import { writeTool } from "../src/tools/native/write.tool";
 import { terminalTool } from "../src/tools/native/terminal-session.tool";
 import { listTool } from "../src/tools/native/list.tool";
 import { agentRunStore } from "../src/agent/run-store";
-import { createAgentGoal } from "../src/agent/nodes/goal-plan";
+import { createAgentGoal } from "../src/agent/run-goal";
 import { startAgentRunControlLease, finishAgentRunControl, cancelAgentRunExecution } from "../src/agent/run-control";
 import { createTimestampedTestArtifactPath } from "../src/test-support/artifacts";
 import { runConfiguredDurableMain, openConfiguredDurableApprovalMain } from "../src/agent/durable-runtime/candidate";

@@ -357,3 +357,20 @@ test.each([false, true])("length settlement is incomplete and never executes tru
   expect(terminal).toMatchObject({kind:"terminal",item:{status:"unanswered",reason:"output_limit",effectsUncertain:false}});
   expect(parseDurablePublicFrame(terminal)).toEqual(terminal);
 }, 20000);
+
+
+test("explicit tool error survives completed Harness invocation and public projection",async()=>{
+  const original=readTool.execute;
+  registerTool({...readTool,execute:context=>context.args.path==="failed.txt"?{content:[{type:"text",text:"Fixture tool could not read the resource."}],isError:true}:original(context)});
+  const {result,frames}=await run(exposure(["read"],["read"]),[
+    turn(call("failed-read","read",{path:"failed.txt"})),
+    ctx=>{expect(JSON.stringify(ctx.messages)).toContain("Fixture tool could not read the resource.");return turn(call("valid-read","read",{path:"note.txt"}));},
+    fauxAssistantMessage("Read the second resource.")
+  ]);
+  expect(result.status).toBe("answered");
+  expect(toolResults(result).map(m=>m.isError)).toEqual([true,false]);
+  expect(result.evidence.toolExecutions.map(e=>e.status)).toEqual(["failed","completed"]);
+  expect(toolResults(result)[0].details).toMatchObject({status:"failed",evidence:{status:"failed"}});
+  const activities=frames.flatMap(f=>f.kind==="commit"?f.operations:[]).flatMap(op=>op.op==="upsert"?[op.item]:[]);
+  expect(activities).toEqual(expect.arrayContaining([expect.objectContaining({kind:"tool",toolId:"read",status:"failed"}),expect.objectContaining({kind:"tool",toolId:"read",status:"completed"})]));
+},20000);

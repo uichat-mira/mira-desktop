@@ -14,6 +14,8 @@ related:
 
 # Native Main Agent candidate — AGT-076
 
+> Historical migration evidence only: AGT-088 retires these candidate executables and their smoke commands. For the live execution and verification contract see `../AGENT_CURRENT_TRUTH.md` and the native Durable smoke scripts.
+
 Work item: [#552](https://github.com/uichat-mira/mira-desktop/issues/552). Research: [#551](https://github.com/uichat-mira/mira-desktop/issues/551).
 
 ## First independently verified slice

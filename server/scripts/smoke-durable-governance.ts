@@ -16,7 +16,7 @@ import { clearHarnessRegistry, registerTool } from "../src/harness/registry";
 import { readTool } from "../src/tools/native/read.tool";
 import { listTool } from "../src/tools/native/list.tool";
 import { agentRunStore } from "../src/agent/run-store";
-import { createAgentGoal } from "../src/agent/nodes/goal-plan";
+import { createAgentGoal } from "../src/agent/run-goal";
 import { startAgentRunControlLease, finishAgentRunControl, cancelAgentRunExecution } from "../src/agent/run-control";
 import { createTimestampedTestArtifactPath } from "../src/test-support/artifacts";
 import { runConfiguredDurableMain } from "../src/agent/durable-runtime/candidate";

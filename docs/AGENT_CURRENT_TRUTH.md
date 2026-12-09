@@ -48,7 +48,7 @@ Main/Child 使用 `durable-runtime/host-context.ts` 的显式宿主请求事实�
 
 `durable-runtime/invocation.ts` 直接使用 Harness 执行与证据、参数验证和现有权限函数，`approval-gate.ts` 保留原生 ToolTask memo/signal 及精确授权关联。新冻结调用使用 native 身份，历史 planner 身份仅作为既有原生 memo 的编码读取。Main/Child 不再合成 Planner nextAction 或调用 Normalize/Policy/Tool/Evidence 节点。普通参数错误返回实际 ToolResult，不再经旧 terminal 失败分类终止 Run；确定性真实 Pi+grep 回归已验证 Child 错参、纠正、Main 完成。未新增重试器、预算或调度器。
 
-当前仍存在调用完成与工具实际错误结果的表达不一致风险：Harness completed 不等同工具成功，原生 ToolResult 应如实保留失败事实。现有治理拦截的自主性问题另行审议。旧引擎源码、依赖、旧测试和命令尚待第四轮清除；完整真实模型交付和包装验收尚未完成。具体巡检证据与剩余项记录于 AGT-088 #573。
+AGT-088 第四轮首片：Harness completed 与工具 isError 分离；调用返回显式携带 toolIsError，原生 ToolResult、执行证据、公开 Activity 与 Child 交接均保留真实失败，普通失败不新增终止条件。旧运行器专属 smoke 入口及无生产消费者的 task-intent/coverage-state 已移除；保留现行 Durable smoke 与真实能力验证，修复其旧导入。现有治理拦截的自主性问题另行审议。旧引擎源码、依赖、旧测试和命令尚待第四轮清除；完整真实模型交付和包装验收尚未完成。具体巡检证据与剩余项记录于 AGT-088 #573。
 
 ### Durable 渐进式披露（AGT-098）
 
