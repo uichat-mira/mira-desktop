@@ -5,7 +5,7 @@ import * as registry from "@/harness/registry";
 import type { AgentNodeState } from "../node-runtime";
 import * as policy from "../policy";
 import { policyNode } from "../nodes/policy-node";
-import type { ToolDefinition } from "@/mcp/core/definitions";
+import type { ToolDefinition } from "@/tools/core/definitions";
 import type { PendingToolCall } from "../types";
 
 const createTool = (

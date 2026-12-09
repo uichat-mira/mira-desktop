@@ -8,7 +8,7 @@ import type { Context } from "@earendil-works/chord/context";
 import type { JsonValue } from "@earendil-works/chord/json";
 import type { AssistantMessage } from "pi-ai-durable";
 import { ThinkTagFilter } from "@/services/provider-proxy.service/stream-normalizer";
-import { redactExternalMcpValue } from "@/mcp/external-redaction";
+import { redactSensitiveValue } from "@/tools/core/redaction";
 import { externalMcpModelName } from "@/mcp/external-tool-adapter";
 import { listToolDefinitions, getToolImplementation } from "@/harness/registry";
 
@@ -53,7 +53,7 @@ function publicText(message:Pick<AssistantMessage,"content">,committed:boolean){
   // committed Entry will release ordinary trailing prose. Never rely on
   // retroactive redaction of text already sent to a client.
   const publishable=committed?joined:joined.replace(/[\x21-\x7e]+$/u,"");
-  const text=String(redactExternalMcpValue(publishable
+  const text=String(redactSensitiveValue(publishable
     .replace(/(["']?(?:api[-_]?key|authorization|password|secret|access[-_]?token|refresh[-_]?token)["']?\s*:\s*)["'][^"']*(?:["']|$)/giu,"$1[REDACTED]")
     .replace(/\bBearer\s+[A-Za-z0-9._~+\/-]+=*/giu,"Bearer [REDACTED]")
     .replace(/\b(?:sk-(?:proj-)?[A-Za-z0-9_-]+|gh[pousr]_[A-Za-z0-9_]+)\b/gu,"[REDACTED]")));

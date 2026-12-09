@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { resolveHarnessCapabilityProfiles } from "./capability-profiles.js";
-import type { ToolDefinition } from "../mcp/core/definitions.js";
+import type { ToolDefinition } from "../tools/core/definitions.js";
 
 const createDefinition = (
   id: string,

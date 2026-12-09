@@ -171,7 +171,7 @@ vi.mock("@/services/remote-thread-workspace.service.js", () => ({
   },
 }));
 
-vi.mock("@/mcp/terminal-sessions.js", () => ({
+vi.mock("@/tools/terminal-sessions.js", () => ({
   stopTerminalSessionsForThread: mocks.terminalSessions.stopForThread,
 }));
 

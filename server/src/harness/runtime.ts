@@ -1,25 +1,25 @@
-import { workspaceResource } from "../mcp/resources/workspace-resource.js";
-import { writeTool } from "../mcp/tools/write.tool.js";
-import { editTool } from "../mcp/tools/edit.tool.js";
-import { moveTool } from "../mcp/tools/move.tool.js";
-import { deleteTool } from "../mcp/tools/delete.tool.js";
-import { applyPatchTool } from "../mcp/tools/apply-patch.tool.js";
-import { grepTool } from "../mcp/tools/grep.tool.js";
-import { globTool } from "../mcp/tools/glob.tool.js";
-import { listTool } from "../mcp/tools/list.tool.js";
+import { workspaceResource } from "../tools/resources/workspace-resource.js";
+import { writeTool } from "../tools/native/write.tool.js";
+import { editTool } from "../tools/native/edit.tool.js";
+import { moveTool } from "../tools/native/move.tool.js";
+import { deleteTool } from "../tools/native/delete.tool.js";
+import { applyPatchTool } from "../tools/native/apply-patch.tool.js";
+import { grepTool } from "../tools/native/grep.tool.js";
+import { globTool } from "../tools/native/glob.tool.js";
+import { listTool } from "../tools/native/list.tool.js";
 import {
   githubActionsTool,
   githubIssueTool,
   githubPullRequestTool,
   githubRepositoryTool,
-} from "../mcp/tools/github-domain.tool.js";
-import { readTool } from "../mcp/tools/read.tool.js";
-import { terminalSessionCompatibilityTool, terminalTool } from "../mcp/tools/terminal-session.tool.js";
-import { webSearchTool } from "../mcp/tools/web-search.tool.js";
-import { webFetchTool } from "../mcp/tools/web-fetch.tool.js";
-import { createBrowserAttachedTools } from "../mcp/tools/browser-attached.tool.js";
-import { chujieLookTool } from "../mcp/tools/chujie-look.tool.js";
-import { chujieActTool } from "../mcp/tools/chujie-act.tool.js";
+} from "../tools/native/github-domain.tool.js";
+import { readTool } from "../tools/native/read.tool.js";
+import { terminalSessionCompatibilityTool, terminalTool } from "../tools/native/terminal-session.tool.js";
+import { webSearchTool } from "../tools/native/web-search.tool.js";
+import { webFetchTool } from "../tools/native/web-fetch.tool.js";
+import { createBrowserAttachedTools } from "../tools/native/browser-attached.tool.js";
+import { chujieLookTool } from "../tools/native/chujie-look.tool.js";
+import { chujieActTool } from "../tools/native/chujie-act.tool.js";
 import { resolveChujieReadiness } from "@/services/chujie-observation.service.js";
 import {
   initializeExternalMcpDatabase,

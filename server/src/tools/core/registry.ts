@@ -1,12 +1,12 @@
 import type {
-  McpResourceDefinition,
-  McpResourceImplementation,
+  ToolResourceDefinition,
+  ToolResourceImplementation,
   ToolDefinition,
   ToolImplementation,
 } from "./definitions.js";
 
 const toolMap = new Map<string, ToolImplementation>();
-const resourceMap = new Map<string, McpResourceImplementation>();
+const resourceMap = new Map<string, ToolResourceImplementation>();
 
 export const registerTool = (tool: ToolImplementation) => {
   toolMap.set(tool.definition.id, tool);
@@ -16,7 +16,7 @@ export const unregisterTool = (toolId: string) => {
   toolMap.delete(toolId);
 };
 
-export const registerResource = (resource: McpResourceImplementation) => {
+export const registerResource = (resource: ToolResourceImplementation) => {
   resourceMap.set(resource.definition.id, resource);
 };
 

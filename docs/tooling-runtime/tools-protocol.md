@@ -420,12 +420,12 @@ Tool 协议不擅自修改 Agent 的 settled recovery-exhausted C contract。
 - `server/src/harness/candidates-core/resolver.ts`
 - `server/src/harness/profiles/resolver.ts`
 - `server/src/harness/invocations.ts`
-- `server/src/mcp/core/invocations.ts`
-- `server/src/mcp/core/permissions.ts`
-- `server/src/mcp/workspace-path-args.ts`
+- `server/src/tools/core/invocations.ts`
+- `server/src/tools/core/permissions.ts`
+- `server/src/tools/workspace-path-args.ts`
 - `server/src/agent/nodes/prepare-context.ts`
 - `server/src/agent/nodes/tool-call-normalize.ts`
 - `server/src/agent/nodes/policy-node.ts`
 - `server/src/agent/nodes/tool-node.ts`
 
-具体工具 definition 以 `server/src/mcp/tools/**` 与 managed runtime 目录为准。
+具体工具 definition 以 `server/src/tools/native/**` 与 managed runtime 目录为准。

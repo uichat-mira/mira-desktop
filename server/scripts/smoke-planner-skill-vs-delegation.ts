@@ -13,9 +13,9 @@ import {
 } from "../src/agent/delegation/contract.js";
 import type { AgentNodeState } from "../src/agent/node-runtime.js";
 import type { AgentNextAction } from "../src/agent/types.js";
-import { readTool } from "../src/mcp/tools/read.tool.js";
-import { editTool } from "../src/mcp/tools/edit.tool.js";
-import { terminalTool } from "../src/mcp/tools/terminal-session.tool.js";
+import { readTool } from "../src/tools/native/read.tool.js";
+import { editTool } from "../src/tools/native/edit.tool.js";
+import { terminalTool } from "../src/tools/native/terminal-session.tool.js";
 import { codebaseExploreTool } from "../src/mcp/managed-codegraph/codebase-explore.tool.js";
 
 /**

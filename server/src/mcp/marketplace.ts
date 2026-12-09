@@ -1,4 +1,4 @@
-import { mcpBadRequest, mcpInternalError } from "./core/errors.js";
+import { mcpBadRequest, mcpInternalError } from "../tools/core/errors.js";
 
 const DEFAULT_REGISTRY_URL = "https://registry.modelcontextprotocol.io/v0.1/servers";
 const DEFAULT_LIMIT = 20;

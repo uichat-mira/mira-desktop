@@ -3,7 +3,7 @@ import {
   type HarnessLlmContent,
 } from "@/harness/llm-content";
 import { getHarnessInvocation } from "@/harness/invocations";
-import type { StructuredInvocationErrorDetail } from "@/mcp/core/definitions";
+import type { StructuredInvocationErrorDetail } from "@/tools/core/definitions";
 import type {
   AgentNodeState,
   EmitAgentExecutionNode,

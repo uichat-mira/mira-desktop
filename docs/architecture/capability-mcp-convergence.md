@@ -46,6 +46,8 @@ related:
 
 以下路径相对于仓库根，均可在 [调查基线](https://github.com/uichat-mira/mira-desktop/tree/c18abc294580375240297a4b48f3adf57e28d36e) 核对。
 
+> 实施注记（2026-12-09）：AGT-095 已把中立 tool core、内部工具实现及其领域实现从 `server/src/mcp/` 迁至 `server/src/tools/`；本节路径保留调查基线原貌，当前归属以代码为准。
+
 | 代码锚点 | 观察 |
 | --- | --- |
 | [server/src/harness/registry.ts](../../server/src/harness/registry.ts) / [mcp/core/registry.ts](../../server/src/mcp/core/registry.ts) | Harness Registry 包装 MCP Core 的 toolMap/resourceMap；依赖方向反了。核心工具注册实际不需要标准 MCP。 |

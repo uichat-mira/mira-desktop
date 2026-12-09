@@ -5,7 +5,7 @@ import { success } from "@/utils/index";
 import { successEnvelope, errorEnvelope } from "@/routes/schema-helpers";
 import { agentRunStore } from "./run-store";
 import { notFound, unauthorized, badRequest } from "@/utils/route-errors";
-import { isBrowserMutationTool } from "@/mcp/core/permissions.js";
+import { isBrowserMutationTool } from "@/tools/core/permissions.js";
 import type { AgentRun } from "./types";
 import {
   persistAgentAssistantState,

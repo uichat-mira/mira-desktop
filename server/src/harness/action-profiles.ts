@@ -1,5 +1,5 @@
-import { mcpBadRequest } from "../mcp/core/errors.js";
-import type { ToolDefinition } from "../mcp/core/definitions.js";
+import { mcpBadRequest } from "../tools/core/errors.js";
+import type { ToolDefinition } from "../tools/core/definitions.js";
 
 export interface HarnessActionProfile {
   id: string;

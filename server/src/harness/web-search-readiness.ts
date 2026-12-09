@@ -1,5 +1,5 @@
-import type { ToolExecutionEnvironment } from "../mcp/core/definitions.js";
-import { resolveWebSearchProviderAvailability } from "../mcp/web/search.js";
+import type { ToolExecutionEnvironment } from "../tools/core/definitions.js";
+import { resolveWebSearchProviderAvailability } from "../tools/web/search.js";
 import { createHarnessEnvironmentSnapshot } from "./environment.js";
 import type { HarnessToolRuntimeReadiness } from "./runtime-readiness.js";
 

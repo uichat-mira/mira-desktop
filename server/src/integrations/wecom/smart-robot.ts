@@ -1,6 +1,6 @@
 import { integrationCapabilitiesRepository } from "@/db/repositories/integration-capabilities.repository.js";
 import { integrationInstancesRepository } from "@/db/repositories/integration-instances.repository.js";
-import { mcpBadRequest, mcpInternalError } from "@/mcp/core/errors.js";
+import { mcpBadRequest, mcpInternalError } from "@/tools/core/errors.js";
 import { writeStructuredLog } from "@/logger";
 import { microAppRuntime, supportsMicroAppBinding } from "@/microapps/runtime.js";
 import { resolveWecomConfig } from "./config.js";

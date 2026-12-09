@@ -49,7 +49,7 @@ related:
 | 旧触界 | Chrome Extension + Native Messaging 外部 Chrome 路径仍存在 | 并未安装到内置 Browser |
 | Computer Use | Managed/Attached Browser 工具已存在 | 不是内置触界 Target 已完成 Agent 集成的证据 |
 
-当前锚点：electron/browser-host.cjs、electron/preload.cjs、desktop/src/features/browser/、desktop/src/shared/platform/desktopBrowser.ts、server/src/mcp/tools/browser-attached.tool.ts、mira-clipper-ext/、docs/architecture/ipc-and-preload.md。
+当前锚点：electron/browser-host.cjs、electron/preload.cjs、desktop/src/features/browser/、desktop/src/shared/platform/desktopBrowser.ts、server/src/tools/native/browser-attached.tool.ts、mira-clipper-ext/、docs/architecture/ipc-and-preload.md。
 
 **持久化分层：站点身份由 Browser Profile 保留；Tab 的 UI checkpoint 由 Workbench 保留；任务的执行进度由 Agent 保留。** 不先为 P5 另建通用 Browser Automation Platform 或任务数据库。
 

@@ -3,7 +3,7 @@ import path from "node:path";
 import { describe, expect, it } from "vitest";
 
 import { createHarnessEnvironmentSnapshot } from "@/harness/environment.js";
-import { terminalTool } from "../../tools/terminal-session.tool.js";
+import { terminalTool } from "../../native/terminal-session.tool.js";
 import { evaluateInvocationApproval } from "../permissions.js";
 
 const workspaceRoot = path.resolve("workspace-root");

@@ -17,7 +17,7 @@ import { resetDatabaseClients, modelConfigRepository } from "../src/db";
 import { providerSettingsService } from "../src/services/provider-settings.service";
 import { threadService } from "../src/services/thread.service";
 import { clearHarnessRegistry, registerTool } from "../src/harness/registry";
-import { editTool } from "../src/mcp/tools/edit.tool";
+import { editTool } from "../src/tools/native/edit.tool";
 import { agentRunStore, configureAgentRunPersistence } from "../src/agent/run-store";
 import { createAgentGoal } from "../src/agent/nodes/goal-plan";
 import { startAgentRunControlLease, finishAgentRunControl } from "../src/agent/run-control";

@@ -28,7 +28,7 @@ import {
   reconcileProgressiveResolutionState,
   resolveAndDiscloseCapability,
 } from "@/harness/progressive-resolution-state";
-import { withWorkbenchMetadata } from "@/mcp/workbench-metadata.js";
+import { withWorkbenchMetadata } from "@/tools/workbench-metadata.js";
 import { resolveAgentTaskProvider } from "@/services/provider-proxy.service/resolution.js";
 import { prepareSkillContext, type SkillContext } from "@/skills/context/index.js";
 import { readSkillDirectiveFromRequestContext } from "@/skills/flow/context.js";

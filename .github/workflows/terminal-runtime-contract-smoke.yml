@@ -6,10 +6,10 @@ on:
       - dev
     paths:
       - ".github/workflows/terminal-runtime-contract-smoke.yml"
-      - "server/src/mcp/terminal/**"
-      - "server/src/mcp/terminal-sessions.ts"
-      - "server/src/mcp/tools/terminal-session.tool.ts"
-      - "server/src/mcp/core/tool-result.ts"
+      - "server/src/tools/terminal/**"
+      - "server/src/tools/terminal-sessions.ts"
+      - "server/src/tools/native/terminal-session.tool.ts"
+      - "server/src/tools/core/tool-result.ts"
       - "server/src/agent/types.ts"
       - "scripts/smoke-terminal-session.ts"
       - "scripts/smoke-terminal-session-macos.ts"
@@ -25,10 +25,10 @@ on:
       - dev
     paths:
       - ".github/workflows/terminal-runtime-contract-smoke.yml"
-      - "server/src/mcp/terminal/**"
-      - "server/src/mcp/terminal-sessions.ts"
-      - "server/src/mcp/tools/terminal-session.tool.ts"
-      - "server/src/mcp/core/tool-result.ts"
+      - "server/src/tools/terminal/**"
+      - "server/src/tools/terminal-sessions.ts"
+      - "server/src/tools/native/terminal-session.tool.ts"
+      - "server/src/tools/core/tool-result.ts"
       - "server/src/agent/types.ts"
       - "scripts/smoke-terminal-session.ts"
       - "scripts/smoke-terminal-session-macos.ts"

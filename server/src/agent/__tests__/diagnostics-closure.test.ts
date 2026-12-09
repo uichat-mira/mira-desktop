@@ -4,7 +4,7 @@ import * as harnessInvocations from "@/harness/invocations";
 import * as registry from "@/harness/registry";
 import { clearHarnessRegistry, registerTool } from "@/harness/registry";
 import { resolveHarnessCapabilityDiagnostics } from "@/harness/capability-diagnostics";
-import { normalizeToolResult, projectToolEvidence } from "@/mcp/core/tool-result.js";
+import { normalizeToolResult, projectToolEvidence } from "@/tools/core/tool-result.js";
 import { contextBudgetService } from "@/services/context-budget/index";
 import { providerProxyService } from "@/services/provider-proxy.service/index";
 import * as intentMatcherModule from "../intent/embedding-capability-matcher";

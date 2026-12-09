@@ -16,9 +16,9 @@ import {
   resolveAndDiscloseCapability,
   type ProgressiveResolutionState,
 } from "./progressive-resolution-state.js";
-import { readTool } from "../mcp/tools/read.tool.js";
-import { writeTool } from "../mcp/tools/write.tool.js";
-import { webSearchTool } from "../mcp/tools/web-search.tool.js";
+import { readTool } from "../tools/native/read.tool.js";
+import { writeTool } from "../tools/native/write.tool.js";
+import { webSearchTool } from "../tools/native/web-search.tool.js";
 
 const unavailableReadiness = () => ({
   state: "unavailable" as const,

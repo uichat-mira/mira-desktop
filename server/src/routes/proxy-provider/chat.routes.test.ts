@@ -17,7 +17,7 @@ import { initializeKnowledgeBaseDatabase } from "@/db/knowledge-base.db";
 import { initializeModelConfigDatabase } from "@/db/model-config.db";
 import { initializeRoleDatabase } from "@/db/role.db";
 import { initializeThreadDatabase } from "@/db/thread.db";
-import { initializeHarnessRuntime, resetHarnessRuntime } from "@/mcp/bootstrap.js";
+import { initializeHarnessRuntime, resetHarnessRuntime } from "@/harness/runtime.js";
 import { clearHarnessRegistry } from "@/harness/registry.js";
 import * as harnessInvocations from "@/harness/invocations.js";
 import {

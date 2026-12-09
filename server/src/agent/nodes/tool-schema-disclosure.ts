@@ -4,7 +4,7 @@ import {
 } from "@/harness/capability-view";
 import { promoteCapabilitySchema } from "@/harness/capability-disclosure";
 import { listToolDefinitions } from "@/harness/registry";
-import type { ToolDefinition } from "@/mcp/core/definitions";
+import type { ToolDefinition } from "@/tools/core/definitions";
 import {
   createProgressiveResolutionState,
   reconcileProgressiveResolutionState,

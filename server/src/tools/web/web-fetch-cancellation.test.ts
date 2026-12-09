@@ -10,7 +10,7 @@ vi.mock("./transport.js", async (importOriginal) => {
   return { ...actual, fetchWebResource: transportMock.fetchWebResource };
 });
 
-import { webFetchTool } from "../tools/web-fetch.tool.js";
+import { webFetchTool } from "../native/web-fetch.tool.js";
 import { WebFetchTransportError } from "./transport.js";
 
 describe("web fetch caller cancellation at the Harness invocation boundary", () => {

@@ -7,9 +7,9 @@ import { chromium, type Page } from "playwright-core";
 import { describe, expect, it } from "vitest";
 import { BrowserService } from "../browser/service.js";
 import { BrowserSessionManager } from "../session/manager.js";
-import { createComputerUseBrowserTools } from "../../../mcp/tools/browser-tools.tool.js";
-import { clearRegistry, listToolDefinitions, registerTool } from "../../../mcp/core/registry.js";
-import { clearInvocations, executeInvocation } from "../../../mcp/core/invocations.js";
+import { createComputerUseBrowserTools } from "../../../tools/native/browser-tools.tool.js";
+import { clearRegistry, listToolDefinitions, registerTool } from "../../../tools/core/registry.js";
+import { clearInvocations, executeInvocation } from "../../../tools/core/invocations.js";
 import {
   clearHarnessInvocations,
   executeHarnessInvocation,
@@ -19,7 +19,7 @@ import {
   acquireToolLabBrowserRunStep,
   clearToolLabBrowserRuns,
   createToolLabBrowserRun,
-} from "../../../mcp/tool-lab-browser-runs.js";
+} from "../../../tools/tool-lab-browser-runs.js";
 import { createInvocationInputHash } from "@/agent/approval-fingerprint.js";
 
 const root = path.join(path.basename(process.cwd()) === "server" ? path.resolve(process.cwd(), "..") : process.cwd(), ".test-artifact", "computer-use", "agt-006");

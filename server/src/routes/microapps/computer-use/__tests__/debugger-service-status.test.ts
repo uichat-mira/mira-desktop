@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { createComputerUseBrowserTools } from "@/mcp/tools/browser-tools.tool.js";
+import { createComputerUseBrowserTools } from "@/tools/native/browser-tools.tool.js";
 
 describe("retired Managed Browser legacy Tools", () => {
   it("no longer registers browser_observe or browser_act", () => {
