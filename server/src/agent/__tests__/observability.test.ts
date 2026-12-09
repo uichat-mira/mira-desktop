@@ -126,6 +126,8 @@ const makeToolIntentResult = (input: {
 });
 
 beforeEach(() => {
+  // This suite exercises the historical Planner/AgentGraph contract until AGT-088.
+  vi.stubEnv("MIRA_AGENT_RUNTIME", "pi_loop");
   vi.spyOn(contextBudgetService, "pack").mockImplementation((input) => {
     const messages = [
       ...(input.sections.prefaceMessages ?? []),
@@ -169,6 +171,7 @@ beforeEach(() => {
 
 
 afterEach(async () => {
+  vi.unstubAllEnvs();
   delete process.env.AGENT_TRACE_PHOENIX;
   delete process.env.AGENT_TRACE_VERBOSE;
   delete process.env.PHOENIX_COLLECTOR_ENDPOINT;

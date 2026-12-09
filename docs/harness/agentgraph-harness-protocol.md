@@ -23,21 +23,22 @@ related:
 
 ## 1. Runtime 关系
 
-`AgentGraph` 是稳定运行时门面，不等于 LangGraph 本身。
+本页以下描述历史 AgentGraph/Planner 合同，AGT-087 默认新 Agent Run 由正式聊天入口交给 Pi Durable；历史门面仅在显式选择旧引擎时使用，禁止失败回退。
 
 ```text
 AgentRun
   -> agentGraph.run(...)
-  -> Pi Loop（应用默认）
+  -> Pi Loop（显式历史对照）
      或 LangGraph（显式兼容 / 测试对照）
 ```
 
 | 条件 | 实际运行时 |
 | --- | --- |
-| 正常应用未设置环境变量 | `pi_loop` |
+| 正常应用未设置环境变量 | `durable` |
+| `MIRA_AGENT_RUNTIME=durable` | Pi Durable |
 | `MIRA_AGENT_RUNTIME=pi_loop` | `pi_loop` |
 | `MIRA_AGENT_RUNTIME=langgraph` | LangGraph 兼容运行时 |
-| 测试环境未显式指定 | `pi_loop`（与应用默认执行路径一致） |
+| 测试环境未显式指定 | `durable`（与应用默认执行路径一致） |
 
 两种运行时共用 AgentRun、input / output、checkpoint、语义步骤、execution node、Planner、Harness、Evidence 与 Generate。
 

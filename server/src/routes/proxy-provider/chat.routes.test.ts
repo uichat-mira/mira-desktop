@@ -95,6 +95,7 @@ initializeRoleDatabase();
 initializeThreadDatabase();
 
 afterEach(() => {
+  vi.unstubAllEnvs();
   restoreWebSearchEnv();
 });
 
@@ -803,6 +804,8 @@ test("Desktop branch edit without appendAtTail keeps intentional pruning", async
 });
 
 test("Cloud append never trusts client Agent override and preserves private Agent root", async () => {
+  // Explicit historical contract: this fixture mocks the legacy executor.
+  vi.stubEnv("MIRA_AGENT_RUNTIME", "pi_loop");
   const user=userRepository.create({
     username:"remote-agent-"+crypto.randomUUID(),passwordHash:"hash",
     role:"user",isActive:true,
@@ -855,6 +858,8 @@ test("Cloud append never trusts client Agent override and preserves private Agen
 });
 
 test("POST /proxy/chat/default passes agentEnabled true into createAndRunAgent", async () => {
+  // Explicit historical contract: this fixture mocks the legacy executor.
+  vi.stubEnv("MIRA_AGENT_RUNTIME", "pi_loop");
   const user = userRepository.create({
     username: `user-${crypto.randomUUID()}`,
     passwordHash: "hash",
@@ -961,6 +966,8 @@ test("POST /proxy/chat/default passes agentEnabled true into createAndRunAgent",
 });
 
 test("POST /proxy/chat/default passes bound thread workspaceRoot into createAndRunAgent", async () => {
+  // Explicit historical contract: this fixture mocks the legacy executor.
+  vi.stubEnv("MIRA_AGENT_RUNTIME", "pi_loop");
   const user = userRepository.create({
     username: `user-${crypto.randomUUID()}`,
     passwordHash: "hash",
@@ -1115,6 +1122,7 @@ test("POST /proxy/chat/default fails closed when an explicit Agent workspace has
       payload: {
         id: thread.id,
         messageId: "user-agent-workspace-missing-root",
+        clientRequestId: crypto.randomUUID(),
         agentEnabled: true,
         messages: [
           {
@@ -1136,6 +1144,8 @@ test("POST /proxy/chat/default fails closed when an explicit Agent workspace has
 });
 
 test("POST /proxy/chat/default persists agent metadata on completed agent responses", async () => {
+  // Explicit historical contract: this fixture mocks the legacy executor.
+  vi.stubEnv("MIRA_AGENT_RUNTIME", "pi_loop");
   const user = userRepository.create({
     username: `user-${crypto.randomUUID()}`,
     passwordHash: "hash",
@@ -1261,6 +1271,8 @@ test("POST /proxy/chat/default persists agent metadata on completed agent respon
 });
 
 test("POST /proxy/chat/default does not block stream finish on async title generation", async () => {
+  // Explicit historical contract: this fixture mocks the legacy executor.
+  vi.stubEnv("MIRA_AGENT_RUNTIME", "pi_loop");
   const user = userRepository.create({
     username: `user-${crypto.randomUUID()}`,
     passwordHash: "hash",
@@ -1378,6 +1390,8 @@ test("POST /proxy/chat/default does not block stream finish on async title gener
 });
 
 test("POST /proxy/chat/default injects agent execution environment into request-only context", async () => {
+  // Explicit historical contract: this fixture mocks the legacy executor.
+  vi.stubEnv("MIRA_AGENT_RUNTIME", "pi_loop");
   clearHarnessRegistry();
   resetHarnessRuntime();
   initializeHarnessRuntime();
@@ -1678,6 +1692,8 @@ test("POST /proxy/chat/default applies bound role llmProfile to the default chat
 });
 
 test("POST /proxy/chat/default passes thread requestContextMessages into createAndRunAgent", async () => {
+  // Explicit historical contract: this fixture mocks the legacy executor.
+  vi.stubEnv("MIRA_AGENT_RUNTIME", "pi_loop");
   const user = userRepository.create({
     username: `user-${crypto.randomUUID()}`,
     passwordHash: "hash",
@@ -2384,9 +2400,9 @@ test("Durable image admission rejects text-only and unsafe images before visible
   }
 });
 
-test("Host-selected Durable admits authenticated local, paired and Cloud turns through canonical chat; remote scopes and tail conflicts are enforced",async()=>{
+test("Default Durable admits authenticated local, paired and Cloud turns through canonical chat; remote scopes and tail conflicts are enforced",async()=>{
   const prior=process.env.MIRA_AGENT_RUNTIME;
-  process.env.MIRA_AGENT_RUNTIME="durable";
+  delete process.env.MIRA_AGENT_RUNTIME;
   configureAgentRunPersistence({get:agentRunRepository.get.bind(agentRunRepository),update:agentRunRepository.update.bind(agentRunRepository),complete:agentRunRepository.complete.bind(agentRunRepository)});
   let calls=0;
   const endpoint=http.createServer((req,res)=>{

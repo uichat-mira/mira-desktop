@@ -13,9 +13,9 @@ afterEach(() => {
   else process.env.MIRA_AGENT_RUNTIME = initialOverride;
 });
 
-test("Pi Loop is the implicit default across test, dev and production environments", () => {
+test("Durable is the implicit default across test, dev and production environments", () => {
   for (const NODE_ENV of ["test", "development", "production", undefined]) {
-    assert.equal(resolveAgentRuntimeName({ NODE_ENV }), "pi_loop");
+    assert.equal(resolveAgentRuntimeName({ NODE_ENV }), "durable");
   }
   assert.equal(resolveAgentRuntimeName({
     NODE_ENV: "test", MIRA_AGENT_RUNTIME: " pi_loop ",
@@ -25,13 +25,17 @@ test("Pi Loop is the implicit default across test, dev and production environmen
   }), "langgraph");
 });
 
-test("the real agentGraph facade dispatches to Pi by default, LangGraph only by explicit opt-in", async () => {
+test("the historical facade dispatches only by explicit opt-in, never under the Durable default", async () => {
   const output = { status: "completed" } as AgentGraphOutput;
   const pi = vi.spyOn(piAgentLoop, "run").mockResolvedValue(output);
   const legacy = vi.spyOn(langGraphAgent, "run").mockResolvedValue(output);
   const input = { runId: "runtime-selector-no-persisted-run" } as AgentGraphInput;
 
   delete process.env.MIRA_AGENT_RUNTIME;
+  await assert.rejects(agentGraph.run(input),/does not admit legacy/);
+  assert.equal(pi.mock.calls.length,0);
+  assert.equal(legacy.mock.calls.length,0);
+  process.env.MIRA_AGENT_RUNTIME = "pi_loop";
   assert.equal(await agentGraph.run(input), output);
   assert.equal(pi.mock.calls.length, 1);
   assert.equal(legacy.mock.calls.length, 0);

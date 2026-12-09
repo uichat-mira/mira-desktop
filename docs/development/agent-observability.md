@@ -23,8 +23,8 @@ related:
 
 ```text
 MIRA_AGENT_RUNTIME 未设置
-  -> 应用 / 开发 / 测试：pi_loop
-  -> 历史 LangGraph 对照必须显式设置 MIRA_AGENT_RUNTIME=langgraph
+  -> 应用 / 开发 / 测试：durable
+  -> 历史 Pi Loop / LangGraph 对照必须显式选择
 ```
 
 显式选择：
@@ -34,7 +34,7 @@ MIRA_AGENT_RUNTIME=pi_loop
 MIRA_AGENT_RUNTIME=langgraph
 ```
 
-两种运行时都通过 `agentGraph.run(...)`，共用语义步骤、execution nodes 与 tracing 包装。
+以下 Planner execution-node/tracing 合同描述历史两种运行时。默认 Durable 使用原生公开事件投影，见 `docs/uchat.md`。
 
 ## 2. 两条观测通道
 
@@ -242,7 +242,7 @@ AGENT_TRACE_VERBOSE=true
 | `PHOENIX_COLLECTOR_ENDPOINT` | collector 根地址 |
 | `AGENT_TRACE_PROJECT` | project name |
 | `AGENT_TRACE_VERBOSE` | 增加脱敏结构化摘要 |
-| `MIRA_AGENT_RUNTIME` | `pi_loop`、`langgraph` 或显式 `durable`（AGT-093.2） |
+| `MIRA_AGENT_RUNTIME` | 默认 `durable`；显式历史对照 `pi_loop`、`langgraph` |
 
 开发命令：
 

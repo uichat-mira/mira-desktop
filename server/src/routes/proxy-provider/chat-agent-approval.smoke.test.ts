@@ -313,8 +313,9 @@ const sendAgentChat = async (input: {
     },
   });
 
-describe("chat route approval resume smoke", () => {
+describe("historical chat route approval resume smoke", () => {
   beforeEach(() => {
+    vi.stubEnv("MIRA_AGENT_RUNTIME", "pi_loop");
     fs.mkdirSync(workspaceFixtureRoot, { recursive: true });
     fs.writeFileSync(
       path.join(workspaceFixtureRoot, "ONLY_ALT_WORKSPACE.txt"),
@@ -358,6 +359,7 @@ describe("chat route approval resume smoke", () => {
   });
 
   afterEach(() => {
+    vi.unstubAllEnvs();
     vi.restoreAllMocks();
     agentRunStore.clear();
     try {
