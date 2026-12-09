@@ -73,14 +73,16 @@ Conversation / Skill Flow preparation
 
 | 条件 | 实际运行时 |
 | --- | --- |
-| 正常应用启动，未设置环境变量 | `pi_loop` |
+| 正常应用启动，未设置环境变量 | `durable`（AGT-087 维护者明确裁决） |
 | `MIRA_AGENT_RUNTIME=pi_loop` | `pi_loop` |
 | `MIRA_AGENT_RUNTIME=langgraph` | LangGraph 历史运行时 |
-| `MIRA_AGENT_RUNTIME=durable` | Pi Durable 正式入口候选（仅显式启用） |
-| 测试环境且未显式指定 | `pi_loop`（与开发、正式运行一致） |
+| `MIRA_AGENT_RUNTIME=durable` | Pi Durable 正式运行时 |
+| 测试环境且未显式指定 | `durable`（与开发、正式运行一致） |
 | 显式非法值（包括空字符串） | 配置错误，禁止执行旧引擎 |
 
-历史 Pi Loop 与 LangGraph 都通过（Durable 候选禁止回退至此门面）：
+开发、安装包与测试共用 Host 默认选择器；不设开发试点或客户端选择。旧引擎仅供显式历史对照直到 AGT-088，Durable 失败不回退。切换不等于 AGT-094 整体验收通过，也不自动晋级 test/prod。
+
+历史 Pi Loop 与 LangGraph 都通过（Durable 禁止回退至此门面）：
 
 ```ts
 agentGraph.run(input)
@@ -90,7 +92,7 @@ agentGraph.run(input)
 
 ### Durable 候选任务预算
 
-设置 → 智能体：当前 Host 本地账号配置每个新 Durable Run 的最大模型请求次数（默认 32，上限 256）与最长墙钟时间（默认 300 秒，上限 300 秒，包含审批等待）。配置在 Host SQLite 持久化，新 Run 准入时绑定预算快照；Main/Child 共享既有原生预算治理。恢复沿用原快照，旧候选 Run 无快照时保留原 256/300 秒合同。普通问答不受此限制，旧执行器默认尚未切换。设置接口仅本地认证账号可读写，不扩大远程 scope。
+设置 → 智能体：当前 Host 本地账号配置每个新 Durable Run 的最大模型请求次数（默认 32，上限 256）与最长墙钟时间（默认 300 秒，上限 300 秒，包含审批等待）。配置在 Host SQLite 持久化，新 Run 准入时绑定预算快照；Main/Child 共享既有原生预算治理。恢复沿用原快照，旧候选 Run 无快照时保留原 256/300 秒合同。普通问答不受此限制；新 Agent Run 默认 Durable。设置接口仅本地认证账号可读写，不扩大远程 scope。
 
 ## 4. Main Planner 当前职责
 

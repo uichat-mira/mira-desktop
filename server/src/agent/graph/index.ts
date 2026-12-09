@@ -68,9 +68,9 @@ const persistRuntimeOutput = (input: {
 };
 
 /**
- * Stable agent runtime facade used by both new runs and approval resume.
- * Pi Loop is the shared application and test default. LangGraph remains an
- * explicit compatibility option and is never selected by NODE_ENV.
+ * Historical Agent facade. Host-selected Durable chat owns new default runs
+ * and their native approval/recovery path. Historical engines are explicit
+ * until AGT-088; neither is a fallback for Durable.
  */
 export const agentGraph = {
   async run(input: AgentGraphInput, nativeCandidate?: NativeCandidateOptions): Promise<AgentGraphOutput> {

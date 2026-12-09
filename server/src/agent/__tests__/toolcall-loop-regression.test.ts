@@ -275,6 +275,8 @@ const assertMatrixFields = (
 };
 
 beforeEach(() => {
+  // This suite exercises the historical Planner/AgentGraph contract until AGT-088.
+  vi.stubEnv("MIRA_AGENT_RUNTIME", "pi_loop");
   process.env.DATABASE_URL = `file:${testDbPath}`;
   resetDatabaseClients();
   initializeAuthDatabase();
@@ -319,6 +321,7 @@ beforeEach(() => {
 });
 
 afterEach(() => {
+  vi.unstubAllEnvs();
   vi.restoreAllMocks();
   resetDatabaseClients();
   try {

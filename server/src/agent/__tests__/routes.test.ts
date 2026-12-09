@@ -45,12 +45,15 @@ const mockScheduledResume = () =>
 
 describe("agent routes", () => {
   afterEach(() => {
+    vi.unstubAllEnvs();
     agentRunStore.clear();
     requireAuthMock.mockClear();
     vi.restoreAllMocks();
   });
 
   test("returns and updates runs", async () => {
+    // Exercise the historical approval contract explicitly until AGT-088.
+    vi.stubEnv("MIRA_AGENT_RUNTIME", "pi_loop");
     const scheduleSpy = mockScheduledResume();
 
     const app = Fastify({
@@ -139,6 +142,25 @@ describe("agent routes", () => {
     assert.equal(response.statusCode, 404);
 
     await app.close();
+  });
+
+  test("default Durable Host rejects historical pending approval without resuming it", async () => {
+    vi.stubEnv("MIRA_AGENT_RUNTIME", undefined);
+    const scheduleSpy = mockScheduledResume();
+    const app = Fastify();
+    app.setErrorHandler(sendRouteError);
+    await app.register(agentRoute);
+    const run = createRun();
+    agentRunStore.update(run.id, { status: "waiting_approval", pendingApproval: {
+      id: "historical-approval", runId: run.id, stepId: "approval", toolId: "terminal", reason: "Legacy task", createdAt: new Date().toISOString(),
+    } });
+    try {
+      const response = await app.inject({ method: "POST", url: `/agent/runs/${run.id}/approve`, payload: { approvalId: "historical-approval" } });
+      expect(response.statusCode).toBe(400);
+      expect(response.body).toContain("Historical Agent runs cannot resume under the Durable Host");
+      expect(scheduleSpy).not.toHaveBeenCalled();
+      expect(agentRunStore.get(run.id)?.status).toBe("waiting_approval");
+    } finally { await app.close(); }
   });
 
   test("approve is idempotent when run is not waiting approval", async () => {
@@ -282,6 +304,8 @@ describe("agent routes", () => {
   });
 
   test("browser approvals require the current approval ID, not only the run ID", async () => {
+    // Exercise the historical approval contract explicitly until AGT-088.
+    vi.stubEnv("MIRA_AGENT_RUNTIME", "pi_loop");
     const app = Fastify();
     app.setErrorHandler(sendRouteError);
     await app.register(agentRoute);
@@ -307,6 +331,8 @@ describe("agent routes", () => {
   });
 
   test("approve returns running before the resumed graph completes", async () => {
+    // Exercise the historical approval contract explicitly until AGT-088.
+    vi.stubEnv("MIRA_AGENT_RUNTIME", "pi_loop");
     const app = Fastify({
       logger: getLoggerConfig(),
       serializerOpts: { encoding: "utf8" },

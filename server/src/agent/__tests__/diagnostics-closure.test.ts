@@ -184,6 +184,8 @@ const setupToolExposure = (
 };
 
 beforeEach(() => {
+  // This suite exercises the historical Planner/AgentGraph contract until AGT-088.
+  vi.stubEnv("MIRA_AGENT_RUNTIME", "pi_loop");
   clearHarnessRegistry();
   vi.spyOn(contextBudgetService, "pack").mockImplementation((input) => ({
     messages: [
@@ -222,6 +224,7 @@ beforeEach(() => {
 });
 
 afterEach(() => {
+  vi.unstubAllEnvs();
   vi.restoreAllMocks();
 });
 
