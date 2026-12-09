@@ -135,7 +135,7 @@ export function createDurableGovernance(state: AgentNodeState, emit?: EmitAgentE
             }
           }
         }
-        registry.install(project());
+        publish();
         return undefined;
       },
     }),
@@ -185,14 +185,16 @@ export function createDurableGovernance(state: AgentNodeState, emit?: EmitAgentE
     }),
   ];
 
-  const project = () => {
-    return defineExtension({
-    name: options.extensionName ?? "mira.governed-main",
-    hooks,
-    sections:options.sections,
-    tools: [...(options.delegation ? [options.delegation] : []), ...(state.toolExposure?.toolMeta.some(m=>allowed(m.toolId)&&!initial.has(m.toolId))?[search]:[]), ...(state.toolExposure?.toolMeta ?? []).filter(meta => meta.toolId !== options.delegation?.name && allowed(meta.toolId)).map(meta => {
-      const definition=getToolImplementation(meta.toolId)!.definition;
-      return defineTool({
+  // Tool registrations are immutable for the life of the run. Native
+  // selection/modelTools persist by tool name, so a stable registration keeps
+  // the persisted identity while avoiding a full re-projection every round.
+  const toolMeta = state.toolExposure?.toolMeta ?? [];
+  const registrations = new Map<string, ToolRegistration>();
+  const registrationFor = (meta: (typeof toolMeta)[number]): ToolRegistration => {
+    const cached = registrations.get(meta.toolId);
+    if (cached) return cached;
+    const definition=getToolImplementation(meta.toolId)!.definition;
+    const registration = defineTool({
         name: names.name(meta.toolId)!,
         description: meta.description,
         parameters: createProviderVisibleInputSchema(definition.inputSchemaByExposure?.agent_intent??definition.inputSchema),
@@ -250,10 +252,37 @@ export function createDurableGovernance(state: AgentNodeState, emit?: EmitAgentE
           });
         },
       }) satisfies ToolRegistration;
-    })],
-  });
+    registrations.set(meta.toolId, registration);
+    return registration;
   };
-  const extension = project();
-  registry.install(extension);
+  // The published tool set may only shrink: eligibility is checked against a
+  // frozen fingerprint, and a failed check revokes the tool for this run.
+  // Reuse the extension and its registrations unless that set actually
+  // changes; Pi resolves selection/modelTools by name, not by object.
+  let extension = defineExtension({
+    name: options.extensionName ?? "mira.governed-main", hooks, sections: options.sections, tools: [],
+  });
+  let publishedScope = "";
+  let published = false;
+  const publish = () => {
+    const allowedIds = new Set<string>();
+    for (const meta of toolMeta) {
+      // The delegation registration is owned by the delegation path.
+      if (meta.toolId !== options.delegation?.name && allowed(meta.toolId)) allowedIds.add(meta.toolId);
+    }
+    const tools: ToolRegistration[] = [];
+    if (options.delegation) tools.push(options.delegation);
+    if (toolMeta.some(meta => !initial.has(meta.toolId) && allowedIds.has(meta.toolId))) tools.push(search);
+    for (const meta of toolMeta) {
+      if (meta.toolId !== options.delegation?.name && allowedIds.has(meta.toolId)) tools.push(registrationFor(meta));
+    }
+    const scope = tools.map(tool => tool.name).join("\u0000");
+    if (published && scope === publishedScope) return;
+    extension = defineExtension({ name: extension.name, hooks, sections: options.sections, tools });
+    publishedScope = scope;
+    published = true;
+    registry.install(extension);
+  };
+  publish();
   return { registry, extension, canonicalId, allowed, initialOffered:[...initial], fingerprints, stopped: () => stopped, stop: () => { stopped = true; } };
 }

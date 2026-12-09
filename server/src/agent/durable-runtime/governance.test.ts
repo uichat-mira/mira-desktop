@@ -3,6 +3,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { beforeEach, afterEach, test, expect } from "vitest";
 import { createModels } from "pi-ai-durable";
+import { createRegistry, GenerationTask } from "@earendil-works/pi-durable";
 import { fauxProvider, fauxToolCall, fauxAssistantMessage } from "pi-ai-durable/providers/faux";
 import { clearHarnessRegistry, registerTool, unregisterTool } from "@/harness/registry";
 import { clearHarnessInvocations } from "@/harness/invocations";
@@ -21,7 +22,19 @@ import { createTimestampedTestArtifactPath } from "@/test-support/artifacts";
 import { agentRunStore, configureAgentRunPersistence } from "../run-store";
 import { startAgentRunControlLease, finishAgentRunControl } from "../run-control";
 import { createAgentGoal } from "../nodes/goal-plan";
+import { createInitialAgentGraphState } from "../graph/state";
 import { runPreparedDurableMain } from "./candidate";
+import { createDurableGovernance } from "./governance";
+import { projectDurableInitialExposure } from "./capability-projection";
+import { resolveCoreCapabilityScope } from "@/harness/core-capability-scope";
+import { listToolDefinitions } from "@/harness/registry";
+import { createProviderVisibleInputSchema } from "@/tools/core/provider-visible-schema";
+import { globTool } from "@/tools/native/glob.tool";
+import { writeTool } from "@/tools/native/write.tool";
+import { webSearchTool } from "@/tools/native/web-search.tool";
+import { webFetchTool } from "@/tools/native/web-fetch.tool";
+import { terminalTool } from "@/tools/native/terminal-session.tool";
+import { createComputerUseBrowserTools } from "@/tools/native/browser-tools.tool";
 import type { AgentGraphInput, AgentToolExposureState } from "../types";
 import type { NativeLoopConnection } from "../native-loop/engine";
 
@@ -213,3 +226,72 @@ test.each([true,false])("native read image preserves private pixels only for vis
     expect(entries.flatMap(e=>e.model??[]).filter(m=>m.role==="toolResult")).toEqual([m]);
   }finally{await reopened.close();}
 },20000);
+
+test("stable tool registrations are reused until the published governed scope shrinks", async () => {
+  const state = createInitialAgentGraphState({
+    runId: "stable-registration-run", runControlLeaseId: "stable-registration-lease",
+    userId: 1, threadId: "stable-registration-thread", goal: createAgentGoal("Inspect."),
+    messages: [{ role: "user", content: "Inspect." }], workspaceRoot: root,
+  });
+  state.toolExposure = exposure(["read", "edit"], ["read", "edit"]);
+  const registry = createRegistry();
+  const governance = createDurableGovernance(state, undefined, false, ["read"], registry);
+  let publications = 0;
+  registry.subscribe(() => { publications += 1; });
+
+  const name = "mira.governed-main";
+  const tools = () => registry.snapshot().extension(name)!.tools!;
+  const afterTools = governance.extension.hooks!.find(hook => hook.task === GenerationTask.definition.name)!
+    .handlers as { afterTools?: () => unknown };
+  const read = tools().find(tool => tool.name === "read")!;
+  expect(tools().map(tool => tool.name)).toEqual(["tool_search", "read", "edit"]);
+
+  await afterTools.afterTools?.();
+  expect(publications).toBe(0);
+  expect(tools().find(tool => tool.name === "read")).toBe(read);
+
+  unregisterTool("edit");
+  await afterTools.afterTools?.();
+  expect(publications).toBe(1);
+  expect(tools().map(tool => tool.name)).toEqual(["read"]);
+  expect(tools()[0]).toBe(read);
+
+  await afterTools.afterTools?.();
+  expect(publications).toBe(1);
+}, 20_000);
+
+test("authored core profiles project their real tool definitions into the native registry without eager Planner schemas", () => {
+  for (const tool of [globTool, writeTool, webSearchTool, webFetchTool, terminalTool, ...createComputerUseBrowserTools({} as never)]) registerTool(tool);
+  const definitions = listToolDefinitions();
+  const scope = resolveCoreCapabilityScope(definitions);
+  expect(scope.profileIds).toEqual(expect.arrayContaining(["workspace_lookup", "workspace_edit", "web", "browser", "terminal_execution"]));
+  const eligible = definitions.map(d => d.id).filter(id => id !== "edit");
+  const view = projectDurableInitialExposure({
+    eligibleTools: eligible,
+    exposedTools: ["write", "edit"],
+    toolMeta: definitions.map(d => ({
+      toolId: d.id, title: d.title, description: d.description, domain: d.domain,
+      source: d.source, capabilities: d.capabilities, inputSchema: d.inputSchema,
+    })),
+  });
+  expect(view.eligibleTools).toEqual(eligible);
+  expect(new Set(view.exposedTools)).toEqual(new Set(["read", "list"]));
+  expect(view.toolMeta.filter(m => m.inputSchema).map(m => m.toolId).sort()).toEqual(["list", "read"]);
+  const state = createInitialAgentGraphState({
+    runId: "core-profile-run", runControlLeaseId: "core-profile-lease",
+    userId: 1, threadId: "core-profile-thread", goal: createAgentGoal("Inspect."),
+    messages: [{ role: "user", content: "Inspect." }], workspaceRoot: root,
+  });
+  state.toolExposure = view;
+  const governance = createDurableGovernance(state);
+  const registered = governance.registry.snapshot().extension("mira.governed-main")!.tools!;
+  for (const id of scope.toolIds) {
+    const native = registered.find(tool => tool.name === id);
+    if (!eligible.includes(id)) { expect(native).toBeUndefined(); continue; }
+    const definition = definitions.find(d => d.id === id)!;
+    expect(native).toBeDefined();
+    expect(native!.parameters).toEqual(createProviderVisibleInputSchema(definition.inputSchemaByExposure?.agent_intent ?? definition.inputSchema));
+    expect(Boolean(native!.deferred)).toBe(!view.exposedTools.includes(id));
+  }
+  expect(registered.map(t => t.name)).not.toContain("edit");
+});
