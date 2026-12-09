@@ -13,6 +13,7 @@ import { getAgentRuntimeCheckpoint } from "../runtime-checkpoint";
 import { getAgentRunSignal, isAgentRunCancellationRequested } from "../run-control";
 import { basePrepareContextNode } from "../nodes";
 import { getEvidencePayload } from "../evidence";
+import { projectDurableInitialExposure } from "./capability-projection";
 import { projectDurableContext } from "./configured-context";
 import { resolveDurableMainModel } from "./configured-model";
 import { openDurableCandidate } from "./session";
@@ -27,15 +28,7 @@ type Binding = ReturnType<typeof resolveDurableMainModel>;
 const prepareDurableContext = async (state: AgentNodeState, emit?: AgentGraphInput["onExecutionNode"]) => {
   const prepared=await basePrepareContextNode(state,emit,{maxSemanticCalls:0},"native");
   if(prepared.toolExposure){
-    const view=prepared.toolExposure;
-    // A small workspace inspection baseline; Pi searches the remaining
-    // authorized catalog. The old semantic ranking does not select native
-    // model-visible schemas or spend additional model requests.
-    const initial=(view.eligibleTools??[]).filter(id=>["read","list"].includes(id));
-    // Native registration takes its schema from the single ToolDefinition.
-    // Transient exposure metadata carries no second callable schema copy; the
-    // governed action injects the definition schema only for a resolved call.
-    prepared.toolExposure={...view,exposedTools:initial};
+    prepared.toolExposure=projectDurableInitialExposure(prepared.toolExposure);
   }
   return prepared;
 };

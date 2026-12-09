@@ -11,6 +11,7 @@ const INTERNAL_PROFILE_BLUEPRINTS: Array<{
   core?: boolean;
   supportingToolIds: string[];
   disclosureToolIds?: string[];
+  nativeInitialToolIds?: string[];
   aliases?: string[];
   actionProfileId?: string;
   actionProfileTitle?: string;
@@ -26,6 +27,7 @@ const INTERNAL_PROFILE_BLUEPRINTS: Array<{
     tags: ["workspace", "read", "list", "directory", "glob", "pattern", "lookup", "locate", "search", "grep", "symbol", "reference", "open"],
     core: true,
     supportingToolIds: ["glob", "grep", "list", "read"],
+    nativeInitialToolIds: ["read", "list"],
   },
   {
     id: "workspace_edit",
@@ -258,6 +260,9 @@ export const resolveHarnessCapabilityProfiles = (
               matchedToolIds.includes(toolId),
             ),
           }
+        : {}),
+      ...(blueprint.nativeInitialToolIds
+        ? { nativeInitialToolIds: blueprint.nativeInitialToolIds.filter(id => matchedToolIds.includes(id)) }
         : {}),
       ...(blueprint.aliases ? { aliases: blueprint.aliases } : {}),
       ...(blueprint.workbench ? { workbench: blueprint.workbench } : {}),
