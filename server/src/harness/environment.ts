@@ -1,8 +1,8 @@
 import { spawnSync } from "node:child_process";
 import path from "node:path";
-import type { ToolExecutionEnvironment } from "../mcp/core/definitions.js";
-import { getWorkspaceSelection } from "../mcp/workspace.js";
-import { probeRipgrepProvider } from "../mcp/read/ripgrep-provider.js";
+import type { ToolExecutionEnvironment } from "../tools/core/definitions.js";
+import { getWorkspaceSelection } from "../tools/workspace.js";
+import { probeRipgrepProvider } from "../tools/read/ripgrep-provider.js";
 
 export interface HarnessToolConfig {
   web_search?: {

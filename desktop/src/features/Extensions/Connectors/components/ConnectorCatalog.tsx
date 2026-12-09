@@ -1,5 +1,5 @@
 import {
-  ChevronRight, LibraryBig, MousePointerClick, PlugZap, Search,
+  BookOpen, ChevronRight, MousePointerClick, PlugZap, Search,
 } from "lucide-react";
 import { Link } from "react-router-dom";
 import { useTranslation } from "react-i18next";
@@ -9,10 +9,11 @@ import {
 } from "@/shared/ui";
 
 import type { ConnectorView, ExternalConnector } from "../catalog";
+import { EXTENSION_CATALOG_GRID_CLASS } from "../../catalogStyles";
 
 // These are navigation entries, not runtime connection records.
 const builtinEntries = [
-  { id: "knowledgeBase", to: "/knowledge-base", icon: LibraryBig },
+  { id: "atlas", to: "/atlas", icon: BookOpen },
   { id: "github", to: "/settings/micro-apps/github", icon: GithubIcon },
   { id: "notion", to: "/settings/micro-apps/notion", icon: NotionIcon },
   { id: "touchRealm", to: "/settings/micro-apps/jian-xing", icon: MousePointerClick },
@@ -39,7 +40,7 @@ export default function ConnectorCatalog({ entries, query, view, onManage, onDet
   ) : [];
   return (
     <div className="space-y-4">
-      <div className="grid grid-cols-1 gap-4 md:grid-cols-2">
+      <div className={EXTENSION_CATALOG_GRID_CLASS}>
         {builtins.map(({ id, to, icon: Icon }) => {
           const name = t(`app.connectors.builtins.${id}.name`);
           return <Card key={id} padding="none">

@@ -438,9 +438,6 @@ export class DesktopChatRepository implements ChatRepository {
         ? inputRoleId
         : createInput?.roleId;
     const thread = await createThread({
-      ...(typeof createInput?.knowledgeBaseId === "string"
-        ? { knowledgeBaseId: createInput.knowledgeBaseId }
-        : {}),
       ...(typeof nextWorkspaceId === "string" ||
       nextWorkspaceId === null
         ? { workspaceId: nextWorkspaceId }
@@ -555,13 +552,6 @@ export class DesktopChatRepository implements ChatRepository {
       typeof input.workspaceId === "string" || input.workspaceId === null
         ? input.workspaceId
         : undefined;
-    const nextKnowledgeBaseId =
-      metadata && Object.prototype.hasOwnProperty.call(metadata, "knowledgeBaseId")
-        ? typeof metadata.knowledgeBaseId === "string" ||
-          metadata.knowledgeBaseId === null
-          ? metadata.knowledgeBaseId
-          : undefined
-        : undefined;
     const nextRoleId =
       metadata && Object.prototype.hasOwnProperty.call(metadata, "roleId")
         ? typeof metadata.roleId === "string" || metadata.roleId === null
@@ -598,10 +588,6 @@ export class DesktopChatRepository implements ChatRepository {
       ...(typeof input.title === "string" ? { title: input.title } : {}),
       ...(typeof nextWorkspaceId === "string" || nextWorkspaceId === null
         ? { workspaceId: nextWorkspaceId }
-        : {}),
-      ...(typeof nextKnowledgeBaseId === "string" ||
-      nextKnowledgeBaseId === null
-        ? { knowledgeBaseId: nextKnowledgeBaseId }
         : {}),
       ...(typeof nextRoleId === "string" || nextRoleId === null
         ? { roleId: nextRoleId }

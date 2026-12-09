@@ -20,19 +20,21 @@ export interface ParamTemplateSeed {
   default_value: number | string | boolean;
 }
 
-export const MANAGED_TASK_PARAMS = {
+export const DEFAULT_GENERATION_MAX_TOKENS = 32768;
+
+// Child sampling remains managed; its output limit is a user model parameter.
+export const MANAGED_AGENT_TASK_PARAMS = {
   enabled: true,
   temperature: 0,
   topP: 1,
   topK: 20,
-  maxTokens: 4096,
   frequencyPenalty: 0,
   presencePenalty: 0,
 } as const;
 
-export const MANAGED_AGENT_TASK_PARAMS = {
-  ...MANAGED_TASK_PARAMS,
-  maxTokens: 12288,
+export const MANAGED_TASK_PARAMS = {
+  ...MANAGED_AGENT_TASK_PARAMS,
+  maxTokens: 4096,
 } as const;
 
 export const DEFAULT_IMAGE_GENERATION_PARAMS = {
@@ -64,7 +66,7 @@ export const DEFAULT_ROLE_CONFIGS: DefaultRoleConfig[] = [
       temperature: 0.7,
       topP: 0.9,
       topK: 40,
-      maxTokens: 2048,
+      maxTokens: DEFAULT_GENERATION_MAX_TOKENS,
       frequencyPenalty: 0,
       presencePenalty: 0,
     },
@@ -81,7 +83,7 @@ export const DEFAULT_ROLE_CONFIGS: DefaultRoleConfig[] = [
     name: "",
     providerCode: null,
     remoteModelId: null,
-    params: { ...MANAGED_AGENT_TASK_PARAMS },
+    params: { ...MANAGED_AGENT_TASK_PARAMS, maxTokens: DEFAULT_GENERATION_MAX_TOKENS },
   },
   {
     type: "embedding",
@@ -166,7 +168,7 @@ export const PARAM_TEMPLATES: ParamTemplateSeed[] = [
     param_type: "number",
     step: null,
     options: null,
-    default_value: 2048,
+    default_value: DEFAULT_GENERATION_MAX_TOKENS,
   },
   {
     model_type: "llm",
@@ -229,7 +231,7 @@ export const PARAM_TEMPLATES: ParamTemplateSeed[] = [
     param_type: "number",
     step: null,
     options: null,
-    default_value: 12288,
+    default_value: DEFAULT_GENERATION_MAX_TOKENS,
   },
   {
     model_type: "agentTask",

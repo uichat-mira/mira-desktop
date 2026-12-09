@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { webFetchTool } from "../mcp/tools/web-fetch.tool.js";
+import { webFetchTool } from "../tools/native/web-fetch.tool.js";
 import { createHarnessEnvironmentSnapshot } from "./environment.js";
 import { projectToolRuntimeReadiness } from "./runtime-readiness.js";
 import { resolveWebSearchHarnessRuntimeReadiness } from "./web-search-readiness.js";

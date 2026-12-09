@@ -5,14 +5,12 @@ import { microApps } from "../schema";
 export type MicroAppType =
   | "knowledge_query"
   | "image_generation"
-  | "computer_use"
   | "tts"
   | "evolving_knowledge";
 
 export type MicroAppSupportedAccessPoint =
   | "wecom.smart_robot"
   | "desktop.image_generation_studio"
-  | "desktop.computer_use_studio"
   | "desktop.tts_studio"
   | "desktop.evolving_knowledge_studio";
 
@@ -69,19 +67,6 @@ const parseJson = <T>(value: string, fallback: T): T => {
   }
 };
 
-const defaultKnowledgeQuerySchema: MicroAppBindingSchema = {
-  fields: [
-    {
-      key: "knowledgeBaseId",
-      label: "知识库",
-      type: "knowledge_base_select",
-      required: true,
-      description: "这个接入点收到问题后，将使用这里指定的知识库执行检索问答。",
-      defaultValue: "",
-    },
-  ],
-};
-
 export const imageGenerationBindingSchema: MicroAppBindingSchema = {
   fields: [
     {
@@ -132,37 +117,6 @@ export const imageGenerationBindingSchema: MicroAppBindingSchema = {
   ],
 };
 
-export const computerUseBindingSchema: MicroAppBindingSchema = {
-  fields: [
-    {
-      key: "defaultStartUrl",
-      label: "默认起始网址",
-      type: "text",
-      required: false,
-      description: "工作台创建浏览器任务时默认填充的起始网址。",
-      placeholder: "https://example.com",
-      defaultValue: "",
-    },
-    {
-      key: "allowedOrigins",
-      label: "允许访问站点",
-      type: "textarea",
-      required: false,
-      description: "限制第一阶段浏览器任务允许访问的站点列表，使用换行分隔。",
-      placeholder: "https://example.com\nhttps://www.example.com",
-      defaultValue: "",
-    },
-    {
-      key: "requireApprovalForExternalNavigation",
-      label: "外部跳转需审批",
-      type: "switch",
-      required: true,
-      description: "当任务准备离开允许站点范围时，是否默认要求人工审批。",
-      defaultValue: true,
-    },
-  ],
-};
-
 export const ttsBindingSchema: MicroAppBindingSchema = {
   fields: [
     {
@@ -185,31 +139,12 @@ const defaultDefinitionSeeds: Array<
   Omit<MicroAppRecord, "id" | "createdAt" | "updatedAt">
 > = [
   {
-    type: "knowledge_query",
-    name: "Knowledge Query",
-    description: "接收外部问答入口的文本问题，调用本地知识库检索链路，并返回一条稳定文本回复。",
-    supportedAccessPoints: ["wecom.smart_robot"],
-    bindingSchema: defaultKnowledgeQuerySchema,
-    runtimeKey: "knowledge-query",
-    enabled: true,
-  },
-  {
     type: "image_generation",
     name: "Image Generation",
     description: "为桌面内的生图调试工作区保留共享注册定义和稳定 runtime key，不在这里承接实际生成逻辑。",
     supportedAccessPoints: ["desktop.image_generation_studio"],
     bindingSchema: imageGenerationBindingSchema,
     runtimeKey: "image_generation",
-    enabled: true,
-  },
-  {
-    type: "computer_use",
-    name: "Computer Use",
-    description:
-      "为桌面内的浏览器任务工作台保留共享注册定义和稳定 runtime key，不在这里承接实际浏览器执行逻辑。",
-    supportedAccessPoints: ["desktop.computer_use_studio"],
-    bindingSchema: computerUseBindingSchema,
-    runtimeKey: "computer_use",
     enabled: true,
   },
   {
@@ -364,51 +299,6 @@ const reconcileSeededDefinitions = () => {
   }
 };
 
-const migrateFromLegacyMicroAppsTable = () => {
-  const sqlite = getSqlite();
-  const hasLegacyTable = sqlite
-    .prepare(
-      "SELECT name FROM sqlite_master WHERE type='table' AND name='micro_apps'",
-    )
-    .get();
-  if (!hasLegacyTable) {
-    return;
-  }
-
-  const existing = getDb().select().from(microApps).all();
-  if (existing.length > 0) {
-    return;
-  }
-
-  const legacyRows = sqlite
-    .prepare(
-      "SELECT type, name, enabled FROM micro_apps ORDER BY created_at ASC",
-    )
-    .all() as Array<{ type: string; name: string; enabled: number }>;
-
-  const legacyKnowledgeQuery = legacyRows.find((item) => item.type === "knowledge_query");
-  if (!legacyKnowledgeQuery) {
-    return;
-  }
-
-  getDb()
-    .insert(microApps)
-      .values({
-        type: "knowledge_query",
-        name:
-          normalizeText(legacyKnowledgeQuery.name) ||
-          defaultDefinitionSeeds[0].name,
-        description: defaultDefinitionSeeds[0].description,
-        supportedAccessPointsJson: JSON.stringify(
-          defaultDefinitionSeeds[0].supportedAccessPoints,
-        ),
-        bindingSchemaJson: JSON.stringify(defaultDefinitionSeeds[0].bindingSchema),
-        runtimeKey: defaultDefinitionSeeds[0].runtimeKey,
-        enabled: Boolean(legacyKnowledgeQuery.enabled),
-      })
-    .run();
-};
-
 const supportedTypes = new Set<string>(defaultDefinitionSeeds.map((definition) => definition.type));
 
 const toRecord = (row: typeof microApps.$inferSelect): MicroAppRecord => ({
@@ -433,7 +323,6 @@ const toRecord = (row: typeof microApps.$inferSelect): MicroAppRecord => ({
 export const microAppsRepository = {
   initialize() {
     ensureTable();
-    migrateFromLegacyMicroAppsTable();
     seedDefaults();
     reconcileSeededDefinitions();
   },

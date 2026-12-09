@@ -24,41 +24,24 @@ related:
 
 Mira 当前的 Tool 系统不是一张固定的“四类工具清单”，也不是由 Harness 猜测任务阶段后只给 Planner 几个工具。
 
-更准确的运行关系是：
+当前默认 Durable 路径的运行关系（AGT-098）：
 
 ```text
-built-in registry + dynamic capability registration
-  -> public-surface classification
-  -> explicit availability gates
-  -> Tool Exposure
-       Harness authority+readiness envelope 全部进入 compact metadata catalog
-       <= 20：catalog 足够小，无需 Tool Search；仍按 exact / structural / lexical 做确定性 selection（genuine ambiguity 才一次 semantic）
-       > 20：Progressive Resolution 按 exact / structural / lexical（genuine ambiguity 才一次 semantic）排序
-  -> 仅被选中 capability 的 Tool 披露 full schema 进入 Planner exposure
-       每披露一个新 schema 消耗 1 步 Progressive Resolution budget（默认 8）
-       metadata-only Tool 保持 discoverable，但尚不可作为 concrete invocation
-  -> Main Planner 看到 scoped compact metadata + 已披露 schema
-       schema Tool 可直接提出 concrete use_tool
-       metadata-only Tool 可用精确 toolId 请求 schema detail；该请求不执行 Tool
-  -> metadata-only detail request 由 Agent Runtime 在 Normalize 前拦截
-       重新核对 registry / authority / readiness
-       只披露该 Tool schema，首次披露消耗 1 步 budget，然后 bounded replan
-       不创建 pendingToolCall，不进入 Policy / Approval / Harness Invocation
-  -> Main Planner 用已披露 schema 重新提出 concrete tool + args
-  -> Normalize 冻结 pendingToolCall
-  -> Policy / Approval
-  -> Harness Invocation
-  -> pending tool result / retrieval result
-  -> Evidence
+Registry / public surface / readiness / Agent Access
+  -> Mira scoped authority envelope
+  -> Pi native environment / capabilities / skills sections
+  -> Pi Registry: initial tools + deferred tools
+  -> Pi tool_search / modelTools (按需加载完整 schema)
+  -> Pi ToolTask / 参数校验 / 精确授权 / Harness Invocation / 原生 ToolResult
 ```
 
-Harness 是 concrete tool 的控制平面，不是 Planner、SubAgent 编排器或最终回答器。
+Main 与 Child 共用原生能力投影，工具搜索不另设披露预算、不调用旧排序器；现有整体任务预算及权限边界不变。用户显式选择工具包仅作为 Main 的模型偏好。旧 Planner 的候选匹配、Schema promotion、重复披露预算与节点执行器已经退役，不是可选执行路径。Harness 仍是真实工具控制平面，不拥有智能体循环或完成判断。
 
 ## 2. Registry 与 Public Surface 必须分开
 
 `server/src/harness/runtime.ts` 注册当前可执行内置能力。历史 Evidence 可以继续读取旧 summary，但不会为了旧调用保留第二套 File Mutation runtime。
 
-**注册存在不等于 Planner 可见。**
+**注册存在不等于当前 Pi Agent 可见。**
 
 Universal Read 当前只存在 canonical `read / list / glob / grep` executable surface，不保留第二套兼容 Tool、隐藏 Tool 或 Evidence 解释路径。旧本地 mutation id 的处理另按各自合同治理。
 
@@ -174,7 +157,7 @@ compound facade
 `tools_list` / Tool Lab 可以查看两种 facade 以便验收；Main Agent 不会同时拿到两套重叠入口。
 当前 model adapter 对 patch-friendly GPT/Codex family materialize `apply_patch`，其他模型保持
 `write / edit / delete / move`。无论 facade 如何选择，唯一执行权都落在
-`server/src/mcp/file-mutation/` 的 File Mutation Runtime，不存在第二套本地写 runtime。
+`server/src/tools/file-mutation/` 的 File Mutation Runtime，不存在第二套本地写 runtime。
 
 ### `write`
 
@@ -394,7 +377,7 @@ github_actions
 不得重新拆成几十个 GitHub 原子工具，也不得绕过 installation repository scope。
 
 **跨端 Schema 兼容债（2026-11-23 实测）：**
-四个 GitHub 工具在 `server/src/mcp/tools/github-domain.schemas.ts` 的
+四个 GitHub 工具在 `server/src/tools/native/github-domain.schemas.ts` 的
 顶层采用 `oneOf`，各分支均为 `type: "object"`，但根节点未显式声明
 `type`。这种 JSON Schema 在语义上可以成立；然而
 `server/src/services/remote-tool-gateway.service.ts` 原样导出
@@ -469,157 +452,23 @@ cutover。完整合同见
 与
 [`remote-access/remote-thread-workspace-v1.md`](remote-access/remote-thread-workspace-v1.md)。
 
-## 10. WenShu / Skill-private Runtime 不属于普通 Tool Exposure
+## 10. Office 与 Skill
 
-Office document / PDF / presentation / spreadsheet runtime 当前可以由 WenShu / Skill execution profile 使用，但：
+现行 Office document / PDF / presentation / spreadsheet 由 Harness 注册并依据 managed runtime pack、readiness 与实际 Agent Access 提供。旧 Skill-private 执行 adapter 已退役。标准 Skill 的声明或内容不自动授予工具、权限或运行时可用性。
 
-- 不恢复成 Main Planner 的普通全局工具；
-- 不参与 Main Tool Exposure ranking；
-- readiness 由 managed binding / runtime pack 真实解析；
-- approval 与 workspace 仍必须由 Parent 治理；
-- Skill 声明不等于 Runtime ready。
+## 11. 工具披露
 
-SkillContext 也不会扩大 Main Planner 的 canonical Tool Exposure。
+Main/Child 共用 `agent/durable-runtime/capability-projection.ts`：先以 registry、公有 surface、实际 readiness 和账号权限形成范围，Pi Registry 管理 initial/deferred tools 与 tool_search。用户选择的工具包只作为 Main 的 Section 偏好，不更改授权或强制执行。普通 Tool Search 不执行工具、不另设披露预算。旧 embedding 排序与 Planner schema detail/replan 不再参与原生运行。
 
-## 11. Tool Exposure 当前规则
+## 12. Concrete Invocation 与审批
 
-先做 public-surface classification 与 explicit availability gate，再做上下文预算。
+原生 `ToolTask` 通过 `durable-runtime/invocation.ts` 的实际参数校验、冻结及授权，调用现有 Harness。`approval-gate.ts` 的原生 memo/signal 关联真实账号、线程、Run、native call、冻结调用 ID 与 inputHash，向 Harness 授予此次调用的 `toolId + args inputHash`。权限与 readiness 在执行前按当前事实重新核对；参数变化不能复用旧批准。不改变工作区、安全边界或外部副作用规则。capability、tool group、Skill、模型偏好都不是授权。`delegate_task` 为原生委派协议，其 Child 工具仍使用上述调用链。
 
-```text
-public eligible tools <= 20
-  -> 全部暴露
-  -> 不运行 embedding / rerank
-  -> caller topK / maxTools / minScore 不得缩小
+## 13. Result、Artifact、Trace 与 Evidence
 
-public eligible tools > 20
-  -> embedding recall
-  -> rerank
-  -> toolId 去重
-  -> 暴露前 20
-```
+Harness 提供 invocation lifecycle、真实结构化结果、bounded llmContent、truncation、artifacts、trace 和错误事实。调用 completed 与工具 isError 分离；原生 ToolResult、Activity 与 Child 交接如实表达结果，不以旧失败分类器决定整个任务结束。结构化错误 code、retryable、suggestedAction 是工具回执而非宿主决定。图片通过现行 `native-images.ts` 验证后进入原生结果；历史证据不代替实际图片。现行保护和未确认副作用核对见 `AGENT_CURRENT_TRUTH.md`。产物最终交付需真实产品验收，不用登记 helper 单测替代。
 
-当前没有：
-
-- `minScore` 淘汰；
-- 核心工具固定名额；
-- Browser-only exposure；
-- Terminal-needed heuristic；
-- task phase semantic censorship。
-
-ranking infrastructure 失败时，按 registry 顺序确定性暴露前 20。
-
-### 用户选择的工具包
-
-`requestedToolGroupIds` 当前只：
-
-- 为 ranking query 增加偏好；
-- 投影 available / unavailable 状态；
-- 写入 trace。
-
-它不会直接扩大、缩小或替换 Tool Exposure，也不会成为 invocation。
-
-## 12. Concrete Invocation 合同
-
-普通 Main Agent concrete invocation 必须经过：
-
-在这条 invocation 链之前有一个严格分界：如果 Planner 选择的是当前仅有 compact metadata、尚未披露 schema 的 Tool，这个 `use_tool` 只被解释为 **schema detail request**。Agent Runtime 会在 Normalize 之前拦截它，核对当前 authority/readiness，按 Progressive Resolution budget 披露该 exact Tool 的 schema，并要求 Planner bounded replan。这个请求本身不会被冻结为 `pendingToolCall`，不会进入 Policy / Approval，也不会执行 Tool。
-
-真正执行时：
-
-1. Planner 输出已经披露 schema 的 `toolId + args`；
-2. Normalize 归一化 workspace 参数；
-3. schema validation；
-4. 冻结 `pendingToolCall`；
-5. 计算 SHA-256 `inputHash`；
-6. Policy 读取 frozen definition 与 frozen call；
-7. Harness 再次 schema validation；
-8. Tool 只执行与 Policy 一致的 invocation；
-9. invocation 事件、artifact、result 与 trace 被持久化；
-10. ToolNode 产生 pending execution / retrieval；
-11. Evidence 统一累计。
-
-以下对象都不能直接执行：
-
-- capability match；
-- ranking result；
-- preferredToolId；
-- selectedToolId；
-- UI 选中状态；
-- tool group；
-- Skill match。
-
-`delegate_task` 也不是普通 Harness Tool；它属于 Agent Runtime 的委派协议。
-
-## 13. Approval 当前真相与已知漂移
-
-### Settled exact-invocation 目标
-
-Agent 当前合同要求审批与 frozen invocation / checkpoint 对齐，文档长期口径使用：
-
-```text
-toolId + toolCallId + inputHash
-```
-
-参数、命令、cwd、env、timeout 或目标资源变化后必须重新审批。
-
-### 当前代码实际匹配
-
-截至 2026-07-30，核心 `ApprovedInvocation` 实际只包含并匹配：
-
-```text
-toolId + inputHash
-```
-
-当前实现同时具备：
-
-- pending approval request 保存 `toolCallId`；
-- frozen `pendingToolCall` 保存 `toolCallId`；
-- `inputHash` 覆盖完整归一化 args；
-- ToolNode 在执行尝试后一次性消费匹配批准。
-
-但 `toolCallId` 还没有进入 core approval grant match。
-
-判断：这是 **settled contract 与当前实现之间的审批身份漂移**。本轮只记录，不修改 Runtime，也不得把二元匹配悄悄包装成新合同。
-
-### 动态审批
-
-`requiresApproval` metadata 不是唯一来源：
-
-- GitHub 远程写操作；
-- 其他 operation-specific runtime requirement；
-
-可以在具体 invocation 中提出额外审批。
-
-因此不能简单写成“network 一律审批”或“metadata false 就永远不审批”。
-
-## 14. Result、Artifact、Trace 与 Evidence
-
-Harness invocation 统一产生：
-
-- start / progress / artifact / result / error / finish event；
-- invocation status；
-- input hash；
-- structured result；
-- bounded `llmContent`；
-- truncation metadata；
-- trace spans；
-- artifacts。
-
-`executeHarnessInvocation(...)` 只在 completed invocation 上生成 LLM projection。
-
-Tool result 不是自动的用户答案：
-
-```text
-Harness result
-  -> ToolNode pending execution / retrieval
-  -> Evidence
-  -> Planner acceptance / completion decision
-  -> Generate
-```
-
-知识库检索走 retrieval Evidence；普通工具、GitHub、Browser、External MCP 等走 tool execution Evidence。
-
-## 15. 当前明确没有
+## 14. 当前明确没有
 
 当前不能这样描述 Tool 系统：
 
@@ -635,7 +484,7 @@ Harness result
 - `delegate_task` 是 Harness Tool；
 - Skill-private Runtime 是第二个 Harness。
 
-## 16. 文档引用顺序
+## 15. 文档引用顺序
 
 Tool 相关说明按以下优先级判断：
 

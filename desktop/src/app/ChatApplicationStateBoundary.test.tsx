@@ -71,6 +71,10 @@ const createWorkspaceRouter = () =>
           { path: "/settings/general", element: <CurrentRoute /> },
           { path: "/forge", element: <CurrentRoute /> },
           { path: "/extensions/capabilities", element: <CurrentRoute /> },
+          { path: "/mobile-access/cloud-account", element: <CurrentRoute /> },
+          { path: "/mobile-access/remote-access", element: <CurrentRoute /> },
+          { path: "/help/about", element: <CurrentRoute /> },
+          { path: "/help/development/logs", element: <CurrentRoute /> },
         ],
       },
     ],
@@ -108,6 +112,12 @@ test("keeps the application chat state boundary mounted across workspace routes"
   expect(screen.getByText("/extensions/capabilities")).toBeInTheDocument();
   expect(boundaryState).toMatchObject({ mounts: 1, unmounts: 0 });
 
+  for (const path of ["/mobile-access/cloud-account", "/mobile-access/remote-access", "/help/about", "/help/development/logs"]) {
+    await act(() => router.navigate(path));
+    expect(screen.getByText(path)).toBeInTheDocument();
+    expect(boundaryState).toMatchObject({ mounts: 1, unmounts: 0 });
+  }
+
   await act(() => router.navigate("/chat"));
 
   expect(screen.getByText("/chat")).toBeInTheDocument();
@@ -138,14 +148,19 @@ test("production routes place home, chat, and settings below one application sta
     .toEqual([
       "index",
       "forge",
-      "remote-access",
-      "cloud-account",
-      "knowledge-base",
-      "evaluation",
-      "about",
+      "mobile-access",
+      "atlas",
+      "help",
       "extensions",
-      "development",
       "chat",
       "settings",
     ]);
+  const mobileAccessRoute = applicationStateRoute?.children?.find(
+    (route) => route.path === "mobile-access",
+  );
+  expect(mobileAccessRoute?.children?.map((route) => route.path ?? "index"))
+    .toEqual(["index", "cloud-account", "remote-access"]);
+  const helpRoute = applicationStateRoute?.children?.find(route => route.path === "help");
+  expect(helpRoute?.children?.map(route => route.path ?? "index"))
+    .toEqual(["index", "about", "development"]);
 });

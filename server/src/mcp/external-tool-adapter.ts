@@ -1,5 +1,5 @@
 import { createMcpToolName } from "@earendil-works/pi-mcp";
-import type { ToolDefinition } from "./core/definitions.js";
+import type { ToolDefinition } from "../tools/core/definitions.js";
 
 /**
  * Kind of MCP protocol surface a projected record belongs to. Today only the

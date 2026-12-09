@@ -11,9 +11,10 @@ import { createModels } from "pi-ai-durable";
 import { fauxProvider, fauxToolCall, fauxAssistantMessage, fauxText, fauxThinking } from "pi-ai-durable/providers/faux";
 import { clearHarnessRegistry, registerTool } from "@/harness/registry";
 import { clearHarnessInvocations } from "@/harness/invocations";
-import { readTool } from "@/mcp/tools/read.tool";
-import { listTool } from "@/mcp/tools/list.tool";
-import { editTool } from "@/mcp/tools/edit.tool";
+import { grepTool } from "@/tools/native/grep.tool";
+import { readTool } from "@/tools/native/read.tool";
+import { listTool } from "@/tools/native/list.tool";
+import { editTool } from "@/tools/native/edit.tool";
 import { initializeAuthDatabase } from "@/db/auth.db";
 import { initializeModelConfigDatabase } from "@/db/model-config.db";
 import { initializeKnowledgeBaseDatabase } from "@/db/knowledge-base.db";
@@ -21,13 +22,14 @@ import { initializeRoleDatabase } from "@/db/role.db";
 import { initializeThreadDatabase } from "@/db/thread.db";
 import { resetDatabaseClients, getSqlite } from "@/db";
 import { agentRunRepository } from "@/db/repositories/agent-run.repository";
+import { agentBudgetRepository } from "@/db/repositories/agent-budget.repository";
 import { threadService } from "@/services/thread.service";
 import { createTimestampedTestArtifactPath } from "@/test-support/artifacts";
 import { agentRunStore, configureAgentRunPersistence } from "../run-store";
 import { startAgentRunControlLease, finishAgentRunControl, cancelAgentRunExecution } from "../run-control";
-import { createAgentGoal } from "../nodes/goal-plan";
+import { createAgentGoal } from "../run-goal";
 import { openPreparedDurableMain } from "./candidate";
-import type { NativeLoopConnection } from "../native-loop/engine";
+import type { Model } from "pi-ai-durable";
 import { openDurableCandidate } from "./session";
 import { discoverNativeSkills } from "./skill";
 import { readScopedSkill } from "@/skills/native-read";
@@ -39,7 +41,7 @@ import { registerToolRuntimeReadiness, unregisterToolRuntimeReadiness } from "@/
 
 let root: string;
 const priorDb = process.env.DATABASE_URL;
-const tools = [readTool, listTool, editTool];
+const tools = [readTool, listTool, editTool, grepTool];
 const marker = "MIRA-078-FIXTURE";
 beforeEach(() => {
   root = createTimestampedTestArtifactPath("durable", "governance");
@@ -91,7 +93,7 @@ async function fixture(view:AgentToolExposureState, parentResponses:Responses, c
   main.setResponses(parentResponses);child.setResponses(childResponses);
   const model={provider:"fixture-llm",modelId:main.getModel().id};
   const childModel={provider:"fixture-agentTask",modelId:child.getModel().id};
-  const sourceModel={...main.getModel(),api:"openai-completions",input:vision?["text","image"]:["text"]} as NativeLoopConnection["model"];
+  const sourceModel={...main.getModel(),api:"openai-completions",input:vision?["text","image"]:["text"]} as Model<"openai-completions">;
   const messages=[{role:"user" as const,content:"PRIVATE-PARENT-HISTORY"},{role:"assistant" as const,content:"Understood."},{role:"user" as const,content:skillQuery??"Delegate a bounded workspace task."}];
   const thread=threadService.createThread({userId:1,title:"Native child fixture"});
   const goal=createAgentGoal(messages.at(-1)!.content);
@@ -131,6 +133,11 @@ test("formal candidate delegates native owned Child, isolated model/scope and co
   ],[
     ctx=>{
       expect(JSON.stringify(ctx.messages)).not.toContain("PRIVATE-PARENT-HISTORY");
+      const sections=Object.assign({},...ctx.messages.filter(m=>m.role==="system").map(m=>m.sections??{}));
+      expect(sections.environment).toContain(`Workspace root: ${root}`);
+      expect(sections.capabilities).toContain("Workspace Lookup");
+      expect(sections.capabilities).not.toContain("Workspace Edit");
+      expect(sections.capabilities).not.toContain("tool_search");
       expect(ctx.messages.flatMap(m=>m.role==="system"?m.toolsAdded??[]:[]).map(t=>t.name)).toEqual(["read"]);
       return turn(call("child-read","read",{path:"note.txt"}));
     },
@@ -814,17 +821,20 @@ test("candidate chat SSE survives detach, native approval and terminal history r
   child.setResponses([()=>{calls++;return turn(call("edit-child","edit",editArgs));},()=>{calls++;return fauxAssistantMessage("Edited.");}]);
   const model={provider:"transport-main",modelId:main.getModel().id};
   const childModel={provider:"transport-child",modelId:child.getModel().id};
-  const sourceModel={...main.getModel(),api:"openai-completions",input:["text"]} as NativeLoopConnection["model"];
+  const sourceModel={...main.getModel(),api:"openai-completions",input:["text"]} as Model<"openai-completions">;
   const thread=threadService.createThread({userId:1,title:"Candidate transport"});
   const messages=[{role:"user" as const,content:"Edit the note."}];
   threadService.createMessage(thread.id,1,{id:"transport-user",role:"user",content:messages[0].content,parts:[{type:"text",text:messages[0].content}]});
+  agentBudgetRepository.update(1,{maxRequests:12,maxWallSeconds:120});
   const started=startDurableChat({threadId:thread.id,userId:1,assistantMessageId:"transport-assistant",parentId:"transport-user",goalText:messages[0].content,runtimeInput:{messages,workspaceRoot:root}},
     (input,options)=>{
       expect(options.maxTurns).toBe(256);
-      expect(options.budget).toEqual({maxRequests:256,maxWallMs:300_000});
+      expect(options.budget).toEqual({maxRequests:12,maxWallMs:120_000});
       return openPreparedDurableMain(input,{...options,storageRoot:path.join(root,"durable-transport"),skills:false},
         {models,model,sourceModel,childModel},async()=>({toolExposure:exposure(["edit"],["edit"])}));
     });
+  expect(agentRunRepository.get(started.run.id)?.runtimeInput?.durableBudget).toEqual({maxRequests:12,maxWallMs:120_000});
+  agentBudgetRepository.update(1,{maxRequests:1,maxWallSeconds:1});
   const frames:DurablePublicFrame[]=[];
   const capture=(chunk:Buffer|string)=>{
     for(const line of String(chunk).split("\n")){
@@ -903,7 +913,7 @@ test("persisted unsettled Durable ownership survives an empty in-memory driver t
   expect(agentRunRepository.get(old.id)?.status).toBe("waiting_approval");
 });
 
-test("recover an original parked native Submission through chat adapter, never submit a new turn",async()=>{
+test.each([true,false])("recover original parked native Submission with frozen budget (snapshot=%s), never submit a new turn",async(hasSnapshot)=>{
   const {recoverDurableChat,attachDurableChat,readDurableChatRun,decideDurableChat,cancelDurableChat}=await import("./chat-transport");
   const main=fauxProvider({provider:"recover-main"}),child=fauxProvider({provider:"recover-child"});
   const models=createModels();models.setProvider(main.provider);models.setProvider(child.provider);
@@ -912,18 +922,19 @@ test("recover an original parked native Submission through chat adapter, never s
   child.setResponses([()=>{calls++;return turn(call("child-edit","edit",editArgs));},()=>{calls++;return fauxAssistantMessage("Edited.");}]);
   const binding={models,model:{provider:"recover-main",modelId:main.getModel().id},
     childModel:{provider:"recover-child",modelId:child.getModel().id},
-    sourceModel:{...main.getModel(),api:"openai-completions",input:["text"]} as NativeLoopConnection["model"]};
+    sourceModel:{...main.getModel(),api:"openai-completions",input:["text"]} as Model<"openai-completions">};
   const thread=threadService.createThread({userId:1,title:"Restart recovery"});
   const messages=[{role:"user" as const,content:"Edit note"}];
   threadService.createMessage(thread.id,1,{id:"recover-user",role:"user",content:messages[0].content,parts:[{type:"text",text:messages[0].content}]});
-  const run=agentRunStore.create({threadId:thread.id,userId:1,goal:createAgentGoal(messages[0].content),assistantMessageId:"recover-assistant",assistantParentId:"recover-user",runtimeInput:{messages,workspaceRoot:root,durableCandidate:true}});
+  const frozenBudget=hasSnapshot?{maxRequests:20,maxWallMs:120_000}:{maxRequests:256,maxWallMs:300_000};
+  const run=agentRunStore.create({threadId:thread.id,userId:1,goal:createAgentGoal(messages[0].content),assistantMessageId:"recover-assistant",assistantParentId:"recover-user",runtimeInput:{messages,workspaceRoot:root,durableCandidate:true,...(hasSnapshot?{durableBudget:frozenBudget}:{})}});
   agentRunStore.update(run.id,{status:"running"});
   const lease=startAgentRunControlLease(run.id);
   const open=(input:Parameters<typeof openPreparedDurableMain>[0],options:Parameters<typeof openPreparedDurableMain>[1])=>openPreparedDurableMain(input,
     {...options,storageRoot:path.join(root,"recover-native"),skills:false},binding,async()=>({toolExposure:exposure(["edit"],["edit"])}));
   const frames:DurablePublicFrame[]=[];
   const handle=await open({...run.runtimeInput!,runId:run.id,goal:run.goal,userId:1,threadId:thread.id,runControlLeaseId:lease.leaseId},
-    {storageRoot:path.join(root,"recover-native"),maxTurns:256,approval:"start",child:true,skills:false,budget:{maxRequests:256,maxWallMs:300_000},onPublicEvent:f=>frames.push(f)});
+    {storageRoot:path.join(root,"recover-native"),maxTurns:256,approval:"start",child:true,skills:false,budget:frozenBudget,onPublicEvent:f=>frames.push(f)});
   let stream:ReturnType<typeof attachDurableChat>|undefined;
   let closed=false;
   try{
@@ -937,6 +948,7 @@ test("recover an original parked native Submission through chat adapter, never s
     threadService.createMessage(thread.id,1,{id:"recover-assistant",parentId:"recover-user",role:"assistant",content:"Preparing. ",parts,
       metadata:{lineage:{parentId:"recover-user"},agent:{runtime:"durable",runId:run.id,status:"waiting_approval"}}});
     await handle.close();closed=true;finishAgentRunControl(run.id,lease.leaseId);agentRunStore.clear();
+    agentBudgetRepository.update(1,{maxRequests:1,maxWallSeconds:1});
     const persisted=agentRunRepository.get(run.id)!;
     const before=threadService.getMessageById("recover-assistant",1);
     expect(()=>attachDurableChat(persisted,1)).toThrow();
@@ -947,6 +959,7 @@ test("recover an original parked native Submission through chat adapter, never s
     let resumedId:number|undefined;
     stream=await recoverDurableChat(persisted,1,async(input,options)=>{
       expect(options.approval).toBe("resume");
+      expect(options.budget).toEqual(frozenBudget);
       const reopened=await open(input,options);resumedId=reopened.submissionId;expect((await reopened.pending()).map(p=>p.identity.approvalId)).toEqual([pending.approval.id]);return reopened;
     });
     expect(resumedId).toBe(original);
@@ -988,7 +1001,7 @@ test.each([false,true])("recovery proves native pre-admission absence; observed 
   const models=createModels();models.setProvider(main.provider);models.setProvider(child.provider);
   const binding={models,model:{provider:"unadmitted-main",modelId:main.getModel().id},
     childModel:{provider:"unadmitted-child",modelId:child.getModel().id},
-    sourceModel:{...main.getModel(),api:"openai-completions",input:["text"]} as NativeLoopConnection["model"]};
+    sourceModel:{...main.getModel(),api:"openai-completions",input:["text"]} as Model<"openai-completions">};
   const thread=threadService.createThread({userId:1,title:"Interrupted admission"});
   const messages=[{role:"user" as const,content:"Inspect"}];
   threadService.createMessage(thread.id,1,{id:"unadmitted-user",role:"user",content:"Inspect",parts:[{type:"text",text:"Inspect"}]});
@@ -1085,7 +1098,7 @@ test.each(["prepare-failure","cancel","settlement-write-failure"] as const)("nat
   const models=createModels();models.setProvider(main.provider);models.setProvider(child.provider);
   main.setResponses([fauxAssistantMessage("Only answer.")]);
   const binding={models,model:{provider:"boundary-main",modelId:main.getModel().id},childModel:{provider:"boundary-child",modelId:child.getModel().id},
-    sourceModel:{...main.getModel(),api:"openai-completions",input:["text"]} as NativeLoopConnection["model"]};
+    sourceModel:{...main.getModel(),api:"openai-completions",input:["text"]} as Model<"openai-completions">};
   const thread=threadService.createThread({userId:1,title:"Boundary "+mode});
   const messages=[{role:"user" as const,content:"Inspect"}];
   threadService.createMessage(thread.id,1,{id:"boundary-user",role:"user",content:"Inspect",parts:[{type:"text",text:"Inspect"}]});
@@ -1209,4 +1222,126 @@ test.each([false,true])("Child sees actual image; Main image transfer is explici
     expect(m?.role).toBe("toolResult");
     if(m?.role==="toolResult")expect(m.content.some(b=>b.type==="image")).toBe(includeImageEvidence);
   }finally{await f.handle.close();finishAgentRunControl(f.owner.id,f.lease.leaseId);}
+},20000);
+
+test("Host budget settings constrain actual Main and Child calls and prevent a final over-budget write",async()=>{
+  const {startDurableChat}=await import("./chat-transport");
+  const prior=process.env.MIRA_AGENT_RUNTIME;process.env.MIRA_AGENT_RUNTIME="durable";
+  const main=fauxProvider({provider:"settings-main"}),child=fauxProvider({provider:"settings-child"});
+  const models=createModels();models.setProvider(main.provider);models.setProvider(child.provider);
+  main.setResponses([turn(call("parent","delegate_task",{goal:"Edit note",acceptanceCriteria:["Exact edit"]}))]);
+  child.setResponses([turn(call("child-edit","edit",editArgs))]);
+  const binding={models,model:{provider:"settings-main",modelId:main.getModel().id},childModel:{provider:"settings-child",modelId:child.getModel().id},
+    sourceModel:{...main.getModel(),api:"openai-completions",input:["text"]} as Model<"openai-completions">};
+  const thread=threadService.createThread({userId:1,title:"Budget settings"});
+  const messages=[{role:"user" as const,content:"Edit note"}];
+  threadService.createMessage(thread.id,1,{id:"budget-user",role:"user",content:"Edit note",parts:[{type:"text",text:"Edit note"}]});
+  agentBudgetRepository.update(1,{maxRequests:2,maxWallSeconds:60});
+  const started=startDurableChat({threadId:thread.id,userId:1,assistantMessageId:"budget-assistant",parentId:"budget-user",goalText:"Edit note",runtimeInput:{messages,workspaceRoot:root}},(input,options)=>{
+    expect(options.budget).toEqual({maxRequests:2,maxWallMs:60_000});
+    return openPreparedDurableMain(input,{...options,storageRoot:path.join(root,"settings-native"),skills:false},binding,async()=>({toolExposure:exposure(["edit"],["edit"])}));
+  });
+  try {
+    const chunks:string[]=[];
+    started.stream.on("data",chunk=>chunks.push(String(chunk)));
+    await started.settled;
+    expect(main.state.callCount+child.state.callCount).toBe(2);
+    expect(main.state.callCount).toBe(1);
+    expect(child.state.callCount).toBe(1);
+    expect(agentRunRepository.get(started.run.id)?.status).toBe("blocked");
+    expect(chunks.join("")).toContain("budget_exhausted");
+    expect(fs.readFileSync(path.join(root,"note.txt"),"utf8")).toBe(marker);
+  } finally {
+    started.stream.destroy();
+    if(prior===undefined)delete process.env.MIRA_AGENT_RUNTIME;else process.env.MIRA_AGENT_RUNTIME=prior;
+  }
+},20000);
+
+
+test("truncated Child output is incomplete even with successful prior tool evidence", async()=>{
+  const r=await run(exposure(["read"],["read"]),[
+    turn(call("parent-truncated","delegate_task",task)),
+    ctx=>{expect(JSON.stringify(ctx.messages)).toContain("output limit");return fauxAssistantMessage("Child did not finish; I can still report that the note was read.");},
+  ],[
+    turn(call("child-read","read",{path:"note.txt"})),
+    fauxAssistantMessage("Partial Child report",{stopReason:"length"}),
+  ]);
+  expect(r.result.status).toBe("answered");
+  expect(results(r.result.entries)[0]).toMatchObject({isError:true,details:{status:"incomplete",reason:"output_limit",evidence:[{nativeCallId:"child-read",toolId:"read"}]}});
+  expect(results(r.childEntries[0])[0]).toMatchObject({isError:false,toolName:"read"});
+},20000);
+
+
+test("chat transport persists and replays native length outcome and partial text without another generation",async()=>{
+  const {startDurableChat,attachDurableChat}=await import("./chat-transport");
+  const prior=process.env.MIRA_AGENT_RUNTIME;
+  process.env.MIRA_AGENT_RUNTIME="durable";
+  const main=fauxProvider({provider:"truncated-transport-main"});
+  const child=fauxProvider({provider:"truncated-transport-child"});
+  const models=createModels();models.setProvider(main.provider);models.setProvider(child.provider);
+  let calls=0;
+  main.setResponses([()=>{calls++;return fauxAssistantMessage([fauxText("Partial output"),call("cut-off","edit",{})],{stopReason:"length"});}]);
+  const model={provider:"truncated-transport-main",modelId:main.getModel().id};
+  const childModel={provider:"truncated-transport-child",modelId:child.getModel().id};
+  const sourceModel={...main.getModel(),api:"openai-completions",input:["text"]} as Model<"openai-completions">;
+  const thread=threadService.createThread({userId:1,title:"Truncated transport fixture"});
+  const messages=[{role:"user" as const,content:"Edit the note."}];
+  threadService.createMessage(thread.id,1,{id:"length-user",role:"user",content:messages[0].content,parts:[{type:"text",text:messages[0].content}]});
+  const started=startDurableChat({threadId:thread.id,userId:1,assistantMessageId:"length-assistant",parentId:"length-user",goalText:messages[0].content,runtimeInput:{messages,workspaceRoot:root}},
+    (input,options)=>openPreparedDurableMain(input,{...options,storageRoot:path.join(root,"length-transport"),skills:false},{models,model,sourceModel,childModel},async()=>({toolExposure:exposure(["edit"],["edit"])})));
+  try {
+    const collect=async(stream:typeof started.stream)=>{
+      let wire="";for await(const chunk of stream)wire+=String(chunk);
+      const packets=wire.split("\n").filter(line=>line.startsWith("data: {")).map(line=>JSON.parse(line.slice(6)));
+      let view=createPublicMessageProjection({userId:1,threadId:thread.id,runId:started.run.id});
+      for(const packet of packets)if(packet.type==="data-durable-public"){
+        const frame=parseDurablePublicFrame(packet.data);expect(frame).not.toBeNull();view=reducePublicFrame(view,frame!);
+      }
+      expect(packets.find(p=>p.type==="finish")?.finishReason).toBe("error");
+      expect(view.connection).toBe("terminal");
+      return publicMessageParts(view,true);
+    };
+    const live=await collect(started.stream);await started.settled;
+    const stored=agentRunRepository.get(started.run.id)!;
+    expect(stored).toMatchObject({status:"failed",terminalReason:"output_limit"});
+    const saved=threadService.getMessageById("length-assistant",1)!;
+    expect(saved.content).toBe("Partial output");
+    expect(saved.parts).toEqual(live);
+    expect(saved.parts).toContainEqual(expect.objectContaining({type:"data",name:"durable-activity",value:expect.objectContaining({kind:"run_outcome",status:"unanswered",reason:"output_limit"})}));
+    expect(await collect(attachDurableChat(stored,1))).toEqual(saved.parts);
+    expect(calls).toBe(1);
+    expect(fs.readFileSync(path.join(root,"note.txt"),"utf8")).toBe(marker);
+  } finally {
+    started.stream.destroy();await started.settled.catch(()=>{});
+    if(prior===undefined)delete process.env.MIRA_AGENT_RUNTIME;else process.env.MIRA_AGENT_RUNTIME=prior;
+  }
+},20000);
+
+
+test("Child corrects a real grep directory argument error, then returns evidence to Main",async()=>{
+  fs.writeFileSync(path.join(root,"pelican-bike.svg"),"<svg><!-- fixture --></svg>");
+  const f=await fixture(exposure(["grep","read"],["grep","read"]),[
+    turn(call("parent-grep","delegate_task",{goal:"Inspect the SVG comment",acceptanceCriteria:["Return actual matching text"]})),
+    ctx=>{expect(JSON.stringify(ctx.messages)).toContain("fixture --");return fauxAssistantMessage("SVG comment checked.");}
+  ],[
+    turn(call("bad-dir","grep",{pattern:"<!--",path:"pelican-bike.svg",literal:true})),
+    ctx=>{expect(JSON.stringify(ctx.messages)).toContain("cwd must be an existing workspace directory");return turn(call("fixed-dir","grep",{pattern:"<!--",path:".",include:"pelican-bike.svg",literal:true}));},
+    ctx=>{expect(JSON.stringify(ctx.messages)).toContain("fixture --");return fauxAssistantMessage("Found SVG comment.");}
+  ],"start");
+  try{
+    const r=await f.handle.wait();expect(r.status).toBe("answered");expect(r.answer).toBe("SVG comment checked.");
+    expect(results(r.entries)[0]).toMatchObject({isError:false,details:{status:"returned",failedCalls:[expect.objectContaining({nativeCallId:"bad-dir"})],evidence:[expect.objectContaining({nativeCallId:"fixed-dir",toolId:"grep"})]}});
+  }finally{await f.handle.close();finishAgentRunControl(f.owner.id,f.lease.leaseId);}
+},20000);
+
+
+test("tool-reported error is not accepted as Child success evidence",async()=>{
+  registerTool({...readTool,execute:()=>({content:[{type:"text",text:"Fixture tool failed to retrieve content."}],isError:true})});
+  const r=await run(exposure(["read"],["read"]),[
+    turn(call("parent-tool-error","delegate_task",task)),
+    fauxAssistantMessage("The Child could not verify the resource.")
+  ],[turn(call("child-tool-error","read",{path:"note.txt"})),fauxAssistantMessage("Resource could not be read.")]);
+  expect(r.result.status).toBe("answered");
+  expect(results(r.childEntries[0])[0]).toMatchObject({isError:true,details:{status:"failed",evidence:{status:"failed"}}});
+  expect(results(r.result.entries)[0]).toMatchObject({isError:true,details:{status:"incomplete",evidence:[],failedCalls:[expect.objectContaining({nativeCallId:"child-tool-error",toolId:"read"})]}});
 },20000);

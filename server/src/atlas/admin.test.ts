@@ -169,6 +169,9 @@ describe("Atlas management HTTP bridge", () => {
     const status = responseData<Record<string, unknown>>(indexResponse);
     expect(status).toMatchObject({ indexTarget: null, activeGeneration: null });
     expect(status).not.toHaveProperty("database.integrity");
+    expect(status).toHaveProperty("database.dbPath", atlasDatabasePath(dir));
+    expect((await app.inject({method:"GET",url:"/atlas/index"})).statusCode).toBe(401);
+    expect((await app.inject({method:"GET",url:"/atlas/index",headers:{authorization:"Bearer "+createAccessToken(user)}})).statusCode).toBe(401);
     expect(status.jobs).toMatchObject({ queued: 0, dispatched: 0, succeeded: 0, failed: 0 });
 
     expect((await app.inject({ method: "DELETE", url: "/atlas/documents/pasted", headers })).statusCode).toBe(200);

@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { MemoryRouter, Route, Routes } from "react-router-dom";
 import { describe, expect, it, vi, beforeEach } from "vitest";
@@ -80,7 +80,7 @@ describe("MicroAppsSettings", () => {
 
     await waitFor(() => {
       expect(
-        screen.getByText("settings.microApps.studioEntries.computerUse.title"),
+        screen.getByTestId("studio-entry-icon-imageGeneration"),
       ).toBeInTheDocument();
     });
 
@@ -111,26 +111,6 @@ describe("MicroAppsSettings", () => {
     expect(
       screen.queryByRole("button", { name: /settings\.microApps\.actions\.refresh/ }),
     ).not.toBeInTheDocument();
-    expect(
-      screen.getByText("settings.microApps.studioEntries.computerUse.description"),
-    ).toBeInTheDocument();
-    expect(screen.getByTestId("studio-entry-icon-computerUse")).toBeInTheDocument();
-    expect(
-      screen.queryByText("settings.microApps.studioEntries.computerUse.badges.runtime"),
-    ).not.toBeInTheDocument();
-    expect(
-      screen.queryByText("settings.microApps.studioEntries.computerUse.badges.focus"),
-    ).not.toBeInTheDocument();
-    expect(
-      screen.getByRole("link", {
-        name: /settings\.microApps\.studioEntries\.computerUse\.actions\.open/,
-      }),
-    ).toHaveAttribute("href", "/settings/micro-apps/computer-use-studio");
-    expect(
-      screen.getByRole("link", {
-        name: /settings\.microApps\.studioEntries\.computerUse\.actions\.open/,
-      }).parentElement,
-    ).toHaveClass("min-h-[132px]");
     expect(screen.queryByTestId("studio-entry-icon-newsHub")).not.toBeInTheDocument();
     expect(screen.queryByTestId("studio-entry-icon-mailCenter")).not.toBeInTheDocument();
     expect(screen.getByTestId("studio-entry-icon-imageGeneration")).toBeInTheDocument();
@@ -155,7 +135,8 @@ describe("MicroAppsSettings", () => {
     expect(screen.getByTestId("studio-entry-capability-officeSuite-skill")).toBeInTheDocument();
     expect(screen.queryByTestId("studio-entry-capability-newsHub-mcp")).not.toBeInTheDocument();
     expect(screen.queryByTestId("studio-entry-capability-mailCenter-mcp")).not.toBeInTheDocument();
-    expect(screen.getByTestId("studio-entry-capability-computerUse-toolkit")).toBeInTheDocument();
+    expect(screen.queryByTestId("studio-entry-icon-computerUse")).not.toBeInTheDocument();
+    expect(screen.queryByTestId("studio-entry-capability-computerUse-toolkit")).not.toBeInTheDocument();
     expect(screen.getByTestId("studio-entry-capability-imageGeneration-basic")).toBeInTheDocument();
     expect(screen.getByTestId("studio-entry-capability-ttsStudio-basic")).toBeInTheDocument();
     expect(screen.queryByTestId("studio-entry-capability-codeGraph-toolkit")).not.toBeInTheDocument();
@@ -247,7 +228,7 @@ describe("MicroAppsSettings", () => {
     expect(screen.queryByTestId("micro-apps-studio-grid")).not.toBeInTheDocument();
   });
 
-  it("renders real micro app cards with the same compact shell style as studio cards", async () => {
+  it("does not expose a stale retired knowledge-query definition", async () => {
     apiMocks.getIntegrationMicroApps.mockResolvedValue({
       microApps: [
         {
@@ -274,47 +255,9 @@ describe("MicroAppsSettings", () => {
       </MemoryRouter>,
     );
 
-    const microAppCard = await screen.findByTestId("micro-app-card-microapp-knowledge-query");
-    expect(microAppCard).toHaveClass("group");
-    expect(microAppCard.firstChild).toHaveClass("border-border");
-    expect(microAppCard.firstChild).toHaveClass("min-h-[132px]");
-    expect(microAppCard.firstChild).toHaveClass("overflow-hidden");
-    expect(
-      screen.getByTestId("micro-app-capability-microapp-knowledge-query-basic"),
-    ).toHaveTextContent("settings.microApps.capabilityTags.basic");
-    expect(screen.queryByText("settings.microApps.labels.enabled")).not.toBeInTheDocument();
-    expect(screen.queryByText("支持接入点")).not.toBeInTheDocument();
-    expect(screen.queryByText("配置字段")).not.toBeInTheDocument();
-    expect(screen.queryByText("settings.microApps.labels.supportsWecomSmartRobot")).not.toBeInTheDocument();
-    expect(screen.queryByText("settings.microApps.labels.boundCount")).not.toBeInTheDocument();
-    expect(screen.queryByText("支持绑定企业微信智能机器人")).not.toBeInTheDocument();
-    expect(screen.queryByText("接入点绑定时动态填写知识库配置")).not.toBeInTheDocument();
+    await screen.findByTestId("micro-apps-studio-grid");
+    expect(screen.queryByTestId("micro-app-card-microapp-knowledge-query")).not.toBeInTheDocument();
   });
 
-  it("navigates to the computer use studio without typing the route manually", async () => {
-    render(
-      <MemoryRouter initialEntries={["/settings/micro-apps"]}>
-        <Routes>
-          <Route path="/settings/micro-apps" element={<MicroAppsSettings />} />
-          <Route
-            path="/settings/micro-apps/computer-use-studio"
-            element={<div data-testid="computer-use-studio-page" />}
-          />
-        </Routes>
-      </MemoryRouter>,
-    );
-
-    const entryLink = await screen.findByRole("link", {
-      name: /settings\.microApps\.studioEntries\.computerUse\.actions\.open/,
-    });
-
-    fireEvent.click(entryLink);
-
-    await waitFor(() => {
-      expect(
-        screen.getByTestId("computer-use-studio-page"),
-      ).toBeInTheDocument();
-    });
-  });
 
 });

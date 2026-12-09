@@ -1,4 +1,4 @@
-import type { ToolDefinition } from "../mcp/core/definitions.js";
+import type { ToolDefinition } from "../tools/core/definitions.js";
 import type { CapabilityDisclosure } from "./capability-view.js";
 import type { CapabilityResolutionPath } from "./candidates-core/capability-resolution.js";
 import type { HarnessCapabilityProfile } from "./profiles/types.js";

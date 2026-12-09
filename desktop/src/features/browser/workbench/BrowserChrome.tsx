@@ -1,7 +1,7 @@
 import { useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import { Bot, UserRound, ArrowLeft, ArrowRight, Ellipsis, ExternalLink, Puzzle, RotateCw, Settings, X } from "lucide-react";
 import { useTranslation } from "react-i18next";
-import { Link, useInRouterContext } from "react-router-dom";
+import { useInRouterContext, useNavigate } from "react-router-dom";
 import { Button, IconButton } from "@/shared/ui/Button";
 import DropdownMenu from "@/shared/ui/DropdownMenu";
 import { openExternalUrl } from "@/shared/platform/desktopRuntime";
@@ -21,14 +21,27 @@ export function BrowserMessage({ children }: { children: React.ReactNode }) {
   );
 }
 
-export function BrowserChrome({ controller, visible, onClearProfile, onRetryTarget }: {
+type BrowserChromeProps = {
   controller: BrowserOccurrenceController;
   visible: boolean;
   onClearProfile?: () => Promise<void>;
   onRetryTarget?: (url?: string) => boolean;
+};
+
+export function BrowserChrome(props: BrowserChromeProps) {
+  const inRouter = useInRouterContext();
+  return inRouter ? <RoutedBrowserChrome {...props} /> : <BrowserChromeContent {...props} />;
+}
+
+function RoutedBrowserChrome(props: BrowserChromeProps) {
+  const navigate = useNavigate();
+  return <BrowserChromeContent {...props} onOpenSettings={() => navigate("/settings/browser")} />;
+}
+
+function BrowserChromeContent({ controller, visible, onClearProfile, onRetryTarget, onOpenSettings }: BrowserChromeProps & {
+  onOpenSettings?: () => void;
 }) {
   const { t } = useTranslation();
-  const inRouter = useInRouterContext();
   const state = useSyncExternalStore(
     controller.subscribe, controller.getSnapshot, controller.getSnapshot,
   );
@@ -168,22 +181,6 @@ export function BrowserChrome({ controller, visible, onClearProfile, onRetryTarg
             }}
           />
         </form>
-        {inRouter && <Link to="/settings/browser" className={MENU_TRIGGER_CLASS}
-          aria-label={t("settings.navigation.browser")} title={t("settings.browser.title")}>
-          <Settings className="h-4 w-4" aria-hidden="true" />
-        </Link>}
-        <DropdownMenu
-          align="end" sideOffset={6}
-          trigger={<button type="button" className={MENU_TRIGGER_CLASS}
-            aria-label={t(key + ".extensions")} title={t(key + ".extensions")}>
-            <Puzzle className="h-4 w-4" aria-hidden="true" />
-          </button>}
-          items={[
-            { id: "extensions-unavailable", label: t(key + ".extensionsUnavailable"), disabled: true },
-            { id: "manage-extensions", label: t(key + ".manageExtensions"), disabled: true, trailingText: t(key + ".comingLater") },
-          ]}
-          onSelect={() => {}}
-        />
         <DropdownMenu
           align="end" sideOffset={6}
           trigger={<button type="button" className={MENU_TRIGGER_CLASS}
@@ -194,9 +191,12 @@ export function BrowserChrome({ controller, visible, onClearProfile, onRetryTarg
             { id: "external", label: t(key + ".external"), leadingIcon: <ExternalLink className="h-4 w-4" />, disabled: !canOpenExternal },
             { id: "profile", label: t(key + ".profile"), title: t(key + ".profileHint"), trailingText: t(key + ".profilePersistent"), disabled: true },
             { id: "clear-profile", label: t(key + ".clearProfile"), disabled: !onClearProfile || clearing || frame.error?.code === "destroyed" },
+            ...(onOpenSettings ? [{ id: "settings", label: t(key + ".settings"), leadingIcon: <Settings className="h-4 w-4" /> }] : []),
+            { id: "manage-extensions", label: t(key + ".manageExtensions"), leadingIcon: <Puzzle className="h-4 w-4" />, title: t(key + ".extensionsUnavailable"), disabled: true, trailingText: t(key + ".comingLater") },
           ]}
           onSelect={(item) => {
             if (item.id === "external") openExternal();
+            if (item.id === "settings") onOpenSettings?.();
             if (item.id === "clear-profile" && onClearProfile && !clearing) {
               setClearError(false);
               setClearing(true);

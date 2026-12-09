@@ -3,23 +3,19 @@ import { BACKGROUND_CONTEXT as ctx, type Context } from "@earendil-works/chord/c
 import { obj, bool } from "@earendil-works/pi-schema";
 import type { JsonValue } from "@earendil-works/chord/json";
 import { getToolImplementation } from "@/harness/registry";
-import { createHarnessEnvironmentSnapshot } from "@/harness/environment";
-import { evaluateInvocationApproval } from "@/mcp/core/permissions";
 import { createInvocationInputHash } from "../approval-fingerprint";
-import { createPendingToolInputHash } from "../nodes/tool-call-normalize";
-import { normalizeAndFreezeToolCall, policyNode } from "../nodes";
-import type { AgentNodeState, EmitAgentExecutionNode } from "../node-runtime";
-import type { AgentApprovalRequest, PendingToolCall } from "../types";
+import type { DurableHostContext } from "./host-context";
+import type { AgentApprovalRequest } from "../types";
 import { agentRunStore } from "../run-store";
 import { GENERIC_TASK_DELEGATE_TOOL_ID } from "../delegation/contract";
-import { executeFrozenNativeAction } from "../native-loop/governed-action";
+import { freezeNativeCall, nativeInvocationPolicy, invokeFrozenNativeCall, type FrozenNativeCall } from "./invocation";
 
 const approvalSignal = defineSignal({ name: "mira.main.approval", version: 1, schema: obj({ allow: bool() }) });
 const memoName = "mira.main.frozen-approval.v1";
 type Boundary = {
   userId: number; threadId: string; runId: string; taskId: TaskId; conversationId: ConversationId;
   nativeCallId: string; rawHash: string; definitionHash: string; workspaceRoot: string | null;
-  frozen: PendingToolCall; approval: AgentApprovalRequest | null;
+  frozen: FrozenNativeCall; approval: AgentApprovalRequest | null;
 };
 export type DurableApprovalIdentity = {
   userId: number; threadId: string; runId: string; taskId: TaskId; conversationId: ConversationId;
@@ -33,15 +29,13 @@ const definitionHash = (name: string) => {
   const binding=d?.source==="external"?externalMcpBindingFingerprint(name):browser?currentChujieProfileBinding():undefined;
   return d && ((d.source!=="external"&&!browser) || binding) && createInvocationInputHash({ id: d.id, source: d.source, domain: d.domain, capabilities: d.capabilities, inputSchema: d.inputSchema,...(binding?{binding}:{}) });
 };
-function freshState(state: AgentNodeState, frozen: PendingToolCall): AgentNodeState {
-  return { ...state, pendingToolCall: frozen, pendingApproval: undefined, approvedInvocations: [], policyDecision: undefined, errorMessage: undefined };
-}
-function validBoundary(b: Boundary, state: AgentNodeState, call: {name:string; id:string; arguments:Record<string,unknown>}, api: {taskId:TaskId;conversationId:ConversationId}) {
+function validBoundary(b: Boundary, state: DurableHostContext, call: {name:string; id:string; arguments:Record<string,unknown>}, api: {taskId:TaskId;conversationId:ConversationId}) {
   return b.userId === state.userId && b.runId === state.runId && b.threadId === state.threadId &&
     b.workspaceRoot === (state.workspaceRoot ?? null) && b.taskId === api.taskId && b.conversationId === api.conversationId &&
     b.nativeCallId === call.id && b.frozen.toolId === call.name && b.rawHash === createInvocationInputHash(call.arguments) &&
     b.definitionHash === definitionHash(call.name) &&
-    b.frozen.inputHash === createPendingToolInputHash({toolId: b.frozen.toolId, args: b.frozen.args, source: b.frozen.source}) &&
+    (b.frozen.source === "native" || b.frozen.source === "planner") &&
+    b.frozen.inputHash === createInvocationInputHash({toolId: b.frozen.toolId, args: b.frozen.args, source: b.frozen.source}) &&
     (!b.approval || (b.approval.runId === b.runId && b.approval.toolCallId === b.frozen.id && b.approval.toolId === b.frozen.toolId &&
       b.approval.inputHash === b.frozen.inputHash && !!b.approval.input &&
       createInvocationInputHash(b.approval.input) === createInvocationInputHash(b.frozen.args)));
@@ -52,32 +46,21 @@ function identity(b: Boundary): DurableApprovalIdentity {
     nativeCallId:b.nativeCallId, approvalId:b.approval.id, frozenCallId:b.frozen.id, toolId:b.frozen.toolId,inputHash:b.frozen.inputHash};
 }
 const key = (b: Boundary) => createInvocationInputHash(identity(b));
-async function policy(state: AgentNodeState, frozen: PendingToolCall, emit?: EmitAgentExecutionNode) {
-  const s = freshState(state, frozen);
-  Object.assign(s, await policyNode(s, emit));
-  const tool = getToolImplementation(frozen.toolId);
-  if (!tool || !["allow", "require_approval"].includes(s.policyDecision?.type ?? "") || s.errorMessage) return {deny:true, approval:null};
-  const environment = state.workspaceRoot ? createHarnessEnvironmentSnapshot({workspace:{rootPath:state.workspaceRoot,source:"selected"}}) : undefined;
-  const actual = evaluateInvocationApproval({definition:tool.definition,args:frozen.args,userId:state.userId,environment,inputHash:createInvocationInputHash(frozen.args)});
-  if (actual.type === "deny") return {deny:true,approval:null};
-  const approval = s.pendingApproval ?? (actual.type === "require_approval" ? {
-    id:crypto.randomUUID(), runId:state.runId, stepId:"approval", toolId:frozen.toolId,toolCallId:frozen.id,
-    input:frozen.args,inputHash:frozen.inputHash,reason:actual.reason ?? "Approval required",createdAt:new Date().toISOString()
-  } : null);
-  return {deny:false,approval};
+function policy(state:DurableHostContext,frozen:FrozenNativeCall) {
+  const decision=nativeInvocationPolicy(state,frozen);
+  const approval=decision.type==="require_approval"?{
+    id:crypto.randomUUID(),runId:state.runId,stepId:"approval",toolId:frozen.toolId,toolCallId:frozen.id,
+    input:frozen.args,inputHash:frozen.inputHash,reason:decision.reason,createdAt:new Date().toISOString(),
+  }:null;
+  return {deny:decision.type==="deny",approval};
 }
-export async function gateBeforeTool(state:AgentNodeState, call:ToolHookCall, api:HookApi, context:Context, emit?:EmitAgentExecutionNode) {
+export async function gateBeforeTool(state:DurableHostContext, call:ToolHookCall, api:HookApi, context:Context) {
   let b = await api.memo<JsonValue>(memoName, context) as unknown as Boundary | undefined;
   if (!b) {
-    const d = getToolImplementation(call.name)?.definition;
-    if (!d) return {block:"Tool revoked."};
-    // Freeze with current registered schema and capabilities, not stale risk metadata.
-    const meta = state.toolExposure!.toolMeta.map(m => m.toolId === call.name ? {...m,inputSchema:d.inputSchemaByExposure?.agent_intent ?? d.inputSchema,capabilities:d.capabilities,domain:d.domain,source:d.source} : m);
-    const local = {...state, toolExposure:{...state.toolExposure!,toolMeta:meta},nextAction:{type:"use_tool" as const,toolId:call.name,args:call.arguments,reason:"Native model requested this action."}};
-    const patch = await normalizeAndFreezeToolCall(local,emit);
-    const frozen = patch.pendingToolCall;
-    if (!frozen || frozen.source !== "planner" || patch.errorMessage || patch.schemaReplanDiagnostics) return {block:"Canonical freeze rejected tool arguments."};
-    const p = await policy(state,frozen,emit);
+    let frozen:FrozenNativeCall;
+    try { frozen=freezeNativeCall(call.name,call.arguments); }
+    catch(error){return {block:error instanceof Error?error.message:String(error)};}
+    const p=policy(state,frozen);
     if (p.deny) return {block:"Current policy denies this invocation."};
     const hash = definitionHash(call.name);
     if (!hash) return {block:"Tool revoked."};
@@ -86,7 +69,7 @@ export async function gateBeforeTool(state:AgentNodeState, call:ToolHookCall, ap
     b = await api.memo(memoName,JSON.parse(JSON.stringify(candidate)) as JsonValue,context) as unknown as Boundary;
   }
   if (!validBoundary(b,state,call,api)) return {block:"Frozen approval boundary changed."};
-  const p = await policy(state,b.frozen,emit);
+  const p = policy(state,b.frozen);
   if (p.deny || (!b.approval && p.approval)) return {block:"Current policy no longer authorizes the invocation."};
   if (!b.approval) return undefined;
   const decision = await api.readSignal(approvalSignal,key(b),context);
@@ -94,22 +77,17 @@ export async function gateBeforeTool(state:AgentNodeState, call:ToolHookCall, ap
   return decision.kind === "value" && decision.value.allow ? undefined : {block:"Approval denied."};
 }
 
-export async function executeGatedTool(state:AgentNodeState, name:string,args:Record<string,unknown>,api:ToolExecutionApi,context:Context,emit?:EmitAgentExecutionNode) {
+export async function executeGatedTool(state:DurableHostContext, name:string,args:Record<string,unknown>,api:ToolExecutionApi,context:Context) {
   const b = await api.memo<JsonValue>(memoName,context) as unknown as Boundary | undefined;
   const blocked = (text:string) => ({status:"blocked" as const,text,stop:true});
   if (!b || !validBoundary(b,state,{name,id:api.callId,arguments:args},api)) return blocked("Exact frozen invocation is unavailable.");
-  const p = await policy(state,b.frozen,emit);
+  const p = policy(state,b.frozen);
   if (p.deny || (!b.approval && p.approval)) return blocked("Policy changed before execution.");
   if (b.approval) {
     const d = await api.readSignal(approvalSignal,key(b),context);
     if (d?.kind !== "value" || !d.value.allow) return blocked("No exact approval.");
   }
-  // The compatibility authorization exists only inside this invocation, never
-  // in the AgentRun or another ToolTask. Native unsafe intent prevents replay.
-  Object.assign(state,freshState(state,b.frozen));
-  if(b.approval) state.approvedInvocations = [{approvalId:b.approval.id,approvedAt:new Date().toISOString(),toolId:b.frozen.toolId,inputHash:b.frozen.inputHash,input:b.frozen.args}];
-  try { return await executeFrozenNativeAction(state,b.frozen,emit,"reject",context.abortSignal); }
-  finally { state.approvedInvocations = []; }
+  return invokeFrozenNativeCall(state,b.frozen,Boolean(b.approval),context.abortSignal);
 }
 
 /** Only the root or a live, directly owned native delegate_task child

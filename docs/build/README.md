@@ -74,6 +74,8 @@ pnpm version:sync
 
 `electron-builder.yml` 设置 `npmRebuild: false`。Electron 仅提供 Main/Preload 桌面壳，`better-sqlite3` 等原生依赖属于独立捆绑的 Node Backend（`resources/node-runtime` 和 `resources/server`），由 Payload 生成、staged Node runtime smoke 和完整测试负责验证，而非由 electron-builder 针对 Electron ABI 重新编译。新版本正式打包须仍验证 Setup 与 blockmap 产物；禁止为了放行而取消 Node Backend 的 native smoke 或缺失 native 依赖。
 
+AGT-097：后端仍为独立 Node 运行的 `server.cjs`。Agent Skills 元数据通过现有 YAML 库及薄标准适配层处理，不分发 Pi Coding Agent 或专用 ESM 部署包。staging 必须用实际捆绑 Node 通过 SQLite、Forge、HTTP health、鉴权登录、标准 Skill 目录（含非法 manifest 排除）及原始 Skill 内容读取探针。对实际安装包提取后的 Resources 目录，用 `node scripts/smoke-staged-server-runtime.mjs "<Resources目录>"` 复验同一探针，记录候选 SHA、架构、Node ABI、启动耗时与产物体积；构建成功不能代替实际启动。
+
 普通桌面打包与 Release Factory 的 Electron 壳层 staging 共用 `scripts/electron-shell-staging.mjs`，以 `electron-builder.yml` 的显式文件清单为唯一来源。新增 production Main/Preload 本地模块必须在此清单登记；开发专属模块及测试不入包。
 
 `pnpm check:browser-host` 包含壳层 staging 与本地模块依赖回归测试，避免原生 Browser Host、Window Shell 或 Observe 等模块在开发态可用却被正式包遗漏。

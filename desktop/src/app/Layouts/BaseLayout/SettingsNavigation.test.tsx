@@ -17,9 +17,10 @@ vi.mock("react-i18next", async (importOriginal) => {
 
 vi.mock("@/app/routes/settingsRoutes", () => ({
   useSettingsNavigationItems: () => [
-    { label: "settings.navigation.general", icon: () => null, to: "/settings/general", group: "general", order: 10, match: "exact", preserveSearch: false },
-    { label: "settings.navigation.model", icon: () => null, to: "/settings/model-setting", group: "basic", order: 10, match: "exact", preserveSearch: false },
-    { label: "settings.navigation.tools", icon: () => null, to: "/settings/tools", group: "basic", order: 20, match: "exact", preserveSearch: false },
+    { label: "settings.navigation.general", icon: () => null, to: "/settings/general", group: "basic", order: 10, match: "exact", preserveSearch: false },
+    { label: "settings.navigation.personalization", icon: () => null, to: "/settings/personalization", group: "basic", order: 20, match: "exact", preserveSearch: false },
+    { label: "settings.navigation.model", icon: () => null, to: "/settings/model-setting", group: "basic", order: 30, match: "exact", preserveSearch: false },
+    { label: "settings.navigation.agent", icon: () => null, to: "/settings/agent", group: "basic", order: 40, match: "exact", preserveSearch: false },
     { label: "settings.navigation.browser", icon: () => null, to: "/settings/browser", group: "integration", order: 10, match: "exact", preserveSearch: false },
     { label: "settings.navigation.enterpriseIntegrations", icon: () => null, to: "/settings/integrations", group: "integration", order: 20, match: "exact", preserveSearch: false },
     { label: "settings.navigation.knowledgeBase", icon: () => null, to: "/settings/knowledge-base", group: "knowledge", order: 10, match: "prefix", preserveSearch: true },
@@ -38,7 +39,13 @@ describe("SettingsNavigation", () => {
       </MemoryRouter>,
     );
 
-    expect(screen.getByText("settings.navigation.basicConfig")).toBeInTheDocument();
+    const basic = screen.getByText("settings.navigation.basicConfig").parentElement!;
+    expect(Array.from(basic.querySelectorAll("a"), (link) => link.getAttribute("href"))).toEqual([
+      "/settings/general",
+      "/settings/personalization",
+      "/settings/model-setting",
+      "/settings/agent",
+    ]);
     expect(screen.queryByRole("link", { name: "common.actions.backToChat" })).not.toBeInTheDocument();
     expect(screen.getByText("settings.navigation.knowledgeGroup")).toBeInTheDocument();
     expect(screen.getByText("settings.navigation.appGroup")).toBeInTheDocument();

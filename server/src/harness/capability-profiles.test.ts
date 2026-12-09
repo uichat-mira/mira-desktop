@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { resolveHarnessCapabilityProfiles } from "./capability-profiles.js";
-import type { ToolDefinition } from "../mcp/core/definitions.js";
+import type { ToolDefinition } from "../tools/core/definitions.js";
 
 const createDefinition = (
   id: string,
@@ -256,7 +256,7 @@ describe("resolveHarnessCapabilityProfiles", () => {
           "browser_tab_select",
         ]),
         workbench: {
-          label: "智控",
+          label: "Playwright",
           description: expect.any(String),
           order: 50,
           icon: "mouse-pointer",

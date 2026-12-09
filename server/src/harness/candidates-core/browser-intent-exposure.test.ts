@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
-import type { ToolImplementation } from "../../mcp/core/definitions.js";
+import type { ToolImplementation } from "../../tools/core/definitions.js";
 import {
   clearHarnessRegistry,
   registerTool,

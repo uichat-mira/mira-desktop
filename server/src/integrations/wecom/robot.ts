@@ -1,4 +1,4 @@
-import { mcpInternalError } from "@/mcp/core/errors.js";
+import { mcpInternalError } from "@/tools/core/errors.js";
 import { integrationCapabilitiesRepository } from "@/db/repositories/integration-capabilities.repository.js";
 import { resolveWecomConfig } from "./config.js";
 

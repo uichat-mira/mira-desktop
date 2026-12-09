@@ -176,15 +176,21 @@ test("Durable current image projection reaches native Session and Pi streaming w
     const projected=projectDurableContext({messages:snapshot},binding.sourceModel);
     expect(projected.prompt).toEqual([{type:"text",text:"Describe this"},{type:"image",mimeType:"image/png",data}]);
     expect(JSON.stringify(projected.history)).not.toContain("must-not-fetch");
+    expect(projected.history).toEqual([
+      {role:"user",content:"old image",timestamp:0},
+      expect.objectContaining({role:"assistant",content:[{type:"text",text:"old answer"}],api:"openai-completions",provider:binding.model.provider,model:binding.model.modelId,timestamp:0,stopReason:"stop",usage:expect.objectContaining({totalTokens:0})}),
+    ]);
     const session=await openDurableCandidate({storageRoot:path.join(root,"session"),owner:{userId:1,runId:"image-fixture"},model:binding.model,models:binding.models});
     try{
       const {conversation,context}=session;
       await conversation.configure({instructions:"Describe images",maxTurns:2,compaction:{enabled:false}},context);
+      for(const message of projected.history)await (await conversation.submit({type:"write",entry:{kind:"mira.history",model:[message]}},context)).wait(context);
       const submission=await conversation.submit({type:"input",content:projected.prompt,requestId:"image-fixture",whenBusy:"reject"},context);
       await submission.wait(context);await conversation.waitForIdle(context);
       const entries=(await conversation.context(context)).entries;
       expect(entries.flatMap(e=>e.model??[])).toEqual(expect.arrayContaining([expect.objectContaining({role:"user",content:projected.prompt}),expect.objectContaining({role:"assistant",usage:expect.objectContaining({totalTokens:126})})]));
       expect(received).toHaveLength(1);
+      expect(received[0].messages).toEqual(expect.arrayContaining([expect.objectContaining({role:"user",content:"old image"}),expect.objectContaining({role:"assistant",content:"old answer"})]));
       expect(received[0]).toMatchObject({model:"gpt-4o",messages:expect.arrayContaining([expect.objectContaining({role:"user",content:expect.arrayContaining([{type:"text",text:"Describe this"},{type:"image_url",image_url:expect.objectContaining({url:dataUrl})}])})])});
     }finally{await session.close();}
   }finally{endpoint.closeAllConnections?.();await new Promise<void>(resolve=>endpoint.close(()=>resolve()));}
@@ -330,3 +336,23 @@ test("Pi OpenAI-compatible tool result really serializes actual image_url and ke
     expect(JSON.stringify(msgs.filter(m=>m.role==="tool"))).not.toContain(data);
   }finally{endpoint.closeAllConnections();await new Promise<void>(r=>endpoint.close(()=>r()));}
 },20000);
+
+
+test("Durable provider identity preserves the existing persisted model binding contract",async()=>{
+  const {createHash}=await import("node:crypto");
+  const {createInvocationInputHash}=await import("../approval-fingerprint");
+  const {resolveProviderForRole}=await import("@/services/provider-proxy.service/resolution");
+  const {toOpenAICompatibleChatOptions}=await import("@/services/provider-proxy.service/params");
+  const c=connection("https://fixture.invalid/v1");
+  for(const role of ["llm","agentTask"] as const)bind(role,c.id,"binding-fixture",{maxTokens:512,contextWindow:8192,temperature:0.25,topP:0.8});
+  const selected=resolveDurableMainModel(true);
+  for(const role of ["llm","agentTask"] as const){
+    const resolved=resolveProviderForRole(role,"default");
+    const baseUrl=resolved.baseUrl.replace(/\/+$/,"");
+    // Original AGT-079 binding identity, independent of the new helper.
+    const binding=createHash("sha256").update(JSON.stringify({role,connection:resolved.providerConnectionId,config:resolved.modelConfigId,provider:resolved.providerCode,protocol:"openai-completions",endpoint:baseUrl,model:resolved.model,contextWindow:8192,maxTokens:512,temperature:0.25})).digest("hex");
+    const {max_tokens:_,...samplingParams}=toOpenAICompatibleChatOptions(resolved.params);
+    const expected="mira-"+role+"-"+createInvocationInputHash({binding,samplingParams,baseUrl,input:["text"]});
+    expect(role==="llm"?selected.model.provider:selected.childModel?.provider).toBe(expected);
+  }
+});

@@ -3,12 +3,13 @@ import fs from "node:fs";
 import path from "node:path";
 import { beforeEach, afterEach, test, expect } from "vitest";
 import { createModels } from "pi-ai-durable";
+import { createRegistry, GenerationTask } from "@earendil-works/pi-durable";
 import { fauxProvider, fauxToolCall, fauxAssistantMessage } from "pi-ai-durable/providers/faux";
 import { clearHarnessRegistry, registerTool, unregisterTool } from "@/harness/registry";
 import { clearHarnessInvocations } from "@/harness/invocations";
-import { readTool } from "@/mcp/tools/read.tool";
-import { listTool } from "@/mcp/tools/list.tool";
-import { editTool } from "@/mcp/tools/edit.tool";
+import { readTool } from "@/tools/native/read.tool";
+import { listTool } from "@/tools/native/list.tool";
+import { editTool } from "@/tools/native/edit.tool";
 import { initializeAuthDatabase } from "@/db/auth.db";
 import { initializeModelConfigDatabase } from "@/db/model-config.db";
 import { initializeKnowledgeBaseDatabase } from "@/db/knowledge-base.db";
@@ -20,10 +21,24 @@ import { threadService } from "@/services/thread.service";
 import { createTimestampedTestArtifactPath } from "@/test-support/artifacts";
 import { agentRunStore, configureAgentRunPersistence } from "../run-store";
 import { startAgentRunControlLease, finishAgentRunControl } from "../run-control";
-import { createAgentGoal } from "../nodes/goal-plan";
+import { createAgentGoal } from "../run-goal";
+import { createDurableHostContext } from "./host-context";
 import { runPreparedDurableMain } from "./candidate";
+import { createDurableGovernance } from "./governance";
+import { parseDurablePublicFrame, type DurablePublicFrame } from "@ui-chat-mira/core/durable-events";
+import { projectDurableExposure, prepareDurableContext } from "./capability-projection";
+import { resolveCoreCapabilityScope } from "@/harness/core-capability-scope";
+import { listToolDefinitions } from "@/harness/registry";
+import { registerToolRuntimeReadiness } from "@/harness/runtime-readiness";
+import { createProviderVisibleInputSchema } from "@/tools/core/provider-visible-schema";
+import { globTool } from "@/tools/native/glob.tool";
+import { writeTool } from "@/tools/native/write.tool";
+import { webSearchTool } from "@/tools/native/web-search.tool";
+import { webFetchTool } from "@/tools/native/web-fetch.tool";
+import { terminalTool } from "@/tools/native/terminal-session.tool";
+import { createComputerUseBrowserTools } from "@/tools/native/browser-tools.tool";
 import type { AgentGraphInput, AgentToolExposureState } from "../types";
-import type { NativeLoopConnection } from "../native-loop/engine";
+import type { Model } from "pi-ai-durable";
 
 let root: string;
 const priorDb = process.env.DATABASE_URL;
@@ -75,14 +90,15 @@ async function run(
   responses: Parameters<ReturnType<typeof fauxProvider>["setResponses"]>[0],
   mutateInput?: (input: AgentGraphInput) => AgentGraphInput,
   vision=false,
+  prepare: Parameters<typeof runPreparedDurableMain>[3] = async () => ({toolExposure: view}),
 ) {
   const faux = fauxProvider({models:[{id:"faux-1",input:vision?["text","image"]:["text"]}]});
   const models = createModels(); models.setProvider(faux.provider);
   faux.setResponses(responses);
   const model = { provider: "faux", modelId: "faux-1" };
-  const sourceModel: NativeLoopConnection["model"] = {
+  const sourceModel: Model<"openai-completions"> = {
     ...faux.getModel(), api: "openai-completions", input: vision?["text","image"]:["text"],
-  } as NativeLoopConnection["model"];
+  } as Model<"openai-completions">;
   const messages = [{ role: "user" as const, content: "Inspect the workspace." }];
   const thread = threadService.createThread({ userId: 1, title: "Durable tool fixture" });
   const goal = createAgentGoal(messages[0].content);
@@ -90,11 +106,12 @@ async function run(
   agentRunStore.update(owner.id, { status: "running" });
   const lease = startAgentRunControlLease(owner.id);
   const input: AgentGraphInput = { runId: owner.id, runControlLeaseId: lease.leaseId, userId: 1, threadId: thread.id, goal, messages, workspaceRoot: root };
+  const frames: DurablePublicFrame[] = [];
   try {
     const result = await runPreparedDurableMain(mutateInput?.(input) ?? input,
-      { storageRoot: path.join(root, "durable"), maxTurns: 8 },
-      { models, model, sourceModel }, async () => ({ toolExposure: view }));
-    return { result, owner, faux };
+      { storageRoot: path.join(root, "durable"), maxTurns: 8, onPublicEvent: frame => frames.push(frame) },
+      { models, model, sourceModel }, prepare);
+    return { result, owner, faux, frames };
   } finally { finishAgentRunControl(owner.id, lease.leaseId); }
 }
 
@@ -135,7 +152,12 @@ test("native search loads a full deferred schema only next round; guessed same-b
 test("revoked deferred tools cannot be returned by native search",async()=>{
   const {result}=await run(exposure(["read","edit"],["read"]),[
     ()=>{unregisterTool("edit");return turn(call("search","tool_search",{query:"edit file"}));},
-    fauxAssistantMessage("Unavailable.")
+    ctx=>{
+      const sections=Object.assign({},...ctx.messages.filter(m=>m.role==="system").map(m=>m.sections??{}));
+      expect(sections.capabilities).not.toContain("Workspace Edit");
+      expect(sections.capabilities).toContain("Workspace Lookup");
+      return fauxAssistantMessage("Unavailable.");
+    }
   ]);
   expect(toolResults(result)[0]).toMatchObject({details:{loaded:[]}});
   expect(result.evidence.toolExecutions).toHaveLength(0);
@@ -212,4 +234,143 @@ test.each([true,false])("native read image preserves private pixels only for vis
     const entries=(await reopened.conversation.context(BACKGROUND_CONTEXT)).entries;
     expect(entries.flatMap(e=>e.model??[]).filter(m=>m.role==="toolResult")).toEqual([m]);
   }finally{await reopened.close();}
+},20000);
+
+test("stable tool registrations are reused until the published governed scope shrinks", async () => {
+  const state = createDurableHostContext({
+    runId: "stable-registration-run", runControlLeaseId: "stable-registration-lease",
+    userId: 1, threadId: "stable-registration-thread", goal: createAgentGoal("Inspect."),
+    messages: [{ role: "user", content: "Inspect." }], workspaceRoot: root,
+  });
+  state.toolExposure = exposure(["read", "edit"], ["read", "edit"]);
+  const registry = createRegistry();
+  const governance = createDurableGovernance(state, undefined, false, ["read"], registry);
+  let publications = 0;
+  registry.subscribe(() => { publications += 1; });
+
+  const name = "mira.governed-main";
+  const tools = () => registry.snapshot().extension(name)!.tools!;
+  const afterTools = governance.extension.hooks!.find(hook => hook.task === GenerationTask.definition.name)!
+    .handlers as { afterTools?: () => unknown };
+  const read = tools().find(tool => tool.name === "read")!;
+  expect(tools().map(tool => tool.name)).toEqual(["tool_search", "read", "edit"]);
+
+  await afterTools.afterTools?.();
+  expect(publications).toBe(0);
+  expect(tools().find(tool => tool.name === "read")).toBe(read);
+
+  unregisterTool("edit");
+  await afterTools.afterTools?.();
+  expect(publications).toBe(1);
+  expect(tools().map(tool => tool.name)).toEqual(["read"]);
+  expect(tools()[0]).toBe(read);
+
+  await afterTools.afterTools?.();
+  expect(publications).toBe(1);
+}, 20_000);
+
+test("authored core profiles project their real tool definitions into the native registry without eager Planner schemas", () => {
+  for (const tool of [globTool, writeTool, webSearchTool, webFetchTool, terminalTool, ...createComputerUseBrowserTools({} as never)]) registerTool(tool);
+  const definitions = listToolDefinitions();
+  const scope = resolveCoreCapabilityScope(definitions);
+  expect(scope.profileIds).toEqual(expect.arrayContaining(["workspace_lookup", "workspace_edit", "web", "browser", "terminal_execution"]));
+  const eligible = definitions.map(d => d.id).filter(id => id !== "edit");
+  const view = projectDurableExposure(eligible);
+  expect(view.eligibleTools).toEqual(eligible);
+  expect(new Set(view.exposedTools)).toEqual(new Set(["read", "list"]));
+  expect(view.toolMeta.filter(m => m.inputSchema).map(m => m.toolId).sort()).toEqual(["list", "read"]);
+  const state = createDurableHostContext({
+    runId: "core-profile-run", runControlLeaseId: "core-profile-lease",
+    userId: 1, threadId: "core-profile-thread", goal: createAgentGoal("Inspect."),
+    messages: [{ role: "user", content: "Inspect." }], workspaceRoot: root,
+  });
+  state.toolExposure = view;
+  const governance = createDurableGovernance(state);
+  const registered = governance.registry.snapshot().extension("mira.governed-main")!.tools!;
+  for (const id of scope.toolIds) {
+    const native = registered.find(tool => tool.name === id);
+    if (!eligible.includes(id)) { expect(native).toBeUndefined(); continue; }
+    const definition = definitions.find(d => d.id === id)!;
+    expect(native).toBeDefined();
+    expect(native!.parameters).toEqual(createProviderVisibleInputSchema(definition.inputSchemaByExposure?.agent_intent ?? definition.inputSchema));
+    expect(Boolean(native!.deferred)).toBe(!view.exposedTools.includes(id));
+  }
+  expect(registered.map(t => t.name)).not.toContain("edit");
+});
+
+
+test("native admission and request sections reflect the actual ready scope without Planner disclosure", async () => {
+  registerTool(webSearchTool);
+  registerTool(webFetchTool);
+  registerToolRuntimeReadiness("web_search", () => ({state:"unavailable",reason:"Search provider not configured"}));
+  const view = exposure([],[]);
+  const {result} = await run(view, [
+    ctx => {
+      const sections = Object.assign({}, ...ctx.messages.filter(m=>m.role==="system").map(m=>m.sections??{}));
+      expect(sections.environment).toContain(`Workspace root: ${root}`);
+      expect(sections.environment).toContain(`Platform: ${process.platform}`);
+      expect(sections.environment).toContain('paths relative to the workspace root ("." for the root)');
+      expect(sections.capabilities).toContain("User-selected tool group preferences for this turn: 网络搜索");
+      expect(sections.capabilities).toContain("Some explicitly selected tool groups are not available");
+      expect(sections.capabilities).toContain("Workspace Lookup");
+      expect(sections.capabilities).toContain("Web: Web Fetch");
+      expect(sections.capabilities).not.toContain("Web Search");
+      expect(sections.capabilities).toContain("tool_search");
+      const offered=ctx.messages.flatMap(m=>m.role==="system"?m.toolsAdded??[]:[]).map(t=>t.name);
+      expect(offered).toContain("read");
+      expect(offered).not.toContain("web_fetch");
+      expect(offered).not.toContain("web_search");
+      return turn(call("discover-fetch","tool_search",{query:"web_fetch",limit:1}));
+    },
+    ctx => {
+      const offered=ctx.messages.flatMap(m=>m.role==="system"?m.toolsAdded??[]:[]).map(t=>t.name);
+      expect(offered).toContain("web_fetch");
+      expect(offered).not.toContain("web_search");
+      return fauxAssistantMessage("Fetch is available.");
+    },
+  ],input=>({...input,requestedToolGroupIds:["web_search","missing-package"]}),false,async state=>{
+    for(const field of ["currentTaskFrame","nextAction","iterationCount","maxIterations","progressiveResolution","finalizationPacket","pendingToolCall","policyDecision","checkpoint"])expect(state).not.toHaveProperty(field);
+    const prepared=await prepareDurableContext(state);
+    expect(prepared).not.toHaveProperty("progressiveResolution");
+    expect(prepared).not.toHaveProperty("toolIntent");
+    expect(prepared.toolExposure?.eligibleTools).not.toContain("web_search");
+    return prepared;
+  });
+  expect(result.status).toBe("answered");
+  expect(result.requests).toBe(2);
+  expect(toolResults(result)[0].details).toMatchObject({loaded:["web_fetch"]});
+},20000);
+
+
+test.each([false, true])("length settlement is incomplete and never executes truncated tool arguments (partial text=%s)", async partialText => {
+  const { result, frames } = await run(exposure(["edit","read"],["edit","read"]), [
+    fauxAssistantMessage([...(partialText ? [{type:"text" as const,text:"Partial answer"}] : []), call("truncated", "edit", {})], {stopReason:"length"}),
+  ]);
+  expect(result.status).toBe("unanswered");
+  expect(result.reason).toBe("output_limit");
+  expect(result.requests).toBe(1);
+  expect(result.answer).toBe(partialText ? "Partial answer" : "");
+  expect(result.evidence.toolExecutions).toHaveLength(0);
+  expect(toolResults(result)).toHaveLength(0);
+  expect(fs.readFileSync(path.join(root,"note.txt"),"utf8")).toBe(marker);
+  const terminal = frames.find(f=>f.kind==="terminal");
+  expect(terminal).toMatchObject({kind:"terminal",item:{status:"unanswered",reason:"output_limit",effectsUncertain:false}});
+  expect(parseDurablePublicFrame(terminal)).toEqual(terminal);
+}, 20000);
+
+
+test("explicit tool error survives completed Harness invocation and public projection",async()=>{
+  const original=readTool.execute;
+  registerTool({...readTool,execute:context=>context.args.path==="failed.txt"?{content:[{type:"text",text:"Fixture tool could not read the resource."}],isError:true}:original(context)});
+  const {result,frames}=await run(exposure(["read"],["read"]),[
+    turn(call("failed-read","read",{path:"failed.txt"})),
+    ctx=>{expect(JSON.stringify(ctx.messages)).toContain("Fixture tool could not read the resource.");return turn(call("valid-read","read",{path:"note.txt"}));},
+    fauxAssistantMessage("Read the second resource.")
+  ]);
+  expect(result.status).toBe("answered");
+  expect(toolResults(result).map(m=>m.isError)).toEqual([true,false]);
+  expect(result.evidence.toolExecutions.map(e=>e.status)).toEqual(["failed","completed"]);
+  expect(toolResults(result)[0].details).toMatchObject({status:"failed",evidence:{status:"failed"}});
+  const activities=frames.flatMap(f=>f.kind==="commit"?f.operations:[]).flatMap(op=>op.op==="upsert"?[op.item]:[]);
+  expect(activities).toEqual(expect.arrayContaining([expect.objectContaining({kind:"tool",toolId:"read",status:"failed"}),expect.objectContaining({kind:"tool",toolId:"read",status:"completed"})]));
 },20000);

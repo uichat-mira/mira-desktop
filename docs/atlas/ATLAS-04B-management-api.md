@@ -155,7 +155,7 @@ fenced by the Reader.
 
 `GET /atlas/index` is a lightweight polling snapshot. It deliberately does not
 run `PRAGMA integrity_check` and omits the `integrity` field. It returns
-`database` identity/version/size, `corpusVersion`, `indexTarget`,
+`database` identity/version/size and read-only `dbPath` (authenticated local access), `corpusVersion`, `indexTarget`,
 `activeGeneration` (including `stale`), collection/document/job counters,
 `recentJobs`, and the process-local `driverFailure`. Target and active
 generation are separate fields and must not be conflated.

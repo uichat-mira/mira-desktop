@@ -57,7 +57,7 @@ const zhCN = {
       general: "通用",
       model: "模型",
       workspace: "工作区",
-      basicConfig: "基础配置",
+      basicConfig: "基础设置",
       knowledgeGroup: "知识库",
       appGroup: "应用",
       otherGroup: "其它",

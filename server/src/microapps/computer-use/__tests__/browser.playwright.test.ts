@@ -7,9 +7,9 @@ import { chromium, type Page } from "playwright-core";
 import { describe, expect, it } from "vitest";
 import { BrowserService } from "../browser/service.js";
 import { BrowserSessionManager } from "../session/manager.js";
-import { createComputerUseBrowserTools } from "../../../mcp/tools/browser-tools.tool.js";
-import { clearRegistry, listToolDefinitions, registerTool } from "../../../mcp/core/registry.js";
-import { clearInvocations, executeInvocation } from "../../../mcp/core/invocations.js";
+import { createComputerUseBrowserTools } from "../../../tools/native/browser-tools.tool.js";
+import { clearRegistry, listToolDefinitions, registerTool } from "../../../tools/core/registry.js";
+import { clearInvocations, executeInvocation } from "../../../tools/core/invocations.js";
 import {
   clearHarnessInvocations,
   executeHarnessInvocation,
@@ -19,7 +19,7 @@ import {
   acquireToolLabBrowserRunStep,
   clearToolLabBrowserRuns,
   createToolLabBrowserRun,
-} from "../../../mcp/tool-lab-browser-runs.js";
+} from "../../../tools/tool-lab-browser-runs.js";
 import { createInvocationInputHash } from "@/agent/approval-fingerprint.js";
 
 const root = path.join(path.basename(process.cwd()) === "server" ? path.resolve(process.cwd(), "..") : process.cwd(), ".test-artifact", "computer-use", "agt-006");
@@ -68,7 +68,7 @@ describe.skipIf(!executablePath)("Managed Browser real Chromium DOM fixture", ()
       const bootArgs = { url: pathToFileURL(file).href };
       const boot = await executeInvocation({ toolId: "browser_navigate", threadId, args: bootArgs, approvedInvocations: [{ toolId: "browser_navigate", inputHash: createInvocationInputHash(bootArgs) }] });
       expect(boot.status).toBe("completed");
-      const sessionId = boot.args.sessionId as string;
+      const sessionId = (boot.result as { sessionId: string }).sessionId;
       const before = await executeInvocation({ toolId: "browser_snapshot", threadId, args: {} });
       expect(before.status).toBe("completed");
       const observed = await browser.observe({ sessionId });
@@ -167,7 +167,7 @@ describe.skipIf(!executablePath)("Managed Browser real Chromium DOM fixture", ()
       const navArgs = { url: firstUrl };
       const boot = await executeInvocation({ toolId: "browser_navigate", threadId, args: navArgs, approvedInvocations: [approve("browser_navigate", navArgs)] });
       expect(boot.status).toBe("completed");
-      const sessionId = boot.args.sessionId as string;
+      const sessionId = (boot.result as { sessionId: string }).sessionId;
       const session = manager.get(sessionId)!;
       const firstPage = session.page;
 
@@ -367,7 +367,7 @@ describe.skipIf(!executablePath)("Managed Browser real Chromium DOM fixture", ()
       const beforeResult = before.result as { page: { url: string; snapshotHash: string }; observation?: { snapshot?: string } };
       const ref = beforeResult.observation?.snapshot?.match(/button "Confirm" \[ref=(e\d+)\]/)?.[1]!;
       expect(ref).toBeTruthy();
-      const sessionId = nav.args.sessionId as string;
+      const sessionId = (nav.result as { sessionId: string }).sessionId;
       await manager.get(sessionId)!.page.evaluate(() => {
         const original = document.getElementById("replace")!;
         original.replaceWith(original.cloneNode(true));
@@ -408,7 +408,7 @@ describe.skipIf(!executablePath)("Managed Browser real Chromium DOM fixture", ()
       const bootArgs = { url: fileUrl };
       const boot = await executeInvocation({ toolId: "browser_navigate", threadId, args: bootArgs, approvedInvocations: [approve("browser_navigate", bootArgs)] });
       expect(boot.status).toBe("completed");
-      const sessionId = boot.args.sessionId as string;
+      const sessionId = (boot.result as { sessionId: string }).sessionId;
       const page = manager.get(sessionId)!.page;
 
       const snapshot = await executeInvocation({ toolId: "browser_snapshot", threadId, args: {} });
@@ -546,7 +546,7 @@ describe.skipIf(!executablePath)("Managed Browser real Chromium DOM fixture", ()
       const bootArgs = { url: fileUrl };
       const boot = await executeInvocation({ toolId: "browser_navigate", threadId, args: bootArgs, approvedInvocations: [approve("browser_navigate", bootArgs)] });
       expect(boot.status).toBe("completed");
-      const sessionId = boot.args.sessionId as string;
+      const sessionId = (boot.result as { sessionId: string }).sessionId;
       const page = manager.get(sessionId)!.page;
 
       const before = await snapshotResult(threadId);

@@ -3,7 +3,7 @@ import { Readable } from "node:stream";
 import { success } from "@/utils/index.js";
 import { routeHandler, unauthorized } from "@/utils/route-errors.js";
 import { successEnvelope } from "@/routes/schema-helpers.js";
-import { initializeHarnessRuntime } from "./bootstrap.js";
+import { initializeHarnessRuntime } from "../harness/runtime.js";
 import {
   executeHarnessInvocation,
   getHarnessInvocation,
@@ -24,14 +24,14 @@ import {
   createHarnessEnvironmentSnapshot,
   getHarnessEnvironmentSnapshot,
 } from "../harness/environment.js";
-import { toSseChunk } from "./core/events.js";
-import { mcpNotFound } from "./core/errors.js";
-import { getWorkspaceSelection, selectWorkspaceRoot } from "./workspace.js";
+import { toSseChunk } from "../tools/core/events.js";
+import { mcpNotFound } from "../tools/core/errors.js";
+import { getWorkspaceSelection, selectWorkspaceRoot } from "../tools/workspace.js";
 import {
   getManagedToolLabWorkspaceSelection,
   getToolLabWorkspaceSelection,
-} from "./tool-lab-workspace.js";
-import { resetToolLabFixture } from "./tool-lab-fixtures.js";
+} from "../tools/tool-lab-workspace.js";
+import { resetToolLabFixture } from "../tools/tool-lab-fixtures.js";
 import {
   acquireToolLabBrowserRunStep,
   createToolLabBrowserRun,
@@ -39,7 +39,7 @@ import {
   isToolLabBrowserTool,
   projectToolLabBrowserInvocation,
   resetToolLabBrowserRun,
-} from "./tool-lab-browser-runs.js";
+} from "../tools/tool-lab-browser-runs.js";
 import { createMcpMarketplaceCatalog } from "./marketplace-catalog.js";
 import {
   connectExternalMcpServer,
@@ -59,9 +59,8 @@ import { integrationCapabilitiesRepository } from "@/db/repositories/integration
 import { integrationInstancesRepository } from "@/db/repositories/integration-instances.repository.js";
 import { wecomSettingsRepository } from "@/db/repositories/wecom-settings.repository.js";
 import { resolveWecomConfig } from "@/integrations/wecom/config.js";
-import { knowledgeBaseService } from "@/services/knowledge-base.service.js";
-import { mcpBadRequest } from "./core/errors.js";
-import { withWorkbenchMetadata } from "./workbench-metadata.js";
+import { mcpBadRequest } from "../tools/core/errors.js";
+import { withWorkbenchMetadata } from "../tools/workbench-metadata.js";
 import { projectToolDefinitionsRuntimeReadiness } from "@/harness/runtime-readiness.js";
 
 const objectSchema = { type: "object", additionalProperties: true } as const;
@@ -773,12 +772,7 @@ const mcpRoutes: FastifyPluginAsync = async (app) => {
     },
       routeHandler("Failed to save WeCom config", async (request) => {
         const smartRobotKnowledgeBaseId = request.body.smartRobotKnowledgeBaseId?.trim();
-        if (
-          smartRobotKnowledgeBaseId &&
-          !knowledgeBaseService.getKnowledgeBaseById(smartRobotKnowledgeBaseId)
-        ) {
-          throw mcpBadRequest(`Knowledge base not found: ${smartRobotKnowledgeBaseId}`);
-        }
+        if (smartRobotKnowledgeBaseId) throw mcpBadRequest("Legacy knowledge-base binding has been retired");
 
         const next = upsertDefaultWecomResources({
           corpId: request.body.corpId,

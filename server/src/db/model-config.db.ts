@@ -626,15 +626,15 @@ export const initializeModelConfigDatabase = (): void => {
 
     if (agentTaskDefault && existingAgentTask) {
       const currentAgentTaskParams = parseParams(existingAgentTask.params);
-      const needsUpdate = Object.entries(MANAGED_AGENT_TASK_PARAMS).some(
+      const nextParams = { ...agentTaskDefault.params, ...currentAgentTaskParams, ...MANAGED_AGENT_TASK_PARAMS };
+      const needsUpdate = Object.entries(nextParams).some(
         ([key, value]) => currentAgentTaskParams[key] !== value,
       );
 
       if (needsUpdate) {
         modelConfigRepository.updateDefault("agentTask", {
           params: JSON.stringify({
-            ...currentAgentTaskParams,
-            ...MANAGED_AGENT_TASK_PARAMS,
+            ...nextParams,
           }),
           providerConnectionId: existingAgentTask.providerConnectionId ?? null,
         });

@@ -2,7 +2,7 @@ import { AsyncLocalStorage } from "node:async_hooks";
 import { randomUUID } from "node:crypto";
 import { verifyAccessToken, verifyLocalBrowserProfileToken } from "@/db/auth.db.js";
 import { threadRepository } from "@/db/repositories/thread.repository.js";
-import type { ToolInvocationContext } from "@/mcp/core/definitions.js";
+import type { ToolInvocationContext } from "@/tools/core/definitions.js";
 
 const CHANNEL = "mira:chujie:observe:v1";
 export type ChujieObservationTransport = {

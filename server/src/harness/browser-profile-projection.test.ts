@@ -1,7 +1,7 @@
 import { afterEach, describe, expect, it } from "vitest";
-import type { ToolDefinition } from "../mcp/core/definitions.js";
-import { createComputerUseBrowserTools } from "../mcp/tools/browser-tools.tool.js";
-import { withWorkbenchMetadata } from "../mcp/workbench-metadata.js";
+import type { ToolDefinition } from "../tools/core/definitions.js";
+import { createComputerUseBrowserTools } from "../tools/native/browser-tools.tool.js";
+import { withWorkbenchMetadata } from "../tools/workbench-metadata.js";
 import {
   buildCapabilityResolutionDocuments,
   resolveCapabilityCascade,

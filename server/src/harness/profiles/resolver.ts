@@ -1,4 +1,4 @@
-import type { ToolDefinition } from "../../mcp/core/definitions.js";
+import type { ToolDefinition } from "../../tools/core/definitions.js";
 import type { HarnessCapabilityProfile } from "./types.js";
 
 const INTERNAL_PROFILE_BLUEPRINTS: Array<{
@@ -11,6 +11,7 @@ const INTERNAL_PROFILE_BLUEPRINTS: Array<{
   core?: boolean;
   supportingToolIds: string[];
   disclosureToolIds?: string[];
+  nativeInitialToolIds?: string[];
   aliases?: string[];
   actionProfileId?: string;
   actionProfileTitle?: string;
@@ -26,6 +27,7 @@ const INTERNAL_PROFILE_BLUEPRINTS: Array<{
     tags: ["workspace", "read", "list", "directory", "glob", "pattern", "lookup", "locate", "search", "grep", "symbol", "reference", "open"],
     core: true,
     supportingToolIds: ["glob", "grep", "list", "read"],
+    nativeInitialToolIds: ["read", "list"],
   },
   {
     id: "workspace_edit",
@@ -125,8 +127,8 @@ const INTERNAL_PROFILE_BLUEPRINTS: Array<{
     // the concrete Tool schema the Planner actually requests.
     disclosureToolIds: [],
     workbench: {
-      label: "智控",
-      description: "Playwright / Managed Browser 浏览器自动化工具。",
+      label: "Playwright",
+      description: "使用系统 Chrome / Edge 的独立 Playwright 浏览器自动化工具。",
       order: 50,
       icon: "mouse-pointer",
     },
@@ -258,6 +260,9 @@ export const resolveHarnessCapabilityProfiles = (
               matchedToolIds.includes(toolId),
             ),
           }
+        : {}),
+      ...(blueprint.nativeInitialToolIds
+        ? { nativeInitialToolIds: blueprint.nativeInitialToolIds.filter(id => matchedToolIds.includes(id)) }
         : {}),
       ...(blueprint.aliases ? { aliases: blueprint.aliases } : {}),
       ...(blueprint.workbench ? { workbench: blueprint.workbench } : {}),

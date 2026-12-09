@@ -64,7 +64,7 @@ import {
   RemoteThreadWorkspaceError,
   type RemoteThreadIdentity,
 } from "@/services/remote-thread-workspace.service.js";
-import { stopTerminalSessionsForThread } from "@/mcp/terminal-sessions.js";
+import { stopTerminalSessionsForThread } from "@/tools/terminal-sessions.js";
 
 const looseObjectSchema = {
   type: "object",

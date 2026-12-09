@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
-import type { ToolDefinition } from "@/mcp/core/definitions.js";
-import { withWorkbenchMetadata } from "@/mcp/workbench-metadata.js";
+import type { ToolDefinition } from "@/tools/core/definitions.js";
+import { withWorkbenchMetadata } from "@/tools/workbench-metadata.js";
 import {
   resolveCoreCapabilityScope,
   resolveCoreCapabilityToolIds,

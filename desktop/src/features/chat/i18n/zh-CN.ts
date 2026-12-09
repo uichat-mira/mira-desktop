@@ -265,6 +265,7 @@ const chatPending = {
         },
         "outcome": {
           "answered": "任务完成",
+          "output_limit": "模型达到单次输出上限，任务未完成",
           "unanswered": "任务结束，未得到回答",
           "blocked": "任务受阻",
           "cancelled": "任务已取消",

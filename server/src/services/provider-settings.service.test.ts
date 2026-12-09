@@ -171,7 +171,7 @@ test("initializeModelConfigDatabase upgrades legacy model-role tables and seeds 
     temperature: 0,
     topP: 1,
     topK: 20,
-    maxTokens: 12288,
+    maxTokens: 32768,
     frequencyPenalty: 0,
     presencePenalty: 0,
   });
@@ -548,4 +548,21 @@ test("imported managed roles have the same effective binding before and after st
   assert.equal(read("task").params,task.params);
   assert.equal(read("agentTask").params,child.params);
   assert.equal(read("agentTask").id,child.id);
+});
+
+
+test("generation defaults are 32K and explicit Main/Child output limits survive initialization and backup", () => {
+  for(const role of ["llm","agentTask"] as const){
+    assert.equal(buildDefaultParams(role).maxTokens,32768);
+    assert.equal(modelConfigService.getParamTemplates(role)[role].find(p=>p.key==="maxTokens")?.defaultValue,32768);
+    modelConfigService.updateDefaultConfig(role,{params:{maxTokens:4096}});
+  }
+  initializeModelConfigDatabase();
+  const backup=providerSettingsService.exportModelSettings();
+  providerSettingsService.importModelSettings(backup);
+  initializeModelConfigDatabase();
+  for(const role of ["llm","agentTask"] as const){
+    assert.equal(modelConfigService.getDefaultConfig(role)?.params.maxTokens,4096);
+    assert.equal(providerSettingsService.resetRoleModel(role).params.maxTokens,32768);
+  }
 });

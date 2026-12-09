@@ -137,7 +137,7 @@ export function UChatDurableOutcome({ item }: { item: RunOutcome }) {
   return (
     <div data-durable-outcome={item.status} className="my-2 flex min-w-0 flex-wrap items-center gap-2 text-xs text-text-secondary">
       <StatusIcon status={item.status} />
-      <span>{t(labelKey + "outcome." + item.status)}</span>
+      <span>{t(labelKey + (item.reason === "output_limit" ? "outcome.output_limit" : "outcome." + item.status))}</span>
       {item.effectsUncertain && <span className="break-words text-warning-text">{t(labelKey + "effectsUncertain")}</span>}
     </div>
   );

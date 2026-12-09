@@ -6,25 +6,24 @@ import { Navigate, Outlet } from "react-router-dom";
 import type { LucideIcon } from "lucide-react";
 import {
   Blend,
+  Bot,
   Globe,
   Bolt,
   PanelsTopLeft,
   SlidersHorizontal,
   ShieldCheck,
-  Wrench,
   UserRoundPen,
 } from "lucide-react";
 import GeneralSettings from "@/features/Settings/pages/General/index";
 import PersonalizationSettings from "@/features/Settings/pages/Personalization/index";
 import ModelSettings from "@/features/Settings/pages/ModelSetting";
+import AgentSettings from "@/features/Settings/pages/Agent";
 import IntegrationsSettings from "@/features/Settings/pages/Integrations/index";
-import ToolsSettings from "@/features/Settings/pages/Tools/index";
 import BrowserSettings from "@/features/Settings/pages/Browser";
 import RoleSettings from "@/features/Settings/pages/Personas/index";
 import MicroAppsSettings from "@/features/Settings/pages/MicroApps/index";
 import MicroAppDetailPage from "@/features/Settings/pages/MicroApps/Detail";
 import ImageGenerationStudioPage from "@/features/Settings/pages/MicroApps/ImageGeneration";
-import ComputerUseDebuggerPage from "@/features/Settings/pages/MicroApps/ComputerUse";
 import TtsStudioPage from "@/features/Settings/pages/MicroApps/Tts";
 import EvolvingKnowledgeStudioPage from "@/features/Settings/pages/MicroApps/EvolvingKnowledge";
 import NotionMicroAppPage from "@/features/Settings/pages/MicroApps/Notion";
@@ -33,7 +32,6 @@ import JianXingPage from "@/features/Settings/pages/MicroApps/JianXing";
 import OfficeSuitePage from "@/features/Settings/pages/MicroApps/OfficeSuite";
 
 export type SettingsNavGroup =
-  | "general"
   | "basic"
   | "knowledge"
   | "app"
@@ -72,7 +70,7 @@ const settingsRouteTree: SettingsRouteConfig[] = [
   {
     path: "general",
     element: <GeneralSettings />,
-    nav: { labelKey: "settings.navigation.general", icon: Bolt, group: "general", order: 10 },
+    nav: { labelKey: "settings.navigation.general", icon: Bolt, group: "basic", order: 10 },
   },
   {
     path: "personalization",
@@ -80,14 +78,19 @@ const settingsRouteTree: SettingsRouteConfig[] = [
     nav: {
       labelKey: "settings.navigation.personalization",
       icon: SlidersHorizontal,
-      group: "general",
+      group: "basic",
       order: 20,
     },
   },
   {
     path: "model-setting",
     element: <ModelSettings />,
-    nav: { labelKey: "settings.navigation.model", icon: Blend, group: "basic", order: 10 },
+    nav: { labelKey: "settings.navigation.model", icon: Blend, group: "basic", order: 30 },
+  },
+  {
+    path: "agent",
+    element: <AgentSettings />,
+    nav: { labelKey: "settings.navigation.agent", icon: Bot, group: "basic", order: 40 },
   },
   {
     path: "roles",
@@ -134,10 +137,6 @@ const settingsRouteTree: SettingsRouteConfig[] = [
         element: <ImageGenerationStudioPage />,
       },
       {
-        path: "computer-use-studio",
-        element: <ComputerUseDebuggerPage />,
-      },
-      {
         path: "jian-xing",
         element: <JianXingPage />,
       },
@@ -167,8 +166,7 @@ const settingsRouteTree: SettingsRouteConfig[] = [
   },
   {
     path: "tools",
-    element: <ToolsSettings />,
-    nav: { labelKey: "settings.navigation.tools", icon: Wrench, group: "basic", order: 20 },
+    element: <Navigate to="/extensions/capabilities" replace />,
   },
   {
     path: "browser",

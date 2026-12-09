@@ -6,6 +6,7 @@ export type WorkbenchEntry = {
   icon?: ReactNode;
   order?: number;
   instanceId?: string;
+  openAddress?: (address: string) => boolean;
 };
 
 export type WorkbenchSurfaceGroupId = "auxiliary";

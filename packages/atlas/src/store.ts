@@ -1349,9 +1349,13 @@ export class AtlasStore {
     const count = (sql: string, ...args: string[]): number =>
       Number((this.database.db.prepare(sql).get(...args) as { count: number }).count);
     const generation = this.getActiveGeneration();
-    const documents = this.listDocuments({ includeDeleted: true });
-    const pending = documents.filter((document) => this.documentIndexStatus(document) === 'pending').length;
-    const indexed = documents.filter((document) => this.documentIndexStatus(document) === 'indexed').length;
+    // Polling must not read all original document bodies or reload the generation
+    // JSON for every document. Count only active source/version metadata.
+    const active = this.database.db.prepare(
+      "SELECT d.id, d.content_version FROM documents d JOIN collections c ON c.id=d.collection_id WHERE d.status='active' AND c.status='active'",
+    ).all() as unknown as Array<{ id: string; content_version: number }>;
+    const indexed = generation ? active.filter(document => generation.documentVersions[document.id] === document.content_version).length : 0;
+    const pending = active.length - indexed;
     return {
       database: {
         ...this.dbVersion,

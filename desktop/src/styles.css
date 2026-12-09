@@ -326,19 +326,28 @@
 
   /* macOS clears traffic lights inside each surface; Windows owns one
      full-width WCO drag band at the App shell level. */
+  :root:has([data-mira-window-platform="darwin"]),
   [data-mira-window-platform="darwin"] {
     --mira-window-chrome-height: 44px;
     --mira-window-global-chrome-height: 0px;
   }
 
+  :root:has([data-mira-window-platform="win32"]),
   [data-mira-window-platform="win32"] {
     --mira-window-chrome-height: 0px;
     --mira-window-global-chrome-height: env(titlebar-area-height, 44px);
   }
 
+  :root:has([data-mira-window-platform="browser"]),
   [data-mira-window-platform="browser"] {
     --mira-window-chrome-height: 0px;
     --mira-window-global-chrome-height: 0px;
+  }
+
+  /* Portaled dialogs sit below native window controls; inherit the same
+     chrome metrics as the app surface, not a second platform-specific offset. */
+  .mira-modal-viewport {
+    top: calc(var(--mira-window-chrome-height, 0px) + var(--mira-window-global-chrome-height, 0px));
   }
 
   .mira-window-chrome-region {

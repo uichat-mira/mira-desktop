@@ -279,7 +279,7 @@ const ModelConfigEditor: React.FC<ModelConfigEditorProps> = ({
   } = buildModelSummary(t, config);
 
   const handleChange = (key: string, value: ConfigValue) => {
-    if (readOnly) {
+    if (readOnly || (modelType === "agentTask" && key !== "maxTokens")) {
       return;
     }
 
@@ -295,7 +295,7 @@ const ModelConfigEditor: React.FC<ModelConfigEditorProps> = ({
     setIsSaving(true);
     try {
       const { enabled: _enabled, ...params } = localConfig;
-      const updated = await updateRoleModelConfigParams(modelType, params);
+      const updated = await updateRoleModelConfigParams(modelType, modelType === "agentTask" ? { maxTokens: params.maxTokens } : params);
       onUpdated(updated);
       setLocalConfig(normalizeConfigState(updated));
       setIsChanged(false);
@@ -349,8 +349,9 @@ const ModelConfigEditor: React.FC<ModelConfigEditorProps> = ({
         <div className="grid grid-cols-1 gap-2 md:grid-cols-2">
           {fields.map((field) => {
             const value = localConfig[field.key];
-            const isReadonlyDimensions =
-              modelType === "embedding" && field.key === "dimensions";
+            const isReadonlyField =
+              (modelType === "embedding" && field.key === "dimensions") ||
+              (modelType === "agentTask" && field.key !== "maxTokens");
 
             if (field.type === "select") {
               return (
@@ -372,7 +373,7 @@ const ModelConfigEditor: React.FC<ModelConfigEditorProps> = ({
                   }
                   options={field.options ?? []}
                   compact
-                  disabled={!isConfigured || readOnly}
+                  disabled={!isConfigured || isReadonlyField || readOnly}
                 />
               );
             }
@@ -383,7 +384,7 @@ const ModelConfigEditor: React.FC<ModelConfigEditorProps> = ({
                 label={field.label}
                 value={Number(value ?? 0)}
                 onChange={(nextValue) => {
-                  if (isReadonlyDimensions) {
+                  if (isReadonlyField) {
                     return;
                   }
 
@@ -391,7 +392,7 @@ const ModelConfigEditor: React.FC<ModelConfigEditorProps> = ({
                 }}
                 step={field.step}
                 compact
-                disabled={!isConfigured || isReadonlyDimensions || readOnly}
+                disabled={!isConfigured || isReadonlyField || readOnly}
               />
             );
           })}

@@ -48,7 +48,19 @@ export function registerBrowserWorkbench(
     kind: "browser",
     title: () => i18n.t(key + ".title"),
     icon,
-    entry: { title: i18n.t(key + ".title"), description: i18n.t(key + ".entry"), icon },
+    entry: {
+      title: i18n.t(key + ".title"),
+      description: i18n.t(key + ".entry"),
+      icon,
+      ...(native ? {
+        openAddress: (address: string) => {
+          const parsed = parseBrowserAddress(address, window.location.origin);
+          if (!parsed.ok) return false;
+          openWorkbenchBrowser(runtime, parsed.target.url);
+          return true;
+        },
+      } : {}),
+    },
     nativeSurface: native,
     keepAlive: true,
     recovery: {

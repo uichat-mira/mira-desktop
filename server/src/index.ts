@@ -15,13 +15,10 @@ import swaggerUi from "@fastify/swagger-ui";
 import fs from "node:fs/promises";
 import path from "node:path";
 import fsSync from "node:fs";
-import {
-  type ComputerUseRuntimeState,
-} from "@/microapps/computer-use/index.js";
 import { ComputerUseRuntimeManager } from "@/microapps/computer-use/runtime/manager.js";
 import { BrowserSessionManager } from "@/microapps/computer-use/session/manager.js";
 import { BrowserService } from "@/microapps/computer-use/browser/service.js";
-import { createComputerUseBrowserTools } from "@/mcp/tools/browser-tools.tool.js";
+import { createComputerUseBrowserTools } from "@/tools/native/browser-tools.tool.js";
 import {
   createComfyUiLocalAdapter,
   createOpenAiImagesAdapter,
@@ -45,14 +42,10 @@ import meRoute from "@/routes/me";
 import attachmentRoute from "@/routes/attachments";
 import proxyProviderRoute from "@/routes/proxy-provider/index.js";
 import accountRoute from "@/routes/account";
-import knowledgeBaseRoute from "@/routes/knowledge-base/index.js";
 import modelConfigRoute from "@/routes/model-config";
 import providerSettingsRoute from "@/routes/provider-settings/index.js";
 import roleRoute from "@/routes/role/index.js";
 import threadRoute from "@/routes/thread/index.js";
-import chatRagRoute from "@/routes/chat-rag";
-import ragRuntimeRoute from "@/routes/rag-runtime/index.js";
-import evaluationRoute from "@/routes/evaluation/index.js";
 import integrationsRoute from "@/routes/integrations/index.js";
 import notionRoute from "@/routes/microapps/notion.js";
 import microappsRoute from "@/routes/microapps/index.js";
@@ -65,7 +58,6 @@ import {
   registerAllExternalMcpCapabilities,
 } from "@/mcp/external.js";
 import { getAuthUserFromRequest, initializeAuthDatabase } from "@/db/auth.db";
-import { initializeEvaluationDatabase } from "@/db/evaluation.db";
 import { initializeKnowledgeBaseDatabase } from "@/db/knowledge-base.db";
 import { initializeModelConfigDatabase } from "@/db/model-config.db";
 import { initializeRoleDatabase } from "@/db/role.db";
@@ -101,7 +93,6 @@ import { migrateRetiredDesktopData } from "@/db/retired-desktop-cleanup.js";
 import CONFIG from "@/config";
 import { isAuthExemptPath, OPENAPI_PUBLIC_TAGS } from "@/config/public-api.js";
 import { getLoggerConfig } from "@/logger";
-import { evaluationService } from "@/services/evaluation.service.js";
 import { getAppMeta } from "@/utils/index.js";
 import { sendRouteError, unauthorized } from "@/utils/route-errors.js";
 import { MAX_UPLOAD_FILE_BYTES } from "@/constants/knowledge-base.js";
@@ -112,10 +103,7 @@ import {
 } from "@/services/tts-ref-audio-storage.service.js";
 import { configureAgentRunPersistence } from "@/agent/run-store.js";
 import { agentRunStore } from "@/agent/run-store.js";
-import { configureInvocationRetention } from "@/mcp/core/invocations.js";
-import {
-  migrateLegacyMicroAppBindings,
-} from "@/microapps/legacy-sync.js";
+import { configureInvocationRetention } from "@/tools/core/invocations.js";
 import { createManagedBrowserRuntimeReadinessResolver } from "@/harness/managed-browser-readiness.js";
 import { registerTool } from "@/harness/registry.js";
 import { computerUseRepository } from "@/db/repositories/computer-use/repository.js";
@@ -168,10 +156,6 @@ const computerUseArtifactRoot = path.resolve(
   process.cwd(),
   ".artifacts",
   "computer-use",
-);
-const computerUseRuntimeRoot = path.resolve(
-  computerUseArtifactRoot,
-  "runtime",
 );
 const workspaceSwaggerLogoPath = path.resolve(
   process.cwd(),
@@ -254,9 +238,7 @@ const imageGenerationService = createImageGenerationService({
   realtimeStore: imageGenerationRealtimeStore,
 });
 
-const computerUseRuntimeManager = new ComputerUseRuntimeManager({
-  storageRoot: computerUseRuntimeRoot,
-});
+const computerUseRuntimeManager = new ComputerUseRuntimeManager();
 const computerUseBrowserSessions = new BrowserSessionManager({
   runtime: { resolveRuntime: () => computerUseRuntimeManager.resolveRuntime() },
   artifactRoot: path.join(computerUseArtifactRoot, "browser"),
@@ -267,49 +249,6 @@ const resolveComputerUseBrowserReadiness =
 for (const tool of createComputerUseBrowserTools(computerUseBrowserService, { sessionManager: computerUseBrowserSessions })) {
   registerTool(tool, { resolveReadiness: resolveComputerUseBrowserReadiness });
 }
-const nowIso = () => new Date().toISOString();
-
-const toComputerUseRuntimeState = (
-  checkedAt: string,
-): ComputerUseRuntimeState => {
-  const resolved = computerUseRuntimeManager.resolveRuntime();
-
-  if (resolved.status === "ready") {
-    return {
-      status: "ready",
-      browserEngine: resolved.runtime.channel,
-      version: resolved.runtime.version,
-      checkedAt,
-      details: {
-        strategy: resolved.strategy,
-        executablePath: resolved.runtime.executablePath,
-        source: resolved.runtime.source,
-        inspectedCandidates: resolved.inspectedCandidates,
-      },
-    };
-  }
-
-  return {
-    status: "not_installed",
-    checkedAt,
-    message: resolved.reason,
-    details: {
-      strategy: resolved.strategy,
-      inspectedCandidates: resolved.inspectedCandidates,
-    },
-  };
-};
-
-const computerUseRuntimeService = {
-  async getRuntimeState() {
-    return toComputerUseRuntimeState(nowIso());
-  },
-  async installRuntime(request?: { force?: boolean }) {
-    await computerUseRuntimeManager.installManagedRuntime(undefined, request);
-    return toComputerUseRuntimeState(nowIso());
-  },
-};
-
 const ttsService = createTtsService({ artifactRoot: ttsArtifactRoot });
 chatMediaService.configureRoots({ imageGenerationRoot: imageGenerationArtifactRoot, ttsRoot: ttsArtifactRoot });
 managedMediaCleanupService.configureRoots({ imageGenerationRoot: imageGenerationArtifactRoot, ttsRoot: ttsArtifactRoot });
@@ -449,8 +388,7 @@ const setupPlugins = async () => {
         ...OPENAPI_PUBLIC_TAGS,
         { name: "Role", description: "角色原型与提示词素材管理" },
         { name: "Thread", description: "对话会话与消息管理" },
-        { name: "Chat", description: "RAG 增强聊天与检索" },
-        { name: "Evaluation", description: "评测工作台与评测任务" },
+        { name: "Chat", description: "聊天与智能体" },
         { name: "Tools", description: "Built-in agent tools" },
       ],
       components: {
@@ -490,22 +428,17 @@ const setupRoutes = async () => {
   await app.register(meRoute);
   await app.register(attachmentRoute);
   await app.register(accountRoute);
-  await app.register(knowledgeBaseRoute);
   await registerAtlasModelRoutes(app, atlasModelSettings);
   await registerAtlasAdminRoutes(app, atlasAdmin);
   await app.register(modelConfigRoute);
   await app.register(providerSettingsRoute);
   await app.register(roleRoute);
   await app.register(threadRoute);
-  await app.register(chatRagRoute);
-  await app.register(ragRuntimeRoute);
-  await app.register(evaluationRoute);
   await app.register(integrationsRoute);
   await app.register(notionRoute);
   await app.register(microappsRoute, {
     imageGenerationService,
     comfyUiStudioService,
-    computerUseRuntimeService,
     ttsService,
     evolvingKnowledgeService,
   });
@@ -530,9 +463,9 @@ const setupDatabase = async () => {
   }
 
   initializeAuthDatabase();
-  initializeEvaluationDatabase();
   initializeModelConfigDatabase();
-  initializeKnowledgeBaseDatabase();
+  // Retain historical foreign keys and documents; no live legacy RAG index or default library.
+  initializeKnowledgeBaseDatabase({ historicalOnly: true });
   initializeRoleDatabase();
   initializeThreadDatabase();
   retireLegacyRemoteRelaySettings();
@@ -574,10 +507,8 @@ const setupDatabase = async () => {
   ttsRefAudiosRepository.initialize();
   ttsRefAudioBindingsRepository.initialize();
   computerUseRepository.initialize();
-  migrateLegacyMicroAppBindings();
   initializeExternalMcpDatabase();
   registerAllExternalMcpCapabilities();
-  evaluationService.initializePersistence();
 
   const vectorStoreHealth = initializeVectorStore();
   const retirement = migrateRetiredDesktopData(getSqlite());

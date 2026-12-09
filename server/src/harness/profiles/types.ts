@@ -1,4 +1,4 @@
-import type { ToolDefinition } from "../../mcp/core/definitions.js";
+import type { ToolDefinition } from "../../tools/core/definitions.js";
 import type { HarnessDefinitionSource } from "../shared/types.js";
 
 export interface HarnessCapabilityProfile {
@@ -36,6 +36,8 @@ export interface HarnessCapabilityProfile {
    * still materialize a concrete Tool on demand.
    */
   disclosureToolIds?: string[];
+  /** Initial native-agent baseline; all other eligible members remain deferred in Pi. */
+  nativeInitialToolIds?: string[];
   /**
    * Temporary compatibility identities for persisted/grouped inputs. Aliases
    * resolve to the canonical profile id and never create a second profile, but

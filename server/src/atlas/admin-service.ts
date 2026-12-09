@@ -434,7 +434,7 @@ export class AtlasAdminService {
     const status = await this.host.access((runtime) => runtime.manager.indexStatus(false));
     const { integrity: _integrity, ...database } = status.database;
     return {
-      database,
+      database: { ...database, dbPath: this.host.dbPath },
       corpusVersion: status.corpusVersion,
       indexTarget: status.indexTarget,
       activeGeneration: status.activeGeneration,

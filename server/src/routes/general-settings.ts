@@ -18,6 +18,7 @@ import {
   routeHandler,
 } from "@/utils/route-errors.js";
 import memoryRoute from "./memory.js";
+import agentBudgetRoute from "./agent-budget.js";
 
 const generalSettingsSchema = {
   type: "object",
@@ -347,6 +348,7 @@ const generalSettingsRoute: FastifyPluginAsync = async (app) => {
   await app.register(remoteMcpRoute);
   await app.register(remoteRoleSummaryRoute);
   await app.register(memoryRoute);
+  await app.register(agentBudgetRoute);
 };
 
 export default generalSettingsRoute;

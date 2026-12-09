@@ -1,15 +1,15 @@
 import type { AssistantExecutionNodeEvent } from "@/services/chat-stream-events";
 import type { NormalizedChatMessage } from "@/services/provider-proxy.message-protocol";
-import type { RetrievedChunk } from "@/services/rag-nodes";
+import type { RetrievedChunk } from "@/agent/legacy-retrieval-types";
 import type { ContextBudgetAudit } from "@/services/context-budget/index";
 import type { ProgressiveResolutionState } from "@/harness/progressive-resolution-state";
 import type { SandboxOutputEncoding } from "@/harness/sandbox/contract";
-import type { ToolInvocationFailureCode, ToolDefinition, ToolEvidence } from "@/mcp/core/definitions";
+import type { ToolInvocationFailureCode, ToolDefinition, ToolEvidence, StructuredInvocationErrorDetail } from "@/tools/core/definitions";
 import type { ConversationArtifactReference } from "@/services/conversation-artifact.service";
 import type {
   AgentIntentEmbeddingConfig,
   ToolIntentResult,
-} from "./intent/index";
+} from "./intent/types";
 
 export type AgentRunStatus =
   | "queued"
@@ -125,6 +125,7 @@ export interface AgentToolExecutionResult {
   result?: unknown;
   evidence?: ToolEvidence;
   errorMessage?: string;
+  invocationError?: StructuredInvocationErrorDetail;
   approval?: AgentApprovalRequest;
   summary?: AgentEvidenceSummary;
   startedAt: string;
@@ -648,7 +649,7 @@ export interface AgentRun {
     | "workspaceRoot"
     | "workspaceOutputs"
     | "requestedToolGroupIds"
-  > & {durableCandidate?:true};
+  > & {durableCandidate?:true; durableBudget?: { maxRequests: number; maxWallMs: number }};
   createdAt: string;
   updatedAt: string;
 }

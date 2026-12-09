@@ -1,5 +1,5 @@
 import { resolveHarnessCapabilityProfiles } from "@/harness/capability-profiles.js";
-import type { ToolDefinition } from "@/mcp/core/definitions.js";
+import type { ToolDefinition } from "@/tools/core/definitions.js";
 import { getAppMeta } from "@/utils/index.js";
 
 export const REMOTE_MCP_SERVICE_ID = "mira-desktop" as const;

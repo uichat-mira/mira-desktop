@@ -6,28 +6,6 @@ import {
   projectHarnessContentForLlm,
   projectHarnessResultForLlm,
 } from "@/harness/llm-content";
-import {
-  buildHarnessGenerateContextText,
-} from "../nodes/harness-generate-context";
-import {
-  attachHarnessLlmContentToExecution,
-} from "../nodes/harness-tool-result";
-import type { AgentToolExecutionResult } from "../types";
-
-const createExecution = (
-  toolId: string,
-  result: unknown,
-): AgentToolExecutionResult => ({
-  toolCallId: `${toolId}-call`,
-  toolId,
-  inputHash: `${toolId}-hash`,
-  args: {},
-  status: "completed",
-  result,
-  startedAt: "2026-07-18T00:00:00.000Z",
-  finishedAt: "2026-07-18T00:00:01.000Z",
-});
-
 test("explicit text content remains plain model-facing text", () => {
   const content = projectHarnessContentForLlm([
     { type: "text", text: "line one\nline two" },
@@ -166,22 +144,4 @@ test("oversized terminal output is visibly bounded rather than silently previewe
   assert.equal(content?.truncated, true);
   assert.match(text, /Harness result truncated by LLM budget/);
   assert.match(text, /originalCharCount=/);
-});
-
-test("tool execution retains llmContent through the Evidence payload", () => {
-  const execution = createExecution("read_list", {
-    type: "list",
-    path: ".",
-    entries: Array.from({ length: 10 }, (_, index) => ({
-      name: `document-${index + 1}.md`,
-      type: "file",
-    })),
-  });
-
-  const enriched = attachHarnessLlmContentToExecution(execution);
-  const context = buildHarnessGenerateContextText(enriched ? [enriched] : []);
-
-  assert.ok(enriched && "llmContent" in enriched);
-  assert.match(context ?? "", /document-10\.md/);
-  assert.match(context ?? "", /不是 Evidence 摘要或前几项预览/);
 });

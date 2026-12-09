@@ -3,7 +3,7 @@ import type {
   ToolTrace,
   ToolInvocationEvent,
   ToolContentBlock,
-} from "../mcp/core/definitions.js";
+} from "../tools/core/definitions.js";
 import {
   claimInvocationApproval,
   clearInvocations,
@@ -15,13 +15,13 @@ import {
   listInvocationEvents,
   resolveInvocationApproval,
   type ExecuteInvocationInput,
-} from "../mcp/core/invocations.js";
-import { mcpBadRequest, mcpNotFound } from "../mcp/core/errors.js";
+} from "../tools/core/invocations.js";
+import { mcpBadRequest, mcpNotFound } from "../tools/core/errors.js";
 import {
   beginToolLabBrowserApprovalResume,
   isToolLabBrowserTool,
   settleToolLabBrowserApprovalRejection,
-} from "../mcp/tool-lab-browser-runs.js";
+} from "../tools/tool-lab-browser-runs.js";
 import { createInvocationInputHash } from "../agent/approval-fingerprint.js";
 import {
   createHarnessEnvironmentSnapshot,
@@ -33,10 +33,12 @@ import {
   projectHarnessTextOnlyContent,
   type HarnessLlmContent,
 } from "./llm-content.js";
-import { runWithWorkspaceRootOverride } from "../mcp/workspace.js";
+import { runWithWorkspaceRootOverride } from "../tools/workspace.js";
 
 export type HarnessInvocationRecord = ToolInvocation & {
   llmContent?: HarnessLlmContent;
+  /** Tool-reported failure is distinct from the transport/invocation lifecycle. */
+  toolIsError?: true;
 };
 
 const modelContentByInvocation = new WeakMap<ToolInvocation, HarnessLlmContent>();
@@ -85,8 +87,8 @@ export const executeHarnessInvocation = async (
     modelContentByInvocation.set(record, llmContent);
   }
   const serializableLlmContent = projectHarnessTextOnlyContent(llmContent);
-  return serializableLlmContent
-    ? { ...record, llmContent: serializableLlmContent }
+  return serializableLlmContent || toolIsError
+    ? { ...record, ...(serializableLlmContent ? {llmContent: serializableLlmContent} : {}), ...(toolIsError ? {toolIsError: true as const} : {}) }
     : record;
 };
 

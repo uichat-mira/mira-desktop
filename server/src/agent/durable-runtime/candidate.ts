@@ -1,45 +1,26 @@
-import type { Models, Message } from "pi-ai-durable";
+import type { Models } from "pi-ai-durable";
 import { createRegistry, section, type ModelRef, type Cursor } from "@earendil-works/pi-durable";
 import { discoverNativeSkills, verifySkillReads } from "./skill";
 import { readSkillDirectiveFromRequestContext } from "@/skills/flow/context";
 import { createDurableBudget, nativeRunAccounting, DurableBudgetDoc, type DurableBudgetLimits } from "./budget";
 import { openPublicEvents, type DurablePublicSink } from "./public-events";
 import { createDurableDelegation } from "./delegation";
-import type { AgentGraphInput } from "../types";
-import type { AgentNodeState } from "../node-runtime";
-import { createInitialAgentGraphState } from "../graph/state";
+import { createDurableHostContext, type DurableHostContext, type DurableHostRequest } from "./host-context";
 import { agentRunStore } from "../run-store";
-import { getAgentRuntimeCheckpoint } from "../runtime-checkpoint";
 import { getAgentRunSignal, isAgentRunCancellationRequested } from "../run-control";
-import { basePrepareContextNode } from "../nodes";
 import { getEvidencePayload } from "../evidence";
+import { prepareDurableContext } from "./capability-projection";
+import { readNativeAnswer } from "./native-answer";
 import { projectDurableContext } from "./configured-context";
 import { resolveDurableMainModel } from "./configured-model";
 import { openDurableCandidate } from "./session";
 import { DurableNotAdmittedError } from "./admission";
-import { createDurableGovernance, isUncertainToolResult, nativeToolScopeFingerprints } from "./governance";
+import { createDurableGovernance, isUncertainToolResult, isHardUncertainToolResult, nativeToolScopeFingerprints } from "./governance";
 import { listDurableApprovals, resolveDurableApproval, type DurableApprovalIdentity } from "./approval-gate";
-import { getToolImplementation } from "@/harness/registry";
 import { createInvocationInputHash } from "../approval-fingerprint";
 import type { JsonValue } from "@earendil-works/chord/json";
 
 type Binding = ReturnType<typeof resolveDurableMainModel>;
-// Prepare the existing authority envelope without an extra provider request.
-const prepareDurableContext = async (state: AgentNodeState, emit?: AgentGraphInput["onExecutionNode"]) => {
-  const prepared=await basePrepareContextNode(state,emit,{maxSemanticCalls:0},"native");
-  if(prepared.toolExposure){
-    const view=prepared.toolExposure;
-    // A small workspace inspection baseline; Pi searches the remaining
-    // authorized catalog. The old semantic ranking does not select native
-    // model-visible schemas or spend additional model requests.
-    const initial=(view.eligibleTools??[]).filter(id=>["read","list"].includes(id));
-    prepared.toolExposure={...view,exposedTools:initial,toolMeta:view.toolMeta.map(m=>{
-      const {inputSchema,...meta}=m;
-      return initial.includes(m.toolId)?{...meta,inputSchema:getToolImplementation(m.toolId)?.definition.inputSchema}:meta;
-    })};
-  }
-  return prepared;
-};
 type CandidateOptions = {
   storageRoot: string;
   maxTurns: number;
@@ -50,29 +31,29 @@ type CandidateOptions = {
   onPublicEvent?: DurablePublicSink;
 };
 
-export async function runConfiguredDurableMain(input: AgentGraphInput, options: CandidateOptions) {
+export async function runConfiguredDurableMain(input: DurableHostRequest, options: CandidateOptions) {
   const binding = resolveDurableMainModel(options.child, options.approval ? agentRunStore.get(input.runId)?.runtimeInput?.params : input.params);
   return runPreparedDurableMain(input, options, binding, prepareDurableContext);
 }
 
-/** Explicit candidate only. Prepared-state and transport seams allow T2 to
- * exercise the real registry/normalization/policy/invocation/evidence chain.
- * No durable approval continuation or existing run adoption in AGT-078.
- */
+/** Open the native execution owner. The injected preparation/model seams
+ * let tests exercise the real Durable runtime without external providers. */
 export async function openPreparedDurableMain(
-  input: AgentGraphInput,
+  input: DurableHostRequest,
   options: CandidateOptions,
   binding: { models: Models; model: ModelRef; sourceModel: Binding["sourceModel"]; childModel?: ModelRef },
-  prepare: (state: AgentNodeState, emit?: AgentGraphInput["onExecutionNode"]) => Promise<Partial<AgentNodeState>>,
+  prepare: (state: DurableHostContext, emit?: DurableHostRequest["onExecutionNode"]) => Promise<Partial<DurableHostContext>>,
 ) {
   const run = agentRunStore.get(input.runId);
   const signal = getAgentRunSignal(input.runId, input.runControlLeaseId);
   const recoverCancelled=Boolean(options.budget&&options.approval==="resume"&&run?.status==="cancelled");
   if (!run?.runtimeInput || (run.status !== "running"&&!recoverCancelled) || run.threadId !== input.threadId || run.userId !== input.userId ||
       !input.runControlLeaseId || !signal || (signal.aborted && options.approval !== "start") ||
-      getAgentRuntimeCheckpoint(run.runtimeInput) ||
+      ("checkpoint" in run.runtimeInput && Boolean(run.runtimeInput.checkpoint)) ||
       run.pendingApproval || run.pendingToolCall || run.approvedInvocations?.length ||
-      input.pendingToolCall || input.approvedInvocations?.length || input.policyDecision) {
+      ("pendingToolCall" in input && Boolean(input.pendingToolCall)) ||
+      ("approvedInvocations" in input && Array.isArray(input.approvedInvocations) && input.approvedInvocations.length > 0) ||
+      ("policyDecision" in input && Boolean(input.policyDecision))) {
     throw new Error("Durable candidate requires a fresh, owned running AgentRun without an approval boundary.");
   }
   if (!Number.isSafeInteger(options.maxTurns) || options.maxTurns < 1) throw new Error("Invalid candidate turn bound.");
@@ -80,7 +61,7 @@ export async function openPreparedDurableMain(
   // owner, not caller-supplied workspace or messages on resume.
   if (options.approval) input = { ...run.runtimeInput, runId: run.id, userId: run.userId, threadId: run.threadId,
     goal: run.goal, runControlLeaseId: input.runControlLeaseId, onExecutionNode: input.onExecutionNode };
-  const state: AgentNodeState = createInitialAgentGraphState(input);
+  const state: DurableHostContext = createDurableHostContext(input);
   state.mainModelHint = binding.sourceModel.id;
   const projected = projectDurableContext(state, binding.sourceModel);
   const budget=options.budget?createDurableBudget(options.budget,input.runId):undefined;
@@ -156,7 +137,7 @@ export async function openPreparedDurableMain(
       }
     }else{
       Object.assign(state, await prepare(state, input.onExecutionNode));
-      if (!state.toolExposure || state.errorMessage || state.pendingApproval || state.pendingToolCall) {
+      if (!state.toolExposure) {
         throw new Error("Canonical capability preparation did not produce a fresh governed scope.");
       }
       if (isAgentRunCancellationRequested(input.runId, input.runControlLeaseId)) throw new Error("Run cancelled.");
@@ -196,7 +177,7 @@ export async function openPreparedDurableMain(
         {delegation:delegation?.tool,skillScope:catalog?.scope,sections,budget,fingerprints,vision:binding.sourceModel.input.includes("image")});
       activeGovernance=governance;
       if(options.approval==="resume"){
-        if(entries.some(isUncertainToolResult))governance.stop();
+        if(entries.some(isHardUncertainToolResult))governance.stop();
         if(delegation)await delegation.restore(session.harness,conversation.id,ctx);
       if (!original) throw new Error("Original Durable submission is missing.");
       const handle = await session.harness.submission(original.id, ctx);
@@ -224,20 +205,7 @@ export async function openPreparedDurableMain(
     // Prior user/assistant text is passive native context, not additional model calls.
     for (const message of projected.history) {
       if (message.role !== "assistant" && message.role !== "user") throw new Error("Unsupported historical role.");
-      // Historical context follows existing attachment trimming. Convert the legacy
-      // Pi-AI 1.0 message explicitly rather than sharing incompatible types.
-      const modelMessage: Message = message.role === "user"
-        ? { role: "user", content: message.content as string, timestamp: message.timestamp }
-        : {
-            role: "assistant", content: message.content.map(block => {
-              if (block.type !== "text") throw new Error("Unsupported historical block.");
-              return { type: "text" as const, text: block.text };
-            }), api: binding.sourceModel.api, provider: binding.model.provider,
-            model: binding.model.modelId, timestamp: message.timestamp, stopReason: "stop",
-            usage: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, totalTokens: 0,
-              cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, total: 0 } },
-          };
-      await (await conversation.submit({ type: "write", entry: { kind: "mira.history", model: [modelMessage] } }, ctx)).wait(ctx);
+      await (await conversation.submit({ type: "write", entry: { kind: "mira.history", model: [message] } }, ctx)).wait(ctx);
     }
     if (signal.aborted) throw new Error("Run cancelled.");
     submission = await conversation.submit({ type: "input", requestId: input.runId, content: projected.prompt, whenBusy: "reject" }, ctx);
@@ -255,8 +223,7 @@ export async function openPreparedDurableMain(
     const budgetState=await budget?.state();
     const entries = (await conversation.context(ctx)).entries;
     const answerEntry = settlement.status === "done" && settlement.type !== "write" ? entries.find(entry => entry.id === settlement.answer) : undefined;
-    const answer = answerEntry?.model?.flatMap(message => message.role === "assistant" ? message.content : [])
-      .filter(block => block.type === "text").map(block => block.text).join("\n") ?? "";
+    const {text: answer, outputLimited} = readNativeAnswer(answerEntry);
     const accounting=await nativeRunAccounting(session.harness,ctx,budgetState?.admissions.length);
     const uncertain=Boolean((options.approval||options.child)&&entries.some(isUncertainToolResult))||accounting.effectsUncertain;
     // Native ToolTask terminal receipts retain the tool's termination
@@ -275,10 +242,13 @@ export async function openPreparedDurableMain(
       return false;
     },ctx);
     const wasCancelled=budget?budgetState?.stop==="cancelled":settlement.status!=="done"&&(signal.aborted||cancelled);
+    const status = wasCancelled ? "cancelled" as const : budgetState?.stop ? "budget_exhausted" as const : uncertain || nativeStopped || activeGovernance?.stopped() ? "blocked" as const :
+      settlement.status === "done" && !outputLimited && answer.trim() ? "answered" as const : "unanswered" as const;
+    const reason = status === "unanswered" && outputLimited ? "output_limit" as const : undefined;
     const outcome = {
-      status: wasCancelled ? "cancelled" as const : budgetState?.stop ? "budget_exhausted" as const : uncertain || nativeStopped || activeGovernance?.stopped() ? "blocked" as const :
-        settlement.status === "done" && answer.trim() ? "answered" as const : "unanswered" as const,
-      answer: uncertain
+      status,
+      ...(reason ? {reason} : {}),
+      answer: uncertain&&(!answer.trim()||entries.some(isHardUncertainToolResult)||accounting.effectsUncertain)
         ? "Tool execution was interrupted; its external effects are uncertain. Reconcile before retrying." : answer,
       evidence: getEvidencePayload(state),
       entries,
@@ -287,9 +257,9 @@ export async function openPreparedDurableMain(
       usage: await session.harness.usage(ctx),
       settlement,
       exposure: state.toolExposure,
-      policyDecision: state.policyDecision,
+      policyDecision: activeGovernance?.lastPolicyDecision(),
     };
-    publicEvents?.terminal({kind:"run_outcome",status:outcome.status,effectsUncertain:uncertain,...(outcome.status==="answered"&&answerEntry?{answerEntryId:answerEntry.id}:{})});
+    publicEvents?.terminal({kind:"run_outcome",status:outcome.status,effectsUncertain:uncertain,...(reason?{reason}:{}),...(outcome.status==="answered"&&answerEntry?{answerEntryId:answerEntry.id}:{})});
     return outcome;
     };
     return {
@@ -328,6 +298,6 @@ export async function runPreparedDurableMain(
   finally { await opened.close(); }
 }
 
-export function openConfiguredDurableApprovalMain(input:AgentGraphInput, options:CandidateOptions & {approval:"start"|"resume"}) {
+export function openConfiguredDurableApprovalMain(input:DurableHostRequest, options:CandidateOptions & {approval:"start"|"resume"}) {
   return openPreparedDurableMain(input,options,resolveDurableMainModel(options.child,agentRunStore.get(input.runId)?.runtimeInput?.params),prepareDurableContext);
 }

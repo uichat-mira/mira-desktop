@@ -17,9 +17,9 @@ import {
   withCapabilityDisclosure,
   type CapabilityDisclosure,
 } from "./capability-view.js";
-import { readTool } from "../mcp/tools/read.tool.js";
-import { writeTool } from "../mcp/tools/write.tool.js";
-import { webSearchTool } from "../mcp/tools/web-search.tool.js";
+import { readTool } from "../tools/native/read.tool.js";
+import { writeTool } from "../tools/native/write.tool.js";
+import { webSearchTool } from "../tools/native/web-search.tool.js";
 
 const disclosure = (
   capabilityId: string,
