@@ -1,17 +1,15 @@
 import fs from "node:fs/promises";
 import path from "node:path";
 import { validateNativeImages } from "./native-images";
-import type { ImageContent, TextContent, UserMessage } from "pi-ai-durable";
-import type { AgentNodeState } from "../node-runtime";
-import type { NativeLoopConnection } from "../native-loop/engine";
-import { projectConfiguredContextWindow } from "../native-loop/configured-context";
+import type { ImageContent, TextContent, UserMessage, Message, Model } from "pi-ai-durable";
+import { projectConfiguredContextWindow, messageText, type ConfiguredContextInput } from "../configured-context-window";
 import type { NormalizedChatMessage, NormalizedChatMessagePart } from "@/services/provider-proxy.message-protocol";
 import { getNormalizedMessageText } from "@/services/provider-proxy.message-protocol";
 import { attachmentStorageService, MAX_CHAT_ATTACHMENT_BYTES } from "@/services/attachment-storage.service";
 import { providerAttachmentResolver } from "@/services/provider-proxy.service/attachment-resolver";
 import { trimHistoricalAttachmentsForProvider } from "@/services/provider-proxy.service/chat-adapters";
 
-type Model=NativeLoopConnection["model"];
+type ContextModel=Model<"openai-completions">;
 type ImagePart=Extract<NormalizedChatMessagePart,{type:"image"}>;
 const maxBytes=MAX_CHAT_ATTACHMENT_BYTES;
 const uuidAttachment=/^\/attachments\/([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})\.(?:png|jpg|jpeg|webp|gif)$/i;
@@ -41,7 +39,7 @@ async function resolveImage(part:ImagePart){
 /** Resolve only the current user turn under the existing authenticated local
  * upload contract. The Run gets a byte snapshot; the visible thread keeps its
  * original attachment reference. No remote fetch or path supplied by a model. */
-export async function prepareDurableImageMessages(messages:NormalizedChatMessage[],model:Model){
+export async function prepareDurableImageMessages(messages:NormalizedChatMessage[],model:ContextModel){
   if(messages.some(m=>m.parts?.some(p=>p.type==="file")))throw Error("Durable document attachments are not supported.");
   const latest=messages.at(-1);
   if(!latest||latest.role!=="user"||!latest.parts?.some(p=>p.type==="image"))return messages;
@@ -52,7 +50,7 @@ export async function prepareDurableImageMessages(messages:NormalizedChatMessage
 
 /** The existing chat policy retains only current-turn attachments; historical
  * text is passive context. Pi owns multimodal submission and wire encoding. */
-export function projectDurableContext(state:Pick<AgentNodeState,"messages"|"requestContextMessages">,model:Model){
+export function projectDurableContext(state:ConfiguredContextInput,model:ContextModel){
   if(state.messages.some(m=>m.parts?.some(p=>p.type==="file")))throw Error("Durable document attachments are not supported.");
   const messages=trimHistoricalAttachmentsForProvider(state.messages);
   const {systemPrompt,latest,history}=projectConfiguredContextWindow({...state,messages},model,true);
@@ -65,5 +63,10 @@ export function projectDurableContext(state:Pick<AgentNodeState,"messages"|"requ
       throw Error("Unsupported Durable input part.");
     });
   }
-  return {systemPrompt,prompt,history};
+  const nativeHistory = history.map((m): Message => {
+    if (m.role === "user") return {role:"user",content:messageText(m),timestamp:0};
+    if (m.role !== "assistant") throw Error("Unsupported historical role.");
+    return {role:"assistant",content:[{type:"text",text:messageText(m)}],api:model.api,provider:model.provider,model:model.id,timestamp:0,stopReason:"stop",usage:{input:0,output:0,cacheRead:0,cacheWrite:0,totalTokens:0,cost:{input:0,output:0,cacheRead:0,cacheWrite:0,total:0}}};
+  });
+  return {systemPrompt,prompt,history:nativeHistory};
 }

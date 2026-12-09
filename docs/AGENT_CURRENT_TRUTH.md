@@ -38,6 +38,12 @@ related:
 
 普通聊天不读取该设置，保持直答路径。历史 Run 的 GET 只读，旧未结算 Run 的 approve/reject/cancel 不再改变记录，recover/events 不启动旧执行器；已终态的旧操作保持幂等读回。旧等待记录不再取得 Agent Run 准入所有权，现行 Durable Run 的占用与 canonical append 防重放合同继续生效。旧历史仅有未配对用户消息的情况仍受原 tail 保护，历史数据处理方案需另行批准，不批量修改用户数据库。旧 facade 与直接测试仍保留到依赖剥离/删除切片，不是 Host 可选执行器。未完成的 Agent 标题生成等产品联合验收仍归 AGT-094；不宣称旧引擎退役整体完成。
 
+### AGT-088 第二轮：原生宿主上下文与模型绑定解耦
+
+Main/Child 使用 `durable-runtime/host-context.ts` 的显式宿主请求事实，不再构造 LangGraph Annotation、CurrentTaskFrame 或保存 Planner 的下一步、迭代计数、旧 checkpoint。现行工具授权范围与兼容证据投影仍保留；Pi Tasks/Entries 持有实际执行状态。旧工具节点目前仅在单次调用内接收局部兼容参数，既有冻结 memo、审批 identity 和执行语义仍在第三轮待拆；不把旧节点适配视为最终架构。
+
+模型连接、有效参数、身份指纹统一从 `services/configured-pi-model.ts` 获取，不加载旧 Skill Agent 来解析模型。会话窗口沿用 `agent/configured-context-window.ts` 的既有截取规则，直接由 Durable 生成 Pi AI 1.8 历史消息；原生执行不再通过旧 Pi Core 消息类型转换。不改变模型参数默认值、权限/审批合同或原生持久化格式。
+
 ### Durable 渐进式披露（AGT-098）
 
 Main 通过既有 Harness exposure policy 解析实际就绪及 Agent Access 范围；Child 使用父级授权上限及原有恢复 scope。两者共用 `agent/durable-runtime/capability-projection.ts`，由 Pi 原生 `environment` / `capabilities` PromptSection 披露环境、能力摘要，Skill 仍通过原生 Section。Capability Profiles 和工具定义仍由 Mira 所有；当前作用域外或不可用的工具不进入能力摘要。 目录参数使用既有 workspace 相对路径合同；用户显式选中的工具包偏好通过同一 Workbench 分组事实源进入 Main Section，不改变准入或初始工具集合。工具注册、按需加载和后续可见性由 Pi Registry / deferred / tool_search / modelTools 管理，不额外做 Planner 候选匹配、Schema promotion、二次排序或披露预算。既有整体任务预算、实际调用治理、冻结审批/恢复合同不变。旧 Planner 仍有消费者的 Progressive Resolution 随 AGT-088 退役；下文涉及 Planner 的说明仅为待退役内部依赖与历史背景。
