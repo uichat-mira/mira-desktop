@@ -16,6 +16,7 @@ import { Button } from "@/shared/ui/Button";
 import ExpandableSection from "@/shared/ui/ExpandableSection";
 import { NumberInput, TextInput } from "@/shared/ui/Input";
 import { Select } from "@/shared/ui/Select";
+import { ModalShell } from "@/shared/ui/Modal";
 import Skeleton from "@/shared/ui/Skeleton";
 import {
   cancelAtlasIndex,
@@ -94,10 +95,12 @@ export default function SettingsPage({
   model,
   indexStatus,
   onRefreshOverview,
+  onClose,
 }: {
   model: AtlasModelView | null;
   indexStatus: AtlasIndexStatus | null;
   onRefreshOverview: () => Promise<void>;
+  onClose: () => void;
 }) {
   const { t } = useTranslation();
   const [modelView, setModelView] = useState<AtlasModelView | null>(model);
@@ -116,6 +119,7 @@ export default function SettingsPage({
   const [actionNotice, setActionNotice] = useState("");
   const [actionError, setActionError] = useState("");
   const [revokeOpen, setRevokeOpen] = useState(false);
+  const [discardOpen, setDiscardOpen] = useState(false);
   const [copyNotice, setCopyNotice] = useState("");
   const formInitialized = useRef(false);
   const formTouched = useRef(false);
@@ -387,13 +391,29 @@ export default function SettingsPage({
     [t],
   );
 
-  if (loading && !modelView && !status) {
-    return <Skeleton height={360} />;
-  }
+  const busy = saving || testing || actionLoading !== null;
+  const requestClose = () => {
+    if (busy || revokeOpen || discardOpen) return;
+    if (formTouched.current) setDiscardOpen(true);
+    else onClose();
+  };
 
   return (
-    <div className="stable-scrollbar min-h-0 flex-1 overflow-y-auto pr-1">
-      <div className="max-w-4xl space-y-5">
+    <>
+      <ModalShell
+        open
+        title={t("atlas.settings.title")}
+        width={1120}
+        height="min(760px, calc(100vh - 3rem))"
+        maxHeight="calc(100vh - 3rem)"
+        maskClosable={false}
+        closable={!busy}
+        enableEscapeClose={!revokeOpen && !discardOpen}
+        footer={null}
+        onClose={requestClose}
+      >
+      {loading && !modelView && !status ? <Skeleton height={360} /> : (
+      <div className="space-y-5">
         {loadError ? (
           <Alert
             variant="danger"
@@ -906,7 +926,17 @@ export default function SettingsPage({
           </p>
         </section>
       </div>
+      )}
+      </ModalShell>
 
+      <AtlasConfirmDialog
+        open={discardOpen}
+        title={t("atlas.settings.unsavedTitle")}
+        description={t("atlas.settings.unsavedDescription")}
+        tone="warning"
+        onCancel={() => setDiscardOpen(false)}
+        onConfirm={onClose}
+      />
       <AtlasConfirmDialog
         open={revokeOpen}
         title={t("atlas.settings.model.revokeTitle")}
@@ -916,6 +946,6 @@ export default function SettingsPage({
         onCancel={() => setRevokeOpen(false)}
         onConfirm={revokeEgress}
       />
-    </div>
+    </>
   );
 }

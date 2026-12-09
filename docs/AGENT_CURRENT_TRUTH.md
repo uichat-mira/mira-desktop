@@ -78,6 +78,7 @@ Conversation / Skill Flow preparation
 | `MIRA_AGENT_RUNTIME=langgraph` | LangGraph 历史运行时 |
 | `MIRA_AGENT_RUNTIME=durable` | Pi Durable 正式入口候选（仅显式启用） |
 | 测试环境且未显式指定 | `pi_loop`（与开发、正式运行一致） |
+| 显式非法值（包括空字符串） | 配置错误，禁止执行旧引擎 |
 
 历史 Pi Loop 与 LangGraph 都通过（Durable 候选禁止回退至此门面）：
 

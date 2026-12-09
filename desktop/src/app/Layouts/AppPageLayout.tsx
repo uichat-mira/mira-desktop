@@ -8,9 +8,11 @@ import Header from "@/app/Layouts/PageHeader";
 export const PAGE_GUTTER_CLASS = "px-5 sm:px-6 xl:px-8";
 
 export interface AppPageLayoutProps {
-  miniTitle: string;
+  miniTitle?: string;
   title: string;
   titleMeta?: React.ReactNode;
+  leading?: React.ReactNode;
+  titleIcon?: React.ReactNode;
   description?: string;
   slot?: React.ReactNode;
   children: React.ReactNode;
@@ -20,12 +22,16 @@ export interface AppPageLayoutProps {
   containerClassName?: string;
   scrollBody?: boolean;
   contentMode?: "fill" | "flow";
+  contentWidth?: "standard" | "full";
+  headerVariant?: "standard" | "workbench";
 }
 
 export default function AppPageLayout({
   miniTitle,
   title,
   titleMeta,
+  leading,
+  titleIcon,
   description,
   slot,
   children,
@@ -35,8 +41,10 @@ export default function AppPageLayout({
   containerClassName = "",
   scrollBody = true,
   contentMode = "fill",
+  contentWidth = "standard",
+  headerVariant = "standard",
 }: AppPageLayoutProps) {
-  const containerClasses = ["mx-auto w-full max-w-[1180px]", containerClassName]
+  const containerClasses = ["mx-auto w-full", contentWidth === "standard" ? "max-w-[1180px]" : "max-w-none", containerClassName]
     .filter(Boolean)
     .join(" ");
 
@@ -47,6 +55,9 @@ export default function AppPageLayout({
           miniTitle={miniTitle}
           title={title}
           titleMeta={titleMeta}
+          leading={leading}
+          titleIcon={titleIcon}
+          variant={headerVariant}
           description={description}
           slot={slot}
         />

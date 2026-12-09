@@ -9,11 +9,8 @@ import {
   type AtlasCollection,
 } from "@/shared/api/atlas";
 
-export type ComposeMode = "create" | "paste";
-
 export default function ComposeDialog({
   open,
-  mode,
   collections,
   defaultCollectionId,
   modelActive,
@@ -21,7 +18,6 @@ export default function ComposeDialog({
   onSaved,
 }: {
   open: boolean;
-  mode: ComposeMode;
   collections: AtlasCollection[];
   defaultCollectionId: string;
   modelActive: boolean;
@@ -69,16 +65,12 @@ export default function ComposeDialog({
       setError(t("atlas.library.compose.titleRequired"));
       return;
     }
-    if (mode === "paste" && !content.trim()) {
-      setError(t("atlas.library.compose.contentRequired"));
-      return;
-    }
     setSaving(true);
     setError("");
     try {
       const response = await importAtlasDocuments([
         {
-          origin: mode,
+          origin: "create",
           title: trimmedTitle,
           content,
           mediaType,
@@ -110,11 +102,7 @@ export default function ComposeDialog({
   return (
     <ModalShell
       open={open}
-      title={
-        mode === "paste"
-          ? t("atlas.library.compose.pasteTitle")
-          : t("atlas.library.compose.createTitle")
-      }
+      title={t("atlas.library.compose.create")}
       width={680}
       onClose={onClose}
       footer={
@@ -140,11 +128,7 @@ export default function ComposeDialog({
           value={content}
           onChange={setContent}
           rows={12}
-          placeholder={
-            mode === "paste"
-              ? t("atlas.library.compose.pastePlaceholder")
-              : t("atlas.library.compose.createPlaceholder")
-          }
+          placeholder={t("atlas.library.compose.createPlaceholder")}
         />
         <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
           <Select

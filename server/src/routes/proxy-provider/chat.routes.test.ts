@@ -2454,12 +2454,20 @@ test("Host-selected Durable admits authenticated local, paired and Cloud turns t
     }
     assert.equal(calls,3);
     const direct=threadService.createThread({userId:user.id,title:"Ordinary Host",agentEnabled:false});
+    process.env.MIRA_AGENT_RUNTIME="durabl";
+    const invalidThread=threadService.createThread({userId:user.id,title:"Invalid runtime",agentEnabled:true});
+    const invalidId=crypto.randomUUID();
+    const invalid=await app.inject({method:"POST",url:"/proxy/chat/default",headers:auth,payload:{id:invalidThread.id,messageId:invalidId,clientRequestId:crypto.randomUUID(),agentEnabled:true,messages:[{id:invalidId,role:"user",parts:[{type:"text",text:"Do not dispatch"}]}]}});
+    assert.ok(invalid.statusCode>=400,invalid.body);
+    assert.equal(threadService.getMessages(invalidThread.id,user.id).length,0);
+    assert.equal(calls,3);
     const directId=crypto.randomUUID();
     const ordinary=await app.inject({method:"POST",url:"/proxy/chat/default",headers:auth,payload:{id:direct.id,messageId:directId,agentEnabled:false,messages:[{id:directId,role:"user",parts:[{type:"text",text:"Answer directly"}]}]}});
     assert.equal(ordinary.statusCode,200,ordinary.body);
     assert.notEqual(ordinary.headers["x-mira-agent-runtime"],"durable");
     assert.ok(ordinary.body.includes("Direct answer"));
     assert.equal(calls,4);
+    process.env.MIRA_AGENT_RUNTIME="durable";
     const race=threadService.createThread({userId:user.id,title:"Concurrent append",agentEnabled:true});
     const sends=[0,1].map(()=>{
       const id=crypto.randomUUID();

@@ -41,11 +41,13 @@ export default function SearchPage({
   indexStatus,
   model,
   onOpenSettings,
+  onClose,
 }: {
   collections: AtlasCollection[];
   indexStatus: AtlasIndexStatus | null;
   model: AtlasModelView | null;
   onOpenSettings: () => void;
+  onClose: () => void;
 }) {
   const { t } = useTranslation();
   const [query, setQuery] = useState("");
@@ -306,17 +308,19 @@ export default function SearchPage({
     : "";
 
   return (
-    <div className="stable-scrollbar min-h-0 flex-1 overflow-y-auto pr-1">
-      <div className="max-w-4xl space-y-4">
-        <div>
-          <h2 className="font-serif text-lg font-semibold text-text-primary">
-            {t("atlas.search.title")}
-          </h2>
-          <p className="mt-1 text-sm leading-6 text-text-secondary">
-            {t("atlas.search.description")}
-          </p>
-        </div>
-
+    <>
+      <ModalShell
+        open
+        title={t("atlas.search.title")}
+        width={1120}
+        height="min(760px, calc(100vh - 3rem))"
+        maxHeight="calc(100vh - 3rem)"
+        maskClosable={false}
+        enableEscapeClose={!sourceOpen}
+        footer={null}
+        onClose={onClose}
+      >
+        <div className="space-y-4">
         {!modelActive ? (
           <Alert
             variant="warning"
@@ -673,7 +677,8 @@ export default function SearchPage({
             </ExpandableSection>
           </div>
         ) : null}
-      </div>
+        </div>
+      </ModalShell>
 
       <ModalShell
         open={sourceOpen}
@@ -758,6 +763,6 @@ export default function SearchPage({
           ) : null}
         </div>
       </ModalShell>
-    </div>
+    </>
   );
 }
