@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { terminalTool } from "@/mcp/tools/terminal-session.tool.js";
+import { terminalTool } from "@/tools/native/terminal-session.tool.js";
 import { clearHarnessRegistry, registerTool } from "../registry.js";
 import { resolveHarnessToolCandidatesForTurn } from "./resolver.js";
 

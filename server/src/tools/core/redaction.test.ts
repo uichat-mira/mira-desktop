@@ -1,9 +1,9 @@
 import assert from "node:assert/strict";
 import { test } from "vitest";
-import { redactExternalMcpValue } from "./external-redaction.js";
+import { redactSensitiveValue } from "./redaction.js";
 
 test("redacts external MCP secrets recursively in objects, arrays, and text", () => {
-  const value = redactExternalMcpValue(
+  const value = redactSensitiveValue(
     {
       safe: "visible",
       token: "token-value",

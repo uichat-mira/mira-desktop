@@ -1,5 +1,5 @@
 import CONFIG from "@/config/index.js";
-import { mcpInternalError } from "@/mcp/core/errors.js";
+import { mcpInternalError } from "@/tools/core/errors.js";
 
 type WecomRelayPollResponse =
   | {

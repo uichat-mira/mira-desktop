@@ -11,8 +11,8 @@ import { providerSettingsService } from "../src/services/provider-settings.servi
 import { withGenericTaskDelegationTool } from "../src/agent/delegation/contract";
 import { isSuccessfulChildObservation } from "../src/agent/native-loop/completion";
 import { registerTool, clearHarnessRegistry } from "../src/harness/registry";
-import { readTool } from "../src/mcp/tools/read.tool";
-import { listTool } from "../src/mcp/tools/list.tool";
+import { readTool } from "../src/tools/native/read.tool";
+import { listTool } from "../src/tools/native/list.tool";
 import { createInitialAgentGraphState } from "../src/agent/graph/state";
 import { createAgentGoal } from "../src/agent/nodes/goal-plan";
 import { runNativeLoop } from "../src/agent/native-loop/engine";

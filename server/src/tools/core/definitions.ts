@@ -140,7 +140,7 @@ export interface ToolExecutionEnvironment {
   };
 }
 
-export interface McpResourceDefinition {
+export interface ToolResourceDefinition {
   id: string;
   title: string;
   description: string;
@@ -153,22 +153,22 @@ export interface McpResourceDefinition {
   };
 }
 
-export interface McpResourceReadContext {
+export interface ToolResourceReadContext {
   args: Record<string, unknown>;
   environment?: ToolExecutionEnvironment;
   pushEvent?: (event: ToolInvocationEventInput) => void;
 }
 
-export interface McpResourceReadResult {
+export interface ToolResourceReadResult {
   contents: unknown;
   artifacts?: ToolArtifact[];
 }
 
-export interface McpResourceImplementation {
-  definition: McpResourceDefinition;
+export interface ToolResourceImplementation {
+  definition: ToolResourceDefinition;
   read?: (
-    context: McpResourceReadContext,
-  ) => Promise<McpResourceReadResult> | McpResourceReadResult;
+    context: ToolResourceReadContext,
+  ) => Promise<ToolResourceReadResult> | ToolResourceReadResult;
 }
 
 /**

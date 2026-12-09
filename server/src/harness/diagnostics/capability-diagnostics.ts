@@ -1,4 +1,4 @@
-import type { SandboxProfile } from "../../mcp/core/definitions.js";
+import type { SandboxProfile } from "../../tools/core/definitions.js";
 import { resolveHarnessActionProfiles } from "../action-profiles.js";
 import { resolveHarnessCapabilityProfiles } from "../profiles/index.js";
 import { resolveHarnessToolCandidatesForTurn } from "../candidates-core/index.js";

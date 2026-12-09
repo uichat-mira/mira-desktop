@@ -8,7 +8,7 @@ import { currentChujieProfileBinding, captureLocalChujieAuthority, type LocalChu
 import { externalMcpBindingFingerprint } from "@/mcp/external";
 import { getToolImplementation } from "@/harness/registry";
 import { resolveToolRuntimeReadiness } from "@/harness/runtime-readiness";
-import { createProviderVisibleInputSchema } from "@/mcp/core/provider-visible-schema";
+import { createProviderVisibleInputSchema } from "@/tools/core/provider-visible-schema";
 import type { AgentNodeState, EmitAgentExecutionNode } from "../node-runtime";
 import { createInvocationInputHash } from "../approval-fingerprint";
 import { getEvidencePayload } from "../evidence";

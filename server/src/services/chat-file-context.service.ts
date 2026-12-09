@@ -1,6 +1,6 @@
 import fs from "node:fs/promises";
 import { getHarnessEnvironmentSnapshot } from "@/harness/environment.js";
-import { readStructuredDocument } from "@/mcp/document-readers.js";
+import { readStructuredDocument } from "@/tools/document-readers.js";
 import path from "node:path";
 import { attachmentStorageService } from "./attachment-storage.service.js";
 import type {

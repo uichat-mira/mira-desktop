@@ -7,7 +7,7 @@ import { createToolExecutionEvidenceSummary } from "../evidence";
 import { generateNode } from "../nodes/index";
 import type { AgentNodeState } from "../node-runtime";
 import type { AgentEvidenceReference } from "../types";
-import { normalizeToolResult, projectToolEvidence } from "@/mcp/core/tool-result.js";
+import { normalizeToolResult, projectToolEvidence } from "@/tools/core/tool-result.js";
 
 const baseGoal = {
   id: "goal-1",

@@ -2,7 +2,7 @@ import { integrationCapabilitiesRepository } from "@/db/repositories/integration
 import { integrationCapabilityMicroAppsRepository } from "@/db/repositories/integration-capability-micro-apps.repository.js";
 import { microAppsRepository } from "@/db/repositories/micro-apps.repository.js";
 import { writeStructuredLog } from "@/logger";
-import { mcpBadRequest } from "@/mcp/core/errors.js";
+import { mcpBadRequest } from "@/tools/core/errors.js";
 import { computerUseMicroApp } from "./apps/computer-use.microapp.js";
 import { evolvingKnowledgeMicroApp } from "./apps/evolving-knowledge.microapp.js";
 import { imageGenerationMicroApp } from "./apps/image-generation.microapp.js";

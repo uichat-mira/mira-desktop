@@ -21,7 +21,7 @@ import {
 import { ComputerUseRuntimeManager } from "@/microapps/computer-use/runtime/manager.js";
 import { BrowserSessionManager } from "@/microapps/computer-use/session/manager.js";
 import { BrowserService } from "@/microapps/computer-use/browser/service.js";
-import { createComputerUseBrowserTools } from "@/mcp/tools/browser-tools.tool.js";
+import { createComputerUseBrowserTools } from "@/tools/native/browser-tools.tool.js";
 import {
   createComfyUiLocalAdapter,
   createOpenAiImagesAdapter,
@@ -106,7 +106,7 @@ import {
 } from "@/services/tts-ref-audio-storage.service.js";
 import { configureAgentRunPersistence } from "@/agent/run-store.js";
 import { agentRunStore } from "@/agent/run-store.js";
-import { configureInvocationRetention } from "@/mcp/core/invocations.js";
+import { configureInvocationRetention } from "@/tools/core/invocations.js";
 import { createManagedBrowserRuntimeReadinessResolver } from "@/harness/managed-browser-readiness.js";
 import { registerTool } from "@/harness/registry.js";
 import { computerUseRepository } from "@/db/repositories/computer-use/repository.js";

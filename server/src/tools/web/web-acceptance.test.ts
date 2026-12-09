@@ -16,8 +16,8 @@ vi.mock("./transport.js", async (importOriginal) => {
   return { ...actual, fetchWebResource: transportMock.fetchWebResource };
 });
 
-import { webFetchTool } from "../tools/web-fetch.tool.js";
-import { webSearchTool } from "../tools/web-search.tool.js";
+import { webFetchTool } from "../native/web-fetch.tool.js";
+import { webSearchTool } from "../native/web-search.tool.js";
 import { WebFetchTransportError } from "./transport.js";
 import { resolveWebSearchProviderAvailability } from "./search.js";
 import { resolveWebSearchHarnessRuntimeReadiness } from "../../harness/web-search-readiness.js";

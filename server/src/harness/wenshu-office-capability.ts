@@ -1,8 +1,8 @@
 import { isWenshuCapabilityPackProvisioned } from "@/microapps/office-suite/capability-pack.js";
-import { officeDocumentTool } from "@/mcp/tools/office-document.tool.js";
-import { officePdfTool } from "@/mcp/tools/office-pdf.tool.js";
-import { officePresentationTool } from "@/mcp/tools/office-presentation.tool.js";
-import { officeSpreadsheetTool } from "@/mcp/tools/office-spreadsheet.tool.js";
+import { officeDocumentTool } from "@/tools/native/office-document.tool.js";
+import { officePdfTool } from "@/tools/native/office-pdf.tool.js";
+import { officePresentationTool } from "@/tools/native/office-presentation.tool.js";
+import { officeSpreadsheetTool } from "@/tools/native/office-spreadsheet.tool.js";
 import { registerTool } from "./registry.js";
 import type { HarnessToolRuntimeReadinessResolver } from "./runtime-readiness.js";
 

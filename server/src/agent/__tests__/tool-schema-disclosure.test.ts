@@ -9,7 +9,7 @@ import {
   createProgressiveResolutionState,
   readCapabilityDisclosure,
 } from "@/harness/progressive-resolution-state";
-import type { ToolImplementation } from "@/mcp/core/definitions";
+import type { ToolImplementation } from "@/tools/core/definitions";
 
 const createTool = (
   id: string,

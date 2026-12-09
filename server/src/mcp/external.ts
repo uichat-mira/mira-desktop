@@ -1,6 +1,6 @@
 import { getSqlite } from "@/db";
-import { mcpBadRequest, mcpInternalError, mcpNotFound } from "./core/errors.js";
-import type { ToolDefinition, ToolImplementation } from "./core/definitions.js";
+import { mcpBadRequest, mcpInternalError, mcpNotFound } from "../tools/core/errors.js";
+import type { ToolDefinition, ToolImplementation } from "../tools/core/definitions.js";
 import {
   getToolImplementation,
   listToolDefinitions,
@@ -10,7 +10,7 @@ import {
 import { McpClient, StdioTransport, StreamableHttpTransport } from "@earendil-works/pi-mcp";
 import { isDeepStrictEqual } from "node:util";
 import { createHash } from "node:crypto";
-import { redactExternalMcpValue } from "./external-redaction.js";
+import { redactSensitiveValue } from "../tools/core/redaction.js";
 import {
   deriveProjectedToolId,
   toExternalMcpToolDefinition,
@@ -322,7 +322,7 @@ const secretsFor = (row?: ExternalMcpServerRow) => {
   return [config.bearerToken ?? "", ...Object.values(config.customHeaders), ...Object.values(config.env ?? {})].filter(Boolean);
 };
 const redactExternalMcpText = (value: string, row?: ExternalMcpServerRow) =>
-  String(redactExternalMcpValue(value, secretsFor(row)));
+  String(redactSensitiveValue(value, secretsFor(row)));
 const externalMcpFailure = (error: unknown, row?: ExternalMcpServerRow) =>
   new Error(redactExternalMcpText(error instanceof Error ? error.message : String(error), row));
 
@@ -1376,7 +1376,7 @@ const registerProjectedTool = (
         throw Object.assign(new Error("External MCP outcome uncertain; reconcile before retrying. "+externalMcpFailure(error,row).message),
           {code:"external_mcp_outcome_uncertain",retryable:false,suggestedAction:"Reconcile external effects before another invocation."});
       }
-      const safe=redactExternalMcpValue(remote,secretsFor(row)) as typeof remote;
+      const safe=redactSensitiveValue(remote,secretsFor(row)) as typeof remote;
       return {
         content:safe.content.map(block=>({...block})),
         isError:safe.isError===true,

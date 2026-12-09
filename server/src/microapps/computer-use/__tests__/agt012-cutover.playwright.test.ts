@@ -25,12 +25,12 @@ import {
   clearInvocations,
   executeInvocation,
   resolveInvocationApproval,
-} from "@/mcp/core/invocations.js";
+} from "@/tools/core/invocations.js";
 import {
   clearRegistry,
   registerTool,
-} from "@/mcp/core/registry.js";
-import { createComputerUseBrowserTools } from "@/mcp/tools/browser-tools.tool.js";
+} from "@/tools/core/registry.js";
+import { createComputerUseBrowserTools } from "@/tools/native/browser-tools.tool.js";
 import { BrowserService } from "../browser/service.js";
 import { BrowserSessionManager } from "../session/manager.js";
 

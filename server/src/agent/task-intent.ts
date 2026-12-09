@@ -4,7 +4,7 @@ import {
   WORKSPACE_ROOT_SENTINEL,
   isWindowsAbsolutePath,
   normalizeWorkspaceRelativePathArg,
-} from "@/mcp/workspace-path-args";
+} from "@/tools/workspace-path-args";
 
 export type AgentTaskKind =
   | "list"

@@ -3,7 +3,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { test, vi } from "vitest";
 import * as harnessInvocations from "@/harness/invocations";
-import { getWorkspaceRoot } from "@/mcp/workspace";
+import { getWorkspaceRoot } from "@/tools/workspace";
 import { createTimestampedTestArtifactPath } from "@/test-support/artifacts.js";
 import { createInvocationInputHash } from "../approval-fingerprint";
 import { toolNode } from "../nodes/tool-node";

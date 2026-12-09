@@ -4,12 +4,12 @@ import type { RetrievedChunk } from "@/agent/legacy-retrieval-types";
 import type { ContextBudgetAudit } from "@/services/context-budget/index";
 import type { ProgressiveResolutionState } from "@/harness/progressive-resolution-state";
 import type { SandboxOutputEncoding } from "@/harness/sandbox/contract";
-import type { ToolInvocationFailureCode, ToolDefinition, ToolEvidence } from "@/mcp/core/definitions";
+import type { ToolInvocationFailureCode, ToolDefinition, ToolEvidence } from "@/tools/core/definitions";
 import type { ConversationArtifactReference } from "@/services/conversation-artifact.service";
 import type {
   AgentIntentEmbeddingConfig,
   ToolIntentResult,
-} from "./intent/index";
+} from "./intent/types";
 
 export type AgentRunStatus =
   | "queued"

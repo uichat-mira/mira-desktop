@@ -7,7 +7,7 @@ const mocks = vi.hoisted(() => ({
   executeSpreadsheet: vi.fn(),
 }));
 
-vi.mock("@/mcp/tools/office-document.tool.js", () => ({
+vi.mock("@/tools/native/office-document.tool.js", () => ({
   officeDocumentTool: {
     definition: {
       id: "office_document",
@@ -19,7 +19,7 @@ vi.mock("@/mcp/tools/office-document.tool.js", () => ({
     execute: mocks.executeDocument,
   },
 }));
-vi.mock("@/mcp/tools/office-pdf.tool.js", () => ({
+vi.mock("@/tools/native/office-pdf.tool.js", () => ({
   officePdfTool: {
     definition: {
       id: "office_pdf",
@@ -31,7 +31,7 @@ vi.mock("@/mcp/tools/office-pdf.tool.js", () => ({
     execute: mocks.executePdf,
   },
 }));
-vi.mock("@/mcp/tools/office-presentation.tool.js", () => ({
+vi.mock("@/tools/native/office-presentation.tool.js", () => ({
   officePresentationTool: {
     definition: {
       id: "office_presentation",
@@ -43,7 +43,7 @@ vi.mock("@/mcp/tools/office-presentation.tool.js", () => ({
     execute: vi.fn(),
   },
 }));
-vi.mock("@/mcp/tools/office-spreadsheet.tool.js", () => ({
+vi.mock("@/tools/native/office-spreadsheet.tool.js", () => ({
   officeSpreadsheetTool: {
     definition: {
       id: "office_spreadsheet",
@@ -55,7 +55,7 @@ vi.mock("@/mcp/tools/office-spreadsheet.tool.js", () => ({
     execute: mocks.executeSpreadsheet,
   },
 }));
-vi.mock("@/mcp/workspace.js", () => ({
+vi.mock("@/tools/workspace.js", () => ({
   resolveWorkspacePath: (value: string) => `/workspace/${value}`,
   runWithWorkspaceRootOverride: async (_root: string, run: () => unknown) => await run(),
 }));

@@ -6,7 +6,7 @@ import {
   createRegistry,
 } from "@earendil-works/pi-durable";
 import { getToolImplementation } from "@/harness/registry";
-import { createProviderVisibleInputSchema } from "@/mcp/core/provider-visible-schema";
+import { createProviderVisibleInputSchema } from "@/tools/core/provider-visible-schema";
 import { resolveGenericChildCapabilityView, parseGenericTaskDelegationArgs,
   withGenericTaskDelegationTool, GENERIC_TASK_DELEGATE_TOOL_ID } from "../delegation/contract";
 import { createInitialAgentGraphState } from "../graph/state";

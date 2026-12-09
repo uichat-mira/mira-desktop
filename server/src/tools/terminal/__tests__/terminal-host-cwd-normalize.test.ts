@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 
-import { terminalTool } from "../tools/terminal-session.tool.js";
-import { normalizeWorkspaceBoundaryArgs } from "../workspace-path-args.js";
+import { terminalTool } from "../../native/terminal-session.tool.js";
+import { normalizeWorkspaceBoundaryArgs } from "../../workspace-path-args.js";
 
 describe("terminal host cwd normalization", () => {
   it("preserves Windows absolute cwd for approval and host execution", () => {

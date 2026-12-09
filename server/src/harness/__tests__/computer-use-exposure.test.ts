@@ -1,7 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { resolveHarnessToolCandidatesForTurn } from "../candidates-core/resolver.js";
 import { clearHarnessRegistry, registerTool } from "../registry.js";
-import { createComputerUseBrowserTools } from "@/mcp/tools/browser-tools.tool.js";
+import { createComputerUseBrowserTools } from "@/tools/native/browser-tools.tool.js";
 
 describe("Computer Use Harness exposure", () => {
   beforeEach(() => clearHarnessRegistry());

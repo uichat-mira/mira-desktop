@@ -42,6 +42,8 @@ Harness 负责：
 - event / trace / artifact / audit；
 - result 到 bounded `llmContent` 的统一投影。
 
+实现归属（2026-12-09）：中立 tool core（definition / registry / schema / permission / invocation）与内部工具实现位于 `server/src/tools/`；`server/src/harness/` 保留治理包装与组合。`server/src/mcp/` 只承载 MCP 协议、外部连接器投影和 `/mcp` 产品出口，并单向消费 `tools/`。
+
 Harness 不负责：
 
 - 用户目标分解；
