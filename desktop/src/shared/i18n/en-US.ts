@@ -56,7 +56,7 @@ const enUS = {
       general: "General",
       model: "Models",
       workspace: "Workspace",
-      basicConfig: "Basic Config",
+      basicConfig: "Basic Settings",
       knowledgeGroup: "Knowledge",
       appGroup: "App",
       otherGroup: "Other",

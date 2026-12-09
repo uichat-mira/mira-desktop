@@ -24,7 +24,6 @@ import RoleSettings from "@/features/Settings/pages/Personas/index";
 import MicroAppsSettings from "@/features/Settings/pages/MicroApps/index";
 import MicroAppDetailPage from "@/features/Settings/pages/MicroApps/Detail";
 import ImageGenerationStudioPage from "@/features/Settings/pages/MicroApps/ImageGeneration";
-import ComputerUseDebuggerPage from "@/features/Settings/pages/MicroApps/ComputerUse";
 import TtsStudioPage from "@/features/Settings/pages/MicroApps/Tts";
 import EvolvingKnowledgeStudioPage from "@/features/Settings/pages/MicroApps/EvolvingKnowledge";
 import NotionMicroAppPage from "@/features/Settings/pages/MicroApps/Notion";
@@ -33,7 +32,6 @@ import JianXingPage from "@/features/Settings/pages/MicroApps/JianXing";
 import OfficeSuitePage from "@/features/Settings/pages/MicroApps/OfficeSuite";
 
 export type SettingsNavGroup =
-  | "general"
   | "basic"
   | "knowledge"
   | "app"
@@ -72,7 +70,7 @@ const settingsRouteTree: SettingsRouteConfig[] = [
   {
     path: "general",
     element: <GeneralSettings />,
-    nav: { labelKey: "settings.navigation.general", icon: Bolt, group: "general", order: 10 },
+    nav: { labelKey: "settings.navigation.general", icon: Bolt, group: "basic", order: 10 },
   },
   {
     path: "personalization",
@@ -80,19 +78,19 @@ const settingsRouteTree: SettingsRouteConfig[] = [
     nav: {
       labelKey: "settings.navigation.personalization",
       icon: SlidersHorizontal,
-      group: "general",
+      group: "basic",
       order: 20,
     },
   },
   {
     path: "model-setting",
     element: <ModelSettings />,
-    nav: { labelKey: "settings.navigation.model", icon: Blend, group: "basic", order: 10 },
+    nav: { labelKey: "settings.navigation.model", icon: Blend, group: "basic", order: 30 },
   },
   {
     path: "agent",
     element: <AgentSettings />,
-    nav: { labelKey: "settings.navigation.agent", icon: Bot, group: "basic", order: 20 },
+    nav: { labelKey: "settings.navigation.agent", icon: Bot, group: "basic", order: 40 },
   },
   {
     path: "roles",
@@ -137,10 +135,6 @@ const settingsRouteTree: SettingsRouteConfig[] = [
       {
         path: "image-generation-studio",
         element: <ImageGenerationStudioPage />,
-      },
-      {
-        path: "computer-use-studio",
-        element: <ComputerUseDebuggerPage />,
       },
       {
         path: "jian-xing",

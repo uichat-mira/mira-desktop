@@ -219,7 +219,7 @@ function driveDurableChat(run:AgentRun,phase:"start"|"resume",open?:typeof openC
       const result=await state.handle!.wait();
       projection.assertTerminal();
       const status=result.status==="answered"?"completed":result.status==="cancelled"?"cancelled":result.status==="blocked"||result.status==="budget_exhausted"?"blocked":"failed";
-      agentRunStore.complete(run.id,{status});
+      agentRunStore.complete(run.id,{status,...(projection.outcome?.reason?{terminalReason:projection.outcome.reason}:{})});
       projection.finish();
     }catch(error){
       admissionFailed(error);

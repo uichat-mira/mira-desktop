@@ -3,7 +3,6 @@ import { integrationCapabilityMicroAppsRepository } from "@/db/repositories/inte
 import { microAppsRepository } from "@/db/repositories/micro-apps.repository.js";
 import { writeStructuredLog } from "@/logger";
 import { mcpBadRequest } from "@/tools/core/errors.js";
-import { computerUseMicroApp } from "./apps/computer-use.microapp.js";
 import { evolvingKnowledgeMicroApp } from "./apps/evolving-knowledge.microapp.js";
 import { imageGenerationMicroApp } from "./apps/image-generation.microapp.js";
 import { ttsMicroApp } from "./apps/tts.microapp.js";
@@ -15,7 +14,6 @@ import type {
 
 const definitions = new Map<string, MicroAppDefinition>([
   [imageGenerationMicroApp.type, imageGenerationMicroApp],
-  [computerUseMicroApp.type, computerUseMicroApp],
   [ttsMicroApp.type, ttsMicroApp],
   [evolvingKnowledgeMicroApp.type, evolvingKnowledgeMicroApp],
 ]);

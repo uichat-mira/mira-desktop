@@ -82,8 +82,8 @@ describe("Capability view helpers", () => {
       domain: "browser_action",
       workbench: {
         groupId: "browser",
-        groupLabel: "智控",
-        groupDescription: "Playwright / Managed Browser 浏览器自动化工具。",
+        groupLabel: "Playwright",
+        groupDescription: "使用系统 Chrome / Edge 的独立 Playwright 浏览器自动化工具。",
         groupOrder: 50,
         icon: "mouse-pointer",
       },
@@ -148,8 +148,8 @@ describe("Capability view helpers", () => {
       domain: "browser_action",
       workbench: {
         groupId: "browser",
-        groupLabel: "智控",
-        groupDescription: "Playwright / Managed Browser 浏览器自动化工具。",
+        groupLabel: "Playwright",
+        groupDescription: "使用系统 Chrome / Edge 的独立 Playwright 浏览器自动化工具。",
         groupOrder: 50,
         icon: "mouse-pointer",
       },

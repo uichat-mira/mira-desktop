@@ -272,6 +272,7 @@ const chatPending = {
         },
         "outcome": {
           "answered": "Task completed",
+          "output_limit": "Model output limit reached; task incomplete",
           "unanswered": "Task ended without an answer",
           "blocked": "Task blocked",
           "cancelled": "Task cancelled",

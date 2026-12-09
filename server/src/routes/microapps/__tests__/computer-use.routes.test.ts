@@ -10,16 +10,13 @@ import { initializeModelConfigDatabase } from "@/db/model-config.db";
 import { userRepository } from "@/db/repositories/index.js";
 import { initializeRoleDatabase } from "@/db/role.db";
 import { initializeThreadDatabase } from "@/db/thread.db";
-import type { ComputerUseRuntimeState } from "@/microapps/computer-use/index.js";
-import type { BrowserRuntimeDownloadRequest } from "@/microapps/computer-use/runtime/types.js";
 import { getLoggerConfig } from "@/logger";
 import { createTimestampedTestArtifactPath } from "@/test-support/artifacts.js";
 import { sendRouteError } from "@/utils/route-errors.js";
+import type { TtsService } from "@/microapps/tts/index.js";
 import microappsRoute, {
-  type ComputerUseRuntimeRouteService,
   type ComfyUiStudioRouteService,
   type ImageGenerationRouteService,
-  type TtsRouteService,
 } from "../index.js";
 
 const testDbPath = createTimestampedTestArtifactPath(
@@ -46,16 +43,6 @@ afterAll(() => {
   }
 });
 
-const baseRuntime = (
-  overrides: Partial<ComputerUseRuntimeState> = {},
-): ComputerUseRuntimeState => ({
-  status: "ready",
-  browserEngine: "chromium",
-  version: "141.0.0",
-  checkedAt: "2026-07-06T12:00:00.000Z",
-  ...overrides,
-});
-
 const imageGenerationService: ImageGenerationRouteService = {
   async createGeneration() {
     throw new Error("not used in computer use route tests");
@@ -72,11 +59,9 @@ const ttsService = {
   getProvider() {
     return null;
   },
-} as unknown as TtsRouteService;
+} as unknown as TtsService;
 
-const createApp = async (input: {
-  computerUseRuntimeService: ComputerUseRuntimeRouteService;
-}) => {
+const createApp = async () => {
   const app = Fastify({
     logger: getLoggerConfig(),
     serializerOpts: { encoding: "utf8" },
@@ -85,7 +70,6 @@ const createApp = async (input: {
   await app.register(microappsRoute, {
     imageGenerationService,
     comfyUiStudioService: {} as ComfyUiStudioRouteService,
-    computerUseRuntimeService: input.computerUseRuntimeService,
     ttsService,
   });
   return app;
@@ -106,69 +90,13 @@ const createToken = () => {
   });
 };
 
-test("computer use routes expose runtime state", async () => {
-  const computerUseRuntimeService: ComputerUseRuntimeRouteService = {
-    async getRuntimeState() {
-      return baseRuntime();
-    },
-    async installRuntime(request: BrowserRuntimeDownloadRequest) {
-      assert.equal(request.version, "141.0.0");
-      return baseRuntime({
-        checkedAt: "2026-07-06T12:00:01.000Z",
-      });
-    },
-  };
-
-  const app = await createApp({
-    computerUseRuntimeService,
-  });
-  const token = createToken();
-
-  const runtimeResponse = await app.inject({
-    method: "GET",
-    url: "/microapps/computer-use/runtime",
-    headers: {
-      authorization: `Bearer ${token}`,
-    },
-  });
-
-  assert.equal(runtimeResponse.statusCode, 200, runtimeResponse.body);
-  assert.equal(runtimeResponse.json().data.status, "ready");
-
-  const installResponse = await app.inject({
-    method: "POST",
-    url: "/microapps/computer-use/runtime/install",
-    headers: {
-      authorization: `Bearer ${token}`,
-      "content-type": "application/json",
-    },
-    payload: {
-      version: "141.0.0",
-      archiveUrl: "https://example.com/chromium.zip",
-      executableRelativePath: "chrome-win/chrome.exe",
-    },
-  });
-
-  assert.equal(installResponse.statusCode, 200, installResponse.body);
-  assert.equal(installResponse.json().data.checkedAt, "2026-07-06T12:00:01.000Z");
-
-  await app.close();
-});
-
 test("retired Manual Debug debugger session routes are not registered", async () => {
-  const app = await createApp({
-    computerUseRuntimeService: {
-      async getRuntimeState() {
-        return baseRuntime();
-      },
-      async installRuntime() {
-        return baseRuntime();
-      },
-    },
-  });
+  const app = await createApp();
   const token = createToken();
 
   const retiredRequests = [
+    { method: "GET" as const, url: "/microapps/computer-use/runtime" },
+    { method: "POST" as const, url: "/microapps/computer-use/runtime/install", payload: {} },
     { method: "GET" as const, url: "/microapps/computer-use/debugger/status" },
     { method: "POST" as const, url: "/microapps/computer-use/sessions", payload: {} },
     { method: "GET" as const, url: "/microapps/computer-use/sessions/session-1" },
@@ -198,16 +126,7 @@ test("retired Manual Debug debugger session routes are not registered", async ()
 });
 
 test("retired dedicated computer use task/model routes are not registered", async () => {
-  const app = await createApp({
-    computerUseRuntimeService: {
-      async getRuntimeState() {
-        return baseRuntime();
-      },
-      async installRuntime() {
-        return baseRuntime();
-      },
-    },
-  });
+  const app = await createApp();
   const token = createToken();
 
   const retiredRequests = [

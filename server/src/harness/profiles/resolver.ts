@@ -127,8 +127,8 @@ const INTERNAL_PROFILE_BLUEPRINTS: Array<{
     // the concrete Tool schema the Planner actually requests.
     disclosureToolIds: [],
     workbench: {
-      label: "智控",
-      description: "Playwright / Managed Browser 浏览器自动化工具。",
+      label: "Playwright",
+      description: "使用系统 Chrome / Edge 的独立 Playwright 浏览器自动化工具。",
       order: 50,
       icon: "mouse-pointer",
     },

@@ -96,7 +96,7 @@ data
 
 ### Durable 候选事件合同（AGT-085）
 
-候选事件的共享合同位于 `@ui-chat-mira/core/durable-events`。Server 原生投影与 Desktop adapter 使用同一类型和归并器；SSE 候选 envelope 为 `data-durable-public`。AGT-093.2 由 Host 的 MIRA_AGENT_RUNTIME=durable 选择正式聊天入口的 Agent 执行器，AGT-087 已将未设置时的 Host 默认切换为 durable。Desktop 不再选择执行器，通过 x-mira-agent-runtime 响应头识别 native SSE。配对设备与 Cloud Remote 共用入口，沿用 canonical append、已有 scope 及线程所有权；本地触界授权独立。普通问答保持直达模型。支持当前原生文本与图像边界，不兼容旧知识库；知语 ATLAS 宿主管理和独立 MCP 已有实现；实际 Agent 可达的授权绑定与联合检索仍需验证。设置 → 智能体配置每个新 Run 的共享预算（默认 32 次请求 / 300 秒，上限 256 次 / 300 秒），恢复保留准入预算。
+候选事件的共享合同位于 `@ui-chat-mira/core/durable-events`。Server 原生投影与 Desktop adapter 使用同一类型和归并器；SSE 候选 envelope 为 `data-durable-public`。AGT-093.2 由 Host 的 MIRA_AGENT_RUNTIME=durable 选择正式聊天入口的 Agent 执行器，AGT-087 已将未设置时的 Host 默认切换为 durable。Desktop 不再选择执行器，通过 x-mira-agent-runtime 响应头识别 native SSE。配对设备与 Cloud Remote 共用入口，沿用 canonical append、已有 scope 及线程所有权；本地触界授权独立。普通问答保持直达模型。支持当前原生文本与图像边界，不兼容旧知识库；知语 ATLAS 宿主管理和独立 MCP 已有实现；实际 Agent 可达的授权绑定与联合检索仍需验证。设置 → 智能体配置每个新 Run 的共享预算（默认 128 次请求 / 1800 秒，上限 256 次 / 1800 秒），恢复保留准入预算。
 
 093.2 正式入口以 Desktop 的 clientRequestId 区分一次发送与主动重新生成，Remote 使用原有 canonical append 的 messageId / expectedTailMessageId。原生 binding 与 public frames 是实际运行的权威；同时投影已提交文本和真实终态 finish 供现有 Remote Host V1 客户端消费，不合成旧 Planner 活动。Mobile PR #476 已合入 dev（ea33a9e）：复用既有 Remote Host adapter 与 canonical history/state polling，approve/reject 提交界面实际展示的 approvalId，显式 recover 校验原 Run binding，恢复确认超时仅断开接收而不取消 Host，禁止重发已接收的 user message。Mobile 直接呈现 durable-activity 持久部件，不复制 Pi 状态机。真实 Android/iOS、Direct/Relay 联调仍由 AGT-094 验证，不能把 Host 路由和客户端测试视为实机通过。
 

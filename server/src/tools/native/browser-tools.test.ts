@@ -305,7 +305,9 @@ describe("Computer Use browser MCP tools", () => {
     expect(sessionManager.create).toHaveBeenCalledWith(expect.objectContaining({ allowedDomains: ["example.com"], headless: true, sessionTimeoutMs: expect.any(Number) }));
     expect(browser.navigate).toHaveBeenLastCalledWith(expect.objectContaining({ sessionId: "browser-1" }));
     expect(browser.assert).toHaveBeenLastCalledWith(expect.objectContaining({ sessionId: "browser-1" }));
-    expect(navigated.args).toMatchObject({ sessionId: "browser-1" });
+    expect(navigated.args).toEqual({ url: "https://example.com" });
+    expect(navigated.result).toMatchObject({ sessionId: "browser-1" });
+    expect(navigated.inputHash).toBe(createInvocationInputHash(navigated.args));
     expect(asserted.args).toMatchObject({ assertion: { kind: "title", expected: "Example" } });
     expect(asserted.args).not.toHaveProperty("sessionId");
     expect(asserted.evidence?.data).toMatchObject({ kind: "computer_use_browser", operation: "assert" });
@@ -384,7 +386,7 @@ describe("Computer Use browser MCP tools", () => {
     vi.useFakeTimers();
     try {
       const sessionManager = new BrowserSessionManager({
-        runtime: { resolveRuntime: () => ({ status: "ready" as const, strategy: "managed" as const, runtime: { source: "managed" as const, channel: "chromium" as const, executablePath: "C:/chrome.exe", version: "1", installedAt: "now" }, inspectedCandidates: [] }) },
+        runtime: { resolveRuntime: () => ({ status: "ready" as const, strategy: "system" as const, runtime: { source: "system" as const, channel: "chrome" as const, executablePath: "C:/chrome.exe", version: "1", installedAt: "now" }, inspectedCandidates: [] }) },
         launcher: { launch: vi.fn(async () => ({ newContext: vi.fn(async () => ({ newPage: vi.fn(async () => ({ goto: vi.fn(async () => undefined), url: vi.fn(() => "https://example.com/"), title: vi.fn(async () => "Example") })), close: vi.fn(async () => undefined) })), close: vi.fn(async () => undefined) })) } as never,
       });
       const tools = createComputerUseBrowserTools(browser as never, { sessionManager, sessionIdleTimeoutMs: 10 });
@@ -392,7 +394,7 @@ describe("Computer Use browser MCP tools", () => {
 
       const navArgs = { url: "https://example.com" };
       const observed = await executeInvocation({ toolId: "browser_navigate", args: navArgs, threadId: "expiry-thread", approvedInvocations: [approve("browser_navigate", navArgs)] });
-      const sessionId = (observed.args as { sessionId?: string }).sessionId;
+      const sessionId = (observed.result as { sessionId?: string }).sessionId;
       expect(sessionId).toBeTruthy();
       expect(sessionManager.get(sessionId!)).toBeDefined();
 
@@ -440,14 +442,20 @@ describe("Computer Use browser MCP tools", () => {
     const tools = createComputerUseBrowserTools(browser as never, { sessionManager: manager as never });
     tools.forEach(registerTool);
 
-    const firstArgs = { url: "example.com" };
+    const firstArgs = Object.freeze({ url: "example.com" });
     const first = await executeInvocation({ toolId: "browser_navigate", threadId: "nav-thread", args: firstArgs });
     expect(first.status).toBe("completed");
     expect(create).toHaveBeenCalledWith(expect.objectContaining({ allowedDomains: ["example.com"], headless: true, sessionTimeoutMs: expect.any(Number) }));
     expect(browser.navigate).toHaveBeenCalledWith({ sessionId: "nav-session", url: "https://example.com/" });
 
-    const secondArgs = { url: "https://example.com/next" };
-    await executeInvocation({ toolId: "browser_navigate", threadId: "nav-thread", args: secondArgs });
+    expect(first.args).toEqual({ url: "example.com" });
+    expect(first.inputHash).toBe(createInvocationInputHash(firstArgs));
+    expect(first.result).toMatchObject({ sessionId: "nav-session", ok: true });
+    const secondArgs = Object.freeze({ url: "https://example.com/next" });
+    const second = await executeInvocation({ toolId: "browser_navigate", threadId: "nav-thread", args: secondArgs });
+    expect(second.status).toBe("completed");
+    expect(second.args).toEqual(secondArgs);
+    expect(second.result).toMatchObject({ sessionId: "nav-session", ok: true });
     expect(create).toHaveBeenCalledTimes(1);
     expect(browser.navigate).toHaveBeenLastCalledWith({ sessionId: "nav-session", url: "https://example.com/next" });
   });

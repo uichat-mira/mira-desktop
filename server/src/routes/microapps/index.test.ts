@@ -245,20 +245,6 @@ const createApp = async (
   await app.register(microappsRoute, {
     imageGenerationService: service,
     comfyUiStudioService,
-    computerUseRuntimeService: {
-      async getRuntimeState() {
-        return {
-          status: "not_installed",
-          checkedAt: new Date().toISOString(),
-        };
-      },
-      async installRuntime() {
-        return {
-          status: "ready",
-          checkedAt: new Date().toISOString(),
-        };
-      },
-    },
     ttsService,
   });
   return app;

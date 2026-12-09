@@ -2,6 +2,7 @@ import { ChevronRight, PlugZap, Trash2 } from "lucide-react";
 import { useTranslation } from "react-i18next";
 import { Card, IconButton, Result } from "@/shared/ui";
 import type { CustomMcpDraft } from "../customDrafts";
+import { EXTENSION_CATALOG_GRID_CLASS } from "../../catalogStyles";
 
 const cardClass = "flex h-full w-full flex-col gap-4 rounded-ui-panel p-4 pr-12 text-left transition-colors hover:bg-surface-soft focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/30";
 
@@ -25,7 +26,7 @@ export default function CustomDraftCatalog({
   }
 
   return (
-    <div className="grid grid-cols-1 gap-4 md:grid-cols-2">
+    <div className={EXTENSION_CATALOG_GRID_CLASS}>
       {visibleDrafts.map((draft) => (
         <Card key={draft.id} padding="none" className="relative">
           <button type="button" aria-label={draft.name} onClick={() => onEdit(draft)} className={cardClass}>

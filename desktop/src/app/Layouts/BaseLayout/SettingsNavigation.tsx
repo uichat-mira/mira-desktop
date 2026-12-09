@@ -29,7 +29,7 @@ export function SettingsNavigation() {
     other: t("settings.navigation.otherGroup"),
   };
 
-  const orderedGroups: SettingsNavGroup[] = ["general", "basic", "knowledge", "app", "integration", "other"];
+  const orderedGroups: SettingsNavGroup[] = ["basic", "knowledge", "app", "integration", "other"];
 
   return (
     <div className="flex min-h-0 flex-1 flex-col">

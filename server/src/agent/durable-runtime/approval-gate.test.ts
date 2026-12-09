@@ -283,3 +283,41 @@ test.each(["same-profile","no-authority","rotated-profile"] as const)("native br
 function assertUser(user:ReturnType<typeof userRepository.findById>):asserts user{
   if(!user)throw Error("Fixture user is unavailable");
 }
+
+
+test.each(["known", "deferred", "unknown", "revoked"] as const)("uncertain browser action permits only an owned exact read-only reconciliation (%s)",async(mode)=>{
+  const user=userRepository.findById(1);assertUser(user);
+  const token=createLocalLoginAccessToken({id:user.id,username:user.username,role:user.role as "admin"|"user"});
+  browserSettingsRepository.updateApprovalMode(verifyLocalBrowserProfileToken(token)!,"auto");
+  registerTool(chujieActTool,{resolveReadiness:resolveChujieReadiness});
+  registerTool(chujieLookTool,{resolveReadiness:resolveChujieReadiness});
+  const defs=[chujieActTool.definition,chujieLookTool.definition,editTool.definition];
+  const offered=defs.filter(d=>mode!=="deferred"||d.id!=="chujie_look");
+  const view:AgentToolExposureState={eligibleTools:defs.map(d=>d.id),exposedTools:offered.map(d=>d.id),toolMeta:defs.map(d=>({toolId:d.id,title:d.title,description:d.description,domain:d.domain,source:d.source,capabilities:d.capabilities,...(offered.includes(d)?{inputSchema:d.inputSchema}:{})}))};
+  const action={tabId:"new",action:{kind:"navigate",url:"https://example.com/"}};
+  const f=await fixture([
+    turn(call("navigate","chujie_act",action)),
+    ctx=>{expect(JSON.stringify(ctx.messages)).toContain("created-target");if(mode==="deferred")expect(ctx.messages.flatMap(m=>m.role==="system"?m.toolsAdded??[]:[]).map(t=>t.name)).toContain("chujie_look");if(mode==="revoked")registerToolRuntimeReadiness("chujie_look",()=>({state:"unavailable",reason:"revoked"}));return turn(call("wrong-tab","chujie_look",{mode:"page",tabId:"foreign"}),call("replay","chujie_act",action),call("write","edit",args),call("observe","chujie_look",{mode:"page",tabId:"created-target"}));},
+    fauxAssistantMessage("Observed result; original effect is uncertain.")
+  ],false,view);
+  let actions=0;const reads:string[]=[];
+  const channel=Object.assign(new EventEmitter(),{connected:true,send(m:any,cb:(e:null)=>void){
+    cb?.(null);if(m.type==="request"){
+      if(m.mode==="open")actions++;
+      if(m.mode==="page")reads.push(m.tabId);
+      queueMicrotask(()=>this.emit("message",{channel:m.channel,type:"result",requestId:m.requestId,ok:true,
+        result:m.mode==="tabs"?{tabs:[{id:"created-target",status:"live"}],openable:true}:m.mode==="open"?{outcome:"uncertain",reason:"action_may_have_taken_effect_observe_before_retry",...(mode==="unknown"?{}:{tabId:"created-target"})}:{tabId:m.tabId,url:"https://example.com/",title:"Observed fixture"}}));
+    }return true;
+  }});
+  try {await withLocalChujieAuthority({token,userId:1,threadId:f.owner.threadId},async()=>{
+    const h=await f.open("start");try{
+      const r=await h.wait();expect(r.status).toBe("blocked");expect(r.effectsUncertain).toBe(true);expect(actions).toBe(1);
+      expect(reads).toEqual(mode==="known"||mode==="deferred"?["created-target"]:[]);
+      expect(fs.readFileSync(path.join(root,"note.txt"),"utf8")).toBe(marker);
+      if(mode==="known"||mode==="deferred"){
+        expect(toolResults(r).find(m=>m.toolName==="chujie_look"&&m.toolCallId==="observe")).toMatchObject({isError:false});
+        expect(r.answer).toContain("Observed result");
+      }
+    }finally{await h.close();}
+  },channel);}finally{f.finish();}
+},20000);

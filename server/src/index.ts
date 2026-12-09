@@ -15,9 +15,6 @@ import swaggerUi from "@fastify/swagger-ui";
 import fs from "node:fs/promises";
 import path from "node:path";
 import fsSync from "node:fs";
-import {
-  type ComputerUseRuntimeState,
-} from "@/microapps/computer-use/index.js";
 import { ComputerUseRuntimeManager } from "@/microapps/computer-use/runtime/manager.js";
 import { BrowserSessionManager } from "@/microapps/computer-use/session/manager.js";
 import { BrowserService } from "@/microapps/computer-use/browser/service.js";
@@ -160,10 +157,6 @@ const computerUseArtifactRoot = path.resolve(
   ".artifacts",
   "computer-use",
 );
-const computerUseRuntimeRoot = path.resolve(
-  computerUseArtifactRoot,
-  "runtime",
-);
 const workspaceSwaggerLogoPath = path.resolve(
   process.cwd(),
   "..",
@@ -245,9 +238,7 @@ const imageGenerationService = createImageGenerationService({
   realtimeStore: imageGenerationRealtimeStore,
 });
 
-const computerUseRuntimeManager = new ComputerUseRuntimeManager({
-  storageRoot: computerUseRuntimeRoot,
-});
+const computerUseRuntimeManager = new ComputerUseRuntimeManager();
 const computerUseBrowserSessions = new BrowserSessionManager({
   runtime: { resolveRuntime: () => computerUseRuntimeManager.resolveRuntime() },
   artifactRoot: path.join(computerUseArtifactRoot, "browser"),
@@ -258,49 +249,6 @@ const resolveComputerUseBrowserReadiness =
 for (const tool of createComputerUseBrowserTools(computerUseBrowserService, { sessionManager: computerUseBrowserSessions })) {
   registerTool(tool, { resolveReadiness: resolveComputerUseBrowserReadiness });
 }
-const nowIso = () => new Date().toISOString();
-
-const toComputerUseRuntimeState = (
-  checkedAt: string,
-): ComputerUseRuntimeState => {
-  const resolved = computerUseRuntimeManager.resolveRuntime();
-
-  if (resolved.status === "ready") {
-    return {
-      status: "ready",
-      browserEngine: resolved.runtime.channel,
-      version: resolved.runtime.version,
-      checkedAt,
-      details: {
-        strategy: resolved.strategy,
-        executablePath: resolved.runtime.executablePath,
-        source: resolved.runtime.source,
-        inspectedCandidates: resolved.inspectedCandidates,
-      },
-    };
-  }
-
-  return {
-    status: "not_installed",
-    checkedAt,
-    message: resolved.reason,
-    details: {
-      strategy: resolved.strategy,
-      inspectedCandidates: resolved.inspectedCandidates,
-    },
-  };
-};
-
-const computerUseRuntimeService = {
-  async getRuntimeState() {
-    return toComputerUseRuntimeState(nowIso());
-  },
-  async installRuntime(request?: { force?: boolean }) {
-    await computerUseRuntimeManager.installManagedRuntime(undefined, request);
-    return toComputerUseRuntimeState(nowIso());
-  },
-};
-
 const ttsService = createTtsService({ artifactRoot: ttsArtifactRoot });
 chatMediaService.configureRoots({ imageGenerationRoot: imageGenerationArtifactRoot, ttsRoot: ttsArtifactRoot });
 managedMediaCleanupService.configureRoots({ imageGenerationRoot: imageGenerationArtifactRoot, ttsRoot: ttsArtifactRoot });
@@ -491,7 +439,6 @@ const setupRoutes = async () => {
   await app.register(microappsRoute, {
     imageGenerationService,
     comfyUiStudioService,
-    computerUseRuntimeService,
     ttsService,
     evolvingKnowledgeService,
   });

@@ -65,7 +65,7 @@ describe("withWorkbenchMetadata", () => {
     ]);
     expect(projected.find((tool) => tool.id === "browser_navigate")?.workbench).toMatchObject({
       groupId: "browser",
-      groupLabel: "智控",
+      groupLabel: "Playwright",
       groupOrder: 50,
     });
     expect(projected.find((tool) => tool.id === "browser_attached_look")?.workbench).toMatchObject({

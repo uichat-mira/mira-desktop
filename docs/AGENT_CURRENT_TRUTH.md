@@ -90,9 +90,21 @@ agentGraph.run(input)
 
 进入同一稳定门面。
 
+### Durable 渐进式披露（AGT-098）
+
+Main 通过既有 Harness exposure policy 解析实际就绪及 Agent Access 范围；Child 使用父级授权上限及原有恢复 scope。两者共用 `agent/durable-runtime/capability-projection.ts`，由 Pi 原生 `environment` / `capabilities` PromptSection 披露环境、能力摘要，Skill 仍通过原生 Section。Capability Profiles 和工具定义仍由 Mira 所有；当前作用域外或不可用的工具不进入能力摘要。 目录参数使用既有 workspace 相对路径合同；用户显式选中的工具包偏好通过同一 Workbench 分组事实源进入 Main Section，不改变准入或初始工具集合。工具注册、按需加载和后续可见性由 Pi Registry / deferred / tool_search / modelTools 管理，不额外做 Planner 候选匹配、Schema promotion、二次排序或披露预算。既有整体任务预算、实际调用治理、冻结审批/恢复合同不变。旧 Planner 仍有消费者的 Progressive Resolution 随 AGT-088 退役；下文涉及 Planner 的说明仅适用于显式旧执行器。
+
+### Durable 原生截断终态（AGT-099）
+
+Pi Submission 的 `done` 表示生成已结算，不代表回答完整。Main 与 Child 从实际 answer Entry 读取原生 `stopReason`；`length` 不执行截断工具参数、不追加宿主生成循环。Main 保留已提交的部分正文，以既有 `unanswered` 状态及可选 `reason: output_limit` 投影到公开终态与持久化 Run 的 `terminalReason`，Desktop 明确显示单次输出上限；Child 不将截断回答标为完整返回，向 Main 保留真实已完成工具证据及截断原因。现有整体预算与审批合同不变。2026-12-09 维护者批准现场 Main llm maxTokens 从 2048 调整为 12288，仍使用原模型和连接；这不是产品硬编码默认值。远程旧消费者仍可按既有 failed/unanswered 状态显示失败，不把新增原因视为成功。
+
+### Durable 不确定副作用核对（AGT-099）
+
+未确认副作用不自动重放。可信内部工具可通过现有失败回执声明一个已知目标的精确只读核对调用；原生 ToolResult Entry 只保存获准工具 ID 与参数哈希，Pi 原生 `control.addTools` 披露该观察工具，Main/Child 通过原有 scope、readiness、冻结参数及审批合同核验。未知目标、失联、原生中断/restart-limit、权限撤销或不匹配的调用仍然拒绝。核对期间禁止其他工具调用和委派；观察结果不会自动清除原不确定副作用或授权重试。原始不确定结果保留，任务最终 blocked 时可展示真实核对回答，不能因模型文本或新的观察就宣称原操作成功。当前触界仅对 Main IPC 返回明确 occurrence ID 的 uncertain 结果提供 `chujie_look` page 同目标核对；不跨 Tab、不绕过 Human 控制。没有独立调度器或预算。
+
 ### Durable 候选任务预算
 
-设置 → 智能体：当前 Host 本地账号配置每个新 Durable Run 的最大模型请求次数（默认 32，上限 256）与最长墙钟时间（默认 300 秒，上限 300 秒，包含审批等待）。配置在 Host SQLite 持久化，新 Run 准入时绑定预算快照；Main/Child 共享既有原生预算治理。恢复沿用原快照，旧候选 Run 无快照时保留原 256/300 秒合同。普通问答不受此限制；新 Agent Run 默认 Durable。设置接口仅本地认证账号可读写，不扩大远程 scope。
+设置 → 智能体：当前 Host 本地账号配置每个新 Durable Run 的最大模型请求次数（默认 128，上限 256）与最长墙钟时间（默认 1800 秒，上限 1800 秒，包含审批等待）。配置在 Host SQLite 持久化，新 Run 准入时绑定预算快照；Main/Child 共享既有原生预算治理。恢复沿用原快照，旧候选 Run 无快照时保留原 256/300 秒合同。 AGT-099 推荐默认值升级仅作用于新准入与恢复默认，既有账号保存值不自动覆盖。Main/Child 新模型绑定及模型恢复默认均推荐 maxTokens=32768；Child 单次输出可编辑且启动/导入保留自定义值，其他托管采样参数不变。上下文窗口继续由实际模型参数约束，不统一假定所有模型具有相同容量。普通问答不受此限制；新 Agent Run 默认 Durable。设置接口仅本地认证账号可读写，不扩大远程 scope。
 
 ## 4. Main Planner 当前职责
 

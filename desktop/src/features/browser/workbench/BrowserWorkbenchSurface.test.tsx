@@ -3,6 +3,7 @@ import "@/shared/i18n";
 import { act, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { StrictMode, useEffect } from "react";
 import userEvent from "@testing-library/user-event";
+import { MemoryRouter, useLocation } from "react-router-dom";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { WorkbenchApplicationStateProvider, useWorkbenchRuntime } from "@/app/workbench/react";
 import { WorkbenchSurfaceHost } from "@/app/workbench/WorkbenchSurfaceHost";
@@ -51,6 +52,31 @@ afterEach(() => {
 });
 
 describe("Browser Workbench product integration", () => {
+  it("keeps settings and unavailable extensions in the existing overflow menu", async () => {
+    createNative();
+    let runtime!: WorkbenchRuntime;
+    function Probe() {
+      runtime = useWorkbenchRuntime();
+      const location = useLocation();
+      return <><output data-testid="route">{location.pathname}</output><WorkbenchSurfaceHost primary={<div>Chat</div>} /></>;
+    }
+    render(<MemoryRouter><WorkbenchApplicationStateProvider sessionKey={1}>
+      <BrowserWorkbenchNativeProvider><BrowserWorkbenchRegistration /><Probe /></BrowserWorkbenchNativeProvider>
+    </WorkbenchApplicationStateProvider></MemoryRouter>);
+    act(() => runtime.openSurface("browser", { instanceId: "browser:overflow" }));
+    await screen.findByRole("textbox", { name: "网址" });
+    expect(screen.queryByRole("link", { name: "触界" })).not.toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "扩展程序" })).not.toBeInTheDocument();
+    expect(screen.queryByRole("menuitem", { name: "浏览器设置" })).not.toBeInTheDocument();
+    await userEvent.click(screen.getByRole("button", { name: "更多浏览器操作" }));
+    const settings = await screen.findByRole("menuitem", { name: "浏览器设置" });
+    const extensions = screen.getByRole("menuitem", { name: /管理扩展程序/ });
+    expect(extensions).toHaveAttribute("aria-disabled", "true");
+    expect(extensions).toHaveAttribute("title", "尚不支持浏览器扩展");
+    await userEvent.click(settings);
+    expect(screen.getByTestId("route")).toHaveTextContent("/settings/browser");
+  });
+
   it("opens from Start, navigates, projects metadata, routes foreground popup, retains on thread switch and hides for an overlay", async () => {
     const { bridge, states, popups } = createNative();
     const openExternal = vi.fn(async () => undefined);

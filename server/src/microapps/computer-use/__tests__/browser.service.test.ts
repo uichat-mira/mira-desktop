@@ -96,7 +96,7 @@ const createHarness = async (visibleText = "Example Domain", config: { actionTim
   const contextClose = vi.fn(async () => undefined);
   const pages: unknown[] = [page];
   const manager = new BrowserSessionManager({
-    runtime: { resolveRuntime: () => ({ status: "ready" as const, strategy: "managed" as const, runtime: { source: "managed" as const, channel: "chromium" as const, executablePath: "C:/chrome.exe", version: "1", installedAt: "now" }, inspectedCandidates: [] }) },
+    runtime: { resolveRuntime: () => ({ status: "ready" as const, strategy: "system" as const, runtime: { source: "system" as const, channel: "chrome" as const, executablePath: "C:/chrome.exe", version: "1", installedAt: "now" }, inspectedCandidates: [] }) },
     artifactRoot: root,
     launcher: { launch: vi.fn(async () => ({ newContext: vi.fn(async () => ({ newPage: vi.fn(async () => page), pages: vi.fn(() => pages), close: contextClose })), close: browserClose })) } as never,
   });

@@ -5,14 +5,12 @@ import { microApps } from "../schema";
 export type MicroAppType =
   | "knowledge_query"
   | "image_generation"
-  | "computer_use"
   | "tts"
   | "evolving_knowledge";
 
 export type MicroAppSupportedAccessPoint =
   | "wecom.smart_robot"
   | "desktop.image_generation_studio"
-  | "desktop.computer_use_studio"
   | "desktop.tts_studio"
   | "desktop.evolving_knowledge_studio";
 
@@ -119,37 +117,6 @@ export const imageGenerationBindingSchema: MicroAppBindingSchema = {
   ],
 };
 
-export const computerUseBindingSchema: MicroAppBindingSchema = {
-  fields: [
-    {
-      key: "defaultStartUrl",
-      label: "默认起始网址",
-      type: "text",
-      required: false,
-      description: "工作台创建浏览器任务时默认填充的起始网址。",
-      placeholder: "https://example.com",
-      defaultValue: "",
-    },
-    {
-      key: "allowedOrigins",
-      label: "允许访问站点",
-      type: "textarea",
-      required: false,
-      description: "限制第一阶段浏览器任务允许访问的站点列表，使用换行分隔。",
-      placeholder: "https://example.com\nhttps://www.example.com",
-      defaultValue: "",
-    },
-    {
-      key: "requireApprovalForExternalNavigation",
-      label: "外部跳转需审批",
-      type: "switch",
-      required: true,
-      description: "当任务准备离开允许站点范围时，是否默认要求人工审批。",
-      defaultValue: true,
-    },
-  ],
-};
-
 export const ttsBindingSchema: MicroAppBindingSchema = {
   fields: [
     {
@@ -178,16 +145,6 @@ const defaultDefinitionSeeds: Array<
     supportedAccessPoints: ["desktop.image_generation_studio"],
     bindingSchema: imageGenerationBindingSchema,
     runtimeKey: "image_generation",
-    enabled: true,
-  },
-  {
-    type: "computer_use",
-    name: "Computer Use",
-    description:
-      "为桌面内的浏览器任务工作台保留共享注册定义和稳定 runtime key，不在这里承接实际浏览器执行逻辑。",
-    supportedAccessPoints: ["desktop.computer_use_studio"],
-    bindingSchema: computerUseBindingSchema,
-    runtimeKey: "computer_use",
     enabled: true,
   },
   {

@@ -272,6 +272,7 @@ describe("Connectors", () => {
     for (const [id, href] of destinations) {
       expect(await screen.findByRole("link", { name: `app.connectors.builtins.${id}.name` })).toHaveAttribute("href", href);
     }
+    expect(screen.getByRole("link", { name: "app.connectors.builtins.atlas.name" }).parentElement?.parentElement).toHaveClass("w-full", "grid-cols-1", "md:grid-cols-2", "xl:grid-cols-3");
     await waitFor(() => expect(screen.getByRole("button", { name: "settings.mcp.installed.refresh" })).toBeEnabled());
     expect(screen.queryByText("原型预览")).not.toBeInTheDocument();
   });

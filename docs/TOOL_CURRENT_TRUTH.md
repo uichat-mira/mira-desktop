@@ -24,7 +24,18 @@ related:
 
 Mira 当前的 Tool 系统不是一张固定的“四类工具清单”，也不是由 Harness 猜测任务阶段后只给 Planner 几个工具。
 
-更准确的运行关系是：
+当前默认 Durable 路径的运行关系（AGT-098）：
+
+```text
+Registry / public surface / readiness / Agent Access
+  -> Mira scoped authority envelope
+  -> Pi native environment / capabilities / skills sections
+  -> Pi Registry: initial tools + deferred tools
+  -> Pi tool_search / modelTools (按需加载完整 schema)
+  -> Canonical Normalize / Policy / Approval / Harness Invocation / Evidence
+```
+
+Main 与 Child 共用原生能力投影，工具搜索不另设披露预算、不调用旧排序器；现有整体任务预算及权限边界不变。用户显式选择工具包仅作为 Main 的模型偏好。下面的 Planner 机制仅适用于尚未退役的显式历史执行器（AGT-088）：
 
 ```text
 built-in registry + dynamic capability registration
@@ -510,7 +521,7 @@ ranking infrastructure 失败时，按 registry 顺序确定性暴露前 20。
 
 ### 用户选择的工具包
 
-`requestedToolGroupIds` 当前只：
+默认 Durable 通过原生 Section 表达获准且可用的组偏好，不使用 ranking query；历史 Planner 的 `requestedToolGroupIds` 只：
 
 - 为 ranking query 增加偏好；
 - 投影 available / unavailable 状态；
@@ -522,7 +533,7 @@ ranking infrastructure 失败时，按 registry 顺序确定性暴露前 20。
 
 普通 Main Agent concrete invocation 必须经过：
 
-在这条 invocation 链之前有一个严格分界：如果 Planner 选择的是当前仅有 compact metadata、尚未披露 schema 的 Tool，这个 `use_tool` 只被解释为 **schema detail request**。Agent Runtime 会在 Normalize 之前拦截它，核对当前 authority/readiness，按 Progressive Resolution budget 披露该 exact Tool 的 schema，并要求 Planner bounded replan。这个请求本身不会被冻结为 `pendingToolCall`，不会进入 Policy / Approval，也不会执行 Tool。
+仅历史 Planner 路径存在以下分界：如果 Planner 选择的是当前仅有 compact metadata、尚未披露 schema 的 Tool，这个 `use_tool` 只被解释为 **schema detail request**。Agent Runtime 会在 Normalize 之前拦截它，核对当前 authority/readiness，按 Progressive Resolution budget 披露该 exact Tool 的 schema，并要求 Planner bounded replan。这个请求本身不会被冻结为 `pendingToolCall`，不会进入 Policy / Approval，也不会执行 Tool。
 
 真正执行时：
 

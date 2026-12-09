@@ -12,6 +12,7 @@ import { createInvocationInputHash } from "@/agent/approval-fingerprint.js";
 import { createProviderVisibleInputSchema } from "@/tools/core/provider-visible-schema.js";
 import { validateInvocationArgs } from "@/tools/core/schema";
 import { getProviderDefinition } from "@/providers/catalog.js";
+import { DEFAULT_GENERATION_MAX_TOKENS } from "@/services/model-config.defaults.js";
 import { resolveAgentTaskProvider, resolveProviderForRole } from "@/services/provider-proxy.service/resolution.js";
 import type {
   SkillAgentCheckpoint,
@@ -106,7 +107,7 @@ export const resolvePiModel = (role?: "llm" | "agentTask", overrides?: Record<st
   );
   const maxTokens = asPositiveNumber(
     effectiveParams.maxTokens ?? effectiveParams.max_tokens,
-    8_192,
+    durable ? DEFAULT_GENERATION_MAX_TOKENS : 8_192,
   );
 
   // Every OpenAI-compatible endpoint requires a function `parameters` schema

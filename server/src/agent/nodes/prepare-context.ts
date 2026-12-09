@@ -15,7 +15,6 @@ import {
 import { listToolDefinitions } from "@/harness/registry";
 import { reconcileWenshuOfficeHarnessCapabilities } from "@/harness/wenshu-office-capability";
 import {
-  createHarnessCapabilityProfileKeyIndex,
   resolveHarnessCapabilityProfiles,
 } from "@/harness/profiles";
 import {
@@ -28,7 +27,6 @@ import {
   reconcileProgressiveResolutionState,
   resolveAndDiscloseCapability,
 } from "@/harness/progressive-resolution-state";
-import { withWorkbenchMetadata } from "@/tools/workbench-metadata.js";
 import { resolveAgentTaskProvider } from "@/services/provider-proxy.service/resolution.js";
 import { prepareSkillContext, type SkillContext } from "@/skills/context/index.js";
 import { readSkillDirectiveFromRequestContext } from "@/skills/flow/context.js";
@@ -42,53 +40,7 @@ import type { AgentNodeState, EmitAgentExecutionNode } from "../node-runtime";
 import { matchToolCandidatesByEmbedding } from "../intent/embedding-capability-matcher";
 import type { AgentRequestedToolGroupHint } from "../types";
 import { getLatestUserQuestion } from "./shared";
-
-const resolveRequestedToolGroupHints = (
-  definitions: ReturnType<typeof listToolDefinitions>,
-  requestedGroupIds: string[] | undefined,
-): AgentRequestedToolGroupHint[] => {
-  // Declared Profile aliases are compatibility identities, not separate
-  // toolkits: resolve them to the canonical profile before grouping so an older
-  // `requestedToolGroupIds` entry maps to the same workbench group and never
-  // creates a duplicate group.
-  const profileKeyIndex = createHarnessCapabilityProfileKeyIndex(
-    resolveHarnessCapabilityProfiles(definitions),
-  );
-  const requested = [
-    ...new Set(
-      (requestedGroupIds ?? [])
-        .map((groupId) => groupId.trim())
-        .filter(Boolean)
-        .map((groupId) => profileKeyIndex.get(groupId)?.id ?? groupId),
-    ),
-  ];
-  if (requested.length === 0) return [];
-
-  const definitionsByGroup = new Map<
-    string,
-    ReturnType<typeof withWorkbenchMetadata>
-  >();
-  for (const definition of withWorkbenchMetadata(definitions)) {
-    const groupId = definition.workbench?.groupId;
-    if (!groupId) continue;
-    const groupDefinitions = definitionsByGroup.get(groupId) ?? [];
-    groupDefinitions.push(definition);
-    definitionsByGroup.set(groupId, groupDefinitions);
-  }
-
-  return requested.map((groupId) => {
-    const groupDefinitions = definitionsByGroup.get(groupId) ?? [];
-    const workbench = groupDefinitions[0]?.workbench;
-    return {
-      groupId,
-      groupLabel: workbench?.groupLabel ?? groupId,
-      groupDescription: workbench?.groupDescription ?? "",
-      toolIds: groupDefinitions.map((definition) => definition.id),
-      exposedToolIds: [],
-      status: groupDefinitions.length > 0 ? "unavailable" : "unknown",
-    };
-  });
-};
+import { resolveRequestedToolGroupHints } from "./requested-tool-groups";
 
 const buildToolGroupBiasedQuery = (
   query: string,
@@ -409,7 +361,6 @@ export const prepareContextNode = async (
   state: AgentNodeState,
   emit?: EmitAgentExecutionNode,
   resolutionBudget?: import("@/harness/candidates-core/capability-resolution.js").CapabilityResolutionBudget,
-  skillMode: "planner" | "native" = "planner",
 ): Promise<Partial<AgentNodeState>> => {
   await emitStepNode(emit, {
     runId: state.runId,
@@ -437,7 +388,6 @@ export const prepareContextNode = async (
     config: state.intentConfig,
     modelHint: state.mainModelHint ?? resolveAgentToolModelHint(),
     resolutionBudget,
-    nativeAgent: skillMode === "native",
   });
   const requestedToolGroupsWithAvailability = resolveRequestedToolGroupAvailability(
     requestedToolGroups,
@@ -451,7 +401,7 @@ export const prepareContextNode = async (
   // expands the canonical Planner-visible toolExposure produced by Harness.
   // A stateful flow contributes only a bounded runtime projection; Planner keeps
   // ownership of ask_user, tool choice, global completion and final answer.
-  const skillContext = skillMode === "native" ? undefined : await prepareSkillContext({
+  const skillContext = await prepareSkillContext({
     query: skillDirective ? `$${skillDirective.skillId} ${query}` : query,
     messages: state.messages,
   });
@@ -657,7 +607,7 @@ export const prepareContextNode = async (
 
   // Skill matching/disclosure is a first-class observable event. Do not force
   // operators to infer Skill activation from model behavior or buried fields.
-  if (skillMode === "planner") await emitStepNode(emit, {
+  await emitStepNode(emit, {
     runId: state.runId,
     nodeId: "agent-skill-context",
     nodeType: "reason",

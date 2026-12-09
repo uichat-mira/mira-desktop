@@ -237,7 +237,7 @@ describe.skipIf(!executablePath)("AGT-012 Managed Browser cutover acceptance", (
     expect(refs.input).toBeTruthy();
     expect(refs.button).toBeTruthy();
 
-    const sessionId = navigated.args.sessionId as string;
+    const sessionId = (navigated.result as { sessionId: string }).sessionId;
     const page = manager.get(sessionId)!.page;
 
     const fillArgs = {

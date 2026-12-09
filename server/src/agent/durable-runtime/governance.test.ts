@@ -25,9 +25,11 @@ import { createAgentGoal } from "../nodes/goal-plan";
 import { createInitialAgentGraphState } from "../graph/state";
 import { runPreparedDurableMain } from "./candidate";
 import { createDurableGovernance } from "./governance";
-import { projectDurableInitialExposure } from "./capability-projection";
+import { parseDurablePublicFrame, type DurablePublicFrame } from "@ui-chat-mira/core/durable-events";
+import { projectDurableExposure, prepareDurableContext } from "./capability-projection";
 import { resolveCoreCapabilityScope } from "@/harness/core-capability-scope";
 import { listToolDefinitions } from "@/harness/registry";
+import { registerToolRuntimeReadiness } from "@/harness/runtime-readiness";
 import { createProviderVisibleInputSchema } from "@/tools/core/provider-visible-schema";
 import { globTool } from "@/tools/native/glob.tool";
 import { writeTool } from "@/tools/native/write.tool";
@@ -88,6 +90,7 @@ async function run(
   responses: Parameters<ReturnType<typeof fauxProvider>["setResponses"]>[0],
   mutateInput?: (input: AgentGraphInput) => AgentGraphInput,
   vision=false,
+  prepare: Parameters<typeof runPreparedDurableMain>[3] = async () => ({toolExposure: view}),
 ) {
   const faux = fauxProvider({models:[{id:"faux-1",input:vision?["text","image"]:["text"]}]});
   const models = createModels(); models.setProvider(faux.provider);
@@ -103,11 +106,12 @@ async function run(
   agentRunStore.update(owner.id, { status: "running" });
   const lease = startAgentRunControlLease(owner.id);
   const input: AgentGraphInput = { runId: owner.id, runControlLeaseId: lease.leaseId, userId: 1, threadId: thread.id, goal, messages, workspaceRoot: root };
+  const frames: DurablePublicFrame[] = [];
   try {
     const result = await runPreparedDurableMain(mutateInput?.(input) ?? input,
-      { storageRoot: path.join(root, "durable"), maxTurns: 8 },
-      { models, model, sourceModel }, async () => ({ toolExposure: view }));
-    return { result, owner, faux };
+      { storageRoot: path.join(root, "durable"), maxTurns: 8, onPublicEvent: frame => frames.push(frame) },
+      { models, model, sourceModel }, prepare);
+    return { result, owner, faux, frames };
   } finally { finishAgentRunControl(owner.id, lease.leaseId); }
 }
 
@@ -148,7 +152,12 @@ test("native search loads a full deferred schema only next round; guessed same-b
 test("revoked deferred tools cannot be returned by native search",async()=>{
   const {result}=await run(exposure(["read","edit"],["read"]),[
     ()=>{unregisterTool("edit");return turn(call("search","tool_search",{query:"edit file"}));},
-    fauxAssistantMessage("Unavailable.")
+    ctx=>{
+      const sections=Object.assign({},...ctx.messages.filter(m=>m.role==="system").map(m=>m.sections??{}));
+      expect(sections.capabilities).not.toContain("Workspace Edit");
+      expect(sections.capabilities).toContain("Workspace Lookup");
+      return fauxAssistantMessage("Unavailable.");
+    }
   ]);
   expect(toolResults(result)[0]).toMatchObject({details:{loaded:[]}});
   expect(result.evidence.toolExecutions).toHaveLength(0);
@@ -266,14 +275,7 @@ test("authored core profiles project their real tool definitions into the native
   const scope = resolveCoreCapabilityScope(definitions);
   expect(scope.profileIds).toEqual(expect.arrayContaining(["workspace_lookup", "workspace_edit", "web", "browser", "terminal_execution"]));
   const eligible = definitions.map(d => d.id).filter(id => id !== "edit");
-  const view = projectDurableInitialExposure({
-    eligibleTools: eligible,
-    exposedTools: ["write", "edit"],
-    toolMeta: definitions.map(d => ({
-      toolId: d.id, title: d.title, description: d.description, domain: d.domain,
-      source: d.source, capabilities: d.capabilities, inputSchema: d.inputSchema,
-    })),
-  });
+  const view = projectDurableExposure(eligible);
   expect(view.eligibleTools).toEqual(eligible);
   expect(new Set(view.exposedTools)).toEqual(new Set(["read", "list"]));
   expect(view.toolMeta.filter(m => m.inputSchema).map(m => m.toolId).sort()).toEqual(["list", "read"]);
@@ -295,3 +297,62 @@ test("authored core profiles project their real tool definitions into the native
   }
   expect(registered.map(t => t.name)).not.toContain("edit");
 });
+
+
+test("native admission and request sections reflect the actual ready scope without Planner disclosure", async () => {
+  registerTool(webSearchTool);
+  registerTool(webFetchTool);
+  registerToolRuntimeReadiness("web_search", () => ({state:"unavailable",reason:"Search provider not configured"}));
+  const view = exposure([],[]);
+  const {result} = await run(view, [
+    ctx => {
+      const sections = Object.assign({}, ...ctx.messages.filter(m=>m.role==="system").map(m=>m.sections??{}));
+      expect(sections.environment).toContain(`Workspace root: ${root}`);
+      expect(sections.environment).toContain(`Platform: ${process.platform}`);
+      expect(sections.environment).toContain('paths relative to the workspace root ("." for the root)');
+      expect(sections.capabilities).toContain("User-selected tool group preferences for this turn: 网络搜索");
+      expect(sections.capabilities).toContain("Some explicitly selected tool groups are not available");
+      expect(sections.capabilities).toContain("Workspace Lookup");
+      expect(sections.capabilities).toContain("Web: Web Fetch");
+      expect(sections.capabilities).not.toContain("Web Search");
+      expect(sections.capabilities).toContain("tool_search");
+      const offered=ctx.messages.flatMap(m=>m.role==="system"?m.toolsAdded??[]:[]).map(t=>t.name);
+      expect(offered).toContain("read");
+      expect(offered).not.toContain("web_fetch");
+      expect(offered).not.toContain("web_search");
+      return turn(call("discover-fetch","tool_search",{query:"web_fetch",limit:1}));
+    },
+    ctx => {
+      const offered=ctx.messages.flatMap(m=>m.role==="system"?m.toolsAdded??[]:[]).map(t=>t.name);
+      expect(offered).toContain("web_fetch");
+      expect(offered).not.toContain("web_search");
+      return fauxAssistantMessage("Fetch is available.");
+    },
+  ],input=>({...input,requestedToolGroupIds:["web_search","missing-package"]}),false,async state=>{
+    const prepared=await prepareDurableContext(state);
+    expect(prepared.progressiveResolution).toBeUndefined();
+    expect(prepared.toolIntent).toBeUndefined();
+    expect(prepared.toolExposure?.eligibleTools).not.toContain("web_search");
+    return prepared;
+  });
+  expect(result.status).toBe("answered");
+  expect(result.requests).toBe(2);
+  expect(toolResults(result)[0].details).toMatchObject({loaded:["web_fetch"]});
+},20000);
+
+
+test.each([false, true])("length settlement is incomplete and never executes truncated tool arguments (partial text=%s)", async partialText => {
+  const { result, frames } = await run(exposure(["edit","read"],["edit","read"]), [
+    fauxAssistantMessage([...(partialText ? [{type:"text" as const,text:"Partial answer"}] : []), call("truncated", "edit", {})], {stopReason:"length"}),
+  ]);
+  expect(result.status).toBe("unanswered");
+  expect(result.reason).toBe("output_limit");
+  expect(result.requests).toBe(1);
+  expect(result.answer).toBe(partialText ? "Partial answer" : "");
+  expect(result.evidence.toolExecutions).toHaveLength(0);
+  expect(toolResults(result)).toHaveLength(0);
+  expect(fs.readFileSync(path.join(root,"note.txt"),"utf8")).toBe(marker);
+  const terminal = frames.find(f=>f.kind==="terminal");
+  expect(terminal).toMatchObject({kind:"terminal",item:{status:"unanswered",reason:"output_limit",effectsUncertain:false}});
+  expect(parseDurablePublicFrame(terminal)).toEqual(terminal);
+}, 20000);

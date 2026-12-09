@@ -353,7 +353,7 @@ export const createComputerUseBrowserTools = (
         }
         await sessionManager.stop(bootstrappedSessionId);
       };
-      (context.args as Record<string, unknown>).sessionId = sessionId;
+      // The session is a server-owned execution binding, not part of the immutable invocation input.
       try {
         const result = await browser.navigate({ sessionId, url });
         if (!result.ok) await cleanupFailedBootstrap();

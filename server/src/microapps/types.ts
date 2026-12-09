@@ -8,7 +8,6 @@ export type MicroAppSupportedAccessPoint = Extract<
   "wecom.smart_robot"
 >
   | "desktop.image_generation_studio"
-  | "desktop.computer_use_studio"
   | "desktop.tts_studio"
   | "desktop.evolving_knowledge_studio";
 

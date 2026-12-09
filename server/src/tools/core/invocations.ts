@@ -67,6 +67,11 @@ const getStructuredInvocationError = (
   return {
     code: value.code,
     retryable: value.retryable,
+    ...(value.reconciliation && typeof value.reconciliation === "object" && !Array.isArray(value.reconciliation) &&
+      typeof (value.reconciliation as Record<string, unknown>).toolId === "string" &&
+      (value.reconciliation as Record<string, unknown>).args && typeof (value.reconciliation as Record<string, unknown>).args === "object" &&
+      !Array.isArray((value.reconciliation as Record<string, unknown>).args)
+      ? { reconciliation: value.reconciliation as NonNullable<StructuredInvocationErrorDetail["reconciliation"]> } : {}),
     ...(typeof value.suggestedAction === "string" || value.suggestedAction === null
       ? { suggestedAction: value.suggestedAction }
       : {}),

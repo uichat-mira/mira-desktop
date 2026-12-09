@@ -472,6 +472,7 @@ export const providerSettingsService = {
           // Apply the same managed-role policy as database initialization;
           // importing a backup must not create a binding that changes on restart.
           params: JSON.stringify({
+            ...(assignment.type === "agentTask" ? buildDefaultParams("agentTask") : {}),
             ...assignment.params,
             ...(assignment.type === "task" ? MANAGED_TASK_PARAMS : assignment.type === "agentTask" ? MANAGED_AGENT_TASK_PARAMS : {}),
           }),

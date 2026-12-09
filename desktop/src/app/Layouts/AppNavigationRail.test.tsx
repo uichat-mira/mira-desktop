@@ -68,13 +68,13 @@ describe("AppNavigationRail extensions menu", () => {
   });
 
   it.each([
-    ["远程连接", "远程连接", "/remote-access"],
-    ["远程连接", "云账号", "/cloud-account"],
+    ["远程连接", "远程连接", "/mobile-access/remote-access"],
+    ["远程连接", "云账号", "/mobile-access/cloud-account"],
     ["扩展", "能力", "/extensions/capabilities"],
     ["扩展", "连接器", "/extensions/connectors"],
     ["扩展", "技能", "/extensions/skills"],
-    ["帮助", "关于", "/about"],
-    ["帮助", "开发", "/development/logs"],
+    ["帮助", "关于", "/help/about"],
+    ["帮助", "开发", "/help/development/logs"],
     ["tester", "设置", "/settings/general"],
   ])("routes %s → %s to %s", async (trigger, item, expectedPath) => {
     renderRail();
@@ -160,9 +160,16 @@ describe("AppNavigationRail remote access menu", () => {
     expect(screen.getByRole("button", { name: "远程连接" })).toHaveFocus();
   });
 
-  it.each(["/remote-access", "/cloud-account"])("highlights the phone entry at %s", (path) => {
+  it.each(["/mobile-access", "/mobile-access/remote-access", "/mobile-access/cloud-account"])("highlights the phone entry at %s", (path) => {
     renderRail(path);
     expect(screen.getByRole("button", { name: "远程连接" })).toHaveAttribute("aria-current", "page");
     expect(screen.getByRole("link", { name: "设置" })).not.toHaveAttribute("aria-current");
+  });
+});
+
+describe("AppNavigationRail help menu", () => {
+  it.each(["/help", "/help/about", "/help/development/database"])("highlights Help at %s", (path) => {
+    renderRail(path);
+    expect(screen.getByRole("button", { name: "帮助" })).toHaveAttribute("aria-current", "page");
   });
 });
