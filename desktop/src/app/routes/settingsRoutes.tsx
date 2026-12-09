@@ -6,6 +6,7 @@ import { Navigate, Outlet } from "react-router-dom";
 import type { LucideIcon } from "lucide-react";
 import {
   Blend,
+  Bot,
   Globe,
   Bolt,
   PanelsTopLeft,
@@ -16,6 +17,7 @@ import {
 import GeneralSettings from "@/features/Settings/pages/General/index";
 import PersonalizationSettings from "@/features/Settings/pages/Personalization/index";
 import ModelSettings from "@/features/Settings/pages/ModelSetting";
+import AgentSettings from "@/features/Settings/pages/Agent";
 import IntegrationsSettings from "@/features/Settings/pages/Integrations/index";
 import BrowserSettings from "@/features/Settings/pages/Browser";
 import RoleSettings from "@/features/Settings/pages/Personas/index";
@@ -86,6 +88,11 @@ const settingsRouteTree: SettingsRouteConfig[] = [
     path: "model-setting",
     element: <ModelSettings />,
     nav: { labelKey: "settings.navigation.model", icon: Blend, group: "basic", order: 10 },
+  },
+  {
+    path: "agent",
+    element: <AgentSettings />,
+    nav: { labelKey: "settings.navigation.agent", icon: Bot, group: "basic", order: 20 },
   },
   {
     path: "roles",

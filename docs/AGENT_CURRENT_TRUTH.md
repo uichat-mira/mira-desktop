@@ -87,6 +87,10 @@ agentGraph.run(input)
 
 进入同一稳定门面。
 
+### Durable 候选任务预算
+
+设置 → 智能体：当前 Host 本地账号配置每个新 Durable Run 的最大模型请求次数（默认 32，上限 256）与最长墙钟时间（默认 300 秒，上限 300 秒，包含审批等待）。配置在 Host SQLite 持久化，新 Run 准入时绑定预算快照；Main/Child 共享既有原生预算治理。恢复沿用原快照，旧候选 Run 无快照时保留原 256/300 秒合同。普通问答不受此限制，旧执行器默认尚未切换。设置接口仅本地认证账号可读写，不扩大远程 scope。
+
 ## 4. Main Planner 当前职责
 
 Main Planner 是 task-model 驱动的下一步决策器。
