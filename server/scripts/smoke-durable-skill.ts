@@ -29,7 +29,7 @@ import { openDurableCandidate } from "../src/agent/durable-runtime/session";
 
 async function main() {
   const budgetMode=process.argv[2];
-  assert.ok(budgetMode===undefined||["complete","limit","cancel","direct","critic","simple","script"].includes(budgetMode));
+  assert.ok(budgetMode===undefined||["complete","limit","cancel","direct","critic","simple","script","standard-main","standard-child"].includes(budgetMode));
   const budget=budgetMode?{maxRequests:budgetMode==="limit"?2:20,maxWallMs:220_000}:undefined;
   assert.equal(process.env.DATABASE_URL, "file::memory:");
   assert.equal(process.version, "v26.13.1");
@@ -76,9 +76,13 @@ async function main() {
   process.env.MIRA_SKILLS_ROOT=skillRoot;
   process.env.MIRA_USER_SKILLS_ROOT=path.join(root,"user-skills");
   fs.mkdirSync(path.join(skillDir,"references"),{recursive:true});
+  const standardMain = budgetMode === "standard-main";
+  const standardChild = budgetMode === "standard-child";
+  const standard = standardMain || standardChild;
   fs.writeFileSync(path.join(skillDir,"SKILL.md"),[
+    ...(standard ? ["---","name: "+skillId,"description: >-","  Read the fixture note","  and format its result","metadata:","  displayName: Note Specialist","  version: \"1.0.0\"","  visibility: public","---"] : [
     "---","id: "+skillId,"name: "+skillId,"displayName: Note Specialist","description: Read the fixture note and format its result",
-    "version: 1.0.0","visibility: public","allowedTools: read","workspaceBound: true","---",
+    "version: 1.0.0","visibility: public","allowedTools: read","workspaceBound: true","---"]),
     "Read the workspace file "+filename+" using read. Return its exact filename and content.",
     "Read references/format.md in this package and return the exact format label. No writes."
   ].join("\n"));
@@ -121,6 +125,7 @@ async function main() {
     { role: "assistant" as const, content: "Understood." },
     { role: "user" as const, content: scripted ? "/skill:"+skillId+" Calculate and return the fixture note digest using the shipped program." : (budgetMode==="limit"||budgetMode==="cancel") ? "Delegate an independent report on the fixture note to a specialist as your first action. Keep my reference label private. Report the filename, content and format label." : simple ? "Reply with exactly HELLO." : critic ? "我们在为只有一名操作员的内部工具设计 MVP。为审批一个改名动作，计划开发七层可配置审批和规则市场。请评审这个产品方案并给出最小下一步。" : direct
       ? "Prepare a short branded fixture note yourself. Include the verified note filename, its contents and format label, plus Anthropic's primary accent hex and heading font according to its installed brand guidelines."
+      : standardMain ? "Prepare the fixture note report yourself. Include the verified filename, exact contents and format label."
       : "I need an independent specialist's findings on the fixture note, with its exact filename, content and format label. Keep my earlier reference label private from the specialist and append it yourself to the final report." },
   ];
   const requestContextMessages = [{ role: "system" as const, content: "You are Mira. Answer naturally from actual tool results." }];
@@ -185,7 +190,7 @@ async function main() {
       const roleIsolation=childReports.length>0&&childReports.every(c=>c.models.length>0&&c.models.every(m=>m.provider===binding.childModel?.provider))&&
         result.entries.flatMap(e=>e.model??[]).filter(m=>m.role==="assistant"&&m.timestamp!==0).every(m=>m.provider===binding.model.provider);
       const isolated=childReports.every(c=>!JSON.stringify(c.entries).includes(label));
-      const actorResults = direct || critic || scripted ? mainResults : childReports.flatMap(c=>c.tools);
+      const actorResults = direct || critic || scripted || standardMain ? mainResults : childReports.flatMap(c=>c.tools);
       const readText = actorResults.filter(r=>r.toolName==="read"&&!r.isError).map(r=>JSON.stringify(r.content)).join("\n");
       const skillProof = readText.includes("Read the workspace file "+filename) && readText.includes(formatMarker) && readText.includes(marker);
       const initialCatalogs = [result.entries, ...childReports.map(c=>c.entries)].map(entries=>{
@@ -206,7 +211,7 @@ async function main() {
       } else {
         const delivery = direct
           ? children.length===0 && readText.includes("Anthropic Brand Styling") && /#d97757/i.test(result.answer) && result.answer.includes("Poppins")
-          : correlated && roleIsolation && isolated && result.answer.includes(label);
+          : standardMain ? children.length===0 : correlated && roleIsolation && isolated && result.answer.includes(label);
         taskPass = delivery && skillProof && [filename,formatMarker,marker].every(value=>result.answer.includes(value));
       }
       const normalPass = result.status === "answered" && progressive && taskPass;
