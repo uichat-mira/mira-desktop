@@ -468,6 +468,8 @@ Main/Child 共用 `agent/durable-runtime/capability-projection.ts`：先以 regi
 
 Harness 提供 invocation lifecycle、真实结构化结果、bounded llmContent、truncation、artifacts、trace 和错误事实。调用 completed 与工具 isError 分离；原生 ToolResult、Activity 与 Child 交接如实表达结果，不以旧失败分类器决定整个任务结束。结构化错误 code、retryable、suggestedAction 是工具回执而非宿主决定。图片通过现行 `native-images.ts` 验证后进入原生结果；历史证据不代替实际图片。现行保护和未确认副作用核对见 `AGENT_CURRENT_TRUTH.md`。产物最终交付需真实产品验收，不用登记 helper 单测替代。
 
+本轮依赖卫生：Server 已移除没有现行消费者的 OpenTelemetry SDK/exporter/resources/api 直接声明、Orama/tokenizers、drizzle-kit 与 markdown-table；保留依赖图中仍有实际消费者的间接依赖、Drizzle ORM、Atlas 实验及 Desktop 自身依赖。未接入任何产品入口的 `MCP_HARNESS_SANDBOX_POC` Node permission 参数生成器及其专属测试已退役；实际 SandboxExecutor、Terminal、直接 Sandbox bench 均保留。Server 的旧 Node test runner 入口与专用配置退役，现行 Vitest 测试不删除。
+
 ## 14. 当前明确没有
 
 当前不能这样描述 Tool 系统：
