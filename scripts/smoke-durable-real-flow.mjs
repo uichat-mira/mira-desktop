@@ -23,7 +23,7 @@ export async function smokeDurableReal({page,backendOrigin,workspaceRoot,artifac
   };
   await api("/providers/model-settings/import","PUT",{format:"uichat-mira-model-settings",version:1,exportedAt:new Date().toISOString(),
     connections:[{id:"agt-094-real",templateCode:"openai-compatible-custom",providerCode:null,displayName:"094 authorized model",baseUrl,apiKey}],
-    assignments:["llm","task","agentTask"].map(type=>({type,name:model,providerConnectionId:"agt-094-real",remoteModelId:model,params:{maxTokens:2048,contextWindow:128000,temperature:0}}))});
+    assignments:["llm","task","agentTask"].map(type=>({type,name:model,providerConnectionId:"agt-094-real",remoteModelId:model,params:{maxTokens:type==="task"?2048:32768,contextWindow:128000,temperature:0}}))});
   const ws=await api("/chat-workspaces","POST",{name:"094 synthetic "+suffix,rootPath:workspaceRoot});
   const thread=await api("/threads","POST",{title:"A-"+suffix,agentEnabled:true,workspaceId:ws.id});
   const direct=await api("/threads","POST",{title:"Q-"+suffix,agentEnabled:false});
