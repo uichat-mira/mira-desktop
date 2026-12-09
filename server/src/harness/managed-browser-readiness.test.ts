@@ -45,10 +45,10 @@ const browser = {
 const readyRuntime: BrowserRuntimeResolver = {
   resolveRuntime: () => ({
     status: "ready",
-    strategy: "managed",
+    strategy: "system",
     runtime: {
-      source: "managed",
-      channel: "chromium",
+      source: "system",
+      channel: "chrome",
       executablePath: "C:/managed/chromium/chrome.exe",
       version: "152.0.7948.0",
       installedAt: "2026-01-01T00:00:00.000Z",
@@ -58,11 +58,11 @@ const readyRuntime: BrowserRuntimeResolver = {
 };
 
 const unavailableReason =
-  "No managed Chromium or supported system browser was found. Install managed Chromium before execution.";
+  "No supported system browser (Chrome or Edge) was found. Playwright is unavailable; use the native Chujie browser when available.";
 const unavailableRuntime: BrowserRuntimeResolver = {
   resolveRuntime: () => ({
     status: "not_installed",
-    strategy: "download",
+    strategy: "unavailable",
     inspectedCandidates: [],
     reason: unavailableReason,
   }),

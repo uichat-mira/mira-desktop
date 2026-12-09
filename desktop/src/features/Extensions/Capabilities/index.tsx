@@ -127,6 +127,7 @@ export default function CapabilitiesPage() {
       <AppPageLayout
         miniTitle={t("app.navigation.extensions")}
         title={t("app.navigation.capabilities")}
+        contentWidth="full"
         contentClassName="pt-6"
       >
         <div className="flex h-full items-center justify-center text-sm text-text-secondary">
@@ -142,6 +143,7 @@ export default function CapabilitiesPage() {
       <AppPageLayout
         miniTitle={t("app.navigation.extensions")}
         title={t("app.navigation.capabilities")}
+        contentWidth="full"
         contentClassName="pt-6"
       >
         <div className="h-full overflow-y-auto">
@@ -189,7 +191,7 @@ export default function CapabilitiesPage() {
           />
         </div>
       }
-      containerClassName="max-w-none"
+      contentWidth="full"
       contentClassName="pt-6 !pb-0 !pr-0"
     >
       <div className="grid h-full min-h-0 grid-cols-[260px_minmax(0,1fr)] gap-0 overflow-hidden">

@@ -345,7 +345,7 @@ describe("CapabilitiesPage", () => {
       domain: "browser_action",
       workbench: {
         groupId: "browser",
-        groupLabel: "智控",
+        groupLabel: "Playwright",
         groupDescription: "Managed Browser tools.",
         groupOrder: 50,
         icon: "mouse-pointer",
@@ -384,8 +384,8 @@ describe("CapabilitiesPage", () => {
       domain: "browser_action",
       workbench: {
         groupId: "browser",
-        groupLabel: "智控",
-        groupDescription: "Playwright / Managed Browser 浏览器自动化工具。",
+        groupLabel: "Playwright",
+        groupDescription: "使用系统 Chrome / Edge 的独立 Playwright 浏览器自动化工具。",
         groupOrder: 50,
         icon: "mouse-pointer",
       },
@@ -448,7 +448,7 @@ describe("CapabilitiesPage", () => {
       domain: "browser_action",
       workbench: {
         groupId: "browser",
-        groupLabel: "智控",
+        groupLabel: "Playwright",
         groupDescription: "Managed Browser tools.",
         groupOrder: 50,
         icon: "mouse-pointer",
@@ -579,14 +579,14 @@ describe("CapabilitiesPage", () => {
       domain: "browser_action",
       workbench: {
         groupId: "browser",
-        groupLabel: "智控",
-        groupDescription: "Playwright / Managed Browser 浏览器自动化工具。",
+        groupLabel: "Playwright",
+        groupDescription: "使用系统 Chrome / Edge 的独立 Playwright 浏览器自动化工具。",
         groupOrder: 50,
         icon: "mouse-pointer",
       },
       runtimeReadiness: {
         state: "unavailable" as const,
-        reason: "No managed Chromium was found.",
+        reason: "No supported system browser (Chrome or Edge) was found. Playwright is unavailable; use the native Chujie browser when available.",
         code: "browser_runtime_unavailable",
       },
     };
@@ -604,7 +604,7 @@ describe("CapabilitiesPage", () => {
     capabilities.selectedCase = browserCase;
     capabilities.readiness = {
       state: "unavailable" as const,
-      reason: "No managed Chromium was found.",
+      reason: "No supported system browser (Chrome or Edge) was found. Playwright is unavailable; use the native Chujie browser when available.",
     };
 
     render(
@@ -614,7 +614,7 @@ describe("CapabilitiesPage", () => {
     );
 
     expect(screen.getAllByText("Browser").length).toBeGreaterThan(0);
-    expect(screen.getByText("No managed Chromium was found.")).toBeInTheDocument();
+    expect(screen.getByText("No supported system browser (Chrome or Edge) was found. Playwright is unavailable; use the native Chujie browser when available.")).toBeInTheDocument();
     expect(
       screen.getByRole("button", {
         name: "settings.development.capabilities.actions.run",

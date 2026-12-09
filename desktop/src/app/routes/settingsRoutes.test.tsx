@@ -47,9 +47,6 @@ vi.mock("@/features/Settings/pages/MicroApps/Notion", () => ({
 vi.mock("@/features/Settings/pages/MicroApps/ImageGeneration", () => ({
   default: () => <div data-testid="image-generation-studio-page">image-generation-studio-page</div>,
 }));
-vi.mock("@/features/Settings/pages/MicroApps/ComputerUse", () => ({
-  default: () => <div data-testid="computer-use-debugger-page">computer-use-debugger-page</div>,
-}));
 vi.mock("@/features/Settings/pages/MicroApps/Tts", () => ({
   default: () => <div data-testid="tts-studio-page">tts-studio-page</div>,
 }));
@@ -71,7 +68,7 @@ function NavigationProbe() {
 describe("settings routes", () => {
   it("exposes Agent as a first-level settings destination", () => {
     render(<MemoryRouter><NavigationProbe /></MemoryRouter>);
-    expect(screen.getByText("settings.navigation.agent:/settings/agent:basic:20:exact:false")).toBeInTheDocument();
+    expect(screen.getByText("settings.navigation.agent:/settings/agent:basic:40:exact:false")).toBeInTheDocument();
     const router = createMemoryRouter([{path:"/settings",children:settingsRoutes}], {initialEntries:["/settings/agent"]});
     render(<RouterProvider router={router} />);
     expect(screen.getByTestId("agent-settings-page")).toBeInTheDocument();
@@ -132,16 +129,18 @@ describe("settings routes", () => {
     ).not.toBeInTheDocument();
   });
 
-  it("includes personalization below general and mounts its page", () => {
+  it("includes general and personalization in basic settings and mounts personalization", () => {
     render(
       <MemoryRouter>
         <NavigationProbe />
       </MemoryRouter>,
     );
 
+    expect(screen.getByText("settings.navigation.general:/settings/general:basic:10:exact:false")).toBeInTheDocument();
+    expect(screen.getByText("settings.navigation.model:/settings/model-setting:basic:30:exact:false")).toBeInTheDocument();
     expect(
       screen.getByText(
-        "settings.navigation.personalization:/settings/personalization:general:20:exact:false",
+        "settings.navigation.personalization:/settings/personalization:basic:20:exact:false",
       ),
     ).toBeInTheDocument();
 
@@ -240,31 +239,9 @@ describe("settings routes", () => {
     expect(screen.getByTestId("image-generation-studio-page")).toBeInTheDocument();
   });
 
-  it("includes the computer use route under the micro apps path", () => {
+  it("does not register the retired computer use studio", () => {
     const microAppsRoute = settingsRoutes.find((route) => route.path === "micro-apps");
-    expect(
-      microAppsRoute?.children?.some(
-        (route) => route.path === "computer-use-studio",
-      ),
-    ).toBe(true);
-  });
-
-  it("mounts the debugger page at /settings/micro-apps/computer-use-studio", () => {
-    const router = createMemoryRouter(
-      [
-        {
-          path: "/settings",
-          children: settingsRoutes,
-        },
-      ],
-      {
-        initialEntries: ["/settings/micro-apps/computer-use-studio"],
-      },
-    );
-
-    render(<RouterProvider router={router} />);
-
-    expect(screen.getByTestId("computer-use-debugger-page")).toBeInTheDocument();
+    expect(microAppsRoute?.children?.some(route => route.path === "computer-use-studio")).toBe(false);
   });
 
   it("does not include the retired mail center route under the micro apps path", () => {

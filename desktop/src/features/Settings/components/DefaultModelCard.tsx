@@ -88,7 +88,6 @@ const DefaultModelCard = forwardRef<DefaultModelCardRef, DefaultModelCardProps>(
             modelType="agentTask"
             config={configMap.agentTask}
             onUpdated={handleConfigUpdated}
-            readOnly
           />
           <ModelConfig
             modelType="evaluation"

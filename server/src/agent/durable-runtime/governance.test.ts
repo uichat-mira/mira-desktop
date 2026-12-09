@@ -25,6 +25,7 @@ import { createAgentGoal } from "../nodes/goal-plan";
 import { createInitialAgentGraphState } from "../graph/state";
 import { runPreparedDurableMain } from "./candidate";
 import { createDurableGovernance } from "./governance";
+import { parseDurablePublicFrame, type DurablePublicFrame } from "@ui-chat-mira/core/durable-events";
 import { projectDurableExposure, prepareDurableContext } from "./capability-projection";
 import { resolveCoreCapabilityScope } from "@/harness/core-capability-scope";
 import { listToolDefinitions } from "@/harness/registry";
@@ -105,11 +106,12 @@ async function run(
   agentRunStore.update(owner.id, { status: "running" });
   const lease = startAgentRunControlLease(owner.id);
   const input: AgentGraphInput = { runId: owner.id, runControlLeaseId: lease.leaseId, userId: 1, threadId: thread.id, goal, messages, workspaceRoot: root };
+  const frames: DurablePublicFrame[] = [];
   try {
     const result = await runPreparedDurableMain(mutateInput?.(input) ?? input,
-      { storageRoot: path.join(root, "durable"), maxTurns: 8 },
+      { storageRoot: path.join(root, "durable"), maxTurns: 8, onPublicEvent: frame => frames.push(frame) },
       { models, model, sourceModel }, prepare);
-    return { result, owner, faux };
+    return { result, owner, faux, frames };
   } finally { finishAgentRunControl(owner.id, lease.leaseId); }
 }
 
@@ -337,3 +339,20 @@ test("native admission and request sections reflect the actual ready scope witho
   expect(result.requests).toBe(2);
   expect(toolResults(result)[0].details).toMatchObject({loaded:["web_fetch"]});
 },20000);
+
+
+test.each([false, true])("length settlement is incomplete and never executes truncated tool arguments (partial text=%s)", async partialText => {
+  const { result, frames } = await run(exposure(["edit","read"],["edit","read"]), [
+    fauxAssistantMessage([...(partialText ? [{type:"text" as const,text:"Partial answer"}] : []), call("truncated", "edit", {})], {stopReason:"length"}),
+  ]);
+  expect(result.status).toBe("unanswered");
+  expect(result.reason).toBe("output_limit");
+  expect(result.requests).toBe(1);
+  expect(result.answer).toBe(partialText ? "Partial answer" : "");
+  expect(result.evidence.toolExecutions).toHaveLength(0);
+  expect(toolResults(result)).toHaveLength(0);
+  expect(fs.readFileSync(path.join(root,"note.txt"),"utf8")).toBe(marker);
+  const terminal = frames.find(f=>f.kind==="terminal");
+  expect(terminal).toMatchObject({kind:"terminal",item:{status:"unanswered",reason:"output_limit",effectsUncertain:false}});
+  expect(parseDurablePublicFrame(terminal)).toEqual(terminal);
+}, 20000);

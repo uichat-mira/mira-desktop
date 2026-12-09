@@ -1,7 +1,6 @@
 const app = {
   app: {
     connectors: {
-      description: "连接常用服务与工具，管理外部 MCP 的接入与使用权限。",
       views: { installed: "已接入", internal: "内部", external: "外部", custom: "自定义" },
       search: "搜索连接器",
       searchPlaceholder: "搜索名称、描述或能力 ID",
@@ -100,7 +99,7 @@ const app = {
         stop: "停止加载",
         external: "在系统浏览器打开",
         navigation: "浏览器导航",
-        extensions: "扩展程序",
+        settings: "浏览器设置",
         extensionsUnavailable: "尚不支持浏览器扩展",
         manageExtensions: "管理扩展程序",
         comingLater: "暂未开放",
@@ -137,14 +136,19 @@ const app = {
         empty: "暂时没有可用入口",
         emptyHint: "接入新的工作面向后，会自动出现在这里。",
         open: "打开 {{name}}",
+        address: "输入网址",
+        openAddress: "打开网址",
       },
       empty: "当前没有打开的辅助内容。",
       showAuxiliary: "显示辅助工作区",
       hideAuxiliary: "隐藏辅助工作区",
+      maximizeAuxiliary: "最大化工作台",
+      restoreAuxiliary: "还原工作台",
     },
     navigation: {
       home: "主页",
       forge: "淬行",
+      mobileAccess: "移动访问",
       remoteAccess: "远程连接",
       cloudAccount: "云账号",
       extensions: "扩展",

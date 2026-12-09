@@ -475,6 +475,7 @@ Drawer 的 portal 根节点声明 `data-native-surface-occluder`，用于 Native
 - `autoFocus`：挂载后自动聚焦输入框
 - `ariaLabel`：没有可见 label 时的可访问名称
 - `onBlur`：输入框失去焦点时的回调
+- `min` / `max`：数字类型 TextInput 的可选原生范围属性；保留字符串编辑状态，不自动截断数值，业务层仍负责校验
 
 ### 色彩约束
 

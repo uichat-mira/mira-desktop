@@ -1,4 +1,5 @@
 import Divider from "@/shared/ui/Divider";
+import { WindowChromeRegion } from "./WindowChromeRegion";
 
 export default function PageHeader({
   miniTitle,
@@ -7,6 +8,7 @@ export default function PageHeader({
   leading,
   titleIcon,
   variant = "standard",
+  windowChrome = false,
   description,
   slot,
 }: {
@@ -16,6 +18,7 @@ export default function PageHeader({
   leading?: React.ReactNode;
   titleIcon?: React.ReactNode;
   variant?: "standard" | "workbench";
+  windowChrome?: boolean;
   description?: string;
   slot?: React.ReactNode;
 }) {
@@ -43,7 +46,8 @@ export default function PageHeader({
     );
   }
   return (
-    <div className="mira-window-drag-region shrink-0 space-y-2 bg-transparent pt-2">
+    <div className={windowChrome ? "shrink-0 bg-transparent" : "mira-window-drag-region shrink-0 bg-transparent pt-2"}>
+      {windowChrome ? <WindowChromeRegion className="w-full" /> : null}
       <div className="space-y-2">
         {miniTitle ? (
           <div className="text-xs font-medium uppercase tracking-[0.12em] text-text-tertiary">
@@ -76,8 +80,8 @@ export default function PageHeader({
             </div>
           ) : null}
         </div>
+        <Divider />
       </div>
-      <Divider />
     </div>
   );
 }

@@ -69,18 +69,15 @@ function resolveActiveItem(pathname: string): RailLinkId | null {
 }
 
 function isResourceRoute(pathname: string) {
-  return (
-    matchesRoute(pathname, "/about") ||
-    matchesRoute(pathname, "/development")
-  );
+  return matchesRoute(pathname, "/help");
 }
 
 function isAboutRoute(pathname: string) {
-  return matchesRoute(pathname, "/about");
+  return matchesRoute(pathname, "/help/about");
 }
 
 function isDevelopmentRoute(pathname: string) {
-  return matchesRoute(pathname, "/development");
+  return matchesRoute(pathname, "/help/development");
 }
 
 function isExtensionCapabilitiesRoute(pathname: string) {
@@ -299,9 +296,9 @@ function ResourceMenu({
       ]}
       onSelect={(item) => {
         if (item.id === "about") {
-          void navigate("/about");
+          void navigate("/help/about");
         } else if (item.id === "development") {
-          void navigate("/development/logs");
+          void navigate("/help/development/logs");
         } else if (item.id === "help") {
           void openExternalUrl("https://mira.tomz.io").catch(() => {
             message.error(t("app.navigation.helpOpenFailed"));
@@ -315,9 +312,9 @@ function ResourceMenu({
 function RemoteAccessMenu({ pathname }: { pathname: string }) {
   const navigate = useNavigate();
   const { t } = useTranslation();
-  const remoteActive = matchesRoute(pathname, "/remote-access");
-  const cloudActive = matchesRoute(pathname, "/cloud-account");
-  const active = remoteActive || cloudActive;
+  const remoteActive = matchesRoute(pathname, "/mobile-access/remote-access");
+  const cloudActive = matchesRoute(pathname, "/mobile-access/cloud-account");
+  const active = matchesRoute(pathname, "/mobile-access");
 
   return (
     <DropdownMenu
@@ -353,7 +350,7 @@ function RemoteAccessMenu({ pathname }: { pathname: string }) {
           selected: remoteActive,
         },
       ]}
-      onSelect={(item) => void navigate(`/${item.id}`)}
+      onSelect={(item) => void navigate(`/mobile-access/${item.id}`)}
     />
   );
 }

@@ -24,6 +24,7 @@ export interface AppPageLayoutProps {
   contentMode?: "fill" | "flow";
   contentWidth?: "standard" | "full";
   headerVariant?: "standard" | "workbench";
+  windowChrome?: boolean;
 }
 
 export default function AppPageLayout({
@@ -43,6 +44,7 @@ export default function AppPageLayout({
   contentMode = "fill",
   contentWidth = "standard",
   headerVariant = "standard",
+  windowChrome = false,
 }: AppPageLayoutProps) {
   const containerClasses = ["mx-auto w-full", contentWidth === "standard" ? "max-w-[1180px]" : "max-w-none", containerClassName]
     .filter(Boolean)
@@ -58,6 +60,7 @@ export default function AppPageLayout({
           leading={leading}
           titleIcon={titleIcon}
           variant={headerVariant}
+          windowChrome={windowChrome}
           description={description}
           slot={slot}
         />

@@ -27,7 +27,19 @@ export const chujieActTool: ToolImplementation = {
   },
   execute: async context => {
     const result = await interactChujie(context,context.args.tabId as string,context.args.action as ChujieAction);
-    if(result.outcome==="uncertain")throw Object.assign(new Error("Browser action outcome uncertain; observe the same tab before retrying."),{code:"chujie_outcome_uncertain",retryable:false});
+    if(result.outcome==="uncertain") {
+      // Only Main's confirmed occurrence may be inspected. A lost reply or
+      // unknown new Tab must not grant access to an assumed selected target.
+      const requested=context.args.tabId;
+      const tabId=typeof result.tabId==="string"&&result.tabId.length>0&&result.tabId.length<=300&&result.tabId!=="new"&&
+        (requested==="new"||requested===result.tabId)?result.tabId:undefined;
+      const reason=typeof result.reason==="string"&&/^[a-z_]{1,80}$/.test(result.reason)?result.reason:"unconfirmed";
+      const reconciliation=tabId&&result.control!=="human"&&result.control!=="handoff"
+        ? {toolId:"chujie_look",args:{mode:"page",tabId}} : undefined;
+      throw Object.assign(new Error("Browser action outcome uncertain ("+reason+"). "+(reconciliation
+        ? "Observe this exact tab using chujie_look "+JSON.stringify(reconciliation.args)+"; report the observed result, do not repeat the action."
+        : "Target cannot be safely confirmed; do not repeat the action.")),{code:"chujie_outcome_uncertain",retryable:false,...(reconciliation?{reconciliation}:{})});
+    }
     const failed = result.outcome !== "dispatched";
     return {structuredContent:result,content:[{type:"text",text:JSON.stringify(result)}],...(failed ? {isError:true}: {})};
   },

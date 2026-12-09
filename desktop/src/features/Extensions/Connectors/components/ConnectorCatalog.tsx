@@ -9,6 +9,7 @@ import {
 } from "@/shared/ui";
 
 import type { ConnectorView, ExternalConnector } from "../catalog";
+import { EXTENSION_CATALOG_GRID_CLASS } from "../../catalogStyles";
 
 // These are navigation entries, not runtime connection records.
 const builtinEntries = [
@@ -39,7 +40,7 @@ export default function ConnectorCatalog({ entries, query, view, onManage, onDet
   ) : [];
   return (
     <div className="space-y-4">
-      <div className="grid grid-cols-1 gap-4 md:grid-cols-2">
+      <div className={EXTENSION_CATALOG_GRID_CLASS}>
         {builtins.map(({ id, to, icon: Icon }) => {
           const name = t(`app.connectors.builtins.${id}.name`);
           return <Card key={id} padding="none">

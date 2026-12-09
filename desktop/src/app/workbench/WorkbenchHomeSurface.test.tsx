@@ -6,6 +6,7 @@ import { Globe2, FileText } from "lucide-react";
 import { describe, expect, it } from "vitest";
 import { WorkbenchRuntime } from "./runtime";
 import { WorkbenchHomeSurface } from "./WorkbenchHomeSurface";
+import { registerBrowserWorkbench } from "@/features/browser/workbench/BrowserWorkbenchSurface";
 
 describe("WorkbenchHomeSurface", () => {
   it("renders launcher entries in registry order and opens the selected surface", () => {
@@ -38,6 +39,7 @@ describe("WorkbenchHomeSurface", () => {
 
     render(<WorkbenchHomeSurface runtime={runtime} />);
 
+    expect(screen.getByRole("button", { name: "打开 浏览器" }).parentElement).toHaveAttribute("data-launcher-layout", "grid");
     const buttons = screen.getAllByRole("button");
     expect(buttons[0]).toHaveTextContent("浏览器");
     expect(buttons[1]).toHaveTextContent("文件");
@@ -49,6 +51,39 @@ describe("WorkbenchHomeSurface", () => {
       definitionId: "browser",
       kind: "browser",
     });
+  });
+
+  it("opens a validated URL in the registered native browser, with no fake search or file entry", async () => {
+    const runtime = new WorkbenchRuntime();
+    registerBrowserWorkbench(runtime, true);
+    render(<WorkbenchHomeSurface runtime={runtime} />);
+    const input = screen.getByRole("textbox", { name: "输入网址" });
+    const launcher = screen.getByRole("button", { name: "打开 触界" });
+    expect(launcher).toBeVisible();
+    expect(launcher.parentElement).toHaveAttribute("data-launcher-layout", "row");
+    expect(launcher).toHaveClass("w-full", "items-center");
+    expect(screen.queryByText("打开 Mira 的网页工作环境")).not.toBeInTheDocument();
+
+    await userEvent.type(input, "javascript:alert(1){enter}");
+    expect(screen.getByRole("alert")).toHaveTextContent("请输入有效的 HTTP(S) 网址。");
+    expect(runtime.store.getState().auxiliaryGroup.activeSurfaceId).toBeNull();
+
+    await userEvent.clear(input);
+    await userEvent.type(input, "example.com/path{enter}");
+    const activeId = runtime.store.getState().auxiliaryGroup.activeSurfaceId!;
+    expect(runtime.store.getState().instances[activeId]).toMatchObject({
+      definitionId: "browser",
+      payload: { initialUrl: "https://example.com/path" },
+    });
+    expect(input).toHaveValue("");
+    expect(screen.queryByRole("alert")).not.toBeInTheDocument();
+  });
+
+  it("does not offer URL navigation when the native browser is unavailable", () => {
+    const runtime = new WorkbenchRuntime();
+    registerBrowserWorkbench(runtime, false);
+    render(<WorkbenchHomeSurface runtime={runtime} />);
+    expect(screen.queryByRole("textbox")).not.toBeInTheDocument();
   });
 
   it("folds launcher entries beyond the direct grid into More", async () => {

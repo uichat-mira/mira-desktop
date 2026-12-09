@@ -256,7 +256,7 @@ describe("resolveHarnessCapabilityProfiles", () => {
           "browser_tab_select",
         ]),
         workbench: {
-          label: "智控",
+          label: "Playwright",
           description: expect.any(String),
           order: 50,
           icon: "mouse-pointer",

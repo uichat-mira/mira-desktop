@@ -143,6 +143,8 @@ interface TextInputProps {
   error?: string;
   type?: string;
   step?: string | number;
+  min?: number;
+  max?: number;
   compact?: boolean;
   labelHelp?: string;
   autoComplete?: string;
@@ -161,6 +163,8 @@ export const TextInput: React.FC<TextInputProps> = ({
   error,
   type = "text",
   step,
+  min,
+  max,
   compact,
   labelHelp,
   autoComplete = "off",
@@ -184,6 +188,8 @@ export const TextInput: React.FC<TextInputProps> = ({
         id={inputId}
         type={type}
         step={step}
+        min={min}
+        max={max}
         value={value}
         onChange={(e) => onChange(e.target.value)}
         onKeyDown={onKeyDown}

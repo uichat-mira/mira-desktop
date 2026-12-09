@@ -826,8 +826,8 @@ export default function ConnectorsPage() {
     <AppPageLayout
       miniTitle={t("app.navigation.extensions")}
       title={t("app.navigation.connectors")}
-      description={t("app.connectors.description")}
-      contentClassName="pt-5"
+      contentWidth="full"
+      contentClassName="pt-6"
       scrollBody={false}
     >
       <div className="flex min-h-0 flex-1 flex-col gap-5">

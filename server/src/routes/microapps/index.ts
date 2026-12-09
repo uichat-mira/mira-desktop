@@ -4,9 +4,6 @@ import type { FastifyPluginAsync } from "fastify";
 import { requireAuth } from "@/db/auth.db.js";
 import { errorResponse, ErrorCodes } from "@/utils/index.js";
 import type { TtsService } from "@/microapps/tts/index.js";
-import type {
-  ComputerUseRuntimeState,
-} from "@/microapps/computer-use/index.js";
 import {
   ImageGenerationJobNotFoundError,
   ImageGenerationProviderNotFoundError,
@@ -23,7 +20,6 @@ import {
 import type { EvolvingKnowledgeService } from "@/microapps/evolving-knowledge/index.js";
 import { success } from "@/utils/index.js";
 import { badRequest, notFound, routeHandler } from "@/utils/route-errors.js";
-import computerUseRoutes from "./computer-use/index.js";
 import evolvingKnowledgeRoutes from "./evolving-knowledge/index.js";
 import officeSuiteRoutes from "./office-suite/index.js";
 import ttsRoutes from "./tts/index.js";
@@ -87,16 +83,9 @@ export type ComfyUiStudioRouteService = {
   ): ComfyUiFlow;
 };
 
-export type ComputerUseRuntimeRouteService = {
-  getRuntimeState(): Promise<ComputerUseRuntimeState>;
-  installRuntime(request?: { force?: boolean }): Promise<ComputerUseRuntimeState>;
-};
-
-
 type MicroappsRouteOptions = {
   imageGenerationService?: ImageGenerationRouteService;
   comfyUiStudioService?: ComfyUiStudioRouteService;
-  computerUseRuntimeService?: ComputerUseRuntimeRouteService;
   ttsService?: TtsService;
   evolvingKnowledgeService?: EvolvingKnowledgeService;
 };
@@ -220,7 +209,6 @@ const microappsRoute: FastifyPluginAsync<MicroappsRouteOptions> = async (
 
   const imageGenerationService = options.imageGenerationService;
   const comfyUiStudioService = options.comfyUiStudioService;
-  const computerUseRuntimeService = options.computerUseRuntimeService;
   const ttsService = options.ttsService;
   if (!imageGenerationService) {
     throw new Error(
@@ -230,11 +218,6 @@ const microappsRoute: FastifyPluginAsync<MicroappsRouteOptions> = async (
   if (!comfyUiStudioService) {
     throw new Error(
       "microappsRoute requires comfyUiStudioService to be injected from the server composition root.",
-    );
-  }
-  if (!computerUseRuntimeService) {
-    throw new Error(
-      "microappsRoute requires computerUseRuntimeService to be injected from the server composition root.",
     );
   }
   if (!ttsService) {
@@ -550,9 +533,6 @@ const microappsRoute: FastifyPluginAsync<MicroappsRouteOptions> = async (
   );
 
   await app.register(officeSuiteRoutes);
-  await app.register(computerUseRoutes, {
-    computerUseRuntimeService,
-  });
   await app.register(ttsRoutes, {
     ttsService,
   });

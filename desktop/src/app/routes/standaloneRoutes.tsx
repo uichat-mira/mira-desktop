@@ -1,28 +1,24 @@
 import { Navigate } from "react-router-dom";
-import About from "@/features/About/index";
-import DevelopmentSettings from "@/features/Development/index";
-import DevelopmentLogsPage from "@/features/Development/pages/Logs/index";
-import DevelopmentDatabasePage from "@/features/Development/pages/Database/index";
-import DevelopmentClientTestsPage from "@/features/Development/pages/ClientTests/index";
-import DevelopmentServerTestsPage from "@/features/Development/pages/ServerTests/index";
+import About from "@/features/Help/About/index";
+import DevelopmentSettings from "@/features/Help/Development/index";
+import { DEVELOPMENT_TABS } from "@/features/Help/Development/tabs";
 import CapabilitiesPage from "@/features/Extensions/Capabilities/index";
 import ConnectorsPage from "@/features/Extensions/Connectors/index";
 import StandaloneWorkspace from "@/app/Layouts/StandaloneWorkspace";
-import RemoteAccessSettings from "@/features/RemoteAccess/index";
-import CloudAccountPage from "@/features/CloudAccount/index";
-import SkillsPage from "@/features/Skills/index";
+import RemoteAccessSettings from "@/features/MobileAccess/RemoteAccess/index";
+import CloudAccountPage from "@/features/MobileAccess/CloudAccount/index";
+import SkillsPage from "@/features/Extensions/Skills/index";
 import AtlasWorkbench from "@/features/Atlas/index";
 
 export const standaloneRoutes = [
   {
-    path: "remote-access",
+    path: "mobile-access",
     element: <StandaloneWorkspace />,
-    children: [{ index: true, element: <RemoteAccessSettings /> }],
-  },
-  {
-    path: "cloud-account",
-    element: <StandaloneWorkspace />,
-    children: [{ index: true, element: <CloudAccountPage /> }],
+    children: [
+      { index: true, element: <Navigate to="cloud-account" replace /> },
+      { path: "cloud-account", element: <CloudAccountPage /> },
+      { path: "remote-access", element: <RemoteAccessSettings /> },
+    ],
   },
   {
     path: "atlas",
@@ -30,9 +26,20 @@ export const standaloneRoutes = [
     children: [{ index: true, element: <AtlasWorkbench /> }],
   },
   {
-    path: "about",
+    path: "help",
     element: <StandaloneWorkspace />,
-    children: [{ index: true, element: <About /> }],
+    children: [
+      { index: true, element: <Navigate to="about" replace /> },
+      { path: "about", element: <About /> },
+      {
+        path: "development",
+        element: <DevelopmentSettings />,
+        children: [
+          { index: true, element: <Navigate to={DEVELOPMENT_TABS[0].path} replace /> },
+          ...DEVELOPMENT_TABS.map(({ path, Page }) => ({ path, element: <Page /> })),
+        ],
+      },
+    ],
   },
   {
     path: "extensions",
@@ -44,21 +51,6 @@ export const standaloneRoutes = [
       { path: "mcp", element: <Navigate to="/extensions/connectors?view=installed" replace /> },
       { path: "skills", element: <SkillsPage /> },
       { path: "tools", element: <Navigate to="/extensions/capabilities" replace /> },
-    ],
-  },
-  {
-    path: "development",
-    element: <StandaloneWorkspace />,
-    children: [
-      {
-        element: <DevelopmentSettings />,
-        children: [
-          { path: "logs", element: <DevelopmentLogsPage /> },
-          { path: "database", element: <DevelopmentDatabasePage /> },
-          { path: "client-tests", element: <DevelopmentClientTestsPage /> },
-          { path: "server-tests", element: <DevelopmentServerTestsPage /> },
-        ],
-      },
     ],
   },
 ];

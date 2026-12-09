@@ -38,11 +38,15 @@ export type ToolInvocationFailureCode =
   | "cancelled"
   | "unknown";
 
+/** A tool-owned, exact read-only check of a known uncertain target. Not a retry grant. */
+export type InvocationReconciliation = { toolId: string; args: Record<string, unknown> };
+
 export interface StructuredInvocationErrorDetail {
   code: string;
   message: string;
   retryable: boolean;
   suggestedAction?: string | null;
+  reconciliation?: InvocationReconciliation;
 }
 
 export type ToolTraceSpanKind =
@@ -266,6 +270,7 @@ export interface ToolInvocation {
     code?: StructuredInvocationErrorDetail["code"];
     retryable?: StructuredInvocationErrorDetail["retryable"];
     suggestedAction?: StructuredInvocationErrorDetail["suggestedAction"];
+    reconciliation?: InvocationReconciliation;
   };
   approval?: {
     required: true;

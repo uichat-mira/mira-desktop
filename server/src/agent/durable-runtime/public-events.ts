@@ -104,7 +104,7 @@ export function createPublicProjection(root:ConversationId,requestId:string){
       if(!m)return;
       for(const b of publicText(m,true))upsert({...identity("entry:"+e.id+":"+b.block,e.conversationId),
         kind:"text",entryId:e.id,taskId:e.byTaskId,block:b.block,text:b.text,committed:true,
-        ...(m.stopReason==="aborted"||m.stopReason==="error"?{interrupted:true}:{})},ops);
+        ...(m.stopReason==="aborted"||m.stopReason==="error"||m.stopReason==="length"?{interrupted:true}:{})},ops);
     }
     if(ToolResultEntry.is(e)&&e.byTaskId)emitTask(tasks.get(e.byTaskId),ops);
   }

@@ -185,26 +185,13 @@ Integration API 当前也只公开 `knowledge_query` 的列表、启停、Access
 - 任意 Provider 已验证兼容；
 - 生产级队列、计费或资产管理。
 
-### Computer Use Studio
+### Playwright 浏览器能力
 
-当前已经成立：
+智控微应用及其 Chromium 下载、安装、版本管理和运行时管理 API 已退役。Playwright 仍作为独立的浏览器自动化能力存在，使用系统已安装的 Chrome / Edge（macOS、Windows 当前探测路径）；无可用浏览器时明确披露 unavailable。触界浏览器是独立能力，由 Agent 在可用时选择，不做静默切换或自动下载。
 
-- managed browser runtime 解析与安装（配置按平台分发：win32 → win64 包、darwin/arm64 → mac-arm64 包；其余平台显式无托管配置，不得伪装支持）；
-- darwin 系统浏览器探测（`/Applications` 下的 Chrome / Edge）；
-- Browser session 与结构化原子 browser tools；
-- Desktop Studio 作为 Managed Browser 运行时管理面：运行时状态、受管 / 系统浏览器检测、可执行文件路径与安装 / 重新安装；
-- 高风险动作审批；
-- Agent 可按真实 availability 使用 Managed Browser tools。
-
-当前边界：
-
-- 核心执行面是受控浏览器，不是宿主桌面任意遥控；
-- 浏览器 Runtime 未安装时不能伪装 ready；托管记录与本平台布局不一致时判无效（不得返回 ready-managed）；
-- darwin x64 / linux 没有托管包配置，只能依赖系统浏览器，`installManagedRuntime` 会明确报错；
-- 独立的 Studio Model Run、任务执行路径与 Manual Debug 会话均已退役；
-- `browser_observe` / `browser_act` 已从注册、Profile 与 Agent 暴露中移除，没有保留兼容消费方；`browser_assert` 保留为正式 v1 Tool；
-- 网页任务统一由主 Agent / Generic Child 的 `browser` 能力与原子 Tools 执行；
-- `computer_use` definition 的统一 external invoke 仍未实现。
+- 保留原子 Browser tools、隔离会话和现有审批约束；不改变工具协议。
+- 运行状态以能力中心的真实 readiness 为准，不再提供独立微应用安装入口。
+- 不清理用户磁盘上历史下载文件，不再读取其安装记录。
 
 ### TTS Studio
 

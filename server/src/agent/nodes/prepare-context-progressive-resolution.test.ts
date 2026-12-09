@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { initializeAuthDatabase } from "@/db/auth.db";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import * as harnessRegistry from "@/harness/registry";
 import { clearHarnessRegistry } from "@/harness/registry";
@@ -365,6 +366,7 @@ describe("prepareContextNode Progressive Resolution budget gate", () => {
   });
 
   it("maps the requested browser group to the canonical capability without leaking retired Tool ids", async () => {
+    initializeAuthDatabase();
     const atomicDefinitions = [
       makeToolDefinition("browser_navigate", "browser_action"),
       makeToolDefinition("browser_click", "browser_action"),
@@ -394,8 +396,8 @@ describe("prepareContextNode Progressive Resolution budget gate", () => {
     assert.deepEqual(patch.toolExposure?.requestedToolGroups, [
       {
         groupId: "browser",
-        groupLabel: "智控",
-        groupDescription: "Playwright / Managed Browser 浏览器自动化工具。",
+        groupLabel: "Playwright",
+        groupDescription: "使用系统 Chrome / Edge 的独立 Playwright 浏览器自动化工具。",
         toolIds,
         exposedToolIds: toolIds,
         status: "available",

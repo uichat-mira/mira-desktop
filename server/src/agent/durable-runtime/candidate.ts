@@ -13,11 +13,12 @@ import { getAgentRuntimeCheckpoint } from "../runtime-checkpoint";
 import { getAgentRunSignal, isAgentRunCancellationRequested } from "../run-control";
 import { getEvidencePayload } from "../evidence";
 import { prepareDurableContext } from "./capability-projection";
+import { readNativeAnswer } from "./native-answer";
 import { projectDurableContext } from "./configured-context";
 import { resolveDurableMainModel } from "./configured-model";
 import { openDurableCandidate } from "./session";
 import { DurableNotAdmittedError } from "./admission";
-import { createDurableGovernance, isUncertainToolResult, nativeToolScopeFingerprints } from "./governance";
+import { createDurableGovernance, isUncertainToolResult, isHardUncertainToolResult, nativeToolScopeFingerprints } from "./governance";
 import { listDurableApprovals, resolveDurableApproval, type DurableApprovalIdentity } from "./approval-gate";
 import { createInvocationInputHash } from "../approval-fingerprint";
 import type { JsonValue } from "@earendil-works/chord/json";
@@ -179,7 +180,7 @@ export async function openPreparedDurableMain(
         {delegation:delegation?.tool,skillScope:catalog?.scope,sections,budget,fingerprints,vision:binding.sourceModel.input.includes("image")});
       activeGovernance=governance;
       if(options.approval==="resume"){
-        if(entries.some(isUncertainToolResult))governance.stop();
+        if(entries.some(isHardUncertainToolResult))governance.stop();
         if(delegation)await delegation.restore(session.harness,conversation.id,ctx);
       if (!original) throw new Error("Original Durable submission is missing.");
       const handle = await session.harness.submission(original.id, ctx);
@@ -238,8 +239,7 @@ export async function openPreparedDurableMain(
     const budgetState=await budget?.state();
     const entries = (await conversation.context(ctx)).entries;
     const answerEntry = settlement.status === "done" && settlement.type !== "write" ? entries.find(entry => entry.id === settlement.answer) : undefined;
-    const answer = answerEntry?.model?.flatMap(message => message.role === "assistant" ? message.content : [])
-      .filter(block => block.type === "text").map(block => block.text).join("\n") ?? "";
+    const {text: answer, outputLimited} = readNativeAnswer(answerEntry);
     const accounting=await nativeRunAccounting(session.harness,ctx,budgetState?.admissions.length);
     const uncertain=Boolean((options.approval||options.child)&&entries.some(isUncertainToolResult))||accounting.effectsUncertain;
     // Native ToolTask terminal receipts retain the tool's termination
@@ -258,10 +258,13 @@ export async function openPreparedDurableMain(
       return false;
     },ctx);
     const wasCancelled=budget?budgetState?.stop==="cancelled":settlement.status!=="done"&&(signal.aborted||cancelled);
+    const status = wasCancelled ? "cancelled" as const : budgetState?.stop ? "budget_exhausted" as const : uncertain || nativeStopped || activeGovernance?.stopped() ? "blocked" as const :
+      settlement.status === "done" && !outputLimited && answer.trim() ? "answered" as const : "unanswered" as const;
+    const reason = status === "unanswered" && outputLimited ? "output_limit" as const : undefined;
     const outcome = {
-      status: wasCancelled ? "cancelled" as const : budgetState?.stop ? "budget_exhausted" as const : uncertain || nativeStopped || activeGovernance?.stopped() ? "blocked" as const :
-        settlement.status === "done" && answer.trim() ? "answered" as const : "unanswered" as const,
-      answer: uncertain
+      status,
+      ...(reason ? {reason} : {}),
+      answer: uncertain&&(!answer.trim()||entries.some(isHardUncertainToolResult)||accounting.effectsUncertain)
         ? "Tool execution was interrupted; its external effects are uncertain. Reconcile before retrying." : answer,
       evidence: getEvidencePayload(state),
       entries,
@@ -272,7 +275,7 @@ export async function openPreparedDurableMain(
       exposure: state.toolExposure,
       policyDecision: state.policyDecision,
     };
-    publicEvents?.terminal({kind:"run_outcome",status:outcome.status,effectsUncertain:uncertain,...(outcome.status==="answered"&&answerEntry?{answerEntryId:answerEntry.id}:{})});
+    publicEvents?.terminal({kind:"run_outcome",status:outcome.status,effectsUncertain:uncertain,...(reason?{reason}:{}),...(outcome.status==="answered"&&answerEntry?{answerEntryId:answerEntry.id}:{})});
     return outcome;
     };
     return {

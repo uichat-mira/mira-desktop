@@ -7,6 +7,7 @@ import { createNativeToolNameMap } from "@/mcp/external-tool-adapter";
 import { currentChujieProfileBinding, captureLocalChujieAuthority, type LocalChujieAuthorityBinding } from "@/services/chujie-observation.service";
 import { externalMcpBindingFingerprint } from "@/mcp/external";
 import { getToolImplementation } from "@/harness/registry";
+import { getHarnessInvocation } from "@/harness/invocations";
 import { resolveToolRuntimeReadiness } from "@/harness/runtime-readiness";
 import { createProviderVisibleInputSchema } from "@/tools/core/provider-visible-schema";
 import type { AgentNodeState, EmitAgentExecutionNode } from "../node-runtime";
@@ -29,6 +30,23 @@ export function isUncertainToolResult(entry: EntryRecord | undefined): boolean {
     Boolean(entry.model?.some(m => m.role === "toolResult" &&
       (m.details as {status?: string} | undefined)?.status === "uncertain"))
   );
+}
+
+type ReconciliationReceipt = {toolId:string;argsHash:string};
+const isReadOnlyObservation=(id:string)=>{
+  const d=getToolImplementation(id)?.definition;
+  return d?.source==="internal"&&d.behavior?.readOnly===true&&d.capabilities.sideEffect==="none";
+};
+function reconciliationOf(entry:EntryRecord|undefined):ReconciliationReceipt|undefined {
+  if(!ToolResultEntry.is(entry)||entry.data.diagnostics.some(d=>d.code==="interrupted"||d.code==="restart_limit"))return undefined;
+  const result=entry.model?.find(m=>m.role==="toolResult"&&m.isError);
+  const details=(result?.role==="toolResult"?result.details:undefined) as {status?:string;reconciliation?:ReconciliationReceipt}|undefined;
+  const r=details?.reconciliation;
+  return details?.status==="uncertain"&&typeof r?.toolId==="string"&&typeof r.argsHash==="string"&&isReadOnlyObservation(r.toolId)?r:undefined;
+}
+/** No generic restart or ambiguous dispatch can acquire a recovery grant. */
+export function isHardUncertainToolResult(entry:EntryRecord|undefined) {
+  return isUncertainToolResult(entry)&&!reconciliationOf(entry);
 }
 
 // The existing eligible view remains the sole authorization envelope. The
@@ -130,7 +148,7 @@ export function createDurableGovernance(state: AgentNodeState, emit?: EmitAgentE
       async afterTools(_assistant, results, api, context) {
         if (guardUncertain && !stopped) {
           for (const id of results) {
-            if (isUncertainToolResult(await api.entry(id, context))) {
+            if (isHardUncertainToolResult(await api.entry(id, context))) {
               stopped = true;
               break;
             }
@@ -162,9 +180,14 @@ export function createDurableGovernance(state: AgentNodeState, emit?: EmitAgentE
           let cursor: Cursor | undefined;
           do {
             const page = await api.entries({order: "descending"}, 128, cursor, context);
-            if (page.items.some(isUncertainToolResult)) {
-              stopped = true;
-              return {block: "Prior tool effects are uncertain; reconcile before retrying."};
+            for(const entry of page.items.filter(isUncertainToolResult)) {
+              const reconciliation=reconciliationOf(entry);
+              if(!reconciliation) {
+                stopped=true;
+                return {block:"Prior tool effects are uncertain; reconcile before retrying."};
+              }
+              if(id!==reconciliation.toolId||createInvocationInputHash(call.arguments)!==reconciliation.argsHash)
+                return {block:"Prior effects are uncertain; only the exact authorized read-only observation may run. Do not repeat or change the action."};
             }
             cursor = page.next;
           } while (cursor !== undefined);
@@ -222,14 +245,24 @@ export function createDurableGovernance(state: AgentNodeState, emit?: EmitAgentE
                 : await executeGovernedNativeAction(state, { toolId: meta.toolId, args: args as Record<string, unknown> }, emit, "reject", context.abortSignal));
             } finally {state.toolExposure=prior;}
           }
-          if (result.stop) stopped = true;
           const execution = result.frozenCallId
             ? getEvidencePayload(state).toolExecutions.find(item => item.toolCallId === result.frozenCallId)
             : undefined;
+          // Only the actual owned invocation can supply a check. Persist the
+          // exact argument hash in Pi's receipt; model arguments never grant it.
+          const invocation=execution?.invocationId?getHarnessInvocation(execution.invocationId):undefined;
+          const check=invocation?.error?.reconciliation;
+          const uncertain=execution?.failureCode==="external_mcp_outcome_uncertain"||execution?.failureCode==="chujie_outcome_uncertain";
+          const reconciliation=guardUncertain&&uncertain&&result.stop&&!context.abortSignal?.aborted&&
+            definition.source==="internal"&&invocation?.userId===state.userId&&invocation.threadId===state.threadId&&
+            invocation.toolId===meta.toolId&&check&&allowed(check.toolId)&&isReadOnlyObservation(check.toolId)
+            ? {toolId:check.toolId,argsHash:createInvocationInputHash(check.args)} : undefined;
+          if(result.stop&&!reconciliation)stopped=true;
           const projected=await projectNativeResult(result.text,result.images??[],options.vision===true,context.abortSignal);
           const details = {
             runId: state.runId, nativeCallId: api.callId, nativeTaskId: api.taskId,
-            toolId: meta.toolId, status: (execution?.failureCode==="external_mcp_outcome_uncertain"||execution?.failureCode==="chujie_outcome_uncertain")?"uncertain":result.status,
+            toolId: meta.toolId, status: uncertain?"uncertain":result.status,
+            ...(reconciliation?{reconciliation}:{}),
             ...(projected.imageError?{imageProjection:"withheld"}:{}),
             ...(execution?.status === "completed" && skillRead.receipt ? {skillRead: skillRead.receipt} : {}),
             ...(result.frozenCallId ? { frozenCallId: result.frozenCallId } : {}),
@@ -248,7 +281,7 @@ export function createDurableGovernance(state: AgentNodeState, emit?: EmitAgentE
             output: projected.output,
             details,
             isError: result.status !== "completed" || projected.imageError,
-            ...(result.stop ? { control: { terminate: true } } : {}),
+            ...(reconciliation?{control:{addTools:[names.name(reconciliation.toolId)!]}}:result.stop?{control:{terminate:true}}:{}),
           };
           });
         },

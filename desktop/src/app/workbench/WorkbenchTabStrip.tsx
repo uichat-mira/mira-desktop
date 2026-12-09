@@ -1,10 +1,13 @@
 import { useLayoutEffect, useRef } from "react";
-import { PanelRight, Plus, X } from "lucide-react";
+import { Maximize, Minimize, PanelRight, Plus, X } from "lucide-react";
 import { useTranslation } from "react-i18next";
 import { WORKBENCH_HOME_INSTANCE_ID } from "./builtins";
 import { useWorkbenchRuntime, useWorkbenchSelector } from "./react";
 
-export function WorkbenchTabStrip() {
+export function WorkbenchTabStrip({ maximized = false, onToggleMaximized }: {
+  maximized?: boolean;
+  onToggleMaximized?: () => void;
+} = {}) {
   const { t } = useTranslation();
   const runtime = useWorkbenchRuntime();
   const group = useWorkbenchSelector((state) => state.auxiliaryGroup);
@@ -95,6 +98,19 @@ export function WorkbenchTabStrip() {
       >
         <Plus className="h-4 w-4" aria-hidden="true" />
       </button>
+
+      {onToggleMaximized && (
+        <button
+          type="button"
+          aria-label={t(maximized ? "app.workbench.restoreAuxiliary" : "app.workbench.maximizeAuxiliary")}
+          title={t(maximized ? "app.workbench.restoreAuxiliary" : "app.workbench.maximizeAuxiliary")}
+          aria-pressed={maximized}
+          className="mira-window-no-drag flex h-7 w-7 shrink-0 items-center justify-center rounded-[8px] text-icon-secondary transition-colors duration-150 hover:bg-surface-secondary hover:text-icon-primary focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/20"
+          onClick={onToggleMaximized}
+        >
+          {maximized ? <Minimize className="h-4 w-4" aria-hidden="true" /> : <Maximize className="h-4 w-4" aria-hidden="true" />}
+        </button>
+      )}
 
       <button
         type="button"

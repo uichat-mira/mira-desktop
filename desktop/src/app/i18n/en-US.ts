@@ -1,7 +1,6 @@
 const app = {
   app: {
     connectors: {
-      description: "Connect services and tools, and manage access to external MCP servers.",
       views: { installed: "Installed", internal: "Internal", external: "External", custom: "Custom" },
       search: "Search connectors",
       searchPlaceholder: "Search name, description or capability ID",
@@ -101,7 +100,7 @@ const app = {
         stop: "Stop loading",
         external: "Open in system browser",
         navigation: "Browser navigation",
-        extensions: "Extensions",
+        settings: "Browser settings",
         extensionsUnavailable: "Browser extensions are not supported yet",
         manageExtensions: "Manage extensions",
         comingLater: "Not available yet",
@@ -138,14 +137,19 @@ const app = {
         empty: "No entries are available yet",
         emptyHint: "New workspace surfaces will appear here when they are connected.",
         open: "Open {{name}}",
+        address: "Enter a URL",
+        openAddress: "Open URL",
       },
       empty: "No auxiliary surface is open.",
       showAuxiliary: "Show auxiliary workspace",
       hideAuxiliary: "Hide auxiliary workspace",
+      maximizeAuxiliary: "Maximize workspace",
+      restoreAuxiliary: "Restore workspace",
     },
     navigation: {
       home: "Home",
       forge: "Forge",
+      mobileAccess: "Mobile access",
       remoteAccess: "Remote connection",
       cloudAccount: "Cloud Account",
       extensions: "Extensions",

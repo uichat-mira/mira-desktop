@@ -4,7 +4,6 @@ export * from "./wecom";
 export * from "./modelSettings";
 export * from "./system";
 export * from "./imageGeneration";
-export * from "./computerUse";
 export * from "./tts";
 export * from "./evolvingKnowledge";
 export * from "./skills";

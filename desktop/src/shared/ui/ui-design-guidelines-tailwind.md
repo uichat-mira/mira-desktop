@@ -407,6 +407,7 @@
 - 普通配置面板、浅底分组、虚线空态优先复用共享 `Card` 变体，不要在页面里重复拼装 `rounded + border + bg + shadow`
 - 带标题栏和多行配置的信息组优先使用 `SectionCard + SectionCardRow`：外层只保留一层 `rounded-ui-panel + border + surface`，内容行依靠分隔线组织，不再嵌套第二层卡片壳；分组级操作使用 `SectionCard.action`
 - 工作台类页面允许左右分栏，但左右两侧都应控制信息密度，避免噪音堆积
+- 有明确范围的数字配置应展示合法范围，并使用共享输入组件的原生范围属性；校验以业务合同为准，不静默截断用户输入
 - 布尔开关优先使用共享 `Switch`
 - 行内二级操作优先使用共享 `IconButton`
 - `IconButton` 不再在业务页手写尺寸；统一使用 `xs / sm / md / lg`，默认 `ghost + default`

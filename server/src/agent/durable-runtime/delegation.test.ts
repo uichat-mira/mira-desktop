@@ -1255,3 +1255,63 @@ test("Host budget settings constrain actual Main and Child calls and prevent a f
     if(prior===undefined)delete process.env.MIRA_AGENT_RUNTIME;else process.env.MIRA_AGENT_RUNTIME=prior;
   }
 },20000);
+
+
+test("truncated Child output is incomplete even with successful prior tool evidence", async()=>{
+  const r=await run(exposure(["read"],["read"]),[
+    turn(call("parent-truncated","delegate_task",task)),
+    ctx=>{expect(JSON.stringify(ctx.messages)).toContain("output limit");return fauxAssistantMessage("Child did not finish; I can still report that the note was read.");},
+  ],[
+    turn(call("child-read","read",{path:"note.txt"})),
+    fauxAssistantMessage("Partial Child report",{stopReason:"length"}),
+  ]);
+  expect(r.result.status).toBe("answered");
+  expect(results(r.result.entries)[0]).toMatchObject({isError:true,details:{status:"incomplete",reason:"output_limit",evidence:[{nativeCallId:"child-read",toolId:"read"}]}});
+  expect(results(r.childEntries[0])[0]).toMatchObject({isError:false,toolName:"read"});
+},20000);
+
+
+test("chat transport persists and replays native length outcome and partial text without another generation",async()=>{
+  const {startDurableChat,attachDurableChat}=await import("./chat-transport");
+  const prior=process.env.MIRA_AGENT_RUNTIME;
+  process.env.MIRA_AGENT_RUNTIME="durable";
+  const main=fauxProvider({provider:"truncated-transport-main"});
+  const child=fauxProvider({provider:"truncated-transport-child"});
+  const models=createModels();models.setProvider(main.provider);models.setProvider(child.provider);
+  let calls=0;
+  main.setResponses([()=>{calls++;return fauxAssistantMessage([fauxText("Partial output"),call("cut-off","edit",{})],{stopReason:"length"});}]);
+  const model={provider:"truncated-transport-main",modelId:main.getModel().id};
+  const childModel={provider:"truncated-transport-child",modelId:child.getModel().id};
+  const sourceModel={...main.getModel(),api:"openai-completions",input:["text"]} as NativeLoopConnection["model"];
+  const thread=threadService.createThread({userId:1,title:"Truncated transport fixture"});
+  const messages=[{role:"user" as const,content:"Edit the note."}];
+  threadService.createMessage(thread.id,1,{id:"length-user",role:"user",content:messages[0].content,parts:[{type:"text",text:messages[0].content}]});
+  const started=startDurableChat({threadId:thread.id,userId:1,assistantMessageId:"length-assistant",parentId:"length-user",goalText:messages[0].content,runtimeInput:{messages,workspaceRoot:root}},
+    (input,options)=>openPreparedDurableMain(input,{...options,storageRoot:path.join(root,"length-transport"),skills:false},{models,model,sourceModel,childModel},async()=>({toolExposure:exposure(["edit"],["edit"])})));
+  try {
+    const collect=async(stream:typeof started.stream)=>{
+      let wire="";for await(const chunk of stream)wire+=String(chunk);
+      const packets=wire.split("\n").filter(line=>line.startsWith("data: {")).map(line=>JSON.parse(line.slice(6)));
+      let view=createPublicMessageProjection({userId:1,threadId:thread.id,runId:started.run.id});
+      for(const packet of packets)if(packet.type==="data-durable-public"){
+        const frame=parseDurablePublicFrame(packet.data);expect(frame).not.toBeNull();view=reducePublicFrame(view,frame!);
+      }
+      expect(packets.find(p=>p.type==="finish")?.finishReason).toBe("error");
+      expect(view.connection).toBe("terminal");
+      return publicMessageParts(view,true);
+    };
+    const live=await collect(started.stream);await started.settled;
+    const stored=agentRunRepository.get(started.run.id)!;
+    expect(stored).toMatchObject({status:"failed",terminalReason:"output_limit"});
+    const saved=threadService.getMessageById("length-assistant",1)!;
+    expect(saved.content).toBe("Partial output");
+    expect(saved.parts).toEqual(live);
+    expect(saved.parts).toContainEqual(expect.objectContaining({type:"data",name:"durable-activity",value:expect.objectContaining({kind:"run_outcome",status:"unanswered",reason:"output_limit"})}));
+    expect(await collect(attachDurableChat(stored,1))).toEqual(saved.parts);
+    expect(calls).toBe(1);
+    expect(fs.readFileSync(path.join(root,"note.txt"),"utf8")).toBe(marker);
+  } finally {
+    started.stream.destroy();await started.settled.catch(()=>{});
+    if(prior===undefined)delete process.env.MIRA_AGENT_RUNTIME;else process.env.MIRA_AGENT_RUNTIME=prior;
+  }
+},20000);
