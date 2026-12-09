@@ -23,76 +23,24 @@ related:
 
 ## 1. 先说结论
 
-UIChat Mira 当前的 Agent 不是一个 LangGraph-first 图应用，也不是开放式多智能体系统。
+正式 Agent 新任务与恢复只由 Pi Durable 执行。AGT-088 第一轮已经切断 Host 到旧 Pi Loop / LangGraph 的启动、审批和恢复分支。当前仍有旧状态与工具节点适配依赖，后续切片负责解耦和物理删除；不能将入口退役等同于整个旧引擎已删除。本文后续涉及旧 Planner 的状态/节点说明仅为待退役依赖与历史兼容背景，不是现行执行器选择合同。
 
-它更准确地说是：
+## 2. 产品运行真相是 AgentRun 与 Pi 原生执行记录
 
-```text
-Conversation / Skill Flow preparation
-  -> AgentRun
-  -> AgentGraph stable facade
-  -> Pi Loop（应用默认）
-  -> Main Planner 滚动决定下一步
-  -> direct action / governed delegation
-  -> Harness / Skill-private Runtime 执行
-  -> Evidence
-  -> Planner 或冻结交付
-  -> Generate
-  -> Finalize
-```
+应用 AgentRun 持有账号、线程、消息绑定、准入预算及公开状态；Pi Durable 持有原生执行、工具任务、审批与恢复事实。正式入口为 `server/src/routes/proxy-provider/chat.routes.ts` 和 `server/src/agent/durable-runtime/chat-transport.ts`；`server/src/index.ts` 初始化应用 Run 持久化，正式路由不再静态导入旧 `agent/index.ts` 或 `resume.ts`。旧 Graph/Planner 依赖尚未全部迁出。
 
-`LangGraph` 仍保留为显式兼容、历史测试和回归对照运行时。它与 Pi Loop 共用稳定输入输出、节点语义和 execution trace，但不是应用默认主链。
+## 3. 唯一正式运行时（AGT-088 第一轮）
 
-## 2. 产品运行真相是 AgentRun
-
-一次 Agent 请求首先创建并持久化 `AgentRun`。
-
-`AgentRun` 保存：
-
-- 用户目标；
-- 运行时输入；
-- running / waiting_user / waiting_approval / completed / failed 等状态；
-- observations 与 Evidence；
-- frozen `pendingToolCall`；
-- exact approval；
-- checkpoint；
-- finalization packet；
-- execution trace 与最终回答状态。
-
-`AgentGraph` 是承载同一份运行时合同的稳定门面，不等于底层一定使用 LangGraph `StateGraph`。
-
-代码入口：
-
-- `server/src/agent/index.ts`
-- `server/src/agent/runtime.ts`
-- `server/src/agent/graph/index.ts`
-- `server/src/agent/run-store.ts`
-- `server/src/db/repositories/agent-run.repository.ts`
-
-## 3. 当前运行时选择
-
-| 条件 | 实际运行时 |
+| 条件 | Host Agent 准入 |
 | --- | --- |
-| 正常应用启动，未设置环境变量 | `durable`（AGT-087 维护者明确裁决） |
-| `MIRA_AGENT_RUNTIME=pi_loop` | `pi_loop` |
-| `MIRA_AGENT_RUNTIME=langgraph` | LangGraph 历史运行时 |
-| `MIRA_AGENT_RUNTIME=durable` | Pi Durable 正式运行时 |
-| 测试环境且未显式指定 | `durable`（与开发、正式运行一致） |
-| 显式非法值（包括空字符串） | 配置错误，禁止执行旧引擎 |
+| 未设置 MIRA_AGENT_RUNTIME 或显式 durable | Pi Durable |
+| pi_loop、langgraph 或其他非法值（含空字符串） | 配置错误，消息持久化和模型请求前拒绝 |
 
-开发、安装包与测试共用 Host 默认选择器；不设开发试点或客户端选择。旧引擎仅供显式历史对照直到 AGT-088，Durable 失败不回退。切换不等于 AGT-094 整体验收通过，也不自动晋级 test/prod。
-
-历史 Pi Loop 与 LangGraph 都通过（Durable 禁止回退至此门面）：
-
-```ts
-agentGraph.run(input)
-```
-
-进入同一稳定门面。
+普通聊天不读取该设置，保持直答路径。历史 Run 的 GET 只读，旧未结算 Run 的 approve/reject/cancel 不再改变记录，recover/events 不启动旧执行器；已终态的旧操作保持幂等读回。旧等待记录不再取得 Agent Run 准入所有权，现行 Durable Run 的占用与 canonical append 防重放合同继续生效。旧历史仅有未配对用户消息的情况仍受原 tail 保护，历史数据处理方案需另行批准，不批量修改用户数据库。旧 facade 与直接测试仍保留到依赖剥离/删除切片，不是 Host 可选执行器。未完成的 Agent 标题生成等产品联合验收仍归 AGT-094；不宣称旧引擎退役整体完成。
 
 ### Durable 渐进式披露（AGT-098）
 
-Main 通过既有 Harness exposure policy 解析实际就绪及 Agent Access 范围；Child 使用父级授权上限及原有恢复 scope。两者共用 `agent/durable-runtime/capability-projection.ts`，由 Pi 原生 `environment` / `capabilities` PromptSection 披露环境、能力摘要，Skill 仍通过原生 Section。Capability Profiles 和工具定义仍由 Mira 所有；当前作用域外或不可用的工具不进入能力摘要。 目录参数使用既有 workspace 相对路径合同；用户显式选中的工具包偏好通过同一 Workbench 分组事实源进入 Main Section，不改变准入或初始工具集合。工具注册、按需加载和后续可见性由 Pi Registry / deferred / tool_search / modelTools 管理，不额外做 Planner 候选匹配、Schema promotion、二次排序或披露预算。既有整体任务预算、实际调用治理、冻结审批/恢复合同不变。旧 Planner 仍有消费者的 Progressive Resolution 随 AGT-088 退役；下文涉及 Planner 的说明仅适用于显式旧执行器。
+Main 通过既有 Harness exposure policy 解析实际就绪及 Agent Access 范围；Child 使用父级授权上限及原有恢复 scope。两者共用 `agent/durable-runtime/capability-projection.ts`，由 Pi 原生 `environment` / `capabilities` PromptSection 披露环境、能力摘要，Skill 仍通过原生 Section。Capability Profiles 和工具定义仍由 Mira 所有；当前作用域外或不可用的工具不进入能力摘要。 目录参数使用既有 workspace 相对路径合同；用户显式选中的工具包偏好通过同一 Workbench 分组事实源进入 Main Section，不改变准入或初始工具集合。工具注册、按需加载和后续可见性由 Pi Registry / deferred / tool_search / modelTools 管理，不额外做 Planner 候选匹配、Schema promotion、二次排序或披露预算。既有整体任务预算、实际调用治理、冻结审批/恢复合同不变。旧 Planner 仍有消费者的 Progressive Resolution 随 AGT-088 退役；下文涉及 Planner 的说明仅为待退役内部依赖与历史背景。
 
 ### Durable 原生截断终态（AGT-099）
 
