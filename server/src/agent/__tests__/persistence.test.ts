@@ -180,6 +180,26 @@ test("getAgentRunById reads from repository when in-memory run is missing", () =
   assert.equal(restored?.pendingApproval?.toolId, "web-search");
 });
 
+test("historical Run input is read unchanged without constructing a legacy executor", () => {
+  const run = createPersistedWaitingApprovalRun();
+  const stored = {
+    messages: [{ role: "user", content: "historical request" }],
+    workspaceRoot: "/historical/workspace",
+    knowledgeBaseId: "historical-kb",
+    intentConfig: { topK: 3, minScore: 0.5 },
+    workspaceOutputs: [{ sourceRelativePath: "old.txt", lifecycle: "final" }],
+    checkpoint: { nextAction: { type: "use_tool", toolId: "read" } },
+    progressiveResolution: { budget: { limit: 8, consumed: 2 } },
+  };
+  const sqlite = getSqlite();
+  sqlite.prepare("UPDATE agent_runs SET runtime_input_json = ? WHERE id = ?").run(JSON.stringify(stored), run.id);
+  const restored = getAgentRunById(run.id);
+  assert.deepEqual(restored?.runtimeInput, stored);
+  assert.equal(restored?.pendingToolCall?.source, "planner");
+  const row = sqlite.prepare("SELECT runtime_input_json FROM agent_runs WHERE id = ?").get(run.id) as { runtime_input_json: string };
+  assert.equal(row.runtime_input_json, JSON.stringify(stored));
+});
+
 test("initializeThreadDatabase upgrades legacy agent_runs columns for execution state", () => {
   const dbPath = createTempDbPath();
   process.env.DATABASE_URL = `file:${dbPath}`;

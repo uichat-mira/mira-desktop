@@ -21,7 +21,7 @@ related:
 
 ## 1. 先说结论
 
-正式 Agent 新任务与恢复只由 Pi Durable 执行。AGT-088 退役分支已删除旧 JSON Planner、LangGraph、Pi Loop、迁移期 Native Loop、旧工具节点及 Skill Agent 执行源码，卸载五项 LangChain/LangGraph 依赖及 Pi Agent Core/Pi AI 1.0.2。当前实际 Pi 生态统一为 1.8.0；保留历史只读数据合同与现行工具。以下描述退役分支的实现，不代表已合并 dev 或完成真实模型产品验收。
+正式 Agent 新任务与恢复只由 Pi Durable 执行。AGT-088 退役分支已删除旧 JSON Planner、LangGraph、Pi Loop、迁移期 Native Loop、旧工具节点及 Skill Agent 执行源码，卸载五项 LangChain/LangGraph 依赖及 Pi Agent Core/Pi AI 1.0.2。当前实际 Pi 生态统一为 1.8.0；保留历史只读数据合同与现行工具。旧执行器退役已通过 #625 合并 dev；本次残留卫生另行验证，真实模型产品验收仍未完成。
 
 ## 2. 产品运行真相是 AgentRun 与 Pi 原生执行记录
 
@@ -50,7 +50,7 @@ AGT-088 第四轮首片：Harness completed 与工具 isError 分离；调用返
 
 ### Durable 渐进式披露（AGT-098）
 
-Main 通过既有 Harness exposure policy 解析实际就绪及 Agent Access 范围；Child 使用父级授权上限及原有恢复 scope。两者共用 `agent/durable-runtime/capability-projection.ts`，由 Pi 原生 `environment` / `capabilities` PromptSection 披露环境、能力摘要，Skill 仍通过原生 Section。Capability Profiles 和工具定义仍由 Mira 所有；当前作用域外或不可用的工具不进入能力摘要。 目录参数使用既有 workspace 相对路径合同；用户显式选中的工具包偏好通过同一 Workbench 分组事实源进入 Main Section，不改变准入或初始工具集合。工具注册、按需加载和后续可见性由 Pi Registry / deferred / tool_search / modelTools 管理，不额外做 Planner 候选匹配、Schema promotion、二次排序或披露预算。既有整体任务预算、实际调用治理、冻结审批/恢复合同不变。旧 Planner 的渐进式披露不再参与现行执行；残余共享 Harness 诊断及历史类型仍需按实际消费者核对。
+Main 通过既有 Harness exposure policy 解析实际就绪及 Agent Access 范围；Child 使用父级授权上限及原有恢复 scope。两者共用 `agent/durable-runtime/capability-projection.ts`，由 Pi 原生 `environment` / `capabilities` PromptSection 披露环境、能力摘要，Skill 仍通过原生 Section。Capability Profiles 和工具定义仍由 Mira 所有；当前作用域外或不可用的工具不进入能力摘要。 目录参数使用既有 workspace 相对路径合同；用户显式选中的工具包偏好通过同一 Workbench 分组事实源进入 Main Section，不改变准入或初始工具集合。工具注册、按需加载和后续可见性由 Pi Registry / deferred / tool_search / modelTools 管理，不额外做 Planner 候选匹配、Schema promotion、二次排序或披露预算。既有整体任务预算、实际调用治理、冻结审批/恢复合同不变。AGT-088 残留卫生：旧 Progressive Resolution state、预算、Capability View 与 Schema Promotion 已物理删除。`AgentRunRuntimeInput` 直接描述持久化 Run 输入，不再依赖旧 Graph 请求/输出类型；历史 JSON 原样读回，旧执行字段只供历史兼容，不取得执行权。旧意图候选类型仅剩 MCP 诊断消费者，响应类型归属诊断模块，诊断排序行为不变。现行 Pi 披露、权限与执行连续性治理不在本次卫生范围内。
 
 ### Durable 原生截断终态（AGT-099）
 

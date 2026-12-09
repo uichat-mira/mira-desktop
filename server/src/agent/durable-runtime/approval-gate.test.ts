@@ -31,7 +31,7 @@ import { openPreparedDurableMain } from "./candidate";
 import { openDurableCandidate } from "./session";
 import { ToolResultEntry } from "@earendil-works/pi-durable";
 import { registerToolRuntimeReadiness, unregisterToolRuntimeReadiness } from "@/harness/runtime-readiness";
-import type { AgentGraphInput, AgentToolExposureState } from "../types";
+import type { AgentToolExposureState } from "../types";
 import type { Model } from "pi-ai-durable";
 
 let root: string;

@@ -458,7 +458,7 @@ cutover。完整合同见
 
 ## 11. 工具披露
 
-Main/Child 共用 `agent/durable-runtime/capability-projection.ts`：先以 registry、公有 surface、实际 readiness 和账号权限形成范围，Pi Registry 管理 initial/deferred tools 与 tool_search。用户选择的工具包只作为 Main 的 Section 偏好，不更改授权或强制执行。普通 Tool Search 不执行工具、不另设披露预算。旧 embedding 排序与 Planner schema detail/replan 不再参与原生运行。
+Main/Child 共用 `agent/durable-runtime/capability-projection.ts`：先以 registry、公有 surface、实际 readiness 和账号权限形成范围，Pi Registry 管理 initial/deferred tools 与 tool_search。用户选择的工具包只作为 Main 的 Section 偏好，不更改授权或强制执行。普通 Tool Search 不执行工具、不另设披露预算。旧 embedding 排序与 Planner schema detail/replan 不再参与原生运行。 旧 Progressive Resolution、Capability View 与 Schema Promotion 实现及专属测试已移除；MCP 诊断的候选排序仍有现行消费者，保留其响应合同与行为。
 
 ## 12. Concrete Invocation 与审批
 

@@ -1,10 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import type { BrowserRuntimeResolver } from "@/microapps/computer-use/browser/types.js";
 import { createComputerUseBrowserTools } from "@/tools/native/browser-tools.tool.js";
-import {
-  createMainAgentCapabilityScope,
-  projectAgentCapabilityView,
-} from "./capability-view.js";
+import { projectDurableExposure } from "@/agent/durable-runtime/capability-projection";
 import { resolveHarnessToolExposure } from "./exposure.js";
 import {
   createManagedBrowserRuntimeReadinessResolver,
@@ -100,14 +97,10 @@ describe("Managed Browser Harness runtime readiness", () => {
       expect(exposure.exposedToolIds).not.toContain(legacyToolId);
     }
 
-    const view = projectAgentCapabilityView({
-      scope: createMainAgentCapabilityScope({ scopeId: "main" }),
-      definitions: listToolDefinitions(),
-    });
-    for (const toolId of MANAGED_BROWSER_TOOL_IDS) {
-      expect(view.capabilities.get(toolId)?.eligible).toBe(true);
-      expect(view.capabilities.get(toolId)?.discoverable).toBe(true);
-    }
+    const view = projectDurableExposure([...MANAGED_BROWSER_TOOL_IDS], [...MANAGED_BROWSER_TOOL_IDS]);
+    expect(view.eligibleTools).toEqual(expect.arrayContaining([...MANAGED_BROWSER_TOOL_IDS]));
+    expect(view.exposedTools).toEqual(expect.arrayContaining([...MANAGED_BROWSER_TOOL_IDS]));
+    expect(view.toolMeta.map(tool => tool.toolId)).toEqual(expect.arrayContaining([...MANAGED_BROWSER_TOOL_IDS]));
   });
 
   it("applies the exact Managed Browser Runtime gate to both new atomic read-only tools", () => {
@@ -211,14 +204,10 @@ describe("Managed Browser Harness runtime readiness", () => {
       expect(exposure.exposedToolIds).not.toContain(legacyToolId);
     }
 
-    const view = projectAgentCapabilityView({
-      scope: createMainAgentCapabilityScope({ scopeId: "main" }),
-      definitions: listToolDefinitions(),
-    });
-    for (const toolId of MANAGED_BROWSER_TOOL_IDS) {
-      expect(view.capabilities.get(toolId)?.eligible).toBe(false);
-      expect(view.capabilities.get(toolId)?.discoverable).toBe(false);
-    }
+    const view = projectDurableExposure([...MANAGED_BROWSER_TOOL_IDS], [...MANAGED_BROWSER_TOOL_IDS]);
+    expect(view.eligibleTools).toEqual([]);
+    expect(view.exposedTools).toEqual([]);
+    expect(view.toolMeta).toEqual([]);
   });
 
   it("fails closed without leaking runtime details when readiness probing throws", () => {
