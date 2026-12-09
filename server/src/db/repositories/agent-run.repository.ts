@@ -169,7 +169,6 @@ const createPersistedRun = (run: AgentRun) => {
 export const agentRunRepository: AgentRunStore & {
   createPersistedRun(run: AgentRun): AgentRun;
   findUnsettledDurableRun(threadId: string, userId: number): AgentRun | undefined;
-  findUnsettledRun(threadId: string, userId: number): AgentRun | undefined;
   findRunByAssistantMessage(threadId:string,userId:number,assistantMessageId:string):AgentRun|undefined;
 } = {
   create(input) {
@@ -197,11 +196,6 @@ export const agentRunRepository: AgentRunStore & {
     return createPersistedRun(run);
   },
 
-  findUnsettledRun(threadId,userId) {
-    const row=getDb().select().from(agentRuns).where(and(eq(agentRuns.threadId,threadId),eq(agentRuns.userId,userId),
-      inArray(agentRuns.status,["queued","running","waiting_approval","waiting_user"]))).limit(1).get();
-    return row?rowToRun(row):undefined;
-  },
   findRunByAssistantMessage(threadId,userId,assistantMessageId) {
     const row=getDb().select().from(agentRuns).where(and(eq(agentRuns.threadId,threadId),eq(agentRuns.userId,userId),
       eq(agentRuns.assistantMessageId,assistantMessageId))).limit(1).get();

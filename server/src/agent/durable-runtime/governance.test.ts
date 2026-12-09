@@ -21,8 +21,8 @@ import { threadService } from "@/services/thread.service";
 import { createTimestampedTestArtifactPath } from "@/test-support/artifacts";
 import { agentRunStore, configureAgentRunPersistence } from "../run-store";
 import { startAgentRunControlLease, finishAgentRunControl } from "../run-control";
-import { createAgentGoal } from "../nodes/goal-plan";
-import { createInitialAgentGraphState } from "../graph/state";
+import { createAgentGoal } from "../run-goal";
+import { createDurableHostContext } from "./host-context";
 import { runPreparedDurableMain } from "./candidate";
 import { createDurableGovernance } from "./governance";
 import { parseDurablePublicFrame, type DurablePublicFrame } from "@ui-chat-mira/core/durable-events";
@@ -38,7 +38,7 @@ import { webFetchTool } from "@/tools/native/web-fetch.tool";
 import { terminalTool } from "@/tools/native/terminal-session.tool";
 import { createComputerUseBrowserTools } from "@/tools/native/browser-tools.tool";
 import type { AgentGraphInput, AgentToolExposureState } from "../types";
-import type { NativeLoopConnection } from "../native-loop/engine";
+import type { Model } from "pi-ai-durable";
 
 let root: string;
 const priorDb = process.env.DATABASE_URL;
@@ -96,9 +96,9 @@ async function run(
   const models = createModels(); models.setProvider(faux.provider);
   faux.setResponses(responses);
   const model = { provider: "faux", modelId: "faux-1" };
-  const sourceModel: NativeLoopConnection["model"] = {
+  const sourceModel: Model<"openai-completions"> = {
     ...faux.getModel(), api: "openai-completions", input: vision?["text","image"]:["text"],
-  } as NativeLoopConnection["model"];
+  } as Model<"openai-completions">;
   const messages = [{ role: "user" as const, content: "Inspect the workspace." }];
   const thread = threadService.createThread({ userId: 1, title: "Durable tool fixture" });
   const goal = createAgentGoal(messages[0].content);
@@ -237,7 +237,7 @@ test.each([true,false])("native read image preserves private pixels only for vis
 },20000);
 
 test("stable tool registrations are reused until the published governed scope shrinks", async () => {
-  const state = createInitialAgentGraphState({
+  const state = createDurableHostContext({
     runId: "stable-registration-run", runControlLeaseId: "stable-registration-lease",
     userId: 1, threadId: "stable-registration-thread", goal: createAgentGoal("Inspect."),
     messages: [{ role: "user", content: "Inspect." }], workspaceRoot: root,
@@ -279,7 +279,7 @@ test("authored core profiles project their real tool definitions into the native
   expect(view.eligibleTools).toEqual(eligible);
   expect(new Set(view.exposedTools)).toEqual(new Set(["read", "list"]));
   expect(view.toolMeta.filter(m => m.inputSchema).map(m => m.toolId).sort()).toEqual(["list", "read"]);
-  const state = createInitialAgentGraphState({
+  const state = createDurableHostContext({
     runId: "core-profile-run", runControlLeaseId: "core-profile-lease",
     userId: 1, threadId: "core-profile-thread", goal: createAgentGoal("Inspect."),
     messages: [{ role: "user", content: "Inspect." }], workspaceRoot: root,
@@ -329,9 +329,10 @@ test("native admission and request sections reflect the actual ready scope witho
       return fauxAssistantMessage("Fetch is available.");
     },
   ],input=>({...input,requestedToolGroupIds:["web_search","missing-package"]}),false,async state=>{
+    for(const field of ["currentTaskFrame","nextAction","iterationCount","maxIterations","progressiveResolution","finalizationPacket","pendingToolCall","policyDecision","checkpoint"])expect(state).not.toHaveProperty(field);
     const prepared=await prepareDurableContext(state);
-    expect(prepared.progressiveResolution).toBeUndefined();
-    expect(prepared.toolIntent).toBeUndefined();
+    expect(prepared).not.toHaveProperty("progressiveResolution");
+    expect(prepared).not.toHaveProperty("toolIntent");
     expect(prepared.toolExposure?.eligibleTools).not.toContain("web_search");
     return prepared;
   });
@@ -356,3 +357,20 @@ test.each([false, true])("length settlement is incomplete and never executes tru
   expect(terminal).toMatchObject({kind:"terminal",item:{status:"unanswered",reason:"output_limit",effectsUncertain:false}});
   expect(parseDurablePublicFrame(terminal)).toEqual(terminal);
 }, 20000);
+
+
+test("explicit tool error survives completed Harness invocation and public projection",async()=>{
+  const original=readTool.execute;
+  registerTool({...readTool,execute:context=>context.args.path==="failed.txt"?{content:[{type:"text",text:"Fixture tool could not read the resource."}],isError:true}:original(context)});
+  const {result,frames}=await run(exposure(["read"],["read"]),[
+    turn(call("failed-read","read",{path:"failed.txt"})),
+    ctx=>{expect(JSON.stringify(ctx.messages)).toContain("Fixture tool could not read the resource.");return turn(call("valid-read","read",{path:"note.txt"}));},
+    fauxAssistantMessage("Read the second resource.")
+  ]);
+  expect(result.status).toBe("answered");
+  expect(toolResults(result).map(m=>m.isError)).toEqual([true,false]);
+  expect(result.evidence.toolExecutions.map(e=>e.status)).toEqual(["failed","completed"]);
+  expect(toolResults(result)[0].details).toMatchObject({status:"failed",evidence:{status:"failed"}});
+  const activities=frames.flatMap(f=>f.kind==="commit"?f.operations:[]).flatMap(op=>op.op==="upsert"?[op.item]:[]);
+  expect(activities).toEqual(expect.arrayContaining([expect.objectContaining({kind:"tool",toolId:"read",status:"failed"}),expect.objectContaining({kind:"tool",toolId:"read",status:"completed"})]));
+},20000);

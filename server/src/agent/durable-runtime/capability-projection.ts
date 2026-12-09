@@ -7,8 +7,8 @@ import { listToolDefinitions } from "@/harness/registry";
 import { resolveToolRuntimeReadiness } from "@/harness/runtime-readiness";
 import { reconcileWenshuOfficeHarnessCapabilities } from "@/harness/wenshu-office-capability";
 import { resolveAgentEligibleExternalMcpCapabilities } from "@/mcp/external";
-import type { AgentNodeState } from "../node-runtime";
-import { resolveRequestedToolGroupHints } from "../nodes/requested-tool-groups";
+import type { DurableHostContext } from "./host-context";
+import { resolveRequestedToolGroupHints } from "../requested-tool-groups";
 import type { AgentToolExposureState } from "../types";
 
 /** Project the existing authority/readiness envelope, not a second disclosure
@@ -33,7 +33,7 @@ export function projectDurableExposure(eligibleIds: readonly string[], initially
 
 /** The native admission path uses the same Harness exposure policy as the
  * legacy resolver, without asking that resolver to rank or promote schemas. */
-export async function prepareDurableContext(state: AgentNodeState): Promise<Partial<AgentNodeState>> {
+export async function prepareDurableContext(state: DurableHostContext): Promise<Partial<DurableHostContext>> {
   reconcileWenshuOfficeHarnessCapabilities();
   const exposure = resolveHarnessToolExposure({
     source: "agent_intent",
@@ -49,7 +49,7 @@ export async function prepareDurableContext(state: AgentNodeState): Promise<Part
  * unavailable members of a broader authored capability (e.g. search vs fetch).
  * MCP connectors are summarized once; tool search owns their detailed catalog.
  * The model gets the capability overview here and exact schemas from Pi. */
-export function createDurableCapabilitySections(state: AgentNodeState, allowed: (id: string) => boolean) {
+export function createDurableCapabilitySections(state: DurableHostContext, allowed: (id: string) => boolean) {
   return [
     section("environment", () => {
       const shell = getHarnessEnvironmentSnapshot().terminal.shellProfile;

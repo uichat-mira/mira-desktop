@@ -10,12 +10,13 @@ import { getToolImplementation } from "@/harness/registry";
 import { getHarnessInvocation } from "@/harness/invocations";
 import { resolveToolRuntimeReadiness } from "@/harness/runtime-readiness";
 import { createProviderVisibleInputSchema } from "@/tools/core/provider-visible-schema";
-import type { AgentNodeState, EmitAgentExecutionNode } from "../node-runtime";
+import type { AgentPolicyDecision } from "../types";
+import type { DurableHostContext, DurableHostRequest } from "./host-context";
 import { createInvocationInputHash } from "../approval-fingerprint";
 import { getEvidencePayload } from "../evidence";
 import { agentRunStore } from "../run-store";
 import { isAgentRunCancellationRequested } from "../run-control";
-import { executeGovernedNativeAction, type GovernedNativeActionResult } from "../native-loop/governed-action";
+import { freezeNativeCall, invokeFrozenNativeCall, type NativeInvocationResult } from "./invocation";
 
 import { skillReadScope, parseSkillPath, type SkillReadScope, type SkillReadInvocation } from "@/skills/native-read";
 import type { DurableBudget } from "./budget";
@@ -61,7 +62,7 @@ const fingerprint=(id:string)=>{
   return createInvocationInputHash({id:d.id,source:d.source,domain:d.domain,capabilities:d.capabilities,
     inputSchema:d.inputSchemaByExposure?.agent_intent??d.inputSchema,binding:binding??null});
 };
-export const nativeToolScopeFingerprints = (state: AgentNodeState):Record<string,string> => Object.fromEntries(
+export const nativeToolScopeFingerprints = (state: DurableHostContext):Record<string,string> => Object.fromEntries(
   (state.toolExposure?.toolMeta??[]).filter(m=>state.toolExposure?.eligibleTools?.includes(m.toolId)).flatMap(m=>{
     const hash=fingerprint(m.toolId);
     return hash?[[m.toolId,hash]]:[];
@@ -72,7 +73,7 @@ export const nativeToolScopeFingerprints = (state: AgentNodeState):Record<string
  * Durable registry is only the model/tool transport; it grants no authority.
  * Native sequential rounds own execution order, not a second scheduler.
  */
-export function createDurableGovernance(state: AgentNodeState, emit?: EmitAgentExecutionNode, durableApproval = false, initialOffered?: string[], registry = createRegistry(), options: {
+export function createDurableGovernance(state: DurableHostContext, _emit?: DurableHostRequest["onExecutionNode"], durableApproval = false, initialOffered?: string[], registry = createRegistry(), options: {
   extensionName?: string;
   skillScope?: SkillReadScope;
   parentAllows?: (name: string) => boolean;
@@ -112,15 +113,7 @@ export function createDurableGovernance(state: AgentNodeState, emit?: EmitAgentE
     return stopped || isAgentRunCancellationRequested(state.runId, state.runControlLeaseId) ||
       run?.status !== "running" || run.userId !== state.userId || run.threadId !== state.threadId;
   };
-  // Canonical normalization still expects a materialized schema. Supply it
-  // only for a tool that Pi has resolved from the request's offered set.
-  // This is an invocation-local adapter, not model visibility state.
-  const invocationExposure=(id:string)=>{
-    const view=state.toolExposure!;
-    const d=getToolImplementation(id)!.definition;
-    return {...view,exposedTools:[...new Set([...view.exposedTools,id])],
-      toolMeta:view.toolMeta.map(m=>m.toolId===id?{...m,inputSchema:d.inputSchemaByExposure?.agent_intent??d.inputSchema}:m)};
-  };
+  let lastPolicyDecision:AgentPolicyDecision|undefined;
   const nativeSearch=createToolSearchTool();
   const search=defineTool({...nativeSearch,executionMode:"sequential",
     async execute(args,api,context){
@@ -193,7 +186,7 @@ export function createDurableGovernance(state: AgentNodeState, emit?: EmitAgentE
           } while (cursor !== undefined);
           if (discovery || id===options.delegation?.name) return undefined;
           if (durableApproval && id) {
-            return gateBeforeTool({...state,toolExposure:invocationExposure(id)}, {...call,name:id}, api, context, emit);
+            return gateBeforeTool(state, {...call,name:id}, api, context);
           }
         }
         return undefined;
@@ -229,7 +222,7 @@ export function createDurableGovernance(state: AgentNodeState, emit?: EmitAgentE
         async execute(args, api, context) {
           return withAuthority(async()=>{
           const skillRead: SkillReadInvocation = {scope: options.skillScope ?? new Map()};
-          let result: GovernedNativeActionResult;
+          let result: NativeInvocationResult;
           if (blocked() || context.abortSignal?.aborted || !allowed(meta.toolId)) {
             result = { status: "blocked", text: "Tool is unavailable in the current governed scope.", stop: true };
           } else if (options.budget&&!(await options.budget.toolAllowed())) {
@@ -237,13 +230,14 @@ export function createDurableGovernance(state: AgentNodeState, emit?: EmitAgentE
           } else if (!args || typeof args !== "object" || Array.isArray(args)) {
             result = { status: "failed", text: "Tool arguments must be an object.", stop: false };
           } else {
-            const prior=state.toolExposure;
-            state.toolExposure=invocationExposure(meta.toolId);
-            try {
-              result = await skillReadScope.run(skillRead, async () => durableApproval
-                ? await executeGatedTool(state, meta.toolId, args as Record<string, unknown>, api, context, emit)
-                : await executeGovernedNativeAction(state, { toolId: meta.toolId, args: args as Record<string, unknown> }, emit, "reject", context.abortSignal));
-            } finally {state.toolExposure=prior;}
+            result=await skillReadScope.run(skillRead,async()=>{
+              if(durableApproval)return executeGatedTool(state,meta.toolId,args as Record<string,unknown>,api,context);
+              let frozen;
+              try{frozen=freezeNativeCall(meta.toolId,args as Record<string,unknown>);}
+              catch(error){return {status:"failed" as const,text:error instanceof Error?error.message:String(error),stop:false};}
+              return invokeFrozenNativeCall(state,frozen,false,context.abortSignal);
+            });
+            lastPolicyDecision=result.policyDecision;
           }
           const execution = result.frozenCallId
             ? getEvidencePayload(state).toolExecutions.find(item => item.toolCallId === result.frozenCallId)
@@ -268,6 +262,7 @@ export function createDurableGovernance(state: AgentNodeState, emit?: EmitAgentE
             ...(result.frozenCallId ? { frozenCallId: result.frozenCallId } : {}),
             ...(result.inputHash ? { inputHash: result.inputHash } : {}),
             ...(execution?.invocationId ? { invocationId: execution.invocationId } : {}),
+            ...(execution?.failureCode?{failureCode:execution.failureCode}:{}),
             ...(execution ? { evidence: {
               status: execution.status,
               startedAt: execution.startedAt,
@@ -319,5 +314,5 @@ export function createDurableGovernance(state: AgentNodeState, emit?: EmitAgentE
     registry.install(extension);
   };
   publish();
-  return { registry, extension, canonicalId, allowed, initialOffered:[...initial], fingerprints, stopped: () => stopped, stop: () => { stopped = true; } };
+  return { registry, extension, canonicalId, allowed, initialOffered:[...initial], fingerprints, lastPolicyDecision:()=>lastPolicyDecision, stopped: () => stopped, stop: () => { stopped = true; } };
 }

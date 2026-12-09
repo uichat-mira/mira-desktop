@@ -6,7 +6,9 @@ on:
       - dev
     paths:
       - "server/src/agent/**"
-      - "server/src/skills/agent/**"
+      - "server/src/skills/**"
+      - "server/src/harness/**"
+      - "server/src/tools/**"
       - "server/src/services/agent-workspace.service.ts"
       - "server/src/services/agent-workspace.service.test.ts"
       - "server/src/services/conversation-artifact.service.ts"
@@ -63,24 +65,13 @@ jobs:
         continue-on-error: true
         run: >-
           pnpm --filter @ui-chat-mira/server test --
-          src/agent/__tests__/generic-task-subagent.test.ts
-          src/agent/__tests__/generic-task-resume.test.ts
-          src/agent/__tests__/generic-task-default-runtime.test.ts
+          src/agent/durable-runtime
           src/agent/__tests__/routes.test.ts
-          src/agent/__tests__/nodes.test.ts
-          src/agent/__tests__/approval-resume-scheduling.test.ts
-          src/agent/__tests__/runtime-checkpoint.test.ts
           src/agent/__tests__/policy.test.ts
-          src/agent/__tests__/planner-direct-tool-action.test.ts
-          src/agent/__tests__/planner-task-plan.test.ts
-          src/agent/__tests__/tool-call-normalize.test.ts
-          src/agent/__tests__/tool-node.test.ts
-          src/agent/__tests__/execution-observation.test.ts
           src/agent/__tests__/generic-tool-evidence.test.ts
-          src/agent/__tests__/t06-evidence-boundary.test.ts
-          src/agent/__tests__/pi-agent-loop-runtime.test.ts
-          src/agent/__tests__/pi-loop-semantic-compat.test.ts
-          src/agent/__tests__/unbounded-agent-iterations.test.ts
+          src/agent/__tests__/runtime-selection.test.ts
+          src/agent/__tests__/run-control.test.ts
+          src/tools/core/invocations.test.ts
           src/services/agent-workspace.service.test.ts
           --maxWorkers=1
           --fileParallelism=false
@@ -92,7 +83,7 @@ jobs:
           pnpm --filter @ui-chat-mira/server test --
           src/services/thread.service.test.ts
           src/routes/proxy-provider/chat.routes.test.ts
-          --testNamePattern="getThreadWorkspaceRoot resolves a bound thread workspace path|unbound Agent threads resolve stable isolated private workspaces|POST /proxy/chat/default passes bound thread workspaceRoot into createAndRunAgent|POST /proxy/chat/default fails closed when an explicit Agent workspace has no root|POST /proxy/chat/default routes knowledge-bound agent sends through AgentRun instead of the legacy RAG branch|POST /proxy/chat/default injects agent execution environment into request-only context"
+          --testNamePattern="getThreadWorkspaceRoot resolves a bound thread workspace path|unbound Agent threads resolve stable isolated private workspaces|Durable alone admits local, paired and Cloud turns|POST /proxy/chat/default fails closed when an explicit Agent workspace has no root"
           --maxWorkers=1
           --fileParallelism=false
 

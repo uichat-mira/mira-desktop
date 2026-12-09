@@ -26,13 +26,13 @@ import { threadService } from "@/services/thread.service";
 import { createTimestampedTestArtifactPath } from "@/test-support/artifacts";
 import { agentRunStore, configureAgentRunPersistence } from "../run-store";
 import { startAgentRunControlLease, finishAgentRunControl } from "../run-control";
-import { createAgentGoal } from "../nodes/goal-plan";
+import { createAgentGoal } from "../run-goal";
 import { openPreparedDurableMain } from "./candidate";
 import { openDurableCandidate } from "./session";
 import { ToolResultEntry } from "@earendil-works/pi-durable";
 import { registerToolRuntimeReadiness, unregisterToolRuntimeReadiness } from "@/harness/runtime-readiness";
 import type { AgentGraphInput, AgentToolExposureState } from "../types";
-import type { NativeLoopConnection } from "../native-loop/engine";
+import type { Model } from "pi-ai-durable";
 
 let root: string;
 const priorDb = process.env.DATABASE_URL;
@@ -86,7 +86,7 @@ async function fixture(responses: Parameters<ReturnType<typeof fauxProvider>["se
   const faux = fauxProvider(); const models = createModels(); models.setProvider(faux.provider);
   faux.setResponses(responses);
   const binding = {models, model:{provider:"faux",modelId:"faux-1"},
-    sourceModel:{...faux.getModel(),api:"openai-completions",input:["text"]} as NativeLoopConnection["model"]};
+    sourceModel:{...faux.getModel(),api:"openai-completions",input:["text"]} as Model<"openai-completions">};
   const messages=[{role:"user" as const,content:"Edit note.txt."}];
   const thread=threadService.createThread({userId:1,title:"Approval fixture"});
   const goal=createAgentGoal(messages[0].content);

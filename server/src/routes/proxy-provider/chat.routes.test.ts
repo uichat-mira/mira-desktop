@@ -31,8 +31,7 @@ import { providerProxyService } from "@/services/provider-proxy.service/index.js
 import * as providerResolution from "@/services/provider-proxy.service/resolution.js";
 import { threadService } from "@/services/thread.service.js";
 import { sendRouteError } from "@/utils/route-errors.js";
-import * as agentModule from "@/agent/index.js";
-import { persistAssistantMessage } from "@/routes/proxy-provider/message-persistence.js";
+import * as durableTransport from "@/agent/durable-runtime/chat-transport";
 import {
   resolveChatToolSurface,
   __chatToolSurfaceTestUtils,
@@ -387,17 +386,7 @@ test("POST /proxy/chat/default routes non-RAG threads into persisted default cha
 
   const originalStreamChat = providerProxyService.streamChat;
   const originalPersistedStream = providerProxyService.createPersistedChatStream;
-  const createAndRunAgentSpy = vi
-    .spyOn(agentModule, "createAndRunAgent")
-    .mockResolvedValue({
-      run: null,
-      output: {
-        answer: "",
-        observations: [],
-        retrievedChunks: [],
-        status: "completed",
-      },
-    } as never);
+  const nativeAdmissionSpy = vi.spyOn(durableTransport, "startDurableChat");
   let streamChatCalls = 0;
   let persistedStreamCalls = 0;
   let capturedThreadId = "";
@@ -438,13 +427,13 @@ test("POST /proxy/chat/default routes non-RAG threads into persisted default cha
     assert.equal(response.statusCode, 200, response.body);
     assert.equal(streamChatCalls, 0);
     assert.equal(persistedStreamCalls, 1);
-    assert.equal(createAndRunAgentSpy.mock.calls.length, 0);
+    assert.equal(nativeAdmissionSpy.mock.calls.length, 0);
     assert.equal(capturedThreadId, thread.id);
     assert.equal(capturedUserMessageId, "user-message-1");
   } finally {
     providerProxyService.streamChat = originalStreamChat;
     providerProxyService.createPersistedChatStream = originalPersistedStream;
-    createAndRunAgentSpy.mockRestore();
+    nativeAdmissionSpy.mockRestore();
     await app.close();
   }
 });
@@ -803,287 +792,6 @@ test("Desktop branch edit without appendAtTail keeps intentional pruning", async
   }
 });
 
-test("Cloud append never trusts client Agent override and preserves private Agent root", async () => {
-  // Explicit historical contract: this fixture mocks the legacy executor.
-  vi.stubEnv("MIRA_AGENT_RUNTIME", "pi_loop");
-  const user=userRepository.create({
-    username:"remote-agent-"+crypto.randomUUID(),passwordHash:"hash",
-    role:"user",isActive:true,
-  });
-  const thread=threadService.createThread({
-    userId:user.id,title:"Private Agent",agentEnabled:true,
-  });
-  assert.equal(thread.workspaceId,null);
-  const app=await createRemoteGatewayApp();
-  const capability=issueCloudChatCapability(user);
-  const original=providerProxyService.createPersistedChatStream;
-  let executeFullAnswer:
-    Parameters<typeof providerProxyService.createPersistedChatStream>[0]["executeFullAnswer"]|undefined;
-  providerProxyService.createPersistedChatStream=(input)=>{
-    executeFullAnswer=input.executeFullAnswer;
-    return Readable.from([""]);
-  };
-  const spy=vi.spyOn(agentModule,"createAndRunAgent").mockResolvedValue({
-    run:{id:"test-run",status:"completed",threadId:thread.id,userId:user.id,
-      goal:{id:"goal",text:"agent action",successCriteria:[],constraints:[],riskLevel:"low"},
-      plan:{id:"plan",goalId:"goal",version:1,steps:[]},
-      observations:[],traceId:"trace",createdAt:new Date().toISOString(),
-      updatedAt:new Date().toISOString()},
-    output:{answer:"Agent answer",status:"completed",observations:[],retrievedChunks:[]},
-  } as never);
-  try {
-    const response=await app.inject({
-      method:"POST",url:"/proxy/chat/default",
-      headers:{[CLOUD_INTERNAL_REQUEST_HEADER]:capability},
-      payload:{id:thread.id,messageId:"agent-"+crypto.randomUUID(),
-        appendAtTail:{expectedTailMessageId:null},
-        agentEnabled:false,
-        messages:[{role:"user",parts:[{type:"text",text:"agent action"}]}],
-      },
-    });
-    assert.equal(response.statusCode,200,response.body);
-    assert.ok(executeFullAnswer,"Host-owned Agent execution path should be used");
-    const result=await executeFullAnswer?.({
-      emitToolEvent:async()=>{},emitExecutionNode:async()=>{},
-    });
-    assert.equal(result?.answer,"Agent answer");
-    assert.equal(spy.mock.calls.length,1);
-    assert.ok(spy.mock.calls[0]?.[0].workspaceRoot);
-    assert.equal(threadService.getMessages(thread.id,user.id).length,1);
-  } finally {
-    spy.mockRestore();
-    providerProxyService.createPersistedChatStream=original;
-    await app.close();
-  }
-});
-
-test("POST /proxy/chat/default passes agentEnabled true into createAndRunAgent", async () => {
-  // Explicit historical contract: this fixture mocks the legacy executor.
-  vi.stubEnv("MIRA_AGENT_RUNTIME", "pi_loop");
-  const user = userRepository.create({
-    username: `user-${crypto.randomUUID()}`,
-    passwordHash: "hash",
-    role: "user",
-    isActive: true,
-  });
-  const thread = threadService.createThread({
-    userId: user.id,
-    title: "Agent enabled thread",
-  });
-  const token = createAccessToken({
-    id: user.id,
-    username: user.username,
-    role: user.role,
-  });
-  const app = await createAuthedApp(user);
-
-  const originalPersistedStream = providerProxyService.createPersistedChatStream;
-  const originalStreamTaskChatText = providerProxyService.streamTaskChatText;
-  let capturedExecuteFullAnswer:
-    | Parameters<typeof providerProxyService.createPersistedChatStream>[0]["executeFullAnswer"]
-    | undefined;
-  const createAndRunAgentSpy = vi
-    .spyOn(agentModule, "createAndRunAgent")
-    .mockResolvedValue({
-      run: {
-        id: "agent-run-1",
-        threadId: thread.id,
-        userId: user.id,
-        goal: {
-          id: "goal-1",
-          text: "帮我回答",
-          successCriteria: [],
-          constraints: [],
-          riskLevel: "low",
-        },
-        plan: {
-          id: "plan-1",
-          goalId: "goal-1",
-          version: 1,
-          steps: [],
-        },
-        status: "completed",
-        observations: [],
-        traceId: "trace-1",
-        createdAt: new Date().toISOString(),
-        updatedAt: new Date().toISOString(),
-      },
-      output: {
-        answer: "agent answer",
-        observations: [],
-        retrievedChunks: [],
-        status: "completed",
-      },
-    } as never);
-  providerProxyService.createPersistedChatStream = (input) => {
-    capturedExecuteFullAnswer = input.executeFullAnswer;
-    return Readable.from([""]);
-  };
-  providerProxyService.streamTaskChatText = async function* () {
-    yield "Agent 标题";
-  };
-
-  try {
-    const response = await app.inject({
-      method: "POST",
-      url: "/proxy/chat/default",
-      headers: {
-        authorization: `Bearer ${token}`,
-        "content-type": "application/json",
-      },
-      payload: {
-        id: thread.id,
-        messageId: "user-agent-1",
-        agentEnabled: true,
-        messages: [
-          {
-            id: "user-agent-1",
-            role: "user",
-            parts: [{ type: "text", text: "帮我回答" }],
-          },
-        ],
-      },
-    });
-
-    assert.equal(response.statusCode, 200, response.body);
-    assert.ok(capturedExecuteFullAnswer);
-    const answer = await capturedExecuteFullAnswer?.({
-      emitToolEvent: async () => {},
-      emitExecutionNode: async () => {},
-    });
-
-    assert.equal(answer?.answer, "agent answer");
-    assert.equal(createAndRunAgentSpy.mock.calls.length, 1);
-    assert.equal(createAndRunAgentSpy.mock.calls[0]?.[0].threadId, thread.id);
-    assert.equal(createAndRunAgentSpy.mock.calls[0]?.[0].goalText, "帮我回答");
-    assert.equal(createAndRunAgentSpy.mock.calls[0]?.[0].messages.length, 1);
-  } finally {
-    providerProxyService.createPersistedChatStream = originalPersistedStream;
-    providerProxyService.streamTaskChatText = originalStreamTaskChatText;
-    createAndRunAgentSpy.mockRestore();
-    await app.close();
-  }
-});
-
-test("POST /proxy/chat/default passes bound thread workspaceRoot into createAndRunAgent", async () => {
-  // Explicit historical contract: this fixture mocks the legacy executor.
-  vi.stubEnv("MIRA_AGENT_RUNTIME", "pi_loop");
-  const user = userRepository.create({
-    username: `user-${crypto.randomUUID()}`,
-    passwordHash: "hash",
-    role: "user",
-    isActive: true,
-  });
-  const workspaceRoot = os.platform() === "win32"
-    ? "D:\\testData"
-    : "/tmp/test-data";
-  const workspace = threadService.createChatWorkspace({
-    userId: user.id,
-    name: "PW Test",
-    rootPath: workspaceRoot,
-  });
-  const thread = threadService.createThread({
-    userId: user.id,
-    title: "Agent workspace thread",
-    agentEnabled: true,
-    workspaceId: workspace.id,
-  });
-  const token = createAccessToken({
-    id: user.id,
-    username: user.username,
-    role: user.role,
-  });
-  const app = await createAuthedApp(user);
-
-  const originalPersistedStream = providerProxyService.createPersistedChatStream;
-  const originalStreamTaskChatText = providerProxyService.streamTaskChatText;
-  let capturedExecuteFullAnswer:
-    | Parameters<typeof providerProxyService.createPersistedChatStream>[0]["executeFullAnswer"]
-    | undefined;
-  const createAndRunAgentSpy = vi
-    .spyOn(agentModule, "createAndRunAgent")
-    .mockResolvedValue({
-      run: {
-        id: "agent-run-workspace-1",
-        threadId: thread.id,
-        userId: user.id,
-        goal: {
-          id: "goal-workspace-1",
-          text: "看看当前 workspace 有哪些文件",
-          successCriteria: [],
-          constraints: [],
-          riskLevel: "low",
-        },
-        plan: {
-          id: "plan-workspace-1",
-          goalId: "goal-workspace-1",
-          version: 1,
-          steps: [],
-        },
-        status: "completed",
-        observations: [],
-        traceId: "trace-workspace-1",
-        createdAt: new Date().toISOString(),
-        updatedAt: new Date().toISOString(),
-      },
-      output: {
-        answer: "agent answer",
-        observations: [],
-        retrievedChunks: [],
-        status: "completed",
-      },
-    } as never);
-  providerProxyService.createPersistedChatStream = (input) => {
-    capturedExecuteFullAnswer = input.executeFullAnswer;
-    return Readable.from([""]);
-  };
-  providerProxyService.streamTaskChatText = async function* () {
-    yield "Agent 工作空间标题";
-  };
-
-  try {
-    const response = await app.inject({
-      method: "POST",
-      url: "/proxy/chat/default",
-      headers: {
-        authorization: `Bearer ${token}`,
-        "content-type": "application/json",
-      },
-      payload: {
-        id: thread.id,
-        messageId: "user-agent-workspace-1",
-        agentEnabled: true,
-        messages: [
-          {
-            id: "user-agent-workspace-1",
-            role: "user",
-            parts: [{ type: "text", text: "看看当前 workspace 有哪些文件" }],
-          },
-        ],
-      },
-    });
-
-    assert.equal(response.statusCode, 200, response.body);
-    assert.ok(capturedExecuteFullAnswer);
-    const answer = await capturedExecuteFullAnswer?.({
-      emitToolEvent: async () => {},
-      emitExecutionNode: async () => {},
-    });
-
-    assert.equal(answer?.answer, "agent answer");
-    assert.equal(createAndRunAgentSpy.mock.calls.length, 1);
-    assert.equal(
-      createAndRunAgentSpy.mock.calls[0]?.[0].workspaceRoot,
-      workspaceRoot,
-    );
-  } finally {
-    providerProxyService.createPersistedChatStream = originalPersistedStream;
-    providerProxyService.streamTaskChatText = originalStreamTaskChatText;
-    createAndRunAgentSpy.mockRestore();
-    await app.close();
-  }
-});
-
 test("POST /proxy/chat/default fails closed when an explicit Agent workspace has no root", async () => {
   const user = userRepository.create({
     username: `user-${crypto.randomUUID()}`,
@@ -1109,7 +817,7 @@ test("POST /proxy/chat/default fails closed when an explicit Agent workspace has
     role: user.role,
   });
   const app = await createAuthedApp(user);
-  const createAndRunAgentSpy = vi.spyOn(agentModule, "createAndRunAgent");
+  const nativeAdmissionSpy = vi.spyOn(durableTransport, "startDurableChat");
 
   try {
     const response = await app.inject({
@@ -1136,328 +844,9 @@ test("POST /proxy/chat/default fails closed when an explicit Agent workspace has
 
     assert.equal(response.statusCode, 400, response.body);
     assert.match(response.body, /Agent workspace is unavailable/);
-    assert.equal(createAndRunAgentSpy.mock.calls.length, 0);
+    assert.equal(nativeAdmissionSpy.mock.calls.length, 0);
   } finally {
-    createAndRunAgentSpy.mockRestore();
-    await app.close();
-  }
-});
-
-test("POST /proxy/chat/default persists agent metadata on completed agent responses", async () => {
-  // Explicit historical contract: this fixture mocks the legacy executor.
-  vi.stubEnv("MIRA_AGENT_RUNTIME", "pi_loop");
-  const user = userRepository.create({
-    username: `user-${crypto.randomUUID()}`,
-    passwordHash: "hash",
-    role: "user",
-    isActive: true,
-  });
-  const thread = threadService.createThread({
-    userId: user.id,
-    title: "Agent completed thread",
-    agentEnabled: true,
-  });
-  const token = createAccessToken({
-    id: user.id,
-    username: user.username,
-    role: user.role,
-  });
-  const app = await createAuthedApp(user);
-
-  const originalStreamTaskChatText = providerProxyService.streamTaskChatText;
-  providerProxyService.streamTaskChatText = async function* () {
-    yield "完成标题";
-  };
-  const createAndRunAgentSpy = vi
-    .spyOn(agentModule, "createAndRunAgent")
-    .mockImplementation(async (input) => {
-      // The real runtime persists the assistant message; the stub must keep
-      // that contract or the route-level persistence assertions are vacuous.
-      persistAssistantMessage({
-        threadId: input.threadId,
-        userId: input.userId,
-        assistantMessageId: input.assistantMessageId ?? crypto.randomUUID(),
-        parentId: input.assistantParentId ?? null,
-        content: "agent answer",
-        parts: [{ type: "text", text: "agent answer" }],
-        metadata: {
-          agent: {
-            status: "completed",
-            runId: "agent-run-2",
-            traceId: "trace-2",
-          },
-        },
-      });
-      return {
-      run: {
-        id: "agent-run-2",
-        threadId: thread.id,
-        userId: user.id,
-        goal: {
-          id: "goal-2",
-          text: "帮我回答",
-          successCriteria: [],
-          constraints: [],
-          riskLevel: "low",
-        },
-        plan: {
-          id: "plan-2",
-          goalId: "goal-2",
-          version: 1,
-          steps: [],
-        },
-        status: "completed",
-        observations: [],
-        traceId: "trace-2",
-        createdAt: new Date().toISOString(),
-        updatedAt: new Date().toISOString(),
-      },
-      output: {
-        answer: "agent answer",
-        observations: [],
-        retrievedChunks: [],
-        status: "completed",
-      },
-      } as never;
-    });
-
-  try {
-    const response = await app.inject({
-      method: "POST",
-      url: "/proxy/chat/default",
-      headers: {
-        authorization: `Bearer ${token}`,
-        "content-type": "application/json",
-      },
-      payload: {
-        id: thread.id,
-        messageId: "user-agent-completed-1",
-        agentEnabled: true,
-        messages: [
-          {
-            id: "user-agent-completed-1",
-            role: "user",
-            parts: [{ type: "text", text: "帮我回答" }],
-          },
-        ],
-      },
-    });
-
-    assert.equal(response.statusCode, 200, response.body);
-    assert.equal(createAndRunAgentSpy.mock.calls.length, 1);
-
-    const persistedThread = threadService.getThreadById(thread.id, user.id);
-    const assistantMessage = persistedThread?.messages.at(-1);
-    assert.equal(assistantMessage?.role, "assistant");
-    assert.equal(assistantMessage?.content, "agent answer");
-    assert.equal(
-      (assistantMessage?.metadata?.agent as { status?: string } | undefined)?.status,
-      "completed",
-    );
-    assert.equal(
-      (assistantMessage?.metadata?.agent as { runId?: string } | undefined)?.runId,
-      "agent-run-2",
-    );
-    assert.equal(
-      (assistantMessage?.metadata?.agent as { traceId?: string } | undefined)?.traceId,
-      "trace-2",
-    );
-    assert.equal(persistedThread?.messages.filter((message) => message.role === "assistant").length, 1);
-  } finally {
-    providerProxyService.streamTaskChatText = originalStreamTaskChatText;
-    createAndRunAgentSpy.mockRestore();
-    await app.close();
-  }
-});
-
-test("POST /proxy/chat/default does not block stream finish on async title generation", async () => {
-  // Explicit historical contract: this fixture mocks the legacy executor.
-  vi.stubEnv("MIRA_AGENT_RUNTIME", "pi_loop");
-  const user = userRepository.create({
-    username: `user-${crypto.randomUUID()}`,
-    passwordHash: "hash",
-    role: "user",
-    isActive: true,
-  });
-  const thread = threadService.createThread({
-    userId: user.id,
-    title: "新对话",
-    agentEnabled: true,
-  });
-  const token = createAccessToken({
-    id: user.id,
-    username: user.username,
-    role: user.role,
-  });
-  const app = await createAuthedApp(user);
-
-  const originalStreamTaskChatText = providerProxyService.streamTaskChatText;
-  providerProxyService.streamTaskChatText = async function* () {
-    await new Promise<void>(() => {});
-    yield "不会到这里";
-  };
-  const createAndRunAgentSpy = vi
-    .spyOn(agentModule, "createAndRunAgent")
-    .mockImplementation(async (input) => {
-      // Keep the runtime persistence contract so the assertions below observe
-      // a real assistant message instead of a stub that writes nothing.
-      persistAssistantMessage({
-        threadId: input.threadId,
-        userId: input.userId,
-        assistantMessageId: input.assistantMessageId ?? crypto.randomUUID(),
-        parentId: input.assistantParentId ?? null,
-        content: "agent answer",
-        parts: [{ type: "text", text: "agent answer" }],
-        metadata: {
-          agent: {
-            status: "completed",
-            runId: "agent-run-async-title",
-            traceId: "trace-async-title",
-          },
-        },
-      });
-      return {
-      run: {
-        id: "agent-run-async-title",
-        threadId: thread.id,
-        userId: user.id,
-        goal: {
-          id: "goal-async-title",
-          text: "hi",
-          successCriteria: [],
-          constraints: [],
-          riskLevel: "low",
-        },
-        plan: {
-          id: "plan-async-title",
-          goalId: "goal-async-title",
-          version: 1,
-          steps: [],
-        },
-        status: "completed",
-        observations: [],
-        traceId: "trace-async-title",
-        createdAt: new Date().toISOString(),
-        updatedAt: new Date().toISOString(),
-      },
-      output: {
-        answer: "agent answer",
-        observations: [],
-        retrievedChunks: [],
-        status: "completed",
-      },
-      } as never;
-    });
-
-  try {
-    const response = await app.inject({
-      method: "POST",
-      url: "/proxy/chat/default",
-      headers: {
-        authorization: `Bearer ${token}`,
-        "content-type": "application/json",
-      },
-      payload: {
-        id: thread.id,
-        messageId: "user-agent-async-title-1",
-        agentEnabled: true,
-        messages: [
-          {
-            id: "user-agent-async-title-1",
-            role: "user",
-            parts: [{ type: "text", text: "hi" }],
-          },
-        ],
-      },
-    });
-
-    assert.equal(response.statusCode, 200, response.body);
-    assert.match(response.body, /"type":"text-delta".*"delta":"agent answer"/);
-    assert.match(response.body, /"type":"text-end"/);
-    assert.match(response.body, /"type":"finish","finishReason":"stop"/);
-    assert.match(response.body, /\[DONE\]/);
-
-    const persistedThread = threadService.getThreadById(thread.id, user.id);
-    const assistantMessage = persistedThread?.messages.at(-1);
-    assert.equal(assistantMessage?.role, "assistant");
-    assert.equal(assistantMessage?.content, "agent answer");
-    assert.equal(createAndRunAgentSpy.mock.calls.length, 1);
-  } finally {
-    providerProxyService.streamTaskChatText = originalStreamTaskChatText;
-    createAndRunAgentSpy.mockRestore();
-    await app.close();
-  }
-});
-
-test("POST /proxy/chat/default injects agent execution environment into request-only context", async () => {
-  // Explicit historical contract: this fixture mocks the legacy executor.
-  vi.stubEnv("MIRA_AGENT_RUNTIME", "pi_loop");
-  clearHarnessRegistry();
-  resetHarnessRuntime();
-  initializeHarnessRuntime();
-
-  const user = userRepository.create({
-    username: `user-${crypto.randomUUID()}`,
-    passwordHash: "hash",
-    role: "user",
-    isActive: true,
-  });
-  const thread = threadService.createThread({
-    userId: user.id,
-    title: "Agent environment thread",
-    agentEnabled: true,
-  });
-  const token = createAccessToken({
-    id: user.id,
-    username: user.username,
-    role: user.role,
-  });
-  const app = await createAuthedApp(user);
-
-  const originalPersistedStream = providerProxyService.createPersistedChatStream;
-  let capturedMessages:
-    | Parameters<typeof providerProxyService.createPersistedChatStream>[0]["messages"]
-    | null = null;
-  providerProxyService.createPersistedChatStream = (input) => {
-    capturedMessages = input.messages;
-    return Readable.from([""]);
-  };
-
-  try {
-    const response = await app.inject({
-      method: "POST",
-      url: "/proxy/chat/default",
-      headers: {
-        authorization: `Bearer ${token}`,
-        "content-type": "application/json",
-      },
-      payload: {
-        id: thread.id,
-        messageId: "user-agent-env-1",
-        messages: [
-          {
-            id: "user-agent-env-1",
-            role: "user",
-            parts: [{ type: "text", text: "帮我看看当前文件夹有哪些文件" }],
-          },
-        ],
-      },
-    });
-
-    assert.equal(response.statusCode, 200, response.body);
-    assert.ok(capturedMessages);
-    assert.equal(capturedMessages?.[0]?.role, "system");
-    assert.match(capturedMessages?.[0]?.content ?? "", /当前执行平台：/);
-    assert.match(capturedMessages?.[0]?.content ?? "", /当前 shell：/);
-    assert.match(capturedMessages?.[0]?.content ?? "", /当前可用工具：/);
-    const expectedPrivateRoot = threadService.getEffectiveAgentWorkspaceRoot(
-      thread.id,
-      user.id,
-    );
-    assert.ok(expectedPrivateRoot);
-    assert.ok((capturedMessages?.[0]?.content ?? "").includes(expectedPrivateRoot));
-  } finally {
-    providerProxyService.createPersistedChatStream = originalPersistedStream;
+    nativeAdmissionSpy.mockRestore();
     await app.close();
   }
 });
@@ -1687,156 +1076,6 @@ test("POST /proxy/chat/default applies bound role llmProfile to the default chat
     });
   } finally {
     providerProxyService.createPersistedChatStream = originalPersistedStream;
-    await app.close();
-  }
-});
-
-test("POST /proxy/chat/default passes thread requestContextMessages into createAndRunAgent", async () => {
-  // Explicit historical contract: this fixture mocks the legacy executor.
-  vi.stubEnv("MIRA_AGENT_RUNTIME", "pi_loop");
-  const user = userRepository.create({
-    username: `user-${crypto.randomUUID()}`,
-    passwordHash: "hash",
-    role: "user",
-    isActive: true,
-  });
-  const role = roleRepository.create({
-    userId: user.id,
-    name: "Programmer",
-    summary: "Writes and verifies code carefully",
-    avatarId: "pilot-helper",
-    status: "active",
-    tagsJson: JSON.stringify(["code"]),
-    promptJson: JSON.stringify({
-      description: "你是一个程序员人设。",
-      worldview: "",
-      persona: "",
-      scenario: "",
-      exampleDialogues: "",
-      style: "",
-      constraints: "不要假装运行过代码。",
-    }),
-  });
-  const thread = threadService.createThread({
-    userId: user.id,
-    title: "Agent role summary thread",
-    roleId: role.id,
-    contextSummary: "用户当前正在排查 request context 注入顺序。",
-    agentEnabled: true,
-  });
-  const token = createAccessToken({
-    id: user.id,
-    username: user.username,
-    role: user.role,
-  });
-  const app = await createAuthedApp(user);
-
-  const originalPersistedStream = providerProxyService.createPersistedChatStream;
-  const originalStreamTaskChatText = providerProxyService.streamTaskChatText;
-  let capturedExecuteFullAnswer:
-    | Parameters<typeof providerProxyService.createPersistedChatStream>[0]["executeFullAnswer"]
-    | undefined;
-  let capturedAgentInput:
-    | Parameters<typeof agentModule.createAndRunAgent>[0]
-    | null = null;
-
-  providerProxyService.createPersistedChatStream = (input) => {
-    capturedExecuteFullAnswer = input.executeFullAnswer;
-    return Readable.from([""]);
-  };
-  providerProxyService.streamTaskChatText = async function* () {
-    yield "Agent 标题";
-  };
-  const createAndRunAgentSpy = vi
-    .spyOn(agentModule, "createAndRunAgent")
-    .mockImplementation(async (input) => {
-      capturedAgentInput = input;
-      return {
-        run: {
-          id: "agent-run-context-1",
-          threadId: input.threadId,
-          userId: input.userId,
-          goal: {
-            id: "goal-context-1",
-            text: input.goalText,
-            successCriteria: [],
-            constraints: [],
-            riskLevel: "low",
-          },
-          plan: {
-            id: "plan-context-1",
-            goalId: "goal-context-1",
-            version: 1,
-            steps: [],
-          },
-          status: "completed",
-          observations: [],
-          traceId: "trace-context-1",
-          createdAt: new Date().toISOString(),
-          updatedAt: new Date().toISOString(),
-        },
-        output: {
-          answer: "agent answer",
-          observations: [],
-          retrievedChunks: [],
-          status: "completed",
-        },
-      };
-    });
-
-  try {
-    const response = await app.inject({
-      method: "POST",
-      url: "/proxy/chat/default",
-      headers: {
-        authorization: `Bearer ${token}`,
-        "content-type": "application/json",
-      },
-      payload: {
-        id: thread.id,
-        messageId: "user-agent-context-1",
-        agentEnabled: true,
-        messages: [
-          {
-            id: "user-agent-context-1",
-            role: "user",
-            parts: [{ type: "text", text: "继续帮我排查这个问题" }],
-          },
-        ],
-      },
-    });
-
-    assert.equal(response.statusCode, 200, response.body);
-    assert.ok(capturedExecuteFullAnswer);
-
-    const answer = await capturedExecuteFullAnswer?.({
-      emitToolEvent: async () => {},
-      emitExecutionNode: async () => {},
-    });
-
-    assert.equal(answer?.answer, "agent answer");
-    assert.ok(capturedAgentInput);
-    assert.equal(capturedAgentInput?.requestContextMessages?.length, 3);
-    assert.match(
-      capturedAgentInput?.requestContextMessages?.[0]?.content ?? "",
-      /程序员人设|不要假装运行过代码/,
-    );
-    assert.match(
-      capturedAgentInput?.requestContextMessages?.[1]?.content ?? "",
-      /线程摘要|request context 注入顺序/,
-    );
-    assert.match(
-      capturedAgentInput?.requestContextMessages?.[2]?.content ?? "",
-      /智能体模式|当前执行平台：/,
-    );
-    assert.equal(
-      capturedAgentInput?.requestContextMessages?.[2]?.requestContextScope,
-      "agent-execution",
-    );
-  } finally {
-    providerProxyService.createPersistedChatStream = originalPersistedStream;
-    providerProxyService.streamTaskChatText = originalStreamTaskChatText;
-    createAndRunAgentSpy.mockRestore();
     await app.close();
   }
 });
@@ -2315,7 +1554,7 @@ test("Durable cutover admission refuses an unsupported model before changing exi
   const prior=process.env.MIRA_AGENT_RUNTIME;
   process.env.MIRA_AGENT_RUNTIME="durable";
   const resolver=vi.spyOn(providerResolution,"resolveProviderForRole").mockImplementation(()=>{throw Error("Unsupported configured provider");});
-  const legacy=vi.spyOn(agentModule,"createAndRunAgent");
+  const legacy=vi.spyOn(durableTransport,"startDurableChat");
   try{
     const result=await app.inject({method:"POST",url:"/proxy/chat/default",
       headers:{authorization:"Bearer "+createLocalLoginAccessToken(user)},
@@ -2334,7 +1573,7 @@ test("Durable cutover admission refuses an unsupported model before changing exi
 
 test("persisted unsettled native run fences ordinary and candidate POST before history mutation",async()=>{
   const {agentRunRepository}=await import("@/db/repositories/agent-run.repository");
-  const {createAgentGoal}=await import("@/agent/nodes/goal-plan");
+  const {createAgentGoal}=await import("@/agent/run-goal");
   const user=userRepository.create({username:"cutover-"+crypto.randomUUID(),passwordHash:"hash",role:"user",isActive:true});
   const thread=threadService.createThread({userId:user.id,title:"Unsettled native",agentEnabled:true});
   threadService.createMessage(thread.id,user.id,{id:"original-user-"+thread.id,role:"user",content:"Original request",parts:[{type:"text",text:"Original request"}]});
@@ -2376,7 +1615,7 @@ test("Durable image admission rejects text-only and unsafe images before visible
     providerCode:"volcengine",providerTemplateCode:"openai-compatible-custom",providerConnectionId:"fixture-vision-admission",modelConfigId:"fixture-"+role,
     baseUrl:"https://must-not-fetch.invalid/v1",apiKey:"fixture-only",model:role==="llm"?model:"text-child",params:{maxTokens:256,contextWindow:8192},
   }));
-  const legacy=vi.spyOn(agentModule,"createAndRunAgent");
+  const legacy=vi.spyOn(durableTransport,"startDurableChat");
   const request=(image:string)=>app.inject({method:"POST",url:"/proxy/chat/default",
     headers:{authorization:"Bearer "+createLocalLoginAccessToken(user)},
     payload:{id:thread.id,messageId:before[0].id,clientRequestId:crypto.randomUUID(),agentEnabled:true,
@@ -2400,7 +1639,7 @@ test("Durable image admission rejects text-only and unsafe images before visible
   }
 });
 
-test("Default Durable admits authenticated local, paired and Cloud turns through canonical chat; remote scopes and tail conflicts are enforced",async()=>{
+test("Durable alone admits local, paired and Cloud turns; context, workspace, history, scope and tail contracts hold",async()=>{
   const prior=process.env.MIRA_AGENT_RUNTIME;
   delete process.env.MIRA_AGENT_RUNTIME;
   configureAgentRunPersistence({get:agentRunRepository.get.bind(agentRunRepository),update:agentRunRepository.update.bind(agentRunRepository),complete:agentRunRepository.complete.bind(agentRunRepository)});
@@ -2428,7 +1667,6 @@ test("Default Durable admits authenticated local, paired and Cloud turns through
   const other=userRepository.create({username:"native-foreign-"+crypto.randomUUID(),passwordHash:"hash",role:"user",isActive:true});
   const connection=providerSettingsService.createProviderConnection({templateCode:"openai-compatible-custom",displayName:"Isolated Host entry",baseUrl:"http://127.0.0.1:"+(endpoint.address() as {port:number}).port+"/v1",apiKey:"fixture-only"});
   for(const type of ["llm","task","agentTask"] as const)modelConfigRepository.upsertDefault({type,name:"gpt-4o",providerConnectionId:connection.id,remoteModelId:"gpt-4o",params:JSON.stringify({maxTokens:256,contextWindow:8192})});
-  const legacy=vi.spyOn(agentModule,"createAndRunAgent");
   // Isolate the existing asynchronous memory consolidation from counts of
   // synchronous chat and Agent requests. Memory has its own tests.
   const {memoryService}=await import("@/memory/runtime");
@@ -2439,9 +1677,22 @@ test("Default Durable admits authenticated local, paired and Cloud turns through
   const noRead={authorization:"Bearer "+createPairedDeviceCredential(user,["messages:write"])};
   const cloud=()=>({[CLOUD_INTERNAL_REQUEST_HEADER]:issueCloudChatCapability(user)});
   try{
+    const role=roleRepository.create({userId:user.id,name:"Fixture role",summary:"Host role",avatarId:"pilot-helper",status:"active",tagsJson:"[]",promptJson:JSON.stringify({description:"Fixture programmer role",worldview:"",persona:"",scenario:"",exampleDialogues:"",style:"",constraints:"Fixture constraint"})});
+    const workspace=threadService.createChatWorkspace({userId:user.id,name:"Bound workspace",rootPath:defaultWorkspaceRoot});
     for(const source of ["local","paired","cloud"] as const){
-      const thread=threadService.createThread({userId:user.id,title:"Host "+source,agentEnabled:true});
-      const id=crypto.randomUUID(),payload={id:thread.id,messageId:id,clientRequestId:crypto.randomUUID(),messages:[{id,role:"user",parts:[{type:"text",text:"Answer in plain text"}]}],...(source==="local"?{agentEnabled:true}:{appendAtTail:{expectedTailMessageId:null},agentEnabled:false})};
+      const thread=threadService.createThread({userId:user.id,title:"Host "+source,agentEnabled:true,roleId:role.id,contextSummary:"Fixture context summary",...(source==="local"?{workspaceId:workspace.id}:{})});
+      let historicalRunId:string|undefined;
+      let oldHistory=threadService.getMessages(thread.id,user.id);
+      if(source==="cloud") {
+        const {createAgentGoal}=await import("@/agent/run-goal");
+        const originalId=crypto.randomUUID(),answerId=crypto.randomUUID();
+        threadService.createMessage(thread.id,user.id,{id:originalId,role:"user",content:"Old user message",parts:[{type:"text",text:"Old user message"}]});
+        threadService.createMessage(thread.id,user.id,{id:answerId,parentId:originalId,role:"assistant",content:"Old answer",parts:[{type:"text",text:"Old answer"}],metadata:{agent:{status:"waiting_approval"}}});
+        const historical=agentRunRepository.create({threadId:thread.id,userId:user.id,goal:createAgentGoal("Old user message"),assistantParentId:originalId,assistantMessageId:answerId,runtimeInput:{messages:[],workspaceRoot:defaultWorkspaceRoot}});
+        historicalRunId=historical.id;agentRunRepository.update(historical.id,{status:"waiting_approval"});
+        oldHistory=threadService.getMessages(thread.id,user.id);
+      }
+      const id=crypto.randomUUID(),payload={id:thread.id,messageId:id,clientRequestId:crypto.randomUUID(),messages:[{id,role:"user",parts:[{type:"text",text:"Answer in plain text"}]}],...(source==="local"?{agentEnabled:true}:{appendAtTail:{expectedTailMessageId:oldHistory.at(-1)?.id??null},agentEnabled:false})};
       const headers=source==="local"?auth:source==="paired"?paired:cloud();
       const response=await app.inject({method:"POST",url:"/proxy/chat/default",headers,payload});
       assert.equal(response.statusCode,200,response.body);
@@ -2451,10 +1702,23 @@ test("Default Durable admits authenticated local, paired and Cloud turns through
       assert.ok(binding?.runId);
       assert.equal(packets.filter(p=>p.type==="text-delta").map(p=>p.delta).join(""),"Actual Host answer");
       assert.equal(packets.find(p=>p.type==="finish")?.finishReason,"stop");
-      assert.equal(agentRunRepository.get(binding.runId)?.status,"completed");
+      const stored=agentRunRepository.get(binding.runId)!;
+      assert.equal(stored.status,"completed");
+      assert.equal(stored.runtimeInput?.workspaceRoot,threadService.getEffectiveAgentWorkspaceRoot(thread.id,user.id));
+      assert.ok(stored.runtimeInput?.workspaceRoot);
+      if(source==="local")assert.equal(stored.runtimeInput.workspaceRoot,defaultWorkspaceRoot);
+      const context=stored.runtimeInput?.requestContextMessages??[];
+      assert.match(context[0]?.content??"",/Fixture programmer role/);
+      assert.ok(context.some(m=>m.content.includes("Fixture context summary")));
+      assert.ok(context.some(m=>m.requestContextScope==="agent-execution"&&m.content.includes(stored.runtimeInput!.workspaceRoot!)));
       const persisted=threadService.getMessages(thread.id,user.id);
-      assert.equal(persisted.length,2);assert.equal(persisted[0].id,id);
-      assert.equal(persisted[1].id,binding.messageId);
+      assert.equal(persisted.length,oldHistory.length+2);
+      assert.deepEqual(persisted.slice(0,oldHistory.length),oldHistory);
+      assert.equal(persisted.at(-2)?.id,id);
+      assert.equal(persisted.at(-1)?.id,binding.messageId);
+      assert.equal(persisted.at(-1)?.content,"Actual Host answer");
+      assert.deepEqual(persisted.at(-1)?.metadata.agent,{runId:binding.runId,traceId:stored.traceId,runtime:"durable",status:"completed"});
+      if(historicalRunId)assert.equal(agentRunRepository.get(historicalRunId)?.status,"waiting_approval");
       const url="/agent/runs/"+binding.runId;
       assert.equal((await app.inject({method:"GET",url,headers:readOnly})).statusCode,200);
       assert.equal((await app.inject({method:"GET",url:url+"/events",headers:readOnly})).statusCode,200);
@@ -2470,13 +1734,15 @@ test("Default Durable admits authenticated local, paired and Cloud turns through
     }
     assert.equal(calls,3);
     const direct=threadService.createThread({userId:user.id,title:"Ordinary Host",agentEnabled:false});
-    process.env.MIRA_AGENT_RUNTIME="durabl";
+    for(const override of ["durabl","pi_loop","langgraph",""]){
+    process.env.MIRA_AGENT_RUNTIME=override;
     const invalidThread=threadService.createThread({userId:user.id,title:"Invalid runtime",agentEnabled:true});
     const invalidId=crypto.randomUUID();
     const invalid=await app.inject({method:"POST",url:"/proxy/chat/default",headers:auth,payload:{id:invalidThread.id,messageId:invalidId,clientRequestId:crypto.randomUUID(),agentEnabled:true,messages:[{id:invalidId,role:"user",parts:[{type:"text",text:"Do not dispatch"}]}]}});
     assert.ok(invalid.statusCode>=400,invalid.body);
     assert.equal(threadService.getMessages(invalidThread.id,user.id).length,0);
     assert.equal(calls,3);
+    }
     const directId=crypto.randomUUID();
     const ordinary=await app.inject({method:"POST",url:"/proxy/chat/default",headers:auth,payload:{id:direct.id,messageId:directId,agentEnabled:false,messages:[{id:directId,role:"user",parts:[{type:"text",text:"Answer directly"}]}]}});
     assert.equal(ordinary.statusCode,200,ordinary.body);
@@ -2494,10 +1760,8 @@ test("Default Durable admits authenticated local, paired and Cloud turns through
     assert.ok(results.some(r=>r.statusCode===400||r.statusCode===409));
     assert.equal(threadService.getMessages(race.id,user.id).length,2);
     assert.equal(calls,5);
-    assert.equal(legacy.mock.calls.length,0);
   }finally{
     memory.mockRestore();
-    legacy.mockRestore();
     configureAgentRunPersistence(undefined);
     if(prior===undefined)delete process.env.MIRA_AGENT_RUNTIME;else process.env.MIRA_AGENT_RUNTIME=prior;
     await app.close();endpoint.closeAllConnections();await new Promise<void>(r=>endpoint.close(()=>r()));

@@ -58,6 +58,7 @@ describe("mcp invocations", () => {
     });
 
     expect(record.status).toBe("completed");
+    expect(record.toolIsError).toBe(true);
     expect(record.evidence?.status).toBe("failed");
     const text = getHarnessLlmContentText(record.llmContent);
     expect(text).toContain("toolOutcome=error");

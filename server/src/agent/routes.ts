@@ -3,18 +3,11 @@ import { requireAuth, verifyLocalBrowserProfileToken } from "@/db/auth.db";
 import { routeHandler } from "@/utils/route-errors";
 import { success } from "@/utils/index";
 import { successEnvelope, errorEnvelope } from "@/routes/schema-helpers";
-import { agentRunStore } from "./run-store";
-import { notFound, unauthorized, badRequest } from "@/utils/route-errors";
-import { isBrowserMutationTool } from "@/tools/core/permissions.js";
+import { notFound, badRequest } from "@/utils/route-errors";
 import type { AgentRun } from "./types";
-import {
-  persistAgentAssistantState,
-  scheduleApprovedAgentRunResume,
-} from "./resume";
 import { getAgentRunById } from "./run-read";
-import { durableChatEnabled, attachDurableChat, cancelDurableChat, decideDurableChat, isDurableChatRun, readDurableChatRun, recoverDurableChat } from "./durable-runtime/chat-transport";
+import { attachDurableChat, cancelDurableChat, decideDurableChat, isDurableChatRun, readDurableChatRun, recoverDurableChat } from "./durable-runtime/chat-transport";
 import { prepareEventStreamReply } from "@/routes/proxy-provider/stream-protocol";
-import { cancelAgentRunExecution } from "./run-control";
 
 const agentApprovalRequestSchema = {
   type: "object",
@@ -186,26 +179,8 @@ const registerAgentRoutes: FastifyPluginAsync = async (app: FastifyInstance) => 
       if(isDurableChatRun(visibleRun)){
         return success(await decideDurableChat(visibleRun,authUser.id,request.body?.approvalId,true,localBrowserToken(request)));
       }
-      if (!visibleRun.pendingApproval) {
-        return success(visibleRun);
-      }
-
-      if(durableChatEnabled())throw badRequest("Historical Agent runs cannot resume under the Durable Host");
-      const approvalId = request.body?.approvalId;
-      if ((isBrowserMutationTool(visibleRun.pendingApproval.toolId) || approvalId !== undefined) &&
-          approvalId !== visibleRun.pendingApproval.id) {
-        throw badRequest("Approval request changed; refresh before approving.");
-      }
-      // Native approval must reacquire authority from this authenticated
-      // local request, never a persisted token or the prior turn's scope.
-      const native = visibleRun.pendingApproval.toolId === "chujie_act";
-      const header=request.headers.authorization;
-      const token=!request.remoteDevice&&!request.cloudRemoteCaller&&header?.startsWith("Bearer ")?header.slice(7):undefined;
-      if(native && (!token || !verifyLocalBrowserProfileToken(token))) throw unauthorized("Native browser approval requires local login");
-      const runningRun = native
-        ? scheduleApprovedAgentRunResume(visibleRun.id,token)
-        : scheduleApprovedAgentRunResume(visibleRun.id);
-      return success(runningRun);
+      if (TERMINAL_AGENT_RUN_STATUSES.has(visibleRun.status)) return success(visibleRun);
+      throw badRequest("Historical Agent runs are read-only and cannot resume under the Durable Host");
     }),
   );
 
@@ -237,32 +212,8 @@ const registerAgentRoutes: FastifyPluginAsync = async (app: FastifyInstance) => 
       if(isDurableChatRun(visibleRun)){
         return success(await decideDurableChat(visibleRun,authUser.id,request.body?.approvalId,false));
       }
-      if (visibleRun.status !== "waiting_approval" || !visibleRun.pendingApproval) {
-        return success(visibleRun);
-      }
-
-      const approvalId = request.body?.approvalId;
-      if ((isBrowserMutationTool(visibleRun.pendingApproval.toolId) || approvalId !== undefined) &&
-          approvalId !== visibleRun.pendingApproval.id) {
-        throw badRequest("Approval request changed; refresh before rejecting.");
-      }
-      const next = agentRunStore.complete(visibleRun.id, {
-        status: "blocked",
-        pendingApproval: undefined,
-        pendingToolCall: undefined,
-        selectedToolId: undefined,
-        blockedReason: "User rejected the pending approval request.",
-        terminalReason: "approval_rejected",
-      });
-      persistAgentAssistantState({
-        run: next,
-        status: "blocked",
-        content: "你已拒绝这次需要审批的工具调用，工具没有执行。",
-        blockedReason: "User rejected the pending approval request.",
-        terminalReason: "approval_rejected",
-      });
-
-      return success(next);
+      if (TERMINAL_AGENT_RUN_STATUSES.has(visibleRun.status)) return success(visibleRun);
+      throw badRequest("Historical Agent runs are read-only and cannot resume under the Durable Host");
     }),
   );
 
@@ -294,26 +245,8 @@ const registerAgentRoutes: FastifyPluginAsync = async (app: FastifyInstance) => 
       if(isDurableChatRun(visibleRun)){
         return success(await cancelDurableChat(visibleRun,authUser.id));
       }
-      if (TERMINAL_AGENT_RUN_STATUSES.has(visibleRun.status)) {
-        return success(visibleRun);
-      }
-
-      cancelAgentRunExecution(visibleRun.id);
-      const next = agentRunStore.complete(visibleRun.id, {
-        status: "cancelled",
-        pendingApproval: undefined,
-        pendingToolCall: undefined,
-        selectedToolId: undefined,
-        terminalReason: "cancelled",
-      });
-      persistAgentAssistantState({
-        run: next,
-        status: "cancelled",
-        content: "Agent 运行已取消。",
-        terminalReason: "cancelled",
-      });
-
-      return success(next);
+      if (TERMINAL_AGENT_RUN_STATUSES.has(visibleRun.status)) return success(visibleRun);
+      throw badRequest("Historical Agent runs are read-only and cannot resume under the Durable Host");
     }),
   );
 };

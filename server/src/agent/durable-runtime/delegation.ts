@@ -8,13 +8,12 @@ import {
 import { createProviderVisibleInputSchema } from "@/tools/core/provider-visible-schema";
 import { parseGenericTaskDelegationArgs,
   withGenericTaskDelegationTool, GENERIC_TASK_DELEGATE_TOOL_ID } from "../delegation/contract";
-import { createInitialAgentGraphState } from "../graph/state";
+import { createDurableHostContext, type DurableHostContext } from "./host-context";
 import type { Context } from "@earendil-works/chord/context";
 import { createInvocationInputHash } from "../approval-fingerprint";
 import type { GenericTaskSpec } from "../delegation/contract";
-import { createAgentGoal } from "../nodes/goal-plan";
+import { createAgentGoal } from "../run-goal";
 import { appendObservationEvidence } from "../evidence";
-import type { AgentNodeState } from "../node-runtime";
 import type { DurableBudget } from "./budget";
 import { type NativeSkillCatalog, verifySkillReads } from "./skill";
 import { createDurableGovernance, isUncertainToolResult, isHardUncertainToolResult } from "./governance";
@@ -45,7 +44,7 @@ async function readEntries(tx:Tx, conversationId:ConversationId) {
 /** Reconstruct only governance from native ownership, scope and result entries.
  * Durable retains execution, settlement, tool intent and approval signal state. */
 export function createDurableDelegation(input: {
-  parent: AgentNodeState;
+  parent: DurableHostContext;
   registry: ReturnType<typeof createRegistry>;
   model: ModelRef;
   maxTurns: number;
@@ -58,16 +57,14 @@ export function createDurableDelegation(input: {
 }) {
   const { parent, registry } = input;
   const withAuthority=captureLocalChujieAuthority();
-  const live = new Map<number, {state: AgentNodeState; governance: ReturnType<typeof createDurableGovernance>}>();
+  const live = new Map<number, {state: DurableHostContext; governance: ReturnType<typeof createDurableGovernance>}>();
   function childState(task:GenericTaskSpec, ownerTask:TaskId, scope?:Scope, entries:EntryRecord[] = []) {
     return withAuthority(()=>{
     const goal={...createAgentGoal(task.goal),successCriteria:task.acceptanceCriteria};
-    const state:AgentNodeState=createInitialAgentGraphState({
+    const state:DurableHostContext=createDurableHostContext({
       runId:parent.runId,runControlLeaseId:parent.runControlLeaseId,userId:parent.userId,threadId:parent.threadId,
       goal,messages:[{role:"user",content:JSON.stringify(task)}],workspaceRoot:parent.workspaceRoot,
-      knowledgeBaseId:parent.knowledgeBaseId,
     });
-    state.childModelRole="agentTask";
     const delegated = (parent.toolExposure?.eligibleTools ?? []).filter(id =>
       id !== GENERIC_TASK_DELEGATE_TOOL_ID && (!scope || scope.eligible.includes(id)));
     state.toolExposure = projectDurableExposure(delegated, scope?.offered ?? parent.toolExposure?.exposedTools ?? [], scope?.visible);
@@ -153,8 +150,7 @@ export function createDurableDelegation(input: {
       const parsed = parseGenericTaskDelegationArgs(args);
       if (!parsed.ok) return fail(parsed.error);
       if(wantsImages(args)&&!input.parentVision)return fail("Main model does not support image input; delegate without image transfer if Child can verify the task.");
-      if (context.abortSignal?.aborted || parent.pendingApproval || parent.pendingToolCall ||
-          parent.errorMessage || parent.finalizationPacket) return fail("Parent is blocked or cancelled.");
+      if (context.abortSignal?.aborted) return fail("Parent is blocked or cancelled.");
       const existing = await api.commit(async tx => (await tx.scanConversations({ownerTaskId:api.taskId},1)).items[0],context);
       const settled = await api.readSignal(SubmissionSettled,SIGNAL,context);
       if (existing) {

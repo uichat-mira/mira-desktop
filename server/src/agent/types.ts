@@ -4,7 +4,7 @@ import type { RetrievedChunk } from "@/agent/legacy-retrieval-types";
 import type { ContextBudgetAudit } from "@/services/context-budget/index";
 import type { ProgressiveResolutionState } from "@/harness/progressive-resolution-state";
 import type { SandboxOutputEncoding } from "@/harness/sandbox/contract";
-import type { ToolInvocationFailureCode, ToolDefinition, ToolEvidence } from "@/tools/core/definitions";
+import type { ToolInvocationFailureCode, ToolDefinition, ToolEvidence, StructuredInvocationErrorDetail } from "@/tools/core/definitions";
 import type { ConversationArtifactReference } from "@/services/conversation-artifact.service";
 import type {
   AgentIntentEmbeddingConfig,
@@ -125,6 +125,7 @@ export interface AgentToolExecutionResult {
   result?: unknown;
   evidence?: ToolEvidence;
   errorMessage?: string;
+  invocationError?: StructuredInvocationErrorDetail;
   approval?: AgentApprovalRequest;
   summary?: AgentEvidenceSummary;
   startedAt: string;

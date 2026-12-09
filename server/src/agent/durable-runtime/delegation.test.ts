@@ -11,6 +11,7 @@ import { createModels } from "pi-ai-durable";
 import { fauxProvider, fauxToolCall, fauxAssistantMessage, fauxText, fauxThinking } from "pi-ai-durable/providers/faux";
 import { clearHarnessRegistry, registerTool } from "@/harness/registry";
 import { clearHarnessInvocations } from "@/harness/invocations";
+import { grepTool } from "@/tools/native/grep.tool";
 import { readTool } from "@/tools/native/read.tool";
 import { listTool } from "@/tools/native/list.tool";
 import { editTool } from "@/tools/native/edit.tool";
@@ -26,9 +27,9 @@ import { threadService } from "@/services/thread.service";
 import { createTimestampedTestArtifactPath } from "@/test-support/artifacts";
 import { agentRunStore, configureAgentRunPersistence } from "../run-store";
 import { startAgentRunControlLease, finishAgentRunControl, cancelAgentRunExecution } from "../run-control";
-import { createAgentGoal } from "../nodes/goal-plan";
+import { createAgentGoal } from "../run-goal";
 import { openPreparedDurableMain } from "./candidate";
-import type { NativeLoopConnection } from "../native-loop/engine";
+import type { Model } from "pi-ai-durable";
 import { openDurableCandidate } from "./session";
 import { discoverNativeSkills } from "./skill";
 import { readScopedSkill } from "@/skills/native-read";
@@ -40,7 +41,7 @@ import { registerToolRuntimeReadiness, unregisterToolRuntimeReadiness } from "@/
 
 let root: string;
 const priorDb = process.env.DATABASE_URL;
-const tools = [readTool, listTool, editTool];
+const tools = [readTool, listTool, editTool, grepTool];
 const marker = "MIRA-078-FIXTURE";
 beforeEach(() => {
   root = createTimestampedTestArtifactPath("durable", "governance");
@@ -92,7 +93,7 @@ async function fixture(view:AgentToolExposureState, parentResponses:Responses, c
   main.setResponses(parentResponses);child.setResponses(childResponses);
   const model={provider:"fixture-llm",modelId:main.getModel().id};
   const childModel={provider:"fixture-agentTask",modelId:child.getModel().id};
-  const sourceModel={...main.getModel(),api:"openai-completions",input:vision?["text","image"]:["text"]} as NativeLoopConnection["model"];
+  const sourceModel={...main.getModel(),api:"openai-completions",input:vision?["text","image"]:["text"]} as Model<"openai-completions">;
   const messages=[{role:"user" as const,content:"PRIVATE-PARENT-HISTORY"},{role:"assistant" as const,content:"Understood."},{role:"user" as const,content:skillQuery??"Delegate a bounded workspace task."}];
   const thread=threadService.createThread({userId:1,title:"Native child fixture"});
   const goal=createAgentGoal(messages.at(-1)!.content);
@@ -820,7 +821,7 @@ test("candidate chat SSE survives detach, native approval and terminal history r
   child.setResponses([()=>{calls++;return turn(call("edit-child","edit",editArgs));},()=>{calls++;return fauxAssistantMessage("Edited.");}]);
   const model={provider:"transport-main",modelId:main.getModel().id};
   const childModel={provider:"transport-child",modelId:child.getModel().id};
-  const sourceModel={...main.getModel(),api:"openai-completions",input:["text"]} as NativeLoopConnection["model"];
+  const sourceModel={...main.getModel(),api:"openai-completions",input:["text"]} as Model<"openai-completions">;
   const thread=threadService.createThread({userId:1,title:"Candidate transport"});
   const messages=[{role:"user" as const,content:"Edit the note."}];
   threadService.createMessage(thread.id,1,{id:"transport-user",role:"user",content:messages[0].content,parts:[{type:"text",text:messages[0].content}]});
@@ -921,7 +922,7 @@ test.each([true,false])("recover original parked native Submission with frozen b
   child.setResponses([()=>{calls++;return turn(call("child-edit","edit",editArgs));},()=>{calls++;return fauxAssistantMessage("Edited.");}]);
   const binding={models,model:{provider:"recover-main",modelId:main.getModel().id},
     childModel:{provider:"recover-child",modelId:child.getModel().id},
-    sourceModel:{...main.getModel(),api:"openai-completions",input:["text"]} as NativeLoopConnection["model"]};
+    sourceModel:{...main.getModel(),api:"openai-completions",input:["text"]} as Model<"openai-completions">};
   const thread=threadService.createThread({userId:1,title:"Restart recovery"});
   const messages=[{role:"user" as const,content:"Edit note"}];
   threadService.createMessage(thread.id,1,{id:"recover-user",role:"user",content:messages[0].content,parts:[{type:"text",text:messages[0].content}]});
@@ -1000,7 +1001,7 @@ test.each([false,true])("recovery proves native pre-admission absence; observed 
   const models=createModels();models.setProvider(main.provider);models.setProvider(child.provider);
   const binding={models,model:{provider:"unadmitted-main",modelId:main.getModel().id},
     childModel:{provider:"unadmitted-child",modelId:child.getModel().id},
-    sourceModel:{...main.getModel(),api:"openai-completions",input:["text"]} as NativeLoopConnection["model"]};
+    sourceModel:{...main.getModel(),api:"openai-completions",input:["text"]} as Model<"openai-completions">};
   const thread=threadService.createThread({userId:1,title:"Interrupted admission"});
   const messages=[{role:"user" as const,content:"Inspect"}];
   threadService.createMessage(thread.id,1,{id:"unadmitted-user",role:"user",content:"Inspect",parts:[{type:"text",text:"Inspect"}]});
@@ -1097,7 +1098,7 @@ test.each(["prepare-failure","cancel","settlement-write-failure"] as const)("nat
   const models=createModels();models.setProvider(main.provider);models.setProvider(child.provider);
   main.setResponses([fauxAssistantMessage("Only answer.")]);
   const binding={models,model:{provider:"boundary-main",modelId:main.getModel().id},childModel:{provider:"boundary-child",modelId:child.getModel().id},
-    sourceModel:{...main.getModel(),api:"openai-completions",input:["text"]} as NativeLoopConnection["model"]};
+    sourceModel:{...main.getModel(),api:"openai-completions",input:["text"]} as Model<"openai-completions">};
   const thread=threadService.createThread({userId:1,title:"Boundary "+mode});
   const messages=[{role:"user" as const,content:"Inspect"}];
   threadService.createMessage(thread.id,1,{id:"boundary-user",role:"user",content:"Inspect",parts:[{type:"text",text:"Inspect"}]});
@@ -1231,7 +1232,7 @@ test("Host budget settings constrain actual Main and Child calls and prevent a f
   main.setResponses([turn(call("parent","delegate_task",{goal:"Edit note",acceptanceCriteria:["Exact edit"]}))]);
   child.setResponses([turn(call("child-edit","edit",editArgs))]);
   const binding={models,model:{provider:"settings-main",modelId:main.getModel().id},childModel:{provider:"settings-child",modelId:child.getModel().id},
-    sourceModel:{...main.getModel(),api:"openai-completions",input:["text"]} as NativeLoopConnection["model"]};
+    sourceModel:{...main.getModel(),api:"openai-completions",input:["text"]} as Model<"openai-completions">};
   const thread=threadService.createThread({userId:1,title:"Budget settings"});
   const messages=[{role:"user" as const,content:"Edit note"}];
   threadService.createMessage(thread.id,1,{id:"budget-user",role:"user",content:"Edit note",parts:[{type:"text",text:"Edit note"}]});
@@ -1282,7 +1283,7 @@ test("chat transport persists and replays native length outcome and partial text
   main.setResponses([()=>{calls++;return fauxAssistantMessage([fauxText("Partial output"),call("cut-off","edit",{})],{stopReason:"length"});}]);
   const model={provider:"truncated-transport-main",modelId:main.getModel().id};
   const childModel={provider:"truncated-transport-child",modelId:child.getModel().id};
-  const sourceModel={...main.getModel(),api:"openai-completions",input:["text"]} as NativeLoopConnection["model"];
+  const sourceModel={...main.getModel(),api:"openai-completions",input:["text"]} as Model<"openai-completions">;
   const thread=threadService.createThread({userId:1,title:"Truncated transport fixture"});
   const messages=[{role:"user" as const,content:"Edit the note."}];
   threadService.createMessage(thread.id,1,{id:"length-user",role:"user",content:messages[0].content,parts:[{type:"text",text:messages[0].content}]});
@@ -1314,4 +1315,33 @@ test("chat transport persists and replays native length outcome and partial text
     started.stream.destroy();await started.settled.catch(()=>{});
     if(prior===undefined)delete process.env.MIRA_AGENT_RUNTIME;else process.env.MIRA_AGENT_RUNTIME=prior;
   }
+},20000);
+
+
+test("Child corrects a real grep directory argument error, then returns evidence to Main",async()=>{
+  fs.writeFileSync(path.join(root,"pelican-bike.svg"),"<svg><!-- fixture --></svg>");
+  const f=await fixture(exposure(["grep","read"],["grep","read"]),[
+    turn(call("parent-grep","delegate_task",{goal:"Inspect the SVG comment",acceptanceCriteria:["Return actual matching text"]})),
+    ctx=>{expect(JSON.stringify(ctx.messages)).toContain("fixture --");return fauxAssistantMessage("SVG comment checked.");}
+  ],[
+    turn(call("bad-dir","grep",{pattern:"<!--",path:"pelican-bike.svg",literal:true})),
+    ctx=>{expect(JSON.stringify(ctx.messages)).toContain("cwd must be an existing workspace directory");return turn(call("fixed-dir","grep",{pattern:"<!--",path:".",include:"pelican-bike.svg",literal:true}));},
+    ctx=>{expect(JSON.stringify(ctx.messages)).toContain("fixture --");return fauxAssistantMessage("Found SVG comment.");}
+  ],"start");
+  try{
+    const r=await f.handle.wait();expect(r.status).toBe("answered");expect(r.answer).toBe("SVG comment checked.");
+    expect(results(r.entries)[0]).toMatchObject({isError:false,details:{status:"returned",failedCalls:[expect.objectContaining({nativeCallId:"bad-dir"})],evidence:[expect.objectContaining({nativeCallId:"fixed-dir",toolId:"grep"})]}});
+  }finally{await f.handle.close();finishAgentRunControl(f.owner.id,f.lease.leaseId);}
+},20000);
+
+
+test("tool-reported error is not accepted as Child success evidence",async()=>{
+  registerTool({...readTool,execute:()=>({content:[{type:"text",text:"Fixture tool failed to retrieve content."}],isError:true})});
+  const r=await run(exposure(["read"],["read"]),[
+    turn(call("parent-tool-error","delegate_task",task)),
+    fauxAssistantMessage("The Child could not verify the resource.")
+  ],[turn(call("child-tool-error","read",{path:"note.txt"})),fauxAssistantMessage("Resource could not be read.")]);
+  expect(r.result.status).toBe("answered");
+  expect(results(r.childEntries[0])[0]).toMatchObject({isError:true,details:{status:"failed",evidence:{status:"failed"}}});
+  expect(results(r.result.entries)[0]).toMatchObject({isError:true,details:{status:"incomplete",evidence:[],failedCalls:[expect.objectContaining({nativeCallId:"child-tool-error",toolId:"read"})]}});
 },20000);

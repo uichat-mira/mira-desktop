@@ -7,20 +7,18 @@ import { getProviderDefinition } from "@/providers/catalog";
 import { resolveChatBaseUrl } from "@/services/provider-proxy.service/chat-adapters";
 import { createProxyAwareFetch, normalizeOpenAICompatibleBaseUrl } from "@/services/openai-compatible-provider";
 import { prepareDurableImageMessages, projectDurableContext } from "./configured-context";
-import type { AgentNodeState } from "../node-runtime";
+import type { ConfiguredContextInput } from "../configured-context-window";
 import { toOpenAICompatibleChatOptions } from "@/services/provider-proxy.service/params";
 import { createInvocationInputHash } from "../approval-fingerprint";
-import { resolvePiModel } from "@/skills/agent/pi-core";
+import { resolveConfiguredPiModel } from "@/services/configured-pi-model";
 import { openDurableCandidate, type DurableCandidateOwner } from "./session";
 
-/** Explicit candidate binding. Credentials continue to belong to Mira's
- * configured model resolver; Durable gets an in-memory provider, not a second
- * persisted credentials store. Existing Pi Core 1.0.2 execution remains unchanged.
- */
+/** Credentials belong to Mira's configured model resolver; Durable gets an
+ * in-memory provider, not a second persisted credentials store. */
 // Prefer the exact connection's advertised input modalities. For a model
 // catalog ID, require agreement across Pi's exact matches; aliases and fuzzy
 // name heuristics are not capability evidence. Unknown models are text only.
-function supportsImage(resolved: ReturnType<typeof resolvePiModel>["resolved"]) {
+function supportsImage(resolved: ReturnType<typeof resolveConfiguredPiModel>["resolved"]) {
   const record=providerModelRepository.findByConnectionAndRemoteModelId(resolved.providerConnectionId,resolved.model);
   if(record?.rawPayloadJson){
     const raw=JSON.parse(record.rawPayloadJson);
@@ -34,7 +32,7 @@ function supportsImage(resolved: ReturnType<typeof resolvePiModel>["resolved"]) 
 }
 
 function bindDurableRole(role: "llm" | "agentTask", models: ReturnType<typeof createModels>, overrides?: Record<string, unknown>) {
-  const binding = resolvePiModel(role, overrides, true);
+  const binding = resolveConfiguredPiModel(role, overrides, true);
   const source = binding.model;
   if (!binding.bindingIdentity || source.api !== "openai-completions") {
     throw new Error("Durable candidate requires a configured OpenAI-compatible model role.");
@@ -104,7 +102,7 @@ function bindDurableRole(role: "llm" | "agentTask", models: ReturnType<typeof cr
       },
     } },
   }));
-  return { models, model: { provider, modelId: model.id }, sourceModel: {...source,baseUrl,input} };
+  return { models, model: { provider, modelId: model.id }, sourceModel: model };
 }
 
 export function resolveDurableMainModel(includeChild = false, mainOverrides?: Record<string, unknown>) {
@@ -117,7 +115,7 @@ export function resolveDurableMainModel(includeChild = false, mainOverrides?: Re
 /** Admission preflight: validate the actual configured Main/Child
  * bindings and canonical current context without opening a Session or sending
  * a model request. Do not persist a new user turn on known unsupported input. */
-export async function preflightConfiguredDurableChat(input:Pick<AgentNodeState,"messages"|"requestContextMessages"|"params">){
+export async function preflightConfiguredDurableChat(input:ConfiguredContextInput & {params?:Record<string,unknown>}){
   if(readSkillDirectiveFromRequestContext(input.requestContextMessages))throw Error("Stateful Skill Flow is not migrated.");
   const binding=resolveDurableMainModel(true,input.params);
   const messages=await prepareDurableImageMessages(input.messages,binding.sourceModel);

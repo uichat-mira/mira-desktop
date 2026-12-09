@@ -72,7 +72,6 @@
     "prepare:node-runtime": "node scripts/prepare-node-runtime.mjs",
     "smoke:terminal-runtime": "pnpm prepare:terminal-runtime && pnpm internal:build:server && node scripts/smoke-terminal-runtime.mjs --quick",
     "smoke:terminal-runtime:staged": "pnpm prepare:terminal-runtime && pnpm internal:build:server && node scripts/smoke-terminal-runtime.mjs --full",
-    "smoke:pi-skill-agent": "pnpm --filter @ui-chat-mira/server smoke:pi-skill-agent",
     "benchmark:agent-core": "node scripts/benchmark/agent-core-runner.mjs",
     "benchmark:record": "node scripts/benchmark/recorder/agent-core-recorder.mjs",
     "prepare:piper-runtime": "node scripts/prepare-piper-runtime.mjs",

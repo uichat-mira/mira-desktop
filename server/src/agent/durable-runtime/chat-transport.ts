@@ -13,16 +13,15 @@ import { threadService } from "@/services/thread.service";
 import { resolveAppDataStorageRoot } from "@/utils/app-data-storage-root";
 import { agentRunStore } from "../run-store";
 import { startAgentRunControlLease, finishAgentRunControl, cancelAgentRunExecution } from "../run-control";
-import { createAgentGoal } from "../nodes/goal-plan";
+import { createAgentGoal } from "../run-goal";
 import type { AgentRun } from "../types";
 import type { openConfiguredDurableApprovalMain } from "./candidate";
 import { withLocalChujieAuthority, type RefreshLocalChujieAuthority } from "@/services/chujie-observation.service";
-import { resolveAgentRuntimeName } from "../runtime-selection";
+import { assertDurableHostRuntime } from "../runtime-selection";
 import { DurableNotAdmittedError } from "./admission";
 import { agentBudgetRepository, AGENT_BUDGET_LIMITS, isAgentBudgetSettings } from "@/db/repositories/agent-budget.repository";
 import { badRequest, notFound, createRouteError } from "@/utils/route-errors";
 
-export const durableChatEnabled=()=>resolveAgentRuntimeName()==="durable";
 export const isDurableChatRun=(run:AgentRun)=>run.runtimeInput?.durableCandidate===true;
 type NativeHandle=Awaited<ReturnType<typeof openConfiguredDurableApprovalMain>>;
 type PublicRunInput=NonNullable<AgentRun["runtimeInput"]>;
@@ -161,11 +160,11 @@ export function startDurableChat(input:{
   goalText:string;runtimeInput:PublicRunInput;
   persistParent?:()=>void;
 },open?:typeof openConfiguredDurableApprovalMain,localBrowserToken?:string){
-  if(!durableChatEnabled())throw badRequest("Durable chat candidate is disabled");
+  assertDurableHostRuntime();
   // The application binding is one SQLite transaction, not a second
   // execution ledger. No native driver can start before it commits.
   const {run,projection}=getSqlite().transaction(()=>{
-    if(hasActiveDurableChat(input.threadId,input.userId)||agentRunRepository.findUnsettledRun(input.threadId,input.userId))
+    if(hasActiveDurableChat(input.threadId,input.userId))
       throw badRequest("An unsettled Agent run already owns this thread");
     if(agentRunRepository.findRunByAssistantMessage(input.threadId,input.userId,input.assistantMessageId))
       throw createRouteError({statusCode:409,code:"AGENT_REQUEST_DUPLICATE",message:"This Agent request was already admitted; reload its original run"});

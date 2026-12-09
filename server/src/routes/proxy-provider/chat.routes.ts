@@ -30,10 +30,8 @@ import {
   prepareEventStreamReply,
 } from "./stream-protocol.js";
 import { executeDefaultChatToolLoop } from "./chat-tool-loop.js";
-import { agentRunRepository } from "@/db/repositories/agent-run.repository";
-import { durableChatEnabled, hasActiveDurableChat, startDurableChat } from "@/agent/durable-runtime/chat-transport";
-import { createAndRunAgent } from "@/agent/index.js";
-import { withLocalChujieAuthority } from "@/services/chujie-observation.service.js";
+import { hasActiveDurableChat, startDurableChat } from "@/agent/durable-runtime/chat-transport";
+import { assertDurableHostRuntime } from "@/agent/runtime-selection";
 import {
   getFallbackThreadTitle,
   generateThreadTitleFromMessages,
@@ -219,38 +217,22 @@ const sendPersistedDefaultChatStream = ({
   reply,
   threadId,
   authUserId,
-  localChujieToken,
   userMessageId,
   prePersistedUserMessage,
   messages,
-  agentMessages,
-  requestContextMessages,
   params,
-  agentEnabled,
-  requestedToolGroupIds,
   preludeChunks,
 }: {
   app: FastifyInstance;
   reply: FastifyReply;
   threadId: string;
   authUserId: number;
-  localChujieToken?: string;
   userMessageId?: string;
   prePersistedUserMessage?: { id: string; message: NormalizedChatMessage };
   messages: ReturnType<typeof normalizeProxyChatMessages>;
-  agentMessages?: ReturnType<typeof normalizeProxyChatMessages>;
-  requestContextMessages?: ReturnType<typeof normalizeProxyChatMessages>;
   params?: Record<string, unknown>;
-  agentEnabled?: boolean;
-  requestedToolGroupIds?: string[];
   preludeChunks?: string[];
 }) => {
-  const workspaceRoot = agentEnabled
-    ? resolveAgentWorkspaceRoot(threadId, authUserId)
-    : resolveThreadWorkspaceRoot(threadId, authUserId);
-  if (agentEnabled && !workspaceRoot) {
-    throw badRequest("Agent workspace is unavailable");
-  }
   const { latestUserMessageId, latestUserMessage } = prePersistedUserMessage
     ? {
         latestUserMessageId: prePersistedUserMessage.id,
@@ -260,7 +242,6 @@ const sendPersistedDefaultChatStream = ({
         threadId, userId: authUserId, userMessageId, messages,
       });
   const assistantMessageId = crypto.randomUUID();
-  let agentAssistantMetadata: Record<string, unknown> | undefined;
 
   prepareEventStreamReply(reply);
   return reply.send(
@@ -274,74 +255,6 @@ const sendPersistedDefaultChatStream = ({
       params,
       ...(preludeChunks ? { preludeChunks } : {}),
       executeFullAnswer: async ({ emitToolEvent, emitExecutionNode }) => {
-        if (agentEnabled) {
-          const resolvedAgentWorkspaceRoot = workspaceRoot;
-          if (!resolvedAgentWorkspaceRoot) {
-            throw new Error("Agent workspace is unavailable");
-          }
-          const goalText = latestUserMessage.content.trim();
-          const { run, output } = await withLocalChujieAuthority({ token: localChujieToken, userId: authUserId, threadId }, () => createAndRunAgent({
-            threadId,
-            userId: authUserId,
-            goalText: goalText || "回答用户当前问题",
-            assistantMessageId,
-            assistantParentId: latestUserMessageId,
-            messages: agentMessages ?? messages,
-            requestContextMessages,
-            params,
-            workspaceRoot: resolvedAgentWorkspaceRoot,
-            requestedToolGroupIds,
-            onExecutionNode: emitExecutionNode,
-          }));
-
-          agentAssistantMetadata = {
-            agent: {
-              status: output.status,
-              runId: run.id,
-              traceId: run.traceId,
-              ...(output.pendingApproval
-                ? { pendingApproval: output.pendingApproval }
-                : {}),
-              ...(output.blockedReason
-                ? { blockedReason: output.blockedReason }
-                : {}),
-              ...(output.terminalReason
-                ? { terminalReason: output.terminalReason }
-                : {}),
-              ...(output.errorMessage ? { errorMessage: output.errorMessage } : {}),
-            },
-          };
-
-          if (run.status === "cancelled") {
-            return {
-              answer: "Agent 运行已取消。",
-              isFinal: true,
-            };
-          }
-
-          if (output.pendingApproval) {
-            return {
-              answer: "等待审批",
-              isFinal: false,
-            };
-          }
-
-          const durableAnswer =
-            output.answer.trim() ||
-            (output.status === "waiting_user"
-              ? "Agent 正在等待你的输入。"
-              : output.status === "failed"
-                ? "Agent 运行失败。"
-                : output.status === "blocked"
-                  ? "Agent 已阻断，请检查运行状态。"
-                  : "Agent 已完成。");
-
-          return {
-            answer: durableAnswer,
-            isFinal: true,
-          };
-        }
-
         const toolLoopResult = await executeDefaultChatToolLoop({
           requestedProvider: "default",
           threadId,
@@ -369,16 +282,13 @@ const sendPersistedDefaultChatStream = ({
           return;
         }
 
-        if (!agentEnabled) {
-          persistAssistantMessage({
-            threadId,
-            userId: authUserId,
-            assistantMessageId,
-            parentId: latestUserMessageId,
-            content: answer,
-            ...(agentAssistantMetadata ? { metadata: agentAssistantMetadata } : {}),
-          });
-        }
+        persistAssistantMessage({
+          threadId,
+          userId: authUserId,
+          assistantMessageId,
+          parentId: latestUserMessageId,
+          content: answer,
+        });
 
         void (async () => {
           try {
@@ -504,15 +414,13 @@ export const registerProxyProviderChatRoutes = async (
           : typeof request.body.agentEnabled === "boolean"
             ? request.body.agentEnabled
             : resolveThreadAgentEnabled(threadId, authUser?.id);
-        // The Host selects the candidate for every authenticated Agent turn,
-        // independently of the client. Ordinary non-Agent chat stays direct.
-        const candidate=agentEnabled&&durableChatEnabled();
-        if(candidate&&(!thread||!authUser||!threadId))
+        // Durable owns all Agent turns. Obsolete engine overrides cannot
+        // admit work; ordinary chat stays on its existing direct path.
+        if (agentEnabled) assertDurableHostRuntime();
+        if(agentEnabled&&(!thread||!authUser||!threadId))
           throw badRequest("Durable Agent chat requires an authenticated owned thread");
         if(threadId&&authUser&&hasActiveDurableChat(threadId,authUser.id))throw badRequest("An unsettled Durable run owns this thread; resolve the existing run before sending a new turn");
-        if(candidate&&threadId&&authUser&&agentRunRepository.findUnsettledRun(threadId,authUser.id))
-          throw badRequest("An unsettled historical Agent run owns this thread");
-        if(candidate&&!appendRequest&&!request.body.clientRequestId?.trim())
+        if(agentEnabled&&!appendRequest&&!request.body.clientRequestId?.trim())
           throw badRequest("Durable Desktop chat requires a stable clientRequestId for this send");
         if (agentEnabled && typeof threadId === "string" && authUser) {
           const workspaceRoot = threadService.ensureEffectiveAgentWorkspaceRoot(
@@ -525,14 +433,14 @@ export const registerProxyProviderChatRoutes = async (
         }
         // Preflight against a read-only canonical snapshot. The actual
         // append/branch edit and Run binding commit together after preflight.
-        const before=candidate&&threadId&&authUser?threadService.getMessages(threadId,authUser.id):undefined;
+        const before=agentEnabled&&threadId&&authUser?threadService.getMessages(threadId,authUser.id):undefined;
         const appendMessage=appendRequest?messages[0]:undefined;
         const tailConflict=()=>createRouteError({statusCode:409,code:"THREAD_TAIL_CONFLICT",message:"Desktop conversation changed; reload history before sending"});
-        if(candidate&&appendRequest&&before){
+        if(agentEnabled&&appendRequest&&before){
           if((before.at(-1)?.id??null)!==appendRequest.expectedTailMessageId)throw tailConflict();
           messages=[...hostHistoryForProvider(before),{...appendMessage!,id:request.body.messageId}];
         }
-        const appended = !candidate&&appendRequest && threadId && authUser
+        const appended = !agentEnabled&&appendRequest && threadId && authUser
           ? threadService.appendMessageAtTail(
               threadId, authUser.id, appendRequest.expectedTailMessageId, {
                 id: request.body.messageId,
@@ -550,7 +458,7 @@ export const registerProxyProviderChatRoutes = async (
         );
         const requestContextMessages = requestContextContext.messages;
         const roleLlmParams = resolveThreadRoleLlmParams(threadId, authUser?.id);
-        if(candidate&&threadId&&authUser){
+        if(agentEnabled&&threadId&&authUser){
           // Preflight the same resolver and context projection used by the
           // native execution path. A failure must precede message persistence.
           const { preflightConfiguredDurableChat } = await import("@/agent/durable-runtime/configured-model");
@@ -604,8 +512,6 @@ export const registerProxyProviderChatRoutes = async (
             reply,
             threadId,
             authUserId: authUser.id,
-            localChujieToken: !isRemoteCaller && request.headers.authorization?.startsWith("Bearer ")
-              ? request.headers.authorization.slice(7) : undefined,
             userMessageId: request.body.messageId,
             ...(appended ? {
               prePersistedUserMessage: {
@@ -614,11 +520,7 @@ export const registerProxyProviderChatRoutes = async (
               },
             } : {}),
             messages: defaultChatMessages,
-            agentMessages: messages,
-            requestContextMessages,
             params: roleLlmParams,
-            agentEnabled,
-            requestedToolGroupIds: request.body.requestedToolGroupIds,
             preludeChunks: [],
           });
         }
