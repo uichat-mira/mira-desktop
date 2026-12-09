@@ -1,7 +1,7 @@
 import { listToolDefinitions } from "@/harness/registry";
 import { createHarnessCapabilityProfileKeyIndex, resolveHarnessCapabilityProfiles } from "@/harness/profiles";
 import { withWorkbenchMetadata } from "@/tools/workbench-metadata.js";
-import type { AgentRequestedToolGroupHint } from "../types";
+import type { AgentRequestedToolGroupHint } from "./types";
 
 export const resolveRequestedToolGroupHints = (
   definitions: ReturnType<typeof listToolDefinitions>,

@@ -13,7 +13,7 @@ import { threadService } from "@/services/thread.service";
 import { resolveAppDataStorageRoot } from "@/utils/app-data-storage-root";
 import { agentRunStore } from "../run-store";
 import { startAgentRunControlLease, finishAgentRunControl, cancelAgentRunExecution } from "../run-control";
-import { createAgentGoal } from "../nodes/goal-plan";
+import { createAgentGoal } from "../run-goal";
 import type { AgentRun } from "../types";
 import type { openConfiguredDurableApprovalMain } from "./candidate";
 import { withLocalChujieAuthority, type RefreshLocalChujieAuthority } from "@/services/chujie-observation.service";

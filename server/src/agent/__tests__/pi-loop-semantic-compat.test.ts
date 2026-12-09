@@ -12,7 +12,7 @@ import {
   pauseForApproval,
   toolCallNormalizeNode,
 } from "../nodes";
-import { createAgentGoal } from "../nodes/goal-plan";
+import { createAgentGoal } from "../run-goal";
 import {
   createPiAgentLoop,
   type PiAgentLoopSemantics,

@@ -1,6 +1,6 @@
 import { beforeEach, expect, test, vi } from "vitest";
 import { createInitialAgentGraphState } from "../graph/state";
-import { createAgentGoal } from "../nodes/goal-plan";
+import { createAgentGoal } from "../run-goal";
 import { withGenericTaskDelegationTool } from "../delegation/contract";
 import { forkedSkillAgentNode } from "../nodes/forked-skill-agent";
 import { prepareSkillContext } from "@/skills/context/index";

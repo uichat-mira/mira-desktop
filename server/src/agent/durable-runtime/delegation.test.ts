@@ -11,6 +11,7 @@ import { createModels } from "pi-ai-durable";
 import { fauxProvider, fauxToolCall, fauxAssistantMessage, fauxText, fauxThinking } from "pi-ai-durable/providers/faux";
 import { clearHarnessRegistry, registerTool } from "@/harness/registry";
 import { clearHarnessInvocations } from "@/harness/invocations";
+import { grepTool } from "@/tools/native/grep.tool";
 import { readTool } from "@/tools/native/read.tool";
 import { listTool } from "@/tools/native/list.tool";
 import { editTool } from "@/tools/native/edit.tool";
@@ -26,7 +27,7 @@ import { threadService } from "@/services/thread.service";
 import { createTimestampedTestArtifactPath } from "@/test-support/artifacts";
 import { agentRunStore, configureAgentRunPersistence } from "../run-store";
 import { startAgentRunControlLease, finishAgentRunControl, cancelAgentRunExecution } from "../run-control";
-import { createAgentGoal } from "../nodes/goal-plan";
+import { createAgentGoal } from "../run-goal";
 import { openPreparedDurableMain } from "./candidate";
 import type { Model } from "pi-ai-durable";
 import { openDurableCandidate } from "./session";
@@ -40,7 +41,7 @@ import { registerToolRuntimeReadiness, unregisterToolRuntimeReadiness } from "@/
 
 let root: string;
 const priorDb = process.env.DATABASE_URL;
-const tools = [readTool, listTool, editTool];
+const tools = [readTool, listTool, editTool, grepTool];
 const marker = "MIRA-078-FIXTURE";
 beforeEach(() => {
   root = createTimestampedTestArtifactPath("durable", "governance");
@@ -1314,4 +1315,21 @@ test("chat transport persists and replays native length outcome and partial text
     started.stream.destroy();await started.settled.catch(()=>{});
     if(prior===undefined)delete process.env.MIRA_AGENT_RUNTIME;else process.env.MIRA_AGENT_RUNTIME=prior;
   }
+},20000);
+
+
+test("Child corrects a real grep directory argument error, then returns evidence to Main",async()=>{
+  fs.writeFileSync(path.join(root,"pelican-bike.svg"),"<svg><!-- fixture --></svg>");
+  const f=await fixture(exposure(["grep","read"],["grep","read"]),[
+    turn(call("parent-grep","delegate_task",{goal:"Inspect the SVG comment",acceptanceCriteria:["Return actual matching text"]})),
+    ctx=>{expect(JSON.stringify(ctx.messages)).toContain("fixture --");return fauxAssistantMessage("SVG comment checked.");}
+  ],[
+    turn(call("bad-dir","grep",{pattern:"<!--",path:"pelican-bike.svg",literal:true})),
+    ctx=>{expect(JSON.stringify(ctx.messages)).toContain("cwd must be an existing workspace directory");return turn(call("fixed-dir","grep",{pattern:"<!--",path:".",include:"pelican-bike.svg",literal:true}));},
+    ctx=>{expect(JSON.stringify(ctx.messages)).toContain("fixture --");return fauxAssistantMessage("Found SVG comment.");}
+  ],"start");
+  try{
+    const r=await f.handle.wait();expect(r.status).toBe("answered");expect(r.answer).toBe("SVG comment checked.");
+    expect(results(r.entries)[0]).toMatchObject({isError:false,details:{status:"returned",failedCalls:[expect.objectContaining({nativeCallId:"bad-dir"})],evidence:[expect.objectContaining({nativeCallId:"fixed-dir",toolId:"grep"})]}});
+  }finally{await f.handle.close();finishAgentRunControl(f.owner.id,f.lease.leaseId);}
 },20000);

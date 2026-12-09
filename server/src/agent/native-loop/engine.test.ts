@@ -7,7 +7,7 @@ import { clearHarnessInvocations } from "@/harness/invocations";
 import { readTool } from "@/tools/native/read.tool";
 import { editTool } from "@/tools/native/edit.tool";
 import { createTimestampedTestArtifactPath } from "@/test-support/artifacts";
-import { createAgentGoal } from "../nodes/goal-plan";
+import { createAgentGoal } from "../run-goal";
 import { createInitialAgentGraphState } from "../graph/state";
 import { executeGovernedNativeAction } from "./governed-action";
 import { runNativeLoop } from "./engine";

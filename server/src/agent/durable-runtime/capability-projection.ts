@@ -8,7 +8,7 @@ import { resolveToolRuntimeReadiness } from "@/harness/runtime-readiness";
 import { reconcileWenshuOfficeHarnessCapabilities } from "@/harness/wenshu-office-capability";
 import { resolveAgentEligibleExternalMcpCapabilities } from "@/mcp/external";
 import type { DurableHostContext } from "./host-context";
-import { resolveRequestedToolGroupHints } from "../nodes/requested-tool-groups";
+import { resolveRequestedToolGroupHints } from "../requested-tool-groups";
 import type { AgentToolExposureState } from "../types";
 
 /** Project the existing authority/readiness envelope, not a second disclosure

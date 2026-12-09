@@ -40,9 +40,15 @@ related:
 
 ### AGT-088 第二轮：原生宿主上下文与模型绑定解耦
 
-Main/Child 使用 `durable-runtime/host-context.ts` 的显式宿主请求事实，不再构造 LangGraph Annotation、CurrentTaskFrame 或保存 Planner 的下一步、迭代计数、旧 checkpoint。现行工具授权范围与兼容证据投影仍保留；Pi Tasks/Entries 持有实际执行状态。旧工具节点目前仅在单次调用内接收局部兼容参数，既有冻结 memo、审批 identity 和执行语义仍在第三轮待拆；不把旧节点适配视为最终架构。
+Main/Child 使用 `durable-runtime/host-context.ts` 的显式宿主请求事实，不再构造 LangGraph Annotation、CurrentTaskFrame 或保存 Planner 的下一步、迭代计数、旧 checkpoint。现行工具授权范围与兼容证据投影仍保留；Pi Tasks/Entries 持有实际执行状态。第三轮已经删除单次调用的旧节点适配；见下文。
 
 模型连接、有效参数、身份指纹统一从 `services/configured-pi-model.ts` 获取，不加载旧 Skill Agent 来解析模型。会话窗口沿用 `agent/configured-context-window.ts` 的既有截取规则，直接由 Durable 生成 Pi AI 1.8 历史消息；原生执行不再通过旧 Pi Core 消息类型转换。不改变模型参数默认值、权限/审批合同或原生持久化格式。
+
+### AGT-088 第三轮：原生工具调用脱离旧节点
+
+`durable-runtime/invocation.ts` 直接使用 Harness 执行与证据、参数验证和现有权限函数，`approval-gate.ts` 保留原生 ToolTask memo/signal 及精确授权关联。新冻结调用使用 native 身份，历史 planner 身份仅作为既有原生 memo 的编码读取。Main/Child 不再合成 Planner nextAction 或调用 Normalize/Policy/Tool/Evidence 节点。普通参数错误返回实际 ToolResult，不再经旧 terminal 失败分类终止 Run；确定性真实 Pi+grep 回归已验证 Child 错参、纠正、Main 完成。未新增重试器、预算或调度器。
+
+当前仍存在调用完成与工具实际错误结果的表达不一致风险：Harness completed 不等同工具成功，原生 ToolResult 应如实保留失败事实。现有治理拦截的自主性问题另行审议。旧引擎源码、依赖、旧测试和命令尚待第四轮清除；完整真实模型交付和包装验收尚未完成。具体巡检证据与剩余项记录于 AGT-088 #573。
 
 ### Durable 渐进式披露（AGT-098）
 

@@ -4,7 +4,7 @@
  * `*Node` 导出继续服务旧 LangGraph 和现有外部适配；
  * 语义命名导出供 Pi-loop 直接调用，避免把内部职责继续绑定为图节点。
  */
-export { createAgentGoal } from "./goal-plan";
+export { createAgentGoal } from "../run-goal";
 export { getLatestUserQuestion } from "./shared";
 
 export { prepareContextNode as basePrepareContextNode } from "./prepare-context";

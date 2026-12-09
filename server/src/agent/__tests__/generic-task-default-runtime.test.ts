@@ -6,7 +6,7 @@ import {
   routeAfterPrepareContext,
 } from "../graph/routes.js";
 import type { AgentNodeState } from "../node-runtime.js";
-import { createAgentGoal } from "../nodes/goal-plan.js";
+import { createAgentGoal } from "../run-goal.js";
 import { createGenericTaskSubAgentNode } from "../nodes/generic-task-subagent.js";
 import { createPiAgentLoop, type PiAgentLoopNodes } from "../pi-loop/index.js";
 import type {

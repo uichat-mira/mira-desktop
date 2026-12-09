@@ -1573,7 +1573,7 @@ test("Durable cutover admission refuses an unsupported model before changing exi
 
 test("persisted unsettled native run fences ordinary and candidate POST before history mutation",async()=>{
   const {agentRunRepository}=await import("@/db/repositories/agent-run.repository");
-  const {createAgentGoal}=await import("@/agent/nodes/goal-plan");
+  const {createAgentGoal}=await import("@/agent/run-goal");
   const user=userRepository.create({username:"cutover-"+crypto.randomUUID(),passwordHash:"hash",role:"user",isActive:true});
   const thread=threadService.createThread({userId:user.id,title:"Unsettled native",agentEnabled:true});
   threadService.createMessage(thread.id,user.id,{id:"original-user-"+thread.id,role:"user",content:"Original request",parts:[{type:"text",text:"Original request"}]});
@@ -1684,7 +1684,7 @@ test("Durable alone admits local, paired and Cloud turns; context, workspace, hi
       let historicalRunId:string|undefined;
       let oldHistory=threadService.getMessages(thread.id,user.id);
       if(source==="cloud") {
-        const {createAgentGoal}=await import("@/agent/nodes/goal-plan");
+        const {createAgentGoal}=await import("@/agent/run-goal");
         const originalId=crypto.randomUUID(),answerId=crypto.randomUUID();
         threadService.createMessage(thread.id,user.id,{id:originalId,role:"user",content:"Old user message",parts:[{type:"text",text:"Old user message"}]});
         threadService.createMessage(thread.id,user.id,{id:answerId,parentId:originalId,role:"assistant",content:"Old answer",parts:[{type:"text",text:"Old answer"}],metadata:{agent:{status:"waiting_approval"}}});

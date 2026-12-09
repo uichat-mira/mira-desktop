@@ -12,7 +12,7 @@ import { createDurableHostContext, type DurableHostContext } from "./host-contex
 import type { Context } from "@earendil-works/chord/context";
 import { createInvocationInputHash } from "../approval-fingerprint";
 import type { GenericTaskSpec } from "../delegation/contract";
-import { createAgentGoal } from "../nodes/goal-plan";
+import { createAgentGoal } from "../run-goal";
 import { appendObservationEvidence } from "../evidence";
 import type { DurableBudget } from "./budget";
 import { type NativeSkillCatalog, verifySkillReads } from "./skill";

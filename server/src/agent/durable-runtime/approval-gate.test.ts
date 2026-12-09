@@ -26,7 +26,7 @@ import { threadService } from "@/services/thread.service";
 import { createTimestampedTestArtifactPath } from "@/test-support/artifacts";
 import { agentRunStore, configureAgentRunPersistence } from "../run-store";
 import { startAgentRunControlLease, finishAgentRunControl } from "../run-control";
-import { createAgentGoal } from "../nodes/goal-plan";
+import { createAgentGoal } from "../run-goal";
 import { openPreparedDurableMain } from "./candidate";
 import { openDurableCandidate } from "./session";
 import { ToolResultEntry } from "@earendil-works/pi-durable";

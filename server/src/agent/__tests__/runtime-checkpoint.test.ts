@@ -19,7 +19,7 @@ import {
   reconcileProgressiveResolutionState,
   resolveAndDiscloseCapability,
 } from "@/harness/progressive-resolution-state";
-import { createAgentGoal } from "../nodes/goal-plan";
+import { createAgentGoal } from "../run-goal";
 import type {
   AgentGraphInput,
   AgentGraphOutput,

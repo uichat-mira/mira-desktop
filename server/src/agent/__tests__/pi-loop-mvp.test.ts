@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { afterEach, test, vi } from "vitest";
 import { providerProxyService } from "@/services/provider-proxy.service/index";
 import type { NormalizedChatMessage } from "@/services/provider-proxy.message-protocol";
-import { createAgentGoal } from "../nodes/goal-plan";
+import { createAgentGoal } from "../run-goal";
 import { nextActionPlannerNode } from "../planner/node";
 import type { AgentNodeState } from "../node-runtime";
 import { DEFAULT_AGENT_MAX_ITERATIONS } from "../graph/state";

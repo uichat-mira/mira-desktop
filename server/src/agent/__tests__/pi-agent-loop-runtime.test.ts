@@ -5,7 +5,7 @@ import {
   registerTool,
 } from "@/harness/registry";
 import type { ToolImplementation } from "@/tools/core/definitions";
-import { createAgentGoal } from "../nodes/goal-plan";
+import { createAgentGoal } from "../run-goal";
 import {
   createPiAgentLoop,
   type PiAgentLoopNodes,

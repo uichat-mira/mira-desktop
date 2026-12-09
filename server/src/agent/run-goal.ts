@@ -1,7 +1,7 @@
 /**
  * 目标与计划：根据用户问题创建 Agent 目标和最小执行计划。
  */
-import type { AgentGoal } from "../types";
+import type { AgentGoal } from "./types";
 
 const normalizeGoalText = (text: string) => text.trim() || "Complete the user's request.";
 

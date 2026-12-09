@@ -15,7 +15,7 @@ import { clearHarnessInvocations } from "@/harness/invocations";
 import { editTool } from "@/tools/native/edit.tool";
 import { readTool } from "@/tools/native/read.tool";
 import { agentRunStore,configureAgentRunPersistence } from "../run-store";
-import { createAgentGoal } from "../nodes/goal-plan";
+import { createAgentGoal } from "../run-goal";
 import { agentGraph } from "../graph";
 import { resumeApprovedAgentRun } from "../resume";
 import { getAgentRuntimeCheckpoint } from "../runtime-checkpoint";

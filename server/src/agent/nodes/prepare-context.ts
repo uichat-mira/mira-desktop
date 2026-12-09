@@ -40,7 +40,7 @@ import type { AgentNodeState, EmitAgentExecutionNode } from "../node-runtime";
 import { matchToolCandidatesByEmbedding } from "../intent/embedding-capability-matcher";
 import type { AgentRequestedToolGroupHint } from "../types";
 import { getLatestUserQuestion } from "./shared";
-import { resolveRequestedToolGroupHints } from "./requested-tool-groups";
+import { resolveRequestedToolGroupHints } from "../requested-tool-groups";
 
 const buildToolGroupBiasedQuery = (
   query: string,
