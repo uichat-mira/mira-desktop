@@ -506,7 +506,7 @@ export const registerProxyProviderChatRoutes = async (
             : resolveThreadAgentEnabled(threadId, authUser?.id);
         // The Host selects the candidate for every authenticated Agent turn,
         // independently of the client. Ordinary non-Agent chat stays direct.
-        const candidate=durableChatEnabled()&&agentEnabled;
+        const candidate=agentEnabled&&durableChatEnabled();
         if(candidate&&(!thread||!authUser||!threadId))
           throw badRequest("Durable Agent chat requires an authenticated owned thread");
         if(threadId&&authUser&&hasActiveDurableChat(threadId,authUser.id))throw badRequest("An unsettled Durable run owns this thread; resolve the existing run before sending a new turn");
