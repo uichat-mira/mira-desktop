@@ -90,32 +90,6 @@ execFileSync(stagedNode, ["-e", probe], {
 });
 console.log("Staged server native runtime smoke passed.");
 
-// Prove native ESM resolution with the staged Node, not the workspace loader.
-// A fresh manifest also exercises the public Pi Skill APIs (no model or tools).
-const esmProbe = String.raw`
-import assert from "node:assert/strict";
-import fs from "node:fs";
-import path from "node:path";
-import { fileURLToPath } from "node:url";
-const url = import.meta.resolve("@ui-chat-mira/pi-coding-runtime");
-const expected = path.join(process.cwd(), "node_modules", "@ui-chat-mira", "pi-coding-runtime", "index.js");
-assert.equal(fs.realpathSync(fileURLToPath(url)), fs.realpathSync(expected));
-const {parseFrontmatter, loadSkills, formatSkillsForPrompt} = await import(url);
-const file = process.argv[1];
-const raw = fs.readFileSync(file, "utf8");
-const {frontmatter} = parseFrontmatter(raw);
-assert.equal(frontmatter.name, "packaged-runtime-smoke");
-assert.match(frontmatter.description, /native package/);
-const {skills, diagnostics} = loadSkills({
-  cwd: path.dirname(file), agentDir: path.dirname(file), skillPaths: [file], includeDefaults: false,
-});
-assert.equal(diagnostics.length, 0);
-assert.equal(skills.length, 1);
-assert.equal(skills[0].name, "packaged-runtime-smoke");
-assert.match(formatSkillsForPrompt(skills), /packaged-runtime-smoke/);
-console.log("Staged native Pi Skill API smoke passed.");
-`;
-
 const fixtures = path.join(projectRoot, ".test-artifact", "staged-server-runtime");
 fs.mkdirSync(fixtures, {recursive: true});
 const fixture = fs.mkdtempSync(path.join(fixtures, "smoke-"));
@@ -127,7 +101,12 @@ const dirs = Object.fromEntries(["home", "data", "logs", "workspace", "attachmen
 const skillDir = path.join(dirs.skills, "packaged-runtime-smoke");
 fs.mkdirSync(skillDir);
 const skillFile = path.join(skillDir, "SKILL.md");
-fs.writeFileSync(skillFile, "---\nname: packaged-runtime-smoke\ndescription: Verify native package loading.\n---\nRead-only smoke fixture.\n");
+const skillManifest = "---\nname: packaged-runtime-smoke\ndescription: >-\n  Verify standard\n  package loading.\nmetadata:\n  displayName: Packaged Runtime Smoke\n---\nRead-only smoke fixture.\n";
+fs.writeFileSync(skillFile, skillManifest);
+const invalidSkillDir = path.join(dirs.skills, "invalid-runtime-smoke");
+fs.mkdirSync(invalidSkillDir);
+fs.writeFileSync(path.join(invalidSkillDir, "SKILL.md"),
+  "---\nname: invalid-runtime-smoke\ndescription: valid\ndescription: duplicate key\n---\nNever expose this.\n");
 const nonce = randomUUID();
 const password = randomUUID();
 const pipe = process.platform === "win32" ? "\\\\.\\pipe\\mira-stage-" + nonce : path.join(process.platform === "darwin" ? "/tmp" : os.tmpdir(), "mira-stage-" + nonce.slice(0, 12) + ".sock");
@@ -177,9 +156,6 @@ const request = (route, method = "GET", body, token) => new Promise((resolve, re
   req.on("error", reject);
   req.end(data ?? undefined);
 });
-execFileSync(stagedNode, ["--input-type=module", "-e", esmProbe, skillFile], {
-  cwd: serverRoot, env, stdio: "inherit", windowsHide: true, timeout: 30000,
-});
 const logPath = path.join(fixture, "backend.log");
 const logFd = fs.openSync(logPath, "w");
 const child = spawn(stagedNode, [stagedServerEntry], {
@@ -209,8 +185,15 @@ try {
   assert.ok(login.body.data?.token, "Staged login did not issue a token");
   const catalog = await request("/skills/catalog", "GET", undefined, login.body.data.token);
   assert.equal(catalog.status, 200, "Staged Skill catalog failed");
-  assert.ok(catalog.body.data?.skills?.some(skill => skill.id === "packaged-runtime-smoke"),
-    "Staged Skill catalog did not discover the real native manifest");
+  const skill = catalog.body.data?.skills?.find(skill => skill.id === "packaged-runtime-smoke");
+  assert.ok(skill, "Staged Skill catalog did not discover the standard manifest");
+  assert.equal(skill.description, "Verify standard package loading.");
+  assert.equal(skill.name, "Packaged Runtime Smoke");
+  assert.ok(!catalog.body.data.skills.some(skill => skill.id === "invalid-runtime-smoke"),
+    "Staged catalog exposed an invalid YAML manifest");
+  const resource = await request("/skills/packaged-runtime-smoke/files/SKILL.md", "GET", undefined, login.body.data.token);
+  assert.equal(resource.status, 200, "Staged standard Skill resource read failed");
+  assert.equal(resource.body.data?.content, skillManifest, "Staged Skill bytes changed");
   console.log("Staged backend HTTP 200 and authenticated Skill catalog smoke passed.");
 } catch (error) {
   console.error("Staged backend smoke log:", logPath);

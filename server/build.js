@@ -1,7 +1,5 @@
 import { build } from "esbuild";
-import { execFileSync, execSync } from "node:child_process";
-import { isDeepStrictEqual } from "node:util";
-import { parse as parseYaml } from "yaml";
+import { execFileSync } from "node:child_process";
 import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
@@ -14,7 +12,6 @@ const outputDir = path.join(projectRoot, ".artifacts", "server-bundle");
 const outputNodeModules = path.join(outputDir, "node_modules");
 const pnpmStore = path.join(projectRoot, "node_modules", ".pnpm");
 const pnpmVirtualNodeModules = path.join(pnpmStore, "node_modules");
-const piRuntimeName = "@ui-chat-mira/pi-coding-runtime";
 const targetPlatform = process.platform;
 const targetArch = process.arch;
 const nodePtyPrebuildName = `${targetPlatform}-${targetArch}`;
@@ -171,70 +168,6 @@ function copyPackageTree(packageName, copied = new Set()) {
   }
 }
 
-// The official Coding Agent exports only ESM. Keep its complete npm package
-// layout and use pnpm's hoisted installer to produce relocatable physical
-// directories (Electron/payload staging dereferences links).
-function stagePiCodingRuntime() {
-  const staging = path.join(projectRoot, ".artifacts", "pi-coding-runtime-install");
-  const workspacePath = "packages/pi-coding-runtime";
-  const source = path.join(projectRoot, workspacePath);
-  const focusedPackage = path.join(staging, workspacePath);
-  const rootLockPath = path.join(projectRoot, "pnpm-lock.yaml");
-  const focusedLockPath = path.join(staging, "pnpm-lock.yaml");
-  fs.rmSync(staging, { recursive: true, force: true });
-  fs.mkdirSync(focusedPackage, { recursive: true });
-  try {
-    fs.copyFileSync(rootLockPath, focusedLockPath);
-    fs.writeFileSync(path.join(staging, "package.json"), JSON.stringify({
-      private: true,
-      packageManager: readPackageJson(projectRoot).packageManager,
-    }));
-    fs.writeFileSync(path.join(staging, "pnpm-workspace.yaml"), "packages:\n  - packages/pi-coding-runtime\n");
-    for (const file of ["package.json", "index.js", "index.d.ts"]) {
-      fs.copyFileSync(path.join(source, file), path.join(focusedPackage, file));
-    }
-    // pnpm 9 deploy with node-linker=hoisted ignores the workspace lock.
-    // Prune a disposable copy via pnpm, then verify every tarball against
-    // the canonical workspace lock before installing the focused graph.
-    execSync("pnpm install --lockfile-only --prod --prefer-offline --no-frozen-lockfile --ignore-scripts", {
-      cwd: staging, stdio: "inherit",
-    });
-    const rootLock = parseYaml(fs.readFileSync(rootLockPath, "utf8"));
-    const focusedLock = parseYaml(fs.readFileSync(focusedLockPath, "utf8"));
-    for (const [name, entry] of Object.entries(focusedLock.packages ?? {})) {
-      if (!rootLock.packages?.[name] ||
-          !isDeepStrictEqual(rootLock.packages[name].resolution, entry.resolution)) {
-        throw new Error(`Pi Coding runtime dependency not pinned by workspace lock: ${name}`);
-      }
-    }
-    execSync("pnpm install --prod --frozen-lockfile --prefer-offline --config.node-linker=hoisted --ignore-scripts", {
-      cwd: staging, stdio: "inherit",
-    });
-    const destination = path.join(outputNodeModules, piRuntimeName);
-    fs.mkdirSync(destination, { recursive: true });
-    for (const file of ["package.json", "index.js", "index.d.ts"]) {
-      fs.copyFileSync(path.join(focusedPackage, file), path.join(destination, file));
-    }
-    const dependencyRoot = path.join(staging, "node_modules");
-    // CLI bin shims and pnpm metadata are not runtime modules. All remaining
-    // packages must be physical directories, so relocation works on Windows.
-    const isRuntimeFile = (file) => {
-      const name = path.basename(file);
-      if (name === ".bin" || name === ".pnpm" || name === ".modules.yaml" || name === ".pnpm-workspace-state-v1.json") return false;
-      if (fs.lstatSync(file).isSymbolicLink()) {
-        throw new Error(`Unexpected symbolic link in hoisted Pi runtime: ${file}`);
-      }
-      return true;
-    };
-    fs.cpSync(dependencyRoot, path.join(destination, "node_modules"), {
-      recursive: true, filter: isRuntimeFile,
-    });
-    console.log("Staged native Pi Coding Agent ESM runtime");
-  } finally {
-    fs.rmSync(staging, { recursive: true, force: true });
-  }
-}
-
 function pruneNodePtyRuntime() {
   const packageRoot = path.join(outputNodeModules, "node-pty");
   const prebuildsRoot = path.join(packageRoot, "prebuilds");
@@ -272,7 +205,6 @@ function writeBackendPackageJson() {
     private: true,
     type: "commonjs",
     dependencies: {
-      [piRuntimeName]: serverPackage.dependencies[piRuntimeName],
       "better-sqlite3": serverPackage.dependencies["better-sqlite3"],
       jsdom: serverPackage.dependencies.jsdom,
       "playwright-core": serverPackage.dependencies["playwright-core"],
@@ -308,7 +240,6 @@ build({
   outfile: path.join(outputDir, "server.cjs"),
   absWorkingDir: __dirname,
   external: [
-    piRuntimeName,
     "better-sqlite3",
     "jsdom",
     "playwright-core",
@@ -319,7 +250,6 @@ build({
 })
   .then(() => {
     console.log("Server bundle completed, copying native modules...");
-    stagePiCodingRuntime();
     copyPackage("better-sqlite3");
     copyPackageTree("jsdom");
     copyPackage("playwright-core");

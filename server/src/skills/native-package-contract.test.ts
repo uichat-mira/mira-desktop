@@ -1,7 +1,7 @@
 import fs from "node:fs/promises";
 import path from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
-import { parseFrontmatter } from "@ui-chat-mira/pi-coding-runtime";
+import { parseFrontmatter } from "./standard-manifest";
 import { discoverNativeSkills } from "@/agent/durable-runtime/skill";
 import { createTimestampedTestArtifactPath } from "@/test-support/artifacts";
 import { getSkillCatalogDetail, listSkillCatalogSummaries } from "./catalog";
@@ -34,7 +34,7 @@ afterEach(async () => {
 });
 
 describe("AGT-091.2-A installed package contract", () => {
-  it("discovers the five ordinary packages through Pi and reads their actual resources", async () => {
+  it("discovers the five ordinary packages through the standard catalog and reads their actual resources", async () => {
     const native = await discoverNativeSkills("");
     const managed = await listSkillCatalogSummaries();
     for (const id of ordinary) {
@@ -100,6 +100,34 @@ describe("AGT-091.2-A installed package contract", () => {
     await expect(discoverNativeSkills("/skill:standard-example")).rejects.toThrow("unavailable");
     await setUserSkillEnabled(installed.id, true);
     expect((await discoverNativeSkills("/skill:standard-example")).scope.has(installed.id)).toBe(true);
+  });
+
+  it("rejects malformed standard imports and keeps invalid installed manifests out of both catalogs", async () => {
+    const invalid = [
+      "---\nname: invalid-example\ndescription: a\ndescription: b\n---\nBody",
+      "---\nname: invalid-example\ndescription: a\ndisable-model-invocation: 'true'\n---\nBody",
+      "---\nname: invalid-example\n---\nBody",
+      "---\ndescription: missing name\n---\nBody",
+    ];
+    for (const raw of invalid) {
+      await expect(importMarkdownSkill({fileName: "SKILL.md", content: raw})).rejects.toThrow();
+    }
+    const folder = path.join(root, "invalid-example");
+    await fs.mkdir(folder);
+    await fs.writeFile(path.join(folder, "SKILL.md"), invalid[0]);
+    expect((await new SkillScanner().scan()).some(s => s.id === "invalid-example")).toBe(false);
+    expect((await discoverNativeSkills("")).scope.has("invalid-example")).toBe(false);
+    await expect(discoverNativeSkills("/skill:invalid-example")).rejects.toThrow("unavailable");
+    await expect(updateUserSkill(path.join(folder, "SKILL.md"), {name: "Should not repair implicitly"})).rejects.toThrow();
+  });
+
+  it("preserves standard identity and rejects duplicate imports", async () => {
+    const raw = "---\nname: unique-example\ndescription: A standard package\nmetadata:\n  id: other-identity\n---\nBody";
+    const installed = await importMarkdownSkill({fileName: "SKILL.md", content: raw});
+    expect(installed.id).toBe("unique-example");
+    await expect(importMarkdownSkill({fileName: "SKILL.md", content: raw})).rejects.toThrow("identity");
+    expect((await new SkillScanner().scan()).some(s => s.id === "other-identity")).toBe(false);
+    expect((await discoverNativeSkills("")).scope.has("unique-example")).toBe(true);
   });
 
   it("blocks retired and suspended identities even when old installed copies exist", async () => {

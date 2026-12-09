@@ -12,7 +12,6 @@ const packagePaths = [
   path.join(rootDir, "desktop", "package.json"),
   path.join(rootDir, "server", "package.json"),
   path.join(rootDir, "packages", "core", "package.json"),
-  path.join(rootDir, "packages", "pi-coding-runtime", "package.json"),
   path.join(rootDir, "mira-clipper-ext", "package.json"),
 ];
 const extensionManifestPath = path.join(

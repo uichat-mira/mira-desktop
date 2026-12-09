@@ -1,3 +1,4 @@
+import { parseFrontmatter, isStandardManifest, validateSkillSummary, projectSkillMetadata } from "./standard-manifest.js";
 import { isUnavailableSkillId } from "./availability.js";
 import { createHash, randomUUID } from "node:crypto";
 import type { Dirent } from "node:fs";
@@ -13,41 +14,13 @@ const SEMVER_PATTERN = /^\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?(?:\+[0-9A-Za-z.-]+)?$
 
 type SkillVisibility = "public" | "internal" | "private" | "hidden";
 
-const stripQuotes = (value: string) => {
-  const trimmed = value.trim();
-  if (
-    (trimmed.startsWith('"') && trimmed.endsWith('"')) ||
-    (trimmed.startsWith("'") && trimmed.endsWith("'"))
-  ) {
-    return trimmed.slice(1, -1);
-  }
-  return trimmed;
-};
-
 const parseMarkdown = (raw: string) => {
-  const normalized = raw.replace(/^\uFEFF/, "").replace(/\r\n/g, "\n");
-  const lines = normalized.split("\n");
-  const metadata: Record<string, string> = {};
-  let bodyStart = 0;
-
-  if (lines[0]?.trim() === "---") {
-    const closingIndex = lines.findIndex((line, index) => index > 0 && line.trim() === "---");
-    if (closingIndex > 0) {
-      for (const line of lines.slice(1, closingIndex)) {
-        const separator = line.indexOf(":");
-        if (separator <= 0) continue;
-        const key = line.slice(0, separator).trim();
-        const value = line.slice(separator + 1).trim();
-        if (key && value) metadata[key] = stripQuotes(value);
-      }
-      bodyStart = closingIndex + 1;
-    }
-  }
-
-  return {
-    metadata,
-    body: lines.slice(bodyStart).join("\n").trim(),
-  };
+  const {frontmatter, body} = parseFrontmatter(raw);
+  const standard = isStandardManifest(frontmatter);
+  if (standard) validateSkillSummary(frontmatter);
+  const metadata = projectSkillMetadata(frontmatter);
+  if (standard) delete metadata.id; // Nested metadata cannot choose package identity.
+  return {metadata, body, standard, frontmatter};
 };
 
 const deriveTitle = (body: string, fileName: string) => {
@@ -244,24 +217,8 @@ export const importMarkdownSkill = async (input: {
     throw new Error(`Markdown Skill exceeds ${MAX_IMPORTED_SKILL_BYTES / 1024} KB limit`);
   }
 
-  const { parseFrontmatter } = await import("@ui-chat-mira/pi-coding-runtime");
   const parsed = parseMarkdown(input.content);
-  let standard = false;
-  try {
-    const { frontmatter } = parseFrontmatter(input.content);
-    if (typeof frontmatter.name === "string" && typeof frontmatter.description === "string"
-        && /^[a-z0-9]+(?:-[a-z0-9]+)*$/.test(frontmatter.name)
-        && frontmatter.name.length <= 64 && frontmatter.description.trim()
-        && frontmatter.description.length <= 1024 && frontmatter.id === undefined) {
-      const metadata = frontmatter.metadata && typeof frontmatter.metadata === "object" ? frontmatter.metadata : {};
-      parsed.metadata = Object.fromEntries(Object.entries({ ...metadata, ...frontmatter })
-        .filter(([, value]) => typeof value === "string" || typeof value === "boolean" || typeof value === "number")
-        .map(([key, value]) => [key, String(value)]));
-      standard = true;
-    }
-  } catch {
-    // Plain/legacy Markdown follows the existing explicit import conversion.
-  }
+  const standard = parsed.standard;
   const fallbackTitle = deriveTitle(parsed.body, input.fileName);
   const name = String(parsed.metadata.displayName || parsed.metadata.title || (standard ? parsed.metadata.name : fallbackTitle)).trim();
   if (!name) throw new Error("Skill display name is required");
@@ -339,21 +296,9 @@ export const updateUserSkill = async (
 ): Promise<ImportedMarkdownSkill> => {
   const resolvedEntry = requireUserSkillEntry(entry);
   const raw = await fs.readFile(resolvedEntry, "utf8");
-  const { parseFrontmatter } = await import("@ui-chat-mira/pi-coding-runtime");
   const parsed = parseMarkdown(raw);
-  let native: Record<string, unknown> | undefined;
-  try {
-    const { frontmatter } = parseFrontmatter(raw);
-    if (typeof frontmatter.name === "string" && typeof frontmatter.description === "string" && frontmatter.id === undefined) {
-      native = frontmatter;
-      const metadata = frontmatter.metadata && typeof frontmatter.metadata === "object" ? frontmatter.metadata : {};
-      parsed.metadata = Object.fromEntries(Object.entries({ ...metadata, ...frontmatter })
-        .filter(([, value]) => typeof value === "string" || typeof value === "boolean" || typeof value === "number")
-        .map(([key, value]) => [key, String(value)]));
-    }
-  } catch {
-    // Legacy Markdown remains editable by the compatibility conversion.
-  }
+  const native = parsed.standard ? parsed.frontmatter : undefined;
+  if (native) validateSkillSummary(native, path.basename(path.dirname(resolvedEntry)));
   const id = String(parsed.metadata.id || parsed.metadata.name || path.basename(path.dirname(resolvedEntry))).trim();
   if (isUnavailableSkillId(id)) throw new Error("Skill identity is unavailable");
   const currentName = String(parsed.metadata.displayName || parsed.metadata.title || deriveTitle(parsed.body, "SKILL.md")).trim();
@@ -383,6 +328,7 @@ export const updateUserSkill = async (
         "featured",
       ].includes(key),
   );
+  if (native) validateSkillSummary({...native, name: id, description}, id);
   const content = native
     ? ["---", ...Object.entries({
         ...native, name: id, description,

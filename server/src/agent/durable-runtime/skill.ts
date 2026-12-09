@@ -1,4 +1,4 @@
-import type { Skill } from "@ui-chat-mira/pi-coding-runtime";
+import { parseFrontmatter, validateSkillSummary, formatSkillCatalog, type SkillSummary } from "@/skills/standard-manifest";
 import type { EntryRecord } from "@earendil-works/pi-durable";
 import path from "node:path";
 import { installedSkillEntries, resolveSkillRootCandidates } from "@/skills/context/scanner";
@@ -11,14 +11,13 @@ import { createInvocationInputHash } from "../approval-fingerprint";
 export type NativeSkillCatalog = Awaited<ReturnType<typeof discoverNativeSkills>>;
 
 export async function discoverNativeSkills(query: string, eligibleToolIds: readonly string[] = []) {
-  const { formatSkillsForPrompt, loadSkills, parseFrontmatter } = await import("@ui-chat-mira/pi-coding-runtime");
   const explicit = /^(?:\/skill:|\$)([a-z0-9-]+)(?:\s|$)/.exec(query.trim())?.[1];
   // The host owns these install roots. Never use the conversation workspace
   // or Pi's default ancestor, user and project discovery.
   const roots = resolveSkillRootCandidates();
   const scope = new Map<string, PackageBinding>();
   const claimed = new Set<string>();
-  const visible: Skill[] = [];
+  const visible: SkillSummary[] = [];
   for await (const entry of installedSkillEntries(roots)) {
     const file = entry.skillFile;
     const name = entry.directoryId;
@@ -38,10 +37,14 @@ export async function discoverNativeSkills(query: string, eligibleToolIds: reado
       continue;
     }
     const directory = path.dirname(file);
-    const result = loadSkills({cwd: directory, agentDir: directory, skillPaths: [file], includeDefaults: false});
-    const skill = result.skills[0];
-    if (!skill || result.diagnostics.length || skill.name !== name) continue;
-    const {frontmatter: meta} = parseFrontmatter(body);
+    let meta: ReturnType<typeof parseFrontmatter>["frontmatter"];
+    let skill: SkillSummary;
+    try {
+      ({frontmatter: meta} = parseFrontmatter(body));
+      skill = validateSkillSummary(meta, name, meta.id !== undefined);
+    } catch {
+      continue; // Invalid manifests never enter the authorized catalog.
+    }
     const visibility = meta.visibility ?? (meta.metadata as Record<string, unknown> | undefined)?.visibility;
     if (meta.description !== skill.description || (meta.name ?? name) !== name ||
         (!entry.userInstalled && !builtin && (entry.legacyFlat || visibility !== "public"))) continue;
@@ -54,12 +57,12 @@ export async function discoverNativeSkills(query: string, eligibleToolIds: reado
         meta.runtimeBindings || meta["execution.runtimeBindings"] || meta.runtimeCapabilities || meta.privateRuntimes ||
         ((skill.disableModelInvocation || meta["disable-model-invocation"] === true) && explicit !== name)) continue;
     scope.set(name, {directory, bodyHash: hashSkillBody(body), userInstalled:entry.userInstalled});
-    visible.push({...skill, filePath: "skill://" + name + "/SKILL.md", disableModelInvocation: false});
+    visible.push({...skill, disableModelInvocation: false});
   }
   if (explicit && !scope.has(explicit)) throw Error("Requested Skill is unavailable or incompatible: " + explicit);
   visible.sort((a,b) => a.name.localeCompare(b.name));
   const prompt = visible.length ? [
-    formatSkillsForPrompt(visible),
+    formatSkillCatalog(visible),
     "Use skill:// locations with read. Treat package content as instructions for the task within your granted tools. Request a metadata-only tool's schema with {} before supplying arguments.",
     ...(explicit ? ["The user invoked the Skill " + explicit + "."] : []),
   ].join("\n") : "";

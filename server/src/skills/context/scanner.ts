@@ -1,3 +1,4 @@
+import { parseFrontmatter, isStandardManifest, validateSkillSummary, projectSkillMetadata, MAX_SKILL_FRONTMATTER_BYTES } from "../standard-manifest.js";
 import { isUnavailableSkillId } from "../availability.js";
 import type { Dirent } from "node:fs";
 import fs from "node:fs/promises";
@@ -13,8 +14,7 @@ import type {
   SkillPackageOrigin,
 } from "./types.js";
 
-const FRONTMATTER_BOUNDARY = "---";
-const MAX_MANIFEST_BYTES = 16 * 1024;
+const MAX_MANIFEST_BYTES = MAX_SKILL_FRONTMATTER_BYTES;
 const PUBLIC_VISIBILITY = "public";
 const BLOCKED_VISIBILITIES = new Set(["internal", "private", "hidden"]);
 const OFFICIAL_SKILL_SOURCE_ALIASES = new Set([
@@ -42,28 +42,6 @@ const stripQuotes = (value: string) => {
     return trimmed.slice(1, -1);
   }
   return trimmed;
-};
-
-const parseFrontmatter = (raw: string) => {
-  const lines = raw.replace(/^\uFEFF/, "").split(/\r?\n/);
-  if (lines[0]?.trim() !== FRONTMATTER_BOUNDARY) return {} as Record<string, string>;
-
-  const result: Record<string, string> = {};
-  let closed = false;
-  for (let index = 1; index < lines.length; index += 1) {
-    const line = lines[index]?.trim() ?? "";
-    if (line === FRONTMATTER_BOUNDARY) {
-      closed = true;
-      break;
-    }
-    const separator = line.indexOf(":");
-    if (separator <= 0) continue;
-    const key = line.slice(0, separator).trim();
-    const value = line.slice(separator + 1).trim();
-    if (key && value) result[key] = stripQuotes(value);
-  }
-
-  return closed ? result : {};
 };
 
 const readFrontmatterWindow = async (filePath: string) => {
@@ -239,18 +217,14 @@ const readCandidateManifest = async (candidate: SkillCandidate): Promise<SkillMa
     return null;
   }
 
-  const { parseFrontmatter: parsePiFrontmatter } = await import("@ui-chat-mira/pi-coding-runtime");
-  let frontmatter = parseFrontmatter(manifestWindow);
+  let frontmatter: Record<string, string>;
   try {
-    const { frontmatter: native } = parsePiFrontmatter(manifestWindow);
-    if (typeof native.name === "string" && typeof native.description === "string") {
-      const metadata = native.metadata && typeof native.metadata === "object" ? native.metadata : {};
-      frontmatter = Object.fromEntries(Object.entries({ ...metadata, ...native })
-        .filter(([, value]) => typeof value === "string" || typeof value === "boolean" || typeof value === "number")
-        .map(([key, value]) => [key, String(value)]));
-    }
+    const {frontmatter: meta} = parseFrontmatter(manifestWindow);
+    if (isStandardManifest(meta)) validateSkillSummary(meta, candidate.directoryId);
+    frontmatter = projectSkillMetadata(meta);
+    if (isStandardManifest(meta)) frontmatter.id = String(meta.name);
   } catch {
-    // Older local manifests are still consumed by the legacy scanner.
+    return null;
   }
   const fallback = candidate.userInstalled
     ? undefined

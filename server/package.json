@@ -47,7 +47,6 @@
     "@orama/tokenizers": "^3.1.18",
     "@ui-chat-mira/atlas": "workspace:^",
     "@ui-chat-mira/core": "workspace:^",
-    "@ui-chat-mira/pi-coding-runtime": "workspace:^",
     "@wecom/aibot-node-sdk": "^1.0.7",
     "adm-zip": "^0.5.17",
     "ai": "^7.0.16",
@@ -80,6 +79,7 @@
     "turndown": "^7.2.4",
     "write-file-atomic": "^7.0.1",
     "xlsx": "^0.18.5",
+    "yaml": "2.9.0",
     "zod": "^3.23.8"
   },
   "devDependencies": {
