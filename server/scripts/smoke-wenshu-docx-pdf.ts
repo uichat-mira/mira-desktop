@@ -1,13 +1,13 @@
-/** Disposable domain-runtime smoke, NOT native Agent exposure/acceptance.
- * Uses the existing private binding with exact fixture approvals.
- */
+/** Disposable Office runtime smoke through current Harness exact-input approval. */
 import assert from "node:assert/strict";
 import fs from "node:fs";
 import path from "node:path";
 import { createHash } from "node:crypto";
 import AdmZip from "adm-zip";
 import { createInvocationInputHash } from "../src/agent/approval-fingerprint";
-import { createPrivateWenShuRuntimeToolBinding } from "../src/skills/agent/tool-adapters";
+import { executeHarnessInvocation } from "../src/harness/invocations";
+import { createHarnessEnvironmentSnapshot } from "../src/harness/environment";
+import { reconcileWenshuOfficeHarnessCapabilities } from "../src/harness/wenshu-office-capability";
 import { createTimestampedTestArtifactPath } from "../src/test-support/artifacts";
 import { getWenshuCapabilityPackStatus } from "../src/microapps/office-suite/capability-pack";
 
@@ -16,25 +16,23 @@ async function main() {
   assert.ok(pack.installed, "Managed Python pack must already be installed");
   const workspace = createTimestampedTestArtifactPath("workspace", "wenshu-docx-pdf");
   fs.mkdirSync(workspace, { recursive: true });
+  process.env.MIRA_SKILLS_ROOT=path.resolve("src/skills");
+  reconcileWenshuOfficeHarnessCapabilities();
+  const environment=createHarnessEnvironmentSnapshot({workspace:{rootPath:workspace,source:"managed"}});
   const hash = (name: string) => createHash("sha256").update(fs.readFileSync(path.join(workspace, name))).digest("hex");
   const evidence: Record<string, unknown> = {};
   const call = async (runtimeId: "office_document" | "office_pdf", args: Record<string, unknown>, approved = true) => {
-    const id = runtimeId === "office_document" ? "docx" : "pdf";
-    const binding = createPrivateWenShuRuntimeToolBinding({
-      runtimeId, execution: { goal: "Disposable domain smoke", workspaceRoot: workspace,
-        skillContext: { instruction: "", resources: [], disclosedResources: [], primary: { id, name: id, version: "1", body: "" } },
-        approvedInvocations: approved ? [{ toolId: runtimeId, inputHash: createInvocationInputHash(args), input: args }] : [],
-      },
-    });
-    const result = await binding.execute(args);
+    const result=await executeHarnessInvocation({toolId:runtimeId,args,environment,
+      approvedInvocations:approved?[{toolId:runtimeId,inputHash:createInvocationInputHash(args)}]:[]});
+    assert.equal(result.status,approved||args.operation==="extract_text"||args.operation==="meta_get"?"completed":"awaiting_approval",JSON.stringify(result.error??result.result));
     evidence[runtimeId + ":" + args.operation + ":" + (args.outputPath ?? args.inputPath ?? "")] = {
-      requirement: result.requirement?.kind, artifactCount: result.artifacts?.length, result: result.result,
+      status: result.status, artifactCount: result.artifacts?.length, result: result.result,
     };
     return result;
   };
   const doc = { operation: "create", outputPath: "source.docx", title: "Contract review",
     paragraphs: [{ text: "Original payment clause", style: "body" }] };
-  assert.equal((await call("office_document", doc, false)).requirement?.kind, "approval");
+  assert.equal((await call("office_document", doc, false)).status, "awaiting_approval");
   assert.ok(!fs.existsSync(path.join(workspace, "source.docx")));
   await call("office_document", doc);
   const beforeDoc = hash("source.docx");
@@ -51,7 +49,7 @@ async function main() {
       { type: "table", rows: [["Item", "Status"], ["Contract", "Ready"]] },
       { type: "pageBreak" }, { type: "heading1", text: "Second section" }, { type: "paragraph", text: "Verification marker BETA-0912" }] };
   const pdf = { operation: "create", outputPath: "report.pdf", spec };
-  assert.equal((await call("office_pdf", pdf, false)).requirement?.kind, "approval");
+  assert.equal((await call("office_pdf", pdf, false)).status, "awaiting_approval");
   assert.ok(!fs.existsSync(path.join(workspace, "report.pdf")));
   await call("office_pdf", pdf);
   const originalPdf = hash("report.pdf");

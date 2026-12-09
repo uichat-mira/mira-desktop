@@ -1,8 +1,9 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { createToolExecutionEvidenceSummary } from "@/agent/evidence.js";
-import { attachHarnessLlmContentToExecution } from "@/agent/nodes/harness-tool-result.js";
-import type { AgentToolExecutionResult } from "@/agent/types.js";
+import { freezeNativeCall,invokeFrozenNativeCall } from "@/agent/durable-runtime/invocation";
+import { createDurableHostContext } from "@/agent/durable-runtime/host-context";
+import { createAgentGoal } from "@/agent/run-goal";
 import { computerUseRepository } from "@/db/repositories/computer-use/repository.js";
 import {
   clearHarnessInvocations,
@@ -206,18 +207,10 @@ describe("Attached Browser Harness tools", () => {
       ]),
     );
 
-    const execution: AgentToolExecutionResult = {
-      toolId: "browser_attached_look",
-      args: { mode: "snapshot" },
-      invocationId: invocation.id,
-      status: "failed",
-      failureKind: "recoverable",
-      failureCode: invocation.error?.failureCode,
-      errorMessage: invocation.error?.message,
-      startedAt: invocation.startedAt!,
-      finishedAt: invocation.finishedAt!,
-    };
-    const enriched = attachHarnessLlmContentToExecution(execution)!;
+    const state=createDurableHostContext({runId:"fixture",threadId:"fixture",userId:trustedUserId,goal:createAgentGoal("Observe the page"),messages:[]});
+    const native=await invokeFrozenNativeCall(state,freezeNativeCall("browser_attached_look",{mode:"snapshot"}),false);
+    expect(native.status).toBe("failed");
+    const enriched=state.evidence!.toolExecutions[0];
     expect(enriched.invocationError).toEqual({
       code: "STALE_ELEMENT_REF",
       message: "The element ref is stale.",

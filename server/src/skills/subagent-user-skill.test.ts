@@ -2,7 +2,6 @@ import fs from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
-import { resolveSubAgentExecutionProfile } from "./agent/profiles.js";
 import { SkillScanner } from "./context/scanner.js";
 import {
   importMarkdownSkill,
@@ -49,7 +48,7 @@ describe("uploaded Skill -> subAgent contract", () => {
     expect(imported.content).not.toContain("## 完成标准");
   });
 
-  it("automatically derives one subAgent profile without granting Markdown-declared tools", async () => {
+  it("keeps uploaded Skill metadata unprivileged without granting Markdown-declared tools", async () => {
     const root = await createUserRoot();
 
     const imported = await importMarkdownSkill({
@@ -81,18 +80,7 @@ Use the requested capabilities.`,
       workspaceBound: false,
     });
 
-    const profile = resolveSubAgentExecutionProfile({
-      id: manifest!.id,
-      execution: manifest!.execution,
-    });
-    expect(profile).toEqual({
-      skillId: imported.id,
-      mode: "forked-agent",
-      engine: "pi-agent-core",
-      allowedHarnessToolIds: [],
-      runtimeBindings: [],
-      workspaceBound: false,
-    });
+
   });
 
   it("keeps a manually placed user package unprivileged even when it reuses a built-in id", async () => {

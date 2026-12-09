@@ -5,7 +5,7 @@ import { getLoggerConfig } from "@/logger";
 import { sendRouteError } from "@/utils/route-errors";
 import agentRoute from "../routes";
 import { agentRunStore } from "../run-store";
-import { createAgentGoal } from "../nodes/index";
+import { createAgentGoal } from "../run-goal";
 
 const requireAuthMock = vi.hoisted(() =>
   vi.fn(async (request: { authUser?: unknown }) => {

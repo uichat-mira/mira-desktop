@@ -72,11 +72,14 @@ export async function invokeFrozenNativeCall(state:DurableHostContext,call:Froze
     ? getHarnessLlmContentText(invocation.llmContent)||"Tool returned an error outcome."
     : invocation.error?.message??invocation.approval?.reason??"Tool execution did not complete.";
   const finishedAt=invocation.finishedAt??new Date().toISOString();
+  const error=invocation.error;
+  const invocationError=error&&typeof error.code==="string"&&typeof error.retryable==="boolean"
+    ? {code:error.code,message:error.message,retryable:error.retryable,...(error.suggestedAction===undefined?{}:{suggestedAction:error.suggestedAction})}:undefined;
   const execution:AgentToolExecutionResult={
     toolCallId:call.id,toolId:call.toolId,inputHash:call.inputHash,invocationId:invocation.id,
     args:getToolImplementation(call.toolId)?.definition.source==="external"||call.toolId.startsWith("mcp:")?redactSensitiveValue(call.args) as Record<string,unknown>:call.args,
     status:completed?"completed":awaiting?"awaiting_approval":"failed",
-    ...(failureCode?{failureCode}:{}),...(errorMessage?{errorMessage}:{}),
+    ...(failureCode?{failureCode}:{}),...(errorMessage?{errorMessage}:{}),...(invocationError?{invocationError}:{}),
     ...(settled?{result:invocation.result,evidence:invocation.evidence}:{}),
     startedAt:invocation.startedAt??call.createdAt,finishedAt,
   };
