@@ -61,6 +61,7 @@ export const createAndRunAgent = async (
     assistantParentId?: string | null;
   },
 ) => {
+  if (input.knowledgeBaseId) throw new Error("Legacy knowledge-base execution has been retired");
   const workspaceRoot = input.workspaceRoot.trim();
   if (!workspaceRoot) {
     throw new Error("Agent workspace root is required");

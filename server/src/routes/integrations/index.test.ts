@@ -6,6 +6,7 @@ import { getLoggerConfig } from "@/logger";
 import { getSqlite, resetDatabaseClients } from "@/db/index.js";
 import { integrationCapabilitiesRepository } from "@/db/repositories/integration-capabilities.repository.js";
 import { integrationInstancesRepository } from "@/db/repositories/integration-instances.repository.js";
+import { integrationCapabilityMicroAppsRepository } from "@/db/repositories/integration-capability-micro-apps.repository.js";
 import { microAppsRepository } from "@/db/repositories/micro-apps.repository.js";
 import { wecomSettingsRepository } from "@/db/repositories/wecom-settings.repository.js";
 import { createTimestampedTestArtifactPath } from "@/test-support/artifacts.js";
@@ -47,6 +48,8 @@ describe("integrations route", () => {
     wecomSettingsRepository.initialize();
     integrationInstancesRepository.initialize();
     integrationCapabilitiesRepository.initialize();
+    microAppsRepository.initialize();
+    integrationCapabilityMicroAppsRepository.initialize();
     requireAuthMock.mockClear();
   });
 
@@ -289,6 +292,9 @@ describe("integrations route", () => {
       status: "idle",
     });
 
+    const startResponse = await app.inject({method:"POST",url:`/integrations/capabilities/${capability.id}/start`});
+    expect(startResponse.statusCode).toBe(400);
+    expect(startResponse.body).toContain("retired");
     const stopResponse = await app.inject({
       method: "POST",
       url: `/integrations/capabilities/${capability.id}/stop`,
@@ -303,7 +309,7 @@ describe("integrations route", () => {
     await app.close();
   });
 
-  it("lists knowledge_query microapps after repository backfills stale definitions", async () => {
+  it("does not expose historical knowledge_query definitions", async () => {
     const sqlite = getSqlite();
     sqlite.exec(`
       CREATE TABLE IF NOT EXISTS micro_app_definitions (
@@ -359,14 +365,8 @@ describe("integrations route", () => {
       (response.json() as {
         data: { microApps: Array<{ id: string; supportedAccessPoints: string[] }> };
       }).data.microApps,
-    ).toEqual(
-      expect.arrayContaining([
-        expect.objectContaining({
-          id: "stale-knowledge-query",
-          supportedAccessPoints: ["wecom.smart_robot"],
-        }),
-      ]),
-    );
+    ).toEqual([]);
+    expect(sqlite.prepare("SELECT id FROM micro_app_definitions WHERE id=?").get("stale-knowledge-query")).toBeTruthy();
 
     await app.close();
   });

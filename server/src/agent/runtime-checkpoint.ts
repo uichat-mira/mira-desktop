@@ -9,7 +9,7 @@ import type {
   AgentWorkspaceOutputDeclaration,
   CurrentTaskFrame,
 } from "./types";
-import type { RetrievedChunk } from "@/services/rag-nodes";
+import type { RetrievedChunk } from "@/agent/legacy-retrieval-types";
 import type { ProgressiveResolutionState } from "@/harness/progressive-resolution-state";
 
 import type { NativeMainCheckpoint } from "./native-loop/checkpoint";

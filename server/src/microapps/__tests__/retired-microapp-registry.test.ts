@@ -29,7 +29,7 @@ describe("retired microapp registry", () => {
     const reopened = getSqlite();
     migrateRetiredDesktopData(reopened);
     expect(reopened.prepare("SELECT name FROM sqlite_master WHERE name IN ('mail_accounts','mail_folders','mail_messages')").all()).toEqual([]);
-    expect(microAppsRepository.getByType("knowledge_query")).not.toBeNull();
+    expect(microAppsRepository.getByType("knowledge_query")).toBeNull();
   });
 
   it("does not expose a persisted CodeGraph definition and removes it on upgrade", () => {
@@ -49,7 +49,7 @@ describe("retired microapp registry", () => {
     microAppsRepository.initialize();
     expect(microAppsRepository.list().some((item) => item.id === "legacy-news")).toBe(false);
     expect(microAppsRepository.getById("legacy-news")).toBeNull();
-    expect(microAppsRepository.getByType("knowledge_query")).not.toBeNull();
+    expect(microAppsRepository.getByType("knowledge_query")).toBeNull();
     expect(microAppRuntime.getDefinition("news_hub")).toBeNull();
     migrateRetiredDesktopData(db);
     expect(db.prepare("SELECT id FROM micro_app_definitions WHERE id = ?").get("legacy-news")).toBeUndefined();

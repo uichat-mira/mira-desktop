@@ -393,6 +393,7 @@ const prepareApprovedAgentRunResume = (
     throw new Error(`AgentRun missing runtime input: ${runId}`);
   }
 
+  if (runtimeInput.knowledgeBaseId) throw new Error("Legacy knowledge-base execution has been retired");
   const native=getAgentRuntimeCheckpoint(runtimeInput)?.nativeMain;
   if(Boolean(native)!==Boolean(options.nativeCandidate))throw Error("Approval resume requires its original runtime owner.");
   if(native){

@@ -3,8 +3,7 @@ import { requireAuth } from "@/db/auth.db.js";
 import { notionConnectionRepository, type NotionConnectionRecord } from "@/db/repositories/notion-connection.repository.js";
 import { notionAccessPointsRepository, type NotionAccessPointType } from "@/db/repositories/notion-access-points.repository.js";
 import { notionActivitiesRepository } from "@/db/repositories/notion-activities.repository.js";
-import { notionAppendBlocks, notionCreatePage, notionDatabase, notionPage, notionQueryDatabase, readNotionPageText } from "@/microapps/notion/client.js";
-import { knowledgeBaseService } from "@/services/knowledge-base.service.js";
+import { notionAppendBlocks, notionCreatePage, notionDatabase, notionPage, notionQueryDatabase } from "@/microapps/notion/client.js";
 import { previewNotionResource } from "@/microapps/notion/preview.js";
 import { badRequest, notFound, routeHandler } from "@/utils/route-errors.js";
 import { success } from "@/utils/index.js";
@@ -33,7 +32,6 @@ const capabilities = (connection: NotionConnectionRecord) => {
     { code: "search_read", label: "搜索与读取", status: connected ? "available" : "blocked", description: "连接成功后，可在已验证的页面范围内定位页面并读取内容。" },
     { code: "database_query", label: "数据库查询", status: !connected ? "blocked" : hasAction(["database"], "query") ? "available" : "reserved", description: "通过已验证的数据库接入点查询结构化记录。" },
     { code: "content_write", label: "内容写回", status: !connected ? "blocked" : hasAction(["database", "publish_target"], "append_content") || hasAction(["database", "publish_target"], "create_page") ? "available" : "reserved", description: "写入动作需要已验证的目标接入点和 Mira Policy 审批。" },
-    { code: "knowledge_sync", label: "同步到知识库", status: !connected ? "blocked" : hasAction(["page_scope"], "sync_to_knowledge_base") ? "available" : "reserved", description: "通过已验证的页面接入点，将内容写入指定知识库。" },
   ];
 };
 
@@ -185,22 +183,6 @@ const notionRoute: FastifyPluginAsync = async (app) => {
     return success({ accessPointId: point.id, action: body.action, result });
   }));
 
-  app.post<{ Body: { accessPointId: string; resourceIds?: string[]; knowledgeBaseId: string; approved: boolean } }>("/microapps/notion/capabilities/knowledge-sync", routeHandler("Failed to sync Notion content", async (request) => {
-    const body = request.body as { accessPointId: string; resourceIds?: string[]; knowledgeBaseId: string; approved: boolean };
-    if (!body.approved) throw badRequest("知识库同步必须经过确认");
-    const point = notionAccessPointsRepository.getById(body.accessPointId);
-    if (!point || point.type !== "page_scope" || !point.enabled || point.verificationStatus !== "verified" || !point.allowedActions.includes("sync_to_knowledge_base")) throw badRequest("页面接入点未验证或未允许知识库同步");
-    const connection = getActiveConnection();
-    const resourceIds = body.resourceIds?.length ? body.resourceIds : [point.resourceId];
-    const documents = [];
-    for (const resourceId of resourceIds) {
-      const page = await readNotionPageText(connection.token, resourceId);
-      if (!page.text.trim()) continue;
-      documents.push(await knowledgeBaseService.createDocument(body.knowledgeBaseId, { name: page.title || point.resourceTitle, fileExt: "md", contentText: page.text, sourceType: "sync", sourceLabel: `Notion: ${resourceId}` }));
-    }
-    notionActivitiesRepository.create({ action: "sync_to_knowledge_base", accessPointId: point.id, resourceId: point.resourceId, status: "completed", summary: `已同步 ${documents.length} 个知识库文档：${point.name}`, traceId: null });
-    return success({ accessPointId: point.id, syncedCount: documents.length, documents });
-  }));
 };
 
 export default notionRoute;

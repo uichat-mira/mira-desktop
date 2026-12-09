@@ -6,7 +6,7 @@ export type PlannerStructuredPlanPatch = {
 };
 
 export type PlannerStructuredDecisionEnvelope = {
-  type: "answer" | "retrieve" | "use_tool" | "activate_skill" | "ask_user" | "error";
+  type: "answer" | "use_tool" | "activate_skill" | "ask_user" | "error";
   reason: string;
   query: string | null;
   toolId: string | null;
@@ -133,7 +133,7 @@ export const buildPlannerStructuredOutputJsonSchema = (
   properties: {
     type: {
       type: "string",
-      enum: ["answer", "retrieve", "use_tool", "activate_skill", "ask_user", "error"],
+      enum: ["answer", "use_tool", "activate_skill", "ask_user", "error"],
     },
     reason: { type: "string" },
     query: nullableSchema({ type: "string" }),

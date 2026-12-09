@@ -413,7 +413,7 @@ describe("useCapabilities", () => {
 
     expect(result.current.selectedTool?.id).toBe("read");
     expect(result.current.readiness.state).toBe("unavailable");
-    expect(result.current.readiness.settingsPath).toBe("/settings/tools");
+    expect(result.current.readiness.settingsPath).toBe("/extensions/capabilities");
   });
 
   it("does not start an invocation when the Workspace prerequisite is unavailable", async () => {

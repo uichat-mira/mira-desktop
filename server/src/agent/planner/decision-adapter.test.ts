@@ -29,14 +29,6 @@ describe("Planner decision adapter", () => {
       }),
     },
     {
-      name: "retrieve",
-      output: JSON.stringify({
-        type: "retrieve",
-        query: "deployment process",
-        reason: "Repository evidence is required.",
-      }),
-    },
-    {
       name: "use_tool",
       output: JSON.stringify({
         type: "use_tool",
@@ -54,6 +46,15 @@ describe("Planner decision adapter", () => {
     assert.equal(adapted.diagnostics.parseErrorReason, null);
   });
 
+  test("rejects new retired retrieve decisions in both codecs", () => {
+    const value = { type: "retrieve", query: "old knowledge", reason: "retrieve" };
+    for (const input of [JSON.stringify(value), { kind: "native" as const, value }]) {
+      const adapted = adaptPlannerProviderOutput(input);
+      assert.equal(adapted.decision, null);
+      assert.match(adapted.diagnostics.parseErrorReason ?? "", /not a canonical action type/);
+    }
+  });
+
   test("keeps invalid provider output typed as no decision with codec diagnostics", () => {
     const adapted = adaptPlannerProviderOutput("not-json");
 
@@ -69,12 +70,12 @@ describe("Planner decision adapter", () => {
     const adapted = adaptPlannerProviderOutput({
       kind: "native",
       value: {
-        type: "retrieve",
-        reason: "Repository evidence is required.",
-        query: "README",
+        type: "ask_user",
+        reason: "Repository identity is required.",
+        query: null,
         toolId: null,
         args: null,
-        question: null,
+        question: "Which repository?",
         completionProof: [],
         unresolvedGaps: [],
         planPatch: { addItems: [], completeIds: [] },
@@ -84,9 +85,9 @@ describe("Planner decision adapter", () => {
     assert.equal(adapted.source, "native-structured");
     assert.equal(adapted.codec, "native-json-schema");
     assert.deepEqual(adapted.decision, {
-      type: "retrieve",
-      query: "README",
-      reason: "Repository evidence is required.",
+      type: "ask_user",
+      question: "Which repository?",
+      reason: "Repository identity is required.",
     });
     assert.equal(adapted.diagnostics.parseErrorReason, null);
   });

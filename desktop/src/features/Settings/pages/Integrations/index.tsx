@@ -27,7 +27,6 @@ import { Button } from "@/shared/ui/Button";
 import { Select, Skeleton, TextArea, TextInput } from "@/shared/ui";
 import { message } from "@/shared/ui/Message";
 import { ApiError } from "@/shared/lib/request";
-import { listKnowledgeBases, type KnowledgeBaseSummary } from "@/shared/api/knowledgeBase";
 import {
   getIntegrationCapabilityMicroAppBinding,
   getIntegrationCapabilityStatus,
@@ -169,7 +168,6 @@ export default function IntegrationsSettings() {
   const [capabilityBindings, setCapabilityBindings] = useState<
     Record<string, IntegrationCapabilityMicroAppBindingRecord | null>
   >({});
-  const [knowledgeBases, setKnowledgeBases] = useState<KnowledgeBaseSummary[]>([]);
   const [statuses, setStatuses] = useState<Record<string, IntegrationCapabilityStatus | null>>({});
   const [drawerOpen, setDrawerOpen] = useState(false);
   const [guideOpen, setGuideOpen] = useState(false);
@@ -272,9 +270,8 @@ export default function IntegrationsSettings() {
   const load = async () => {
     setLoading(true);
     try {
-      const [instanceResult, kbResult, microAppResult] = await Promise.all([
+      const [instanceResult, microAppResult] = await Promise.all([
         getIntegrationInstances({ provider: "wecom", includeCapabilities: true }),
-        listKnowledgeBases(),
         getIntegrationMicroApps(),
       ]);
 
@@ -342,7 +339,6 @@ export default function IntegrationsSettings() {
       setCapabilities(nextCapabilities);
       setMicroApps(microAppResult.microApps);
       setCapabilityBindings(nextBindings);
-      setKnowledgeBases(kbResult);
       setStatuses(nextStatuses);
       hydrateSelection(
         nextInstances,
@@ -977,46 +973,6 @@ export default function IntegrationsSettings() {
                           disabled={saving}
                         />
 
-                        {selectedMicroApp?.bindingSchema.fields.map((field) => {
-                          const fieldValue =
-                            currentCapabilityDraft.bindingConfig[field.key] ?? field.defaultValue ?? "";
-
-                          if (field.type === "knowledge_base_select") {
-                            return (
-                              <Select
-                                key={field.key}
-                                label={field.label}
-                                value={typeof fieldValue === "string" ? fieldValue : ""}
-                                onChange={(value) =>
-                                  setCapabilityDrafts((current) => ({
-                                    ...current,
-                                    [currentCapabilityDraft.id]: {
-                                      ...current[currentCapabilityDraft.id],
-                                      bindingConfig: {
-                                        ...current[currentCapabilityDraft.id].bindingConfig,
-                                        [field.key]: value,
-                                      },
-                                    },
-                                  }))
-                                }
-                                options={[
-                                  {
-                                    value: "",
-                                    label: field.required ? t("integrationsPage.drawer.selectKnowledgeBase") : t("integrationsPage.drawer.noKnowledgeBase"),
-                                  },
-                                  ...knowledgeBases.map((item) => ({
-                                    value: item.id,
-                                    label: item.name,
-                                  })),
-                                ]}
-                                disabled={saving}
-                                labelHelp={field.description}
-                              />
-                            );
-                          }
-
-                          return null;
-                        })}
                       </div>
                     </div>
                   </>
@@ -1114,14 +1070,14 @@ export default function IntegrationsSettings() {
               {currentCapabilityDraft.type === "wecom.smart_robot" ? (
                 <div className="space-y-4">
                   <Alert variant="info" title={t("integrationsPage.drawer.smartRobotDebug")}>
-                    {t("integrationsPage.drawer.smartRobotDebugDescription")}
+                    {selectedMicroApp ? t("integrationsPage.drawer.smartRobotDebugDescription") : t("integrationsPage.overview.unboundMicroApp") }
                   </Alert>
                   <div className="flex gap-2">
                     <Button
                       variant="outline"
                       onClick={() => void handleStartCapability(currentCapabilityDraft.id)}
                       disabled={
-                        saving ||
+                        saving || !selectedMicroApp ||
                         statuses[currentCapabilityDraft.id]?.status === "connected" ||
                         statuses[currentCapabilityDraft.id]?.status === "connecting"
                       }

@@ -11,14 +11,12 @@ import {
   PanelsTopLeft,
   SlidersHorizontal,
   ShieldCheck,
-  Wrench,
   UserRoundPen,
 } from "lucide-react";
 import GeneralSettings from "@/features/Settings/pages/General/index";
 import PersonalizationSettings from "@/features/Settings/pages/Personalization/index";
 import ModelSettings from "@/features/Settings/pages/ModelSetting";
 import IntegrationsSettings from "@/features/Settings/pages/Integrations/index";
-import ToolsSettings from "@/features/Settings/pages/Tools/index";
 import BrowserSettings from "@/features/Settings/pages/Browser";
 import RoleSettings from "@/features/Settings/pages/Personas/index";
 import MicroAppsSettings from "@/features/Settings/pages/MicroApps/index";
@@ -167,8 +165,7 @@ const settingsRouteTree: SettingsRouteConfig[] = [
   },
   {
     path: "tools",
-    element: <ToolsSettings />,
-    nav: { labelKey: "settings.navigation.tools", icon: Wrench, group: "basic", order: 20 },
+    element: <Navigate to="/extensions/capabilities" replace />,
   },
   {
     path: "browser",

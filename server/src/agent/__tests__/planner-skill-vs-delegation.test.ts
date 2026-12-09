@@ -155,7 +155,7 @@ test("task plan contract advertises activate_skill and the specialist Skill rule
 
   assert.match(
     joined,
-    /answer\/retrieve\/use_tool\/activate_skill\/ask_user\/error/,
+    /answer\/use_tool\/activate_skill\/ask_user\/error/,
   );
   assert.match(joined, /activate_skill/);
   assert.match(joined, /materially needed/i);

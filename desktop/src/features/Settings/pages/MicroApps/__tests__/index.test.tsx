@@ -247,7 +247,7 @@ describe("MicroAppsSettings", () => {
     expect(screen.queryByTestId("micro-apps-studio-grid")).not.toBeInTheDocument();
   });
 
-  it("renders real micro app cards with the same compact shell style as studio cards", async () => {
+  it("does not expose a stale retired knowledge-query definition", async () => {
     apiMocks.getIntegrationMicroApps.mockResolvedValue({
       microApps: [
         {
@@ -274,21 +274,8 @@ describe("MicroAppsSettings", () => {
       </MemoryRouter>,
     );
 
-    const microAppCard = await screen.findByTestId("micro-app-card-microapp-knowledge-query");
-    expect(microAppCard).toHaveClass("group");
-    expect(microAppCard.firstChild).toHaveClass("border-border");
-    expect(microAppCard.firstChild).toHaveClass("min-h-[132px]");
-    expect(microAppCard.firstChild).toHaveClass("overflow-hidden");
-    expect(
-      screen.getByTestId("micro-app-capability-microapp-knowledge-query-basic"),
-    ).toHaveTextContent("settings.microApps.capabilityTags.basic");
-    expect(screen.queryByText("settings.microApps.labels.enabled")).not.toBeInTheDocument();
-    expect(screen.queryByText("支持接入点")).not.toBeInTheDocument();
-    expect(screen.queryByText("配置字段")).not.toBeInTheDocument();
-    expect(screen.queryByText("settings.microApps.labels.supportsWecomSmartRobot")).not.toBeInTheDocument();
-    expect(screen.queryByText("settings.microApps.labels.boundCount")).not.toBeInTheDocument();
-    expect(screen.queryByText("支持绑定企业微信智能机器人")).not.toBeInTheDocument();
-    expect(screen.queryByText("接入点绑定时动态填写知识库配置")).not.toBeInTheDocument();
+    await screen.findByTestId("micro-apps-studio-grid");
+    expect(screen.queryByTestId("micro-app-card-microapp-knowledge-query")).not.toBeInTheDocument();
   });
 
   it("navigates to the computer use studio without typing the route manually", async () => {

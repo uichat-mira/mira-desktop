@@ -93,7 +93,7 @@ test("resolveRoleAvatarSrc returns the built-in avatar url when the role has an 
   assert.equal(src, "/avatars/pilot-helper.png");
 });
 
-test("buildThreadContextTags places the selected role tag before the knowledge base tag", () => {
+test("buildThreadContextTags exposes only the selected role", () => {
   const tags = buildThreadContextTags({
     role: {
       id: "role-1",
@@ -115,16 +115,6 @@ test("buildThreadContextTags places the selected role tag before the knowledge b
       updatedAt: "2025-01-01T00:00:00.000Z",
     },
     roleAvatarSrc: "/avatars/formal-reviewer.png",
-    knowledgeBase: {
-      id: "kb-1",
-      name: "Specs",
-      description: "Project specs",
-      status: "ready",
-      documentCount: 3,
-      enabledDocumentCount: 2,
-      createdAt: "2025-01-01T00:00:00.000Z",
-      updatedAt: "2025-01-01T00:00:00.000Z",
-    },
   });
 
   assert.deepEqual(tags, [
@@ -135,13 +125,6 @@ test("buildThreadContextTags places the selected role tag before the knowledge b
       tooltip: "A strict reviewer",
       removable: true,
       avatarSrc: "/avatars/formal-reviewer.png",
-    },
-    {
-      id: "knowledge-base:kb-1",
-      kind: "knowledge-base",
-      label: "Specs",
-      tooltip: "Specs (2 enabled documents)",
-      removable: true,
     },
   ]);
 });

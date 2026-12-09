@@ -2,10 +2,7 @@
 
 import UChatThread from "@/features/chat/components/UChatThread";
 import { UChatThreadListSidebar } from "@/features/chat/components/UChatThreadListSidebar";
-import { ChatKnowledgeBaseStateProvider } from "@/features/chat/core/knowledgeBaseState";
-import { ChatRuntimeKnowledgeBaseBinding } from "@/features/chat/core/runtime";
 import { WorkspaceShell } from "./WorkspaceShell";
-import { ChatRouteKnowledgeBaseRefresher } from "./chatRuntime";
 import { WorkbenchSurfaceHost } from "@/app/workbench/WorkbenchSurfaceHost";
 
 /**
@@ -18,15 +15,11 @@ export function ChatWorkspace({ visible }: { visible: boolean }) {
   }
 
   return (
-    <ChatKnowledgeBaseStateProvider>
-      <ChatRouteKnowledgeBaseRefresher />
-      <ChatRuntimeKnowledgeBaseBinding />
       <div className="flex min-h-0 flex-1">
         <WorkspaceShell
           sidebarContent={<UChatThreadListSidebar />}
           mainContent={<WorkbenchSurfaceHost primary={<UChatThread />} />}
         />
       </div>
-    </ChatKnowledgeBaseStateProvider>
   );
 }

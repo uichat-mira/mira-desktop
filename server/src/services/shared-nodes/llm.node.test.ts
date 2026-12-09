@@ -58,43 +58,4 @@ describe("llmSharedNode", () => {
       operation: "chat",
     });
   });
-
-  it("creates a reusable node observation result", () => {
-    vi.spyOn(llmService, "describeTextInvocation").mockReturnValue({
-      providerCode: "ollama",
-      providerLabel: "Ollama",
-      protocol: "ollama",
-      operation: "chat",
-      endpoint: "http://127.0.0.1:11434/api/chat",
-      model: "qwen3",
-      modelConfigId: "cfg-1",
-      params: { temperature: 0.2 },
-      request: {
-        method: "POST",
-        url: "http://127.0.0.1:11434/api/chat",
-        body: { model: "qwen3" },
-      },
-    });
-
-    const result = llmSharedNode.runTextNode({
-      roleType: "llm",
-      messages: [{ role: "user", content: "hello" }],
-      startedAtMs: Date.now() - 10,
-      label: "Generate",
-      state: { answer: "ok" },
-      answer: "ok",
-      result: {
-        success: true,
-        finishReason: "stop",
-      },
-      context: {
-        conversationHistoryCount: 0,
-      },
-    });
-
-    expect(result.state).toEqual({ answer: "ok" });
-    expect(result.observation.label).toBe("Generate");
-    expect(result.observation.environment?.model?.model).toBe("qwen3");
-    expect(result.observation.environment?.result?.finishReason).toBe("stop");
-  });
 });

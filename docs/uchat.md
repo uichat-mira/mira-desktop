@@ -43,6 +43,9 @@ desktop chat integration
 
 ## 2. Canonical Thread
 
+旧知识库绑定只作为历史元数据读取，不能再创建或执行 RAG；绑定的旧会话只读。设置 → 工具已退役，统一使用扩展 → 能力。
+
+
 UChat Thread 包含：
 
 - id / title；

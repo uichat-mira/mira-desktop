@@ -3,7 +3,6 @@ import {
   chatWorkspaceRepository,
   hostNotificationRepository,
   messageRepository,
-  knowledgeBaseRepository,
   threadRepository,
   type ThreadListFilters,
   type ThreadWithMessageCount,
@@ -612,8 +611,8 @@ export const threadService = {
       throw new Error("Workspace not found");
     }
 
-    if (knowledgeBaseId && !knowledgeBaseRepository.getById(knowledgeBaseId)) {
-      throw new Error("Knowledge base not found");
+    if (knowledgeBaseId) {
+      throw new Error("Legacy knowledge-base binding has been retired");
     }
 
     const created = threadRepository.create({
@@ -694,16 +693,7 @@ export const threadService = {
       updateData.workspaceId = null;
     }
     if (typeof input.knowledgeBaseId === "string") {
-      const knowledgeBaseId = input.knowledgeBaseId.trim();
-      if (!knowledgeBaseId) {
-        throw new Error("Knowledge base id is required");
-      }
-
-      if (!knowledgeBaseRepository.getById(knowledgeBaseId)) {
-        throw new Error("Knowledge base not found");
-      }
-
-      updateData.knowledgeBaseId = knowledgeBaseId;
+      throw new Error("Legacy knowledge-base binding has been retired");
     }
     if (input.knowledgeBaseId === null) {
       updateData.knowledgeBaseId = null;

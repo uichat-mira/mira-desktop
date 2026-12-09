@@ -204,7 +204,7 @@ describe("Capability view helpers", () => {
       }),
     ).toMatchObject({
       state: "unavailable",
-      settingsPath: "/settings/tools",
+      settingsPath: "/extensions/capabilities",
     });
 
     expect(

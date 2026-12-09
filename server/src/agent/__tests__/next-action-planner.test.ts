@@ -1151,17 +1151,8 @@ test("parseNextActionPlannerOutput defaults reason for use_tool read_open output
   );
 });
 
-test("parseNextActionPlannerOutput defaults reason for retrieve output", () => {
-  assert.deepEqual(
-    parseNextActionPlannerOutput(
-      '{"type":"retrieve","query":"查看 README.md 的内容"}',
-    ),
-    {
-      type: "retrieve",
-      query: "查看 README.md 的内容",
-      reason: "Planner requested retrieval for query: 查看 README.md 的内容.",
-    },
-  );
+test("parseNextActionPlannerOutput rejects a retired retrieve action", () => {
+  assert.equal(parseNextActionPlannerOutput('{"type":"retrieve","query":"old knowledge"}'), null);
 });
 
 test("parseNextActionPlannerOutput rejects answer output without completion proof", () => {
@@ -1190,22 +1181,14 @@ test("parseNextActionPlannerOutput rejects multiple JSON objects instead of gues
   );
 });
 
-test("nextActionPlannerNode returns retrieve action from task model JSON", async () => {
-  const streamSpy = vi
-    .spyOn(providerProxyService, "streamTaskChatText")
+test("nextActionPlannerNode refuses a retired retrieve action from task model JSON", async () => {
+  const streamSpy = vi.spyOn(providerProxyService, "streamTaskChatText")
     .mockImplementation(async function* () {
       yield '{"type":"retrieve","query":"deployment process","reason":"Need knowledge-base evidence."}';
     });
-
   try {
     const patch = await nextActionPlannerNode(createState());
-    assert.deepEqual(patch, {
-      nextAction: {
-        type: "retrieve",
-        query: "deployment process",
-        reason: "Need knowledge-base evidence.",
-      },
-    });
+    assert.equal(patch.nextAction?.type, "error");
     assert.equal(streamSpy.mock.calls.length, 1);
   } finally {
     streamSpy.mockRestore();
@@ -1220,11 +1203,11 @@ test("nextActionPlannerNode consumes the native structured value through the typ
     {
       getOutputKind: () => "native" as const,
       getStructuredOutput: () => ({
-        type: "retrieve",
+        type: "use_tool",
         reason: "Native schema selected repository evidence.",
-        query: "README",
-        toolId: null,
-        args: null,
+        query: null,
+        toolId: "read_open",
+        args: { path: "README.md" },
         question: null,
         completionProof: [],
         unresolvedGaps: [],
@@ -1240,8 +1223,9 @@ test("nextActionPlannerNode consumes the native structured value through the typ
     const patch = await nextActionPlannerNode(createState());
     assert.deepEqual(patch, {
       nextAction: {
-        type: "retrieve",
-        query: "README",
+        type: "use_tool",
+        toolId: "read_open",
+        args: { path: "README.md" },
         reason: "Native schema selected repository evidence.",
       },
     });
@@ -2063,7 +2047,7 @@ test("nextActionPlannerNode writes invalid planner output diagnostics into trace
     );
     assert.deepEqual(
       (doneEvent?.details as Record<string, unknown>)?.allowedActionTypes,
-      ["answer", "retrieve", "use_tool", "activate_skill", "ask_user", "error"],
+      ["answer", "use_tool", "activate_skill", "ask_user", "error"],
     );
   } finally {
     streamSpy.mockRestore();
@@ -2119,7 +2103,7 @@ test("nextActionPlannerNode writes missing_reason_defaulted warning into structu
   const streamSpy = vi
     .spyOn(providerProxyService, "streamTaskChatText")
     .mockImplementation(async function* () {
-      yield '{"type":"retrieve","query":"README"}';
+      yield '{"type":"use_tool","toolId":"read_open","args":{"path":"README.md"}}';
     });
   const seen: string[] = [];
   const unsubscribe = subscribeToLogLines((line) => {
@@ -2153,7 +2137,7 @@ test("nextActionPlannerNode writes missing_reason_defaulted warning into structu
     );
 
   assert.ok(debugLine);
-  assert.equal(debugLine?.selectedActionType, "retrieve");
+  assert.equal(debugLine?.selectedActionType, "use_tool");
   assert.deepEqual(debugLine?.parseWarnings, [
     "missing_reason_defaulted",
     "planner_task_plan_missing_on_initial_turn",
@@ -2161,7 +2145,7 @@ test("nextActionPlannerNode writes missing_reason_defaulted warning into structu
   assert.equal(debugLine?.parseErrorReason, undefined);
   assert.equal(
     debugLine?.reason,
-    "Planner requested retrieval for query: README.",
+    "Planner selected tool read_open.",
   );
 });
 

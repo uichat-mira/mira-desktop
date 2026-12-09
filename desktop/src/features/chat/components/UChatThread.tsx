@@ -3,7 +3,6 @@
 import React, { useEffect, useMemo, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { useRoleModelConfigs } from "@/app/providers/RoleModelConfigProvider";
-import { useChatKnowledgeBaseState } from "@/features/chat/core/knowledgeBaseState";
 import {
   useChatRuntime,
   useChatRuntimeSelector,
@@ -11,7 +10,6 @@ import {
 } from "@/features/chat/core/runtime";
 import { useUChatComposerState } from "@/features/chat/core/composerPolicy";
 import { resolveAttachmentSource } from "@/features/chat/core/protocol";
-import type { KnowledgeBaseSummary } from "@/shared/api/knowledgeBase";
 import { listRoles, type RoleSummary } from "@/shared/api/roles";
 import {
   approveAgentRun,
@@ -95,18 +93,14 @@ export default function UChatThread() {
       : null;
   const { hasDefaultEmbedding, hasDefaultLlm } =
     useRoleModelConfigs();
-  const { knowledgeBases } = useChatKnowledgeBaseState();
   const {
-    draftKnowledgeBaseId,
     draftRoleId,
     draftAgentEnabled,
-    setDraftKnowledgeBaseId,
     setDraftRoleId,
     setDraftAgentEnabled,
     setDraftWorkspaceId,
     setDraftImageEnabled,
   } = useChatThreadDraftState();
-  const [isKnowledgeBasePickerOpen, setKnowledgeBasePickerOpen] = useState(false);
   const [isRolePickerOpen, setRolePickerOpen] = useState(false);
   const [roles, setRoles] = useState<RoleSummary[]>([]);
   const [workspaces, setWorkspaces] = useState<ChatWorkspace[]>([]);
@@ -136,16 +130,7 @@ export default function UChatThread() {
           latestAssistantAgentMetadata.status !== "failed"
         : isThreadAgentEnabled,
     );
-  const threadKnowledgeBaseId =
-    typeof activeThread?.metadata?.knowledgeBaseId === "string" ||
-    activeThread?.metadata?.knowledgeBaseId === null
-      ? activeThread.metadata.knowledgeBaseId
-      : undefined;
-  const activeKnowledgeBaseId =
-    threadKnowledgeBaseId !== undefined
-      ? threadKnowledgeBaseId
-      : draftKnowledgeBaseId;
-  const hasKnowledgeBase = Boolean(activeKnowledgeBaseId);
+  const historicalKnowledgeThread = Boolean(activeThread?.metadata?.knowledgeBaseId);
   const persistedRoleId =
     typeof activeThread?.metadata?.roleId === "string" ||
     activeThread?.metadata?.roleId === null
@@ -156,18 +141,10 @@ export default function UChatThread() {
     useUChatComposerState({
       hasRunningTask,
       isCurrentThreadRunning: isRunning,
-      hasKnowledgeBase,
+      hasKnowledgeBase: false,
       hasDefaultLlm,
       hasDefaultEmbedding,
     });
-
-  const activeKnowledgeBase = useMemo(
-    () =>
-      activeKnowledgeBaseId
-        ? knowledgeBases.find((item) => item.id === activeKnowledgeBaseId) ?? null
-        : null,
-    [activeKnowledgeBaseId, knowledgeBases],
-  );
 
   useEffect(() => {
     let disposed = false;
@@ -246,22 +223,11 @@ export default function UChatThread() {
   const threadContextTags = useMemo<ChatThreadContextTag[]>(
     () =>
       buildThreadContextTags({
-        knowledgeBase: activeKnowledgeBase,
         role: activeRole,
         roleAvatarSrc: activeRoleAvatarSrc,
       }),
-    [activeKnowledgeBase, activeRole, activeRoleAvatarSrc],
+    [activeRole, activeRoleAvatarSrc],
   );
-
-  const handleUpdateThreadKnowledgeBase = async (nextKnowledgeBaseId: string | null) => {
-    if (!activeThreadId || !activeThread) return;
-    await runtime.updateThread(activeThreadId, {
-      metadata: {
-        knowledgeBaseId: nextKnowledgeBaseId,
-      },
-    });
-    await runtime.refreshThread(activeThreadId);
-  };
 
   const openWorkspacePicker = (threadId: string | null) => {
     setWorkspaceTargetThreadId(threadId);
@@ -271,11 +237,6 @@ export default function UChatThread() {
   const handleComposerAction = async (action: ChatComposerAction) => {
     if (action.id === "role-picker") {
       setRolePickerOpen(true);
-      return;
-    }
-
-    if (action.id === "knowledge-base-picker") {
-      setKnowledgeBasePickerOpen(true);
       return;
     }
 
@@ -343,7 +304,7 @@ export default function UChatThread() {
         metadata: {
           ...((activeThread?.metadata ?? {}) as Record<string, unknown>),
           roleId,
-          ...(!hasKnowledgeBase ? { imageEnabled: true } : {}),
+          imageEnabled: true,
         },
       });
       await runtime.refreshThread(activeThreadId);
@@ -352,15 +313,6 @@ export default function UChatThread() {
       setDraftRoleId(roleId);
       setDraftImageEnabled(true);
     }
-    return true;
-  };
-
-  const handleSelectKnowledgeBase = async (knowledgeBaseId: string) => {
-    if (!activeThreadId || !activeThread) {
-      setDraftKnowledgeBaseId(knowledgeBaseId);
-      return true;
-    }
-    await handleUpdateThreadKnowledgeBase(knowledgeBaseId);
     return true;
   };
 
@@ -382,11 +334,6 @@ export default function UChatThread() {
       return;
     }
 
-    if (!activeThreadId || !activeThread) {
-      setDraftKnowledgeBaseId(null);
-      return;
-    }
-    await handleUpdateThreadKnowledgeBase(null);
   };
 
   const handleCreateWorkspace = async () => {
@@ -519,7 +466,7 @@ export default function UChatThread() {
   };
 
   const handleRequestImage = async (assistantMessage: (typeof messages)[number]) => {
-    if (!activeThread || !activeRoleId || hasKnowledgeBase) return;
+    if (!activeThread || !activeRoleId) return;
     try {
       await generateChatMessageImage(activeThread, assistantMessage);
       if (activeThreadId) await runtime.refreshThread(activeThreadId);
@@ -533,7 +480,7 @@ export default function UChatThread() {
   };
   const showImageAction = shouldShowRoleImageAction({
     roleId: activeRoleId,
-    knowledgeBaseId: activeKnowledgeBaseId ?? null,
+    knowledgeBaseId: null,
   });
 
   return (
@@ -556,10 +503,10 @@ export default function UChatThread() {
           runStatus={currentThreadRunStatus}
           threadStatus={threadStatus}
           capabilities={capabilities}
-          hasKnowledgeBase={hasKnowledgeBase}
-          placeholder={placeholder}
-          isComposerDisabled={isComposerDisabled}
-          isSendDisabled={isSendDisabled}
+          hasKnowledgeBase={false}
+          placeholder={historicalKnowledgeThread ? t("chat.thread.legacyKnowledgeReadOnly", { defaultValue: "Legacy knowledge-base conversation · read only" }) : placeholder}
+          isComposerDisabled={isComposerDisabled || historicalKnowledgeThread}
+          isSendDisabled={isSendDisabled || historicalKnowledgeThread}
           onComposerTextChange={(value) => runtime.setComposerText(value)}
           onComposerAttachmentsChange={(files) =>
             runtime.setComposerAttachments(files)
@@ -584,10 +531,8 @@ export default function UChatThread() {
               : runtime.send();
           }}
           onCancelSend={() => runtime.cancelSend()}
-          onRegenerate={(messageId) => runtime.regenerate(messageId)}
-          onEditUserMessage={(messageId, text, parts) =>
-            runtime.editUserMessage(messageId, text, parts)
-          }
+          onRegenerate={historicalKnowledgeThread ? undefined : (messageId) => runtime.regenerate(messageId)}
+          onEditUserMessage={historicalKnowledgeThread ? undefined : (messageId, text, parts) => runtime.editUserMessage(messageId, text, parts)}
           onComposerAction={handleComposerAction}
           threadContextTags={threadContextTags}
           onRemoveThreadContextTag={handleRemoveThreadContextTag}
@@ -602,7 +547,7 @@ export default function UChatThread() {
               enabled: true,
             },
             submissionAvailability: {
-              enabled: canRunAgent,
+              enabled: canRunAgent && !historicalKnowledgeThread,
               disabledReason: !isAgentEnabled
                 ? t("chat.thread.agent.enableFirst")
                 : undefined,
@@ -671,30 +616,6 @@ export default function UChatThread() {
         }
         onCheck={(item) => handleSelectRole(item.id)}
         onClose={() => setRolePickerOpen(false)}
-      />
-
-      <SearchSelectModal<KnowledgeBaseSummary[]>
-        open={isKnowledgeBasePickerOpen}
-        title={t("chat.thread.knowledgeBase.title")}
-        url="/knowledge-bases?status=active&sortBy=updatedAt&sortOrder=desc"
-        width={520}
-        selectedId={activeKnowledgeBaseId}
-        searchPlaceholder={t("chat.thread.knowledgeBase.searchPlaceholder")}
-        emptyText={t("chat.thread.knowledgeBase.empty")}
-        loadingText={t("chat.thread.knowledgeBase.loading")}
-        loadErrorText={t("chat.thread.knowledgeBase.loadFailed")}
-        normalizeItems={(items) =>
-          items.map((item) => ({
-            id: item.id,
-            label: item.name,
-            description: item.description,
-            keywords: [item.id, item.name, item.description ?? ""],
-            meta: item.status,
-            title: item.name,
-          }))
-        }
-        onCheck={(item) => handleSelectKnowledgeBase(item.id)}
-        onClose={() => setKnowledgeBasePickerOpen(false)}
       />
 
       <SearchSelectModal<ChatWorkspace[]>

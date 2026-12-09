@@ -68,8 +68,8 @@ test("PATCH /threads/:id returns 200 when unbinding knowledgeBaseId to null", as
   });
   const thread = threadService.createThread({
     userId: user.id,
-    knowledgeBaseId: knowledgeBase.id,
   });
+  (await import("@/db")).getSqlite().prepare("UPDATE threads SET knowledge_base_id=? WHERE id=?").run(knowledgeBase.id,thread.id);
 
   const response = await app.inject({
     method: "PATCH",

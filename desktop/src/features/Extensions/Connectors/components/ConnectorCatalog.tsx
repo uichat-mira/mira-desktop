@@ -1,5 +1,5 @@
 import {
-  BookOpen, ChevronRight, LibraryBig, MousePointerClick, PlugZap, Search,
+  BookOpen, ChevronRight, MousePointerClick, PlugZap, Search,
 } from "lucide-react";
 import { Link } from "react-router-dom";
 import { useTranslation } from "react-i18next";
@@ -12,7 +12,6 @@ import type { ConnectorView, ExternalConnector } from "../catalog";
 
 // These are navigation entries, not runtime connection records.
 const builtinEntries = [
-  { id: "knowledgeBase", to: "/knowledge-base", icon: LibraryBig },
   { id: "atlas", to: "/atlas", icon: BookOpen },
   { id: "github", to: "/settings/micro-apps/github", icon: GithubIcon },
   { id: "notion", to: "/settings/micro-apps/notion", icon: NotionIcon },

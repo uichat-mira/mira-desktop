@@ -39,7 +39,7 @@ export function toNativeCapabilityTool(definition: HarnessToolDefinition): Capab
       kind: "native",
       label: "Native",
       detail: definition.domain,
-      settingsPath: "/settings/tools",
+      settingsPath: "/extensions/capabilities",
     },
   };
 }
@@ -68,9 +68,9 @@ export function toUnavailableNativeCapabilityTool(toolId: string): CapabilityToo
     sourceInfo: {
       kind: "native",
       label: "Native",
-      settingsPath: "/settings/tools",
+      settingsPath: "/extensions/capabilities",
     },
-    runtimeReadiness: unavailable("当前 Runtime 尚未注册这个 Tool。", "/settings/tools"),
+    runtimeReadiness: unavailable("当前 Runtime 尚未注册这个 Tool。", "/extensions/capabilities"),
   };
 }
 
@@ -125,7 +125,7 @@ export function resolveCapabilityReadiness(input: {
   if (!input.tool) {
     return unavailable(
       `当前 Runtime 未注册 ${input.caseDefinition.toolId}。`,
-      "/settings/tools",
+      "/extensions/capabilities",
     );
   }
   if (!input.tool.runtimeReadiness && requiresExplicitRuntimeReadiness(input.tool)) {
@@ -140,14 +140,14 @@ export function resolveCapabilityReadiness(input: {
       input.translate?.(
         "settings.development.capabilities.readinessReasons.webSearchUnavailable",
       ) ?? "Web Search runtime readiness is unavailable.",
-      "/settings/tools",
+      "/extensions/capabilities",
     );
   }
   if (input.tool.runtimeReadiness?.state === "unavailable") {
     return input.tool.runtimeReadiness;
   }
   if (input.tool.capabilities?.workspaceBound && !input.workspaceRoot) {
-    return unavailable("此用例需要先选择 Workspace。", "/settings/tools");
+    return unavailable("此用例需要先选择 Workspace。", "/extensions/capabilities");
   }
   if (input.tool.runtimeReadiness?.state === "degraded") {
     return input.tool.runtimeReadiness;
