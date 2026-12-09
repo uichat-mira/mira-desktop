@@ -13,13 +13,13 @@ import { getAgentRuntimeCheckpoint } from "../runtime-checkpoint";
 import { getAgentRunSignal, isAgentRunCancellationRequested } from "../run-control";
 import { basePrepareContextNode } from "../nodes";
 import { getEvidencePayload } from "../evidence";
+import { projectDurableInitialExposure } from "./capability-projection";
 import { projectDurableContext } from "./configured-context";
 import { resolveDurableMainModel } from "./configured-model";
 import { openDurableCandidate } from "./session";
 import { DurableNotAdmittedError } from "./admission";
 import { createDurableGovernance, isUncertainToolResult, nativeToolScopeFingerprints } from "./governance";
 import { listDurableApprovals, resolveDurableApproval, type DurableApprovalIdentity } from "./approval-gate";
-import { getToolImplementation } from "@/harness/registry";
 import { createInvocationInputHash } from "../approval-fingerprint";
 import type { JsonValue } from "@earendil-works/chord/json";
 
@@ -28,15 +28,7 @@ type Binding = ReturnType<typeof resolveDurableMainModel>;
 const prepareDurableContext = async (state: AgentNodeState, emit?: AgentGraphInput["onExecutionNode"]) => {
   const prepared=await basePrepareContextNode(state,emit,{maxSemanticCalls:0},"native");
   if(prepared.toolExposure){
-    const view=prepared.toolExposure;
-    // A small workspace inspection baseline; Pi searches the remaining
-    // authorized catalog. The old semantic ranking does not select native
-    // model-visible schemas or spend additional model requests.
-    const initial=(view.eligibleTools??[]).filter(id=>["read","list"].includes(id));
-    prepared.toolExposure={...view,exposedTools:initial,toolMeta:view.toolMeta.map(m=>{
-      const {inputSchema,...meta}=m;
-      return initial.includes(m.toolId)?{...meta,inputSchema:getToolImplementation(m.toolId)?.definition.inputSchema}:meta;
-    })};
+    prepared.toolExposure=projectDurableInitialExposure(prepared.toolExposure);
   }
   return prepared;
 };
