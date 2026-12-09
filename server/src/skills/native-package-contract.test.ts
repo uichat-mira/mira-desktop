@@ -108,17 +108,31 @@ describe("AGT-091.2-A installed package contract", () => {
       "---\nname: invalid-example\ndescription: a\ndisable-model-invocation: 'true'\n---\nBody",
       "---\nname: invalid-example\n---\nBody",
       "---\ndescription: missing name\n---\nBody",
+      "---\nname: invalid-example\ndescription: test\ncompatibility: []\n---\nBody",
+      "---\nname: invalid-example\ndescription: test\nmetadata: {version: 2}\n---\nBody",
     ];
     for (const raw of invalid) {
       await expect(importMarkdownSkill({fileName: "SKILL.md", content: raw})).rejects.toThrow();
     }
     const folder = path.join(root, "invalid-example");
     await fs.mkdir(folder);
-    await fs.writeFile(path.join(folder, "SKILL.md"), invalid[0]);
-    expect((await new SkillScanner().scan()).some(s => s.id === "invalid-example")).toBe(false);
-    expect((await discoverNativeSkills("")).scope.has("invalid-example")).toBe(false);
-    await expect(discoverNativeSkills("/skill:invalid-example")).rejects.toThrow("unavailable");
-    await expect(updateUserSkill(path.join(folder, "SKILL.md"), {name: "Should not repair implicitly"})).rejects.toThrow();
+    for (const raw of invalid) {
+      await fs.writeFile(path.join(folder, "SKILL.md"), raw);
+      expect((await new SkillScanner().scan()).some(s => s.id === "invalid-example")).toBe(false);
+      expect((await discoverNativeSkills("")).scope.has("invalid-example")).toBe(false);
+      await expect(discoverNativeSkills("/skill:invalid-example")).rejects.toThrow("unavailable");
+      await expect(updateUserSkill(path.join(folder, "SKILL.md"), {name: "Should not repair implicitly"})).rejects.toThrow();
+    }
+  });
+
+  it("preserves the existing explicit-only metadata restriction across both catalogs", async () => {
+    const raw = "---\nname: nested-policy\ndescription: Test metadata\nmetadata:\n  disable-model-invocation: 'true'\n---\nBody";
+    const installed = await importMarkdownSkill({fileName: "SKILL.md", content: raw});
+    const manifest = (await new SkillScanner().scan()).find(s => s.id === installed.id);
+    expect(manifest).toBeDefined();
+    expect(manifest?.disableModelInvocation).toBe(true);
+    expect((await discoverNativeSkills("")).scope.has(installed.id)).toBe(false);
+    expect((await discoverNativeSkills("/skill:nested-policy")).scope.has(installed.id)).toBe(true);
   });
 
   it("preserves standard identity and rejects duplicate imports", async () => {

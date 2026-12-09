@@ -34,10 +34,26 @@ describe("Agent Skills standard metadata", () => {
     {name: "demo", description: "x".repeat(1025)},
     {description: "missing identity"},
     {name: "demo", description: "test", metadata: []},
+    {name: "demo", description: "test", metadata: {version: 2}},
+    {name: "demo", description: "test", metadata: {nested: {value: "x"}}},
+    {name: "demo", description: "test", compatibility: ""},
+    {name: "demo", description: "test", compatibility: "x".repeat(501)},
+    {name: "demo", description: "test", compatibility: ["git"]},
+    {name: "demo", description: "test", license: 123},
+    {name: "demo", description: "test", "allowed-tools": ["read"]},
     {name: "demo", description: "test", "disable-model-invocation": "true"},
   ])("rejects invalid standard declarations (%j)", meta => {
     expect(isStandardManifest(meta)).toBe(true);
     expect(() => validateSkillSummary(meta)).toThrow();
+  });
+
+  it("accepts valid optional fields and preserves the management explicit-only restriction", () => {
+    const meta = {name: "demo", description: "test", license: "MIT", compatibility: "Requires git",
+      "allowed-tools": "Read Bash(git:*)", metadata: {"disable-model-invocation": "true", author: "community"}};
+    expect(validateSkillSummary(meta)).toEqual({name: "demo", description: "test", disableModelInvocation: true});
+    expect(projectSkillMetadata(meta)["disable-model-invocation"]).toBe("true");
+    expect(validateSkillSummary({...meta, "disable-model-invocation": false}).disableModelInvocation).toBe(false);
+    expect(projectSkillMetadata(meta).author).toBe("community");
   });
 
   it("retains explicit legacy id format without accepting an incorrect directory identity", () => {

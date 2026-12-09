@@ -43,9 +43,26 @@ export function validateSkillSummary(frontmatter: SkillFrontmatter, directoryNam
     throw new Error("Invalid Skill description");
   }
   if (frontmatter.metadata !== undefined && !isRecord(frontmatter.metadata)) throw new Error("Invalid Skill metadata");
+  if (!legacy) {
+    if (isRecord(frontmatter.metadata) && Object.values(frontmatter.metadata).some(value => typeof value !== "string")) {
+      throw new Error("Invalid Skill metadata values");
+    }
+    const compatibility = frontmatter.compatibility;
+    if (compatibility !== undefined && (typeof compatibility !== "string" || !compatibility.trim() || compatibility.length > 500)) {
+      throw new Error("Invalid Skill compatibility");
+    }
+    for (const key of ["license", "allowed-tools"]) {
+      if (frontmatter[key] !== undefined && typeof frontmatter[key] !== "string") {
+        throw new Error("Invalid Skill " + key);
+      }
+    }
+  }
   const explicitOnly = frontmatter["disable-model-invocation"];
   if (explicitOnly !== undefined && typeof explicitOnly !== "boolean") throw new Error("Invalid Skill invocation flag");
-  return {name, description, disableModelInvocation: explicitOnly === true};
+  // Preserve the existing management projection's explicit-only restriction
+  // when a package stores it in metadata. A top-level boolean takes precedence.
+  const metadataExplicitOnly = isRecord(frontmatter.metadata) && frontmatter.metadata["disable-model-invocation"] === "true";
+  return {name, description, disableModelInvocation: explicitOnly === true || (explicitOnly === undefined && metadataExplicitOnly)};
 }
 
 // Existing explicit id-based Markdown packages are not standard manifests.
