@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { render, screen, waitFor } from "@testing-library/react";
+import { render, screen } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
@@ -18,6 +18,7 @@ vi.mock("../pages/LibraryPage", () => ({
   default: ({ onEditingChange }: { onEditingChange: (dirty: boolean) => void }) => (
     <div>
       <div data-testid="atlas-library" />
+      <input aria-label="library-draft" />
       <button type="button" onClick={() => onEditingChange(true)}>
         dirty-library
       </button>
@@ -25,10 +26,17 @@ vi.mock("../pages/LibraryPage", () => ({
   ),
 }));
 vi.mock("../pages/SearchPage", () => ({
-  default: () => <div data-testid="atlas-search" />,
+  default: ({ onClose, onOpenSettings }: { onClose: () => void; onOpenSettings: () => void }) => (
+    <div data-testid="atlas-search">
+      <button onClick={onClose}>close-search</button>
+      <button onClick={onOpenSettings}>search-settings</button>
+    </div>
+  ),
 }));
 vi.mock("../pages/SettingsPage", () => ({
-  default: () => <div data-testid="atlas-settings" />,
+  default: ({ onClose }: { onClose: () => void }) => (
+    <div data-testid="atlas-settings"><button onClick={onClose}>close-settings</button></div>
+  ),
 }));
 
 import AtlasWorkbench from "../index";
@@ -99,45 +107,57 @@ describe("Atlas workbench shell", () => {
     api.getAtlasModel.mockResolvedValue(model);
   });
 
-  it("renders the header status and switches the three tabs with keyboard support", async () => {
+  it("has no tabs and only one settings entry", async () => {
     const user = userEvent.setup();
     render(<AtlasWorkbench />);
-
-    expect(await screen.findByText("atlas.overview.ready")).toBeInTheDocument();
-    expect(screen.getByRole("tab", { name: "atlas.page.tabs.library" })).toHaveAttribute(
-      "aria-selected",
-      "true",
-    );
-    expect(screen.getByTestId("atlas-library")).toBeInTheDocument();
-
-    const libraryTab = screen.getByRole("tab", { name: "atlas.page.tabs.library" });
-    libraryTab.focus();
-    await user.keyboard("{ArrowRight}");
-    expect(screen.getByTestId("atlas-search")).toBeInTheDocument();
-    expect(screen.getByRole("tab", { name: "atlas.page.tabs.search" })).toHaveAttribute(
-      "aria-selected",
-      "true",
-    );
-
-    await user.click(screen.getByRole("tab", { name: "atlas.page.tabs.settings" }));
+    await screen.findByTitle("atlas.overview.ready");
+    expect(screen.queryByRole("tablist")).not.toBeInTheDocument();
+    const library = screen.getByTestId("atlas-library");
+    const trigger = screen.getByRole("button", { name: "atlas.settings.title" });
+    await user.click(trigger);
     expect(screen.getByTestId("atlas-settings")).toBeInTheDocument();
+    expect(screen.getByTestId("atlas-library")).toBe(library);
+    await user.click(screen.getByRole("button", { name: "close-settings" }));
+    expect(trigger).toHaveFocus();
+    expect(screen.queryByRole("button", { name: "atlas.overview.openSettings" })).not.toBeInTheDocument();
+    expect(screen.queryByTestId("atlas-settings-status-dot")).not.toBeInTheDocument();
   });
 
-  it("asks before switching tabs while the library reports unsaved edits", async () => {
+  it("preserves library drafts through search, settings and closing", async () => {
     const user = userEvent.setup();
     render(<AtlasWorkbench />);
-    await screen.findByTestId("atlas-library");
-
+    await screen.findByTitle("atlas.overview.ready");
+    const draft = screen.getByRole("textbox", { name: "library-draft" });
+    await user.type(draft, "keep me");
     await user.click(screen.getByRole("button", { name: "dirty-library" }));
-    await user.click(screen.getByRole("tab", { name: "atlas.page.tabs.search" }));
+    const trigger = screen.getByRole("button", { name: "atlas.search.title" });
+    await user.click(trigger);
+    expect(screen.getByTestId("atlas-search")).toBeInTheDocument();
+    await user.click(screen.getByRole("button", { name: "close-search" }));
+    expect(draft).toHaveValue("keep me");
+    expect(trigger).toHaveFocus();
+    await user.click(trigger);
+    await user.click(screen.getByRole("button", { name: "search-settings" }));
+    expect(screen.queryByTestId("atlas-search")).not.toBeInTheDocument();
+    expect(screen.getByTestId("atlas-settings")).toBeInTheDocument();
+    expect(screen.queryByText("atlas.library.document.unsavedDescription")).not.toBeInTheDocument();
+    await user.click(screen.getByRole("button", { name: "close-settings" }));
+    expect(screen.getByRole("textbox", { name: "library-draft" })).toBe(draft);
+    expect(draft).toHaveValue("keep me");
+    expect(trigger).toHaveFocus();
+  });
 
-    expect(screen.getByText("atlas.library.document.unsavedDescription")).toBeInTheDocument();
-    expect(screen.getByTestId("atlas-library")).toBeInTheDocument();
-    await user.click(screen.getByRole("button", { name: "atlas.common.cancel" }));
-    expect(screen.getByTestId("atlas-library")).toBeInTheDocument();
-
-    await user.click(screen.getByRole("tab", { name: "atlas.page.tabs.search" }));
-    await user.click(screen.getByRole("button", { name: "atlas.common.confirm" }));
-    await waitFor(() => expect(screen.getByTestId("atlas-search")).toBeInTheDocument());
+  it.each([
+    ["unconfigured", "bg-warning"],
+    ["unavailable", "bg-danger"],
+  ])("marks the settings button when the model is %s", async (status, color) => {
+    const user = userEvent.setup();
+    api.getAtlasModel.mockResolvedValue({ ...model, status });
+    render(<AtlasWorkbench />);
+    const trigger = await screen.findByTitle("atlas.overview." + status);
+    expect(trigger).toHaveAccessibleName("atlas.settings.title");
+    expect(screen.getByTestId("atlas-settings-status-dot")).toHaveClass(color);
+    await user.click(trigger);
+    expect(screen.getByTestId("atlas-settings")).toBeInTheDocument();
   });
 });
