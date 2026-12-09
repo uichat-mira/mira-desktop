@@ -19,6 +19,7 @@ import type { openConfiguredDurableApprovalMain } from "./candidate";
 import { withLocalChujieAuthority, type RefreshLocalChujieAuthority } from "@/services/chujie-observation.service";
 import { resolveAgentRuntimeName } from "../runtime-selection";
 import { DurableNotAdmittedError } from "./admission";
+import { agentBudgetRepository, AGENT_BUDGET_LIMITS, isAgentBudgetSettings } from "@/db/repositories/agent-budget.repository";
 import { badRequest, notFound, createRouteError } from "@/utils/route-errors";
 
 export const durableChatEnabled=()=>resolveAgentRuntimeName()==="durable";
@@ -144,10 +145,17 @@ export function hasActiveDurableChat(threadId:string,userId:number){
 const owner=(run:AgentRun,userId:number)=>{
   if(run.userId!==userId||!isDurableChatRun(run))throw notFound("Agent run not found");
 };
-// A high emergency ceiling, not a task-complexity heuristic. Main and Child
-// share the request budget; the native turn cap must not truncate it earlier.
-const NATIVE_CHAT_REQUEST_CEILING=256;
-const nativeOptions=()=>({storageRoot:path.join(resolveAppDataStorageRoot(),"durable-chat-candidate"),maxTurns:NATIVE_CHAT_REQUEST_CEILING,child:true,skills:true,budget:{maxRequests:NATIVE_CHAT_REQUEST_CEILING,maxWallMs:300_000}});
+// Native turn cap is independent of the shared model request budget.
+const NATIVE_CHAT_REQUEST_CEILING = AGENT_BUDGET_LIMITS.maxRequests;
+function nativeOptions(run: AgentRun) {
+  // Existing pre-settings candidate Runs were admitted under these exact limits.
+  // Preserve their native persisted budget until the old candidate Runs retire.
+  const stored = run.runtimeInput?.durableBudget;
+  const budget = stored === undefined ? {maxRequests: 256, maxWallMs: 300_000} : stored;
+  if (!budget || !isAgentBudgetSettings({maxRequests: budget.maxRequests, maxWallSeconds: budget.maxWallMs / 1000}))
+    throw Error("Invalid persisted Agent budget.");
+  return {storageRoot:path.join(resolveAppDataStorageRoot(),"durable-chat-candidate"),maxTurns:NATIVE_CHAT_REQUEST_CEILING,child:true,skills:true,budget};
+}
 export function startDurableChat(input:{
   threadId:string;userId:number;assistantMessageId:string;parentId:string;
   goalText:string;runtimeInput:PublicRunInput;
@@ -167,7 +175,9 @@ export function startDurableChat(input:{
     if(input.persistParent)input.persistParent();
     const parent=threadService.getMessageById(input.parentId,input.userId);
     if(!parent||parent.threadId!==input.threadId||parent.role!=="user")throw badRequest("Durable chat requires its original user message");
-    const runtimeInput:PublicRunInput={...input.runtimeInput,durableCandidate:true};
+    const settings=agentBudgetRepository.get(input.userId);
+    const runtimeInput:PublicRunInput={...input.runtimeInput,durableCandidate:true,
+      durableBudget:{maxRequests:settings.maxRequests,maxWallMs:settings.maxWallSeconds*1000}};
     const created=agentRunRepository.create({threadId:input.threadId,userId:input.userId,assistantMessageId:input.assistantMessageId,
       assistantParentId:input.parentId,goal:createAgentGoal(input.goalText),runtimeInput});
     const run=agentRunRepository.update(created.id,{status:"running"});
@@ -203,7 +213,7 @@ function driveDurableChat(run:AgentRun,phase:"start"|"resume",open?:typeof openC
       }
     };
     state.handle=await openNative({...run.runtimeInput!,runId:run.id,goal:run.goal,userId:run.userId,threadId:run.threadId,runControlLeaseId:lease.leaseId},
-      {...nativeOptions(),approval:phase,onPublicEvent});
+      {...nativeOptions(run),approval:phase,onPublicEvent});
     if(state.cancelled)await state.handle.cancel();
     admitted();
       const result=await state.handle!.wait();

@@ -91,7 +91,23 @@ const settingsPending = {
       "operationFailed": "浏览器操作失败。",
       "profileHint": "网站数据与代理配置按本地 Mira 账号隔离，不跨设备同步。"
     },
+    agent: {
+      "budget": "任务预算",
+      "requests": "最大模型请求次数",
+      "requestsHint": "主智能体与子智能体共享请求次数。",
+      "seconds": "最长执行时间（秒）",
+      "timeHint": "从任务启动计时，包括等待审批。",
+      "range": "请输入 1 至 {{max}} 之间的整数",
+      "scope": "仅对新的 Durable 智能体任务生效；普通问答与已开始的任务不受设置变更影响。",
+      "loading": "正在读取设置…",
+      "loadFailed": "无法读取预算设置。",
+      "saveFailed": "保存失败，请重试。",
+      "saved": "已保存",
+      "reset": "恢复默认值",
+      "save": "保存"
+    },
     navigation: {
+      agent: "智能体",
       browser: "触界",
       general: "通用",
       personalization: "个性化",

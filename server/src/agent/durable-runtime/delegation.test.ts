@@ -21,6 +21,7 @@ import { initializeRoleDatabase } from "@/db/role.db";
 import { initializeThreadDatabase } from "@/db/thread.db";
 import { resetDatabaseClients, getSqlite } from "@/db";
 import { agentRunRepository } from "@/db/repositories/agent-run.repository";
+import { agentBudgetRepository } from "@/db/repositories/agent-budget.repository";
 import { threadService } from "@/services/thread.service";
 import { createTimestampedTestArtifactPath } from "@/test-support/artifacts";
 import { agentRunStore, configureAgentRunPersistence } from "../run-store";
@@ -818,13 +819,16 @@ test("candidate chat SSE survives detach, native approval and terminal history r
   const thread=threadService.createThread({userId:1,title:"Candidate transport"});
   const messages=[{role:"user" as const,content:"Edit the note."}];
   threadService.createMessage(thread.id,1,{id:"transport-user",role:"user",content:messages[0].content,parts:[{type:"text",text:messages[0].content}]});
+  agentBudgetRepository.update(1,{maxRequests:12,maxWallSeconds:120});
   const started=startDurableChat({threadId:thread.id,userId:1,assistantMessageId:"transport-assistant",parentId:"transport-user",goalText:messages[0].content,runtimeInput:{messages,workspaceRoot:root}},
     (input,options)=>{
       expect(options.maxTurns).toBe(256);
-      expect(options.budget).toEqual({maxRequests:256,maxWallMs:300_000});
+      expect(options.budget).toEqual({maxRequests:12,maxWallMs:120_000});
       return openPreparedDurableMain(input,{...options,storageRoot:path.join(root,"durable-transport"),skills:false},
         {models,model,sourceModel,childModel},async()=>({toolExposure:exposure(["edit"],["edit"])}));
     });
+  expect(agentRunRepository.get(started.run.id)?.runtimeInput?.durableBudget).toEqual({maxRequests:12,maxWallMs:120_000});
+  agentBudgetRepository.update(1,{maxRequests:1,maxWallSeconds:1});
   const frames:DurablePublicFrame[]=[];
   const capture=(chunk:Buffer|string)=>{
     for(const line of String(chunk).split("\n")){
@@ -903,7 +907,7 @@ test("persisted unsettled Durable ownership survives an empty in-memory driver t
   expect(agentRunRepository.get(old.id)?.status).toBe("waiting_approval");
 });
 
-test("recover an original parked native Submission through chat adapter, never submit a new turn",async()=>{
+test.each([true,false])("recover original parked native Submission with frozen budget (snapshot=%s), never submit a new turn",async(hasSnapshot)=>{
   const {recoverDurableChat,attachDurableChat,readDurableChatRun,decideDurableChat,cancelDurableChat}=await import("./chat-transport");
   const main=fauxProvider({provider:"recover-main"}),child=fauxProvider({provider:"recover-child"});
   const models=createModels();models.setProvider(main.provider);models.setProvider(child.provider);
@@ -916,14 +920,15 @@ test("recover an original parked native Submission through chat adapter, never s
   const thread=threadService.createThread({userId:1,title:"Restart recovery"});
   const messages=[{role:"user" as const,content:"Edit note"}];
   threadService.createMessage(thread.id,1,{id:"recover-user",role:"user",content:messages[0].content,parts:[{type:"text",text:messages[0].content}]});
-  const run=agentRunStore.create({threadId:thread.id,userId:1,goal:createAgentGoal(messages[0].content),assistantMessageId:"recover-assistant",assistantParentId:"recover-user",runtimeInput:{messages,workspaceRoot:root,durableCandidate:true}});
+  const frozenBudget=hasSnapshot?{maxRequests:20,maxWallMs:120_000}:{maxRequests:256,maxWallMs:300_000};
+  const run=agentRunStore.create({threadId:thread.id,userId:1,goal:createAgentGoal(messages[0].content),assistantMessageId:"recover-assistant",assistantParentId:"recover-user",runtimeInput:{messages,workspaceRoot:root,durableCandidate:true,...(hasSnapshot?{durableBudget:frozenBudget}:{})}});
   agentRunStore.update(run.id,{status:"running"});
   const lease=startAgentRunControlLease(run.id);
   const open=(input:Parameters<typeof openPreparedDurableMain>[0],options:Parameters<typeof openPreparedDurableMain>[1])=>openPreparedDurableMain(input,
     {...options,storageRoot:path.join(root,"recover-native"),skills:false},binding,async()=>({toolExposure:exposure(["edit"],["edit"])}));
   const frames:DurablePublicFrame[]=[];
   const handle=await open({...run.runtimeInput!,runId:run.id,goal:run.goal,userId:1,threadId:thread.id,runControlLeaseId:lease.leaseId},
-    {storageRoot:path.join(root,"recover-native"),maxTurns:256,approval:"start",child:true,skills:false,budget:{maxRequests:256,maxWallMs:300_000},onPublicEvent:f=>frames.push(f)});
+    {storageRoot:path.join(root,"recover-native"),maxTurns:256,approval:"start",child:true,skills:false,budget:frozenBudget,onPublicEvent:f=>frames.push(f)});
   let stream:ReturnType<typeof attachDurableChat>|undefined;
   let closed=false;
   try{
@@ -937,6 +942,7 @@ test("recover an original parked native Submission through chat adapter, never s
     threadService.createMessage(thread.id,1,{id:"recover-assistant",parentId:"recover-user",role:"assistant",content:"Preparing. ",parts,
       metadata:{lineage:{parentId:"recover-user"},agent:{runtime:"durable",runId:run.id,status:"waiting_approval"}}});
     await handle.close();closed=true;finishAgentRunControl(run.id,lease.leaseId);agentRunStore.clear();
+    agentBudgetRepository.update(1,{maxRequests:1,maxWallSeconds:1});
     const persisted=agentRunRepository.get(run.id)!;
     const before=threadService.getMessageById("recover-assistant",1);
     expect(()=>attachDurableChat(persisted,1)).toThrow();
@@ -947,6 +953,7 @@ test("recover an original parked native Submission through chat adapter, never s
     let resumedId:number|undefined;
     stream=await recoverDurableChat(persisted,1,async(input,options)=>{
       expect(options.approval).toBe("resume");
+      expect(options.budget).toEqual(frozenBudget);
       const reopened=await open(input,options);resumedId=reopened.submissionId;expect((await reopened.pending()).map(p=>p.identity.approvalId)).toEqual([pending.approval.id]);return reopened;
     });
     expect(resumedId).toBe(original);
@@ -1209,4 +1216,37 @@ test.each([false,true])("Child sees actual image; Main image transfer is explici
     expect(m?.role).toBe("toolResult");
     if(m?.role==="toolResult")expect(m.content.some(b=>b.type==="image")).toBe(includeImageEvidence);
   }finally{await f.handle.close();finishAgentRunControl(f.owner.id,f.lease.leaseId);}
+},20000);
+
+test("Host budget settings constrain actual Main and Child calls and prevent a final over-budget write",async()=>{
+  const {startDurableChat}=await import("./chat-transport");
+  const prior=process.env.MIRA_AGENT_RUNTIME;process.env.MIRA_AGENT_RUNTIME="durable";
+  const main=fauxProvider({provider:"settings-main"}),child=fauxProvider({provider:"settings-child"});
+  const models=createModels();models.setProvider(main.provider);models.setProvider(child.provider);
+  main.setResponses([turn(call("parent","delegate_task",{goal:"Edit note",acceptanceCriteria:["Exact edit"]}))]);
+  child.setResponses([turn(call("child-edit","edit",editArgs))]);
+  const binding={models,model:{provider:"settings-main",modelId:main.getModel().id},childModel:{provider:"settings-child",modelId:child.getModel().id},
+    sourceModel:{...main.getModel(),api:"openai-completions",input:["text"]} as NativeLoopConnection["model"]};
+  const thread=threadService.createThread({userId:1,title:"Budget settings"});
+  const messages=[{role:"user" as const,content:"Edit note"}];
+  threadService.createMessage(thread.id,1,{id:"budget-user",role:"user",content:"Edit note",parts:[{type:"text",text:"Edit note"}]});
+  agentBudgetRepository.update(1,{maxRequests:2,maxWallSeconds:60});
+  const started=startDurableChat({threadId:thread.id,userId:1,assistantMessageId:"budget-assistant",parentId:"budget-user",goalText:"Edit note",runtimeInput:{messages,workspaceRoot:root}},(input,options)=>{
+    expect(options.budget).toEqual({maxRequests:2,maxWallMs:60_000});
+    return openPreparedDurableMain(input,{...options,storageRoot:path.join(root,"settings-native"),skills:false},binding,async()=>({toolExposure:exposure(["edit"],["edit"])}));
+  });
+  try {
+    const chunks:string[]=[];
+    started.stream.on("data",chunk=>chunks.push(String(chunk)));
+    await started.settled;
+    expect(main.state.callCount+child.state.callCount).toBe(2);
+    expect(main.state.callCount).toBe(1);
+    expect(child.state.callCount).toBe(1);
+    expect(agentRunRepository.get(started.run.id)?.status).toBe("blocked");
+    expect(chunks.join("")).toContain("budget_exhausted");
+    expect(fs.readFileSync(path.join(root,"note.txt"),"utf8")).toBe(marker);
+  } finally {
+    started.stream.destroy();
+    if(prior===undefined)delete process.env.MIRA_AGENT_RUNTIME;else process.env.MIRA_AGENT_RUNTIME=prior;
+  }
 },20000);
