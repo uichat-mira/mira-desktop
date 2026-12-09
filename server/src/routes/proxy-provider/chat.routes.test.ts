@@ -21,22 +21,18 @@ import { initializeHarnessRuntime, resetHarnessRuntime } from "@/mcp/bootstrap.j
 import { clearHarnessRegistry } from "@/harness/registry.js";
 import * as harnessInvocations from "@/harness/invocations.js";
 import {
-  knowledgeBaseRepository,
   roleRepository,
   userRepository,
 } from "@/db/repositories";
 import { tailscaleRemoteAccessRepository } from "@/db/repositories/tailscale-remote-access.repository.js";
 import proxyProviderRoute from "@/routes/proxy-provider/index.js";
 import { getLoggerConfig } from "@/logger";
-import { knowledgeBaseService } from "@/services/knowledge-base.service.js";
 import { providerProxyService } from "@/services/provider-proxy.service/index.js";
 import * as providerResolution from "@/services/provider-proxy.service/resolution.js";
-import { ragPipeline } from "@/services/rag-pipeline.js";
 import { threadService } from "@/services/thread.service.js";
 import { sendRouteError } from "@/utils/route-errors.js";
 import * as agentModule from "@/agent/index.js";
 import { persistAssistantMessage } from "@/routes/proxy-provider/message-persistence.js";
-import { shouldUseThreadRag } from "./chat.routes.js";
 import {
   resolveChatToolSurface,
   __chatToolSurfaceTestUtils,
@@ -64,6 +60,7 @@ const defaultWorkspaceRoot = createTimestampedTestArtifactPath(
 );
 fs.mkdirSync(defaultWorkspaceRoot, { recursive: true });
 
+const previousWorkspaceRoot = process.env.UI_CHAT_WORKSPACE_ROOT;
 process.env.DATABASE_URL = `file:${testDbPath}`;
 process.env.UI_CHAT_WORKSPACE_ROOT = defaultWorkspaceRoot;
 
@@ -103,6 +100,13 @@ afterEach(() => {
 
 afterAll(() => {
   restoreWebSearchEnv();
+  // Vitest reuses a single fork across suites. Do not provision a default
+  // workspace in the next suite from this suite's temporary root.
+  if (previousWorkspaceRoot === undefined) {
+    delete process.env.UI_CHAT_WORKSPACE_ROOT;
+  } else {
+    process.env.UI_CHAT_WORKSPACE_ROOT = previousWorkspaceRoot;
+  }
   try {
     fs.rmSync(testDbPath, { force: true });
     fs.rmSync(defaultWorkspaceRoot, { recursive: true, force: true });
@@ -197,57 +201,6 @@ const issueCloudChatCapability = (user: {
   assert.ok(capability);
   return capability;
 };
-
-test("shouldUseThreadRag only depends on knowledgeBaseId and required runtime inputs", () => {
-  assert.equal(
-    shouldUseThreadRag({
-      knowledgeBaseId: "kb-1",
-      ragInput: {
-        question: "hello",
-        conversationHistory: [],
-      },
-      threadId: "thread-1",
-      hasAuthUser: true,
-    }),
-    true,
-  );
-
-  assert.equal(
-    shouldUseThreadRag({
-      knowledgeBaseId: null,
-      ragInput: {
-        question: "hello",
-        conversationHistory: [],
-      },
-      threadId: "thread-1",
-      hasAuthUser: true,
-    }),
-    false,
-  );
-
-  assert.equal(
-    shouldUseThreadRag({
-      knowledgeBaseId: "kb-1",
-      ragInput: null,
-      threadId: "thread-1",
-      hasAuthUser: true,
-    }),
-    false,
-  );
-
-  assert.equal(
-    shouldUseThreadRag({
-      knowledgeBaseId: "kb-1",
-      ragInput: {
-        question: "hello",
-        conversationHistory: [],
-      },
-      threadId: undefined,
-      hasAuthUser: true,
-    }),
-    false,
-  );
-});
 
 test("resolveChatToolSurface excludes the default web_search tool when its runtime is unavailable", () => {
   delete process.env.TAVILY_API_KEY;
@@ -412,218 +365,6 @@ test("executeDefaultChatToolLoop invokes Harness when the provider returns a too
   }
 });
 
-
-test("POST /proxy/chat/default routes knowledge-bound threads into the RAG branch", async () => {
-  const user = userRepository.create({
-    username: `user-${crypto.randomUUID()}`,
-    passwordHash: "hash",
-    role: "user",
-    isActive: true,
-  });
-  const knowledgeBase = knowledgeBaseRepository.create({
-    name: `KB-${crypto.randomUUID()}`,
-    description: "",
-    status: "active",
-    chunkingConfigJson: "{}",
-    metadataJson: "{}",
-  });
-  const thread = threadService.createThread({
-    userId: user.id,
-    title: "Existing title",
-    knowledgeBaseId: knowledgeBase.id,
-  });
-  const token = createAccessToken({
-    id: user.id,
-    username: user.username,
-    role: user.role,
-  });
-  const app = await createAuthedApp(user);
-
-  const originalStreamChat = providerProxyService.streamChat;
-  const originalPersistedStream = providerProxyService.createPersistedChatStream;
-  const originalAssistantStream = ragPipeline.assistantStream;
-  const originalGetKnowledgeBaseById = knowledgeBaseService.getKnowledgeBaseById;
-  let streamChatCalls = 0;
-  let persistedStreamCalls = 0;
-  let ragAssistantStreamCalls = 0;
-
-  knowledgeBaseService.getKnowledgeBaseById = ((id: string) => {
-    const current = originalGetKnowledgeBaseById(id);
-    return current
-      ? {
-          ...current,
-          enabledDocumentCount: Math.max(current.enabledDocumentCount, 1),
-        }
-      : null;
-  }) as typeof knowledgeBaseService.getKnowledgeBaseById;
-
-  providerProxyService.streamChat = () => {
-    streamChatCalls += 1;
-    return Readable.from(["unexpected"]);
-  };
-  providerProxyService.createPersistedChatStream = () => {
-    persistedStreamCalls += 1;
-    return Readable.from(["unexpected"]);
-  };
-  ragPipeline.assistantStream = (() => {
-    ragAssistantStreamCalls += 1;
-    return Readable.from(["data: [DONE]\n\n"]);
-  }) as typeof ragPipeline.assistantStream;
-
-  try {
-    const response = await app.inject({
-      method: "POST",
-      url: "/proxy/chat/default",
-      headers: {
-        authorization: `Bearer ${token}`,
-        "content-type": "application/json",
-      },
-      payload: {
-        id: thread.id,
-        messages: [
-          {
-            role: "user",
-            parts: [{ type: "text", text: "hello rag" }],
-          },
-        ],
-      },
-    });
-
-    assert.equal(response.statusCode, 200, response.body);
-    assert.match(
-      response.headers["content-type"] ?? "",
-      /^text\/event-stream/i,
-    );
-    assert.equal(streamChatCalls, 0);
-    assert.equal(persistedStreamCalls, 0);
-    assert.equal(ragAssistantStreamCalls, 1);
-  } finally {
-    providerProxyService.streamChat = originalStreamChat;
-    providerProxyService.createPersistedChatStream = originalPersistedStream;
-    ragPipeline.assistantStream = originalAssistantStream;
-    knowledgeBaseService.getKnowledgeBaseById = originalGetKnowledgeBaseById;
-    await app.close();
-  }
-}, 15_000);
-
-test("POST /proxy/chat/default passes bound role request context into the RAG branch", async () => {
-  const user = userRepository.create({
-    username: `user-${crypto.randomUUID()}`,
-    passwordHash: "hash",
-    role: "user",
-    isActive: true,
-  });
-  const knowledgeBase = knowledgeBaseRepository.create({
-    name: `KB-${crypto.randomUUID()}`,
-    description: "",
-    status: "active",
-    chunkingConfigJson: "{}",
-    metadataJson: "{}",
-  });
-  const role = roleRepository.create({
-    userId: user.id,
-    name: "Programmer",
-    summary: "Writes and verifies code carefully",
-    avatarId: "pilot-helper",
-    status: "active",
-    tagsJson: JSON.stringify(["code"]),
-    promptJson: JSON.stringify({
-      description: "你是一个程序员人设。",
-      worldview: "遇到可验证问题优先验证。",
-      persona: "直接、克制、基于事实。",
-      scenario: "",
-      exampleDialogues: "",
-      style: "简洁",
-      constraints: "不要假装运行过代码。",
-    }),
-  });
-  const thread = threadService.createThread({
-    userId: user.id,
-    title: "Existing title",
-    knowledgeBaseId: knowledgeBase.id,
-    roleId: role.id,
-  });
-  const token = createAccessToken({
-    id: user.id,
-    username: user.username,
-    role: user.role,
-  });
-  const app = await createAuthedApp(user);
-
-  const originalAssistantStream = ragPipeline.assistantStream;
-  const originalGetKnowledgeBaseById = knowledgeBaseService.getKnowledgeBaseById;
-  let capturedInput:
-    | Parameters<typeof ragPipeline.assistantStream>[0]
-    | null = null;
-  knowledgeBaseService.getKnowledgeBaseById = ((id: string) => {
-    const current = originalGetKnowledgeBaseById(id);
-    return current
-      ? {
-          ...current,
-          enabledDocumentCount: Math.max(current.enabledDocumentCount, 1),
-        }
-      : null;
-  }) as typeof knowledgeBaseService.getKnowledgeBaseById;
-  ragPipeline.assistantStream = ((input) => {
-    capturedInput = input;
-    return Readable.from([""]);
-  }) as typeof ragPipeline.assistantStream;
-
-  try {
-    const response = await app.inject({
-      method: "POST",
-      url: "/proxy/chat/default",
-      headers: {
-        authorization: `Bearer ${token}`,
-        "content-type": "application/json",
-      },
-      payload: {
-        id: thread.id,
-        messages: [
-          {
-            role: "system",
-            parts: [{ type: "text", text: "debug system prompt that should be ignored" }],
-          },
-          {
-            role: "assistant",
-            parts: [{ type: "text", text: "previous visible answer" }],
-          },
-          {
-            role: "user",
-            parts: [{ type: "text", text: "hello rag" }],
-          },
-        ],
-      },
-    });
-
-    assert.equal(response.statusCode, 200, response.body);
-    assert.match(
-      response.headers["content-type"] ?? "",
-      /^text\/event-stream/i,
-    );
-    assert.ok(capturedInput);
-    assert.match(
-      capturedInput?.requestContextMessages?.[0]?.content ?? "",
-      /程序员人设|不要假装运行过代码/,
-    );
-    assert.deepEqual(capturedInput?.conversationHistory, [
-      {
-        role: "assistant",
-        content: "previous visible answer",
-        parts: [{ type: "text", text: "previous visible answer" }],
-      },
-    ]);
-    assert.ok(
-      !capturedInput?.conversationHistory?.some((message) =>
-        /程序员人设|不要假装运行过代码/.test(message.content),
-      ),
-    );
-  } finally {
-    ragPipeline.assistantStream = originalAssistantStream;
-    knowledgeBaseService.getKnowledgeBaseById = originalGetKnowledgeBaseById;
-    await app.close();
-  }
-});
 
 test("POST /proxy/chat/default routes non-RAG threads into persisted default chat", async () => {
   const user = userRepository.create({
@@ -1008,82 +749,6 @@ test("Cloud append shares the Host contract and rejects cross-owner threads and 
   }
 });
 
-test("paired device RAG append builds retrieval context from Host history", async () => {
-  const user = userRepository.create({
-    username: "remote-rag-" + crypto.randomUUID(),
-    passwordHash: "hash", role: "user", isActive: true,
-  });
-  const knowledgeBase = knowledgeBaseRepository.create({
-    name: `KB-${crypto.randomUUID()}`,
-    description: "",
-    status: "active",
-    chunkingConfigJson: "{}",
-    metadataJson: "{}",
-  });
-  const thread = threadService.createThread({
-    userId: user.id,
-    title: "Existing RAG history",
-    knowledgeBaseId: knowledgeBase.id,
-  });
-  const previousQuestion = threadService.createMessage(thread.id, user.id, {
-    id: "rag-question-" + crypto.randomUUID(), role: "user",
-    content: "Earlier RAG question",
-    parts: [{ type: "text", text: "Earlier RAG question" }],
-  });
-  const previousAnswer = threadService.createMessage(thread.id, user.id, {
-    id: "rag-answer-" + crypto.randomUUID(), parentId: previousQuestion.id,
-    role: "assistant", content: "Earlier RAG answer",
-    parts: [{ type: "text", text: "Earlier RAG answer" }],
-  });
-  const app = await createRemoteGatewayApp();
-  const credential = createPairedDeviceCredential(user);
-  const originalAssistantStream = ragPipeline.assistantStream;
-  const originalGetKnowledgeBaseById = knowledgeBaseService.getKnowledgeBaseById;
-  let ragInput: Parameters<typeof ragPipeline.assistantStream>[0] | undefined;
-  knowledgeBaseService.getKnowledgeBaseById = ((id: string) => {
-    const current = originalGetKnowledgeBaseById(id);
-    return current
-      ? {
-          ...current,
-          enabledDocumentCount: Math.max(current.enabledDocumentCount, 1),
-        }
-      : null;
-  }) as typeof knowledgeBaseService.getKnowledgeBaseById;
-  ragPipeline.assistantStream = ((input) => {
-    ragInput = input;
-    return Readable.from(["data: [DONE]\n\n"]);
-  }) as typeof ragPipeline.assistantStream;
-  try {
-    const stableId = "rag-follow-up-" + crypto.randomUUID();
-    const response = await app.inject({
-      method: "POST", url: "/proxy/chat/default",
-      headers: { authorization: `Bearer ${credential}` },
-      payload: {
-        id: thread.id, messageId: stableId,
-        appendAtTail: { expectedTailMessageId: previousAnswer.id },
-        messages: [{
-          id: stableId, role: "user",
-          parts: [{ type: "text", text: "New RAG question" }],
-        }],
-      },
-    });
-    assert.equal(response.statusCode, 200, response.body);
-    assert.equal(ragInput?.question, "New RAG question");
-    assert.deepEqual(
-      ragInput?.conversationHistory?.map((message) => message.content),
-      ["Earlier RAG question", "Earlier RAG answer"],
-    );
-    assert.deepEqual(
-      threadService.getMessages(thread.id, user.id).map((message) => message.id),
-      [previousQuestion.id, previousAnswer.id, stableId],
-    );
-  } finally {
-    ragPipeline.assistantStream = originalAssistantStream;
-    knowledgeBaseService.getKnowledgeBaseById = originalGetKnowledgeBaseById;
-    await app.close();
-  }
-});
-
 test("Desktop branch edit without appendAtTail keeps intentional pruning", async () => {
   const user = userRepository.create({
     username: "desktop-branch-" + crypto.randomUUID(),
@@ -1188,161 +853,6 @@ test("Cloud append never trusts client Agent override and preserves private Agen
     await app.close();
   }
 });
-
-test("POST /proxy/chat/default routes knowledge-bound agent sends through AgentRun instead of the legacy RAG branch", async () => {
-  const user = userRepository.create({
-    username: `user-${crypto.randomUUID()}`,
-    passwordHash: "hash",
-    role: "user",
-    isActive: true,
-  });
-  const knowledgeBase = knowledgeBaseRepository.create({
-    name: `KB-${crypto.randomUUID()}`,
-    description: "",
-    status: "active",
-    chunkingConfigJson: "{}",
-    metadataJson: "{}",
-  });
-  const thread = threadService.createThread({
-    userId: user.id,
-    title: "Agent KB thread",
-    knowledgeBaseId: knowledgeBase.id,
-  });
-  const token = createAccessToken({
-    id: user.id,
-    username: user.username,
-    role: user.role,
-  });
-  const app = await createAuthedApp(user);
-
-  const originalPersistedStream = providerProxyService.createPersistedChatStream;
-  const originalStreamTaskChatText = providerProxyService.streamTaskChatText;
-  const originalAssistantStream = ragPipeline.assistantStream;
-  const originalGetKnowledgeBaseById = knowledgeBaseService.getKnowledgeBaseById;
-  let ragAssistantStreamCalls = 0;
-  let capturedExecuteFullAnswer:
-    | Parameters<typeof providerProxyService.createPersistedChatStream>[0]["executeFullAnswer"]
-    | undefined;
-  let capturedAgentInput:
-    | Parameters<typeof agentModule.createAndRunAgent>[0]
-    | null = null;
-
-  knowledgeBaseService.getKnowledgeBaseById = ((id: string) => {
-    const current = originalGetKnowledgeBaseById(id);
-    return current
-      ? {
-          ...current,
-          enabledDocumentCount: Math.max(current.enabledDocumentCount, 1),
-        }
-      : null;
-  }) as typeof knowledgeBaseService.getKnowledgeBaseById;
-
-  providerProxyService.createPersistedChatStream = (input) => {
-    capturedExecuteFullAnswer = input.executeFullAnswer;
-    return Readable.from([""]);
-  };
-  providerProxyService.streamTaskChatText = async function* () {
-    yield "知识库 Agent 标题";
-  };
-  ragPipeline.assistantStream = (() => {
-    ragAssistantStreamCalls += 1;
-    return Readable.from(["unexpected"]);
-  }) as typeof ragPipeline.assistantStream;
-  const createAndRunAgentSpy = vi
-    .spyOn(agentModule, "createAndRunAgent")
-    .mockImplementation(async (input) => {
-    capturedAgentInput = input;
-    return {
-      run: {
-        id: "agent-run-1",
-        threadId: input.threadId,
-        userId: input.userId,
-        goal: {
-          id: "goal-1",
-          text: input.goalText,
-          successCriteria: [],
-          constraints: [],
-          riskLevel: "low",
-        },
-        plan: {
-          id: "plan-1",
-          goalId: "goal-1",
-          version: 1,
-          steps: [],
-        },
-        status: "completed",
-        observations: [],
-        traceId: "trace-1",
-        createdAt: new Date().toISOString(),
-        updatedAt: new Date().toISOString(),
-      },
-      output: {
-        answer: "agent answer",
-        observations: [],
-        retrievedChunks: [],
-        status: "completed",
-      },
-    };
-  });
-
-  try {
-    const response = await app.inject({
-      method: "POST",
-      url: "/proxy/chat/default",
-      headers: {
-        authorization: `Bearer ${token}`,
-        "content-type": "application/json",
-      },
-      payload: {
-        id: thread.id,
-        messageId: "user-agent-kb-1",
-        agentEnabled: true,
-        messages: [
-          {
-            id: "user-agent-kb-1",
-            role: "user",
-            parts: [{ type: "text", text: "请用知识库回答我" }],
-          },
-        ],
-      },
-    });
-
-    assert.equal(response.statusCode, 200, response.body);
-    assert.equal(ragAssistantStreamCalls, 0);
-    assert.ok(capturedExecuteFullAnswer);
-
-    const answer = await capturedExecuteFullAnswer?.({
-      emitToolEvent: async () => {},
-      emitExecutionNode: async () => {},
-    });
-
-    assert.equal(answer?.answer, "agent answer");
-    assert.ok(capturedAgentInput);
-    assert.equal(capturedAgentInput?.threadId, thread.id);
-    assert.equal(capturedAgentInput?.knowledgeBaseId, knowledgeBase.id);
-    assert.equal(capturedAgentInput?.goalText, "请用知识库回答我");
-    assert.equal(capturedAgentInput?.messages.length, 1);
-    assert.equal(capturedAgentInput?.messages[0]?.role, "user");
-    assert.equal(capturedAgentInput?.requestContextMessages?.length ?? 0, 0);
-    const expectedPrivateRoot = threadService.getEffectiveAgentWorkspaceRoot(
-      thread.id,
-      user.id,
-    );
-    assert.ok(expectedPrivateRoot);
-    assert.equal(capturedAgentInput?.workspaceRoot, expectedPrivateRoot);
-    assert.equal(
-      threadService.getThreadSummaryById(thread.id, user.id)?.workspaceId,
-      null,
-    );
-  } finally {
-    providerProxyService.createPersistedChatStream = originalPersistedStream;
-    providerProxyService.streamTaskChatText = originalStreamTaskChatText;
-    ragPipeline.assistantStream = originalAssistantStream;
-    knowledgeBaseService.getKnowledgeBaseById = originalGetKnowledgeBaseById;
-    createAndRunAgentSpy.mockRestore();
-    await app.close();
-  }
-}, 20_000);
 
 test("POST /proxy/chat/default passes agentEnabled true into createAndRunAgent", async () => {
   const user = userRepository.create({
@@ -2969,3 +2479,23 @@ test("Host-selected Durable admits authenticated local, paired and Cloud turns t
     await app.close();endpoint.closeAllConnections();await new Promise<void>(r=>endpoint.close(()=>r()));
   }
 },30000);
+
+
+test("retired knowledge-bound history is readable but cannot admit a new model request", async () => {
+  const { getSqlite } = await import("@/db");
+  const user = userRepository.create({username: "retired-"+crypto.randomUUID(), passwordHash:"hash",role:"user",isActive:true});
+  const thread = threadService.createThread({userId:user.id,title:"Old knowledge history"});
+  const before = threadService.createMessage(thread.id,user.id,{id:crypto.randomUUID(),role:"user",content:"Historical question",parts:[{type:"text",text:"Historical question"}]});
+  getSqlite().prepare("UPDATE threads SET knowledge_base_id = (SELECT id FROM knowledge_bases LIMIT 1) WHERE id = ?").run(thread.id);
+  const app = await createAuthedApp(user);
+  const model = vi.spyOn(providerProxyService,"createPersistedChatStream");
+  try {
+    for (const agentEnabled of [false,true]) {
+      const response = await app.inject({method:"POST",url:"/proxy/chat/default",payload:{id:thread.id,agentEnabled,messages:[{id:crypto.randomUUID(),role:"user",parts:[{type:"text",text:"New question"}]}]}});
+      assert.equal(response.statusCode,400,response.body);
+    }
+    assert.equal(model.mock.calls.length,0);
+    assert.equal(getSqlite().prepare("SELECT COUNT(*) AS n FROM messages WHERE thread_id = ?").get(thread.id).n,1);
+    assert.ok(getSqlite().prepare("SELECT id FROM messages WHERE id = ?").get(before.id));
+  } finally {model.mockRestore();await app.close();}
+});

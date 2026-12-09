@@ -120,7 +120,7 @@ describe("Planner provider boundary characterization", () => {
 
   it("falls back to text-JSON only when native capability is explicitly absent", async () => {
     const compatibilityDecision =
-      '{"type":"retrieve","query":"README","reason":"Need repository evidence."}';
+      '{"type":"use_tool","toolId":"read_open","args":{"path":"README.md"},"reason":"Need repository evidence."}';
     mocks.resolveTaskStructuredOutputCapability.mockReturnValue(
       compatibilityCapability,
     );
@@ -170,7 +170,7 @@ describe("Planner provider boundary characterization", () => {
 
   it("marks a successful native provider stream for the typed native adapter", async () => {
     const nativeDecision =
-      '{"type":"retrieve","query":"README","reason":"Need repository evidence."}';
+      '{"type":"use_tool","toolId":"read_open","args":{"path":"README.md"},"reason":"Need repository evidence."}';
     mocks.streamTaskStructuredOutputText.mockImplementation(
       () =>
         (async function* () {
@@ -237,7 +237,7 @@ describe("Planner provider boundary characterization", () => {
     mocks.streamTaskStructuredOutputText.mockImplementation(
       () =>
         (async function* () {
-          yield '{"type":"retrieve"';
+          yield '{"type":"use_tool"';
           throw new Error("native stream interrupted");
         })(),
     );

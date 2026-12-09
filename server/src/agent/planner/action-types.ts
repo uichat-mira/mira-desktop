@@ -5,7 +5,6 @@ export const NEXT_ACTION_PLANNER_FALLBACK_REASON =
 export const PLANNER_OUTPUT_PREVIEW_LIMIT = 500;
 export const ALLOWED_ACTION_TYPES = [
   "answer",
-  "retrieve",
   "use_tool",
   "activate_skill",
   "ask_user",

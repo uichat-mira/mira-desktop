@@ -259,8 +259,9 @@ describe("Connectors", () => {
     const user = userEvent.setup();
     renderPage(route);
     await user.click(screen.getByRole("button", { name: "app.connectors.views.internal" }));
+    expect(screen.queryByRole("link", { name: "app.connectors.builtins.knowledgeBase.name" })).not.toBeInTheDocument();
     const destinations = [
-      ["knowledgeBase", "/knowledge-base"], ["atlas", "/atlas"],
+      ["atlas", "/atlas"],
       ["github", "/settings/micro-apps/github"],
       ["notion", "/settings/micro-apps/notion"],
       ["touchRealm", "/settings/micro-apps/jian-xing"],

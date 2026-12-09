@@ -31,9 +31,6 @@ vi.mock("@/features/Settings/pages/ModelSetting", () => ({
   default: () => null,
 }));
 vi.mock("@/features/Settings/pages/Browser", () => ({ default: () => <div data-testid="browser-settings-page" /> }));
-vi.mock("@/features/Settings/pages/Tools/index", () => ({
-  default: () => null,
-}));
 vi.mock("@/features/Settings/pages/Personas/index", () => ({
   default: () => null,
 }));
@@ -71,6 +68,15 @@ function NavigationProbe() {
 }
 
 describe("settings routes", () => {
+  it("retired tools URL opens the single capability workbench without a settings menu item", async () => {
+    function TestRoutes() {
+      return useRoutes([{path:"/settings",children:settingsRoutes},
+        {path:"/extensions/capabilities",element:<div data-testid="capabilities" />}]);
+    }
+    render(<MemoryRouter initialEntries={["/settings/tools"]}><NavigationProbe /><TestRoutes /></MemoryRouter>);
+    expect(await screen.findByTestId("capabilities")).toBeInTheDocument();
+    expect(screen.queryByText(/settings.navigation.tools/)).not.toBeInTheDocument();
+  });
   it("exposes Reach under integrations as a first-level settings destination", () => {
     render(<MemoryRouter><NavigationProbe /></MemoryRouter>);
     expect(screen.getByText("settings.navigation.browser:/settings/browser:integration:10:exact:false")).toBeInTheDocument();

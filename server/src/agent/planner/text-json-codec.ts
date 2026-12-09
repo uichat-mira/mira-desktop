@@ -88,8 +88,6 @@ const getDefaultPlannerReason = (
   switch (type) {
     case "answer":
       return "Planner selected final answer.";
-    case "retrieve":
-      return `Planner requested retrieval for query: ${String(payload.query ?? "").trim()}.`;
     case "use_tool":
       return `Planner selected tool ${String(payload.toolId ?? "").trim()}.`;
     case "activate_skill":
@@ -235,28 +233,6 @@ export const parseNextActionPlannerObject = (
         rawDecision: parsed,
       };
       }
-    case "retrieve":
-      if (typeof parsed.query !== "string" || !parsed.query.trim()) {
-        return {
-          action: null,
-          sanitizedOutput: "",
-          parseErrorReason:
-            'Planner "retrieve" action must include a non-empty string "query" field.',
-          parseWarnings: [],
-          rawDecision: parsed,
-        };
-      }
-      return {
-        action: {
-          type: "retrieve",
-          query: parsed.query.trim(),
-          reason,
-        },
-        sanitizedOutput: "",
-        parseErrorReason: null,
-        parseWarnings,
-        rawDecision: parsed,
-      };
     case "activate_skill":
       if (typeof parsed.skillId !== "string" || !parsed.skillId.trim()) {
         return {

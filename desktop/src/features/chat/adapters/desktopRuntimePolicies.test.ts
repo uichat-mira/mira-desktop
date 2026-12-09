@@ -143,16 +143,14 @@ test("desktop thread creation policy ignores older empty threads", () => {
   assert.equal(reusableThreadId, undefined);
 });
 
-test("desktop thread creation policy forwards draft knowledgeBaseId and roleId into create metadata", () => {
+test("desktop thread creation policy forwards roleId into create metadata", () => {
   const policy = createDesktopThreadCreationPolicy(() => ({
-    knowledgeBaseId: "kb-1",
     roleId: "role-1",
   }));
 
   assert.deepEqual(policy.buildCreateInput?.(createState()), {
     metadata: {
-      knowledgeBaseId: "kb-1",
-      roleId: "role-1",
+        roleId: "role-1",
     },
   });
 });
@@ -183,8 +181,8 @@ test("desktop thread creation policy forwards welcome media switches", () => {
   });
 });
 
-test("desktop composer actions keep knowledge base picker visible even when no knowledge base exists", () => {
-  const actions = createDesktopComposerActions({});
+test("desktop composer actions omits the retired knowledge base picker", () => {
+  const actions = createDesktopComposerActions();
 
   assert.deepEqual(
     actions.map((action) => ({
@@ -194,7 +192,6 @@ test("desktop composer actions keep knowledge base picker visible even when no k
     [
       { id: "upload-image", disabled: false },
       { id: "role-picker", disabled: false },
-      { id: "knowledge-base-picker", disabled: false },
       { id: "context-summary", disabled: false },
       { id: "workspace-actions", disabled: false },
     ],
@@ -210,24 +207,12 @@ test("desktop composer actions keep knowledge base picker visible even when no k
   });
 });
 
-test("desktop composer actions enable the knowledge base picker when data exists", () => {
-  const actions = createDesktopComposerActions({
-    knowledgeBases: [
-      {
-        id: "kb-1",
-        name: "KB 1",
-        description: "Demo",
-        status: "ready",
-        documentCount: 3,
-        enabledDocumentCount: 2,
-        createdAt: "2025-01-01T00:00:00.000Z",
-        updatedAt: "2025-01-01T00:00:00.000Z",
-      },
-    ],
-  });
+test("desktop composer actions does not restore the retired picker when historical data exists", () => {
 
+
+  const actions = createDesktopComposerActions();
   assert.equal(
-    actions.find((action) => action.id === "knowledge-base-picker")?.disabled,
+    actions.find((action) => action.id === "knowledge-base-picker"),
     undefined,
   );
 });

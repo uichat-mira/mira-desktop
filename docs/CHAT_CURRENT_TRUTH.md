@@ -121,7 +121,7 @@ updatedAt
 | 字段 | 当前作用 |
 | --- | --- |
 | `workspaceId` | 用户显式选择的 ChatWorkspace；Agent 为 null 时改用对话私有执行 namespace |
-| `knowledgeBaseId` | 非 Agent 时选择 RAG；Agent 时作为检索输入 |
+| `knowledgeBaseId` | 历史只读绑定；禁止新绑定及旧检索执行 |
 | `roleId` | 注入 Role prompt；在 Normal / Agent persisted path 合并数值生成参数 |
 | `agentEnabled` | 持久化 Thread 的执行路径选择；Desktop 新对话 draft 默认 `true`，历史 Thread 已持久化的 `false` 继续保留 legacy Normal/RAG compatibility |
 | `ttsEnabled` | Assistant 成功后异步生成语音 |
@@ -229,27 +229,9 @@ Persist latest User Message
 
 代码存在 `executeDefaultChatToolLoop`，但当前调用固定传入 `agentEnabled: false`，函数立即返回；Agent=true 时调用方已经转入 Agent branch。这段 Normal Chat Tool Loop 当前不可达。
 
-### 4.2 RAG Chat
+### 4.2 旧 RAG（已退役）
 
-进入条件：
-
-- Thread 有 `knowledgeBaseId`；
-- Agent 未启用；
-- 已认证 Thread；
-- 当前消息能提取最新 User 文本问题。
-
-```text
-Persist latest User Message
-→ validate bound Knowledge Base
-→ empty-KB fixed refusal or RAG Pipeline
-→ stream answer / nodes / sources
-→ persist Assistant + rag metadata
-→ title generation
-```
-
-Assistant metadata 保存 question、topK、topN、sources 和 optional routeReason。
-
-只上传文件或图片且没有文本问题时，RAG input 可能不成立，请求会退回 Normal Chat。
+旧知识库、RAG 模式、旧评测与企业微信知识问答停止执行。旧会话与资料保留，历史来源继续可读。新知识由 Atlas 持有，不提供旧检索兼容层。
 
 ### 4.3 Agent Chat
 
@@ -548,7 +530,6 @@ Mira 当前没有承诺：
 - `desktop/src/features/chat/adapters/chatMediaOrchestration.ts`；
 - `desktop/src/features/chat/components/UChatThread.tsx`；
 - `server/src/routes/proxy-provider/chat.routes.ts`；
-- `server/src/routes/proxy-provider/rag-thread.ts`；
 - `server/src/routes/proxy-provider/message-persistence.ts`；
 - `server/src/routes/proxy-provider/chat-tool-loop.ts`；
 - `server/src/services/thread.service.ts`；

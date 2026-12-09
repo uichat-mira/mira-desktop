@@ -142,7 +142,7 @@ const capabilities = {
     sourceInfo: {
       kind: "native" as const,
       label: "Native",
-      settingsPath: "/settings/tools",
+      settingsPath: "/extensions/capabilities",
     },
     inputSchema: {},
     tags: [],
@@ -234,7 +234,7 @@ describe("CapabilitiesPage", () => {
       sourceInfo: {
         kind: "native" as const,
         label: "Native",
-        settingsPath: "/settings/tools",
+        settingsPath: "/extensions/capabilities",
       },
       inputSchema: {},
       tags: [],
@@ -1037,7 +1037,7 @@ describe("CapabilitiesPage", () => {
     capabilities.readiness = {
       state: "unavailable" as const,
       reason: "未选择 Workspace",
-      settingsPath: "/settings/tools",
+      settingsPath: "/extensions/capabilities",
     };
 
     render(

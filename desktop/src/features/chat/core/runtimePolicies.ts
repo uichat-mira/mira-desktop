@@ -5,11 +5,6 @@ import type {
   ChatThreadCreationPolicy,
   ChatThreadSelectionPolicy,
 } from "@/shared/uchat/core";
-import type { KnowledgeBaseSummary } from "@/shared/api/knowledgeBase";
-
-export type DesktopChatRuntimePolicyOptions = {
-  knowledgeBases?: KnowledgeBaseSummary[];
-};
 
 // These policies centralize current desktop chat behavior without polluting
 // uchat core with app-specific defaults.
@@ -18,7 +13,6 @@ export const createDesktopThreadCreationPolicy =
     getCreateThreadInput?: () =>
         | {
           workspaceId?: string | null;
-          knowledgeBaseId?: string | null;
           roleId?: string | null;
           agentEnabled?: boolean | null;
           ttsEnabled?: boolean | null;
@@ -36,14 +30,6 @@ export const createDesktopThreadCreationPolicy =
           createInput.workspaceId === null)
       ) {
         metadata.workspaceId = createInput.workspaceId;
-      }
-
-      if (
-        createInput &&
-        (typeof createInput.knowledgeBaseId === "string" ||
-          createInput.knowledgeBaseId === null)
-      ) {
-        metadata.knowledgeBaseId = createInput.knowledgeBaseId;
       }
 
       if (
@@ -99,9 +85,7 @@ export const isValidWorkspaceRootPath = (value: string, platform: string) => {
   );
 };
 
-export const createDesktopComposerActions = ({
-  knowledgeBases = [],
-}: DesktopChatRuntimePolicyOptions): ChatComposerAction[] => [
+export const createDesktopComposerActions = (): ChatComposerAction[] => [
   {
     id: "upload-image",
     kind: "attachment",
@@ -115,12 +99,6 @@ export const createDesktopComposerActions = ({
     kind: "command",
     label: "Role",
     title: "Open role picker",
-  },
-  {
-    id: "knowledge-base-picker",
-    kind: "command",
-    label: "Knowledge base",
-    title: "Open knowledge base picker",
   },
   {
     id: "context-summary",

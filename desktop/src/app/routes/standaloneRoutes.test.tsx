@@ -16,21 +16,6 @@ vi.mock("@/app/Layouts/StandaloneWorkspace", () => ({
 vi.mock("@/features/RemoteAccess/index", () => ({
   default: () => null,
 }));
-vi.mock("@/features/KnowledgeBase/index", () => ({
-  default: () => null,
-}));
-vi.mock("@/features/KnowledgeBase/Add", () => ({
-  default: () => null,
-}));
-vi.mock("@/features/KnowledgeBase/Detail", () => ({
-  default: () => null,
-}));
-vi.mock("@/features/Evaluation/Center", () => ({
-  default: () => <div data-testid="evaluation-center">evaluation-center</div>,
-}));
-vi.mock("@/features/Evaluation/New", () => ({
-  default: () => <div data-testid="evaluation-new">evaluation-new</div>,
-}));
 vi.mock("@/features/About/index", () => ({
   default: () => null,
 }));
@@ -75,6 +60,11 @@ function renderStandaloneRoute(path: string) {
 }
 
 describe("standalone routes", () => {
+  it("removes legacy knowledge and evaluation routes while retaining Atlas", async () => {
+    expect(standaloneRoutes.some(route => route.path === "knowledge-base" || route.path === "evaluation")).toBe(false);
+    renderStandaloneRoute("/atlas");
+    expect(await screen.findByTestId("atlas-workbench")).toBeInTheDocument();
+  });
   it("does not register the retired dashboard route", () => {
     expect(standaloneRoutes.some((route) => route.path === "dashboard")).toBe(false);
   });
@@ -82,19 +72,6 @@ describe("standalone routes", () => {
   it("mounts the canonical connectors route", async () => {
     renderStandaloneRoute("/extensions/connectors");
     expect(await screen.findByTestId("extensions-connectors")).toBeInTheDocument();
-  });
-
-  it("redirects /evaluation to the evaluation center", async () => {
-    const router = renderStandaloneRoute("/evaluation");
-
-    expect(await screen.findByTestId("evaluation-center")).toBeInTheDocument();
-    expect(router.state.location.pathname).toBe("/evaluation/center");
-  });
-
-  it("mounts the new evaluation page at /evaluation/center/new", async () => {
-    renderStandaloneRoute("/evaluation/center/new");
-
-    expect(await screen.findByTestId("evaluation-new")).toBeInTheDocument();
   });
 
   it("mounts development logs through the development layout", async () => {

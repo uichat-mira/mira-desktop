@@ -50,19 +50,6 @@ describe("Planner decision characterization", () => {
       },
     },
     {
-      name: "retrieve",
-      output: JSON.stringify({
-        type: "retrieve",
-        query: "deployment process",
-        reason: "Knowledge-base evidence is required.",
-      }),
-      expected: {
-        type: "retrieve",
-        query: "deployment process",
-        reason: "Knowledge-base evidence is required.",
-      },
-    },
-    {
       name: "canonical concrete tool action",
       output: JSON.stringify({
         type: "use_tool",
@@ -103,6 +90,11 @@ describe("Planner decision characterization", () => {
   });
 
   test.each([
+    {
+      name: "retired retrieval action",
+      output: '{"type":"retrieve","query":"old knowledge"}',
+      expectedDiagnostic: /not a canonical action type/i,
+    },
     {
       name: "plain prose",
       output: "not-json",
@@ -161,24 +153,25 @@ describe("Planner decision characterization", () => {
     {
       name: "fenced JSON",
       output:
-        '```json\n{"type":"retrieve","query":"README","reason":"Need repository evidence."}\n```',
+        '```json\n{"type":"use_tool","toolId":"read_open","args":{"path":"README.md"},"reason":"Need repository evidence."}\n```',
     },
     {
       name: "prose-prefixed JSON",
       output:
-        'Here is the decision:\n{"type":"retrieve","query":"README","reason":"Need repository evidence."}',
+        'Here is the decision:\n{"type":"use_tool","toolId":"read_open","args":{"path":"README.md"},"reason":"Need repository evidence."}',
     },
     {
       name: "think-prefixed JSON",
       output:
-        '<think>Choose the next action.</think>\n{"type":"retrieve","query":"README","reason":"Need repository evidence."}',
+        '<think>Choose the next action.</think>\n{"type":"use_tool","toolId":"read_open","args":{"path":"README.md"},"reason":"Need repository evidence."}',
     },
   ])("keeps the current text-JSON codec behavior for $name", ({ output }) => {
     const result = decodePlannerDecision(output);
 
     assert.deepEqual(result.action, {
-      type: "retrieve",
-      query: "README",
+      type: "use_tool",
+      toolId: "read_open",
+      args: { path: "README.md" },
       reason: "Need repository evidence.",
     });
     assert.equal(result.parseErrorReason, undefined);

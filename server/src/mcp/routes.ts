@@ -59,7 +59,6 @@ import { integrationCapabilitiesRepository } from "@/db/repositories/integration
 import { integrationInstancesRepository } from "@/db/repositories/integration-instances.repository.js";
 import { wecomSettingsRepository } from "@/db/repositories/wecom-settings.repository.js";
 import { resolveWecomConfig } from "@/integrations/wecom/config.js";
-import { knowledgeBaseService } from "@/services/knowledge-base.service.js";
 import { mcpBadRequest } from "./core/errors.js";
 import { withWorkbenchMetadata } from "./workbench-metadata.js";
 import { projectToolDefinitionsRuntimeReadiness } from "@/harness/runtime-readiness.js";
@@ -773,12 +772,7 @@ const mcpRoutes: FastifyPluginAsync = async (app) => {
     },
       routeHandler("Failed to save WeCom config", async (request) => {
         const smartRobotKnowledgeBaseId = request.body.smartRobotKnowledgeBaseId?.trim();
-        if (
-          smartRobotKnowledgeBaseId &&
-          !knowledgeBaseService.getKnowledgeBaseById(smartRobotKnowledgeBaseId)
-        ) {
-          throw mcpBadRequest(`Knowledge base not found: ${smartRobotKnowledgeBaseId}`);
-        }
+        if (smartRobotKnowledgeBaseId) throw mcpBadRequest("Legacy knowledge-base binding has been retired");
 
         const next = upsertDefaultWecomResources({
           corpId: request.body.corpId,

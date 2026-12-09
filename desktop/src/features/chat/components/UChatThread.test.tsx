@@ -57,11 +57,6 @@ vi.mock("@/app/providers/RoleModelConfigProvider", () => ({
   }),
 }));
 
-vi.mock("@/features/chat/core/knowledgeBaseState", () => ({
-  useChatKnowledgeBaseState: () => ({
-    knowledgeBases: [],
-  }),
-}));
 
 vi.mock("@/features/chat/core/runtime", () => ({
   useChatRuntime: () => ({

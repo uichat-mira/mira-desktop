@@ -24,7 +24,6 @@ import {
   handleValidationError,
 } from "@/utils/index.js";
 import { badRequest, createRouteError, routeHandler } from "@/utils/route-errors.js";
-import { createRagAssistantStream, toRagInput } from "./rag-thread.js";
 import { proxyProviderRouteSchemas } from "./schemas.js";
 import {
   prepareDataStreamReply,
@@ -49,19 +48,6 @@ import type {
   ProviderChatBody,
   ProviderChatParams,
 } from "./types.js";
-
-export const shouldUseThreadRag = (input: {
-  knowledgeBaseId: string | null | undefined;
-  ragInput: ReturnType<typeof toRagInput>;
-  threadId?: string;
-  hasAuthUser: boolean;
-}) =>
-  Boolean(
-    input.knowledgeBaseId &&
-      input.ragInput &&
-      typeof input.threadId === "string" &&
-      input.hasAuthUser,
-  );
 
 const resolveDefaultProviderThread = (
   threadId: string | undefined,
@@ -204,56 +190,6 @@ const resolveThreadAgentEnabled = (
   return Boolean(thread?.agentEnabled);
 };
 
-const sendRagChatStream = ({
-  app,
-  reply,
-  threadId,
-  authUserId,
-  userMessageId,
-  prePersistedUserMessageId,
-  ragInput,
-  messages,
-  requestContextMessages,
-  requestContextPreludeChunks,
-}: {
-  app: FastifyInstance;
-  reply: FastifyReply;
-  threadId: string;
-  authUserId: number;
-  userMessageId?: string;
-  prePersistedUserMessageId?: string;
-  ragInput: NonNullable<ReturnType<typeof toRagInput>>;
-  messages: ReturnType<typeof normalizeProxyChatMessages>;
-  requestContextMessages?: ReturnType<typeof normalizeProxyChatMessages>;
-  requestContextPreludeChunks?: string[];
-}) => {
-  // An unavailable Knowledge Base can throw before a RAG stream exists.
-  // Record that definitive failure instead of stranding the appended turn.
-  let stream: ReturnType<typeof createRagAssistantStream>;
-  try {
-    stream = createRagAssistantStream({
-      threadId,
-      userId: authUserId,
-      userMessageId,
-      prePersistedUserMessageId,
-      ragInput,
-      messages,
-      requestContextMessages,
-      requestContextPreludeChunks,
-      log: app.log,
-    });
-  } catch (error) {
-    if (prePersistedUserMessageId) {
-      threadService.markAppendMessageFailed(
-        threadId, authUserId, prePersistedUserMessageId,
-      );
-    }
-    throw error;
-  }
-  prepareEventStreamReply(reply);
-  return reply.send(stream);
-};
-
 /**
  * Build model context from the Host's persisted canonical conversation.
  * Cloud/Mobile must never be the authority for an existing Host transcript.
@@ -292,7 +228,6 @@ const sendPersistedDefaultChatStream = ({
   params,
   agentEnabled,
   requestedToolGroupIds,
-  knowledgeBaseId,
   preludeChunks,
 }: {
   app: FastifyInstance;
@@ -308,7 +243,6 @@ const sendPersistedDefaultChatStream = ({
   params?: Record<string, unknown>;
   agentEnabled?: boolean;
   requestedToolGroupIds?: string[];
-  knowledgeBaseId?: string | null;
   preludeChunks?: string[];
 }) => {
   const workspaceRoot = agentEnabled
@@ -355,7 +289,6 @@ const sendPersistedDefaultChatStream = ({
             messages: agentMessages ?? messages,
             requestContextMessages,
             params,
-            knowledgeBaseId,
             workspaceRoot: resolvedAgentWorkspaceRoot,
             requestedToolGroupIds,
             onExecutionNode: emitExecutionNode,
@@ -565,6 +498,7 @@ export const registerProxyProviderChatRoutes = async (
         const threadId = request.body.id;
         const authUser = request.authUser;
         const thread = resolveDefaultProviderThread(threadId, authUser?.id);
+        if (thread?.knowledgeBaseId) throw badRequest("Legacy knowledge-base chat has been retired; start a new conversation with Atlas");
         const agentEnabled = appendRequest
           ? Boolean(thread?.agentEnabled)
           : typeof request.body.agentEnabled === "boolean"
@@ -580,8 +514,6 @@ export const registerProxyProviderChatRoutes = async (
           throw badRequest("An unsettled historical Agent run owns this thread");
         if(candidate&&!appendRequest&&!request.body.clientRequestId?.trim())
           throw badRequest("Durable Desktop chat requires a stable clientRequestId for this send");
-        if(durableChatEnabled()&&thread?.knowledgeBaseId)
-          throw badRequest("This candidate does not support a Knowledge Base");
         if (agentEnabled && typeof threadId === "string" && authUser) {
           const workspaceRoot = threadService.ensureEffectiveAgentWorkspaceRoot(
             threadId,
@@ -617,15 +549,7 @@ export const registerProxyProviderChatRoutes = async (
           { agentEnabled },
         );
         const requestContextMessages = requestContextContext.messages;
-        const ragInput = toRagInput(messages);
         const roleLlmParams = resolveThreadRoleLlmParams(threadId, authUser?.id);
-        const useThreadRag = shouldUseThreadRag({
-          knowledgeBaseId: thread?.knowledgeBaseId,
-          ragInput,
-          threadId,
-          hasAuthUser: Boolean(authUser),
-        });
-
         if(candidate&&threadId&&authUser){
           // Preflight the same resolver and context projection used by the
           // native execution path. A failure must precede message persistence.
@@ -669,43 +593,10 @@ export const registerProxyProviderChatRoutes = async (
           return reply.send(started.stream);
         }
 
-        if (!agentEnabled && useThreadRag && authUser && ragInput && typeof threadId === "string") {
-          return sendRagChatStream({
-            app,
-            reply,
-            threadId,
-            authUserId: authUser.id,
-            userMessageId: request.body.messageId,
-            ...(appended ? { prePersistedUserMessageId: appended.latestUserMessage.id } : {}),
-            ragInput,
-            messages,
-            requestContextMessages,
-            requestContextPreludeChunks: requestContextContext.executionNodes.map(
-              (node) => toAssistantExecutionNodePrelude(node),
-            ),
-          });
-        }
-
         const defaultChatMessages = [
           ...requestContextMessages,
           ...messages,
         ];
-
-        if (thread?.knowledgeBaseId) {
-          app.log.warn(
-            {
-              scope: "proxy-provider",
-              event: "rag-branch-skipped",
-              hasThreadId: typeof threadId === "string",
-              hasAuthUser: Boolean(authUser),
-              hasRagInput: Boolean(ragInput),
-              threadFound: Boolean(thread),
-              knowledgeBaseId: thread.knowledgeBaseId,
-              threadId,
-            },
-            "[proxy-provider] knowledge-base thread skipped RAG branch",
-          );
-        }
 
         if (typeof threadId === "string" && authUser) {
           return sendPersistedDefaultChatStream({
@@ -728,7 +619,6 @@ export const registerProxyProviderChatRoutes = async (
             params: roleLlmParams,
             agentEnabled,
             requestedToolGroupIds: request.body.requestedToolGroupIds,
-            knowledgeBaseId: thread?.knowledgeBaseId ?? null,
             preludeChunks: [],
           });
         }

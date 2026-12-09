@@ -8,11 +8,6 @@ import DevelopmentServerTestsPage from "@/features/Development/pages/ServerTests
 import CapabilitiesPage from "@/features/Extensions/Capabilities/index";
 import ConnectorsPage from "@/features/Extensions/Connectors/index";
 import StandaloneWorkspace from "@/app/Layouts/StandaloneWorkspace";
-import KnowledgeBaseSettings from "@/features/KnowledgeBase/index";
-import KnowledgeBaseAddWizard from "@/features/KnowledgeBase/Add";
-import KnowledgeBaseDetail from "@/features/KnowledgeBase/Detail";
-import EvaluationCenter from "@/features/Evaluation/Center";
-import EvaluationNew from "@/features/Evaluation/New";
 import RemoteAccessSettings from "@/features/RemoteAccess/index";
 import CloudAccountPage from "@/features/CloudAccount/index";
 import SkillsPage from "@/features/Skills/index";
@@ -30,27 +25,9 @@ export const standaloneRoutes = [
     children: [{ index: true, element: <CloudAccountPage /> }],
   },
   {
-    path: "knowledge-base",
-    element: <StandaloneWorkspace />,
-    children: [
-      { index: true, element: <KnowledgeBaseSettings /> },
-      { path: "add", element: <KnowledgeBaseAddWizard /> },
-      { path: "detail", element: <KnowledgeBaseDetail /> },
-    ],
-  },
-  {
     path: "atlas",
     element: <StandaloneWorkspace />,
     children: [{ index: true, element: <AtlasWorkbench /> }],
-  },
-  {
-    path: "evaluation",
-    element: <StandaloneWorkspace />,
-    children: [
-      { index: true, element: <Navigate to="center" replace /> },
-      { path: "center", element: <EvaluationCenter /> },
-      { path: "center/new", element: <EvaluationNew /> },
-    ],
   },
   {
     path: "about",

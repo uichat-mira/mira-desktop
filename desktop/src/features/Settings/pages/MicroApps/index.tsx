@@ -134,7 +134,7 @@ export default function MicroAppsSettings() {
         getMicroAppCapabilities(),
       ]);
 
-      setMicroApps(microAppResult.microApps);
+      setMicroApps(microAppResult.microApps.filter(item => item.type !== "knowledge_query"));
       setCapabilityBindings(capabilityResult);
     } catch (error) {
       message.error(error instanceof Error ? error.message : t("settings.microApps.messages.loadFailed"));

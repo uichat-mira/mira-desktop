@@ -713,6 +713,10 @@ describe("mcp routes", () => {
     });
     expect(initialResponse.statusCode).toBe(200);
 
+    const refused = await app.inject({method:"PUT",url:"/mcp/wecom/config",payload:{smartRobotKnowledgeBaseId:"default"}});
+    expect(refused.statusCode).toBe(400);
+    expect(refused.body).toContain("retired");
+
     const saveResponse = await app.inject({
       method: "PUT",
       url: "/mcp/wecom/config",
@@ -726,7 +730,7 @@ describe("mcp routes", () => {
         robotWebhookSecret: "webhook-secret",
         smartRobotBotId: "bot-123",
         smartRobotSecret: "bot-secret",
-        smartRobotKnowledgeBaseId: "default",
+        smartRobotKnowledgeBaseId: "",
         smartRobotReplyMode: "send",
       },
     });
@@ -759,7 +763,7 @@ describe("mcp routes", () => {
       robotWebhookSecret: "webhook-secret",
       smartRobotBotId: "bot-123",
       smartRobotSecret: "bot-secret",
-      smartRobotKnowledgeBaseId: "default",
+      smartRobotKnowledgeBaseId: "",
       smartRobotReplyMode: "send",
     });
 
@@ -790,7 +794,7 @@ describe("mcp routes", () => {
         }),
         expect.objectContaining({
           type: "wecom.smart_robot",
-          knowledgeBaseId: "default",
+          knowledgeBaseId: null,
           config: {
             botId: "bot-123",
             secret: "bot-secret",

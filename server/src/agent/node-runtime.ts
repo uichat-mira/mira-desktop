@@ -1,5 +1,5 @@
 import type { NormalizedChatMessage } from "@/services/provider-proxy.message-protocol";
-import type { RetrievedChunk } from "@/services/rag-nodes";
+import type { RetrievedChunk } from "@/agent/legacy-retrieval-types";
 import type { ContextBudgetAudit } from "@/services/context-budget/index";
 import type { ProgressiveResolutionState } from "@/harness/progressive-resolution-state";
 import { toAgentExecutionNode } from "./trace";
