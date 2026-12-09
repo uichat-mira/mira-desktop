@@ -50,7 +50,7 @@ related:
 | --- | --- |
 | [server/src/harness/registry.ts](../../server/src/harness/registry.ts) / [mcp/core/registry.ts](../../server/src/mcp/core/registry.ts) | Harness Registry 包装 MCP Core 的 toolMap/resourceMap；依赖方向反了。核心工具注册实际不需要标准 MCP。 |
 | [harness/runtime.ts](../../server/src/harness/runtime.ts) | list/glob/grep/read、write/edit/move/delete/apply_patch、Web、Terminal、GitHub、触界等直接 registerTool；外部 MCP 动态注册。 |
-| [harness/profiles/resolver.ts](../../server/src/harness/profiles/resolver.ts) | 已有 authored capability profiles 与 supportingToolIds。核心为 workspace_lookup(4)、workspace_edit(5)、web(2)、browser(11)、terminal_execution(1)；数字是蓝图成员数，不代表当前所有工具已就绪。 |
+| [harness/profiles/resolver.ts](../../server/src/harness/profiles/resolver.ts) | 已有 authored capability profiles 与 supportingToolIds。核心为 workspace_lookup(4)、workspace_edit(5)、web(2)、browser(12)、terminal_execution(1)；数字是蓝图成员数，不代表当前所有工具已就绪。 |
 | [mcp/core/definitions.ts](../../server/src/mcp/core/definitions.ts) / [harness/invocations.ts](../../server/src/harness/invocations.ts) | 中立业务工具合同、权限、调用生命周期仍依赖 MCP 目录；仅搬目录不足以完成解耦。 |
 | [mcp/external-tool-adapter.ts](../../server/src/mcp/external-tool-adapter.ts) | 协议工具投影为 Mira ToolDefinition，再进入 Registry；canonical ID 为 mcp:<serverId>:tool:<slug>。当前外部投影一律标 network/approval/longRunning；来源、transport、业务风险应分辨，不自动信任远端 annotations。仅 tool 被投影，resources/prompts 不等于工具。 |
 | [mcp/external.ts](../../server/src/mcp/external.ts) | 已用 Pi MCP McpClient、StdioTransport、StreamableHttpTransport。当前要求 2025-06-18，并明确拒绝协商到 2026-07-28；新协议不是当前生产能力。连接、发现、Agent Access、readiness 与实际调用分别校验。 |
