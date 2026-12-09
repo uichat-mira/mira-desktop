@@ -1,7 +1,7 @@
 import fs from "node:fs/promises";
 import path from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
-import { parseFrontmatter } from "@earendil-works/pi-coding-agent";
+import { parseFrontmatter } from "@ui-chat-mira/pi-coding-runtime";
 import { discoverNativeSkills } from "@/agent/durable-runtime/skill";
 import { createTimestampedTestArtifactPath } from "@/test-support/artifacts";
 import { getSkillCatalogDetail, listSkillCatalogSummaries } from "./catalog";

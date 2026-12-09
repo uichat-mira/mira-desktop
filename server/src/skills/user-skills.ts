@@ -1,4 +1,3 @@
-import { parseFrontmatter } from "@earendil-works/pi-coding-agent";
 import { isUnavailableSkillId } from "./availability.js";
 import { createHash, randomUUID } from "node:crypto";
 import type { Dirent } from "node:fs";
@@ -245,6 +244,7 @@ export const importMarkdownSkill = async (input: {
     throw new Error(`Markdown Skill exceeds ${MAX_IMPORTED_SKILL_BYTES / 1024} KB limit`);
   }
 
+  const { parseFrontmatter } = await import("@ui-chat-mira/pi-coding-runtime");
   const parsed = parseMarkdown(input.content);
   let standard = false;
   try {
@@ -339,6 +339,7 @@ export const updateUserSkill = async (
 ): Promise<ImportedMarkdownSkill> => {
   const resolvedEntry = requireUserSkillEntry(entry);
   const raw = await fs.readFile(resolvedEntry, "utf8");
+  const { parseFrontmatter } = await import("@ui-chat-mira/pi-coding-runtime");
   const parsed = parseMarkdown(raw);
   let native: Record<string, unknown> | undefined;
   try {

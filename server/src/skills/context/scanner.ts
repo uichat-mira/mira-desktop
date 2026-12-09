@@ -1,4 +1,3 @@
-import { parseFrontmatter as parsePiFrontmatter } from "@earendil-works/pi-coding-agent";
 import { isUnavailableSkillId } from "../availability.js";
 import type { Dirent } from "node:fs";
 import fs from "node:fs/promises";
@@ -240,6 +239,7 @@ const readCandidateManifest = async (candidate: SkillCandidate): Promise<SkillMa
     return null;
   }
 
+  const { parseFrontmatter: parsePiFrontmatter } = await import("@ui-chat-mira/pi-coding-runtime");
   let frontmatter = parseFrontmatter(manifestWindow);
   try {
     const { frontmatter: native } = parsePiFrontmatter(manifestWindow);

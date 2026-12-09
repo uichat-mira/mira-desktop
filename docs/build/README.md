@@ -428,6 +428,10 @@ server/build.js
 
 `server.cjs` 由 esbuild 打包。`better-sqlite3`、`sqlite-vec` 和 `node-pty` 等 native 包不进入 bundle，而是复制到 `node_modules/`。
 
+Pi Coding Agent 1.8.0 的官方包入口为 ESM-only，依赖原生 import.meta.url。Server 继续使用 server.cjs，但通过异步 import 加载独立的 @ui-chat-mira/pi-coding-runtime（仅重导出官方 Skill API）。构建时 pnpm 从工作区锁文件派生专用依赖图，校验每个 tarball resolution 与原锁一致，再以 frozen lockfile 和 hoisted 布局安装，避免扁平复制选错同名版本及安装包内符号链接失效。原生资源随 npm 包保留，不自行重写上游模块。
+
+打包前 staged runtime smoke 除 SQLite ABI 和 Forge 静态检查外，使用实际 staged Node 验证 ESM 模块、真实 Skill API、隔离 Backend 的 /health、登录及 Skill catalog。失败阻断打包；不以构建成功代替启动证据。正式安装包可复用 node scripts/smoke-staged-server-runtime.mjs <Resources绝对路径>（Windows 为 resources）。
+
 当前 native module 复制逻辑按构建宿主的 `platform-arch` 选择：
 
 - `better-sqlite3`

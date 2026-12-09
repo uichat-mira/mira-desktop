@@ -1,4 +1,4 @@
-import { formatSkillsForPrompt, loadSkills, parseFrontmatter, type Skill } from "@earendil-works/pi-coding-agent";
+import type { Skill } from "@ui-chat-mira/pi-coding-runtime";
 import type { EntryRecord } from "@earendil-works/pi-durable";
 import path from "node:path";
 import { installedSkillEntries, resolveSkillRootCandidates } from "@/skills/context/scanner";
@@ -11,6 +11,7 @@ import { createInvocationInputHash } from "../approval-fingerprint";
 export type NativeSkillCatalog = Awaited<ReturnType<typeof discoverNativeSkills>>;
 
 export async function discoverNativeSkills(query: string, eligibleToolIds: readonly string[] = []) {
+  const { formatSkillsForPrompt, loadSkills, parseFrontmatter } = await import("@ui-chat-mira/pi-coding-runtime");
   const explicit = /^(?:\/skill:|\$)([a-z0-9-]+)(?:\s|$)/.exec(query.trim())?.[1];
   // The host owns these install roots. Never use the conversation workspace
   // or Pi's default ancestor, user and project discovery.
