@@ -125,6 +125,10 @@ Historical、Archived、Superseded、Deprecated、Completed，以及 `archive/` 
 - [[build/README]]：当前三平台构建、测试报告、正式发布与分发合同；
 - [[architecture/README]]：桌面共享运行时与打包态架构。
 
+### 架构方向与调查（Planning）
+
+- [[architecture/capability-mcp-convergence]]：维护者确认的核心能力解耦、Pi 原生运行接入及统一 MCP 客户端方向；源码证据、正反面论证和待验证事项，不代表已实现。
+
 ### macOS 平台规划与历史证据
 
 - [[platform/macos-implementation-phases]]：平台分期与验收记录（Proposed；已实现范围与未验收事项分列）；
