@@ -49,3 +49,16 @@ test("explicit Durable Host cannot dispatch through either historical execution 
   await assert.rejects(agentGraph.run({runId:"native-host"} as AgentGraphInput),/does not admit legacy/);
   assert.equal(pi.mock.calls.length,0);assert.equal(legacy.mock.calls.length,0);
 });
+
+
+test("invalid explicit Host runtime configuration never dispatches to a historical engine", async () => {
+  const pi = vi.spyOn(piAgentLoop, "run");
+  const legacy = vi.spyOn(langGraphAgent, "run");
+  for (const value of ["", "   ", "durabl", "unknown"]) {
+    assert.throws(() => resolveAgentRuntimeName({ MIRA_AGENT_RUNTIME: value }), /Invalid MIRA_AGENT_RUNTIME/);
+    process.env.MIRA_AGENT_RUNTIME = value;
+    await assert.rejects(agentGraph.run({ runId: "invalid-host-runtime" } as AgentGraphInput), /Invalid MIRA_AGENT_RUNTIME/);
+  }
+  assert.equal(pi.mock.calls.length, 0);
+  assert.equal(legacy.mock.calls.length, 0);
+});
