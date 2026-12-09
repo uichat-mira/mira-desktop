@@ -3,6 +3,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { beforeEach, afterEach, test, expect } from "vitest";
 import { createModels } from "pi-ai-durable";
+import { createRegistry, GenerationTask } from "@earendil-works/pi-durable";
 import { fauxProvider, fauxToolCall, fauxAssistantMessage } from "pi-ai-durable/providers/faux";
 import { clearHarnessRegistry, registerTool, unregisterTool } from "@/harness/registry";
 import { clearHarnessInvocations } from "@/harness/invocations";
@@ -21,7 +22,9 @@ import { createTimestampedTestArtifactPath } from "@/test-support/artifacts";
 import { agentRunStore, configureAgentRunPersistence } from "../run-store";
 import { startAgentRunControlLease, finishAgentRunControl } from "../run-control";
 import { createAgentGoal } from "../nodes/goal-plan";
+import { createInitialAgentGraphState } from "../graph/state";
 import { runPreparedDurableMain } from "./candidate";
+import { createDurableGovernance } from "./governance";
 import type { AgentGraphInput, AgentToolExposureState } from "../types";
 import type { NativeLoopConnection } from "../native-loop/engine";
 
@@ -213,3 +216,36 @@ test.each([true,false])("native read image preserves private pixels only for vis
     expect(entries.flatMap(e=>e.model??[]).filter(m=>m.role==="toolResult")).toEqual([m]);
   }finally{await reopened.close();}
 },20000);
+
+test("stable tool registrations are reused until the published governed scope shrinks", async () => {
+  const state = createInitialAgentGraphState({
+    runId: "stable-registration-run", runControlLeaseId: "stable-registration-lease",
+    userId: 1, threadId: "stable-registration-thread", goal: createAgentGoal("Inspect."),
+    messages: [{ role: "user", content: "Inspect." }], workspaceRoot: root,
+  });
+  state.toolExposure = exposure(["read", "edit"], ["read", "edit"]);
+  const registry = createRegistry();
+  const governance = createDurableGovernance(state, undefined, false, ["read"], registry);
+  let publications = 0;
+  registry.subscribe(() => { publications += 1; });
+
+  const name = "mira.governed-main";
+  const tools = () => registry.snapshot().extension(name)!.tools!;
+  const afterTools = governance.extension.hooks!.find(hook => hook.task === GenerationTask.definition.name)!
+    .handlers as { afterTools?: () => unknown };
+  const read = tools().find(tool => tool.name === "read")!;
+  expect(tools().map(tool => tool.name)).toEqual(["tool_search", "read", "edit"]);
+
+  await afterTools.afterTools?.();
+  expect(publications).toBe(0);
+  expect(tools().find(tool => tool.name === "read")).toBe(read);
+
+  unregisterTool("edit");
+  await afterTools.afterTools?.();
+  expect(publications).toBe(1);
+  expect(tools().map(tool => tool.name)).toEqual(["read"]);
+  expect(tools()[0]).toBe(read);
+
+  await afterTools.afterTools?.();
+  expect(publications).toBe(1);
+}, 20_000);
