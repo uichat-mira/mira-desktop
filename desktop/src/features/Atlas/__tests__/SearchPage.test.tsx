@@ -146,6 +146,7 @@ function renderPage(model = configuredModel) {
       indexStatus={indexStatus}
       model={model}
       onOpenSettings={vi.fn()}
+      onClose={vi.fn()}
     />,
   );
 }
@@ -329,7 +330,7 @@ describe("Atlas SearchPage", () => {
         maxChars: 12_000,
       }),
     );
-    const dialog = await screen.findByRole("dialog");
+    const dialog = await screen.findByRole("dialog", { name: "atlas.search.source.title" });
     expect(await within(dialog).findByText("hello")).toBeInTheDocument();
     await user.click(within(dialog).getByRole("button", { name: "atlas.search.source.continue" }));
 
@@ -342,6 +343,10 @@ describe("Atlas SearchPage", () => {
       }),
     );
     expect(within(dialog).getByText("hello world")).toBeInTheDocument();
+    await user.keyboard("{Escape}");
+    expect(screen.queryByRole("dialog", { name: "atlas.search.source.title" })).not.toBeInTheDocument();
+    expect(screen.getByRole("dialog", { name: "atlas.search.title" })).toBeInTheDocument();
+    expect(screen.getByLabelText("atlas.search.queryLabel")).toHaveValue("recover");
   });
 
   it("clears the source and asks for a new search when the source version changed", async () => {
@@ -361,7 +366,7 @@ describe("Atlas SearchPage", () => {
     await screen.findByText("Recovery Notes");
     await user.click(screen.getByRole("button", { name: "atlas.search.viewSource" }));
 
-    const dialog = await screen.findByRole("dialog");
+    const dialog = await screen.findByRole("dialog", { name: "atlas.search.source.title" });
     expect(await within(dialog).findByText("atlas.search.source.changed")).toBeInTheDocument();
     expect(
       within(dialog).getByRole("button", { name: "atlas.search.source.searchAgain" }),

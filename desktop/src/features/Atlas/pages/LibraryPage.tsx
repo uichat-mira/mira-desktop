@@ -2,7 +2,6 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type { ColumnDef } from "@tanstack/react-table";
 import {
   ArrowLeft,
-  ClipboardPaste,
   Ellipsis,
   FilePlus2,
   Folder,
@@ -45,7 +44,7 @@ import { ApiError } from "@/shared/lib/request";
 import { AtlasConfirmDialog } from "../components/AtlasConfirmDialog";
 import { AtlasPill, type AtlasPillTone } from "../components/AtlasPill";
 import CollectionEditorModal from "../components/CollectionEditorModal";
-import ComposeDialog, { type ComposeMode } from "../components/ComposeDialog";
+import ComposeDialog from "../components/ComposeDialog";
 import ImportDialog from "../components/ImportDialog";
 import VersionsDialog from "../components/VersionsDialog";
 import {
@@ -129,7 +128,7 @@ export default function LibraryPage({
     open: boolean;
     collection: AtlasCollection | null;
   }>({ open: false, collection: null });
-  const [composeMode, setComposeMode] = useState<ComposeMode | null>(null);
+  const [composeOpen, setComposeOpen] = useState(false);
   const [importOpen, setImportOpen] = useState(false);
   const [versionsOpen, setVersionsOpen] = useState(false);
   const [confirmState, setConfirmState] = useState<ConfirmState | null>(null);
@@ -474,14 +473,6 @@ export default function LibraryPage({
     });
   }, [collectionMap, documents, indexFilter, indexStatus, keyword, model]);
 
-  const collectionTitle =
-    selectedCollectionId === "all"
-      ? t("atlas.library.allDocuments")
-      : selectedCollection?.name ?? t("atlas.library.loadFailed");
-  const collectionDescription =
-    selectedCollectionId === "all"
-      ? t("atlas.library.allDescription")
-      : selectedCollection?.description ?? "";
 
   const columns: ColumnDef<AtlasDocumentSummary>[] = [
     {
@@ -632,8 +623,8 @@ export default function LibraryPage({
 
   return (
     <div className="flex h-full min-h-0 flex-col gap-4 lg:flex-row">
-      <aside className="flex shrink-0 flex-col gap-1 border-border pb-3 lg:w-[210px] lg:border-r lg:pr-4 lg:pb-0">
-        <div className="mb-1 flex items-center justify-between px-2">
+      <aside className="stable-scrollbar flex max-h-[40vh] min-h-0 shrink-0 flex-col gap-1 overflow-y-auto border-border pb-3 lg:max-h-none lg:w-[210px] lg:border-r lg:pr-3 lg:pb-0">
+        <div className="mb-1 flex h-8 shrink-0 items-center justify-between px-2.5">
           <span className="text-[11px] font-medium uppercase tracking-[0.12em] text-text-tertiary">
             {t("atlas.library.sidebar.title")}
           </span>
@@ -649,7 +640,7 @@ export default function LibraryPage({
           type="button"
           onClick={() => selectCollection("all")}
           aria-current={selectedCollectionId === "all"}
-          className={`flex w-full items-center gap-2 rounded-ui-control px-2.5 py-2 text-left text-sm transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/20 ${
+          className={`flex w-full shrink-0 items-center gap-2 rounded-ui-control px-2.5 py-2 text-left text-sm transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/20 ${
             selectedCollectionId === "all"
               ? "bg-surface-secondary font-medium text-text-primary"
               : "text-text-secondary hover:bg-surface-secondary/60"
@@ -664,7 +655,7 @@ export default function LibraryPage({
             type="button"
             onClick={() => selectCollection(uncategorized.id)}
             aria-current={selectedCollectionId === uncategorized.id}
-            className={`flex w-full items-center gap-2 rounded-ui-control px-2.5 py-2 text-left text-sm transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/20 ${
+            className={`flex w-full shrink-0 items-center gap-2 rounded-ui-control px-2.5 py-2 text-left text-sm transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/20 ${
               selectedCollectionId === uncategorized.id
                 ? "bg-surface-secondary font-medium text-text-primary"
                 : "text-text-secondary hover:bg-surface-secondary/60"
@@ -677,12 +668,12 @@ export default function LibraryPage({
             </span>
           </button>
         ) : null}
-        <div className="mt-3 px-2 text-[11px] font-medium uppercase tracking-[0.12em] text-text-tertiary">
+        <div className="mt-3 shrink-0 px-2.5 text-[11px] font-medium uppercase tracking-[0.12em] text-text-tertiary">
           {t("atlas.library.sidebar.collections", {
             count: collections.filter((collection) => !collection.isSystem).length,
           })}
         </div>
-        <div className="stable-scrollbar min-h-0 flex-1 space-y-0.5 overflow-y-auto pr-1">
+        <div className="shrink-0 space-y-1">
           {collections
             .filter((collection) => !collection.isSystem)
             .map((collection) => (
@@ -691,14 +682,14 @@ export default function LibraryPage({
                 type="button"
                 onClick={() => selectCollection(collection.id)}
                 aria-current={selectedCollectionId === collection.id}
-                className={`flex w-full items-center gap-2 rounded-ui-control px-2.5 py-2 text-left text-sm transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/20 ${
+                className={`flex w-full shrink-0 items-center gap-2 rounded-ui-control px-2.5 py-2 text-left text-sm transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/20 ${
                   selectedCollectionId === collection.id
                     ? "bg-surface-secondary font-medium text-text-primary"
                     : "text-text-secondary hover:bg-surface-secondary/60"
                 }`}
               >
                 <Folder className="h-4 w-4 shrink-0 text-icon-tertiary" aria-hidden="true" />
-                <span className="min-w-0 flex-1 truncate">{collection.name}</span>
+                <span className="min-w-0 flex-1 truncate" title={collection.name}>{collection.name}</span>
                 {collection.status === "disabled" ? (
                   <span className="shrink-0 text-[11px] text-text-tertiary">
                     {t("atlas.library.collection.disabled")}
@@ -873,70 +864,71 @@ export default function LibraryPage({
           </div>
         ) : (
           <>
-            <div className="mb-3 flex flex-wrap items-start justify-between gap-3">
-              <div className="min-w-0">
-                <div className="flex flex-wrap items-center gap-2">
-                  <h2 className="break-words font-serif text-lg font-semibold text-text-primary">
-                    {collectionTitle}
-                  </h2>
-                  {selectedCollection?.status === "disabled" ? (
-                    <AtlasPill tone="neutral">{t("atlas.library.collection.disabled")}</AtlasPill>
-                  ) : null}
-                  {selectedCollection ? (
-                    <span className="text-xs text-text-tertiary">
-                      {t("atlas.library.collection.documentCount", {
-                        count:
-                          selectedCollection.activeDocuments +
-                          selectedCollection.disabledDocuments,
-                      })}
-                    </span>
-                  ) : null}
+            <div className="mb-3 flex shrink-0 flex-wrap items-center justify-between gap-3">
+              <div className="flex min-w-0 flex-wrap items-center gap-2">
+                <div className="relative w-[260px] max-w-full min-w-[140px]">
+                  <Search
+                    className="pointer-events-none absolute left-2.5 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-icon-tertiary"
+                    aria-hidden="true"
+                  />
+                  <input
+                    value={keyword}
+                    onChange={(event) => setKeyword(event.target.value)}
+                    aria-label={t("atlas.library.searchPlaceholder")}
+                    placeholder={t("atlas.library.searchPlaceholder")}
+                    className="h-8 w-full rounded-ui-control border border-border bg-surface-primary pl-8 pr-3 text-[13px] text-text-primary placeholder:text-text-tertiary focus:border-primary focus:outline-none focus:ring-2 focus:ring-primary/20"
+                  />
                 </div>
-                {collectionDescription ? (
-                  <p className="mt-1 max-w-3xl text-sm leading-6 text-text-secondary">
-                    {collectionDescription}
-                  </p>
-                ) : null}
+                <div className="w-[150px] max-w-full">
+                  <Select
+                    ariaLabel={t("atlas.library.filterLabel")}
+                    value={indexFilter}
+                    onChange={(value) => setIndexFilter(value as IndexFilter)}
+                    compact
+                    options={[
+                      { value: "all", label: t("atlas.library.filter.all") },
+                      { value: "indexed", label: t("atlas.library.filter.indexed") },
+                      { value: "pending", label: t("atlas.library.filter.pending") },
+                      { value: "excluded", label: t("atlas.library.filter.excluded") },
+                    ]}
+                  />
+                </div>
               </div>
-              <div className="flex flex-wrap items-center gap-1.5">
+              <div className="ml-auto flex shrink-0 items-center gap-1">
                 {selectedCollection ? (
                   <>
-                    <Button
+                    <IconButton
                       size="sm"
-                      variant="ghost"
+                      ariaLabel={t("atlas.library.collection.editTitle")}
+                      title={t("atlas.library.collection.editTitle")}
                       onClick={() =>
                         setCollectionEditor({ open: true, collection: selectedCollection })
                       }
                     >
-                      <Pencil className="h-3.5 w-3.5" aria-hidden="true" />
-                      {t("atlas.library.collection.edit")}
-                    </Button>
+                      <Pencil className="h-4 w-4" aria-hidden="true" />
+                    </IconButton>
                     {!selectedCollection.isSystem ? (
                       <>
-                        <Button
+                        <IconButton
                           size="sm"
-                          variant="ghost"
+                          ariaLabel={t(selectedCollection.status === "active" ? "atlas.library.collection.disable" : "atlas.library.collection.enable")}
+                          title={t(selectedCollection.status === "active" ? "atlas.library.collection.disable" : "atlas.library.collection.enable")}
                           onClick={() =>
                             setConfirmState({
-                              kind:
-                                selectedCollection.status === "active"
-                                  ? "disable-collection"
-                                  : "enable-collection",
+                              kind: selectedCollection.status === "active" ? "disable-collection" : "enable-collection",
                               collection: selectedCollection,
                             })
                           }
                         >
                           {selectedCollection.status === "active" ? (
-                            <Ban className="h-3.5 w-3.5" aria-hidden="true" />
+                            <Ban className="h-4 w-4" aria-hidden="true" />
                           ) : (
-                            <Play className="h-3.5 w-3.5" aria-hidden="true" />
+                            <Play className="h-4 w-4" aria-hidden="true" />
                           )}
-                          {selectedCollection.status === "active"
-                            ? t("atlas.library.collection.disable")
-                            : t("atlas.library.collection.enable")}
-                        </Button>
+                        </IconButton>
                         <IconButton
                           ariaLabel={t("atlas.library.collection.deleteTitle")}
+                          title={t("atlas.library.collection.deleteTitle")}
                           size="sm"
                           tone="danger"
                           onClick={() =>
@@ -946,56 +938,28 @@ export default function LibraryPage({
                             })
                           }
                         >
-                          <Trash2 className="h-3.5 w-3.5" />
+                          <Trash2 className="h-4 w-4" aria-hidden="true" />
                         </IconButton>
                       </>
                     ) : null}
                   </>
                 ) : null}
-              </div>
-            </div>
-
-            <div className="mb-3 flex flex-wrap items-center gap-2">
-              <div className="relative min-w-[160px] flex-1 sm:max-w-[280px]">
-                <Search
-                  className="pointer-events-none absolute left-2.5 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-icon-tertiary"
-                  aria-hidden="true"
-                />
-                <input
-                  value={keyword}
-                  onChange={(event) => setKeyword(event.target.value)}
-                  aria-label={t("atlas.library.searchPlaceholder")}
-                  placeholder={t("atlas.library.searchPlaceholder")}
-                  className="h-9 w-full rounded-ui-control border border-border bg-surface-primary pl-8 pr-3 text-sm text-text-primary placeholder:text-text-tertiary focus:border-primary focus:outline-none focus:ring-2 focus:ring-primary/20"
-                />
-              </div>
-              <div className="w-[170px]">
-                <Select
-                  label={t("atlas.library.filterLabel")}
-                  value={indexFilter}
-                  onChange={(value) => setIndexFilter(value as IndexFilter)}
-                  compact
-                  options={[
-                    { value: "all", label: t("atlas.library.filter.all") },
-                    { value: "indexed", label: t("atlas.library.filter.indexed") },
-                    { value: "pending", label: t("atlas.library.filter.pending") },
-                    { value: "excluded", label: t("atlas.library.filter.excluded") },
-                  ]}
-                />
-              </div>
-              <div className="ml-auto flex flex-wrap items-center gap-1.5">
-                <Button size="sm" variant="outline" onClick={() => setImportOpen(true)}>
-                  <Upload className="h-3.5 w-3.5" aria-hidden="true" />
-                  {t("atlas.library.import.open")}
-                </Button>
-                <Button size="sm" variant="secondary" onClick={() => setComposeMode("create")}>
-                  <FilePlus2 className="h-3.5 w-3.5" aria-hidden="true" />
-                  {t("atlas.library.compose.create")}
-                </Button>
-                <Button size="sm" variant="ghost" onClick={() => setComposeMode("paste")}>
-                  <ClipboardPaste className="h-3.5 w-3.5" aria-hidden="true" />
-                  {t("atlas.library.compose.paste")}
-                </Button>
+                <IconButton
+                  size="sm"
+                  ariaLabel={t("atlas.library.import.open")}
+                  title={t("atlas.library.import.open")}
+                  onClick={() => setImportOpen(true)}
+                >
+                  <Upload className="h-4 w-4" aria-hidden="true" />
+                </IconButton>
+                <IconButton
+                  size="sm"
+                  ariaLabel={t("atlas.library.compose.create")}
+                  title={t("atlas.library.compose.create")}
+                  onClick={() => setComposeOpen(true)}
+                >
+                  <FilePlus2 className="h-4 w-4" aria-hidden="true" />
+                </IconButton>
               </div>
             </div>
 
@@ -1055,8 +1019,7 @@ export default function LibraryPage({
                   data={filteredDocuments}
                   columns={columns}
                   stickyHeader
-                  compact
-                  className="h-full"
+                  heightMode="fit"
                 />
               )}
             </div>
@@ -1077,8 +1040,7 @@ export default function LibraryPage({
       />
 
       <ComposeDialog
-        open={composeMode !== null}
-        mode={composeMode ?? "create"}
+        open={composeOpen}
         collections={collections}
         defaultCollectionId={
           selectedCollection?.status === "active"
@@ -1086,7 +1048,7 @@ export default function LibraryPage({
             : uncategorized?.id ?? ""
         }
         modelActive={modelIsActive(model)}
-        onClose={() => setComposeMode(null)}
+        onClose={() => setComposeOpen(false)}
         onSaved={(documentId) => {
           void (async () => {
             await onRefreshOverview();

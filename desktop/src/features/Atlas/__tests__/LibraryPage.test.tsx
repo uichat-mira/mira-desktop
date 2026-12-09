@@ -210,6 +210,30 @@ describe("Atlas LibraryPage", () => {
     expect(api.listAtlasDocuments).toHaveBeenCalledWith({});
   });
 
+  it("shows collection actions only for the selected collection and preserves system protection", async () => {
+    const user = userEvent.setup();
+    renderPage();
+    await screen.findByText("Deploy Runbook");
+    expect(screen.queryByRole("button", { name: "atlas.library.collection.editTitle" })).not.toBeInTheDocument();
+    await user.click(screen.getByText("Engineering", { selector: "button span" }));
+    expect(screen.queryByRole("heading", { name: "Engineering" })).not.toBeInTheDocument();
+    expect(screen.queryByText("Runbooks")).not.toBeInTheDocument();
+    expect(screen.getByText("Engineering", { selector: "button span" }).closest("button")).toHaveAttribute("aria-current", "true");
+    const edit = screen.getByRole("button", { name: "atlas.library.collection.editTitle" });
+    expect(edit).toHaveAttribute("title", "atlas.library.collection.editTitle");
+    expect(screen.getByRole("button", { name: "atlas.library.collection.disable" })).toBeInTheDocument();
+    const remove = screen.getByRole("button", { name: "atlas.library.collection.deleteTitle" });
+    await user.click(remove);
+    const dialog = screen.getByRole("dialog");
+    expect(within(dialog).getByText("atlas.library.collection.deleteDescription")).toBeInTheDocument();
+    await user.click(within(dialog).getByRole("button", { name: "atlas.common.cancel" }));
+    expect(api.deleteAtlasCollection).not.toHaveBeenCalled();
+    await user.click(screen.getByText("未分类", { selector: "button span" }));
+    expect(screen.getByRole("button", { name: "atlas.library.collection.editTitle" })).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "atlas.library.collection.disable" })).not.toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "atlas.library.collection.deleteTitle" })).not.toBeInTheDocument();
+  });
+
   it("marks indexed documents as not retrievable when no model is configured", async () => {
     renderPage({ model: unconfiguredModel });
 
@@ -242,10 +266,12 @@ describe("Atlas LibraryPage", () => {
       document: { ...detail.document, id: "new-doc", collectionId: "atlas-uncategorized", title: "New Note", content: "hello" },
     });
 
+    expect(screen.queryByRole("button", { name: "atlas.library.compose.paste" })).not.toBeInTheDocument();
     await user.click(screen.getByRole("button", { name: "atlas.library.compose.create" }));
     const dialog = screen.getByRole("dialog");
     await user.type(within(dialog).getByLabelText("atlas.library.compose.title"), "New Note");
-    await user.type(within(dialog).getByLabelText("atlas.library.compose.content"), "hello");
+    await user.click(within(dialog).getByLabelText("atlas.library.compose.content"));
+    await user.paste("hello");
     await user.click(within(dialog).getByRole("button", { name: "atlas.common.save" }));
 
     await waitFor(() => expect(api.importAtlasDocuments).toHaveBeenCalledTimes(1));

@@ -18,6 +18,7 @@ interface SelectEndAction {
 
 interface SelectProps {
   label?: string;
+  ariaLabel?: string;
   value: string;
   onChange: (value: string) => void;
   options: SelectOption[];
@@ -110,6 +111,7 @@ const InputWrapper: React.FC<{
 
 export const Select: React.FC<SelectProps> = ({
   label,
+  ariaLabel,
   value,
   onChange,
   options,
@@ -164,6 +166,7 @@ export const Select: React.FC<SelectProps> = ({
         >
           <SelectPrimitive.Trigger
             id={inputId}
+            aria-label={ariaLabel}
             aria-invalid={Boolean(error)}
             aria-describedby={describedById}
             className={`

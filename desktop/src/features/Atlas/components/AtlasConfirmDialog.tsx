@@ -27,6 +27,7 @@ export function AtlasConfirmDialog({
       footer={null}
       showCloseButton={false}
       maskClosable={false}
+      enableEscapeClose={!loading}
       onClose={onCancel}
     >
       <ConfirmDialog

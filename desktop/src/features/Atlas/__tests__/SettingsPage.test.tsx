@@ -106,12 +106,13 @@ const failedJob = {
   failureReason: "Atlas embedding request failed",
 };
 
-function renderPage(model = configuredModel, status = indexStatus) {
+function renderPage(model = configuredModel, status = indexStatus, onClose = vi.fn()) {
   return render(
     <SettingsPage
       model={model}
       indexStatus={status as never}
       onRefreshOverview={vi.fn().mockResolvedValue(undefined)}
+      onClose={onClose}
     />,
   );
 }
@@ -233,7 +234,7 @@ describe("Atlas SettingsPage", () => {
     renderPage();
 
     await user.click(await screen.findByRole("button", { name: "atlas.settings.model.revoke" }));
-    const dialog = screen.getByRole("dialog");
+    const dialog = screen.getAllByRole("dialog").find((item) => within(item).queryByText("atlas.settings.model.revokeDescription"))!;
     expect(within(dialog).getByText("atlas.settings.model.revokeDescription")).toBeInTheDocument();
     await user.click(within(dialog).getByRole("button", { name: "atlas.common.confirm" }));
 
@@ -300,5 +301,26 @@ describe("Atlas SettingsPage", () => {
     await user.click(screen.getByRole("button", { name: "atlas.common.retry" }));
     await waitFor(() => expect(screen.queryByText("settings offline")).not.toBeInTheDocument());
     expect(screen.getByText("database-id")).toBeInTheDocument();
+  });
+
+  it("closes a clean settings dialog and protects unsaved changes on Escape", async () => {
+    const user = userEvent.setup();
+    const onClose = vi.fn();
+    renderPage(configuredModel, indexStatus, onClose);
+    const modelInput = await screen.findByLabelText("atlas.settings.model.model");
+    await user.keyboard("{Escape}");
+    expect(onClose).toHaveBeenCalledTimes(1);
+    onClose.mockClear();
+    await user.type(modelInput, "-draft");
+    await user.keyboard("{Escape}");
+    expect(onClose).not.toHaveBeenCalled();
+    expect(screen.getByText("atlas.settings.unsavedDescription")).toBeInTheDocument();
+    await user.keyboard("{Escape}");
+    expect(screen.queryByText("atlas.settings.unsavedDescription")).not.toBeInTheDocument();
+    expect(modelInput).toHaveValue(configuredModel.config.model + "-draft");
+    await user.keyboard("{Escape}");
+    await user.click(screen.getByRole("button", { name: "atlas.common.confirm" }));
+    expect(onClose).toHaveBeenCalledTimes(1);
+    expect(api.saveAtlasModel).not.toHaveBeenCalled();
   });
 });
