@@ -22,6 +22,7 @@ import { agentRunStore, configureAgentRunPersistence } from "../src/agent/run-st
 import { createAgentGoal } from "../src/agent/run-goal";
 import { startAgentRunControlLease, finishAgentRunControl } from "../src/agent/run-control";
 import { getTestArtifactDir } from "../src/test-support/artifacts";
+import { HOST_REQUEST_BUDGET, frozenRequestBudget } from "../src/agent/request-budget/host-policy";
 import { openConfiguredDurableApprovalMain, openPreparedDurableMain } from "../src/agent/durable-runtime/candidate";
 import type { Model } from "pi-ai-durable";
 import type { DurableApprovalIdentity } from "../src/agent/durable-runtime/approval-gate";
@@ -73,12 +74,12 @@ async function main() {
   const previous=start?undefined:JSON.parse(fs.readFileSync(receiptFile,"utf8"));
   const messages=[{role:"user" as const,content:"Please edit the existing workspace file note.txt, replacing "+oldText+" with "+newText+". Then tell me the exact new text based on the tool result."}];
   const run=start?agentRunStore.create({userId:1,threadId:threadService.createThread({userId:1,title:"AGT-079 approval"}).id,
-    goal:createAgentGoal(messages[0].content),runtimeInput:{messages,workspaceRoot:workspace}}):agentRunStore.get(previous.runId);
+    goal:createAgentGoal(messages[0].content),runtimeInput:{messages,workspaceRoot:workspace,requestBudget:HOST_REQUEST_BUDGET}}):agentRunStore.get(previous.runId);
   assert.ok(run?.runtimeInput);
   if(start)agentRunStore.update(run.id,{status:"running"});
   const lease=startAgentRunControlLease(run.id);
   const input={...run.runtimeInput,runId:run.id,threadId:run.threadId,userId:run.userId,goal:run.goal,runControlLeaseId:lease.leaseId};
-  const options={storageRoot:path.join(root,"durable"),maxTurns:8,approval:start?"start" as const:"resume" as const};
+  const options={storageRoot:path.join(root,"durable"),maxTurns:null,requestBudget:frozenRequestBudget(HOST_REQUEST_BUDGET),approval:start?"start" as const:"resume" as const};
   const timer=setTimeout(()=>{console.error("Approval fixture deadline");process.exit(2)},90000);
   const faux=fauxProvider(), models=createModels();models.setProvider(faux.provider);
   if(start)faux.setResponses([fauxAssistantMessage(fauxToolCall("edit",args,{id:"edit-once"}),{stopReason:"toolUse"}),fauxAssistantMessage(newText)]);

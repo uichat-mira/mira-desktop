@@ -20,6 +20,7 @@ import { agentRunStore } from "../src/agent/run-store";
 import { createAgentGoal } from "../src/agent/run-goal";
 import { startAgentRunControlLease, finishAgentRunControl, cancelAgentRunExecution } from "../src/agent/run-control";
 import { createTimestampedTestArtifactPath } from "../src/test-support/artifacts";
+import { HOST_REQUEST_BUDGET, frozenRequestBudget } from "../src/agent/request-budget/host-policy";
 import { openConfiguredDurableApprovalMain } from "../src/agent/durable-runtime/candidate";
 import AdmZip from "adm-zip";
 import { getWenshuCapabilityPackStatus } from "../src/microapps/office-suite/capability-pack";
@@ -73,14 +74,14 @@ async function main() {
   const requestContextMessages = [{role:"system" as const,content:"You are Mira. Answer naturally from actual tool results."}];
   const thread = threadService.createThread({userId:1,title:"AGT-091.2-C disposable smoke"});
   const goal=createAgentGoal(prompt);
-  const run=agentRunStore.create({userId:1,threadId:thread.id,goal,runtimeInput:{messages,requestContextMessages,workspaceRoot:workspace}});
+  const run=agentRunStore.create({userId:1,threadId:thread.id,goal,runtimeInput:{messages,requestContextMessages,workspaceRoot:workspace,requestBudget:HOST_REQUEST_BUDGET}});
   agentRunStore.update(run.id,{status:"running"});
   const lease=startAgentRunControlLease(run.id);
   const timer=setTimeout(()=>cancelAgentRunExecution(run.id),290_000);
   const approvals:{toolId:string;operation:unknown;allowed:boolean;nativeCallId:string;inputPath?:unknown;outputPath?:unknown}[]=[];
   let originalHash: string | undefined;
   try {
-    const handle=await openConfiguredDurableApprovalMain({runId:run.id,runControlLeaseId:lease.leaseId,threadId:thread.id,userId:1,goal,messages,requestContextMessages,workspaceRoot:workspace},{storageRoot:path.join(root,"durable"),maxTurns:32,child:false,skills:true,approval:"start"});
+    const handle=await openConfiguredDurableApprovalMain({runId:run.id,runControlLeaseId:lease.leaseId,threadId:thread.id,userId:1,goal,messages,requestContextMessages,workspaceRoot:workspace},{storageRoot:path.join(root,"durable"),maxTurns:null,requestBudget:frozenRequestBudget(HOST_REQUEST_BUDGET),child:false,skills:true,approval:"start"});
     try {
       const wait=handle.wait();
       let done=false;

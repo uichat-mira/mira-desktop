@@ -26,6 +26,7 @@ import { agentRunStore, configureAgentRunPersistence } from "../src/agent/run-st
 import { createAgentGoal } from "../src/agent/run-goal";
 import { startAgentRunControlLease, finishAgentRunControl } from "../src/agent/run-control";
 import { getTestArtifactDir } from "../src/test-support/artifacts";
+import { HOST_REQUEST_BUDGET, frozenRequestBudget } from "../src/agent/request-budget/host-policy";
 import { openConfiguredDurableApprovalMain, openPreparedDurableMain } from "../src/agent/durable-runtime/candidate";
 import type { Model } from "pi-ai-durable";
 import type { DurableApprovalIdentity } from "../src/agent/durable-runtime/approval-gate";
@@ -77,12 +78,12 @@ async function main() {
   const previous=start?undefined:JSON.parse(fs.readFileSync(receiptFile,"utf8"));
   const messages=[{role:"user" as const,content:"Use delegate_task to delegate the following bounded edit to your Child Agent (do not edit yourself): in the existing workspace file note.txt, replace "+oldText+" with "+newText+". Wait for the Child tool evidence and then tell me the exact new text based on its result."}];
   const run=start?agentRunStore.create({userId:1,threadId:threadService.createThread({userId:1,title:"AGT-081 approval"}).id,
-    goal:createAgentGoal(messages[0].content),runtimeInput:{messages,workspaceRoot:workspace}}):agentRunStore.get(previous.runId);
+    goal:createAgentGoal(messages[0].content),runtimeInput:{messages,workspaceRoot:workspace,requestBudget:HOST_REQUEST_BUDGET}}):agentRunStore.get(previous.runId);
   assert.ok(run?.runtimeInput);
   if(start)agentRunStore.update(run.id,{status:"running"});
   const lease=startAgentRunControlLease(run.id);
   const input={...run.runtimeInput,runId:run.id,threadId:run.threadId,userId:run.userId,goal:run.goal,runControlLeaseId:lease.leaseId};
-  const options={storageRoot:path.join(root,"durable"),maxTurns:8,child:true,approval:start?"start" as const:"resume" as const};
+  const options={storageRoot:path.join(root,"durable"),maxTurns:null,requestBudget:frozenRequestBudget(HOST_REQUEST_BUDGET),child:true,approval:start?"start" as const:"resume" as const};
   const timer=setTimeout(()=>{console.error("Approval fixture deadline");process.exit(2)},90000);
   const faux=fauxProvider({provider:"fixture-llm"}),child=fauxProvider({provider:"fixture-agentTask"}),models=createModels();
   models.setProvider(faux.provider);models.setProvider(child.provider);

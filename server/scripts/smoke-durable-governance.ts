@@ -19,6 +19,7 @@ import { agentRunStore } from "../src/agent/run-store";
 import { createAgentGoal } from "../src/agent/run-goal";
 import { startAgentRunControlLease, finishAgentRunControl, cancelAgentRunExecution } from "../src/agent/run-control";
 import { createTimestampedTestArtifactPath } from "../src/test-support/artifacts";
+import { HOST_REQUEST_BUDGET, frozenRequestBudget } from "../src/agent/request-budget/host-policy";
 import { runConfiguredDurableMain } from "../src/agent/durable-runtime/candidate";
 
 async function main() {
@@ -58,7 +59,7 @@ async function main() {
   const requestContextMessages = [{ role: "system" as const, content: "You are Mira. Answer naturally from actual tool results." }];
   const thread = threadService.createThread({ userId: 1, title: "AGT-078 real tool fixture" });
   const goal = createAgentGoal(messages.at(-1)!.content);
-  const run = agentRunStore.create({ userId: 1, threadId: thread.id, goal, runtimeInput: { messages, requestContextMessages, workspaceRoot: workspace } });
+  const run = agentRunStore.create({ userId: 1, threadId: thread.id, goal, runtimeInput: { messages, requestContextMessages, workspaceRoot: workspace, requestBudget: HOST_REQUEST_BUDGET } });
   agentRunStore.update(run.id, { status: "running" });
   const lease = startAgentRunControlLease(run.id);
   const timer = setTimeout(() => cancelAgentRunExecution(run.id), 75_000);
@@ -67,7 +68,7 @@ async function main() {
     const result = await runConfiguredDurableMain({
       runId: run.id, runControlLeaseId: lease.leaseId, threadId: thread.id,
       userId: 1, goal, messages, requestContextMessages, workspaceRoot: workspace,
-    }, { storageRoot: path.join(root, "durable"), maxTurns: 8 });
+    }, { storageRoot: path.join(root, "durable"), maxTurns: null, requestBudget: frozenRequestBudget(HOST_REQUEST_BUDGET) });
     const results = result.entries.flatMap(e => e.model ?? []).filter(m => m.role === "toolResult");
     const evidence = result.evidence.toolExecutions;
     const correlated = evidence.every(item => results.some(r => {

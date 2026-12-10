@@ -22,6 +22,7 @@ import { agentRunStore } from "../src/agent/run-store";
 import { createAgentGoal } from "../src/agent/run-goal";
 import { startAgentRunControlLease, finishAgentRunControl, cancelAgentRunExecution } from "../src/agent/run-control";
 import { createTimestampedTestArtifactPath } from "../src/test-support/artifacts";
+import { HOST_REQUEST_BUDGET, frozenRequestBudget } from "../src/agent/request-budget/host-policy";
 import { runConfiguredDurableMain, openConfiguredDurableApprovalMain } from "../src/agent/durable-runtime/candidate";
 import { resolveDurableMainModel } from "../src/agent/durable-runtime/configured-model";
 import type { DurablePublicFrame, PublicActivity } from "../src/agent/durable-runtime/public-events";
@@ -130,7 +131,7 @@ async function main() {
   const requestContextMessages = [{ role: "system" as const, content: "You are Mira. Answer naturally from actual tool results." }];
   const thread = threadService.createThread({ userId: 1, title: "AGT-082 real tool fixture" });
   const goal = createAgentGoal(messages.at(-1)!.content);
-  const run = agentRunStore.create({ userId: 1, threadId: thread.id, goal, runtimeInput: { messages, requestContextMessages, workspaceRoot: workspace } });
+  const run = agentRunStore.create({ userId: 1, threadId: thread.id, goal, runtimeInput: { messages, requestContextMessages, workspaceRoot: workspace, requestBudget: HOST_REQUEST_BUDGET } });
   agentRunStore.update(run.id, { status: "running" });
   const lease = startAgentRunControlLease(run.id);
   cancelFixture=()=>{cancelAgentRunExecution(run.id);};
@@ -140,7 +141,7 @@ async function main() {
   const frames:{elapsedMs:number;frame:DurablePublicFrame}[]=[];
   try {
     const input = {runId:run.id,runControlLeaseId:lease.leaseId,threadId:thread.id,userId:1,goal,messages,requestContextMessages,workspaceRoot:workspace};
-    const options = {storageRoot:path.join(root,"durable"),maxTurns:16,child:true,skills:true,
+    const options = {storageRoot:path.join(root,"durable"),maxTurns:null,requestBudget:frozenRequestBudget(HOST_REQUEST_BUDGET),child:true,skills:true,
       ...(publicEvents?{onPublicEvent:(frame:DurablePublicFrame)=>frames.push({elapsedMs:Math.round(performance.now()-started),frame})}:{})};
     const approvals: string[] = [];
     async function runApprovedScript() {
