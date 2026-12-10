@@ -26,7 +26,7 @@ export const grepTool: ToolImplementation = {
         },
         include: {
           type: "string",
-          description: "Optional glob that limits candidate file paths inside path.",
+          description: "Glob relative to path; e.g. *.ts for direct files, **/*.ts for recursive search. Does not override ignore rules.",
         },
         literal: {
           type: "boolean",

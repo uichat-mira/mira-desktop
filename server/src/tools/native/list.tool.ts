@@ -52,6 +52,7 @@ export const listTool: ToolImplementation = {
     const result = await executeList({
       args: context.args,
       environment: context.environment,
+      signal: context.signal,
       pushEvent: context.pushEvent,
     });
     emitArtifacts(context, result.artifacts);

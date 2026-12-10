@@ -1,6 +1,5 @@
 import fs from "node:fs";
 import path from "node:path";
-import fg from "fast-glob";
 import { createArtifact } from "../core/artifacts.js";
 import type {
   ToolArtifact,
@@ -12,9 +11,8 @@ import { resolveWorkspaceDirectoryPath } from "../workspace.js";
 import { buildContinuation, parseBoundedLimit, parseOffset } from "./paging.js";
 import {
   escapeGlobPath,
-  filterGitIgnoredPaths,
+  discoverWorkspacePaths,
   normalizeWorkspaceRelativePath,
-  resolveWorkspaceIgnorePatterns,
 } from "./path-policy.js";
 
 export const DEFAULT_LIST_LIMIT = 200;
@@ -112,29 +110,9 @@ export const executeList = async ({
       : "List plan: direct-directory with default ignores",
   });
 
-  let matches: string[];
-  try {
-    matches = await fg(pattern, {
-      cwd: workspaceRoot,
-      onlyFiles: false,
-      dot: true,
-      unique: true,
-      suppressErrors: false,
-      followSymbolicLinks: false,
-      ignore: resolveWorkspaceIgnorePatterns(workspaceRoot, includeIgnored),
-    });
-  } catch (error) {
-    throw mcpInternalError(`Failed to list directory: ${inputPath}`, {
-      cause: error,
-    });
-  }
-
-  const visibleMatches = await filterGitIgnoredPaths(
-    workspaceRoot,
-    matches.map(normalizeWorkspaceRelativePath),
-    includeIgnored,
-    { signal },
-  );
+  const visibleMatches = await discoverWorkspacePaths(workspaceRoot, pattern, includeIgnored, {
+    onlyFiles: false, signal,
+  });
 
   const entries = visibleMatches
     .map((relativePath) => {

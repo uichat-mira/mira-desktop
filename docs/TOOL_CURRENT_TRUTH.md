@@ -86,7 +86,7 @@ P0/P1 表达本次技术调查建议的施工顺序，不是 GitHub Issue Field�
 
 1. 治理权归位：维护者已启动第一轮，并明确裁决 G01：审批随工具自身定义，Agent 治理不得额外推断；GitHub 当前不做兼容。G02 已获维护者施工授权并完成本地验证（见 0.8）；G03 已取消逐次全历史扫描及无副作用本地读取/原生发现的历史拦截；尚待明确未确认效果下其他副作用操作的资源级合同（见 0.9）。G01–G03 明确每个拦截的真实目的、必要性和原生替代；权限与副作用保护以现行消费者为准。
 2. 结果事实合同：G04 已修复通用序列化异常并验证真实 Chromium 与 Pi ToolResult（见 0.10）；G07 已收口本轮模型可见结果合同、删除无价值包装、明确 Terminal 工具自己的输出并修复错误投影边界（见 0.11–0.12）；Pi structuredOutput 的程序调用通道与全部工具结果事实合同仍待原生纵切。
-3. 真实工具可靠性：G05，File/Terminal/Browser/MCP 的环境、参数、反馈和可组合性；修复通用根因，保持各工具真实语义，不让模型为宿主错误兜底。
+3. 真实工具可靠性：G05 已完成第一轮逻辑工作区文件发现合同统一（见 0.13），File/Terminal/Browser/MCP 的环境、参数、反馈和可组合性；修复通用根因，保持各工具真实语义，不让模型为宿主错误兜底。
 4. 能力供给与认知成本：G06，基础工具可见性、按需披露、Schema 易用性、工具间资源标识一致；避免新增搜索/决策层。
 5. Pi 原生能力纵切：逐工具 replay/executionMode/callers，prepareArguments，structuredOutput、原生 Compaction、图片与工具输出限制、executeTool/Code Mode。每项先调查 1.8.0 能力与真实风险，后以最小改动接入；不是全部同时启用。
 6. 成果与生命周期：G08/G09，实际成果交付与预算等待边界，保持既有历史/跨端读取合同，单独验证失败/取消/超时/恢复。各阶段按必要依赖交叉验证，不以文档顺序强制模型行动。
@@ -144,6 +144,20 @@ Terminal 自身提供模型 content 与真实 structuredContent：合流只给�
 证据：新增两项红测均失败，修复后 invocation 定向 19/19；首轮联合回归 185/188，失败集中在 configured-model 的三个回环 HTTP 测试。DC 进程存在环境代理变量，仅对测试命令设置回环地址 NO_PROXY/no_proxy（不改产品或系统代理配置），独立模型连接测试 18/18，完整联合回归 14 文件 188/188（含真实 Remote Gateway + PTY、Pi 原生运行时、OpenAI-compatible HTTP 夹具及显式 SOCKS5 合同）；pnpm check 退出 0。日志 `.test-artifact/tool-governance/g07-close-{red,green,regression,check,model-loopback,final}.log`。
 
 本轮 G07 模型结果合同整改收口；执行事实仍由现有回执承担，模型收到必要任务信息与真实错误。Pi structuredOutput、程序调用、其余工具逐项合同与原生上下文治理仍由原路线后续纵切负责，不宣称已全部完成。未重启真人现场、未运行外网真实模型或完整 Electron 验收，未量化实际 token 变化。
+
+### 0.13 G05 第一轮实施：逻辑工作区文件发现合同（2026-12-10）
+
+基线 `08f028a7`，继续同一真人验收分支。参考 VS Code 对父级 ignore/config 的隔离及 Pi 对成熟搜索工具的复用，实际 Mac Git/ripgrep 实验确认：宿主 data/ 规则污染 Git post-filter；正向 rg --glob 可重新纳入忽略文件；搜索子目录时直接禁用父级规则可能丢失工作区根规则。额外复现 fast-glob 在 followSymbolicLinks=false 时，显式 alias/* 仍可能遍历外部符号链接目录。不是模型决策问题。
+
+- 退役 `git check-ignore` 后过滤，`path-policy.ts` 以已授权且解析后的逻辑工作区为根；fast-glob 负责候选遍历，成熟 `ignore@7.0.8` 负责规则匹配，不自研 Git pattern parser。每次调用缓存目录规则；默认忽略在遍历前生效，工作区内 .gitignore、.ignore、.rgignore 分层匹配，支持目录作用域/否定、正常嵌套仓库 Git 规则重置、工作区内实际 .git/info/exclude。使用明确的大小写敏感搜索规则；不继承外部仓库、全局 ignore 或外部 rg 配置。工作区外 linked-worktree Git 管理目录的 info/exclude 不主动读取，待后续核定此边界；不宣称复刻全部 Git config 语义。
+- list/glob/grep 共用同一候选集合同，grep 的 ripgrep 与既有 Node fallback 不再各自决定文件可见性。rg 只搜索已确认的文件，使用 --no-config/--no-ignore，按平台命令行预算分批，共享原有 deadline/取消和剩余分页额度，验证返回路径属于当前批次；统一 grep 的相对路径和字典序分页。include 与 glob 使用同一相对路径 glob 语义，*.ts 只匹配直接文件，**/*.ts 递归；Schema 明确说明，不用 include 绕过 ignores。
+- 默认忽略不是权限。includeIgnored 仅关闭过滤，仍校验静态 glob base 和候选父目录，不遍历符号链接；已存在的工作区授权/realpath 边界不改。不可读规则或遍历错误不能伪装为空结果；list/glob 传递取消信号。未改 Terminal、写入、审批、Pi 循环或 UI。
+
+验证（Mac Node 26.13.1，真实 Git 与 ripgrep 15.2.0）：初始专项 4 红/1 绿；统一候选后全部通过。最终 25 文件 262/262（含新增 11 项 G05 合同测试、真实 rg/Node 双 provider、嵌套 repo、忽略规则优先级、静态 symlink 越界、取消、配置隔离、1,100 文件跨批次分页、真实 PTY 与 Pi 运行时等既有回归）；pnpm check 退出 0。联合回归只在测试命令保留回环地址 NO_PROXY/no_proxy，不改产品代理；capability-diagnostics 夹具仍记录既有 model_configs 缺表警告，测试通过，不将其视为本轮已治理。日志 `.test-artifact/tool-governance/g05-{red,green,extended,batch-final,final-regression,final-check,bench-final}.log`。
+
+性能样本：隔离夹具 7,500 文件，其中 5,000 被工作区规则排除，最终 2,500 个可见 txt；三次测量候选枚举 15–47ms，首 100 匹配 25–48ms，无匹配 63–146ms。纯 rg 文件枚举（含 .gitignore，共 2,501 个路径）7–10ms，不是同一端到端指标；共享候选的固定额外成本明确存在。扩大 POSIX 批次后减少了初版多进程启动成本，Windows 保留较小命令行预算。不是大仓库全规模基准。
+
+本轮完成 G05 核心实现和 Mac 回归，保留工作区外 linked-worktree 元数据语义、Windows 真机/junction、极大仓库性能及真实模型/Electron 使用验证为收口复核项。未手动重启真人现场或变更业务数据库；未推送、未晋级，不将第一轮证据冒充独立产品验收。
 
 ## 1. 先说结论
 
@@ -243,11 +257,11 @@ grep
 
 - `pattern` 默认是正则；`literal=true` 时按字面文本；
 - omitted `caseSensitive` 使用 smart-case，显式 true/false 可覆盖；
-- `include` 使用 glob 筛选候选文件；
+- `include` 与 glob 使用相同的相对路径模式（`*.ts` 直接文件、`**/*.ts` 递归），不覆盖默认/工作区 ignore；
 - `context` 可返回有限上下文行；
 - `offset / limit / nextOffset` 支持继续取后续匹配；
 - `includeIgnored=true` 可显式搜索默认忽略项；
-- provider 顺序是 bundled ripgrep → system ripgrep → deterministic async Node fallback；
+- provider 顺序是 bundled ripgrep → system ripgrep → deterministic async Node fallback；共享工作区候选集合同，rg 仅搜索确认过的文件；
 - timeout / AbortSignal cancellation 适用于整个 provider/fallback deadline；
 - no-match 是成功空结果，不等于 runtime/provider failure。
 

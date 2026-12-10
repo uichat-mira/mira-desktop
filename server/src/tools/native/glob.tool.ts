@@ -57,6 +57,7 @@ export const globTool: ToolImplementation = {
     const result = await executeGlob({
       args: context.args,
       environment: context.environment,
+      signal: context.signal,
       pushEvent: context.pushEvent,
     });
     emitArtifacts(context, result.artifacts);

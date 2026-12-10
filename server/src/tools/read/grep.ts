@@ -2,7 +2,6 @@ import fs from "node:fs";
 import path from "node:path";
 import { spawn } from "node:child_process";
 import { Worker } from "node:worker_threads";
-import fg from "fast-glob";
 import { createArtifact } from "../core/artifacts.js";
 import type {
   ToolArtifact,
@@ -15,9 +14,8 @@ import { resolveWorkspaceDirectoryPath } from "../workspace.js";
 import { buildContinuation, parseBoundedLimit, parseOffset } from "./paging.js";
 import {
   escapeGlobPath,
-  filterGitIgnoredPaths,
+  discoverWorkspacePaths,
   normalizeWorkspaceRelativePath,
-  resolveWorkspaceIgnorePatterns,
 } from "./path-policy.js";
 
 export const DEFAULT_GREP_LIMIT = 100;
@@ -369,10 +367,12 @@ const runNodeFallbackWorker = async (input: {
   });
 };
 
+const comparePaths = (left: string, right: string) => left < right ? -1 : left > right ? 1 : 0;
+
 const sortMatches = (matches: GrepMatch[]) =>
   [...matches].sort(
     (left, right) =>
-      left.path.localeCompare(right.path, undefined, { numeric: true }) ||
+      comparePaths(left.path, right.path) ||
       left.line - right.line ||
       left.column - right.column,
   );
@@ -561,19 +561,17 @@ export const runBoundedProcess = (input: {
 
 const buildRipgrepArgs = (input: {
   pattern: string;
-  relativePath: string;
-  include?: string;
+  files: string[];
   literal: boolean;
   caseSensitive?: boolean;
-  includeIgnored: boolean;
-  ignorePatterns: string[];
   providerLimit: number;
 }) => [
+  "--no-config",
+  "--no-ignore",
   "--json",
   "--line-number",
   "--column",
   "--hidden",
-  "--no-messages",
   "--sort",
   "path",
   "--max-count",
@@ -584,15 +582,33 @@ const buildRipgrepArgs = (input: {
     : input.caseSensitive === false
       ? ["--ignore-case"]
       : ["--smart-case"]),
-  ...(input.includeIgnored ? ["--no-ignore"] : []),
-  ...(input.include ? ["--glob", input.include] : []),
-  ...(!input.includeIgnored
-    ? input.ignorePatterns.flatMap((pattern) => ["--glob", `!${pattern}`])
-    : []),
   "--",
   input.pattern,
-  input.relativePath,
+  // Explicit files only. A leading ./ also disambiguates a file named "-".
+  ...input.files.map((file) => "./" + file),
+  ...(input.files.length ? [] : ["-"]),
 ];
+
+/** Keep argv bounded, including Windows' command-line limit. All batches share
+ * the original deadline and the remaining page budget. */
+const batchFiles = (files: string[]) => {
+  const batches: string[][] = [];
+  let batch: string[] = [];
+  let bytes = 0;
+  const maxBytes = process.platform === "win32" ? 12_000 : 64_000;
+  for (const file of files) {
+    const size = Buffer.byteLength(file, "utf8") * 2 + 8;
+    if (batch.length && (batch.length >= 1024 || bytes + size > maxBytes)) {
+      batches.push(batch);
+      batch = [];
+      bytes = 0;
+    }
+    batch.push(file);
+    bytes += size;
+  }
+  if (batch.length) batches.push(batch);
+  return batches.length ? batches : [[]];
+};
 
 const parseRipgrepOutput = (input: {
   stdout: string;
@@ -620,7 +636,7 @@ const parseRipgrepOutput = (input: {
     if (!filePath || !Number.isFinite(lineNumber)) continue;
 
     matches.push({
-      path: normalizeWorkspaceRelativePath(filePath),
+      path: normalizeWorkspaceRelativePath(filePath).replace(/^\.\//u, ""),
       line: lineNumber,
       column: Number(firstSubmatch?.start ?? 0) + 1,
       preview: shortenPreview(readJsonText(payload.data.lines)),
@@ -634,59 +650,17 @@ const parseRipgrepOutput = (input: {
 
 const executeNodeFallback = async (input: {
   workspaceRoot: string;
-  relativePath: string;
+  files: string[];
   pattern: string;
-  include?: string;
   literal: boolean;
   caseSensitive?: boolean;
-  includeIgnored: boolean;
   providerLimit: number;
   signal: AbortSignal;
   deadlineAt: number;
   timeoutMs: number;
 }): Promise<NodeFallbackWorkerResult> => {
   assertActive(input);
-
-  const localPattern = input.include ?? "**/*";
-  const filePattern =
-    input.relativePath === "."
-      ? localPattern
-      : `${escapeGlobPath(input.relativePath)}/${localPattern}`;
-  const discoveredFiles = await fg(filePattern, {
-    cwd: input.workspaceRoot,
-    onlyFiles: true,
-    dot: true,
-    unique: true,
-    suppressErrors: true,
-    followSymbolicLinks: false,
-    ignore: resolveWorkspaceIgnorePatterns(
-      input.workspaceRoot,
-      input.includeIgnored,
-    ),
-  });
-  const files = await filterGitIgnoredPaths(
-    input.workspaceRoot,
-    discoveredFiles.map(normalizeWorkspaceRelativePath),
-    input.includeIgnored,
-    {
-      signal: input.signal,
-      timeoutMs: Math.max(1, input.deadlineAt - Date.now()),
-    },
-  );
-
-  return await runNodeFallbackWorker({
-    workspaceRoot: input.workspaceRoot,
-    files: files.sort((left, right) =>
-      left.localeCompare(right, undefined, { numeric: true }),
-    ),
-    pattern: input.pattern,
-    literal: input.literal,
-    caseSensitive: input.caseSensitive,
-    providerLimit: input.providerLimit,
-    signal: input.signal,
-    deadlineAt: input.deadlineAt,
-    timeoutMs: input.timeoutMs,
-  });
+  return await runNodeFallbackWorker(input);
 };
 
 const toRipgrepCandidates = (
@@ -849,10 +823,6 @@ export const executeGrep = async (
 
   const relativePath =
     normalizeWorkspaceRelativePath(path.relative(workspaceRoot, targetPath)) || ".";
-  const ignorePatterns = resolveWorkspaceIgnorePatterns(
-    workspaceRoot,
-    includeIgnored,
-  );
   const resolution =
     dependencies.resolveExecutable?.() ?? resolveTerminalRuntimeExecutable("ripgrep");
   const attempts: GrepProviderAttempt[] = [];
@@ -863,8 +833,14 @@ export const executeGrep = async (
   );
   const deadlineAt = Date.now() + timeoutMs;
   const candidates = toRipgrepCandidates(resolution);
+  const localPattern = include ?? "**/*";
+  const filePattern = relativePath === "." ? localPattern : `${escapeGlobPath(relativePath)}/${localPattern}`;
+  const files = (await discoverWorkspacePaths(workspaceRoot, filePattern, includeIgnored, {
+    onlyFiles: true, signal, deadlineAt, timeoutMessage: `grep timed out after ${timeoutMs}ms`,
+  })).sort(comparePaths);
+  const batches = batchFiles(files);
 
-  const createGlobalMatchStopper = () => {
+  const createGlobalMatchStopper = (remaining: number) => {
     let pending = "";
     let matchCount = 0;
     return (chunk: string) => {
@@ -877,7 +853,7 @@ export const executeGrep = async (
           const payload = JSON.parse(line) as { type?: string };
           if (payload.type === "match") {
             matchCount += 1;
-            if (matchCount >= providerLimit) return true;
+            if (matchCount >= remaining) return true;
           }
         } catch {
           // Let the normal parser report invalid JSON after the process stops.
@@ -895,7 +871,7 @@ export const executeGrep = async (
     });
   }
 
-  for (const candidate of candidates) {
+  providerLoop: for (const candidate of candidates) {
     assertActive({ signal, deadlineAt, timeoutMs });
 
     pushEvent?.({
@@ -903,61 +879,45 @@ export const executeGrep = async (
       message: `Grep provider: ${candidate.provider}`,
     });
 
-    const processResult = await runProcess({
-      executablePath: candidate.executablePath,
-      args: buildRipgrepArgs({
-        pattern,
-        relativePath,
-        include,
-        literal,
-        caseSensitive,
-        includeIgnored,
-        ignorePatterns,
-        providerLimit,
-      }),
-      cwd: workspaceRoot,
-      signal,
-      timeoutMs: Math.max(1, deadlineAt - Date.now()),
-      maxBufferBytes: GREP_MAX_BUFFER_BYTES,
-      shouldStopAfterStdoutChunk: createGlobalMatchStopper(),
-    });
-
-    if (processResult.status === "cancelled") {
-      throw new Error("Grep cancelled");
-    }
-    if (processResult.status === "timed_out") {
-      throw mcpInternalError(`grep timed out after ${timeoutMs}ms`);
-    }
-    if (processResult.status === "failed") {
-      attempts.push({
-        provider: candidate.provider,
-        status: "failed",
-        reason: processResult.reason,
+    const matches: GrepMatch[] = [];
+    for (const batch of batches) {
+      assertActive({ signal, deadlineAt, timeoutMs });
+      const remaining = providerLimit - matches.length;
+      if (remaining <= 0) break;
+      const processResult = await runProcess({
+        executablePath: candidate.executablePath,
+        args: buildRipgrepArgs({ pattern, files: batch, literal, caseSensitive, providerLimit: remaining }),
+        cwd: workspaceRoot,
+        signal,
+        timeoutMs: Math.max(1, deadlineAt - Date.now()),
+        maxBufferBytes: GREP_MAX_BUFFER_BYTES,
+        shouldStopAfterStdoutChunk: createGlobalMatchStopper(remaining),
       });
-      continue;
-    }
-    if (processResult.exitCode !== 0 && processResult.exitCode !== 1) {
-      attempts.push({
-        provider: candidate.provider,
-        status: "failed",
-        reason: `exit-status-${processResult.exitCode ?? "unknown"}`,
-      });
-      continue;
-    }
-
-    let matches: GrepMatch[];
-    try {
-      matches = parseRipgrepOutput({
-        stdout: processResult.stdout,
-        providerLimit,
-      });
-    } catch {
-      attempts.push({
-        provider: candidate.provider,
-        status: "failed",
-        reason: "invalid-json-output",
-      });
-      continue;
+      if (processResult.status === "cancelled") throw new Error("Grep cancelled");
+      if (processResult.status === "timed_out") throw mcpInternalError(`grep timed out after ${timeoutMs}ms`);
+      if (processResult.status === "failed") {
+        attempts.push({ provider: candidate.provider, status: "failed", reason: processResult.reason });
+        continue providerLoop;
+      }
+      if (processResult.exitCode !== 0 && processResult.exitCode !== 1) {
+        attempts.push({
+          provider: candidate.provider, status: "failed",
+          reason: `exit-status-${processResult.exitCode ?? "unknown"}`,
+        });
+        continue providerLoop;
+      }
+      try {
+        const page = parseRipgrepOutput({ stdout: processResult.stdout, providerLimit: remaining });
+        const allowed = new Set(batch);
+        if (page.some((match) => !allowed.has(match.path))) {
+          attempts.push({ provider: candidate.provider, status: "failed", reason: "unexpected-result-path" });
+          continue providerLoop;
+        }
+        matches.push(...page);
+      } catch {
+        attempts.push({ provider: candidate.provider, status: "failed", reason: "invalid-json-output" });
+        continue providerLoop;
+      }
     }
 
     attempts.push({ provider: candidate.provider, status: "success" });
@@ -1016,12 +976,10 @@ export const executeGrep = async (
 
   const nodeResult = await executeNodeFallback({
     workspaceRoot,
-    relativePath,
+    files,
     pattern,
-    include,
     literal,
     caseSensitive,
-    includeIgnored,
     providerLimit,
     signal,
     deadlineAt,

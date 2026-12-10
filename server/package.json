@@ -42,6 +42,7 @@
     "fastify": "^4.28.1",
     "guarded-fetch": "0.1.5",
     "iconv-lite": "^0.7.2",
+    "ignore": "7.0.8",
     "jsdom": "^26.1.0",
     "jsonwebtoken": "^9.0.3",
     "mime-types": "^3.0.2",
