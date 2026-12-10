@@ -273,7 +273,7 @@ test("stable tool registrations are reused until the published governed scope sh
   expect(publications).toBe(1);
 }, 20_000);
 
-test("authored core profiles project their real tool definitions into the native registry without eager Planner schemas", () => {
+test("all eligible members of authored core capabilities are initially offered by Pi, without a second per-tool list", () => {
   for (const tool of [globTool, writeTool, webSearchTool, webFetchTool, terminalTool, ...createComputerUseBrowserTools({} as never)]) registerTool(tool);
   const definitions = listToolDefinitions();
   const scope = resolveCoreCapabilityScope(definitions);
@@ -281,8 +281,9 @@ test("authored core profiles project their real tool definitions into the native
   const eligible = definitions.map(d => d.id).filter(id => id !== "edit");
   const view = projectDurableExposure(eligible);
   expect(view.eligibleTools).toEqual(eligible);
-  expect(new Set(view.exposedTools)).toEqual(new Set(["read", "list"]));
-  expect(view.toolMeta.filter(m => m.inputSchema).map(m => m.toolId).sort()).toEqual(["list", "read"]);
+  const core = eligible.filter(id => scope.toolIds.has(id));
+  expect(new Set(view.exposedTools)).toEqual(new Set(core));
+  expect(new Set(view.toolMeta.filter(m => m.inputSchema).map(m => m.toolId))).toEqual(new Set(core));
   const state = createDurableHostContext({
     runId: "core-profile-run", runControlLeaseId: "core-profile-lease",
     userId: 1, threadId: "core-profile-thread", goal: createAgentGoal("Inspect."),
@@ -300,6 +301,7 @@ test("authored core profiles project their real tool definitions into the native
     expect(Boolean(native!.deferred)).toBe(!view.exposedTools.includes(id));
   }
   expect(registered.map(t => t.name)).not.toContain("edit");
+  expect(registered.map(t => t.name)).not.toContain("tool_search");
 });
 
 
@@ -321,46 +323,54 @@ test("native disclosure preserves External MCP Agent Access and readiness", () =
   expect(projectDurableExposure(allowed.exposedToolIds, [id]).eligibleTools).not.toContain(id);
 });
 
-test("native admission and request sections reflect the actual ready scope without Planner disclosure", async () => {
+test("native admission offers the complete ready core and does not promote user-selected extensions", async () => {
+  registerTool(globTool);
+  registerTool(writeTool);
+  registerTool(terminalTool);
   registerTool(webSearchTool);
   registerTool(webFetchTool);
   registerToolRuntimeReadiness("web_search", () => ({state:"unavailable",reason:"Search provider not configured"}));
-  const view = exposure([],[]);
-  const {result} = await run(view, [
+  registerTool({
+    definition: {...readTool.definition,id:"browser_attached_look",title:"Attached Browser Look",description:"Inspect attached browser fixture",domain:"browser_action"},
+    execute: () => ({}),
+  });
+  const {result} = await run(exposure([],[]), [
     ctx => {
       const sections = Object.assign({}, ...ctx.messages.filter(m=>m.role==="system").map(m=>m.sections??{}));
       expect(sections.environment).toContain(`Workspace root: ${root}`);
       expect(sections.environment).toContain(`Platform: ${process.platform}`);
       expect(sections.environment).toContain('paths relative to the workspace root ("." for the root)');
-      expect(sections.capabilities).toContain("User-selected tool group preferences for this turn: 网络搜索");
+      expect(sections.capabilities).toContain("User-selected tool group preferences for this turn: 触界");
       expect(sections.capabilities).toContain("Some explicitly selected tool groups are not available");
       expect(sections.capabilities).toContain("Workspace Lookup");
       expect(sections.capabilities).toContain("Web: Web Fetch");
       expect(sections.capabilities).not.toContain("Web Search");
       expect(sections.capabilities).toContain("tool_search");
       const offered=ctx.messages.flatMap(m=>m.role==="system"?m.toolsAdded??[]:[]).map(t=>t.name);
-      expect(offered).toContain("read");
-      expect(offered).not.toContain("web_fetch");
+      expect(offered).toEqual(expect.arrayContaining(["read","list","glob","write","edit","terminal","web_fetch","tool_search"]));
+      expect(offered).not.toContain("browser_attached_look");
       expect(offered).not.toContain("web_search");
-      return turn(call("discover-fetch","tool_search",{query:"web_fetch",limit:1}));
+      return turn(call("read-core","read",{path:"note.txt"}),call("discover-extension","tool_search",{query:"browser_attached_look",limit:1}));
     },
     ctx => {
       const offered=ctx.messages.flatMap(m=>m.role==="system"?m.toolsAdded??[]:[]).map(t=>t.name);
-      expect(offered).toContain("web_fetch");
+      expect(offered).toContain("browser_attached_look");
       expect(offered).not.toContain("web_search");
-      return fauxAssistantMessage("Fetch is available.");
+      return fauxAssistantMessage("Core read and extension discovery available.");
     },
-  ],input=>({...input,requestedToolGroupIds:["web_search","missing-package"]}),false,async state=>{
+  ],input=>({...input,requestedToolGroupIds:["browser_attached","missing-package"]}),false,async state=>{
     for(const field of ["currentTaskFrame","nextAction","iterationCount","maxIterations","progressiveResolution","finalizationPacket","pendingToolCall","policyDecision","checkpoint"])expect(state).not.toHaveProperty(field);
     const prepared=await prepareDurableContext(state);
     expect(prepared).not.toHaveProperty("progressiveResolution");
     expect(prepared).not.toHaveProperty("toolIntent");
     expect(prepared.toolExposure?.eligibleTools).not.toContain("web_search");
+    expect(prepared.toolExposure?.exposedTools).not.toContain("browser_attached_look");
     return prepared;
   });
   expect(result.status).toBe("answered");
   expect(result.requests).toBe(2);
-  expect(toolResults(result)[0].details).toMatchObject({loaded:["web_fetch"]});
+  expect(result.evidence.toolExecutions.map(e=>e.toolId)).toEqual(["read"]);
+  expect(toolResults(result).find(m=>m.toolName==="tool_search")?.details).toMatchObject({loaded:["browser_attached_look"]});
 },20000);
 
 

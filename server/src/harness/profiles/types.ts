@@ -30,15 +30,6 @@ export interface HarnessCapabilityProfile {
    */
   supportingToolIds: string[];
   /**
-   * Optional initial schema-disclosure subset. Defaults to supportingToolIds.
-   * A capability that owns a large Tool family can keep ownership complete
-   * without eagerly disclosing every schema; generic mid-run disclosure can
-   * still materialize a concrete Tool on demand.
-   */
-  disclosureToolIds?: string[];
-  /** Initial native-agent baseline; all other eligible members remain deferred in Pi. */
-  nativeInitialToolIds?: string[];
-  /**
    * Temporary compatibility identities for persisted/grouped inputs. Aliases
    * resolve to the canonical profile id and never create a second profile, but
    * they are not Agent capability-search aliases unless a caller explicitly

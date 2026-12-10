@@ -7,11 +7,6 @@ const INTERNAL_TERMINAL_COMPAT_TOOL_IDS = new Set([
   "terminal_session",
 ]);
 
-export const shouldIncludeDefinition = (
-  definition: ToolDefinition,
-  input: HarnessExposurePolicyInput,
-) => !getDefinitionBlockReason(definition, input);
-
 export const getDefinitionBlockReason = (
   definition: ToolDefinition,
   input?: HarnessExposurePolicyInput,

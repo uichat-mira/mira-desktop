@@ -95,15 +95,14 @@ export function createDurableGovernance(state: DurableHostContext, _emit?: Durab
   const initial=new Set(initialOffered??state.toolExposure?.exposedTools??[]);
   for(const id of [...initial])if(getToolImplementation(id)?.definition.source==="external")initial.delete(id);
   const canonicalId=(name:string)=>names.id(name);
+  const eligibleIds=new Set(state.toolExposure?.eligibleTools??[]);
+  const visibleIds=new Set((state.toolExposure?.toolMeta??[]).map(meta=>meta.toolId));
   const revoked=new Set<string>();
   const allowed = (name: string) => withAuthority(()=>{
     if(revoked.has(name))return false;
     if (options.parentAllows && !options.parentAllows(name)) return false;
     if (options.delegation?.name === name) return true;
-    const exposure = state.toolExposure;
-    const eligible=Boolean(exposure?.eligibleTools?.includes(name) &&
-      exposure.toolMeta.some(meta => meta.toolId === name) &&
-      getToolImplementation(name) &&
+    const eligible=Boolean(eligibleIds.has(name) && visibleIds.has(name) &&
       !!fingerprints[name] && fingerprints[name] === fingerprint(name) &&
       resolveToolRuntimeReadiness(name).state !== "unavailable");
     if(!eligible)revoked.add(name);
@@ -123,9 +122,9 @@ export function createDurableGovernance(state: DurableHostContext, _emit?: Durab
       const scoped=Object.create(api) as typeof api;
       Object.defineProperty(scoped,"agent",{value:async(c:typeof context)=>{
         const agent=await api.agent(c);
-        return {...agent,deferred:agent.deferred.filter(tool=>{
+        return {...agent,deferred:blocked()?[]:agent.deferred.filter(tool=>{
           const id=canonicalId(tool.name);
-          return !!id&&allowed(id)&&!blocked();
+          return !!id&&allowed(id);
         })};
       }});
       return nativeSearch.execute(args,scoped,context);
@@ -286,7 +285,7 @@ export function createDurableGovernance(state: DurableHostContext, _emit?: Durab
   // frozen fingerprint, and a failed check revokes the tool for this run.
   // Reuse the extension and its registrations unless that set actually
   // changes; Pi resolves selection/modelTools by name, not by object.
-  const sections = [...createDurableCapabilitySections(state, allowed), ...(options.sections ?? [])];
+  const sections = [...createDurableCapabilitySections(state, canonicalId), ...(options.sections ?? [])];
   let extension = defineExtension({
     name: options.extensionName ?? "mira.governed-main", hooks, sections, tools: [],
   });

@@ -87,7 +87,7 @@ P0/P1 表达本次技术调查建议的施工顺序，不是 GitHub Issue Field�
 1. 治理权归位：维护者已启动第一轮，并明确裁决 G01：审批随工具自身定义，Agent 治理不得额外推断；GitHub 当前不做兼容。G02 已获维护者施工授权并完成本地验证（见 0.8）；G03 已取消逐次全历史扫描及无副作用本地读取/原生发现的历史拦截；尚待明确未确认效果下其他副作用操作的资源级合同（见 0.9）。G01–G03 明确每个拦截的真实目的、必要性和原生替代；权限与副作用保护以现行消费者为准。
 2. 结果事实合同：G04 已修复通用序列化异常并验证真实 Chromium 与 Pi ToolResult（见 0.10）；G07 已收口本轮模型可见结果合同、删除无价值包装、明确 Terminal 工具自己的输出并修复错误投影边界（见 0.11–0.12）；Pi structuredOutput 的程序调用通道与全部工具结果事实合同仍待原生纵切。
 3. 真实工具可靠性：G05 已经维护者验收收口（见 0.13），File/Terminal/Browser/MCP 的环境、参数、反馈和可组合性；修复通用根因，保持各工具真实语义，不让模型为宿主错误兜底。
-4. 能力供给与认知成本：G06，基础工具可见性、按需披露、Schema 易用性、工具间资源标识一致；避免新增搜索/决策层。
+4. 能力供给与认知成本：G06 已完成第一轮核心能力直接披露及重复检查削减（见 0.14）；基础工具可见性、按需披露、Schema 易用性、工具间资源标识一致；避免新增搜索/决策层。
 5. Pi 原生能力纵切：逐工具 replay/executionMode/callers，prepareArguments，structuredOutput、原生 Compaction、图片与工具输出限制、executeTool/Code Mode。每项先调查 1.8.0 能力与真实风险，后以最小改动接入；不是全部同时启用。
 6. 成果与生命周期：G08/G09，实际成果交付与预算等待边界，保持既有历史/跨端读取合同，单独验证失败/取消/超时/恢复。各阶段按必要依赖交叉验证，不以文档顺序强制模型行动。
 
@@ -158,6 +158,21 @@ Terminal 自身提供模型 content 与真实 structuredContent：合流只给�
 性能样本：隔离夹具 7,500 文件，其中 5,000 被工作区规则排除，最终 2,500 个可见 txt；三次测量候选枚举 15–47ms，首 100 匹配 25–48ms，无匹配 63–146ms。纯 rg 文件枚举（含 .gitignore，共 2,501 个路径）7–10ms，不是同一端到端指标；共享候选的固定额外成本明确存在。扩大 POSIX 批次后减少了初版多进程启动成本，Windows 保留较小命令行预算。不是大仓库全规模基准。
 
 维护者于 2026-12-10 明确裁决“G05可收”，据此对实现提交 `e29d1153` 收口 G05；上述 Mac 回归证据及核心合同为本次交付依据。工作区外 linked-worktree 元数据语义、Windows 真机/junction、极大仓库性能及真实模型/Electron 使用验证作为已知非阻塞后续验证边界保留，不宣称已验证。未手动重启真人现场或变更业务数据库；未推送、未晋级。本次为维护者裁决的专项收口，不是独立全平台产品验收。
+
+### 0.14 G06 第一轮实施：核心能力完整供给，披露归 Pi（2026-12-10）
+
+基线 `68005d9c`，同一真人验收分支。维护者明确裁决：不维护逐工具初始披露白名单；内部核心能力的所有当前作用域内工具直接披露；用户主动选择能力只表达任务意图，不新增优先加载程序，不以应用程序替代原生机制。
+
+Pi Durable 1.8.0 本机实际实现：Agent.tools 是已提供的模型工具，Agent.deferred 是已启用但尚未提供的模型可调用工具；原生 tool_search 使用 BM25 匹配名称、描述、参数说明，control.addTools 加入持久化的 modelTools，后续请求与恢复由 Pi 管理。应用负责注册范围与真实权限，不再创建披露状态。
+
+- 退役 `nativeInitialToolIds` 及已无生产消费者的旧 Planner `disclosureToolIds`（类型、Profile 声明、映射一并删除）。初始披露直接复用现行 `resolveCoreCapabilityToolIds`，与注册、可用性、公有面、既有 edit facade 及 Run/Child scope 取交集，不加第二张名单；用户选择不参与工具加载。非核心扩展与外部 MCP 继续使用原生 deferred；只在有 deferred 时注册原生搜索。
+- 保持当前已定义的产品核心能力归属，不擅自将非核心扩展（含触界、attached browser）提升为 core；现有 core scope 同时用于远程 MCP 目录，未经裁决不改变该准入边界。实际 bootstrap 未注册旧 managed Playwright browser 工具，不能仅凭 Profile 蓝图认为它在默认模型请求中存在。
+- Main 初次准入使用已通过 readiness/public surface 的 definitions，不再紧接着重复 readiness；曝光 resolver 一次取拒绝原因，不再为同一事实重复查询。模型能力 Section 根据 Pi Agent.tools + Agent.deferred 的已发布范围组织说明，不再为提示词逐项重复 live authorization/readiness。静态 Run scope 成员使用 Set，native search 对 Run 活动状态只查一次而非逐候选查询。
+- 保留必要边界：工具指纹、当前账户/浏览器绑定、readiness、撤销、Parent 权限、真实操作前及执行时授权；原生搜索 wrapper 仅在搜索发生时过滤实时已撤销/不可用候选（原有回归验证首个模型请求之后、首次 tool_search 之前撤销的情形），未替代上游排名、addTools 或恢复。Registry 发布仍根据真实缩减的作用域更新，不用提示词事实替代实际执行边界。Main/Child 恢复保留已持久化初始 offer，不把新策略倒灌到正在恢复的运行。未改审批、Terminal、写入、预算、Pi 循环、SDK 依赖及 UI。
+
+验证：将 core Profile 全体直接提供和真实 Pi 首次请求/用户选择非核心扩展仍原生 deferred 两项合同测试先行，旧实现 2 红；修改后定向 4 文件 41/41，完整联合回归 32 文件 312/312，含真实 Pi Main/Child（58 项 delegation）、原生搜索/撤销与审批恢复（17 项 approval-gate）、remote MCP 路由（20 项）、既有 G05/G07、真实 PTY 与 OpenAI-compatible 回环夹具。pnpm check 退出 0。联合回归仅测试命令设置回环 NO_PROXY/no_proxy；既有 capability-diagnostics 夹具 model_configs 缺表警告仍出现，不作为本轮已修复项。日志 `.test-artifact/tool-governance/g06-{red,green,regression,check}.log`。
+
+本轮未调用真实外网模型或重启 Electron 真人现场。核心工具省去搜索调用的合同已通过原生模型请求夹具验证，未宣称实际 token/时延一定下降（初始 schema 增加，需实际任务对比）。第一轮提交待维护者验收，不另立设计文件。
 
 ## 1. 先说结论
 
@@ -597,7 +612,7 @@ cutover。完整合同见
 
 ## 11. 工具披露
 
-Main/Child 共用 `agent/durable-runtime/capability-projection.ts`：先以 registry、公有 surface、实际 readiness 和账号权限形成范围，Pi Registry 管理 initial/deferred tools 与 tool_search。用户选择的工具包只作为 Main 的 Section 偏好，不更改授权或强制执行。普通 Tool Search 不执行工具、不另设披露预算。旧 embedding 排序与 Planner schema detail/replan 不再参与原生运行。 旧 Progressive Resolution、Capability View 与 Schema Promotion 实现及专属测试已移除；MCP 诊断的候选排序仍有现行消费者，保留其响应合同与行为。
+Main/Child 共用 `agent/durable-runtime/capability-projection.ts`：先以 registry、公有 surface、实际 readiness 和账号权限形成范围，按既有 core Profile 全体提供当前范围内核心工具，非核心扩展保持 deferred；Pi Registry 与原生 tool_search 管理后续披露。用户选择的工具包只作为 Main 的 Section 偏好，不更改披露优先级、授权或强制执行。普通 Tool Search 不执行工具、不另设披露预算。旧 embedding 排序与 Planner schema detail/replan 不再参与原生运行。 旧 Progressive Resolution、Capability View 与 Schema Promotion 实现及专属测试已移除；MCP 诊断的候选排序仍有现行消费者，保留其响应合同与行为。
 
 ## 12. Concrete Invocation 与审批
 

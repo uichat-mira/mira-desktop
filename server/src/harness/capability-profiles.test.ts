@@ -240,7 +240,6 @@ describe("resolveHarnessCapabilityProfiles", () => {
         id: "browser",
         domain: "browser_action",
         source: "internal",
-        disclosureToolIds: [],
         supportingToolIds: expect.arrayContaining([
           "browser_navigate",
           "browser_snapshot",
