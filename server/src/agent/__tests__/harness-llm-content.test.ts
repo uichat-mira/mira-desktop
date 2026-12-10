@@ -244,28 +244,27 @@ test("primary array selection stays with the largest shallow collection and root
   assert.equal(tied?.collectionPath, "first");
 });
 
-test("over-budget collections find the primary array in the projection that measures them", () => {
-  const traversals = new Map<object, number>();
-  const counted = <T extends object>(value: T): T =>
-    new Proxy(value, {
-      ownKeys(target) {
-        traversals.set(target, (traversals.get(target) ?? 0) + 1);
-        return Reflect.ownKeys(target);
-      },
-    });
-  const rows = Array.from({ length: 400 }, (_, index) =>
-    counted({ id: index, label: `row-${index}`, blob: "z".repeat(120) }),
-  );
-  const result = counted({ data: { rows }, total: 400 });
-
+test("short results do not search collections a second time", () => {
+  let enumerations = 0;
+  const result = new Proxy({ items: [{ id: 1 }, { id: 2 }], nextCursor: "next" }, {
+    ownKeys(target) {
+      enumerations++;
+      return Reflect.ownKeys(target);
+    },
+  });
   const content = projectHarnessResultForLlm(result);
+  assert.equal(enumerations, 1);
+  assert.equal(content?.truncated, false);
+  assert.match(getHarnessLlmContentText(content), /"nextCursor": "next"/);
+});
 
-  assert.equal(content?.collectionPath, "data.rows");
-  assert.equal(content?.collectionItemCount, 400);
-  // One pass measures the whole result; one pass emits each bounded item.
-  // A separate structural search for the array would enumerate rows a third
-  // time and is exactly the redundant traversal this projection removed.
-  for (const [object, count] of traversals) {
-    assert.ok(count <= 2, `${String(object)} traversed ${count} times`);
-  }
+test("shared arrays first visited below the collection search depth retain shallow pagination", () => {
+  const items = Array.from({ length: 80 }, (_, id) => ({ id, text: "x".repeat(1000) }));
+  let deep: unknown = items;
+  for (let i = 0; i < 7; i++) deep = { nested: deep };
+  const content = projectHarnessResultForLlm({ deep, items, total: 100, nextCursor: "page-two" });
+  assert.equal(content?.collectionPath, "items");
+  assert.equal(content?.collectionItemCount, 80);
+  assert.match(getHarnessLlmContentText(content), /"nextCursor": "page-two"/);
+  assert.ok(getHarnessLlmContentText(content).length <= 24_000);
 });

@@ -43,16 +43,36 @@ type ArrayCandidate = {
   path: string[];
 };
 
-/** The fair-collection path needs the largest top-level array. Detect it while
- * the normal projection already walks the same value, instead of walking the
- * result a second time after the size probe. Depth/path semantics match the
- * primary-array rule: arrays up to depth 6, largest wins, first wins ties. */
-type CandidateTracker = {
-  best: ArrayCandidate | null;
-  path: string[];
-};
+const findPrimaryArray = (
+  value: unknown,
+  depth = 0,
+  path: string[] = [],
+  seen = new WeakSet<object>(),
+): ArrayCandidate | null => {
+  if (depth > 6 || !value || typeof value !== "object") {
+    return null;
+  }
+  if (seen.has(value)) {
+    return null;
+  }
+  seen.add(value);
 
-const PRIMARY_ARRAY_MAX_DEPTH = 6;
+  let best: ArrayCandidate | null = Array.isArray(value)
+    ? { value, path }
+    : null;
+  const entries = Array.isArray(value)
+    ? value.slice(0, HARNESS_LLM_MAX_ARRAY_ITEMS).map((item, index) => [String(index), item] as const)
+    : Object.entries(value).slice(0, HARNESS_LLM_MAX_OBJECT_KEYS);
+
+  for (const [key, child] of entries) {
+    const candidate = findPrimaryArray(child, depth + 1, [...path, key], seen);
+    if (candidate && (!best || candidate.value.length > best.value.length)) {
+      best = candidate;
+    }
+  }
+
+  return best && best.value.length > 1 ? best : null;
+};
 
 const projectValue = (
   value: unknown,
@@ -61,7 +81,6 @@ const projectValue = (
   stats: ProjectionStats,
   primaryArray?: unknown[],
   primaryArrayPath?: string,
-  tracker?: CandidateTracker,
 ): unknown => {
   if (primaryArray !== undefined && value === primaryArray) {
     return `[${primaryArray.length} item(s) projected separately from ${primaryArrayPath || "root"}]`;
@@ -106,30 +125,18 @@ const projectValue = (
   seen.add(value);
 
   if (Array.isArray(value)) {
-    if (
-      tracker &&
-      depth <= PRIMARY_ARRAY_MAX_DEPTH &&
-      value.length > 1 &&
-      (!tracker.best || value.length > tracker.best.value.length)
-    ) {
-      tracker.best = { value, path: [...tracker.path] };
-    }
     const projected = value
       .slice(0, HARNESS_LLM_MAX_ARRAY_ITEMS)
-      .map((item, index) => {
-        tracker?.path.push(String(index));
-        const projectedItem = projectValue(
+      .map((item) =>
+        projectValue(
           item,
           depth + 1,
           seen,
           stats,
           primaryArray,
           primaryArrayPath,
-          tracker,
-        );
-        tracker?.path.pop();
-        return projectedItem;
-      });
+        ),
+      );
     if (value.length > HARNESS_LLM_MAX_ARRAY_ITEMS) {
       const omitted = value.length - HARNESS_LLM_MAX_ARRAY_ITEMS;
       stats.omittedArrayItems += omitted;
@@ -142,7 +149,6 @@ const projectValue = (
   const entries = Object.entries(value);
   const projected: Record<string, unknown> = {};
   for (const [key, entryValue] of entries.slice(0, HARNESS_LLM_MAX_OBJECT_KEYS)) {
-    tracker?.path.push(key);
     projected[key] = projectValue(
       entryValue,
       depth + 1,
@@ -150,9 +156,7 @@ const projectValue = (
       stats,
       primaryArray,
       primaryArrayPath,
-      tracker,
     );
-    tracker?.path.pop();
   }
   if (entries.length > HARNESS_LLM_MAX_OBJECT_KEYS) {
     const omitted = entries.length - HARNESS_LLM_MAX_OBJECT_KEYS;
@@ -168,7 +172,6 @@ const serializeProjectedValue = (
   stats: ProjectionStats,
   primaryArray?: unknown[],
   primaryArrayPath?: string,
-  tracker?: CandidateTracker,
 ): string => {
   try {
     const projected = projectValue(
@@ -178,7 +181,6 @@ const serializeProjectedValue = (
       stats,
       primaryArray,
       primaryArrayPath,
-      tracker,
     );
     return typeof projected === "string"
       ? projected
@@ -292,11 +294,8 @@ export const projectHarnessResultForLlm = (
   };
   // A complete result is already the tool's response. Collection distribution
   // is only needed when the normal projection would exceed the output budget.
-  // The primary-array candidate is collected during that same projection; the
-  // size probe is the only serialization the short path performs.
-  const tracker: CandidateTracker = { best: null, path: [] };
-  const serialized = serializeProjectedValue(result, stats, undefined, undefined, tracker);
-  const primaryArray = serialized.length > charLimit ? tracker.best : null;
+  const serialized = serializeProjectedValue(result, stats);
+  const primaryArray = serialized.length > charLimit ? findPrimaryArray(result) : null;
   let text: string;
   let originalCharCount = serialized.length;
   let collectionPath: string | undefined;
