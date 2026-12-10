@@ -80,7 +80,7 @@ P0/P1 表达本次技术调查建议的施工顺序，不是 GitHub Issue Field�
 | G06 | P1 | `capability-projection.ts` / governance.allowed / native search wrapper / runtime readiness 多处投影与检查；本次 3 次搜索分别为写入/Terminal/Browser | 区分注册、可发现、就绪、授权；评估核心初始工具、用户选择与低频 MCP deferred；避免同质选择和重复发现成本 |
 | G07 | P1 | `invocation.ts:78–100` 生成 Evidence、包装 Evidence ref；`llm-content.ts` 常态返回截断计数和 JSON；governance 再构建 details | 唯一执行事实、明确三通道；保留正文、退出码、实际错误、资源 ID、必要截断和可继续读取提示；内部追踪统计归宿主/UI，不要求模型阅读行政报表 |
 | G08 | P1 | `agent/workspace-artifact-registration.ts` 无现行生产调用者；`chat-transport.ts:218–222` 结算 Run/消息，未接通该登记 helper | 文件资源表达与交付（见 0.15）：原生 Presentation Section、可操作文件引用、Workbench 文件面板、系统定位/另存为；与任务结算解耦，不自动发布所有文件，不扩大写入/外传权限 |
-| G09 | P1 | `budget.ts:77–124` 绝对 deadline 在 native Signal sleep 时继续计时，到期 abort；本次审批等待期间耗尽墙钟时间 | 维护者已裁决取消全局时间预算，并改采 OMP 式独立软请求预算、临界提醒、收尾宽限与低耦合设计；A 已实施待验收（0.21），B 独立预算、C 渐进收尾、D 线程档位依次待施工，最新合同见 0.23 |
+| G09 | P1 | `budget.ts:77–124` 绝对 deadline 在 native Signal sleep 时继续计时，到期 abort；本次审批等待期间耗尽墙钟时间 | 维护者已裁决取消全局时间预算，并改采 OMP 式独立软请求预算、临界提醒、收尾宽限与低耦合设计；A 已实施待验收（0.21）；维护者授权的旧预算卫生轮已实施（0.24），B 独立预算、C 渐进收尾、D 线程档位依次待施工，最新合同见 0.23–0.24 |
 
 ### 0.5 施工路线（建议，尚未执行）
 
@@ -89,7 +89,7 @@ P0/P1 表达本次技术调查建议的施工顺序，不是 GitHub Issue Field�
 3. 真实工具可靠性：G05 已经维护者验收收口（见 0.13），File/Terminal/Browser/MCP 的环境、参数、反馈和可组合性；修复通用根因，保持各工具真实语义，不让模型为宿主错误兜底。
 4. 能力供给与认知成本：G06 已经维护者验收收口（见 0.14）；基础工具可见性、按需披露、Schema 易用性、工具间资源标识一致；避免新增搜索/决策层。
 5. Pi 原生能力纵切：逐工具 replay/executionMode/callers，prepareArguments，structuredOutput、原生 Compaction、图片与工具输出限制、executeTool/Code Mode。每项先调查 1.8.0 能力与真实风险，后以最小改动接入；不是全部同时启用。
-6. 成果与生命周期：G08 已更新为文件资源表达与交付的小规划（见 0.15），A 已完成本地实现及真实模型表达烟测（见 0.16），B 已实现文件工作台与原生操作（见 0.17），C 已退役无消费者的旧运行时登记链并完成联合回归（见 0.19），G08 已经维护者验收收口；G09-A 取消全局时间预算已实施待验收；后续按 0.23 的最新裁决依次实施 B 独立预算、C 渐进收尾、D 线程执行强度。保持既有历史/跨端读取合同，单独验证失败/取消/超时/恢复。各阶段按必要依赖交叉验证，不以文档顺序强制模型行动。
+6. 成果与生命周期：G08 已更新为文件资源表达与交付的小规划（见 0.15），A 已完成本地实现及真实模型表达烟测（见 0.16），B 已实现文件工作台与原生操作（见 0.17），C 已退役无消费者的旧运行时登记链并完成联合回归（见 0.19），G08 已经维护者验收收口；G09-A 取消全局时间预算已实施待验收；维护者授权先执行 0.24 卫生轮、完全退役旧共享硬预算，再按 0.23 依次实施 B 独立预算、C 渐进收尾、D 线程执行强度。保持既有历史/跨端读取合同，单独验证失败/取消/超时/恢复。各阶段按必要依赖交叉验证，不以文档顺序强制模型行动。
 
 ### 0.6 验证标准与非目标
 
@@ -330,13 +330,14 @@ Pi Durable 1.8.0 本机实际实现：Agent.tools 是已提供的模型工具，
 | 子卡 | 目标与依赖 | 当前进度 |
 |---|---|---|
 | G09-A | 运行时去时间化与独立调用超时保护 | 470bc20a 已实施及回归，待验收；证据见 0.21 |
-| G09-B | 独立预算与低耦合策略基础；依赖 A | 下一张，待施工 |
+| G09-H（插入卫生轮） | 清除旧共享预算与旧设置，保留原生事实及历史数据；依赖 A | 已实施，过渡期正式 Agent 准入关闭，证据见 0.24 |
+| G09-B | 独立预算与低耦合策略基础；依赖 A/H | 下一张，待施工 |
 | G09-C | 软预算提示、原生收尾宽限与独立终止；依赖 B | 待施工 |
 | G09-D | 线程级执行强度产品化；依赖 C | 待施工，复用 0.22 的配置/UI 调研 |
 
 #### G09-B · 独立预算与策略解耦（第一轮）
 
-Goal：完成可独立验证的单 Conversation 请求准入基础与纯预算策略，在真实 Pi Runtime 中证明隔离、持久化与调用合同。Scope：现有 durable-runtime/budget.ts、其必要的策略模块与原生接入点（candidate/governance/delegation 等最小适配）、snapshot/会话绑定及相关测试；必要时调整冻结策略结构，但本卡不修改线程设置 UI/API，不新增外部依赖，不提前实装 C 的提示与强制收尾。当前 Session Doc admissions 已包含 conversationId/taskId/attempt，先验证是否可直接复用或采用 native conversation doc，避免并行维护两份计数账本。先做真实 Pi 1.8.0 小实验，确认独立计数、hook 上下文、Child 原生终止/结算、收尾接口及原生 maxTurns 关系；若 C 接口不存在或需上游增强，记录阻断并由维护者决定，不造替代执行器。B 可采用隔离夹具或内部未启用的新策略测试，直到 B+C 一起构成完整新运行合同才替换生产共享硬预算；不留下长期双轨或公开半成品。
+Goal：完成可独立验证的单 Conversation 请求准入基础与纯预算策略，在真实 Pi Runtime 中证明隔离、持久化与调用合同。Scope：从 0.24 清理后的基线构建新的独立策略模块与原生接入点（candidate/governance/delegation 等最小适配）、snapshot/会话绑定及相关测试；必要时调整冻结策略结构，但本卡不修改线程设置 UI/API，不新增外部依赖，不提前实装 C 的提示与强制收尾。已退役的 Session Doc 历史数据包含 conversationId/taskId/attempt，可作为设计证据；不恢复旧执行模块，先验证 Pi conversation doc 或其它原生事实接口，避免双账本。先做真实 Pi 1.8.0 小实验，确认独立计数、hook 上下文、Child 原生终止/结算、收尾接口及原生 maxTurns 关系；若 C 接口不存在或需上游增强，记录阻断并由维护者决定，不造替代执行器。B 可采用隔离夹具或内部未启用的新策略测试；旧共享硬预算已按 0.24 删除，正式入口保持过渡期阻断，直到 B+C 构成完整新运行合同再开放。不留下长期双轨或公开半成品。
 
 Acceptance：纯策略不导入运行时/工具/Provider/审批/UI；至少两个 Child 与 Main 各自准入，单一子预算触顶不污染其他 Conversation；失败/重试/重复 task+attempt/恢复/Signal 等待下不重复准入或重置，取消与真实终态保留；冻结配置/历史合同处理方案明确；不降低 G09-A 保护。Evidence：策略表驱动单测、实际 Pi + 隔离 SQLite/MemoryStorage 最小多 Conversation 纵切、持久化重开与重复准入测试；涉及生产接入时做对应回归及 pnpm check。输出 C 可复用的最小接口、实际验证出的原生接入方法与风险，不宣称 C 已完成。
 
@@ -348,11 +349,21 @@ Acceptance：正常→提醒→临界→宽限→耗尽边界请求计数精确�
 
 #### G09-D · 线程级执行强度产品化（第三轮）
 
-Goal：用户在全局设置与 Composer 以高/中/低控制下一轮每智能体有效软预算。Scope：复用 0.22 的账号 Repository、threads nullable override、创建/更新/列表/详情 schema、Welcome Draft、现有 ComposerTools/DropdownMenu 及设置页；只将其预算语义由共享硬上限更新为独立软预算配置，服务端唯一持有映射、冻结每 Run 的策略快照，Main/Child 的具体校准或角色差异需明确，不把档位与 reasoning effort/纯对话模式混用。数值、阈值、宽限以及旧账号自由数值的迁移待 B/C 证据及维护者裁决；旧配置不能无声扩大成本或假装无损迁移。现有 Remote/Cloud 权限边界沿用 0.22：不扩大 scope、不允许远端创建借新 override 绕过权限、不改 Mobile，不冒充手机端五档。默认/线程覆盖/恢复继承、Welcome 首次发送和保存竞态依旧适用；不新增 UI 库或说明性废话。
+Goal：用户在全局设置与 Composer 以高/中/低控制下一轮每智能体有效软预算。Scope：参考 0.22 的账号配置、threads nullable override、创建/更新/列表/详情 schema、Welcome Draft、现有 ComposerTools/DropdownMenu 与设置路由机制；旧预算专属 Repository/API/页面已按 0.24 删除，按新合同重建必要的配置部分；只将其预算语义由共享硬上限更新为独立软预算配置，服务端唯一持有映射、冻结每 Run 的策略快照，Main/Child 的具体校准或角色差异需明确，不把档位与 reasoning effort/纯对话模式混用。数值、阈值、宽限以及旧账号自由数值的迁移待 B/C 证据及维护者裁决；旧配置不能无声扩大成本或假装无损迁移。现有 Remote/Cloud 权限边界沿用 0.22：不扩大 scope、不允许远端创建借新 override 绕过权限、不改 Mobile，不冒充手机端五档。默认/线程覆盖/恢复继承、Welcome 首次发送和保存竞态依旧适用；不新增 UI 库或说明性废话。
 
 Acceptance：三档、继承和重置真实持久化，跨线程/账号隔离，非法值及无权限修改拒绝，当前 Run 不受设置变更影响，下轮冻结新策略；正常/恢复/重新生成等路径一致；旧历史结果与普通问答不受影响；UI 选择与后台真实生效对应。Evidence：配置迁移、CRUD/owner/remote 权限与 Run 冻结测试、UI 交互回归、最小 Electron 纵切、pnpm check，真人验收另行记录。
 
-**执行纪律：** 三张后续子卡、三轮目标施工，各轮独立验证，不预排返工。C 的高风险生命周期接入由技术负责人亲自施工，B 先验证再决定 C 具体实现；具体实施、收卡、推送/合并仍按维护者授权。SMOKE-01~06 保持开放，尤其真实系统挂起原因和反复返工不能被预算机制替代调查。本次仅更新本分支既有 G09 文档任务体系，未建立 GitHub 新 Issue/Project 台账、未改变生产代码与现场配置、未执行新测试。
+**执行纪律：** 先完成维护者追加的卫生轮，再按三张后续子卡、三轮目标施工，各轮独立验证，不预排返工。C 的高风险生命周期接入由技术负责人亲自施工，B 先验证再决定 C 具体实现；具体实施、收卡、推送/合并仍按维护者授权。SMOKE-01~06 保持开放，尤其真实系统挂起原因和反复返工不能被预算机制替代调查。本次仅更新本分支既有 G09 文档任务体系，未建立 GitHub 新 Issue/Project 台账、未改变生产代码与现场配置、未执行新测试。
+
+### 0.24 G09-H 卫生轮：拔除旧共享预算（2026-12-10，已实施，非可发布基线）
+
+维护者明确要求先清理旧预算系统无用部分，允许过渡期系统跑不通，禁止在旧实现上继续叠新机制。基线 a66f384b。仅在既有真人验收工作分支施工，不重启现场、不合并、不发布。本轮插入 A 与 B 之间，不扩大为新的独立 GitHub 任务台账。
+
+- **物理退役：** 删除 durable-runtime/budget.ts 及其中共享硬预算 Session Doc、准入 permit/wrapper、全局根 abort、预算停机/审批检查；candidate、governance、delegation、chat-transport 解除旧预算对象依赖。删除旧账号预算 repository、/agent-budget-settings 路由及注册、desktop API、专属 Agent 设置页、导航入口和专属文案/测试。删除旧预算专属运行测试及烟测的硬预算 limit 场景，保留原生取消、审批、恢复、结果/文件、权限及实际用量证据的相关测试；未来独立软预算测试由 B/C 建立。
+- **保留且解耦：** 原 nativeRunAccounting 的有效原生 Entry/UsageDoc 和未确认副作用读取移至 accounting.ts；只报告 committedResponses 等真实已提交事实，移除旧 admissions 差额和 requests 歧义投影，不用账务事实作为新的预算治理器。用户取消由原生 Conversation.abort / settlement 表达，已取消的候选不再查询或提交审批。保留 G09-A 单次模型传输空闲超时、现有原生 tool-round maxTurns（隔离验证 256；不是共享请求预算）、G01–G08 的工具/审批/文件边界、普通问答轻路径。未清除任何持久化历史数据；旧 agent_budget_settings 表与冻结 runtimeInput/native Doc 仅存于旧库/旧 Session，供未来明确迁移决策，不再作为执行权威。历史 budget_exhausted 公共事件/消息投影及文案仍可读，是历史数据合同而非旧执行器。
+- **过渡期明确不可发布：** 正式 Agent 新准入和未终止 Run 恢复在产生模型/持久化/新执行副作用前拒绝，错误 AGENT_BUDGET_TRANSITION / HTTP 503。既有显式隔离验证 opener 仍可运行真实 Pi fixture，不是用户可选的无预算模式。已终止历史回放/文件读取保留。未终止旧 Run 原样保留，不自动迁移、清除、恢复或假装取消成功。B/C 必须核定旧数据恢复合同，完成新机制与回归后移除此临时入口阻断，不能简单打开无限制执行。D 再建立实际产品设置，不留旧页面壳、重复 API 或旧预算服务。
+- **证据：** 原生联合回归首次 110 通过/1 失败，根因是原预算对象兼任取消后待审批读取保护；改由原生生命周期状态承担，复跑 5 个文件 112/112。新增真实 SQLite 历史旧预算数据读取、活跃恢复阻断、旧 terminal 事件与文件可达测试；新增正式 HTTP 入口无模型准备/历史修改/Run 创建的 503 测试。桌面路由、导航、历史 Durable Activity 29/29；定向路由 3/3（其余未选择）；完整聊天路由 23/27，通过项包括普通路径与旧 ownership fence，4 项失败分别为显式 Agent workspace 无 root、unsupported model、image admission、正式 local/paired/Cloud 执行；因过渡阻断提前返回 503，保留原测试不改成伪绿。最终 pnpm check 退出 0，git diff --check 通过。日志 .test-artifact/tool-governance/g09-hygiene-{native,native-2,ui,route,route-full,check,check-final}.log。未真实外网模型、Electron 真人、Windows、打包或升级实测，不宣称完整产品可用。
+- **交接：** 先从本卫生基线开展 G09-B，验证单 Conversation 计数和 Pi 原生适配，再完成 C 的真实软预算、临界提示/宽限及局部终止，恢复正式 Host 准入并复跑上述 4 项原测试，最后 D 产品化。不得恢复被删除的旧预算模块/设置服务来修补过渡期红测，不另造执行引擎。SMOKE-01~06 仍开放。既有历史方案与 A 实施证据保留，当前状态以本节为准。
 
 ## 1. 先说结论
 

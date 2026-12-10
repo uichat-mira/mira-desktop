@@ -14,7 +14,6 @@ import { createInvocationInputHash } from "../approval-fingerprint";
 import type { GenericTaskSpec } from "../delegation/contract";
 import { createAgentGoal } from "../run-goal";
 import { appendObservationEvidence } from "../evidence";
-import type { DurableBudget } from "./budget";
 import { type NativeSkillCatalog, verifySkillReads } from "./skill";
 import { createDurableGovernance, isUncertainToolResult } from "./governance";
 import { projectDurableExposure } from "./capability-projection";
@@ -50,7 +49,6 @@ export function createDurableDelegation(input: {
   maxTurns: number;
   durableApproval?: boolean;
   catalog?: NativeSkillCatalog;
-  budget?: DurableBudget;
   parentAllows?: (id:string)=>boolean;
   parentVision?:boolean;
   childVision?:boolean;
@@ -74,7 +72,6 @@ export function createDurableDelegation(input: {
       extensionName:"mira.governed-child."+ownerTask,
       sections:input.catalog?.prompt && eligible.includes("read") ? [section("skills",()=>input.catalog!.prompt)] : undefined,
       skillScope:input.catalog?.scope,
-      budget:input.budget,
       fingerprints:scope?.fingerprints,
       ownerInterrupted,
       browserAuthority:withAuthority,
@@ -223,7 +220,6 @@ export function createDurableDelegation(input: {
         return {output:projected.output,details:{...details,...(wantsImages(args)?{imageEvidence:projected.imageError||imageMissing?"withheld":"included"}:{})},isError:!returned||projected.imageError||imageMissing};
       }
       if (settled !== undefined) return fail("Child settlement without owned Conversation.");
-      if(input.budget&&!(await input.budget.toolAllowed()))return fail("Global Durable run budget exhausted.");
       const projection=childState(parsed.task,api.taskId);
       const {state,governance}=projection;
       const scope:Scope={userId:parent.userId,runId:parent.runId,threadId:parent.threadId,ownerTask:api.taskId,

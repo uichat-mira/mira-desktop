@@ -80,7 +80,7 @@ async function main() {
     const pass = result.status === "answered" && result.answer.includes(marker) &&
       result.answer.includes(filename) && result.answer.includes(label) && list && read && correlated;
     const report = { pass, node: process.version, platform: process.platform, arch: process.arch, model,
-      runId: run.id, status: result.status, settlement: result.settlement, requests: result.requests, usage: result.usage,
+      runId: run.id, status: result.status, settlement: result.settlement, committedResponses: result.accounting.committedResponses, usage: result.usage,
       list, read, correlated, markerMatches: result.answer.includes(marker), filenameMatches: result.answer.includes(filename),
       historyMatches: result.answer.includes(label), evidence, toolResults: results, answer: result.answer,
       exposure: result.exposure, elapsedMs: Math.round(performance.now() - started),

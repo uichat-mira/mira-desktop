@@ -2,7 +2,7 @@ import type { Models } from "pi-ai-durable";
 import { createRegistry, section, type ModelRef } from "@earendil-works/pi-durable";
 import { discoverNativeSkills, verifySkillReads } from "./skill";
 import { readSkillDirectiveFromRequestContext } from "@/skills/flow/context";
-import { createDurableBudget, nativeRunAccounting, DurableBudgetDoc, type DurableBudgetLimits } from "./budget";
+import { nativeRunAccounting } from "./accounting";
 import { openPublicEvents, type DurablePublicSink } from "./public-events";
 import { createDurableDelegation } from "./delegation";
 import { createDurableHostContext, type DurableHostContext, type DurableHostRequest } from "./host-context";
@@ -27,7 +27,6 @@ type CandidateOptions = {
   approval?: "start" | "resume";
   child?: boolean;
   skills?: boolean;
-  budget?: DurableBudgetLimits;
   onPublicEvent?: DurablePublicSink;
 };
 
@@ -46,7 +45,7 @@ export async function openPreparedDurableMain(
 ) {
   const run = agentRunStore.get(input.runId);
   const signal = getAgentRunSignal(input.runId, input.runControlLeaseId);
-  const recoverCancelled=Boolean(options.budget&&options.approval==="resume"&&run?.status==="cancelled");
+  const recoverCancelled=Boolean(options.approval==="resume"&&run?.status==="cancelled");
   if (!run?.runtimeInput || (run.status !== "running"&&!recoverCancelled) || run.threadId !== input.threadId || run.userId !== input.userId ||
       !input.runControlLeaseId || !signal || (signal.aborted && options.approval !== "start") ||
       ("checkpoint" in run.runtimeInput && Boolean(run.runtimeInput.checkpoint)) ||
@@ -64,12 +63,11 @@ export async function openPreparedDurableMain(
   const state: DurableHostContext = createDurableHostContext(input);
   state.mainModelHint = binding.sourceModel.id;
   const projected = projectDurableContext(state, binding.sourceModel);
-  const budget=options.budget?createDurableBudget(options.budget,input.runId):undefined;
   const registry = createRegistry();
   const session = await openDurableCandidate({
     storageRoot: options.storageRoot,
     owner: { userId: input.userId, runId: input.runId },
-    model: binding.model, models: budget?budget.wrapModels(binding.models):binding.models, registry,
+    model: binding.model, models: binding.models, registry,
     settings: { toolExecution: "sequential" },
   });
   const { conversation, context: ctx } = session;
@@ -90,16 +88,16 @@ export async function openPreparedDurableMain(
     closed = true;
     publicEvents?.close();
     signal.removeEventListener("abort", onAbort);
-    try{await abortOperation;await budget?.settle();}finally{budget?.disarm();await session.close();}
+    try{await abortOperation;}finally{await session.close();}
   };
   const onAbort = () => {
     cancelled=true;
-    abortOperation??=budget?budget.stop("cancelled"):conversation.abort(ctx);
+    abortOperation??=conversation.abort(ctx);
     void abortOperation.catch(()=>{ /* propagated by wait/close */ });
   };
   try {
     // Check the native admission before preparation (which can call a model)
-    // or budget/scope reconstruction. No other driver can submit while this
+    // or scope reconstruction. No other driver can submit while this
     // session owns the lock. Never infer absence from a failed lookup.
     const original = options.approval === "resume"
       ? await conversation.commit(tx => tx.submissionByRequest(conversation.id, input.runId), ctx)
@@ -107,16 +105,12 @@ export async function openPreparedDurableMain(
     if (options.approval === "resume" && !original) throw new DurableNotAdmittedError();
     if (options.approval === "start" && signal.aborted) throw new Error("Run cancelled before admission.");
     const entries = (await conversation.context(ctx)).entries;
-    if(budget)await budget.attach(session.harness,conversation,ctx,options.approval==="resume");
-    else if(await session.harness.snapshot(DurableBudgetDoc,ctx))throw Error("Durable budget binding missing on resume.");
-    const persistedBudget=await budget?.state();
     // A terminal native receipt needs no capability or Skill reconstruction
     // when its owned task tree is already idle. It survives app projection
     // failure or process death between native settlement and app settlement.
     const settledResume=Boolean(original&&(original.status==="done"||original.status==="unanswered")&&
       (await session.harness.inspect(ctx)).tasks.length===0);
-    const terminalResume=settledResume||Boolean(options.approval==="resume"&&budget&&(
-      recoverCancelled||persistedBudget?.stop));
+    const terminalResume=settledResume||recoverCancelled;
     if(terminalResume){
       // Verify the immutable owner/request and native original submission
       // before cleanup. Do not prepare capabilities or install executable
@@ -129,10 +123,7 @@ export async function openPreparedDurableMain(
       if(!handle)throw Error("Original Durable submission cannot be reopened.");
       submission=handle;
       await attachPublicEvents();
-      if(!settledResume){
-        if(recoverCancelled){cancelled=true;await budget!.stop("cancelled");}
-        else if(persistedBudget?.stop)await budget!.stop(persistedBudget.stop);
-      }
+      if(recoverCancelled&&!settledResume){onAbort();await abortOperation;}
     }else{
       Object.assign(state, await prepare(state, input.onExecutionNode));
       if (!state.toolExposure) {
@@ -166,13 +157,13 @@ export async function openPreparedDurableMain(
         state.toolExposure={...view,eligibleTools:eligible,exposedTools:originalOffered.filter(id=>eligible.includes(id)),toolMeta:meta};
       }
       const delegation=options.child&&binding.childModel?createDurableDelegation({
-        parent:state,registry,model:binding.childModel,maxTurns:options.maxTurns,durableApproval:Boolean(options.approval),catalog,budget,
+        parent:state,registry,model:binding.childModel,maxTurns:options.maxTurns,durableApproval:Boolean(options.approval),catalog,
         parentAllows:id=>activeGovernance?.allowed(id)===true,
         parentVision:binding.sourceModel.input.includes("image"),
         childVision:binding.models.getModel(binding.childModel.provider,binding.childModel.modelId)?.input.includes("image")===true,
       }):undefined;
       const governance=createDurableGovernance(state,input.onExecutionNode,Boolean(options.approval),originalOffered,registry,
-        {delegation:delegation?.tool,skillScope:catalog?.scope,sections,budget,fingerprints,vision:binding.sourceModel.input.includes("image")});
+        {delegation:delegation?.tool,skillScope:catalog?.scope,sections,fingerprints,vision:binding.sourceModel.input.includes("image")});
       activeGovernance=governance;
       if(options.approval==="resume"){
         if(delegation)await delegation.restore(session.harness,conversation.id,ctx);
@@ -214,15 +205,13 @@ export async function openPreparedDurableMain(
     const settlement = await submission.wait(ctx);
     await conversation.waitForIdle(ctx);
     await abortOperation;
-    await budget?.settle();
-    const budgetState=await budget?.state();
     const entries = (await conversation.context(ctx)).entries;
     const answerEntry = settlement.status === "done" && settlement.type !== "write" ? entries.find(entry => entry.id === settlement.answer) : undefined;
     const {text: answer, outputLimited} = readNativeAnswer(answerEntry);
-    const accounting=await nativeRunAccounting(session.harness,ctx,budgetState?.admissions.length);
+    const accounting=await nativeRunAccounting(session.harness,ctx);
     const uncertain=entries.some(isUncertainToolResult)||accounting.effectsUncertain;
-    const wasCancelled=budget?budgetState?.stop==="cancelled":settlement.status!=="done"&&(signal.aborted||cancelled);
-    const status = wasCancelled ? "cancelled" as const : budgetState?.stop ? "budget_exhausted" as const : uncertain ? "blocked" as const :
+    const wasCancelled=settlement.status==="unanswered"&&(settlement.reason==="aborted"||signal.aborted||cancelled||recoverCancelled);
+    const status = wasCancelled ? "cancelled" as const : uncertain ? "blocked" as const :
       settlement.status === "done" && !outputLimited && answer.trim() ? "answered" as const : "unanswered" as const;
     const reason = status === "unanswered" && outputLimited ? "output_limit" as const : undefined;
     const outcome = {
@@ -232,8 +221,7 @@ export async function openPreparedDurableMain(
         ? "Tool execution was interrupted; its external effects are uncertain. Reconcile before retrying." : answer,
       evidence: getEvidencePayload(state),
       entries,
-      requests: budgetState?.admissions.length ?? accounting.committedResponses,
-      budget:budgetState,accounting,effectsUncertain:uncertain,
+      accounting,effectsUncertain:uncertain,
       usage: await session.harness.usage(ctx),
       settlement,
       exposure: state.toolExposure,
@@ -244,16 +232,15 @@ export async function openPreparedDurableMain(
     };
     return {
       conversationId: conversation.id, submissionId: submission.id,
-      pending: async () => (await budget?.state())?.stop ? [] : listDurableApprovals(session.harness, owner, conversation.id, Boolean(options.child && options.approval)),
+      pending: async () => (closed||cancelled||signal.aborted||recoverCancelled) ? [] : listDurableApprovals(session.harness, owner, conversation.id, Boolean(options.child && options.approval)),
       decide: async (actor:number, request:DurableApprovalIdentity, allow:boolean) => {
-        if (closed || cancelled || signal.aborted) return "not_pending" as const;
+        if (closed || cancelled || signal.aborted || recoverCancelled) return "not_pending" as const;
         if (actor !== owner.userId ||
             request.runId !== owner.runId || request.threadId !== owner.threadId)
           throw new Error("Approval owner identity mismatch.");
-        if(budget&&!(await budget.permitsApproval()))return "not_pending" as const;
         return resolveDurableApproval(session.harness, actor, request, allow, conversation.id, Boolean(options.child && options.approval));
       },
-      cancel: async () => { onAbort();await abortOperation;await budget?.settle(); },
+      cancel: async () => { onAbort();await abortOperation; },
       wait, close,
     };
   } catch (error) {

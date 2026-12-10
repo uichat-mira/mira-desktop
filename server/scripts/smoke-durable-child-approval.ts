@@ -31,8 +31,7 @@ import type { Model } from "pi-ai-durable";
 import type { DurableApprovalIdentity } from "../src/agent/durable-runtime/approval-gate";
 
 async function main() {
-  const [phase, name, mode = "real", budgetMode] = process.argv.slice(2);
-  assert.ok(budgetMode === undefined || budgetMode === "budget");
+  const [phase, name, mode = "real"] = process.argv.slice(2);
   assert.equal(process.version,"v26.13.1");
   assert.ok(["start","approve","crash","recover","deny","create-crash","submit-crash","recover-create","cancel"].includes(phase));
   assert.ok(name && name === path.basename(name) && name !== "." && name !== "..");
@@ -83,7 +82,7 @@ async function main() {
   if(start)agentRunStore.update(run.id,{status:"running"});
   const lease=startAgentRunControlLease(run.id);
   const input={...run.runtimeInput,runId:run.id,threadId:run.threadId,userId:run.userId,goal:run.goal,runControlLeaseId:lease.leaseId};
-  const options={storageRoot:path.join(root,"durable"),maxTurns:8,child:true,approval:start?"start" as const:"resume" as const,...(budgetMode?{budget:{maxRequests:8}}:{})};
+  const options={storageRoot:path.join(root,"durable"),maxTurns:8,child:true,approval:start?"start" as const:"resume" as const};
   const timer=setTimeout(()=>{console.error("Approval fixture deadline");process.exit(2)},90000);
   const faux=fauxProvider({provider:"fixture-llm"}),child=fauxProvider({provider:"fixture-agentTask"}),models=createModels();
   models.setProvider(faux.provider);models.setProvider(child.provider);
@@ -193,17 +192,11 @@ async function main() {
         call.isError&&call.effectsUncertain&&call.diagnostics.includes("interrupted"))));
 
     }else if(phase==="deny"||phase==="cancel"){if(phase==="cancel")assert.equal(result.status,"cancelled");assert.equal(attemptCount,0);assert.equal(effectCount,0);assert.equal(fs.readFileSync(note,"utf8"),oldText+"\n");}
-    if(budgetMode){
-      assert.ok(result.budget);
-      assert.equal(result.requests,result.budget.admissions.length);
-      assert.ok(result.requests<=8);
-      const nativeTokens=Object.values(result.usage.models).reduce((n,u)=>n+u.totalTokens,0);
-      const receiptTokens=result.accounting.perConversation.flatMap(c=>c.responses).reduce((n,r)=>n+(r.reportedTokens??0),0);
-      assert.equal(nativeTokens,receiptTokens);
-      if(phase==="cancel")assert.equal(result.budget.stop,"cancelled");
-    }
+    const nativeTokens=Object.values(result.usage.models).reduce((n,u)=>n+u.totalTokens,0);
+    const receiptTokens=result.accounting.perConversation.flatMap(c=>c.responses).reduce((n,r)=>n+(r.reportedTokens??0),0);
+    assert.equal(nativeTokens,receiptTokens);
     const report={pass:true,phase,pid:process.pid,startPid:previous.pid,node:process.version,mode,runId:run.id,submissionId:handle.submissionId,
-      conversationId:handle.conversationId,identity,delivered,attemptCount,effectCount,status:result.status,requests:result.requests,budget:result.budget,unexpectedApprovalsDenied:unexpected.length,answer:result.answer,usage:result.usage,evidence:result.evidence,results};
+      conversationId:handle.conversationId,identity,delivered,attemptCount,effectCount,status:result.status,committedResponses:result.accounting.committedResponses,unexpectedApprovalsDenied:unexpected.length,answer:result.answer,usage:result.usage,evidence:result.evidence,results};
     fs.writeFileSync(path.join(root,phase+".json"),JSON.stringify(report,null,2),{mode:0o600});
     console.log(JSON.stringify({...report,evidence:result.evidence.toolExecutions.map(e=>({toolId:e.toolId,toolCallId:e.toolCallId,inputHash:e.inputHash,invocationId:e.invocationId,status:e.status})),results:results.map(r=>({isError:r.isError,details:r.details})),answer:result.answer}));
   }finally{clearTimeout(timer);await handle.close();finishAgentRunControl(run.id,lease.leaseId);resetDatabaseClients();clearHarnessRegistry();}

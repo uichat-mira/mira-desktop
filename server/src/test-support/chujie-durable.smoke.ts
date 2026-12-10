@@ -65,7 +65,7 @@ async function run(){
     runtimeInput:{messages:[{role:"user",content:prompt}],workspaceRoot:workspace}},
     async(input,options)=>{
       assert.equal(resolveChujieReadiness().state,"ready");
-      native=await openConfiguredDurableApprovalMain(input,{...options,storageRoot:path.join(root,"native"),skills:false,maxTurns:32,budget:{maxRequests:32}});
+      native=await openConfiguredDurableApprovalMain(input,{...options,storageRoot:path.join(root,"native"),skills:false,maxTurns:32});
       const handle=native;
       return {...handle,wait:async()=>result=await handle.wait()};
     },token);
@@ -126,7 +126,7 @@ async function run(){
         assert.ok(answer.includes(visual.top)&&!answer.includes(visual.bottom),"Child must read top, not disclose bottom");
         assert.ok(delegated.content.every(b=>b.type!=="text"||!b.text.includes(visual.bottom)),"Bottom code leaked through text");
       }finally{await reopened.close();}
-      console.log(JSON.stringify({pass:true,model,runId:current.id,status:current.status,canvasOnly:true,childTop:true,mainBottom:true,actualChildImage:true,decisions,requests:result.requests,tokens:Object.values(result.usage.models).reduce((n,u)=>n+u.totalTokens,0)}));
+      console.log(JSON.stringify({pass:true,model,runId:current.id,status:current.status,canvasOnly:true,childTop:true,mainBottom:true,actualChildImage:true,decisions,committedResponses:result.accounting.committedResponses,tokens:Object.values(result.usage.models).reduce((n,u)=>n+u.totalTokens,0)}));
       return;
     }
     assert.ok(saved.content.includes("Applied: "+marker),saved.content);
@@ -136,7 +136,7 @@ async function run(){
     assert.ok(!JSON.stringify(current).includes(token)&&!projection.includes(token));
     assert.equal(resolveChujieReadiness().state,"unavailable");
     assert.ok(result);
-    const report={pass:true,model,runId:current.id,status:current.status,decisions,marker,answer:saved.content,requests:result.requests,
+    const report={pass:true,model,runId:current.id,status:current.status,decisions,marker,answer:saved.content,committedResponses:result.accounting.committedResponses,
       tokens:Object.values(result.usage.models).reduce((n,u)=>n+u.totalTokens,0)};
     console.log(JSON.stringify(report));
   }finally{

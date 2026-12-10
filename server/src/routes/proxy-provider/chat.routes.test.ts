@@ -1544,6 +1544,34 @@ test("POST /proxy/chat/default falls back to the user's first sentence when task
   }
 });
 
+test("G09 hygiene fence rejects Agent admission before preparation or history mutation",async()=>{
+  const user=userRepository.create({username:"budget-transition-"+crypto.randomUUID(),passwordHash:"hash",role:"user",isActive:true});
+  const thread=threadService.createThread({userId:user.id,title:"Transition fixture",agentEnabled:true});
+  const original=threadService.createMessage(thread.id,user.id,{id:"transition-user-"+thread.id,role:"user",content:"Original request",parts:[{type:"text",text:"Original request"}]});
+  const before=threadService.getMessages(thread.id,user.id);
+  const app=await createAuthedApp(user);
+  const resolver=vi.spyOn(providerResolution,"resolveProviderForRole");
+  const start=vi.spyOn(durableTransport,"startDurableChat");
+  const prior=process.env.MIRA_AGENT_RUNTIME;
+  process.env.MIRA_AGENT_RUNTIME="durable";
+  try{
+    const response=await app.inject({method:"POST",url:"/proxy/chat/default",
+      headers:{authorization:"Bearer "+createLocalLoginAccessToken(user)},
+      payload:{id:thread.id,messageId:original.id,clientRequestId:crypto.randomUUID(),agentEnabled:true,
+        messages:[{id:original.id,role:"user",parts:[{type:"text",text:"Replacement request"}]}]}});
+    assert.equal(response.statusCode,503,response.body);
+    assert.match(response.body,/AGENT_BUDGET_TRANSITION/);
+    assert.deepEqual(threadService.getMessages(thread.id,user.id),before);
+    assert.equal(resolver.mock.calls.length,0);
+    assert.equal(start.mock.calls.length,0);
+    assert.equal(durableTransport.hasActiveDurableChat(thread.id,user.id),false);
+  }finally{
+    resolver.mockRestore();start.mockRestore();
+    if(prior===undefined)delete process.env.MIRA_AGENT_RUNTIME;else process.env.MIRA_AGENT_RUNTIME=prior;
+    await app.close();
+  }
+});
+
 test("Durable cutover admission refuses an unsupported model before changing existing conversation history",async()=>{
   const user=userRepository.create({username:"cutover-"+crypto.randomUUID(),passwordHash:"hash",role:"user",isActive:true});
   const thread=threadService.createThread({userId:user.id,title:"Cutover admission",agentEnabled:true});

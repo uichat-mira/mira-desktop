@@ -80,7 +80,7 @@ async function main() {
   const approvals:{toolId:string;operation:unknown;allowed:boolean;nativeCallId:string;inputPath?:unknown;outputPath?:unknown}[]=[];
   let originalHash: string | undefined;
   try {
-    const handle=await openConfiguredDurableApprovalMain({runId:run.id,runControlLeaseId:lease.leaseId,threadId:thread.id,userId:1,goal,messages,requestContextMessages,workspaceRoot:workspace},{storageRoot:path.join(root,"durable"),maxTurns:32,child:false,skills:true,approval:"start",budget:{maxRequests:32}});
+    const handle=await openConfiguredDurableApprovalMain({runId:run.id,runControlLeaseId:lease.leaseId,threadId:thread.id,userId:1,goal,messages,requestContextMessages,workspaceRoot:workspace},{storageRoot:path.join(root,"durable"),maxTurns:32,child:false,skills:true,approval:"start"});
     try {
       const wait=handle.wait();
       let done=false;
@@ -148,7 +148,7 @@ async function main() {
       const requiredOps=mode==="pptx"?["validate","create"]:["create","read_part","modify","verify"];
       const pass=referenceRead&&requiredOps.every(op=>completedOps.includes(op))&&result.status==="answered" && skillRead && progressive && verified &&
         domainCalls.length >= (mode==="xlsx"?4:2) && denialPass && workspacePass;
-      const report={pass,mode,model,runId:run.id,status:result.status,skillRead,progressive,verified,verificationError,referenceRead,completedOps,denialPass,workspacePass,approvals,domainCalls:domainCalls.length,requests:result.requests,tokens:Object.values(result.usage.models).reduce((n,u)=>n+u.totalTokens,0),workspace,answer:result.answer};
+      const report={pass,mode,model,runId:run.id,status:result.status,skillRead,progressive,verified,verificationError,referenceRead,completedOps,denialPass,workspacePass,approvals,domainCalls:domainCalls.length,committedResponses:result.accounting.committedResponses,tokens:Object.values(result.usage.models).reduce((n,u)=>n+u.totalTokens,0),workspace,answer:result.answer};
       fs.writeFileSync(path.join(root,"report.json"),JSON.stringify({...report,results},null,2),{mode:0o600});
       console.log(JSON.stringify({...report,answer:undefined}));
       if(!pass)process.exitCode=1;

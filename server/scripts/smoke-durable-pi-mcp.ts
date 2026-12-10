@@ -117,7 +117,7 @@ async function main() {
   const approvals:{toolId:string;query:unknown;allowed:boolean;nativeCallId:string}[]=[];
   
   try {
-    const handle=await openConfiguredDurableApprovalMain({runId:run.id,runControlLeaseId:lease.leaseId,threadId:thread.id,userId:1,goal,messages,requestContextMessages,workspaceRoot:workspace},{storageRoot:path.join(root,"durable"),maxTurns:32,child:false,skills:false,approval:"start",budget:{maxRequests:32}});
+    const handle=await openConfiguredDurableApprovalMain({runId:run.id,runControlLeaseId:lease.leaseId,threadId:thread.id,userId:1,goal,messages,requestContextMessages,workspaceRoot:workspace},{storageRoot:path.join(root,"durable"),maxTurns:32,child:false,skills:false,approval:"start"});
     try {
       const wait=handle.wait();
       let done=false;
@@ -141,7 +141,7 @@ async function main() {
       const loaded=search.flatMap(r=>(r.details as {loaded?:string[]})?.loaded??[]);
       const approvalPass=domainCalls.every(r=>approvals.some(a=>a.allowed&&a.nativeCallId===r.toolCallId&&(r.details as {toolId?:string}).toolId===a.toolId));
       const pass=result.status==="answered"&&verified&&approvalPass&&domainCalls.length===2&&aliases.every(a=>loaded.includes(a));
-      const report={pass,mode,model,runId:run.id,status:result.status,verified,searches:search.length,loaded,approvalPass,approvals,domainCalls:domainCalls.length,httpCalls,localCalls,requests:result.requests,tokens:Object.values(result.usage.models).reduce((n,u)=>n+u.totalTokens,0),workspace,answer:result.answer};
+      const report={pass,mode,model,runId:run.id,status:result.status,verified,searches:search.length,loaded,approvalPass,approvals,domainCalls:domainCalls.length,httpCalls,localCalls,committedResponses:result.accounting.committedResponses,tokens:Object.values(result.usage.models).reduce((n,u)=>n+u.totalTokens,0),workspace,answer:result.answer};
       fs.writeFileSync(path.join(root,"report.json"),JSON.stringify({...report,results},null,2),{mode:0o600});
       console.log(JSON.stringify({...report,answer:undefined}));
       if(!pass)process.exitCode=1;

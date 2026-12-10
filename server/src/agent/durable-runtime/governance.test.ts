@@ -131,7 +131,7 @@ test("native search loads a full deferred schema only next round; guessed same-b
     fauxAssistantMessage(marker)
   ]);
   expect(result.status).toBe("answered");
-  expect(result.requests).toBe(3);
+  expect(result.accounting.committedResponses).toBe(3);
   expect(result.evidence.toolExecutions.map(e=>e.toolId)).toEqual(["read"]);
   const records=toolResults(result);
   expect(records).toHaveLength(3);
@@ -368,7 +368,7 @@ test("native admission offers the complete ready core and does not promote user-
     return prepared;
   });
   expect(result.status).toBe("answered");
-  expect(result.requests).toBe(2);
+  expect(result.accounting.committedResponses).toBe(2);
   expect(result.evidence.toolExecutions.map(e=>e.toolId)).toEqual(["read"]);
   expect(toolResults(result).find(m=>m.toolName==="tool_search")?.details).toMatchObject({loaded:["browser_attached_look"]});
 },20000);
@@ -380,7 +380,7 @@ test.each([false, true])("length settlement is incomplete and never executes tru
   ]);
   expect(result.status).toBe("unanswered");
   expect(result.reason).toBe("output_limit");
-  expect(result.requests).toBe(1);
+  expect(result.accounting.committedResponses).toBe(1);
   expect(result.answer).toBe(partialText ? "Partial answer" : "");
   expect(result.evidence.toolExecutions).toHaveLength(0);
   expect(toolResults(result)).toHaveLength(0);

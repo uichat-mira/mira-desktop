@@ -19,7 +19,6 @@ import { isAgentRunCancellationRequested } from "../run-control";
 import { freezeNativeCall, invokeFrozenNativeCall, type NativeInvocationResult } from "./invocation";
 
 import { skillReadScope, parseSkillPath, type SkillReadScope, type SkillReadInvocation } from "@/skills/native-read";
-import type { DurableBudget } from "./budget";
 import { projectNativeResult } from "./native-images";
 import { gateBeforeTool, executeGatedTool } from "./approval-gate";
 import { createDurableCapabilitySections } from "./capability-projection";
@@ -74,7 +73,6 @@ export function createDurableGovernance(state: DurableHostContext, _emit?: Durab
   parentAllows?: (name: string) => boolean;
   delegation?: ToolRegistration;
   sections?: readonly PromptSection[];
-  budget?: DurableBudget;
   fingerprints?: Record<string,string>;
   browserAuthority?:LocalChujieAuthorityBinding;
   vision?:boolean;
@@ -133,9 +131,8 @@ export function createDurableGovernance(state: DurableHostContext, _emit?: Durab
 
   const hooks = [
     hook(GenerationTask, {
-      async beforeRequest(_request,api,context) {
+      beforeRequest() {
         if(blocked())throw Error("Run no longer active.");
-        await options.budget?.admit(api,context);
         return undefined;
       },
       afterTools() {
@@ -157,7 +154,6 @@ export function createDurableGovernance(state: DurableHostContext, _emit?: Durab
             return {block: "Skill resource is unavailable in the current governed scope."};
           }
         }
-        if(options.budget&&!(await options.budget.toolAllowed()))return {block:"Global Durable run budget exhausted."};
         // Discovery does not dispatch a tool. Closed-world internal read-only
         // tools cannot repeat an external or mutating effect; their own live
         // scope and approval contract still apply. Observations of external
@@ -223,8 +219,6 @@ export function createDurableGovernance(state: DurableHostContext, _emit?: Durab
           let result: NativeInvocationResult;
           if (blocked() || context.abortSignal?.aborted || !allowed(meta.toolId)) {
             result = { status: "blocked", text: "Tool is unavailable in the current governed scope." };
-          } else if (options.budget&&!(await options.budget.toolAllowed())) {
-            result={status:"blocked",text:"Global Durable run budget exhausted."};
           } else if (!args || typeof args !== "object" || Array.isArray(args)) {
             result = { status: "failed", text: "Tool arguments must be an object." };
           } else {

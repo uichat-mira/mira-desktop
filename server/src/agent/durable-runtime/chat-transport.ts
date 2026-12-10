@@ -19,7 +19,6 @@ import type { openConfiguredDurableApprovalMain } from "./candidate";
 import { withLocalChujieAuthority, type RefreshLocalChujieAuthority } from "@/services/chujie-observation.service";
 import { assertDurableHostRuntime } from "../runtime-selection";
 import { DurableNotAdmittedError } from "./admission";
-import { agentBudgetRepository, AGENT_BUDGET_LIMITS, isAgentBudgetSettings } from "@/db/repositories/agent-budget.repository";
 import { badRequest, notFound, createRouteError } from "@/utils/route-errors";
 
 export const isDurableChatRun=(run:AgentRun)=>run.runtimeInput?.durableCandidate===true;
@@ -144,17 +143,16 @@ export function hasActiveDurableChat(threadId:string,userId:number){
 const owner=(run:AgentRun,userId:number)=>{
   if(run.userId!==userId||!isDurableChatRun(run))throw notFound("Agent run not found");
 };
-// Native turn cap is independent of the shared model request budget.
-const NATIVE_CHAT_REQUEST_CEILING = AGENT_BUDGET_LIMITS.maxRequests;
-function nativeOptions(run: AgentRun) {
-  // Existing pre-settings candidate Runs were admitted under these exact limits.
-  // Preserve their native persisted request ceiling; never rewrite runtimeInput
-  // (the original input hash binds the native scope). Historical time is inert.
-  const stored = run.runtimeInput?.durableBudget;
-  const budget = stored === undefined ? {maxRequests: 256} : {maxRequests: stored?.maxRequests};
-  if (!isAgentBudgetSettings(budget))
-    throw Error("Invalid persisted Agent budget.");
-  return {storageRoot:path.join(resolveAppDataStorageRoot(),"durable-chat-candidate"),maxTurns:NATIVE_CHAT_REQUEST_CEILING,child:true,skills:true,budget};
+// G09 hygiene checkpoint: the retired shared budget has no execution
+// authority. Reopen Host admission only when G09-B/C provide the verified
+// replacement; do not resume old active Runs under a different contract.
+export function assertDurableBudgetReady(): never {
+  throw createRouteError({statusCode:503,code:"AGENT_BUDGET_TRANSITION",message:"Agent execution is unavailable during the budget replacement."});
+}
+// The existing native tool-round cap remains independent of any request
+// budget. Used by the explicit native test/verification opener.
+function nativeOptions() {
+  return {storageRoot:path.join(resolveAppDataStorageRoot(),"durable-chat-candidate"),maxTurns:256,child:true,skills:true};
 }
 export function startDurableChat(input:{
   threadId:string;userId:number;assistantMessageId:string;parentId:string;
@@ -162,6 +160,7 @@ export function startDurableChat(input:{
   persistParent?:()=>void;
 },open?:typeof openConfiguredDurableApprovalMain,localBrowserToken?:string){
   assertDurableHostRuntime();
+  if(!open)assertDurableBudgetReady();
   // The application binding is one SQLite transaction, not a second
   // execution ledger. No native driver can start before it commits.
   const {run,projection}=getSqlite().transaction(()=>{
@@ -175,9 +174,7 @@ export function startDurableChat(input:{
     if(input.persistParent)input.persistParent();
     const parent=threadService.getMessageById(input.parentId,input.userId);
     if(!parent||parent.threadId!==input.threadId||parent.role!=="user")throw badRequest("Durable chat requires its original user message");
-    const settings=agentBudgetRepository.get(input.userId);
-    const runtimeInput:AgentRunRuntimeInput={...input.runtimeInput,durableCandidate:true,
-      durableBudget:{maxRequests:settings.maxRequests}};
+    const runtimeInput:AgentRunRuntimeInput={...input.runtimeInput,durableCandidate:true};
     const created=agentRunRepository.create({threadId:input.threadId,userId:input.userId,assistantMessageId:input.assistantMessageId,
       assistantParentId:input.parentId,goal:createAgentGoal(input.goalText),runtimeInput});
     const run=agentRunRepository.update(created.id,{status:"running"});
@@ -203,7 +200,7 @@ function driveDurableChat(run:AgentRun,phase:"start"|"resume",open?:typeof openC
     state.refreshBrowserAuthority=refresh;
     try{
 
-    const openNative=open??(await import("./candidate")).openConfiguredDurableApprovalMain;
+    const openNative=open??assertDurableBudgetReady();
     const onPublicEvent=(frame:DurablePublicFrame)=>{
       projection.accept(frame);
       if(frame.kind==="commit"&&frame.operations.some(o=>o.op==="upsert"&&o.item.kind==="tool")){
@@ -213,12 +210,12 @@ function driveDurableChat(run:AgentRun,phase:"start"|"resume",open?:typeof openC
       }
     };
     state.handle=await openNative({...run.runtimeInput!,runId:run.id,goal:run.goal,userId:run.userId,threadId:run.threadId,runControlLeaseId:lease.leaseId},
-      {...nativeOptions(run),approval:phase,onPublicEvent});
+      {...nativeOptions(),approval:phase,onPublicEvent});
     if(state.cancelled)await state.handle.cancel();
     admitted();
       const result=await state.handle!.wait();
       projection.assertTerminal();
-      const status=result.status==="answered"?"completed":result.status==="cancelled"?"cancelled":result.status==="blocked"||result.status==="budget_exhausted"?"blocked":"failed";
+      const status=result.status==="answered"?"completed":result.status==="cancelled"?"cancelled":result.status==="blocked"?"blocked":"failed";
       agentRunStore.complete(run.id,{status,...(projection.outcome?.reason?{terminalReason:projection.outcome.reason}:{})});
       projection.finish();
     }catch(error){
@@ -261,7 +258,7 @@ function driveDurableChat(run:AgentRun,phase:"start"|"resume",open?:typeof openC
 
 /** Explicit authenticated recovery of an admitted Run, not a retry of POST
  * chat. GET events remains read-only. Native resume verifies persisted request,
- * scope, model, budget and the original Submission under its driver lock. */
+ * scope, model and the original Submission under its driver lock. */
 export async function recoverDurableChat(run:AgentRun,userId:number,open?:typeof openConfiguredDurableApprovalMain,localBrowserToken?:string){
   owner(run,userId);
   const current=agentRunStore.get(run.id);
@@ -270,6 +267,7 @@ export async function recoverDurableChat(run:AgentRun,userId:number,open?:typeof
   const live=active.get(run.id);
   if(live){await live.ready;return attachDurableChat(agentRunStore.get(run.id)!,userId);}
   if(current.status!=="running")return attachDurableChat(current,userId);
+  if(!open)assertDurableBudgetReady();
   const message=current.assistantMessageId?threadService.getMessageById(current.assistantMessageId,userId):null;
   const meta=message?.metadata?.agent as {runtime?:string;runId?:string}|undefined;
   const lineage=message?.metadata?.lineage as {parentId?:string|null}|undefined;

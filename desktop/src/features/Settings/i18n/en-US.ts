@@ -89,23 +89,7 @@ const settingsPending = {
       "operationFailed": "Browser operation failed.",
       "profileHint": "Website data and proxy settings are isolated by local Mira account and are not synced across devices."
     },
-    agent: {
-      "budget": "Task budget",
-      "requests": "Maximum model requests",
-      "requestsHint": "Shared by the main agent and child agents.",
-      "range": "Enter an integer from 1 to {{max}}",
-      "rangeHint": "Range: 1–{{max}}",
-      "saving": "Saving…",
-      "scope": "Applies to new agent tasks only; ordinary chat and running tasks are unaffected.",
-      "loading": "Loading settings…",
-      "loadFailed": "Unable to load budget settings.",
-      "saveFailed": "Unable to save settings. Try again.",
-      "saved": "Saved",
-      "reset": "Restore defaults",
-      "save": "Save"
-    },
     navigation: {
-      agent: "Agent",
       browser: "Reach",
       general: "General",
       personalization: "Personalization",

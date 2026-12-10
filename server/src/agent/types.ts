@@ -432,8 +432,6 @@ export interface AgentRunRuntimeInput {
   workspaceRoot?: string | null;
   requestedToolGroupIds?: string[];
   durableCandidate?: true;
-  // maxWallMs is historical snapshot data only; never read it as a limit.
-  durableBudget?: { maxRequests: number; maxWallMs?: number };
   // Historical data only, retained for existing stored Run records.
   knowledgeBaseId?: string | null;
   intentConfig?: unknown;
