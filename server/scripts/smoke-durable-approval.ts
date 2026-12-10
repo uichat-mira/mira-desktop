@@ -79,7 +79,7 @@ async function main() {
   if(start)agentRunStore.update(run.id,{status:"running"});
   const lease=startAgentRunControlLease(run.id);
   const input={...run.runtimeInput,runId:run.id,threadId:run.threadId,userId:run.userId,goal:run.goal,runControlLeaseId:lease.leaseId};
-  const options={storageRoot:path.join(root,"durable"),maxTurns:null,requestBudget:frozenRequestBudget(HOST_REQUEST_BUDGET),approval:start?"start" as const:"resume" as const};
+  const options={storageRoot:path.join(root,"durable"),maxTurns:null,requestBudget:frozenRequestBudget(run.runtimeInput.requestBudget),approval:start?"start" as const:"resume" as const};
   const timer=setTimeout(()=>{console.error("Approval fixture deadline");process.exit(2)},90000);
   const faux=fauxProvider(), models=createModels();models.setProvider(faux.provider);
   if(start)faux.setResponses([fauxAssistantMessage(fauxToolCall("edit",args,{id:"edit-once"}),{stopReason:"toolUse"}),fauxAssistantMessage(newText)]);
