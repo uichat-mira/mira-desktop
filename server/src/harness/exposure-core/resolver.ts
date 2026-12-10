@@ -95,5 +95,3 @@ export const resolveHarnessToolExposure = (
     reasons,
   };
 };
-
-export const __exposureTestUtils = {};

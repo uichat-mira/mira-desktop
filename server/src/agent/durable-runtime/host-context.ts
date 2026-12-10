@@ -1,6 +1,5 @@
 import type { AgentGoal, AgentEvidencePayload, AgentToolExposureState } from "../types";
 import type { ConfiguredContextInput } from "../configured-context-window";
-import type { AssistantExecutionNodeEvent } from "@/services/chat-stream-events";
 
 /** Host request facts, not an execution state machine. Native Tasks and Entries
  * own the evolving run, including approval and tool results. */
@@ -13,10 +12,9 @@ export interface DurableHostRequest extends ConfiguredContextInput {
   workspaceRoot?: string | null;
   params?: Record<string, unknown>;
   requestedToolGroupIds?: string[];
-  onExecutionNode?: (event: AssistantExecutionNodeEvent) => Promise<void> | void;
 }
 
-export interface DurableHostContext extends Omit<DurableHostRequest, "onExecutionNode"> {
+export interface DurableHostContext extends DurableHostRequest {
   mainModelHint?: string;
   toolExposure?: AgentToolExposureState;
   /** Compatibility evidence projection, not the native execution ledger. */

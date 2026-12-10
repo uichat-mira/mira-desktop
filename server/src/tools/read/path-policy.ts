@@ -47,7 +47,6 @@ export const escapeGlobPath = (value: string) =>
   normalizeWorkspaceRelativePath(value).replace(/([*?[\]{}()!+@])/g, "\\$1");
 
 export const resolveWorkspaceIgnorePatterns = (
-  _workspaceRoot: string,
   includeIgnored: boolean,
 ) => (includeIgnored ? [] : [...DEFAULT_WORKSPACE_IGNORE_PATTERNS]);
 
@@ -228,7 +227,7 @@ export const discoverWorkspacePaths = async (
     suppressErrors: false,
     followSymbolicLinks: false,
     fs: { readdir },
-    ignore: resolveWorkspaceIgnorePatterns(workspaceRoot, includeIgnored),
+    ignore: resolveWorkspaceIgnorePatterns(includeIgnored),
   };
   const matches = new Set<string>();
   for (const task of fg.generateTasks(pattern, globOptions)) {

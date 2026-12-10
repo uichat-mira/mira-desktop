@@ -70,7 +70,7 @@ export function createDurableDelegation(input: {
     state.toolExposure = projectDurableExposure(delegated, scope?.offered ?? parent.toolExposure?.exposedTools ?? [], scope?.visible);
     const offered = scope?.offered ?? state.toolExposure.exposedTools;
     const eligible = state.toolExposure.eligibleTools ?? [];
-    const governance=createDurableGovernance(state,undefined,Boolean(input.durableApproval),offered,registry,{
+    const governance=createDurableGovernance(state,Boolean(input.durableApproval),offered,registry,{
       extensionName:"mira.governed-child."+ownerTask,
       sections:input.catalog?.prompt && eligible.includes("read") ? [section("skills",()=>input.catalog!.prompt)] : undefined,
       skillScope:input.catalog?.scope,

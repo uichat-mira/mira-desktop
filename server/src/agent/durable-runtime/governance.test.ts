@@ -248,7 +248,7 @@ test("stable tool registrations are reused until the published governed scope sh
   });
   state.toolExposure = exposure(["read", "edit"], ["read", "edit"]);
   const registry = createRegistry();
-  const governance = createDurableGovernance(state, undefined, false, ["read"], registry);
+  const governance = createDurableGovernance(state, false, ["read"], registry);
   let publications = 0;
   registry.subscribe(() => { publications += 1; });
 

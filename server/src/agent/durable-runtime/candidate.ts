@@ -45,7 +45,7 @@ export async function openPreparedDurableMain(
   input: DurableHostRequest,
   options: CandidateOptions,
   binding: { models: Models; model: ModelRef; sourceModel: Binding["sourceModel"]; childModel?: ModelRef },
-  prepare: (state: DurableHostContext, emit?: DurableHostRequest["onExecutionNode"]) => Promise<Partial<DurableHostContext>>,
+  prepare: (state: DurableHostContext) => Promise<Partial<DurableHostContext>>,
 ) {
   const run = agentRunStore.get(input.runId);
   const signal = getAgentRunSignal(input.runId, input.runControlLeaseId);
@@ -71,7 +71,7 @@ export async function openPreparedDurableMain(
   // In the approval candidate the persisted AgentRun is the canonical request
   // owner, not caller-supplied workspace or messages on resume.
   if (options.approval) input = { ...run.runtimeInput, runId: run.id, userId: run.userId, threadId: run.threadId,
-    goal: run.goal, runControlLeaseId: input.runControlLeaseId, onExecutionNode: input.onExecutionNode };
+    goal: run.goal, runControlLeaseId: input.runControlLeaseId };
   const state: DurableHostContext = createDurableHostContext(input);
   state.mainModelHint = binding.sourceModel.id;
   const projected = projectDurableContext(state, binding.sourceModel);
@@ -141,7 +141,7 @@ export async function openPreparedDurableMain(
       await attachPublicEvents();
       if(recoverCancelled&&!settledResume){onAbort();await abortOperation;}
     }else{
-      Object.assign(state, await prepare(state, input.onExecutionNode));
+      Object.assign(state, await prepare(state));
       if (!state.toolExposure) {
         throw new Error("Canonical capability preparation did not produce a fresh governed scope.");
       }
@@ -178,7 +178,7 @@ export async function openPreparedDurableMain(
         parentVision:binding.sourceModel.input.includes("image"),
         childVision:binding.models.getModel(binding.childModel.provider,binding.childModel.modelId)?.input.includes("image")===true,
       }):undefined;
-      const governance=createDurableGovernance(state,input.onExecutionNode,Boolean(options.approval),originalOffered,registry,
+      const governance=createDurableGovernance(state,Boolean(options.approval),originalOffered,registry,
         {delegation:delegation?.tool,skillScope:catalog?.scope,sections,fingerprints,vision:binding.sourceModel.input.includes("image")});
       activeGovernance=governance;
       if(options.approval==="resume"){

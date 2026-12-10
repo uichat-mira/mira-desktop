@@ -1,9 +1,7 @@
 import type {
   AgentEvidencePayload,
-  AgentEvidenceResolution,
   AgentEvidenceSummary,
   AgentObservation,
-  AgentRetrievalEvidence,
   AgentToolExecutionResult,
 } from "./types";
 
@@ -220,38 +218,6 @@ export const createObservationEvidenceSummary = (input: {
   rawRef: { evidenceIndex: input.evidenceIndex },
 });
 
-export const createRetrievalEvidenceSummary = (input: {
-  retrieval: AgentRetrievalEvidence;
-  question?: string;
-  evidenceIndex: number;
-}): AgentEvidenceSummary => {
-  const documentsPreview = input.retrieval.chunks
-    .slice(0, PREVIEW_ITEM_LIMIT)
-    .map((chunk) => chunk.documentName);
-  const facts = [
-    `query=${input.retrieval.query}`,
-    `chunkCount=${input.retrieval.chunkCount}`,
-    ...documentsPreview.map((name) => `document=${name}`),
-  ];
-  return {
-    source: "retrieval",
-    status: input.retrieval.chunkCount > 0 ? "completed" : "partial",
-    actionTaken: `Retrieved ${input.retrieval.chunkCount} knowledge chunk(s).`,
-    keyFindings: facts,
-    facts,
-    ...(input.retrieval.chunkCount === 0
-      ? { gaps: ["No retrieval chunks were returned."] }
-      : {}),
-    data: {
-      kind: "retrieval",
-      query: input.retrieval.query,
-      chunkCount: input.retrieval.chunkCount,
-      documentsPreview,
-    },
-    rawRef: { evidenceIndex: input.evidenceIndex },
-  };
-};
-
 const summarizeToolResult = (
   execution: AgentToolExecutionResult,
   evidenceIndex: number,
@@ -356,9 +322,6 @@ export const createToolExecutionEvidenceSummary = (input: {
   return summarizeToolResult(input.execution, input.evidenceIndex);
 };
 
-export const getLatestEvidenceSummary = (state: EvidenceState) =>
-  getEvidencePayload(state).latestSummary;
-
 export const appendObservationEvidence = (
   state: EvidenceState,
   observation: AgentObservation,
@@ -387,31 +350,5 @@ export const appendToolExecutionEvidence = (
     ...current,
     toolExecutions: [...executions.slice(0, -1), { ...execution, summary }],
     latestSummary: summary,
-  };
-};
-
-export const appendRetrievalEvidence = (
-  state: EvidenceState,
-  retrieval: AgentRetrievalEvidence,
-): AgentEvidencePayload => {
-  const current = getEvidencePayload(state);
-  const retrievals = [...current.retrievals, retrieval];
-  const summary = createRetrievalEvidenceSummary({
-    retrieval,
-    evidenceIndex: retrievals.length - 1,
-  });
-  return {
-    ...current,
-    retrievals: [...retrievals.slice(0, -1), { ...retrieval, summary }],
-    latestSummary: summary,
-  };
-};
-
-export const getEvidenceCounts = (state: EvidenceState) => {
-  const evidence = getEvidencePayload(state);
-  return {
-    observations: evidence.observations.length,
-    toolExecutions: evidence.toolExecutions.length,
-    retrievals: evidence.retrievals.length,
   };
 };

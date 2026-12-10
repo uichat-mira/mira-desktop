@@ -11,7 +11,7 @@ import { getHarnessInvocation } from "@/harness/invocations";
 import { resolveToolRuntimeReadiness } from "@/harness/runtime-readiness";
 import { createProviderVisibleInputSchema } from "@/tools/core/provider-visible-schema";
 import type { AgentPolicyDecision } from "../types";
-import type { DurableHostContext, DurableHostRequest } from "./host-context";
+import type { DurableHostContext } from "./host-context";
 import { createInvocationInputHash } from "../approval-fingerprint";
 import { getEvidencePayload } from "../evidence";
 import { agentRunStore } from "../run-store";
@@ -67,7 +67,7 @@ export const nativeToolScopeFingerprints = (state: DurableHostContext):Record<st
  * Durable registry is only the model/tool transport; it grants no authority.
  * Native sequential rounds own execution order, not a second scheduler.
  */
-export function createDurableGovernance(state: DurableHostContext, _emit?: DurableHostRequest["onExecutionNode"], durableApproval = false, initialOffered?: string[], registry = createRegistry(), options: {
+export function createDurableGovernance(state: DurableHostContext, durableApproval = false, initialOffered?: string[], registry = createRegistry(), options: {
   extensionName?: string;
   skillScope?: SkillReadScope;
   parentAllows?: (name: string) => boolean;
