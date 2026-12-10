@@ -21,6 +21,7 @@ import {
   createToolLabBrowserRun,
 } from "../../../tools/tool-lab-browser-runs.js";
 import { createInvocationInputHash } from "@/agent/approval-fingerprint.js";
+import { getHarnessLlmContentText } from "@/harness/llm-content.js";
 
 const root = path.join(path.basename(process.cwd()) === "server" ? path.resolve(process.cwd(), "..") : process.cwd(), ".test-artifact", "computer-use", "agt-006");
 const executableCandidates = (() => {
@@ -45,6 +46,45 @@ const installedBrowsers = [
 const executablePath = installedBrowsers.find((file): file is string => Boolean(file && fs.existsSync(file)));
 
 describe.skipIf(!executablePath)("Managed Browser real Chromium DOM fixture", () => {
+  it("preserves actual successful observations and navigation errors in Harness model output", async () => {
+    fs.mkdirSync(root, { recursive: true });
+    const file = path.join(root, `projection-${crypto.randomUUID()}.html`);
+    fs.writeFileSync(file, '<html><head><title>Projection fixture</title></head><body><h1>Actual browser page</h1></body></html>');
+    const manager = new BrowserSessionManager({ launcher: { launch: opts => chromium.launch({ ...opts, executablePath }) }, artifactRoot: root });
+    const browser = new BrowserService(manager);
+    try {
+      clearRegistry(); clearHarnessInvocations();
+      for (const tool of createComputerUseBrowserTools(browser, { sessionManager: manager })) registerTool(tool);
+      const threadId = `projection-${crypto.randomUUID()}`;
+      const navigate = (url: string) => {
+        const args = { url };
+        return executeHarnessInvocation({ toolId: "browser_navigate", threadId, args, approvedInvocations: [{ toolId: "browser_navigate", inputHash: createInvocationInputHash(args) }] });
+      };
+      const opened = await navigate(pathToFileURL(file).href);
+      expect(opened.status).toBe("completed");
+      expect(opened.result).toMatchObject({ ok: true, page: { title: "Projection fixture" } });
+      expect(getHarnessLlmContentText(opened.llmContent)).toContain("Actual browser page");
+      const snapshot = await executeHarnessInvocation({ toolId: "browser_snapshot", threadId, args: { includeVisibleText: false } });
+      expect(snapshot.status).toBe("completed");
+      expect(snapshot.result).toMatchObject({ ok: true, observation: { visibleText: undefined } });
+      expect(getHarnessLlmContentText(snapshot.llmContent)).toContain("Actual browser page");
+      expect(snapshot.llmContent?.truncated).toBe(false);
+      const blocked = await navigate("mailto:fixture@example.invalid");
+      expect(blocked.status).toBe("completed");
+      expect(blocked.toolIsError).toBe(true);
+      const error = (blocked.result as { error: { code: string; message: string } }).error;
+      expect(error.code).toBe("navigation_blocked");
+      const text = getHarnessLlmContentText(blocked.llmContent);
+      expect(text).toContain(error.code);
+      expect(text).toContain(error.message);
+      expect(text).not.toContain("serialization failed");
+      expect(blocked.llmContent?.truncated).toBe(false);
+    } finally {
+      await manager.closeAll(); clearRegistry(); clearHarnessInvocations();
+      fs.rmSync(file, { force: true });
+    }
+  }, 30000);
+
   it("rejects reused refs after DOM replacement and emits real Screenshot Artifact", async () => {
     fs.mkdirSync(root, { recursive: true });
     const file = path.join(root, `fixture-${crypto.randomUUID()}.html`);

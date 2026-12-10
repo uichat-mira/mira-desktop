@@ -23,7 +23,7 @@ related:
 
 ## 0. 工具线治理：设计裁决与调查基线（2026-12-10）
 
-本节是 Desktop 能力/工具线治理的唯一设计与调查入口。以下明确区分 **已裁决原则、现行代码事实、待验证方案**。后续施工按实际代码和运行证据更新本页，不另建一份竞争性设计/调查文档；具体任务范围、验收与结项仍由对应 Issue 承担。AGT-088 #573 的旧引擎退役与本次治理专项不同，不混同验收。调查基线：dev `9cfbd2da`，Pi Durable 1.8.0，Mac 主工作树 `feat/live-remediation-20261210`。初始调查时治理代码未施工；后续已实施切片及验证见 0.7–0.9。
+本节是 Desktop 能力/工具线治理的唯一设计与调查入口。以下明确区分 **已裁决原则、现行代码事实、待验证方案**。后续施工按实际代码和运行证据更新本页，不另建一份竞争性设计/调查文档；具体任务范围、验收与结项仍由对应 Issue 承担。AGT-088 #573 的旧引擎退役与本次治理专项不同，不混同验收。调查基线：dev `9cfbd2da`，Pi Durable 1.8.0，Mac 主工作树 `feat/live-remediation-20261210`。初始调查时治理代码未施工；后续已实施切片及验证见 0.7–0.10。
 
 ### 0.1 已裁决的最高原则
 
@@ -66,7 +66,7 @@ related:
 - list 返回空，但既有 SVG 确实存在；write 明确拒绝覆盖。模型自己读取并建立新文件，XML 校验成功；两次 browser_navigate 返回通用结果序列化错误，模型自主改用本地 HTTP、Terminal/qlmanage 和 read image，迭代腿、踏板、翅膀与车把等画面缺陷。普通错误未终止循环，也未启动外部评估器。最终 SVG 仍存在（13,992 bytes），最新渲染及用户可达性未验收；不把文件存在等同完整交付或动画正确。
 - 真正的产品损耗在于能力误报、失真错误、重复审批和无效信息，而不是模型有质量追求。现场只是探针，修复必须面向通用能力合同。
 
-### 0.4 治理清单（基线事实与治理目标，实施进度见 0.7–0.9）
+### 0.4 治理清单（基线事实与治理目标，实施进度见 0.7–0.10）
 
 P0/P1 表达本次技术调查建议的施工顺序，不是 GitHub Issue Field，不代表已经建卡或完成验收。
 
@@ -85,7 +85,7 @@ P0/P1 表达本次技术调查建议的施工顺序，不是 GitHub Issue Field�
 ### 0.5 施工路线（建议，尚未执行）
 
 1. 治理权归位：维护者已启动第一轮，并明确裁决 G01：审批随工具自身定义，Agent 治理不得额外推断；GitHub 当前不做兼容。G02 已获维护者施工授权并完成本地验证（见 0.8）；G03 已取消逐次全历史扫描及无副作用本地读取/原生发现的历史拦截；尚待明确未确认效果下其他副作用操作的资源级合同（见 0.9）。G01–G03 明确每个拦截的真实目的、必要性和原生替代；权限与副作用保护以现行消费者为准。
-2. 结果事实合同：G04/G07，检查全部转换边界，删除无价值包装，测试模型、程序、UChat 各自拿到可靠结果。
+2. 结果事实合同：G04 已修复通用序列化异常并验证真实 Chromium 与 Pi ToolResult（见 0.10）；G07 待收敛结果合同、删除无价值包装，测试模型、程序、UChat 各自拿到可靠结果。
 3. 真实工具可靠性：G05，File/Terminal/Browser/MCP 的环境、参数、反馈和可组合性；修复通用根因，保持各工具真实语义，不让模型为宿主错误兜底。
 4. 能力供给与认知成本：G06，基础工具可见性、按需披露、Schema 易用性、工具间资源标识一致；避免新增搜索/决策层。
 5. Pi 原生能力纵切：逐工具 replay/executionMode/callers，prepareArguments，structuredOutput、原生 Compaction、图片与工具输出限制、executeTool/Code Mode。每项先调查 1.8.0 能力与真实风险，后以最小改动接入；不是全部同时启用。
@@ -122,6 +122,12 @@ P0/P1 表达本次技术调查建议的施工顺序，不是 GitHub Issue Field�
 - 已知目标的外部观察仍只允许工具自身提供的精确授权核对；未知效果下其他潜在副作用操作仍保守拒绝，避免跨工具重复产生不可确认效果。成功观察不等同原操作效果已确认。此为明确保留的安全缺口/后续产品合同，非最终资源级治理；不得宣称完全移除所有历史查询或所有跨工具限制。G03 的性能及无关本地读取阻断切片已实现；对剩余潜在副作用的资源级隔离、核对后释放，需具体工具提供可靠事实和维护者裁决。
 
 证据：真实 Pi Runtime 中旧实现阻止重开后本地 read，红测失败；触界四种目标用例均补实际 read、原生搜索并调用 deferred list，修复未知目标夹具错误要求已知 tabId 的断言（此前可能提前终止模型而未实际覆盖后续调用）。Native SQLite scanEntries spy 转发真实存储调用，验证本地 read 零额外 gate 查询、后续 effect gate 使用正向 minEntryId；restart_limit 后追加 140 条原生记录跨页恢复，仍拒绝 edit 且 read 成功。联合回归 10 文件 154/154，pnpm check 退出 0。独立 Node 进程 start→实际 Child edit 后 SIGKILL 137→recover，attemptCount=effectCount=1、blocked、真实回答保留，未重放。日志 `.test-artifact/tool-governance/g03-{red,green,approval,regression,check,crash-start,crash-effect,crash-recover}.log`。不改权限核心、工具执行实现、原生审批身份、预算与 UI；未执行真实模型、全量测试或打包，未手动重启应用或修改业务数据库。
+
+### 0.10 第二阶段实施：G04 通用工具结果可靠性（2026-12-10）
+
+基线 `d24fe34f`，继续同一真人验收分支。已确认 `harness/llm-content.ts:projectValue` 比较 value===primaryArray 时两者可能同为 undefined，随后读取 primaryArray.length 抛异常；通用 catch 将原始成功/错误内容替换为 serialization failed。真实 Managed Browser 的 failure 返回可选 assertion=undefined，observe 在 includeVisibleText=false 时返回 visibleText=undefined，并非非法工具结果。修复仅在 primaryArray 确实存在时进行集合替换，保留原有 undefined/null/空值投影、集合分配、图片通道、截断和外部工具脱敏，不加 Browser 特判、不改工具定义、审批、执行或 UI。G07 的结果事实源和三通道收敛尚未施工。
+
+证据：新增普通/嵌套可选字段、集合项目和空值回归；原生 ToolResult 错误测试改用含可选字段的结构化失败，同时检查真实错误码/消息、后续读取、最终回答、Evidence 和公开事件。修复前 3 红、1 绿；修复后定向 5/5（含真实 Chromium Managed Browser + Harness：成功导航、visibleText 省略的观察、mailto scheme 拒绝，保留真实 navigation_blocked 与原始 message，未伪造结果）。11 文件 164/164 联合回归，现有图像、多模态、截断、审批和恢复合同通过；pnpm check 退出 0。日志 `.test-artifact/tool-governance/g04-{red,green,regression,check}.log`。真实 Chromium 使用本机隔离 fixture，不等同 Electron 真人会话或外网模型验收；未跑全量套件、未手动重启现场、未改业务数据库。通用包装和其他投影边界仍待 G07 审查，不把这一缺陷修复宣称为整个结果架构收敛。
 
 ## 1. 先说结论
 

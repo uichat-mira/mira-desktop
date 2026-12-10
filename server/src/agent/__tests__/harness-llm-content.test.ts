@@ -145,3 +145,40 @@ test("oversized terminal output is visibly bounded rather than silently previewe
   assert.match(text, /Harness result truncated by LLM budget/);
   assert.match(text, /originalCharCount=/);
 });
+
+
+test("optional fields do not replace real structured outcomes with projection errors", () => {
+  for (const result of [
+    { ok: false, page: { url: "https://example.invalid", title: "", snapshotHash: undefined }, artifacts: [], assertion: undefined, error: { code: "navigation_blocked", message: "Original failure", retryable: false } },
+    { ok: true, page: { title: "Observed page" }, observation: { visibleText: undefined, snapshot: "Actual snapshot" } },
+  ]) {
+    const content = projectHarnessResultForLlm(result);
+    const text = getHarnessLlmContentText(content);
+    assert.doesNotMatch(text, /serialization failed/);
+    assert.match(text, result.ok ? /Actual snapshot/ : /Original failure/);
+    assert.equal(content?.truncated, false);
+  }
+});
+
+test("collection items with omitted fields, nulls, and undefined positions remain distinguishable", () => {
+  const content = projectHarnessResultForLlm({ items: [ { id: "first", optional: undefined }, undefined, null, { id: "last", count: 0, ok: false } ], next: undefined });
+  const text = getHarnessLlmContentText(content);
+  assert.doesNotMatch(text, /serialization failed/);
+  assert.match(text, /first/);
+  assert.match(text, /last/);
+  assert.match(text, /\[undefined\]/);
+  assert.match(text, /null/);
+  assert.match(text, /"count": 0/);
+  assert.match(text, /"ok": false/);
+  assert.equal(content?.truncated, false);
+});
+
+test("undefined root is absent; null and empty collections are real values", () => {
+  assert.equal(projectHarnessResultForLlm(undefined), undefined);
+  for (const value of [null, false, 0, "", [], {}]) {
+    const content = projectHarnessResultForLlm(value);
+    assert.ok(content);
+    assert.equal(content.truncated, false);
+    assert.doesNotMatch(getHarnessLlmContentText(content), /serialization failed/);
+  }
+});

@@ -101,8 +101,8 @@ const projectValue = (
   primaryArray?: unknown[],
   primaryArrayPath?: string,
 ): unknown => {
-  if (value === primaryArray) {
-    return `[${primaryArray!.length} item(s) projected separately from ${primaryArrayPath || "root"}]`;
+  if (primaryArray !== undefined && value === primaryArray) {
+    return `[${primaryArray.length} item(s) projected separately from ${primaryArrayPath || "root"}]`;
   }
 
   if (value === null || typeof value === "boolean" || typeof value === "number") {

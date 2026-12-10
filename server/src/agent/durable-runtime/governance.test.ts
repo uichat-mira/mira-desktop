@@ -383,10 +383,10 @@ test.each([false, true])("length settlement is incomplete and never executes tru
 
 test("explicit tool error survives completed Harness invocation and public projection",async()=>{
   const original=readTool.execute;
-  registerTool({...readTool,execute:context=>context.args.path==="failed.txt"?{content:[{type:"text",text:"Fixture tool could not read the resource."}],isError:true}:original(context)});
+  registerTool({...readTool,execute:context=>context.args.path==="failed.txt"?{structuredContent:{ok:false,error:{code:"fixture_read_failure",message:"Fixture tool could not read the resource."},optional:undefined},isError:true}:original(context)});
   const {result,frames}=await run(exposure(["read"],["read"]),[
     turn(call("failed-read","read",{path:"failed.txt"})),
-    ctx=>{expect(JSON.stringify(ctx.messages)).toContain("Fixture tool could not read the resource.");return turn(call("valid-read","read",{path:"note.txt"}));},
+    ctx=>{const result=ctx.messages.find(m=>m.role==="toolResult"&&m.toolCallId==="failed-read");expect(JSON.stringify(result?.content)).toContain("Fixture tool could not read the resource.");expect(JSON.stringify(result?.content)).toContain("fixture_read_failure");expect(JSON.stringify(result?.content)).not.toContain("serialization failed");return turn(call("valid-read","read",{path:"note.txt"}));},
     fauxAssistantMessage("Read the second resource.")
   ]);
   expect(result.status).toBe("answered");
