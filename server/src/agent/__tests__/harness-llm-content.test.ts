@@ -182,3 +182,38 @@ test("undefined root is absent; null and empty collections are real values", () 
     assert.doesNotMatch(getHarnessLlmContentText(content), /serialization failed/);
   }
 });
+
+
+test("complete tool results are the data itself, not a reporting envelope", () => {
+  const value = { path: ".", entries: [{ name: "a.txt" }, { name: "b.txt" }], nextCursor: null };
+  const content = projectHarnessResultForLlm(value);
+  const text = getHarnessLlmContentText(content);
+  assert.deepEqual(JSON.parse(text), value);
+  assert.equal(content?.truncated, false);
+  assert.equal(content?.includedCharCount, text.length);
+  assert.equal(content?.originalCharCount, text.length);
+  assert.equal(getHarnessLlmContentText(projectHarnessContentForLlm([{type:"text",text:"Plain tool response"}])), "Plain tool response");
+});
+
+test("truncated output retains actionable clipping notice, not normal-result counters", () => {
+  const content = projectHarnessResultForLlm({ stdout: "a".repeat(30000), exitCode: 1 }, 4000);
+  const text = getHarnessLlmContentText(content);
+  assert.equal(content?.truncated, true);
+  assert.match(text, /truncated/);
+  assert.ok(text.length <= 4000);
+  assert.doesNotMatch(text, /includedCharCount=|omittedObjectKeys=|omittedArrayItems=/);
+});
+
+
+test("a single explicit JSON block is not wrapped in an array", () => {
+  const data = {exitCode:0, output:"one stream", continuationId:"owned-page", nextOutputOffset:10};
+  const text = getHarnessLlmContentText(projectHarnessContentForLlm([{type:"json",json:data}]));
+  assert.deepEqual(JSON.parse(text), data);
+});
+
+
+test("JSON-looking text remains text, including the exact original whitespace", () => {
+  const value = '  {"result":[1,2]}\n';
+  assert.equal(getHarnessLlmContentText(projectHarnessContentForLlm([{type:"text",text:value}])),value);
+  assert.deepEqual(JSON.parse(getHarnessLlmContentText(projectHarnessResultForLlm({stdout:value}))),{stdout:value});
+});

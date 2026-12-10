@@ -46,7 +46,7 @@ const terminalProperties = {
     type: "integer",
     minimum: 0,
     description:
-      "Byte offset used only with continuationId. Start from nextOutputOffset returned by the previous page.",
+      "Byte offset used only with continuationId. Continue from nextOutputOffset; if the model-visible page was clipped, reread from its outputOffset with a smaller outputLimitBytes.",
   },
   outputLimitBytes: {
     type: "integer",
@@ -134,7 +134,17 @@ export const terminalTool: ToolImplementation = {
 
     emitArtifacts(context, result.artifacts);
 
+    // The tool owns its model-facing response. Keep the exact structured
+    // receipt for consumers, but do not send the combined and separate streams
+    // twice. Put session/exit/continuation facts ahead of potentially long text.
+    const { output, stdout, stderr, command: executedCommand, ...metadata } = result.contents;
+    const modelResult = {
+      ...metadata,
+      command: executedCommand,
+      ...(metadata.streamMode === "merged" ? { output } : { stdout, stderr }),
+    };
     return {
+      content: [{ type: "json", json: modelResult }],
       structuredContent: result.contents,
     };
   },

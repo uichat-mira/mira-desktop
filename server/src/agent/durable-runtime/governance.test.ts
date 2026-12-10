@@ -381,6 +381,19 @@ test.each([false, true])("length settlement is incomplete and never executes tru
 }, 20000);
 
 
+test("native model sees tool output without evidence envelopes; details retain execution identity",async()=>{
+  const returned={files:[{path:"note.txt",size:marker.length},{path:"other.txt",size:0}],nextCursor:null};
+  registerTool({...readTool,execute:()=>({structuredContent:returned})});
+  const {result,frames}=await run(exposure(["read"],["read"]),[
+    turn(call("direct-result","read",{path:"note.txt"})),
+    ctx=>{const r=ctx.messages.find(m=>m.role==="toolResult"&&m.toolCallId==="direct-result");expect(r?.role).toBe("toolResult");if(r?.role!=="toolResult")throw Error("Missing receipt");expect(r.content).toHaveLength(1);const block=r.content[0];expect(block.type).toBe("text");if(block.type!=="text")throw Error("Missing text");expect(JSON.parse(block.text)).toEqual(returned);return fauxAssistantMessage("Found two files.");}
+  ]);
+  expect(result.status).toBe("answered");
+  expect(toolResults(result)[0].details).toMatchObject({nativeCallId:"direct-result",toolId:"read",status:"completed",evidence:{status:"completed"}});
+  expect(result.evidence.toolExecutions[0].result).toEqual(returned);
+  expect(frames.flatMap(f=>f.kind==="commit"?f.operations:[]).flatMap(op=>op.op==="upsert"?[op.item]:[])).toEqual(expect.arrayContaining([expect.objectContaining({kind:"tool",toolId:"read",status:"completed"})]));
+},20000);
+
 test("explicit tool error survives completed Harness invocation and public projection",async()=>{
   const original=readTool.execute;
   registerTool({...readTool,execute:context=>context.args.path==="failed.txt"?{structuredContent:{ok:false,error:{code:"fixture_read_failure",message:"Fixture tool could not read the resource."},optional:undefined},isError:true}:original(context)});

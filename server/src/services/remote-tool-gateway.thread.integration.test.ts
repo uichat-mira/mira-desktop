@@ -269,6 +269,13 @@ describe("official Cloud MCP thread workspace execution", () => {
     expect(workspaceRoot).toBeTruthy();
     expect(fs.statSync(workspaceRoot!).isDirectory()).toBe(true);
     expect(completed.content ?? "").toContain(workspaceRoot!);
+    const receipt = getHarnessInvocation(completed.invocationId)?.result as { output: string; stdout: string; stderr: string; exitCode: number; continuationId: string; nextOutputOffset: number };
+    const modelOutput = JSON.parse(completed.content!);
+    expect(modelOutput).toMatchObject({output:receipt.output,exitCode:receipt.exitCode,continuationId:receipt.continuationId,nextOutputOffset:receipt.nextOutputOffset});
+    expect(modelOutput).not.toHaveProperty("stdout");
+    expect(modelOutput).not.toHaveProperty("stderr");
+    expect(receipt.stdout).toBeDefined();
+    expect(receipt.stderr).toBeDefined();
 
     // The persistent PTY is still owned by the thread after the invocation
     // itself completed. Explicit end must stop it.
@@ -282,6 +289,21 @@ describe("official Cloud MCP thread workspace execution", () => {
     expect(persistent).toBeDefined();
     expect(sessions.terminalSessionBelongsToThread(persistent!, { userId: user.id })).toBe(false);
     const pid = persistent!.process.pid;
+
+    const longArgs = { command: 'node -e "process.stdout.write(\'G07-LONG-\'.repeat(3500))"', attachSessionId: sessionId, timeoutMs: 10_000 };
+    const longPending = await executeRemoteToolInvocation({ toolId: "terminal", args: longArgs, userId: user.id, threadContext: context, requireThreadContext: true });
+    expect(longPending.status).toBe("awaiting_approval");
+    const long = await resolveRemoteToolApproval({ invocationId: longPending.invocationId, decision: "approved", toolId: "terminal", args: longArgs, userId: user.id, threadContext: context });
+    expect(long.status).toBe("completed");
+    const raw = getHarnessInvocation(long.invocationId)?.result as { output: string; exitCode: number; continuationId: string; outputOffset: number; nextOutputOffset: number };
+    expect(raw.output.length).toBeGreaterThan(24_000);
+    expect(raw.exitCode).toBe(0);
+    expect(long.content).toContain(raw.continuationId);
+    expect(long.content).toContain(`"nextOutputOffset": ${raw.nextOutputOffset}`);
+    expect(long.content).toContain(`"outputOffset": ${raw.outputOffset}`);
+    expect(long.content).toContain('"exitCode": 0');
+    expect(long.content).toContain("string truncated");
+    expect(long.content!.length).toBeLessThanOrEqual(24_000);
 
     remoteThreadWorkspaceService.end({
       threadId: thread.id,

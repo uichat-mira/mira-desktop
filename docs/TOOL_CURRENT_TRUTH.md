@@ -23,7 +23,7 @@ related:
 
 ## 0. 工具线治理：设计裁决与调查基线（2026-12-10）
 
-本节是 Desktop 能力/工具线治理的唯一设计与调查入口。以下明确区分 **已裁决原则、现行代码事实、待验证方案**。后续施工按实际代码和运行证据更新本页，不另建一份竞争性设计/调查文档；具体任务范围、验收与结项仍由对应 Issue 承担。AGT-088 #573 的旧引擎退役与本次治理专项不同，不混同验收。调查基线：dev `9cfbd2da`，Pi Durable 1.8.0，Mac 主工作树 `feat/live-remediation-20261210`。初始调查时治理代码未施工；后续已实施切片及验证见 0.7–0.10。
+本节是 Desktop 能力/工具线治理的唯一设计与调查入口。以下明确区分 **已裁决原则、现行代码事实、待验证方案**。后续施工按实际代码和运行证据更新本页，不另建一份竞争性设计/调查文档；具体任务范围、验收与结项仍由对应 Issue 承担。AGT-088 #573 的旧引擎退役与本次治理专项不同，不混同验收。调查基线：dev `9cfbd2da`，Pi Durable 1.8.0，Mac 主工作树 `feat/live-remediation-20261210`。初始调查时治理代码未施工；后续已实施切片及验证见 0.7–0.11。
 
 ### 0.1 已裁决的最高原则
 
@@ -66,7 +66,7 @@ related:
 - list 返回空，但既有 SVG 确实存在；write 明确拒绝覆盖。模型自己读取并建立新文件，XML 校验成功；两次 browser_navigate 返回通用结果序列化错误，模型自主改用本地 HTTP、Terminal/qlmanage 和 read image，迭代腿、踏板、翅膀与车把等画面缺陷。普通错误未终止循环，也未启动外部评估器。最终 SVG 仍存在（13,992 bytes），最新渲染及用户可达性未验收；不把文件存在等同完整交付或动画正确。
 - 真正的产品损耗在于能力误报、失真错误、重复审批和无效信息，而不是模型有质量追求。现场只是探针，修复必须面向通用能力合同。
 
-### 0.4 治理清单（基线事实与治理目标，实施进度见 0.7–0.10）
+### 0.4 治理清单（基线事实与治理目标，实施进度见 0.7–0.11）
 
 P0/P1 表达本次技术调查建议的施工顺序，不是 GitHub Issue Field，不代表已经建卡或完成验收。
 
@@ -85,7 +85,7 @@ P0/P1 表达本次技术调查建议的施工顺序，不是 GitHub Issue Field�
 ### 0.5 施工路线（建议，尚未执行）
 
 1. 治理权归位：维护者已启动第一轮，并明确裁决 G01：审批随工具自身定义，Agent 治理不得额外推断；GitHub 当前不做兼容。G02 已获维护者施工授权并完成本地验证（见 0.8）；G03 已取消逐次全历史扫描及无副作用本地读取/原生发现的历史拦截；尚待明确未确认效果下其他副作用操作的资源级合同（见 0.9）。G01–G03 明确每个拦截的真实目的、必要性和原生替代；权限与副作用保护以现行消费者为准。
-2. 结果事实合同：G04 已修复通用序列化异常并验证真实 Chromium 与 Pi ToolResult（见 0.10）；G07 待收敛结果合同、删除无价值包装，测试模型、程序、UChat 各自拿到可靠结果。
+2. 结果事实合同：G04 已修复通用序列化异常并验证真实 Chromium 与 Pi ToolResult（见 0.10）；G07 已收敛模型可见内容、删除无价值包装、明确 Terminal 工具自己的输出（见 0.11）；Pi structuredOutput 的程序调用通道与全部工具结果事实合同仍待原生纵切。
 3. 真实工具可靠性：G05，File/Terminal/Browser/MCP 的环境、参数、反馈和可组合性；修复通用根因，保持各工具真实语义，不让模型为宿主错误兜底。
 4. 能力供给与认知成本：G06，基础工具可见性、按需披露、Schema 易用性、工具间资源标识一致；避免新增搜索/决策层。
 5. Pi 原生能力纵切：逐工具 replay/executionMode/callers，prepareArguments，structuredOutput、原生 Compaction、图片与工具输出限制、executeTool/Code Mode。每项先调查 1.8.0 能力与真实风险，后以最小改动接入；不是全部同时启用。
@@ -128,6 +128,14 @@ P0/P1 表达本次技术调查建议的施工顺序，不是 GitHub Issue Field�
 基线 `d24fe34f`，继续同一真人验收分支。已确认 `harness/llm-content.ts:projectValue` 比较 value===primaryArray 时两者可能同为 undefined，随后读取 primaryArray.length 抛异常；通用 catch 将原始成功/错误内容替换为 serialization failed。真实 Managed Browser 的 failure 返回可选 assertion=undefined，observe 在 includeVisibleText=false 时返回 visibleText=undefined，并非非法工具结果。修复仅在 primaryArray 确实存在时进行集合替换，保留原有 undefined/null/空值投影、集合分配、图片通道、截断和外部工具脱敏，不加 Browser 特判、不改工具定义、审批、执行或 UI。G07 的结果事实源和三通道收敛尚未施工。
 
 证据：新增普通/嵌套可选字段、集合项目和空值回归；原生 ToolResult 错误测试改用含可选字段的结构化失败，同时检查真实错误码/消息、后续读取、最终回答、Evidence 和公开事件。修复前 3 红、1 绿；修复后定向 5/5（含真实 Chromium Managed Browser + Harness：成功导航、visibleText 省略的观察、mailto scheme 拒绝，保留真实 navigation_blocked 与原始 message，未伪造结果）。11 文件 164/164 联合回归，现有图像、多模态、截断、审批和恢复合同通过；pnpm check 退出 0。日志 `.test-artifact/tool-governance/g04-{red,green,regression,check}.log`。真实 Chromium 使用本机隔离 fixture，不等同 Electron 真人会话或外网模型验收；未跑全量套件、未手动重启现场、未改业务数据库。通用包装和其他投影边界仍待 G07 审查，不把这一缺陷修复宣称为整个结果架构收敛。
+
+### 0.11 第二阶段实施：G07 结果事实与模型可见内容收敛（2026-12-10）
+
+基线 `24fae5c6`，继续同一真人验收分支。模型应取得工具实际内容而非宿主管理报表。`harness/llm-content.ts` 正常结果直接输出原始文本或投影 JSON，不再追加常态截断统计与 result 外壳；单个 JSON content block 不再包数组；字符串不再依据外观推断并重新解析 JSON。保留实际截断标记、诊断计数属性、集合公平截断（仅超出预算时使用），取消公平集合重复序列化计数；末尾截断标记纳入字符限制。`durable-runtime/invocation.ts` 删除模型文本 Evidence ref 与无内容时的 Evidence summary 兜底，真实空内容/仅图片明确表达。Evidence、Invocation、原生 details 及 UChat 活动身份保留为执行与展示消费者的数据，不修改历史记录或 UI 协议。
+
+Terminal 自身提供模型 content 与真实 structuredContent：合流只给一次 output，分流保留 stdout/stderr，真实退出码、会话标识、续读 ID 和偏移位于正文前。模型可见页截断时，Schema 明确可用原 outputOffset 与较小 outputLimitBytes 重新读取；实际 PTY 执行、原始结构化回执、续读语义、权限与审批均未改。`toolOutcome=error` 仍有 Remote Gateway/普通聊天及 OpenAI-compatible 文本消费者（Pi 1.8.0 OpenAI wire 不额外发送 isError 字段），故保留真实错误标记，非无价值行政统计。当前普通注册仍仅允许 model 调用，Pi structuredOutputSchema 与嵌套调用待原生能力纵切；不虚构已实现程序调用通道，不另造结果协议。一般大型对象/双流同时超长时仍可能发生现有有损截断，后续按实际工具内容合同验证，不能声称所有输出无损或全部结果架构已收敛。
+
+证据：正常 JSON 可直接解析、原生模型无 Evidence 包装、文本预算三个红测失败，修复后通过；JSON 样式原始文本保真红测失败后通过。真实 Pi + faux provider 验证模型直接读取结果、原生 details 保留调用身份、应用 Evidence 保留真实结果、公开 Tool Activity 正常；真实 Remote Gateway + PTY 测试验证短输出合流只传一次，原始 stdout/stderr 仍存在，并在大于 24,000 字符的真实输出中保留退出码、续读 ID、outputOffset 和 nextOutputOffset，模型投影不超过 24,000 字符，真实进程退出/清理正常。最终 14 文件 186/186，pnpm check 退出 0。日志 `.test-artifact/tool-governance/g07-{red,green,string-red,string-terminal,final-regression,final-check}.log`。未使用真实外网模型、未全量测试/打包或重启真人现场，未改业务数据库；未量化真实任务 token 节省，不能把减少包装等同实际计费降低。G07 第一轮已落地，完整三通道与其余真实工具合同仍待后续验证。
 
 ## 1. 先说结论
 
@@ -575,7 +583,7 @@ Main/Child 共用 `agent/durable-runtime/capability-projection.ts`：先以 regi
 
 ## 13. Result、Artifact、Trace 与 Evidence
 
-Harness 提供 invocation lifecycle、真实结构化结果、bounded llmContent、truncation、artifacts、trace 和错误事实。调用 completed 与工具 isError 分离；原生 ToolResult、Activity 与 Child 交接如实表达结果，不以旧失败分类器决定整个任务结束。结构化错误 code、retryable、suggestedAction 是工具回执而非宿主决定。图片通过现行 `native-images.ts` 验证后进入原生结果；历史证据不代替实际图片。现行保护和未确认副作用核对见 `AGENT_CURRENT_TRUTH.md`。产物最终交付需真实产品验收，不用登记 helper 单测替代。
+Harness 提供 invocation lifecycle、真实结构化结果、bounded llmContent、truncation、artifacts、trace 和错误事实。调用 completed 与工具 isError 分离；原生 ToolResult、Activity 与 Child 交接如实表达结果，不以旧失败分类器决定整个任务结束。结构化错误 code、retryable、suggestedAction 是工具回执而非宿主决定。图片通过现行 `native-images.ts` 验证后进入原生结果；历史证据不代替实际图片。 模型直接获得工具内容，常态投影统计与 Evidence 引用不再进入模型文本；Terminal 自有输出表达与完整结构化执行回执分离，实际错误和截断标记保留（见 0.11）。现行保护和未确认副作用核对见 `AGENT_CURRENT_TRUTH.md`。产物最终交付需真实产品验收，不用登记 helper 单测替代。
 
 本轮依赖卫生：Server 已移除没有现行消费者的 OpenTelemetry SDK/exporter/resources/api 直接声明、Orama/tokenizers、drizzle-kit 与 markdown-table；保留依赖图中仍有实际消费者的间接依赖、Drizzle ORM、Atlas 实验及 Desktop 自身依赖。未接入任何产品入口的 `MCP_HARNESS_SANDBOX_POC` Node permission 参数生成器及其专属测试已退役；实际 SandboxExecutor、Terminal、直接 Sandbox bench 均保留。Server 的旧 Node test runner 入口与专用配置退役，现行 Vitest 测试不删除。
 

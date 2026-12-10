@@ -9,7 +9,7 @@ import { redactSensitiveValue } from "@/tools/core/redaction";
 import { runWithWorkspaceRootOverride } from "@/tools/workspace";
 import { createInvocationInputHash } from "../approval-fingerprint";
 import { getAgentRunSignal, isAgentRunCancellationRequested } from "../run-control";
-import { appendObservationEvidence, appendToolExecutionEvidence, getEvidencePayload } from "../evidence";
+import { appendObservationEvidence, appendToolExecutionEvidence } from "../evidence";
 import type { AgentToolExecutionResult, AgentPolicyDecision } from "../types";
 import type { DurableHostContext } from "./host-context";
 
@@ -87,8 +87,6 @@ export async function invokeFrozenNativeCall(state:DurableHostContext,call:Froze
   const receipt=getHarnessInvocation(invocation.id);
   const images=receipt?.status==="completed"&&receipt.userId===state.userId&&receipt.threadId===state.threadId&&receipt.toolId===call.toolId&&receipt.evidence?.status!=="failed"&&!signal?.aborted
     ?getHarnessLlmContentImages(getHarnessInvocationModelContent(receipt.id)):[];
-  const evidence=getEvidencePayload(state).toolExecutions;
-  const index=evidence.length-1;
-  const text=getHarnessLlmContentText(invocation.llmContent)||(images.length?"Image returned by the governed tool.":JSON.stringify(evidence[index].summary??{status:"completed"}));
-  return {...identity,status:"completed",text:`Evidence ref: tool:${index}\n${text}`,policyDecision:{...policyDecision,type:"allow"},...(images.length?{images}:{})};
+  const text=getHarnessLlmContentText(invocation.llmContent)||(images.length?"Image returned by the tool.":"Tool completed without returning content.");
+  return {...identity,status:"completed",text,policyDecision:{...policyDecision,type:"allow"},...(images.length?{images}:{})};
 }
