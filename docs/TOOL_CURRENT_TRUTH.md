@@ -80,7 +80,7 @@ P0/P1 表达本次技术调查建议的施工顺序，不是 GitHub Issue Field�
 | G06 | P1 | `capability-projection.ts` / governance.allowed / native search wrapper / runtime readiness 多处投影与检查；本次 3 次搜索分别为写入/Terminal/Browser | 区分注册、可发现、就绪、授权；评估核心初始工具、用户选择与低频 MCP deferred；避免同质选择和重复发现成本 |
 | G07 | P1 | `invocation.ts:78–100` 生成 Evidence、包装 Evidence ref；`llm-content.ts` 常态返回截断计数和 JSON；governance 再构建 details | 唯一执行事实、明确三通道；保留正文、退出码、实际错误、资源 ID、必要截断和可继续读取提示；内部追踪统计归宿主/UI，不要求模型阅读行政报表 |
 | G08 | P1 | `agent/workspace-artifact-registration.ts` 无现行生产调用者；`chat-transport.ts:218–222` 结算 Run/消息，未接通该登记 helper | 文件资源表达与交付（见 0.15）：原生 Presentation Section、可操作文件引用、Workbench 文件面板、系统定位/另存为；与任务结算解耦，不自动发布所有文件，不扩大写入/外传权限 |
-| G09 | P1 | `budget.ts:77–124` 绝对 deadline 在 native Signal sleep 时继续计时，到期 abort；本次审批等待期间耗尽墙钟时间 | 审视工作时间、用户等待时间、硬资源限制；预算是用户/宿主约束，不是质量判断；具体暂停/恢复/超时及最终交付合同待裁决，不擅改默认预算 |
+| G09 | P1 | `budget.ts:77–124` 绝对 deadline 在 native Signal sleep 时继续计时，到期 abort；本次审批等待期间耗尽墙钟时间 | 维护者已裁决取消全局时间预算，保留共享模型请求预算并向线程级高/中/低执行强度产品化；具体档位校准、迁移及超时合同见 0.20，待施工 |
 
 ### 0.5 施工路线（建议，尚未执行）
 
@@ -89,7 +89,7 @@ P0/P1 表达本次技术调查建议的施工顺序，不是 GitHub Issue Field�
 3. 真实工具可靠性：G05 已经维护者验收收口（见 0.13），File/Terminal/Browser/MCP 的环境、参数、反馈和可组合性；修复通用根因，保持各工具真实语义，不让模型为宿主错误兜底。
 4. 能力供给与认知成本：G06 已经维护者验收收口（见 0.14）；基础工具可见性、按需披露、Schema 易用性、工具间资源标识一致；避免新增搜索/决策层。
 5. Pi 原生能力纵切：逐工具 replay/executionMode/callers，prepareArguments，structuredOutput、原生 Compaction、图片与工具输出限制、executeTool/Code Mode。每项先调查 1.8.0 能力与真实风险，后以最小改动接入；不是全部同时启用。
-6. 成果与生命周期：G08 已更新为文件资源表达与交付的小规划（见 0.15），A 已完成本地实现及真实模型表达烟测（见 0.16），B 已实现文件工作台与原生操作（见 0.17），C 已退役无消费者的旧运行时登记链并完成联合回归（见 0.19），G08 已经维护者验收收口；下一项 G09 为预算与生命周期等待边界，先调查再裁决。保持既有历史/跨端读取合同，单独验证失败/取消/超时/恢复。各阶段按必要依赖交叉验证，不以文档顺序强制模型行动。
+6. 成果与生命周期：G08 已更新为文件资源表达与交付的小规划（见 0.15），A 已完成本地实现及真实模型表达烟测（见 0.16），B 已实现文件工作台与原生操作（见 0.17），C 已退役无消费者的旧运行时登记链并完成联合回归（见 0.19），G08 已经维护者验收收口；下一项 G09 取消全局时间预算，保留共享模型请求预算并按线程级执行强度产品化，见 0.20。保持既有历史/跨端读取合同，单独验证失败/取消/超时/恢复。各阶段按必要依赖交叉验证，不以文档顺序强制模型行动。
 
 ### 0.6 验证标准与非目标
 
@@ -271,6 +271,23 @@ Pi Durable 1.8.0 本机实际实现：Agent.tools 是已提供的模型工具，
 - **最终回归：** Server 6 文件 92/92，含 native lifecycle、权限/工作区切换、历史迁移及持久化；Desktop 5 文件 43/43，含 UChat 普通 Markdown 与流式呈现、文件链接和文件 Surface；pnpm check 退出 0。Mac 标准隔离 Electron pnpm smoke:electron:chat:mac --workspace-files 退出 0（73.69s），真实 Renderer/Backend/Pi/IPC，切换 Thread、重连、历史 parts 完全一致（1 POST、1 SSE 重连）、打开文件链接、中文目录、SVG 渲染、右键、另存为字节一致。该轮 Electron 仍使用确定性 loopback 模型夹具与隔离的系统保存选择器返回值；SVG 是测试 fixture，不声称真实模型生成 SVG 已独立验收，也未手动验证真实 OS 对话框/Finder/Windows 或安装包。证据日志 .test-artifact/tool-governance/g08c-{native-lifecycle,server,ui,check,electron}.log，截图 .test-artifact/g08b-workspace-files-24e2f802.png。测试仅使用隔离工作区/数据库及命令级回环代理例外，未改真人会话。
 
 **维护者验收收口（2026-12-10）：** 维护者明确指令「收08」，以 851f80d6 实施基线、上述受控真人验收、视觉验收及联合回归作为 G08 本轮收口依据。真实模型生成 SVG、真实 OS 对话框/Finder、Windows 真机与安装包仍未独立验证，按已披露边界保留，不宣称通过。SMOKE-01~06 与 G09 均不因本次收口关闭；跨端权限与历史数据清理仍不在授权范围。仅记录维护者决定，不授权合并、推送、发布或下一项施工。
+
+### 0.20 G09 调研与维护者产品决策（2026-12-10，待施工）
+
+**维护者明确裁决：** 取消全局时间预算；保留模型请求预算，优先支持线程级配置；产品化为高、中、低执行强度，参考手机端。此条更新设计，不代表实施完成。
+
+**现状与原生证据：** 当前 Desktop agent-budget.repository.ts 默认 128 次/1800 秒、上限 256 次/1800 秒；chat-transport.ts 在 Run 创建时冻结账号预算，budget.ts Session Doc 持久化绝对 deadlineAt 与共享请求 admissions，candidate.ts 恢复时亦判定旧截止时间。设置明确包括等待审批。基线 delegation.test.ts 四项专项 4/4（.test-artifact/tool-governance/g09-baseline.log），确认旧机制会在审批等待跨重启后耗尽时间，且共享次数、末次请求后禁止工具副作用、取消持久化受保护。当前实际安装 Pi Durable 1.8.0 README Sleeping and Waking Up / Signals / Gates before a tool runs / Task Graph、dist/harness/types.d.ts 与 scheduler.js 表明原生 Signal 持久停泊、可选独立期限、恢复与 abort；harness.wake().active 可区分调度需求，watchTaskGraph/observeTaskGraph 可观察任务事实，但不等于累计工作时间。独立内存 Harness 合成工具实验：原生 sleeping、wake.active=false，等待 1600ms 无新增请求，Signal 后仅执行一次、两次模型请求、done。未实际复现真人 SMOKE-03 的系统挂起。不能把 Pi maxTurns（工具轮次）、stream.timeoutMs（请求流空闲超时）、UsageDoc（已报告用量）当成共享模型请求次数或 Run 全局期限的等价替代。
+
+**Mobile 对照（dev，已读取 AGENTS.md 及源码）：** [agentExecutionStrength.ts](https://github.com/uichat-mira/mira-mobile/blob/dev/src/settings/agentExecutionStrength.ts) 定义 plain/light/standard/enhanced/deep 五档，默认 standard，非纯对话档分别为 8/24/64/192 工具轮次及 5/15/40/120 分钟；线程 override 优先于全局默认，数值为内部校准，不是推理强度。[generalSettings.ts](https://github.com/uichat-mira/mira-mobile/blob/dev/src/settings/generalSettings.ts) 保存全局默认；[piAgentBudget.ts](https://github.com/uichat-mira/mira-mobile/blob/dev/src/runtime/piAgentBudget.ts) 将人类审批等待从执行时间中扣除并有独立五分钟审批上限。Mobile Local Provider 与 Desktop Native Durable 是不同执行权威。借鉴其产品表达与配置继承，不复制五档数值、轮次合同、Run 时钟或审批期限；本卡不修改 Mobile。
+
+**建议产品合同（具体校准待维护者确认）：**
+- 线程级「执行强度」三档：低/中/高；内部初始校准建议 32/128/256 次实际模型请求（中档保留既有默认，高档不突破既有上限），不是必须用尽的配额，不是模型 reasoning effort；纯对话继续原轻路径，不为此添加档位或执行模式。全局设置仅提供新/继承线程默认，线程内可覆盖，可恢复继承。使用现有对话 Composer 控件/线程设置入口，实际位置按现有 UI 核查确定。
+- 后端唯一持有档位映射与有效值，线程持久化选择，账号默认供继承；每个新 Run 冻结有效请求上限，Main/Child 共享，刷新/重连/恢复不可重置或扩大。修改档位只作用于后续 Run；当前运行中不改冻结预算。Remote Host 客户端只呈现 Host 权威值，跨端接口变更必须单独核对；不让客户端提交任意请求上限。UI 不展示自由填写秒数/次数表单，不改变模型自身思考强度。
+- 退役新的 Run 全局 deadline、timer、deadline 恢复拦截和时间预算设置，不引入累计计时/休眠补偿状态机。保留每次模型请求准入、已冻结 admissions、原生 abort/cancel、真实用量及未确认副作用表达；不能因等待审批或电脑休眠的墙钟流逝就宣告预算耗尽。具体旧 Run/doc 的升级与存量配置迁移须先核查并明确，不删除历史结果、不偷偷复活旧 deadline、不默许重置已消耗次数。
+- 单次模型请求、工具运行、网络连接和审批等待分别审查既有超时保护；Pi AI stream timeout 是流空闲限制，不宣称为整个模型请求硬截止。审批等待期限如需调整由原生 Signal 合同表达，具体期限和策略归属留 SMOKE-04，不在本卡擅自变更。若发现真实无限挂起风险，先报告缺口再决定工具级修正范围。无需额外模型调用或治理层质量判断；请求预算不足以证明 SMOKE-05 收敛问题解决，不通过增加请求数掩盖。
+- 建议施工分为 G09-A 运行时预算去时间化及保护核查，G09-B 线程/全局档位持久化与产品化。验收：审批等待超过旧 deadline 后依然可正常提交 Signal，重启保留共享次数，取消/真实次数耗尽仍正确终止、已提交文件仍可交付，旧历史和普通问答不损坏；三档及继承、跨线程隔离、新 Run 冻结、正在运行不改额度、配置持久化、非法值拒绝，设置与 Composer 真实交互。旧 deadline 专项应替换为新行为回归，非简单删测试。保留 SMOKE-01~06 未关闭。
+
+本轮只有调研、基线测试及产品决策记录；未改变生产代码、数据库、Mobile、审批或当前真人验收配置，未授权合并发布。数值与迁移方式仍为建议，待施工契约落实。
 
 ## 1. 先说结论
 
