@@ -80,7 +80,7 @@ P0/P1 表达本次技术调查建议的施工顺序，不是 GitHub Issue Field�
 | G06 | P1 | `capability-projection.ts` / governance.allowed / native search wrapper / runtime readiness 多处投影与检查；本次 3 次搜索分别为写入/Terminal/Browser | 区分注册、可发现、就绪、授权；评估核心初始工具、用户选择与低频 MCP deferred；避免同质选择和重复发现成本 |
 | G07 | P1 | `invocation.ts:78–100` 生成 Evidence、包装 Evidence ref；`llm-content.ts` 常态返回截断计数和 JSON；governance 再构建 details | 唯一执行事实、明确三通道；保留正文、退出码、实际错误、资源 ID、必要截断和可继续读取提示；内部追踪统计归宿主/UI，不要求模型阅读行政报表 |
 | G08 | P1 | `agent/workspace-artifact-registration.ts` 无现行生产调用者；`chat-transport.ts:218–222` 结算 Run/消息，未接通该登记 helper | 文件资源表达与交付（见 0.15）：原生 Presentation Section、可操作文件引用、Workbench 文件面板、系统定位/另存为；与任务结算解耦，不自动发布所有文件，不扩大写入/外传权限 |
-| G09 | P1 | `budget.ts:77–124` 绝对 deadline 在 native Signal sleep 时继续计时，到期 abort；本次审批等待期间耗尽墙钟时间 | 维护者已裁决取消全局时间预算，并改采 OMP 式独立软请求预算、临界提醒、收尾宽限与低耦合设计；A 已实施待验收（0.21）；维护者授权的旧预算卫生轮已实施（0.24），B 独立预算基础及 Pi 原生实验已实施（0.25），C 渐进收尾、D 线程档位待施工，最新合同见 0.23–0.25 |
+| G09 | P1 | `budget.ts:77–124` 绝对 deadline 在 native Signal sleep 时继续计时，到期 abort；本次审批等待期间耗尽墙钟时间 | 维护者已裁决取消全局时间预算，并改采 OMP 式独立软请求预算、临界提醒、收尾宽限与低耦合设计；A 已实施待验收（0.21）；维护者授权的旧预算卫生轮已实施（0.24），B 独立预算基础已实施（0.25），C 渐进收尾及正式入口恢复已实施（0.26），D 线程档位待施工，最新合同见 0.23–0.26 |
 
 ### 0.5 施工路线（建议，尚未执行）
 
@@ -331,9 +331,9 @@ Pi Durable 1.8.0 本机实际实现：Agent.tools 是已提供的模型工具，
 |---|---|---|
 | G09-A | 运行时去时间化与独立调用超时保护 | 470bc20a 已实施及回归，待验收；证据见 0.21 |
 | G09-H（插入卫生轮） | 清除旧共享预算与旧设置，保留原生事实及历史数据；依赖 A | 已实施，过渡期正式 Agent 准入关闭，证据见 0.24 |
-| G09-B | 独立预算与低耦合策略基础；依赖 A/H | 已实施并完成隔离验证（0.25），待验收；正式准入仍关闭 |
-| G09-C | 软预算提示、原生收尾宽限与独立终止；依赖 B | 下一张，待施工 |
-| G09-D | 线程级执行强度产品化；依赖 C | 待施工，复用 0.22 的配置/UI 调研 |
+| G09-B | 独立预算与低耦合策略基础；依赖 A/H | 已实施并完成隔离验证（0.25），待验收；C 已接入 |
+| G09-C | 软预算提示、原生收尾宽限与独立终止；依赖 B | 已实施并回归（0.26），待验收 |
+| G09-D | 线程级执行强度产品化；依赖 C | 下一张，待施工，复用 0.22 的配置/UI 调研 |
 
 #### G09-B · 独立预算与策略解耦（第一轮）
 
@@ -375,6 +375,17 @@ Acceptance：三档、继承和重置真实持久化，跨线程/账号隔离，
 - **C 的关键实证与限制：** 实际 scheduler.js hooks.each 捕获并报告普通 hook 异常；另一个真实 Pi 测试证明 beforeRequest throw 后仍有模型 dispatch，不能用 throw/提示充当硬门。正常 native abortTask 实验成功，但 storage/commit/hook 失败、配置丢失或缺少 extension 的 fail-closed dispatch 保障尚未实现；C 必须先验证可依赖的请求边界，必要时使用仅限 generation 的最薄传输准入适配（不得恢复全局 wrapper/工具耦合）或要求上游正式阻断能力。beforeRequest 的 messages 替换仅影响本次请求：system marker 确实进入 fixture 模型输入且未污染持久化用户消息。真实 afterTools hook 用原生 configure(modelTools:[]) 修改下一轮 native agent loadout 后，模型故意请求 unoffered tool，Pi 真实拒绝，副作用只发生在正常阶段，之后正常回答；未实现 C 的完整提示、强制报告或收尾持久化合同。注意 generation.js startToolRound 使用原始 view.messages 计算 offered，单靠 beforeRequest 改工具定义/provider payload 不足以建立真实工具权限。maxTurns=1 实验在第一工具轮后原生 turn_limit，未获得报告请求；maxTurns=null 保留原生循环，报告试验三次请求完成。C 需消除/校准旧 256 工具轮上限及其冻结 manifest 语义，不用 maxTurns 代替独立请求次数。
 - **资源边界与历史：** 现有 createDurableDelegation 的 Child eligibility 去掉 delegate_task，故禁止递归派工；Main/Child 仍使用 sequential toolExecution，未发现独立总 Child 数上限，Main 可连续派发多个 Child，独立预算绝非整体成本上限。不擅自加新的全局额度。H 的旧未终止共享预算 Run 不允许直接用新策略恢复；旧终态只读保留。建议 C 对新 Run 使用明确策略版本快照，旧活跃 Run 保持拒绝执行、待专门裁决其安全终止/迁移；本轮未授权修改旧 Run 或数据。新绑定 API 拒绝已 admission 的同 requestId 补建新预算，测试已验证旧缺失 Doc 的事务失败不生成空预算。
 - **证据：** 17 项纯策略单测、4 项真实 Pi SQLite 隔离测试均通过（21/21，g09b-native-2.log）；其中报告收窄与 maxTurns 两种实验、异常 hook 语义及独立 Child 重开/重试均在内。pnpm check 退出 0（g09b-check.log）。未执行真人外网模型、进程 SIGKILL、并行 Child、存储故障/缺失 hook 的 dispatch fence、完整正式 Host/Windows/打包；原 H 的四项路由预期阻断不宣称消除。C 未施工，不能开放 Agent 正式入口。下一张 G09-C 必须复用本轮纯策略和原生 adapter，先解决上述硬边界后完成真实提示/报告/宽限/独立终止与成果交付，并复跑 H 留下的正式路由测试。日志位于 .test-artifact/tool-governance/。未修改 Mobile、SMOKE-01~06、未合并、未发布。
+
+### 0.26 G09-C 渐进式独立预算正式接入（2026-12-10，已实施待验收）
+
+基线 078937d4；维护者授权 C。沿用 B 的纯策略与独立 native Doc。新增薄 runtime extension/dispatch 边界及 Host 冻结配置模块；candidate/delegation/transport 只负责接入、绑定、结算和真实成果投影。没有修改既有 governance.ts、approval-gate.ts、工具权限规则、Mobile、Provider 实现；不恢复旧 budget.ts、共享 ledger、Run timer 或第二执行循环。
+
+- **临时校准与冻结：** 技术负责人采用 OMP 参考 200/300/5 作为本轮固定 Host v1 策略，Main 与每名 Child 各自拥有独立额度；非维护者已确认最终档位。startDurableChat 原 Run 创建事务冻结 requestBudget:{version:1,policy}；恢复只读原快照、校验 native Doc 与 extension 身份，不能改档重置。实际正式入口不再使用 maxTurns:256，而使用 native maxTurns:null，避免另一工具轮次限制抢先截断报告；隔离的旧验证入口仍允许显式有界 maxTurns，不是生产 fallback。旧无新版本快照的未终止 Run 明确 409 AGENT_BUDGET_CONTRACT_RETIRED，保持原数据和线程 ownership，不自动恢复、迁移、取消或释放；已终止历史及文件可读。旧活跃 Run 的清理需维护者另行裁决。
+- **低耦合与可靠请求边界：** request-budget-runtime.ts 为 Session 局部独立 extension，通过原生 GenerationTask/ToolTask hooks 调用 B adapter；Child 期望绑定由 native ownerTask/root 与冻结 Host policy 推导，不自信任 Doc。beforeRequest 经原生事务准入后，只有成功准备本次上下文才给 native invocation AbortSignal 单次发送许可，streamSimple 消费该许可；缺失 extension、Doc、事务或提示准备失败无许可，绝不调用 Provider。Pi 1.8.0 会吞普通 hook 异常，故保留这一薄 dispatch 适配，而非旧全局预算系统；无准入的 compaction/deferred/其它模型操作不允许旁路。实际 Native fault/abort 负责结算。仅计算 native generation attempt admission，不宣称精确计费或 SDK 内部每次 HTTP 重试；准备阶段调用仍不在此 ledger。
+- **渐进收尾：** soft 后每个实际新准入请求注入本次 system notice（不追加持久化用户指令，提示不累积），包含进入 report 前的真实剩余次数；report 后为整理成果保留有限请求，native configure(modelTools:[]) 收窄下一次工具 loadout，当前准备好的消息增加 toolsRemoved delta。由于 Pi startToolRound 采用原始 context 的 offered 事实，独立预算 ToolTask hook 对报告阶段新工具请求明确 block，防止模型伪造调用；不改变正常/提醒阶段审批，已获准的前一轮工具仍可执行。宽限耗尽的下一次准入被拒时才在 Conversation Doc 持久化 exhausted，调用当前 generation 的 native abortTask，等待原生 abort signal 而非 join 自己；自然完成最后一次允许请求仍是 answered。用户取消整体优先于耗尽；预算终止不跨 Conversation，不新建任务调度或工具分类。
+- **成果交付：** Child 耗尽以 incomplete/uncertain 和 budget_exhausted 事实返回实际已提交的局部 assistant 文本、成功工具证据及失败提示；不伪造完成，不连带停止 Main；Main 耗尽发原既有 budget_exhausted 公共终态并保存 blocked Run，历史已提交文本/文件引用仍可回放访问。现有 scope 与 output limit、未确认副作用、原生 UsageDoc 语义保留。现有串行派工、Child 无递归派工不变；无整体 Child 数或整体计费上限承诺。
+- **实证：** 首轮联合 8 文件159/159，四项 H 故意阻断的正式 workspace/model/image/local+paired+cloud 路由恢复。新增正式 candidate 小额度实测：Main 3 请求；Child A 3 请求，第二请求审批等待跨 SQLite close/reopen，批准原写入，报告阶段伪造 edit 被拒，第四请求未发送，返回 partial finding 与 read/edit 真实证据；Main 再派 Child B 2 次，正常最终回答；每 Conversation Doc 独立计数。Main 最后宽限请求正常回答不标耗尽；另一个真实 Host recover/transport+SQLite 文件测试，批准正常 edit 后报告写入被拒，3 次模型调用、blocked/budget_exhausted SSE 及终态 replay，原文件引用跨 DB 重开可读且内容只含获准的 APPROVED。真实 Pi 缺 extension/Doc 两个测试均零 provider dispatch、native unanswered、无遗留任务；首次边界测试 3/5，通过实际恢复后的审批可见轮询及等待异步 native fault report 修复两个时序断言，第二轮5/5。最终联合 8 文件164/164，pnpm check 退出0，git diff --check 通过。测试日志 .test-artifact/tool-governance/g09c-{regression,boundary,boundary-2,regression-final,check}.log。
+- **未验证边界：** 实验使用真实 Pi runtime、隔离 SQLite、确定性 faux 模型，以及已有正式路由 loopback OpenAI 兼容 HTTP；未用实际外部付费模型抵达 200/300/305、未真实模拟物理存储故障/进程 SIGKILL、未实际 Electron/Windows/打包验收。缺失 extension/Doc 的 fail-closed 实证不等于所有故障矩阵已经证明。G09-D 负责产品档位、默认与线程覆盖，以及原账号数值迁移裁决，不扩大远程权限。SMOKE-01~06 不自动收口，尤其旧 Run 安全处置和实际返工行为仍待处理。本轮未合并、未发布、未重启真人现场。
 
 ## 1. 先说结论
 

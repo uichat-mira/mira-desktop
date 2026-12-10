@@ -30,7 +30,7 @@ import {
   prepareEventStreamReply,
 } from "./stream-protocol.js";
 import { executeDefaultChatToolLoop } from "./chat-tool-loop.js";
-import { assertDurableBudgetReady, hasActiveDurableChat, startDurableChat } from "@/agent/durable-runtime/chat-transport";
+import { hasActiveDurableChat, startDurableChat } from "@/agent/durable-runtime/chat-transport";
 import { assertDurableHostRuntime } from "@/agent/runtime-selection";
 import {
   getFallbackThreadTitle,
@@ -420,7 +420,6 @@ export const registerProxyProviderChatRoutes = async (
         if(agentEnabled&&(!thread||!authUser||!threadId))
           throw badRequest("Durable Agent chat requires an authenticated owned thread");
         if(threadId&&authUser&&hasActiveDurableChat(threadId,authUser.id))throw badRequest("An unsettled Durable run owns this thread; resolve the existing run before sending a new turn");
-        if(agentEnabled)assertDurableBudgetReady();
         if(agentEnabled&&!appendRequest&&!request.body.clientRequestId?.trim())
           throw badRequest("Durable Desktop chat requires a stable clientRequestId for this send");
         if (agentEnabled && typeof threadId === "string" && authUser) {

@@ -2,14 +2,15 @@ import { defineDoc, GenerationTask, type ConversationId, type Harness, type Hook
 import type { Context } from "@earendil-works/chord/context";
 import { requestBudgetDecision, validateRequestBudget, type RequestBudgetPolicy } from "../request-budget/policy";
 
-type Binding = {
+export type RequestBudgetBinding = {
   runId: string;
   requestId: string;
   policy: RequestBudgetPolicy;
 };
 type RequestBudgetState = {
-  binding: Binding | null;
+  binding: RequestBudgetBinding | null;
   admissions: Record<string, true>;
+  exhausted?: true;
 };
 
 // One native latest-only document per Conversation. Forks never inherit a
@@ -24,7 +25,7 @@ export const ConversationRequestBudgetDoc = defineDoc<RequestBudgetState>({
   checkpointWhen: () => true,
 });
 
-function sameBinding(a: Binding, b: Binding): boolean {
+export function sameRequestBudgetBinding(a: RequestBudgetBinding, b: RequestBudgetBinding): boolean {
   return a.runId === b.runId && a.requestId === b.requestId &&
     a.policy.softRequests === b.policy.softRequests &&
     a.policy.reportAt === b.policy.reportAt &&
@@ -33,12 +34,12 @@ function sameBinding(a: Binding, b: Binding): boolean {
 
 /** Freeze before native submission; idempotent only for the same binding.
  * A missing/changed binding is an error, never a fresh quota on resume. */
-export async function bindConversationRequestBudget(tx: Tx, conversationId: ConversationId, binding: Binding) {
+export async function bindConversationRequestBudget(tx: Tx, conversationId: ConversationId, binding: RequestBudgetBinding) {
   validateRequestBudget(binding.policy);
   if (!binding.runId.trim() || !binding.requestId.trim()) throw Error("Invalid request budget owner.");
   const doc = await tx.doc(ConversationRequestBudgetDoc, conversationId);
   if (doc.binding) {
-    if (!sameBinding(doc.binding, binding)) throw Error("Conversation request budget binding changed.");
+    if (!sameRequestBudgetBinding(doc.binding, binding)) throw Error("Conversation request budget binding changed.");
     return;
   }
   if (await tx.submissionByRequest(conversationId, binding.requestId))
@@ -58,7 +59,7 @@ export async function admitConversationRequest(
   harness: Harness,
   api: Pick<HookApi, "conversationId" | "taskId">,
   context: Context,
-  binding: Binding,
+  binding: RequestBudgetBinding,
 ) {
   return harness.commit(async tx => {
     const task = await tx.task(api.taskId);
@@ -71,7 +72,7 @@ export async function admitConversationRequest(
     if (checkpoint.phase !== "request" || !Number.isSafeInteger(checkpoint.attempt) || checkpoint.attempt! < 1)
       throw Error("Request budget requires a native request attempt.");
     const doc = await tx.doc(ConversationRequestBudgetDoc, api.conversationId);
-    if (!doc.binding || !sameBinding(doc.binding, binding))
+    if (!doc.binding || !sameRequestBudgetBinding(doc.binding, binding))
       throw Error("Conversation request budget binding missing or changed.");
     const original = await tx.submissionByRequest(api.conversationId, binding.requestId);
     if (original?.status !== "placed")
@@ -79,7 +80,10 @@ export async function admitConversationRequest(
     const key = api.taskId + ":" + checkpoint.attempt;
     const decision = requestBudgetDecision(doc.binding.policy, Object.keys(doc.admissions).length);
     if (doc.admissions[key]) return { kind: "duplicate" as const, decision, key };
-    if (decision.phase === "exhausted") return { kind: "exhausted" as const, decision, key };
+    if (decision.phase === "exhausted") {
+      doc.exhausted = true;
+      return { kind: "exhausted" as const, decision, key };
+    }
     doc.admissions[key] = true;
     return { kind: "admitted" as const, decision, key };
   }, context);

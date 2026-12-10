@@ -432,6 +432,7 @@ export interface AgentRunRuntimeInput {
   workspaceRoot?: string | null;
   requestedToolGroupIds?: string[];
   durableCandidate?: true;
+  requestBudget?: { version: 1; policy: import("./request-budget/policy").RequestBudgetPolicy };
   // Historical data only, retained for existing stored Run records.
   knowledgeBaseId?: string | null;
   intentConfig?: unknown;

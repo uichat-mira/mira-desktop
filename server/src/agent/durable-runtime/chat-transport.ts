@@ -13,6 +13,7 @@ import { threadService } from "@/services/thread.service";
 import { resolveAppDataStorageRoot } from "@/utils/app-data-storage-root";
 import { agentRunStore } from "../run-store";
 import { startAgentRunControlLease, finishAgentRunControl, cancelAgentRunExecution } from "../run-control";
+import { HOST_REQUEST_BUDGET, frozenRequestBudget } from "../request-budget/host-policy";
 import { createAgentGoal } from "../run-goal";
 import type { AgentRun, AgentRunRuntimeInput } from "../types";
 import type { openConfiguredDurableApprovalMain } from "./candidate";
@@ -143,16 +144,8 @@ export function hasActiveDurableChat(threadId:string,userId:number){
 const owner=(run:AgentRun,userId:number)=>{
   if(run.userId!==userId||!isDurableChatRun(run))throw notFound("Agent run not found");
 };
-// G09 hygiene checkpoint: the retired shared budget has no execution
-// authority. Reopen Host admission only when G09-B/C provide the verified
-// replacement; do not resume old active Runs under a different contract.
-export function assertDurableBudgetReady(): never {
-  throw createRouteError({statusCode:503,code:"AGENT_BUDGET_TRANSITION",message:"Agent execution is unavailable during the budget replacement."});
-}
-// The existing native tool-round cap remains independent of any request
-// budget. Used by the explicit native test/verification opener.
-function nativeOptions() {
-  return {storageRoot:path.join(resolveAppDataStorageRoot(),"durable-chat-candidate"),maxTurns:256,child:true,skills:true};
+function nativeOptions(run:AgentRun) {
+  return {storageRoot:path.join(resolveAppDataStorageRoot(),"durable-chat-candidate"),maxTurns:null,requestBudget:frozenRequestBudget(run.runtimeInput?.requestBudget),child:true,skills:true};
 }
 export function startDurableChat(input:{
   threadId:string;userId:number;assistantMessageId:string;parentId:string;
@@ -160,7 +153,6 @@ export function startDurableChat(input:{
   persistParent?:()=>void;
 },open?:typeof openConfiguredDurableApprovalMain,localBrowserToken?:string){
   assertDurableHostRuntime();
-  if(!open)assertDurableBudgetReady();
   // The application binding is one SQLite transaction, not a second
   // execution ledger. No native driver can start before it commits.
   const {run,projection}=getSqlite().transaction(()=>{
@@ -174,7 +166,7 @@ export function startDurableChat(input:{
     if(input.persistParent)input.persistParent();
     const parent=threadService.getMessageById(input.parentId,input.userId);
     if(!parent||parent.threadId!==input.threadId||parent.role!=="user")throw badRequest("Durable chat requires its original user message");
-    const runtimeInput:AgentRunRuntimeInput={...input.runtimeInput,durableCandidate:true};
+    const runtimeInput:AgentRunRuntimeInput={...input.runtimeInput,durableCandidate:true,requestBudget:HOST_REQUEST_BUDGET};
     const created=agentRunRepository.create({threadId:input.threadId,userId:input.userId,assistantMessageId:input.assistantMessageId,
       assistantParentId:input.parentId,goal:createAgentGoal(input.goalText),runtimeInput});
     const run=agentRunRepository.update(created.id,{status:"running"});
@@ -200,7 +192,7 @@ function driveDurableChat(run:AgentRun,phase:"start"|"resume",open?:typeof openC
     state.refreshBrowserAuthority=refresh;
     try{
 
-    const openNative=open??assertDurableBudgetReady();
+    const openNative=open??(await import("./candidate")).openConfiguredDurableApprovalMain;
     const onPublicEvent=(frame:DurablePublicFrame)=>{
       projection.accept(frame);
       if(frame.kind==="commit"&&frame.operations.some(o=>o.op==="upsert"&&o.item.kind==="tool")){
@@ -210,12 +202,12 @@ function driveDurableChat(run:AgentRun,phase:"start"|"resume",open?:typeof openC
       }
     };
     state.handle=await openNative({...run.runtimeInput!,runId:run.id,goal:run.goal,userId:run.userId,threadId:run.threadId,runControlLeaseId:lease.leaseId},
-      {...nativeOptions(),approval:phase,onPublicEvent});
+      {...nativeOptions(run),approval:phase,onPublicEvent});
     if(state.cancelled)await state.handle.cancel();
     admitted();
       const result=await state.handle!.wait();
       projection.assertTerminal();
-      const status=result.status==="answered"?"completed":result.status==="cancelled"?"cancelled":result.status==="blocked"?"blocked":"failed";
+      const status=result.status==="answered"?"completed":result.status==="cancelled"?"cancelled":result.status==="blocked"||result.status==="budget_exhausted"?"blocked":"failed";
       agentRunStore.complete(run.id,{status,...(projection.outcome?.reason?{terminalReason:projection.outcome.reason}:{})});
       projection.finish();
     }catch(error){
@@ -267,7 +259,9 @@ export async function recoverDurableChat(run:AgentRun,userId:number,open?:typeof
   const live=active.get(run.id);
   if(live){await live.ready;return attachDurableChat(agentRunStore.get(run.id)!,userId);}
   if(current.status!=="running")return attachDurableChat(current,userId);
-  if(!open)assertDurableBudgetReady();
+  try{frozenRequestBudget(current.runtimeInput?.requestBudget);}catch{
+    throw createRouteError({statusCode:409,code:"AGENT_BUDGET_CONTRACT_RETIRED",message:"Original Agent Run has no supported frozen request budget; it cannot be resumed under a new contract."});
+  }
   const message=current.assistantMessageId?threadService.getMessageById(current.assistantMessageId,userId):null;
   const meta=message?.metadata?.agent as {runtime?:string;runId?:string}|undefined;
   const lineage=message?.metadata?.lineage as {parentId?:string|null}|undefined;

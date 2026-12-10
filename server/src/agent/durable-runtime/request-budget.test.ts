@@ -293,3 +293,27 @@ test.each([1, null])("native maxTurns=%s and report tool restriction use distinc
     await session.close(); fs.rmSync(storageRoot, { recursive: true, force: true });
   }
 }, 10000);
+
+test.each(["missing-extension","missing-document"] as const)("C dispatch fails closed with %s",async(mode)=>{
+  const {createRequestBudgetRuntime}=await import("./request-budget-runtime");
+  const storageRoot=createTimestampedTestArtifactPath("g09c","dispatch-fence");
+  const provider=fauxProvider({provider:"g09c-fence"});
+  provider.setResponses([fauxAssistantMessage("Must not dispatch.")]);
+  const models=createModels();models.setProvider(provider.provider);
+  const budget=createRequestBudgetRuntime(runId,policy,models);
+  const registry=createRegistry();registry.install(budget.extension);
+  const reports:unknown[]=[];
+  const session=await openDurableCandidate({owner,storageRoot,models:budget.models,model:{provider:"g09c-fence",modelId:provider.getModel().id},registry,onReport:r=>reports.push(r)});
+  const root=session.conversation;
+  budget.attach(session.harness,root.id);
+  try{
+    await root.configure({extensions:mode==="missing-extension"?[]:[budget.extension],maxTurns:null,compaction:{enabled:false}},ctx);
+    if(mode==="missing-extension")await root.commit(tx=>budget.bind(tx,root.id,runId),ctx);
+    const submission=await root.submit({type:"input",requestId:runId,content:"Fixture"},ctx);
+    const outcome=await submission.wait(ctx);
+    expect(outcome.status).toBe("unanswered");expect(provider.state.callCount).toBe(0);
+    await root.waitForIdle(ctx);
+    await vi.waitFor(()=>expect(reports.length).toBeGreaterThan(0));
+    expect((await session.harness.inspect(ctx)).tasks).toEqual([]);
+  }finally{await session.close();fs.rmSync(storageRoot,{recursive:true,force:true});}
+},10000);

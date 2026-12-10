@@ -2,6 +2,9 @@ import type { Models } from "pi-ai-durable";
 import { createRegistry, section, type ModelRef } from "@earendil-works/pi-durable";
 import { discoverNativeSkills, verifySkillReads } from "./skill";
 import { readSkillDirectiveFromRequestContext } from "@/skills/flow/context";
+import { createRequestBudgetRuntime } from "./request-budget-runtime";
+import { frozenRequestBudget } from "../request-budget/host-policy";
+import type { RequestBudgetPolicy } from "../request-budget/policy";
 import { nativeRunAccounting } from "./accounting";
 import { openPublicEvents, type DurablePublicSink } from "./public-events";
 import { createDurableDelegation } from "./delegation";
@@ -23,7 +26,8 @@ import type { JsonValue } from "@earendil-works/chord/json";
 type Binding = ReturnType<typeof resolveDurableMainModel>;
 type CandidateOptions = {
   storageRoot: string;
-  maxTurns: number;
+  maxTurns: number | null;
+  requestBudget?: RequestBudgetPolicy;
   approval?: "start" | "resume";
   child?: boolean;
   skills?: boolean;
@@ -55,7 +59,15 @@ export async function openPreparedDurableMain(
       ("policyDecision" in input && Boolean(input.policyDecision))) {
     throw new Error("Durable candidate requires a fresh, owned running AgentRun without an approval boundary.");
   }
-  if (!Number.isSafeInteger(options.maxTurns) || options.maxTurns < 1) throw new Error("Invalid candidate turn bound.");
+  // The formal Host always freezes the policy on AgentRun admission. An
+  // explicit bounded verification candidate may have no such snapshot.
+  const frozen = run.runtimeInput.requestBudget === undefined ? undefined : frozenRequestBudget(run.runtimeInput.requestBudget);
+  if (Boolean(frozen) !== Boolean(options.requestBudget) ||
+      (frozen && (frozen.softRequests !== options.requestBudget!.softRequests ||
+        frozen.reportAt !== options.requestBudget!.reportAt || frozen.graceRequests !== options.requestBudget!.graceRequests)))
+    throw Error("Candidate request budget does not match the frozen Run.");
+  if (frozen ? options.maxTurns !== null : (!Number.isSafeInteger(options.maxTurns) || options.maxTurns! < 1))
+    throw Error("Invalid candidate turn bound.");
   // In the approval candidate the persisted AgentRun is the canonical request
   // owner, not caller-supplied workspace or messages on resume.
   if (options.approval) input = { ...run.runtimeInput, runId: run.id, userId: run.userId, threadId: run.threadId,
@@ -64,13 +76,16 @@ export async function openPreparedDurableMain(
   state.mainModelHint = binding.sourceModel.id;
   const projected = projectDurableContext(state, binding.sourceModel);
   const registry = createRegistry();
+  const budget = frozen ? createRequestBudgetRuntime(input.runId, frozen, binding.models) : undefined;
+  if (budget) registry.install(budget.extension);
   const session = await openDurableCandidate({
     storageRoot: options.storageRoot,
     owner: { userId: input.userId, runId: input.runId },
-    model: binding.model, models: binding.models, registry,
+    model: binding.model, models: budget?.models ?? binding.models, registry,
     settings: { toolExecution: "sequential" },
   });
   const { conversation, context: ctx } = session;
+  budget?.attach(session.harness, conversation.id);
   let activeGovernance:ReturnType<typeof createDurableGovernance>|undefined;
   let submission: Awaited<ReturnType<typeof conversation.submit>>;
   const scopeKind = "mira.main.approval-scope.v2";
@@ -103,6 +118,7 @@ export async function openPreparedDurableMain(
       ? await conversation.commit(tx => tx.submissionByRequest(conversation.id, input.runId), ctx)
       : undefined;
     if (options.approval === "resume" && !original) throw new DurableNotAdmittedError();
+    if (options.approval === "resume" && budget) await budget.verify(conversation.id, ctx);
     if (options.approval === "start" && signal.aborted) throw new Error("Run cancelled before admission.");
     const entries = (await conversation.context(ctx)).entries;
     // A terminal native receipt needs no capability or Skill reconstruction
@@ -115,7 +131,7 @@ export async function openPreparedDurableMain(
       // Verify the immutable owner/request and native original submission
       // before cleanup. Do not prepare capabilities or install executable
       // extensions for an already stopped task.
-      const manifest=entries.find(e=>e.kind===scopeKind)?.data as {requestHash?:string;maxTurns?:number;childModelHash?:string;skills?:boolean}|undefined;
+      const manifest=entries.find(e=>e.kind===scopeKind)?.data as {requestHash?:string;maxTurns?:number|null;childModelHash?:string;skills?:boolean}|undefined;
       if(!manifest||manifest.requestHash!==requestHash||manifest.maxTurns!==options.maxTurns||
         manifest.childModelHash!==(options.child?createInvocationInputHash(binding.childModel!):undefined)||
         Boolean(manifest.skills)!==Boolean(options.skills))throw Error("Durable approval scope or request binding mismatch.");
@@ -142,7 +158,7 @@ export async function openPreparedDurableMain(
       let fingerprints:Record<string,string>|undefined;
       if(options.approval==="resume"){
         const manifest=entries.find(e=>e.kind===scopeKind)?.data as unknown as
-          {requestHash:string;maxTurns:number;eligible:string[];offered:string[];visible:string[];fingerprints:Record<string,string>;childModelHash?:string;skills?:boolean;skillHash?:string}|undefined;
+          {requestHash:string;maxTurns:number|null;eligible:string[];offered:string[];visible:string[];fingerprints:Record<string,string>;childModelHash?:string;skills?:boolean;skillHash?:string}|undefined;
         if(!manifest||manifest.requestHash!==requestHash||manifest.maxTurns!==options.maxTurns||
           manifest.childModelHash!==(options.child?createInvocationInputHash(binding.childModel!):undefined)||
           Boolean(manifest.skills)!==Boolean(options.skills)||manifest.skillHash!==catalog?.hash||!manifest.fingerprints)
@@ -157,7 +173,7 @@ export async function openPreparedDurableMain(
         state.toolExposure={...view,eligibleTools:eligible,exposedTools:originalOffered.filter(id=>eligible.includes(id)),toolMeta:meta};
       }
       const delegation=options.child&&binding.childModel?createDurableDelegation({
-        parent:state,registry,model:binding.childModel,maxTurns:options.maxTurns,durableApproval:Boolean(options.approval),catalog,
+        parent:state,registry,model:binding.childModel,maxTurns:options.maxTurns,durableApproval:Boolean(options.approval),catalog,budget,
         parentAllows:id=>activeGovernance?.allowed(id)===true,
         parentVision:binding.sourceModel.input.includes("image"),
         childVision:binding.models.getModel(binding.childModel.provider,binding.childModel.modelId)?.input.includes("image")===true,
@@ -176,7 +192,7 @@ export async function openPreparedDurableMain(
     if (entries.length) throw new Error("Cannot start an existing Durable submission.");
     await attachPublicEvents();
     await conversation.configure({
-      extensions: [governance.extension],
+      extensions: [...(budget ? [budget.extension] : []), governance.extension],
       instructions: projected.systemPrompt,
       maxTurns: options.maxTurns,
       compaction: { enabled: false },
@@ -195,6 +211,7 @@ export async function openPreparedDurableMain(
       if (message.role !== "assistant" && message.role !== "user") throw new Error("Unsupported historical role.");
       await (await conversation.submit({ type: "write", entry: { kind: "mira.history", model: [message] } }, ctx)).wait(ctx);
     }
+    if (budget) await conversation.commit(tx => budget.bind(tx, conversation.id, input.runId), ctx);
     if (signal.aborted) throw new Error("Run cancelled.");
     submission = await conversation.submit({ type: "input", requestId: input.runId, content: projected.prompt, whenBusy: "reject" }, ctx);
     }
@@ -210,8 +227,9 @@ export async function openPreparedDurableMain(
     const {text: answer, outputLimited} = readNativeAnswer(answerEntry);
     const accounting=await nativeRunAccounting(session.harness,ctx);
     const uncertain=entries.some(isUncertainToolResult)||accounting.effectsUncertain;
-    const wasCancelled=settlement.status==="unanswered"&&(settlement.reason==="aborted"||signal.aborted||cancelled||recoverCancelled);
-    const status = wasCancelled ? "cancelled" as const : uncertain ? "blocked" as const :
+    const exhausted=budget ? await budget.exhausted(conversation.id,ctx) : false;
+    const wasCancelled=settlement.status==="unanswered"&&(signal.aborted||cancelled||recoverCancelled||(!exhausted&&settlement.reason==="aborted"));
+    const status = wasCancelled ? "cancelled" as const : exhausted ? "budget_exhausted" as const : uncertain ? "blocked" as const :
       settlement.status === "done" && !outputLimited && answer.trim() ? "answered" as const : "unanswered" as const;
     const reason = status === "unanswered" && outputLimited ? "output_limit" as const : undefined;
     const outcome = {
@@ -266,5 +284,7 @@ export async function runPreparedDurableMain(
 }
 
 export function openConfiguredDurableApprovalMain(input:DurableHostRequest, options:CandidateOptions & {approval:"start"|"resume"}) {
-  return openPreparedDurableMain(input,options,resolveDurableMainModel(options.child,agentRunStore.get(input.runId)?.runtimeInput?.params),prepareDurableContext);
+  const runtimeInput=agentRunStore.get(input.runId)?.runtimeInput;
+  const requestBudget=frozenRequestBudget(runtimeInput?.requestBudget);
+  return openPreparedDurableMain(input,{...options,maxTurns:null,requestBudget},resolveDurableMainModel(options.child,runtimeInput?.params),prepareDurableContext);
 }
