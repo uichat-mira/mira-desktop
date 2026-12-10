@@ -299,6 +299,22 @@ Pi Durable 1.8.0 本机实际实现：Agent.tools 是已提供的模型工具，
 - **验收证据：** 真实 Pi Runtime + SQLite，等待超过旧 deadline 的现行/历史停泊用例均继续原审批、保留 2 次已有 admissions，批准后总计 4 次请求并正常回答；旧已提交 deadline stop 仍 budget_exhausted，既无新增模型请求亦无写入。历史 runtimeInput 和 native scope hash 不变、账号变更不影响原 Run、取消/次数耗尽、G08 已提交文件引用、权限与持久化回归保留。真实 Pi AI loopback HTTP：持续流 675ms 左右超过 500ms idle 限制仍回答；卡住的响应体在 500ms 读空闲后报错并关闭连接；原直连、Ollama、SOCKS5 增量流及禁止直连 fallback、模型身份绑定回归通过。首次联合测试 Terminal 9 失败/3 unhandled errors，根因为旧测试 mock 遗漏已存在的 terminalSessionBelongsToThread；补齐真实函数而不是放行 mock，并新增跨线程拒绝且未写入验证，未改 Terminal 生产代码。复跑 9 文件 154 通过、5 既有平台跳过，0 失败；设置页 3/3；pnpm check 退出 0，后续 Terminal 夹具仅测试改动，另行 server typecheck。日志 .test-artifact/tool-governance/g09a-{regression,model,ui,check,final-regression,terminal,final-regression-2,typecheck-final}.log。
 - **验证边界：** 没有真实外部模型消耗、未复现实际 OS 休眠/挂起，未验证 Windows 专属用例或 Electron 真人升级/配置迁移；保留 SMOKE-03 的真实宿主原因调查、SMOKE-01/02/04/05/06 及 B。不执行数据清除、合并、推送、发布。当前实施结果待维护者验收，不将测试通过当作 G09 收卡。
 
+### 0.22 G09-B 线程执行强度实施调研（2026-12-10，待施工裁决）
+
+基线 470bc20a；依据维护者 §0.20 已确认的高中低、线程级、无 Run 时间预算方向。本节为调查及建议施工合同，不代表 A 已验收收口、B 已施工或维护者已确认具体档位数值、迁移或界面。
+
+**Desktop 真实链路：**
+- server/src/db/schema.ts threads、thread.db.ts 建表与 ensureThreadAgentEnabledColumn、thread.repository.ts listWithMessageStats 手动 select、thread.service.ts CreateThreadInput/createThread/updateThread/toThreadResponse/toThreadResponseFromStats、routes/thread/{types,schemas,threads.routes}.ts 已有线程级设置持久化与 owner 校验；增加 nullable agentExecutionStrength override（low/medium/high/null，null 继承）即可，不建线程设置表。须覆盖新建库、存量增列、旧表重建顺序及列表/详情/创建/更新投影，不漏手动 select。不要将继承解析值反写为 override。
+- agent-budget.repository.ts / agent-budget-settings API 为 Host 本地账号设置，现仅 maxRequests；唯一生产 Run 读取点在 chat-transport.ts startDurableChat 的 SQLite immediate 事务。建议将存量账号自由数值设置一次性转换为档位、以一张后端映射表解析请求上限，在同一 Run 创建事务中读取归属线程及账号默认并冻结 maxRequests。新档位 API 仅接受 enum，不允许任意请求数；历史 nativeOptions 校验冻结数值须与新档位输入校验分开（既有 1–256 任意历史数值仍合法，不要求属于三档）。保持原 runtimeInput 哈希、Session Doc、admissions、取消、恢复、原生 maxTurns 常量不变，不另建执行器。
+- Desktop shared/api/thread.ts、chat/core/protocol.ts normalizeThreadSummary/createThread/updateThread、runtime.tsx 的 ChatThreadDraftState/refs/resetDraft、runtimePolicies.ts createDesktopThreadCreationPolicy 已有 Welcome draft 和持久化 metadata 入口。扩展这些既有合同；Welcome 选择仅更新 draft，首次创建线程时原子提交 override，不提前创建空 Thread；切换线程取其自己的 override，默认实时继承，新建草稿重置为继承。选档 PATCH 只发送变更字段，不将陈旧全量 metadata 意外写回；处理异步保存失败、切换线程与首次发送竞态，等待保存成功后才允许新 Run 使用新值。运行中额度不变；重新生成/编辑产生的新 Run 按届时配置冻结。普通问答分支及现有 agentEnabled 语义不改。
+- UChatThreadSlots.ts 提供 ComposerTools 扩展，UChatAgentControls.tsx 在现行 Agent 开关后挂载 Extension，UChatThreadView.tsx 使用同一 Composer actions；已有 Radix DropdownMenu 支持 checked/selected、键盘与禁用。建议在 Desktop integration 用稳定组件/现有 context 读取当前线程和账号默认、显示紧凑强度下拉（默认、低、中、高，默认项显示当前继承档）；不把 Mira 产品档位写进通用 UChat core。保留 Agent 开关，非 Agent 不显示强度选择，不新增说明文字或独立弹窗。设置→智能体改为全局默认档位选择。无需新增依赖或计时、模型调用。
+
+**Mobile 对照已重新核查 dev：** src/chat/useComposerControls.ts 的 supportsStrength 明确要求 runtime.kind=local-provider、supportsAgent、四个 strength API；src/runtime/conversationRuntime.ts 明确四个 API 为 Local Provider；localProviderRuntime.ts getEffectiveAgentStrength 优先显式 session override，否则读取全局，set/reset 写回 sessionRepository；ChatComposer.tsx 已有 strength popup 与 followsGlobal props。Remote Host/Cloud Host 不是该档位的执行权威，当前并无消费 Desktop 强度的控制。Desktop remote-device-auth.service.ts 现允许 GET threads/detail、POST threads (messages:write)，未授权 PATCH threads/:id；Cloud grant/local authority 复用 getRequiredRemoteScope；agent-budget-settings 显式拒绝 Remote/Cloud。B 不扩大 scope、不使远端创建线程借新增字段绕过 Host 本地预算设置权限：Remote/Cloud 创建沿用 Host 默认，若显式携带新 override 应明确拒绝；既有合法请求继续工作。建议 Desktop B 仅完成本地控制，不修改 Mobile，不扩展 remote workspace page schema 或承诺手机可调整 Host 档位；如需以后展示 Host 有效强度，应由 Host 提供真实 projection，单列跨端合同，不能用 Mobile Local Provider 的五档映射冒充。
+
+**待裁决的数值和迁移：** 建议仍为 low=32 / medium=128 / high=256，中档默认。旧自由数值账号配置推荐映射为最近档位（相同距离取较低档；边界 80、192 归较低档）；但是此规则可能使旧的 1–31 次限额提高至 32，或使其他旧值上调/下调。纯三档无法无损表达所有旧值；需维护者裁决是否接受最近档迁移，或者统一恢复中档等明确方案，不偷偷保留不可编辑第四档或擅自清空旧值。未读取用户真人数据库，不判断实际存量账号分布。既有历史/活跃 Run 的冻结 maxRequests 不参加档位迁移。建议全局变更仅影响继承线程的后续 Run，不覆盖显式选择。
+
+**建议单卡实施验收：** 先做后端唯一映射、账号事务迁移/线程增列与 CRUD、owner/remote scope、Run 创建事务冻结的联合回归，再做设置页和现有 Composer slot、Welcome 首次发送、继承/重置/切换/保存失败、刷新持久化与最小 Electron 纵切；验证旧非档位数值的 Run 恢复、Main/Child 共享及耗尽、普通问答不进入预算；不新增 Model 请求，仅用真实 Pi Runtime 与确定性模型 fixture 证明执行合同，必要时受控真人复验。对旧账号的档位迁移、界面位置与具体数值尚未实施；本轮仅源码调查与文档记录，不跑生产模型、不修改 DB/生产代码、不修改 Mobile、不关卡、不合并。
+
 ## 1. 先说结论
 
 Mira 当前的 Tool 系统不是一张固定的“四类工具清单”，也不是由 Harness 猜测任务阶段后只给 Planner 几个工具。
