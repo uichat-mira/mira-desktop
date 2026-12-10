@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from "react";
-import { ChevronDown, ChevronRight, File, Folder, FolderOpen, RefreshCw } from "lucide-react";
+import { ChevronDown, ChevronRight, File, FileCode, FileImage, FileText, Folder, FolderOpen, RefreshCw, ExternalLink, PanelRight } from "lucide-react";
 import { useTranslation } from "react-i18next";
 import i18n from "@/shared/i18n";
 import { Button } from "@/shared/ui/Button";
@@ -96,6 +96,7 @@ function WorkspaceFilesBody({context,runtime,initial,threadId,visible}:{
   const [loading,setLoading]=useState(true);
   const [error,setError]=useState("");
   const [imageFailed,setImageFailed]=useState(false);
+  const [treeVisible,setTreeVisible]=useState(true);
   const initialExpansion=useRef(true);
   const ownerRef=useRef(context.owner);
   ownerRef.current=context.owner;
@@ -137,31 +138,42 @@ function WorkspaceFilesBody({context,runtime,initial,threadId,visible}:{
     setScope(undefined);setView(null);setRequest({});setExpanded(new Set(["."]));setRevision(value=>value+1);
   };
   return <div className="flex h-full min-h-0 flex-col bg-surface-primary">
-    <div className="flex shrink-0 items-center gap-2 border-b border-border/70 px-3 py-2 text-sm">
-      <FolderOpen className="h-4 w-4 shrink-0 text-icon-secondary"/>
-      <span className="min-w-0 flex-1 truncate font-medium">{t(source.reference?key+".originalWorkspace":key+".currentWorkspace")}</span>
-      <button className={fileActionClass} type="button" aria-label={t(key+".refresh")} title={t(key+".refresh")} onClick={refresh}><RefreshCw className="h-4 w-4"/></button>
+    <div className="flex h-10 shrink-0 items-center gap-1.5 border-b border-border px-3">
+      <span className="min-w-0 flex-1 truncate text-xs font-medium text-text-primary" title={selected}>{basename(selected)}</span>
+      <Button size="xs" variant="outline" disabled={!view||loading} aria-label={t(key+".open")} title={t(key+".open")} onClick={()=>view&&void runWorkspaceFileAction(view.target,"open")}>
+        <ExternalLink className="h-3.5 w-3.5"/>{t(key+".openShort")}
+      </Button>
+      <WorkspaceFileActions target={loading?undefined:view?.target} kind={view?.node.kind}/>
+      <span className="mx-1 h-4 w-px shrink-0 bg-border"/>
+      <button type="button" className={fileActionClass+(treeVisible?" bg-surface-secondary text-icon-primary":"")} aria-label={t(key+".toggleTree")} title={t(key+".toggleTree")} aria-pressed={treeVisible} onClick={()=>setTreeVisible(value=>!value)}>
+        <PanelRight className="h-4 w-4"/>
+      </button>
     </div>
-    {scope?<div className="min-h-24 max-h-[45%] shrink-0 overflow-auto border-b border-border/70 p-2">
-      <FileTreeRow node={{relativePath:".",kind:"directory"}} depth={0} source={source} scopeKey={scope} expanded={expanded} selected={selected} revision={revision} visible={visible} onSelect={select} onToggle={toggle}/>
-    </div>:null}
-    <div className="flex min-h-0 flex-1 flex-col overflow-hidden">
-      {loading?<Empty>{t(key+".loading")}</Empty>:error?<Empty>
-        <div role="alert" className="break-all text-danger-text">{error}</div>
-        {!source.reference&&<Button size="sm" onClick={reopenCurrent}>{t(key+".reopen")}</Button>}
-        <Button size="sm" variant="outline" onClick={refresh}>{t(key+".refresh")}</Button>
-      </Empty>:view?<>
-        <div className="flex shrink-0 items-center gap-2 border-b border-border/70 px-3 py-2">
-          <span className="min-w-0 flex-1 truncate text-xs text-text-secondary" title={view.node.relativePath}>{view.node.relativePath==="."?t(key+".root"):view.node.relativePath}</span>
-          <WorkspaceFileActions target={view.target} kind={view.node.kind}/>
+    <div className="flex min-h-0 flex-1 overflow-hidden">
+      <div data-workspace-file-preview className="flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden">
+        {loading?<Empty>{t(key+".loading")}</Empty>:error?<Empty>
+          <div role="alert" className="break-all text-danger-text">{error}</div>
+          {!source.reference&&<Button size="sm" onClick={reopenCurrent}>{t(key+".reopen")}</Button>}
+          <Button size="sm" variant="outline" onClick={refresh}>{t(key+".refresh")}</Button>
+        </Empty>:view?.node.kind==="file"?
+          view.preview?.kind==="image"&&!imageFailed?
+            <div className="flex min-h-0 flex-1 items-center justify-center overflow-hidden p-4">
+              <img className="block max-h-full max-w-full object-contain" src={view.preview.dataUrl} alt={basename(view.node.relativePath)} draggable={false} onError={()=>setImageFailed(true)}/>
+            </div>:
+          view.preview?.kind==="text"?
+            <div className="min-h-0 flex-1 overflow-auto p-4"><pre className="whitespace-pre-wrap break-words font-mono text-xs leading-5 text-text-primary">{view.preview.text}</pre></div>:
+            <Empty>{t(key+(imageFailed?".previewFailed":".unsupported"))}</Empty>:null}
+      </div>
+      {treeVisible&&scope?<div data-workspace-file-tree className="flex min-h-0 w-[clamp(120px,32%,240px)] shrink-0 flex-col border-l border-border">
+        <div className="flex h-9 shrink-0 items-center gap-1 border-b border-border/70 px-2">
+          <span className="min-w-0 flex-1 truncate text-xs text-text-secondary" title={t(source.reference?key+".originalWorkspace":key+".currentWorkspace")}>{t(source.reference?key+".originalWorkspace":key+".currentWorkspace")}</span>
+          <button className={fileActionClass} type="button" aria-label={t(key+".refresh")} title={t(key+".refresh")} onClick={refresh}><RefreshCw className="h-3.5 w-3.5"/></button>
+          <WorkspaceFileActions target={{source,scopeKey:scope,relativePath:"."}} kind="directory"/>
         </div>
-        <div className="min-h-0 flex-1 overflow-auto p-3">
-          {view.node.kind==="directory"?<Empty>{t(key+".selectFile")}</Empty>:
-           view.preview?.kind==="image"&&!imageFailed?<img className="mx-auto max-h-full max-w-full object-contain" src={view.preview.dataUrl} alt={basename(view.node.relativePath)} draggable={false} onError={()=>setImageFailed(true)}/>:
-           view.preview?.kind==="text"?<pre className="whitespace-pre-wrap break-words text-xs leading-5 text-text-primary">{view.preview.text}</pre>:
-           <Empty>{t(key+(imageFailed?".previewFailed":".unsupported"))}<Button size="sm" onClick={()=>void runWorkspaceFileAction(view.target,"open")}>{t(key+".open")}</Button></Empty>}
+        <div className="min-h-0 flex-1 overflow-auto p-2">
+          <FileTreeRow node={{relativePath:".",kind:"directory"}} depth={0} source={source} scopeKey={scope} expanded={expanded} selected={selected} revision={revision} visible={visible} onSelect={select} onToggle={toggle}/>
         </div>
-      </>:<Empty>{t(key+".selectFile")}</Empty>}
+      </div>:null}
     </div>
   </div>;
 }
@@ -175,7 +187,10 @@ function FileTreeRow(props:TreeProps){
   const [truncated,setTruncated]=useState(false);
   const [error,setError]=useState("");
   const isDirectory=node.kind==="directory";
-  const isExpanded=isDirectory&&expanded.has(node.relativePath);
+  const isRoot=node.relativePath===".";
+  const extension=node.relativePath.split(".").at(-1)?.toLowerCase();
+  const FileIcon=["svg","png","jpg","jpeg","gif","webp","bmp","ico"].includes(extension??"")?FileImage:["html","css","js","ts","tsx","jsx","json","xml","py","sh"].includes(extension??"")?FileCode:["txt","md","log","csv"].includes(extension??"")?FileText:File;
+  const isExpanded=isDirectory&&(isRoot||expanded.has(node.relativePath));
   const target={source,scopeKey,relativePath:node.relativePath};
   const rowRef=useRef<HTMLButtonElement>(null);
   useEffect(()=>{
@@ -191,21 +206,21 @@ function FileTreeRow(props:TreeProps){
     return()=>{stale=true;};
   },[source,scopeKey,node.relativePath,isExpanded,visible,revision]);
   return <div>
-    <div className={"group flex min-w-0 items-center rounded-ui-control "+(selected===node.relativePath?"bg-primary/10":"hover:bg-surface-secondary")}
+    {!isRoot&&<div className={"group flex min-w-0 items-center rounded-ui-control "+(selected===node.relativePath?"bg-surface-tertiary":"hover:bg-surface-secondary")}
       onContextMenu={event=>{event.preventDefault();setMenuOpen(true);}}>
       <button ref={rowRef} type="button" className="flex min-w-0 flex-1 items-center gap-1.5 py-1 text-left text-xs focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/20"
-        style={{paddingLeft:Math.min(depth,30)*12+4}} title={node.relativePath} aria-expanded={isDirectory?isExpanded:undefined}
+        style={{paddingLeft:Math.min(Math.max(0,depth-1),12)*12+4}} title={node.relativePath} aria-expanded={isDirectory?isExpanded:undefined}
         onClick={event=>{
           if((event.ctrlKey||event.metaKey)&&!isDirectory){void runWorkspaceFileAction(target,"saveAs");return;}
           if(isDirectory)onToggle(node.relativePath);
           onSelect(node);
         }}>
         {isDirectory?(isExpanded?<ChevronDown className="h-3.5 w-3.5 shrink-0"/>:<ChevronRight className="h-3.5 w-3.5 shrink-0"/>):<span className="w-3.5 shrink-0"/>}
-        {isDirectory?<Folder className="h-4 w-4 shrink-0 text-icon-secondary"/>:<File className="h-4 w-4 shrink-0 text-icon-secondary"/>}
+        {isDirectory?<Folder className="h-4 w-4 shrink-0 text-icon-secondary"/>:<FileIcon className="h-4 w-4 shrink-0 text-icon-secondary"/>}
         <span className="truncate">{basename(node.relativePath)}</span>
       </button>
-      <WorkspaceFileActions target={target} kind={node.kind} open={menuOpen} onOpenChange={setMenuOpen}/>
-    </div>
+      <div className="shrink-0 opacity-0 group-hover:opacity-100 group-focus-within:opacity-100 data-[open=true]:opacity-100" data-open={menuOpen}><WorkspaceFileActions target={target} kind={node.kind} open={menuOpen} onOpenChange={setMenuOpen}/></div>
+    </div>}
     {isExpanded?(error?<p role="alert" className="px-3 py-1 text-xs text-danger-text">{error}</p>:children===null?<p className="px-3 py-1 text-xs text-text-tertiary">{t(key+".loading")}</p>:<>
       {children.map(child=><FileTreeRow key={child.relativePath} {...props} node={child} depth={depth+1}/>)}
       {children.length===0&&<p className="px-3 py-1 text-xs text-text-tertiary">{t(key+".empty")}</p>}
