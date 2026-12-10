@@ -23,7 +23,7 @@ related:
 
 ## 0. 工具线治理：设计裁决与调查基线（2026-12-10）
 
-本节是 Desktop 能力/工具线治理的唯一设计与调查入口。以下明确区分 **已裁决原则、现行代码事实、待验证方案**。后续施工按实际代码和运行证据更新本页，不另建一份竞争性设计/调查文档；具体任务范围、验收与结项仍由对应 Issue 承担。AGT-088 #573 的旧引擎退役与本次治理专项不同，不混同验收。调查基线：dev `9cfbd2da`，Pi Durable 1.8.0，Mac 主工作树 `feat/live-remediation-20261210`。截至本次文档落地，治理代码未施工。
+本节是 Desktop 能力/工具线治理的唯一设计与调查入口。以下明确区分 **已裁决原则、现行代码事实、待验证方案**。后续施工按实际代码和运行证据更新本页，不另建一份竞争性设计/调查文档；具体任务范围、验收与结项仍由对应 Issue 承担。AGT-088 #573 的旧引擎退役与本次治理专项不同，不混同验收。调查基线：dev `9cfbd2da`，Pi Durable 1.8.0，Mac 主工作树 `feat/live-remediation-20261210`。初始调查时治理代码未施工；后续已实施切片及验证见 0.7。
 
 ### 0.1 已裁决的最高原则
 
@@ -36,9 +36,9 @@ related:
 - **减少智能体不必要的思考，而非压制智能体自主思考。** 降低工具选择、参数理解、结果解释、故障纠错及行政审批造成的认知成本。保留模型主动观察、验证和改进的生产价值。不得按某种模型或某一任务定制通用治理策略。
 - 单一职责与事实来源：同一执行事实不得由多个层重新推断；不同消费者可有投影，但语义一致。禁止新建 Planner、第二执行循环、调度器、恢复循环、替代终止决策器或重复披露/授权预算。
 
-### 0.2 现行运行链与 Pi 1.8.0 差距
+### 0.2 调查基线运行链与 Pi 1.8.0 差距
 
-现行调用链（实际源码）：`harness/runtime.ts` 注册自有 ToolDefinition → `capability-projection.ts` 基于 readiness、公开面、授权范围生成 initial/deferred → `governance.ts` 映射 Pi `defineTool`、发布 Registry/Extension → Pi ToolTask 校验及 Hook → `approval-gate.ts` memo/signal → `invocation.ts` 参数冻结与自有策略 → `harness/invocations.ts` → `tools/core/invocations.ts` 校验、授权、实际 ToolImplementation → Harness LLM content / Evidence → 原生 ToolResult / public events → UChat。
+基线调用链（实际源码）：`harness/runtime.ts` 注册自有 ToolDefinition → `capability-projection.ts` 基于 readiness、公开面、授权范围生成 initial/deferred → `governance.ts` 映射 Pi `defineTool`、发布 Registry/Extension → Pi ToolTask 校验及 Hook → `approval-gate.ts` memo/signal → `invocation.ts` 参数冻结与自有策略 → `harness/invocations.ts` → `tools/core/invocations.ts` 校验、授权、实际 ToolImplementation → Harness LLM content / Evidence → 原生 ToolResult / public events → UChat。
 
 依据本机安装的 `@earendil-works/pi-durable@1.8.0` README（Tools、Hooks、Who may call a tool、Compaction）及 `dist/harness/types.d.ts`，而非未来版本假设。上游仓库：[earendil-works/pi](https://github.com/earendil-works/pi)。
 
@@ -66,7 +66,7 @@ related:
 - list 返回空，但既有 SVG 确实存在；write 明确拒绝覆盖。模型自己读取并建立新文件，XML 校验成功；两次 browser_navigate 返回通用结果序列化错误，模型自主改用本地 HTTP、Terminal/qlmanage 和 read image，迭代腿、踏板、翅膀与车把等画面缺陷。普通错误未终止循环，也未启动外部评估器。最终 SVG 仍存在（13,992 bytes），最新渲染及用户可达性未验收；不把文件存在等同完整交付或动画正确。
 - 真正的产品损耗在于能力误报、失真错误、重复审批和无效信息，而不是模型有质量追求。现场只是探针，修复必须面向通用能力合同。
 
-### 0.4 治理清单（调查事实与待施工项）
+### 0.4 治理清单（基线事实与治理目标，实施进度见 0.7）
 
 P0/P1 表达本次技术调查建议的施工顺序，不是 GitHub Issue Field，不代表已经建卡或完成验收。
 
@@ -84,7 +84,7 @@ P0/P1 表达本次技术调查建议的施工顺序，不是 GitHub Issue Field�
 
 ### 0.5 施工路线（建议，尚未执行）
 
-1. 治理权归位：维护者已认可先审查 `governance.ts` / `policy.ts`，但仍要求先调查、未批准具体权限/终止/恢复改动。G01–G03 明确每个拦截的真实目的、必要性和原生替代；权限与副作用保护以现行消费者为准。
+1. 治理权归位：维护者已启动第一轮，并明确裁决 G01：审批随工具自身定义，Agent 治理不得额外推断；GitHub 当前不做兼容。G02/G03 的终止与恢复具体语义另行核定。G01–G03 明确每个拦截的真实目的、必要性和原生替代；权限与副作用保护以现行消费者为准。
 2. 结果事实合同：G04/G07，检查全部转换边界，删除无价值包装，测试模型、程序、UChat 各自拿到可靠结果。
 3. 真实工具可靠性：G05，File/Terminal/Browser/MCP 的环境、参数、反馈和可组合性；修复通用根因，保持各工具真实语义，不让模型为宿主错误兜底。
 4. 能力供给与认知成本：G06，基础工具可见性、按需披露、Schema 易用性、工具间资源标识一致；避免新增搜索/决策层。
@@ -98,6 +98,12 @@ P0/P1 表达本次技术调查建议的施工顺序，不是 GitHub Issue Field�
 - 验证实际文件、退出码、页面与产物可达性；UChat 如实表达原生执行，既不显示私有推理，也不漏报真实结果。保留有效测试，删除旧实现时迁移真实保护，不依赖 CI 或行数宣称产品验收。
 - 不为减少请求而缩减工具能力、不强迫模型选定某个工具、不新增自动重试/任务质量评估器、不为本次任务写特判、不为追求 Pi 名称而替换成熟产品工具。普通聊天保留轻路径。
 - 本节记录设计与调查，不是代码完成或验收声明。每轮以实际 diff、原生记录及最小充分测试更新对应现状和未决项；高风险审批、终止/恢复、Terminal、文件写入/外传语义仍需维护者明确裁决。原生工具/权限/产物的细部保留现有合同，直至有验证证据和已批准变更。
+
+### 0.7 第一轮实施：G01 审批权归还工具（2026-12-10）
+
+维护者明确裁决：**GitHub 现阶段不需要兼容；审批策略随工具自己的定义，不需要在治理层做。** Agent 不再依据 domain、network sideEffect 或 MVP 白名单推断额外审批。`agent/policy.ts` 与专属旧测试已物理删除；`nativeInvocationPolicy` 仅将唯一 `tools/core/permissions.ts:evaluateInvocationApproval` 的决策投影到原生审批 Hook，执行端复核同一合同。工具自身 `requiresApproval`、真实账号级浏览器策略、工作区边界、精确授权和撤销保留；未新增兼容映射或默认批准。GitHub 定义当前不要求前置审批，读取不再被 Agent MVP 强制审批；内部写操作仍可要求授权，当前不补运行中动态审批链，不伪造批准、不绕过 installation 权限。若工具内部提出审批要求而无法继续，现行执行链报告该阻断；这是明确接受的阶段性缺口，不宣称 GitHub 写能力已验收。
+
+证据：实际 Pi Runtime + faux provider 的新回归先红（旧逻辑对 `requiresApproval:false` 的网络工具发起审批，实际待批工具不是 edit），修改后通过（网络调用无批准执行一次，edit 精确审批前文件不变，批准后执行并 answered）。9 个测试文件 144/144，`pnpm check` 退出 0；触界 confirm/observe、拒绝、恢复、参数绑定、Child 与未确认副作用现有回归通过。未改变 `governance.ts`、`approval-gate.ts`、`candidate.ts`、`delegation.ts`、实际工具实现及核心权限函数；G02/G03 尚未施工。未调用真实外部服务或真实模型，未重启真人现场。日志在 `.test-artifact/tool-governance/g01-{red,regression,check}.log`。
 
 ## 1. 先说结论
 
@@ -541,7 +547,7 @@ Main/Child 共用 `agent/durable-runtime/capability-projection.ts`：先以 regi
 
 ## 12. Concrete Invocation 与审批
 
-原生 `ToolTask` 通过 `durable-runtime/invocation.ts` 的实际参数校验、冻结及授权，调用现有 Harness。`approval-gate.ts` 的原生 memo/signal 关联真实账号、线程、Run、native call、冻结调用 ID 与 inputHash，向 Harness 授予此次调用的 `toolId + args inputHash`。权限与 readiness 在执行前按当前事实重新核对；参数变化不能复用旧批准。不改变工作区、安全边界或外部副作用规则。capability、tool group、Skill、模型偏好都不是授权。`delegate_task` 为原生委派协议，其 Child 工具仍使用上述调用链。
+原生 `ToolTask` 通过 `durable-runtime/invocation.ts` 的实际参数校验、冻结及授权，调用现有 Harness。审批由工具自身定义与实际权限合同决定，Agent MVP 独立审批策略已退役（见 0.7）。`approval-gate.ts` 的原生 memo/signal 关联真实账号、线程、Run、native call、冻结调用 ID 与 inputHash，向 Harness 授予此次调用的 `toolId + args inputHash`。权限与 readiness 在执行前按当前事实重新核对；参数变化不能复用旧批准。不改变工作区、安全边界或外部副作用规则。capability、tool group、Skill、模型偏好都不是授权。`delegate_task` 为原生委派协议，其 Child 工具仍使用上述调用链。
 
 ## 13. Result、Artifact、Trace 与 Evidence
 

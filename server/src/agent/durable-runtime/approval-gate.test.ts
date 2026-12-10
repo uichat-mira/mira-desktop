@@ -107,6 +107,27 @@ async function pending(h:Opened, other?:number) {
   }
   throw new Error("Approval wait not observed");
 }
+test("native approvals follow the tool definition, not a domain or network side effect",async()=>{
+  let calls=0;
+  const definition={...readTool.definition,id:"network_contract_probe",domain:"github",title:"Network contract probe",description:"Fixture for tool-owned approval",inputSchema:{type:"object",properties:{},additionalProperties:false},outputSchema:undefined,capabilities:{sideEffect:"network" as const,requiresApproval:false}};
+  registerTool({definition,execute:context=>{calls++;expect(context.approval?.granted).toBe(false);return {structuredContent:{observed:true}};}});
+  const defs=[definition,editTool.definition];
+  const view:AgentToolExposureState={eligibleTools:defs.map(d=>d.id),exposedTools:defs.map(d=>d.id),toolMeta:defs.map(d=>({toolId:d.id,title:d.title,description:d.description,domain:d.domain,source:d.source,capabilities:d.capabilities,inputSchema:d.inputSchema}))};
+  const f=await fixture([turn(call("network","network_contract_probe",{})),turn(call("edit","edit",args)),fauxAssistantMessage("Done.")],false,view);
+  const h=await f.open("start");
+  try {
+    const p=await pending(h);
+    expect(p.identity.toolId).toBe("edit");
+    expect(calls).toBe(1);
+    expect(fs.readFileSync(path.join(root,"note.txt"),"utf8")).toBe(marker);
+    expect(await h.decide(1,p.identity,true)).toBe("delivered");
+    const r=await h.wait();
+    expect(r.status).toBe("answered");
+    expect(toolResults(r).map(m=>[m.toolName,m.isError])).toEqual([["network_contract_probe",false],["edit",false]]);
+    expect(fs.readFileSync(path.join(root,"note.txt"),"utf8")).toBe("APPROVED");
+  }finally{await h.close();f.finish();}
+},20000);
+
 test("same native task reopens; exact approve executes once and duplicate cannot repeat",async()=>{
   const f=await fixture([turn(call("native-1","edit",args)),fauxAssistantMessage("Edited.")]);
   let h=await f.open("start");

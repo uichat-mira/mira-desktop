@@ -9,7 +9,6 @@ import { redactSensitiveValue } from "@/tools/core/redaction";
 import { runWithWorkspaceRootOverride } from "@/tools/workspace";
 import { createInvocationInputHash } from "../approval-fingerprint";
 import { getAgentRunSignal, isAgentRunCancellationRequested } from "../run-control";
-import { evaluateAgentToolPolicy } from "../policy";
 import { appendObservationEvidence, appendToolExecutionEvidence, getEvidencePayload } from "../evidence";
 import type { AgentToolExecutionResult, AgentPolicyDecision } from "../types";
 import type { DurableHostContext } from "./host-context";
@@ -36,17 +35,14 @@ export function freezeNativeCall(toolId:string, raw:Record<string,unknown>):Froz
   return {id:crypto.randomUUID(),toolId,args,source:"native",inputHash:createInvocationInputHash({toolId,args,source:"native"}),createdAt:new Date().toISOString()};
 }
 const environmentFor=(state:DurableHostContext)=>state.workspaceRoot?createHarnessEnvironmentSnapshot({workspace:{rootPath:state.workspaceRoot,source:"selected"}}):undefined;
-/** Keep the existing account/Agent approval policy and Harness exact-input
- * policy. Removing or changing either is a separate governance decision. */
+/** Project the tool execution contract into the native approval hook.
+ * No separate Agent-domain approval policy. */
 export function nativeInvocationPolicy(state:DurableHostContext,call:FrozenNativeCall):AgentPolicyDecision {
   const definition=getToolImplementation(call.toolId)?.definition;
   const identity={toolId:call.toolId,inputHash:call.inputHash};
   if(!definition)return {...identity,type:"deny",reason:"Tool revoked."};
-  const agent=evaluateAgentToolPolicy(definition,state.userId);
-  const actual=evaluateInvocationApproval({definition,args:call.args,userId:state.userId,environment:environmentFor(state),inputHash:createInvocationInputHash(call.args)});
-  if(actual.type==="deny")return {...identity,type:"deny",reason:actual.reason??"Tool denied."};
-  if(agent.type!=="allow")return {...identity,...agent};
-  return {...identity,type:actual.type,reason:actual.reason??agent.reason};
+  const decision=evaluateInvocationApproval({definition,args:call.args,userId:state.userId,environment:environmentFor(state),inputHash:createInvocationInputHash(call.args)});
+  return {...identity,type:decision.type,reason:decision.reason??"Allowed by the tool invocation contract."};
 }
 
 export async function invokeFrozenNativeCall(state:DurableHostContext,call:FrozenNativeCall,approved:boolean,nativeSignal?:AbortSignal):Promise<NativeInvocationResult>{
