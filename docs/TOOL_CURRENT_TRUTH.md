@@ -419,6 +419,12 @@ AGT-113 / #631。`capability-projection.ts` 的 environment/capabilities Section
 
 证据（候选基线 `fd6a83a096dd4c455ceb7f2c7e66250e53659bb2`）：新增回归以 spy 计数证明稳定 scope 下 5 次 Section 渲染不再增加 registry/环境快照调用；旧实现红（创建后计数 0），新实现绿（创建时各 1 次后不再变化）。相关回归 14 文件 163/163，含真实 Pi Runtime + faux provider 的 tool_search、授权矩阵、配置/指纹/就绪拒绝、Child 隔离与审批重开；`pnpm --dir server typecheck` 与 `pnpm check` 另行记录。未执行真实外部模型烟测，本记录不是维护者验收。
 
+### 0.31 G10-E 精简结果投影的重复遍历（2026-12-11，实施候选）
+
+AGT-114 / #632。`harness/llm-content.ts` 超预算时的集合公平分配原先在完整投影/序列化之后，再用 `findPrimaryArray` 对同一结果独立二次遍历寻找最大数组；随后 `serializeCollectionFairly` 才产出 metadata 与逐项内容。现改为在既有完整投影的同一次遍历中记录最大浅层数组候选（深度 ≤6、最大者胜、同长先到者胜），超预算时直接使用该候选，`findPrimaryArray` 及其二次结构遍历物理删除。短结果仍只做一次投影与一次预算探测序列化；超限集合仍保留预算探测序列化、metadata 投影与逐项有界序列化，因为它们是分页与限幅本身，不是重复遍历。`durable-runtime/invocation.ts` 删除执行后再次 `getHarnessInvocation(id)` 取回同一回执的包装，改用本次返回记录完成 owner/status/evidence 校验；图片仍经 `getHarnessInvocationModelContent` 的独立通道，不进入公开文本记录。
+
+证据（基线 `4457307882d0319b7307dab92a9d3f9f80b48090`）：同一代表性 fixture（5 项短 list、短 terminal、browser error、3,000 项 list、20 封 mail、30k terminal、800 行嵌套集合）前后输出字节与 `collectionPath`/`collectionItemCount`/`truncated` 完全一致；嵌套集合的合成属性枚举由 609 次降为 406 次，短结果仍为 1 次 `JSON.stringify`。新增代理计数回归在旧实现上红（对象被遍历 3 次），新实现绿（≤2 次）。相关回归与 `pnpm check` 见 `.test-artifact/g10-omp/632-*`。未执行真实外部模型烟测，未量化 token/产品效果，本记录不是维护者验收。
+
 ## 1. 先说结论
 
 Mira 当前的 Tool 系统不是一张固定的“四类工具清单”，也不是由 Harness 猜测任务阶段后只给 Planner 几个工具。

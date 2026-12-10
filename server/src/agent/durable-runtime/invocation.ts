@@ -1,4 +1,4 @@
-import { executeHarnessInvocation, getHarnessInvocation, getHarnessInvocationModelContent } from "@/harness/invocations";
+import { executeHarnessInvocation, getHarnessInvocationModelContent } from "@/harness/invocations";
 import { getHarnessLlmContentImages, getHarnessLlmContentText, type HarnessLlmImageBlock } from "@/harness/llm-content";
 import { createHarnessEnvironmentSnapshot } from "@/harness/environment";
 import { getToolImplementation } from "@/harness/registry";
@@ -94,9 +94,10 @@ export async function invokeFrozenNativeCall(state:DurableHostContext,call:Froze
       : invocation.error?.message??invocation.approval?.reason??"Tool execution did not complete.";
     return {...identity,status:awaiting?"blocked":"failed",text:errorMessage,...receipt};
   }
-  const receiptRecord=getHarnessInvocation(invocation.id);
-  const images=receiptRecord?.status==="completed"&&receiptRecord.userId===state.userId&&receiptRecord.threadId===state.threadId&&receiptRecord.toolId===call.toolId&&receiptRecord.evidence?.status!=="failed"&&!signal?.aborted
-    ?getHarnessLlmContentImages(getHarnessInvocationModelContent(receiptRecord.id)):[];
+  // The returned record already carries this call's status/owner/evidence;
+  // only the full content (including pixels) lives beside the public text.
+  const images=invocation.status==="completed"&&invocation.userId===state.userId&&invocation.threadId===state.threadId&&invocation.toolId===call.toolId&&invocation.evidence?.status!=="failed"&&!signal?.aborted
+    ?getHarnessLlmContentImages(getHarnessInvocationModelContent(invocation.id)):[];
   const text=getHarnessLlmContentText(invocation.llmContent)||(images.length?"Image returned by the tool.":"Tool completed without returning content.");
   return {...identity,status:"completed",text,...receipt,...(images.length?{images}:{})};
 }

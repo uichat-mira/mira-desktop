@@ -217,3 +217,55 @@ test("JSON-looking text remains text, including the exact original whitespace", 
   assert.equal(getHarnessLlmContentText(projectHarnessContentForLlm([{type:"text",text:value}])),value);
   assert.deepEqual(JSON.parse(getHarnessLlmContentText(projectHarnessResultForLlm({stdout:value}))),{stdout:value});
 });
+
+const bigCollection = (prefix: string, length: number) =>
+  Array.from({ length }, (_, index) => ({
+    id: `${prefix}-${index}`,
+    text: "q".repeat(160),
+  }));
+
+test("primary array selection stays with the largest shallow collection and root arrays", () => {
+  const nested = projectHarnessResultForLlm({
+    small: bigCollection("small", 2),
+    envelope: { rows: bigCollection("row", 220) },
+    tail: "done",
+  });
+  assert.equal(nested?.collectionPath, "envelope.rows");
+  assert.equal(nested?.collectionItemCount, 220);
+
+  const root = projectHarnessResultForLlm(bigCollection("root", 220));
+  assert.equal(root?.collectionPath, "root");
+  assert.equal(root?.collectionItemCount, 220);
+
+  const tied = projectHarnessResultForLlm({
+    first: bigCollection("first", 220),
+    second: bigCollection("second", 220),
+  });
+  assert.equal(tied?.collectionPath, "first");
+});
+
+test("over-budget collections find the primary array in the projection that measures them", () => {
+  const traversals = new Map<object, number>();
+  const counted = <T extends object>(value: T): T =>
+    new Proxy(value, {
+      ownKeys(target) {
+        traversals.set(target, (traversals.get(target) ?? 0) + 1);
+        return Reflect.ownKeys(target);
+      },
+    });
+  const rows = Array.from({ length: 400 }, (_, index) =>
+    counted({ id: index, label: `row-${index}`, blob: "z".repeat(120) }),
+  );
+  const result = counted({ data: { rows }, total: 400 });
+
+  const content = projectHarnessResultForLlm(result);
+
+  assert.equal(content?.collectionPath, "data.rows");
+  assert.equal(content?.collectionItemCount, 400);
+  // One pass measures the whole result; one pass emits each bounded item.
+  // A separate structural search for the array would enumerate rows a third
+  // time and is exactly the redundant traversal this projection removed.
+  for (const [object, count] of traversals) {
+    assert.ok(count <= 2, `${String(object)} traversed ${count} times`);
+  }
+});
