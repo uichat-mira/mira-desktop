@@ -44,8 +44,6 @@
     "smoke:electron:chat:win": "node scripts/smoke-electron-chat.mjs",
     "smoke:electron:chat:mac": "node scripts/prepare-electron-macos-dev.mjs && node scripts/prepare-node-pty-macos-dev.mjs && node scripts/smoke-electron-chat.mjs",
     "smoke:terminal:mac": "node scripts/prepare-node-pty-macos-dev.mjs && pnpm --filter @ui-chat-mira/server exec tsx ../scripts/smoke-terminal-session-macos.ts",
-    "docs:dev": "pnpm --filter @ui-chat-mira/docs-site dev",
-    "docs:build": "pnpm --filter @ui-chat-mira/docs-site build",
     "build": "node scripts/build-dist.js",
     "test": "pnpm -r --filter @ui-chat-mira/desktop --filter @ui-chat-mira/server --workspace-concurrency=1 --no-bail test",
     "release:validate:win": "node scripts/release/validate-release.mjs",

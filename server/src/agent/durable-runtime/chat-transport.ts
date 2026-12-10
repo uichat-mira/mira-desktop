@@ -14,7 +14,7 @@ import { resolveAppDataStorageRoot } from "@/utils/app-data-storage-root";
 import { agentRunStore } from "../run-store";
 import { startAgentRunControlLease, finishAgentRunControl, cancelAgentRunExecution } from "../run-control";
 import { createAgentGoal } from "../run-goal";
-import type { AgentRun } from "../types";
+import type { AgentRun, AgentRunRuntimeInput } from "../types";
 import type { openConfiguredDurableApprovalMain } from "./candidate";
 import { withLocalChujieAuthority, type RefreshLocalChujieAuthority } from "@/services/chujie-observation.service";
 import { assertDurableHostRuntime } from "../runtime-selection";
@@ -24,7 +24,7 @@ import { badRequest, notFound, createRouteError } from "@/utils/route-errors";
 
 export const isDurableChatRun=(run:AgentRun)=>run.runtimeInput?.durableCandidate===true;
 type NativeHandle=Awaited<ReturnType<typeof openConfiguredDurableApprovalMain>>;
-type PublicRunInput=NonNullable<AgentRun["runtimeInput"]>;
+type PublicRunInput=Pick<AgentRunRuntimeInput,"messages"|"requestContextMessages"|"params"|"workspaceRoot"|"requestedToolGroupIds">;
 type Attachment={stream:Readable;streamId:string;committed:Set<string>};
 type Terminal=Extract<PublicActivity,{kind:"run_outcome"}>;
 
@@ -175,7 +175,7 @@ export function startDurableChat(input:{
     const parent=threadService.getMessageById(input.parentId,input.userId);
     if(!parent||parent.threadId!==input.threadId||parent.role!=="user")throw badRequest("Durable chat requires its original user message");
     const settings=agentBudgetRepository.get(input.userId);
-    const runtimeInput:PublicRunInput={...input.runtimeInput,durableCandidate:true,
+    const runtimeInput:AgentRunRuntimeInput={...input.runtimeInput,durableCandidate:true,
       durableBudget:{maxRequests:settings.maxRequests,maxWallMs:settings.maxWallSeconds*1000}};
     const created=agentRunRepository.create({threadId:input.threadId,userId:input.userId,assistantMessageId:input.assistantMessageId,
       assistantParentId:input.parentId,goal:createAgentGoal(input.goalText),runtimeInput});

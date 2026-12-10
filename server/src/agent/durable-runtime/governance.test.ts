@@ -22,12 +22,13 @@ import { createTimestampedTestArtifactPath } from "@/test-support/artifacts";
 import { agentRunStore, configureAgentRunPersistence } from "../run-store";
 import { startAgentRunControlLease, finishAgentRunControl } from "../run-control";
 import { createAgentGoal } from "../run-goal";
-import { createDurableHostContext } from "./host-context";
+import { createDurableHostContext, type DurableHostRequest } from "./host-context";
 import { runPreparedDurableMain } from "./candidate";
 import { createDurableGovernance } from "./governance";
 import { parseDurablePublicFrame, type DurablePublicFrame } from "@ui-chat-mira/core/durable-events";
 import { projectDurableExposure, prepareDurableContext } from "./capability-projection";
 import { resolveCoreCapabilityScope } from "@/harness/core-capability-scope";
+import { resolveHarnessToolExposure } from "@/harness/exposure-core";
 import { listToolDefinitions } from "@/harness/registry";
 import { registerToolRuntimeReadiness } from "@/harness/runtime-readiness";
 import { createProviderVisibleInputSchema } from "@/tools/core/provider-visible-schema";
@@ -37,7 +38,7 @@ import { webSearchTool } from "@/tools/native/web-search.tool";
 import { webFetchTool } from "@/tools/native/web-fetch.tool";
 import { terminalTool } from "@/tools/native/terminal-session.tool";
 import { createComputerUseBrowserTools } from "@/tools/native/browser-tools.tool";
-import type { AgentGraphInput, AgentToolExposureState } from "../types";
+import type { AgentToolExposureState } from "../types";
 import type { Model } from "pi-ai-durable";
 
 let root: string;
@@ -88,7 +89,7 @@ const toolResults = (result: Awaited<ReturnType<typeof runPreparedDurableMain>>)
 async function run(
   view: AgentToolExposureState,
   responses: Parameters<ReturnType<typeof fauxProvider>["setResponses"]>[0],
-  mutateInput?: (input: AgentGraphInput) => AgentGraphInput,
+  mutateInput?: (input: DurableHostRequest) => DurableHostRequest,
   vision=false,
   prepare: Parameters<typeof runPreparedDurableMain>[3] = async () => ({toolExposure: view}),
 ) {
@@ -105,7 +106,7 @@ async function run(
   const owner = agentRunStore.create({ userId: 1, threadId: thread.id, goal, runtimeInput: { messages, workspaceRoot: root } });
   agentRunStore.update(owner.id, { status: "running" });
   const lease = startAgentRunControlLease(owner.id);
-  const input: AgentGraphInput = { runId: owner.id, runControlLeaseId: lease.leaseId, userId: 1, threadId: thread.id, goal, messages, workspaceRoot: root };
+  const input: DurableHostRequest = { runId: owner.id, runControlLeaseId: lease.leaseId, userId: 1, threadId: thread.id, goal, messages, workspaceRoot: root };
   const frames: DurablePublicFrame[] = [];
   try {
     const result = await runPreparedDurableMain(mutateInput?.(input) ?? input,
@@ -298,6 +299,24 @@ test("authored core profiles project their real tool definitions into the native
   expect(registered.map(t => t.name)).not.toContain("edit");
 });
 
+
+test("native disclosure preserves External MCP Agent Access and readiness", () => {
+  const id = "external_fake_tool";
+  const schema = { type: "object", properties: { query: { type: "string" } }, required: ["query"] };
+  registerTool({ definition: { id, title: "External Fake Tool", description: "External fixture", domain: "external_mcp", source: "external", mode: "sync", inputSchema: schema, tags: ["external", "mcp"], capabilities: { sideEffect: "network", requiresApproval: true } }, execute: () => ({}) });
+  const denied = resolveHarnessToolExposure({ source: "agent_intent", nativeAgent: true, allowExternal: true, allowedExternalToolIds: [] });
+  expect(denied.exposedToolIds).not.toContain(id);
+  expect(projectDurableExposure(denied.exposedToolIds, [id]).toolMeta.some(tool => tool.toolId === id)).toBe(false);
+  const allowed = resolveHarnessToolExposure({ source: "agent_intent", nativeAgent: true, allowExternal: true, allowedExternalToolIds: [id] });
+  expect(allowed.exposedToolIds).toContain(id);
+  const deferred = projectDurableExposure(allowed.exposedToolIds, []);
+  expect(deferred.eligibleTools).toContain(id);
+  expect(deferred.exposedTools).not.toContain(id);
+  expect(deferred.toolMeta.find(tool => tool.toolId === id)).not.toHaveProperty("inputSchema");
+  expect(projectDurableExposure(allowed.exposedToolIds, [id]).toolMeta.find(tool => tool.toolId === id)?.inputSchema).toEqual(schema);
+  registerToolRuntimeReadiness(id, () => ({ state: "unavailable", reason: "Connector not ready" }));
+  expect(projectDurableExposure(allowed.exposedToolIds, [id]).eligibleTools).not.toContain(id);
+});
 
 test("native admission and request sections reflect the actual ready scope without Planner disclosure", async () => {
   registerTool(webSearchTool);
