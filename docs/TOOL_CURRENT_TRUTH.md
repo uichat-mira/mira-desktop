@@ -79,7 +79,7 @@ P0/P1 表达本次技术调查建议的施工顺序，不是 GitHub Issue Field�
 | G05 | P0 | `tools/read/path-policy.ts:95–103` git check-ignore 从逻辑工作区向上识别宿主 Git；真实工作区 check-ignore 命中宿主 .gitignore 的 data/ | 在逻辑工作区隔离 ignore 语义，保留实际仓库自身规则与 symlink/路径授权；联合 list/glob/grep 两类 provider 验证，不允许空列表冒充无文件 |
 | G06 | P1 | `capability-projection.ts` / governance.allowed / native search wrapper / runtime readiness 多处投影与检查；本次 3 次搜索分别为写入/Terminal/Browser | 区分注册、可发现、就绪、授权；评估核心初始工具、用户选择与低频 MCP deferred；避免同质选择和重复发现成本 |
 | G07 | P1 | `invocation.ts:78–100` 生成 Evidence、包装 Evidence ref；`llm-content.ts` 常态返回截断计数和 JSON；governance 再构建 details | 唯一执行事实、明确三通道；保留正文、退出码、实际错误、资源 ID、必要截断和可继续读取提示；内部追踪统计归宿主/UI，不要求模型阅读行政报表 |
-| G08 | P1 | `agent/workspace-artifact-registration.ts` 无现行生产调用者；`chat-transport.ts:218–222` 结算 Run/消息，未接通该登记 helper | 区分已提交成果、临时文件、任务结算；正常/取消/超时的成果都能按权限读取；先核实真实用户交付入口，不自动发布所有文件，不扩大写入/外传权限 |
+| G08 | P1 | `agent/workspace-artifact-registration.ts` 无现行生产调用者；`chat-transport.ts:218–222` 结算 Run/消息，未接通该登记 helper | 文件资源表达与交付（见 0.15）：原生 Presentation Section、可操作文件引用、Workbench 文件面板、系统定位/另存为；与任务结算解耦，不自动发布所有文件，不扩大写入/外传权限 |
 | G09 | P1 | `budget.ts:77–124` 绝对 deadline 在 native Signal sleep 时继续计时，到期 abort；本次审批等待期间耗尽墙钟时间 | 审视工作时间、用户等待时间、硬资源限制；预算是用户/宿主约束，不是质量判断；具体暂停/恢复/超时及最终交付合同待裁决，不擅改默认预算 |
 
 ### 0.5 施工路线（建议，尚未执行）
@@ -89,7 +89,7 @@ P0/P1 表达本次技术调查建议的施工顺序，不是 GitHub Issue Field�
 3. 真实工具可靠性：G05 已经维护者验收收口（见 0.13），File/Terminal/Browser/MCP 的环境、参数、反馈和可组合性；修复通用根因，保持各工具真实语义，不让模型为宿主错误兜底。
 4. 能力供给与认知成本：G06 已经维护者验收收口（见 0.14）；基础工具可见性、按需披露、Schema 易用性、工具间资源标识一致；避免新增搜索/决策层。
 5. Pi 原生能力纵切：逐工具 replay/executionMode/callers，prepareArguments，structuredOutput、原生 Compaction、图片与工具输出限制、executeTool/Code Mode。每项先调查 1.8.0 能力与真实风险，后以最小改动接入；不是全部同时启用。
-6. 成果与生命周期：G08/G09，实际成果交付与预算等待边界，保持既有历史/跨端读取合同，单独验证失败/取消/超时/恢复。各阶段按必要依赖交叉验证，不以文档顺序强制模型行动。
+6. 成果与生命周期：G08 已更新为文件资源表达与交付的小规划（见 0.15），先做 Desktop 文件访问纵切；G09 仍为预算等待边界。保持既有历史/跨端读取合同，单独验证失败/取消/超时/恢复。各阶段按必要依赖交叉验证，不以文档顺序强制模型行动。
 
 ### 0.6 验证标准与非目标
 
@@ -173,6 +173,28 @@ Pi Durable 1.8.0 本机实际实现：Agent.tools 是已提供的模型工具，
 验证：将 core Profile 全体直接提供和真实 Pi 首次请求/用户选择非核心扩展仍原生 deferred 两项合同测试先行，旧实现 2 红；修改后定向 4 文件 41/41，完整联合回归 32 文件 312/312，含真实 Pi Main/Child（58 项 delegation）、原生搜索/撤销与审批恢复（17 项 approval-gate）、remote MCP 路由（20 项）、既有 G05/G07、真实 PTY 与 OpenAI-compatible 回环夹具。pnpm check 退出 0。联合回归仅测试命令设置回环 NO_PROXY/no_proxy；既有 capability-diagnostics 夹具 model_configs 缺表警告仍出现，不作为本轮已修复项。日志 `.test-artifact/tool-governance/g06-{red,green,regression,check}.log`。
 
 补充真实模型烟测（实施提交 `a818db16`，Mac，2026-12-10）：经现有配置解析器与原生 Durable Runtime 调用本机已配置的 `deepseek-v4.1-flash`，使用隔离测试库、合成工作区及随机标记，无真实用户对话或文件、无伪造模型响应。首次模型工具清单：tool_search、list、glob、grep、read、write、edit、move、delete、web_fetch、terminal。实际调用 glob → grep → read，全部成功，零次 tool_search；3 次模型请求，返回真实随机文件标记，原生结算 answered，耗时 13,671ms，进程退出 0。Pi usage：input 3,807、cacheRead 6,272、output 309、totalTokens 10,388；无可比旧版同任务基线，不宣称整体成本下降。证据 `.test-artifact/tool-governance/g06-real-smoke.log`、`.test-artifact/g06-real-xUw8Gn/receipt.json`。测试库仅复制已有加密模型配置，完成后已删除测试应用库及 WAL/SHM，保留合成证据；未修改真人配置或业务数据。此烟测证明真实模型与核心读取链，编辑及 Terminal 首次可见但未实际执行；真实扩展发现、Child、撤销及审批恢复仍以原联合运行时测试为证据，未重启 Electron 或做完整 UI 真人验收。维护者于 2026-12-10 明确裁决收口 G06，接受实现提交 `a818db16` 与烟测证据提交 `9cc1fb78`；不再补做旧版本同任务对照。未验证的实际编辑/Terminal 执行、完整 Electron UI 与真实模型扩展发现等证据边界如上保留，不冒充全链路产品验收。
+
+### 0.15 G08 小规划：文件资源表达与交付（2026-12-10，设计待施工）
+
+维护者方向：参考 Codex 的可操作文件链接、侧边栏预览、系统文件管理器定位及另存为；探索 Intelligent UI，但极度克制。AI 必须知道自己可以怎样表达文件，由 AI 自主选择表达，UChat 负责呈现；不让治理层推断哪些文件是成果，不将文件交付绑在任务成功结算上。
+
+调研依据：Codex 官方开源提示词的 File References 约定与 Desktop 文件链接操作实践；Pi Durable 1.8.0 原生 Prompt Section、已提交 Entry 及消息回放；A2UI 的模型可见表达合同与可信客户端组件分离原则（仅借鉴，不引入框架）。本机代码确认：`createDurableCapabilitySections` 已有 environment/capabilities，UChat 现有 canonical text/image/file/data parts 及原生提交顺序，Workbench 已有 `registerSurface`、provider-owned `resourceAddress` 和恢复合同；Electron 的现有 desktopShell 只支持 HTTP(S) 外链。旧 `registerAgentWorkspaceOutputs` 和 `readConversationArtifact` 没有现行生产调用者；现有上传附件会限制类型、大小并可能转换图片，不宜直接用于原始文件交付。
+
+目标体验：模型完成文件后，自然输出可点击的文件链接；用户点击即在右侧 Workbench 查看文件/目录，Ctrl+Click（Windows）或 Cmd+Click（macOS）打开系统另存为对话框，右键菜单可在 Explorer/Finder 定位、用系统默认应用打开、另存为、复制路径。目录只提供目录适用操作，不默认打包下载。文件预览失败不妨碍定位、打开或另存为。另存为由用户选定目的地，原文件字节不经附件上传转换。
+
+**三步实施，逐步验证，不拆成独立平台：**
+
+| 子阶段 | 工作 | 最低验收 |
+| --- | --- | --- |
+| G08-A 表达与资源合同 | 原生 `presentation` Section；简短说明已存在的文件/目录应使用明确 Markdown 引用、相对路径及实际可用动作。UChat 解析明确语法，不猜测普通路径文本，不让任意模型 URL 触发系统操作。共享同一个受约束资源身份；服务端由原始消息/Run、用户、Thread 与冻结 workspaceRoot 解析，拒绝越界/符号链接逃逸、错误归属及不存在资源。第一阶段仅 Desktop 可操作；已有远端/历史协议不破坏，不承诺新增跨端读取授权。 | 真实模型自然交付文件（用户不指定语法）；合法引用可解析；普通 Markdown/外部链接不受影响；切换 workspace 后历史引用仍指向原根；非法引用明确失败。 |
+| G08-B 文件侧栏与原生动作 | 复用 Workbench 注册 File Surface；当前授权工作区目录树按需展开、刷新、定位文件；有限只读预览，不能预览仍可使用系统动作。新增窄 IPC/native capability 而非通用 filesystem/shell；Electron 主进程使用已授权资源、系统 shell.showItemInFolder/openPath、dialog.showSaveDialog，另存为保持字节一致并处理取消/覆盖确认。普通点击在侧栏打开，Ctrl/Cmd+Click 另存为，右键菜单作为可发现入口。 | Mac 真机文件/目录点击、定位、系统打开、另存为与取消；验证路径 containment、权限、不可读/删除、预览失败、原始文件哈希一致；Windows Explorer/快捷键另作真机验收，不以 Mac 结果冒充。 |
+| G08-C 端到端与旧机制收尾 | 实际模型 → 真实工作区文件 → 原生已提交消息 → UChat 引用 → Workbench/系统操作；同一事实不另建成果台账。检查旧 helper、数据迁移与历史消费者，只有确证无使用或有明确保留合同才退役死代码，不擅删历史数据。 | Electron 实际烟测：自然交付 SVG/普通文件，正常/取消/预算耗尽后已提交引用仍可按权限读取；没有提交引用的文件仍可从授权目录树手动找到，不伪造已交付。刷新/重连/切换对话、工作区切换、普通问答不受影响；pnpm check。 |
+
+**表达合同边界：** 初版以标准 Markdown 链接为载体；准确 URI scheme/编码需 A 小范围验证后确定，示意 `[pelican.svg](workspace:pelican.svg)` 不是已实现语法。文件链接优先，卡片只作为同一资源身份的可选呈现，不要求模型生成额外结构或在本轮建设另一套组件协议。Presentation 仅声明当前产品实际支持的表达，使用 Pi 原生 Section，不重复注入、不新增模型调用或强制收尾。普通问答保持轻路径。不要把提示词当权限。已提交表达与文件存在是两种事实，点击时须复核；默认引用原始文件，不做不可变版本/副本管理，文件变化反映当前内容、丢失明确提示；不将原文件引用冒充历史内容快照。
+
+**非目标：** 新增 send_file、通用 Generative UI DSL、Artifact 管理系统、自动扫描/发布所有生成文件、文件编辑器、在线 Office、云盘、跨端自动同步、扩大 Remote MCP/云授权、任意路径 IPC、自动打开或执行文件。SVG/HTML 等主动内容仅允许隔离安全预览或交由用户明确选择系统打开，不作为可信 UI 注入。文件树不是全盘资源管理器；忽略规则不是权限。不得借此修改 G09 预算语义、审批、写入策略或 Pi 执行循环。
+
+本轮为设计更新，不代表施工/验收。允许修改本唯一真相文档；实际实施需按阶段确认范围，特别是资源读取、系统动作及另存为的权限合同；未决定的跨端授权、具体 URI、旧历史数据处置与预览格式名单不得凭假设实现。
 
 ## 1. 先说结论
 
