@@ -425,6 +425,16 @@ AGT-114 / #632。`harness/llm-content.ts` 超预算时的集合公平分配原�
 
 证据（基线 `4457307882d0319b7307dab92a9d3f9f80b48090`）：同一代表性 fixture（5 项短 list、短 terminal、browser error、3,000 项 list、20 封 mail、30k terminal、800 行嵌套集合）前后输出字节与 `collectionPath`/`collectionItemCount`/`truncated` 完全一致；嵌套集合的合成属性枚举由 609 次降为 406 次，短结果仍为 1 次 `JSON.stringify`。新增代理计数回归在旧实现上红（对象被遍历 3 次），新实现绿（≤2 次）。相关回归与 `pnpm check` 见 `.test-artifact/g10-omp/632-*`。未执行真实外部模型烟测，未量化 token/产品效果，本记录不是维护者验收。
 
+### 0.32 G10-F 联合卫生巡检与运行回归（2026-12-11，候选证据）
+
+AGT-115 / #633。基线 `17aa074630a50fab765af832490c24414aad28b5`（G10-A–E 候选合并后的当前工作树），本卡只做联合巡检、回归与事实记录，不改生产代码。结论：A–E 删除项未在正式入口复活，保留项均有明确消费者或只读历史用途；未发现权限扩张、新增模型分类请求或第二执行引擎。本记录是候选证据，不是维护者验收，也不等同产品长任务效果或 SMOKE 收口。
+
+- **旧机制导入核查：** `server/src/agent/evidence.ts`、`durable-runtime/budget.ts`、`agent/graph.ts`、`agent/nodes.ts`、`agent/planner` 均不存在；`appendObservationEvidence`、`appendToolExecutionEvidence`、`getLatestEvidenceSummary`、`getEvidenceCounts`、`AgentEvidencePayload`、`lastPolicyDecision`、`onExecutionNode`、`__exposureTestUtils`、`findPrimaryArray` 在 `server/src`/`desktop/src` 零引用。旧成果登记服务与路由不存在，`conversation_artifacts` 仅保留表/schema/历史迁移，`AgentRun.workspaceOutputs` 仅作为旧持久化字段读取。`runConfiguredDurableMainCandidate` 已删除且零引用。
+- **保留项与退出条件：** `agent/types.ts` 的 `source:"planner"` 与 `approval-gate.ts`/`invocation.ts` 对旧 memos 的 planner 编码只读兼容，退出条件是确认无旧持久化 Run 需要恢复；`harness/context/planner.ts` 仍由 benchmark runner（`pnpm --dir server bench:context:read`）及其测试消费，不是正式 Chat 执行路径，退出条件是该 benchmark 退役；`providers/catalog.ts` 的 `plannerStructuredOutputAdapter` 名称是历史命名，实际消费者为 `provider-proxy.service/task-structured-output.ts`；旧 `agent_budget_settings` 只用于退役提示/历史保留读取，旧 Run 恢复继续由 `AGENT_BUDGET_CONTRACT_RETIRED` 阻断；`AgentRun.observations`/`lastToolExecution` 只读历史形状保留。
+- **联合回归（实跑）：** G09 原范围 server 12 文件 195 passed / 5 skipped；desktop 7 文件 57 passed。A–E 新回归与 G01–G08 保护联合 32 文件 316 passed / 5 skipped（含真实 Pi Runtime + faux provider 的审批/取消/恢复、Child 隔离、uncertain reconciliation、文件交付、workspace 权限、结果投影）。`pnpm check` 退出 0。日志见 `.test-artifact/g10-omp/633-*`。
+- **Mac 隔离 Electron 纵切（实跑）：** `NO_PROXY=127.0.0.1,localhost pnpm smoke:electron:chat:mac --workspace-files` 退出 0（33.05s），真实 Renderer/Backend/Pi/IPC 完成原生 read、文件链接、工作区树、SVG 预览、右键与另存为字节一致（OS 保存框仅测试边界替换）；`--agent-strength` 退出 0（22.15s），全局 high、线程 low、重置继承、Welcome 首发送成功，隔离 SQLite 冻结 `{softRequests:100,reportAt:150,graceRequests:5}`。模型为 loopback fixture。首次 `--workspace-files` 因宿主 `NODE_USE_ENV_PROXY=1` 使 loopback 健康检查走代理而超时，按仓库 loopback 约定设置 `NO_PROXY` 后通过，不是产品缺陷。
+- **未验证边界：** 未使用真实外部付费模型（无本轮授权/凭据），未运行 Windows、打包或物理存储故障；本卡无生产代码变更，不影响原回退点。SMOKE-01~06、产品额度校准与旧预算迁移仍开放。
+
 ## 1. 先说结论
 
 Mira 当前的 Tool 系统不是一张固定的“四类工具清单”，也不是由 Harness 猜测任务阶段后只给 Planner 几个工具。
