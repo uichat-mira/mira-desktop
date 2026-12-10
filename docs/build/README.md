@@ -368,34 +368,22 @@ scripts/prepare-desktop-artifacts.js
    pnpm internal:build:server
    ```
 
-5. 构建 docs site：
-
-   ```bash
-   pnpm docs:build
-   ```
-
-6. 把前端官方测试报告复制进 backend bundle：
+5. 把前端官方测试报告复制进 backend bundle：
 
    ```text
    .artifacts/server-bundle/client-coverage/test-report.json
    .artifacts/server-bundle/client-coverage/coverage-report.json
    ```
 
-7. 把服务端官方测试报告复制进 backend bundle：
+6. 把服务端官方测试报告复制进 backend bundle：
 
    ```text
    .artifacts/server-bundle/server-coverage/test-report.json
    .artifacts/server-bundle/server-coverage/coverage-report.json
    ```
 
-8. 复制 docs site：
-
-   ```text
-   .artifacts/server-bundle/docs-site/
-   ```
-
-9. 准备并复制 renderer dist、icons、runtime config、固定 Node/npm/npx 和 Terminal Dev Runtime。
-10. 组装 `.artifacts/electron-app`。
+7. 准备并复制 renderer dist、icons、runtime config、固定 Node/npm/npx 和 Terminal Dev Runtime。
+8. 组装 `.artifacts/electron-app`。
 
 ## Backend Bundle 流程
 
@@ -425,7 +413,6 @@ server/build.js
   client-coverage/coverage-report.json
   server-coverage/test-report.json
   server-coverage/coverage-report.json
-  docs-site/
 ```
 
 `server.cjs` 由 esbuild 打包。`better-sqlite3`、`sqlite-vec` 和 `node-pty` 等 native 包不进入 bundle，而是复制到 `node_modules/`。
