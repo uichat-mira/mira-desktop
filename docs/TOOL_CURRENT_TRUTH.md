@@ -411,6 +411,14 @@ Acceptance：三档、继承和重置真实持久化，跨线程/账号隔离，
 
 AGT-112 / #630。现行 Main/Child 工具执行不再构造或追加热路径 Observation/ToolExecution Evidence 数组，也不再按 `frozenCallId` 从旧数组找回本次调用。`durable-runtime/invocation.ts` 直接返回本次原生调用的窄回执（真实 `invocationId`、状态、`failureCode`、实际错误 `invocationError`、Harness `evidence`、精确参数 hash 与受控 reconciliation），`governance.ts` 将其写入 Pi 原生 ToolResult details（canonical `toolId`、native call/task、`frozenCallId`、`inputHash`、Skill 读取、视觉证据与公开事件保持）。`agent/evidence.ts` 及无消费者的旧 payload 类型已物理删除；`AgentRun.observations`、`lastToolExecution` 的持久化读取形状保留，用于历史只读数据。候选证据：durable-runtime 与相关原生工具回归、faux 审批 start/approve 与 crash/recover、Child 审批交付、`pnpm check`（见 `.test-artifact/g10-omp/630-*`）。未宣称维护者验收、合并或发布。
 
+### 0.30 G10-D 收敛 Governance 语义投影（2026-12-11，实施候选）
+
+AGT-113 / #631。`capability-projection.ts` 的 environment/capabilities Section 原先在 Pi 每次模型请求渲染时重新调用 `getHarnessEnvironmentSnapshot()`、`listToolDefinitions()`、`resolveHarnessCapabilityProfiles()` 与 `resolveRequestedToolGroupHints()`；这些是受治理 Run 内稳定的注册表/Profile 事实。现改为每个 governed scope 解析一次，Section 渲染只按 Pi 原生 Agent 的 `tools`/`deferred` 快照取实时已发布 scope。未新增缓存失效总线、第二工具目录或披露决策器；原生 tool_search、`modelTools`、注册/延迟披露与执行时授权不变。
+
+保留的必要检查：每轮 `afterTools → publish` 仍对当前 toolMeta 逐个执行 live `allowed`（冻结指纹、MCP/触界 binding、readiness、父级范围），仅在已发布 scope 变化时重新 `install`；`beforeTool` 与工具 `execute` 仍各自复核授权；撤销、unavailable、冻结 scope、Child 父范围、tool search 过滤、uncertain 原生回执与精确只读核对保持。G10-C 已删除旧 `lastPolicyDecision` 快照，本轮不再保留等价物。
+
+证据（候选基线 `fd6a83a096dd4c455ceb7f2c7e66250e53659bb2`）：新增回归以 spy 计数证明稳定 scope 下 5 次 Section 渲染不再增加 registry/环境快照调用；旧实现红（创建后计数 0），新实现绿（创建时各 1 次后不再变化）。相关回归 14 文件 163/163，含真实 Pi Runtime + faux provider 的 tool_search、授权矩阵、配置/指纹/就绪拒绝、Child 隔离与审批重开；`pnpm --dir server typecheck` 与 `pnpm check` 另行记录。未执行真实外部模型烟测，本记录不是维护者验收。
+
 ## 1. 先说结论
 
 Mira 当前的 Tool 系统不是一张固定的“四类工具清单”，也不是由 Harness 猜测任务阶段后只给 Planner 几个工具。
