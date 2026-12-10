@@ -13,7 +13,9 @@ import { threadService } from "@/services/thread.service";
 import { resolveAppDataStorageRoot } from "@/utils/app-data-storage-root";
 import { agentRunStore } from "../run-store";
 import { startAgentRunControlLease, finishAgentRunControl, cancelAgentRunExecution } from "../run-control";
-import { HOST_REQUEST_BUDGET, frozenRequestBudget } from "../request-budget/host-policy";
+import { requestBudgetForStrength, frozenRequestBudget } from "../request-budget/host-policy";
+import { agentExecutionSettingsRepository } from "@/db/repositories/agent-execution-settings.repository";
+import { threadRepository } from "@/db/repositories/thread.repository";
 import { createAgentGoal } from "../run-goal";
 import type { AgentRun, AgentRunRuntimeInput } from "../types";
 import type { openConfiguredDurableApprovalMain } from "./candidate";
@@ -166,7 +168,10 @@ export function startDurableChat(input:{
     if(input.persistParent)input.persistParent();
     const parent=threadService.getMessageById(input.parentId,input.userId);
     if(!parent||parent.threadId!==input.threadId||parent.role!=="user")throw badRequest("Durable chat requires its original user message");
-    const runtimeInput:AgentRunRuntimeInput={...input.runtimeInput,durableCandidate:true,requestBudget:HOST_REQUEST_BUDGET};
+    const thread=threadRepository.findById(input.threadId,input.userId);
+    if(!thread)throw notFound("Thread not found");
+    const strength=thread.agentExecutionStrength ?? agentExecutionSettingsRepository.get(input.userId);
+    const runtimeInput:AgentRunRuntimeInput={...input.runtimeInput,durableCandidate:true,requestBudget:requestBudgetForStrength(strength)};
     const created=agentRunRepository.create({threadId:input.threadId,userId:input.userId,assistantMessageId:input.assistantMessageId,
       assistantParentId:input.parentId,goal:createAgentGoal(input.goalText),runtimeInput});
     const run=agentRunRepository.update(created.id,{status:"running"});

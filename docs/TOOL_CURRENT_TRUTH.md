@@ -80,7 +80,7 @@ P0/P1 表达本次技术调查建议的施工顺序，不是 GitHub Issue Field�
 | G06 | P1 | `capability-projection.ts` / governance.allowed / native search wrapper / runtime readiness 多处投影与检查；本次 3 次搜索分别为写入/Terminal/Browser | 区分注册、可发现、就绪、授权；评估核心初始工具、用户选择与低频 MCP deferred；避免同质选择和重复发现成本 |
 | G07 | P1 | `invocation.ts:78–100` 生成 Evidence、包装 Evidence ref；`llm-content.ts` 常态返回截断计数和 JSON；governance 再构建 details | 唯一执行事实、明确三通道；保留正文、退出码、实际错误、资源 ID、必要截断和可继续读取提示；内部追踪统计归宿主/UI，不要求模型阅读行政报表 |
 | G08 | P1 | `agent/workspace-artifact-registration.ts` 无现行生产调用者；`chat-transport.ts:218–222` 结算 Run/消息，未接通该登记 helper | 文件资源表达与交付（见 0.15）：原生 Presentation Section、可操作文件引用、Workbench 文件面板、系统定位/另存为；与任务结算解耦，不自动发布所有文件，不扩大写入/外传权限 |
-| G09 | P1 | `budget.ts:77–124` 绝对 deadline 在 native Signal sleep 时继续计时，到期 abort；本次审批等待期间耗尽墙钟时间 | 维护者已裁决取消全局时间预算，并改采 OMP 式独立软请求预算、临界提醒、收尾宽限与低耦合设计；A 已实施待验收（0.21）；维护者授权的旧预算卫生轮已实施（0.24），B 独立预算基础已实施（0.25），C 渐进收尾及正式入口恢复已实施（0.26），D 线程档位待施工，最新合同见 0.23–0.26 |
+| G09 | P1 | `budget.ts:77–124` 绝对 deadline 在 native Signal sleep 时继续计时，到期 abort；本次审批等待期间耗尽墙钟时间 | 维护者已裁决取消全局时间预算，并改采 OMP 式独立软请求预算、临界提醒、收尾宽限与低耦合设计；A 已实施待验收（0.21）；维护者授权的旧预算卫生轮已实施（0.24），B 独立预算基础已实施（0.25），C 渐进收尾及正式入口恢复已实施（0.26），D 线程档位已实施待验收（0.27），最新合同见 0.23–0.27 |
 
 ### 0.5 施工路线（建议，尚未执行）
 
@@ -333,7 +333,7 @@ Pi Durable 1.8.0 本机实际实现：Agent.tools 是已提供的模型工具，
 | G09-H（插入卫生轮） | 清除旧共享预算与旧设置，保留原生事实及历史数据；依赖 A | 已实施，过渡期正式 Agent 准入关闭，证据见 0.24 |
 | G09-B | 独立预算与低耦合策略基础；依赖 A/H | 已实施并完成隔离验证（0.25），待验收；C 已接入 |
 | G09-C | 软预算提示、原生收尾宽限与独立终止；依赖 B | 已实施并回归（0.26），待验收 |
-| G09-D | 线程级执行强度产品化；依赖 C | 下一张，待施工，复用 0.22 的配置/UI 调研 |
+| G09-D | 线程级执行强度产品化；依赖 C | 已实施并完成回归与隔离 Electron 纵切（0.27），待维护者验收 |
 
 #### G09-B · 独立预算与策略解耦（第一轮）
 
@@ -386,6 +386,17 @@ Acceptance：三档、继承和重置真实持久化，跨线程/账号隔离，
 - **成果交付：** Child 耗尽以 incomplete/uncertain 和 budget_exhausted 事实返回实际已提交的局部 assistant 文本、成功工具证据及失败提示；不伪造完成，不连带停止 Main；Main 耗尽发原既有 budget_exhausted 公共终态并保存 blocked Run，历史已提交文本/文件引用仍可回放访问。现有 scope 与 output limit、未确认副作用、原生 UsageDoc 语义保留。现有串行派工、Child 无递归派工不变；无整体 Child 数或整体计费上限承诺。
 - **实证：** 首轮联合 8 文件159/159，四项 H 故意阻断的正式 workspace/model/image/local+paired+cloud 路由恢复。新增正式 candidate 小额度实测：Main 3 请求；Child A 3 请求，第二请求审批等待跨 SQLite close/reopen，批准原写入，报告阶段伪造 edit 被拒，第四请求未发送，返回 partial finding 与 read/edit 真实证据；Main 再派 Child B 2 次，正常最终回答；每 Conversation Doc 独立计数。Main 最后宽限请求正常回答不标耗尽；另一个真实 Host recover/transport+SQLite 文件测试，批准正常 edit 后报告写入被拒，3 次模型调用、blocked/budget_exhausted SSE 及终态 replay，原文件引用跨 DB 重开可读且内容只含获准的 APPROVED。真实 Pi 缺 extension/Doc 两个测试均零 provider dispatch、native unanswered、无遗留任务；首次边界测试 3/5，通过实际恢复后的审批可见轮询及等待异步 native fault report 修复两个时序断言，第二轮5/5。最终联合 8 文件164/164，pnpm check 退出0，git diff --check 通过。测试日志 .test-artifact/tool-governance/g09c-{regression,boundary,boundary-2,regression-final,check}.log。
 - **未验证边界：** 实验使用真实 Pi runtime、隔离 SQLite、确定性 faux 模型，以及已有正式路由 loopback OpenAI 兼容 HTTP；未用实际外部付费模型抵达 200/300/305、未真实模拟物理存储故障/进程 SIGKILL、未实际 Electron/Windows/打包验收。缺失 extension/Doc 的 fail-closed 实证不等于所有故障矩阵已经证明。G09-D 负责产品档位、默认与线程覆盖，以及原账号数值迁移裁决，不扩大远程权限。SMOKE-01~06 不自动收口，尤其旧 Run 安全处置和实际返工行为仍待处理。本轮未合并、未发布、未重启真人现场。
+
+### 0.27 G09-D 线程级执行强度产品化（2026-12-10，已实施待验收）
+
+基线 90908fa6；维护者授权 D。只建设账号/线程配置、Composer 表达和 Run 入场冻结，不改变 B/C 独立计数、原生 Hook、收尾及调用权限。当前实现不扩大 Mobile/Remote/Cloud 配置权限，不恢复共享硬预算或总时间预算。
+
+- **临时档位校准（技术负责人选择，待维护者验收）：** low/medium/high 的单 Conversation 软预算分别 100/200/400；reportAt=ceil(soft×1.5)，宽限均 5，最终准入上限 155/305/605。中档保留 C 的 200/300/5，所有 Main/Child 各自独立、同一 Run 使用同一冻结策略，不代表整个 Run 的总请求或费用限额。唯一数值映射在 server/src/agent/request-budget/host-policy.ts。不是经过外部真实长任务基准的最终商业额度。未将此数值混入前端或 reasoning effort。
+- **持久化：** 账号专属 agent_execution_settings 只存 enum strength，默认 medium；threads.agent_execution_strength 为 nullable override，旧库 ALTER ADD COLUMN，旧 workspace 表重建路径及 Drizzle/列表/详情/CRUD 均包含该字段，SQLite CHECK 拒绝非法值。旧 agent_budget_settings 数字原样保留、不换算、不读取为运行预算；存在旧行且尚未明确选择新档的账号在新设置页显示退役提示及确认入口（确认写入新档，原数据仍在），维持 C 已生效的中档。不是无损迁移或重新激活旧配置。旧终态 Run 不重写，旧未终止合同仍拒绝恢复。
+- **服务端冻结与权限：** startDurableChat 的原 SQLite 入场事务根据 owner thread override 或账号默认解析 requestBudget:{version:1,policy}，不信任客户端预算数字；恢复不重新解析。GET/PUT /agent-execution-settings 为本地认证账号；threads POST/PATCH/GET 原契约增加 nullable enum，远端显式携带该字段（含 null）拒绝，不扩张 PATCH 或设置 scope；远端正常创建继承 Host 默认，既有授权下的线程执行读取 Host 生效配置。普通问答不使用新策略，既有审批、派工和恢复边界不变。
+- **桌面：** Settings → 智能体仅三档默认值；ComposerTools 现有插槽显示 Agent 旁紧凑的强度菜单，选继承/低/中/高，Agent 关闭隐藏。默认值请求失败不伪造档位；全局变更通知后重新读取。Welcome Draft ref 同步更新，首次创建持久化 override，新对话重置 null。已有线程仅 PATCH 强度 delta，其他角色/Agent 切换等不再回送整个旧 metadata；等待保存期间阻止发送/重生成/编辑，失败提示并保留原值。复用已有 DropdownMenu、Select、SectionCard、SettingsPageLayout；不改 UChat 核心、不新增依赖。
+- **验证证据：** 最终 server 12 文件 217/217，覆盖 A/B/C 原生预算、审批与恢复、文件、正式 local/paired/Cloud 模型路由，以及 D 新真实 HTTP 账号隔离、默认/override/null、非法值、无权限、历史数字保留、旧线程表升级/二次启动、冻结值不受后续账号/线程修改影响。Desktop 7 文件 82/82，包含设置导航、welcome draft 首发输入/reset、真实菜单选择、保存期间发送阻断、失败保留原值；pnpm check 退出 0。独立 macOS Electron 纵切 --agent-strength 退出0（23.94s）：通过实际 UI 设置全局 high、线程 low、切其他线程显示继承 high、重置继承、Welcome 选 low 不创建空线程、首次发送实际完成；从隔离 SQLite 精确验证已冻结 100/150/5、仅1次聊天 POST。首次纵切仅最后断言错误（公共 Run API 不暴露内部 runtimeInput），改为只读隔离测试库核验，没有扩张产品 API。日志 .test-artifact/tool-governance/g09d-{server-types,regression-first,new-server,ui,check,electron,electron-2,regression-final}.log，截图 .test-artifact/g09d-strength-87adbd4d.png。
+- **边界：** 未以外部实际付费模型跑至档位临界值，未做 Windows/打包或真人视觉验收；旧共享额度没有等价迁移决策，不自动处理旧活跃 Run。G09-A/H/B/C/D 均有实施证据，G09 尚未获维护者整体验收/收卡授权；SMOKE-01~06 仍保留，未改其它卡、未重启真人现场、未推送、未合并、未发布。
 
 ## 1. 先说结论
 

@@ -1,11 +1,19 @@
 import { validateRequestBudget, type RequestBudgetPolicy } from "./policy";
 
-// G09-C fixed reference policy until G09-D owns product configuration.
-// Persist its value at Run admission; never re-read this default on recovery.
-export const HOST_REQUEST_BUDGET = Object.freeze({
-  version: 1 as const,
-  policy: Object.freeze({ softRequests: 200, reportAt: 300, graceRequests: 5 }),
-});
+export const AGENT_EXECUTION_STRENGTHS = ["low", "medium", "high"] as const;
+export type AgentExecutionStrength = typeof AGENT_EXECUTION_STRENGTHS[number];
+export const DEFAULT_AGENT_EXECUTION_STRENGTH: AgentExecutionStrength = "medium";
+
+// Calibration remains explicit and server-owned. All agents in a Run use
+// the same policy, independently accounted. Existing snapshots never change.
+const SOFT_REQUESTS = { low: 100, medium: 200, high: 400 } as const;
+export function requestBudgetForStrength(strength: AgentExecutionStrength) {
+  const softRequests = SOFT_REQUESTS[strength];
+  const policy = { softRequests, reportAt: Math.ceil(softRequests * 1.5), graceRequests: 5 };
+  validateRequestBudget(policy);
+  return { version: 1 as const, policy };
+}
+export const HOST_REQUEST_BUDGET = requestBudgetForStrength(DEFAULT_AGENT_EXECUTION_STRENGTH);
 
 export function frozenRequestBudget(value: unknown): RequestBudgetPolicy {
   const snapshot = value as { version?: unknown; policy?: RequestBudgetPolicy } | null;

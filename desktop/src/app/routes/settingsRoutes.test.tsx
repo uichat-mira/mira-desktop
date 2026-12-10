@@ -65,10 +65,10 @@ function NavigationProbe() {
 }
 
 describe("settings routes", () => {
-  it("does not expose the retired Agent budget settings route", () => {
+  it("exposes the new Agent execution strength settings route", () => {
     render(<MemoryRouter><NavigationProbe /></MemoryRouter>);
-    expect(settingsRoutes.some(route=>route.path==="agent")).toBe(false);
-    expect(screen.queryByText(/settings.navigation.agent:/)).not.toBeInTheDocument();
+    expect(settingsRoutes.some(route=>route.path==="agent")).toBe(true);
+    expect(screen.getByText("settings.navigation.agent:/settings/agent:basic:40:exact:false")).toBeInTheDocument();
   });
 
   it("retired tools URL opens the single capability workbench without a settings menu item", async () => {

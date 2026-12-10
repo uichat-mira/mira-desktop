@@ -1,3 +1,4 @@
+import type { AgentExecutionStrength } from "./agentExecution";
 import { get, post, patch, del, ApiError } from "../lib/request";
 
 // 重新导出 ApiError 以便在其他模块中使用
@@ -21,6 +22,7 @@ export interface Thread {
   knowledgeBaseId: string | null;
   roleId: string | null;
   agentEnabled?: boolean | null;
+  agentExecutionStrength?: AgentExecutionStrength | null;
   ttsEnabled?: boolean | null;
   imageEnabled?: boolean | null;
   contextSummary: string | null;
@@ -78,6 +80,7 @@ export interface CreateThreadInput {
   knowledgeBaseId?: string | null;
   roleId?: string | null;
   agentEnabled?: boolean | null;
+  agentExecutionStrength?: AgentExecutionStrength | null;
   contextSummary?: string | null;
   ttsEnabled?: boolean | null;
   imageEnabled?: boolean | null;

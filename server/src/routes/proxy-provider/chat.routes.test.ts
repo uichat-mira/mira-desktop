@@ -1639,6 +1639,67 @@ test("Durable image admission rejects text-only and unsafe images before visible
   }
 });
 
+test("G09-D local strength settings and thread override enforce account and remote authority",async()=>{
+  const app=await createRemoteGatewayApp();
+  await app.register((await import("@/routes/thread/index")).default);
+  await app.register((await import("@/routes/agent-execution-settings")).default);
+  const {getSqlite}=await import("@/db");
+  const db=getSqlite();
+  const user=userRepository.create({username:"strength-"+crypto.randomUUID(),passwordHash:"hash",role:"user",isActive:true});
+  const other=userRepository.create({username:"strength-other-"+crypto.randomUUID(),passwordHash:"hash",role:"user",isActive:true});
+  const auth={authorization:"Bearer "+createAccessToken(user)}, foreign={authorization:"Bearer "+createAccessToken(other)};
+  const paired={authorization:"Bearer "+createPairedDeviceCredential(user,["messages:write","threads:read"])};
+  const settings="/agent-execution-settings";
+  const cloudFor=(method:string,url:string)=>{
+    const token=cloudLocalRequestAuthority.issue({owner:{id:user.id,username:user.username,role:user.role},accountId:"a",hostId:"h",mobileDeviceId:"m",revision:1,scopes:["messages:write","threads:read"]},method,url);
+    assert.ok(token);
+    return {[CLOUD_INTERNAL_REQUEST_HEADER]:token};
+  };
+  try{
+    db.exec("CREATE TABLE IF NOT EXISTS agent_budget_settings (user_id INTEGER PRIMARY KEY,max_requests INTEGER NOT NULL)");
+    db.prepare("INSERT INTO agent_budget_settings VALUES (?,?)").run(user.id,17);
+    const read=await app.inject({method:"GET",url:settings,headers:auth});
+    assert.equal(read.statusCode,200,read.body);
+    assert.deepEqual(read.json().data,{strength:"medium",legacyUnmapped:true});
+    assert.deepEqual((await app.inject({method:"GET",url:settings,headers:foreign})).json().data,{strength:"medium",legacyUnmapped:false});
+    for(const strength of ["high",123,true,null,"unlimited"]){
+      const res=await app.inject({method:"PUT",url:settings,headers:auth,payload:{strength}});
+      if(strength==="high"){assert.equal(res.statusCode,200,res.body);assert.deepEqual(res.json().data,{strength:"high",legacyUnmapped:false});}
+      else assert.equal(res.statusCode,400,res.body);
+    }
+    assert.deepEqual(db.prepare("SELECT max_requests FROM agent_budget_settings WHERE user_id=?").get(user.id),{max_requests:17});
+    assert.deepEqual((await app.inject({method:"GET",url:settings,headers:foreign})).json().data,{strength:"medium",legacyUnmapped:false});
+    assert.equal((await app.inject({method:"GET",url:settings,headers:paired})).statusCode,403);
+    assert.equal((await app.inject({method:"PUT",url:settings,headers:paired,payload:{strength:"low"}})).statusCode,403);
+    const create=await app.inject({method:"POST",url:"/threads",headers:auth,payload:{title:"Override",agentExecutionStrength:"low"}});
+    assert.equal(create.statusCode,200,create.body);
+    const thread=create.json().data;assert.equal(thread.agentExecutionStrength,"low");
+    const detail="/threads/"+thread.id;
+    const list=await app.inject({method:"GET",url:"/threads",headers:auth});
+    assert.equal(list.statusCode,200,list.body);
+    assert.equal(list.json().data.find((t:{id:string})=>t.id===thread.id).agentExecutionStrength,"low");
+    assert.equal((await app.inject({method:"GET",url:detail,headers:auth})).json().data.agentExecutionStrength,"low");
+    assert.equal((await app.inject({method:"PATCH",url:detail,headers:foreign,payload:{agentExecutionStrength:"high"}})).statusCode,404);
+    assert.equal((await app.inject({method:"PATCH",url:detail,headers:paired,payload:{agentExecutionStrength:"high"}})).statusCode,403);
+    for(const strength of [12,false,"unlimited"]){
+      assert.equal((await app.inject({method:"PATCH",url:detail,headers:auth,payload:{agentExecutionStrength:strength}})).statusCode,400);
+    }
+    const unrelated=await app.inject({method:"PATCH",url:detail,headers:auth,payload:{title:"Renamed"}});
+    assert.equal(unrelated.json().data.agentExecutionStrength,"low");
+    const reset=await app.inject({method:"PATCH",url:detail,headers:auth,payload:{agentExecutionStrength:null}});
+    assert.equal(reset.statusCode,200,reset.body);assert.equal(reset.json().data.agentExecutionStrength,null);
+    for(const headers of [paired,cloudFor("POST","/threads")]){
+      const remote=await app.inject({method:"POST",url:"/threads",headers,payload:{title:"Forbidden",agentExecutionStrength:"high"}});
+      assert.equal(remote.statusCode,403,remote.body);
+    }
+    for(const headers of [paired,cloudFor("POST","/threads")]){
+      const remote=await app.inject({method:"POST",url:"/threads",headers,payload:{title:"Inherited"}});
+      assert.equal(remote.statusCode,200,remote.body);assert.equal(remote.json().data.agentExecutionStrength,null);
+    }
+    assert.deepEqual((await app.inject({method:"GET",url:settings,headers:auth})).json().data,{strength:"high",legacyUnmapped:false});
+  }finally{await app.close();}
+});
+
 test("Durable alone admits local, paired and Cloud turns; context, workspace, history, scope and tail contracts hold",async()=>{
   const prior=process.env.MIRA_AGENT_RUNTIME;
   delete process.env.MIRA_AGENT_RUNTIME;
@@ -1679,8 +1740,10 @@ test("Durable alone admits local, paired and Cloud turns; context, workspace, hi
   try{
     const role=roleRepository.create({userId:user.id,name:"Fixture role",summary:"Host role",avatarId:"pilot-helper",status:"active",tagsJson:"[]",promptJson:JSON.stringify({description:"Fixture programmer role",worldview:"",persona:"",scenario:"",exampleDialogues:"",style:"",constraints:"Fixture constraint"})});
     const workspace=threadService.createChatWorkspace({userId:user.id,name:"Bound workspace",rootPath:defaultWorkspaceRoot});
+    const {agentExecutionSettingsRepository}=await import("@/db/repositories/agent-execution-settings.repository");
+    agentExecutionSettingsRepository.set(user.id,"high");
     for(const source of ["local","paired","cloud"] as const){
-      const thread=threadService.createThread({userId:user.id,title:"Host "+source,agentEnabled:true,roleId:role.id,contextSummary:"Fixture context summary",...(source==="local"?{workspaceId:workspace.id}:{})});
+      const thread=threadService.createThread({userId:user.id,title:"Host "+source,agentEnabled:true,roleId:role.id,contextSummary:"Fixture context summary",...(source==="local"?{workspaceId:workspace.id,agentExecutionStrength:"low" as const}:{})});
       let historicalRunId:string|undefined;
       let oldHistory=threadService.getMessages(thread.id,user.id);
       if(source==="cloud") {
@@ -1704,7 +1767,7 @@ test("Durable alone admits local, paired and Cloud turns; context, workspace, hi
       assert.equal(packets.find(p=>p.type==="finish")?.finishReason,"stop");
       const stored=agentRunRepository.get(binding.runId)!;
       assert.equal(stored.status,"completed");
-      assert.deepEqual(stored.runtimeInput?.requestBudget,{version:1,policy:{softRequests:200,reportAt:300,graceRequests:5}});
+      assert.deepEqual(stored.runtimeInput?.requestBudget,{version:1,policy:{softRequests:source==="local"?100:400,reportAt:source==="local"?150:600,graceRequests:5}});
       assert.equal(stored.runtimeInput?.workspaceRoot,threadService.getEffectiveAgentWorkspaceRoot(thread.id,user.id));
       assert.ok(stored.runtimeInput?.workspaceRoot);
       if(source==="local")assert.equal(stored.runtimeInput.workspaceRoot,defaultWorkspaceRoot);

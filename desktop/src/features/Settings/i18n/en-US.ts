@@ -89,7 +89,9 @@ const settingsPending = {
       "operationFailed": "Browser operation failed.",
       "profileHint": "Website data and proxy settings are isolated by local Mira account and are not synced across devices."
     },
+    agentExecution: {"defaultStrength": "Default execution strength", "threadStrength": "Execution strength", "low": "Low", "medium": "Medium", "high": "High", "inherit": "Default", "retry": "Retry", "legacyUnmapped": "The old shared limit is retired. Medium is the current default.", "confirm": "Confirm", "saveFailed": "Unable to read or save execution strength"},
     navigation: {
+      agent: "Agent",
       browser: "Reach",
       general: "General",
       personalization: "Personalization",

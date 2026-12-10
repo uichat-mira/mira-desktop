@@ -55,6 +55,8 @@ function StateProbe({ label }: { label: string }) {
   const {
     draftRoleId,
     draftAgentEnabled,
+    draftAgentExecutionStrength,
+    setDraftAgentExecutionStrength,
     setDraftRoleId,
     setDraftAgentEnabled,
     resetDraft,
@@ -67,6 +69,8 @@ function StateProbe({ label }: { label: string }) {
       <div data-testid="attachment-count">{attachmentCount}</div>
       <div data-testid="draft-role">{draftRoleId ?? ""}</div>
       <div data-testid="draft-agent-enabled">{String(draftAgentEnabled)}</div>
+      <div data-testid="draft-strength">{draftAgentExecutionStrength??"inherit"}</div>
+      <button type="button" onClick={()=>setDraftAgentExecutionStrength("high")}>high-strength</button>
       <div data-testid="run-status">{runStatus}</div>
       <div data-testid="active-run-thread-id">{activeRunThreadId ?? ""}</div>
       <button type="button" onClick={() => runtime.setComposerText("draft text")}>
@@ -253,4 +257,14 @@ test("desktop integration resets runtime and business drafts for a different ses
   expect(runtimeAdapterMocks.repositoryConstructions).toBe(2);
   expect(cancelSendSpy).toHaveBeenCalledTimes(1);
   cancelSendSpy.mockRestore();
+});
+
+test("draft strength reaches first creation input and resets to inheritance",async()=>{
+  render(<AppChatRuntimeProvider sessionKey="user-1"><StateProbe label="chat"/></AppChatRuntimeProvider>);
+  expect(runtimeAdapterMocks.getCreateThreadInput?.()).toEqual(expect.objectContaining({agentExecutionStrength:null}));
+  fireEvent.click(screen.getByRole("button",{name:"high-strength"}));
+  expect(runtimeAdapterMocks.getCreateThreadInput?.()).toEqual(expect.objectContaining({agentExecutionStrength:"high"}));
+  fireEvent.click(screen.getByRole("button",{name:"reset-draft"}));
+  expect(screen.getByTestId("draft-strength")).toHaveTextContent("inherit");
+  expect(runtimeAdapterMocks.getCreateThreadInput?.()).toEqual(expect.objectContaining({agentExecutionStrength:null}));
 });

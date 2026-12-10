@@ -922,7 +922,11 @@ test("recover original parked native Submission, never submit a new turn",async(
       metadata:{lineage:{parentId:"recover-user"},agent:{runtime:"durable",runId:run.id,status:"waiting_approval"}}});
     await handle.close();closed=true;finishAgentRunControl(run.id,lease.leaseId);agentRunStore.clear();
 
+    const {agentExecutionSettingsRepository}=await import("@/db/repositories/agent-execution-settings.repository");
+    agentExecutionSettingsRepository.set(1,"high");
+    threadService.updateThread(thread.id,1,{agentExecutionStrength:"low"});
     const persisted=agentRunRepository.get(run.id)!;
+    expect(persisted.runtimeInput?.requestBudget).toEqual(HOST_REQUEST_BUDGET);
     const before=threadService.getMessageById("recover-assistant",1);
     expect(()=>attachDurableChat(persisted,1)).toThrow();
     await expect(recoverDurableChat(persisted,2,open)).rejects.toThrow();
@@ -955,6 +959,7 @@ test("recover original parked native Submission, never submit a new turn",async(
     await drain;
     expect(calls).toBe(4);
     expect(agentRunRepository.get(run.id)?.status).toBe("completed");
+    expect(agentRunRepository.get(run.id)?.runtimeInput?.requestBudget).toEqual(HOST_REQUEST_BUDGET);
     expect(fs.readFileSync(path.join(root,"note.txt"),"utf8")).toBe("APPROVED");
     expect(replay[0]).toMatchObject({kind:"snapshot"});
     expect(replay[0].kind==="snapshot"&&replay[0].items).toEqual(expect.arrayContaining(items.filter(i=>i.kind==="text"&&i.committed)));

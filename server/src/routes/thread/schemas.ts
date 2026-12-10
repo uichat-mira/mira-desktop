@@ -44,6 +44,7 @@ export const threadSchema = {
       type: ["string", "null"],
       description: "Role bound to this thread.",
     },
+    agentExecutionStrength: { enum: ["low", "medium", "high", null] },
     agentEnabled: {
       type: ["boolean", "null"],
       description: "Whether built-in agent tools are enabled for this thread.",
@@ -209,6 +210,7 @@ const threadMutationBodySchema = {
       type: ["string", "null"],
       description: "Role bound to this thread.",
     },
+    agentExecutionStrength: { enum: ["low", "medium", "high", null] },
     agentEnabled: {
       type: ["boolean", "null"],
       description: "Whether built-in agent tools are enabled for this thread.",

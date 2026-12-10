@@ -991,6 +991,7 @@ export const threads = sqliteTable(
     roleId: text("role_id").references(() => roles.id, {
       onDelete: "set null",
     }),
+    agentExecutionStrength: text("agent_execution_strength", { enum: ["low", "medium", "high"] }),
     agentEnabled: integer("agent_enabled", { mode: "boolean" })
       .notNull()
       .default(false),

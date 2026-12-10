@@ -96,6 +96,7 @@ export const threadRepository = {
         knowledgeBaseId: threads.knowledgeBaseId,
         roleId: threads.roleId,
         agentEnabled: threads.agentEnabled,
+        agentExecutionStrength: threads.agentExecutionStrength,
         contextSummary: threads.contextSummary,
         contextSummaryUpdatedAt: threads.contextSummaryUpdatedAt,
         status: threads.status,

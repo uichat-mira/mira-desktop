@@ -26,6 +26,7 @@ const createThreadTables = () => {
       knowledge_base_id TEXT REFERENCES knowledge_bases(id) ON DELETE CASCADE,
       role_id TEXT REFERENCES roles(id) ON DELETE SET NULL,
       agent_enabled INTEGER NOT NULL DEFAULT 0 CHECK (agent_enabled IN (0, 1)),
+      agent_execution_strength TEXT CHECK (agent_execution_strength IN ('low', 'medium', 'high')),
       evolving_knowledge_enabled INTEGER NOT NULL DEFAULT 0 CHECK (evolving_knowledge_enabled IN (0, 1)),
       context_summary TEXT,
       context_summary_updated_at TEXT,
@@ -689,6 +690,7 @@ const rebuildThreadsTableForWorkspaceSupport = () => {
     "threads",
     "agent_enabled",
   );
+  const hasAgentExecutionStrengthColumn = hasSqliteColumn(sqlite, "threads", "agent_execution_strength");
   const hasEvolvingKnowledgeEnabledColumn = hasSqliteColumn(
     sqlite,
     "threads",
@@ -721,6 +723,7 @@ const rebuildThreadsTableForWorkspaceSupport = () => {
         knowledge_base_id TEXT REFERENCES knowledge_bases(id) ON DELETE CASCADE,
         role_id TEXT REFERENCES roles(id) ON DELETE SET NULL,
         agent_enabled INTEGER NOT NULL DEFAULT 0 CHECK (agent_enabled IN (0, 1)),
+      agent_execution_strength TEXT CHECK (agent_execution_strength IN ('low', 'medium', 'high')),
         evolving_knowledge_enabled INTEGER NOT NULL DEFAULT 0 CHECK (evolving_knowledge_enabled IN (0, 1)),
         context_summary TEXT,
         context_summary_updated_at TEXT,
@@ -740,6 +743,7 @@ const rebuildThreadsTableForWorkspaceSupport = () => {
         knowledge_base_id,
         role_id,
         agent_enabled,
+        agent_execution_strength,
         evolving_knowledge_enabled,
         context_summary,
         context_summary_updated_at,
@@ -756,6 +760,7 @@ const rebuildThreadsTableForWorkspaceSupport = () => {
         ${hasKnowledgeBaseColumn ? "knowledge_base_id" : "NULL"},
         ${hasRoleIdColumn ? "role_id" : "NULL"},
         ${hasAgentEnabledColumn ? "COALESCE(agent_enabled, 0)" : "0"},
+        ${hasAgentExecutionStrengthColumn ? "agent_execution_strength" : "NULL"},
         ${hasEvolvingKnowledgeEnabledColumn ? "COALESCE(evolving_knowledge_enabled, 0)" : "0"},
         ${hasContextSummaryColumn ? "context_summary" : "NULL"},
         ${hasContextSummaryUpdatedAtColumn ? "context_summary_updated_at" : "NULL"},
@@ -844,6 +849,10 @@ const ensureThreadAgentEnabledColumn = () => {
       ALTER TABLE threads
       ADD COLUMN agent_enabled INTEGER NOT NULL DEFAULT 0 CHECK (agent_enabled IN (0, 1));
     `);
+  }
+
+  if (!hasSqliteColumn(sqlite, "threads", "agent_execution_strength")) {
+    sqlite.exec("ALTER TABLE threads ADD COLUMN agent_execution_strength TEXT CHECK (agent_execution_strength IN ('low', 'medium', 'high'))");
   }
 
   if (!hasSqliteColumn(sqlite, "threads", "tts_enabled")) {
@@ -1003,6 +1012,7 @@ export const getThreadDatabaseHealth = () => ({
     "knowledge_base_id",
   ),
   hasThreadRoleIdColumn: hasSqliteColumn(getSqlite(), "threads", "role_id"),
+  hasThreadAgentExecutionStrengthColumn: hasSqliteColumn(getSqlite(), "threads", "agent_execution_strength"),
   hasThreadAgentEnabledColumn: hasSqliteColumn(
     getSqlite(),
     "threads",

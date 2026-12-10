@@ -1,16 +1,18 @@
 import assert from "node:assert/strict";
 import http from "node:http";
 import fs from "node:fs";
+import { DatabaseSync } from "node:sqlite";
 import path from "node:path";
 import {randomUUID} from "node:crypto";
 
 /** Real Electron, owned backend, authenticated HTTP and native Durable.
  * The model is a disposable loopback protocol fixture, not a real model. */
-export async function smokeDurableFixture({electronApp,page,backendOrigin,workspaceRoot,artifactRoot}){
+export async function smokeDurableFixture({electronApp,page,backendOrigin,workspaceRoot,artifactRoot,databasePath}){
   const suffix=randomUUID().slice(0,8),filename="note-"+suffix+".txt",marker="NATIVE-"+randomUUID().slice(0,12);
   fs.writeFileSync(path.join(workspaceRoot,filename),marker+"\n");
   const childMode=process.argv.includes("--durable-child");
   const filesMode=process.argv.includes("--workspace-files");
+  const strengthMode=process.argv.includes("--agent-strength");
   let nativeCalls=0,realRead=false,delegated=false;
   const model="durable-local-fixture";
   const site=http.createServer((req,res)=>{
@@ -28,7 +30,9 @@ export async function smokeDurableFixture({electronApp,page,backendOrigin,worksp
         const delegate=tools.find(t=>t.function?.name==="delegate_task");
         const evidence=messages.some(m=>m.role==="tool"&&JSON.stringify(m.content).includes(marker));
         let content="Fixture response",toolCall;
-        if(evidence){
+        if(strengthMode){
+          nativeCalls++;content="Hello from the isolated strength fixture.";
+        }else if(evidence){
           realRead=true;nativeCalls++;content="Read complete. "+marker+(filesMode?" ["+filename+"](#mira-workspace/"+filename+")":"");
         }else if(childMode&&delegate&&!delegated){
           nativeCalls++;delegated=true;
@@ -93,6 +97,63 @@ export async function smokeDurableFixture({electronApp,page,backendOrigin,worksp
       while(Date.now()<until){const result=await fn();if(result)return result;await new Promise(r=>setTimeout(r,250));}
       throw Error("Durable fixture condition timeout");
     };
+    if(strengthMode){
+      await page.reload();
+      await page.evaluate(()=>location.hash="/settings/agent");
+      const defaultSelector=page.getByRole("combobox",{name:/^(Default execution strength|默认执行强度)$/});
+      await defaultSelector.waitFor({timeout:30000});
+      await defaultSelector.click();
+      await page.getByRole("option",{name:/^(High|高)$/}).click();
+      await wait(async()=> (await api("/agent-execution-settings")).strength==="high");
+      await page.evaluate(()=>location.hash="/chat");
+      const strength=page.getByRole("button",{name:/^(Execution strength|执行强度)$/});
+      await select(title);
+      await wait(async()=>/High|高/.test(await strength.textContent()));
+      await strength.click();
+      await page.getByRole("menuitem",{name:/^(Low|低)$/}).click();
+      await wait(async()=> (await detail()).agentExecutionStrength==="low");
+      await select(otherTitle);
+      await wait(async()=>/High|高/.test(await strength.textContent()));
+      assert.equal((await api("/threads/"+other.id)).agentExecutionStrength,null);
+      await select(title);
+      await strength.click();
+      await page.getByRole("menuitem",{name:/^(Default|默认) · (High|高)$/}).click();
+      await wait(async()=> (await detail()).agentExecutionStrength===null);
+      await page.getByRole("button",{name:/新建对话|New conversation|New chat/i}).first().click();
+      await wait(async()=>/High|高/.test(await strength.textContent()));
+      const before=await api("/threads");
+      await strength.click();
+      await page.getByRole("menuitem",{name:/^(Low|低)$/}).click();
+      await wait(async()=>/Low|低/.test(await strength.textContent()));
+      assert.equal((await api("/threads")).length,before.length,"Draft selection created a thread");
+      const prompt="Reply with a short greeting. Do not use tools.";
+      await page.locator("textarea").last().fill(prompt);
+      await page.getByRole("button",{name:/^(Send|发送)$/}).click();
+      const created=await wait(async()=>{
+        const rows=await api("/threads");
+        const row=rows.find(t=>!before.some(old=>old.id===t.id));
+        if(!row)return null;
+        const full=await api("/threads/"+row.id);
+        const answer=full.messages.filter(m=>m.role==="assistant").at(-1);
+        if(answer?.metadata?.agent?.status==="failed"||answer?.metadata?.agent?.status==="blocked")throw Error("Draft send failed");
+        return answer?.metadata?.agent?.status==="completed"?{row:full,answer}:null;
+      });
+      assert.equal(created.row.agentExecutionStrength,"low");
+      const run=await api("/agent/runs/"+created.answer.metadata.agent.runId);
+      assert.equal(run.status,"completed");
+      const db=new DatabaseSync(databasePath,{readOnly:true});
+      let runBudget;
+      try {
+        const stored=db.prepare("SELECT runtime_input_json FROM agent_runs WHERE id=? AND thread_id=?").get(run.id,created.row.id);
+        runBudget=JSON.parse(stored.runtime_input_json).requestBudget;
+      }finally{db.close();}
+      assert.deepEqual(runBudget,{version:1,policy:{softRequests:100,reportAt:150,graceRequests:5}});
+      assert.equal(posts,1);
+      const screenshot=path.join(artifactRoot,"g09d-strength-"+suffix+".png");
+      await page.screenshot({path:screenshot});
+      console.log(JSON.stringify({pass:true,phase:"agent-strength",global:"high",threadOverride:"low",reset:true,draftFirstSend:true,runBudget,posts,screenshot}));
+      return;
+    }
     await page.reload();await select(title);
     await page.locator("textarea").last().fill("Read the workspace file "+filename+" using the read tool and return its exact contents. No writes.");
     await page.getByRole("button",{name:/^(Send|发送)$/}).click();

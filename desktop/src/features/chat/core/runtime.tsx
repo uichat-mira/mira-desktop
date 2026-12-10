@@ -1,3 +1,4 @@
+import type { AgentExecutionStrength } from "@/shared/api/agentExecution";
 import {
   createContext,
   useContext,
@@ -35,11 +36,13 @@ import { createChatMediaLifecyclePolicy } from "../adapters/chatMediaOrchestrati
 type ChatThreadDraftStateValue = {
   draftRoleId: string | null;
   draftAgentEnabled: boolean;
+  draftAgentExecutionStrength: AgentExecutionStrength | null;
   draftTtsEnabled: boolean;
   draftImageEnabled: boolean;
   draftWorkspaceId: string | null;
   setDraftRoleId: (roleId: string | null) => void;
   setDraftAgentEnabled: (enabled: boolean) => void;
+  setDraftAgentExecutionStrength: (strength: AgentExecutionStrength | null) => void;
   setDraftTtsEnabled: (enabled: boolean) => void;
   setDraftImageEnabled: (enabled: boolean) => void;
   setDraftWorkspaceId: (workspaceId: string | null) => void;
@@ -88,6 +91,7 @@ export const createStableAppChatRuntime = (
           workspaceId?: string | null;
           roleId?: string | null;
           agentEnabled?: boolean | null;
+          agentExecutionStrength?: AgentExecutionStrength | null;
           ttsEnabled?: boolean | null;
           imageEnabled?: boolean | null;
         }
@@ -233,6 +237,12 @@ function AppChatRuntimeScope({
 }) {
   const [draftRoleId, setDraftRoleId] = useState<string | null>(null);
   const [draftAgentEnabled, setDraftAgentEnabled] = useState(true);
+  const [draftAgentExecutionStrength, setDraftStrengthState] = useState<AgentExecutionStrength | null>(null);
+  const draftStrengthRef = useRef(draftAgentExecutionStrength);
+  const setDraftAgentExecutionStrength = (strength: AgentExecutionStrength | null) => {
+    draftStrengthRef.current = strength;
+    setDraftStrengthState(strength);
+  };
   const [draftTtsEnabled, setDraftTtsEnabled] = useState(false);
   const [draftImageEnabled, setDraftImageEnabled] = useState(false);
   const [draftWorkspaceId, setDraftWorkspaceId] = useState<string | null>(null);
@@ -250,11 +260,13 @@ function AppChatRuntimeScope({
     () => ({
       draftRoleId,
       draftAgentEnabled,
+      draftAgentExecutionStrength,
       draftTtsEnabled,
       draftImageEnabled,
       draftWorkspaceId,
       setDraftRoleId,
       setDraftAgentEnabled,
+      setDraftAgentExecutionStrength,
       setDraftTtsEnabled,
       setDraftImageEnabled,
       setDraftWorkspaceId,
@@ -262,12 +274,14 @@ function AppChatRuntimeScope({
         setDraftWorkspaceId(null);
         setDraftRoleId(null);
         setDraftAgentEnabled(true);
+        setDraftAgentExecutionStrength(null);
         setDraftTtsEnabled(false);
         setDraftImageEnabled(false);
       },
     }),
     [
       draftAgentEnabled,
+      draftAgentExecutionStrength,
       draftImageEnabled,
       draftRoleId,
       draftTtsEnabled,
@@ -284,6 +298,7 @@ function AppChatRuntimeScope({
             workspaceId: draftWorkspaceIdRef.current,
             roleId: draftRoleIdRef.current,
             agentEnabled: draftAgentEnabledRef.current,
+            agentExecutionStrength: draftStrengthRef.current,
             ttsEnabled: draftTtsEnabledRef.current,
             imageEnabled: draftImageEnabledRef.current,
           }))

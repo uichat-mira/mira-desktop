@@ -6,6 +6,7 @@ import { afterAll, beforeAll, beforeEach, describe, test, vi } from "vitest";
 import "@/shared/i18n";
 import i18n from "@/shared/i18n";
 import UChatThread from "./UChatThread";
+import userEvent from "@testing-library/user-event";
 import { WorkbenchApplicationStateProvider } from "@/app/workbench/react";
 
 // Match the real application-owned Workbench context. Keep the existing
@@ -20,6 +21,9 @@ const refreshThreadMock = vi.fn();
 const setComposerTextMock = vi.fn();
 const setDraftWorkspaceIdMock = vi.fn();
 const setDraftAgentEnabledMock = vi.fn();
+const setDraftStrengthMock = vi.fn();
+const strengthSettingsMock=vi.hoisted(()=>vi.fn());
+vi.mock("@/shared/api/agentExecution",async importOriginal=>({...(await importOriginal<typeof import("@/shared/api/agentExecution")>()),getAgentExecutionSettings:strengthSettingsMock}));
 const messageErrorMock = vi.hoisted(() => vi.fn());
 const draftWorkspaceState = vi.hoisted(() => ({
   value: "workspace-1" as string | null,
@@ -85,6 +89,8 @@ vi.mock("@/features/chat/core/runtime", () => ({
     draftKnowledgeBaseId: null,
     draftRoleId: null,
     draftAgentEnabled: draftAgentEnabledState.value,
+    draftAgentExecutionStrength: null,
+    setDraftAgentExecutionStrength: setDraftStrengthMock,
     draftWorkspaceId: draftWorkspaceState.value,
     setDraftKnowledgeBaseId: vi.fn(),
     setDraftRoleId: vi.fn(),
@@ -180,6 +186,8 @@ describe("UChatThread", () => {
     setComposerTextMock.mockReset();
     setDraftWorkspaceIdMock.mockReset();
     setDraftAgentEnabledMock.mockReset();
+    setDraftStrengthMock.mockReset();
+    strengthSettingsMock.mockReset().mockResolvedValue({strength:"medium",legacyUnmapped:false});
     messageErrorMock.mockReset();
     draftWorkspaceState.value = "workspace-1";
     draftAgentEnabledState.value = true;
@@ -205,6 +213,50 @@ describe("UChatThread", () => {
     assert.deepEqual(sendMock.mock.calls[0]?.[0], { agentEnabled: true });
   });
 
+  test("welcome strength selection only changes draft, and follows actual account default", async () => {
+    const user = userEvent.setup();
+    await act(async () => {render(<UChatThread />, {wrapper:WorkbenchFixture});});
+    const trigger=screen.getByRole("button",{name:"Execution strength"});
+    await waitFor(()=>assert.match(trigger.textContent??"",/Medium/));
+    await user.click(trigger);
+    await user.click(await screen.findByRole("menuitem",{name:"High"}));
+    assert.deepEqual(setDraftStrengthMock.mock.calls, [["high"]]);
+    assert.equal(updateThreadRuntimeMock.mock.calls.length,0);
+    strengthSettingsMock.mockResolvedValue({strength:"low",legacyUnmapped:false});
+    await act(async()=>window.dispatchEvent(new Event("mira:agent-execution-settings-updated")));
+    await waitFor(()=>assert.match(trigger.textContent??"",/Low/));
+  });
+  test("existing thread saves strength delta and gates send until save settles",async()=>{
+    runtimeSelectorState.activeThreadId="strength-thread";
+    runtimeSelectorState.threads=[{id:"strength-thread",title:"Strength",workspaceId:null,createdAt:"2026-01-01",updatedAt:"2026-01-01",metadata:{agentEnabled:true,agentExecutionStrength:"low",roleId:"old-role"},messages:[]}];
+    let finish!:()=>void;
+    updateThreadRuntimeMock.mockImplementation(()=>new Promise<void>(resolve=>{finish=resolve;}));
+    const user=userEvent.setup();
+    await act(async()=>{render(<UChatThread/>,{wrapper:WorkbenchFixture});});
+    const trigger=screen.getByRole("button",{name:"Execution strength"});
+    assert.match(trigger.textContent??"",/Low/);
+    await user.click(trigger);
+    await user.click(await screen.findByRole("menuitem",{name:"High"}));
+    assert.deepEqual(updateThreadRuntimeMock.mock.calls[0],["strength-thread",{metadata:{agentExecutionStrength:"high"}}]);
+    assert.equal(trigger.hasAttribute("disabled"),true);
+    const send=screen.getByRole("button",{name:i18n.t("chat.thread.actions.send")});
+    assert.equal(send.hasAttribute("disabled"),true);
+    fireEvent.click(send);assert.equal(sendMock.mock.calls.length,0);
+    await act(async()=>finish());
+    await waitFor(()=>assert.equal(trigger.hasAttribute("disabled"),false));
+  });
+  test("failed thread strength save reports error, retains the saved value",async()=>{
+    runtimeSelectorState.activeThreadId="strength-thread";
+    runtimeSelectorState.threads=[{id:"strength-thread",title:"Strength",workspaceId:null,createdAt:"2026-01-01",updatedAt:"2026-01-01",metadata:{agentEnabled:true,agentExecutionStrength:"low"},messages:[]}];
+    updateThreadRuntimeMock.mockRejectedValue(Error("Save denied"));
+    const user=userEvent.setup();
+    await act(async()=>{render(<UChatThread/>,{wrapper:WorkbenchFixture});});
+    const trigger=screen.getByRole("button",{name:"Execution strength"});
+    await user.click(trigger);
+    await user.click(await screen.findByRole("menuitem",{name:"High"}));
+    await waitFor(()=>assert.deepEqual(messageErrorMock.mock.calls,[["Save denied"]]));
+    assert.match(trigger.textContent??"",/Low/);
+  });
   test("restores applied Skill mentions before Agent submission", async () => {
     composerTextState.value = "请使用 @(xlsx) 分析";
 
