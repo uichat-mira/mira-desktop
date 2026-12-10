@@ -56,7 +56,10 @@ import {
   resolveExplicitSkillsForSubmission,
 } from "./AgentSkillComposerSuggestion";
 
+import { WorkspaceReferenceLink } from "./WorkspaceReferenceLink";
+
 const desktopChatThreadSlots = {
+  WorkspaceReferenceLink,
   MessageExtensions: DesktopChatMessageExtensions,
   HeaderCorner: WorkbenchWindowToggle,
 } satisfies UChatThreadSlots;

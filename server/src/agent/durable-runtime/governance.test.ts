@@ -419,3 +419,16 @@ test("explicit tool error survives completed Harness invocation and public proje
   const activities=frames.flatMap(f=>f.kind==="commit"?f.operations:[]).flatMap(op=>op.op==="upsert"?[op.item]:[]);
   expect(activities).toEqual(expect.arrayContaining([expect.objectContaining({kind:"tool",toolId:"read",status:"failed"}),expect.objectContaining({kind:"tool",toolId:"read",status:"completed"})]));
 },20000);
+
+test("native presentation section teaches explicit workspace links without a delivery tool", async () => {
+  const {result} = await run(exposure(["read"],["read"]), [
+    ctx => {
+      const sections = Object.assign({}, ...ctx.messages.filter(m=>m.role==="system").map(m=>m.sections??{}));
+      expect(sections.presentation).toContain("[pelican.svg](#mira-workspace/pelican.svg)");
+      expect(sections.presentation).toContain("workspace-relative");
+      return fauxAssistantMessage("[note.txt](#mira-workspace/note.txt)");
+    },
+  ]);
+  expect(result.status).toBe("answered");
+  expect(result.answer).toContain("[note.txt](#mira-workspace/note.txt)");
+});

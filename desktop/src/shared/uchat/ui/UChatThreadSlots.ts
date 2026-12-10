@@ -1,4 +1,4 @@
-import type { ComponentType } from "react";
+import type { ComponentType, ReactNode } from "react";
 import type { ChatMessage } from "../core";
 
 export type UChatMessageExtensionPlacement = "content" | "actions";
@@ -11,6 +11,7 @@ export type UChatMessageExtensionProps = {
 };
 
 export type UChatThreadSlots = {
+  WorkspaceReferenceLink?: ComponentType<{ message: Pick<ChatMessage, "id" | "threadId">; href: string; children?: ReactNode }>;
   MessageExtensions?: ComponentType<UChatMessageExtensionProps>;
   ComposerTools?: ComponentType;
   HeaderCorner?: ComponentType;

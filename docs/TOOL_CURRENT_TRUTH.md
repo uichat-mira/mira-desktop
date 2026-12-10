@@ -89,7 +89,7 @@ P0/P1 表达本次技术调查建议的施工顺序，不是 GitHub Issue Field�
 3. 真实工具可靠性：G05 已经维护者验收收口（见 0.13），File/Terminal/Browser/MCP 的环境、参数、反馈和可组合性；修复通用根因，保持各工具真实语义，不让模型为宿主错误兜底。
 4. 能力供给与认知成本：G06 已经维护者验收收口（见 0.14）；基础工具可见性、按需披露、Schema 易用性、工具间资源标识一致；避免新增搜索/决策层。
 5. Pi 原生能力纵切：逐工具 replay/executionMode/callers，prepareArguments，structuredOutput、原生 Compaction、图片与工具输出限制、executeTool/Code Mode。每项先调查 1.8.0 能力与真实风险，后以最小改动接入；不是全部同时启用。
-6. 成果与生命周期：G08 已更新为文件资源表达与交付的小规划（见 0.15），先做 Desktop 文件访问纵切；G09 仍为预算等待边界。保持既有历史/跨端读取合同，单独验证失败/取消/超时/恢复。各阶段按必要依赖交叉验证，不以文档顺序强制模型行动。
+6. 成果与生命周期：G08 已更新为文件资源表达与交付的小规划（见 0.15），A 已完成本地实现及真实模型表达烟测（见 0.16），B/C 待施工；G09 仍为预算等待边界。保持既有历史/跨端读取合同，单独验证失败/取消/超时/恢复。各阶段按必要依赖交叉验证，不以文档顺序强制模型行动。
 
 ### 0.6 验证标准与非目标
 
@@ -174,7 +174,7 @@ Pi Durable 1.8.0 本机实际实现：Agent.tools 是已提供的模型工具，
 
 补充真实模型烟测（实施提交 `a818db16`，Mac，2026-12-10）：经现有配置解析器与原生 Durable Runtime 调用本机已配置的 `deepseek-v4.1-flash`，使用隔离测试库、合成工作区及随机标记，无真实用户对话或文件、无伪造模型响应。首次模型工具清单：tool_search、list、glob、grep、read、write、edit、move、delete、web_fetch、terminal。实际调用 glob → grep → read，全部成功，零次 tool_search；3 次模型请求，返回真实随机文件标记，原生结算 answered，耗时 13,671ms，进程退出 0。Pi usage：input 3,807、cacheRead 6,272、output 309、totalTokens 10,388；无可比旧版同任务基线，不宣称整体成本下降。证据 `.test-artifact/tool-governance/g06-real-smoke.log`、`.test-artifact/g06-real-xUw8Gn/receipt.json`。测试库仅复制已有加密模型配置，完成后已删除测试应用库及 WAL/SHM，保留合成证据；未修改真人配置或业务数据。此烟测证明真实模型与核心读取链，编辑及 Terminal 首次可见但未实际执行；真实扩展发现、Child、撤销及审批恢复仍以原联合运行时测试为证据，未重启 Electron 或做完整 UI 真人验收。维护者于 2026-12-10 明确裁决收口 G06，接受实现提交 `a818db16` 与烟测证据提交 `9cc1fb78`；不再补做旧版本同任务对照。未验证的实际编辑/Terminal 执行、完整 Electron UI 与真实模型扩展发现等证据边界如上保留，不冒充全链路产品验收。
 
-### 0.15 G08 小规划：文件资源表达与交付（2026-12-10，设计待施工）
+### 0.15 G08 小规划：文件资源表达与交付（2026-12-10）
 
 维护者方向：参考 Codex 的可操作文件链接、侧边栏预览、系统文件管理器定位及另存为；探索 Intelligent UI，但极度克制。AI 必须知道自己可以怎样表达文件，由 AI 自主选择表达，UChat 负责呈现；不让治理层推断哪些文件是成果，不将文件交付绑在任务成功结算上。
 
@@ -190,11 +190,26 @@ Pi Durable 1.8.0 本机实际实现：Agent.tools 是已提供的模型工具，
 | G08-B 文件侧栏与原生动作 | 复用 Workbench 注册 File Surface；当前授权工作区目录树按需展开、刷新、定位文件；有限只读预览，不能预览仍可使用系统动作。新增窄 IPC/native capability 而非通用 filesystem/shell；Electron 主进程使用已授权资源、系统 shell.showItemInFolder/openPath、dialog.showSaveDialog，另存为保持字节一致并处理取消/覆盖确认。普通点击在侧栏打开，Ctrl/Cmd+Click 另存为，右键菜单作为可发现入口。 | Mac 真机文件/目录点击、定位、系统打开、另存为与取消；验证路径 containment、权限、不可读/删除、预览失败、原始文件哈希一致；Windows Explorer/快捷键另作真机验收，不以 Mac 结果冒充。 |
 | G08-C 端到端与旧机制收尾 | 实际模型 → 真实工作区文件 → 原生已提交消息 → UChat 引用 → Workbench/系统操作；同一事实不另建成果台账。检查旧 helper、数据迁移与历史消费者，只有确证无使用或有明确保留合同才退役死代码，不擅删历史数据。 | Electron 实际烟测：自然交付 SVG/普通文件，正常/取消/预算耗尽后已提交引用仍可按权限读取；没有提交引用的文件仍可从授权目录树手动找到，不伪造已交付。刷新/重连/切换对话、工作区切换、普通问答不受影响；pnpm check。 |
 
-**表达合同边界：** 初版以标准 Markdown 链接为载体；准确 URI scheme/编码需 A 小范围验证后确定，示意 `[pelican.svg](workspace:pelican.svg)` 不是已实现语法。文件链接优先，卡片只作为同一资源身份的可选呈现，不要求模型生成额外结构或在本轮建设另一套组件协议。Presentation 仅声明当前产品实际支持的表达，使用 Pi 原生 Section，不重复注入、不新增模型调用或强制收尾。普通问答保持轻路径。不要把提示词当权限。已提交表达与文件存在是两种事实，点击时须复核；默认引用原始文件，不做不可变版本/副本管理，文件变化反映当前内容、丢失明确提示；不将原文件引用冒充历史内容快照。
+**表达合同边界：** 初版以标准 Markdown 链接为载体；A 已确认并实现明确的 Markdown 片段目标 `[pelican.svg](#mira-workspace/pelican.svg)`（见 0.16），不是可导航 URL。文件链接优先，卡片只作为同一资源身份的可选呈现，不要求模型生成额外结构或在本轮建设另一套组件协议。Presentation 仅声明当前产品实际支持的表达，使用 Pi 原生 Section，不重复注入、不新增模型调用或强制收尾。普通问答保持轻路径。不要把提示词当权限。已提交表达与文件存在是两种事实，点击时须复核；默认引用原始文件，不做不可变版本/副本管理，文件变化反映当前内容、丢失明确提示；不将原文件引用冒充历史内容快照。
 
 **非目标：** 新增 send_file、通用 Generative UI DSL、Artifact 管理系统、自动扫描/发布所有生成文件、文件编辑器、在线 Office、云盘、跨端自动同步、扩大 Remote MCP/云授权、任意路径 IPC、自动打开或执行文件。SVG/HTML 等主动内容仅允许隔离安全预览或交由用户明确选择系统打开，不作为可信 UI 注入。文件树不是全盘资源管理器；忽略规则不是权限。不得借此修改 G09 预算语义、审批、写入策略或 Pi 执行循环。
 
 本轮为设计更新，不代表施工/验收。允许修改本唯一真相文档；实际实施需按阶段确认范围，特别是资源读取、系统动作及另存为的权限合同；未决定的跨端授权、具体 URI、旧历史数据处置与预览格式名单不得凭假设实现。
+
+### 0.16 G08-A 第一轮实施：模型表达与资源解析（2026-12-10）
+
+基线 379f1692；维护者授权第一轮，严格限制在 A，不施工 B/C。
+
+- Core 共享 workspace-reference 合同：明确 Markdown fragment #mira-workspace/<workspace-relative-path>，例如 [pelican.svg](#mira-workspace/pelican.svg)，各段按 URI 编码，根目录使用 #mira-workspace/.。不引入可执行 URL scheme；实际 Streamdown SSR 实验表明 workspace: 自定义 scheme 被默认 sanitizer 阻止、fragment 可保留。Pi 原生 presentation Section 仅在有 workspaceRoot 时声明文件/目录链接表达，用户无需指定语法，无新工具、额外模型调用或强制结束流程。
+- UChat 复用 Streamdown 默认 raw/sanitize/harden 及 AST，在原安全处理之后仅将明确的 workspace fragment 交给 app-owned WorkspaceReferenceLink slot；不覆盖默认链接组件，不猜测普通路径，不把代码块文字转成操作。仅 Durable assistant 内容启用该渲染；浏览器预览模式及非法引用不派发资源动作。当前 Desktop 点击只解析并提示已定位，不宣称已实现打开/预览/另存为。中英文提示已提供；文件卡片、侧栏、原生动作留 B。
+- 新增受限 GET /threads/:id/messages/:messageId/workspace-reference?href=...，只返回文件/目录相对路径、种类、文件大小及原消息/线程身份，不返回绝对路径、文件内容或下载 URL。沿用现有 password-local JWT 身份证明（当前 verifier 名为 verifyLocalBrowserProfileToken，仅复用 local-login 证明，不授予浏览器能力）；未扩大 Direct/Cloud/Remote MCP scope。现有非 local-login JWT 不具备该入口资格。通过 DB 的原 assistant message/Run/Thread/用户绑定与已提交 text part 明确引用校验，使用 Run 冻结根而非当前 Thread workspace；路径按相同相对段规范解码，防止绝对路径、父级、Windows 特殊设备路径、符号链接/junction 和 escape；不存在或非法资源明确失败。服务端核对的是已提交文本中的显式目的地（不是另一个完整 Markdown parser），访问权限来自拥有的 Run；客户端使用真实 AST 识别。该阶段只提供 metadata，后续 B 的实际读取/导出必须在执行时重新校验资源，不能把此次解析结果当永久权限或字节快照。
+- 中文路径实验：Streamdown 将原始中文自动百分号编码；服务器比较解码后资源路径而非原始字符串，并有中文、空格、根目录、跨账号、错误 Thread、无 local-login、未提交/前缀、文件删除、symlink escape、工作区切换及取消/数据库 reload 合同测试。未改变原文件写入、审批、预算、历史数据、MCP 权限、普通问答或 Pi 循环；不复活旧 artifact helper，不迁移旧数据，不使用附件上传转换。
+
+本地验证：原生 presentation 及路由专项 20/20；服务端联合回归 34 文件 323/323（随后中文 URI 修订的路由专项 3/3）；最终 Desktop 6 文件 48/48，包含真实 Streamdown DOM 链接/普通外链/行内代码、app adapter 原始消息 ID 调用、非 Desktop 与非法引用不派发、原生活动/流式回归；最终 pnpm check 退出 0。联合服务器测试仅命令设置回环 NO_PROXY/no_proxy；既有 capability-diagnostics 缺 model_configs 夹具警告、Browserslist 数据陈旧警告仍在。日志 .test-artifact/tool-governance/g08a-{server,ui,regression-server,regression-ui,unicode-server,final-ui,final-check}.log。
+
+真实模型表达烟测：基线 379f1692 上的 A 实施工作树（原生 presentation 代码与最终版本一致），本机配置 deepseek-v4.1-flash，隔离测试库及合成工作区。用户自然请求找到含标记的报告、核实内容并交付文件，未告知链接语法。模型 grep/read/list/list 均成功，4 次模型请求，0 次工具搜索，25.410s，原生 answered，准确返回实际随机标记，自主输出两次 [src/note.txt](#mira-workspace/src/note.txt)。模型指出 fixture 是文本文件而非正式报告，未将其冒充完整报告。Pi usage input 4,018/cacheRead 10,112/output 540/totalTokens 14,670；无旧版同任务对照，不宣称成本收益。证据 .test-artifact/tool-governance/g08a-real-smoke.log 与 .test-artifact/g08a-readonly-Yiky2t/receipt.json。测试数据库已删除，未改真人模型配置或会话。真实写入审批/创建 SVG 的烟测尝试被工具安全检查拦截、未执行，因此本轮真实烟测为已有文件的自主表达，不是实际生成文件后交付或 Electron 联合烟测。
+
+A 尚待维护者验收；B/C 未施工，尚未接通预览、文件树、系统定位和另存为；未做 Windows 真机、跨端授权或真实模型与 Electron 联合验证。B 需明确系统动作边界与复核、预览隔离及另存为合同。
 
 ## 1. 先说结论
 

@@ -1,3 +1,4 @@
+import { WORKSPACE_PRESENTATION } from "@ui-chat-mira/core";
 import { section } from "@earendil-works/pi-durable";
 import { getHarnessEnvironmentSnapshot } from "@/harness/environment";
 import { resolveHarnessToolExposure } from "@/harness/exposure-core";
@@ -79,6 +80,7 @@ export function createDurableCapabilitySections(state: DurableHostContext, canon
         "Use tools within the current governed scope; operations may require user approval.",
       ].join("\n");
     }),
+    ...(state.workspaceRoot ? [section("presentation", () => WORKSPACE_PRESENTATION)] : []),
     section("capabilities", ({ agent }) => {
       const definitions = listToolDefinitions();
       // The native Agent snapshot already reflects the published scope.

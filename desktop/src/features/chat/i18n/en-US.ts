@@ -52,6 +52,8 @@ const chatPending = {
       },
     },
     thread: {
+      workspaceReferenceUnavailable: "Workspace reference unavailable",
+      workspaceReferenceResolved: "Workspace resource located: {{path}}",
       header: {
         newConversation: "Start New Conversation",
         untitledConversation: "New Conversation",
