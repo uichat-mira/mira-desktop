@@ -172,7 +172,7 @@ Pi Durable 1.8.0 本机实际实现：Agent.tools 是已提供的模型工具，
 
 验证：将 core Profile 全体直接提供和真实 Pi 首次请求/用户选择非核心扩展仍原生 deferred 两项合同测试先行，旧实现 2 红；修改后定向 4 文件 41/41，完整联合回归 32 文件 312/312，含真实 Pi Main/Child（58 项 delegation）、原生搜索/撤销与审批恢复（17 项 approval-gate）、remote MCP 路由（20 项）、既有 G05/G07、真实 PTY 与 OpenAI-compatible 回环夹具。pnpm check 退出 0。联合回归仅测试命令设置回环 NO_PROXY/no_proxy；既有 capability-diagnostics 夹具 model_configs 缺表警告仍出现，不作为本轮已修复项。日志 `.test-artifact/tool-governance/g06-{red,green,regression,check}.log`。
 
-本轮未调用真实外网模型或重启 Electron 真人现场。核心工具省去搜索调用的合同已通过原生模型请求夹具验证，未宣称实际 token/时延一定下降（初始 schema 增加，需实际任务对比）。第一轮提交待维护者验收，不另立设计文件。
+补充真实模型烟测（实施提交 `a818db16`，Mac，2026-12-10）：经现有配置解析器与原生 Durable Runtime 调用本机已配置的 `deepseek-v4.1-flash`，使用隔离测试库、合成工作区及随机标记，无真实用户对话或文件、无伪造模型响应。首次模型工具清单：tool_search、list、glob、grep、read、write、edit、move、delete、web_fetch、terminal。实际调用 glob → grep → read，全部成功，零次 tool_search；3 次模型请求，返回真实随机文件标记，原生结算 answered，耗时 13,671ms，进程退出 0。Pi usage：input 3,807、cacheRead 6,272、output 309、totalTokens 10,388；无可比旧版同任务基线，不宣称整体成本下降。证据 `.test-artifact/tool-governance/g06-real-smoke.log`、`.test-artifact/g06-real-xUw8Gn/receipt.json`。测试库仅复制已有加密模型配置，完成后已删除测试应用库及 WAL/SHM，保留合成证据；未修改真人配置或业务数据。此烟测证明真实模型与核心读取链，编辑及 Terminal 首次可见但未实际执行；真实扩展发现、Child、撤销及审批恢复仍以原联合运行时测试为证据，未重启 Electron 或做完整 UI 真人验收。第一轮提交及补充烟测待维护者验收。
 
 ## 1. 先说结论
 
