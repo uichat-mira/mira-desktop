@@ -2,6 +2,7 @@
 status: current
 owner: runtime
 last_verified: 2026-11-24
+last_governance_investigation: 2026-12-10
 layer: wiki
 module: Tool
 feature: ToolRuntime
@@ -18,7 +19,85 @@ related:
 
 # UIChat Mira Tool 当前真相
 
-> 这页记录 `dev` 分支当前真实存在的 Tool / Harness 工具面、暴露规则、审批、执行、结果与降级语义。它不重新设计 Agent Graph，也不把历史整改计划包装成现状。
+> 这页记录 `dev` 分支当前真实存在的 Tool / Harness 工具面、暴露规则、审批、执行、结果与降级语义。第 0 节记录现行工具治理专项的原则、调查基线与待验证设计，后续章节记录既有能力合同；以实际代码为当前事实，不把未实施方案包装成现状。
+
+## 0. 工具线治理：设计裁决与调查基线（2026-12-10）
+
+本节是 Desktop 能力/工具线治理的唯一设计与调查入口。以下明确区分 **已裁决原则、现行代码事实、待验证方案**。后续施工按实际代码和运行证据更新本页，不另建一份竞争性设计/调查文档；具体任务范围、验收与结项仍由对应 Issue 承担。AGT-088 #573 的旧引擎退役与本次治理专项不同，不混同验收。调查基线：dev `9cfbd2da`，Pi Durable 1.8.0，Mac 主工作树 `feat/live-remediation-20261210`。截至本次文档落地，治理代码未施工。
+
+### 0.1 已裁决的最高原则
+
+**治理层不替智能体思考哪些该做、不该做。它负责靠谱地供给能力、靠谱地反馈执行事实、靠谱地将过程和成果交付用户。**
+
+- 智能体拥有任务理解、工具选择、行动组织、自主纠错、成果质量判断与完成决策；不以宿主分类、任务特判或额外评估循环接管这些职责。
+- Pi 负责运行：优先采用原生 Registry、Extension、ToolTask、Schema、工具发现、调度、持久化、恢复及结算。使用官方接口不是充分条件，必须真正归还执行权。保留 Mira 自有产品能力，不要求用 Pi 内置 read/write/bash 替换它们。
+- Mira 负责治理：环境、能力、工具三级披露；真实可用性、可靠工具实现、准确输入合同、真实授权与撤销、资源边界及外部副作用保护；执行结果、错误和产物的可靠传递。可用性、可见性与执行权限不是同一概念；授权不是认知决策。
+- UChat 负责表达：按真实发生顺序呈现公开文本、工具/Child 活动、状态和成果。任务结算状态不等于成果状态，不虚报成功，不凭中止否定已提交成果。
+- **减少智能体不必要的思考，而非压制智能体自主思考。** 降低工具选择、参数理解、结果解释、故障纠错及行政审批造成的认知成本。保留模型主动观察、验证和改进的生产价值。不得按某种模型或某一任务定制通用治理策略。
+- 单一职责与事实来源：同一执行事实不得由多个层重新推断；不同消费者可有投影，但语义一致。禁止新建 Planner、第二执行循环、调度器、恢复循环、替代终止决策器或重复披露/授权预算。
+
+### 0.2 现行运行链与 Pi 1.8.0 差距
+
+现行调用链（实际源码）：`harness/runtime.ts` 注册自有 ToolDefinition → `capability-projection.ts` 基于 readiness、公开面、授权范围生成 initial/deferred → `governance.ts` 映射 Pi `defineTool`、发布 Registry/Extension → Pi ToolTask 校验及 Hook → `approval-gate.ts` memo/signal → `invocation.ts` 参数冻结与自有策略 → `harness/invocations.ts` → `tools/core/invocations.ts` 校验、授权、实际 ToolImplementation → Harness LLM content / Evidence → 原生 ToolResult / public events → UChat。
+
+依据本机安装的 `@earendil-works/pi-durable@1.8.0` README（Tools、Hooks、Who may call a tool、Compaction）及 `dist/harness/types.d.ts`，而非未来版本假设。上游仓库：[earendil-works/pi](https://github.com/earendil-works/pi)。
+
+| 职责 | 现行事实 | 目标或待验证方向 |
+| --- | --- | --- |
+| 工具注册 | 原生 Registry 已接通；普通工具仍经重型治理适配 | 自有定义保持唯一，薄适配到 defineTool；适当使用 Extension/Hook |
+| 参数 | Pi Schema 校验，freezeNativeCall 校验 exposure 与实际 schema，executeInvocation 再校验实际 schema | 调研纯 prepareArguments；保留跨入口真实执行边界校验，去除无独立价值的重复校验，审批绑定最终实际参数 |
+| 调度 | 普通工具统一 sequential；一个 sequential 工具使整轮串行 | 按真实工具契约评估执行模式；验证并行读、共享状态、写冲突、会话与预算，不全局改为 parallel |
+| 恢复 | 普通工具统一 replay: unsafe | 按真实副作用和幂等性评估 safe/unsafe；unsafe 中断不重放，不能把所有只读声明当安全证明 |
+| 调用者 | 普通工具 callers: [model] | 评估原生 executeTool、structuredOutput、Code Mode；嵌套调用不能绕过原授权、撤销、预算和资源隔离 |
+| 披露 | native deferred/tool_search 已接通，搜索输入由宿主缩小到合法范围 | 保留 native 按需发现；高频基础工具及用户选择能力的可见性需实测，禁止另造候选排序、披露预算 |
+| 审批 | native ToolTask hook + memo + signal sleep，另有 Agent MVP 和执行端权限策略 | 单一权限决策来源；等待和执行前复核仍是不同必要阶段；具体授权粒度须维护者裁决 |
+| 错误及结算 | 普通工具错误已可回到模型；仍有全局 stopped、历史扫描和终态扫描 | 真实错误回模型，Pi 决定正常运行结算；把安全拦截限定在真实操作/权限范围，不放开未确认副作用 |
+| 结果 | Invocation、Evidence、LLM content、native details 多重投影 | 真实执行事实一个来源；原生 output 给模型，structuredOutput 给程序，details 给 UI；保留必要截断、隐私与真实错误 |
+| 上下文 | candidate.ts 配置 compaction.enabled=false；历史输入、图像、schema 和回执不断增长 | 调研 Pi 原生 Compaction、输出边界与图像拟合；验证模型能力、缓存、恢复和 UI 历史，不能未经验证直接启用或自研压缩 |
+
+注意：Pi 的原生 `control.terminate` 语义是本轮所有结果均要求 terminate 时结束运行，而非任意工具曾返回 terminate 就必然判定整次任务失败。`beforeTool` 在唤醒后从头复核，审批必须绑定实际参数；`afterTool` 在某些 restart limit 情形不会被调用。削薄治理必须处理这些真实合同，不能删除安全边界换取简单。
+
+### 0.3 真人运行证据：鹈鹕骑单车（仅诊断，不作为特定任务设计）
+
+2026-12-10 09:30:11—10:00:11（UTC+8），DeepSeek V4.1 Flash，真实 Desktop Main，无 Child。通过 SQLite read-only 读取原生 entries、tasks、budget doc 与应用 Run；未修改现场、未代模型修产物、未批准调用。出于隐私不提交原始数据库、会话路径、ID 或完整模型数据。
+
+- 25 次已提交模型响应、25 次工具结果（其中最终一个 abort）、4 个 error（写入已存在 1、浏览器序列化 2、deadline abort 1）。工具分布：terminal 8、read 5、write 3、edit 3、tool_search 3、browser_navigate 2、list 1。
+- 累计 provider usage 706,091 tokens = input 75,215 + output 21,724 + cacheRead 609,152；不是非缓存计费量，不能据此推断所有 token 均无效。请求预算 128，墙钟预算 1800s；实际 budget doc stop=deadline，native input submission unanswered，应用 Run blocked。最终 Terminal 在 09:57:18 开始等待，10:00:11 被中止。等待与执行时长未完整拆分，不武断将全部 30 分钟归因于审批。
+- list 返回空，但既有 SVG 确实存在；write 明确拒绝覆盖。模型自己读取并建立新文件，XML 校验成功；两次 browser_navigate 返回通用结果序列化错误，模型自主改用本地 HTTP、Terminal/qlmanage 和 read image，迭代腿、踏板、翅膀与车把等画面缺陷。普通错误未终止循环，也未启动外部评估器。最终 SVG 仍存在（13,992 bytes），最新渲染及用户可达性未验收；不把文件存在等同完整交付或动画正确。
+- 真正的产品损耗在于能力误报、失真错误、重复审批和无效信息，而不是模型有质量追求。现场只是探针，修复必须面向通用能力合同。
+
+### 0.4 治理清单（调查事实与待施工项）
+
+P0/P1 表达本次技术调查建议的施工顺序，不是 GitHub Issue Field，不代表已经建卡或完成验收。
+
+| ID | 优先 | 已发现的源码事实 / 风险 | 治理目标与验证依据 |
+| --- | --- | --- | --- |
+| G01 | P0 | `agent/policy.ts` 保留 SAFE_AUTO_DOMAINS(read/web_search) 与 Agent MVP 策略；`durable-runtime/invocation.ts:41–49` 叠加 `tools/core/permissions.ts`；gate 与 execute 再评估 | 权限单一事实源；现行显式拒绝、账号、工作区、浏览器策略、参数绑定与外部副作用保护不退化；具体授权范围另裁决 |
+| G02 | P0 | `governance.ts:89,111–115,195–199,254–279` 全局 stopped/stop→terminate；`candidate.ts:231–245` 扫描全部终态 tool task 后决定 blocked；Child 也检查 stopped | 普通失败、拒绝、取消、授权撤销和不确定效果分别建模为真实事实，不由宿主替模型决定整体完成；恢复和真实安全边界须专项验证 |
+| G03 | P0 | `governance.ts:169–186` 每次工具前分页扫描全部历史（每页128），历史不确定记录未有显式核对消解逻辑 | 验证恢复及特定效果保护，不把全历史扫描变成所有工具的必经行政成本；优先原生现行状态/回执，不新增调度/状态机；核对成功后的权限语义需裁决 |
+| G04 | P0 | `harness/llm-content.ts:104–105` 在 undefined 分支之前比较 value===primaryArray；两者均 undefined 时访问 length 异常，序列化错误替代实际浏览器结果；`harness/invocations.ts` 再包装 | 通用结果投影不应破坏真实输出；覆盖 undefined、嵌套对象、空结果、图片和真实 error；真实 Browser 调用证明错误原因可达模型，不只修某个 SVG |
+| G05 | P0 | `tools/read/path-policy.ts:95–103` git check-ignore 从逻辑工作区向上识别宿主 Git；真实工作区 check-ignore 命中宿主 .gitignore 的 data/ | 在逻辑工作区隔离 ignore 语义，保留实际仓库自身规则与 symlink/路径授权；联合 list/glob/grep 两类 provider 验证，不允许空列表冒充无文件 |
+| G06 | P1 | `capability-projection.ts` / governance.allowed / native search wrapper / runtime readiness 多处投影与检查；本次 3 次搜索分别为写入/Terminal/Browser | 区分注册、可发现、就绪、授权；评估核心初始工具、用户选择与低频 MCP deferred；避免同质选择和重复发现成本 |
+| G07 | P1 | `invocation.ts:78–100` 生成 Evidence、包装 Evidence ref；`llm-content.ts` 常态返回截断计数和 JSON；governance 再构建 details | 唯一执行事实、明确三通道；保留正文、退出码、实际错误、资源 ID、必要截断和可继续读取提示；内部追踪统计归宿主/UI，不要求模型阅读行政报表 |
+| G08 | P1 | `agent/workspace-artifact-registration.ts` 无现行生产调用者；`chat-transport.ts:218–222` 结算 Run/消息，未接通该登记 helper | 区分已提交成果、临时文件、任务结算；正常/取消/超时的成果都能按权限读取；先核实真实用户交付入口，不自动发布所有文件，不扩大写入/外传权限 |
+| G09 | P1 | `budget.ts:77–124` 绝对 deadline 在 native Signal sleep 时继续计时，到期 abort；本次审批等待期间耗尽墙钟时间 | 审视工作时间、用户等待时间、硬资源限制；预算是用户/宿主约束，不是质量判断；具体暂停/恢复/超时及最终交付合同待裁决，不擅改默认预算 |
+
+### 0.5 施工路线（建议，尚未执行）
+
+1. 治理权归位：维护者已认可先审查 `governance.ts` / `policy.ts`，但仍要求先调查、未批准具体权限/终止/恢复改动。G01–G03 明确每个拦截的真实目的、必要性和原生替代；权限与副作用保护以现行消费者为准。
+2. 结果事实合同：G04/G07，检查全部转换边界，删除无价值包装，测试模型、程序、UChat 各自拿到可靠结果。
+3. 真实工具可靠性：G05，File/Terminal/Browser/MCP 的环境、参数、反馈和可组合性；修复通用根因，保持各工具真实语义，不让模型为宿主错误兜底。
+4. 能力供给与认知成本：G06，基础工具可见性、按需披露、Schema 易用性、工具间资源标识一致；避免新增搜索/决策层。
+5. Pi 原生能力纵切：逐工具 replay/executionMode/callers，prepareArguments，structuredOutput、原生 Compaction、图片与工具输出限制、executeTool/Code Mode。每项先调查 1.8.0 能力与真实风险，后以最小改动接入；不是全部同时启用。
+6. 成果与生命周期：G08/G09，实际成果交付与预算等待边界，保持既有历史/跨端读取合同，单独验证失败/取消/超时/恢复。各阶段按必要依赖交叉验证，不以文档顺序强制模型行动。
+
+### 0.6 验证标准与非目标
+
+- 在同一真实 Pi Runtime 中证明工具普通错误可自主恢复；实测授权拒绝、参数变化、撤销、原生睡眠/恢复、取消、未确认副作用防重放、Main/Child 和远程现有入口。单一权限决策不等于不校验。
+- 复用通用测试夹具验证可靠性；实际 Desktop 真实模型至少一项 SVG 及一项不同能力组合任务，对比工具调用、错误/纠错、搜索次数、审批次数及等待、模型请求、usage（分缓存与非缓存）、上下文增长、真实工具耗时与最终交付；不硬设每个任务请求次数或替模型评价画得够不够好。
+- 验证实际文件、退出码、页面与产物可达性；UChat 如实表达原生执行，既不显示私有推理，也不漏报真实结果。保留有效测试，删除旧实现时迁移真实保护，不依赖 CI 或行数宣称产品验收。
+- 不为减少请求而缩减工具能力、不强迫模型选定某个工具、不新增自动重试/任务质量评估器、不为本次任务写特判、不为追求 Pi 名称而替换成熟产品工具。普通聊天保留轻路径。
+- 本节记录设计与调查，不是代码完成或验收声明。每轮以实际 diff、原生记录及最小充分测试更新对应现状和未决项；高风险审批、终止/恢复、Terminal、文件写入/外传语义仍需维护者明确裁决。原生工具/权限/产物的细部保留现有合同，直至有验证证据和已批准变更。
 
 ## 1. 先说结论
 
@@ -35,7 +114,7 @@ Registry / public surface / readiness / Agent Access
   -> Pi ToolTask / 参数校验 / 精确授权 / Harness Invocation / 原生 ToolResult
 ```
 
-Main 与 Child 共用原生能力投影，工具搜索不另设披露预算、不调用旧排序器；现有整体任务预算及权限边界不变。用户显式选择工具包仅作为 Main 的模型偏好。旧 Planner 的候选匹配、Schema promotion、重复披露预算与节点执行器已经退役，不是可选执行路径。Harness 仍是真实工具控制平面，不拥有智能体循环或完成判断。
+Main 与 Child 共用原生能力投影，工具搜索不另设披露预算、不调用旧排序器；现有整体任务预算及权限边界不变。用户显式选择工具包仅作为 Main 的模型偏好。旧 Planner 的候选匹配、Schema promotion、重复披露预算与节点执行器已经退役，不是可选执行路径。Harness 仍是真实工具控制平面，不拥有智能体循环；现行宿主 stopped/terminate 与结算扫描仍在干预部分任务结算，见 G02。
 
 ## 2. Registry 与 Public Surface 必须分开
 
