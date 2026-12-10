@@ -80,7 +80,7 @@ P0/P1 表达本次技术调查建议的施工顺序，不是 GitHub Issue Field�
 | G06 | P1 | `capability-projection.ts` / governance.allowed / native search wrapper / runtime readiness 多处投影与检查；本次 3 次搜索分别为写入/Terminal/Browser | 区分注册、可发现、就绪、授权；评估核心初始工具、用户选择与低频 MCP deferred；避免同质选择和重复发现成本 |
 | G07 | P1 | `invocation.ts:78–100` 生成 Evidence、包装 Evidence ref；`llm-content.ts` 常态返回截断计数和 JSON；governance 再构建 details | 唯一执行事实、明确三通道；保留正文、退出码、实际错误、资源 ID、必要截断和可继续读取提示；内部追踪统计归宿主/UI，不要求模型阅读行政报表 |
 | G08 | P1 | `agent/workspace-artifact-registration.ts` 无现行生产调用者；`chat-transport.ts:218–222` 结算 Run/消息，未接通该登记 helper | 文件资源表达与交付（见 0.15）：原生 Presentation Section、可操作文件引用、Workbench 文件面板、系统定位/另存为；与任务结算解耦，不自动发布所有文件，不扩大写入/外传权限 |
-| G09 | P1 | `budget.ts:77–124` 绝对 deadline 在 native Signal sleep 时继续计时，到期 abort；本次审批等待期间耗尽墙钟时间 | 维护者已裁决取消全局时间预算，并改采 OMP 式独立软请求预算、临界提醒、收尾宽限与低耦合设计；A 已实施待验收（0.21）；维护者授权的旧预算卫生轮已实施（0.24），B 独立预算、C 渐进收尾、D 线程档位依次待施工，最新合同见 0.23–0.24 |
+| G09 | P1 | `budget.ts:77–124` 绝对 deadline 在 native Signal sleep 时继续计时，到期 abort；本次审批等待期间耗尽墙钟时间 | 维护者已裁决取消全局时间预算，并改采 OMP 式独立软请求预算、临界提醒、收尾宽限与低耦合设计；A 已实施待验收（0.21）；维护者授权的旧预算卫生轮已实施（0.24），B 独立预算基础及 Pi 原生实验已实施（0.25），C 渐进收尾、D 线程档位待施工，最新合同见 0.23–0.25 |
 
 ### 0.5 施工路线（建议，尚未执行）
 
@@ -331,8 +331,8 @@ Pi Durable 1.8.0 本机实际实现：Agent.tools 是已提供的模型工具，
 |---|---|---|
 | G09-A | 运行时去时间化与独立调用超时保护 | 470bc20a 已实施及回归，待验收；证据见 0.21 |
 | G09-H（插入卫生轮） | 清除旧共享预算与旧设置，保留原生事实及历史数据；依赖 A | 已实施，过渡期正式 Agent 准入关闭，证据见 0.24 |
-| G09-B | 独立预算与低耦合策略基础；依赖 A/H | 下一张，待施工 |
-| G09-C | 软预算提示、原生收尾宽限与独立终止；依赖 B | 待施工 |
+| G09-B | 独立预算与低耦合策略基础；依赖 A/H | 已实施并完成隔离验证（0.25），待验收；正式准入仍关闭 |
+| G09-C | 软预算提示、原生收尾宽限与独立终止；依赖 B | 下一张，待施工 |
 | G09-D | 线程级执行强度产品化；依赖 C | 待施工，复用 0.22 的配置/UI 调研 |
 
 #### G09-B · 独立预算与策略解耦（第一轮）
@@ -364,6 +364,17 @@ Acceptance：三档、继承和重置真实持久化，跨线程/账号隔离，
 - **过渡期明确不可发布：** 正式 Agent 新准入和未终止 Run 恢复在产生模型/持久化/新执行副作用前拒绝，错误 AGENT_BUDGET_TRANSITION / HTTP 503。既有显式隔离验证 opener 仍可运行真实 Pi fixture，不是用户可选的无预算模式。已终止历史回放/文件读取保留。未终止旧 Run 原样保留，不自动迁移、清除、恢复或假装取消成功。B/C 必须核定旧数据恢复合同，完成新机制与回归后移除此临时入口阻断，不能简单打开无限制执行。D 再建立实际产品设置，不留旧页面壳、重复 API 或旧预算服务。
 - **证据：** 原生联合回归首次 110 通过/1 失败，根因是原预算对象兼任取消后待审批读取保护；改由原生生命周期状态承担，复跑 5 个文件 112/112。新增真实 SQLite 历史旧预算数据读取、活跃恢复阻断、旧 terminal 事件与文件可达测试；新增正式 HTTP 入口无模型准备/历史修改/Run 创建的 503 测试。桌面路由、导航、历史 Durable Activity 29/29；定向路由 3/3（其余未选择）；完整聊天路由 23/27，通过项包括普通路径与旧 ownership fence，4 项失败分别为显式 Agent workspace 无 root、unsupported model、image admission、正式 local/paired/Cloud 执行；因过渡阻断提前返回 503，保留原测试不改成伪绿。最终 pnpm check 退出 0，git diff --check 通过。日志 .test-artifact/tool-governance/g09-hygiene-{native,native-2,ui,route,route-full,check,check-final}.log。未真实外网模型、Electron 真人、Windows、打包或升级实测，不宣称完整产品可用。
 - **交接：** 先从本卫生基线开展 G09-B，验证单 Conversation 计数和 Pi 原生适配，再完成 C 的真实软预算、临界提示/宽限及局部终止，恢复正式 Host 准入并复跑上述 4 项原测试，最后 D 产品化。不得恢复被删除的旧预算模块/设置服务来修补过渡期红测，不另造执行引擎。SMOKE-01~06 仍开放。既有历史方案与 A 实施证据保留，当前状态以本节为准。
+
+### 0.25 G09-B 独立预算基础与 Pi 原生实验（2026-12-10，已实施待验收）
+
+基线 db2454e9；维护者授权 G09-B。新增纯策略与 native adapter 各一个模块，不恢复旧 budget.ts，不修改既有 candidate/governance/delegation/chat-transport、审批、Provider、UI 或持久化业务数据。保持 G09-H 的正式入口 503。新模块已供隔离测试使用，不代表正式产品已执行新预算。
+
+- **策略：** server/src/agent/request-budget/policy.ts 无任何依赖，显式传入 softRequests/reportAt/graceRequests，按已准入计数返回 normal/remind/report/exhausted、剩余额度和总上限。达到 soft 后下一次进入提醒阶段；达到 reportAt 后进入宽限报告阶段；宽限与正常请求使用同一计数，不能刷新。拒绝非法整数及溢出。本轮选择严格正值且 reportAt>softRequests，不支持 OMP 的 0=关闭，未冻结档位/倍数/实际产品额度。200/300/5 仅策略单测参考数据，1/2/1 与 5/7/2 仅极小实验夹具；无上游源码复制，无新依赖。
+- **Native adapter：** durable-runtime/request-budget.ts 使用独立最新值 Conversation Doc mira.conversation-request-budget.v1（fork:initial），一 Run 一 Host native Session，绑定 runId/原生 requestId/冻结策略；首次绑定必须在该 request 的 native admission 前，已存在相同绑定可幂等，变更拒绝；无绑定不允许准入。不进行历史数据迁移。每次 admission 在 native commit 检查 task.kind、conversationId、running/request phase、attempt、abort mark、原 submission placed 及冻结合同；以 taskId:attempt 为事实键，重复返回 duplicate，耗尽返回 exhausted，均不新增计数；只从一张原生 Doc 的键数计算计数，不另设计数器或 UsageDoc 镜像，不扫描整个 transcript。admitted 表示一个 native generation request attempt 获得准入，并非 SDK HTTP 次数/成功回复/计费量；deferred poll、compaction 和准备阶段不在该计数合同内。当前实验调用方提供绑定，C 必须由可信的冻结 Host/Child admission 提供 expected binding，而非自信任 Doc。adapter 不决定发送、abort、审批、工具拦截或收尾；duplicate 不能视为新的发送许可。
+- **真实 Pi 1.8.0 + SQLite 实验：** 原生 Main 先后创建两名 task-owned Child 并通过 SubmissionSettled 原生通知收结果。Main 3 次，第一 Child 3 次（含同一 generation task attempt 1/2 的真实 503 重试），第二 Child 1 次；每次实际 hook 重复调用 adapter 都只计一次。第一 Child 在真实 ToolTask Signal 前停泊，wake.active=false，SQLite close/reopen 仍保留原 2 次准入和同一 signal 身份，改冻结策略被拒绝，待机没有新增请求；批准后再执行一个工具，下一次准入触顶。用 native abortTask 标记当前 generation，hook 等原生 AbortSignal 而非等待 abortTask join，实验证实第四次 Child 模型请求未发出，Child 原生 settlement unanswered/aborted，Main 收到原生结算并派发第二 Child，最终 answered，所有任务清空。仅证明正常 abort-mark 路径可行，fixture tool/信号/模型不等于正式 Mira 子任务交付语义。
+- **C 的关键实证与限制：** 实际 scheduler.js hooks.each 捕获并报告普通 hook 异常；另一个真实 Pi 测试证明 beforeRequest throw 后仍有模型 dispatch，不能用 throw/提示充当硬门。正常 native abortTask 实验成功，但 storage/commit/hook 失败、配置丢失或缺少 extension 的 fail-closed dispatch 保障尚未实现；C 必须先验证可依赖的请求边界，必要时使用仅限 generation 的最薄传输准入适配（不得恢复全局 wrapper/工具耦合）或要求上游正式阻断能力。beforeRequest 的 messages 替换仅影响本次请求：system marker 确实进入 fixture 模型输入且未污染持久化用户消息。真实 afterTools hook 用原生 configure(modelTools:[]) 修改下一轮 native agent loadout 后，模型故意请求 unoffered tool，Pi 真实拒绝，副作用只发生在正常阶段，之后正常回答；未实现 C 的完整提示、强制报告或收尾持久化合同。注意 generation.js startToolRound 使用原始 view.messages 计算 offered，单靠 beforeRequest 改工具定义/provider payload 不足以建立真实工具权限。maxTurns=1 实验在第一工具轮后原生 turn_limit，未获得报告请求；maxTurns=null 保留原生循环，报告试验三次请求完成。C 需消除/校准旧 256 工具轮上限及其冻结 manifest 语义，不用 maxTurns 代替独立请求次数。
+- **资源边界与历史：** 现有 createDurableDelegation 的 Child eligibility 去掉 delegate_task，故禁止递归派工；Main/Child 仍使用 sequential toolExecution，未发现独立总 Child 数上限，Main 可连续派发多个 Child，独立预算绝非整体成本上限。不擅自加新的全局额度。H 的旧未终止共享预算 Run 不允许直接用新策略恢复；旧终态只读保留。建议 C 对新 Run 使用明确策略版本快照，旧活跃 Run 保持拒绝执行、待专门裁决其安全终止/迁移；本轮未授权修改旧 Run 或数据。新绑定 API 拒绝已 admission 的同 requestId 补建新预算，测试已验证旧缺失 Doc 的事务失败不生成空预算。
+- **证据：** 17 项纯策略单测、4 项真实 Pi SQLite 隔离测试均通过（21/21，g09b-native-2.log）；其中报告收窄与 maxTurns 两种实验、异常 hook 语义及独立 Child 重开/重试均在内。pnpm check 退出 0（g09b-check.log）。未执行真人外网模型、进程 SIGKILL、并行 Child、存储故障/缺失 hook 的 dispatch fence、完整正式 Host/Windows/打包；原 H 的四项路由预期阻断不宣称消除。C 未施工，不能开放 Agent 正式入口。下一张 G09-C 必须复用本轮纯策略和原生 adapter，先解决上述硬边界后完成真实提示/报告/宽限/独立终止与成果交付，并复跑 H 留下的正式路由测试。日志位于 .test-artifact/tool-governance/。未修改 Mobile、SMOKE-01~06、未合并、未发布。
 
 ## 1. 先说结论
 
