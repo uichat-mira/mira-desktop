@@ -67,11 +67,18 @@ export async function prepareDurableContext(state: DurableHostContext): Promise<
 /** Describe only the governed scope. Partial groups cannot advertise the
  * unavailable members of a broader authored capability (e.g. search vs fetch).
  * MCP connectors are summarized once; tool search owns their detailed catalog.
- * The model gets the capability overview here and exact schemas from Pi. */
+ * The model gets the capability overview here and exact schemas from Pi.
+ *
+ * The registry/profile catalog and host shell identity are run-stable; resolve
+ * them once per governed scope. Pi renders sections before every request, so
+ * live scope comes from its Agent snapshot instead of re-projecting the catalog. */
 export function createDurableCapabilitySections(state: DurableHostContext, canonicalId: (name: string) => string | undefined) {
+  const shell = getHarnessEnvironmentSnapshot().terminal.shellProfile;
+  const definitions = listToolDefinitions();
+  const profiles = resolveHarnessCapabilityProfiles(definitions);
+  const requested = resolveRequestedToolGroupHints(definitions, state.requestedToolGroupIds);
   return [
     section("environment", () => {
-      const shell = getHarnessEnvironmentSnapshot().terminal.shellProfile;
       return [
         `Platform: ${process.platform}`,
         `Host shell: ${shell.shellFamily} (${shell.shell})`,
@@ -82,7 +89,6 @@ export function createDurableCapabilitySections(state: DurableHostContext, canon
     }),
     ...(state.workspaceRoot ? [section("presentation", () => WORKSPACE_PRESENTATION)] : []),
     section("capabilities", ({ agent }) => {
-      const definitions = listToolDefinitions();
       // The native Agent snapshot already reflects the published scope.
       // Do not repeat live authorization/readiness checks to write prose.
       const scope = new Set([...agent.tools, ...agent.deferred].map(tool => canonicalId(tool.name)));
@@ -90,7 +96,7 @@ export function createDurableCapabilitySections(state: DurableHostContext, canon
       const entries: string[] = [];
       const externalGroups = new Set<string>();
       const ungrouped: string[] = [];
-      for (const profile of resolveHarnessCapabilityProfiles(definitions)) {
+      for (const profile of profiles) {
         const members = profile.supportingToolIds.flatMap(id => available.has(id) ? [available.get(id)!] : []);
         if (!members.length) continue;
         if (profile.source === "external") {
@@ -103,7 +109,6 @@ export function createDurableCapabilitySections(state: DurableHostContext, canon
       }
       if (ungrouped.length) entries.push(`- Other native tools: ${ungrouped.join(", ")}`);
       for (const label of externalGroups) entries.push(`- MCP connector: ${label}`);
-      const requested = resolveRequestedToolGroupHints(definitions, state.requestedToolGroupIds);
       const preferences = requested.filter(group => group.toolIds.some(id => available.has(id))).map(group => group.groupLabel);
       const search = agent.tools.some(tool => tool.name === "tool_search");
       return [

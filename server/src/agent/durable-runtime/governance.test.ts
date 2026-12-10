@@ -1,7 +1,7 @@
 import sharp from "sharp";
 import fs from "node:fs";
 import path from "node:path";
-import { beforeEach, afterEach, test, expect } from "vitest";
+import { beforeEach, afterEach, test, expect, vi } from "vitest";
 import { createModels } from "pi-ai-durable";
 import { createRegistry, GenerationTask } from "@earendil-works/pi-durable";
 import { fauxProvider, fauxToolCall, fauxAssistantMessage } from "pi-ai-durable/providers/faux";
@@ -30,6 +30,8 @@ import { projectDurableExposure, prepareDurableContext } from "./capability-proj
 import { resolveCoreCapabilityScope } from "@/harness/core-capability-scope";
 import { resolveHarnessToolExposure } from "@/harness/exposure-core";
 import { listToolDefinitions } from "@/harness/registry";
+import * as registryModule from "@/harness/registry";
+import * as environmentModule from "@/harness/environment";
 import { registerToolRuntimeReadiness } from "@/harness/runtime-readiness";
 import { createProviderVisibleInputSchema } from "@/tools/core/provider-visible-schema";
 import { globTool } from "@/tools/native/glob.tool";
@@ -267,6 +269,36 @@ test("stable tool registrations are reused until the published governed scope sh
 
   await afterTools.afterTools?.();
   expect(publications).toBe(1);
+}, 20_000);
+
+test("capability sections reuse the run-local catalog instead of re-projecting it per request", async () => {
+  const state = createDurableHostContext({
+    runId: "section-catalog-run", runControlLeaseId: "section-catalog-lease",
+    userId: 1, threadId: "section-catalog-thread", goal: createAgentGoal("Inspect."),
+    messages: [{ role: "user", content: "Inspect." }], workspaceRoot: root,
+  });
+  state.toolExposure = exposure(["read", "edit"], ["read", "edit"]);
+  const definitionsSpy = vi.spyOn(registryModule, "listToolDefinitions");
+  const environmentSpy = vi.spyOn(environmentModule, "getHarnessEnvironmentSnapshot");
+  try {
+    const governance = createDurableGovernance(state);
+    const sections = governance.extension.sections!;
+    const capabilities = sections.find(section => section.key === "capabilities")!;
+    const environment = sections.find(section => section.key === "environment")!;
+    const catalog = { definitions: definitionsSpy.mock.calls.length, environment: environmentSpy.mock.calls.length };
+    expect(catalog.definitions).toBeGreaterThan(0);
+    expect(catalog.environment).toBeGreaterThan(0);
+    const input = { agent: { tools: [{ name: "read" }, { name: "edit" }], deferred: [] } } as never;
+    for (let request = 0; request < 5; request += 1) {
+      expect(await capabilities.render(input, {} as never)).toContain("Workspace Lookup");
+      expect(await environment.render(input, {} as never)).toContain(`Workspace root: ${root}`);
+    }
+    expect(definitionsSpy.mock.calls.length).toBe(catalog.definitions);
+    expect(environmentSpy.mock.calls.length).toBe(catalog.environment);
+  } finally {
+    definitionsSpy.mockRestore();
+    environmentSpy.mockRestore();
+  }
 }, 20_000);
 
 test("all eligible members of authored core capabilities are initially offered by Pi, without a second per-tool list", () => {
