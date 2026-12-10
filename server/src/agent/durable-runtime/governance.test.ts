@@ -32,6 +32,7 @@ import { resolveHarnessToolExposure } from "@/harness/exposure-core";
 import { listToolDefinitions } from "@/harness/registry";
 import * as registryModule from "@/harness/registry";
 import * as environmentModule from "@/harness/environment";
+import * as profilesModule from "@/harness/profiles";
 import { registerToolRuntimeReadiness } from "@/harness/runtime-readiness";
 import { createProviderVisibleInputSchema } from "@/tools/core/provider-visible-schema";
 import { globTool } from "@/tools/native/glob.tool";
@@ -280,14 +281,20 @@ test("capability sections reuse the run-local catalog instead of re-projecting i
   state.toolExposure = exposure(["read", "edit"], ["read", "edit"]);
   const definitionsSpy = vi.spyOn(registryModule, "listToolDefinitions");
   const environmentSpy = vi.spyOn(environmentModule, "getHarnessEnvironmentSnapshot");
+  const profilesSpy = vi.spyOn(profilesModule, "resolveHarnessCapabilityProfiles");
   try {
     const governance = createDurableGovernance(state);
     const sections = governance.extension.sections!;
     const capabilities = sections.find(section => section.key === "capabilities")!;
     const environment = sections.find(section => section.key === "environment")!;
-    const catalog = { definitions: definitionsSpy.mock.calls.length, environment: environmentSpy.mock.calls.length };
+    const catalog = {
+      definitions: definitionsSpy.mock.calls.length,
+      environment: environmentSpy.mock.calls.length,
+      profiles: profilesSpy.mock.calls.length,
+    };
     expect(catalog.definitions).toBeGreaterThan(0);
     expect(catalog.environment).toBeGreaterThan(0);
+    expect(catalog.profiles).toBeGreaterThan(0);
     const input = { agent: { tools: [{ name: "read" }, { name: "edit" }], deferred: [] } } as never;
     for (let request = 0; request < 5; request += 1) {
       expect(await capabilities.render(input, {} as never)).toContain("Workspace Lookup");
@@ -295,9 +302,11 @@ test("capability sections reuse the run-local catalog instead of re-projecting i
     }
     expect(definitionsSpy.mock.calls.length).toBe(catalog.definitions);
     expect(environmentSpy.mock.calls.length).toBe(catalog.environment);
+    expect(profilesSpy.mock.calls.length).toBe(catalog.profiles);
   } finally {
     definitionsSpy.mockRestore();
     environmentSpy.mockRestore();
+    profilesSpy.mockRestore();
   }
 }, 20_000);
 
