@@ -1345,3 +1345,75 @@ test("tool-reported error is not accepted as Child success evidence",async()=>{
   expect(results(r.childEntries[0])[0]).toMatchObject({isError:true,details:{status:"failed",evidence:{status:"failed"}}});
   expect(results(r.result.entries)[0]).toMatchObject({isError:true,details:{status:"incomplete",evidence:[],failedCalls:[expect.objectContaining({nativeCallId:"child-tool-error",toolId:"read"})]}});
 },20000);
+
+test.each(["cancelled","budget_exhausted"] as const)("committed file references survive native %s and reattachment; unreferenced files remain browseable",async(outcome)=>{
+  const {startDurableChat,attachDurableChat,readDurableChatRun,cancelDurableChat}=await import("./chat-transport");
+  const {readWorkspaceFileView}=await import("@/services/workspace-files.service");
+  const prior=process.env.MIRA_AGENT_RUNTIME;
+  process.env.MIRA_AGENT_RUNTIME="durable";
+  const main=fauxProvider({provider:"file-settlement-main"});
+  const models=createModels();models.setProvider(main.provider);
+  const binding={models,model:{provider:"file-settlement-main",modelId:main.getModel().id},
+    childModel:{provider:"file-settlement-main",modelId:main.getModel().id},
+    sourceModel:{...main.getModel(),api:"openai-completions",input:["text"]} as Model<"openai-completions">};
+  const href="#mira-workspace/note.txt";
+  const delivered="[Note]("+href+")";
+  // Already existing synthetic files; this test proves settlement, not model
+  // authorship or file writing. The cancelled case parks at real approval.
+  const tool=outcome==="cancelled"?"edit":"read";
+  main.setResponses([fauxAssistantMessage([fauxText(delivered),call("file-settlement-tool",tool,tool==="edit"?editArgs:{path:"note.txt"})],{stopReason:"toolUse"})]);
+  const workspaceRoot=path.join(root,"workspace");
+  fs.mkdirSync(workspaceRoot);
+  fs.writeFileSync(path.join(workspaceRoot,"note.txt"),marker);
+  fs.writeFileSync(path.join(workspaceRoot,"unreferenced.txt"),"not delivered");
+  const workspace=threadService.createChatWorkspace({userId:1,name:"Settlement files",rootPath:workspaceRoot});
+  const thread=threadService.createThread({userId:1,title:"File settlement",workspaceId:workspace.id});
+  const prompt="Return existing note.";
+  threadService.createMessage(thread.id,1,{id:"file-settlement-user",role:"user",content:prompt,parts:[{type:"text",text:prompt}]});
+  agentBudgetRepository.update(1,{maxRequests:outcome==="cancelled"?8:1,maxWallSeconds:60});
+  const messageId="file-settlement-assistant";
+  const started=startDurableChat({threadId:thread.id,userId:1,assistantMessageId:messageId,parentId:"file-settlement-user",goalText:prompt,
+    runtimeInput:{messages:[{role:"user",content:prompt}],workspaceRoot}},(input,options)=>
+    openPreparedDurableMain(input,{...options,storageRoot:path.join(root,"file-settlement-native"),skills:false},binding,
+      async()=>({toolExposure:exposure([tool],[tool])})));
+  const frames:string[]=[];
+  started.stream.on("data",chunk=>frames.push(String(chunk)));
+  try{
+    if(outcome==="cancelled"){
+      let pending=false;
+      for(let i=0;i<200;i++){
+        const status=await readDurableChatRun(agentRunStore.get(started.run.id)!,1);
+        if(status.pendingApproval){pending=true;break;}
+        await new Promise(r=>setTimeout(r,25));
+      }
+      expect(pending).toBe(true);
+      const running=await readWorkspaceFileView({userId:1,source:{threadId:thread.id,reference:{messageId,href}}},"preview");
+      expect(running.preview).toEqual({kind:"text",text:marker});
+      await cancelDurableChat(started.run,1);
+    }
+    await started.settled;
+    expect(agentRunRepository.get(started.run.id)?.status).toBe(outcome==="cancelled"?"cancelled":"blocked");
+    expect(frames.join("")).toContain(outcome);
+    const saved=threadService.getMessageById(messageId,1)!;
+    expect(saved.parts.some(p=>p.type==="text"&&p.text===delivered&&p.id)).toBe(true);
+    const replay:string[]=[];
+    for await(const chunk of attachDurableChat(agentRunRepository.get(started.run.id)!,1))replay.push(String(chunk));
+    expect(replay.join("")).toContain(href);
+    resetDatabaseClients();
+    const source={threadId:thread.id,reference:{messageId,href}};
+    const resolved=await readWorkspaceFileView({userId:1,source},"preview");
+    expect(resolved.preview).toEqual({kind:"text",text:marker});
+    await expect(readWorkspaceFileView({userId:1,source:{threadId:thread.id,reference:{messageId,href:"#mira-workspace/unreferenced.txt"}}},"metadata")).rejects.toThrow(/not been committed/);
+    const current=await readWorkspaceFileView({userId:1,source:{threadId:thread.id}},"children");
+    expect(current.entries?.map(e=>e.relativePath)).toContain("unreferenced.txt");
+    expect((await readWorkspaceFileView({userId:1,source:current.target.source,scopeKey:current.target.scopeKey,relativePath:"unreferenced.txt"},"preview")).preview).toEqual({kind:"text",text:"not delivered"});
+    expect(fs.readFileSync(path.join(workspaceRoot,"note.txt"),"utf8")).toBe(marker);
+    expect(main.state.callCount).toBe(1);
+  }finally{
+    started.stream.destroy();
+    const run=agentRunStore.get(started.run.id);
+    if(run&&["running","waiting_approval"].includes(run.status))await cancelDurableChat(run,1).catch(()=>{});
+    await started.settled.catch(()=>{});
+    if(prior===undefined)delete process.env.MIRA_AGENT_RUNTIME;else process.env.MIRA_AGENT_RUNTIME=prior;
+  }
+},20000);
