@@ -148,10 +148,11 @@ const owner=(run:AgentRun,userId:number)=>{
 const NATIVE_CHAT_REQUEST_CEILING = AGENT_BUDGET_LIMITS.maxRequests;
 function nativeOptions(run: AgentRun) {
   // Existing pre-settings candidate Runs were admitted under these exact limits.
-  // Preserve their native persisted budget until the old candidate Runs retire.
+  // Preserve their native persisted request ceiling; never rewrite runtimeInput
+  // (the original input hash binds the native scope). Historical time is inert.
   const stored = run.runtimeInput?.durableBudget;
-  const budget = stored === undefined ? {maxRequests: 256, maxWallMs: 300_000} : stored;
-  if (!budget || !isAgentBudgetSettings({maxRequests: budget.maxRequests, maxWallSeconds: budget.maxWallMs / 1000}))
+  const budget = stored === undefined ? {maxRequests: 256} : {maxRequests: stored?.maxRequests};
+  if (!isAgentBudgetSettings(budget))
     throw Error("Invalid persisted Agent budget.");
   return {storageRoot:path.join(resolveAppDataStorageRoot(),"durable-chat-candidate"),maxTurns:NATIVE_CHAT_REQUEST_CEILING,child:true,skills:true,budget};
 }
@@ -176,7 +177,7 @@ export function startDurableChat(input:{
     if(!parent||parent.threadId!==input.threadId||parent.role!=="user")throw badRequest("Durable chat requires its original user message");
     const settings=agentBudgetRepository.get(input.userId);
     const runtimeInput:AgentRunRuntimeInput={...input.runtimeInput,durableCandidate:true,
-      durableBudget:{maxRequests:settings.maxRequests,maxWallMs:settings.maxWallSeconds*1000}};
+      durableBudget:{maxRequests:settings.maxRequests}};
     const created=agentRunRepository.create({threadId:input.threadId,userId:input.userId,assistantMessageId:input.assistantMessageId,
       assistantParentId:input.parentId,goal:createAgentGoal(input.goalText),runtimeInput});
     const run=agentRunRepository.update(created.id,{status:"running"});

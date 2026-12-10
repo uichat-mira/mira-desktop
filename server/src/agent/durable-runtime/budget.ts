@@ -2,13 +2,13 @@ import { defineDoc, type Harness, type Conversation, type ConversationId, type H
 import type { Models } from "pi-ai-durable";
 import type { Context } from "@earendil-works/chord/context";
 
-export type DurableBudgetLimits = Readonly<{maxRequests:number; maxWallMs?:number}>;
+export type DurableBudgetLimits = Readonly<{maxRequests:number}>;
+// Historical deadline outcomes remain terminal; no new deadline is created.
 type StopReason = "request_limit" | "deadline" | "cancelled";
 type Admission = {conversationId:number; taskId:number; attempt:number; at:number};
 type BudgetState = {
-  limits: {maxRequests:number;maxWallMs:number|null}|null;
+  limits: {maxRequests:number}|null;
   startedAt:number|null;
-  deadlineAt:number|null;
   stop:StopReason|null;
   admissions:Admission[];
 };
@@ -17,20 +17,18 @@ type BudgetState = {
 // usage ledger. Native UsageDoc and Assistant/ToolResult entries own spend.
 export const DurableBudgetDoc = defineDoc<BudgetState>({
   kind:"mira.run-budget.v1",version:1,scope:"session",
-  initial:()=>({limits:null,startedAt:null,deadlineAt:null,stop:null,admissions:[]}),
+  initial:()=>({limits:null,startedAt:null,stop:null,admissions:[]}),
   checkpointWhen:()=>true,
 });
 
 export function validateDurableBudget(limits:DurableBudgetLimits) {
-  if(!Number.isSafeInteger(limits.maxRequests)||limits.maxRequests<1||
-    (limits.maxWallMs!==undefined&&(!Number.isSafeInteger(limits.maxWallMs)||limits.maxWallMs<1||limits.maxWallMs>2_147_483_647)))
+  if(!Number.isSafeInteger(limits.maxRequests)||limits.maxRequests<1)
     throw Error("Invalid Durable run budget.");
 }
 export function createDurableBudget(limits:DurableBudgetLimits, requestId:string, now=Date.now) {
   validateDurableBudget(limits);
-  const expected={maxRequests:limits.maxRequests,maxWallMs:limits.maxWallMs??null};
+  const expected={maxRequests:limits.maxRequests};
   let harness:Harness|undefined, root:Conversation|undefined, ctx:Context|undefined;
-  let timer:ReturnType<typeof setTimeout>|undefined;
   let termination:Promise<void>|undefined;
   let stopOperation:Promise<void>|undefined;
   let closed=false;
@@ -61,9 +59,8 @@ export function createDurableBudget(limits:DurableBudgetLimits, requestId:string
     if(!harness||!root||!ctx)throw Error("Durable budget not attached.");
     return {harness,root,ctx};
   }
-  function reason(state:Readonly<BudgetState>, checkCount:boolean):StopReason|null{
-    return state.stop??(state.deadlineAt!==null&&now()>=state.deadlineAt?"deadline":
-      checkCount&&state.admissions.length>=expected.maxRequests?"request_limit":null);
+  function reason(state:Readonly<BudgetState>):StopReason|null{
+    return state.stop??(state.admissions.length>=expected.maxRequests?"request_limit":null);
   }
   function abortNative(){
     if(!termination&&!closed){
@@ -79,7 +76,7 @@ export function createDurableBudget(limits:DurableBudgetLimits, requestId:string
     const s=session();
     stopOperation=(async()=>{
       const shouldAbort=await s.harness.commit(async tx=>{
-        // A deadline after the original input has already settled is not
+        // A stop after the original input has already settled is not
         // allowed to relabel a successful run while reporting its usage.
         const submission=await tx.submissionByRequest(s.root.id,requestId);
         const active=submission?.status==="placed"||submission?.status==="queued";
@@ -97,31 +94,16 @@ export function createDurableBudget(limits:DurableBudgetLimits, requestId:string
     harness=h;root=r;ctx=c;
     const existing=await h.snapshot(DurableBudgetDoc,c);
     if(resume){
-      if(!existing?.limits||existing.limits.maxRequests!==expected.maxRequests||existing.limits.maxWallMs!==expected.maxWallMs)
+      // Keep the v1 document identity and admissions. Historical time fields
+      // are inert; a committed stop is never cleared.
+      if(!existing?.limits||existing.limits.maxRequests!==expected.maxRequests)
         throw Error("Durable budget binding mismatch.");
     }else{
       if(existing?.limits)throw Error("Durable budget already initialized.");
       await h.commit(async tx=>{
         const doc=await tx.doc(DurableBudgetDoc);
         const start=now();doc.limits=expected;doc.startedAt=start;
-        doc.deadlineAt=expected.maxWallMs===null?null:start+expected.maxWallMs;
       },c);
-    }
-  }
-  async function arm(){
-    const s=session();const doc=await s.harness.snapshot(DurableBudgetDoc,s.ctx);
-    if(!doc?.limits)throw Error("Durable budget missing.");
-    const why=reason(doc,false);
-    if(why){await stop(why);return;}
-    if(doc.deadlineAt!==null){
-      timer=setTimeout(()=>{void stop("deadline").catch(error=>{
-        // Cannot keep executing when the policy cannot be persisted.
-        // Finalization surfaces the storage/abort error.
-        abortNative();
-        // stopOperation retains the persistence failure; settle propagates it.
-        void error;
-      });},Math.max(0,doc.deadlineAt-now()));
-      timer.unref?.();
     }
   }
   async function admit(api:HookApi, context:Context){
@@ -133,7 +115,7 @@ export function createDurableBudget(limits:DurableBudgetLimits, requestId:string
         return "cancelled" as const;
       const checkpoint=task.state.checkpoint as {phase?:string;attempt?:number};
       if(checkpoint.phase!=="request"||!Number.isSafeInteger(checkpoint.attempt))throw Error("Native request checkpoint unavailable.");
-      const why=reason(doc,true);
+      const why=reason(doc);
       if(why){doc.stop??=why;return why;}
       if(doc.admissions.some(a=>a.taskId===api.taskId&&a.attempt===checkpoint.attempt))
         throw Error("Native request admission already consumed.");
@@ -149,7 +131,7 @@ export function createDurableBudget(limits:DurableBudgetLimits, requestId:string
     const why=await s.harness.commit(async tx=>{
       const doc=await tx.doc(DurableBudgetDoc);
       if(!doc.limits)throw Error("Durable budget missing.");
-      const why=reason(doc,true);
+      const why=reason(doc);
       if(why)doc.stop??=why;
       return why;
     },s.ctx);
@@ -157,15 +139,14 @@ export function createDurableBudget(limits:DurableBudgetLimits, requestId:string
     return true;
   }
   async function permitsApproval(){
-    const doc=await state();return Boolean(doc?.limits&&!reason(doc,true));
+    const doc=await state();return Boolean(doc?.limits&&!reason(doc));
   }
   async function state(){
     const s=session();return s.harness.snapshot(DurableBudgetDoc,s.ctx);
   }
   async function settle(){try{await stopOperation;}finally{if(termination)await termination;}}
-  function clearTimer(){if(timer)clearTimeout(timer);timer=undefined;}
-  function disarm(){closed=true;clearTimer();}
-  return {attach,arm,admit,toolAllowed,stop,state,settle,disarm,clearTimer,wrapModels,permitsApproval};
+  function disarm(){closed=true;}
+  return {attach,admit,toolAllowed,stop,state,settle,disarm,wrapModels,permitsApproval};
 }
 export type DurableBudget=ReturnType<typeof createDurableBudget>;
 

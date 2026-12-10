@@ -15,13 +15,11 @@ type BudgetDraft = Record<keyof AgentBudgetSettings, string>;
 
 const BUDGET_FIELDS = [
   { key: "maxRequests", label: "settings.agent.requests", hint: "settings.agent.requestsHint" },
-  { key: "maxWallSeconds", label: "settings.agent.seconds", hint: "settings.agent.timeHint" },
 ] as const;
 
 function toDraft(settings: AgentBudgetSettings): BudgetDraft {
   return {
     maxRequests: String(settings.maxRequests),
-    maxWallSeconds: String(settings.maxWallSeconds),
   };
 }
 
@@ -33,7 +31,7 @@ function isValidBudgetValue(value: string, max: number) {
 export default function AgentSettings() {
   const { t } = useTranslation();
   const [snapshot, setSnapshot] = useState<AgentBudgetSnapshot>();
-  const [draft, setDraft] = useState<BudgetDraft>({ maxRequests: "", maxWallSeconds: "" });
+  const [draft, setDraft] = useState<BudgetDraft>({ maxRequests: "" });
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState("");
   const [saved, setSaved] = useState(false);
@@ -66,7 +64,6 @@ export default function AgentSettings() {
     try {
       apply(await updateAgentBudgetSettings({
         maxRequests: Number(draft.maxRequests),
-        maxWallSeconds: Number(draft.maxWallSeconds),
       }));
       setSaved(true);
     } catch {

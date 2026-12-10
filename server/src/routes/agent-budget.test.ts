@@ -30,36 +30,37 @@ test("budget settings are persisted by local account and bounded", async () => {
   try {
     expect((await app.inject({method:"GET",url})).statusCode).toBe(401);
     const headers = {"x-test-user":"1"};
-    const defaults = {maxRequests:128,maxWallSeconds:1800};
+    const defaults = {maxRequests:128};
     expect((await app.inject({method:"GET",url,headers})).json().data.settings).toEqual(defaults);
-    const settings = {maxRequests:16,maxWallSeconds:90};
+    const settings = {maxRequests:16};
     expect((await app.inject({method:"PUT",url,headers,payload:settings})).json().data.settings).toEqual(settings);
     expect(agentBudgetRepository.get(1)).toEqual(settings);
     expect(agentBudgetRepository.get(2)).toEqual(defaults);
     expect((await app.inject({method:"PUT",url,headers:{"x-test-user":"2"},payload:defaults})).json().data.settings).toEqual(defaults);
     expect((await app.inject({method:"GET",url,headers})).json().data.settings).toEqual(settings);
-    for (const payload of [{maxRequests:0,maxWallSeconds:90},{maxRequests:257,maxWallSeconds:90},{maxRequests:4.5,maxWallSeconds:90},{maxRequests:16,maxWallSeconds:1801}]) {
+    for (const payload of [{maxRequests:0},{maxRequests:257},{maxRequests:4.5},{}]) {
       expect((await app.inject({method:"PUT",url,headers,payload})).statusCode).toBe(400);
     }
     expect((await app.inject({method:"PUT",url,headers:{...headers,"x-test-remote":"1"},payload:defaults})).statusCode).toBe(403);
     expect(agentBudgetRepository.get(1)).toEqual(settings);
-    expect(() => agentBudgetRepository.update(1,{maxRequests:1,maxWallSeconds:0})).toThrow();
+    expect(() => agentBudgetRepository.update(1,{maxRequests:0})).toThrow();
   } finally { await app.close(); }
 });
 
 
-test("legacy 300-second schema upgrades without changing saved account budgets", () => {
+test.each([300,1800])("legacy %s-second schema retires time without changing request budgets", (oldLimit) => {
   const db=getSqlite();
   db.exec(`CREATE TABLE agent_budget_settings (
     user_id INTEGER PRIMARY KEY REFERENCES users(id) ON DELETE CASCADE,
     max_requests INTEGER NOT NULL CHECK(max_requests BETWEEN 1 AND 256),
-    max_wall_seconds INTEGER NOT NULL CHECK(max_wall_seconds BETWEEN 1 AND 300)
+    max_wall_seconds INTEGER NOT NULL CHECK(max_wall_seconds BETWEEN 1 AND ${oldLimit})
   ); INSERT INTO agent_budget_settings VALUES (1,16,90);`);
-  expect(agentBudgetRepository.get(1)).toEqual({maxRequests:16,maxWallSeconds:90});
-  expect(agentBudgetRepository.get(2)).toEqual({maxRequests:128,maxWallSeconds:1800});
-  expect(agentBudgetRepository.update(2,{maxRequests:128,maxWallSeconds:1800})).toEqual({maxRequests:128,maxWallSeconds:1800});
-  expect(agentBudgetRepository.get(1)).toEqual({maxRequests:16,maxWallSeconds:90});
-  expect(()=>agentBudgetRepository.update(2,{maxRequests:128,maxWallSeconds:1801})).toThrow();
+  expect(agentBudgetRepository.get(1)).toEqual({maxRequests:16});
+  expect(agentBudgetRepository.get(2)).toEqual({maxRequests:128});
+  expect(agentBudgetRepository.update(2,{maxRequests:128})).toEqual({maxRequests:128});
+  expect(agentBudgetRepository.get(1)).toEqual({maxRequests:16});
+  expect(()=>agentBudgetRepository.update(2,{maxRequests:257})).toThrow();
+  expect(db.prepare("PRAGMA table_info(agent_budget_settings)").all().map((row)=> (row as {name:string}).name)).toEqual(["user_id","max_requests"]);
   db.exec("DELETE FROM users WHERE id=1");
   expect(db.prepare("SELECT count(*) n FROM agent_budget_settings WHERE user_id=1").get()).toEqual({n:0});
 });

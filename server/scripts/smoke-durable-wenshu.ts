@@ -80,7 +80,7 @@ async function main() {
   const approvals:{toolId:string;operation:unknown;allowed:boolean;nativeCallId:string;inputPath?:unknown;outputPath?:unknown}[]=[];
   let originalHash: string | undefined;
   try {
-    const handle=await openConfiguredDurableApprovalMain({runId:run.id,runControlLeaseId:lease.leaseId,threadId:thread.id,userId:1,goal,messages,requestContextMessages,workspaceRoot:workspace},{storageRoot:path.join(root,"durable"),maxTurns:24,child:false,skills:true,approval:"start",budget:{maxRequests:24,maxWallMs:220_000}});
+    const handle=await openConfiguredDurableApprovalMain({runId:run.id,runControlLeaseId:lease.leaseId,threadId:thread.id,userId:1,goal,messages,requestContextMessages,workspaceRoot:workspace},{storageRoot:path.join(root,"durable"),maxTurns:24,child:false,skills:true,approval:"start",budget:{maxRequests:24}});
     try {
       const wait=handle.wait();
       let done=false;

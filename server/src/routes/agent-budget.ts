@@ -5,10 +5,9 @@ import { badRequest, forbidden, unauthorized, routeHandler } from "@/utils/route
 import { errorEnvelope, successEnvelope } from "@/routes/schema-helpers.js";
 
 const settingsSchema = {
-  type: "object", additionalProperties: false, required: ["maxRequests", "maxWallSeconds"],
+  type: "object", additionalProperties: false, required: ["maxRequests"],
   properties: {
     maxRequests: { type: "integer", minimum: 1, maximum: AGENT_BUDGET_LIMITS.maxRequests },
-    maxWallSeconds: { type: "integer", minimum: 1, maximum: AGENT_BUDGET_LIMITS.maxWallSeconds },
   },
 } as const;
 const responseSchema = { type: "object", required: ["settings", "defaults", "limits"], properties: {

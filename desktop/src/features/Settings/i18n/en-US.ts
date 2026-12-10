@@ -93,8 +93,6 @@ const settingsPending = {
       "budget": "Task budget",
       "requests": "Maximum model requests",
       "requestsHint": "Shared by the main agent and child agents.",
-      "seconds": "Maximum duration (seconds)",
-      "timeHint": "Elapsed time from task start, including approval waits.",
       "range": "Enter an integer from 1 to {{max}}",
       "rangeHint": "Range: 1–{{max}}",
       "saving": "Saving…",

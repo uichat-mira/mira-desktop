@@ -30,7 +30,7 @@ import { openDurableCandidate } from "../src/agent/durable-runtime/session";
 async function main() {
   const budgetMode=process.argv[2];
   assert.ok(budgetMode===undefined||["complete","limit","cancel","direct","critic","simple","script","standard-main","standard-child"].includes(budgetMode));
-  const budget=budgetMode?{maxRequests:budgetMode==="limit"?2:20,maxWallMs:220_000}:undefined;
+  const budget=budgetMode?{maxRequests:budgetMode==="limit"?2:20}:undefined;
   assert.equal(process.env.DATABASE_URL, "file::memory:");
   assert.equal(process.version, "v26.13.1");
   const key = process.env.RESEARCH_API_KEY, baseUrl = process.env.RESEARCH_BASE_URL, model = process.env.RESEARCH_MODELS?.split(",")[0]?.trim();

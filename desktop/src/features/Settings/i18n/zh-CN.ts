@@ -93,8 +93,6 @@ const settingsPending = {
       "budget": "任务预算",
       "requests": "最大模型请求次数",
       "requestsHint": "主智能体与子智能体共享请求次数。",
-      "seconds": "最长执行时间（秒）",
-      "timeHint": "从任务启动计时，包括等待审批。",
       "range": "请输入 1 至 {{max}} 之间的整数",
       "rangeHint": "范围：1–{{max}}",
       "saving": "保存中…",

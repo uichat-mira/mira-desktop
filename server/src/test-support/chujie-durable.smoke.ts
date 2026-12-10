@@ -65,7 +65,7 @@ async function run(){
     runtimeInput:{messages:[{role:"user",content:prompt}],workspaceRoot:workspace}},
     async(input,options)=>{
       assert.equal(resolveChujieReadiness().state,"ready");
-      native=await openConfiguredDurableApprovalMain(input,{...options,storageRoot:path.join(root,"native"),skills:false,maxTurns:32,budget:{maxRequests:32,maxWallMs:180000}});
+      native=await openConfiguredDurableApprovalMain(input,{...options,storageRoot:path.join(root,"native"),skills:false,maxTurns:32,budget:{maxRequests:32}});
       const handle=native;
       return {...handle,wait:async()=>result=await handle.wait()};
     },token);

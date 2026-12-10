@@ -90,7 +90,6 @@ export async function openPreparedDurableMain(
     closed = true;
     publicEvents?.close();
     signal.removeEventListener("abort", onAbort);
-    budget?.clearTimer();
     try{await abortOperation;await budget?.settle();}finally{budget?.disarm();await session.close();}
   };
   const onAbort = () => {
@@ -117,8 +116,7 @@ export async function openPreparedDurableMain(
     const settledResume=Boolean(original&&(original.status==="done"||original.status==="unanswered")&&
       (await session.harness.inspect(ctx)).tasks.length===0);
     const terminalResume=settledResume||Boolean(options.approval==="resume"&&budget&&(
-      recoverCancelled||persistedBudget?.stop||
-      (persistedBudget?.deadlineAt!=null&&Date.now()>=persistedBudget.deadlineAt)));
+      recoverCancelled||persistedBudget?.stop));
     if(terminalResume){
       // Verify the immutable owner/request and native original submission
       // before cleanup. Do not prepare capabilities or install executable
@@ -133,7 +131,7 @@ export async function openPreparedDurableMain(
       await attachPublicEvents();
       if(!settledResume){
         if(recoverCancelled){cancelled=true;await budget!.stop("cancelled");}
-        else await budget!.arm();
+        else if(persistedBudget?.stop)await budget!.stop(persistedBudget.stop);
       }
     }else{
       Object.assign(state, await prepare(state, input.onExecutionNode));
@@ -209,14 +207,12 @@ export async function openPreparedDurableMain(
     if (signal.aborted) throw new Error("Run cancelled.");
     submission = await conversation.submit({ type: "input", requestId: input.runId, content: projected.prompt, whenBusy: "reject" }, ctx);
     }
-    await budget?.arm();
     }
     signal.addEventListener("abort", onAbort, { once: true });
     if (signal.aborted) onAbort();
     const wait = async () => {
     const settlement = await submission.wait(ctx);
     await conversation.waitForIdle(ctx);
-    budget?.clearTimer();
     await abortOperation;
     await budget?.settle();
     const budgetState=await budget?.state();

@@ -13,6 +13,48 @@ import { createInvocationInputHash } from "../approval-fingerprint";
 import { resolveConfiguredPiModel } from "@/services/configured-pi-model";
 import { openDurableCandidate, type DurableCandidateOwner } from "./session";
 
+// Pi AI's OpenAI SDK bounds response-header acquisition, not an open
+// response body. Bound only outstanding body reads at the transport boundary.
+// Use the SDK's 10-minute default unless a native caller supplies a timeout;
+// every successful read starts a fresh idle interval, not a Run deadline.
+const MODEL_RESPONSE_IDLE_MS = 600_000;
+function withModelBodyIdleTimeout(fetcher:typeof globalThis.fetch, idleMs=MODEL_RESPONSE_IDLE_MS):typeof globalThis.fetch {
+  if(!Number.isSafeInteger(idleMs)||idleMs<1)throw Error("Invalid model response timeout.");
+  return async(input,init)=>{
+    const transport=new AbortController();
+    const caller=init?.signal??(input instanceof Request?input.signal:undefined);
+    const signal=caller?AbortSignal.any([caller,transport.signal]):transport.signal;
+    const response=await fetcher(input,{...init,signal});
+    if(!response.body)return response;
+    const reader=response.body.getReader();
+    let cancelled=false;
+    const body=new ReadableStream<Uint8Array>({
+      async pull(output){
+        let timer:ReturnType<typeof setTimeout>|undefined;
+        try{
+          const read=await Promise.race([reader.read(),new Promise<never>((_,reject)=>{
+            timer=setTimeout(()=>reject(Error("Model response idle timeout after "+idleMs+"ms")),idleMs);
+            timer.unref?.();
+          })]);
+          if(cancelled)return;
+          if(read.done)output.close();else output.enqueue(read.value);
+        }catch(error){
+          if(cancelled)return;
+          output.error(error);
+          transport.abort(error);
+          void reader.cancel(error).catch(()=>{});
+        }finally{if(timer)clearTimeout(timer);}
+      },
+      cancel(reason){
+        cancelled=true;
+        transport.abort(reason);
+        return reader.cancel(reason).catch(()=>{});
+      },
+    });
+    return new Response(body,{status:response.status,statusText:response.statusText,headers:response.headers});
+  };
+}
+
 /** Credentials belong to Mira's configured model resolver; Durable gets an
  * in-memory provider, not a second persisted credentials store. */
 // Prefer the exact connection's advertised input modalities. For a model
@@ -83,12 +125,12 @@ function bindDurableRole(role: "llm" | "agentTask", models: ReturnType<typeof cr
   const nativeApi=openAICompletionsApi();
   // Preserve the existing OpenAI-compatible connection's network settings.
   // Native Ollama used its local transport without the global SOCKS setting.
-  const providerFetch=isOllama?undefined:createProxyAwareFetch({streamResponse:true,strictSettings:true});
-  const api=providerFetch?{
+  const providerFetch=isOllama?globalThis.fetch.bind(globalThis):createProxyAwareFetch({streamResponse:true,strictSettings:true});
+  const api={
     ...nativeApi,
-    stream:(...args:Parameters<typeof nativeApi.stream>)=>nativeApi.stream(args[0],args[1],{...args[2],fetch:providerFetch}),
-    streamSimple:(...args:Parameters<typeof nativeApi.streamSimple>)=>nativeApi.streamSimple(args[0],args[1],{...args[2],fetch:providerFetch}),
-  }:nativeApi;
+    stream:(...args:Parameters<typeof nativeApi.stream>)=>nativeApi.stream(args[0],args[1],{...args[2],fetch:withModelBodyIdleTimeout(providerFetch,args[2]?.timeoutMs)}),
+    streamSimple:(...args:Parameters<typeof nativeApi.streamSimple>)=>nativeApi.streamSimple(args[0],args[1],{...args[2],fetch:withModelBodyIdleTimeout(providerFetch,args[2]?.timeoutMs)}),
+  };
   models.setProvider(createProvider({
     id: provider,
     name: "Mira configured " + role,

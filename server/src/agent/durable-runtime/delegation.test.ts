@@ -34,7 +34,7 @@ import { openDurableCandidate } from "./session";
 import { discoverNativeSkills } from "./skill";
 import { readScopedSkill } from "@/skills/native-read";
 import { createPublicProjection, type DurablePublicFrame, type DurablePublicSink, type PublicActivity } from "./public-events";
-import type { DurableBudgetLimits } from "./budget";
+import { DurableBudgetDoc, type DurableBudgetLimits } from "./budget";
 import { ToolResultEntry, type CommitPublication, type ConversationId } from "@earendil-works/pi-durable";
 import type { AgentToolExposureState } from "../types";
 import { registerToolRuntimeReadiness, unregisterToolRuntimeReadiness } from "@/harness/runtime-readiness";
@@ -507,24 +507,66 @@ test("approval resume preserves shared request admissions and rejects changed bu
   }finally{await h.close();finishAgentRunControl(f.owner.id,f.lease.leaseId);}
 },20000);
 
-test("deadline includes persisted approval wait across reopen",async()=>{
+test.each([false,true])("parked approval survives retired deadline and preserves admissions (legacy=%s)",async(legacy)=>{
+  let dispatched=0;
+  const f=await fixture(exposure(["edit"],["edit"]),[
+    ()=>{dispatched++;return turn(call("parent","delegate_task",{goal:"Edit note",acceptanceCriteria:["Exact edit"]}));},
+    ()=>{dispatched++;return fauxAssistantMessage("Parent result.");}
+  ],[
+    ()=>{dispatched++;return turn(call("child-edit","edit",editArgs));},
+    ()=>{dispatched++;return fauxAssistantMessage("Child result.");}
+  ],"start",undefined,{maxRequests:8});
+  let h=f.handle;
+  try{
+    const p=await pendingChild(h);expect(dispatched).toBe(2);
+    await h.close();
+    if(legacy){
+      // Reconstruct the retired v1 fields on the real persisted Session.
+      const s=await openDurableCandidate({storageRoot:f.storageRoot,owner:{userId:1,runId:f.owner.id},models:f.models,model:f.model});
+      try{
+        await s.harness.commit(async tx=>{
+          const doc=await tx.doc(DurableBudgetDoc);
+          expect(doc.admissions).toHaveLength(2);
+          Object.assign(doc,{deadlineAt:Date.now()-1000,limits:{maxRequests:8,maxWallMs:1500}});
+        },s.context);
+      }finally{await s.close();}
+    }
+    await new Promise(r=>setTimeout(r,1700));
+    h=await f.open("resume");
+    expect(f.prepareCount()).toBe(2);
+    expect(dispatched).toBe(2);
+    expect(await h.pending()).toEqual([p]);
+    expect(await h.decide(1,p.identity,true)).toBe("delivered");
+    const r=await h.wait();
+    expect(r.status).toBe("answered");expect(r.budget?.stop).toBeNull();
+    expect(r.requests).toBe(4);expect(dispatched).toBe(4);
+    expect(fs.readFileSync(path.join(root,"note.txt"),"utf8")).toBe("APPROVED");
+  }finally{await h.close();finishAgentRunControl(f.owner.id,f.lease.leaseId);}
+},20000);
+
+test("a previously committed deadline stop stays terminal on recovery",async()=>{
   let dispatched=0;
   const f=await fixture(exposure(["edit"],["edit"]),[
     ()=>{dispatched++;return turn(call("parent","delegate_task",{goal:"Edit note",acceptanceCriteria:["Exact edit"]}));},
   ],[
     ()=>{dispatched++;return turn(call("child-edit","edit",editArgs));},
-  ],"start",undefined,{maxRequests:8,maxWallMs:1500});
+  ],"start",undefined,{maxRequests:8});
   let h=f.handle;
   try{
-    const p=await pendingChild(h);expect(dispatched).toBe(2);
-    await h.close();
-    await new Promise(r=>setTimeout(r,1700));
+    const pending=await pendingChild(h);await h.close();
+    const s=await openDurableCandidate({storageRoot:f.storageRoot,owner:{userId:1,runId:f.owner.id},models:f.models,model:f.model});
+    try{
+      await s.harness.commit(async tx=>{
+        const doc=await tx.doc(DurableBudgetDoc);
+        Object.assign(doc,{stop:"deadline",deadlineAt:Date.now()-1000,limits:{maxRequests:8,maxWallMs:1500}});
+      },s.context);
+    }finally{await s.close();}
     h=await f.open("resume");
     expect(f.prepareCount()).toBe(1);
-    expect(await h.decide(1,p.identity,true)).toBe("not_pending");
+    expect(await h.decide(1,pending.identity,true)).toBe("not_pending");
     const r=await h.wait();
     expect(r.status).toBe("budget_exhausted");expect(r.budget?.stop).toBe("deadline");
-    expect(dispatched).toBe(2);expect(await h.pending()).toEqual([]);
+    expect(dispatched).toBe(2);expect(r.requests).toBe(2);
     expect(fs.readFileSync(path.join(root,"note.txt"),"utf8")).toBe(marker);
   }finally{await h.close();finishAgentRunControl(f.owner.id,f.lease.leaseId);}
 },20000);
@@ -825,16 +867,16 @@ test("candidate chat SSE survives detach, native approval and terminal history r
   const thread=threadService.createThread({userId:1,title:"Candidate transport"});
   const messages=[{role:"user" as const,content:"Edit the note."}];
   threadService.createMessage(thread.id,1,{id:"transport-user",role:"user",content:messages[0].content,parts:[{type:"text",text:messages[0].content}]});
-  agentBudgetRepository.update(1,{maxRequests:12,maxWallSeconds:120});
+  agentBudgetRepository.update(1,{maxRequests:12});
   const started=startDurableChat({threadId:thread.id,userId:1,assistantMessageId:"transport-assistant",parentId:"transport-user",goalText:messages[0].content,runtimeInput:{messages,workspaceRoot:root}},
     (input,options)=>{
       expect(options.maxTurns).toBe(256);
-      expect(options.budget).toEqual({maxRequests:12,maxWallMs:120_000});
+      expect(options.budget).toEqual({maxRequests:12});
       return openPreparedDurableMain(input,{...options,storageRoot:path.join(root,"durable-transport"),skills:false},
         {models,model,sourceModel,childModel},async()=>({toolExposure:exposure(["edit"],["edit"])}));
     });
-  expect(agentRunRepository.get(started.run.id)?.runtimeInput?.durableBudget).toEqual({maxRequests:12,maxWallMs:120_000});
-  agentBudgetRepository.update(1,{maxRequests:1,maxWallSeconds:1});
+  expect(agentRunRepository.get(started.run.id)?.runtimeInput?.durableBudget).toEqual({maxRequests:12});
+  agentBudgetRepository.update(1,{maxRequests:1});
   const frames:DurablePublicFrame[]=[];
   const capture=(chunk:Buffer|string)=>{
     for(const line of String(chunk).split("\n")){
@@ -926,8 +968,9 @@ test.each([true,false])("recover original parked native Submission with frozen b
   const thread=threadService.createThread({userId:1,title:"Restart recovery"});
   const messages=[{role:"user" as const,content:"Edit note"}];
   threadService.createMessage(thread.id,1,{id:"recover-user",role:"user",content:messages[0].content,parts:[{type:"text",text:messages[0].content}]});
-  const frozenBudget=hasSnapshot?{maxRequests:20,maxWallMs:120_000}:{maxRequests:256,maxWallMs:300_000};
-  const run=agentRunStore.create({threadId:thread.id,userId:1,goal:createAgentGoal(messages[0].content),assistantMessageId:"recover-assistant",assistantParentId:"recover-user",runtimeInput:{messages,workspaceRoot:root,durableCandidate:true,...(hasSnapshot?{durableBudget:frozenBudget}:{})}});
+  const frozenBudget=hasSnapshot?{maxRequests:20}:{maxRequests:256};
+  const historicalSnapshot={...frozenBudget,maxWallMs:120_000};
+  const run=agentRunStore.create({threadId:thread.id,userId:1,goal:createAgentGoal(messages[0].content),assistantMessageId:"recover-assistant",assistantParentId:"recover-user",runtimeInput:{messages,workspaceRoot:root,durableCandidate:true,...(hasSnapshot?{durableBudget:historicalSnapshot}:{})}});
   agentRunStore.update(run.id,{status:"running"});
   const lease=startAgentRunControlLease(run.id);
   const open=(input:Parameters<typeof openPreparedDurableMain>[0],options:Parameters<typeof openPreparedDurableMain>[1])=>openPreparedDurableMain(input,
@@ -948,7 +991,7 @@ test.each([true,false])("recover original parked native Submission with frozen b
     threadService.createMessage(thread.id,1,{id:"recover-assistant",parentId:"recover-user",role:"assistant",content:"Preparing. ",parts,
       metadata:{lineage:{parentId:"recover-user"},agent:{runtime:"durable",runId:run.id,status:"waiting_approval"}}});
     await handle.close();closed=true;finishAgentRunControl(run.id,lease.leaseId);agentRunStore.clear();
-    agentBudgetRepository.update(1,{maxRequests:1,maxWallSeconds:1});
+    agentBudgetRepository.update(1,{maxRequests:1});
     const persisted=agentRunRepository.get(run.id)!;
     const before=threadService.getMessageById("recover-assistant",1);
     expect(()=>attachDurableChat(persisted,1)).toThrow();
@@ -1236,9 +1279,9 @@ test("Host budget settings constrain actual Main and Child calls and prevent a f
   const thread=threadService.createThread({userId:1,title:"Budget settings"});
   const messages=[{role:"user" as const,content:"Edit note"}];
   threadService.createMessage(thread.id,1,{id:"budget-user",role:"user",content:"Edit note",parts:[{type:"text",text:"Edit note"}]});
-  agentBudgetRepository.update(1,{maxRequests:2,maxWallSeconds:60});
+  agentBudgetRepository.update(1,{maxRequests:2});
   const started=startDurableChat({threadId:thread.id,userId:1,assistantMessageId:"budget-assistant",parentId:"budget-user",goalText:"Edit note",runtimeInput:{messages,workspaceRoot:root}},(input,options)=>{
-    expect(options.budget).toEqual({maxRequests:2,maxWallMs:60_000});
+    expect(options.budget).toEqual({maxRequests:2});
     return openPreparedDurableMain(input,{...options,storageRoot:path.join(root,"settings-native"),skills:false},binding,async()=>({toolExposure:exposure(["edit"],["edit"])}));
   });
   try {
@@ -1370,7 +1413,7 @@ test.each(["cancelled","budget_exhausted"] as const)("committed file references 
   const thread=threadService.createThread({userId:1,title:"File settlement",workspaceId:workspace.id});
   const prompt="Return existing note.";
   threadService.createMessage(thread.id,1,{id:"file-settlement-user",role:"user",content:prompt,parts:[{type:"text",text:prompt}]});
-  agentBudgetRepository.update(1,{maxRequests:outcome==="cancelled"?8:1,maxWallSeconds:60});
+  agentBudgetRepository.update(1,{maxRequests:outcome==="cancelled"?8:1});
   const messageId="file-settlement-assistant";
   const started=startDurableChat({threadId:thread.id,userId:1,assistantMessageId:messageId,parentId:"file-settlement-user",goalText:prompt,
     runtimeInput:{messages:[{role:"user",content:prompt}],workspaceRoot}},(input,options)=>

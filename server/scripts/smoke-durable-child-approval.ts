@@ -83,7 +83,7 @@ async function main() {
   if(start)agentRunStore.update(run.id,{status:"running"});
   const lease=startAgentRunControlLease(run.id);
   const input={...run.runtimeInput,runId:run.id,threadId:run.threadId,userId:run.userId,goal:run.goal,runControlLeaseId:lease.leaseId};
-  const options={storageRoot:path.join(root,"durable"),maxTurns:8,child:true,approval:start?"start" as const:"resume" as const,...(budgetMode?{budget:{maxRequests:8,maxWallMs:240_000}}:{})};
+  const options={storageRoot:path.join(root,"durable"),maxTurns:8,child:true,approval:start?"start" as const:"resume" as const,...(budgetMode?{budget:{maxRequests:8}}:{})};
   const timer=setTimeout(()=>{console.error("Approval fixture deadline");process.exit(2)},90000);
   const faux=fauxProvider({provider:"fixture-llm"}),child=fauxProvider({provider:"fixture-agentTask"}),models=createModels();
   models.setProvider(faux.provider);models.setProvider(child.provider);

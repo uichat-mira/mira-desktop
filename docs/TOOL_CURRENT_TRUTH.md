@@ -80,7 +80,7 @@ P0/P1 表达本次技术调查建议的施工顺序，不是 GitHub Issue Field�
 | G06 | P1 | `capability-projection.ts` / governance.allowed / native search wrapper / runtime readiness 多处投影与检查；本次 3 次搜索分别为写入/Terminal/Browser | 区分注册、可发现、就绪、授权；评估核心初始工具、用户选择与低频 MCP deferred；避免同质选择和重复发现成本 |
 | G07 | P1 | `invocation.ts:78–100` 生成 Evidence、包装 Evidence ref；`llm-content.ts` 常态返回截断计数和 JSON；governance 再构建 details | 唯一执行事实、明确三通道；保留正文、退出码、实际错误、资源 ID、必要截断和可继续读取提示；内部追踪统计归宿主/UI，不要求模型阅读行政报表 |
 | G08 | P1 | `agent/workspace-artifact-registration.ts` 无现行生产调用者；`chat-transport.ts:218–222` 结算 Run/消息，未接通该登记 helper | 文件资源表达与交付（见 0.15）：原生 Presentation Section、可操作文件引用、Workbench 文件面板、系统定位/另存为；与任务结算解耦，不自动发布所有文件，不扩大写入/外传权限 |
-| G09 | P1 | `budget.ts:77–124` 绝对 deadline 在 native Signal sleep 时继续计时，到期 abort；本次审批等待期间耗尽墙钟时间 | 维护者已裁决取消全局时间预算，保留共享模型请求预算并向线程级高/中/低执行强度产品化；具体档位校准、迁移及超时合同见 0.20，待施工 |
+| G09 | P1 | `budget.ts:77–124` 绝对 deadline 在 native Signal sleep 时继续计时，到期 abort；本次审批等待期间耗尽墙钟时间 | 维护者已裁决取消全局时间预算，保留共享模型请求预算并向线程级高/中/低执行强度产品化；设计见 0.20；A 运行时去时间化与超时保护已实现及回归（0.21），B 线程档位待施工 |
 
 ### 0.5 施工路线（建议，尚未执行）
 
@@ -272,7 +272,7 @@ Pi Durable 1.8.0 本机实际实现：Agent.tools 是已提供的模型工具，
 
 **维护者验收收口（2026-12-10）：** 维护者明确指令「收08」，以 851f80d6 实施基线、上述受控真人验收、视觉验收及联合回归作为 G08 本轮收口依据。真实模型生成 SVG、真实 OS 对话框/Finder、Windows 真机与安装包仍未独立验证，按已披露边界保留，不宣称通过。SMOKE-01~06 与 G09 均不因本次收口关闭；跨端权限与历史数据清理仍不在授权范围。仅记录维护者决定，不授权合并、推送、发布或下一项施工。
 
-### 0.20 G09 调研与维护者产品决策（2026-12-10，待施工）
+### 0.20 G09 调研与维护者产品决策（2026-12-10）
 
 **维护者明确裁决：** 取消全局时间预算；保留模型请求预算，优先支持线程级配置；产品化为高、中、低执行强度，参考手机端。此条更新设计，不代表实施完成。
 
@@ -288,6 +288,16 @@ Pi Durable 1.8.0 本机实际实现：Agent.tools 是已提供的模型工具，
 - 建议施工分为 G09-A 运行时预算去时间化及保护核查，G09-B 线程/全局档位持久化与产品化。验收：审批等待超过旧 deadline 后依然可正常提交 Signal，重启保留共享次数，取消/真实次数耗尽仍正确终止、已提交文件仍可交付，旧历史和普通问答不损坏；三档及继承、跨线程隔离、新 Run 冻结、正在运行不改额度、配置持久化、非法值拒绝，设置与 Composer 真实交互。旧 deadline 专项应替换为新行为回归，非简单删测试。保留 SMOKE-01~06 未关闭。
 
 本轮只有调研、基线测试及产品决策记录；未改变生产代码、数据库、Mobile、审批或当前真人验收配置，未授权合并发布。数值与迁移方式仍为建议，待施工契约落实。
+
+### 0.21 G09-A 运行时去时间化（2026-12-10，已实施待验收）
+
+基线 6489d134；维护者已授权 G09 施工。A 的变更限定在 Durable request-budget、现有账号预算 API/SQLite、设置页时间字段、相关测试及独立模型传输超时保护。B 的线程档位、Mobile、审批策略、Native Signal 期限、工具执行语义、模型推理强度均未改。
+
+- **退役全局时间预算：** budget.ts 不再创建或检查 deadlineAt，不设 Run timer，不计累计工作时间；candidate.ts 恢复不再从墙钟推断终止，保留原生 abort/cancel 及已持久化的 stop；chat-transport.ts 新 Run 只冻结 maxRequests。Main/Child 共用既有原生 Session Doc、事务准入与 generation attempt/AbortSignal permit，保留原有末次请求禁止新工具执行合同和 Native UsageDoc。计数为被准入的 native generation 请求，并非逐个 SDK 内部 HTTP 重试或 Token 数；未新增重试器或收敛判断器。
+- **历史与配置：** 保持原 mira.run-budget.v1 文档身份，保留原始 Run runtimeInput（scope hash 不改写）、原请求上限与 admissions。旧未终止 Run 中遗留时间字段不参与判断；已提交 deadline stop 仍终止，不复活。无预算快照的已识别旧候选 Run 仍保留原 256 次上限，不新增兼容分支。现行 agent-budget-settings API 及 Settings 移除时间字段，仅保留 maxRequests；两代 300/1800 秒 SQLite 设置表事务迁移删除退役列，保留每个账号原请求上限，不删除 Run/消息/成果。账号数值暂保留 128 默认、256 上限，B 再进行档位与线程配置产品化，未先行采纳建议 32/128/256 档位。
+- **独立超时核查：** Terminal 默认观察/临时执行 120s，持久 PTY 观察超时后仍可运行；grep 默认 30s，Web Fetch 15s，external MCP 默认 30s 且有连接/请求限制，触界 service 12s、Electron observation 5s。实际安装 OpenAI SDK 7.59.0 fetchWithTimeout 默认 600000ms，响应头返回后清 timer；Pi Durable generation streamResponse 对 events 无额外 idle timeout，Pi AI OpenAI Completions 只将 timeoutMs 传给 SDK，不能保证 SSE body 不无限等待。于现有 configured-model.ts 的 OpenAI 兼容 fetch 适配器增加 **单次响应体读取空闲保护**：沿用 SDK 600000ms 默认或 native options.timeoutMs，每次读取重新开始，持续有数据的长响应不受总时长限制；超时错误真实传给 Pi，取消上游连接。直连、Ollama、现有 SOCKS5 保留原路由和配置，普通问答不经过此适配器。不设置新的 Run 期限、不调整独立审批等待策略、不以此声称所有工具/网络故障都有绝对终止保证。600000ms 为本轮技术负责人选取的同 SDK 默认校准值，不是用户新增的产品档位或总时限。
+- **验收证据：** 真实 Pi Runtime + SQLite，等待超过旧 deadline 的现行/历史停泊用例均继续原审批、保留 2 次已有 admissions，批准后总计 4 次请求并正常回答；旧已提交 deadline stop 仍 budget_exhausted，既无新增模型请求亦无写入。历史 runtimeInput 和 native scope hash 不变、账号变更不影响原 Run、取消/次数耗尽、G08 已提交文件引用、权限与持久化回归保留。真实 Pi AI loopback HTTP：持续流 675ms 左右超过 500ms idle 限制仍回答；卡住的响应体在 500ms 读空闲后报错并关闭连接；原直连、Ollama、SOCKS5 增量流及禁止直连 fallback、模型身份绑定回归通过。首次联合测试 Terminal 9 失败/3 unhandled errors，根因为旧测试 mock 遗漏已存在的 terminalSessionBelongsToThread；补齐真实函数而不是放行 mock，并新增跨线程拒绝且未写入验证，未改 Terminal 生产代码。复跑 9 文件 154 通过、5 既有平台跳过，0 失败；设置页 3/3；pnpm check 退出 0，后续 Terminal 夹具仅测试改动，另行 server typecheck。日志 .test-artifact/tool-governance/g09a-{regression,model,ui,check,final-regression,terminal,final-regression-2,typecheck-final}.log。
+- **验证边界：** 没有真实外部模型消耗、未复现实际 OS 休眠/挂起，未验证 Windows 专属用例或 Electron 真人升级/配置迁移；保留 SMOKE-03 的真实宿主原因调查、SMOKE-01/02/04/05/06 及 B。不执行数据清除、合并、推送、发布。当前实施结果待维护者验收，不将测试通过当作 G09 收卡。
 
 ## 1. 先说结论
 

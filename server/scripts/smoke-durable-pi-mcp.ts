@@ -117,7 +117,7 @@ async function main() {
   const approvals:{toolId:string;query:unknown;allowed:boolean;nativeCallId:string}[]=[];
   
   try {
-    const handle=await openConfiguredDurableApprovalMain({runId:run.id,runControlLeaseId:lease.leaseId,threadId:thread.id,userId:1,goal,messages,requestContextMessages,workspaceRoot:workspace},{storageRoot:path.join(root,"durable"),maxTurns:32,child:false,skills:false,approval:"start",budget:{maxRequests:32,maxWallMs:285_000}});
+    const handle=await openConfiguredDurableApprovalMain({runId:run.id,runControlLeaseId:lease.leaseId,threadId:thread.id,userId:1,goal,messages,requestContextMessages,workspaceRoot:workspace},{storageRoot:path.join(root,"durable"),maxTurns:32,child:false,skills:false,approval:"start",budget:{maxRequests:32}});
     try {
       const wait=handle.wait();
       let done=false;
