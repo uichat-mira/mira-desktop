@@ -7,7 +7,8 @@ import { chujieActTool } from "@/tools/native/chujie-act.tool";
 import { chujieLookTool } from "@/tools/native/chujie-look.tool";
 import fs from "node:fs";
 import path from "node:path";
-import { beforeEach, afterEach, test, expect } from "vitest";
+import { beforeEach, afterEach, test, expect, vi } from "vitest";
+import { SqliteStorage } from "@earendil-works/pi-durable/storage/sqlite";
 import { createModels } from "pi-ai-durable";
 import { fauxProvider, fauxToolCall, fauxAssistantMessage } from "pi-ai-durable/providers/faux";
 import { clearHarnessRegistry, registerTool, unregisterTool } from "@/harness/registry";
@@ -128,6 +129,29 @@ test("native approvals follow the tool definition, not a domain or network side 
   }finally{await h.close();f.finish();}
 },20000);
 
+test("effect gates use native entry ranges; local read needs no history gate",async()=>{
+  const definition={...readTool.definition,id:"network_range_probe",domain:"network_fixture",title:"Network range probe",description:"Fixture",inputSchema:{type:"object",properties:{},additionalProperties:false},outputSchema:undefined,capabilities:{sideEffect:"network" as const,requiresApproval:false}};
+  let effects=0;registerTool({definition,execute:()=>{effects++;return {structuredContent:{observed:true}};}});
+  const defs=[definition,readTool.definition];
+  const view:AgentToolExposureState={eligibleTools:defs.map(d=>d.id),exposedTools:defs.map(d=>d.id),toolMeta:defs.map(d=>({toolId:d.id,title:d.title,description:d.description,domain:d.domain,source:d.source,capabilities:d.capabilities,inputSchema:d.inputSchema}))};
+  const scan=vi.spyOn(SqliteStorage.prototype,"scanEntries");
+  // Match the actual native range query used by the effect gate, rather than
+  // mocking storage or the approval Hook. Other runtime readers still run.
+  const gateQueries=()=>scan.mock.calls.filter(([q,limit])=>limit===128&&q.order==="ascending").map(([q])=>q);
+  let first=0;
+  try {
+    const f=await fixture([
+      turn(call("first","network_range_probe",{})),
+      ()=>{first=gateQueries().length;expect(first).toBeGreaterThan(0);return turn(call("local","read",{path:"note.txt"}));},
+      ()=>{expect(gateQueries().length).toBe(first);return turn(call("second","network_range_probe",{}));},
+      ()=>{const next=gateQueries().slice(first);expect(next.length).toBeGreaterThan(0);expect(next.every(q=>q.minEntryId!==undefined&&q.minEntryId>0)).toBe(true);return fauxAssistantMessage("Done.");},
+    ],false,view);
+    const h=await f.open("start");
+    try{const r=await h.wait();expect(r.status).toBe("answered");expect(effects).toBe(2);expect(toolResults(r).map(m=>m.isError)).toEqual([false,false,false]);}
+    finally{await h.close();f.finish();}
+  }finally{scan.mockRestore();}
+},20000);
+
 test("same native task reopens; exact approve executes once and duplicate cannot repeat",async()=>{
   const f=await fixture([turn(call("native-1","edit",args)),fauxAssistantMessage("Edited.")]);
   let h=await f.open("start");
@@ -206,8 +230,8 @@ test("native denial is local: authorized read and model answer continue",async()
 // Reproduce the persisted result shape produced when native restart-limit
 // handling skips afterTool. The real Session and governed tool are used;
 // repeated host kills are not required to exercise this recovery boundary.
-test("native restart-limit diagnostic without Mira details blocks later execution on reopen", async () => {
-  const f = await fixture([turn(call("next", "edit", args)), fauxAssistantMessage("The edit did not execute; earlier effects remain uncertain.")]);
+test("native restart-limit on reopen blocks effects but permits independent authorized read", async () => {
+  const f = await fixture([turn(call("next", "edit", args),call("inspect-file","read",{path:"note.txt"})), fauxAssistantMessage("The edit did not execute; earlier effects remain uncertain.")]);
   let h = await f.open("start");
   try {
     const p = await pending(h);
@@ -219,9 +243,13 @@ test("native restart-limit diagnostic without Mira details blocks later executio
       model: {provider: "faux", modelId: "faux-1"}, models,
     });
     try {
-      await native.conversation.commit(tx => tx.appendEntry(ToolResultEntry, native.conversation.id, {
-        data: {diagnostics: [{severity: "error", code: "restart_limit", message: "Native tool interrupted too often"}]},
-      }), native.context);
+      await native.conversation.commit(async tx => {
+        await tx.appendEntry(ToolResultEntry, native.conversation.id, {
+          data: {diagnostics: [{severity: "error", code: "restart_limit", message: "Native tool interrupted too often"}]},
+        });
+        // More than one native page: an old unresolved effect must not vanish.
+        for(let i=0;i<140;i++)await tx.appendEntry(native.conversation.id,{kind:"mira.test.history",data:{index:i}});
+      }, native.context);
     } finally { await native.close(); }
     h = await f.open("resume");
     expect(await h.decide(1, p.identity, true)).toBe("delivered");
@@ -229,7 +257,8 @@ test("native restart-limit diagnostic without Mira details blocks later executio
     expect(r.status).toBe("blocked");
     expect(r.answer).toBe("The edit did not execute; earlier effects remain uncertain.");
     expect(r.effectsUncertain).toBe(true);
-    expect(r.evidence.toolExecutions).toHaveLength(0);
+    expect(r.evidence.toolExecutions.map(e=>e.toolId)).toEqual(["read"]);
+    expect(toolResults(r).find(m=>m.toolCallId==="inspect-file")).toMatchObject({isError:false});
     expect(fs.readFileSync(path.join(root,"note.txt"),"utf8")).toBe(marker);
   } finally { await h.close(); f.finish(); }
 }, 20000);
@@ -322,19 +351,20 @@ function assertUser(user:ReturnType<typeof userRepository.findById>):asserts use
 }
 
 
-test.each(["known", "deferred", "unknown", "revoked"] as const)("uncertain browser action permits only an owned exact read-only reconciliation (%s)",async(mode)=>{
+test.each(["known", "deferred", "unknown", "revoked"] as const)("uncertain browser action permits owned reconciliation and independent local reads (%s)",async(mode)=>{
   const user=userRepository.findById(1);assertUser(user);
   const token=createLocalLoginAccessToken({id:user.id,username:user.username,role:user.role as "admin"|"user"});
   browserSettingsRepository.updateApprovalMode(verifyLocalBrowserProfileToken(token)!,"auto");
   registerTool(chujieActTool,{resolveReadiness:resolveChujieReadiness});
   registerTool(chujieLookTool,{resolveReadiness:resolveChujieReadiness});
-  const defs=[chujieActTool.definition,chujieLookTool.definition,editTool.definition];
-  const offered=defs.filter(d=>mode!=="deferred"||d.id!=="chujie_look");
+  const defs=[chujieActTool.definition,chujieLookTool.definition,editTool.definition,readTool.definition,listTool.definition];
+  const offered=defs.filter(d=>d.id!=="list"&&(mode!=="deferred"||d.id!=="chujie_look"));
   const view:AgentToolExposureState={eligibleTools:defs.map(d=>d.id),exposedTools:offered.map(d=>d.id),toolMeta:defs.map(d=>({toolId:d.id,title:d.title,description:d.description,domain:d.domain,source:d.source,capabilities:d.capabilities,...(offered.includes(d)?{inputSchema:d.inputSchema}:{})}))};
   const action={tabId:"new",action:{kind:"navigate",url:"https://example.com/"}};
   const f=await fixture([
     turn(call("navigate","chujie_act",action)),
-    ctx=>{expect(JSON.stringify(ctx.messages)).toContain("created-target");if(mode==="deferred")expect(ctx.messages.flatMap(m=>m.role==="system"?m.toolsAdded??[]:[]).map(t=>t.name)).toContain("chujie_look");if(mode==="revoked")registerToolRuntimeReadiness("chujie_look",()=>({state:"unavailable",reason:"revoked"}));return turn(call("wrong-tab","chujie_look",{mode:"page",tabId:"foreign"}),call("replay","chujie_act",action),call("write","edit",args),call("observe","chujie_look",{mode:"page",tabId:"created-target"}));},
+    ctx=>{expect(JSON.stringify(ctx.messages)).toContain(mode==="unknown"?"Target cannot be safely confirmed":"created-target");if(mode==="deferred")expect(ctx.messages.flatMap(m=>m.role==="system"?m.toolsAdded??[]:[]).map(t=>t.name)).toContain("chujie_look");if(mode==="revoked")registerToolRuntimeReadiness("chujie_look",()=>({state:"unavailable",reason:"revoked"}));return turn(call("wrong-tab","chujie_look",{mode:"page",tabId:"foreign"}),call("replay","chujie_act",action),call("write","edit",args),call("inspect-file","read",{path:"note.txt"}),call("observe","chujie_look",{mode:"page",tabId:"created-target"}),call("discover-list","tool_search",{query:"list directory",limit:1}));},
+    ctx=>{expect(ctx.messages.flatMap(m=>m.role==="system"?m.toolsAdded??[]:[]).map(t=>t.name)).toContain("list");return turn(call("list-after","list",{path:".",includeIgnored:true}));},
     fauxAssistantMessage("Observed result; original effect is uncertain.")
   ],false,view);
   let actions=0;const reads:string[]=[];
@@ -350,6 +380,9 @@ test.each(["known", "deferred", "unknown", "revoked"] as const)("uncertain brows
     const h=await f.open("start");try{
       const r=await h.wait();expect(r.status).toBe("blocked");expect(r.effectsUncertain).toBe(true);expect(actions).toBe(1);
       expect(reads).toEqual(mode==="known"||mode==="deferred"?["created-target"]:[]);
+      expect(toolResults(r).find(m=>m.toolCallId==="inspect-file")).toMatchObject({isError:false});
+      expect(toolResults(r).find(m=>m.toolCallId==="discover-list")).toMatchObject({isError:false});
+      expect(toolResults(r).find(m=>m.toolCallId==="list-after")).toMatchObject({isError:false});
       expect(fs.readFileSync(path.join(root,"note.txt"),"utf8")).toBe(marker);
       if(mode==="known"||mode==="deferred"){
         expect(toolResults(r).find(m=>m.toolName==="chujie_look"&&m.toolCallId==="observe")).toMatchObject({isError:false});

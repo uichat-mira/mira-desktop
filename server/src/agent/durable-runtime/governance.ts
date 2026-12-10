@@ -1,6 +1,6 @@
 import {
   createRegistry, defineExtension, defineTool, GenerationTask, ToolTask, hook,
-  ToolResultEntry, type EntryRecord, type Cursor, type ToolRegistration, type PromptSection,
+  ToolResultEntry, type EntryRecord, type EntryId, type Cursor, type ToolRegistration, type PromptSection,
 } from "@earendil-works/pi-durable";
 import { createToolSearchTool, TOOL_SEARCH_TOOL_NAME } from "@earendil-works/pi-durable/tool-search";
 import { createNativeToolNameMap } from "@/mcp/external-tool-adapter";
@@ -82,6 +82,12 @@ export function createDurableGovernance(state: DurableHostContext, _emit?: Durab
   ownerInterrupted?:boolean;
 } = {}) {
   const withAuthority=options.browserAuthority??captureLocalChujieAuthority();
+  // Conversation-local read projection, rebuilt from native receipts on reopen.
+  // The current native registrations are sequential, so every earlier call's
+  // result is committed before the next gate. No persistent governance ledger.
+  let lastCheckedEntry: EntryId | undefined;
+  const uncertainEntries: EntryRecord[] = [];
+
   const names=createNativeToolNameMap([...(state.toolExposure?.toolMeta??[]).map(m=>m.toolId),...(options.delegation?[options.delegation.name]:[])]);
   const fingerprints=options.fingerprints??withAuthority(()=>nativeToolScopeFingerprints(state));
   // On resume, the initial non-deferred set is immutable. Pi owns all
@@ -153,20 +159,34 @@ export function createDurableGovernance(state: DurableHostContext, _emit?: Durab
           }
         }
         if(options.budget&&!(await options.budget.toolAllowed()))return {block:"Global Durable run budget exhausted."};
-        // Native receipts are the authority for uncertain effects, including
-        // restart-limit results which never reached afterTool. This is a
-        // tool admission fence, not permission to stop model generation.
-        let cursor: Cursor | undefined;
-        do {
-          const page = await api.entries({order: "descending"}, 128, cursor, context);
-          for(const entry of page.items.filter(isUncertainToolResult)) {
+        // Discovery does not dispatch a tool. Closed-world internal read-only
+        // tools cannot repeat an external or mutating effect; their own live
+        // scope and approval contract still apply. Observations of external
+        // state retain the exact owned-target constraint below.
+        const definition=id?getToolImplementation(id)?.definition:undefined;
+        const localRead=definition?.source==="internal"&&definition.behavior?.readOnly===true&&
+          definition.behavior.openWorld===false&&definition.capabilities.sideEffect==="none";
+        if (!discovery && !localRead) {
+          // Only scan the new native entry range, including restart-limit
+          // receipts which did not reach afterTool. Never infer resolution
+          // from a successful observation; it does not prove the prior effect.
+          const range={order:"ascending" as const,...(lastCheckedEntry===undefined?{}:{minEntryId:(lastCheckedEntry+1) as EntryId})};
+          let cursor: Cursor | undefined;
+          do {
+            const page=await api.entries(range,128,cursor,context);
+            for(const entry of page.items) {
+              if(isUncertainToolResult(entry))uncertainEntries.push(entry);
+              lastCheckedEntry=entry.id;
+            }
+            cursor=page.next;
+          }while(cursor!==undefined);
+          for(const entry of uncertainEntries) {
             const reconciliation=reconciliationOf(entry);
-            if(!reconciliation) return {block:"Prior tool effects are uncertain; reconcile before retrying."};
+            if(!reconciliation)return {block:"Prior tool effects are uncertain; reconcile before retrying."};
             if(id!==reconciliation.toolId||createInvocationInputHash(call.arguments)!==reconciliation.argsHash)
               return {block:"Prior effects are uncertain; only the exact authorized read-only observation may run. Do not repeat or change the action."};
           }
-          cursor = page.next;
-        } while (cursor !== undefined);
+        }
         if (discovery || id===options.delegation?.name) return undefined;
         if (durableApproval && id) return gateBeforeTool(state, {...call,name:id}, api, context);
         return undefined;
