@@ -407,6 +407,10 @@ Acceptance：三档、继承和重置真实持久化，跨线程/账号隔离，
 - 产品未知：当前低/中/高软额度 100/200/400、临界倍数 1.5、报告宽限 5 为初始校准，并非已认可的最终产品参数。真实外部模型长任务、实际收敛质量、成本收益、旧账号额度迁移取舍及真人体验未决；不自动换算或确认旧配置，不宣称 SMOKE-03/05 已解决。Windows/打包及物理存储故障仍未实测。
 - 收卡边界：G09 功能工作项结束；SMOKE-01~06 仍开放。只记录维护者验收与已获证据，不创建新 GitHub Issue，不修改生产代码或业务数据，不合并 dev、不发布；产品问题留待后续真实使用及明确裁决。
 
+### 0.29 G10-C 退役旧 Evidence 热路径（2026-12-11，实施候选）
+
+AGT-112 / #630。现行 Main/Child 工具执行不再构造或追加热路径 Observation/ToolExecution Evidence 数组，也不再按 `frozenCallId` 从旧数组找回本次调用。`durable-runtime/invocation.ts` 直接返回本次原生调用的窄回执（真实 `invocationId`、状态、`failureCode`、实际错误 `invocationError`、Harness `evidence`、精确参数 hash 与受控 reconciliation），`governance.ts` 将其写入 Pi 原生 ToolResult details（canonical `toolId`、native call/task、`frozenCallId`、`inputHash`、Skill 读取、视觉证据与公开事件保持）。`agent/evidence.ts` 及无消费者的旧 payload 类型已物理删除；`AgentRun.observations`、`lastToolExecution` 的持久化读取形状保留，用于历史只读数据。候选证据：durable-runtime 与相关原生工具回归、faux 审批 start/approve 与 crash/recover、Child 审批交付、`pnpm check`（见 `.test-artifact/g10-omp/630-*`）。未宣称维护者验收、合并或发布。
+
 ## 1. 先说结论
 
 Mira 当前的 Tool 系统不是一张固定的“四类工具清单”，也不是由 Harness 猜测任务阶段后只给 Planner 几个工具。

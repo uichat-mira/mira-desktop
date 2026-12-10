@@ -7,13 +7,10 @@ import { createNativeToolNameMap } from "@/mcp/external-tool-adapter";
 import { currentChujieProfileBinding, captureLocalChujieAuthority, type LocalChujieAuthorityBinding } from "@/services/chujie-observation.service";
 import { externalMcpBindingFingerprint } from "@/mcp/external";
 import { getToolImplementation } from "@/harness/registry";
-import { getHarnessInvocation } from "@/harness/invocations";
 import { resolveToolRuntimeReadiness } from "@/harness/runtime-readiness";
 import { createProviderVisibleInputSchema } from "@/tools/core/provider-visible-schema";
-import type { AgentPolicyDecision } from "../types";
 import type { DurableHostContext } from "./host-context";
 import { createInvocationInputHash } from "../approval-fingerprint";
-import { getEvidencePayload } from "../evidence";
 import { agentRunStore } from "../run-store";
 import { isAgentRunCancellationRequested } from "../run-control";
 import { freezeNativeCall, invokeFrozenNativeCall, type NativeInvocationResult } from "./invocation";
@@ -111,7 +108,6 @@ export function createDurableGovernance(state: DurableHostContext, durableApprov
     return options.ownerInterrupted === true || isAgentRunCancellationRequested(state.runId, state.runControlLeaseId) ||
       run?.status !== "running" || run.userId !== state.userId || run.threadId !== state.threadId;
   };
-  let lastPolicyDecision:AgentPolicyDecision|undefined;
   const nativeSearch=createToolSearchTool();
   const search=defineTool({...nativeSearch,executionMode:"sequential",
     async execute(args,api,context){
@@ -229,37 +225,24 @@ export function createDurableGovernance(state: DurableHostContext, durableApprov
               catch(error){return {status:"failed" as const,text:error instanceof Error?error.message:String(error)};}
               return invokeFrozenNativeCall(state,frozen,false,context.abortSignal);
             });
-            lastPolicyDecision=result.policyDecision;
           }
-          const execution = result.frozenCallId
-            ? getEvidencePayload(state).toolExecutions.find(item => item.toolCallId === result.frozenCallId)
-            : undefined;
-          // Only the actual owned invocation can supply a check. Persist the
-          // exact argument hash in Pi's receipt; model arguments never grant it.
-          const invocation=execution?.invocationId?getHarnessInvocation(execution.invocationId):undefined;
-          const check=invocation?.error?.reconciliation;
-          const uncertain=execution?.failureCode==="external_mcp_outcome_uncertain"||execution?.failureCode==="chujie_outcome_uncertain";
-          const reconciliation=uncertain&&!context.abortSignal?.aborted&&
-            definition.source==="internal"&&invocation?.userId===state.userId&&invocation.threadId===state.threadId&&
-            invocation.toolId===meta.toolId&&check&&allowed(check.toolId)&&isReadOnlyObservation(check.toolId)
-            ? {toolId:check.toolId,argsHash:createInvocationInputHash(check.args)} : undefined;
+          // An uncertain effect can carry one exact owned read-only check.
+          // Governance still verifies that the target is currently allowed.
+          const uncertain=result.failureCode==="external_mcp_outcome_uncertain"||result.failureCode==="chujie_outcome_uncertain";
+          const reconciliation=uncertain&&!context.abortSignal?.aborted&&result.reconciliation&&
+            allowed(result.reconciliation.toolId)&&isReadOnlyObservation(result.reconciliation.toolId)
+            ? result.reconciliation : undefined;
           const projected=await projectNativeResult(result.text,result.images??[],options.vision===true,context.abortSignal);
           const details = {
             runId: state.runId, nativeCallId: api.callId, nativeTaskId: api.taskId,
             toolId: meta.toolId, status: uncertain?"uncertain":result.status,
             ...(reconciliation?{reconciliation}:{}),
             ...(projected.imageError?{imageProjection:"withheld"}:{}),
-            ...(execution?.status === "completed" && skillRead.receipt ? {skillRead: skillRead.receipt} : {}),
+            ...(result.status === "completed" && skillRead.receipt ? {skillRead: skillRead.receipt} : {}),
             ...(result.frozenCallId ? { frozenCallId: result.frozenCallId } : {}),
             ...(result.inputHash ? { inputHash: result.inputHash } : {}),
-            ...(execution?.invocationId ? { invocationId: execution.invocationId } : {}),
-            ...(execution?.failureCode?{failureCode:execution.failureCode}:{}),
-            ...(execution ? { evidence: {
-              status: execution.status,
-              startedAt: execution.startedAt,
-              finishedAt: execution.finishedAt,
-              summary: JSON.parse(JSON.stringify(execution.summary ?? null)),
-            } } : {}),
+            ...(result.invocationId ? { invocationId: result.invocationId } : {}),
+            ...(result.failureCode?{failureCode:result.failureCode}:{}),
           };
           // A persisted native tool result retains the canonical correlation.
           // It is not an additional execution or authorization ledger.
@@ -305,5 +288,5 @@ export function createDurableGovernance(state: DurableHostContext, durableApprov
     registry.install(extension);
   };
   publish();
-  return { registry, extension, canonicalId, allowed, initialOffered:[...initial], fingerprints, lastPolicyDecision:()=>lastPolicyDecision };
+  return { registry, extension, canonicalId, allowed, initialOffered:[...initial], fingerprints };
 }

@@ -70,16 +70,17 @@ async function main() {
       userId: 1, goal, messages, requestContextMessages, workspaceRoot: workspace,
     }, { storageRoot: path.join(root, "durable"), maxTurns: null, requestBudget: frozenRequestBudget(HOST_REQUEST_BUDGET) });
     const results = result.entries.flatMap(e => e.model ?? []).filter(m => m.role === "toolResult");
-    const evidence = result.evidence.toolExecutions;
-    const correlated = evidence.every(item => results.some(r => {
-      const d = r.details as Record<string, unknown> | undefined;
-      return d?.frozenCallId === item.toolCallId && d?.inputHash === item.inputHash &&
-        d?.invocationId === item.invocationId && Boolean(d?.evidence);
-    }));
-    const list = evidence.some(e => e.toolId === "list" && e.status === "completed" && JSON.stringify(e.result).includes(filename));
-    const read = evidence.some(e => e.toolId === "read" && e.status === "completed" && JSON.stringify(e.result).includes(marker));
+    const executed = results.flatMap(r => {
+      const d = r.details as {status?:string;frozenCallId?:string;inputHash?:string;invocationId?:string}|undefined;
+      return d?.status === "completed" ? [{toolName:r.toolName,content:r.content,frozenCallId:d.frozenCallId,inputHash:d.inputHash,invocationId:d.invocationId}] : [];
+    });
+    const correlated = executed.length > 0 && executed.every(e => typeof e.frozenCallId === "string" &&
+      typeof e.inputHash === "string" && typeof e.invocationId === "string");
+    const list = executed.some(e => e.toolName === "list" && JSON.stringify(e.content).includes(filename));
+    const read = executed.some(e => e.toolName === "read" && JSON.stringify(e.content).includes(marker));
     const pass = result.status === "answered" && result.answer.includes(marker) &&
       result.answer.includes(filename) && result.answer.includes(label) && list && read && correlated;
+    const evidence = executed.map(e => ({toolName:e.toolName,frozenCallId:e.frozenCallId,inputHash:e.inputHash,invocationId:e.invocationId}));
     const report = { pass, node: process.version, platform: process.platform, arch: process.arch, model,
       runId: run.id, status: result.status, settlement: result.settlement, committedResponses: result.accounting.committedResponses, usage: result.usage,
       list, read, correlated, markerMatches: result.answer.includes(marker), filenameMatches: result.answer.includes(filename),
@@ -88,7 +89,7 @@ async function main() {
     };
     const reportPath = path.join(root, "report.json");
     fs.writeFileSync(reportPath, JSON.stringify(report, null, 2), { mode: 0o600 });
-    console.log(JSON.stringify({ ...report, answer: undefined, evidence: evidence.map(e => ({ toolId: e.toolId, status: e.status, toolCallId: e.toolCallId, invocationId: e.invocationId, inputHash: e.inputHash })), toolResults: undefined, exposure: undefined, report: reportPath }));
+    console.log(JSON.stringify({ ...report, answer: undefined, evidence, toolResults: undefined, exposure: undefined, report: reportPath }));
     if (!pass) process.exitCode = 1;
   } finally {
     clearTimeout(timer); finishAgentRunControl(run.id, lease.leaseId);

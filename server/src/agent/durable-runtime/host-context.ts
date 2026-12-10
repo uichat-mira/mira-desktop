@@ -1,4 +1,4 @@
-import type { AgentGoal, AgentEvidencePayload, AgentToolExposureState } from "../types";
+import type { AgentGoal, AgentToolExposureState } from "../types";
 import type { ConfiguredContextInput } from "../configured-context-window";
 
 /** Host request facts, not an execution state machine. Native Tasks and Entries
@@ -17,8 +17,6 @@ export interface DurableHostRequest extends ConfiguredContextInput {
 export interface DurableHostContext extends DurableHostRequest {
   mainModelHint?: string;
   toolExposure?: AgentToolExposureState;
-  /** Compatibility evidence projection, not the native execution ledger. */
-  evidence?: AgentEvidencePayload;
 }
 
 export function createDurableHostContext(input: DurableHostRequest): DurableHostContext {

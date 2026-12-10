@@ -1,6 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
-import { createToolExecutionEvidenceSummary } from "@/agent/evidence.js";
 import { freezeNativeCall,invokeFrozenNativeCall } from "@/agent/durable-runtime/invocation";
 import { createDurableHostContext } from "@/agent/durable-runtime/host-context";
 import { createAgentGoal } from "@/agent/run-goal";
@@ -168,7 +167,7 @@ describe("Attached Browser Harness tools", () => {
     ).rejects.toThrow(/userId.*not allowed/i);
   });
 
-  it("preserves extension error detail through invocation and Agent Evidence", async () => {
+  it("preserves extension error detail through invocation and the native receipt", async () => {
     invokeWebBridgeMock.mockRejectedValue(
       new WebBridgeInvocationError({
         code: "STALE_ELEMENT_REF",
@@ -210,33 +209,16 @@ describe("Attached Browser Harness tools", () => {
     const state=createDurableHostContext({runId:"fixture",threadId:"fixture",userId:trustedUserId,goal:createAgentGoal("Observe the page"),messages:[]});
     const native=await invokeFrozenNativeCall(state,freezeNativeCall("browser_attached_look",{mode:"snapshot"}),false);
     expect(native.status).toBe("failed");
-    const enriched=state.evidence!.toolExecutions[0];
-    expect(enriched.invocationError).toEqual({
+    expect(native.invocationId).toEqual(expect.any(String));
+    expect(native.failureCode).toBe("tool_runtime_failed");
+    expect(native.invocationError).toEqual({
       code: "STALE_ELEMENT_REF",
       message: "The element ref is stale.",
       retryable: true,
       suggestedAction: "look",
     });
-
-    const evidence = createToolExecutionEvidenceSummary({
-      execution: enriched,
-      evidenceIndex: 0,
-    });
-    expect(evidence.facts).toEqual(
-      expect.arrayContaining([
-        "errorCode=STALE_ELEMENT_REF",
-        "retryable=true",
-        "suggestedAction=look",
-      ]),
-    );
-    expect(evidence.data).toEqual(
-      expect.objectContaining({
-        code: "STALE_ELEMENT_REF",
-        retryable: true,
-        suggestedAction: "look",
-      }),
-    );
-    expect(JSON.stringify(evidence)).not.toMatch(/userId|accessToken|backendUrl|extensionClientId/);
+    expect(native.text).toBe("The element ref is stale.");
+    expect(JSON.stringify({error:native.invocationError,evidence:native.evidence})).not.toMatch(/userId|accessToken|backendUrl|extensionClientId/);
   });
 
   it("retains browser result fields, provider evidence, args, timing, and trace in the existing Harness contract", async () => {

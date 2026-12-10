@@ -5,12 +5,11 @@ import { getToolImplementation } from "@/harness/registry";
 import { evaluateInvocationApproval } from "@/tools/core/permissions";
 import { normalizeWorkspaceBoundaryArgs } from "@/tools/workspace-path-args";
 import { validateInvocationArgs } from "@/tools/core/schema";
-import { redactSensitiveValue } from "@/tools/core/redaction";
 import { runWithWorkspaceRootOverride } from "@/tools/workspace";
 import { createInvocationInputHash } from "../approval-fingerprint";
 import { getAgentRunSignal, isAgentRunCancellationRequested } from "../run-control";
-import { appendObservationEvidence, appendToolExecutionEvidence } from "../evidence";
-import type { AgentToolExecutionResult, AgentPolicyDecision } from "../types";
+import type { StructuredInvocationErrorDetail, ToolEvidence, ToolInvocationFailureCode } from "@/tools/core/definitions";
+import type { AgentPolicyDecision } from "../types";
 import type { DurableHostContext } from "./host-context";
 
 /** The source discriminator participates in the persisted approval identity.
@@ -19,10 +18,16 @@ export type FrozenNativeCall = {
   id: string; toolId: string; args: Record<string,unknown>; inputHash: string;
   source: "native" | "planner"; createdAt: string;
 };
+/** Facts from this one native invocation. Pi Entry/ToolResult and UsageDoc
+ * remain the committed ledger; this is the narrow handoff to the native
+ * receipt projected for the current call. */
 export type NativeInvocationResult = {
   status: "completed" | "failed" | "blocked";
   text: string; frozenCallId?: string; inputHash?: string;
-  images?: HarnessLlmImageBlock[]; policyDecision?: AgentPolicyDecision;
+  invocationId?: string; failureCode?: ToolInvocationFailureCode;
+  invocationError?: StructuredInvocationErrorDetail; evidence?: ToolEvidence;
+  reconciliation?: {toolId:string;argsHash:string};
+  images?: HarnessLlmImageBlock[];
 };
 export function freezeNativeCall(toolId:string, raw:Record<string,unknown>):FrozenNativeCall {
   const definition=getToolImplementation(toolId)?.definition;
@@ -48,7 +53,7 @@ export function nativeInvocationPolicy(state:DurableHostContext,call:FrozenNativ
 export async function invokeFrozenNativeCall(state:DurableHostContext,call:FrozenNativeCall,approved:boolean,nativeSignal?:AbortSignal):Promise<NativeInvocationResult>{
   const identity={frozenCallId:call.id,inputHash:call.inputHash};
   const policyDecision=nativeInvocationPolicy(state,call);
-  const blocked=(text:string):NativeInvocationResult=>({...identity,status:"blocked",text,policyDecision});
+  const blocked=(text:string):NativeInvocationResult=>({...identity,status:"blocked",text});
   if(policyDecision.type==="deny"||(policyDecision.type==="require_approval"&&!approved))return blocked(policyDecision.reason);
   const runSignal=getAgentRunSignal(state.runId,state.runControlLeaseId);
   const signal=runSignal&&nativeSignal?AbortSignal.any([runSignal,nativeSignal]):runSignal??nativeSignal;
@@ -64,29 +69,34 @@ export async function invokeFrozenNativeCall(state:DurableHostContext,call:Froze
   const completed=settled&&!invocation.toolIsError;
   const awaiting=invocation.status==="awaiting_approval";
   const failureCode=invocation.error?.failureCode;
-  const errorMessage=completed?undefined:invocation.toolIsError
-    ? getHarnessLlmContentText(invocation.llmContent)||"Tool returned an error outcome."
-    : invocation.error?.message??invocation.approval?.reason??"Tool execution did not complete.";
-  const finishedAt=invocation.finishedAt??new Date().toISOString();
   const error=invocation.error;
   const invocationError=error&&typeof error.code==="string"&&typeof error.retryable==="boolean"
     ? {code:error.code,message:error.message,retryable:error.retryable,...(error.suggestedAction===undefined?{}:{suggestedAction:error.suggestedAction})}:undefined;
-  const execution:AgentToolExecutionResult={
-    toolCallId:call.id,toolId:call.toolId,inputHash:call.inputHash,invocationId:invocation.id,
-    args:getToolImplementation(call.toolId)?.definition.source==="external"||call.toolId.startsWith("mcp:")?redactSensitiveValue(call.args) as Record<string,unknown>:call.args,
-    status:completed?"completed":awaiting?"awaiting_approval":"failed",
-    ...(failureCode?{failureCode}:{}),...(errorMessage?{errorMessage}:{}),...(invocationError?{invocationError}:{}),
-    ...(settled?{result:invocation.result,evidence:invocation.evidence}:{}),
-    startedAt:invocation.startedAt??call.createdAt,finishedAt,
+  // An uncertain external effect may offer one exact read-only check. Only
+  // the owned invocation supplies it; governance still verifies live scope.
+  const check=error?.reconciliation;
+  const reconciliation=!completed&&!awaiting&&!signal?.aborted&&
+    getToolImplementation(call.toolId)?.definition.source==="internal"&&
+    (failureCode==="external_mcp_outcome_uncertain"||failureCode==="chujie_outcome_uncertain")&&
+    invocation.userId===state.userId&&invocation.threadId===state.threadId&&invocation.toolId===call.toolId&&
+    check
+    ? {toolId:check.toolId,argsHash:createInvocationInputHash(check.args)} : undefined;
+  const receipt={
+    invocationId:invocation.id,
+    ...(failureCode?{failureCode}:{}),
+    ...(invocationError?{invocationError}:{}),
+    ...(invocation.evidence?{evidence:invocation.evidence}:{}),
+    ...(reconciliation?{reconciliation}:{}),
   };
-  state.evidence=appendObservationEvidence(state,{id:crypto.randomUUID(),runId:state.runId,stepId:"tool",status:completed?"ok":awaiting?"blocked":"failed",facts:[completed?`${call.toolId} completed through Harness.`:`${call.toolId} did not complete.`],...(errorMessage?{errorMessage}:{}),createdAt:finishedAt});
-  state.evidence=appendToolExecutionEvidence(state,execution);
   if(!completed){
-    return {...identity,status:awaiting?"blocked":"failed",text:errorMessage!,policyDecision};
+    const errorMessage=invocation.toolIsError
+      ? getHarnessLlmContentText(invocation.llmContent)||"Tool returned an error outcome."
+      : invocation.error?.message??invocation.approval?.reason??"Tool execution did not complete.";
+    return {...identity,status:awaiting?"blocked":"failed",text:errorMessage,...receipt};
   }
-  const receipt=getHarnessInvocation(invocation.id);
-  const images=receipt?.status==="completed"&&receipt.userId===state.userId&&receipt.threadId===state.threadId&&receipt.toolId===call.toolId&&receipt.evidence?.status!=="failed"&&!signal?.aborted
-    ?getHarnessLlmContentImages(getHarnessInvocationModelContent(receipt.id)):[];
+  const receiptRecord=getHarnessInvocation(invocation.id);
+  const images=receiptRecord?.status==="completed"&&receiptRecord.userId===state.userId&&receiptRecord.threadId===state.threadId&&receiptRecord.toolId===call.toolId&&receiptRecord.evidence?.status!=="failed"&&!signal?.aborted
+    ?getHarnessLlmContentImages(getHarnessInvocationModelContent(receiptRecord.id)):[];
   const text=getHarnessLlmContentText(invocation.llmContent)||(images.length?"Image returned by the tool.":"Tool completed without returning content.");
-  return {...identity,status:"completed",text,policyDecision:{...policyDecision,type:"allow"},...(images.length?{images}:{})};
+  return {...identity,status:"completed",text,...receipt,...(images.length?{images}:{})};
 }

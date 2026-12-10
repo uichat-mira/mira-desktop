@@ -114,15 +114,15 @@ async function main() {
     const match=results.find(m=>(m.details as {frozenCallId?:string}|undefined)?.frozenCallId===identity.frozenCallId);
     if(phase==="approve"){
       assert.equal(result.status,"answered");assert.ok(result.answer.includes(newText));assert.equal(attemptCount,1);assert.equal(effectCount,1);assert.equal(fs.readFileSync(note,"utf8"),newText+"\n");
-      assert.equal(result.evidence.toolExecutions.length,1);assert.ok(match&&!match.isError);
+      assert.ok(match&&!match.isError);
     }else if(phase==="recover"){
       assert.equal(attemptCount,1);assert.equal(effectCount,1);assert.equal(fs.readFileSync(note,"utf8"),newText+"\n");assert.notEqual(result.status,"answered");
       assert.ok(results.some(m=>m.isError&&(m.details as {status?:string}|undefined)?.status==="uncertain"));
     }else if(phase==="deny"){assert.equal(attemptCount,0);assert.equal(effectCount,0);assert.equal(fs.readFileSync(note,"utf8"),oldText+"\n");}
     const report={pass:true,phase,pid:process.pid,startPid:previous.pid,node:process.version,mode,runId:run.id,submissionId:handle.submissionId,
-      conversationId:handle.conversationId,identity,delivered,attemptCount,effectCount,status:result.status,answer:result.answer,usage:result.usage,evidence:result.evidence,results};
+      conversationId:handle.conversationId,identity,delivered,attemptCount,effectCount,status:result.status,answer:result.answer,usage:result.usage,results};
     fs.writeFileSync(path.join(root,phase+".json"),JSON.stringify(report,null,2),{mode:0o600});
-    console.log(JSON.stringify({...report,evidence:result.evidence.toolExecutions.map(e=>({toolId:e.toolId,toolCallId:e.toolCallId,inputHash:e.inputHash,invocationId:e.invocationId,status:e.status})),results:results.map(r=>({isError:r.isError,details:r.details})),answer:result.answer}));
+    console.log(JSON.stringify({...report,results:results.map(r=>({isError:r.isError,details:r.details})),answer:result.answer}));
   }finally{clearTimeout(timer);await handle.close();finishAgentRunControl(run.id,lease.leaseId);resetDatabaseClients();clearHarnessRegistry();}
 }
 main().catch(e=>{console.error("Approval fixture failed:",e instanceof Error?e.message:"unknown");process.exit(1)});

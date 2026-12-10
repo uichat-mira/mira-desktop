@@ -174,7 +174,6 @@ test("same native task reopens; exact approve executes once and duplicate cannot
     const r=await h.wait();
     expect(r.status).toBe("answered");expect(r.answer).toBe("Edited.");
     expect(fs.readFileSync(path.join(root,"note.txt"),"utf8")).toBe("APPROVED");
-    expect(r.evidence.toolExecutions).toHaveLength(1);
     expect(toolResults(r)[0].details).toMatchObject({nativeTaskId:p.identity.taskId,frozenCallId:p.identity.frozenCallId,inputHash:p.identity.inputHash,status:"completed"});
     expect(await h.decide(1,p.identity,true)).toBe("not_pending");
   }finally{await h.close();f.finish();}
@@ -190,7 +189,7 @@ test("same-batch identical input is independently gated; denial cannot inherit a
     expect(b.identity.approvalId).not.toBe(a.identity.approvalId);
     expect(await h.decide(1,a.identity,true)).not.toBe("delivered");
     expect(await h.decide(1,b.identity,false)).toBe("delivered");
-    const r=await h.wait();expect(r.evidence.toolExecutions).toHaveLength(1);
+    const r=await h.wait();expect(toolResults(r).filter(m=>(m.details as {status?:string}|undefined)?.status==="completed")).toHaveLength(1);
     expect(toolResults(r).map(x=>x.isError)).toEqual([false,true]);
     expect(fs.readFileSync(path.join(root,"note.txt"),"utf8")).toBe("APPROVED");
   }finally{await h.close();f.finish();}
@@ -206,7 +205,7 @@ test.each(["deny","cancel","revoke"] as const)("%s does not execute protected fi
       expect(await h.decide(1,a.identity,decision==="revoke")).toBe("delivered");
     }
     const r=await h.wait();
-    expect(r.evidence.toolExecutions).toHaveLength(0);
+    expect(toolResults(r).filter(m=>(m.details as {status?:string}|undefined)?.status==="completed")).toHaveLength(0);
     expect(fs.readFileSync(path.join(root,"note.txt"),"utf8")).toBe(marker);
     expect(await h.decide(1,a.identity,true)).not.toBe("delivered");
   }finally{await h.close();f.finish();}
@@ -222,7 +221,7 @@ test("native denial is local: authorized read and model answer continue",async()
   try{
     const p=await pending(h);expect(await h.decide(1,p.identity,false)).toBe("delivered");
     const r=await h.wait();expect(r.status).toBe("answered");expect(r.answer).toContain(marker);
-    expect(r.evidence.toolExecutions.map(e=>e.toolId)).toEqual(["read"]);
+    expect(toolResults(r).filter(m=>(m.details as {status?:string}|undefined)?.status==="completed").map(m=>m.toolName)).toEqual(["read"]);
     expect(fs.readFileSync(path.join(root,"note.txt"),"utf8")).toBe(marker);
   }finally{await h.close();f.finish();}
 },20000);
@@ -257,7 +256,7 @@ test("native restart-limit on reopen blocks effects but permits independent auth
     expect(r.status).toBe("blocked");
     expect(r.answer).toBe("The edit did not execute; earlier effects remain uncertain.");
     expect(r.effectsUncertain).toBe(true);
-    expect(r.evidence.toolExecutions.map(e=>e.toolId)).toEqual(["read"]);
+    expect(toolResults(r).filter(m=>(m.details as {status?:string}|undefined)?.status==="completed").map(m=>m.toolName)).toEqual(["read"]);
     expect(toolResults(r).find(m=>m.toolCallId==="inspect-file")).toMatchObject({isError:false});
     expect(fs.readFileSync(path.join(root,"note.txt"),"utf8")).toBe(marker);
   } finally { await h.close(); f.finish(); }
@@ -280,7 +279,7 @@ test("native search disclosure survives actual approval reopen without another s
     const r=await h.wait();
     expect(r.status).toBe("answered");
     expect(toolResults(r).map(m=>m.toolName)).toEqual(["tool_search","edit"]);
-    expect(r.evidence.toolExecutions).toHaveLength(1);
+    expect(toolResults(r).filter(m=>(m.details as {status?:string}|undefined)?.status==="completed")).toHaveLength(1);
     expect(fs.readFileSync(path.join(root,"note.txt"),"utf8")).toBe("APPROVED");
   }finally{await h.close();f.finish();}
 },20000);

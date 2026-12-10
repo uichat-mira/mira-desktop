@@ -102,7 +102,7 @@ async function main() {
       const roleIsolation=childReports.length>0&&childReports.every(c=>c.models.length>0&&c.models.every(m=>m.provider===binding.childModel?.provider))&&
         result.entries.flatMap(e=>e.model??[]).filter(m=>m.role==="assistant"&&m.timestamp!==0).every(m=>m.provider===binding.model.provider);
       const isolated=childReports.every(c=>!JSON.stringify(c.entries).includes(label));
-      const pass=result.status==="answered"&&result.answer.includes(marker)&&result.answer.includes(filename)&&result.answer.includes(label)&&list&&read&&correlated&&roleIsolation&&isolated&&result.evidence.toolExecutions.length===0;
+      const pass=result.status==="answered"&&result.answer.includes(marker)&&result.answer.includes(filename)&&result.answer.includes(label)&&list&&read&&correlated&&roleIsolation&&isolated&&!mainResults.some(r=>r.toolName==="read"||r.toolName==="list");
       const report={pass,node:process.version,arch:process.arch,model,runId:run.id,status:result.status,list,read,correlated,roleIsolation,isolated,markerMatches:result.answer.includes(marker),filenameMatches:result.answer.includes(filename),historyMatches:result.answer.includes(label),committedResponses:result.accounting.committedResponses,usage:result.usage,children:childReports.map(c=>({id:c.id,owner:c.owner,models:c.models,tools:c.tools.map(t=>({name:t.toolName,isError:t.isError,details:t.details}))})),parentResults:mainResults,answer:result.answer,elapsedMs:Math.round(performance.now()-started)};
       const reportPath=path.join(root,"report.json");
       fs.writeFileSync(reportPath,JSON.stringify(report,null,2),{mode:0o600});

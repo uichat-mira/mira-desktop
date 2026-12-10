@@ -6,7 +6,7 @@ import { createModels } from "pi-ai-durable";
 import { createRegistry, GenerationTask } from "@earendil-works/pi-durable";
 import { fauxProvider, fauxToolCall, fauxAssistantMessage } from "pi-ai-durable/providers/faux";
 import { clearHarnessRegistry, registerTool, unregisterTool } from "@/harness/registry";
-import { clearHarnessInvocations } from "@/harness/invocations";
+import { clearHarnessInvocations, getHarnessInvocation } from "@/harness/invocations";
 import { readTool } from "@/tools/native/read.tool";
 import { listTool } from "@/tools/native/list.tool";
 import { editTool } from "@/tools/native/edit.tool";
@@ -132,13 +132,12 @@ test("native search loads a full deferred schema only next round; guessed same-b
   ]);
   expect(result.status).toBe("answered");
   expect(result.accounting.committedResponses).toBe(3);
-  expect(result.evidence.toolExecutions.map(e=>e.toolId)).toEqual(["read"]);
   const records=toolResults(result);
   expect(records).toHaveLength(3);
   expect(records[0]).toMatchObject({toolName:"tool_search",isError:false,details:{loaded:["edit"]}});
   expect(records[0].details).not.toHaveProperty("frozenCallId");
   expect(records[1].isError).toBe(true);
-  expect(records[2].details).toMatchObject({runId:owner.id,evidence:{status:"completed"}});
+  expect(records[2].details).toMatchObject({runId:owner.id,status:"completed",toolId:"read",frozenCallId:expect.any(String),inputHash:expect.any(String),invocationId:expect.any(String)});
   expect(JSON.stringify(records[2].content)).toContain(marker);
   const {BACKGROUND_CONTEXT}=await import("@earendil-works/chord/context");
   const {openDurableCandidate}=await import("./session");
@@ -161,7 +160,7 @@ test("revoked deferred tools cannot be returned by native search",async()=>{
     }
   ]);
   expect(toolResults(result)[0]).toMatchObject({details:{loaded:[]}});
-  expect(result.evidence.toolExecutions).toHaveLength(0);
+  expect(toolResults(result).filter(m=>(m.details as {status?:string}|undefined)?.status==="completed")).toHaveLength(0);
 },20000);
 
 test("unregistered, invisible, ineligible and invalid schema calls never invoke", async () => {
@@ -170,7 +169,6 @@ test("unregistered, invisible, ineligible and invalid schema calls never invoke"
       call("ineligible", "edit", { path: "note.txt", edits: [] }), call("invalid", "read", {})),
     fauxAssistantMessage("Unable to invoke."),
   ]);
-  expect(result.evidence.toolExecutions).toHaveLength(0);
   expect(toolResults(result)).toHaveLength(4);
   expect(toolResults(result).every(r => r.isError)).toBe(true);
   expect(fs.readFileSync(path.join(root, "note.txt"), "utf8")).toBe(marker);
@@ -188,7 +186,6 @@ test("missing approval blocks only that invocation; later authorized tools and n
   ]);
   expect(result.status).toBe("answered");
   expect(result.answer).toContain(marker);
-  expect(result.evidence.toolExecutions.map(e=>e.toolId)).toEqual(["read"]);
   expect(toolResults(result)[0].details).toMatchObject({ nativeCallId: "approval", status: "blocked" });
   expect(toolResults(result)[0].details).toHaveProperty("frozenCallId");
   expect(agentRunRepository.get(owner.id)?.pendingApproval).toBeUndefined();
@@ -201,7 +198,7 @@ test("registry revocation after disclosure does not grant execution", async () =
     fauxAssistantMessage("Revoked."),
   ]);
   expect(toolResults(result)[0].isError).toBe(true);
-  expect(result.evidence.toolExecutions).toHaveLength(0);
+  expect(toolResults(result).filter(m=>(m.details as {status?:string}|undefined)?.status==="completed")).toHaveLength(0);
 }, 20_000);
 
 test("foreign owner and supplied approval cannot adopt a run", async () => {
@@ -228,7 +225,6 @@ test.each([true,false])("native read image preserves private pixels only for vis
   ],undefined,vision);
   const m=toolResults(result)[0];
   expect(m.content.some(b=>b.type==="image")).toBe(vision);
-  expect(JSON.stringify(result.evidence)).not.toContain(png.toString("base64"));
   expect(JSON.stringify(m.details)).not.toContain(png.toString("base64"));
   const {BACKGROUND_CONTEXT}=await import("@earendil-works/chord/context");
   const {openDurableCandidate}=await import("./session");
@@ -369,7 +365,6 @@ test("native admission offers the complete ready core and does not promote user-
   });
   expect(result.status).toBe("answered");
   expect(result.accounting.committedResponses).toBe(2);
-  expect(result.evidence.toolExecutions.map(e=>e.toolId)).toEqual(["read"]);
   expect(toolResults(result).find(m=>m.toolName==="tool_search")?.details).toMatchObject({loaded:["browser_attached_look"]});
 },20000);
 
@@ -382,7 +377,6 @@ test.each([false, true])("length settlement is incomplete and never executes tru
   expect(result.reason).toBe("output_limit");
   expect(result.accounting.committedResponses).toBe(1);
   expect(result.answer).toBe(partialText ? "Partial answer" : "");
-  expect(result.evidence.toolExecutions).toHaveLength(0);
   expect(toolResults(result)).toHaveLength(0);
   expect(fs.readFileSync(path.join(root,"note.txt"),"utf8")).toBe(marker);
   const terminal = frames.find(f=>f.kind==="terminal");
@@ -399,8 +393,9 @@ test("native model sees tool output without evidence envelopes; details retain e
     ctx=>{const r=ctx.messages.find(m=>m.role==="toolResult"&&m.toolCallId==="direct-result");expect(r?.role).toBe("toolResult");if(r?.role!=="toolResult")throw Error("Missing receipt");expect(r.content).toHaveLength(1);const block=r.content[0];expect(block.type).toBe("text");if(block.type!=="text")throw Error("Missing text");expect(JSON.parse(block.text)).toEqual(returned);return fauxAssistantMessage("Found two files.");}
   ]);
   expect(result.status).toBe("answered");
-  expect(toolResults(result)[0].details).toMatchObject({nativeCallId:"direct-result",toolId:"read",status:"completed",evidence:{status:"completed"}});
-  expect(result.evidence.toolExecutions[0].result).toEqual(returned);
+  expect(toolResults(result)[0].details).toMatchObject({nativeCallId:"direct-result",toolId:"read",status:"completed",invocationId:expect.any(String)});
+  const details=toolResults(result)[0].details as {invocationId:string};
+  expect(getHarnessInvocation(details.invocationId)?.result).toEqual(returned);
   expect(frames.flatMap(f=>f.kind==="commit"?f.operations:[]).flatMap(op=>op.op==="upsert"?[op.item]:[])).toEqual(expect.arrayContaining([expect.objectContaining({kind:"tool",toolId:"read",status:"completed"})]));
 },20000);
 
@@ -414,8 +409,8 @@ test("explicit tool error survives completed Harness invocation and public proje
   ]);
   expect(result.status).toBe("answered");
   expect(toolResults(result).map(m=>m.isError)).toEqual([true,false]);
-  expect(result.evidence.toolExecutions.map(e=>e.status)).toEqual(["failed","completed"]);
-  expect(toolResults(result)[0].details).toMatchObject({status:"failed",evidence:{status:"failed"}});
+  expect(toolResults(result).map(m=>(m.details as {status?:string}|undefined)?.status)).toEqual(["failed","completed"]);
+  expect(toolResults(result)[0].details).toMatchObject({status:"failed"});
   const activities=frames.flatMap(f=>f.kind==="commit"?f.operations:[]).flatMap(op=>op.op==="upsert"?[op.item]:[]);
   expect(activities).toEqual(expect.arrayContaining([expect.objectContaining({kind:"tool",toolId:"read",status:"failed"}),expect.objectContaining({kind:"tool",toolId:"read",status:"completed"})]));
 },20000);

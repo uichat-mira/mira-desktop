@@ -118,27 +118,6 @@ export interface AgentToolExecutionResult {
   finishedAt: string;
 }
 
-export interface AgentRetrievalEvidence {
-  knowledgeBaseId?: string | null;
-  query: string;
-  chunkCount: number;
-  chunks: Array<{
-    chunkId: string | number;
-    documentName: string;
-    score?: number;
-      content: string;
-  }>;
-  summary?: AgentEvidenceSummary;
-  createdAt: string;
-}
-
-export interface AgentEvidencePayload {
-  observations: AgentObservation[];
-  toolExecutions: AgentToolExecutionResult[];
-  retrievals: AgentRetrievalEvidence[];
-  latestSummary?: AgentEvidenceSummary;
-}
-
 export interface AgentReadListEvidenceData {
   kind: "list";
   path: string;
@@ -458,7 +437,6 @@ export interface AgentRun {
   selectedToolId?: string;
   pendingToolCall?: HistoricalAgentToolCall;
   lastToolExecution?: AgentToolExecutionResult;
-  evidence?: AgentEvidencePayload;
   assistantMessageId?: string;
   assistantParentId?: string | null;
   runtimeInput?: AgentRunRuntimeInput;

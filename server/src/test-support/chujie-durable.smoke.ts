@@ -112,7 +112,7 @@ async function run(){
       assert.ok(saved.content.includes(visual.top)&&saved.content.includes(visual.bottom),"Main failed MCP image digits");
       assert.equal(fs.readFileSync(visual.calls,"utf8"),"call\n");
       assert.equal(decisions.filter(d=>d.allow&&d.child&&d.toolId===visual.toolId).length,1);
-      assert.ok(!projection.includes(visual.data)&&!JSON.stringify(result.evidence).includes(visual.data));
+      assert.ok(!projection.includes(visual.data)&&!JSON.stringify(delegated.details).includes(visual.data));
       const details=delegated.details as {childConversationId:ConversationId;childAnswerEntry:number;evidence:{entryId:number;toolId:string;nativeCallId:string}[]};
       const binding=resolveDurableMainModel(true);
       const reopened=await openDurableCandidate({storageRoot:path.join(root,"native"),owner:{userId:user.id,runId:current.id},models:binding.models,model:binding.model});

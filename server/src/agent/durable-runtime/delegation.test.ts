@@ -153,8 +153,6 @@ test("formal candidate delegates native owned Child, isolated model/scope and co
   expect(results(r.result.entries)[0].details).toMatchObject({status:"returned",childConversationId:r.children[0].id,evidence:[{nativeCallId:"child-read",toolId:"read"}]});
   expect(JSON.stringify(results(r.result.entries)[0].content)).toContain("Actual tool evidence");
   expect(JSON.stringify(results(r.result.entries)[0].content)).toContain(marker);
-  expect(r.result.evidence.toolExecutions).toHaveLength(0);
-  expect(r.result.evidence.observations).toHaveLength(1);
   expect(r.childEntries[0].flatMap(e=>e.model??[]).filter(m=>m.role==="assistant").every(m=>m.provider==="fixture-agentTask")).toBe(true);
   expect(r.result.entries.flatMap(e=>e.model??[]).filter(m=>m.role==="assistant").every(m=>m.provider==="fixture-llm")).toBe(true);
 },20000);
@@ -321,7 +319,7 @@ test("Child native restart-limit without afterTool marker blocks the whole paren
     const r=await h.wait();
     expect(r.status).toBe("blocked");expect(r.effectsUncertain).toBe(true);expect(r.answer).toBe("Child effects are uncertain; no further edit was made.");
     expect(fs.readFileSync(path.join(root,"note.txt"),"utf8")).toBe(marker);
-    expect(r.evidence.toolExecutions).toHaveLength(0);
+    expect(results(r.entries).filter(m=>(m.details as {status?:string}|undefined)?.status==="completed")).toHaveLength(0);
     expect(results(r.entries).some(m=>m.isError&&(m.details as {status?:string}|undefined)?.status==="uncertain")).toBe(true);
   }finally{await h.close();finishAgentRunControl(f.owner.id,f.lease.leaseId);}
 },20000);
@@ -439,7 +437,7 @@ test("Main cannot use an unlisted package or traverse out of a package through g
   try {
     const r=await f.handle.wait();
     expect(results(r.entries).map(r=>r.isError)).toEqual([true,true]);
-    expect(r.evidence.toolExecutions).toHaveLength(0);
+    expect(results(r.entries).filter(m=>(m.details as {status?:string}|undefined)?.status==="completed")).toHaveLength(0);
   } finally {await f.handle.close();finishAgentRunControl(f.owner.id,f.lease.leaseId);}
 },20000);
 
@@ -1195,7 +1193,7 @@ test.each([false,true])("Child sees actual image; Main image transfer is explici
   try{
     const r=await f.handle.wait();
     expect(r.status).toBe("answered");
-    expect(JSON.stringify(r.evidence)).not.toContain(png.toString("base64"));
+    expect(JSON.stringify(r.entries.flatMap(e=>e.model??[]).filter(m=>m.role==="toolResult").map(m=>m.details))).not.toContain(png.toString("base64"));
     const m=r.entries.flatMap(e=>e.model??[]).find(m=>m.role==="toolResult"&&m.toolCallId==="parent");
     expect(m?.role).toBe("toolResult");
     if(m?.role==="toolResult")expect(m.content.some(b=>b.type==="image")).toBe(includeImageEvidence);
@@ -1286,7 +1284,7 @@ test("tool-reported error is not accepted as Child success evidence",async()=>{
     fauxAssistantMessage("The Child could not verify the resource.")
   ],[turn(call("child-tool-error","read",{path:"note.txt"})),fauxAssistantMessage("Resource could not be read.")]);
   expect(r.result.status).toBe("answered");
-  expect(results(r.childEntries[0])[0]).toMatchObject({isError:true,details:{status:"failed",evidence:{status:"failed"}}});
+  expect(results(r.childEntries[0])[0]).toMatchObject({isError:true,details:{status:"failed"}});
   expect(results(r.result.entries)[0]).toMatchObject({isError:true,details:{status:"incomplete",evidence:[],failedCalls:[expect.objectContaining({nativeCallId:"child-tool-error",toolId:"read"})]}});
 },20000);
 

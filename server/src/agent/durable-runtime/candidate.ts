@@ -11,7 +11,6 @@ import { createDurableDelegation } from "./delegation";
 import { createDurableHostContext, type DurableHostContext, type DurableHostRequest } from "./host-context";
 import { agentRunStore } from "../run-store";
 import { getAgentRunSignal, isAgentRunCancellationRequested } from "../run-control";
-import { getEvidencePayload } from "../evidence";
 import { prepareDurableContext } from "./capability-projection";
 import { readNativeAnswer } from "./native-answer";
 import { projectDurableContext } from "./configured-context";
@@ -237,13 +236,11 @@ export async function openPreparedDurableMain(
       ...(reason ? {reason} : {}),
       answer: uncertain&&!answer.trim()
         ? "Tool execution was interrupted; its external effects are uncertain. Reconcile before retrying." : answer,
-      evidence: getEvidencePayload(state),
       entries,
       accounting,effectsUncertain:uncertain,
       usage: await session.harness.usage(ctx),
       settlement,
       exposure: state.toolExposure,
-      policyDecision: activeGovernance?.lastPolicyDecision(),
     };
     publicEvents?.terminal({kind:"run_outcome",status:outcome.status,effectsUncertain:uncertain,...(reason?{reason}:{}),...(outcome.status==="answered"&&answerEntry?{answerEntryId:answerEntry.id}:{})});
     return outcome;
