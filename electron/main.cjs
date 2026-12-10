@@ -1,4 +1,4 @@
-const { app, BrowserWindow, WebContentsView, dialog, ipcMain, shell, safeStorage, net, session } = require("electron");
+const { app, BrowserWindow, WebContentsView, dialog, ipcMain, shell, clipboard, safeStorage, net, session } = require("electron");
 const { getWindowShellOptions } = require("./window-shell.cjs");
 const path = require("path");
 const fs = require("fs");
@@ -7,6 +7,7 @@ const { createCloudAccountController } = require("./cloud-account.cjs");
 const { attachCloudRelayTicketIpc, attachCloudHostGrantIpc,
   attachCloudSessionStateIpc, projectCloudSessionState } = require("./cloud-relay-ticket-ipc.cjs");
 const { createDesktopBrowserHost, attachDesktopBrowserIpc } = require("./browser-host.cjs");
+const { attachWorkspaceFileIpc } = require("./workspace-files.cjs");
 const { attachBrowserObservationIpc } = require("./browser-observation-ipc.cjs");
 
 let mainWindow;
@@ -376,6 +377,8 @@ function createWindow() {
     console.error("Failed to load packaged renderer:", error);
   });
 }
+
+if (hasSingleInstanceLock) attachWorkspaceFileIpc({ipcMain,getMainWindow:()=>mainWindow,getBackendUrl,net,shell,dialog,clipboard});
 
 ipcMain.handle("desktop:open-external", async (_event, url) => {
   if (typeof url !== "string") {

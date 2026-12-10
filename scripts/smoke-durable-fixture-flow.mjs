@@ -6,10 +6,11 @@ import {randomUUID} from "node:crypto";
 
 /** Real Electron, owned backend, authenticated HTTP and native Durable.
  * The model is a disposable loopback protocol fixture, not a real model. */
-export async function smokeDurableFixture({page,backendOrigin,workspaceRoot,artifactRoot}){
+export async function smokeDurableFixture({electronApp,page,backendOrigin,workspaceRoot,artifactRoot}){
   const suffix=randomUUID().slice(0,8),filename="note-"+suffix+".txt",marker="NATIVE-"+randomUUID().slice(0,12);
   fs.writeFileSync(path.join(workspaceRoot,filename),marker+"\n");
   const childMode=process.argv.includes("--durable-child");
+  const filesMode=process.argv.includes("--workspace-files");
   let nativeCalls=0,realRead=false,delegated=false;
   const model="durable-local-fixture";
   const site=http.createServer((req,res)=>{
@@ -28,7 +29,7 @@ export async function smokeDurableFixture({page,backendOrigin,workspaceRoot,arti
         const evidence=messages.some(m=>m.role==="tool"&&JSON.stringify(m.content).includes(marker));
         let content="Fixture response",toolCall;
         if(evidence){
-          realRead=true;nativeCalls++;content="Read complete. "+marker;
+          realRead=true;nativeCalls++;content="Read complete. "+marker+(filesMode?" ["+filename+"](#mira-workspace/"+filename+")":"");
         }else if(childMode&&delegate&&!delegated){
           nativeCalls++;delegated=true;
           content="I will inspect the workspace note with a collaborator. ";
@@ -158,6 +159,47 @@ export async function smokeDurableFixture({page,backendOrigin,workspaceRoot,arti
       assert.equal(await page.locator('[data-durable-activity-id="'+child.id+'"] button').first().getAttribute("aria-expanded"),"false");
     }
     assert.equal((await detail()).messages.filter(m=>m.role==="assistant").length,1);
+    if(filesMode){
+      const subdir=path.join(workspaceRoot,"图形");
+      fs.mkdirSync(subdir,{recursive:true});
+      const svg='<svg xmlns="http://www.w3.org/2000/svg" width="120" height="60"><rect width="120" height="60" fill="orange"/></svg>';
+      fs.writeFileSync(path.join(subdir,"pelican.svg"),svg);
+      const link=page.locator("[data-workspace-reference]").first();
+      await link.waitFor({timeout:20000});
+      await link.click();
+      await page.getByRole("tab",{name:filename,exact:true}).waitFor({timeout:20000});
+      await page.locator("pre").filter({hasText:marker}).first().waitFor({timeout:20000});
+      await page.getByRole("button",{name:"图形",exact:true}).click();
+      await page.getByRole("button",{name:"pelican.svg",exact:true}).click();
+      const preview=page.getByRole("img",{name:"pelican.svg",exact:true});
+      await preview.waitFor({timeout:20000});
+      assert.ok(await preview.evaluate(img=>img.complete&&img.naturalWidth===120),"SVG image did not render");
+      const filesScreenshot=path.join(artifactRoot,"g08b-workspace-files-"+suffix+".png");
+      await page.screenshot({path:filesScreenshot});
+      // The isolated Electron process uses the actual preload, IPC handler,
+      // Backend authorization and copy code. Only the OS picker is replaced
+      // at its boundary, to avoid touching the user's live desktop.
+      const destination=path.join(path.dirname(workspaceRoot),"g08b-copy-"+suffix+".txt");
+      await electronApp.evaluate(({dialog},p)=>{
+        globalThis.__g08bOriginalSave=dialog.showSaveDialog;
+        dialog.showSaveDialog=async()=>({canceled:false,filePath:p});
+      },destination);
+      try{
+        await link.click({modifiers:[process.platform==="darwin"?"Meta":"Control"]});
+        await wait(()=>fs.existsSync(destination)&&fs.readFileSync(destination,"utf8")===marker+"\n",20000);
+      }finally{
+        await electronApp.evaluate(({dialog})=>{
+          dialog.showSaveDialog=globalThis.__g08bOriginalSave;
+          delete globalThis.__g08bOriginalSave;
+        });
+      }
+      // Right-click uses the existing menu system, not a generic shell bridge.
+      await link.click({button:"right"});
+      await page.getByRole("menuitem",{name:/^(Save as…|另存为…)$/}).waitFor({timeout:10000});
+      await page.keyboard.press("Escape");
+      console.log(JSON.stringify({phase:"workspace-files-verified",svg:true,tree:true,click:true,saveBytesIdentical:true,osPicker:"test boundary",rightClick:true,screenshot:filesScreenshot}));
+    }
+
     console.log(JSON.stringify({pass:true,model:"loopback fixture",posts,subscriptions,nativeCalls,realRead,runId:initial.metadata.agent.runId,screenshot,historyIdentical:true}));
   }finally{site.closeAllConnections?.();await new Promise(resolve=>site.close(resolve));}
 }

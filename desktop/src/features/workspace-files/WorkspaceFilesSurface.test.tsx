@@ -1,0 +1,74 @@
+// @vitest-environment jsdom
+import {fireEvent,render,screen,waitFor} from "@testing-library/react";
+import {afterEach,beforeAll,expect,test,vi} from "vitest";
+import "@/shared/i18n";
+import i18n from "@/shared/i18n";
+import {WorkbenchRuntime} from "@/app/workbench/runtime";
+import {WorkbenchRuntimeProvider} from "@/app/workbench/react";
+import {WorkbenchSurfaceHost} from "@/app/workbench/WorkbenchSurfaceHost";
+import {registerWorkspaceFiles,openWorkspaceFileSurface,workspaceFileAddress,parseWorkspaceFileAddress,WORKSPACE_FILES_DEFINITION_ID} from "./WorkspaceFilesSurface";
+import type {WorkspaceFileTarget,WorkspaceFileNode} from "@ui-chat-mira/core";
+
+const mocks=vi.hoisted(()=>({read:vi.fn(),perform:vi.fn()}));
+vi.mock("@/shared/api/workspaceFiles",()=>({readWorkspaceFiles:mocks.read}));
+vi.mock("@/shared/platform/desktopWorkspaceFiles",()=>({isDesktopWorkspaceFilesAvailable:()=>true,performWorkspaceFileAction:mocks.perform}));
+beforeAll(async()=>{await i18n.changeLanguage("en-US");});
+afterEach(()=>vi.resetAllMocks());
+const source={threadId:"t",reference:{messageId:"m",href:"#mira-workspace/output/note.txt"}};
+const scopeKey="b".repeat(64);
+const target:WorkspaceFileTarget={source,scopeKey,relativePath:"output/note.txt"};
+const directory=(relativePath:string):WorkspaceFileNode=>({relativePath,kind:"directory"});
+const file=(relativePath:string):WorkspaceFileNode=>({relativePath,kind:"file"});
+function fixture(){
+  const runtime=new WorkbenchRuntime();
+  runtime.activateSession("chat:thread:t");
+  registerWorkspaceFiles(runtime,true);
+  mocks.read.mockImplementation(async (source,options={})=>{
+    const relativePath=options.relativePath??".";
+    const isDir=[".","output","output/child"].includes(relativePath);
+    const target={source,scopeKey,relativePath};
+    const node=isDir?directory(relativePath):file(relativePath);
+    if(options.view==="children")return {target,node,entries:relativePath==="."?[directory("output")]:relativePath==="output"?[directory("output/child"),file("output/note.txt"),file("output/other.bin")]:[file("output/child/inside.txt")]};
+    return {target,node,...(!isDir?{preview:relativePath.endsWith(".bin")?{kind:"unsupported"}:{kind:"text",text:"verified file text"}}:{})};
+  });
+  return runtime;
+}
+test("provider registers a launcher and restores only its validated resource identity",()=>{
+  const runtime=fixture();
+  expect(runtime.getLauncherDefinitions().map(d=>d.id)).toContain(WORKSPACE_FILES_DEFINITION_ID);
+  expect(parseWorkspaceFileAddress(workspaceFileAddress(target))).toEqual(target);
+  expect(parseWorkspaceFileAddress(workspaceFileAddress({...target,relativePath:"../outside"}))).toBeNull();
+  expect(openWorkspaceFileSurface(runtime,target)).toBe(true);
+  const instance=runtime.store.getState().instances[runtime.active()!.id];
+  const definition=runtime.getSurfaceDefinition(WORKSPACE_FILES_DEFINITION_ID)!;
+  const checkpoint=definition.recovery!.capture(instance);
+  expect(definition.recovery!.restore(checkpoint)).toEqual({resourceAddress:workspaceFileAddress(target)});
+  expect(definition.recovery!.manual).toBe(true);
+  runtime.activateSession("chat:thread:other");
+  expect(openWorkspaceFileSurface(runtime,target)).toBe(false);
+});
+test("linked files expand ancestors, preview through scoped API, browse lazily, and retain native actions for unsupported files",async()=>{
+  const runtime=fixture();
+  openWorkspaceFileSurface(runtime,target);
+  render(<WorkbenchRuntimeProvider runtime={runtime}><WorkbenchSurfaceHost primary={<div>Chat</div>}/></WorkbenchRuntimeProvider>);
+  expect(await screen.findByText("verified file text")).toBeTruthy();
+  const other=await screen.findByRole("button",{name:"other.bin"});
+  expect(mocks.read.mock.calls.some(([,o])=>o.relativePath==="output/child")).toBe(false);
+  fireEvent.click(screen.getByRole("button",{name:"child"}));
+  expect(await screen.findByRole("button",{name:"inside.txt"})).toBeTruthy();
+  fireEvent.click(other);
+  expect(await screen.findByText(/cannot be previewed here/)).toBeTruthy();
+  fireEvent.click(screen.getByRole("button",{name:"Open with default app"}));
+  await waitFor(()=>expect(mocks.perform).toHaveBeenCalledWith({...target,relativePath:"output/other.bin"},"open"));
+  expect(runtime.active()?.resourceAddress).toBe(workspaceFileAddress({...target,relativePath:"output/other.bin"}));
+});
+
+test("opening a directory expands its children without preventing later manual collapse",async()=>{
+  const runtime=fixture();
+  openWorkspaceFileSurface(runtime,{...target,relativePath:"output/child"});
+  render(<WorkbenchRuntimeProvider runtime={runtime}><WorkbenchSurfaceHost primary={<div>Chat</div>}/></WorkbenchRuntimeProvider>);
+  const child=await screen.findByRole("button",{name:"child"});
+  expect(await screen.findByRole("button",{name:"inside.txt"})).toBeTruthy();
+  fireEvent.click(child);
+  await waitFor(()=>expect(screen.queryByRole("button",{name:"inside.txt"})).toBeNull());
+});

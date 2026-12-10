@@ -10,6 +10,7 @@ import { AppChatRuntimeProvider } from "@/features/chat/core/runtime";
 import { ChatWorkbenchScopeBinding } from "@/features/chat/core/ChatWorkbenchScopeBinding";
 import { AppNavigationRail } from "@/app/Layouts/AppNavigationRail";
 import { WorkbenchApplicationStateProvider } from "@/app/workbench/react";
+import { WorkspaceFilesRegistration } from "@/features/workspace-files/WorkspaceFilesSurface";
 import { BrowserWorkbenchRegistration } from "@/features/browser/workbench/BrowserWorkbenchSurface";
 import { BrowserWorkbenchNativeProvider } from "@/features/browser/workbench/BrowserWorkbenchNativeProvider";
 
@@ -43,6 +44,7 @@ export function ChatApplicationStateBoundary() {
         <WorkbenchApplicationStateProvider sessionKey={accountKey ?? session.user.id} recovery={recovery}>
           <BrowserWorkbenchNativeProvider>
             <BrowserWorkbenchRegistration />
+            <WorkspaceFilesRegistration />
             <AppChatRuntimeProvider sessionKey={session.user.id}>
               <ChatWorkbenchScopeBinding />
               <Outlet />

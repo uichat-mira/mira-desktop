@@ -16,7 +16,7 @@ import { smokeDurableReal } from "./smoke-durable-real-flow.mjs";
 import { smokeDurableRestart } from "./smoke-durable-restart-flow.mjs";
 const durableRestart=process.argv.includes("--durable-restart");
 const durableReal=process.argv.includes("--durable-real");
-const durableFixture=durableRestart||durableReal||process.argv.includes("--durable-fixture");
+const durableFixture=durableRestart||durableReal||process.argv.includes("--durable-fixture")||process.argv.includes("--workspace-files");
 const browserPolicy = process.argv.includes("--browser-policy");
 const browserSettings = process.argv.includes("--browser-settings");
 const handoff = process.argv.includes("--chujie-handoff");
@@ -287,7 +287,7 @@ try {
 
   if(durableFixture){
     if(durableReal)await smokeDurableReal({page,backendOrigin,workspaceRoot,artifactRoot:testArtifactRoot});
-    else await smokeDurableFixture({page,backendOrigin,workspaceRoot,artifactRoot:testArtifactRoot});
+    else await smokeDurableFixture({electronApp,page,backendOrigin,workspaceRoot,artifactRoot:testArtifactRoot});
   }else{
   if (browserPolicy) {
     await smokeChujiePolicy({electronApp,page,backendOrigin});

@@ -89,7 +89,7 @@ P0/P1 表达本次技术调查建议的施工顺序，不是 GitHub Issue Field�
 3. 真实工具可靠性：G05 已经维护者验收收口（见 0.13），File/Terminal/Browser/MCP 的环境、参数、反馈和可组合性；修复通用根因，保持各工具真实语义，不让模型为宿主错误兜底。
 4. 能力供给与认知成本：G06 已经维护者验收收口（见 0.14）；基础工具可见性、按需披露、Schema 易用性、工具间资源标识一致；避免新增搜索/决策层。
 5. Pi 原生能力纵切：逐工具 replay/executionMode/callers，prepareArguments，structuredOutput、原生 Compaction、图片与工具输出限制、executeTool/Code Mode。每项先调查 1.8.0 能力与真实风险，后以最小改动接入；不是全部同时启用。
-6. 成果与生命周期：G08 已更新为文件资源表达与交付的小规划（见 0.15），A 已完成本地实现及真实模型表达烟测（见 0.16），B/C 待施工；G09 仍为预算等待边界。保持既有历史/跨端读取合同，单独验证失败/取消/超时/恢复。各阶段按必要依赖交叉验证，不以文档顺序强制模型行动。
+6. 成果与生命周期：G08 已更新为文件资源表达与交付的小规划（见 0.15），A 已完成本地实现及真实模型表达烟测（见 0.16），B 已实现文件工作台与原生操作（见 0.17），C 待施工；G09 仍为预算等待边界。保持既有历史/跨端读取合同，单独验证失败/取消/超时/恢复。各阶段按必要依赖交叉验证，不以文档顺序强制模型行动。
 
 ### 0.6 验证标准与非目标
 
@@ -209,7 +209,21 @@ Pi Durable 1.8.0 本机实际实现：Agent.tools 是已提供的模型工具，
 
 真实模型表达烟测：基线 379f1692 上的 A 实施工作树（原生 presentation 代码与最终版本一致），本机配置 deepseek-v4.1-flash，隔离测试库及合成工作区。用户自然请求找到含标记的报告、核实内容并交付文件，未告知链接语法。模型 grep/read/list/list 均成功，4 次模型请求，0 次工具搜索，25.410s，原生 answered，准确返回实际随机标记，自主输出两次 [src/note.txt](#mira-workspace/src/note.txt)。模型指出 fixture 是文本文件而非正式报告，未将其冒充完整报告。Pi usage input 4,018/cacheRead 10,112/output 540/totalTokens 14,670；无旧版同任务对照，不宣称成本收益。证据 .test-artifact/tool-governance/g08a-real-smoke.log 与 .test-artifact/g08a-readonly-Yiky2t/receipt.json。测试数据库已删除，未改真人模型配置或会话。真实写入审批/创建 SVG 的烟测尝试被工具安全检查拦截、未执行，因此本轮真实烟测为已有文件的自主表达，不是实际生成文件后交付或 Electron 联合烟测。
 
-A 尚待维护者验收；B/C 未施工，尚未接通预览、文件树、系统定位和另存为；未做 Windows 真机、跨端授权或真实模型与 Electron 联合验证。B 需明确系统动作边界与复核、预览隔离及另存为合同。
+以上为 A 阶段验收证据的历史记录；B 已接入预览、目录树及系统动作，现行合同见 0.17。Windows 真机、跨端授权及真实外网模型生成文件后的 Electron 联合验证仍未覆盖。
+
+### 0.17 G08-B 第二轮：文件 Workbench 与 Native 操作（2026-12-10）
+
+基线 9c56c565。维护者授权 B，并强调克制功能而不降低标准接入。继续同一真人验收分支；不施工 C，不变更 Pi 循环、审批、预算、工具写入权限、跨端 scope 或旧 Artifact 数据。
+
+**现行产品链路：** Pi 原生 presentation 说明文件表达；UChat 的原 Markdown AST slot 识别 #mira-workspace/ 引用；用户单击通过受限 HTTP 解析资源，再打开正式 workspace-files Workbench Surface。手动从「开始」页进入则读取当前 Thread 已存在的有效工作区（不代用户创建工作区）。历史链接使用原 assistant message/Run 冻结的 root；当前工作区改变不会把历史链接转向新根。目录树按需展开和刷新；链接目标定位并展开祖先，目录链接展开目标，后续人工折叠保留；只读文本/图片预览，SVG 仅通过 img 的 data image 载体而非 inline HTML/iframe，HTML 作为纯文本，非 UTF-8、超限或其他二进制明确不能预览。文本上限 256 KiB、图片 2 MiB，目录最多扫描 1000 项并明确提示截断；无全盘扫描、文件编辑、自动执行、云盘或批量打包。预览失败不妨碍系统操作。
+
+**标准接入：** WorkspaceFilesRegistration 位于 ChatApplicationStateBoundary，与 Browser 注册并列；Workbench Runtime 仍唯一拥有 Session/Tab/occurrence/布局。Files Provider 自有 opaque resourceAddress（Thread、原消息引用或当前工作区、scopeKey、相对路径），checkpoint 仅资源身份不保存文件字节、绝对路径或 token，手动恢复后重新验证；owner-scoped updateSurfaceMetadata 更新当前资源，异步结果不跨线程打开 Tab。Home launcher 由 Registry 动态投影；复用既有 Workbench tabs/maximize/close 和共享 Radix DropdownMenu（新增通用受控 open/onOpenChange，默认行为不变），没有平行侧栏或全局 UI store。
+
+**资源与授权：** A 临时 GET /threads/:id/messages/:messageId/workspace-reference 已被唯一正式 GET /threads/:id/workspace-files?messageId&href&scopeKey&relativePath&view 取代，旧 A 测试迁入现行合同，无生产调用者需兼容。初次解析只能从明确引用或当前根开始；后续路径须持有 scopeKey（root/user/thread/run 与当前目录身份的摘要，不是授权 token）。每次后端重新验证本地登录、线程拥有者、原 Run 和已提交文本引用、路径规范、根目录实际身份、符号链接/junction 及 containment；当前工作区更换后旧 scope 明确拒绝，可重新打开当前根。普通 metadata/children/preview 不返回绝对路径；native-target 为同一 local-login 授权下的 Main 消费入口，返回经授权的实际路径与文件身份，不加入 Direct/Cloud scope；它并非仅 Main 能调用的私有 HTTP 凭据入口，授权依赖当前本地账号及资源合同。后端使用既有 auth/routeHandler/success envelope，renderer 经 shared request adapter，Main 通过固定 loopback endpoint + 当前本地登录 token 重查，不能由 renderer 传绝对路径或目的地。Main 对 sender/mainFrame、scope、realpath、文件类型与 dev/ino 复核；Save As 原生对话框选目标后再次验证，既有目标须再次确认，不覆盖源文件自身、符号链接或非普通文件。真实文件句柄有界复制，先写临时文件，既有目标确认后替换、新目标 COPYFILE_EXCL，字节不转换；取消不写文件。路径型系统 shell 仍存在 OS 并发替换的固有限制，不宣称绝对消除所有 TOCTOU。系统打开只在用户明确选择时派发。
+
+**操作：** 单击打开右侧文件面板；Ctrl/Cmd+Click 文件进入系统另存为；右键或可见菜单复用同一项：工作台打开、Finder/Explorer 定位、默认应用打开、文件另存为、复制完整路径。目录不提供另存为。Electron workspace-files.cjs 具名 capability 仅主实例注册，preload desktopWorkspaceFiles.perform + shared platform adapter + Window 声明；不暴露任意 shell/fs/invoke。进入 electron-builder.yml 共享 staging allowlist、preload contract 与 pnpm check；浏览器和 Cloud 原有启动边界保持不变。架构接入见 architecture/ipc-and-preload.md。
+
+**验证证据（Mac，Node 26.13.1 / Electron 45.1.0）：** 最终服务端 3 文件 28/28；Desktop 联合 17 文件 115/115，最终目录展开与资源身份修订后专项 2 文件 7/7（有重叠，不合计）；Native/preload/staging 7/7，主实例注册合同纳入最终 pnpm check，退出 0。标准隔离 Electron 烟测 pnpm smoke:electron:chat:mac --workspace-files 最终退出 0（39.94s），真实 Renderer/preload/IPC/后端/Pi 读取及提交，验证文件链接、中文目录树、SVG 预览、右键菜单和 Cmd+Click 另存为字节一致；模型为 loopback fixture，仅系统保存对话框返回值在隔离测试中替换，未人工操作 Finder、默认应用或真实系统对话框；Windows 真机、打包安装及真实模型生成文件后的完整交付未在本轮验证。证据日志位于 .test-artifact/tool-governance/g08b-{server-final,ui-final,ui-scope-final,native-final,final-check,electron-final}.log，截图 .test-artifact/g08b-workspace-files-038c6c00.png。C 仍负责真实模型生产 → 已提交表达 → 完整交付、取消/超时和重连的联合验收及旧 Artifact 消费者核实；本轮无数据库迁移、不删除历史成果。
 
 ## 1. 先说结论
 

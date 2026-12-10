@@ -119,7 +119,7 @@ P4.3 补充 display-safe error contract：`error.url?` 只允许 Main 已校验�
 
 ### P5.2 Native Interact
 
-新增 Harness 工具 \`chujie_act\`，复用 P5.1 临时本地执行授权、同一 child IPC 和 Workbench membership 查询。显式 opaque Tab ID 定位既有 live lease，不切换用户当前 Tab，不恢复 checkpoint。Main 校验 navigate 的 HTTP(S) URL；click/fill 只消费最新 snapshot ref，scroll 消费 snapshotId。每次动作使旧 snapshot 失效，操作后重新观察；取消或超时不能撤销已派发动作，不自动重放。固定 isolated-world DOM 调用不是任意 JS/CDP，不支持原生文件选择器、密码填充，合成 click/input 的 isTrusted=false；部分网站可能拒绝。隐藏 View 滚动返回实际坐标，不依赖后台 scroll 事件刷新。新增模块进入共享 shell staging。
+新增 Harness 工具 `chujie_act`，复用 P5.1 临时本地执行授权、同一 child IPC 和 Workbench membership 查询。显式 opaque Tab ID 定位既有 live lease，不切换用户当前 Tab，不恢复 checkpoint。Main 校验 navigate 的 HTTP(S) URL；click/fill 只消费最新 snapshot ref，scroll 消费 snapshotId。每次动作使旧 snapshot 失效，操作后重新观察；取消或超时不能撤销已派发动作，不自动重放。固定 isolated-world DOM 调用不是任意 JS/CDP，不支持原生文件选择器、密码填充，合成 click/input 的 isTrusted=false；部分网站可能拒绝。隐藏 View 滚动返回实际坐标，不依赖后台 scroll 事件刷新。新增模块进入共享 shell staging。
 
 #553 历史维护者决策：P5.2 暂时由 Tool Core 的域级策略使 browser_action 自动放行，Agent Policy 复用此判断；P5.4 已以账号级浏览器策略取代，见下文。仍保留真实 sideEffect、静态风险标记、workspace 边界、账号/Thread/lease 及原生安全策略；其他工具域审批不变。浏览器配置页归 P5.4，AI/Human 接管归 P5.3，均不在本卡。
 
@@ -226,6 +226,12 @@ Remote V1 Tailscale pairing and cloud account remain separate.
   could not be contacted.
 - Manual packaged-app callback smoke remains required on Windows/macOS before
   claiming native end-to-end acceptance.
+
+## G08 文件 Workbench 原生边界
+
+文件面板的业务资源身份、目录树与有界只读预览走 local-login 限定的 Backend HTTP，复用现有 Thread/Run 归属及共享 request adapter；当前资源合同、限制和验收以 [TOOL_CURRENT_TRUTH.md §0.17](../TOOL_CURRENT_TRUTH.md) 为准。
+
+系统文件动作仅由 Electron 主实例注册的 `desktop-workspace-files:action` 处理；preload 暴露具名 `window.desktopWorkspaceFiles.perform(target, action, localAccessToken)`，renderer 经 `desktop/src/shared/platform/desktopWorkspaceFiles.ts` 消费。target 是 Workbench 资源身份，action 仅 reveal/open/saveAs/copyPath。Main 检查主窗口主 frame，经固定 Backend native-target 路由复核原资源及实际文件身份；目的地仅由原生 Save As 对话框选择，不接受 renderer 的绝对源路径或目的地。该模块纳入 electron-builder 共享 shell staging 和原有门禁。非 Desktop 明确不可用，非本地登录/远端授权不得继承文件动作；无 generic IPC、通用 fs/shell 或自动执行。
 
 ## 什么时候该走 HTTP
 

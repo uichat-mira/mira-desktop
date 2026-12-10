@@ -54,8 +54,8 @@ function fixture(){
   const content=declared.map(h=>"[resource]("+h+")").join("\n");
   const run=agentRunRepository.create({threadId:thread.id,userId:user.id,assistantMessageId:id,assistantParentId:parent.id,goal:createAgentGoal("produce"),runtimeInput:{messages:[],workspaceRoot:workspace,durableCandidate:true}});
   threadService.createMessage(thread.id,user.id,{id,parentId:parent.id,role:"assistant",content,parts:[{type:"text",id:"native:1",text:content}]});
-  const url="/threads/"+thread.id+"/messages/"+id+"/workspace-reference";
-  const resolve=(h=href,auth=token,route=url)=>app.inject({url:route+"?href="+encodeURIComponent(h),headers:{authorization:"Bearer "+auth}});
+  const url="/threads/"+thread.id+"/workspace-files";
+  const resolve=(h=href,auth=token,route=url)=>app.inject({url:route+"?"+new URLSearchParams({messageId:id,href:h}),headers:{authorization:"Bearer "+auth}});
   return {user,token,workspace,later,outside,thread,run,id,href,url,resolve};
 }
 
@@ -72,9 +72,9 @@ test("owned committed reference resolves against its frozen Run after thread cha
   agentRunRepository.update(f.run.id,{status:"cancelled"});
   const reply=await f.resolve();
   expect(reply.statusCode,reply.body).toBe(200);
-  expect(reply.json().data).toEqual({messageId:f.id,threadId:f.thread.id,href:f.href,relativePath:"报告 1.svg",kind:"file",sizeBytes:6});
-  expect((await f.resolve(prefix+"output")).json().data.kind).toBe("directory");
-  expect((await f.resolve(prefix+".")).json().data.relativePath).toBe(".");
+  expect(reply.json().data).toMatchObject({target:{source:{threadId:f.thread.id,reference:{messageId:f.id,href:f.href}},relativePath:"报告 1.svg"},node:{relativePath:"报告 1.svg",kind:"file",sizeBytes:6}});
+  expect((await f.resolve(prefix+"output")).json().data.node.kind).toBe("directory");
+  expect((await f.resolve(prefix+".")).json().data.node.relativePath).toBe(".");
   expect(getRequiredRemoteScope("GET",f.url)).toBeNull();
   resetDatabaseClients();
   expect((await f.resolve()).statusCode).toBe(200);
@@ -93,9 +93,66 @@ test("reject missing, undeclared, traversal, symlink and other account/message",
   const otherToken=createLocalLoginAccessToken({id:other.id,username:other.username,role:other.role});
   expect((await f.resolve(f.href,otherToken)).statusCode).toBe(404);
   const wrongThread=threadService.createThread({userId:f.user.id,title:"Wrong thread"});
-  expect((await f.resolve(f.href,f.token,"/threads/"+wrongThread.id+"/messages/"+f.id+"/workspace-reference")).statusCode).toBe(404);
+  expect((await f.resolve(f.href,f.token,"/threads/"+wrongThread.id+"/workspace-files")).statusCode).toBe(404);
   const nonLocal=createAccessToken({id:f.user.id,username:f.user.username,role:f.user.role});
   expect((await f.resolve(f.href,nonLocal)).statusCode).toBe(403);
   fs.rmSync(path.join(f.workspace,"报告 1.svg"));
   expect((await f.resolve()).statusCode).toBe(404);
+});
+
+test("file surface reads current and original roots independently; metadata, lazy children and preview use one scoped identity",async()=>{
+  const f=fixture();
+  const later=threadService.createChatWorkspace({userId:f.user.id,name:"Later",rootPath:f.later});
+  threadService.updateThread(f.thread.id,f.user.id,{workspaceId:later.id});
+  fs.mkdirSync(path.join(f.workspace,"output","nested"));
+  fs.writeFileSync(path.join(f.workspace,"output","nested","hello.txt"),"真实文本");
+  fs.writeFileSync(path.join(f.workspace,"image.svg"),"<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"100\" height=\"100\"/>");
+  fs.writeFileSync(path.join(f.workspace,"unsafe.html"),"<script>alert(1)</script>");
+  fs.writeFileSync(path.join(f.workspace,"binary.bin"),Buffer.from([0,1,2,255]));
+  fs.writeFileSync(path.join(f.workspace,"large.txt"),Buffer.alloc(257*1024,65));
+  fs.symlinkSync(f.outside,path.join(f.workspace,"alias"),process.platform==="win32"?"junction":"dir");
+  const url="/threads/"+f.thread.id+"/workspace-files";
+  const query=(params:Record<string,string>,token=f.token,suffix="")=>app.inject({
+    url:url+suffix+"?"+new URLSearchParams(params),headers:{authorization:"Bearer "+token},
+  });
+  const reference={messageId:f.id,href:f.href};
+  const original=await query({...reference,view:"metadata"});
+  expect(original.statusCode,original.body).toBe(200);
+  const initial=original.json().data;
+  expect(initial.node).toEqual({relativePath:"报告 1.svg",kind:"file",sizeBytes:6});
+  expect(initial.target.source).toEqual({threadId:f.thread.id,reference});
+  expect(initial.target.scopeKey).toMatch(/^[a-f0-9]{64}$/);
+  expect(original.body).not.toContain(f.workspace);
+  const scoped={...reference,scopeKey:initial.target.scopeKey};
+  const children=await query({...scoped,relativePath:".",view:"children"});
+  expect(children.statusCode,children.body).toBe(200);
+  expect(children.json().data.entries.map((e:{relativePath:string})=>e.relativePath)).toContain("output");
+  expect(children.json().data.entries.map((e:{relativePath:string})=>e.relativePath)).not.toContain("alias");
+  const nested=await query({...scoped,relativePath:"output/nested",view:"children"});
+  expect(nested.json().data.entries).toEqual([{relativePath:"output/nested/hello.txt",kind:"file"}]);
+  expect((await query({...scoped,relativePath:"output/nested/hello.txt",view:"preview"})).json().data.preview).toEqual({kind:"text",text:"真实文本"});
+  const image=(await query({...scoped,relativePath:"image.svg",view:"preview"})).json().data.preview;
+  expect(image.kind).toBe("image");expect(image.dataUrl).toMatch(/^data:image\/svg\+xml;base64,/);
+  expect((await query({...scoped,relativePath:"unsafe.html",view:"preview"})).json().data.preview).toEqual({kind:"text",text:"<script>alert(1)</script>"});
+  for(const relativePath of ["large.txt","binary.bin"])
+    expect((await query({...scoped,relativePath,view:"preview"})).json().data.preview).toEqual({kind:"unsupported"});
+  expect((await query({...scoped,relativePath:"alias/secret.txt",view:"preview"})).statusCode).toBe(403);
+  expect((await query({...scoped,relativePath:"../outside/secret.txt"})).statusCode).toBe(400);
+  expect((await query({...reference,relativePath:"output"})).statusCode).toBe(403);
+  const native=await query({...scoped,relativePath:"image.svg"},f.token,"/native-target");
+  expect(native.statusCode,native.body).toBe(200);
+  expect(native.json().data.absolutePath).toBe(fs.realpathSync(path.join(f.workspace,"image.svg")));
+  const current=(await query({view:"children"})).json().data;
+  expect(current.target.scopeKey).not.toBe(initial.target.scopeKey);
+  expect(current.entries).toEqual([{relativePath:"报告 1.svg",kind:"file"}]);
+  const currentFile=(await query({scopeKey:current.target.scopeKey,relativePath:"报告 1.svg",view:"preview"})).json().data;
+  expect(currentFile.node.sizeBytes).toBe(17);
+  expect((await query({scopeKey:initial.target.scopeKey,relativePath:"."})).statusCode).toBe(403);
+  expect(getRequiredRemoteScope("GET",url)).toBeNull();
+  expect(getRequiredRemoteScope("GET",url+"/native-target")).toBeNull();
+  expect((await query({...scoped,relativePath:"image.svg"},createAccessToken({id:f.user.id,username:f.user.username,role:f.user.role}),"/native-target")).statusCode).toBe(403);
+  const other=newUser();
+  expect((await query({...scoped,relativePath:"image.svg"},createLocalLoginAccessToken({id:other.id,username:other.username,role:other.role}))).statusCode).toBe(404);
+  fs.rmSync(path.join(f.workspace,"image.svg"));
+  expect((await query({...scoped,relativePath:"image.svg"},f.token,"/native-target")).statusCode).toBe(404);
 });

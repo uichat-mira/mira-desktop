@@ -24,6 +24,7 @@ files:
   - cloud-account.cjs
   - cloud-relay-ticket-ipc.cjs
   - window-shell.cjs
+  - workspace-files.cjs
   - browser-host.cjs
   - browser-observe.cjs
   - browser-interact.cjs

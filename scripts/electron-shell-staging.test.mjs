@@ -15,7 +15,7 @@ test("both packagers share the builder allowlist and stage all production shell 
   try {
     const files = stageElectronShell(root, staged);
     assert.deepEqual(files, getElectronShellFiles(root));
-    for (const name of ["window-shell.cjs", "browser-host.cjs", "browser-observe.cjs", "browser-interact.cjs"]) {
+    for (const name of ["window-shell.cjs", "browser-host.cjs", "browser-observe.cjs", "browser-interact.cjs", "workspace-files.cjs"]) {
       assert.ok(files.includes(name), `Missing production module: ${name}`);
     }
     // All literal local CJS dependencies of the staged shell must be present.
@@ -32,6 +32,7 @@ test("both packagers share the builder allowlist and stage all production shell 
     assert.equal(typeof requireStaged("./browser-host.cjs").createDesktopBrowserHost, "function");
     assert.equal(typeof requireStaged("./browser-observe.cjs").observeContents, "function");
     assert.equal(typeof requireStaged("./browser-interact.cjs").interactContents, "function");
+    assert.equal(typeof requireStaged("./workspace-files.cjs").attachWorkspaceFileIpc, "function");
     assert.equal(typeof requireStaged("./window-shell.cjs").getWindowShellOptions, "function");
     assert.equal(fs.existsSync(path.join(staged, "dev-backend.cjs")), false);
     assert.ok(!fs.readdirSync(staged).some(name => /\.(test|smoke)\.cjs$/.test(name)));
