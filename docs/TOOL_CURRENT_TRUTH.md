@@ -435,6 +435,14 @@ AGT-115 / #633。基线 `17aa074630a50fab765af832490c24414aad28b5`（G10-A–E �
 - **Mac 隔离 Electron 纵切（实跑）：** `NO_PROXY=127.0.0.1,localhost pnpm smoke:electron:chat:mac --workspace-files` 退出 0（33.05s），真实 Renderer/Backend/Pi/IPC 完成原生 read、文件链接、工作区树、SVG 预览、右键与另存为字节一致（OS 保存框仅测试边界替换）；`--agent-strength` 退出 0（22.15s），全局 high、线程 low、重置继承、Welcome 首发送成功，隔离 SQLite 冻结 `{softRequests:100,reportAt:150,graceRequests:5}`。模型为 loopback fixture。首次 `--workspace-files` 因宿主 `NODE_USE_ENV_PROXY=1` 使 loopback 健康检查走代理而超时，按仓库 loopback 约定设置 `NO_PROXY` 后通过，不是产品缺陷。
 - **未验证边界：** 未使用真实外部付费模型（无本轮授权/凭据），未运行 Windows、打包或物理存储故障；本卡无生产代码变更，不影响原回退点。SMOKE-01~06、产品额度校准与旧预算迁移仍开放。
 
+### 0.33 G10 负责人审查及 B/E 修正（2026-12-11，待维护者裁决）
+
+审查基线 71523d73，当前独立候选分支 feat/g10-omp-20261211。此前 0.31–0.32 为施工者历史证据，以下修正现行事实，不把旧候选验证冒充新候选验收。
+
+- AGT-111 B：两个 approval/child-approval 烟测的 faux 恢复 options 原本从 HOST_REQUEST_BUDGET 读取当前默认值，与已冻结 Run 不一致时会被 candidate 正确拒绝。83a2f782 改为校验 run.runtimeInput.requestBudget。生产恢复及审批语义未改。使用临时隔离 start 脚本冻结低档 100/150/5（生产默认中档不改），原修正后脚本跨进程 approve；Main 与 Child 两项均 answered、attemptCount=effectCount=1，保留原 submission/approval identity，临时脚本移除。日志 .test-artifact/g10-review/b-{approval,child-approval}-{start,approve}.log。
+- AGT-114 E：复现同一个80项大数组先出现在深于6层的路径、再出现在浅层 items 的共享引用时，合并遍历的 seen 集合会漏掉浅层候选，导致 nextCursor 丢失。新回归在 71523d73 的结果投影上红（16通过/1失败），c9b738f5 恢复 44573078 的 llm-content.ts 独立限深 findPrimaryArray 逻辑后17/17通过；保留原有 largest/tie/root tests，替换不再成立的超预算遍历次数断言为短结果只遍历一次的保护。不再主张删除长集合结构遍历带来的收益；保留直接使用 invocation 返回回执的优化。此为有依据的局部撤回，不新增缓存、fallback 或序列化框架。日志 e-red.log、e-green.log。
+- 联合复核：负责人在修正前按 G09 原实际 12 server 文件与7 desktop 文件重跑218/218与82/82；修正后扩展 server 15文件241/241（含分页、原生回执、预算快照测试），pnpm check退出0，git diff --check通过。日志 .test-artifact/g10-review/{server,desktop,final-server,final-check}.log。桌面未改，修正后未重跑 Electron 或外部模型/Windows；此前两项隔离 Electron 证据仅属于原候选。A/C/D 建议通过，B/E 已修复并验证，F 由上述联合复核补足原范围；不宣称性能或实际产品效果全面通过。G10 六张 Issue 仍开放，未收卡、未推送、未合并、未发布。原验收分支及远端备份不变。
+
 ## 1. 先说结论
 
 Mira 当前的 Tool 系统不是一张固定的“四类工具清单”，也不是由 Harness 猜测任务阶段后只给 Planner 几个工具。
