@@ -176,16 +176,19 @@ test("unregistered, invisible, ineligible and invalid schema calls never invoke"
   expect(fs.readFileSync(path.join(root, "note.txt"), "utf8")).toBe(marker);
 }, 20_000);
 
-test("required approval blocks before effect, never consumes a later same-batch action", async () => {
+test("missing approval blocks only that invocation; later authorized tools and native answer survive", async () => {
   const { result, owner } = await run(exposure(["edit", "read"], ["edit", "read"]), [
     turn(call("approval", "edit", { path: "note.txt", edits: [{ oldText: marker, newText: "CHANGED" }] }),
       call("after", "read", { path: "note.txt" })),
-    fauxAssistantMessage("Not executed."),
+    ctx => {
+      const results=ctx.messages.filter(m=>m.role==="toolResult");
+      expect(results.map(m=>[m.toolCallId,m.isError])).toEqual([["approval",true],["after",false]]);
+      return fauxAssistantMessage("The edit was not approved. Current file: "+marker);
+    },
   ]);
-  expect(result.status).toBe("blocked");
-  expect(result.policyDecision?.type).toBe("require_approval");
-  expect(result.evidence.toolExecutions).toHaveLength(0);
-  expect(toolResults(result).every(r => r.isError)).toBe(true);
+  expect(result.status).toBe("answered");
+  expect(result.answer).toContain(marker);
+  expect(result.evidence.toolExecutions.map(e=>e.toolId)).toEqual(["read"]);
   expect(toolResults(result)[0].details).toMatchObject({ nativeCallId: "approval", status: "blocked" });
   expect(toolResults(result)[0].details).toHaveProperty("frozenCallId");
   expect(agentRunRepository.get(owner.id)?.pendingApproval).toBeUndefined();

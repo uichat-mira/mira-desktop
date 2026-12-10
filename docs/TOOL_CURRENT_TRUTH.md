@@ -23,7 +23,7 @@ related:
 
 ## 0. 工具线治理：设计裁决与调查基线（2026-12-10）
 
-本节是 Desktop 能力/工具线治理的唯一设计与调查入口。以下明确区分 **已裁决原则、现行代码事实、待验证方案**。后续施工按实际代码和运行证据更新本页，不另建一份竞争性设计/调查文档；具体任务范围、验收与结项仍由对应 Issue 承担。AGT-088 #573 的旧引擎退役与本次治理专项不同，不混同验收。调查基线：dev `9cfbd2da`，Pi Durable 1.8.0，Mac 主工作树 `feat/live-remediation-20261210`。初始调查时治理代码未施工；后续已实施切片及验证见 0.7。
+本节是 Desktop 能力/工具线治理的唯一设计与调查入口。以下明确区分 **已裁决原则、现行代码事实、待验证方案**。后续施工按实际代码和运行证据更新本页，不另建一份竞争性设计/调查文档；具体任务范围、验收与结项仍由对应 Issue 承担。AGT-088 #573 的旧引擎退役与本次治理专项不同，不混同验收。调查基线：dev `9cfbd2da`，Pi Durable 1.8.0，Mac 主工作树 `feat/live-remediation-20261210`。初始调查时治理代码未施工；后续已实施切片及验证见 0.7–0.8。
 
 ### 0.1 已裁决的最高原则
 
@@ -66,7 +66,7 @@ related:
 - list 返回空，但既有 SVG 确实存在；write 明确拒绝覆盖。模型自己读取并建立新文件，XML 校验成功；两次 browser_navigate 返回通用结果序列化错误，模型自主改用本地 HTTP、Terminal/qlmanage 和 read image，迭代腿、踏板、翅膀与车把等画面缺陷。普通错误未终止循环，也未启动外部评估器。最终 SVG 仍存在（13,992 bytes），最新渲染及用户可达性未验收；不把文件存在等同完整交付或动画正确。
 - 真正的产品损耗在于能力误报、失真错误、重复审批和无效信息，而不是模型有质量追求。现场只是探针，修复必须面向通用能力合同。
 
-### 0.4 治理清单（基线事实与治理目标，实施进度见 0.7）
+### 0.4 治理清单（基线事实与治理目标，实施进度见 0.7–0.8）
 
 P0/P1 表达本次技术调查建议的施工顺序，不是 GitHub Issue Field，不代表已经建卡或完成验收。
 
@@ -84,7 +84,7 @@ P0/P1 表达本次技术调查建议的施工顺序，不是 GitHub Issue Field�
 
 ### 0.5 施工路线（建议，尚未执行）
 
-1. 治理权归位：维护者已启动第一轮，并明确裁决 G01：审批随工具自身定义，Agent 治理不得额外推断；GitHub 当前不做兼容。G02/G03 的终止与恢复具体语义另行核定。G01–G03 明确每个拦截的真实目的、必要性和原生替代；权限与副作用保护以现行消费者为准。
+1. 治理权归位：维护者已启动第一轮，并明确裁决 G01：审批随工具自身定义，Agent 治理不得额外推断；GitHub 当前不做兼容。G02 已获维护者施工授权并完成本地验证（见 0.8）；G03 的副作用隔离与历史扫描仍待进一步整治。G01–G03 明确每个拦截的真实目的、必要性和原生替代；权限与副作用保护以现行消费者为准。
 2. 结果事实合同：G04/G07，检查全部转换边界，删除无价值包装，测试模型、程序、UChat 各自拿到可靠结果。
 3. 真实工具可靠性：G05，File/Terminal/Browser/MCP 的环境、参数、反馈和可组合性；修复通用根因，保持各工具真实语义，不让模型为宿主错误兜底。
 4. 能力供给与认知成本：G06，基础工具可见性、按需披露、Schema 易用性、工具间资源标识一致；避免新增搜索/决策层。
@@ -103,7 +103,15 @@ P0/P1 表达本次技术调查建议的施工顺序，不是 GitHub Issue Field�
 
 维护者明确裁决：**GitHub 现阶段不需要兼容；审批策略随工具自己的定义，不需要在治理层做。** Agent 不再依据 domain、network sideEffect 或 MVP 白名单推断额外审批。`agent/policy.ts` 与专属旧测试已物理删除；`nativeInvocationPolicy` 仅将唯一 `tools/core/permissions.ts:evaluateInvocationApproval` 的决策投影到原生审批 Hook，执行端复核同一合同。工具自身 `requiresApproval`、真实账号级浏览器策略、工作区边界、精确授权和撤销保留；未新增兼容映射或默认批准。GitHub 定义当前不要求前置审批，读取不再被 Agent MVP 强制审批；内部写操作仍可要求授权，当前不补运行中动态审批链，不伪造批准、不绕过 installation 权限。若工具内部提出审批要求而无法继续，现行执行链报告该阻断；这是明确接受的阶段性缺口，不宣称 GitHub 写能力已验收。
 
-证据：实际 Pi Runtime + faux provider 的新回归先红（旧逻辑对 `requiresApproval:false` 的网络工具发起审批，实际待批工具不是 edit），修改后通过（网络调用无批准执行一次，edit 精确审批前文件不变，批准后执行并 answered）。9 个测试文件 144/144，`pnpm check` 退出 0；触界 confirm/observe、拒绝、恢复、参数绑定、Child 与未确认副作用现有回归通过。未改变 `governance.ts`、`approval-gate.ts`、`candidate.ts`、`delegation.ts`、实际工具实现及核心权限函数；G02/G03 尚未施工。未调用真实外部服务或真实模型，未重启真人现场。日志在 `.test-artifact/tool-governance/g01-{red,regression,check}.log`。
+证据：实际 Pi Runtime + faux provider 的新回归先红（旧逻辑对 `requiresApproval:false` 的网络工具发起审批，实际待批工具不是 edit），修改后通过（网络调用无批准执行一次，edit 精确审批前文件不变，批准后执行并 answered）。9 个测试文件 144/144，`pnpm check` 退出 0；触界 confirm/observe、拒绝、恢复、参数绑定、Child 与未确认副作用现有回归通过。未改变 `governance.ts`、`approval-gate.ts`、`candidate.ts`、`delegation.ts`、实际工具实现及核心权限函数；该切片未施工 G02/G03（G02 后续证据见 0.8）。未调用真实外部服务或真实模型，未重启真人现场。日志在 `.test-artifact/tool-governance/g01-{red,regression,check}.log`。
+
+### 0.8 第一轮实施：G02 工具失败不再决定整个运行（2026-12-10）
+
+维护者批准 G02 并要求保持 Mac 主现场 `feat/live-remediation-20261210` 提交连续性。`invocation.ts` 删除 NativeInvocationResult.stop；`approval-gate.ts` 的执行前拒绝只产生当前调用的 blocked 结果；`governance.ts` 删除全局 stopped、stop/stopped API、afterTools 的全局停止判断和自动 control.terminate。`candidate.ts` 删除对全部历史终态 ToolTask 的二次 terminate 扫描；`delegation.ts` 不再因 Child 的不确定结果生成 terminate，返回真实错误与证据。普通工具拒绝或失败不污染后续合法调用，模型可以继续选择工具并作答。最终回答取自原生 settlement 的真实答案；仅无答案且效果不确定时生成明确的宿主状态说明。
+
+保留真实授权、冻结参数、账号/线程/工作区边界、取消与预算；已中断的 unsafe Child owner 在原生 abort cascade 期间不可执行，使用恢复时已核实的 ownerInterrupted 事实而非运行级可变 stopped。未确认效果仍通过原生 ToolResultEntry（包括未经过 afterTool 的 restart_limit）限制工具准入，已知目标只允许原先的精确授权只读核对；不阻断模型生成。该检查现在在所有原生适配路径一致执行。若存在不确定效果，仍对外报告 blocked + effectsUncertain，不因模型回答就宣称副作用已确认。G03 尚未处理逐次全历史查询及核对后如何解除隔离；不得把保留的保守准入规则当作最终治理方案。未更改核心权限函数、实际工具实现、审批 signal/memo 身份、预算语义、Pi 包版本或 UI 协议。
+
+证据（Mac Node 26.13.1，真实 Pi Runtime + 确定性模型夹具）：旧代码的同批未授权 edit + 合法 read 红测为 blocked；新代码读成功、edit 零效果并 answered。真实原生审批拒绝后同批 read 与模型回答正常；Main/Child restart_limit、触界已知/未知/撤销目标、精确授权、取消均通过。最终行为回归 10 文件 153/153；随后将 afterTools 显式返回 undefined 修正类型合同，pnpm check 退出 0。独立 Node 进程 start → crash（SIGKILL 137，真实 edit 已写入）→ recover，恢复通过、attemptCount=effectCount=1、status=blocked、effectsUncertain=true、真实 Main 回答保留、无额外审批。日志 `.test-artifact/tool-governance/g02-{red,final-regression,check-final,crash-start,crash-effect,crash-recover}.log`。没有真实模型/外网副作用、全量套件或 Desktop 包装验收；未手动重启现场应用，未改现场业务数据库。
 
 ## 1. 先说结论
 
@@ -120,7 +128,7 @@ Registry / public surface / readiness / Agent Access
   -> Pi ToolTask / 参数校验 / 精确授权 / Harness Invocation / 原生 ToolResult
 ```
 
-Main 与 Child 共用原生能力投影，工具搜索不另设披露预算、不调用旧排序器；现有整体任务预算及权限边界不变。用户显式选择工具包仅作为 Main 的模型偏好。旧 Planner 的候选匹配、Schema promotion、重复披露预算与节点执行器已经退役，不是可选执行路径。Harness 仍是真实工具控制平面，不拥有智能体循环；现行宿主 stopped/terminate 与结算扫描仍在干预部分任务结算，见 G02。
+Main 与 Child 共用原生能力投影，工具搜索不另设披露预算、不调用旧排序器；现有整体任务预算及权限边界不变。用户显式选择工具包仅作为 Main 的模型偏好。旧 Planner 的候选匹配、Schema promotion、重复披露预算与节点执行器已经退役，不是可选执行路径。Harness 仍是真实工具控制平面，不拥有智能体循环。G02 已删除宿主全局 stopped、适配层自动 terminate 和额外终态 ToolTask 扫描；真实不确定副作用仍以原生记录隔离执行并如实报告（见 0.8）。
 
 ## 2. Registry 与 Public Surface 必须分开
 

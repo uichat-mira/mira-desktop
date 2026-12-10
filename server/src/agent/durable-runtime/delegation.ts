@@ -16,7 +16,7 @@ import { createAgentGoal } from "../run-goal";
 import { appendObservationEvidence } from "../evidence";
 import type { DurableBudget } from "./budget";
 import { type NativeSkillCatalog, verifySkillReads } from "./skill";
-import { createDurableGovernance, isUncertainToolResult, isHardUncertainToolResult } from "./governance";
+import { createDurableGovernance, isUncertainToolResult } from "./governance";
 import { projectDurableExposure } from "./capability-projection";
 import { readNativeAnswer } from "./native-answer";
 
@@ -58,7 +58,7 @@ export function createDurableDelegation(input: {
   const { parent, registry } = input;
   const withAuthority=captureLocalChujieAuthority();
   const live = new Map<number, {state: DurableHostContext; governance: ReturnType<typeof createDurableGovernance>}>();
-  function childState(task:GenericTaskSpec, ownerTask:TaskId, scope?:Scope, entries:EntryRecord[] = []) {
+  function childState(task:GenericTaskSpec, ownerTask:TaskId, scope?:Scope, ownerInterrupted=false) {
     return withAuthority(()=>{
     const goal={...createAgentGoal(task.goal),successCriteria:task.acceptanceCriteria};
     const state:DurableHostContext=createDurableHostContext({
@@ -76,11 +76,11 @@ export function createDurableDelegation(input: {
       skillScope:input.catalog?.scope,
       budget:input.budget,
       fingerprints:scope?.fingerprints,
+      ownerInterrupted,
       browserAuthority:withAuthority,
       vision:input.childVision===true,
       parentAllows:name=>Boolean(parent.toolExposure?.eligibleTools?.includes(name))&&(input.parentAllows?.(name)??true),
     });
-    if(entries.some(isHardUncertainToolResult))governance.stop();
     return {state,governance};
     });
   }
@@ -127,10 +127,9 @@ export function createDurableDelegation(input: {
       const bound=await handle?.agent(context);
       if(bound?.model?.provider!==input.model.provider||bound.model.modelId!==input.model.modelId)throw Error("Child model binding changed.");
       await verifySkillReads(input.catalog, c.entries);
-      const projection=childState(c.task,c.ownerTask,c.scope,c.entries);
       // The native unsafe owner will settle as interrupted and abort its
-      // subtree. No Child tool may run while that cascade is being resolved.
-      if(c.interrupted)projection.governance.stop();
+      // subtree. Deny execution while that ownership is being resolved.
+      const projection=childState(c.task,c.ownerTask,c.scope,c.interrupted);
       live.set(c.id,projection);
     }
   }
@@ -156,7 +155,7 @@ export function createDurableDelegation(input: {
       if (existing) {
         const local = live.get(existing.id);
         if (!local) return {...fail("Child continuation cannot be safely reconstructed; reconcile before retrying."),
-          details:{status:"uncertain",childConversationId:existing.id,nativeTaskId:api.taskId},control:{terminate:true}};
+          details:{status:"uncertain",childConversationId:existing.id,nativeTaskId:api.taskId}};
         if (settled?.kind !== "value") return {kind:"sleep" as const,signals:[SubmissionSettled.key(SIGNAL)]};
         const outcome = settled.value;
         const entries = await api.commit(tx=>readEntries(tx,existing.id),context);
@@ -178,7 +177,7 @@ export function createDurableDelegation(input: {
           ? [{entryId:e.id,nativeCallId:m.toolCallId,toolId:local.governance.canonicalId(m.toolName)??"unavailable_tool",diagnostics:e.data.diagnostics.map(d=>d.code??"unknown")}]:[]));
         const answerId = outcome.status === "done" && outcome.type !== "write" ? outcome.answer : null;
         const {text:answer,outputLimited} = readNativeAnswer(entries.find(e=>e.id===answerId));
-        const returned = !uncertain && !local.governance.stopped() && !outputLimited && outcome.status==="done" &&
+        const returned = !uncertain && !outputLimited && outcome.status==="done" &&
           Boolean(answer.trim()) && evidence.length > 0;
         // "returned" is a native terminal handoff, not proof that the global
         // goal or every task criterion was satisfied. Main must judge evidence.
@@ -221,8 +220,7 @@ export function createDurableDelegation(input: {
         }):[];
         const projected=await projectNativeResult(text+(wantsImages(args)&&!imageBlocks.length?"\nNo eligible actual image evidence was returned; Main has not inspected pixels.":""),imageBlocks,input.parentVision===true,context.abortSignal);
         const imageMissing=wantsImages(args)&&!imageBlocks.length;
-        return {output:projected.output,details:{...details,...(wantsImages(args)?{imageEvidence:projected.imageError||imageMissing?"withheld":"included"}:{})},isError:!returned||projected.imageError||imageMissing,
-          ...(uncertain?{control:{terminate:true}}:{})};
+        return {output:projected.output,details:{...details,...(wantsImages(args)?{imageEvidence:projected.imageError||imageMissing?"withheld":"included"}:{})},isError:!returned||projected.imageError||imageMissing};
       }
       if (settled !== undefined) return fail("Child settlement without owned Conversation.");
       if(input.budget&&!(await input.budget.toolAllowed()))return fail("Global Durable run budget exhausted.");

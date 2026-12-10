@@ -45,11 +45,6 @@ function reconciliationOf(entry:EntryRecord|undefined):ReconciliationReceipt|und
   const r=details?.reconciliation;
   return details?.status==="uncertain"&&typeof r?.toolId==="string"&&typeof r.argsHash==="string"&&isReadOnlyObservation(r.toolId)?r:undefined;
 }
-/** No generic restart or ambiguous dispatch can acquire a recovery grant. */
-export function isHardUncertainToolResult(entry:EntryRecord|undefined) {
-  return isUncertainToolResult(entry)&&!reconciliationOf(entry);
-}
-
 // The existing eligible view remains the sole authorization envelope. The
 // native conversation owns disclosure: initial non-deferred registrations
 // and later modelTools.add entries. No additional disclosure ledger.
@@ -83,10 +78,10 @@ export function createDurableGovernance(state: DurableHostContext, _emit?: Durab
   fingerprints?: Record<string,string>;
   browserAuthority?:LocalChujieAuthorityBinding;
   vision?:boolean;
+  /** Recovered native unsafe owner is being aborted by Durable. */
+  ownerInterrupted?:boolean;
 } = {}) {
   const withAuthority=options.browserAuthority??captureLocalChujieAuthority();
-  const guardUncertain = durableApproval || Boolean(options.parentAllows || options.delegation);
-  let stopped = false;
   const names=createNativeToolNameMap([...(state.toolExposure?.toolMeta??[]).map(m=>m.toolId),...(options.delegation?[options.delegation.name]:[])]);
   const fingerprints=options.fingerprints??withAuthority(()=>nativeToolScopeFingerprints(state));
   // On resume, the initial non-deferred set is immutable. Pi owns all
@@ -110,7 +105,7 @@ export function createDurableGovernance(state: DurableHostContext, _emit?: Durab
   });
   const blocked = () => {
     const run = agentRunStore.get(state.runId);
-    return stopped || isAgentRunCancellationRequested(state.runId, state.runControlLeaseId) ||
+    return options.ownerInterrupted === true || isAgentRunCancellationRequested(state.runId, state.runControlLeaseId) ||
       run?.status !== "running" || run.userId !== state.userId || run.threadId !== state.threadId;
   };
   let lastPolicyDecision:AgentPolicyDecision|undefined;
@@ -134,19 +129,11 @@ export function createDurableGovernance(state: DurableHostContext, _emit?: Durab
   const hooks = [
     hook(GenerationTask, {
       async beforeRequest(_request,api,context) {
-        if(options.budget&&blocked())throw Error("Run no longer active.");
+        if(blocked())throw Error("Run no longer active.");
         await options.budget?.admit(api,context);
         return undefined;
       },
-      async afterTools(_assistant, results, api, context) {
-        if (guardUncertain && !stopped) {
-          for (const id of results) {
-            if (isHardUncertainToolResult(await api.entry(id, context))) {
-              stopped = true;
-              break;
-            }
-          }
-        }
+      afterTools() {
         publish();
         return undefined;
       },
@@ -166,35 +153,27 @@ export function createDurableGovernance(state: DurableHostContext, _emit?: Durab
           }
         }
         if(options.budget&&!(await options.budget.toolAllowed()))return {block:"Global Durable run budget exhausted."};
-        if (guardUncertain) {
-          // A previous sequential call may have reached the restart limit
-          // without invoking its afterTool hook. Read the authoritative
-          // native entries before any later tool in the same or next round.
-          let cursor: Cursor | undefined;
-          do {
-            const page = await api.entries({order: "descending"}, 128, cursor, context);
-            for(const entry of page.items.filter(isUncertainToolResult)) {
-              const reconciliation=reconciliationOf(entry);
-              if(!reconciliation) {
-                stopped=true;
-                return {block:"Prior tool effects are uncertain; reconcile before retrying."};
-              }
-              if(id!==reconciliation.toolId||createInvocationInputHash(call.arguments)!==reconciliation.argsHash)
-                return {block:"Prior effects are uncertain; only the exact authorized read-only observation may run. Do not repeat or change the action."};
-            }
-            cursor = page.next;
-          } while (cursor !== undefined);
-          if (discovery || id===options.delegation?.name) return undefined;
-          if (durableApproval && id) {
-            return gateBeforeTool(state, {...call,name:id}, api, context);
+        // Native receipts are the authority for uncertain effects, including
+        // restart-limit results which never reached afterTool. This is a
+        // tool admission fence, not permission to stop model generation.
+        let cursor: Cursor | undefined;
+        do {
+          const page = await api.entries({order: "descending"}, 128, cursor, context);
+          for(const entry of page.items.filter(isUncertainToolResult)) {
+            const reconciliation=reconciliationOf(entry);
+            if(!reconciliation) return {block:"Prior tool effects are uncertain; reconcile before retrying."};
+            if(id!==reconciliation.toolId||createInvocationInputHash(call.arguments)!==reconciliation.argsHash)
+              return {block:"Prior effects are uncertain; only the exact authorized read-only observation may run. Do not repeat or change the action."};
           }
-        }
+          cursor = page.next;
+        } while (cursor !== undefined);
+        if (discovery || id===options.delegation?.name) return undefined;
+        if (durableApproval && id) return gateBeforeTool(state, {...call,name:id}, api, context);
         return undefined;
         });
       },
       afterTool(call, result, api) {
-        if (guardUncertain && result.diagnostics?.some(d => (d.code === "interrupted" || d.code === "restart_limit"))) {
-          stopped = true;
+        if (result.diagnostics?.some(d => (d.code === "interrupted" || d.code === "restart_limit"))) {
           return {...result, isError:true, details:{status:"uncertain",runId:state.runId,nativeCallId:call.id,nativeTaskId:api.taskId,toolId:canonicalId(call.name)??"unavailable_tool",reason:"Unsafe tool execution interrupted; reconcile effects before retry."}};
         }
         return undefined;
@@ -224,17 +203,17 @@ export function createDurableGovernance(state: DurableHostContext, _emit?: Durab
           const skillRead: SkillReadInvocation = {scope: options.skillScope ?? new Map()};
           let result: NativeInvocationResult;
           if (blocked() || context.abortSignal?.aborted || !allowed(meta.toolId)) {
-            result = { status: "blocked", text: "Tool is unavailable in the current governed scope.", stop: true };
+            result = { status: "blocked", text: "Tool is unavailable in the current governed scope." };
           } else if (options.budget&&!(await options.budget.toolAllowed())) {
-            result={status:"blocked",text:"Global Durable run budget exhausted.",stop:true};
+            result={status:"blocked",text:"Global Durable run budget exhausted."};
           } else if (!args || typeof args !== "object" || Array.isArray(args)) {
-            result = { status: "failed", text: "Tool arguments must be an object.", stop: false };
+            result = { status: "failed", text: "Tool arguments must be an object." };
           } else {
             result=await skillReadScope.run(skillRead,async()=>{
               if(durableApproval)return executeGatedTool(state,meta.toolId,args as Record<string,unknown>,api,context);
               let frozen;
               try{frozen=freezeNativeCall(meta.toolId,args as Record<string,unknown>);}
-              catch(error){return {status:"failed" as const,text:error instanceof Error?error.message:String(error),stop:false};}
+              catch(error){return {status:"failed" as const,text:error instanceof Error?error.message:String(error)};}
               return invokeFrozenNativeCall(state,frozen,false,context.abortSignal);
             });
             lastPolicyDecision=result.policyDecision;
@@ -247,11 +226,10 @@ export function createDurableGovernance(state: DurableHostContext, _emit?: Durab
           const invocation=execution?.invocationId?getHarnessInvocation(execution.invocationId):undefined;
           const check=invocation?.error?.reconciliation;
           const uncertain=execution?.failureCode==="external_mcp_outcome_uncertain"||execution?.failureCode==="chujie_outcome_uncertain";
-          const reconciliation=guardUncertain&&uncertain&&result.stop&&!context.abortSignal?.aborted&&
+          const reconciliation=uncertain&&!context.abortSignal?.aborted&&
             definition.source==="internal"&&invocation?.userId===state.userId&&invocation.threadId===state.threadId&&
             invocation.toolId===meta.toolId&&check&&allowed(check.toolId)&&isReadOnlyObservation(check.toolId)
             ? {toolId:check.toolId,argsHash:createInvocationInputHash(check.args)} : undefined;
-          if(result.stop&&!reconciliation)stopped=true;
           const projected=await projectNativeResult(result.text,result.images??[],options.vision===true,context.abortSignal);
           const details = {
             runId: state.runId, nativeCallId: api.callId, nativeTaskId: api.taskId,
@@ -276,7 +254,7 @@ export function createDurableGovernance(state: DurableHostContext, _emit?: Durab
             output: projected.output,
             details,
             isError: result.status !== "completed" || projected.imageError,
-            ...(reconciliation?{control:{addTools:[names.name(reconciliation.toolId)!]}}:result.stop?{control:{terminate:true}}:{}),
+            ...(reconciliation?{control:{addTools:[names.name(reconciliation.toolId)!]}}:{}),
           };
           });
         },
@@ -314,5 +292,5 @@ export function createDurableGovernance(state: DurableHostContext, _emit?: Durab
     registry.install(extension);
   };
   publish();
-  return { registry, extension, canonicalId, allowed, initialOffered:[...initial], fingerprints, lastPolicyDecision:()=>lastPolicyDecision, stopped: () => stopped, stop: () => { stopped = true; } };
+  return { registry, extension, canonicalId, allowed, initialOffered:[...initial], fingerprints, lastPolicyDecision:()=>lastPolicyDecision };
 }

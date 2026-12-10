@@ -21,7 +21,7 @@ export type FrozenNativeCall = {
 };
 export type NativeInvocationResult = {
   status: "completed" | "failed" | "blocked";
-  text: string; stop: boolean; frozenCallId?: string; inputHash?: string;
+  text: string; frozenCallId?: string; inputHash?: string;
   images?: HarnessLlmImageBlock[]; policyDecision?: AgentPolicyDecision;
 };
 export function freezeNativeCall(toolId:string, raw:Record<string,unknown>):FrozenNativeCall {
@@ -48,7 +48,7 @@ export function nativeInvocationPolicy(state:DurableHostContext,call:FrozenNativ
 export async function invokeFrozenNativeCall(state:DurableHostContext,call:FrozenNativeCall,approved:boolean,nativeSignal?:AbortSignal):Promise<NativeInvocationResult>{
   const identity={frozenCallId:call.id,inputHash:call.inputHash};
   const policyDecision=nativeInvocationPolicy(state,call);
-  const blocked=(text:string):NativeInvocationResult=>({...identity,status:"blocked",text,stop:true,policyDecision});
+  const blocked=(text:string):NativeInvocationResult=>({...identity,status:"blocked",text,policyDecision});
   if(policyDecision.type==="deny"||(policyDecision.type==="require_approval"&&!approved))return blocked(policyDecision.reason);
   const runSignal=getAgentRunSignal(state.runId,state.runControlLeaseId);
   const signal=runSignal&&nativeSignal?AbortSignal.any([runSignal,nativeSignal]):runSignal??nativeSignal;
@@ -82,10 +82,7 @@ export async function invokeFrozenNativeCall(state:DurableHostContext,call:Froze
   state.evidence=appendObservationEvidence(state,{id:crypto.randomUUID(),runId:state.runId,stepId:"tool",status:completed?"ok":awaiting?"blocked":"failed",facts:[completed?`${call.toolId} completed through Harness.`:`${call.toolId} did not complete.`],...(errorMessage?{errorMessage}:{}),createdAt:finishedAt});
   state.evidence=appendToolExecutionEvidence(state,execution);
   if(!completed){
-    // Ordinary tool errors are facts for the model, not a Planner verdict.
-    // Keep only existing cancellation, authority and uncertain-effect fences.
-    const stop=awaiting||invocation.status==="cancelled"||failureCode==="cancelled"||failureCode==="approval_mismatch"||failureCode==="policy_denied"||failureCode==="chujie_outcome_uncertain"||failureCode==="external_mcp_outcome_uncertain";
-    return {...identity,status:awaiting?"blocked":"failed",text:errorMessage!,stop,policyDecision};
+    return {...identity,status:awaiting?"blocked":"failed",text:errorMessage!,policyDecision};
   }
   const receipt=getHarnessInvocation(invocation.id);
   const images=receipt?.status==="completed"&&receipt.userId===state.userId&&receipt.threadId===state.threadId&&receipt.toolId===call.toolId&&receipt.evidence?.status!=="failed"&&!signal?.aborted
@@ -93,5 +90,5 @@ export async function invokeFrozenNativeCall(state:DurableHostContext,call:Froze
   const evidence=getEvidencePayload(state).toolExecutions;
   const index=evidence.length-1;
   const text=getHarnessLlmContentText(invocation.llmContent)||(images.length?"Image returned by the governed tool.":JSON.stringify(evidence[index].summary??{status:"completed"}));
-  return {...identity,status:"completed",text:`Evidence ref: tool:${index}\n${text}`,stop:false,policyDecision:{...policyDecision,type:"allow"},...(images.length?{images}:{})};
+  return {...identity,status:"completed",text:`Evidence ref: tool:${index}\n${text}`,policyDecision:{...policyDecision,type:"allow"},...(images.length?{images}:{})};
 }

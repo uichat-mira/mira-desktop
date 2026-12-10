@@ -1,5 +1,5 @@
 import type { Models } from "pi-ai-durable";
-import { createRegistry, section, type ModelRef, type Cursor } from "@earendil-works/pi-durable";
+import { createRegistry, section, type ModelRef } from "@earendil-works/pi-durable";
 import { discoverNativeSkills, verifySkillReads } from "./skill";
 import { readSkillDirectiveFromRequestContext } from "@/skills/flow/context";
 import { createDurableBudget, nativeRunAccounting, DurableBudgetDoc, type DurableBudgetLimits } from "./budget";
@@ -15,7 +15,7 @@ import { projectDurableContext } from "./configured-context";
 import { resolveDurableMainModel } from "./configured-model";
 import { openDurableCandidate } from "./session";
 import { DurableNotAdmittedError } from "./admission";
-import { createDurableGovernance, isUncertainToolResult, isHardUncertainToolResult, nativeToolScopeFingerprints } from "./governance";
+import { createDurableGovernance, isUncertainToolResult, nativeToolScopeFingerprints } from "./governance";
 import { listDurableApprovals, resolveDurableApproval, type DurableApprovalIdentity } from "./approval-gate";
 import { createInvocationInputHash } from "../approval-fingerprint";
 import type { JsonValue } from "@earendil-works/chord/json";
@@ -177,7 +177,6 @@ export async function openPreparedDurableMain(
         {delegation:delegation?.tool,skillScope:catalog?.scope,sections,budget,fingerprints,vision:binding.sourceModel.input.includes("image")});
       activeGovernance=governance;
       if(options.approval==="resume"){
-        if(entries.some(isHardUncertainToolResult))governance.stop();
         if(delegation)await delegation.restore(session.harness,conversation.id,ctx);
       if (!original) throw new Error("Original Durable submission is missing.");
       const handle = await session.harness.submission(original.id, ctx);
@@ -225,30 +224,15 @@ export async function openPreparedDurableMain(
     const answerEntry = settlement.status === "done" && settlement.type !== "write" ? entries.find(entry => entry.id === settlement.answer) : undefined;
     const {text: answer, outputLimited} = readNativeAnswer(answerEntry);
     const accounting=await nativeRunAccounting(session.harness,ctx,budgetState?.admissions.length);
-    const uncertain=Boolean((options.approval||options.child)&&entries.some(isUncertainToolResult))||accounting.effectsUncertain;
-    // Native ToolTask terminal receipts retain the tool's termination
-    // decision even after the in-memory governance extension is gone.
-    const nativeStopped=await session.harness.commit(async tx=>{
-      let cursor:Cursor|undefined;
-      do{
-        const page=await tx.scanTasks({conversationId:conversation.id,kind:"pi.tool",status:"terminal"},128,cursor);
-        if(page.items.some(task=>{
-          if(task.state.status!=="terminal"||task.state.outcome.status!=="completed")return false;
-          const result=task.state.outcome.result as {control?:{terminate?:boolean}}|null;
-          return result?.control?.terminate===true;
-        }))return true;
-        cursor=page.next;
-      }while(cursor!==undefined);
-      return false;
-    },ctx);
+    const uncertain=entries.some(isUncertainToolResult)||accounting.effectsUncertain;
     const wasCancelled=budget?budgetState?.stop==="cancelled":settlement.status!=="done"&&(signal.aborted||cancelled);
-    const status = wasCancelled ? "cancelled" as const : budgetState?.stop ? "budget_exhausted" as const : uncertain || nativeStopped || activeGovernance?.stopped() ? "blocked" as const :
+    const status = wasCancelled ? "cancelled" as const : budgetState?.stop ? "budget_exhausted" as const : uncertain ? "blocked" as const :
       settlement.status === "done" && !outputLimited && answer.trim() ? "answered" as const : "unanswered" as const;
     const reason = status === "unanswered" && outputLimited ? "output_limit" as const : undefined;
     const outcome = {
       status,
       ...(reason ? {reason} : {}),
-      answer: uncertain&&(!answer.trim()||entries.some(isHardUncertainToolResult)||accounting.effectsUncertain)
+      answer: uncertain&&!answer.trim()
         ? "Tool execution was interrupted; its external effects are uncertain. Reconcile before retrying." : answer,
       evidence: getEvidencePayload(state),
       entries,

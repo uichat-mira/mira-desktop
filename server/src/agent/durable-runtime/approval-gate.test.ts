@@ -188,11 +188,26 @@ test.each(["deny","cancel","revoke"] as const)("%s does not execute protected fi
   }finally{await h.close();f.finish();}
 },20000);
 
+test("native denial is local: authorized read and model answer continue",async()=>{
+  const f=await fixture([turn(call("denied","edit",args),call("read-after","read",{path:"note.txt"})),ctx=>{
+    const results=ctx.messages.filter(m=>m.role==="toolResult");
+    expect(results.map(m=>[m.toolCallId,m.isError])).toEqual([["denied",true],["read-after",false]]);
+    return fauxAssistantMessage("Edit denied; file is unchanged: "+marker);
+  }]);
+  const h=await f.open("start");
+  try{
+    const p=await pending(h);expect(await h.decide(1,p.identity,false)).toBe("delivered");
+    const r=await h.wait();expect(r.status).toBe("answered");expect(r.answer).toContain(marker);
+    expect(r.evidence.toolExecutions.map(e=>e.toolId)).toEqual(["read"]);
+    expect(fs.readFileSync(path.join(root,"note.txt"),"utf8")).toBe(marker);
+  }finally{await h.close();f.finish();}
+},20000);
+
 // Reproduce the persisted result shape produced when native restart-limit
 // handling skips afterTool. The real Session and governed tool are used;
 // repeated host kills are not required to exercise this recovery boundary.
 test("native restart-limit diagnostic without Mira details blocks later execution on reopen", async () => {
-  const f = await fixture([turn(call("next", "edit", args)), fauxAssistantMessage("Edited.")]);
+  const f = await fixture([turn(call("next", "edit", args)), fauxAssistantMessage("The edit did not execute; earlier effects remain uncertain.")]);
   let h = await f.open("start");
   try {
     const p = await pending(h);
@@ -212,7 +227,8 @@ test("native restart-limit diagnostic without Mira details blocks later executio
     expect(await h.decide(1, p.identity, true)).toBe("delivered");
     const r = await h.wait();
     expect(r.status).toBe("blocked");
-    expect(r.answer).toContain("uncertain");
+    expect(r.answer).toBe("The edit did not execute; earlier effects remain uncertain.");
+    expect(r.effectsUncertain).toBe(true);
     expect(r.evidence.toolExecutions).toHaveLength(0);
     expect(fs.readFileSync(path.join(root,"note.txt"),"utf8")).toBe(marker);
   } finally { await h.close(); f.finish(); }

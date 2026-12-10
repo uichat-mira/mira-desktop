@@ -301,7 +301,7 @@ test.each(["approve","deny","revoke","cancel"] as const)("same owned Child resto
 test("Child native restart-limit without afterTool marker blocks the whole parent run",async()=>{
   const f=await fixture(exposure(["edit","read"],["edit","read"]),[
     turn(call("parent","delegate_task",{goal:"Edit note.txt",acceptanceCriteria:["Exact edit"]})),
-    turn(call("later-parent","edit",editArgs)),fauxAssistantMessage("Do not claim success.")
+    turn(call("later-parent","edit",editArgs)),fauxAssistantMessage("Child effects are uncertain; no further edit was made.")
   ],[
     turn(call("edit-a","edit",editArgs)),fauxAssistantMessage("Interrupted.")
   ],"start");
@@ -318,7 +318,7 @@ test("Child native restart-limit without afterTool marker blocks the whole paren
     h=await f.open("resume");
     expect(await h.decide(1,p.identity,true)).toBe("delivered");
     const r=await h.wait();
-    expect(r.status).toBe("blocked");expect(r.answer).toContain("uncertain");
+    expect(r.status).toBe("blocked");expect(r.effectsUncertain).toBe(true);expect(r.answer).toBe("Child effects are uncertain; no further edit was made.");
     expect(fs.readFileSync(path.join(root,"note.txt"),"utf8")).toBe(marker);
     expect(r.evidence.toolExecutions).toHaveLength(0);
     expect(results(r.entries).some(m=>m.isError&&(m.details as {status?:string}|undefined)?.status==="uncertain")).toBe(true);
