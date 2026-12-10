@@ -87,7 +87,7 @@ P0/P1 表达本次技术调查建议的施工顺序，不是 GitHub Issue Field�
 1. 治理权归位：维护者已启动第一轮，并明确裁决 G01：审批随工具自身定义，Agent 治理不得额外推断；GitHub 当前不做兼容。G02 已获维护者施工授权并完成本地验证（见 0.8）；G03 已取消逐次全历史扫描及无副作用本地读取/原生发现的历史拦截；尚待明确未确认效果下其他副作用操作的资源级合同（见 0.9）。G01–G03 明确每个拦截的真实目的、必要性和原生替代；权限与副作用保护以现行消费者为准。
 2. 结果事实合同：G04 已修复通用序列化异常并验证真实 Chromium 与 Pi ToolResult（见 0.10）；G07 已收口本轮模型可见结果合同、删除无价值包装、明确 Terminal 工具自己的输出并修复错误投影边界（见 0.11–0.12）；Pi structuredOutput 的程序调用通道与全部工具结果事实合同仍待原生纵切。
 3. 真实工具可靠性：G05 已经维护者验收收口（见 0.13），File/Terminal/Browser/MCP 的环境、参数、反馈和可组合性；修复通用根因，保持各工具真实语义，不让模型为宿主错误兜底。
-4. 能力供给与认知成本：G06 已完成第一轮核心能力直接披露及重复检查削减（见 0.14）；基础工具可见性、按需披露、Schema 易用性、工具间资源标识一致；避免新增搜索/决策层。
+4. 能力供给与认知成本：G06 已经维护者验收收口（见 0.14）；基础工具可见性、按需披露、Schema 易用性、工具间资源标识一致；避免新增搜索/决策层。
 5. Pi 原生能力纵切：逐工具 replay/executionMode/callers，prepareArguments，structuredOutput、原生 Compaction、图片与工具输出限制、executeTool/Code Mode。每项先调查 1.8.0 能力与真实风险，后以最小改动接入；不是全部同时启用。
 6. 成果与生命周期：G08/G09，实际成果交付与预算等待边界，保持既有历史/跨端读取合同，单独验证失败/取消/超时/恢复。各阶段按必要依赖交叉验证，不以文档顺序强制模型行动。
 
@@ -172,7 +172,7 @@ Pi Durable 1.8.0 本机实际实现：Agent.tools 是已提供的模型工具，
 
 验证：将 core Profile 全体直接提供和真实 Pi 首次请求/用户选择非核心扩展仍原生 deferred 两项合同测试先行，旧实现 2 红；修改后定向 4 文件 41/41，完整联合回归 32 文件 312/312，含真实 Pi Main/Child（58 项 delegation）、原生搜索/撤销与审批恢复（17 项 approval-gate）、remote MCP 路由（20 项）、既有 G05/G07、真实 PTY 与 OpenAI-compatible 回环夹具。pnpm check 退出 0。联合回归仅测试命令设置回环 NO_PROXY/no_proxy；既有 capability-diagnostics 夹具 model_configs 缺表警告仍出现，不作为本轮已修复项。日志 `.test-artifact/tool-governance/g06-{red,green,regression,check}.log`。
 
-补充真实模型烟测（实施提交 `a818db16`，Mac，2026-12-10）：经现有配置解析器与原生 Durable Runtime 调用本机已配置的 `deepseek-v4.1-flash`，使用隔离测试库、合成工作区及随机标记，无真实用户对话或文件、无伪造模型响应。首次模型工具清单：tool_search、list、glob、grep、read、write、edit、move、delete、web_fetch、terminal。实际调用 glob → grep → read，全部成功，零次 tool_search；3 次模型请求，返回真实随机文件标记，原生结算 answered，耗时 13,671ms，进程退出 0。Pi usage：input 3,807、cacheRead 6,272、output 309、totalTokens 10,388；无可比旧版同任务基线，不宣称整体成本下降。证据 `.test-artifact/tool-governance/g06-real-smoke.log`、`.test-artifact/g06-real-xUw8Gn/receipt.json`。测试库仅复制已有加密模型配置，完成后已删除测试应用库及 WAL/SHM，保留合成证据；未修改真人配置或业务数据。此烟测证明真实模型与核心读取链，编辑及 Terminal 首次可见但未实际执行；真实扩展发现、Child、撤销及审批恢复仍以原联合运行时测试为证据，未重启 Electron 或做完整 UI 真人验收。第一轮提交及补充烟测待维护者验收。
+补充真实模型烟测（实施提交 `a818db16`，Mac，2026-12-10）：经现有配置解析器与原生 Durable Runtime 调用本机已配置的 `deepseek-v4.1-flash`，使用隔离测试库、合成工作区及随机标记，无真实用户对话或文件、无伪造模型响应。首次模型工具清单：tool_search、list、glob、grep、read、write、edit、move、delete、web_fetch、terminal。实际调用 glob → grep → read，全部成功，零次 tool_search；3 次模型请求，返回真实随机文件标记，原生结算 answered，耗时 13,671ms，进程退出 0。Pi usage：input 3,807、cacheRead 6,272、output 309、totalTokens 10,388；无可比旧版同任务基线，不宣称整体成本下降。证据 `.test-artifact/tool-governance/g06-real-smoke.log`、`.test-artifact/g06-real-xUw8Gn/receipt.json`。测试库仅复制已有加密模型配置，完成后已删除测试应用库及 WAL/SHM，保留合成证据；未修改真人配置或业务数据。此烟测证明真实模型与核心读取链，编辑及 Terminal 首次可见但未实际执行；真实扩展发现、Child、撤销及审批恢复仍以原联合运行时测试为证据，未重启 Electron 或做完整 UI 真人验收。维护者于 2026-12-10 明确裁决收口 G06，接受实现提交 `a818db16` 与烟测证据提交 `9cc1fb78`；不再补做旧版本同任务对照。未验证的实际编辑/Terminal 执行、完整 Electron UI 与真实模型扩展发现等证据边界如上保留，不冒充全链路产品验收。
 
 ## 1. 先说结论
 
