@@ -28,6 +28,7 @@ import {
   getHarnessEnvironmentSnapshot,
 } from "./environment.js";
 import {
+  HARNESS_LLM_RESULT_CHAR_LIMIT,
   projectHarnessResultForLlm,
   projectHarnessContentForLlm,
   projectHarnessTextOnlyContent,
@@ -66,23 +67,30 @@ export const executeHarnessInvocation = async (
     return record;
   }
 
+  // Keep the actual failure visible to text-only consumers, within the same
+  // result budget. Image-only failures must not look like successful images.
+  const errorPrefix = "toolOutcome=error\n";
+  const textBudget = HARNESS_LLM_RESULT_CHAR_LIMIT - (toolIsError ? errorPrefix.length : 0);
   const projected =
-    projectHarnessContentForLlm(modelContent) ??
-    projectHarnessResultForLlm(record.result) ??
+    projectHarnessContentForLlm(modelContent, textBudget) ??
+    projectHarnessResultForLlm(record.result, textBudget) ??
     (toolIsError
-      ? projectHarnessResultForLlm("Tool returned an error outcome without content.")
+      ? projectHarnessResultForLlm("Tool returned an error outcome without content.", textBudget)
       : undefined);
-  const llmContent =
-    projected && toolIsError
-      ? {
-          ...projected,
-          blocks: projected.blocks.map((block, index) =>
-            index === 0 && block.type === "text"
-              ? { ...block, text: `toolOutcome=error\n${block.text}` }
-              : block,
-          ),
-        }
-      : projected;
+  let llmContent = projected;
+  if (projected && toolIsError) {
+    const first = projected.blocks[0];
+    const text = first?.type === "text"
+      ? first.text
+      : "Tool returned an error outcome without text content.";
+    const errorText = errorPrefix + text;
+    llmContent = {
+      ...projected,
+      blocks: [{ type: "text", text: errorText }, ...(first?.type === "text" ? projected.blocks.slice(1) : projected.blocks)],
+      includedCharCount: errorText.length,
+      originalCharCount: Math.max(projected.originalCharCount, text.length) + errorPrefix.length,
+    };
+  }
   if (llmContent) {
     modelContentByInvocation.set(record, llmContent);
   }

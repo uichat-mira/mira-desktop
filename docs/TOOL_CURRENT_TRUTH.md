@@ -85,7 +85,7 @@ P0/P1 表达本次技术调查建议的施工顺序，不是 GitHub Issue Field�
 ### 0.5 施工路线（建议，尚未执行）
 
 1. 治理权归位：维护者已启动第一轮，并明确裁决 G01：审批随工具自身定义，Agent 治理不得额外推断；GitHub 当前不做兼容。G02 已获维护者施工授权并完成本地验证（见 0.8）；G03 已取消逐次全历史扫描及无副作用本地读取/原生发现的历史拦截；尚待明确未确认效果下其他副作用操作的资源级合同（见 0.9）。G01–G03 明确每个拦截的真实目的、必要性和原生替代；权限与副作用保护以现行消费者为准。
-2. 结果事实合同：G04 已修复通用序列化异常并验证真实 Chromium 与 Pi ToolResult（见 0.10）；G07 已收敛模型可见内容、删除无价值包装、明确 Terminal 工具自己的输出（见 0.11）；Pi structuredOutput 的程序调用通道与全部工具结果事实合同仍待原生纵切。
+2. 结果事实合同：G04 已修复通用序列化异常并验证真实 Chromium 与 Pi ToolResult（见 0.10）；G07 已收口本轮模型可见结果合同、删除无价值包装、明确 Terminal 工具自己的输出并修复错误投影边界（见 0.11–0.12）；Pi structuredOutput 的程序调用通道与全部工具结果事实合同仍待原生纵切。
 3. 真实工具可靠性：G05，File/Terminal/Browser/MCP 的环境、参数、反馈和可组合性；修复通用根因，保持各工具真实语义，不让模型为宿主错误兜底。
 4. 能力供给与认知成本：G06，基础工具可见性、按需披露、Schema 易用性、工具间资源标识一致；避免新增搜索/决策层。
 5. Pi 原生能力纵切：逐工具 replay/executionMode/callers，prepareArguments，structuredOutput、原生 Compaction、图片与工具输出限制、executeTool/Code Mode。每项先调查 1.8.0 能力与真实风险，后以最小改动接入；不是全部同时启用。
@@ -136,6 +136,14 @@ P0/P1 表达本次技术调查建议的施工顺序，不是 GitHub Issue Field�
 Terminal 自身提供模型 content 与真实 structuredContent：合流只给一次 output，分流保留 stdout/stderr，真实退出码、会话标识、续读 ID 和偏移位于正文前。模型可见页截断时，Schema 明确可用原 outputOffset 与较小 outputLimitBytes 重新读取；实际 PTY 执行、原始结构化回执、续读语义、权限与审批均未改。`toolOutcome=error` 仍有 Remote Gateway/普通聊天及 OpenAI-compatible 文本消费者（Pi 1.8.0 OpenAI wire 不额外发送 isError 字段），故保留真实错误标记，非无价值行政统计。当前普通注册仍仅允许 model 调用，Pi structuredOutputSchema 与嵌套调用待原生能力纵切；不虚构已实现程序调用通道，不另造结果协议。一般大型对象/双流同时超长时仍可能发生现有有损截断，后续按实际工具内容合同验证，不能声称所有输出无损或全部结果架构已收敛。
 
 证据：正常 JSON 可直接解析、原生模型无 Evidence 包装、文本预算三个红测失败，修复后通过；JSON 样式原始文本保真红测失败后通过。真实 Pi + faux provider 验证模型直接读取结果、原生 details 保留调用身份、应用 Evidence 保留真实结果、公开 Tool Activity 正常；真实 Remote Gateway + PTY 测试验证短输出合流只传一次，原始 stdout/stderr 仍存在，并在大于 24,000 字符的真实输出中保留退出码、续读 ID、outputOffset 和 nextOutputOffset，模型投影不超过 24,000 字符，真实进程退出/清理正常。最终 14 文件 186/186，pnpm check 退出 0。日志 `.test-artifact/tool-governance/g07-{red,green,string-red,string-terminal,final-regression,final-check}.log`。未使用真实外网模型、未全量测试/打包或重启真人现场，未改业务数据库；未量化真实任务 token 节省，不能把减少包装等同实际计费降低。G07 第一轮已落地，完整三通道与其余真实工具合同仍待后续验证。
+
+### 0.12 G07 收口复核（2026-12-10）
+
+基线 `f63df043`，原真人验收分支。复核确认直接文本、完整 JSON、图片、执行回执及 Terminal 续读身份保持分层。发现两个可复现的 Harness 结果合同缺口：仅图片的工具失败缺少文本错误标记；超长错误结果在投影完成后附加 `toolOutcome=error` 导致 24,018 字符，突破 24,000 字符上限。现将真实错误标记纳入投影预算，图片型失败明确提供文本错误事实，保留原图片通道及原始执行回执，更新文本诊断计数。未改变工具执行、权限、图片准入、恢复或 Terminal 续读语义。
+
+证据：新增两项红测均失败，修复后 invocation 定向 19/19；首轮联合回归 185/188，失败集中在 configured-model 的三个回环 HTTP 测试。DC 进程存在环境代理变量，仅对测试命令设置回环地址 NO_PROXY/no_proxy（不改产品或系统代理配置），独立模型连接测试 18/18，完整联合回归 14 文件 188/188（含真实 Remote Gateway + PTY、Pi 原生运行时、OpenAI-compatible HTTP 夹具及显式 SOCKS5 合同）；pnpm check 退出 0。日志 `.test-artifact/tool-governance/g07-close-{red,green,regression,check,model-loopback,final}.log`。
+
+本轮 G07 模型结果合同整改收口；执行事实仍由现有回执承担，模型收到必要任务信息与真实错误。Pi structuredOutput、程序调用、其余工具逐项合同与原生上下文治理仍由原路线后续纵切负责，不宣称已全部完成。未重启真人现场、未运行外网真实模型或完整 Electron 验收，未量化实际 token 变化。
 
 ## 1. 先说结论
 

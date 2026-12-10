@@ -124,6 +124,39 @@ describe("mcp invocations", () => {
     expect(getHarnessLlmContentText(record.llmContent)).toContain("toolOutcome=error");
   });
 
+  it.each([
+    { name: "image-only", content: [{ type: "image" as const, data: "BASE64_IMAGE_DATA", mimeType: "image/png" }] },
+    { name: "long", content: [{ type: "json" as const, json: { reason: "actual error", stdout: "x".repeat(20000), stderr: "y".repeat(20000) } }] },
+  ])("preserves the error outcome within the model text budget: $name", async ({ name, content }) => {
+    registerTool({
+      definition: {
+        id: "tool_result_error_boundary",
+        title: "Error boundary",
+        description: "returns an explicit error",
+        domain: "read",
+        source: "internal",
+        mode: "sync",
+        inputSchema: { type: "object" },
+        tags: ["test"],
+        capabilities: { sideEffect: "none", requiresApproval: false },
+      },
+      execute: () => ({ content, isError: true }),
+    });
+    const record = await executeHarnessInvocation({ toolId: "tool_result_error_boundary", args: {} });
+    const text = getHarnessLlmContentText(record.llmContent);
+    expect(record.status).toBe("completed");
+    expect(record.toolIsError).toBe(true);
+    expect(record.evidence?.status).toBe("failed");
+    expect(text).toMatch(/^toolOutcome=error/);
+    expect(text.length).toBeLessThanOrEqual(24000);
+    expect(record.llmContent?.includedCharCount).toBe(text.length);
+    expect(text).not.toContain("BASE64_IMAGE_DATA");
+    if (name === "long") {
+      expect(text).toContain("actual error");
+      expect(text).toContain("truncated");
+    }
+  });
+
   it("records result, artifact and events", async () => {
     const tool: ToolImplementation = {
       definition: {
