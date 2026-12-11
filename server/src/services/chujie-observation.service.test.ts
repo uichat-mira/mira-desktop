@@ -170,17 +170,17 @@ describe("local Chujie authority and Harness", () => {
       expect((await executeHarnessInvocation({toolId:"chujie_look",args:{mode:"page",tabId:"target"},userId:7,threadId:"thread-a"})).status).toBe("completed");
     },channel);
   });
-  it("does not disclose or dispatch retired snapshot and element actions",async()=>{
+  it("restores snapshot but does not disclose or dispatch retired element actions",async()=>{
     const channel=transport();
     registerTool(chujieActTool,{resolveReadiness:resolveChujieReadiness});
     registerTool(chujieLookTool,{resolveReadiness:resolveChujieReadiness});
     await withLocalChujieAuthority(scope,async()=>{
       const count=channel.send.mock.calls.length;
-      expect(await observeChujie(context(),"snapshot","target")).toMatchObject({outcome:"rejected",reason:"snapshot_unavailable"});
+      expect(await observeChujie(context(),"snapshot","target")).toMatchObject({text:"observed fixture"});
       expect(await interactChujie(context(),"target",{kind:"click",ref:"10000000-0000-4000-8000-000000000001:1"})).toMatchObject({outcome:"rejected",reason:"element_action_unavailable"});
-      await expect(executeHarnessInvocation({toolId:"chujie_look",args:{mode:"snapshot",tabId:"target"},userId:7,threadId:"thread-a"})).rejects.toThrow();
+      expect((await executeHarnessInvocation({toolId:"chujie_look",args:{mode:"snapshot",tabId:"target"},userId:7,threadId:"thread-a"})).status).toBe("completed");
       await expect(executeHarnessInvocation({toolId:"chujie_act",args:{tabId:"target",action:{kind:"click",ref:"10000000-0000-4000-8000-000000000001:1"}},userId:7,threadId:"thread-a"})).rejects.toThrow();
-      expect(channel.send.mock.calls).toHaveLength(count);
+      expect(channel.send.mock.calls).toHaveLength(count+2);
     },channel);
   });
   it("discloses and executes through Harness, with images confined to model content", async () => {

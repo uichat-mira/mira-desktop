@@ -845,7 +845,7 @@ test("settings maintenance works with no live tab and isolates native sessions",
   } finally {host.dispose();}
 });
 
-test("retired snapshot and element actions cannot dispatch page script or native input", async () => {
+test("retired element actions cannot dispatch page script or native input", async () => {
   const {host,latestView}=createHarness();
   try {
     const {lease}=host.acquire(ownerA);
@@ -853,9 +853,33 @@ test("retired snapshot and element actions cannot dispatch page script or native
     await host.setControl(lease,"ai");
     const contents=latestView().webContents;
     contents.executeJavaScriptInIsolatedWorld=()=>{assert.fail("Retired DOM implementation must never run");};
-    assert.deepEqual(await host.observe(lease,"snapshot"),{outcome:"rejected",reason:"snapshot_unavailable"});
     for (const action of [{kind:"click",ref:ownerA+":1"},{kind:"fill",ref:ownerA+":1",value:"test"},{kind:"scroll",snapshotId:ownerA,x:0,y:100}]) {
       assert.deepEqual(await host.interact(lease,action),{outcome:"rejected",reason:"element_action_unavailable"});
     }
+  } finally {host.dispose();}
+});
+
+test("navigation returns on DOM readiness and observation does not wait for a slow resource",async()=>{
+  const {host,latestView}=createHarness();
+  try {
+    const {lease}=host.acquire(ownerA);
+    await host.setControl(lease,"ai");
+    const contents=latestView().webContents;
+    let finish;
+    contents.loadURL=url=>{
+      contents.url=url;
+      contents.loading=true;
+      contents.emit("did-start-navigation",{isMainFrame:true,isSameDocument:false});
+      contents.emit("did-navigate");
+      return new Promise(resolve=>{finish=()=>{contents.loading=false;resolve();};});
+    };
+    const nav=host.interact(lease,{kind:"navigate",url:"https://example.com/slow"});
+    contents.emit("dom-ready");
+    const result=await nav;
+    assert.equal(result.outcome,"dispatched");
+    assert.equal(result.loading,true);
+    contents.executeJavaScriptInIsolatedWorld=async()=>({selection:"early text"});
+    assert.equal((await host.observe(lease,"page")).selection,"early text");
+    finish();
   } finally {host.dispose();}
 });

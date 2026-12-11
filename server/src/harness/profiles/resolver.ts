@@ -128,12 +128,12 @@ const INTERNAL_PROFILE_BLUEPRINTS: Array<{
   {
     id: "chujie_native",
     title: "Chujie Browser",
-    description: "List, inspect metadata, capture screenshots and navigate native Chujie Browser tabs in the current local task. Semantic snapshots and element actions are temporarily unavailable during native DevTools replacement.",
+    description: "List, read native accessibility snapshots, capture screenshots and navigate native Chujie Browser tabs in the current local task. Element actions are temporarily unavailable.",
     domain: "browser_action",
-    tags: ["chujie", "browser", "current-page", "existing-tab", "screenshot", "navigate", "触界", "当前网页", "观察", "截图"],
+    tags: ["chujie", "browser", "current-page", "existing-tab", "snapshot", "screenshot", "navigate", "触界", "当前网页", "观察", "截图"],
     preferredToolId: "chujie_look",
     supportingToolIds: ["chujie_look", "chujie_act"],
-    workbench: { label: "触界浏览器", description: "当前任务的内置浏览器导航、页面信息与截图；元素操作重构中。", order: 55, icon: "globe" },
+    workbench: { label: "触界浏览器", description: "当前任务的内置浏览器导航、语义观察与截图；元素操作重构中。", order: 55, icon: "globe" },
   },
   {
     id: "browser_attached",

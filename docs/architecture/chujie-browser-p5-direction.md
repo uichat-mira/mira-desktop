@@ -139,3 +139,12 @@ Codex Desktop 已安装版本 26.1204.51411，@oai/browser-desktop 0.1.1；其�
 - Harness 暂只披露 tabs/page/screenshot 和 navigate，旧 snapshot/元素操作拒绝且不发送 IPC；原本依赖快照的测试语义移至待恢复能力，权限/撤销/原生派发 drain 单测改用仍有效的页面读取及导航验证同一边界。原真实交互 smoke 不降级、不删除。
 - Mac 定向 Native Host / IPC / shell staging 27/27，Server Chujie authority / Pi approval 27/27，Server typecheck 退出 0；日志 `.test-artifact/chujie-audit/retirement-{native,server,typecheck}.log`。
 - 实际执行 `pnpm smoke:browser-host:electron --profile-login-only` 失败（`browser-session-login.smoke.cjs:34` 旧 snapshot viewport 不可用，未到登录动作）。日志 `retirement-profile.log`。这证明现有真实任务验收尚未满足，不能据此宣称新版本的登录态已验证。历史 smoke 原样保留；完整 `pnpm check` 和产品验收留待替代能力恢复，禁止合并该中间态。
+
+### C01 原生观察与导航（2026-12-11，督工分支）
+
+- 实施范围：现有 BrowserHost / browser-observe / Harness 披露与定向测试。单次只读事务独占该 WebContents 的 debugger，结束、取消、交接、关闭或崩溃时释放；不抢占已附加的外部 DevTools。以 Target iframe-only autoAttach、Page.getFrameTree、Accessibility.getFullAXTree 获取原生语义，按 frame/session/loader 比较观察前后的身份；OOPIF 切换时只重读一次原生拓扑，仍不稳定则真实失败。主文档可读不意味着子 frame 已就绪，空 frame 明确标记；输出只投影 AX 名称、角色与文字，不输出原始值、DOM 属性、可编辑子树或原生 ID。
+- 截图使用 Page.captureScreenshot（原生 surface），保持 JPEG image block 合同；导航继续使用现有受限 loadURL，等 dom-ready 或原生完整加载实际完成，不等所有慢资源，也删除额外 3.5s settling 轮询。原始 native loadURL 仍跟踪以保护交接；新导航尚可能受前次在途 loadURL 限制，后续 C02/C03 再收敛。原生观察错误返回 detail，未知导航副作用与 Pi 原有 uncertain 合同保持。
+- 技术取舍：C01 AX 已足够证明读网页，不为实现计划里的 DOMSnapshot 另造结构投影；DOMSnapshot、可操作 ref 生命周期及命中检查在 C02 需要时接入。frame 编号仅为展示，不是操作授权。click/fill/scroll 仍不披露，旧交互 smoke 原样保留，不属于本次可验收范围。未引入新依赖、通用 CDP 服务或开放调试端口。
+- Mac Electron 真实 fixture：最终 `pnpm smoke:browser-host:electron --native-observe-only` 退出 0，导航 1601ms、主文档 AX 1739ms、跨站 OOPIF + 同源 iframe + Shadow DOM 2177ms、隐藏截图 2288ms、完整加载 8536ms；截图像素非空，敏感输入/textarea/password/contenteditable/hidden 夹具未进入快照。交接进行中的原生观察不返回，连接释放；外部 debugger 不被抢占。首次实验曾遇 frame ownership 移动及未就绪子 frame，现分别验证拓扑重读和显式空 frame。
+- 真实 Google News：使用相同生产 BrowserHost、隔离 profile、未显示窗口，导航 3379ms、AX 3458ms 返回 8210 字符，含新闻标题/来源，未抢焦点。不是实时 Pi 模型任务完成的证据。真实 Electron → preload → Node child IPC → Harness 四模式通过（`--harness-observe-only`）；Native Host/IPC/staging 28/28、Server Chujie/Pi approval 27/27、Server typecheck 退出 0。日志位于 `.test-artifact/chujie-audit/c01-{smoke-final,harness,google-news,native-tests,server,typecheck}.log`。
+- 尚未满足：真实模型 Google News 回合（隔离 RESEARCH 环境变量缺失，不读取生产凭据）、原生元素交互、人机输入隔离、跨平台和全量验收。C01 仅提交督工候选；C02/C03 后恢复历史真实登录/交互 smoke 与完整 pnpm check。未经维护者确认不合并 dev。

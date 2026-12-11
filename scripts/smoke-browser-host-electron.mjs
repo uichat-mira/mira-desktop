@@ -13,6 +13,8 @@ const interactOnly = args.has("--interact-only");
 const durableOnly = args.has("--durable-only");
 const durableVisionOnly = args.has("--durable-vision-only");
 const profileLoginOnly = args.has("--profile-login-only");
+const nativeObserveOnly = args.has("--native-observe-only");
+const harnessObserveOnly = args.has("--harness-observe-only");
 const supportedCiRuntime = process.env.CI === "true" && process.platform === "win32";
 
 if (ciIfSupported && !supportedCiRuntime) {
@@ -89,10 +91,13 @@ function run(file, phase = "") {
 }
 
 try {
-  if(durableVisionOnly){await run("browser-observation.smoke.cjs","durable-vision");}
+  if(nativeObserveOnly){await run("browser-native-observe.smoke.cjs");}
+  else if(harnessObserveOnly){await run("browser-observation.smoke.cjs");}
+  else if(durableVisionOnly){await run("browser-observation.smoke.cjs","durable-vision");}
   else if(durableOnly){await run("browser-observation.smoke.cjs","durable");}
   else {
   if (!interactOnly && !profileLoginOnly) {
+    await run("browser-native-observe.smoke.cjs");
     await run("browser-host.smoke.cjs");
     await run("browser-observation.smoke.cjs");
     await run("browser-profile.smoke.cjs", "seed");

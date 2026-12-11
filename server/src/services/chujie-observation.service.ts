@@ -148,7 +148,6 @@ export async function observeChujie(context: ToolInvocationContext, mode: Mode, 
   if (!scope || scope.userId !== context.userId || scope.threadId !== context.threadId) {
     throw new Error("Native Chujie requires the authorized local Agent Thread");
   }
-  if (mode === "snapshot") return {outcome:"rejected",reason:"snapshot_unavailable"};
   return request(scope, mode, tabId, context.signal);
 }
 

@@ -1,7 +1,7 @@
 "use strict";
 
 const { randomUUID: defaultRandomUUID } = require("node:crypto");
-const { observePageSelection, captureContents, withObservationDeadline } = require("./browser-observe.cjs");
+const { observePageSelection, snapshotContents, captureContents, withObservationDeadline } = require("./browser-observe.cjs");
 
 // Validate old wire shapes only to reject retired element actions before dispatch.
 const REF = /^[0-9a-f-]{36}:[1-9][0-9]{0,2}$/i;
@@ -214,7 +214,7 @@ function createDesktopBrowserHost({
   const installWebContentsPolicy = (record) => {
     const contents = record.view.webContents;
 
-    // These are native user events, not the fixed isolated-world AI actions.
+    // C01 retains the native input guard; C02 must reconcile native AI input.
     const guardInput = event => { if (record.control !== "human") event.preventDefault(); };
     contents.on("before-input-event",guardInput);
     contents.on("before-mouse-event",guardInput);
@@ -248,7 +248,10 @@ function createDesktopBrowserHost({
     });
 
     contents.on("did-start-navigation", (details) => {
-      if (details.isMainFrame) invalidateObservation(record);
+      if (details.isMainFrame) {
+        invalidateObservation(record);
+        if (!details.isSameDocument) record.documentReady = false;
+      }
     });
     contents.on("did-start-loading", () => {
       invalidateObservation(record);
@@ -265,6 +268,7 @@ function createDesktopBrowserHost({
     };
     contents.on("did-navigate", publishSuccessfulNavigation);
     contents.on("did-navigate-in-page", publishSuccessfulNavigation);
+    contents.on("dom-ready", () => { record.documentReady = true; });
     contents.on("did-stop-loading", () => emitState(record));
     contents.on("page-title-updated", () => emitState(record));
 
@@ -289,6 +293,7 @@ function createDesktopBrowserHost({
 
     contents.on("render-process-gone", () => {
       invalidateObservation(record);
+      record.closeDebugger?.();
       record.crashed = true;
       record.error = {
         code: "renderer-gone",
@@ -379,6 +384,8 @@ function createDesktopBrowserHost({
       crashed: false,
       released: false,
       navigationRevision: 0,
+      documentReady: false,
+      closeDebugger: null,
       interacting: false,
       control: "human",
       controlRevision: 0,
@@ -414,7 +421,7 @@ function createDesktopBrowserHost({
 
     let detachError;
     try {
-      detach(record);
+      try { record.closeDebugger?.(); } finally { detach(record); }
     } catch (error) {
       detachError = error;
       record.parentView = null;
@@ -435,6 +442,7 @@ function createDesktopBrowserHost({
     if (!approved) throw new Error("Browser navigation target is not allowed");
 
     record.error = undefined;
+    record.documentReady = false;
     invalidateObservation(record);
     return record.view.webContents.loadURL(approved);
   };
@@ -564,6 +572,7 @@ function createDesktopBrowserHost({
     }
     // Close the AI gate synchronously, before waiting on any old dispatch.
     record.control = "handoff";
+    record.closeDebugger?.();
     emitState(record);
     const drain = async () => {
       await record.actionDone;
@@ -587,7 +596,7 @@ function createDesktopBrowserHost({
     const contents = record.view.webContents;
     const url = parseBrowserUrl(contents.getURL(), getApplicationUrl());
     if (record.control !== "ai") throw new Error("Browser is under human control");
-    if (!url || record.crashed || record.error || record.interacting || record.nativeMutation || contents.isLoading()) {
+    if (!url || record.crashed || record.error || record.interacting || (!record.documentReady && (contents.isLoading() || record.nativeMutation))) {
       throw new Error("Browser page is not ready for observation");
     }
     return { record, contents, url, revision: record.navigationRevision };
@@ -598,7 +607,7 @@ function createDesktopBrowserHost({
     const current = requireRecord(lease);
     if (current !== observed.record ||
         current.control !== "ai" || current.navigationRevision !== observed.revision ||
-        current.crashed || current.error || observed.contents.isLoading() ||
+        current.crashed || current.error || (!current.documentReady && (observed.contents.isLoading() || current.nativeMutation)) ||
         observed.contents.getURL() !== observed.url) {
       throw new Error("Browser observation target changed");
     }
@@ -609,12 +618,17 @@ function createDesktopBrowserHost({
     if (signal?.aborted) throw new Error("Browser observation cancelled");
     const observed = beginObservation(lease);
     const { record, contents, url } = observed;
-    if (mode === "snapshot") return { outcome:"rejected", reason:"snapshot_unavailable" };
-    const payload = mode === "screenshot"
-      ? await captureContents(contents, record.bounds, signal)
-      : await observePageSelection(contents, signal);
-    assertObservationCurrent(lease, observed, signal);
-    return { url, title: contents.getTitle().slice(0, 512), ...payload };
+    try {
+      const payload = mode === "screenshot"
+        ? await captureContents(record, signal)
+        : mode === "snapshot" ? await snapshotContents(record,signal)
+        : await observePageSelection(contents, signal);
+      assertObservationCurrent(lease, observed, signal);
+      return { url, title: contents.getTitle().slice(0, 512), ...payload };
+    } catch (error) {
+      assertObservationCurrent(lease, observed, signal);
+      return {outcome:"rejected",reason:"native_observation_failed",detail:String(error?.message ?? error).slice(0,300)};
+    }
   };
 
   // One mutation per lease at a time; element actions are not available until
@@ -635,26 +649,28 @@ function createDesktopBrowserHost({
     invalidateObservation(record);
     try {
       if (signal?.aborted) return {outcome:"rejected",reason:"cancelled_before_dispatch"};
-      const pending = startNavigation(lease,action.url);
-      trackMutation(record,pending);
-      await withObservationDeadline(pending,signal);
+      // loadURL settles at full load. DOM readiness is enough to read;
+      // keep tracking the raw native navigation for safe handoff.
+      let ready;
+      const domReady = new Promise(resolve => {ready = resolve;});
+      contents.once("dom-ready",ready);
+      try {
+        const pending = startNavigation(lease,action.url);
+        trackMutation(record,pending);
+        await withObservationDeadline(Promise.race([pending,domReady]),signal);
+      } finally {contents.removeListener("dom-ready",ready);}
       const result = {outcome:"dispatched"};
-      const deadline = Date.now() + 3500;
-      await new Promise(resolve => setTimeout(resolve,100));
-      while (contents.isLoading() && Date.now() < deadline && !signal?.aborted) {
-        await new Promise(resolve => setTimeout(resolve,50));
-      }
       if (record.control !== "ai") return {outcome:"uncertain",reason:"handoff_after_dispatch",control:record.control};
-      if (signal?.aborted || requireRecord(lease) !== record || record.crashed || record.error || contents.isLoading()) {
+      if (signal?.aborted || requireRecord(lease) !== record || record.crashed || record.error || (!record.documentReady && contents.isLoading())) {
         return {outcome:"uncertain",reason:"action_dispatched_target_not_ready"};
       }
       const url = parseBrowserUrl(contents.getURL(),getApplicationUrl());
       if (!url) return {outcome:"uncertain",reason:"action_dispatched_target_not_ready"};
-      return {...result,action:action.kind,url,title:contents.getTitle().slice(0,512),observeAgain:true};
-    } catch {
+      return {...result,action:action.kind,url,title:contents.getTitle().slice(0,512),loading:contents.isLoading(),observeAgain:true};
+    } catch (error) {
       // IPC cancellation cannot undo a previously dispatched DOM/network
       // mutation. Never advertise failure as proof that no effect occurred.
-      return {outcome:"uncertain",reason:"action_may_have_taken_effect_observe_before_retry"};
+      return {outcome:"uncertain",reason:"action_may_have_taken_effect_observe_before_retry",detail:String(error?.message ?? error).slice(0,300)};
     } finally { record.interacting = false; record.actionDone = null; finishAction(); }
   };
 
