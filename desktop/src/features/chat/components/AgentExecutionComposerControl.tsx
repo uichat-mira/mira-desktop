@@ -4,7 +4,7 @@ import { useTranslation } from "react-i18next";
 import DropdownMenu from "@/shared/ui/DropdownMenu";
 import { AGENT_EXECUTION_SETTINGS_UPDATED, agentExecutionStrengths, getAgentExecutionSettings, isAgentExecutionStrength, type AgentExecutionStrength } from "@/shared/api/agentExecution";
 
-type Control = { enabled: boolean; disabled: boolean; value: AgentExecutionStrength | null; onSelect: (value: AgentExecutionStrength | null) => void };
+type Control = { enabled: boolean; disabled: boolean; value: AgentExecutionStrength | null; modelName?: string; onSelect: (value: AgentExecutionStrength | null) => void };
 export const AgentExecutionComposerContext = createContext<Control | null>(null);
 
 export function AgentExecutionComposerControl() {
@@ -31,12 +31,19 @@ export function AgentExecutionComposerControl() {
   if (!control?.enabled) return null;
   const effective = control.value ?? defaultStrength;
   const label = effective ? t("settings.agentExecution."+effective) : t("settings.agentExecution.inherit");
-  return <DropdownMenu side="top" trigger={<button type="button" disabled={control.disabled}
-    className="inline-flex h-8 items-center gap-1 rounded-full border border-border/70 bg-surface-primary/90 px-2.5 text-xs text-text-secondary disabled:opacity-50"
-    aria-label={t("settings.agentExecution.threadStrength")} title={t("settings.agentExecution.threadStrength")}>
-    {label}{!control.value && effective ? " · "+t("settings.agentExecution.inherit") : ""}<ChevronDown className="h-3 w-3" />
+  const strengthTitle = t("settings.agentExecution.threadStrength");
+  const modelTitle = t("settings.model.config.llm.title");
+  return <DropdownMenu side="top" align="end" trigger={<button type="button" disabled={control.disabled}
+    className="inline-flex h-8 min-w-0 max-w-full items-center gap-1.5 rounded-ui-control px-2 text-xs text-text-secondary hover:bg-surface-secondary focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/20 disabled:opacity-50"
+    aria-label={strengthTitle} title={[control.modelName, strengthTitle + " · " + label].filter(Boolean).join(" · ")}>
+    {control.modelName && <span className="max-w-[12rem] truncate text-text-primary">{control.modelName}</span>}
+    <span className="shrink-0">{label}{!control.value && effective ? " · "+t("settings.agentExecution.inherit") : ""}</span>
+    <ChevronDown className="h-3 w-3 shrink-0" />
   </button>} items={[
-    {id:"inherit",label:t("settings.agentExecution.inherit")+(defaultStrength ? " · "+t("settings.agentExecution."+defaultStrength) : ""),checked:control.value===null},
-    ...agentExecutionStrengths.map(id=>({id,label:t("settings.agentExecution."+id),checked:control.value===id})),
+    ...(control.modelName ? [{id:"current-model",label:modelTitle,trailingText:control.modelName,disabled:true}] : []),
+    {id:"strength",label:strengthTitle+" · "+label,children:[
+      {id:"inherit",label:t("settings.agentExecution.inherit")+(defaultStrength ? " · "+t("settings.agentExecution."+defaultStrength) : ""),checked:control.value===null},
+      ...agentExecutionStrengths.map(id=>({id,label:t("settings.agentExecution."+id),checked:control.value===id})),
+    ]},
   ]} onSelect={item=>{ if(item.id==="inherit")control.onSelect(null);else if(isAgentExecutionStrength(item.id))control.onSelect(item.id); }} />;
 }

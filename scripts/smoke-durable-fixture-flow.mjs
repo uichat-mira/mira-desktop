@@ -110,6 +110,7 @@ export async function smokeDurableFixture({electronApp,page,backendOrigin,worksp
       await select(title);
       await wait(async()=>/High|高/.test(await strength.textContent()));
       await strength.click();
+      await page.getByRole("menuitem",{name:/^(Execution strength|执行强度) ·/}).click();
       await page.getByRole("menuitem",{name:/^(Low|低)$/}).click();
       await wait(async()=> (await detail()).agentExecutionStrength==="low");
       await select(otherTitle);
@@ -117,12 +118,14 @@ export async function smokeDurableFixture({electronApp,page,backendOrigin,worksp
       assert.equal((await api("/threads/"+other.id)).agentExecutionStrength,null);
       await select(title);
       await strength.click();
+      await page.getByRole("menuitem",{name:/^(Execution strength|执行强度) ·/}).click();
       await page.getByRole("menuitem",{name:/^(Default|默认) · (High|高)$/}).click();
       await wait(async()=> (await detail()).agentExecutionStrength===null);
       await page.getByRole("button",{name:/新建对话|New conversation|New chat/i}).first().click();
       await wait(async()=>/High|高/.test(await strength.textContent()));
       const before=await api("/threads");
       await strength.click();
+      await page.getByRole("menuitem",{name:/^(Execution strength|执行强度) ·/}).click();
       await page.getByRole("menuitem",{name:/^(Low|低)$/}).click();
       await wait(async()=>/Low|低/.test(await strength.textContent()));
       assert.equal((await api("/threads")).length,before.length,"Draft selection created a thread");

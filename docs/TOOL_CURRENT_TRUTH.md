@@ -412,6 +412,8 @@ Acceptance：三档、继承和重置真实持久化，跨线程/账号隔离，
 - **验证证据：** 最终 server 12 文件 217/217，覆盖 A/B/C 原生预算、审批与恢复、文件、正式 local/paired/Cloud 模型路由，以及 D 新真实 HTTP 账号隔离、默认/override/null、非法值、无权限、历史数字保留、旧线程表升级/二次启动、冻结值不受后续账号/线程修改影响。Desktop 7 文件 82/82，包含设置导航、welcome draft 首发输入/reset、真实菜单选择、保存期间发送阻断、失败保留原值；pnpm check 退出 0。独立 macOS Electron 纵切 --agent-strength 退出0（23.94s）：通过实际 UI 设置全局 high、线程 low、切其他线程显示继承 high、重置继承、Welcome 选 low 不创建空线程、首次发送实际完成；从隔离 SQLite 精确验证已冻结 100/150/5、仅1次聊天 POST。首次纵切仅最后断言错误（公共 Run API 不暴露内部 runtimeInput），改为只读隔离测试库核验，没有扩张产品 API。日志 .test-artifact/tool-governance/g09d-{server-types,regression-first,new-server,ui,check,electron,electron-2,regression-final}.log，截图 .test-artifact/g09d-strength-87adbd4d.png。
 - **边界：** 未以外部实际付费模型跑至档位临界值，未做 Windows/打包或真人视觉验收；旧共享额度没有等价迁移决策，不自动处理旧活跃 Run。G09-A/H/B/C/D 均有实施证据，G09 尚未获维护者整体验收/收卡授权；SMOKE-01~06 仍保留，未改其它卡、未重启真人现场、未推送、未合并、未发布。
 
+**Composer 交互补充（2026-12-11，真人审查，基线 4eef18cd）：** 根据维护者提供的 DSH 四张对比截图，Agent 开关及能力入口留在左侧，ComposerTools 移至发送键左侧；显示 RoleModelConfigProvider 当前已配置全局主模型名称与有效执行强度，复用 DropdownMenu 二级菜单展示只读模型和可选默认/低/中/高。现阶段不提供线程模型切换、reasoning effort 或团队协作的虚假配置；执行强度仍为 G09-D 的请求预算档位，原有保存、继承、冻结与运行期间保护不变。Desktop 联合回归 36/36、typecheck 通过；隔离 Mac Electron --agent-strength 实际 UI 流程通过，验证全局 high、线程 low、继承重置、Welcome 首发冻结 100/150/5、仅一次聊天 POST。首次 jsdom 鼠标选择二级菜单未触发，改用实际键盘交互复核；真实 Electron 鼠标纵切通过。尚未获维护者本次视觉验收。日志 .test-artifact/tool-governance/effort-composer-{tests,tests-2,types,electron}.log。
+
 ### 0.28 G09 功能验收与收卡（2026-12-11）
 
 **维护者最终裁决：功能验收通过，产品未知，收卡。** 本裁决覆盖 G09-A/H/B/C/D，更新此前待验收状态，不等于产品验收、最终额度确认或发布授权。验收基线 71bcfed8948c28715bf53c61c013afac2e74051c（已推送 Organization 同名 feature 分支）。实施者自验收后由维护者明确裁决，非独立审查。

@@ -336,7 +336,7 @@ UChat 提供：
 
 - message content；
 - message actions；
-- ComposerTools；
+- ComposerTools（发送按钮左侧的应用扩展控件；能力与 Agent 开关仍在左侧）；
 - optional composer suggestion；
 - optional editor replacement。
 

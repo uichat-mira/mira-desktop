@@ -1,6 +1,5 @@
 "use client";
 
-import type { ComponentType } from "react";
 import { Bot } from "lucide-react";
 import { useTranslation } from "react-i18next";
 
@@ -89,10 +88,8 @@ export function resolveUChatAgentSubmission({
 
 export function UChatAgentComposerTools({
   controller,
-  Extension,
 }: {
   controller?: UChatAgentUIController;
-  Extension?: ComponentType;
 }) {
   return (
     <>
@@ -103,7 +100,6 @@ export function UChatAgentComposerTools({
           onToggle={controller.onToggle}
         />
       ) : null}
-      {Extension ? <Extension /> : null}
     </>
   );
 }

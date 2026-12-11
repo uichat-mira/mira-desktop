@@ -739,12 +739,8 @@ export function UChatThreadView({
                             agentSubmission.disabledReason
                           }
                           submitLabel={t("chat.thread.actions.send")}
-                          composerTools={
-                            <UChatAgentComposerTools
-                              controller={agent}
-                              Extension={slots?.ComposerTools}
-                            />
-                          }
+                          composerTools={<UChatAgentComposerTools controller={agent} />}
+                          composerEndTools={slots?.ComposerTools ? <slots.ComposerTools /> : null}
                           onComposerAction={onComposerAction}
                           onRemoveThreadContextTag={onRemoveThreadContextTag}
                           onSubmit={() => {
@@ -1347,6 +1343,7 @@ function UChatComposerActions({
   submitDisabledReason,
   submitLabel,
   composerTools,
+  composerEndTools,
   onComposerAction,
   onRemoveThreadContextTag,
   onSubmit,
@@ -1364,6 +1361,7 @@ function UChatComposerActions({
     tag: ChatThreadContextTag,
   ) => void | Promise<void>;
   composerTools?: React.ReactNode;
+  composerEndTools?: React.ReactNode;
   onSubmit: () => void | Promise<void>;
   onCancelSend?: () => void | Promise<void>;
   onComposerAttachmentsChange: (files: File[]) => void;
@@ -1509,7 +1507,8 @@ function UChatComposerActions({
         />
       </div>
 
-      <div className="flex flex-wrap items-center gap-2.5">
+      <div className="flex min-w-0 max-w-full items-center gap-2.5">
+        {composerEndTools}
         <Tooltip
           text={!isRunning ? submitDisabledReason ?? "" : ""}
           placement="top"
@@ -1525,7 +1524,7 @@ function UChatComposerActions({
 
               void onSubmit();
             }}
-            className="inline-flex h-8 w-8 items-center justify-center rounded-full bg-ink text-text-inverted transition-all duration-150 hover:scale-[1.02] hover:bg-ink/90 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/20 focus-visible:ring-offset-2 focus-visible:ring-offset-surface-primary disabled:cursor-not-allowed disabled:opacity-50"
+            className="inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-full bg-ink text-text-inverted transition-all duration-150 hover:scale-[1.02] hover:bg-ink/90 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/20 focus-visible:ring-offset-2 focus-visible:ring-offset-surface-primary disabled:cursor-not-allowed disabled:opacity-50"
             aria-label={primaryActionLabel}
             title={primaryActionLabel}
           >

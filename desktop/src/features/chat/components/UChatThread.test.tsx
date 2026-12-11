@@ -218,8 +218,17 @@ describe("UChatThread", () => {
     await act(async () => {render(<UChatThread />, {wrapper:WorkbenchFixture});});
     const trigger=screen.getByRole("button",{name:"Execution strength"});
     await waitFor(()=>assert.match(trigger.textContent??"",/Medium/));
+    assert.match(trigger.textContent??"",/gpt-test/);
+    const send=screen.getByRole("button",{name:i18n.t("chat.thread.actions.send")});
+    assert.equal(trigger.parentElement,send.parentElement);
+
     await user.click(trigger);
-    await user.click(await screen.findByRole("menuitem",{name:"High"}));
+    const submenu = await screen.findByRole("menuitem",{name:/^Execution strength ·/});
+    submenu.focus();
+    await user.keyboard("{ArrowRight}");
+    const high = await screen.findByRole("menuitem",{name:"High"});
+    high.focus();
+    await user.keyboard("{Enter}");
     assert.deepEqual(setDraftStrengthMock.mock.calls, [["high"]]);
     assert.equal(updateThreadRuntimeMock.mock.calls.length,0);
     strengthSettingsMock.mockResolvedValue({strength:"low"});
@@ -236,7 +245,12 @@ describe("UChatThread", () => {
     const trigger=screen.getByRole("button",{name:"Execution strength"});
     assert.match(trigger.textContent??"",/Low/);
     await user.click(trigger);
-    await user.click(await screen.findByRole("menuitem",{name:"High"}));
+    const submenu = await screen.findByRole("menuitem",{name:/^Execution strength ·/});
+    submenu.focus();
+    await user.keyboard("{ArrowRight}");
+    const high = await screen.findByRole("menuitem",{name:"High"});
+    high.focus();
+    await user.keyboard("{Enter}");
     assert.deepEqual(updateThreadRuntimeMock.mock.calls[0],["strength-thread",{metadata:{agentExecutionStrength:"high"}}]);
     assert.equal(trigger.hasAttribute("disabled"),true);
     const send=screen.getByRole("button",{name:i18n.t("chat.thread.actions.send")});
@@ -253,7 +267,12 @@ describe("UChatThread", () => {
     await act(async()=>{render(<UChatThread/>,{wrapper:WorkbenchFixture});});
     const trigger=screen.getByRole("button",{name:"Execution strength"});
     await user.click(trigger);
-    await user.click(await screen.findByRole("menuitem",{name:"High"}));
+    const submenu = await screen.findByRole("menuitem",{name:/^Execution strength ·/});
+    submenu.focus();
+    await user.keyboard("{ArrowRight}");
+    const high = await screen.findByRole("menuitem",{name:"High"});
+    high.focus();
+    await user.keyboard("{Enter}");
     await waitFor(()=>assert.deepEqual(messageErrorMock.mock.calls,[["Save denied"]]));
     assert.match(trigger.textContent??"",/Low/);
   });

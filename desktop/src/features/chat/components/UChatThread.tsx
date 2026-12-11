@@ -97,7 +97,7 @@ export default function UChatThread() {
           status?: "waiting_approval" | "blocked" | "completed" | "failed";
         })
       : null;
-  const { hasDefaultEmbedding, hasDefaultLlm } =
+  const { hasDefaultEmbedding, hasDefaultLlm, configMap } =
     useRoleModelConfigs();
   const {
     draftRoleId,
@@ -508,7 +508,7 @@ export default function UChatThread() {
 
   return (
     <>
-      <AgentExecutionComposerContext.Provider value={{enabled:isAgentEnabled && !historicalKnowledgeThread, disabled:hasRunningTask || strengthSaving, value:strength, onSelect:value=>void handleStrength(value)}}>
+      <AgentExecutionComposerContext.Provider value={{enabled:isAgentEnabled && !historicalKnowledgeThread, disabled:hasRunningTask || strengthSaving, value:strength, modelName:hasDefaultLlm ? configMap.llm?.name || configMap.llm?.remoteModelId || undefined : undefined, onSelect:value=>void handleStrength(value)}}>
       <DesktopChatMessageExtensionsProvider
         onRequestTts={handleRequestTts}
         onRequestImage={showImageAction ? handleRequestImage : undefined}
