@@ -13,6 +13,8 @@ export async function smokeDurableFixture({electronApp,page,backendOrigin,worksp
   const childMode=process.argv.includes("--durable-child");
   const filesMode=process.argv.includes("--workspace-files");
   const strengthMode=process.argv.includes("--agent-strength");
+  const concurrencyMode=process.argv.includes("--thread-concurrency");
+  const concurrentResponses=new Map();
   let nativeCalls=0,realRead=false,delegated=false;
   const model="durable-local-fixture";
   const site=http.createServer((req,res)=>{
@@ -26,6 +28,22 @@ export async function smokeDurableFixture({electronApp,page,backendOrigin,worksp
     req.on("end",()=>{
       try{
         const body=JSON.parse(raw),messages=body.messages??[],tools=body.tools??[];
+        if(concurrencyMode){
+          const label=JSON.stringify(messages).match(/THREAD-CONCURRENT-([ABC])/ )?.[1];
+          assert.ok(label&&body.stream,"Unexpected concurrent fixture request");
+          assert.ok(!concurrentResponses.has(label),"Duplicate model request: "+label);
+          const common={id:"chatcmpl-thread-"+label,created:Math.floor(Date.now()/1000),model};
+          res.writeHead(200,{"Content-Type":"text/event-stream","Cache-Control":"no-cache"});
+          const chunk=(delta,finish_reason=null)=>res.write("data: "+JSON.stringify({...common,object:"chat.completion.chunk",choices:[{index:0,delta,finish_reason}]})+"\n\n");
+          const entry={startedAt:Date.now(),closed:false,tools:tools.length,finish:()=>{
+            assert.ok(!res.destroyed,"Fixture stream already closed: "+label);
+            chunk({content:"Final-"+label+"."});chunk({},"stop");res.end("data: [DONE]\n\n");
+          }};
+          concurrentResponses.set(label,entry);
+          res.on("close",()=>{entry.closed=true;});
+          chunk({role:"assistant",content:"Partial-"+label+". "});
+          return;
+        }
         const read=tools.find(t=>t.function?.name==="read");
         const delegate=tools.find(t=>t.function?.name==="delegate_task");
         const evidence=messages.some(m=>m.role==="tool"&&JSON.stringify(m.content).includes(marker));
@@ -97,6 +115,66 @@ export async function smokeDurableFixture({electronApp,page,backendOrigin,worksp
       while(Date.now()<until){const result=await fn();if(result)return result;await new Promise(r=>setTimeout(r,250));}
       throw Error("Durable fixture condition timeout");
     };
+    if(concurrencyMode){
+      const titles={A:title,B:otherTitle,C:"C-"+suffix.slice(0,5)};
+      const third=await api("/threads","POST",{title:titles.C,agentEnabled:false});
+      const rows={A:thread,B:other,C:third};
+      const details=label=>api("/threads/"+rows[label].id);
+      const tail=async label=>(await details(label)).messages.filter(m=>m.role==="assistant").at(-1);
+      const runStatus=async label=>(await tail(label))?.metadata?.agent?.status;
+      const button=label=>page.getByRole("button",{name:titles[label],exact:true}).first();
+      await page.reload();
+      for(const label of ["A","B","C"]){
+        await select(titles[label]);
+        await page.locator("textarea").last().fill("THREAD-CONCURRENT-"+label+" Reply in plain text.");
+        const send=page.getByRole("button",{name:/^(Send|发送)$/});
+        await send.waitFor({timeout:30000});
+        assert.ok(await send.isEnabled(),"Another thread blocked Send: "+label);
+        await send.click();
+        await wait(()=>concurrentResponses.has(label),30000);
+        await wait(async()=>await button(label).getAttribute("data-run-status")==="running",30000);
+      }
+      assert.ok([...concurrentResponses.values()].every(x=>!x.closed),"Model streams did not actually overlap");
+      assert.equal(posts,3);
+      assert.ok(concurrentResponses.get("A").tools>0&&concurrentResponses.get("B").tools>0);
+      assert.equal(concurrentResponses.get("C").tools,0);
+      console.log(JSON.stringify({phase:"three-overlapping-model-streams",posts,modelRequests:[...concurrentResponses].map(([label,e])=>({label,startedAt:e.startedAt,tools:e.tools}))}));
+      const screenshot=path.join(artifactRoot,"dsk040-three-active-"+suffix+".png");
+      await page.screenshot({path:screenshot});
+      concurrentResponses.get("C").finish();
+      await wait(async()=> (await tail("C"))?.content?.includes("Final-C."),30000);
+      await wait(async()=>await button("C").getAttribute("data-run-status")==="idle",30000);
+      await select(titles.A);
+      await wait(async()=> (await runStatus("A"))==="running"&&(await runStatus("B"))==="running",30000);
+      await page.reload();
+      await select(titles.A);
+      await wait(async()=>await button("A").getAttribute("data-run-status")==="running",30000);
+      await select(titles.B);
+      await wait(async()=>await button("B").getAttribute("data-run-status")==="running",30000);
+      await wait(()=>subscriptions>=2,30000);
+      assert.equal(posts,3,"Reload must not create another run");
+      await select(titles.A);
+      const cancel=page.getByRole("button",{name:/^(Stop generating|Stop generation|停止生成|取消生成|Cancel generation|Stop)$/i});
+      await cancel.waitFor({timeout:30000});
+      await cancel.click();
+      await wait(async()=> (await runStatus("A"))==="cancelled",30000);
+      assert.equal(await runStatus("B"),"running");
+      assert.equal(concurrentResponses.get("B").closed,false);
+      concurrentResponses.get("B").finish();
+      await wait(async()=> (await runStatus("B"))==="completed",30000);
+      await select(titles.B);
+      await page.getByText("Final-B.",{exact:false}).first().waitFor({timeout:20000});
+      assert.equal(posts,3);
+      assert.equal(concurrentResponses.size,3);
+      for(const label of ["A","B","C"]){
+        const messages=(await details(label)).messages;
+        assert.equal(messages.filter(m=>m.role==="user").length,1,label);
+        assert.equal(messages.filter(m=>m.role==="assistant").length,1,label);
+        assert.ok(!messages.some(m=>m.role==="assistant"&&["A","B","C"].some(otherLabel=>otherLabel!==label&&m.content?.includes("Final-"+otherLabel+"."))),"Cross-thread content: "+label);
+      }
+      console.log(JSON.stringify({pass:true,phase:"thread-concurrency",model:"loopback protocol fixture",posts,subscriptions,activeOverlap:3,A:await runStatus("A"),B:await runStatus("B"),C:(await tail("C"))?.content,screenshot}));
+      return;
+    }
     if(strengthMode){
       await page.reload();
       await page.evaluate(()=>location.hash="/settings/agent");

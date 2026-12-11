@@ -3,13 +3,11 @@ import { useTranslation } from "react-i18next";
 // useUChatComposerState centralizes app-specific composer gating rules layered
 // on top of the protocol-agnostic uchat runtime.
 export function useUChatComposerState({
-  hasRunningTask,
   isCurrentThreadRunning,
   hasKnowledgeBase,
   hasDefaultLlm,
   hasDefaultEmbedding,
 }: {
-  hasRunningTask: boolean;
   isCurrentThreadRunning: boolean;
   hasKnowledgeBase: boolean;
   hasDefaultLlm: boolean;
@@ -21,7 +19,7 @@ export function useUChatComposerState({
     !hasDefaultLlm ||
     (hasKnowledgeBase && !hasDefaultEmbedding);
   const isSendDisabled =
-    hasRunningTask || !hasDefaultLlm || (hasKnowledgeBase && !hasDefaultEmbedding);
+    isCurrentThreadRunning || !hasDefaultLlm || (hasKnowledgeBase && !hasDefaultEmbedding);
 
   const placeholder = isCurrentThreadRunning
     ? t("chat.thread.composer.thinking")

@@ -36,6 +36,7 @@ const mockSidebarState = {
     },
   ],
   activeThreadId: null,
+  runStatuses: {},
   threadListStatus: "ready",
   capabilities: {
     archiveThread: true,
@@ -49,6 +50,7 @@ vi.mock("react-router-dom", () => ({
 
 vi.mock("@/features/chat/core/runtime", () => ({
   useChatRuntime: () => ({
+    isThreadBusy: () => false,
     enterWelcomeState: mockedApis.runtimeEnterWelcomeStateMock,
     selectThread: mockedApis.runtimeSelectThreadMock,
     getState: () => ({ activeThreadId: mockSidebarState.activeThreadId }),

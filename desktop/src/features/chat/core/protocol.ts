@@ -439,6 +439,11 @@ export class DesktopChatRepository implements ChatRepository {
       typeof inputRoleId === "string" || inputRoleId === null
         ? inputRoleId
         : createInput?.roleId;
+    // Welcome settings are captured when the send starts; the active view may
+    // have changed by the time its attachments finish uploading.
+    const agentEnabled = typeof input?.metadata?.agentEnabled === "boolean" || input?.metadata?.agentEnabled === null ? input.metadata.agentEnabled : createInput?.agentEnabled;
+    const ttsEnabled = typeof input?.metadata?.ttsEnabled === "boolean" || input?.metadata?.ttsEnabled === null ? input.metadata.ttsEnabled : createInput?.ttsEnabled;
+    const imageEnabled = typeof input?.metadata?.imageEnabled === "boolean" || input?.metadata?.imageEnabled === null ? input.metadata.imageEnabled : createInput?.imageEnabled;
     const strength = input?.metadata?.agentExecutionStrength;
     const nextStrength = strength === null || isAgentExecutionStrength(strength) ? strength : createInput?.agentExecutionStrength;
     const thread = await createThread({
@@ -450,17 +455,14 @@ export class DesktopChatRepository implements ChatRepository {
       ...(typeof nextRoleId === "string" || nextRoleId === null
         ? { roleId: nextRoleId }
         : {}),
-      ...(typeof createInput?.agentEnabled === "boolean" ||
-      createInput?.agentEnabled === null
-        ? { agentEnabled: createInput.agentEnabled }
+      ...(typeof agentEnabled === "boolean" || agentEnabled === null
+        ? { agentEnabled }
         : {}),
-      ...(typeof createInput?.ttsEnabled === "boolean" ||
-      createInput?.ttsEnabled === null
-        ? { ttsEnabled: createInput.ttsEnabled }
+      ...(typeof ttsEnabled === "boolean" || ttsEnabled === null
+        ? { ttsEnabled }
         : {}),
-      ...(typeof createInput?.imageEnabled === "boolean" ||
-      createInput?.imageEnabled === null
-        ? { imageEnabled: createInput.imageEnabled }
+      ...(typeof imageEnabled === "boolean" || imageEnabled === null
+        ? { imageEnabled }
         : {}),
       ...(typeof createInput?.modelName === "string"
         ? { modelName: createInput.modelName }

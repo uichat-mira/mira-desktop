@@ -1,5 +1,6 @@
 // @vitest-environment jsdom
-import { act, render, screen } from "@testing-library/react";
+import { act, render, screen, waitFor } from "@testing-library/react";
+import { StrictMode } from "react";
 import { expect, test, vi } from "vitest";
 import {
   ChatRuntime,
@@ -46,7 +47,7 @@ test("UChat public API keeps one runtime for the same application session", () =
   expect(createRuntime).toHaveBeenCalledTimes(1);
 });
 
-test("UChat public API replaces and disposes runtime state when the session changes", () => {
+test("UChat public API replaces and disposes runtime state when the session changes", async () => {
   const runtime1 = createTestRuntime("runtime-1");
   const runtime2 = createTestRuntime("runtime-2");
   const createRuntime = vi
@@ -76,7 +77,7 @@ test("UChat public API replaces and disposes runtime state when the session chan
 
   expect(screen.getByTestId("runtime-id")).toHaveTextContent("runtime-2");
   expect(createRuntime).toHaveBeenCalledTimes(2);
-  expect(disposeRuntime).toHaveBeenCalledWith(runtime1);
+  await waitFor(() => expect(disposeRuntime).toHaveBeenCalledWith(runtime1));
 });
 
 test("external store updates rerender selectors without rerendering non-subscribers", () => {
@@ -89,7 +90,7 @@ test("external store updates rerender selectors without rerendering non-subscrib
   }
 
   function RunStatus() {
-    const status = useUChatSelector((state) => state.runStatus.type);
+    const status = useUChatSelector((state) => state.runStatuses.__welcome__?.type ?? "idle");
     return <div data-testid="run-status">{status}</div>;
   }
 
@@ -104,9 +105,26 @@ test("external store updates rerender selectors without rerendering non-subscrib
   );
 
   act(() => {
-    runtime.store.getState().setRunStatus({ type: "running" });
+    runtime.store.getState().setRunStatus(null, { type: "running" });
   });
 
   expect(screen.getByTestId("run-status")).toHaveTextContent("running");
   expect(settingsRenderCount).toBe(1);
+});
+
+test("StrictMode effect replay does not dispose the mounted application runtime", async () => {
+  const runtime = createTestRuntime("strict-runtime");
+  const disposeRuntime = vi.fn();
+  const view = render(
+    <StrictMode>
+      <UChatApplicationStateProvider sessionKey="user-1" createRuntime={() => runtime} disposeRuntime={disposeRuntime}>
+        <RuntimeIdentityProbe />
+      </UChatApplicationStateProvider>
+    </StrictMode>,
+  );
+  await act(async () => {});
+  expect(screen.getByTestId("runtime-id")).toHaveTextContent("strict-runtime");
+  expect(disposeRuntime).not.toHaveBeenCalled();
+  view.unmount();
+  await waitFor(() => expect(disposeRuntime).toHaveBeenCalledTimes(1));
 });

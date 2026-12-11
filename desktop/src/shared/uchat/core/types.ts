@@ -30,8 +30,7 @@ export type ChatMessagePart =
       value: unknown;
     };
 
-// Run status represents the single assistant generation lifecycle in the
-// runtime. activeRunThreadId identifies which thread owns a running task.
+// Run status is the UI projection of one thread's generation lifecycle.
 export type ChatRunStatus =
   | { type: "idle" }
   | { type: "running" }
@@ -159,8 +158,7 @@ export interface ChatRuntimeState {
   composerDrafts: Record<string, ChatComposerState>;
   threadListStatus: "idle" | "loading" | "ready" | "error";
   threadStatus: "idle" | "loading" | "ready" | "error";
-  runStatus: ChatRunStatus;
-  activeRunThreadId: string | null;
+  runStatuses: Record<string, ChatRunStatus>;
   hydratedThreadIds: string[];
   capabilities: ChatRuntimeCapabilities;
 }

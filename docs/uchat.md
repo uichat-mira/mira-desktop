@@ -199,7 +199,11 @@ attachments[]
 - 目标 Thread 恢复自己的 Draft；
 - Welcome Draft 使用独立 key。
 
-当前实现存在历史缺陷：同一 Runtime 的全局发送控制器和运行状态只允许一个发送任务，其他 Thread 可以编辑 Draft，但发送被禁用。该行为不是产品约束。2026-12-11 维护者明确否认曾批准此限制；[DSK-040 / #637](https://github.com/uichat-mira/mira-desktop/issues/637) 负责整改。目标合同：每个 Thread 独立运行，其他线程的执行不得阻断当前线程发送或设置；切换视图不得影响后台线程执行。同线程冲突操作仍需互斥。当前尚未修复或联合验收，不能宣称多线程并发已可用。
+历史缺陷（2026-06-23 UChat 重构引入、2026-08-01 文档整理记录）：全局发送控制器和运行状态导致同一 Runtime 只能有一个发送任务。2026-12-11 维护者明确否认批准此限制；它不是产品约束。[DSK-040 / #637](https://github.com/uichat-mira/mira-desktop/issues/637) 的候选实现移除全局发送锁。
+
+目标及候选合同：每个 Thread 独立运行；其他线程的执行不得阻断当前线程发送或设置，切换视图不得影响后台线程执行。同线程冲突操作仍互斥。运行时仍为应用级单例；本地 operation 按 Thread 持有控制器与生命周期，store 按 Thread 投影 runStatuses，不另建执行引擎。Welcome 首次发送使用独立的待准入身份，捕获输入及创建配置，准入后转移至新 Thread；不因其他线程切换而重置待准入草稿或抢占当前视图。历史恢复按 Thread 重新订阅已有 Durable Run；迟到回调及对账必须遵守原 operation 身份。应用会话真正卸载时取消本地持有的全部操作，StrictMode 的 effect 重放不销毁活跃 Runtime。
+
+2026-12-11 候选验证：Mac Node 26.13.1 / Electron 45.1.0，聊天相关 40 文件 276 测试通过；实际 Electron + Host + Pi Durable 使用隔离 loopback 模型协议夹具，两个 Durable 线程和一个普通问答线程的三次模型请求同时在途，刷新后逐线程重新订阅两个 Durable Run，取消其中一个不影响另一个完成，三次 POST 无重复提交、每线程一条 user/assistant、内容不串线。复现命令：\`pnpm smoke:electron:chat:mac --durable-fixture --thread-concurrency\`（仅测试进程 NO_PROXY 包含 localhost/127.0.0.1）。这是候选证据，不代表已合入 dev 或通过整个 DSK-040 验收；真实模型、跨平台及并行审批/共享工具竞争仍待验证。
 
 ### 7.1 默认 Agent 与兼容退路
 
@@ -373,7 +377,7 @@ UChat 当前已经成立：
 UChat 当前能力缺口与非目标（区分已确认待修复缺陷和明确的非目标）：
 
 - backend Message 分支树；
-- 跨 Thread 并发 Run 尚未实现（已确认历史缺陷，而非产品非目标；见 [#637](https://github.com/uichat-mira/mira-desktop/issues/637)）。同一 Thread 的冲突发送不在整改目标内；
+- 同一 Thread 的冲突发送不在并发目标内；跨 Thread 并发见 §7 与 [#637](https://github.com/uichat-mira/mira-desktop/issues/637)，不可将历史全局锁当作产品约束；
 - Stop 取消全部 backend work；
 - 所有错误永久持久化；
 - 自动清理 uploaded-but-unsent attachment；
