@@ -259,6 +259,16 @@ Pi Durable 1.8.0 本机实际实现：Agent.tools 是已提供的模型工具，
 
 以上为真人验收过程中的开放问题，严重性暂定；SMOKE-01/05/06 有截图支持相应界面观察，SMOKE-02/03 及审批疲劳为维护者现场报告，SMOKE-04/06 包含维护者提出的治理或设计建议，尚未开展根因调查、独立复现、DSH 实际对照或两端代码核查。本节保留真人烟测观察及独立治理建议；G08 已按 0.19 收口，不关闭 SMOKE-01~06，不改变 G09 预算策略或当前真人验收运行环境。
 
+**SMOKE-07 · 模型角色与智能体自主执行边界（2026-12-11，维护者真人审查提问引出的源码调查，开放、待裁决）**
+
+审查基线 7faad44a，Mac 主验收工作树。维护者询问现行智能体是否仍使用「编排模型」或「小模型」，要求记录到本账本。以下为技术负责人源码调查，不是已获真人运行验证或产品整改授权。
+
+- **现行事实：** `agent/durable-runtime/configured-model.ts` 的 `resolveDurableMainModel` 显式绑定 llm（Main）和 agentTask（Child）；`candidate.ts` / `delegation.ts` 使用 Pi 原生 Conversation，Main 主动调用 delegate_task 才启动 Child。没有独立意图识别、规划或工具选择模型；Skill/能力目录、权限、工具检索与上下文窗口由原生机制及确定性代码处理；Main/Child 的 compaction 均关闭。Child 不等于小模型，能力由实际配置决定。尚未抓取现行真实模型请求核对实际模型 ID、次数或费用。
+- **产品语义错位（已确认）：** `desktop/src/shared/i18n/zh-CN.ts` 仍称 agentTask 为「编排模型」「负责任务规划编排」，提示未配置回退 task；正式 Durable 明确绑定 agentTask，不走 resolveAgentTaskProvider 的旧回退。建议退役「编排模型」概念，按主模型、子智能体模型、小任务模型的实际职责表达，具体命名和角色合同待维护者裁决。
+- **额外调用角色错位（已确认，关联 SMOKE-02）：** `services/provider-proxy.service/index.ts` 的 streamTaskChatText 经 resolution.ts 的 resolveAgentTaskProvider 优先使用 agentTask，未配置才使用 task。普通问答在完成后用此入口生成标题；其余调用者含 task-structured-output 与 task-model.service，需逐个核实真实业务职责后决定删留，不盲删实际消费者。独立 task 仍有会话摘要、记忆整理等调用者。正式 Agent 分支在 startDurableChat 后直接返回，当前未进入普通问答的标题生成回调；ChatProjection.persist 直接写消息，也未走普通问答的记忆整理入口。此为源码路径证据，SMOKE-02 仍需真人/纵切验证，不据此宣称标题或记忆问题已修复。
+- **Child 前置依赖（已确认）：** preflightConfiguredDurableChat 调用 resolveDurableMainModel(true)，正式 nativeOptions 也启用 child，因此即使 Main 最终不委派，也必须先解析有效 Child 模型绑定；绑定本身不产生模型请求。是否允许仅配置 Main 使用智能体、Child 不可用时如何明确披露，待产品裁决，禁止静默回退。
+- **后续验收建议：** 核实实际 Main-only 与主动委派的模型请求/角色身份；无额外编排请求，任务辅助调用按真实职责归属；设置名称、必填条件和失败信息与实际行为一致；标题与记忆行为分别核验。不得恢复 Planner 或引入新的模型路由/调度循环。现阶段只登记问题及建议，未修改模型配置、生产代码、运行环境或任务状态；不新建 GitHub Issue，不收卡。
+
 **G08 受控真人烟测及前端原型调整（2026-12-10）：** 维护者以「在工作空间创建一个 aaa.txt，内容是 hello，再把文件返回给我」替代开放式创作任务。截图 image(20261210-094056).png 显示一次写入完成、助手主动提供 aaa.txt 文件链接、任务完成、链接打开原工作区、目录定位及 hello 文本预览；这是最小文件交付正向证据，未覆盖另存为/跨端等其他验收项。对话仍显示「新对话」，补充支持 SMOKE-02。维护者要求参考 Trae 截图 image(20261210-094120).png，只改前端原型，不增加未实现的后端功能及说明文字。文件 Surface 改为顶部文件名、打开按钮、操作菜单和文件树开关，左侧主要预览、右侧窄文件树，图片居中、文本顶部对齐、文件类型图标及中性选中态；原工作区身份与资源授权、原生文件动作、Provider 合同不变。前端专项 7/7 与 Desktop typecheck 通过；维护者于 2026-12-10 对 d4d9a4c5 改版明确反馈「视觉通过」，本轮文件工作台视觉原型验收通过；仅确认视觉范围，不代替 G08-C 完整功能验收，不关闭 G08 或其他烟测问题。
 
 ### 0.19 G08-C 联合验收与旧机制退役（2026-12-10）
