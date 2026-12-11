@@ -340,6 +340,8 @@ UChat 提供：
 - optional composer suggestion；
 - optional editor replacement。
 
+助手消息操作栏使用既有 Message status、当前 Thread Run 和持久化 Agent metadata：未结算的当前回复（pending / streaming / running / waiting_approval）不展示操作栏；已结算及历史消息保持原有操作合同。不得依据单个工具是否完成判断整轮结束。
+
 ### Message Extensions
 
 Desktop integration 使用扩展渲染：

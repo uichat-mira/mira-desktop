@@ -10,6 +10,7 @@ import { getSqlite } from "@/db";
 import { messageRepository } from "@/db/repositories";
 import { agentRunRepository } from "@/db/repositories/agent-run.repository";
 import { threadService } from "@/services/thread.service";
+import { generateThreadTitleForTurn, getLatestUserTitleSeed } from "@/services/thread-title.service.js";
 import { resolveAppDataStorageRoot } from "@/utils/app-data-storage-root";
 import { agentRunStore } from "../run-store";
 import { startAgentRunControlLease, finishAgentRunControl, cancelAgentRunExecution } from "../run-control";
@@ -135,6 +136,7 @@ class ChatProjection {
   disconnect(){for(const a of this.listeners)a.stream.push(null);}
   // Native snapshot is the authority. No client input can write this view.
   get outcome(){return this.terminal;}
+  get committedText(){return publicMessageParts(this.view,true).flatMap(p=>p.type==="text"?[p.text]:[]).join("\n");}
 }
 
 type Active={run:AgentRun;projection:ChatProjection;handle?:NativeHandle;cancelled:boolean;ready:Promise<void>;settled:Promise<void>;refreshBrowserAuthority?:RefreshLocalChujieAuthority};
@@ -214,6 +216,13 @@ function driveDurableChat(run:AgentRun,phase:"start"|"resume",open?:typeof openC
       projection.assertTerminal();
       const status=result.status==="answered"?"completed":result.status==="cancelled"?"cancelled":result.status==="blocked"||result.status==="budget_exhausted"?"blocked":"failed";
       agentRunStore.complete(run.id,{status,...(projection.outcome?.reason?{terminalReason:projection.outcome.reason}:{})});
+      if(status==="completed"){
+        await generateThreadTitleForTurn({
+          threadId:run.threadId,userId:run.userId,
+          question:getLatestUserTitleSeed(run.runtimeInput?.messages.at(-1)),
+          answer:projection.committedText,
+        });
+      }
       projection.finish();
     }catch(error){
       admissionFailed(error);

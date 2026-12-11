@@ -225,6 +225,8 @@ Persist latest User Message
 → optional media
 ```
 
+普通 Chat 与 Pi Durable 的成功、非空回复在应用结算时共用 `server/src/services/thread-title.service.ts`，只调用当前全局 `llm`（主模型），不调用 `agentTask` 或 `task`。仅默认标题需要生成；在模型返回后复核用户是否已手动改名。标题请求独立于 Agent 请求预算，使用 15 秒请求 AbortSignal；保留既有用户首句的确定性降级标题，不切换模型角色。标题写入后结束成功 SSE，沿用 UChat 现有 Thread detail/list 重新读取，无新增事件或持久化合同。失败、取消或空回答不启动标题生成。
+
 普通 Chat 当前不经过 Main Planner，也不调用 Harness Tool。
 
 代码存在 `executeDefaultChatToolLoop`，但当前调用固定传入 `agentEnabled: false`，函数立即返回；Agent=true 时调用方已经转入 Agent branch。这段 Normal Chat Tool Loop 当前不可达。

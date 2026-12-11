@@ -9,7 +9,8 @@ import { createPublicMessageProjection, parseDurablePublicFrame, publicMessagePa
 import { assistantDurablePublicChunk } from "@/services/chat-stream-events";
 import fs from "node:fs";
 import path from "node:path";
-import { beforeEach, afterEach, test, expect } from "vitest";
+import { beforeEach, afterEach, test, expect, vi } from "vitest";
+import { providerProxyService } from "@/services/provider-proxy.service/index.js";
 import { createModels } from "pi-ai-durable";
 import { fauxProvider, fauxToolCall, fauxAssistantMessage, fauxText, fauxThinking } from "pi-ai-durable/providers/faux";
 import { clearHarnessRegistry, registerTool } from "@/harness/registry";
@@ -756,7 +757,9 @@ test("candidate chat SSE survives detach, native approval and terminal history r
   const model={provider:"transport-main",modelId:main.getModel().id};
   const childModel={provider:"transport-child",modelId:child.getModel().id};
   const sourceModel={...main.getModel(),api:"openai-completions",input:["text"]} as Model<"openai-completions">;
-  const thread=threadService.createThread({userId:1,title:"Candidate transport"});
+  const thread=threadService.createThread({userId:1,title:"新对话"});
+  const titleModel=vi.spyOn(providerProxyService,"generateTextForRole").mockResolvedValue("编辑笔记");
+  const auxiliaryModel=vi.spyOn(providerProxyService,"streamTaskChatText").mockImplementation(async function*(){throw Error("Unexpected auxiliary model");});
   const messages=[{role:"user" as const,content:"Edit the note."}];
   threadService.createMessage(thread.id,1,{id:"transport-user",role:"user",content:messages[0].content,parts:[{type:"text",text:messages[0].content}]});
 
@@ -791,6 +794,7 @@ test("candidate chat SSE survives detach, native approval and terminal history r
       await new Promise(r=>setTimeout(r,25));
     }
     expect(pending?.status).toBe("waiting_approval");expect(calls).toBe(2);
+    expect(titleModel).not.toHaveBeenCalled();
     expect(fs.readFileSync(path.join(root,"note.txt"),"utf8")).toBe(marker);
     started.stream.destroy();
     expect(()=>attachDurableChat(started.run,2)).toThrow();
@@ -799,6 +803,10 @@ test("candidate chat SSE survives detach, native approval and terminal history r
     await decideDurableChat(started.run,1,pending!.pendingApproval!.id,true);
     await started.settled;
     expect(agentRunStore.get(started.run.id)?.status).toBe("completed");
+    expect(threadService.getThreadSummaryById(thread.id,1)?.title).toBe("编辑笔记");
+    expect(titleModel).toHaveBeenCalledTimes(1);
+    expect(titleModel).toHaveBeenCalledWith("llm",[{role:"user",content:expect.stringContaining("Edit the note.")}],undefined,expect.any(AbortSignal));
+    expect(auxiliaryModel).not.toHaveBeenCalled();
     expect(calls).toBe(4);expect(fs.readFileSync(path.join(root,"note.txt"),"utf8")).toBe("APPROVED");
     const message=threadService.getMessageById("transport-assistant",1)!;
     expect(message.parts.filter(p=>p.type==="text").map(p=>p.text)).toEqual(["Checking. ","Finished."]);
@@ -815,7 +823,9 @@ test("candidate chat SSE survives detach, native approval and terminal history r
     expect(publicMessageParts(view,true)).toEqual(message.parts);
     expect(calls).toBe(4);
     expect(JSON.stringify(frames)).not.toContain("note.txt");
+    expect(titleModel).toHaveBeenCalledTimes(1);
   }finally{
+    titleModel.mockRestore();auxiliaryModel.mockRestore();
     started.stream.destroy();reattached?.destroy();
     if(agentRunStore.get(started.run.id)?.status==="running")await cancelDurableChat(started.run,1).catch(()=>{});
     await started.settled.catch(()=>{});
