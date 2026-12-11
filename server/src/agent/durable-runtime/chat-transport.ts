@@ -13,13 +13,15 @@ import { threadService } from "@/services/thread.service";
 import { resolveAppDataStorageRoot } from "@/utils/app-data-storage-root";
 import { agentRunStore } from "../run-store";
 import { startAgentRunControlLease, finishAgentRunControl, cancelAgentRunExecution } from "../run-control";
+import { requestBudgetForStrength, frozenRequestBudget } from "../request-budget/host-policy";
+import { agentExecutionSettingsRepository } from "@/db/repositories/agent-execution-settings.repository";
+import { threadRepository } from "@/db/repositories/thread.repository";
 import { createAgentGoal } from "../run-goal";
 import type { AgentRun, AgentRunRuntimeInput } from "../types";
 import type { openConfiguredDurableApprovalMain } from "./candidate";
 import { withLocalChujieAuthority, type RefreshLocalChujieAuthority } from "@/services/chujie-observation.service";
 import { assertDurableHostRuntime } from "../runtime-selection";
 import { DurableNotAdmittedError } from "./admission";
-import { agentBudgetRepository, AGENT_BUDGET_LIMITS, isAgentBudgetSettings } from "@/db/repositories/agent-budget.repository";
 import { badRequest, notFound, createRouteError } from "@/utils/route-errors";
 
 export const isDurableChatRun=(run:AgentRun)=>run.runtimeInput?.durableCandidate===true;
@@ -144,16 +146,8 @@ export function hasActiveDurableChat(threadId:string,userId:number){
 const owner=(run:AgentRun,userId:number)=>{
   if(run.userId!==userId||!isDurableChatRun(run))throw notFound("Agent run not found");
 };
-// Native turn cap is independent of the shared model request budget.
-const NATIVE_CHAT_REQUEST_CEILING = AGENT_BUDGET_LIMITS.maxRequests;
-function nativeOptions(run: AgentRun) {
-  // Existing pre-settings candidate Runs were admitted under these exact limits.
-  // Preserve their native persisted budget until the old candidate Runs retire.
-  const stored = run.runtimeInput?.durableBudget;
-  const budget = stored === undefined ? {maxRequests: 256, maxWallMs: 300_000} : stored;
-  if (!budget || !isAgentBudgetSettings({maxRequests: budget.maxRequests, maxWallSeconds: budget.maxWallMs / 1000}))
-    throw Error("Invalid persisted Agent budget.");
-  return {storageRoot:path.join(resolveAppDataStorageRoot(),"durable-chat-candidate"),maxTurns:NATIVE_CHAT_REQUEST_CEILING,child:true,skills:true,budget};
+function nativeOptions(run:AgentRun) {
+  return {storageRoot:path.join(resolveAppDataStorageRoot(),"durable-chat-candidate"),maxTurns:null,requestBudget:frozenRequestBudget(run.runtimeInput?.requestBudget),child:true,skills:true};
 }
 export function startDurableChat(input:{
   threadId:string;userId:number;assistantMessageId:string;parentId:string;
@@ -174,9 +168,10 @@ export function startDurableChat(input:{
     if(input.persistParent)input.persistParent();
     const parent=threadService.getMessageById(input.parentId,input.userId);
     if(!parent||parent.threadId!==input.threadId||parent.role!=="user")throw badRequest("Durable chat requires its original user message");
-    const settings=agentBudgetRepository.get(input.userId);
-    const runtimeInput:AgentRunRuntimeInput={...input.runtimeInput,durableCandidate:true,
-      durableBudget:{maxRequests:settings.maxRequests,maxWallMs:settings.maxWallSeconds*1000}};
+    const thread=threadRepository.findById(input.threadId,input.userId);
+    if(!thread)throw notFound("Thread not found");
+    const strength=thread.agentExecutionStrength ?? agentExecutionSettingsRepository.get(input.userId);
+    const runtimeInput:AgentRunRuntimeInput={...input.runtimeInput,durableCandidate:true,requestBudget:requestBudgetForStrength(strength)};
     const created=agentRunRepository.create({threadId:input.threadId,userId:input.userId,assistantMessageId:input.assistantMessageId,
       assistantParentId:input.parentId,goal:createAgentGoal(input.goalText),runtimeInput});
     const run=agentRunRepository.update(created.id,{status:"running"});
@@ -260,7 +255,7 @@ function driveDurableChat(run:AgentRun,phase:"start"|"resume",open?:typeof openC
 
 /** Explicit authenticated recovery of an admitted Run, not a retry of POST
  * chat. GET events remains read-only. Native resume verifies persisted request,
- * scope, model, budget and the original Submission under its driver lock. */
+ * scope, model and the original Submission under its driver lock. */
 export async function recoverDurableChat(run:AgentRun,userId:number,open?:typeof openConfiguredDurableApprovalMain,localBrowserToken?:string){
   owner(run,userId);
   const current=agentRunStore.get(run.id);
@@ -269,6 +264,9 @@ export async function recoverDurableChat(run:AgentRun,userId:number,open?:typeof
   const live=active.get(run.id);
   if(live){await live.ready;return attachDurableChat(agentRunStore.get(run.id)!,userId);}
   if(current.status!=="running")return attachDurableChat(current,userId);
+  try{frozenRequestBudget(current.runtimeInput?.requestBudget);}catch{
+    throw createRouteError({statusCode:409,code:"AGENT_BUDGET_CONTRACT_RETIRED",message:"Original Agent Run has no supported frozen request budget; it cannot be resumed under a new contract."});
+  }
   const message=current.assistantMessageId?threadService.getMessageById(current.assistantMessageId,userId):null;
   const meta=message?.metadata?.agent as {runtime?:string;runId?:string}|undefined;
   const lineage=message?.metadata?.lineage as {parentId?:string|null}|undefined;

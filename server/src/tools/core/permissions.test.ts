@@ -41,6 +41,20 @@ describe("browser domain approval", () => {
   });
 });
 
+describe("tool-owned approval contract", () => {
+  it.each(["github", "web_search", "custom_capability"])("does not infer approval from network/domain %s", domain => {
+    const definition = {...terminalDefinition,id:"network_fixture",domain,capabilities:{sideEffect:"network" as const,requiresApproval:false}};
+    expect(evaluateInvocationApproval({definition,args:{}}).type).toBe("allow");
+    expect(evaluateInvocationApproval({definition:{...definition,capabilities:{...definition.capabilities,requiresApproval:true}},args:{}}).type).toBe("require_approval");
+  });
+  it("honors a declared approval for read and external MCP regardless of side effect", () => {
+    for(const domain of ["read","external_mcp"]){
+      const definition={...terminalDefinition,id:"declared_approval_fixture",domain,source:domain==="external_mcp"?"external" as const:"internal" as const,capabilities:{sideEffect:"none" as const,requiresApproval:true}};
+      expect(evaluateInvocationApproval({definition,args:{}}).type).toBe("require_approval");
+    }
+  });
+});
+
 describe("permissions exact approval reuse", () => {
   it("matches only the same toolId and exact inputHash", () => {
     const approvedArgs = {

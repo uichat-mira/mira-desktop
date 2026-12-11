@@ -89,23 +89,7 @@ const settingsPending = {
       "operationFailed": "浏览器操作失败。",
       "profileHint": "网站数据与代理配置按本地 Mira 账号隔离，不跨设备同步。"
     },
-    agent: {
-      "budget": "任务预算",
-      "requests": "最大模型请求次数",
-      "requestsHint": "主智能体与子智能体共享请求次数。",
-      "seconds": "最长执行时间（秒）",
-      "timeHint": "从任务启动计时，包括等待审批。",
-      "range": "请输入 1 至 {{max}} 之间的整数",
-      "rangeHint": "范围：1–{{max}}",
-      "saving": "保存中…",
-      "scope": "仅对新启动的智能体任务生效，不影响普通问答及正在执行的任务。",
-      "loading": "正在读取设置…",
-      "loadFailed": "无法读取预算设置。",
-      "saveFailed": "保存失败，请重试。",
-      "saved": "已保存",
-      "reset": "恢复默认值",
-      "save": "保存"
-    },
+    agentExecution: {"defaultStrength": "默认执行强度", "threadStrength": "执行强度", "low": "低", "medium": "中", "high": "高", "inherit": "默认", "retry": "重试", "saveFailed": "执行强度设置未保存或无法读取"},
     navigation: {
       agent: "智能体",
       browser: "触界",

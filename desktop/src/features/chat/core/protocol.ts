@@ -1,3 +1,4 @@
+import { isAgentExecutionStrength } from "@/shared/api/agentExecution";
 import { createDurablePublicAdapter } from "./durable-public-adapter";
 import type { ChatMessagePart, ChatRunEvent } from "@/shared/uchat/core";
 import { getApiBaseUrl, getChatApiUrl } from "@/shared/platform/desktopRuntime";
@@ -87,6 +88,7 @@ const normalizeThreadSummary = (thread: ThreadApiSummary): ChatThreadSummary => 
     knowledgeBaseId: thread.knowledgeBaseId,
     roleId: thread.roleId,
     agentEnabled: thread.agentEnabled,
+    agentExecutionStrength: thread.agentExecutionStrength ?? null,
     ttsEnabled: thread.ttsEnabled,
     imageEnabled: thread.imageEnabled,
     contextSummary: thread.contextSummary,
@@ -437,7 +439,10 @@ export class DesktopChatRepository implements ChatRepository {
       typeof inputRoleId === "string" || inputRoleId === null
         ? inputRoleId
         : createInput?.roleId;
+    const strength = input?.metadata?.agentExecutionStrength;
+    const nextStrength = strength === null || isAgentExecutionStrength(strength) ? strength : createInput?.agentExecutionStrength;
     const thread = await createThread({
+      ...(nextStrength !== undefined ? { agentExecutionStrength: nextStrength } : {}),
       ...(typeof nextWorkspaceId === "string" ||
       nextWorkspaceId === null
         ? { workspaceId: nextWorkspaceId }
@@ -584,7 +589,9 @@ export class DesktopChatRepository implements ChatRepository {
           ? metadata.contextSummary
           : undefined
         : undefined;
+    const strength = metadata?.agentExecutionStrength;
     const thread = await updateThread(threadId, {
+      ...(strength === null || isAgentExecutionStrength(strength) ? { agentExecutionStrength: strength } : {}),
       ...(typeof input.title === "string" ? { title: input.title } : {}),
       ...(typeof nextWorkspaceId === "string" || nextWorkspaceId === null
         ? { workspaceId: nextWorkspaceId }

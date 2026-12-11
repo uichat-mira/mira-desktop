@@ -492,3 +492,18 @@ test("POST /threads/:id/context-summary generates and persists thread context su
 
   await app.close();
 });
+
+test("G09-D upgrades an existing thread table and retains unrelated data",async()=>{
+  const {getSqlite}=await import("@/db");
+  const db=getSqlite();
+  const user=userRepository.create({username:"strength-migration-"+crypto.randomUUID(),passwordHash:"hash",role:"user",isActive:true});
+  const thread=threadService.createThread({userId:user.id,title:"Legacy thread"});
+  db.exec("ALTER TABLE threads DROP COLUMN agent_execution_strength");
+  initializeThreadDatabase();
+  const migrated=threadService.getThreadById(thread.id,user.id);
+  assert.equal(migrated?.title,"Legacy thread");assert.equal(migrated?.agentExecutionStrength,null);
+  threadService.updateThread(thread.id,user.id,{agentExecutionStrength:"high"});
+  initializeThreadDatabase();
+  assert.equal(threadService.getThreadById(thread.id,user.id)?.agentExecutionStrength,"high");
+  assert.throws(()=>db.prepare("UPDATE threads SET agent_execution_strength=? WHERE id=?").run("invalid",thread.id),/CHECK/);
+});

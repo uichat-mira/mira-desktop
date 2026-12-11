@@ -76,6 +76,7 @@ import { UChatToolTrace } from "./UChatToolTrace";
 import { visibleChatToolTraceEntries } from "./browserToolTrace";
 import { UChatWelcomeEmptyState } from "./UChatWelcomeEmptyState";
 import type { UChatThreadSlots } from "./UChatThreadSlots";
+import { workspaceReferenceRehypePlugins, WORKSPACE_REFERENCE_TAG } from "./workspaceReferenceMarkdown";
 
 const shellClassName =
   "relative flex h-full min-h-0 flex-col overflow-hidden bg-surface-secondary text-text-primary";
@@ -248,6 +249,7 @@ function MessagePartContent({
   resolveAttachmentSource,
   onPreviewImage,
   onLoadMedia,
+  workspaceReference,
 }: {
   part: ChatMessagePart;
   preferMarkdownForText: boolean;
@@ -255,7 +257,18 @@ function MessagePartContent({
   resolveAttachmentSource: (value: string) => string;
   onPreviewImage: (value: ImagePreviewState) => void;
   onLoadMedia?: () => void;
+  workspaceReference?: { message: ChatMessage; Link: NonNullable<UChatThreadSlots["WorkspaceReferenceLink"]> };
 }) {
+  const ReferenceLink = workspaceReference?.Link;
+  const referenceMessageId = workspaceReference?.message.id;
+  const referenceThreadId = workspaceReference?.message.threadId;
+  const referenceMarkdown = useMemo(() => ReferenceLink && referenceMessageId && referenceThreadId ? {
+    rehypePlugins: workspaceReferenceRehypePlugins,
+    components: {
+      [WORKSPACE_REFERENCE_TAG]: (props: Record<string, unknown>) =>
+        <ReferenceLink message={{id:referenceMessageId,threadId:referenceThreadId}} href={String(props.href ?? "")}>{props.children as React.ReactNode}</ReferenceLink>,
+    },
+  } : {}, [ReferenceLink, referenceMessageId, referenceThreadId]);
   if (part.type === "text") {
     if (preferMarkdownForText) {
       return (
@@ -268,6 +281,7 @@ function MessagePartContent({
               <MarkdownText
                 isAnimating={isStreamingText}
                 className={messageMarkdownClassName}
+                {...referenceMarkdown}
               >
                 {visibleText}
               </MarkdownText>
@@ -725,12 +739,8 @@ export function UChatThreadView({
                             agentSubmission.disabledReason
                           }
                           submitLabel={t("chat.thread.actions.send")}
-                          composerTools={
-                            <UChatAgentComposerTools
-                              controller={agent}
-                              Extension={slots?.ComposerTools}
-                            />
-                          }
+                          composerTools={<UChatAgentComposerTools controller={agent} />}
+                          composerEndTools={slots?.ComposerTools ? <slots.ComposerTools /> : null}
                           onComposerAction={onComposerAction}
                           onRemoveThreadContextTag={onRemoveThreadContextTag}
                           onSubmit={() => {
@@ -1020,7 +1030,8 @@ function UChatMessageRow({
                     preferMarkdownForText={preferMarkdownForText}
                     isStreamingText={message.status === "streaming" && isRunning}
                     resolveAttachmentSource={resolveAttachmentSource}
-                    onPreviewImage={onPreviewImage} onLoadMedia={onRequestScrollToBottom} />
+                    onPreviewImage={onPreviewImage} onLoadMedia={onRequestScrollToBottom}
+                    workspaceReference={slots?.WorkspaceReferenceLink ? { message, Link: slots.WorkspaceReferenceLink } : undefined} />
             ) : assistantContentParts.map((part, index) => (
               <MessagePartContent
                 key={`${presentationKey}-${part.type}-${index}`}
@@ -1332,6 +1343,7 @@ function UChatComposerActions({
   submitDisabledReason,
   submitLabel,
   composerTools,
+  composerEndTools,
   onComposerAction,
   onRemoveThreadContextTag,
   onSubmit,
@@ -1349,6 +1361,7 @@ function UChatComposerActions({
     tag: ChatThreadContextTag,
   ) => void | Promise<void>;
   composerTools?: React.ReactNode;
+  composerEndTools?: React.ReactNode;
   onSubmit: () => void | Promise<void>;
   onCancelSend?: () => void | Promise<void>;
   onComposerAttachmentsChange: (files: File[]) => void;
@@ -1494,7 +1507,8 @@ function UChatComposerActions({
         />
       </div>
 
-      <div className="flex flex-wrap items-center gap-2.5">
+      <div className="flex min-w-0 max-w-full items-center gap-2.5">
+        {composerEndTools}
         <Tooltip
           text={!isRunning ? submitDisabledReason ?? "" : ""}
           placement="top"
@@ -1510,7 +1524,7 @@ function UChatComposerActions({
 
               void onSubmit();
             }}
-            className="inline-flex h-8 w-8 items-center justify-center rounded-full bg-ink text-text-inverted transition-all duration-150 hover:scale-[1.02] hover:bg-ink/90 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/20 focus-visible:ring-offset-2 focus-visible:ring-offset-surface-primary disabled:cursor-not-allowed disabled:opacity-50"
+            className="inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-full bg-ink text-text-inverted transition-all duration-150 hover:scale-[1.02] hover:bg-ink/90 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/20 focus-visible:ring-offset-2 focus-visible:ring-offset-surface-primary disabled:cursor-not-allowed disabled:opacity-50"
             aria-label={primaryActionLabel}
             title={primaryActionLabel}
           >

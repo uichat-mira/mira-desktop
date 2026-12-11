@@ -3,7 +3,7 @@ import path from "node:path";
 import { spawnSync } from "node:child_process";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { createTimestampedTestArtifactPath } from "@/test-support/artifacts.js";
-import { filterGitIgnoredPaths } from "./path-policy.js";
+import { discoverWorkspacePaths } from "./path-policy.js";
 
 const tempRoot = createTimestampedTestArtifactPath("workspace", "read-ignore-policy");
 
@@ -24,22 +24,24 @@ afterEach(() => {
 });
 
 describe("read ignore policy", () => {
-  it("delegates gitignore negation to Git instead of hand-parsing it", async () => {
+  it("delegates gitignore negation to the mature scoped matcher", async () => {
     await expect(
-      filterGitIgnoredPaths(
+      discoverWorkspacePaths(
         tempRoot,
-        ["ignored/drop.txt", "ignored/keep.txt"],
+        "ignored/*.txt",
         false,
+        { onlyFiles: true },
       ),
     ).resolves.toEqual(["ignored/keep.txt"]);
   });
 
   it("lets includeIgnored expose the full candidate set", async () => {
     await expect(
-      filterGitIgnoredPaths(
+      discoverWorkspacePaths(
         tempRoot,
-        ["ignored/drop.txt", "ignored/keep.txt"],
+        "ignored/*.txt",
         true,
+        { onlyFiles: true },
       ),
     ).resolves.toEqual(["ignored/drop.txt", "ignored/keep.txt"]);
   });

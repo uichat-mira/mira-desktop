@@ -977,3 +977,25 @@ test("Durable terminal failure is expressed once without the redundant legacy fa
   assert.ok(screen.getByText("Task ended without an answer"));
   assert.equal(screen.queryByText("Agent failed"),null);
 });
+
+test("Durable workspace links use the resource slot; external links and literal code retain normal Markdown behavior", async () => {
+  const onReference = vi.fn();
+  render(<UChatThreadView
+    activeThreadId="thread-1" title="Thread"
+    messages={[baseAssistantMessage({parts:[
+      {type:"data",name:"durable-binding",value:{runId:"run-1"}},
+      {type:"text",id:"native:1",text:"[Report](#mira-workspace/报告%201.svg) [Website](https://example.org)\n\n\`[literal](#mira-workspace/hidden.txt)\`"},
+    ]})]}
+    composer={{text:"",attachments:[]}} runStatus={{type:"idle"}} threadStatus="ready"
+    capabilities={{composerActions:[],messagePresentation:{}}}
+    hasKnowledgeBase={false} placeholder="Type" isSendDisabled={false}
+    onComposerTextChange={()=>{}} onComposerAttachmentsChange={()=>{}} onSend={()=>{}} onComposerAction={()=>{}}
+    threadContextTags={[]} resolveAttachmentSource={value=>value}
+    slots={{WorkspaceReferenceLink:({message,href,children})=><button onClick={()=>onReference(message,href)}>{children}</button>}}
+  />);
+  const link=await screen.findByRole("button",{name:"Report"});
+  fireEvent.click(link);
+  assert.deepEqual(onReference.mock.calls,[[{id:"assistant-1",threadId:"thread-1"},"#mira-workspace/%E6%8A%A5%E5%91%8A%201.svg"]]);
+  assert.ok(screen.getByRole("button",{name:"Website"}).hasAttribute("data-streamdown"));
+  assert.equal(screen.queryByRole("button",{name:"literal"}),null);
+});

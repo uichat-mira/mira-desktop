@@ -52,6 +52,8 @@ const chatPending = {
       },
     },
     thread: {
+      workspaceReferenceUnavailable: "工作区文件引用不可用",
+      workspaceReferenceResolved: "已定位工作区资源：{{path}}",
       header: {
         newConversation: "开始新对话",
         untitledConversation: "新对话",

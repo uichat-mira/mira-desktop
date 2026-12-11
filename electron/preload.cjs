@@ -55,6 +55,11 @@ contextBridge.exposeInMainWorld("desktopShell", {
   openExternal: (url) => ipcRenderer.invoke("desktop:open-external", url),
 });
 
+contextBridge.exposeInMainWorld("desktopWorkspaceFiles", {
+  perform: (target, action, localAccessToken) =>
+    ipcRenderer.invoke("desktop-workspace-files:action", target, action, localAccessToken),
+});
+
 contextBridge.exposeInMainWorld("desktopBrowser", {
   acquire: (token) => ipcRenderer.invoke(DESKTOP_BROWSER_CHANNELS.acquire, token),
   revoke: () => ipcRenderer.invoke(DESKTOP_BROWSER_CHANNELS.revoke),

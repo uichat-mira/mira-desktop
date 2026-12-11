@@ -10,8 +10,6 @@ const INTERNAL_PROFILE_BLUEPRINTS: Array<{
   preferredToolId?: string;
   core?: boolean;
   supportingToolIds: string[];
-  disclosureToolIds?: string[];
-  nativeInitialToolIds?: string[];
   aliases?: string[];
   actionProfileId?: string;
   actionProfileTitle?: string;
@@ -27,7 +25,6 @@ const INTERNAL_PROFILE_BLUEPRINTS: Array<{
     tags: ["workspace", "read", "list", "directory", "glob", "pattern", "lookup", "locate", "search", "grep", "symbol", "reference", "open"],
     core: true,
     supportingToolIds: ["glob", "grep", "list", "read"],
-    nativeInitialToolIds: ["read", "list"],
   },
   {
     id: "workspace_edit",
@@ -121,11 +118,6 @@ const INTERNAL_PROFILE_BLUEPRINTS: Array<{
       "browser_tabs_list",
       "browser_tab_select",
     ],
-    // Native Managed Browser ownership is complete above, but the initial
-    // disclosure stage stays empty: a grouped selection must not eagerly inject
-    // the whole Browser catalog. AGT-017 generic mid-run disclosure materializes
-    // the concrete Tool schema the Planner actually requests.
-    disclosureToolIds: [],
     workbench: {
       label: "Playwright",
       description: "使用系统 Chrome / Edge 的独立 Playwright 浏览器自动化工具。",
@@ -254,16 +246,6 @@ export const resolveHarnessCapabilityProfiles = (
       ...(blueprint.core ? { core: true } : {}),
       ...(blueprint.preferredToolId ? { preferredToolId: blueprint.preferredToolId } : {}),
       supportingToolIds: matchedToolIds,
-      ...(blueprint.disclosureToolIds
-        ? {
-            disclosureToolIds: blueprint.disclosureToolIds.filter((toolId) =>
-              matchedToolIds.includes(toolId),
-            ),
-          }
-        : {}),
-      ...(blueprint.nativeInitialToolIds
-        ? { nativeInitialToolIds: blueprint.nativeInitialToolIds.filter(id => matchedToolIds.includes(id)) }
-        : {}),
       ...(blueprint.aliases ? { aliases: blueprint.aliases } : {}),
       ...(blueprint.workbench ? { workbench: blueprint.workbench } : {}),
       ...(blueprint.actionProfileId

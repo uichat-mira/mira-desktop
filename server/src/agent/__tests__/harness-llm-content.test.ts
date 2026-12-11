@@ -145,3 +145,126 @@ test("oversized terminal output is visibly bounded rather than silently previewe
   assert.match(text, /Harness result truncated by LLM budget/);
   assert.match(text, /originalCharCount=/);
 });
+
+
+test("optional fields do not replace real structured outcomes with projection errors", () => {
+  for (const result of [
+    { ok: false, page: { url: "https://example.invalid", title: "", snapshotHash: undefined }, artifacts: [], assertion: undefined, error: { code: "navigation_blocked", message: "Original failure", retryable: false } },
+    { ok: true, page: { title: "Observed page" }, observation: { visibleText: undefined, snapshot: "Actual snapshot" } },
+  ]) {
+    const content = projectHarnessResultForLlm(result);
+    const text = getHarnessLlmContentText(content);
+    assert.doesNotMatch(text, /serialization failed/);
+    assert.match(text, result.ok ? /Actual snapshot/ : /Original failure/);
+    assert.equal(content?.truncated, false);
+  }
+});
+
+test("collection items with omitted fields, nulls, and undefined positions remain distinguishable", () => {
+  const content = projectHarnessResultForLlm({ items: [ { id: "first", optional: undefined }, undefined, null, { id: "last", count: 0, ok: false } ], next: undefined });
+  const text = getHarnessLlmContentText(content);
+  assert.doesNotMatch(text, /serialization failed/);
+  assert.match(text, /first/);
+  assert.match(text, /last/);
+  assert.match(text, /\[undefined\]/);
+  assert.match(text, /null/);
+  assert.match(text, /"count": 0/);
+  assert.match(text, /"ok": false/);
+  assert.equal(content?.truncated, false);
+});
+
+test("undefined root is absent; null and empty collections are real values", () => {
+  assert.equal(projectHarnessResultForLlm(undefined), undefined);
+  for (const value of [null, false, 0, "", [], {}]) {
+    const content = projectHarnessResultForLlm(value);
+    assert.ok(content);
+    assert.equal(content.truncated, false);
+    assert.doesNotMatch(getHarnessLlmContentText(content), /serialization failed/);
+  }
+});
+
+
+test("complete tool results are the data itself, not a reporting envelope", () => {
+  const value = { path: ".", entries: [{ name: "a.txt" }, { name: "b.txt" }], nextCursor: null };
+  const content = projectHarnessResultForLlm(value);
+  const text = getHarnessLlmContentText(content);
+  assert.deepEqual(JSON.parse(text), value);
+  assert.equal(content?.truncated, false);
+  assert.equal(content?.includedCharCount, text.length);
+  assert.equal(content?.originalCharCount, text.length);
+  assert.equal(getHarnessLlmContentText(projectHarnessContentForLlm([{type:"text",text:"Plain tool response"}])), "Plain tool response");
+});
+
+test("truncated output retains actionable clipping notice, not normal-result counters", () => {
+  const content = projectHarnessResultForLlm({ stdout: "a".repeat(30000), exitCode: 1 }, 4000);
+  const text = getHarnessLlmContentText(content);
+  assert.equal(content?.truncated, true);
+  assert.match(text, /truncated/);
+  assert.ok(text.length <= 4000);
+  assert.doesNotMatch(text, /includedCharCount=|omittedObjectKeys=|omittedArrayItems=/);
+});
+
+
+test("a single explicit JSON block is not wrapped in an array", () => {
+  const data = {exitCode:0, output:"one stream", continuationId:"owned-page", nextOutputOffset:10};
+  const text = getHarnessLlmContentText(projectHarnessContentForLlm([{type:"json",json:data}]));
+  assert.deepEqual(JSON.parse(text), data);
+});
+
+
+test("JSON-looking text remains text, including the exact original whitespace", () => {
+  const value = '  {"result":[1,2]}\n';
+  assert.equal(getHarnessLlmContentText(projectHarnessContentForLlm([{type:"text",text:value}])),value);
+  assert.deepEqual(JSON.parse(getHarnessLlmContentText(projectHarnessResultForLlm({stdout:value}))),{stdout:value});
+});
+
+const bigCollection = (prefix: string, length: number) =>
+  Array.from({ length }, (_, index) => ({
+    id: `${prefix}-${index}`,
+    text: "q".repeat(160),
+  }));
+
+test("primary array selection stays with the largest shallow collection and root arrays", () => {
+  const nested = projectHarnessResultForLlm({
+    small: bigCollection("small", 2),
+    envelope: { rows: bigCollection("row", 220) },
+    tail: "done",
+  });
+  assert.equal(nested?.collectionPath, "envelope.rows");
+  assert.equal(nested?.collectionItemCount, 220);
+
+  const root = projectHarnessResultForLlm(bigCollection("root", 220));
+  assert.equal(root?.collectionPath, "root");
+  assert.equal(root?.collectionItemCount, 220);
+
+  const tied = projectHarnessResultForLlm({
+    first: bigCollection("first", 220),
+    second: bigCollection("second", 220),
+  });
+  assert.equal(tied?.collectionPath, "first");
+});
+
+test("short results do not search collections a second time", () => {
+  let enumerations = 0;
+  const result = new Proxy({ items: [{ id: 1 }, { id: 2 }], nextCursor: "next" }, {
+    ownKeys(target) {
+      enumerations++;
+      return Reflect.ownKeys(target);
+    },
+  });
+  const content = projectHarnessResultForLlm(result);
+  assert.equal(enumerations, 1);
+  assert.equal(content?.truncated, false);
+  assert.match(getHarnessLlmContentText(content), /"nextCursor": "next"/);
+});
+
+test("shared arrays first visited below the collection search depth retain shallow pagination", () => {
+  const items = Array.from({ length: 80 }, (_, id) => ({ id, text: "x".repeat(1000) }));
+  let deep: unknown = items;
+  for (let i = 0; i < 7; i++) deep = { nested: deep };
+  const content = projectHarnessResultForLlm({ deep, items, total: 100, nextCursor: "page-two" });
+  assert.equal(content?.collectionPath, "items");
+  assert.equal(content?.collectionItemCount, 80);
+  assert.match(getHarnessLlmContentText(content), /"nextCursor": "page-two"/);
+  assert.ok(getHarnessLlmContentText(content).length <= 24_000);
+});

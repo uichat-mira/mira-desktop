@@ -59,3 +59,24 @@ A catalog location has the form `skill://name/SKILL.md`. Relative references res
 Pending approvals bind the admitted catalog and instruction hashes. Restoration checks content hashes from committed resource reads in each active conversation. Changed bindings require reconciliation. Terminal receipt replay retains the existing lifecycle behavior. The legacy Planner and WenShu keep their own Skill consumers. Binary asset rendering, Office domain runtime integration and the professional-package inventory belong to the subsequent compatibility review.
 
 Maintainer decision (2026-12-08): the opt-in chat transport now admits up to 256 model requests shared across Main and Child, with the same 256 native tool-round ceiling. The existing 300-second wall-clock deadline, cancellation, exact approvals and usage accounting remain unchanged. This is an emergency bound, not a target for ordinary tasks. Already admitted candidate runs retain their persisted limits; a different binding is rejected on recovery rather than silently changing a running task. Historical smoke receipts using 8/20 requests remain historical evidence.
+
+## Durable smoke entrypoints (AGT-111)
+
+All scripts below are isolated verification fixtures. They never open a production user database, profile, workspace or credential store; generated state stays under `.test-artifact/`. Run them from `server/` with the repository Node 26.13.1 executable and `--import tsx`. Commands that call a real model require an authorized research environment passed with `--env-file`; `faux`, loopback and deterministic phases do not. Loopback fixtures need `NO_PROXY=127.0.0.1,localhost`.
+
+| Entry | Command | Preconditions |
+| --- | --- | --- |
+| Approval recovery | `node --import tsx scripts/smoke-durable-approval.ts <start\|approve\|crash\|recover\|deny> <name> <real\|faux>` | Fresh `.test-artifact/server/durable-approval/<name>`; `DATABASE_URL=file:<dir>/application.sqlite`; `faux` exercises all phases, `real` only start/approve/deny and needs the research env. |
+| Child approval recovery | `node --import tsx scripts/smoke-durable-child-approval.ts <phase> <name> <real\|faux>` | Same isolated database rule under `durable-child-approval`; `real` needs the configured llm/task/agentTask roles, `faux` uses in-process providers. |
+| Governance | `DATABASE_URL=file::memory: node --import tsx scripts/smoke-durable-governance.ts` | Research env; registered read/list tools only. |
+| Child delegation | `DATABASE_URL=file::memory: node --import tsx scripts/smoke-durable-child.ts` | Research env including the agentTask role. |
+| Skill flows | `DATABASE_URL=file::memory: node --import tsx scripts/smoke-durable-skill.ts [scenario]` | Research env; isolated `MIRA_SKILLS_ROOT`/`MIRA_USER_SKILLS_ROOT` written by the fixture. |
+| Pi MCP | `DATABASE_URL=file::memory: node --import tsx scripts/smoke-durable-pi-mcp.ts` | Research env; loopback HTTP and stdio MCP fixtures only. |
+| Office DOCX/PDF | `DATABASE_URL=file::memory: node --import tsx scripts/smoke-durable-wenshu.ts <docx\|pdf>` | Research env plus the installed WenShu capability pack; native Office tooling. |
+| Office PPTX/XLSX | `DATABASE_URL=file::memory: node --import tsx scripts/smoke-durable-wenshu-c.ts <pptx\|xlsx>` | Same as above for the presentation/spreadsheet pack. |
+| Native vision | `DATABASE_URL=file::memory: node --import tsx scripts/smoke-durable-vision.ts` | Research env whose llm/agentTask model declares image input. |
+| Direct session | `DATABASE_URL=file::memory: node --import tsx scripts/smoke-durable-main.ts <start\|resume> <unique-run-id>` | Research env; stable in-memory model binding, separate processes share one artifact directory. |
+| Bundled backend | `node --env-file=<research-env> scripts/smoke-durable-bundled.cjs <resources-root> <new-empty-artifact-dir>` | Built package resources, packaged Node 26 runtime, empty fixture directory; no installed app or user data. |
+| Driver lock | `node --import tsx scripts/smoke-durable-driver-lock.ts test <fresh-name>` | No model network or application database. |
+
+The approval, child, governance, Skill, Pi MCP and Office candidate-entry scripts create a new Agent Run with `HOST_REQUEST_BUDGET` frozen into `runtimeInput` and pass the same validated policy to the opener. Recovery reuses the persisted snapshot; an unsettled legacy Run without a supported frozen budget remains rejected rather than receiving a new allowance. The direct-session, vision, bundled and driver-lock fixtures exercise lower-level native Session primitives rather than the formal budgeted candidate entry.

@@ -22,6 +22,8 @@ import {
 } from "@/services/chat-file-context.service.js";
 import type { NotificationCanonicalMessage } from "@/services/notification-eligibility.js";
 
+import type { AgentExecutionStrength } from "@/agent/request-budget/host-policy";
+
 export interface ThreadResponse {
   id: string;
   title: string;
@@ -30,6 +32,7 @@ export interface ThreadResponse {
   knowledgeBaseId: string | null;
   roleId: string | null;
   agentEnabled: boolean;
+  agentExecutionStrength: AgentExecutionStrength | null;
   ttsEnabled: boolean;
   imageEnabled: boolean;
   contextSummary: string | null;
@@ -88,6 +91,7 @@ export interface CreateThreadInput {
   knowledgeBaseId?: string | null;
   roleId?: string | null;
   agentEnabled?: boolean | null;
+  agentExecutionStrength?: AgentExecutionStrength | null;
   ttsEnabled?: boolean | null;
   imageEnabled?: boolean | null;
   contextSummary?: string | null;
@@ -254,6 +258,7 @@ const toThreadResponse = (
     knowledgeBaseId: thread.knowledgeBaseId,
     roleId: thread.roleId ?? null,
     agentEnabled: thread.agentEnabled ?? false,
+    agentExecutionStrength: thread.agentExecutionStrength ?? null,
     ttsEnabled: thread.ttsEnabled ?? false,
     imageEnabled: thread.imageEnabled ?? false,
     contextSummary: thread.contextSummary ?? null,
@@ -283,6 +288,7 @@ const toThreadResponseFromStats = (
     knowledgeBaseId: thread.knowledgeBaseId,
     roleId: thread.roleId ?? null,
     agentEnabled: thread.agentEnabled ?? false,
+    agentExecutionStrength: thread.agentExecutionStrength ?? null,
     ttsEnabled: thread.ttsEnabled ?? false,
     imageEnabled: thread.imageEnabled ?? false,
     contextSummary: thread.contextSummary ?? null,
@@ -623,6 +629,7 @@ export const threadService = {
       knowledgeBaseId: knowledgeBaseId ?? null,
       roleId: roleId ?? null,
       agentEnabled: typeof agentEnabled === "boolean" ? agentEnabled : false,
+      agentExecutionStrength: input.agentExecutionStrength ?? null,
       ttsEnabled: typeof ttsEnabled === "boolean" ? ttsEnabled : false,
       imageEnabled: typeof imageEnabled === "boolean"
         ? imageEnabled
@@ -660,6 +667,7 @@ export const threadService = {
       input.knowledgeBaseId === undefined &&
       input.roleId === undefined &&
       input.agentEnabled === undefined &&
+      input.agentExecutionStrength === undefined &&
       input.ttsEnabled === undefined &&
       input.imageEnabled === undefined &&
       input.contextSummary === undefined
@@ -705,6 +713,7 @@ export const threadService = {
     if (input.roleId === null) {
       updateData.roleId = null;
     }
+    if (input.agentExecutionStrength !== undefined) updateData.agentExecutionStrength = input.agentExecutionStrength;
     if (typeof input.agentEnabled === "boolean") {
       updateData.agentEnabled = input.agentEnabled;
     }

@@ -1,8 +1,11 @@
+import { WORKSPACE_PRESENTATION } from "@ui-chat-mira/core";
 import { section } from "@earendil-works/pi-durable";
 import { getHarnessEnvironmentSnapshot } from "@/harness/environment";
 import { resolveHarnessToolExposure } from "@/harness/exposure-core";
 import { resolveWorkspaceEditFacadeForModel } from "@/harness/edit-facade";
 import { resolveHarnessCapabilityProfiles } from "@/harness/profiles";
+import { resolveCoreCapabilityToolIds } from "@/harness/core-capability-scope";
+import type { ToolDefinition } from "@/tools/core/definitions";
 import { listToolDefinitions } from "@/harness/registry";
 import { resolveToolRuntimeReadiness } from "@/harness/runtime-readiness";
 import { reconcileWenshuOfficeHarnessCapabilities } from "@/harness/wenshu-office-capability";
@@ -11,24 +14,39 @@ import type { DurableHostContext } from "./host-context";
 import { resolveRequestedToolGroupHints } from "../requested-tool-groups";
 import type { AgentToolExposureState } from "../types";
 
-/** Project the existing authority/readiness envelope, not a second disclosure
- * state. Main uses the authored baseline; Child and recovery retain their
- * existing initial scope. Pi owns subsequent tool loading. */
+/** Core is capability ownership, not a second schema whitelist.
+ * A restored native scope retains its immutable initial offer; Pi owns every
+ * subsequent tool load. User selections do not participate in this projection.
+ */
+function projectAdmittedDefinitions(
+  ready: readonly ToolDefinition[],
+  definitions: readonly ToolDefinition[],
+  initiallyOffered?: readonly string[],
+  visibleIds?: readonly string[],
+): AgentToolExposureState {
+  const initial = initiallyOffered === undefined
+    ? resolveCoreCapabilityToolIds(definitions)
+    : new Set(initiallyOffered);
+  const visibleScope = visibleIds === undefined ? undefined : new Set(visibleIds);
+  const visible = ready.filter(d => !visibleScope || visibleScope.has(d.id));
+  const offered = (d: ToolDefinition) => initial.has(d.id) &&
+    (initiallyOffered !== undefined || d.source === "internal");
+  return {
+    eligibleTools: ready.map(d => d.id),
+    exposedTools: visible.filter(offered).map(d => d.id),
+    toolMeta: visible.map(d => ({
+      toolId: d.id, title: d.title, description: d.description, domain: d.domain,
+      source: d.source, tags: [...d.tags], capabilities: { ...d.capabilities },
+      ...(offered(d) ? { inputSchema: d.inputSchemaByExposure?.agent_intent ?? d.inputSchema } : {}),
+    })),
+  };
+}
+
 export function projectDurableExposure(eligibleIds: readonly string[], initiallyOffered?: readonly string[], visibleIds?: readonly string[]): AgentToolExposureState {
   const definitions = listToolDefinitions();
   const eligible = new Set(eligibleIds);
   const ready = definitions.filter(d => eligible.has(d.id) && resolveToolRuntimeReadiness(d.id).state !== "unavailable");
-  const initial = new Set(initiallyOffered ?? resolveHarnessCapabilityProfiles(definitions).flatMap(profile => profile.nativeInitialToolIds ?? []));
-  const visible = ready.filter(d => !visibleIds || visibleIds.includes(d.id));
-  return {
-    eligibleTools: ready.map(d => d.id),
-    exposedTools: visible.filter(d => initial.has(d.id)).map(d => d.id),
-    toolMeta: visible.map(d => ({
-      toolId: d.id, title: d.title, description: d.description, domain: d.domain,
-      source: d.source, tags: [...d.tags], capabilities: { ...d.capabilities },
-      ...(initial.has(d.id) ? { inputSchema: d.inputSchemaByExposure?.agent_intent ?? d.inputSchema } : {}),
-    })),
-  };
+  return projectAdmittedDefinitions(ready, definitions, initiallyOffered, visibleIds);
 }
 
 /** The native admission path uses the same Harness exposure policy as the
@@ -42,17 +60,25 @@ export async function prepareDurableContext(state: DurableHostContext): Promise<
     allowedExternalToolIds: resolveAgentEligibleExternalMcpCapabilities().map(d => d.id),
     editFacade: resolveWorkspaceEditFacadeForModel(state.mainModelHint),
   });
-  return { toolExposure: projectDurableExposure(exposure.exposedToolIds) };
+  // Admission has already checked readiness and the selected edit facade.
+  return { toolExposure: projectAdmittedDefinitions(exposure.exposedDefinitions, listToolDefinitions()) };
 }
 
 /** Describe only the governed scope. Partial groups cannot advertise the
  * unavailable members of a broader authored capability (e.g. search vs fetch).
  * MCP connectors are summarized once; tool search owns their detailed catalog.
- * The model gets the capability overview here and exact schemas from Pi. */
-export function createDurableCapabilitySections(state: DurableHostContext, allowed: (id: string) => boolean) {
+ * The model gets the capability overview here and exact schemas from Pi.
+ *
+ * The registry/profile catalog and host shell identity are run-stable; resolve
+ * them once per governed scope. Pi renders sections before every request, so
+ * live scope comes from its Agent snapshot instead of re-projecting the catalog. */
+export function createDurableCapabilitySections(state: DurableHostContext, canonicalId: (name: string) => string | undefined) {
+  const shell = getHarnessEnvironmentSnapshot().terminal.shellProfile;
+  const definitions = listToolDefinitions();
+  const profiles = resolveHarnessCapabilityProfiles(definitions);
+  const requested = resolveRequestedToolGroupHints(definitions, state.requestedToolGroupIds);
   return [
     section("environment", () => {
-      const shell = getHarnessEnvironmentSnapshot().terminal.shellProfile;
       return [
         `Platform: ${process.platform}`,
         `Host shell: ${shell.shellFamily} (${shell.shell})`,
@@ -61,14 +87,16 @@ export function createDurableCapabilitySections(state: DurableHostContext, allow
         "Use tools within the current governed scope; operations may require user approval.",
       ].join("\n");
     }),
+    ...(state.workspaceRoot ? [section("presentation", () => WORKSPACE_PRESENTATION)] : []),
     section("capabilities", ({ agent }) => {
-      const definitions = listToolDefinitions();
-      const scope = new Set(state.toolExposure?.eligibleTools ?? []);
-      const available = new Map(definitions.filter(d => scope.has(d.id) && allowed(d.id)).map(d => [d.id, d]));
+      // The native Agent snapshot already reflects the published scope.
+      // Do not repeat live authorization/readiness checks to write prose.
+      const scope = new Set([...agent.tools, ...agent.deferred].map(tool => canonicalId(tool.name)));
+      const available = new Map(definitions.filter(d => scope.has(d.id)).map(d => [d.id, d]));
       const entries: string[] = [];
       const externalGroups = new Set<string>();
       const ungrouped: string[] = [];
-      for (const profile of resolveHarnessCapabilityProfiles(definitions)) {
+      for (const profile of profiles) {
         const members = profile.supportingToolIds.flatMap(id => available.has(id) ? [available.get(id)!] : []);
         if (!members.length) continue;
         if (profile.source === "external") {
@@ -81,15 +109,14 @@ export function createDurableCapabilitySections(state: DurableHostContext, allow
       }
       if (ungrouped.length) entries.push(`- Other native tools: ${ungrouped.join(", ")}`);
       for (const label of externalGroups) entries.push(`- MCP connector: ${label}`);
-      const requested = resolveRequestedToolGroupHints(definitions, state.requestedToolGroupIds);
       const preferences = requested.filter(group => group.toolIds.some(id => available.has(id))).map(group => group.groupLabel);
       const search = agent.tools.some(tool => tool.name === "tool_search");
       return [
-        "Capabilities currently available in this scope (tool details are disclosed on demand):",
+        "Capabilities in the current tool scope:",
         ...entries,
         ...(preferences.length ? [`User-selected tool group preferences for this turn: ${preferences.join(", ")}. These are preferences, not an exclusive scope or authority grant.`] : []),
         ...(requested.length > preferences.length ? ["Some explicitly selected tool groups are not available in this scope."] : []),
-        ...(search ? ["Use tool_search to discover relevant deferred tools; call an already available tool directly. Search before concluding that a needed tool is unavailable."] : []),
+        ...(search ? ["Call already offered tools directly. Use tool_search for deferred tools."] : []),
         "Tool availability is not permission to bypass approval. Use actual tool results as evidence; report real limitations or failures.",
       ].join("\n");
     }),

@@ -1,4 +1,3 @@
-import { prepareAgentHtmlPreview } from "@/agent/html-preview.js";
 import { memoryService } from "@/memory/runtime.js";
 import { shouldCommitTurnToMemory } from "@/memory/turn-commit-policy.js";
 import { threadService } from "@/services/thread.service.js";
@@ -193,35 +192,17 @@ export const persistAssistantMessage = ({
     content,
     metadata,
   );
-  const baseContent = clearApprovalPlaceholder ? "" : content;
-  const normalizedContent = prepareAgentHtmlPreview({
-    content: baseContent,
-    metadata,
-  });
-  const previewMarkerAdded = normalizedContent !== baseContent;
+  const normalizedContent = clearApprovalPlaceholder ? "" : content;
   const cleanedParts = clearApprovalPlaceholder
     ? parts?.filter(
         (part) => part.type !== "text" || part.text.trim() !== "等待审批",
       )
     : parts;
-  const normalizedParts = previewMarkerAdded
-    ? [
-        {
-          type: "text" as const,
-          text: normalizedContent,
-        },
-        ...(cleanedParts ?? []).filter((part) => part.type !== "text"),
-      ]
-    : cleanedParts && cleanedParts.length > 0
-      ? cleanedParts
-      : normalizedContent.trim()
-        ? [
-            {
-              type: "text" as const,
-              text: normalizedContent,
-            },
-          ]
-        : [];
+  const normalizedParts = cleanedParts && cleanedParts.length > 0
+    ? cleanedParts
+    : normalizedContent.trim()
+      ? [{ type: "text" as const, text: normalizedContent }]
+      : [];
 
   if (!normalizedContent.trim() && normalizedParts.length === 0) {
     return;

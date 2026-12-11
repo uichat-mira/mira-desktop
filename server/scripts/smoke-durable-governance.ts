@@ -19,6 +19,7 @@ import { agentRunStore } from "../src/agent/run-store";
 import { createAgentGoal } from "../src/agent/run-goal";
 import { startAgentRunControlLease, finishAgentRunControl, cancelAgentRunExecution } from "../src/agent/run-control";
 import { createTimestampedTestArtifactPath } from "../src/test-support/artifacts";
+import { HOST_REQUEST_BUDGET, frozenRequestBudget } from "../src/agent/request-budget/host-policy";
 import { runConfiguredDurableMain } from "../src/agent/durable-runtime/candidate";
 
 async function main() {
@@ -58,7 +59,7 @@ async function main() {
   const requestContextMessages = [{ role: "system" as const, content: "You are Mira. Answer naturally from actual tool results." }];
   const thread = threadService.createThread({ userId: 1, title: "AGT-078 real tool fixture" });
   const goal = createAgentGoal(messages.at(-1)!.content);
-  const run = agentRunStore.create({ userId: 1, threadId: thread.id, goal, runtimeInput: { messages, requestContextMessages, workspaceRoot: workspace } });
+  const run = agentRunStore.create({ userId: 1, threadId: thread.id, goal, runtimeInput: { messages, requestContextMessages, workspaceRoot: workspace, requestBudget: HOST_REQUEST_BUDGET } });
   agentRunStore.update(run.id, { status: "running" });
   const lease = startAgentRunControlLease(run.id);
   const timer = setTimeout(() => cancelAgentRunExecution(run.id), 75_000);
@@ -67,27 +68,28 @@ async function main() {
     const result = await runConfiguredDurableMain({
       runId: run.id, runControlLeaseId: lease.leaseId, threadId: thread.id,
       userId: 1, goal, messages, requestContextMessages, workspaceRoot: workspace,
-    }, { storageRoot: path.join(root, "durable"), maxTurns: 8 });
+    }, { storageRoot: path.join(root, "durable"), maxTurns: null, requestBudget: frozenRequestBudget(HOST_REQUEST_BUDGET) });
     const results = result.entries.flatMap(e => e.model ?? []).filter(m => m.role === "toolResult");
-    const evidence = result.evidence.toolExecutions;
-    const correlated = evidence.every(item => results.some(r => {
-      const d = r.details as Record<string, unknown> | undefined;
-      return d?.frozenCallId === item.toolCallId && d?.inputHash === item.inputHash &&
-        d?.invocationId === item.invocationId && Boolean(d?.evidence);
-    }));
-    const list = evidence.some(e => e.toolId === "list" && e.status === "completed" && JSON.stringify(e.result).includes(filename));
-    const read = evidence.some(e => e.toolId === "read" && e.status === "completed" && JSON.stringify(e.result).includes(marker));
+    const executed = results.flatMap(r => {
+      const d = r.details as {status?:string;frozenCallId?:string;inputHash?:string;invocationId?:string}|undefined;
+      return d?.status === "completed" ? [{toolName:r.toolName,content:r.content,frozenCallId:d.frozenCallId,inputHash:d.inputHash,invocationId:d.invocationId}] : [];
+    });
+    const correlated = executed.length > 0 && executed.every(e => typeof e.frozenCallId === "string" &&
+      typeof e.inputHash === "string" && typeof e.invocationId === "string");
+    const list = executed.some(e => e.toolName === "list" && JSON.stringify(e.content).includes(filename));
+    const read = executed.some(e => e.toolName === "read" && JSON.stringify(e.content).includes(marker));
     const pass = result.status === "answered" && result.answer.includes(marker) &&
       result.answer.includes(filename) && result.answer.includes(label) && list && read && correlated;
+    const evidence = executed.map(e => ({toolName:e.toolName,frozenCallId:e.frozenCallId,inputHash:e.inputHash,invocationId:e.invocationId}));
     const report = { pass, node: process.version, platform: process.platform, arch: process.arch, model,
-      runId: run.id, status: result.status, settlement: result.settlement, requests: result.requests, usage: result.usage,
+      runId: run.id, status: result.status, settlement: result.settlement, committedResponses: result.accounting.committedResponses, usage: result.usage,
       list, read, correlated, markerMatches: result.answer.includes(marker), filenameMatches: result.answer.includes(filename),
       historyMatches: result.answer.includes(label), evidence, toolResults: results, answer: result.answer,
       exposure: result.exposure, elapsedMs: Math.round(performance.now() - started),
     };
     const reportPath = path.join(root, "report.json");
     fs.writeFileSync(reportPath, JSON.stringify(report, null, 2), { mode: 0o600 });
-    console.log(JSON.stringify({ ...report, answer: undefined, evidence: evidence.map(e => ({ toolId: e.toolId, status: e.status, toolCallId: e.toolCallId, invocationId: e.invocationId, inputHash: e.inputHash })), toolResults: undefined, exposure: undefined, report: reportPath }));
+    console.log(JSON.stringify({ ...report, answer: undefined, evidence, toolResults: undefined, exposure: undefined, report: reportPath }));
     if (!pass) process.exitCode = 1;
   } finally {
     clearTimeout(timer); finishAgentRunControl(run.id, lease.leaseId);

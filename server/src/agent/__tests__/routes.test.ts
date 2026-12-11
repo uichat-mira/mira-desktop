@@ -60,7 +60,9 @@ describe("agent routes", () => {
     vi.stubEnv("MIRA_AGENT_RUNTIME",runtime);
     const app=Fastify();app.setErrorHandler(sendRouteError);await app.register(agentRoute);
     const run=createRun();
-    agentRunStore.update(run.id,{status:"waiting_approval",runtimeInput:{messages:[],workspaceRoot:"/host-private"},pendingApproval:{id:"historical-approval",runId:run.id,stepId:"approval",toolId:"terminal",reason:"Legacy task",createdAt:new Date().toISOString()}});
+    agentRunStore.update(run.id,{status:"waiting_approval",runtimeInput:{messages:[],workspaceRoot:"/host-private"}});
+    const historical = {...agentRunStore.get(run.id)!, pendingApproval:{id:"historical-approval",runId:run.id,stepId:"approval",toolId:"terminal",reason:"Legacy task",createdAt:new Date().toISOString()}};
+    vi.spyOn(agentRunStore,"get").mockReturnValue(historical);
     const before=structuredClone(agentRunStore.get(run.id));
     try {
       const url="/agent/runs/"+run.id;
@@ -87,7 +89,6 @@ describe("agent routes", () => {
     const run = createRun();
     agentRunStore.update(run.id, {
       status: "completed",
-      pendingApproval: undefined,
     });
 
     const response = await app.inject({

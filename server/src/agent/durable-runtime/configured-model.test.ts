@@ -90,6 +90,41 @@ test("Main overrides and independent Child params reach real Pi AI streaming req
   }finally{endpoint.closeAllConnections?.();await new Promise<void>(resolve=>endpoint.close(()=>resolve()));}
 },20000);
 
+test("actual Pi AI streaming survives total duration beyond idle limit, then bounds a stalled body",async()=>{
+  let requests=0,closedStall=false;
+  const endpoint=http.createServer((req,res)=>{
+    req.resume();req.on("end",()=>{
+      const mode=++requests;
+      res.writeHead(200,{"Content-Type":"text/event-stream"});
+      const base={id:"idle-fixture",object:"chat.completion.chunk",created:1,model:"idle-fixture"};
+      const chunk=(delta:object,finish_reason:string|null)=>res.write("data: "+JSON.stringify({...base,choices:[{index:0,delta,finish_reason}]})+"\n\n");
+      chunk({role:"assistant",content:"First"},null);
+      if(mode===2){res.on("close",()=>{closedStall=true;});return;}
+      let n=0;
+      const progress=setInterval(()=>{
+        if(++n===9){clearInterval(progress);chunk({},"stop");res.end("data: [DONE]\n\n");}
+        else chunk({content:"."},null);
+      },75);
+      res.on("close",()=>clearInterval(progress));
+    });
+  });
+  await new Promise<void>((resolve,reject)=>{endpoint.once("error",reject);endpoint.listen(0,"127.0.0.1",resolve);});
+  try{
+    const c=connection("http://127.0.0.1:"+(endpoint.address() as {port:number}).port+"/v1");
+    bind("llm",c.id,"idle-fixture",{maxTokens:256});
+    const binding=resolveDurableMainModel(),model=binding.models.getModel(binding.model.provider,binding.model.modelId)!;
+    const context={messages:[{role:"user" as const,content:"Fixture",timestamp:0}]};
+    const start=Date.now();
+    const healthy=await binding.models.completeSimple(model,context,{timeoutMs:500,maxRetries:0,signal:AbortSignal.timeout(5000)});
+    expect(healthy.stopReason).toBe("stop");expect(Date.now()-start).toBeGreaterThan(500);
+    const stalled=await binding.models.completeSimple(model,context,{timeoutMs:500,maxRetries:0,signal:AbortSignal.timeout(5000)});
+    expect(stalled.stopReason).toBe("error");
+    expect(stalled.errorMessage).toMatch(/idle timeout after 500ms/i);
+    await vi.waitFor(()=>expect(closedStall).toBe(true));
+    expect(requests).toBe(2);
+  }finally{endpoint.closeAllConnections();await new Promise<void>(r=>endpoint.close(()=>r()));}
+},15000);
+
 test("explicit Main and Child are not replaced by task; preflight uses effective Main limits",async()=>{
   const c=connection("https://fixture.invalid/v1");
   bind("task",c.id,"task-only",{maxTokens:100});

@@ -14,10 +14,10 @@ import {
   ShieldCheck,
   UserRoundPen,
 } from "lucide-react";
+import AgentSettings from "@/features/Settings/pages/Agent";
 import GeneralSettings from "@/features/Settings/pages/General/index";
 import PersonalizationSettings from "@/features/Settings/pages/Personalization/index";
 import ModelSettings from "@/features/Settings/pages/ModelSetting";
-import AgentSettings from "@/features/Settings/pages/Agent";
 import IntegrationsSettings from "@/features/Settings/pages/Integrations/index";
 import BrowserSettings from "@/features/Settings/pages/Browser";
 import RoleSettings from "@/features/Settings/pages/Personas/index";

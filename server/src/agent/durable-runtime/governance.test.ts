@@ -1,12 +1,12 @@
 import sharp from "sharp";
 import fs from "node:fs";
 import path from "node:path";
-import { beforeEach, afterEach, test, expect } from "vitest";
+import { beforeEach, afterEach, test, expect, vi } from "vitest";
 import { createModels } from "pi-ai-durable";
 import { createRegistry, GenerationTask } from "@earendil-works/pi-durable";
 import { fauxProvider, fauxToolCall, fauxAssistantMessage } from "pi-ai-durable/providers/faux";
 import { clearHarnessRegistry, registerTool, unregisterTool } from "@/harness/registry";
-import { clearHarnessInvocations } from "@/harness/invocations";
+import { clearHarnessInvocations, getHarnessInvocation } from "@/harness/invocations";
 import { readTool } from "@/tools/native/read.tool";
 import { listTool } from "@/tools/native/list.tool";
 import { editTool } from "@/tools/native/edit.tool";
@@ -30,6 +30,9 @@ import { projectDurableExposure, prepareDurableContext } from "./capability-proj
 import { resolveCoreCapabilityScope } from "@/harness/core-capability-scope";
 import { resolveHarnessToolExposure } from "@/harness/exposure-core";
 import { listToolDefinitions } from "@/harness/registry";
+import * as registryModule from "@/harness/registry";
+import * as environmentModule from "@/harness/environment";
+import * as profilesModule from "@/harness/profiles";
 import { registerToolRuntimeReadiness } from "@/harness/runtime-readiness";
 import { createProviderVisibleInputSchema } from "@/tools/core/provider-visible-schema";
 import { globTool } from "@/tools/native/glob.tool";
@@ -131,14 +134,13 @@ test("native search loads a full deferred schema only next round; guessed same-b
     fauxAssistantMessage(marker)
   ]);
   expect(result.status).toBe("answered");
-  expect(result.requests).toBe(3);
-  expect(result.evidence.toolExecutions.map(e=>e.toolId)).toEqual(["read"]);
+  expect(result.accounting.committedResponses).toBe(3);
   const records=toolResults(result);
   expect(records).toHaveLength(3);
   expect(records[0]).toMatchObject({toolName:"tool_search",isError:false,details:{loaded:["edit"]}});
   expect(records[0].details).not.toHaveProperty("frozenCallId");
   expect(records[1].isError).toBe(true);
-  expect(records[2].details).toMatchObject({runId:owner.id,evidence:{status:"completed"}});
+  expect(records[2].details).toMatchObject({runId:owner.id,status:"completed",toolId:"read",frozenCallId:expect.any(String),inputHash:expect.any(String),invocationId:expect.any(String)});
   expect(JSON.stringify(records[2].content)).toContain(marker);
   const {BACKGROUND_CONTEXT}=await import("@earendil-works/chord/context");
   const {openDurableCandidate}=await import("./session");
@@ -161,7 +163,7 @@ test("revoked deferred tools cannot be returned by native search",async()=>{
     }
   ]);
   expect(toolResults(result)[0]).toMatchObject({details:{loaded:[]}});
-  expect(result.evidence.toolExecutions).toHaveLength(0);
+  expect(toolResults(result).filter(m=>(m.details as {status?:string}|undefined)?.status==="completed")).toHaveLength(0);
 },20000);
 
 test("unregistered, invisible, ineligible and invalid schema calls never invoke", async () => {
@@ -170,22 +172,23 @@ test("unregistered, invisible, ineligible and invalid schema calls never invoke"
       call("ineligible", "edit", { path: "note.txt", edits: [] }), call("invalid", "read", {})),
     fauxAssistantMessage("Unable to invoke."),
   ]);
-  expect(result.evidence.toolExecutions).toHaveLength(0);
   expect(toolResults(result)).toHaveLength(4);
   expect(toolResults(result).every(r => r.isError)).toBe(true);
   expect(fs.readFileSync(path.join(root, "note.txt"), "utf8")).toBe(marker);
 }, 20_000);
 
-test("required approval blocks before effect, never consumes a later same-batch action", async () => {
+test("missing approval blocks only that invocation; later authorized tools and native answer survive", async () => {
   const { result, owner } = await run(exposure(["edit", "read"], ["edit", "read"]), [
     turn(call("approval", "edit", { path: "note.txt", edits: [{ oldText: marker, newText: "CHANGED" }] }),
       call("after", "read", { path: "note.txt" })),
-    fauxAssistantMessage("Not executed."),
+    ctx => {
+      const results=ctx.messages.filter(m=>m.role==="toolResult");
+      expect(results.map(m=>[m.toolCallId,m.isError])).toEqual([["approval",true],["after",false]]);
+      return fauxAssistantMessage("The edit was not approved. Current file: "+marker);
+    },
   ]);
-  expect(result.status).toBe("blocked");
-  expect(result.policyDecision?.type).toBe("require_approval");
-  expect(result.evidence.toolExecutions).toHaveLength(0);
-  expect(toolResults(result).every(r => r.isError)).toBe(true);
+  expect(result.status).toBe("answered");
+  expect(result.answer).toContain(marker);
   expect(toolResults(result)[0].details).toMatchObject({ nativeCallId: "approval", status: "blocked" });
   expect(toolResults(result)[0].details).toHaveProperty("frozenCallId");
   expect(agentRunRepository.get(owner.id)?.pendingApproval).toBeUndefined();
@@ -198,7 +201,7 @@ test("registry revocation after disclosure does not grant execution", async () =
     fauxAssistantMessage("Revoked."),
   ]);
   expect(toolResults(result)[0].isError).toBe(true);
-  expect(result.evidence.toolExecutions).toHaveLength(0);
+  expect(toolResults(result).filter(m=>(m.details as {status?:string}|undefined)?.status==="completed")).toHaveLength(0);
 }, 20_000);
 
 test("foreign owner and supplied approval cannot adopt a run", async () => {
@@ -225,7 +228,6 @@ test.each([true,false])("native read image preserves private pixels only for vis
   ],undefined,vision);
   const m=toolResults(result)[0];
   expect(m.content.some(b=>b.type==="image")).toBe(vision);
-  expect(JSON.stringify(result.evidence)).not.toContain(png.toString("base64"));
   expect(JSON.stringify(m.details)).not.toContain(png.toString("base64"));
   const {BACKGROUND_CONTEXT}=await import("@earendil-works/chord/context");
   const {openDurableCandidate}=await import("./session");
@@ -245,7 +247,7 @@ test("stable tool registrations are reused until the published governed scope sh
   });
   state.toolExposure = exposure(["read", "edit"], ["read", "edit"]);
   const registry = createRegistry();
-  const governance = createDurableGovernance(state, undefined, false, ["read"], registry);
+  const governance = createDurableGovernance(state, false, ["read"], registry);
   let publications = 0;
   registry.subscribe(() => { publications += 1; });
 
@@ -270,7 +272,45 @@ test("stable tool registrations are reused until the published governed scope sh
   expect(publications).toBe(1);
 }, 20_000);
 
-test("authored core profiles project their real tool definitions into the native registry without eager Planner schemas", () => {
+test("capability sections reuse the run-local catalog instead of re-projecting it per request", async () => {
+  const state = createDurableHostContext({
+    runId: "section-catalog-run", runControlLeaseId: "section-catalog-lease",
+    userId: 1, threadId: "section-catalog-thread", goal: createAgentGoal("Inspect."),
+    messages: [{ role: "user", content: "Inspect." }], workspaceRoot: root,
+  });
+  state.toolExposure = exposure(["read", "edit"], ["read", "edit"]);
+  const definitionsSpy = vi.spyOn(registryModule, "listToolDefinitions");
+  const environmentSpy = vi.spyOn(environmentModule, "getHarnessEnvironmentSnapshot");
+  const profilesSpy = vi.spyOn(profilesModule, "resolveHarnessCapabilityProfiles");
+  try {
+    const governance = createDurableGovernance(state);
+    const sections = governance.extension.sections!;
+    const capabilities = sections.find(section => section.key === "capabilities")!;
+    const environment = sections.find(section => section.key === "environment")!;
+    const catalog = {
+      definitions: definitionsSpy.mock.calls.length,
+      environment: environmentSpy.mock.calls.length,
+      profiles: profilesSpy.mock.calls.length,
+    };
+    expect(catalog.definitions).toBeGreaterThan(0);
+    expect(catalog.environment).toBeGreaterThan(0);
+    expect(catalog.profiles).toBeGreaterThan(0);
+    const input = { agent: { tools: [{ name: "read" }, { name: "edit" }], deferred: [] } } as never;
+    for (let request = 0; request < 5; request += 1) {
+      expect(await capabilities.render(input, {} as never)).toContain("Workspace Lookup");
+      expect(await environment.render(input, {} as never)).toContain(`Workspace root: ${root}`);
+    }
+    expect(definitionsSpy.mock.calls.length).toBe(catalog.definitions);
+    expect(environmentSpy.mock.calls.length).toBe(catalog.environment);
+    expect(profilesSpy.mock.calls.length).toBe(catalog.profiles);
+  } finally {
+    definitionsSpy.mockRestore();
+    environmentSpy.mockRestore();
+    profilesSpy.mockRestore();
+  }
+}, 20_000);
+
+test("all eligible members of authored core capabilities are initially offered by Pi, without a second per-tool list", () => {
   for (const tool of [globTool, writeTool, webSearchTool, webFetchTool, terminalTool, ...createComputerUseBrowserTools({} as never)]) registerTool(tool);
   const definitions = listToolDefinitions();
   const scope = resolveCoreCapabilityScope(definitions);
@@ -278,8 +318,9 @@ test("authored core profiles project their real tool definitions into the native
   const eligible = definitions.map(d => d.id).filter(id => id !== "edit");
   const view = projectDurableExposure(eligible);
   expect(view.eligibleTools).toEqual(eligible);
-  expect(new Set(view.exposedTools)).toEqual(new Set(["read", "list"]));
-  expect(view.toolMeta.filter(m => m.inputSchema).map(m => m.toolId).sort()).toEqual(["list", "read"]);
+  const core = eligible.filter(id => scope.toolIds.has(id));
+  expect(new Set(view.exposedTools)).toEqual(new Set(core));
+  expect(new Set(view.toolMeta.filter(m => m.inputSchema).map(m => m.toolId))).toEqual(new Set(core));
   const state = createDurableHostContext({
     runId: "core-profile-run", runControlLeaseId: "core-profile-lease",
     userId: 1, threadId: "core-profile-thread", goal: createAgentGoal("Inspect."),
@@ -297,6 +338,7 @@ test("authored core profiles project their real tool definitions into the native
     expect(Boolean(native!.deferred)).toBe(!view.exposedTools.includes(id));
   }
   expect(registered.map(t => t.name)).not.toContain("edit");
+  expect(registered.map(t => t.name)).not.toContain("tool_search");
 });
 
 
@@ -318,46 +360,53 @@ test("native disclosure preserves External MCP Agent Access and readiness", () =
   expect(projectDurableExposure(allowed.exposedToolIds, [id]).eligibleTools).not.toContain(id);
 });
 
-test("native admission and request sections reflect the actual ready scope without Planner disclosure", async () => {
+test("native admission offers the complete ready core and does not promote user-selected extensions", async () => {
+  registerTool(globTool);
+  registerTool(writeTool);
+  registerTool(terminalTool);
   registerTool(webSearchTool);
   registerTool(webFetchTool);
   registerToolRuntimeReadiness("web_search", () => ({state:"unavailable",reason:"Search provider not configured"}));
-  const view = exposure([],[]);
-  const {result} = await run(view, [
+  registerTool({
+    definition: {...readTool.definition,id:"browser_attached_look",title:"Attached Browser Look",description:"Inspect attached browser fixture",domain:"browser_action"},
+    execute: () => ({}),
+  });
+  const {result} = await run(exposure([],[]), [
     ctx => {
       const sections = Object.assign({}, ...ctx.messages.filter(m=>m.role==="system").map(m=>m.sections??{}));
       expect(sections.environment).toContain(`Workspace root: ${root}`);
       expect(sections.environment).toContain(`Platform: ${process.platform}`);
       expect(sections.environment).toContain('paths relative to the workspace root ("." for the root)');
-      expect(sections.capabilities).toContain("User-selected tool group preferences for this turn: 网络搜索");
+      expect(sections.capabilities).toContain("User-selected tool group preferences for this turn: 触界");
       expect(sections.capabilities).toContain("Some explicitly selected tool groups are not available");
       expect(sections.capabilities).toContain("Workspace Lookup");
       expect(sections.capabilities).toContain("Web: Web Fetch");
       expect(sections.capabilities).not.toContain("Web Search");
       expect(sections.capabilities).toContain("tool_search");
       const offered=ctx.messages.flatMap(m=>m.role==="system"?m.toolsAdded??[]:[]).map(t=>t.name);
-      expect(offered).toContain("read");
-      expect(offered).not.toContain("web_fetch");
+      expect(offered).toEqual(expect.arrayContaining(["read","list","glob","write","edit","terminal","web_fetch","tool_search"]));
+      expect(offered).not.toContain("browser_attached_look");
       expect(offered).not.toContain("web_search");
-      return turn(call("discover-fetch","tool_search",{query:"web_fetch",limit:1}));
+      return turn(call("read-core","read",{path:"note.txt"}),call("discover-extension","tool_search",{query:"browser_attached_look",limit:1}));
     },
     ctx => {
       const offered=ctx.messages.flatMap(m=>m.role==="system"?m.toolsAdded??[]:[]).map(t=>t.name);
-      expect(offered).toContain("web_fetch");
+      expect(offered).toContain("browser_attached_look");
       expect(offered).not.toContain("web_search");
-      return fauxAssistantMessage("Fetch is available.");
+      return fauxAssistantMessage("Core read and extension discovery available.");
     },
-  ],input=>({...input,requestedToolGroupIds:["web_search","missing-package"]}),false,async state=>{
+  ],input=>({...input,requestedToolGroupIds:["browser_attached","missing-package"]}),false,async state=>{
     for(const field of ["currentTaskFrame","nextAction","iterationCount","maxIterations","progressiveResolution","finalizationPacket","pendingToolCall","policyDecision","checkpoint"])expect(state).not.toHaveProperty(field);
     const prepared=await prepareDurableContext(state);
     expect(prepared).not.toHaveProperty("progressiveResolution");
     expect(prepared).not.toHaveProperty("toolIntent");
     expect(prepared.toolExposure?.eligibleTools).not.toContain("web_search");
+    expect(prepared.toolExposure?.exposedTools).not.toContain("browser_attached_look");
     return prepared;
   });
   expect(result.status).toBe("answered");
-  expect(result.requests).toBe(2);
-  expect(toolResults(result)[0].details).toMatchObject({loaded:["web_fetch"]});
+  expect(result.accounting.committedResponses).toBe(2);
+  expect(toolResults(result).find(m=>m.toolName==="tool_search")?.details).toMatchObject({loaded:["browser_attached_look"]});
 },20000);
 
 
@@ -367,9 +416,8 @@ test.each([false, true])("length settlement is incomplete and never executes tru
   ]);
   expect(result.status).toBe("unanswered");
   expect(result.reason).toBe("output_limit");
-  expect(result.requests).toBe(1);
+  expect(result.accounting.committedResponses).toBe(1);
   expect(result.answer).toBe(partialText ? "Partial answer" : "");
-  expect(result.evidence.toolExecutions).toHaveLength(0);
   expect(toolResults(result)).toHaveLength(0);
   expect(fs.readFileSync(path.join(root,"note.txt"),"utf8")).toBe(marker);
   const terminal = frames.find(f=>f.kind==="terminal");
@@ -378,18 +426,45 @@ test.each([false, true])("length settlement is incomplete and never executes tru
 }, 20000);
 
 
+test("native model sees tool output without evidence envelopes; details retain execution identity",async()=>{
+  const returned={files:[{path:"note.txt",size:marker.length},{path:"other.txt",size:0}],nextCursor:null};
+  registerTool({...readTool,execute:()=>({structuredContent:returned})});
+  const {result,frames}=await run(exposure(["read"],["read"]),[
+    turn(call("direct-result","read",{path:"note.txt"})),
+    ctx=>{const r=ctx.messages.find(m=>m.role==="toolResult"&&m.toolCallId==="direct-result");expect(r?.role).toBe("toolResult");if(r?.role!=="toolResult")throw Error("Missing receipt");expect(r.content).toHaveLength(1);const block=r.content[0];expect(block.type).toBe("text");if(block.type!=="text")throw Error("Missing text");expect(JSON.parse(block.text)).toEqual(returned);return fauxAssistantMessage("Found two files.");}
+  ]);
+  expect(result.status).toBe("answered");
+  expect(toolResults(result)[0].details).toMatchObject({nativeCallId:"direct-result",toolId:"read",status:"completed",invocationId:expect.any(String)});
+  const details=toolResults(result)[0].details as {invocationId:string};
+  expect(getHarnessInvocation(details.invocationId)?.result).toEqual(returned);
+  expect(frames.flatMap(f=>f.kind==="commit"?f.operations:[]).flatMap(op=>op.op==="upsert"?[op.item]:[])).toEqual(expect.arrayContaining([expect.objectContaining({kind:"tool",toolId:"read",status:"completed"})]));
+},20000);
+
 test("explicit tool error survives completed Harness invocation and public projection",async()=>{
   const original=readTool.execute;
-  registerTool({...readTool,execute:context=>context.args.path==="failed.txt"?{content:[{type:"text",text:"Fixture tool could not read the resource."}],isError:true}:original(context)});
+  registerTool({...readTool,execute:context=>context.args.path==="failed.txt"?{structuredContent:{ok:false,error:{code:"fixture_read_failure",message:"Fixture tool could not read the resource."},optional:undefined},isError:true}:original(context)});
   const {result,frames}=await run(exposure(["read"],["read"]),[
     turn(call("failed-read","read",{path:"failed.txt"})),
-    ctx=>{expect(JSON.stringify(ctx.messages)).toContain("Fixture tool could not read the resource.");return turn(call("valid-read","read",{path:"note.txt"}));},
+    ctx=>{const result=ctx.messages.find(m=>m.role==="toolResult"&&m.toolCallId==="failed-read");expect(JSON.stringify(result?.content)).toContain("Fixture tool could not read the resource.");expect(JSON.stringify(result?.content)).toContain("fixture_read_failure");expect(JSON.stringify(result?.content)).not.toContain("serialization failed");return turn(call("valid-read","read",{path:"note.txt"}));},
     fauxAssistantMessage("Read the second resource.")
   ]);
   expect(result.status).toBe("answered");
   expect(toolResults(result).map(m=>m.isError)).toEqual([true,false]);
-  expect(result.evidence.toolExecutions.map(e=>e.status)).toEqual(["failed","completed"]);
-  expect(toolResults(result)[0].details).toMatchObject({status:"failed",evidence:{status:"failed"}});
+  expect(toolResults(result).map(m=>(m.details as {status?:string}|undefined)?.status)).toEqual(["failed","completed"]);
+  expect(toolResults(result)[0].details).toMatchObject({status:"failed"});
   const activities=frames.flatMap(f=>f.kind==="commit"?f.operations:[]).flatMap(op=>op.op==="upsert"?[op.item]:[]);
   expect(activities).toEqual(expect.arrayContaining([expect.objectContaining({kind:"tool",toolId:"read",status:"failed"}),expect.objectContaining({kind:"tool",toolId:"read",status:"completed"})]));
 },20000);
+
+test("native presentation section teaches explicit workspace links without a delivery tool", async () => {
+  const {result} = await run(exposure(["read"],["read"]), [
+    ctx => {
+      const sections = Object.assign({}, ...ctx.messages.filter(m=>m.role==="system").map(m=>m.sections??{}));
+      expect(sections.presentation).toContain("[pelican.svg](#mira-workspace/pelican.svg)");
+      expect(sections.presentation).toContain("workspace-relative");
+      return fauxAssistantMessage("[note.txt](#mira-workspace/note.txt)");
+    },
+  ]);
+  expect(result.status).toBe("answered");
+  expect(result.answer).toContain("[note.txt](#mira-workspace/note.txt)");
+});

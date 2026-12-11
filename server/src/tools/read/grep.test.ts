@@ -130,7 +130,8 @@ describe("canonical grep runtime", () => {
     ]);
   });
 
-  it("builds a deterministic ripgrep request without letting include reopen default ignores", async () => {
+  it("builds a deterministic ripgrep request from visible files without reopening ignored paths", async () => {
+    fs.writeFileSync(path.join(tempRoot, "src", "beta.ts"), "needle beta\n");
     let receivedArgs: string[] = [];
     const result = await executeGrep(
       {
@@ -182,10 +183,10 @@ describe("canonical grep runtime", () => {
     expect(receivedArgs).toEqual(
       expect.arrayContaining(["--sort", "path", "--fixed-strings"]),
     );
-    const includeIndex = receivedArgs.indexOf("**/*.ts");
-    const defaultExcludeIndex = receivedArgs.lastIndexOf("!**/node_modules/**");
-    expect(includeIndex).toBeGreaterThan(-1);
-    expect(defaultExcludeIndex).toBeGreaterThan(includeIndex);
+    expect(receivedArgs).toEqual(expect.arrayContaining(["--no-config", "--no-ignore", "./src/alpha.ts", "./src/beta.ts"]));
+    expect(receivedArgs).not.toContain("--glob");
+    expect(receivedArgs).not.toContain("./ignored/secret.ts");
+    expect(receivedArgs).not.toContain("./src/note.md");
     expect(result.contents).toMatchObject({
       provider: "system-ripgrep",
       returnedCount: 1,

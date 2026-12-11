@@ -118,27 +118,6 @@ export interface AgentToolExecutionResult {
   finishedAt: string;
 }
 
-export interface AgentRetrievalEvidence {
-  knowledgeBaseId?: string | null;
-  query: string;
-  chunkCount: number;
-  chunks: Array<{
-    chunkId: string | number;
-    documentName: string;
-    score?: number;
-      content: string;
-  }>;
-  summary?: AgentEvidenceSummary;
-  createdAt: string;
-}
-
-export interface AgentEvidencePayload {
-  observations: AgentObservation[];
-  toolExecutions: AgentToolExecutionResult[];
-  retrievals: AgentRetrievalEvidence[];
-  latestSummary?: AgentEvidenceSummary;
-}
-
 export interface AgentReadListEvidenceData {
   kind: "list";
   path: string;
@@ -432,7 +411,7 @@ export interface AgentRunRuntimeInput {
   workspaceRoot?: string | null;
   requestedToolGroupIds?: string[];
   durableCandidate?: true;
-  durableBudget?: { maxRequests: number; maxWallMs: number };
+  requestBudget?: { version: 1; policy: import("./request-budget/policy").RequestBudgetPolicy };
   // Historical data only, retained for existing stored Run records.
   knowledgeBaseId?: string | null;
   intentConfig?: unknown;
@@ -458,13 +437,18 @@ export interface AgentRun {
   selectedToolId?: string;
   pendingToolCall?: HistoricalAgentToolCall;
   lastToolExecution?: AgentToolExecutionResult;
-  evidence?: AgentEvidencePayload;
   assistantMessageId?: string;
   assistantParentId?: string | null;
   runtimeInput?: AgentRunRuntimeInput;
   createdAt: string;
   updatedAt: string;
 }
+
+/** Current Run updates never write the retired executor's historical state. */
+export type AgentRunPatch = Partial<Omit<AgentRun,
+  "id" | "createdAt" | "observations" | "pendingApproval" | "approvedInvocations" |
+  "policyDecision" | "contextBudget" | "selectedToolId" | "pendingToolCall" | "lastToolExecution"
+>>;
 
 export interface AgentRunStore {
   create(input: {
@@ -476,11 +460,10 @@ export interface AgentRunStore {
     runtimeInput?: AgentRunRuntimeInput;
   }): AgentRun;
   get(runId: string): AgentRun | undefined;
-  update(runId: string, patch: Partial<Omit<AgentRun, "id" | "createdAt">>): AgentRun;
-  addObservation(runId: string, observation: AgentObservation): AgentRun;
+  update(runId: string, patch: AgentRunPatch): AgentRun;
   complete(
     runId: string,
-    patch: Partial<Omit<AgentRun, "id" | "createdAt" | "status">> & {
+    patch: Omit<AgentRunPatch, "status"> & {
       status: Extract<
         AgentRun["status"],
         | "completed"

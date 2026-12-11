@@ -1,9 +1,6 @@
 import type { ToolDefinition } from "../../tools/core/definitions.js";
 import { listToolDefinitions } from "../registry.js";
-import {
-  getDefinitionBlockReason,
-  shouldIncludeDefinition,
-} from "./filters.js";
+import { getDefinitionBlockReason } from "./filters.js";
 import type { HarnessExposureDecision, HarnessExposurePolicyInput, HarnessExposureSource } from "./types.js";
 
 const PRIMITIVE_EDIT_TOOL_IDS = new Set(["write", "edit", "move", "delete"]);
@@ -71,14 +68,12 @@ export const resolveHarnessToolExposure = (
 
   const publicDefinitions = definitions
     .filter((definition) => {
-      const allowed = shouldIncludeDefinition(definition, input);
-      if (!allowed) {
+      const reason = getDefinitionBlockReason(definition, input);
+      if (reason) {
         blockedCapabilityIds.push(definition.id);
-        blockedCapabilityReasons[definition.id] =
-          getDefinitionBlockReason(definition, input) ??
-          "Capability is an internal implementation primitive and is not part of the public tool surface.";
+        blockedCapabilityReasons[definition.id] = reason;
       }
-      return allowed;
+      return !reason;
     });
 
   const materialized = materializeWorkspaceEditFacade(
@@ -100,5 +95,3 @@ export const resolveHarnessToolExposure = (
     reasons,
   };
 };
-
-export const __exposureTestUtils = {};

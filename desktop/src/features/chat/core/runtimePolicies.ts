@@ -1,3 +1,4 @@
+import type { AgentExecutionStrength } from "@/shared/api/agentExecution";
 import type {
   ChatComposerAction,
   ChatMessagePresentationHints,
@@ -15,6 +16,7 @@ export const createDesktopThreadCreationPolicy =
           workspaceId?: string | null;
           roleId?: string | null;
           agentEnabled?: boolean | null;
+          agentExecutionStrength?: AgentExecutionStrength | null;
           ttsEnabled?: boolean | null;
           imageEnabled?: boolean | null;
         }
@@ -46,6 +48,8 @@ export const createDesktopThreadCreationPolicy =
       ) {
         metadata.agentEnabled = createInput.agentEnabled;
       }
+
+      if (createInput?.agentExecutionStrength !== undefined) metadata.agentExecutionStrength = createInput.agentExecutionStrength;
 
       if (createInput && typeof createInput.ttsEnabled === "boolean") {
         metadata.ttsEnabled = createInput.ttsEnabled;

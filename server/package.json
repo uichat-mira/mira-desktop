@@ -12,8 +12,7 @@
     "test": "vitest run",
     "test:memory": "vitest run src/memory/file-memory.repository.test.ts src/memory/memory-policy.test.ts src/memory/memory.service.test.ts src/memory/turn-commit-policy.test.ts src/routes/memory.test.ts src/services/shared-nodes/thread-request-context-memory.resolver.test.ts src/services/shared-nodes/thread-request-context.node.test.ts",
     "test:coverage": "vitest run --coverage",
-    "bench:sandbox:direct": "tsx src/harness/sandbox/bench/runner.ts",
-    "bench:context:read": "tsx src/harness/context/bench/runner.ts"
+    "bench:sandbox:direct": "tsx src/harness/sandbox/bench/runner.ts"
   },
   "dependencies": {
     "@ai-sdk/openai-compatible": "^3.0.5",
@@ -42,6 +41,7 @@
     "fastify": "^4.28.1",
     "guarded-fetch": "0.1.5",
     "iconv-lite": "^0.7.2",
+    "ignore": "7.0.8",
     "jsdom": "^26.1.0",
     "jsonwebtoken": "^9.0.3",
     "mime-types": "^3.0.2",

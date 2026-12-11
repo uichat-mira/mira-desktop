@@ -20,6 +20,7 @@ import { agentRunStore } from "../src/agent/run-store";
 import { createAgentGoal } from "../src/agent/run-goal";
 import { startAgentRunControlLease, finishAgentRunControl, cancelAgentRunExecution } from "../src/agent/run-control";
 import { createTimestampedTestArtifactPath } from "../src/test-support/artifacts";
+import { HOST_REQUEST_BUDGET, frozenRequestBudget } from "../src/agent/request-budget/host-policy";
 import { openConfiguredDurableApprovalMain } from "../src/agent/durable-runtime/candidate";
 import AdmZip from "adm-zip";
 import { getWenshuCapabilityPackStatus } from "../src/microapps/office-suite/capability-pack";
@@ -73,14 +74,14 @@ async function main() {
   const requestContextMessages = [{role:"system" as const,content:"You are Mira. Answer naturally from actual tool results."}];
   const thread = threadService.createThread({userId:1,title:"AGT-091.2-C disposable smoke"});
   const goal=createAgentGoal(prompt);
-  const run=agentRunStore.create({userId:1,threadId:thread.id,goal,runtimeInput:{messages,requestContextMessages,workspaceRoot:workspace}});
+  const run=agentRunStore.create({userId:1,threadId:thread.id,goal,runtimeInput:{messages,requestContextMessages,workspaceRoot:workspace,requestBudget:HOST_REQUEST_BUDGET}});
   agentRunStore.update(run.id,{status:"running"});
   const lease=startAgentRunControlLease(run.id);
   const timer=setTimeout(()=>cancelAgentRunExecution(run.id),290_000);
   const approvals:{toolId:string;operation:unknown;allowed:boolean;nativeCallId:string;inputPath?:unknown;outputPath?:unknown}[]=[];
   let originalHash: string | undefined;
   try {
-    const handle=await openConfiguredDurableApprovalMain({runId:run.id,runControlLeaseId:lease.leaseId,threadId:thread.id,userId:1,goal,messages,requestContextMessages,workspaceRoot:workspace},{storageRoot:path.join(root,"durable"),maxTurns:32,child:false,skills:true,approval:"start",budget:{maxRequests:32,maxWallMs:285_000}});
+    const handle=await openConfiguredDurableApprovalMain({runId:run.id,runControlLeaseId:lease.leaseId,threadId:thread.id,userId:1,goal,messages,requestContextMessages,workspaceRoot:workspace},{storageRoot:path.join(root,"durable"),maxTurns:null,requestBudget:frozenRequestBudget(HOST_REQUEST_BUDGET),child:false,skills:true,approval:"start"});
     try {
       const wait=handle.wait();
       let done=false;
@@ -148,7 +149,7 @@ async function main() {
       const requiredOps=mode==="pptx"?["validate","create"]:["create","read_part","modify","verify"];
       const pass=referenceRead&&requiredOps.every(op=>completedOps.includes(op))&&result.status==="answered" && skillRead && progressive && verified &&
         domainCalls.length >= (mode==="xlsx"?4:2) && denialPass && workspacePass;
-      const report={pass,mode,model,runId:run.id,status:result.status,skillRead,progressive,verified,verificationError,referenceRead,completedOps,denialPass,workspacePass,approvals,domainCalls:domainCalls.length,requests:result.requests,tokens:Object.values(result.usage.models).reduce((n,u)=>n+u.totalTokens,0),workspace,answer:result.answer};
+      const report={pass,mode,model,runId:run.id,status:result.status,skillRead,progressive,verified,verificationError,referenceRead,completedOps,denialPass,workspacePass,approvals,domainCalls:domainCalls.length,committedResponses:result.accounting.committedResponses,tokens:Object.values(result.usage.models).reduce((n,u)=>n+u.totalTokens,0),workspace,answer:result.answer};
       fs.writeFileSync(path.join(root,"report.json"),JSON.stringify({...report,results},null,2),{mode:0o600});
       console.log(JSON.stringify({...report,answer:undefined}));
       if(!pass)process.exitCode=1;

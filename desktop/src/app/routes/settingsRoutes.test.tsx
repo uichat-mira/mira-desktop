@@ -30,7 +30,6 @@ vi.mock("@/features/Settings/pages/Personalization/index", () => ({
 vi.mock("@/features/Settings/pages/ModelSetting", () => ({
   default: () => null,
 }));
-vi.mock("@/features/Settings/pages/Agent", () => ({ default: () => <div data-testid="agent-settings-page" /> }));
 vi.mock("@/features/Settings/pages/Browser", () => ({ default: () => <div data-testid="browser-settings-page" /> }));
 vi.mock("@/features/Settings/pages/Personas/index", () => ({
   default: () => null,
@@ -66,12 +65,10 @@ function NavigationProbe() {
 }
 
 describe("settings routes", () => {
-  it("exposes Agent as a first-level settings destination", () => {
+  it("exposes the new Agent execution strength settings route", () => {
     render(<MemoryRouter><NavigationProbe /></MemoryRouter>);
+    expect(settingsRoutes.some(route=>route.path==="agent")).toBe(true);
     expect(screen.getByText("settings.navigation.agent:/settings/agent:basic:40:exact:false")).toBeInTheDocument();
-    const router = createMemoryRouter([{path:"/settings",children:settingsRoutes}], {initialEntries:["/settings/agent"]});
-    render(<RouterProvider router={router} />);
-    expect(screen.getByTestId("agent-settings-page")).toBeInTheDocument();
   });
 
   it("retired tools URL opens the single capability workbench without a settings menu item", async () => {

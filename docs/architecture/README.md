@@ -77,6 +77,7 @@ Electron Main 持有桌面窗口 Chrome 的平台事实，不由 renderer 模拟
 - Application session 内建一个 `workbench-home:root` Home Surface：`keepAlive=true`、`closable=false`，默认作为 auxiliary Group 的 active instance 但保持隐藏；首次打开 Workbench 直接进入「开始」，而不是空容器；
 - Surface Definition 可声明 `entry`（title / description / icon / order / optional stable instanceId）。Workbench Home 从 Registry 动态读取 entry，不硬编码 Browser / File / Git 等业务类型；未来 Provider 注册后即可自动出现在启动页；
 - auxiliary Group 隐藏时保持原有 Single 布局，显示时使用 Split-right。辅助区默认 420px、最小目标 320px、最大不超过当前 Workbench 宽度的 50%，分隔条支持指针和键盘调整；
+- G08-B 文件 Provider 通过同一应用级 Registry 注册，Home 动态出现「文件」入口；原始文件引用与当前 Thread 工作区分别受限解析，Workbench 继续拥有 occurrence/Session 与 checkpoint，系统动作通过具名 preload capability。现行资源合同见 [TOOL_CURRENT_TRUTH.md §0.17](../TOOL_CURRENT_TRUTH.md)，IPC 边界见 [ipc-and-preload.md](ipc-and-preload.md)。
 - P2.1 将 `instanceIds[] + activeSurfaceId` 显式呈现为 Chrome 式 Workbench Tab Strip：固定「开始」Tab 不可关闭，普通 SurfaceInstance 各占一个 Tab，`+` 回到「开始」；关闭 active Tab 优先切到右邻，无右邻时回到左邻；
 - Chat Header 右上角提供 Workbench toggle，作为 app-owned `HeaderCorner` slot 渲染在明确的 `no-drag` seat；Workbench 收起时入口位于 Chat Header，展开后收起控件进入 Tab Strip 右侧。toggle 只渐变显隐 auxiliary Group，不关闭 Tabs / SurfaceInstance；
 - `keepAlive` 目前只控制**当前 mounted Workbench Session 内**的 React body：同一 Session 切 Tab 时 keepAlive instance 保留挂载，非 keepAlive instance 可卸载。它不是跨 Thread 的资源生命周期真相；Session 切换导致的 React unmount 不等于 Surface dispose；

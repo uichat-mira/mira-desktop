@@ -1,6 +1,6 @@
 "use client";
 
-import React, { useEffect, useMemo, useState } from "react";
+import React, { useEffect, useMemo, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { useRoleModelConfigs } from "@/app/providers/RoleModelConfigProvider";
 import {
@@ -56,7 +56,13 @@ import {
   resolveExplicitSkillsForSubmission,
 } from "./AgentSkillComposerSuggestion";
 
+import { AgentExecutionComposerContext, AgentExecutionComposerControl } from "./AgentExecutionComposerControl";
+import { isAgentExecutionStrength, type AgentExecutionStrength } from "@/shared/api/agentExecution";
+import { WorkspaceReferenceLink } from "./WorkspaceReferenceLink";
+
 const desktopChatThreadSlots = {
+  WorkspaceReferenceLink,
+  ComposerTools: AgentExecutionComposerControl,
   MessageExtensions: DesktopChatMessageExtensions,
   HeaderCorner: WorkbenchWindowToggle,
 } satisfies UChatThreadSlots;
@@ -91,11 +97,13 @@ export default function UChatThread() {
           status?: "waiting_approval" | "blocked" | "completed" | "failed";
         })
       : null;
-  const { hasDefaultEmbedding, hasDefaultLlm } =
+  const { hasDefaultEmbedding, hasDefaultLlm, configMap } =
     useRoleModelConfigs();
   const {
     draftRoleId,
     draftAgentEnabled,
+    draftAgentExecutionStrength,
+    setDraftAgentExecutionStrength,
     setDraftRoleId,
     setDraftAgentEnabled,
     setDraftWorkspaceId,
@@ -120,7 +128,21 @@ export default function UChatThread() {
       ? activeThread.metadata.agentEnabled
       : false;
   const isAgentEnabled = activeThreadId ? isThreadAgentEnabled : draftAgentEnabled;
-  const canRunAgent = isAgentEnabled;
+  const persistedStrength = activeThread?.metadata?.agentExecutionStrength;
+  const strength = activeThreadId ? (isAgentExecutionStrength(persistedStrength) ? persistedStrength : null) : draftAgentExecutionStrength ?? null;
+  const savingStrength = useRef(false);
+  const [strengthSaving, setStrengthSaving] = useState(false);
+  const handleStrength = async (value: AgentExecutionStrength | null) => {
+    if (savingStrength.current || hasRunningTask || value === strength) return;
+    if (!activeThreadId) { setDraftAgentExecutionStrength(value); return; }
+    savingStrength.current = true; setStrengthSaving(true);
+    try {
+      await runtime.updateThread(activeThreadId, { metadata: { agentExecutionStrength: value } });
+    } catch (error) {
+      message.error(error instanceof Error ? error.message : t("settings.agentExecution.saveFailed"));
+    } finally { savingStrength.current = false; setStrengthSaving(false); }
+  };
+  const canRunAgent = isAgentEnabled && !strengthSaving;
   const isAgentRunning =
     isRunning &&
     Boolean(
@@ -280,7 +302,7 @@ export default function UChatThread() {
             onSaved={({ contextSummary, contextSummaryUpdatedAt }) => {
               void runtime.updateThread(activeThreadId, {
                 metadata: {
-                  ...((activeThread.metadata ?? {}) as Record<string, unknown>),
+
                   contextSummary,
                   contextSummaryUpdatedAt,
                 },
@@ -302,7 +324,7 @@ export default function UChatThread() {
     if (activeThreadId) {
       await runtime.updateThread(activeThreadId, {
         metadata: {
-          ...((activeThread?.metadata ?? {}) as Record<string, unknown>),
+
           roleId,
           imageEnabled: true,
         },
@@ -321,7 +343,7 @@ export default function UChatThread() {
       if (activeThreadId) {
         await runtime.updateThread(activeThreadId, {
           metadata: {
-            ...((activeThread?.metadata ?? {}) as Record<string, unknown>),
+
             roleId: null,
           },
         });
@@ -387,6 +409,7 @@ export default function UChatThread() {
   };
 
   const handleAgentSend = async () => {
+    if (savingStrength.current) return;
     if (!isAgentEnabled) {
       message.error(t("chat.thread.agent.enableFirst"));
       return;
@@ -414,7 +437,7 @@ export default function UChatThread() {
     if (activeThreadId && activeThread) {
       await runtime.updateThread(activeThreadId, {
         metadata: {
-          ...((activeThread.metadata ?? {}) as Record<string, unknown>),
+
           agentEnabled: nextEnabled,
         },
       });
@@ -485,6 +508,7 @@ export default function UChatThread() {
 
   return (
     <>
+      <AgentExecutionComposerContext.Provider value={{enabled:isAgentEnabled && !historicalKnowledgeThread, disabled:hasRunningTask || strengthSaving, value:strength, modelName:hasDefaultLlm ? configMap.llm?.name || configMap.llm?.remoteModelId || undefined : undefined, onSelect:value=>void handleStrength(value)}}>
       <DesktopChatMessageExtensionsProvider
         onRequestTts={handleRequestTts}
         onRequestImage={showImageAction ? handleRequestImage : undefined}
@@ -506,7 +530,7 @@ export default function UChatThread() {
           hasKnowledgeBase={false}
           placeholder={historicalKnowledgeThread ? t("chat.thread.legacyKnowledgeReadOnly", { defaultValue: "Legacy knowledge-base conversation · read only" }) : placeholder}
           isComposerDisabled={isComposerDisabled || historicalKnowledgeThread}
-          isSendDisabled={isSendDisabled || historicalKnowledgeThread}
+          isSendDisabled={isSendDisabled || historicalKnowledgeThread || strengthSaving}
           onComposerTextChange={(value) => runtime.setComposerText(value)}
           onComposerAttachmentsChange={(files) =>
             runtime.setComposerAttachments(files)
@@ -518,6 +542,7 @@ export default function UChatThread() {
             runtime.removeComposerAttachment(attachmentId)
           }
           onSend={() => {
+            if (savingStrength.current) return;
             if (isAgentEnabled) {
               return handleAgentSend();
             }
@@ -531,8 +556,8 @@ export default function UChatThread() {
               : runtime.send();
           }}
           onCancelSend={() => runtime.cancelSend()}
-          onRegenerate={historicalKnowledgeThread ? undefined : (messageId) => runtime.regenerate(messageId)}
-          onEditUserMessage={historicalKnowledgeThread ? undefined : (messageId, text, parts) => runtime.editUserMessage(messageId, text, parts)}
+          onRegenerate={historicalKnowledgeThread || strengthSaving ? undefined : (messageId) => savingStrength.current ? undefined : runtime.regenerate(messageId)}
+          onEditUserMessage={historicalKnowledgeThread || strengthSaving ? undefined : (messageId, text, parts) => savingStrength.current ? undefined : runtime.editUserMessage(messageId, text, parts)}
           onComposerAction={handleComposerAction}
           threadContextTags={threadContextTags}
           onRemoveThreadContextTag={handleRemoveThreadContextTag}
@@ -592,6 +617,7 @@ export default function UChatThread() {
           slots={desktopChatThreadSlots}
         />
       </DesktopChatMessageExtensionsProvider>
+      </AgentExecutionComposerContext.Provider>
 
       <SearchSelectModal<RoleSummary[]>
         open={isRolePickerOpen}

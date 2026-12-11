@@ -1,6 +1,5 @@
 import fs from "node:fs";
 import path from "node:path";
-import fg from "fast-glob";
 import { createArtifact } from "../core/artifacts.js";
 import type {
   ToolArtifact,
@@ -12,9 +11,8 @@ import { resolveWorkspaceDirectoryPath } from "../workspace.js";
 import { buildContinuation, parseBoundedLimit, parseOffset } from "./paging.js";
 import {
   escapeGlobPath,
-  filterGitIgnoredPaths,
+  discoverWorkspacePaths,
   normalizeWorkspaceRelativePath,
-  resolveWorkspaceIgnorePatterns,
 } from "./path-policy.js";
 
 export const DEFAULT_GLOB_LIMIT = 200;
@@ -113,33 +111,9 @@ export const executeGlob = async ({
       : "Glob plan: path pattern with default ignores",
   });
 
-  let discovered: string[];
-  try {
-    discovered = await fg(workspacePattern, {
-      cwd: workspaceRoot,
-      onlyFiles: true,
-      dot: true,
-      unique: true,
-      suppressErrors: false,
-      followSymbolicLinks: false,
-      ignore: resolveWorkspaceIgnorePatterns(workspaceRoot, includeIgnored),
-    });
-  } catch (error) {
-    throw mcpBadRequest(`Invalid or unreadable glob pattern: ${pattern}`, {
-      cause: error,
-    });
-  }
-
-  const allMatches = (
-    await filterGitIgnoredPaths(
-      workspaceRoot,
-      discovered.map(normalizeWorkspaceRelativePath),
-      includeIgnored,
-      { signal },
-    )
-  ).sort((left, right) =>
-    left.localeCompare(right, undefined, { numeric: true }),
-  );
+  const allMatches = (await discoverWorkspacePaths(workspaceRoot, workspacePattern, includeIgnored, {
+    onlyFiles: true, signal,
+  })).sort((left, right) => left.localeCompare(right, undefined, { numeric: true }));
   const visibleMatches = allMatches.slice(offset, offset + limit);
   const continuation = buildContinuation({
     offset,

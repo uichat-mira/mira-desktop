@@ -62,7 +62,7 @@ thread.workspaceId is null
 - 未显式选择 Workspace 的 Agent 不会自动绑定共享 `Mira BASE`；
 - explicit Workspace 与 private Agent workspace 二选一，任一 AgentRun 只冻结一个 `workspaceRoot`；
 - approval resume 复用 Run 创建时冻结的 `workspaceRoot`，不根据线程后来选择的 Workspace 重解释；
-- Conversation Artifact 记录创建时的 `sourceRootPath + sourceRelativePath`，不会跟随线程后来切换 Workspace。
+- G08 文件引用以原始已提交消息及 Run 冻结的 workspaceRoot 解析，不跟随线程后来切换 Workspace；旧 Conversation Artifact 记录仅保留历史数据，不再有运行时登记/读取服务。
 
 ## 2. 内置默认空间
 
@@ -219,12 +219,12 @@ Mira 可以在自己拥有的内置默认空间下保留内部目录：
 - private root 继续执行 realpath containment、symlink / junction、Windows 大小写与 per-user quota 校验；当前配置名为 `UI_CHAT_PRIVATE_AGENT_WORKSPACE_QUOTA_BYTES`，旧 `UI_CHAT_CONVERSATION_WORKDIR_QUOTA_BYTES` 仅作为升级兼容读取；
 - Thread hard delete / history cleanup 只清理该 Thread 的 deterministic private root，不删除或重解释用户 ChatWorkspace；
 - explicit Workspace 始终由 `ChatWorkspace.rootPath` 负责；private root 不投影成 Workspace row、picker 项或 sidebar group；
-- 新 Conversation Artifact 以 `sourceRootPath + sourceRelativePath` 固化创建时来源；
+- G08 使用已提交消息中的显式文件链接与原 Run 冻结 workspaceRoot 作为交付事实，不再新建 Conversation Artifact 记录；历史数据与升级迁移仍保留；
 - 历史 Workdir-backed Artifact 在数据库初始化时把旧 `workdir_id` 迁移成稳定 `source_root_path`，随后旧 `conversation_workdirs` 表被移除；
 - 历史 AgentRun JSON 在初始化时迁移到 `workspaceRoot / workspaceOutputs`，旧 `conversationWorkdir / conversationWorkdirOutputs` 字段被删除；
 - 临时执行文件不会因为迁移而自动升级成 final Artifact。
 
-兼容项只剩一个：磁盘目录段仍叫 `conversation-workdirs`，原因是避免无授权地搬动既有用户文件；当前消费者是 private Agent workspace 的物理存储；移除条件是另一个明确的数据迁移能够安全搬迁全部既有目录并验证 reload/read-back。
+物理目录兼容项：磁盘目录段仍叫 `conversation-workdirs`，原因是避免无授权地搬动既有用户文件；当前消费者是 private Agent workspace 的物理存储；移除条件是另一个明确的数据迁移能够安全搬迁全部既有目录并验证 reload/read-back。
 
 ## 9. 当前实现缺陷与本次整改边界
 

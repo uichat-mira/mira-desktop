@@ -34,7 +34,7 @@ function validBoundary(b: Boundary, state: DurableHostContext, call: {name:strin
     b.workspaceRoot === (state.workspaceRoot ?? null) && b.taskId === api.taskId && b.conversationId === api.conversationId &&
     b.nativeCallId === call.id && b.frozen.toolId === call.name && b.rawHash === createInvocationInputHash(call.arguments) &&
     b.definitionHash === definitionHash(call.name) &&
-    (b.frozen.source === "native" || b.frozen.source === "planner") &&
+    b.frozen.source === "native" &&
     b.frozen.inputHash === createInvocationInputHash({toolId: b.frozen.toolId, args: b.frozen.args, source: b.frozen.source}) &&
     (!b.approval || (b.approval.runId === b.runId && b.approval.toolCallId === b.frozen.id && b.approval.toolId === b.frozen.toolId &&
       b.approval.inputHash === b.frozen.inputHash && !!b.approval.input &&
@@ -79,7 +79,7 @@ export async function gateBeforeTool(state:DurableHostContext, call:ToolHookCall
 
 export async function executeGatedTool(state:DurableHostContext, name:string,args:Record<string,unknown>,api:ToolExecutionApi,context:Context) {
   const b = await api.memo<JsonValue>(memoName,context) as unknown as Boundary | undefined;
-  const blocked = (text:string) => ({status:"blocked" as const,text,stop:true});
+  const blocked = (text:string) => ({status:"blocked" as const,text});
   if (!b || !validBoundary(b,state,{name,id:api.callId,arguments:args},api)) return blocked("Exact frozen invocation is unavailable.");
   const p = policy(state,b.frozen);
   if (p.deny || (!b.approval && p.approval)) return blocked("Policy changed before execution.");

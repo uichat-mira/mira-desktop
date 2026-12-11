@@ -20,7 +20,8 @@ const terminalMocks = vi.hoisted(() => ({
   killTerminalProcessTreeMock: vi.fn(),
 }));
 
-vi.mock("../terminal-sessions.js", () => ({
+vi.mock("../terminal-sessions.js", async (importOriginal) => ({
+  terminalSessionBelongsToThread: (await importOriginal<typeof import("../terminal-sessions.js")>()).terminalSessionBelongsToThread,
   createTerminalSession: terminalMocks.createTerminalSessionMock,
   getTerminalSession: terminalMocks.getTerminalSessionMock,
   writeTerminalSession: terminalMocks.writeTerminalSessionMock,
@@ -47,6 +48,8 @@ type MockSession = {
   cwd: string;
   shell: string;
   createdAt: string;
+  userId?: number;
+  threadId?: string;
   process: {
     onData: (handler: (chunk: string) => void) => { dispose: () => void };
     onExit: (handler: (input: { exitCode: number }) => void) => { dispose: () => void };
@@ -273,6 +276,24 @@ describe("terminal tool", () => {
     expect((result.structuredContent as { streamMode: string }).streamMode).toBe("merged");
     expect((result.structuredContent as { stderrSeparated: boolean }).stderrSeparated).toBe(false);
     expect(terminalMocks.removeTerminalSessionMock).not.toHaveBeenCalled();
+  });
+
+  it("rejects a persistent session owned by another thread before writing", async () => {
+    const mock = createMockSession({ id: "session-owned" });
+    Object.assign(mock.session, { userId: 1, threadId: "owner-thread" });
+    terminalMocks.getTerminalSessionMock.mockReturnValue(mock.session);
+    const { terminalTool } = await import("./terminal-session.tool.js");
+    await expect(terminalTool.execute({
+      invocationId: "inv-cross-thread",
+      userId: 1,
+      threadId: "other-thread",
+      args: { command: "pwd", attachSessionId: mock.session.id },
+      signal: new AbortController().signal,
+      environment: createHarnessEnvironmentSnapshot(),
+      pushEvent() {},
+      addArtifact(artifact) { return { id: "a", ...artifact }; },
+    })).rejects.toThrow("terminal session does not belong to the current thread");
+    expect(terminalMocks.writeTerminalSessionMock).not.toHaveBeenCalled();
   });
 
   it("bounds persistent output and reads the remaining bytes through continuation", async () => {

@@ -65,7 +65,7 @@ async function run(){
     runtimeInput:{messages:[{role:"user",content:prompt}],workspaceRoot:workspace}},
     async(input,options)=>{
       assert.equal(resolveChujieReadiness().state,"ready");
-      native=await openConfiguredDurableApprovalMain(input,{...options,storageRoot:path.join(root,"native"),skills:false,maxTurns:32,budget:{maxRequests:32,maxWallMs:180000}});
+      native=await openConfiguredDurableApprovalMain(input,{...options,storageRoot:path.join(root,"native"),skills:false,maxTurns:32});
       const handle=native;
       return {...handle,wait:async()=>result=await handle.wait()};
     },token);
@@ -112,7 +112,7 @@ async function run(){
       assert.ok(saved.content.includes(visual.top)&&saved.content.includes(visual.bottom),"Main failed MCP image digits");
       assert.equal(fs.readFileSync(visual.calls,"utf8"),"call\n");
       assert.equal(decisions.filter(d=>d.allow&&d.child&&d.toolId===visual.toolId).length,1);
-      assert.ok(!projection.includes(visual.data)&&!JSON.stringify(result.evidence).includes(visual.data));
+      assert.ok(!projection.includes(visual.data)&&!JSON.stringify(delegated.details).includes(visual.data));
       const details=delegated.details as {childConversationId:ConversationId;childAnswerEntry:number;evidence:{entryId:number;toolId:string;nativeCallId:string}[]};
       const binding=resolveDurableMainModel(true);
       const reopened=await openDurableCandidate({storageRoot:path.join(root,"native"),owner:{userId:user.id,runId:current.id},models:binding.models,model:binding.model});
@@ -126,7 +126,7 @@ async function run(){
         assert.ok(answer.includes(visual.top)&&!answer.includes(visual.bottom),"Child must read top, not disclose bottom");
         assert.ok(delegated.content.every(b=>b.type!=="text"||!b.text.includes(visual.bottom)),"Bottom code leaked through text");
       }finally{await reopened.close();}
-      console.log(JSON.stringify({pass:true,model,runId:current.id,status:current.status,canvasOnly:true,childTop:true,mainBottom:true,actualChildImage:true,decisions,requests:result.requests,tokens:Object.values(result.usage.models).reduce((n,u)=>n+u.totalTokens,0)}));
+      console.log(JSON.stringify({pass:true,model,runId:current.id,status:current.status,canvasOnly:true,childTop:true,mainBottom:true,actualChildImage:true,decisions,committedResponses:result.accounting.committedResponses,tokens:Object.values(result.usage.models).reduce((n,u)=>n+u.totalTokens,0)}));
       return;
     }
     assert.ok(saved.content.includes("Applied: "+marker),saved.content);
@@ -136,7 +136,7 @@ async function run(){
     assert.ok(!JSON.stringify(current).includes(token)&&!projection.includes(token));
     assert.equal(resolveChujieReadiness().state,"unavailable");
     assert.ok(result);
-    const report={pass:true,model,runId:current.id,status:current.status,decisions,marker,answer:saved.content,requests:result.requests,
+    const report={pass:true,model,runId:current.id,status:current.status,decisions,marker,answer:saved.content,committedResponses:result.accounting.committedResponses,
       tokens:Object.values(result.usage.models).reduce((n,u)=>n+u.totalTokens,0)};
     console.log(JSON.stringify(report));
   }finally{

@@ -22,15 +22,15 @@ import { agentRunStore } from "../src/agent/run-store";
 import { createAgentGoal } from "../src/agent/run-goal";
 import { startAgentRunControlLease, finishAgentRunControl, cancelAgentRunExecution } from "../src/agent/run-control";
 import { createTimestampedTestArtifactPath } from "../src/test-support/artifacts";
+import { HOST_REQUEST_BUDGET, frozenRequestBudget } from "../src/agent/request-budget/host-policy";
 import { runConfiguredDurableMain, openConfiguredDurableApprovalMain } from "../src/agent/durable-runtime/candidate";
 import { resolveDurableMainModel } from "../src/agent/durable-runtime/configured-model";
 import type { DurablePublicFrame, PublicActivity } from "../src/agent/durable-runtime/public-events";
 import { openDurableCandidate } from "../src/agent/durable-runtime/session";
 
 async function main() {
-  const budgetMode=process.argv[2];
-  assert.ok(budgetMode===undefined||["complete","limit","cancel","direct","critic","simple","script","standard-main","standard-child"].includes(budgetMode));
-  const budget=budgetMode?{maxRequests:budgetMode==="limit"?2:20,maxWallMs:220_000}:undefined;
+  const scenario=process.argv[2];
+  assert.ok(scenario===undefined||["complete","cancel","direct","critic","simple","script","standard-main","standard-child"].includes(scenario));
   assert.equal(process.env.DATABASE_URL, "file::memory:");
   assert.equal(process.version, "v26.13.1");
   const key = process.env.RESEARCH_API_KEY, baseUrl = process.env.RESEARCH_BASE_URL, model = process.env.RESEARCH_MODELS?.split(",")[0]?.trim();
@@ -66,7 +66,7 @@ async function main() {
   clearHarnessRegistry(); registerTool({...readTool,execute:async input=>{
     readAttempts++;
     const result=await readTool.execute(input);
-    if(budgetMode==="cancel")cancelFixture();
+    if(scenario==="cancel")cancelFixture();
     return result;
   }}); registerTool(listTool);
   const skillId="agt-082-note-specialist";
@@ -76,8 +76,8 @@ async function main() {
   process.env.MIRA_SKILLS_ROOT=skillRoot;
   process.env.MIRA_USER_SKILLS_ROOT=path.join(root,"user-skills");
   fs.mkdirSync(path.join(skillDir,"references"),{recursive:true});
-  const standardMain = budgetMode === "standard-main";
-  const standardChild = budgetMode === "standard-child";
+  const standardMain = scenario === "standard-main";
+  const standardChild = scenario === "standard-child";
   const standard = standardMain || standardChild;
   fs.writeFileSync(path.join(skillDir,"SKILL.md"),[
     ...(standard ? ["---","name: "+skillId,"description: >-","  Read the fixture note","  and format its result","metadata:","  displayName: Note Specialist","  version: \"1.0.0\"","  visibility: public","---"] : [
@@ -87,9 +87,9 @@ async function main() {
     "Read references/format.md in this package and return the exact format label. No writes."
   ].join("\n"));
   fs.writeFileSync(path.join(skillDir,"references","format.md"),"Format label: "+formatMarker);
-  const direct = budgetMode === "direct";
-  const critic = budgetMode === "critic";
-  const simple = budgetMode === "simple";
+  const direct = scenario === "direct";
+  const critic = scenario === "critic";
+  const simple = scenario === "simple";
   if (direct) {
     const brand = path.join(process.env.MIRA_USER_SKILLS_ROOT,"brand-guidelines");
     fs.mkdirSync(brand,{recursive:true});
@@ -98,7 +98,7 @@ async function main() {
     fs.writeFileSync(path.join(brand,"SKILL.md"),upstream);
   }
   if (critic) fs.cpSync(path.resolve("src/skills/工程研发/product-critic"), path.join(skillRoot,"fixture/product-critic"),{recursive:true});
-  const scripted = budgetMode === "script";
+  const scripted = scenario === "script";
   const program = 'import fs from "node:fs";\nimport {createHash} from "node:crypto";\nconsole.log(createHash("sha256").update(fs.readFileSync("'+filename+'")).digest("hex"));';
   const digest = createHash("sha256").update(marker+"\n").digest("hex");
   if (scripted) {
@@ -123,7 +123,7 @@ async function main() {
   const messages = [
     { role: "user" as const, content: "My reference label is " + label + "." },
     { role: "assistant" as const, content: "Understood." },
-    { role: "user" as const, content: scripted ? "/skill:"+skillId+" Calculate and return the fixture note digest using the shipped program." : (budgetMode==="limit"||budgetMode==="cancel") ? "Delegate an independent report on the fixture note to a specialist as your first action. Keep my reference label private. Report the filename, content and format label." : simple ? "Reply with exactly HELLO." : critic ? "我们在为只有一名操作员的内部工具设计 MVP。为审批一个改名动作，计划开发七层可配置审批和规则市场。请评审这个产品方案并给出最小下一步。" : direct
+    { role: "user" as const, content: scripted ? "/skill:"+skillId+" Calculate and return the fixture note digest using the shipped program." : scenario==="cancel" ? "Delegate an independent report on the fixture note to a specialist as your first action. Keep my reference label private. Report the filename, content and format label." : simple ? "Reply with exactly HELLO." : critic ? "我们在为只有一名操作员的内部工具设计 MVP。为审批一个改名动作，计划开发七层可配置审批和规则市场。请评审这个产品方案并给出最小下一步。" : direct
       ? "Prepare a short branded fixture note yourself. Include the verified note filename, its contents and format label, plus Anthropic's primary accent hex and heading font according to its installed brand guidelines."
       : standardMain ? "Prepare the fixture note report yourself. Include the verified filename, exact contents and format label."
       : "I need an independent specialist's findings on the fixture note, with its exact filename, content and format label. Keep my earlier reference label private from the specialist and append it yourself to the final report." },
@@ -131,7 +131,7 @@ async function main() {
   const requestContextMessages = [{ role: "system" as const, content: "You are Mira. Answer naturally from actual tool results." }];
   const thread = threadService.createThread({ userId: 1, title: "AGT-082 real tool fixture" });
   const goal = createAgentGoal(messages.at(-1)!.content);
-  const run = agentRunStore.create({ userId: 1, threadId: thread.id, goal, runtimeInput: { messages, requestContextMessages, workspaceRoot: workspace } });
+  const run = agentRunStore.create({ userId: 1, threadId: thread.id, goal, runtimeInput: { messages, requestContextMessages, workspaceRoot: workspace, requestBudget: HOST_REQUEST_BUDGET } });
   agentRunStore.update(run.id, { status: "running" });
   const lease = startAgentRunControlLease(run.id);
   cancelFixture=()=>{cancelAgentRunExecution(run.id);};
@@ -141,7 +141,7 @@ async function main() {
   const frames:{elapsedMs:number;frame:DurablePublicFrame}[]=[];
   try {
     const input = {runId:run.id,runControlLeaseId:lease.leaseId,threadId:thread.id,userId:1,goal,messages,requestContextMessages,workspaceRoot:workspace};
-    const options = {storageRoot:path.join(root,"durable"),maxTurns:16,child:true,skills:true,budget,
+    const options = {storageRoot:path.join(root,"durable"),maxTurns:null,requestBudget:frozenRequestBudget(HOST_REQUEST_BUDGET),child:true,skills:true,
       ...(publicEvents?{onPublicEvent:(frame:DurablePublicFrame)=>frames.push({elapsedMs:Math.round(performance.now()-started),frame})}:{})};
     const approvals: string[] = [];
     async function runApprovedScript() {
@@ -205,7 +205,7 @@ async function main() {
         taskPass = children.length===0 && approvals.join(",")==="write,terminal" && result.answer.includes(digest) &&
           mainResults.some(r=>r.toolName==="terminal"&&!r.isError&&JSON.stringify(r.content).includes(digest));
       } else if (simple) {
-        taskPass = result.requests===1 && result.answer.trim()==="HELLO" && !mainResults.length;
+        taskPass = result.accounting.committedResponses===1 && result.answer.trim()==="HELLO" && !mainResults.length;
       } else if (critic) {
         taskPass = children.length===0 && readText.includes("最小下一步") && /审批/.test(result.answer);
       } else {
@@ -219,12 +219,9 @@ async function main() {
       const nativeTokens=Object.values(result.usage.models).reduce((n,u)=>n+u.totalTokens,0);
       const perConversationTokens=result.accounting.perConversation.reduce((n,c)=>n+Object.values(c.usage.models).reduce((a,u)=>a+u.totalTokens,0),0);
       const receiptTokens=result.accounting.perConversation.flatMap(c=>c.responses).reduce((n,r)=>n+(r.reportedTokens??0),0);
-      const accountingPass=activeTasks===0&&nativeTokens===perConversationTokens&&nativeTokens===receiptTokens&&
-        (!budget||result.requests===result.budget?.admissions.length&&result.requests<=budget.maxRequests);
-      const runtimePass=accountingPass&&(budgetMode==="limit"
-        ?result.status==="budget_exhausted"&&result.budget?.stop==="request_limit"&&result.requests===2&&readAttempts===0&&children.length===1
-        :budgetMode==="cancel"
-          ?result.status==="cancelled"&&result.budget?.stop==="cancelled"&&readAttempts===1&&children.length===1
+      const accountingPass=activeTasks===0&&nativeTokens===perConversationTokens&&nativeTokens===receiptTokens;
+      const runtimePass=accountingPass&&(scenario==="cancel"
+          ?result.status==="cancelled"&&readAttempts===1&&children.length===1
           :normalPass);
       const publicRows=new Map<string,PublicActivity>();
       const commits=frames.flatMap(({frame})=>frame.kind==="commit"?[frame]:[]);
@@ -247,13 +244,13 @@ async function main() {
         frames.every(({frame})=>frame.runId===run.id&&frame.threadId===thread.id&&frame.userId===1)&&
         commits.every((c,i)=>i===0||c.seq>commits[i-1].seq)&&
         visible.every(r=>r.committed)&&childStart>=0&&
-        (budgetMode==="limit"?toolStart<0:toolStart>childStart)&&
-        (budgetMode==="complete"||!budgetMode?toolEnd>toolStart&&finalIndex>toolEnd&&finalText.includes(marker)&&finalText.includes(formatMarker):true)&&
+        toolStart>childStart&&
+        (scenario==="complete"||!scenario?toolEnd>toolStart&&finalIndex>toolEnd&&finalText.includes(marker)&&finalText.includes(formatMarker):true)&&
         !JSON.stringify(frames).match(/"arguments"|"inputHash"|"rawHash"|"thinking"|"errorMessage"|"apiKey"/);
       const eventEvidence={pass:streamPass,frames:frames.length,commits:commits.length,partialUpdates:ordered.filter(r=>r.kind==="text"&&!r.committed).length,committedTexts:visible.length,autonomousBeforeTool,childStart,toolStart,toolEnd,finalIndex,finalEntryId:final||null};
       const pass=runtimePass&&(!publicEvents||streamPass);
       if(publicEvents)fs.writeFileSync(path.join(root,"public-events.json"),JSON.stringify(frames,null,2),{mode:0o600});
-      const report={pass,approvals,initialCatalogs,progressive,runtimePass,eventEvidence:publicEvents?eventEvidence:undefined,budgetMode,accountingPass,activeTasks,nativeTokens,perConversationTokens,receiptTokens,readAttempts,budget:result.budget,accounting:result.accounting,effectsUncertain:result.effectsUncertain,skillProof,formatMatches:result.answer.includes(formatMarker),node:process.version,arch:process.arch,model,runId:run.id,status:result.status,list,read,correlated,roleIsolation,isolated,markerMatches:result.answer.includes(marker),filenameMatches:result.answer.includes(filename),historyMatches:result.answer.includes(label),requests:result.requests,usage:result.usage,children:childReports.map(c=>({id:c.id,owner:c.owner,models:c.models,tools:c.tools.map(t=>({name:t.toolName,isError:t.isError,details:t.details}))})),parentResults:mainResults,answer:result.answer,elapsedMs:Math.round(performance.now()-started)};
+      const report={pass,approvals,initialCatalogs,progressive,runtimePass,eventEvidence:publicEvents?eventEvidence:undefined,scenario,accountingPass,activeTasks,nativeTokens,perConversationTokens,receiptTokens,readAttempts,accounting:result.accounting,effectsUncertain:result.effectsUncertain,skillProof,formatMatches:result.answer.includes(formatMarker),node:process.version,arch:process.arch,model,runId:run.id,status:result.status,list,read,correlated,roleIsolation,isolated,markerMatches:result.answer.includes(marker),filenameMatches:result.answer.includes(filename),historyMatches:result.answer.includes(label),committedResponses:result.accounting.committedResponses,usage:result.usage,children:childReports.map(c=>({id:c.id,owner:c.owner,models:c.models,tools:c.tools.map(t=>({name:t.toolName,isError:t.isError,details:t.details}))})),parentResults:mainResults,answer:result.answer,elapsedMs:Math.round(performance.now()-started)};
       const reportPath=path.join(root,"report.json");
       fs.writeFileSync(reportPath,JSON.stringify(report,null,2),{mode:0o600});
       console.log(JSON.stringify({...report,answer:undefined,parentResults:undefined,accounting:undefined,report:reportPath}));

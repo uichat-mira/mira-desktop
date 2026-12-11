@@ -5,7 +5,7 @@ import { browserSettingsRepository } from "@/db/repositories/browser-settings.re
 import { createInvocationInputHash } from "@/agent/approval-fingerprint.js";
 import type { ToolInvocationContext } from "@/tools/core/definitions.js";
 import { withLocalChujieAuthority, resolveChujieReadiness, observeChujie, interactChujie, currentChujieProfileBinding, captureLocalChujieAuthority } from "./chujie-observation.service.js";
-import { evaluateAgentToolPolicy } from "@/agent/policy.js";
+import { evaluateInvocationApproval } from "@/tools/core/permissions.js";
 import { chujieActTool } from "@/tools/native/chujie-act.tool.js";
 import { chujieLookTool } from "@/tools/native/chujie-look.tool.js";
 import { registerTool, clearHarnessRegistry } from "@/harness/registry.js";
@@ -50,8 +50,8 @@ function transport(tabs = [{id:"target",status:"live"}],openable=false) {
 }
 describe("local Chujie authority and Harness", () => {
   it("uses the read policy and current browser-domain auto-approval", () => {
-    expect(evaluateAgentToolPolicy(chujieLookTool.definition).type).toBe("allow");
-    expect(evaluateAgentToolPolicy({...chujieLookTool.definition,domain:"browser_action"}).type).toBe("allow");
+    expect(evaluateInvocationApproval({definition:chujieLookTool.definition,args:{}}).type).toBe("allow");
+    expect(evaluateInvocationApproval({definition:{...chujieLookTool.definition,domain:"browser_action"},args:{}}).type).toBe("allow");
   });
   it("fails closed for standalone/remote/invalid token/no targets; denies foreign scope", async () => {
     expect(resolveChujieReadiness().state).toBe("unavailable");
@@ -157,14 +157,14 @@ describe("local Chujie authority and Harness", () => {
     const count=()=>channel.send.mock.calls.filter(([m])=>m.mode==="act").length;
     await withLocalChujieAuthority(scope,async()=>{
       browserSettingsRepository.updateApprovalMode(profile,"confirm");
-      expect(evaluateAgentToolPolicy(chujieActTool.definition,7).type).toBe("require_approval");
+      expect(evaluateInvocationApproval({definition:chujieActTool.definition,args,userId:7}).type).toBe("require_approval");
       expect((await executeHarnessInvocation(input)).status).toBe("awaiting_approval");
       expect(count()).toBe(0);
       expect((await executeHarnessInvocation({...input,approvedInvocations:exact})).status).toBe("completed");
       expect(count()).toBe(1);
       expect((await executeHarnessInvocation({...input,args:{...args,action:{kind:"navigate",url:"https://example.com/other"}},approvedInvocations:exact})).status).toBe("awaiting_approval");
       browserSettingsRepository.updateApprovalMode(profile,"observe");
-      expect(evaluateAgentToolPolicy(chujieActTool.definition,7).type).toBe("deny");
+      expect(evaluateInvocationApproval({definition:chujieActTool.definition,args,userId:7}).type).toBe("deny");
       expect((await executeHarnessInvocation({...input,approvedInvocations:exact})).status).toBe("failed");
       expect(count()).toBe(1);
       expect((await executeHarnessInvocation({toolId:"chujie_look",args:{mode:"snapshot",tabId:"target"},userId:7,threadId:"thread-a"})).status).toBe("completed");

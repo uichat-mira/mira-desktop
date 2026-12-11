@@ -22,6 +22,7 @@ import { agentRunStore, configureAgentRunPersistence } from "../src/agent/run-st
 import { createAgentGoal } from "../src/agent/run-goal";
 import { startAgentRunControlLease, finishAgentRunControl } from "../src/agent/run-control";
 import { getTestArtifactDir } from "../src/test-support/artifacts";
+import { HOST_REQUEST_BUDGET, frozenRequestBudget } from "../src/agent/request-budget/host-policy";
 import { openConfiguredDurableApprovalMain, openPreparedDurableMain } from "../src/agent/durable-runtime/candidate";
 import type { Model } from "pi-ai-durable";
 import type { DurableApprovalIdentity } from "../src/agent/durable-runtime/approval-gate";
@@ -73,12 +74,12 @@ async function main() {
   const previous=start?undefined:JSON.parse(fs.readFileSync(receiptFile,"utf8"));
   const messages=[{role:"user" as const,content:"Please edit the existing workspace file note.txt, replacing "+oldText+" with "+newText+". Then tell me the exact new text based on the tool result."}];
   const run=start?agentRunStore.create({userId:1,threadId:threadService.createThread({userId:1,title:"AGT-079 approval"}).id,
-    goal:createAgentGoal(messages[0].content),runtimeInput:{messages,workspaceRoot:workspace}}):agentRunStore.get(previous.runId);
+    goal:createAgentGoal(messages[0].content),runtimeInput:{messages,workspaceRoot:workspace,requestBudget:HOST_REQUEST_BUDGET}}):agentRunStore.get(previous.runId);
   assert.ok(run?.runtimeInput);
   if(start)agentRunStore.update(run.id,{status:"running"});
   const lease=startAgentRunControlLease(run.id);
   const input={...run.runtimeInput,runId:run.id,threadId:run.threadId,userId:run.userId,goal:run.goal,runControlLeaseId:lease.leaseId};
-  const options={storageRoot:path.join(root,"durable"),maxTurns:8,approval:start?"start" as const:"resume" as const};
+  const options={storageRoot:path.join(root,"durable"),maxTurns:null,requestBudget:frozenRequestBudget(run.runtimeInput.requestBudget),approval:start?"start" as const:"resume" as const};
   const timer=setTimeout(()=>{console.error("Approval fixture deadline");process.exit(2)},90000);
   const faux=fauxProvider(), models=createModels();models.setProvider(faux.provider);
   if(start)faux.setResponses([fauxAssistantMessage(fauxToolCall("edit",args,{id:"edit-once"}),{stopReason:"toolUse"}),fauxAssistantMessage(newText)]);
@@ -113,15 +114,15 @@ async function main() {
     const match=results.find(m=>(m.details as {frozenCallId?:string}|undefined)?.frozenCallId===identity.frozenCallId);
     if(phase==="approve"){
       assert.equal(result.status,"answered");assert.ok(result.answer.includes(newText));assert.equal(attemptCount,1);assert.equal(effectCount,1);assert.equal(fs.readFileSync(note,"utf8"),newText+"\n");
-      assert.equal(result.evidence.toolExecutions.length,1);assert.ok(match&&!match.isError);
+      assert.ok(match&&!match.isError);
     }else if(phase==="recover"){
       assert.equal(attemptCount,1);assert.equal(effectCount,1);assert.equal(fs.readFileSync(note,"utf8"),newText+"\n");assert.notEqual(result.status,"answered");
       assert.ok(results.some(m=>m.isError&&(m.details as {status?:string}|undefined)?.status==="uncertain"));
     }else if(phase==="deny"){assert.equal(attemptCount,0);assert.equal(effectCount,0);assert.equal(fs.readFileSync(note,"utf8"),oldText+"\n");}
     const report={pass:true,phase,pid:process.pid,startPid:previous.pid,node:process.version,mode,runId:run.id,submissionId:handle.submissionId,
-      conversationId:handle.conversationId,identity,delivered,attemptCount,effectCount,status:result.status,answer:result.answer,usage:result.usage,evidence:result.evidence,results};
+      conversationId:handle.conversationId,identity,delivered,attemptCount,effectCount,status:result.status,answer:result.answer,usage:result.usage,results};
     fs.writeFileSync(path.join(root,phase+".json"),JSON.stringify(report,null,2),{mode:0o600});
-    console.log(JSON.stringify({...report,evidence:result.evidence.toolExecutions.map(e=>({toolId:e.toolId,toolCallId:e.toolCallId,inputHash:e.inputHash,invocationId:e.invocationId,status:e.status})),results:results.map(r=>({isError:r.isError,details:r.details})),answer:result.answer}));
+    console.log(JSON.stringify({...report,results:results.map(r=>({isError:r.isError,details:r.details})),answer:result.answer}));
   }finally{clearTimeout(timer);await handle.close();finishAgentRunControl(run.id,lease.leaseId);resetDatabaseClients();clearHarnessRegistry();}
 }
 main().catch(e=>{console.error("Approval fixture failed:",e instanceof Error?e.message:"unknown");process.exit(1)});

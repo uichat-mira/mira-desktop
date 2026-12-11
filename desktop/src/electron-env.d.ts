@@ -33,6 +33,7 @@ declare global {
     desktopShell?: {
       openExternal: (url: string) => Promise<unknown>;
     };
+    desktopWorkspaceFiles?: import("./shared/platform/desktopWorkspaceFiles").DesktopWorkspaceFilesBridge;
     desktopBrowser?: import("./shared/platform/desktopBrowser").DesktopBrowserBridge;
     chujieNative?: {
       downloadBrowserExtension: () => Promise<unknown>;

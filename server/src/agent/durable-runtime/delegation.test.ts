@@ -1,3 +1,6 @@
+import { HOST_REQUEST_BUDGET } from "../request-budget/host-policy";
+import type { RequestBudgetPolicy } from "../request-budget/policy";
+import { ConversationRequestBudgetDoc } from "./request-budget";
 import sharp from "sharp";
 import { initializeExternalMcpDatabase,createExternalMcpServer,connectExternalMcpServer,discoverExternalMcpServer,updateExternalMcpAccess,clearExternalMcpServers } from "@/mcp/external";
 import { externalMcpModelName } from "@/mcp/external-tool-adapter";
@@ -22,7 +25,6 @@ import { initializeRoleDatabase } from "@/db/role.db";
 import { initializeThreadDatabase } from "@/db/thread.db";
 import { resetDatabaseClients, getSqlite } from "@/db";
 import { agentRunRepository } from "@/db/repositories/agent-run.repository";
-import { agentBudgetRepository } from "@/db/repositories/agent-budget.repository";
 import { threadService } from "@/services/thread.service";
 import { createTimestampedTestArtifactPath } from "@/test-support/artifacts";
 import { agentRunStore, configureAgentRunPersistence } from "../run-store";
@@ -34,7 +36,6 @@ import { openDurableCandidate } from "./session";
 import { discoverNativeSkills } from "./skill";
 import { readScopedSkill } from "@/skills/native-read";
 import { createPublicProjection, type DurablePublicFrame, type DurablePublicSink, type PublicActivity } from "./public-events";
-import type { DurableBudgetLimits } from "./budget";
 import { ToolResultEntry, type CommitPublication, type ConversationId } from "@earendil-works/pi-durable";
 import type { AgentToolExposureState } from "../types";
 import { registerToolRuntimeReadiness, unregisterToolRuntimeReadiness } from "@/harness/runtime-readiness";
@@ -86,7 +87,7 @@ const turn = (...calls: ReturnType<typeof call>[]) => fauxAssistantMessage(calls
 
 const task = {goal:"Read note.txt",acceptanceCriteria:["Return exact contents"]};
 type Responses=Parameters<ReturnType<typeof fauxProvider>["setResponses"]>[0];
-async function fixture(view:AgentToolExposureState, parentResponses:Responses, childResponses:Responses,approval?:"start"|"resume",skillQuery?:string,budget?:DurableBudgetLimits,onPublicEvent?:DurablePublicSink, tokensPerSecond?:number,vision=false) {
+async function fixture(view:AgentToolExposureState, parentResponses:Responses, childResponses:Responses,approval?:"start"|"resume",skillQuery?:string,onPublicEvent?:DurablePublicSink, tokensPerSecond?:number,vision=false,requestBudget?:RequestBudgetPolicy) {
   const main=fauxProvider({provider:"fixture-llm",tokensPerSecond,models:[{id:"faux-1",input:vision?["text","image"]:["text"]}]});
   const child=fauxProvider({provider:"fixture-agentTask",models:[{id:"faux-1",input:vision?["text","image"]:["text"]}]});
   const models=createModels();models.setProvider(main.provider);models.setProvider(child.provider);
@@ -97,13 +98,13 @@ async function fixture(view:AgentToolExposureState, parentResponses:Responses, c
   const messages=[{role:"user" as const,content:"PRIVATE-PARENT-HISTORY"},{role:"assistant" as const,content:"Understood."},{role:"user" as const,content:skillQuery??"Delegate a bounded workspace task."}];
   const thread=threadService.createThread({userId:1,title:"Native child fixture"});
   const goal=createAgentGoal(messages.at(-1)!.content);
-  const owner=agentRunStore.create({userId:1,threadId:thread.id,goal,runtimeInput:{messages,workspaceRoot:root}});
+  const owner=agentRunStore.create({userId:1,threadId:thread.id,goal,runtimeInput:{messages,workspaceRoot:root,...(requestBudget?{requestBudget:{version:1,policy:requestBudget}}:{})}});
   agentRunStore.update(owner.id,{status:"running"});
   const lease=startAgentRunControlLease(owner.id);
   const storageRoot=path.join(root,"durable");
   let prepareCount=0;
-  const open=(approval?:"start"|"resume",limits=budget)=>openPreparedDurableMain({runId:owner.id,runControlLeaseId:lease.leaseId,userId:1,threadId:thread.id,goal,messages,workspaceRoot:root},
-    {storageRoot,maxTurns:8,child:true,approval,skills:skillQuery!==undefined,budget:limits,onPublicEvent},{models,model,sourceModel,childModel},async ()=>(prepareCount++,{toolExposure:view}));
+  const open=(approval?:"start"|"resume")=>openPreparedDurableMain({runId:owner.id,runControlLeaseId:lease.leaseId,userId:1,threadId:thread.id,goal,messages,workspaceRoot:root},
+    {storageRoot,maxTurns:requestBudget?null:8,requestBudget,child:true,approval,skills:skillQuery!==undefined,onPublicEvent},{models,model,sourceModel,childModel},async ()=>(prepareCount++,{toolExposure:view}));
   const handle=await open(approval);
   return {handle,open,owner,lease,models,model,storageRoot,prepareCount:()=>prepareCount};
 }
@@ -152,8 +153,6 @@ test("formal candidate delegates native owned Child, isolated model/scope and co
   expect(results(r.result.entries)[0].details).toMatchObject({status:"returned",childConversationId:r.children[0].id,evidence:[{nativeCallId:"child-read",toolId:"read"}]});
   expect(JSON.stringify(results(r.result.entries)[0].content)).toContain("Actual tool evidence");
   expect(JSON.stringify(results(r.result.entries)[0].content)).toContain(marker);
-  expect(r.result.evidence.toolExecutions).toHaveLength(0);
-  expect(r.result.evidence.observations).toHaveLength(1);
   expect(r.childEntries[0].flatMap(e=>e.model??[]).filter(m=>m.role==="assistant").every(m=>m.provider==="fixture-agentTask")).toBe(true);
   expect(r.result.entries.flatMap(e=>e.model??[]).filter(m=>m.role==="assistant").every(m=>m.provider==="fixture-llm")).toBe(true);
 },20000);
@@ -301,7 +300,7 @@ test.each(["approve","deny","revoke","cancel"] as const)("same owned Child resto
 test("Child native restart-limit without afterTool marker blocks the whole parent run",async()=>{
   const f=await fixture(exposure(["edit","read"],["edit","read"]),[
     turn(call("parent","delegate_task",{goal:"Edit note.txt",acceptanceCriteria:["Exact edit"]})),
-    turn(call("later-parent","edit",editArgs)),fauxAssistantMessage("Do not claim success.")
+    turn(call("later-parent","edit",editArgs)),fauxAssistantMessage("Child effects are uncertain; no further edit was made.")
   ],[
     turn(call("edit-a","edit",editArgs)),fauxAssistantMessage("Interrupted.")
   ],"start");
@@ -318,9 +317,9 @@ test("Child native restart-limit without afterTool marker blocks the whole paren
     h=await f.open("resume");
     expect(await h.decide(1,p.identity,true)).toBe("delivered");
     const r=await h.wait();
-    expect(r.status).toBe("blocked");expect(r.answer).toContain("uncertain");
+    expect(r.status).toBe("blocked");expect(r.effectsUncertain).toBe(true);expect(r.answer).toBe("Child effects are uncertain; no further edit was made.");
     expect(fs.readFileSync(path.join(root,"note.txt"),"utf8")).toBe(marker);
-    expect(r.evidence.toolExecutions).toHaveLength(0);
+    expect(results(r.entries).filter(m=>(m.details as {status?:string}|undefined)?.status==="completed")).toHaveLength(0);
     expect(results(r.entries).some(m=>m.isError&&(m.details as {status?:string}|undefined)?.status==="uncertain")).toBe(true);
   }finally{await h.close();finishAgentRunControl(f.owner.id,f.lease.leaseId);}
 },20000);
@@ -438,51 +437,11 @@ test("Main cannot use an unlisted package or traverse out of a package through g
   try {
     const r=await f.handle.wait();
     expect(results(r.entries).map(r=>r.isError)).toEqual([true,true]);
-    expect(r.evidence.toolExecutions).toHaveLength(0);
+    expect(results(r.entries).filter(m=>(m.details as {status?:string}|undefined)?.status==="completed")).toHaveLength(0);
   } finally {await f.handle.close();finishAgentRunControl(f.owner.id,f.lease.leaseId);}
 },20000);
 
-test("one global native request budget across Main and Child",async()=>{
-  let dispatched=0;
-  const f=await fixture(exposure(["read"],["read"]),[
-    ()=>{dispatched++;return turn(call("parent","delegate_task",task));},
-    ()=>{dispatched++;return turn(call("second-child","delegate_task",task));},
-  ],[
-    ()=>{dispatched++;return turn(call("child-read","read",{path:"note.txt"}));},
-    ()=>{dispatched++;return fauxAssistantMessage(marker);},
-  ],"start",undefined,{maxRequests:3});
-  try{
-    const r=await f.handle.wait();
-    expect(dispatched).toBe(3);
-    expect(r.status).toBe("budget_exhausted");
-    expect(r.budget?.stop).toBe("request_limit");
-    expect(r.requests).toBe(3);
-    expect(r.accounting.committedResponses).toBe(3);
-    expect(r.accounting.perConversation).toHaveLength(2);
-    expect(r.accounting.perConversation.flatMap(c=>c.calls).filter(c=>c.executed).map(c=>c.toolId)).toEqual(["read"]);
-    expect(r.budget?.admissions.map(a=>a.conversationId)).toEqual([f.handle.conversationId,expect.any(Number),expect.any(Number)]);
-    expect(r.budget?.admissions[1].conversationId).not.toBe(f.handle.conversationId);
-    expect(r.budget?.admissions[1].conversationId).toBe(r.budget?.admissions[2].conversationId);
-    expect(await f.handle.pending()).toEqual([]);
-  }finally{await f.handle.close();finishAgentRunControl(f.owner.id,f.lease.leaseId);}
-},20000);
-
-test("last admitted response asking for a write cannot execute the write",async()=>{
-  let dispatched=0;
-  const f=await fixture(exposure(["edit"],["edit"]),[
-    ()=>{dispatched++;return turn(call("parent","delegate_task",{goal:"Edit note",acceptanceCriteria:["Exact edit"]}));},
-  ],[
-    ()=>{dispatched++;return turn(call("child-edit","edit",editArgs));},
-  ],"start",undefined,{maxRequests:2});
-  try{
-    const r=await f.handle.wait();
-    expect(dispatched).toBe(2);expect(r.status).toBe("budget_exhausted");
-    expect(fs.readFileSync(path.join(root,"note.txt"),"utf8")).toBe(marker);
-    expect(await f.handle.pending()).toEqual([]);
-  }finally{await f.handle.close();finishAgentRunControl(f.owner.id,f.lease.leaseId);}
-},20000);
-
-test("approval resume preserves shared request admissions and rejects changed budget",async()=>{
+test("parked native approval survives elapsed time and reopen without new model calls",async()=>{
   let dispatched=0;
   const f=await fixture(exposure(["edit"],["edit"]),[
     ()=>{dispatched++;return turn(call("parent","delegate_task",{goal:"Edit note",acceptanceCriteria:["Exact edit"]}));},
@@ -490,52 +449,27 @@ test("approval resume preserves shared request admissions and rejects changed bu
   ],[
     ()=>{dispatched++;return turn(call("child-edit","edit",editArgs));},
     ()=>{dispatched++;return fauxAssistantMessage("Child result.");}
-  ],"start",undefined,{maxRequests:4});
+  ],"start");
   let h=f.handle;
   try{
-    const p=await pendingChild(h);
-    expect(dispatched).toBe(2);
-    await h.close();await expect(f.open("resume",{maxRequests:9})).rejects.toThrow("budget binding mismatch");
+    const pending=await pendingChild(h);expect(dispatched).toBe(2);
+    await h.close();await new Promise(r=>setTimeout(r,1700));
     h=await f.open("resume");
-    expect(await h.pending()).toEqual([p]);
-    expect(await h.decide(1,p.identity,true)).toBe("delivered");
-    const r=await h.wait();
-    expect(r.status).toBe("answered");expect(r.requests).toBe(4);expect(dispatched).toBe(4);
-    expect(r.accounting.committedResponses).toBe(4);
+    expect(dispatched).toBe(2);expect(await h.pending()).toEqual([pending]);
+    expect(await h.decide(1,pending.identity,true)).toBe("delivered");
+    const r=await h.wait();expect(r.status).toBe("answered");
+    expect(r.accounting.committedResponses).toBe(4);expect(dispatched).toBe(4);
     expect(fs.readFileSync(path.join(root,"note.txt"),"utf8")).toBe("APPROVED");
-    expect(r.budget?.admissions.map(a=>a.conversationId)).toEqual([h.conversationId,p.identity.conversationId,p.identity.conversationId,h.conversationId]);
   }finally{await h.close();finishAgentRunControl(f.owner.id,f.lease.leaseId);}
 },20000);
 
-test("deadline includes persisted approval wait across reopen",async()=>{
+test("native cancellation persists while Child waits on approval",async()=>{
   let dispatched=0;
   const f=await fixture(exposure(["edit"],["edit"]),[
     ()=>{dispatched++;return turn(call("parent","delegate_task",{goal:"Edit note",acceptanceCriteria:["Exact edit"]}));},
   ],[
     ()=>{dispatched++;return turn(call("child-edit","edit",editArgs));},
-  ],"start",undefined,{maxRequests:8,maxWallMs:1500});
-  let h=f.handle;
-  try{
-    const p=await pendingChild(h);expect(dispatched).toBe(2);
-    await h.close();
-    await new Promise(r=>setTimeout(r,1700));
-    h=await f.open("resume");
-    expect(f.prepareCount()).toBe(1);
-    expect(await h.decide(1,p.identity,true)).toBe("not_pending");
-    const r=await h.wait();
-    expect(r.status).toBe("budget_exhausted");expect(r.budget?.stop).toBe("deadline");
-    expect(dispatched).toBe(2);expect(await h.pending()).toEqual([]);
-    expect(fs.readFileSync(path.join(root,"note.txt"),"utf8")).toBe(marker);
-  }finally{await h.close();finishAgentRunControl(f.owner.id,f.lease.leaseId);}
-},20000);
-
-test("native budget cancellation persists while Child waits on approval",async()=>{
-  let dispatched=0;
-  const f=await fixture(exposure(["edit"],["edit"]),[
-    ()=>{dispatched++;return turn(call("parent","delegate_task",{goal:"Edit note",acceptanceCriteria:["Exact edit"]}));},
-  ],[
-    ()=>{dispatched++;return turn(call("child-edit","edit",editArgs));},
-  ],"start",undefined,{maxRequests:8});
+  ],"start",undefined);
   let h=f.handle;
   try{
     const p=await pendingChild(h);
@@ -543,7 +477,7 @@ test("native budget cancellation persists while Child waits on approval",async()
     const first=await h.wait();expect(first.status).toBe("cancelled");
     await h.close();h=await f.open("resume");
     const r=await h.wait();
-    expect(r.status).toBe("cancelled");expect(r.budget?.stop).toBe("cancelled");expect(dispatched).toBe(2);
+    expect(r.status).toBe("cancelled");expect(dispatched).toBe(2);
     expect(await h.decide(1,p.identity,true)).toBe("not_pending");
     expect(fs.readFileSync(path.join(root,"note.txt"),"utf8")).toBe(marker);
   }finally{await h.close();finishAgentRunControl(f.owner.id,f.lease.leaseId);}
@@ -555,7 +489,7 @@ test("offline persisted AgentRun cancellation cleans the original native tree wi
     ()=>{dispatched++;return turn(call("parent","delegate_task",{goal:"Edit note",acceptanceCriteria:["Exact edit"]}));},
   ],[
     ()=>{dispatched++;return turn(call("child-edit","edit",editArgs));},
-  ],"start",undefined,{maxRequests:8});
+  ],"start",undefined);
   let h=f.handle;
   try{
     const p=await pendingChild(h);await h.close();
@@ -565,7 +499,7 @@ test("offline persisted AgentRun cancellation cleans the original native tree wi
     h=await f.open("resume");
     expect(f.prepareCount()).toBe(1);
     const r=await h.wait();
-    expect(r.status).toBe("cancelled");expect(r.budget?.stop).toBe("cancelled");
+    expect(r.status).toBe("cancelled");
     expect(dispatched).toBe(2);expect(await h.pending()).toEqual([]);
     expect(await h.decide(1,p.identity,true)).toBe("not_pending");
     expect(fs.readFileSync(path.join(root,"note.txt"),"utf8")).toBe(marker);
@@ -591,7 +525,7 @@ test("native cancellation reaches actual governed tool signal after its irrevers
     turn(call("parent","delegate_task",{goal:"Edit note",acceptanceCriteria:["Exact edit"]})),
   ],[
     turn(call("child-edit","edit",editArgs)),
-  ],"start",undefined,{maxRequests:8});
+  ],"start",undefined);
   try{
     const p=await pendingChild(f.handle);expect(await f.handle.decide(1,p.identity,true)).toBe("delivered");
     await effected;await f.handle.cancel();
@@ -620,7 +554,7 @@ test("native public events express model text, owned Child lifecycle and actual 
   ],[
     turn(call("child-read","read",{path:"note.txt"})),
     fauxAssistantMessage("PRIVATE-CHILD-ANSWER "+marker)
-  ],undefined,undefined,{maxRequests:8},v=>frames.push(v));
+  ],undefined,undefined,v=>frames.push(v));
   try{
     const r=await f.handle.wait();
     expect(r.status).toBe("answered");
@@ -652,7 +586,7 @@ test("native approval wait survives event-stream reopen with stable identities a
     fauxAssistantMessage("The edit finished.")
   ],[
     turn(call("child-edit","edit",editArgs)),fauxAssistantMessage("Private child")
-  ],"start",undefined,{maxRequests:4},v=>frames.push(v));
+  ],"start",undefined,v=>frames.push(v));
   let h=f.handle;
   try{
     const pending=await pendingChild(h);
@@ -680,7 +614,7 @@ test("native approval wait survives event-stream reopen with stable identities a
 test("public projection never invents progress for a model with tool-only turns, and sink failure does not control execution",async()=>{
   const frames:DurablePublicFrame[]=[];
   const f=await fixture(exposure(["read"],["read"]),[turn(call("parent","delegate_task",task)),fauxAssistantMessage("Finished.")],
-    [turn(call("child-read","read",{path:"note.txt"})),fauxAssistantMessage(marker)],undefined,undefined,undefined,
+    [turn(call("child-read","read",{path:"note.txt"})),fauxAssistantMessage(marker)],undefined,undefined,
     v=>{frames.push(v);if(v.kind==="commit")throw Error("presentation sink disconnected");});
   try{const r=await f.handle.wait();expect(r.status).toBe("answered");expect(r.answer).toBe("Finished.");expect(frames).toHaveLength(2);expect(publicItems(frames).filter(x=>x.kind==="text")).toEqual([]);}
   finally{await f.handle.close();finishAgentRunControl(f.owner.id,f.lease.leaseId);}
@@ -689,7 +623,7 @@ test("public projection never invents progress for a model with tool-only turns,
 test("persisted native partial snapshots are replaced by final Entry without duplicated text",async()=>{
   const frames:DurablePublicFrame[]=[];
   const answer="This is an ordinary streamed response, with enough text to observe the actual native partial and then its final committed entry.";
-  const f=await fixture(exposure([],[]),[fauxAssistantMessage(answer)],[],undefined,undefined,undefined,v=>frames.push(v),12);
+  const f=await fixture(exposure([],[]),[fauxAssistantMessage(answer)],[],undefined,undefined,v=>frames.push(v),12);
   try{
     const r=await f.handle.wait();
     expect(r.status).toBe("answered");expect(r.answer).toBe(answer);
@@ -710,7 +644,7 @@ test("native approval denial projects only safe terminal boundaries",async()=>{
   const f=await fixture(exposure(["edit"],["edit"]),[
     turn(call("parent","delegate_task",{goal:"Edit note",acceptanceCriteria:["Exact edit"]})),fauxAssistantMessage("No edit.")
   ],[turn(call("child-edit","edit",editArgs)),fauxAssistantMessage("Private child")],
-  "start",undefined,{maxRequests:8},v=>frames.push(v));
+  "start",undefined,v=>frames.push(v));
   try{
     const p=await pendingChild(f.handle);
     expect(await f.handle.decide(1,p.identity,false)).toBe("delivered");
@@ -745,7 +679,7 @@ test("native cancellation publishes terminal outcome without exposing private ap
   const frames:DurablePublicFrame[]=[];
   const f=await fixture(exposure(["edit"],["edit"]),[
     fauxAssistantMessage([fauxText("Preparing."),call("parent","delegate_task",{goal:"Edit note",acceptanceCriteria:["Exact edit"]})],{stopReason:"toolUse"})
-  ],[turn(call("child-edit","edit",editArgs))],"start",undefined,{maxRequests:8},v=>frames.push(v));
+  ],[turn(call("child-edit","edit",editArgs))],"start",undefined,v=>frames.push(v));
   try{
     const p=await pendingChild(f.handle);await f.handle.cancel();
     const r=await f.handle.wait();
@@ -763,7 +697,7 @@ test("native safe event transport reduces to ordered message parts and survives 
     fauxAssistantMessage([fauxText("Checking the note. "),call("parent","delegate_task",task)],{stopReason:"toolUse"}),
     fauxAssistantMessage("Finished. "+marker)
   ],[turn(call("child-read","read",{path:"note.txt"})),fauxAssistantMessage(marker)],
-  undefined,undefined,{maxRequests:8},frame=>frames.push(frame));
+  undefined,undefined,frame=>frames.push(frame));
   try{
     const r=await f.handle.wait();
     expect(r.status).toBe("answered");
@@ -825,16 +759,17 @@ test("candidate chat SSE survives detach, native approval and terminal history r
   const thread=threadService.createThread({userId:1,title:"Candidate transport"});
   const messages=[{role:"user" as const,content:"Edit the note."}];
   threadService.createMessage(thread.id,1,{id:"transport-user",role:"user",content:messages[0].content,parts:[{type:"text",text:messages[0].content}]});
-  agentBudgetRepository.update(1,{maxRequests:12,maxWallSeconds:120});
+
   const started=startDurableChat({threadId:thread.id,userId:1,assistantMessageId:"transport-assistant",parentId:"transport-user",goalText:messages[0].content,runtimeInput:{messages,workspaceRoot:root}},
     (input,options)=>{
-      expect(options.maxTurns).toBe(256);
-      expect(options.budget).toEqual({maxRequests:12,maxWallMs:120_000});
+      expect(options.maxTurns).toBeNull();
+      expect(options.requestBudget).toEqual(HOST_REQUEST_BUDGET.policy);
+
       return openPreparedDurableMain(input,{...options,storageRoot:path.join(root,"durable-transport"),skills:false},
         {models,model,sourceModel,childModel},async()=>({toolExposure:exposure(["edit"],["edit"])}));
     });
-  expect(agentRunRepository.get(started.run.id)?.runtimeInput?.durableBudget).toEqual({maxRequests:12,maxWallMs:120_000});
-  agentBudgetRepository.update(1,{maxRequests:1,maxWallSeconds:1});
+
+
   const frames:DurablePublicFrame[]=[];
   const capture=(chunk:Buffer|string)=>{
     for(const line of String(chunk).split("\n")){
@@ -913,7 +848,44 @@ test("persisted unsettled Durable ownership survives an empty in-memory driver t
   expect(agentRunRepository.get(old.id)?.status).toBe("waiting_approval");
 });
 
-test.each([true,false])("recover original parked native Submission with frozen budget (snapshot=%s), never submit a new turn",async(hasSnapshot)=>{
+test("retired active budget cannot recover; historical budget outcome and file stay readable",async()=>{
+  const {startDurableChat,recoverDurableChat,attachDurableChat}=await import("./chat-transport");
+  const {readWorkspaceFileView}=await import("@/services/workspace-files.service");
+  const thread=threadService.createThread({userId:1,title:"Historical budget fixture"});
+  const prompt="Read note.";
+  const messages=[{role:"user" as const,content:prompt}];
+  const parentId="historical-budget-user",messageId="historical-budget-assistant";
+  threadService.createMessage(thread.id,1,{id:parentId,role:"user",content:prompt,parts:[{type:"text",text:prompt}]});
+  // Synthetic *historical* DB data, not an invented runtime success. The
+  // removed fields must remain unmodified but cannot reopen execution.
+  const runtimeInput={messages,workspaceRoot:root,durableCandidate:true,durableBudget:{maxRequests:8,maxWallMs:1500}};
+  const run=agentRunRepository.create({threadId:thread.id,userId:1,goal:createAgentGoal(prompt),assistantMessageId:messageId,assistantParentId:parentId,runtimeInput});
+  agentRunRepository.update(run.id,{status:"running"});
+  const href="#mira-workspace/note.txt",text="[Note]("+href+")";
+  threadService.createMessage(thread.id,1,{id:messageId,parentId,role:"assistant",content:text,
+    parts:[{type:"text",id:"entry:12:0",text}],
+    metadata:{lineage:{parentId},agent:{runtime:"durable",runId:run.id,status:"running"}}});
+  const activeMessage=threadService.getMessageById(messageId,1);
+  await expect(recoverDurableChat(agentRunRepository.get(run.id)!,1)).rejects.toThrow(/no supported frozen request budget/);
+  expect(agentRunRepository.get(run.id)?.runtimeInput).toEqual(runtimeInput);
+  expect(agentRunRepository.get(run.id)?.status).toBe("running");
+  expect(threadService.getMessageById(messageId,1)).toEqual(activeMessage);
+  // Seed a separate persisted terminal projection for readback, with the exact
+  // old wire outcome that remains a supported history reader.
+  const terminal={id:"outcome:"+run.id,kind:"run_outcome",conversationId:1,status:"budget_exhausted",effectsUncertain:false};
+  const parts=[{type:"text",id:"entry:12:0",text},{type:"data",name:"durable-activity",value:terminal}] as const;
+  const db=getSqlite();
+  db.prepare("UPDATE messages SET parts_json=? WHERE id=?").run(JSON.stringify(parts),messageId);
+  agentRunRepository.complete(run.id,{status:"blocked"});
+  agentRunStore.clear();
+  const replay:string[]=[];
+  for await(const chunk of attachDurableChat(agentRunRepository.get(run.id)!,1))replay.push(String(chunk));
+  expect(replay.join("")).toContain("budget_exhausted");expect(replay.join("")).toContain(href);
+  expect((await readWorkspaceFileView({userId:1,source:{threadId:thread.id,reference:{messageId,href}}},"preview")).preview).toEqual({kind:"text",text:marker});
+  expect(agentRunRepository.get(run.id)?.runtimeInput).toEqual(runtimeInput);
+});
+
+test("recover original parked native Submission, never submit a new turn",async()=>{
   const {recoverDurableChat,attachDurableChat,readDurableChatRun,decideDurableChat,cancelDurableChat}=await import("./chat-transport");
   const main=fauxProvider({provider:"recover-main"}),child=fauxProvider({provider:"recover-child"});
   const models=createModels();models.setProvider(main.provider);models.setProvider(child.provider);
@@ -926,15 +898,14 @@ test.each([true,false])("recover original parked native Submission with frozen b
   const thread=threadService.createThread({userId:1,title:"Restart recovery"});
   const messages=[{role:"user" as const,content:"Edit note"}];
   threadService.createMessage(thread.id,1,{id:"recover-user",role:"user",content:messages[0].content,parts:[{type:"text",text:messages[0].content}]});
-  const frozenBudget=hasSnapshot?{maxRequests:20,maxWallMs:120_000}:{maxRequests:256,maxWallMs:300_000};
-  const run=agentRunStore.create({threadId:thread.id,userId:1,goal:createAgentGoal(messages[0].content),assistantMessageId:"recover-assistant",assistantParentId:"recover-user",runtimeInput:{messages,workspaceRoot:root,durableCandidate:true,...(hasSnapshot?{durableBudget:frozenBudget}:{})}});
+  const run=agentRunStore.create({threadId:thread.id,userId:1,goal:createAgentGoal(messages[0].content),assistantMessageId:"recover-assistant",assistantParentId:"recover-user",runtimeInput:{messages,workspaceRoot:root,durableCandidate:true,requestBudget:HOST_REQUEST_BUDGET}});
   agentRunStore.update(run.id,{status:"running"});
   const lease=startAgentRunControlLease(run.id);
   const open=(input:Parameters<typeof openPreparedDurableMain>[0],options:Parameters<typeof openPreparedDurableMain>[1])=>openPreparedDurableMain(input,
     {...options,storageRoot:path.join(root,"recover-native"),skills:false},binding,async()=>({toolExposure:exposure(["edit"],["edit"])}));
   const frames:DurablePublicFrame[]=[];
   const handle=await open({...run.runtimeInput!,runId:run.id,goal:run.goal,userId:1,threadId:thread.id,runControlLeaseId:lease.leaseId},
-    {storageRoot:path.join(root,"recover-native"),maxTurns:256,approval:"start",child:true,skills:false,budget:frozenBudget,onPublicEvent:f=>frames.push(f)});
+    {storageRoot:path.join(root,"recover-native"),maxTurns:null,requestBudget:HOST_REQUEST_BUDGET.policy,approval:"start",child:true,skills:false,onPublicEvent:f=>frames.push(f)});
   let stream:ReturnType<typeof attachDurableChat>|undefined;
   let closed=false;
   try{
@@ -948,8 +919,12 @@ test.each([true,false])("recover original parked native Submission with frozen b
     threadService.createMessage(thread.id,1,{id:"recover-assistant",parentId:"recover-user",role:"assistant",content:"Preparing. ",parts,
       metadata:{lineage:{parentId:"recover-user"},agent:{runtime:"durable",runId:run.id,status:"waiting_approval"}}});
     await handle.close();closed=true;finishAgentRunControl(run.id,lease.leaseId);agentRunStore.clear();
-    agentBudgetRepository.update(1,{maxRequests:1,maxWallSeconds:1});
+
+    const {agentExecutionSettingsRepository}=await import("@/db/repositories/agent-execution-settings.repository");
+    agentExecutionSettingsRepository.set(1,"high");
+    threadService.updateThread(thread.id,1,{agentExecutionStrength:"low"});
     const persisted=agentRunRepository.get(run.id)!;
+    expect(persisted.runtimeInput?.requestBudget).toEqual(HOST_REQUEST_BUDGET);
     const before=threadService.getMessageById("recover-assistant",1);
     expect(()=>attachDurableChat(persisted,1)).toThrow();
     await expect(recoverDurableChat(persisted,2,open)).rejects.toThrow();
@@ -959,7 +934,7 @@ test.each([true,false])("recover original parked native Submission with frozen b
     let resumedId:number|undefined;
     stream=await recoverDurableChat(persisted,1,async(input,options)=>{
       expect(options.approval).toBe("resume");
-      expect(options.budget).toEqual(frozenBudget);
+
       const reopened=await open(input,options);resumedId=reopened.submissionId;expect((await reopened.pending()).map(p=>p.identity.approvalId)).toEqual([pending.approval.id]);return reopened;
     });
     expect(resumedId).toBe(original);
@@ -982,6 +957,7 @@ test.each([true,false])("recover original parked native Submission with frozen b
     await drain;
     expect(calls).toBe(4);
     expect(agentRunRepository.get(run.id)?.status).toBe("completed");
+    expect(agentRunRepository.get(run.id)?.runtimeInput?.requestBudget).toEqual(HOST_REQUEST_BUDGET);
     expect(fs.readFileSync(path.join(root,"note.txt"),"utf8")).toBe("APPROVED");
     expect(replay[0]).toMatchObject({kind:"snapshot"});
     expect(replay[0].kind==="snapshot"&&replay[0].items).toEqual(expect.arrayContaining(items.filter(i=>i.kind==="text"&&i.committed)));
@@ -1006,7 +982,7 @@ test.each([false,true])("recovery proves native pre-admission absence; observed 
   const messages=[{role:"user" as const,content:"Inspect"}];
   threadService.createMessage(thread.id,1,{id:"unadmitted-user",role:"user",content:"Inspect",parts:[{type:"text",text:"Inspect"}]});
   const run=agentRunStore.create({threadId:thread.id,userId:1,goal:createAgentGoal("Inspect"),
-    assistantMessageId:"unadmitted-assistant",assistantParentId:"unadmitted-user",runtimeInput:{messages,workspaceRoot:root,durableCandidate:true}});
+    assistantMessageId:"unadmitted-assistant",assistantParentId:"unadmitted-user",runtimeInput:{messages,workspaceRoot:root,durableCandidate:true,requestBudget:HOST_REQUEST_BUDGET}});
   agentRunStore.update(run.id,{status:"running"});
   threadService.createMessage(thread.id,1,{id:"unadmitted-assistant",parentId:"unadmitted-user",role:"assistant",content:"",
     parts:observedHistory?[{type:"text",text:"Previously observed native text",id:"entry:99:0"}]:[{type:"data",name:"durable-binding",value:{runId:run.id}}],
@@ -1071,7 +1047,7 @@ test("application Run and assistant binding roll back together when the binding 
 });
 
 test("native completed receipt recovers without preparation, resubmit or relabelling after late cancel",async()=>{
-  const f=await fixture(exposure(["read"],["read"]),[fauxAssistantMessage("Completed once.")],[],"start",undefined,{maxRequests:8});
+  const f=await fixture(exposure(["read"],["read"]),[fauxAssistantMessage("Completed once.")],[],"start",undefined);
   let h=f.handle;
   try{
     const first=await h.wait();
@@ -1085,8 +1061,8 @@ test("native completed receipt recovers without preparation, resubmit or relabel
     const recovered=await h.wait();
     expect(recovered.status).toBe("answered");
     expect(recovered.answer).toBe(first.answer);
-    expect(recovered.requests).toBe(1);
-    expect(recovered.budget?.stop).toBeNull();
+    expect(recovered.accounting.committedResponses).toBe(1);
+
     expect(f.prepareCount()).toBe(1);
   }finally{await h.close();finishAgentRunControl(f.owner.id,f.lease.leaseId);}
 },20000);
@@ -1213,50 +1189,16 @@ test.each([false,true])("Child sees actual image; Main image transfer is explici
       expect(result.content.some(b=>b.type==="image")).toBe(true);
       return fauxAssistantMessage("Child inspected the image.");
     }
-  ],undefined,undefined,undefined,undefined,undefined,true);
+  ],undefined,undefined,undefined,undefined,true);
   try{
     const r=await f.handle.wait();
     expect(r.status).toBe("answered");
-    expect(JSON.stringify(r.evidence)).not.toContain(png.toString("base64"));
+    expect(JSON.stringify(r.entries.flatMap(e=>e.model??[]).filter(m=>m.role==="toolResult").map(m=>m.details))).not.toContain(png.toString("base64"));
     const m=r.entries.flatMap(e=>e.model??[]).find(m=>m.role==="toolResult"&&m.toolCallId==="parent");
     expect(m?.role).toBe("toolResult");
     if(m?.role==="toolResult")expect(m.content.some(b=>b.type==="image")).toBe(includeImageEvidence);
   }finally{await f.handle.close();finishAgentRunControl(f.owner.id,f.lease.leaseId);}
 },20000);
-
-test("Host budget settings constrain actual Main and Child calls and prevent a final over-budget write",async()=>{
-  const {startDurableChat}=await import("./chat-transport");
-  const prior=process.env.MIRA_AGENT_RUNTIME;process.env.MIRA_AGENT_RUNTIME="durable";
-  const main=fauxProvider({provider:"settings-main"}),child=fauxProvider({provider:"settings-child"});
-  const models=createModels();models.setProvider(main.provider);models.setProvider(child.provider);
-  main.setResponses([turn(call("parent","delegate_task",{goal:"Edit note",acceptanceCriteria:["Exact edit"]}))]);
-  child.setResponses([turn(call("child-edit","edit",editArgs))]);
-  const binding={models,model:{provider:"settings-main",modelId:main.getModel().id},childModel:{provider:"settings-child",modelId:child.getModel().id},
-    sourceModel:{...main.getModel(),api:"openai-completions",input:["text"]} as Model<"openai-completions">};
-  const thread=threadService.createThread({userId:1,title:"Budget settings"});
-  const messages=[{role:"user" as const,content:"Edit note"}];
-  threadService.createMessage(thread.id,1,{id:"budget-user",role:"user",content:"Edit note",parts:[{type:"text",text:"Edit note"}]});
-  agentBudgetRepository.update(1,{maxRequests:2,maxWallSeconds:60});
-  const started=startDurableChat({threadId:thread.id,userId:1,assistantMessageId:"budget-assistant",parentId:"budget-user",goalText:"Edit note",runtimeInput:{messages,workspaceRoot:root}},(input,options)=>{
-    expect(options.budget).toEqual({maxRequests:2,maxWallMs:60_000});
-    return openPreparedDurableMain(input,{...options,storageRoot:path.join(root,"settings-native"),skills:false},binding,async()=>({toolExposure:exposure(["edit"],["edit"])}));
-  });
-  try {
-    const chunks:string[]=[];
-    started.stream.on("data",chunk=>chunks.push(String(chunk)));
-    await started.settled;
-    expect(main.state.callCount+child.state.callCount).toBe(2);
-    expect(main.state.callCount).toBe(1);
-    expect(child.state.callCount).toBe(1);
-    expect(agentRunRepository.get(started.run.id)?.status).toBe("blocked");
-    expect(chunks.join("")).toContain("budget_exhausted");
-    expect(fs.readFileSync(path.join(root,"note.txt"),"utf8")).toBe(marker);
-  } finally {
-    started.stream.destroy();
-    if(prior===undefined)delete process.env.MIRA_AGENT_RUNTIME;else process.env.MIRA_AGENT_RUNTIME=prior;
-  }
-},20000);
-
 
 test("truncated Child output is incomplete even with successful prior tool evidence", async()=>{
   const r=await run(exposure(["read"],["read"]),[
@@ -1342,6 +1284,223 @@ test("tool-reported error is not accepted as Child success evidence",async()=>{
     fauxAssistantMessage("The Child could not verify the resource.")
   ],[turn(call("child-tool-error","read",{path:"note.txt"})),fauxAssistantMessage("Resource could not be read.")]);
   expect(r.result.status).toBe("answered");
-  expect(results(r.childEntries[0])[0]).toMatchObject({isError:true,details:{status:"failed",evidence:{status:"failed"}}});
+  expect(results(r.childEntries[0])[0]).toMatchObject({isError:true,details:{status:"failed"}});
   expect(results(r.result.entries)[0]).toMatchObject({isError:true,details:{status:"incomplete",evidence:[],failedCalls:[expect.objectContaining({nativeCallId:"child-tool-error",toolId:"read"})]}});
+},20000);
+
+test("committed file references survive native cancellation and reattachment; unreferenced files remain browseable",async()=>{
+  const {startDurableChat,attachDurableChat,readDurableChatRun,cancelDurableChat}=await import("./chat-transport");
+  const {readWorkspaceFileView}=await import("@/services/workspace-files.service");
+  const prior=process.env.MIRA_AGENT_RUNTIME;
+  process.env.MIRA_AGENT_RUNTIME="durable";
+  const main=fauxProvider({provider:"file-settlement-main"});
+  const models=createModels();models.setProvider(main.provider);
+  const binding={models,model:{provider:"file-settlement-main",modelId:main.getModel().id},
+    childModel:{provider:"file-settlement-main",modelId:main.getModel().id},
+    sourceModel:{...main.getModel(),api:"openai-completions",input:["text"]} as Model<"openai-completions">};
+  const href="#mira-workspace/note.txt";
+  const delivered="[Note]("+href+")";
+  // Already existing synthetic files; this test proves settlement, not model
+  // authorship or file writing. The cancelled case parks at real approval.
+  const tool="edit";
+  main.setResponses([fauxAssistantMessage([fauxText(delivered),call("file-settlement-tool",tool,editArgs)],{stopReason:"toolUse"})]);
+  const workspaceRoot=path.join(root,"workspace");
+  fs.mkdirSync(workspaceRoot);
+  fs.writeFileSync(path.join(workspaceRoot,"note.txt"),marker);
+  fs.writeFileSync(path.join(workspaceRoot,"unreferenced.txt"),"not delivered");
+  const workspace=threadService.createChatWorkspace({userId:1,name:"Settlement files",rootPath:workspaceRoot});
+  const thread=threadService.createThread({userId:1,title:"File settlement",workspaceId:workspace.id});
+  const prompt="Return existing note.";
+  threadService.createMessage(thread.id,1,{id:"file-settlement-user",role:"user",content:prompt,parts:[{type:"text",text:prompt}]});
+
+  const messageId="file-settlement-assistant";
+  const started=startDurableChat({threadId:thread.id,userId:1,assistantMessageId:messageId,parentId:"file-settlement-user",goalText:prompt,
+    runtimeInput:{messages:[{role:"user",content:prompt}],workspaceRoot}},(input,options)=>
+    openPreparedDurableMain(input,{...options,storageRoot:path.join(root,"file-settlement-native"),skills:false},binding,
+      async()=>({toolExposure:exposure([tool],[tool])})));
+  const frames:string[]=[];
+  started.stream.on("data",chunk=>frames.push(String(chunk)));
+  try{
+    {
+      let pending=false;
+      for(let i=0;i<200;i++){
+        const status=await readDurableChatRun(agentRunStore.get(started.run.id)!,1);
+        if(status.pendingApproval){pending=true;break;}
+        await new Promise(r=>setTimeout(r,25));
+      }
+      expect(pending).toBe(true);
+      const running=await readWorkspaceFileView({userId:1,source:{threadId:thread.id,reference:{messageId,href}}},"preview");
+      expect(running.preview).toEqual({kind:"text",text:marker});
+      await cancelDurableChat(started.run,1);
+    }
+    await started.settled;
+    expect(agentRunRepository.get(started.run.id)?.status).toBe("cancelled");
+    expect(frames.join("")).toContain("cancelled");
+    const saved=threadService.getMessageById(messageId,1)!;
+    expect(saved.parts.some(p=>p.type==="text"&&p.text===delivered&&p.id)).toBe(true);
+    const replay:string[]=[];
+    for await(const chunk of attachDurableChat(agentRunRepository.get(started.run.id)!,1))replay.push(String(chunk));
+    expect(replay.join("")).toContain(href);
+    resetDatabaseClients();
+    const source={threadId:thread.id,reference:{messageId,href}};
+    const resolved=await readWorkspaceFileView({userId:1,source},"preview");
+    expect(resolved.preview).toEqual({kind:"text",text:marker});
+    await expect(readWorkspaceFileView({userId:1,source:{threadId:thread.id,reference:{messageId,href:"#mira-workspace/unreferenced.txt"}}},"metadata")).rejects.toThrow(/not been committed/);
+    const current=await readWorkspaceFileView({userId:1,source:{threadId:thread.id}},"children");
+    expect(current.entries?.map(e=>e.relativePath)).toContain("unreferenced.txt");
+    expect((await readWorkspaceFileView({userId:1,source:current.target.source,scopeKey:current.target.scopeKey,relativePath:"unreferenced.txt"},"preview")).preview).toEqual({kind:"text",text:"not delivered"});
+    expect(fs.readFileSync(path.join(workspaceRoot,"note.txt"),"utf8")).toBe(marker);
+    expect(main.state.callCount).toBe(1);
+  }finally{
+    started.stream.destroy();
+    const run=agentRunStore.get(started.run.id);
+    if(run&&["running","waiting_approval"].includes(run.status))await cancelDurableChat(run,1).catch(()=>{});
+    await started.settled.catch(()=>{});
+    if(prior===undefined)delete process.env.MIRA_AGENT_RUNTIME;else process.env.MIRA_AGENT_RUNTIME=prior;
+  }
+},20000);
+
+const tinyBudget = { softRequests: 1, reportAt: 2, graceRequests: 1 };
+function assertBudgetNotice(messages: readonly import("pi-ai-durable").Message[], phase: "normal"|"soft"|"report") {
+  const system = messages.filter(m => m.role === "system");
+  const notices = system.filter(m => typeof m.content === "string" && m.content.startsWith("Execution budget:"));
+  expect(notices).toHaveLength(phase === "normal" ? 0 : 1);
+  if (phase !== "normal") expect(notices[0].content).toContain(phase === "soft" ? "soft limit reached" : "report phase");
+  if (phase === "report") {
+    const offered = new Set<string>();
+    for (const m of system) {
+      for (const t of m.toolsRemoved ?? []) offered.delete(t.name);
+      for (const t of m.toolsAdded ?? []) offered.add(t.name);
+    }
+    expect([...offered]).toEqual([]);
+  }
+}
+
+test("G09-C real Child exhausts independently, approved effects survive reopen, Main gets partial evidence and another Child finishes",async()=>{
+  const f=await fixture(exposure(["read","edit"],["read","edit"]),[
+    ctx=>{assertBudgetNotice(ctx.messages,"normal");return turn(call("first-child","delegate_task",task));},
+    ctx=>{
+      assertBudgetNotice(ctx.messages,"soft");
+      const text=JSON.stringify(ctx.messages);
+      expect(text).toContain("Child exhausted its independent request budget");
+      expect(text).toContain("partial finding");
+      expect(text).toContain(marker);
+      return turn(call("second-child","delegate_task",task));
+    },
+    ctx=>{assertBudgetNotice(ctx.messages,"report");expect(JSON.stringify(ctx.messages)).toContain("Second child done");return fauxAssistantMessage("Main finished with partial findings.");},
+  ],[
+    ctx=>{assertBudgetNotice(ctx.messages,"normal");return turn(call("read-first","read",{path:"note.txt"}));},
+    ctx=>{assertBudgetNotice(ctx.messages,"soft");return turn(call("edit-first","edit",editArgs));},
+    ctx=>{
+      assertBudgetNotice(ctx.messages,"report");
+      return fauxAssistantMessage([fauxText("partial finding"),call("report-write","edit",{path:"note.txt",edits:[{oldText:"APPROVED",newText:"UNAUTHORIZED"}]})],{stopReason:"toolUse"});
+    },
+    ctx=>{assertBudgetNotice(ctx.messages,"normal");return turn(call("read-second","read",{path:"note.txt"}));},
+    ctx=>{assertBudgetNotice(ctx.messages,"soft");expect(JSON.stringify(ctx.messages)).toContain("APPROVED");return fauxAssistantMessage("Second child done");}
+  ],"start",undefined,undefined,undefined,false,tinyBudget);
+  let h=f.handle;
+  try{
+    const pending=await pendingChild(h);
+    expect(fs.readFileSync(path.join(root,"note.txt"),"utf8")).toBe(marker);
+    await h.close();h=await f.open("resume");
+    expect(await h.pending()).toEqual([pending]);
+    expect(await h.decide(1,pending.identity,true)).toBe("delivered");
+    const r=await h.wait();
+    expect(r.status).toBe("answered");expect(r.answer).toBe("Main finished with partial findings.");
+    expect(r.accounting.committedResponses).toBe(8);
+    const childResults=results(r.entries);
+    expect(childResults[0]).toMatchObject({isError:true,details:{status:"incomplete",reason:"budget_exhausted",evidence:expect.arrayContaining([expect.objectContaining({toolId:"read"}),expect.objectContaining({toolId:"edit"})])}});
+    expect(childResults[1]).toMatchObject({isError:false,details:{status:"returned"}});
+    expect(fs.readFileSync(path.join(root,"note.txt"),"utf8")).toBe("APPROVED");
+    expect(await h.pending()).toEqual([]);
+  }finally{await h.close();finishAgentRunControl(f.owner.id,f.lease.leaseId);}
+  const session=await openDurableCandidate({storageRoot:f.storageRoot,owner:{userId:1,runId:f.owner.id},models:f.models,model:f.model});
+  try{
+    const rows=(await session.harness.commit(tx=>tx.scanConversations({},20),session.context)).items;
+    const counts=await Promise.all(rows.map(async c=>{
+      const doc=await session.harness.snapshot(ConversationRequestBudgetDoc,c.id,session.context);
+      return {main:!c.owner,used:Object.keys(doc!.admissions).length,exhausted:doc!.exhausted===true};
+    }));
+    expect(counts).toEqual(expect.arrayContaining([{main:true,used:3,exhausted:false},{main:false,used:3,exhausted:true},{main:false,used:2,exhausted:false}]));
+    expect((await session.harness.inspect(session.context)).tasks).toEqual([]);
+  }finally{await session.close();}
+},20000);
+
+test("G09-C Main report completion at the last allowance does not get labelled exhausted",async()=>{
+  const f=await fixture(exposure(["read"],["read"]),[
+    ctx=>{assertBudgetNotice(ctx.messages,"normal");return turn(call("read-one","read",{path:"note.txt"}));},
+    ctx=>{assertBudgetNotice(ctx.messages,"soft");return turn(call("read-two","read",{path:"note.txt"}));},
+    ctx=>{assertBudgetNotice(ctx.messages,"report");return fauxAssistantMessage("Final report.");}
+  ],[],"start",undefined,undefined,undefined,false,tinyBudget);
+  try {
+    const r=await f.handle.wait();
+    expect(r.status).toBe("answered");expect(r.answer).toBe("Final report.");
+    expect(r.accounting.committedResponses).toBe(3);
+  }finally{await f.handle.close();finishAgentRunControl(f.owner.id,f.lease.leaseId);}
+},10000);
+
+test("G09-C Main exhaustion preserves committed workspace links, no report-phase edit or new provider dispatch",async()=>{
+  const {recoverDurableChat,attachDurableChat}=await import("./chat-transport");
+  const {readWorkspaceFileView}=await import("@/services/workspace-files.service");
+  const main=fauxProvider({provider:"g09c-file-main"}),child=fauxProvider({provider:"g09c-file-child"});
+  const models=createModels();models.setProvider(main.provider);models.setProvider(child.provider);
+  const model={provider:"g09c-file-main",modelId:main.getModel().id};
+  const binding={models,model,childModel:{provider:"g09c-file-child",modelId:child.getModel().id},sourceModel:{...main.getModel(),api:"openai-completions",input:["text"]} as Model<"openai-completions">};
+  const href="#mira-workspace/note.txt",delivered="[Note]("+href+")",prompt="Return note.";
+  main.setResponses([
+    fauxAssistantMessage([fauxText(delivered),call("first","read",{path:"note.txt"})],{stopReason:"toolUse"}),
+    turn(call("edit-before-report","edit",editArgs)),
+    ctx=>{assertBudgetNotice(ctx.messages,"report");return turn(call("edit-after-report","edit",{path:"note.txt",edits:[{oldText:"APPROVED",newText:"UNAUTHORIZED"}]}));},
+    fauxAssistantMessage("Must never dispatch."),
+  ]);
+  const thread=threadService.createThread({userId:1,title:"G09-C file"});
+  const messages=[{role:"user" as const,content:prompt}];
+  const parentId="g09c-file-user",messageId="g09c-file-assistant";
+  threadService.createMessage(thread.id,1,{id:parentId,role:"user",content:prompt,parts:[{type:"text",text:prompt}]});
+  const owner=agentRunStore.create({threadId:thread.id,userId:1,goal:createAgentGoal(prompt),assistantMessageId:messageId,assistantParentId:parentId,runtimeInput:{messages,workspaceRoot:root,durableCandidate:true,requestBudget:{version:1,policy:tinyBudget}}});
+  agentRunStore.update(owner.id,{status:"running"});
+  const lease=startAgentRunControlLease(owner.id);
+  const storageRoot=path.join(root,"g09c-file");
+  const frames:DurablePublicFrame[]=[];
+  const open=(input:Parameters<typeof openPreparedDurableMain>[0],options:Parameters<typeof openPreparedDurableMain>[1])=>openPreparedDurableMain(input,{...options,storageRoot,skills:false},binding,async()=>({toolExposure:exposure(["read","edit"],["read","edit"])}));
+  const h=await open({...owner.runtimeInput!,runId:owner.id,goal:owner.goal,userId:1,threadId:thread.id,runControlLeaseId:lease.leaseId},{storageRoot,maxTurns:null,requestBudget:tinyBudget,child:true,approval:"start",onPublicEvent:f=>frames.push(f)});
+  let closed=false;
+  try{
+    const p=await pendingChild(h);
+    expect(main.state.callCount).toBe(2);
+    let view=createPublicMessageProjection({userId:1,runId:owner.id,threadId:thread.id});
+    for(const f of frames)view=reducePublicFrame(view,f);
+    const parts=publicMessageParts(view,true);
+    threadService.createMessage(thread.id,1,{id:messageId,parentId,role:"assistant",content:delivered,parts,metadata:{lineage:{parentId},agent:{runtime:"durable",runId:owner.id,status:"waiting_approval"}}});
+    await h.close();closed=true;finishAgentRunControl(owner.id,lease.leaseId);agentRunStore.clear();
+    const persisted=agentRunRepository.get(owner.id)!;
+    const stream=await recoverDurableChat(persisted,1,open);
+    const replay:string[]=[];
+    const drain=(async()=>{for await(const chunk of stream)replay.push(String(chunk));})();
+    const {decideDurableChat,readDurableChatRun}=await import("./chat-transport");
+    let restored=await readDurableChatRun(persisted,1);
+    for(let i=0;i<100&&!restored.pendingApproval&&restored.status==="running";i++){
+      await new Promise(r=>setTimeout(r,10));
+      restored=await readDurableChatRun(persisted,1);
+    }
+    expect(restored.pendingApproval?.id).toBe(p.approval.id);
+    await decideDurableChat(persisted,1,p.approval.id,true);
+    await drain;
+    expect(main.state.callCount).toBe(3);
+    expect(agentRunRepository.get(owner.id)?.status).toBe("blocked");
+    expect(replay.join("")).toContain("budget_exhausted");
+    const terminalReplay:string[]=[];
+    for await(const chunk of attachDurableChat(agentRunRepository.get(owner.id)!,1))terminalReplay.push(String(chunk));
+    expect(terminalReplay.join("")).toContain(href);
+    resetDatabaseClients();
+    expect((await readWorkspaceFileView({userId:1,source:{threadId:thread.id,reference:{messageId,href}}},"preview")).preview).toEqual({kind:"text",text:"APPROVED"});
+    expect(fs.readFileSync(path.join(root,"note.txt"),"utf8")).toBe("APPROVED");
+  }finally{
+    if(!closed){await h.close();finishAgentRunControl(owner.id,lease.leaseId);}
+    else {
+      const {cancelDurableChat}=await import("./chat-transport");
+      const active=agentRunStore.get(owner.id);
+      if(active?.status==="running")await cancelDurableChat(active,1).catch(()=>{});
+    }
+  }
 },20000);

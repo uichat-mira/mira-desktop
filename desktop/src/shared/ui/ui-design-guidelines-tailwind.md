@@ -353,6 +353,7 @@
 - Input / Select：默认 `bg-surface-primary border-border text-text-primary`，focus 使用 `primary`
 - Modal / Tooltip / Dropdown：优先 `surface-elevated + border`
 - DropdownMenu / Submenu 必须通过 portal 渲染，并显式高于底部悬浮 Composer、抽屉和普通卡片层
+- 资源行右键和可见操作入口复用同一个 DropdownMenu，受控开启时仍使用原生键盘、焦点及 portal 合同，不另造浮层。
 - 竖直侧栏中的 `DropdownMenu` 优先使用 `side="right"`，让菜单沿导航方向展开，避免向下覆盖主内容。
 - `selected` 仅用于表达菜单项对应当前路由或当前上下文的常驻选中态；多选、开关等状态继续使用 `checked`，不要混用语义。
 - 临时检索工作台可使用宽幅 ModalShell，正文独立滚动，不卸载底层业务页；来源子弹窗打开时停用父弹窗 Escape 关闭。
