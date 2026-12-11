@@ -131,9 +131,12 @@ test("explicit Main and Child are not replaced by task; preflight uses effective
   expect(()=>resolveDurableMainModel()).toThrow();
   bind("llm",c.id,"main-only",{maxTokens:100,contextWindow:500});
   expect(()=>resolveDurableMainModel(true)).toThrow();
+  await expect(preflightConfiguredDurableChat({messages:[{role:"user",content:"Hello"}],params:{maxTokens:100}})).resolves.toMatchObject({durableChildEnabled:false});
+  modelConfigRepository.updateDefault("agentTask",{remoteModelId:"partial",providerCode:null,providerConnectionId:null});
+  await expect(preflightConfiguredDurableChat({messages:[{role:"user",content:"Hello"}],params:{maxTokens:100}})).rejects.toThrow();
   bind("agentTask",c.id,"child-only",{maxTokens:100});
   await expect(preflightConfiguredDurableChat({messages:[{role:"user",content:"Hello"}],params:{maxTokens:500}})).rejects.toThrow(/exceeds the model window/);
-  await expect(preflightConfiguredDurableChat({messages:[{role:"user",content:"Hello"}],params:{maxTokens:100}})).resolves.toBeDefined();
+  await expect(preflightConfiguredDurableChat({messages:[{role:"user",content:"Hello"}],params:{maxTokens:100}})).resolves.toMatchObject({durableChildEnabled:true});
 });
 
 test.each([
@@ -206,7 +209,7 @@ test("Durable current image projection reaches native Session and Pi streaming w
       {role:"assistant",content:"old answer"},
       {role:"user",content:"Describe this",parts:[{type:"text",text:"Describe this"},{type:"image",image:dataUrl}]},
     ];
-    const snapshot=await preflightConfiguredDurableChat({messages});
+    const {messages:snapshot}=await preflightConfiguredDurableChat({messages});
     const binding=resolveDurableMainModel(true);
     const projected=projectDurableContext({messages:snapshot},binding.sourceModel);
     expect(projected.prompt).toEqual([{type:"text",text:"Describe this"},{type:"image",mimeType:"image/png",data}]);
@@ -242,7 +245,7 @@ test("image-only, uploaded snapshot and malformed/remote/foreign path boundaries
   const current=(value:string,fileId?:string):import("@/services/provider-proxy.message-protocol").NormalizedChatMessage[]=>[{role:"user",content:"",parts:[{type:"image",image:value,fileId}]}];
   try{
     const original=current(saved.url,saved.id);
-    const snapshot=await preflightConfiguredDurableChat({messages:original});
+    const {messages:snapshot}=await preflightConfiguredDurableChat({messages:original});
     expect(original[0].parts?.[0]).toMatchObject({image:saved.url});
     const projected=projectDurableContext({messages:snapshot},resolveDurableMainModel().sourceModel);
     expect(projected.prompt).toEqual([expect.objectContaining({type:"image",mimeType:"image/webp",data:expect.any(String)})]);

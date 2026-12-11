@@ -26,7 +26,7 @@ import { badRequest, notFound, createRouteError } from "@/utils/route-errors";
 
 export const isDurableChatRun=(run:AgentRun)=>run.runtimeInput?.durableCandidate===true;
 type NativeHandle=Awaited<ReturnType<typeof openConfiguredDurableApprovalMain>>;
-type PublicRunInput=Pick<AgentRunRuntimeInput,"messages"|"requestContextMessages"|"params"|"workspaceRoot"|"requestedToolGroupIds">;
+type PublicRunInput=Pick<AgentRunRuntimeInput,"messages"|"requestContextMessages"|"params"|"workspaceRoot"|"requestedToolGroupIds"|"durableChildEnabled">;
 type Attachment={stream:Readable;streamId:string;committed:Set<string>};
 type Terminal=Extract<PublicActivity,{kind:"run_outcome"}>;
 
@@ -147,7 +147,7 @@ const owner=(run:AgentRun,userId:number)=>{
   if(run.userId!==userId||!isDurableChatRun(run))throw notFound("Agent run not found");
 };
 function nativeOptions(run:AgentRun) {
-  return {storageRoot:path.join(resolveAppDataStorageRoot(),"durable-chat-candidate"),maxTurns:null,requestBudget:frozenRequestBudget(run.runtimeInput?.requestBudget),child:true,skills:true};
+  return {storageRoot:path.join(resolveAppDataStorageRoot(),"durable-chat-candidate"),maxTurns:null,requestBudget:frozenRequestBudget(run.runtimeInput?.requestBudget),child:run.runtimeInput?.durableChildEnabled !== false,skills:true};
 }
 export function startDurableChat(input:{
   threadId:string;userId:number;assistantMessageId:string;parentId:string;

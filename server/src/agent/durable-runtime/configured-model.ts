@@ -2,7 +2,7 @@ import { readSkillDirectiveFromRequestContext } from "@/skills/flow/context";
 import { createModels, createProvider, type Model } from "pi-ai-durable";
 import { openAICompletionsApi } from "pi-ai-durable/api/openai-completions.lazy";
 import { getBuiltinModels, getBuiltinProviders } from "pi-ai-durable/providers/all";
-import { providerModelRepository } from "@/db/repositories";
+import { modelConfigRepository, providerModelRepository } from "@/db/repositories";
 import { getProviderDefinition } from "@/providers/catalog";
 import { resolveChatBaseUrl } from "@/services/provider-proxy.service/chat-adapters";
 import { createProxyAwareFetch, normalizeOpenAICompatibleBaseUrl } from "@/services/openai-compatible-provider";
@@ -159,10 +159,14 @@ export function resolveDurableMainModel(includeChild = false, mainOverrides?: Re
  * a model request. Do not persist a new user turn on known unsupported input. */
 export async function preflightConfiguredDurableChat(input:ConfiguredContextInput & {params?:Record<string,unknown>}){
   if(readSkillDirectiveFromRequestContext(input.requestContextMessages))throw Error("Stateful Skill Flow is not migrated.");
-  const binding=resolveDurableMainModel(true,input.params);
+  const child = modelConfigRepository.findDefaultByType("agentTask");
+  // Empty default records are deliberately unbound. A partially configured
+  // or invalid explicit binding must fail validation, never substitute task.
+  const durableChildEnabled = Boolean(child && (child.remoteModelId || child.providerConnectionId || child.providerCode));
+  const binding=resolveDurableMainModel(durableChildEnabled,input.params);
   const messages=await prepareDurableImageMessages(input.messages,binding.sourceModel);
   projectDurableContext({...input,messages},binding.sourceModel);
-  return messages;
+  return {messages,durableChildEnabled};
 }
 
 /** Not reachable from the default product runtime or an HTTP route. */
