@@ -98,3 +98,37 @@ P5.2 当前施工合同：[#553](https://github.com/uichat-mira/mira-desktop/iss
 - 已讨论确认：名称、AI-first 定位、网站登录态长期保存、人机双态接管与低心智、按 Tab 控制、避免把浏览器变为 IDE 或通用 UI 测试平台。
 - P5.1 (#548/#549)、P5.2 (#553/#555) 已合并 dev；P5.3 实现与验收见 #556，P5.4 配置页、代理、数据管理与浏览器策略已实现。
 - 下个线程：先读 Organization main AGENTS、Desktop dev AGENTS、架构总览与本页，再研究实际 Browser Host / Workbench / 旧触界代码，沿当前 Issue 合同核对 P5.3 证据，核对 P5.4 的交付证据及遗留限制。**不要重开已确认的产品定位，也不要把 P4 当成 P5 已完成。**
+
+## 7. 2026-12-11 原生 DevTools 重构（维护者真人督工分支）
+
+状态：维护者已授权先记录调查、退役旧实现，再按验证结果重建；非 dev/test/prod 验收。基线 dev `e958c5da`（#634）；现场分支 `feat/chujie-native-devtools`。本节为本轮设计、调查与实施计划的唯一入口；IPC 现行合同随实际实现更新，不复制另建方案。历史 P5.1–P5.4 仍作为产品及权限边界的依据，不作为旧技术实现必须保留的依据。
+
+### 已裁决的技术方向
+
+- Pi 负责运行，Mira 负责治理，UChat 负责表达。触界唯一网页载体仍是原有 Main-owned sandboxed WebContentsView，保留账号 Session、Thread/occurrence/lease、手动恢复及人机接管。
+- 学习 Codex：原生 CDP 优先，按需复用固定版本的 Apache-2.0 Playwright 开源组件。不复制 Codex 私有源码、不新增 Chromium、Puppeteer、完整 DevTools MCP、公共调试端口、通用 Broker、独立执行循环或长期双实现。
+- 先物理删除旧自研 DOM 遍历、角色推断、页面内引用 Map、合成 click/value/input/change 与相应旧实现约束。仅在督工分支允许暂缺 snapshot/click/fill/scroll；对模型撤下未实现能力、旧调用真实拒绝；人工浏览、Tab/身份隔离、现有安全保护继续保留。不得以该中间状态合并或宣称验收。
+- 普通导航与读取的事实、真实未确认副作用和权限撤销须区分。通用 Durable approval/resume 与其他工具不在首轮清退范围内；先验证触界自身的导航和错误合同，再单独审议通用治理变更。
+
+### 调查证据（Mac arm64，Electron 45.1.0 / Chromium 156.0.8078.49）
+
+实际测试基线为此前验收 HEAD `09efc73d`；证据位于本机忽略目录 `.test-artifact/chujie-audit/`，隔离 profile、HTTP fixture，不含真实用户 DB 或账号数据。合并后需在当前候选复测，不把旧证据当新版本验收。
+
+| 证据 | 实际结论 |
+| --- | --- |
+| native-fast.log / cdp-native.log | 旧导航 5s uncertain；早期 DOM/AX 可读而完整加载更晚；原生 Page 生命周期允许独立判断。旧实现遗漏 iframe/Shadow DOM；合成 click 可绕过覆盖物，isTrusted=false。 |
+| cdp-guard-visible.log | 原生 AX、DOMSnapshot、DOM hit test、可信文本输入通过；从未呈现的 View 原生截图 1024×768、19094 bytes，非空白；原保护拦截原生鼠标。 |
+| pptr-transport.log / pptr-throttling.log | Puppeteer Core 26.1.0 ExtensionTransport 通过限定单 Tab CDP 接通，含跨站 OOPIF AX；隐藏 Locator click/fill 超时，空 loaderId 与跨 frame 重复 backendNodeId 不可忽略。隔离依赖 25 包、32MB；不引入生产依赖。 |
+| native-render-matrix.log / native-focus-isolated.log | 独立窗口复测，默认后台节流保持开启；Emulation.setFocusEmulationEnabled 后 350ms 内 rAF 36 次，View/窗口仍隐藏、窗口未取得系统焦点，Human 态可信 click/input 均通过；AI 态 rAF 与 input 通过、click 被既有 before-mouse-event 拦截。默认隐藏、关节流、screencast 均未证明出帧。不得直接移除人机接管保护。 |
+
+Codex Desktop 已安装版本 26.1204.51411，@oai/browser-desktop 0.1.1；其实际分发模块存在 AX、DOMSnapshot、DOM.resolveNode、Page.createIsolatedWorld、Input、Page.captureScreenshot、Target.setAutoAttach 与 Emulation.setFocusEmulationEnabled 调用，以及 Playwright 风格注入脚本和 Accessibility WASM。只能证明这些机制存在，不能声称已知其完整私有实现或输入隔离机制。Mira 已有 playwright-core 1.61.1 (Desktop) / 1.64.1 (Server)，内部注入组件并非稳定独立 npm API；优先验证公开 API / 原生 CDP，若须复用源码，固定上游版本、记录 license/来源与维护面，验证实际打包增量。
+
+公开参考：[Electron Debugger](https://www.electronjs.org/docs/latest/api/debugger/)、[CDP](https://chromedevtools.github.io/devtools-protocol/)、[Playwright](https://github.com/microsoft/playwright)、[Chrome DevTools MCP](https://github.com/ChromeDevTools/chrome-devtools-mcp)。Google MCP 通过 Puppeteer Accessibility/Locator、TextSnapshot 与 WaitForHelper 提供高级能力；不适合直接代替触界现有资源与治理体系。DSH 的内置 WebView 与 Browser Use provider 不能混为一体。
+
+### 施工顺序与验证门槛
+
+1. 清退：删除现有 DOM 框架和合成操作，不迁移旧实现、不新增替代架构；保留窄 IPC/授权、人工浏览及 Tab 管理；不再披露未实现的模式。保留真实网页任务验收要求，记录暂缺功能。此阶段只允许定向验证，不要求完整旧交互 smoke 变绿。
+2. 原生观察与导航：验证 CDP 单 Tab attach/detach 所有权、页面生命周期、早期 DOM ready、AX/DOMSnapshot、语义快照与原生截图；避免敏感表单值，采用 frame/session + document generation 的真实元素身份；测试 Shadow DOM、OOPIF、跨导航/交接旧 ref 失效。原始错误可达模型，普通加载未结束不等于未知副作用。
+3. 原生交互：先做 AI/Human 输入隔离的独立实机验证（保留接管边界，不靠临时解除 guard）；按需要启停 focus emulation，验证不抢焦点、关闭/撤销/交接收口与资源影响；优先使用原生 Input/DOM，必要时复用成熟 Playwright actionability/selector 组件，不重写通用 Locator。验证真实点击命中、输入、滚动、遮挡、动态 DOM 与跨 frame，拒绝密码/file 等未授权操作。
+4. 收敛实际调用：移除重复等待和无价值的失败分类；核对导航结果、IPC 超时、popup 与现有 Pi 不确定副作用合同。任何通用审批/恢复边界变更需另获明确裁决，不用前置全局锁代替浏览器事实。
+5. 真人验收：隔离 macOS Electron + 正常 Pi/Harness + 真实低风险第三方网页（含 Google News）；慢资源、原生截图、登录态、人机交接、后台不抢焦点、隔离拒绝、错误恢复、模型调用成本与旧实现物理退役均有证据。Windows 实机及包装检查仍为缺口；最终 pnpm check 与定向测试、实际 packaged runtime 按风险验证。维护者在同一分支验收，未经授权不合并 dev。
