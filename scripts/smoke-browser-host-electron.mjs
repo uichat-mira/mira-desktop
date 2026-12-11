@@ -57,7 +57,7 @@ const server = createServer((req, res) => {
   res.end(`<!doctype html><title>Profile fixture</title>
     <body style="background:#c02040;color:white;min-height:2400px">
     <h1>Native observation fixture</h1><label for="query">Query fixture</label><input id="query">
-    <button id="continue">Continue</button><p id="result">Pending</p><a href="/interact-next">Next fixture</a>
+    <button id="continue">Continue</button><p id="result">Pending</p><a href="/interact-next">Next fixture</a><a href="/interact-next" target="_blank" rel="noopener">Popup fixture</a><form action="/interact-next" method="post" target="_blank"><input type="hidden" name="secret" value="popup-post-private"><button>Post popup fixture</button></form>
     <script>
       const input=document.querySelector("#query"), result=document.querySelector("#result");
       input.addEventListener("input",()=>{result.textContent="Entered: "+input.value});

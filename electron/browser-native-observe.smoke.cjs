@@ -13,6 +13,7 @@ app.commandLine.appendSwitch('site-per-process');
 let host,win,server;
 app.whenReady().then(async()=>{try{
  server=createServer((req,res)=>{res.setHeader('Content-Type','text/html');if(req.url==='/slow'){setTimeout(()=>{if(!res.destroyed){res.setHeader('Content-Type','image/png');res.end(Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+a0yQAAAAASUVORK5CYII=','base64'))}},7000);return}
+ if(req.url==='/slow-document'){setTimeout(()=>{if(!res.destroyed)res.end('<title>Slow main document</title><h1>Slow main document receipt</h1>')},6200);return;}
  if(req.url==='/fast'){res.end('<title>Superseding navigation</title><h1>New navigation receipt</h1>');return;}
  if(req.url==='/frame'){res.end('<h2>Same frame receipt</h2>');return}
  if(req.url==='/cross'){res.end('<h2>Cross site receipt</h2>');return}
@@ -54,6 +55,15 @@ app.whenReady().then(async()=>{try{
  assert.equal(next.outcome,'dispatched',JSON.stringify(next));
  assert.match((await host.observe(lease,'snapshot')).text,/New navigation receipt/);
  console.log('superseding navigation',Date.now()-supersedingStart,JSON.stringify(next));
+ const slowDocumentStart=Date.now();
+ const slowDocument=await host.interact(lease,{kind:'navigate',url:'http://127.0.0.1:'+server.address().port+'/slow-document'});
+ console.log('slow main document dispatch',Date.now()-slowDocumentStart,JSON.stringify(slowDocument));
+ assert.equal(slowDocument.outcome,'dispatched');
+ assert.equal(slowDocument.loading,true);
+ assert.equal(slowDocument.documentReady,false);
+ assert.match(slowDocument.requestedUrl,/slow-document$/);
+ if(wc.isLoading())await new Promise(r=>wc.once('did-finish-load',r));
+ assert.match((await host.observe(lease,'snapshot')).text,/Slow main document receipt/);
  const interrupted=host.observe(lease,'snapshot');
  const rejected=assert.rejects(interrupted,/target changed|human control/);
  assert.equal(wc.debugger.isAttached(),true);

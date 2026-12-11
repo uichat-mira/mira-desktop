@@ -99,7 +99,16 @@ async function run() {
     assert.equal((await act({kind:"navigate",url:first.url})).outcome,"dispatched");
     assert.match((await snapshot()).text,/Native observation fixture/);
     assert.equal((await act({kind:"navigate",url:"file:///tmp/not-allowed"})).reason,"navigation_blocked");
-    console.log("Native Harness Interact passed: fill / click / stale ref / scroll / link navigation / explicit navigation / blocked scheme");
+    const beforePopup=await snapshot();
+    const popup=await act({kind:"click",ref:ref(beforePopup,"Popup fixture")});
+    assert.equal(popup.outcome,"dispatched",JSON.stringify(popup));
+    assert.deepEqual(popup.popupRequests,[{reason:"background_popup_denied",url:new URL("/interact-next",first.url).href}]);
+    assert.equal((await snapshot()).url,first.url);
+    const post=await act({kind:"click",ref:ref(await snapshot(),"Post popup fixture")});
+    assert.deepEqual(post.popupRequests,[{reason:"popup_post_unsupported"}]);
+    assert.doesNotMatch(JSON.stringify(post),/popup-post-private/);
+    assert.equal((await snapshot()).url,first.url);
+    console.log("Native Harness Interact passed: fill / click / stale ref / scroll / link navigation / explicit navigation / blocked scheme / background GET and POST popup receipts");
   });
   assert.equal(resolveChujieReadiness().state,"unavailable");
 }

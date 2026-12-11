@@ -257,8 +257,19 @@ function createDesktopBrowserHost({
       if (record.control !== "human" && !pointerIsolated(record)) event.preventDefault();
     });
 
-    contents.setWindowOpenHandler(({ url }) => {
+    contents.setWindowOpenHandler(({ url, postBody }) => {
       const approved = parseBrowserUrl(url, getApplicationUrl());
+      // A hidden AI click may request a new window. Report the native denial
+      // to that action only; do not create a Tab or replay the request here.
+      if (record.control !== "human" && !record.visible) {
+        const popups=record.actionPopups;
+        if (record.control === "ai" && popups && popups.length < 4) {
+          popups.push(!approved ? {reason:"popup_url_blocked"} :
+            postBody ? {reason:"popup_post_unsupported"} :
+            {reason:"background_popup_denied",url:approved});
+        }
+        return {action:"deny"};
+      }
       if (approved) {
         emit(DESKTOP_BROWSER_CHANNELS.openRequested, {
           lease: record.lease,
@@ -430,6 +441,7 @@ function createDesktopBrowserHost({
       control: "human",
       controlRevision: 0,
       actionDone: null,
+      actionPopups: null,
       nativeMutation: null,
       error: undefined,
       parentView: null,
@@ -724,9 +736,14 @@ function createDesktopBrowserHost({
     const canFinishClick = () => valid() && contents.getURL() === url &&
       contents.mainFrame === documentFrame && (record.navigationRevision === revision ||
         record.control === "handoff" && record.navigationRevision === revision+1);
-    const pending = nativeAction(record,action,target,assertCurrent,()=>{dispatched=true;},canFinishClick);
+    const popups=[];
+    const pending = nativeAction(record,action,target,assertCurrent,()=>{
+      dispatched=true;
+      if(action.kind==="click")record.actionPopups=popups;
+    },canFinishClick);
     const drain = pending.then(()=>{},()=>{}).finally(()=>{
       record.interacting=false;
+      record.actionPopups=null;
       if(record.actionDone===drain)record.actionDone=null;
     });
     record.actionDone = drain;
@@ -737,7 +754,7 @@ function createDesktopBrowserHost({
         return {outcome:dispatched?"uncertain":"rejected",reason:"control_changed",control:record.control};
       if (result.outcome !== "dispatched") return result;
       return {...result,action:action.kind,url:parseBrowserUrl(contents.getURL(),getApplicationUrl()),
-        title:contents.getTitle().slice(0,512),observeAgain:true};
+        title:contents.getTitle().slice(0,512),observeAgain:true,...(popups.length?{popupRequests:popups}: {})};
     } catch(error) {
       controller.abort();
       return {outcome:dispatched?"uncertain":"rejected",
@@ -759,7 +776,8 @@ function createDesktopBrowserHost({
     // An explicit new navigation supersedes an old load in Chromium. Do not
     // wait for unrelated resources after DOM readiness.
     if (!record.documentReady && record.nativeMutation) return {outcome:"rejected",reason:"target_busy_or_unavailable"};
-    if (!parseBrowserUrl(action.url,getApplicationUrl())) return {outcome:"rejected",reason:"navigation_blocked"};
+    const requestedUrl=parseBrowserUrl(action.url,getApplicationUrl());
+    if (!requestedUrl) return {outcome:"rejected",reason:"navigation_blocked"};
     record.interacting = true;
     let finishAction;
     record.actionDone = new Promise(resolve=>{finishAction=resolve;});
@@ -768,14 +786,33 @@ function createDesktopBrowserHost({
       if (signal?.aborted) return {outcome:"rejected",reason:"cancelled_before_dispatch"};
       // loadURL settles at full load. DOM readiness is enough to read;
       // keep tracking the raw native navigation for safe handoff.
-      let ready;
+      let ready, started = false;
       const domReady = new Promise(resolve => {ready = resolve;});
+      const onStart = details => {
+        if(details.isMainFrame && !details.isSameDocument &&
+           parseBrowserUrl(details.url,getApplicationUrl())===requestedUrl)started=true;
+      };
+      contents.on("did-start-navigation",onStart);
       contents.once("dom-ready",ready);
       try {
         const pending = startNavigation(lease,action.url);
         trackMutation(record,pending);
-        await withObservationDeadline(Promise.race([pending,domReady]),signal);
-      } finally {contents.removeListener("dom-ready",ready);}
+        try {
+          await withObservationDeadline(Promise.race([pending,domReady]),signal);
+        } catch(error) {
+          // A native start is a dispatch receipt, not a completed page load.
+          // Ordinary slow navigation must not manufacture uncertain effects.
+          if(error?.message!=="Browser observation timed out" || !started ||
+             signal?.aborted || records.get(lease)!==record || record.control!=="ai" ||
+             record.crashed || record.error || !contents.isLoading())throw error;
+          return {outcome:"dispatched",action:"navigate",requestedUrl,
+            url:parseBrowserUrl(contents.getURL(),getApplicationUrl()),title:contents.getTitle().slice(0,512),
+            loading:true,documentReady:record.documentReady,observeAgain:true};
+        }
+      } finally {
+        contents.removeListener("dom-ready",ready);
+        contents.removeListener("did-start-navigation",onStart);
+      }
       const result = {outcome:"dispatched"};
       if (record.control !== "ai") return {outcome:"uncertain",reason:"handoff_after_dispatch",control:record.control};
       if (signal?.aborted || requireRecord(lease) !== record || record.crashed || record.error || (!record.documentReady && contents.isLoading())) {
