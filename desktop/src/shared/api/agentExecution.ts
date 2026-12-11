@@ -6,7 +6,7 @@ export function isAgentExecutionStrength(value: unknown): value is AgentExecutio
   return agentExecutionStrengths.some(strength => strength === value);
 }
 export const AGENT_EXECUTION_SETTINGS_UPDATED = "mira:agent-execution-settings-updated";
-export type AgentExecutionSettings = {strength: AgentExecutionStrength; legacyUnmapped: boolean};
+export type AgentExecutionSettings = {strength: AgentExecutionStrength};
 export const getAgentExecutionSettings = () => get<AgentExecutionSettings>("/agent-execution-settings");
 export async function setAgentExecutionSettings(strength: AgentExecutionStrength) {
   const result = await put<AgentExecutionSettings>("/agent-execution-settings", { strength });

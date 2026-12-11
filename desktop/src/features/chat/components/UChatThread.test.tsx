@@ -187,7 +187,7 @@ describe("UChatThread", () => {
     setDraftWorkspaceIdMock.mockReset();
     setDraftAgentEnabledMock.mockReset();
     setDraftStrengthMock.mockReset();
-    strengthSettingsMock.mockReset().mockResolvedValue({strength:"medium",legacyUnmapped:false});
+    strengthSettingsMock.mockReset().mockResolvedValue({strength:"medium"});
     messageErrorMock.mockReset();
     draftWorkspaceState.value = "workspace-1";
     draftAgentEnabledState.value = true;
@@ -222,7 +222,7 @@ describe("UChatThread", () => {
     await user.click(await screen.findByRole("menuitem",{name:"High"}));
     assert.deepEqual(setDraftStrengthMock.mock.calls, [["high"]]);
     assert.equal(updateThreadRuntimeMock.mock.calls.length,0);
-    strengthSettingsMock.mockResolvedValue({strength:"low",legacyUnmapped:false});
+    strengthSettingsMock.mockResolvedValue({strength:"low"});
     await act(async()=>window.dispatchEvent(new Event("mira:agent-execution-settings-updated")));
     await waitFor(()=>assert.match(trigger.textContent??"",/Low/));
   });

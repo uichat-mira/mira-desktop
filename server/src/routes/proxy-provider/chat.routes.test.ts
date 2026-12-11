@@ -1660,15 +1660,15 @@ test("G09-D local strength settings and thread override enforce account and remo
     db.prepare("INSERT INTO agent_budget_settings VALUES (?,?)").run(user.id,17);
     const read=await app.inject({method:"GET",url:settings,headers:auth});
     assert.equal(read.statusCode,200,read.body);
-    assert.deepEqual(read.json().data,{strength:"medium",legacyUnmapped:true});
-    assert.deepEqual((await app.inject({method:"GET",url:settings,headers:foreign})).json().data,{strength:"medium",legacyUnmapped:false});
+    assert.deepEqual(read.json().data,{strength:"medium"});
+    assert.deepEqual((await app.inject({method:"GET",url:settings,headers:foreign})).json().data,{strength:"medium"});
     for(const strength of ["high",123,true,null,"unlimited"]){
       const res=await app.inject({method:"PUT",url:settings,headers:auth,payload:{strength}});
-      if(strength==="high"){assert.equal(res.statusCode,200,res.body);assert.deepEqual(res.json().data,{strength:"high",legacyUnmapped:false});}
+      if(strength==="high"){assert.equal(res.statusCode,200,res.body);assert.deepEqual(res.json().data,{strength:"high"});}
       else assert.equal(res.statusCode,400,res.body);
     }
     assert.deepEqual(db.prepare("SELECT max_requests FROM agent_budget_settings WHERE user_id=?").get(user.id),{max_requests:17});
-    assert.deepEqual((await app.inject({method:"GET",url:settings,headers:foreign})).json().data,{strength:"medium",legacyUnmapped:false});
+    assert.deepEqual((await app.inject({method:"GET",url:settings,headers:foreign})).json().data,{strength:"medium"});
     assert.equal((await app.inject({method:"GET",url:settings,headers:paired})).statusCode,403);
     assert.equal((await app.inject({method:"PUT",url:settings,headers:paired,payload:{strength:"low"}})).statusCode,403);
     const create=await app.inject({method:"POST",url:"/threads",headers:auth,payload:{title:"Override",agentExecutionStrength:"low"}});
@@ -1696,7 +1696,7 @@ test("G09-D local strength settings and thread override enforce account and remo
       const remote=await app.inject({method:"POST",url:"/threads",headers,payload:{title:"Inherited"}});
       assert.equal(remote.statusCode,200,remote.body);assert.equal(remote.json().data.agentExecutionStrength,null);
     }
-    assert.deepEqual((await app.inject({method:"GET",url:settings,headers:auth})).json().data,{strength:"high",legacyUnmapped:false});
+    assert.deepEqual((await app.inject({method:"GET",url:settings,headers:auth})).json().data,{strength:"high"});
   }finally{await app.close();}
 });
 
