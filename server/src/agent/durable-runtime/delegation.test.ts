@@ -88,7 +88,7 @@ const turn = (...calls: ReturnType<typeof call>[]) => fauxAssistantMessage(calls
 
 const task = {goal:"Read note.txt",acceptanceCriteria:["Return exact contents"]};
 type Responses=Parameters<ReturnType<typeof fauxProvider>["setResponses"]>[0];
-async function fixture(view:AgentToolExposureState, parentResponses:Responses, childResponses:Responses,approval?:"start"|"resume",skillQuery?:string,onPublicEvent?:DurablePublicSink, tokensPerSecond?:number,vision=false,requestBudget?:RequestBudgetPolicy) {
+async function fixture(view:AgentToolExposureState, parentResponses:Responses, childResponses:Responses,approval?:"start"|"resume",skillQuery?:string,onPublicEvent?:DurablePublicSink, tokensPerSecond?:number,vision=false,requestBudget?:RequestBudgetPolicy,approvalThreshold?:import("@ui-chat-mira/core/tool-risk").ToolApprovalThreshold) {
   const main=fauxProvider({provider:"fixture-llm",tokensPerSecond,models:[{id:"faux-1",input:vision?["text","image"]:["text"]}]});
   const child=fauxProvider({provider:"fixture-agentTask",models:[{id:"faux-1",input:vision?["text","image"]:["text"]}]});
   const models=createModels();models.setProvider(main.provider);models.setProvider(child.provider);
@@ -97,7 +97,7 @@ async function fixture(view:AgentToolExposureState, parentResponses:Responses, c
   const childModel={provider:"fixture-agentTask",modelId:child.getModel().id};
   const sourceModel={...main.getModel(),api:"openai-completions",input:vision?["text","image"]:["text"]} as Model<"openai-completions">;
   const messages=[{role:"user" as const,content:"PRIVATE-PARENT-HISTORY"},{role:"assistant" as const,content:"Understood."},{role:"user" as const,content:skillQuery??"Delegate a bounded workspace task."}];
-  const thread=threadService.createThread({userId:1,title:"Native child fixture"});
+  const thread=threadService.createThread({userId:1,title:"Native child fixture",toolApprovalThreshold:approvalThreshold});
   const goal=createAgentGoal(messages.at(-1)!.content);
   const owner=agentRunStore.create({userId:1,threadId:thread.id,goal,runtimeInput:{messages,workspaceRoot:root,...(requestBudget?{requestBudget:{version:1,policy:requestBudget}}:{})}});
   agentRunStore.update(owner.id,{status:"running"});
@@ -217,6 +217,25 @@ async function pendingChild(h:Awaited<ReturnType<typeof openPreparedDurableMain>
   }
   throw new Error("Child approval wait not observed");
 }
+test.each(["off","medium","high"] as const)("native approval threshold %s respects real workspace edit and exact approval", async threshold => {
+  const f = await fixture(exposure(["edit"],["edit"]), [
+    turn(call("main-edit","edit",editArgs)),
+    fauxAssistantMessage("Edited.")
+  ], [], "start",undefined,undefined,undefined,false,undefined,threshold);
+  try {
+    if (threshold !== "high") {
+      const pending = await pendingChild(f.handle);
+      expect(fs.readFileSync(path.join(root,"note.txt"),"utf8")).toBe(marker);
+      expect(pending.approval.toolId).toBe("edit");
+      expect(await f.handle.decide(1,pending.identity,true)).toBe("delivered");
+    }
+    const result=await f.handle.wait();
+    expect(result.status).toBe("answered");
+    expect(fs.readFileSync(path.join(root,"note.txt"),"utf8")).toBe("APPROVED");
+    expect(await f.handle.pending()).toEqual([]);
+  } finally { await f.handle.close(); finishAgentRunControl(f.owner.id,f.lease.leaseId); }
+},15000);
+
 test.each(["approve","deny","cancel","duplicate"] as const)("joint native Child approval %s is exact and scoped",async(mode)=>{
   const f=await fixture(exposure(["edit","read"],["edit","read"]),[
     turn(call("parent","delegate_task",{goal:"Edit note.txt",acceptanceCriteria:["Exact edit"]})),

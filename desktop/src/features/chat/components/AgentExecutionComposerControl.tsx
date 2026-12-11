@@ -1,16 +1,19 @@
+import { TOOL_APPROVAL_THRESHOLDS, isToolApprovalThreshold, type ToolApprovalThreshold } from "@ui-chat-mira/core/tool-risk";
+import { AGENT_APPROVAL_SETTINGS_UPDATED, getAgentApprovalSettings } from "@/shared/api/agentExecution";
 import { createContext, useContext, useEffect, useState } from "react";
 import { ChevronDown } from "lucide-react";
 import { useTranslation } from "react-i18next";
 import DropdownMenu from "@/shared/ui/DropdownMenu";
 import { AGENT_EXECUTION_SETTINGS_UPDATED, agentExecutionStrengths, getAgentExecutionSettings, isAgentExecutionStrength, type AgentExecutionStrength } from "@/shared/api/agentExecution";
 
-type Control = { enabled: boolean; disabled: boolean; value: AgentExecutionStrength | null; modelName?: string; onSelect: (value: AgentExecutionStrength | null) => void };
+type Control = { enabled: boolean; disabled: boolean; value: AgentExecutionStrength | null; modelName?: string; approvalValue: ToolApprovalThreshold | null; onApprovalSelect: (value: ToolApprovalThreshold | null) => void; onSelect: (value: AgentExecutionStrength | null) => void };
 export const AgentExecutionComposerContext = createContext<Control | null>(null);
 
 export function AgentExecutionComposerControl() {
   const control = useContext(AgentExecutionComposerContext);
   const { t } = useTranslation();
   const [defaultStrength, setDefaultStrength] = useState<AgentExecutionStrength | null>(null);
+  const [defaultApproval, setDefaultApproval] = useState<ToolApprovalThreshold | null>(null);
   useEffect(() => {
     if (!control?.enabled) return;
     let disposed = false;
@@ -28,9 +31,28 @@ export function AgentExecutionComposerControl() {
     window.addEventListener(AGENT_EXECUTION_SETTINGS_UPDATED, refresh);
     return () => { disposed = true; window.removeEventListener(AGENT_EXECUTION_SETTINGS_UPDATED, refresh); };
   }, [control?.enabled]);
+  useEffect(() => {
+    if (!control?.enabled) return;
+    let disposed = false;
+    let revision = 0;
+    const load = async () => {
+      const current = ++revision;
+      try {
+        const result = await getAgentApprovalSettings();
+        if (!isToolApprovalThreshold(result.threshold)) throw Error("Invalid approval threshold");
+        if (!disposed && current === revision) setDefaultApproval(result.threshold);
+      } catch { if (!disposed && current === revision) setDefaultApproval(null); }
+    };
+    const refresh = () => { setDefaultApproval(null); void load(); };
+    void load();
+    window.addEventListener(AGENT_APPROVAL_SETTINGS_UPDATED, refresh);
+    return () => { disposed = true; window.removeEventListener(AGENT_APPROVAL_SETTINGS_UPDATED, refresh); };
+  }, [control?.enabled]);
   if (!control?.enabled) return null;
   const effective = control.value ?? defaultStrength;
   const label = effective ? t("settings.agentExecution."+effective) : t("settings.agentExecution.inherit");
+  const approval = control.approvalValue ?? defaultApproval;
+  const approvalLabel = approval ? t("settings.agentApproval."+approval) : t("settings.agentExecution.inherit");
   const strengthTitle = t("settings.agentExecution.threadStrength");
   const modelTitle = t("settings.model.config.llm.title");
   return <DropdownMenu side="top" align="end" trigger={<button type="button" disabled={control.disabled}
@@ -45,5 +67,17 @@ export function AgentExecutionComposerControl() {
       {id:"inherit",label:t("settings.agentExecution.inherit")+(defaultStrength ? " · "+t("settings.agentExecution."+defaultStrength) : ""),checked:control.value===null},
       ...agentExecutionStrengths.map(id=>({id,label:t("settings.agentExecution."+id),checked:control.value===id})),
     ]},
-  ]} onSelect={item=>{ if(item.id==="inherit")control.onSelect(null);else if(isAgentExecutionStrength(item.id))control.onSelect(item.id); }} />;
+    {id:"approval",label:t("settings.agentApproval.title")+" · "+approvalLabel,children:[
+      {id:"approval-inherit",label:t("settings.agentExecution.inherit")+(defaultApproval ? " · "+t("settings.agentApproval."+defaultApproval) : ""),checked:control.approvalValue===null},
+      ...TOOL_APPROVAL_THRESHOLDS.map(level=>({id:"approval-"+level,label:t("settings.agentApproval."+level),checked:control.approvalValue===level})),
+    ]},
+  ]} onSelect={item=>{
+    if(item.id==="inherit")control.onSelect(null);
+    else if(isAgentExecutionStrength(item.id))control.onSelect(item.id);
+    else if(item.id==="approval-inherit")control.onApprovalSelect(null);
+    else if(item.id.startsWith("approval-")) {
+      const level=item.id.slice("approval-".length);
+      if(isToolApprovalThreshold(level))control.onApprovalSelect(level);
+    }
+  }} />;
 }

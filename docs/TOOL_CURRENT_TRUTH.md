@@ -249,6 +249,12 @@ Pi Durable 1.8.0 本机实际实现：Agent.tools 是已提供的模型工具，
 
 **SMOKE-04 补充真人反馈：** 鹈鹕 SVG 烟测因审批过于频繁，维护者主动停止继续验收，转为个人网站多文件场景。审批疲劳已经实际影响任务完成与产品使用意愿；尚未统计审批次数或核实具体触发规则，不据此直接取消审批。
 
+**SMOKE-04 维护者裁决与 Desktop 实施（2026-12-12）：** 维护者明确要求内置、第一方、第三方工具无条件使用同一声明风险规则，智能体全局配置与线程独立覆盖均支持分级自动审批。选定规则与 Mobile MOB-122/123 一致（除不按来源/信任名单区分风险评级）：只读 low；明确非破坏且封闭写入 medium；破坏或开放环境写入 high；缺失、不完整、无效 unknown；幂等不降级。关闭（默认）/低/中/高累积放行普通需要审批的已知风险，unknown 不自动通过。声明并非实际权限或数据披露许可。Desktop `@ui-chat-mira/core/tool-risk` 是本仓库纯规则入口；工具自有 behavior 与外部 MCP 发现注解经同一投影，保存有效标准字段，不以 sideEffect 猜风险。外部声明变化纳入已有绑定指纹，旧无声明记录保持 unknown，需重新发现。未建立来源白名单。
+
+Desktop 候选在现有 agent_execution_settings 表增加 account approval_threshold（原 strength 不变）、Thread 增加 nullable toolApprovalThreshold（null 继承，off 显式关闭）；新增本地认证 GET/PUT /agent-approval-settings，沿用 Thread CRUD 与 Welcome draft capture，设置 → 智能体及现有 Composer 菜单。远程配对/Cloud caller 不获新增修改权限。Host-owned Pi Durable Main/Child 的既有 evaluateInvocationApproval 和最终 Harness 执行复核读取当前账号/Thread 有效策略，不建新的审批引擎/Signal/模型/授权。已经停泊的人工审批不因提高档位被自动提交；策略收紧可阻止尚未执行的调用，不自动重放。已存在无需审批的工具不因此新增审批。工作区边界、工具权限、精确审批、浏览器专属策略不变；未绑定 Host Agent Thread 的 Tool Lab、Standalone Remote MCP 仍按其原合同执行。Write/Edit 工具的整个 schema 仍声明 high，不擅自将覆盖或局部编辑降为 medium。
+
+本轮 Desktop 的原生候选与实际 HTTP MCP fixture 证明配置读取、三档累计、已知/未知声明、scope 和文件编辑的行为，尚未发布或获得全量验收；Mobile 源码 81bbce7c 的 Local Provider 风险评级仍存在独立信任判定，且生产普通自动审批对象尚未打通。Mobile source-neutral 评级/线程策略接入需独立施工与验证，不得宣称两端均已上线。现有私密结果披露许可、Remote Host 权威和触界独立策略不退役。未运行外部付费模型或真实第三方写操作。
+
 **SMOKE-05 · 智能体反复返工、难以收敛（维护者现场反馈，待调查、未定级）**
 
 - 维护者观察到 AI「不知疲倦的返工」。需区分必要的错误修复/验证与任务目标已经满足后的低价值重复修改、检查及重新验证；实际发生次数、任务阶段、触发原因尚未采集，不预判模型或运行时存在确定缺陷。

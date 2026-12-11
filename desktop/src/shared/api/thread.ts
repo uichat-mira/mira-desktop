@@ -1,3 +1,4 @@
+import type { ToolApprovalThreshold } from "@ui-chat-mira/core/tool-risk";
 import type { AgentExecutionStrength } from "./agentExecution";
 import { get, post, patch, del, ApiError } from "../lib/request";
 
@@ -23,6 +24,7 @@ export interface Thread {
   roleId: string | null;
   agentEnabled?: boolean | null;
   agentExecutionStrength?: AgentExecutionStrength | null;
+  toolApprovalThreshold?: ToolApprovalThreshold | null;
   ttsEnabled?: boolean | null;
   imageEnabled?: boolean | null;
   contextSummary: string | null;
@@ -81,6 +83,7 @@ export interface CreateThreadInput {
   roleId?: string | null;
   agentEnabled?: boolean | null;
   agentExecutionStrength?: AgentExecutionStrength | null;
+  toolApprovalThreshold?: ToolApprovalThreshold | null;
   contextSummary?: string | null;
   ttsEnabled?: boolean | null;
   imageEnabled?: boolean | null;

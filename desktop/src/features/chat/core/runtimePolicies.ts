@@ -1,3 +1,4 @@
+import type { ToolApprovalThreshold } from "@ui-chat-mira/core/tool-risk";
 import type { AgentExecutionStrength } from "@/shared/api/agentExecution";
 import type {
   ChatComposerAction,
@@ -17,6 +18,7 @@ export const createDesktopThreadCreationPolicy =
           roleId?: string | null;
           agentEnabled?: boolean | null;
           agentExecutionStrength?: AgentExecutionStrength | null;
+          toolApprovalThreshold?: ToolApprovalThreshold | null;
           ttsEnabled?: boolean | null;
           imageEnabled?: boolean | null;
         }
@@ -50,6 +52,7 @@ export const createDesktopThreadCreationPolicy =
       }
 
       if (createInput?.agentExecutionStrength !== undefined) metadata.agentExecutionStrength = createInput.agentExecutionStrength;
+      if (createInput?.toolApprovalThreshold !== undefined) metadata.toolApprovalThreshold = createInput.toolApprovalThreshold;
 
       if (createInput && typeof createInput.ttsEnabled === "boolean") {
         metadata.ttsEnabled = createInput.ttsEnabled;

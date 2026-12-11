@@ -89,6 +89,7 @@ const settingsPending = {
       "operationFailed": "Browser operation failed.",
       "profileHint": "Website data and proxy settings are isolated by local Mira account and are not synced across devices."
     },
+    agentApproval: {"defaultThreshold": "Default auto-approval", "title": "Auto-approval", "off": "Off", "low": "Low risk", "medium": "Medium risk", "high": "High risk", "description": "Automatically resolve ordinary approvals at or below the selected risk. Unknown risks and independent workspace or permission restrictions are not bypassed.", "saveFailed": "Unable to read or save auto-approval"},
     agentExecution: {"defaultStrength": "Default execution strength", "threadStrength": "Execution strength", "low": "Low", "medium": "Medium", "high": "High", "inherit": "Default", "retry": "Retry", "saveFailed": "Unable to read or save execution strength"},
     navigation: {
       agent: "Agent",

@@ -992,6 +992,7 @@ export const threads = sqliteTable(
       onDelete: "set null",
     }),
     agentExecutionStrength: text("agent_execution_strength", { enum: ["low", "medium", "high"] }),
+    toolApprovalThreshold: text("tool_approval_threshold", { enum: ["off", "low", "medium", "high"] }),
     agentEnabled: integer("agent_enabled", { mode: "boolean" })
       .notNull()
       .default(false),

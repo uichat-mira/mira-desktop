@@ -45,7 +45,7 @@ export function nativeInvocationPolicy(state:DurableHostContext,call:FrozenNativ
   const definition=getToolImplementation(call.toolId)?.definition;
   const identity={toolId:call.toolId,inputHash:call.inputHash};
   if(!definition)return {...identity,type:"deny",reason:"Tool revoked."};
-  const decision=evaluateInvocationApproval({definition,args:call.args,userId:state.userId,environment:environmentFor(state),inputHash:createInvocationInputHash(call.args)});
+  const decision=evaluateInvocationApproval({definition,args:call.args,userId:state.userId,agentThreadId:state.threadId,environment:environmentFor(state),inputHash:createInvocationInputHash(call.args)});
   return {...identity,type:decision.type,reason:decision.reason??"Allowed by the tool invocation contract."};
 }
 
@@ -60,7 +60,7 @@ export async function invokeFrozenNativeCall(state:DurableHostContext,call:Froze
   const environment=environmentFor(state);
   // One exact approval grant, scoped to this native invocation only.
   const invocation=await runWithWorkspaceRootOverride(state.workspaceRoot,()=>executeHarnessInvocation({
-    toolId:call.toolId,args:structuredClone(call.args),userId:state.userId,threadId:state.threadId,
+    toolId:call.toolId,args:structuredClone(call.args),userId:state.userId,threadId:state.threadId,agentThreadId:state.threadId,
     ...(environment?{environment}:{}),...(signal?{signal}:{}),
     ...(approved?{approvedInvocations:[{toolId:call.toolId,inputHash:createInvocationInputHash(call.args)}]}:{}),
   }));

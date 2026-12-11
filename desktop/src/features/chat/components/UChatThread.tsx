@@ -1,3 +1,4 @@
+import { isToolApprovalThreshold, type ToolApprovalThreshold } from "@ui-chat-mira/core/tool-risk";
 "use client";
 
 import React, { useEffect, useMemo, useRef, useState } from "react";
@@ -97,6 +98,8 @@ export default function UChatThread() {
     draftRoleId,
     draftAgentEnabled,
     draftAgentExecutionStrength,
+    draftToolApprovalThreshold,
+    setDraftToolApprovalThreshold,
     setDraftAgentExecutionStrength,
     setDraftRoleId,
     setDraftAgentEnabled,
@@ -124,6 +127,8 @@ export default function UChatThread() {
   const isAgentEnabled = activeThreadId ? isThreadAgentEnabled : draftAgentEnabled;
   const persistedStrength = activeThread?.metadata?.agentExecutionStrength;
   const strength = activeThreadId ? (isAgentExecutionStrength(persistedStrength) ? persistedStrength : null) : draftAgentExecutionStrength ?? null;
+  const persistedApproval = activeThread?.metadata?.toolApprovalThreshold;
+  const approval = activeThreadId ? (isToolApprovalThreshold(persistedApproval) ? persistedApproval : null) : draftToolApprovalThreshold ?? null;
   const savingStrength = useRef(new Set<string | null>());
   const [savingStrengthIds, setSavingStrengthIds] = useState<Set<string | null>>(new Set());
   const strengthSaving = savingStrengthIds.has(activeThreadId);
@@ -136,6 +141,14 @@ export default function UChatThread() {
     } catch (error) {
       message.error(error instanceof Error ? error.message : t("settings.agentExecution.saveFailed"));
     } finally { savingStrength.current.delete(activeThreadId); setSavingStrengthIds(new Set(savingStrength.current)); }
+  };
+  const handleApproval = async (value: ToolApprovalThreshold | null) => {
+    if (savingStrength.current.has(activeThreadId) || isRunning || value === approval) return;
+    if (!activeThreadId) { setDraftToolApprovalThreshold(value); return; }
+    savingStrength.current.add(activeThreadId); setSavingStrengthIds(new Set(savingStrength.current));
+    try { await runtime.updateThread(activeThreadId, { metadata: { toolApprovalThreshold: value } }); }
+    catch (error) { message.error(error instanceof Error ? error.message : t("settings.agentApproval.saveFailed")); }
+    finally { savingStrength.current.delete(activeThreadId); setSavingStrengthIds(new Set(savingStrength.current)); }
   };
   const canRunAgent = isAgentEnabled && !strengthSaving;
   const isAgentRunning =
@@ -502,7 +515,7 @@ export default function UChatThread() {
 
   return (
     <>
-      <AgentExecutionComposerContext.Provider value={{enabled:isAgentEnabled && !historicalKnowledgeThread, disabled:isRunning || strengthSaving, value:strength, modelName:hasDefaultLlm ? configMap.llm?.name || configMap.llm?.remoteModelId || undefined : undefined, onSelect:value=>void handleStrength(value)}}>
+      <AgentExecutionComposerContext.Provider value={{enabled:isAgentEnabled && !historicalKnowledgeThread, disabled:isRunning || strengthSaving, value:strength, approvalValue:approval, onApprovalSelect:value=>void handleApproval(value), modelName:hasDefaultLlm ? configMap.llm?.name || configMap.llm?.remoteModelId || undefined : undefined, onSelect:value=>void handleStrength(value)}}>
       <DesktopChatMessageExtensionsProvider
         onRequestTts={handleRequestTts}
         onRequestImage={showImageAction ? handleRequestImage : undefined}
