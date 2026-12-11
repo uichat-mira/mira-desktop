@@ -225,6 +225,8 @@ Pi Durable 1.8.0 本机实际实现：Agent.tools 是已提供的模型工具，
 
 **验证证据（Mac，Node 26.13.1 / Electron 45.1.0）：** 最终服务端 3 文件 28/28；Desktop 联合 17 文件 115/115，最终目录展开与资源身份修订后专项 2 文件 7/7（有重叠，不合计）；Native/preload/staging 7/7，主实例注册合同纳入最终 pnpm check，退出 0。标准隔离 Electron 烟测 pnpm smoke:electron:chat:mac --workspace-files 最终退出 0（39.94s），真实 Renderer/preload/IPC/后端/Pi 读取及提交，验证文件链接、中文目录树、SVG 预览、右键菜单和 Cmd+Click 另存为字节一致；模型为 loopback fixture，仅系统保存对话框返回值在隔离测试中替换，未人工操作 Finder、默认应用或真实系统对话框；Windows 真机、打包安装及真实模型生成文件后的完整交付未在本轮验证。证据日志位于 .test-artifact/tool-governance/g08b-{server-final,ui-final,ui-scope-final,native-final,final-check,electron-final}.log，截图 .test-artifact/g08b-workspace-files-038c6c00.png。C 仍负责真实模型生产 → 已提交表达 → 完整交付、取消/超时和重连的联合验收及旧 Artifact 消费者核实；本轮无数据库迁移、不删除历史成果。
 
+**真人验收分支补充实验（2026-12-11，基线 53eefd1a）：** 维护者授权尝试 Shiki 且禁止幽灵依赖。确认现有 @streamdown/code 间接依赖 shiki 3.23.0，Desktop 使用 pnpm 显式声明相同版本（锁文件仅增加 importer 绑定，无新增版本）；文件预览的 WorkspaceTextPreview 使用 Shiki core + JavaScript regex engine，按扩展名懒加载 16 种语法，GitHub light/dark token 配色随现有 dark class 切换。React 文本节点保留源码及原始换行，不注入 HTML、不执行代码、不改后端权限、文件字节、图片预览或 Workbench 注册。64 Ki 字符、1500 行、单行 2000 字符以内尝试高亮，未知或超限文本仍按现行纯文本合同展示；高亮失败保留原文并记录警告。实际 Shiki token/HTML 安全/CRLF/边界和已有文件工作台测试共 6/6，16 种代表性语法样例通过；Desktop typecheck 及 Vite 生产构建通过（构建有大 chunk 提示，尚未做基线体积差值、真实 Electron 大文件性能或维护者视觉验收）。日志 .test-artifact/tool-governance/shiki-{install,tests,types,build}.log。仅本地试验，不推送、不合并、不收卡。
+
 ### 0.18 G08 真人烟测问题清单（2026-12-10，进行中）
 
 现场：维护者在 Mac 当前验收分支进行鹈鹕骑单车 SVG 动画真人烟测，B 实现基线 dd165f0b；任务请求为制作有趣的鹈鹕骑自行车动画、车轮转动与自然骑行动作，完成后交付作品。截图 image(20261210-072246).png（维护者提供）显示任务仍处于思考状态、停止按钮仍在、已有工具活动显示完成，而助手消息底部已出现操作按钮。截图中模型发现了已有 pelican-bicycle.svg，正在检查现有内容；此轮不是空工作区基准对照。
