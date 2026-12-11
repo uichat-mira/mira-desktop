@@ -34,8 +34,7 @@ const draftAgentEnabledState = vi.hoisted(() => ({
 const runtimeSelectorState = vi.hoisted(() => ({
   activeThreadId: null as string | null,
   threads: [] as any[],
-  runStatus: { type: "idle" } as { type: "idle" | "running" },
-  activeRunThreadId: null as string | null,
+  runStatuses: {} as Record<string, { type: "idle" | "running" }>,
 }));
 
 vi.mock("@/app/providers/ThemeProvider", () => ({
@@ -80,8 +79,7 @@ vi.mock("@/features/chat/core/runtime", () => ({
       activeThreadId: runtimeSelectorState.activeThreadId,
       threads: runtimeSelectorState.threads,
       composer: { text: composerTextState.value, attachments: [] },
-      runStatus: runtimeSelectorState.runStatus,
-      activeRunThreadId: runtimeSelectorState.activeRunThreadId,
+      runStatuses: runtimeSelectorState.runStatuses,
       threadStatus: "ready",
       capabilities: { composerActions: [], messagePresentation: {} },
     }),
@@ -101,14 +99,12 @@ vi.mock("@/features/chat/core/runtime", () => ({
 
 vi.mock("@/features/chat/core/composerPolicy", () => ({
   useUChatComposerState: ({
-    hasRunningTask,
     isCurrentThreadRunning,
   }: {
-    hasRunningTask: boolean;
     isCurrentThreadRunning: boolean;
   }) => ({
     isComposerDisabled: isCurrentThreadRunning,
-    isSendDisabled: hasRunningTask,
+    isSendDisabled: isCurrentThreadRunning,
     placeholder: isCurrentThreadRunning
       ? "Thinking..."
       : "Type a question and press Enter...",
@@ -193,8 +189,7 @@ describe("UChatThread", () => {
     draftAgentEnabledState.value = true;
     runtimeSelectorState.activeThreadId = null;
     runtimeSelectorState.threads = [];
-    runtimeSelectorState.runStatus = { type: "idle" };
-    runtimeSelectorState.activeRunThreadId = null;
+    runtimeSelectorState.runStatuses = {};
     composerTextState.value = "hello";
   });
 
@@ -343,8 +338,7 @@ describe("UChatThread", () => {
 
   test("thread agent enabled plus running status passes agent running state to view", async () => {
     runtimeSelectorState.activeThreadId = "thread-1";
-    runtimeSelectorState.runStatus = { type: "running" };
-    runtimeSelectorState.activeRunThreadId = "thread-1";
+    runtimeSelectorState.runStatuses = { "thread-1": { type: "running" } };
     runtimeSelectorState.threads = [
       {
         id: "thread-1",
@@ -426,10 +420,9 @@ describe("UChatThread", () => {
     );
   });
 
-  test("keeps another thread editable while a different thread is running", async () => {
+  test("allows another thread to send while a different thread is running", async () => {
     runtimeSelectorState.activeThreadId = "thread-2";
-    runtimeSelectorState.runStatus = { type: "running" };
-    runtimeSelectorState.activeRunThreadId = "thread-1";
+    runtimeSelectorState.runStatuses = { "thread-1": { type: "running" } };
     runtimeSelectorState.threads = [
       {
         id: "thread-2",
@@ -450,12 +443,12 @@ describe("UChatThread", () => {
     assert.equal(editor.hasAttribute("disabled"), false);
     fireEvent.change(editor, { target: { value: "thread two draft" } });
     assert.deepEqual(setComposerTextMock.mock.calls.at(-1), ["thread two draft"]);
-    fireEvent.keyDown(editor, { key: "Enter", ctrlKey: true });
-    assert.equal(sendMock.mock.calls.length, 0);
     const sendButton = screen.getByRole("button", {
       name: i18n.t("chat.thread.actions.send"),
     });
-    assert.equal(sendButton.hasAttribute("disabled"), true);
+    assert.equal(sendButton.hasAttribute("disabled"), false);
+    fireEvent.click(sendButton);
+    await waitFor(() => assert.equal(sendMock.mock.calls.length, 1));
     assert.equal(
       screen.queryByRole("button", { name: i18n.t("chat.thread.composer.cancelGeneration") }),
       null,

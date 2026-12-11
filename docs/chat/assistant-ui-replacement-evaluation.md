@@ -17,11 +17,13 @@ related:
 # assistant-ui 替代 uchat 的可行性评估
 
 > 状态：**计划 / 研究**。本页是决策输入，不是当前合同，也不代表已经决定替换。任何替换实施都必须另开任务包并经项目所有者确认。
+>
+> 2026-12-11 纠正：文中单 Run 锁是评估基线的历史实现缺陷，不是维护者批准的产品约束，不能作为替代方案必须继承的行为。独立 Thread 并发整改见 [DSK-040 / #637](https://github.com/uichat-mira/mira-desktop/issues/637)。
 
 ## 0. 结论摘要
 
 1. **技术可行，但不建议当前整体替代 uchat。**
-2. 运行时层可以换：assistant-ui 的 `ExternalStoreRuntime`（或 `LocalRuntime` + `ChatModelAdapter`）能承接 Mira 的 REST + SSE，但 uchat 的草稿、单 Run 锁、乐观状态对账、线性 edit 语义与 capabilities 需要在适配层重建。
+2. 运行时层可以换：assistant-ui 的 `ExternalStoreRuntime`（或 `LocalRuntime` + `ChatModelAdapter`）能承接 Mira 的 REST + SSE，但 uchat 的草稿、运行状态隔离、乐观状态对账、线性 edit 语义与 capabilities 需要在适配层核验；历史单 Run 锁不应被重建为目标合同。
 3. UI 层替换是负收益：本项目聊天相关生产代码约 11,658 行、测试约 8,418 行 / 240 个用例，其中约 2,700 行是 Mira 专用（协议投影、媒体编排、Agent 审批、执行轨迹、Skill mention、Role / KB 绑定）。assistant-ui 提供的是通用聊天原语，换掉的恰是差异化部分。
 4. 两个硬约束：其 styled 组件事实以 Tailwind v4 为基线（本项目为 Tailwind 3.4 + 自研 token 层）；官方没有 i18n 文案覆盖机制（本项目约 275 键/语言）。
 5. 建议：维持 uchat；如需引入，只做隔离 Spike，不在主线替换。重新评估条件见 §8。
@@ -193,7 +195,7 @@ related:
 - 不配置 AssistantCloud 时是否存在其它上报路径（建议断网抓包）。
 - 切换线程 / 重挂 hook 时 Run 的确切结束语义。
 - React 18.3 + Vite 5 + Electron 45 的实际运行表现（官方主测 React 19）。
-- 多线程并发 Run 与当前"单 Run"产品约束的兼容方案。
+- 独立 Thread 并发 Run 的状态隔离及真实执行验证；历史单 Run 锁需移除，不是需要兼容的产品约束。
 
 ## 10. 参考
 

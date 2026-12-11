@@ -50,6 +50,7 @@ export function UChatThreadListSidebar() {
   const workbenchRuntime = useWorkbenchRuntime();
   const { resetDraft } = useChatThreadDraftState();
   const threads = useChatRuntimeSelector((state) => state.threads);
+  const runStatuses = useChatRuntimeSelector((state) => state.runStatuses);
   const activeThreadId = useChatRuntimeSelector((state) => state.activeThreadId);
   const threadListStatus = useChatRuntimeSelector((state) => state.threadListStatus);
   const capabilities = useChatRuntimeSelector((state) => state.capabilities);
@@ -114,6 +115,12 @@ export function UChatThreadListSidebar() {
   );
 
   const handleCreateThread = () => {
+    // The one welcome draft still owns its pending admission until it becomes
+    // a persisted thread. Do not reset it while preparation is in flight.
+    if (runtime.isThreadBusy(null)) {
+      runtime.enterWelcomeState();
+      return;
+    }
     activateFreshChatWorkbenchWelcomeSession(workbenchRuntime);
     resetDraft();
     runtime.enterWelcomeState();
@@ -128,16 +135,14 @@ export function UChatThreadListSidebar() {
 
   const handleArchiveThread = async (threadId: string) => {
     if (!capabilities.archiveThread) return;
-    const wasActive = runtime.getState().activeThreadId === threadId;
     await runtime.archiveThread(threadId);
-    if (wasActive) {
+    if (runtime.getState().activeThreadId === threadId) {
       runtime.store.getState().setActiveThreadId(null);
     }
   };
 
   const handleDeleteThread = async (threadId: string) => {
     if (!capabilities.deleteThread) return;
-    const wasActive = runtime.getState().activeThreadId === threadId;
     Modal.confirm({
       title: t("chat.sidebar.threadDeleteTitle"),
       description: t("chat.sidebar.threadDeleteDescription"),
@@ -146,7 +151,7 @@ export function UChatThreadListSidebar() {
       onConfirm: async () => {
         await runtime.deleteThread(threadId);
         discardDeletedChatWorkbenchSession(workbenchRuntime, threadId);
-        if (wasActive) {
+        if (runtime.getState().activeThreadId === threadId) {
           runtime.store.getState().setActiveThreadId(null);
         }
       },
@@ -215,6 +220,7 @@ export function UChatThreadListSidebar() {
       <UChatSidebarView
         threads={ungroupedThreads}
         activeThreadId={activeThreadId}
+        runStatuses={runStatuses}
         threadListStatus={threadListStatus}
         capabilities={capabilities}
         sidebarEntries={sidebarEntries}
