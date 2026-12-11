@@ -443,6 +443,18 @@ AGT-115 / #633。基线 `17aa074630a50fab765af832490c24414aad28b5`（G10-A–E �
 - AGT-114 E：复现同一个80项大数组先出现在深于6层的路径、再出现在浅层 items 的共享引用时，合并遍历的 seen 集合会漏掉浅层候选，导致 nextCursor 丢失。新回归在 71523d73 的结果投影上红（16通过/1失败），c9b738f5 恢复 44573078 的 llm-content.ts 独立限深 findPrimaryArray 逻辑后17/17通过；保留原有 largest/tie/root tests，替换不再成立的超预算遍历次数断言为短结果只遍历一次的保护。不再主张删除长集合结构遍历带来的收益；保留直接使用 invocation 返回回执的优化。此为有依据的局部撤回，不新增缓存、fallback 或序列化框架。日志 e-red.log、e-green.log。
 - 联合复核：负责人在修正前按 G09 原实际 12 server 文件与7 desktop 文件重跑218/218与82/82；修正后扩展 server 15文件241/241（含分页、原生回执、预算快照测试），pnpm check退出0，git diff --check通过。日志 .test-artifact/g10-review/{server,desktop,final-server,final-check}.log。桌面未改，修正后未重跑 Electron 或外部模型/Windows；此前两项隔离 Electron 证据仅属于原候选。A/C/D 建议通过，B/E 已修复并验证，F 由上述联合复核补足原范围；不宣称性能或实际产品效果全面通过。G10 六张 Issue 仍开放，未收卡、未推送、未合并、未发布。原验收分支及远端备份不变。
 
+### 0.34 G10 旧执行与兼容机制二次清退（2026-12-11，负责人返工候选）
+
+维护者明确要求返工旧垃圾兼容逻辑。基线 3ac7d30c，Organization policy 2026-09-16.2。本轮不把历史数据兼容等同现行运行能力，不改真实用户库，不扩建运行机制。以下覆盖 0.32 中已过时的删留结论，并补充 0.28 中旧额度处置的后续决定。
+
+- 803ec4bb：删除 Run Store / Repository 的 addObservation 写入接口、旧执行状态更新分支及 index 注册；以 AgentRunPatch 排除历史字段。旧 observations/lastToolExecution/审批状态等仍能读取，旧测试用真实 SQLite 历史记录或明确历史读取夹具代替旧写入接口。物理删除 html-preview.ts 和旧专属测试，消息持久化不再根据旧 Observation 隐式复制公众号 HTML/追加 marker；现行文件交付沿用 G08，已存历史 marker 与报告读取入口保留。
+- d9d3c539：冻结审批执行身份只接受 native，不再接受 planner；旧 memo 在 beforeTool 与 executeGatedTool 的实际边界校验处失败，旧 source 不赋予执行权。专项测试使用历史 memo 输入验证两处拒绝、无 Signal 消费和文件未改；现行真实 Pi 审批、恢复、Child 等回归仍通过。未改审批 Signal 格式、现行 identity/hash 或工具权限规则；旧不具备支持的冻结预算的 Run 仍拒绝恢复，不做迁移/自动处理。
+- 23e7bd1b：删除旧 agent_budget_settings 查询、legacyUnmapped 响应及前端迁移确认文案/按钮；新设置接口只返回 strength，未配置即 medium，旧额度不换算、不读取、不删除原表数据。权限、档位数值、线程继承和冻结合同保持。测试插入旧额度 17 并验证新设置独立、旧值未改、本地/远程权限不变。
+- 248d37c4：删除启动时对所有旧 AgentRun runtime_input_json 的工作目录、成果字段与 checkpoint 转换。保留必要的旧数据库结构迁移和 artifact 关系迁移（不是新工具交付机制）；隔离历史数据库经两次初始化后旧 Run JSON 字节保持原样。尚未具备当前原生合同的旧 Run 不能由转换获得执行/文件访问权。
+- c329ca71：删除仅有自家 benchmark/测试消费者的 harness/context 全目录及 bench:context:read 命令；未发现外部生产导入。没有迁往其他目录或替代 Planner。保留现行普通问答真实消费者所用的 task structured-output adapter（历史命名不代表 Planner）以及历史读取类型。
+
+验证基线 c329ca71：Server 19文件 269/269，Desktop 7文件 82/82，pnpm check 退出0；隔离 Mac Electron --agent-strength 与 --workspace-files 两项均 exit0。前者真实 UI/Backend/SQLite 验证全局 high、线程 low、重置继承、Welcome 首发和冻结 100/150/5；后者真实 Pi read、工作区树、SVG、右键、另存字节一致、切换/重载历史一致；loopback 模型 fixture、OS 保存框测试边界。日志 .test-artifact/g10-review/retire-{writers,approval,final-server,final-desktop,final-check,electron-strength,electron-files}.log。相关旧符号在生产源码中无消费者/已物理删除（历史类型、测试和说明除外）。未测真实外部模型长任务、旧活跃 Run 的实际现场恢复、Windows/打包或真实用户库升级；不宣称产品效果、迁移全面验收。G10 候选未推送、未合并、未收卡、未发布；原验收分支与远端备份不变。
+
 ## 1. 先说结论
 
 Mira 当前的 Tool 系统不是一张固定的“四类工具清单”，也不是由 Harness 猜测任务阶段后只给 Planner 几个工具。
