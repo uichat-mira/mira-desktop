@@ -148,3 +148,19 @@ Codex Desktop 已安装版本 26.1204.51411，@oai/browser-desktop 0.1.1；其�
 - Mac Electron 真实 fixture：最终 `pnpm smoke:browser-host:electron --native-observe-only` 退出 0，导航 1601ms、主文档 AX 1739ms、跨站 OOPIF + 同源 iframe + Shadow DOM 2177ms、隐藏截图 2288ms、完整加载 8536ms；截图像素非空，敏感输入/textarea/password/contenteditable/hidden 夹具未进入快照。交接进行中的原生观察不返回，连接释放；外部 debugger 不被抢占。首次实验曾遇 frame ownership 移动及未就绪子 frame，现分别验证拓扑重读和显式空 frame。
 - 真实 Google News：使用相同生产 BrowserHost、隔离 profile、未显示窗口，导航 3379ms、AX 3458ms 返回 8210 字符，含新闻标题/来源，未抢焦点。不是实时 Pi 模型任务完成的证据。真实 Electron → preload → Node child IPC → Harness 四模式通过（`--harness-observe-only`）；Native Host/IPC/staging 28/28、Server Chujie/Pi approval 27/27、Server typecheck 退出 0。日志位于 `.test-artifact/chujie-audit/c01-{smoke-final,harness,google-news,native-tests,server,typecheck}.log`。
 - 尚未满足：真实模型 Google News 回合（隔离 RESEARCH 环境变量缺失，不读取生产凭据）、原生元素交互、人机输入隔离、跨平台和全量验收。C01 仅提交督工候选；C02/C03 后恢复历史真实登录/交互 smoke 与完整 pnpm check。未经维护者确认不合并 dev。
+
+### C02 原生输入与接管（2026-12-11，督工分支候选）
+
+- C01 原生 AX 观察恢复可操作 opaque ref；每一份 snapshot 在 Main 保存 frameId/loaderId/backendNodeId，模型仅见 snapshotId/ref/role/name/frame 序号。导航、交接、下一快照和动作使旧引用失效；动作前重新核实文档与节点连接状态。Editable 只披露原生 AX 标签来源，不披露 raw value/子树。最多 250 个原生操作引用；文本仍按 C01 有界投影。无页面内 ref Map。
+- 原生 CDP `DOM.scrollIntoViewIfNeeded` / `DOM.getContentQuads` / `DOM.getNodeForLocation` 做位置与命中检查；跨站 OOPIF 额外核验所有父 target 中 iframe owner 的原生命中及几何（当前拒绝不支持的变换几何）。`Input.dispatchMouseEvent` 是桌面 mouse，不是 touch 或 DOM 合成；`DOM.focus` + 固定隔离世界 input.select() + `Input.insertText` 保留可信 input，并确认文本结果；密码、文件、非可编辑、禁用目标拒绝。滚动使用原生 mouseWheel 并读取根 viewport 实际移动。Focus emulation 只在操作事务开启并释放，不永久使 Tab 活跃。
+- 人机隔离：显示的 AI Tab 使用 Main-owned 透明原生 View 作为同 bounds 的上层 pointer shield，不新建 renderer、不改页面；隐藏或未挂载 Tab 没有物理指针目标，键盘保护独立保留。缺失/错位遮罩时 mouse guard 继续拒绝。切换 AI 时同步挂载遮罩；Human 交接先关闭新调用、排空真实 CDP 在途操作（鼠标 press/release 为已派发的一次操作），再释放遮罩。观察事务仍可立即撤销，关闭 Tab/账号撤销释放资源。未改通用 Durable 审批/恢复。
+- 原生输入调查：Chromium Input.setIgnoreInputEvents 会同时屏蔽普通输入和 CDP mouse/key；CDP touch 能产生可信 touch click，但不等于桌面 mouse，未采用。透明 native View 经隔离 macOS AppKit 窗口事件分发验证（不用系统事件投递权限）：普通 mouse 被遮罩阻断，CDP mouse 到达底层网页，移除遮罩后普通事件恢复，未抢系统焦点。测试专用 N-API addon 源码 `scripts/test-support/browser-native-input-mac.mm`，只在隔离 smoke 编译，不打包或引入生产依赖。Windows/native trackpad/触屏等物理输入路径仍需 C04 验证，不宣称跨平台安全已验收。
+- 验证：Mac Electron 45.1.0、Chromium 156；Native Host/IPC/staging 28/28、Server Chujie/Pi approval 27/27、Server typecheck 0。历史 `--interact-only` 通过（跨 Tab、stale、fill/click、scroll、link、navigate、blocked scheme），`--profile-login-only` 两次 Electron 启动真实 HTTP 登录态及账号隔离通过；`--native-interact-only` 带 AppKit addon 实机通过（显示 AI view 的人工 mouse 拦截、原生 click、遮挡/密码拒绝、Shadow DOM、同源及跨站 frame 输入、父页面覆盖拒绝、动态 ref 失效、在真实 mousePressed 已发出时交接排空）。
+- 全量 `pnpm smoke:browser-host:electron` 尚失败：历史 browser-host.smoke 在先显示再隐藏的 View 上 Page.captureScreenshot 5s timeout；从未呈现的隐藏截图及呈现时截图通过。独立复测短期 focus emulation、captureBeyondViewport+clip、默认 GPU 均未解决；不保留无效改动、不恢复双截图实现、不削弱验收断言。此缺口为合并阻断，C03/C04 前须解决。旧登录/交互 smoke 原样保留行为要求，仅增加诊断。
+- 新增 smoke 命令（Mac AppKit 物理路由证据）：
+  ```bash
+  mkdir -p .test-artifact/chujie-audit
+  clang++ -std=c++17 -fobjc-arc -bundle -undefined dynamic_lookup -I "$(dirname "$(dirname "$(node -p 'process.execPath')")")/include/node" -framework Cocoa -o .test-artifact/chujie-audit/c02-appkit-input.node scripts/test-support/browser-native-input-mac.mm
+  MIRA_BROWSER_TEST_APPKIT_ADDON="$PWD/.test-artifact/chujie-audit/c02-appkit-input.node" pnpm smoke:browser-host:electron --native-interact-only
+  ```
+- 本轮不引入 Puppeteer/Playwright 新依赖，保留原生 CDP 单 Tab 事务。测试日志 `.test-artifact/chujie-audit/c02-{unit-final,server,typecheck,native-smoke-final,interact,login,full-smoke,host,host-gpu}.log`。真实模型联合任务、完整 pnpm check、Windows、实际包装及显示后隐藏截图待验收；不合并 dev。

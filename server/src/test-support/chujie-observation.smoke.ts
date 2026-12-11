@@ -74,7 +74,7 @@ async function run() {
     const crossTab=await invoke("chujie_act",{tabId:"fixture-other",action:{kind:"click",ref:ref(first,"Continue")}});
     assert.equal(crossTab.reason,"stale_snapshot");
     const otherResult=await invoke("chujie_act",{tabId:"fixture-other",action:{kind:"fill",ref:ref(otherPage,"Query fixture"),value:"OTHER-TAB"}});
-    assert.equal(otherResult.outcome,"dispatched");
+    assert.equal(otherResult.outcome,"dispatched",JSON.stringify(otherResult));
     assert.match((await invoke("chujie_look",{mode:"snapshot",tabId:"fixture-other"})).text,/Entered: OTHER-TAB/);
     assert.doesNotMatch((await snapshot()).text,/OTHER-TAB/);
     const current=await snapshot();

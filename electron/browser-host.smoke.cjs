@@ -2,7 +2,7 @@
 
 const assert = require("node:assert/strict");
 const http = require("node:http");
-const { app, BrowserWindow, WebContentsView, session, nativeImage } = require("electron");
+const { app, BrowserWindow, WebContentsView, View, session, nativeImage } = require("electron");
 const { createDesktopBrowserHost } = require("./browser-host.cjs");
 
 app.commandLine.appendSwitch("disable-gpu");
@@ -91,7 +91,7 @@ async function run() {
     });
 
     host = createDesktopBrowserHost({
-      WebContentsView,
+      WebContentsView, View,
       session,
       getApplicationUrl: () => "file:///mira/index.html",
     });
@@ -153,6 +153,7 @@ async function run() {
 
     const verifyScreenshot = async () => {
       const result = await host.observe(reservation.lease, "screenshot");
+      assert.ok(result.screenshot,JSON.stringify(result));
       const bytes = Buffer.from(result.screenshot.data, "base64");
       assert.equal(result.screenshot.mimeType, "image/jpeg");
       assert.ok(bytes.length > 1000 && bytes.length < 1536 * 1024);

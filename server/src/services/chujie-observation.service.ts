@@ -162,6 +162,5 @@ export async function interactChujie(context:ToolInvocationContext,tabId:string,
     if (action.kind !== "navigate") throw new Error("New tab requires navigate");
     return request(scope,"open",undefined,context.signal,action);
   }
-  if (action.kind !== "navigate") return {outcome:"rejected",reason:"element_action_unavailable"};
   return request(scope,"act",tabId,context.signal,action);
 }

@@ -1,7 +1,7 @@
 "use strict";
 
 const assert = require("node:assert/strict");
-const { app, session, WebContentsView } = require("electron");
+const { app, session, WebContentsView, View } = require("electron");
 const { createDesktopBrowserHost } = require("./browser-host.cjs");
 
 const userData = process.env.MIRA_BROWSER_SMOKE_USER_DATA;
@@ -15,7 +15,7 @@ const A = "10000000-0000-4000-8000-000000000001";
 const B = "10000000-0000-4000-8000-000000000002";
 
 async function run() {
-  const host = createDesktopBrowserHost({ WebContentsView, session });
+  const host = createDesktopBrowserHost({ WebContentsView, View, session });
   const open = async (id) => {
     const { lease } = host.acquire(id);
     const contents = host.resolveView(lease).webContents;

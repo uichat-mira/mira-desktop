@@ -1,6 +1,7 @@
 "use strict";
 
 // Fixed page selection reader; structural observations use Chromium native accessibility.
+const { randomUUID } = require("node:crypto");
 const OBSERVE_WORLD = 1001;
 const OBSERVE_TIMEOUT_MS = 5000;
 const MAX_SCREENSHOT_BYTES = 1536 * 1024;
@@ -41,9 +42,9 @@ async function observePageSelection(contents, signal) {
   return withObservationDeadline(contents.executeJavaScriptInIsolatedWorld(OBSERVE_WORLD, [{ code }], false), signal);
 }
 
-// One bounded, Main-owned read transaction. Do not borrow a debugger attached
+// One Main-owned CDP transaction. Do not borrow a debugger attached
 // by DevTools or another consumer. Closing this scope also revokes child sessions.
-async function withNativeObservation(record, signal, operation) {
+async function withNativeSession(record, signal, operation, bounded = true) {
   const debuggerApi = record.view.webContents.debugger;
   if (signal?.aborted) throw new Error("Browser observation cancelled");
   if (record.closeDebugger || debuggerApi.isAttached()) throw new Error("Browser debugger already in use");
@@ -70,18 +71,27 @@ async function withNativeObservation(record, signal, operation) {
     return result;
   };
   try {
-    return await withObservationDeadline(operation(call, debuggerApi), signal);
+    const pending = operation(call, debuggerApi);
+    return bounded ? await withObservationDeadline(pending, signal) : await pending;
   } finally { close(); }
 }
 
 const MAX_SNAPSHOT_CHARS = 24000;
 const PRIVATE_ROLES = new Set(["textbox","searchbox","combobox","spinbutton"]);
+const ACTION_ROLES = new Set(["button","link","checkbox","radio","switch","tab","menuitem",
+  "menuitemcheckbox","menuitemradio","option","treeitem","combobox","textbox","searchbox","spinbutton"]);
+const namedByLabel = node => node.name?.sources?.some(source =>
+  !source.superseded && !source.invalid && source.value?.value === node.name?.value &&
+  (source.type === "relatedElement" || source.type === "placeholder" ||
+    (source.type === "attribute" && ["aria-label","title"].includes(source.attribute))));
+const compactName = value => String(value ?? "").replace(/\s+/g," ").trim().slice(0,512);
+
 const isEditable = node => PRIVATE_ROLES.has(node.role?.value) ||
   node.properties?.some(p => p.name === "editable" && Boolean(p.value?.value));
 
 // Chromium supplies the tree, roles and accessible names. Project only
 // semantic names/text, never raw AX values, editable descendants or DOM attributes.
-function projectAX(nodes, frame, budget) {
+function projectAX(nodes, frame, budget, addElement) {
   const byId = new Map(nodes.map(node => [node.nodeId,node]));
   const children = new Set(nodes.flatMap(node => node.childIds ?? []));
   const lines = [];
@@ -92,16 +102,21 @@ function projectAX(nodes, frame, budget) {
     if (!node || seen.has(node.nodeId)) continue;
     seen.add(node.nodeId);
     const role = String(node.role?.value ?? "");
-    if (isEditable(node)) {
+    const editable = isEditable(node);
+    const name = editable && !namedByLabel(node) ? "" : String(node.name?.value ?? "").replace(/\s+/g," ").trim();
+    if (!node.ignored && ACTION_ROLES.has(role) && node.backendDOMNodeId &&
+        !node.properties?.some(p=>p.name==="disabled" && p.value?.value)) {
+      addElement(node.backendDOMNodeId,role,compactName(name));
+    }
+    if (editable) {
       // An editable's accessible name can itself contain its current text.
-      const line = "  ".repeat(Math.min(depth,12)) + role + " [editable]";
+      const line = "  ".repeat(Math.min(depth,12)) + role + " [editable]" + (name ? ": "+name : "");
       if (budget.used + line.length + 1 <= MAX_SNAPSHOT_CHARS) {
         budget.used += line.length + 1; lines.push(line);
       } else budget.truncated = true;
       continue;
     }
     if (!node.ignored && role !== "InlineTextBox") {
-      const name = String(node.name?.value ?? "").replace(/\s+/g," ").trim();
       if (name) {
         const line = "  ".repeat(Math.min(depth,12)) + role + ": " + name;
         const remaining = MAX_SNAPSHOT_CHARS - budget.used;
@@ -118,8 +133,7 @@ function projectAX(nodes, frame, budget) {
   return {frame, lines};
 }
 
-async function snapshotContents(record, signal) {
-  return withNativeObservation(record,signal,async (call,debuggerApi) => {
+async function withFrameTargets(call,debuggerApi,operation) {
     // Flattened target sessions cover OOPIFs, not unrelated tabs/workers.
     const sessions = new Map();
     const pending = [];
@@ -139,6 +153,10 @@ async function snapshotContents(record, signal) {
     try {
       await attach();
       const collectFrames = async () => {
+        for (let i=0;i<pending.length;i++) {
+          const error = await pending[i];
+          if (error) throw error;
+        }
         // Page.getFrameTree is scoped to this target. Native target events can
         // arrive just after setAutoAttach; drain recursive attaches as they arrive.
         const frames = new Map();
@@ -153,20 +171,31 @@ async function snapshotContents(record, signal) {
         }
         return frames;
       };
-      let frames, budget, sections;
+      return await operation(collectFrames,sessions);
+    } finally {debuggerApi.removeListener("message",onMessage);}
+}
+
+async function snapshotContents(record, signal) {
+  return withNativeSession(record,signal,(call,debuggerApi) => withFrameTargets(call,debuggerApi,async (collectFrames,sessions) => {
+      let frames, budget, sections, elements, refs;
+      const snapshotId = randomUUID();
       for (let attempt=0;attempt<2;attempt++) {
-        for (let i=0;i<pending.length;i++) {
-          const error = await pending[i];
-          if (error) throw error;
-        }
         const beforeSessions = [...sessions.keys()].join(",");
         frames = await collectFrames();
         budget = {used:0,truncated:false};
         sections = [];
+        elements = [];
+        refs = new Map();
         try {
           for (const {frame,sessionId} of frames.values()) {
             const {nodes} = await call("Accessibility.getFullAXTree",{frameId:frame.id},sessionId);
-            sections.push(projectAX(nodes,sections.length+1,budget));
+            const frameNumber = sections.length+1;
+            sections.push(projectAX(nodes,frameNumber,budget,(backendNodeId,role,name)=>{
+              if (!frame.loaderId || elements.length >= 250) return;
+              const ref = snapshotId+":"+(elements.length+1);
+              refs.set(ref,{backendNodeId,frameId:frame.id,loaderId:frame.loaderId,role});
+              elements.push({ref,role,name,frame:frameNumber});
+            }));
             if (budget.truncated) break;
           }
         } catch (error) {
@@ -180,21 +209,19 @@ async function snapshotContents(record, signal) {
         if (beforeSessions === [...sessions.keys()].join(",") && identity(frames) === identity(afterFrames)) break;
         if (attempt === 1) throw new Error("Browser frame topology changed during observation");
       }
-      // No node/target IDs are granted to the model until C02 supplies
-      // action identity and lifetime. Frame numbering is display-only.
+      // Native IDs stay in Main; refs are scoped to this one snapshot/lease.
       const text = sections.map(s => "[Frame "+s.frame+"]\n"+(s.lines.length ? s.lines.join("\n") : "[No accessible text yet]")).join("\n");
       const {cssVisualViewport} = await call("Page.getLayoutMetrics");
-      return {text,truncated:budget.truncated,frameCount:frames.size,viewport:{
+      return {snapshotId,elements,refs,text,truncated:budget.truncated,frameCount:frames.size,viewport:{
         width:cssVisualViewport.clientWidth,height:cssVisualViewport.clientHeight,
         scrollX:cssVisualViewport.pageX,scrollY:cssVisualViewport.pageY,
       }};
-    } finally {debuggerApi.removeListener("message",onMessage);}
-  });
+  }));
 }
 
 async function captureContents(record, signal) {
   if (!record.bounds || record.bounds.width <= 0 || record.bounds.height <= 0) throw new Error("Browser has no live viewport");
-  return withNativeObservation(record,signal,async call => {
+  return withNativeSession(record,signal,async call => {
     const {data} = await call("Page.captureScreenshot",{format:"jpeg",quality:75,fromSurface:true});
     const encoded = Buffer.from(data,"base64");
     const image = require("electron").nativeImage.createFromBuffer(encoded);
@@ -208,4 +235,4 @@ async function captureContents(record, signal) {
   });
 }
 
-module.exports = { observePageSelection, snapshotContents, captureContents, withObservationDeadline };
+module.exports = { observePageSelection, snapshotContents, captureContents, withObservationDeadline, withNativeSession, withFrameTargets };

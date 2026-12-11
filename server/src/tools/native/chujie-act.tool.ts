@@ -5,18 +5,23 @@ export const chujieActTool: ToolImplementation = {
   definition: {
     id: "chujie_act",
     title: "Chujie Browser Interact",
-    description: "Navigate a live native Chujie Browser tab to an explicit HTTP(S) URL. Use its opaque tabId from chujie_look tabs, or tabId='new' to create a background Tab in this Thread. Element actions are unavailable until the native DevTools replacement is verified. If human_control or control_changed, ask the user to give the same Tab back; do not bypass using another browser. If navigation is uncertain, observe the same Tab before deciding whether to retry. Only act within the user's task.",
+    description: "Operate a live native Chujie Browser tab. Navigate to an explicit HTTP(S) URL; click or fill an element using its latest snapshot ref; scroll using the latest snapshotId and CSS-pixel offsets. Each action consumes the snapshot. Use the opaque tabId from chujie_look tabs, or tabId='new' only with navigate to create a background Tab. Password/file input and arbitrary JavaScript are not supported. If human_control or control_changed, ask the user to give the same Tab back; do not bypass using another browser. Observe fresh state after a failure; never blindly replay an uncertain action. Only act within the user's task.",
     domain: "browser_action", source: "internal", mode: "sync",
     inputSchema: {
       type:"object", additionalProperties:false, required:["tabId","action"],
       properties:{
         tabId:{type:"string",minLength:1,maxLength:300,description:"Live opaque Tab ID from chujie_look tabs, or new for background navigation."},
         action:{
-          type:"object",additionalProperties:false,required:["kind","url"],properties:{kind:{const:"navigate"},url:{type:"string",minLength:1,maxLength:16384}},
+          oneOf:[
+            {type:"object",additionalProperties:false,required:["kind","url"],properties:{kind:{const:"navigate"},url:{type:"string",minLength:1,maxLength:16384}}},
+            {type:"object",additionalProperties:false,required:["kind","ref"],properties:{kind:{const:"click"},ref:{type:"string",minLength:38,maxLength:40}}},
+            {type:"object",additionalProperties:false,required:["kind","ref","value"],properties:{kind:{const:"fill"},ref:{type:"string",minLength:38,maxLength:40},value:{type:"string",maxLength:4000}}},
+            {type:"object",additionalProperties:false,required:["kind","snapshotId","x","y"],properties:{kind:{const:"scroll"},snapshotId:{type:"string",minLength:36,maxLength:36},x:{type:"integer",minimum:-2000,maximum:2000},y:{type:"integer",minimum:-2000,maximum:2000}}},
+          ],
         },
       },
     },
-    tags:["chujie","browser","native-browser","current-page","navigate","触界","导航"],
+    tags:["chujie","browser","native-browser","current-page","navigate","click","fill","scroll","触界","导航","点击","输入","滚动"],
     capabilities:{sideEffect:"network",requiresApproval:false,networkAccess:true},
     behavior:{readOnly:false,destructive:true,idempotent:false,openWorld:true},
   },

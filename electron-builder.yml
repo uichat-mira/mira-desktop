@@ -27,6 +27,7 @@ files:
   - workspace-files.cjs
   - browser-host.cjs
   - browser-observe.cjs
+  - browser-native-action.cjs
   - browser-observation-ipc.cjs
   - preload.cjs
   - runtime.config.cjs

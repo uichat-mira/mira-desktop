@@ -107,6 +107,14 @@ class FakeWebContents extends EventEmitter {
   }
 }
 
+class FakeView {
+  visible = true;
+  getBounds() { return this.bounds; }
+  setBounds(bounds) { this.bounds = {...bounds}; }
+  setBackgroundColor(color) { this.color = color; }
+  setVisible(visible) { this.visible = visible; }
+  getVisible() { return this.visible; }
+}
 class FakeWebContentsView {
   static instances = [];
 
@@ -171,6 +179,7 @@ function createHarness({ applicationUrl = "http://127.0.0.1:5757/chat" } = {}) {
   const emitted = [];
   const host = createDesktopBrowserHost({
     WebContentsView: FakeWebContentsView,
+    View: FakeView,
     session,
     getApplicationUrl: () => applicationUrl,
     emit: (channel, payload) => emitted.push({ channel, payload }),
@@ -785,10 +794,19 @@ test("handoff drains raw native mutation even after caller cancellation and stay
   host.navigate(lease,"https://example.com/fixture");
   await host.setControl(lease,"ai");
   const contents=latestView().webContents;
+  const parent=createFakeParentView();
+  host.present(lease,{x:0,y:0,width:400,height:300},parent);
+  assert.equal(parent.children.length,2);
+  const shield=parent.children[1];
+  assert.equal(shield.color,"#00000000");
   let prevented=0;
   contents.emit("before-mouse-event",{preventDefault(){prevented++;}});
   contents.emit("before-input-event",{preventDefault(){prevented++;}});
+  assert.equal(prevented,1);
+  parent.removeChildView(shield);
+  contents.emit("before-mouse-event",{preventDefault(){prevented++;}});
   assert.equal(prevented,2);
+  host.present(lease,{x:0,y:0,width:400,height:300},parent);
   let resolveNative;
   const loadURL=contents.loadURL.bind(contents);
   contents.loadURL=url=>new Promise(resolve=>{resolveNative=()=>resolve(loadURL(url));});
@@ -809,11 +827,13 @@ test("handoff drains raw native mutation even after caller cancellation and stay
   contents.loadURL=loadURL;
   assert.equal(await handoff,true);
   assert.equal(host.getState(lease).control,"human");
+  assert.equal(parent.children.length,1);
+  assert.equal(parent.children[0].webContents,contents);
   contents.emit("before-mouse-event",{preventDefault(){prevented++;}});
   assert.equal(prevented,2);
   assert.equal(host.navigate(lease,"https://example.com/manual"),true);
   await host.setControl(lease,"ai");
-  assert.equal((await host.interact(lease,{kind:"click",ref:ownerA+":1"})).reason,"element_action_unavailable");
+  assert.equal((await host.interact(lease,{kind:"click",ref:ownerA+":1"})).reason,"stale_snapshot");
  }finally{host.dispose();}
 });
 
@@ -845,7 +865,7 @@ test("settings maintenance works with no live tab and isolates native sessions",
   } finally {host.dispose();}
 });
 
-test("retired element actions cannot dispatch page script or native input", async () => {
+test("unobserved element refs cannot dispatch page script or native input", async () => {
   const {host,latestView}=createHarness();
   try {
     const {lease}=host.acquire(ownerA);
@@ -854,7 +874,7 @@ test("retired element actions cannot dispatch page script or native input", asyn
     const contents=latestView().webContents;
     contents.executeJavaScriptInIsolatedWorld=()=>{assert.fail("Retired DOM implementation must never run");};
     for (const action of [{kind:"click",ref:ownerA+":1"},{kind:"fill",ref:ownerA+":1",value:"test"},{kind:"scroll",snapshotId:ownerA,x:0,y:100}]) {
-      assert.deepEqual(await host.interact(lease,action),{outcome:"rejected",reason:"element_action_unavailable"});
+      assert.deepEqual(await host.interact(lease,action),{outcome:"rejected",reason:"stale_snapshot"});
     }
   } finally {host.dispose();}
 });

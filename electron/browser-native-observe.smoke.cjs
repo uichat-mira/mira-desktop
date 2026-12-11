@@ -1,7 +1,7 @@
 "use strict";
 
 // C01 production BrowserHost vertical slice. No model, no real profile.
-const {app,BrowserWindow,WebContentsView,session,nativeImage}=require('electron');
+const {app,BrowserWindow,WebContentsView, View,session,nativeImage}=require('electron');
 const {createDesktopBrowserHost}=require('./browser-host.cjs');
 const {createServer}=require('node:http');
 const {randomUUID}=require('node:crypto');
@@ -17,7 +17,7 @@ app.whenReady().then(async()=>{try{
  if(req.url==='/cross'){res.end('<h2>Cross site receipt</h2>');return}
  res.end('<title>Native C01</title><body style="background:#c02040;color:white"><h1>Early content receipt</h1><input value="private-input-fixture"><textarea>private-textarea-fixture</textarea><input type="password" value="private-password-fixture"><div contenteditable="true">private-editable-fixture</div><div hidden>private-hidden-fixture</div><div id="shadow"></div><script>document.querySelector("#shadow").attachShadow({mode:"open"}).innerHTML="<button>Shadow receipt</button>"</script><iframe src="/frame"></iframe><iframe src="http://localhost:'+server.address().port+'/cross"></iframe><img src="/slow" width="1" height="1"></body>')});
  await new Promise(r=>server.listen(0,'127.0.0.1',r));
- win=new BrowserWindow({show:false,width:1024,height:768});host=createDesktopBrowserHost({WebContentsView,session});const {lease}=host.acquire(randomUUID());host.prepareBackground(lease,win.contentView);await host.setControl(lease,'ai');const view=host.resolveView(lease),wc=view.webContents;const start=Date.now();
+ win=new BrowserWindow({show:false,width:1024,height:768});host=createDesktopBrowserHost({WebContentsView, View,session});const {lease}=host.acquire(randomUUID());host.prepareBackground(lease,win.contentView);await host.setControl(lease,'ai');const view=host.resolveView(lease),wc=view.webContents;const start=Date.now();
  const nav=await host.interact(lease,{kind:'navigate',url:'http://127.0.0.1:'+server.address().port});console.log('navigate',Date.now()-start,JSON.stringify(nav));assert.equal(nav.outcome,'dispatched');assert.equal(nav.loading,true);
  // Main document readiness is independent of pending iframe navigation.
  const early=await host.observe(lease,'snapshot');
