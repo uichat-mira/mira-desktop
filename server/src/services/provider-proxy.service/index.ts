@@ -514,7 +514,9 @@ export const providerProxyService = {
     roleType: ModelType,
     messages: NormalizedChatMessage[],
     params?: Record<string, unknown>,
+    signal?: AbortSignal,
   ): Promise<string> {
+    signal?.throwIfAborted();
     const baseResolved = resolveProviderForRole(roleType, "default");
     const resolved: ProviderResolution = {
       ...baseResolved,
@@ -536,11 +538,13 @@ export const providerProxyService = {
     const providerMessages =
       roleType === "llm" ? await resolveMessagesForGenerate(messages) : messages;
 
+    signal?.throwIfAborted();
     let output = "";
-    for await (const delta of streamResolvedChat(resolved, providerMessages)) {
+    for await (const delta of streamResolvedChat(resolved, providerMessages, signal)) {
       output += delta;
     }
 
+    signal?.throwIfAborted();
     return output.trim();
   },
 };

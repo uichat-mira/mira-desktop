@@ -33,13 +33,10 @@ import { executeDefaultChatToolLoop } from "./chat-tool-loop.js";
 import { hasActiveDurableChat, startDurableChat } from "@/agent/durable-runtime/chat-transport";
 import { assertDurableHostRuntime } from "@/agent/runtime-selection";
 import {
-  getFallbackThreadTitle,
-  generateThreadTitleFromMessages,
-  getLatestUserTitleSeed,
   persistAssistantMessage,
   persistVisibleUserMessage,
-  shouldGenerateTitle,
 } from "./message-persistence.js";
+import { generateThreadTitleForTurn, getLatestUserTitleSeed } from "@/services/thread-title.service.js";
 import { resolveChatToolSurface } from "./chat-tool-surface.js";
 import type {
   ChatMessagesBody,
@@ -290,44 +287,12 @@ const sendPersistedDefaultChatStream = ({
           content: answer,
         });
 
-        void (async () => {
-          try {
-            const currentThread = threadService.getThreadSummaryById(
-              threadId,
-              authUserId,
-            );
-            const latestUserText = getLatestUserTitleSeed(latestUserMessage);
-            if (latestUserText && shouldGenerateTitle(currentThread?.title)) {
-              const title = await generateThreadTitleFromMessages({
-                question: latestUserText,
-                answer,
-                streamTaskChatText: (titleMessages) =>
-                  providerProxyService.streamTaskChatText(titleMessages),
-              });
-              threadService.updateThread(threadId, authUserId, {
-                title,
-              });
-            }
-          } catch (titleError) {
-            const fallbackTitle = getFallbackThreadTitle(
-              getLatestUserTitleSeed(latestUserMessage),
-            );
-            if (
-              shouldGenerateTitle(
-                threadService.getThreadSummaryById(threadId, authUserId)?.title,
-              ) &&
-              fallbackTitle !== "新对话"
-            ) {
-              threadService.updateThread(threadId, authUserId, {
-                title: fallbackTitle,
-              });
-            }
-            app.log.warn(
-              { err: titleError, threadId, fallbackTitle },
-              "[proxy-provider] failed to generate non-RAG thread title",
-            );
-          }
-        })();
+        await generateThreadTitleForTurn({
+          threadId,
+          userId: authUserId,
+          question: getLatestUserTitleSeed(latestUserMessage),
+          answer,
+        });
       },
     }),
   );

@@ -357,12 +357,14 @@ export const streamOpenAICompatibleChat = async function* ({
   model,
   messages,
   params,
+  signal,
 }: {
   baseUrl: string;
   apiKey: string;
   model: string;
   messages: OpenAICompatibleChatMessage[];
   params: Record<string, unknown>;
+  signal?: AbortSignal;
 }) {
   const provider = createOpenAICompatibleProvider(baseUrl, apiKey);
 
@@ -424,6 +426,7 @@ export const streamOpenAICompatibleChat = async function* ({
     ...(instructions ? { instructions } : {}),
     messages: toModelMessages(chatMessages),
     ...toAiSdkChatSettings(params),
+    ...(signal ? { abortSignal: signal } : {}),
     ...(openaiCompatibleOptions.thinking
       ? { providerOptions: { openaiCompatible: openaiCompatibleOptions } }
       : {}),
