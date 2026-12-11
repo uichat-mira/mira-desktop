@@ -34,7 +34,7 @@ function validBoundary(b: Boundary, state: DurableHostContext, call: {name:strin
     b.workspaceRoot === (state.workspaceRoot ?? null) && b.taskId === api.taskId && b.conversationId === api.conversationId &&
     b.nativeCallId === call.id && b.frozen.toolId === call.name && b.rawHash === createInvocationInputHash(call.arguments) &&
     b.definitionHash === definitionHash(call.name) &&
-    (b.frozen.source === "native" || b.frozen.source === "planner") &&
+    b.frozen.source === "native" &&
     b.frozen.inputHash === createInvocationInputHash({toolId: b.frozen.toolId, args: b.frozen.args, source: b.frozen.source}) &&
     (!b.approval || (b.approval.runId === b.runId && b.approval.toolCallId === b.frozen.id && b.approval.toolId === b.frozen.toolId &&
       b.approval.inputHash === b.frozen.inputHash && !!b.approval.input &&

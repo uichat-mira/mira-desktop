@@ -12,11 +12,10 @@ import type { StructuredInvocationErrorDetail, ToolEvidence, ToolInvocationFailu
 import type { AgentPolicyDecision } from "../types";
 import type { DurableHostContext } from "./host-context";
 
-/** The source discriminator participates in the persisted approval identity.
- * Old native memos used planner; read that encoding without executing Planner. */
+/** The native source discriminator is part of the frozen approval identity. */
 export type FrozenNativeCall = {
   id: string; toolId: string; args: Record<string,unknown>; inputHash: string;
-  source: "native" | "planner"; createdAt: string;
+  source: "native"; createdAt: string;
 };
 /** Facts from this one native invocation. Pi Entry/ToolResult and UsageDoc
  * remain the committed ledger; this is the narrow handoff to the native

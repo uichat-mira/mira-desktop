@@ -30,7 +30,11 @@ import { startAgentRunControlLease, finishAgentRunControl } from "../run-control
 import { createAgentGoal } from "../run-goal";
 import { openPreparedDurableMain } from "./candidate";
 import { openDurableCandidate } from "./session";
-import { ToolResultEntry } from "@earendil-works/pi-durable";
+import { ToolResultEntry, type HookApi, type ToolExecutionApi, type ToolHookCall } from "@earendil-works/pi-durable";
+import { BACKGROUND_CONTEXT } from "@earendil-works/chord/context";
+import { createInvocationInputHash } from "../approval-fingerprint";
+import { gateBeforeTool, executeGatedTool } from "./approval-gate";
+import { createDurableHostContext } from "./host-context";
 import { registerToolRuntimeReadiness, unregisterToolRuntimeReadiness } from "@/harness/runtime-readiness";
 import type { AgentToolExposureState } from "../types";
 import type { Model } from "pi-ai-durable";
@@ -390,3 +394,33 @@ test.each(["known", "deferred", "unknown", "revoked"] as const)("uncertain brows
     }finally{await h.close();}
   },channel);}finally{f.finish();}
 },20000);
+
+test("retired planner-encoded approval memos cannot authorize a native effect", async () => {
+  const f = await fixture([]);
+  const state = createDurableHostContext({
+    runId: f.owner.id, userId: f.owner.userId, threadId: f.owner.threadId,
+    goal: f.owner.goal, messages: f.owner.runtimeInput!.messages, workspaceRoot: root,
+  });
+  const d = editTool.definition;
+  const frozen = {
+    id: "old-frozen", toolId: d.id, args, source: "planner",
+    inputHash: createInvocationInputHash({toolId:d.id,args,source:"planner"}),
+    createdAt: new Date().toISOString(),
+  };
+  const taskId = 101, conversationId = 102, nativeCallId = "old-call";
+  const old = {
+    userId:state.userId, threadId:state.threadId, runId:state.runId, taskId, conversationId,
+    nativeCallId, rawHash:createInvocationInputHash(args),
+    definitionHash:createInvocationInputHash({id:d.id,source:d.source,domain:d.domain,capabilities:d.capabilities,inputSchema:d.inputSchema}),
+    workspaceRoot:root, frozen,
+    approval:{id:"old-approval",runId:state.runId,stepId:"approval",toolId:d.id,toolCallId:frozen.id,input:args,inputHash:frozen.inputHash,reason:"old",createdAt:frozen.createdAt},
+  };
+  const readSignal=vi.fn(async()=>({kind:"value",value:{allow:true}}));
+  const api={taskId,conversationId,callId:nativeCallId,memo:async()=>old,readSignal};
+  try {
+    expect(await gateBeforeTool(state,{name:d.id,id:nativeCallId,arguments:args} as ToolHookCall,api as unknown as HookApi,BACKGROUND_CONTEXT)).toEqual({block:"Frozen approval boundary changed."});
+    expect(await executeGatedTool(state,d.id,args,api as unknown as ToolExecutionApi,BACKGROUND_CONTEXT)).toMatchObject({status:"blocked",text:"Exact frozen invocation is unavailable."});
+    expect(readSignal).not.toHaveBeenCalled();
+    expect(fs.readFileSync(path.join(root,"note.txt"),"utf8")).toBe(marker);
+  } finally { f.finish(); }
+});
