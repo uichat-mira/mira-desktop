@@ -1029,7 +1029,7 @@ const enUS = {
         },
         agentTask: {
           title: "Agent / Task",
-          description: "Current bindings for lightweight tasks and agent-specific planning.",
+          description: "Default models for lightweight tasks and child agents.",
         },
         knowledgeBase: {
           title: "Knowledge Base",
@@ -1047,19 +1047,19 @@ const enUS = {
       config: {
         llm: {
           title: "LLM",
-          subtitle: "For conversation generation and text understanding",
+          subtitle: "For conversations, the main agent and content generation",
         },
         task: {
           title: "Task Model Configuration",
-          subtitle: "For task execution and workflow orchestration",
+          subtitle: "For lightweight tasks",
           readOnlyHint:
             "The default binding for task models can be adjusted in platform model settings; parameters are managed by the system for lightweight task scheduling such as retrieval rewriting. The current interface only displays the effective configuration.",
         },
         agentTask: {
-          title: "AgentTask Model",
-          subtitle: "For agent-specific task planning and execution",
+          title: "Child Agent Model",
+          subtitle: "For delegated child-agent tasks (optional)",
           readOnlyHint:
-            "The default binding for AgentTask can be adjusted in platform model settings. If it is not configured yet, the backend will temporarily fall back to the existing Task model so Agent flows remain available.",
+            "Without a child-agent model, the main agent can still work independently, without delegation. Changes apply to new runs; the Task model is not used as a child-agent substitute.",
         },
         evaluation: {
           title: "Evaluation Model",
@@ -1199,7 +1199,7 @@ const enUS = {
         setDefaultEmbedding: "Set as Default Embedding",
         setDefaultRerank: "Set as Default ReRank",
         setDefaultTask: "Set as Default Task",
-        setDefaultAgentTask: "Set as Default AgentTask",
+        setDefaultAgentTask: "Set as Default Child Agent Model",
         setDefaultEvaluation: "Set as Default Evaluation Model",
         setDefaultImageGeneration: "Set as Default Image Generation Model",
         setDefaultVoice: "Set as Default Voice Model",
@@ -1209,7 +1209,7 @@ const enUS = {
         updatedEmbedding: "Default Embedding model updated",
         updatedRerank: "Default ReRank model updated",
         updatedTask: "Default Task model updated",
-        updatedAgentTask: "Default AgentTask model updated",
+        updatedAgentTask: "Default child agent model updated",
         updatedEvaluation: "Default evaluation model updated",
         updatedImageGeneration: "Default image generation model updated",
         updatedVoice: "Default voice model updated",

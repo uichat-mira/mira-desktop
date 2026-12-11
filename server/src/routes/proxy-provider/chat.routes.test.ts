@@ -1866,3 +1866,56 @@ test("retired knowledge-bound history is readable but cannot admit a new model r
     assert.ok(getSqlite().prepare("SELECT id FROM messages WHERE id = ?").get(before.id));
   } finally {model.mockRestore();await app.close();}
 });
+
+test("SMOKE-07 admits Main without a Child binding and freezes delegation for each new Run", async () => {
+  const prior=process.env.MIRA_AGENT_RUNTIME;
+  process.env.MIRA_AGENT_RUNTIME="durable";
+  configureAgentRunPersistence({get:agentRunRepository.get.bind(agentRunRepository),update:agentRunRepository.update.bind(agentRunRepository),complete:agentRunRepository.complete.bind(agentRunRepository)});
+  const requests:Array<{model:string;tools?:Array<{function:{name:string}}>}>=[];
+  const endpoint=http.createServer((req,res)=>{
+    let raw="";req.on("data",c=>raw+=c);req.on("end",()=>{
+      const body=JSON.parse(raw);requests.push(body);
+      const base={id:"smoke07",object:"chat.completion.chunk",created:1,model:body.model};
+      res.writeHead(200,{"Content-Type":"text/event-stream"});
+      res.write("data: "+JSON.stringify({...base,choices:[{index:0,delta:{role:"assistant",content:"Main completed"},finish_reason:null}]})+"\n\n");
+      res.write("data: "+JSON.stringify({...base,choices:[{index:0,delta:{},finish_reason:"stop"}]})+"\n\n");
+      res.end("data: [DONE]\n\n");
+    });
+  });
+  await new Promise<void>(resolve=>endpoint.listen(0,"127.0.0.1",resolve));
+  const app=await createRemoteGatewayApp();
+  const user=userRepository.create({username:"smoke07-"+crypto.randomUUID(),passwordHash:"hash",role:"user",isActive:true});
+  const connection=providerSettingsService.createProviderConnection({templateCode:"openai-compatible-custom",displayName:"SMOKE-07 fixture",baseUrl:"http://127.0.0.1:"+(endpoint.address() as {port:number}).port+"/v1",apiKey:"fixture-only"});
+  const params=JSON.stringify({maxTokens:256,contextWindow:8192});
+  const bind=(type:"llm"|"task"|"agentTask",remoteModelId:string)=>modelConfigRepository.upsertDefault({type,name:remoteModelId,providerConnectionId:connection.id,remoteModelId,params});
+  const clearChild=()=>modelConfigRepository.updateDefault("agentTask",{name:"",providerCode:null,providerConnectionId:null,remoteModelId:null});
+  bind("llm","gpt-4o");bind("task","gpt-4o-mini");clearChild();
+  try {
+    for(const enabled of [false,true]){
+      if(enabled)bind("agentTask","gpt-4.1-mini");
+      const thread=threadService.createThread({userId:user.id,title:"Existing title",agentEnabled:true});
+      const id=crypto.randomUUID();
+      const response=await app.inject({method:"POST",url:"/proxy/chat/default",headers:{authorization:"Bearer "+createAccessToken(user)},payload:{
+        id:thread.id,messageId:id,clientRequestId:crypto.randomUUID(),agentEnabled:true,
+        messages:[{id,role:"user",parts:[{type:"text",text:"Complete this task directly"}]}],
+      }});
+      assert.equal(response.statusCode,200,response.body);
+      const packets=response.body.split("\n").filter(line=>line.startsWith("data: {")).map(line=>JSON.parse(line.slice(6)));
+      assert.equal(packets.find(p=>p.type==="finish")?.finishReason,"stop",response.body);
+      assert.equal(packets.filter(p=>p.type==="text-delta").map(p=>p.delta).join(""),"Main completed");
+      const run=agentRunRepository.get(packets.find(p=>p.type==="data-durable-binding")?.data.runId)!;
+      assert.equal(run.runtimeInput?.durableChildEnabled,enabled);
+      assert.equal(run.status,"completed");
+      const offered=requests.at(-1)?.tools?.map(t=>t.function.name)??[];
+      assert.equal(offered.includes("delegate_task"),enabled);
+      assert.equal(requests.at(-1)?.model,"gpt-4o");
+      assert.ok(offered.some(name=>name!=="delegate_task"),"Main must still have tools");
+    }
+    assert.equal(requests.length,2,"No auxiliary or Child requests unless Main delegates");
+  }finally{
+    clearChild();
+    configureAgentRunPersistence(undefined);
+    if(prior===undefined)delete process.env.MIRA_AGENT_RUNTIME;else process.env.MIRA_AGENT_RUNTIME=prior;
+    await app.close();endpoint.closeAllConnections();await new Promise<void>(resolve=>endpoint.close(()=>resolve()));
+  }
+},20000);

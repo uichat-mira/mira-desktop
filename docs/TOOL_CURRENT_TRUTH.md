@@ -275,6 +275,8 @@ Pi Durable 1.8.0 本机实际实现：Agent.tools 是已提供的模型工具，
 - **Child 前置依赖（已确认）：** preflightConfiguredDurableChat 调用 resolveDurableMainModel(true)，正式 nativeOptions 也启用 child，因此即使 Main 最终不委派，也必须先解析有效 Child 模型绑定；绑定本身不产生模型请求。是否允许仅配置 Main 使用智能体、Child 不可用时如何明确披露，待产品裁决，禁止静默回退。
 - **后续验收建议：** 核实实际 Main-only 与主动委派的模型请求/角色身份；无额外编排请求，任务辅助调用按真实职责归属；设置名称、必填条件和失败信息与实际行为一致；标题与记忆行为分别核验。不得恢复 Planner 或引入新的模型路由/调度循环。现阶段只登记问题及建议，未修改模型配置、生产代码、运行环境或任务状态；不新建 GitHub Issue，不收卡。
 
+**SMOKE-07 维护者裁决与修复候选（2026-12-11）：** 维护者确认 Main 只需 `llm`；`agentTask` 是可选子智能体模型，不是编排模型；`task` 不替代 Child。正式 Host 在准入时依据 agentTask 默认绑定是否为空决定 Child 能力，空绑定不注册原生 delegate_task，Main 保留正常工具与 Skill；显式但不合法绑定仍明确拒绝，不静默回退。新 Run 在已有 runtimeInput 冻结 durableChildEnabled，原生 scope manifest 及 model binding hash 仍负责恢复核验；旧 Durable Run 缺少该字段保持原本 Child 启用语义，不重写历史或重置预算。中英文设置文案统一。Mac Node 26.13.1：Server 配置、正式 HTTP Host、真实 Native 委派三个文件 105/105，pnpm check exit 0；本地模型夹具分别验证无 Child 和配置 Child 时 Main 完成、实际工具列表及两轮只产生两次 gpt-4o 请求，task 配置不替代 Child。测试进程使用 loopback NO_PROXY，不改产品代理。真实外部模型、无 Child 的跨进程挂起恢复及 Electron 真人验收未单独运行。此轮仅完成 Child 可选和配置语义切片；标题由独立 #635 负责（不在本分支重复实现），其他 task-model 消费者的职责和 Durable 记忆整理仍需按各自实际业务合同核查，不盲改、不收卡、不发布。
+
 **G08 受控真人烟测及前端原型调整（2026-12-10）：** 维护者以「在工作空间创建一个 aaa.txt，内容是 hello，再把文件返回给我」替代开放式创作任务。截图 image(20261210-094056).png 显示一次写入完成、助手主动提供 aaa.txt 文件链接、任务完成、链接打开原工作区、目录定位及 hello 文本预览；这是最小文件交付正向证据，未覆盖另存为/跨端等其他验收项。对话仍显示「新对话」，补充支持 SMOKE-02。维护者要求参考 Trae 截图 image(20261210-094120).png，只改前端原型，不增加未实现的后端功能及说明文字。文件 Surface 改为顶部文件名、打开按钮、操作菜单和文件树开关，左侧主要预览、右侧窄文件树，图片居中、文本顶部对齐、文件类型图标及中性选中态；原工作区身份与资源授权、原生文件动作、Provider 合同不变。前端专项 7/7 与 Desktop typecheck 通过；维护者于 2026-12-10 对 d4d9a4c5 改版明确反馈「视觉通过」，本轮文件工作台视觉原型验收通过；仅确认视觉范围，不代替 G08-C 完整功能验收，不关闭 G08 或其他烟测问题。
 
 ### 0.19 G08-C 联合验收与旧机制退役（2026-12-10）
