@@ -55,7 +55,6 @@ const setupDb = () => {
     },
     get: agentRunRepository.get.bind(agentRunRepository),
     update: agentRunRepository.update.bind(agentRunRepository),
-    addObservation: agentRunRepository.addObservation.bind(agentRunRepository),
     complete: agentRunRepository.complete.bind(agentRunRepository),
   });
   activeDbPath = dbPath;
@@ -134,32 +133,21 @@ const createPersistedWaitingApprovalRun = (options?: {
         }),
   });
 
-  agentRunStore.update(run.id, {
-    status: "waiting_approval",
-    selectedToolId: "web-search",
-    pendingApproval: {
-      id: "approval-1",
-      runId: run.id,
-      stepId: "approval",
-      toolId: "web-search",
-      toolCallId: "pending-1",
-      reason: "needs approval",
-      input: { query: "hello" },
-      inputHash: createInvocationInputHash({ query: "hello" }),
-      createdAt: "2026-06-28T00:00:00.000Z",
-      ...(options?.pendingApproval ?? {}),
-    },
-    pendingToolCall: {
-      id: "pending-1",
-      toolId: "web-search",
-      args: { query: "hello" },
-      inputHash: createInvocationInputHash({ query: "hello" }),
-      source: "planner",
-      status: "frozen",
-      createdAt: "2026-06-28T00:00:00.000Z",
-      ...(options?.pendingToolCall ?? {}),
-    },
-  });
+  const pendingApproval = {
+    id: "approval-1", runId: run.id, stepId: "approval", toolId: "web-search",
+    toolCallId: "pending-1", reason: "needs approval", input: { query: "hello" },
+    inputHash: createInvocationInputHash({ query: "hello" }),
+    createdAt: "2026-06-28T00:00:00.000Z", ...options?.pendingApproval,
+  };
+  const pendingToolCall = {
+    id: "pending-1", toolId: "web-search", args: { query: "hello" },
+    inputHash: createInvocationInputHash({ query: "hello" }),
+    source: "planner", status: "frozen", createdAt: "2026-06-28T00:00:00.000Z",
+    ...options?.pendingToolCall,
+  };
+  getSqlite().prepare(
+    "UPDATE agent_runs SET status='waiting_approval', selected_tool_id=?, pending_approval_json=?, pending_tool_call_json=? WHERE id=?"
+  ).run("web-search", JSON.stringify(pendingApproval), JSON.stringify(pendingToolCall), run.id);
 
   agentRunStore.clear();
   resetDatabaseClients();

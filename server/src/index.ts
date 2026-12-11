@@ -475,7 +475,6 @@ const setupDatabase = async () => {
     },
     get: agentRunRepository.get.bind(agentRunRepository),
     update: agentRunRepository.update.bind(agentRunRepository),
-    addObservation: agentRunRepository.addObservation.bind(agentRunRepository),
     complete: agentRunRepository.complete.bind(agentRunRepository),
   });
   webSearchSettingsRepository.initialize();

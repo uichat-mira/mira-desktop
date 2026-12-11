@@ -444,6 +444,12 @@ export interface AgentRun {
   updatedAt: string;
 }
 
+/** Current Run updates never write the retired executor's historical state. */
+export type AgentRunPatch = Partial<Omit<AgentRun,
+  "id" | "createdAt" | "observations" | "pendingApproval" | "approvedInvocations" |
+  "policyDecision" | "contextBudget" | "selectedToolId" | "pendingToolCall" | "lastToolExecution"
+>>;
+
 export interface AgentRunStore {
   create(input: {
     threadId: string;
@@ -454,11 +460,10 @@ export interface AgentRunStore {
     runtimeInput?: AgentRunRuntimeInput;
   }): AgentRun;
   get(runId: string): AgentRun | undefined;
-  update(runId: string, patch: Partial<Omit<AgentRun, "id" | "createdAt">>): AgentRun;
-  addObservation(runId: string, observation: AgentObservation): AgentRun;
+  update(runId: string, patch: AgentRunPatch): AgentRun;
   complete(
     runId: string,
-    patch: Partial<Omit<AgentRun, "id" | "createdAt" | "status">> & {
+    patch: Omit<AgentRunPatch, "status"> & {
       status: Extract<
         AgentRun["status"],
         | "completed"

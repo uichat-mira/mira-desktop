@@ -8,6 +8,7 @@ import type {
   AgentGoal,
   AgentObservation,
   AgentRun,
+  AgentRunPatch,
   AgentRunStatus,
   AgentRunStore,
 } from "@/agent/types.js";
@@ -28,8 +29,8 @@ const parseJson = <T>(value: string | null | undefined, fallback: T): T => {
 
 const serializeJson = (value: unknown) => JSON.stringify(value);
 
-const hasPatchField = <K extends keyof Partial<Omit<AgentRun, "id" | "createdAt">>>(
-  patch: Partial<Omit<AgentRun, "id" | "createdAt">>,
+const hasPatchField = <K extends keyof AgentRunPatch>(
+  patch: AgentRunPatch,
   key: K,
 ) => Object.prototype.hasOwnProperty.call(patch, key);
 
@@ -69,7 +70,7 @@ const rowToRun = (row: AgentRunRow): AgentRun => ({
 });
 
 const toPatch = (
-  patch: Partial<Omit<AgentRun, "id" | "createdAt">>,
+  patch: AgentRunPatch,
 ): Record<string, unknown> => {
   const next: Record<string, unknown> = {};
 
@@ -85,9 +86,6 @@ const toPatch = (
   if (hasPatchField(patch, "status") && patch.status !== undefined) {
     next.status = patch.status;
   }
-  if (hasPatchField(patch, "observations") && patch.observations !== undefined) {
-    next.observationsJson = serializeJson(patch.observations);
-  }
   if (hasPatchField(patch, "traceId") && patch.traceId !== undefined) {
     next.traceId = patch.traceId;
   }
@@ -96,31 +94,6 @@ const toPatch = (
   }
   if (hasPatchField(patch, "terminalReason")) {
     next.terminalReason = patch.terminalReason ?? null;
-  }
-  if (hasPatchField(patch, "pendingApproval")) {
-    next.pendingApprovalJson =
-      patch.pendingApproval == null ? null : serializeJson(patch.pendingApproval);
-  }
-  if (
-    hasPatchField(patch, "approvedInvocations") &&
-    patch.approvedInvocations !== undefined
-  ) {
-    next.approvedInvocationsJson = serializeJson(patch.approvedInvocations);
-  }
-  if (hasPatchField(patch, "contextBudget")) {
-    next.contextBudgetJson =
-      patch.contextBudget == null ? null : serializeJson(patch.contextBudget);
-  }
-  if (hasPatchField(patch, "selectedToolId")) {
-    next.selectedToolId = patch.selectedToolId ?? null;
-  }
-  if (hasPatchField(patch, "pendingToolCall")) {
-    next.pendingToolCallJson =
-      patch.pendingToolCall == null ? null : serializeJson(patch.pendingToolCall);
-  }
-  if (hasPatchField(patch, "lastToolExecution")) {
-    next.lastToolExecutionJson =
-      patch.lastToolExecution == null ? null : serializeJson(patch.lastToolExecution);
   }
   if (hasPatchField(patch, "assistantMessageId")) {
     next.assistantMessageId = patch.assistantMessageId ?? null;
@@ -145,7 +118,7 @@ const createPersistedRun = (run: AgentRun) => {
       userId: run.userId,
       goalJson: serializeJson(run.goal),
       status: run.status,
-      observationsJson: serializeJson(run.observations),
+      observationsJson: serializeJson([]),
       traceId: run.traceId,
       blockedReason: null,
       terminalReason: null,
@@ -181,7 +154,6 @@ export const agentRunRepository: AgentRunStore & {
       status: "queued",
       observations: [],
       traceId: crypto.randomUUID(),
-      contextBudget: undefined,
       assistantMessageId: input.assistantMessageId,
       assistantParentId: input.assistantParentId,
       runtimeInput: input.runtimeInput,
@@ -241,17 +213,6 @@ export const agentRunRepository: AgentRunStore & {
     }
 
     return rowToRun(row);
-  },
-
-  addObservation(runId, observation) {
-    const current = this.get(runId);
-    if (!current) {
-      throw new Error(`AgentRun not found: ${runId}`);
-    }
-
-    return this.update(runId, {
-      observations: [...current.observations, observation],
-    });
   },
 
   complete(runId, patch) {
