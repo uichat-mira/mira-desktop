@@ -1,4 +1,3 @@
-import path from "node:path";
 import { getSqlite } from "@/db";
 import { applySqliteConnectionPragmas } from "@/db/init-utils";
 import { hasSqliteColumn, hasSqliteTable } from "@/db/sqlite-utils";
@@ -363,106 +362,6 @@ const migrateConversationArtifactsOffWorkdirIdentity = () => {
     throw error;
   } finally {
     sqlite.exec("PRAGMA foreign_keys = ON");
-  }
-};
-
-const migrateAgentRunWorkspaceRuntimeInput = () => {
-  const sqlite = getSqlite();
-  if (!hasSqliteTable(sqlite, "agent_runs")) return;
-
-  const rows = sqlite
-    .prepare(
-      "SELECT id, runtime_input_json FROM agent_runs WHERE runtime_input_json IS NOT NULL",
-    )
-    .all() as Array<{ id: string; runtime_input_json: string }>;
-
-  const samePath = (left: string, right: string) => {
-    const normalize = (value: string) => {
-      const resolved = path.resolve(value);
-      return process.platform === "win32"
-        ? resolved.toLowerCase()
-        : resolved;
-    };
-    return normalize(left) === normalize(right);
-  };
-
-  const update = sqlite.prepare(
-    "UPDATE agent_runs SET runtime_input_json = ?, updated_at = datetime('now') WHERE id = ?",
-  );
-
-  for (const row of rows) {
-    let runtimeInput: Record<string, unknown>;
-    try {
-      runtimeInput = JSON.parse(row.runtime_input_json) as Record<string, unknown>;
-    } catch {
-      throw new Error(
-        `AgentRun ${row.id} has invalid runtime_input_json; refusing workspace migration`,
-      );
-    }
-
-    let changed = false;
-    const legacyWorkdir =
-      runtimeInput.conversationWorkdir &&
-      typeof runtimeInput.conversationWorkdir === "object" &&
-      !Array.isArray(runtimeInput.conversationWorkdir)
-        ? (runtimeInput.conversationWorkdir as Record<string, unknown>)
-        : undefined;
-    const legacyRoot =
-      typeof legacyWorkdir?.rootPath === "string"
-        ? legacyWorkdir.rootPath.trim()
-        : "";
-    const workspaceRoot =
-      typeof runtimeInput.workspaceRoot === "string"
-        ? runtimeInput.workspaceRoot.trim()
-        : "";
-
-    if (!workspaceRoot && legacyRoot) {
-      runtimeInput.workspaceRoot = legacyRoot;
-      changed = true;
-    } else if (workspaceRoot && legacyRoot && samePath(workspaceRoot, legacyRoot)) {
-      // Same physical root, only the duplicate identity is being removed.
-    }
-
-    if ("conversationWorkdir" in runtimeInput) {
-      delete runtimeInput.conversationWorkdir;
-      changed = true;
-    }
-
-    if (
-      !("workspaceOutputs" in runtimeInput) &&
-      Array.isArray(runtimeInput.conversationWorkdirOutputs)
-    ) {
-      runtimeInput.workspaceOutputs = runtimeInput.conversationWorkdirOutputs;
-      changed = true;
-    }
-    if ("conversationWorkdirOutputs" in runtimeInput) {
-      delete runtimeInput.conversationWorkdirOutputs;
-      changed = true;
-    }
-
-    const checkpoint =
-      runtimeInput.checkpoint &&
-      typeof runtimeInput.checkpoint === "object" &&
-      !Array.isArray(runtimeInput.checkpoint)
-        ? (runtimeInput.checkpoint as Record<string, unknown>)
-        : undefined;
-    if (checkpoint) {
-      if (
-        !("workspaceOutputs" in checkpoint) &&
-        Array.isArray(checkpoint.conversationWorkdirOutputs)
-      ) {
-        checkpoint.workspaceOutputs = checkpoint.conversationWorkdirOutputs;
-        changed = true;
-      }
-      if ("conversationWorkdirOutputs" in checkpoint) {
-        delete checkpoint.conversationWorkdirOutputs;
-        changed = true;
-      }
-    }
-
-    if (changed) {
-      update.run(JSON.stringify(runtimeInput), row.id);
-    }
   }
 };
 
@@ -982,7 +881,6 @@ export const initializeThreadDatabase = () => {
     createAgentRunTables();
     ensureAgentRunExecutionStateColumns();
     ensureAgentRunMessageLinkColumns();
-    migrateAgentRunWorkspaceRuntimeInput();
     retireConversationWorkdirTable();
   } catch (error) {
     console.error("Failed to initialize thread database:", error);
