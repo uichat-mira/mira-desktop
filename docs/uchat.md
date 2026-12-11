@@ -199,7 +199,7 @@ attachments[]
 - 目标 Thread 恢复自己的 Draft；
 - Welcome Draft 使用独立 key。
 
-当前同一 Runtime 只允许一个发送任务。其他 Thread 可以编辑 Draft，但发送继续禁用。
+当前实现存在历史缺陷：同一 Runtime 的全局发送控制器和运行状态只允许一个发送任务，其他 Thread 可以编辑 Draft，但发送被禁用。该行为不是产品约束。2026-12-11 维护者明确否认曾批准此限制；[DSK-040 / #637](https://github.com/uichat-mira/mira-desktop/issues/637) 负责整改。目标合同：每个 Thread 独立运行，其他线程的执行不得阻断当前线程发送或设置；切换视图不得影响后台线程执行。同线程冲突操作仍需互斥。当前尚未修复或联合验收，不能宣称多线程并发已可用。
 
 ### 7.1 默认 Agent 与兼容退路
 
@@ -370,10 +370,10 @@ UChat 当前已经成立：
 - Agent UI control；
 - application media extensions。
 
-UChat 当前不承诺：
+UChat 当前能力缺口与非目标（区分已确认待修复缺陷和明确的非目标）：
 
 - backend Message 分支树；
-- 多个并发 Run；
+- 跨 Thread 并发 Run 尚未实现（已确认历史缺陷，而非产品非目标；见 [#637](https://github.com/uichat-mira/mira-desktop/issues/637)）。同一 Thread 的冲突发送不在整改目标内；
 - Stop 取消全部 backend work；
 - 所有错误永久持久化；
 - 自动清理 uploaded-but-unsent attachment；
