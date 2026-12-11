@@ -227,6 +227,8 @@ Pi Durable 1.8.0 本机实际实现：Agent.tools 是已提供的模型工具，
 
 **真人验收分支补充实验（2026-12-11，基线 53eefd1a）：** 维护者授权尝试 Shiki 且禁止幽灵依赖。确认现有 @streamdown/code 间接依赖 shiki 3.23.0，Desktop 使用 pnpm 显式声明相同版本（锁文件仅增加 importer 绑定，无新增版本）；文件预览的 WorkspaceTextPreview 使用 Shiki core + JavaScript regex engine，按扩展名懒加载 16 种语法，GitHub light/dark token 配色随现有 dark class 切换。React 文本节点保留源码及原始换行，不注入 HTML、不执行代码、不改后端权限、文件字节、图片预览或 Workbench 注册。64 Ki 字符、1500 行、单行 2000 字符以内尝试高亮，未知或超限文本仍按现行纯文本合同展示；高亮失败保留原文并记录警告。实际 Shiki token/HTML 安全/CRLF/边界和已有文件工作台测试共 6/6，16 种代表性语法样例通过；Desktop typecheck 及 Vite 生产构建通过（构建有大 chunk 提示，尚未做基线体积差值、真实 Electron 大文件性能或维护者视觉验收）。日志 .test-artifact/tool-governance/shiki-{install,tests,types,build}.log。仅本地试验，不推送、不合并、不收卡。
 
+**配色裁决（2026-12-11）：** 维护者查看实际 Shiki 浏览器对比截图后授权将文件预览改为 Gruvbox Light Soft / Dark Soft，替代上段实验中的 GitHub 配色；背景仍由 Mira 主题系统控制。不改变聊天代码块、不新增设置或依赖。新增实际 token 色值断言，文件预览联合回归 7/7、Desktop typecheck 通过；真人现场最终视觉待确认。
+
 ### 0.18 G08 真人烟测问题清单（2026-12-10，进行中）
 
 现场：维护者在 Mac 当前验收分支进行鹈鹕骑单车 SVG 动画真人烟测，B 实现基线 dd165f0b；任务请求为制作有趣的鹈鹕骑自行车动画、车轮转动与自然骑行动作，完成后交付作品。截图 image(20261210-072246).png（维护者提供）显示任务仍处于思考状态、停止按钮仍在、已有工具活动显示完成，而助手消息底部已出现操作按钮。截图中模型发现了已有 pelican-bicycle.svg，正在检查现有内容；此轮不是空工作区基准对照。

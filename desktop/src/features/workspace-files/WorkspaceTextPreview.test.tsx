@@ -41,3 +41,10 @@ test("installed grammars preserve representative source without executing it", a
     expect(tokens.flat().some(token => token.htmlStyle?.color), path).toBe(true);
   }
 }, 30000);
+
+test("workspace preview uses Gruvbox Soft token colors on both Mira surfaces", async () => {
+  const tokens = (await highlightWorkspaceCode("const bird = 12;", "typescript")).flat();
+  const keyword = tokens.find(token => token.content === "const");
+  expect(keyword?.htmlStyle?.color?.toUpperCase()).toBe("#AF3A03");
+  expect(keyword?.htmlStyle?.["--shiki-dark"]?.toUpperCase()).toBe("#FE8019");
+});

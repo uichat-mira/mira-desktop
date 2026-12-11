@@ -46,7 +46,7 @@ async function createHighlighter() {
   ]);
   return createHighlighterCore({
     engine: createJavaScriptRegexEngine(),
-    themes: [import("shiki/themes/github-light.mjs"), import("shiki/themes/github-dark.mjs")],
+    themes: [import("shiki/themes/gruvbox-light-soft.mjs"), import("shiki/themes/gruvbox-dark-soft.mjs")],
     langs: [],
   });
 }
@@ -63,6 +63,6 @@ export async function highlightWorkspaceCode(text: string, lang: Language): Prom
   await pending;
   return engine.codeToTokens(text, {
     lang,
-    themes: { light: "github-light", dark: "github-dark" },
+    themes: { light: "gruvbox-light-soft", dark: "gruvbox-dark-soft" },
   }).tokens;
 }
