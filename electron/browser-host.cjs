@@ -1,8 +1,22 @@
 "use strict";
 
 const { randomUUID: defaultRandomUUID } = require("node:crypto");
-const { observeContents, captureContents, isLiveElementRef, withObservationDeadline } = require("./browser-observe.cjs");
-const { validBrowserAction, interactContents } = require("./browser-interact.cjs");
+const { observePageSelection, captureContents, withObservationDeadline } = require("./browser-observe.cjs");
+
+// Validate old wire shapes only to reject retired element actions before dispatch.
+const REF = /^[0-9a-f-]{36}:[1-9][0-9]{0,2}$/i;
+const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+const exact = (obj, keys) => Object.keys(obj).length === keys.length && keys.every(k => Object.hasOwn(obj,k));
+
+function validBrowserAction(a) {
+  if (!a || typeof a !== "object" || Array.isArray(a)) return false;
+  if (a.kind === "navigate") return exact(a,["kind","url"]) && typeof a.url === "string" && a.url.length > 0 && a.url.length <= 16384;
+  if (a.kind === "click") return exact(a,["kind","ref"]) && typeof a.ref === "string" && REF.test(a.ref);
+  if (a.kind === "fill") return exact(a,["kind","ref","value"]) && typeof a.ref === "string" && REF.test(a.ref) && typeof a.value === "string" && a.value.length <= 4000;
+  if (a.kind === "scroll") return exact(a,["kind","snapshotId","x","y"]) && typeof a.snapshotId === "string" && UUID.test(a.snapshotId) &&
+    [a.x,a.y].every(n => Number.isInteger(n) && Math.abs(n) <= 2000) && (a.x !== 0 || a.y !== 0);
+  return false;
+}
 
 const DESKTOP_BROWSER_PROFILE_ID = "default";
 const MAX_BROWSER_URL_LENGTH = 16 * 1024;
@@ -195,7 +209,6 @@ function createDesktopBrowserHost({
 
   const invalidateObservation = (record) => {
     record.navigationRevision += 1;
-    record.snapshotId = null;
   };
 
   const installWebContentsPolicy = (record) => {
@@ -366,7 +379,6 @@ function createDesktopBrowserHost({
       crashed: false,
       released: false,
       navigationRevision: 0,
-      snapshotId: null,
       interacting: false,
       control: "human",
       controlRevision: 0,
@@ -597,34 +609,16 @@ function createDesktopBrowserHost({
     if (signal?.aborted) throw new Error("Browser observation cancelled");
     const observed = beginObservation(lease);
     const { record, contents, url } = observed;
-    const snapshotId = mode === "snapshot" ? defaultRandomUUID() : null;
-    if (snapshotId) record.snapshotId = snapshotId;
-    try {
-      const payload = mode === "screenshot"
-        ? await captureContents(contents, record.bounds, signal)
-        : await observeContents(contents, mode, snapshotId, signal);
-      assertObservationCurrent(lease, observed, signal);
-      if (snapshotId && record.snapshotId !== snapshotId) throw new Error("Browser snapshot superseded");
-      return { url, title: contents.getTitle().slice(0, 512), ...payload, ...(snapshotId ? { snapshotId } : {}) };
-    } catch (error) {
-      if (snapshotId && record.snapshotId === snapshotId) record.snapshotId = null;
-      throw error;
-    }
-  };
-
-  const isCurrentElementRef = async (lease, ref, { signal } = {}) => {
-    if (signal?.aborted) throw new Error("Browser observation cancelled");
-    const snapshotId = requireRecord(lease).snapshotId;
-    if (!snapshotId || typeof ref !== "string" || !ref.startsWith(snapshotId + ":") ||
-        !/^\d{1,3}$/.test(ref.slice(snapshotId.length + 1))) return false;
-    const observed = beginObservation(lease);
-    const live = await isLiveElementRef(observed.contents, ref, signal);
+    if (mode === "snapshot") return { outcome:"rejected", reason:"snapshot_unavailable" };
+    const payload = mode === "screenshot"
+      ? await captureContents(contents, record.bounds, signal)
+      : await observePageSelection(contents, signal);
     assertObservationCurrent(lease, observed, signal);
-    return observed.record.snapshotId === snapshotId && live === true;
+    return { url, title: contents.getTitle().slice(0, 512), ...payload };
   };
 
-  // One mutation per lease at a time. The latest snapshot is consumed
-  // before dispatch; navigation/refresh and concurrent Observe invalidate it.
+  // One mutation per lease at a time; element actions are not available until
+  // the native DevTools replacement is verified.
   const interact = async (lease, action, {signal} = {}) => {
     if (!validBrowserAction(action)) throw new Error("Invalid browser action");
     const record = requireRecord(lease);
@@ -633,35 +627,18 @@ function createDesktopBrowserHost({
     if (signal?.aborted || record.interacting || record.nativeMutation || record.crashed || contents.isLoading()) {
       return {outcome:"rejected",reason:"target_busy_or_unavailable"};
     }
-    let observed;
-    if (action.kind !== "navigate") {
-      observed = beginObservation(lease);
-      const snapshotId = record.snapshotId;
-      if (!snapshotId || (action.kind === "scroll" ? action.snapshotId !== snapshotId : !action.ref.startsWith(snapshotId + ":"))) {
-        return {outcome:"rejected",reason:"stale_snapshot"};
-      }
-    } else if (!parseBrowserUrl(action.url,getApplicationUrl())) {
-      return {outcome:"rejected",reason:"navigation_blocked"};
-    }
-    const snapshotId = record.snapshotId;
+    if (action.kind !== "navigate") return {outcome:"rejected",reason:"element_action_unavailable"};
+    if (!parseBrowserUrl(action.url,getApplicationUrl())) return {outcome:"rejected",reason:"navigation_blocked"};
     record.interacting = true;
     let finishAction;
     record.actionDone = new Promise(resolve=>{finishAction=resolve;});
     invalidateObservation(record);
     try {
-      let result;
-      if (action.kind === "navigate") {
-        if (signal?.aborted) return {outcome:"rejected",reason:"cancelled_before_dispatch"};
-        const pending = startNavigation(lease,action.url);
-        trackMutation(record,pending);
-        await withObservationDeadline(pending,signal);
-        result = {outcome:"dispatched"};
-      } else {
-        result = await interactContents(contents,action,snapshotId,observed.url,signal,pending=>trackMutation(record,pending));
-      }
-      if (result.outcome !== "dispatched") return result;
-      // A click can initiate navigation after the DOM call resolves. Give
-      // Chromium a bounded settling window, not a fixed success assumption.
+      if (signal?.aborted) return {outcome:"rejected",reason:"cancelled_before_dispatch"};
+      const pending = startNavigation(lease,action.url);
+      trackMutation(record,pending);
+      await withObservationDeadline(pending,signal);
+      const result = {outcome:"dispatched"};
       const deadline = Date.now() + 3500;
       await new Promise(resolve => setTimeout(resolve,100));
       while (contents.isLoading() && Date.now() < deadline && !signal?.aborted) {
@@ -791,10 +768,9 @@ function createDesktopBrowserHost({
     prepareBackground,
     canNavigate: url => Boolean(parseBrowserUrl(url,getApplicationUrl())),
     getObservationIdentity(lease) {
-      const { record, revision, url } = beginObservation(lease);
-      return { revision, url, snapshotId: record.snapshotId };
+      const { revision, url } = beginObservation(lease);
+      return { revision, url };
     },
-    isCurrentElementRef,
     releaseAll,
     clearProfile,
     clearOwnerProfile,
@@ -1013,4 +989,5 @@ module.exports = {
   attachDesktopBrowserIpc,
   createDesktopBrowserHost,
   parseBrowserUrl,
+  validBrowserAction,
 };

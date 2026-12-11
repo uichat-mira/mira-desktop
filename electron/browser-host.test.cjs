@@ -756,9 +756,9 @@ test("native observation rejects stale asynchronous results after navigation, ca
     await assert.rejects(second, /cancelled/);
     waiters.shift()({ selection: "late data" });
 
-    const third = host.observe(lease, "snapshot");
+    const third = host.observe(lease, "page");
     host.releaseAll();
-    waiters.shift()({ text: "revoked data", elements: [] });
+    waiters.shift()({ selection: "revoked data" });
     await assert.rejects(third, /Invalid browser lease/);
   } finally {
     host.dispose();
@@ -772,7 +772,7 @@ test("native observation rejects unsupported modes and uncommitted pages", async
     await host.setControl(lease,"ai");
     await assert.rejects(host.observe(lease, "execute"), /Unknown browser observation mode/);
     await assert.rejects(host.observe(lease, "page"), /not ready/);
-    assert.equal(await host.isCurrentElementRef(lease, "invalid"), false);
+
   } finally {
     host.dispose();
   }
@@ -789,12 +789,11 @@ test("handoff drains raw native mutation even after caller cancellation and stay
   contents.emit("before-mouse-event",{preventDefault(){prevented++;}});
   contents.emit("before-input-event",{preventDefault(){prevented++;}});
   assert.equal(prevented,2);
-  contents.executeJavaScriptInIsolatedWorld=async()=>({elements:[{ref:"fixture"}],text:"fixture"});
-  const snapshot=await host.observe(lease,"snapshot");
   let resolveNative;
-  contents.executeJavaScriptInIsolatedWorld=()=>new Promise(resolve=>{resolveNative=resolve;});
+  const loadURL=contents.loadURL.bind(contents);
+  contents.loadURL=url=>new Promise(resolve=>{resolveNative=()=>resolve(loadURL(url));});
   const controller=new AbortController();
-  const action=host.interact(lease,{kind:"click",ref:snapshot.snapshotId+":1"},{signal:controller.signal});
+  const action=host.interact(lease,{kind:"navigate",url:"https://example.com/pending"},{signal:controller.signal});
   controller.abort();
   assert.equal((await action).outcome,"uncertain");
   const handoff=host.setControl(lease,"human");
@@ -806,14 +805,15 @@ test("handoff drains raw native mutation even after caller cancellation and stay
   assert.equal((await host.interact(other.lease,{kind:"navigate",url:"https://example.com/other"})).outcome,"dispatched");
   assert.equal(host.getState(lease).control,"handoff");
   assert.equal(host.navigate(lease,"https://example.com/manual"),false);
-  resolveNative({outcome:"dispatched"});
+  resolveNative();
+  contents.loadURL=loadURL;
   assert.equal(await handoff,true);
   assert.equal(host.getState(lease).control,"human");
   contents.emit("before-mouse-event",{preventDefault(){prevented++;}});
   assert.equal(prevented,2);
   assert.equal(host.navigate(lease,"https://example.com/manual"),true);
   await host.setControl(lease,"ai");
-  assert.equal((await host.interact(lease,{kind:"click",ref:snapshot.snapshotId+":1"})).reason,"stale_snapshot");
+  assert.equal((await host.interact(lease,{kind:"click",ref:ownerA+":1"})).reason,"element_action_unavailable");
  }finally{host.dispose();}
 });
 
@@ -842,5 +842,20 @@ test("settings maintenance works with no live tab and isolates native sessions",
     assert.equal(other.cleared,1);
     assert.equal(profileSession.cleared,1);
     await assert.rejects(host.ensureProxy(ownerA,{mode:"http",host:"evil;DIRECT",port:80}),/Invalid browser proxy/);
+  } finally {host.dispose();}
+});
+
+test("retired snapshot and element actions cannot dispatch page script or native input", async () => {
+  const {host,latestView}=createHarness();
+  try {
+    const {lease}=host.acquire(ownerA);
+    host.navigate(lease,"https://example.com/fixture");
+    await host.setControl(lease,"ai");
+    const contents=latestView().webContents;
+    contents.executeJavaScriptInIsolatedWorld=()=>{assert.fail("Retired DOM implementation must never run");};
+    assert.deepEqual(await host.observe(lease,"snapshot"),{outcome:"rejected",reason:"snapshot_unavailable"});
+    for (const action of [{kind:"click",ref:ownerA+":1"},{kind:"fill",ref:ownerA+":1",value:"test"},{kind:"scroll",snapshotId:ownerA,x:0,y:100}]) {
+      assert.deepEqual(await host.interact(lease,action),{outcome:"rejected",reason:"element_action_unavailable"});
+    }
   } finally {host.dispose();}
 });

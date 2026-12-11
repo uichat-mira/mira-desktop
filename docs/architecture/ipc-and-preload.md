@@ -115,6 +115,8 @@ P4.3 补充 display-safe error contract：`error.url?` 只允许 Main 已校验�
 
 ### P5.1 native Observe
 
+> 2026-12-11 督工分支中间态（非 dev 验收）：旧自研 DOM 快照及元素操作已清退，当前只披露 tabs/page/screenshot 和 navigate；旧 snapshot/click/fill/scroll 请求在派发前拒绝。下述 P5.1/P5.2 DOM 及交互行为为历史合同，须在原生替代完成后恢复并重新验证。见 [重构计划](chujie-browser-p5-direction.md#7-2026-12-11-原生-devtools-重构维护者真人督工分支)。原生身份、窄 IPC、接管保护不变。
+
 本地密码登录发起的 Agent 回合经 Backend 验证 profile UUID 和 Thread owner；仅在真实 Workbench 可新建目标或已有 Browser Tab 时，通过该回合的临时 execution scope 披露 `chujie_look`。远程设备、Cloud Mobile、独立 Backend、MCP/Tool Lab 和未重新授权的审批恢复不继承该 scope。通过 Electron-owned child IPC 传递模式、Thread 与 opaque Tab ID，Main 向当前主 Renderer 请求对应 Workbench membership，不建立第二套 Tab 注册表。Main 复核 active profile、scope revision、live lease 与请求后 membership，再返回有界观察结果；隐藏不等于释放。Checkpoint 仅为 metadata，观察不触发恢复。截图复用 Harness image block；截图可能包含当前网页可见的敏感信息，DOM 提取不读取表单值。Observe 工具归属现有只读域，复用既有审批策略。macOS 正式 Chat UI 的真实模型 snapshot 和 screenshot 回合均 completed；同一隐藏 View 的随机 DOM 文本和仅图像可见的 Canvas 数字均正确返回。Windows 实机尚未验证。
 
 ### P5.2 Native Interact

@@ -1,21 +1,14 @@
 "use strict";
 
-// This code runs in a dedicated isolated world, never in the page's script
-// world. Fixed extraction and interaction share the same scoped references.
+// Only the fixed, privacy-filtered selection reader remains during native DevTools replacement.
 const OBSERVE_WORLD = 1001;
 const OBSERVE_TIMEOUT_MS = 5000;
 const MAX_SCREENSHOT_BYTES = 1536 * 1024;
 
-function extractPage(mode, snapshotId) {
+function readSelection() {
   const excluded = 'input,textarea,select,script,style,template,noscript,[contenteditable]:not([contenteditable="false"]),[hidden],[aria-hidden="true"]';
   const compact = (value, limit) => String(value || "").replace(/\s+/g, " ").trim().slice(0, limit);
   const privateNode = (node) => Boolean((node?.nodeType === Node.ELEMENT_NODE ? node : node?.parentElement)?.closest(excluded));
-  const visible = (element) => {
-    if (!element || element.closest('[hidden],[aria-hidden="true"]')) return false;
-    const bounds = element.getBoundingClientRect();
-    const style = getComputedStyle(element);
-    return bounds.width > 0 && bounds.height > 0 && style.visibility !== "hidden" && style.visibility !== "collapse" && style.display !== "none";
-  };
 
   const selection = window.getSelection();
   let selectedText = "";
@@ -24,56 +17,7 @@ function extractPage(mode, snapshotId) {
     fragment.querySelectorAll(excluded).forEach((node) => node.remove());
     selectedText = compact(fragment.textContent, 4000);
   }
-  if (mode === "page") return { selection: selectedText };
-
-  // Bounded DOM traversal; never serialize form values, HTML, script, or editable text.
-  const walker = document.createTreeWalker(document.body || document.documentElement, NodeFilter.SHOW_TEXT);
-  let text = "";
-  let scanned = 0;
-  let truncated = false;
-  for (let node = walker.nextNode(); node; node = walker.nextNode()) {
-    if (++scanned > 5000) { truncated = true; break; }
-    if (privateNode(node) || !visible(node.parentElement)) continue;
-    const part = compact(node.nodeValue, 12000);
-    if (!part) continue;
-    if (text.length + part.length + 1 > 12000) {
-      text = (text + " " + part).trim().slice(0, 12000);
-      truncated = true;
-      break;
-    }
-    text += (text ? " " : "") + part;
-  }
-
-  const selector = 'a[href],button,input:not([type="hidden"]),textarea,select,[role="button"],[role="link"],[role="checkbox"],[role="combobox"],[contenteditable="true"]';
-  const elements = [];
-  const refs = new Map();
-  const elementWalker = document.createTreeWalker(document.body || document.documentElement, NodeFilter.SHOW_ELEMENT);
-  scanned = 0;
-  for (let element = elementWalker.nextNode(); element; element = elementWalker.nextNode()) {
-    if (++scanned > 5000) { truncated = true; break; }
-    if (!element.matches(selector) || !visible(element)) continue;
-    if (elements.length === 100) { truncated = true; break; }
-    const tag = element.tagName.toLowerCase();
-    const role = element.getAttribute("role") ||
-      ({ a: "link", button: "button", input: element.type === "checkbox" ? "checkbox" : "textbox", textarea: "textbox", select: "combobox" }[tag] || "generic");
-    const ref = snapshotId + ":" + (elements.length + 1);
-    const label = element.labels?.[0];
-    const safeLabel = label && !label.querySelector(excluded) ? label.innerText : "";
-    const name = element.getAttribute("aria-label") || safeLabel ||
-      element.getAttribute("placeholder") || element.getAttribute("name") ||
-      (!privateNode(element) && !element.querySelector(excluded) ? element.innerText : "");
-    refs.set(ref, element);
-    elements.push({
-      ref,
-      role: compact(role, 64),
-      name: compact(name, 160),
-      tag,
-      disabled: Boolean(element.disabled || element.getAttribute("aria-disabled") === "true"),
-    });
-  }
-  globalThis.__miraChujieObserveRefs = refs;
-  globalThis.__miraChujieSnapshotId = snapshotId;
-  return { selection: selectedText, text, elements, truncated, viewport: {scrollX:window.scrollX,scrollY:window.scrollY,width:window.innerWidth,height:window.innerHeight} };
+  return { selection: selectedText };
 }
 
 function withObservationDeadline(pending, signal) {
@@ -91,13 +35,10 @@ function withObservationDeadline(pending, signal) {
   });
 }
 
-async function observeContents(contents, mode, snapshotId, signal) {
+async function observePageSelection(contents, signal) {
   if (signal?.aborted) throw new Error("Browser observation cancelled");
-  if (mode === "page" || mode === "snapshot") {
-    const code = "(" + extractPage.toString() + ")(" + JSON.stringify(mode) + "," + JSON.stringify(snapshotId) + ")";
-    return withObservationDeadline(contents.executeJavaScriptInIsolatedWorld(OBSERVE_WORLD, [{ code }], false), signal);
-  }
-  throw new Error("Unknown browser observation mode");
+  const code = "(" + readSelection.toString() + ")()";
+  return withObservationDeadline(contents.executeJavaScriptInIsolatedWorld(OBSERVE_WORLD, [{ code }], false), signal);
 }
 
 async function captureContents(contents, bounds, signal) {
@@ -115,9 +56,4 @@ async function captureContents(contents, bounds, signal) {
   return { screenshot: { mimeType: "image/jpeg", data: bytes.toString("base64"), ...bounded.getSize(), cropped: width !== bounds.width || height !== bounds.height } };
 }
 
-async function isLiveElementRef(contents, ref, signal) {
-  const code = "Boolean(globalThis.__miraChujieObserveRefs?.get(" + JSON.stringify(ref) + ")?.isConnected)";
-  return withObservationDeadline(contents.executeJavaScriptInIsolatedWorld(OBSERVE_WORLD, [{ code }], false), signal);
-}
-
-module.exports = { observeContents, captureContents, isLiveElementRef, withObservationDeadline, OBSERVE_WORLD };
+module.exports = { observePageSelection, captureContents, withObservationDeadline };

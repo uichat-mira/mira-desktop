@@ -68,7 +68,7 @@ describe("local Chujie authority and Harness", () => {
       expect(resolveChujieReadiness().state).toBe("ready");
       await expect(observeChujie(context(8),"page")).rejects.toThrow("authorized");
       await expect(observeChujie(context(7,"thread-b"),"page")).rejects.toThrow("authorized");
-      expect(await observeChujie(context(),"snapshot")).toMatchObject({text:"observed fixture"});
+      expect(await observeChujie(context(),"page")).toMatchObject({text:"observed fixture"});
     }, channel);
     expect(resolveChujieReadiness().state).toBe("unavailable");
     const empty = transport([]);
@@ -88,16 +88,16 @@ describe("local Chujie authority and Harness", () => {
       expect(await refresh!("local-test-token")).toBe(true);
       await withLocalChujieAuthority({...scope,token:undefined},async()=>{
         expect(resolveChujieReadiness().state).toBe("unavailable");
-        await expect(observeChujie(context(),"snapshot")).rejects.toThrow("authorized");
+        await expect(observeChujie(context(),"page")).rejects.toThrow("authorized");
       },channel);
-      expect(await observeChujie(context(),"snapshot")).toMatchObject({text:"observed fixture"});
+      expect(await observeChujie(context(),"page")).toMatchObject({text:"observed fixture"});
       const bind=captureLocalChujieAuthority();
       await withLocalChujieAuthority({...scope,token:undefined},async()=>{
         expect(resolveChujieReadiness().state).toBe("unavailable");
-        expect(await bind(()=>observeChujie(context(),"snapshot"))).toMatchObject({text:"observed fixture"});
+        expect(await bind(()=>observeChujie(context(),"page"))).toMatchObject({text:"observed fixture"});
         expect(resolveChujieReadiness().state).toBe("unavailable");
       },channel);
-      late=()=>bind(()=>observeChujie(context(),"snapshot"));
+      late=()=>bind(()=>observeChujie(context(),"page"));
     },channel);
     expect(await renew!("local-test-token")).toBe(false);
     await expect(late()).rejects.toThrow("authorized");
@@ -167,7 +167,20 @@ describe("local Chujie authority and Harness", () => {
       expect(evaluateInvocationApproval({definition:chujieActTool.definition,args,userId:7}).type).toBe("deny");
       expect((await executeHarnessInvocation({...input,approvedInvocations:exact})).status).toBe("failed");
       expect(count()).toBe(1);
-      expect((await executeHarnessInvocation({toolId:"chujie_look",args:{mode:"snapshot",tabId:"target"},userId:7,threadId:"thread-a"})).status).toBe("completed");
+      expect((await executeHarnessInvocation({toolId:"chujie_look",args:{mode:"page",tabId:"target"},userId:7,threadId:"thread-a"})).status).toBe("completed");
+    },channel);
+  });
+  it("does not disclose or dispatch retired snapshot and element actions",async()=>{
+    const channel=transport();
+    registerTool(chujieActTool,{resolveReadiness:resolveChujieReadiness});
+    registerTool(chujieLookTool,{resolveReadiness:resolveChujieReadiness});
+    await withLocalChujieAuthority(scope,async()=>{
+      const count=channel.send.mock.calls.length;
+      expect(await observeChujie(context(),"snapshot","target")).toMatchObject({outcome:"rejected",reason:"snapshot_unavailable"});
+      expect(await interactChujie(context(),"target",{kind:"click",ref:"10000000-0000-4000-8000-000000000001:1"})).toMatchObject({outcome:"rejected",reason:"element_action_unavailable"});
+      await expect(executeHarnessInvocation({toolId:"chujie_look",args:{mode:"snapshot",tabId:"target"},userId:7,threadId:"thread-a"})).rejects.toThrow();
+      await expect(executeHarnessInvocation({toolId:"chujie_act",args:{tabId:"target",action:{kind:"click",ref:"10000000-0000-4000-8000-000000000001:1"}},userId:7,threadId:"thread-a"})).rejects.toThrow();
+      expect(channel.send.mock.calls).toHaveLength(count);
     },channel);
   });
   it("discloses and executes through Harness, with images confined to model content", async () => {

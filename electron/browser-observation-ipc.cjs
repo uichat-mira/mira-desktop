@@ -1,8 +1,7 @@
 "use strict";
 
 const { randomUUID } = require("node:crypto");
-const { DESKTOP_BROWSER_CHANNELS } = require("./browser-host.cjs");
-const { validBrowserAction } = require("./browser-interact.cjs");
+const { DESKTOP_BROWSER_CHANNELS, validBrowserAction } = require("./browser-host.cjs");
 
 const CHANNEL = "mira:chujie:observe:v1";
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;

@@ -132,3 +132,10 @@ Codex Desktop 已安装版本 26.1204.51411，@oai/browser-desktop 0.1.1；其�
 3. 原生交互：先做 AI/Human 输入隔离的独立实机验证（保留接管边界，不靠临时解除 guard）；按需要启停 focus emulation，验证不抢焦点、关闭/撤销/交接收口与资源影响；优先使用原生 Input/DOM，必要时复用成熟 Playwright actionability/selector 组件，不重写通用 Locator。验证真实点击命中、输入、滚动、遮挡、动态 DOM 与跨 frame，拒绝密码/file 等未授权操作。
 4. 收敛实际调用：移除重复等待和无价值的失败分类；核对导航结果、IPC 超时、popup 与现有 Pi 不确定副作用合同。任何通用审批/恢复边界变更需另获明确裁决，不用前置全局锁代替浏览器事实。
 5. 真人验收：隔离 macOS Electron + 正常 Pi/Harness + 真实低风险第三方网页（含 Google News）；慢资源、原生截图、登录态、人机交接、后台不抢焦点、隔离拒绝、错误恢复、模型调用成本与旧实现物理退役均有证据。Windows 实机及包装检查仍为缺口；最终 pnpm check 与定向测试、实际 packaged runtime 按风险验证。维护者在同一分支验收，未经授权不合并 dev。
+
+### 首轮清退证据（2026-12-11，真人督工分支）
+
+- 物理删除 `electron/browser-interact.cjs`、旧自研 DOM 语义遍历、页面内元素引用 Map 与合成点击/填写/滚动执行；`browser-observe.cjs` 仅剩窄页面 selection 读取、现有截图及超时 helper。保留旧 wire 参数校验只用于派发前明确拒绝，不保留旧操作实现。
+- Harness 暂只披露 tabs/page/screenshot 和 navigate，旧 snapshot/元素操作拒绝且不发送 IPC；原本依赖快照的测试语义移至待恢复能力，权限/撤销/原生派发 drain 单测改用仍有效的页面读取及导航验证同一边界。原真实交互 smoke 不降级、不删除。
+- Mac 定向 Native Host / IPC / shell staging 27/27，Server Chujie authority / Pi approval 27/27，Server typecheck 退出 0；日志 `.test-artifact/chujie-audit/retirement-{native,server,typecheck}.log`。
+- 实际执行 `pnpm smoke:browser-host:electron --profile-login-only` 失败（`browser-session-login.smoke.cjs:34` 旧 snapshot viewport 不可用，未到登录动作）。日志 `retirement-profile.log`。这证明现有真实任务验收尚未满足，不能据此宣称新版本的登录态已验证。历史 smoke 原样保留；完整 `pnpm check` 和产品验收留待替代能力恢复，禁止合并该中间态。
