@@ -13,6 +13,7 @@ app.commandLine.appendSwitch('site-per-process');
 let host,win,server;
 app.whenReady().then(async()=>{try{
  server=createServer((req,res)=>{res.setHeader('Content-Type','text/html');if(req.url==='/slow'){setTimeout(()=>{if(!res.destroyed){res.setHeader('Content-Type','image/png');res.end(Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+a0yQAAAAASUVORK5CYII=','base64'))}},7000);return}
+ if(req.url==='/fast'){res.end('<title>Superseding navigation</title><h1>New navigation receipt</h1>');return;}
  if(req.url==='/frame'){res.end('<h2>Same frame receipt</h2>');return}
  if(req.url==='/cross'){res.end('<h2>Cross site receipt</h2>');return}
  res.end('<title>Native C01</title><body style="background:#c02040;color:white"><h1>Early content receipt</h1><input value="private-input-fixture"><textarea>private-textarea-fixture</textarea><input type="password" value="private-password-fixture"><div contenteditable="true">private-editable-fixture</div><div hidden>private-hidden-fixture</div><div id="shadow"></div><script>document.querySelector("#shadow").attachShadow({mode:"open"}).innerHTML="<button>Shadow receipt</button>"</script><iframe src="/frame"></iframe><iframe src="http://localhost:'+server.address().port+'/cross"></iframe><img src="/slow" width="1" height="1"></body>')});
@@ -44,6 +45,15 @@ app.whenReady().then(async()=>{try{
  assert.equal(wc.isLoading(),true);
  const shot=await host.observe(lease,'screenshot');console.log('screenshot',Date.now()-start,JSON.stringify({...shot,screenshot:shot.screenshot?{...shot.screenshot,data:shot.screenshot.data.length}:undefined}));assert.equal(shot.outcome,undefined);assert.ok(shot.screenshot.data.length>1000);const image=nativeImage.createFromBuffer(Buffer.from(shot.screenshot.data,'base64'));const {width,height}=image.getSize();const pixels=image.toBitmap(),offset=(Math.floor(height*.9)*width+Math.floor(width*.9))*4;console.log('pixel',Array.from(pixels.subarray(offset,offset+4)));assert.ok(pixels[offset+2]>120&&pixels[offset+1]<100);assert.equal(view.getVisible(),false);assert.equal(win.isFocused(),false);assert.equal(wc.debugger.isAttached(),false);
  if(wc.isLoading())await new Promise(r=>wc.once('did-finish-load',r));console.log('full load',Date.now()-start);
+ // A second explicit navigation should not wait for the old resource.
+ const old=await host.interact(lease,{kind:'navigate',url:'http://127.0.0.1:'+server.address().port+'/?slow=2'});
+ assert.equal(old.outcome,'dispatched');
+ assert.equal(old.loading,true);
+ const supersedingStart=Date.now();
+ const next=await host.interact(lease,{kind:'navigate',url:'http://127.0.0.1:'+server.address().port+'/fast'});
+ assert.equal(next.outcome,'dispatched',JSON.stringify(next));
+ assert.match((await host.observe(lease,'snapshot')).text,/New navigation receipt/);
+ console.log('superseding navigation',Date.now()-supersedingStart,JSON.stringify(next));
  const interrupted=host.observe(lease,'snapshot');
  const rejected=assert.rejects(interrupted,/target changed|human control/);
  assert.equal(wc.debugger.isAttached(),true);

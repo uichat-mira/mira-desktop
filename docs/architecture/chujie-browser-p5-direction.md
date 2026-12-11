@@ -164,3 +164,11 @@ Codex Desktop 已安装版本 26.1204.51411，@oai/browser-desktop 0.1.1；其�
   MIRA_BROWSER_TEST_APPKIT_ADDON="$PWD/.test-artifact/chujie-audit/c02-appkit-input.node" pnpm smoke:browser-host:electron --native-interact-only
   ```
 - 本轮不引入 Puppeteer/Playwright 新依赖，保留原生 CDP 单 Tab 事务。测试日志 `.test-artifact/chujie-audit/c02-{unit-final,server,typecheck,native-smoke-final,interact,login,full-smoke,host,host-gpu}.log`。真实模型联合任务、完整 pnpm check、Windows、实际包装及显示后隐藏截图待验收；不合并 dev。
+
+### C03 第一切片：原生截图收口与调用减法（2026-12-11，督工分支）
+
+- 截图遗留已修复：先开启仅覆盖当前事务的 Chromium Page.startScreencast（1×1、最低质量，不消费视频帧），仍只通过 Page.captureScreenshot 取得 JPEG，finally 停止 screencast，事务释放 debugger。无备用截图实现、无永久活跃 Tab、无窗口可见性改写。隔离矩阵证明 capturePage、fromSurface=false、后台节流、等待 screencast 帧均不能覆盖全部状态；短期捕获会话内单一 screenshot 在从未呈现、已呈现、隐藏后两次变色分别耗时 89/28/24/19ms。历史 BrowserHost smoke 现在通过，新增绿/蓝像素断言和 debugger 释放断言排除旧缓存画面。
+- 导航：主文档 DOM ready 后允许明确的新导航取代旧慢资源加载；此前尚未就绪且 raw navigation 未结束的操作仍保护交接。真实 Electron fixture 新导航 15ms 返回并读取新文档 receipt，前次慢资源仍未完成。元素引用先判断是否失效，再判断当前页可用性；不要求模型等待已经无效的 ref。
+- IPC：已确认尚未派发的无效 live Tab、不可创建后台 Tab、并发容量拒绝返回 rejected + 具体 reason，不再被 Server 当作 uncertain；真正失联、未知派发效果和交接边界不改。未增加新的治理层、重试器、审批或恢复逻辑。
+- 测试证据：本轮 pnpm check 退出 0（最终小范围修正前）；Native Host/IPC/staging 29/29、Server Chujie/Pi approval 27/27。Mac 已锁屏（CGSSessionScreenIsLocked=Yes），全量 Electron smoke 前台 AppKit 基线及未带 addon 的前台出帧失败；显式呈现测试窗口并等待实际 renderer 帧仍失败，保留严格断言，不能宣称全量 smoke 通过。后台原生观察、隐藏截图、慢资源导航以及最终 --interact-only / --profile-login-only 均通过。登录测试订阅真实 did-finish-load，不将 click 派发当作新页面已就绪；仍验证真实 cookie、重启、跨 Tab 与账号隔离。
+- 待完成：解锁后的前台物理输入复验及 Windows；C03 剩余后台 popup、超时层次和实际模型效率；通用 uncertain 限制仍需独立产品决策，不擅改 Durable。真实模型和实际包装未验收。日志 .test-artifact/chujie-audit/c03-{scoped-shot,host,navigation,unit,check,server,interact-final,login-final,native-action,full-final}.log。不得合并 dev。

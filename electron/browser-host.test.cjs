@@ -900,6 +900,12 @@ test("navigation returns on DOM readiness and observation does not wait for a sl
     assert.equal(result.loading,true);
     contents.executeJavaScriptInIsolatedWorld=async()=>({selection:"early text"});
     assert.equal((await host.observe(lease,"page")).selection,"early text");
+    const oldFinish=finish;
+    const next=host.interact(lease,{kind:"navigate",url:"https://example.com/next"});
+    contents.emit("dom-ready");
+    assert.equal((await next).url,"https://example.com/next");
+    assert.equal(contents.loading,true);
+    oldFinish();
     finish();
   } finally {host.dispose();}
 });

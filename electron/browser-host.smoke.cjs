@@ -151,7 +151,7 @@ async function run() {
     assert.equal(await host.isCurrentElementRef(reservation.lease, button.ref), true);
     assert.equal(await view.webContents.executeJavaScript("typeof globalThis.__miraChujieObserveRefs"), "undefined");
 
-    const verifyScreenshot = async () => {
+    const verifyScreenshot = async (color = "red") => {
       const result = await host.observe(reservation.lease, "screenshot");
       assert.ok(result.screenshot,JSON.stringify(result));
       const bytes = Buffer.from(result.screenshot.data, "base64");
@@ -165,7 +165,10 @@ async function run() {
       // Chromium's native bitmap is BGRA. The bottom-right fixture region is
       // solid red; nonempty but blank/black captures must fail this check.
       const offset = (Math.floor(height * 0.9) * width + Math.floor(width * 0.9)) * 4;
-      assert.ok(bitmap[offset + 2] > 120 && bitmap[offset + 1] < 100, "screenshot must include fixture background");
+      const channel = {red:2,green:1,blue:0}[color];
+      assert.ok(bitmap[offset+channel] > 120 && [0,1,2].filter(i=>i!==channel).every(i=>bitmap[offset+i]<100),
+        "screenshot must include current "+color+" fixture background: "+Array.from(bitmap.subarray(offset,offset+4)));
+      assert.equal(view.webContents.debugger.isAttached(),false);
     };
     nativeWindow.showInactive();
     await new Promise(resolve => setTimeout(resolve, 300));
@@ -178,8 +181,11 @@ async function run() {
     const hidden = await host.observe(reservation.lease, "snapshot");
     assert.match(hidden.text, /Observe fixture/);
     assert.equal(await host.isCurrentElementRef(reservation.lease, button.ref), false);
-    console.log("Observe screenshot: hidden");
-    await verifyScreenshot();
+    console.log("Observe screenshot: hidden, updated green then blue");
+    await view.webContents.executeJavaScript("document.body.style.background='#20b040'");
+    await verifyScreenshot("green");
+    await view.webContents.executeJavaScript("document.body.style.background='#2040d0'");
+    await verifyScreenshot("blue");
     assert.equal(view.getVisible(), false);
 
     assert.equal(

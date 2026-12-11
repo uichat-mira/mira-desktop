@@ -107,7 +107,7 @@ function attachBrowserObservationIpc({ child, ipcMain, host, getMainWindow }) {
       }) };
     }
     if (request.mode === "open") {
-      if (current.openable !== true || !host.canNavigate(request.action.url)) throw new Error("Background tab cannot open");
+      if (current.openable !== true || !host.canNavigate(request.action.url)) return {outcome:"rejected",reason:"background_tab_unavailable"};
       const created = await query(window,request,signal,true);
       assertCurrent();
       const id = created.createdTabId;
@@ -141,7 +141,10 @@ function attachBrowserObservationIpc({ child, ipcMain, host, getMainWindow }) {
     }
     const target = current.tabs.find(tab => tab.id === (request.tabId ?? current.activeTabId));
     if (!target || target.status !== "live" || host.getActiveOwner() !== request.profileId ||
-        !host.hasLease(target.lease)) throw new Error("Select a live Browser tab; checkpoints require manual restore");
+        !host.hasLease(target.lease)) {
+      if(request.mode==="act")return {outcome:"rejected",reason:"live_tab_required"};
+      throw new Error("Select a live Browser tab; checkpoints require manual restore");
+    }
     const control = host.getState(target.lease);
     if (control.control !== "ai" || control.controlRevision > controlAtRequest) {
       return {tabId:target.id,outcome:"rejected",reason:control.control==="ai"?"control_changed":"human_control",control:control.control};
@@ -184,7 +187,7 @@ function attachBrowserObservationIpc({ child, ipcMain, host, getMainWindow }) {
     }
     if (!validRequest(m) || pending.has(m.requestId)) return;
     if (pending.size >= 4) {
-      send({ channel: CHANNEL, type: "result", requestId: m.requestId, ok: false }); return;
+      send({ channel: CHANNEL, type: "result", requestId: m.requestId, ok: true, result:{outcome:"rejected",reason:"browser_busy"} }); return;
     }
     const controller = new AbortController();
     pending.set(m.requestId, controller);

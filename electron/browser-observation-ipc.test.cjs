@@ -106,7 +106,7 @@ test("action is dispatched only to an explicitly scoped live Tab, never a foreig
   f.request("act",{tabId:"checkpoint:1",action}); await tick();
   f.request("act",{tabId:"surface-occurrence:1",threadId:"thread-b",action}); await tick();
   assert.equal(f.actionCalls.length,0);
-  assert.equal(f.sent[0].ok,false); assert.equal(f.sent[1].ok,false);
+  assert.equal(f.sent[0].ok,true); assert.deepEqual(f.sent[0].result,{outcome:"rejected",reason:"live_tab_required"}); assert.equal(f.sent[1].ok,false);
   f.request("act",{tabId:"surface-occurrence:1",action}); await tick();
   assert.equal(f.sent[2].ok,true);
   assert.equal(f.actionCalls[0].lease,"mira-browser:owned");
@@ -118,7 +118,8 @@ test("action is dispatched only to an explicitly scoped live Tab, never a foreig
 test("new background tab is created only in the requested authorized Thread and never exposes its lease",async t=>{
   const f=fixture();t.after(()=>f.bridge.dispose());
   f.request("open",{action:{kind:"navigate",url:"file:///blocked"}});await tick();
-  assert.equal(f.sent[0].ok,false);
+  assert.equal(f.sent[0].ok,true);
+  assert.deepEqual(f.sent[0].result,{outcome:"rejected",reason:"background_tab_unavailable"});
   assert.equal(f.queried.some(q=>q.createTab),false);
   f.request("open",{threadId:"thread-b",action:{kind:"navigate",url:"https://example.com/"}});await tick();
   assert.equal(f.sent[1].ok,false);
@@ -145,4 +146,16 @@ test("human control redacts page data, rejects observe/action and drops pre-hand
  f.setControl("human");f.setControl("ai");
  f.respond(f.queried.at(-1));await tick();
  assert.equal(f.sent[3].result.reason,"control_changed");assert.equal(f.actionCalls.length,0);
+});
+
+test("capacity rejection is known before native dispatch",async t=>{
+ const f=fixture();t.after(()=>f.bridge.dispose());
+ f.setAutoReply(false);
+ const action={kind:"navigate",url:"https://example.com/"};
+ for(let i=0;i<4;i++)f.request("act",{tabId:"surface-occurrence:1",action});
+ f.request("act",{tabId:"surface-occurrence:1",action});
+ assert.equal(f.queried.length,4);
+ assert.equal(f.actionCalls.length,0);
+ assert.equal(f.sent[0].ok,true);
+ assert.deepEqual(f.sent[0].result,{outcome:"rejected",reason:"browser_busy"});
 });

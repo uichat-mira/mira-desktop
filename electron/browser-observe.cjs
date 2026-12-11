@@ -222,7 +222,15 @@ async function snapshotContents(record, signal) {
 async function captureContents(record, signal) {
   if (!record.bounds || record.bounds.width <= 0 || record.bounds.height <= 0) throw new Error("Browser has no live viewport");
   return withNativeSession(record,signal,async call => {
-    const {data} = await call("Page.captureScreenshot",{format:"jpeg",quality:75,fromSurface:true});
+    // A scoped Chromium capture session keeps the compositor active even
+    // after a presented View is hidden. No streamed frame is consumed.
+    await call("Page.startScreencast",{format:"jpeg",quality:1,maxWidth:1,maxHeight:1,everyNthFrame:1});
+    let data;
+    try {
+      ({data}=await call("Page.captureScreenshot",{format:"jpeg",quality:75,fromSurface:true}));
+    } finally {
+      await call("Page.stopScreencast");
+    }
     const encoded = Buffer.from(data,"base64");
     const image = require("electron").nativeImage.createFromBuffer(encoded);
     if (image.isEmpty()) throw new Error("Browser screenshot unavailable");

@@ -37,7 +37,19 @@ async function run(){
       assert.match(initial.text,/Not authenticated/);
       const ref=initial.elements.find(e=>e.name==="Start disposable test session")?.ref;
       assert.ok(ref,"login link must come from snapshot");
-      assert.equal((await host.interact(a.lease,{kind:"click",ref})).outcome,"dispatched");
+      // Native click acknowledgement is not a navigation completion receipt.
+      // Subscribe before dispatch; the expected real HTTP redirect must occur.
+      const wc=a.view.webContents;
+      let timer, listener;
+      const navigated=new Promise((resolve,reject)=>{
+        listener=()=>{clearTimeout(timer);wc.removeListener("did-finish-load",listener);resolve();};
+        timer=setTimeout(()=>{wc.removeListener("did-finish-load",listener);reject(new Error("Login link did not complete navigation"));},5000);
+        wc.on("did-finish-load",listener);
+      });
+      try {
+        const [result]=await Promise.all([host.interact(a.lease,{kind:"click",ref}),navigated]);
+        assert.equal(result.outcome,"dispatched",JSON.stringify(result));
+      } finally {clearTimeout(timer);wc.removeListener("did-finish-load",listener);}
       assert.match((await snapshot(a.lease)).text,/Authenticated test session/);
       await a.view.webContents.session.cookies.flushStore();
       a.view.webContents.session.flushStorageData();

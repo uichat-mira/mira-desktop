@@ -703,8 +703,11 @@ function createDesktopBrowserHost({
     const target = action.kind === "scroll" ? null : snapshot?.refs.get(action.ref);
     if (!snapshot || (action.kind === "scroll" ? snapshot.id !== action.snapshotId : !target))
       return {outcome:"rejected",reason:"stale_snapshot"};
-    if (!pointerIsolated(record) || record.closeDebugger) return {outcome:"rejected",reason:"target_busy_or_unavailable"};
     const contents = record.view.webContents;
+    if (!pointerIsolated(record) || record.closeDebugger ||
+        !parseBrowserUrl(contents.getURL(),getApplicationUrl()) || record.error ||
+        (!record.documentReady && (record.nativeMutation || contents.isLoading())))
+      return {outcome:"rejected",reason:"target_busy_or_unavailable"};
     record.interacting = true;
     invalidateObservation(record);
     const revision = record.navigationRevision;
@@ -749,16 +752,13 @@ function createDesktopBrowserHost({
     const record = requireRecord(lease);
     const contents = record.view.webContents;
     if (record.control !== "ai") return {outcome:"rejected",reason:"human_control",control:record.control};
-    if (signal?.aborted || record.interacting || record.crashed || record.closeDebugger ||
-        (!record.documentReady && (record.nativeMutation || contents.isLoading()))) {
+    if (signal?.aborted || record.interacting || record.crashed || record.closeDebugger) {
       return {outcome:"rejected",reason:"target_busy_or_unavailable"};
     }
-    if (action.kind !== "navigate") {
-      if (!parseBrowserUrl(contents.getURL(),getApplicationUrl()) || record.error)
-        return {outcome:"rejected",reason:"target_busy_or_unavailable"};
-      return interactElement(lease,record,action,signal);
-    }
-    if (record.nativeMutation || contents.isLoading()) return {outcome:"rejected",reason:"target_busy_or_unavailable"};
+    if (action.kind !== "navigate") return interactElement(lease,record,action,signal);
+    // An explicit new navigation supersedes an old load in Chromium. Do not
+    // wait for unrelated resources after DOM readiness.
+    if (!record.documentReady && record.nativeMutation) return {outcome:"rejected",reason:"target_busy_or_unavailable"};
     if (!parseBrowserUrl(action.url,getApplicationUrl())) return {outcome:"rejected",reason:"navigation_blocked"};
     record.interacting = true;
     let finishAction;

@@ -45,9 +45,21 @@ async function run(){
       return result;
     };
     host.present(lease,{x:0,y:0,width:1024,height:768},win.contentView);
+    // Foreground coverage requires a presented window even without the
+    // optional AppKit event injector. Wait for actual renderer frames.
+    win.showInactive();
+    assert.equal(win.isVisible(),true);
+    let frameTimer;
+    try {
+      await Promise.race([
+        wc.executeJavaScript("new Promise(r=>requestAnimationFrame(()=>requestAnimationFrame(r)))"),
+        new Promise((_,reject)=>{frameTimer=setTimeout(()=>reject(new Error("Presented View has not rendered")),3000);}),
+      ]);
+    } finally {clearTimeout(frameTimer);}
     if(appkit){
-      win.showInactive();await wait(150);
-      appkit.dispatch(title,50,50);await wait(100);assert.equal(await count(),1);
+      const hit=appkit.dispatch(title,50,50);
+      await wait(150);
+      assert.equal(await count(),1,"AppKit baseline hit "+hit);
     }
     await host.setControl(lease,"ai");
     assert.equal(win.contentView.children.length,2); // browser and native shield
