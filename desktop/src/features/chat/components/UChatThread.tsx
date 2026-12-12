@@ -1,7 +1,7 @@
 import { isToolApprovalThreshold, type ToolApprovalThreshold } from "@ui-chat-mira/core/tool-risk";
 "use client";
 
-import React, { useEffect, useMemo, useRef, useState } from "react";
+import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { useRoleModelConfigs } from "@/app/providers/RoleModelConfigProvider";
 import {
@@ -76,13 +76,11 @@ export default function UChatThread() {
   const { t } = useTranslation();
   const runtime = useChatRuntime();
   const activeThreadId = useChatRuntimeSelector((state) => state.activeThreadId);
-  const threads = useChatRuntimeSelector((state) => state.threads);
+  const activeThread = useChatRuntimeSelector(state => state.threads.find(thread => thread.id === state.activeThreadId) ?? null);
   const composer = useChatRuntimeSelector((state) => state.composer);
   const currentThreadRunStatus = useChatRuntimeSelector((state) => getThreadRunStatus(state, state.activeThreadId));
   const threadStatus = useChatRuntimeSelector((state) => state.threadStatus);
   const capabilities = useChatRuntimeSelector((state) => state.capabilities);
-  const activeThread =
-    threads.find((thread) => thread.id === activeThreadId) ?? null;
   const messages = activeThread?.messages ?? [];
   const navigation = useTrajectoryNavigation();
   const intent = navigation?.focus;
@@ -516,6 +514,12 @@ export default function UChatThread() {
       message.error(`${t("chat.thread.media.imageFailed")}: ${detail}`);
     }
   };
+  const regenerateMessage = useCallback((messageId: string) =>
+    savingStrength.current.has(activeThreadId) ? undefined : runtime.regenerate(messageId),
+    [runtime, activeThreadId]);
+  const editMessage = useCallback<NonNullable<React.ComponentProps<typeof UChatThreadView>["onEditUserMessage"]>>(
+    (messageId, text, parts) => savingStrength.current.has(activeThreadId) ? undefined : runtime.editUserMessage(messageId, text, parts),
+    [runtime, activeThreadId]);
   const showImageAction = shouldShowRoleImageAction({
     roleId: activeRoleId,
     knowledgeBaseId: null,
@@ -572,8 +576,8 @@ export default function UChatThread() {
               : runtime.send();
           }}
           onCancelSend={() => runtime.cancelSend(activeThreadId)}
-          onRegenerate={historicalKnowledgeThread || strengthSaving || isRunning ? undefined : (messageId) => savingStrength.current.has(activeThreadId) ? undefined : runtime.regenerate(messageId)}
-          onEditUserMessage={historicalKnowledgeThread || strengthSaving || isRunning ? undefined : (messageId, text, parts) => savingStrength.current.has(activeThreadId) ? undefined : runtime.editUserMessage(messageId, text, parts)}
+          onRegenerate={historicalKnowledgeThread || strengthSaving || isRunning ? undefined : regenerateMessage}
+          onEditUserMessage={historicalKnowledgeThread || strengthSaving || isRunning ? undefined : editMessage}
           onComposerAction={handleComposerAction}
           threadContextTags={threadContextTags}
           onRemoveThreadContextTag={handleRemoveThreadContextTag}

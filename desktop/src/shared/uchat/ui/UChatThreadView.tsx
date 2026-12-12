@@ -165,6 +165,8 @@ const widthClassMap = {
   wide: "max-w-[min(100%,46rem)] xl:max-w-[min(100%,52rem)]",
 } as const;
 
+const emptyMessagePresentation: ChatMessagePresentationHints = {};
+
 const resolveBubbleWidthClassName = (
   width: ChatMessagePresentationHints["assistantMaxWidth"] | undefined,
 ) => widthClassMap[width ?? "regular"];
@@ -426,13 +428,30 @@ export function UChatThreadView({
     draftText: string;
     originalText: string;
   } | null>(null);
-  const messagePresentation = capabilities.messagePresentation ?? {};
+  const messagePresentation = capabilities.messagePresentation ?? emptyMessagePresentation;
+  const openProgressDetail = useCallback((detail: UChatExecutionProgressDetail) => {
+    setSelectedRagSourceDetail(null);
+    setSelectedRagProgressDetail(detail);
+  }, []);
+  const openSourceDetail = useCallback((detail: UChatExecutionSourceDetail) => {
+    setSelectedRagProgressDetail(null);
+    setSelectedRagSourceDetail(detail);
+  }, []);
+  const requestEditUserMessage = useCallback((id: string, text: string) => {
+    setEditingUserMessage({ id, draftText: text, originalText: text });
+  }, []);
+  const updateEditUserMessage = useCallback((id: string, text: string) => {
+    setEditingUserMessage(current => current?.id === id ? { ...current, draftText: text } : current);
+  }, []);
+  const resetEditUserMessage = useCallback((id: string) => {
+    setEditingUserMessage(current => current?.id === id ? { ...current, draftText: current.originalText } : current);
+  }, []);
+  const cancelEditUserMessage = useCallback(() => setEditingUserMessage(null), []);
   const scrollViewportRef = useRef<HTMLDivElement | null>(null);
   const contentColumnRef = useRef<HTMLDivElement | null>(null);
   const disclosureChoices = useRef(new Map<string, boolean>());
   const scrollFrameRef = useRef<number | null>(null);
   const shouldStickToBottomRef = useRef(true);
-  const isRunningRef = useRef(isRunning);
   const agentSubmission = resolveUChatAgentSubmission({
     controller: agent,
     isSendDisabled,
@@ -503,10 +522,6 @@ export function UChatThreadView({
     observer.observe(column);
     return () => observer.disconnect();
   }, [activeThreadId, scrollToBottom]);
-
-  useEffect(() => {
-    isRunningRef.current = isRunning;
-  }, [isRunning]);
 
   useEffect(() => {
     setSelectedRagProgressDetail(null);
@@ -585,76 +600,39 @@ export function UChatThreadView({
                         <UChatThreadLoadingSkeleton />
                       ) : null}
 
-                      {messages.map((message, messageIndex) => (
-                        <ProcessDisclosureScope.Provider
-                          key={resolveMessagePresentationKey(message, messageIndex)}
-                          value={{key: JSON.stringify([message.threadId, (message.metadata?.agent as {runId?: string} | undefined)?.runId ?? message.id]), choices: disclosureChoices.current}}>
-                        <UChatMessageRow
-                          key={resolveMessagePresentationKey(
-                            message,
-                            messageIndex,
-                          )}
-                          presentationKey={resolveMessagePresentationKey(
-                            message,
-                            messageIndex,
-                          )}
-                          message={message}
-                          focus={focus?.threadId===activeThreadId && focus.messageId===message.id?focus:undefined}
-                          isRunning={isRunning}
-                          isActiveRunMessage={isRunning && messageIndex === messages.length - 1}
-                          assistantAvatarSrc={assistantAvatarSrc}
-                          assistantDisplayName={assistantDisplayName}
-                          assistantTypingLabel={assistantTypingLabel}
-                          agent={agent}
-                          editingUserMessage={editingUserMessage}
-                          messagePresentation={messagePresentation}
-                          resolveAttachmentSource={resolveAttachmentSource}
-                          onRequestScrollToBottom={requestScrollToBottom}
-                          slots={slots}
-                          onPreviewImage={setImagePreview}
-                          onOpenProgressDetail={(detail) => {
-                            setSelectedRagSourceDetail(null);
-                            setSelectedRagProgressDetail(detail);
-                          }}
-                          onOpenSourceDetail={(detail) => {
-                            setSelectedRagProgressDetail(null);
-                            setSelectedRagSourceDetail(detail);
-                          }}
-                          onRegenerate={onRegenerate}
-                          onEditUserMessage={onEditUserMessage}
-                          onRequestEditUserMessage={(messageId, text) => {
-                            setEditingUserMessage({
-                              id: messageId,
-                              draftText: text,
-                              originalText: text,
-                            });
-                          }}
-                          onUpdateEditUserMessage={(messageId, text) => {
-                            setEditingUserMessage((current) =>
-                              current?.id === messageId
-                                ? {
-                                    ...current,
-                                    draftText: text,
-                                  }
-                                : current,
-                            );
-                          }}
-                          onResetEditUserMessage={(messageId) => {
-                            setEditingUserMessage((current) =>
-                              current?.id === messageId
-                                ? {
-                                    ...current,
-                                    draftText: current.originalText,
-                                  }
-                                : current,
-                            );
-                          }}
-                          onCancelEditUserMessage={() =>
-                            setEditingUserMessage(null)
-                          }
-                        />
-                        </ProcessDisclosureScope.Provider>
-                      ))}
+                      {messages.map((message, messageIndex) => {
+                        const presentationKey = resolveMessagePresentationKey(message, messageIndex);
+                        const isActiveRunMessage = isRunning && messageIndex === messages.length - 1;
+                        const metadata = message.metadata?.agent as { status?: string } | undefined;
+                        return (
+                          <UChatScopedMessageRow
+                            key={presentationKey}
+                            presentationKey={presentationKey}
+                            disclosureChoices={disclosureChoices.current}
+                            message={message}
+                            focus={focus?.threadId === activeThreadId && focus.messageId === message.id ? focus : undefined}
+                            isActiveRunMessage={isActiveRunMessage}
+                            assistantAvatarSrc={assistantAvatarSrc}
+                            assistantDisplayName={assistantDisplayName}
+                            assistantTypingLabel={assistantTypingLabel}
+                            agent={isActiveRunMessage || metadata?.status === "waiting_approval" ? agent : undefined}
+                            editingUserMessage={editingUserMessage?.id === message.id ? editingUserMessage : null}
+                            messagePresentation={messagePresentation}
+                            resolveAttachmentSource={resolveAttachmentSource}
+                            onRequestScrollToBottom={requestScrollToBottom}
+                            slots={slots}
+                            onPreviewImage={setImagePreview}
+                            onOpenProgressDetail={openProgressDetail}
+                            onOpenSourceDetail={openSourceDetail}
+                            onRegenerate={onRegenerate}
+                            onEditUserMessage={onEditUserMessage}
+                            onRequestEditUserMessage={requestEditUserMessage}
+                            onUpdateEditUserMessage={updateEditUserMessage}
+                            onResetEditUserMessage={resetEditUserMessage}
+                            onCancelEditUserMessage={cancelEditUserMessage}
+                          />
+                        );
+                      })}
                     </div>
                   </div>
                 </div>
@@ -825,13 +803,28 @@ export function UChatThreadView({
   );
 }
 
+// The store preserves untouched message references. Keep a stable disclosure
+// provider and shallow memo boundary around each row, not a custom comparator
+// that could ignore a new approval, edit or navigation callback.
+const UChatScopedMessageRow = React.memo(function UChatScopedMessageRow({
+  disclosureChoices, ...props
+}: React.ComponentProps<typeof UChatMessageRow> & { disclosureChoices: Map<string, boolean> }) {
+  const runId = (props.message.metadata?.agent as { runId?: string } | undefined)?.runId;
+  const scopeKey = JSON.stringify([props.message.threadId, runId ?? props.message.id]);
+  const scope = useMemo(() => ({ key: scopeKey, choices: disclosureChoices }), [scopeKey, disclosureChoices]);
+  return (
+    <ProcessDisclosureScope.Provider value={scope}>
+      <UChatMessageRow {...props} />
+    </ProcessDisclosureScope.Provider>
+  );
+});
+
 // UChatMessageRow renders either a user or assistant message row from the
 // canonical message model.
 function UChatMessageRow({
   presentationKey,
   message,
   focus,
-  isRunning,
   isActiveRunMessage,
   assistantAvatarSrc,
   assistantDisplayName,
@@ -855,7 +848,6 @@ function UChatMessageRow({
   presentationKey: string;
   message: ChatMessage;
   focus?: UChatMessageFocus;
-  isRunning: boolean;
   isActiveRunMessage: boolean;
   assistantAvatarSrc?: string | null;
   assistantDisplayName?: string;
@@ -1062,7 +1054,7 @@ function UChatMessageRow({
             onOpenDetail={onOpenProgressDetail}
           />}
           <UChatAssistantBubbleShell>
-            {textAndMediaParts.length === 0 && isRunning && !durablePresentation.hasActivity && !hasDurableOutcome && !activeGeneration ? (
+            {textAndMediaParts.length === 0 && isActiveRunMessage && !durablePresentation.hasActivity && !hasDurableOutcome && !activeGeneration ? (
               <div className="inline-flex items-center gap-2 text-sm text-text-secondary">
                 <span
                   className="inline-flex items-center gap-1"

@@ -1157,3 +1157,38 @@ test("disclosure choices survive thread remount and stay scoped to native run", 
   expect(child()).toHaveAttribute("aria-expanded","true");
   expect(screen.getByText("Read file")).toBeVisible();
 });
+
+test("unchanged history avoids repeated row work during live output, without freezing new callbacks or approvals", async () => {
+  const history = baseAssistantMessage({id:"history",parts:[{type:"text",text:"Stable historical answer."}]});
+  const pending = baseAssistantMessage({id:"pending",parentId:"user-pending",parts:[{type:"text",text:"Approval request."}],
+    metadata:{agent:{runtime:"durable",runId:"pending-run",status:"waiting_approval",pendingApproval:{id:"approval-id",toolId:"edit"}}}});
+  const current = baseAssistantMessage({id:"current",parentId:"user-current",status:"streaming",parts:[{type:"text",text:"Live text."}]});
+  const Extension = vi.fn(({message}:UChatMessageExtensionProps)=><span data-testid={"extension-"+message.id}/>);
+  const slots = {MessageExtensions:Extension};
+  const noop=()=>{};
+  const identity=(value:string)=>value;
+  const capabilities={composerActions:[],messagePresentation:{}};
+  const approve=vi.fn();
+  const nextApprove=vi.fn();
+  const view=(live:ChatMessage, draft:string, onApprove=approve, onRegenerate?: (id:string)=>void)=>
+    <UChatThreadView activeThreadId="thread-1" title="Thread" messages={[history,pending,live]}
+      composer={{text:draft,attachments:[]}} runStatus={{type:"running"}} threadStatus="ready"
+      capabilities={capabilities} hasKnowledgeBase={false} placeholder="Type" isSendDisabled={false}
+      onComposerTextChange={noop} onComposerAttachmentsChange={noop} onSend={noop} onComposerAction={noop}
+      threadContextTags={[]} resolveAttachmentSource={identity} slots={slots}
+      agent={{enabled:true,running:true,onApprove}} onRegenerate={onRegenerate}/>;
+  const {rerender}=render(view(current,""));
+  const node=screen.getByText("Stable historical answer.");
+  Extension.mockClear();
+  rerender(view({...current,parts:[{type:"text",text:"Live text. More."}]},"typed",nextApprove));
+  expect(Extension.mock.calls.some(([props])=>props.message.id===history.id)).toBe(false);
+  expect(screen.getByText("Stable historical answer.")).toBe(node);
+  expect(screen.getByText("Live text. More.")).toBeVisible();
+  fireEvent.click(screen.getByRole("button",{name:i18n.t("common.actions.approve")}));
+  await waitFor(()=>expect(nextApprove).toHaveBeenCalledWith("pending-run","approval-id"));
+  expect(approve).not.toHaveBeenCalled();
+  const regenerate=vi.fn();
+  rerender(view(current,"",nextApprove,regenerate));
+  fireEvent.click(screen.getByRole("button",{name:i18n.t("chat.thread.actions.regenerate")}));
+  expect(regenerate).toHaveBeenCalledWith(history.id);
+});

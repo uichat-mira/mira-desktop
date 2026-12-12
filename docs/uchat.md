@@ -162,6 +162,14 @@ R01 回归证据（2026-12-12，Mac）：真实 Streamdown DOM 新增回归验�
 - Mac 工程验证：聊天/UChat/Trajectory/Markdown 回归 45 文件 311 项通过；独立 Chrome 158.0.8127.108 使用真实 UChatThreadView 与项目 CSS，过程高度 636px 收缩至 0、展开过程实测中间高度约 342px；贴底距离 0，历史正文锚点折叠前后均 120px，快速反向操作、减少动态效果、线程切换恢复及原生 inert 通过。最终 inert 修订后四个针对性测试文件 48 项通过，root pnpm check exit 0。浏览器实验使用本机隔离 Vite 与测试消息，不接入真实模型/业务线程；日志和独立实验脚本在 .test-artifact/uchat-presentation/r03-*。
 - 尚待 R04 性能检查及 R05 真实 Electron/模型联合验收。Chrome 独立布局实验不代替桌面端现场验收。
 
+### UChat 表达层专项 · R04（渲染更新边界与代码卫生）
+
+- 以 store 保留的未变更 message 引用为基础，消息行采用 React 浅比较 memo 边界，稳定其 disclosure provider 与 UI 回调；编辑状态只传对应行，运行提示只传当前活动行，审批 controller 仍传等待审批的消息。不使用忽略回调、权限或定位变化的自定义比较器。
+- 桌面线程组件订阅当前线程而非整个线程数组，后台线程消息更新不应使当前消息列表因该订阅而刷新。移除无消费者的运行状态 ref。保留原生 Markdown memo、实时文本及原生 ID 定位；不引入虚拟列表、不重建运行时、不调整编译目标。
+- Mac Chrome 158 独立测试：40 条已完成 Durable 历史消息，30 次实时增量，历史行函数执行 1200→0，当前行执行 30→30，MarkdownText 执行 30→30；同步更新耗时合计约 229.7→39.7ms，中位数 7.5→1.2ms（开发环境单次对照，不是端到端模型延迟或生产性能指标）。10 次草稿更新历史行执行 400→0。最终增量可见。此前历史 Markdown 已被 memo 保护，未替换库。
+- 45 文件 311 项回归通过；新增更新边界测试后 UChatThreadView 31 项通过（真实 DOM、当前审批回调、再生成回调、历史行不重渲染）；R03 浏览器折叠和滚动复验、root pnpm check 均通过。日志和独立实验脚本在 .test-artifact/uchat-presentation/r04-*。
+- 仍需 R05 真实 Electron/模型联合验收，尚未证明极长会话初次加载、媒体 context 更新或真实后台并发场景的全部性能。
+
 ### 持久化边界
 
 Backend Message 表没有 `parent_id`。桌面 hydration 时按返回数组顺序重建线性 parentId。
