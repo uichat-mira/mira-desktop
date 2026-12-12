@@ -1,3 +1,5 @@
+import type { ToolApprovalThreshold } from "@ui-chat-mira/core/tool-risk";
+import type { AgentExecutionStrength } from "./agentExecution";
 import { get, post, patch, del, ApiError } from "../lib/request";
 
 // 重新导出 ApiError 以便在其他模块中使用
@@ -21,6 +23,8 @@ export interface Thread {
   knowledgeBaseId: string | null;
   roleId: string | null;
   agentEnabled?: boolean | null;
+  agentExecutionStrength?: AgentExecutionStrength | null;
+  toolApprovalThreshold?: ToolApprovalThreshold | null;
   ttsEnabled?: boolean | null;
   imageEnabled?: boolean | null;
   contextSummary: string | null;
@@ -40,6 +44,7 @@ export interface Message {
   parts: Array<
     | {
         type: "text";
+        id?: string;
         text: string;
       }
     | {
@@ -77,6 +82,8 @@ export interface CreateThreadInput {
   knowledgeBaseId?: string | null;
   roleId?: string | null;
   agentEnabled?: boolean | null;
+  agentExecutionStrength?: AgentExecutionStrength | null;
+  toolApprovalThreshold?: ToolApprovalThreshold | null;
   contextSummary?: string | null;
   ttsEnabled?: boolean | null;
   imageEnabled?: boolean | null;
@@ -347,15 +354,15 @@ export async function getAgentRun(runId: string): Promise<AgentRun> {
   return get<AgentRun>(`/agent/runs/${runId}`, CHAT_REQUEST_CONFIG);
 }
 
-export async function approveAgentRun(runId: string): Promise<AgentRun> {
-  const run = await post<AgentRun>(`/agent/runs/${runId}/approve`, {}, CHAT_REQUEST_CONFIG);
+export async function approveAgentRun(runId: string, approvalId?: string): Promise<AgentRun> {
+  const run = await post<AgentRun>(`/agent/runs/${runId}/approve`, approvalId ? { approvalId } : {}, CHAT_REQUEST_CONFIG);
   notifyAgentRunUpdated(run);
   startAgentRunPolling(run);
   return run;
 }
 
-export async function rejectAgentRun(runId: string): Promise<AgentRun> {
-  return post<AgentRun>(`/agent/runs/${runId}/reject`, {}, CHAT_REQUEST_CONFIG);
+export async function rejectAgentRun(runId: string, approvalId?: string): Promise<AgentRun> {
+  return post<AgentRun>(`/agent/runs/${runId}/reject`, approvalId ? { approvalId } : {}, CHAT_REQUEST_CONFIG);
 }
 
 export async function cancelAgentRun(runId: string): Promise<AgentRun> {

@@ -1,11 +1,10 @@
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { getSqlite, resetDatabaseClients } from "@/db/index.js";
 import {
-  computerUseBindingSchema,
   microAppsRepository,
 } from "@/db/repositories/micro-apps.repository.js";
 import { createTimestampedTestArtifactPath } from "@/test-support/artifacts.js";
-import { microAppRuntime } from "../runtime.js";
+import { supportsMicroAppBinding, microAppRuntime } from "../runtime.js";
 
 describe("computer_use shared registry", () => {
   beforeEach(() => {
@@ -20,33 +19,14 @@ describe("computer_use shared registry", () => {
     delete process.env.DATABASE_URL;
   });
 
-  it("seeds computer_use and exposes a stable runtime definition", () => {
-    const seeded = microAppsRepository.getByType("computer_use");
-
-    expect(seeded).toMatchObject({
-      type: "computer_use",
-      runtimeKey: "computer_use",
-      supportedAccessPoints: ["desktop.computer_use_studio"],
-      enabled: true,
-    });
-    expect(seeded?.bindingSchema.fields).toEqual(
-      expect.arrayContaining([
-        expect.objectContaining({ key: "defaultStartUrl", type: "text" }),
-        expect.objectContaining({
-          key: "requireApprovalForExternalNavigation",
-          required: true,
-          type: "switch",
-        }),
-      ]),
-    );
-
-    const definition = microAppRuntime.getDefinition("computer_use");
-    expect(definition).toMatchObject({
-      type: "computer_use",
-      runtimeKey: "computer_use",
-      supportedAccessPoints: ["desktop.computer_use_studio"],
-    });
-    expect(seeded?.bindingSchema).toEqual(computerUseBindingSchema);
-    expect(definition?.bindingSchema).toEqual(computerUseBindingSchema);
+  it("does not seed or register retired computer_use; legacy records are not exposed", () => {
+    expect(microAppsRepository.list().map(app => app.type)).not.toContain("computer_use");
+    expect(microAppRuntime.getDefinition("computer_use")).toBeNull();
+    expect(supportsMicroAppBinding("desktop.computer_use_studio", "computer_use")).toBe(false);
+    getSqlite().prepare("INSERT INTO micro_app_definitions (id, type, name) VALUES (?, ?, ?)").run("retired-computer-use", "computer_use", "Computer Use");
+    microAppsRepository.initialize();
+    expect(microAppsRepository.list().map(app => app.type)).not.toContain("computer_use");
+    expect(microAppsRepository.getById("retired-computer-use")).toBeNull();
+    expect(getSqlite().prepare("SELECT id FROM micro_app_definitions WHERE id = ?").get("retired-computer-use")).toBeTruthy();
   });
 });

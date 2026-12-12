@@ -1,4 +1,4 @@
-import type { SandboxProfile, ToolDefinition } from "../../mcp/core/definitions.js";
+import type { SandboxProfile, ToolDefinition } from "../../tools/core/definitions.js";
 import type { HarnessTurnSource } from "../shared/types.js";
 
 export type HarnessExposureSource = HarnessTurnSource;
@@ -7,6 +7,8 @@ export interface HarnessExposurePolicyInput {
   source: HarnessExposureSource;
   editFacade?: import("../edit-facade.js").WorkspaceEditFacade;
   query?: string;
+  /** Server-owned native Agent admission; never a client request option. */
+  nativeAgent?: boolean;
   allowExternal?: boolean;
   allowedExternalToolIds?: string[];
   sandboxProfiles?: Partial<Record<SandboxProfile, boolean>>;

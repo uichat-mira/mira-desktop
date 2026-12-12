@@ -108,6 +108,7 @@ export const chatMessagesBodySchema = {
         additionalProperties: false,
       },
     },
+    clientRequestId: { type: "string", minLength: 1, maxLength: 128 },
     appendAtTail: {
       type: "object",
       required: ["expectedTailMessageId"],

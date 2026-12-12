@@ -347,6 +347,8 @@
 
 ## Drawer
 
+Drawer 的 portal 根节点声明 `data-native-surface-occluder`，用于 Native Surface 的遮挡协调（包含退场动画），不依赖 Browser 或 Workbench。
+
 用于从页面右侧滑出展示详情，适合表格行详情、运行记录复盘和保持当前列表上下文的查看场景。
 
 ### 使用建议
@@ -473,6 +475,7 @@
 - `autoFocus`：挂载后自动聚焦输入框
 - `ariaLabel`：没有可见 label 时的可访问名称
 - `onBlur`：输入框失去焦点时的回调
+- `min` / `max`：数字类型 TextInput 的可选原生范围属性；保留字符串编辑状态，不自动截断数值，业务层仍负责校验
 
 ### 色彩约束
 
@@ -544,6 +547,8 @@
 - 业务页若需要频繁复用，优先继续收敛到该组件，而不是复制 `textarea` 的 class
 
 ## Select
+
+- 工具栏内可省略可见 label，使用 ariaLabel 提供可访问名称；compact 保持与小按钮一致的 32px 高度。
 
 共享选择器，基于 Radix Select 原语封装。
 
@@ -688,6 +693,10 @@ message.destroy();
 - tabs 继续复用 `SegmentedTabs`，`TabCard` 负责统一头部承托与内容区壳层
 - 右上角辅助说明通过 `headerAside` 传入，保持弱信息层级
 
+## InternalConnectorWorkbenchLayout
+
+位于 app/Layouts；紧凑标题行最小高度 64px，返回按钮、品牌组及操作区垂直居中；品牌组内使用 20px 图标和 8px 间距，返回按钮与品牌组间距 16px；辅助标识与说明均可省略；提供时主标题与辅助标识同排，次行仅保留简短定位，不重复添加标题分隔线；内部连接器工作台统一复用 AppPageLayout（标题、全宽工作区、标准页边距）；需要页签时可选 NavigationCardTabs（受控页签、窄窗口折叠、键盘导航），无页签时直接渲染内容区及统一分隔线。可传入返回链接、图标、标题操作区、提示区、当前业务内容和浮层；业务数据、未保存确认、页签切换决策及各面板滚动由调用方负责。不在 Layout 内写连接器业务逻辑。
+
 ## NavigationCardTabs
 
 用于页面顶部的页签导航场景，适合少量入口之间的切换，强调标签本身的压边感和当前选中态。
@@ -706,8 +715,8 @@ message.destroy();
 ### 使用建议
 
 - 适合 2 到 5 个入口，不适合复杂表单或长内容
-- 只负责页签切换，不承担内容区和主 CTA
-- 组件本身只输出 tab strip，不再额外包 badge、内容壳或卡片外层
+- 默认只输出 tab strip，不额外包 badge、内容壳或卡片外层；不承担主 CTA。
+- 可选 ariaLabel、rootClassName、beforePanel、panel、panelClassName、triggerRef 供工作台组合。传入 panel 时由同一 Radix Tabs.Root 生成实际选中页签对应的 Tabs.Content，保持无障碍关联；切换决策由受控 onChange 负责。
 - tab 选中态优先通过顶部强调线、底边遮盖和轻阴影表达
 - 如果页面需要无背景的选中态，可传入 `activeTabStyle="plain"`；默认样式保持不变
 - 页面本身是工作台时继续优先用 `TabCard`；页面职责是“需要页签切换”时，用这个组件更合适
@@ -770,12 +779,12 @@ message.destroy();
 | --- | --- | --- |
 | `width` | `number \| string` | 弹窗宽度，支持像素或 CSS 尺寸值 |
 | `height` | `number \| string` | 显式固定高度；不传时按内容自适应 |
-| `maxHeight` | `number \| string` | 最大高度，默认限制在视口内 |
+| `maxHeight` | `number \| string` | 最大高度，默认及显式高度均受窗口安全区和弹窗边距约束 |
 
 ### 设计约束
 
 - 默认用于短任务，不承载过长整页内容
-- Header / Footer 固定，Body 滚动
+- Header / Footer 固定，Body 滚动；传入 title 时对话框以标题作为可访问名称。Portal 复用原生窗口 chrome 安全区，浮层显式 no-drag，避免窗口控件与弹窗交互冲突。
 - 主操作不超过一个
 - 默认优先内容自适应，仅在复杂表单或长内容场景下再显式传入 `height / maxHeight`
 - 涉及删除、清空、不可逆等二次确认，优先使用 `Modal.confirm(...)`
@@ -902,6 +911,8 @@ message.destroy();
 
 ## Table
 
+- 默认 heightMode 为 fill；fit 模式让短表按实际行数收高，长表仍受父容器高度限制并内部滚动。
+
 轻量表格容器，适合简单数据行展示。
 
 ### 当前能力
@@ -974,6 +985,7 @@ message.destroy();
 - 基于 Radix Dropdown Menu 原语封装
 - 支持 portal 渲染，避免被滚动容器、底部悬浮输入区和抽屉裁切
 - 支持点击外部关闭、Esc 关闭、键盘导航和子菜单
+- 支持可选受控 open / onOpenChange，供资源行右键等显式用户操作复用同一个菜单；默认仍为原非受控行为
 - 支持通过 `side` 指定弹出方向（默认 `bottom`，可设 `right` 等），适配侧边栏等竖直排列的触发器
 - 支持前导图标、尾部说明文本和选中勾选态
 - 支持 `selected` 常驻选中态（用于标记菜单项对应当前路由），与交互高亮态并存

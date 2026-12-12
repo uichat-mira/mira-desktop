@@ -19,8 +19,5 @@
   },
   "engines": {
     "node": ">=26.13.1"
-  },
-  "dependencies": {
-    "@kudoai/chatgpt.js": "^4.15.1"
   }
 }

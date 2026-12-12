@@ -1,4 +1,4 @@
-import type { SandboxProfile, ToolDefinition } from "../../mcp/core/definitions.js";
+import type { SandboxProfile, ToolDefinition } from "../../tools/core/definitions.js";
 import type { HarnessTurnSource } from "../shared/types.js";
 import type {
   CapabilityResolutionBudget,
@@ -57,6 +57,8 @@ export interface ResolveHarnessToolCandidatesForTurnInput {
   maxTools?: number;
   topK?: number;
   minScore?: number;
+  /** Server-owned native Agent admission; never a client request option. */
+  nativeAgent?: boolean;
   allowExternal?: boolean;
   allowedExternalToolIds?: string[];
   sandboxProfiles?: Partial<Record<SandboxProfile, boolean>>;

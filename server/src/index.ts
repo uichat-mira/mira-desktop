@@ -1,4 +1,10 @@
 import "@/bootstrap-env.js";
+import { resolveAppDataStorageRoot } from "@/utils/app-data-storage-root.js";
+import { AtlasHost, atlasDatabasePath } from "@/atlas/host.js";
+import { AtlasModelSettings } from "@/atlas/model-config.js";
+import { registerAtlasModelRoutes } from "@/atlas/model-routes.js";
+import { AtlasAdminService } from "@/atlas/admin-service.js";
+import { registerAtlasAdminRoutes } from "@/atlas/admin-routes.js";
 import Fastify from "fastify";
 import cors from "@fastify/cors";
 import multipart from "@fastify/multipart";
@@ -9,13 +15,10 @@ import swaggerUi from "@fastify/swagger-ui";
 import fs from "node:fs/promises";
 import path from "node:path";
 import fsSync from "node:fs";
-import {
-  type ComputerUseRuntimeState,
-} from "@/microapps/computer-use/index.js";
 import { ComputerUseRuntimeManager } from "@/microapps/computer-use/runtime/manager.js";
 import { BrowserSessionManager } from "@/microapps/computer-use/session/manager.js";
 import { BrowserService } from "@/microapps/computer-use/browser/service.js";
-import { createComputerUseBrowserTools } from "@/mcp/tools/browser-tools.tool.js";
+import { createComputerUseBrowserTools } from "@/tools/native/browser-tools.tool.js";
 import {
   createComfyUiLocalAdapter,
   createOpenAiImagesAdapter,
@@ -26,16 +29,8 @@ import {
   createInMemoryImageGenerationRealtimeStore,
   comfyUiStudioService,
 } from "@/microapps/image-generation/index.js";
-import { createMailCenterService } from "@/microapps/mail-center/index.js";
-import { createNewsHubService } from "@/microapps/news-hub/index.js";
-import { resetDashboardNewsSummaryCache } from "@/dashboard/dashboard-service.js";
-import {
-  createCodeGraphStudioService,
-  setActiveCodeGraphStudioService,
-} from "@/microapps/codegraph/index.js";
 import { createTtsService } from "@/microapps/tts/index.js";
 import { createEvolvingKnowledgeService } from "@/microapps/evolving-knowledge/index.js";
-import { externalExpertService } from "@/microapps/external-expert/index.js";
 import healthRoute from "@/routes/health";
 import appMetaRoute from "@/routes/app-meta";
 import dbHealthRoute from "@/routes/dbHealth";
@@ -47,14 +42,10 @@ import meRoute from "@/routes/me";
 import attachmentRoute from "@/routes/attachments";
 import proxyProviderRoute from "@/routes/proxy-provider/index.js";
 import accountRoute from "@/routes/account";
-import knowledgeBaseRoute from "@/routes/knowledge-base/index.js";
 import modelConfigRoute from "@/routes/model-config";
 import providerSettingsRoute from "@/routes/provider-settings/index.js";
 import roleRoute from "@/routes/role/index.js";
 import threadRoute from "@/routes/thread/index.js";
-import chatRagRoute from "@/routes/chat-rag";
-import ragRuntimeRoute from "@/routes/rag-runtime/index.js";
-import evaluationRoute from "@/routes/evaluation/index.js";
 import integrationsRoute from "@/routes/integrations/index.js";
 import notionRoute from "@/routes/microapps/notion.js";
 import microappsRoute from "@/routes/microapps/index.js";
@@ -62,13 +53,11 @@ import wecomRoute from "@/routes/integrations/wecom.js";
 import agentRoute from "@/agent/routes.js";
 import mcpRoutes from "@/mcp/routes.js";
 import webbridgeRoute from "@/routes/webbridge.js";
-import dashboardController from "@/dashboard/dashboard-controller.js";
 import {
   initializeExternalMcpDatabase,
   registerAllExternalMcpCapabilities,
 } from "@/mcp/external.js";
 import { getAuthUserFromRequest, initializeAuthDatabase } from "@/db/auth.db";
-import { initializeEvaluationDatabase } from "@/db/evaluation.db";
 import { initializeKnowledgeBaseDatabase } from "@/db/knowledge-base.db";
 import { initializeModelConfigDatabase } from "@/db/model-config.db";
 import { initializeRoleDatabase } from "@/db/role.db";
@@ -76,21 +65,14 @@ import { initializeThreadDatabase } from "@/db/thread.db";
 import { retireLegacyRemoteRelaySettings } from "@/db/remote-relay-retirement.js";
 import { agentRunRepository } from "@/db/repositories/agent-run.repository.js";
 import { integrationCapabilitiesRepository } from "@/db/repositories/integration-capabilities.repository.js";
-import { externalExpertsRepository } from "@/db/repositories/external-experts.repository.js";
 import { integrationCapabilityMicroAppsRepository } from "@/db/repositories/integration-capability-micro-apps.repository.js";
 import { integrationInstancesRepository } from "@/db/repositories/integration-instances.repository.js";
 import { notionConnectionRepository } from "@/db/repositories/notion-connection.repository.js";
 import { notionAccessPointsRepository } from "@/db/repositories/notion-access-points.repository.js";
 import { notionActivitiesRepository } from "@/db/repositories/notion-activities.repository.js";
-import { mailAccountsRepository } from "@/db/repositories/mail-accounts.repository.js";
-import { mailFoldersRepository } from "@/db/repositories/mail-folders.repository.js";
-import { mailMessagesRepository } from "@/db/repositories/mail-messages.repository.js";
-import { newsHubSettingsRepository } from "@/db/repositories/news-hub-settings.repository.js";
-import { newsFeedSubscriptionsRepository } from "@/db/repositories/news-feed-subscriptions.repository.js";
 import { comfyUiStudioRepository } from "@/db/repositories/comfyui-studio.repository.js";
 import { microAppsRepository } from "@/db/repositories/micro-apps.repository.js";
 import { evolvingKnowledgeRepository } from "@/db/repositories/evolving-knowledge.repository.js";
-import { newsItemsRepository } from "@/db/repositories/news-items.repository.js";
 import { generalSettingsRepository } from "@/db/repositories/general-settings.repository.js";
 import { webSearchSettingsRepository } from "@/db/repositories/web-search-settings.repository.js";
 import { wecomSettingsRepository } from "@/db/repositories/wecom-settings.repository.js";
@@ -106,11 +88,11 @@ import { managedMediaCleanupService } from "@/services/managed-media-cleanup.ser
 import { microAppCapabilityBindingsRepository } from "@/db/repositories/micro-app-capability-bindings.repository.js";
 import { ttsRefAudiosRepository } from "@/db/repositories/tts-ref-audios.repository.js";
 import { ttsRefAudioBindingsRepository } from "@/db/repositories/tts-ref-audio-bindings.repository.js";
-import { initializeVectorStore } from "@/db";
+import { getSqlite, initializeVectorStore } from "@/db";
+import { migrateRetiredDesktopData } from "@/db/retired-desktop-cleanup.js";
 import CONFIG from "@/config";
 import { isAuthExemptPath, OPENAPI_PUBLIC_TAGS } from "@/config/public-api.js";
 import { getLoggerConfig } from "@/logger";
-import { evaluationService } from "@/services/evaluation.service.js";
 import { getAppMeta } from "@/utils/index.js";
 import { sendRouteError, unauthorized } from "@/utils/route-errors.js";
 import { MAX_UPLOAD_FILE_BYTES } from "@/constants/knowledge-base.js";
@@ -121,13 +103,8 @@ import {
 } from "@/services/tts-ref-audio-storage.service.js";
 import { configureAgentRunPersistence } from "@/agent/run-store.js";
 import { agentRunStore } from "@/agent/run-store.js";
-import { configureInvocationRetention } from "@/mcp/core/invocations.js";
-import {
-  migrateLegacyMicroAppBindings,
-} from "@/microapps/legacy-sync.js";
-import { reconcileCodeGraphHarnessCapability } from "@/harness/codegraph-capability.js";
+import { configureInvocationRetention } from "@/tools/core/invocations.js";
 import { createManagedBrowserRuntimeReadinessResolver } from "@/harness/managed-browser-readiness.js";
-import { getToolImplementation } from "@/harness/registry.js";
 import { registerTool } from "@/harness/registry.js";
 import { computerUseRepository } from "@/db/repositories/computer-use/repository.js";
 import {
@@ -136,12 +113,26 @@ import {
 } from "@/forge/runtime/index.js";
 import forgeRoutes from "@/forge/routes/index.js";
 
+// Explicit server-internal candidate entry retained in the bundled backend.
+// No default route or startup path calls this. The legacy runtime is unchanged.
+export async function openConfiguredDurableMainCandidate(
+  input: Parameters<typeof import("@/agent/durable-runtime/configured-model").openConfiguredDurableMain>[0],
+) {
+  const { openConfiguredDurableMain } = await import("@/agent/durable-runtime/configured-model");
+  return openConfiguredDurableMain(input);
+}
+
 const app = Fastify({
   bodyLimit: MAX_UPLOAD_FILE_BYTES,
   logger: getLoggerConfig(),
   serializerOpts: { encoding: "utf8" },
 });
 const allowBackendReuse = process.env.UI_CHAT_ALLOW_BACKEND_REUSE === "1";
+const atlasHost = new AtlasHost(atlasDatabasePath(resolveAppDataStorageRoot()), (code) => {
+  app.log.warn({ code }, "Atlas index driver stopped");
+});
+const atlasModelSettings = new AtlasModelSettings(atlasHost);
+const atlasAdmin = new AtlasAdminService(atlasHost);
 const builtinAvatarRoot = path.resolve(process.cwd(), "static", "avatars");
 const clientCoverageRoot = path.resolve(process.cwd(), "client-coverage");
 const serverCoverageRoot = path.resolve(process.cwd(), "server-coverage");
@@ -157,10 +148,6 @@ const computerUseArtifactRoot = path.resolve(
   process.cwd(),
   ".artifacts",
   "computer-use",
-);
-const computerUseRuntimeRoot = path.resolve(
-  computerUseArtifactRoot,
-  "runtime",
 );
 const workspaceSwaggerLogoPath = path.resolve(
   process.cwd(),
@@ -184,7 +171,12 @@ app.setErrorHandler(sendRouteError);
 app.addHook("onClose", async () => {
   canonicalMessageCleanupService.stop();
   hostNotificationDeliveryService.stop();
-  await shutdownForgeRuntime();
+  try {
+    await atlasModelSettings.close();
+    await atlasHost.close();
+  } finally {
+    await shutdownForgeRuntime();
+  }
 });
 
 const createImageGenerationAdapterRegistry = () => {
@@ -238,9 +230,7 @@ const imageGenerationService = createImageGenerationService({
   realtimeStore: imageGenerationRealtimeStore,
 });
 
-const computerUseRuntimeManager = new ComputerUseRuntimeManager({
-  storageRoot: computerUseRuntimeRoot,
-});
+const computerUseRuntimeManager = new ComputerUseRuntimeManager();
 const computerUseBrowserSessions = new BrowserSessionManager({
   runtime: { resolveRuntime: () => computerUseRuntimeManager.resolveRuntime() },
   artifactRoot: path.join(computerUseArtifactRoot, "browser"),
@@ -251,61 +241,6 @@ const resolveComputerUseBrowserReadiness =
 for (const tool of createComputerUseBrowserTools(computerUseBrowserService, { sessionManager: computerUseBrowserSessions })) {
   registerTool(tool, { resolveReadiness: resolveComputerUseBrowserReadiness });
 }
-const nowIso = () => new Date().toISOString();
-
-const toComputerUseRuntimeState = (
-  checkedAt: string,
-): ComputerUseRuntimeState => {
-  const resolved = computerUseRuntimeManager.resolveRuntime();
-
-  if (resolved.status === "ready") {
-    return {
-      status: "ready",
-      browserEngine: resolved.runtime.channel,
-      version: resolved.runtime.version,
-      checkedAt,
-      details: {
-        strategy: resolved.strategy,
-        executablePath: resolved.runtime.executablePath,
-        source: resolved.runtime.source,
-        inspectedCandidates: resolved.inspectedCandidates,
-      },
-    };
-  }
-
-  return {
-    status: "not_installed",
-    checkedAt,
-    message: resolved.reason,
-    details: {
-      strategy: resolved.strategy,
-      inspectedCandidates: resolved.inspectedCandidates,
-    },
-  };
-};
-
-const computerUseRuntimeService = {
-  async getRuntimeState() {
-    return toComputerUseRuntimeState(nowIso());
-  },
-  async installRuntime(request?: { force?: boolean }) {
-    await computerUseRuntimeManager.installManagedRuntime(undefined, request);
-    return toComputerUseRuntimeState(nowIso());
-  },
-};
-
-const mailCenterService = createMailCenterService();
-const newsHubService = createNewsHubService({
-  onContentChanged: resetDashboardNewsSummaryCache,
-});
-const codeGraphStudioService = createCodeGraphStudioService({
-  getCapabilityRegistrationState: () =>
-    Boolean(getToolImplementation("codebase_explore")),
-  onStateChanged: () => {
-    reconcileCodeGraphHarnessCapability();
-  },
-});
-setActiveCodeGraphStudioService(codeGraphStudioService);
 const ttsService = createTtsService({ artifactRoot: ttsArtifactRoot });
 chatMediaService.configureRoots({ imageGenerationRoot: imageGenerationArtifactRoot, ttsRoot: ttsArtifactRoot });
 managedMediaCleanupService.configureRoots({ imageGenerationRoot: imageGenerationArtifactRoot, ttsRoot: ttsArtifactRoot });
@@ -316,7 +251,7 @@ const setupPlugins = async () => {
   await app.register(cors, {
     origin: true,
     methods: ["GET", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"],
-    exposedHeaders: ["Content-Disposition", "Content-Length"],
+    exposedHeaders: ["Content-Disposition", "Content-Length", "X-Mira-Agent-Runtime"],
   });
 
   await app.register(multipart, {
@@ -445,8 +380,7 @@ const setupPlugins = async () => {
         ...OPENAPI_PUBLIC_TAGS,
         { name: "Role", description: "角色原型与提示词素材管理" },
         { name: "Thread", description: "对话会话与消息管理" },
-        { name: "Chat", description: "RAG 增强聊天与检索" },
-        { name: "Evaluation", description: "评测工作台与评测任务" },
+        { name: "Chat", description: "聊天与智能体" },
         { name: "Tools", description: "Built-in agent tools" },
       ],
       components: {
@@ -486,33 +420,25 @@ const setupRoutes = async () => {
   await app.register(meRoute);
   await app.register(attachmentRoute);
   await app.register(accountRoute);
-  await app.register(knowledgeBaseRoute);
+  await registerAtlasModelRoutes(app, atlasModelSettings);
+  await registerAtlasAdminRoutes(app, atlasAdmin);
   await app.register(modelConfigRoute);
   await app.register(providerSettingsRoute);
   await app.register(roleRoute);
   await app.register(threadRoute);
-  await app.register(chatRagRoute);
-  await app.register(ragRuntimeRoute);
-  await app.register(evaluationRoute);
   await app.register(integrationsRoute);
   await app.register(notionRoute);
   await app.register(microappsRoute, {
     imageGenerationService,
     comfyUiStudioService,
-    computerUseRuntimeService,
-    codeGraphStudioService,
-    mailCenterService,
-    newsHubService,
     ttsService,
     evolvingKnowledgeService,
-    externalExpertService,
   });
   await app.register(wecomRoute);
   await app.register(agentRoute);
   await app.register(mcpRoutes);
   await app.register(webbridgeRoute);
   await app.register(forgeRoutes);
-  await app.register(dashboardController, { newsHubService, mailCenterService });
 };
 
 const setupDatabase = async () => {
@@ -529,9 +455,9 @@ const setupDatabase = async () => {
   }
 
   initializeAuthDatabase();
-  initializeEvaluationDatabase();
   initializeModelConfigDatabase();
-  initializeKnowledgeBaseDatabase();
+  // Retain historical foreign keys and documents; no live legacy RAG index or default library.
+  initializeKnowledgeBaseDatabase({ historicalOnly: true });
   initializeRoleDatabase();
   initializeThreadDatabase();
   retireLegacyRemoteRelaySettings();
@@ -549,7 +475,6 @@ const setupDatabase = async () => {
     },
     get: agentRunRepository.get.bind(agentRunRepository),
     update: agentRunRepository.update.bind(agentRunRepository),
-    addObservation: agentRunRepository.addObservation.bind(agentRunRepository),
     complete: agentRunRepository.complete.bind(agentRunRepository),
   });
   webSearchSettingsRepository.initialize();
@@ -564,12 +489,6 @@ const setupDatabase = async () => {
   evolvingKnowledgeRepository.initialize();
   comfyUiStudioRepository.initialize();
   integrationCapabilityMicroAppsRepository.initialize();
-  mailAccountsRepository.initialize();
-  mailFoldersRepository.initialize();
-  mailMessagesRepository.initialize();
-  newsHubSettingsRepository.initialize();
-  newsFeedSubscriptionsRepository.initialize();
-  newsItemsRepository.initialize();
   ttsProviderConfigsRepository.initialize();
   ttsSynthesisJobsRepository.initialize();
   chatMediaRepository.initialize();
@@ -579,14 +498,14 @@ const setupDatabase = async () => {
   ttsRefAudiosRepository.initialize();
   ttsRefAudioBindingsRepository.initialize();
   computerUseRepository.initialize();
-  externalExpertsRepository.initialize();
-  migrateLegacyMicroAppBindings();
   initializeExternalMcpDatabase();
   registerAllExternalMcpCapabilities();
-  evaluationService.initializePersistence();
-  reconcileCodeGraphHarnessCapability();
 
   const vectorStoreHealth = initializeVectorStore();
+  const retirement = migrateRetiredDesktopData(getSqlite());
+  if (retirement.droppedTables.length || retirement.removedDefinitions || retirement.removedBindings) {
+    app.log.info(retirement, "Retired desktop database objects migrated");
+  }
   if (vectorStoreHealth.ok) {
     app.log.info(
       {
@@ -641,6 +560,17 @@ const start = async () => {
     await setupDatabase();
     await setupRoutes();
     await startServer();
+    try {
+      atlasHost.start(null);
+      try {
+        await atlasAdmin.initialize();
+      } catch {
+        app.log.error("Atlas management initialization failed; inspect the Atlas database");
+      }
+      await atlasModelSettings.restore();
+    } catch {
+      app.log.error("Atlas host or model initialization failed; inspect Atlas settings");
+    }
     canonicalMessageCleanupService.start();
     hostNotificationDeliveryService.start();
     await setupForgeRuntime();

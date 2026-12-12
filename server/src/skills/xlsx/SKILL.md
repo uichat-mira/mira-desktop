@@ -11,58 +11,21 @@ metadata:
 
 This Skill uses the MiniMax XLSX workflow as its implementation baseline.
 
-SkillContext provides execution instructions and package resources only. It does not expand canonical ToolExposure. The Skill runtime owns all Python-backed XLSX execution through the internal WenShu Python invocation contract. The Agent may materialize OOXML with the exposed file capability, but it must not run package scripts through `terminal` or route XLSX work back through the legacy openpyxl `office_spreadsheet` capability.
-
-The invocation contains only `runtime: "wenshu-office"`, a registered script identifier, operation arguments, and workspace input/output paths. The launcher owns Python selection, managed Runtime Pack `PYTHONPATH`, script resolution, and result status. Never emit a Python executable, `PYTHONPATH`, shell command, `python -m`, `pip install`, or `conda install` instruction.
+Use the governed `office_spreadsheet` domain tool directly. Reading this Skill grants no tool authority. Main and Child use the same native Agent loop and existing approval boundary.
 
 ## Task routing
 
-| Task | Method | Reference |
-|---|---|---|
-| READ / ANALYZE existing data | `scripts/xlsx_reader.py` + pandas when available | `skill://xlsx/references/read-analyze.md` |
-| CREATE new `.xlsx` | copy `templates/minimal_xlsx/`, edit OOXML, pack | `skill://xlsx/references/create.md` + `skill://xlsx/references/format.md` |
-| EDIT existing `.xlsx/.xlsm` | unpack → targeted OOXML edit → pack | `skill://xlsx/references/edit.md` |
-| FIX formulas | unpack → repair `<f>` nodes → pack | `skill://xlsx/references/fix.md` |
-| VALIDATE formulas/package | deterministic scripts | `skill://xlsx/references/validate.md` |
+- CREATE: `operation=create`, `outputPath` and `parts` (map of OOXML part paths to complete replacement XML strings). The runtime copies the bundled MiniMax template, applies only these replacements, packs and statically validates the result.
+- EDIT/FIX: `operation=inspect` lists actual package parts and workbook XML; `operation=read_part` retrieves the exact XML for a selected part. Submit `operation=modify`, `inputPath`, a different `outputPath` with the same extension, and only the changed XML parts. Unlisted parts remain byte-identical, including binary VBA parts. Do not reconstruct a complex workbook.
+- VERIFY: `operation=verify` performs deterministic static package/formula checks. `operation=recalc` explicitly creates a separate simple XLSX verification copy only if LibreOffice is available; not a lossless editing path.
+- READ: inspect and read selected parts without modifying the source. `operation=template` lists template parts; `read_part` without inputPath reads a selected template XML part.
 
-Do not load every reference at once. Read only the reference needed for the current route.
+Read only the needed references:
+- `skill://xlsx/references/create.md` and `skill://xlsx/references/format.md` for creation.
+- `skill://xlsx/references/edit.md` and `skill://xlsx/references/fix.md` for edits.
+- `skill://xlsx/references/validate.md` for validation.
 
-## CREATE
-
-Start from `skill://xlsx/templates/minimal_xlsx/`; do not build a package from an ad-hoc ZIP layout.
-
-Core flow:
-
-```text
-plan workbook structure
-→ copy minimal_xlsx template
-→ edit workbook/sharedStrings/styles/worksheet XML
-→ internal WenShu Runtime invocation for pack / formula validation
-→ optional internal WenShu Runtime invocation for LibreOffice recalculation when real recalculation is required
-→ deliver .xlsx
-```
-
-Every derived value must remain an Excel formula. Hardcode only raw facts, user inputs, and explicit assumptions.
-
-## EDIT / FIX
-
-Never recreate an existing workbook from scratch merely to make an edit. Never use an openpyxl round-trip as the default edit path for an existing complex workbook because it can lose unsupported OOXML structures.
-
-Use:
-
-```text
-internal WenShu Runtime invocation for the XLSX unpack operation
-→ edit only the requested OOXML nodes
-→ internal WenShu Runtime invocation for packaging and formula validation
-```
-
-Preserve sheet names, unrelated cells, VBA/pivot/chart/sparkline/package parts, relationships, and formatting unless the request explicitly changes them.
-
-For `.xlsm`, preserve `vbaProject.bin` and all existing package relationships/content types.
-
-## READ / ANALYZE
-
-Reading and analysis must not modify the source file. Use the internal WenShu Runtime operation for structure/data discovery. pandas/openpyxl may be used by that deterministic runtime when available; they are not an Agent-selected execution path.
+For a simple sheet, replace only `xl/worksheets/sheet1.xml`. Use inline strings or correctly indexed shared strings. Every derived value remains a live formula in a `<f>` node, without leading equals; clear stale formula cache in changed cells. If adding sheets, update workbook XML, relationships and content types together. Never send a shell command, Python executable or arbitrary script path. Preserve the original workbook and unknown parts; unsupported structural changes must fail explicitly.
 
 ## Formula rules
 

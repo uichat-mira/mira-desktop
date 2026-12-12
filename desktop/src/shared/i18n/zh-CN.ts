@@ -10,6 +10,7 @@ const zhCN = {
       imageAttachment: "图片附件",
       backToChat: "返回聊天",
       close: "关闭",
+      resize: "调整大小",
       view: "查看",
       download: "下载",
       delete: "删除",
@@ -56,7 +57,7 @@ const zhCN = {
       general: "通用",
       model: "模型",
       workspace: "工作区",
-      basicConfig: "基础配置",
+      basicConfig: "基础设置",
       knowledgeGroup: "知识库",
       appGroup: "应用",
       otherGroup: "其它",
@@ -981,7 +982,7 @@ const zhCN = {
         },
         agentTask: {
           title: "Agent / Task",
-          description: "轻任务与 Agent 决策模型的当前生效绑定。",
+          description: "轻量任务与子智能体的默认模型。",
         },
         knowledgeBase: {
           title: "Knowledge Base",
@@ -999,7 +1000,7 @@ const zhCN = {
       config: {
         llm: {
           title: "主模型",
-          subtitle: "负责对话与内容生成",
+          subtitle: "负责对话、主智能体与内容生成",
         },
         task: {
           title: "小任务模型",
@@ -1008,10 +1009,10 @@ const zhCN = {
             "任务模型的默认绑定可在平台模型设置中调整；参数由系统统一托管，用于检索改写等轻任务调度，当前界面仅展示生效配置。",
         },
         agentTask: {
-          title: "编排模型",
-          subtitle: "负责任务规划编排",
+          title: "子智能体模型",
+          subtitle: "负责受主智能体委派的任务（选配）",
           readOnlyHint:
-            "AgentTask 的默认绑定可在平台模型设置中调整；如果未单独配置，后端会兼容回退到现有 Task 模型，避免影响 Agent 可用性。",
+            "未配置子智能体模型时，主智能体仍可独立执行任务，但不会提供委派能力。配置后仅对新任务生效；不会用小任务模型替代子智能体。",
         },
         evaluation: {
           title: "评测模型",
@@ -1038,10 +1039,6 @@ const zhCN = {
             "语音模型当前只提供默认角色绑定，不在这里编辑调用参数；真实语音调用会在后续任务中接入。",
         },
         configured: "已配置",
-        builtInReady: "内置可用",
-        builtInLocal: "内置本地模型",
-        defaultBuiltIn: "默认内置",
-        optionalBuiltIn: "可选内置",
         dimensions: "{{count}} 维",
         notConfigured: "未配置",
         managed: "系统托管",
@@ -1143,7 +1140,7 @@ const zhCN = {
         setDefaultEmbedding: "设为默认向量模型",
         setDefaultRerank: "设为默认排序模型",
         setDefaultTask: "设为默认小任务模型",
-        setDefaultAgentTask: "设为默认编排模型",
+        setDefaultAgentTask: "设为默认子智能体模型",
         setDefaultEvaluation: "设为默认评测模型",
         setDefaultImageGeneration: "设为默认生图模型",
         setDefaultVoice: "设为默认语音模型",
@@ -1153,7 +1150,7 @@ const zhCN = {
         updatedEmbedding: "已更新默认向量模型",
         updatedRerank: "已更新默认排序模型",
         updatedTask: "已更新默认小任务模型",
-        updatedAgentTask: "已更新默认编排模型",
+        updatedAgentTask: "已更新默认子智能体模型",
         updatedEvaluation: "已更新默认评测模型",
         updatedImageGeneration: "已更新默认生图模型",
         updatedVoice: "已更新默认语音模型",

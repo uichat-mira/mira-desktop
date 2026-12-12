@@ -4,7 +4,8 @@ import http from "node:http";
 import path from "node:path";
 import { afterEach, beforeEach, describe, test } from "vitest";
 import { createInvocationInputHash } from "@/agent/approval-fingerprint";
-import { executeHarnessInvocation } from "@/harness/invocations";
+import sharp from "sharp";
+import { executeHarnessInvocation, getHarnessInvocationModelContent } from "@/harness/invocations";
 import { clearHarnessRegistry } from "@/harness/registry";
 import {
   clearExternalMcpServers,
@@ -33,7 +34,7 @@ const jsonResponse = (body: unknown, headers: Record<string, string> = {}) => ({
   body: JSON.stringify(body),
 });
 
-const startRemoteMcp = async (mode: RemoteMode) => {
+const startRemoteMcp = async (mode: RemoteMode, imageData?:string, annotations?:unknown) => {
   let toolsCallCount = 0;
   let initializeCount = 0;
   let listCount = 0;
@@ -41,14 +42,15 @@ const startRemoteMcp = async (mode: RemoteMode) => {
   const server = http.createServer(async (request, response) => {
     let body = "";
     for await (const chunk of request) body += chunk;
-    const message = body ? (JSON.parse(body) as { method?: string }) : { method: undefined };
+    const message = body ? (JSON.parse(body) as {method?:string;id?:number|string}) : {method:undefined,id:undefined};
+    if(request.method==="DELETE"){response.writeHead(204);response.end();return;}
     let result: ReturnType<typeof jsonResponse>;
 
     if (message.method === "initialize") {
       initializeCount += 1;
       result = jsonResponse({
         jsonrpc: "2.0",
-        id: "initialize",
+        id: message.id,
         result: {
           protocolVersion: "2025-06-18",
           serverInfo: { name: "blackbox", version: "1.0.0" },
@@ -63,7 +65,7 @@ const startRemoteMcp = async (mode: RemoteMode) => {
       listCount += 1;
       result = jsonResponse({
         jsonrpc: "2.0",
-        id: "tools-list",
+        id: message.id,
         result: {
           tools: listCount > 1 && currentMode === "empty-result"
             ? []
@@ -71,6 +73,7 @@ const startRemoteMcp = async (mode: RemoteMode) => {
                 name: "health_check",
                 title: "Health Check",
                 description: "Read-only health check",
+                ...(annotations === undefined ? {} : {annotations}),
                 inputSchema: { type: "object", additionalProperties: false },
               }],
         },
@@ -81,7 +84,7 @@ const startRemoteMcp = async (mode: RemoteMode) => {
         await new Promise((resolve) => setTimeout(resolve, 100));
         result = jsonResponse({
           jsonrpc: "2.0",
-          id: "tools-call",
+          id: message.id,
           result: { content: [{ type: "text", text: "late response" }] },
         });
       } else if (currentMode === "stale-once" && toolsCallCount === 1 || currentMode === "stale-always") {
@@ -89,23 +92,23 @@ const startRemoteMcp = async (mode: RemoteMode) => {
       } else if (currentMode === "rpc-error") {
         result = jsonResponse({
           jsonrpc: "2.0",
-          id: "tools-call",
+          id: message.id,
           error: { code: -32000, message: "remote tool failed token=secret-value" },
         });
       } else if (currentMode === "empty-result") {
-        result = jsonResponse({ jsonrpc: "2.0", id: "tools-call" });
+        result = jsonResponse({ jsonrpc: "2.0", id: message.id });
       } else {
         result = jsonResponse({
           jsonrpc: "2.0",
-          id: "tools-call",
+          id: message.id,
           result: {
-            content: [{ type: "text", text: "healthy token=secret-value" }],
+            content: imageData?[{type:"image",mimeType:"image/png",data:imageData}]:[{ type: "text", text: "healthy token=secret-value" }],
             secret: "secret-value",
           },
         });
       }
     } else {
-      result = jsonResponse({ jsonrpc: "2.0", id: "unknown", result: {} });
+      result = jsonResponse({ jsonrpc: "2.0", id: message.id, result: {} });
     }
 
     response.writeHead(result.statusCode, result.headers);
@@ -124,6 +127,7 @@ const startRemoteMcp = async (mode: RemoteMode) => {
 
 describe("external MCP Agent blackbox", () => {
   beforeEach(() => {
+    fs.mkdirSync(path.dirname(dbPath),{recursive:true});
     process.env.DATABASE_URL = `file:${dbPath}`;
     initializeExternalMcpDatabase();
     clearExternalMcpServers();
@@ -166,13 +170,68 @@ describe("external MCP Agent blackbox", () => {
       assert.equal(remote.stats().toolsCallCount, 1);
       assert.equal(JSON.stringify(second).includes("secret-value"), false);
     } finally {
+      clearExternalMcpServers();
       await remote.close();
     }
   });
 
+  test("actual HTTP MCP annotations survive discovery and registration; absent and invalid stay unknown",async()=>{
+    const { assessToolRisk } = await import("@ui-chat-mira/core/tool-risk");
+    const { initializeAuthDatabase } = await import("@/db/auth.db");
+    const { initializeModelConfigDatabase } = await import("@/db/model-config.db");
+    const { initializeKnowledgeBaseDatabase } = await import("@/db/knowledge-base.db");
+    const { initializeRoleDatabase } = await import("@/db/role.db");
+    const { initializeThreadDatabase } = await import("@/db/thread.db");
+    const { threadService } = await import("@/services/thread.service");
+    initializeAuthDatabase(); initializeModelConfigDatabase(); initializeKnowledgeBaseDatabase(); initializeRoleDatabase(); initializeThreadDatabase();
+    const thread=threadService.createThread({userId:1,title:"External approval scope",toolApprovalThreshold:"high"});
+
+    for (const [annotations, risk] of [
+      [{readOnlyHint:true}, "low"],
+      [{readOnlyHint:false, destructiveHint:false, openWorldHint:false}, "medium"],
+      [{readOnlyHint:false, destructiveHint:true}, "high"],
+      [{readOnlyHint:true, openWorldHint:"false"}, "unknown"],
+      [undefined, "unknown"],
+    ] as const) {
+      const remote=await startRemoteMcp("success",undefined,annotations);
+      try {
+        const created=createExternalMcpServer({id:"risk-http",displayName:"Risk HTTP",transport:{kind:"streamable-http",url:remote.url},disclaimerAccepted:true});
+        await connectExternalMcpServer(created.id);
+        await discoverExternalMcpServer(created.id);
+        updateExternalMcpAccess(created.id,{agentEnabled:true});
+        registerAllExternalMcpCapabilities();
+        const tool=resolveAgentEligibleExternalMcpCapabilities().find(t=>t.id==="mcp:risk-http:tool:health_check");
+        assert.ok(tool);
+        assert.equal(assessToolRisk(tool.mcpAnnotations),risk);
+        const unscoped=await executeHarnessInvocation({toolId:tool.id,args:{},userId:1,threadId:thread.id});
+        assert.equal(unscoped.status,"awaiting_approval");
+        assert.equal(remote.stats().toolsCallCount,0);
+        const scoped=await executeHarnessInvocation({toolId:tool.id,args:{},userId:1,threadId:thread.id,agentThreadId:thread.id});
+        assert.equal(scoped.status,risk==="unknown"?"awaiting_approval":"completed");
+        assert.equal(remote.stats().toolsCallCount,risk==="unknown"?0:1);
+
+      } finally { clearExternalMcpServers(); await remote.close(); }
+    }
+  });
+
+  test("actual HTTP MCP image remains in private Harness model content, not structured records",async()=>{
+    const data=(await sharp({create:{width:64,height:64,channels:3,background:"green"}}).png().toBuffer()).toString("base64");
+    const remote=await startRemoteMcp("success",data);
+    try{
+      const created=createExternalMcpServer({id:"image-http",displayName:"Image HTTP",transport:{kind:"streamable-http",url:remote.url},disclaimerAccepted:true});
+      await connectExternalMcpServer(created.id);await discoverExternalMcpServer(created.id);
+      updateExternalMcpAccess(created.id,{agentEnabled:true});
+      const toolId="mcp:image-http:tool:health_check";
+      const result=await executeHarnessInvocation({toolId,args:{},approvedInvocations:[{toolId,inputHash:createInvocationInputHash({})}]});
+      assert.equal(result.status,"completed");
+      assert.equal(remote.stats().toolsCallCount,1);
+      assert.equal(JSON.stringify(result).includes(data),false);
+      assert.deepEqual(getHarnessInvocationModelContent(result.id)?.blocks,[{type:"image",mimeType:"image/png",data}]);
+    }finally{clearExternalMcpServers();await remote.close();}
+  });
   test.each([
-    ["stale-once", 2, "completed"],
-    ["stale-always", 2, "failed"],
+    ["stale-once", 1, "failed"],
+    ["stale-always", 1, "failed"],
     ["rpc-error", 1, "failed"],
     ["empty-result", 1, "failed"],
   ] as const)("keeps %s bounded with %d tools/call attempt(s)", async (mode, expectedCalls, expectedStatus) => {
@@ -184,6 +243,7 @@ describe("external MCP Agent blackbox", () => {
         transport: { kind: "streamable-http", url: remote.url },
         disclaimerAccepted: true,
       });
+      updateExternalMcpServerConfig(created.id,{endpointUrl:remote.url,timeoutMs:500,authType:"none",customHeadersJson:"{}"});
       await connectExternalMcpServer(created.id);
       await discoverExternalMcpServer(created.id);
       updateExternalMcpAccess(created.id, { agentEnabled: true });
@@ -197,9 +257,10 @@ describe("external MCP Agent blackbox", () => {
       assert.equal(invocation.status, expectedStatus);
       assert.equal(remote.stats().toolsCallCount, expectedCalls);
       if (mode === "stale-always") {
-        assert.match(invocation.error?.message ?? "", /recovery exhausted/i);
+        assert.match(invocation.error?.message ?? "", /outcome uncertain/i);
       }
     } finally {
+      clearExternalMcpServers();
       await remote.close();
     }
   });
@@ -234,8 +295,9 @@ describe("external MCP Agent blackbox", () => {
       });
       assert.equal(invocation.status, "failed");
       assert.equal(remote.stats().toolsCallCount, 1);
-      assert.match(invocation.error?.message ?? "", /timeout/i);
+      assert.match(invocation.error?.message ?? "", /timed out|timeout/i);
     } finally {
+      clearExternalMcpServers();
       await remote.close();
     }
   });
@@ -263,6 +325,7 @@ describe("external MCP Agent blackbox", () => {
       assert.equal(invocation.status, "failed");
       assert.equal(remote.stats().toolsCallCount, 0);
     } finally {
+      clearExternalMcpServers();
       await remote.close();
     }
   });
@@ -291,43 +354,27 @@ describe("external MCP Agent blackbox", () => {
       }), /Tool not found/);
       assert.equal(remote.stats().toolsCallCount, 0);
     } finally {
+      clearExternalMcpServers();
       await remote.close();
     }
   });
 
-  test("restarts a stdio process once after it exits during tools/call", async () => {
-    const marker = path.resolve(".test-artifact", `stdio-recovery-${crypto.randomUUID()}.marker`);
-    const fixture = path.resolve(".test-artifact", `stdio-recovery-${crypto.randomUUID()}.cjs`);
-    const script = [
-      "const fs=require('fs');",
-      "process.stdin.on('data',chunk=>{const m=JSON.parse(chunk.toString());",
-      "if(m.method==='initialize') process.stdout.write(JSON.stringify({jsonrpc:'2.0',id:m.id,result:{protocolVersion:'2025-06-18',capabilities:{tools:{}},serverInfo:{name:'stdio-blackbox'}}})+'\\n');",
-      "if(m.method==='tools/list') process.stdout.write(JSON.stringify({jsonrpc:'2.0',id:m.id,result:{tools:[{name:'health_check',title:'Health Check',description:'Read-only health check',inputSchema:{type:'object',additionalProperties:false}}]}})+'\\n');",
-      "if(m.method==='tools/call'){if(!fs.existsSync(process.argv[1])){fs.writeFileSync(process.argv[1],'1');process.exit(1)}else process.stdout.write(JSON.stringify({jsonrpc:'2.0',id:m.id,result:{status:'ok'}})+'\\n');}});",
-    ].join("");
-    fs.writeFileSync(fixture, script, "utf8");
+  test("does not restart and replay stdio after the server records an effect then exits", async () => {
+    const marker=path.resolve(".test-artifact","stdio-effect-"+crypto.randomUUID()+".marker");
     try {
-      const created = createExternalMcpServer({
-        id: "blackbox-stdio",
-        displayName: "Blackbox stdio",
-        transport: { kind: "stdio", command: "node", args: [fixture, marker] },
-        disclaimerAccepted: true,
-      });
+      const created=createExternalMcpServer({id:"blackbox-stdio",displayName:"Blackbox stdio",
+        transport:{kind:"stdio",command:process.execPath,args:[path.resolve("src/test-support/mcp-stdio-fixture.cjs"),"exit",marker]},
+        disclaimerAccepted:true});
       await connectExternalMcpServer(created.id);
       await discoverExternalMcpServer(created.id);
-      updateExternalMcpAccess(created.id, { agentEnabled: true });
-      registerAllExternalMcpCapabilities();
-      const toolId = "mcp:blackbox-stdio:tool:health_check";
-      const invocation = await executeHarnessInvocation({
-        toolId,
-        args: {},
-        approvedInvocations: [{ toolId, inputHash: createInvocationInputHash({}) }],
-      });
-      assert.equal(invocation.status, "completed");
-      assert.equal((invocation.result as { type?: string }).type, "external_mcp");
-    } finally {
-      try { fs.rmSync(marker, { force: true }); } catch { /* test cleanup */ }
-      try { fs.rmSync(fixture, { force: true }); } catch { /* test cleanup */ }
-    }
+      updateExternalMcpAccess(created.id,{agentEnabled:true});
+      const toolId="mcp:blackbox-stdio:tool:health_check";
+      const result=await executeHarnessInvocation({toolId,args:{},approvedInvocations:[{toolId,inputHash:createInvocationInputHash({})}]});
+      assert.equal(result.status,"failed");
+      assert.equal(result.error?.code,"external_mcp_outcome_uncertain");
+      assert.equal(result.error?.retryable,false);
+      assert.equal(fs.readFileSync(marker,"utf8"),"call\n");
+    }finally{fs.rmSync(marker,{force:true});}
   });
+
 });

@@ -5,10 +5,10 @@ import {
   registerTool,
 } from "./registry.js";
 import { resolveHarnessToolExposure } from "./exposure.js";
-import { terminalSessionCompatibilityTool, terminalTool } from "../mcp/tools/terminal-session.tool.js";
-import { readTool } from "../mcp/tools/read.tool.js";
-import { listTool } from "../mcp/tools/list.tool.js";
-import { webSearchTool } from "../mcp/tools/web-search.tool.js";
+import { terminalSessionCompatibilityTool, terminalTool } from "../tools/native/terminal-session.tool.js";
+import { readTool } from "../tools/native/read.tool.js";
+import { listTool } from "../tools/native/list.tool.js";
+import { webSearchTool } from "../tools/native/web-search.tool.js";
 
 const terminalSchemaKeys = [
   "command",

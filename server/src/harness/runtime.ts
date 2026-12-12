@@ -1,35 +1,31 @@
-import { workspaceResource } from "../mcp/resources/workspace-resource.js";
-import {
-  codebaseExploreTool,
-} from "../mcp/managed-codegraph/codebase-explore.tool.js";
-import { writeTool } from "../mcp/tools/write.tool.js";
-import { editTool } from "../mcp/tools/edit.tool.js";
-import { moveTool } from "../mcp/tools/move.tool.js";
-import { deleteTool } from "../mcp/tools/delete.tool.js";
-import { applyPatchTool } from "../mcp/tools/apply-patch.tool.js";
-import { grepTool } from "../mcp/tools/grep.tool.js";
-import { globTool } from "../mcp/tools/glob.tool.js";
-import { listTool } from "../mcp/tools/list.tool.js";
+import { workspaceResource } from "../tools/resources/workspace-resource.js";
+import { writeTool } from "../tools/native/write.tool.js";
+import { editTool } from "../tools/native/edit.tool.js";
+import { moveTool } from "../tools/native/move.tool.js";
+import { deleteTool } from "../tools/native/delete.tool.js";
+import { applyPatchTool } from "../tools/native/apply-patch.tool.js";
+import { grepTool } from "../tools/native/grep.tool.js";
+import { globTool } from "../tools/native/glob.tool.js";
+import { listTool } from "../tools/native/list.tool.js";
 import {
   githubActionsTool,
   githubIssueTool,
   githubPullRequestTool,
   githubRepositoryTool,
-} from "../mcp/tools/github-domain.tool.js";
-import { newsSearchTool } from "../mcp/tools/news-search.tool.js";
-import { readTool } from "../mcp/tools/read.tool.js";
-import { terminalSessionCompatibilityTool, terminalTool } from "../mcp/tools/terminal-session.tool.js";
-import { webSearchTool } from "../mcp/tools/web-search.tool.js";
-import { webFetchTool } from "../mcp/tools/web-fetch.tool.js";
-import { mailQueryTool } from "../mcp/tools/mail-query.tool.js";
-import { createBrowserAttachedTools } from "../mcp/tools/browser-attached.tool.js";
-import { askExternalExpertTool } from "../mcp/tools/ask-external-expert.tool.js";
+} from "../tools/native/github-domain.tool.js";
+import { readTool } from "../tools/native/read.tool.js";
+import { terminalSessionCompatibilityTool, terminalTool } from "../tools/native/terminal-session.tool.js";
+import { webSearchTool } from "../tools/native/web-search.tool.js";
+import { webFetchTool } from "../tools/native/web-fetch.tool.js";
+import { createBrowserAttachedTools } from "../tools/native/browser-attached.tool.js";
+import { chujieLookTool } from "../tools/native/chujie-look.tool.js";
+import { chujieActTool } from "../tools/native/chujie-act.tool.js";
+import { resolveChujieReadiness } from "@/services/chujie-observation.service.js";
 import {
   initializeExternalMcpDatabase,
   registerAllExternalMcpCapabilities,
 } from "../mcp/external.js";
 import { webSearchSettingsRepository } from "@/db/repositories/web-search-settings.repository.js";
-import { reconcileCodeGraphHarnessCapability } from "./codegraph-capability.js";
 import { registerTool, registerReadableResource } from "./registry.js";
 import { reconcileWenshuOfficeHarnessCapabilities } from "./wenshu-office-capability.js";
 import { resolveWebSearchHarnessRuntimeReadiness } from "./web-search-readiness.js";
@@ -53,17 +49,14 @@ export const initializeHarnessRuntime = () => {
   registerTool(deleteTool);
   registerTool(applyPatchTool);
 
-  // WenShu document types are exposed as Skills, not duplicate Harness tools.
-  // Keep runtime-pack readiness observable while ensuring legacy office_* wrappers
-  // are not left registered from older bootstrap paths or persisted processes.
+  // Register domain execution independently of Skills; only the native Agent
+  // admission scope can disclose the migrated Office tools.
   reconcileWenshuOfficeHarnessCapabilities();
 
   registerTool(webSearchTool, {
     resolveReadiness: resolveWebSearchHarnessRuntimeReadiness,
   });
   registerTool(webFetchTool);
-  registerTool(newsSearchTool);
-  registerTool(mailQueryTool);
 
   // GitHub exposes exactly four stable domain tools. Legacy *_read implementations
   // remain internal delegates but are intentionally not registered as tools.
@@ -78,11 +71,11 @@ export const initializeHarnessRuntime = () => {
   // new Agent planning. Remove it once no supported persisted run can contain
   // toolId "terminal_session" in pending approval/tool-call state.
   registerTool(terminalSessionCompatibilityTool);
+  registerTool(chujieLookTool, { resolveReadiness: resolveChujieReadiness });
+  registerTool(chujieActTool, { resolveReadiness: resolveChujieReadiness });
   for (const tool of createBrowserAttachedTools()) {
     registerTool(tool);
   }
-  registerTool(askExternalExpertTool);
-  reconcileCodeGraphHarnessCapability();
   // External MCP persistence is optional at bootstrap time. Some callers
   // (notably route-level tests and early app startup before DB wiring) only
   // need the built-in harness tools. In those cases we should not fail

@@ -1,5 +1,6 @@
 import { FastifyPluginAsync } from "fastify";
-import { changeUserPassword, requireAuth } from "@/db/auth.db.js";
+import { browserSettingsRepository, isBrowserProxy, isBrowserApprovalMode } from "@/db/repositories/browser-settings.repository.js";
+import { changeUserPassword, requireAuth, verifyLocalBrowserProfileToken } from "@/db/auth.db.js";
 import { successEnvelope, errorEnvelope, userSchema } from "@/routes/schema-helpers.js";
 import {
   success,
@@ -18,6 +19,72 @@ type ChangePasswordBody = {
 };
 
 const accountRoute: FastifyPluginAsync = async (app) => {
+  app.get("/account/browser-profile", {
+    schema: {
+      tags: ["Auth"],
+      summary: "Resolve the authenticated local browser profile identity",
+      security: [{ bearerAuth: [] }],
+      response: {
+        200: successEnvelope({
+          type: "object",
+          required: ["profileId"],
+          properties: { profileId: { type: "string", format: "uuid" } },
+        }),
+        401: errorEnvelope,
+      },
+    },
+  }, routeHandler("Failed to verify browser profile", async (request) => {
+    const header = request.headers.authorization;
+    const profileId = header?.startsWith("Bearer ")
+      ? verifyLocalBrowserProfileToken(header.slice(7))
+      : null;
+    if (!profileId) throw unauthorized("Local browser profile requires a fresh Mira login");
+    return success({ profileId });
+  }));
+
+  const proxySchema = { type: "object", required: ["mode"], properties: {
+    mode: { enum: ["system", "direct", "http", "socks5"] },
+    host: { type: "string", minLength: 1, maxLength: 253 },
+    port: { type: "integer", minimum: 1, maximum: 65535 },
+  } };
+  const settingsSchema = { type: "object", required: ["profileId", "proxy"],
+    properties: { profileId: { type: "string", format: "uuid" }, proxy: proxySchema } };
+  const profileFromHeader = (header?: string) => {
+    const profileId = header?.startsWith("Bearer ") ? verifyLocalBrowserProfileToken(header.slice(7)) : null;
+    if (!profileId) throw unauthorized("Local browser settings require a fresh Mira login");
+    return profileId;
+  };
+  app.get("/account/browser-settings", {
+    schema: { tags: ["Auth"], security: [{ bearerAuth: [] }], response: { 200: successEnvelope(settingsSchema), 401: errorEnvelope } },
+  }, routeHandler("Failed to read browser settings", async request => {
+    const profileId = profileFromHeader(request.headers.authorization);
+    return success({ profileId, proxy: browserSettingsRepository.get(profileId) });
+  }));
+  app.put<{ Body: unknown }>("/account/browser-settings", {
+    schema: { tags: ["Auth"], security: [{ bearerAuth: [] }], body: proxySchema,
+      response: { 200: successEnvelope(settingsSchema), 400: errorEnvelope, 401: errorEnvelope } },
+  }, routeHandler("Failed to save browser settings", async request => {
+    const profileId = profileFromHeader(request.headers.authorization);
+    if (!isBrowserProxy(request.body)) throw badRequest("Invalid browser proxy");
+    return success({ profileId, proxy: browserSettingsRepository.update(profileId, request.body) });
+  }));
+
+  const approvalSchema = { type:"object", required:["mode"], additionalProperties:false,
+    properties:{mode:{type:"string",enum:["auto","confirm","observe"]}} };
+  app.get("/account/browser-policy", {
+    schema:{tags:["Auth"],security:[{bearerAuth:[]}],response:{200:successEnvelope(approvalSchema),401:errorEnvelope}},
+  },routeHandler("Failed to read browser policy",async request=>{
+    const profileId=profileFromHeader(request.headers.authorization);
+    return success({mode:browserSettingsRepository.getApprovalMode(profileId)});
+  }));
+  app.put<{Body:{mode:unknown}}>("/account/browser-policy", {
+    schema:{tags:["Auth"],security:[{bearerAuth:[]}],body:approvalSchema,response:{200:successEnvelope(approvalSchema),400:errorEnvelope,401:errorEnvelope}},
+  },routeHandler("Failed to save browser policy",async request=>{
+    const profileId=profileFromHeader(request.headers.authorization);
+    if(!isBrowserApprovalMode(request.body.mode))throw badRequest("Invalid browser approval mode");
+    return success({mode:browserSettingsRepository.updateApprovalMode(profileId,request.body.mode)});
+  }));
+
   app.post<{ Body: ChangePasswordBody }>(
     "/account/change-password",
     {

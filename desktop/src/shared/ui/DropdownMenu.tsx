@@ -24,6 +24,8 @@ type DropdownMenuProps = {
   align?: "start" | "center" | "end";
   side?: "top" | "right" | "bottom" | "left";
   sideOffset?: number;
+  open?: boolean;
+  onOpenChange?: (open: boolean) => void;
 };
 
 const contentClassName =
@@ -113,9 +115,11 @@ export default function DropdownMenu({
   align = "start",
   side = "bottom",
   sideOffset = 8,
+  open,
+  onOpenChange,
 }: DropdownMenuProps) {
   return (
-    <DropdownMenuPrimitive.Root modal={false}>
+    <DropdownMenuPrimitive.Root modal={false} open={open} onOpenChange={onOpenChange}>
       <DropdownMenuPrimitive.Trigger asChild>
         {trigger}
       </DropdownMenuPrimitive.Trigger>

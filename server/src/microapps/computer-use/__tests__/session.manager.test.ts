@@ -1,7 +1,7 @@
 import { describe, expect, it, vi } from "vitest";
 import { BrowserSessionManager, BrowserTabNotFoundError, BrowserTabPolicyError } from "../session/manager.js";
 
-const readyRuntime = { resolveRuntime: () => ({ status: "ready" as const, strategy: "managed" as const, runtime: { source: "managed" as const, channel: "chromium" as const, executablePath: "C:/chrome.exe", version: "1", installedAt: "now" }, inspectedCandidates: [] }) };
+const readyRuntime = { resolveRuntime: () => ({ status: "ready" as const, strategy: "system" as const, runtime: { source: "system" as const, channel: "chrome" as const, executablePath: "C:/chrome.exe", version: "1", installedAt: "now" }, inspectedCandidates: [] }) };
 
 const launcher = (close = vi.fn(async () => undefined)) => ({
   launch: vi.fn(async () => ({
@@ -19,7 +19,7 @@ const launcher = (close = vi.fn(async () => undefined)) => ({
 
 describe("BrowserSessionManager", () => {
   it("returns an explicit blocked session when T118 has no runtime", async () => {
-    const manager = new BrowserSessionManager({ runtime: { resolveRuntime: () => ({ status: "not_installed", strategy: "download", inspectedCandidates: [], reason: "browser is missing" }) }, launcher: launcher() });
+    const manager = new BrowserSessionManager({ runtime: { resolveRuntime: () => ({ status: "not_installed", strategy: "unavailable", inspectedCandidates: [], reason: "browser is missing" }) }, launcher: launcher() });
     const session = await manager.create({ allowedDomains: ["example.com"] });
     expect(session.status).toBe("blocked");
     expect(session.error).toMatchObject({ code: "runtime_unavailable", message: "browser is missing" });

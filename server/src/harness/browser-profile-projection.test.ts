@@ -1,15 +1,13 @@
 import { afterEach, describe, expect, it } from "vitest";
-import type { ToolDefinition } from "../mcp/core/definitions.js";
-import { createComputerUseBrowserTools } from "../mcp/tools/browser-tools.tool.js";
-import { withWorkbenchMetadata } from "../mcp/workbench-metadata.js";
+import type { ToolDefinition } from "../tools/core/definitions.js";
+import { createComputerUseBrowserTools } from "../tools/native/browser-tools.tool.js";
+import { withWorkbenchMetadata } from "../tools/workbench-metadata.js";
 import {
   buildCapabilityResolutionDocuments,
   resolveCapabilityCascade,
 } from "./candidates-core/capability-resolution.js";
-import {
-  createMainAgentCapabilityScope,
-  projectAgentCapabilityView,
-} from "./capability-view.js";
+import { projectDurableExposure } from "@/agent/durable-runtime/capability-projection";
+import { registerTool, clearHarnessRegistry } from "./registry.js";
 import { resolveHarnessCapabilityProfiles } from "./profiles/resolver.js";
 import {
   clearToolRuntimeReadiness,
@@ -55,6 +53,7 @@ const allDefinitions = (): ToolDefinition[] => [
 
 describe("browser capability projection", () => {
   afterEach(() => {
+    clearHarnessRegistry();
     clearToolRuntimeReadiness();
   });
 
@@ -130,52 +129,31 @@ describe("browser capability projection", () => {
   });
 
   it("keeps readiness per Tool even while the browser profile exists", () => {
-    const definitions = managedBrowserDefinitions();
-    for (const definition of definitions) {
-      registerToolRuntimeReadiness(definition.id, () => ({
+    const tools = createComputerUseBrowserTools({} as never);
+    const definitions = tools.map(tool => tool.definition);
+    const ids = definitions.map(definition => definition.id);
+    for (const tool of tools) {
+      registerTool(tool);
+      registerToolRuntimeReadiness(tool.definition.id, () => ({
         state: "unavailable",
         reason: "Managed Browser runtime is unavailable.",
         code: "browser_runtime_unavailable",
       }));
     }
-
-    const view = projectAgentCapabilityView({
-      scope: createMainAgentCapabilityScope({
-        scopeId: "main_agent",
-        eligibleCapabilityIds: definitions.map((definition) => definition.id),
-        discoverableCapabilityIds: definitions.map((definition) => definition.id),
-      }),
-      definitions,
-    });
-
     expect(resolveHarnessCapabilityProfiles(definitions)[0]?.id).toBe("browser");
-    for (const definition of definitions) {
-      const entry = view.capabilities.get(definition.id);
-      expect(entry?.readiness.state).toBe("unavailable");
-      expect(entry?.eligible).toBe(false);
-      expect(entry?.discoverable).toBe(false);
-      expect(entry?.disclosure).toBe("hidden");
-    }
+    const view = projectDurableExposure(ids, ids);
+    expect(view.eligibleTools).toEqual([]);
+    expect(view.exposedTools).toEqual([]);
+    expect(view.toolMeta).toEqual([]);
 
     registerToolRuntimeReadiness("browser_navigate", () => ({
       state: "ready",
       reason: "Managed Browser runtime prerequisites are satisfied.",
     }));
-    const partialView = projectAgentCapabilityView({
-      scope: createMainAgentCapabilityScope({
-        scopeId: "main_agent",
-        eligibleCapabilityIds: definitions.map((definition) => definition.id),
-        discoverableCapabilityIds: definitions.map((definition) => definition.id),
-      }),
-      definitions,
-    });
-
-    expect(partialView.capabilities.get("browser_navigate")?.discoverable).toBe(
-      true,
-    );
-    expect(partialView.capabilities.get("browser_click")?.discoverable).toBe(
-      false,
-    );
+    const partial = projectDurableExposure(ids, ids);
+    expect(partial.eligibleTools).toEqual(["browser_navigate"]);
+    expect(partial.exposedTools).toEqual(["browser_navigate"]);
+    expect(partial.toolMeta.map(tool => tool.toolId)).toEqual(["browser_navigate"]);
   });
 
   it("does not change Tool approval flags when projecting ownership", () => {

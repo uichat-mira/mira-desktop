@@ -1,13 +1,30 @@
-import type { SandboxProfile } from "../../mcp/core/definitions.js";
+import type { SandboxProfile } from "../../tools/core/definitions.js";
 import { resolveHarnessActionProfiles } from "../action-profiles.js";
 import { resolveHarnessCapabilityProfiles } from "../profiles/index.js";
 import { resolveHarnessToolCandidatesForTurn } from "../candidates-core/index.js";
 import type { CapabilityResolutionResult } from "../candidates-core/index.js";
 import { resolveHarnessToolExposure } from "../exposure-core/index.js";
-import type { ToolIntentCandidate } from "@/agent/intent/types.js";
 import type { HarnessTurnSource } from "../shared/types.js";
 import { listToolDefinitions } from "../registry.js";
 import { resolveAgentEligibleExternalMcpCapabilities } from "@/mcp/external";
+
+interface DiagnosticToolCandidate {
+  toolId: string;
+  title: string;
+  description: string;
+  score: number;
+  embeddingScore: number;
+  ruleScore: number;
+  rerankScore?: number;
+  finalScore?: number;
+  source: "internal" | "external";
+  domain: string;
+  tags: string[];
+  actionProfileId?: string;
+  actionProfileTitle?: string;
+  actionProfileDescription?: string;
+  reason?: string;
+}
 
 export interface HarnessCapabilityDiagnosticsInput {
   query: string;
@@ -94,7 +111,7 @@ export interface HarnessCapabilityDiagnosticsResult {
     source: "internal";
     tags: string[];
   }>;
-  candidates: ToolIntentCandidate[];
+  candidates: DiagnosticToolCandidate[];
 }
 
 export const resolveHarnessCapabilityDiagnostics = async (
@@ -129,7 +146,7 @@ export const resolveHarnessCapabilityDiagnostics = async (
   });
   const exposureSet = new Set(exposureDecision.exposedToolIds);
   const candidateSet = new Set(candidateResolution.toolCandidates.map((candidate) => candidate.toolId));
-  const candidates: ToolIntentCandidate[] = candidateResolution.toolCandidates.map((candidate) => ({
+  const candidates: DiagnosticToolCandidate[] = candidateResolution.toolCandidates.map((candidate) => ({
     toolId: candidate.toolId,
     title: candidate.title,
     description: candidate.description,

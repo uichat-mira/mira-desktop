@@ -1,9 +1,9 @@
+import type { ToolApprovalThreshold } from "@ui-chat-mira/core/tool-risk";
 import {
   canonicalMessageCleanupRepository,
   chatWorkspaceRepository,
   hostNotificationRepository,
   messageRepository,
-  knowledgeBaseRepository,
   threadRepository,
   type ThreadListFilters,
   type ThreadWithMessageCount,
@@ -23,6 +23,8 @@ import {
 } from "@/services/chat-file-context.service.js";
 import type { NotificationCanonicalMessage } from "@/services/notification-eligibility.js";
 
+import type { AgentExecutionStrength } from "@/agent/request-budget/host-policy";
+
 export interface ThreadResponse {
   id: string;
   title: string;
@@ -31,6 +33,8 @@ export interface ThreadResponse {
   knowledgeBaseId: string | null;
   roleId: string | null;
   agentEnabled: boolean;
+  agentExecutionStrength: AgentExecutionStrength | null;
+  toolApprovalThreshold: ToolApprovalThreshold | null;
   ttsEnabled: boolean;
   imageEnabled: boolean;
   contextSummary: string | null;
@@ -50,6 +54,7 @@ export interface MessageResponse {
   parts: Array<
     | {
         type: "text";
+        id?: string;
         text: string;
       }
     | {
@@ -88,6 +93,8 @@ export interface CreateThreadInput {
   knowledgeBaseId?: string | null;
   roleId?: string | null;
   agentEnabled?: boolean | null;
+  agentExecutionStrength?: AgentExecutionStrength | null;
+  toolApprovalThreshold?: ToolApprovalThreshold | null;
   ttsEnabled?: boolean | null;
   imageEnabled?: boolean | null;
   contextSummary?: string | null;
@@ -121,6 +128,7 @@ export interface CreateMessageInput {
   parts?: Array<
     | {
         type: "text";
+        id?: string;
         text: string;
       }
     | {
@@ -253,6 +261,8 @@ const toThreadResponse = (
     knowledgeBaseId: thread.knowledgeBaseId,
     roleId: thread.roleId ?? null,
     agentEnabled: thread.agentEnabled ?? false,
+    agentExecutionStrength: thread.agentExecutionStrength ?? null,
+    toolApprovalThreshold: thread.toolApprovalThreshold ?? null,
     ttsEnabled: thread.ttsEnabled ?? false,
     imageEnabled: thread.imageEnabled ?? false,
     contextSummary: thread.contextSummary ?? null,
@@ -282,6 +292,8 @@ const toThreadResponseFromStats = (
     knowledgeBaseId: thread.knowledgeBaseId,
     roleId: thread.roleId ?? null,
     agentEnabled: thread.agentEnabled ?? false,
+    agentExecutionStrength: thread.agentExecutionStrength ?? null,
+    toolApprovalThreshold: thread.toolApprovalThreshold ?? null,
     ttsEnabled: thread.ttsEnabled ?? false,
     imageEnabled: thread.imageEnabled ?? false,
     contextSummary: thread.contextSummary ?? null,
@@ -610,8 +622,8 @@ export const threadService = {
       throw new Error("Workspace not found");
     }
 
-    if (knowledgeBaseId && !knowledgeBaseRepository.getById(knowledgeBaseId)) {
-      throw new Error("Knowledge base not found");
+    if (knowledgeBaseId) {
+      throw new Error("Legacy knowledge-base binding has been retired");
     }
 
     const created = threadRepository.create({
@@ -622,6 +634,8 @@ export const threadService = {
       knowledgeBaseId: knowledgeBaseId ?? null,
       roleId: roleId ?? null,
       agentEnabled: typeof agentEnabled === "boolean" ? agentEnabled : false,
+      agentExecutionStrength: input.agentExecutionStrength ?? null,
+      toolApprovalThreshold: input.toolApprovalThreshold ?? null,
       ttsEnabled: typeof ttsEnabled === "boolean" ? ttsEnabled : false,
       imageEnabled: typeof imageEnabled === "boolean"
         ? imageEnabled
@@ -659,6 +673,8 @@ export const threadService = {
       input.knowledgeBaseId === undefined &&
       input.roleId === undefined &&
       input.agentEnabled === undefined &&
+      input.agentExecutionStrength === undefined &&
+      input.toolApprovalThreshold === undefined &&
       input.ttsEnabled === undefined &&
       input.imageEnabled === undefined &&
       input.contextSummary === undefined
@@ -692,16 +708,7 @@ export const threadService = {
       updateData.workspaceId = null;
     }
     if (typeof input.knowledgeBaseId === "string") {
-      const knowledgeBaseId = input.knowledgeBaseId.trim();
-      if (!knowledgeBaseId) {
-        throw new Error("Knowledge base id is required");
-      }
-
-      if (!knowledgeBaseRepository.getById(knowledgeBaseId)) {
-        throw new Error("Knowledge base not found");
-      }
-
-      updateData.knowledgeBaseId = knowledgeBaseId;
+      throw new Error("Legacy knowledge-base binding has been retired");
     }
     if (input.knowledgeBaseId === null) {
       updateData.knowledgeBaseId = null;
@@ -713,6 +720,8 @@ export const threadService = {
     if (input.roleId === null) {
       updateData.roleId = null;
     }
+    if (input.agentExecutionStrength !== undefined) updateData.agentExecutionStrength = input.agentExecutionStrength;
+    if (input.toolApprovalThreshold !== undefined) updateData.toolApprovalThreshold = input.toolApprovalThreshold;
     if (typeof input.agentEnabled === "boolean") {
       updateData.agentEnabled = input.agentEnabled;
     }

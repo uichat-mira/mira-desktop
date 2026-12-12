@@ -83,7 +83,7 @@ resources/
 
 ## PATH 与失败行为
 
-Backend 中的 `server/src/mcp/terminal/dev-runtime.ts` 统一构造：
+Backend 中的 `server/src/tools/terminal/dev-runtime.ts` 统一构造：
 
 ```text
 node-runtime
@@ -123,7 +123,7 @@ pnpm smoke:terminal-runtime:staged
 完整 Electron Installer 只在 Release Gate、CI 或人工明确批准后执行：
 
 ```bash
-pnpm package:electron:win
+pnpm build win
 ```
 
 ## 2026-07-22 体积记录

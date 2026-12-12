@@ -61,15 +61,15 @@ If other docs, comments, or legacy files still mention `UI Chat RAG Tester`, tre
 1. Development renderer requests must use `/api/xxx`.
 2. `/api` is only the Vite proxy prefix.
 3. Backend routes never include `/api`, in development or production.
-4. Production renderer requests use `window.desktopApi.backendUrl` directly.
+4. Production renderer requests use the shared request/runtime adapter; feature code must not read preload globals directly.
 5. Backend host and port come from `runtime.config.cjs`; do not duplicate numeric ports in code.
 6. Backend should bind to a local host only, not a public network interface.
 
 ### Backend Startup
 
-- Development: start desktop workflows through the root `pnpm dev:electron:win` commands.
+- Development: use the root `pnpm dev` command, which prepares the current host platform and starts Electron.
 - Do not refactor or replace the existing desktop dev startup chains unless you verify the full flow end-to-end. In particular, avoid changing the backend launch path, watch mode, or workspace invocation style without confirming that the relevant dev command still brings up Vite, backend health (`/health`), and the desktop shell together on Windows.
-- Production: Electron main starts `resources/node-runtime/node.exe` with `resources/server/server.cjs`.
+- Production: Electron main starts the bundled Node backend using `resources/node-runtime/node.exe` on Windows or `resources/node-runtime/node` on macOS, with `resources/server/server.cjs`. The bundled runtime is independent of Electron's embedded Node; version and checksums are owned by `scripts/node-runtime.lock.json`. See `docs/build/README.md` for supported packaging targets.
 - Native dependencies for the backend are copied into `resources/server/node_modules` during packaging.
 
 ### UI
@@ -95,8 +95,8 @@ pnpm check
 
 Packaging notes:
 
-- Do not run `pnpm package:electron:win` by default after every task. Run it only when the current task explicitly requires packaging verification or changes packaging/runtime behavior enough that a packaged build is part of the acceptance criteria.
-- `pnpm package:electron:win` keeps the most recent `3` release directories by default.
+- Do not run `pnpm build win` by default after every task. Run it only when the current task explicitly requires packaging verification or changes packaging/runtime behavior enough that a packaged build is part of the acceptance criteria.
+- `pnpm build win` keeps the most recent `3` release directories by default.
 - Use `RELEASE_KEEP_COUNT` to change the retention count for a run.
 - If an old release directory is locked by Windows, cleanup is skipped instead of failing the build.
 - For GitHub Actions builds, a successful desktop package build is the completion condition; GitHub CI does not need to run a packaged-app smoke test.

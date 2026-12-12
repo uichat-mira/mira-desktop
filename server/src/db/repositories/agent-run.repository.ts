@@ -1,4 +1,4 @@
-import { eq } from "drizzle-orm";
+import { and, eq, inArray } from "drizzle-orm";
 import { getDb } from "../index";
 import { agentRuns } from "../schema";
 import { nowIso } from "@/utils/time.js";
@@ -8,11 +8,15 @@ import type {
   AgentGoal,
   AgentObservation,
   AgentRun,
+  AgentRunPatch,
   AgentRunStatus,
   AgentRunStore,
 } from "@/agent/types.js";
 
 type AgentRunRow = typeof agentRuns.$inferSelect;
+type RunIdentity = Pick<AgentRun, "id" | "threadId" | "userId" | "assistantMessageId"> & {
+  durableCandidate: boolean;
+};
 
 const parseJson = <T>(value: string | null | undefined, fallback: T): T => {
   if (!value) {
@@ -28,8 +32,8 @@ const parseJson = <T>(value: string | null | undefined, fallback: T): T => {
 
 const serializeJson = (value: unknown) => JSON.stringify(value);
 
-const hasPatchField = <K extends keyof Partial<Omit<AgentRun, "id" | "createdAt">>>(
-  patch: Partial<Omit<AgentRun, "id" | "createdAt">>,
+const hasPatchField = <K extends keyof AgentRunPatch>(
+  patch: AgentRunPatch,
   key: K,
 ) => Object.prototype.hasOwnProperty.call(patch, key);
 
@@ -69,7 +73,7 @@ const rowToRun = (row: AgentRunRow): AgentRun => ({
 });
 
 const toPatch = (
-  patch: Partial<Omit<AgentRun, "id" | "createdAt">>,
+  patch: AgentRunPatch,
 ): Record<string, unknown> => {
   const next: Record<string, unknown> = {};
 
@@ -85,9 +89,6 @@ const toPatch = (
   if (hasPatchField(patch, "status") && patch.status !== undefined) {
     next.status = patch.status;
   }
-  if (hasPatchField(patch, "observations") && patch.observations !== undefined) {
-    next.observationsJson = serializeJson(patch.observations);
-  }
   if (hasPatchField(patch, "traceId") && patch.traceId !== undefined) {
     next.traceId = patch.traceId;
   }
@@ -96,31 +97,6 @@ const toPatch = (
   }
   if (hasPatchField(patch, "terminalReason")) {
     next.terminalReason = patch.terminalReason ?? null;
-  }
-  if (hasPatchField(patch, "pendingApproval")) {
-    next.pendingApprovalJson =
-      patch.pendingApproval == null ? null : serializeJson(patch.pendingApproval);
-  }
-  if (
-    hasPatchField(patch, "approvedInvocations") &&
-    patch.approvedInvocations !== undefined
-  ) {
-    next.approvedInvocationsJson = serializeJson(patch.approvedInvocations);
-  }
-  if (hasPatchField(patch, "contextBudget")) {
-    next.contextBudgetJson =
-      patch.contextBudget == null ? null : serializeJson(patch.contextBudget);
-  }
-  if (hasPatchField(patch, "selectedToolId")) {
-    next.selectedToolId = patch.selectedToolId ?? null;
-  }
-  if (hasPatchField(patch, "pendingToolCall")) {
-    next.pendingToolCallJson =
-      patch.pendingToolCall == null ? null : serializeJson(patch.pendingToolCall);
-  }
-  if (hasPatchField(patch, "lastToolExecution")) {
-    next.lastToolExecutionJson =
-      patch.lastToolExecution == null ? null : serializeJson(patch.lastToolExecution);
   }
   if (hasPatchField(patch, "assistantMessageId")) {
     next.assistantMessageId = patch.assistantMessageId ?? null;
@@ -145,7 +121,7 @@ const createPersistedRun = (run: AgentRun) => {
       userId: run.userId,
       goalJson: serializeJson(run.goal),
       status: run.status,
-      observationsJson: serializeJson(run.observations),
+      observationsJson: serializeJson([]),
       traceId: run.traceId,
       blockedReason: null,
       terminalReason: null,
@@ -168,6 +144,9 @@ const createPersistedRun = (run: AgentRun) => {
 
 export const agentRunRepository: AgentRunStore & {
   createPersistedRun(run: AgentRun): AgentRun;
+  getRunIdentity(runId: string): RunIdentity | undefined;
+  findUnsettledDurableRun(threadId: string, userId: number): AgentRun | undefined;
+  findRunByAssistantMessage(threadId:string,userId:number,assistantMessageId:string):AgentRun|undefined;
 } = {
   create(input) {
     const now = nowIso();
@@ -179,7 +158,6 @@ export const agentRunRepository: AgentRunStore & {
       status: "queued",
       observations: [],
       traceId: crypto.randomUUID(),
-      contextBudget: undefined,
       assistantMessageId: input.assistantMessageId,
       assistantParentId: input.assistantParentId,
       runtimeInput: input.runtimeInput,
@@ -192,6 +170,41 @@ export const agentRunRepository: AgentRunStore & {
 
   createPersistedRun(run) {
     return createPersistedRun(run);
+  },
+
+  findRunByAssistantMessage(threadId,userId,assistantMessageId) {
+    const row=getDb().select().from(agentRuns).where(and(eq(agentRuns.threadId,threadId),eq(agentRuns.userId,userId),
+      eq(agentRuns.assistantMessageId,assistantMessageId))).limit(1).get();
+    return row?rowToRun(row):undefined;
+  },
+  findUnsettledDurableRun(threadId, userId) {
+    // The existing durable AgentRun binding is the admission fence, including
+    // after the in-process presentation subscriber table has disappeared.
+    const rows = getDb().select().from(agentRuns).where(and(
+      eq(agentRuns.threadId, threadId),
+      eq(agentRuns.userId, userId),
+      inArray(agentRuns.status, ["queued", "running", "waiting_approval", "waiting_user"]),
+    )).all();
+    return rows.map(rowToRun).find(run => run.runtimeInput?.durableCandidate === true);
+  },
+
+  // Read the existing binding without decoding goal, observations, approvals
+  // and other unrelated Run payloads. Preserve the existing JSON truthiness.
+  getRunIdentity(runId) {
+    const row = getDb().select({
+      id: agentRuns.id,
+      threadId: agentRuns.threadId,
+      userId: agentRuns.userId,
+      assistantMessageId: agentRuns.assistantMessageId,
+      runtimeInputJson: agentRuns.runtimeInputJson,
+    }).from(agentRuns).where(eq(agentRuns.id, runId)).limit(1).get();
+    if (!row) return undefined;
+    const input = parseJson<AgentRun["runtimeInput"]>(row.runtimeInputJson, undefined);
+    return {
+      id: row.id, threadId: row.threadId, userId: row.userId,
+      assistantMessageId: row.assistantMessageId ?? undefined,
+      durableCandidate: Boolean(input?.durableCandidate),
+    };
   },
 
   get(runId) {
@@ -223,17 +236,6 @@ export const agentRunRepository: AgentRunStore & {
     }
 
     return rowToRun(row);
-  },
-
-  addObservation(runId, observation) {
-    const current = this.get(runId);
-    if (!current) {
-      throw new Error(`AgentRun not found: ${runId}`);
-    }
-
-    return this.update(runId, {
-      observations: [...current.observations, observation],
-    });
   },
 
   complete(runId, patch) {

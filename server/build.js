@@ -56,6 +56,15 @@ function copySkillsDir() {
     filter: (source) => {
       if (fs.statSync(source).isDirectory()) return true;
       const extension = path.extname(source).toLowerCase();
+      const relative = path.relative(skillsSource, source).split(path.sep).join("/");
+      // The XLSX domain tool executes only these trusted bundled MiniMax
+      // resources via the managed runtime. Keep the general Skill asset
+      // whitelist unchanged; never auto-bundle arbitrary package executables.
+      if (relative.startsWith("xlsx/templates/minimal_xlsx/")) {
+        return relative.endsWith(".xml") || relative.endsWith(".rels");
+      }
+      if (["xlsx/scripts/xlsx_pack.py", "xlsx/scripts/formula_check.py",
+           "xlsx/scripts/libreoffice_recalc.py", "xlsx/LICENSE.minimax-xlsx"].includes(relative)) return true;
       return [".md", ".txt", ".json", ".yaml", ".yml"].includes(extension);
     },
   });

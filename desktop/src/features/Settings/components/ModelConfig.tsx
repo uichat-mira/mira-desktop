@@ -12,7 +12,6 @@ import {
   type RoleModelType,
   updateRoleModelConfigParams,
 } from "@/shared/api/modelSettings";
-import { getBuiltInLocalModel } from "@/shared/business/localModels";
 import { hasConfiguredProviderBinding } from "@/shared/business/modelAccess";
 import { getProviderLabel } from "@/shared/providerCatalog";
 import PlatformConfigModal, {
@@ -207,9 +206,7 @@ const normalizeConfigState = (
 function buildModelSummary(
   t: (key: string, options?: Record<string, unknown>) => string,
   config: RoleModelConfig | null,
-  modelType: RoleModelType,
 ) {
-  const builtInModel = getBuiltInLocalModel(modelType);
   const isConfigured = hasConfiguredProviderBinding(config);
   const providerLabel = config?.providerConnectionDisplayName
     ? config.providerConnectionDisplayName
@@ -217,90 +214,25 @@ function buildModelSummary(
       ? getProviderLabel(config.providerCode)
       : config?.providerConnectionId
         ? config.providerConnectionId
-        : builtInModel
-          ? t("settings.model.config.builtInLocal")
-          : t("settings.model.config.notConfigured");
+        : t("settings.model.config.notConfigured");
   const providerDescription = config?.providerTemplateCode
     ? t("settings.model.config.providerTemplate", {
         template: config.providerTemplateCode,
       })
-    : builtInModel
-      ? builtInModel.runtime
-      : undefined;
+    : undefined;
   const modelLabel = isConfigured
     ? config?.name || t("settings.model.config.selectModel")
-    : builtInModel
-      ? builtInModel.displayName
-      : t("settings.model.config.selectModel");
-  const modelDescription =
-    !isConfigured && builtInModel
-      ? [
-          builtInModel.runtime,
-          builtInModel.dimensions
-            ? t("settings.model.config.dimensions", {
-                count: builtInModel.dimensions,
-              })
-            : null,
-          builtInModel.optional
-            ? t("settings.model.config.optionalBuiltIn")
-            : t("settings.model.config.defaultBuiltIn"),
-        ]
-          .filter(Boolean)
-          .join(" · ")
-      : undefined;
-  const builtInModelDescription = builtInModel
-    ? [
-        builtInModel.optional
-          ? t("settings.model.config.optionalBuiltIn")
-          : t("settings.model.config.defaultBuiltIn"),
-        builtInModel.displayName,
-        builtInModel.runtime,
-        builtInModel.dimensions
-          ? t("settings.model.config.dimensions", {
-              count: builtInModel.dimensions,
-            })
-          : null,
-      ]
-        .filter(Boolean)
-        .join(" · ")
-    : null;
-
-  return {
-    builtInModel,
-    builtInModelDescription,
-    isConfigured,
-    modelLabel,
-    modelDescription,
-    providerDescription,
-    providerLabel,
-  };
+    : t("settings.model.config.selectModel");
+  return { isConfigured, modelLabel, providerDescription, providerLabel };
 }
 
 function buildStatusMeta(
   t: (key: string, options?: Record<string, unknown>) => string,
   isConfigured: boolean,
-  builtInModel: ReturnType<typeof getBuiltInLocalModel>,
 ) {
-  if (isConfigured) {
-    return {
-      label: t("settings.model.config.configured"),
-      dotClassName: "bg-success",
-    };
-  }
-
-  if (builtInModel) {
-    return {
-      label: builtInModel.optional
-        ? t("settings.model.config.optionalBuiltIn")
-        : t("settings.model.config.builtInReady"),
-      dotClassName: "bg-success",
-    };
-  }
-
-  return {
-    label: t("settings.model.config.notConfigured"),
-    dotClassName: "bg-danger",
-  };
+  return isConfigured
+    ? { label: t("settings.model.config.configured"), dotClassName: "bg-success" }
+    : { label: t("settings.model.config.notConfigured"), dotClassName: "bg-danger" };
 }
 
 interface ModelConfigProps {
@@ -340,17 +272,14 @@ const ModelConfigEditor: React.FC<ModelConfigEditorProps> = ({
   }, [config]);
 
   const {
-    builtInModel,
-    builtInModelDescription,
     isConfigured,
     modelLabel,
-    modelDescription,
     providerDescription,
     providerLabel,
-  } = buildModelSummary(t, config, modelType);
+  } = buildModelSummary(t, config);
 
   const handleChange = (key: string, value: ConfigValue) => {
-    if (readOnly) {
+    if (readOnly || (modelType === "agentTask" && key !== "maxTokens")) {
       return;
     }
 
@@ -366,7 +295,7 @@ const ModelConfigEditor: React.FC<ModelConfigEditorProps> = ({
     setIsSaving(true);
     try {
       const { enabled: _enabled, ...params } = localConfig;
-      const updated = await updateRoleModelConfigParams(modelType, params);
+      const updated = await updateRoleModelConfigParams(modelType, modelType === "agentTask" ? { maxTokens: params.maxTokens } : params);
       onUpdated(updated);
       setLocalConfig(normalizeConfigState(updated));
       setIsChanged(false);
@@ -408,15 +337,9 @@ const ModelConfigEditor: React.FC<ModelConfigEditorProps> = ({
           provider: providerLabel,
         })}
         value={modelLabel}
-        description={modelDescription ?? providerDescription}
+        description={providerDescription}
         size="sm"
       />
-
-      {builtInModelDescription ? (
-        <div className="rounded-lg border border-primary/15 bg-primary/5 px-3 py-2 text-xs leading-5 text-text-secondary">
-          {builtInModelDescription}
-        </div>
-      ) : null}
 
       {fields.length === 0 ? (
         <div className="rounded-lg border border-dashed border-border bg-surface-secondary/40 px-3 py-2 text-xs leading-5 text-text-secondary">
@@ -426,8 +349,9 @@ const ModelConfigEditor: React.FC<ModelConfigEditorProps> = ({
         <div className="grid grid-cols-1 gap-2 md:grid-cols-2">
           {fields.map((field) => {
             const value = localConfig[field.key];
-            const isReadonlyDimensions =
-              modelType === "embedding" && field.key === "dimensions";
+            const isReadonlyField =
+              (modelType === "embedding" && field.key === "dimensions") ||
+              (modelType === "agentTask" && field.key !== "maxTokens");
 
             if (field.type === "select") {
               return (
@@ -449,7 +373,7 @@ const ModelConfigEditor: React.FC<ModelConfigEditorProps> = ({
                   }
                   options={field.options ?? []}
                   compact
-                  disabled={!isConfigured || readOnly}
+                  disabled={!isConfigured || isReadonlyField || readOnly}
                 />
               );
             }
@@ -460,7 +384,7 @@ const ModelConfigEditor: React.FC<ModelConfigEditorProps> = ({
                 label={field.label}
                 value={Number(value ?? 0)}
                 onChange={(nextValue) => {
-                  if (isReadonlyDimensions) {
+                  if (isReadonlyField) {
                     return;
                   }
 
@@ -468,7 +392,7 @@ const ModelConfigEditor: React.FC<ModelConfigEditorProps> = ({
                 }}
                 step={field.step}
                 compact
-                disabled={!isConfigured || isReadonlyDimensions || readOnly}
+                disabled={!isConfigured || isReadonlyField || readOnly}
               />
             );
           })}
@@ -550,9 +474,9 @@ const ModelConfig: React.FC<ModelConfigProps> = ({
 }) => {
   const { t } = useTranslation();
   const meta = MODEL_META[modelType];
-  const { builtInModel, isConfigured, modelLabel, providerLabel } =
-    buildModelSummary(t, config, modelType);
-  const statusMeta = buildStatusMeta(t, isConfigured, builtInModel);
+  const { isConfigured, modelLabel, providerLabel } =
+    buildModelSummary(t, config);
+  const statusMeta = buildStatusMeta(t, isConfigured);
 
   const openEditor = () => {
     let modalKey = "";

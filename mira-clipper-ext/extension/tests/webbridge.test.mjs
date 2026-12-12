@@ -15,19 +15,6 @@ async function readExtensionFile(relativePath) {
   return readFile(join(extensionRoot, relativePath), 'utf8');
 }
 
-function functionSource(source, name) {
-  const start = source.indexOf(`async function ${name}(`);
-  assert.notEqual(start, -1, `Missing function ${name}`);
-  const bodyStart = source.indexOf('{', start);
-  let depth = 0;
-  for (let index = bodyStart; index < source.length; index += 1) {
-    if (source[index] === '{') depth += 1;
-    if (source[index] === '}') depth -= 1;
-    if (depth === 0) return source.slice(start, index + 1);
-  }
-  assert.fail(`Unterminated function ${name}`);
-}
-
 describe('WebBridge tool surface', () => {
   it('exposes four intent-level tools', async () => {
     const source = await readExtensionFile('background.js');
@@ -68,77 +55,6 @@ describe('WebBridge tool surface', () => {
     assert.match(source, /protocolVersion/);
   });
 
-  it('uses the current ChatGPT textarea and confirms the message was sent', async () => {
-    const source = await readExtensionFile('lib/chatgpt-adapter.js');
-    assert.match(source, /textarea\[aria-label\]/);
-    assert.match(source, /button\[data-testid="send-button"\]/);
-    assert.match(source, /new InputEvent\('beforeinput'/);
-    assert.match(source, /dispatchEvent\(new InputEvent\('input'/);
-    assert.match(source, /button\.click\(\)/);
-    assert.match(source, /form\.requestSubmit\(button\)/);
-    assert.doesNotMatch(source, /requestAnimationFrame/);
-    assert.match(source, /SEND_NOT_CONFIRMED/);
-    assert.match(source, /INPUT_NOT_ACCEPTED|SEND_BUTTON_NOT_READY|SEND_TRIGGER_FAILED/);
-    assert.match(source, /waitForResponseCompletion/);
-    assert.match(source, /assistantMessages=/);
-    assert.match(source, /getFromDOM\?\.\('last'\)/);
-    assert.match(source, /COMPOSER_SETTLE_MS/);
-    assert.match(source, /assistantTextBefore/);
-    assert.match(source, /getChatData failed/);
-    assert.match(source, /visibility=\$\{document\.visibilityState\}/);
-    assert.match(source, /documentHasFocus=\$\{document\.hasFocus\(\)\}/);
-  });
-
-  it('does not foreground Chrome for expert messages', async () => {
-    const source = await readExtensionFile('background.js');
-    const handler = functionSource(source, 'handleWebBridgeMessage');
-    const executor = functionSource(source, 'executeExpertTool');
-    const resolver = functionSource(source, 'resolveExpertTabId');
-    const pageBridge = functionSource(source, 'ensurePageBridge');
-    const pageMessage = functionSource(source, 'sendPageMessage');
-    const cdpSend = functionSource(source, 'sendChatGPTMessageViaCdp');
-    const cdpOperation = functionSource(source, 'runChatGPTCdpOperation');
-    const cdpFocus = functionSource(source, 'focusAndSelectChatGPTComposer');
-    const cdpClick = functionSource(source, 'clickChatGPTSendButtonViaCdp');
-    const cdpEnter = functionSource(source, 'pressChatGPTEnterViaCdp');
-    const cdpInsert = functionSource(source, 'insertChatGPTComposerTextViaCdp');
-    const expertPath = [executor, resolver, pageBridge, pageMessage, cdpSend, cdpOperation, cdpFocus, cdpClick, cdpEnter, cdpInsert].join('\n');
-
-    assert.doesNotMatch(source, /sendExpertPageMessageInForeground/);
-    assert.match(handler, /isExpertTool[\s\S]*?requestedTabId[\s\S]*?: await getAuthorizedTabId\(\)/);
-    assert.match(handler, /if \(!isExpertTool\) await ensureVisibleControl\(tabId, operation\)/);
-    assert.match(executor, /tool === 'expert\.send_message'[\s\S]*?sendChatGPTMessageViaCdp\(tabId, params\)/);
-    assert.doesNotMatch(cdpSend, /sendPageMessage\(/);
-    assert.match(cdpOperation, /chrome\.debugger\.attach\(\{ tabId \}, CHATGPT_CDP_PROTOCOL_VERSION\)/);
-    assert.match(cdpOperation, /chrome\.debugger\.detach\(\{ tabId \}\)/);
-    assert.match(cdpOperation, /'Page\.setWebLifecycleState', \{ state: 'active' \}/);
-    assert.match(cdpOperation, /'Emulation\.setFocusEmulationEnabled', \{ enabled: true \}/);
-    assert.match(cdpOperation, /'Emulation\.setFocusEmulationEnabled', \{ enabled: false \}/);
-    assert.match(cdpSend, /insertChatGPTComposerTextViaCdp\(tabId, message\)/);
-    assert.match(cdpSend, /CHATGPT_CDP_LONG_INPUT_SETTLE_MS/);
-    assert.match(cdpSend, /setTimeout\(resolve, inputSettleMs\)/);
-    assert.match(cdpInsert, /\.split\('\\n'\)/);
-    assert.match(cdpInsert, /modifiers: 8/);
-    assert.match(cdpInsert, /'Input\.insertText'/);
-    assert.match(cdpInsert, /'Input\.dispatchKeyEvent'/);
-    assert.match(cdpFocus, /CHATGPT_CDP_FOCUS_TIMEOUT_MS/);
-    assert.match(cdpFocus, /composer\.contains\(selection\.anchorNode\)/);
-    assert.match(cdpFocus, /CHATGPT_CDP_FOCUS_RETRY_MS/);
-    assert.match(cdpSend, /chatGPTCdpTextMatches\(state\.composerText, message\)/);
-    assert.match(cdpClick, /'Input\.dispatchMouseEvent'/);
-    assert.match(cdpEnter, /'Input\.dispatchKeyEvent'/);
-    assert.match(cdpSend, /isChatGPTSendAcknowledged/);
-    assert.match(cdpSend, /waitForChatGPTReplyViaCdp/);
-    assert.match(resolver, /chrome\.tabs\.create\(\{ url: 'https:\/\/chatgpt\.com\/', active: false \}\)/);
-    assert.doesNotMatch(expertPath, /chrome\.tabs\.update\([\s\S]*?active:\s*true/);
-    assert.doesNotMatch(expertPath, /chrome\.windows\.update\([\s\S]*?focused:\s*true/);
-    assert.doesNotMatch(expertPath, /chrome\.tabs\.highlight\(/);
-    assert.doesNotMatch(expertPath, /Page\.bringToFront/);
-    assert.match(expertPath, /targetChatGPTTabId/);
-    assert.match(expertPath, /activate: false/);
-    assert.match(expertPath, /focus: false/);
-  });
-
   it('requires a valid JWT and Mira readiness before browser-side operations', async () => {
     const source = await readExtensionFile('background.js');
     assert.match(source, /isAccessTokenInvalid\(accessToken\)/);
@@ -165,7 +81,7 @@ describe('WebBridge tool surface', () => {
     assert.match(content, /WEBBRIDGE_CLIP_REGION_PICK/);
     assert.match(content, /startClipRegionPicker/);
     assert.match(content, /buildStableSelector/);
-    assert.match(background, /capabilities: \['look', 'browse', 'act', 'transfer', 'clip_rules', 'external_expert'\]/);
+    assert.match(background, /capabilities: \['look', 'browse', 'act', 'transfer', 'clip_rules'\]/);
     assert.match(background, /chrome\.storage\.sync\.set\(\{ clipRules \}\)/);
     assert.match(server, /clip_rules_get/);
     assert.match(server, /client\.role === "ui"/);
@@ -266,7 +182,7 @@ describe('WebBridge tool surface', () => {
 });
 
 describe('WebBridge permission boundary', () => {
-  it('allows debugger access for CDP-backed expert sends', async () => {
+  it('keeps general permissions without retired expert debugger access', async () => {
     const manifests = await Promise.all([
       readFile(join(extensionRoot, '../manifest.json'), 'utf8'),
       readFile(join(extensionRoot, 'manifest.json'), 'utf8'),
@@ -276,7 +192,11 @@ describe('WebBridge permission boundary', () => {
       const manifest = JSON.parse(raw);
       assert.ok(manifest.permissions.includes('downloads'));
       assert.ok(manifest.permissions.includes('nativeMessaging'));
-      assert.ok(manifest.permissions.includes('debugger'));
+      assert.ok(!manifest.permissions.includes('debugger'));
+      assert.equal(manifest.web_accessible_resources, undefined);
+      assert.deepEqual(manifest.content_scripts[0].js.map((file) => file.replace(/^extension\//, '')), [
+        'lib/clip-rules.js', 'lib/extractor.js', 'content/content.js',
+      ]);
     }
   });
 });

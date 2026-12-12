@@ -1,3 +1,5 @@
+import { parseFrontmatter, isStandardManifest, validateSkillSummary, projectSkillMetadata } from "./standard-manifest.js";
+import { isUnavailableSkillId } from "./availability.js";
 import { createHash, randomUUID } from "node:crypto";
 import type { Dirent } from "node:fs";
 import fs from "node:fs/promises";
@@ -12,41 +14,13 @@ const SEMVER_PATTERN = /^\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?(?:\+[0-9A-Za-z.-]+)?$
 
 type SkillVisibility = "public" | "internal" | "private" | "hidden";
 
-const stripQuotes = (value: string) => {
-  const trimmed = value.trim();
-  if (
-    (trimmed.startsWith('"') && trimmed.endsWith('"')) ||
-    (trimmed.startsWith("'") && trimmed.endsWith("'"))
-  ) {
-    return trimmed.slice(1, -1);
-  }
-  return trimmed;
-};
-
 const parseMarkdown = (raw: string) => {
-  const normalized = raw.replace(/^\uFEFF/, "").replace(/\r\n/g, "\n");
-  const lines = normalized.split("\n");
-  const metadata: Record<string, string> = {};
-  let bodyStart = 0;
-
-  if (lines[0]?.trim() === "---") {
-    const closingIndex = lines.findIndex((line, index) => index > 0 && line.trim() === "---");
-    if (closingIndex > 0) {
-      for (const line of lines.slice(1, closingIndex)) {
-        const separator = line.indexOf(":");
-        if (separator <= 0) continue;
-        const key = line.slice(0, separator).trim();
-        const value = line.slice(separator + 1).trim();
-        if (key && value) metadata[key] = stripQuotes(value);
-      }
-      bodyStart = closingIndex + 1;
-    }
-  }
-
-  return {
-    metadata,
-    body: lines.slice(bodyStart).join("\n").trim(),
-  };
+  const {frontmatter, body} = parseFrontmatter(raw);
+  const standard = isStandardManifest(frontmatter);
+  if (standard) validateSkillSummary(frontmatter);
+  const metadata = projectSkillMetadata(frontmatter);
+  if (standard) delete metadata.id; // Nested metadata cannot choose package identity.
+  return {metadata, body, standard, frontmatter};
 };
 
 const deriveTitle = (body: string, fileName: string) => {
@@ -70,9 +44,9 @@ const deriveDescription = (body: string, title: string) => {
 const slugify = (value: string) => {
   const normalized = value.normalize("NFKC").toLowerCase();
   const slug = normalized
-    .replace(/[^a-z0-9_-]+/g, "-")
+    .replace(/[^a-z0-9]+/g, "-")
     .replace(/^-+|-+$/g, "")
-    .slice(0, 64);
+    .slice(0, 64).replace(/-+$/, "");
   if (slug) return slug;
   const digest = createHash("sha1").update(normalized).digest("hex").slice(0, 8);
   return `skill-${digest}`;
@@ -171,68 +145,9 @@ const requireUserSkillEntry = (entry: string) => {
   return resolvedEntry;
 };
 
-const hasSection = (body: string, pattern: RegExp) =>
-  body.split(/\r?\n/).some((line) => /^#{1,4}\s+/.test(line.trim()) && pattern.test(line));
-
-/**
- * Imported Markdown may be a polished Skill package or a short prompt. Mira
- * keeps the author's content intact and appends only missing execution-contract
- * sections so every installed Skill is a usable subAgent instruction manual.
- */
-const ensureExecutionGuide = (input: {
-  body: string;
-  name: string;
-  description: string;
-}) => {
-  const sourceBody = input.body.trim() || `# ${input.name}\n\n${input.description}`;
-  const additions: string[] = [];
-
-  if (!hasSection(sourceBody, /何时使用|适用范围|适用场景|when to use|scope|use cases/i)) {
-    additions.push(
-      "## 何时使用",
-      "",
-      `当用户的目标与“${input.name}”描述的专业任务一致时使用；若目标明显属于其他领域，应停止并交还 Main Agent 重新匹配。`,
-    );
-  }
-  if (!hasSection(sourceBody, /工作方法|执行计划|执行流程|步骤|workflow|process|procedure|instructions/i)) {
-    additions.push(
-      "## 执行计划",
-      "",
-      "1. 复述并确认本次目标、输入和期望交付。",
-      "2. 按本说明书完成任务；只有已暴露且已授权的能力才可以调用。",
-      "3. 检查结果是否满足完成标准；发现缺口时继续修复或明确请求补充信息。",
-      "4. 向 Main Agent 返回结论、Evidence、Artifact 和仍未解决的缺口。",
-    );
-  }
-  if (!hasSection(sourceBody, /边界|限制|不适用|安全|hard rules|constraints|limitations|boundaries/i)) {
-    additions.push(
-      "## 边界与安全",
-      "",
-      "- Skill 是说明书，不是权限声明；不得假设拥有未暴露的工具、网络、文件系统或远程写入权限。",
-      "- 不得伪造已经执行、已经验证、已经保存或已经发布的结果。",
-      "- 缺少输入、资源、能力或审批时，返回明确 Requirement，不得绕过治理边界。",
-      "- subAgent 不得创建下一级 Agent。",
-    );
-  }
-  if (!hasSection(sourceBody, /完成标准|验收标准|completion criteria|definition of done|done criteria/i)) {
-    additions.push(
-      "## 完成标准",
-      "",
-      "- 用户目标已被完整覆盖，结果与本说明书一致。",
-      "- 所有执行性结论都有对应 Evidence 或 Artifact；纯分析结论明确标注依据与缺口。",
-      "- 未完成、阻塞、需要审批或需要用户补充的部分被清楚列出。",
-    );
-  }
-
-  return additions.length > 0
-    ? `${sourceBody}\n\n${additions.join("\n")}\n`
-    : `${sourceBody}\n`;
-};
-
 const EXECUTION_METADATA_KEYS = new Set([
-  "executionContext",
-  "agent",
-  "workspaceBound",
+  "executionContext", "agent", "workspaceBound", "allowedTools", "allowedToolIds",
+  "tools", "runtimeBindings", "runtimeCapabilities", "privateRuntimes", "primary", "fork",
 ]);
 
 const buildSkillMarkdown = (input: {
@@ -257,20 +172,13 @@ const buildSkillMarkdown = (input: {
     `source: ${yamlValue(input.source)}`,
     `category: ${yamlValue(input.category)}`,
     `visibility: ${input.visibility}`,
-    "executionContext: fork",
-    "agent: subAgent",
-    "workspaceBound: false",
     ...(input.featured ? ["featured: true"] : []),
     ...(input.preservedMetadata ?? [])
-      .filter(([key]) => !EXECUTION_METADATA_KEYS.has(key))
+      .filter(([key]) => !EXECUTION_METADATA_KEYS.has(key) && !key.startsWith("execution."))
       .map(([key, value]) => `${key}: ${yamlValue(value)}`),
     "---",
   ].join("\n");
-  const body = ensureExecutionGuide({
-    body: input.body,
-    name: input.name,
-    description: input.description,
-  });
+  const body = input.body.trim() || `# ${input.name}\n\n${input.description}`;
   return `${frontmatter}\n\n${body}`;
 };
 
@@ -310,12 +218,15 @@ export const importMarkdownSkill = async (input: {
   }
 
   const parsed = parseMarkdown(input.content);
+  const standard = parsed.standard;
   const fallbackTitle = deriveTitle(parsed.body, input.fileName);
-  const name = String(parsed.metadata.displayName || parsed.metadata.title || fallbackTitle).trim();
+  const name = String(parsed.metadata.displayName || parsed.metadata.title || (standard ? parsed.metadata.name : fallbackTitle)).trim();
   if (!name) throw new Error("Skill display name is required");
   const requestedId = slugify(parsed.metadata.id || parsed.metadata.name || name);
+  if (isUnavailableSkillId(requestedId)) throw new Error("Skill identity is unavailable");
   const id = await resolveAvailableSkillId(requestedId);
-  const version = normalizeVersion(String(parsed.metadata.version || "1.0.0"));
+  if (standard && id !== requestedId) throw new Error("Standard Skill identity already exists or is reserved");
+  const version = standard ? String(parsed.metadata.version || "1.0.0") : normalizeVersion(String(parsed.metadata.version || "1.0.0"));
   const source = String(parsed.metadata.source || "用户导入").trim();
   const category = normalizeCategory(String(parsed.metadata.category || DEFAULT_CATEGORY));
   const description = String(
@@ -339,7 +250,7 @@ export const importMarkdownSkill = async (input: {
         "featured",
       ].includes(key),
   );
-  const content = buildSkillMarkdown({
+  const content = standard ? input.content : buildSkillMarkdown({
     id,
     name,
     version,
@@ -386,10 +297,13 @@ export const updateUserSkill = async (
   const resolvedEntry = requireUserSkillEntry(entry);
   const raw = await fs.readFile(resolvedEntry, "utf8");
   const parsed = parseMarkdown(raw);
+  const native = parsed.standard ? parsed.frontmatter : undefined;
+  if (native) validateSkillSummary(native, path.basename(path.dirname(resolvedEntry)));
   const id = String(parsed.metadata.id || parsed.metadata.name || path.basename(path.dirname(resolvedEntry))).trim();
+  if (isUnavailableSkillId(id)) throw new Error("Skill identity is unavailable");
   const currentName = String(parsed.metadata.displayName || parsed.metadata.title || deriveTitle(parsed.body, "SKILL.md")).trim();
   const name = input.name?.trim() || currentName;
-  const version = normalizeVersion(input.version?.trim() || String(parsed.metadata.version || "1.0.0"));
+  const version = input.version?.trim() ? normalizeVersion(input.version.trim()) : native ? String(parsed.metadata.version || "1.0.0") : normalizeVersion(String(parsed.metadata.version || "1.0.0"));
   const source = input.source?.trim() || String(parsed.metadata.source || "用户导入").trim();
   const category = normalizeCategory(
     input.category?.trim() || String(parsed.metadata.category || DEFAULT_CATEGORY),
@@ -414,19 +328,15 @@ export const updateUserSkill = async (
         "featured",
       ].includes(key),
   );
-  const content = buildSkillMarkdown({
-    id,
-    name,
-    version,
-    source,
-    category,
-    description,
-    visibility,
-    featured,
-    body: parsed.body,
-    preservedMetadata,
-  });
-
+  if (native) validateSkillSummary({...native, name: id, description}, id);
+  const content = native
+    ? ["---", ...Object.entries({
+        ...native, name: id, description,
+        metadata: { ...(native.metadata as Record<string, unknown> | undefined),
+          displayName: name, version, source, category, visibility, featured: String(featured) },
+      }).map(([key, value]) => `${key}: ${JSON.stringify(value)}`), "---", "", parsed.body, ""].join("\n")
+    : buildSkillMarkdown({ id, name, version, source, category, description, visibility, featured,
+        body: parsed.body, preservedMetadata });
   const root = resolveUserSkillsRoot();
   const currentSkillDir = path.dirname(resolvedEntry);
   const targetSkillDir = path.join(root, category, id);
@@ -477,6 +387,7 @@ const findUserSkillDirectory = async (id: string, enabled: boolean) => {
 };
 
 export const setUserSkillEnabled = async (id: string, enabled: boolean) => {
+  if (enabled && isUnavailableSkillId(id)) throw new Error("Skill identity is unavailable");
   const source = await findUserSkillDirectory(id, !enabled);
   if (!source) {
     const already = await findUserSkillDirectory(id, enabled);

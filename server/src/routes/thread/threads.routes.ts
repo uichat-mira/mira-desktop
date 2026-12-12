@@ -9,7 +9,7 @@ import {
   success,
   THREAD_NOT_FOUND_MESSAGE,
 } from "@/utils/index.js";
-import { notFound, routeHandler } from "@/utils/route-errors.js";
+import { badRequest, forbidden, notFound, routeHandler } from "@/utils/route-errors.js";
 import { isThreadAccessError } from "./access.js";
 import { threadRouteSchemas } from "./schemas.js";
 import type {
@@ -65,6 +65,8 @@ export const registerThreadRoutes = async (app: FastifyInstance) => {
     { schema: threadRouteSchemas.createThread },
     routeHandler("Failed to create thread", async (request) => {
       const userId = request.authUser!.id;
+      if ((request.remoteDevice || request.cloudRemoteCaller) && (request.body.agentExecutionStrength !== undefined || request.body.toolApprovalThreshold !== undefined)) throw forbidden("Remote callers cannot configure Agent execution settings");
+      if (typeof request.body.knowledgeBaseId === "string") throw badRequest("Legacy knowledge-base binding has been retired");
       const result = threadService.createThread({
         userId,
         ...request.body,
@@ -90,6 +92,8 @@ export const registerThreadRoutes = async (app: FastifyInstance) => {
           "[thread] update thread request received",
         );
 
+        if ((request.remoteDevice || request.cloudRemoteCaller) && (request.body.agentExecutionStrength !== undefined || request.body.toolApprovalThreshold !== undefined)) throw forbidden("Remote callers cannot configure Agent execution settings");
+      if (typeof request.body.knowledgeBaseId === "string") throw badRequest("Legacy knowledge-base binding has been retired");
         const result = threadService.updateThread(
           request.params.id,
           userId,

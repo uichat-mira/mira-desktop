@@ -27,6 +27,7 @@ function UChatApplicationStateScope({
 }: Omit<UChatApplicationStateProviderProps, "sessionKey">) {
   const runtimeRef = useRef<ChatRuntime | null>(null);
   const disposeRuntimeRef = useRef(disposeRuntime);
+  const lifecycleRevision = useRef(0);
   disposeRuntimeRef.current = disposeRuntime;
 
   if (!runtimeRef.current) {
@@ -35,12 +36,16 @@ function UChatApplicationStateScope({
 
   const runtime = runtimeRef.current;
 
-  useEffect(
-    () => () => {
-      disposeRuntimeRef.current?.(runtime);
-    },
-    [runtime],
-  );
+  useEffect(() => {
+    const revision = ++lifecycleRevision.current;
+    return () => {
+      // React StrictMode replays cleanup and setup for the same mounted
+      // session. Dispose only a genuinely retired application scope.
+      queueMicrotask(() => {
+        if (lifecycleRevision.current === revision) disposeRuntimeRef.current?.(runtime);
+      });
+    };
+  }, [runtime]);
 
   return (
     <UChatRuntimeProvider runtime={runtime}>{children}</UChatRuntimeProvider>

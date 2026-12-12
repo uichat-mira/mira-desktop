@@ -2,10 +2,9 @@
 
 import UChatThread from "@/features/chat/components/UChatThread";
 import { UChatThreadListSidebar } from "@/features/chat/components/UChatThreadListSidebar";
-import { ChatKnowledgeBaseStateProvider } from "@/features/chat/core/knowledgeBaseState";
-import { ChatRuntimeKnowledgeBaseBinding } from "@/features/chat/core/runtime";
-import { WorkspaceShell } from "./layoutShared";
-import { ChatRouteKnowledgeBaseRefresher } from "./chatRuntime";
+import { WorkspaceShell } from "./WorkspaceShell";
+import { TrajectoryNavigationProvider } from "@/features/trajectory/navigation";
+import { WorkbenchSurfaceHost } from "@/app/workbench/WorkbenchSurfaceHost";
 
 /**
  * Chat workspace owns only the visible chat surface. The application-scoped
@@ -17,17 +16,11 @@ export function ChatWorkspace({ visible }: { visible: boolean }) {
   }
 
   return (
-    <ChatKnowledgeBaseStateProvider>
-      <ChatRouteKnowledgeBaseRefresher />
-      <ChatRuntimeKnowledgeBaseBinding />
       <div className="flex min-h-0 flex-1">
         <WorkspaceShell
-          showBackToChatLink={false}
           sidebarContent={<UChatThreadListSidebar />}
-          mainContent={<UChatThread />}
-          shellClassName="rounded-l-[24px] bg-surface-primary"
+          mainContent={<TrajectoryNavigationProvider><WorkbenchSurfaceHost primary={<UChatThread />} /></TrajectoryNavigationProvider>}
         />
       </div>
-    </ChatKnowledgeBaseStateProvider>
   );
 }

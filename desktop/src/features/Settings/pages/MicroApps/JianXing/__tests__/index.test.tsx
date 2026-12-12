@@ -127,6 +127,7 @@ describe("JianXingPage", () => {
     expect(await screen.findByText("Native 已安装")).toBeInTheDocument();
     expect(screen.getByRole("tab", { name: "见行" })).toBeInTheDocument();
     expect(screen.getByRole("tab", { name: "剪藏" })).toBeInTheDocument();
+    expect(screen.getAllByRole("tab")).toHaveLength(2);
     expect(screen.getByText("看 · 参数")).toBeInTheDocument();
     expect(screen.getByText("页面结果")).toBeInTheDocument();
   });

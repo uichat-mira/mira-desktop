@@ -1,3 +1,5 @@
+import type { ToolApprovalThreshold } from "@ui-chat-mira/core/tool-risk";
+import type { AgentExecutionStrength } from "@/shared/api/agentExecution";
 import type {
   ChatComposerAction,
   ChatMessagePresentationHints,
@@ -5,11 +7,6 @@ import type {
   ChatThreadCreationPolicy,
   ChatThreadSelectionPolicy,
 } from "@/shared/uchat/core";
-import type { KnowledgeBaseSummary } from "@/shared/api/knowledgeBase";
-
-export type DesktopChatRuntimePolicyOptions = {
-  knowledgeBases?: KnowledgeBaseSummary[];
-};
 
 // These policies centralize current desktop chat behavior without polluting
 // uchat core with app-specific defaults.
@@ -18,9 +15,10 @@ export const createDesktopThreadCreationPolicy =
     getCreateThreadInput?: () =>
         | {
           workspaceId?: string | null;
-          knowledgeBaseId?: string | null;
           roleId?: string | null;
           agentEnabled?: boolean | null;
+          agentExecutionStrength?: AgentExecutionStrength | null;
+          toolApprovalThreshold?: ToolApprovalThreshold | null;
           ttsEnabled?: boolean | null;
           imageEnabled?: boolean | null;
         }
@@ -40,14 +38,6 @@ export const createDesktopThreadCreationPolicy =
 
       if (
         createInput &&
-        (typeof createInput.knowledgeBaseId === "string" ||
-          createInput.knowledgeBaseId === null)
-      ) {
-        metadata.knowledgeBaseId = createInput.knowledgeBaseId;
-      }
-
-      if (
-        createInput &&
         (typeof createInput.roleId === "string" || createInput.roleId === null)
       ) {
         metadata.roleId = createInput.roleId;
@@ -60,6 +50,9 @@ export const createDesktopThreadCreationPolicy =
       ) {
         metadata.agentEnabled = createInput.agentEnabled;
       }
+
+      if (createInput?.agentExecutionStrength !== undefined) metadata.agentExecutionStrength = createInput.agentExecutionStrength;
+      if (createInput?.toolApprovalThreshold !== undefined) metadata.toolApprovalThreshold = createInput.toolApprovalThreshold;
 
       if (createInput && typeof createInput.ttsEnabled === "boolean") {
         metadata.ttsEnabled = createInput.ttsEnabled;
@@ -99,9 +92,7 @@ export const isValidWorkspaceRootPath = (value: string, platform: string) => {
   );
 };
 
-export const createDesktopComposerActions = ({
-  knowledgeBases = [],
-}: DesktopChatRuntimePolicyOptions): ChatComposerAction[] => [
+export const createDesktopComposerActions = (): ChatComposerAction[] => [
   {
     id: "upload-image",
     kind: "attachment",
@@ -115,12 +106,6 @@ export const createDesktopComposerActions = ({
     kind: "command",
     label: "Role",
     title: "Open role picker",
-  },
-  {
-    id: "knowledge-base-picker",
-    kind: "command",
-    label: "Knowledge base",
-    title: "Open knowledge base picker",
   },
   {
     id: "context-summary",

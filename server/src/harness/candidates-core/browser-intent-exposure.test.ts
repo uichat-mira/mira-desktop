@@ -1,31 +1,11 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
-import type { ToolImplementation } from "../../mcp/core/definitions.js";
+import type { ToolImplementation } from "../../tools/core/definitions.js";
 import {
   clearHarnessRegistry,
   registerTool,
 } from "../registry.js";
 import { resolveHarnessToolCandidatesForTurn } from "./resolver.js";
-
-const { executeLocalEmbeddingMock, rerankMock } = vi.hoisted(() => ({
-  executeLocalEmbeddingMock: vi.fn(),
-  rerankMock: vi.fn(),
-}));
-
-vi.mock("@/services/internal-capabilities/local-embedding.js", () => ({
-  executeLocalEmbedding: executeLocalEmbeddingMock,
-}));
-
-vi.mock("./rerank.js", () => ({
-  rerankHarnessCapabilityMatches: rerankMock,
-}));
-
-const testEmbedding = (text: string) => [
-  /browser|chrome|webpage|网页|页面|后台/iu.test(text) ? 1 : 0,
-  /attached|current-browser|already-connected|authenticated-session|当前|已登录/iu.test(text) ? 1 : 0,
-  /edit|write|workspace|保存|写入|工作区/iu.test(text) ? 1 : 0,
-  /terminal|shell|终端/iu.test(text) ? 1 : 0,
-];
 
 const createTool = (input: {
   id: string;
@@ -66,14 +46,6 @@ const createTool = (input: {
 describe("browser-intent Harness candidate exposure", () => {
   beforeEach(() => {
     clearHarnessRegistry();
-    executeLocalEmbeddingMock.mockImplementation(
-      async ({ texts }: { texts: string[] }) => ({
-        embeddings: texts.map(testEmbedding),
-        embeddingModel: "controlled-test-embedding",
-      }),
-    );
-    rerankMock.mockImplementation(async ({ matches }) => ({ matches }));
-
     registerTool(
       createTool({
         id: "browser_assert",

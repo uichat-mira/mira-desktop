@@ -3,6 +3,7 @@ import { requireAuth } from "@/db/auth.db.js";
 import { registerThreadMessageRoutes } from "./messages.routes.js";
 import { registerThreadSkillReportRoutes } from "./skill-reports.routes.js";
 import { registerThreadRoutes } from "./threads.routes.js";
+import { registerWorkspaceFilesRoutes } from "./workspace-files.routes.js";
 import { registerWorkspaceThreadPageRoutes } from "./workspace-thread-page.routes.js";
 
 const threadRoute: FastifyPluginAsync = async (app) => {
@@ -11,6 +12,7 @@ const threadRoute: FastifyPluginAsync = async (app) => {
   await registerThreadMessageRoutes(app);
   await registerThreadSkillReportRoutes(app);
   await registerWorkspaceThreadPageRoutes(app);
+  await registerWorkspaceFilesRoutes(app);
 };
 
 export default threadRoute;

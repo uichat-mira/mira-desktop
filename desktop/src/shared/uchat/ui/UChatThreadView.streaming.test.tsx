@@ -64,7 +64,6 @@ const threadView = (message: ChatMessage, runStatus: ChatRunStatus) => (
   <UChatThreadView
     activeThreadId="thread-1"
     title="Thread"
-    badges={[]}
     messages={[message]}
     composer={{ text: "", attachments: [] }}
     runStatus={runStatus}

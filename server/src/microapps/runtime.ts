@@ -2,17 +2,9 @@ import { integrationCapabilitiesRepository } from "@/db/repositories/integration
 import { integrationCapabilityMicroAppsRepository } from "@/db/repositories/integration-capability-micro-apps.repository.js";
 import { microAppsRepository } from "@/db/repositories/micro-apps.repository.js";
 import { writeStructuredLog } from "@/logger";
-import { mcpBadRequest } from "@/mcp/core/errors.js";
-import {
-  ensureMicroAppBindingForCapability,
-  migrateLegacyMicroAppBindings,
-} from "./legacy-sync.js";
-import { computerUseMicroApp } from "./apps/computer-use.microapp.js";
-import { codeGraphMicroApp } from "./apps/codegraph.microapp.js";
+import { mcpBadRequest } from "@/tools/core/errors.js";
 import { evolvingKnowledgeMicroApp } from "./apps/evolving-knowledge.microapp.js";
 import { imageGenerationMicroApp } from "./apps/image-generation.microapp.js";
-import { knowledgeQueryMicroApp } from "./apps/knowledge-query.microapp.js";
-import { newsHubMicroApp } from "./apps/news-hub.microapp.js";
 import { ttsMicroApp } from "./apps/tts.microapp.js";
 import type {
   MicroAppDefinition,
@@ -21,11 +13,7 @@ import type {
 } from "./types.js";
 
 const definitions = new Map<string, MicroAppDefinition>([
-  [knowledgeQueryMicroApp.type, knowledgeQueryMicroApp],
-  [newsHubMicroApp.type, newsHubMicroApp],
   [imageGenerationMicroApp.type, imageGenerationMicroApp],
-  [computerUseMicroApp.type, computerUseMicroApp],
-  [codeGraphMicroApp.type, codeGraphMicroApp],
   [ttsMicroApp.type, ttsMicroApp],
   [evolvingKnowledgeMicroApp.type, evolvingKnowledgeMicroApp],
 ]);
@@ -59,21 +47,7 @@ export const microAppRuntime = {
       }
     }
 
-    const ensured = ensureMicroAppBindingForCapability(capabilityId);
-    if (!ensured) {
-      return null;
-    }
-
-    const microApp = microAppsRepository.getById(ensured.microAppDefinitionId);
-    if (!microApp) {
-      return null;
-    }
-
-    return { binding: ensured, microApp };
-  },
-
-  migrateLegacyBindings() {
-    migrateLegacyMicroAppBindings();
+    return null;
   },
 
   async invokeForCapability(

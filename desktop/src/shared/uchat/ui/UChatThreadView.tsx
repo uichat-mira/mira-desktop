@@ -25,6 +25,8 @@ import {
   Square,
   X,
 } from "lucide-react";
+import { projectActivity } from "./durableActivityPresentation";
+import { UChatDurableActivity, UChatDurableOutcome } from "./UChatDurableActivity";
 import type {
   ChatComposerAction,
   ChatComposerState,
@@ -74,6 +76,7 @@ import { UChatToolTrace } from "./UChatToolTrace";
 import { visibleChatToolTraceEntries } from "./browserToolTrace";
 import { UChatWelcomeEmptyState } from "./UChatWelcomeEmptyState";
 import type { UChatThreadSlots } from "./UChatThreadSlots";
+import { workspaceReferenceRehypePlugins, WORKSPACE_REFERENCE_TAG } from "./workspaceReferenceMarkdown";
 
 const shellClassName =
   "relative flex h-full min-h-0 flex-col overflow-hidden bg-surface-secondary text-text-primary";
@@ -246,6 +249,7 @@ function MessagePartContent({
   resolveAttachmentSource,
   onPreviewImage,
   onLoadMedia,
+  workspaceReference,
 }: {
   part: ChatMessagePart;
   preferMarkdownForText: boolean;
@@ -253,7 +257,18 @@ function MessagePartContent({
   resolveAttachmentSource: (value: string) => string;
   onPreviewImage: (value: ImagePreviewState) => void;
   onLoadMedia?: () => void;
+  workspaceReference?: { message: ChatMessage; Link: NonNullable<UChatThreadSlots["WorkspaceReferenceLink"]> };
 }) {
+  const ReferenceLink = workspaceReference?.Link;
+  const referenceMessageId = workspaceReference?.message.id;
+  const referenceThreadId = workspaceReference?.message.threadId;
+  const referenceMarkdown = useMemo(() => ReferenceLink && referenceMessageId && referenceThreadId ? {
+    rehypePlugins: workspaceReferenceRehypePlugins,
+    components: {
+      [WORKSPACE_REFERENCE_TAG]: (props: Record<string, unknown>) =>
+        <ReferenceLink message={{id:referenceMessageId,threadId:referenceThreadId}} href={String(props.href ?? "")}>{props.children as React.ReactNode}</ReferenceLink>,
+    },
+  } : {}, [ReferenceLink, referenceMessageId, referenceThreadId]);
   if (part.type === "text") {
     if (preferMarkdownForText) {
       return (
@@ -266,6 +281,7 @@ function MessagePartContent({
               <MarkdownText
                 isAnimating={isStreamingText}
                 className={messageMarkdownClassName}
+                {...referenceMarkdown}
               >
                 {visibleText}
               </MarkdownText>
@@ -311,12 +327,14 @@ function MessagePartContent({
   return null;
 }
 
+export type UChatMessageFocus = {threadId:string;messageId:string;activityId?:string;textId?:string;requestId:number};
+
 // UChatThreadView is the pure presentational thread surface. It receives a
 // fully prepared view model and emits user intents through callbacks.
 export function UChatThreadView({
   activeThreadId,
+  focus,
   title,
-  badges,
   messages,
   composer,
   runStatus,
@@ -347,12 +365,8 @@ export function UChatThreadView({
   slots,
 }: {
   activeThreadId: string | null;
+  focus?: UChatMessageFocus;
   title: string;
-  badges: Array<{
-    key: string;
-    name: string;
-    icon: React.ComponentType<React.SVGProps<SVGSVGElement>>;
-  }>;
   messages: ChatMessage[];
   composer: ChatComposerState;
   runStatus: ChatRunStatus;
@@ -398,6 +412,7 @@ export function UChatThreadView({
   slots?: UChatThreadSlots;
 }) {
   const { t } = useTranslation();
+  const HeaderCorner = slots?.HeaderCorner;
   const { themeMode } = useThemePreferences();
   const chatStartLogo = themeMode === "dark" ? chatStartLogoDark : chatStartLogoLight;
   const isRunning = runStatus.type === "running";
@@ -498,6 +513,29 @@ export function UChatThreadView({
     scheduleScrollToBottom();
   }, [activeThreadId, messages, runStatus.type, scheduleScrollToBottom]);
 
+  useEffect(()=>{
+    if(!focus||focus.threadId!==activeThreadId)return;
+    const viewport=scrollViewportRef.current;
+    if(!viewport)return;
+    shouldStickToBottomRef.current=false;
+    if(scrollFrameRef.current!==null){window.cancelAnimationFrame(scrollFrameRef.current);scrollFrameRef.current=null;}
+    const frame=window.requestAnimationFrame(()=>{
+      const message=Array.from(viewport.querySelectorAll<HTMLElement>("[data-uchat-message-id]"))
+        .find(element=>element.dataset.uchatMessageId===focus.messageId);
+      if(!message)return;
+      const target=focus.activityId?Array.from(message.querySelectorAll<HTMLElement>("[data-durable-activity-id]"))
+        .find(element=>element.dataset.durableActivityId===focus.activityId)
+        :focus.textId?Array.from(message.querySelectorAll<HTMLElement>("[data-durable-text-id]"))
+          .find(element=>element.dataset.durableTextId===focus.textId):message;
+      // The exact activity may have disappeared during a history update.
+      // Never select another activity with the same display name.
+      const element=target??message;
+      element.scrollIntoView?.({block:"center"});
+      element.focus({preventScroll:true});
+    });
+    return ()=>window.cancelAnimationFrame(frame);
+  },[focus,activeThreadId]);
+
   return (
     <div className="w-full">
       <div className={shellClassName}>
@@ -507,8 +545,11 @@ export function UChatThreadView({
         </div>
 
         <div className="relative flex min-h-0 flex-1">
-          <div className="relative flex min-h-0 min-w-0 flex-1 overflow-hidden rounded-l-[28px] border border-border/70 bg-surface-secondary shadow-[0_1px_2px_rgba(15,23,42,0.03)]">
-            <UChatThreadHeader title={title} badges={badges} />
+          <div className="relative flex min-h-0 min-w-0 flex-1 overflow-hidden rounded-tl-[14px] border-l border-border/70 bg-surface-secondary">
+            <UChatThreadHeader
+              title={title}
+              corner={HeaderCorner ? <HeaderCorner /> : undefined}
+            />
 
             <div className="relative flex min-h-0 min-w-0 flex-1">
               <div className="relative flex min-h-0 min-w-0 flex-1 overflow-hidden">
@@ -518,7 +559,7 @@ export function UChatThreadView({
                 >
                   <div
                     key={activeThreadId ?? "empty-thread"}
-                    className="flex min-h-0 flex-1 flex-col bg-surface-secondary pt-14"
+                    className="flex min-h-0 flex-1 flex-col bg-surface-secondary pt-[var(--mira-workspace-header-height)]"
                   >
                     <div
                       className={`${contentColumnClassName} max-w-3xl xl:max-w-4xl`}
@@ -545,7 +586,9 @@ export function UChatThreadView({
                             messageIndex,
                           )}
                           message={message}
+                          focus={focus?.threadId===activeThreadId && focus.messageId===message.id?focus:undefined}
                           isRunning={isRunning}
+                          isActiveRunMessage={isRunning && messageIndex === messages.length - 1}
                           assistantAvatarSrc={assistantAvatarSrc}
                           assistantDisplayName={assistantDisplayName}
                           assistantTypingLabel={assistantTypingLabel}
@@ -725,12 +768,8 @@ export function UChatThreadView({
                             agentSubmission.disabledReason
                           }
                           submitLabel={t("chat.thread.actions.send")}
-                          composerTools={
-                            <UChatAgentComposerTools
-                              controller={agent}
-                              Extension={slots?.ComposerTools}
-                            />
-                          }
+                          composerTools={<UChatAgentComposerTools controller={agent} />}
+                          composerEndTools={slots?.ComposerTools ? <slots.ComposerTools /> : null}
                           onComposerAction={onComposerAction}
                           onRemoveThreadContextTag={onRemoveThreadContextTag}
                           onSubmit={() => {
@@ -777,7 +816,9 @@ export function UChatThreadView({
 function UChatMessageRow({
   presentationKey,
   message,
+  focus,
   isRunning,
+  isActiveRunMessage,
   assistantAvatarSrc,
   assistantDisplayName,
   assistantTypingLabel,
@@ -799,7 +840,9 @@ function UChatMessageRow({
 }: {
   presentationKey: string;
   message: ChatMessage;
+  focus?: UChatMessageFocus;
   isRunning: boolean;
+  isActiveRunMessage: boolean;
   assistantAvatarSrc?: string | null;
   assistantDisplayName?: string;
   assistantTypingLabel?: string;
@@ -860,10 +903,16 @@ function UChatMessageRow({
     messagePresentation.userMaxWidth,
   );
   const MessageExtensions = slots?.MessageExtensions;
-  const assistantContentParts =
-    message.role === "assistant" &&
-    message.status === "streaming" &&
-    textAndMediaParts.length === 0
+  const ActivityAction=slots?.DurableActivityAction;
+  const hasDurableParts = message.role === "assistant" &&
+    message.parts.some(p => p.type === "data" && (p.name === "durable-activity" || p.name === "durable-binding"));
+  const durablePresentation = useMemo(() => projectActivity(message.parts), [message.parts]);
+  const hasDurableOutcome = hasDurableParts && durablePresentation.segments.some(s => s.kind === "outcome");
+  const agentMetadata = message.metadata?.agent as { status?: string } | undefined;
+  const isUnsettled = isActiveRunMessage || message.status === "pending" || message.status === "streaming" ||
+    agentMetadata?.status === "running" || agentMetadata?.status === "waiting_approval";
+  const assistantContentParts = message.role === "assistant" &&
+    message.status === "streaming" && textAndMediaParts.length === 0
       ? ([{ type: "text", text: "" }] satisfies ChatMessagePart[])
       : textAndMediaParts;
 
@@ -970,20 +1019,20 @@ function UChatMessageRow({
   }
 
   return (
-    <div className="group flex justify-start px-0 py-chat-message-row-y sm:py-chat-message-row-y-sm">
+    <div data-uchat-message-id={message.id} tabIndex={-1} className="group flex justify-start rounded-ui-control px-0 py-chat-message-row-y focus:outline-none focus:ring-2 focus:ring-primary/30 sm:py-chat-message-row-y-sm">
       <div className="flex w-full items-start gap-chat-avatar-gap">
         <UChatAssistantAvatar
           src={assistantAvatarSrc}
           name={assistantDisplayName}
         />
         <div className={`min-w-0 w-full ${assistantBubbleWidthClassName}`}>
-          <UChatExecutionTrace
+          {!hasDurableParts && <UChatExecutionTrace
             messageId={message.id}
             steps={messageTrace.steps}
             onOpenDetail={onOpenProgressDetail}
-          />
+          />}
           <UChatAssistantBubbleShell>
-            {textAndMediaParts.length === 0 && isRunning ? (
+            {textAndMediaParts.length === 0 && isRunning && !durablePresentation.hasActivity && !hasDurableOutcome ? (
               <div className="inline-flex items-center gap-2 text-sm text-text-secondary">
                 <span
                   className="inline-flex items-center gap-1"
@@ -1010,7 +1059,18 @@ function UChatMessageRow({
               </div>
             ) : null}
 
-            {assistantContentParts.map((part, index) => (
+            {hasDurableParts ? durablePresentation.segments.map(segment =>
+              segment.kind === "activity" ? <UChatDurableActivity key={segment.key} items={segment.items} owners={durablePresentation.childLabels}
+                focus={focus?.activityId?{activityId:focus.activityId,requestId:focus.requestId}:undefined}
+                action={ActivityAction?activity=><ActivityAction message={message} activity={activity}/>:undefined} />
+                : segment.kind === "outcome" ? <UChatDurableOutcome key={segment.key} item={segment.item} />
+                : <div key={segment.key} data-durable-text-id={segment.part.type==="text"?segment.part.id:undefined} tabIndex={segment.part.type==="text"&&segment.part.id?-1:undefined} className="rounded-ui-control focus:outline-none focus:ring-2 focus:ring-primary/30"><MessagePartContent part={segment.part}
+                    preferMarkdownForText={preferMarkdownForText}
+                    isStreamingText={message.status === "streaming" && isRunning}
+                    resolveAttachmentSource={resolveAttachmentSource}
+                    onPreviewImage={onPreviewImage} onLoadMedia={onRequestScrollToBottom}
+                    workspaceReference={slots?.WorkspaceReferenceLink ? { message, Link: slots.WorkspaceReferenceLink } : undefined} /></div>
+            ) : assistantContentParts.map((part, index) => (
               <MessagePartContent
                 key={`${presentationKey}-${part.type}-${index}`}
                 part={part}
@@ -1031,7 +1091,7 @@ function UChatMessageRow({
               />
             ) : null}
 
-            {failurePresentation ? (
+            {failurePresentation && !hasDurableOutcome ? (
               <div
                 className={`${
                   textAndMediaParts.length > 0 ? "mt-3" : ""
@@ -1049,13 +1109,15 @@ function UChatMessageRow({
               </div>
             ) : null}
 
-            <UChatAgentMessageStatus
-              message={message}
-              hideFailedStatus={Boolean(failurePresentation)}
-              controller={agent}
-            />
+            {(!hasDurableOutcome || agentMetadata?.status === "waiting_approval") && (
+              <UChatAgentMessageStatus
+                message={message}
+                hideFailedStatus={Boolean(failurePresentation)}
+                controller={agent}
+              />
+            )}
 
-            {visibleToolTraceEntries.length > 0 ? (
+            {!hasDurableParts && visibleToolTraceEntries.length > 0 ? (
               <UChatToolTrace
                 entries={visibleToolTraceEntries}
                 resolveAttachmentSource={resolveAttachmentSource}
@@ -1064,7 +1126,7 @@ function UChatMessageRow({
             ) : null}
           </UChatAssistantBubbleShell>
 
-          <div className="mt-chat-action-top flex items-center gap-chat-action-gap pl-chat-action-left">
+          {!isUnsettled && <div className="mt-chat-action-top flex items-center gap-chat-action-gap pl-chat-action-left">
             {MessageExtensions ? (
               <MessageExtensions
                 message={message}
@@ -1130,7 +1192,7 @@ function UChatMessageRow({
                 <span className="text-text-tertiary">{sources.length}</span>
               </button>
             ) : null}
-          </div>
+          </div>}
         </div>
       </div>
     </div>
@@ -1319,6 +1381,7 @@ function UChatComposerActions({
   submitDisabledReason,
   submitLabel,
   composerTools,
+  composerEndTools,
   onComposerAction,
   onRemoveThreadContextTag,
   onSubmit,
@@ -1336,6 +1399,7 @@ function UChatComposerActions({
     tag: ChatThreadContextTag,
   ) => void | Promise<void>;
   composerTools?: React.ReactNode;
+  composerEndTools?: React.ReactNode;
   onSubmit: () => void | Promise<void>;
   onCancelSend?: () => void | Promise<void>;
   onComposerAttachmentsChange: (files: File[]) => void;
@@ -1481,7 +1545,8 @@ function UChatComposerActions({
         />
       </div>
 
-      <div className="flex flex-wrap items-center gap-2.5">
+      <div className="flex min-w-0 max-w-full items-center gap-2.5">
+        {composerEndTools}
         <Tooltip
           text={!isRunning ? submitDisabledReason ?? "" : ""}
           placement="top"
@@ -1497,7 +1562,7 @@ function UChatComposerActions({
 
               void onSubmit();
             }}
-            className="inline-flex h-8 w-8 items-center justify-center rounded-full bg-ink text-text-inverted transition-all duration-150 hover:scale-[1.02] hover:bg-ink/90 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/20 focus-visible:ring-offset-2 focus-visible:ring-offset-surface-primary disabled:cursor-not-allowed disabled:opacity-50"
+            className="inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-full bg-ink text-text-inverted transition-all duration-150 hover:scale-[1.02] hover:bg-ink/90 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/20 focus-visible:ring-offset-2 focus-visible:ring-offset-surface-primary disabled:cursor-not-allowed disabled:opacity-50"
             aria-label={primaryActionLabel}
             title={primaryActionLabel}
           >

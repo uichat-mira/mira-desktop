@@ -23,7 +23,7 @@ related:
 
 # UIChat Mira 项目文档入口
 
-这套文档站直接读取主仓库 `dev` 分支的 `docs/`。
+工程文档直接维护在主仓库 `docs/`，以 GitHub 的 Markdown 文件为阅读入口。独立文档站及其派生索引已经退役，不再进入开发、检查与包装链路。面向用户的公开资料由 [Mira 官网](https://mira.tomz.io) 承载。
 
 它的首要职责不是展示“写了多少文档”，而是让人快速判断：
 
@@ -87,7 +87,6 @@ Historical、Archived、Superseded、Deprecated、Completed，以及 `archive/` 
 
 ## 当前模块入口
 
-- [[dashboard/README]]：Mira 工作台天气 Widget 数据契约；
 - [[PROVIDER_CURRENT_TRUTH]]：Provider、模型角色与调用总真相；
 - [[provider/FIRST_MODEL_SETUP]]：第一次模型配置；
 - [[provider/README]]：Provider 模块阅读入口；
@@ -123,9 +122,18 @@ Historical、Archived、Superseded、Deprecated、Completed，以及 `archive/` 
 - [[remote-access/remote-thread-workspace-v1]]：官方 Cloud MCP 线程上下文、按需独立工作空间、稳定审批目标与显式线程结束合同；
 - [[remote-access/push-broker-v1]]：Push Broker V1 独立服务、身份授权、event ingest 与 Relay 边界；
 - [[remote-access/host-notification-outbox-v1]]：Host canonical notification eligibility、durable outbox、binding 与 Broker delivery；
-- [[platform/macos-implementation-phases]]：macOS 支持缺口、改造进度与验收门槛（Proposed，不代表当前已支持）；
-- [[platform/macos-electron-build-exploration]]：macOS Electron 构建独立探索（Intel 优先，research，不代表当前已支持）；
-- [[platform/macos-electron-build-plan]]：macOS Electron 构建分层验证规划表（Intel 优先，plan，不代表当前已支持）。
+- [[build/README]]：当前三平台构建、测试报告、正式发布与分发合同；
+- [[architecture/README]]：桌面共享运行时与打包态架构。
+
+### 架构方向与调查（Planning）
+
+- [[architecture/capability-mcp-convergence]]：维护者确认的核心能力解耦、Pi 原生运行接入及统一 MCP 客户端方向；源码证据、正反面论证和待验证事项，不代表已实现。
+
+### macOS 平台规划与历史证据
+
+- [[platform/macos-implementation-phases]]：平台分期与验收记录（Proposed；已实现范围与未验收事项分列）；
+- [[platform/macos-electron-build-exploration]]：早期 Intel 构建探索（Historical）；
+- [[platform/macos-electron-build-plan]]：已被现行构建链替代的 Intel-first 分层计划（Superseded，保留原始实测）。
 
 ## Provider 文档引用规则
 

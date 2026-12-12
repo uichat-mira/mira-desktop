@@ -1,3 +1,4 @@
+import { createHash } from "node:crypto";
 import type { FastifyInstance, FastifyReply } from "fastify";
 import { PUBLIC_API_ROUTES } from "@/config/public-api.js";
 import { getHarnessEnvironmentSnapshot } from "@/harness/environment.js";
@@ -22,42 +23,26 @@ import {
 import {
   handleValidationError,
 } from "@/utils/index.js";
-import { badRequest, routeHandler } from "@/utils/route-errors.js";
-import { createRagAssistantStream, toRagInput } from "./rag-thread.js";
+import { badRequest, createRouteError, routeHandler } from "@/utils/route-errors.js";
 import { proxyProviderRouteSchemas } from "./schemas.js";
 import {
   prepareDataStreamReply,
   prepareEventStreamReply,
 } from "./stream-protocol.js";
 import { executeDefaultChatToolLoop } from "./chat-tool-loop.js";
-import { createAndRunAgent } from "@/agent/index.js";
+import { hasActiveDurableChat, startDurableChat } from "@/agent/durable-runtime/chat-transport";
+import { assertDurableHostRuntime } from "@/agent/runtime-selection";
 import {
-  getFallbackThreadTitle,
-  generateThreadTitleFromMessages,
-  getLatestUserTitleSeed,
   persistAssistantMessage,
   persistVisibleUserMessage,
-  shouldGenerateTitle,
 } from "./message-persistence.js";
+import { generateThreadTitleForTurn, getLatestUserTitleSeed } from "@/services/thread-title.service.js";
 import { resolveChatToolSurface } from "./chat-tool-surface.js";
 import type {
   ChatMessagesBody,
   ProviderChatBody,
   ProviderChatParams,
 } from "./types.js";
-
-export const shouldUseThreadRag = (input: {
-  knowledgeBaseId: string | null | undefined;
-  ragInput: ReturnType<typeof toRagInput>;
-  threadId?: string;
-  hasAuthUser: boolean;
-}) =>
-  Boolean(
-    input.knowledgeBaseId &&
-      input.ragInput &&
-      typeof input.threadId === "string" &&
-      input.hasAuthUser,
-  );
 
 const resolveDefaultProviderThread = (
   threadId: string | undefined,
@@ -200,56 +185,6 @@ const resolveThreadAgentEnabled = (
   return Boolean(thread?.agentEnabled);
 };
 
-const sendRagChatStream = ({
-  app,
-  reply,
-  threadId,
-  authUserId,
-  userMessageId,
-  prePersistedUserMessageId,
-  ragInput,
-  messages,
-  requestContextMessages,
-  requestContextPreludeChunks,
-}: {
-  app: FastifyInstance;
-  reply: FastifyReply;
-  threadId: string;
-  authUserId: number;
-  userMessageId?: string;
-  prePersistedUserMessageId?: string;
-  ragInput: NonNullable<ReturnType<typeof toRagInput>>;
-  messages: ReturnType<typeof normalizeProxyChatMessages>;
-  requestContextMessages?: ReturnType<typeof normalizeProxyChatMessages>;
-  requestContextPreludeChunks?: string[];
-}) => {
-  // An unavailable Knowledge Base can throw before a RAG stream exists.
-  // Record that definitive failure instead of stranding the appended turn.
-  let stream: ReturnType<typeof createRagAssistantStream>;
-  try {
-    stream = createRagAssistantStream({
-      threadId,
-      userId: authUserId,
-      userMessageId,
-      prePersistedUserMessageId,
-      ragInput,
-      messages,
-      requestContextMessages,
-      requestContextPreludeChunks,
-      log: app.log,
-    });
-  } catch (error) {
-    if (prePersistedUserMessageId) {
-      threadService.markAppendMessageFailed(
-        threadId, authUserId, prePersistedUserMessageId,
-      );
-    }
-    throw error;
-  }
-  prepareEventStreamReply(reply);
-  return reply.send(stream);
-};
-
 /**
  * Build model context from the Host's persisted canonical conversation.
  * Cloud/Mobile must never be the authority for an existing Host transcript.
@@ -282,12 +217,7 @@ const sendPersistedDefaultChatStream = ({
   userMessageId,
   prePersistedUserMessage,
   messages,
-  agentMessages,
-  requestContextMessages,
   params,
-  agentEnabled,
-  requestedToolGroupIds,
-  knowledgeBaseId,
   preludeChunks,
 }: {
   app: FastifyInstance;
@@ -297,20 +227,9 @@ const sendPersistedDefaultChatStream = ({
   userMessageId?: string;
   prePersistedUserMessage?: { id: string; message: NormalizedChatMessage };
   messages: ReturnType<typeof normalizeProxyChatMessages>;
-  agentMessages?: ReturnType<typeof normalizeProxyChatMessages>;
-  requestContextMessages?: ReturnType<typeof normalizeProxyChatMessages>;
   params?: Record<string, unknown>;
-  agentEnabled?: boolean;
-  requestedToolGroupIds?: string[];
-  knowledgeBaseId?: string | null;
   preludeChunks?: string[];
 }) => {
-  const workspaceRoot = agentEnabled
-    ? resolveAgentWorkspaceRoot(threadId, authUserId)
-    : resolveThreadWorkspaceRoot(threadId, authUserId);
-  if (agentEnabled && !workspaceRoot) {
-    throw badRequest("Agent workspace is unavailable");
-  }
   const { latestUserMessageId, latestUserMessage } = prePersistedUserMessage
     ? {
         latestUserMessageId: prePersistedUserMessage.id,
@@ -320,7 +239,6 @@ const sendPersistedDefaultChatStream = ({
         threadId, userId: authUserId, userMessageId, messages,
       });
   const assistantMessageId = crypto.randomUUID();
-  let agentAssistantMetadata: Record<string, unknown> | undefined;
 
   prepareEventStreamReply(reply);
   return reply.send(
@@ -334,75 +252,6 @@ const sendPersistedDefaultChatStream = ({
       params,
       ...(preludeChunks ? { preludeChunks } : {}),
       executeFullAnswer: async ({ emitToolEvent, emitExecutionNode }) => {
-        if (agentEnabled) {
-          const resolvedAgentWorkspaceRoot = workspaceRoot;
-          if (!resolvedAgentWorkspaceRoot) {
-            throw new Error("Agent workspace is unavailable");
-          }
-          const goalText = latestUserMessage.content.trim();
-          const { run, output } = await createAndRunAgent({
-            threadId,
-            userId: authUserId,
-            goalText: goalText || "回答用户当前问题",
-            assistantMessageId,
-            assistantParentId: latestUserMessageId,
-            messages: agentMessages ?? messages,
-            requestContextMessages,
-            params,
-            knowledgeBaseId,
-            workspaceRoot: resolvedAgentWorkspaceRoot,
-            requestedToolGroupIds,
-            onExecutionNode: emitExecutionNode,
-          });
-
-          agentAssistantMetadata = {
-            agent: {
-              status: output.status,
-              runId: run.id,
-              traceId: run.traceId,
-              ...(output.pendingApproval
-                ? { pendingApproval: output.pendingApproval }
-                : {}),
-              ...(output.blockedReason
-                ? { blockedReason: output.blockedReason }
-                : {}),
-              ...(output.terminalReason
-                ? { terminalReason: output.terminalReason }
-                : {}),
-              ...(output.errorMessage ? { errorMessage: output.errorMessage } : {}),
-            },
-          };
-
-          if (run.status === "cancelled") {
-            return {
-              answer: "Agent 运行已取消。",
-              isFinal: true,
-            };
-          }
-
-          if (output.pendingApproval) {
-            return {
-              answer: "等待审批",
-              isFinal: false,
-            };
-          }
-
-          const durableAnswer =
-            output.answer.trim() ||
-            (output.status === "waiting_user"
-              ? "Agent 正在等待你的输入。"
-              : output.status === "failed"
-                ? "Agent 运行失败。"
-                : output.status === "blocked"
-                  ? "Agent 已阻断，请检查运行状态。"
-                  : "Agent 已完成。");
-
-          return {
-            answer: durableAnswer,
-            isFinal: true,
-          };
-        }
-
         const toolLoopResult = await executeDefaultChatToolLoop({
           requestedProvider: "default",
           threadId,
@@ -430,55 +279,20 @@ const sendPersistedDefaultChatStream = ({
           return;
         }
 
-        if (!agentEnabled) {
-          persistAssistantMessage({
-            threadId,
-            userId: authUserId,
-            assistantMessageId,
-            parentId: latestUserMessageId,
-            content: answer,
-            ...(agentAssistantMetadata ? { metadata: agentAssistantMetadata } : {}),
-          });
-        }
+        persistAssistantMessage({
+          threadId,
+          userId: authUserId,
+          assistantMessageId,
+          parentId: latestUserMessageId,
+          content: answer,
+        });
 
-        void (async () => {
-          try {
-            const currentThread = threadService.getThreadSummaryById(
-              threadId,
-              authUserId,
-            );
-            const latestUserText = getLatestUserTitleSeed(latestUserMessage);
-            if (latestUserText && shouldGenerateTitle(currentThread?.title)) {
-              const title = await generateThreadTitleFromMessages({
-                question: latestUserText,
-                answer,
-                streamTaskChatText: (titleMessages) =>
-                  providerProxyService.streamTaskChatText(titleMessages),
-              });
-              threadService.updateThread(threadId, authUserId, {
-                title,
-              });
-            }
-          } catch (titleError) {
-            const fallbackTitle = getFallbackThreadTitle(
-              getLatestUserTitleSeed(latestUserMessage),
-            );
-            if (
-              shouldGenerateTitle(
-                threadService.getThreadSummaryById(threadId, authUserId)?.title,
-              ) &&
-              fallbackTitle !== "新对话"
-            ) {
-              threadService.updateThread(threadId, authUserId, {
-                title: fallbackTitle,
-              });
-            }
-            app.log.warn(
-              { err: titleError, threadId, fallbackTitle },
-              "[proxy-provider] failed to generate non-RAG thread title",
-            );
-          }
-        })();
+        await generateThreadTitleForTurn({
+          threadId,
+          userId: authUserId,
+          question: getLatestUserTitleSeed(latestUserMessage),
+          answer,
+        });
       },
     }),
   );
@@ -559,11 +373,20 @@ export const registerProxyProviderChatRoutes = async (
         const threadId = request.body.id;
         const authUser = request.authUser;
         const thread = resolveDefaultProviderThread(threadId, authUser?.id);
+        if (thread?.knowledgeBaseId) throw badRequest("Legacy knowledge-base chat has been retired; start a new conversation with Atlas");
         const agentEnabled = appendRequest
           ? Boolean(thread?.agentEnabled)
           : typeof request.body.agentEnabled === "boolean"
             ? request.body.agentEnabled
             : resolveThreadAgentEnabled(threadId, authUser?.id);
+        // Durable owns all Agent turns. Obsolete engine overrides cannot
+        // admit work; ordinary chat stays on its existing direct path.
+        if (agentEnabled) assertDurableHostRuntime();
+        if(agentEnabled&&(!thread||!authUser||!threadId))
+          throw badRequest("Durable Agent chat requires an authenticated owned thread");
+        if(threadId&&authUser&&hasActiveDurableChat(threadId,authUser.id))throw badRequest("An unsettled Durable run owns this thread; resolve the existing run before sending a new turn");
+        if(agentEnabled&&!appendRequest&&!request.body.clientRequestId?.trim())
+          throw badRequest("Durable Desktop chat requires a stable clientRequestId for this send");
         if (agentEnabled && typeof threadId === "string" && authUser) {
           const workspaceRoot = threadService.ensureEffectiveAgentWorkspaceRoot(
             threadId,
@@ -573,11 +396,16 @@ export const registerProxyProviderChatRoutes = async (
             throw badRequest("Agent workspace is unavailable");
           }
         }
-        // Append intentionally has a distinct contract from Desktop's
-        // branch-from-ancestor edit. Compare tail and append atomically before
-        // invoking any provider/Harness code. A race fails with 409 and never
-        // deletes or silently replays a non-idempotent turn.
-        const appended = appendRequest && threadId && authUser
+        // Preflight against a read-only canonical snapshot. The actual
+        // append/branch edit and Run binding commit together after preflight.
+        const before=agentEnabled&&threadId&&authUser?threadService.getMessages(threadId,authUser.id):undefined;
+        const appendMessage=appendRequest?messages[0]:undefined;
+        const tailConflict=()=>createRouteError({statusCode:409,code:"THREAD_TAIL_CONFLICT",message:"Desktop conversation changed; reload history before sending"});
+        if(agentEnabled&&appendRequest&&before){
+          if((before.at(-1)?.id??null)!==appendRequest.expectedTailMessageId)throw tailConflict();
+          messages=[...hostHistoryForProvider(before),{...appendMessage!,id:request.body.messageId}];
+        }
+        const appended = !agentEnabled&&appendRequest && threadId && authUser
           ? threadService.appendMessageAtTail(
               threadId, authUser.id, appendRequest.expectedTailMessageId, {
                 id: request.body.messageId,
@@ -587,61 +415,61 @@ export const registerProxyProviderChatRoutes = async (
               },
             )
           : null;
-        if (appended) {
-          messages = hostHistoryForProvider(appended.messages);
-        }
+        if (appended) messages = hostHistoryForProvider(appended.messages);
         const requestContextContext = collectThreadRequestContext(
           threadId,
           authUser?.id,
           { agentEnabled },
         );
         const requestContextMessages = requestContextContext.messages;
-        const ragInput = toRagInput(messages);
         const roleLlmParams = resolveThreadRoleLlmParams(threadId, authUser?.id);
-        const useThreadRag = shouldUseThreadRag({
-          knowledgeBaseId: thread?.knowledgeBaseId,
-          ragInput,
-          threadId,
-          hasAuthUser: Boolean(authUser),
-        });
-
-        if (!agentEnabled && useThreadRag && authUser && ragInput && typeof threadId === "string") {
-          return sendRagChatStream({
-            app,
-            reply,
-            threadId,
-            authUserId: authUser.id,
-            userMessageId: request.body.messageId,
-            ...(appended ? { prePersistedUserMessageId: appended.latestUserMessage.id } : {}),
-            ragInput,
-            messages,
-            requestContextMessages,
-            requestContextPreludeChunks: requestContextContext.executionNodes.map(
-              (node) => toAssistantExecutionNodePrelude(node),
-            ),
-          });
+        if(agentEnabled&&threadId&&authUser){
+          // Preflight the same resolver and context projection used by the
+          // native execution path. A failure must precede message persistence.
+          const { preflightConfiguredDurableChat } = await import("@/agent/durable-runtime/configured-model");
+          let prepared:Awaited<ReturnType<typeof preflightConfiguredDurableChat>>;
+          try {
+            prepared=await preflightConfiguredDurableChat({messages,requestContextMessages,params:roleLlmParams});
+          } catch (error) {
+            const detail=error instanceof Error&&/^(Configured Main model does not declare image input support|Durable images require|Invalid (?:or oversized )?Durable image|Durable document attachments)/.test(error.message)?": "+error.message:"";
+            throw badRequest("The configured model roles or conversation context are not supported by the Durable candidate"+detail);
+          }
+          // The lazy module load yields. Recheck ownership immediately before
+          // the synchronous persistence/admission boundary.
+          if(hasActiveDurableChat(threadId,authUser.id))
+            throw badRequest("An unsettled Durable run owns this thread; resolve the existing run before sending a new turn");
+          const workspaceRoot=resolveAgentWorkspaceRoot(threadId,authUser.id);
+          if(!workspaceRoot)throw badRequest("Agent workspace unavailable");
+          const latest=messages.at(-1);
+          if(latest?.role!=="user")throw badRequest("Durable chat requires a final user turn");
+          const parentId=appendRequest?request.body.messageId!:(latest.id?.trim()?latest.id:request.body.messageId?.trim()?request.body.messageId:crypto.randomUUID());
+          const assistantMessageId=request.body.clientRequestId&&!appendRequest
+            ?"durable-"+createHash("sha256").update(JSON.stringify([authUser.id,threadId,request.body.clientRequestId])).digest("hex")
+            :crypto.randomUUID();
+          const started=startDurableChat({threadId,userId:authUser.id,assistantMessageId,parentId,
+            goalText:getNormalizedMessageText(latest).trim()||"回答用户当前问题",
+            runtimeInput:{...prepared,requestContextMessages,params:roleLlmParams,
+              workspaceRoot,requestedToolGroupIds:request.body.requestedToolGroupIds},
+            persistParent:()=>{
+              // The append implementation checks tail, duplicate and pending
+              // user turn itself. Desktop also rejects changes during async
+              // preflight, without converting a deliberate edit into append.
+              if(JSON.stringify(threadService.getMessages(threadId,authUser.id))!==JSON.stringify(before))throw tailConflict();
+              if(appendRequest)threadService.appendMessageAtTail(threadId,authUser.id,appendRequest.expectedTailMessageId,{
+                id:parentId,role:"user",content:getNormalizedMessageText(appendMessage!),parts:appendMessage!.parts,
+              });
+              else persistVisibleUserMessage({threadId,userId:authUser.id,userMessageId:parentId,messages});
+            },
+          },undefined,!isRemoteCaller&&request.headers.authorization?.startsWith("Bearer ")?request.headers.authorization.slice(7):undefined);
+          prepareEventStreamReply(reply);
+          reply.header("x-mira-agent-runtime","durable");
+          return reply.send(started.stream);
         }
 
         const defaultChatMessages = [
           ...requestContextMessages,
           ...messages,
         ];
-
-        if (thread?.knowledgeBaseId) {
-          app.log.warn(
-            {
-              scope: "proxy-provider",
-              event: "rag-branch-skipped",
-              hasThreadId: typeof threadId === "string",
-              hasAuthUser: Boolean(authUser),
-              hasRagInput: Boolean(ragInput),
-              threadFound: Boolean(thread),
-              knowledgeBaseId: thread.knowledgeBaseId,
-              threadId,
-            },
-            "[proxy-provider] knowledge-base thread skipped RAG branch",
-          );
-        }
 
         if (typeof threadId === "string" && authUser) {
           return sendPersistedDefaultChatStream({
@@ -657,12 +485,7 @@ export const registerProxyProviderChatRoutes = async (
               },
             } : {}),
             messages: defaultChatMessages,
-            agentMessages: messages,
-            requestContextMessages,
             params: roleLlmParams,
-            agentEnabled,
-            requestedToolGroupIds: request.body.requestedToolGroupIds,
-            knowledgeBaseId: thread?.knowledgeBaseId ?? null,
             preludeChunks: [],
           });
         }

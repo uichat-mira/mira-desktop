@@ -1,0 +1,379 @@
+import { Readable } from "node:stream";
+import { randomUUID } from "node:crypto";
+import path from "node:path";
+import {
+  createPublicMessageProjection, parseDurablePublicFrame, publicMessageParts, reducePublicFrame,
+  type DurablePublicFrame, type PublicActivity,
+} from "@ui-chat-mira/core/durable-events";
+import { assistantDurablePublicChunk, assistantDoneChunk, assistantTextDeltaChunk, assistantFinishChunk, toAssistantSseChunk } from "@/services/chat-stream-events";
+import { getSqlite } from "@/db";
+import { messageRepository } from "@/db/repositories";
+import { agentRunRepository } from "@/db/repositories/agent-run.repository";
+import { threadService } from "@/services/thread.service";
+import { generateThreadTitleForTurn, getLatestUserTitleSeed } from "@/services/thread-title.service.js";
+import { resolveAppDataStorageRoot } from "@/utils/app-data-storage-root";
+import { agentRunStore } from "../run-store";
+import { startAgentRunControlLease, finishAgentRunControl, cancelAgentRunExecution } from "../run-control";
+import { requestBudgetForStrength, frozenRequestBudget } from "../request-budget/host-policy";
+import { agentExecutionSettingsRepository } from "@/db/repositories/agent-execution-settings.repository";
+import { threadRepository } from "@/db/repositories/thread.repository";
+import { createAgentGoal } from "../run-goal";
+import type { AgentRun, AgentRunRuntimeInput } from "../types";
+import type { openConfiguredDurableApprovalMain } from "./candidate";
+import { withLocalChujieAuthority, type RefreshLocalChujieAuthority } from "@/services/chujie-observation.service";
+import { assertDurableHostRuntime } from "../runtime-selection";
+import { DurableNotAdmittedError } from "./admission";
+import { badRequest, notFound, createRouteError } from "@/utils/route-errors";
+
+export const isDurableChatRun=(run:AgentRun)=>run.runtimeInput?.durableCandidate===true;
+type NativeHandle=Awaited<ReturnType<typeof openConfiguredDurableApprovalMain>>;
+type PublicRunInput=Pick<AgentRunRuntimeInput,"messages"|"requestContextMessages"|"params"|"workspaceRoot"|"requestedToolGroupIds"|"durableChildEnabled">;
+type Attachment={stream:Readable;streamId:string;committed:Set<string>};
+type Terminal=Extract<PublicActivity,{kind:"run_outcome"}>;
+
+// This object owns only the presentation subscription and canonical message
+// projection. Native Durable is the sole execution driver/approval authority.
+class ChatProjection {
+  private view;
+  private listeners=new Set<Attachment>();
+  private finished=false;
+  private failure:unknown;
+  private terminal:Terminal|undefined;
+  private approval:Pick<NonNullable<AgentRun["pendingApproval"]>,"id"|"toolId"|"reason">|undefined;
+  private failedStatus:"failed"|"cancelled"|undefined;
+  private persisted=false;
+  private lastPersisted="";
+  constructor(private readonly run:AgentRun,restoring=false){
+    this.persisted=restoring;
+    this.view=createPublicMessageProjection({userId:run.userId,runId:run.id,threadId:run.threadId});
+  }
+  persist(){
+    const parts=publicMessageParts(this.view,true);
+    const text=parts.flatMap(p=>p.type==="text"?[p.text]:[]).join("\n");
+    const status=this.terminal?.status;
+    const publicStatus=this.failedStatus??(this.approval?"waiting_approval":status==="answered"?"completed":status==="cancelled"?"cancelled":status==="blocked"||status==="budget_exhausted"?"blocked":status?"failed":"running");
+    const safeParts=parts.length?parts:[{type:"data" as const,name:"durable-binding",value:{runId:this.run.id}}];
+    const metadata={lineage:{parentId:this.run.assistantParentId},agent:{runId:this.run.id,traceId:this.run.traceId,runtime:"durable",status:publicStatus,...(this.approval?{pendingApproval:this.approval}:{})}};
+    const fingerprint=JSON.stringify([safeParts,metadata]);
+    if(fingerprint===this.lastPersisted)return;
+    if(this.persisted&&!threadService.getMessageById(this.run.assistantMessageId!,this.run.userId))
+      throw Error("Durable assistant message was removed");
+    threadService.createMessage(this.run.threadId,this.run.userId,{
+      id:this.run.assistantMessageId!,parentId:this.run.assistantParentId,role:"assistant",content:text,parts:safeParts,
+      metadata,preserveDescendants:true,
+    });
+    this.persisted=true;this.lastPersisted=fingerprint;
+  }
+  private write(a:Attachment,chunk:string){
+    if(a.stream.destroyed)return;
+    // Slow presentation clients may reconnect to a fresh snapshot. Never
+    // accumulate an unbounded queue or block native work on an SSE reader.
+    if(a.stream.readableLength>1024*1024){a.stream.destroy();return;}
+    a.stream.push(chunk);
+  }
+  // Remote Host V1 consumers observe the same committed public text and
+  // truthful terminal finish; no fabricated legacy Planner/tool events.
+  private publishCommitted(a:Attachment){
+    for(const part of publicMessageParts(this.view,true)){
+      if(part.type!=="text"||!part.id||a.committed.has(part.id))continue;
+      const separator=a.committed.size?"\n":"";
+      a.committed.add(part.id);
+      this.write(a,assistantTextDeltaChunk(separator+part.text,part.id));
+    }
+  }
+  private finishAttachment(a:Attachment){
+    this.publishCommitted(a);
+    this.write(a,assistantFinishChunk({finishReason:this.terminal?.status==="answered"?"stop":"error"}));
+    this.write(a,assistantDoneChunk());a.stream.push(null);
+  }
+  accept=(frame:DurablePublicFrame)=>{
+    if(this.failure||this.finished)return;
+    const next=reducePublicFrame(this.view,frame);
+    if(next===this.view)return;
+    this.view=next;
+    if(frame.kind==="terminal"){this.terminal=frame.item;this.approval=undefined;}
+    try{this.persist();}catch(error){this.failure=error;this.disconnect();return;}
+    for(const a of this.listeners){this.write(a,assistantDurablePublicChunk({...frame,streamId:a.streamId}));this.publishCommitted(a);}
+  };
+  setApproval(approval:ChatProjection["approval"]){
+    if(this.finished||this.terminal||this.failure||JSON.stringify(approval)===JSON.stringify(this.approval))return;
+    this.approval=approval;
+    try{this.persist();}catch(error){this.failure=error;this.disconnect();}
+  }
+  fail(status:"failed"|"cancelled"){
+    this.failedStatus=status;this.approval=undefined;
+    if(!this.failure)try{this.persist();}catch(error){this.failure=error;}
+    this.disconnect();
+    return !this.failure;
+  }
+  attach(){
+    if(this.failure)throw Error("Durable message projection unavailable.");
+    const stream=new Readable({read(){}});
+    const a={stream,streamId:randomUUID(),committed:new Set<string>()};
+    this.listeners.add(a);
+    stream.once("close",()=>this.listeners.delete(a));
+    this.write(a,toAssistantSseChunk({type:"data-durable-binding",data:{runId:this.run.id,threadId:this.run.threadId,userId:this.run.userId,messageId:this.run.assistantMessageId}}));
+    if(this.view.streamId){
+      this.write(a,assistantDurablePublicChunk({
+        version:1,userId:this.run.userId,threadId:this.run.threadId,runId:this.run.id,streamId:a.streamId,
+        kind:"snapshot",items:this.view.items.filter(i=>i.kind!=="run_outcome"),
+      }));
+      if(this.terminal)this.write(a,assistantDurablePublicChunk({version:1,userId:this.run.userId,threadId:this.run.threadId,runId:this.run.id,streamId:a.streamId,kind:"terminal",item:this.terminal}));
+    }
+    this.publishCommitted(a);
+    if(this.finished)this.finishAttachment(a);
+    return stream;
+  }
+  assertTerminal(){
+    if(this.failure)throw this.failure;
+    if(!this.terminal)throw Error("Durable terminal projection missing.");
+  }
+  finish(){
+    this.assertTerminal();
+    this.finished=true;
+    for(const a of this.listeners)this.finishAttachment(a);
+  }
+  disconnect(){for(const a of this.listeners)a.stream.push(null);}
+  // Native snapshot is the authority. No client input can write this view.
+  get outcome(){return this.terminal;}
+  get committedText(){return publicMessageParts(this.view,true).flatMap(p=>p.type==="text"?[p.text]:[]).join("\n");}
+}
+
+type Active={run:AgentRun;projection:ChatProjection;handle?:NativeHandle;cancelled:boolean;ready:Promise<void>;settled:Promise<void>;refreshBrowserAuthority?:RefreshLocalChujieAuthority};
+const active=new Map<string,Active>();
+/** Borrow observation access only; the caller must never close the native driver. */
+export function activeTrajectorySource(run:Pick<AgentRun,"id"|"userId"|"threadId">) {
+  const current=active.get(run.id);
+  if(!current)return undefined;
+  if(current.run.userId!==run.userId||current.run.threadId!==run.threadId)
+    throw notFound("Agent run not found");
+  return current.handle?.trajectorySource??null;
+}
+export function hasActiveDurableChat(threadId:string,userId:number){
+  return [...active.values()].some(x=>x.run.threadId===threadId&&x.run.userId===userId) ||
+    Boolean(agentRunRepository.findUnsettledDurableRun(threadId,userId));
+}
+const owner=(run:AgentRun,userId:number)=>{
+  if(run.userId!==userId||!isDurableChatRun(run))throw notFound("Agent run not found");
+};
+export function durableChatStorageRoot(){return path.join(resolveAppDataStorageRoot(),"durable-chat-candidate");}
+function nativeOptions(run:AgentRun) {
+  return {storageRoot:durableChatStorageRoot(),maxTurns:null,requestBudget:frozenRequestBudget(run.runtimeInput?.requestBudget),child:run.runtimeInput?.durableChildEnabled !== false,skills:true};
+}
+export function startDurableChat(input:{
+  threadId:string;userId:number;assistantMessageId:string;parentId:string;
+  goalText:string;runtimeInput:PublicRunInput;
+  persistParent?:()=>void;
+},open?:typeof openConfiguredDurableApprovalMain,localBrowserToken?:string){
+  assertDurableHostRuntime();
+  // The application binding is one SQLite transaction, not a second
+  // execution ledger. No native driver can start before it commits.
+  const {run,projection}=getSqlite().transaction(()=>{
+    if(hasActiveDurableChat(input.threadId,input.userId))
+      throw badRequest("An unsettled Agent run already owns this thread");
+    if(agentRunRepository.findRunByAssistantMessage(input.threadId,input.userId,input.assistantMessageId))
+      throw createRouteError({statusCode:409,code:"AGENT_REQUEST_DUPLICATE",message:"This Agent request was already admitted; reload its original run"});
+
+    if(input.assistantMessageId===input.parentId||messageRepository.findById(input.assistantMessageId))
+      throw createRouteError({statusCode:409,code:"AGENT_REQUEST_DUPLICATE",message:"Assistant message identity is already in use"});
+    if(input.persistParent)input.persistParent();
+    const parent=threadService.getMessageById(input.parentId,input.userId);
+    if(!parent||parent.threadId!==input.threadId||parent.role!=="user")throw badRequest("Durable chat requires its original user message");
+    const thread=threadRepository.findById(input.threadId,input.userId);
+    if(!thread)throw notFound("Thread not found");
+    const strength=thread.agentExecutionStrength ?? agentExecutionSettingsRepository.get(input.userId);
+    const runtimeInput:AgentRunRuntimeInput={...input.runtimeInput,durableCandidate:true,requestBudget:requestBudgetForStrength(strength)};
+    const created=agentRunRepository.create({threadId:input.threadId,userId:input.userId,assistantMessageId:input.assistantMessageId,
+      assistantParentId:input.parentId,goal:createAgentGoal(input.goalText),runtimeInput});
+    const run=agentRunRepository.update(created.id,{status:"running"});
+    const projection=new ChatProjection(run);
+    projection.persist();
+    return {run,projection};
+  }).immediate();
+  const state=driveDurableChat(run,"start",open,projection,localBrowserToken);
+  return {run,stream:state.projection.attach(),settled:state.settled};
+}
+
+function driveDurableChat(run:AgentRun,phase:"start"|"resume",open?:typeof openConfiguredDurableApprovalMain,projection=new ChatProjection(run,true),localBrowserToken?:string):Active{
+  const lease=startAgentRunControlLease(run.id);
+  const state:Active={run,projection,cancelled:false,ready:Promise.resolve(),settled:Promise.resolve()};
+  active.set(run.id,state);
+  // The ready promise reports admission; the scope is owned by the driver
+  // until native wait/close settles, independently of SSE readers.
+  let admitted!:()=>void;
+  let admissionFailed!:(error:unknown)=>void;
+  state.ready=new Promise<void>((resolve,reject)=>{admitted=resolve;admissionFailed=reject;});
+  void state.ready.catch(()=>{});
+  state.settled=withLocalChujieAuthority({token:localBrowserToken,userId:run.userId,threadId:run.threadId},async refresh=>{
+    state.refreshBrowserAuthority=refresh;
+    try{
+
+    const openNative=open??(await import("./candidate")).openConfiguredDurableApprovalMain;
+    const onPublicEvent=(frame:DurablePublicFrame)=>{
+      projection.accept(frame);
+      if(frame.kind==="commit"&&frame.operations.some(o=>o.op==="upsert"&&o.item.kind==="tool")){
+        // Inspect the exact native frozen memo, never reconstruct approval
+        // identity from public activity. Keep raw args off the SSE/history.
+        void state.ready.then(()=>refreshApproval(state)).catch(()=>{ /* read endpoint retries on demand */ });
+      }
+    };
+    state.handle=await openNative({...run.runtimeInput!,runId:run.id,goal:run.goal,userId:run.userId,threadId:run.threadId,runControlLeaseId:lease.leaseId},
+      {...nativeOptions(run),approval:phase,onPublicEvent});
+    if(state.cancelled)await state.handle.cancel();
+    admitted();
+      const result=await state.handle!.wait();
+      projection.assertTerminal();
+      const status=result.status==="answered"?"completed":result.status==="cancelled"?"cancelled":result.status==="blocked"||result.status==="budget_exhausted"?"blocked":"failed";
+      agentRunStore.complete(run.id,{status,...(projection.outcome?.reason?{terminalReason:projection.outcome.reason}:{})});
+      if(status==="completed"){
+        await generateThreadTitleForTurn({
+          threadId:run.threadId,userId:run.userId,
+          question:getLatestUserTitleSeed(run.runtimeInput?.messages.at(-1)),
+          answer:projection.committedText,
+        });
+      }
+      projection.finish();
+    }catch(error){
+      admissionFailed(error);
+      // A rejected reopen or interrupted driver is not a native terminal
+      // outcome. Preserve ownership and committed history until explicit
+      // recovery can establish what the native store actually committed.
+      if(!state.handle){
+        const message=run.assistantMessageId&&threadService.getMessageById(run.assistantMessageId,run.userId);
+        // Never erase observed native activity if storage is missing or
+        // inconsistent. Only the original empty application placeholder can
+        // be settled as an unadmitted request. No invented native outcome.
+        const emptyBinding=message&&message.content===""&&message.parts.length===1&&
+          message.parts[0].type==="data"&&message.parts[0].name==="durable-binding"&&
+          (message.parts[0].value as {runId?:string})?.runId===run.id;
+        if(error instanceof DurableNotAdmittedError&&emptyBinding){
+          // Keep the admission fence if the message projection cannot be
+          // persisted; a later explicit recovery can retry this settlement.
+          const status=state.cancelled?"cancelled":"failed";
+          if(projection.fail(status))
+            agentRunStore.complete(run.id,{status,terminalReason:"durable_not_admitted"});
+        }else projection.disconnect();
+      }
+      else projection.disconnect();
+    }finally{
+      try{await state.handle?.close();}finally{
+        // A persistence exception must not leave the cached Run terminal
+        // while the canonical database still owns an unsettled Run.
+        agentRunStore.evictCachedRun(run.id);
+        state.refreshBrowserAuthority=undefined;
+        finishAgentRunControl(run.id,lease.leaseId);active.delete(run.id);
+      }
+    }
+  });
+  // An unexpected close failure is surfaced through the route caller's
+  // awaited cancel and does not become an unhandled rejection.
+  void state.settled.catch(()=>{});
+  return state;
+}
+
+/** Explicit authenticated recovery of an admitted Run, not a retry of POST
+ * chat. GET events remains read-only. Native resume verifies persisted request,
+ * scope, model and the original Submission under its driver lock. */
+export async function recoverDurableChat(run:AgentRun,userId:number,open?:typeof openConfiguredDurableApprovalMain,localBrowserToken?:string){
+  owner(run,userId);
+  const current=agentRunStore.get(run.id);
+  if(!current)throw notFound("Agent run not found");
+  owner(current,userId);
+  const live=active.get(run.id);
+  if(live){await live.ready;return attachDurableChat(agentRunStore.get(run.id)!,userId);}
+  if(current.status!=="running")return attachDurableChat(current,userId);
+  try{frozenRequestBudget(current.runtimeInput?.requestBudget);}catch{
+    throw createRouteError({statusCode:409,code:"AGENT_BUDGET_CONTRACT_RETIRED",message:"Original Agent Run has no supported frozen request budget; it cannot be resumed under a new contract."});
+  }
+  const message=current.assistantMessageId?threadService.getMessageById(current.assistantMessageId,userId):null;
+  const meta=message?.metadata?.agent as {runtime?:string;runId?:string}|undefined;
+  const lineage=message?.metadata?.lineage as {parentId?:string|null}|undefined;
+  const parent=current.assistantParentId?threadService.getMessageById(current.assistantParentId,userId):null;
+  if(!message||message.threadId!==current.threadId||message.role!=="assistant"||
+      !parent||parent.threadId!==current.threadId||parent.role!=="user"||
+      lineage?.parentId!==current.assistantParentId||meta?.runtime!=="durable"||meta.runId!==current.id)
+    throw badRequest("Durable recovery requires the original assistant message binding");
+  const state=driveDurableChat(current,"resume",open,undefined,localBrowserToken);
+  try{await state.ready;}catch{
+    await state.settled.catch(()=>{});
+    if(agentRunStore.get(run.id)?.terminalReason==="durable_not_admitted")
+      throw badRequest("Original Durable submission was never admitted; the run was settled without execution");
+    throw badRequest("Original Durable submission could not be recovered; no new task was submitted");
+  }
+  return active.has(run.id)?state.projection.attach():attachDurableChat(agentRunStore.get(run.id)!,userId);
+}
+
+export function attachDurableChat(run:AgentRun,userId:number){
+  owner(run,userId);
+  const live=active.get(run.id);
+  if(live)return live.projection.attach();
+  // A reconnect can race native completion. Replay only the persisted safe
+  // terminal message, never restart a native submission to serve a reader.
+  const message=run.assistantMessageId&&threadService.getMessageById(run.assistantMessageId,userId);
+  if(!message||message.threadId!==run.threadId||message.role!=="assistant")throw notFound("Durable subscription unavailable");
+  const meta=message.metadata?.agent as {runtime?:string;runId?:string}|undefined;
+  if(meta?.runtime!=="durable"||meta.runId!==run.id)throw notFound("Durable message binding mismatch");
+  const final=message.parts.find(p=>p.type==="data"&&p.name==="durable-activity"&&(p.value as PublicActivity)?.kind==="run_outcome");
+  if(!final||final.type!=="data")throw notFound("Durable terminal snapshot unavailable");
+  const outcome=final.value as Terminal;
+  const expected=outcome.status==="answered"?"completed":outcome.status==="cancelled"?"cancelled":outcome.status==="blocked"||outcome.status==="budget_exhausted"?"blocked":"failed";
+  if(run.status!==expected||outcome.id!=="outcome:"+run.id)throw notFound("Durable settlement binding mismatch");
+  const identity={version:1 as const,userId,threadId:run.threadId,runId:run.id,streamId:randomUUID()};
+  const items=message.parts.flatMap<PublicActivity>(p=>{
+    if(p.type==="data"&&p.name==="durable-activity"){
+      const item=p.value as PublicActivity;return item?.kind==="run_outcome"?[]:[item];
+    }
+    if(p.type==="text"&&p.id){
+      const match=/^entry:(\d+):(\d+)$/.exec(p.id);
+      if(match)return [{id:p.id,kind:"text",entryId:Number(match[1]),block:Number(match[2]),conversationId:outcome.conversationId,text:p.text,committed:true}];
+    }
+    return [];
+  });
+  const snapshot=parseDurablePublicFrame({...identity,kind:"snapshot",items});
+  const terminal=parseDurablePublicFrame({...identity,kind:"terminal",item:outcome});
+  if(!snapshot||!terminal)throw Error("Persisted Durable projection is invalid");
+  return Readable.from([toAssistantSseChunk({type:"data-durable-binding",data:{runId:run.id,threadId:run.threadId,userId,messageId:run.assistantMessageId}}),assistantDurablePublicChunk(snapshot),...message.parts.filter(p=>p.type==="text").map((p,i)=>assistantTextDeltaChunk((i?"\n":"")+p.text,p.id)),assistantDurablePublicChunk(terminal),assistantFinishChunk({finishReason:outcome.status==="answered"?"stop":"error"}),assistantDoneChunk()]);
+}
+async function refreshApproval(live:Active){
+  if(!live.handle||agentRunStore.get(live.run.id)?.status!=="running")return [];
+  const pending=await live.handle.pending();
+  if(pending.length>1)throw Error("Multiple simultaneous approvals are outside this candidate's sequential contract.");
+  const approval=pending[0]?.approval;
+  live.projection.setApproval(approval?{id:approval.id,toolId:approval.toolId,reason:"The tool requires your approval."}:undefined);
+  return pending;
+}
+export async function readDurableChatRun(run:AgentRun,userId:number){
+  owner(run,userId);
+  const live=active.get(run.id);
+  if(!live?.handle)return run;
+  if(agentRunStore.get(run.id)?.status!=="running")return agentRunStore.get(run.id)!;
+  const pending=await refreshApproval(live);
+  if(!pending.length)return {...run,status:"running" as const,pendingApproval:undefined};
+  // The existing authenticated approval UI, not the public event stream,
+  // is the authorized surface for the exact frozen approval request.
+  return {...run,status:"waiting_approval" as const,pendingApproval:pending[0].approval};
+}
+export async function decideDurableChat(run:AgentRun,userId:number,approvalId:string|undefined,allow:boolean,localBrowserToken?:string){
+  owner(run,userId);
+  const live=active.get(run.id);
+  if(!live?.handle||!approvalId)throw badRequest("Durable approval is no longer attached");
+  const pending=(await live.handle.pending()).find(p=>p.identity.approvalId===approvalId);
+  if(pending&&allow&&pending.identity.toolId==="chujie_act"&&
+     (!localBrowserToken||!live.refreshBrowserAuthority||!await live.refreshBrowserAuthority(localBrowserToken)))
+    throw badRequest("Native browser approval requires the original live local profile and thread");
+  if(!pending||await live.handle.decide(userId,pending.identity,allow)!=="delivered")throw badRequest("Approval request changed; refresh before approving.");
+  return readDurableChatRun(agentRunStore.get(run.id)!,userId);
+}
+export async function cancelDurableChat(run:AgentRun,userId:number){
+  owner(run,userId);
+  const live=active.get(run.id);
+  if(!live){if(["completed","blocked","failed","cancelled"].includes(run.status))return run;throw badRequest("Durable driver unavailable; no cancellation was confirmed");}
+  live.cancelled=true;
+  if(live.handle)await live.handle.cancel();else cancelAgentRunExecution(run.id);
+  try{await live.ready;}catch{/* settled handles a stopped preparation */}
+  await live.settled;
+  const settled=agentRunStore.get(run.id)!;
+  if(!["completed","blocked","failed","cancelled"].includes(settled.status))
+    throw badRequest("Durable driver unavailable; no cancellation was confirmed");
+  return settled;
+}

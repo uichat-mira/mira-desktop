@@ -1,14 +1,15 @@
 // @vitest-environment jsdom
 
-import { render, screen } from "@testing-library/react";
+import { fireEvent, render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import i18next from "i18next";
 import { I18nextProvider, initReactI18next } from "react-i18next";
 import { describe, expect, it, vi } from "vitest";
-import type { RoleModelConfig } from "@/shared/api/modelSettings";
+import { updateRoleModelConfigParams, type RoleModelConfig } from "@/shared/api/modelSettings";
+import type { ReactNode } from "react";
 
 const modalMocks = vi.hoisted(() => ({
-  showMock: vi.fn(() => "modal-1"),
+  showMock: vi.fn((_options: { content: ReactNode }) => "modal-1"),
   closeMock: vi.fn(),
 }));
 
@@ -19,8 +20,9 @@ vi.mock("@/shared/ui/Modal", () => ({
   },
 }));
 
-vi.mock("@/shared/business/localModels", () => ({
-  getBuiltInLocalModel: () => null,
+vi.mock("@/shared/api/modelSettings", async importOriginal => ({
+  ...(await importOriginal<typeof import("@/shared/api/modelSettings")>()),
+  updateRoleModelConfigParams: vi.fn(),
 }));
 
 vi.mock("@/shared/business/modelAccess", () => ({
@@ -111,4 +113,31 @@ describe("ModelConfig", () => {
 
     expect(modalMocks.showMock).toHaveBeenCalledTimes(2);
   });
+});
+
+
+it("Child model output limit is editable without changing managed sampling", async () => {
+  const config: RoleModelConfig = {
+    id: "child-1", type: "agentTask", name: "fixture-child", providerCode: "openai",
+    providerConnectionId: "conn-openai", providerConnectionDisplayName: "OpenAI Child", providerTemplateCode: "openai",
+    remoteModelId: "fixture-child", params: {temperature:0,maxTokens:32768,topP:1,topK:20,frequencyPenalty:0,presencePenalty:0},
+    isDefault: true, createdAt: "2026-12-09T00:00:00Z", updatedAt: "2026-12-09T00:00:00Z",
+  };
+  const updated={...config,params:{...config.params,maxTokens:8192}};
+  vi.mocked(updateRoleModelConfigParams).mockResolvedValue(updated);
+  const onUpdated=vi.fn();
+  const user=userEvent.setup();
+  render(<I18nextProvider i18n={i18n}><ModelConfig modelType="agentTask" config={config} onUpdated={onUpdated}/></I18nextProvider>);
+  await user.click(screen.getByRole("button",{name:"More actions for settings.model.config.agentTask.title"}));
+  await user.click(screen.getByRole("menuitem",{name:"Edit Params"}));
+  const editor=modalMocks.showMock.mock.lastCall?.[0].content;
+  render(<I18nextProvider i18n={i18n}>{editor}</I18nextProvider>);
+  const output=screen.getByRole("spinbutton",{name:"Max Tokens"});
+  expect(output).toHaveValue(32768);
+  expect(output).toBeEnabled();
+  expect(screen.getByRole("spinbutton",{name:"Temperature"})).toBeDisabled();
+  fireEvent.change(output,{target:{value:"8192"}});
+  await user.click(screen.getByRole("button",{name:"settings.model.config.save"}));
+  await waitFor(()=>expect(onUpdated).toHaveBeenCalledWith(updated));
+  expect(updateRoleModelConfigParams).toHaveBeenCalledWith("agentTask",{maxTokens:8192});
 });

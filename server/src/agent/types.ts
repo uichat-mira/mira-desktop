@@ -1,15 +1,7 @@
-import type { AssistantExecutionNodeEvent } from "@/services/chat-stream-events";
 import type { NormalizedChatMessage } from "@/services/provider-proxy.message-protocol";
-import type { RetrievedChunk } from "@/services/rag-nodes";
 import type { ContextBudgetAudit } from "@/services/context-budget/index";
-import type { ProgressiveResolutionState } from "@/harness/progressive-resolution-state";
 import type { SandboxOutputEncoding } from "@/harness/sandbox/contract";
-import type { ToolInvocationFailureCode, ToolDefinition, ToolEvidence } from "@/mcp/core/definitions";
-import type { ConversationArtifactReference } from "@/services/conversation-artifact.service";
-import type {
-  AgentIntentEmbeddingConfig,
-  ToolIntentResult,
-} from "./intent/index";
+import type { ToolInvocationFailureCode, ToolDefinition, ToolEvidence, StructuredInvocationErrorDetail } from "@/tools/core/definitions";
 
 export type AgentRunStatus =
   | "queued"
@@ -66,7 +58,8 @@ export interface AgentToolMeta {
   capabilities?: ToolDefinition["capabilities"];
 }
 
-export interface PendingToolCall {
+/** Persisted historical invocation shape, never an executable native ToolTask. */
+interface HistoricalFrozenToolCall {
   id: string;
   toolId: string;
   args: Record<string, unknown>;
@@ -78,24 +71,17 @@ export interface PendingToolCall {
   createdAt: string;
 }
 
-export interface LegacyAgentToolCallRequest {
+interface HistoricalToolCallRequest {
   toolId: string;
   args: Record<string, unknown>;
   inputHash: string;
   source: "planner_selection" | "llm_tool_call";
-  /**
-   * Compatibility marker for frozen invocations owned by a forked Skill Agent.
-   * They participate in the existing approval persistence/resume contract but
-   * must never be executed through the Parent Harness tool path.
-   */
   origin?: "skill_agent";
   skillId?: string;
   createdAt: string;
 }
 
-export type AgentToolCallRequest =
-  | PendingToolCall
-  | LegacyAgentToolCallRequest;
+type HistoricalAgentToolCall = HistoricalFrozenToolCall | HistoricalToolCallRequest;
 
 export interface AgentApprovedInvocation {
   toolId: string;
@@ -125,53 +111,11 @@ export interface AgentToolExecutionResult {
   result?: unknown;
   evidence?: ToolEvidence;
   errorMessage?: string;
+  invocationError?: StructuredInvocationErrorDetail;
   approval?: AgentApprovalRequest;
   summary?: AgentEvidenceSummary;
   startedAt: string;
   finishedAt: string;
-}
-
-export interface AgentRetrievalEvidence {
-  knowledgeBaseId?: string | null;
-  query: string;
-  chunkCount: number;
-  chunks: Array<{
-    chunkId: string | number;
-    documentName: string;
-    score?: number;
-      content: string;
-  }>;
-  summary?: AgentEvidenceSummary;
-  createdAt: string;
-}
-
-export interface AgentEvidencePayload {
-  observations: AgentObservation[];
-  toolExecutions: AgentToolExecutionResult[];
-  retrievals: AgentRetrievalEvidence[];
-  latestSummary?: AgentEvidenceSummary;
-}
-
-export type AgentEvidenceReference =
-  | `tool:${number}`
-  | `retrieval:${number}`
-  | `observation:${number}`;
-
-export interface AgentCompletionProof {
-  criterion: string;
-  evidenceRefs: AgentEvidenceReference[];
-}
-
-/**
- * Frozen semantic handoff from Planner to Generate.
- * Planner owns the completion decision; Generate may only render this decision
- * from the explicitly referenced Evidence records.
- */
-export interface AgentFinalizationPacket {
-  type: "answer";
-  reason: string;
-  completionProof: AgentCompletionProof[];
-  unresolvedGaps: string[];
 }
 
 export interface AgentReadListEvidenceData {
@@ -436,47 +380,11 @@ export interface AgentEvidenceSummary {
   };
 }
 
-export type AgentNextAction =
-  | AgentFinalizationPacket
-  | {
-      type: "retrieve";
-      query: string;
-      reason: string;
-    }
-  | {
-      /** Disclose one already-discoverable Skill's body through the governed Skill runtime. */
-      type: "activate_skill";
-      skillId: string;
-      reason: string;
-    }
-  | {
-      type: "use_tool";
-      toolId: string;
-      args: Record<string, unknown>;
-      reason: string;
-    }
-  | {
-      type: "ask_user";
-      question: string;
-      reason: string;
-    }
-  | {
-      type: "error";
-      reason: string;
-    };
-
 export interface AgentToolExposureState {
   exposedTools: string[];
   toolMeta: AgentToolMeta[];
-  /**
-   * Authoritative pre-ranking eligibility envelope for this run: every
-   * runtime-ready, Harness-eligible capability before the ranked <=20
-   * disclosure narrowing. It is the Parent authority+readiness surface a
-   * delegated scope may build from. It is independent of `exposedTools`, which
-   * stays the Parent's current disclosed/visible subset.
-   */
+  /** Ready, authorized envelope; Pi owns subsequent native schema visibility. */
   eligibleTools?: string[];
-  requestedToolGroups?: AgentRequestedToolGroupHint[];
 }
 
 export interface AgentRequestedToolGroupHint {
@@ -488,127 +396,29 @@ export interface AgentRequestedToolGroupHint {
   status: "available" | "unavailable" | "unknown";
 }
 
-export interface AgentSchemaReplanDiagnostics {
-  schemaError: string;
-  toolId?: string;
-  invalidAction?: Extract<AgentNextAction, { type: "use_tool" }>;
-  attemptCount: number;
-}
-
-export interface AgentToolSchemaDisclosure {
-  toolId: string;
-  status: "disclosed";
-  reason: string;
-}
-
-export interface CurrentTaskFrameConfirmedObject {
-  type: "file" | "command" | "tool" | "script" | "knowledge" | "approval";
-  id?: string;
-  label: string;
-  confidence?: number;
-}
-
-/**
- * Runtime-minimum task board for the current agent loop.
- * PlannerNode is the only runtime writer of goal/subtask/completion inference.
- * Executor nodes report objective facts through evidence and observations.
- * Generate/Evaluate nodes are read-only.
- */
-export interface CurrentTaskFrame {
-  /**
-   * Stable top-level task objective. Runtime hydrates this from AgentGoal.text and
-   * never derives it from a follow-up user reply or a mutable plan item.
-   * Optional only for compatibility with task frames persisted before this field existed.
-   */
-  globalGoal?: string;
-  currentGoal: string;
-  currentSubtask?: string;
-  currentBlocker?: string;
-  confirmedObjects: CurrentTaskFrameConfirmedObject[];
-  completionCriteria: string[];
-  coveredProgress?: string[];
-  remainingWork?: string[];
-}
-
-export type AgentExecutionObservationStatus =
-  | "completed"
-  | "failed_recoverable"
-  | "failed_terminal"
-  | "waiting_approval";
-
-export type AgentExecutionObservationActionType =
-  | "retrieve"
-  | "tool"
-  | "generate"
-  | "approval";
-
-export interface AgentExecutionObservation {
-  id: string;
-  source: "observation" | "tool_execution" | "approval" | "retrieval";
-  actionType: AgentExecutionObservationActionType;
-  status: AgentExecutionObservationStatus;
-  createdAt: string;
-  stepId?: string;
-  toolId?: string;
-  toolCallId?: string;
-  inputHash?: string;
-  argsPreview?: unknown;
-  resultPreview?: unknown;
-  summary?: AgentEvidenceSummary;
-  facts?: string[];
-  errorMessage?: string;
-  errorCode?: string;
-  recoverable?: boolean;
-  suggestedNextActions?: string[];
-  reason?: string;
-}
-
-export interface PlannerObservationRecoveryContext {
-  source: "tool_failure" | "schema_replan" | "none";
-  attemptCount: number;
-  maxAttempts: number;
-  exhausted: boolean;
-  inputHash?: string;
-  errorMessage?: string;
-  failureKind?: "recoverable" | "terminal";
-  schemaError?: string;
-  toolId?: string;
-  invalidAction?: Extract<AgentNextAction, { type: "use_tool" }>;
-}
-
-export interface PlannerObservationContext {
-  currentTaskFrame?: CurrentTaskFrame;
-  latestObservation?: AgentExecutionObservation;
-  recentObservations: AgentExecutionObservation[];
-  evidenceCatalog: Array<{
-    ref: AgentEvidenceReference;
-    source: "tool" | "retrieval" | "observation";
-    status: string;
-    label: string;
-  }>;
-  latestEvidenceSummary?: AgentEvidenceSummary;
-  latestToolCall?: {
-    toolId: string;
-    args: Record<string, unknown>;
-    inputHash?: string;
-    status: AgentToolExecutionResult["status"];
-    resultSummary?: AgentEvidenceSummary;
-    failureKind?: AgentToolExecutionResult["failureKind"];
-    failureCode?: AgentToolExecutionResult["failureCode"];
-    retryCount: number;
-  };
-  recovery: PlannerObservationRecoveryContext;
-  pendingApproval?: {
-    toolId: string;
-    inputHash?: string;
-    reason: string;
-  };
-}
-
 export interface AgentWorkspaceOutputDeclaration {
   sourceRelativePath: string;
   lifecycle: "temporary" | "final";
   mimeType?: string | null;
+}
+
+/** Persisted application Run input. Historical JSON is read as stored; old
+ * executor metadata does not become a native execution request. */
+export interface AgentRunRuntimeInput {
+  messages: NormalizedChatMessage[];
+  requestContextMessages?: NormalizedChatMessage[];
+  params?: Record<string, unknown>;
+  workspaceRoot?: string | null;
+  requestedToolGroupIds?: string[];
+  durableCandidate?: true;
+  // Frozen at admission. Historical Durable runs without this field enabled Child.
+  durableChildEnabled?: boolean;
+  requestBudget?: { version: 1; policy: import("./request-budget/policy").RequestBudgetPolicy };
+  // Historical data only, retained for existing stored Run records.
+  knowledgeBaseId?: string | null;
+  intentConfig?: unknown;
+  workspaceOutputs?: AgentWorkspaceOutputDeclaration[];
+  checkpoint?: unknown;
 }
 
 export interface AgentRun {
@@ -625,33 +435,22 @@ export interface AgentRun {
   approvedInvocations?: AgentApprovedInvocation[];
   policyDecision?: AgentPolicyDecision;
   contextBudget?: ContextBudgetAudit;
-  /**
-   * Legacy / trace / UI compatibility only.
-   * It must not be treated as a tool execution entry.
-   * Real execution must always use pendingToolCall.toolId.
-   */
+  /** Historical read-only fields; neither grants native execution authority. */
   selectedToolId?: string;
-  pendingToolCall?: AgentToolCallRequest;
+  pendingToolCall?: HistoricalAgentToolCall;
   lastToolExecution?: AgentToolExecutionResult;
-  evidence?: AgentEvidencePayload;
-  currentTaskFrame?: CurrentTaskFrame;
-  finalizationPacket?: AgentFinalizationPacket;
   assistantMessageId?: string;
   assistantParentId?: string | null;
-  runtimeInput?: Pick<
-    AgentGraphInput,
-    | "messages"
-    | "requestContextMessages"
-    | "params"
-    | "knowledgeBaseId"
-    | "intentConfig"
-    | "workspaceRoot"
-    | "workspaceOutputs"
-    | "requestedToolGroupIds"
-  >;
+  runtimeInput?: AgentRunRuntimeInput;
   createdAt: string;
   updatedAt: string;
 }
+
+/** Current Run updates never write the retired executor's historical state. */
+export type AgentRunPatch = Partial<Omit<AgentRun,
+  "id" | "createdAt" | "observations" | "pendingApproval" | "approvedInvocations" |
+  "policyDecision" | "contextBudget" | "selectedToolId" | "pendingToolCall" | "lastToolExecution"
+>>;
 
 export interface AgentRunStore {
   create(input: {
@@ -660,24 +459,13 @@ export interface AgentRunStore {
     goal: AgentGoal;
     assistantMessageId?: string;
     assistantParentId?: string | null;
-    runtimeInput?: Pick<
-      AgentGraphInput,
-      | "messages"
-      | "requestContextMessages"
-      | "params"
-      | "knowledgeBaseId"
-      | "intentConfig"
-      | "workspaceRoot"
-      | "workspaceOutputs"
-      | "requestedToolGroupIds"
-    >;
+    runtimeInput?: AgentRunRuntimeInput;
   }): AgentRun;
   get(runId: string): AgentRun | undefined;
-  update(runId: string, patch: Partial<Omit<AgentRun, "id" | "createdAt">>): AgentRun;
-  addObservation(runId: string, observation: AgentObservation): AgentRun;
+  update(runId: string, patch: AgentRunPatch): AgentRun;
   complete(
     runId: string,
-    patch: Partial<Omit<AgentRun, "id" | "createdAt" | "status">> & {
+    patch: Omit<AgentRunPatch, "status"> & {
       status: Extract<
         AgentRun["status"],
         | "completed"
@@ -692,75 +480,4 @@ export interface AgentRunStore {
   configureRetention?(config: { maxEntries?: number; ttlMs?: number }): void;
   sweep?(): void;
   clear(): void;
-}
-
-export interface AgentGraphInput {
-  runId: string;
-  runControlLeaseId?: string;
-  threadId: string;
-  userId: number;
-  goal: AgentGoal;
-  messages: NormalizedChatMessage[];
-  requestContextMessages?: NormalizedChatMessage[];
-  params?: Record<string, unknown>;
-  knowledgeBaseId?: string | null;
-  intentConfig?: AgentIntentEmbeddingConfig;
-  workspaceRoot?: string | null;
-  workspaceOutputs?: AgentWorkspaceOutputDeclaration[];
-  requestedToolGroupIds?: string[];
-  approvedInvocations?: AgentApprovedInvocation[];
-  policyDecision?: AgentPolicyDecision;
-  /**
-   * Legacy / trace / UI compatibility only.
-   * Graph routing, policy approval and tool execution must not derive execution
-   * from this field.
-   */
-  selectedToolId?: string;
-  pendingToolCall?: AgentToolCallRequest;
-  currentTaskFrame?: CurrentTaskFrame;
-  finalizationPacket?: AgentFinalizationPacket;
-  /**
-   * Durable Progressive Resolution state restored from an approval checkpoint.
-   * It carries capability disclosure visibility, resolution budget usage, and
-   * the compact resolution/disclosure trace across a resume.
-   */
-  progressiveResolution?: ProgressiveResolutionState;
-  maxIterations?: number;
-  onExecutionNode?: (
-    event: AssistantExecutionNodeEvent,
-  ) => Promise<void> | void;
-}
-
-export interface AgentGraphOutput {
-  answer: string;
-  observations: AgentObservation[];
-  evidence: AgentEvidencePayload;
-  retrievedChunks: RetrievedChunk[];
-  toolIntent?: ToolIntentResult;
-  pendingApproval?: AgentApprovalRequest;
-  policyDecision?: AgentPolicyDecision;
-  /**
-   * Legacy / trace / UI compatibility only.
-   * This can be surfaced for diagnostics or UI continuity, but execution must
-   * remain bound to pendingToolCall.toolId.
-   */
-  selectedToolId?: string;
-  pendingToolCall?: AgentToolCallRequest;
-  approvedInvocations?: AgentApprovedInvocation[];
-  workspaceOutputs?: AgentWorkspaceOutputDeclaration[];
-  conversationArtifacts?: ConversationArtifactReference[];
-  lastToolExecution?: AgentToolExecutionResult;
-  currentTaskFrame?: CurrentTaskFrame;
-  finalizationPacket?: AgentFinalizationPacket;
-  /** Durable Progressive Resolution state persisted for an approval resume. */
-  progressiveResolution?: ProgressiveResolutionState;
-  blockedReason?: string;
-  terminalReason?: string;
-  errorMessage?: string;
-  errorSourceNodeId?: string;
-  contextBudget?: ContextBudgetAudit;
-  status: Extract<
-    AgentRunStatus,
-    "completed" | "failed" | "blocked" | "waiting_approval" | "waiting_user"
-  >;
 }

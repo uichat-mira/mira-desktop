@@ -58,7 +58,6 @@ test("UChatThreadView hides legacy tool trace card when execution trace parts ex
     <UChatThreadView
       activeThreadId="thread-1"
       title="Thread"
-      badges={[]}
       messages={[
         baseAssistantMessage({
           parts: [
@@ -124,7 +123,6 @@ test("UChatThreadView mounts named message extensions in content and action posi
     <UChatThreadView
       activeThreadId="thread-1"
       title="Thread"
-      badges={[]}
       messages={[baseAssistantMessage()]}
       composer={{ text: "", attachments: [] }}
       runStatus={{ type: "idle" }}
@@ -161,7 +159,6 @@ test("UChatThreadView keeps attachments functional in the compact user message e
     <UChatThreadView
       activeThreadId="thread-1"
       title="Thread"
-      badges={[]}
       messages={[
         baseUserMessage({
           parts: [
@@ -239,7 +236,6 @@ test("UChatThreadView shows loading skeleton instead of welcome hero while hydra
     <UChatThreadView
       activeThreadId="thread-1"
       title="Thread"
-      badges={[]}
       messages={[]}
       composer={{ text: "", attachments: [] }}
       runStatus={{ type: "idle" }}
@@ -266,7 +262,6 @@ test("UChatThreadView still shows welcome hero for the draft welcome state", () 
     <UChatThreadView
       activeThreadId={null}
       title="Thread"
-      badges={[]}
       messages={[]}
       composer={{ text: "", attachments: [] }}
       runStatus={{ type: "idle" }}
@@ -294,7 +289,6 @@ test("UChatThreadView still shows legacy tool trace card when no execution trace
     <UChatThreadView
       activeThreadId="thread-1"
       title="Thread"
-      badges={[]}
       messages={[
         baseAssistantMessage({
           toolTrace: [
@@ -333,7 +327,6 @@ test("UChatThreadView calls onAgentSend when the Agent button is clicked", () =>
     <UChatThreadView
       activeThreadId="thread-1"
       title="Thread"
-      badges={[]}
       messages={[]}
       composer={{ text: "hello", attachments: [] }}
       runStatus={{ type: "idle" }}
@@ -375,7 +368,6 @@ test("UChatThreadView renders Agent mode through the composer tools slot", () =>
     <UChatThreadView
       activeThreadId="thread-1"
       title="Thread"
-      badges={[]}
       messages={[]}
       composer={{ text: "hello", attachments: [] }}
       runStatus={{ type: "idle" }}
@@ -417,7 +409,6 @@ test("UChatThreadView disables send arrow when Agent is enabled but workspace is
     <UChatThreadView
       activeThreadId={null}
       title="Thread"
-      badges={[]}
       messages={[]}
       composer={{ text: "hello", attachments: [] }}
       runStatus={{ type: "idle" }}
@@ -462,7 +453,6 @@ test("UChatThreadView keeps normal send enabled when Agent toggle is off", () =>
     <UChatThreadView
       activeThreadId={null}
       title="Thread"
-      badges={[]}
       messages={[]}
       composer={{ text: "hello", attachments: [] }}
       runStatus={{ type: "idle" }}
@@ -504,7 +494,6 @@ test("UChatThreadView renders the ComposerTools slot", () => {
     <UChatThreadView
       activeThreadId="thread-1"
       title="Thread"
-      badges={[]}
       messages={[]}
       composer={{ text: "hello", attachments: [] }}
       runStatus={{ type: "idle" }}
@@ -533,7 +522,6 @@ test("UChatThreadView renders app-owned composer suggestions above the composer"
     <UChatThreadView
       activeThreadId="thread-1"
       title="Thread"
-      badges={[]}
       messages={[]}
       composer={{ text: "$", attachments: [] }}
       runStatus={{ type: "idle" }}
@@ -568,7 +556,6 @@ test("UChatThreadView exposes workspace submenu actions from composer menu", asy
     <UChatThreadView
       activeThreadId={null}
       title="Thread"
-      badges={[]}
       messages={[]}
       composer={{ text: "hello", attachments: [] }}
       runStatus={{ type: "idle" }}
@@ -622,7 +609,6 @@ test("UChatThreadView renders blocked agent status", () => {
     <UChatThreadView
       activeThreadId="thread-1"
       title="Thread"
-      badges={[]}
       messages={[
         baseAssistantMessage({
           metadata: {
@@ -658,7 +644,6 @@ test("UChatThreadView renders failed agent status when failure card is not prese
     <UChatThreadView
       activeThreadId="thread-1"
       title="Thread"
-      badges={[]}
       messages={[
         baseAssistantMessage({
           metadata: {
@@ -694,7 +679,6 @@ test("UChatThreadView shows agent running copy for streaming agent reply", () =>
     <UChatThreadView
       activeThreadId="thread-1"
       title="Thread"
-      badges={[]}
       messages={[
         baseAssistantMessage({
           status: "streaming",
@@ -733,7 +717,6 @@ test("UChatThreadView shows approve and reject actions for waiting approval agen
     <UChatThreadView
       activeThreadId="thread-1"
       title="Thread"
-      badges={[]}
       messages={[
         baseAssistantMessage({
           metadata: {
@@ -780,7 +763,6 @@ test("UChatThreadView calls approve action for waiting approval agent messages",
     <UChatThreadView
       activeThreadId="thread-1"
       title="Thread"
-      badges={[]}
       messages={[
         baseAssistantMessage({
           metadata: {
@@ -832,7 +814,6 @@ test("UChatThreadView calls reject action for waiting approval agent messages", 
     <UChatThreadView
       activeThreadId="thread-1"
       title="Thread"
-      badges={[]}
       messages={[
         baseAssistantMessage({
           metadata: {
@@ -886,7 +867,6 @@ test("UChatThreadView shows inline error and re-enables buttons when approval fa
     <UChatThreadView
       activeThreadId="thread-1"
       title="Thread"
-      badges={[]}
       messages={[
         baseAssistantMessage({
           metadata: {
@@ -931,4 +911,137 @@ test("UChatThreadView shows inline error and re-enables buttons when approval fa
   });
   assert.equal(screen.getByRole("button", { name: "Approve" }).hasAttribute("disabled"), false);
   assert.equal(screen.getByRole("button", { name: "Reject" }).hasAttribute("disabled"), false);
+});
+
+test("Durable assistant displays native text and tool anchors in message order",()=>{
+  render(<UChatThreadView activeThreadId="thread-1" title="Thread" messages={[baseAssistantMessage({parts:[
+    {type:"text",id:"entry:3:0",text:"Checking the note."},
+    {type:"data",name:"durable-activity",value:{id:"tool:4",kind:"tool",conversationId:1,taskId:4,callId:"read-4",toolId:"read",status:"completed",entryId:8}},
+    {type:"text",id:"entry:9:0",text:"Finished the note."},
+  ]})]} composer={{text:"",attachments:[]}} runStatus={{type:"idle"}} threadStatus="ready"
+    capabilities={{composerActions:[],messagePresentation:{}}} hasKnowledgeBase={false} placeholder="Type" isSendDisabled={false}
+    onComposerTextChange={()=>{}} onComposerAttachmentsChange={()=>{}} onSend={()=>{}} onComposerAction={()=>{}}
+    threadContextTags={[]} resolveAttachmentSource={v=>v}/>);
+  const first=screen.getByText("Checking the note.");
+  const tool=screen.getByText("Read file");
+  const last=screen.getByText("Finished the note.");
+  assert.ok(first.compareDocumentPosition(tool)&Node.DOCUMENT_POSITION_FOLLOWING);
+  assert.ok(tool.compareDocumentPosition(last)&Node.DOCUMENT_POSITION_FOLLOWING);
+});
+
+test("Durable approval is reachable with exact identity even when activity is collapsed", async () => {
+  const onApprove = vi.fn(() => Promise.resolve());
+  const child = { id: "child:5", kind: "child", conversationId: 5, taskId: 3, parentConversationId: 1, parentTaskId: 3, status: "started" };
+  const tool = { id: "tool:7", kind: "tool", conversationId: 5, taskId: 7, parentConversationId: 1, parentTaskId: 3, callId: "call-7", toolId: "edit", status: "approval_wait" };
+  const { container } = render(<UChatThreadView activeThreadId="thread-1" title="Thread" messages={[baseAssistantMessage({
+    status:"streaming",
+    parts:[{type:"data",name:"durable-activity",value:child},{type:"data",name:"durable-activity",value:tool}],
+    metadata:{agent:{runtime:"durable",status:"waiting_approval",runId:"native-run",pendingApproval:{id:"exact-approval",toolId:"edit",reason:"Manual approval"}}},
+  })]} composer={{text:"",attachments:[]}} runStatus={{type:"running"}} threadStatus="ready"
+    capabilities={{composerActions:[],messagePresentation:{}}} hasKnowledgeBase={false} placeholder="Type" isSendDisabled={false}
+    onComposerTextChange={()=>{}} onComposerAttachmentsChange={()=>{}} onSend={()=>{}} onComposerAction={()=>{}}
+    agent={{enabled:true,onApprove,onReject:()=>Promise.resolve()}} threadContextTags={[]} resolveAttachmentSource={v=>v}/>);
+  const group=screen.getByRole("button",{name:"Activity · 2"});
+  assert.ok(container.querySelector('[data-durable-status="approval_wait"]'));
+  fireEvent.click(group);
+  assert.ok(screen.getByText("1 Awaiting approval"));
+  assert.equal(screen.queryByText("Agent is running..."),null);
+  await act(async()=>{fireEvent.click(screen.getByRole("button",{name:"Approve"}));});
+  assert.deepEqual(onApprove.mock.calls,[["native-run","exact-approval"]]);
+});
+
+test("Durable direct answer does not create extra activity, legacy trace or settlement cards",()=>{
+  const {container}=render(<UChatThreadView activeThreadId="thread-1" title="Thread" messages={[baseAssistantMessage({parts:[
+    {type:"text",id:"entry:1:0",text:"Direct answer."},
+    {type:"data",name:"durable-activity",value:{id:"outcome:run",conversationId:1,kind:"run_outcome",status:"answered",answerEntryId:1,effectsUncertain:false}},
+    {type:"data",name:"durable-activity",value:{kind:"tool",raw:{reasoning:"PRIVATE"}}},
+  ]})]} composer={{text:"",attachments:[]}} runStatus={{type:"idle"}} threadStatus="ready"
+    capabilities={{composerActions:[],messagePresentation:{}}} hasKnowledgeBase={false} placeholder="Type" isSendDisabled={false}
+    onComposerTextChange={()=>{}} onComposerAttachmentsChange={()=>{}} onSend={()=>{}} onComposerAction={()=>{}}
+    threadContextTags={[]} resolveAttachmentSource={v=>v}/>);
+  assert.ok(screen.getByText("Direct answer."));
+  assert.equal(container.querySelector("[data-durable-activity-group]"),null);
+  assert.equal(container.querySelector("[data-durable-outcome]"),null);
+  assert.equal(screen.queryByText("PRIVATE"),null);
+});
+
+
+test("Durable terminal failure is expressed once without the redundant legacy failure card",()=>{
+  render(<UChatThreadView activeThreadId="thread-1" title="Thread" messages={[baseAssistantMessage({
+    status:"error",metadata:{agent:{runtime:"durable",status:"failed",runId:"native-run"}},
+    parts:[{type:"data",name:"durable-activity",value:{id:"outcome:run",conversationId:1,kind:"run_outcome",status:"unanswered",effectsUncertain:false}}],
+  })]} composer={{text:"",attachments:[]}} runStatus={{type:"idle"}} threadStatus="ready"
+    capabilities={{composerActions:[],messagePresentation:{}}} hasKnowledgeBase={false} placeholder="Type" isSendDisabled={false}
+    onComposerTextChange={()=>{}} onComposerAttachmentsChange={()=>{}} onSend={()=>{}} onComposerAction={()=>{}}
+    threadContextTags={[]} resolveAttachmentSource={v=>v}/>);
+  assert.ok(screen.getByText("Task ended without an answer"));
+  assert.equal(screen.queryByText("Agent failed"),null);
+});
+
+test("Durable workspace links use the resource slot; external links and literal code retain normal Markdown behavior", async () => {
+  const onReference = vi.fn();
+  render(<UChatThreadView
+    activeThreadId="thread-1" title="Thread"
+    messages={[baseAssistantMessage({parts:[
+      {type:"data",name:"durable-binding",value:{runId:"run-1"}},
+      {type:"text",id:"native:1",text:"[Report](#mira-workspace/报告%201.svg) [Website](https://example.org)\n\n\`[literal](#mira-workspace/hidden.txt)\`"},
+    ]})]}
+    composer={{text:"",attachments:[]}} runStatus={{type:"idle"}} threadStatus="ready"
+    capabilities={{composerActions:[],messagePresentation:{}}}
+    hasKnowledgeBase={false} placeholder="Type" isSendDisabled={false}
+    onComposerTextChange={()=>{}} onComposerAttachmentsChange={()=>{}} onSend={()=>{}} onComposerAction={()=>{}}
+    threadContextTags={[]} resolveAttachmentSource={value=>value}
+    slots={{WorkspaceReferenceLink:({message,href,children})=><button onClick={()=>onReference(message,href)}>{children}</button>}}
+  />);
+  const link=await screen.findByRole("button",{name:"Report"});
+  fireEvent.click(link);
+  assert.deepEqual(onReference.mock.calls,[[{id:"assistant-1",threadId:"thread-1"},"#mira-workspace/%E6%8A%A5%E5%91%8A%201.svg"]]);
+  assert.ok(screen.getByRole("button",{name:"Website"}).hasAttribute("data-streamdown"));
+  assert.equal(screen.queryByRole("button",{name:"literal"}),null);
+});
+
+test("SMOKE-01 hides only the active assistant actions until settlement, including restored approval", () => {
+  const Extension = ({ message, placement }: UChatMessageExtensionProps) =>
+    placement === "actions" ? <span data-testid={`actions-${message.id}`}>media actions</span> : null;
+  const historical = baseAssistantMessage({ id: "history" });
+  const view = (message: ChatMessage, running: boolean) => (
+    <UChatThreadView
+      activeThreadId="thread-1"
+      title="Thread"
+      messages={[historical, baseUserMessage(), message]}
+      composer={{ text: "", attachments: [] }}
+      runStatus={{ type: running ? "running" : "idle" }}
+      threadStatus="ready"
+      capabilities={{ composerActions: [], messagePresentation: {} }}
+      hasKnowledgeBase={false}
+      placeholder="Type"
+      isSendDisabled={false}
+      onComposerTextChange={() => {}}
+      onComposerAttachmentsChange={() => {}}
+      onSend={() => {}}
+      onRegenerate={() => {}}
+      onComposerAction={() => {}}
+      threadContextTags={[]}
+      resolveAttachmentSource={(value) => value}
+      slots={{ MessageExtensions: Extension }}
+    />
+  );
+  const current = baseAssistantMessage({ id: "current", status: "streaming" });
+  const { rerender } = render(view(current, true));
+  const regenerate = () => screen.getAllByRole("button", { name: i18n.t("chat.thread.actions.regenerate") });
+  assert.ok(screen.getByTestId("actions-history"));
+  assert.equal(screen.queryByTestId("actions-current"), null);
+  assert.equal(regenerate().length, 1);
+  rerender(view({ ...current, status: "complete" }, true));
+  assert.equal(screen.queryByTestId("actions-current"), null);
+  rerender(view({ ...current, status: "complete", metadata: { agent: { status: "waiting_approval" } } }, false));
+  assert.equal(screen.queryByTestId("actions-current"), null);
+  rerender(view({ ...current, status: "complete" }, false));
+  assert.ok(screen.getByTestId("actions-current"));
+  assert.equal(regenerate().length, 2);
+  for (const status of ["cancelled", "error"] as const) {
+    rerender(view({ ...current, status }, false));
+    assert.ok(screen.getByTestId("actions-current"));
+    assert.equal(regenerate().length, 2);
+  }
 });

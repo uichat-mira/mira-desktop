@@ -52,15 +52,11 @@ const chatPending = {
       },
     },
     thread: {
+      workspaceReferenceUnavailable: "工作区文件引用不可用",
+      workspaceReferenceResolved: "已定位工作区资源：{{path}}",
       header: {
         newConversation: "开始新对话",
         untitledConversation: "新对话",
-      },
-      models: {
-        llm: "未配置LLM",
-        task: "未配置Task",
-        embedding: "未配置Embedding",
-        rerank: "未配置Rerank",
       },
       welcome: {
         titlePrefix: "从文档到",
@@ -241,6 +237,42 @@ const chatPending = {
         configureLlm: "请先配置默认 LLM...",
         configureEmbedding: "启用知识库前请先配置默认 Embedding...",
         inputPlaceholder: "输入问题，回车发送...",
+      },
+      durableActivity: {
+        "title": "活动 · {{count}}",
+        "child": "协作代理 {{number}}",
+        "effectsUncertain": "部分执行结果尚未确认",
+        "status": {
+          "requested": "已请求",
+          "started": "进行中",
+          "running": "进行中",
+          "approval_wait": "等待审批",
+          "approval_resumed": "已恢复",
+          "waiting": "等待中",
+          "completed": "已完成",
+          "failed": "失败",
+          "cancelled": "已取消",
+          "uncertain": "结果未确认"
+        },
+        "tool": {
+          "read": "读取文件",
+          "list": "列出文件",
+          "edit": "编辑文件",
+          "write": "写入文件",
+          "search": "搜索网页",
+          "fetch": "读取网页",
+          "terminal": "终端",
+          "delegate": "委派任务",
+          "unavailable": "工具不可用"
+        },
+        "outcome": {
+          "answered": "任务完成",
+          "output_limit": "模型达到单次输出上限，任务未完成",
+          "unanswered": "任务结束，未得到回答",
+          "blocked": "任务受阻",
+          "cancelled": "任务已取消",
+          "budget_exhausted": "任务预算已用尽"
+        }
       },
       agent: {
         workspaceRequired: "请先绑定工作空间，再使用 Agent。",

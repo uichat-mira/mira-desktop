@@ -30,7 +30,7 @@ const isOllamaThinkParam = (
   value === "medium" ||
   value === "high";
 
-const resolveChatBaseUrl = (resolved: ProviderResolution) => {
+export const resolveChatBaseUrl = (resolved: ProviderResolution) => {
   if (resolved.providerTemplateCode === "volcengine-code-plan") {
     return resolveArkPlanBaseUrl("code-plan", resolved.baseUrl);
   }
@@ -126,9 +126,13 @@ export const trimHistoricalAttachmentsForProvider = (
 };
 
 export const ollamaChatAdapter: ChatProviderAdapter = {
-  async *streamChat({ resolved, messages }) {
+  async *streamChat({ resolved, messages, signal }) {
     const ollamaOptions: ConstructorParameters<typeof Ollama>[0] = {
       host: resolved.baseUrl || undefined,
+      ...(signal ? { fetch: (input, init) => globalThis.fetch(input, {
+        ...init,
+        signal: init?.signal ? AbortSignal.any([signal, init.signal]) : signal,
+      }) } : {}),
     };
 
     if (resolved.apiKey) {
@@ -187,7 +191,7 @@ export const ollamaChatAdapter: ChatProviderAdapter = {
 };
 
 export const openAICompatibleChatAdapter: ChatProviderAdapter = {
-  async *streamChat({ resolved, messages }) {
+  async *streamChat({ resolved, messages, signal }) {
     const openAiMessages: OpenAICompatibleChatMessage[] = [];
 
     for (const message of messages) {
@@ -239,6 +243,7 @@ export const openAICompatibleChatAdapter: ChatProviderAdapter = {
       model: resolved.model,
       messages: openAiMessages,
       params: toOpenAICompatibleChatOptions(resolved.params),
+      signal,
     });
   },
 
@@ -263,10 +268,12 @@ export const getChatProviderAdapter = (
 export const streamResolvedChat = (
   resolved: ProviderResolution,
   messages: NormalizedChatMessage[],
+  signal?: AbortSignal,
 ) =>
   getChatProviderAdapter(resolved).streamChat({
     resolved,
     messages: trimHistoricalAttachmentsForProvider(messages),
+    signal,
   });
 
 export const describeResolvedChatInvocation = (

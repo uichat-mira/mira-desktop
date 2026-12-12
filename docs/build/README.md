@@ -10,7 +10,6 @@ Doc Type: current-contract
 Canonical: true
 Related:
   - ../../README.md
-  - local-model-packaging.md
   - terminal-dev-runtime.md
   - ../developments/release-management.md
   - ../../scripts/build-dist.js
@@ -36,17 +35,23 @@ Related:
 
 ## 当前命令
 
-Electron Windows release：
+当前宿主平台自动选择 Windows x64、macOS Intel 或 Apple Silicon：
 
 ```bash
-pnpm package:electron:win
+pnpm build
+```
+
+显式 Windows release：
+
+```bash
+pnpm build win
 ```
 
 macOS release：
 
 ```bash
-pnpm package:electron:mac       # Intel x64
-pnpm package:electron:mac-arm64 # Apple Silicon
+pnpm build mac       # Intel x64
+pnpm build mac-arm64 # Apple Silicon
 ```
 
 macOS 打包要求宿主 Node 的平台与架构匹配目标（darwin/x64 或 darwin/arm64）；不支持混合架构或交叉打包，错误目标在 staging 前直接失败。
@@ -54,7 +59,7 @@ macOS 打包要求宿主 Node 的平台与架构匹配目标（darwin/x64 或 da
 清理临时构建产物：
 
 ```bash
-pnpm clean:artifacts
+pnpm clean
 ```
 
 同步版本号：
@@ -63,9 +68,17 @@ pnpm clean:artifacts
 pnpm version:sync
 ```
 
+`packages/deepagents-spike` 是保留研究证据的历史实验包，不再参与产品 workspace 安装、递归 typecheck 或构建；原始实验代码与报告保留在原路径。需要复现原实验时使用对应历史提交及其锁文件。
+
 ## Electron 原生模块封装边界
 
 `electron-builder.yml` 设置 `npmRebuild: false`。Electron 仅提供 Main/Preload 桌面壳，`better-sqlite3` 等原生依赖属于独立捆绑的 Node Backend（`resources/node-runtime` 和 `resources/server`），由 Payload 生成、staged Node runtime smoke 和完整测试负责验证，而非由 electron-builder 针对 Electron ABI 重新编译。新版本正式打包须仍验证 Setup 与 blockmap 产物；禁止为了放行而取消 Node Backend 的 native smoke 或缺失 native 依赖。
+
+AGT-097：后端仍为独立 Node 运行的 `server.cjs`。Agent Skills 元数据通过现有 YAML 库及薄标准适配层处理，不分发 Pi Coding Agent 或专用 ESM 部署包。staging 必须用实际捆绑 Node 通过 SQLite、Forge、HTTP health、鉴权登录、标准 Skill 目录（含非法 manifest 排除）及原始 Skill 内容读取探针。对实际安装包提取后的 Resources 目录，用 `node scripts/smoke-staged-server-runtime.mjs "<Resources目录>"` 复验同一探针，记录候选 SHA、架构、Node ABI、启动耗时与产物体积；构建成功不能代替实际启动。
+
+普通桌面打包与 Release Factory 的 Electron 壳层 staging 共用 `scripts/electron-shell-staging.mjs`，以 `electron-builder.yml` 的显式文件清单为唯一来源。新增 production Main/Preload 本地模块必须在此清单登记；开发专属模块及测试不入包。
+
+`pnpm check:browser-host` 包含壳层 staging 与本地模块依赖回归测试，避免原生 Browser Host、Window Shell 或 Observe 等模块在开发态可用却被正式包遗漏。
 
 ## GitHub Actions 发布流程
 
@@ -80,7 +93,7 @@ pnpm version:sync
 
 | 事件 | 行为 |
 | --- | --- |
-| Pull Request → `dev/test/prod` | 轻量检查，不执行完整桌面打包 |
+| Pull Request → `dev/test/prod` | 轻量检查；arm64 workflow 对其 paths 过滤匹配的构建相关改动额外执行 DMG 打包 |
 | push → `dev` | Windows workflow 构建 Electron；独立 macOS workflows 并行构建 Intel 与 Apple Silicon DMG。macOS dev 构建跳过重复 release test-report 生成，三者互不等待 |
 | push → `test` | Windows workflow 构建 Electron；独立 macOS workflows 并行构建 Intel 与 Apple Silicon DMG。macOS test 构建跳过重复 release test-report 生成，三者互不等待 |
 | push → `prod` | Windows、Intel macOS 与 Apple Silicon macOS 使用独立 workflow 完整构建并保存短期 artifact，**不覆盖公共 R2 latest** |
@@ -109,7 +122,7 @@ mira/macos-arm64/latest/     # Apple Silicon macOS Electron DMG
 
 普通 `prod` 分支推送只构建和保存短期 artifact，不能写公共 R2。只有稳定的 `vX.Y.Z` Tag 能进入正式发布；不同新版本发布共享串行组，防止相互覆盖。正式发布必须等待 Windows Release Factory、Intel macOS 与 Apple Silicon macOS 构建都成功，且在更新 GitHub Release 前检查 R2 凭据。新的发布工作流拒绝非最新 Tag 覆盖公共 R2；**历史 Tag 自带的旧工作流不会被追溯修改，禁止重跑旧 Tag 发布工作流**。
 
-Tag 发布先验证 Windows Setup、macOS Intel DMG、Apple Silicon macOS DMG 和对应 blockmap 的文件名、版本及非零大小，再验证 GitHub Release 的对应文件和字节大小；R2 同步后还要检查各平台 latest 目录仅包含预期两个对象且大小匹配。Tauri 资产混入、文件缺失、尺寸不匹配或目录残留均阻断发布。Windows、Intel macOS 与 Apple Silicon macOS 三条发布链都通过后，整体发布状态才成功。
+Tag 发布等待三个构建 job 成功后，先校验并发布 Windows Setup 与 blockmap，再分别校验并追加 Intel、Apple Silicon DMG 与 blockmap；各平台校验文件名、版本及非零大小，并核对 GitHub Release 的对应文件和字节大小；R2 同步后还要检查各平台 latest 目录仅包含预期两个对象且大小匹配。Tauri 资产混入、文件缺失、尺寸不匹配或目录残留均阻断发布。Windows、Intel macOS 与 Apple Silicon macOS 三条发布链都通过后，整体发布状态才成功。
 
 这三个前缀仍各自使用 `--delete` 清理本平台 latest 中的旧产物，不删除历史 GitHub Release / Tag。GitHub 与 R2 上传存在短暂先后窗口；若发生部分失败，工作流必须标红，由维护者重试或修复，不能把部分成功描述为完全发布。旧 `mira/previous/` 不再由工作流主动删除。
 
@@ -125,11 +138,9 @@ R2_PUBLIC_BASE_URL
 
 Windows 公开镜像：`${R2_PUBLIC_BASE_URL}/mira/latest/<asset-name>`；Intel macOS 镜像：`${R2_PUBLIC_BASE_URL}/mira/macos-intel/latest/<asset-name>`；Apple Silicon macOS 镜像：`${R2_PUBLIC_BASE_URL}/mira/macos-arm64/latest/<asset-name>`。离线发布校验回归：`node --test scripts/release/verify-release-mirror.test.mjs`。
 
-## 本地模型资源
+## Embedding / Rerank
 
-本地 embedding / rerank 模型包、`onnxruntime-web` WASM runtime、Electron resources 复制、首启解压和 checksum 校验规则，见：
-
-- `local-model-packaging.md`
+DSK-023：构建不再下载、归档或携带内置 Embedding/Rerank 模型与 WASM runtime。Piper 独立语音运行时不受影响。
 
 ## Piper 运行时资源
 
@@ -198,7 +209,7 @@ Node/npm/npx、MinGit、uv、ripgrep 的固定版本、checksum、共享 Electro
 
 ## Release 构建原则
 
-Release 构建必须执行一次完整测试流程，并把这次完整测试生成的官方 JSON 报告随包发布。
+默认普通打包执行完整测试流程并将生成的官方 JSON 报告随包保存；显式 `--notest`（包括 macOS dev/test 构建）不重新生成报告。Windows 正式 Tag 发行使用 Release Factory V2 独立验证清单，复用通过验证的报告。
 
 这条规则的含义：
 
@@ -218,7 +229,7 @@ Release 构建必须执行一次完整测试流程，并把这次完整测试生
 
    当前认可的官方稳定 JSON 报告目录，仅保存前端自定义渲染需要的 JSON 产物。
 
-release 允许“测试有失败，但官方 JSON 已成功生成”这种情况继续打包；这样包内开发页仍然能准确展示失败用例。只有报告缺失或生成中断时才阻断构建。
+普通 `build-dist.js` 打包允许“测试有失败，但官方 JSON 已成功生成”时继续生成诊断安装包，包内开发页仍可展示失败用例；报告缺失或生成中断才阻断这条报告链。**打包成功不等于全量测试通过。** Windows 正式 Tag 发布的 Release Factory V2 另有独立验证清单，失败的验证不能生成合格发行 payload；macOS 正式 Tag 构建仍走普通打包报告链，不能将其报告生成成功误报为全量测试通过。
 
 ## Electron Release 流程
 
@@ -252,9 +263,11 @@ win
 windows
 mac
 macos
+mac-arm64
+macos-arm64
 ```
 
-未知平台会直接失败，不再静默回退到 Windows 包。
+未指定目标时自动识别宿主平台与架构；未知平台会直接失败，不再静默回退到 Windows 包。
 
 Electron staged app 位于：
 
@@ -306,7 +319,7 @@ pnpm --dir mira-clipper-ext prod
 
 `dev` 保持 Windows 开发流程：先构建 `MiraWebBridgeHost.exe`，再打包开发版扩展。`dev:extension` 只打包开发版 CRX，不构建 Native Host；它仍要求有效的开发签名密钥。macOS Electron Core 开发命令不自动执行扩展打包，Native Messaging 在对应平台实现完成前保持明确不可用。
 
-`pnpm dev:electron:mac` 会在启动前执行 `scripts/prepare-electron-macos-dev.mjs`。该脚本只在 Darwin 上为 npm 下载的 `Electron.app` 补本机 ad-hoc 开发签名，用于通过本地 Gatekeeper 执行检查；它不会进入 release payload，也不能替代正式包的 Developer ID 签名、公证与 staple。
+macOS 上的 `pnpm dev` 会在启动前执行 `scripts/prepare-electron-macos-dev.mjs`。该脚本只在 Darwin 上为 npm 下载的 `Electron.app` 补本机 ad-hoc 开发签名，用于通过本地 Gatekeeper 执行检查；它不会进入 release payload，也不能替代正式包的 Developer ID 签名、公证与 staple。
 
 随后执行的 `scripts/prepare-node-pty-macos-dev.mjs` 只恢复当前 `darwin-${arch}` node-pty `spawn-helper` 的执行位，用于修复上游 npm 包权限缺失导致的 `posix_spawnp failed`。它不读取或修改 `win32-*` 预构建目录；正式 macOS payload 仍需在 staging 阶段独立验证文件模式。
 
@@ -314,6 +327,8 @@ macOS 开发态 smoke：
 
 ```bash
 pnpm smoke:electron:chat:mac
+# Browser / Workbench readiness (Windows use smoke:electron:chat:win)
+pnpm smoke:electron:chat:mac --browser-workbench --workbench-recovery
 pnpm smoke:terminal:mac
 ```
 
@@ -353,34 +368,22 @@ scripts/prepare-desktop-artifacts.js
    pnpm internal:build:server
    ```
 
-5. 构建 docs site：
-
-   ```bash
-   pnpm docs:build
-   ```
-
-6. 把前端官方测试报告复制进 backend bundle：
+5. 把前端官方测试报告复制进 backend bundle：
 
    ```text
    .artifacts/server-bundle/client-coverage/test-report.json
    .artifacts/server-bundle/client-coverage/coverage-report.json
    ```
 
-7. 把服务端官方测试报告复制进 backend bundle：
+6. 把服务端官方测试报告复制进 backend bundle：
 
    ```text
    .artifacts/server-bundle/server-coverage/test-report.json
    .artifacts/server-bundle/server-coverage/coverage-report.json
    ```
 
-8. 复制 docs site：
-
-   ```text
-   .artifacts/server-bundle/docs-site/
-   ```
-
-9. 准备并复制 renderer dist、icons、runtime config、固定 Node/npm/npx 和 Terminal Dev Runtime。
-10. 组装 `.artifacts/electron-app`。
+7. 准备并复制 renderer dist、icons、runtime config、固定 Node/npm/npx 和 Terminal Dev Runtime。
+8. 组装 `.artifacts/electron-app`。
 
 ## Backend Bundle 流程
 
@@ -410,7 +413,6 @@ server/build.js
   client-coverage/coverage-report.json
   server-coverage/test-report.json
   server-coverage/coverage-report.json
-  docs-site/
 ```
 
 `server.cjs` 由 esbuild 打包。`better-sqlite3`、`sqlite-vec` 和 `node-pty` 等 native 包不进入 bundle，而是复制到 `node_modules/`。
@@ -424,7 +426,7 @@ server/build.js
 - `bindings`
 - `file-uri-to-path`
 
-Windows x64 与 Darwin x64 均已有 staged runtime 证据；Darwin arm64 仍需独立 release/payload 验证，不能由 x64 结果代替。
+Windows x64、Darwin x64 与 Darwin arm64 均有历史 staged runtime 证据；每个候选版本仍需按目标架构独立验证，不能由其他架构结果代替。
 
 ## 测试报告入包规则
 
@@ -558,7 +560,7 @@ server/test-report/
 - 合并时同步处理重复字段、共享 metadata、scope 分区和可选裁剪策略。
 - 目标是减少磁盘重复拷贝、降低打包体积，并为后续前端按需加载打基础。
 
-在该债务落地前，不要把这批 `test-report.json / coverage-report.json` 视为普通脏产物删除。
+DSK-024：旧的 Git 跟踪报告已过期，移除版本控制中的生成快照。报告仍由现有生成器按实际源代码重新生成，release 仍按验证链路提供真实报告；没有报告时不得用历史数据冒充当前覆盖率。
 
 如果某次完整测试在失败退出前没有产出 coverage artifacts，脚本仍会生成一个 `coverage-report.json` 占位文件，并显式标记覆盖率明细当前不可用；这样开发页和 release 包至少还能稳定展示该次测试结果本体。
 
@@ -572,8 +574,8 @@ scripts/generate-dev-coverage.js
 
 规则如下：
 
-1. 默认优先复用已有的 `desktop/test-report` 和 `server/test-report`。
-2. 如果官方报告缺失，则自动补跑一次完整测试并生成它们。
+1. `pnpm dev` 自动识别 Windows/macOS，只同步已有的 `desktop/test-report` 和 `server/test-report`。
+2. 如果官方报告缺失，仅创建静态目录并明确提示；不运行全量测试，也不阻塞启动。
 3. 只把官方 JSON 同步到：
 
    ```text
@@ -584,10 +586,10 @@ scripts/generate-dev-coverage.js
 4. 日常单独执行 `vitest` 不会修改官方报告目录，除非显式运行：
 
    ```bash
-   node scripts/generate-dev-coverage.js --test
+   pnpm test:report
    ```
 
-5. `pnpm dev:electron:win` 启动前只会同步官方报告，因此开发页看到的是上一次完整测试留下的稳定轨迹。
+5. `pnpm test:report` 显式生成并同步真实完整报告；已启动的开发环境可以刷新页面读取新报告。没有报告时显示暂无报告，不使用伪造数据。正式打包和 Release Factory 的验证规则不变。
 
 ## Vitest 失败时的覆盖率策略
 
@@ -624,14 +626,14 @@ release/v<version>_<YYYYMMDD>_<HHMMSS>/electron/
 覆盖保留数量：
 
 ```bash
-RELEASE_KEEP_COUNT=5 pnpm package:electron:win
+RELEASE_KEEP_COUNT=5 pnpm build win
 ```
 
 PowerShell：
 
 ```powershell
 $env:RELEASE_KEEP_COUNT=5
-pnpm package:electron:win
+pnpm build win
 ```
 
 旧目录被 Windows 锁定时，清理应跳过该目录，不让 release 构建失败。
@@ -642,17 +644,16 @@ pnpm package:electron:win
 
 Electron 另有独立的 Intel 与 Apple Silicon macOS CI / GitHub Release 路径：
 
-- GitHub-hosted `macos-15-intel` runner 上执行 `node scripts/build-dist.js mac`；
+- GitHub-hosted `macos-15-intel` runner 上执行 `node scripts/build-dist.js mac`；`macos-15` arm64 runner 上执行 `node scripts/build-dist.js mac-arm64`；
 - server native module、bundled Node 26.13.1 与 staged runtime smoke 应分别按 `darwin-x64` 和 `darwin-arm64` 实际验收；Node 24 的历史验收不代表 Node 26 已验证通过；
 - `dev/test/prod` 保存短期 Actions DMG artifact；其中 `dev/test` 为降低重复 CI 成本跳过 release test-report 重生成，`prod` 保持完整打包但不写公共 R2；
 - `v*` tag 使用完整 Intel 与 Apple Silicon macOS 打包并把两个 DMG 追加到 GitHub Release；
 - Intel 与 Apple Silicon DMG 当前**未做 Developer ID 签名与公证**；仅正式 `v*` 发布可同步到各自的 R2 前缀；
-- 这条 Intel 兼容性 lane 不改变 canonical macOS 首发目标 `darwin-arm64`，不能替代后续 arm64 release/payload 证据。
-- Apple Silicon lane 使用 `macos-15` arm64 runner，产出独立的 `darwin-arm64` DMG 和 R2 前缀 `mira/macos-arm64/latest/`。
+- Intel 与 Apple Silicon 是独立原生构建目标，互不替代实际运行和安装验收证据。
 
 其余边界：
 
-- 根命令暴露 `package:electron:win`、`package:electron:mac` 与 `package:electron:mac-arm64`；CI 也可直接调用对应的 `build-dist.js` 参数；
+- 根命令 `pnpm build` 自动选择当前宿主平台及架构；显式 `pnpm build win`、`pnpm build mac`、`pnpm build mac-arm64` 与 CI 的 `build-dist.js` 参数等价；
 - `build-dist.js` 接受 `win/windows/mac/macos/mac-arm64/macos-arm64`，未知平台直接失败。
 
 ## 改造优先级

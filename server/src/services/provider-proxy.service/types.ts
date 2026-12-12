@@ -38,6 +38,7 @@ export interface ChatProviderAdapter {
   streamChat(input: {
     resolved: ProviderResolution;
     messages: NormalizedChatMessage[];
+    signal?: AbortSignal;
   }): AsyncIterable<string>;
 
   describeInvocation(input: {

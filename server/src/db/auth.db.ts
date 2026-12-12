@@ -1,7 +1,7 @@
 /**
  * 认证模块
  */
-import { createHash, randomBytes, scryptSync, timingSafeEqual } from "node:crypto";
+import { createHash, randomBytes, randomUUID, scryptSync, timingSafeEqual } from "node:crypto";
 import { FastifyReply, FastifyRequest, preHandlerHookHandler } from "fastify";
 import jwt from "jsonwebtoken";
 import { getSqlite, userRepository } from "@/db";
@@ -192,6 +192,15 @@ export const initializeAuthDatabase = (): void => {
       CREATE UNIQUE INDEX IF NOT EXISTS idx_users_username ON users(username)
     `);
 
+    // A browser profile belongs to an account instance, not a recyclable
+    // numeric user ID. A rebuilt database creates a new opaque identity.
+    sqlite.exec(`
+      CREATE TABLE IF NOT EXISTS browser_profile_identities (
+        user_id INTEGER PRIMARY KEY REFERENCES users(id) ON DELETE CASCADE,
+        profile_id TEXT NOT NULL UNIQUE
+      )
+    `);
+
     if (!hasUsers()) {
       for (const seed of getBootstrapUsers()) {
         userRepository.create({
@@ -301,17 +310,45 @@ const getJwtSecret = () => {
   return "uichat-rag-test-dev-secret";
 };
 
-export const createAccessToken = (user: AuthenticatedUser): string => {
+export const createAccessToken = (user: AuthenticatedUser, browserProfileId?: string): string => {
   return jwt.sign(
     {
       sub: String(user.id),
       username: user.username,
       role: user.role,
+      ...(browserProfileId ? { browserProfileId } : {}),
     },
     getJwtSecret(),
     { expiresIn: CONFIG.JWT_EXPIRES_IN },
   );
 };
+
+// Only password-authenticated local login issues browser-profile authority.
+export function createLocalLoginAccessToken(user: AuthenticatedUser): string {
+  const sqlite = getSqlite();
+  sqlite.prepare("INSERT INTO browser_profile_identities (user_id, profile_id) VALUES (?, ?) ON CONFLICT(user_id) DO NOTHING")
+    .run(user.id, randomUUID());
+  const identity = sqlite.prepare("SELECT profile_id FROM browser_profile_identities WHERE user_id = ?")
+    .get(user.id) as { profile_id: string };
+  return createAccessToken(user, identity.profile_id);
+}
+
+export function verifyLocalBrowserProfileToken(token: string): string | null {
+  let decoded: AccessTokenPayload & { browserProfileId?: string };
+  try {
+    decoded = jwt.verify(token, getJwtSecret()) as typeof decoded;
+  } catch {
+    return null;
+  }
+  const id = Number(decoded.sub);
+  if (!Number.isSafeInteger(id) || id <= 0 || typeof decoded.browserProfileId !== "string") return null;
+  const row = getSqlite().prepare(`
+    SELECT p.profile_id FROM browser_profile_identities p
+    JOIN users u ON u.id = p.user_id
+    WHERE u.id = ? AND u.is_active = 1 AND u.username = ? AND p.profile_id = ?
+  `).get(id, decoded.username, decoded.browserProfileId) as { profile_id: string } | undefined;
+  return row?.profile_id ?? null;
+}
 
 export const verifyAccessToken = (token: string): AuthenticatedUser | null => {
   try {

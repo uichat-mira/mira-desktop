@@ -14,6 +14,12 @@ const mockedApis = vi.hoisted(() => ({
   runtimeArchiveThreadMock: vi.fn(),
   runtimeDeleteThreadMock: vi.fn(),
   runtimeSetActiveThreadIdMock: vi.fn(),
+  runtimeSelectThreadMock: vi.fn(),
+  runtimeEnterWelcomeStateMock: vi.fn(),
+  activateExistingWorkbenchMock: vi.fn(),
+  activateFreshWelcomeWorkbenchMock: vi.fn(),
+  discardDeletedWorkbenchMock: vi.fn(),
+  workbenchRuntime: { id: "workbench-runtime" },
   resetDraftMock: vi.fn(),
   navigateMock: vi.fn(),
   desktopPlatform: "win32",
@@ -30,6 +36,7 @@ const mockSidebarState = {
     },
   ],
   activeThreadId: null,
+  runStatuses: {},
   threadListStatus: "ready",
   capabilities: {
     archiveThread: true,
@@ -43,8 +50,9 @@ vi.mock("react-router-dom", () => ({
 
 vi.mock("@/features/chat/core/runtime", () => ({
   useChatRuntime: () => ({
-    enterWelcomeState: vi.fn(),
-    selectThread: vi.fn(),
+    isThreadBusy: () => false,
+    enterWelcomeState: mockedApis.runtimeEnterWelcomeStateMock,
+    selectThread: mockedApis.runtimeSelectThreadMock,
     getState: () => ({ activeThreadId: mockSidebarState.activeThreadId }),
     archiveThread: mockedApis.runtimeArchiveThreadMock,
     deleteThread: mockedApis.runtimeDeleteThreadMock,
@@ -61,6 +69,19 @@ vi.mock("@/features/chat/core/runtime", () => ({
   }),
   useChatRuntimeSelector: (selector: (state: any) => any) =>
     selector(mockSidebarState),
+}));
+
+vi.mock("@/app/workbench/react", () => ({
+  useWorkbenchRuntime: () => mockedApis.workbenchRuntime,
+}));
+
+vi.mock("../core/workbenchScope", () => ({
+  activateExistingChatWorkbenchSession:
+    mockedApis.activateExistingWorkbenchMock,
+  activateFreshChatWorkbenchWelcomeSession:
+    mockedApis.activateFreshWelcomeWorkbenchMock,
+  discardDeletedChatWorkbenchSession:
+    mockedApis.discardDeletedWorkbenchMock,
 }));
 
 vi.mock("@/shared/api/thread", () => ({
@@ -99,6 +120,8 @@ vi.mock("@/shared/uchat/ui", () => ({
     sidebarEntries = [],
     workspaceGroups = [],
     onSidebarEntryClick,
+    onCreateThread,
+    onSelectThread,
     onCreateWorkspace,
     onDeleteWorkspace,
     onDeleteThread,
@@ -106,6 +129,8 @@ vi.mock("@/shared/uchat/ui", () => ({
     sidebarEntries?: Array<{ id: string; label: string }>;
     workspaceGroups?: Array<{ id: string; name: string }>;
     onSidebarEntryClick?: (entry: { id: string; label: string }) => void | Promise<void>;
+    onCreateThread?: () => void | Promise<void>;
+    onSelectThread?: (threadId: string) => void | Promise<void>;
     onCreateWorkspace?: () => void | Promise<void>;
     onDeleteWorkspace?: (workspaceId: string) => void | Promise<void>;
     onDeleteThread?: (threadId: string) => void | Promise<void>;
@@ -127,6 +152,12 @@ vi.mock("@/shared/uchat/ui", () => ({
           {entry.label}
         </button>
       ))}
+      <button type="button" onClick={() => void onCreateThread?.()}>
+        New Conversation
+      </button>
+      <button type="button" onClick={() => void onSelectThread?.("thread-1")}>
+        Select Thread
+      </button>
       <button type="button" onClick={() => void onCreateWorkspace?.()}>
         Create Workspace
       </button>
@@ -188,6 +219,12 @@ describe("UChatThreadListSidebar", () => {
     mockedApis.createChatWorkspaceMock.mockReset();
     mockedApis.listChatWorkspacesMock.mockReset();
     mockedApis.listChatWorkspacesMock.mockResolvedValue([]);
+    mockedApis.runtimeSelectThreadMock.mockReset();
+    mockedApis.runtimeEnterWelcomeStateMock.mockReset();
+    mockedApis.activateExistingWorkbenchMock.mockReset();
+    mockedApis.activateFreshWelcomeWorkbenchMock.mockReset();
+    mockedApis.discardDeletedWorkbenchMock.mockReset();
+    mockedApis.resetDraftMock.mockReset();
     mockedApis.navigateMock.mockReset();
     mockedApis.desktopPlatform = "win32";
   });
@@ -224,6 +261,49 @@ describe("UChatThreadListSidebar", () => {
       expect(screen.getByText("Project Alpha")).toBeInTheDocument();
     });
     expect(screen.queryByText("Mira BASE")).not.toBeInTheDocument();
+  });
+
+  it("switches Workbench session before hydrating an existing thread", async () => {
+    const user = userEvent.setup();
+
+    render(
+      <I18nextProvider i18n={i18n}>
+        <UChatThreadListSidebar />
+      </I18nextProvider>,
+    );
+
+    await user.click(screen.getByRole("button", { name: "Select Thread" }));
+
+    expect(mockedApis.activateExistingWorkbenchMock).toHaveBeenCalledWith(
+      mockedApis.workbenchRuntime,
+      "thread-1",
+    );
+    expect(mockedApis.runtimeSelectThreadMock).toHaveBeenCalledWith("thread-1");
+    expect(
+      mockedApis.activateExistingWorkbenchMock.mock.invocationCallOrder[0],
+    ).toBeLessThan(mockedApis.runtimeSelectThreadMock.mock.invocationCallOrder[0]);
+  });
+
+  it("starts a fresh welcome Workbench before entering a new conversation", async () => {
+    const user = userEvent.setup();
+
+    render(
+      <I18nextProvider i18n={i18n}>
+        <UChatThreadListSidebar />
+      </I18nextProvider>,
+    );
+
+    await user.click(screen.getByRole("button", { name: "New Conversation" }));
+
+    expect(mockedApis.activateFreshWelcomeWorkbenchMock).toHaveBeenCalledWith(
+      mockedApis.workbenchRuntime,
+    );
+    expect(mockedApis.runtimeEnterWelcomeStateMock).toHaveBeenCalledTimes(1);
+    expect(
+      mockedApis.activateFreshWelcomeWorkbenchMock.mock.invocationCallOrder[0],
+    ).toBeLessThan(
+      mockedApis.runtimeEnterWelcomeStateMock.mock.invocationCallOrder[0],
+    );
   });
 
   it("shows confirmation before deleting a thread", async () => {
@@ -270,6 +350,10 @@ describe("UChatThreadListSidebar", () => {
     await confirmConfig.onConfirm();
 
     expect(mockedApis.runtimeDeleteThreadMock).toHaveBeenCalledWith("thread-1");
+    expect(mockedApis.discardDeletedWorkbenchMock).toHaveBeenCalledWith(
+      mockedApis.workbenchRuntime,
+      "thread-1",
+    );
     expect(mockedApis.runtimeSetActiveThreadIdMock).toHaveBeenCalledWith(null);
     mockSidebarState.activeThreadId = null;
   });

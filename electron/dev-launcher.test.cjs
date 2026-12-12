@@ -7,7 +7,9 @@ const path = require("node:path");
 const {
   buildBackendEnv,
   buildElectronEnv,
+  developmentPreparationCommands,
   findAvailableTcpPort,
+  mergeNoProxy,
   resolveShellCommand,
   resolveBackendWorkspaceRoot,
   waitForReadySignal,
@@ -19,6 +21,19 @@ const {
 
 const createTempRoot = () =>
   fs.mkdtempSync(path.join(os.tmpdir(), "mira-electron-launcher-"));
+
+test("standard development prepares only the current platform without running full tests", () => {
+  assert.deepEqual(developmentPreparationCommands("win32"), [
+    "node scripts/generate-dev-coverage.js",
+    "pnpm --dir mira-clipper-ext dev",
+  ]);
+  assert.deepEqual(developmentPreparationCommands("darwin"), [
+    "node scripts/generate-dev-coverage.js",
+    "node scripts/prepare-electron-macos-dev.mjs",
+    "node scripts/prepare-node-pty-macos-dev.mjs",
+  ]);
+  assert.throws(() => developmentPreparationCommands("linux"), /not supported/);
+});
 
 test("POSIX child commands inherit the current PATH without a login shell", () => {
   assert.deepEqual(resolveShellCommand("pnpm dev", "darwin"), {
@@ -35,6 +50,23 @@ test("Windows child commands keep the existing cmd invocation", () => {
       args: ["/d", "/s", "/c", "pnpm dev"],
     },
   );
+});
+
+test("mergeNoProxy preserves user bypasses and always includes local loopback hosts", () => {
+  const env = mergeNoProxy({
+    HTTP_PROXY: "http://127.0.0.1:1080",
+    NODE_USE_ENV_PROXY: "1",
+    NO_PROXY: "example.com,localhost",
+    no_proxy: "internal.test",
+  });
+
+  assert.equal(env.HTTP_PROXY, "http://127.0.0.1:1080");
+  assert.equal(env.NODE_USE_ENV_PROXY, "1");
+  assert.equal(
+    env.NO_PROXY,
+    "example.com,localhost,internal.test,127.0.0.1,::1",
+  );
+  assert.equal(env.no_proxy, env.NO_PROXY);
 });
 
 test("buildBackendEnv creates and exports the owned default workspace", (t) => {

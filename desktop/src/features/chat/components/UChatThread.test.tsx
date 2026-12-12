@@ -6,6 +6,14 @@ import { afterAll, beforeAll, beforeEach, describe, test, vi } from "vitest";
 import "@/shared/i18n";
 import i18n from "@/shared/i18n";
 import UChatThread from "./UChatThread";
+import userEvent from "@testing-library/user-event";
+import { WorkbenchApplicationStateProvider } from "@/app/workbench/react";
+
+// Match the real application-owned Workbench context. Keep the existing
+// chat mocks and assertions; do not stub the WindowToggle or runtime.
+function WorkbenchFixture({ children }: { children: React.ReactNode }) {
+  return <WorkbenchApplicationStateProvider sessionKey={1}>{children}</WorkbenchApplicationStateProvider>;
+}
 
 const sendMock = vi.fn();
 const updateThreadRuntimeMock = vi.fn();
@@ -13,6 +21,10 @@ const refreshThreadMock = vi.fn();
 const setComposerTextMock = vi.fn();
 const setDraftWorkspaceIdMock = vi.fn();
 const setDraftAgentEnabledMock = vi.fn();
+const setDraftStrengthMock = vi.fn();
+const setDraftApprovalMock = vi.fn();
+const strengthSettingsMock=vi.hoisted(()=>vi.fn());
+vi.mock("@/shared/api/agentExecution",async importOriginal=>({...(await importOriginal<typeof import("@/shared/api/agentExecution")>()),getAgentExecutionSettings:strengthSettingsMock,getAgentApprovalSettings:vi.fn().mockResolvedValue({threshold:"off"})}));
 const messageErrorMock = vi.hoisted(() => vi.fn());
 const draftWorkspaceState = vi.hoisted(() => ({
   value: "workspace-1" as string | null,
@@ -23,8 +35,7 @@ const draftAgentEnabledState = vi.hoisted(() => ({
 const runtimeSelectorState = vi.hoisted(() => ({
   activeThreadId: null as string | null,
   threads: [] as any[],
-  runStatus: { type: "idle" } as { type: "idle" | "running" },
-  activeRunThreadId: null as string | null,
+  runStatuses: {} as Record<string, { type: "idle" | "running" }>,
 }));
 
 vi.mock("@/app/providers/ThemeProvider", () => ({
@@ -50,11 +61,6 @@ vi.mock("@/app/providers/RoleModelConfigProvider", () => ({
   }),
 }));
 
-vi.mock("@/features/chat/core/knowledgeBaseState", () => ({
-  useChatKnowledgeBaseState: () => ({
-    knowledgeBases: [],
-  }),
-}));
 
 vi.mock("@/features/chat/core/runtime", () => ({
   useChatRuntime: () => ({
@@ -74,8 +80,7 @@ vi.mock("@/features/chat/core/runtime", () => ({
       activeThreadId: runtimeSelectorState.activeThreadId,
       threads: runtimeSelectorState.threads,
       composer: { text: composerTextState.value, attachments: [] },
-      runStatus: runtimeSelectorState.runStatus,
-      activeRunThreadId: runtimeSelectorState.activeRunThreadId,
+      runStatuses: runtimeSelectorState.runStatuses,
       threadStatus: "ready",
       capabilities: { composerActions: [], messagePresentation: {} },
     }),
@@ -83,6 +88,10 @@ vi.mock("@/features/chat/core/runtime", () => ({
     draftKnowledgeBaseId: null,
     draftRoleId: null,
     draftAgentEnabled: draftAgentEnabledState.value,
+    draftAgentExecutionStrength: null,
+    draftToolApprovalThreshold: null,
+    setDraftToolApprovalThreshold: setDraftApprovalMock,
+    setDraftAgentExecutionStrength: setDraftStrengthMock,
     draftWorkspaceId: draftWorkspaceState.value,
     setDraftKnowledgeBaseId: vi.fn(),
     setDraftRoleId: vi.fn(),
@@ -93,14 +102,12 @@ vi.mock("@/features/chat/core/runtime", () => ({
 
 vi.mock("@/features/chat/core/composerPolicy", () => ({
   useUChatComposerState: ({
-    hasRunningTask,
     isCurrentThreadRunning,
   }: {
-    hasRunningTask: boolean;
     isCurrentThreadRunning: boolean;
   }) => ({
     isComposerDisabled: isCurrentThreadRunning,
-    isSendDisabled: hasRunningTask,
+    isSendDisabled: isCurrentThreadRunning,
     placeholder: isCurrentThreadRunning
       ? "Thinking..."
       : "Type a question and press Enter...",
@@ -178,13 +185,15 @@ describe("UChatThread", () => {
     setComposerTextMock.mockReset();
     setDraftWorkspaceIdMock.mockReset();
     setDraftAgentEnabledMock.mockReset();
+    setDraftStrengthMock.mockReset();
+    setDraftApprovalMock.mockReset();
+    strengthSettingsMock.mockReset().mockResolvedValue({strength:"medium"});
     messageErrorMock.mockReset();
     draftWorkspaceState.value = "workspace-1";
     draftAgentEnabledState.value = true;
     runtimeSelectorState.activeThreadId = null;
     runtimeSelectorState.threads = [];
-    runtimeSelectorState.runStatus = { type: "idle" };
-    runtimeSelectorState.activeRunThreadId = null;
+    runtimeSelectorState.runStatuses = {};
     composerTextState.value = "hello";
   });
 
@@ -192,7 +201,7 @@ describe("UChatThread", () => {
     draftWorkspaceState.value = null;
 
     await act(async () => {
-      render(<UChatThread />);
+      render(<UChatThread />, { wrapper: WorkbenchFixture });
     });
 
     fireEvent.click(screen.getByRole("button", { name: i18n.t("chat.thread.actions.send") }));
@@ -203,11 +212,102 @@ describe("UChatThread", () => {
     assert.deepEqual(sendMock.mock.calls[0]?.[0], { agentEnabled: true });
   });
 
+  test("welcome strength selection only changes draft, and follows actual account default", async () => {
+    const user = userEvent.setup();
+    await act(async () => {render(<UChatThread />, {wrapper:WorkbenchFixture});});
+    const trigger=screen.getByRole("button",{name:"Execution strength"});
+    await waitFor(()=>assert.match(trigger.textContent??"",/Medium/));
+    assert.match(trigger.textContent??"",/gpt-test/);
+    const send=screen.getByRole("button",{name:i18n.t("chat.thread.actions.send")});
+    assert.equal(trigger.parentElement,send.parentElement);
+
+    await user.click(trigger);
+    const submenu = await screen.findByRole("menuitem",{name:/^Execution strength ·/});
+    submenu.focus();
+    await user.keyboard("{ArrowRight}");
+    const high = await screen.findByRole("menuitem",{name:"High"});
+    high.focus();
+    await user.keyboard("{Enter}");
+    assert.deepEqual(setDraftStrengthMock.mock.calls, [["high"]]);
+    assert.equal(updateThreadRuntimeMock.mock.calls.length,0);
+    strengthSettingsMock.mockResolvedValue({strength:"low"});
+    await act(async()=>window.dispatchEvent(new Event("mira:agent-execution-settings-updated")));
+    await waitFor(()=>assert.match(trigger.textContent??"",/Low/));
+  });
+  test("welcome approval selection changes only the welcome draft", async()=>{
+    const user=userEvent.setup();
+    await act(async()=>{render(<UChatThread/>,{wrapper:WorkbenchFixture});});
+    await user.click(screen.getByRole("button",{name:"Execution strength"}));
+    const submenu=await screen.findByRole("menuitem",{name:"Auto-approval · Off"});
+    submenu.focus(); await user.keyboard("{ArrowRight}");
+    const high=await screen.findByRole("menuitem",{name:"High risk"});
+    high.focus(); await user.keyboard("{Enter}");
+    assert.deepEqual(setDraftApprovalMock.mock.calls,[["high"]]);
+    assert.equal(updateThreadRuntimeMock.mock.calls.length,0);
+  });
+  test("thread approval override writes only the selected thread and gates send during save",async()=>{
+    runtimeSelectorState.activeThreadId="approval-thread";
+    runtimeSelectorState.threads=[{id:"approval-thread",title:"Approval",createdAt:"2026-01-01",updatedAt:"2026-01-01",metadata:{agentEnabled:true,agentExecutionStrength:"low",toolApprovalThreshold:"off"},messages:[]}];
+    let finish!:()=>void;
+    updateThreadRuntimeMock.mockImplementation(()=>new Promise<void>(resolve=>{finish=resolve;}));
+    const user=userEvent.setup();
+    await act(async()=>{render(<UChatThread/>,{wrapper:WorkbenchFixture});});
+    await user.click(screen.getByRole("button",{name:"Execution strength"}));
+    const submenu=await screen.findByRole("menuitem",{name:"Auto-approval · Off"});
+    submenu.focus(); await user.keyboard("{ArrowRight}");
+    const medium=await screen.findByRole("menuitem",{name:"Medium risk"});
+    medium.focus(); await user.keyboard("{Enter}");
+    assert.deepEqual(updateThreadRuntimeMock.mock.calls[0],["approval-thread",{metadata:{toolApprovalThreshold:"medium"}}]);
+    const send=screen.getByRole("button",{name:i18n.t("chat.thread.actions.send")});
+    assert.equal(send.hasAttribute("disabled"),true);
+    await act(async()=>finish());
+  });
+  test("existing thread saves strength delta and gates send until save settles",async()=>{
+    runtimeSelectorState.activeThreadId="strength-thread";
+    runtimeSelectorState.threads=[{id:"strength-thread",title:"Strength",workspaceId:null,createdAt:"2026-01-01",updatedAt:"2026-01-01",metadata:{agentEnabled:true,agentExecutionStrength:"low",roleId:"old-role"},messages:[]}];
+    let finish!:()=>void;
+    updateThreadRuntimeMock.mockImplementation(()=>new Promise<void>(resolve=>{finish=resolve;}));
+    const user=userEvent.setup();
+    await act(async()=>{render(<UChatThread/>,{wrapper:WorkbenchFixture});});
+    const trigger=screen.getByRole("button",{name:"Execution strength"});
+    assert.match(trigger.textContent??"",/Low/);
+    await user.click(trigger);
+    const submenu = await screen.findByRole("menuitem",{name:/^Execution strength ·/});
+    submenu.focus();
+    await user.keyboard("{ArrowRight}");
+    const high = await screen.findByRole("menuitem",{name:"High"});
+    high.focus();
+    await user.keyboard("{Enter}");
+    assert.deepEqual(updateThreadRuntimeMock.mock.calls[0],["strength-thread",{metadata:{agentExecutionStrength:"high"}}]);
+    assert.equal(trigger.hasAttribute("disabled"),true);
+    const send=screen.getByRole("button",{name:i18n.t("chat.thread.actions.send")});
+    assert.equal(send.hasAttribute("disabled"),true);
+    fireEvent.click(send);assert.equal(sendMock.mock.calls.length,0);
+    await act(async()=>finish());
+    await waitFor(()=>assert.equal(trigger.hasAttribute("disabled"),false));
+  });
+  test("failed thread strength save reports error, retains the saved value",async()=>{
+    runtimeSelectorState.activeThreadId="strength-thread";
+    runtimeSelectorState.threads=[{id:"strength-thread",title:"Strength",workspaceId:null,createdAt:"2026-01-01",updatedAt:"2026-01-01",metadata:{agentEnabled:true,agentExecutionStrength:"low"},messages:[]}];
+    updateThreadRuntimeMock.mockRejectedValue(Error("Save denied"));
+    const user=userEvent.setup();
+    await act(async()=>{render(<UChatThread/>,{wrapper:WorkbenchFixture});});
+    const trigger=screen.getByRole("button",{name:"Execution strength"});
+    await user.click(trigger);
+    const submenu = await screen.findByRole("menuitem",{name:/^Execution strength ·/});
+    submenu.focus();
+    await user.keyboard("{ArrowRight}");
+    const high = await screen.findByRole("menuitem",{name:"High"});
+    high.focus();
+    await user.keyboard("{Enter}");
+    await waitFor(()=>assert.deepEqual(messageErrorMock.mock.calls,[["Save denied"]]));
+    assert.match(trigger.textContent??"",/Low/);
+  });
   test("restores applied Skill mentions before Agent submission", async () => {
     composerTextState.value = "请使用 @(xlsx) 分析";
 
     await act(async () => {
-      render(<UChatThread />);
+      render(<UChatThread />, { wrapper: WorkbenchFixture });
     });
     fireEvent.click(screen.getByRole("button", { name: i18n.t("chat.thread.actions.send") }));
 
@@ -221,7 +321,7 @@ describe("UChatThread", () => {
     draftAgentEnabledState.value = false;
 
     await act(async () => {
-      render(<UChatThread />);
+      render(<UChatThread />, { wrapper: WorkbenchFixture });
     });
 
     const button = screen.getByRole("button", { name: "Return to Agent" });
@@ -239,7 +339,7 @@ describe("UChatThread", () => {
     draftAgentEnabledState.value = false;
 
     await act(async () => {
-      render(<UChatThread />);
+      render(<UChatThread />, { wrapper: WorkbenchFixture });
     });
 
     const button = screen.getByRole("button", { name: "Return to Agent" });
@@ -255,7 +355,7 @@ describe("UChatThread", () => {
     draftAgentEnabledState.value = false;
 
     await act(async () => {
-      render(<UChatThread />);
+      render(<UChatThread />, { wrapper: WorkbenchFixture });
     });
 
     const button = screen.getByRole("button", { name: i18n.t("chat.thread.actions.send") });
@@ -270,8 +370,7 @@ describe("UChatThread", () => {
 
   test("thread agent enabled plus running status passes agent running state to view", async () => {
     runtimeSelectorState.activeThreadId = "thread-1";
-    runtimeSelectorState.runStatus = { type: "running" };
-    runtimeSelectorState.activeRunThreadId = "thread-1";
+    runtimeSelectorState.runStatuses = { "thread-1": { type: "running" } };
     runtimeSelectorState.threads = [
       {
         id: "thread-1",
@@ -298,7 +397,7 @@ describe("UChatThread", () => {
     ];
 
     await act(async () => {
-      render(<UChatThread />);
+      render(<UChatThread />, { wrapper: WorkbenchFixture });
     });
 
     assert.ok(screen.getByText(i18n.t("chat.thread.agent.running")));
@@ -343,7 +442,7 @@ describe("UChatThread", () => {
     ];
 
     await act(async () => {
-      render(<UChatThread />);
+      render(<UChatThread />, { wrapper: WorkbenchFixture });
     });
 
     assert.ok(
@@ -353,10 +452,9 @@ describe("UChatThread", () => {
     );
   });
 
-  test("keeps another thread editable while a different thread is running", async () => {
+  test("allows another thread to send while a different thread is running", async () => {
     runtimeSelectorState.activeThreadId = "thread-2";
-    runtimeSelectorState.runStatus = { type: "running" };
-    runtimeSelectorState.activeRunThreadId = "thread-1";
+    runtimeSelectorState.runStatuses = { "thread-1": { type: "running" } };
     runtimeSelectorState.threads = [
       {
         id: "thread-2",
@@ -370,19 +468,19 @@ describe("UChatThread", () => {
     ];
 
     await act(async () => {
-      render(<UChatThread />);
+      render(<UChatThread />, { wrapper: WorkbenchFixture });
     });
 
     const editor = screen.getByRole("textbox");
     assert.equal(editor.hasAttribute("disabled"), false);
     fireEvent.change(editor, { target: { value: "thread two draft" } });
     assert.deepEqual(setComposerTextMock.mock.calls.at(-1), ["thread two draft"]);
-    fireEvent.keyDown(editor, { key: "Enter", ctrlKey: true });
-    assert.equal(sendMock.mock.calls.length, 0);
     const sendButton = screen.getByRole("button", {
       name: i18n.t("chat.thread.actions.send"),
     });
-    assert.equal(sendButton.hasAttribute("disabled"), true);
+    assert.equal(sendButton.hasAttribute("disabled"), false);
+    fireEvent.click(sendButton);
+    await waitFor(() => assert.equal(sendMock.mock.calls.length, 1));
     assert.equal(
       screen.queryByRole("button", { name: i18n.t("chat.thread.composer.cancelGeneration") }),
       null,

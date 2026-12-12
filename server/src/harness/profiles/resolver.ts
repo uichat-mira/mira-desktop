@@ -1,4 +1,4 @@
-import type { ToolDefinition } from "../../mcp/core/definitions.js";
+import type { ToolDefinition } from "../../tools/core/definitions.js";
 import type { HarnessCapabilityProfile } from "./types.js";
 
 const INTERNAL_PROFILE_BLUEPRINTS: Array<{
@@ -10,7 +10,6 @@ const INTERNAL_PROFILE_BLUEPRINTS: Array<{
   preferredToolId?: string;
   core?: boolean;
   supportingToolIds: string[];
-  disclosureToolIds?: string[];
   aliases?: string[];
   actionProfileId?: string;
   actionProfileTitle?: string;
@@ -21,29 +20,11 @@ const INTERNAL_PROFILE_BLUEPRINTS: Array<{
     id: "workspace_lookup",
     title: "Workspace Lookup",
     description:
-      "Inspect workspace paths and contents when local file context is relevant to the current task.",
+      "Inspect workspace paths, file contents, symbols, references, architecture and cross-file relationships using targeted file discovery and reads.",
     domain: "read",
     tags: ["workspace", "read", "list", "directory", "glob", "pattern", "lookup", "locate", "search", "grep", "symbol", "reference", "open"],
     core: true,
     supportingToolIds: ["glob", "grep", "list", "read"],
-  },
-  {
-    id: "codebase_understanding",
-    title: "Codebase Understanding",
-    description:
-      "Explore codebase architecture, affected areas, and cross-file relationships through the controlled CodeGraph wrapper.",
-    domain: "read",
-    tags: [
-      "codebase",
-      "architecture",
-      "dependency",
-      "impact",
-      "flow",
-      "codegraph",
-      "explore",
-    ],
-    preferredToolId: "codebase_explore",
-    supportingToolIds: ["codebase_explore"],
   },
   {
     id: "workspace_edit",
@@ -137,17 +118,22 @@ const INTERNAL_PROFILE_BLUEPRINTS: Array<{
       "browser_tabs_list",
       "browser_tab_select",
     ],
-    // Native Managed Browser ownership is complete above, but the initial
-    // disclosure stage stays empty: a grouped selection must not eagerly inject
-    // the whole Browser catalog. AGT-017 generic mid-run disclosure materializes
-    // the concrete Tool schema the Planner actually requests.
-    disclosureToolIds: [],
     workbench: {
-      label: "智控",
-      description: "Playwright / Managed Browser 浏览器自动化工具。",
+      label: "Playwright",
+      description: "使用系统 Chrome / Edge 的独立 Playwright 浏览器自动化工具。",
       order: 50,
       icon: "mouse-pointer",
     },
+  },
+  {
+    id: "chujie_native",
+    title: "Chujie Browser",
+    description: "Observe and operate native Chujie Browser tabs in the current local task, with DOM refs, screenshots, navigation, click, fill and scroll.",
+    domain: "browser_action",
+    tags: ["chujie", "browser", "current-page", "existing-tab", "snapshot", "screenshot", "navigate", "click", "fill", "scroll", "触界", "当前网页", "观察", "截图", "点击", "输入", "滚动"],
+    preferredToolId: "chujie_look",
+    supportingToolIds: ["chujie_look", "chujie_act"],
+    workbench: { label: "触界浏览器", description: "当前任务的内置浏览器观察与操作能力。", order: 55, icon: "globe" },
   },
   {
     id: "browser_attached",
@@ -181,42 +167,6 @@ const INTERNAL_PROFILE_BLUEPRINTS: Array<{
       order: 60,
       icon: "globe",
     },
-  },
-  {
-    id: "external_expert",
-    title: "External Expert",
-    description:
-      "Ask the user's connected external expert for a second opinion and return the advice as evidence for Mira.",
-    domain: "external_expert",
-    tags: [
-      "external-expert",
-      "expert-advice",
-      "consult",
-      "问策",
-      "专家",
-      "第二意见",
-      "咨询建议",
-    ],
-    preferredToolId: "ask_external_expert",
-    supportingToolIds: ["ask_external_expert"],
-  },
-  {
-    id: "news_research",
-    title: "News Research",
-    description: "Search the locally collected News Hub cache from configured news feeds and sources.",
-    domain: "web_search",
-    tags: ["news", "local-news", "news-hub", "feed", "rss", "headline", "资讯", "新闻", "订阅源"],
-    preferredToolId: "news_search",
-    supportingToolIds: ["news_search"],
-  },
-  {
-    id: "mail_reading",
-    title: "Mail Reading",
-    description: "Search and inspect the current user's locally cached mail.",
-    domain: "mail",
-    tags: ["mail", "email", "inbox", "邮件", "收件箱", "未读", "附件"],
-    preferredToolId: "mail_query",
-    supportingToolIds: ["mail_query"],
   },
   {
     id: "terminal_execution",
@@ -296,13 +246,6 @@ export const resolveHarnessCapabilityProfiles = (
       ...(blueprint.core ? { core: true } : {}),
       ...(blueprint.preferredToolId ? { preferredToolId: blueprint.preferredToolId } : {}),
       supportingToolIds: matchedToolIds,
-      ...(blueprint.disclosureToolIds
-        ? {
-            disclosureToolIds: blueprint.disclosureToolIds.filter((toolId) =>
-              matchedToolIds.includes(toolId),
-            ),
-          }
-        : {}),
       ...(blueprint.aliases ? { aliases: blueprint.aliases } : {}),
       ...(blueprint.workbench ? { workbench: blueprint.workbench } : {}),
       ...(blueprint.actionProfileId

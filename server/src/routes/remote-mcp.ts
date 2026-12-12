@@ -1,3 +1,4 @@
+import { toolRiskAnnotations } from "@/tools/core/definitions.js";
 import type { FastifyPluginAsync, FastifyReply, FastifyRequest } from "fastify";
 import { isAppError } from "@/utils/errors.js";
 import { forbidden } from "@/utils/route-errors.js";
@@ -211,20 +212,15 @@ const listToolsResult = (catalog: RemoteToolCatalog) => ({
     const definition = catalog.definitions.find(
       (candidate) => candidate.id === manifest.id,
     );
-    const sideEffect = definition?.capabilities.sideEffect ?? "none";
-    const annotations = {
-      readOnlyHint: sideEffect === "none",
-      destructiveHint:
-        sideEffect === "local-write" || sideEffect === "process",
-      idempotentHint: false,
-      openWorldHint: sideEffect === "network" || sideEffect === "process",
-    };
+    // Hints describe authored behavior, not Policy's execution sideEffect.
+    // Missing declarations stay absent so the consumer can report unknown.
+    const annotations = definition ? toolRiskAnnotations(definition) : undefined;
     return {
       name: manifest.name,
       title: definition?.title ?? manifest.id,
       description: manifest.description,
       inputSchema: manifest.parameters,
-      annotations,
+      ...(annotations ? { annotations } : {}),
     };
   }),
 });

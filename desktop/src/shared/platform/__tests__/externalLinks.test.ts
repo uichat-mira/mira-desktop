@@ -4,7 +4,7 @@ import { installDesktopExternalLinkHandler } from "../externalLinks";
 
 const resetRuntime = () => {
   delete (window as unknown as Record<string, unknown>).desktopRuntime;
-  delete (window as unknown as Record<string, unknown>).electronAPI;
+  delete (window as unknown as Record<string, unknown>).desktopShell;
   document.body.innerHTML = "";
 };
 
@@ -15,7 +15,7 @@ afterEach(() => {
 
 describe("installDesktopExternalLinkHandler", () => {
   it("Electron 中将 target=_blank 链接交给系统浏览器", async () => {
-    const invoke = vi.fn().mockResolvedValue(true);
+    const openExternal = vi.fn().mockResolvedValue(true);
     Object.assign(window, {
       desktopRuntime: {
         hostKind: "electron",
@@ -23,7 +23,7 @@ describe("installDesktopExternalLinkHandler", () => {
         isPackaged: false,
         backendUrl: "http://127.0.0.1:8788",
       },
-      electronAPI: { invoke },
+      desktopShell: { openExternal },
     });
 
     document.body.innerHTML = `
@@ -41,8 +41,7 @@ describe("installDesktopExternalLinkHandler", () => {
     await Promise.resolve();
 
     expect(event.defaultPrevented).toBe(true);
-    expect(invoke).toHaveBeenCalledWith(
-      "desktop:open-external",
+    expect(openExternal).toHaveBeenCalledWith(
       "https://github.com/login/device",
     );
 

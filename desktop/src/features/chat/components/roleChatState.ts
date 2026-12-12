@@ -1,4 +1,3 @@
-import type { KnowledgeBaseSummary } from "@/shared/api/knowledgeBase";
 import type { RoleSummary } from "@/shared/api/roles";
 import type { BuiltinAvatarOption } from "@/shared/avatars";
 import type { ChatThreadContextTag } from "@/shared/uchat/core";
@@ -76,11 +75,9 @@ export const upsertRoleSummary = (
 };
 
 export const buildThreadContextTags = ({
-  knowledgeBase,
   role,
   roleAvatarSrc,
 }: {
-  knowledgeBase: KnowledgeBaseSummary | null;
   role: RoleSummary | null;
   roleAvatarSrc: string | null;
 }): ChatThreadContextTag[] => {
@@ -94,16 +91,6 @@ export const buildThreadContextTags = ({
       tooltip: role.summary || role.name,
       removable: true,
       avatarSrc: roleAvatarSrc ?? undefined,
-    });
-  }
-
-  if (knowledgeBase) {
-    tags.push({
-      id: `knowledge-base:${knowledgeBase.id}`,
-      kind: "knowledge-base",
-      label: knowledgeBase.name,
-      tooltip: `${knowledgeBase.name} (${knowledgeBase.enabledDocumentCount} enabled documents)`,
-      removable: true,
     });
   }
 

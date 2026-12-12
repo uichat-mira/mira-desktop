@@ -30,6 +30,7 @@
     "@streamdown/math": "^1.0.2",
     "@streamdown/mermaid": "^1.0.2",
     "@tanstack/react-table": "^8.21.3",
+    "@ui-chat-mira/core": "workspace:^",
     "axios": "^1.17.0",
     "browser-image-compression": "^2.0.2",
     "i18next": "^26.3.1",
@@ -47,6 +48,7 @@
     "react-router-dom": "^7.17.0",
     "react-tooltip": "^6.0.7",
     "react-typewriter-plus": "^1.0.3",
+    "shiki": "3.23.0",
     "streamdown": "^2.5.0",
     "yaml": "^2.9.0",
     "zustand": "^5.0.14"

@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import fs from "node:fs";
-import { afterAll, test } from "vitest";
+import { afterAll, test, vi } from "vitest";
 import { toUserMessageMetadata } from "./rag-message-metadata.js";
 import {
   initializeAuthDatabase,
@@ -12,13 +12,10 @@ import { initializeThreadDatabase } from "@/db/thread.db";
 import { userRepository } from "@/db/repositories";
 import { threadService } from "@/services/thread.service.js";
 import {
-  generateThreadTitleFromMessages,
-  getFallbackThreadTitle,
-  getLatestUserTitleSeed,
   persistAssistantMessage,
   persistVisibleUserMessage,
-  shouldGenerateTitle,
 } from "./message-persistence.js";
+import { generateThreadTitleForTurn, generateThreadTitleFromMessages, getFallbackThreadTitle, getLatestUserTitleSeed, shouldGenerateTitle } from "@/services/thread-title.service.js";
 import { createTimestampedTestArtifactPath } from "@/test-support/artifacts.js";
 
 const testDbPath = createTimestampedTestArtifactPath(
@@ -343,10 +340,7 @@ test("shouldGenerateTitle and generateThreadTitleFromMessages clean and trim mod
   const title = await generateThreadTitleFromMessages({
     question: "问",
     answer: "答",
-    streamTaskChatText: async function* () {
-      yield '  "标题"  ';
-      yield "继续";
-    },
+    generateText: async () => '  "标题"  继续',
   });
 
   assert.equal(title, '标题"  继续');
@@ -389,4 +383,27 @@ test("getFallbackThreadTitle prefers the user's first sentence", () => {
     getFallbackThreadTitle("[图片: title-only.webp]"),
     "[图片: title-only.webp]",
   );
+});
+
+test("SMOKE-02 preserves a manual title written during the LLM request", async () => {
+  const { providerProxyService } = await import("@/services/provider-proxy.service/index.js");
+  const user = userRepository.create({ username: "title-race-" + Date.now(), passwordHash: "hash", role: "user", isActive: true });
+  const thread = threadService.createThread({ userId: user.id, title: "新对话" });
+  let resolveTitle!: (value: string) => void;
+  const model = vi.spyOn(providerProxyService, "generateTextForRole").mockImplementation(
+    async () => new Promise<string>(resolve => { resolveTitle = resolve; }),
+  );
+  try {
+    const pending = generateThreadTitleForTurn({ threadId: thread.id, userId: user.id, question: "问题", answer: "回答" });
+    assert.equal(model.mock.calls.length, 1);
+    assert.equal(model.mock.calls[0]?.[0], "llm");
+    threadService.updateThread(thread.id, user.id, { title: "手动命名" });
+    resolveTitle("自动命名");
+    await pending;
+    assert.equal(threadService.getThreadSummaryById(thread.id, user.id)?.title, "手动命名");
+    await generateThreadTitleForTurn({ threadId: thread.id, userId: user.id, question: "下一问", answer: "下一答" });
+    assert.equal(model.mock.calls.length, 1);
+  } finally {
+    model.mockRestore();
+  }
 });

@@ -68,8 +68,8 @@ test("PATCH /threads/:id returns 200 when unbinding knowledgeBaseId to null", as
   });
   const thread = threadService.createThread({
     userId: user.id,
-    knowledgeBaseId: knowledgeBase.id,
   });
+  (await import("@/db")).getSqlite().prepare("UPDATE threads SET knowledge_base_id=? WHERE id=?").run(knowledgeBase.id,thread.id);
 
   const response = await app.inject({
     method: "PATCH",
@@ -491,4 +491,22 @@ test("POST /threads/:id/context-summary generates and persists thread context su
   assert.equal(generateSpy.mock.calls.length, 1);
 
   await app.close();
+});
+
+test("G09-D upgrades an existing thread table and retains unrelated data",async()=>{
+  const {getSqlite}=await import("@/db");
+  const db=getSqlite();
+  const user=userRepository.create({username:"strength-migration-"+crypto.randomUUID(),passwordHash:"hash",role:"user",isActive:true});
+  const thread=threadService.createThread({userId:user.id,title:"Legacy thread"});
+  db.exec("ALTER TABLE threads DROP COLUMN agent_execution_strength");
+  db.exec("ALTER TABLE threads DROP COLUMN tool_approval_threshold");
+  initializeThreadDatabase();
+  const migrated=threadService.getThreadById(thread.id,user.id);
+  assert.equal(migrated?.title,"Legacy thread");assert.equal(migrated?.agentExecutionStrength,null);
+  assert.equal(migrated?.toolApprovalThreshold,null);
+  threadService.updateThread(thread.id,user.id,{agentExecutionStrength:"high",toolApprovalThreshold:"medium"});
+  initializeThreadDatabase();
+  assert.equal(threadService.getThreadById(thread.id,user.id)?.agentExecutionStrength,"high");
+  assert.equal(threadService.getThreadById(thread.id,user.id)?.toolApprovalThreshold,"medium");
+  assert.throws(()=>db.prepare("UPDATE threads SET agent_execution_strength=? WHERE id=?").run("invalid",thread.id),/CHECK/);
 });

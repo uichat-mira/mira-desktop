@@ -32,6 +32,7 @@ export type SkillManifest = {
   source?: string;
   category?: string;
   license?: string;
+  disableModelInvocation?: boolean;
   runtimeRequirements?: string[];
   /** Optional only for legacy in-memory fixtures; scanner output always sets it. */
   execution?: SkillExecutionManifest;

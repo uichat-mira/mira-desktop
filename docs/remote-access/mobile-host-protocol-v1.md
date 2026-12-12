@@ -147,6 +147,17 @@ Host 不持久化长期可解密凭证明文。撤销后下一次 HTTP 请求立
 
 ## 5. Scope
 
+DSK-029: Desktop 的 Mira ID 初次登录、Host 权限上限编辑与回显、Tailscale
+Direct 配对确认，共用 renderer-only 产品化授权选择。工具模式对应
+`tools:read/invoke/approve/control`；直连模式对应 `threads:read`、
+`messages:read/write`、`agent:read/approve/control`、`artifacts:read`。
+两组可独立选择，原子权限仍是唯一授权事实；模式名称不进入协议或凭证。
+明细默认折叠，已有部分组合准确标记为部分开放，不自动补齐。Cloud
+初次登录保持空选择，编辑使用最新 Host policy/revision，保留原 native
+扩权确认；Direct 保持实际申请项的子集及至少一项批准约束。权限是能力
+准入，不是执行审批；没有改动现有 Gateway/Harness 检查。
+
+
 当前 V1 定义以下 scope：
 
 | Scope | 能力 |

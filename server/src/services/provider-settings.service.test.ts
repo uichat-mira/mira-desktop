@@ -10,7 +10,7 @@ import {
   providerModelRepository,
 } from "@/db/repositories";
 import { modelConfigService } from "./model-config.service.js";
-import { buildDefaultParams } from "./model-config.defaults.js";
+import { buildDefaultParams, MANAGED_TASK_PARAMS, MANAGED_AGENT_TASK_PARAMS } from "./model-config.defaults.js";
 import { providerSettingsService } from "./provider-settings.service.js";
 import * as openAiCompatibleProvider from "./openai-compatible-provider.js";
 import { createTimestampedTestArtifactPath } from "@/test-support/artifacts.js";
@@ -171,7 +171,7 @@ test("initializeModelConfigDatabase upgrades legacy model-role tables and seeds 
     temperature: 0,
     topP: 1,
     topK: 20,
-    maxTokens: 12288,
+    maxTokens: 32768,
     frequencyPenalty: 0,
     presencePenalty: 0,
   });
@@ -531,4 +531,38 @@ test("google provider can save config and sync models through the provider insta
   ]);
 
   listSpy.mockRestore();
+});
+
+test("imported managed roles have the same effective binding before and after startup", () => {
+  const backup=providerSettingsService.exportModelSettings();
+  for(const type of ["task","agentTask"] as const){
+    const assignment=backup.assignments.find(a=>a.type===type)!;
+    assignment.params={...assignment.params,maxTokens:2048,temperature:0.7,contextWindow:128000};
+  }
+  providerSettingsService.importModelSettings(backup);
+  const read=(type:"task"|"agentTask")=>modelConfigRepository.findDefaultByType(type)!;
+  const task=read("task"),child=read("agentTask");
+  assert.deepEqual(JSON.parse(task.params),{...backup.assignments.find(a=>a.type==="task")!.params,...MANAGED_TASK_PARAMS});
+  assert.deepEqual(JSON.parse(child.params),{...backup.assignments.find(a=>a.type==="agentTask")!.params,...MANAGED_AGENT_TASK_PARAMS});
+  initializeModelConfigDatabase();
+  assert.equal(read("task").params,task.params);
+  assert.equal(read("agentTask").params,child.params);
+  assert.equal(read("agentTask").id,child.id);
+});
+
+
+test("generation defaults are 32K and explicit Main/Child output limits survive initialization and backup", () => {
+  for(const role of ["llm","agentTask"] as const){
+    assert.equal(buildDefaultParams(role).maxTokens,32768);
+    assert.equal(modelConfigService.getParamTemplates(role)[role].find(p=>p.key==="maxTokens")?.defaultValue,32768);
+    modelConfigService.updateDefaultConfig(role,{params:{maxTokens:4096}});
+  }
+  initializeModelConfigDatabase();
+  const backup=providerSettingsService.exportModelSettings();
+  providerSettingsService.importModelSettings(backup);
+  initializeModelConfigDatabase();
+  for(const role of ["llm","agentTask"] as const){
+    assert.equal(modelConfigService.getDefaultConfig(role)?.params.maxTokens,4096);
+    assert.equal(providerSettingsService.resetRoleModel(role).params.maxTokens,32768);
+  }
 });

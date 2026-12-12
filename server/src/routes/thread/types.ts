@@ -22,6 +22,8 @@ export interface ThreadMutationBody {
   roleId?: string | null;
   /** Whether built-in agent tools are enabled for this thread. */
   agentEnabled?: boolean | null;
+  agentExecutionStrength?: import("@/agent/request-budget/host-policy").AgentExecutionStrength | null;
+  toolApprovalThreshold?: import("@ui-chat-mira/core/tool-risk").ToolApprovalThreshold | null;
   /** Whether assistant TTS is enabled for this thread. */
   ttsEnabled?: boolean | null;
   /** Whether automatic role image generation is enabled for this thread. */
