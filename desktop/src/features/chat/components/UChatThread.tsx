@@ -60,10 +60,13 @@ import {
 
 import { AgentExecutionComposerContext, AgentExecutionComposerControl } from "./AgentExecutionComposerControl";
 import { isAgentExecutionStrength, type AgentExecutionStrength } from "@/shared/api/agentExecution";
+import { TrajectoryActivityAction, useTrajectoryNavigation } from "@/features/trajectory/navigation";
+import { messageBinding, sameBinding } from "@/features/trajectory/identity";
 import { WorkspaceReferenceLink } from "./WorkspaceReferenceLink";
 
 const desktopChatThreadSlots = {
   WorkspaceReferenceLink,
+  DurableActivityAction: TrajectoryActivityAction,
   ComposerTools: AgentExecutionComposerControl,
   MessageExtensions: DesktopChatMessageExtensions,
   HeaderCorner: WorkbenchWindowToggle,
@@ -81,6 +84,11 @@ export default function UChatThread() {
   const activeThread =
     threads.find((thread) => thread.id === activeThreadId) ?? null;
   const messages = activeThread?.messages ?? [];
+  const navigation = useTrajectoryNavigation();
+  const intent = navigation?.focus;
+  const owner = intent && messages.find(item => item.id === intent.assistantMessageId);
+  const binding = owner && messageBinding(owner);
+  const focus = intent && binding && sameBinding(intent,binding) ? intent : undefined;
   const isRunning = currentThreadRunStatus.type === "running";
   const latestAssistantMessage =
     [...messages].reverse().find((message) => message.role === "assistant") ?? null;
@@ -523,6 +531,7 @@ export default function UChatThread() {
       >
         <UChatThreadView
           activeThreadId={activeThreadId}
+          focus={focus}
           title={
             activeThread?.title ||
             (messages.length === 0
