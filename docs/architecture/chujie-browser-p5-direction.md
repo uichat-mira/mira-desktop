@@ -196,3 +196,10 @@ Codex Desktop 已安装版本 26.1204.51411，@oai/browser-desktop 0.1.1；其�
 - 真实 Google News：第一次模型回合完成后未通过测试的快照取证断言（No real Google News snapshot reached model），未留存足够细节判定是工具表现还是模型选择；不算通过。第二次增加回执日志（未改变生产代码）通过，27.67s、5 committed responses、17,467 tokens，run 878de5e9-e95f-4afa-8e5e-e6cad3bb8e2a completed。模型实际工具发现、tabs、navigate、snapshot，只有一次被批准的导航，不重放，不点击外链；原生 View 最终 hostname 为 news.google.com。返回文本与实收 AX 快照有 4 项长度不少于 40 字符的逐字匹配，满足测试 >=3 条的断言；不能从该断言推导所有来源、新闻事实或 full-load 声称均已独立验证。
 - 结论：现有证据证明 Main/Child 能在真实模型节奏下操作隐藏 native 浏览器，并完成登录链接及真实公开网页任务；不将毫秒级 fixture 的故障扩大为已证实真实模型故障，不擅自改变原生输入时序/接管/审批/恢复机制。原始快速点击间歇性失败仍记录；真实模型重复可靠性、视觉模型截图理解、前台物理输入、Windows 实机、实际包装仍未完成验收。当前仅为 C04 证据，不代表最终产品验收或合并许可。
 - 日志：.test-artifact/chujie-audit/c04-real-{durable,login,news,news-diagnostic}.log；登录及第三方网页测试的隔离 runner 副本位于同一忽略目录，未提交测试密钥、临时数据库或生产代码改动。
+
+### C04 交付验收判断（2026-12-12，候选 106b84fb，生产代码同 e3516f1a）
+
+- 维护者明确授权验收，本判断为实施方自验收，非独立评审。核心产品能力通过，完整验收有条件通过，尚不满足无条件结项或发布门槛。旧自研 browser-interact.cjs 已物理退役；真实 Main/Child 观察、输入、点击、登录与 Google News 任务有上节证据；原生截图和后台不抢焦点、隔离拒绝有 T3 证据。
+- Mac 前台原生输入隔离、跨 frame、遮挡/密码拒绝、人机交接：当前候选带 AppKit addon 的 --native-interact-only 退出 0；全量 Electron smoke 再次通过原生观察、原生输入与交接、presentation、Harness 观察/截图、Profile seed/verify、Harness interact（含 popup 回执），最终 login-seed 仍因 Login link did not complete navigation 退出 1。日志 c04-accept-native-interact.log、c04-accept-full.log。不能宣称全量绿，也不能断定快速点击失败仅是测试问题。
+- 保留风险：毫秒级后台点击存在间歇性失败，真实模型登录已验证单次成功但重复可靠性不足；动作进行中接管的 uncertain 可能阻断当前 Run；真实视觉模型理解截图、Windows 实机及实际包装仍未验收。未获授权豁免这些条件。不为追求测试绿灯改变产品架构、审批/恢复机制或弱化断言。
+- 验收候选与此前 pnpm check 通过的生产代码完全相同（e3516f1a..106b84fb 仅文档）。此次只记录验收判断，不关闭 Issue、不合并 dev、不发布；未决风险保留在原合同，不把核心可用等同于完整稳定性证明。
