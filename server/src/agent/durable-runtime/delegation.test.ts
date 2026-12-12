@@ -8,6 +8,12 @@ import { getToolImplementation } from "@/harness/registry";
 import { createPublicMessageProjection, parseDurablePublicFrame, publicMessageParts, reducePublicFrame } from "@ui-chat-mira/core/durable-events";
 import { assistantDurablePublicChunk } from "@/services/chat-stream-events";
 import fs from "node:fs";
+import { createHash } from "node:crypto";
+import { execFileSync } from "node:child_process";
+import { Harness, createRegistry, ReadOnlySession, AssistantEntry, UsageDoc, type Cursor } from "@earendil-works/pi-durable";
+import { openNodeSqliteStorage } from "@earendil-works/pi-durable/storage/sqlite/node";
+import { BACKGROUND_CONTEXT as trajectoryContext } from "@earendil-works/chord/context";
+import { nativeRunAccounting } from "./accounting";
 import path from "node:path";
 import { beforeEach, afterEach, test, expect, vi } from "vitest";
 import { providerProxyService } from "@/services/provider-proxy.service/index.js";
@@ -107,7 +113,7 @@ async function fixture(view:AgentToolExposureState, parentResponses:Responses, c
   const open=(approval?:"start"|"resume")=>openPreparedDurableMain({runId:owner.id,runControlLeaseId:lease.leaseId,userId:1,threadId:thread.id,goal,messages,workspaceRoot:root},
     {storageRoot,maxTurns:requestBudget?null:8,requestBudget,child:true,approval,skills:skillQuery!==undefined,onPublicEvent},{models,model,sourceModel,childModel},async ()=>(prepareCount++,{toolExposure:view}));
   const handle=await open(approval);
-  return {handle,open,owner,lease,models,model,storageRoot,prepareCount:()=>prepareCount};
+  return {handle,open,owner,lease,models,model,storageRoot,prepareCount:()=>prepareCount,modelCalls:()=>main.state.callCount+child.state.callCount};
 }
 async function run(view:AgentToolExposureState,parentResponses:Responses,childResponses:Responses,cancelWhen?:Promise<void>) {
   const f=await fixture(view,parentResponses,childResponses);
@@ -1533,3 +1539,115 @@ test("G09-C Main exhaustion preserves committed workspace links, no report-phase
     }
   }
 },20000);
+
+// DSK-041: official SQLite storage + readOnly Harness on the original
+// isolated fixture DB, after the native driver has closed.
+test("trajectory: committed Main/Child inputs, receipts and usage survive a read-only Harness on the original fixture", async () => {
+  const spy = vi.spyOn(readTool, "execute");
+  const f = await fixture(exposure(["read"],["read"]), [
+    turn(call("main-ok","read",{path:"note.txt"})),
+    turn(call("main-fail","read",{path:"missing.txt"})),
+    turn(call("main-delegate","delegate_task",task)),
+    fauxAssistantMessage("Finished.")
+  ], [turn(call("child-ok","read",{path:"note.txt"})),fauxAssistantMessage(marker)]);
+  try {
+    const result = await f.handle.wait();
+    expect(result.status).toBe("answered");
+    expect(f.modelCalls()).toBe(6);
+    expect(spy).toHaveBeenCalledTimes(3);
+    await f.handle.close();
+    const file = path.join(f.storageRoot,createHash("sha256").update(JSON.stringify([1,f.owner.id])).digest("hex")+".sqlite");
+    const hash = () => createHash("sha256").update(fs.readFileSync(file)).digest("hex");
+    const before = hash();
+    const fileNamesBefore=fs.readdirSync(f.storageRoot).sort();
+    const ctx = trajectoryContext;
+    const h = await Harness.open(await openNodeSqliteStorage(file), {models:f.models, registry:createRegistry(), readOnly:true},ctx);
+    try {
+      expect(h.wake()).toEqual({active:false});
+      expect(()=>h.resume()).toThrow(ReadOnlySession);
+      const main = await h.conversation(f.handle.conversationId,ctx);
+      expect(main).toBeDefined();
+      await expect(main!.submit({type:"input",content:"must not run"},ctx)).rejects.toThrow(ReadOnlySession);
+      await expect(h.commit(tx=>tx.appendEntry(main!.id,{kind:"test.forbidden"}),ctx)).rejects.toThrow(ReadOnlySession);
+      const scanStarted=performance.now();
+      const all = await h.commit(async tx=>{
+        const conversations = (await tx.scanConversations({},10)).items;
+        const entries = [];
+        const tasks = [];
+        let pages = 0;
+        for (const c of conversations) {
+          let cursor:Cursor|undefined;
+          do {
+            const page = await tx.scanEntries({conversationId:c.id,order:"ascending"},2,cursor);
+            entries.push(...page.items);
+            pages++;
+            cursor=page.next;
+          } while(cursor!==undefined);
+        }
+        let cursor:Cursor|undefined;
+        do {
+          const page=await tx.scanTasks({},2,cursor);
+          tasks.push(...page.items);
+          cursor=page.next;
+        } while(cursor!==undefined);
+        return {conversations,entries,tasks,pages};
+      },ctx);
+      expect(all.conversations).toHaveLength(2);
+      expect(all.conversations.find(c=>c.owner)?.owner?.conversationId).toBe(main!.id);
+      expect(all.pages).toBeGreaterThan(2);
+      const scanMs=performance.now()-scanStarted;
+      expect(new Set(all.tasks.map(t=>t.id)).size).toBe(all.tasks.length);
+      const tools=all.tasks.filter(t=>t.kind==="pi.tool");
+      expect(tools.length).toBe(4);
+      expect(tools.every(t=>t.state.status==="terminal" && typeof t.startedAt==="number" && typeof t.endedAt==="number" && t.endedAt>=t.startedAt)).toBe(true);
+      const child=all.conversations.find(c=>c.owner)!;
+      expect(tools.some(t=>t.id===child.owner?.taskId && t.conversationId===main!.id)).toBe(true);
+      expect(new Set(all.entries.map(e=>e.id)).size).toBe(all.entries.length);
+      const assistantCalls=all.entries.filter(AssistantEntry.is).flatMap(e=>(e.model??[]).flatMap(m=>m.role==="assistant"?m.content.filter(c=>c.type==="toolCall"):[]));
+      expect(assistantCalls).toEqual(expect.arrayContaining([
+        expect.objectContaining({id:"main-ok",name:"read",arguments:{path:"note.txt"}}),
+        expect.objectContaining({id:"main-fail",name:"read",arguments:{path:"missing.txt"}}),
+        expect.objectContaining({id:"child-ok",name:"read",arguments:{path:"note.txt"}})
+      ]));
+      const receipts=all.entries.filter(ToolResultEntry.is).flatMap(e=>(e.model??[]).filter(m=>m.role==="toolResult"));
+      expect(receipts.find(m=>m.toolCallId==="main-ok")?.isError).toBe(false);
+      expect(receipts.find(m=>m.toolCallId==="main-fail")?.isError).toBe(true);
+      expect(receipts.find(m=>m.toolCallId==="child-ok")?.isError).toBe(false);
+      expect(JSON.stringify(receipts.find(m=>m.toolCallId==="main-ok")?.content)).toContain(marker);
+      expect(await nativeRunAccounting(h,ctx)).toEqual(result.accounting);
+      for(const c of all.conversations) expect(await h.snapshot(UsageDoc,c.id,ctx)).toBeDefined();
+      console.log("DSK-041 history fixture",{conversations:all.conversations.length,entries:all.entries.length,pages:all.pages,tasks:all.tasks.length,scanMs,modelCalls:f.modelCalls(),toolCalls:spy.mock.calls.length,committedResponses:result.accounting.committedResponses});
+    } finally { await h.close(ctx); }
+    // Independent process reads the same original fixture file with no
+    // registered provider or task extensions.
+    const probe=execFileSync(process.execPath,["--input-type=module","-e",`
+      import { Harness,createRegistry,ToolResultEntry } from "@earendil-works/pi-durable";
+      import { openNodeSqliteStorage } from "@earendil-works/pi-durable/storage/sqlite/node";
+      import { BACKGROUND_CONTEXT as ctx } from "@earendil-works/chord/context";
+      import { createModels } from "pi-ai-durable";
+      const h=await Harness.open(await openNodeSqliteStorage(process.argv[1]),{models:createModels(),registry:createRegistry(),readOnly:true},ctx);
+      try{
+        const result=await h.commit(async tx=>{
+          const cs=(await tx.scanConversations({},10)).items;
+          const entries=(await Promise.all(cs.map(c=>tx.scanEntries({conversationId:c.id,order:"ascending"},128)))).flatMap(p=>p.items);
+          return {conversations:cs.length,entries:entries.length,receipts:entries.filter(ToolResultEntry.is).length,wake:h.wake()};
+        },ctx);
+        console.log(JSON.stringify(result));
+      }finally{await h.close(ctx);}
+    `,file],{cwd:path.resolve(process.cwd()),encoding:"utf8",timeout:5000});
+    expect(JSON.parse(probe)).toEqual({conversations:2,entries:16,receipts:4,wake:{active:false}});
+    console.log("DSK-041 independent process original",probe.trim());
+    expect(hash()).toBe(before);
+    expect(fs.readdirSync(f.storageRoot).sort()).toEqual(fileNamesBefore);
+    expect(f.modelCalls()).toBe(6);
+    expect(spy).toHaveBeenCalledTimes(3);
+    // The native file is retained independently of the application thread.
+    expect(threadService.deleteThread(f.owner.threadId,1)).toBe(true);
+    expect(fs.existsSync(file)).toBe(true);
+    expect(hash()).toBe(before);
+  } finally {
+    await f.handle.close();
+    finishAgentRunControl(f.owner.id,f.lease.leaseId);
+    spy.mockRestore();
+  }
+}, 20000);
