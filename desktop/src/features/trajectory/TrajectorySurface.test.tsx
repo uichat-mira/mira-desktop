@@ -122,7 +122,7 @@ test("an early normal close during admission reconnects and observes subsequent 
   api.readPage.mockResolvedValue({ ...page(active), source: "live", rows: [{ ...row("A"), nativeTool: "later-tool" }] });
   await act(async () => {
     publish({ ...active, streamId: "stream", kind: "changed", seq: 5 });
-    await vi.advanceTimersByTimeAsync(200);
+    await vi.advanceTimersByTimeAsync(500);
   });
   expect(screen.getByText("later-tool")).toBeTruthy();
   expect(signal.aborted).toBe(false);
@@ -179,4 +179,35 @@ test("repeated premature closures have bounded retries, and terminal status stop
   expect(result.current.disconnected).toBe(false);
   await act(async () => { await vi.advanceTimersByTimeAsync(8000); });
   expect(api.observe).toHaveBeenCalledTimes(6);
+});
+
+test("commit bursts coalesce without delaying the final snapshot or retaining hidden timers", async () => {
+  vi.useFakeTimers();
+  const active = { ...run("A"), status: "running" };
+  let publish: (event: TrajectorySignal) => void = () => {};
+  let finish: () => void = () => {};
+  api.observe.mockImplementation(async (binding: TrajectoryRun, signal: AbortSignal, onSignal: (event: TrajectorySignal) => void) => {
+    publish = onSignal;
+    onSignal({ ...binding, streamId: "burst", kind: "ready" });
+    await new Promise<void>(resolve => { finish=resolve; signal.addEventListener("abort",()=>resolve(),{once:true}); });
+  });
+  const { result, unmount } = renderHook(() => useTrajectoryObservation(active, 0));
+  await act(async () => {});
+  const initial=result.current.revision;
+  await act(async () => {
+    for(let seq=1;seq<=20;seq++)publish({...active,streamId:"burst",kind:"changed",seq});
+    await vi.advanceTimersByTimeAsync(499);
+  });
+  expect(result.current.revision).toBe(initial);
+  await act(async () => {await vi.advanceTimersByTimeAsync(1);});
+  expect(result.current.revision).toBe(initial+1);
+  await act(async () => {
+    publish({...active,streamId:"burst",kind:"changed",seq:21});
+    publish({...active,streamId:"burst",kind:"closed"});
+    finish();
+  });
+  expect(result.current.revision).toBe(initial+2);
+  unmount();
+  await act(async()=>{await vi.advanceTimersByTimeAsync(8000);});
+  expect(api.observe).toHaveBeenCalledTimes(1);
 });

@@ -1802,3 +1802,151 @@ test("trajectory HTTP: live parallel runs, paged Main/Child facts, original hist
     if(prevRoot===undefined)delete process.env.UI_CHAT_DATABASE_DIR;else process.env.UI_CHAT_DATABASE_DIR=prevRoot;
   }
 },30000);
+
+// DSK-045: same deterministic native workload with and without a visible
+// reader. Measure, do not impose an invented machine-specific latency SLA.
+test("trajectory scale: paired native executions, bounded live/history pages and large results",async()=>{
+  const {startDurableChat,activeTrajectorySource,cancelDurableChat}=await import("./chat-transport");
+  const {default:Fastify}=await import("fastify");
+  const {default:agentRoutes}=await import("../routes");
+  const {sendRouteError}=await import("@/utils/route-errors");
+  const {createAccessToken}=await import("@/db/auth.db");
+  const {userRepository}=await import("@/db/repositories");
+  type Page=import("@ui-chat-mira/core/trajectory").TrajectoryPage;
+  type Row=import("@ui-chat-mira/core/trajectory").TrajectoryRow;
+  type Detail=import("@ui-chat-mira/core/trajectory").TrajectoryDetail;
+  const previous=process.env.MIRA_AGENT_RUNTIME,previousRoot=process.env.UI_CHAT_DATABASE_DIR;
+  process.env.MIRA_AGENT_RUNTIME="durable";process.env.UI_CHAT_DATABASE_DIR=root;
+  const app=Fastify();app.setErrorHandler(sendRouteError);await app.register(agentRoutes);
+  const headers={authorization:"Bearer "+createAccessToken(userRepository.findById(1)!)};
+  const address=await app.listen({host:"127.0.0.1",port:0});
+  const title=vi.spyOn(providerProxyService,"generateTextForRole").mockResolvedValue("Scale fixture");
+  const spy=vi.spyOn(readTool,"execute");
+  const cycles=48;
+  const contents=Array.from({length:128},(_,i)=>String(i).padStart(3,"0")+": "+"0123456789abcdef".repeat(8)).join("\n");
+  fs.writeFileSync(path.join(root,"large.txt"),contents);
+  const memory=()=>{const m=process.memoryUsage();return {rss:m.rss,heapUsed:m.heapUsed,external:m.external};};
+  const measure=async<T>(url:string)=>{
+    const start=performance.now();
+    const response=await fetch(address+url,{headers,signal:AbortSignal.timeout(10000)});
+    const raw=await response.text();
+    expect(response.status,raw.slice(0,300)).toBe(200);
+    return {data:JSON.parse(raw).data as T,bytes:Buffer.byteLength(raw),ms:performance.now()-start};
+  };
+  async function paired(observed:boolean){
+    const main=fauxProvider({provider:"scale-main"});
+    const models=createModels();models.setProvider(main.provider);
+    const model={provider:main.getModel().provider,modelId:main.getModel().id};
+    const sourceModel={...main.getModel(),api:"openai-completions",input:["text"]} as Model<"openai-completions">;
+    const entered=Promise.withResolvers<void>(),release=Promise.withResolvers<void>();
+    let base="",liveRequests=0,liveBytes=0,signalBytes=0,signals=0;
+    const livePageMs:number[]=[],liveDetailMs:number[]=[];
+    const initialMemory=memory(),samples=[initialMemory];
+    main.setResponses(Array.from({length:cycles+1},(_,i)=>async()=>{
+      if(i===0){entered.resolve();await release.promise;}
+      if(observed&&i%6===0){
+        const page=await measure<Page>(base+"?limit=40");
+        expect(page.data.source).toBe("live");
+        liveRequests++;liveBytes+=page.bytes;livePageMs.push(page.ms);
+        const row=page.data.rows.find(r=>r.kind==="tool"&&r.status==="completed");
+        if(row){
+          const detail=await measure<Detail>(base+"/rows/"+row.id+"?conversationId=1");
+          liveRequests++;liveBytes+=detail.bytes;liveDetailMs.push(detail.ms);
+          expect(detail.data.result.preview).toHaveLength(4096);
+          expect(detail.data.result.truncated).toBe(true);
+        }
+      }
+      samples.push(memory());
+      return i===cycles?fauxAssistantMessage("Scale complete."):turn(call("scale-"+i,"read",{path:"large.txt"}));
+    }));
+    const thread=threadService.createThread({userId:1,title:"Scale fixture"});
+    const parent=threadService.createMessage(thread.id,1,{role:"user",content:"Read fixture repeatedly",parts:[{type:"text",text:"Read fixture repeatedly"}]});
+    const beforeCalls=spy.mock.calls.length;
+    const run=startDurableChat({threadId:thread.id,userId:1,assistantMessageId:crypto.randomUUID(),parentId:parent.id,goalText:"Scale fixture",runtimeInput:{messages:[{role:"user",content:"Read fixture repeatedly"}],workspaceRoot:root}},(input,options)=>
+      openPreparedDurableMain(input,{...options,child:false,skills:false},{models,model,sourceModel},async()=>({toolExposure:exposure(["read"],["read"])})));
+    run.stream.resume();base="/threads/"+thread.id+"/trajectory/runs/"+run.run.id;
+    const controller=new AbortController();
+    let consume:Promise<void>|undefined;
+    try{
+      await entered.promise;
+      for(let i=0;i<100&&!activeTrajectorySource(run.run);i++)await new Promise(r=>setTimeout(r,10));
+      expect(activeTrajectorySource(run.run)).toBeTruthy();
+      if(observed){
+        const response=await fetch(address+base+"/events",{headers,signal:controller.signal});
+        expect(response.status).toBe(200);
+        const reader=response.body!.getReader(),decoder=new TextDecoder();
+        const first=await reader.read();
+        expect(decoder.decode(first.value)).toContain('"kind":"ready"');
+        signalBytes+=first.value!.byteLength;signals++;
+        consume=(async()=>{
+          try{while(true){const result=await reader.read();if(result.done)break;signalBytes+=result.value.byteLength;signals+=(decoder.decode(result.value).match(/data: /g)??[]).length;}}
+          finally{reader.releaseLock();}
+        })();
+      }
+      const started=performance.now();
+      release.resolve();await run.settled;await consume;
+      const executionMs=performance.now()-started;
+      expect(agentRunStore.get(run.run.id)?.status).toBe("completed");
+      expect(main.state.callCount).toBe(cycles+1);
+      expect(spy.mock.calls.length-beforeCalls).toBe(cycles);
+      const rows:Row[]=[],pageMs:number[]=[],payloads:number[]=[];
+      let after:number|undefined;
+      do{
+        const page=await measure<Page>(base+"?limit=40"+(after===undefined?"":"&after="+after));
+        expect(page.data.source).toBe("history");expect(page.data.rows.length).toBeLessThanOrEqual(40);
+        expect(page.data.nextAfter===undefined||page.data.nextAfter>(after??0)).toBe(true);
+        rows.push(...page.data.rows);pageMs.push(page.ms);payloads.push(page.bytes);after=page.data.nextAfter;
+        expect(pageMs.length).toBeLessThan(100);
+      }while(after!==undefined);
+      expect(new Set(rows.map(r=>r.id)).size).toBe(rows.length);
+      expect(rows.map(r=>r.order)).toEqual(rows.map(r=>r.order).sort((a,b)=>a-b));
+      const reads=rows.filter(r=>r.kind==="tool"&&r.toolId==="read"&&r.status==="completed");
+      expect(reads).toHaveLength(cycles);
+      expect(rows.some(r=>r.textPreview==="Scale complete.")).toBe(true);
+      const msg=threadService.getMessageById(run.run.assistantMessageId!,1)!;
+      const chatReads=msg.parts.filter(p=>p.type==="data"&&p.name==="durable-activity"&&(p.value as {kind?:string;toolId?:string}).kind==="tool"&&(p.value as {toolId?:string}).toolId==="read");
+      expect(chatReads).toHaveLength(cycles);
+      const file=path.join(root,"durable-chat-candidate",createHash("sha256").update(JSON.stringify([1,run.run.id])).digest("hex")+".sqlite");
+      const originalHash=createHash("sha256").update(fs.readFileSync(file)).digest("hex");
+      const details=[];
+      for(const row of [reads[0],reads[Math.floor(reads.length/2)],reads.at(-1)!]){
+        const target=await measure<Page>(base+"?limit=40&after="+(row.order-1));
+        expect(target.data.rows[0]).toEqual(row);
+        const d=await measure<Detail>(base+"/rows/"+row.id+"?conversationId=1");
+        expect(d.data.result.preview).toContain("0123456789abcdef");
+        expect(d.data.result.preview).toHaveLength(4096);expect(d.data.result.truncated).toBe(true);
+        details.push({position:row.order,seekMs:target.ms,seekBytes:target.bytes,ms:d.ms,bytes:d.bytes});
+      }
+      // Repeat independent history opens to probe retention/file release.
+      for(let i=0;i<12;i++)await measure<Detail>(base+"/rows/"+reads.at(-1)!.id+"?conversationId=1");
+      expect(createHash("sha256").update(fs.readFileSync(file)).digest("hex")).toBe(originalHash);
+      expect(main.state.callCount).toBe(cycles+1);
+      expect(spy.mock.calls.length-beforeCalls).toBe(cycles);
+      const missing=file+".isolated-missing";
+      fs.renameSync(file,missing);
+      try{
+        const response=await fetch(address+base,{headers});
+        expect(response.status).toBe(409);await response.text();
+        expect(fs.existsSync(file)).toBe(false);
+      }finally{fs.renameSync(missing,file);}
+      const peak=Object.fromEntries(Object.keys(initialMemory).map(k=>[k,Math.max(...samples.map(m=>m[k as keyof typeof m]))]));
+      return {observed,executionMs,modelCalls:main.state.callCount,readCalls:cycles,fixtureBytes:Buffer.byteLength(contents),
+        nativeBytes:fs.statSync(file).size,rows:rows.length,pages:pageMs.length,pageMs,payloads,details,
+        liveRequests,liveBytes,livePageMs,liveDetailMs,signalBytes,signals,initialMemory,peak,afterMemory:memory()};
+    }finally{
+      release.resolve();controller.abort();await consume?.catch(()=>{});
+      if(agentRunStore.get(run.run.id)?.status==="running")await cancelDurableChat(run.run,1).catch(()=>{});
+      await run.settled.catch(()=>{});
+    }
+  }
+  try{
+    const closed=await paired(false),opened=await paired(true);
+    expect(opened.rows).toBe(closed.rows);expect(opened.modelCalls).toBe(closed.modelCalls);
+    expect(opened.readCalls).toBe(closed.readCalls);expect(opened.liveRequests).toBeGreaterThan(0);
+    console.log("DSK-045 paired scale "+JSON.stringify({closed,opened}));
+  }finally{
+    await app.close();title.mockRestore();spy.mockRestore();
+    if(previous===undefined)delete process.env.MIRA_AGENT_RUNTIME;else process.env.MIRA_AGENT_RUNTIME=previous;
+    if(previousRoot===undefined)delete process.env.UI_CHAT_DATABASE_DIR;else process.env.UI_CHAT_DATABASE_DIR=previousRoot;
+  }
+},120000);

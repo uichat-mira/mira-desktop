@@ -69,8 +69,8 @@ export async function smokeDurableRestart({backendOrigin,workspaceRoot,restart})
     throw Error("Durable restart condition timeout");
   };
   try{
-    // Deliberately import old noncanonical managed parameters. Import
-    // must normalize them before the first Run, not on the next startup.
+    // Managed sampling is normalized on import. Child output maxTokens is
+    // now user-configurable (AGT-099); only task retains a managed limit.
     const defaults=(await api("/providers/model-settings/export")).assignments;
     await api("/providers/model-settings/import","PUT",{format:"uichat-mira-model-settings",version:1,exportedAt:new Date().toISOString(),
       connections:[{id:"durable-restart",templateCode:"openai-compatible-custom",providerCode:null,displayName:"Isolated fixture",baseUrl:"http://127.0.0.1:"+fixture.address().port+"/v1",apiKey:"fixture-only"}],
@@ -78,7 +78,7 @@ export async function smokeDurableRestart({backendOrigin,workspaceRoot,restart})
     const imported=(await api("/providers/model-settings/export")).assignments;
     for(const type of ["task","agentTask"]){
       const before=defaults.find(a=>a.type===type).params,after=imported.find(a=>a.type===type).params;
-      assert.equal(after.maxTokens,before.maxTokens);assert.equal(after.temperature,before.temperature);
+      assert.equal(after.maxTokens,type==="agentTask"?2048:before.maxTokens);assert.equal(after.temperature,before.temperature);
     }
     const w=await api("/chat-workspaces","POST",{name:"Restart fixture",rootPath:workspaceRoot});
     // Real authenticated upload and canonical chat admission with a protocol
@@ -128,8 +128,24 @@ export async function smokeDurableRestart({backendOrigin,workspaceRoot,restart})
       assert.equal(approval.toolId,"edit");assert.equal(scenario.fullCalls,1);
       assert.equal(fs.readFileSync(note,"utf8"),scenario.oldText+"\n");
       const callsBefore=scenario.calls;
+      const tracePath="/threads/"+thread.id+"/trajectory/runs/"+runId;
+      const traceBefore=await api(tracePath+"?limit=40");
+      assert.equal(traceBefore.source,"live");
+      const editRow=traceBefore.rows.find(row=>row.kind==="tool"&&row.toolId==="edit");
+      assert.ok(editRow,"Waiting edit missing from native trajectory");
+      assert.equal(editRow.status,"approval_wait");
+      const editDetail=await api(tracePath+"/rows/"+editRow.id+"?conversationId=1");
+      assert.ok(editDetail.arguments.preview.includes(scenario.filename));
+      assert.equal(editDetail.result.state,"not_recorded");
+      const deniedTrace=await request(tracePath,"GET",undefined,undefined,foreign);
+      assert.equal(deniedTrace.status,404);await deniedTrace.body?.cancel();
+      assert.equal(scenario.calls,callsBefore);
       initialSubscription.abort();await first;
       await restart();
+      const parked=await api(tracePath+"?limit=40");
+      assert.equal(parked.source,"history");
+      assert.deepEqual(parked.rows.find(row=>row.id===editRow.id),editRow);
+      assert.equal(scenario.calls,callsBefore);
       const disconnected=await request(runPath+"/events");
       assert.equal(disconnected.status,404);await disconnected.body?.cancel();
       for(const suffix of ["/recover","/approve","/cancel"]){
@@ -151,6 +167,14 @@ export async function smokeDurableRestart({backendOrigin,workspaceRoot,restart})
       await second;
       assert.equal(final.status,mode==="approve"?"completed":"cancelled");
       assert.equal(fs.readFileSync(note,"utf8"),(mode==="approve"?scenario.newText:scenario.oldText)+"\n");
+      const traceAfter=await api(tracePath+"?limit=40");
+      assert.equal(traceAfter.source,"history");
+      const settledEdit=traceAfter.rows.find(row=>row.id===editRow.id);
+      assert.ok(settledEdit,"Original edit disappeared");
+      if(mode==="approve")assert.equal(settledEdit.status,"completed");
+      const settledDetail=await api(tracePath+"/rows/"+editRow.id+"?conversationId=1");
+      assert.deepEqual(settledDetail.arguments,editDetail.arguments);
+      if(mode==="approve")assert.equal(settledDetail.result.state,"available");
       const messages=(await detail()).messages;
       assert.deepEqual(messages.map(m=>m.id),[userId,assistant.id]);
       assert.equal(messages[1].metadata.agent.status,final.status);
@@ -158,7 +182,7 @@ export async function smokeDurableRestart({backendOrigin,workspaceRoot,restart})
       if(mode==="cancel")assert.equal(scenario.calls,callsBefore);
       const replay=await request(runPath+"/events");
       assert.equal(replay.status,200);assert.ok((await replay.text()).includes('"kind":"terminal"'));
-      console.log(JSON.stringify({pass:true,mode,runId,messageId:assistant.id,approvalId:approval.id,backendRestart:true,sameApproval:true,callsBefore,callsAfter:scenario.calls,fullCalls:scenario.fullCalls,status:final.status}));
+      console.log(JSON.stringify({pass:true,mode,runId,messageId:assistant.id,approvalId:approval.id,backendRestart:true,sameApproval:true,trajectoryAcrossRestart:true,editRow:editRow.id,editStatus:settledEdit.status,callsBefore,callsAfter:scenario.calls,fullCalls:scenario.fullCalls,status:final.status}));
     }
   }finally{
     fixture.closeAllConnections?.();
