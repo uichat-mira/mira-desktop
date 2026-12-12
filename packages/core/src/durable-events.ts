@@ -4,6 +4,7 @@ export type PublicActivityIdentity={id:string;conversationId:number;parentConver
 export type PublicToolStatus="requested"|"running"|"approval_wait"|"approval_resumed"|"waiting"|"completed"|"failed"|"cancelled"|"uncertain";
 export type PublicActivity=PublicActivityIdentity & (
   | {kind:"text";entryId?:number;taskId?:number;attempt?:number;block:number;text:string;committed:boolean;interrupted?:boolean}
+  | {kind:"generation";taskId:number;attempt:number;status:"generating"|"retrying"|"deferred"}
   | {kind:"child";taskId:number;status:"started"|"completed"|"failed"|"cancelled"}
   | {kind:"tool";taskId:number;assistantEntryId?:number;callId:string;toolId:string;status:PublicToolStatus;entryId?:number}
   | {kind:"native_settlement";submissionId:number;status:"done"|"unanswered";answerEntryId?:number;reason?:"aborted"|"turn_limit"|"model_error"|"interrupted"|"other"}
@@ -16,6 +17,7 @@ export type PublicOperation={op:"upsert";item:PublicActivity}|{op:"remove";id:st
 export type DurablePublicFrame=PublicRunOwner & {version:1;streamId:string} & (
   | {kind:"snapshot";items:PublicActivity[]}
   | {kind:"commit";seq:number;operations:PublicOperation[]}
+  | {kind:"live";operations:PublicOperation[]}
   | {kind:"terminal";item:Extract<PublicActivity,{kind:"run_outcome"}>}
   | {kind:"disconnected"}
 );
@@ -54,14 +56,21 @@ export function reducePublicFrame(state:PublicMessageProjection,frame:DurablePub
   }
   if(state.connection!=="live"||state.streamId!==frame.streamId)return state;
   if(frame.kind==="disconnected")return detachPublicMessageProjection(state);
-  if(frame.kind==="terminal")return {...state,items:[...state.items.filter(item=>item.kind!=="run_outcome"&&!(item.kind==="text"&&!item.committed)),frame.item],connection:"terminal"};
-  if(!Number.isSafeInteger(frame.seq)||frame.seq<=state.seq)return state;
+  if(frame.kind==="terminal")return {...state,items:[...state.items.filter(item=>item.kind!=="run_outcome"&&!isTransientActivity(item)),frame.item],connection:"terminal"};
+  if(frame.kind==="commit"&&(!Number.isSafeInteger(frame.seq)||frame.seq<=state.seq))return state;
+  if(frame.kind==="live"&&!frame.operations.every(isLiveOperation))return state;
   const items=new Map(state.items.map(item=>[item.id,item]));
   for(const operation of frame.operations){
-    if(operation.op==="remove")items.delete(operation.id);
-    else items.set(operation.item.id,operation.item);
+    if(operation.op==="remove"){
+      const existing=items.get(operation.id);
+      if(frame.kind==="commit"||(existing&&isTransientActivity(existing)))items.delete(operation.id);
+    }
+    else {
+      const existing=items.get(operation.item.id);
+      if(frame.kind==="commit"||!existing||isTransientActivity(existing))items.set(operation.item.id,operation.item);
+    }
   }
-  return {...state,seq:frame.seq,items:[...items.values()]};
+  return {...state,seq:frame.kind==="commit"?frame.seq:state.seq,items:[...items.values()]};
 }
 
 /** Local transport detach is not a native task cancellation. Retain the
@@ -74,9 +83,26 @@ export function detachPublicMessageProjection(state:PublicMessageProjection):Pub
  * The durable-only variant omits temporary text from persisted history.
  * The backend still owns the actual message and its terminal status. */
 export function publicMessageParts(state:PublicMessageProjection,committedOnly=false):PublicMessagePart[]{
-  return state.items.flatMap<PublicMessagePart>(item=>item.kind==="text"
-    ? committedOnly&&!item.committed?[]:[{type:"text",id:item.id,text:item.text}]
+  return state.items.flatMap<PublicMessagePart>(item=>committedOnly&&isTransientActivity(item)?[]:item.kind==="text"
+    ? [{type:"text",id:item.id,text:item.text}]
     : [{type:"data",name:"durable-activity",value:item}]);
+}
+
+/** LiveDoc memory updates are ephemeral. They carry no stored sequence
+ * and must never change committed history, tool receipts or run outcomes. */
+function isTransientActivity(item:PublicActivity){
+  return item.kind==="generation"||(item.kind==="text"&&!item.committed);
+}
+function isLiveOperation(operation:unknown):operation is PublicOperation{
+  if(!record(operation))return false;
+  if(operation.op==="remove")return exact(operation,["op","id"])&&string(operation.id)&&
+    /^(?:partial:\d+:\d+:\d+:\d+|generation:\d+:\d+:\d+)$/.test(operation.id);
+  if(operation.op!=="upsert"||!exact(operation,["op","item"])||!isPublicActivity(operation.item))return false;
+  const item=operation.item;
+  if(item.parentConversationId!==undefined||item.parentTaskId!==undefined)return false;
+  if(item.kind==="generation")return item.id===`generation:${item.conversationId}:${item.taskId}:${item.attempt}`;
+  return item.kind==="text"&&!item.committed&&item.entryId===undefined&&item.interrupted===undefined&&
+    item.id===`partial:${item.conversationId}:${item.taskId}:${item.attempt}:${item.block}`;
 }
 
 const record = (value:unknown):value is Record<string,unknown> =>
@@ -100,6 +126,8 @@ export function isPublicActivity(value:unknown):value is PublicActivity{
       integer(value.block)&&string(value.text)&&typeof value.committed==="boolean"&&
       optional(value.interrupted,x=>typeof x==="boolean")&&
       (value.committed?integer(value.entryId):integer(value.taskId)&&integer(value.attempt));
+    case "generation": return exact(value,[...base,"taskId","attempt","status"])&&
+      integer(value.taskId)&&integer(value.attempt)&&oneOf(value.status,["generating","retrying","deferred"]);
     case "child": return exact(value,[...base,"taskId","status"])&&integer(value.taskId)&&oneOf(value.status,["started","completed","failed","cancelled"]);
     case "tool": return exact(value,[...base,"taskId","assistantEntryId","callId","toolId","status","entryId"])&&
       integer(value.taskId)&&optional(value.assistantEntryId,integer)&&identifier(value.callId)&&identifier(value.toolId)&&
@@ -127,6 +155,9 @@ export function parseDurablePublicFrame(value:unknown):DurablePublicFrame|null{
       if(!exact(value,[...base,"seq","operations"])||!integer(value.seq)||!Array.isArray(value.operations)||
         !value.operations.every(o=>record(o)&&(o.op==="remove"?exact(o,["op","id"])&&identifier(o.id):
           o.op==="upsert"&&exact(o,["op","item"])&&isPublicActivity(o.item)&&o.item.kind!=="run_outcome")))return null;
+      break;
+    case "live":
+      if(!exact(value,[...base,"operations"])||!Array.isArray(value.operations)||!value.operations.every(isLiveOperation))return null;
       break;
     case "terminal":
       if(!exact(value,[...base,"item"])||!isPublicActivity(value.item)||value.item.kind!=="run_outcome")return null;

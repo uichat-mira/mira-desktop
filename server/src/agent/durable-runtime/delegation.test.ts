@@ -566,7 +566,7 @@ function publicItems(frames:DurablePublicFrame[]){
   const items=new Map<string,PublicActivity>();
   for(const f of frames){
     if(f.kind==="snapshot"){items.clear();for(const item of f.items)items.set(item.id,item);}
-    if(f.kind==="commit")for(const op of f.operations){if(op.op==="remove")items.delete(op.id);else items.set(op.item.id,op.item);}
+    if(f.kind==="commit"||f.kind==="live")for(const op of f.operations){if(op.op==="remove")items.delete(op.id);else items.set(op.item.id,op.item);}
     if(f.kind==="terminal")items.set(f.item.id,f.item);
   }
   return [...items.values()];
@@ -641,21 +641,25 @@ test("public projection never invents progress for a model with tool-only turns,
   const frames:DurablePublicFrame[]=[];
   const f=await fixture(exposure(["read"],["read"]),[turn(call("parent","delegate_task",task)),fauxAssistantMessage("Finished.")],
     [turn(call("child-read","read",{path:"note.txt"})),fauxAssistantMessage(marker)],undefined,undefined,
-    v=>{frames.push(v);if(v.kind==="commit")throw Error("presentation sink disconnected");});
+    v=>{frames.push(v);if(v.kind==="commit"||v.kind==="live")throw Error("presentation sink disconnected");});
   try{const r=await f.handle.wait();expect(r.status).toBe("answered");expect(r.answer).toBe("Finished.");expect(frames).toHaveLength(2);expect(publicItems(frames).filter(x=>x.kind==="text")).toEqual([]);}
   finally{await f.handle.close();finishAgentRunControl(f.owner.id,f.lease.leaseId);}
 },20000);
 
-test("persisted native partial snapshots are replaced by final Entry without duplicated text",async()=>{
+test("native memory partials arrive before settlement and are replaced by final Entry without duplicated text",async()=>{
   const frames:DurablePublicFrame[]=[];
   const answer="This is an ordinary streamed response, with enough text to observe the actual native partial and then its final committed entry.";
   const f=await fixture(exposure([],[]),[fauxAssistantMessage(answer)],[],undefined,undefined,v=>frames.push(v),12);
   try{
     const r=await f.handle.wait();
     expect(r.status).toBe("answered");expect(r.answer).toBe(answer);
-    const changes=frames.flatMap(x=>x.kind==="commit"?x.operations:[]);
-    const interim=changes.flatMap(o=>o.op==="upsert"&&o.item.kind==="text"&&!o.item.committed?[o.item]:[]);
-    expect(interim.length).toBeGreaterThan(0);
+    const changes=frames.flatMap(x=>x.kind==="commit"||x.kind==="live"?x.operations:[]);
+    const liveChanges=frames.flatMap(x=>x.kind==="live"?x.operations:[]);
+    const interim=liveChanges.flatMap(o=>o.op==="upsert"&&o.item.kind==="text"&&!o.item.committed?[o.item]:[]);
+    expect(interim.length).toBeGreaterThan(1);
+    expect(frames.filter(x=>x.kind==="commit").flatMap(x=>x.operations).some(o=>o.op==="upsert"&&o.item.kind==="text"&&!o.item.committed)).toBe(false);
+    expect(liveChanges.some(o=>o.op==="upsert"&&o.item.kind==="generation"&&o.item.status==="generating")).toBe(true);
+    expect(publicItems(frames).some(x=>x.kind==="generation")).toBe(false);
     expect(interim.every(t=>answer.startsWith(t.text))).toBe(true);
     const final=publicItems(frames).filter(x=>x.kind==="text");
     expect(final).toHaveLength(1);expect(final[0]).toMatchObject({text:answer,committed:true});
@@ -754,14 +758,11 @@ test("native safe event transport reduces to ordered message parts and survives 
 
 test("in-flight public text does not publish an unfinished credential fragment",()=>{
   const projector=createPublicProjection(1 as ConversationId,"run-fragment");
-  const update=(seq:number,text:string)=>({
-    seq,changes:[{type:"document",kind:"change",record:{kind:"pi.live"},conversationId:1,
-      value:{run:{taskId:7},generation:{attempt:1,message:fauxAssistantMessage(text)}}}]
-  }) as unknown as CommitPublication;
-  const first=projector.advance(update(1,"Checking pass"));
-  expect(first).toMatchObject([{op:"upsert",item:{kind:"text",text:"Checking "}}]);
-  const second=projector.advance(update(2,"Checking password: example"));
-  const third=projector.advance(update(3,"Checking password: example-value "));
+  const update=(text:string)=>({run:{taskId:7},generation:{attempt:1,message:fauxAssistantMessage(text)}}) as unknown as Parameters<typeof projector.advanceLive>[0];
+  const first=projector.advanceLive(update("Checking pass"));
+  expect(first).toContainEqual(expect.objectContaining({op:"upsert",item:expect.objectContaining({kind:"text",text:"Checking "})}));
+  const second=projector.advanceLive(update("Checking password: example"));
+  const third=projector.advanceLive(update("Checking password: example-value "));
   for(const frame of [first,second,third])expect(JSON.stringify(frame??[])).not.toContain("example");
   const final=projector.advance({seq:4,changes:[{type:"entry",value:{id:11,byTaskId:7,conversationId:1,kind:"pi.assistant",
     model:[fauxAssistantMessage("Checking password: example-value Finished.")]}}]} as unknown as CommitPublication);

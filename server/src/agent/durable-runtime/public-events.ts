@@ -140,6 +140,10 @@ export function createPublicProjection(root:ConversationId,requestId:string){
     const items:PublicActivity[]=m&&taskId&&attempt?publicText(m as AssistantMessage,false).map(b=>({
       ...identity("partial:"+id+":"+taskId+":"+attempt+":"+b.block,id),kind:"text",taskId,attempt,block:b.block,text:b.text,committed:false
     })):[];
+    if(live.generation&&taskId&&attempt)items.unshift({
+      ...identity("generation:"+id+":"+taskId+":"+attempt,id),kind:"generation",taskId,attempt,
+      status:live.generation.retry?"retrying":live.generation.deferred?"deferred":"generating",
+    });
     removePartials(id,ops,items.map(i=>i.id));
     for(const item of items)upsert(item,ops);
   }
@@ -183,12 +187,15 @@ export function createPublicProjection(root:ConversationId,requestId:string){
     for(const v of t.sort((a,b)=>a.id-b.id))emitTask(v,ops);
     for(const v of c)emitChild(v,ops);
     for(const v of conversations.values())if(v.owner&&t.some(x=>x.id===v.owner!.taskId))emitChild(v,ops);
-    for(const x of p.changes)if(x.type==="document"&&x.kind==="change"&&x.record.kind===LiveDoc.definition.kind&&x.conversationId!==undefined)
-      emitLive(x.conversationId,x.value as LiveState,ops);
     for(const x of p.changes)if(x.type==="submission")emitSubmission(x.value,ops);
     return ops.length?ops:undefined;
   }
-  return {snapshot,advance};
+  function advanceLive(live:Readonly<LiveState>){
+    const ops:PublicOperation[]=[];
+    emitLive(root,live,ops);
+    return ops.length?ops:undefined;
+  }
+  return {snapshot,advance,advanceLive};
 }
 
 async function scan<T>(fetch:(cursor?:Cursor)=>Promise<{items:readonly T[];next?:Cursor}>){
@@ -204,7 +211,7 @@ export async function openPublicEvents(harness:Harness,root:ConversationId,ctx:C
   const streamId=randomUUID();
   const identity={...owner,version:1 as const,streamId};
   let broken=false,finished=false;
-  const send=(frame:Omit<Extract<DurablePublicFrame,{kind:"snapshot"}>,keyof typeof identity>|Omit<Extract<DurablePublicFrame,{kind:"commit"}>,keyof typeof identity>|Omit<Extract<DurablePublicFrame,{kind:"terminal"}>,keyof typeof identity>|{kind:"disconnected"})=>{
+  const send=(frame:Omit<Extract<DurablePublicFrame,{kind:"snapshot"}>,keyof typeof identity>|Omit<Extract<DurablePublicFrame,{kind:"commit"}>,keyof typeof identity>|Omit<Extract<DurablePublicFrame,{kind:"live"}>,keyof typeof identity>|Omit<Extract<DurablePublicFrame,{kind:"terminal"}>,keyof typeof identity>|{kind:"disconnected"})=>{
     if(broken)return;
     try{sink({...identity,...frame} as DurablePublicFrame);}catch{broken=true;}
   };
@@ -220,14 +227,34 @@ export async function openPublicEvents(harness:Harness,root:ConversationId,ctx:C
   const observation=harness.observeCommits({
     advance(p){if(broken||finished)return;try{const operations=projector.advance(p);if(operations)send({kind:"commit",seq:p.seq,operations});}
       catch{send({kind:"disconnected"});broken=true;}},
-    end(){if(!finished)send({kind:"disconnected"});},
+    end(){if(!finished&&!broken){send({kind:"disconnected"});broken=true;}},
   });
+  // Pi's native document observer sees deferred memory commits immediately.
+  // Stored observers still own Entry/tool ordering and native sequence numbers.
+  // Queue behind the stored callback of the same commit (Pi publishes that
+  // callback first); never replay persisted versions of LiveDoc.
+  const publishLive=(value:Readonly<LiveState>)=>{
+    if(broken||finished)return;
+    try{const operations=projector.advanceLive(value);if(operations)send({kind:"live",operations});}
+    catch{send({kind:"disconnected"});broken=true;}
+  };
+  let advanced=false;
+  const liveObservation=await harness.observeDoc(LiveDoc,root,{
+    advance(call){
+      if(call.kind!=="value")return;
+      advanced=true;
+      queueMicrotask(()=>publishLive(call.value));
+    },
+    end(){if(!finished&&!broken){send({kind:"disconnected"});broken=true;}},
+  },ctx).catch(error=>{observation.detach();throw error;});
+  if(!liveObservation){observation.detach();throw Error("Native LiveDoc unavailable");}
+  if(!advanced)publishLive(liveObservation.value);
   return {
     terminal(item:Omit<Extract<PublicActivity,{kind:"run_outcome"}>,keyof Identity>){
       if(finished)return;
       finished=true;send({kind:"terminal",item:{id:"outcome:"+owner.runId,conversationId:root,...item}});
-      observation.detach();
+      liveObservation.detach();observation.detach();
     },
-    close(){observation.detach();if(!finished&&!broken){send({kind:"disconnected"});finished=true;}},
+    close(){liveObservation.detach();observation.detach();if(!finished&&!broken){send({kind:"disconnected"});finished=true;}},
   };
 }

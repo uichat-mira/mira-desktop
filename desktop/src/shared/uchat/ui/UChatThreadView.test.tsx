@@ -2,7 +2,7 @@
 import assert from "node:assert/strict";
 import { act, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
-import { afterAll, beforeAll, test, vi } from "vitest";
+import { afterAll, beforeAll, expect, test, vi } from "vitest";
 import "@/shared/i18n";
 import i18n from "@/shared/i18n";
 import { UChatThreadView } from "./UChatThreadView";
@@ -1044,4 +1044,80 @@ test("SMOKE-01 hides only the active assistant actions until settlement, includi
     assert.ok(screen.getByTestId("actions-current"));
     assert.equal(regenerate().length, 2);
   }
+});
+
+test("Durable terminal answer stays outside the process disclosure and exact focus reveals the process", async () => {
+  const parts: ChatMessage["parts"] = [
+    {type:"text",id:"entry:3:0",text:"Preparing the work."},
+    {type:"data",name:"durable-activity",value:{id:"tool:4",kind:"tool",conversationId:1,taskId:4,callId:"call-4",toolId:"read",status:"completed"}},
+    {type:"text",id:"entry:9:0",text:"First final paragraph."},
+    {type:"text",id:"entry:9:1",text:"Second final paragraph."},
+  ];
+  const outcome: ChatMessage["parts"][number] = {type:"data",name:"durable-activity",value:{id:"outcome:run",conversationId:1,kind:"run_outcome",status:"answered",answerEntryId:9,effectsUncertain:false}};
+  const view = (message:ChatMessage,focus?:{threadId:string;messageId:string;textId:string;requestId:number}) =>
+    <UChatThreadView activeThreadId="thread-1" title="Thread" messages={[message]} focus={focus}
+      composer={{text:"",attachments:[]}} runStatus={{type:message.status==="streaming"?"running":"idle"}} threadStatus="ready"
+      capabilities={{composerActions:[],messagePresentation:{}}} hasKnowledgeBase={false} placeholder="Type" isSendDisabled={false}
+      onComposerTextChange={()=>{}} onComposerAttachmentsChange={()=>{}} onSend={()=>{}} onComposerAction={()=>{}}
+      threadContextTags={[]} resolveAttachmentSource={v=>v}/>;
+  const {container,rerender}=render(view(baseAssistantMessage({parts,status:"streaming"})));
+  const processText=screen.getByText("Preparing the work.");
+  const finalText=screen.getByText("First final paragraph.");
+  expect(processText).toBeVisible();
+  expect(finalText).toBeVisible();
+  expect(container.querySelector("[data-uchat-turn-process]")).toBeNull();
+  const complete=baseAssistantMessage({parts:[...parts,outcome]});
+  rerender(view(complete));
+  const header=screen.getByRole("button",{name:"Task completed"});
+  expect(header).toHaveAttribute("aria-expanded","false");
+  expect(processText).not.toBeVisible();
+  expect(screen.getByText("Read file")).not.toBeVisible();
+  expect(finalText).toBeVisible();
+  expect(screen.getByText("Second final paragraph.")).toBeVisible();
+  expect(screen.getByText("Preparing the work.")).toBe(processText);
+  fireEvent.click(header);
+  expect(processText).toBeVisible();
+  fireEvent.click(header);
+  expect(processText).not.toBeVisible();
+  rerender(view(complete,{threadId:"thread-1",messageId:"assistant-1",textId:"entry:3:0",requestId:1}));
+  await waitFor(()=>expect(processText).toBeVisible());
+  expect(header).toHaveAttribute("aria-expanded","true");
+  expect(finalText).toBeVisible();
+});
+
+test("Recovered tool failure remains visible even when a native final answer exists", () => {
+  const {container}=render(<UChatThreadView activeThreadId="thread-1" title="Thread" messages={[baseAssistantMessage({parts:[
+    {type:"text",id:"entry:3:0",text:"Trying a tool."},
+    {type:"data",name:"durable-activity",value:{id:"tool:4",kind:"tool",conversationId:1,taskId:4,callId:"call-4",toolId:"read",status:"failed"}},
+    {type:"text",id:"entry:9:0",text:"Recovered answer."},
+    {type:"data",name:"durable-activity",value:{id:"outcome:run",conversationId:1,kind:"run_outcome",status:"answered",answerEntryId:9,effectsUncertain:false}},
+  ]})]} composer={{text:"",attachments:[]}} runStatus={{type:"idle"}} threadStatus="ready"
+    capabilities={{composerActions:[],messagePresentation:{}}} hasKnowledgeBase={false} placeholder="Type" isSendDisabled={false}
+    onComposerTextChange={()=>{}} onComposerAttachmentsChange={()=>{}} onSend={()=>{}} onComposerAction={()=>{}}
+    threadContextTags={[]} resolveAttachmentSource={v=>v}/>);
+  expect(screen.getByRole("button",{name:"Task completed"})).toBeDisabled();
+  expect(screen.getByText("Trying a tool.")).toBeVisible();
+  expect(container.querySelector('[data-durable-status="failed"]')).toBeVisible();
+  expect(screen.getByText("Recovered answer.")).toBeVisible();
+});
+
+test("native live generation remains visible after public prose and disappears at settlement",()=>{
+  const generation={type:"data",name:"durable-activity",value:{id:"generation:1:5:1",kind:"generation",conversationId:1,taskId:5,attempt:1,status:"generating"}} as const;
+  const prose={type:"text",id:"partial:1:5:1:0",text:"I will create it."} as const;
+  const view=(parts:ChatMessage["parts"],running:boolean)=><UChatThreadView activeThreadId="thread-1" title="Thread"
+    messages={[baseAssistantMessage({parts,status:running?"streaming":"complete"})]}
+    composer={{text:"",attachments:[]}} runStatus={{type:running?"running":"idle"}} threadStatus="ready"
+    capabilities={{composerActions:[],messagePresentation:{}}} hasKnowledgeBase={false} placeholder="Type" isSendDisabled={false}
+    onComposerTextChange={()=>{}} onComposerAttachmentsChange={()=>{}} onSend={()=>{}} onComposerAction={()=>{}}
+    threadContextTags={[]} resolveAttachmentSource={v=>v}/>;
+  const {rerender}=render(view([generation,prose],true));
+  const status=screen.getByText("Model generating…");
+  expect(status).toBeVisible();
+  expect(screen.getByText(prose.text).compareDocumentPosition(status)&Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+  rerender(view([{...generation,value:{...generation.value,status:"retrying"}}],true));
+  expect(screen.getByText("Waiting to retry…")).toBeVisible();
+  rerender(view([{type:"text",id:"entry:8:0",text:"Finished."},{type:"data",name:"durable-activity",value:{id:"outcome:run",kind:"run_outcome",conversationId:1,status:"answered",answerEntryId:8,effectsUncertain:false}}],false));
+  expect(screen.queryByText("Model generating…")).toBeNull();
+  expect(screen.queryByText("Waiting to retry…")).toBeNull();
+  expect(screen.getByText("Finished.")).toBeVisible();
 });

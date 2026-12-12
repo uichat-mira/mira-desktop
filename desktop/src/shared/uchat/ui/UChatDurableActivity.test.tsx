@@ -128,3 +128,20 @@ test("output limit is visible in live and persisted activity without claiming su
   assert.equal(screen.queryByText("Task completed"),null);
   assert.equal(projectActivity([data({...item,reason:"private diagnostic"})]).segments.length,0);
 });
+
+test("turn process separates only the exact native answer suffix, including every answer block", () => {
+  const first: ChatMessagePart = {type:"text", id:"entry:2:0", text:"Before"};
+  const answer: ChatMessagePart = {type:"text", id:"entry:12:0", text:"Final"};
+  const secondBlock: ChatMessagePart = {type:"text", id:"entry:12:1", text:"Second block"};
+  const view = projectActivity([first,data(parent),data(child),data(read),answer,secondBlock,data(outcome)]);
+  assert.deepEqual([...view.turnProcess!.processKeys],["entry:2:0","activity:tool:3"]);
+  assert.deepEqual([...view.turnProcess!.answerKeys],["entry:12:0","entry:12:1"]);
+  assert.equal(view.turnProcess!.collapsible,true);
+  assert.equal(projectActivity([answer,secondBlock,data(outcome)]).turnProcess,undefined);
+  assert.equal(projectActivity([first,data(parent),answer]).turnProcess,undefined);
+  assert.equal(projectActivity([first,answer,data(second),data(outcome)]).turnProcess,undefined);
+  assert.equal(projectActivity([first,data(parent),answer,data({...outcome,answerEntryId:120})]).turnProcess,undefined);
+  assert.equal(projectActivity([first,data(parent),answer,data({...outcome,effectsUncertain:true})]).turnProcess,undefined);
+  assert.equal(projectActivity([first,data(parent),answer,data({...outcome,status:"blocked"})]).turnProcess,undefined);
+  assert.equal(projectActivity([first,data({...parent,status:"failed"}),answer,data(outcome)]).turnProcess!.collapsible,false);
+});

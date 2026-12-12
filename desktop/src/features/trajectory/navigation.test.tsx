@@ -57,8 +57,9 @@ function Chat(){
     onComposerTextChange={()=>{}} onComposerAttachmentsChange={()=>{}} onSend={()=>{}} onComposerAction={()=>{}}
     threadContextTags={[]} resolveAttachmentSource={s=>s} slots={{DurableActivityAction:TrajectoryActivityAction}}/>;
 }
-function fixture(){
-  state.update({activeThreadId:"A",threads:[{id:"A",messages:[old,recent]},{id:"B",messages:[other]}],runStatuses:{}});
+function fixture(withOutcome=false){
+  const oldMessage:ChatMessage=withOutcome?{...old,parts:[...old.parts,{type:"data",name:"durable-activity",value:{id:"outcome:old-run",kind:"run_outcome",conversationId:1,status:"answered",answerEntryId:600,effectsUncertain:false}}]}:old;
+  state.update({activeThreadId:"A",threads:[{id:"A",messages:[oldMessage,recent]},{id:"B",messages:[other]}],runStatuses:{}});
   const runtime=new WorkbenchRuntime();runtime.activateSession("chat:thread:A");
   registerWorkbenchBuiltins(runtime);registerTrajectory(runtime,true);
   api.listRuns.mockImplementation(async(threadId:string)=>({threadId,runs:[]}));
@@ -142,4 +143,21 @@ test("deleted message invalidates target and disables reverse navigation without
   expect(await screen.findByText("The original activity or response is no longer available.")).toBeTruthy();
   expect(screen.queryByText("new-run:tool:500")).toBeNull();
   expect(runtime.store.getState().auxiliaryVisible).toBe(true);
+});
+
+test("reverse trajectory focus reveals a completed turn's outer process and nested Child",async()=>{
+  const {node,inspect,openChild}=fixture(true);
+  const header=within(node(old.id)).getByRole("button",{name:"Task completed"});
+  expect(header).toHaveAttribute("aria-expanded","false");
+  fireEvent.click(header);
+  openChild();
+  inspect(old.id,"tool:500");
+  expect(await screen.findByText("old-run:tool:500")).toBeTruthy();
+  fireEvent.click(within(node(old.id)).getByRole("button",{name:"Activity · 3"}));
+  fireEvent.click(header);
+  expect(header).toHaveAttribute("aria-expanded","false");
+  fireEvent.click(screen.getByRole("button",{name:"Locate in chat"}));
+  await waitFor(()=>expect(document.activeElement).toBe(node(old.id,"tool:500")));
+  expect(header).toHaveAttribute("aria-expanded","true");
+  expect(node(old.id,"tool:500")).toBeVisible();
 });

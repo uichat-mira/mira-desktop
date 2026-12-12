@@ -67,3 +67,22 @@ test("terminal replacement removes uncommitted text and retains the actual cance
   expect(adapter.outcome()?.status).toBe("cancelled");
   expect(adapter.committedParts().filter(p=>p.type==="text").map(p=>p.text)).toEqual(["Checking. "]);
 });
+
+test("native live revisions remain ephemeral, preserve stored ordering and cannot alter committed receipts",()=>{
+  const adapter=createDurablePublicAdapter(owner);
+  adapter.accept(packet(snapshot));
+  const generation={id:"generation:1:9:1",kind:"generation",conversationId:1,taskId:9,attempt:1,status:"generating"} satisfies PublicActivity;
+  const live={...header,kind:"live",operations:[{op:"upsert",item:generation},{op:"upsert",item:partial}]} satisfies DurablePublicFrame;
+  expect(adapter.accept(packet(live))).toHaveLength(1);
+  expect(adapter.committedParts()).toEqual([{type:"text",id:before.id,text:before.text},{type:"data",name:"durable-activity",value:tool}]);
+  expect(adapter.accept(packet({...live,operations:[{op:"remove",id:tool.id}]}))).toEqual([]);
+  expect(adapter.accept(packet({...live,operations:[{op:"upsert",item:{...before,text:"overwrite"}}]}))).toEqual([]);
+  expect(adapter.accept(packet({...live,operations:[{op:"upsert",item:{...partial,parentConversationId:2}}]}))).toEqual([]);
+  expect(adapter.accept(packet({...live,operations:[{op:"upsert",item:{...generation,reasoning:"private"}} as never]}))).toEqual([]);
+  expect(adapter.accept(packet({...revision,seq:1,operations:[{op:"upsert",item:done}]}))).toHaveLength(1);
+  const settled={...header,kind:"commit",seq:2,operations:[{op:"remove",id:partial.id},{op:"remove",id:generation.id},{op:"upsert",item:final}]} satisfies DurablePublicFrame;
+  expect(adapter.accept(packet(settled))).toHaveLength(1);
+  expect(adapter.accept(packet({...header,kind:"terminal",item:outcome}))).toHaveLength(1);
+  expect(adapter.accept(packet(live))).toEqual([]);
+  expect(adapter.committedParts().filter(p=>p.type==="text").map(p=>p.text)).toEqual(["Checking. ","Finished."]);
+});

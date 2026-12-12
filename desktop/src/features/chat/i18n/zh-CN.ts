@@ -239,6 +239,7 @@ const chatPending = {
         inputPlaceholder: "输入问题，回车发送...",
       },
       durableActivity: {
+        generation: { generating: "模型生成中…", retrying: "等待重试…", deferred: "等待模型返回…" },
         "title": "活动 · {{count}}",
         "child": "协作代理 {{number}}",
         "effectsUncertain": "部分执行结果尚未确认",

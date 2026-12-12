@@ -13,6 +13,8 @@ import {
   AlertCircle,
   ArrowUp,
   Copy,
+  ChevronDown,
+  LoaderCircle,
   FileUp,
   Folder,
   LibraryBig,
@@ -902,6 +904,21 @@ function UChatMessageRow({
   const agentMetadata = message.metadata?.agent as { status?: string } | undefined;
   const isUnsettled = isActiveRunMessage || message.status === "pending" || message.status === "streaming" ||
     agentMetadata?.status === "running" || agentMetadata?.status === "waiting_approval";
+  const turnProcess = hasDurableParts && !isUnsettled && message.status === "complete"
+    ? durablePresentation.turnProcess : undefined;
+  const activeGeneration = hasDurableParts && isActiveRunMessage && !durablePresentation.outcome
+    ? durablePresentation.generation : undefined;
+  const [turnProcessChoice, setTurnProcessChoice] = useState<{ key: string; open: boolean }>();
+  const processOpen = !turnProcess?.collapsible || (turnProcessChoice?.key === turnProcess.key && turnProcessChoice.open);
+  const revealProcess = Boolean(turnProcess && focus && durablePresentation.segments.some(segment =>
+    turnProcess.processKeys.has(segment.key) && (
+      (segment.kind === "content" && segment.part.type === "text" && focus.textId !== undefined && segment.part.id === focus.textId) ||
+      (segment.kind === "activity" && segment.items.some(item => item.id === focus.activityId))
+    )
+  ));
+  useLayoutEffect(() => {
+    if (turnProcess && revealProcess) setTurnProcessChoice({ key: turnProcess.key, open: true });
+  }, [turnProcess?.key, focus?.requestId, revealProcess]);
   const assistantContentParts = message.role === "assistant" &&
     message.status === "streaming" && textAndMediaParts.length === 0
       ? ([{ type: "text", text: "" }] satisfies ChatMessagePart[])
@@ -1024,7 +1041,7 @@ function UChatMessageRow({
             onOpenDetail={onOpenProgressDetail}
           />}
           <UChatAssistantBubbleShell>
-            {textAndMediaParts.length === 0 && isRunning && !durablePresentation.hasActivity && !hasDurableOutcome ? (
+            {textAndMediaParts.length === 0 && isRunning && !durablePresentation.hasActivity && !hasDurableOutcome && !activeGeneration ? (
               <div className="inline-flex items-center gap-2 text-sm text-text-secondary">
                 <span
                   className="inline-flex items-center gap-1"
@@ -1051,18 +1068,43 @@ function UChatMessageRow({
               </div>
             ) : null}
 
-            {hasDurableParts ? durablePresentation.segments.map(segment =>
-              segment.kind === "activity" ? <UChatDurableActivity key={segment.key} items={segment.items} owners={durablePresentation.childLabels}
-                focus={focus?.activityId?{activityId:focus.activityId,requestId:focus.requestId}:undefined}
-                action={ActivityAction?activity=><ActivityAction message={message} activity={activity}/>:undefined} />
-                : segment.kind === "outcome" ? <UChatDurableOutcome key={segment.key} item={segment.item} />
-                : <div key={segment.key} data-durable-text-id={segment.part.type==="text"?segment.part.id:undefined} tabIndex={segment.part.type==="text"&&segment.part.id?-1:undefined} className="rounded-ui-control focus:outline-none focus:ring-2 focus:ring-primary/30"><MessagePartContent part={segment.part}
-                    preferMarkdownForText={preferMarkdownForText}
-                    isStreamingText={message.status === "streaming" && isActiveRunMessage && segment.part.type === "text" && segment.part.id?.startsWith("partial:") === true}
-                    resolveAttachmentSource={resolveAttachmentSource}
-                    onPreviewImage={onPreviewImage} onLoadMedia={onRequestScrollToBottom}
-                    workspaceReference={slots?.WorkspaceReferenceLink ? { message, Link: slots.WorkspaceReferenceLink } : undefined} /></div>
-            ) : assistantContentParts.map((part, index) => (
+            {turnProcess && (
+              <button
+                type="button"
+                data-durable-outcome="answered"
+                data-uchat-turn-process={turnProcess.key}
+                aria-expanded={processOpen}
+                disabled={!turnProcess.collapsible}
+                onClick={() => setTurnProcessChoice({ key: turnProcess.key, open: !processOpen })}
+                className="mb-2 flex min-h-8 w-full min-w-0 items-center gap-1 border-b border-border/60 bg-transparent pb-2 text-left text-chat-trace text-text-tertiary enabled:hover:text-text-secondary focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/30"
+              >
+                {t("chat.thread.durableActivity.outcome.answered")}
+                {turnProcess.collapsible && <ChevronDown className={`size-3.5 shrink-0 ${processOpen ? "rotate-180" : ""}`} aria-hidden="true" />}
+              </button>
+            )}
+            {hasDurableParts ? durablePresentation.segments.map(segment => {
+              if (turnProcess && segment.kind === "outcome") return null;
+              const processMember = turnProcess?.processKeys.has(segment.key) === true;
+              const answerMember = turnProcess?.answerKeys.has(segment.key) === true;
+              // Keep the same keyed seats at settlement; only disclosure changes.
+              // A trajectory jump can reveal the original seat before focusing it.
+              return (
+                <div key={segment.key} hidden={processMember && !processOpen}
+                  data-uchat-turn-process-row={processMember || undefined}
+                  data-uchat-turn-answer={answerMember || undefined}>
+                  {segment.kind === "activity" ? <UChatDurableActivity items={segment.items} owners={durablePresentation.childLabels}
+                    focus={focus?.activityId?{activityId:focus.activityId,requestId:focus.requestId}:undefined}
+                    action={ActivityAction?activity=><ActivityAction message={message} activity={activity}/>:undefined} />
+                    : segment.kind === "outcome" ? <UChatDurableOutcome item={segment.item} />
+                    : <div data-durable-text-id={segment.part.type==="text"?segment.part.id:undefined} tabIndex={segment.part.type==="text"&&segment.part.id?-1:undefined} className="rounded-ui-control focus:outline-none focus:ring-2 focus:ring-primary/30"><MessagePartContent part={segment.part}
+                        preferMarkdownForText={preferMarkdownForText}
+                        isStreamingText={message.status === "streaming" && isActiveRunMessage && segment.part.type === "text" && segment.part.id?.startsWith("partial:") === true}
+                        resolveAttachmentSource={resolveAttachmentSource}
+                        onPreviewImage={onPreviewImage} onLoadMedia={onRequestScrollToBottom}
+                        workspaceReference={slots?.WorkspaceReferenceLink ? { message, Link: slots.WorkspaceReferenceLink } : undefined} /></div>}
+                </div>
+              );
+            }) : assistantContentParts.map((part, index) => (
               <MessagePartContent
                 key={`${presentationKey}-${part.type}-${index}`}
                 part={part}
@@ -1073,6 +1115,14 @@ function UChatMessageRow({
                 onLoadMedia={onRequestScrollToBottom}
               />
             ))}
+
+            {activeGeneration && (
+              <div role="status" data-durable-generation-id={activeGeneration.id}
+                className="my-2 flex items-center gap-2 text-chat-trace text-text-tertiary">
+                <LoaderCircle className="size-3.5 shrink-0 motion-safe:animate-spin" aria-hidden="true" />
+                {t("chat.thread.durableActivity.generation." + activeGeneration.status)}
+              </div>
+            )}
 
             {MessageExtensions ? (
               <MessageExtensions

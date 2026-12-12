@@ -50,7 +50,41 @@ export function projectActivity(parts: ChatMessagePart[]) {
         segments.push({ kind: "outcome", key: item.id, item });
     }
   });
-  return { segments, childLabels, hasActivity: anchors.length > 0 };
+  const outcomes = parts.flatMap(part => {
+    const item = readActivity(part);
+    return item?.kind === "run_outcome" ? [item] : [];
+  });
+  const turnProcess = projectTurnProcess(segments, outcomes, anchors);
+  const generation = parts.map(readActivity).find(item => item?.kind === "generation");
+  return { segments, childLabels, hasActivity: anchors.length > 0, turnProcess,
+    generation: generation?.kind === "generation" ? generation : undefined,
+    outcome: outcomes.length === 1 ? outcomes[0] : undefined };
+}
+
+/** Only a governed successful terminal with an exact native answer suffix can
+ * establish the disclosure boundary. Old or incomplete projections stay flat. */
+function projectTurnProcess(segments: ActivitySegment[], outcomes: RunOutcome[], anchors: ActivityAnchor[]) {
+  const outcome = outcomes.length === 1 ? outcomes[0] : undefined;
+  if (outcome?.status !== "answered" || outcome.answerEntryId === undefined || outcome.effectsUncertain) return undefined;
+  const content = segments.filter(segment => segment.kind !== "outcome");
+  const answerPrefix = `entry:${outcome.answerEntryId}:`;
+  const isAnswer = (segment: ActivitySegment) => segment.kind === "content" &&
+    segment.part.type === "text" && segment.part.id !== undefined &&
+    segment.part.id.startsWith(answerPrefix) && /^\d+$/.test(segment.part.id.slice(answerPrefix.length));
+  const answerStart = content.findIndex(isAnswer);
+  if (answerStart <= 0 || !content.slice(answerStart).every(isAnswer)) return undefined;
+  const process = content.slice(0, answerStart);
+  const answer = content.slice(answerStart);
+  if (!answer.some(segment => segment.kind === "content" && segment.part.type === "text" && segment.part.text.trim())) return undefined;
+  return {
+    key: `${outcome.id}:${outcome.answerEntryId}`,
+    outcome,
+    processKeys: new Set(process.map(segment => segment.key)),
+    answerKeys: new Set(answer.map(segment => segment.key)),
+    // Preserve failed/cancelled/unfinished tool evidence even when the model
+    // ultimately recovered and delivered an answer.
+    collapsible: anchors.every(item => item.status === "completed"),
+  };
 }
 
 function belongsTo(item: ActivityAnchor, child: ChildAnchor) {
