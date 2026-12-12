@@ -1,3 +1,4 @@
+import { isToolApprovalThreshold, type ToolApprovalThreshold } from "@ui-chat-mira/core/tool-risk";
 "use client";
 
 import React, { useEffect, useMemo, useRef, useState } from "react";
@@ -25,6 +26,7 @@ import {
   UChatThreadView,
   type UChatThreadSlots,
 } from "@/shared/uchat/ui";
+import { getThreadRunStatus } from "@/shared/uchat/core";
 import type { ChatComposerAction, ChatThreadContextTag } from "@/shared/uchat/core";
 import { WorkbenchWindowToggle } from "@/app/workbench/WorkbenchWindowToggle";
 import { Modal, SearchSelectModal, message, TextInput, Button } from "@/shared/ui";
@@ -73,20 +75,13 @@ export default function UChatThread() {
   const activeThreadId = useChatRuntimeSelector((state) => state.activeThreadId);
   const threads = useChatRuntimeSelector((state) => state.threads);
   const composer = useChatRuntimeSelector((state) => state.composer);
-  const runStatus = useChatRuntimeSelector((state) => state.runStatus);
-  const activeRunThreadId = useChatRuntimeSelector(
-    (state) => state.activeRunThreadId,
-  );
+  const currentThreadRunStatus = useChatRuntimeSelector((state) => getThreadRunStatus(state, state.activeThreadId));
   const threadStatus = useChatRuntimeSelector((state) => state.threadStatus);
   const capabilities = useChatRuntimeSelector((state) => state.capabilities);
   const activeThread =
     threads.find((thread) => thread.id === activeThreadId) ?? null;
   const messages = activeThread?.messages ?? [];
-  const hasRunningTask = runStatus.type === "running";
-  const isRunning = hasRunningTask && activeRunThreadId === activeThreadId;
-  const currentThreadRunStatus = isRunning
-    ? runStatus
-    : ({ type: "idle" } as const);
+  const isRunning = currentThreadRunStatus.type === "running";
   const latestAssistantMessage =
     [...messages].reverse().find((message) => message.role === "assistant") ?? null;
   const latestAssistantAgentMetadata =
@@ -103,6 +98,8 @@ export default function UChatThread() {
     draftRoleId,
     draftAgentEnabled,
     draftAgentExecutionStrength,
+    draftToolApprovalThreshold,
+    setDraftToolApprovalThreshold,
     setDraftAgentExecutionStrength,
     setDraftRoleId,
     setDraftAgentEnabled,
@@ -130,17 +127,28 @@ export default function UChatThread() {
   const isAgentEnabled = activeThreadId ? isThreadAgentEnabled : draftAgentEnabled;
   const persistedStrength = activeThread?.metadata?.agentExecutionStrength;
   const strength = activeThreadId ? (isAgentExecutionStrength(persistedStrength) ? persistedStrength : null) : draftAgentExecutionStrength ?? null;
-  const savingStrength = useRef(false);
-  const [strengthSaving, setStrengthSaving] = useState(false);
+  const persistedApproval = activeThread?.metadata?.toolApprovalThreshold;
+  const approval = activeThreadId ? (isToolApprovalThreshold(persistedApproval) ? persistedApproval : null) : draftToolApprovalThreshold ?? null;
+  const savingStrength = useRef(new Set<string | null>());
+  const [savingStrengthIds, setSavingStrengthIds] = useState<Set<string | null>>(new Set());
+  const strengthSaving = savingStrengthIds.has(activeThreadId);
   const handleStrength = async (value: AgentExecutionStrength | null) => {
-    if (savingStrength.current || hasRunningTask || value === strength) return;
+    if (savingStrength.current.has(activeThreadId) || isRunning || value === strength) return;
     if (!activeThreadId) { setDraftAgentExecutionStrength(value); return; }
-    savingStrength.current = true; setStrengthSaving(true);
+    savingStrength.current.add(activeThreadId); setSavingStrengthIds(new Set(savingStrength.current));
     try {
       await runtime.updateThread(activeThreadId, { metadata: { agentExecutionStrength: value } });
     } catch (error) {
       message.error(error instanceof Error ? error.message : t("settings.agentExecution.saveFailed"));
-    } finally { savingStrength.current = false; setStrengthSaving(false); }
+    } finally { savingStrength.current.delete(activeThreadId); setSavingStrengthIds(new Set(savingStrength.current)); }
+  };
+  const handleApproval = async (value: ToolApprovalThreshold | null) => {
+    if (savingStrength.current.has(activeThreadId) || isRunning || value === approval) return;
+    if (!activeThreadId) { setDraftToolApprovalThreshold(value); return; }
+    savingStrength.current.add(activeThreadId); setSavingStrengthIds(new Set(savingStrength.current));
+    try { await runtime.updateThread(activeThreadId, { metadata: { toolApprovalThreshold: value } }); }
+    catch (error) { message.error(error instanceof Error ? error.message : t("settings.agentApproval.saveFailed")); }
+    finally { savingStrength.current.delete(activeThreadId); setSavingStrengthIds(new Set(savingStrength.current)); }
   };
   const canRunAgent = isAgentEnabled && !strengthSaving;
   const isAgentRunning =
@@ -161,7 +169,6 @@ export default function UChatThread() {
 
   const { isComposerDisabled, isSendDisabled, placeholder } =
     useUChatComposerState({
-      hasRunningTask,
       isCurrentThreadRunning: isRunning,
       hasKnowledgeBase: false,
       hasDefaultLlm,
@@ -409,7 +416,7 @@ export default function UChatThread() {
   };
 
   const handleAgentSend = async () => {
-    if (savingStrength.current) return;
+    if (savingStrength.current.has(activeThreadId)) return;
     if (!isAgentEnabled) {
       message.error(t("chat.thread.agent.enableFirst"));
       return;
@@ -508,7 +515,7 @@ export default function UChatThread() {
 
   return (
     <>
-      <AgentExecutionComposerContext.Provider value={{enabled:isAgentEnabled && !historicalKnowledgeThread, disabled:hasRunningTask || strengthSaving, value:strength, modelName:hasDefaultLlm ? configMap.llm?.name || configMap.llm?.remoteModelId || undefined : undefined, onSelect:value=>void handleStrength(value)}}>
+      <AgentExecutionComposerContext.Provider value={{enabled:isAgentEnabled && !historicalKnowledgeThread, disabled:isRunning || strengthSaving, value:strength, approvalValue:approval, onApprovalSelect:value=>void handleApproval(value), modelName:hasDefaultLlm ? configMap.llm?.name || configMap.llm?.remoteModelId || undefined : undefined, onSelect:value=>void handleStrength(value)}}>
       <DesktopChatMessageExtensionsProvider
         onRequestTts={handleRequestTts}
         onRequestImage={showImageAction ? handleRequestImage : undefined}
@@ -542,7 +549,7 @@ export default function UChatThread() {
             runtime.removeComposerAttachment(attachmentId)
           }
           onSend={() => {
-            if (savingStrength.current) return;
+            if (savingStrength.current.has(activeThreadId)) return;
             if (isAgentEnabled) {
               return handleAgentSend();
             }
@@ -555,9 +562,9 @@ export default function UChatThread() {
               ? runtime.send({ requestedToolGroupIds })
               : runtime.send();
           }}
-          onCancelSend={() => runtime.cancelSend()}
-          onRegenerate={historicalKnowledgeThread || strengthSaving ? undefined : (messageId) => savingStrength.current ? undefined : runtime.regenerate(messageId)}
-          onEditUserMessage={historicalKnowledgeThread || strengthSaving ? undefined : (messageId, text, parts) => savingStrength.current ? undefined : runtime.editUserMessage(messageId, text, parts)}
+          onCancelSend={() => runtime.cancelSend(activeThreadId)}
+          onRegenerate={historicalKnowledgeThread || strengthSaving || isRunning ? undefined : (messageId) => savingStrength.current.has(activeThreadId) ? undefined : runtime.regenerate(messageId)}
+          onEditUserMessage={historicalKnowledgeThread || strengthSaving || isRunning ? undefined : (messageId, text, parts) => savingStrength.current.has(activeThreadId) ? undefined : runtime.editUserMessage(messageId, text, parts)}
           onComposerAction={handleComposerAction}
           threadContextTags={threadContextTags}
           onRemoveThreadContextTag={handleRemoveThreadContextTag}

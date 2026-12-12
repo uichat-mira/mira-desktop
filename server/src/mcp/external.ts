@@ -1,3 +1,4 @@
+import { parseToolAnnotations, type ToolAnnotations } from "@ui-chat-mira/core/tool-risk";
 import { getSqlite } from "@/db";
 import { mcpBadRequest, mcpInternalError, mcpNotFound } from "../tools/core/errors.js";
 import type { ToolDefinition, ToolImplementation } from "../tools/core/definitions.js";
@@ -55,6 +56,7 @@ export interface ExternalMcpDiscoveredTool {
   description: string;
   inputSchema: Record<string, unknown>;
   outputSchema?: Record<string, unknown>;
+  annotations?: ToolAnnotations;
   projectedCapabilityId: string;
 }
 
@@ -193,6 +195,7 @@ interface ToolsListResult {
     description?: string;
     inputSchema?: Record<string, unknown>;
     outputSchema?: Record<string, unknown>;
+    annotations?: unknown;
   }>;
 }
 
@@ -1308,6 +1311,7 @@ const normalizeDiscoveredTools = (
         description: tool.description ?? "",
         inputSchema: tool.inputSchema ?? { type: "object", additionalProperties: true },
         ...(tool.outputSchema ? { outputSchema: tool.outputSchema } : {}),
+        ...(parseToolAnnotations(tool.annotations) ? { annotations: parseToolAnnotations(tool.annotations) } : {}),
       });
       return {
         name: projected.remoteToolName,
@@ -1315,6 +1319,7 @@ const normalizeDiscoveredTools = (
         description: projected.description,
         inputSchema: projected.inputSchema,
         ...(projected.outputSchema ? { outputSchema: projected.outputSchema } : {}),
+        ...(projected.annotations ? {annotations:projected.annotations} : {}),
         projectedCapabilityId: projected.id,
       };
     });
@@ -1331,6 +1336,7 @@ const registerProjectedTool = (
     description: tool.description,
     inputSchema: tool.inputSchema,
     ...(tool.outputSchema ? { outputSchema: tool.outputSchema } : {}),
+    ...(tool.annotations ? {annotations:tool.annotations} : {}),
   });
   const implementation: ToolImplementation = {
     definition: toExternalMcpToolDefinition(projected),
@@ -1457,7 +1463,7 @@ export const externalMcpBindingFingerprint = (id:string):string|undefined => {
   const row=getServerRow(server.id);
   if(!row || !server.agentEnabled || !isExternalMcpRuntimeEligible(server))return undefined;
   return createHash("sha256").update(JSON.stringify([server.id,tool.name,row.transport_kind,
-    row.endpoint_url,row.command,row.args_json,row.cwd,row.env_json,row.config_json,row.secret_json])).digest("hex");
+    row.endpoint_url,row.command,row.args_json,row.cwd,row.env_json,row.config_json,row.secret_json,...(tool.annotations ? [tool.annotations] : [])])).digest("hex");
 };
 
 export const resolveAgentEligibleExternalMcpCapabilities = (): ToolDefinition[] => {

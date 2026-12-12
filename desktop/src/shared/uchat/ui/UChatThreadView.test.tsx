@@ -999,3 +999,49 @@ test("Durable workspace links use the resource slot; external links and literal 
   assert.ok(screen.getByRole("button",{name:"Website"}).hasAttribute("data-streamdown"));
   assert.equal(screen.queryByRole("button",{name:"literal"}),null);
 });
+
+test("SMOKE-01 hides only the active assistant actions until settlement, including restored approval", () => {
+  const Extension = ({ message, placement }: UChatMessageExtensionProps) =>
+    placement === "actions" ? <span data-testid={`actions-${message.id}`}>media actions</span> : null;
+  const historical = baseAssistantMessage({ id: "history" });
+  const view = (message: ChatMessage, running: boolean) => (
+    <UChatThreadView
+      activeThreadId="thread-1"
+      title="Thread"
+      messages={[historical, baseUserMessage(), message]}
+      composer={{ text: "", attachments: [] }}
+      runStatus={{ type: running ? "running" : "idle" }}
+      threadStatus="ready"
+      capabilities={{ composerActions: [], messagePresentation: {} }}
+      hasKnowledgeBase={false}
+      placeholder="Type"
+      isSendDisabled={false}
+      onComposerTextChange={() => {}}
+      onComposerAttachmentsChange={() => {}}
+      onSend={() => {}}
+      onRegenerate={() => {}}
+      onComposerAction={() => {}}
+      threadContextTags={[]}
+      resolveAttachmentSource={(value) => value}
+      slots={{ MessageExtensions: Extension }}
+    />
+  );
+  const current = baseAssistantMessage({ id: "current", status: "streaming" });
+  const { rerender } = render(view(current, true));
+  const regenerate = () => screen.getAllByRole("button", { name: i18n.t("chat.thread.actions.regenerate") });
+  assert.ok(screen.getByTestId("actions-history"));
+  assert.equal(screen.queryByTestId("actions-current"), null);
+  assert.equal(regenerate().length, 1);
+  rerender(view({ ...current, status: "complete" }, true));
+  assert.equal(screen.queryByTestId("actions-current"), null);
+  rerender(view({ ...current, status: "complete", metadata: { agent: { status: "waiting_approval" } } }, false));
+  assert.equal(screen.queryByTestId("actions-current"), null);
+  rerender(view({ ...current, status: "complete" }, false));
+  assert.ok(screen.getByTestId("actions-current"));
+  assert.equal(regenerate().length, 2);
+  for (const status of ["cancelled", "error"] as const) {
+    rerender(view({ ...current, status }, false));
+    assert.ok(screen.getByTestId("actions-current"));
+    assert.equal(regenerate().length, 2);
+  }
+});

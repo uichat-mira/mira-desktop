@@ -560,6 +560,7 @@ export function UChatThreadView({
                           )}
                           message={message}
                           isRunning={isRunning}
+                          isActiveRunMessage={isRunning && messageIndex === messages.length - 1}
                           assistantAvatarSrc={assistantAvatarSrc}
                           assistantDisplayName={assistantDisplayName}
                           assistantTypingLabel={assistantTypingLabel}
@@ -788,6 +789,7 @@ function UChatMessageRow({
   presentationKey,
   message,
   isRunning,
+  isActiveRunMessage,
   assistantAvatarSrc,
   assistantDisplayName,
   assistantTypingLabel,
@@ -810,6 +812,7 @@ function UChatMessageRow({
   presentationKey: string;
   message: ChatMessage;
   isRunning: boolean;
+  isActiveRunMessage: boolean;
   assistantAvatarSrc?: string | null;
   assistantDisplayName?: string;
   assistantTypingLabel?: string;
@@ -875,6 +878,8 @@ function UChatMessageRow({
   const durablePresentation = useMemo(() => projectActivity(message.parts), [message.parts]);
   const hasDurableOutcome = hasDurableParts && durablePresentation.segments.some(s => s.kind === "outcome");
   const agentMetadata = message.metadata?.agent as { status?: string } | undefined;
+  const isUnsettled = isActiveRunMessage || message.status === "pending" || message.status === "streaming" ||
+    agentMetadata?.status === "running" || agentMetadata?.status === "waiting_approval";
   const assistantContentParts = message.role === "assistant" &&
     message.status === "streaming" && textAndMediaParts.length === 0
       ? ([{ type: "text", text: "" }] satisfies ChatMessagePart[])
@@ -1088,7 +1093,7 @@ function UChatMessageRow({
             ) : null}
           </UChatAssistantBubbleShell>
 
-          <div className="mt-chat-action-top flex items-center gap-chat-action-gap pl-chat-action-left">
+          {!isUnsettled && <div className="mt-chat-action-top flex items-center gap-chat-action-gap pl-chat-action-left">
             {MessageExtensions ? (
               <MessageExtensions
                 message={message}
@@ -1154,7 +1159,7 @@ function UChatMessageRow({
                 <span className="text-text-tertiary">{sources.length}</span>
               </button>
             ) : null}
-          </div>
+          </div>}
         </div>
       </div>
     </div>

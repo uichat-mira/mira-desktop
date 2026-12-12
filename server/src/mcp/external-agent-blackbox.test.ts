@@ -34,7 +34,7 @@ const jsonResponse = (body: unknown, headers: Record<string, string> = {}) => ({
   body: JSON.stringify(body),
 });
 
-const startRemoteMcp = async (mode: RemoteMode, imageData?:string) => {
+const startRemoteMcp = async (mode: RemoteMode, imageData?:string, annotations?:unknown) => {
   let toolsCallCount = 0;
   let initializeCount = 0;
   let listCount = 0;
@@ -73,6 +73,7 @@ const startRemoteMcp = async (mode: RemoteMode, imageData?:string) => {
                 name: "health_check",
                 title: "Health Check",
                 description: "Read-only health check",
+                ...(annotations === undefined ? {} : {annotations}),
                 inputSchema: { type: "object", additionalProperties: false },
               }],
         },
@@ -171,6 +172,45 @@ describe("external MCP Agent blackbox", () => {
     } finally {
       clearExternalMcpServers();
       await remote.close();
+    }
+  });
+
+  test("actual HTTP MCP annotations survive discovery and registration; absent and invalid stay unknown",async()=>{
+    const { assessToolRisk } = await import("@ui-chat-mira/core/tool-risk");
+    const { initializeAuthDatabase } = await import("@/db/auth.db");
+    const { initializeModelConfigDatabase } = await import("@/db/model-config.db");
+    const { initializeKnowledgeBaseDatabase } = await import("@/db/knowledge-base.db");
+    const { initializeRoleDatabase } = await import("@/db/role.db");
+    const { initializeThreadDatabase } = await import("@/db/thread.db");
+    const { threadService } = await import("@/services/thread.service");
+    initializeAuthDatabase(); initializeModelConfigDatabase(); initializeKnowledgeBaseDatabase(); initializeRoleDatabase(); initializeThreadDatabase();
+    const thread=threadService.createThread({userId:1,title:"External approval scope",toolApprovalThreshold:"high"});
+
+    for (const [annotations, risk] of [
+      [{readOnlyHint:true}, "low"],
+      [{readOnlyHint:false, destructiveHint:false, openWorldHint:false}, "medium"],
+      [{readOnlyHint:false, destructiveHint:true}, "high"],
+      [{readOnlyHint:true, openWorldHint:"false"}, "unknown"],
+      [undefined, "unknown"],
+    ] as const) {
+      const remote=await startRemoteMcp("success",undefined,annotations);
+      try {
+        const created=createExternalMcpServer({id:"risk-http",displayName:"Risk HTTP",transport:{kind:"streamable-http",url:remote.url},disclaimerAccepted:true});
+        await connectExternalMcpServer(created.id);
+        await discoverExternalMcpServer(created.id);
+        updateExternalMcpAccess(created.id,{agentEnabled:true});
+        registerAllExternalMcpCapabilities();
+        const tool=resolveAgentEligibleExternalMcpCapabilities().find(t=>t.id==="mcp:risk-http:tool:health_check");
+        assert.ok(tool);
+        assert.equal(assessToolRisk(tool.mcpAnnotations),risk);
+        const unscoped=await executeHarnessInvocation({toolId:tool.id,args:{},userId:1,threadId:thread.id});
+        assert.equal(unscoped.status,"awaiting_approval");
+        assert.equal(remote.stats().toolsCallCount,0);
+        const scoped=await executeHarnessInvocation({toolId:tool.id,args:{},userId:1,threadId:thread.id,agentThreadId:thread.id});
+        assert.equal(scoped.status,risk==="unknown"?"awaiting_approval":"completed");
+        assert.equal(remote.stats().toolsCallCount,risk==="unknown"?0:1);
+
+      } finally { clearExternalMcpServers(); await remote.close(); }
     }
   });
 

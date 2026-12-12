@@ -239,6 +239,8 @@ Pi Durable 1.8.0 本机实际实现：Agent.tools 是已提供的模型工具，
 | SMOKE-02 | 维护者报告对话标题未生成 | P1 | 查现行标题生成触发条件、配置模型、持久化及 UI 更新链路；确定是未触发、生成失败、未落库或未呈现；验证正常对话及 Durable 对话 |
 | SMOKE-03 | 维护者报告应用挂起，挂起期间被计入预算并最终耗尽 | P0（初判） | 纳入 G09 预算与生命周期调查；先区分系统休眠、应用挂起、模型请求或其他阻塞，核实 Run 时间线及预算计算，再由维护者裁决工作时间、等待时间、硬截止策略；不可把挂起原因或预算根因当作已证实 |
 
+**SMOKE-01/02 修复候选（2026-12-11）：** 维护者明确授权仅修此二项，标题使用 `llm`，不用编排/小模型。独立工作树以 #634 合并提交 e958c5da 为基线；UI 与标题合同分别见 [UChat 当前合同](uchat.md) §13 和 [Chat 当前真相](CHAT_CURRENT_TRUTH.md) §4.1。Desktop DOM 回归 29/29；Server 五文件 109/109，含真实 Pi Native + HTTP loopback fixture：Main 与 Child 配置不同模型 ID，实际标题请求仅一次且为主模型 gpt-4o、不带工具；覆盖普通问答/图片标题、LLM 失败确定性标题、手动改名竞争、审批后完成和历史回放。初次 Host 联调用例在未修改 e958c5da 亦失败；Node 环境代理无 loopback 豁免，仅给本次测试进程配置 NO_PROXY/no_proxy=127.0.0.1,localhost 后整组通过，不改产品代理或测试断言。真实外部模型时延、真人 Electron 与 Windows 未验收；不修改 SMOKE-03~07、运行时预算、审批、记忆整理或模型角色配置。不收卡、不发布。
+
 **SMOKE-04 · 跨端审批策略统一（维护者新增治理建议，待调研、未定级）**
 
 - 维护者建议优先实现统一审批策略。现状线索：桌面向手机端暴露 MCP 相关字段，手机端已有简易风险等级计算引擎（维护者报告，尚未核对 Desktop/Mobile 当前代码与字段合同）。
@@ -246,6 +248,12 @@ Pi Durable 1.8.0 本机实际实现：Agent.tools 是已提供的模型工具，
 - 延续 §0.7 的已裁决边界：审批依据工具自身定义及真实权限合同，不恢复 Agent MVP 自研审批决策层，不让治理层代替智能体思考，不以客户端风险估算替代执行端权限校验。统一策略的具体归属、字段、计算规则、跨端同步及迁移方式仍需调研与维护者确认；本条不授权改变审批规则或扩大自动放行权限。
 
 **SMOKE-04 补充真人反馈：** 鹈鹕 SVG 烟测因审批过于频繁，维护者主动停止继续验收，转为个人网站多文件场景。审批疲劳已经实际影响任务完成与产品使用意愿；尚未统计审批次数或核实具体触发规则，不据此直接取消审批。
+
+**SMOKE-04 维护者裁决与 Desktop 实施（2026-12-12）：** 维护者明确要求内置、第一方、第三方工具无条件使用同一声明风险规则，智能体全局配置与线程独立覆盖均支持分级自动审批。选定规则与 Mobile MOB-122/123 一致（除不按来源/信任名单区分风险评级）：只读 low；明确非破坏且封闭写入 medium；破坏或开放环境写入 high；缺失、不完整、无效 unknown；幂等不降级。关闭（默认）/低/中/高累积放行普通需要审批的已知风险，unknown 不自动通过。声明并非实际权限或数据披露许可。Desktop `@ui-chat-mira/core/tool-risk` 是本仓库纯规则入口；工具自有 behavior 与外部 MCP 发现注解经同一投影，保存有效标准字段，不以 sideEffect 猜风险。外部声明变化纳入已有绑定指纹，旧无声明记录保持 unknown，需重新发现。未建立来源白名单。
+
+Desktop 候选在现有 agent_execution_settings 表增加 account approval_threshold（原 strength 不变）、Thread 增加 nullable toolApprovalThreshold（null 继承，off 显式关闭）；新增本地认证 GET/PUT /agent-approval-settings，沿用 Thread CRUD 与 Welcome draft capture，设置 → 智能体及现有 Composer 菜单。远程配对/Cloud caller 不获新增修改权限。Host-owned Pi Durable Main/Child 的既有 evaluateInvocationApproval 和最终 Harness 执行复核读取当前账号/Thread 有效策略，不建新的审批引擎/Signal/模型/授权。已经停泊的人工审批不因提高档位被自动提交；策略收紧可阻止尚未执行的调用，不自动重放。已存在无需审批的工具不因此新增审批。工作区边界、工具权限、精确审批、浏览器专属策略不变；未绑定 Host Agent Thread 的 Tool Lab、Standalone Remote MCP 仍按其原合同执行。Write/Edit 工具的整个 schema 仍声明 high，不擅自将覆盖或局部编辑降为 medium。
+
+本轮 Desktop 的原生候选与实际 HTTP MCP fixture 证明配置读取、三档累计、已知/未知声明、scope 和文件编辑的行为，尚未发布或获得全量验收；Mobile 源码 81bbce7c 的 Local Provider 风险评级仍存在独立信任判定，且生产普通自动审批对象尚未打通。Mobile source-neutral 评级/线程策略接入需独立施工与验证，不得宣称两端均已上线。现有私密结果披露许可、Remote Host 权威和触界独立策略不退役。未运行外部付费模型或真实第三方写操作。
 
 **SMOKE-05 · 智能体反复返工、难以收敛（维护者现场反馈，待调查、未定级）**
 
@@ -272,6 +280,8 @@ Pi Durable 1.8.0 本机实际实现：Agent.tools 是已提供的模型工具，
 - **额外调用角色错位（已确认，关联 SMOKE-02）：** `services/provider-proxy.service/index.ts` 的 streamTaskChatText 经 resolution.ts 的 resolveAgentTaskProvider 优先使用 agentTask，未配置才使用 task。普通问答在完成后用此入口生成标题；其余调用者含 task-structured-output 与 task-model.service，需逐个核实真实业务职责后决定删留，不盲删实际消费者。独立 task 仍有会话摘要、记忆整理等调用者。正式 Agent 分支在 startDurableChat 后直接返回，当前未进入普通问答的标题生成回调；ChatProjection.persist 直接写消息，也未走普通问答的记忆整理入口。此为源码路径证据，SMOKE-02 仍需真人/纵切验证，不据此宣称标题或记忆问题已修复。
 - **Child 前置依赖（已确认）：** preflightConfiguredDurableChat 调用 resolveDurableMainModel(true)，正式 nativeOptions 也启用 child，因此即使 Main 最终不委派，也必须先解析有效 Child 模型绑定；绑定本身不产生模型请求。是否允许仅配置 Main 使用智能体、Child 不可用时如何明确披露，待产品裁决，禁止静默回退。
 - **后续验收建议：** 核实实际 Main-only 与主动委派的模型请求/角色身份；无额外编排请求，任务辅助调用按真实职责归属；设置名称、必填条件和失败信息与实际行为一致；标题与记忆行为分别核验。不得恢复 Planner 或引入新的模型路由/调度循环。现阶段只登记问题及建议，未修改模型配置、生产代码、运行环境或任务状态；不新建 GitHub Issue，不收卡。
+
+**SMOKE-07 维护者裁决与修复候选（2026-12-11）：** 维护者确认 Main 只需 `llm`；`agentTask` 是可选子智能体模型，不是编排模型；`task` 不替代 Child。正式 Host 在准入时依据 agentTask 默认绑定是否为空决定 Child 能力，空绑定不注册原生 delegate_task，Main 保留正常工具与 Skill；显式但不合法绑定仍明确拒绝，不静默回退。新 Run 在已有 runtimeInput 冻结 durableChildEnabled，原生 scope manifest 及 model binding hash 仍负责恢复核验；旧 Durable Run 缺少该字段保持原本 Child 启用语义，不重写历史或重置预算。中英文设置文案统一。Mac Node 26.13.1：Server 配置、正式 HTTP Host、真实 Native 委派三个文件 105/105，pnpm check exit 0；本地模型夹具分别验证无 Child 和配置 Child 时 Main 完成、实际工具列表及两轮只产生两次 gpt-4o 请求，task 配置不替代 Child。测试进程使用 loopback NO_PROXY，不改产品代理。真实外部模型、无 Child 的跨进程挂起恢复及 Electron 真人验收未单独运行。此轮仅完成 Child 可选和配置语义切片；标题由独立 #635 负责（不在本分支重复实现），其他 task-model 消费者的职责和 Durable 记忆整理仍需按各自实际业务合同核查，不盲改、不收卡、不发布。
 
 **G08 受控真人烟测及前端原型调整（2026-12-10）：** 维护者以「在工作空间创建一个 aaa.txt，内容是 hello，再把文件返回给我」替代开放式创作任务。截图 image(20261210-094056).png 显示一次写入完成、助手主动提供 aaa.txt 文件链接、任务完成、链接打开原工作区、目录定位及 hello 文本预览；这是最小文件交付正向证据，未覆盖另存为/跨端等其他验收项。对话仍显示「新对话」，补充支持 SMOKE-02。维护者要求参考 Trae 截图 image(20261210-094120).png，只改前端原型，不增加未实现的后端功能及说明文字。文件 Surface 改为顶部文件名、打开按钮、操作菜单和文件树开关，左侧主要预览、右侧窄文件树，图片居中、文本顶部对齐、文件类型图标及中性选中态；原工作区身份与资源授权、原生文件动作、Provider 合同不变。前端专项 7/7 与 Desktop typecheck 通过；维护者于 2026-12-10 对 d4d9a4c5 改版明确反馈「视觉通过」，本轮文件工作台视觉原型验收通过；仅确认视觉范围，不代替 G08-C 完整功能验收，不关闭 G08 或其他烟测问题。
 

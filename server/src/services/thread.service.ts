@@ -1,3 +1,4 @@
+import type { ToolApprovalThreshold } from "@ui-chat-mira/core/tool-risk";
 import {
   canonicalMessageCleanupRepository,
   chatWorkspaceRepository,
@@ -33,6 +34,7 @@ export interface ThreadResponse {
   roleId: string | null;
   agentEnabled: boolean;
   agentExecutionStrength: AgentExecutionStrength | null;
+  toolApprovalThreshold: ToolApprovalThreshold | null;
   ttsEnabled: boolean;
   imageEnabled: boolean;
   contextSummary: string | null;
@@ -92,6 +94,7 @@ export interface CreateThreadInput {
   roleId?: string | null;
   agentEnabled?: boolean | null;
   agentExecutionStrength?: AgentExecutionStrength | null;
+  toolApprovalThreshold?: ToolApprovalThreshold | null;
   ttsEnabled?: boolean | null;
   imageEnabled?: boolean | null;
   contextSummary?: string | null;
@@ -259,6 +262,7 @@ const toThreadResponse = (
     roleId: thread.roleId ?? null,
     agentEnabled: thread.agentEnabled ?? false,
     agentExecutionStrength: thread.agentExecutionStrength ?? null,
+    toolApprovalThreshold: thread.toolApprovalThreshold ?? null,
     ttsEnabled: thread.ttsEnabled ?? false,
     imageEnabled: thread.imageEnabled ?? false,
     contextSummary: thread.contextSummary ?? null,
@@ -289,6 +293,7 @@ const toThreadResponseFromStats = (
     roleId: thread.roleId ?? null,
     agentEnabled: thread.agentEnabled ?? false,
     agentExecutionStrength: thread.agentExecutionStrength ?? null,
+    toolApprovalThreshold: thread.toolApprovalThreshold ?? null,
     ttsEnabled: thread.ttsEnabled ?? false,
     imageEnabled: thread.imageEnabled ?? false,
     contextSummary: thread.contextSummary ?? null,
@@ -630,6 +635,7 @@ export const threadService = {
       roleId: roleId ?? null,
       agentEnabled: typeof agentEnabled === "boolean" ? agentEnabled : false,
       agentExecutionStrength: input.agentExecutionStrength ?? null,
+      toolApprovalThreshold: input.toolApprovalThreshold ?? null,
       ttsEnabled: typeof ttsEnabled === "boolean" ? ttsEnabled : false,
       imageEnabled: typeof imageEnabled === "boolean"
         ? imageEnabled
@@ -668,6 +674,7 @@ export const threadService = {
       input.roleId === undefined &&
       input.agentEnabled === undefined &&
       input.agentExecutionStrength === undefined &&
+      input.toolApprovalThreshold === undefined &&
       input.ttsEnabled === undefined &&
       input.imageEnabled === undefined &&
       input.contextSummary === undefined
@@ -714,6 +721,7 @@ export const threadService = {
       updateData.roleId = null;
     }
     if (input.agentExecutionStrength !== undefined) updateData.agentExecutionStrength = input.agentExecutionStrength;
+    if (input.toolApprovalThreshold !== undefined) updateData.toolApprovalThreshold = input.toolApprovalThreshold;
     if (typeof input.agentEnabled === "boolean") {
       updateData.agentEnabled = input.agentEnabled;
     }

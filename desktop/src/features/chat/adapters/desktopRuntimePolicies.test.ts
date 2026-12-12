@@ -28,7 +28,7 @@ const createState = (
   composerDrafts: overrides.composerDrafts ?? {},
   threadListStatus: overrides.threadListStatus ?? "idle",
   threadStatus: overrides.threadStatus ?? "idle",
-  runStatus: overrides.runStatus ?? { type: "idle" },
+  runStatuses: overrides.runStatuses ?? {},
   hydratedThreadIds: overrides.hydratedThreadIds ?? [],
   capabilities: overrides.capabilities ?? {
     attachments: true,

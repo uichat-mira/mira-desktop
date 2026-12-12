@@ -1,3 +1,4 @@
+import type { ToolApprovalThreshold } from "@ui-chat-mira/core/tool-risk";
 import type { AgentExecutionStrength } from "@/shared/api/agentExecution";
 import {
   createContext,
@@ -37,12 +38,14 @@ type ChatThreadDraftStateValue = {
   draftRoleId: string | null;
   draftAgentEnabled: boolean;
   draftAgentExecutionStrength: AgentExecutionStrength | null;
+  draftToolApprovalThreshold: ToolApprovalThreshold | null;
   draftTtsEnabled: boolean;
   draftImageEnabled: boolean;
   draftWorkspaceId: string | null;
   setDraftRoleId: (roleId: string | null) => void;
   setDraftAgentEnabled: (enabled: boolean) => void;
   setDraftAgentExecutionStrength: (strength: AgentExecutionStrength | null) => void;
+  setDraftToolApprovalThreshold: (threshold: ToolApprovalThreshold | null) => void;
   setDraftTtsEnabled: (enabled: boolean) => void;
   setDraftImageEnabled: (enabled: boolean) => void;
   setDraftWorkspaceId: (workspaceId: string | null) => void;
@@ -64,25 +67,21 @@ const desktopRuntimeBaseCapabilities = {
 } as const;
 
 const syncRuntimeStatusFromAgentRun = (runtime: ChatRuntime, run: AgentRun) => {
-  if (run.status === "queued" || run.status === "running") {
-    runtime.store
-      .getState()
-      .setRunStatus({ type: "running" }, run.threadId);
-    return;
+  // The attached stream owns its local projection, including terminal status.
+  // An out-of-band event for an older Run must not overwrite it.
+  if (runtime.hasLocalRun(run.threadId)) return;
+  const tail = runtime.getThread(run.threadId)?.messages.at(-1);
+  const agent = tail?.metadata?.agent as { runId?: string } | undefined;
+  if (agent?.runId && agent.runId !== run.id) return;
+  if (run.status === "queued" || run.status === "running" || run.status === "waiting_approval") {
+    runtime.store.getState().setRunStatus(run.threadId, { type: "running" });
+  } else if (run.status === "failed") {
+    runtime.store.getState().setRunStatus(run.threadId, { type: "error", message: run.blockedReason ?? "Agent run failed" });
+  } else if (run.status === "cancelled") {
+    runtime.store.getState().setRunStatus(run.threadId, { type: "cancelled" });
+  } else {
+    runtime.store.getState().setRunStatus(run.threadId, { type: "idle" });
   }
-  if (run.status === "failed") {
-    runtime.store.getState().setRunStatus({
-      type: "error",
-      message: run.blockedReason ?? "Agent run failed",
-    });
-    return;
-  }
-  if (run.status === "cancelled") {
-    runtime.store.getState().setRunStatus({ type: "cancelled" });
-    return;
-  }
-
-  runtime.store.getState().setRunStatus({ type: "idle" });
 };
 
 export const createStableAppChatRuntime = (
@@ -92,6 +91,7 @@ export const createStableAppChatRuntime = (
           roleId?: string | null;
           agentEnabled?: boolean | null;
           agentExecutionStrength?: AgentExecutionStrength | null;
+          toolApprovalThreshold?: ToolApprovalThreshold | null;
           ttsEnabled?: boolean | null;
           imageEnabled?: boolean | null;
         }
@@ -120,8 +120,8 @@ function AppChatRuntimeEffects({
   const storageKey = activeThreadStorageKey(sessionKey);
 
   useEffect(() => {
-    return runtime.store.subscribe((state) => {
-      if (!hasBootstrappedActiveThreadRef.current) {
+    return runtime.store.subscribe((state, previous) => {
+      if (!hasBootstrappedActiveThreadRef.current || state.activeThreadId === previous.activeThreadId) {
         return;
       }
 
@@ -182,7 +182,7 @@ function AppChatRuntimeEffects({
   }, [runtime]);
 
   useEffect(() => {
-    let refreshChain = Promise.resolve();
+    const refreshChains = new Map<string, Promise<void>>();
 
     const handleAgentRunUpdated = (event: Event) => {
       const run = (event as CustomEvent<AgentRunUpdatedEventDetail>).detail?.run;
@@ -191,7 +191,7 @@ function AppChatRuntimeEffects({
       }
 
       syncRuntimeStatusFromAgentRun(runtime, run);
-      refreshChain = refreshChain
+      const refresh = (refreshChains.get(run.threadId) ?? Promise.resolve())
         .then(async () => {
           await runtime.refreshThread(run.threadId);
           if (run.status !== "queued" && run.status !== "running") {
@@ -199,6 +199,10 @@ function AppChatRuntimeEffects({
           }
         })
         .catch(() => undefined);
+      refreshChains.set(run.threadId, refresh);
+      void refresh.finally(() => {
+        if (refreshChains.get(run.threadId) === refresh) refreshChains.delete(run.threadId);
+      });
     };
 
     window.addEventListener(AGENT_RUN_UPDATED_EVENT, handleAgentRunUpdated);
@@ -243,6 +247,12 @@ function AppChatRuntimeScope({
     draftStrengthRef.current = strength;
     setDraftStrengthState(strength);
   };
+  const [draftToolApprovalThreshold, setDraftApprovalState] = useState<ToolApprovalThreshold | null>(null);
+  const draftApprovalRef = useRef(draftToolApprovalThreshold);
+  const setDraftToolApprovalThreshold = (threshold: ToolApprovalThreshold | null) => {
+    draftApprovalRef.current = threshold;
+    setDraftApprovalState(threshold);
+  };
   const [draftTtsEnabled, setDraftTtsEnabled] = useState(false);
   const [draftImageEnabled, setDraftImageEnabled] = useState(false);
   const [draftWorkspaceId, setDraftWorkspaceId] = useState<string | null>(null);
@@ -261,12 +271,14 @@ function AppChatRuntimeScope({
       draftRoleId,
       draftAgentEnabled,
       draftAgentExecutionStrength,
+      draftToolApprovalThreshold,
       draftTtsEnabled,
       draftImageEnabled,
       draftWorkspaceId,
       setDraftRoleId,
       setDraftAgentEnabled,
       setDraftAgentExecutionStrength,
+      setDraftToolApprovalThreshold,
       setDraftTtsEnabled,
       setDraftImageEnabled,
       setDraftWorkspaceId,
@@ -275,6 +287,7 @@ function AppChatRuntimeScope({
         setDraftRoleId(null);
         setDraftAgentEnabled(true);
         setDraftAgentExecutionStrength(null);
+        setDraftToolApprovalThreshold(null);
         setDraftTtsEnabled(false);
         setDraftImageEnabled(false);
       },
@@ -282,6 +295,7 @@ function AppChatRuntimeScope({
     [
       draftAgentEnabled,
       draftAgentExecutionStrength,
+      draftToolApprovalThreshold,
       draftImageEnabled,
       draftRoleId,
       draftTtsEnabled,
@@ -299,11 +313,12 @@ function AppChatRuntimeScope({
             roleId: draftRoleIdRef.current,
             agentEnabled: draftAgentEnabledRef.current,
             agentExecutionStrength: draftStrengthRef.current,
+            toolApprovalThreshold: draftApprovalRef.current,
             ttsEnabled: draftTtsEnabledRef.current,
             imageEnabled: draftImageEnabledRef.current,
           }))
         }
-        disposeRuntime={(runtime) => runtime.cancelSend()}
+        disposeRuntime={(runtime) => runtime.dispose()}
       >
         <AppChatRuntimeEffects sessionKey={sessionKey} />
         {children}

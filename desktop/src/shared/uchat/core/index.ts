@@ -27,4 +27,4 @@ export type {
   ComposerAttachmentDraft,
 } from "./types";
 export { ChatRuntime } from "./runtime";
-export { createChatRuntimeStore } from "./store";
+export { createChatRuntimeStore, getThreadRunStatus } from "./store";

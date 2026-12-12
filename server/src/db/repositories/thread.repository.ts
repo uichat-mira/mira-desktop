@@ -97,6 +97,7 @@ export const threadRepository = {
         roleId: threads.roleId,
         agentEnabled: threads.agentEnabled,
         agentExecutionStrength: threads.agentExecutionStrength,
+        toolApprovalThreshold: threads.toolApprovalThreshold,
         contextSummary: threads.contextSummary,
         contextSummaryUpdatedAt: threads.contextSummaryUpdatedAt,
         status: threads.status,

@@ -1,4 +1,7 @@
+import { assessToolRisk, coversToolRisk } from "@ui-chat-mira/core/tool-risk";
+import { agentExecutionSettingsRepository } from "@/db/repositories/agent-execution-settings.repository";
 import path from "node:path";
+import { toolRiskAnnotations } from "./definitions.js";
 import { browserSettingsRepository } from "@/db/repositories/browser-settings.repository.js";
 import type {
   ToolPolicyMetadata,
@@ -108,6 +111,7 @@ export const evaluateInvocationApproval = (input: {
   definition: ToolDefinition;
   args: Record<string, unknown>;
   userId?: number;
+  agentThreadId?: string;
   environment?: ToolExecutionEnvironment;
   approvedInvocations?: ApprovedInvocation[];
   inputHash?: string;
@@ -150,6 +154,13 @@ export const evaluateInvocationApproval = (input: {
 
   if(browser) return browser.type==="require_approval" && isApproved ? {type:"allow"} : browser;
   if (input.definition.capabilities.requiresApproval && !isApproved) {
+    // Only Host-owned Agent invocations may consume the saved threshold.
+    // Workspace and browser restrictions above are independent contracts.
+    if (input.agentThreadId && input.userId !== undefined) {
+      const risk = assessToolRisk(toolRiskAnnotations(input.definition));
+      const threshold = agentExecutionSettingsRepository.resolveApproval(input.userId, input.agentThreadId);
+      if (coversToolRisk(threshold, risk)) return { type: "allow" };
+    }
     return {
       type: "require_approval",
       reason: `${input.definition.id} requires explicit approval before execution.`,

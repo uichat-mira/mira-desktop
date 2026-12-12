@@ -9,7 +9,8 @@ import { createPublicMessageProjection, parseDurablePublicFrame, publicMessagePa
 import { assistantDurablePublicChunk } from "@/services/chat-stream-events";
 import fs from "node:fs";
 import path from "node:path";
-import { beforeEach, afterEach, test, expect } from "vitest";
+import { beforeEach, afterEach, test, expect, vi } from "vitest";
+import { providerProxyService } from "@/services/provider-proxy.service/index.js";
 import { createModels } from "pi-ai-durable";
 import { fauxProvider, fauxToolCall, fauxAssistantMessage, fauxText, fauxThinking } from "pi-ai-durable/providers/faux";
 import { clearHarnessRegistry, registerTool } from "@/harness/registry";
@@ -87,7 +88,7 @@ const turn = (...calls: ReturnType<typeof call>[]) => fauxAssistantMessage(calls
 
 const task = {goal:"Read note.txt",acceptanceCriteria:["Return exact contents"]};
 type Responses=Parameters<ReturnType<typeof fauxProvider>["setResponses"]>[0];
-async function fixture(view:AgentToolExposureState, parentResponses:Responses, childResponses:Responses,approval?:"start"|"resume",skillQuery?:string,onPublicEvent?:DurablePublicSink, tokensPerSecond?:number,vision=false,requestBudget?:RequestBudgetPolicy) {
+async function fixture(view:AgentToolExposureState, parentResponses:Responses, childResponses:Responses,approval?:"start"|"resume",skillQuery?:string,onPublicEvent?:DurablePublicSink, tokensPerSecond?:number,vision=false,requestBudget?:RequestBudgetPolicy,approvalThreshold?:import("@ui-chat-mira/core/tool-risk").ToolApprovalThreshold) {
   const main=fauxProvider({provider:"fixture-llm",tokensPerSecond,models:[{id:"faux-1",input:vision?["text","image"]:["text"]}]});
   const child=fauxProvider({provider:"fixture-agentTask",models:[{id:"faux-1",input:vision?["text","image"]:["text"]}]});
   const models=createModels();models.setProvider(main.provider);models.setProvider(child.provider);
@@ -96,7 +97,7 @@ async function fixture(view:AgentToolExposureState, parentResponses:Responses, c
   const childModel={provider:"fixture-agentTask",modelId:child.getModel().id};
   const sourceModel={...main.getModel(),api:"openai-completions",input:vision?["text","image"]:["text"]} as Model<"openai-completions">;
   const messages=[{role:"user" as const,content:"PRIVATE-PARENT-HISTORY"},{role:"assistant" as const,content:"Understood."},{role:"user" as const,content:skillQuery??"Delegate a bounded workspace task."}];
-  const thread=threadService.createThread({userId:1,title:"Native child fixture"});
+  const thread=threadService.createThread({userId:1,title:"Native child fixture",toolApprovalThreshold:approvalThreshold});
   const goal=createAgentGoal(messages.at(-1)!.content);
   const owner=agentRunStore.create({userId:1,threadId:thread.id,goal,runtimeInput:{messages,workspaceRoot:root,...(requestBudget?{requestBudget:{version:1,policy:requestBudget}}:{})}});
   agentRunStore.update(owner.id,{status:"running"});
@@ -216,6 +217,25 @@ async function pendingChild(h:Awaited<ReturnType<typeof openPreparedDurableMain>
   }
   throw new Error("Child approval wait not observed");
 }
+test.each(["off","medium","high"] as const)("native approval threshold %s respects real workspace edit and exact approval", async threshold => {
+  const f = await fixture(exposure(["edit"],["edit"]), [
+    turn(call("main-edit","edit",editArgs)),
+    fauxAssistantMessage("Edited.")
+  ], [], "start",undefined,undefined,undefined,false,undefined,threshold);
+  try {
+    if (threshold !== "high") {
+      const pending = await pendingChild(f.handle);
+      expect(fs.readFileSync(path.join(root,"note.txt"),"utf8")).toBe(marker);
+      expect(pending.approval.toolId).toBe("edit");
+      expect(await f.handle.decide(1,pending.identity,true)).toBe("delivered");
+    }
+    const result=await f.handle.wait();
+    expect(result.status).toBe("answered");
+    expect(fs.readFileSync(path.join(root,"note.txt"),"utf8")).toBe("APPROVED");
+    expect(await f.handle.pending()).toEqual([]);
+  } finally { await f.handle.close(); finishAgentRunControl(f.owner.id,f.lease.leaseId); }
+},15000);
+
 test.each(["approve","deny","cancel","duplicate"] as const)("joint native Child approval %s is exact and scoped",async(mode)=>{
   const f=await fixture(exposure(["edit","read"],["edit","read"]),[
     turn(call("parent","delegate_task",{goal:"Edit note.txt",acceptanceCriteria:["Exact edit"]})),
@@ -756,7 +776,9 @@ test("candidate chat SSE survives detach, native approval and terminal history r
   const model={provider:"transport-main",modelId:main.getModel().id};
   const childModel={provider:"transport-child",modelId:child.getModel().id};
   const sourceModel={...main.getModel(),api:"openai-completions",input:["text"]} as Model<"openai-completions">;
-  const thread=threadService.createThread({userId:1,title:"Candidate transport"});
+  const thread=threadService.createThread({userId:1,title:"新对话"});
+  const titleModel=vi.spyOn(providerProxyService,"generateTextForRole").mockResolvedValue("编辑笔记");
+  const auxiliaryModel=vi.spyOn(providerProxyService,"streamTaskChatText").mockImplementation(async function*(){throw Error("Unexpected auxiliary model");});
   const messages=[{role:"user" as const,content:"Edit the note."}];
   threadService.createMessage(thread.id,1,{id:"transport-user",role:"user",content:messages[0].content,parts:[{type:"text",text:messages[0].content}]});
 
@@ -791,6 +813,7 @@ test("candidate chat SSE survives detach, native approval and terminal history r
       await new Promise(r=>setTimeout(r,25));
     }
     expect(pending?.status).toBe("waiting_approval");expect(calls).toBe(2);
+    expect(titleModel).not.toHaveBeenCalled();
     expect(fs.readFileSync(path.join(root,"note.txt"),"utf8")).toBe(marker);
     started.stream.destroy();
     expect(()=>attachDurableChat(started.run,2)).toThrow();
@@ -799,6 +822,10 @@ test("candidate chat SSE survives detach, native approval and terminal history r
     await decideDurableChat(started.run,1,pending!.pendingApproval!.id,true);
     await started.settled;
     expect(agentRunStore.get(started.run.id)?.status).toBe("completed");
+    expect(threadService.getThreadSummaryById(thread.id,1)?.title).toBe("编辑笔记");
+    expect(titleModel).toHaveBeenCalledTimes(1);
+    expect(titleModel).toHaveBeenCalledWith("llm",[{role:"user",content:expect.stringContaining("Edit the note.")}],undefined,expect.any(AbortSignal));
+    expect(auxiliaryModel).not.toHaveBeenCalled();
     expect(calls).toBe(4);expect(fs.readFileSync(path.join(root,"note.txt"),"utf8")).toBe("APPROVED");
     const message=threadService.getMessageById("transport-assistant",1)!;
     expect(message.parts.filter(p=>p.type==="text").map(p=>p.text)).toEqual(["Checking. ","Finished."]);
@@ -815,7 +842,9 @@ test("candidate chat SSE survives detach, native approval and terminal history r
     expect(publicMessageParts(view,true)).toEqual(message.parts);
     expect(calls).toBe(4);
     expect(JSON.stringify(frames)).not.toContain("note.txt");
+    expect(titleModel).toHaveBeenCalledTimes(1);
   }finally{
+    titleModel.mockRestore();auxiliaryModel.mockRestore();
     started.stream.destroy();reattached?.destroy();
     if(agentRunStore.get(started.run.id)?.status==="running")await cancelDurableChat(started.run,1).catch(()=>{});
     await started.settled.catch(()=>{});

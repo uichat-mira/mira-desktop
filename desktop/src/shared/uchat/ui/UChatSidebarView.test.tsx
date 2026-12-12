@@ -557,3 +557,17 @@ describe("UChatSidebarView", () => {
     expect(threadRow?.querySelector(".bg-primary\\/85")).toBeNull();
   });
 });
+
+it("shows independent running indicators for grouped and ungrouped threads", () => {
+  const thread = (id: string, title: string) => ({ id, title, createdAt: "2026-12-11", updatedAt: "2026-12-11" });
+  render(<I18nextProvider i18n={i18n}><UChatSidebarView
+    threads={[thread("a", "Alpha"), thread("c", "Gamma")]}
+    workspaceGroups={[{ id: "w", name: "Workspace", threads: [thread("b", "Beta")] }]}
+    runStatuses={{ a: { type: "running" }, b: { type: "running" } }}
+    activeThreadId="c" threadListStatus="ready" capabilities={{}}
+    onCreateThread={() => {}} onSelectThread={() => {}} onArchiveThread={() => {}} onDeleteThread={() => {}}
+  /></I18nextProvider>);
+  expect(screen.getByRole("button", { name: "Alpha" })).toHaveAttribute("data-run-status", "running");
+  expect(screen.getByRole("button", { name: "Beta" })).toHaveAttribute("data-run-status", "running");
+  expect(screen.getByRole("button", { name: "Gamma" })).toHaveAttribute("data-run-status", "idle");
+});

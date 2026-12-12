@@ -33,13 +33,10 @@ import { executeDefaultChatToolLoop } from "./chat-tool-loop.js";
 import { hasActiveDurableChat, startDurableChat } from "@/agent/durable-runtime/chat-transport";
 import { assertDurableHostRuntime } from "@/agent/runtime-selection";
 import {
-  getFallbackThreadTitle,
-  generateThreadTitleFromMessages,
-  getLatestUserTitleSeed,
   persistAssistantMessage,
   persistVisibleUserMessage,
-  shouldGenerateTitle,
 } from "./message-persistence.js";
+import { generateThreadTitleForTurn, getLatestUserTitleSeed } from "@/services/thread-title.service.js";
 import { resolveChatToolSurface } from "./chat-tool-surface.js";
 import type {
   ChatMessagesBody,
@@ -290,44 +287,12 @@ const sendPersistedDefaultChatStream = ({
           content: answer,
         });
 
-        void (async () => {
-          try {
-            const currentThread = threadService.getThreadSummaryById(
-              threadId,
-              authUserId,
-            );
-            const latestUserText = getLatestUserTitleSeed(latestUserMessage);
-            if (latestUserText && shouldGenerateTitle(currentThread?.title)) {
-              const title = await generateThreadTitleFromMessages({
-                question: latestUserText,
-                answer,
-                streamTaskChatText: (titleMessages) =>
-                  providerProxyService.streamTaskChatText(titleMessages),
-              });
-              threadService.updateThread(threadId, authUserId, {
-                title,
-              });
-            }
-          } catch (titleError) {
-            const fallbackTitle = getFallbackThreadTitle(
-              getLatestUserTitleSeed(latestUserMessage),
-            );
-            if (
-              shouldGenerateTitle(
-                threadService.getThreadSummaryById(threadId, authUserId)?.title,
-              ) &&
-              fallbackTitle !== "新对话"
-            ) {
-              threadService.updateThread(threadId, authUserId, {
-                title: fallbackTitle,
-              });
-            }
-            app.log.warn(
-              { err: titleError, threadId, fallbackTitle },
-              "[proxy-provider] failed to generate non-RAG thread title",
-            );
-          }
-        })();
+        await generateThreadTitleForTurn({
+          threadId,
+          userId: authUserId,
+          question: getLatestUserTitleSeed(latestUserMessage),
+          answer,
+        });
       },
     }),
   );
@@ -462,9 +427,9 @@ export const registerProxyProviderChatRoutes = async (
           // Preflight the same resolver and context projection used by the
           // native execution path. A failure must precede message persistence.
           const { preflightConfiguredDurableChat } = await import("@/agent/durable-runtime/configured-model");
-          let runtimeMessages:typeof messages;
+          let prepared:Awaited<ReturnType<typeof preflightConfiguredDurableChat>>;
           try {
-            runtimeMessages=await preflightConfiguredDurableChat({messages,requestContextMessages,params:roleLlmParams});
+            prepared=await preflightConfiguredDurableChat({messages,requestContextMessages,params:roleLlmParams});
           } catch (error) {
             const detail=error instanceof Error&&/^(Configured Main model does not declare image input support|Durable images require|Invalid (?:or oversized )?Durable image|Durable document attachments)/.test(error.message)?": "+error.message:"";
             throw badRequest("The configured model roles or conversation context are not supported by the Durable candidate"+detail);
@@ -483,7 +448,7 @@ export const registerProxyProviderChatRoutes = async (
             :crypto.randomUUID();
           const started=startDurableChat({threadId,userId:authUser.id,assistantMessageId,parentId,
             goalText:getNormalizedMessageText(latest).trim()||"回答用户当前问题",
-            runtimeInput:{messages:runtimeMessages,requestContextMessages,params:roleLlmParams,
+            runtimeInput:{...prepared,requestContextMessages,params:roleLlmParams,
               workspaceRoot,requestedToolGroupIds:request.body.requestedToolGroupIds},
             persistParent:()=>{
               // The append implementation checks tail, duplicate and pending

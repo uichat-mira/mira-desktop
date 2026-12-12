@@ -1437,9 +1437,12 @@ test("POST /proxy/chat/default generates a thread title for pure image messages"
 
   const originalGenerateTextForRole = providerProxyService.generateTextForRole;
   const originalStreamTaskChatText = providerProxyService.streamTaskChatText;
-  providerProxyService.generateTextForRole = async () => "这是一只猫";
+  providerProxyService.generateTextForRole = async (role, messages) => {
+    assert.equal(role, "llm");
+    return messages[0]?.content.includes("生成一个简短的中文标题") ? "猫咪图片" : "这是一只猫";
+  };
   providerProxyService.streamTaskChatText = async function* () {
-    yield "猫咪图片";
+    throw new Error("Unexpected auxiliary model invocation");
   };
 
   try {
@@ -1482,7 +1485,7 @@ test("POST /proxy/chat/default generates a thread title for pure image messages"
   }
 });
 
-test("POST /proxy/chat/default falls back to the user's first sentence when task title generation fails", async () => {
+test("POST /proxy/chat/default falls back to the user's first sentence when LLM title generation fails", async () => {
   const user = userRepository.create({
     username: `user-${crypto.randomUUID()}`,
     passwordHash: "hash",
@@ -1502,9 +1505,13 @@ test("POST /proxy/chat/default falls back to the user's first sentence when task
 
   const originalGenerateTextForRole = providerProxyService.generateTextForRole;
   const originalStreamTaskChatText = providerProxyService.streamTaskChatText;
-  providerProxyService.generateTextForRole = async () => "主回复正常";
+  providerProxyService.generateTextForRole = async (role, messages) => {
+    assert.equal(role, "llm");
+    if (messages[0]?.content.includes("生成一个简短的中文标题")) throw new Error("LLM unavailable");
+    return "主回复正常";
+  };
   providerProxyService.streamTaskChatText = async function* () {
-    throw new Error("task model unavailable");
+    throw new Error("Unexpected auxiliary model invocation");
   };
 
   try {
@@ -1658,6 +1665,32 @@ test("G09-D local strength settings and thread override enforce account and remo
   try{
     db.exec("CREATE TABLE IF NOT EXISTS agent_budget_settings (user_id INTEGER PRIMARY KEY,max_requests INTEGER NOT NULL)");
     db.prepare("INSERT INTO agent_budget_settings VALUES (?,?)").run(user.id,17);
+    const approvalSettings="/agent-approval-settings";
+    assert.deepEqual((await app.inject({method:"GET",url:approvalSettings,headers:auth})).json().data,{threshold:"off"});
+    assert.equal((await app.inject({method:"PUT",url:approvalSettings,headers:auth,payload:{threshold:"high"}})).statusCode,200);
+    assert.deepEqual((await app.inject({method:"GET",url:approvalSettings,headers:foreign})).json().data,{threshold:"off"});
+    assert.equal((await app.inject({method:"PUT",url:approvalSettings,headers:auth,payload:{threshold:"unknown"}})).statusCode,400);
+    assert.equal((await app.inject({method:"PUT",url:approvalSettings,headers:paired,payload:{threshold:"high"}})).statusCode,403);
+    const approvalThread=await app.inject({method:"POST",url:"/threads",headers:auth,payload:{title:"Approval override",toolApprovalThreshold:"medium"}});
+    assert.equal(approvalThread.statusCode,200,approvalThread.body);
+    const approvalThreadId=approvalThread.json().data.id;
+    assert.equal(approvalThread.json().data.toolApprovalThreshold,"medium");
+    const approvalRepo=(await import("@/db/repositories/agent-execution-settings.repository")).agentExecutionSettingsRepository;
+    assert.equal(approvalRepo.resolveApproval(user.id,approvalThreadId),"medium");
+    assert.equal(approvalRepo.resolveApproval(other.id,approvalThreadId),"off");
+    assert.equal((await app.inject({method:"POST",url:"/threads",headers:paired,payload:{title:"Forbidden",toolApprovalThreshold:"high"}})).statusCode,403);
+    assert.equal((await app.inject({method:"PATCH",url:"/threads/"+approvalThreadId,headers:auth,payload:{toolApprovalThreshold:null}})).json().data.toolApprovalThreshold,null);
+    assert.equal(approvalRepo.resolveApproval(user.id,approvalThreadId),"high");
+    const { evaluateInvocationApproval }=await import("@/tools/core/permissions");
+    const { writeTool }=await import("@/tools/native/write.tool");
+    const env=(await import("@/harness/environment")).createHarnessEnvironmentSnapshot({workspace:{rootPath:"/fixture/workspace",source:"selected"}});
+    const owned={userId:user.id,agentThreadId:approvalThreadId,environment:env};
+    assert.equal(evaluateInvocationApproval({...owned,definition:writeTool.definition,args:{path:"note.txt",content:"hello"}}).type,"allow");
+    assert.equal(evaluateInvocationApproval({...owned,definition:writeTool.definition,args:{path:"../outside.txt",content:"hello"}}).scope,"workspace");
+    const unknown={...writeTool.definition,behavior:undefined};
+    assert.equal(evaluateInvocationApproval({...owned,definition:unknown,args:{path:"note.txt",content:"hello"}}).type,"require_approval");
+    assert.equal(evaluateInvocationApproval({...owned,userId:other.id,definition:writeTool.definition,args:{path:"note.txt",content:"hello"}}).type,"require_approval");
+
     const read=await app.inject({method:"GET",url:settings,headers:auth});
     assert.equal(read.statusCode,200,read.body);
     assert.deepEqual(read.json().data,{strength:"medium"});
@@ -1704,7 +1737,7 @@ test("Durable alone admits local, paired and Cloud turns; context, workspace, hi
   const prior=process.env.MIRA_AGENT_RUNTIME;
   delete process.env.MIRA_AGENT_RUNTIME;
   configureAgentRunPersistence({get:agentRunRepository.get.bind(agentRunRepository),update:agentRunRepository.update.bind(agentRunRepository),complete:agentRunRepository.complete.bind(agentRunRepository)});
-  let calls=0;
+  let calls=0, titleCalls=0;
   const endpoint=http.createServer((req,res)=>{
     let raw="";req.on("data",c=>raw+=c);req.on("end",()=>{
       const body=JSON.parse(raw);calls++;
@@ -1713,11 +1746,17 @@ test("Durable alone admits local, paired and Cloud turns; context, workspace, hi
         res.end(JSON.stringify({id:"direct-entry",object:"chat.completion",created:1,model:body.model,choices:[{index:0,message:{role:"assistant",content:"Direct answer"},finish_reason:"stop"}],usage:{prompt_tokens:10,completion_tokens:3,total_tokens:13}}));
         return;
       }
+      const title=JSON.stringify(body.messages).includes("生成一个简短的中文标题");
+      if(title){
+        titleCalls++;
+        assert.equal(body.model,"gpt-4o");
+        assert.equal(Boolean(body.tools?.length),false,"Title generation must not expose Agent tools");
+      }
       const direct=JSON.stringify(body.messages).includes("Answer directly");
       if(direct)assert.equal(Boolean(body.tools?.length),false,"Ordinary chat must not expose Agent tools");
       const base={id:"host-entry",object:"chat.completion.chunk",created:1,model:body.model};
       res.writeHead(200,{"Content-Type":"text/event-stream"});
-      res.write("data: "+JSON.stringify({...base,choices:[{index:0,delta:{role:"assistant",content:direct?"Direct answer":"Actual Host answer"},finish_reason:null}]})+"\n\n");
+      res.write("data: "+JSON.stringify({...base,choices:[{index:0,delta:{role:"assistant",content:title?"实际会话标题":direct?"Direct answer":"Actual Host answer"},finish_reason:null}]})+"\n\n");
       res.write("data: "+JSON.stringify({...base,choices:[{index:0,delta:{},finish_reason:"stop"}]})+"\n\n");
       res.end("data: [DONE]\n\n");
     });
@@ -1727,7 +1766,7 @@ test("Durable alone admits local, paired and Cloud turns; context, workspace, hi
   const user=userRepository.create({username:"native-host-"+crypto.randomUUID(),passwordHash:"hash",role:"user",isActive:true});
   const other=userRepository.create({username:"native-foreign-"+crypto.randomUUID(),passwordHash:"hash",role:"user",isActive:true});
   const connection=providerSettingsService.createProviderConnection({templateCode:"openai-compatible-custom",displayName:"Isolated Host entry",baseUrl:"http://127.0.0.1:"+(endpoint.address() as {port:number}).port+"/v1",apiKey:"fixture-only"});
-  for(const type of ["llm","task","agentTask"] as const)modelConfigRepository.upsertDefault({type,name:"gpt-4o",providerConnectionId:connection.id,remoteModelId:"gpt-4o",params:JSON.stringify({maxTokens:256,contextWindow:8192})});
+  for(const type of ["llm","task","agentTask"] as const)modelConfigRepository.upsertDefault({type,name:"gpt-4o",providerConnectionId:connection.id,remoteModelId:type==="llm"?"gpt-4o":"gpt-4o-mini",params:JSON.stringify({maxTokens:256,contextWindow:8192})});
   // Isolate the existing asynchronous memory consolidation from counts of
   // synchronous chat and Agent requests. Memory has its own tests.
   const {memoryService}=await import("@/memory/runtime");
@@ -1743,7 +1782,7 @@ test("Durable alone admits local, paired and Cloud turns; context, workspace, hi
     const {agentExecutionSettingsRepository}=await import("@/db/repositories/agent-execution-settings.repository");
     agentExecutionSettingsRepository.set(user.id,"high");
     for(const source of ["local","paired","cloud"] as const){
-      const thread=threadService.createThread({userId:user.id,title:"Host "+source,agentEnabled:true,roleId:role.id,contextSummary:"Fixture context summary",...(source==="local"?{workspaceId:workspace.id,agentExecutionStrength:"low" as const}:{})});
+      const thread=threadService.createThread({userId:user.id,title:source==="local"?"新对话":"Host "+source,agentEnabled:true,roleId:role.id,contextSummary:"Fixture context summary",...(source==="local"?{workspaceId:workspace.id,agentExecutionStrength:"low" as const}:{})});
       let historicalRunId:string|undefined;
       let oldHistory=threadService.getMessages(thread.id,user.id);
       if(source==="cloud") {
@@ -1767,6 +1806,7 @@ test("Durable alone admits local, paired and Cloud turns; context, workspace, hi
       assert.equal(packets.find(p=>p.type==="finish")?.finishReason,"stop");
       const stored=agentRunRepository.get(binding.runId)!;
       assert.equal(stored.status,"completed");
+      assert.equal(threadService.getThreadSummaryById(thread.id,user.id)?.title,source==="local"?"实际会话标题":"Host "+source);
       assert.deepEqual(stored.runtimeInput?.requestBudget,{version:1,policy:{softRequests:source==="local"?100:400,reportAt:source==="local"?150:600,graceRequests:5}});
       assert.equal(stored.runtimeInput?.workspaceRoot,threadService.getEffectiveAgentWorkspaceRoot(thread.id,user.id));
       assert.ok(stored.runtimeInput?.workspaceRoot);
@@ -1796,7 +1836,7 @@ test("Durable alone admits local, paired and Cloud turns; context, workspace, hi
         assert.deepEqual(threadService.getMessages(thread.id,user.id),persisted);
       }
     }
-    assert.equal(calls,3);
+    assert.equal(calls,4);
     const direct=threadService.createThread({userId:user.id,title:"Ordinary Host",agentEnabled:false});
     for(const override of ["durabl","pi_loop","langgraph",""]){
     process.env.MIRA_AGENT_RUNTIME=override;
@@ -1805,14 +1845,14 @@ test("Durable alone admits local, paired and Cloud turns; context, workspace, hi
     const invalid=await app.inject({method:"POST",url:"/proxy/chat/default",headers:auth,payload:{id:invalidThread.id,messageId:invalidId,clientRequestId:crypto.randomUUID(),agentEnabled:true,messages:[{id:invalidId,role:"user",parts:[{type:"text",text:"Do not dispatch"}]}]}});
     assert.ok(invalid.statusCode>=400,invalid.body);
     assert.equal(threadService.getMessages(invalidThread.id,user.id).length,0);
-    assert.equal(calls,3);
+    assert.equal(calls,4);
     }
     const directId=crypto.randomUUID();
     const ordinary=await app.inject({method:"POST",url:"/proxy/chat/default",headers:auth,payload:{id:direct.id,messageId:directId,agentEnabled:false,messages:[{id:directId,role:"user",parts:[{type:"text",text:"Answer directly"}]}]}});
     assert.equal(ordinary.statusCode,200,ordinary.body);
     assert.notEqual(ordinary.headers["x-mira-agent-runtime"],"durable");
     assert.ok(ordinary.body.includes("Direct answer"));
-    assert.equal(calls,4);
+    assert.equal(calls,5);
     process.env.MIRA_AGENT_RUNTIME="durable";
     const race=threadService.createThread({userId:user.id,title:"Concurrent append",agentEnabled:true});
     const sends=[0,1].map(()=>{
@@ -1823,7 +1863,8 @@ test("Durable alone admits local, paired and Cloud turns; context, workspace, hi
     assert.equal(results.filter(r=>r.statusCode===200).length,1);
     assert.ok(results.some(r=>r.statusCode===400||r.statusCode===409));
     assert.equal(threadService.getMessages(race.id,user.id).length,2);
-    assert.equal(calls,5);
+    assert.equal(calls,6);
+    assert.equal(titleCalls,1);
   }finally{
     memory.mockRestore();
     configureAgentRunPersistence(undefined);
@@ -1851,3 +1892,56 @@ test("retired knowledge-bound history is readable but cannot admit a new model r
     assert.ok(getSqlite().prepare("SELECT id FROM messages WHERE id = ?").get(before.id));
   } finally {model.mockRestore();await app.close();}
 });
+
+test("SMOKE-07 admits Main without a Child binding and freezes delegation for each new Run", async () => {
+  const prior=process.env.MIRA_AGENT_RUNTIME;
+  process.env.MIRA_AGENT_RUNTIME="durable";
+  configureAgentRunPersistence({get:agentRunRepository.get.bind(agentRunRepository),update:agentRunRepository.update.bind(agentRunRepository),complete:agentRunRepository.complete.bind(agentRunRepository)});
+  const requests:Array<{model:string;tools?:Array<{function:{name:string}}>}>=[];
+  const endpoint=http.createServer((req,res)=>{
+    let raw="";req.on("data",c=>raw+=c);req.on("end",()=>{
+      const body=JSON.parse(raw);requests.push(body);
+      const base={id:"smoke07",object:"chat.completion.chunk",created:1,model:body.model};
+      res.writeHead(200,{"Content-Type":"text/event-stream"});
+      res.write("data: "+JSON.stringify({...base,choices:[{index:0,delta:{role:"assistant",content:"Main completed"},finish_reason:null}]})+"\n\n");
+      res.write("data: "+JSON.stringify({...base,choices:[{index:0,delta:{},finish_reason:"stop"}]})+"\n\n");
+      res.end("data: [DONE]\n\n");
+    });
+  });
+  await new Promise<void>(resolve=>endpoint.listen(0,"127.0.0.1",resolve));
+  const app=await createRemoteGatewayApp();
+  const user=userRepository.create({username:"smoke07-"+crypto.randomUUID(),passwordHash:"hash",role:"user",isActive:true});
+  const connection=providerSettingsService.createProviderConnection({templateCode:"openai-compatible-custom",displayName:"SMOKE-07 fixture",baseUrl:"http://127.0.0.1:"+(endpoint.address() as {port:number}).port+"/v1",apiKey:"fixture-only"});
+  const params=JSON.stringify({maxTokens:256,contextWindow:8192});
+  const bind=(type:"llm"|"task"|"agentTask",remoteModelId:string)=>modelConfigRepository.upsertDefault({type,name:remoteModelId,providerConnectionId:connection.id,remoteModelId,params});
+  const clearChild=()=>modelConfigRepository.updateDefault("agentTask",{name:"",providerCode:null,providerConnectionId:null,remoteModelId:null});
+  bind("llm","gpt-4o");bind("task","gpt-4o-mini");clearChild();
+  try {
+    for(const enabled of [false,true]){
+      if(enabled)bind("agentTask","gpt-4.1-mini");
+      const thread=threadService.createThread({userId:user.id,title:"Existing title",agentEnabled:true});
+      const id=crypto.randomUUID();
+      const response=await app.inject({method:"POST",url:"/proxy/chat/default",headers:{authorization:"Bearer "+createAccessToken(user)},payload:{
+        id:thread.id,messageId:id,clientRequestId:crypto.randomUUID(),agentEnabled:true,
+        messages:[{id,role:"user",parts:[{type:"text",text:"Complete this task directly"}]}],
+      }});
+      assert.equal(response.statusCode,200,response.body);
+      const packets=response.body.split("\n").filter(line=>line.startsWith("data: {")).map(line=>JSON.parse(line.slice(6)));
+      assert.equal(packets.find(p=>p.type==="finish")?.finishReason,"stop",response.body);
+      assert.equal(packets.filter(p=>p.type==="text-delta").map(p=>p.delta).join(""),"Main completed");
+      const run=agentRunRepository.get(packets.find(p=>p.type==="data-durable-binding")?.data.runId)!;
+      assert.equal(run.runtimeInput?.durableChildEnabled,enabled);
+      assert.equal(run.status,"completed");
+      const offered=requests.at(-1)?.tools?.map(t=>t.function.name)??[];
+      assert.equal(offered.includes("delegate_task"),enabled);
+      assert.equal(requests.at(-1)?.model,"gpt-4o");
+      assert.ok(offered.some(name=>name!=="delegate_task"),"Main must still have tools");
+    }
+    assert.equal(requests.length,2,"No auxiliary or Child requests unless Main delegates");
+  }finally{
+    clearChild();
+    configureAgentRunPersistence(undefined);
+    if(prior===undefined)delete process.env.MIRA_AGENT_RUNTIME;else process.env.MIRA_AGENT_RUNTIME=prior;
+    await app.close();endpoint.closeAllConnections();await new Promise<void>(resolve=>endpoint.close(()=>resolve()));
+  }
+},20000);

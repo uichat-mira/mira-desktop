@@ -190,6 +190,18 @@ export type ToolBehaviorHints = {
   openWorld: boolean;
 };
 
+export function toolRiskAnnotations(definition: Pick<ToolDefinition, "behavior" | "mcpAnnotations">) {
+  const behavior = definition.behavior;
+  return definition.mcpAnnotations ?? (behavior ? {
+    readOnlyHint: behavior.readOnly,
+    openWorldHint: behavior.openWorld,
+    ...(behavior.readOnly ? {} : {
+      destructiveHint: behavior.destructive,
+      idempotentHint: behavior.idempotent,
+    }),
+  } : undefined);
+}
+
 export interface ToolDefinition {
   id: string;
   title: string;
@@ -206,6 +218,8 @@ export interface ToolDefinition {
   tags: string[];
   capabilities: ToolPolicyMetadata;
   behavior?: ToolBehaviorHints;
+  /** Normalized standard MCP declarations; malformed declarations remain unknown. */
+  mcpAnnotations?: import("@ui-chat-mira/core/tool-risk").ToolAnnotations;
   /**
    * Projection-only mark for the shared Desktop product admission scope. It is
    * set from authored core capability profiles and is never execution

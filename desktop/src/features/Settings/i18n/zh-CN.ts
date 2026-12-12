@@ -89,6 +89,7 @@ const settingsPending = {
       "operationFailed": "浏览器操作失败。",
       "profileHint": "网站数据与代理配置按本地 Mira 账号隔离，不跨设备同步。"
     },
+    agentApproval: {"defaultThreshold": "默认自动审批", "title": "自动审批", "off": "关闭", "low": "低风险", "medium": "中风险", "high": "高风险", "description": "自动放行所选等级及以下的普通审批。未知风险、工作区越界和独立权限限制不自动放行。", "saveFailed": "自动审批设置未保存或无法读取"},
     agentExecution: {"defaultStrength": "默认执行强度", "threadStrength": "执行强度", "low": "低", "medium": "中", "high": "高", "inherit": "默认", "retry": "重试", "saveFailed": "执行强度设置未保存或无法读取"},
     navigation: {
       agent: "智能体",

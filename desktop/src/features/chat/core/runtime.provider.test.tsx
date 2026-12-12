@@ -48,9 +48,9 @@ function StateProbe({ label }: { label: string }) {
   const attachmentCount = useChatRuntimeSelector(
     (state) => state.composer.attachments.length,
   );
-  const runStatus = useChatRuntimeSelector((state) => state.runStatus.type);
+  const runStatus = useChatRuntimeSelector((state) => state.runStatuses["thread-1"]?.type ?? "idle");
   const activeRunThreadId = useChatRuntimeSelector(
-    (state) => state.activeRunThreadId,
+    (state) => state.runStatuses["thread-1"]?.type === "running" ? "thread-1" : null,
   );
   const {
     draftRoleId,
@@ -178,7 +178,7 @@ test("AgentRun running updates preserve the owning thread for the running UI", a
 });
 
 test("desktop integration preserves runtime and business drafts for the same session", async () => {
-  const cancelSendSpy = vi.spyOn(ChatRuntime.prototype, "cancelSend");
+  const cancelSendSpy = vi.spyOn(ChatRuntime.prototype, "dispose");
   const { rerender } = render(
     <AppChatRuntimeProvider sessionKey="user-1">
       <StateProbe label="chat" />
@@ -232,7 +232,7 @@ test("desktop integration does not duplicate runtime listeners on repeated route
 });
 
 test("desktop integration resets runtime and business drafts for a different session", async () => {
-  const cancelSendSpy = vi.spyOn(ChatRuntime.prototype, "cancelSend");
+  const cancelSendSpy = vi.spyOn(ChatRuntime.prototype, "dispose");
   const { rerender } = render(
     <AppChatRuntimeProvider sessionKey="user-1">
       <StateProbe label="user-1" />
