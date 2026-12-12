@@ -1665,6 +1665,32 @@ test("G09-D local strength settings and thread override enforce account and remo
   try{
     db.exec("CREATE TABLE IF NOT EXISTS agent_budget_settings (user_id INTEGER PRIMARY KEY,max_requests INTEGER NOT NULL)");
     db.prepare("INSERT INTO agent_budget_settings VALUES (?,?)").run(user.id,17);
+    const approvalSettings="/agent-approval-settings";
+    assert.deepEqual((await app.inject({method:"GET",url:approvalSettings,headers:auth})).json().data,{threshold:"off"});
+    assert.equal((await app.inject({method:"PUT",url:approvalSettings,headers:auth,payload:{threshold:"high"}})).statusCode,200);
+    assert.deepEqual((await app.inject({method:"GET",url:approvalSettings,headers:foreign})).json().data,{threshold:"off"});
+    assert.equal((await app.inject({method:"PUT",url:approvalSettings,headers:auth,payload:{threshold:"unknown"}})).statusCode,400);
+    assert.equal((await app.inject({method:"PUT",url:approvalSettings,headers:paired,payload:{threshold:"high"}})).statusCode,403);
+    const approvalThread=await app.inject({method:"POST",url:"/threads",headers:auth,payload:{title:"Approval override",toolApprovalThreshold:"medium"}});
+    assert.equal(approvalThread.statusCode,200,approvalThread.body);
+    const approvalThreadId=approvalThread.json().data.id;
+    assert.equal(approvalThread.json().data.toolApprovalThreshold,"medium");
+    const approvalRepo=(await import("@/db/repositories/agent-execution-settings.repository")).agentExecutionSettingsRepository;
+    assert.equal(approvalRepo.resolveApproval(user.id,approvalThreadId),"medium");
+    assert.equal(approvalRepo.resolveApproval(other.id,approvalThreadId),"off");
+    assert.equal((await app.inject({method:"POST",url:"/threads",headers:paired,payload:{title:"Forbidden",toolApprovalThreshold:"high"}})).statusCode,403);
+    assert.equal((await app.inject({method:"PATCH",url:"/threads/"+approvalThreadId,headers:auth,payload:{toolApprovalThreshold:null}})).json().data.toolApprovalThreshold,null);
+    assert.equal(approvalRepo.resolveApproval(user.id,approvalThreadId),"high");
+    const { evaluateInvocationApproval }=await import("@/tools/core/permissions");
+    const { writeTool }=await import("@/tools/native/write.tool");
+    const env=(await import("@/harness/environment")).createHarnessEnvironmentSnapshot({workspace:{rootPath:"/fixture/workspace",source:"selected"}});
+    const owned={userId:user.id,agentThreadId:approvalThreadId,environment:env};
+    assert.equal(evaluateInvocationApproval({...owned,definition:writeTool.definition,args:{path:"note.txt",content:"hello"}}).type,"allow");
+    assert.equal(evaluateInvocationApproval({...owned,definition:writeTool.definition,args:{path:"../outside.txt",content:"hello"}}).scope,"workspace");
+    const unknown={...writeTool.definition,behavior:undefined};
+    assert.equal(evaluateInvocationApproval({...owned,definition:unknown,args:{path:"note.txt",content:"hello"}}).type,"require_approval");
+    assert.equal(evaluateInvocationApproval({...owned,userId:other.id,definition:writeTool.definition,args:{path:"note.txt",content:"hello"}}).type,"require_approval");
+
     const read=await app.inject({method:"GET",url:settings,headers:auth});
     assert.equal(read.statusCode,200,read.body);
     assert.deepEqual(read.json().data,{strength:"medium"});

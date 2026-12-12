@@ -1,3 +1,4 @@
+import type { ToolApprovalThreshold } from "@ui-chat-mira/core/tool-risk";
 import type { AgentExecutionStrength } from "@/shared/api/agentExecution";
 import {
   createContext,
@@ -37,12 +38,14 @@ type ChatThreadDraftStateValue = {
   draftRoleId: string | null;
   draftAgentEnabled: boolean;
   draftAgentExecutionStrength: AgentExecutionStrength | null;
+  draftToolApprovalThreshold: ToolApprovalThreshold | null;
   draftTtsEnabled: boolean;
   draftImageEnabled: boolean;
   draftWorkspaceId: string | null;
   setDraftRoleId: (roleId: string | null) => void;
   setDraftAgentEnabled: (enabled: boolean) => void;
   setDraftAgentExecutionStrength: (strength: AgentExecutionStrength | null) => void;
+  setDraftToolApprovalThreshold: (threshold: ToolApprovalThreshold | null) => void;
   setDraftTtsEnabled: (enabled: boolean) => void;
   setDraftImageEnabled: (enabled: boolean) => void;
   setDraftWorkspaceId: (workspaceId: string | null) => void;
@@ -88,6 +91,7 @@ export const createStableAppChatRuntime = (
           roleId?: string | null;
           agentEnabled?: boolean | null;
           agentExecutionStrength?: AgentExecutionStrength | null;
+          toolApprovalThreshold?: ToolApprovalThreshold | null;
           ttsEnabled?: boolean | null;
           imageEnabled?: boolean | null;
         }
@@ -243,6 +247,12 @@ function AppChatRuntimeScope({
     draftStrengthRef.current = strength;
     setDraftStrengthState(strength);
   };
+  const [draftToolApprovalThreshold, setDraftApprovalState] = useState<ToolApprovalThreshold | null>(null);
+  const draftApprovalRef = useRef(draftToolApprovalThreshold);
+  const setDraftToolApprovalThreshold = (threshold: ToolApprovalThreshold | null) => {
+    draftApprovalRef.current = threshold;
+    setDraftApprovalState(threshold);
+  };
   const [draftTtsEnabled, setDraftTtsEnabled] = useState(false);
   const [draftImageEnabled, setDraftImageEnabled] = useState(false);
   const [draftWorkspaceId, setDraftWorkspaceId] = useState<string | null>(null);
@@ -261,12 +271,14 @@ function AppChatRuntimeScope({
       draftRoleId,
       draftAgentEnabled,
       draftAgentExecutionStrength,
+      draftToolApprovalThreshold,
       draftTtsEnabled,
       draftImageEnabled,
       draftWorkspaceId,
       setDraftRoleId,
       setDraftAgentEnabled,
       setDraftAgentExecutionStrength,
+      setDraftToolApprovalThreshold,
       setDraftTtsEnabled,
       setDraftImageEnabled,
       setDraftWorkspaceId,
@@ -275,6 +287,7 @@ function AppChatRuntimeScope({
         setDraftRoleId(null);
         setDraftAgentEnabled(true);
         setDraftAgentExecutionStrength(null);
+        setDraftToolApprovalThreshold(null);
         setDraftTtsEnabled(false);
         setDraftImageEnabled(false);
       },
@@ -282,6 +295,7 @@ function AppChatRuntimeScope({
     [
       draftAgentEnabled,
       draftAgentExecutionStrength,
+      draftToolApprovalThreshold,
       draftImageEnabled,
       draftRoleId,
       draftTtsEnabled,
@@ -299,6 +313,7 @@ function AppChatRuntimeScope({
             roleId: draftRoleIdRef.current,
             agentEnabled: draftAgentEnabledRef.current,
             agentExecutionStrength: draftStrengthRef.current,
+            toolApprovalThreshold: draftApprovalRef.current,
             ttsEnabled: draftTtsEnabledRef.current,
             imageEnabled: draftImageEnabledRef.current,
           }))

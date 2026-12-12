@@ -287,6 +287,8 @@ export interface ExecuteInvocationInput {
   args?: Record<string, unknown>;
   userId?: number;
   threadId?: string;
+  /** Host-native internal scope, not an input exposed to remote callers. */
+  agentThreadId?: string;
   turnId?: string;
   signal?: AbortSignal;
   environment?: ToolExecutionEnvironment;
@@ -380,6 +382,7 @@ export const executeInvocation = async (
       definition: tool.definition,
       args,
       userId: input.userId,
+      agentThreadId: input.agentThreadId,
       environment: input.environment,
       approvedInvocations: input.approvedInvocations,
       inputHash,

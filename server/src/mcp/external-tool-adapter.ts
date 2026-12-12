@@ -1,3 +1,4 @@
+import { parseToolAnnotations, type ToolAnnotations } from "@ui-chat-mira/core/tool-risk";
 import { createMcpToolName } from "@earendil-works/pi-mcp";
 import type { ToolDefinition } from "../tools/core/definitions.js";
 
@@ -29,6 +30,7 @@ export interface ExternalMcpProjectedTool {
   description: string;
   inputSchema: Record<string, unknown>;
   outputSchema?: Record<string, unknown>;
+  annotations?: ToolAnnotations;
 }
 
 export interface ExternalMcpProjectedToolInput {
@@ -39,6 +41,7 @@ export interface ExternalMcpProjectedToolInput {
   description: string;
   inputSchema: Record<string, unknown>;
   outputSchema?: Record<string, unknown>;
+  annotations?: ToolAnnotations;
 }
 
 const slugifyToolName = (value: string) =>
@@ -80,6 +83,7 @@ export const toProjectedTool = (
   description: input.description,
   inputSchema: input.inputSchema,
   ...(input.outputSchema ? { outputSchema: input.outputSchema } : {}),
+  ...(parseToolAnnotations(input.annotations) ? {annotations:parseToolAnnotations(input.annotations)} : {}),
 });
 
 /**
@@ -107,6 +111,7 @@ export const toExternalMcpToolDefinition = (
   inputSchema: tool.inputSchema,
   ...(tool.outputSchema ? { outputSchema: tool.outputSchema } : {}),
   tags: ["mcp", "external", tool.serverId],
+  ...(parseToolAnnotations(tool.annotations) ? {mcpAnnotations:parseToolAnnotations(tool.annotations)} : {}),
   capabilities: {
     sideEffect: "network",
     requiresApproval: true,

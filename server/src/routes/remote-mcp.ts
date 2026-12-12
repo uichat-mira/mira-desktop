@@ -1,3 +1,4 @@
+import { toolRiskAnnotations } from "@/tools/core/definitions.js";
 import type { FastifyPluginAsync, FastifyReply, FastifyRequest } from "fastify";
 import { isAppError } from "@/utils/errors.js";
 import { forbidden } from "@/utils/route-errors.js";
@@ -213,15 +214,7 @@ const listToolsResult = (catalog: RemoteToolCatalog) => ({
     );
     // Hints describe authored behavior, not Policy's execution sideEffect.
     // Missing declarations stay absent so the consumer can report unknown.
-    const behavior = definition?.behavior;
-    const annotations = behavior ? {
-      readOnlyHint: behavior.readOnly,
-      openWorldHint: behavior.openWorld,
-      ...(behavior.readOnly ? {} : {
-        destructiveHint: behavior.destructive,
-        idempotentHint: behavior.idempotent,
-      }),
-    } : undefined;
+    const annotations = definition ? toolRiskAnnotations(definition) : undefined;
     return {
       name: manifest.name,
       title: definition?.title ?? manifest.id,

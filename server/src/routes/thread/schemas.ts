@@ -45,6 +45,7 @@ export const threadSchema = {
       description: "Role bound to this thread.",
     },
     agentExecutionStrength: { enum: ["low", "medium", "high", null] },
+    toolApprovalThreshold: { enum: ["off", "low", "medium", "high", null] },
     agentEnabled: {
       type: ["boolean", "null"],
       description: "Whether built-in agent tools are enabled for this thread.",
@@ -211,6 +212,7 @@ const threadMutationBodySchema = {
       description: "Role bound to this thread.",
     },
     agentExecutionStrength: { enum: ["low", "medium", "high", null] },
+    toolApprovalThreshold: { enum: ["off", "low", "medium", "high", null] },
     agentEnabled: {
       type: ["boolean", "null"],
       description: "Whether built-in agent tools are enabled for this thread.",

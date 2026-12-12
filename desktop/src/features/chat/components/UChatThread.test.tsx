@@ -22,8 +22,9 @@ const setComposerTextMock = vi.fn();
 const setDraftWorkspaceIdMock = vi.fn();
 const setDraftAgentEnabledMock = vi.fn();
 const setDraftStrengthMock = vi.fn();
+const setDraftApprovalMock = vi.fn();
 const strengthSettingsMock=vi.hoisted(()=>vi.fn());
-vi.mock("@/shared/api/agentExecution",async importOriginal=>({...(await importOriginal<typeof import("@/shared/api/agentExecution")>()),getAgentExecutionSettings:strengthSettingsMock}));
+vi.mock("@/shared/api/agentExecution",async importOriginal=>({...(await importOriginal<typeof import("@/shared/api/agentExecution")>()),getAgentExecutionSettings:strengthSettingsMock,getAgentApprovalSettings:vi.fn().mockResolvedValue({threshold:"off"})}));
 const messageErrorMock = vi.hoisted(() => vi.fn());
 const draftWorkspaceState = vi.hoisted(() => ({
   value: "workspace-1" as string | null,
@@ -88,6 +89,8 @@ vi.mock("@/features/chat/core/runtime", () => ({
     draftRoleId: null,
     draftAgentEnabled: draftAgentEnabledState.value,
     draftAgentExecutionStrength: null,
+    draftToolApprovalThreshold: null,
+    setDraftToolApprovalThreshold: setDraftApprovalMock,
     setDraftAgentExecutionStrength: setDraftStrengthMock,
     draftWorkspaceId: draftWorkspaceState.value,
     setDraftKnowledgeBaseId: vi.fn(),
@@ -183,6 +186,7 @@ describe("UChatThread", () => {
     setDraftWorkspaceIdMock.mockReset();
     setDraftAgentEnabledMock.mockReset();
     setDraftStrengthMock.mockReset();
+    setDraftApprovalMock.mockReset();
     strengthSettingsMock.mockReset().mockResolvedValue({strength:"medium"});
     messageErrorMock.mockReset();
     draftWorkspaceState.value = "workspace-1";
@@ -229,6 +233,34 @@ describe("UChatThread", () => {
     strengthSettingsMock.mockResolvedValue({strength:"low"});
     await act(async()=>window.dispatchEvent(new Event("mira:agent-execution-settings-updated")));
     await waitFor(()=>assert.match(trigger.textContent??"",/Low/));
+  });
+  test("welcome approval selection changes only the welcome draft", async()=>{
+    const user=userEvent.setup();
+    await act(async()=>{render(<UChatThread/>,{wrapper:WorkbenchFixture});});
+    await user.click(screen.getByRole("button",{name:"Execution strength"}));
+    const submenu=await screen.findByRole("menuitem",{name:"Auto-approval · Off"});
+    submenu.focus(); await user.keyboard("{ArrowRight}");
+    const high=await screen.findByRole("menuitem",{name:"High risk"});
+    high.focus(); await user.keyboard("{Enter}");
+    assert.deepEqual(setDraftApprovalMock.mock.calls,[["high"]]);
+    assert.equal(updateThreadRuntimeMock.mock.calls.length,0);
+  });
+  test("thread approval override writes only the selected thread and gates send during save",async()=>{
+    runtimeSelectorState.activeThreadId="approval-thread";
+    runtimeSelectorState.threads=[{id:"approval-thread",title:"Approval",createdAt:"2026-01-01",updatedAt:"2026-01-01",metadata:{agentEnabled:true,agentExecutionStrength:"low",toolApprovalThreshold:"off"},messages:[]}];
+    let finish!:()=>void;
+    updateThreadRuntimeMock.mockImplementation(()=>new Promise<void>(resolve=>{finish=resolve;}));
+    const user=userEvent.setup();
+    await act(async()=>{render(<UChatThread/>,{wrapper:WorkbenchFixture});});
+    await user.click(screen.getByRole("button",{name:"Execution strength"}));
+    const submenu=await screen.findByRole("menuitem",{name:"Auto-approval · Off"});
+    submenu.focus(); await user.keyboard("{ArrowRight}");
+    const medium=await screen.findByRole("menuitem",{name:"Medium risk"});
+    medium.focus(); await user.keyboard("{Enter}");
+    assert.deepEqual(updateThreadRuntimeMock.mock.calls[0],["approval-thread",{metadata:{toolApprovalThreshold:"medium"}}]);
+    const send=screen.getByRole("button",{name:i18n.t("chat.thread.actions.send")});
+    assert.equal(send.hasAttribute("disabled"),true);
+    await act(async()=>finish());
   });
   test("existing thread saves strength delta and gates send until save settles",async()=>{
     runtimeSelectorState.activeThreadId="strength-thread";

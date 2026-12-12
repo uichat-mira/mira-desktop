@@ -26,6 +26,7 @@ const createThreadTables = () => {
       role_id TEXT REFERENCES roles(id) ON DELETE SET NULL,
       agent_enabled INTEGER NOT NULL DEFAULT 0 CHECK (agent_enabled IN (0, 1)),
       agent_execution_strength TEXT CHECK (agent_execution_strength IN ('low', 'medium', 'high')),
+      tool_approval_threshold TEXT CHECK (tool_approval_threshold IN ('off', 'low', 'medium', 'high')),
       evolving_knowledge_enabled INTEGER NOT NULL DEFAULT 0 CHECK (evolving_knowledge_enabled IN (0, 1)),
       context_summary TEXT,
       context_summary_updated_at TEXT,
@@ -589,6 +590,7 @@ const rebuildThreadsTableForWorkspaceSupport = () => {
     "threads",
     "agent_enabled",
   );
+  const hasToolApprovalThresholdColumn = hasSqliteColumn(sqlite, "threads", "tool_approval_threshold");
   const hasAgentExecutionStrengthColumn = hasSqliteColumn(sqlite, "threads", "agent_execution_strength");
   const hasEvolvingKnowledgeEnabledColumn = hasSqliteColumn(
     sqlite,
@@ -623,6 +625,7 @@ const rebuildThreadsTableForWorkspaceSupport = () => {
         role_id TEXT REFERENCES roles(id) ON DELETE SET NULL,
         agent_enabled INTEGER NOT NULL DEFAULT 0 CHECK (agent_enabled IN (0, 1)),
       agent_execution_strength TEXT CHECK (agent_execution_strength IN ('low', 'medium', 'high')),
+      tool_approval_threshold TEXT CHECK (tool_approval_threshold IN ('off', 'low', 'medium', 'high')),
         evolving_knowledge_enabled INTEGER NOT NULL DEFAULT 0 CHECK (evolving_knowledge_enabled IN (0, 1)),
         context_summary TEXT,
         context_summary_updated_at TEXT,
@@ -643,6 +646,7 @@ const rebuildThreadsTableForWorkspaceSupport = () => {
         role_id,
         agent_enabled,
         agent_execution_strength,
+        tool_approval_threshold,
         evolving_knowledge_enabled,
         context_summary,
         context_summary_updated_at,
@@ -660,6 +664,7 @@ const rebuildThreadsTableForWorkspaceSupport = () => {
         ${hasRoleIdColumn ? "role_id" : "NULL"},
         ${hasAgentEnabledColumn ? "COALESCE(agent_enabled, 0)" : "0"},
         ${hasAgentExecutionStrengthColumn ? "agent_execution_strength" : "NULL"},
+        ${hasToolApprovalThresholdColumn ? "tool_approval_threshold" : "NULL"},
         ${hasEvolvingKnowledgeEnabledColumn ? "COALESCE(evolving_knowledge_enabled, 0)" : "0"},
         ${hasContextSummaryColumn ? "context_summary" : "NULL"},
         ${hasContextSummaryUpdatedAtColumn ? "context_summary_updated_at" : "NULL"},
@@ -752,6 +757,10 @@ const ensureThreadAgentEnabledColumn = () => {
 
   if (!hasSqliteColumn(sqlite, "threads", "agent_execution_strength")) {
     sqlite.exec("ALTER TABLE threads ADD COLUMN agent_execution_strength TEXT CHECK (agent_execution_strength IN ('low', 'medium', 'high'))");
+  }
+
+  if (!hasSqliteColumn(sqlite, "threads", "tool_approval_threshold")) {
+    sqlite.exec("ALTER TABLE threads ADD COLUMN tool_approval_threshold TEXT CHECK (tool_approval_threshold IN ('off', 'low', 'medium', 'high'))");
   }
 
   if (!hasSqliteColumn(sqlite, "threads", "tts_enabled")) {

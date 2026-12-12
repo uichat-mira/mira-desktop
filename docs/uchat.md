@@ -205,6 +205,10 @@ attachments[]
 
 2026-12-11 候选验证：Mac Node 26.13.1 / Electron 45.1.0，聊天相关 40 文件 276 测试通过；实际 Electron + Host + Pi Durable 使用隔离 loopback 模型协议夹具，两个 Durable 线程和一个普通问答线程的三次模型请求同时在途，刷新后逐线程重新订阅两个 Durable Run，取消其中一个不影响另一个完成，三次 POST 无重复提交、每线程一条 user/assistant、内容不串线。复现命令：`pnpm smoke:electron:chat:mac --durable-fixture --thread-concurrency`（仅测试进程 NO_PROXY 包含 localhost/127.0.0.1）。这是候选证据，不代表已合入 dev 或通过整个 DSK-040 验收；真实模型、跨平台及并行审批/共享工具竞争仍待验证。
 
+### 7.0.1 智能体自动审批设置（SMOKE-04）
+
+Desktop integration 在现有模型/执行强度菜单增加 Thread 自动审批选择；Welcome draft 在创建 Thread 时一并提交，切换视图不改变其他线程配置。Thread metadata `toolApprovalThreshold` 仅传递 off/low/medium/high/null（null 继承）。账号默认由 Host /agent-approval-settings 持有，Composer 在保存期间仅禁止当前线程发送及冲突设置。普通审批由现有工具执行合同及 Pi Durable 所有；UChat 不自行审批、不复制评级或权限规则。具体规则与验收边界见 TOOL_CURRENT_TRUTH §0.18 SMOKE-04。
+
 ### 7.1 默认 Agent 与兼容退路
 
 E05A 当前产品口径：
