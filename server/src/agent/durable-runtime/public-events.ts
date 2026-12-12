@@ -15,7 +15,7 @@ import { listToolDefinitions, getToolImplementation } from "@/harness/registry";
 type NativeTask=TaskRecord<JsonValue,JsonValue,JsonValue>;
 import type { PublicRunOwner, PublicActivityIdentity as Identity, PublicToolStatus as ToolStatus, PublicActivity, PublicOperation, DurablePublicFrame, DurablePublicSink } from "@ui-chat-mira/core/durable-events";
 export type { PublicRunOwner, PublicActivity, PublicOperation, DurablePublicFrame, DurablePublicSink } from "@ui-chat-mira/core/durable-events";
-const toolStatus=(task:NativeTask):ToolStatus=>{
+export const toolStatus=(task:NativeTask):ToolStatus=>{
   const s=task.state;
   if(s.status==="terminal"||s.status==="completing"){
     return s.outcome.status==="completed"?"completed":s.outcome.status==="aborted"?"cancelled":"failed";
@@ -27,13 +27,13 @@ const toolStatus=(task:NativeTask):ToolStatus=>{
   if(s.status==="sleeping"||s.status==="waiting")return "waiting";
   return (s.checkpoint as {phase?:string}).phase==="execute"?"running":"requested";
 };
-const safeCall=(call:string)=>createHash("sha256").update(call).digest("hex");
-const publicTool=(name:string)=>{
+export const safeCall=(call:string)=>createHash("sha256").update(call).digest("hex");
+export const publicTool=(name:string)=>{
   if(name==="delegate_task"||name==="tool_search"||getToolImplementation(name))return name;
   const matches=listToolDefinitions().filter(d=>d.source==="external"&&d.id.startsWith("mcp:")&&externalMcpModelName(d.id)===name);
   return matches.length===1?matches[0]!.id:"unavailable_tool";
 };
-function publicText(message:Pick<AssistantMessage,"content">,committed:boolean){
+export function publicText(message:Pick<AssistantMessage,"content">,committed:boolean){
   // Treat only ordinary provider text as public. Never forward thinking,
   // signatures, tool args, tool output, diagnostics, or arbitrary summary.
   const filter=new ThinkTagFilter();

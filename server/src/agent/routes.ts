@@ -7,6 +7,7 @@ import { notFound, badRequest } from "@/utils/route-errors";
 import type { AgentRun } from "./types";
 import { getAgentRunById } from "./run-read";
 import { attachDurableChat, cancelDurableChat, decideDurableChat, isDurableChatRun, readDurableChatRun, recoverDurableChat } from "./durable-runtime/chat-transport";
+import { registerTrajectoryRoutes } from "./durable-runtime/trajectory-routes";
 import { prepareEventStreamReply } from "@/routes/proxy-provider/stream-protocol";
 
 const agentApprovalRequestSchema = {
@@ -100,6 +101,7 @@ const localBrowserToken=(request:FastifyRequest)=>{
 
 const registerAgentRoutes: FastifyPluginAsync = async (app: FastifyInstance) => {
   app.addHook("preHandler", requireAuth);
+  registerTrajectoryRoutes(app);
 
   app.get<{ Params: AgentRouteParams }>(
     "/agent/runs/:runId",
