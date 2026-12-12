@@ -1,6 +1,7 @@
 // @vitest-environment jsdom
 import { describe, expect, it, vi } from "vitest";
-import { readSseFrames, streamRuntimeLogs } from "../logs";
+import { streamRuntimeLogs } from "../logs";
+import { readSseFrames } from "@/shared/lib/sse";
 
 describe("runtime log stream api", () => {
   it("parses complete SSE frames and keeps the trailing partial frame", () => {

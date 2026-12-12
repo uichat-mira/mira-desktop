@@ -2,6 +2,10 @@ import { useEffect, useState, useRef } from "react";
 import type { TrajectoryRun } from "@ui-chat-mira/core/trajectory";
 import { observe } from "./api";
 
+// Commit signals invalidate a bounded page, not individual rows. Limit live
+// refreshes to two per second so observation does not compete with fast tools.
+const LIVE_REFRESH_MS = 500;
+
 type ReadState<T> = { data?: T; loading: boolean; failed: boolean };
 
 /** One in-flight read per view. Revisions coalesce; changing identity aborts
@@ -67,7 +71,7 @@ export function useTrajectoryObservation(run: Pick<TrajectoryRun,"threadId"|"run
         if (controller.signal.aborted) return;
         if (event.kind === "changed") {
           retries = 0;
-          if (timer === undefined) timer = setTimeout(() => { timer = undefined; update(); }, 200);
+          if (timer === undefined) timer = setTimeout(() => { timer = undefined; update(); }, LIVE_REFRESH_MS);
         } else if (event.kind === "ready") {
           flush();
           update();

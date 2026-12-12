@@ -142,7 +142,7 @@ class ChatProjection {
 type Active={run:AgentRun;projection:ChatProjection;handle?:NativeHandle;cancelled:boolean;ready:Promise<void>;settled:Promise<void>;refreshBrowserAuthority?:RefreshLocalChujieAuthority};
 const active=new Map<string,Active>();
 /** Borrow observation access only; the caller must never close the native driver. */
-export function activeTrajectorySource(run:AgentRun) {
+export function activeTrajectorySource(run:Pick<AgentRun,"id"|"userId"|"threadId">) {
   const current=active.get(run.id);
   if(!current)return undefined;
   if(current.run.userId!==run.userId||current.run.threadId!==run.threadId)
