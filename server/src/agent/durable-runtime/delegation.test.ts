@@ -1540,9 +1540,9 @@ test("G09-C Main exhaustion preserves committed workspace links, no report-phase
   }
 },20000);
 
-// DSK-041: historical reader experiment only. A writable storage opened on
-// a disposable copy is NOT an approved production read-only storage path.
-test("trajectory: committed Main/Child inputs, receipts and usage survive a read-only Harness on a fixture copy", async () => {
+// DSK-041: official SQLite storage + readOnly Harness on the original
+// isolated fixture DB, after the native driver has closed.
+test("trajectory: committed Main/Child inputs, receipts and usage survive a read-only Harness on the original fixture", async () => {
   const spy = vi.spyOn(readTool, "execute");
   const f = await fixture(exposure(["read"],["read"]), [
     turn(call("main-ok","read",{path:"note.txt"})),
@@ -1559,10 +1559,9 @@ test("trajectory: committed Main/Child inputs, receipts and usage survive a read
     const file = path.join(f.storageRoot,createHash("sha256").update(JSON.stringify([1,f.owner.id])).digest("hex")+".sqlite");
     const hash = () => createHash("sha256").update(fs.readFileSync(file)).digest("hex");
     const before = hash();
-    const copy = path.join(root,"viewer-copy.sqlite");
-    fs.copyFileSync(file,copy);
+    const fileNamesBefore=fs.readdirSync(f.storageRoot).sort();
     const ctx = trajectoryContext;
-    const h = await Harness.open(await openNodeSqliteStorage(copy), {models:f.models, registry:createRegistry(), readOnly:true},ctx);
+    const h = await Harness.open(await openNodeSqliteStorage(file), {models:f.models, registry:createRegistry(), readOnly:true},ctx);
     try {
       expect(h.wake()).toEqual({active:false});
       expect(()=>h.resume()).toThrow(ReadOnlySession);
@@ -1619,8 +1618,8 @@ test("trajectory: committed Main/Child inputs, receipts and usage survive a read
       for(const c of all.conversations) expect(await h.snapshot(UsageDoc,c.id,ctx)).toBeDefined();
       console.log("DSK-041 history fixture",{conversations:all.conversations.length,entries:all.entries.length,pages:all.pages,tasks:all.tasks.length,scanMs,modelCalls:f.modelCalls(),toolCalls:spy.mock.calls.length,committedResponses:result.accounting.committedResponses});
     } finally { await h.close(ctx); }
-    // Independent process, no registered provider or task extensions. The
-    // disposable copy is still required by SDK 1.8.0's storage initializer.
+    // Independent process reads the same original fixture file with no
+    // registered provider or task extensions.
     const probe=execFileSync(process.execPath,["--input-type=module","-e",`
       import { Harness,createRegistry,ToolResultEntry } from "@earendil-works/pi-durable";
       import { openNodeSqliteStorage } from "@earendil-works/pi-durable/storage/sqlite/node";
@@ -1635,10 +1634,11 @@ test("trajectory: committed Main/Child inputs, receipts and usage survive a read
         },ctx);
         console.log(JSON.stringify(result));
       }finally{await h.close(ctx);}
-    `,copy],{cwd:path.resolve(process.cwd()),encoding:"utf8",timeout:5000});
+    `,file],{cwd:path.resolve(process.cwd()),encoding:"utf8",timeout:5000});
     expect(JSON.parse(probe)).toEqual({conversations:2,entries:16,receipts:4,wake:{active:false}});
-    console.log("DSK-041 independent process",probe.trim());
+    console.log("DSK-041 independent process original",probe.trim());
     expect(hash()).toBe(before);
+    expect(fs.readdirSync(f.storageRoot).sort()).toEqual(fileNamesBefore);
     expect(f.modelCalls()).toBe(6);
     expect(spy).toHaveBeenCalledTimes(3);
     // The native file is retained independently of the application thread.

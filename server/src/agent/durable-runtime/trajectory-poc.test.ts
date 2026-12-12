@@ -4,7 +4,7 @@ import { DatabaseSync } from "node:sqlite";
 import { mkdtemp, readdir, readFile, rm, stat } from "node:fs/promises";
 import path from "node:path";
 import { BACKGROUND_CONTEXT as ctx } from "@earendil-works/chord/context";
-import { Harness, createRegistry, type CommitPublication } from "@earendil-works/pi-durable";
+import { Harness, createRegistry, ReadOnlySession, type CommitPublication } from "@earendil-works/pi-durable";
 import { openNodeSqliteDatabase, openNodeSqliteStorage } from "@earendil-works/pi-durable/storage/sqlite/node";
 import { createModels } from "pi-ai-durable";
 import { fauxAssistantMessage, fauxProvider } from "pi-ai-durable/providers/faux";
@@ -114,4 +114,167 @@ test("DSK-041: observe the live writer without a second driver; detach without c
     expect(JSON.stringify((await session.conversation.context(ctx)).entries)).toContain("Still running after viewer closes");
     console.log("DSK-041 live observer",{commitsBeforeDetach:count,remainingObserverCommits:other.length,crossProcessDriver:probe.trim(),entriesAtPause:snapshot.entries.length,taskCount:snapshot.tasks.length,modelCalls:faux.state.callCount});
   } finally {watcher.detach();watcher2.detach();release.resolve();await session.close();await rm(storageRoot,{recursive:true,force:true});}
+},20000);
+
+// Test-only evidence of persisted logical state; production trajectory uses
+// the native API, not SQL decoding. The two schema reads distinguish schema
+// version from the allocator/commit sequence and business records.
+async function logicalState(file:string) {
+  const db=await openNodeSqliteDatabase(file,{mode:"read-only"});
+  try {
+    return await db.transaction(async tx=>{
+      const schema=await tx.all<{name:string,sql:string}>("SELECT name,sql FROM sqlite_schema WHERE type='table' ORDER BY name");
+      const records:Record<string,unknown>={};
+      for(const table of schema) {
+        if(!/^[a-z_]+$/.test(table.name)) throw Error("unexpected fixture table");
+        records[table.name]=await tx.all('SELECT * FROM "'+table.name+'" ORDER BY rowid');
+      }
+      return {schema,records};
+    });
+  } finally {await db.close();}
+}
+
+test("DSK-041 official original reader: committed database and logical records are unchanged",async()=>{
+  const storageRoot=await mkdtemp(path.join(getTestArtifactDir("durable"),"trajectory-original-"));
+  const {faux,models,model}=fixture();
+  const options={storageRoot,models,model,owner:{userId:1,runId:"original"}};
+  const file=path.join(storageRoot,createHash("sha256").update(JSON.stringify([1,"original"])).digest("hex")+".sqlite");
+  try {
+    faux.setResponses([fauxAssistantMessage("Original fixture")]);
+    const writer=await openDurableCandidate(options);
+    let entries;
+    try {
+      const sub=await writer.conversation.submit({type:"input",content:"fixture",requestId:"original"},ctx);
+      expect((await sub.wait(ctx)).status).toBe("done");
+      await writer.conversation.waitForIdle(ctx);
+      entries=(await writer.conversation.context(ctx)).entries;
+    } finally {await writer.close();}
+    const before=await inventory(storageRoot);
+    const state=await logicalState(file);
+    // A read-only SQLite diagnostic itself can create WAL sidecars. The
+    // official viewer is allowed to checkpoint these; logical state is authoritative.
+    const viewer=await openExistingFixture(file);
+    try {
+      const cs=await viewer.commit(tx=>tx.scanConversations({},10),ctx);
+      expect(cs.items).toHaveLength(1);
+      const c=await viewer.conversation(cs.items[0].id,ctx);
+      expect((await c!.context(ctx)).entries).toEqual(entries);
+      expect(viewer.wake()).toEqual({active:false});
+      expect(()=>viewer.resume()).toThrow(ReadOnlySession);
+      await expect(c!.submit({type:"input",content:"forbidden"},ctx)).rejects.toThrow(ReadOnlySession);
+      await expect(viewer.commit(tx=>tx.appendEntry(c!.id,{kind:"forbidden"}),ctx)).rejects.toThrow(ReadOnlySession);
+    } finally {await viewer.close(ctx);}
+    const after=await inventory(storageRoot);
+    expect(after).toEqual(before);
+    expect(await logicalState(file)).toEqual(state);
+    expect(faux.state.callCount).toBe(1);
+    console.log("DSK-041 official original",{before,after,tables:state.schema.length,logicalEqual:true,modelCalls:faux.state.callCount});
+  } finally {await rm(storageRoot,{recursive:true,force:true});}
+},20000);
+
+test("DSK-041 official reader coexists with active original writer and cannot recover running tasks",async()=>{
+  const storageRoot=await mkdtemp(path.join(getTestArtifactDir("durable"),"trajectory-original-live-"));
+  const {faux,models,model}=fixture();
+  const options={storageRoot,models,model,owner:{userId:1,runId:"original-live"}};
+  const file=path.join(storageRoot,createHash("sha256").update(JSON.stringify([1,"original-live"])).digest("hex")+".sqlite");
+  const entered=Promise.withResolvers<void>();
+  const release=Promise.withResolvers<void>();
+  faux.setResponses([async()=>{entered.resolve();await release.promise;return fauxAssistantMessage("Writer completed with viewer open");}]);
+  const writer=await openDurableCandidate(options);
+  let viewer:Harness|undefined;
+  try {
+    const sub=await writer.conversation.submit({type:"input",content:"live",requestId:"original-live"},ctx);
+    await entered.promise;
+    const state=await logicalState(file);
+    const started=performance.now();
+    viewer=await openExistingFixture(file);
+    const openMs=performance.now()-started;
+    const live=await viewer.commit(async tx=>({
+      tasks:(await tx.scanTasks({},128)).items,
+      submission:await tx.submissionByRequest(writer.conversation.id,"original-live")
+    }),ctx);
+    expect(live.tasks.some(t=>t.state.status==="running")).toBe(true);
+    expect(live.submission?.status).toBe("placed");
+    expect(viewer.wake()).toEqual({active:false});
+    expect(()=>viewer!.resume()).toThrow(ReadOnlySession);
+    expect(await logicalState(file)).toEqual(state);
+    const probe=execFileSync(process.execPath,["--input-type=module","-e",`
+      import { Harness,createRegistry } from "@earendil-works/pi-durable";
+      import { openNodeSqliteStorage } from "@earendil-works/pi-durable/storage/sqlite/node";
+      import { BACKGROUND_CONTEXT as ctx } from "@earendil-works/chord/context";
+      import { createModels } from "pi-ai-durable";
+      const viewer=await Harness.open(await openNodeSqliteStorage(process.argv[1]),{models:createModels(),registry:createRegistry(),readOnly:true},ctx);
+      try {
+        const data=await viewer.commit(async tx=>({tasks:(await tx.scanTasks({},128)).items.map(t=>t.state.status),wake:viewer.wake()}),ctx);
+        console.log(JSON.stringify(data));
+      } finally {await viewer.close(ctx);}
+    `,file],{cwd:process.cwd(),encoding:"utf8",timeout:10000});
+    expect(JSON.parse(probe)).toEqual({tasks:["running"],wake:{active:false}});
+    expect(await logicalState(file)).toEqual(state);
+    await expect(openDurableCandidate(options)).rejects.toThrow("already open");
+    // The writer commits while the second, read-only Harness remains open.
+    release.resolve();
+    expect((await sub.wait(ctx)).status).toBe("done");
+    await writer.conversation.waitForIdle(ctx);
+    const completed=await viewer.commit(async tx=>({
+      entries:(await tx.scanEntries({conversationId:writer.conversation.id,order:"ascending"},128)).items,
+      submission:await tx.submissionByRequest(writer.conversation.id,"original-live")
+    }),ctx);
+    expect(completed.submission?.status).toBe("done");
+    expect(JSON.stringify(completed.entries)).toContain("Writer completed with viewer open");
+    const finished=await logicalState(file);
+    await viewer.close(ctx);
+    viewer=undefined;
+    expect(await logicalState(file)).toEqual(finished);
+    expect(faux.state.callCount).toBe(1);
+    console.log("DSK-041 official live",{openMs,crossProcess:JSON.parse(probe),initialStatus:live.submission?.status,finalStatus:completed.submission?.status,logicalEqual:true,modelCalls:faux.state.callCount});
+  } finally {release.resolve();await viewer?.close(ctx);await writer.close();await rm(storageRoot,{recursive:true,force:true});}
+},20000);
+
+// Demonstrate a narrow preflight before the ordinary native open. This is a
+// fixture probe, not the production ownership/lifecycle implementation.
+async function openExistingFixture(file:string) {
+  const info=await stat(file);
+  if(!info.isFile()) throw Error("not an existing native store");
+  const db=await openNodeSqliteDatabase(file,{mode:"read-only"});
+  try {
+    const schema=await db.get<{version:number}>("SELECT version FROM durable_schema WHERE singleton=1");
+    if(schema?.version!==3) throw Error("incompatible fixture schema");
+  } finally {await db.close();}
+  return Harness.open(await openNodeSqliteStorage(file),{models:createModels(),registry:createRegistry(),readOnly:true},ctx);
+}
+
+test("DSK-041 official reader requires an existing initialized current-schema store",async()=>{
+  const root=await mkdtemp(path.join(getTestArtifactDir("durable"),"trajectory-original-preflight-"));
+  try {
+    const missing=path.join(root,"missing.sqlite");
+    await expect(openExistingFixture(missing)).rejects.toThrow();
+    expect(await readdir(root)).toEqual([]);
+
+    const uninitialized=path.join(root,"empty.sqlite");
+    new DatabaseSync(uninitialized).close();
+    const before=await inventory(root);
+    await expect(openExistingFixture(uninitialized)).rejects.toThrow();
+    expect((await inventory(root))["empty.sqlite"]).toEqual(before["empty.sqlite"]);
+
+    // Deliberate incompatible schema marker, not a claim that this is a
+    // genuine migrated historical v2 database.
+    const incompatible=path.join(root,"incompatible.sqlite");
+    const db=new DatabaseSync(incompatible);
+    db.exec("CREATE TABLE durable_schema(singleton INTEGER PRIMARY KEY,version INTEGER NOT NULL); INSERT INTO durable_schema VALUES(1,2)");
+    db.close();
+    const stale=(await inventory(root))["incompatible.sqlite"];
+    await expect(openExistingFixture(incompatible)).rejects.toThrow("incompatible fixture schema");
+    expect((await inventory(root))["incompatible.sqlite"]).toEqual(stale);
+
+    // Unguarded official storage open would create a database: preserve the
+    // counterexample rather than incorrectly promising it refuses missing paths.
+    const unguarded=path.join(root,"unguarded.sqlite");
+    const viewer=await Harness.open(await openNodeSqliteStorage(unguarded),{models:createModels(),registry:createRegistry(),readOnly:true},ctx);
+    try {
+      expect((await viewer.commit(tx=>tx.scanConversations({},10),ctx)).items).toEqual([]);
+    } finally {await viewer.close(ctx);}
+    expect((await stat(unguarded)).isFile()).toBe(true);
+    console.log("DSK-041 guarded original",{missingCreated:false,emptyUnchanged:true,incompatibleUnchanged:true,unguardedCreates:true});
+  } finally {await rm(root,{recursive:true,force:true});}
 },20000);
