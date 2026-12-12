@@ -89,6 +89,13 @@ const app = {
       recoveryFailed: "工作区恢复记录无法读取或保存，本次工作仍可继续。",
       title: "工作台",
       trajectory: {
+        "openActivity": "查看执行轨迹",
+        "locateChat": "定位聊天活动",
+        "locateMessage": "定位所属回复",
+        "targetUnavailable": "原活动或回复已不可用。",
+        "browseRuns": "浏览执行轮次",
+        "beginning": "回到首页",
+        "locatedPage": "定位页",
         "title": "执行轨迹",
         "entry": "查看当前对话的执行轨迹",
         "noThread": "请先打开对话。",

@@ -40,7 +40,7 @@ export function useRead<T>(key: string, revision: string | number, load: (signal
   return enabled && state.key === key ? state : { loading: enabled, failed: false };
 }
 
-export function useTrajectoryObservation(run: TrajectoryRun, attempt: number) {
+export function useTrajectoryObservation(run: Pick<TrajectoryRun,"threadId"|"runId"|"assistantMessageId"|"status">, attempt: number) {
   // Host uses the same normal closure for history and a Run whose native
   // driver has not finished admission. Only the Run lifecycle distinguishes
   // those cases; a ready frame alone does not prove an observer is attached.

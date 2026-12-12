@@ -90,6 +90,13 @@ const app = {
       recoveryFailed: "Could not read or save the workspace recovery record. You can continue working.",
       title: "Workbench",
       trajectory: {
+        "openActivity": "Inspect in trajectory",
+        "locateChat": "Locate in chat",
+        "locateMessage": "Locate owning response",
+        "targetUnavailable": "The original activity or response is no longer available.",
+        "browseRuns": "Browse runs",
+        "beginning": "Beginning",
+        "locatedPage": "Located page",
         "title": "Trajectory",
         "entry": "Inspect the execution of this conversation",
         "noThread": "Open a conversation first.",

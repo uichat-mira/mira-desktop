@@ -327,10 +327,13 @@ function MessagePartContent({
   return null;
 }
 
+export type UChatMessageFocus = {threadId:string;messageId:string;activityId?:string;textId?:string;requestId:number};
+
 // UChatThreadView is the pure presentational thread surface. It receives a
 // fully prepared view model and emits user intents through callbacks.
 export function UChatThreadView({
   activeThreadId,
+  focus,
   title,
   messages,
   composer,
@@ -362,6 +365,7 @@ export function UChatThreadView({
   slots,
 }: {
   activeThreadId: string | null;
+  focus?: UChatMessageFocus;
   title: string;
   messages: ChatMessage[];
   composer: ChatComposerState;
@@ -509,6 +513,29 @@ export function UChatThreadView({
     scheduleScrollToBottom();
   }, [activeThreadId, messages, runStatus.type, scheduleScrollToBottom]);
 
+  useEffect(()=>{
+    if(!focus||focus.threadId!==activeThreadId)return;
+    const viewport=scrollViewportRef.current;
+    if(!viewport)return;
+    shouldStickToBottomRef.current=false;
+    if(scrollFrameRef.current!==null){window.cancelAnimationFrame(scrollFrameRef.current);scrollFrameRef.current=null;}
+    const frame=window.requestAnimationFrame(()=>{
+      const message=Array.from(viewport.querySelectorAll<HTMLElement>("[data-uchat-message-id]"))
+        .find(element=>element.dataset.uchatMessageId===focus.messageId);
+      if(!message)return;
+      const target=focus.activityId?Array.from(message.querySelectorAll<HTMLElement>("[data-durable-activity-id]"))
+        .find(element=>element.dataset.durableActivityId===focus.activityId)
+        :focus.textId?Array.from(message.querySelectorAll<HTMLElement>("[data-durable-text-id]"))
+          .find(element=>element.dataset.durableTextId===focus.textId):message;
+      // The exact activity may have disappeared during a history update.
+      // Never select another activity with the same display name.
+      const element=target??message;
+      element.scrollIntoView?.({block:"center"});
+      element.focus({preventScroll:true});
+    });
+    return ()=>window.cancelAnimationFrame(frame);
+  },[focus,activeThreadId]);
+
   return (
     <div className="w-full">
       <div className={shellClassName}>
@@ -559,6 +586,7 @@ export function UChatThreadView({
                             messageIndex,
                           )}
                           message={message}
+                          focus={focus?.threadId===activeThreadId && focus.messageId===message.id?focus:undefined}
                           isRunning={isRunning}
                           isActiveRunMessage={isRunning && messageIndex === messages.length - 1}
                           assistantAvatarSrc={assistantAvatarSrc}
@@ -788,6 +816,7 @@ export function UChatThreadView({
 function UChatMessageRow({
   presentationKey,
   message,
+  focus,
   isRunning,
   isActiveRunMessage,
   assistantAvatarSrc,
@@ -811,6 +840,7 @@ function UChatMessageRow({
 }: {
   presentationKey: string;
   message: ChatMessage;
+  focus?: UChatMessageFocus;
   isRunning: boolean;
   isActiveRunMessage: boolean;
   assistantAvatarSrc?: string | null;
@@ -873,6 +903,7 @@ function UChatMessageRow({
     messagePresentation.userMaxWidth,
   );
   const MessageExtensions = slots?.MessageExtensions;
+  const ActivityAction=slots?.DurableActivityAction;
   const hasDurableParts = message.role === "assistant" &&
     message.parts.some(p => p.type === "data" && (p.name === "durable-activity" || p.name === "durable-binding"));
   const durablePresentation = useMemo(() => projectActivity(message.parts), [message.parts]);
@@ -988,7 +1019,7 @@ function UChatMessageRow({
   }
 
   return (
-    <div className="group flex justify-start px-0 py-chat-message-row-y sm:py-chat-message-row-y-sm">
+    <div data-uchat-message-id={message.id} tabIndex={-1} className="group flex justify-start rounded-ui-control px-0 py-chat-message-row-y focus:outline-none focus:ring-2 focus:ring-primary/30 sm:py-chat-message-row-y-sm">
       <div className="flex w-full items-start gap-chat-avatar-gap">
         <UChatAssistantAvatar
           src={assistantAvatarSrc}
@@ -1029,14 +1060,16 @@ function UChatMessageRow({
             ) : null}
 
             {hasDurableParts ? durablePresentation.segments.map(segment =>
-              segment.kind === "activity" ? <UChatDurableActivity key={segment.key} items={segment.items} owners={durablePresentation.childLabels} />
+              segment.kind === "activity" ? <UChatDurableActivity key={segment.key} items={segment.items} owners={durablePresentation.childLabels}
+                focus={focus?.activityId?{activityId:focus.activityId,requestId:focus.requestId}:undefined}
+                action={ActivityAction?activity=><ActivityAction message={message} activity={activity}/>:undefined} />
                 : segment.kind === "outcome" ? <UChatDurableOutcome key={segment.key} item={segment.item} />
-                : <MessagePartContent key={segment.key} part={segment.part}
+                : <div key={segment.key} data-durable-text-id={segment.part.type==="text"?segment.part.id:undefined} tabIndex={segment.part.type==="text"&&segment.part.id?-1:undefined} className="rounded-ui-control focus:outline-none focus:ring-2 focus:ring-primary/30"><MessagePartContent part={segment.part}
                     preferMarkdownForText={preferMarkdownForText}
                     isStreamingText={message.status === "streaming" && isRunning}
                     resolveAttachmentSource={resolveAttachmentSource}
                     onPreviewImage={onPreviewImage} onLoadMedia={onRequestScrollToBottom}
-                    workspaceReference={slots?.WorkspaceReferenceLink ? { message, Link: slots.WorkspaceReferenceLink } : undefined} />
+                    workspaceReference={slots?.WorkspaceReferenceLink ? { message, Link: slots.WorkspaceReferenceLink } : undefined} /></div>
             ) : assistantContentParts.map((part, index) => (
               <MessagePartContent
                 key={`${presentationKey}-${part.type}-${index}`}
