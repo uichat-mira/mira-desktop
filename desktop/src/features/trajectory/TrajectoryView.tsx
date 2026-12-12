@@ -1,0 +1,199 @@
+import { useEffect, useRef, useState } from "react";
+import { ArrowLeft, ChevronRight, MessageSquareText, RefreshCw, X } from "lucide-react";
+import { useTranslation } from "react-i18next";
+import { Button } from "@/shared/ui/Button";
+import Badge, { type BadgeVariant } from "@/shared/ui/Badge";
+import Select from "@/shared/ui/Select";
+import type { TrajectoryBinding, TrajectoryRow, TrajectoryContent } from "@ui-chat-mira/core/trajectory";
+import { listRuns, readPage, readDetail } from "./api";
+import { useRead, useTrajectoryObservation } from "./useTrajectory";
+import { useTrajectoryNavigation } from "./navigation";
+import { matchesTarget, type TrajectoryTarget } from "./identity";
+import "./trajectory.css";
+
+type RunBinding = TrajectoryBinding & {status:string};
+
+const key = "app.workbench.trajectory.";
+const kindVariant: Record<TrajectoryRow["kind"], BadgeVariant> = {
+  model: "primary", generation: "primary", tool: "warning", receipt: "neutral", child: "success",
+};
+const markerClass: Record<TrajectoryRow["kind"], string> = {
+  model: "bg-primary", generation: "bg-primary/40", tool: "bg-warning", receipt: "bg-text-tertiary", child: "bg-success",
+};
+const failed = (row: TrajectoryRow) => ["failed", "error", "uncertain", "aborted"].includes(row.status);
+const label = (row: TrajectoryRow) => row.nativeTool ?? row.toolId ?? row.model ?? row.textPreview ?? "#" + row.order;
+
+function Status({ loading, error, retry }: { loading: boolean; error: boolean; retry: () => void }) {
+  const { t } = useTranslation();
+  return error ? <div role="alert" className="p-4 text-center text-sm text-danger-text">{t(key + "error")} <Button variant="ghost" size="xs" onClick={retry}>{t(key + "refresh")}</Button></div>
+    : loading ? <div role="status" className="p-4 text-center text-xs text-text-secondary">{t(key + "loading")}</div> : null;
+}
+
+function Content({ value, title }: { value: TrajectoryContent; title: string }) {
+  const { t } = useTranslation();
+  return <section className="space-y-1">
+    <h4 className="text-xs font-medium text-text-secondary">{title}</h4>
+    {value.state === "available" ? <pre className="whitespace-pre-wrap break-all rounded-ui-control bg-surface-secondary p-2 text-xs">{value.preview === "" ? t(key + "emptyContent") : value.preview}</pre>
+      : <p className="text-xs text-text-tertiary">{t(key + value.state)}</p>}
+    {value.truncated && <p className="text-xs text-text-secondary">{t(key + "truncated")}</p>}
+    {!!value.omittedNonTextBlocks && <p className="text-xs text-text-secondary">{t(key + "omitted", { count: value.omittedNonTextBlocks })}</p>}
+  </section>;
+}
+
+function RowDetail({ run, conversationId, row, revision, onClose, onChild, initialContent = false }: {
+  run: RunBinding; conversationId: number; row: TrajectoryRow; revision: number; onClose: () => void; onChild: (id: number) => void; initialContent?: boolean;
+}) {
+  const { t } = useTranslation();
+  const navigation=useTrajectoryNavigation();
+  const location=navigation?.locationKind(run,row);
+  const [tab, setTab] = useState<"overview" | "content">(initialContent && (row.kind==="tool"||row.kind==="receipt")?"content":"overview");
+  const [retry, setRetry] = useState(0);
+  const hasContent = row.kind === "tool" || row.kind === "receipt";
+  const result = useRead(row.id, revision + retry, signal => readDetail(run, conversationId, row.id, signal), hasContent && tab === "content");
+  const facts: [string, string | number | undefined][] = [
+    ["status", t(key + "statuses." + row.status, { defaultValue: row.status })],
+    ["conversation", row.conversationId],
+    ["parentTask", row.parentTaskId],
+    ["provider", row.provider],
+    ["model", row.model],
+    ["tokens", row.kind === "model" ? row.reportedTokens ?? t(key + "unknown") : undefined],
+    ["started", row.startedAt === undefined ? undefined : new Date(row.startedAt).toLocaleString()],
+    ["ended", row.endedAt === undefined ? undefined : new Date(row.endedAt).toLocaleString()],
+    ["duration", row.taskWallMs === undefined ? undefined : t(key + "seconds", { value: (row.taskWallMs / 1000).toFixed(2) })],
+    ["diagnostics", row.diagnosticCodes?.join(", ") || undefined],
+  ];
+  return <div className="trajectory-detail flex min-h-0 min-w-0 flex-col overflow-hidden">
+    <header className="flex items-center gap-2 border-b border-border px-3 py-1.5">
+      <Badge variant={kindVariant[row.kind]}>{t(key + "kinds." + row.kind)}</Badge>
+      <span className="min-w-0 flex-1 truncate text-xs font-medium">{label(row)}</span>
+      {navigation && <Button variant="ghost" size="xs" disabled={!location} aria-label={t(key + (location==="message"?"locateMessage":"locateChat"))}
+        title={t(key + (location==="message"?"locateMessage":"locateChat"))} onClick={()=>navigation.locate(run,row)}><MessageSquareText className="h-3.5 w-3.5"/></Button>}
+      <Button variant="ghost" size="xs" aria-label={t(key + "closeDetail")} onClick={onClose}><X className="h-4 w-4"/></Button>
+    </header>
+    <div className="flex gap-1 border-b border-border px-2">
+      {(hasContent ? ["overview", "content"] as const : ["overview"] as const).map(value =>
+        <button key={value} type="button" aria-pressed={tab === value} onClick={() => setTab(value)}
+          className={"border-b-2 px-3 py-2 text-xs focus-visible:outline-primary " + (tab === value ? "border-primary text-primary" : "border-transparent text-text-secondary")}>{t(key + value)}</button>)}
+    </div>
+    <div className="min-h-0 flex-1 space-y-3 overflow-auto p-3 text-xs">
+      {tab === "overview" ? <>
+        <dl className="grid grid-cols-[auto_minmax(0,1fr)] gap-x-3 gap-y-1.5">
+          {facts.filter(([, value]) => value !== undefined).map(([name, value]) => <div key={name} className="contents">
+            <dt className="text-text-tertiary">{t(key + name)}</dt><dd className="break-all">{value}</dd>
+          </div>)}
+        </dl>
+        {row.textPreview !== undefined && <div className="whitespace-pre-wrap break-words">{row.textPreview}{row.textTruncated && <p className="text-text-tertiary">{t(key + "textTruncated")}</p>}</div>}
+        {row.kind === "child" && <Button size="sm" variant="outline" onClick={() => onChild(row.conversationId)}>{t(key + "openChild")}<ChevronRight className="h-3 w-3"/></Button>}
+        {hasContent && <Button size="sm" variant="outline" onClick={() => setTab("content")}>{t(key + "content")}</Button>}
+      </> : <>
+        <Status loading={result.loading && !result.data} error={result.failed} retry={() => setRetry(n => n + 1)}/>
+        {result.data && <>
+          <Content title={t(key + "arguments")} value={result.data.arguments}/>
+          <Content title={t(key + "result")} value={result.data.result}/>
+        </>}
+      </>}
+    </div>
+  </div>;
+}
+
+function RunView({ run, refresh, target }: { run: RunBinding; refresh: number; target?:TrajectoryTarget }) {
+  const { t } = useTranslation();
+  const [attempt, setAttempt] = useState(0);
+  const observation = useTrajectoryObservation(run, attempt + refresh);
+  const [conversations, setConversations] = useState([target?.conversationId??1]);
+  const conversationId = conversations.at(-1)!;
+  const [offsets, setOffsets] = useState<(number | undefined)[]>([target?target.order-1:undefined]);
+  const after = offsets.at(-1);
+  const [selected, setSelected] = useState<string|undefined>(target?.rowId);
+  const selectedRowRef=useRef<HTMLButtonElement|null>(null);
+  const [retry, setRetry] = useState(0);
+  const revision = observation.revision + retry;
+  const { data, loading, failed: error } = useRead(conversationId + ":" + after, revision, signal => readPage(run, conversationId, after, signal), observation.ready);
+  const rows = data?.rows ?? [];
+  const row = rows.find(item => item.id === selected && (item.id!==target?.rowId||matchesTarget(item,target)));
+  const located=row?.id;
+  useEffect(()=>{
+    if(located)selectedRowRef.current?.scrollIntoView?.({block:"nearest"});
+  },[located,conversationId,after]);
+  const missedTarget=!!target&&selected===target.rowId&&!!data&&!row&&!loading;
+  const goTo = (next: number[]) => { setConversations(next); setOffsets([undefined]); setSelected(undefined); };
+  return <>
+    <div className="flex shrink-0 items-center gap-2 border-b border-border px-3 py-2 text-xs text-text-secondary">
+      {conversations.length > 1 && <Button variant="ghost" size="xs" onClick={() => goTo(conversations.slice(0, -1))}><ArrowLeft className="h-3 w-3"/>{t(key + "back")}</Button>}
+      {conversations.length===1&&conversationId!==1&&<Button variant="ghost" size="xs" onClick={()=>goTo([1])}><ArrowLeft className="h-3 w-3"/>Main</Button>}
+      <span className="flex-1 truncate">{conversationId === 1 ? "Main" : "Child #" + conversationId}</span>
+      {data && <span>{data.source === "live" ? t(key + "live") : t(key + "history")} · {data.reportedUsageTokens === null ? t(key + "unknown") : data.reportedUsageTokens.toLocaleString()} tok</span>}
+      <Button variant="ghost" size="xs" aria-label={t(key + "refresh")} onClick={() => { setAttempt(n => n + 1); setRetry(n => n + 1); }}><RefreshCw className="h-3.5 w-3.5"/></Button>
+    </div>
+    {observation.disconnected && <div role="status" className="border-b border-border px-3 py-1.5 text-xs text-text-secondary">{t(key + "disconnected")}</div>}
+    <div className="trajectory-layout min-h-0 flex-1" data-selected={!!row}>
+      <div className="trajectory-list flex min-h-0 min-w-0 flex-col overflow-hidden">
+        <div className="shrink-0 border-b border-border px-3 py-2">
+          <div className="flex items-center justify-between gap-2 text-[11px] text-text-tertiary"><span>{t(key + "loadedPage")}</span><span>{rows.length}</span></div>
+          <div className="mt-1.5 flex flex-wrap items-center gap-1" aria-hidden="true">
+            {rows.map(item => <span key={item.id} className={"h-2 w-1.5 rounded-[1px] " + (failed(item) ? "bg-danger" : markerClass[item.kind])}/>)}
+          </div>
+        </div>
+        <div className="min-h-0 flex-1 overflow-auto">
+          <Status loading={!observation.ready || (loading && !data)} error={error} retry={() => { setAttempt(n => n + 1); setRetry(n => n + 1); }}/>
+          {missedTarget && <p role="status" className="p-4 text-xs text-text-secondary">{t(key+"targetUnavailable")}</p>}
+          {data && !rows.length && <p className="p-4 text-center text-xs text-text-tertiary">{t(key + "emptyPage")}</p>}
+          {rows.map(item => <button key={item.id} ref={selected===item.id?selectedRowRef:undefined} type="button" data-trajectory-row={item.id} aria-pressed={selected === item.id} onClick={() => setSelected(item.id)}
+            className={"flex w-full min-w-0 items-center gap-2 border-b border-border/60 px-3 py-2 text-left text-xs hover:bg-surface-secondary focus-visible:outline-primary " + (selected === item.id ? "bg-primary/10" : "")}>
+            <Badge variant={failed(item) ? "danger" : kindVariant[item.kind]}>{t(key + "kinds." + item.kind)}</Badge>
+            <span className="min-w-0 flex-1 truncate"><span className="font-mono">{label(item)}</span>{item.model && item.textPreview && <span className="ml-2 text-text-secondary">{item.textPreview}</span>}</span>
+            <span className={"shrink-0 text-[11px] " + (failed(item) ? "text-danger-text" : "text-text-tertiary")}>{t(key + "statuses." + item.status, { defaultValue: item.status })}</span>
+          </button>)}
+        </div>
+        <div className="flex shrink-0 items-center justify-between border-t border-border px-2 py-1">
+          <Button size="xs" variant="ghost" disabled={offsets.length === 1 && offsets[0]===undefined} onClick={() => { setOffsets(previous => previous.length===1?[undefined]:previous.slice(0, -1)); setSelected(undefined); }}>{t(key + (offsets.length===1&&offsets[0]!==undefined?"beginning":"previous"))}</Button>
+          <span className="text-xs text-text-tertiary">{offsets[0]===undefined?offsets.length:t(key+"locatedPage")}</span>
+          <Button size="xs" variant="ghost" disabled={data?.nextAfter === undefined || loading} onClick={() => { if (data?.nextAfter !== undefined) setOffsets(previous => [...previous, data.nextAfter]); setSelected(undefined); }}>{t(key + "next")}</Button>
+        </div>
+      </div>
+      {row && <RowDetail key={conversationId + ":" + row.id} run={run} conversationId={conversationId} row={row} revision={revision}
+        onClose={() => setSelected(undefined)} onChild={id => goTo([...conversations, id])} initialContent={row.id===target?.rowId}/>}
+    </div>
+  </>;
+}
+
+export function TrajectoryView({threadId,threadRevision,target,targetStatus,onBrowse}:{
+  threadId:string; threadRevision:string; target?:TrajectoryTarget; targetStatus?:string; onBrowse?:()=>void;
+}) {
+  const {t}=useTranslation();
+  return <section data-trajectory-surface="" className="trajectory-surface flex h-full min-h-0 min-w-0 flex-col overflow-hidden text-text-primary">
+    {target?<><header className="flex shrink-0 items-center gap-2 border-b border-border p-2">
+      <Button variant="ghost" size="xs" onClick={onBrowse}><ArrowLeft className="h-3 w-3"/>{t(key+"browseRuns")}</Button>
+      <span className="min-w-0 flex-1 truncate text-xs text-text-secondary">{target.rowId}</span>
+      </header>
+      {targetStatus===undefined?<p role="status" className="p-4 text-sm text-text-secondary">{t(key+"targetUnavailable")}</p>:
+        <RunView key={target.requestId} run={{threadId:target.threadId,runId:target.runId,assistantMessageId:target.assistantMessageId,status:targetStatus}} refresh={0} target={target}/>}
+      </>:<RunList threadId={threadId} threadRevision={threadRevision}/>}
+  </section>;
+}
+
+function RunList({ threadId, threadRevision }: { threadId: string; threadRevision: string }) {
+  const { t } = useTranslation();
+  const [refresh, setRefresh] = useState(0);
+  const [runCursors, setRunCursors] = useState<(string | undefined)[]>([undefined]);
+  const cursor = runCursors.at(-1);
+  const [chosen, setChosen] = useState<string>();
+  const { data, loading, failed } = useRead(threadId + ":" + cursor, threadRevision + ":" + refresh, signal => listRuns(threadId, cursor, signal));
+  const run = data?.runs.find(item => item.runId === chosen) ?? data?.runs[0];
+  return <>
+    <header className="flex shrink-0 items-center gap-2 border-b border-border p-2">
+      <div className="min-w-0 flex-1">
+        {run && <Select compact ariaLabel={t(key + "run")} value={run.runId} onChange={setChosen} options={data!.runs.map(item => ({ value: item.runId, label: new Date(item.createdAt).toLocaleString() + " · " + t(key + "statuses." + item.status, { defaultValue: item.status }) }))}/>}
+        {!run && <span className="px-1 text-xs text-text-secondary">{t(key + "run")}</span>}
+      </div>
+      <Button size="xs" variant="ghost" aria-label={t(key + "refreshRuns")} onClick={() => setRefresh(n => n + 1)}><RefreshCw className="h-3.5 w-3.5"/></Button>
+    </header>
+    {(runCursors.length > 1 || data?.next) && <div className="flex justify-between border-b border-border px-2">
+      <Button size="xs" variant="ghost" disabled={runCursors.length === 1} onClick={() => { setChosen(undefined); setRunCursors(p => p.slice(0, -1)); }}>{t(key + "newerRuns")}</Button>
+      <Button size="xs" variant="ghost" disabled={!data?.next || loading} onClick={() => { if(data?.next) { setChosen(undefined); setRunCursors(p => [...p, data.next]); } }}>{t(key + "olderRuns")}</Button>
+    </div>}
+    <Status loading={loading && !data} error={failed} retry={() => setRefresh(n => n + 1)}/>
+    {data && !run && <div className="p-5 text-center text-sm text-text-tertiary">{t(key + "emptyRuns")}</div>}
+    {run && <RunView key={run.runId + ":" + run.assistantMessageId} run={run} refresh={refresh}/>}
+  </>;
+}

@@ -3,6 +3,7 @@
 import UChatThread from "@/features/chat/components/UChatThread";
 import { UChatThreadListSidebar } from "@/features/chat/components/UChatThreadListSidebar";
 import { WorkspaceShell } from "./WorkspaceShell";
+import { TrajectoryNavigationProvider } from "@/features/trajectory/navigation";
 import { WorkbenchSurfaceHost } from "@/app/workbench/WorkbenchSurfaceHost";
 
 /**
@@ -18,7 +19,7 @@ export function ChatWorkspace({ visible }: { visible: boolean }) {
       <div className="flex min-h-0 flex-1">
         <WorkspaceShell
           sidebarContent={<UChatThreadListSidebar />}
-          mainContent={<WorkbenchSurfaceHost primary={<UChatThread />} />}
+          mainContent={<TrajectoryNavigationProvider><WorkbenchSurfaceHost primary={<UChatThread />} /></TrajectoryNavigationProvider>}
         />
       </div>
   );

@@ -11,11 +11,14 @@ export async function smokeDurableFixture({electronApp,page,backendOrigin,worksp
   const suffix=randomUUID().slice(0,8),filename="note-"+suffix+".txt",marker="NATIVE-"+randomUUID().slice(0,12);
   fs.writeFileSync(path.join(workspaceRoot,filename),marker+"\n");
   const childMode=process.argv.includes("--durable-child");
+  const trajectoryMode=process.argv.includes("--trajectory");
+  const navigationMode=process.argv.includes("--trajectory-navigation");
   const filesMode=process.argv.includes("--workspace-files");
   const strengthMode=process.argv.includes("--agent-strength");
   const concurrencyMode=process.argv.includes("--thread-concurrency");
   const concurrentResponses=new Map();
   let nativeCalls=0,realRead=false,delegated=false;
+  let finishObservedTool, finishObservedAnswer;
   const model="durable-local-fixture";
   const site=http.createServer((req,res)=>{
     if(req.url==="/v1/models"){
@@ -75,7 +78,9 @@ export async function smokeDurableFixture({electronApp,page,backendOrigin,worksp
           chunk({},toolCall?"tool_calls":"stop");
           res.end("data: [DONE]\n\n");
         };
-        setTimeout(finish,toolCall||evidence?3500:0);
+        if(trajectoryMode&&toolCall&&!finishObservedTool)finishObservedTool=finish;
+        else if(trajectoryMode&&!childMode&&evidence&&!finishObservedAnswer)finishObservedAnswer=finish;
+        else setTimeout(finish,toolCall||evidence?3500:0);
       }catch{res.writeHead(500);res.end();}
     });
   });
@@ -240,12 +245,60 @@ export async function smokeDurableFixture({electronApp,page,backendOrigin,worksp
     await page.getByRole("button",{name:/^(Send|发送)$/}).click();
     const initial=await wait(async()=>{const m=await latest();return m?.metadata?.agent?.runtime==="durable"?m:null;},30000);
     console.log(JSON.stringify({phase:"bound",runId:initial.metadata.agent.runId,messageId:initial.id}));
+    const openTrajectory=async()=>{
+      const show=page.getByRole("button",{name:/^(显示辅助工作区|Show auxiliary workspace)$/});
+      if(await show.isVisible())await show.click();
+      await page.getByRole("button",{name:/^(新建工作面向|New workspace surface)$/}).click();
+      await page.getByRole("button",{name:/^(打开 执行轨迹|Open Trajectory)$/}).click();
+      await page.locator("[data-trajectory-surface]").waitFor();
+    };
+    const surface=page.locator("[data-trajectory-surface]");
+    const inspectActivity=async(messageId,activityId)=>{
+      const anchor=page.locator('[data-uchat-message-id="'+messageId+'"] [data-durable-activity-id="'+activityId+'"]');
+      await anchor.getByRole("button",{name:/^(查看执行轨迹|Inspect in trajectory)$/}).first().click();
+      await surface.locator('[data-trajectory-row="'+activityId+'"][aria-pressed="true"]').waitFor({state:"attached",timeout:20000});
+      await surface.locator("pre").filter({hasText:marker}).waitFor({timeout:20000});
+    };
+    const locateActivity=async(messageId,activityId)=>{
+      await surface.getByRole("button",{name:/^(定位聊天活动|Locate in chat)$/}).click();
+      await surface.waitFor({state:"detached"});
+      await page.waitForFunction(({messageId,activityId})=>{
+        const active=document.activeElement;
+        return active?.getAttribute("data-durable-activity-id")===activityId&&
+          active.closest("[data-uchat-message-id]")?.getAttribute("data-uchat-message-id")===messageId;
+      },{messageId,activityId},{timeout:20000});
+    };
+
+    if(trajectoryMode){
+      await wait(()=>finishObservedTool,20000);
+      await openTrajectory();
+      await surface.getByText(/^(实时|Live) ·/).waitFor({timeout:20000});
+      await surface.locator("[data-trajectory-row^='generation:']").first().waitFor();
+      const liveScreenshot=path.join(artifactRoot,"dsk043-live-"+suffix+".png");
+      await page.screenshot({path:liveScreenshot});
+      finishObservedTool();
+      await surface.locator("[data-trajectory-row^='tool:']").filter({hasText:"read"}).first().waitFor({timeout:20000});
+      if(navigationMode&&!childMode){
+        const read=await wait(async()=>{const m=await latest();return m?.parts.find(p=>p.type==="data"&&p.value?.toolId==="read"&&p.value?.status==="completed")?.value;});
+        await inspectActivity(initial.id,read.id);
+        await locateActivity(initial.id,read.id);
+        await inspectActivity(initial.id,read.id);
+        console.log(JSON.stringify({phase:"trajectory-navigation-live",messageId:initial.id,activityId:read.id}));
+      }
+      await page.getByRole("button",{name:/^(关闭 执行轨迹|Close Trajectory)$/}).click();
+      await surface.waitFor({state:"detached"});
+      console.log(JSON.stringify({phase:"trajectory-live",liveScreenshot,observedNativeTool:true,closedWithoutCancel:true}));
+    }
     await select(otherTitle);
     console.log(JSON.stringify({phase:"switched",threadId:other.id}));
     await page.reload();
     const restored=await detail();
     console.log(JSON.stringify({phase:"reload",threadId:thread.id,title:restored.title,runStatus:restored.messages.at(-1)?.metadata?.agent?.status}));
     await select(restored.title);
+    if(trajectoryMode&&!childMode){
+      await wait(()=>finishObservedAnswer&&subscriptions>=1,20000);
+      finishObservedAnswer();
+    }
     const final=await wait(async()=>{
       const m=await latest();
       if(["blocked","failed","cancelled"].includes(m?.metadata?.agent?.status))throw Error("Durable status "+m.metadata.agent.status);
@@ -292,6 +345,33 @@ export async function smokeDurableFixture({electronApp,page,backendOrigin,worksp
       console.log(JSON.stringify({phase:"activity-verified",visibleOrder,child:child.id,read:read.id,layout}));
     }
     if(!childMode)await page.screenshot({path:screenshot});
+    if(trajectoryMode){
+      const openRead=async()=>{
+        const read=surface.locator("[data-trajectory-row^='tool:']").filter({hasText:"read"}).first();
+        await read.waitFor({timeout:20000});await read.click();
+        await surface.getByRole("button",{name:/^(记录内容|Recorded content)$/}).first().click();
+        await surface.locator("pre").filter({hasText:marker}).waitFor({timeout:20000});
+      };
+      const callsBefore=nativeCalls;
+      await openTrajectory();await openRead();
+      const narrow=path.join(artifactRoot,"dsk043-narrow-"+suffix+".png");
+      await page.screenshot({path:narrow});
+      await page.getByRole("button",{name:/^(最大化工作台|Maximize workspace)$/}).click();
+      await page.locator("[data-workbench-layout='maximized']").waitFor();
+      const wide=path.join(artifactRoot,"dsk043-wide-"+suffix+".png");
+      await page.screenshot({path:wide});
+      await page.getByRole("button",{name:/^(还原工作台|Restore workspace)$/}).click();
+      await select(otherTitle);await openTrajectory();
+      await surface.getByText(/本页没有智能体执行记录|No recorded agent runs/).waitFor();
+      assert.equal(await surface.locator("pre").count(),0);
+      await select((await detail()).title);
+      await openTrajectory();await openRead();
+      await page.getByRole("button",{name:/^(关闭 执行轨迹|Close Trajectory)$/}).click();
+      await surface.waitFor({state:"detached"});
+      assert.equal(nativeCalls,callsBefore);
+      console.log(JSON.stringify({phase:"trajectory-verified",narrow,wide,history:true,threadIsolation:true,extraModelCalls:nativeCalls-callsBefore}));
+    }
+
     await page.reload();await select((await detail()).title);
     await page.getByText(marker,{exact:false}).first().waitFor({timeout:20000});
     assert.deepEqual((await latest()).parts,final.parts);
@@ -299,6 +379,29 @@ export async function smokeDurableFixture({electronApp,page,backendOrigin,worksp
       const child=final.parts.find(p=>p.type==="data"&&p.value?.kind==="child").value;
       await page.locator('[data-durable-activity-id="'+child.id+'"]').waitFor();
       assert.equal(await page.locator('[data-durable-activity-id="'+child.id+'"] button').first().getAttribute("aria-expanded"),"false");
+    }
+    if(navigationMode){
+      const callsBefore=nativeCalls,postsBefore=posts;
+      const anchors=final.parts.flatMap(p=>p.type==="data"&&p.name==="durable-activity"?[p.value]:[]);
+      const child=anchors.find(a=>a.kind==="child");
+      const read=anchors.find(a=>a.kind==="tool"&&a.toolId==="read"&&(!childMode||a.conversationId===child?.conversationId));
+      assert.ok(read,"No native read activity");
+      if(childMode){
+        const parent=page.locator('[data-uchat-message-id="'+final.id+'"] [data-durable-activity-id="'+child.id+'"]');
+        const toggle=parent.locator("button[aria-expanded]").first();
+        if(await toggle.getAttribute("aria-expanded")==="false")await toggle.click();
+      }
+      await inspectActivity(final.id,read.id);
+      await page.getByRole("button",{name:/^(最大化工作台|Maximize workspace)$/}).click();
+      await page.locator("[data-workbench-layout='maximized']").waitFor();
+      const navScreenshot=path.join(artifactRoot,"dsk044-navigation-"+suffix+".png");
+      await page.screenshot({path:navScreenshot});
+      await locateActivity(final.id,read.id);
+      await inspectActivity(final.id,read.id);
+      await page.getByRole("button",{name:/^(关闭 执行轨迹|Close Trajectory)$/}).click();
+      await surface.waitFor({state:"detached"});
+      assert.equal(nativeCalls,callsBefore);assert.equal(posts,postsBefore);
+      console.log(JSON.stringify({phase:"trajectory-navigation-verified",messageId:final.id,activityId:read.id,conversationId:read.conversationId,child:childMode,extraModelCalls:nativeCalls-callsBefore,extraPosts:posts-postsBefore,screenshot:navScreenshot}));
     }
     assert.equal((await detail()).messages.filter(m=>m.role==="assistant").length,1);
     if(filesMode){
