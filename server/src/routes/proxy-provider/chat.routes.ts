@@ -29,7 +29,6 @@ import {
   prepareDataStreamReply,
   prepareEventStreamReply,
 } from "./stream-protocol.js";
-import { executeDefaultChatToolLoop } from "./chat-tool-loop.js";
 import { hasActiveDurableChat, startDurableChat } from "@/agent/durable-runtime/chat-transport";
 import { assertDurableHostRuntime } from "@/agent/runtime-selection";
 import {
@@ -251,24 +250,6 @@ const sendPersistedDefaultChatStream = ({
       messages,
       params,
       ...(preludeChunks ? { preludeChunks } : {}),
-      executeFullAnswer: async ({ emitToolEvent, emitExecutionNode }) => {
-        const toolLoopResult = await executeDefaultChatToolLoop({
-          requestedProvider: "default",
-          threadId,
-          userId: authUserId,
-          agentEnabled: false,
-          messages,
-          params,
-          onToolEvent: emitToolEvent,
-          onExecutionNode: emitExecutionNode,
-        });
-
-        if (toolLoopResult) {
-          return toolLoopResult.answer;
-        }
-
-        return providerProxyService.generateTextForRole("llm", messages, params);
-      },
       onComplete: async ({ answer, finishReason }) => {
         if (finishReason !== "stop" || !answer.trim()) {
           if (finishReason === "error" && prePersistedUserMessage) {

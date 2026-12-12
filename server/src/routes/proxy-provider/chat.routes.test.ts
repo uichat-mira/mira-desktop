@@ -400,6 +400,7 @@ test("POST /proxy/chat/default routes non-RAG threads into persisted default cha
     persistedStreamCalls += 1;
     capturedThreadId = input.threadId;
     capturedUserMessageId = input.userMessageId;
+    assert.equal(input.executeFullAnswer, undefined);
     return Readable.from([""]);
   };
 
@@ -609,7 +610,7 @@ test("paired canonical append recovers after definitive empty-model failure with
   });
   const app = await createRemoteGatewayApp();
   const credential = createPairedDeviceCredential(user);
-  const oldGenerate = providerProxyService.generateTextForRole;
+  const oldStream = providerProxyService.streamTextForRole;
   const send = async (id: string, cursor: string) => app.inject({
     method: "POST", url: "/proxy/chat/default",
     headers: { authorization: `Bearer ${credential}` },
@@ -620,7 +621,7 @@ test("paired canonical append recovers after definitive empty-model failure with
     },
   });
   try {
-    providerProxyService.generateTextForRole = async () => "";
+    providerProxyService.streamTextForRole = async function* () {};
     const failedId = "failed-" + crypto.randomUUID();
     const failed = await send(failedId, oldAnswer.id);
     assert.equal(failed.statusCode, 200, failed.body);
@@ -629,7 +630,7 @@ test("paired canonical append recovers after definitive empty-model failure with
       [oldQuestion.id, oldAnswer.id, failedId]);
     assert.equal(threadService.getMessages(thread.id, user.id).at(-1)?.metadata.remoteAppend?.status,
       "failed");
-    providerProxyService.generateTextForRole = async () => "Recovery worked";
+    providerProxyService.streamTextForRole = async function* () { yield "Recovery "; yield "worked"; };
     const nextId = "recovery-" + crypto.randomUUID();
     const recovered = await send(nextId, failedId);
     assert.equal(recovered.statusCode, 200, recovered.body);
@@ -643,7 +644,7 @@ test("paired canonical append recovers after definitive empty-model failure with
     assert.equal(noReplay.statusCode, 409, noReplay.body);
     assert.equal(threadService.getMessages(thread.id, user.id).length, 5);
   } finally {
-    providerProxyService.generateTextForRole = oldGenerate;
+    providerProxyService.streamTextForRole = oldStream;
     await app.close();
   }
 });
@@ -1172,8 +1173,8 @@ test("POST /proxy/chat/default persists assistant answers after image user messa
   });
   const app = await createAuthedApp(user);
 
-  const originalGenerateTextForRole = providerProxyService.generateTextForRole;
-  providerProxyService.generateTextForRole = async () => "assistant reply";
+  const originalStreamTextForRole = providerProxyService.streamTextForRole;
+  providerProxyService.streamTextForRole = async function* () { yield "assistant "; yield "reply"; };
 
   try {
     const response = await app.inject({
@@ -1214,9 +1215,11 @@ test("POST /proxy/chat/default persists assistant answers after image user messa
 
     assert.ok(assistantMessage);
     assert.equal(assistantMessage?.content, "assistant reply");
+    assert.match(response.body, /"type":"text-delta"[^\n]*"delta":"assistant "/);
+    assert.match(response.body, /"type":"text-delta"[^\n]*"delta":"reply"/);
     assert.equal(assistantMessage?.parts.at(0)?.type, "text");
   } finally {
-    providerProxyService.generateTextForRole = originalGenerateTextForRole;
+    providerProxyService.streamTextForRole = originalStreamTextForRole;
     await app.close();
   }
 });
@@ -1239,8 +1242,8 @@ test("POST /proxy/chat/default emits an explicit error when default chat returns
   });
   const app = await createAuthedApp(user);
 
-  const originalGenerateTextForRole = providerProxyService.generateTextForRole;
-  providerProxyService.generateTextForRole = async () => "";
+  const originalStreamTextForRole = providerProxyService.streamTextForRole;
+  providerProxyService.streamTextForRole = async function* () {  };
 
   try {
     const response = await app.inject({
@@ -1273,7 +1276,7 @@ test("POST /proxy/chat/default emits an explicit error when default chat returns
 
     assert.equal(assistantMessages.length, 0);
   } finally {
-    providerProxyService.generateTextForRole = originalGenerateTextForRole;
+    providerProxyService.streamTextForRole = originalStreamTextForRole;
     await app.close();
   }
 });
@@ -1436,6 +1439,8 @@ test("POST /proxy/chat/default generates a thread title for pure image messages"
   const app = await createAuthedApp(user);
 
   const originalGenerateTextForRole = providerProxyService.generateTextForRole;
+  const originalStreamTextForRole = providerProxyService.streamTextForRole;
+  providerProxyService.streamTextForRole = async function* () { yield "这是一只猫"; };
   const originalStreamTaskChatText = providerProxyService.streamTaskChatText;
   providerProxyService.generateTextForRole = async (role, messages) => {
     assert.equal(role, "llm");
@@ -1479,6 +1484,7 @@ test("POST /proxy/chat/default generates a thread title for pure image messages"
     const persistedThread = threadService.getThreadById(thread.id, user.id);
     assert.equal(persistedThread?.title, "猫咪图片");
   } finally {
+    providerProxyService.streamTextForRole = originalStreamTextForRole;
     providerProxyService.generateTextForRole = originalGenerateTextForRole;
     providerProxyService.streamTaskChatText = originalStreamTaskChatText;
     await app.close();
@@ -1504,6 +1510,8 @@ test("POST /proxy/chat/default falls back to the user's first sentence when LLM 
   const app = await createAuthedApp(user);
 
   const originalGenerateTextForRole = providerProxyService.generateTextForRole;
+  const originalStreamTextForRole = providerProxyService.streamTextForRole;
+  providerProxyService.streamTextForRole = async function* () { yield "主回复正常"; };
   const originalStreamTaskChatText = providerProxyService.streamTaskChatText;
   providerProxyService.generateTextForRole = async (role, messages) => {
     assert.equal(role, "llm");
@@ -1545,6 +1553,7 @@ test("POST /proxy/chat/default falls back to the user's first sentence when LLM 
     const persistedThread = threadService.getThreadById(thread.id, user.id);
     assert.equal(persistedThread?.title, "第一句标题。");
   } finally {
+    providerProxyService.streamTextForRole = originalStreamTextForRole;
     providerProxyService.generateTextForRole = originalGenerateTextForRole;
     providerProxyService.streamTaskChatText = originalStreamTaskChatText;
     await app.close();

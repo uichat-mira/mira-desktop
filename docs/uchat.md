@@ -170,6 +170,17 @@ R01 回归证据（2026-12-12，Mac）：真实 Streamdown DOM 新增回归验�
 - 45 文件 311 项回归通过；新增更新边界测试后 UChatThreadView 31 项通过（真实 DOM、当前审批回调、再生成回调、历史行不重渲染）；R03 浏览器折叠和滚动复验、root pnpm check 均通过。日志和独立实验脚本在 .test-artifact/uchat-presentation/r04-*。
 - 仍需 R05 真实 Electron/模型联合验收，尚未证明极长会话初次加载、媒体 context 更新或真实后台并发场景的全部性能。
 
+### UChat 表达层专项 · R05（真实模型与 Electron 联合验收）
+
+2026-12-13，Mac，候选 R04 commit 81af7d3d。使用隔离 Electron、独立数据库、工作区及实际远端 deepseek-v4.1-flash（mira-ai.tomzlab.cn），无模型桩、无工具模拟，不触碰业务线程。
+
+- 首次普通问答真实烟测失败：persisted default route 固定以 agentEnabled=false 调用旧工具循环，返回 null 后 generateTextForRole 收集完整文本，createPersistedChatStream 再发单个 delta。R05 移除该无效调用，复用原有角色模型、附件预处理、参数与流式 provider adapter；generateTextForRole 仍复用同一生成入口聚合标题等内部用途。保留普通聊天历史保存与原生 Agent 路径，不调整 Pi、审批策略、运行状态或持久化合同。路由回归明确检查普通聊天不安装 full-answer callback、两段独立 SSE 增量以及完整历史。
+- 修复后真实 Electron 普通问答：47 次可见文本长度变化、观测跨度 5458ms，最后标记可见且保存成功。不是 token 间隔测量，不承诺每 token 单独绘制。两个真实 Durable 任务同时 running；切线程回到 B 时保留 27 字已有前缀，停止 B 后 A 仍 running。共 3 个用户聊天 POST，无重复发送。日志 r05-real-retry.log（后续测试曾误要求窄栏隐藏列表的选中行可见，导致整次脚本退出非零）。
+- 独立补验：Trajectory 窄栏按现有 container query 在选中详情后隐藏列表。改正烟测断言为精确选中行 attached、真实文件回执 visible、返回聊天 exact message/activity focus；不改产品布局。A run 52565a3a-63bc-4b1e-9c2b-f03cdff8fd32，Child child:16，真实 read tool:29，观察 33 次正文/状态变化，其中 23 次临时正文采样、26 次生成状态采样，最终正文与真实回执一致；正常过程自动收起、手动展开、跨线程选择恢复、最终历史 reload 后 parts 完全一致且默认收起；双向定位无额外聊天 POST。
+- 审批：P run 83b24766-994d-439c-a35a-c9960ed5c1ff，隔离工作区 write 进入实际等待审批，批准前目标文件不存在，界面点击批准后同一消息完成且实际文件内容精确匹配。补验脚本 2 个 POST、exit 0。截图已查看（任务过程、Trajectory 实际工具内容、审批）。所有独立应用、临时数据库及工作区由原 smoke harness 清理；保留匿名合成任务截图与测试日志。
+- 服务端普通聊天、provider、附件上下文回归 3 文件 39 项通过；root pnpm check exit 0。R05 证据见 .test-artifact/uchat-presentation/r05-{real,real-retry,rest,direct-regression,check}.log 与 r05-*.png；独立烟测脚本 r05-runner.mjs、r05-real-flow.mjs 存于同目录。旧通用 smoke 脚本并未作为本轮通过证据。
+- 本次维护者授权的自验收，非独立评审：Mac 上普通/Agent 自然增量、真实 Main/Child、并发切线程与取消、成功折叠与恢复、审批、终态历史、Trajectory 双向定位均有实际证据。未验证 Windows 打包、极长历史初次加载、进行中整页 reload 后重连（本轮 subscriptions=0）；任务完成可信总耗时显示仍未交付，主观视觉体验不作验收替代。不得据此自动合并 dev 或发布。
+
 ### 持久化边界
 
 Backend Message 表没有 `parent_id`。桌面 hydration 时按返回数组顺序重建线性 parentId。
