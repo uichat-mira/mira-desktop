@@ -141,6 +141,14 @@ class ChatProjection {
 
 type Active={run:AgentRun;projection:ChatProjection;handle?:NativeHandle;cancelled:boolean;ready:Promise<void>;settled:Promise<void>;refreshBrowserAuthority?:RefreshLocalChujieAuthority};
 const active=new Map<string,Active>();
+/** Borrow observation access only; the caller must never close the native driver. */
+export function activeTrajectorySource(run:AgentRun) {
+  const current=active.get(run.id);
+  if(!current)return undefined;
+  if(current.run.userId!==run.userId||current.run.threadId!==run.threadId)
+    throw notFound("Agent run not found");
+  return current.handle?.trajectorySource??null;
+}
 export function hasActiveDurableChat(threadId:string,userId:number){
   return [...active.values()].some(x=>x.run.threadId===threadId&&x.run.userId===userId) ||
     Boolean(agentRunRepository.findUnsettledDurableRun(threadId,userId));
@@ -148,8 +156,9 @@ export function hasActiveDurableChat(threadId:string,userId:number){
 const owner=(run:AgentRun,userId:number)=>{
   if(run.userId!==userId||!isDurableChatRun(run))throw notFound("Agent run not found");
 };
+export function durableChatStorageRoot(){return path.join(resolveAppDataStorageRoot(),"durable-chat-candidate");}
 function nativeOptions(run:AgentRun) {
-  return {storageRoot:path.join(resolveAppDataStorageRoot(),"durable-chat-candidate"),maxTurns:null,requestBudget:frozenRequestBudget(run.runtimeInput?.requestBudget),child:run.runtimeInput?.durableChildEnabled !== false,skills:true};
+  return {storageRoot:durableChatStorageRoot(),maxTurns:null,requestBudget:frozenRequestBudget(run.runtimeInput?.requestBudget),child:run.runtimeInput?.durableChildEnabled !== false,skills:true};
 }
 export function startDurableChat(input:{
   threadId:string;userId:number;assistantMessageId:string;parentId:string;

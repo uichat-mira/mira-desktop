@@ -8,6 +8,10 @@ import { openNodeSqliteStorage } from "@earendil-works/pi-durable/storage/sqlite
 
 export type DurableCandidateOwner = Readonly<{ userId: number; runId: string }>;
 
+export function durableStoreFilename(owner:DurableCandidateOwner) {
+  return createHash("sha256").update(JSON.stringify([owner.userId,owner.runId])).digest("hex")+".sqlite";
+}
+
 // A candidate Session has a single driving backend process. This set prevents
 // duplicate opens in that process; the OS-backed lock below covers other processes.
 const openStores = new Map<string, symbol>();
@@ -29,10 +33,7 @@ export async function openDurableCandidate(input: {
   }
   await mkdir(input.storageRoot, { recursive: true, mode: 0o700 });
   const root = await realpath(input.storageRoot);
-  const scope = createHash("sha256")
-    .update(JSON.stringify([input.owner.userId, input.owner.runId]))
-    .digest("hex");
-  const file = path.join(root, scope + ".sqlite");
+  const file = path.join(root,durableStoreFilename(input.owner));
   if (openStores.has(file)) throw new Error("Durable candidate Session is already open.");
   const lease = Symbol();
   openStores.set(file, lease);

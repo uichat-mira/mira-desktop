@@ -247,6 +247,7 @@ export async function openPreparedDurableMain(
     };
     return {
       conversationId: conversation.id, submissionId: submission.id,
+      trajectorySource: {harness:session.harness, context:ctx},
       pending: async () => (closed||cancelled||signal.aborted||recoverCancelled) ? [] : listDurableApprovals(session.harness, owner, conversation.id, Boolean(options.child && options.approval)),
       decide: async (actor:number, request:DurableApprovalIdentity, allow:boolean) => {
         if (closed || cancelled || signal.aborted || recoverCancelled) return "not_pending" as const;

@@ -1651,3 +1651,149 @@ test("trajectory: committed Main/Child inputs, receipts and usage survive a read
     spy.mockRestore();
   }
 }, 20000);
+
+// DSK-042 exercises the actual Host admission, native driver, authenticated
+// HTTP read surface and reopened original storage, not a fabricated trace.
+test("trajectory HTTP: live parallel runs, paged Main/Child facts, original history, denied access and detached observer",async()=>{
+  const {startDurableChat,cancelDurableChat,activeTrajectorySource}=await import("./chat-transport");
+  const {observeTrajectory}=await import("./trajectory-service");
+  const {default:Fastify}=await import("fastify");
+  const {default:agentRoutes}=await import("../routes");
+  const {sendRouteError}=await import("@/utils/route-errors");
+  const {createAccessToken}=await import("@/db/auth.db");
+  const {userRepository}=await import("@/db/repositories");
+  const {getRequiredRemoteScope}=await import("@/services/remote-device-auth.service");
+  const {cloudLocalRequestAuthority,CLOUD_INTERNAL_REQUEST_HEADER}=await import("@/services/cloud-local-request-authority.service");
+  const {tailscaleRemoteAccessRepository}=await import("@/db/repositories/tailscale-remote-access.repository");
+  const {cloudRemoteAccessMode}=await import("@/services/cloud-remote-access-mode.service");
+  const prev=process.env.MIRA_AGENT_RUNTIME,prevRoot=process.env.UI_CHAT_DATABASE_DIR;
+  process.env.MIRA_AGENT_RUNTIME="durable";process.env.UI_CHAT_DATABASE_DIR=root;
+  const app=Fastify();app.setErrorHandler(sendRouteError);await app.register(agentRoutes);
+  const admin=userRepository.findById(1)!;
+  const other=userRepository.create({username:"trace-other-"+crypto.randomUUID(),passwordHash:"fixture",role:"user",isActive:true});
+  const headers={authorization:"Bearer "+createAccessToken(admin)},foreign={authorization:"Bearer "+createAccessToken(other)};
+  const title=vi.spyOn(providerProxyService,"generateTextForRole").mockResolvedValue("Fixture title");
+  const release=Promise.withResolvers<void>(),releaseB=Promise.withResolvers<void>();
+  const atEnd=Promise.withResolvers<void>(),atB=Promise.withResolvers<void>();
+  const main=fauxProvider({provider:"trajectory-main"}),child=fauxProvider({provider:"trajectory-child"}),b=fauxProvider({provider:"trajectory-other"});
+  const models=createModels();for(const p of [main,child,b])models.setProvider(p.provider);
+  main.setResponses([
+    fauxAssistantMessage([fauxThinking("PRIVATE_REASONING"),fauxText("Public work. "),call("read-a","read",{path:"note.txt"})],{stopReason:"toolUse"}),
+    turn(call("read-error","read",{path:"missing.txt"})),
+    turn(call("delegate-a","delegate_task",task)),
+    async()=>{atEnd.resolve();await release.promise;return fauxAssistantMessage("A complete.");}
+  ]);
+  child.setResponses([turn(call("child-read","read",{path:"note.txt"})),fauxAssistantMessage("PRIVATE_CHILD_REPORT "+marker)]);
+  b.setResponses([async()=>{atB.resolve();await releaseB.promise;return fauxAssistantMessage("ONLY_OTHER_THREAD");}]);
+  const spy=vi.spyOn(readTool,"execute");
+  function start(provider:typeof main){
+    const thread=threadService.createThread({userId:1,title:"Trajectory fixture"});
+    const parent=threadService.createMessage(thread.id,1,{role:"user",content:"Fixture",parts:[{type:"text",text:"Fixture"}]});
+    const model={provider:provider.getModel().provider,modelId:provider.getModel().id};
+    const childModel={provider:child.getModel().provider,modelId:child.getModel().id};
+    const sourceModel={...provider.getModel(),api:"openai-completions",input:["text"]} as Model<"openai-completions">;
+    const run=startDurableChat({threadId:thread.id,userId:1,assistantMessageId:crypto.randomUUID(),parentId:parent.id,goalText:"Fixture",runtimeInput:{messages:[{role:"user",content:"Fixture"}],workspaceRoot:root}},(input,options)=>
+      openPreparedDurableMain(input,{...options,skills:false},{models,model,sourceModel,childModel},async()=>({toolExposure:exposure(["read"],["read"])})));
+    run.stream.resume();return {thread,run,scope:{userId:1,threadId:thread.id,runId:run.run.id},url:"/threads/"+thread.id+"/trajectory/runs/"+run.run.id};
+  }
+  const A=start(main),B=start(b);
+  const signals:string[]=[];
+  let listener:ReturnType<typeof observeTrajectory>|undefined,detached:ReturnType<typeof observeTrajectory>|undefined;
+  const get=(url:string,h=headers)=>app.inject({url,headers:h});
+  const pages=async(url:string,conversationId=1)=>{
+    const rows:import("@ui-chat-mira/core/trajectory").TrajectoryRow[]=[];
+    let after:number|undefined,source:string|undefined,bytes=0,steps=0;
+    do {
+      const res=await get(url+"?conversationId="+conversationId+"&limit=2"+(after===undefined?"":"&after="+after));
+      expect(res.statusCode,res.body).toBe(200);
+      const page=res.json().data as import("@ui-chat-mira/core/trajectory").TrajectoryPage;
+      expect(page.rows.length).toBeLessThanOrEqual(2);
+      expect(page.nextAfter===undefined||page.nextAfter>(after??0)).toBe(true);
+      bytes+=Buffer.byteLength(res.body);rows.push(...page.rows);source=page.source;after=page.nextAfter;
+      expect(++steps).toBeLessThan(80);
+    }while(after!==undefined);
+    expect(new Set(rows.map(x=>x.id)).size).toBe(rows.length);
+    expect(rows.map(x=>x.order)).toEqual(rows.map(x=>x.order).sort((a,b)=>a-b));
+    return {rows,source,bytes,steps};
+  };
+  try{
+    await Promise.all([atEnd.promise,atB.promise]);
+    for(let i=0;i<100&&(!activeTrajectorySource(A.run.run)||!activeTrajectorySource(B.run.run));i++)await new Promise(r=>setTimeout(r,10));
+    expect(activeTrajectorySource(A.run.run)).toBeTruthy();expect(activeTrajectorySource(B.run.run)).toBeTruthy();
+    const listing=await get("/threads/"+A.thread.id+"/trajectory/runs");
+    expect(listing.statusCode,listing.body).toBe(200);
+    expect(listing.json().data.runs).toEqual([expect.objectContaining({runId:A.run.run.id})]);
+    const live=await pages(A.url);expect(live.source).toBe("live");
+    const childRow=live.rows.find(r=>r.kind==="child")!;
+    expect(childRow).toBeDefined();
+    const childPage=await pages(A.url,childRow.conversationId);
+    expect(childPage.rows.some(r=>r.kind==="tool"&&r.toolId==="read"&&r.parentTaskId===childRow.parentTaskId)).toBe(true);
+    expect(JSON.stringify([live,childPage])).not.toMatch(/PRIVATE_REASONING|PRIVATE_CHILD_REPORT|ONLY_OTHER_THREAD/);
+    const read=live.rows.find(r=>r.kind==="tool"&&r.toolId==="read"&&r.status==="completed")!;
+    const failed=live.rows.find(r=>r.kind==="tool"&&r.toolId==="read"&&r.status==="failed")!;
+    expect(read).toBeDefined();expect(failed).toBeDefined();
+    const detailUrl=A.url+"/rows/"+read.id+"?conversationId=1";
+    const detail=await get(detailUrl);expect(detail.statusCode,detail.body).toBe(200);
+    expect(detail.json().data.arguments.preview).toContain("note.txt");
+    expect(detail.json().data.result.preview).toContain(marker);
+    expect((await get(A.url+"/rows/"+failed.id+"?conversationId=1")).json().data.row.status).toBe("failed");
+    expect((await get(A.url,foreign)).statusCode).toBe(404);
+    expect((await get(A.url.replace(A.thread.id,B.thread.id))).statusCode).toBe(404);
+    expect((await get(A.url+"?conversationId=999999")).statusCode).toBe(404);
+    expect((await get(A.url+"?limit=41")).statusCode).toBe(400);
+    expect((await get(A.url+"/rows/"+read.id+"?conversationId="+childRow.conversationId)).statusCode).toBe(404);
+    expect((await app.inject({url:A.url})).statusCode).toBe(401);
+    for(const url of [A.url,A.url+"/events",detailUrl,"/threads/"+A.thread.id+"/trajectory/runs"]){
+      expect(getRequiredRemoteScope("GET",url)).toBeNull();
+      expect(cloudLocalRequestAuthority.issue({owner:admin,accountId:"a",hostId:"h",mobileDeviceId:"m",revision:1,scopes:["agent:read","threads:read"]},"GET",url)).toBeNull();
+      expect((await app.inject({url,headers:{[CLOUD_INTERNAL_REQUEST_HEADER]:"invalid"}})).statusCode).toBe(403);
+    }
+    cloudRemoteAccessMode.applyNativeSessionState("signed_out");
+    const deviceId="trace-"+crypto.randomUUID(),credential="mira_device_"+deviceId+".fixture";
+    tailscaleRemoteAccessRepository.createDevice({id:deviceId,userId:1,name:"Fixture",platform:"android",permissions:["agent:read","threads:read"],tokenHash:createHash("sha256").update(credential).digest("hex"),createdAt:new Date().toISOString()});
+    expect((await get(A.url,{authorization:"Bearer "+credential})).statusCode).toBe(403);
+    // Real loopback HTTP transport: abort an SSE viewer after receiving the
+    // ready signal while both native drivers remain active.
+    const address=await app.listen({host:"127.0.0.1",port:0});
+    const controller=new AbortController();
+    try {
+      const response=await fetch(address+A.url+"/events",{headers,signal:controller.signal});
+      expect(response.status).toBe(200);
+      const reader=response.body!.getReader();
+      const first=await reader.read();
+      expect(new TextDecoder().decode(first.value)).toContain('"kind":"ready"');
+      controller.abort();
+      await reader.cancel().catch(()=>{});
+    } finally {controller.abort();}
+    expect(activeTrajectorySource(A.run.run)).toBeTruthy();
+    expect(activeTrajectorySource(B.run.run)).toBeTruthy();
+    detached=observeTrajectory(A.scope);detached.resume();detached.destroy();
+    listener=observeTrajectory(A.scope);listener.on("data",b=>signals.push(String(b)));
+    const end=new Promise<void>(resolve=>listener!.once("end",resolve));
+    release.resolve();await A.run.settled;await end;
+    expect(signals.join("")).toContain('"kind":"closed"');
+    expect(signals.join("")).toMatch(/"kind":"changed"|"kind":"closed","seq":/);
+    expect(signals.join("")).toContain(A.run.run.id);
+    expect(signals.join("")).not.toContain(B.run.run.id);
+    const history=await pages(A.url);expect(history.source).toBe("history");
+    expect(history.rows.some(r=>r.textPreview==="A complete.")).toBe(true);
+    expect(history.rows.find(r=>r.id===read.id)).toEqual(read);
+    const historicalDetail=await get(detailUrl);expect(historicalDetail.json().data).toEqual(detail.json().data);
+    expect((await get(A.url+"/events")).body).toContain('"kind":"closed"');
+    expect((await pages(B.url)).source).toBe("live");
+    expect(main.state.callCount).toBe(4);expect(child.state.callCount).toBe(2);expect(b.state.callCount).toBe(1);expect(spy).toHaveBeenCalledTimes(3);
+    const file=path.join(root,"durable-chat-candidate",createHash("sha256").update(JSON.stringify([1,A.run.run.id])).digest("hex")+".sqlite");
+    expect(fs.existsSync(file)).toBe(true);
+    const hash=createHash("sha256").update(fs.readFileSync(file)).digest("hex");
+    threadService.deleteMessage(A.run.run.assistantMessageId!,1);
+    expect((await get(A.url)).statusCode).toBe(404);
+    expect(createHash("sha256").update(fs.readFileSync(file)).digest("hex")).toBe(hash);
+    console.log("DSK-042 trajectory evidence",{rootRows:history.rows.length,childRows:childPage.rows.length,pages:history.steps,payloadBytes:history.bytes,modelCalls:main.state.callCount+child.state.callCount+b.state.callCount,readCalls:spy.mock.calls.length});
+  }finally{
+    detached?.destroy();listener?.destroy();release.resolve();releaseB.resolve();
+    await Promise.allSettled([A.run.settled,B.run.settled]);
+    await app.close();title.mockRestore();spy.mockRestore();
+    if(prev===undefined)delete process.env.MIRA_AGENT_RUNTIME;else process.env.MIRA_AGENT_RUNTIME=prev;
+    if(prevRoot===undefined)delete process.env.UI_CHAT_DATABASE_DIR;else process.env.UI_CHAT_DATABASE_DIR=prevRoot;
+  }
+},30000);
