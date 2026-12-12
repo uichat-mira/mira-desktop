@@ -18,7 +18,7 @@ export type TrajectoryPage = TrajectoryBinding & {
   /** Creation order, not wall-clock or commit order. Empty filtered pages can have a continuation. */
   nextAfter?:number; reportedUsageTokens:number|null; usageCoverage:"reported_only";
 };
-export type TrajectoryContent = {state:"available"|"redacted"|"withheld"|"not_recorded";preview?:string;truncated?:boolean};
+export type TrajectoryContent = {state:"available"|"non_text"|"not_recorded";preview?:string;truncated?:boolean;omittedNonTextBlocks?:number};
 export type TrajectoryDetail = TrajectoryBinding & {
   row:TrajectoryRow; arguments:TrajectoryContent; result:TrajectoryContent;
 };

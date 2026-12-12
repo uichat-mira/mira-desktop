@@ -3,72 +3,41 @@ import type { ToolCall } from "pi-ai-durable";
 import type { JsonValue } from "@earendil-works/chord/json";
 import type { TrajectoryRow, TrajectoryContent } from "@ui-chat-mira/core/trajectory";
 import { publicText, publicTool, safeCall, toolStatus } from "./public-events";
-import { redactSensitiveValue } from "@/tools/core/redaction";
 
 type NativeTask=TaskRecord<JsonValue,JsonValue,JsonValue>;
 type NativeRecord={kind:"entry";value:EntryRecord}|{kind:"task";value:NativeTask}|{kind:"conversation";value:ConversationRecord};
 export type {NativeRecord};
 const safeNumber=(value:unknown)=>typeof value==="number"&&Number.isFinite(value)&&value>=0?value:undefined;
 const code=(value:unknown)=>typeof value==="string"&&/^[a-zA-Z0-9_.:/-]{1,160}$/.test(value)&&!/(?:sk-|gh[pousr]_)/i.test(value)?value:undefined;
-const sensitivePath=/(?:^|[\\/])(?:\.env(?:\.|$)|\.ssh(?:[\\/]|$)|\.aws(?:[\\/]|$)|credentials?(?:[.\\/]|$)|secrets?(?:[.\\/]|$)|\.netrc|id_rsa|id_ed25519)|\.(?:pem|key|p12|pfx)$/i;
-const previewTools=new Set(["read","list","glob","grep"]);
-const inputKeys=new Set(["path","offset","limit","pattern","query","recursive","maxResults","maxDepth","caseSensitive","glob","count"]);
-// A labelled credential may contain whitespace, quotes or multiple cookie
-// values. Remove its entire line before truncation rather than guessing where
-// the secret ends. This is conservative display redaction, not DLP.
-const sensitiveLine=/^.*(?:authorization|bearer|cookie|api[-_ ]?key|password|passwd|secret|(?:access|refresh|auth)[-_ ]?token|credential)["']?\s*(?::|=|\s+Bearer\s+).*$/gimu;
-function cleanText(value:string) {
-  return String(redactSensitiveValue(value
-    .replace(/-----BEGIN [^-]+-----[\s\S]*?(?:-----END [^-]+-----|$)/gu,"[REDACTED]")
-    .replace(sensitiveLine,"[REDACTED]")
-    .replace(/\b(?:Bearer|Basic)\s+[^\s,;]+/giu,"[REDACTED]")
-    .replace(/\b(?:sk-(?:proj-)?[A-Za-z0-9_-]+|gh[pousr]_[A-Za-z0-9_]+|AKIA[A-Z0-9]{16}|eyJ[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+)\b/gu,"[REDACTED]")
-    .replace(/(https?:\/\/)[^\s/@]+:[^\s/@]+@/giu,"$1[REDACTED]@")
-    .replace(/<think>[\s\S]*?(?:<\/think>|$)/giu,"[REDACTED]")
-  ));
-}
-function bounded(value:string,limit=4096):TrajectoryContent {
-  // Never expose a clipped prefix of a potentially split credential.
-  if(value.length>128*1024)return {state:"withheld",truncated:true};
-  const cleaned=cleanText(value);
-  return {state:cleaned!==value?"redacted":"available",preview:cleaned.slice(0,limit),...(cleaned.length>limit?{truncated:true}:{})};
+const PREVIEW_LIMIT=4096;
+function bounded(value:string):TrajectoryContent {
+  return {state:"available",preview:value.slice(0,PREVIEW_LIMIT),...(value.length>PREVIEW_LIMIT?{truncated:true}:{})};
 }
 const absent=():TrajectoryContent=>({state:"not_recorded"});
-const withheld=():TrajectoryContent=>({state:"withheld"});
-function allowedPath(args:Record<string,unknown>) {
-  return !Object.values(args).some(v=>typeof v==="string"&&(sensitivePath.test(v)||/^skill:/i.test(v)));
+/** The local owner is inspecting their own recorded tool call. Preserve its
+ * content, independently of tool origin/name. Do not infer sensitivity or
+ * rewrite arguments. Only the response size is bounded. */
+export function trajectoryArguments(args:unknown):TrajectoryContent {
+  if(args===undefined)return absent();
+  const json=JSON.stringify(args,null,2);
+  return json===undefined?absent():bounded(json);
 }
-export function trajectoryArguments(tool:string,args:unknown):TrajectoryContent {
-  if(!args||typeof args!=="object"||Array.isArray(args))return absent();
-  const record=args as Record<string,unknown>;
-  if(!allowedPath(record))return withheld();
-  // Only named display-safe fields of known native tools. Arbitrary MCP,
-  // terminal commands, write payloads, child instructions and headers are
-  // not a public data contract.
-  if(!previewTools.has(tool)&&!["write","edit","delete","move","apply_patch"].includes(tool))return withheld();
-  const values:Record<string,string|number|boolean>={};
-  let omitted=false;
-  for(const [key,value] of Object.entries(record)){
-    if(!inputKeys.has(key)||!(typeof value==="string"||typeof value==="boolean"||typeof value==="number")||
-      (typeof value==="string"&&value.length>2048)){omitted=true;continue;}
-    values[key]=typeof value==="string"?cleanText(value):value;
-    if(typeof value==="string"&&values[key]!==value)omitted=true;
-  }
-  const result=bounded(JSON.stringify(values,null,2));
-  return {...result,state:result.state==="withheld"?"withheld":omitted?"redacted":result.state};
-}
-export function trajectoryResult(tool:string,args:unknown,entry:EntryRecord|undefined):TrajectoryContent {
+export function trajectoryResult(entry:EntryRecord|undefined):TrajectoryContent {
   if(!entry||!ToolResultEntry.is(entry))return absent();
   const m=entry.model?.find(m=>m.role==="toolResult");
   if(!m)return absent();
-  if(!previewTools.has(tool)||!args||typeof args!=="object"||Array.isArray(args)||!allowedPath(args as Record<string,unknown>))return withheld();
-  // Pi appends rendered private diagnostics as the final text block. Only
-  // actual model-facing tool output is eligible; never details or image bytes.
-  const content=entry.data.diagnostics.length?m.content.slice(0,-1):m.content;
-  const text=content.flatMap(b=>b.type==="text"?[b.text]:[]);
-  if(!text.length)return content.length?withheld():absent();
-  const result=bounded(text.join("\n"));
-  return {...result,state:result.state==="withheld"?"withheld":content.some(b=>b.type!=="text")?"redacted":result.state};
+  // The recorded model-facing result includes any rendered error text.
+  // Do not expose separate private runtime metadata or inline binary bytes.
+  let preview="",truncated=false,omittedNonTextBlocks=0,textBlocks=0;
+  for(const block of m.content){
+    if(block.type!=="text"){omittedNonTextBlocks++;continue;}
+    const separator=textBlocks++?"\n":"";
+    const remaining=PREVIEW_LIMIT-preview.length;
+    if(separator.length+block.text.length>remaining)truncated=true;
+    preview+=(separator+block.text.slice(0,remaining)).slice(0,remaining);
+  }
+  return {state:textBlocks||!omittedNonTextBlocks?"available":"non_text",...(textBlocks||!omittedNonTextBlocks?{preview}:{}),
+    ...(truncated?{truncated:true}:{}),...(omittedNonTextBlocks?{omittedNonTextBlocks}:{})};
 }
 function identity(conversation:ConversationRecord){
   return {conversationId:conversation.id,...(conversation.owner?{parentConversationId:conversation.owner.conversationId,parentTaskId:conversation.owner.taskId}:{})};
@@ -135,7 +104,7 @@ export async function projectTrajectory(tx:Tx,conversation:ConversationRecord,re
     const tooLarge=m.content.some(b=>b.type==="text"&&b.text.length>128*1024)||
       m.content.reduce((sum,b)=>sum+(b.type==="text"?b.text.length:0),0)>128*1024;
     const blocks=conversation.owner||tooLarge?[]:publicText(m,true);
-    const text=cleanText(blocks.map(b=>b.text).join("\n"));
+    const text=blocks.map(b=>b.text).join("\n");
     const tokens=safeNumber(m.usage?.totalTokens);
     return {...base,id:"model:"+e.id,kind:"model",entryId:e.id,taskId:e.byTaskId,
       provider:code(m.provider),model:code(m.model),status:code(m.stopReason)??"unknown",
@@ -155,12 +124,14 @@ export async function trajectoryDetail(tx:Tx,conversation:ConversationRecord,rec
   let args:TrajectoryContent=absent(),result:TrajectoryContent=absent();
   if(record.kind==="task"&&record.value.kind==="pi.tool"){
     const call=await findToolCall(tx,record.value);
-    if(call){args=trajectoryArguments(call.name,call.arguments);result=trajectoryResult(call.name,call.arguments,await taskResult(tx,record.value));}
+    if(call)args=trajectoryArguments(call.arguments);
+    result=trajectoryResult(await taskResult(tx,record.value));
   }else if(record.kind==="entry"&&ToolResultEntry.is(record.value)){
     const t=record.value.byTaskId?await tx.task(record.value.byTaskId as TaskId):undefined;
+    result=trajectoryResult(record.value);
     if(t?.conversationId===conversation.id&&t.kind==="pi.tool"){
       const call=await findToolCall(tx,t);
-      if(call){args=trajectoryArguments(call.name,call.arguments);result=trajectoryResult(call.name,call.arguments,record.value);}
+      if(call)args=trajectoryArguments(call.arguments);
     }
   }
   return {row,arguments:args,result};

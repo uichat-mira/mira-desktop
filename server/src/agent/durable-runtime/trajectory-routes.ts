@@ -19,7 +19,7 @@ const row={type:"object",additionalProperties:false,required:["id","order","conv
   chatTextIds:{type:"array",items:string},resultEntryId:num,diagnosticCodes:{type:"array",items:string}
 }} as const;
 const content={type:"object",additionalProperties:false,required:["state"],properties:{
-  state:{enum:["available","redacted","withheld","not_recorded"]},preview:string,truncated:bool
+  state:{enum:["available","non_text","not_recorded"]},preview:string,truncated:bool,omittedNonTextBlocks:num
 }} as const;
 const runPage={type:"object",additionalProperties:false,required:["threadId","runs"],properties:{
   threadId:ident,next:string,runs:{type:"array",items:{type:"object",additionalProperties:false,required:[...Object.keys(binding),"status","createdAt","updatedAt"],

@@ -1685,6 +1685,8 @@ test("trajectory HTTP: live parallel runs, paged Main/Child facts, original hist
   ]);
   child.setResponses([turn(call("child-read","read",{path:"note.txt"})),fauxAssistantMessage("PRIVATE_CHILD_REPORT "+marker)]);
   b.setResponses([async()=>{atB.resolve();await releaseB.promise;return fauxAssistantMessage("ONLY_OTHER_THREAD");}]);
+  const fixtureText=marker+"\npassword: SYNTHETIC_TRAJECTORY_VALUE";
+  fs.writeFileSync(path.join(root,"note.txt"),fixtureText);
   const spy=vi.spyOn(readTool,"execute");
   function start(provider:typeof main){
     const thread=threadService.createThread({userId:1,title:"Trajectory fixture"});
@@ -1736,6 +1738,9 @@ test("trajectory HTTP: live parallel runs, paged Main/Child facts, original hist
     const detail=await get(detailUrl);expect(detail.statusCode,detail.body).toBe(200);
     expect(detail.json().data.arguments.preview).toContain("note.txt");
     expect(detail.json().data.result.preview).toContain(marker);
+    expect(detail.json().data.result.preview).toContain("password: SYNTHETIC_TRAJECTORY_VALUE");
+    expect(detail.json().data.result.state).toBe("available");
+    expect((await get(detailUrl,foreign)).statusCode).toBe(404);
     expect((await get(A.url+"/rows/"+failed.id+"?conversationId=1")).json().data.row.status).toBe("failed");
     expect((await get(A.url,foreign)).statusCode).toBe(404);
     expect((await get(A.url.replace(A.thread.id,B.thread.id))).statusCode).toBe(404);
