@@ -1,0 +1,21 @@
+.trajectory-surface {
+  container-type: inline-size;
+}
+.trajectory-layout {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+}
+.trajectory-layout[data-selected="true"] > .trajectory-list {
+  display: none;
+}
+@container (min-width: 660px) {
+  .trajectory-layout[data-selected="true"] {
+    grid-template-columns: minmax(0, 1.35fr) minmax(0, 1fr);
+  }
+  .trajectory-layout[data-selected="true"] > .trajectory-list {
+    display: flex;
+  }
+  .trajectory-detail {
+    border-inline-start: 1px solid rgb(var(--color-border));
+  }
+}
