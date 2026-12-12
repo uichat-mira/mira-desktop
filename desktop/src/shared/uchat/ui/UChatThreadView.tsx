@@ -28,6 +28,7 @@ import {
   X,
 } from "lucide-react";
 import { projectActivity } from "./durableActivityPresentation";
+import { ProcessDisclosureScope, UChatProcessDisclosure, useProcessDisclosureChoice } from "./UChatProcessDisclosure";
 import { UChatDurableActivity, UChatDurableOutcome } from "./UChatDurableActivity";
 import type {
   ChatComposerAction,
@@ -427,6 +428,8 @@ export function UChatThreadView({
   } | null>(null);
   const messagePresentation = capabilities.messagePresentation ?? {};
   const scrollViewportRef = useRef<HTMLDivElement | null>(null);
+  const contentColumnRef = useRef<HTMLDivElement | null>(null);
+  const disclosureChoices = useRef(new Map<string, boolean>());
   const scrollFrameRef = useRef<number | null>(null);
   const shouldStickToBottomRef = useRef(true);
   const isRunningRef = useRef(isRunning);
@@ -487,6 +490,19 @@ export function UChatThreadView({
     viewport.addEventListener("scroll", handleScroll, { passive: true });
     return () => viewport.removeEventListener("scroll", handleScroll);
   }, []);
+
+  // Native scroll anchoring preserves a reading position while disclosure
+  // seats change height. A bottom-following reader instead stays at the end
+  // throughout the transition, not just on its first React update.
+  useLayoutEffect(() => {
+    const column = contentColumnRef.current;
+    if (!column || typeof ResizeObserver === "undefined") return;
+    const observer = new ResizeObserver(() => {
+      if (shouldStickToBottomRef.current) scrollToBottom();
+    });
+    observer.observe(column);
+    return () => observer.disconnect();
+  }, [activeThreadId, scrollToBottom]);
 
   useEffect(() => {
     isRunningRef.current = isRunning;
@@ -555,6 +571,7 @@ export function UChatThreadView({
                     className="flex min-h-0 flex-1 flex-col bg-surface-secondary pt-[var(--mira-workspace-header-height)]"
                   >
                     <div
+                      ref={contentColumnRef}
                       className={`${contentColumnClassName} max-w-3xl xl:max-w-4xl`}
                     >
                       <div className={showWelcomeEmptyState ? "hidden" : undefined}>
@@ -569,6 +586,9 @@ export function UChatThreadView({
                       ) : null}
 
                       {messages.map((message, messageIndex) => (
+                        <ProcessDisclosureScope.Provider
+                          key={resolveMessagePresentationKey(message, messageIndex)}
+                          value={{key: JSON.stringify([message.threadId, (message.metadata?.agent as {runId?: string} | undefined)?.runId ?? message.id]), choices: disclosureChoices.current}}>
                         <UChatMessageRow
                           key={resolveMessagePresentationKey(
                             message,
@@ -633,6 +653,7 @@ export function UChatThreadView({
                             setEditingUserMessage(null)
                           }
                         />
+                        </ProcessDisclosureScope.Provider>
                       ))}
                     </div>
                   </div>
@@ -908,8 +929,8 @@ function UChatMessageRow({
     ? durablePresentation.turnProcess : undefined;
   const activeGeneration = hasDurableParts && isActiveRunMessage && !durablePresentation.outcome
     ? durablePresentation.generation : undefined;
-  const [turnProcessChoice, setTurnProcessChoice] = useState<{ key: string; open: boolean }>();
-  const processOpen = !turnProcess?.collapsible || (turnProcessChoice?.key === turnProcess.key && turnProcessChoice.open);
+  const [chosenProcessOpen, setProcessOpen] = useProcessDisclosureChoice("turn:" + (turnProcess?.key ?? "pending"), false);
+  const processOpen = !turnProcess?.collapsible || chosenProcessOpen;
   const revealProcess = Boolean(turnProcess && focus && durablePresentation.segments.some(segment =>
     turnProcess.processKeys.has(segment.key) && (
       (segment.kind === "content" && segment.part.type === "text" && focus.textId !== undefined && segment.part.id === focus.textId) ||
@@ -917,7 +938,7 @@ function UChatMessageRow({
     )
   ));
   useLayoutEffect(() => {
-    if (turnProcess && revealProcess) setTurnProcessChoice({ key: turnProcess.key, open: true });
+    if (turnProcess && revealProcess) setProcessOpen(true);
   }, [turnProcess?.key, focus?.requestId, revealProcess]);
   const assistantContentParts = message.role === "assistant" &&
     message.status === "streaming" && textAndMediaParts.length === 0
@@ -1075,11 +1096,11 @@ function UChatMessageRow({
                 data-uchat-turn-process={turnProcess.key}
                 aria-expanded={processOpen}
                 disabled={!turnProcess.collapsible}
-                onClick={() => setTurnProcessChoice({ key: turnProcess.key, open: !processOpen })}
+                onClick={() => setProcessOpen(!processOpen)}
                 className="mb-2 flex min-h-8 w-full min-w-0 items-center gap-1 border-b border-border/60 bg-transparent pb-2 text-left text-chat-trace text-text-tertiary enabled:hover:text-text-secondary focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/30"
               >
                 {t("chat.thread.durableActivity.outcome.answered")}
-                {turnProcess.collapsible && <ChevronDown className={`size-3.5 shrink-0 ${processOpen ? "rotate-180" : ""}`} aria-hidden="true" />}
+                {turnProcess.collapsible && <ChevronDown className={`size-3.5 shrink-0 motion-safe:transition-transform motion-safe:duration-100 ${processOpen ? "rotate-180" : ""}`} aria-hidden="true" />}
               </button>
             )}
             {hasDurableParts ? durablePresentation.segments.map(segment => {
@@ -1089,9 +1110,8 @@ function UChatMessageRow({
               // Keep the same keyed seats at settlement; only disclosure changes.
               // A trajectory jump can reveal the original seat before focusing it.
               return (
-                <div key={segment.key} hidden={processMember && !processOpen}
-                  data-uchat-turn-process-row={processMember || undefined}
-                  data-uchat-turn-answer={answerMember || undefined}>
+                <UChatProcessDisclosure key={segment.key} open={!processMember || processOpen}
+                  immediate={revealProcess} processRow={processMember} answerRow={answerMember}>
                   {segment.kind === "activity" ? <UChatDurableActivity items={segment.items} owners={durablePresentation.childLabels}
                     focus={focus?.activityId?{activityId:focus.activityId,requestId:focus.requestId}:undefined}
                     action={ActivityAction?activity=><ActivityAction message={message} activity={activity}/>:undefined} />
@@ -1102,7 +1122,7 @@ function UChatMessageRow({
                         resolveAttachmentSource={resolveAttachmentSource}
                         onPreviewImage={onPreviewImage} onLoadMedia={onRequestScrollToBottom}
                         workspaceReference={slots?.WorkspaceReferenceLink ? { message, Link: slots.WorkspaceReferenceLink } : undefined} /></div>}
-                </div>
+                </UChatProcessDisclosure>
               );
             }) : assistantContentParts.map((part, index) => (
               <MessagePartContent

@@ -1121,3 +1121,39 @@ test("native live generation remains visible after public prose and disappears a
   expect(screen.queryByText("Waiting to retry…")).toBeNull();
   expect(screen.getByText("Finished.")).toBeVisible();
 });
+
+test("disclosure choices survive thread remount and stay scoped to native run", () => {
+  const parts: ChatMessage["parts"] = [
+    {type:"text",id:"entry:3:0",text:"Preparing."},
+    {type:"data",name:"durable-activity",value:{id:"tool:4",kind:"tool",conversationId:1,taskId:4,callId:"call-4",toolId:"delegate_task",status:"completed"}},
+    {type:"data",name:"durable-activity",value:{id:"child:5",kind:"child",conversationId:5,taskId:4,parentConversationId:1,parentTaskId:4,status:"completed"}},
+    {type:"data",name:"durable-activity",value:{id:"tool:7",kind:"tool",conversationId:5,taskId:7,parentConversationId:1,parentTaskId:4,callId:"call-7",toolId:"read",status:"completed"}},
+    {type:"text",id:"entry:9:0",text:"Final answer."},
+    {type:"data",name:"durable-activity",value:{id:"outcome:run",kind:"run_outcome",conversationId:1,status:"answered",answerEntryId:9,effectsUncertain:false}},
+  ];
+  const view=(threadId:string)=><UChatThreadView activeThreadId={threadId} title="Thread"
+    messages={[baseAssistantMessage({id:"same-message",threadId,parts,metadata:{agent:{runtime:"durable",runId:"same-run",status:"completed"}}})]}
+    composer={{text:"",attachments:[]}} runStatus={{type:"idle"}} threadStatus="ready"
+    capabilities={{composerActions:[],messagePresentation:{}}} hasKnowledgeBase={false} placeholder="Type" isSendDisabled={false}
+    onComposerTextChange={()=>{}} onComposerAttachmentsChange={()=>{}} onSend={()=>{}} onComposerAction={()=>{}}
+    threadContextTags={[]} resolveAttachmentSource={v=>v}/>;
+  const {rerender}=render(view("A"));
+  const header=()=>screen.getByRole("button",{name:"Task completed"});
+  const group=()=>screen.getByRole("button",{name:/^Activity · 3/});
+  const child=()=>screen.getByRole("button",{name:"Collaborator 1 · Completed"});
+  fireEvent.click(header()); fireEvent.click(child());
+  expect(screen.getByText("Read file")).toBeVisible();
+  fireEvent.click(group());
+  expect(screen.getByText("Read file")).not.toBeVisible();
+  rerender(view("B"));
+  expect(header()).toHaveAttribute("aria-expanded","false");
+  fireEvent.click(header());
+  expect(group()).toHaveAttribute("aria-expanded","true");
+  expect(child()).toHaveAttribute("aria-expanded","false");
+  rerender(view("A"));
+  expect(header()).toHaveAttribute("aria-expanded","true");
+  expect(group()).toHaveAttribute("aria-expanded","false");
+  fireEvent.click(group());
+  expect(child()).toHaveAttribute("aria-expanded","true");
+  expect(screen.getByText("Read file")).toBeVisible();
+});

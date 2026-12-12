@@ -154,6 +154,14 @@ R01 回归证据（2026-12-12，Mac）：真实 Streamdown DOM 新增回归验�
 - Mac 回归：服务端真实 Pi + faux provider 81 项通过（含安全片段、临时转提交、断线/恢复、审批及 Trajectory HTTP）；桌面端 51 项通过（含实时状态、历史折叠、原生 ID 双向定位、无重播）；root pnpm check exit 0。HTTP 测试本次用 NO_PROXY/no_proxy=127.0.0.1,localhost 排除本地代理误路由，未改全局配置。日志 .test-artifact/uchat-presentation/r02-live-{server-retry,desktop,check-retry}.log。
 - 缺口：未进行改后真实供应商/现场 Electron 复验；尚无完整的可信耗时展示，R03 过程动效、滚动锚定及线程恢复尚未施工。此轮仅施工与工程验证，不代替维护者验收。
 
+### UChat 表达层专项 · R03（过程动效与滚动）
+
+- 仅 UChat 过程区域使用原生 Web Animations：收起淡出 70ms、高度延迟 50ms 后收缩 110ms；展开高度 160ms、淡入 110ms，箭头转动 100ms。组件初次挂载与减少动态效果时不播放折叠动画。快速反向操作从当前高度继续，旧动画取消不得覆盖新状态。关闭时立即禁用交互及焦点，动画结束后隐藏。
+- 原生 DOM 座位保留；整轮、活动组及 Child 的手动展开选择以 thread/run（旧历史使用 message）和精确活动 ID 隔离，在当前 UChatThreadView 生命周期内跨线程恢复，最多保留 4096 项选择；不写业务历史，不承诺应用重启后恢复。Trajectory 精确反向定位立即展开对应层级。
+- 移动中的过程区域暂不参与 Chromium 原生滚动锚定；ResizeObserver 跟随既有贴底策略，阅读历史时不主动抢滚动位置。正文继续原样呈现，不添加字符/词/段动画、不调整 Pi 或 Markdown 增量机制。
+- Mac 工程验证：聊天/UChat/Trajectory/Markdown 回归 45 文件 311 项通过；独立 Chrome 158.0.8127.108 使用真实 UChatThreadView 与项目 CSS，过程高度 636px 收缩至 0、展开过程实测中间高度约 342px；贴底距离 0，历史正文锚点折叠前后均 120px，快速反向操作、减少动态效果、线程切换恢复及原生 inert 通过。最终 inert 修订后四个针对性测试文件 48 项通过，root pnpm check exit 0。浏览器实验使用本机隔离 Vite 与测试消息，不接入真实模型/业务线程；日志和独立实验脚本在 .test-artifact/uchat-presentation/r03-*。
+- 尚待 R04 性能检查及 R05 真实 Electron/模型联合验收。Chrome 独立布局实验不代替桌面端现场验收。
+
 ### 持久化边界
 
 Backend Message 表没有 `parent_id`。桌面 hydration 时按返回数组顺序重建线性 parentId。

@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 import assert from "node:assert/strict";
 import { fireEvent, render, screen, within } from "@testing-library/react";
-import { afterAll, beforeAll, test } from "vitest";
+import { afterAll, beforeAll, expect, test } from "vitest";
 import "@/shared/i18n";
 import i18n from "@/shared/i18n";
 import { UChatDurableActivity, UChatDurableOutcome } from "./UChatDurableActivity";
@@ -67,10 +67,10 @@ test("collaborator expands only its own contiguous tools and preserves disclosur
   const { container, rerender } = render(<UChatDurableActivity items={[parent, child, read, second]} owners={view.childLabels} />);
   const row = screen.getByRole("button", { name: "Collaborator 1 · Completed" });
   assert.equal(row.getAttribute("aria-expanded"), "false");
-  assert.equal(screen.queryByText("Read file"), null);
+  expect(screen.getByText("Read file")).not.toBeVisible();
   fireEvent.click(row);
   assert.equal(row.getAttribute("aria-expanded"), "true");
-  assert.ok(screen.getByText("Read file"));
+  expect(screen.getByText("Read file")).toBeVisible();
   const childRow = container.querySelector('[data-durable-activity-id="child:5"]')!;
   assert.ok(childRow.querySelector('[data-durable-activity-id="tool:7"]'));
   assert.equal(childRow.querySelector('[data-durable-activity-id="tool:9"]'), null);
@@ -81,7 +81,7 @@ test("collaborator expands only its own contiguous tools and preserves disclosur
   const group = screen.getByRole("button", { name: "Activity · 4" });
   fireEvent.click(group);
   assert.equal(group.getAttribute("aria-expanded"), "false");
-  assert.equal(screen.queryByText("Read file"), null);
+  expect(screen.getByText("Read file")).not.toBeVisible();
   assert.ok(screen.getByText("1 Failed"));
 });
 
@@ -91,7 +91,7 @@ test("late child tools retain explicit owner and waiting status instead of being
   render(<UChatDurableActivity items={[waiting]} owners={view.childLabels} />);
   assert.ok(screen.getByText("Collaborator 1 /"));
   assert.ok(screen.getByText("Awaiting approval"));
-  assert.ok(screen.getByText("Read file"));
+  expect(screen.getByText("Read file")).toBeVisible();
 });
 
 test("terminal failure and uncertain effects use governed status, not inferred success", () => {

@@ -104,7 +104,7 @@ test("old Child tool jumps to its exact native page and reverse focus unfolds it
   expect(runtime.store.getState().auxiliaryGroup.instanceIds.filter(id=>id.startsWith(TRAJECTORY_ID))).toHaveLength(1);
   // Collapse the original group after the jump. Reverse navigation must unfold it.
   fireEvent.click(within(node(old.id)).getByRole("button",{name:"Activity · 3"}));
-  expect(node(old.id,"tool:500")).toBeNull();
+  expect(node(old.id,"tool:500")).not.toBeVisible();
   fireEvent.click(screen.getByRole("button",{name:"Locate in chat"}));
   await waitFor(()=>expect(document.activeElement).toBe(node(old.id,"tool:500")));
   expect(runtime.store.getState().auxiliaryVisible).toBe(false);
