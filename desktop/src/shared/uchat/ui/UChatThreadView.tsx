@@ -46,7 +46,6 @@ import Badge from "@/shared/ui/Badge";
 import DropdownMenu from "@/shared/ui/DropdownMenu";
 import Tooltip from "@/shared/ui/Tooltip";
 import { Button, Skeleton } from "@/shared/ui";
-import StreamingTextRenderer from "@/shared/ui/StreamingTextRenderer";
 import { copyTextToClipboard } from "@/shared/lib/clipboard";
 import { message as uiMessage } from "@/shared/ui/Message";
 import {
@@ -272,22 +271,14 @@ function MessagePartContent({
   if (part.type === "text") {
     if (preferMarkdownForText) {
       return (
-        <StreamingTextRenderer
-          text={part.text}
-          isStreaming={isStreamingText}
+        <MarkdownText
+          mode={isStreamingText ? "streaming" : "static"}
+          isAnimating={isStreamingText}
+          className={messageMarkdownClassName}
+          {...referenceMarkdown}
         >
-          {(visibleText) =>
-            visibleText ? (
-              <MarkdownText
-                isAnimating={isStreamingText}
-                className={messageMarkdownClassName}
-                {...referenceMarkdown}
-              >
-                {visibleText}
-              </MarkdownText>
-            ) : null
-          }
-        </StreamingTextRenderer>
+          {part.text}
+        </MarkdownText>
       );
     }
 
@@ -1029,6 +1020,7 @@ function UChatMessageRow({
           {!hasDurableParts && <UChatExecutionTrace
             messageId={message.id}
             steps={messageTrace.steps}
+            answerTextVisible={textAndMediaParts.some(part => part.type === "text" && part.text.trim().length > 0)}
             onOpenDetail={onOpenProgressDetail}
           />}
           <UChatAssistantBubbleShell>
@@ -1066,7 +1058,7 @@ function UChatMessageRow({
                 : segment.kind === "outcome" ? <UChatDurableOutcome key={segment.key} item={segment.item} />
                 : <div key={segment.key} data-durable-text-id={segment.part.type==="text"?segment.part.id:undefined} tabIndex={segment.part.type==="text"&&segment.part.id?-1:undefined} className="rounded-ui-control focus:outline-none focus:ring-2 focus:ring-primary/30"><MessagePartContent part={segment.part}
                     preferMarkdownForText={preferMarkdownForText}
-                    isStreamingText={message.status === "streaming" && isRunning}
+                    isStreamingText={message.status === "streaming" && isActiveRunMessage && segment.part.type === "text" && segment.part.id?.startsWith("partial:") === true}
                     resolveAttachmentSource={resolveAttachmentSource}
                     onPreviewImage={onPreviewImage} onLoadMedia={onRequestScrollToBottom}
                     workspaceReference={slots?.WorkspaceReferenceLink ? { message, Link: slots.WorkspaceReferenceLink } : undefined} /></div>
@@ -1075,7 +1067,7 @@ function UChatMessageRow({
                 key={`${presentationKey}-${part.type}-${index}`}
                 part={part}
                 preferMarkdownForText={preferMarkdownForText}
-                isStreamingText={message.status === "streaming" && isRunning}
+                isStreamingText={message.status === "streaming" && isActiveRunMessage}
                 resolveAttachmentSource={resolveAttachmentSource}
                 onPreviewImage={onPreviewImage}
                 onLoadMedia={onRequestScrollToBottom}

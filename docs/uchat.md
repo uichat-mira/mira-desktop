@@ -134,6 +134,17 @@ UChat UI 只消费现有 canonical parts 的公开安全合同。Main 的每个�
 
 Mac 实机可通过 `pnpm smoke:electron:chat:mac --durable-fixture --durable-child` 重现实际 native Child/read、折叠、Thread 切换与运行中刷新；该模式使用 loopback 协议 fixture 而非真实模型。真实模型后端烟测独立验证原生事件；真实模型与 Electron 联合验证和维护者视觉验收仍需完成。单独的 renderer 回归覆盖审批可达、等待/恢复、失败/取消、顺序和无活动问答。
 
+### UChat 表达层专项 · R01（流式正文）
+
+维护者授权按四轮施工与一轮联合验收推进；本轮只处理正文渲染及其显示生命周期，保持 Pi 执行、审批、持久化、Trajectory 精确定位和触界合同不变。后续 R02 整轮过程边界、R03 折叠动效与滚动、R04 性能和联合整改、R05 联合验收。
+
+- 普通问答的活跃输出及 Durable 的临时 `partial:` 文本块使用 Streamdown streaming 模式；提交后的 `entry:` 文本与历史正文使用 static 模式。旧历史无原生块 ID 仍按普通消息状态渲染。直接传递 canonical 文本，不截取前缀，不保留动画积压。
+- Thread 切换允许 DOM 重挂载以维持隔离，已接收正文必须立即完整可见。历史 Markdown 解析成本另由 R04 验证，不保留所有线程的 DOM 作为修复。执行提示的正文可见性来自同一消息，移除旧全局可见性广播。
+- 本机 Streamdown 2.5.0 原生动画实验：两段文字首次挂载及重挂载时所有字符均为 150ms 动画；追加时尾部既有字符变为 0ms，新字符为 150ms。故本轮采用原生增量渲染，不直接开启词/字符动画；仅新增内容的轻动效留待 R03 实测，不为动画重新引入字符队列。
+- 参考 DSH AssistantNodeView、AssistantMarkdown 和 flow-motion 的稳定消息身份及分层表达原则；不移植 DSH 执行机制，不暴露内部推理。
+
+R01 回归证据（2026-12-12，Mac）：真实 Streamdown DOM 新增回归验证首批完整文字、运行中切回、原生提交、结束与独立消息可见性。旧实现红灯，修复后聊天/UChat/Trajectory/Markdown 45 文件 304 项通过，root pnpm check exit 0。旧字符播放测试随组件退役，行为覆盖由实际 Markdown 回归接替；视觉动效与真实 Electron 联合验收留后续轮次。日志 .test-artifact/uchat-presentation/r01-{before,regression,check}.log。
+
 ### 持久化边界
 
 Backend Message 表没有 `parent_id`。桌面 hydration 时按返回数组顺序重建线性 parentId。
