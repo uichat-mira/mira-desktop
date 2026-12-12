@@ -9,7 +9,6 @@ import { agentRuns, messages } from "@/db/schema";
 import { threadRepository } from "@/db/repositories/thread.repository";
 import { agentRunRepository } from "@/db/repositories/agent-run.repository";
 import { notFound, badRequest, createRouteError } from "@/utils/route-errors";
-import type { AgentRun } from "../types";
 import { activeTrajectorySource, durableChatStorageRoot } from "./chat-transport";
 import { openTrajectoryReader } from "./trajectory-reader";
 import { projectTrajectory, trajectoryDetail, type NativeRecord } from "./trajectory-projection";
@@ -32,15 +31,16 @@ function messageMatches(threadId:string,runId:string,assistantMessageId:string){
 }
 function ownedRun(scope:Scope){
   ownedThread(scope.userId,scope.threadId);
-  const run=agentRunRepository.get(scope.runId);
-  if(!run||run.userId!==scope.userId||run.threadId!==scope.threadId||!run.runtimeInput?.durableCandidate||!run.assistantMessageId||
+  const run=agentRunRepository.getRunIdentity(scope.runId);
+  if(!run||run.userId!==scope.userId||run.threadId!==scope.threadId||!run.durableCandidate||!run.assistantMessageId||
     !messageMatches(scope.threadId,scope.runId,run.assistantMessageId))throw notFound("Agent run not found");
   return run;
 }
-function binding(run:AgentRun):TrajectoryBinding {
+type OwnedRun = ReturnType<typeof ownedRun>;
+function binding(run:OwnedRun):TrajectoryBinding {
   return {threadId:run.threadId,runId:run.id,assistantMessageId:run.assistantMessageId!};
 }
-function checkBinding(scope:Scope,run:AgentRun){
+function checkBinding(scope:Scope,run:OwnedRun){
   const current=ownedRun(scope);
   if(current.assistantMessageId!==run.assistantMessageId)throw notFound("Agent run not found");
 }
@@ -73,7 +73,7 @@ export function listTrajectoryRuns(userId:number,threadId:string,limit=20,next?:
 
 /** No read may start or recover a Run. Live queries borrow the actual Session.
  * During driver admission return explicit unavailable; never race a second open. */
-async function withSource<T>(scope:Scope,fn:(source:Source,run:AgentRun,kind:"live"|"history")=>Promise<T>):Promise<T>{
+async function withSource<T>(scope:Scope,fn:(source:Source,run:OwnedRun,kind:"live"|"history")=>Promise<T>):Promise<T>{
   const run=ownedRun(scope);
   const live=activeTrajectorySource(run);
   if(live===null)throw unavailable();

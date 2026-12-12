@@ -14,6 +14,9 @@ import type {
 } from "@/agent/types.js";
 
 type AgentRunRow = typeof agentRuns.$inferSelect;
+type RunIdentity = Pick<AgentRun, "id" | "threadId" | "userId" | "assistantMessageId"> & {
+  durableCandidate: boolean;
+};
 
 const parseJson = <T>(value: string | null | undefined, fallback: T): T => {
   if (!value) {
@@ -141,6 +144,7 @@ const createPersistedRun = (run: AgentRun) => {
 
 export const agentRunRepository: AgentRunStore & {
   createPersistedRun(run: AgentRun): AgentRun;
+  getRunIdentity(runId: string): RunIdentity | undefined;
   findUnsettledDurableRun(threadId: string, userId: number): AgentRun | undefined;
   findRunByAssistantMessage(threadId:string,userId:number,assistantMessageId:string):AgentRun|undefined;
 } = {
@@ -182,6 +186,25 @@ export const agentRunRepository: AgentRunStore & {
       inArray(agentRuns.status, ["queued", "running", "waiting_approval", "waiting_user"]),
     )).all();
     return rows.map(rowToRun).find(run => run.runtimeInput?.durableCandidate === true);
+  },
+
+  // Read the existing binding without decoding goal, observations, approvals
+  // and other unrelated Run payloads. Preserve the existing JSON truthiness.
+  getRunIdentity(runId) {
+    const row = getDb().select({
+      id: agentRuns.id,
+      threadId: agentRuns.threadId,
+      userId: agentRuns.userId,
+      assistantMessageId: agentRuns.assistantMessageId,
+      runtimeInputJson: agentRuns.runtimeInputJson,
+    }).from(agentRuns).where(eq(agentRuns.id, runId)).limit(1).get();
+    if (!row) return undefined;
+    const input = parseJson<AgentRun["runtimeInput"]>(row.runtimeInputJson, undefined);
+    return {
+      id: row.id, threadId: row.threadId, userId: row.userId,
+      assistantMessageId: row.assistantMessageId ?? undefined,
+      durableCandidate: Boolean(input?.durableCandidate),
+    };
   },
 
   get(runId) {
