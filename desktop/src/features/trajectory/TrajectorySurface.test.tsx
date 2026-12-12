@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { act, fireEvent, render, screen, waitFor, cleanup } from "@testing-library/react";
+import { act, fireEvent, render, renderHook, screen, waitFor, cleanup } from "@testing-library/react";
 import { beforeAll, afterEach, expect, test, vi } from "vitest";
 import i18n from "@/shared/i18n";
 import { WorkbenchRuntime } from "@/app/workbench/runtime";
@@ -7,13 +7,14 @@ import { WorkbenchRuntimeProvider } from "@/app/workbench/react";
 import { WorkbenchSurfaceHost } from "@/app/workbench/WorkbenchSurfaceHost";
 import { registerWorkbenchBuiltins } from "@/app/workbench/builtins";
 import { registerTrajectory, TRAJECTORY_ID } from "./TrajectorySurface";
+import { useTrajectoryObservation } from "./useTrajectory";
 import type { TrajectoryRun, TrajectoryRow, TrajectoryPage, TrajectorySignal } from "@ui-chat-mira/core/trajectory";
 
 const api = vi.hoisted(() => ({ listRuns: vi.fn(), readPage: vi.fn(), readDetail: vi.fn(), observe: vi.fn() }));
 vi.mock("./api", () => api);
 vi.mock("@/features/chat/core/runtime", () => ({ useChatRuntimeSelector: (selector: (state: unknown) => unknown) => selector({ threads: [], runStatuses: {} }) }));
 beforeAll(async () => { await i18n.changeLanguage("en-US"); });
-afterEach(() => { cleanup(); vi.resetAllMocks(); });
+afterEach(() => { cleanup(); vi.useRealTimers(); vi.resetAllMocks(); });
 const row = (thread: string): TrajectoryRow => ({ id: "tool:2", order: 2, conversationId: 1, kind: "tool", nativeTool: "read-" + thread, status: "completed", taskWallMs: 120 });
 const run = (threadId: string): TrajectoryRun => ({ threadId, runId: "run-" + threadId, assistantMessageId: "msg-" + threadId, status: "completed", createdAt: "2026-12-12T00:00:00Z", updatedAt: "2026-12-12T00:00:01Z" });
 const page = (binding: TrajectoryRun, conversationId = 1): TrajectoryPage => ({
@@ -92,4 +93,90 @@ test("native cursor can advance through an empty filtered page and navigate Chil
   fireEvent.click(screen.getByRole("button", { name: "Open Child trajectory" }));
   await screen.findByText("read-A");
   expect(api.readPage.mock.calls.at(-1)?.[1]).toBe(8);
+});
+
+test("an early normal close during admission reconnects and observes subsequent tool records", async () => {
+  vi.useFakeTimers();
+  const { open } = fixture();
+  const active = { ...run("A"), status: "running" };
+  api.listRuns.mockResolvedValue({ threadId: "A", runs: [active] });
+  api.observe.mockImplementationOnce(async (binding: TrajectoryRun, _signal: AbortSignal, onSignal: (event: TrajectorySignal) => void) => {
+    onSignal({ ...binding, streamId: "admission", kind: "ready" });
+    onSignal({ ...binding, streamId: "admission", kind: "closed" });
+  });
+  let admitted = false;
+  api.readPage.mockImplementation(async () => {
+    if (!admitted) throw new Error("TRAJECTORY_UNAVAILABLE");
+    return { ...page(active), source: "live" };
+  });
+  await act(async () => { open(); });
+  expect(api.observe).toHaveBeenCalledTimes(1);
+  expect(screen.queryByText("read-A")).toBeNull();
+  admitted = true;
+  await act(async () => { await vi.advanceTimersByTimeAsync(1000); });
+  expect(api.observe).toHaveBeenCalledTimes(2);
+  expect(screen.getByText("read-A")).toBeTruthy();
+  expect(screen.getByText(/Live ·/)).toBeTruthy();
+  const signal = api.observe.mock.calls[1][1] as AbortSignal;
+  const publish = api.observe.mock.calls[1][2] as (event: TrajectorySignal) => void;
+  api.readPage.mockResolvedValue({ ...page(active), source: "live", rows: [{ ...row("A"), nativeTool: "later-tool" }] });
+  await act(async () => {
+    publish({ ...active, streamId: "stream", kind: "changed", seq: 5 });
+    await vi.advanceTimersByTimeAsync(200);
+  });
+  expect(screen.getByText("later-tool")).toBeTruthy();
+  expect(signal.aborted).toBe(false);
+});
+
+test("historical normal closure does not reconnect; hiding an admission observer cancels its retry", async () => {
+  vi.useFakeTimers();
+  const { runtime, open } = fixture();
+  const closes = async (binding: TrajectoryRun, _signal: AbortSignal, onSignal: (event: TrajectorySignal) => void) => {
+    onSignal({ ...binding, streamId: "closed", kind: "ready" });
+    onSignal({ ...binding, streamId: "closed", kind: "closed" });
+  };
+  api.observe.mockImplementation(closes);
+  await act(async () => { open(); });
+  await act(async () => { await vi.advanceTimersByTimeAsync(8000); });
+  expect(api.observe).toHaveBeenCalledTimes(1);
+  expect(screen.getByText("read-A")).toBeTruthy();
+  act(() => runtime.setAuxiliaryVisible(false));
+  api.listRuns.mockResolvedValue({ threadId: "A", runs: [{ ...run("A"), status: "running" }] });
+  await act(async () => runtime.setAuxiliaryVisible(true));
+  expect(api.observe).toHaveBeenCalledTimes(2);
+  act(() => runtime.setAuxiliaryVisible(false));
+  await act(async () => { await vi.advanceTimersByTimeAsync(8000); });
+  expect(api.observe).toHaveBeenCalledTimes(2);
+  expect(screen.queryByText("read-A")).toBeNull();
+});
+
+test("repeated premature closures have bounded retries, and terminal status stops a pending retry", async () => {
+  vi.useFakeTimers();
+  const active = { ...run("A"), status: "running" };
+  api.observe.mockImplementation(async (binding: TrajectoryRun, _signal: AbortSignal, onSignal: (event: TrajectorySignal) => void) => {
+    onSignal({ ...binding, streamId: "closed", kind: "ready" });
+    onSignal({ ...binding, streamId: "closed", kind: "closed" });
+  });
+  const { result, rerender } = renderHook(
+    ({ status, attempt }) => useTrajectoryObservation({ ...active, status }, attempt),
+    { initialProps: { status: "running", attempt: 0 } },
+  );
+  await act(async () => {});
+  expect(api.observe).toHaveBeenCalledTimes(1);
+  for (const [delay, count] of [[1000, 2], [2000, 3], [4000, 4]]) {
+    await act(async () => { await vi.advanceTimersByTimeAsync(delay); });
+    expect(api.observe).toHaveBeenCalledTimes(count);
+  }
+  await act(async () => { await vi.advanceTimersByTimeAsync(10000); });
+  expect(api.observe).toHaveBeenCalledTimes(4);
+  expect(result.current.disconnected).toBe(true);
+  await act(async () => rerender({ status: "running", attempt: 1 }));
+  expect(api.observe).toHaveBeenCalledTimes(5);
+  const activeSignal = api.observe.mock.calls[4][1] as AbortSignal;
+  await act(async () => rerender({ status: "completed", attempt: 1 }));
+  expect(activeSignal.aborted).toBe(true);
+  expect(api.observe).toHaveBeenCalledTimes(6);
+  expect(result.current.disconnected).toBe(false);
+  await act(async () => { await vi.advanceTimersByTimeAsync(8000); });
+  expect(api.observe).toHaveBeenCalledTimes(6);
 });

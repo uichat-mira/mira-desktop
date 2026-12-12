@@ -1,5 +1,5 @@
 import { useEffect, useState, useRef } from "react";
-import type { TrajectoryBinding } from "@ui-chat-mira/core/trajectory";
+import type { TrajectoryRun } from "@ui-chat-mira/core/trajectory";
 import { observe } from "./api";
 
 type ReadState<T> = { data?: T; loading: boolean; failed: boolean };
@@ -40,9 +40,13 @@ export function useRead<T>(key: string, revision: string | number, load: (signal
   return enabled && state.key === key ? state : { loading: enabled, failed: false };
 }
 
-export function useTrajectoryObservation(binding: TrajectoryBinding, attempt: number) {
+export function useTrajectoryObservation(run: TrajectoryRun, attempt: number) {
+  // Host uses the same normal closure for history and a Run whose native
+  // driver has not finished admission. Only the Run lifecycle distinguishes
+  // those cases; a ready frame alone does not prove an observer is attached.
+  const active = ["queued", "running", "waiting_approval", "waiting_user"].includes(run.status);
   const [state, setState] = useState({ attempt, ready: false, revision: 0, disconnected: false });
-  const { threadId, runId, assistantMessageId } = binding;
+  const { threadId, runId, assistantMessageId } = run;
   useEffect(() => {
     const controller = new AbortController();
     let timer: ReturnType<typeof setTimeout> | undefined;
@@ -52,20 +56,29 @@ export function useTrajectoryObservation(binding: TrajectoryBinding, attempt: nu
       if (!controller.signal.aborted) setState(previous => ({ attempt, ready: true, revision: previous.revision + 1, disconnected }));
     };
     const flush = () => { if (timer !== undefined) clearTimeout(timer); timer = undefined; };
+    const reconnect = () => {
+      if (controller.signal.aborted) return;
+      flush();
+      update(true);
+      if (retries < 3) retryTimer = setTimeout(connect, 1000 * 2 ** retries++);
+    };
     const connect = () => {
       void observe({ threadId, runId, assistantMessageId }, controller.signal, event => {
         if (controller.signal.aborted) return;
         if (event.kind === "changed") {
+          retries = 0;
           if (timer === undefined) timer = setTimeout(() => { timer = undefined; update(); }, 200);
-        } else { flush(); update(); }
-      }).catch(() => {
+        } else if (event.kind === "ready") {
+          flush();
+          update();
+        }
+      }).then(() => {
         if (controller.signal.aborted) return;
-        flush();
-        update(true);
-        // Bounded retries only for an unexpected disconnect, not a normal
-        // history closure. Never keep a hidden surface connected.
-        if (retries < 3) retryTimer = setTimeout(connect, 1000 * 2 ** retries++);
-      });
+        // A normal EOF on an active Run is not a terminal execution fact.
+        // Refresh and retry the observation, never the execution.
+        if (active) reconnect();
+        else { flush(); update(); }
+      }, reconnect);
     };
     connect();
     return () => {
@@ -73,6 +86,6 @@ export function useTrajectoryObservation(binding: TrajectoryBinding, attempt: nu
       flush();
       if (retryTimer !== undefined) clearTimeout(retryTimer);
     };
-  }, [threadId, runId, assistantMessageId, attempt]);
+  }, [threadId, runId, assistantMessageId, attempt, active]);
   return state.attempt === attempt ? state : { ...state, ready: false, disconnected: false };
 }
