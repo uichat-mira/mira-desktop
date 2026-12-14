@@ -51,12 +51,13 @@ const server = createServer((req, res) => {
     return;
   }
   if (req.url === "/interact-next") {
-    res.end("<!doctype html><title>Interact destination</title><h1>Navigation complete</h1>");
+    // Keep the new document genuinely in flight when the next snapshot is requested.
+    setTimeout(() => res.end("<!doctype html><title>Interact destination</title><h1>Navigation complete</h1>"), 250);
     return;
   }
   res.end(`<!doctype html><title>Profile fixture</title>
     <body style="background:#c02040;color:white;min-height:2400px">
-    <h1>Native observation fixture</h1><label for="query">Query fixture</label><input id="query">
+    <h1>Native observation fixture</h1><label for="query">Query fixture</label><input id="query"><label for="limited">Limited fixture</label><input id="limited" maxlength="3">
     <button id="continue">Continue</button><p id="result">Pending</p><a href="/interact-next">Next fixture</a><a href="/interact-next" target="_blank" rel="noopener">Popup fixture</a><form action="/interact-next" method="post" target="_blank"><input type="hidden" name="secret" value="popup-post-private"><button>Post popup fixture</button></form>
     <script>
       const input=document.querySelector("#query"), result=document.querySelector("#result");

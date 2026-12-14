@@ -162,7 +162,11 @@ function attachBrowserObservationIpc({ child, ipcMain, host, getMainWindow }) {
       }
       return {tabId:target.id,...result};
     }
-    const before = host.getObservationIdentity(target.lease);
+    const before = await host.prepareObservation(target.lease,{signal});
+    assertCurrent();
+    const readyControl = host.getState(target.lease);
+    if (readyControl.control !== "ai" || readyControl.controlRevision !== control.controlRevision)
+      return {tabId:target.id,outcome:"rejected",reason:"control_changed",control:readyControl.control};
     const result = await host.observe(target.lease, request.mode, { signal });
     const after = await getTargets();
     if (!after.tabs.some(tab => tab.id === target.id && tab.lease === target.lease && tab.status === "live") ||

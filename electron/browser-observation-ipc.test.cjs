@@ -34,6 +34,7 @@ function fixture() {
     canNavigate: url=>url.startsWith("https://"), prepareBackground:()=>{},
     getControlRevision:()=>controlRevision, setControl,
     getState: lease => ({ title:"A",url:lease==="mira-browser:new"?null:"https://example.com/",...(control.get(lease)??{control:"human",controlRevision:0}) }),
+    prepareObservation: async () => ({ revision: navigation, url: "https://example.com/", snapshotId: null }),
     getObservationIdentity: () => ({ revision: navigation, url: "https://example.com/", snapshotId: null }),
     observe: (lease, mode, {signal}) => { observeCalls.push({lease, mode, signal}); return observed; },
     interact: async (lease,action,{signal}) => { actionCalls.push({lease,action,signal}); return {outcome:"dispatched",observeAgain:true}; },

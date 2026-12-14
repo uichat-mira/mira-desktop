@@ -674,6 +674,40 @@ function createDesktopBrowserHost({
     return { record, contents, url, revision: record.navigationRevision };
   };
 
+  // A click receipt can precede DOM readiness. Wait only for an actual
+  // main-document transition on the same live occurrence, before binding
+  // the observation identity. Never retry an input action or a stale read.
+  const prepareObservation = async (lease, {signal} = {}) => {
+    const record = requireRecord(lease);
+    const contents = record.view.webContents;
+    const controllerRevision = record.controlRevision;
+    const pendingDocument = () => !record.documentReady && contents.isLoading();
+    const assertAuthority = () => {
+      if (signal?.aborted || records.get(lease) !== record || record.released ||
+          contents.isDestroyed() || record.control !== "ai" ||
+          record.controlRevision !== controllerRevision || record.crashed || record.error ||
+          record.interacting) throw new Error("Browser observation target or authority changed");
+    };
+    assertAuthority();
+    if (pendingDocument()) {
+      const events = ["dom-ready","did-stop-loading","did-fail-load","destroyed","render-process-gone"];
+      let onChange;
+      const ready = new Promise((resolve,reject) => {
+        onChange = () => {
+          try { assertAuthority(); if (!pendingDocument()) resolve(); }
+          catch (error) { reject(error); }
+        };
+        for (const event of events) contents.on(event,onChange);
+        onChange();
+      });
+      try { await withObservationDeadline(ready,signal); }
+      finally { for (const event of events) contents.removeListener(event,onChange); }
+    }
+    assertAuthority();
+    const observed = beginObservation(lease);
+    return {revision:observed.revision,url:observed.url,snapshotId:record.snapshot?.id??null};
+  };
+
   const assertObservationCurrent = (lease, observed, signal) => {
     if (signal?.aborted) throw new Error("Browser observation cancelled");
     const current = requireRecord(lease);
@@ -934,6 +968,7 @@ function createDesktopBrowserHost({
     setControl,
     getControlRevision:()=>controlRevision,
     observe,
+    prepareObservation,
     interact,
     prepareBackground,
     canNavigate: url => Boolean(parseBrowserUrl(url,getApplicationUrl())),

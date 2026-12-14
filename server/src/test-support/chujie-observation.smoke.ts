@@ -77,6 +77,12 @@ async function run() {
     assert.equal(otherResult.outcome,"dispatched",JSON.stringify(otherResult));
     assert.match((await invoke("chujie_look",{mode:"snapshot",tabId:"fixture-other"})).text,/Entered: OTHER-TAB/);
     assert.doesNotMatch((await snapshot()).text,/OTHER-TAB/);
+    // An actual maxlength restriction must not become a successful fill.
+    const limitedPage=await snapshot();
+    const limited=await executeHarnessInvocation({toolId:"chujie_act",args:{tabId:"fixture-target",action:{kind:"fill",ref:ref(limitedPage,"Limited fixture"),value:"TOO-LONG"}},userId:user.id,threadId:thread.id});
+    assert.equal(limited.status,"completed",JSON.stringify(limited));
+    assert.equal(limited.toolIsError,true,JSON.stringify(limited));
+    assert.equal((limited.result as Record<string,unknown>).valueConfirmed,false);
     const current=await snapshot();
     const inputRef = ref(current,"Query fixture");
     const oldButton = ref(current,"Continue");

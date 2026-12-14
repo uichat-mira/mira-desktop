@@ -909,3 +909,42 @@ test("navigation returns on DOM readiness and observation does not wait for a sl
     finish();
   } finally {host.dispose();}
 });
+
+
+test("observation binds the new document after real navigation readiness, not the old page", async () => {
+  const {host,latestView}=createHarness();
+  const {lease}=host.acquire(ownerA);
+  await host.setControl(lease,"ai");
+  await host.navigate(lease,"https://example.com/old");
+  const wc=latestView().webContents;
+  wc.loading=true;
+  wc.emit("did-start-navigation",{isMainFrame:true,isSameDocument:false});
+  let settled=false;
+  const ready=host.prepareObservation(lease).then(value=>{settled=true;return value;});
+  await new Promise(resolve=>setImmediate(resolve));
+  assert.equal(settled,false);
+  wc.url="https://example.com/new";
+  wc.emit("did-navigate");
+  wc.emit("dom-ready");
+  const identity=await ready;
+  assert.equal(identity.url,"https://example.com/new");
+  assert.deepEqual(identity,host.getObservationIdentity(lease));
+  host.dispose();
+});
+
+test("observation waiting for document readiness cannot cross human handoff", async () => {
+  const {host,latestView}=createHarness();
+  const {lease}=host.acquire(ownerA);
+  await host.setControl(lease,"ai");
+  await host.navigate(lease,"https://example.com/old");
+  const wc=latestView().webContents;
+  wc.loading=true;
+  wc.emit("did-start-navigation",{isMainFrame:true,isSameDocument:false});
+  const ready=host.prepareObservation(lease);
+  const rejected=assert.rejects(ready,/authority changed/);
+  await host.setControl(lease,"human");
+  await host.setControl(lease,"ai");
+  wc.emit("dom-ready");
+  await rejected;
+  host.dispose();
+});

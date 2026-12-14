@@ -1,6 +1,6 @@
 "use strict";
 
-const { withNativeSession, withFrameTargets } = require("./browser-observe.cjs");
+const { withNativeSession, withFrameTargets, withObservationDeadline } = require("./browser-observe.cjs");
 
 const rejected = (reason,detail) => ({outcome:"rejected",reason,...(detail ? {detail} : {})});
 const stale = () => rejected("stale_snapshot");
@@ -120,6 +120,13 @@ async function nativeAction(record,action,target,assertCurrent,markDispatched,ca
           if(action.kind==="fill" && (!state.textInput||state.readonly))return rejected("element_not_editable");
           assertCurrent();
           await call("DOM.scrollIntoViewIfNeeded",{backendNodeId:target.backendNodeId},sessionId);
+          // Hidden Chromium views can have layout before the compositor
+          // has processed focus/scroll. Await native renderer frame callbacks
+          // before using native hit testing, not a timed sleep.
+          if(action.kind==="click"){
+            await withObservationDeadline(call("Runtime.evaluate",{expression:"new Promise(r=>requestAnimationFrame(()=>requestAnimationFrame(r)))",contextId:element.executionContextId,awaitPromise:true,returnByValue:true},sessionId));
+            assertCurrent();
+          }
           const point=await pointForElement(call,element,target,sessions);
           if(!point)return rejected("element_not_hittable");
           if(!await frameStillCurrent(collect,target,sessionId))return stale();
@@ -140,9 +147,9 @@ async function nativeAction(record,action,target,assertCurrent,markDispatched,ca
           // A pressed button and its release form a single already-dispatched
           // operation. Handoff drains the pair; never issue a fresh action.
           dispatch();
-          await call("Input.dispatchMouseEvent",{type:"mousePressed",...point,button:"left",clickCount:1},sessionId);
+          await call("Input.dispatchMouseEvent",{type:"mousePressed",...point,button:"left",buttons:1,clickCount:1},sessionId);
           if(!canFinishClick() || !await frameStillCurrent(collect,target,sessionId) || !canFinishClick())return uncertain("Target changed after native mouse press");
-          await call("Input.dispatchMouseEvent",{type:"mouseReleased",...point,button:"left",clickCount:1},sessionId);
+          await call("Input.dispatchMouseEvent",{type:"mouseReleased",...point,button:"left",buttons:0,clickCount:1},sessionId);
           return {outcome:"dispatched"};
         });
       } finally {await call("Emulation.setFocusEmulationEnabled",{enabled:false});}

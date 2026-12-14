@@ -5,7 +5,7 @@ export const chujieActTool: ToolImplementation = {
   definition: {
     id: "chujie_act",
     title: "Chujie Browser Interact",
-    description: "Operate a live native Chujie Browser tab. Navigate to an explicit HTTP(S) URL; a dispatched result with loading=true does not guarantee the destination is ready; observe the same Tab again rather than replaying navigation; requestedUrl is the destination and url may still be the previous page. Click or fill an element using its latest snapshot ref; scroll using the latest snapshotId and CSS-pixel offsets. Each action consumes the snapshot. Use the opaque tabId from chujie_look tabs, or tabId='new' only with navigate to create a background Tab. Password/file input and arbitrary JavaScript are not supported. If human_control or control_changed, ask the user to give the same Tab back; do not bypass using another browser. A background click may return popupRequests: the native popup was denied, not opened. For an ordinary HTTP(S) link, navigate to its returned URL using tabId='new' if appropriate; POST/opener-dependent popups are not supported. Observe fresh state after a failure; never blindly replay an uncertain action. Only act within the user's task.",
+    description: "Operate a live native Chujie Browser tab. Navigate to an explicit HTTP(S) URL; a dispatched result with loading=true does not guarantee the destination is ready; observe the same Tab again rather than replaying navigation; requestedUrl is the destination and url may still be the previous page. Click or fill an element using its latest snapshot ref; scroll using the latest snapshotId and CSS-pixel offsets. Each action consumes the snapshot. Use the opaque tabId from chujie_look tabs, or tabId='new' only with navigate to create a background Tab. Password/file input and arbitrary JavaScript are not supported. If human_control or control_changed, ask the user to give the same Tab back; do not bypass using another browser. A background click may return popupRequests: the native popup was denied, not opened. For an ordinary HTTP(S) link, navigate to its returned URL using tabId='new' if appropriate; POST/opener-dependent popups are not supported. For fill, only valueConfirmed=true confirms the requested value; if false or missing, inspect the same Tab before deciding what to do. Observe fresh state after a failure; never blindly replay an uncertain action. Only act within the user's task.",
     domain: "browser_action", source: "internal", mode: "sync",
     inputSchema: {
       type:"object", additionalProperties:false, required:["tabId","action"],
@@ -40,7 +40,10 @@ export const chujieActTool: ToolImplementation = {
         ? "Observe this exact tab using chujie_look "+JSON.stringify(reconciliation.args)+"; report the observed result, do not repeat the action."
         : "Target cannot be safely confirmed; do not repeat the action.")),{code:"chujie_outcome_uncertain",retryable:false,...(reconciliation?{reconciliation}:{})});
     }
-    const failed = result.outcome !== "dispatched";
+    // A dispatched input is not proof of the requested value. Preserve the
+    // actual receipt, but report a known mismatch as a recoverable tool error.
+    const failed = result.outcome !== "dispatched" ||
+      ((context.args.action as ChujieAction).kind === "fill" && result.valueConfirmed !== true);
     return {structuredContent:result,content:[{type:"text",text:JSON.stringify(result)}],...(failed ? {isError:true}: {})};
   },
 };

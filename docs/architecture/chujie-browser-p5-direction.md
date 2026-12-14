@@ -203,3 +203,12 @@ Codex Desktop 已安装版本 26.1204.51411，@oai/browser-desktop 0.1.1；其�
 - Mac 前台原生输入隔离、跨 frame、遮挡/密码拒绝、人机交接：当前候选带 AppKit addon 的 --native-interact-only 退出 0；全量 Electron smoke 再次通过原生观察、原生输入与交接、presentation、Harness 观察/截图、Profile seed/verify、Harness interact（含 popup 回执），最终 login-seed 仍因 Login link did not complete navigation 退出 1。日志 c04-accept-native-interact.log、c04-accept-full.log。不能宣称全量绿，也不能断定快速点击失败仅是测试问题。
 - 保留风险：毫秒级后台点击存在间歇性失败，真实模型登录已验证单次成功但重复可靠性不足；动作进行中接管的 uncertain 可能阻断当前 Run；真实视觉模型理解截图、Windows 实机及实际包装仍未验收。未获授权豁免这些条件。不为追求测试绿灯改变产品架构、审批/恢复机制或弱化断言。
 - 验收候选与此前 pnpm check 通过的生产代码完全相同（e3516f1a..106b84fb 仅文档）。此次只记录验收判断，不关闭 Issue、不合并 dev、不发布；未决风险保留在原合同，不把核心可用等同于完整稳定性证明。
+
+
+### PR #651 收敛（2026-12-14）
+
+- 将 dev 的 DSK-045 Trajectory 合入原连续施工分支；不更改 Pi 通用审批、恢复、运行循环或人机接管权限。
+- 真实 Windows PR 日志中，点击 Next fixture 后第一次 snapshot 与主文档导航竞争（server smoke 第 97 行）。Main 在同一已授权 live lease 确认主文档加载中时，先按 Electron dom-ready/加载终态等待（既有 5 秒上限），再绑定观察身份；采集前后仍校验原账号、控制 revision、Tab 及文档 revision。已开始的 stale observation 仍丢弃，不重放副作用。
+- Mac 原始隐藏登录烟测 2/4 成功；仅补全 CDP buttons 位掩码后 3/6 成功。原生点击在聚焦及滚入视口后等待两次真实 renderer animation-frame 回调，再进行原生命中检查与 press/release；初步对照 8/8 登录 seed/verify 成功。最终候选为前置帧等待加上既有 5 秒上限，不能将有限样本宣称为所有页面或平台的稳定性证明，也不宣称已证实 Chromium 内部根因。未在页面/控制身份改变后强行向新目标补发 release。
+- fill 的 dispatched 只证明原生输入已派发。valueConfirmed 不为 true 时，保留实际回执并报告 recoverable tool error；不重复填入、不披露实际敏感值，不改变通用 uncertain 处理。真实双 Tab Harness fixture 增加 maxlength 负例；Main/IPC 增加导航就绪及人工接管后拒绝用例。保留原所有验收断言。
+- 修复候选与 Mac / Windows 复验状态以 #651 当前提交及其实际日志为准；真实模型多轮网页、视觉理解和实际 Windows 包装不由这组 fixture 证明。
