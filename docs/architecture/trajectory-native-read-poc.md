@@ -48,7 +48,7 @@ related:
 
 ## 2. 第一轮：已提交原生记录可重开、分页、独立进程读取（历史实验）
 
-在 `delegation.test.ts` 新增一个实际 `openPreparedDurableMain` + Native Main/Child + 已注册的真实 read tool 用例。确定性 faux provider 是外部模型边界替身，不替换 Pi 或工具执行：
+在 `trajectory.integration.test.ts` 新增一个实际 `openPreparedDurableMain` + Native Main/Child + 已注册的真实 read tool 用例。确定性 faux provider 是外部模型边界替身，不替换 Pi 或工具执行：
 
 - Main 成功读文件、失败读不存在的文件、委派 Child；Child 读真实 fixture 文件；Main 最后完成。
 - 结束后关闭驱动；将 fixture 主库复制到独立测试文件，**只在这个可销毁副本上**使用可写初始化的 storage + 只读 Harness。拒绝 resume、submit 和直接 appendEntry 写事务。
@@ -98,7 +98,7 @@ related:
 NO_PROXY="127.0.0.1,localhost,${NO_PROXY:-}" no_proxy="127.0.0.1,localhost,${no_proxy:-}" \
   pnpm --filter @ui-chat-mira/server exec vitest run \
   src/agent/durable-runtime/trajectory-poc.test.ts \
-  src/agent/durable-runtime/delegation.test.ts \
+  src/agent/durable-runtime/trajectory.integration.test.ts \
   src/agent/durable-runtime/session.test.ts
 pnpm check
 ```

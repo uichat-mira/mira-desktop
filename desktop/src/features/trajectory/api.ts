@@ -2,14 +2,14 @@ import type { TrajectoryBinding, TrajectoryDetail, TrajectoryPage, TrajectoryRun
 import { get } from "@/shared/lib/request";
 import { getSession } from "@/shared/lib/sessionStorage";
 import { getApiBaseUrl } from "@/shared/platform/desktopRuntime";
-import { readSseFrames } from "@/shared/api/logs";
+import { readSseFrames } from "@/shared/lib/sse";
+import { sameBinding } from "./identity";
 
 const threadPath = (id: string) => "/threads/" + encodeURIComponent(id) + "/trajectory/runs";
 const runPath = (binding: TrajectoryBinding) => threadPath(binding.threadId) + "/" + encodeURIComponent(binding.runId);
 
 function assertBinding(actual: TrajectoryBinding, expected: TrajectoryBinding) {
-  if (actual.threadId !== expected.threadId || actual.runId !== expected.runId ||
-      actual.assistantMessageId !== expected.assistantMessageId) throw new Error("Trajectory identity mismatch");
+  if (!sameBinding(actual, expected)) throw new Error("Trajectory identity mismatch");
 }
 
 export async function listRuns(threadId: string, next: string | undefined, signal: AbortSignal) {

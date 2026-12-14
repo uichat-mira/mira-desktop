@@ -16,6 +16,11 @@ export async function smokeDurableFixture({electronApp,page,backendOrigin,worksp
   const filesMode=process.argv.includes("--workspace-files");
   const strengthMode=process.argv.includes("--agent-strength");
   const concurrencyMode=process.argv.includes("--thread-concurrency");
+  const scaleMode=process.argv.includes("--trajectory-scale");
+  const scaleCycles=24;
+  const scaleFile=marker+"\n"+Array.from({length:64},(_,i)=>i+": "+"0123456789abcdef".repeat(8)).join("\n");
+  let scaleRun;
+  if(scaleMode)fs.writeFileSync(path.join(workspaceRoot,filename),scaleFile);
   const concurrentResponses=new Map();
   let nativeCalls=0,realRead=false,delegated=false;
   let finishObservedTool, finishObservedAnswer;
@@ -31,6 +36,28 @@ export async function smokeDurableFixture({electronApp,page,backendOrigin,worksp
     req.on("end",()=>{
       try{
         const body=JSON.parse(raw),messages=body.messages??[],tools=body.tools??[];
+        if(scaleMode){
+          const common={id:"chatcmpl-scale-"+(scaleRun?.calls??0),created:Math.floor(Date.now()/1000),model};
+          if(!body.stream)return res.end(JSON.stringify({...common,object:"chat.completion",choices:[{index:0,message:{role:"assistant",content:"Scale fixture"},finish_reason:"stop"}]}));
+          assert.ok(scaleRun,"Unexpected scale request");
+          const index=scaleRun.calls++;
+          scaleRun.modelArrivals.push(performance.now());
+          assert.ok(index<=scaleCycles,"Extra model request");
+          assert.ok(tools.some(t=>t.function?.name==="read"),"Read not offered");
+          if(index>0)assert.ok(messages.some(m=>m.role==="tool"&&JSON.stringify(m.content).includes(marker)),"Missing real tool evidence");
+          res.writeHead(200,{"Content-Type":"text/event-stream","Cache-Control":"no-cache"});
+          const chunk=(delta,finish_reason=null)=>res.write("data: "+JSON.stringify({...common,object:"chat.completion.chunk",choices:[{index:0,delta,finish_reason}]})+"\n\n");
+          chunk({role:"assistant",content:index===scaleCycles?"Scale finished.":"Reading fixture. "});
+          const finish=()=>{
+            if(res.destroyed)return;
+            if(index<scaleCycles)chunk({tool_calls:[{index:0,id:"call_scale_"+index,type:"function",function:{name:"read",arguments:JSON.stringify({path:filename})}}]});
+            chunk({},index<scaleCycles?"tool_calls":"stop");res.end("data: [DONE]\n\n");
+            if(index===scaleCycles)scaleRun.finalSentAt=performance.now();
+          };
+          if(index===0)scaleRun.release=finish;
+          else setTimeout(finish,60);
+          return;
+        }
         if(concurrencyMode){
           const label=JSON.stringify(messages).match(/THREAD-CONCURRENT-([ABC])/ )?.[1];
           assert.ok(label&&body.stream,"Unexpected concurrent fixture request");
@@ -120,6 +147,118 @@ export async function smokeDurableFixture({electronApp,page,backendOrigin,worksp
       while(Date.now()<until){const result=await fn();if(result)return result;await new Promise(r=>setTimeout(r,250));}
       throw Error("Durable fixture condition timeout");
     };
+    if(scaleMode){
+      const reports=[];
+      const surface=page.locator("[data-trajectory-surface]");
+      const open=async()=>{
+        const show=page.getByRole("button",{name:/^(显示辅助工作区|Show auxiliary workspace)$/});
+        if(await show.isVisible())await show.click();
+        await page.getByRole("button",{name:/^(新建工作面向|New workspace surface)$/}).click();
+        await page.getByRole("button",{name:/^(打开 执行轨迹|Open Trajectory)$/}).click();
+        await surface.waitFor();
+      };
+      const close=async()=>{
+        await page.getByRole("button",{name:/^(关闭 执行轨迹|Close Trajectory)$/}).click();
+        await surface.waitFor({state:"detached"});
+      };
+      const sample=()=>page.evaluate(()=>({
+        dom:document.getElementsByTagName("*").length,
+        rows:document.querySelectorAll("[data-trajectory-row]").length,
+        heap:performance.memory?.usedJSHeapSize??null,
+      }));
+      await page.reload();
+      for(const observed of process.argv.includes("--trajectory-scale-open-first")?[true,false]:[false,true]){
+        const name=(observed?"V-":"H-")+suffix.slice(0,5);
+        const owner=await api("/threads","POST",{title:name,agentEnabled:true,workspaceId:workspace.id});
+        await page.reload();await select(name);
+        const details=()=>api("/threads/"+owner.id);
+        const tail=async()=>(await details()).messages.filter(m=>m.role==="assistant").at(-1);
+        const meter={jsonRequests:0,sseConnections:0,jsonBytes:0};
+        const pending=[],jsonRequestMs=[];
+        const isTrace=request=>request.url().includes("/trajectory/runs");
+        const onRequest=request=>{if(isTrace(request)){if(request.url().endsWith("/events"))meter.sseConnections++;else meter.jsonRequests++;}};
+        const onFinished=request=>{
+          if(isTrace(request)&&!request.url().endsWith("/events")){
+            const timing=request.timing();
+            if(timing.responseEnd>=0)jsonRequestMs.push(timing.responseEnd);
+            pending.push(request.response().then(response=>response?.body()).then(body=>{meter.jsonBytes+=body?.length??0;}).catch(()=>{}));
+          }
+        };
+        page.on("request",onRequest);page.on("requestfinished",onFinished);
+        try{
+          const before=await sample(),samples=[before],postsBefore=posts;
+          scaleRun={calls:0,release:null,modelArrivals:[],finalSentAt:null};
+          await page.locator("textarea").last().fill("Read "+filename+" repeatedly for the isolated scale fixture.");
+          await page.getByRole("button",{name:/^(Send|发送)$/}).click();
+          await wait(()=>scaleRun.release,30000);
+          let firstScreenMs=null;
+          if(observed){
+            const started=performance.now();
+            await open();
+            await surface.getByText(/^(实时|Live) ·/).waitFor({timeout:20000});
+            await surface.locator("[data-trajectory-row^='generation:']").first().waitFor();
+            firstScreenMs=performance.now()-started;
+          }
+          const started=performance.now();
+          scaleRun.release();
+          const final=await wait(async()=>{
+            samples.push(await sample());
+            const m=await tail();
+            if(["failed","blocked","cancelled"].includes(m?.metadata?.agent?.status))throw Error("Scale status "+m.metadata.agent.status);
+            return m?.metadata?.agent?.status==="completed"?m:null;
+          },120000);
+          const executionMs=performance.now()-started;
+          assert.ok(scaleRun.finalSentAt!==null);
+          const providerSpanMs=scaleRun.finalSentAt-started;
+          const modelIntervals=scaleRun.modelArrivals.slice(2).map((arrival,i)=>arrival-scaleRun.modelArrivals[i+1]);
+          const anchors=final.parts.flatMap(p=>p.type==="data"&&p.name==="durable-activity"&&p.value?.kind==="tool"&&p.value?.toolId==="read"?[p.value]:[]);
+          assert.equal(anchors.length,scaleCycles);assert.ok(anchors.every(a=>a.status==="completed"));
+          assert.equal(scaleRun.calls,scaleCycles+1);assert.equal(posts-postsBefore,1);
+          await Promise.all(pending);
+          const executionTraffic={...meter};
+          let paginationMs=null,detailMs=null,screenshot=null;
+          if(observed){
+            const pageRows=surface.locator("[data-trajectory-row]");
+            await surface.getByText(/^(历史|History) ·/).waitFor({timeout:20000});
+            const next=surface.getByRole("button",{name:/^(下一页|Next)$/});
+            const previous=surface.getByRole("button",{name:/^(上一页|Previous)$/});
+            const first=await pageRows.first().getAttribute("data-trajectory-row");
+            const pageStart=performance.now();
+            await next.click();
+            await page.waitForFunction(first=>document.querySelector("[data-trajectory-row]")?.getAttribute("data-trajectory-row")!==first&&!!document.querySelector("[data-trajectory-row]"),first);
+            paginationMs=performance.now()-pageStart;
+            assert.ok(await pageRows.count()<=40);
+            await previous.click();
+            await pageRows.first().waitFor();
+            const read=surface.locator("[data-trajectory-row^='tool:']").filter({hasText:"read"}).first();
+            await read.waitFor();await read.click();
+            const detailStart=performance.now();
+            await surface.getByRole("button",{name:/^(记录内容|Recorded content)$/}).first().click();
+            await surface.locator("pre").filter({hasText:marker}).waitFor({timeout:20000});
+            detailMs=performance.now()-detailStart;
+            await surface.getByText(/预览限于 4096 字符|Preview limited to 4,096 characters/).waitFor();
+            screenshot=path.join(artifactRoot,"dsk045-scale-"+suffix+".png");
+            await page.getByRole("button",{name:/^(最大化工作台|Maximize workspace)$/}).click();
+            await page.screenshot({path:screenshot});
+            await close();
+            const requests=meter.jsonRequests,sse=meter.sseConnections;
+            await page.waitForTimeout(1200);
+            assert.equal(meter.jsonRequests,requests,"Hidden trajectory kept requesting");
+            assert.equal(meter.sseConnections,sse,"Hidden trajectory reconnected");
+          }else{
+            assert.equal(meter.jsonRequests,0);assert.equal(meter.sseConnections,0);
+          }
+          const after=await sample();
+          assert.equal(after.rows,0);
+          await Promise.all(pending);
+          reports.push({observed,executionMs,providerSpanMs,modelIntervals,jsonRequestMs,firstScreenMs,paginationMs,detailMs,executionTraffic,totalTraffic:{...meter},
+            modelCalls:scaleRun.calls,readCalls:anchors.length,fixtureBytes:Buffer.byteLength(scaleFile),
+            before,peak:{dom:Math.max(...samples.map(s=>s.dom)),rows:Math.max(...samples.map(s=>s.rows)),heap:samples.every(s=>s.heap!==null)?Math.max(...samples.map(s=>s.heap)):null},after,screenshot});
+        }finally{page.off("request",onRequest);page.off("requestfinished",onFinished);}
+      }
+      console.log(JSON.stringify({pass:true,phase:"trajectory-renderer-scale",reports}));
+      return;
+    }
     if(concurrencyMode){
       const titles={A:title,B:otherTitle,C:"C-"+suffix.slice(0,5)};
       const third=await api("/threads","POST",{title:titles.C,agentEnabled:false});
