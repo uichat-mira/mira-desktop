@@ -327,12 +327,21 @@ macOS 开发态 smoke：
 
 ```bash
 pnpm smoke:electron:chat:mac
-# Browser / Workbench readiness (Windows use smoke:electron:chat:win)
+# 触界 / Workbench readiness (Windows use smoke:electron:chat:win)
 pnpm smoke:electron:chat:mac --browser-workbench --workbench-recovery
 pnpm smoke:terminal:mac
 ```
 
 Electron Chat smoke 使用 `.test-artifact/` 下的隔离数据库、Workspace 和附件目录，并为 backend 与 Vite 分配动态端口。它验证真实 Electron 登录、Chat Composer、普通附件 Draft、鉴权上传与落盘，不要求配置外部 LLM，也不把 Provider 回复计入本项证据。Terminal smoke 单独验证 POSIX 临时命令、持久 PTY 会话复用与进程组清理。
+
+触界联合 smoke 规格以 `scripts/smoke-browser-workbench-flow.mjs` 和 `scripts/smoke-workbench-recovery-flow.mjs` 为可执行真相源：
+
+- 从辅助工作区的「新建工作面向」进入「打开 触界 / Open Reach」，使用真实地址栏与本地 HTTP 测试站点。
+- 统一三点菜单验证系统浏览器入口、当前账号会话和明确禁用的扩展管理项（暂未开放）；菜单与真实 Modal 遮挡 native view，关闭后恢复同一载体。保留地址编辑、native bounds、表单/JS 状态、popup、新标签与关闭释放的断言。
+- 注入导航失败、独立网页 renderer crash、native carrier destroy，分别验证显式重试/重新输入网址恢复，并检查 Tab 身份与 native 载体释放。
+- 真实应用重启后先恢复休眠 checkpoint，不自动访问站点或创建 native view；显式恢复后验证页面与持久 Cookie，关闭后再次重启不得复活已关闭标签。
+
+全部断言通过、命令退出码为 0 才记为联合 smoke 通过。仅使用隔离 userData、数据库和 loopback 站点；不涉及真实账号网页、扩展执行、模型调用或安装包验收。运行时若启用了代理，应为测试进程设置 `NO_PROXY` / `no_proxy` 包含 `127.0.0.1,localhost`。UI 变更应同步更新用户入口与相应断言，不以旧按钮不可见为产品故障，也不通过删除实际能力断言获得绿灯。
 
 桌面端打包和用户下载统一使用 `Chujie.crx`，ZIP 产物使用 `Chujie.zip`。Electron 和 shared desktop artifacts 必须引用相同文件名。
 

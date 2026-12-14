@@ -45,7 +45,8 @@ export async function smokeBrowserWorkbench(electronApp, page) {
     const firstView = async (visible) => (await views()).find((view) => view.url === origin + "/" && view.visible === visible);
     const openButton = page.getByRole("button", { name: /^(显示辅助工作区|Show auxiliary workspace)$/ });
     if (await openButton.isVisible()) await openButton.click();
-    await page.getByRole("button", { name: /^(打开 浏览器|Open Browser)$/ }).click();
+    await page.getByRole("button", { name: /^(新建工作面向|New workspace surface)$/ }).click();
+    await page.getByRole("button", { name: /^(打开 触界|Open Reach)$/ }).click();
     const address = page.getByRole("textbox", { name: /^(网址|Address)$/ });
     await address.fill(origin + "/");
     await address.press("Enter");
@@ -57,17 +58,15 @@ export async function smokeBrowserWorkbench(electronApp, page) {
     await address.fill("discard.example");
     await address.press("Escape");
     assert.equal(await address.inputValue(), new URL(origin).host);
-    await page.getByRole("button", { name: /^(扩展程序|Extensions)$/ }).click();
-    const extensionMenu = page.getByRole("menu");
-    await extensionMenu.getByText(/^(尚不支持浏览器扩展|Browser extensions are not supported yet)$/).waitFor();
-    await until("extension menu hides native page", () => firstView(false));
-    await page.keyboard.press("Escape");
-    await extensionMenu.waitFor({ state: "hidden" });
-    assert.equal((await until("extension menu restores page", () => firstView(true))).id, first.id);
+    // Reach uses a single overflow menu; extensions are explicitly unavailable.
     await page.getByRole("button", { name: /^(更多浏览器操作|More browser actions)$/ }).click();
     const moreMenu = page.getByRole("menu");
     await moreMenu.getByText(/^(当前账号会话|Current account session)$/).waitFor();
     await moreMenu.getByText(/^(在系统浏览器打开|Open in system browser)$/).waitFor();
+    const extensions = moreMenu.getByRole("menuitem", { name: /^(管理扩展程序|Manage extensions)/ });
+    await extensions.waitFor();
+    assert.equal(await extensions.getAttribute("aria-disabled"), "true");
+    await extensions.getByText(/^(暂未开放|Not available yet)$/).waitFor();
     await until("more menu hides native page", () => firstView(false));
     await page.keyboard.press("Escape");
     await moreMenu.waitFor({ state: "hidden" });
@@ -190,7 +189,7 @@ export async function smokeBrowserWorkbench(electronApp, page) {
     await until("last live page destroyed", async () =>
       electronApp.evaluate(({ webContents }, id) => !webContents.fromId(id), renavigated.id));
     assert.equal((await views()).length, 0);
-    console.log(JSON.stringify({ browserWorkbench: "passed", nativeView: true, bounds: aligned.bounds, retained, actualModal: true, toolbarMenus: true, addressEditing: true, popup: true, tabClose: true,
+    console.log(JSON.stringify({ browserWorkbench: "passed", nativeView: true, bounds: aligned.bounds, retained, actualModal: true, toolbarMenu: true, extensionsUnavailable: true, addressEditing: true, popup: true, tabClose: true,
       retryFailedDestination: true, rendererCrashRecovery: true, destroyedCarrierRecovery: true, destroyedCarrierAddressSubmission: true, remainingFixtureViews: 0 }));
   } finally {
     fixture.closeAllConnections?.();

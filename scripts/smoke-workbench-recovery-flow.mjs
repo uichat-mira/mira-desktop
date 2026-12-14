@@ -41,7 +41,8 @@ export async function smokeWorkbenchRecovery({ page, restart, getApp, backendOri
     console.log("P4.2 fixture thread selected");
     const toggle = page.getByRole("button", { name: /^(显示辅助工作区|Show auxiliary workspace)$/ });
     if (await toggle.isVisible()) await toggle.click();
-    await page.getByRole("button", { name: /^(打开 浏览器|Open Browser)$/ }).click();
+    await page.getByRole("button", { name: /^(新建工作面向|New workspace surface)$/ }).click();
+    await page.getByRole("button", { name: /^(打开 触界|Open Reach)$/ }).click();
     const address = page.getByRole("textbox", { name: /^(网址|Address)$/ });
     await address.fill(url);
     await address.press("Enter");
