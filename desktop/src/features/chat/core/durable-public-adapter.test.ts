@@ -86,3 +86,16 @@ test("native live revisions remain ephemeral, preserve stored ordering and canno
   expect(adapter.accept(packet(live))).toEqual([]);
   expect(adapter.committedParts().filter(p=>p.type==="text").map(p=>p.text)).toEqual(["Checking. ","Finished."]);
 });
+
+test("terminal duration survives owned snapshots and rejects invalid or private timing",()=>{
+  const adapter=createDurablePublicAdapter(owner);
+  adapter.accept(packet(snapshot));
+  const terminal={...header,kind:"terminal",item:{...outcome,elapsedMs:38123}} satisfies DurablePublicFrame;
+  expect(adapter.accept(packet({...terminal,item:{...terminal.item,elapsedMs:-1}}))).toEqual([]);
+  expect(adapter.accept(packet({...terminal,item:{...terminal.item,elapsedMs:1.5}}))).toEqual([]);
+  expect(adapter.accept(packet({...terminal,item:{...terminal.item,privateTrace:"no"} as never}))).toEqual([]);
+  adapter.detach();
+  adapter.accept(packet({...snapshot,streamId:"next"}));
+  expect(adapter.accept(packet({...terminal,streamId:"next"}))).toHaveLength(1);
+  expect(adapter.committedParts().at(-1)).toEqual({type:"data",name:"durable-activity",value:terminal.item});
+});

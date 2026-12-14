@@ -239,6 +239,9 @@ const chatPending = {
         inputPlaceholder: "输入问题，回车发送...",
       },
       durableActivity: {
+        elapsedUnderSecond: "不足 1 秒",
+        elapsedSeconds: "{{count}} 秒",
+        outcomeWithElapsed: "{{status}}，用时 {{duration}}",
         generation: { generating: "模型生成中…", retrying: "等待重试…", deferred: "等待模型返回…" },
         "title": "活动 · {{count}}",
         "child": "协作代理 {{number}}",

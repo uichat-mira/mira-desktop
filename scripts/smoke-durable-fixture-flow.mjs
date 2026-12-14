@@ -12,6 +12,7 @@ export async function smokeDurableFixture({electronApp,page,backendOrigin,worksp
   fs.writeFileSync(path.join(workspaceRoot,filename),marker+"\n");
   const childMode=process.argv.includes("--durable-child");
   const trajectoryMode=process.argv.includes("--trajectory");
+  const finalizationMode=process.argv.includes("--uchat-finalization");
   const navigationMode=process.argv.includes("--trajectory-navigation");
   const filesMode=process.argv.includes("--workspace-files");
   const strengthMode=process.argv.includes("--agent-strength");
@@ -105,8 +106,8 @@ export async function smokeDurableFixture({electronApp,page,backendOrigin,worksp
           chunk({},toolCall?"tool_calls":"stop");
           res.end("data: [DONE]\n\n");
         };
-        if(trajectoryMode&&toolCall&&!finishObservedTool)finishObservedTool=finish;
-        else if(trajectoryMode&&!childMode&&evidence&&!finishObservedAnswer)finishObservedAnswer=finish;
+        if((trajectoryMode||finalizationMode)&&toolCall&&!finishObservedTool)finishObservedTool=finish;
+        else if((trajectoryMode||finalizationMode)&&!childMode&&evidence&&!finishObservedAnswer)finishObservedAnswer=finish;
         else setTimeout(finish,toolCall||evidence?3500:0);
       }catch{res.writeHead(500);res.end();}
     });
@@ -128,9 +129,10 @@ export async function smokeDurableFixture({electronApp,page,backendOrigin,worksp
     const title="D-"+suffix.slice(0,5),otherTitle="O-"+suffix.slice(0,5);
     const thread=await api("/threads","POST",{title,agentEnabled:true,workspaceId:workspace.id});
     const other=await api("/threads","POST",{title:otherTitle,agentEnabled:true});
-    let posts=0,subscriptions=0;
+    let posts=0,subscriptions=0,recoveries=0;
     page.on("request",request=>{
       if(request.method()==="POST"&&request.url().endsWith("/proxy/chat/default"))posts++;
+      if(request.method()==="POST"&&/\/agent\/runs\/[^/]+\/recover$/.test(request.url()))recoveries++;
       if(request.method()==="GET"&&/\/agent\/runs\/[^/]+\/events$/.test(request.url()))subscriptions++;
     });
     const select=async name=>{
@@ -392,7 +394,15 @@ export async function smokeDurableFixture({electronApp,page,backendOrigin,worksp
       await page.locator("[data-trajectory-surface]").waitFor();
     };
     const surface=page.locator("[data-trajectory-surface]");
+    const expandProcess=async messageId=>{
+      const header=page.locator('[data-uchat-message-id="'+messageId+'"] [data-uchat-turn-process]');
+      if(await header.count()&&await header.getAttribute("aria-expanded")==="false"){
+        await header.click();
+        assert.equal(await header.getAttribute("aria-expanded"),"true");
+      }
+    };
     const inspectActivity=async(messageId,activityId)=>{
+      await expandProcess(messageId);
       const anchor=page.locator('[data-uchat-message-id="'+messageId+'"] [data-durable-activity-id="'+activityId+'"]');
       await anchor.getByRole("button",{name:/^(查看执行轨迹|Inspect in trajectory)$/}).first().click();
       await surface.locator('[data-trajectory-row="'+activityId+'"][aria-pressed="true"]').waitFor({state:"attached",timeout:20000});
@@ -428,13 +438,44 @@ export async function smokeDurableFixture({electronApp,page,backendOrigin,worksp
       await surface.waitFor({state:"detached"});
       console.log(JSON.stringify({phase:"trajectory-live",liveScreenshot,observedNativeTool:true,closedWithoutCancel:true}));
     }
+    let beforeReload;
+    let rejectedSubscription=0;
+    const liveRow=page.locator('[data-uchat-message-id="'+initial.id+'"]');
+    const partial=liveRow.locator('[data-durable-text-id^="partial:"]').filter({hasText:"Read complete."});
+    if(finalizationMode){
+      await wait(()=>finishObservedTool,20000);
+      finishObservedTool();
+      await wait(()=>finishObservedAnswer,20000);
+      await partial.waitFor({timeout:20000});
+      await liveRow.locator("[data-durable-generation-id]").waitFor();
+      beforeReload={calls:nativeCalls,text:await partial.innerText(),id:await partial.getAttribute("data-durable-text-id")};
+      // Fail the first read-only subscription on a newly hydrated renderer.
+      // The original POST and native model stream must remain untouched.
+      await page.route("**/agent/runs/*/events",async route=>{
+        if(route.request().url().endsWith("/agent/runs/"+initial.metadata.agent.runId+"/events")&&rejectedSubscription===0){
+          rejectedSubscription++;
+          await route.abort("failed");
+        }else await route.continue();
+      });
+    }
     await select(otherTitle);
     console.log(JSON.stringify({phase:"switched",threadId:other.id}));
     await page.reload();
     const restored=await detail();
     console.log(JSON.stringify({phase:"reload",threadId:thread.id,title:restored.title,runStatus:restored.messages.at(-1)?.metadata?.agent?.status}));
     await select(restored.title);
-    if(trajectoryMode&&!childMode){
+    if(finalizationMode){
+      await wait(()=>rejectedSubscription===1&&subscriptions>=2,20000);
+      await partial.waitFor({timeout:20000});
+      await liveRow.locator("[data-durable-generation-id]").waitFor();
+      assert.equal(await partial.innerText(),beforeReload.text);
+      assert.equal(await partial.getAttribute("data-durable-text-id"),beforeReload.id);
+      assert.equal(await partial.count(),1);
+      assert.equal(nativeCalls,beforeReload.calls);
+      assert.equal(posts,1);assert.equal(recoveries,0);
+      console.log(JSON.stringify({phase:"uchat-live-reconnect",subscriptions,rejectedSubscription,partialId:beforeReload.id,chars:beforeReload.text.length,nativeCalls,posts,recoveries}));
+      finishObservedAnswer();
+    }else if(trajectoryMode&&!childMode){
       await wait(()=>finishObservedAnswer&&subscriptions>=1,20000);
       finishObservedAnswer();
     }
@@ -449,6 +490,14 @@ export async function smokeDurableFixture({electronApp,page,backendOrigin,worksp
     assert.ok(final.parts.some(p=>p.type==="data"&&p.value?.toolId==="read"&&p.value?.status==="completed"));
     await page.getByText(marker,{exact:false}).first().waitFor({timeout:20000});
     assert.equal(posts,1);assert.ok(subscriptions>=1,"Renderer did not reattach");
+    let recordedElapsed;
+    if(finalizationMode){
+      recordedElapsed=final.parts.find(p=>p.type==="data"&&p.value?.kind==="run_outcome")?.value.elapsedMs;
+      assert.ok(Number.isSafeInteger(recordedElapsed)&&recordedElapsed>=0);
+      await liveRow.locator('[data-durable-elapsed-ms="'+recordedElapsed+'"]').waitFor({timeout:20000});
+      assert.equal(await liveRow.locator("[data-durable-generation-id]").count(),0);
+      assert.equal(posts,1);assert.equal(recoveries,0);
+    }
     assert.equal((await api("/threads/"+other.id)).messages.length,0);
     const screenshot=path.join(artifactRoot,(childMode?"agt-086-child-":"agt-085-fixture-")+suffix+".png");
     if(childMode){
@@ -458,11 +507,17 @@ export async function smokeDurableFixture({electronApp,page,backendOrigin,worksp
       assert.ok(child&&child.status==="completed","Owned native Child did not complete");
       const read=anchors.find(a=>a.kind==="tool"&&a.toolId==="read"&&a.conversationId===child.conversationId);
       assert.ok(read&&read.parentTaskId===child.taskId&&read.status==="completed","Child read ownership mismatch");
+      // Host terminal persistence can precede the renderer's terminal frame.
+      // Wait for the actual completed disclosure before expanding it.
+      const completedHeader=page.locator('[data-uchat-message-id="'+final.id+'"] [data-uchat-turn-process]');
+      await completedHeader.waitFor({timeout:20000});
+      assert.equal(await completedHeader.getAttribute("aria-expanded"),"false");
+      await expandProcess(final.id);
       const group=page.locator("[data-durable-activity-group]").first();
       await group.waitFor();
       const childRow=page.locator('[data-durable-activity-id="'+child.id+'"]');
       await childRow.waitFor();
-      const button=childRow.locator("button").first();
+      const button=childRow.locator("button[aria-expanded]").first();
       if(await button.getAttribute("aria-expanded")==="false")await button.click();
       await childRow.locator('[data-durable-activity-id="'+read.id+'"]').waitFor();
       const visibleOrder=await page.locator("[data-durable-activity-id]").evaluateAll(nodes=>nodes.map(n=>n.getAttribute("data-durable-activity-id")));
@@ -470,7 +525,9 @@ export async function smokeDurableFixture({electronApp,page,backendOrigin,worksp
       assert.equal(await page.locator('[data-durable-outcome="answered"]').count(),1);
       await page.screenshot({path:screenshot});
       await button.click();
-      assert.equal(await childRow.locator('[data-durable-activity-id="'+read.id+'"]').count(),0);
+      assert.equal(await button.getAttribute("aria-expanded"),"false");
+      await childRow.locator('[data-durable-activity-id="'+read.id+'"]').waitFor({state:"hidden"});
+      assert.equal(await childRow.locator('[data-durable-activity-id="'+read.id+'"]').count(),1);
       await button.click();
       // Narrow the actual renderer viewport. The activity itself may not
       // introduce a horizontal scrollbar, regardless of long tool names.
@@ -514,10 +571,18 @@ export async function smokeDurableFixture({electronApp,page,backendOrigin,worksp
     await page.reload();await select((await detail()).title);
     await page.getByText(marker,{exact:false}).first().waitFor({timeout:20000});
     assert.deepEqual((await latest()).parts,final.parts);
+    if(finalizationMode){
+      await liveRow.locator('[data-durable-elapsed-ms="'+recordedElapsed+'"]').waitFor({timeout:20000});
+      console.log(JSON.stringify({phase:"uchat-elapsed-history",recordedElapsed,posts,subscriptions,recoveries}));
+    }
     if(childMode){
       const child=final.parts.find(p=>p.type==="data"&&p.value?.kind==="child").value;
+      const header=page.locator('[data-uchat-message-id="'+final.id+'"] [data-uchat-turn-process]');
+      await header.waitFor();
+      assert.equal(await header.getAttribute("aria-expanded"),"false");
+      await expandProcess(final.id);
       await page.locator('[data-durable-activity-id="'+child.id+'"]').waitFor();
-      assert.equal(await page.locator('[data-durable-activity-id="'+child.id+'"] button').first().getAttribute("aria-expanded"),"false");
+      assert.equal(await page.locator('[data-durable-activity-id="'+child.id+'"] button[aria-expanded]').first().getAttribute("aria-expanded"),"false");
     }
     if(navigationMode){
       const callsBefore=nativeCalls,postsBefore=posts;

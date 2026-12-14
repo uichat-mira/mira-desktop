@@ -145,3 +145,12 @@ test("turn process separates only the exact native answer suffix, including ever
   assert.equal(projectActivity([first,data(parent),answer,data({...outcome,status:"blocked"})]).turnProcess,undefined);
   assert.equal(projectActivity([first,data({...parent,status:"failed"}),answer,data(outcome)]).turnProcess!.collapsible,false);
 });
+
+test("native elapsed time is displayed only when recorded, including subsecond runs",()=>{
+  const {rerender}=render(<UChatDurableOutcome item={outcome}/>);
+  expect(screen.getByText("Task completed")).toBeVisible();
+  rerender(<UChatDurableOutcome item={{...outcome,elapsedMs:38400}}/>);
+  expect(screen.getByText("Task completed, 38 seconds elapsed")).toHaveAttribute("data-durable-elapsed-ms","38400");
+  rerender(<UChatDurableOutcome item={{...outcome,elapsedMs:321}}/>);
+  expect(screen.getByText("Task completed, less than 1 second elapsed")).toBeVisible();
+});

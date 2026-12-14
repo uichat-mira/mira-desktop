@@ -144,12 +144,20 @@ export function UChatDurableActivity({ items, owners, focus, action }: { items: 
   );
 }
 
+export function UChatDurableOutcomeLabel({ item }: { item: RunOutcome }) {
+  const { t } = useTranslation();
+  const status=t(labelKey + (item.reason === "output_limit" ? "outcome.output_limit" : "outcome." + item.status));
+  const duration=item.elapsedMs===undefined ? undefined : item.elapsedMs<1000
+    ? t(labelKey+"elapsedUnderSecond") : t(labelKey+"elapsedSeconds",{count:Math.round(item.elapsedMs/1000)});
+  return <span data-durable-elapsed-ms={item.elapsedMs}>{duration===undefined?status:t(labelKey+"outcomeWithElapsed",{status,duration})}</span>;
+}
+
 export function UChatDurableOutcome({ item }: { item: RunOutcome }) {
   const { t } = useTranslation();
   return (
     <div data-durable-outcome={item.status} className="my-2 flex min-w-0 flex-wrap items-center gap-2 text-xs text-text-secondary">
       <StatusIcon status={item.status} />
-      <span>{t(labelKey + (item.reason === "output_limit" ? "outcome.output_limit" : "outcome." + item.status))}</span>
+      <UChatDurableOutcomeLabel item={item} />
       {item.effectsUncertain && <span className="break-words text-warning-text">{t(labelKey + "effectsUncertain")}</span>}
     </div>
   );

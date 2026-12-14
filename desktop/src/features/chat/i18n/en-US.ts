@@ -246,6 +246,10 @@ const chatPending = {
         inputPlaceholder: "Type a question and press Enter...",
       },
       durableActivity: {
+        elapsedUnderSecond: "less than 1 second",
+        elapsedSeconds_one: "{{count}} second",
+        elapsedSeconds_other: "{{count}} seconds",
+        outcomeWithElapsed: "{{status}}, {{duration}} elapsed",
         generation: { generating: "Model generating…", retrying: "Waiting to retry…", deferred: "Waiting for the model…" },
         "title": "Activity · {{count}}",
         "child": "Collaborator {{number}}",

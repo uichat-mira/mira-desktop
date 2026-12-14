@@ -663,6 +663,13 @@ test("native safe event transport reduces to ordered message parts and survives 
       view=reducePublicFrame(view,parsed!);
     }
     expect(view.connection).toBe("terminal");
+    const native=await f.handle.trajectorySource.harness.commit(tx=>tx.scanTasks({conversationId:f.handle.conversationId,order:"ascending"},128),f.handle.trajectorySource.context);
+    expect(native.next).toBeUndefined();
+    const rootGenerations=native.items.filter(t=>t.kind==="pi.generation"&&!t.owner&&!t.background);
+    expect(rootGenerations.length).toBeGreaterThan(0);
+    expect(rootGenerations.every(t=>t.startedAt!==undefined&&t.endedAt!==undefined)).toBe(true);
+    const exactElapsed=Math.max(...rootGenerations.map(t=>t.endedAt!))-Math.min(...rootGenerations.map(t=>t.startedAt!));
+    expect(view.items.at(-1)).toMatchObject({kind:"run_outcome",elapsedMs:exactElapsed});
     const parts=publicMessageParts(view,true);
     expect(parts.filter(p=>p.type==="text").map(p=>p.text)).toEqual(["Checking the note. ","Finished. "+marker]);
     const first=parts.findIndex(p=>p.type==="text");
@@ -1461,3 +1468,16 @@ test("G09-C Main exhaustion preserves committed workspace links, no report-phase
     }
   }
 },20000);
+
+test("elapsed duration uses only terminal root generations and omits missing or inconsistent timestamps",()=>{
+  const projector=createPublicProjection(1 as ConversationId,"duration-run");
+  const generation=(id:number,conversationId:number,startedAt?:number,endedAt?:number)=>({type:"task",value:{
+    id,conversationId,kind:"pi.generation",background:false,state:{status:"terminal"},startedAt,endedAt
+  }});
+  projector.advance({seq:1,changes:[generation(1,1,1000,2000),generation(2,1,5000,39000),generation(3,2,0,90000)]} as unknown as CommitPublication);
+  expect(projector.elapsedMs()).toBe(38000);
+  projector.advance({seq:2,changes:[generation(4,1,40000)]} as unknown as CommitPublication);
+  expect(projector.elapsedMs()).toBeUndefined();
+  projector.advance({seq:3,changes:[generation(4,1,40000,39999)]} as unknown as CommitPublication);
+  expect(projector.elapsedMs()).toBeUndefined();
+});
