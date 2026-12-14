@@ -56,6 +56,7 @@ export async function smokeDurableFixture({electronApp,page,backendOrigin,worksp
             if(index===scaleCycles)scaleRun.finalSentAt=performance.now();
           };
           if(index===0)scaleRun.release=finish;
+          else if(scaleRun.holdAt.includes(index))scaleRun.hold={index,release:finish};
           else setTimeout(finish,60);
           return;
         }
@@ -189,7 +190,8 @@ export async function smokeDurableFixture({electronApp,page,backendOrigin,worksp
         page.on("request",onRequest);page.on("requestfinished",onFinished);
         try{
           const before=await sample(),samples=[before],postsBefore=posts;
-          scaleRun={calls:0,release:null,modelArrivals:[],finalSentAt:null};
+          scaleRun={calls:0,release:null,modelArrivals:[],finalSentAt:null,
+            holdAt:observed&&process.argv.includes("--trajectory-scroll-anchor")?[12,18,23]:[],hold:null};
           await page.locator("textarea").last().fill("Read "+filename+" repeatedly for the isolated scale fixture.");
           await page.getByRole("button",{name:/^(Send|发送)$/}).click();
           await wait(()=>scaleRun.release,30000);
@@ -203,6 +205,43 @@ export async function smokeDurableFixture({electronApp,page,backendOrigin,worksp
           }
           const started=performance.now();
           scaleRun.release();
+          if(scaleRun.holdAt.length){
+            const scroll=surface.locator("[data-trajectory-scroll]");
+            const metrics=()=>scroll.evaluate(el=>{
+              const bounds=el.getBoundingClientRect();
+              const visible=[...el.querySelectorAll("[data-trajectory-row]")].find(row=>row.getBoundingClientRect().bottom>bounds.top+1);
+              return {top:el.scrollTop,bottom:el.scrollHeight-el.clientHeight-el.scrollTop,
+                row:visible?.getAttribute("data-trajectory-row"),offset:visible?.getBoundingClientRect().top-bounds.top};
+            });
+            const waitTail=()=>page.waitForFunction(()=>{
+              const el=document.querySelector("[data-trajectory-scroll]");
+              return el&&el.scrollHeight-el.clientHeight-el.scrollTop<=4;
+            },undefined,{timeout:20000});
+            await wait(()=>scaleRun.hold?.index===12,30000);
+            await page.waitForFunction(()=>Number(document.querySelector("[data-trajectory-loaded-count]")?.getAttribute("data-trajectory-loaded-count"))>40,undefined,{timeout:20000});
+            await waitTail();
+            const following=await metrics();
+            await scroll.evaluate(el=>{el.scrollTop=120;});
+            await page.waitForFunction(()=>Math.abs(document.querySelector("[data-trajectory-scroll]")?.scrollTop-120)<=2);
+            await page.waitForTimeout(100);
+            const anchor=await metrics();
+            assert.ok(anchor.bottom>100&&anchor.row,"Reader must be detached from tail");
+            scaleRun.hold.release();
+            await wait(()=>scaleRun.hold?.index===18,30000);
+            await page.waitForTimeout(700);
+            const reading=await metrics();
+            assert.equal(reading.row,anchor.row,"New commits must not move the reading row");
+            assert.ok(Math.abs(reading.offset-anchor.offset)<=2,"Reading anchor must remain at the same pixel offset");
+            await scroll.evaluate(el=>{el.scrollTop=el.scrollHeight;});
+            await waitTail();
+            scaleRun.hold.release();
+            await wait(()=>scaleRun.hold?.index===23,30000);
+            await page.waitForTimeout(700);
+            await waitTail();
+            const resumed=await metrics();
+            console.log(JSON.stringify({phase:"trajectory-live-scroll-anchor",following,anchor,reading,resumed}));
+            scaleRun.hold.release();
+          }
           const final=await wait(async()=>{
             samples.push(await sample());
             const m=await tail();
@@ -218,20 +257,27 @@ export async function smokeDurableFixture({electronApp,page,backendOrigin,worksp
           assert.equal(scaleRun.calls,scaleCycles+1);assert.equal(posts-postsBefore,1);
           await Promise.all(pending);
           const executionTraffic={...meter};
-          let paginationMs=null,detailMs=null,screenshot=null;
+          let scrollLoadMs=null,detailMs=null,screenshot=null;
           if(observed){
             const pageRows=surface.locator("[data-trajectory-row]");
             await surface.getByText(/^(历史|History) ·/).waitFor({timeout:20000});
-            const next=surface.getByRole("button",{name:/^(下一页|Next)$/});
-            const previous=surface.getByRole("button",{name:/^(上一页|Previous)$/});
-            const first=await pageRows.first().getAttribute("data-trajectory-row");
+            const scroll=surface.locator("[data-trajectory-scroll]");
+            await scroll.waitFor();
+            assert.equal(await surface.getByRole("button",{name:/^(上一页|Previous|下一页|Next)$/}).count(),0);
+            const loaded=()=>surface.locator("[data-trajectory-loaded-count]").evaluate(el=>Number(el.getAttribute("data-trajectory-loaded-count")));
             const pageStart=performance.now();
-            await next.click();
-            await page.waitForFunction(first=>document.querySelector("[data-trajectory-row]")?.getAttribute("data-trajectory-row")!==first&&!!document.querySelector("[data-trajectory-row]"),first);
-            paginationMs=performance.now()-pageStart;
-            assert.ok(await pageRows.count()<=40);
-            await previous.click();
+            // Drive actual scroll events instead of the retired page controls.
+            const countBefore=await loaded();
+            await scroll.evaluate(el=>{el.scrollTop=el.scrollHeight;});
+            await page.waitForFunction(()=>Number(document.querySelector("[data-trajectory-loaded-count]")?.getAttribute("data-trajectory-loaded-count"))>40,undefined,{timeout:20000});
+            scrollLoadMs=performance.now()-pageStart;
+            const loadedAfter=await loaded();
+            assert.ok(loadedAfter>=countBefore);
+            assert.ok(await pageRows.count()<loadedAfter,"Virtualized DOM must be smaller than the loaded trace");
+            await scroll.evaluate(el=>{el.scrollTop=0;});
+            await page.waitForFunction(()=>document.querySelector("[data-trajectory-scroll]")?.scrollTop===0);
             await pageRows.first().waitFor();
+            console.log(JSON.stringify({phase:"trajectory-continuous-scroll",loadedAfter,rendered:await pageRows.count(),scrollLoadMs}));
             const read=surface.locator("[data-trajectory-row^='tool:']").filter({hasText:"read"}).first();
             await read.waitFor();await read.click();
             const detailStart=performance.now();
@@ -253,7 +299,7 @@ export async function smokeDurableFixture({electronApp,page,backendOrigin,worksp
           const after=await sample();
           assert.equal(after.rows,0);
           await Promise.all(pending);
-          reports.push({observed,executionMs,providerSpanMs,modelIntervals,jsonRequestMs,firstScreenMs,paginationMs,detailMs,executionTraffic,totalTraffic:{...meter},
+          reports.push({observed,executionMs,providerSpanMs,modelIntervals,jsonRequestMs,firstScreenMs,scrollLoadMs,detailMs,executionTraffic,totalTraffic:{...meter},
             modelCalls:scaleRun.calls,readCalls:anchors.length,fixtureBytes:Buffer.byteLength(scaleFile),
             before,peak:{dom:Math.max(...samples.map(s=>s.dom)),rows:Math.max(...samples.map(s=>s.rows)),heap:samples.every(s=>s.heap!==null)?Math.max(...samples.map(s=>s.heap)):null},after,screenshot});
         }finally{page.off("request",onRequest);page.off("requestfinished",onFinished);}
@@ -405,7 +451,7 @@ export async function smokeDurableFixture({electronApp,page,backendOrigin,worksp
       await expandProcess(messageId);
       const anchor=page.locator('[data-uchat-message-id="'+messageId+'"] [data-durable-activity-id="'+activityId+'"]');
       await anchor.getByRole("button",{name:/^(查看执行轨迹|Inspect in trajectory)$/}).first().click();
-      await surface.locator('[data-trajectory-row="'+activityId+'"][aria-pressed="true"]').waitFor({state:"attached",timeout:20000});
+      await surface.locator('[data-trajectory-detail-row="'+activityId+'"]').waitFor({state:"visible",timeout:20000});
       await surface.locator("pre").filter({hasText:marker}).waitFor({timeout:20000});
     };
     const locateActivity=async(messageId,activityId)=>{

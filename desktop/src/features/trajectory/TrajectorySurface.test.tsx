@@ -1,4 +1,5 @@
 // @vitest-environment jsdom
+import { VirtuosoMockContext } from "react-virtuoso";
 import { act, fireEvent, render, renderHook, screen, waitFor, cleanup } from "@testing-library/react";
 import { beforeAll, afterEach, expect, test, vi } from "vitest";
 import i18n from "@/shared/i18n";
@@ -36,7 +37,7 @@ function fixture() {
     arguments: { state: "available", preview: '{"password":"SYNTHETIC_' + binding.threadId + '"}' },
     result: { state: "available", preview: "<script>inert_" + binding.threadId + "</script>", truncated: true },
   }));
-  render(<WorkbenchRuntimeProvider runtime={runtime}><WorkbenchSurfaceHost primary={<div>Chat</div>}/></WorkbenchRuntimeProvider>);
+  render(<VirtuosoMockContext.Provider value={{viewportHeight:400,itemHeight:37}}><WorkbenchRuntimeProvider runtime={runtime}><WorkbenchSurfaceHost primary={<div>Chat</div>}/></WorkbenchRuntimeProvider></VirtuosoMockContext.Provider>);
   const open = () => runtime.openSurface(TRAJECTORY_ID, { instanceId: runtime.getSurfaceDefinition(TRAJECTORY_ID)?.entry?.instanceId });
   return { runtime, open };
 }
@@ -86,8 +87,7 @@ test("native cursor can advance through an empty filtered page and navigate Chil
     return { ...page(binding), rows: [{ id: "child:8", order: 8, conversationId: 8, parentConversationId: 1, parentTaskId: 6, kind: "child", status: "completed" }] };
   });
   act(() => { open(); });
-  await screen.findByText("No visible events on this page.");
-  fireEvent.click(screen.getByRole("button", { name: "Next", exact: true }));
+  expect(screen.queryByRole("button", { name: "Next", exact: true })).toBeNull();
   const child = await screen.findByRole("button", { name: /Child #8/ });
   fireEvent.click(child);
   fireEvent.click(screen.getByRole("button", { name: "Open Child trajectory" }));

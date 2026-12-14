@@ -1,11 +1,13 @@
 import { useEffect, useRef, useState } from "react";
+import { Virtuoso } from "react-virtuoso";
+import { useTrajectoryPages } from "./useTrajectoryPages";
 import { ArrowLeft, ChevronRight, MessageSquareText, RefreshCw, X } from "lucide-react";
 import { useTranslation } from "react-i18next";
 import { Button } from "@/shared/ui/Button";
 import Badge, { type BadgeVariant } from "@/shared/ui/Badge";
 import Select from "@/shared/ui/Select";
 import type { TrajectoryBinding, TrajectoryRow, TrajectoryContent } from "@ui-chat-mira/core/trajectory";
-import { listRuns, readPage, readDetail } from "./api";
+import { listRuns, readDetail } from "./api";
 import { useRead, useTrajectoryObservation } from "./useTrajectory";
 import { useTrajectoryNavigation } from "./navigation";
 import { matchesTarget, type TrajectoryTarget } from "./identity";
@@ -16,9 +18,6 @@ type RunBinding = TrajectoryBinding & {status:string};
 const key = "app.workbench.trajectory.";
 const kindVariant: Record<TrajectoryRow["kind"], BadgeVariant> = {
   model: "primary", generation: "primary", tool: "warning", receipt: "neutral", child: "success",
-};
-const markerClass: Record<TrajectoryRow["kind"], string> = {
-  model: "bg-primary", generation: "bg-primary/40", tool: "bg-warning", receipt: "bg-text-tertiary", child: "bg-success",
 };
 const failed = (row: TrajectoryRow) => ["failed", "error", "uncertain", "aborted"].includes(row.status);
 const label = (row: TrajectoryRow) => row.nativeTool ?? row.toolId ?? row.model ?? row.textPreview ?? "#" + row.order;
@@ -62,7 +61,7 @@ function RowDetail({ run, conversationId, row, revision, onClose, onChild, initi
     ["duration", row.taskWallMs === undefined ? undefined : t(key + "seconds", { value: (row.taskWallMs / 1000).toFixed(2) })],
     ["diagnostics", row.diagnosticCodes?.join(", ") || undefined],
   ];
-  return <div className="trajectory-detail flex min-h-0 min-w-0 flex-col overflow-hidden">
+  return <div data-trajectory-detail-row={row.id} className="trajectory-detail flex min-h-0 min-w-0 flex-col overflow-hidden">
     <header className="flex items-center gap-2 border-b border-border px-3 py-1.5">
       <Badge variant={kindVariant[row.kind]}>{t(key + "kinds." + row.kind)}</Badge>
       <span className="min-w-0 flex-1 truncate text-xs font-medium">{label(row)}</span>
@@ -102,54 +101,84 @@ function RunView({ run, refresh, target }: { run: RunBinding; refresh: number; t
   const observation = useTrajectoryObservation(run, attempt + refresh);
   const [conversations, setConversations] = useState([target?.conversationId??1]);
   const conversationId = conversations.at(-1)!;
-  const [offsets, setOffsets] = useState<(number | undefined)[]>([target?target.order-1:undefined]);
-  const after = offsets.at(-1);
   const [selected, setSelected] = useState<string|undefined>(target?.rowId);
-  const selectedRowRef=useRef<HTMLButtonElement|null>(null);
-  const [retry, setRetry] = useState(0);
-  const revision = observation.revision + retry;
-  const { data, loading, failed: error } = useRead(conversationId + ":" + after, revision, signal => readPage(run, conversationId, after, signal), observation.ready);
-  const rows = data?.rows ?? [];
-  const row = rows.find(item => item.id === selected && (item.id!==target?.rowId||matchesTarget(item,target)));
-  const located=row?.id;
-  useEffect(()=>{
-    if(located)selectedRowRef.current?.scrollIntoView?.({block:"nearest"});
-  },[located,conversationId,after]);
-  const missedTarget=!!target&&selected===target.rowId&&!!data&&!row&&!loading;
-  const goTo = (next: number[]) => { setConversations(next); setOffsets([undefined]); setSelected(undefined); };
+  const goTo = (next: number[]) => { setConversations(next); setSelected(undefined); };
+  const currentTarget = conversations.length === 1 && conversationId === target?.conversationId ? target : undefined;
+  return <ConversationView key={conversationId} run={run} conversationId={conversationId}
+    conversations={conversations} goTo={goTo} selected={selected} setSelected={setSelected}
+    target={currentTarget} observation={observation} retryObservation={() => setAttempt(n => n + 1)}/>;
+}
+
+function ConversationView({ run, conversationId, conversations, goTo, selected, setSelected, target, observation, retryObservation }: {
+  run: RunBinding; conversationId: number; conversations: number[]; goTo: (next: number[]) => void;
+  selected?: string; setSelected: (id?: string) => void; target?: TrajectoryTarget;
+  observation: ReturnType<typeof useTrajectoryObservation>; retryObservation: () => void;
+}) {
+  const { t } = useTranslation();
+  const active = ["queued", "running", "waiting_approval", "waiting_user"].includes(run.status);
+  const pages = useTrajectoryPages(run, conversationId, target ? target.order - 1 : undefined, observation.ready, observation.revision, active);
+  const { rows, page: data, loading, failed: error } = pages;
+  const row = rows.find(item => item.id === selected && (item.id !== target?.rowId || matchesTarget(item, target)));
+  const scroller = useRef<HTMLElement | null>(null);
+  const browsedFromTarget = useRef(false);
+  const listVisible = () => !row || !!scroller.current?.clientHeight;
+  const [atTop, setAtTop] = useState(true);
+  const [atBottom, setAtBottom] = useState(false);
+  useEffect(() => {
+    if ((!selected || browsedFromTarget.current) && listVisible() && !loading && !error && atTop && pages.hasEarlier && data) pages.earlier();
+  }, [selected, loading, error, atTop, pages.hasEarlier, data]);
+  useEffect(() => {
+    if (listVisible() && !loading && !error && atBottom && data?.nextAfter !== undefined) pages.next();
+  }, [selected, loading, error, atBottom, data?.nextAfter]);
+  const missedTarget = !!target && selected === target.rowId && !!data && !row && !loading;
+  const revision = observation.revision;
   return <>
     <div className="flex shrink-0 items-center gap-2 border-b border-border px-3 py-2 text-xs text-text-secondary">
       {conversations.length > 1 && <Button variant="ghost" size="xs" onClick={() => goTo(conversations.slice(0, -1))}><ArrowLeft className="h-3 w-3"/>{t(key + "back")}</Button>}
       {conversations.length===1&&conversationId!==1&&<Button variant="ghost" size="xs" onClick={()=>goTo([1])}><ArrowLeft className="h-3 w-3"/>Main</Button>}
       <span className="flex-1 truncate">{conversationId === 1 ? "Main" : "Child #" + conversationId}</span>
       {data && <span>{data.source === "live" ? t(key + "live") : t(key + "history")} · {data.reportedUsageTokens === null ? t(key + "unknown") : data.reportedUsageTokens.toLocaleString()} tok</span>}
-      <Button variant="ghost" size="xs" aria-label={t(key + "refresh")} onClick={() => { setAttempt(n => n + 1); setRetry(n => n + 1); }}><RefreshCw className="h-3.5 w-3.5"/></Button>
+      <Button variant="ghost" size="xs" aria-label={t(key + "refresh")} onClick={retryObservation}><RefreshCw className="h-3.5 w-3.5"/></Button>
     </div>
     {observation.disconnected && <div role="status" className="border-b border-border px-3 py-1.5 text-xs text-text-secondary">{t(key + "disconnected")}</div>}
     <div className="trajectory-layout min-h-0 flex-1" data-selected={!!row}>
       <div className="trajectory-list flex min-h-0 min-w-0 flex-col overflow-hidden">
-        <div className="shrink-0 border-b border-border px-3 py-2">
-          <div className="flex items-center justify-between gap-2 text-[11px] text-text-tertiary"><span>{t(key + "loadedPage")}</span><span>{rows.length}</span></div>
-          <div className="mt-1.5 flex flex-wrap items-center gap-1" aria-hidden="true">
-            {rows.map(item => <span key={item.id} className={"h-2 w-1.5 rounded-[1px] " + (failed(item) ? "bg-danger" : markerClass[item.kind])}/>)}
-          </div>
+        <div className="flex shrink-0 items-center justify-between gap-2 border-b border-border px-3 py-2 text-[11px] text-text-tertiary">
+          <span>{t(key + "loadedEvents")}</span>
+          <span className="flex items-center gap-2">{data && loading && <span role="status">{t(key + "loading")}</span>}<span data-trajectory-loaded-count={rows.length}>{rows.length}</span></span>
         </div>
-        <div className="min-h-0 flex-1 overflow-auto">
-          <Status loading={!observation.ready || (loading && !data)} error={error} retry={() => { setAttempt(n => n + 1); setRetry(n => n + 1); }}/>
-          {missedTarget && <p role="status" className="p-4 text-xs text-text-secondary">{t(key+"targetUnavailable")}</p>}
-          {data && !rows.length && <p className="p-4 text-center text-xs text-text-tertiary">{t(key + "emptyPage")}</p>}
-          {rows.map(item => <button key={item.id} ref={selected===item.id?selectedRowRef:undefined} type="button" data-trajectory-row={item.id} aria-pressed={selected === item.id} onClick={() => setSelected(item.id)}
+        <Status loading={!data && (!observation.ready || loading)} error={error} retry={retryObservation}/>
+        {missedTarget && <p role="status" className="p-4 text-xs text-text-secondary">{t(key+"targetUnavailable")}</p>}
+        {data && !rows.length && !loading && <p className="p-4 text-center text-xs text-text-tertiary">{t(key + "emptyEvents")}</p>}
+        {rows.length > 0 && <Virtuoso data={rows} firstItemIndex={pages.firstItemIndex}
+          style={{ flex: 1, minHeight: 0 }} data-trajectory-scroll
+          computeItemKey={(_index, item) => item.id}
+          defaultItemHeight={37}
+          increaseViewportBy={120}
+          initialTopMostItemIndex={active && !target && rows.length > 1 ? { index: "LAST", align: "end" } : 0}
+          followOutput={active && !selected ? "auto" : false}
+          scrollerRef={node => { scroller.current = node instanceof HTMLElement ? node : null; }}
+          atTopStateChange={top => {
+            if (!top && listVisible()) browsedFromTarget.current = true;
+            setAtTop(top);
+          }}
+          atBottomStateChange={setAtBottom}
+          onWheel={event => {
+            if (event.deltaY < 0 && atTop && pages.hasEarlier && !error && listVisible()) pages.earlier();
+          }}
+          onKeyDown={event => {
+            if (["ArrowUp", "PageUp", "Home"].includes(event.key) && atTop && pages.hasEarlier && !error && listVisible()) pages.earlier();
+          }}
+          startReached={() => {
+            if ((!selected || browsedFromTarget.current) && listVisible() && !error && pages.hasEarlier) pages.earlier();
+          }}
+          endReached={() => { if (listVisible() && !error && data?.nextAfter !== undefined) pages.next(); }}
+          itemContent={(_index, item) => <button type="button" data-trajectory-row={item.id} aria-pressed={selected === item.id} onClick={() => setSelected(item.id)}
             className={"flex w-full min-w-0 items-center gap-2 border-b border-border/60 px-3 py-2 text-left text-xs hover:bg-surface-secondary focus-visible:outline-primary " + (selected === item.id ? "bg-primary/10" : "")}>
             <Badge variant={failed(item) ? "danger" : kindVariant[item.kind]}>{t(key + "kinds." + item.kind)}</Badge>
             <span className="min-w-0 flex-1 truncate"><span className="font-mono">{label(item)}</span>{item.model && item.textPreview && <span className="ml-2 text-text-secondary">{item.textPreview}</span>}</span>
             <span className={"shrink-0 text-[11px] " + (failed(item) ? "text-danger-text" : "text-text-tertiary")}>{t(key + "statuses." + item.status, { defaultValue: item.status })}</span>
-          </button>)}
-        </div>
-        <div className="flex shrink-0 items-center justify-between border-t border-border px-2 py-1">
-          <Button size="xs" variant="ghost" disabled={offsets.length === 1 && offsets[0]===undefined} onClick={() => { setOffsets(previous => previous.length===1?[undefined]:previous.slice(0, -1)); setSelected(undefined); }}>{t(key + (offsets.length===1&&offsets[0]!==undefined?"beginning":"previous"))}</Button>
-          <span className="text-xs text-text-tertiary">{offsets[0]===undefined?offsets.length:t(key+"locatedPage")}</span>
-          <Button size="xs" variant="ghost" disabled={data?.nextAfter === undefined || loading} onClick={() => { if (data?.nextAfter !== undefined) setOffsets(previous => [...previous, data.nextAfter]); setSelected(undefined); }}>{t(key + "next")}</Button>
-        </div>
+          </button>}/>}
       </div>
       {row && <RowDetail key={conversationId + ":" + row.id} run={run} conversationId={conversationId} row={row} revision={revision}
         onClose={() => setSelected(undefined)} onChild={id => goTo([...conversations, id])} initialContent={row.id===target?.rowId}/>}
