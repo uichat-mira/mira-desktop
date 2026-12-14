@@ -394,7 +394,15 @@ export async function smokeDurableFixture({electronApp,page,backendOrigin,worksp
       await page.locator("[data-trajectory-surface]").waitFor();
     };
     const surface=page.locator("[data-trajectory-surface]");
+    const expandProcess=async messageId=>{
+      const header=page.locator('[data-uchat-message-id="'+messageId+'"] [data-uchat-turn-process]');
+      if(await header.count()&&await header.getAttribute("aria-expanded")==="false"){
+        await header.click();
+        assert.equal(await header.getAttribute("aria-expanded"),"true");
+      }
+    };
     const inspectActivity=async(messageId,activityId)=>{
+      await expandProcess(messageId);
       const anchor=page.locator('[data-uchat-message-id="'+messageId+'"] [data-durable-activity-id="'+activityId+'"]');
       await anchor.getByRole("button",{name:/^(查看执行轨迹|Inspect in trajectory)$/}).first().click();
       await surface.locator('[data-trajectory-row="'+activityId+'"][aria-pressed="true"]').waitFor({state:"attached",timeout:20000});
@@ -499,11 +507,17 @@ export async function smokeDurableFixture({electronApp,page,backendOrigin,worksp
       assert.ok(child&&child.status==="completed","Owned native Child did not complete");
       const read=anchors.find(a=>a.kind==="tool"&&a.toolId==="read"&&a.conversationId===child.conversationId);
       assert.ok(read&&read.parentTaskId===child.taskId&&read.status==="completed","Child read ownership mismatch");
+      // Host terminal persistence can precede the renderer's terminal frame.
+      // Wait for the actual completed disclosure before expanding it.
+      const completedHeader=page.locator('[data-uchat-message-id="'+final.id+'"] [data-uchat-turn-process]');
+      await completedHeader.waitFor({timeout:20000});
+      assert.equal(await completedHeader.getAttribute("aria-expanded"),"false");
+      await expandProcess(final.id);
       const group=page.locator("[data-durable-activity-group]").first();
       await group.waitFor();
       const childRow=page.locator('[data-durable-activity-id="'+child.id+'"]');
       await childRow.waitFor();
-      const button=childRow.locator("button").first();
+      const button=childRow.locator("button[aria-expanded]").first();
       if(await button.getAttribute("aria-expanded")==="false")await button.click();
       await childRow.locator('[data-durable-activity-id="'+read.id+'"]').waitFor();
       const visibleOrder=await page.locator("[data-durable-activity-id]").evaluateAll(nodes=>nodes.map(n=>n.getAttribute("data-durable-activity-id")));
@@ -511,7 +525,9 @@ export async function smokeDurableFixture({electronApp,page,backendOrigin,worksp
       assert.equal(await page.locator('[data-durable-outcome="answered"]').count(),1);
       await page.screenshot({path:screenshot});
       await button.click();
-      assert.equal(await childRow.locator('[data-durable-activity-id="'+read.id+'"]').count(),0);
+      assert.equal(await button.getAttribute("aria-expanded"),"false");
+      await childRow.locator('[data-durable-activity-id="'+read.id+'"]').waitFor({state:"hidden"});
+      assert.equal(await childRow.locator('[data-durable-activity-id="'+read.id+'"]').count(),1);
       await button.click();
       // Narrow the actual renderer viewport. The activity itself may not
       // introduce a horizontal scrollbar, regardless of long tool names.
@@ -561,8 +577,12 @@ export async function smokeDurableFixture({electronApp,page,backendOrigin,worksp
     }
     if(childMode){
       const child=final.parts.find(p=>p.type==="data"&&p.value?.kind==="child").value;
+      const header=page.locator('[data-uchat-message-id="'+final.id+'"] [data-uchat-turn-process]');
+      await header.waitFor();
+      assert.equal(await header.getAttribute("aria-expanded"),"false");
+      await expandProcess(final.id);
       await page.locator('[data-durable-activity-id="'+child.id+'"]').waitFor();
-      assert.equal(await page.locator('[data-durable-activity-id="'+child.id+'"] button').first().getAttribute("aria-expanded"),"false");
+      assert.equal(await page.locator('[data-durable-activity-id="'+child.id+'"] button[aria-expanded]').first().getAttribute("aria-expanded"),"false");
     }
     if(navigationMode){
       const callsBefore=nativeCalls,postsBefore=posts;
