@@ -246,6 +246,7 @@ const chatPending = {
         inputPlaceholder: "Type a question and press Enter...",
       },
       durableActivity: {
+        generation: { generating: "Model generating…", retrying: "Waiting to retry…", deferred: "Waiting for the model…" },
         "title": "Activity · {{count}}",
         "child": "Collaborator {{number}}",
         "effectsUncertain": "Some effects are unconfirmed",

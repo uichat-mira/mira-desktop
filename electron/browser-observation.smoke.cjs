@@ -2,7 +2,7 @@
 const assert = require("node:assert/strict");
 const path = require("node:path");
 const { spawn } = require("node:child_process");
-const { app, BrowserWindow, WebContentsView, session, ipcMain } = require("electron");
+const { app, BrowserWindow, WebContentsView, View, session, ipcMain } = require("electron");
 const { createDesktopBrowserHost } = require("./browser-host.cjs");
 const { attachBrowserObservationIpc } = require("./browser-observation-ipc.cjs");
 const { MIRA_BROWSER_SMOKE_USER_DATA: userData, MIRA_BROWSER_SMOKE_URL: url, MIRA_BROWSER_SMOKE_NODE_PATH: node } = process.env;
@@ -12,7 +12,7 @@ app.commandLine.appendSwitch("disable-gpu");
 async function run() {
   const server = path.join(__dirname,"..","server");
   const win = new BrowserWindow({show:false,width:900,height:700,webPreferences:{sandbox:false,contextIsolation:true,nodeIntegration:false,preload:path.join(__dirname,"preload.cjs")}});
-  const host = createDesktopBrowserHost({WebContentsView,session});
+  const host = createDesktopBrowserHost({WebContentsView, View,session});
   const vision=process.env.MIRA_BROWSER_SMOKE_PHASE==="durable-vision";
   const durable=vision||process.env.MIRA_BROWSER_SMOKE_PHASE==="durable";
   const child = spawn(node,[path.join(server,"node_modules","tsx","dist","cli.mjs"),durable?"src/test-support/chujie-durable.smoke.ts":"src/test-support/chujie-observation.smoke.ts"],{

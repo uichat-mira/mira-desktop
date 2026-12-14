@@ -302,10 +302,14 @@ export const providerProxyService = {
               return;
             }
           } else {
-            for await (const delta of filterThinkTagStream(service.streamChatText(
-              input.requestedProvider,
+            // Persisted direct chat shares the role's attachment resolution
+            // and model configuration, without collecting its entire answer.
+            for await (const delta of filterThinkTagStream(service.streamTextForRole(
+              "llm",
               input.messages,
               input.params,
+              undefined,
+              input.requestedProvider,
             ))) {
               if (!delta) {
                 continue;
@@ -510,14 +514,15 @@ export const providerProxyService = {
     return output.trim();
   },
 
-  async generateTextForRole(
+  async *streamTextForRole(
     roleType: ModelType,
     messages: NormalizedChatMessage[],
     params?: Record<string, unknown>,
     signal?: AbortSignal,
-  ): Promise<string> {
+    requestedProvider: ProxyProviderParam = "default",
+  ): AsyncGenerator<string> {
     signal?.throwIfAborted();
-    const baseResolved = resolveProviderForRole(roleType, "default");
+    const baseResolved = resolveProviderForRole(roleType, requestedProvider);
     const resolved: ProviderResolution = {
       ...baseResolved,
       params: {
@@ -539,11 +544,20 @@ export const providerProxyService = {
       roleType === "llm" ? await resolveMessagesForGenerate(messages) : messages;
 
     signal?.throwIfAborted();
+    yield* streamResolvedChat(resolved, providerMessages, signal);
+    signal?.throwIfAborted();
+  },
+
+  async generateTextForRole(
+    roleType: ModelType,
+    messages: NormalizedChatMessage[],
+    params?: Record<string, unknown>,
+    signal?: AbortSignal,
+  ): Promise<string> {
     let output = "";
-    for await (const delta of streamResolvedChat(resolved, providerMessages, signal)) {
+    for await (const delta of this.streamTextForRole(roleType, messages, params, signal)) {
       output += delta;
     }
-
     signal?.throwIfAborted();
     return output.trim();
   },

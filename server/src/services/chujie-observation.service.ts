@@ -143,7 +143,7 @@ export const resolveChujieReadiness = () => currentScope()
   ? { state: "ready" as const, reason: "Local Thread can use Chujie Browser." }
   : { state: "unavailable" as const, reason: "Native Chujie is only available in an authorized local Agent turn with a live Workbench or Browser tabs." };
 
-export async function observeChujie(context: ToolInvocationContext, mode: Mode, tabId?: string) {
+export async function observeChujie(context: ToolInvocationContext, mode: Mode, tabId?: string): Promise<Record<string, unknown>> {
   const scope = currentScope();
   if (!scope || scope.userId !== context.userId || scope.threadId !== context.threadId) {
     throw new Error("Native Chujie requires the authorized local Agent Thread");
@@ -151,7 +151,7 @@ export async function observeChujie(context: ToolInvocationContext, mode: Mode, 
   return request(scope, mode, tabId, context.signal);
 }
 
-export async function interactChujie(context:ToolInvocationContext,tabId:string,action:ChujieAction) {
+export async function interactChujie(context:ToolInvocationContext,tabId:string,action:ChujieAction): Promise<Record<string, unknown>> {
   const scope = currentScope();
   if (!scope || scope.userId !== context.userId || scope.threadId !== context.threadId) {
     throw new Error("Native Chujie requires the authorized local Agent Thread");

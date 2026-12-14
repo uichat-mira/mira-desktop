@@ -1,4 +1,4 @@
-const { app, BrowserWindow, WebContentsView, dialog, ipcMain, shell, clipboard, safeStorage, net, session } = require("electron");
+const { app, BrowserWindow, WebContentsView, View, dialog, ipcMain, shell, clipboard, safeStorage, net, session } = require("electron");
 const { getWindowShellOptions } = require("./window-shell.cjs");
 const path = require("path");
 const fs = require("fs");
@@ -826,7 +826,7 @@ app.whenReady().then(async () => {
   // local-account persistent profiles and opaque security leases. Renderer IPC receives no
   // partition name, WebContents object/id or arbitrary native channel access.
   desktopBrowserHost = createDesktopBrowserHost({
-    WebContentsView,
+    WebContentsView, View,
     session,
     getApplicationUrl: () =>
       mainWindow && !mainWindow.isDestroyed()

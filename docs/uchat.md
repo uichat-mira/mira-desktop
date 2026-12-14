@@ -134,6 +134,53 @@ UChat UI 只消费现有 canonical parts 的公开安全合同。Main 的每个�
 
 Mac 实机可通过 `pnpm smoke:electron:chat:mac --durable-fixture --durable-child` 重现实际 native Child/read、折叠、Thread 切换与运行中刷新；该模式使用 loopback 协议 fixture 而非真实模型。真实模型后端烟测独立验证原生事件；真实模型与 Electron 联合验证和维护者视觉验收仍需完成。单独的 renderer 回归覆盖审批可达、等待/恢复、失败/取消、顺序和无活动问答。
 
+### UChat 表达层专项 · R01（流式正文）
+
+维护者授权按四轮施工与一轮联合验收推进；本轮只处理正文渲染及其显示生命周期，保持 Pi 执行、审批、持久化、Trajectory 精确定位和触界合同不变。后续 R02 整轮过程边界、R03 折叠动效与滚动、R04 性能和联合整改、R05 联合验收。
+
+- 普通问答的活跃输出及 Durable 的临时 `partial:` 文本块使用 Streamdown streaming 模式；提交后的 `entry:` 文本与历史正文使用 static 模式。旧历史无原生块 ID 仍按普通消息状态渲染。直接传递 canonical 文本，不截取前缀，不保留动画积压。
+- Thread 切换允许 DOM 重挂载以维持隔离，已接收正文必须立即完整可见。历史 Markdown 解析成本另由 R04 验证，不保留所有线程的 DOM 作为修复。执行提示的正文可见性来自同一消息，移除旧全局可见性广播。
+- 本机 Streamdown 2.5.0 原生动画实验：两段文字首次挂载及重挂载时所有字符均为 150ms 动画；追加时尾部既有字符变为 0ms，新字符为 150ms。故本轮采用原生增量渲染，不直接开启词/字符动画；维护者真人体验后明确取消正文动效：直接表达模型增量，不为动画重新引入字符队列。R03 只处理过程区域折叠及滚动。
+- 参考 DSH AssistantNodeView、AssistantMarkdown 和 flow-motion 的稳定消息身份及分层表达原则；不移植 DSH 执行机制，不暴露内部推理。
+
+R01 回归证据（2026-12-12，Mac）：真实 Streamdown DOM 新增回归验证首批完整文字、运行中切回、原生提交、结束与独立消息可见性。旧实现红灯，修复后聊天/UChat/Trajectory/Markdown 45 文件 304 项通过，root pnpm check exit 0。旧字符播放测试随组件退役，行为覆盖由实际 Markdown 回归接替；视觉动效与真实 Electron 联合验收留后续轮次。日志 .test-artifact/uchat-presentation/r01-{before,regression,check}.log。
+
+### UChat 表达层专项 · R02（整轮表达与实时观察）
+
+- 终态以原生 `run_outcome.answerEntryId` 与精确的 `entry:<id>:<block>` 后缀识别最终答案；仅有明确答案且正常完成的过程可自动折叠。多块最终答案全部保留；失败、取消、不确定或缺少可信边界的历史保持可见，不猜测答案。
+- 过程和答案保留原有 keyed seat，收起不重挂载正文；Trajectory 反向定位以原始 activity/text ID 展开对应过程及嵌套活动。不移动审批控件、不改执行与授权。
+- R01 真人反馈发现成行/成段输出。SDK 实际默认 `progress.partialIntervalMs=100`、`persistWithinMs=1000`，旧 Chat 使用 `observeCommits()` 只能收到已落盘发布。改用原生 `observeDoc(LiveDoc)` 获取内存进度；存储提交仍负责工具/Child/Entry/结算顺序与 native seq。新 `live` 帧只承载根会话的临时文字/生成状态，不改已提交事实、不存入历史；同一会话流有序送达，最终 Entry 原子替换临时内容。保留现有安全过滤、owner/stream 隔离、SDK 写盘策略及普通 Remote Host committed-text 合同。无新增依赖或模型调用。
+- 运行中呈现真实的生成、重试等待、模型延迟状态；没有原生状态不伪造，不转发 typed thinking、私有上下文或工具参数。正文不加淡入、逐字动画或人为缓冲；原生节流、模型分块、Markdown 渲染以及现有未完成凭据片段过滤仍可能影响实际可见粒度。
+- Mac 回归：服务端真实 Pi + faux provider 81 项通过（含安全片段、临时转提交、断线/恢复、审批及 Trajectory HTTP）；桌面端 51 项通过（含实时状态、历史折叠、原生 ID 双向定位、无重播）；root pnpm check exit 0。HTTP 测试本次用 NO_PROXY/no_proxy=127.0.0.1,localhost 排除本地代理误路由，未改全局配置。日志 .test-artifact/uchat-presentation/r02-live-{server-retry,desktop,check-retry}.log。
+- 缺口：未进行改后真实供应商/现场 Electron 复验；尚无完整的可信耗时展示，R03 过程动效、滚动锚定及线程恢复尚未施工。此轮仅施工与工程验证，不代替维护者验收。
+
+### UChat 表达层专项 · R03（过程动效与滚动）
+
+- 仅 UChat 过程区域使用原生 Web Animations：收起淡出 70ms、高度延迟 50ms 后收缩 110ms；展开高度 160ms、淡入 110ms，箭头转动 100ms。组件初次挂载与减少动态效果时不播放折叠动画。快速反向操作从当前高度继续，旧动画取消不得覆盖新状态。关闭时立即禁用交互及焦点，动画结束后隐藏。
+- 原生 DOM 座位保留；整轮、活动组及 Child 的手动展开选择以 thread/run（旧历史使用 message）和精确活动 ID 隔离，在当前 UChatThreadView 生命周期内跨线程恢复，最多保留 4096 项选择；不写业务历史，不承诺应用重启后恢复。Trajectory 精确反向定位立即展开对应层级。
+- 移动中的过程区域暂不参与 Chromium 原生滚动锚定；ResizeObserver 跟随既有贴底策略，阅读历史时不主动抢滚动位置。正文继续原样呈现，不添加字符/词/段动画、不调整 Pi 或 Markdown 增量机制。
+- Mac 工程验证：聊天/UChat/Trajectory/Markdown 回归 45 文件 311 项通过；独立 Chrome 158.0.8127.108 使用真实 UChatThreadView 与项目 CSS，过程高度 636px 收缩至 0、展开过程实测中间高度约 342px；贴底距离 0，历史正文锚点折叠前后均 120px，快速反向操作、减少动态效果、线程切换恢复及原生 inert 通过。最终 inert 修订后四个针对性测试文件 48 项通过，root pnpm check exit 0。浏览器实验使用本机隔离 Vite 与测试消息，不接入真实模型/业务线程；日志和独立实验脚本在 .test-artifact/uchat-presentation/r03-*。
+- 尚待 R04 性能检查及 R05 真实 Electron/模型联合验收。Chrome 独立布局实验不代替桌面端现场验收。
+
+### UChat 表达层专项 · R04（渲染更新边界与代码卫生）
+
+- 以 store 保留的未变更 message 引用为基础，消息行采用 React 浅比较 memo 边界，稳定其 disclosure provider 与 UI 回调；编辑状态只传对应行，运行提示只传当前活动行，审批 controller 仍传等待审批的消息。不使用忽略回调、权限或定位变化的自定义比较器。
+- 桌面线程组件订阅当前线程而非整个线程数组，后台线程消息更新不应使当前消息列表因该订阅而刷新。移除无消费者的运行状态 ref。保留原生 Markdown memo、实时文本及原生 ID 定位；不引入虚拟列表、不重建运行时、不调整编译目标。
+- Mac Chrome 158 独立测试：40 条已完成 Durable 历史消息，30 次实时增量，历史行函数执行 1200→0，当前行执行 30→30，MarkdownText 执行 30→30；同步更新耗时合计约 229.7→39.7ms，中位数 7.5→1.2ms（开发环境单次对照，不是端到端模型延迟或生产性能指标）。10 次草稿更新历史行执行 400→0。最终增量可见。此前历史 Markdown 已被 memo 保护，未替换库。
+- 45 文件 311 项回归通过；新增更新边界测试后 UChatThreadView 31 项通过（真实 DOM、当前审批回调、再生成回调、历史行不重渲染）；R03 浏览器折叠和滚动复验、root pnpm check 均通过。日志和独立实验脚本在 .test-artifact/uchat-presentation/r04-*。
+- 仍需 R05 真实 Electron/模型联合验收，尚未证明极长会话初次加载、媒体 context 更新或真实后台并发场景的全部性能。
+
+### UChat 表达层专项 · R05（真实模型与 Electron 联合验收）
+
+2026-12-13，Mac，候选 R04 commit 81af7d3d。使用隔离 Electron、独立数据库、工作区及实际远端 deepseek-v4.1-flash（mira-ai.tomzlab.cn），无模型桩、无工具模拟，不触碰业务线程。
+
+- 首次普通问答真实烟测失败：persisted default route 固定以 agentEnabled=false 调用旧工具循环，返回 null 后 generateTextForRole 收集完整文本，createPersistedChatStream 再发单个 delta。R05 移除该无效调用，复用原有角色模型、附件预处理、参数与流式 provider adapter；generateTextForRole 仍复用同一生成入口聚合标题等内部用途。保留普通聊天历史保存与原生 Agent 路径，不调整 Pi、审批策略、运行状态或持久化合同。路由回归明确检查普通聊天不安装 full-answer callback、两段独立 SSE 增量以及完整历史。
+- 修复后真实 Electron 普通问答：47 次可见文本长度变化、观测跨度 5458ms，最后标记可见且保存成功。不是 token 间隔测量，不承诺每 token 单独绘制。两个真实 Durable 任务同时 running；切线程回到 B 时保留 27 字已有前缀，停止 B 后 A 仍 running。共 3 个用户聊天 POST，无重复发送。日志 r05-real-retry.log（后续测试曾误要求窄栏隐藏列表的选中行可见，导致整次脚本退出非零）。
+- 独立补验：Trajectory 窄栏按现有 container query 在选中详情后隐藏列表。改正烟测断言为精确选中行 attached、真实文件回执 visible、返回聊天 exact message/activity focus；不改产品布局。A run 52565a3a-63bc-4b1e-9c2b-f03cdff8fd32，Child child:16，真实 read tool:29，观察 33 次正文/状态变化，其中 23 次临时正文采样、26 次生成状态采样，最终正文与真实回执一致；正常过程自动收起、手动展开、跨线程选择恢复、最终历史 reload 后 parts 完全一致且默认收起；双向定位无额外聊天 POST。
+- 审批：P run 83b24766-994d-439c-a35a-c9960ed5c1ff，隔离工作区 write 进入实际等待审批，批准前目标文件不存在，界面点击批准后同一消息完成且实际文件内容精确匹配。补验脚本 2 个 POST、exit 0。截图已查看（任务过程、Trajectory 实际工具内容、审批）。所有独立应用、临时数据库及工作区由原 smoke harness 清理；保留匿名合成任务截图与测试日志。
+- 服务端普通聊天、provider、附件上下文回归 3 文件 39 项通过；root pnpm check exit 0。R05 证据见 .test-artifact/uchat-presentation/r05-{real,real-retry,rest,direct-regression,check}.log 与 r05-*.png；独立烟测脚本 r05-runner.mjs、r05-real-flow.mjs 存于同目录。旧通用 smoke 脚本并未作为本轮通过证据。
+- 本次维护者授权的自验收，非独立评审：Mac 上普通/Agent 自然增量、真实 Main/Child、并发切线程与取消、成功折叠与恢复、审批、终态历史、Trajectory 双向定位均有实际证据。未验证 Windows 打包、极长历史初次加载、进行中整页 reload 后重连（本轮 subscriptions=0）；任务完成可信总耗时显示仍未交付，主观视觉体验不作验收替代。不得据此自动合并 dev 或发布。
+
 ### 持久化边界
 
 Backend Message 表没有 `parent_id`。桌面 hydration 时按返回数组顺序重建线性 parentId。

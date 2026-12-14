@@ -1,9 +1,10 @@
 "use client";
 
-import { useLayoutEffect, useState, type ReactNode } from "react";
+import { useLayoutEffect, type ReactNode } from "react";
+import { UChatProcessDisclosure, useProcessDisclosureChoice } from "./UChatProcessDisclosure";
 import { useTranslation } from "react-i18next";
 import {
-  AlertCircle, Check, ChevronDown, ChevronRight, Circle, Clock3,
+  AlertCircle, Check, ChevronRight, Circle, Clock3,
   FileText, GitBranch, Globe, LoaderCircle, Square, Terminal, Wrench,
 } from "lucide-react";
 import {
@@ -71,8 +72,8 @@ function ActivityRow({ node, owners, nested = false, focus, action }: {
     knownOwner.owner.parentTaskId === item.parentTaskId) ? knownOwner : undefined;
   const parent = item.kind === "child" && item.parentConversationId !== undefined ? owners.get(item.parentConversationId) : undefined;
   const descendantItems = flattenActivity(children);
-  const [openOverride, setOpenOverride] = useState<boolean>();
-  const open = openOverride ?? (item.kind === "child" && (activeStatuses.has(item.status) || descendantItems.some(i => issueStatuses.has(i.status))));
+  const defaultOpen = item.kind === "child" && (activeStatuses.has(item.status) || descendantItems.some(i => issueStatuses.has(i.status)));
+  const [open, setOpenOverride] = useProcessDisclosureChoice("child:" + item.id, defaultOpen);
   const canExpand = children.length > 0;
   const revealsTarget = !!focus && descendantItems.some(child=>child.id===focus.activityId);
   useLayoutEffect(()=>{if(revealsTarget)setOpenOverride(true);},[focus?.requestId,revealsTarget]);
@@ -91,7 +92,7 @@ function ActivityRow({ node, owners, nested = false, focus, action }: {
       <span className="flex max-w-[50%] shrink-0 items-center gap-1.5 break-words text-[11px] text-text-secondary [overflow-wrap:anywhere]">
         <StatusIcon status={item.status} /><span>{status}</span>
       </span>
-      {canExpand && (open ? <ChevronDown className="size-3.5 shrink-0" aria-hidden="true" /> : <ChevronRight className="size-3.5 shrink-0" aria-hidden="true" />)}
+      {canExpand && <ChevronRight className={`size-3.5 shrink-0 motion-safe:transition-transform motion-safe:duration-100 ${open ? "rotate-90" : ""}`} aria-hidden="true" />}
     </>
   );
   const rowClass = "flex min-h-7 w-full min-w-0 items-start gap-2 rounded-ui-control px-1.5 py-1 text-left text-xs leading-5 text-text-secondary";
@@ -106,10 +107,12 @@ function ActivityRow({ node, owners, nested = false, focus, action }: {
       {action?.(item)}
       </div>
       {canExpand && !open && <div className="pb-1 pl-7"><ActivityCounts items={descendantItems} /></div>}
-      {canExpand && open && (
-        <div className="ml-3 min-w-0 border-l border-border/70 pl-2">
-          {children.map(child => <ActivityRow key={child.item.id} node={child} owners={owners} nested focus={focus} action={action} />)}
-        </div>
+      {canExpand && (
+        <UChatProcessDisclosure open={open} immediate={revealsTarget}>
+          <div className="ml-3 min-w-0 border-l border-border/70 pl-2">
+            {children.map(child => <ActivityRow key={child.item.id} node={child} owners={owners} nested focus={focus} action={action} />)}
+          </div>
+        </UChatProcessDisclosure>
       )}
     </div>
   );
@@ -117,7 +120,7 @@ function ActivityRow({ node, owners, nested = false, focus, action }: {
 
 export function UChatDurableActivity({ items, owners, focus, action }: { items: ActivityAnchor[]; owners: OwnerLabels; focus?: ActivityFocus; action?: ActivityAction }) {
   const { t } = useTranslation();
-  const [open, setOpen] = useState(true);
+  const [open, setOpen] = useProcessDisclosureChoice("group:" + items[0]?.id, true);
   const nodes = nestActivity(items);
   const revealsTarget=!!focus&&items.some(item=>item.id===focus.activityId);
   useLayoutEffect(()=>{if(revealsTarget)setOpen(true);},[focus?.requestId,revealsTarget]);
@@ -127,16 +130,16 @@ export function UChatDurableActivity({ items, owners, focus, action }: { items: 
         <button type="button" aria-expanded={open}
           className="flex w-full min-w-0 flex-wrap items-center gap-x-2 gap-y-1 rounded-ui-control px-1.5 py-1 text-left text-xs hover:bg-surface-secondary focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/30"
           onClick={() => setOpen(!open)}>
-          {open ? <ChevronDown className="size-3.5 shrink-0" aria-hidden="true" /> : <ChevronRight className="size-3.5 shrink-0" aria-hidden="true" />}
+          <ChevronRight className={`size-3.5 shrink-0 motion-safe:transition-transform motion-safe:duration-100 ${open ? "rotate-90" : ""}`} aria-hidden="true" />
           <span className="font-medium">{t(labelKey + "title", { count: items.length })}</span>
           {!open && <ActivityCounts items={items} />}
         </button>
       )}
-      {(open || items.length === 1) && (
+      <UChatProcessDisclosure open={open || items.length === 1} immediate={revealsTarget}>
         <div className="min-w-0">
           {nodes.map(node => <ActivityRow key={node.item.id} node={node} owners={owners} focus={focus} action={action} />)}
         </div>
-      )}
+      </UChatProcessDisclosure>
     </section>
   );
 }

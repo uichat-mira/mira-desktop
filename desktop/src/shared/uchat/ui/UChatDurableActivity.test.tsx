@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 import assert from "node:assert/strict";
 import { fireEvent, render, screen, within } from "@testing-library/react";
-import { afterAll, beforeAll, test } from "vitest";
+import { afterAll, beforeAll, expect, test } from "vitest";
 import "@/shared/i18n";
 import i18n from "@/shared/i18n";
 import { UChatDurableActivity, UChatDurableOutcome } from "./UChatDurableActivity";
@@ -67,10 +67,10 @@ test("collaborator expands only its own contiguous tools and preserves disclosur
   const { container, rerender } = render(<UChatDurableActivity items={[parent, child, read, second]} owners={view.childLabels} />);
   const row = screen.getByRole("button", { name: "Collaborator 1 · Completed" });
   assert.equal(row.getAttribute("aria-expanded"), "false");
-  assert.equal(screen.queryByText("Read file"), null);
+  expect(screen.getByText("Read file")).not.toBeVisible();
   fireEvent.click(row);
   assert.equal(row.getAttribute("aria-expanded"), "true");
-  assert.ok(screen.getByText("Read file"));
+  expect(screen.getByText("Read file")).toBeVisible();
   const childRow = container.querySelector('[data-durable-activity-id="child:5"]')!;
   assert.ok(childRow.querySelector('[data-durable-activity-id="tool:7"]'));
   assert.equal(childRow.querySelector('[data-durable-activity-id="tool:9"]'), null);
@@ -81,7 +81,7 @@ test("collaborator expands only its own contiguous tools and preserves disclosur
   const group = screen.getByRole("button", { name: "Activity · 4" });
   fireEvent.click(group);
   assert.equal(group.getAttribute("aria-expanded"), "false");
-  assert.equal(screen.queryByText("Read file"), null);
+  expect(screen.getByText("Read file")).not.toBeVisible();
   assert.ok(screen.getByText("1 Failed"));
 });
 
@@ -91,7 +91,7 @@ test("late child tools retain explicit owner and waiting status instead of being
   render(<UChatDurableActivity items={[waiting]} owners={view.childLabels} />);
   assert.ok(screen.getByText("Collaborator 1 /"));
   assert.ok(screen.getByText("Awaiting approval"));
-  assert.ok(screen.getByText("Read file"));
+  expect(screen.getByText("Read file")).toBeVisible();
 });
 
 test("terminal failure and uncertain effects use governed status, not inferred success", () => {
@@ -127,4 +127,21 @@ test("output limit is visible in live and persisted activity without claiming su
   assert.ok(screen.getByText("Model output limit reached; task incomplete"));
   assert.equal(screen.queryByText("Task completed"),null);
   assert.equal(projectActivity([data({...item,reason:"private diagnostic"})]).segments.length,0);
+});
+
+test("turn process separates only the exact native answer suffix, including every answer block", () => {
+  const first: ChatMessagePart = {type:"text", id:"entry:2:0", text:"Before"};
+  const answer: ChatMessagePart = {type:"text", id:"entry:12:0", text:"Final"};
+  const secondBlock: ChatMessagePart = {type:"text", id:"entry:12:1", text:"Second block"};
+  const view = projectActivity([first,data(parent),data(child),data(read),answer,secondBlock,data(outcome)]);
+  assert.deepEqual([...view.turnProcess!.processKeys],["entry:2:0","activity:tool:3"]);
+  assert.deepEqual([...view.turnProcess!.answerKeys],["entry:12:0","entry:12:1"]);
+  assert.equal(view.turnProcess!.collapsible,true);
+  assert.equal(projectActivity([answer,secondBlock,data(outcome)]).turnProcess,undefined);
+  assert.equal(projectActivity([first,data(parent),answer]).turnProcess,undefined);
+  assert.equal(projectActivity([first,answer,data(second),data(outcome)]).turnProcess,undefined);
+  assert.equal(projectActivity([first,data(parent),answer,data({...outcome,answerEntryId:120})]).turnProcess,undefined);
+  assert.equal(projectActivity([first,data(parent),answer,data({...outcome,effectsUncertain:true})]).turnProcess,undefined);
+  assert.equal(projectActivity([first,data(parent),answer,data({...outcome,status:"blocked"})]).turnProcess,undefined);
+  assert.equal(projectActivity([first,data({...parent,status:"failed"}),answer,data(outcome)]).turnProcess!.collapsible,false);
 });

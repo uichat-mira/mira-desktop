@@ -107,6 +107,14 @@ class FakeWebContents extends EventEmitter {
   }
 }
 
+class FakeView {
+  visible = true;
+  getBounds() { return this.bounds; }
+  setBounds(bounds) { this.bounds = {...bounds}; }
+  setBackgroundColor(color) { this.color = color; }
+  setVisible(visible) { this.visible = visible; }
+  getVisible() { return this.visible; }
+}
 class FakeWebContentsView {
   static instances = [];
 
@@ -171,6 +179,7 @@ function createHarness({ applicationUrl = "http://127.0.0.1:5757/chat" } = {}) {
   const emitted = [];
   const host = createDesktopBrowserHost({
     WebContentsView: FakeWebContentsView,
+    View: FakeView,
     session,
     getApplicationUrl: () => applicationUrl,
     emit: (channel, payload) => emitted.push({ channel, payload }),
@@ -756,9 +765,9 @@ test("native observation rejects stale asynchronous results after navigation, ca
     await assert.rejects(second, /cancelled/);
     waiters.shift()({ selection: "late data" });
 
-    const third = host.observe(lease, "snapshot");
+    const third = host.observe(lease, "page");
     host.releaseAll();
-    waiters.shift()({ text: "revoked data", elements: [] });
+    waiters.shift()({ selection: "revoked data" });
     await assert.rejects(third, /Invalid browser lease/);
   } finally {
     host.dispose();
@@ -772,7 +781,7 @@ test("native observation rejects unsupported modes and uncommitted pages", async
     await host.setControl(lease,"ai");
     await assert.rejects(host.observe(lease, "execute"), /Unknown browser observation mode/);
     await assert.rejects(host.observe(lease, "page"), /not ready/);
-    assert.equal(await host.isCurrentElementRef(lease, "invalid"), false);
+
   } finally {
     host.dispose();
   }
@@ -785,16 +794,24 @@ test("handoff drains raw native mutation even after caller cancellation and stay
   host.navigate(lease,"https://example.com/fixture");
   await host.setControl(lease,"ai");
   const contents=latestView().webContents;
+  const parent=createFakeParentView();
+  host.present(lease,{x:0,y:0,width:400,height:300},parent);
+  assert.equal(parent.children.length,2);
+  const shield=parent.children[1];
+  assert.equal(shield.color,"#00000000");
   let prevented=0;
   contents.emit("before-mouse-event",{preventDefault(){prevented++;}});
   contents.emit("before-input-event",{preventDefault(){prevented++;}});
+  assert.equal(prevented,1);
+  parent.removeChildView(shield);
+  contents.emit("before-mouse-event",{preventDefault(){prevented++;}});
   assert.equal(prevented,2);
-  contents.executeJavaScriptInIsolatedWorld=async()=>({elements:[{ref:"fixture"}],text:"fixture"});
-  const snapshot=await host.observe(lease,"snapshot");
+  host.present(lease,{x:0,y:0,width:400,height:300},parent);
   let resolveNative;
-  contents.executeJavaScriptInIsolatedWorld=()=>new Promise(resolve=>{resolveNative=resolve;});
+  const loadURL=contents.loadURL.bind(contents);
+  contents.loadURL=url=>new Promise(resolve=>{resolveNative=()=>resolve(loadURL(url));});
   const controller=new AbortController();
-  const action=host.interact(lease,{kind:"click",ref:snapshot.snapshotId+":1"},{signal:controller.signal});
+  const action=host.interact(lease,{kind:"navigate",url:"https://example.com/pending"},{signal:controller.signal});
   controller.abort();
   assert.equal((await action).outcome,"uncertain");
   const handoff=host.setControl(lease,"human");
@@ -806,14 +823,17 @@ test("handoff drains raw native mutation even after caller cancellation and stay
   assert.equal((await host.interact(other.lease,{kind:"navigate",url:"https://example.com/other"})).outcome,"dispatched");
   assert.equal(host.getState(lease).control,"handoff");
   assert.equal(host.navigate(lease,"https://example.com/manual"),false);
-  resolveNative({outcome:"dispatched"});
+  resolveNative();
+  contents.loadURL=loadURL;
   assert.equal(await handoff,true);
   assert.equal(host.getState(lease).control,"human");
+  assert.equal(parent.children.length,1);
+  assert.equal(parent.children[0].webContents,contents);
   contents.emit("before-mouse-event",{preventDefault(){prevented++;}});
   assert.equal(prevented,2);
   assert.equal(host.navigate(lease,"https://example.com/manual"),true);
   await host.setControl(lease,"ai");
-  assert.equal((await host.interact(lease,{kind:"click",ref:snapshot.snapshotId+":1"})).reason,"stale_snapshot");
+  assert.equal((await host.interact(lease,{kind:"click",ref:ownerA+":1"})).reason,"stale_snapshot");
  }finally{host.dispose();}
 });
 
@@ -843,4 +863,88 @@ test("settings maintenance works with no live tab and isolates native sessions",
     assert.equal(profileSession.cleared,1);
     await assert.rejects(host.ensureProxy(ownerA,{mode:"http",host:"evil;DIRECT",port:80}),/Invalid browser proxy/);
   } finally {host.dispose();}
+});
+
+test("unobserved element refs cannot dispatch page script or native input", async () => {
+  const {host,latestView}=createHarness();
+  try {
+    const {lease}=host.acquire(ownerA);
+    host.navigate(lease,"https://example.com/fixture");
+    await host.setControl(lease,"ai");
+    const contents=latestView().webContents;
+    contents.executeJavaScriptInIsolatedWorld=()=>{assert.fail("Retired DOM implementation must never run");};
+    for (const action of [{kind:"click",ref:ownerA+":1"},{kind:"fill",ref:ownerA+":1",value:"test"},{kind:"scroll",snapshotId:ownerA,x:0,y:100}]) {
+      assert.deepEqual(await host.interact(lease,action),{outcome:"rejected",reason:"stale_snapshot"});
+    }
+  } finally {host.dispose();}
+});
+
+test("navigation returns on DOM readiness and observation does not wait for a slow resource",async()=>{
+  const {host,latestView}=createHarness();
+  try {
+    const {lease}=host.acquire(ownerA);
+    await host.setControl(lease,"ai");
+    const contents=latestView().webContents;
+    let finish;
+    contents.loadURL=url=>{
+      contents.url=url;
+      contents.loading=true;
+      contents.emit("did-start-navigation",{isMainFrame:true,isSameDocument:false});
+      contents.emit("did-navigate");
+      return new Promise(resolve=>{finish=()=>{contents.loading=false;resolve();};});
+    };
+    const nav=host.interact(lease,{kind:"navigate",url:"https://example.com/slow"});
+    contents.emit("dom-ready");
+    const result=await nav;
+    assert.equal(result.outcome,"dispatched");
+    assert.equal(result.loading,true);
+    contents.executeJavaScriptInIsolatedWorld=async()=>({selection:"early text"});
+    assert.equal((await host.observe(lease,"page")).selection,"early text");
+    const oldFinish=finish;
+    const next=host.interact(lease,{kind:"navigate",url:"https://example.com/next"});
+    contents.emit("dom-ready");
+    assert.equal((await next).url,"https://example.com/next");
+    assert.equal(contents.loading,true);
+    oldFinish();
+    finish();
+  } finally {host.dispose();}
+});
+
+
+test("observation binds the new document after real navigation readiness, not the old page", async () => {
+  const {host,latestView}=createHarness();
+  const {lease}=host.acquire(ownerA);
+  await host.setControl(lease,"ai");
+  await host.navigate(lease,"https://example.com/old");
+  const wc=latestView().webContents;
+  wc.loading=true;
+  wc.emit("did-start-navigation",{isMainFrame:true,isSameDocument:false});
+  let settled=false;
+  const ready=host.prepareObservation(lease).then(value=>{settled=true;return value;});
+  await new Promise(resolve=>setImmediate(resolve));
+  assert.equal(settled,false);
+  wc.url="https://example.com/new";
+  wc.emit("did-navigate");
+  wc.emit("dom-ready");
+  const identity=await ready;
+  assert.equal(identity.url,"https://example.com/new");
+  assert.deepEqual(identity,host.getObservationIdentity(lease));
+  host.dispose();
+});
+
+test("observation waiting for document readiness cannot cross human handoff", async () => {
+  const {host,latestView}=createHarness();
+  const {lease}=host.acquire(ownerA);
+  await host.setControl(lease,"ai");
+  await host.navigate(lease,"https://example.com/old");
+  const wc=latestView().webContents;
+  wc.loading=true;
+  wc.emit("did-start-navigation",{isMainFrame:true,isSameDocument:false});
+  const ready=host.prepareObservation(lease);
+  const rejected=assert.rejects(ready,/authority changed/);
+  await host.setControl(lease,"human");
+  await host.setControl(lease,"ai");
+  wc.emit("dom-ready");
+  await rejected;
+  host.dispose();
 });

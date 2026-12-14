@@ -1,8 +1,23 @@
 "use strict";
 
 const { randomUUID: defaultRandomUUID } = require("node:crypto");
-const { observeContents, captureContents, isLiveElementRef, withObservationDeadline } = require("./browser-observe.cjs");
-const { validBrowserAction, interactContents } = require("./browser-interact.cjs");
+const { observePageSelection, snapshotContents, captureContents, withObservationDeadline } = require("./browser-observe.cjs");
+const {nativeAction,isCurrentNativeElement} = require("./browser-native-action.cjs");
+
+// Wire actions are bounded and refer only to the latest Main-owned snapshot.
+const REF = /^[0-9a-f-]{36}:[1-9][0-9]{0,2}$/i;
+const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+const exact = (obj, keys) => Object.keys(obj).length === keys.length && keys.every(k => Object.hasOwn(obj,k));
+
+function validBrowserAction(a) {
+  if (!a || typeof a !== "object" || Array.isArray(a)) return false;
+  if (a.kind === "navigate") return exact(a,["kind","url"]) && typeof a.url === "string" && a.url.length > 0 && a.url.length <= 16384;
+  if (a.kind === "click") return exact(a,["kind","ref"]) && typeof a.ref === "string" && REF.test(a.ref);
+  if (a.kind === "fill") return exact(a,["kind","ref","value"]) && typeof a.ref === "string" && REF.test(a.ref) && typeof a.value === "string" && a.value.length <= 4000;
+  if (a.kind === "scroll") return exact(a,["kind","snapshotId","x","y"]) && typeof a.snapshotId === "string" && UUID.test(a.snapshotId) &&
+    [a.x,a.y].every(n => Number.isInteger(n) && Math.abs(n) <= 2000) && (a.x !== 0 || a.y !== 0);
+  return false;
+}
 
 const DESKTOP_BROWSER_PROFILE_ID = "default";
 const MAX_BROWSER_URL_LENGTH = 16 * 1024;
@@ -143,6 +158,7 @@ function browserProxyConfig(proxy) {
 
 function createDesktopBrowserHost({
   WebContentsView,
+  View,
   session,
   getApplicationUrl = () => "",
   emit = () => {},
@@ -154,6 +170,8 @@ function createDesktopBrowserHost({
   if (!session || typeof session.fromPartition !== "function") {
     throw new Error("Electron session module is required");
   }
+
+  if (typeof View !== "function") throw new Error("Electron View is required");
 
   // Only a Main-verified local user can select a profile. Keep the Session
   // security handlers installed for the host lifetime, including while signed out.
@@ -195,19 +213,63 @@ function createDesktopBrowserHost({
 
   const invalidateObservation = (record) => {
     record.navigationRevision += 1;
-    record.snapshotId = null;
+    record.snapshot = null;
+  };
+
+  // A native sibling, not page CSS or a second renderer, intercepts physical
+  // pointer routing while the user watches AI work. Hidden/unmounted pages
+  // have no physical pointer target. Keep keyboard protection independently.
+  const removePointerShield = record => {
+    if (!record.pointerShield) return;
+    record.pointerShield.setVisible(false);
+    record.parentView?.removeChildView(record.pointerShield);
+  };
+  const syncPointerShield = record => {
+    if (!record.parentView || !record.visible || record.control === "human") {
+      removePointerShield(record);
+      return;
+    }
+    if (!record.pointerShield) {
+      record.pointerShield = new View();
+      record.pointerShield.setBackgroundColor("#00000000");
+    }
+    record.pointerShield.setBounds(record.bounds);
+    record.parentView.addChildView(record.pointerShield);
+    record.pointerShield.setVisible(true);
+  };
+  const pointerIsolated = record => {
+    if (!record.parentView || !record.view.getVisible()) return true;
+    const children = record.parentView.children;
+    const shield = record.pointerShield;
+    const a=record.view.getBounds(), b=shield?.getBounds();
+    return Boolean(shield?.getVisible() && b && a &&
+      ["x","y","width","height"].every(key=>a[key]===b[key]) && children.includes(record.view) &&
+      children.indexOf(shield) > children.indexOf(record.view));
   };
 
   const installWebContentsPolicy = (record) => {
     const contents = record.view.webContents;
 
-    // These are native user events, not the fixed isolated-world AI actions.
-    const guardInput = event => { if (record.control !== "human") event.preventDefault(); };
-    contents.on("before-input-event",guardInput);
-    contents.on("before-mouse-event",guardInput);
+    contents.on("before-input-event", event => {
+      if (record.control !== "human") event.preventDefault();
+    });
+    contents.on("before-mouse-event", event => {
+      if (record.control !== "human" && !pointerIsolated(record)) event.preventDefault();
+    });
 
-    contents.setWindowOpenHandler(({ url }) => {
+    contents.setWindowOpenHandler(({ url, postBody }) => {
       const approved = parseBrowserUrl(url, getApplicationUrl());
+      // A hidden AI click may request a new window. Report the native denial
+      // to that action only; do not create a Tab or replay the request here.
+      if (record.control !== "human" && !record.visible) {
+        const popups=record.actionPopups;
+        if (record.control === "ai" && popups && popups.length < 4) {
+          popups.push(!approved ? {reason:"popup_url_blocked"} :
+            postBody ? {reason:"popup_post_unsupported"} :
+            {reason:"background_popup_denied",url:approved});
+        }
+        return {action:"deny"};
+      }
       if (approved) {
         emit(DESKTOP_BROWSER_CHANNELS.openRequested, {
           lease: record.lease,
@@ -235,7 +297,10 @@ function createDesktopBrowserHost({
     });
 
     contents.on("did-start-navigation", (details) => {
-      if (details.isMainFrame) invalidateObservation(record);
+      if (details.isMainFrame) {
+        invalidateObservation(record);
+        if (!details.isSameDocument) record.documentReady = false;
+      }
     });
     contents.on("did-start-loading", () => {
       invalidateObservation(record);
@@ -252,6 +317,7 @@ function createDesktopBrowserHost({
     };
     contents.on("did-navigate", publishSuccessfulNavigation);
     contents.on("did-navigate-in-page", publishSuccessfulNavigation);
+    contents.on("dom-ready", () => { record.documentReady = true; });
     contents.on("did-stop-loading", () => emitState(record));
     contents.on("page-title-updated", () => emitState(record));
 
@@ -276,6 +342,7 @@ function createDesktopBrowserHost({
 
     contents.on("render-process-gone", () => {
       invalidateObservation(record);
+      record.closeDebugger?.();
       record.crashed = true;
       record.error = {
         code: "renderer-gone",
@@ -366,11 +433,15 @@ function createDesktopBrowserHost({
       crashed: false,
       released: false,
       navigationRevision: 0,
-      snapshotId: null,
+      documentReady: false,
+      closeDebugger: null,
+      pointerShield: null,
+      snapshot: null,
       interacting: false,
       control: "human",
       controlRevision: 0,
       actionDone: null,
+      actionPopups: null,
       nativeMutation: null,
       error: undefined,
       parentView: null,
@@ -389,6 +460,7 @@ function createDesktopBrowserHost({
 
   const detach = (record) => {
     if (record.parentView) {
+      removePointerShield(record);
       record.parentView.removeChildView(record.view);
       record.parentView = null;
     }
@@ -402,7 +474,7 @@ function createDesktopBrowserHost({
 
     let detachError;
     try {
-      detach(record);
+      try { record.closeDebugger?.(); } finally { detach(record); }
     } catch (error) {
       detachError = error;
       record.parentView = null;
@@ -423,6 +495,7 @@ function createDesktopBrowserHost({
     if (!approved) throw new Error("Browser navigation target is not allowed");
 
     record.error = undefined;
+    record.documentReady = false;
     invalidateObservation(record);
     return record.view.webContents.loadURL(approved);
   };
@@ -486,6 +559,7 @@ function createDesktopBrowserHost({
     }
 
     if (record.parentView && record.parentView !== parentView) {
+      removePointerShield(record);
       record.parentView.removeChildView(record.view);
       record.parentView = null;
     }
@@ -500,9 +574,17 @@ function createDesktopBrowserHost({
     }
 
     record.view.setBounds(normalized);
-    record.view.setVisible(true);
     record.bounds = normalized;
     record.visible = true;
+    try {
+      syncPointerShield(record);
+      record.view.setVisible(true);
+    } catch (error) {
+      record.view.setVisible(false);
+      record.visible = false;
+      removePointerShield(record);
+      throw error;
+    }
     return true;
   };
 
@@ -525,6 +607,7 @@ function createDesktopBrowserHost({
     const record = requireRecord(lease);
     record.view.setVisible(false);
     record.visible = false;
+    removePointerShield(record);
     return true;
   };
 
@@ -547,17 +630,27 @@ function createDesktopBrowserHost({
     invalidateObservation(record);
     if (next === "ai") {
       record.control = "ai";
+      try { syncPointerShield(record); }
+      catch (error) {
+        record.control = "human";
+        removePointerShield(record);
+        emitState(record);
+        throw error;
+      }
       emitState(record);
       return true;
     }
     // Close the AI gate synchronously, before waiting on any old dispatch.
     record.control = "handoff";
+    // Read transactions may be revoked immediately; input must drain first.
+    if (!record.interacting) record.closeDebugger?.();
     emitState(record);
     const drain = async () => {
       await record.actionDone;
       await record.nativeMutation;
       if (!records.has(lease) || records.get(lease)!==record || record.released ||
           record.view.webContents.isDestroyed()) return false;
+      removePointerShield(record);
       record.control = "human";
       emitState(record);
       return true;
@@ -575,10 +668,44 @@ function createDesktopBrowserHost({
     const contents = record.view.webContents;
     const url = parseBrowserUrl(contents.getURL(), getApplicationUrl());
     if (record.control !== "ai") throw new Error("Browser is under human control");
-    if (!url || record.crashed || record.error || record.interacting || record.nativeMutation || contents.isLoading()) {
+    if (!url || record.crashed || record.error || record.interacting || (!record.documentReady && (contents.isLoading() || record.nativeMutation))) {
       throw new Error("Browser page is not ready for observation");
     }
     return { record, contents, url, revision: record.navigationRevision };
+  };
+
+  // A click receipt can precede DOM readiness. Wait only for an actual
+  // main-document transition on the same live occurrence, before binding
+  // the observation identity. Never retry an input action or a stale read.
+  const prepareObservation = async (lease, {signal} = {}) => {
+    const record = requireRecord(lease);
+    const contents = record.view.webContents;
+    const controllerRevision = record.controlRevision;
+    const pendingDocument = () => !record.documentReady && contents.isLoading();
+    const assertAuthority = () => {
+      if (signal?.aborted || records.get(lease) !== record || record.released ||
+          contents.isDestroyed() || record.control !== "ai" ||
+          record.controlRevision !== controllerRevision || record.crashed || record.error ||
+          record.interacting) throw new Error("Browser observation target or authority changed");
+    };
+    assertAuthority();
+    if (pendingDocument()) {
+      const events = ["dom-ready","did-stop-loading","did-fail-load","destroyed","render-process-gone"];
+      let onChange;
+      const ready = new Promise((resolve,reject) => {
+        onChange = () => {
+          try { assertAuthority(); if (!pendingDocument()) resolve(); }
+          catch (error) { reject(error); }
+        };
+        for (const event of events) contents.on(event,onChange);
+        onChange();
+      });
+      try { await withObservationDeadline(ready,signal); }
+      finally { for (const event of events) contents.removeListener(event,onChange); }
+    }
+    assertAuthority();
+    const observed = beginObservation(lease);
+    return {revision:observed.revision,url:observed.url,snapshotId:record.snapshot?.id??null};
   };
 
   const assertObservationCurrent = (lease, observed, signal) => {
@@ -586,7 +713,7 @@ function createDesktopBrowserHost({
     const current = requireRecord(lease);
     if (current !== observed.record ||
         current.control !== "ai" || current.navigationRevision !== observed.revision ||
-        current.crashed || current.error || observed.contents.isLoading() ||
+        current.crashed || current.error || (!current.documentReady && (observed.contents.isLoading() || current.nativeMutation)) ||
         observed.contents.getURL() !== observed.url) {
       throw new Error("Browser observation target changed");
     }
@@ -597,87 +724,141 @@ function createDesktopBrowserHost({
     if (signal?.aborted) throw new Error("Browser observation cancelled");
     const observed = beginObservation(lease);
     const { record, contents, url } = observed;
-    const snapshotId = mode === "snapshot" ? defaultRandomUUID() : null;
-    if (snapshotId) record.snapshotId = snapshotId;
     try {
       const payload = mode === "screenshot"
-        ? await captureContents(contents, record.bounds, signal)
-        : await observeContents(contents, mode, snapshotId, signal);
+        ? await captureContents(record, signal)
+        : mode === "snapshot" ? await snapshotContents(record,signal)
+        : await observePageSelection(contents, signal);
       assertObservationCurrent(lease, observed, signal);
-      if (snapshotId && record.snapshotId !== snapshotId) throw new Error("Browser snapshot superseded");
-      return { url, title: contents.getTitle().slice(0, 512), ...payload, ...(snapshotId ? { snapshotId } : {}) };
+      if (mode === "snapshot") {
+        const {refs,...snapshot} = payload;
+        record.snapshot = {id:snapshot.snapshotId,refs};
+        return {url,title:contents.getTitle().slice(0,512),...snapshot};
+      }
+      return { url, title: contents.getTitle().slice(0, 512), ...payload };
     } catch (error) {
-      if (snapshotId && record.snapshotId === snapshotId) record.snapshotId = null;
-      throw error;
+      assertObservationCurrent(lease, observed, signal);
+      return {outcome:"rejected",reason:"native_observation_failed",detail:String(error?.message ?? error).slice(0,300)};
     }
   };
 
-  const isCurrentElementRef = async (lease, ref, { signal } = {}) => {
-    if (signal?.aborted) throw new Error("Browser observation cancelled");
-    const snapshotId = requireRecord(lease).snapshotId;
-    if (!snapshotId || typeof ref !== "string" || !ref.startsWith(snapshotId + ":") ||
-        !/^\d{1,3}$/.test(ref.slice(snapshotId.length + 1))) return false;
-    const observed = beginObservation(lease);
-    const live = await isLiveElementRef(observed.contents, ref, signal);
-    assertObservationCurrent(lease, observed, signal);
-    return observed.record.snapshotId === snapshotId && live === true;
+  // Native input stays tracked until Chromium settles, not merely until an
+  // IPC caller times out. Handoff holds the physical input shield meanwhile.
+  const interactElement = async (lease,record,action,signal) => {
+    const snapshot = record.snapshot;
+    const target = action.kind === "scroll" ? null : snapshot?.refs.get(action.ref);
+    if (!snapshot || (action.kind === "scroll" ? snapshot.id !== action.snapshotId : !target))
+      return {outcome:"rejected",reason:"stale_snapshot"};
+    const contents = record.view.webContents;
+    if (!pointerIsolated(record) || record.closeDebugger ||
+        !parseBrowserUrl(contents.getURL(),getApplicationUrl()) || record.error ||
+        (!record.documentReady && (record.nativeMutation || contents.isLoading())))
+      return {outcome:"rejected",reason:"target_busy_or_unavailable"};
+    record.interacting = true;
+    invalidateObservation(record);
+    const revision = record.navigationRevision;
+    const controller = new AbortController();
+    let dispatched = false;
+    const valid = () => records.get(lease) === record && !record.released && !record.crashed &&
+      !contents.isDestroyed() && pointerIsolated(record);
+    const assertCurrent = () => {
+      if (!valid() || record.control !== "ai" || record.navigationRevision !== revision || signal?.aborted || controller.signal.aborted)
+        throw new Error("Native action target or authority changed");
+    };
+    const url = contents.getURL();
+    const documentFrame = contents.mainFrame;
+    const canFinishClick = () => valid() && contents.getURL() === url &&
+      contents.mainFrame === documentFrame && (record.navigationRevision === revision ||
+        record.control === "handoff" && record.navigationRevision === revision+1);
+    const popups=[];
+    const pending = nativeAction(record,action,target,assertCurrent,()=>{
+      dispatched=true;
+      if(action.kind==="click")record.actionPopups=popups;
+    },canFinishClick);
+    const drain = pending.then(()=>{},()=>{}).finally(()=>{
+      record.interacting=false;
+      record.actionPopups=null;
+      if(record.actionDone===drain)record.actionDone=null;
+    });
+    record.actionDone = drain;
+    try {
+      const result = await withObservationDeadline(pending,signal);
+      await drain;
+      if (record.control !== "ai" || !valid())
+        return {outcome:dispatched?"uncertain":"rejected",reason:"control_changed",control:record.control};
+      if (result.outcome !== "dispatched") return result;
+      return {...result,action:action.kind,url:parseBrowserUrl(contents.getURL(),getApplicationUrl()),
+        title:contents.getTitle().slice(0,512),observeAgain:true,...(popups.length?{popupRequests:popups}: {})};
+    } catch(error) {
+      controller.abort();
+      return {outcome:dispatched?"uncertain":"rejected",
+        reason:dispatched?"action_may_have_taken_effect_observe_before_retry":"native_action_cancelled",
+        detail:String(error?.message??error).slice(0,300)};
+    }
   };
 
-  // One mutation per lease at a time. The latest snapshot is consumed
-  // before dispatch; navigation/refresh and concurrent Observe invalidate it.
+  // One mutation per lease at a time.
   const interact = async (lease, action, {signal} = {}) => {
     if (!validBrowserAction(action)) throw new Error("Invalid browser action");
     const record = requireRecord(lease);
     const contents = record.view.webContents;
     if (record.control !== "ai") return {outcome:"rejected",reason:"human_control",control:record.control};
-    if (signal?.aborted || record.interacting || record.nativeMutation || record.crashed || contents.isLoading()) {
+    if (signal?.aborted || record.interacting || record.crashed || record.closeDebugger) {
       return {outcome:"rejected",reason:"target_busy_or_unavailable"};
     }
-    let observed;
-    if (action.kind !== "navigate") {
-      observed = beginObservation(lease);
-      const snapshotId = record.snapshotId;
-      if (!snapshotId || (action.kind === "scroll" ? action.snapshotId !== snapshotId : !action.ref.startsWith(snapshotId + ":"))) {
-        return {outcome:"rejected",reason:"stale_snapshot"};
-      }
-    } else if (!parseBrowserUrl(action.url,getApplicationUrl())) {
-      return {outcome:"rejected",reason:"navigation_blocked"};
-    }
-    const snapshotId = record.snapshotId;
+    if (action.kind !== "navigate") return interactElement(lease,record,action,signal);
+    // An explicit new navigation supersedes an old load in Chromium. Do not
+    // wait for unrelated resources after DOM readiness.
+    if (!record.documentReady && record.nativeMutation) return {outcome:"rejected",reason:"target_busy_or_unavailable"};
+    const requestedUrl=parseBrowserUrl(action.url,getApplicationUrl());
+    if (!requestedUrl) return {outcome:"rejected",reason:"navigation_blocked"};
     record.interacting = true;
     let finishAction;
     record.actionDone = new Promise(resolve=>{finishAction=resolve;});
     invalidateObservation(record);
     try {
-      let result;
-      if (action.kind === "navigate") {
-        if (signal?.aborted) return {outcome:"rejected",reason:"cancelled_before_dispatch"};
+      if (signal?.aborted) return {outcome:"rejected",reason:"cancelled_before_dispatch"};
+      // loadURL settles at full load. DOM readiness is enough to read;
+      // keep tracking the raw native navigation for safe handoff.
+      let ready, started = false;
+      const domReady = new Promise(resolve => {ready = resolve;});
+      const onStart = details => {
+        if(details.isMainFrame && !details.isSameDocument &&
+           parseBrowserUrl(details.url,getApplicationUrl())===requestedUrl)started=true;
+      };
+      contents.on("did-start-navigation",onStart);
+      contents.once("dom-ready",ready);
+      try {
         const pending = startNavigation(lease,action.url);
         trackMutation(record,pending);
-        await withObservationDeadline(pending,signal);
-        result = {outcome:"dispatched"};
-      } else {
-        result = await interactContents(contents,action,snapshotId,observed.url,signal,pending=>trackMutation(record,pending));
+        try {
+          await withObservationDeadline(Promise.race([pending,domReady]),signal);
+        } catch(error) {
+          // A native start is a dispatch receipt, not a completed page load.
+          // Ordinary slow navigation must not manufacture uncertain effects.
+          if(error?.message!=="Browser observation timed out" || !started ||
+             signal?.aborted || records.get(lease)!==record || record.control!=="ai" ||
+             record.crashed || record.error || !contents.isLoading())throw error;
+          return {outcome:"dispatched",action:"navigate",requestedUrl,
+            url:parseBrowserUrl(contents.getURL(),getApplicationUrl()),title:contents.getTitle().slice(0,512),
+            loading:true,documentReady:record.documentReady,observeAgain:true};
+        }
+      } finally {
+        contents.removeListener("dom-ready",ready);
+        contents.removeListener("did-start-navigation",onStart);
       }
-      if (result.outcome !== "dispatched") return result;
-      // A click can initiate navigation after the DOM call resolves. Give
-      // Chromium a bounded settling window, not a fixed success assumption.
-      const deadline = Date.now() + 3500;
-      await new Promise(resolve => setTimeout(resolve,100));
-      while (contents.isLoading() && Date.now() < deadline && !signal?.aborted) {
-        await new Promise(resolve => setTimeout(resolve,50));
-      }
+      const result = {outcome:"dispatched"};
       if (record.control !== "ai") return {outcome:"uncertain",reason:"handoff_after_dispatch",control:record.control};
-      if (signal?.aborted || requireRecord(lease) !== record || record.crashed || record.error || contents.isLoading()) {
+      if (signal?.aborted || requireRecord(lease) !== record || record.crashed || record.error || (!record.documentReady && contents.isLoading())) {
         return {outcome:"uncertain",reason:"action_dispatched_target_not_ready"};
       }
       const url = parseBrowserUrl(contents.getURL(),getApplicationUrl());
       if (!url) return {outcome:"uncertain",reason:"action_dispatched_target_not_ready"};
-      return {...result,action:action.kind,url,title:contents.getTitle().slice(0,512),observeAgain:true};
-    } catch {
+      return {...result,action:action.kind,url,title:contents.getTitle().slice(0,512),loading:contents.isLoading(),observeAgain:true};
+    } catch (error) {
       // IPC cancellation cannot undo a previously dispatched DOM/network
       // mutation. Never advertise failure as proof that no effect occurred.
-      return {outcome:"uncertain",reason:"action_may_have_taken_effect_observe_before_retry"};
+      return {outcome:"uncertain",reason:"action_may_have_taken_effect_observe_before_retry",detail:String(error?.message ?? error).slice(0,300)};
     } finally { record.interacting = false; record.actionDone = null; finishAction(); }
   };
 
@@ -787,14 +968,21 @@ function createDesktopBrowserHost({
     setControl,
     getControlRevision:()=>controlRevision,
     observe,
+    prepareObservation,
     interact,
     prepareBackground,
     canNavigate: url => Boolean(parseBrowserUrl(url,getApplicationUrl())),
     getObservationIdentity(lease) {
-      const { record, revision, url } = beginObservation(lease);
-      return { revision, url, snapshotId: record.snapshotId };
+      const { record,revision,url } = beginObservation(lease);
+      return {revision,url,snapshotId:record.snapshot?.id??null};
     },
-    isCurrentElementRef,
+    async isCurrentElementRef(lease,ref) {
+      const observed=beginObservation(lease);
+      const snapshot=observed.record.snapshot;
+      const current=await isCurrentNativeElement(observed.record,snapshot?.refs.get(ref));
+      assertObservationCurrent(lease,observed);
+      return current && observed.record.snapshot===snapshot;
+    },
     releaseAll,
     clearProfile,
     clearOwnerProfile,
@@ -1013,4 +1201,5 @@ module.exports = {
   attachDesktopBrowserIpc,
   createDesktopBrowserHost,
   parseBrowserUrl,
+  validBrowserAction,
 };

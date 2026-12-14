@@ -1,4 +1,4 @@
-import { useLayoutEffect, useRef, useState } from "react";
+import { useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import {
   AlertCircle,
@@ -7,10 +7,6 @@ import {
   ChevronRight,
   LoaderCircle,
 } from "lucide-react";
-import {
-  getStreamingTextVisibleRevision,
-  subscribeStreamingTextVisible,
-} from "@/shared/ui/StreamingTextRenderer";
 import {
   getDisplayExecutionStep,
   normalizeInlineText,
@@ -195,11 +191,13 @@ export function UChatExecutionTrace({
   messageId,
   steps,
   agentStatus,
+  answerTextVisible = false,
   onOpenDetail,
 }: {
   messageId?: string;
   steps: RagNodeLike[];
   agentStatus?: AgentTraceStatus;
+  answerTextVisible?: boolean;
   onOpenDetail: (detail: UChatExecutionProgressDetail) => void;
 }) {
   const { t } = useTranslation();
@@ -219,15 +217,6 @@ export function UChatExecutionTrace({
   const latestGenerateStep = [...displaySteps]
     .reverse()
     .find((step) => step.nodeType === "generate");
-  const generationKey = latestGenerateStep
-    ? `${messageId ?? "unknown"}:${latestGenerateStep.attemptKey ?? latestGenerateStep.nodeId}`
-    : null;
-  const currentVisibleRevision = getStreamingTextVisibleRevision();
-  const generationKeyRef = useRef<string | null>(null);
-  const visibilityBaselineRef = useRef(currentVisibleRevision);
-  const [visibleGenerationKey, setVisibleGenerationKey] = useState<string | null>(
-    null,
-  );
   const stableMessageIdRef = useRef(messageId);
   const stableInnerDisplayRef = useRef<InnerStatusDisplay | null>(null);
 
@@ -242,40 +231,12 @@ export function UChatExecutionTrace({
     stableInnerDisplayRef.current = null;
   }
 
-  if (generationKeyRef.current !== generationKey) {
-    const previousGenerationKey = generationKeyRef.current;
-    generationKeyRef.current = generationKey;
-    if (previousGenerationKey !== null || generationKey === null) {
-      visibilityBaselineRef.current = currentVisibleRevision;
-    }
-  }
-
   const innerDisplay = hasFailed
     ? null
     : candidateInnerDisplay ?? stableInnerDisplayRef.current;
-  const hasVisibleAssistantText =
-    generationKey !== null && visibleGenerationKey === generationKey;
-
-  useLayoutEffect(() => {
-    if (!generationKey || !innerDisplay || hasVisibleAssistantText) {
-      if (!generationKey) {
-        visibilityBaselineRef.current = getStreamingTextVisibleRevision();
-      }
-      return undefined;
-    }
-
-    const markVisibleAnswer = () => {
-      if (
-        generationKeyRef.current === generationKey &&
-        getStreamingTextVisibleRevision() > visibilityBaselineRef.current
-      ) {
-        setVisibleGenerationKey(generationKey);
-      }
-    };
-
-    markVisibleAnswer();
-    return subscribeStreamingTextVisible(markVisibleAnswer);
-  }, [generationKey, hasVisibleAssistantText, innerDisplay]);
+  // Text now renders directly from this message; no global animation handoff
+  // can hide another thread's historical execution status.
+  const hasVisibleAssistantText = latestGenerateStep !== undefined && answerTextVisible;
 
   if (steps.length === 0) return null;
 

@@ -1,7 +1,7 @@
 "use strict";
 
 const assert = require("node:assert/strict");
-const { app, BrowserWindow, WebContentsView, session } = require("electron");
+const { app, BrowserWindow, WebContentsView, View, session } = require("electron");
 const { createDesktopBrowserHost } = require("./browser-host.cjs");
 const { MIRA_BROWSER_SMOKE_USER_DATA:userData,MIRA_BROWSER_SMOKE_URL:url,MIRA_BROWSER_SMOKE_PHASE:phase }=process.env;
 if (!userData||!url||!["login-seed","login-verify"].includes(phase)) throw new Error("Isolated authentication smoke configuration required");
@@ -11,7 +11,7 @@ const B="10000000-0000-4000-8000-000000000012";
 const delay=ms=>new Promise(resolve=>setTimeout(resolve,ms));
 async function run(){
   const win=new BrowserWindow({show:false,width:1024,height:768});
-  const host=createDesktopBrowserHost({WebContentsView,session});
+  const host=createDesktopBrowserHost({WebContentsView, View,session});
   const loginUrl=new URL("/session-check",url).href;
   const open=async owner=>{
     const {lease}=host.acquire(owner);
@@ -37,7 +37,19 @@ async function run(){
       assert.match(initial.text,/Not authenticated/);
       const ref=initial.elements.find(e=>e.name==="Start disposable test session")?.ref;
       assert.ok(ref,"login link must come from snapshot");
-      assert.equal((await host.interact(a.lease,{kind:"click",ref})).outcome,"dispatched");
+      // Native click acknowledgement is not a navigation completion receipt.
+      // Subscribe before dispatch; the expected real HTTP redirect must occur.
+      const wc=a.view.webContents;
+      let timer, listener;
+      const navigated=new Promise((resolve,reject)=>{
+        listener=()=>{clearTimeout(timer);wc.removeListener("did-finish-load",listener);resolve();};
+        timer=setTimeout(()=>{wc.removeListener("did-finish-load",listener);reject(new Error("Login link did not complete navigation"));},5000);
+        wc.on("did-finish-load",listener);
+      });
+      try {
+        const [result]=await Promise.all([host.interact(a.lease,{kind:"click",ref}),navigated]);
+        assert.equal(result.outcome,"dispatched",JSON.stringify(result));
+      } finally {clearTimeout(timer);wc.removeListener("did-finish-load",listener);}
       assert.match((await snapshot(a.lease)).text,/Authenticated test session/);
       await a.view.webContents.session.cookies.flushStore();
       a.view.webContents.session.flushStorageData();

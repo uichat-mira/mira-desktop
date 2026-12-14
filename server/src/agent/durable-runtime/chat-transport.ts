@@ -92,8 +92,12 @@ class ChatProjection {
     if(next===this.view)return;
     this.view=next;
     if(frame.kind==="terminal"){this.terminal=frame.item;this.approval=undefined;}
-    try{this.persist();}catch(error){this.failure=error;this.disconnect();return;}
-    for(const a of this.listeners){this.write(a,assistantDurablePublicChunk({...frame,streamId:a.streamId}));this.publishCommitted(a);}
+    // Memory-only LiveDoc updates have no committed history to persist or replay.
+    if(frame.kind!=="live")try{this.persist();}catch(error){this.failure=error;this.disconnect();return;}
+    for(const a of this.listeners){
+      this.write(a,assistantDurablePublicChunk({...frame,streamId:a.streamId}));
+      if(frame.kind!=="live")this.publishCommitted(a);
+    }
   };
   setApproval(approval:ChatProjection["approval"]){
     if(this.finished||this.terminal||this.failure||JSON.stringify(approval)===JSON.stringify(this.approval))return;

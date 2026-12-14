@@ -13,6 +13,9 @@ const interactOnly = args.has("--interact-only");
 const durableOnly = args.has("--durable-only");
 const durableVisionOnly = args.has("--durable-vision-only");
 const profileLoginOnly = args.has("--profile-login-only");
+const nativeObserveOnly = args.has("--native-observe-only");
+const nativeInteractOnly = args.has("--native-interact-only");
+const harnessObserveOnly = args.has("--harness-observe-only");
 const supportedCiRuntime = process.env.CI === "true" && process.platform === "win32";
 
 if (ciIfSupported && !supportedCiRuntime) {
@@ -48,13 +51,14 @@ const server = createServer((req, res) => {
     return;
   }
   if (req.url === "/interact-next") {
-    res.end("<!doctype html><title>Interact destination</title><h1>Navigation complete</h1>");
+    // Keep the new document genuinely in flight when the next snapshot is requested.
+    setTimeout(() => res.end("<!doctype html><title>Interact destination</title><h1>Navigation complete</h1>"), 250);
     return;
   }
   res.end(`<!doctype html><title>Profile fixture</title>
     <body style="background:#c02040;color:white;min-height:2400px">
-    <h1>Native observation fixture</h1><label for="query">Query fixture</label><input id="query">
-    <button id="continue">Continue</button><p id="result">Pending</p><a href="/interact-next">Next fixture</a>
+    <h1>Native observation fixture</h1><label for="query">Query fixture</label><input id="query"><label for="limited">Limited fixture</label><input id="limited" maxlength="3">
+    <button id="continue">Continue</button><p id="result">Pending</p><a href="/interact-next">Next fixture</a><a href="/interact-next" target="_blank" rel="noopener">Popup fixture</a><form action="/interact-next" method="post" target="_blank"><input type="hidden" name="secret" value="popup-post-private"><button>Post popup fixture</button></form>
     <script>
       const input=document.querySelector("#query"), result=document.querySelector("#result");
       input.addEventListener("input",()=>{result.textContent="Entered: "+input.value});
@@ -89,10 +93,15 @@ function run(file, phase = "") {
 }
 
 try {
-  if(durableVisionOnly){await run("browser-observation.smoke.cjs","durable-vision");}
+  if(nativeInteractOnly){await run("browser-native-action.smoke.cjs");}
+  else if(nativeObserveOnly){await run("browser-native-observe.smoke.cjs");}
+  else if(harnessObserveOnly){await run("browser-observation.smoke.cjs");}
+  else if(durableVisionOnly){await run("browser-observation.smoke.cjs","durable-vision");}
   else if(durableOnly){await run("browser-observation.smoke.cjs","durable");}
   else {
   if (!interactOnly && !profileLoginOnly) {
+    await run("browser-native-observe.smoke.cjs");
+    await run("browser-native-action.smoke.cjs");
     await run("browser-host.smoke.cjs");
     await run("browser-observation.smoke.cjs");
     await run("browser-profile.smoke.cjs", "seed");

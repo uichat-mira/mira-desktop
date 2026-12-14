@@ -74,9 +74,15 @@ async function run() {
     const crossTab=await invoke("chujie_act",{tabId:"fixture-other",action:{kind:"click",ref:ref(first,"Continue")}});
     assert.equal(crossTab.reason,"stale_snapshot");
     const otherResult=await invoke("chujie_act",{tabId:"fixture-other",action:{kind:"fill",ref:ref(otherPage,"Query fixture"),value:"OTHER-TAB"}});
-    assert.equal(otherResult.outcome,"dispatched");
+    assert.equal(otherResult.outcome,"dispatched",JSON.stringify(otherResult));
     assert.match((await invoke("chujie_look",{mode:"snapshot",tabId:"fixture-other"})).text,/Entered: OTHER-TAB/);
     assert.doesNotMatch((await snapshot()).text,/OTHER-TAB/);
+    // An actual maxlength restriction must not become a successful fill.
+    const limitedPage=await snapshot();
+    const limited=await executeHarnessInvocation({toolId:"chujie_act",args:{tabId:"fixture-target",action:{kind:"fill",ref:ref(limitedPage,"Limited fixture"),value:"TOO-LONG"}},userId:user.id,threadId:thread.id});
+    assert.equal(limited.status,"completed",JSON.stringify(limited));
+    assert.equal(limited.toolIsError,true,JSON.stringify(limited));
+    assert.equal((limited.result as Record<string,unknown>).valueConfirmed,false);
     const current=await snapshot();
     const inputRef = ref(current,"Query fixture");
     const oldButton = ref(current,"Continue");
@@ -99,7 +105,16 @@ async function run() {
     assert.equal((await act({kind:"navigate",url:first.url})).outcome,"dispatched");
     assert.match((await snapshot()).text,/Native observation fixture/);
     assert.equal((await act({kind:"navigate",url:"file:///tmp/not-allowed"})).reason,"navigation_blocked");
-    console.log("Native Harness Interact passed: fill / click / stale ref / scroll / link navigation / explicit navigation / blocked scheme");
+    const beforePopup=await snapshot();
+    const popup=await act({kind:"click",ref:ref(beforePopup,"Popup fixture")});
+    assert.equal(popup.outcome,"dispatched",JSON.stringify(popup));
+    assert.deepEqual(popup.popupRequests,[{reason:"background_popup_denied",url:new URL("/interact-next",first.url).href}]);
+    assert.equal((await snapshot()).url,first.url);
+    const post=await act({kind:"click",ref:ref(await snapshot(),"Post popup fixture")});
+    assert.deepEqual(post.popupRequests,[{reason:"popup_post_unsupported"}]);
+    assert.doesNotMatch(JSON.stringify(post),/popup-post-private/);
+    assert.equal((await snapshot()).url,first.url);
+    console.log("Native Harness Interact passed: fill / click / stale ref / scroll / link navigation / explicit navigation / blocked scheme / background GET and POST popup receipts");
   });
   assert.equal(resolveChujieReadiness().state,"unavailable");
 }

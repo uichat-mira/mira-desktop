@@ -1,15 +1,9 @@
 // @vitest-environment jsdom
-import { render } from "@testing-library/react";
-import type { ReactNode } from "react";
-import { useEffect } from "react";
+import { render, screen, within } from "@testing-library/react";
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
 import "@/shared/i18n";
 import type { ChatMessage, ChatRunStatus } from "../core";
 import { UChatThreadView } from "./UChatThreadView";
-
-const markdownPropsSpy = vi.hoisted(() => vi.fn());
-const streamingTextPropsSpy = vi.hoisted(() => vi.fn());
-const streamingTextMountSpy = vi.hoisted(() => vi.fn());
 
 vi.mock("@/app/providers/ThemeProvider", () => ({
   useThemePreferences: () => ({
@@ -19,32 +13,6 @@ vi.mock("@/app/providers/ThemeProvider", () => ({
     setThemeMode: () => {},
     themePresets: [],
   }),
-}));
-
-vi.mock("@/shared/ui/MarkdownText", () => ({
-  default: (props: {
-    children?: string;
-    animated?: boolean;
-    isAnimating?: boolean;
-  }) => {
-    markdownPropsSpy(props);
-    return <div>{props.children}</div>;
-  },
-}));
-
-vi.mock("@/shared/ui/StreamingTextRenderer", () => ({
-  getStreamingTextVisibleRevision: () => 0,
-  default: (props: {
-    text: string;
-    isStreaming?: boolean;
-    children: (visibleText: string) => ReactNode;
-  }) => {
-    useEffect(() => {
-      streamingTextMountSpy();
-    }, []);
-    streamingTextPropsSpy(props);
-    return props.children(props.text);
-  },
 }));
 
 const assistantMessage = (
@@ -62,7 +30,7 @@ const assistantMessage = (
 
 const threadView = (message: ChatMessage, runStatus: ChatRunStatus) => (
   <UChatThreadView
-    activeThreadId="thread-1"
+    activeThreadId={message.threadId}
     title="Thread"
     messages={[message]}
     composer={{ text: "", attachments: [] }}
@@ -82,9 +50,6 @@ const threadView = (message: ChatMessage, runStatus: ChatRunStatus) => (
 );
 
 beforeEach(() => {
-  markdownPropsSpy.mockClear();
-  streamingTextPropsSpy.mockClear();
-  streamingTextMountSpy.mockClear();
   vi.stubGlobal("requestAnimationFrame", vi.fn(() => 1));
   vi.stubGlobal("cancelAnimationFrame", vi.fn());
 });
@@ -93,24 +58,57 @@ afterEach(() => {
   vi.unstubAllGlobals();
 });
 
-test("UChatThreadView keeps Streamdown in streaming mode without word animation", () => {
-  const { rerender } = render(
-    threadView(assistantMessage("streaming", "streaming"), { type: "running" }),
+test("streaming text is visible immediately, including a large first chunk", () => {
+  const text = "已有完整正文，包含中文和 👨‍👩‍👧‍👦。";
+  const { container, rerender } = render(
+    threadView(assistantMessage(text, "streaming"), { type: "running" }),
   );
+  const row = () => container.querySelector('[data-uchat-message-id="assistant-1"]')!;
+  expect(row()).toHaveTextContent(text);
+  expect(row().querySelector("[data-sd-animate]")).toBeNull();
 
-  const streamingProps = markdownPropsSpy.mock.lastCall?.[0];
-  expect(streamingProps).toEqual(expect.objectContaining({ isAnimating: true }));
-  expect(streamingProps?.animated).toBeUndefined();
-  expect(streamingTextPropsSpy).toHaveBeenLastCalledWith(
-    expect.objectContaining({ text: "streaming", isStreaming: true }),
-  );
+  rerender(threadView(assistantMessage(text + " 新增内容", "streaming"), { type: "running" }));
+  expect(row()).toHaveTextContent(text + " 新增内容");
 
-  markdownPropsSpy.mockClear();
-  rerender(threadView(assistantMessage("complete", "complete"), { type: "idle" }));
+  rerender(threadView(assistantMessage(text + " 新增内容", "complete"), { type: "idle" }));
+  expect(row()).toHaveTextContent(text + " 新增内容");
+});
 
-  const completeProps = markdownPropsSpy.mock.lastCall?.[0];
-  expect(completeProps).toEqual(expect.objectContaining({ isAnimating: false }));
-  expect(completeProps?.animated).toBeUndefined();
+test("switching back to a running thread restores its received text instead of replaying it", () => {
+  const first = assistantMessage("线程一已经接收到的完整文字", "streaming");
+  const other = { ...assistantMessage("另一个线程的正文", "complete"), id: "assistant-2", threadId: "thread-2" };
+  const { rerender } = render(threadView(first, { type: "running" }));
+  rerender(threadView(other, { type: "idle" }));
+  expect(screen.getByText("另一个线程的正文")).toBeInTheDocument();
+  const received = "线程一已经接收到的完整文字以及后台新增";
+  rerender(threadView(assistantMessage(received, "streaming"), { type: "running" }));
+  expect(screen.getByText(received)).toBeInTheDocument();
+  expect(screen.queryByText("另一个线程的正文")).toBeNull();
+});
+
+test("committed Durable prose and new live prose stay visible in event order", () => {
+  const message: ChatMessage = {
+    ...assistantMessage("", "streaming"),
+    parts: [
+      { type: "text", id: "entry:3:0", text: "已经提交的 **公开过程**" },
+      { type: "data", name: "durable-activity", value: {
+        id: "tool:4", kind: "tool", conversationId: 1, taskId: 4, callId: "call-4",
+        toolId: "read", status: "completed",
+      } },
+      { type: "text", id: "partial:1:9:1:0", text: "刚收到的 **回答增量**" },
+    ],
+  };
+  const { container, rerender } = render(threadView(message, { type: "running" }));
+  const committed = container.querySelector('[data-durable-text-id="entry:3:0"]')!;
+  const live = container.querySelector('[data-durable-text-id="partial:1:9:1:0"]')!;
+  expect(within(committed as HTMLElement).getByText("公开过程", { selector: '[data-streamdown="strong"]' })).toBeInTheDocument();
+  expect(within(live as HTMLElement).getByText("回答增量", { selector: '[data-streamdown="strong"]' })).toBeInTheDocument();
+  expect(committed.compareDocumentPosition(live) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+  const settled = {...message, parts: [...message.parts.slice(0, 2), {type:"text" as const, id:"entry:10:0", text:"完整的 **最终回答**"}]};
+  rerender(threadView(settled, {type:"running"}));
+  expect(container.querySelector('[data-durable-text-id="partial:1:9:1:0"]')).toBeNull();
+  expect(screen.getByText("最终回答", {selector:'[data-streamdown="strong"]'})).toBeInTheDocument();
+  expect(screen.getByText("公开过程", {selector:'[data-streamdown="strong"]'})).toBeInTheDocument();
 });
 
 test("UChatThreadView coalesces repeated auto-scroll requests into one animation frame", () => {
@@ -125,33 +123,17 @@ test("UChatThreadView coalesces repeated auto-scroll requests into one animation
   expect(requestAnimationFrameSpy).toHaveBeenCalledTimes(1);
 });
 
-test("UChatThreadView mounts the text renderer while waiting for the first chunk", () => {
+test("the first chunk and canonical finish remain visible without a playback queue", () => {
   const waitingMessage: ChatMessage = {
     ...assistantMessage("", "streaming"),
     parts: [],
   };
-
-  const { rerender } = render(
-    threadView(waitingMessage, { type: "running" }),
-  );
-
-  expect(streamingTextPropsSpy).toHaveBeenLastCalledWith(
-    expect.objectContaining({ text: "", isStreaming: true }),
-  );
-  expect(streamingTextMountSpy).toHaveBeenCalledTimes(1);
-
-  rerender(
-    threadView(
-      {
-        ...assistantMessage("完整答案", "complete"),
-        id: "persisted-assistant-1",
-      },
-      { type: "idle" },
-    ),
-  );
-
-  expect(streamingTextMountSpy).toHaveBeenCalledTimes(1);
-  expect(streamingTextPropsSpy).toHaveBeenLastCalledWith(
-    expect.objectContaining({ text: "完整答案", isStreaming: false }),
-  );
+  const { rerender } = render(threadView(waitingMessage, { type: "running" }));
+  rerender(threadView(assistantMessage("首批回答已经到达", "streaming"), {type:"running"}));
+  expect(screen.getByText("首批回答已经到达")).toBeInTheDocument();
+  rerender(threadView({
+    ...assistantMessage("完整答案与结束事件同批到达", "complete"),
+    id: "persisted-assistant-1",
+  }, {type:"idle"}));
+  expect(screen.getByText("完整答案与结束事件同批到达")).toBeInTheDocument();
 });
