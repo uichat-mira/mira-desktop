@@ -232,6 +232,14 @@ Thread detail
 
 用于把乐观状态收敛到 backend title、metadata 和持久化 Message。
 
+### DSK-046 · 首轮标题提前
+
+- 普通问答与 Durable 均在首条用户消息成功持久化（Durable 为原生 Run 绑定事务提交）后独立启动现有标题服务，只使用首条用户消息与已配置 llm 角色；不等待答案、无额外执行器，后续发送及恢复不触发重复命名。同线程并发请求共享一次标题请求，保留既有 15 秒超时和失败时的首句标题行为。
+- 写回前重新校验线程所有权、未命名状态和首条用户消息 ID；用户手动设置非默认标题或删除线程时不覆盖、不恢复已删除记录。
+- Desktop 只对刚发送首轮的未命名线程观察摘要：共享单次在途读取，1 秒间隔、30 秒观察窗口、5 秒请求超时，命名或线程删除后停止，应用会话卸载时取消。只合并标题，不替换消息或触发主任务恢复；超出观察窗口时仍由正常历史刷新读取持久化标题。
+- Mac 实际 Electron + Host + Pi/SQLite + loopback 模型协议实验：普通问答和 Durable 均在 running 时显示新标题，Durable 主回复先结束后标题仍可独立显示；三次聊天 POST、三次主模型请求、三次标题请求，无重复。服务端相关回归 105/105，Desktop 相关回归 31/31，全仓 pnpm check exit 0。首次服务端测试失败原因为新增测试消息缺少 canonical text part，补齐后重跑通过。日志 .test-artifact/dsk-046/title-{server-r2,ui,electron,check}.log。Windows、真实模型和超过观察窗口的主会场体验未复验。
+
+
 ## 6. Welcome 与 Thread 创建
 
 进入“新对话”时：

@@ -216,6 +216,7 @@ const startAgentRunPolling = (run: AgentRun) => {
 // 获取对话列表
 export async function getThreads(
   filters?: ThreadListFilters,
+  options?: { signal?: AbortSignal; timeout?: number },
 ): Promise<Thread[]> {
   const params = new URLSearchParams();
   if (filters?.status) params.append("status", filters.status);
@@ -223,7 +224,7 @@ export async function getThreads(
   if (filters?.sortOrder) params.append("sortOrder", filters.sortOrder);
 
   const query = params.toString();
-  return get<Thread[]>(`/threads${query ? `?${query}` : ""}`, CHAT_REQUEST_CONFIG);
+  return get<Thread[]>(`/threads${query ? `?${query}` : ""}`, options ? { ...CHAT_REQUEST_CONFIG, ...options } : CHAT_REQUEST_CONFIG);
 }
 
 // 获取对话详情（含消息）

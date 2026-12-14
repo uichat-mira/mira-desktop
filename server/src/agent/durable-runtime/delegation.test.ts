@@ -748,7 +748,8 @@ test("candidate chat SSE survives detach, native approval and terminal history r
       await new Promise(r=>setTimeout(r,25));
     }
     expect(pending?.status).toBe("waiting_approval");expect(calls).toBe(2);
-    expect(titleModel).not.toHaveBeenCalled();
+    expect(titleModel).toHaveBeenCalledTimes(1);
+    expect(threadService.getThreadSummaryById(thread.id,1)?.title).toBe("编辑笔记");
     expect(fs.readFileSync(path.join(root,"note.txt"),"utf8")).toBe(marker);
     started.stream.destroy();
     expect(()=>attachDurableChat(started.run,2)).toThrow();

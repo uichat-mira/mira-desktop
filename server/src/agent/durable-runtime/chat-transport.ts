@@ -10,7 +10,7 @@ import { getSqlite } from "@/db";
 import { messageRepository } from "@/db/repositories";
 import { agentRunRepository } from "@/db/repositories/agent-run.repository";
 import { threadService } from "@/services/thread.service";
-import { generateThreadTitleForTurn, getLatestUserTitleSeed } from "@/services/thread-title.service.js";
+import { generateThreadTitleForTurn, getLatestUserTitleSeed, shouldGenerateTitle } from "@/services/thread-title.service.js";
 import { resolveAppDataStorageRoot } from "@/utils/app-data-storage-root";
 import { agentRunStore } from "../run-store";
 import { startAgentRunControlLease, finishAgentRunControl, cancelAgentRunExecution } from "../run-control";
@@ -140,7 +140,6 @@ class ChatProjection {
   disconnect(){for(const a of this.listeners)a.stream.push(null);}
   // Native snapshot is the authority. No client input can write this view.
   get outcome(){return this.terminal;}
-  get committedText(){return publicMessageParts(this.view,true).flatMap(p=>p.type==="text"?[p.text]:[]).join("\n");}
 }
 
 type Active={run:AgentRun;projection:ChatProjection;handle?:NativeHandle;cancelled:boolean;ready:Promise<void>;settled:Promise<void>;refreshBrowserAuthority?:RefreshLocalChujieAuthority};
@@ -172,7 +171,7 @@ export function startDurableChat(input:{
   assertDurableHostRuntime();
   // The application binding is one SQLite transaction, not a second
   // execution ledger. No native driver can start before it commits.
-  const {run,projection}=getSqlite().transaction(()=>{
+  const {run,projection,titleEligible}=getSqlite().transaction(()=>{
     if(hasActiveDurableChat(input.threadId,input.userId))
       throw badRequest("An unsettled Agent run already owns this thread");
     if(agentRunRepository.findRunByAssistantMessage(input.threadId,input.userId,input.assistantMessageId))
@@ -180,6 +179,9 @@ export function startDurableChat(input:{
 
     if(input.assistantMessageId===input.parentId||messageRepository.findById(input.assistantMessageId))
       throw createRouteError({statusCode:409,code:"AGENT_REQUEST_DUPLICATE",message:"Assistant message identity is already in use"});
+    const titleThread = threadRepository.findById(input.threadId,input.userId);
+    const titleEligible = !!titleThread && shouldGenerateTitle(titleThread.title) &&
+      (!input.persistParent || !threadService.getMessages(input.threadId,input.userId).some(message => message.role === "user"));
     if(input.persistParent)input.persistParent();
     const parent=threadService.getMessageById(input.parentId,input.userId);
     if(!parent||parent.threadId!==input.threadId||parent.role!=="user")throw badRequest("Durable chat requires its original user message");
@@ -192,8 +194,14 @@ export function startDurableChat(input:{
     const run=agentRunRepository.update(created.id,{status:"running"});
     const projection=new ChatProjection(run);
     projection.persist();
-    return {run,projection};
+    return {run,projection,titleEligible};
   }).immediate();
+  // Start auxiliary naming only after the original user/Run binding commits.
+  // Resume/reattach never start another title request.
+  if(titleEligible)void generateThreadTitleForTurn({
+    threadId: input.threadId, userId: input.userId, userMessageId: input.parentId,
+    question: getLatestUserTitleSeed(input.runtimeInput.messages.at(-1)),
+  });
   const state=driveDurableChat(run,"start",open,projection,localBrowserToken);
   return {run,stream:state.projection.attach(),settled:state.settled};
 }
@@ -229,13 +237,6 @@ function driveDurableChat(run:AgentRun,phase:"start"|"resume",open?:typeof openC
       projection.assertTerminal();
       const status=result.status==="answered"?"completed":result.status==="cancelled"?"cancelled":result.status==="blocked"||result.status==="budget_exhausted"?"blocked":"failed";
       agentRunStore.complete(run.id,{status,...(projection.outcome?.reason?{terminalReason:projection.outcome.reason}:{})});
-      if(status==="completed"){
-        await generateThreadTitleForTurn({
-          threadId:run.threadId,userId:run.userId,
-          question:getLatestUserTitleSeed(run.runtimeInput?.messages.at(-1)),
-          answer:projection.committedText,
-        });
-      }
       projection.finish();
     }catch(error){
       admissionFailed(error);

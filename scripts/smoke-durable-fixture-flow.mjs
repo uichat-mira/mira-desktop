@@ -18,6 +18,8 @@ export async function smokeDurableFixture({electronApp,page,backendOrigin,worksp
   const strengthMode=process.argv.includes("--agent-strength");
   const concurrencyMode=process.argv.includes("--thread-concurrency");
   const scaleMode=process.argv.includes("--trajectory-scale");
+  const titleMode=process.argv.includes("--thread-title");
+  const titleRequests=new Map(),mainRequests=new Map();
   const scaleCycles=24;
   const scaleFile=marker+"\n"+Array.from({length:64},(_,i)=>i+": "+"0123456789abcdef".repeat(8)).join("\n");
   let scaleRun;
@@ -37,6 +39,26 @@ export async function smokeDurableFixture({electronApp,page,backendOrigin,worksp
     req.on("end",()=>{
       try{
         const body=JSON.parse(raw),messages=body.messages??[],tools=body.tools??[];
+        if(titleMode){
+          const wire=JSON.stringify(messages);
+          const label=wire.match(/TITLE-DSK046-([ABC])/)?.[1];
+          if(label&&body.stream){
+            const isTitle=wire.includes("生成一个简短的中文标题");
+            const requests=isTitle?titleRequests:mainRequests;
+            assert.ok(!requests.has(label),"Duplicate "+(isTitle?"title":"main")+" request: "+label);
+            if(isTitle)assert.equal(Boolean(tools.length),false);
+            const base={id:"title-fixture-"+label+"-"+isTitle,object:"chat.completion.chunk",created:1,model};
+            res.writeHead(200,{"Content-Type":"text/event-stream","Cache-Control":"no-cache"});
+            const chunk=(delta,finish_reason=null)=>res.write("data: "+JSON.stringify({...base,choices:[{index:0,delta,finish_reason}]})+"\n\n");
+            if(!isTitle)chunk({role:"assistant",content:"Partial-"+label+". "});
+            requests.set(label,{tools:tools.length,finish:()=>{
+              assert.ok(!res.destroyed,"Fixture stream unexpectedly closed: "+label);
+              chunk({role:"assistant",content:isTitle?"标题"+label:"Final-"+label+"."});
+              chunk({},"stop");res.end("data: [DONE]\n\n");
+            }});
+            return;
+          }
+        }
         if(scaleMode){
           const common={id:"chatcmpl-scale-"+(scaleRun?.calls??0),created:Math.floor(Date.now()/1000),model};
           if(!body.stream)return res.end(JSON.stringify({...common,object:"chat.completion",choices:[{index:0,message:{role:"assistant",content:"Scale fixture"},finish_reason:"stop"}]}));
@@ -150,6 +172,47 @@ export async function smokeDurableFixture({electronApp,page,backendOrigin,worksp
       while(Date.now()<until){const result=await fn();if(result)return result;await new Promise(r=>setTimeout(r,250));}
       throw Error("Durable fixture condition timeout");
     };
+    if(titleMode){
+      const reports=[];
+      for(const [label,agentEnabled,late] of [["A",false,false],["B",true,false],["C",true,true]]){
+        const owner=await api("/threads","POST",{title:"新对话",agentEnabled});
+        await page.reload();
+        const unnamed=page.getByRole("button",{name:"新对话",exact:true}).and(page.locator("[data-run-status]"));
+        await unnamed.waitFor({timeout:30000});await unnamed.click();
+        await page.locator("textarea").last().fill("TITLE-DSK046-"+label+" Reply in plain text.");
+        await page.getByRole("button",{name:/^(Send|发送)$/}).click();
+        await wait(()=>titleRequests.has(label)&&mainRequests.has(label),30000);
+        const persisted=()=>api("/threads/"+owner.id);
+        const first=await persisted();
+        assert.equal(first.messages.filter(m=>m.role==="user").length,1);
+        assert.equal(first.title,"新对话");
+        assert.equal(mainRequests.get(label).tools>0,agentEnabled);
+        const named=page.getByRole("button",{name:"标题"+label,exact:true}).and(page.locator("[data-run-status]"));
+        if(late){
+          mainRequests.get(label).finish();
+          await wait(async()=> (await persisted()).messages.some(m=>m.role==="assistant"&&m.content.includes("Final-"+label+".")),30000);
+          await wait(async()=>await unnamed.getAttribute("data-run-status")==="idle",30000);
+          assert.equal((await persisted()).title,"新对话");
+          titleRequests.get(label).finish();
+          await named.waitFor({timeout:20000});
+          assert.equal(await named.getAttribute("data-run-status"),"idle");
+        }else{
+          titleRequests.get(label).finish();
+          await named.waitFor({timeout:20000});
+          assert.equal(await named.getAttribute("data-run-status"),"running");
+          assert.equal((await persisted()).title,"标题"+label);
+          await page.getByText("Partial-"+label+".",{exact:false}).first().waitFor({timeout:20000});
+          mainRequests.get(label).finish();
+          await wait(async()=>await named.getAttribute("data-run-status")==="idle",30000);
+          await page.getByText("Final-"+label+".",{exact:false}).first().waitFor({timeout:20000});
+        }
+        reports.push({label,agentEnabled,titleBeforeMain:!late,title:(await persisted()).title,posts});
+        console.log(JSON.stringify({phase:"thread-title-verified",...reports.at(-1)}));
+      }
+      assert.equal(titleRequests.size,3);assert.equal(mainRequests.size,3);assert.equal(posts,3);
+      console.log(JSON.stringify({pass:true,phase:"thread-title-parallel",reports}));
+      return;
+    }
     if(scaleMode){
       const reports=[];
       const surface=page.locator("[data-trajectory-surface]");

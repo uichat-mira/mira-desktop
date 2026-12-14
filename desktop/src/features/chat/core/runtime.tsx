@@ -10,6 +10,7 @@ import {
   type ReactNode,
 } from "react";
 import { ChatRuntime } from "@/shared/uchat/core";
+import { observeFirstTurnTitles } from "./thread-title-observation";
 import {
   UChatApplicationStateProvider,
   useUChatRuntime,
@@ -118,6 +119,8 @@ function AppChatRuntimeEffects({
   const runtime = useChatRuntime();
   const hasBootstrappedActiveThreadRef = useRef(false);
   const storageKey = activeThreadStorageKey(sessionKey);
+
+  useEffect(() => observeFirstTurnTitles(runtime), [runtime]);
 
   useEffect(() => {
     return runtime.store.subscribe((state, previous) => {
