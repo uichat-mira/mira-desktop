@@ -190,12 +190,12 @@ R01 回归证据（2026-12-12，Mac）：真实 Streamdown DOM 新增回归验�
 - 服务端 delegation / trajectory integration 65 项通过，原生 scanTasks 独立核实终态毫秒值；初次取证 inspect 只包含活动任务，已改为实际持久记录。桌面 5 文件 95 项通过；root pnpm check exit 0；日志 .test-artifact/uchat-finalization/{reconnect-before-retry,reconnect-after,server-retry,desktop,check}.log。
 - 边界：已验证活跃 Run 的整页 reload 和首次订阅失败；不保证无限断网、所有后端重启场景及 Windows 打包表现。未执行本轮真实供应商再烟测，不把施工验证等同于独立产品验收。不关闭 Issue、不合并 dev、不发布。
 
-### DSK-046 · 真人体验收敛（第一批）
+### DSK-046 · UChat 过程表达
 
 - 消息、公开正文和活动的原生 ID 定位保留程序化 focus 与必要展开，不再为这些非交互容器绘制定位描边；按钮键盘焦点仍保留。
 - 明确 answered 且存在可信原生答案边界时，已完成/已失败的局部活动允许整轮默认收起；失败事实仍可展开，未结算、取消、不确定、审批等待不自动收起。耗时使用既有 elapsedMs 以本地化时分秒呈现，历史缺值不推测。
 - 相邻原生活动组独立限高 min(400px, 50vh)，短组保持自然高度，运行时贴底跟随，向上阅读停止，回到底部恢复；精确定位优先于跟随。公开发言保留原有分段和顺序，不合并跨公开文字的活动组。历史展开可浏览全部组内记录。跨多个公开发言的长过程整体布局仍待真人复验。
-- 不涉及 Pi、审批、工具能力、预算、持久化、标题调度或 Trajectory 分页实现。本批工程证据不代替维护者验收。
+- 本节只描述 UChat 过程表达，不涉及 Pi、审批、工具能力、预算或持久化。Trajectory 连续滚动见 [Trajectory Workbench](architecture/trajectory-workbench.md#dsk-046-continuous-event-browsing)，标题见下文。工程证据不代替维护者验收。
 
 ### 持久化边界
 
@@ -234,10 +234,10 @@ Thread detail
 
 ### DSK-046 · 首轮标题提前
 
-- 普通问答与 Durable 均在首条用户消息成功持久化（Durable 为原生 Run 绑定事务提交）后独立启动现有标题服务，只使用首条用户消息与已配置 llm 角色；不等待答案、无额外执行器，后续发送及恢复不触发重复命名。同线程并发请求共享一次标题请求，保留既有 15 秒超时和失败时的首句标题行为。
-- 写回前重新校验线程所有权、未命名状态和首条用户消息 ID；用户手动设置非默认标题或删除线程时不覆盖、不恢复已删除记录。
+- 服务端标题触发及写回边界见 [CHAT_CURRENT_TRUTH · Normal Chat](CHAT_CURRENT_TRUTH.md#41-normal-chat)，普通问答与 Durable 共用该服务。
 - Desktop 只对刚发送首轮的未命名线程观察摘要：共享单次在途读取，1 秒间隔、30 秒观察窗口、5 秒请求超时，命名或线程删除后停止，应用会话卸载时取消。只合并标题，不替换消息或触发主任务恢复；超出观察窗口时仍由正常历史刷新读取持久化标题。
 - Mac 实际 Electron + Host + Pi/SQLite + loopback 模型协议实验：普通问答和 Durable 均在 running 时显示新标题，Durable 主回复先结束后标题仍可独立显示；三次聊天 POST、三次主模型请求、三次标题请求，无重复。服务端相关回归 105/105，Desktop 相关回归 31/31，全仓 pnpm check exit 0。首次服务端测试失败原因为新增测试消息缺少 canonical text part，补齐后重跑通过。日志 .test-artifact/dsk-046/title-{server-r2,ui,electron,check}.log。Windows、真实模型和超过观察窗口的主会场体验未复验。
+- 收尾卫生复验：过期摘要不写回，流式增量不重复检查首轮命名资格；Desktop 76/76、Server 105/105、标题 Electron 三场景再次通过，root pnpm check exit 0。日志 .test-artifact/dsk-046/hygiene-{desktop,server,title-electron,check}.log。
 
 
 ## 6. Welcome 与 Thread 创建

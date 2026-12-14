@@ -3,13 +3,14 @@ import { getThreads, type Thread } from "@/shared/api/thread";
 
 const READ_INTERVAL_MS = 1000;
 const OBSERVATION_WINDOW_MS = 30_000;
+const SUMMARY_REQUEST_TIMEOUT_MS = 5000;
 const isUntitled = (title: string) => !title.trim() || title.trim() === "新对话";
 
 /** Observe only metadata for newly sent first turns. Never reconcile streaming
  * message parts, or keep a background poll for existing conversations. */
 export function observeFirstTurnTitles(
   runtime: Pick<ChatRuntime, "getThread" | "store" | "hasLocalRun">,
-  load: (signal: AbortSignal) => Promise<Pick<Thread, "id" | "title">[]> = (signal: AbortSignal) => getThreads(undefined, { signal, timeout: 5000 }),
+  load: (signal: AbortSignal) => Promise<Pick<Thread, "id" | "title">[]> = (signal: AbortSignal) => getThreads(undefined, { signal, timeout: SUMMARY_REQUEST_TIMEOUT_MS }),
 ) {
   const pending = new Map<string, { messageId: string; deadline: number }>();
   const controller = new AbortController();
@@ -39,6 +40,8 @@ export function observeFirstTurnTitles(
     try {
       const summaries = await load(controller.signal);
       if (controller.signal.aborted) return;
+      // A slow response may arrive after the observation window expires.
+      prune();
       for (const summary of summaries) {
         const item = pending.get(summary.id);
         if (!item || isUntitled(summary.title) || !isCurrent(summary.id, item.messageId)) continue;
@@ -58,10 +61,14 @@ export function observeFirstTurnTitles(
   const unsubscribe = runtime.store.subscribe((state, previous) => {
     if (state.threads === previous.threads) return;
     prune();
+    const previousById = new Map(previous.threads.map(thread => [thread.id, thread]));
     for (const thread of state.threads) {
-      if (!isUntitled(thread.title) || pending.has(thread.id) || !runtime.hasLocalRun(thread.id)) continue;
-      const prior = previous.threads.find(item => item.id === thread.id);
-      if (prior?.messages.some(message => message.role === "user")) continue;
+      if (!isUntitled(thread.title) || pending.has(thread.id)) continue;
+      const prior = previousById.get(thread.id);
+      // Streaming updates replace assistant parts, not the first-turn
+      // admission. Do not rescan history on every delta.
+      if (prior === thread || prior?.messages.length === thread.messages.length) continue;
+      if (!runtime.hasLocalRun(thread.id) || prior?.messages.some(message => message.role === "user")) continue;
       const first = thread.messages.find(message => message.role === "user");
       if (first) pending.set(thread.id, { messageId: first.id, deadline: Date.now() + OBSERVATION_WINDOW_MS });
     }

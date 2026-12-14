@@ -96,7 +96,6 @@ function RowDetail({ run, conversationId, row, revision, onClose, onChild, initi
 }
 
 function RunView({ run, refresh, target }: { run: RunBinding; refresh: number; target?:TrajectoryTarget }) {
-  const { t } = useTranslation();
   const [attempt, setAttempt] = useState(0);
   const observation = useTrajectoryObservation(run, attempt + refresh);
   const [conversations, setConversations] = useState([target?.conversationId??1]);

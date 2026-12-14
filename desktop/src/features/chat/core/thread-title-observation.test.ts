@@ -74,3 +74,32 @@ test("metadata observation has a deadline and aborts on disposal",async()=>{
   const signal=blocked.mock.calls[0][0];
   g.close();expect(signal.aborted).toBe(true);
 });
+
+
+test("a summary received after the observation deadline is ignored", async () => {
+  let release!: (value: {id:string;title:string}[]) => void;
+  const load = vi.fn(() => new Promise<{id:string;title:string}[]>(resolve => { release = resolve; }));
+  const {runtime, close} = fixture(load);
+  try {
+    await vi.advanceTimersByTimeAsync(1000);
+    await vi.advanceTimersByTimeAsync(30000);
+    release([{id:"A",title:"Expired title"}]);
+    await vi.advanceTimersByTimeAsync(0);
+    expect(runtime.getThread("A")?.title).toBe("新对话");
+    expect(load).toHaveBeenCalledTimes(1);
+  } finally { close(); }
+});
+
+test("streaming part updates do not reopen title admission for an expired first turn", async () => {
+  const load = vi.fn(async () => [{id:"A",title:"新对话"}]);
+  const {runtime,store,close} = fixture(load);
+  try {
+    await vi.advanceTimersByTimeAsync(31000);
+    runtime.hasLocalRun.mockClear();
+    const count = load.mock.calls.length;
+    for (let i=0; i<10; i++) store.getState().appendMessagePart("A","answer",{type:"text",text:"delta"});
+    await vi.advanceTimersByTimeAsync(2000);
+    expect(runtime.hasLocalRun).not.toHaveBeenCalled();
+    expect(load).toHaveBeenCalledTimes(count);
+  } finally { close(); }
+});

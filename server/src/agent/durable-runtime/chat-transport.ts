@@ -10,7 +10,7 @@ import { getSqlite } from "@/db";
 import { messageRepository } from "@/db/repositories";
 import { agentRunRepository } from "@/db/repositories/agent-run.repository";
 import { threadService } from "@/services/thread.service";
-import { generateThreadTitleForTurn, getLatestUserTitleSeed, shouldGenerateTitle } from "@/services/thread-title.service.js";
+import { generateFirstTurnTitle, getUserTitleSeed, shouldGenerateTitle } from "@/services/thread-title.service.js";
 import { resolveAppDataStorageRoot } from "@/utils/app-data-storage-root";
 import { agentRunStore } from "../run-store";
 import { startAgentRunControlLease, finishAgentRunControl, cancelAgentRunExecution } from "../run-control";
@@ -198,9 +198,9 @@ export function startDurableChat(input:{
   }).immediate();
   // Start auxiliary naming only after the original user/Run binding commits.
   // Resume/reattach never start another title request.
-  if(titleEligible)void generateThreadTitleForTurn({
+  if(titleEligible)void generateFirstTurnTitle({
     threadId: input.threadId, userId: input.userId, userMessageId: input.parentId,
-    question: getLatestUserTitleSeed(input.runtimeInput.messages.at(-1)),
+    question: getUserTitleSeed(input.runtimeInput.messages.at(-1)),
   });
   const state=driveDurableChat(run,"start",open,projection,localBrowserToken);
   return {run,stream:state.projection.attach(),settled:state.settled};

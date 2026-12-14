@@ -73,7 +73,7 @@ export const generateThreadTitleFromQuestion = async ({
   return cleanGeneratedTitle(title) || "新对话";
 };
 
-export const getLatestUserTitleSeed = (message: NormalizedChatMessage | undefined) =>
+export const getUserTitleSeed = (message: NormalizedChatMessage | undefined) =>
   describeMessageForTitle(message);
 
 export const getFallbackThreadTitle = (
@@ -107,7 +107,7 @@ const TITLE_REQUEST_TIMEOUT_MS = 15_000;
 // for the same first message joins the existing request, never the executor.
 const pendingTitles = new Map<string, Promise<void>>();
 
-export function generateThreadTitleForTurn(input: {
+export function generateFirstTurnTitle(input: {
   threadId: string;
   userId: number;
   userMessageId: string;

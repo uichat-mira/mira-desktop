@@ -35,7 +35,7 @@ import {
   persistAssistantMessage,
   persistVisibleUserMessage,
 } from "./message-persistence.js";
-import { generateThreadTitleForTurn, getLatestUserTitleSeed, shouldGenerateTitle } from "@/services/thread-title.service.js";
+import { generateFirstTurnTitle, getUserTitleSeed, shouldGenerateTitle } from "@/services/thread-title.service.js";
 import { resolveChatToolSurface } from "./chat-tool-surface.js";
 import type {
   ChatMessagesBody,
@@ -209,7 +209,6 @@ const hostHistoryForProvider = (
 );
 
 const sendPersistedDefaultChatStream = ({
-  app,
   reply,
   threadId,
   authUserId,
@@ -220,7 +219,6 @@ const sendPersistedDefaultChatStream = ({
   params,
   preludeChunks,
 }: {
-  app: FastifyInstance;
   reply: FastifyReply;
   threadId: string;
   authUserId: number;
@@ -240,9 +238,9 @@ const sendPersistedDefaultChatStream = ({
         threadId, userId: authUserId, userMessageId, messages,
       });
   const assistantMessageId = crypto.randomUUID();
-  if (titleEligible) void generateThreadTitleForTurn({
+  if (titleEligible) void generateFirstTurnTitle({
     threadId, userId: authUserId, userMessageId: latestUserMessageId,
-    question: getLatestUserTitleSeed(latestUserMessage),
+    question: getUserTitleSeed(latestUserMessage),
   });
 
   prepareEventStreamReply(reply);
@@ -456,7 +454,6 @@ export const registerProxyProviderChatRoutes = async (
 
         if (typeof threadId === "string" && authUser) {
           return sendPersistedDefaultChatStream({
-            app,
             reply,
             threadId,
             authUserId: authUser.id,

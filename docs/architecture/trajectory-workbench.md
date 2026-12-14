@@ -1,4 +1,4 @@
-# Trajectory Workbench (DSK-043 / DSK-044)
+# Trajectory Workbench (DSK-043 / DSK-044 / DSK-046)
 
 The desktop Trajectory is a read-only thread-owned Workbench surface, based on the accepted Host contract in [trajectory-host.md](trajectory-host.md). Reference interaction: DSH's dense event list and selected-event inspector, adapted to Mira tokens. No new driver, execution ledger, backend API or Chat protocol.
 
@@ -6,11 +6,11 @@ The desktop Trajectory is a read-only thread-owned Workbench surface, based on t
 
 - Registration: `features/trajectory/TrajectorySurface.tsx` contributes one instance per Workbench session; recovery stores only the surface identity (null checkpoint), not tool results. The existing Workbench owns tabs, close, width and maximize. Inactive/hidden surfaces unmount the reader. Only the Electron desktop registers the entry.
 - `api.ts` uses the existing authenticated request/runtime adapter; it validates thread/run/message identities, conversation/row IDs and advancing page cursors. The SSE observer validates stream identity and rejects unexpected closure. It sends no mutation.
-- `useTrajectory.ts` owns abortable single-flight reads and coalesced invalidation. Revisions refresh existing reads; changing the scope or hiding cancels the reader. Unexpected disconnect or normal closure while the selected Run is still nonterminal permits three bounded retries (1/2/4s), only while visible; a committed change replenishes the retry allowance. This accounts for the Host returning ready/closed before native admission finishes. A terminal Run refreshes once on normal closure, with no background polling. Transitions between nonterminal and terminal Run status cancel obsolete observations. After retry exhaustion the disconnected state remains explicit and manual refresh is available. Observation never resumes or cancels execution.
-- `TrajectoryView.tsx` renders bounded pages (40 native records requested), native child navigation and lazily fetched tool text. Empty filtered pages preserve the cursor. Container queries switch between a narrow inspector/list and wide split view; no new window state. Tool content uses inert text, no masking, no raw HTML. Missing/non-text/truncated content is explicit; the detail is a 4096-character preview, not full native Entry. No sensitive result persisted in localStorage. Model usage is reported-only; task wall time includes waits. The original overview marked only the current page, not a complete timeline; DSK-046 replaces that event-page surface with the continuous reader described below. No invented TTFT, throughput, raw context injection or model reasoning.
+- `useTrajectory.ts` owns abortable single-flight Run/detail reads and coalesced invalidation; `useTrajectoryPages.ts` owns continuous native event reads. Revisions refresh existing reads; changing the scope or hiding cancels the reader. Unexpected disconnect or normal closure while the selected Run is still nonterminal permits three bounded retries (1/2/4s), only while visible; a committed change replenishes the retry allowance. This accounts for the Host returning ready/closed before native admission finishes. A terminal Run refreshes once on normal closure, with no background polling. Transitions between nonterminal and terminal Run status cancel obsolete observations. After retry exhaustion the disconnected state remains explicit and manual refresh is available. Observation never resumes or cancels execution.
+- `TrajectoryView.tsx` renders a continuous virtualized event list (native requests remain bounded to 40 records), native Child navigation and lazily fetched tool text. Empty filtered native windows preserve the cursor. Container queries switch between a narrow inspector/list and wide split view; no new window state. Tool content uses inert text, no masking, no raw HTML. Missing/non-text/truncated content is explicit; the detail is a 4096-character preview, not full native Entry. No sensitive result persisted in localStorage. Model usage is reported-only; task wall time includes waits. The event list has no page navigation or page overview; see the DSK-046 section below for cursor and virtualization behavior. No invented TTFT, throughput, raw context injection or model reasoning.
 - Chat/Trajectory navigation is described in the DSK-044 section below; full long-trace/platform validation belongs to #645.
 
-## Verification
+## Historical verification (DSK-043)
 
 Mac arm64, Node 26.13.1, Electron 45.1.0, Pi Durable/Chord 1.8.0, base dev a9018982. Isolated worktree and disposable fixture storage.
 
@@ -29,7 +29,7 @@ pnpm check
 NO_PROXY="127.0.0.1,localhost,${NO_PROXY:-}" no_proxy="127.0.0.1,localhost,${no_proxy:-}" pnpm smoke:electron:chat:mac --durable-fixture --trajectory
 ```
 
-Not verified on Windows/Intel/packaged builds or paid real provider. Actual native Child rendering exercised at component boundary with typed fixtures; the real Electron smoke is Main-only. Long-history performance and forced network failure/reconnection in Electron remain to verify. Direct Chat-to-row navigation and actual native Child UI are covered by the later DSK-044 evidence below. The inspector resets when hidden/reopened; surface identity survives, not transient selection or result data. No server, execution or persistence changes; rollback by reverting the feature PR.
+At DSK-043, Windows/Intel/packaged builds and paid providers were not verified. Native Child rendering was exercised at component boundary; that Electron smoke was Main-only. Long-history performance and forced network failure/reconnection were not covered by that smoke. Direct Chat-to-row navigation and actual native Child UI are covered by the later DSK-044 evidence below. The inspector resets when hidden/reopened; surface identity survives, not transient selection or result data. No server, execution or persistence changes; rollback by reverting the feature PR.
 
 
 ## Admission lifecycle review correction

@@ -2,7 +2,7 @@ import { useEffect, useState, useRef } from "react";
 import type { TrajectoryRun } from "@ui-chat-mira/core/trajectory";
 import { observe } from "./api";
 
-// Commit signals invalidate a bounded page, not individual rows. Limit live
+// Commit signals invalidate the native cursor reader, not individual rows. Limit live
 // refreshes to two per second so observation does not compete with fast tools.
 const LIVE_REFRESH_MS = 500;
 

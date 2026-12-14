@@ -15,7 +15,7 @@ import {
   persistAssistantMessage,
   persistVisibleUserMessage,
 } from "./message-persistence.js";
-import { generateThreadTitleForTurn, generateThreadTitleFromQuestion, getFallbackThreadTitle, getLatestUserTitleSeed, shouldGenerateTitle } from "@/services/thread-title.service.js";
+import { generateFirstTurnTitle, generateThreadTitleFromQuestion, getFallbackThreadTitle, getUserTitleSeed, shouldGenerateTitle } from "@/services/thread-title.service.js";
 import { createTimestampedTestArtifactPath } from "@/test-support/artifacts.js";
 
 const testDbPath = createTimestampedTestArtifactPath(
@@ -345,9 +345,9 @@ test("shouldGenerateTitle and generateThreadTitleFromQuestion clean and trim mod
   assert.equal(title, '标题"  继续');
 });
 
-test("getLatestUserTitleSeed falls back to image and file labels when text is empty", () => {
+test("getUserTitleSeed falls back to image and file labels when text is empty", () => {
   assert.equal(
-    getLatestUserTitleSeed({
+    getUserTitleSeed({
       role: "user",
       content: "",
       parts: [
@@ -394,8 +394,8 @@ test("SMOKE-02 preserves a manual title written during the LLM request", async (
     async () => new Promise<string>(resolve => { resolveTitle = resolve; }),
   );
   try {
-    const pending = generateThreadTitleForTurn({ threadId: thread.id, userId: user.id, userMessageId: first.id, question: "问题" });
-    const duplicate = generateThreadTitleForTurn({ threadId: thread.id, userId: user.id, userMessageId: first.id, question: "问题" });
+    const pending = generateFirstTurnTitle({ threadId: thread.id, userId: user.id, userMessageId: first.id, question: "问题" });
+    const duplicate = generateFirstTurnTitle({ threadId: thread.id, userId: user.id, userMessageId: first.id, question: "问题" });
     assert.equal(duplicate, pending);
     assert.equal(model.mock.calls.length, 1);
     assert.equal(model.mock.calls[0]?.[0], "llm");
@@ -403,7 +403,7 @@ test("SMOKE-02 preserves a manual title written during the LLM request", async (
     resolveTitle("自动命名");
     await Promise.all([pending, duplicate]);
     assert.equal(threadService.getThreadSummaryById(thread.id, user.id)?.title, "手动命名");
-    await generateThreadTitleForTurn({ threadId: thread.id, userId: user.id, userMessageId: first.id, question: "下一问" });
+    await generateFirstTurnTitle({ threadId: thread.id, userId: user.id, userMessageId: first.id, question: "下一问" });
     assert.equal(model.mock.calls.length, 1);
   } finally {
     model.mockRestore();
@@ -419,9 +419,9 @@ test("only the first committed user can request a title; deleting the thread dur
   let resolveTitle!: (value: string) => void;
   const model = vi.spyOn(providerProxyService, "generateTextForRole").mockImplementation(async () => new Promise<string>(resolve => { resolveTitle = resolve; }));
   try {
-    await generateThreadTitleForTurn({ threadId: thread.id, userId: user.id, userMessageId: second.id, question: "Second" });
+    await generateFirstTurnTitle({ threadId: thread.id, userId: user.id, userMessageId: second.id, question: "Second" });
     assert.equal(model.mock.calls.length, 0);
-    const pending = generateThreadTitleForTurn({ threadId: thread.id, userId: user.id, userMessageId: first.id, question: "First" });
+    const pending = generateFirstTurnTitle({ threadId: thread.id, userId: user.id, userMessageId: first.id, question: "First" });
     assert.equal(model.mock.calls.length, 1);
     assert.equal(threadService.deleteThread(thread.id,user.id),true);
     resolveTitle("Late title");
