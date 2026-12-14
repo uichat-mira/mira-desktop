@@ -239,6 +239,8 @@ const chatPending = {
         inputPlaceholder: "输入问题，回车发送...",
       },
       durableActivity: {
+        elapsedHours: "{{count}} 小时",
+        elapsedMinutes: "{{count}} 分钟",
         elapsedUnderSecond: "不足 1 秒",
         elapsedSeconds: "{{count}} 秒",
         outcomeWithElapsed: "{{status}}，用时 {{duration}}",

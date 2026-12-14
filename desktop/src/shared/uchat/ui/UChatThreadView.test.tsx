@@ -1085,7 +1085,7 @@ test("Durable terminal answer stays outside the process disclosure and exact foc
   expect(finalText).toBeVisible();
 });
 
-test("Recovered tool failure remains visible even when a native final answer exists", () => {
+test("Recovered tool failure is collapsed with a native final answer but remains inspectable", () => {
   const {container}=render(<UChatThreadView activeThreadId="thread-1" title="Thread" messages={[baseAssistantMessage({parts:[
     {type:"text",id:"entry:3:0",text:"Trying a tool."},
     {type:"data",name:"durable-activity",value:{id:"tool:4",kind:"tool",conversationId:1,taskId:4,callId:"call-4",toolId:"read",status:"failed"}},
@@ -1095,7 +1095,11 @@ test("Recovered tool failure remains visible even when a native final answer exi
     capabilities={{composerActions:[],messagePresentation:{}}} hasKnowledgeBase={false} placeholder="Type" isSendDisabled={false}
     onComposerTextChange={()=>{}} onComposerAttachmentsChange={()=>{}} onSend={()=>{}} onComposerAction={()=>{}}
     threadContextTags={[]} resolveAttachmentSource={v=>v}/>);
-  expect(screen.getByRole("button",{name:"Task completed"})).toBeDisabled();
+  const header = screen.getByRole("button",{name:"Task completed"});
+  expect(header).toHaveAttribute("aria-expanded","false");
+  expect(screen.getByText("Trying a tool.")).not.toBeVisible();
+  expect(container.querySelector('[data-durable-status="failed"]')).not.toBeVisible();
+  fireEvent.click(header);
   expect(screen.getByText("Trying a tool.")).toBeVisible();
   expect(container.querySelector('[data-durable-status="failed"]')).toBeVisible();
   expect(screen.getByText("Recovered answer.")).toBeVisible();

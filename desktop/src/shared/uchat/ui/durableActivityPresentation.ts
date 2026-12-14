@@ -81,9 +81,9 @@ function projectTurnProcess(segments: ActivitySegment[], outcomes: RunOutcome[],
     outcome,
     processKeys: new Set(process.map(segment => segment.key)),
     answerKeys: new Set(answer.map(segment => segment.key)),
-    // Preserve failed/cancelled/unfinished tool evidence even when the model
-    // ultimately recovered and delivered an answer.
-    collapsible: anchors.every(item => item.status === "completed"),
+    // A recovered local failure remains in the expandable process. Unsettled,
+    // cancelled or uncertain anchors still prevent automatic disclosure collapse.
+    collapsible: anchors.every(item => item.status === "completed" || item.status === "failed"),
   };
 }
 

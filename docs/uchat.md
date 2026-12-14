@@ -190,6 +190,13 @@ R01 回归证据（2026-12-12，Mac）：真实 Streamdown DOM 新增回归验�
 - 服务端 delegation / trajectory integration 65 项通过，原生 scanTasks 独立核实终态毫秒值；初次取证 inspect 只包含活动任务，已改为实际持久记录。桌面 5 文件 95 项通过；root pnpm check exit 0；日志 .test-artifact/uchat-finalization/{reconnect-before-retry,reconnect-after,server-retry,desktop,check}.log。
 - 边界：已验证活跃 Run 的整页 reload 和首次订阅失败；不保证无限断网、所有后端重启场景及 Windows 打包表现。未执行本轮真实供应商再烟测，不把施工验证等同于独立产品验收。不关闭 Issue、不合并 dev、不发布。
 
+### DSK-046 · 真人体验收敛（第一批）
+
+- 消息、公开正文和活动的原生 ID 定位保留程序化 focus 与必要展开，不再为这些非交互容器绘制定位描边；按钮键盘焦点仍保留。
+- 明确 answered 且存在可信原生答案边界时，已完成/已失败的局部活动允许整轮默认收起；失败事实仍可展开，未结算、取消、不确定、审批等待不自动收起。耗时使用既有 elapsedMs 以本地化时分秒呈现，历史缺值不推测。
+- 相邻原生活动组独立限高 min(400px, 50vh)，短组保持自然高度，运行时贴底跟随，向上阅读停止，回到底部恢复；精确定位优先于跟随。公开发言保留原有分段和顺序，不合并跨公开文字的活动组。历史展开可浏览全部组内记录。跨多个公开发言的长过程整体布局仍待真人复验。
+- 不涉及 Pi、审批、工具能力、预算、持久化、标题调度或 Trajectory 分页实现。本批工程证据不代替维护者验收。
+
 ### 持久化边界
 
 Backend Message 表没有 `parent_id`。桌面 hydration 时按返回数组顺序重建线性 parentId。

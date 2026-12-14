@@ -246,6 +246,10 @@ const chatPending = {
         inputPlaceholder: "Type a question and press Enter...",
       },
       durableActivity: {
+        elapsedHours_one: "{{count}} hour",
+        elapsedHours_other: "{{count}} hours",
+        elapsedMinutes_one: "{{count}} minute",
+        elapsedMinutes_other: "{{count}} minutes",
         elapsedUnderSecond: "less than 1 second",
         elapsedSeconds_one: "{{count}} second",
         elapsedSeconds_other: "{{count}} seconds",

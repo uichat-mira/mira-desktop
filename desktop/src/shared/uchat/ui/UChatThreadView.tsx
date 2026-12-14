@@ -1040,7 +1040,7 @@ function UChatMessageRow({
   }
 
   return (
-    <div data-uchat-message-id={message.id} tabIndex={-1} className="group flex justify-start rounded-ui-control px-0 py-chat-message-row-y focus:outline-none focus:ring-2 focus:ring-primary/30 sm:py-chat-message-row-y-sm">
+    <div data-uchat-message-id={message.id} tabIndex={-1} className="group flex justify-start rounded-ui-control px-0 py-chat-message-row-y focus:outline-none sm:py-chat-message-row-y-sm">
       <div className="flex w-full items-start gap-chat-avatar-gap">
         <UChatAssistantAvatar
           src={assistantAvatarSrc}
@@ -1105,10 +1105,11 @@ function UChatMessageRow({
                 <UChatProcessDisclosure key={segment.key} open={!processMember || processOpen}
                   immediate={revealProcess} processRow={processMember} answerRow={answerMember}>
                   {segment.kind === "activity" ? <UChatDurableActivity items={segment.items} owners={durablePresentation.childLabels}
+                    running={isActiveRunMessage && message.status === "streaming"}
                     focus={focus?.activityId?{activityId:focus.activityId,requestId:focus.requestId}:undefined}
                     action={ActivityAction?activity=><ActivityAction message={message} activity={activity}/>:undefined} />
                     : segment.kind === "outcome" ? <UChatDurableOutcome item={segment.item} />
-                    : <div data-durable-text-id={segment.part.type==="text"?segment.part.id:undefined} tabIndex={segment.part.type==="text"&&segment.part.id?-1:undefined} className="rounded-ui-control focus:outline-none focus:ring-2 focus:ring-primary/30"><MessagePartContent part={segment.part}
+                    : <div data-durable-text-id={segment.part.type==="text"?segment.part.id:undefined} tabIndex={segment.part.type==="text"&&segment.part.id?-1:undefined} className="rounded-ui-control focus:outline-none"><MessagePartContent part={segment.part}
                         preferMarkdownForText={preferMarkdownForText}
                         isStreamingText={message.status === "streaming" && isActiveRunMessage && segment.part.type === "text" && segment.part.id?.startsWith("partial:") === true}
                         resolveAttachmentSource={resolveAttachmentSource}
