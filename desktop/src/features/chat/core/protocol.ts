@@ -836,10 +836,12 @@ export class DesktopChatRunDriver implements ChatRunDriver {
     try{
       // POST is never retried: a disconnected transport does not authorize a
       // second run. GET subscribes; explicit recovery reopens the bound native run.
-      const response=resume?await reattach(resume.runId):initialResponse;
-      if(!response)throw Error("Durable run was not admitted by Host");
       let lastError:unknown;
-      try{await consume(response);}catch(error){lastError=error;}
+      try{
+        const response=resume?await reattach(resume.runId):initialResponse;
+        if(!response)throw Error("Durable run was not admitted by Host");
+        await consume(response);
+      }catch(error){lastError=error;}
       for(let attempt=0;!adapter?.outcome()&&runId&&!context.signal?.aborted&&attempt<3;attempt++){
         assertSession();adapter?.detach();lastApprovalState="";
         try{await consume(await reattach(runId));}

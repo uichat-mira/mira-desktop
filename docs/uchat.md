@@ -181,6 +181,15 @@ R01 回归证据（2026-12-12，Mac）：真实 Streamdown DOM 新增回归验�
 - 服务端普通聊天、provider、附件上下文回归 3 文件 39 项通过；root pnpm check exit 0。R05 证据见 .test-artifact/uchat-presentation/r05-{real,real-retry,rest,direct-regression,check}.log 与 r05-*.png；独立烟测脚本 r05-runner.mjs、r05-real-flow.mjs 存于同目录。旧通用 smoke 脚本并未作为本轮通过证据。
 - 本次维护者授权的自验收，非独立评审：Mac 上普通/Agent 自然增量、真实 Main/Child、并发切线程与取消、成功折叠与恢复、审批、终态历史、Trajectory 双向定位均有实际证据。未验证 Windows 打包、极长历史初次加载、进行中整页 reload 后重连（本轮 subscriptions=0）；任务完成可信总耗时显示仍未交付，主观视觉体验不作验收替代。不得据此自动合并 dev 或发布。
 
+### UChat 表达层收尾（AGT-084 / AGT-086，2026-12-14）
+
+- 基线：dev 2f326ba9（PR #651 合并后），独立工作树 feat/uchat-finalization。不另建运行、恢复、审批机制。
+- 原生耗时：从本 Run 的根会话、非后台、conversation-owned pi.generation 任务原生 startedAt/endedAt 取最早起点至最晚终点的 wall span；包含其等待与恢复跨度，不累加并行 Child 或工具时长，不计入 Host 准备、标题生成与渲染。仅当根生成记录均已终结且时间字段完整合法才投影可选 run_outcome.elapsedMs，终态与历史沿用同一既有 parts 保存/订阅合同。旧历史缺失值时不显示时间，不从消息时间猜测，不另存数据库。普通无活动直答仍不额外制造状态行。
+- 首次订阅网络异常：原 consumeDurableRun 将已绑定 Run 首次 GET /events 放在现有 retry catch 之外，失败后跳过重试。纳入同一重试边界，保持原有所有者、stream、次数限制、404 恢复语义及取消策略。绝不重发聊天 POST 或新增执行请求。
+- 实际 Mac Electron/Host/Pi/SQLite，命令 node scripts/smoke-electron-chat.mjs --durable-fixture --uchat-finalization，隔离 loopback 模型与文件读取。首次旧代码实验因尾部 ASCII 词片段过滤未匹配标记，修正为实际公开前缀后复现首次订阅失败、仍 running 且恢复超时。修复后主动失败一次 GET、第二次订阅恢复完全相同的原生 partial ID 和 14 字符公开正文、生成状态；实际 native model requests=2，chat POST=1，recover POST=0；终态 elapsedMs=3830，历史刷新后 parts 完全一致且耗时不变，exit 0。真实 Pi 与 Electron，模型使用确定性协议 fixture，不宣称真实付费模型复验。
+- 服务端 delegation / trajectory integration 65 项通过，原生 scanTasks 独立核实终态毫秒值；初次取证 inspect 只包含活动任务，已改为实际持久记录。桌面 5 文件 95 项通过；root pnpm check exit 0；日志 .test-artifact/uchat-finalization/{reconnect-before-retry,reconnect-after,server-retry,desktop,check}.log。
+- 边界：已验证活跃 Run 的整页 reload 和首次订阅失败；不保证无限断网、所有后端重启场景及 Windows 打包表现。未执行本轮真实供应商再烟测，不把施工验证等同于独立产品验收。不关闭 Issue、不合并 dev、不发布。
+
 ### 持久化边界
 
 Backend Message 表没有 `parent_id`。桌面 hydration 时按返回数组顺序重建线性 parentId。

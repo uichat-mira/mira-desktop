@@ -195,7 +195,21 @@ export function createPublicProjection(root:ConversationId,requestId:string){
     emitLive(root,live,ops);
     return ops.length?ops:undefined;
   }
-  return {snapshot,advance,advanceLive};
+  // One isolated native session owns this run. Generation tasks are
+  // conversation-owned and can hand over to a successor. Use their wall
+  // span, never sum overlapping Child/tool spans or estimate from text.
+  function elapsedMs(){
+    const generations=[...tasks.values()].filter(t=>t.conversationId===root&&t.kind==="pi.generation"&&!t.owner&&!t.background);
+    if(!generations.length)return undefined;
+    let start=Infinity,end=0;
+    for(const t of generations){
+      const a=t.startedAt,b=t.endedAt;
+      if(t.state.status!=="terminal"||a===undefined||b===undefined||!Number.isSafeInteger(a)||!Number.isSafeInteger(b)||a<0||b<a)return undefined;
+      start=Math.min(start,a);end=Math.max(end,b);
+    }
+    return end-start;
+  }
+  return {snapshot,advance,advanceLive,elapsedMs};
 }
 
 async function scan<T>(fetch:(cursor?:Cursor)=>Promise<{items:readonly T[];next?:Cursor}>){
@@ -252,7 +266,9 @@ export async function openPublicEvents(harness:Harness,root:ConversationId,ctx:C
   return {
     terminal(item:Omit<Extract<PublicActivity,{kind:"run_outcome"}>,keyof Identity>){
       if(finished)return;
-      finished=true;send({kind:"terminal",item:{id:"outcome:"+owner.runId,conversationId:root,...item}});
+      finished=true;
+      const elapsedMs=projector.elapsedMs();
+      send({kind:"terminal",item:{id:"outcome:"+owner.runId,conversationId:root,...item,...(elapsedMs!==undefined?{elapsedMs}:{})}});
       liveObservation.detach();observation.detach();
     },
     close(){liveObservation.detach();observation.detach();if(!finished&&!broken){send({kind:"disconnected"});finished=true;}},

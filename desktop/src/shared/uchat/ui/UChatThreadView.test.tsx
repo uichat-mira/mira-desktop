@@ -1053,7 +1053,7 @@ test("Durable terminal answer stays outside the process disclosure and exact foc
     {type:"text",id:"entry:9:0",text:"First final paragraph."},
     {type:"text",id:"entry:9:1",text:"Second final paragraph."},
   ];
-  const outcome: ChatMessage["parts"][number] = {type:"data",name:"durable-activity",value:{id:"outcome:run",conversationId:1,kind:"run_outcome",status:"answered",answerEntryId:9,effectsUncertain:false}};
+  const outcome: ChatMessage["parts"][number] = {type:"data",name:"durable-activity",value:{id:"outcome:run",conversationId:1,kind:"run_outcome",status:"answered",answerEntryId:9,effectsUncertain:false,elapsedMs:38400}};
   const view = (message:ChatMessage,focus?:{threadId:string;messageId:string;textId:string;requestId:number}) =>
     <UChatThreadView activeThreadId="thread-1" title="Thread" messages={[message]} focus={focus}
       composer={{text:"",attachments:[]}} runStatus={{type:message.status==="streaming"?"running":"idle"}} threadStatus="ready"
@@ -1068,7 +1068,7 @@ test("Durable terminal answer stays outside the process disclosure and exact foc
   expect(container.querySelector("[data-uchat-turn-process]")).toBeNull();
   const complete=baseAssistantMessage({parts:[...parts,outcome]});
   rerender(view(complete));
-  const header=screen.getByRole("button",{name:"Task completed"});
+  const header=screen.getByRole("button",{name:"Task completed, 38 seconds elapsed"});
   expect(header).toHaveAttribute("aria-expanded","false");
   expect(processText).not.toBeVisible();
   expect(screen.getByText("Read file")).not.toBeVisible();
