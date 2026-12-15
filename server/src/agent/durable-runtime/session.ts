@@ -3,7 +3,7 @@ import { mkdir, realpath } from "node:fs/promises";
 import path from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { BACKGROUND_CONTEXT } from "@earendil-works/chord/context";
-import { Harness, createRegistry, type HarnessOptions, type ModelRef } from "@earendil-works/pi-durable";
+import { Harness, createRegistry, type HarnessOptions, type ModelRef, type ConversationId, type EntryRecord, type Cursor, type Tx } from "@earendil-works/pi-durable";
 import { openNodeSqliteStorage } from "@earendil-works/pi-durable/storage/sqlite/node";
 
 export type DurableCandidateOwner = Readonly<{ userId: number; runId: string }>;
@@ -81,4 +81,17 @@ export async function openDurableCandidate(input: {
     }
     throw error;
   }
+}
+
+/** The durable history is the authority for receipts and scope, even after
+ * Pi removes old entries from the model-visible context. */
+export async function readNativeEntries(tx: Tx, conversationId: ConversationId) {
+  const entries: EntryRecord[] = [];
+  let cursor: Cursor | undefined;
+  do {
+    const page = await tx.scanEntries({ conversationId, order: "ascending" }, 128, cursor);
+    entries.push(...page.items);
+    cursor = page.next;
+  } while (cursor !== undefined);
+  return entries;
 }

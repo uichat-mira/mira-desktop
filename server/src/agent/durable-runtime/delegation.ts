@@ -2,7 +2,7 @@ import { projectNativeResult } from "./native-images";
 import { captureLocalChujieAuthority } from "@/services/chujie-observation.service";
 import {
   configure, defineTool, section, SubmissionSettled, ToolResultEntry,
-  type ModelRef, type EntryRecord, type Cursor, type Harness, type ConversationId, type TaskId, type EntryId, type Tx,
+  type ModelRef, type Cursor, type Harness, type ConversationId, type TaskId, type EntryId,
   createRegistry,
 } from "@earendil-works/pi-durable";
 import { createProviderVisibleInputSchema } from "@/tools/core/provider-visible-schema";
@@ -18,6 +18,7 @@ import { createDurableGovernance, isUncertainToolResult } from "./governance";
 import { projectDurableExposure } from "./capability-projection";
 import type { NativeRequestBudgetRuntime } from "./request-budget-runtime";
 import { readNativeAnswer } from "./native-answer";
+import { readNativeEntries } from "./session";
 
 const SIGNAL = "answered";
 const wantsImages=(args:unknown)=>!!args&&typeof args==="object"&&(args as {includeImageEvidence?:unknown}).includeImageEvidence===true;
@@ -31,15 +32,6 @@ type Scope = {
   nativeCallId:string; taskHash:string; modelHash:string; maxTurns:number|null;
   eligible:string[]; offered:string[]; visible:string[]; fingerprints:Record<string,string>;
 };
-async function readEntries(tx:Tx, conversationId:ConversationId) {
-  const all:EntryRecord[]=[];
-  let cursor:Cursor|undefined;
-  do {
-    const page=await tx.scanEntries({conversationId,order:"ascending"},128,cursor);
-    all.push(...page.items);cursor=page.next;
-  }while(cursor!==undefined);
-  return all;
-}
 /** Reconstruct only governance from native ownership, scope and result entries.
  * Durable retains execution, settlement, tool intent and approval signal state. */
 export function createDurableDelegation(input: {
@@ -98,7 +90,7 @@ export function createDurableDelegation(input: {
           const block=e?.conversationId===root?e.model?.flatMap(m=>m.role==="assistant"?m.content:[]).find(b=>b.type==="toolCall"&&b.id===call.callId&&b.name===GENERIC_TASK_DELEGATE_TOOL_ID):undefined;
           if(call.kind!=="model"||!block||block.type!=="toolCall")throw Error("Native Child owner call unavailable.");
           const parsed=parseGenericTaskDelegationArgs(block.arguments);
-          const entries=await readEntries(tx,c.id);
+          const entries=await readNativeEntries(tx,c.id);
           const scope=entries.find(e=>e.kind===SCOPE_KIND)?.data as unknown as Scope|undefined;
           const submission=await tx.submissionByRequest(c.id,"delegate:"+owner.id);
           if(!parsed.ok||!scope||scope.userId!==parent.userId||scope.runId!==parent.runId||scope.threadId!==parent.threadId||
@@ -157,7 +149,7 @@ export function createDurableDelegation(input: {
           details:{status:"uncertain",childConversationId:existing.id,nativeTaskId:api.taskId}};
         if (settled?.kind !== "value") return {kind:"sleep" as const,signals:[SubmissionSettled.key(SIGNAL)]};
         const outcome = settled.value;
-        const entries = await api.commit(tx=>readEntries(tx,existing.id),context);
+        const entries = await api.commit(tx=>readNativeEntries(tx,existing.id),context);
         live.delete(existing.id);
         registry.uninstall(local.governance.extension);
         const uncertain = entries.some(isUncertainToolResult);

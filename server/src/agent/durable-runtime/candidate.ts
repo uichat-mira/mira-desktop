@@ -15,7 +15,7 @@ import { prepareDurableContext } from "./capability-projection";
 import { readNativeAnswer } from "./native-answer";
 import { projectDurableContext } from "./configured-context";
 import { resolveDurableMainModel } from "./configured-model";
-import { openDurableCandidate } from "./session";
+import { openDurableCandidate, readNativeEntries } from "./session";
 import { DurableNotAdmittedError } from "./admission";
 import { createDurableGovernance, isUncertainToolResult, nativeToolScopeFingerprints } from "./governance";
 import { listDurableApprovals, resolveDurableApproval, type DurableApprovalIdentity } from "./approval-gate";
@@ -119,7 +119,7 @@ export async function openPreparedDurableMain(
     if (options.approval === "resume" && !original) throw new DurableNotAdmittedError();
     if (options.approval === "resume" && budget) await budget.verify(conversation.id, ctx);
     if (options.approval === "start" && signal.aborted) throw new Error("Run cancelled before admission.");
-    const entries = (await conversation.context(ctx)).entries;
+    const entries = await conversation.commit(tx => readNativeEntries(tx, conversation.id), ctx);
     // A terminal native receipt needs no capability or Skill reconstruction
     // when its owned task tree is already idle. It survives app projection
     // failure or process death between native settlement and app settlement.
@@ -221,7 +221,7 @@ export async function openPreparedDurableMain(
     const settlement = await submission.wait(ctx);
     await conversation.waitForIdle(ctx);
     await abortOperation;
-    const entries = (await conversation.context(ctx)).entries;
+    const entries = await conversation.commit(tx => readNativeEntries(tx, conversation.id), ctx);
     const answerEntry = settlement.status === "done" && settlement.type !== "write" ? entries.find(entry => entry.id === settlement.answer) : undefined;
     const {text: answer, outputLimited} = readNativeAnswer(answerEntry);
     const accounting=await nativeRunAccounting(session.harness,ctx);

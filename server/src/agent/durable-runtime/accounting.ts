@@ -1,5 +1,6 @@
-import { type Harness, type ConversationId, type Cursor, type EntryRecord, AssistantEntry, ToolResultEntry, UsageDoc } from "@earendil-works/pi-durable";
+import { type Harness, type ConversationId, type Cursor, AssistantEntry, ToolResultEntry, UsageDoc } from "@earendil-works/pi-durable";
 import type { Context } from "@earendil-works/chord/context";
+import { readNativeEntries } from "./session";
 
 /** Report only native committed usage, retaining unknown/partial coverage.
  * A zero counter or missing receipt is not proof of zero billed tokens. */
@@ -11,8 +12,7 @@ export async function nativeRunAccounting(harness:Harness,context:Context) {
   },context);
   const perConversation=[];
   for(const id of conversations){
-    const entries:EntryRecord[]=[];let cursor:Cursor|undefined;
-    do{const page=await harness.commit(tx=>tx.scanEntries({conversationId:id,order:"ascending"},128,cursor),context);entries.push(...page.items);cursor=page.next;}while(cursor!==undefined);
+    const entries=await harness.commit(tx=>readNativeEntries(tx,id),context);
     const responses=entries.filter(AssistantEntry.is).flatMap(e=>(e.model??[]).flatMap(m=>m.role==="assistant"?[{
       entryId:e.id,taskId:e.byTaskId??null,provider:m.provider,model:m.model,stopReason:m.stopReason,
       reportedTokens:m.usage.totalTokens>0?m.usage.totalTokens:null,

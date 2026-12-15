@@ -1482,3 +1482,39 @@ test("elapsed duration uses only terminal root generations and omits missing or 
   projector.advance({seq:3,changes:[generation(4,1,40000,39999)]} as unknown as CommitPublication);
   expect(projector.elapsedMs()).toBeUndefined();
 });
+
+
+test("compacted Main restores original scope and settled answer from raw native history",async()=>{
+  const f=await fixture(exposure(["read"],["read"]),[
+    turn(call("before-compact","read",{path:"note.txt"})),
+    fauxAssistantMessage("Original answer: "+marker),
+    fauxAssistantMessage("Native compaction summary."),
+  ],[],"start");
+  let h=f.handle;
+  try {
+    const original=await h.wait();
+    expect(original.status).toBe("answered");
+    const {harness,context}=h.trajectorySource;
+    const conversation=(await harness.conversation(h.conversationId,context))!;
+    await conversation.configure({compaction:{enabled:false,reserveTokens:512,keepRecentTokens:1,backgroundTokens:0}},context);
+    const taskId=await conversation.compact("Preserve completed task facts",context);
+    const completed=await harness.waitForTask(taskId,context);
+    expect(completed.state.status).toBe("terminal");
+    if(completed.state.status!=="terminal"||completed.state.outcome.status!=="completed")throw Error("Compaction did not complete");
+    const result=completed.state.outcome.result as {submissionId?:number};
+    expect(result.submissionId).toBeDefined();
+    expect((await (await harness.submission(result.submissionId!,context))!.wait(context)).status).toBe("done");
+    expect((await conversation.context(context)).entries.some(e=>e.kind==="pi.compaction")).toBe(true);
+    expect((await conversation.context(context)).entries.some(e=>e.kind==="mira.main.approval-scope.v2")).toBe(false);
+    expect((await conversation.entries({order:"ascending"},128,undefined,context)).items.some(e=>e.kind==="mira.main.approval-scope.v2")).toBe(true);
+    expect(f.modelCalls()).toBe(3);
+    await h.close();
+    h=await f.open("resume");
+    const resumed=await h.wait();
+    expect(resumed.status).toBe("answered");
+    expect(resumed.answer).toBe(original.answer);
+    expect(results(resumed.entries).some(r=>r.toolCallId==="before-compact"&&!r.isError)).toBe(true);
+    expect(f.modelCalls()).toBe(3);
+    expect((await h.trajectorySource.harness.inspect(h.trajectorySource.context)).tasks).toEqual([]);
+  }finally{await h.close();finishAgentRunControl(f.owner.id,f.lease.leaseId);}
+},20000);
