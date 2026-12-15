@@ -1216,6 +1216,8 @@ test("user and assistant bubbles fill available message width without role-speci
   const assistant=container.querySelector("[data-uchat-assistant-bubble]")!;
   expect(user).toHaveClass("w-full","max-w-full");
   expect(user.parentElement).toHaveClass("w-full","min-w-0");
+  expect(user).toHaveClass("items-end");
+  expect(user.querySelector("[data-uchat-user-content]")).toHaveClass("w-fit","max-w-full","min-w-0");
   expect(assistant).toHaveClass("w-full","max-w-full");
   expect(assistant.parentElement).toHaveClass("flex-1","min-w-0");
   expect(user.className+user.parentElement!.className+assistant.parentElement!.className).not.toMatch(/max-w-\[/);

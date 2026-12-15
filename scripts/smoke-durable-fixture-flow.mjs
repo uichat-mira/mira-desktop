@@ -495,6 +495,20 @@ export async function smokeDurableFixture({electronApp,page,backendOrigin,worksp
       assert.equal(nativeEffort.main,"low");
       assert.ok(effortRequests.includes("low"),"Native request missing selected effort");
       assert.equal(posts,1);
+      const userBubble=page.locator("[data-uchat-user-bubble]").last();
+      await userBubble.waitFor();
+      const alignment=await userBubble.evaluate(bubble=>{
+        const content=bubble.querySelector("[data-uchat-user-content]");
+        const paragraph=content?.querySelector("p");
+        if(!paragraph)throw Error("User message paragraph missing");
+        const range=document.createRange();range.selectNodeContents(paragraph);
+        const text=range.getBoundingClientRect(),rect=bubble.getBoundingClientRect(),inner=content.getBoundingClientRect(),style=getComputedStyle(bubble);
+        return {width:rect.width,rowWidth:bubble.parentElement.getBoundingClientRect().width,textWidth:text.width,textLeft:text.left,textRight:text.right,contentRight:inner.right,expectedRight:rect.right-parseFloat(style.paddingRight),contentWidth:inner.width};
+      });
+      assert.ok(Math.abs(alignment.width-alignment.rowWidth)<2,"User bubble did not fill row");
+      assert.ok(Math.abs(alignment.textRight-alignment.expectedRight)<3,"User text is not right aligned: "+JSON.stringify(alignment));
+      assert.ok(alignment.contentWidth<alignment.width,"Short message content stretched across the row");
+      console.log(JSON.stringify({phase:"user-message-alignment",alignment}));
       const screenshot=path.join(artifactRoot,"g09d-strength-"+suffix+".png");
       await page.screenshot({path:screenshot});
       console.log(JSON.stringify({pass:true,phase:"agent-strength",global:"high",threadOverride:"low",reset:true,draftFirstSend:true,nativeEffort,effortRequests,posts,screenshot}));
