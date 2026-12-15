@@ -6,5 +6,5 @@ export type SettingsLayoutFrameProps = Omit<
 > & { miniTitle: string };
 
 export default function SettingsLayoutFrame(props: SettingsLayoutFrameProps) {
-  return <AppPageLayout {...props} windowChrome />;
+  return <AppPageLayout {...props} contentWidth="full" windowChrome />;
 }

@@ -21,6 +21,12 @@ describe("SettingsLayoutFrame", () => {
 
     const contentLayer = screen.getByTestId("page-content").parentElement;
     const scrollLayer = contentLayer?.parentElement;
+    const headerLayer = scrollLayer?.previousElementSibling;
+    expect(headerLayer).toContainElement(miniTitle);
+    for (const layer of [headerLayer, contentLayer]) {
+      expect(layer).toHaveClass("w-full", "max-w-none", "px-5", "sm:px-6", "xl:px-8");
+      expect(layer).not.toHaveClass("max-w-[1180px]");
+    }
     expect(scrollLayer).toHaveClass("overflow-y-auto");
     expect(scrollLayer).not.toHaveClass("pb-6");
     expect(contentLayer).toHaveClass("h-full", "min-h-0", "pb-6");
