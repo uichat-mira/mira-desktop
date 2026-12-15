@@ -1,3 +1,4 @@
+import { resolveModelEffort, type ModelEffort } from "@ui-chat-mira/core/agent-effort";
 import { Readable } from "node:stream";
 import { randomUUID } from "node:crypto";
 import path from "node:path";
@@ -10,11 +11,11 @@ import { getSqlite } from "@/db";
 import { messageRepository } from "@/db/repositories";
 import { agentRunRepository } from "@/db/repositories/agent-run.repository";
 import { threadService } from "@/services/thread.service";
-import { generateThreadTitleForTurn, getLatestUserTitleSeed } from "@/services/thread-title.service.js";
+import { generateFirstTurnTitle, getUserTitleSeed, shouldGenerateTitle } from "@/services/thread-title.service.js";
 import { resolveAppDataStorageRoot } from "@/utils/app-data-storage-root";
 import { agentRunStore } from "../run-store";
 import { startAgentRunControlLease, finishAgentRunControl, cancelAgentRunExecution } from "../run-control";
-import { requestBudgetForStrength, frozenRequestBudget } from "../request-budget/host-policy";
+import { frozenNativeExecution } from "../execution-settings";
 import { agentExecutionSettingsRepository } from "@/db/repositories/agent-execution-settings.repository";
 import { threadRepository } from "@/db/repositories/thread.repository";
 import { createAgentGoal } from "../run-goal";
@@ -140,7 +141,6 @@ class ChatProjection {
   disconnect(){for(const a of this.listeners)a.stream.push(null);}
   // Native snapshot is the authority. No client input can write this view.
   get outcome(){return this.terminal;}
-  get committedText(){return publicMessageParts(this.view,true).flatMap(p=>p.type==="text"?[p.text]:[]).join("\n");}
 }
 
 type Active={run:AgentRun;projection:ChatProjection;handle?:NativeHandle;cancelled:boolean;ready:Promise<void>;settled:Promise<void>;refreshBrowserAuthority?:RefreshLocalChujieAuthority};
@@ -162,17 +162,19 @@ const owner=(run:AgentRun,userId:number)=>{
 };
 export function durableChatStorageRoot(){return path.join(resolveAppDataStorageRoot(),"durable-chat-candidate");}
 function nativeOptions(run:AgentRun) {
-  return {storageRoot:durableChatStorageRoot(),maxTurns:null,requestBudget:frozenRequestBudget(run.runtimeInput?.requestBudget),child:run.runtimeInput?.durableChildEnabled !== false,skills:true};
+  const policy=frozenNativeExecution(run.runtimeInput?.nativeExecution);
+  return {storageRoot:durableChatStorageRoot(),maxTurns:policy.maxTurns,autoCompaction:policy.autoCompaction,child:run.runtimeInput?.durableChildEnabled !== false,skills:true};
 }
 export function startDurableChat(input:{
   threadId:string;userId:number;assistantMessageId:string;parentId:string;
   goalText:string;runtimeInput:PublicRunInput;
+  effortModels?:{main:ModelEffort;child?:ModelEffort};
   persistParent?:()=>void;
 },open?:typeof openConfiguredDurableApprovalMain,localBrowserToken?:string){
   assertDurableHostRuntime();
   // The application binding is one SQLite transaction, not a second
   // execution ledger. No native driver can start before it commits.
-  const {run,projection}=getSqlite().transaction(()=>{
+  const {run,projection,titleEligible}=getSqlite().transaction(()=>{
     if(hasActiveDurableChat(input.threadId,input.userId))
       throw badRequest("An unsettled Agent run already owns this thread");
     if(agentRunRepository.findRunByAssistantMessage(input.threadId,input.userId,input.assistantMessageId))
@@ -180,20 +182,35 @@ export function startDurableChat(input:{
 
     if(input.assistantMessageId===input.parentId||messageRepository.findById(input.assistantMessageId))
       throw createRouteError({statusCode:409,code:"AGENT_REQUEST_DUPLICATE",message:"Assistant message identity is already in use"});
+    const titleThread = threadRepository.findById(input.threadId,input.userId);
+    const titleEligible = !!titleThread && shouldGenerateTitle(titleThread.title) &&
+      (!input.persistParent || !threadService.getMessages(input.threadId,input.userId).some(message => message.role === "user"));
     if(input.persistParent)input.persistParent();
     const parent=threadService.getMessageById(input.parentId,input.userId);
     if(!parent||parent.threadId!==input.threadId||parent.role!=="user")throw badRequest("Durable chat requires its original user message");
     const thread=threadRepository.findById(input.threadId,input.userId);
     if(!thread)throw notFound("Thread not found");
-    const strength=thread.agentExecutionStrength ?? agentExecutionSettingsRepository.get(input.userId);
-    const runtimeInput:AgentRunRuntimeInput={...input.runtimeInput,durableCandidate:true,requestBudget:requestBudgetForStrength(strength)};
+    const account=agentExecutionSettingsRepository.get(input.userId);
+    const preference=thread.agentExecutionStrength;
+    const effort=input.effortModels;
+    const nativeEffort=effort?{
+      main:resolveModelEffort(effort.main,preference,account),
+      ...(effort.child?{child:resolveModelEffort(effort.child,preference,account)}:{})
+    }:undefined;
+    const runtimeInput:AgentRunRuntimeInput={...input.runtimeInput,durableCandidate:true,nativeExecution:agentExecutionSettingsRepository.getNativeExecution(input.userId),...(nativeEffort?{nativeEffort}:{})};
     const created=agentRunRepository.create({threadId:input.threadId,userId:input.userId,assistantMessageId:input.assistantMessageId,
       assistantParentId:input.parentId,goal:createAgentGoal(input.goalText),runtimeInput});
     const run=agentRunRepository.update(created.id,{status:"running"});
     const projection=new ChatProjection(run);
     projection.persist();
-    return {run,projection};
+    return {run,projection,titleEligible};
   }).immediate();
+  // Start auxiliary naming only after the original user/Run binding commits.
+  // Resume/reattach never start another title request.
+  if(titleEligible)void generateFirstTurnTitle({
+    threadId: input.threadId, userId: input.userId, userMessageId: input.parentId,
+    question: getUserTitleSeed(input.runtimeInput.messages.at(-1)),
+  });
   const state=driveDurableChat(run,"start",open,projection,localBrowserToken);
   return {run,stream:state.projection.attach(),settled:state.settled};
 }
@@ -227,15 +244,8 @@ function driveDurableChat(run:AgentRun,phase:"start"|"resume",open?:typeof openC
     admitted();
       const result=await state.handle!.wait();
       projection.assertTerminal();
-      const status=result.status==="answered"?"completed":result.status==="cancelled"?"cancelled":result.status==="blocked"||result.status==="budget_exhausted"?"blocked":"failed";
+      const status=result.status==="answered"?"completed":result.status==="cancelled"?"cancelled":result.status==="blocked"?"blocked":"failed";
       agentRunStore.complete(run.id,{status,...(projection.outcome?.reason?{terminalReason:projection.outcome.reason}:{})});
-      if(status==="completed"){
-        await generateThreadTitleForTurn({
-          threadId:run.threadId,userId:run.userId,
-          question:getLatestUserTitleSeed(run.runtimeInput?.messages.at(-1)),
-          answer:projection.committedText,
-        });
-      }
       projection.finish();
     }catch(error){
       admissionFailed(error);
@@ -286,8 +296,8 @@ export async function recoverDurableChat(run:AgentRun,userId:number,open?:typeof
   const live=active.get(run.id);
   if(live){await live.ready;return attachDurableChat(agentRunStore.get(run.id)!,userId);}
   if(current.status!=="running")return attachDurableChat(current,userId);
-  try{frozenRequestBudget(current.runtimeInput?.requestBudget);}catch{
-    throw createRouteError({statusCode:409,code:"AGENT_BUDGET_CONTRACT_RETIRED",message:"Original Agent Run has no supported frozen request budget; it cannot be resumed under a new contract."});
+  try{frozenNativeExecution(current.runtimeInput?.nativeExecution);}catch{
+    throw createRouteError({statusCode:409,code:"AGENT_EXECUTION_CONTRACT_RETIRED",message:"Original Agent Run has no supported native execution policy; it cannot be resumed under a new contract."});
   }
   const message=current.assistantMessageId?threadService.getMessageById(current.assistantMessageId,userId):null;
   const meta=message?.metadata?.agent as {runtime?:string;runId?:string}|undefined;

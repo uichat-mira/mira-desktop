@@ -22,7 +22,7 @@ import { agentRunStore } from "../src/agent/run-store";
 import { createAgentGoal } from "../src/agent/run-goal";
 import { startAgentRunControlLease, finishAgentRunControl, cancelAgentRunExecution } from "../src/agent/run-control";
 import { createTimestampedTestArtifactPath } from "../src/test-support/artifacts";
-import { HOST_REQUEST_BUDGET, frozenRequestBudget } from "../src/agent/request-budget/host-policy";
+import { DEFAULT_NATIVE_EXECUTION } from "../src/agent/execution-settings";
 import { openConfiguredDurableApprovalMain } from "../src/agent/durable-runtime/candidate";
 async function main() {
   const mode = "pi-mcp";
@@ -111,14 +111,14 @@ async function main() {
   const requestContextMessages = [{role:"system" as const,content:"You are Mira. Answer naturally from actual tool results."}];
   const thread = threadService.createThread({userId:1,title:"AGT-092.2 disposable MCP smoke"});
   const goal=createAgentGoal(prompt);
-  const run=agentRunStore.create({userId:1,threadId:thread.id,goal,runtimeInput:{messages,requestContextMessages,workspaceRoot:workspace,requestBudget:HOST_REQUEST_BUDGET}});
+  const run=agentRunStore.create({userId:1,threadId:thread.id,goal,runtimeInput:{messages,requestContextMessages,workspaceRoot:workspace,nativeExecution:DEFAULT_NATIVE_EXECUTION}});
   agentRunStore.update(run.id,{status:"running"});
   const lease=startAgentRunControlLease(run.id);
   const timer=setTimeout(()=>cancelAgentRunExecution(run.id),290_000);
   const approvals:{toolId:string;query:unknown;allowed:boolean;nativeCallId:string}[]=[];
   
   try {
-    const handle=await openConfiguredDurableApprovalMain({runId:run.id,runControlLeaseId:lease.leaseId,threadId:thread.id,userId:1,goal,messages,requestContextMessages,workspaceRoot:workspace},{storageRoot:path.join(root,"durable"),maxTurns:null,requestBudget:frozenRequestBudget(HOST_REQUEST_BUDGET),child:false,skills:false,approval:"start"});
+    const handle=await openConfiguredDurableApprovalMain({runId:run.id,runControlLeaseId:lease.leaseId,threadId:thread.id,userId:1,goal,messages,requestContextMessages,workspaceRoot:workspace},{storageRoot:path.join(root,"durable"),maxTurns: DEFAULT_NATIVE_EXECUTION.maxTurns, autoCompaction: DEFAULT_NATIVE_EXECUTION.autoCompaction,child:false,skills:false,approval:"start"});
     try {
       const wait=handle.wait();
       let done=false;

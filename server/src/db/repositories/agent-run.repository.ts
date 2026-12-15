@@ -1,6 +1,7 @@
 import { and, eq, inArray } from "drizzle-orm";
 import { getDb } from "../index";
 import { agentRuns } from "../schema";
+import { isNativeExecutionPolicy } from "@/agent/execution-settings";
 import { nowIso } from "@/utils/time.js";
 import type {
   AgentApprovedInvocation,
@@ -185,7 +186,7 @@ export const agentRunRepository: AgentRunStore & {
       eq(agentRuns.userId, userId),
       inArray(agentRuns.status, ["queued", "running", "waiting_approval", "waiting_user"]),
     )).all();
-    return rows.map(rowToRun).find(run => run.runtimeInput?.durableCandidate === true);
+    return rows.map(rowToRun).find(run => run.runtimeInput?.durableCandidate === true && isNativeExecutionPolicy(run.runtimeInput.nativeExecution));
   },
 
   // Read the existing binding without decoding goal, observations, approvals

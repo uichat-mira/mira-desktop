@@ -166,9 +166,17 @@ export const resolveWorkspaceWritePath = (inputPath: unknown) => {
   return resolved;
 };
 
-export const resolveWorkspaceFilePath = (inputPath: unknown) => {
+export const resolveWorkspaceFilePath = (inputPath: unknown, approvedOutside = false) => {
   const workspaceRoot = getWorkspaceRoot();
-  const resolved = resolveWorkspacePath(inputPath);
+  // Only an invocation that already owns the exact external-path approval
+  // may address a file outside the selected workspace.
+  const explicit = typeof inputPath === "string" ? inputPath.trim() : "";
+  const normalized = normalizeWorkspaceRelativePathArg(explicit);
+  const absolute = approvedOutside && normalized.type !== "reject" && path.isAbsolute(normalized.value)
+    ? path.resolve(normalized.value) : null;
+  const relative = absolute === null ? "" : path.relative(workspaceRoot, absolute);
+  const approvedExternal = absolute !== null && (relative === ".." || relative.startsWith(".."+path.sep) || path.isAbsolute(relative));
+  const resolved = approvedExternal ? absolute : resolveWorkspacePath(inputPath);
 
   if (!fs.existsSync(resolved)) {
     throw mcpBadRequest(
@@ -191,7 +199,7 @@ export const resolveWorkspaceFilePath = (inputPath: unknown) => {
     resolvedFile = path.resolve(resolved);
   }
 
-  assertPathInsideWorkspaceRoot(workspaceRealRoot, resolvedFile);
+  if (!approvedExternal) assertPathInsideWorkspaceRoot(workspaceRealRoot, resolvedFile);
   return resolvedFile;
 };
 

@@ -323,7 +323,16 @@ test("trajectory scale: paired native executions, bounded live/history pages and
     let base="",liveRequests=0,liveBytes=0,signalBytes=0,signals=0;
     const livePageMs:number[]=[],liveDetailMs:number[]=[];
     const initialMemory=memory(),samples=[initialMemory];
-    main.setResponses(Array.from({length:cycles+1},(_,i)=>async()=>{
+    // The same 48-read workload must survive native compaction, which
+    // dispatches its own model requests. Summary calls must not consume
+    // a scripted generation response or introduce an extra tool call.
+    let generations=0,summaryCalls=0;
+    main.setResponses(Array.from({length:3*(cycles+1)},()=>async ctx=>{
+      if(ctx.messages.some(m=>m.role==="system"&&typeof m.content==="string"&&m.content.includes("context summarization assistant"))){
+        summaryCalls++;
+        return fauxAssistantMessage("Preserve the goal to read large.txt repeatedly and the committed read evidence.");
+      }
+      const i=generations++;
       if(i===0){entered.resolve();await release.promise;}
       if(observed&&i%6===0){
         const page=await measure<Page>(base+"?limit=40");
@@ -368,7 +377,9 @@ test("trajectory scale: paired native executions, bounded live/history pages and
       release.resolve();await run.settled;await consume;
       const executionMs=performance.now()-started;
       expect(agentRunStore.get(run.run.id)?.status).toBe("completed");
-      expect(main.state.callCount).toBe(cycles+1);
+      expect(generations).toBe(cycles+1);
+      expect(summaryCalls).toBeGreaterThan(0);
+      expect(main.state.callCount).toBe(cycles+1+summaryCalls);
       expect(spy.mock.calls.length-beforeCalls).toBe(cycles);
       const rows:Row[]=[],pageMs:number[]=[],payloads:number[]=[];
       let after:number|undefined;
@@ -401,7 +412,9 @@ test("trajectory scale: paired native executions, bounded live/history pages and
       // Repeat independent history opens to probe retention/file release.
       for(let i=0;i<12;i++)await measure<Detail>(base+"/rows/"+reads.at(-1)!.id+"?conversationId=1");
       expect(createHash("sha256").update(fs.readFileSync(file)).digest("hex")).toBe(originalHash);
-      expect(main.state.callCount).toBe(cycles+1);
+      expect(generations).toBe(cycles+1);
+      expect(summaryCalls).toBeGreaterThan(0);
+      expect(main.state.callCount).toBe(cycles+1+summaryCalls);
       expect(spy.mock.calls.length-beforeCalls).toBe(cycles);
       const missing=file+".isolated-missing";
       fs.renameSync(file,missing);
@@ -411,7 +424,7 @@ test("trajectory scale: paired native executions, bounded live/history pages and
         expect(fs.existsSync(file)).toBe(false);
       }finally{fs.renameSync(missing,file);}
       const peak=Object.fromEntries(Object.keys(initialMemory).map(k=>[k,Math.max(...samples.map(m=>m[k as keyof typeof m]))]));
-      return {observed,executionMs,modelCalls:main.state.callCount,readCalls:cycles,fixtureBytes:Buffer.byteLength(contents),
+      return {observed,executionMs,modelCalls:main.state.callCount,summaryCalls,generations,readCalls:cycles,fixtureBytes:Buffer.byteLength(contents),
         nativeBytes:fs.statSync(file).size,rows:rows.length,pages:pageMs.length,pageMs,payloads,details,
         liveRequests,liveBytes,livePageMs,liveDetailMs,signalBytes,signals,initialMemory,peak,afterMemory:memory()};
     }finally{

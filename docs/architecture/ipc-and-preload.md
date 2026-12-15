@@ -121,7 +121,7 @@ P4.3 补充 display-safe error contract：`error.url?` 只允许 Main 已校验�
 
 ### P5.2 Native Interact
 
-新增 Harness 工具 `chujie_act`，复用 P5.1 临时本地执行授权、同一 child IPC 和 Workbench membership 查询。显式 opaque Tab ID 定位既有 live lease，不切换用户当前 Tab，不恢复 checkpoint。Main 校验 navigate 的 HTTP(S) URL；click/fill 只消费最新 snapshot ref，scroll 消费 snapshotId。每次动作使旧 snapshot 失效，操作后重新观察；取消或超时不能撤销已派发动作，不自动重放。固定 isolated-world DOM 调用不是任意 JS/CDP，不支持原生文件选择器、密码填充，合成 click/input 的 isTrusted=false；部分网站可能拒绝。隐藏 View 滚动返回实际坐标，不依赖后台 scroll 事件刷新。新增模块进入共享 shell staging。
+新增 Harness 工具 `chujie_act`，复用 P5.1 临时本地执行授权、同一 child IPC 和 Workbench membership 查询。显式 opaque Tab ID 定位既有 live lease，不切换用户当前 Tab，不恢复 checkpoint。Main 校验 navigate 的 HTTP(S) URL；click/fill 可使用最新 snapshot ref，语义引用不再由 AX 角色白名单筛选。click/move/drag/scroll 使用同一 Tab 的 CSS viewport 坐标，scroll 接收 x/y/deltaX/deltaY，不再接受 snapshotId 滚动协议；type/press 通过 CDP 原生键盘输入，zoom 通过 WebContents.setZoomFactor。坐标、键盘和滚动不要求先生成 snapshot；动作使旧 ref 失效。截图返回原生 JPEG 字节、实际像素及 CSS viewport，使用原附件存储提供同一捕获源文件路径（Read/Terminal 仍经既有授权）。截图 CSS 尺寸包含滚动条，viewport 为可操作内容区域；Pi 如调整视觉副本，按其 resize notes 映射到源图。固定 native adapter 不暴露任意 JS/raw CDP，不另建浏览器或远程调试端口。密码录入及原生文件选择继续由人完成；取消或超时不撤销已派发动作，不自动重放。滚动使用原生 wheel 和 compositor 回执，是否实际移动由后续观察确认。
 
 #553 历史维护者决策：P5.2 暂时由 Tool Core 的域级策略使 browser_action 自动放行，Agent Policy 复用此判断；P5.4 已以账号级浏览器策略取代，见下文。仍保留真实 sideEffect、静态风险标记、workspace 边界、账号/Thread/lease 及原生安全策略；其他工具域审批不变。浏览器配置页归 P5.4，AI/Human 接管归 P5.3，均不在本卡。
 

@@ -24,33 +24,29 @@ related:
 
 ## 1. 结论先说
 
-Mira 当前 Chat 由桌面 UChat、Thread / Message 持久化、请求上下文装配和三条后端执行路径共同组成：
+Mira 当前 Chat 由桌面 UChat、Thread / Message 持久化、请求上下文装配和两条后端执行路径共同组成：
 
 ```text
 ChatWorkspace
 → Thread
 → Message Parts / Metadata
 → Request-only Thread Context
-→ Normal Chat | RAG Chat | Agent Chat
+→ Normal Chat | Agent Chat
 → SSE Events
 → UChat Runtime
 → Persisted Assistant Message
 → Optional TTS / Image Media
 ```
 
-三条真实发送链：
+两条真实发送链（旧 RAG 已退役）：
 
 ```text
 Normal Chat
 → global llm role
 
-RAG Chat
-→ bound Knowledge Base
-→ RAG Pipeline
-
 Agent Chat
 → AgentRun
-→ Main Agent Runtime
+→ Pi Durable Main
 ```
 
 这些状态不能互相替代：
@@ -65,8 +61,8 @@ Role 已绑定
 Thread.modelName 已保存
 != 本轮真的使用该模型
 
-Knowledge Base 已绑定
-!= 本轮一定进入 RAG
+历史 Knowledge Base 绑定
+!= 可重新执行旧 RAG
 
 Stop 前端流
 != backend Provider / Agent 已停止
@@ -206,13 +202,13 @@ activeThreadId = null
 
 Desktop Welcome draft 的 `agentEnabled` 默认是 `true`。单纯进入 Welcome 不会预创建数据库 Thread；首次发送会按当前 draft 创建 Thread 并写入该选择。若用户在发送前执行了需要持久 Thread 的显式操作（例如绑定 Workspace），Thread 可由该操作提前创建。重新进入“新对话”会恢复 Agent 默认值。
 
-已有 Thread 不跟随 Welcome 默认值重写；其执行路径继续由持久化的 `agentEnabled` 决定，因此历史 `agentEnabled=false` Thread 仍保留 Normal/RAG compatibility。
+已有 Thread 不跟随 Welcome 默认值重写；其执行路径继续由持久化的 `agentEnabled` 决定，因此历史 `agentEnabled=false` Thread 仍走普通问答；旧知识库会话只保留历史。
 
-## 4. 三条发送路径
+## 4. 当前发送路径与退役边界
 
 ### 4.1 Normal Chat
 
-条件：Agent 未启用，且未满足 RAG 路由。
+条件：Agent 未启用；旧 RAG 路由已退役。
 
 ```text
 Persist latest User Message
@@ -221,15 +217,14 @@ Persist latest User Message
 → generate text
 → stream SSE
 → persist non-empty Assistant on stop
-→ title generation
 → optional media
 ```
 
-普通 Chat 与 Pi Durable 的成功、非空回复在应用结算时共用 `server/src/services/thread-title.service.ts`，只调用当前全局 `llm`（主模型），不调用 `agentTask` 或 `task`。仅默认标题需要生成；在模型返回后复核用户是否已手动改名。标题请求独立于 Agent 请求预算，使用 15 秒请求 AbortSignal；保留既有用户首句的确定性降级标题，不切换模型角色。标题写入后结束成功 SSE，沿用 UChat 现有 Thread detail/list 重新读取，无新增事件或持久化合同。失败、取消或空回答不启动标题生成。
+普通 Chat 与 Pi Durable 在未命名线程的首条用户消息持久化成功后独立启动 `server/src/services/thread-title.service.ts`（Durable 在原生 Run 绑定事务提交后）。只使用首条用户消息及当前全局 `llm`，不调用 `agentTask` 或 `task`。同线程在途请求合并；写回前复核所有权、未命名状态及首条消息 ID。标题请求独立于 Agent 预算，保留 15 秒 AbortSignal 及既有用户首句的失败回退，不等待主回答或成功 SSE 结束；主回答失败、取消、空结果及恢复不另触发命名。Desktop 运行中标题同步见 [UChat 首轮标题提前](uchat.md#dsk-046--首轮标题提前)。
 
 普通 Chat 当前不经过 Main Planner，也不调用 Harness Tool。
 
-代码存在 `executeDefaultChatToolLoop`，但当前调用固定传入 `agentEnabled: false`，函数立即返回；Agent=true 时调用方已经转入 Agent branch。这段 Normal Chat Tool Loop 当前不可达。
+旧 `executeDefaultChatToolLoop` 无生产调用方；普通问答直接使用既有 provider 流式路径，Agent=true 进入 Durable。
 
 ### 4.2 旧 RAG（已退役）
 
@@ -247,12 +242,12 @@ agentEnabled = true
 Persist latest User Message
 → collect request-only Thread context
 → create AgentRun
-→ Main Agent Runtime
+→ Pi Durable Main
 → approval / resume / Evidence / finalization
 → project result into Assistant Message
 ```
 
-Agent Thread 自动确保 Workspace。Knowledge Base 不走独立 RAG route，而作为 Agent 可用检索输入。
+Agent Thread 自动确保 Workspace。旧知识库绑定不再接受新执行；Atlas 由现行知识工具提供检索。
 
 ## 5. Request-only Thread Context
 
@@ -271,7 +266,7 @@ Role
 
 Role resolver 把 description、worldview、persona、scenario、example dialogues、style 和 constraints 拼成 system prompt。
 
-Normal / Agent persisted path 另外读取 Role LLM profile 的数值参数。RAG route 当前只收到 Role prompt，没有收到该 profile 参数覆盖。
+Normal / Agent persisted path 另外读取 Role LLM profile 的数值参数。
 
 Role 不绑定独立 Provider，也不覆盖全局 `llm` Connection / model id。
 
@@ -366,7 +361,7 @@ rewrite current timeline
 - 最大 8 MB；
 - 支持常见图片；
 - 支持文本、Markdown、CSV、JSON、YAML、代码、日志、PDF、DOCX、PPTX、XLSX 等白名单；
-- 保存到本地 attachment storage；
+- 保存到本地 attachment storage；桌面直接上传原始文件，PNG/JPEG/WebP/GIF 按实际编码保存原始字节，原有不支持内联的格式转换仍保留既有兼容范围；
 - 非图片在上传阶段先执行结构化解析验证。
 
 ### 请求注入
@@ -382,7 +377,7 @@ parsed text
 
 历史文件不会每轮自动重新提取全文。
 
-Image part 保持图片输入协议；具体模型能否理解图片由 concrete Provider / model 决定。
+Image part 保持图片输入协议；具体模型能否理解图片由 concrete Provider / model 决定。Durable admission 使用 Pi 1.8.0 官方 `fitImage` 和 `createPiImages` 适配模型输入限制；原文件不因模型缩放被修改，变换说明进入原生模型内容。仅当前已上传附件的真实 Host 路径、ID、实际 MIME 随相邻图像进入冻结 Run 的原生用户输入，公开 Thread 保持原始引用，历史像素不自动重注入。Read 的精确外部路径审批及 Terminal 既有审批继续有效；inline data URL 不编造磁盘路径。
 
 ### 清理缺口
 

@@ -1,11 +1,13 @@
-import { mkdtemp, rm } from "node:fs/promises";
+import { mkdtemp, rm, writeFile, readFile } from "node:fs/promises";
 import path from "node:path";
 import { BACKGROUND_CONTEXT as ctx } from "@earendil-works/chord/context";
 import { createModels } from "pi-ai-durable";
-import { fauxAssistantMessage, fauxProvider } from "pi-ai-durable/providers/faux";
+import { fauxAssistantMessage, fauxProvider, fauxToolCall } from "pi-ai-durable/providers/faux";
 import { expect, test } from "vitest";
 import { getTestArtifactDir } from "@/test-support/artifacts";
-import { openDurableCandidate } from "./session";
+import { openDurableCandidate, readNativeEntries } from "./session";
+import { createRegistry, defineExtension, defineTool, AssistantEntry, CompactionEntry } from "@earendil-works/pi-durable";
+import { obj } from "@earendil-works/pi-schema";
 
 function fixture() {
   const faux = fauxProvider();
@@ -80,3 +82,71 @@ test("native retry wakes after transient model failure without host polling", as
     await rm(storageRoot, { recursive: true, force: true });
   }
 }, 20_000);
+
+test.each([true,false])("native compaction enabled=%s preserves history and tool execution, accounts for summaries, and reopens",async enabled=>{
+  const storageRoot=await mkdtemp(path.join(getTestArtifactDir("durable"),"compaction-"));
+  const markerFile=path.join(storageRoot,"marker.txt");
+  await writeFile(markerFile,"NATIVE-READ-RECEIPT");
+  const provider=fauxProvider({provider:"compaction-fixture",models:[{id:"test",contextWindow:3000,maxTokens:512}]});
+  const models=createModels();models.setProvider(provider.provider);
+  const registry=createRegistry();
+  let toolCalls=0, generationCalls=0, summaries=0;
+  const read=defineTool({
+    name:"read_marker",description:"Read the fixture marker.",parameters:obj({}),
+    async execute(){toolCalls++;return {output:[{type:"text",text:await readFile(markerFile,"utf8")}]};}
+  });
+  const extension=defineExtension({name:"mira.test.native-compaction",tools:[read]});
+  registry.install(extension);
+  const reply:Parameters<typeof provider.setResponses>[0][number]=(input)=>{
+    const summary=input.messages.some(m=>m.role==="system"&&typeof m.content==="string"&&m.content.includes("context summarization assistant"));
+    if(summary){summaries++;return fauxAssistantMessage("SUMMARY: preserve the task goal.");}
+    generationCalls++;
+    if(generationCalls===1)return fauxAssistantMessage(fauxToolCall("read_marker",{},{id:"native-read"}),{stopReason:"toolUse"});
+    expect(JSON.stringify(input.messages)).toContain("NATIVE-READ-RECEIPT");
+    return fauxAssistantMessage("Native answer.");
+  };
+  provider.setResponses(Array.from({length:12},()=>reply));
+  const options={
+    storageRoot,owner:{userId:1,runId:"native-compaction"},models,
+    model:{provider:"compaction-fixture",modelId:"test"},registry,
+    settings:{compaction:{enabled,reserveTokens:512,keepRecentTokens:200,backgroundTokens:0},retry:{enabled:false}}
+  };
+  let session=await openDurableCandidate(options);
+  try{
+    const c=session.conversation;
+    await c.configure({extensions:[extension]},ctx);
+    for(let i=0;i<4;i++){
+      const text="OLD-MARKER "+("long context information for testing compaction. ".repeat(100))+i;
+      await (await c.submit({type:"write",entry:{kind:"fixture.history",model:[{role:"user",content:[{type:"text",text}],timestamp:Date.now()}]}},ctx)).wait(ctx);
+      await (await c.submit({type:"write",entry:{kind:"fixture.history",model:[fauxAssistantMessage("prior answer "+i)]}},ctx)).wait(ctx);
+    }
+    expect((await (await c.submit({type:"input",content:"Read the marker",requestId:"read"},ctx)).wait(ctx)).status).toBe("done");
+    await c.waitForIdle(ctx);
+    expect(generationCalls).toBe(2);
+    expect(toolCalls).toBe(1);
+    expect(summaries).toBe(enabled?1:0);
+    if(!enabled){
+      const id=await c.compact("Keep the marker",ctx);
+      const t=await session.harness.waitForTask(id,ctx);
+      if(t.state.status!=="terminal"||t.state.outcome.status!=="completed")throw Error("Manual compaction failed");
+      const result=t.state.outcome.result as {submissionId?:number};
+      expect(result.submissionId).toBeDefined();
+      expect((await (await session.harness.submission(result.submissionId!,ctx))!.wait(ctx)).status).toBe("done");
+    }
+    expect(summaries).toBe(1);
+    const raw=await c.commit(tx=>readNativeEntries(tx,c.id),ctx);
+    expect(raw.filter(e=>e.kind==="fixture.history")).toHaveLength(8);
+    expect(raw.filter(CompactionEntry.is)).toHaveLength(1);
+    expect((await c.context(ctx)).entries.some(CompactionEntry.is)).toBe(true);
+    const responseTokens=raw.filter(AssistantEntry.is).flatMap(e=>e.model??[]).reduce((n,m)=>n+(m.role==="assistant"?m.usage.totalTokens:0),0);
+    const usage=await session.harness.usage(ctx);
+    expect(usage.models["compaction-fixture/test"].totalTokens).toBeGreaterThan(responseTokens);
+    expect(provider.state.callCount).toBe(3);
+    await session.close();
+    session=await openDurableCandidate(options);
+    expect(await session.conversation.commit(tx=>readNativeEntries(tx,c.id),ctx)).toEqual(raw);
+    expect(await session.harness.usage(ctx)).toEqual(usage);
+    expect((await session.harness.inspect(ctx)).tasks).toEqual([]);
+    expect(provider.state.callCount).toBe(3);
+  }finally{await session.close();await rm(storageRoot,{recursive:true,force:true});}
+},20000);

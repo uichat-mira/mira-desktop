@@ -1,4 +1,5 @@
 // @vitest-environment jsdom
+import { VirtuosoMockContext } from "react-virtuoso";
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, beforeAll, expect, test, vi } from "vitest";
 import { useSyncExternalStore } from "react";
@@ -72,7 +73,7 @@ function fixture(withOutcome=false){
     onSignal({...owner,streamId:"s",kind:"ready"});
     await new Promise<void>(resolve=>signal.addEventListener("abort",()=>resolve(),{once:true}));
   });
-  const view=render(<WorkbenchRuntimeProvider runtime={runtime}><TrajectoryNavigationProvider><WorkbenchSurfaceHost primary={<Chat/>}/></TrajectoryNavigationProvider></WorkbenchRuntimeProvider>);
+  const view=render(<VirtuosoMockContext.Provider value={{viewportHeight:400,itemHeight:37}}><WorkbenchRuntimeProvider runtime={runtime}><TrajectoryNavigationProvider><WorkbenchSurfaceHost primary={<Chat/>}/></TrajectoryNavigationProvider></WorkbenchRuntimeProvider></VirtuosoMockContext.Provider>);
   const node=(messageId:string,id?:string)=>view.container.querySelector<HTMLElement>('[data-uchat-message-id="'+messageId+'"]'+(id?' [data-durable-activity-id="'+id+'"]':""))!;
   const inspect=(messageId:string,id:string)=>fireEvent.click(within(node(messageId,id)).getAllByRole("button",{name:"Inspect in trajectory"})[0]);
   const openChild=()=>fireEvent.click(within(node(old.id,child.id)).getByRole("button",{name:"Collaborator 1 · Completed"}));

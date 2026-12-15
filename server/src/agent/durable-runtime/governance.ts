@@ -232,7 +232,9 @@ export function createDurableGovernance(state: DurableHostContext, durableApprov
           const reconciliation=uncertain&&!context.abortSignal?.aborted&&result.reconciliation&&
             allowed(result.reconciliation.toolId)&&isReadOnlyObservation(result.reconciliation.toolId)
             ? result.reconciliation : undefined;
-          const projected=await projectNativeResult(result.text,result.images??[],options.vision===true,context.abortSignal);
+          const ref=result.images?.length?(await api.agent(context)).model:undefined;
+          const imageModel=ref?api.models.getModel(ref.provider,ref.modelId):undefined;
+          const projected=await projectNativeResult(result.text,result.images??[],options.vision===true,context.abortSignal,imageModel);
           const details = {
             runId: state.runId, nativeCallId: api.callId, nativeTaskId: api.taskId,
             toolId: meta.toolId, status: uncertain?"uncertain":result.status,

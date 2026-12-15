@@ -116,6 +116,7 @@ type GenericReadExecutionResult = {
 
 type GenericReadExecutionContext = {
   args: Record<string, unknown>;
+  approvedOutside?: boolean;
   environment?: ToolExecutionEnvironment;
   pushEvent?: (event: ToolInvocationEventInput) => void;
 };
@@ -371,6 +372,7 @@ const artifactKindForText = (
 
 export const executeGenericRead = async ({
   args,
+  approvedOutside,
   environment,
   pushEvent,
 }: GenericReadExecutionContext): Promise<GenericReadExecutionResult> => {
@@ -381,7 +383,7 @@ export const executeGenericRead = async ({
     throw mcpBadRequest("path is required");
   }
 
-  const targetPath = resolveWorkspaceFilePath(inputPath);
+  const targetPath = resolveWorkspaceFilePath(inputPath, approvedOutside);
   const stat = fs.statSync(targetPath);
 
   const extension = path.extname(targetPath).toLowerCase();

@@ -52,13 +52,11 @@ const describeMessageForTitle = (
     .trim();
 };
 
-export const generateThreadTitleFromMessages = async ({
+export const generateThreadTitleFromQuestion = async ({
   question,
-  answer,
   generateText,
 }: {
   question: string;
-  answer: string;
   generateText: (
     messages: Array<{
       role: "user";
@@ -67,15 +65,15 @@ export const generateThreadTitleFromMessages = async ({
   ) => Promise<string>;
 }) => {
   const prompt =
-    "请根据以下对话内容生成一个简短的中文标题（不超过20个字符），只返回标题本身，不要解释。\n\n" +
-    `用户：${question}\n助手：${answer.slice(0, 500)}`;
+    "请根据以下首条用户消息生成一个简短的中文标题（不超过20个字符），只返回标题本身，不要解释。\n\n" +
+    `用户：${question}`;
 
   const title = await generateText([{ role: "user", content: prompt }]);
 
   return cleanGeneratedTitle(title) || "新对话";
 };
 
-export const getLatestUserTitleSeed = (message: NormalizedChatMessage | undefined) =>
+export const getUserTitleSeed = (message: NormalizedChatMessage | undefined) =>
   describeMessageForTitle(message);
 
 export const getFallbackThreadTitle = (
@@ -105,42 +103,53 @@ export const getFallbackThreadTitle = (
 // Bound only this auxiliary title request, not the Agent Run or its budget.
 const TITLE_REQUEST_TIMEOUT_MS = 15_000;
 
-// Application-level title generation is independent of the chat executor.
-// Only the configured primary LLM is used; no agentTask/task model fallback.
-export async function generateThreadTitleForTurn(input: {
+// Application metadata, independent of the main Run. A duplicate admission
+// for the same first message joins the existing request, never the executor.
+const pendingTitles = new Map<string, Promise<void>>();
+
+export function generateFirstTurnTitle(input: {
   threadId: string;
   userId: number;
+  userMessageId: string;
   question: string;
-  answer: string;
 }): Promise<void> {
-  const { threadId, userId, question, answer } = input;
+  const { threadId, userId, userMessageId, question } = input;
+  const key = JSON.stringify([userId, threadId]);
+  const existing = pendingTitles.get(key);
+  if (existing) return existing;
+
   const needsTitle = () => {
     const thread = threadService.getThreadSummaryById(threadId, userId);
-    return Boolean(thread && shouldGenerateTitle(thread.title));
+    if (!thread || !shouldGenerateTitle(thread.title)) return false;
+    return threadService.getMessages(threadId, userId).find(message => message.role === "user")?.id === userMessageId;
   };
-  try {
-    if (!question.trim() || !answer.trim() || !needsTitle()) return;
-    let title: string;
+
+  const request = (async () => {
     try {
-      title = await generateThreadTitleFromMessages({
-        question,
-        answer,
-        generateText: (messages) => providerProxyService.generateTextForRole(
-          "llm", messages, undefined, AbortSignal.timeout(TITLE_REQUEST_TIMEOUT_MS),
-        ),
-      });
-      if (shouldGenerateTitle(title)) title = getFallbackThreadTitle(question);
+      if (!question.trim() || !needsTitle()) return;
+      let title: string;
+      try {
+        title = await generateThreadTitleFromQuestion({
+          question,
+          generateText: messages => providerProxyService.generateTextForRole(
+            "llm", messages, undefined, AbortSignal.timeout(TITLE_REQUEST_TIMEOUT_MS),
+          ),
+        });
+        if (shouldGenerateTitle(title)) title = getFallbackThreadTitle(question);
+      } catch (error) {
+        // Preserve the existing deterministic user-text title on model failure.
+        console.warn("[thread-title] LLM title generation failed", { threadId, error });
+        title = getFallbackThreadTitle(question);
+      }
+      // Never overwrite a title set while the model request was pending, or
+      // write into a deleted thread / a conversation with a different first turn.
+      if (!shouldGenerateTitle(title) && needsTitle()) {
+        threadService.updateThread(threadId, userId, { title });
+      }
     } catch (error) {
-      // Preserve the existing deterministic user-text title on model failure.
-      console.warn("[thread-title] LLM title generation failed", { threadId, error });
-      title = getFallbackThreadTitle(question);
+      console.warn("[thread-title] title update failed", { threadId, error });
     }
-    // The model request yields; never overwrite a title set in the meantime.
-    if (!shouldGenerateTitle(title) && needsTitle()) {
-      threadService.updateThread(threadId, userId, { title });
-    }
-  } catch (error) {
-    // Title generation must not invalidate an already committed answer.
-    console.warn("[thread-title] title update failed", { threadId, error });
-  }
+  })().finally(() => pendingTitles.delete(key));
+  pendingTitles.set(key, request);
+  return request;
 }

@@ -20,7 +20,7 @@ async function run(){
         res.end('<button style="position:absolute;left:20px;top:20px;width:120px;height:40px" onclick="document.body.dataset.clicked=String(event.isTrusted)">'+label+' button</button><label for="q">'+label+' query</label><input id="q" style="position:absolute;left:20px;top:90px" value="old" oninput="document.body.dataset.input=String(event.isTrusted)"><p id="result"></p><script>document.querySelector("#q").addEventListener("input",e=>document.querySelector("#result").textContent=e.isTrusted+":"+e.target.value);document.querySelector("button").addEventListener("click",e=>document.querySelector("#result").textContent="clicked "+e.isTrusted)</script>');
         return;
       }
-      res.end('<title>C02 fixture</title><body style="margin:0;height:2000px"><button id="normal" style="position:absolute;left:30px;top:30px;width:150px;height:50px" onclick="window.clicks++">Normal button</button><button id="covered" style="position:absolute;left:30px;top:110px;width:150px;height:50px" onclick="window.coveredClicks++">Covered button</button><div style="position:absolute;left:20px;top:100px;width:180px;height:80px;background:red;z-index:1">Overlay</div><label style="position:absolute;top:190px" for="pw">Password fixture</label><input id="pw" type="password" style="position:absolute;left:150px;top:190px" value="private"><div id="shadow" style="position:absolute;left:30px;top:240px"></div><iframe style="position:absolute;left:300px;top:200px;width:300px;height:200px" src="/same"></iframe><iframe id="cross" style="position:absolute;left:650px;top:200px;width:300px;height:200px" src="http://localhost:'+server.address().port+'/cross"></iframe><div id="coverFrame" style="display:none;position:absolute;left:650px;top:200px;width:310px;height:210px;background:red;z-index:10">Frame cover</div><script>window.clicks=0;window.coveredClicks=0;window.events=[];document.addEventListener("click",e=>events.push([e.target.id,e.isTrusted]));const root=document.querySelector("#shadow").attachShadow({mode:"open"});root.innerHTML="<button>Shadow button</button>";root.querySelector("button").onclick=e=>document.body.dataset.shadow=String(e.isTrusted);</script></body>');
+      res.end('<title>C02 fixture</title><body style="margin:0;height:2000px"><button id="normal" style="position:absolute;left:30px;top:30px;width:150px;height:50px" onclick="window.clicks++">Normal button</button><button id="covered" style="position:absolute;left:30px;top:110px;width:150px;height:50px" onclick="window.coveredClicks++">Covered button</button><div style="position:absolute;left:20px;top:100px;width:180px;height:80px;background:red;z-index:1">Overlay</div><label style="position:absolute;top:190px" for="pw">Password fixture</label><input id="pw" type="password" style="position:absolute;left:150px;top:190px" value="private"><div id="surface" style="position:absolute;left:30px;top:300px;width:160px;height:60px;background:green">START</div><canvas id="canvas" width="160" height="80" style="position:absolute;left:30px;top:380px"></canvas><input id="typing" style="position:absolute;left:30px;top:490px;width:150px"><div id="shadow" style="position:absolute;left:30px;top:240px"></div><iframe style="position:absolute;left:300px;top:200px;width:300px;height:200px" src="/same"></iframe><iframe id="cross" style="position:absolute;left:650px;top:200px;width:300px;height:200px" src="http://localhost:'+server.address().port+'/cross"></iframe><div id="coverFrame" style="display:none;position:absolute;left:650px;top:200px;width:310px;height:210px;background:red;z-index:10">Frame cover</div><script>window.clicks=0;window.coveredClicks=0;document.querySelector("#surface").onclick=e=>document.body.dataset.start=String(e.isTrusted);const canvas=document.querySelector("#canvas");canvas.getContext("2d").fillRect(0,0,160,80);canvas.onpointerdown=e=>document.body.dataset.down=String(e.isTrusted);canvas.onpointermove=e=>{if(e.buttons)document.body.dataset.drag=String(e.isTrusted)};canvas.onpointerup=e=>document.body.dataset.up=String(e.isTrusted);document.querySelector("#typing").onkeydown=e=>document.body.dataset.key=e.key+":"+e.isTrusted;window.events=[];document.addEventListener("click",e=>events.push([e.target.id,e.isTrusted]));const root=document.querySelector("#shadow").attachShadow({mode:"open"});root.innerHTML="<button>Shadow button</button>";root.querySelector("button").onclick=e=>document.body.dataset.shadow=String(e.isTrusted);</script></body>');
     });
     await new Promise(r=>server.listen(0,"127.0.0.1",r));
     win=new BrowserWindow({title,show:false,frame:false,focusable:false,width:1024,height:768});
@@ -35,7 +35,8 @@ async function run(){
     const ref=async name=>{
       const snapshot=await host.observe(lease,"snapshot");
       assert.ok(snapshot.elements,JSON.stringify(snapshot));
-      const entry=snapshot.elements.find(e=>e.name===name);
+      const matching=snapshot.elements.filter(e=>e.name===name);
+      const entry=matching.find(e=>["textbox","searchbox","combobox","spinbutton"].includes(e.role))??matching.find(e=>e.role==="button")??matching[0];
       assert.ok(entry,name+" "+JSON.stringify(snapshot.elements));
       return entry.ref;
     };
@@ -77,6 +78,47 @@ async function run(){
     assert.equal(view.getVisible(),false);
     assert.equal((await act("Shadow button")).outcome,"dispatched");
     assert.equal(await wc.executeJavaScript("document.body.dataset.shadow"),"true");
+    const direct=async action=>{
+      const result=await host.interact(lease,action);
+      assert.equal(result.outcome,"dispatched",JSON.stringify(result));
+      return result;
+    };
+    // No semantic snapshot is taken before these native pointer/keyboard calls.
+    const shot=await host.observe(lease,"screenshot");
+    assert.ok(shot.screenshot&&shot.viewport,JSON.stringify(shot));
+    await direct({kind:"click",x:100,y:330});
+    assert.equal(await wc.executeJavaScript("document.body.dataset.start"),"true");
+    await wc.executeJavaScript("delete document.body.dataset.start");
+    assert.equal((await act("START")).outcome,"dispatched");
+    assert.equal(await wc.executeJavaScript("document.body.dataset.start"),"true");
+    await direct({kind:"drag",x:50,y:400,toX:140,toY:435});
+    assert.deepEqual(await wc.executeJavaScript("[document.body.dataset.down,document.body.dataset.drag,document.body.dataset.up]"),["true","true","true"]);
+    await direct({kind:"move",x:100,y:500});
+    await direct({kind:"click",x:100,y:500});
+    await direct({kind:"type",text:"native keyboard"});
+    await direct({kind:"press",key:"Backspace",code:"Backspace",keyCode:8,modifiers:0});
+    assert.deepEqual(await wc.executeJavaScript("[document.querySelector('#typing').value,document.body.dataset.key]"),["native keyboar","Backspace:true"]);
+    await direct({kind:"click",x:175,y:200});
+    assert.equal((await host.interact(lease,{kind:"type",text:"not permitted"})).reason,"unsupported_element");
+    assert.equal(await wc.executeJavaScript("document.querySelector('#pw').value"),"private");
+    await direct({kind:"zoom",factor:1.25});
+    const zoomed=await host.observe(lease,"screenshot");
+    assert.ok(zoomed.viewport.width<shot.viewport.width);
+    assert.equal(zoomed.screenshot.cssWidth,1024/1.25);
+    await wc.executeJavaScript("delete document.body.dataset.start");
+    const pixels={x:100*zoomed.screenshot.width/zoomed.screenshot.cssWidth,y:330*zoomed.screenshot.height/zoomed.screenshot.cssHeight};
+    await direct({kind:"click",x:pixels.x*zoomed.screenshot.cssWidth/zoomed.screenshot.width,y:pixels.y*zoomed.screenshot.cssHeight/zoomed.screenshot.height});
+    assert.equal(await wc.executeJavaScript("document.body.dataset.start"),"true");
+    await direct({kind:"zoom",factor:1});
+    await direct({kind:"scroll",x:200,y:600,deltaX:0,deltaY:400});
+    let scrolled=await host.observe(lease,"snapshot");
+    for(let i=0;i<10&&scrolled.viewport.scrollY<350;i++){await wait(50);scrolled=await host.observe(lease,"snapshot");}
+    assert.ok(scrolled.viewport.scrollY>=350,JSON.stringify(scrolled.viewport));
+    await direct({kind:"scroll",x:200,y:300,deltaX:0,deltaY:-500});
+    for(let i=0;i<10&&(await host.observe(lease,"snapshot")).viewport.scrollY>0;i++)await wait(50);
+    assert.equal((await host.observe(lease,"snapshot")).viewport.scrollY,0);
+    console.log("Direct native pointer, canvas drag, keyboard, viewport zoom and scroll passed");
+
     for(const label of ["Same","Cross"]){
       assert.equal((await act(label+" query","fill","fresh")).outcome,"dispatched");
       assert.match((await host.observe(lease,"snapshot")).text,/true:fresh/);

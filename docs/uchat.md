@@ -96,7 +96,7 @@ data
 
 ### Durable 候选事件合同（AGT-085）
 
-候选事件的共享合同位于 `@ui-chat-mira/core/durable-events`。Server 原生投影与 Desktop adapter 使用同一类型和归并器；SSE 候选 envelope 为 `data-durable-public`。AGT-088 使 Pi Durable 成为唯一正式 Host Agent 入口，退役分支已物理移除旧引擎及依赖，未设置 MIRA_AGENT_RUNTIME 或显式 durable 均走原生运行时，旧值 pi_loop/langgraph 与其他非法值在 Agent 准入前拒绝。旧历史 Run 保持只读，不再恢复执行；旧未结算记录不取得新 Run 的准入所有权。Desktop 不再选择执行器，通过 x-mira-agent-runtime 响应头识别 native SSE。配对设备与 Cloud Remote 共用入口，沿用 canonical append、已有 scope 及线程所有权；本地触界授权独立。普通问答保持直达模型。支持当前原生文本与图像边界，不兼容旧知识库；知语 ATLAS 宿主管理和独立 MCP 已有实现；实际 Agent 可达的授权绑定与联合检索仍需验证。设置 → 智能体配置每个新 Run 的共享预算（默认 128 次请求 / 1800 秒，上限 256 次 / 1800 秒），恢复保留准入预算。
+候选事件的共享合同位于 `@ui-chat-mira/core/durable-events`。Server 原生投影与 Desktop adapter 使用同一类型和归并器；SSE 候选 envelope 为 `data-durable-public`。AGT-088 使 Pi Durable 成为唯一正式 Host Agent 入口，退役分支已物理移除旧引擎及依赖，未设置 MIRA_AGENT_RUNTIME 或显式 durable 均走原生运行时，旧值 pi_loop/langgraph 与其他非法值在 Agent 准入前拒绝。旧历史 Run 保持只读，不再恢复执行；旧未结算记录不取得新 Run 的准入所有权。Desktop 不再选择执行器，通过 x-mira-agent-runtime 响应头识别 native SSE。配对设备与 Cloud Remote 共用入口，沿用 canonical append、已有 scope 及线程所有权；本地触界授权独立。普通问答保持直达模型。支持当前原生文本与图像边界，不兼容旧知识库；知语 ATLAS 宿主管理和独立 MCP 已有实现；实际 Agent 可达的授权绑定与联合检索仍需验证。AGT-083 A/B/C 候选以账号级原生自动压缩、最大执行轮次替代自研请求预算；新 Run 冻结 nativeExecution，恢复不重新读取当前配置。旧未完成 Run 不恢复，历史记录保留。Effort 选项由当前模型支持的原生档位生成，线程和账号偏好只在受支持时生效；Main/Child 按角色模型独立冻结 nativeEffort，不再影响执行预算。不可调模型隐藏 Effort，不隐藏审批。真实网关仍待验证，候选尚未发布。
 
 093.2 正式入口以 Desktop 的 clientRequestId 区分一次发送与主动重新生成，Remote 使用原有 canonical append 的 messageId / expectedTailMessageId。原生 binding 与 public frames 是实际运行的权威；同时投影已提交文本和真实终态 finish 供现有 Remote Host V1 客户端消费，不合成旧 Planner 活动。Mobile PR #476 已合入 dev（ea33a9e）：复用既有 Remote Host adapter 与 canonical history/state polling，approve/reject 提交界面实际展示的 approvalId，显式 recover 校验原 Run binding，恢复确认超时仅断开接收而不取消 Host，禁止重发已接收的 user message。Mobile 直接呈现 durable-activity 持久部件，不复制 Pi 状态机。真实 Android/iOS、Direct/Relay 联调仍由 AGT-094 验证，不能把 Host 路由和客户端测试视为实机通过。
 
@@ -110,7 +110,7 @@ data
 
 维护者裁决：按新项目切换，不迁移旧 Planner 执行现场、待审批任务及 checkpoint，不建双引擎兼容层；保留历史消息读合同与 Git 回滚锚点。旧执行器删除属于 088。新 Agent Run 的正式默认所有权待必要能力验收完成后切换。
 
-Durable 聊天的持久 AgentRun 所有权阻止同线程未结算任务被新请求覆盖。GET `/agent/runs/:runId/events` 仍是只读订阅；本地已认证用户在订阅不可用时可以 POST `/agent/runs/:runId/recover`，重新打开原有原生 Submission。校验原 Run、Thread、账号、assistant message 与 user parent 的身份；原生层复核原请求、模型、预算、能力范围及 driver lock。重新挂接失败不创建新任务、不删除或重写原历史、不伪造终态。候选开发态已接入该恢复入口；尚未切换默认入口。新消息显式保存 lineage。无需为此前无真实用户的旧候选记录增加兼容迁移。
+Durable 聊天的持久 AgentRun 所有权阻止同线程未结算任务被新请求覆盖。GET `/agent/runs/:runId/events` 仍是只读订阅；本地已认证用户在订阅不可用时可以 POST `/agent/runs/:runId/recover`，重新打开原有原生 Submission。校验原 Run、Thread、账号、assistant message 与 user parent 的身份；原生层复核原请求、模型、原生执行配置、能力范围及 driver lock。重新挂接失败不创建新任务、不删除或重写原历史、不伪造终态。候选开发态已接入该恢复入口；尚未切换默认入口。新消息显式保存 lineage。无需为此前无真实用户的旧候选记录增加兼容迁移。
 
 AGT-089：应用 Run 与 assistant 占位绑定通过同一个 SQLite 事务提交；绑定失败则一起回滚，原生驱动尚未启动。开始失败或显式恢复时，在 driver lock 内使用原生 `submissionByRequest` 核实原输入是否准入。仅成功查询证明未准入且应用仍是原始空占位时，以应用层 `durable_not_admitted` 失败或已确认取消结算；不制造原生终态。查询失败、锁竞争、已观察历史矛盾或持久化失败均保留保护。原生已终结且任务树已空闲时直接从持久 Submission、Entry、Task receipts 和预算恢复结算，不重新准备能力、不重复生成。应用结算持久化失败时清除旧内存缓存，保留数据库准入，允许恢复同一 Run。晚到取消不能把已完成的原生结果重标为取消。
 
@@ -150,7 +150,7 @@ R01 回归证据（2026-12-12，Mac）：真实 Streamdown DOM 新增回归验�
 - 终态以原生 `run_outcome.answerEntryId` 与精确的 `entry:<id>:<block>` 后缀识别最终答案；仅有明确答案且正常完成的过程可自动折叠。多块最终答案全部保留；失败、取消、不确定或缺少可信边界的历史保持可见，不猜测答案。
 - 过程和答案保留原有 keyed seat，收起不重挂载正文；Trajectory 反向定位以原始 activity/text ID 展开对应过程及嵌套活动。不移动审批控件、不改执行与授权。
 - R01 真人反馈发现成行/成段输出。SDK 实际默认 `progress.partialIntervalMs=100`、`persistWithinMs=1000`，旧 Chat 使用 `observeCommits()` 只能收到已落盘发布。改用原生 `observeDoc(LiveDoc)` 获取内存进度；存储提交仍负责工具/Child/Entry/结算顺序与 native seq。新 `live` 帧只承载根会话的临时文字/生成状态，不改已提交事实、不存入历史；同一会话流有序送达，最终 Entry 原子替换临时内容。保留现有安全过滤、owner/stream 隔离、SDK 写盘策略及普通 Remote Host committed-text 合同。无新增依赖或模型调用。
-- 运行中呈现真实的生成、重试等待、模型延迟状态；没有原生状态不伪造，不转发 typed thinking、私有上下文或工具参数。正文不加淡入、逐字动画或人为缓冲；原生节流、模型分块、Markdown 渲染以及现有未完成凭据片段过滤仍可能影响实际可见粒度。
+- 正常生成统一使用三点等待动画（状态文字仅供辅助技术读取），重试等待和模型延迟仍显示真实状态；用户及助手气泡占满现有内容容器可用宽度，保留头像、角色对齐和外层最大宽度；没有原生状态不伪造，不转发 typed thinking、私有上下文或工具参数。正文不加淡入、逐字动画或人为缓冲；原生节流、模型分块、Markdown 渲染以及现有未完成凭据片段过滤仍可能影响实际可见粒度。
 - Mac 回归：服务端真实 Pi + faux provider 81 项通过（含安全片段、临时转提交、断线/恢复、审批及 Trajectory HTTP）；桌面端 51 项通过（含实时状态、历史折叠、原生 ID 双向定位、无重播）；root pnpm check exit 0。HTTP 测试本次用 NO_PROXY/no_proxy=127.0.0.1,localhost 排除本地代理误路由，未改全局配置。日志 .test-artifact/uchat-presentation/r02-live-{server-retry,desktop,check-retry}.log。
 - 缺口：未进行改后真实供应商/现场 Electron 复验；尚无完整的可信耗时展示，R03 过程动效、滚动锚定及线程恢复尚未施工。此轮仅施工与工程验证，不代替维护者验收。
 
@@ -190,6 +190,13 @@ R01 回归证据（2026-12-12，Mac）：真实 Streamdown DOM 新增回归验�
 - 服务端 delegation / trajectory integration 65 项通过，原生 scanTasks 独立核实终态毫秒值；初次取证 inspect 只包含活动任务，已改为实际持久记录。桌面 5 文件 95 项通过；root pnpm check exit 0；日志 .test-artifact/uchat-finalization/{reconnect-before-retry,reconnect-after,server-retry,desktop,check}.log。
 - 边界：已验证活跃 Run 的整页 reload 和首次订阅失败；不保证无限断网、所有后端重启场景及 Windows 打包表现。未执行本轮真实供应商再烟测，不把施工验证等同于独立产品验收。不关闭 Issue、不合并 dev、不发布。
 
+### DSK-046 · UChat 过程表达
+
+- 消息、公开正文和活动的原生 ID 定位保留程序化 focus 与必要展开，不再为这些非交互容器绘制定位描边；按钮键盘焦点仍保留。
+- 明确 answered 且存在可信原生答案边界时，已完成/已失败的局部活动允许整轮默认收起；失败事实仍可展开，未结算、取消、不确定、审批等待不自动收起。耗时使用既有 elapsedMs 以本地化时分秒呈现，历史缺值不推测。
+- 相邻原生活动组独立限高 min(400px, 50vh)，短组保持自然高度，运行时贴底跟随，向上阅读停止，回到底部恢复；精确定位优先于跟随。公开发言保留原有分段和顺序，不合并跨公开文字的活动组。历史展开可浏览全部组内记录。跨多个公开发言的长过程整体布局仍待真人复验。
+- 本节只描述 UChat 过程表达，不涉及 Pi、审批、工具能力、预算或持久化。Trajectory 连续滚动见 [Trajectory Workbench](architecture/trajectory-workbench.md#dsk-046-continuous-event-browsing)，标题见下文。工程证据不代替维护者验收。
+
 ### 持久化边界
 
 Backend Message 表没有 `parent_id`。桌面 hydration 时按返回数组顺序重建线性 parentId。
@@ -224,6 +231,14 @@ Thread detail
 ```
 
 用于把乐观状态收敛到 backend title、metadata 和持久化 Message。
+
+### DSK-046 · 首轮标题提前
+
+- 服务端标题触发及写回边界见 [CHAT_CURRENT_TRUTH · Normal Chat](CHAT_CURRENT_TRUTH.md#41-normal-chat)，普通问答与 Durable 共用该服务。
+- Desktop 只对刚发送首轮的未命名线程观察摘要：共享单次在途读取，1 秒间隔、30 秒观察窗口、5 秒请求超时，命名或线程删除后停止，应用会话卸载时取消。只合并标题，不替换消息或触发主任务恢复；超出观察窗口时仍由正常历史刷新读取持久化标题。
+- Mac 实际 Electron + Host + Pi/SQLite + loopback 模型协议实验：普通问答和 Durable 均在 running 时显示新标题，Durable 主回复先结束后标题仍可独立显示；三次聊天 POST、三次主模型请求、三次标题请求，无重复。服务端相关回归 105/105，Desktop 相关回归 31/31，全仓 pnpm check exit 0。首次服务端测试失败原因为新增测试消息缺少 canonical text part，补齐后重跑通过。日志 .test-artifact/dsk-046/title-{server-r2,ui,electron,check}.log。Windows、真实模型和超过观察窗口的主会场体验未复验。
+- 收尾卫生复验：过期摘要不写回，流式增量不重复检查首轮命名资格；Desktop 76/76、Server 105/105、标题 Electron 三场景再次通过，root pnpm check exit 0。日志 .test-artifact/dsk-046/hygiene-{desktop,server,title-electron,check}.log。
+
 
 ## 6. Welcome 与 Thread 创建
 

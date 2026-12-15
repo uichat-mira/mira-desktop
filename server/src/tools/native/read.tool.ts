@@ -113,7 +113,7 @@ export const readTool: ToolImplementation = {
       properties: {
         path: {
           type: "string",
-          description: "Known workspace file path or skill:// resource URI.",
+          description: "Known file path (absolute external paths require existing approval) or skill:// resource URI.",
         },
         offset: {
           type: "integer",
@@ -160,6 +160,7 @@ export const readTool: ToolImplementation = {
             ...(context.args.offset !== undefined ? { offset: context.args.offset } : {}),
             ...(context.args.limit !== undefined ? { limit: context.args.limit } : {}),
           },
+          approvedOutside: context.approval?.granted === true,
           environment: context.environment,
           pushEvent: context.pushEvent,
         });

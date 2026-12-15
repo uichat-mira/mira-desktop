@@ -35,7 +35,7 @@ import {
   persistAssistantMessage,
   persistVisibleUserMessage,
 } from "./message-persistence.js";
-import { generateThreadTitleForTurn, getLatestUserTitleSeed } from "@/services/thread-title.service.js";
+import { generateFirstTurnTitle, getUserTitleSeed, shouldGenerateTitle } from "@/services/thread-title.service.js";
 import { resolveChatToolSurface } from "./chat-tool-surface.js";
 import type {
   ChatMessagesBody,
@@ -209,22 +209,22 @@ const hostHistoryForProvider = (
 );
 
 const sendPersistedDefaultChatStream = ({
-  app,
   reply,
   threadId,
   authUserId,
   userMessageId,
   prePersistedUserMessage,
+  titleEligible,
   messages,
   params,
   preludeChunks,
 }: {
-  app: FastifyInstance;
   reply: FastifyReply;
   threadId: string;
   authUserId: number;
   userMessageId?: string;
   prePersistedUserMessage?: { id: string; message: NormalizedChatMessage };
+  titleEligible: boolean;
   messages: ReturnType<typeof normalizeProxyChatMessages>;
   params?: Record<string, unknown>;
   preludeChunks?: string[];
@@ -238,6 +238,10 @@ const sendPersistedDefaultChatStream = ({
         threadId, userId: authUserId, userMessageId, messages,
       });
   const assistantMessageId = crypto.randomUUID();
+  if (titleEligible) void generateFirstTurnTitle({
+    threadId, userId: authUserId, userMessageId: latestUserMessageId,
+    question: getUserTitleSeed(latestUserMessage),
+  });
 
   prepareEventStreamReply(reply);
   return reply.send(
@@ -266,13 +270,6 @@ const sendPersistedDefaultChatStream = ({
           assistantMessageId,
           parentId: latestUserMessageId,
           content: answer,
-        });
-
-        await generateThreadTitleForTurn({
-          threadId,
-          userId: authUserId,
-          question: getLatestUserTitleSeed(latestUserMessage),
-          answer,
         });
       },
     }),
@@ -386,6 +383,9 @@ export const registerProxyProviderChatRoutes = async (
           if((before.at(-1)?.id??null)!==appendRequest.expectedTailMessageId)throw tailConflict();
           messages=[...hostHistoryForProvider(before),{...appendMessage!,id:request.body.messageId}];
         }
+        const titleEligible = !agentEnabled && !!thread && !!threadId && !!authUser &&
+          shouldGenerateTitle(thread.title) &&
+          !threadService.getMessages(threadId, authUser.id).some(message => message.role === "user");
         const appended = !agentEnabled&&appendRequest && threadId && authUser
           ? threadService.appendMessageAtTail(
               threadId, authUser.id, appendRequest.expectedTailMessageId, {
@@ -429,7 +429,8 @@ export const registerProxyProviderChatRoutes = async (
             :crypto.randomUUID();
           const started=startDurableChat({threadId,userId:authUser.id,assistantMessageId,parentId,
             goalText:getNormalizedMessageText(latest).trim()||"回答用户当前问题",
-            runtimeInput:{...prepared,requestContextMessages,params:roleLlmParams,
+            effortModels:prepared.effortModels,
+            runtimeInput:{messages:prepared.messages,durableChildEnabled:prepared.durableChildEnabled,requestContextMessages,params:roleLlmParams,
               workspaceRoot,requestedToolGroupIds:request.body.requestedToolGroupIds},
             persistParent:()=>{
               // The append implementation checks tail, duplicate and pending
@@ -454,11 +455,11 @@ export const registerProxyProviderChatRoutes = async (
 
         if (typeof threadId === "string" && authUser) {
           return sendPersistedDefaultChatStream({
-            app,
             reply,
             threadId,
             authUserId: authUser.id,
             userMessageId: request.body.messageId,
+            titleEligible,
             ...(appended ? {
               prePersistedUserMessage: {
                 id: appended.latestUserMessage.id,

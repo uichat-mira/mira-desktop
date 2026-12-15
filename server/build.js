@@ -209,6 +209,7 @@ function writeBackendPackageJson() {
       jsdom: serverPackage.dependencies.jsdom,
       "playwright-core": serverPackage.dependencies["playwright-core"],
       sharp: serverPackage.dependencies.sharp,
+      "@earendil-works/pi-images": serverPackage.dependencies["@earendil-works/pi-images"],
       "sqlite-vec": serverPackage.dependencies["sqlite-vec"],
       "node-pty": serverPackage.dependencies["node-pty"],
       bindings: "^1.5.0",
@@ -254,6 +255,7 @@ build({
     copyPackageTree("jsdom");
     copyPackage("playwright-core");
     copyPackage("sharp");
+    copyPackage("@earendil-works/pi-images");
     copyPackage("detect-libc");
     copyPackage("semver");
     copyPackage("@img/colour");

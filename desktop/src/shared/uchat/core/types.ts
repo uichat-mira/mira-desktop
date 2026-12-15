@@ -114,8 +114,6 @@ export interface ChatComposerAction {
 
 export interface ChatMessagePresentationHints {
   preferMarkdownForText?: boolean;
-  assistantMaxWidth?: "compact" | "regular" | "wide";
-  userMaxWidth?: "compact" | "regular" | "wide";
 }
 
 export interface ChatThreadContextTag {

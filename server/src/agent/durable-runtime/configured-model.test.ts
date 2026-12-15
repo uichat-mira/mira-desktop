@@ -204,15 +204,18 @@ test("Durable current image projection reaches native Session and Pi streaming w
   try{
     const c=connection("http://127.0.0.1:"+(endpoint.address() as {port:number}).port);
     bind("llm",c.id,"gpt-4o",{maxTokens:512});bind("agentTask",c.id,"text-child",{maxTokens:128});
+    const {attachmentStorageService}=await import("@/services/attachment-storage.service");
+    const stored=await attachmentStorageService.save({buffer:Buffer.from(data,"base64"),mimeType:"image/png",originalName:"current.png"});
+    const sourcePath=path.join(attachmentStorageService.root,stored.fileName);
     const messages:import("@/services/provider-proxy.message-protocol").NormalizedChatMessage[]=[
       {role:"user",content:"old image",parts:[{type:"text",text:"old image"},{type:"image",image:"https://must-not-fetch.invalid/old.png"}]},
       {role:"assistant",content:"old answer"},
-      {role:"user",content:"Describe this",parts:[{type:"text",text:"Describe this"},{type:"image",image:dataUrl}]},
+      {role:"user",content:"Describe this",parts:[{type:"text",text:"Describe this"},{type:"image",image:stored.url,fileId:stored.id,filename:"current.png"}]},
     ];
     const {messages:snapshot}=await preflightConfiguredDurableChat({messages});
     const binding=resolveDurableMainModel(true);
     const projected=projectDurableContext({messages:snapshot},binding.sourceModel);
-    expect(projected.prompt).toEqual([{type:"text",text:"Describe this"},{type:"image",mimeType:"image/png",data}]);
+    expect(projected.prompt).toEqual([{type:"text",text:"Describe this"},{type:"text",text:expect.stringContaining(JSON.stringify(sourcePath))},{type:"image",mimeType:"image/png",data}]);
     expect(JSON.stringify(projected.history)).not.toContain("must-not-fetch");
     expect(projected.history).toEqual([
       {role:"user",content:"old image",timestamp:0},
@@ -229,7 +232,7 @@ test("Durable current image projection reaches native Session and Pi streaming w
       expect(entries.flatMap(e=>e.model??[])).toEqual(expect.arrayContaining([expect.objectContaining({role:"user",content:projected.prompt}),expect.objectContaining({role:"assistant",usage:expect.objectContaining({totalTokens:126})})]));
       expect(received).toHaveLength(1);
       expect(received[0].messages).toEqual(expect.arrayContaining([expect.objectContaining({role:"user",content:"old image"}),expect.objectContaining({role:"assistant",content:"old answer"})]));
-      expect(received[0]).toMatchObject({model:"gpt-4o",messages:expect.arrayContaining([expect.objectContaining({role:"user",content:expect.arrayContaining([{type:"text",text:"Describe this"},{type:"image_url",image_url:expect.objectContaining({url:dataUrl})}])})])});
+      expect(received[0]).toMatchObject({model:"gpt-4o",messages:expect.arrayContaining([expect.objectContaining({role:"user",content:expect.arrayContaining([{type:"text",text:"Describe this"},{type:"text",text:expect.stringContaining(JSON.stringify(sourcePath))},{type:"image_url",image_url:expect.objectContaining({url:dataUrl})}])})])});
     }finally{await session.close();}
   }finally{endpoint.closeAllConnections?.();await new Promise<void>(resolve=>endpoint.close(()=>resolve()));}
 },20000);
@@ -248,7 +251,13 @@ test("image-only, uploaded snapshot and malformed/remote/foreign path boundaries
     const {messages:snapshot}=await preflightConfiguredDurableChat({messages:original});
     expect(original[0].parts?.[0]).toMatchObject({image:saved.url});
     const projected=projectDurableContext({messages:snapshot},resolveDurableMainModel().sourceModel);
-    expect(projected.prompt).toEqual([expect.objectContaining({type:"image",mimeType:"image/webp",data:expect.any(String)})]);
+    const storedPath=path.join(attachmentStorageService.root,saved.fileName);
+    expect(projected.prompt).toEqual([
+      {type:"text",text:expect.stringContaining(JSON.stringify(storedPath))},
+      {type:"image",mimeType:"image/png",data:image.toString("base64")},
+    ]);
+    expect(fs.readFileSync(storedPath)).toEqual(image);
+    expect(original[0].parts).toEqual([{type:"image",image:saved.url,fileId:saved.id}]);
     await attachmentStorageService.remove(saved.fileName);
     expect(projectDurableContext({messages:snapshot},resolveDurableMainModel().sourceModel).prompt).toEqual(projected.prompt);
     for(const bad of ["https://fixture.invalid/attachments/"+saved.fileName,"/attachments/../"+saved.fileName,"file:///etc/passwd","data:image/png;base64,not-base64","data:image/png;base64,AAAA"]){
@@ -389,7 +398,7 @@ test("Durable provider identity preserves the existing persisted model binding c
     const baseUrl=resolved.baseUrl.replace(/\/+$/,"");
     // Original AGT-079 binding identity, independent of the new helper.
     const binding=createHash("sha256").update(JSON.stringify({role,connection:resolved.providerConnectionId,config:resolved.modelConfigId,provider:resolved.providerCode,protocol:"openai-completions",endpoint:baseUrl,model:resolved.model,contextWindow:8192,maxTokens:512,temperature:0.25})).digest("hex");
-    const {max_tokens:_,...samplingParams}=toOpenAICompatibleChatOptions(resolved.params);
+    const {max_tokens:_,thinking:_oldThinking,reasoning_effort:_oldEffort,...samplingParams}=toOpenAICompatibleChatOptions(resolved.params);
     const expected="mira-"+role+"-"+createInvocationInputHash({binding,samplingParams,baseUrl,input:["text"]});
     expect(role==="llm"?selected.model.provider:selected.childModel?.provider).toBe(expected);
   }

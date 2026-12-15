@@ -1,6 +1,6 @@
 "use client";
 
-import { useLayoutEffect, type ReactNode } from "react";
+import { useLayoutEffect, useRef, type ReactNode } from "react";
 import { UChatProcessDisclosure, useProcessDisclosureChoice } from "./UChatProcessDisclosure";
 import { useTranslation } from "react-i18next";
 import {
@@ -97,7 +97,7 @@ function ActivityRow({ node, owners, nested = false, focus, action }: {
   );
   const rowClass = "flex min-h-7 w-full min-w-0 items-start gap-2 rounded-ui-control px-1.5 py-1 text-left text-xs leading-5 text-text-secondary";
   return (
-    <div tabIndex={-1} className="min-w-0 rounded-ui-control focus:outline-none focus:ring-2 focus:ring-primary/30" data-durable-activity-id={item.id} data-durable-status={item.status} data-durable-conversation={item.conversationId}>
+    <div tabIndex={-1} className="min-w-0 rounded-ui-control focus:outline-none" data-durable-activity-id={item.id} data-durable-status={item.status} data-durable-conversation={item.conversationId}>
       <div className="flex min-w-0 items-start">
       {canExpand ? (
         <button type="button" aria-expanded={open} aria-label={name + " · " + status}
@@ -118,12 +118,35 @@ function ActivityRow({ node, owners, nested = false, focus, action }: {
   );
 }
 
-export function UChatDurableActivity({ items, owners, focus, action }: { items: ActivityAnchor[]; owners: OwnerLabels; focus?: ActivityFocus; action?: ActivityAction }) {
+export function UChatDurableActivity({ items, owners, focus, action, running = false }: { items: ActivityAnchor[]; owners: OwnerLabels; focus?: ActivityFocus; action?: ActivityAction; running?: boolean }) {
   const { t } = useTranslation();
   const [open, setOpen] = useProcessDisclosureChoice("group:" + items[0]?.id, true);
   const nodes = nestActivity(items);
   const revealsTarget=!!focus&&items.some(item=>item.id===focus.activityId);
-  useLayoutEffect(()=>{if(revealsTarget)setOpen(true);},[focus?.requestId,revealsTarget]);
+  const viewport = useRef<HTMLDivElement>(null);
+  const content = useRef<HTMLDivElement>(null);
+  const followTail = useRef(running);
+  useLayoutEffect(() => {
+    if (revealsTarget) {
+      // Exact native-ID navigation must win over automatic tail following.
+      followTail.current = false;
+      setOpen(true);
+    }
+  }, [focus?.requestId, revealsTarget]);
+  useLayoutEffect(() => {
+    const body = viewport.current;
+    const rows = content.current;
+    if (!running || !open || !body || !rows) return;
+    const follow = () => {
+      if (followTail.current && body.clientHeight > 0) body.scrollTop = body.scrollHeight;
+    };
+    follow();
+    if (typeof ResizeObserver === "undefined") return;
+    const observer = new ResizeObserver(follow);
+    observer.observe(body);
+    observer.observe(rows);
+    return () => observer.disconnect();
+  }, [running, open]);
   return (
     <section data-durable-activity-group={items[0]?.id} className="my-2 min-w-0 max-w-full text-text-secondary">
       {items.length > 1 && (
@@ -136,8 +159,18 @@ export function UChatDurableActivity({ items, owners, focus, action }: { items: 
         </button>
       )}
       <UChatProcessDisclosure open={open || items.length === 1} immediate={revealsTarget}>
-        <div className="min-w-0">
-          {nodes.map(node => <ActivityRow key={node.item.id} node={node} owners={owners} focus={focus} action={action} />)}
+        <div ref={viewport} data-uchat-process-viewport
+          tabIndex={items.length > 1 ? 0 : undefined}
+          aria-label={items.length > 1 ? t(labelKey + "title", { count: items.length }) : undefined}
+          className="min-w-0 max-h-[min(400px,50vh)] overflow-y-auto focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-primary/20"
+          onScroll={() => {
+            const body = viewport.current;
+            if (body && body.clientHeight > 0)
+              followTail.current = body.scrollHeight - body.clientHeight - body.scrollTop <= 2;
+          }}>
+          <div ref={content} className="min-w-0">
+            {nodes.map(node => <ActivityRow key={node.item.id} node={node} owners={owners} focus={focus} action={action} />)}
+          </div>
         </div>
       </UChatProcessDisclosure>
     </section>
@@ -146,9 +179,22 @@ export function UChatDurableActivity({ items, owners, focus, action }: { items: 
 
 export function UChatDurableOutcomeLabel({ item }: { item: RunOutcome }) {
   const { t } = useTranslation();
-  const status=t(labelKey + (item.reason === "output_limit" ? "outcome.output_limit" : "outcome." + item.status));
-  const duration=item.elapsedMs===undefined ? undefined : item.elapsedMs<1000
-    ? t(labelKey+"elapsedUnderSecond") : t(labelKey+"elapsedSeconds",{count:Math.round(item.elapsedMs/1000)});
+  const status=t(labelKey + (item.reason ? "outcome." + item.reason : "outcome." + item.status));
+  let duration: string | undefined;
+  if (item.elapsedMs !== undefined) {
+    if (item.elapsedMs < 1000) duration = t(labelKey + "elapsedUnderSecond");
+    else {
+      const total = Math.round(item.elapsedMs / 1000);
+      const hours = Math.floor(total / 3600);
+      const minutes = Math.floor(total % 3600 / 60);
+      const seconds = total % 60;
+      duration = [
+        hours ? t(labelKey + "elapsedHours", { count: hours }) : "",
+        minutes ? t(labelKey + "elapsedMinutes", { count: minutes }) : "",
+        seconds ? t(labelKey + "elapsedSeconds", { count: seconds }) : "",
+      ].filter(Boolean).join(" ");
+    }
+  }
   return <span data-durable-elapsed-ms={item.elapsedMs}>{duration===undefined?status:t(labelKey+"outcomeWithElapsed",{status,duration})}</span>;
 }
 

@@ -1,3 +1,4 @@
+import { AGENT_EFFORT_LEVELS } from "@ui-chat-mira/core/agent-effort";
 import {
   index,
   integer,
@@ -991,7 +992,7 @@ export const threads = sqliteTable(
     roleId: text("role_id").references(() => roles.id, {
       onDelete: "set null",
     }),
-    agentExecutionStrength: text("agent_execution_strength", { enum: ["low", "medium", "high"] }),
+    agentExecutionStrength: text("agent_execution_strength", { enum: AGENT_EFFORT_LEVELS }),
     toolApprovalThreshold: text("tool_approval_threshold", { enum: ["off", "low", "medium", "high"] }),
     agentEnabled: integer("agent_enabled", { mode: "boolean" })
       .notNull()

@@ -159,17 +159,7 @@ const isImageFile = (file: File) =>
     `.${file.name.split(".").pop()?.toLowerCase() ?? ""}`,
   );
 
-const widthClassMap = {
-  compact: "max-w-[min(100%,28rem)] xl:max-w-[min(100%,30rem)]",
-  regular: "max-w-[min(100%,38rem)] xl:max-w-[min(100%,42rem)]",
-  wide: "max-w-[min(100%,46rem)] xl:max-w-[min(100%,52rem)]",
-} as const;
-
 const emptyMessagePresentation: ChatMessagePresentationHints = {};
-
-const resolveBubbleWidthClassName = (
-  width: ChatMessagePresentationHints["assistantMaxWidth"] | undefined,
-) => widthClassMap[width ?? "regular"];
 
 const collapseDisplayParts = (
   parts: ChatMessagePart[],
@@ -207,6 +197,26 @@ const collapseDisplayParts = (
 
   return collapsed;
 };
+
+function UChatWaitingDots() {
+  return (
+    <span
+      className="inline-flex items-center gap-1"
+      data-uchat-waiting-dots="true"
+      aria-hidden="true"
+    >
+      <span className="h-1.5 w-1.5 motion-safe:animate-pulse rounded-full bg-text-secondary/85" />
+      <span
+        className="h-1.5 w-1.5 motion-safe:animate-pulse rounded-full bg-text-secondary/85"
+        style={{ animationDelay: "120ms" }}
+      />
+      <span
+        className="h-1.5 w-1.5 motion-safe:animate-pulse rounded-full bg-text-secondary/85"
+        style={{ animationDelay: "240ms" }}
+      />
+    </span>
+  );
+}
 
 function UChatThreadLoadingSkeleton() {
   return (
@@ -902,12 +912,6 @@ function UChatMessageRow({
   );
   const preferMarkdownForText =
     messagePresentation.preferMarkdownForText !== false;
-  const assistantBubbleWidthClassName = resolveBubbleWidthClassName(
-    messagePresentation.assistantMaxWidth,
-  );
-  const userBubbleWidthClassName = resolveBubbleWidthClassName(
-    messagePresentation.userMaxWidth,
-  );
   const MessageExtensions = slots?.MessageExtensions;
   const ActivityAction=slots?.DurableActivityAction;
   const hasDurableParts = message.role === "assistant" &&
@@ -944,7 +948,7 @@ function UChatMessageRow({
       return (
         <div className="group flex justify-end px-0 py-chat-message-row-y sm:py-chat-message-row-y-sm">
           <div
-            className={`flex ${userBubbleWidthClassName} w-full max-w-[min(100%,34rem)] flex-col items-end`}
+            className="flex w-full min-w-0 flex-col items-end"
           >
             <InlineUserMessageEditor
               parts={textAndMediaParts}
@@ -969,7 +973,7 @@ function UChatMessageRow({
 
     return (
       <div className="group flex justify-end px-0 py-chat-message-row-y sm:py-chat-message-row-y-sm">
-        <div className={`flex ${userBubbleWidthClassName} flex-col items-end`}>
+        <div className="flex w-full min-w-0 flex-col items-end">
           <UChatUserBubbleShell>
             {textAndMediaParts.map((part, index) => (
               <MessagePartContent
@@ -1040,13 +1044,13 @@ function UChatMessageRow({
   }
 
   return (
-    <div data-uchat-message-id={message.id} tabIndex={-1} className="group flex justify-start rounded-ui-control px-0 py-chat-message-row-y focus:outline-none focus:ring-2 focus:ring-primary/30 sm:py-chat-message-row-y-sm">
+    <div data-uchat-message-id={message.id} tabIndex={-1} className="group flex justify-start rounded-ui-control px-0 py-chat-message-row-y focus:outline-none sm:py-chat-message-row-y-sm">
       <div className="flex w-full items-start gap-chat-avatar-gap">
         <UChatAssistantAvatar
           src={assistantAvatarSrc}
           name={assistantDisplayName}
         />
-        <div className={`min-w-0 w-full ${assistantBubbleWidthClassName}`}>
+        <div className="min-w-0 flex-1">
           {!hasDurableParts && <UChatExecutionTrace
             messageId={message.id}
             steps={messageTrace.steps}
@@ -1055,22 +1059,9 @@ function UChatMessageRow({
           />}
           <UChatAssistantBubbleShell>
             {textAndMediaParts.length === 0 && isActiveRunMessage && !durablePresentation.hasActivity && !hasDurableOutcome && !activeGeneration ? (
-              <div className="inline-flex items-center gap-2 text-sm text-text-secondary">
-                <span
-                  className="inline-flex items-center gap-1"
-                  aria-hidden="true"
-                >
-                  <span className="h-1.5 w-1.5 animate-pulse rounded-full bg-text-secondary/85" />
-                  <span
-                    className="h-1.5 w-1.5 animate-pulse rounded-full bg-text-secondary/85"
-                    style={{ animationDelay: "120ms" }}
-                  />
-                  <span
-                    className="h-1.5 w-1.5 animate-pulse rounded-full bg-text-secondary/85"
-                    style={{ animationDelay: "240ms" }}
-                  />
-                </span>
-                <span>
+              <div role="status" className="inline-flex items-center gap-2 text-sm text-text-secondary">
+                <UChatWaitingDots />
+                <span className="sr-only">
                   {resolveUChatTypingLabel({
                     controller: agent,
                     agentRunningLabel: t("chat.thread.agent.running"),
@@ -1105,10 +1096,11 @@ function UChatMessageRow({
                 <UChatProcessDisclosure key={segment.key} open={!processMember || processOpen}
                   immediate={revealProcess} processRow={processMember} answerRow={answerMember}>
                   {segment.kind === "activity" ? <UChatDurableActivity items={segment.items} owners={durablePresentation.childLabels}
+                    running={isActiveRunMessage && message.status === "streaming"}
                     focus={focus?.activityId?{activityId:focus.activityId,requestId:focus.requestId}:undefined}
                     action={ActivityAction?activity=><ActivityAction message={message} activity={activity}/>:undefined} />
                     : segment.kind === "outcome" ? <UChatDurableOutcome item={segment.item} />
-                    : <div data-durable-text-id={segment.part.type==="text"?segment.part.id:undefined} tabIndex={segment.part.type==="text"&&segment.part.id?-1:undefined} className="rounded-ui-control focus:outline-none focus:ring-2 focus:ring-primary/30"><MessagePartContent part={segment.part}
+                    : <div data-durable-text-id={segment.part.type==="text"?segment.part.id:undefined} tabIndex={segment.part.type==="text"&&segment.part.id?-1:undefined} className="rounded-ui-control focus:outline-none"><MessagePartContent part={segment.part}
                         preferMarkdownForText={preferMarkdownForText}
                         isStreamingText={message.status === "streaming" && isActiveRunMessage && segment.part.type === "text" && segment.part.id?.startsWith("partial:") === true}
                         resolveAttachmentSource={resolveAttachmentSource}
@@ -1131,8 +1123,17 @@ function UChatMessageRow({
             {activeGeneration && (
               <div role="status" data-durable-generation-id={activeGeneration.id}
                 className="my-2 flex items-center gap-2 text-chat-trace text-text-tertiary">
-                <LoaderCircle className="size-3.5 shrink-0 motion-safe:animate-spin" aria-hidden="true" />
-                {t("chat.thread.durableActivity.generation." + activeGeneration.status)}
+                {activeGeneration.status === "generating" ? (
+                  <>
+                    <UChatWaitingDots />
+                    <span className="sr-only">{t("chat.thread.durableActivity.generation.generating")}</span>
+                  </>
+                ) : (
+                  <>
+                    <LoaderCircle className="size-3.5 shrink-0 motion-safe:animate-spin" aria-hidden="true" />
+                    {t("chat.thread.durableActivity.generation." + activeGeneration.status)}
+                  </>
+                )}
               </div>
             )}
 

@@ -413,7 +413,8 @@ export interface AgentRunRuntimeInput {
   durableCandidate?: true;
   // Frozen at admission. Historical Durable runs without this field enabled Child.
   durableChildEnabled?: boolean;
-  requestBudget?: { version: 1; policy: import("./request-budget/policy").RequestBudgetPolicy };
+  nativeExecution?: import("./execution-settings").NativeExecutionPolicy;
+  nativeEffort?: { main:import("@ui-chat-mira/core/agent-effort").AgentEffort; child?:import("@ui-chat-mira/core/agent-effort").AgentEffort };
   // Historical data only, retained for existing stored Run records.
   knowledgeBaseId?: string | null;
   intentConfig?: unknown;

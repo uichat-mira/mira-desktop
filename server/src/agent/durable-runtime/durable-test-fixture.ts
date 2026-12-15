@@ -23,7 +23,7 @@ import { agentRunStore, configureAgentRunPersistence } from "../run-store";
 import { startAgentRunControlLease } from "../run-control";
 import { createAgentGoal } from "../run-goal";
 import type { AgentToolExposureState } from "../types";
-import type { RequestBudgetPolicy } from "../request-budget/policy";
+import type { NativeExecutionPolicy } from "../execution-settings";
 import type { DurablePublicSink } from "./public-events";
 import { openPreparedDurableMain } from "./candidate";
 
@@ -78,9 +78,9 @@ export function registerDurableFixture(onRoot: (root: string) => void) {
     else process.env.DATABASE_URL = priorDb;
     fs.rmSync(root, { recursive: true, force: true });
   });
-  async function fixture(view:AgentToolExposureState, parentResponses:Responses, childResponses:Responses,approval?:"start"|"resume",skillQuery?:string,onPublicEvent?:DurablePublicSink, tokensPerSecond?:number,vision=false,requestBudget?:RequestBudgetPolicy,approvalThreshold?:import("@ui-chat-mira/core/tool-risk").ToolApprovalThreshold) {
-    const main=fauxProvider({provider:"fixture-llm",tokensPerSecond,models:[{id:"faux-1",input:vision?["text","image"]:["text"]}]});
-    const child=fauxProvider({provider:"fixture-agentTask",models:[{id:"faux-1",input:vision?["text","image"]:["text"]}]});
+  async function fixture(view:AgentToolExposureState, parentResponses:Responses, childResponses:Responses,approval?:"start"|"resume",skillQuery?:string,onPublicEvent?:DurablePublicSink, tokensPerSecond?:number,vision=false,nativeExecution:NativeExecutionPolicy={version:1,autoCompaction:true,maxTurns:8},approvalThreshold?:import("@ui-chat-mira/core/tool-risk").ToolApprovalThreshold, modelWindow?:number) {
+    const main=fauxProvider({provider:"fixture-llm",tokensPerSecond,models:[{id:"faux-1",...(modelWindow?{contextWindow:modelWindow,maxTokens:16384}:{}),input:vision?["text","image"]:["text"]}]});
+    const child=fauxProvider({provider:"fixture-agentTask",models:[{id:"faux-1",...(modelWindow?{contextWindow:modelWindow,maxTokens:16384}:{}),input:vision?["text","image"]:["text"]}]});
     const models=createModels();models.setProvider(main.provider);models.setProvider(child.provider);
     main.setResponses(parentResponses);child.setResponses(childResponses);
     const model={provider:"fixture-llm",modelId:main.getModel().id};
@@ -89,13 +89,13 @@ export function registerDurableFixture(onRoot: (root: string) => void) {
     const messages=[{role:"user" as const,content:"PRIVATE-PARENT-HISTORY"},{role:"assistant" as const,content:"Understood."},{role:"user" as const,content:skillQuery??"Delegate a bounded workspace task."}];
     const thread=threadService.createThread({userId:1,title:"Native child fixture",toolApprovalThreshold:approvalThreshold});
     const goal=createAgentGoal(messages.at(-1)!.content);
-    const owner=agentRunStore.create({userId:1,threadId:thread.id,goal,runtimeInput:{messages,workspaceRoot:root,...(requestBudget?{requestBudget:{version:1,policy:requestBudget}}:{})}});
+    const owner=agentRunStore.create({userId:1,threadId:thread.id,goal,runtimeInput:{messages,workspaceRoot:root,nativeExecution}});
     agentRunStore.update(owner.id,{status:"running"});
     const lease=startAgentRunControlLease(owner.id);
     const storageRoot=path.join(root,"durable");
     let prepareCount=0;
     const open=(approval?:"start"|"resume")=>openPreparedDurableMain({runId:owner.id,runControlLeaseId:lease.leaseId,userId:1,threadId:thread.id,goal,messages,workspaceRoot:root},
-      {storageRoot,maxTurns:requestBudget?null:8,requestBudget,child:true,approval,skills:skillQuery!==undefined,onPublicEvent},{models,model,sourceModel,childModel},async ()=>(prepareCount++,{toolExposure:view}));
+      {storageRoot,maxTurns:nativeExecution.maxTurns,autoCompaction:nativeExecution.autoCompaction,child:true,approval,skills:skillQuery!==undefined,onPublicEvent},{models,model,sourceModel,childModel},async ()=>(prepareCount++,{toolExposure:view}));
     const handle=await open(approval);
     return {handle,open,owner,lease,models,model,storageRoot,prepareCount:()=>prepareCount,modelCalls:()=>main.state.callCount+child.state.callCount};
   }

@@ -239,6 +239,8 @@ const chatPending = {
         inputPlaceholder: "输入问题，回车发送...",
       },
       durableActivity: {
+        elapsedHours: "{{count}} 小时",
+        elapsedMinutes: "{{count}} 分钟",
         elapsedUnderSecond: "不足 1 秒",
         elapsedSeconds: "{{count}} 秒",
         outcomeWithElapsed: "{{status}}，用时 {{duration}}",
@@ -271,6 +273,7 @@ const chatPending = {
         },
         "outcome": {
           "answered": "任务完成",
+          "turn_limit": "达到最大执行轮次，任务未完成",
           "output_limit": "模型达到单次输出上限，任务未完成",
           "unanswered": "任务结束，未得到回答",
           "blocked": "任务受阻",

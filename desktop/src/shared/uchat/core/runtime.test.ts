@@ -2165,8 +2165,6 @@ test("uchat runtime exposes configured composer actions and message presentation
       ],
       messagePresentation: {
         preferMarkdownForText: true,
-        assistantMaxWidth: "wide",
-        userMaxWidth: "regular",
       },
     },
   });
@@ -2189,8 +2187,6 @@ test("uchat runtime exposes configured composer actions and message presentation
     ],
     messagePresentation: {
       preferMarkdownForText: true,
-      assistantMaxWidth: "wide",
-      userMaxWidth: "regular",
     },
   });
 });

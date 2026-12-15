@@ -1,3 +1,6 @@
+import fs from "node:fs/promises";
+import sharp from "sharp";
+import { attachmentStorageService } from "@/services/attachment-storage.service.js";
 import { EventEmitter } from "node:events";
 import { describe, it, expect, vi, afterEach, beforeEach } from "vitest";
 import { getSqlite, resetDatabaseClients } from "@/db/index.js";
@@ -19,6 +22,7 @@ vi.mock("@/db/auth.db.js", () => ({
 vi.mock("@/db/repositories/thread.repository.js", () => ({
   threadRepository: { findById: (threadId: string, userId: number) => threadId === "thread-a" && userId === 7 ? { id: threadId } : null },
 }));
+const screenshotData=(await sharp({create:{width:16,height:16,channels:3,background:"red"}}).jpeg().toBuffer()).toString("base64");
 const scope = {token:"local-test-token",userId:7,threadId:"thread-a"};
 const context = (userId = 7, threadId = "thread-a") => ({userId,threadId,signal:new AbortController().signal} as ToolInvocationContext);
 beforeEach(()=>{
@@ -40,7 +44,7 @@ function transport(tabs = [{id:"target",status:"live"}],openable=false) {
     if (m.type === "request") queueMicrotask(() => channel.emit("message", {
       channel:m.channel,type:"result",requestId:m.requestId,ok:true,
       result:m.mode === "tabs" ? {tabs,openable} : m.mode === "screenshot"
-        ? {title:"fixture",screenshot:{mimeType:"image/jpeg",data:"YWJj",width:1,height:1,cropped:false}}
+        ? {title:"fixture",screenshot:{mimeType:"image/jpeg",data:screenshotData,width:16,height:16,cropped:false}}
         : m.mode === "act" || m.mode === "open" ? {outcome:"dispatched",tabId:m.tabId ?? "created",observeAgain:true}
         : {title:"fixture",text:"observed fixture"},
     }, undefined));
@@ -181,6 +185,11 @@ describe("local Chujie authority and Harness", () => {
       expect((await executeHarnessInvocation({toolId:"chujie_look",args:{mode:"snapshot",tabId:"target"},userId:7,threadId:"thread-a"})).status).toBe("completed");
       expect((await executeHarnessInvocation({toolId:"chujie_act",args:{tabId:"target",action:{kind:"click",ref:"10000000-0000-4000-8000-000000000001:1"}},userId:7,threadId:"thread-a"})).status).toBe("completed");
       expect(channel.send.mock.calls).toHaveLength(count+4);
+      for(const action of [{kind:"click",x:20,y:30},{kind:"move",x:20,y:30},{kind:"scroll",x:10,y:10,deltaX:0,deltaY:100},{kind:"drag",x:20,y:30,toX:50,toY:60},{kind:"type",text:"native text"},{kind:"press",key:"Tab",code:"Tab",keyCode:9,modifiers:0},{kind:"zoom",factor:1.25}]){
+        const result=await executeHarnessInvocation({toolId:"chujie_act",args:{tabId:"target",action},userId:7,threadId:"thread-a"});
+        expect(result.status).toBe("completed");
+        expect(channel.send.mock.calls.at(-1)?.[0]).toMatchObject({mode:"act",tabId:"target",action});
+      }
     },channel);
   });
   it("discloses and executes through Harness, with images confined to model content", async () => {
@@ -191,8 +200,11 @@ describe("local Chujie authority and Harness", () => {
       expect(resolveHarnessToolExposure({source:"agent_intent"}).exposedToolIds).toContain("chujie_look");
       const result = await executeHarnessInvocation({toolId:"chujie_look",args:{mode:"screenshot"},userId:7,threadId:"thread-a"});
       expect(result.status).toBe("completed");
-      expect(JSON.stringify(result)).not.toContain("YWJj");
-      expect(getHarnessInvocationModelContent(result.id)?.blocks).toContainEqual(expect.objectContaining({type:"image",mimeType:"image/jpeg",data:"YWJj"}));
+      expect(JSON.stringify(result)).not.toContain(screenshotData);
+      const stored=(result.result as {screenshot:{path:string,fileId:string}}).screenshot;
+      try {expect(await fs.readFile(stored.path)).toEqual(Buffer.from(screenshotData,"base64"));}
+      finally {await attachmentStorageService.remove(stored.fileId+".jpg");}
+      expect(getHarnessInvocationModelContent(result.id)?.blocks).toContainEqual(expect.objectContaining({type:"image",mimeType:"image/jpeg",data:screenshotData}));
     }, channel);
   });
 });

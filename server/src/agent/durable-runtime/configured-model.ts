@@ -1,5 +1,6 @@
 import { readSkillDirectiveFromRequestContext } from "@/skills/flow/context";
-import { createModels, createProvider, type Model } from "pi-ai-durable";
+import { createModels, createProvider, getSupportedThinkingLevels, type Model, type Api, type ThinkingLevelMap } from "pi-ai-durable";
+import { AGENT_EFFORT_LEVELS, type ModelEffort } from "@ui-chat-mira/core/agent-effort";
 import { openAICompletionsApi } from "pi-ai-durable/api/openai-completions.lazy";
 import { getBuiltinModels, getBuiltinProviders } from "pi-ai-durable/providers/all";
 import { modelConfigRepository, providerModelRepository } from "@/db/repositories";
@@ -73,6 +74,48 @@ function supportsImage(resolved: ReturnType<typeof resolveConfiguredPiModel>["re
   return matches.length>0&&matches.every(model=>model.input.includes("image"));
 }
 
+const catalogModels=getBuiltinProviders().flatMap(provider=>getBuiltinModels(provider)) as Model<Api>[];
+type ResolvedModel=ReturnType<typeof resolveConfiguredPiModel>["resolved"];
+type ChatModel=Model<"openai-completions">;
+const completionModels=catalogModels.filter((model):model is ChatModel=>model.api==="openai-completions");
+const noEffort:ModelEffort={levels:[],defaultLevel:"off"};
+const endpointKey=(url:string)=>url.replace(/\/+$/,"");
+
+/** Use Pi's exact endpoint binding first. Generic OpenAI gateways advertise
+ * the wire protocol, not their upstream: only common, identical native
+ * effort values for the exact model ID are projected onto that protocol. */
+function nativeEffortModel(resolved:ResolvedModel,baseUrl:string):Pick<ChatModel,"reasoning"|"thinkingLevelMap"|"compat">|undefined {
+  const matches=completionModels.filter(m=>m.id===resolved.model);
+  const exact=matches.find(m=>m.baseUrl&&endpointKey(m.baseUrl)===endpointKey(baseUrl));
+  if(exact)return {reasoning:exact.reasoning,thinkingLevelMap:exact.thinkingLevelMap,compat:exact.compat};
+  const record=providerModelRepository.findByConnectionAndRemoteModelId(resolved.providerConnectionId,resolved.model);
+  const raw=record?.rawPayloadJson?JSON.parse(record.rawPayloadJson):undefined;
+  if(!(Array.isArray(raw?.supported_endpoint_types)&&raw.supported_endpoint_types.includes("openai"))||!matches.length||
+      matches.some(m=>!m.reasoning||m.compat?.supportsReasoningEffort===false))return undefined;
+  const map:ThinkingLevelMap={};
+  for(const level of AGENT_EFFORT_LEVELS){
+    const values=matches.map(m=>getSupportedThinkingLevels(m).includes(level)?m.thinkingLevelMap?.[level]??(level==="off"?null:level):null);
+    map[level]=values[0]!==null&&values.every(v=>v===values[0])?values[0]:null;
+  }
+  if(!AGENT_EFFORT_LEVELS.some(level=>level!=="off"&&map[level]!==null))return undefined;
+  return {reasoning:true,thinkingLevelMap:map,compat:{thinkingFormat:"openai",supportsReasoningEffort:true}};
+}
+function modelEffort(model:ChatModel,params:Record<string,unknown>):ModelEffort {
+  if(!model.reasoning||model.compat?.supportsReasoningEffort===false&&model.compat.thinkingFormat!=="string-thinking")return noEffort;
+  const seen=new Set<string>();
+  const levels=getSupportedThinkingLevels(model).filter(level=>{
+    const wire=model.thinkingLevelMap?.[level]??level;
+    if(seen.has(wire))return false;
+    seen.add(wire);return true;
+  });
+  // Native AgentState defaults to off. Models requiring thinking use their
+  // first supported native level rather than pretending Medium is universal.
+  const configured=params.reasoning_effort;
+  const defaultLevel=levels.find(level=>configured===level||configured===(model.thinkingLevelMap?.[level]??level))??
+    (levels.includes("off")?"off":levels[0]??"off");
+  return {levels:levels.length>1?levels:[],defaultLevel};
+}
+
 function bindDurableRole(role: "llm" | "agentTask", models: ReturnType<typeof createModels>, overrides?: Record<string, unknown>) {
   const binding = resolveConfiguredPiModel(role, overrides, true);
   const source = binding.model;
@@ -91,13 +134,17 @@ function bindDurableRole(role: "llm" | "agentTask", models: ReturnType<typeof cr
     throw Error("Durable Ollama OpenAI-compatible transport cannot preserve native think/topK parameters.");
   const baseUrl=normalizeOpenAICompatibleBaseUrl(resolveChatBaseUrl(resolved));
   const input:("text"|"image")[]=supportsImage(resolved)?["text","image"]:["text"];
-  const {max_tokens: _maxTokens, ...samplingParams} = toOpenAICompatibleChatOptions(binding.effectiveParams);
+  const native=nativeEffortModel(resolved,baseUrl);
+  const {max_tokens: _maxTokens, reasoning_effort:_oldEffort, thinking:_oldThinking, ...samplingParams} = toOpenAICompatibleChatOptions(binding.effectiveParams);
+  // Native reasoning settings own the request fields. Preserve the existing
+  // explicit Ollama model mode where no native effort binding exists.
   // Ollama documents max_tokens and reasoning_effort on /v1/chat/completions;
   // boolean false requests "none" (models that cannot disable thinking retain
   // the provider-defined behavior). No unverified translation of true/topK.
-  if(isOllama&&think!==undefined)samplingParams.reasoning_effort=think===false?"none":think;
+  if(isOllama&&!native&&think!==undefined)samplingParams.reasoning_effort=think===false?"none":think;
+  if(!native&&resolved.providerTemplateCode!=="openai-compatible-custom"&&typeof _oldThinking==="boolean")samplingParams.thinking=_oldThinking;
   const provider = "mira-" + role + "-" + createInvocationInputHash({
-    binding: binding.bindingIdentity, samplingParams, baseUrl, input,
+    binding: binding.bindingIdentity, samplingParams, baseUrl, input,...(native?{native}:{}),
   });
   const model: Model<"openai-completions"> = {
     id: source.id,
@@ -105,7 +152,8 @@ function bindDurableRole(role: "llm" | "agentTask", models: ReturnType<typeof cr
     api: "openai-completions",
     provider,
     baseUrl,
-    reasoning: source.reasoning,
+    reasoning: native?.reasoning??source.reasoning,
+    ...(native?.thinkingLevelMap?{thinkingLevelMap:native.thinkingLevelMap}:{}),
     input,
     cost: source.cost,
     contextWindow: source.contextWindow,
@@ -121,6 +169,7 @@ function bindDurableRole(role: "llm" | "agentTask", models: ReturnType<typeof cr
       ...("supportsUsageInStreaming" in compat ? { supportsUsageInStreaming: compat.supportsUsageInStreaming } : {}),
     };
   }
+  if(native?.compat)model.compat={...model.compat,...native.compat};
   if(isOllama)model.compat={...model.compat,maxTokensField:"max_tokens",supportsStore:false,supportsDeveloperRole:false};
   const nativeApi=openAICompletionsApi();
   // Preserve the existing OpenAI-compatible connection's network settings.
@@ -144,14 +193,14 @@ function bindDurableRole(role: "llm" | "agentTask", models: ReturnType<typeof cr
       },
     } },
   }));
-  return { models, model: { provider, modelId: model.id }, sourceModel: model };
+  return { models, model: { provider, modelId: model.id }, sourceModel: model, effort:modelEffort(model,binding.effectiveParams) };
 }
 
 export function resolveDurableMainModel(includeChild = false, mainOverrides?: Record<string, unknown>) {
   const models = createModels();
   const main = bindDurableRole("llm", models, mainOverrides);
-  const childModel = includeChild ? bindDurableRole("agentTask", models).model : undefined;
-  return { ...main, childModel };
+  const child = includeChild ? bindDurableRole("agentTask", models) : undefined;
+  return { ...main, childModel:child?.model, childEffort:child?.effort };
 }
 
 /** Admission preflight: validate the actual configured Main/Child
@@ -166,7 +215,13 @@ export async function preflightConfiguredDurableChat(input:ConfiguredContextInpu
   const binding=resolveDurableMainModel(durableChildEnabled,input.params);
   const messages=await prepareDurableImageMessages(input.messages,binding.sourceModel);
   projectDurableContext({...input,messages},binding.sourceModel);
-  return {messages,durableChildEnabled};
+  return {messages,durableChildEnabled,effortModels:{main:binding.effort,child:binding.childEffort}};
+}
+
+export function configuredMainEffort():ModelEffort {
+  const config=modelConfigRepository.findDefaultByType("llm");
+  if(!config?.remoteModelId||(!config.providerConnectionId&&!config.providerCode))return noEffort;
+  try{return resolveDurableMainModel().effort;}catch{return noEffort;}
 }
 
 /** Not reachable from the default product runtime or an HTTP route. */

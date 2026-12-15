@@ -143,7 +143,10 @@ test("turn process separates only the exact native answer suffix, including ever
   assert.equal(projectActivity([first,data(parent),answer,data({...outcome,answerEntryId:120})]).turnProcess,undefined);
   assert.equal(projectActivity([first,data(parent),answer,data({...outcome,effectsUncertain:true})]).turnProcess,undefined);
   assert.equal(projectActivity([first,data(parent),answer,data({...outcome,status:"blocked"})]).turnProcess,undefined);
-  assert.equal(projectActivity([first,data({...parent,status:"failed"}),answer,data(outcome)]).turnProcess!.collapsible,false);
+  assert.equal(projectActivity([first,data({...parent,status:"failed"}),answer,data(outcome)]).turnProcess!.collapsible,true);
+  for (const status of ["cancelled", "uncertain", "approval_wait", "running"] as const) {
+    assert.equal(projectActivity([first,data({...parent,status}),answer,data(outcome)]).turnProcess!.collapsible,false);
+  }
 });
 
 test("native elapsed time is displayed only when recorded, including subsecond runs",()=>{
@@ -151,6 +154,10 @@ test("native elapsed time is displayed only when recorded, including subsecond r
   expect(screen.getByText("Task completed")).toBeVisible();
   rerender(<UChatDurableOutcome item={{...outcome,elapsedMs:38400}}/>);
   expect(screen.getByText("Task completed, 38 seconds elapsed")).toHaveAttribute("data-durable-elapsed-ms","38400");
+  rerender(<UChatDurableOutcome item={{...outcome,elapsedMs:761000}}/>);
+  expect(screen.getByText("Task completed, 12 minutes 41 seconds elapsed")).toBeVisible();
+  rerender(<UChatDurableOutcome item={{...outcome,elapsedMs:3661000}}/>);
+  expect(screen.getByText("Task completed, 1 hour 1 minute 1 second elapsed")).toBeVisible();
   rerender(<UChatDurableOutcome item={{...outcome,elapsedMs:321}}/>);
   expect(screen.getByText("Task completed, less than 1 second elapsed")).toBeVisible();
 });

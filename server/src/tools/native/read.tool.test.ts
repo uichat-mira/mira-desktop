@@ -3,9 +3,11 @@ import path from "node:path";
 import iconv from "iconv-lite";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { createHarnessEnvironmentSnapshot } from "../../harness/environment.js";
-import { clearHarnessRegistry } from "../../harness/registry.js";
+import { clearHarnessRegistry, registerTool } from "../../harness/registry.js";
 import { clearWorkspaceSelection } from "../workspace.js";
 import { readTool } from "./read.tool.js";
+import { executeHarnessInvocation } from "../../harness/invocations.js";
+import { createInvocationInputHash } from "@/agent/approval-fingerprint.js";
 import { createTimestampedTestArtifactPath } from "@/test-support/artifacts.js";
 
 const tempRoot = createTimestampedTestArtifactPath("workspace", "universal-read-tool");
@@ -121,6 +123,27 @@ describe("read tool", () => {
         filename: "pixel.png",
       },
     ]);
+  });
+
+  it("honors exact outside-path approval without changing workspace access",async()=>{
+    const outside=tempRoot+"-attachment.txt";
+    fs.writeFileSync(outside,"current attachment");
+    try{
+      await expect(readTool.execute(context({path:outside}))).rejects.toThrow(/workspace root/);
+      registerTool(readTool);
+      const args={path:outside};
+      const environment=createHarnessEnvironmentSnapshot({workspace:{rootPath:tempRoot,source:"configured"}});
+      const request={toolId:"read",args,environment};
+      expect((await executeHarnessInvocation(request)).status).toBe("awaiting_approval");
+      expect((await executeHarnessInvocation({...request,approvedInvocations:[
+        {toolId:"read",inputHash:createInvocationInputHash({path:outside+"-other"})},
+      ]})).status).toBe("awaiting_approval");
+      const result=await executeHarnessInvocation({...request,approvedInvocations:[
+        {toolId:"read",inputHash:createInvocationInputHash(args)},
+      ]});
+      expect(result.status).toBe("completed");
+      expect(JSON.stringify(result)).toContain("current attachment");
+    }finally{fs.rmSync(outside,{force:true});}
   });
 
   it("rejects image transport above Gemini's 20 MB baseline without reading it into model content", async () => {

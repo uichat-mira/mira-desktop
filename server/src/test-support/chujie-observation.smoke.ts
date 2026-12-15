@@ -1,5 +1,6 @@
 // Executed only by the isolated Electron smoke runner.
 import assert from "node:assert/strict";
+import {readFile} from "node:fs/promises";
 import { initializeAuthDatabase, createLocalLoginAccessToken, verifyLocalBrowserProfileToken } from "@/db/auth.db.js";
 import { initializeRoleDatabase } from "@/db/role.db.js";
 import { initializeModelConfigDatabase } from "@/db/model-config.db.js";
@@ -51,6 +52,8 @@ async function run() {
         const bytes = Buffer.from(image.data,"base64");
         assert.ok(bytes.length > 1000 && bytes[0] === 255 && bytes[1] === 216);
         assert.ok(!serialized.includes(image.data));
+        const stored=(result.result as {screenshot:{path:string}}).screenshot.path;
+        assert.deepEqual(await readFile(stored),bytes);
       }
       console.log("Native Harness observation passed:",mode);
       }
@@ -64,7 +67,8 @@ async function run() {
     const snapshot = () => invoke("chujie_look",{mode:"snapshot",tabId:"fixture-target"});
     const act = (action:Record<string,unknown>) => invoke("chujie_act",{tabId:"fixture-target",action});
     const ref = (page:Record<string,any>,name:string) => {
-      const result = page.elements.find((e:{name:string})=>e.name===name)?.ref;
+      const matches=page.elements.filter((e:{name:string})=>e.name===name);
+      const result=(matches.find((e:{role:string})=>["textbox","searchbox","combobox","spinbutton","button","link"].includes(e.role))??matches[0])?.ref;
       assert.ok(result,name); return result;
     };
     const tabs=await invoke("chujie_look",{mode:"tabs"});
@@ -93,10 +97,10 @@ async function run() {
     assert.equal((await act({kind:"click",ref:ref(filled,"Continue")})).outcome,"dispatched");
     const applied = await snapshot();
     assert.match(applied.text,/Applied: P52-fixture/);
-    const scroll = await act({kind:"scroll",snapshotId:applied.snapshotId,x:0,y:500});
+    const scroll = await act({kind:"scroll",x:Math.floor(applied.viewport.width/2),y:Math.floor(applied.viewport.height/2),deltaX:0,deltaY:500});
     assert.equal(scroll.outcome,"dispatched",JSON.stringify(scroll));
-    assert.equal(scroll.scroll.moved,true,JSON.stringify(scroll));
-    const scrolled = await snapshot();
+    let scrolled = await snapshot();
+    for(let i=0;i<10 && scrolled.viewport.scrollY<450;i++){await new Promise(r=>setTimeout(r,50));scrolled=await snapshot();}
     assert.ok(scrolled.viewport.scrollY >= 450, JSON.stringify(scrolled.viewport));
     assert.equal((await act({kind:"click",ref:ref(scrolled,"Next fixture")})).outcome,"dispatched");
     assert.equal((await act({kind:"click",ref:ref(scrolled,"Next fixture")})).reason,"stale_snapshot");

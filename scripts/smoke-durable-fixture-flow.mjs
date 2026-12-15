@@ -18,6 +18,8 @@ export async function smokeDurableFixture({electronApp,page,backendOrigin,worksp
   const strengthMode=process.argv.includes("--agent-strength");
   const concurrencyMode=process.argv.includes("--thread-concurrency");
   const scaleMode=process.argv.includes("--trajectory-scale");
+  const titleMode=process.argv.includes("--thread-title");
+  const titleRequests=new Map(),mainRequests=new Map();
   const scaleCycles=24;
   const scaleFile=marker+"\n"+Array.from({length:64},(_,i)=>i+": "+"0123456789abcdef".repeat(8)).join("\n");
   let scaleRun;
@@ -25,11 +27,12 @@ export async function smokeDurableFixture({electronApp,page,backendOrigin,worksp
   const concurrentResponses=new Map();
   let nativeCalls=0,realRead=false,delegated=false;
   let finishObservedTool, finishObservedAnswer;
-  const model="durable-local-fixture";
+  const model=strengthMode?"deepseek-v4.1-flash":"durable-local-fixture";
+  const effortRequests=[];
   const site=http.createServer((req,res)=>{
     if(req.url==="/v1/models"){
       res.setHeader("Content-Type","application/json");
-      return res.end(JSON.stringify({object:"list",data:[{id:model,object:"model"}]}));
+      return res.end(JSON.stringify({object:"list",data:[{id:model,object:"model",...(strengthMode?{supported_endpoint_types:["openai"]}:{})}]}));
     }
     if(req.url!=="/v1/chat/completions"){res.writeHead(404);return res.end();}
     let raw="";
@@ -37,6 +40,26 @@ export async function smokeDurableFixture({electronApp,page,backendOrigin,worksp
     req.on("end",()=>{
       try{
         const body=JSON.parse(raw),messages=body.messages??[],tools=body.tools??[];
+        if(titleMode){
+          const wire=JSON.stringify(messages);
+          const label=wire.match(/TITLE-DSK046-([ABC])/)?.[1];
+          if(label&&body.stream){
+            const isTitle=wire.includes("生成一个简短的中文标题");
+            const requests=isTitle?titleRequests:mainRequests;
+            assert.ok(!requests.has(label),"Duplicate "+(isTitle?"title":"main")+" request: "+label);
+            if(isTitle)assert.equal(Boolean(tools.length),false);
+            const base={id:"title-fixture-"+label+"-"+isTitle,object:"chat.completion.chunk",created:1,model};
+            res.writeHead(200,{"Content-Type":"text/event-stream","Cache-Control":"no-cache"});
+            const chunk=(delta,finish_reason=null)=>res.write("data: "+JSON.stringify({...base,choices:[{index:0,delta,finish_reason}]})+"\n\n");
+            if(!isTitle)chunk({role:"assistant",content:"Partial-"+label+". "});
+            requests.set(label,{tools:tools.length,finish:()=>{
+              assert.ok(!res.destroyed,"Fixture stream unexpectedly closed: "+label);
+              chunk({role:"assistant",content:isTitle?"标题"+label:"Final-"+label+"."});
+              chunk({},"stop");res.end("data: [DONE]\n\n");
+            }});
+            return;
+          }
+        }
         if(scaleMode){
           const common={id:"chatcmpl-scale-"+(scaleRun?.calls??0),created:Math.floor(Date.now()/1000),model};
           if(!body.stream)return res.end(JSON.stringify({...common,object:"chat.completion",choices:[{index:0,message:{role:"assistant",content:"Scale fixture"},finish_reason:"stop"}]}));
@@ -56,6 +79,7 @@ export async function smokeDurableFixture({electronApp,page,backendOrigin,worksp
             if(index===scaleCycles)scaleRun.finalSentAt=performance.now();
           };
           if(index===0)scaleRun.release=finish;
+          else if(scaleRun.holdAt.includes(index))scaleRun.hold={index,release:finish};
           else setTimeout(finish,60);
           return;
         }
@@ -80,7 +104,8 @@ export async function smokeDurableFixture({electronApp,page,backendOrigin,worksp
         const evidence=messages.some(m=>m.role==="tool"&&JSON.stringify(m.content).includes(marker));
         let content="Fixture response",toolCall;
         if(strengthMode){
-          nativeCalls++;content="Hello from the isolated strength fixture.";
+          nativeCalls++;content="Hello from the isolated effort fixture.";
+          if(body.reasoning_effort!==undefined)effortRequests.push(body.reasoning_effort);
         }else if(evidence){
           realRead=true;nativeCalls++;content="Read complete. "+marker+(filesMode?" ["+filename+"](#mira-workspace/"+filename+")":"");
         }else if(childMode&&delegate&&!delegated){
@@ -125,6 +150,13 @@ export async function smokeDurableFixture({electronApp,page,backendOrigin,worksp
     await api("/providers/model-settings/import","PUT",{format:"uichat-mira-model-settings",version:1,exportedAt:new Date().toISOString(),
       connections:[{id:"durable-fixture",templateCode:"openai-compatible-custom",providerCode:null,displayName:"Loopback fixture",baseUrl:origin+"/v1",apiKey:"fixture-only"}],
       assignments:["llm","task","agentTask"].map(type=>({type,name:model,providerConnectionId:"durable-fixture",remoteModelId:model,params:{maxTokens:2048,contextWindow:128000}}))});
+    if(strengthMode){
+      const providers=await api("/providers");
+      const connection=providers.find(p=>p.displayName==="Loopback fixture");
+      assert.ok(connection,"Imported fixture connection missing");
+      await api("/providers/"+encodeURIComponent(connection.id)+"/sync-models","POST",{});
+      assert.deepEqual((await api("/agent-execution-settings")).effort.levels,["low","high","max"]);
+    }
     const workspace=await api("/chat-workspaces","POST",{name:"Durable workspace "+suffix,rootPath:workspaceRoot});
     const title="D-"+suffix.slice(0,5),otherTitle="O-"+suffix.slice(0,5);
     const thread=await api("/threads","POST",{title,agentEnabled:true,workspaceId:workspace.id});
@@ -149,6 +181,47 @@ export async function smokeDurableFixture({electronApp,page,backendOrigin,worksp
       while(Date.now()<until){const result=await fn();if(result)return result;await new Promise(r=>setTimeout(r,250));}
       throw Error("Durable fixture condition timeout");
     };
+    if(titleMode){
+      const reports=[];
+      for(const [label,agentEnabled,late] of [["A",false,false],["B",true,false],["C",true,true]]){
+        const owner=await api("/threads","POST",{title:"新对话",agentEnabled});
+        await page.reload();
+        const unnamed=page.getByRole("button",{name:"新对话",exact:true}).and(page.locator("[data-run-status]"));
+        await unnamed.waitFor({timeout:30000});await unnamed.click();
+        await page.locator("textarea").last().fill("TITLE-DSK046-"+label+" Reply in plain text.");
+        await page.getByRole("button",{name:/^(Send|发送)$/}).click();
+        await wait(()=>titleRequests.has(label)&&mainRequests.has(label),30000);
+        const persisted=()=>api("/threads/"+owner.id);
+        const first=await persisted();
+        assert.equal(first.messages.filter(m=>m.role==="user").length,1);
+        assert.equal(first.title,"新对话");
+        assert.equal(mainRequests.get(label).tools>0,agentEnabled);
+        const named=page.getByRole("button",{name:"标题"+label,exact:true}).and(page.locator("[data-run-status]"));
+        if(late){
+          mainRequests.get(label).finish();
+          await wait(async()=> (await persisted()).messages.some(m=>m.role==="assistant"&&m.content.includes("Final-"+label+".")),30000);
+          await wait(async()=>await unnamed.getAttribute("data-run-status")==="idle",30000);
+          assert.equal((await persisted()).title,"新对话");
+          titleRequests.get(label).finish();
+          await named.waitFor({timeout:20000});
+          assert.equal(await named.getAttribute("data-run-status"),"idle");
+        }else{
+          titleRequests.get(label).finish();
+          await named.waitFor({timeout:20000});
+          assert.equal(await named.getAttribute("data-run-status"),"running");
+          assert.equal((await persisted()).title,"标题"+label);
+          await page.getByText("Partial-"+label+".",{exact:false}).first().waitFor({timeout:20000});
+          mainRequests.get(label).finish();
+          await wait(async()=>await named.getAttribute("data-run-status")==="idle",30000);
+          await page.getByText("Final-"+label+".",{exact:false}).first().waitFor({timeout:20000});
+        }
+        reports.push({label,agentEnabled,titleBeforeMain:!late,title:(await persisted()).title,posts});
+        console.log(JSON.stringify({phase:"thread-title-verified",...reports.at(-1)}));
+      }
+      assert.equal(titleRequests.size,3);assert.equal(mainRequests.size,3);assert.equal(posts,3);
+      console.log(JSON.stringify({pass:true,phase:"thread-title-parallel",reports}));
+      return;
+    }
     if(scaleMode){
       const reports=[];
       const surface=page.locator("[data-trajectory-surface]");
@@ -189,7 +262,8 @@ export async function smokeDurableFixture({electronApp,page,backendOrigin,worksp
         page.on("request",onRequest);page.on("requestfinished",onFinished);
         try{
           const before=await sample(),samples=[before],postsBefore=posts;
-          scaleRun={calls:0,release:null,modelArrivals:[],finalSentAt:null};
+          scaleRun={calls:0,release:null,modelArrivals:[],finalSentAt:null,
+            holdAt:observed&&process.argv.includes("--trajectory-scroll-anchor")?[12,18,23]:[],hold:null};
           await page.locator("textarea").last().fill("Read "+filename+" repeatedly for the isolated scale fixture.");
           await page.getByRole("button",{name:/^(Send|发送)$/}).click();
           await wait(()=>scaleRun.release,30000);
@@ -203,6 +277,43 @@ export async function smokeDurableFixture({electronApp,page,backendOrigin,worksp
           }
           const started=performance.now();
           scaleRun.release();
+          if(scaleRun.holdAt.length){
+            const scroll=surface.locator("[data-trajectory-scroll]");
+            const metrics=()=>scroll.evaluate(el=>{
+              const bounds=el.getBoundingClientRect();
+              const visible=[...el.querySelectorAll("[data-trajectory-row]")].find(row=>row.getBoundingClientRect().bottom>bounds.top+1);
+              return {top:el.scrollTop,bottom:el.scrollHeight-el.clientHeight-el.scrollTop,
+                row:visible?.getAttribute("data-trajectory-row"),offset:visible?.getBoundingClientRect().top-bounds.top};
+            });
+            const waitTail=()=>page.waitForFunction(()=>{
+              const el=document.querySelector("[data-trajectory-scroll]");
+              return el&&el.scrollHeight-el.clientHeight-el.scrollTop<=4;
+            },undefined,{timeout:20000});
+            await wait(()=>scaleRun.hold?.index===12,30000);
+            await page.waitForFunction(()=>Number(document.querySelector("[data-trajectory-loaded-count]")?.getAttribute("data-trajectory-loaded-count"))>40,undefined,{timeout:20000});
+            await waitTail();
+            const following=await metrics();
+            await scroll.evaluate(el=>{el.scrollTop=120;});
+            await page.waitForFunction(()=>Math.abs(document.querySelector("[data-trajectory-scroll]")?.scrollTop-120)<=2);
+            await page.waitForTimeout(100);
+            const anchor=await metrics();
+            assert.ok(anchor.bottom>100&&anchor.row,"Reader must be detached from tail");
+            scaleRun.hold.release();
+            await wait(()=>scaleRun.hold?.index===18,30000);
+            await page.waitForTimeout(700);
+            const reading=await metrics();
+            assert.equal(reading.row,anchor.row,"New commits must not move the reading row");
+            assert.ok(Math.abs(reading.offset-anchor.offset)<=2,"Reading anchor must remain at the same pixel offset");
+            await scroll.evaluate(el=>{el.scrollTop=el.scrollHeight;});
+            await waitTail();
+            scaleRun.hold.release();
+            await wait(()=>scaleRun.hold?.index===23,30000);
+            await page.waitForTimeout(700);
+            await waitTail();
+            const resumed=await metrics();
+            console.log(JSON.stringify({phase:"trajectory-live-scroll-anchor",following,anchor,reading,resumed}));
+            scaleRun.hold.release();
+          }
           const final=await wait(async()=>{
             samples.push(await sample());
             const m=await tail();
@@ -218,20 +329,27 @@ export async function smokeDurableFixture({electronApp,page,backendOrigin,worksp
           assert.equal(scaleRun.calls,scaleCycles+1);assert.equal(posts-postsBefore,1);
           await Promise.all(pending);
           const executionTraffic={...meter};
-          let paginationMs=null,detailMs=null,screenshot=null;
+          let scrollLoadMs=null,detailMs=null,screenshot=null;
           if(observed){
             const pageRows=surface.locator("[data-trajectory-row]");
             await surface.getByText(/^(历史|History) ·/).waitFor({timeout:20000});
-            const next=surface.getByRole("button",{name:/^(下一页|Next)$/});
-            const previous=surface.getByRole("button",{name:/^(上一页|Previous)$/});
-            const first=await pageRows.first().getAttribute("data-trajectory-row");
+            const scroll=surface.locator("[data-trajectory-scroll]");
+            await scroll.waitFor();
+            assert.equal(await surface.getByRole("button",{name:/^(上一页|Previous|下一页|Next)$/}).count(),0);
+            const loaded=()=>surface.locator("[data-trajectory-loaded-count]").evaluate(el=>Number(el.getAttribute("data-trajectory-loaded-count")));
             const pageStart=performance.now();
-            await next.click();
-            await page.waitForFunction(first=>document.querySelector("[data-trajectory-row]")?.getAttribute("data-trajectory-row")!==first&&!!document.querySelector("[data-trajectory-row]"),first);
-            paginationMs=performance.now()-pageStart;
-            assert.ok(await pageRows.count()<=40);
-            await previous.click();
+            // Drive actual scroll events instead of the retired page controls.
+            const countBefore=await loaded();
+            await scroll.evaluate(el=>{el.scrollTop=el.scrollHeight;});
+            await page.waitForFunction(()=>Number(document.querySelector("[data-trajectory-loaded-count]")?.getAttribute("data-trajectory-loaded-count"))>40,undefined,{timeout:20000});
+            scrollLoadMs=performance.now()-pageStart;
+            const loadedAfter=await loaded();
+            assert.ok(loadedAfter>=countBefore);
+            assert.ok(await pageRows.count()<loadedAfter,"Virtualized DOM must be smaller than the loaded trace");
+            await scroll.evaluate(el=>{el.scrollTop=0;});
+            await page.waitForFunction(()=>document.querySelector("[data-trajectory-scroll]")?.scrollTop===0);
             await pageRows.first().waitFor();
+            console.log(JSON.stringify({phase:"trajectory-continuous-scroll",loadedAfter,rendered:await pageRows.count(),scrollLoadMs}));
             const read=surface.locator("[data-trajectory-row^='tool:']").filter({hasText:"read"}).first();
             await read.waitFor();await read.click();
             const detailStart=performance.now();
@@ -253,7 +371,7 @@ export async function smokeDurableFixture({electronApp,page,backendOrigin,worksp
           const after=await sample();
           assert.equal(after.rows,0);
           await Promise.all(pending);
-          reports.push({observed,executionMs,providerSpanMs,modelIntervals,jsonRequestMs,firstScreenMs,paginationMs,detailMs,executionTraffic,totalTraffic:{...meter},
+          reports.push({observed,executionMs,providerSpanMs,modelIntervals,jsonRequestMs,firstScreenMs,scrollLoadMs,detailMs,executionTraffic,totalTraffic:{...meter},
             modelCalls:scaleRun.calls,readCalls:anchors.length,fixtureBytes:Buffer.byteLength(scaleFile),
             before,peak:{dom:Math.max(...samples.map(s=>s.dom)),rows:Math.max(...samples.map(s=>s.rows)),heap:samples.every(s=>s.heap!==null)?Math.max(...samples.map(s=>s.heap)):null},after,screenshot});
         }finally{page.off("request",onRequest);page.off("requestfinished",onFinished);}
@@ -324,17 +442,17 @@ export async function smokeDurableFixture({electronApp,page,backendOrigin,worksp
     if(strengthMode){
       await page.reload();
       await page.evaluate(()=>location.hash="/settings/agent");
-      const defaultSelector=page.getByRole("combobox",{name:/^(Default execution strength|默认执行强度)$/});
+      const defaultSelector=page.getByRole("combobox",{name:/^(Default effort|默认努力程度)$/});
       await defaultSelector.waitFor({timeout:30000});
       await defaultSelector.click();
       await page.getByRole("option",{name:/^(High|高)$/}).click();
       await wait(async()=> (await api("/agent-execution-settings")).strength==="high");
       await page.evaluate(()=>location.hash="/chat");
-      const strength=page.getByRole("button",{name:/^(Execution strength|执行强度)$/});
+      const strength=page.getByRole("button",{name:/^(Effort|努力程度)$/});
       await select(title);
       await wait(async()=>/High|高/.test(await strength.textContent()));
       await strength.click();
-      await page.getByRole("menuitem",{name:/^(Execution strength|执行强度) ·/}).click();
+      await page.getByRole("menuitem",{name:/^(Effort|努力程度) ·/}).click();
       await page.getByRole("menuitem",{name:/^(Low|低)$/}).click();
       await wait(async()=> (await detail()).agentExecutionStrength==="low");
       await select(otherTitle);
@@ -342,14 +460,14 @@ export async function smokeDurableFixture({electronApp,page,backendOrigin,worksp
       assert.equal((await api("/threads/"+other.id)).agentExecutionStrength,null);
       await select(title);
       await strength.click();
-      await page.getByRole("menuitem",{name:/^(Execution strength|执行强度) ·/}).click();
+      await page.getByRole("menuitem",{name:/^(Effort|努力程度) ·/}).click();
       await page.getByRole("menuitem",{name:/^(Default|默认) · (High|高)$/}).click();
       await wait(async()=> (await detail()).agentExecutionStrength===null);
       await page.getByRole("button",{name:/新建对话|New conversation|New chat/i}).first().click();
       await wait(async()=>/High|高/.test(await strength.textContent()));
       const before=await api("/threads");
       await strength.click();
-      await page.getByRole("menuitem",{name:/^(Execution strength|执行强度) ·/}).click();
+      await page.getByRole("menuitem",{name:/^(Effort|努力程度) ·/}).click();
       await page.getByRole("menuitem",{name:/^(Low|低)$/}).click();
       await wait(async()=>/Low|低/.test(await strength.textContent()));
       assert.equal((await api("/threads")).length,before.length,"Draft selection created a thread");
@@ -369,16 +487,31 @@ export async function smokeDurableFixture({electronApp,page,backendOrigin,worksp
       const run=await api("/agent/runs/"+created.answer.metadata.agent.runId);
       assert.equal(run.status,"completed");
       const db=new DatabaseSync(databasePath,{readOnly:true});
-      let runBudget;
+      let nativeEffort;
       try {
         const stored=db.prepare("SELECT runtime_input_json FROM agent_runs WHERE id=? AND thread_id=?").get(run.id,created.row.id);
-        runBudget=JSON.parse(stored.runtime_input_json).requestBudget;
+        nativeEffort=JSON.parse(stored.runtime_input_json).nativeEffort;
       }finally{db.close();}
-      assert.deepEqual(runBudget,{version:1,policy:{softRequests:100,reportAt:150,graceRequests:5}});
+      assert.equal(nativeEffort.main,"low");
+      assert.ok(effortRequests.includes("low"),"Native request missing selected effort");
       assert.equal(posts,1);
+      const userBubble=page.locator("[data-uchat-user-bubble]").last();
+      await userBubble.waitFor();
+      const alignment=await userBubble.evaluate(bubble=>{
+        const content=bubble.querySelector("[data-uchat-user-content]");
+        const paragraph=content?.querySelector("p");
+        if(!paragraph)throw Error("User message paragraph missing");
+        const range=document.createRange();range.selectNodeContents(paragraph);
+        const text=range.getBoundingClientRect(),rect=bubble.getBoundingClientRect(),inner=content.getBoundingClientRect(),style=getComputedStyle(bubble);
+        return {width:rect.width,rowWidth:bubble.parentElement.getBoundingClientRect().width,textWidth:text.width,textLeft:text.left,textRight:text.right,contentRight:inner.right,expectedRight:rect.right-parseFloat(style.paddingRight),contentWidth:inner.width};
+      });
+      assert.ok(Math.abs(alignment.width-alignment.rowWidth)<2,"User bubble did not fill row");
+      assert.ok(Math.abs(alignment.textRight-alignment.expectedRight)<3,"User text is not right aligned: "+JSON.stringify(alignment));
+      assert.ok(alignment.contentWidth<alignment.width,"Short message content stretched across the row");
+      console.log(JSON.stringify({phase:"user-message-alignment",alignment}));
       const screenshot=path.join(artifactRoot,"g09d-strength-"+suffix+".png");
       await page.screenshot({path:screenshot});
-      console.log(JSON.stringify({pass:true,phase:"agent-strength",global:"high",threadOverride:"low",reset:true,draftFirstSend:true,runBudget,posts,screenshot}));
+      console.log(JSON.stringify({pass:true,phase:"agent-strength",global:"high",threadOverride:"low",reset:true,draftFirstSend:true,nativeEffort,effortRequests,posts,screenshot}));
       return;
     }
     await page.reload();await select(title);
@@ -405,7 +538,7 @@ export async function smokeDurableFixture({electronApp,page,backendOrigin,worksp
       await expandProcess(messageId);
       const anchor=page.locator('[data-uchat-message-id="'+messageId+'"] [data-durable-activity-id="'+activityId+'"]');
       await anchor.getByRole("button",{name:/^(查看执行轨迹|Inspect in trajectory)$/}).first().click();
-      await surface.locator('[data-trajectory-row="'+activityId+'"][aria-pressed="true"]').waitFor({state:"attached",timeout:20000});
+      await surface.locator('[data-trajectory-detail-row="'+activityId+'"]').waitFor({state:"visible",timeout:20000});
       await surface.locator("pre").filter({hasText:marker}).waitFor({timeout:20000});
     };
     const locateActivity=async(messageId,activityId)=>{

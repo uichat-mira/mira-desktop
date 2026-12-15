@@ -137,6 +137,4 @@ export const createDesktopComposerActions = (): ChatComposerAction[] => [
 
 export const desktopMessagePresentationHints: ChatMessagePresentationHints = {
   preferMarkdownForText: true,
-  assistantMaxWidth: "regular",
-  userMaxWidth: "regular",
 };

@@ -1085,7 +1085,7 @@ test("Durable terminal answer stays outside the process disclosure and exact foc
   expect(finalText).toBeVisible();
 });
 
-test("Recovered tool failure remains visible even when a native final answer exists", () => {
+test("Recovered tool failure is collapsed with a native final answer but remains inspectable", () => {
   const {container}=render(<UChatThreadView activeThreadId="thread-1" title="Thread" messages={[baseAssistantMessage({parts:[
     {type:"text",id:"entry:3:0",text:"Trying a tool."},
     {type:"data",name:"durable-activity",value:{id:"tool:4",kind:"tool",conversationId:1,taskId:4,callId:"call-4",toolId:"read",status:"failed"}},
@@ -1095,7 +1095,11 @@ test("Recovered tool failure remains visible even when a native final answer exi
     capabilities={{composerActions:[],messagePresentation:{}}} hasKnowledgeBase={false} placeholder="Type" isSendDisabled={false}
     onComposerTextChange={()=>{}} onComposerAttachmentsChange={()=>{}} onSend={()=>{}} onComposerAction={()=>{}}
     threadContextTags={[]} resolveAttachmentSource={v=>v}/>);
-  expect(screen.getByRole("button",{name:"Task completed"})).toBeDisabled();
+  const header = screen.getByRole("button",{name:"Task completed"});
+  expect(header).toHaveAttribute("aria-expanded","false");
+  expect(screen.getByText("Trying a tool.")).not.toBeVisible();
+  expect(container.querySelector('[data-durable-status="failed"]')).not.toBeVisible();
+  fireEvent.click(header);
   expect(screen.getByText("Trying a tool.")).toBeVisible();
   expect(container.querySelector('[data-durable-status="failed"]')).toBeVisible();
   expect(screen.getByText("Recovered answer.")).toBeVisible();
@@ -1110,16 +1114,24 @@ test("native live generation remains visible after public prose and disappears a
     capabilities={{composerActions:[],messagePresentation:{}}} hasKnowledgeBase={false} placeholder="Type" isSendDisabled={false}
     onComposerTextChange={()=>{}} onComposerAttachmentsChange={()=>{}} onSend={()=>{}} onComposerAction={()=>{}}
     threadContextTags={[]} resolveAttachmentSource={v=>v}/>;
-  const {rerender}=render(view([generation,prose],true));
-  const status=screen.getByText("Model generating…");
+  const {container,rerender}=render(view([],true));
+  expect(container.querySelectorAll("[data-uchat-waiting-dots]")).toHaveLength(1);
+  rerender(view([generation,prose],true));
+  const status=container.querySelector("[data-durable-generation-id]")!;
   expect(status).toBeVisible();
+  expect(status.querySelector(".sr-only")).toHaveTextContent("Model generating…");
+  expect(container.querySelectorAll("[data-uchat-waiting-dots]")).toHaveLength(1);
   expect(screen.getByText(prose.text).compareDocumentPosition(status)&Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
   rerender(view([{...generation,value:{...generation.value,status:"retrying"}}],true));
   expect(screen.getByText("Waiting to retry…")).toBeVisible();
+  expect(container.querySelectorAll("[data-uchat-waiting-dots]")).toHaveLength(0);
+  rerender(view([{...generation,value:{...generation.value,status:"deferred"}}],true));
+  expect(screen.getByText("Waiting for the model…")).toBeVisible();
   rerender(view([{type:"text",id:"entry:8:0",text:"Finished."},{type:"data",name:"durable-activity",value:{id:"outcome:run",kind:"run_outcome",conversationId:1,status:"answered",answerEntryId:8,effectsUncertain:false}}],false));
   expect(screen.queryByText("Model generating…")).toBeNull();
   expect(screen.queryByText("Waiting to retry…")).toBeNull();
   expect(screen.getByText("Finished.")).toBeVisible();
+  expect(container.querySelectorAll("[data-uchat-waiting-dots]")).toHaveLength(0);
 });
 
 test("disclosure choices survive thread remount and stay scoped to native run", () => {
@@ -1191,4 +1203,22 @@ test("unchanged history avoids repeated row work during live output, without fre
   rerender(view(current,"",nextApprove,regenerate));
   fireEvent.click(screen.getByRole("button",{name:i18n.t("chat.thread.actions.regenerate")}));
   expect(regenerate).toHaveBeenCalledWith(history.id);
+});
+
+test("user and assistant bubbles fill available message width without role-specific caps",()=>{
+  const {container}=render(<UChatThreadView activeThreadId="thread-1" title="Thread"
+    messages={[baseUserMessage(),baseAssistantMessage()]}
+    composer={{text:"",attachments:[]}} runStatus={{type:"idle"}} threadStatus="ready"
+    capabilities={{composerActions:[],messagePresentation:{}}} hasKnowledgeBase={false} placeholder="Type" isSendDisabled={false}
+    onComposerTextChange={()=>{}} onComposerAttachmentsChange={()=>{}} onSend={()=>{}} onComposerAction={()=>{}}
+    threadContextTags={[]} resolveAttachmentSource={v=>v}/>);
+  const user=container.querySelector("[data-uchat-user-bubble]")!;
+  const assistant=container.querySelector("[data-uchat-assistant-bubble]")!;
+  expect(user).toHaveClass("w-full","max-w-full");
+  expect(user.parentElement).toHaveClass("w-full","min-w-0");
+  expect(user).toHaveClass("items-end");
+  expect(user.querySelector("[data-uchat-user-content]")).toHaveClass("w-fit","max-w-full","min-w-0");
+  expect(assistant).toHaveClass("w-full","max-w-full");
+  expect(assistant.parentElement).toHaveClass("flex-1","min-w-0");
+  expect(user.className+user.parentElement!.className+assistant.parentElement!.className).not.toMatch(/max-w-\[/);
 });

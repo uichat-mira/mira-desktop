@@ -1,6 +1,4 @@
-import { HOST_REQUEST_BUDGET } from "../request-budget/host-policy";
-import type { RequestBudgetPolicy } from "../request-budget/policy";
-import { ConversationRequestBudgetDoc } from "./request-budget";
+import { DEFAULT_NATIVE_EXECUTION } from "../execution-settings";
 import sharp from "sharp";
 import { initializeExternalMcpDatabase,createExternalMcpServer,connectExternalMcpServer,discoverExternalMcpServer,updateExternalMcpAccess,clearExternalMcpServers } from "@/mcp/external";
 import { externalMcpModelName } from "@/mcp/external-tool-adapter";
@@ -719,8 +717,8 @@ test("candidate chat SSE survives detach, native approval and terminal history r
 
   const started=startDurableChat({threadId:thread.id,userId:1,assistantMessageId:"transport-assistant",parentId:"transport-user",goalText:messages[0].content,runtimeInput:{messages,workspaceRoot:root}},
     (input,options)=>{
-      expect(options.maxTurns).toBeNull();
-      expect(options.requestBudget).toEqual(HOST_REQUEST_BUDGET.policy);
+      expect(options.maxTurns).toBe(DEFAULT_NATIVE_EXECUTION.maxTurns);
+      expect(options.autoCompaction).toBe(true);
 
       return openPreparedDurableMain(input,{...options,storageRoot:path.join(root,"durable-transport"),skills:false},
         {models,model,sourceModel,childModel},async()=>({toolExposure:exposure(["edit"],["edit"])}));
@@ -748,7 +746,8 @@ test("candidate chat SSE survives detach, native approval and terminal history r
       await new Promise(r=>setTimeout(r,25));
     }
     expect(pending?.status).toBe("waiting_approval");expect(calls).toBe(2);
-    expect(titleModel).not.toHaveBeenCalled();
+    expect(titleModel).toHaveBeenCalledTimes(1);
+    expect(threadService.getThreadSummaryById(thread.id,1)?.title).toBe("编辑笔记");
     expect(fs.readFileSync(path.join(root,"note.txt"),"utf8")).toBe(marker);
     started.stream.destroy();
     expect(()=>attachDurableChat(started.run,2)).toThrow();
@@ -793,7 +792,7 @@ test("persisted unsettled Durable ownership survives an empty in-memory driver t
   const first=threadService.createThread({userId:1,title:"Existing native owner"});
   const other=threadService.createThread({userId:1,title:"Other thread"});
   const run=agentRunRepository.create({threadId:first.id,userId:1,goal:createAgentGoal("Inspect"),runtimeInput:{
-    messages:[{role:"user",content:"Inspect"}],workspaceRoot:root,durableCandidate:true,
+    messages:[{role:"user",content:"Inspect"}],workspaceRoot:root,durableCandidate:true,nativeExecution:DEFAULT_NATIVE_EXECUTION,
   }});
   agentRunRepository.update(run.id,{status:"running"});
   agentRunStore.clear();
@@ -830,7 +829,7 @@ test("retired active budget cannot recover; historical budget outcome and file s
     parts:[{type:"text",id:"entry:12:0",text}],
     metadata:{lineage:{parentId},agent:{runtime:"durable",runId:run.id,status:"running"}}});
   const activeMessage=threadService.getMessageById(messageId,1);
-  await expect(recoverDurableChat(agentRunRepository.get(run.id)!,1)).rejects.toThrow(/no supported frozen request budget/);
+  await expect(recoverDurableChat(agentRunRepository.get(run.id)!,1)).rejects.toThrow(/no supported native execution policy/);
   expect(agentRunRepository.get(run.id)?.runtimeInput).toEqual(runtimeInput);
   expect(agentRunRepository.get(run.id)?.status).toBe("running");
   expect(threadService.getMessageById(messageId,1)).toEqual(activeMessage);
@@ -862,14 +861,14 @@ test("recover original parked native Submission, never submit a new turn",async(
   const thread=threadService.createThread({userId:1,title:"Restart recovery"});
   const messages=[{role:"user" as const,content:"Edit note"}];
   threadService.createMessage(thread.id,1,{id:"recover-user",role:"user",content:messages[0].content,parts:[{type:"text",text:messages[0].content}]});
-  const run=agentRunStore.create({threadId:thread.id,userId:1,goal:createAgentGoal(messages[0].content),assistantMessageId:"recover-assistant",assistantParentId:"recover-user",runtimeInput:{messages,workspaceRoot:root,durableCandidate:true,requestBudget:HOST_REQUEST_BUDGET}});
+  const run=agentRunStore.create({threadId:thread.id,userId:1,goal:createAgentGoal(messages[0].content),assistantMessageId:"recover-assistant",assistantParentId:"recover-user",runtimeInput:{messages,workspaceRoot:root,durableCandidate:true,nativeExecution:DEFAULT_NATIVE_EXECUTION}});
   agentRunStore.update(run.id,{status:"running"});
   const lease=startAgentRunControlLease(run.id);
   const open=(input:Parameters<typeof openPreparedDurableMain>[0],options:Parameters<typeof openPreparedDurableMain>[1])=>openPreparedDurableMain(input,
     {...options,storageRoot:path.join(root,"recover-native"),skills:false},binding,async()=>({toolExposure:exposure(["edit"],["edit"])}));
   const frames:DurablePublicFrame[]=[];
   const handle=await open({...run.runtimeInput!,runId:run.id,goal:run.goal,userId:1,threadId:thread.id,runControlLeaseId:lease.leaseId},
-    {storageRoot:path.join(root,"recover-native"),maxTurns:null,requestBudget:HOST_REQUEST_BUDGET.policy,approval:"start",child:true,skills:false,onPublicEvent:f=>frames.push(f)});
+    {storageRoot:path.join(root,"recover-native"),maxTurns:DEFAULT_NATIVE_EXECUTION.maxTurns,autoCompaction:DEFAULT_NATIVE_EXECUTION.autoCompaction,approval:"start",child:true,skills:false,onPublicEvent:f=>frames.push(f)});
   let stream:ReturnType<typeof attachDurableChat>|undefined;
   let closed=false;
   try{
@@ -888,7 +887,7 @@ test("recover original parked native Submission, never submit a new turn",async(
     agentExecutionSettingsRepository.set(1,"high");
     threadService.updateThread(thread.id,1,{agentExecutionStrength:"low"});
     const persisted=agentRunRepository.get(run.id)!;
-    expect(persisted.runtimeInput?.requestBudget).toEqual(HOST_REQUEST_BUDGET);
+    expect(persisted.runtimeInput?.nativeExecution).toEqual(DEFAULT_NATIVE_EXECUTION);
     const before=threadService.getMessageById("recover-assistant",1);
     expect(()=>attachDurableChat(persisted,1)).toThrow();
     await expect(recoverDurableChat(persisted,2,open)).rejects.toThrow();
@@ -921,7 +920,7 @@ test("recover original parked native Submission, never submit a new turn",async(
     await drain;
     expect(calls).toBe(4);
     expect(agentRunRepository.get(run.id)?.status).toBe("completed");
-    expect(agentRunRepository.get(run.id)?.runtimeInput?.requestBudget).toEqual(HOST_REQUEST_BUDGET);
+    expect(agentRunRepository.get(run.id)?.runtimeInput?.nativeExecution).toEqual(DEFAULT_NATIVE_EXECUTION);
     expect(fs.readFileSync(path.join(root,"note.txt"),"utf8")).toBe("APPROVED");
     expect(replay[0]).toMatchObject({kind:"snapshot"});
     expect(replay[0].kind==="snapshot"&&replay[0].items).toEqual(expect.arrayContaining(items.filter(i=>i.kind==="text"&&i.committed)));
@@ -946,7 +945,7 @@ test.each([false,true])("recovery proves native pre-admission absence; observed 
   const messages=[{role:"user" as const,content:"Inspect"}];
   threadService.createMessage(thread.id,1,{id:"unadmitted-user",role:"user",content:"Inspect",parts:[{type:"text",text:"Inspect"}]});
   const run=agentRunStore.create({threadId:thread.id,userId:1,goal:createAgentGoal("Inspect"),
-    assistantMessageId:"unadmitted-assistant",assistantParentId:"unadmitted-user",runtimeInput:{messages,workspaceRoot:root,durableCandidate:true,requestBudget:HOST_REQUEST_BUDGET}});
+    assistantMessageId:"unadmitted-assistant",assistantParentId:"unadmitted-user",runtimeInput:{messages,workspaceRoot:root,durableCandidate:true,nativeExecution:DEFAULT_NATIVE_EXECUTION}});
   agentRunStore.update(run.id,{status:"running"});
   threadService.createMessage(thread.id,1,{id:"unadmitted-assistant",parentId:"unadmitted-user",role:"assistant",content:"",
     parts:observedHistory?[{type:"text",text:"Previously observed native text",id:"entry:99:0"}]:[{type:"data",name:"durable-binding",value:{runId:run.id}}],
@@ -1324,44 +1323,29 @@ test("committed file references survive native cancellation and reattachment; un
   }
 },20000);
 
-const tinyBudget = { softRequests: 1, reportAt: 2, graceRequests: 1 };
-function assertBudgetNotice(messages: readonly import("pi-ai-durable").Message[], phase: "normal"|"soft"|"report") {
-  const system = messages.filter(m => m.role === "system");
-  const notices = system.filter(m => typeof m.content === "string" && m.content.startsWith("Execution budget:"));
-  expect(notices).toHaveLength(phase === "normal" ? 0 : 1);
-  if (phase !== "normal") expect(notices[0].content).toContain(phase === "soft" ? "soft limit reached" : "report phase");
-  if (phase === "report") {
-    const offered = new Set<string>();
-    for (const m of system) {
-      for (const t of m.toolsRemoved ?? []) offered.delete(t.name);
-      for (const t of m.toolsAdded ?? []) offered.add(t.name);
-    }
-    expect([...offered]).toEqual([]);
-  }
-}
-
-test("G09-C real Child exhausts independently, approved effects survive reopen, Main gets partial evidence and another Child finishes",async()=>{
+const tinyNativePolicy={version:1 as const,autoCompaction:true,maxTurns:3};
+test("native Child reaches its own round limit, approved effects survive reopen, Main gets partial evidence and another Child finishes",async()=>{
   const f=await fixture(exposure(["read","edit"],["read","edit"]),[
-    ctx=>{assertBudgetNotice(ctx.messages,"normal");return turn(call("first-child","delegate_task",task));},
+    ctx=>{return turn(call("first-child","delegate_task",task));},
     ctx=>{
-      assertBudgetNotice(ctx.messages,"soft");
+
       const text=JSON.stringify(ctx.messages);
-      expect(text).toContain("Child exhausted its independent request budget");
+      expect(text).toContain("Child reached its native execution round limit");
       expect(text).toContain("partial finding");
       expect(text).toContain(marker);
       return turn(call("second-child","delegate_task",task));
     },
-    ctx=>{assertBudgetNotice(ctx.messages,"report");expect(JSON.stringify(ctx.messages)).toContain("Second child done");return fauxAssistantMessage("Main finished with partial findings.");},
+    ctx=>{expect(JSON.stringify(ctx.messages)).toContain("Second child done");return fauxAssistantMessage("Main finished with partial findings.");},
   ],[
-    ctx=>{assertBudgetNotice(ctx.messages,"normal");return turn(call("read-first","read",{path:"note.txt"}));},
-    ctx=>{assertBudgetNotice(ctx.messages,"soft");return turn(call("edit-first","edit",editArgs));},
+    ctx=>{return turn(call("read-first","read",{path:"note.txt"}));},
+    ctx=>{return turn(call("edit-first","edit",editArgs));},
     ctx=>{
-      assertBudgetNotice(ctx.messages,"report");
-      return fauxAssistantMessage([fauxText("partial finding"),call("report-write","edit",{path:"note.txt",edits:[{oldText:"APPROVED",newText:"UNAUTHORIZED"}]})],{stopReason:"toolUse"});
+
+      return fauxAssistantMessage([fauxText("partial finding"),call("last-read","read",{path:"note.txt"})],{stopReason:"toolUse"});
     },
-    ctx=>{assertBudgetNotice(ctx.messages,"normal");return turn(call("read-second","read",{path:"note.txt"}));},
-    ctx=>{assertBudgetNotice(ctx.messages,"soft");expect(JSON.stringify(ctx.messages)).toContain("APPROVED");return fauxAssistantMessage("Second child done");}
-  ],"start",undefined,undefined,undefined,false,tinyBudget);
+    ctx=>{return turn(call("read-second","read",{path:"note.txt"}));},
+    ctx=>{expect(JSON.stringify(ctx.messages)).toContain("APPROVED");return fauxAssistantMessage("Second child done");}
+  ],"start",undefined,undefined,undefined,false,tinyNativePolicy);
   let h=f.handle;
   try{
     const pending=await pendingChild(h);
@@ -1373,7 +1357,7 @@ test("G09-C real Child exhausts independently, approved effects survive reopen, 
     expect(r.status).toBe("answered");expect(r.answer).toBe("Main finished with partial findings.");
     expect(r.accounting.committedResponses).toBe(8);
     const childResults=results(r.entries);
-    expect(childResults[0]).toMatchObject({isError:true,details:{status:"incomplete",reason:"budget_exhausted",evidence:expect.arrayContaining([expect.objectContaining({toolId:"read"}),expect.objectContaining({toolId:"edit"})])}});
+    expect(childResults[0]).toMatchObject({isError:true,details:{status:"incomplete",reason:"turn_limit",evidence:expect.arrayContaining([expect.objectContaining({toolId:"read"}),expect.objectContaining({toolId:"edit"})])}});
     expect(childResults[1]).toMatchObject({isError:false,details:{status:"returned"}});
     expect(fs.readFileSync(path.join(root,"note.txt"),"utf8")).toBe("APPROVED");
     expect(await h.pending()).toEqual([]);
@@ -1382,20 +1366,21 @@ test("G09-C real Child exhausts independently, approved effects survive reopen, 
   try{
     const rows=(await session.harness.commit(tx=>tx.scanConversations({},20),session.context)).items;
     const counts=await Promise.all(rows.map(async c=>{
-      const doc=await session.harness.snapshot(ConversationRequestBudgetDoc,c.id,session.context);
-      return {main:!c.owner,used:Object.keys(doc!.admissions).length,exhausted:doc!.exhausted===true};
+      const handle=(await session.harness.conversation(c.id,session.context))!;
+      const entries=(await handle.entries({order:"ascending"},128,undefined,session.context)).items;
+      return {main:!c.owner,used:entries.filter(e=>e.kind==="pi.assistant").length};
     }));
-    expect(counts).toEqual(expect.arrayContaining([{main:true,used:3,exhausted:false},{main:false,used:3,exhausted:true},{main:false,used:2,exhausted:false}]));
+    expect(counts).toEqual(expect.arrayContaining([{main:true,used:3},{main:false,used:3},{main:false,used:2}]));
     expect((await session.harness.inspect(session.context)).tasks).toEqual([]);
   }finally{await session.close();}
 },20000);
 
-test("G09-C Main report completion at the last allowance does not get labelled exhausted",async()=>{
+test("Main may finish naturally before the native round limit",async()=>{
   const f=await fixture(exposure(["read"],["read"]),[
-    ctx=>{assertBudgetNotice(ctx.messages,"normal");return turn(call("read-one","read",{path:"note.txt"}));},
-    ctx=>{assertBudgetNotice(ctx.messages,"soft");return turn(call("read-two","read",{path:"note.txt"}));},
-    ctx=>{assertBudgetNotice(ctx.messages,"report");return fauxAssistantMessage("Final report.");}
-  ],[],"start",undefined,undefined,undefined,false,tinyBudget);
+    ctx=>{return turn(call("read-one","read",{path:"note.txt"}));},
+    ctx=>{return turn(call("read-two","read",{path:"note.txt"}));},
+    ctx=>{return fauxAssistantMessage("Final report.");}
+  ],[],"start",undefined,undefined,undefined,false,tinyNativePolicy);
   try {
     const r=await f.handle.wait();
     expect(r.status).toBe("answered");expect(r.answer).toBe("Final report.");
@@ -1403,7 +1388,7 @@ test("G09-C Main report completion at the last allowance does not get labelled e
   }finally{await f.handle.close();finishAgentRunControl(f.owner.id,f.lease.leaseId);}
 },10000);
 
-test("G09-C Main exhaustion preserves committed workspace links, no report-phase edit or new provider dispatch",async()=>{
+test("Main native limit preserves committed workspace links after approved last round; no further provider dispatch",async()=>{
   const {recoverDurableChat,attachDurableChat}=await import("./chat-transport");
   const {readWorkspaceFileView}=await import("@/services/workspace-files.service");
   const main=fauxProvider({provider:"g09c-file-main"}),child=fauxProvider({provider:"g09c-file-child"});
@@ -1413,21 +1398,21 @@ test("G09-C Main exhaustion preserves committed workspace links, no report-phase
   const href="#mira-workspace/note.txt",delivered="[Note]("+href+")",prompt="Return note.";
   main.setResponses([
     fauxAssistantMessage([fauxText(delivered),call("first","read",{path:"note.txt"})],{stopReason:"toolUse"}),
-    turn(call("edit-before-report","edit",editArgs)),
-    ctx=>{assertBudgetNotice(ctx.messages,"report");return turn(call("edit-after-report","edit",{path:"note.txt",edits:[{oldText:"APPROVED",newText:"UNAUTHORIZED"}]}));},
+    turn(call("edit-last-round","edit",editArgs)),
+    ()=>{throw Error("Must not dispatch after native turn limit");},
     fauxAssistantMessage("Must never dispatch."),
   ]);
   const thread=threadService.createThread({userId:1,title:"G09-C file"});
   const messages=[{role:"user" as const,content:prompt}];
   const parentId="g09c-file-user",messageId="g09c-file-assistant";
   threadService.createMessage(thread.id,1,{id:parentId,role:"user",content:prompt,parts:[{type:"text",text:prompt}]});
-  const owner=agentRunStore.create({threadId:thread.id,userId:1,goal:createAgentGoal(prompt),assistantMessageId:messageId,assistantParentId:parentId,runtimeInput:{messages,workspaceRoot:root,durableCandidate:true,requestBudget:{version:1,policy:tinyBudget}}});
+  const owner=agentRunStore.create({threadId:thread.id,userId:1,goal:createAgentGoal(prompt),assistantMessageId:messageId,assistantParentId:parentId,runtimeInput:{messages,workspaceRoot:root,durableCandidate:true,nativeExecution:{...tinyNativePolicy,maxTurns:2}}});
   agentRunStore.update(owner.id,{status:"running"});
   const lease=startAgentRunControlLease(owner.id);
   const storageRoot=path.join(root,"g09c-file");
   const frames:DurablePublicFrame[]=[];
   const open=(input:Parameters<typeof openPreparedDurableMain>[0],options:Parameters<typeof openPreparedDurableMain>[1])=>openPreparedDurableMain(input,{...options,storageRoot,skills:false},binding,async()=>({toolExposure:exposure(["read","edit"],["read","edit"])}));
-  const h=await open({...owner.runtimeInput!,runId:owner.id,goal:owner.goal,userId:1,threadId:thread.id,runControlLeaseId:lease.leaseId},{storageRoot,maxTurns:null,requestBudget:tinyBudget,child:true,approval:"start",onPublicEvent:f=>frames.push(f)});
+  const h=await open({...owner.runtimeInput!,runId:owner.id,goal:owner.goal,userId:1,threadId:thread.id,runControlLeaseId:lease.leaseId},{storageRoot,maxTurns:2,autoCompaction:true,child:true,approval:"start",onPublicEvent:f=>frames.push(f)});
   let closed=false;
   try{
     const p=await pendingChild(h);
@@ -1450,9 +1435,10 @@ test("G09-C Main exhaustion preserves committed workspace links, no report-phase
     expect(restored.pendingApproval?.id).toBe(p.approval.id);
     await decideDurableChat(persisted,1,p.approval.id,true);
     await drain;
-    expect(main.state.callCount).toBe(3);
-    expect(agentRunRepository.get(owner.id)?.status).toBe("blocked");
-    expect(replay.join("")).toContain("budget_exhausted");
+    expect(main.state.callCount).toBe(2);
+    expect(agentRunRepository.get(owner.id)?.status).toBe("failed");
+    expect(agentRunRepository.get(owner.id)?.terminalReason).toBe("turn_limit");
+    expect(replay.join("")).toContain("turn_limit");
     const terminalReplay:string[]=[];
     for await(const chunk of attachDurableChat(agentRunRepository.get(owner.id)!,1))terminalReplay.push(String(chunk));
     expect(terminalReplay.join("")).toContain(href);
@@ -1481,3 +1467,165 @@ test("elapsed duration uses only terminal root generations and omits missing or 
   projector.advance({seq:3,changes:[generation(4,1,40000,39999)]} as unknown as CommitPublication);
   expect(projector.elapsedMs()).toBeUndefined();
 });
+
+
+test("compacted Main restores original scope and settled answer from raw native history",async()=>{
+  const f=await fixture(exposure(["read"],["read"]),[
+    turn(call("before-compact","read",{path:"note.txt"})),
+    fauxAssistantMessage("Original answer: "+marker),
+    fauxAssistantMessage("Native compaction summary."),
+  ],[],"start");
+  let h=f.handle;
+  try {
+    const original=await h.wait();
+    expect(original.status).toBe("answered");
+    const {harness,context}=h.trajectorySource;
+    const conversation=(await harness.conversation(h.conversationId,context))!;
+    await conversation.configure({compaction:{enabled:false,reserveTokens:512,keepRecentTokens:1,backgroundTokens:0}},context);
+    const taskId=await conversation.compact("Preserve completed task facts",context);
+    const completed=await harness.waitForTask(taskId,context);
+    expect(completed.state.status).toBe("terminal");
+    if(completed.state.status!=="terminal"||completed.state.outcome.status!=="completed")throw Error("Compaction did not complete");
+    const result=completed.state.outcome.result as {submissionId?:number};
+    expect(result.submissionId).toBeDefined();
+    expect((await (await harness.submission(result.submissionId!,context))!.wait(context)).status).toBe("done");
+    expect((await conversation.context(context)).entries.some(e=>e.kind==="pi.compaction")).toBe(true);
+    expect((await conversation.context(context)).entries.some(e=>e.kind==="mira.main.approval-scope.v2")).toBe(false);
+    expect((await conversation.entries({order:"ascending"},128,undefined,context)).items.some(e=>e.kind==="mira.main.approval-scope.v2")).toBe(true);
+    expect(f.modelCalls()).toBe(3);
+    await h.close();
+    h=await f.open("resume");
+    const resumed=await h.wait();
+    expect(resumed.status).toBe("answered");
+    expect(resumed.answer).toBe(original.answer);
+    expect(results(resumed.entries).some(r=>r.toolCallId==="before-compact"&&!r.isError)).toBe(true);
+    expect(f.modelCalls()).toBe(3);
+    expect((await h.trajectorySource.harness.inspect(h.trajectorySource.context)).tasks).toEqual([]);
+  }finally{await h.close();finishAgentRunControl(f.owner.id,f.lease.leaseId);}
+},20000);
+
+test("native Main and owned Child use their own supported Effort on the actual OpenAI wire",async()=>{
+  const {default:http}=await import("node:http");
+  const {modelConfigRepository,providerModelRepository}=await import("@/db/repositories");
+  const {providerSettingsService}=await import("@/services/provider-settings.service");
+  const {resolveDurableMainModel,preflightConfiguredDurableChat}=await import("./configured-model");
+  const {resolveModelEffort}=await import("@ui-chat-mira/core/agent-effort");
+  const mainId="deepseek-v4.1-flash",childId="glm-5.2";
+  const received:Array<{model:string;reasoning_effort?:string;thinking?:unknown;messages:unknown[]}>=[],counts=new Map<string,number>();
+  const endpoint=http.createServer((req,res)=>{
+    let raw="";req.on("data",chunk=>raw+=chunk);req.on("end",()=>{
+      const body=JSON.parse(raw);
+      received.push(body);
+      const n=(counts.get(body.model)??0)+1;counts.set(body.model,n);
+      const base={id:"effort-fixture-"+received.length,object:"chat.completion.chunk",created:1,model:body.model};
+      const delta=n===1?{role:"assistant",tool_calls:[{index:0,id:body.model===mainId?"effort-delegate":"effort-read",type:"function",function:body.model===mainId?{name:"delegate_task",arguments:JSON.stringify(task)}:{name:"read",arguments:JSON.stringify({path:"note.txt"})}}]}:{role:"assistant",content:body.model===mainId?"Main verified":marker};
+      res.writeHead(200,{"Content-Type":"text/event-stream"});
+      const chunk=(delta:object,finish_reason:string|null)=>res.write("data: "+JSON.stringify({...base,choices:[{index:0,delta,finish_reason}]})+"\n\n");
+      chunk(delta,null);chunk({},n===1?"tool_calls":"stop");
+      res.write("data: "+JSON.stringify({...base,choices:[],usage:{prompt_tokens:12,completion_tokens:4,total_tokens:16}})+"\n\n");
+      res.end("data: [DONE]\n\n");
+    });
+  });
+  await new Promise<void>(r=>endpoint.listen(0,"127.0.0.1",r));
+  const c=providerSettingsService.createProviderConnection({templateCode:"openai-compatible-custom",displayName:"Effort wire fixture",baseUrl:"http://127.0.0.1:"+(endpoint.address() as {port:number}).port+"/v1",apiKey:"fixture-only"});
+  providerModelRepository.replaceForConnection(c.id,[mainId,childId,"unknown-effort-fixture"].map(id=>({providerConnectionId:c.id,remoteModelId:id,modelName:id,rawPayloadJson:JSON.stringify({id,supported_endpoint_types:["openai"]}),isActive:true,syncedAt:new Date().toISOString()})));
+  const bind=(type:"llm"|"agentTask",id:string)=>modelConfigRepository.upsertDefault({type,name:id,providerConnectionId:c.id,remoteModelId:id,params:JSON.stringify({maxTokens:512,contextWindow:128000})});
+  bind("llm",mainId);bind("agentTask",childId);
+  const policy={version:1 as const,autoCompaction:false,maxTurns:8};
+  const messages=[{role:"user" as const,content:"Delegate a read."}];
+  const thread=threadService.createThread({userId:1,title:"Effort fixture",agentExecutionStrength:"low"});
+  const binding=resolveDurableMainModel(true);
+  const preflight=await preflightConfiguredDurableChat({messages});
+  expect(binding.effort.levels).toEqual(["low","high","max"]);
+  expect(binding.childEffort!.levels).toEqual(["high","max"]);
+  expect(preflight.effortModels).toEqual({main:binding.effort,child:binding.childEffort});
+  const nativeEffort={main:resolveModelEffort(binding.effort,"low","max"),child:resolveModelEffort(binding.childEffort!,"low","max")};
+  expect(nativeEffort).toEqual({main:"low",child:"max"});
+  const owner=agentRunStore.create({userId:1,threadId:thread.id,goal:createAgentGoal(messages[0].content),runtimeInput:{messages,workspaceRoot:root,nativeExecution:policy,nativeEffort}});
+  agentRunStore.update(owner.id,{status:"running"});
+  const lease=startAgentRunControlLease(owner.id);
+  try{
+    const handle=await openPreparedDurableMain({runId:owner.id,userId:1,threadId:thread.id,goal:owner.goal,messages,workspaceRoot:root,runControlLeaseId:lease.leaseId},{storageRoot:path.join(root,"effort-wire"),maxTurns:8,autoCompaction:false,child:true,approval:"start"},binding,async()=>({toolExposure:exposure(["read"],["read"])}));
+    try{
+      const result=await handle.wait();
+      expect(result.status).toBe("answered");
+      expect(results(result.entries)[0]).toMatchObject({isError:false,details:{status:"returned"}});
+      expect(received.map(r=>[r.model,r.reasoning_effort])).toEqual([[mainId,"low"],[childId,"max"],[childId,"max"],[mainId,"low"]]);
+      expect(received.every(r=>r.thinking===undefined)).toBe(true);
+      expect(result.accounting.committedResponses).toBe(4);
+      expect((await handle.trajectorySource.harness.inspect(handle.trajectorySource.context)).tasks).toEqual([]);
+    }finally{await handle.close();}
+    bind("llm","unknown-effort-fixture");
+    const unknown=resolveDurableMainModel();
+    expect(unknown.effort).toEqual({levels:[],defaultLevel:"off"});
+    expect(resolveModelEffort(unknown.effort,"max","high")).toBe("off");
+    // Native catalogue cannot authorize an unknown or unrelated model name.
+    expect(unknown.sourceModel.reasoning).toBe(false);
+    expect(unknown.sourceModel.samplingParams).not.toHaveProperty("reasoning_effort");
+  }finally{finishAgentRunControl(owner.id,lease.leaseId);endpoint.closeAllConnections();await new Promise<void>(r=>endpoint.close(()=>r()));}
+},20000);
+
+test("legacy effort columns upgrade atomically without changing messages, approval or execution settings",async()=>{
+  const {agentExecutionSettingsRepository:repo}=await import("@/db/repositories/agent-execution-settings.repository");
+  const {initializeThreadDatabase}=await import("@/db/thread.db");
+  const db=getSqlite();
+  const thread=threadService.createThread({userId:1,title:"Old preference",agentExecutionStrength:"high",toolApprovalThreshold:"medium"});
+  const message=threadService.createMessage(thread.id,1,{role:"user",content:"Preserved",parts:[{type:"text",text:"Preserved"}]});
+  // Recreate the exact pre-C constraints on disposable fixture data.
+  db.exec("ALTER TABLE threads RENAME COLUMN agent_execution_strength TO temporary_strength");
+  db.exec("ALTER TABLE threads ADD COLUMN agent_execution_strength TEXT CHECK (agent_execution_strength IN ('low','medium','high'))");
+  db.exec("UPDATE threads SET agent_execution_strength=temporary_strength");
+  db.exec("ALTER TABLE threads DROP COLUMN temporary_strength");
+  db.exec("CREATE TABLE agent_execution_settings (user_id INTEGER PRIMARY KEY REFERENCES users(id) ON DELETE CASCADE, strength TEXT NOT NULL CHECK(strength IN ('low','medium','high')), approval_threshold TEXT NOT NULL DEFAULT 'off', auto_compaction INTEGER NOT NULL DEFAULT 1,max_turns INTEGER NOT NULL DEFAULT 256)");
+  db.exec("INSERT INTO agent_execution_settings VALUES(1,'low','high',0,43)");
+  initializeThreadDatabase();
+  expect(repo.getSettings(1)).toEqual({strength:"low",autoCompaction:false,maxTurns:43});
+  expect(repo.getApproval(1)).toBe("high");
+  expect(threadService.getThreadById(thread.id,1)).toMatchObject({agentExecutionStrength:"high",toolApprovalThreshold:"medium"});
+  expect(threadService.getMessages(thread.id,1)).toEqual([message]);
+  repo.setSettings(1,{strength:"max"});
+  threadService.updateThread(thread.id,1,{agentExecutionStrength:"xhigh"});
+  initializeThreadDatabase();
+  expect(repo.getSettings(1)).toEqual({strength:"max",autoCompaction:false,maxTurns:43});
+  expect(threadService.getThreadById(thread.id,1)?.agentExecutionStrength).toBe("xhigh");
+  expect(repo.setSettings(1,{strength:null}).strength).toBeNull();
+  expect(db.prepare("PRAGMA foreign_key_check").all()).toEqual([]);
+  expect(db.prepare("PRAGMA table_info(threads)").all().some((c:any)=>c.name==="retired_effort")).toBe(false);
+  expect(db.prepare("PRAGMA table_info(agent_execution_settings)").all().some((c:any)=>c.name==="retired_strength")).toBe(false);
+});
+
+
+test.each([true,false])("joint native Main/Child compaction policy enabled=%s",async enabled=>{
+  const rounds={main:0,child:0},summary={main:0,child:0},peak={main:0,child:0};
+  const responses=(role:"main"|"child")=>Array.from({length:24},()=> (ctx:Parameters<Extract<Responses[number],Function>>[0])=>{
+    const isSummary=ctx.messages.some(m=>m.role==="system"&&typeof m.content==="string"&&m.content.includes("context summarization assistant"));
+    if(isSummary){summary[role]++;return fauxAssistantMessage("Preserve goal and completed reads: "+marker);}
+    peak[role]=Math.max(peak[role],JSON.stringify(ctx.messages).length);
+    const i=rounds[role]++;
+    if(i<5)return fauxAssistantMessage([fauxText(("Synthetic workspace reasoning "+role+" "+i+" ").repeat(1450)),call(role+"-read-"+i,"read",{path:"note.txt"})],{stopReason:"toolUse"});
+    if(role==="main"&&i===5)return turn(call("joint-delegate","delegate_task",task));
+    return fauxAssistantMessage("Final "+role+": "+marker);
+  }) as Responses;
+  const f=await fixture(exposure(["read"],["read"]),responses("main"),responses("child"),"start",undefined,undefined,undefined,false,{version:1,autoCompaction:enabled,maxTurns:8},undefined,64000);
+  try {
+    const r=await f.handle.wait();
+    const h=f.handle.trajectorySource.harness,ctx=f.handle.trajectorySource.context;
+    const accounting=r.accounting;
+    const children=accounting.perConversation.filter(c=>c.conversationId!==f.handle.conversationId);
+    const main=accounting.perConversation.find(c=>c.conversationId===f.handle.conversationId)!;
+    console.log("JOINT_COMPACTION",JSON.stringify({enabled,status:r.status,rounds,summary,peak,mainCompactions:main.compactionEntries,childCompactions:children.map(c=>c.compactionEntries),responses:accounting.committedResponses,usage:r.usage,active:(await h.inspect(ctx)).tasks.length}));
+    expect(r.status).toBe("answered");
+    expect(children).toHaveLength(1);
+    expect(rounds).toEqual({main:7,child:6});
+    expect(main.calls.filter(c=>c.toolId==="read"&&c.executed)).toHaveLength(5);
+    expect(children[0].calls.filter(c=>c.toolId==="read"&&c.executed)).toHaveLength(5);
+    if(enabled){
+      expect(summary.main).toBeGreaterThan(0);expect(summary.child).toBeGreaterThan(0);
+      expect(main.compactionEntries).toBeGreaterThan(0);expect(children[0].compactionEntries).toBeGreaterThan(0);
+    }else{expect(summary).toEqual({main:0,child:0});expect(accounting.compactionEntries).toBe(0);}
+    expect(accounting.committedResponses).toBe(13);
+    expect((await h.inspect(ctx)).tasks).toEqual([]);
+    const summed=accounting.perConversation.reduce((total,c)=>total+Object.values(c.usage.models).reduce((n,m)=>n+m.totalTokens,0),0);
+    expect(Object.values(r.usage.models).reduce((n,m)=>n+m.totalTokens,0)).toBe(summed);
+  }finally{await f.handle.close();finishAgentRunControl(f.owner.id,f.lease.leaseId);}
+},30000);
