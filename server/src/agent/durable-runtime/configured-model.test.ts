@@ -398,7 +398,7 @@ test("Durable provider identity preserves the existing persisted model binding c
     const baseUrl=resolved.baseUrl.replace(/\/+$/,"");
     // Original AGT-079 binding identity, independent of the new helper.
     const binding=createHash("sha256").update(JSON.stringify({role,connection:resolved.providerConnectionId,config:resolved.modelConfigId,provider:resolved.providerCode,protocol:"openai-completions",endpoint:baseUrl,model:resolved.model,contextWindow:8192,maxTokens:512,temperature:0.25})).digest("hex");
-    const {max_tokens:_,...samplingParams}=toOpenAICompatibleChatOptions(resolved.params);
+    const {max_tokens:_,thinking:_oldThinking,reasoning_effort:_oldEffort,...samplingParams}=toOpenAICompatibleChatOptions(resolved.params);
     const expected="mira-"+role+"-"+createInvocationInputHash({binding,samplingParams,baseUrl,input:["text"]});
     expect(role==="llm"?selected.model.provider:selected.childModel?.provider).toBe(expected);
   }

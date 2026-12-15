@@ -27,11 +27,12 @@ export async function smokeDurableFixture({electronApp,page,backendOrigin,worksp
   const concurrentResponses=new Map();
   let nativeCalls=0,realRead=false,delegated=false;
   let finishObservedTool, finishObservedAnswer;
-  const model="durable-local-fixture";
+  const model=strengthMode?"deepseek-v4.1-flash":"durable-local-fixture";
+  const effortRequests=[];
   const site=http.createServer((req,res)=>{
     if(req.url==="/v1/models"){
       res.setHeader("Content-Type","application/json");
-      return res.end(JSON.stringify({object:"list",data:[{id:model,object:"model"}]}));
+      return res.end(JSON.stringify({object:"list",data:[{id:model,object:"model",...(strengthMode?{supported_endpoint_types:["openai"]}:{})}]}));
     }
     if(req.url!=="/v1/chat/completions"){res.writeHead(404);return res.end();}
     let raw="";
@@ -103,7 +104,8 @@ export async function smokeDurableFixture({electronApp,page,backendOrigin,worksp
         const evidence=messages.some(m=>m.role==="tool"&&JSON.stringify(m.content).includes(marker));
         let content="Fixture response",toolCall;
         if(strengthMode){
-          nativeCalls++;content="Hello from the isolated strength fixture.";
+          nativeCalls++;content="Hello from the isolated effort fixture.";
+          if(body.reasoning_effort!==undefined)effortRequests.push(body.reasoning_effort);
         }else if(evidence){
           realRead=true;nativeCalls++;content="Read complete. "+marker+(filesMode?" ["+filename+"](#mira-workspace/"+filename+")":"");
         }else if(childMode&&delegate&&!delegated){
@@ -148,6 +150,13 @@ export async function smokeDurableFixture({electronApp,page,backendOrigin,worksp
     await api("/providers/model-settings/import","PUT",{format:"uichat-mira-model-settings",version:1,exportedAt:new Date().toISOString(),
       connections:[{id:"durable-fixture",templateCode:"openai-compatible-custom",providerCode:null,displayName:"Loopback fixture",baseUrl:origin+"/v1",apiKey:"fixture-only"}],
       assignments:["llm","task","agentTask"].map(type=>({type,name:model,providerConnectionId:"durable-fixture",remoteModelId:model,params:{maxTokens:2048,contextWindow:128000}}))});
+    if(strengthMode){
+      const providers=await api("/providers");
+      const connection=providers.find(p=>p.displayName==="Loopback fixture");
+      assert.ok(connection,"Imported fixture connection missing");
+      await api("/providers/"+encodeURIComponent(connection.id)+"/sync-models","POST");
+      assert.deepEqual((await api("/agent-execution-settings")).effort.levels,["low","high","max"]);
+    }
     const workspace=await api("/chat-workspaces","POST",{name:"Durable workspace "+suffix,rootPath:workspaceRoot});
     const title="D-"+suffix.slice(0,5),otherTitle="O-"+suffix.slice(0,5);
     const thread=await api("/threads","POST",{title,agentEnabled:true,workspaceId:workspace.id});
@@ -433,17 +442,17 @@ export async function smokeDurableFixture({electronApp,page,backendOrigin,worksp
     if(strengthMode){
       await page.reload();
       await page.evaluate(()=>location.hash="/settings/agent");
-      const defaultSelector=page.getByRole("combobox",{name:/^(Default execution strength|默认执行强度)$/});
+      const defaultSelector=page.getByRole("combobox",{name:/^(Default effort|默认努力程度)$/});
       await defaultSelector.waitFor({timeout:30000});
       await defaultSelector.click();
       await page.getByRole("option",{name:/^(High|高)$/}).click();
       await wait(async()=> (await api("/agent-execution-settings")).strength==="high");
       await page.evaluate(()=>location.hash="/chat");
-      const strength=page.getByRole("button",{name:/^(Execution strength|执行强度)$/});
+      const strength=page.getByRole("button",{name:/^(Effort|努力程度)$/});
       await select(title);
       await wait(async()=>/High|高/.test(await strength.textContent()));
       await strength.click();
-      await page.getByRole("menuitem",{name:/^(Execution strength|执行强度) ·/}).click();
+      await page.getByRole("menuitem",{name:/^(Effort|努力程度) ·/}).click();
       await page.getByRole("menuitem",{name:/^(Low|低)$/}).click();
       await wait(async()=> (await detail()).agentExecutionStrength==="low");
       await select(otherTitle);
@@ -451,14 +460,14 @@ export async function smokeDurableFixture({electronApp,page,backendOrigin,worksp
       assert.equal((await api("/threads/"+other.id)).agentExecutionStrength,null);
       await select(title);
       await strength.click();
-      await page.getByRole("menuitem",{name:/^(Execution strength|执行强度) ·/}).click();
+      await page.getByRole("menuitem",{name:/^(Effort|努力程度) ·/}).click();
       await page.getByRole("menuitem",{name:/^(Default|默认) · (High|高)$/}).click();
       await wait(async()=> (await detail()).agentExecutionStrength===null);
       await page.getByRole("button",{name:/新建对话|New conversation|New chat/i}).first().click();
       await wait(async()=>/High|高/.test(await strength.textContent()));
       const before=await api("/threads");
       await strength.click();
-      await page.getByRole("menuitem",{name:/^(Execution strength|执行强度) ·/}).click();
+      await page.getByRole("menuitem",{name:/^(Effort|努力程度) ·/}).click();
       await page.getByRole("menuitem",{name:/^(Low|低)$/}).click();
       await wait(async()=>/Low|低/.test(await strength.textContent()));
       assert.equal((await api("/threads")).length,before.length,"Draft selection created a thread");
@@ -478,16 +487,17 @@ export async function smokeDurableFixture({electronApp,page,backendOrigin,worksp
       const run=await api("/agent/runs/"+created.answer.metadata.agent.runId);
       assert.equal(run.status,"completed");
       const db=new DatabaseSync(databasePath,{readOnly:true});
-      let runBudget;
+      let nativeEffort;
       try {
         const stored=db.prepare("SELECT runtime_input_json FROM agent_runs WHERE id=? AND thread_id=?").get(run.id,created.row.id);
-        runBudget=JSON.parse(stored.runtime_input_json).requestBudget;
+        nativeEffort=JSON.parse(stored.runtime_input_json).nativeEffort;
       }finally{db.close();}
-      assert.deepEqual(runBudget,{version:1,policy:{softRequests:100,reportAt:150,graceRequests:5}});
+      assert.equal(nativeEffort.main,"low");
+      assert.ok(effortRequests.includes("low"),"Native request missing selected effort");
       assert.equal(posts,1);
       const screenshot=path.join(artifactRoot,"g09d-strength-"+suffix+".png");
       await page.screenshot({path:screenshot});
-      console.log(JSON.stringify({pass:true,phase:"agent-strength",global:"high",threadOverride:"low",reset:true,draftFirstSend:true,runBudget,posts,screenshot}));
+      console.log(JSON.stringify({pass:true,phase:"agent-strength",global:"high",threadOverride:"low",reset:true,draftFirstSend:true,nativeEffort,effortRequests,posts,screenshot}));
       return;
     }
     await page.reload();await select(title);

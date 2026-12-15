@@ -1,3 +1,4 @@
+import { EFFORT_SQL_VALUES } from "@/agent/execution-settings";
 import { getSqlite } from "@/db";
 import { applySqliteConnectionPragmas } from "@/db/init-utils";
 import { hasSqliteColumn, hasSqliteTable } from "@/db/sqlite-utils";
@@ -25,7 +26,7 @@ const createThreadTables = () => {
       knowledge_base_id TEXT REFERENCES knowledge_bases(id) ON DELETE CASCADE,
       role_id TEXT REFERENCES roles(id) ON DELETE SET NULL,
       agent_enabled INTEGER NOT NULL DEFAULT 0 CHECK (agent_enabled IN (0, 1)),
-      agent_execution_strength TEXT CHECK (agent_execution_strength IN ('low', 'medium', 'high')),
+      agent_execution_strength TEXT CHECK (agent_execution_strength IN (${EFFORT_SQL_VALUES})),
       tool_approval_threshold TEXT CHECK (tool_approval_threshold IN ('off', 'low', 'medium', 'high')),
       evolving_knowledge_enabled INTEGER NOT NULL DEFAULT 0 CHECK (evolving_knowledge_enabled IN (0, 1)),
       context_summary TEXT,
@@ -624,7 +625,7 @@ const rebuildThreadsTableForWorkspaceSupport = () => {
         knowledge_base_id TEXT REFERENCES knowledge_bases(id) ON DELETE CASCADE,
         role_id TEXT REFERENCES roles(id) ON DELETE SET NULL,
         agent_enabled INTEGER NOT NULL DEFAULT 0 CHECK (agent_enabled IN (0, 1)),
-      agent_execution_strength TEXT CHECK (agent_execution_strength IN ('low', 'medium', 'high')),
+      agent_execution_strength TEXT CHECK (agent_execution_strength IN (${EFFORT_SQL_VALUES})),
       tool_approval_threshold TEXT CHECK (tool_approval_threshold IN ('off', 'low', 'medium', 'high')),
         evolving_knowledge_enabled INTEGER NOT NULL DEFAULT 0 CHECK (evolving_knowledge_enabled IN (0, 1)),
         context_summary TEXT,
@@ -756,9 +757,16 @@ const ensureThreadAgentEnabledColumn = () => {
   }
 
   if (!hasSqliteColumn(sqlite, "threads", "agent_execution_strength")) {
-    sqlite.exec("ALTER TABLE threads ADD COLUMN agent_execution_strength TEXT CHECK (agent_execution_strength IN ('low', 'medium', 'high'))");
+    sqlite.exec(`ALTER TABLE threads ADD COLUMN agent_execution_strength TEXT CHECK (agent_execution_strength IN (${EFFORT_SQL_VALUES}))`);
   }
 
+  const definition=(sqlite.prepare("SELECT sql FROM sqlite_master WHERE type='table' AND name='threads'").get() as {sql:string}).sql;
+  if(!definition.includes("'xhigh'"))sqlite.transaction(()=>{
+    sqlite.exec("ALTER TABLE threads RENAME COLUMN agent_execution_strength TO retired_effort");
+    sqlite.exec(`ALTER TABLE threads ADD COLUMN agent_execution_strength TEXT CHECK (agent_execution_strength IN (${EFFORT_SQL_VALUES}))`);
+    sqlite.exec("UPDATE threads SET agent_execution_strength=retired_effort");
+    sqlite.exec("ALTER TABLE threads DROP COLUMN retired_effort");
+  })();
   if (!hasSqliteColumn(sqlite, "threads", "tool_approval_threshold")) {
     sqlite.exec("ALTER TABLE threads ADD COLUMN tool_approval_threshold TEXT CHECK (tool_approval_threshold IN ('off', 'low', 'medium', 'high'))");
   }

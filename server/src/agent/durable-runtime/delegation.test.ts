@@ -1503,3 +1503,93 @@ test("compacted Main restores original scope and settled answer from raw native 
     expect((await h.trajectorySource.harness.inspect(h.trajectorySource.context)).tasks).toEqual([]);
   }finally{await h.close();finishAgentRunControl(f.owner.id,f.lease.leaseId);}
 },20000);
+
+test("native Main and owned Child use their own supported Effort on the actual OpenAI wire",async()=>{
+  const {default:http}=await import("node:http");
+  const {modelConfigRepository,providerModelRepository}=await import("@/db/repositories");
+  const {providerSettingsService}=await import("@/services/provider-settings.service");
+  const {resolveDurableMainModel,preflightConfiguredDurableChat}=await import("./configured-model");
+  const {resolveModelEffort}=await import("@ui-chat-mira/core/agent-effort");
+  const mainId="deepseek-v4.1-flash",childId="glm-5.2";
+  const received:Array<{model:string;reasoning_effort?:string;thinking?:unknown;messages:unknown[]}>=[],counts=new Map<string,number>();
+  const endpoint=http.createServer((req,res)=>{
+    let raw="";req.on("data",chunk=>raw+=chunk);req.on("end",()=>{
+      const body=JSON.parse(raw);
+      received.push(body);
+      const n=(counts.get(body.model)??0)+1;counts.set(body.model,n);
+      const base={id:"effort-fixture-"+received.length,object:"chat.completion.chunk",created:1,model:body.model};
+      const delta=n===1?{role:"assistant",tool_calls:[{index:0,id:body.model===mainId?"effort-delegate":"effort-read",type:"function",function:body.model===mainId?{name:"delegate_task",arguments:JSON.stringify(task)}:{name:"read",arguments:JSON.stringify({path:"note.txt"})}}]}:{role:"assistant",content:body.model===mainId?"Main verified":marker};
+      res.writeHead(200,{"Content-Type":"text/event-stream"});
+      const chunk=(delta:object,finish_reason:string|null)=>res.write("data: "+JSON.stringify({...base,choices:[{index:0,delta,finish_reason}]})+"\n\n");
+      chunk(delta,null);chunk({},n===1?"tool_calls":"stop");
+      res.write("data: "+JSON.stringify({...base,choices:[],usage:{prompt_tokens:12,completion_tokens:4,total_tokens:16}})+"\n\n");
+      res.end("data: [DONE]\n\n");
+    });
+  });
+  await new Promise<void>(r=>endpoint.listen(0,"127.0.0.1",r));
+  const c=providerSettingsService.createProviderConnection({templateCode:"openai-compatible-custom",displayName:"Effort wire fixture",baseUrl:"http://127.0.0.1:"+(endpoint.address() as {port:number}).port+"/v1",apiKey:"fixture-only"});
+  providerModelRepository.replaceForConnection(c.id,[mainId,childId,"unknown-effort-fixture"].map(id=>({providerConnectionId:c.id,remoteModelId:id,modelName:id,rawPayloadJson:JSON.stringify({id,supported_endpoint_types:["openai"]}),isActive:true,syncedAt:new Date().toISOString()})));
+  const bind=(type:"llm"|"agentTask",id:string)=>modelConfigRepository.upsertDefault({type,name:id,providerConnectionId:c.id,remoteModelId:id,params:JSON.stringify({maxTokens:512,contextWindow:128000})});
+  bind("llm",mainId);bind("agentTask",childId);
+  const policy={version:1 as const,autoCompaction:false,maxTurns:8};
+  const messages=[{role:"user" as const,content:"Delegate a read."}];
+  const thread=threadService.createThread({userId:1,title:"Effort fixture",agentExecutionStrength:"low"});
+  const binding=resolveDurableMainModel(true);
+  const preflight=await preflightConfiguredDurableChat({messages});
+  expect(binding.effort.levels).toEqual(["low","high","max"]);
+  expect(binding.childEffort!.levels).toEqual(["high","max"]);
+  expect(preflight.effortModels).toEqual({main:binding.effort,child:binding.childEffort});
+  const nativeEffort={main:resolveModelEffort(binding.effort,"low","max"),child:resolveModelEffort(binding.childEffort!,"low","max")};
+  expect(nativeEffort).toEqual({main:"low",child:"max"});
+  const owner=agentRunStore.create({userId:1,threadId:thread.id,goal:createAgentGoal(messages[0].content),runtimeInput:{messages,workspaceRoot:root,nativeExecution:policy,nativeEffort}});
+  agentRunStore.update(owner.id,{status:"running"});
+  const lease=startAgentRunControlLease(owner.id);
+  try{
+    const handle=await openPreparedDurableMain({runId:owner.id,userId:1,threadId:thread.id,goal:owner.goal,messages,workspaceRoot:root,runControlLeaseId:lease.leaseId},{storageRoot:path.join(root,"effort-wire"),maxTurns:8,autoCompaction:false,child:true,approval:"start"},binding,async()=>({toolExposure:exposure(["read"],["read"])}));
+    try{
+      const result=await handle.wait();
+      expect(result.status).toBe("answered");
+      expect(results(result.entries)[0]).toMatchObject({isError:false,details:{status:"returned"}});
+      expect(received.map(r=>[r.model,r.reasoning_effort])).toEqual([[mainId,"low"],[childId,"max"],[childId,"max"],[mainId,"low"]]);
+      expect(received.every(r=>r.thinking===undefined)).toBe(true);
+      expect(result.accounting.committedResponses).toBe(4);
+      expect((await handle.trajectorySource.harness.inspect(handle.trajectorySource.context)).tasks).toEqual([]);
+    }finally{await handle.close();}
+    bind("llm","unknown-effort-fixture");
+    const unknown=resolveDurableMainModel();
+    expect(unknown.effort).toEqual({levels:[],defaultLevel:"off"});
+    expect(resolveModelEffort(unknown.effort,"max","high")).toBe("off");
+    // Native catalogue cannot authorize an unknown or unrelated model name.
+    expect(unknown.sourceModel.reasoning).toBe(false);
+    expect(unknown.sourceModel.samplingParams).not.toHaveProperty("reasoning_effort");
+  }finally{finishAgentRunControl(owner.id,lease.leaseId);endpoint.closeAllConnections();await new Promise<void>(r=>endpoint.close(()=>r()));}
+},20000);
+
+test("legacy effort columns upgrade atomically without changing messages, approval or execution settings",async()=>{
+  const {agentExecutionSettingsRepository:repo}=await import("@/db/repositories/agent-execution-settings.repository");
+  const {initializeThreadDatabase}=await import("@/db/thread.db");
+  const db=getSqlite();
+  const thread=threadService.createThread({userId:1,title:"Old preference",agentExecutionStrength:"high",toolApprovalThreshold:"medium"});
+  const message=threadService.createMessage(thread.id,1,{role:"user",content:"Preserved",parts:[{type:"text",text:"Preserved"}]});
+  // Recreate the exact pre-C constraints on disposable fixture data.
+  db.exec("ALTER TABLE threads RENAME COLUMN agent_execution_strength TO temporary_strength");
+  db.exec("ALTER TABLE threads ADD COLUMN agent_execution_strength TEXT CHECK (agent_execution_strength IN ('low','medium','high'))");
+  db.exec("UPDATE threads SET agent_execution_strength=temporary_strength");
+  db.exec("ALTER TABLE threads DROP COLUMN temporary_strength");
+  db.exec("CREATE TABLE agent_execution_settings (user_id INTEGER PRIMARY KEY REFERENCES users(id) ON DELETE CASCADE, strength TEXT NOT NULL CHECK(strength IN ('low','medium','high')), approval_threshold TEXT NOT NULL DEFAULT 'off', auto_compaction INTEGER NOT NULL DEFAULT 1,max_turns INTEGER NOT NULL DEFAULT 256)");
+  db.exec("INSERT INTO agent_execution_settings VALUES(1,'low','high',0,43)");
+  initializeThreadDatabase();
+  expect(repo.getSettings(1)).toEqual({strength:"low",autoCompaction:false,maxTurns:43});
+  expect(repo.getApproval(1)).toBe("high");
+  expect(threadService.getThreadById(thread.id,1)).toMatchObject({agentExecutionStrength:"high",toolApprovalThreshold:"medium"});
+  expect(threadService.getMessages(thread.id,1)).toEqual([message]);
+  repo.setSettings(1,{strength:"max"});
+  threadService.updateThread(thread.id,1,{agentExecutionStrength:"xhigh"});
+  initializeThreadDatabase();
+  expect(repo.getSettings(1)).toEqual({strength:"max",autoCompaction:false,maxTurns:43});
+  expect(threadService.getThreadById(thread.id,1)?.agentExecutionStrength).toBe("xhigh");
+  expect(repo.setSettings(1,{strength:null}).strength).toBeNull();
+  expect(db.prepare("PRAGMA foreign_key_check").all()).toEqual([]);
+  expect(db.prepare("PRAGMA table_info(threads)").all().some((c:any)=>c.name==="retired_effort")).toBe(false);
+  expect(db.prepare("PRAGMA table_info(agent_execution_settings)").all().some((c:any)=>c.name==="retired_strength")).toBe(false);
+});

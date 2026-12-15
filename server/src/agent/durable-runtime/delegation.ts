@@ -1,3 +1,4 @@
+import type { AgentEffort } from "@ui-chat-mira/core/agent-effort";
 import { projectNativeResult } from "./native-images";
 import { captureLocalChujieAuthority } from "@/services/chujie-observation.service";
 import {
@@ -37,6 +38,7 @@ export function createDurableDelegation(input: {
   parent: DurableHostContext;
   registry: ReturnType<typeof createRegistry>;
   model: ModelRef;
+  thinkingLevel?:AgentEffort;
   maxTurns: number | null;
   durableApproval?: boolean;
   catalog?: NativeSkillCatalog;
@@ -113,7 +115,7 @@ export function createDurableDelegation(input: {
     for(const c of snapshots){
       const handle=await harness.conversation(c.id,context);
       const bound=await handle?.agent(context);
-      if(bound?.model?.provider!==input.model.provider||bound.model.modelId!==input.model.modelId)throw Error("Child model binding changed.");
+      if(bound?.model?.provider!==input.model.provider||bound.model.modelId!==input.model.modelId||bound.thinkingLevel!==(input.thinkingLevel??"off"))throw Error("Child model or effort binding changed.");
       await verifySkillReads(input.catalog, c.entries);
       // The native unsafe owner will settle as interrupted and abort its
       // subtree. Deny execution while that ownership is being resolved.
@@ -220,7 +222,7 @@ export function createDurableDelegation(input: {
       const childId = await api.commit(async tx=>{
         const created = await tx.createConversation({ownership:{kind:"task",taskId:api.taskId}});
         await configure(tx,created.id,{
-          model:input.model,extensions:[governance.extension],maxTurns:input.maxTurns,
+          model:input.model,thinkingLevel:input.thinkingLevel??"off",extensions:[governance.extension],maxTurns:input.maxTurns,
           instructions:"Perform only the delegated goal and acceptance criteria using governed tools. Report task-local findings and gaps to Main; do not claim global completion.",
         });
         if(input.durableApproval)await tx.appendEntry(created.id,{kind:SCOPE_KIND,data:scope});

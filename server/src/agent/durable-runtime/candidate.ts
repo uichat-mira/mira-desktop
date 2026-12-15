@@ -1,3 +1,4 @@
+import type { AgentEffort, ModelEffort } from "@ui-chat-mira/core/agent-effort";
 import type { Models } from "pi-ai-durable";
 import { createRegistry, section, type ModelRef } from "@earendil-works/pi-durable";
 import { discoverNativeSkills, verifySkillReads } from "./skill";
@@ -41,7 +42,7 @@ export async function runConfiguredDurableMain(input: DurableHostRequest, option
 export async function openPreparedDurableMain(
   input: DurableHostRequest,
   options: CandidateOptions,
-  binding: { models: Models; model: ModelRef; sourceModel: Binding["sourceModel"]; childModel?: ModelRef },
+  binding: { models: Models; model: ModelRef; sourceModel: Binding["sourceModel"]; childModel?: ModelRef;effort?:ModelEffort;childEffort?:ModelEffort },
   prepare: (state: DurableHostContext) => Promise<Partial<DurableHostContext>>,
 ) {
   const run = agentRunStore.get(input.runId);
@@ -67,6 +68,13 @@ export async function openPreparedDurableMain(
   // owner, not caller-supplied workspace or messages on resume.
   if (options.approval) input = { ...run.runtimeInput, runId: run.id, userId: run.userId, threadId: run.threadId,
     goal: run.goal, runControlLeaseId: input.runControlLeaseId };
+  const effective=(policy:ModelEffort|undefined,requested:AgentEffort|undefined):AgentEffort=>{
+    if(requested!==undefined&&policy&&requested!==policy.defaultLevel&&!policy.levels.includes(requested))
+      throw Error("Original native model effort is no longer supported.");
+    return requested??policy?.defaultLevel??"off";
+  };
+  const mainEffort=effective(binding.effort,run.runtimeInput.nativeEffort?.main);
+  const childEffort=effective(binding.childEffort,run.runtimeInput.nativeEffort?.child);
   const state: DurableHostContext = createDurableHostContext(input);
   state.mainModelHint = binding.sourceModel.id;
   const projected = projectDurableContext(state, binding.sourceModel);
@@ -110,6 +118,7 @@ export async function openPreparedDurableMain(
       ? await conversation.commit(tx => tx.submissionByRequest(conversation.id, input.runId), ctx)
       : undefined;
     if (options.approval === "resume" && !original) throw new DurableNotAdmittedError();
+    if(options.approval==="resume"&&(await conversation.agent(ctx)).thinkingLevel!==mainEffort)throw Error("Native Main effort binding changed.");
     if (options.approval === "start" && signal.aborted) throw new Error("Run cancelled before admission.");
     const entries = await conversation.commit(tx => readNativeEntries(tx, conversation.id), ctx);
     // A terminal native receipt needs no capability or Skill reconstruction
@@ -164,7 +173,7 @@ export async function openPreparedDurableMain(
         state.toolExposure={...view,eligibleTools:eligible,exposedTools:originalOffered.filter(id=>eligible.includes(id)),toolMeta:meta};
       }
       const delegation=options.child&&binding.childModel?createDurableDelegation({
-        parent:state,registry,model:binding.childModel,maxTurns:options.maxTurns,durableApproval:Boolean(options.approval),catalog,
+        parent:state,registry,model:binding.childModel,thinkingLevel:childEffort,maxTurns:options.maxTurns,durableApproval:Boolean(options.approval),catalog,
         parentAllows:id=>activeGovernance?.allowed(id)===true,
         parentVision:binding.sourceModel.input.includes("image"),
         childVision:binding.models.getModel(binding.childModel.provider,binding.childModel.modelId)?.input.includes("image")===true,
@@ -186,6 +195,7 @@ export async function openPreparedDurableMain(
       extensions: [governance.extension],
       instructions: projected.systemPrompt,
       maxTurns: options.maxTurns,
+      thinkingLevel:mainEffort,
     }, ctx);
     if (options.approval) {
       const view = state.toolExposure;

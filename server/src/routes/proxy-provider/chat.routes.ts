@@ -429,7 +429,8 @@ export const registerProxyProviderChatRoutes = async (
             :crypto.randomUUID();
           const started=startDurableChat({threadId,userId:authUser.id,assistantMessageId,parentId,
             goalText:getNormalizedMessageText(latest).trim()||"回答用户当前问题",
-            runtimeInput:{...prepared,requestContextMessages,params:roleLlmParams,
+            effortModels:prepared.effortModels,
+            runtimeInput:{messages:prepared.messages,durableChildEnabled:prepared.durableChildEnabled,requestContextMessages,params:roleLlmParams,
               workspaceRoot,requestedToolGroupIds:request.body.requestedToolGroupIds},
             persistParent:()=>{
               // The append implementation checks tail, duplicate and pending

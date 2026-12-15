@@ -187,7 +187,7 @@ describe("UChatThread", () => {
     setDraftAgentEnabledMock.mockReset();
     setDraftStrengthMock.mockReset();
     setDraftApprovalMock.mockReset();
-    strengthSettingsMock.mockReset().mockResolvedValue({strength:"medium"});
+    strengthSettingsMock.mockReset().mockResolvedValue({strength:"medium",effort:{levels:["low","medium","high"],defaultLevel:"medium"}});
     messageErrorMock.mockReset();
     draftWorkspaceState.value = "workspace-1";
     draftAgentEnabledState.value = true;
@@ -215,14 +215,14 @@ describe("UChatThread", () => {
   test("welcome strength selection only changes draft, and follows actual account default", async () => {
     const user = userEvent.setup();
     await act(async () => {render(<UChatThread />, {wrapper:WorkbenchFixture});});
-    const trigger=screen.getByRole("button",{name:"Execution strength"});
+    const trigger=screen.getByRole("button",{name:"Effort"});
     await waitFor(()=>assert.match(trigger.textContent??"",/Medium/));
     assert.match(trigger.textContent??"",/gpt-test/);
     const send=screen.getByRole("button",{name:i18n.t("chat.thread.actions.send")});
     assert.equal(trigger.parentElement,send.parentElement);
 
     await user.click(trigger);
-    const submenu = await screen.findByRole("menuitem",{name:/^Execution strength ·/});
+    const submenu = await screen.findByRole("menuitem",{name:/^Effort ·/});
     submenu.focus();
     await user.keyboard("{ArrowRight}");
     const high = await screen.findByRole("menuitem",{name:"High"});
@@ -230,14 +230,32 @@ describe("UChatThread", () => {
     await user.keyboard("{Enter}");
     assert.deepEqual(setDraftStrengthMock.mock.calls, [["high"]]);
     assert.equal(updateThreadRuntimeMock.mock.calls.length,0);
-    strengthSettingsMock.mockResolvedValue({strength:"low"});
+    strengthSettingsMock.mockResolvedValue({strength:"low",effort:{levels:["low","medium","high"],defaultLevel:"medium"}});
     await act(async()=>window.dispatchEvent(new Event("mira:agent-execution-settings-updated")));
     await waitFor(()=>assert.match(trigger.textContent??"",/Low/));
+  });
+  test("effort uses only current model levels and disappears when unsupported",async()=>{
+    strengthSettingsMock.mockResolvedValue({strength:"medium",effort:{levels:["low","high","max"],defaultLevel:"low"}});
+    const user=userEvent.setup();
+    await act(async()=>{render(<UChatThread/>,{wrapper:WorkbenchFixture});});
+    const trigger=await screen.findByRole("button",{name:"Effort"});
+    assert.match(trigger.textContent??"",/Low/);
+    await user.click(trigger);
+    const submenu=await screen.findByRole("menuitem",{name:/^Effort ·/});
+    submenu.focus();await user.keyboard("{ArrowRight}");
+    assert.ok(await screen.findByRole("menuitem",{name:"Max"}));
+    assert.equal(screen.queryByRole("menuitem",{name:"Medium"}),null);
+    await user.keyboard("{Escape}");
+    await user.keyboard("{Escape}");
+    strengthSettingsMock.mockResolvedValue({strength:"medium",effort:{levels:[],defaultLevel:"off"}});
+    await act(async()=>window.dispatchEvent(new Event("role-model-config-changed")));
+    await waitFor(()=>assert.equal(screen.queryByRole("button",{name:"Effort"}),null));
+    assert.ok(screen.getByRole("button",{name:i18n.t("settings.navigation.agent")}));
   });
   test("welcome approval selection changes only the welcome draft", async()=>{
     const user=userEvent.setup();
     await act(async()=>{render(<UChatThread/>,{wrapper:WorkbenchFixture});});
-    await user.click(screen.getByRole("button",{name:"Execution strength"}));
+    await user.click(screen.getByRole("button",{name:"Effort"}));
     const submenu=await screen.findByRole("menuitem",{name:"Auto-approval · Off"});
     submenu.focus(); await user.keyboard("{ArrowRight}");
     const high=await screen.findByRole("menuitem",{name:"High risk"});
@@ -252,7 +270,7 @@ describe("UChatThread", () => {
     updateThreadRuntimeMock.mockImplementation(()=>new Promise<void>(resolve=>{finish=resolve;}));
     const user=userEvent.setup();
     await act(async()=>{render(<UChatThread/>,{wrapper:WorkbenchFixture});});
-    await user.click(screen.getByRole("button",{name:"Execution strength"}));
+    await user.click(screen.getByRole("button",{name:"Effort"}));
     const submenu=await screen.findByRole("menuitem",{name:"Auto-approval · Off"});
     submenu.focus(); await user.keyboard("{ArrowRight}");
     const medium=await screen.findByRole("menuitem",{name:"Medium risk"});
@@ -269,10 +287,10 @@ describe("UChatThread", () => {
     updateThreadRuntimeMock.mockImplementation(()=>new Promise<void>(resolve=>{finish=resolve;}));
     const user=userEvent.setup();
     await act(async()=>{render(<UChatThread/>,{wrapper:WorkbenchFixture});});
-    const trigger=screen.getByRole("button",{name:"Execution strength"});
+    const trigger=screen.getByRole("button",{name:"Effort"});
     assert.match(trigger.textContent??"",/Low/);
     await user.click(trigger);
-    const submenu = await screen.findByRole("menuitem",{name:/^Execution strength ·/});
+    const submenu = await screen.findByRole("menuitem",{name:/^Effort ·/});
     submenu.focus();
     await user.keyboard("{ArrowRight}");
     const high = await screen.findByRole("menuitem",{name:"High"});
@@ -292,9 +310,9 @@ describe("UChatThread", () => {
     updateThreadRuntimeMock.mockRejectedValue(Error("Save denied"));
     const user=userEvent.setup();
     await act(async()=>{render(<UChatThread/>,{wrapper:WorkbenchFixture});});
-    const trigger=screen.getByRole("button",{name:"Execution strength"});
+    const trigger=screen.getByRole("button",{name:"Effort"});
     await user.click(trigger);
-    const submenu = await screen.findByRole("menuitem",{name:/^Execution strength ·/});
+    const submenu = await screen.findByRole("menuitem",{name:/^Effort ·/});
     submenu.focus();
     await user.keyboard("{ArrowRight}");
     const high = await screen.findByRole("menuitem",{name:"High"});

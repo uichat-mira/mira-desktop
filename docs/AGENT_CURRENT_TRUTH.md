@@ -60,9 +60,9 @@ Pi Submission 的 `done` 表示生成已结算，不代表回答完整。Main �
 
 未确认副作用不自动重放。可信内部工具可通过现有失败回执声明一个已知目标的精确只读核对调用；原生 ToolResult Entry 只保存获准工具 ID 与参数哈希，Pi 原生 `control.addTools` 披露该观察工具，Main/Child 通过原有 scope、readiness、冻结参数及审批合同核验。未知目标、失联、原生中断/restart-limit、权限撤销或不匹配的调用仍然拒绝。核对期间禁止其他工具调用和委派；观察结果不会自动清除原不确定副作用或授权重试。原始不确定结果保留，任务最终 blocked 时可展示真实核对回答，不能因模型文本或新的观察就宣称原操作成功。当前触界仅对 Main IPC 返回明确 occurrence ID 的 uncertain 结果提供 `chujie_look` page 同目标核对；不跨 Tab、不绕过 Human 控制。没有独立调度器或预算。
 
-### Durable 原生执行设置（AGT-083 A/B 候选）
+### Durable 原生执行设置（AGT-083 A/B/C 候选）
 
-维护者于 2026-12-15 决定退役 G09 自研请求次数额度。当前隔离候选通过现有账号设置保存 autoCompaction（默认 true）和 maxTurns；新 Run 准入冻结 nativeExecution，Main 与其 Child 按同一原生配置执行，恢复读取原快照。没有线程级压缩或轮次配置。maxTurns 是每 Conversation 的工具轮次，不是模型请求、时间、token、金额或全树共享上限；最后一轮工具正常执行，原生 turn_limit 投影为任务未完成，保留已有公开文本和证据。候选 256 仅供实验，默认值待维护者确认，不作为已验收产品值。Pi 负责原生压缩、重试、取消及 usage；原始历史用于 scope、receipt 和答案恢复，模型可见压缩窗口不承担此职责。删除私有预算 Doc、许可代理、临界报告及撤工具逻辑。旧已终结消息的预算状态仅作为历史读合同；无 nativeExecution 的旧 Run 不恢复或取得新任务准入所有权，不改写历史。账号/线程审批和普通直答保持原合同；Effort 模型能力映射属于 C，本切片不发布。现行决策见 [AGT-083](https://github.com/uichat-mira/mira-desktop/issues/568)。
+维护者于 2026-12-15 决定退役 G09 自研请求次数额度。当前隔离候选通过现有账号设置保存 autoCompaction（默认 true）和 maxTurns；新 Run 准入冻结 nativeExecution，Main 与其 Child 按同一原生配置执行，恢复读取原快照。没有线程级压缩或轮次配置。maxTurns 是每 Conversation 的工具轮次，不是模型请求、时间、token、金额或全树共享上限；最后一轮工具正常执行，原生 turn_limit 投影为任务未完成，保留已有公开文本和证据。候选 256 仅供实验，默认值待维护者确认，不作为已验收产品值。Pi 负责原生压缩、重试、取消及 usage；原始历史用于 scope、receipt 和答案恢复，模型可见压缩窗口不承担此职责。删除私有预算 Doc、许可代理、临界报告及撤工具逻辑。旧已终结消息的预算状态仅作为历史读合同；无 nativeExecution 的旧 Run 不恢复或取得新任务准入所有权，不改写历史。账号/线程审批和普通直答保持原合同；C 候选从 Pi 原生模型目录映射 Effort 档位；精确端点匹配使用原生协议配置，通用 OpenAI 网关仅采用已声明协议与精确模型 ID 的共同档位。账号默认未设置时使用模型默认；线程偏好、账号偏好须属于当前角色模型支持的档位方可生效。新 Run 冻结 Main/Child nativeEffort，恢复不重读当前偏好。无可调档位时隐藏 Effort，不影响审批和运行设置。已有偏好原值保留，不再关联旧额度。真实 Pi 与本地 HTTP 模型协议联调通过；真实网关支持情况仍待验证，候选不发布。现行决策见 [AGT-083](https://github.com/uichat-mira/mira-desktop/issues/568)。
 
 ## 4. 现行执行合同
 

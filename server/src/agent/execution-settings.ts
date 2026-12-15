@@ -1,7 +1,8 @@
-export const AGENT_EXECUTION_STRENGTHS = ["low", "medium", "high"] as const;
-export type AgentExecutionStrength = typeof AGENT_EXECUTION_STRENGTHS[number];
-export const DEFAULT_AGENT_EXECUTION_STRENGTH: AgentExecutionStrength = "medium";
-
+import { AGENT_EFFORT_LEVELS, type AgentEffort } from "@ui-chat-mira/core/agent-effort";
+export const AGENT_EXECUTION_STRENGTHS=AGENT_EFFORT_LEVELS;
+export type AgentExecutionStrength=AgentEffort;
+export const DEFAULT_AGENT_EXECUTION_STRENGTH=null;
+export const EFFORT_SQL_VALUES=AGENT_EFFORT_LEVELS.map(level=>"'"+level+"'").join(", ");
 // Candidate default for native boundary validation; final calibration is a product decision.
 export const DEFAULT_MAX_TURNS = 256;
 export type NativeExecutionPolicy = Readonly<{version: 1; autoCompaction: boolean; maxTurns: number}>;

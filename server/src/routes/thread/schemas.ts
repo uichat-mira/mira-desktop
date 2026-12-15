@@ -1,3 +1,4 @@
+import { AGENT_EFFORT_LEVELS } from "@ui-chat-mira/core/agent-effort";
 import {
   MAX_MESSAGE_CONTENT_LENGTH,
   MESSAGE_ROLE_VALUES,
@@ -44,7 +45,7 @@ export const threadSchema = {
       type: ["string", "null"],
       description: "Role bound to this thread.",
     },
-    agentExecutionStrength: { enum: ["low", "medium", "high", null] },
+    agentExecutionStrength: { enum: [...AGENT_EFFORT_LEVELS, null] },
     toolApprovalThreshold: { enum: ["off", "low", "medium", "high", null] },
     agentEnabled: {
       type: ["boolean", "null"],
@@ -211,7 +212,7 @@ const threadMutationBodySchema = {
       type: ["string", "null"],
       description: "Role bound to this thread.",
     },
-    agentExecutionStrength: { enum: ["low", "medium", "high", null] },
+    agentExecutionStrength: { enum: [...AGENT_EFFORT_LEVELS, null] },
     toolApprovalThreshold: { enum: ["off", "low", "medium", "high", null] },
     agentEnabled: {
       type: ["boolean", "null"],

@@ -1702,20 +1702,23 @@ test("G09-D local strength settings and thread override enforce account and remo
 
     const read=await app.inject({method:"GET",url:settings,headers:auth});
     assert.equal(read.statusCode,200,read.body);
-    assert.deepEqual(read.json().data,{strength:"medium",autoCompaction:true,maxTurns:256});
-    assert.deepEqual((await app.inject({method:"GET",url:settings,headers:foreign})).json().data,{strength:"medium",autoCompaction:true,maxTurns:256});
-    for(const strength of ["high",123,true,null,"unlimited"]){
+    assert.deepEqual(read.json().data,{strength:null,autoCompaction:true,maxTurns:256,effort:{levels:[],defaultLevel:"off"}});
+    assert.deepEqual((await app.inject({method:"GET",url:settings,headers:foreign})).json().data,{strength:null,autoCompaction:true,maxTurns:256,effort:{levels:[],defaultLevel:"off"}});
+    for(const strength of ["high",123,true,"unlimited"]){
       const res=await app.inject({method:"PUT",url:settings,headers:auth,payload:{strength}});
-      if(strength==="high"){assert.equal(res.statusCode,200,res.body);assert.deepEqual(res.json().data,{strength:"high",autoCompaction:true,maxTurns:256});}
+      if(strength==="high"){assert.equal(res.statusCode,200,res.body);assert.deepEqual(res.json().data,{strength:"high",autoCompaction:true,maxTurns:256,effort:{levels:[],defaultLevel:"off"}});}
       else assert.equal(res.statusCode,400,res.body);
     }
+    const cleared=await app.inject({method:"PUT",url:settings,headers:auth,payload:{strength:null}});
+    assert.equal(cleared.statusCode,200,cleared.body);assert.equal(cleared.json().data.strength,null);
+    assert.equal((await app.inject({method:"PUT",url:settings,headers:auth,payload:{strength:"high"}})).statusCode,200);
     const changed=await app.inject({method:"PUT",url:settings,headers:auth,payload:{autoCompaction:false,maxTurns:32}});
     assert.equal(changed.statusCode,200,changed.body);
-    assert.deepEqual(changed.json().data,{strength:"high",autoCompaction:false,maxTurns:32});
+    assert.deepEqual(changed.json().data,{strength:"high",autoCompaction:false,maxTurns:32,effort:{levels:[],defaultLevel:"off"}});
     assert.deepEqual((await app.inject({method:"GET",url:settings,headers:auth})).json().data,changed.json().data);
     for(const maxTurns of [0,-1,1.5])assert.equal((await app.inject({method:"PUT",url:settings,headers:auth,payload:{maxTurns}})).statusCode,400);
     assert.deepEqual(db.prepare("SELECT max_requests FROM agent_budget_settings WHERE user_id=?").get(user.id),{max_requests:17});
-    assert.deepEqual((await app.inject({method:"GET",url:settings,headers:foreign})).json().data,{strength:"medium",autoCompaction:true,maxTurns:256});
+    assert.deepEqual((await app.inject({method:"GET",url:settings,headers:foreign})).json().data,{strength:null,autoCompaction:true,maxTurns:256,effort:{levels:[],defaultLevel:"off"}});
     assert.equal((await app.inject({method:"GET",url:settings,headers:paired})).statusCode,403);
     assert.equal((await app.inject({method:"PUT",url:settings,headers:paired,payload:{strength:"low"}})).statusCode,403);
     const create=await app.inject({method:"POST",url:"/threads",headers:auth,payload:{title:"Override",agentExecutionStrength:"low"}});
@@ -1743,7 +1746,7 @@ test("G09-D local strength settings and thread override enforce account and remo
       const remote=await app.inject({method:"POST",url:"/threads",headers,payload:{title:"Inherited"}});
       assert.equal(remote.statusCode,200,remote.body);assert.equal(remote.json().data.agentExecutionStrength,null);
     }
-    assert.deepEqual((await app.inject({method:"GET",url:settings,headers:auth})).json().data,{strength:"high",autoCompaction:false,maxTurns:32});
+    assert.deepEqual((await app.inject({method:"GET",url:settings,headers:auth})).json().data,{strength:"high",autoCompaction:false,maxTurns:32,effort:{levels:[],defaultLevel:"off"}});
   }finally{await app.close();}
 });
 
@@ -1822,6 +1825,7 @@ test("Durable alone admits local, paired and Cloud turns; context, workspace, hi
       assert.equal(stored.status,"completed");
       assert.equal(threadService.getThreadSummaryById(thread.id,user.id)?.title,source==="local"?"实际会话标题":"Host "+source);
       assert.deepEqual(stored.runtimeInput?.nativeExecution,{version:1,autoCompaction:true,maxTurns:256});
+      assert.equal(stored.runtimeInput?.nativeEffort?.main,"off");
       assert.equal(stored.runtimeInput?.workspaceRoot,threadService.getEffectiveAgentWorkspaceRoot(thread.id,user.id));
       assert.ok(stored.runtimeInput?.workspaceRoot);
       if(source==="local")assert.equal(stored.runtimeInput.workspaceRoot,defaultWorkspaceRoot);

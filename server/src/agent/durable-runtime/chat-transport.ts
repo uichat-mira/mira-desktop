@@ -1,3 +1,4 @@
+import { resolveModelEffort, type ModelEffort } from "@ui-chat-mira/core/agent-effort";
 import { Readable } from "node:stream";
 import { randomUUID } from "node:crypto";
 import path from "node:path";
@@ -167,6 +168,7 @@ function nativeOptions(run:AgentRun) {
 export function startDurableChat(input:{
   threadId:string;userId:number;assistantMessageId:string;parentId:string;
   goalText:string;runtimeInput:PublicRunInput;
+  effortModels?:{main:ModelEffort;child?:ModelEffort};
   persistParent?:()=>void;
 },open?:typeof openConfiguredDurableApprovalMain,localBrowserToken?:string){
   assertDurableHostRuntime();
@@ -188,7 +190,14 @@ export function startDurableChat(input:{
     if(!parent||parent.threadId!==input.threadId||parent.role!=="user")throw badRequest("Durable chat requires its original user message");
     const thread=threadRepository.findById(input.threadId,input.userId);
     if(!thread)throw notFound("Thread not found");
-    const runtimeInput:AgentRunRuntimeInput={...input.runtimeInput,durableCandidate:true,nativeExecution:agentExecutionSettingsRepository.getNativeExecution(input.userId)};
+    const account=agentExecutionSettingsRepository.get(input.userId);
+    const preference=thread.agentExecutionStrength;
+    const effort=input.effortModels;
+    const nativeEffort=effort?{
+      main:resolveModelEffort(effort.main,preference,account),
+      ...(effort.child?{child:resolveModelEffort(effort.child,preference,account)}:{})
+    }:undefined;
+    const runtimeInput:AgentRunRuntimeInput={...input.runtimeInput,durableCandidate:true,nativeExecution:agentExecutionSettingsRepository.getNativeExecution(input.userId),...(nativeEffort?{nativeEffort}:{})};
     const created=agentRunRepository.create({threadId:input.threadId,userId:input.userId,assistantMessageId:input.assistantMessageId,
       assistantParentId:input.parentId,goal:createAgentGoal(input.goalText),runtimeInput});
     const run=agentRunRepository.update(created.id,{status:"running"});
