@@ -45,7 +45,7 @@ export function UChatAssistantAvatar({
 // UChatUserBubbleShell wraps user messages with the current house style.
 export function UChatUserBubbleShell({ children }: PropsWithChildren) {
   return (
-    <div className="flex min-w-0 max-w-[min(100%,32rem)] flex-col items-end rounded-chat-bubble bg-surface-secondary px-chat-user-bubble-x py-chat-bubble-y text-chat-message-user text-text-primary transition-colors duration-150 xl:max-w-[min(100%,34rem)]">
+    <div data-uchat-user-bubble="true" className="flex w-full min-w-0 max-w-full flex-col items-end rounded-chat-bubble bg-surface-secondary px-chat-user-bubble-x py-chat-bubble-y text-chat-message-user text-text-primary transition-colors duration-150">
       {children}
     </div>
   );

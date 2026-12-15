@@ -150,7 +150,7 @@ R01 回归证据（2026-12-12，Mac）：真实 Streamdown DOM 新增回归验�
 - 终态以原生 `run_outcome.answerEntryId` 与精确的 `entry:<id>:<block>` 后缀识别最终答案；仅有明确答案且正常完成的过程可自动折叠。多块最终答案全部保留；失败、取消、不确定或缺少可信边界的历史保持可见，不猜测答案。
 - 过程和答案保留原有 keyed seat，收起不重挂载正文；Trajectory 反向定位以原始 activity/text ID 展开对应过程及嵌套活动。不移动审批控件、不改执行与授权。
 - R01 真人反馈发现成行/成段输出。SDK 实际默认 `progress.partialIntervalMs=100`、`persistWithinMs=1000`，旧 Chat 使用 `observeCommits()` 只能收到已落盘发布。改用原生 `observeDoc(LiveDoc)` 获取内存进度；存储提交仍负责工具/Child/Entry/结算顺序与 native seq。新 `live` 帧只承载根会话的临时文字/生成状态，不改已提交事实、不存入历史；同一会话流有序送达，最终 Entry 原子替换临时内容。保留现有安全过滤、owner/stream 隔离、SDK 写盘策略及普通 Remote Host committed-text 合同。无新增依赖或模型调用。
-- 运行中呈现真实的生成、重试等待、模型延迟状态；没有原生状态不伪造，不转发 typed thinking、私有上下文或工具参数。正文不加淡入、逐字动画或人为缓冲；原生节流、模型分块、Markdown 渲染以及现有未完成凭据片段过滤仍可能影响实际可见粒度。
+- 正常生成统一使用三点等待动画（状态文字仅供辅助技术读取），重试等待和模型延迟仍显示真实状态；用户及助手气泡占满现有内容容器可用宽度，保留头像、角色对齐和外层最大宽度；没有原生状态不伪造，不转发 typed thinking、私有上下文或工具参数。正文不加淡入、逐字动画或人为缓冲；原生节流、模型分块、Markdown 渲染以及现有未完成凭据片段过滤仍可能影响实际可见粒度。
 - Mac 回归：服务端真实 Pi + faux provider 81 项通过（含安全片段、临时转提交、断线/恢复、审批及 Trajectory HTTP）；桌面端 51 项通过（含实时状态、历史折叠、原生 ID 双向定位、无重播）；root pnpm check exit 0。HTTP 测试本次用 NO_PROXY/no_proxy=127.0.0.1,localhost 排除本地代理误路由，未改全局配置。日志 .test-artifact/uchat-presentation/r02-live-{server-retry,desktop,check-retry}.log。
 - 缺口：未进行改后真实供应商/现场 Electron 复验；尚无完整的可信耗时展示，R03 过程动效、滚动锚定及线程恢复尚未施工。此轮仅施工与工程验证，不代替维护者验收。
 
