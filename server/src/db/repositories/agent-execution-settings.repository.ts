@@ -1,18 +1,23 @@
 import { isToolApprovalThreshold, type ToolApprovalThreshold } from "@ui-chat-mira/core/tool-risk";
 import { threadRepository } from "./thread.repository";
 import { getSqlite } from "../index";
-import { AGENT_EXECUTION_STRENGTHS, DEFAULT_AGENT_EXECUTION_STRENGTH, type AgentExecutionStrength } from "@/agent/request-budget/host-policy";
+import { AGENT_EXECUTION_STRENGTHS, DEFAULT_AGENT_EXECUTION_STRENGTH, type AgentExecutionStrength, DEFAULT_NATIVE_EXECUTION, DEFAULT_MAX_TURNS, frozenNativeExecution, type NativeExecutionPolicy } from "@/agent/execution-settings";
 
 function ensureTable() {
   const db = getSqlite();
   db.exec(`CREATE TABLE IF NOT EXISTS agent_execution_settings (
     user_id INTEGER PRIMARY KEY REFERENCES users(id) ON DELETE CASCADE,
     strength TEXT NOT NULL CHECK (strength IN ('low', 'medium', 'high')),
-    approval_threshold TEXT NOT NULL DEFAULT 'off' CHECK (approval_threshold IN ('off', 'low', 'medium', 'high'))
+    approval_threshold TEXT NOT NULL DEFAULT 'off' CHECK (approval_threshold IN ('off', 'low', 'medium', 'high')),
+    auto_compaction INTEGER NOT NULL DEFAULT 1 CHECK (auto_compaction IN (0,1)),
+    max_turns INTEGER NOT NULL DEFAULT ${DEFAULT_MAX_TURNS} CHECK (max_turns >= 1)
   )`);
   if (!(db.prepare("PRAGMA table_info(agent_execution_settings)").all() as {name:string}[]).some(column => column.name === "approval_threshold")) {
     db.exec("ALTER TABLE agent_execution_settings ADD COLUMN approval_threshold TEXT NOT NULL DEFAULT 'off' CHECK (approval_threshold IN ('off', 'low', 'medium', 'high'))");
   }
+  const columns=(db.prepare("PRAGMA table_info(agent_execution_settings)").all() as {name:string}[]).map(c=>c.name);
+  if(!columns.includes("auto_compaction"))db.exec("ALTER TABLE agent_execution_settings ADD COLUMN auto_compaction INTEGER NOT NULL DEFAULT 1 CHECK (auto_compaction IN (0,1))");
+  if(!columns.includes("max_turns"))db.exec(`ALTER TABLE agent_execution_settings ADD COLUMN max_turns INTEGER NOT NULL DEFAULT ${DEFAULT_MAX_TURNS} CHECK (max_turns >= 1)`);
   return db;
 }
 
@@ -20,6 +25,23 @@ export const agentExecutionSettingsRepository = {
   get(userId: number): AgentExecutionStrength {
     const row = ensureTable().prepare("SELECT strength FROM agent_execution_settings WHERE user_id = ?").get(userId) as { strength: AgentExecutionStrength } | undefined;
     return row?.strength ?? DEFAULT_AGENT_EXECUTION_STRENGTH;
+  },
+  getNativeExecution(userId:number):NativeExecutionPolicy {
+    const row=ensureTable().prepare("SELECT auto_compaction,max_turns FROM agent_execution_settings WHERE user_id=?").get(userId) as {auto_compaction:number;max_turns:number}|undefined;
+    return row?frozenNativeExecution({version:1,autoCompaction:row.auto_compaction===1,maxTurns:row.max_turns}):{...DEFAULT_NATIVE_EXECUTION};
+  },
+  getSettings(userId:number) {
+    const {autoCompaction,maxTurns}=this.getNativeExecution(userId);
+    return {strength:this.get(userId),autoCompaction,maxTurns};
+  },
+  setSettings(userId:number,patch:Partial<{strength:AgentExecutionStrength;autoCompaction:boolean;maxTurns:number}>) {
+    return ensureTable().transaction(()=>{
+      const next={...this.getSettings(userId),...patch};
+      if(!AGENT_EXECUTION_STRENGTHS.includes(next.strength))throw Error("Invalid Agent effort.");
+      frozenNativeExecution({version:1,autoCompaction:next.autoCompaction,maxTurns:next.maxTurns});
+      ensureTable().prepare("INSERT INTO agent_execution_settings(user_id,strength,auto_compaction,max_turns) VALUES (?,?,?,?) ON CONFLICT(user_id) DO UPDATE SET strength=excluded.strength,auto_compaction=excluded.auto_compaction,max_turns=excluded.max_turns").run(userId,next.strength,next.autoCompaction?1:0,next.maxTurns);
+      return next;
+    })();
   },
   getApproval(userId: number): ToolApprovalThreshold {
     const row = ensureTable().prepare("SELECT approval_threshold FROM agent_execution_settings WHERE user_id = ?").get(userId) as {approval_threshold: unknown} | undefined;

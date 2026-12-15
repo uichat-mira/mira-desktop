@@ -1,4 +1,4 @@
-import { type Harness, type ConversationId, type Cursor, AssistantEntry, ToolResultEntry, UsageDoc } from "@earendil-works/pi-durable";
+import { type Harness, type ConversationId, type Cursor, AssistantEntry, ToolResultEntry, CompactionEntry, UsageDoc } from "@earendil-works/pi-durable";
 import type { Context } from "@earendil-works/chord/context";
 import { readNativeEntries } from "./session";
 
@@ -27,10 +27,10 @@ export async function nativeRunAccounting(harness:Harness,context:Context) {
       effectsUncertain:m.toolName!=="delegate_task"&&e.data.diagnostics.some(d=>d.code==="aborted"||d.code==="interrupted"||d.code==="restart_limit"),
       diagnostics:e.data.diagnostics.map(d=>d.code??"unknown"),
     }]:[]));
-    perConversation.push({conversationId:id,responses,calls,usage:await harness.snapshot(UsageDoc,id,context)??{models:{},tools:{}}});
+    perConversation.push({conversationId:id,responses,calls,compactionEntries:entries.filter(CompactionEntry.is).length,usage:await harness.snapshot(UsageDoc,id,context)??{models:{},tools:{}}});
   }
   const committedResponses=perConversation.reduce((n,c)=>n+c.responses.length,0);
   const unknownResponses=perConversation.reduce((n,c)=>n+c.responses.filter(r=>r.reportedTokens===null||r.stopReason==="aborted"||r.stopReason==="error").length,0);
   return {perConversation,committedResponses,unknownResponses,effectsUncertain:perConversation.some(c=>c.calls.some(x=>x.effectsUncertain)),
-    scope:"native-runtime-only" as const,preparationUsage:"not-in-native-ledger" as const};
+    compactionEntries:perConversation.reduce((n,c)=>n+c.compactionEntries,0),compactionRequestCount:"not-reported-by-native-usage" as const,scope:"native-runtime-only" as const,preparationUsage:"not-in-native-ledger" as const};
 }

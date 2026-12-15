@@ -6,10 +6,13 @@ export function isAgentExecutionStrength(value: unknown): value is AgentExecutio
   return agentExecutionStrengths.some(strength => strength === value);
 }
 export const AGENT_EXECUTION_SETTINGS_UPDATED = "mira:agent-execution-settings-updated";
-export type AgentExecutionSettings = {strength: AgentExecutionStrength};
+export type AgentExecutionSettings = {strength: AgentExecutionStrength;autoCompaction:boolean;maxTurns:number};
 export const getAgentExecutionSettings = () => get<AgentExecutionSettings>("/agent-execution-settings");
 export async function setAgentExecutionSettings(strength: AgentExecutionStrength) {
-  const result = await put<AgentExecutionSettings>("/agent-execution-settings", { strength });
+  return updateAgentExecutionSettings({strength});
+}
+export async function updateAgentExecutionSettings(patch:Partial<AgentExecutionSettings>) {
+  const result = await put<AgentExecutionSettings>("/agent-execution-settings", patch);
   window.dispatchEvent(new Event(AGENT_EXECUTION_SETTINGS_UPDATED));
   return result;
 }

@@ -14,7 +14,7 @@ import { generateFirstTurnTitle, getUserTitleSeed, shouldGenerateTitle } from "@
 import { resolveAppDataStorageRoot } from "@/utils/app-data-storage-root";
 import { agentRunStore } from "../run-store";
 import { startAgentRunControlLease, finishAgentRunControl, cancelAgentRunExecution } from "../run-control";
-import { requestBudgetForStrength, frozenRequestBudget } from "../request-budget/host-policy";
+import { frozenNativeExecution } from "../execution-settings";
 import { agentExecutionSettingsRepository } from "@/db/repositories/agent-execution-settings.repository";
 import { threadRepository } from "@/db/repositories/thread.repository";
 import { createAgentGoal } from "../run-goal";
@@ -161,7 +161,8 @@ const owner=(run:AgentRun,userId:number)=>{
 };
 export function durableChatStorageRoot(){return path.join(resolveAppDataStorageRoot(),"durable-chat-candidate");}
 function nativeOptions(run:AgentRun) {
-  return {storageRoot:durableChatStorageRoot(),maxTurns:null,requestBudget:frozenRequestBudget(run.runtimeInput?.requestBudget),child:run.runtimeInput?.durableChildEnabled !== false,skills:true};
+  const policy=frozenNativeExecution(run.runtimeInput?.nativeExecution);
+  return {storageRoot:durableChatStorageRoot(),maxTurns:policy.maxTurns,autoCompaction:policy.autoCompaction,child:run.runtimeInput?.durableChildEnabled !== false,skills:true};
 }
 export function startDurableChat(input:{
   threadId:string;userId:number;assistantMessageId:string;parentId:string;
@@ -187,8 +188,7 @@ export function startDurableChat(input:{
     if(!parent||parent.threadId!==input.threadId||parent.role!=="user")throw badRequest("Durable chat requires its original user message");
     const thread=threadRepository.findById(input.threadId,input.userId);
     if(!thread)throw notFound("Thread not found");
-    const strength=thread.agentExecutionStrength ?? agentExecutionSettingsRepository.get(input.userId);
-    const runtimeInput:AgentRunRuntimeInput={...input.runtimeInput,durableCandidate:true,requestBudget:requestBudgetForStrength(strength)};
+    const runtimeInput:AgentRunRuntimeInput={...input.runtimeInput,durableCandidate:true,nativeExecution:agentExecutionSettingsRepository.getNativeExecution(input.userId)};
     const created=agentRunRepository.create({threadId:input.threadId,userId:input.userId,assistantMessageId:input.assistantMessageId,
       assistantParentId:input.parentId,goal:createAgentGoal(input.goalText),runtimeInput});
     const run=agentRunRepository.update(created.id,{status:"running"});
@@ -235,7 +235,7 @@ function driveDurableChat(run:AgentRun,phase:"start"|"resume",open?:typeof openC
     admitted();
       const result=await state.handle!.wait();
       projection.assertTerminal();
-      const status=result.status==="answered"?"completed":result.status==="cancelled"?"cancelled":result.status==="blocked"||result.status==="budget_exhausted"?"blocked":"failed";
+      const status=result.status==="answered"?"completed":result.status==="cancelled"?"cancelled":result.status==="blocked"?"blocked":"failed";
       agentRunStore.complete(run.id,{status,...(projection.outcome?.reason?{terminalReason:projection.outcome.reason}:{})});
       projection.finish();
     }catch(error){
@@ -287,8 +287,8 @@ export async function recoverDurableChat(run:AgentRun,userId:number,open?:typeof
   const live=active.get(run.id);
   if(live){await live.ready;return attachDurableChat(agentRunStore.get(run.id)!,userId);}
   if(current.status!=="running")return attachDurableChat(current,userId);
-  try{frozenRequestBudget(current.runtimeInput?.requestBudget);}catch{
-    throw createRouteError({statusCode:409,code:"AGENT_BUDGET_CONTRACT_RETIRED",message:"Original Agent Run has no supported frozen request budget; it cannot be resumed under a new contract."});
+  try{frozenNativeExecution(current.runtimeInput?.nativeExecution);}catch{
+    throw createRouteError({statusCode:409,code:"AGENT_EXECUTION_CONTRACT_RETIRED",message:"Original Agent Run has no supported native execution policy; it cannot be resumed under a new contract."});
   }
   const message=current.assistantMessageId?threadService.getMessageById(current.assistantMessageId,userId):null;
   const meta=message?.metadata?.agent as {runtime?:string;runId?:string}|undefined;

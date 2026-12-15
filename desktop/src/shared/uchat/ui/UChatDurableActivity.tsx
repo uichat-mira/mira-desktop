@@ -179,7 +179,7 @@ export function UChatDurableActivity({ items, owners, focus, action, running = f
 
 export function UChatDurableOutcomeLabel({ item }: { item: RunOutcome }) {
   const { t } = useTranslation();
-  const status=t(labelKey + (item.reason === "output_limit" ? "outcome.output_limit" : "outcome." + item.status));
+  const status=t(labelKey + (item.reason ? "outcome." + item.reason : "outcome." + item.status));
   let duration: string | undefined;
   if (item.elapsedMs !== undefined) {
     if (item.elapsedMs < 1000) duration = t(labelKey + "elapsedUnderSecond");

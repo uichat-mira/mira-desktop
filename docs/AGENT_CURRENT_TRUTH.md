@@ -60,9 +60,9 @@ Pi Submission 的 `done` 表示生成已结算，不代表回答完整。Main �
 
 未确认副作用不自动重放。可信内部工具可通过现有失败回执声明一个已知目标的精确只读核对调用；原生 ToolResult Entry 只保存获准工具 ID 与参数哈希，Pi 原生 `control.addTools` 披露该观察工具，Main/Child 通过原有 scope、readiness、冻结参数及审批合同核验。未知目标、失联、原生中断/restart-limit、权限撤销或不匹配的调用仍然拒绝。核对期间禁止其他工具调用和委派；观察结果不会自动清除原不确定副作用或授权重试。原始不确定结果保留，任务最终 blocked 时可展示真实核对回答，不能因模型文本或新的观察就宣称原操作成功。当前触界仅对 Main IPC 返回明确 occurrence ID 的 uncertain 结果提供 `chujie_look` page 同目标核对；不跨 Tab、不绕过 Human 控制。没有独立调度器或预算。
 
-### Durable 候选任务预算
+### Durable 原生执行设置（AGT-083 A/B 候选）
 
-G09-A/H 已退役全局时间预算与共享硬预算；G09-B/C 已接入独立 Conversation 软预算、临界报告及有限宽限，正式 Agent 入口恢复；G09-D 已实施账号默认与线程覆盖的三档配置，在新 Run 入场事务冻结独立策略。2026-12-11 维护者裁决 G09 功能验收通过并收卡，产品效果与档位校准未知；旧数字配置留存而不换算；G10 返工候选进一步移除旧额度查询与迁移确认、旧执行状态写入、旧 Planner 审批编码及废弃 Context Planner，不改历史数据。旧无新冻结合同的活跃 Run 拒绝恢复，历史结果仍可读。详见 [工具治理唯一真相文档 §0.20–0.34](TOOL_CURRENT_TRUTH.md)。Main/Child 新模型绑定及模型恢复默认均推荐 maxTokens=32768；Child 单次输出可编辑且启动/导入保留自定义值，其他托管采样参数不变。上下文窗口继续由实际模型参数约束，不统一假定所有模型具有相同容量。普通问答不受此限制；新 Agent Run 默认 Durable。设置接口仅本地认证账号可读写，不扩大远程 scope。
+维护者于 2026-12-15 决定退役 G09 自研请求次数额度。当前隔离候选通过现有账号设置保存 autoCompaction（默认 true）和 maxTurns；新 Run 准入冻结 nativeExecution，Main 与其 Child 按同一原生配置执行，恢复读取原快照。没有线程级压缩或轮次配置。maxTurns 是每 Conversation 的工具轮次，不是模型请求、时间、token、金额或全树共享上限；最后一轮工具正常执行，原生 turn_limit 投影为任务未完成，保留已有公开文本和证据。候选 256 仅供实验，默认值待维护者确认，不作为已验收产品值。Pi 负责原生压缩、重试、取消及 usage；原始历史用于 scope、receipt 和答案恢复，模型可见压缩窗口不承担此职责。删除私有预算 Doc、许可代理、临界报告及撤工具逻辑。旧已终结消息的预算状态仅作为历史读合同；无 nativeExecution 的旧 Run 不恢复或取得新任务准入所有权，不改写历史。账号/线程审批和普通直答保持原合同；Effort 模型能力映射属于 C，本切片不发布。现行决策见 [AGT-083](https://github.com/uichat-mira/mira-desktop/issues/568)。
 
 ## 4. 现行执行合同
 

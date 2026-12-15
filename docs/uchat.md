@@ -96,7 +96,7 @@ data
 
 ### Durable 候选事件合同（AGT-085）
 
-候选事件的共享合同位于 `@ui-chat-mira/core/durable-events`。Server 原生投影与 Desktop adapter 使用同一类型和归并器；SSE 候选 envelope 为 `data-durable-public`。AGT-088 使 Pi Durable 成为唯一正式 Host Agent 入口，退役分支已物理移除旧引擎及依赖，未设置 MIRA_AGENT_RUNTIME 或显式 durable 均走原生运行时，旧值 pi_loop/langgraph 与其他非法值在 Agent 准入前拒绝。旧历史 Run 保持只读，不再恢复执行；旧未结算记录不取得新 Run 的准入所有权。Desktop 不再选择执行器，通过 x-mira-agent-runtime 响应头识别 native SSE。配对设备与 Cloud Remote 共用入口，沿用 canonical append、已有 scope 及线程所有权；本地触界授权独立。普通问答保持直达模型。支持当前原生文本与图像边界，不兼容旧知识库；知语 ATLAS 宿主管理和独立 MCP 已有实现；实际 Agent 可达的授权绑定与联合检索仍需验证。设置 → 智能体配置每个新 Run 的共享预算（默认 128 次请求 / 1800 秒，上限 256 次 / 1800 秒），恢复保留准入预算。
+候选事件的共享合同位于 `@ui-chat-mira/core/durable-events`。Server 原生投影与 Desktop adapter 使用同一类型和归并器；SSE 候选 envelope 为 `data-durable-public`。AGT-088 使 Pi Durable 成为唯一正式 Host Agent 入口，退役分支已物理移除旧引擎及依赖，未设置 MIRA_AGENT_RUNTIME 或显式 durable 均走原生运行时，旧值 pi_loop/langgraph 与其他非法值在 Agent 准入前拒绝。旧历史 Run 保持只读，不再恢复执行；旧未结算记录不取得新 Run 的准入所有权。Desktop 不再选择执行器，通过 x-mira-agent-runtime 响应头识别 native SSE。配对设备与 Cloud Remote 共用入口，沿用 canonical append、已有 scope 及线程所有权；本地触界授权独立。普通问答保持直达模型。支持当前原生文本与图像边界，不兼容旧知识库；知语 ATLAS 宿主管理和独立 MCP 已有实现；实际 Agent 可达的授权绑定与联合检索仍需验证。AGT-083 A/B 候选以账号级原生自动压缩、最大执行轮次替代自研请求预算；新 Run 冻结 nativeExecution，恢复不重新读取当前配置。旧未完成 Run 不恢复，历史记录保留。Effort 映射待 C，候选尚未发布。
 
 093.2 正式入口以 Desktop 的 clientRequestId 区分一次发送与主动重新生成，Remote 使用原有 canonical append 的 messageId / expectedTailMessageId。原生 binding 与 public frames 是实际运行的权威；同时投影已提交文本和真实终态 finish 供现有 Remote Host V1 客户端消费，不合成旧 Planner 活动。Mobile PR #476 已合入 dev（ea33a9e）：复用既有 Remote Host adapter 与 canonical history/state polling，approve/reject 提交界面实际展示的 approvalId，显式 recover 校验原 Run binding，恢复确认超时仅断开接收而不取消 Host，禁止重发已接收的 user message。Mobile 直接呈现 durable-activity 持久部件，不复制 Pi 状态机。真实 Android/iOS、Direct/Relay 联调仍由 AGT-094 验证，不能把 Host 路由和客户端测试视为实机通过。
 
@@ -110,7 +110,7 @@ data
 
 维护者裁决：按新项目切换，不迁移旧 Planner 执行现场、待审批任务及 checkpoint，不建双引擎兼容层；保留历史消息读合同与 Git 回滚锚点。旧执行器删除属于 088。新 Agent Run 的正式默认所有权待必要能力验收完成后切换。
 
-Durable 聊天的持久 AgentRun 所有权阻止同线程未结算任务被新请求覆盖。GET `/agent/runs/:runId/events` 仍是只读订阅；本地已认证用户在订阅不可用时可以 POST `/agent/runs/:runId/recover`，重新打开原有原生 Submission。校验原 Run、Thread、账号、assistant message 与 user parent 的身份；原生层复核原请求、模型、预算、能力范围及 driver lock。重新挂接失败不创建新任务、不删除或重写原历史、不伪造终态。候选开发态已接入该恢复入口；尚未切换默认入口。新消息显式保存 lineage。无需为此前无真实用户的旧候选记录增加兼容迁移。
+Durable 聊天的持久 AgentRun 所有权阻止同线程未结算任务被新请求覆盖。GET `/agent/runs/:runId/events` 仍是只读订阅；本地已认证用户在订阅不可用时可以 POST `/agent/runs/:runId/recover`，重新打开原有原生 Submission。校验原 Run、Thread、账号、assistant message 与 user parent 的身份；原生层复核原请求、模型、原生执行配置、能力范围及 driver lock。重新挂接失败不创建新任务、不删除或重写原历史、不伪造终态。候选开发态已接入该恢复入口；尚未切换默认入口。新消息显式保存 lineage。无需为此前无真实用户的旧候选记录增加兼容迁移。
 
 AGT-089：应用 Run 与 assistant 占位绑定通过同一个 SQLite 事务提交；绑定失败则一起回滚，原生驱动尚未启动。开始失败或显式恢复时，在 driver lock 内使用原生 `submissionByRequest` 核实原输入是否准入。仅成功查询证明未准入且应用仍是原始空占位时，以应用层 `durable_not_admitted` 失败或已确认取消结算；不制造原生终态。查询失败、锁竞争、已观察历史矛盾或持久化失败均保留保护。原生已终结且任务树已空闲时直接从持久 Submission、Entry、Task receipts 和预算恢复结算，不重新准备能力、不重复生成。应用结算持久化失败时清除旧内存缓存，保留数据库准入，允许恢复同一 Run。晚到取消不能把已完成的原生结果重标为取消。
 

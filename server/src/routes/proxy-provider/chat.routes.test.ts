@@ -1595,7 +1595,7 @@ test("persisted unsettled native run fences ordinary and candidate POST before h
   threadService.createMessage(thread.id,user.id,{id:"original-user-"+thread.id,role:"user",content:"Original request",parts:[{type:"text",text:"Original request"}]});
   const before=threadService.getMessages(thread.id,user.id);
   const run=agentRunRepository.create({threadId:thread.id,userId:user.id,goal:createAgentGoal("Original request"),
-    runtimeInput:{messages:[{role:"user",content:"Original request"}],workspaceRoot:defaultWorkspaceRoot,durableCandidate:true}});
+    runtimeInput:{messages:[{role:"user",content:"Original request"}],workspaceRoot:defaultWorkspaceRoot,durableCandidate:true,nativeExecution:{version:1,autoCompaction:true,maxTurns:256}}});
   agentRunRepository.update(run.id,{status:"running"});
   const app=await createAuthedApp(user);
   const prior=process.env.MIRA_AGENT_RUNTIME;
@@ -1702,15 +1702,20 @@ test("G09-D local strength settings and thread override enforce account and remo
 
     const read=await app.inject({method:"GET",url:settings,headers:auth});
     assert.equal(read.statusCode,200,read.body);
-    assert.deepEqual(read.json().data,{strength:"medium"});
-    assert.deepEqual((await app.inject({method:"GET",url:settings,headers:foreign})).json().data,{strength:"medium"});
+    assert.deepEqual(read.json().data,{strength:"medium",autoCompaction:true,maxTurns:256});
+    assert.deepEqual((await app.inject({method:"GET",url:settings,headers:foreign})).json().data,{strength:"medium",autoCompaction:true,maxTurns:256});
     for(const strength of ["high",123,true,null,"unlimited"]){
       const res=await app.inject({method:"PUT",url:settings,headers:auth,payload:{strength}});
-      if(strength==="high"){assert.equal(res.statusCode,200,res.body);assert.deepEqual(res.json().data,{strength:"high"});}
+      if(strength==="high"){assert.equal(res.statusCode,200,res.body);assert.deepEqual(res.json().data,{strength:"high",autoCompaction:true,maxTurns:256});}
       else assert.equal(res.statusCode,400,res.body);
     }
+    const changed=await app.inject({method:"PUT",url:settings,headers:auth,payload:{autoCompaction:false,maxTurns:32}});
+    assert.equal(changed.statusCode,200,changed.body);
+    assert.deepEqual(changed.json().data,{strength:"high",autoCompaction:false,maxTurns:32});
+    assert.deepEqual((await app.inject({method:"GET",url:settings,headers:auth})).json().data,changed.json().data);
+    for(const maxTurns of [0,-1,1.5])assert.equal((await app.inject({method:"PUT",url:settings,headers:auth,payload:{maxTurns}})).statusCode,400);
     assert.deepEqual(db.prepare("SELECT max_requests FROM agent_budget_settings WHERE user_id=?").get(user.id),{max_requests:17});
-    assert.deepEqual((await app.inject({method:"GET",url:settings,headers:foreign})).json().data,{strength:"medium"});
+    assert.deepEqual((await app.inject({method:"GET",url:settings,headers:foreign})).json().data,{strength:"medium",autoCompaction:true,maxTurns:256});
     assert.equal((await app.inject({method:"GET",url:settings,headers:paired})).statusCode,403);
     assert.equal((await app.inject({method:"PUT",url:settings,headers:paired,payload:{strength:"low"}})).statusCode,403);
     const create=await app.inject({method:"POST",url:"/threads",headers:auth,payload:{title:"Override",agentExecutionStrength:"low"}});
@@ -1738,7 +1743,7 @@ test("G09-D local strength settings and thread override enforce account and remo
       const remote=await app.inject({method:"POST",url:"/threads",headers,payload:{title:"Inherited"}});
       assert.equal(remote.statusCode,200,remote.body);assert.equal(remote.json().data.agentExecutionStrength,null);
     }
-    assert.deepEqual((await app.inject({method:"GET",url:settings,headers:auth})).json().data,{strength:"high"});
+    assert.deepEqual((await app.inject({method:"GET",url:settings,headers:auth})).json().data,{strength:"high",autoCompaction:false,maxTurns:32});
   }finally{await app.close();}
 });
 
@@ -1816,7 +1821,7 @@ test("Durable alone admits local, paired and Cloud turns; context, workspace, hi
       const stored=agentRunRepository.get(binding.runId)!;
       assert.equal(stored.status,"completed");
       assert.equal(threadService.getThreadSummaryById(thread.id,user.id)?.title,source==="local"?"实际会话标题":"Host "+source);
-      assert.deepEqual(stored.runtimeInput?.requestBudget,{version:1,policy:{softRequests:source==="local"?100:400,reportAt:source==="local"?150:600,graceRequests:5}});
+      assert.deepEqual(stored.runtimeInput?.nativeExecution,{version:1,autoCompaction:true,maxTurns:256});
       assert.equal(stored.runtimeInput?.workspaceRoot,threadService.getEffectiveAgentWorkspaceRoot(thread.id,user.id));
       assert.ok(stored.runtimeInput?.workspaceRoot);
       if(source==="local")assert.equal(stored.runtimeInput.workspaceRoot,defaultWorkspaceRoot);

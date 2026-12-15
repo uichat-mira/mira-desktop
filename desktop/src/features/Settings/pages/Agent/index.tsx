@@ -2,7 +2,9 @@ import { TOOL_APPROVAL_THRESHOLDS, isToolApprovalThreshold, type ToolApprovalThr
 import { getAgentApprovalSettings, setAgentApprovalSettings } from "@/shared/api/agentExecution";
 import { useEffect, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
-import { getAgentExecutionSettings, setAgentExecutionSettings, agentExecutionStrengths, isAgentExecutionStrength, type AgentExecutionStrength } from "@/shared/api/agentExecution";
+import { getAgentExecutionSettings, updateAgentExecutionSettings, agentExecutionStrengths, isAgentExecutionStrength, type AgentExecutionSettings } from "@/shared/api/agentExecution";
+import Switch from "@/shared/ui/Switch";
+import { TextInput } from "@/shared/ui/Input";
 import { Select } from "@/shared/ui/Select";
 import SectionCard, { SectionCardRow } from "@/shared/ui/SectionCard";
 import { Button } from "@/shared/ui/Button";
@@ -49,7 +51,9 @@ function ApprovalSettings() {
 
 export default function AgentSettings() {
   const { t } = useTranslation();
-  const [strength, setStrength] = useState<AgentExecutionStrength | null>(null);
+  const [settings, setSettings] = useState<AgentExecutionSettings | null>(null);
+  const [turns, setTurns] = useState("");
+  const strength=settings?.strength??null;
   const [error, setError] = useState(false);
   const [busy, setBusy] = useState(false);
   const alive = useRef(false);
@@ -58,8 +62,8 @@ export default function AgentSettings() {
     setError(false);
     try {
       const result = await getAgentExecutionSettings();
-      if (!isAgentExecutionStrength(result.strength)) throw Error("Invalid strength response");
-      if (alive.current) setStrength(result.strength);
+      if (!isAgentExecutionStrength(result.strength)||typeof result.autoCompaction!=="boolean"||!Number.isSafeInteger(result.maxTurns)||result.maxTurns<1) throw Error("Invalid Agent settings response");
+      if (alive.current) {setSettings(result);setTurns(String(result.maxTurns));}
     } catch { if (alive.current) setError(true); }
   };
   useEffect(() => {
@@ -67,24 +71,36 @@ export default function AgentSettings() {
     void load();
     return () => { alive.current = false; };
   }, []);
-  const change = async (next: string) => {
-    if (!isAgentExecutionStrength(next) || saving.current || next === strength) return;
+  const change = async (patch: Partial<AgentExecutionSettings>) => {
+    if (!settings || saving.current) return;
     saving.current = true;
     setBusy(true); setError(false);
     try {
-      const result = await setAgentExecutionSettings(next);
-      if (alive.current) setStrength(result.strength);
+      const result = await updateAgentExecutionSettings(patch);
+      if (alive.current) {setSettings(result);setTurns(String(result.maxTurns));}
     } catch { if (alive.current) setError(true); }
     finally { saving.current = false; if (alive.current) setBusy(false); }
   };
+  const parsedTurns=Number(turns);
+  const validTurns=turns.trim()!==""&&Number.isSafeInteger(parsedTurns)&&parsedTurns>=1;
   return <SettingsPageLayout miniTitle={t("settings.navigation.agent")} title={t("settings.navigation.agent")} contentMode="flow" contentClassName="space-y-4 pt-6">
     <SectionCard title={t("settings.agentExecution.defaultStrength")}>
       <SectionCardRow>
         <span className="text-sm font-medium">{t("settings.agentExecution.threadStrength")}</span>
         {strength === null ? <Button size="sm" variant="secondary" onClick={() => void load()} disabled={!error}>{error ? t("settings.agentExecution.retry") : t("common.status.loading")}</Button> :
-          <div className="w-36"><Select compact ariaLabel={t("settings.agentExecution.defaultStrength")} value={strength} options={agentExecutionStrengths.map(value => ({value,label:t("settings.agentExecution."+value)}))} disabled={busy} onChange={value => void change(value)} /></div>}
+          <div className="w-36"><Select compact ariaLabel={t("settings.agentExecution.defaultStrength")} value={strength} options={agentExecutionStrengths.map(value => ({value,label:t("settings.agentExecution."+value)}))} disabled={busy} onChange={value => {if(isAgentExecutionStrength(value)&&value!==strength)void change({strength:value});}} /></div>}
       </SectionCardRow>
       {error && <p role="alert" className="px-4 pb-3 text-xs text-danger">{t("settings.agentExecution.saveFailed")}</p>}
+    </SectionCard>
+    <SectionCard title={t("settings.agentExecution.runtimeTitle")}>
+      <SectionCardRow>
+        <div className="space-y-1"><span className="text-sm font-medium">{t("settings.agentExecution.autoCompaction")}</span><p className="text-xs text-text-secondary">{t("settings.agentExecution.autoCompactionDescription")}</p></div>
+        {settings && <Switch checked={settings.autoCompaction} disabled={busy} ariaLabel={t("settings.agentExecution.autoCompaction")} onChange={()=>void change({autoCompaction:!settings.autoCompaction})}/>}
+      </SectionCardRow>
+      <SectionCardRow>
+        <div className="space-y-1"><span className="text-sm font-medium">{t("settings.agentExecution.maxTurns")}</span><p className="text-xs text-text-secondary">{t("settings.agentExecution.maxTurnsDescription")}</p></div>
+        {settings && <div className="flex items-center gap-2"><div className="w-24"><TextInput compact type="number" min={1} step={1} ariaLabel={t("settings.agentExecution.maxTurns")} disabled={busy} value={turns} onChange={setTurns}/></div><Button size="sm" variant="secondary" disabled={busy||!validTurns||parsedTurns===settings.maxTurns} onClick={()=>void change({maxTurns:parsedTurns})}>{t("settings.agentExecution.save")}</Button></div>}
+      </SectionCardRow>
     </SectionCard>
     <ApprovalSettings />
   </SettingsPageLayout>;

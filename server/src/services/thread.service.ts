@@ -23,7 +23,7 @@ import {
 } from "@/services/chat-file-context.service.js";
 import type { NotificationCanonicalMessage } from "@/services/notification-eligibility.js";
 
-import type { AgentExecutionStrength } from "@/agent/request-budget/host-policy";
+import type { AgentExecutionStrength } from "@/agent/execution-settings";
 
 export interface ThreadResponse {
   id: string;
