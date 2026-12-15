@@ -1,12 +1,11 @@
 import fs from "node:fs/promises";
 import path from "node:path";
-import { validateNativeImages } from "./native-images";
+import { fitNativeImage } from "./native-images";
 import type { ImageContent, TextContent, UserMessage, Message, Model } from "pi-ai-durable";
 import { projectConfiguredContextWindow, messageText, type ConfiguredContextInput } from "../configured-context-window";
 import type { NormalizedChatMessage, NormalizedChatMessagePart } from "@/services/provider-proxy.message-protocol";
 import { getNormalizedMessageText } from "@/services/provider-proxy.message-protocol";
 import { attachmentStorageService, MAX_CHAT_ATTACHMENT_BYTES } from "@/services/attachment-storage.service";
-import { providerAttachmentResolver } from "@/services/provider-proxy.service/attachment-resolver";
 import { trimHistoricalAttachmentsForProvider } from "@/services/provider-proxy.service/chat-adapters";
 
 type ContextModel=Model<"openai-completions">;
@@ -21,19 +20,31 @@ function parseImage(value:string):ImageContent{
   if(!data.length||data.length>maxBytes||data.toString("base64")!==match[2])throw Error("Invalid Durable image encoding.");
   return {type:"image",mimeType:match[1],data:match[2]};
 }
-async function resolveImage(part:ImagePart){
+async function resolveImage(part:ImagePart,model:ContextModel):Promise<NormalizedChatMessagePart[]>{
   let value=part.image;
+  let source:TextContent|undefined;
   if(!value.startsWith("data:")){
     const match=uuidAttachment.exec(value);
     if(!match||(part.fileId&&part.fileId!==match[1]))throw Error("Durable images require an uploaded attachment or inline image; remote URLs are not fetched.");
-    const file=path.join(attachmentStorageService.root,value.slice("/attachments/".length));
+    const fileName=value.slice("/attachments/".length);
+    const file=path.join(attachmentStorageService.root,fileName);
     const stat=await fs.lstat(file);
     if(!stat.isFile()||stat.size>maxBytes)throw Error("Invalid or oversized uploaded image.");
-    value=await providerAttachmentResolver.resolveImage(value);
+    const stored=await attachmentStorageService.read(fileName);
+    value="data:"+stored.contentType+";base64,"+stored.buffer.toString("base64");
+    source={type:"text",text:"Current user image attachment (stored source file): "+JSON.stringify({
+      path:file, fileId:match[1], name:part.filename??fileName, mediaType:stored.contentType,
+    })+"\nUse this exact host file for file/terminal operations; it is the source of the adjacent image."};
   }
   const image=parseImage(value);
-  await validateNativeImages([image]).catch(()=>{throw Error("Durable image data does not match its declared MIME type or image limits.");});
-  return {...part,image:value,mediaType:image.mimeType};
+  const fitted=await fitNativeImage(image,model).catch(error=>{
+    throw Error("Invalid Durable image: "+(error instanceof Error?error.message:String(error)));
+  });
+  const parts:NormalizedChatMessagePart[]=[];
+  if(source)parts.push(source);
+  if(fitted.notes.length)parts.push({type:"text",text:fitted.notes.join(" ")});
+  parts.push({...part,image:"data:"+fitted.image.mimeType+";base64,"+fitted.image.data,mediaType:fitted.image.mimeType});
+  return parts;
 }
 
 /** Resolve only the current user turn under the existing authenticated local
@@ -44,7 +55,7 @@ export async function prepareDurableImageMessages(messages:NormalizedChatMessage
   const latest=messages.at(-1);
   if(!latest||latest.role!=="user"||!latest.parts?.some(p=>p.type==="image"))return messages;
   if(!model.input.includes("image"))throw Error("Configured Main model does not declare image input support.");
-  const parts=await Promise.all(latest.parts.map(p=>p.type==="image"?resolveImage(p):p));
+  const parts=(await Promise.all(latest.parts.map(p=>p.type==="image"?resolveImage(p,model):[p]))).flat();
   return [...messages.slice(0,-1),{...latest,parts}];
 }
 

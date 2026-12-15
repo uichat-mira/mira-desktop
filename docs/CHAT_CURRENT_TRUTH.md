@@ -361,7 +361,7 @@ rewrite current timeline
 - 最大 8 MB；
 - 支持常见图片；
 - 支持文本、Markdown、CSV、JSON、YAML、代码、日志、PDF、DOCX、PPTX、XLSX 等白名单；
-- 保存到本地 attachment storage；
+- 保存到本地 attachment storage；桌面直接上传原始文件，PNG/JPEG/WebP/GIF 按实际编码保存原始字节，原有不支持内联的格式转换仍保留既有兼容范围；
 - 非图片在上传阶段先执行结构化解析验证。
 
 ### 请求注入
@@ -377,7 +377,7 @@ parsed text
 
 历史文件不会每轮自动重新提取全文。
 
-Image part 保持图片输入协议；具体模型能否理解图片由 concrete Provider / model 决定。
+Image part 保持图片输入协议；具体模型能否理解图片由 concrete Provider / model 决定。Durable admission 使用 Pi 1.8.0 官方 `fitImage` 和 `createPiImages` 适配模型输入限制；原文件不因模型缩放被修改，变换说明进入原生模型内容。仅当前已上传附件的真实 Host 路径、ID、实际 MIME 随相邻图像进入冻结 Run 的原生用户输入，公开 Thread 保持原始引用，历史像素不自动重注入。Read 的精确外部路径审批及 Terminal 既有审批继续有效；inline data URL 不编造磁盘路径。
 
 ### 清理缺口
 

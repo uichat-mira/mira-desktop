@@ -215,7 +215,9 @@ export function createDurableDelegation(input: {
             m.role==="toolResult"&&m.toolCallId===ref.nativeCallId&&!m.isError
               ?m.content.filter(b=>b.type==="image") : []);
         }):[];
-        const projected=await projectNativeResult(text+(wantsImages(args)&&!imageBlocks.length?"\nNo eligible actual image evidence was returned; Main has not inspected pixels.":""),imageBlocks,input.parentVision===true,context.abortSignal);
+        const ref=imageBlocks.length?(await api.agent(context)).model:undefined;
+        const imageModel=ref?api.models.getModel(ref.provider,ref.modelId):undefined;
+        const projected=await projectNativeResult(text+(wantsImages(args)&&!imageBlocks.length?"\nNo eligible actual image evidence was returned; Main has not inspected pixels.":""),imageBlocks,input.parentVision===true,context.abortSignal,imageModel);
         const imageMissing=wantsImages(args)&&!imageBlocks.length;
         return {output:projected.output,details:{...details,...(wantsImages(args)?{imageEvidence:projected.imageError||imageMissing?"withheld":"included"}:{})},isError:!returned||projected.imageError||imageMissing};
       }
