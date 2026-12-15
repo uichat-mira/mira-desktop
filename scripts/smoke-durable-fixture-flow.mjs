@@ -154,7 +154,7 @@ export async function smokeDurableFixture({electronApp,page,backendOrigin,worksp
       const providers=await api("/providers");
       const connection=providers.find(p=>p.displayName==="Loopback fixture");
       assert.ok(connection,"Imported fixture connection missing");
-      await api("/providers/"+encodeURIComponent(connection.id)+"/sync-models","POST");
+      await api("/providers/"+encodeURIComponent(connection.id)+"/sync-models","POST",{});
       assert.deepEqual((await api("/agent-execution-settings")).effort.levels,["low","high","max"]);
     }
     const workspace=await api("/chat-workspaces","POST",{name:"Durable workspace "+suffix,rootPath:workspaceRoot});

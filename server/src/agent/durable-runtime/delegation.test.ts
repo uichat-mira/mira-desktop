@@ -1593,3 +1593,39 @@ test("legacy effort columns upgrade atomically without changing messages, approv
   expect(db.prepare("PRAGMA table_info(threads)").all().some((c:any)=>c.name==="retired_effort")).toBe(false);
   expect(db.prepare("PRAGMA table_info(agent_execution_settings)").all().some((c:any)=>c.name==="retired_strength")).toBe(false);
 });
+
+
+test.each([true,false])("joint native Main/Child compaction policy enabled=%s",async enabled=>{
+  const rounds={main:0,child:0},summary={main:0,child:0},peak={main:0,child:0};
+  const responses=(role:"main"|"child")=>Array.from({length:24},()=> (ctx:Parameters<Extract<Responses[number],Function>>[0])=>{
+    const isSummary=ctx.messages.some(m=>m.role==="system"&&typeof m.content==="string"&&m.content.includes("context summarization assistant"));
+    if(isSummary){summary[role]++;return fauxAssistantMessage("Preserve goal and completed reads: "+marker);}
+    peak[role]=Math.max(peak[role],JSON.stringify(ctx.messages).length);
+    const i=rounds[role]++;
+    if(i<5)return fauxAssistantMessage([fauxText(("Synthetic workspace reasoning "+role+" "+i+" ").repeat(1450)),call(role+"-read-"+i,"read",{path:"note.txt"})],{stopReason:"toolUse"});
+    if(role==="main"&&i===5)return turn(call("joint-delegate","delegate_task",task));
+    return fauxAssistantMessage("Final "+role+": "+marker);
+  }) as Responses;
+  const f=await fixture(exposure(["read"],["read"]),responses("main"),responses("child"),"start",undefined,undefined,undefined,false,{version:1,autoCompaction:enabled,maxTurns:8},undefined,64000);
+  try {
+    const r=await f.handle.wait();
+    const h=f.handle.trajectorySource.harness,ctx=f.handle.trajectorySource.context;
+    const accounting=r.accounting;
+    const children=accounting.perConversation.filter(c=>c.conversationId!==f.handle.conversationId);
+    const main=accounting.perConversation.find(c=>c.conversationId===f.handle.conversationId)!;
+    console.log("JOINT_COMPACTION",JSON.stringify({enabled,status:r.status,rounds,summary,peak,mainCompactions:main.compactionEntries,childCompactions:children.map(c=>c.compactionEntries),responses:accounting.committedResponses,usage:r.usage,active:(await h.inspect(ctx)).tasks.length}));
+    expect(r.status).toBe("answered");
+    expect(children).toHaveLength(1);
+    expect(rounds).toEqual({main:7,child:6});
+    expect(main.calls.filter(c=>c.toolId==="read"&&c.executed)).toHaveLength(5);
+    expect(children[0].calls.filter(c=>c.toolId==="read"&&c.executed)).toHaveLength(5);
+    if(enabled){
+      expect(summary.main).toBeGreaterThan(0);expect(summary.child).toBeGreaterThan(0);
+      expect(main.compactionEntries).toBeGreaterThan(0);expect(children[0].compactionEntries).toBeGreaterThan(0);
+    }else{expect(summary).toEqual({main:0,child:0});expect(accounting.compactionEntries).toBe(0);}
+    expect(accounting.committedResponses).toBe(13);
+    expect((await h.inspect(ctx)).tasks).toEqual([]);
+    const summed=accounting.perConversation.reduce((total,c)=>total+Object.values(c.usage.models).reduce((n,m)=>n+m.totalTokens,0),0);
+    expect(Object.values(r.usage.models).reduce((n,m)=>n+m.totalTokens,0)).toBe(summed);
+  }finally{await f.handle.close();finishAgentRunControl(f.owner.id,f.lease.leaseId);}
+},30000);
