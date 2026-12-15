@@ -873,9 +873,10 @@ test("unobserved element refs cannot dispatch page script or native input", asyn
     await host.setControl(lease,"ai");
     const contents=latestView().webContents;
     contents.executeJavaScriptInIsolatedWorld=()=>{assert.fail("Retired DOM implementation must never run");};
-    for (const action of [{kind:"click",ref:ownerA+":1"},{kind:"fill",ref:ownerA+":1",value:"test"},{kind:"scroll",snapshotId:ownerA,x:0,y:100}]) {
+    for (const action of [{kind:"click",ref:ownerA+":1"},{kind:"fill",ref:ownerA+":1",value:"test"}]) {
       assert.deepEqual(await host.interact(lease,action),{outcome:"rejected",reason:"stale_snapshot"});
     }
+    await assert.rejects(host.interact(lease,{kind:"scroll",snapshotId:ownerA,x:0,y:100}),/Invalid browser action/);
   } finally {host.dispose();}
 });
 

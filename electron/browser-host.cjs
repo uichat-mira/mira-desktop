@@ -4,18 +4,22 @@ const { randomUUID: defaultRandomUUID } = require("node:crypto");
 const { observePageSelection, snapshotContents, captureContents, withObservationDeadline } = require("./browser-observe.cjs");
 const {nativeAction,isCurrentNativeElement} = require("./browser-native-action.cjs");
 
-// Wire actions are bounded and refer only to the latest Main-owned snapshot.
+// Fixed native input shapes; the Tab lease, not an AX role, authorizes input.
 const REF = /^[0-9a-f-]{36}:[1-9][0-9]{0,2}$/i;
-const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const exact = (obj, keys) => Object.keys(obj).length === keys.length && keys.every(k => Object.hasOwn(obj,k));
-
+const number = n => typeof n === "number" && Number.isFinite(n);
+const point = (x,y) => [x,y].every(n=>number(n)&&n>=0);
 function validBrowserAction(a) {
   if (!a || typeof a !== "object" || Array.isArray(a)) return false;
   if (a.kind === "navigate") return exact(a,["kind","url"]) && typeof a.url === "string" && a.url.length > 0 && a.url.length <= 16384;
-  if (a.kind === "click") return exact(a,["kind","ref"]) && typeof a.ref === "string" && REF.test(a.ref);
+  if (a.kind === "click" && exact(a,["kind","ref"])) return typeof a.ref === "string" && REF.test(a.ref);
   if (a.kind === "fill") return exact(a,["kind","ref","value"]) && typeof a.ref === "string" && REF.test(a.ref) && typeof a.value === "string" && a.value.length <= 4000;
-  if (a.kind === "scroll") return exact(a,["kind","snapshotId","x","y"]) && typeof a.snapshotId === "string" && UUID.test(a.snapshotId) &&
-    [a.x,a.y].every(n => Number.isInteger(n) && Math.abs(n) <= 2000) && (a.x !== 0 || a.y !== 0);
+  if (a.kind === "click" || a.kind === "move") return exact(a,["kind","x","y"]) && point(a.x,a.y);
+  if (a.kind === "scroll") return exact(a,["kind","x","y","deltaX","deltaY"]) && point(a.x,a.y) && [a.deltaX,a.deltaY].every(n=>number(n)&&Math.abs(n)<=2000) && (a.deltaX!==0 || a.deltaY!==0);
+  if (a.kind === "drag") return exact(a,["kind","x","y","toX","toY"]) && point(a.x,a.y) && point(a.toX,a.toY);
+  if (a.kind === "type") return exact(a,["kind","text"]) && typeof a.text==="string" && a.text.length>0 && a.text.length<=4000;
+  if (a.kind === "press") return exact(a,["kind","key","code","keyCode","modifiers"]) && typeof a.key==="string" && a.key.length>0 && a.key.length<=64 && typeof a.code==="string" && a.code.length>0 && a.code.length<=64 && Number.isInteger(a.keyCode) && a.keyCode>=0 && a.keyCode<=255 && Number.isInteger(a.modifiers) && a.modifiers>=0 && a.modifiers<=15;
+  if (a.kind === "zoom") return exact(a,["kind","factor"]) && number(a.factor) && a.factor>=0.5 && a.factor<=3;
   return false;
 }
 
@@ -746,8 +750,8 @@ function createDesktopBrowserHost({
   // IPC caller times out. Handoff holds the physical input shield meanwhile.
   const interactElement = async (lease,record,action,signal) => {
     const snapshot = record.snapshot;
-    const target = action.kind === "scroll" ? null : snapshot?.refs.get(action.ref);
-    if (!snapshot || (action.kind === "scroll" ? snapshot.id !== action.snapshotId : !target))
+    const target = "ref" in action ? snapshot?.refs.get(action.ref) : undefined;
+    if ("ref" in action && !target)
       return {outcome:"rejected",reason:"stale_snapshot"};
     const contents = record.view.webContents;
     if (!pointerIsolated(record) || record.closeDebugger ||
@@ -773,7 +777,7 @@ function createDesktopBrowserHost({
     const popups=[];
     const pending = nativeAction(record,action,target,assertCurrent,()=>{
       dispatched=true;
-      if(action.kind==="click")record.actionPopups=popups;
+      record.actionPopups=popups;
     },canFinishClick);
     const drain = pending.then(()=>{},()=>{}).finally(()=>{
       record.interacting=false;

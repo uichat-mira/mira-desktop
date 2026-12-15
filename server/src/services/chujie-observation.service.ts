@@ -15,7 +15,16 @@ const nativeTransport = process as unknown as ChujieObservationTransport;
 type Scope = { transport: ChujieObservationTransport; userId: number; threadId: string; profileId: string; token: string; active: boolean; available: boolean };
 const authority = new AsyncLocalStorage<Scope | undefined>();
 type Mode = "tabs" | "page" | "snapshot" | "screenshot";
-export type ChujieAction = {kind:"navigate";url:string} | {kind:"click";ref:string} | {kind:"fill";ref:string;value:string} | {kind:"scroll";snapshotId:string;x:number;y:number};
+export type ChujieAction =
+  | {kind:"navigate";url:string}
+  | {kind:"click";ref:string}
+  | {kind:"click"|"move";x:number;y:number}
+  | {kind:"fill";ref:string;value:string}
+  | {kind:"scroll";x:number;y:number;deltaX:number;deltaY:number}
+  | {kind:"drag";x:number;y:number;toX:number;toY:number}
+  | {kind:"type";text:string}
+  | {kind:"press";key:string;code:string;keyCode:number;modifiers:number}
+  | {kind:"zoom";factor:number};
 const hasTransport = (transport: ChujieObservationTransport) =>
   (transport !== nativeTransport || process.env.UI_CHAT_CLOUD_IPC_CHILD === "1") &&
   transport.connected === true && typeof transport.send === "function";

@@ -78,8 +78,6 @@ async function withNativeSession(record, signal, operation, bounded = true) {
 
 const MAX_SNAPSHOT_CHARS = 24000;
 const PRIVATE_ROLES = new Set(["textbox","searchbox","combobox","spinbutton"]);
-const ACTION_ROLES = new Set(["button","link","checkbox","radio","switch","tab","menuitem",
-  "menuitemcheckbox","menuitemradio","option","treeitem","combobox","textbox","searchbox","spinbutton"]);
 const namedByLabel = node => node.name?.sources?.some(source =>
   !source.superseded && !source.invalid && source.value?.value === node.name?.value &&
   (source.type === "relatedElement" || source.type === "placeholder" ||
@@ -104,8 +102,7 @@ function projectAX(nodes, frame, budget, addElement) {
     const role = String(node.role?.value ?? "");
     const editable = isEditable(node);
     const name = editable && !namedByLabel(node) ? "" : String(node.name?.value ?? "").replace(/\s+/g," ").trim();
-    if (!node.ignored && ACTION_ROLES.has(role) && node.backendDOMNodeId &&
-        !node.properties?.some(p=>p.name==="disabled" && p.value?.value)) {
+    if (!node.ignored && role !== "InlineTextBox" && (name || editable) && node.backendDOMNodeId) {
       addElement(node.backendDOMNodeId,role,compactName(name));
     }
     if (editable) {
@@ -234,12 +231,13 @@ async function captureContents(record, signal) {
     const encoded = Buffer.from(data,"base64");
     const image = require("electron").nativeImage.createFromBuffer(encoded);
     if (image.isEmpty()) throw new Error("Browser screenshot unavailable");
-    const size = image.getSize();
-    const scale = Math.min(1, 1600 / size.width, 1200 / size.height);
-    const bounded = scale < 1 ? image.resize({width:Math.max(1,Math.floor(size.width*scale)),height:Math.max(1,Math.floor(size.height*scale))}) : image;
-    const bytes = scale < 1 ? bounded.toJPEG(75) : encoded;
-    if (bytes.length > MAX_SCREENSHOT_BYTES) throw new Error("Browser screenshot exceeds size limit");
-    return {screenshot:{mimeType:"image/jpeg",data:bytes.toString("base64"),...bounded.getSize(),cropped:false}};
+    const {width,height} = image.getSize();
+    const {cssVisualViewport:v} = await call("Page.getLayoutMetrics");
+    if (encoded.length > MAX_SCREENSHOT_BYTES) throw new Error("Browser screenshot exceeds size limit");
+    const zoom=record.view.webContents.getZoomFactor();
+    return {screenshot:{mimeType:"image/jpeg",data,width,height,cropped:false,
+      cssWidth:record.bounds.width/zoom,cssHeight:record.bounds.height/zoom},
+      viewport:{width:v.clientWidth,height:v.clientHeight,scrollX:v.pageX,scrollY:v.pageY}};
   });
 }
 

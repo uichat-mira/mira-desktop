@@ -212,3 +212,8 @@ Codex Desktop 已安装版本 26.1204.51411，@oai/browser-desktop 0.1.1；其�
 - Mac 原始隐藏登录烟测 2/4 成功；仅补全 CDP buttons 位掩码后 3/6 成功。原生点击在聚焦及滚入视口后等待两次真实 renderer animation-frame 回调，再进行原生命中检查与 press/release；初步对照 8/8 登录 seed/verify 成功。最终候选为前置帧等待加上既有 5 秒上限，不能将有限样本宣称为所有页面或平台的稳定性证明，也不宣称已证实 Chromium 内部根因。未在页面/控制身份改变后强行向新目标补发 release。
 - fill 的 dispatched 只证明原生输入已派发。valueConfirmed 不为 true 时，保留实际回执并报告 recoverable tool error；不重复填入、不披露实际敏感值，不改变通用 uncertain 处理。真实双 Tab Harness fixture 增加 maxlength 负例；Main/IPC 增加导航就绪及人工接管后拒绝用例。保留原所有验收断言。
 - 修复候选与 Mac / Windows 复验状态以 #651 当前提交及其实际日志为准；真实模型多轮网页、视觉理解和实际 Windows 包装不由这组 fixture 证明。
+
+
+### 2026-12-15 AGT-099 · 原生交互能力整改
+
+维护者授权删除非必要限制，不保留旧滚动协议。当前采用同一 Electron WebContentsView 的 debugger/CDP Input；已核对 Electron 官方 Debugger、WebContents 和 Chromium CDP Input。Playwright 1.61.1 公共 connectOverCDP 接收浏览器 CDP endpoint，而 Electron 已有的 per-WebContents debugger 是 in-process API；不为了接库新建远程调试端口或另起浏览器。产品接口见 [IPC 当前合同](ipc-and-preload.md#p52-native-interact)。删除 ACTION_ROLES 白名单、滚动 snapshotId 强依赖、截图二次缩放/重编码。保留语义节点引用和同一 Tab 原生定位；文本节点定位到其真实元素，不以角色决定能否点击。新坐标/键盘/缩放入口是原生能力，不是兼容层。截图源使用既有附件存储，不再要求模型猜路径。保留账号、Thread/lease、原有浏览器审批、人机接管、目标失效、已派发动作的不确定回执；不改通用预算/审批/恢复或其他浏览器。当前原生 file chooser/密码录入仍为人工边界。
