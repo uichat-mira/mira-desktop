@@ -1,3 +1,4 @@
+import { trimEdges } from "@/utils/trim-edges.js";
 import { writeStructuredLog } from "@/logger";
 import { utilityModel } from "@/language-models/utility-model.js";
 import {
@@ -71,9 +72,7 @@ export const createTaskModelCapabilityResolver = (
     const normalized = output.trim().toLowerCase();
     if (!normalized) return undefined;
 
-    const unwrapped = normalized
-      .replace(/^\`+|\`+$/g, "")
-      .trim();
+    const unwrapped = trimEdges(normalized, "`").trim();
     if (unwrapped === "none") return undefined;
 
     const candidateById = new Map(

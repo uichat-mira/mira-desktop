@@ -784,6 +784,8 @@ message.destroy();
 
 ## GroupedSearchSelect
 
+打开后焦点留在搜索框，通过 aria-activedescendant 指向当前选项。选项不逐项占用 Tab 顺序。
+
 用于本地已有目录的紧凑、单选下拉框（例如按接入商选择模型）。基于 Radix Popover，提供固定搜索头、分组滚动列表、当前选中标记及上下键/Enter/Escape 操作。外部通过 `value`、`selectedLabel`、`groups` 与 `onChange` 控制选择；每组选项提供唯一 `value`、`label`、可选 `keywords`，组标题与选项文本均可搜索。组件不负责请求、保存或业务数据解析。普通少量无搜索选项继续使用 Select。
 
 ## SearchSelectModal

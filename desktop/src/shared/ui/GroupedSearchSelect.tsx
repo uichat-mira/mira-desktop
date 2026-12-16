@@ -50,7 +50,6 @@ export default function GroupedSearchSelect({
     </Popover.Trigger>
     <Popover.Portal>
       <Popover.Content align="end" sideOffset={6} collisionPadding={8} aria-label={ariaLabel}
-        onOpenAutoFocus={event => event.preventDefault()}
         onEscapeKeyDown={event => { if (event.isComposing) event.preventDefault(); }}
         className="z-[240] flex min-w-[var(--radix-popover-trigger-width)] flex-col overflow-hidden rounded-ui-surface border border-border bg-surface-elevated shadow-shadow-lg"
         style={{ width: "min(320px, var(--radix-popover-content-available-width))", maxWidth: "var(--radix-popover-content-available-width)", maxHeight: "min(340px, var(--radix-popover-content-available-height))" }}>
@@ -91,7 +90,7 @@ export function GroupedSearchPanel({ ariaLabel, groups, searchPlaceholder, empty
   let index = 0;
   return <>
         <div className="shrink-0 border-b border-border px-2 py-1.5">
-          <input ref={input} type="text" role="combobox" aria-label={searchPlaceholder} aria-autocomplete="list" aria-expanded={true} autoFocus
+          <input ref={input} type="text" role="combobox" aria-label={searchPlaceholder} aria-autocomplete="list" aria-expanded={true}
             aria-controls={listId} aria-activedescendant={active >= 0 ? listId + "-" + active : undefined}
             placeholder={searchPlaceholder} value={query}
             onChange={event => { setQuery(event.target.value); setHighlighted(0); }}
@@ -114,7 +113,7 @@ export function GroupedSearchPanel({ ariaLabel, groups, searchPlaceholder, empty
             {group.options.map(option => {
               const at = index++;
               const checked = option.value === value;
-              return <div key={option.value} id={listId + "-" + at} role="option" aria-selected={checked}
+              return <div key={option.value} id={listId + "-" + at} role="option" tabIndex={-1} aria-selected={checked}
                 ref={at === active ? activeOption : undefined} title={option.label}
                 onMouseMove={() => setHighlighted(at)}
                 onMouseDown={event => event.preventDefault()}

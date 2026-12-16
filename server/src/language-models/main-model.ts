@@ -1,3 +1,4 @@
+import { trimEdges } from "@/utils/trim-edges.js";
 import { createModels, createProvider, getSupportedThinkingLevels, type Model, type Api, type ProviderStreams } from "pi-ai-durable";
 import { getBuiltinModels, getBuiltinProviders } from "pi-ai-durable/providers/all";
 import type { LanguageModelProtocol } from "@ui-chat-mira/core/language-models";
@@ -8,7 +9,7 @@ import { agentLanguageModelBindings, languageModelProviders } from "./repository
 import { nativeLanguageModelApis } from "./pi-runtime";
 
 const catalog = getBuiltinProviders().flatMap(provider => getBuiltinModels(provider)) as Model<Api>[];
-const endpointKey = (url: string) => url.replace(/\/+$/, "");
+const endpointKey = (url: string) => trimEdges(url, "/", true);
 const noEffort: ModelEffort = { levels: [], defaultLevel: "off" };
 const UNKNOWN_OUTPUT_CAP = 8192;
 const MAX_GENERATION_TOKENS = 32768;

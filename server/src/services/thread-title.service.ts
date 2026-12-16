@@ -1,3 +1,4 @@
+import { trimEdges } from "@/utils/trim-edges.js";
 import { threadService } from "@/services/thread.service.js";
 import { utilityModel } from "@/language-models/utility-model.js";
 import { getNormalizedMessageText, type NormalizedChatMessage } from "@/services/provider-proxy.message-protocol.js";
@@ -5,11 +6,7 @@ import { getNormalizedMessageText, type NormalizedChatMessage } from "@/services
 const THINK_TAG_REGEX = /<think\b[^>]*>[\s\S]*?<\/think\s*>/gi;
 
 const cleanGeneratedTitle = (title: string) =>
-  title
-    .replace(THINK_TAG_REGEX, "")
-    .trim()
-    .replace(/^["'""''"]+|["'""''"]+$/g, "")
-    .slice(0, 50);
+  trimEdges(title.replace(THINK_TAG_REGEX, "").trim(), "\"'").slice(0, 50);
 
 const trimTitleFallback = (title: string) => cleanGeneratedTitle(title).slice(0, 20);
 

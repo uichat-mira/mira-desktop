@@ -1,3 +1,4 @@
+import { trimEdges } from "@/utils/trim-edges.js";
 import { z } from "zod";
 import { badRequest, createRouteError } from "@/utils/route-errors.js";
 import { languageModelProviders } from "./repository.js";
@@ -14,7 +15,7 @@ const pageSchema = z.object({
 export async function discoverLanguageModels(userId: number, providerId: string, signal?: AbortSignal): Promise<LanguageModelEntry[]> {
   const connection = languageModelProviders.resolve(userId, providerId);
   const claude = connection.protocol === "anthropic-messages";
-  const base = connection.endpoint.replace(/\/+$/, "");
+  const base = trimEdges(connection.endpoint, "/", true);
   const url = new URL(base + (claude ? "/v1/models" : "/models"));
   const headers: Record<string, string> = claude ? { "anthropic-version": "2023-06-01" } : {};
   if (connection.apiKey) headers[claude ? "x-api-key" : "Authorization"] = claude ? connection.apiKey : "Bearer " + connection.apiKey;

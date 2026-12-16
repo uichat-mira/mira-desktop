@@ -264,7 +264,12 @@ export async function openPreparedDurableMain(
     // that the input was never admitted. Query while the driver lock is held.
     let absent = false;
     if(options.approval==="start"){
-      try{absent=!(await conversation.commit(tx=>tx.submissionByRequest(conversation.id,input.runId),ctx));}
+      try {
+        const submission = await conversation.commit(
+          tx => tx.submissionByRequest(conversation.id, input.runId), ctx,
+        );
+        absent = !submission;
+      }
       catch{/* unknown native state retains the original failure */}
     }
     await close();
