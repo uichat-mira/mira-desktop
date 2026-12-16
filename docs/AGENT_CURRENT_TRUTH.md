@@ -40,7 +40,7 @@ related:
 
 Main/Child 使用 `durable-runtime/host-context.ts` 的显式宿主请求事实，不再构造 LangGraph Annotation、CurrentTaskFrame 或保存 Planner 的下一步、迭代计数、旧 checkpoint。现行工具授权范围与兼容证据投影仍保留；Pi Tasks/Entries 持有实际执行状态。第三轮已经删除单次调用的旧节点适配；见下文。
 
-模型连接、有效参数、身份指纹统一从 `services/configured-pi-model.ts` 获取，不加载旧 Skill Agent 来解析模型。会话窗口沿用 `agent/configured-context-window.ts` 的既有截取规则，直接由 Durable 生成 Pi AI 1.8 历史消息；原生执行不再通过旧 Pi Core 消息类型转换。不改变模型参数默认值、权限/审批合同或原生持久化格式。
+模型连接、有效参数、身份指纹统一从 `language-models/main-model.ts` 获取，当前账户的主模型为唯一配置来源，不加载旧 Skill Agent 来解析模型。会话窗口沿用 `agent/configured-context-window.ts` 的既有截取规则，直接由 Durable 生成 Pi AI 1.8 历史消息；原生执行不再通过旧 Pi Core 消息类型转换。不改变权限/审批合同或原生持久化格式。
 
 ### AGT-088 第三轮：原生工具调用脱离旧节点
 

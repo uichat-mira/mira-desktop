@@ -403,6 +403,7 @@
 - 输入区优先 `surface-primary`
 - 配置页允许更紧凑密度，但不要牺牲可读性
 - 表单优先复用 `shared/ui` 组件，不要在业务页重复写同一套输入框、文本域、按钮或卡片类名
+- 多分组、可搜索的本地单选目录使用 `GroupedSearchSelect`，保持固定搜索栏、分组标题、独立滚动和选中标记；复用当前主题，不硬编码深色皮肤。
 - `Select` 触发器可以按布局收窄，但下拉面板必须允许按选项内容扩展，并受可用视口宽度约束
 - 默认设计应相对紧凑，慎用大圆角、厚阴影和大面积卡片堆叠
 - 普通配置面板、浅底分组、虚线空态优先复用共享 `Card` 变体，不要在页面里重复拼装 `rounded + border + bg + shadow`
@@ -544,3 +545,5 @@ Composer 是 AI 产品的主舞台，默认遵守：
 - `desktop/src/shared/ui/COMPONENTS.md`
 - `desktop/src/shared/ui/ui-design-guidelines-tailwind.md`
 - 若变更影响主题结构或预设含义，同时更新 [colorThemes.ts](/D:/workspace/rag-demo/desktop/src/shared/theme/colorThemes.ts) 附近注释或相关设置文案
+
+- DropdownMenu 子菜单支持 trailingText 展示当前值。可用 panel 嵌入 GroupedSearchPanel 搜索目录，由外层控制菜单关闭。搜索框保留输入和上下键选择，Esc 退出子菜单。

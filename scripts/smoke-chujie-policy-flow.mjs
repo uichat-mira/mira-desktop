@@ -74,8 +74,14 @@ export async function smokeChujiePolicy({electronApp,page,backendOrigin}){
     // Credentials belong only to the isolated smoke instance.
     const token=await page.evaluate(()=>JSON.parse(localStorage.getItem("rag-demo-auth-session")).token);
     const headers={Authorization:"Bearer "+token,"Content-Type":"application/json"};
-    const config=await fetch(backendOrigin+"/providers/model-settings/import",{method:"PUT",headers,body:JSON.stringify({format:"uichat-mira-model-settings",version:1,exportedAt:new Date().toISOString(),connections:[{id:"continuity-fixture",templateCode:"openai-compatible-custom",providerCode:null,displayName:"Local continuity fixture",baseUrl:origin+"/v1",apiKey:"fixture-only"}],assignments:["llm","task","agentTask"].map(type=>({type,name:"Continuity fixture",providerConnectionId:"continuity-fixture",remoteModelId:"continuity-fixture",params:{}}))})});
-    assert.equal(config.status,200,await config.text());
+    const config=await fetch(backendOrigin+"/language-models/providers",{method:"POST",headers,body:JSON.stringify({name:"Local smoke fixture",endpoint:origin+"/v1",protocol:"openai-completions",apiKey:"fixture-only",models:[{id:"continuity-fixture",name:"continuity-fixture"}]})});
+    assert.equal(config.status,200);
+    const provider=(await config.json()).data;
+    for(const role of ["main","utility"]){
+      const bound=await fetch(backendOrigin+"/language-models/bindings/"+role,{method:"PUT",headers,body:JSON.stringify({binding:{providerId:provider.id,modelId:"continuity-fixture"}})});
+      assert.equal(bound.status,200,await bound.text());
+    }
+    await page.evaluate(()=>window.dispatchEvent(new Event("role-model-config-changed")));
     await page.getByRole("button",{name:/新建对话|New conversation|New chat/i}).first().waitFor({timeout:30000});
     await page.getByRole("button",{name:/新建对话|New conversation|New chat/i}).first().click();
     const composer=page.locator("textarea").last();

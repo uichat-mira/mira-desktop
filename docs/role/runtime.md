@@ -101,12 +101,12 @@ Memory slot 当前没有稳定 Thread persistence source，不能写成已完成
 Role system message
 → visible messages
 → role llm params
-→ providerProxyService.generateTextForRole("llm")
+→ mainChat.streamText(userId, messages, params)
 ```
 
 Role Prompt 与 LLM Profile 都进入默认普通 Chat。
 
-Role 不改变实际模型绑定；模型仍由全局 `llm` role 解析。
+Role 不改变实际模型绑定；模型由当前账户明确绑定的主模型解析。
 
 ## RAG Chat
 

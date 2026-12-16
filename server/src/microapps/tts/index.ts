@@ -25,8 +25,7 @@ import {
   type GptSovitsSynthesisRequest,
 } from "./gpt-sovits-gradio.js";
 import { getProviderDefinition } from "@/providers/catalog.js";
-import { llmService } from "@/services/llm.service.js";
-import { resolveProviderForRole } from "@/services/provider-proxy.service/resolution.js";
+import { utilityModel } from "@/language-models/utility-model.js";
 import CONFIG from "@/config/index.js";
 export type {
   GptSovitsCatalog,
@@ -522,6 +521,7 @@ const isCantoneseLanguage = (value: string) => {
 };
 
 const rewriteToCantoneseLocalText = async (
+  userId: number,
   text: string,
   language: string,
   fieldLabel: "参考文本" | "合成文本",
@@ -533,9 +533,7 @@ const rewriteToCantoneseLocalText = async (
 
   let rewritten = "";
   try {
-    rewritten = await llmService.generateText({
-      roleType: "task",
-      messages: [
+    rewritten = await utilityModel.generateText(userId, [
         {
           role: "system",
           content: [
@@ -554,9 +552,9 @@ const rewriteToCantoneseLocalText = async (
             trimmed,
           ].join("\n"),
         },
-      ],
-    });
+      ], {maxTokens:4096,temperature:0});
   } catch (error) {
+    // Existing speech contract: synthesis may use the source text if optional rewriting fails. No alternate LLM.
     return trimmed;
   }
 
@@ -1335,6 +1333,7 @@ export const createTtsService = (options?: { artifactRoot?: string }) => {
     },
 
     async synthesizeGptSovits(
+      userId: number,
       request: GptSovitsSynthesisRequest,
       upload?: { buffer: Buffer; fileName: string; mimeType?: string },
     ) {
@@ -1390,11 +1389,13 @@ export const createTtsService = (options?: { artifactRoot?: string }) => {
         refAudioPath,
       );
       resolvedRequest.promptText = await rewriteToCantoneseLocalText(
+        userId,
         resolvedRequest.promptText,
         resolvedRequest.promptLanguage,
         "参考文本",
       );
       resolvedRequest.text = await rewriteToCantoneseLocalText(
+        userId,
         resolvedRequest.text,
         resolvedRequest.textLanguage,
         "合成文本",

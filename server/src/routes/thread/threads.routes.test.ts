@@ -11,7 +11,7 @@ import { resetDatabaseClients } from "@/db/index.js";
 import { knowledgeBaseRepository, roleRepository, userRepository } from "@/db/repositories";
 import threadRoute from "@/routes/thread/index.js";
 import { getLoggerConfig } from "@/logger";
-import { llmService } from "@/services/llm.service.js";
+import { utilityModel } from "@/language-models/utility-model.js";
 import { sendRouteError } from "@/utils/route-errors.js";
 import { threadService } from "@/services/thread.service.js";
 import { managedMediaCleanupService } from "@/services/managed-media-cleanup.service.js";
@@ -433,7 +433,7 @@ test("POST /threads/:id/messages accepts pure image message parts with empty con
 
 test("POST /threads/:id/context-summary generates and persists thread context summary", async () => {
   const generateSpy = vi
-    .spyOn(llmService, "generateText")
+    .spyOn(utilityModel, "generateText")
     .mockResolvedValue("用户偏好简洁回答；当前正在继续后端改造。");
   const app = Fastify({
     logger: getLoggerConfig(),

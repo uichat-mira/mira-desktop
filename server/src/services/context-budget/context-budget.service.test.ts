@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { contextBudgetService, estimateMessagesTokens } from "./index.js";
-import type { NormalizedChatMessage } from "@/services/provider-proxy.service/index.js";
+import type { NormalizedChatMessage } from "@/services/provider-proxy.message-protocol.js";
 
 const longText = (label: string, count: number) =>
   Array.from({ length: count }, (_, index) => `${label}-${index}`).join(" ");

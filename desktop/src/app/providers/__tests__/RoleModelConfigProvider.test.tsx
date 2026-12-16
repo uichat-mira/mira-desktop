@@ -11,6 +11,9 @@ const authState = vi.hoisted(() => ({
   token: null as string | null,
 }));
 const getRoleModelConfigs = vi.hoisted(() => vi.fn());
+const getAgentLanguageModelBindings=vi.hoisted(()=>vi.fn());
+const listLanguageModelProviders=vi.hoisted(()=>vi.fn());
+vi.mock("@/shared/api/languageModels",()=>({getAgentLanguageModelBindings,listLanguageModelProviders}));
 
 vi.mock("@/app/providers/AuthProvider", () => ({
   useAuth: () => ({
@@ -22,34 +25,15 @@ vi.mock("@/shared/api/modelSettings", () => ({
   getRoleModelConfigs,
 }));
 
-const llmConfig = {
-  id: "config-llm",
-  type: "llm" as const,
-  name: "Default chat",
-  providerCode: "openai",
-  providerConnectionId: "openai-default",
-  providerConnectionDisplayName: "OpenAI",
-  providerTemplateCode: "openai",
-  remoteModelId: "gpt-4o-mini",
-  params: {},
-  isDefault: true,
-  createdAt: "2026-01-01T00:00:00.000Z",
-  updatedAt: "2026-01-01T00:00:00.000Z",
-};
-
 function Probe() {
   const state = useRoleModelConfigs();
   return (
     <div>
       <span data-testid="loaded">{String(state.loaded)}</span>
       <span data-testid="loading">{String(state.loading)}</span>
-      <span data-testid="count">{state.configs.length}</span>
-      <span data-testid="llm">{state.configMap.llm?.remoteModelId ?? "none"}</span>
+      <span data-testid="count">{state.languageProviders.length}</span>
+      <span data-testid="llm">{state.mainModel?.binding.modelId ?? "none"}</span>
       <span data-testid="has-llm">{String(state.hasDefaultLlm)}</span>
-      <span data-testid="has-embedding">{String(state.hasDefaultEmbedding)}</span>
-      <span data-testid="llm-connected">
-        {String(state.modelAccessStatus.llmConnected)}
-      </span>
     </div>
   );
 }
@@ -58,6 +42,8 @@ describe("RoleModelConfigProvider", () => {
   beforeEach(() => {
     authState.token = null;
     getRoleModelConfigs.mockReset();
+    getAgentLanguageModelBindings.mockReset().mockResolvedValue({main:null,utility:null});
+    listLanguageModelProviders.mockReset().mockResolvedValue([{id:"new-provider",name:"New",endpoint:"https://fixture.invalid/v1",protocol:"openai-completions",hasApiKey:true,models:[{id:"new-main",name:"New Main"}]}]);
   });
 
   it("stays disconnected and does not fetch without a session", () => {
@@ -69,13 +55,12 @@ describe("RoleModelConfigProvider", () => {
 
     expect(screen.getByTestId("loaded")).toHaveTextContent("false");
     expect(screen.getByTestId("count")).toHaveTextContent("0");
-    expect(screen.getByTestId("llm-connected")).toHaveTextContent("false");
     expect(getRoleModelConfigs).not.toHaveBeenCalled();
   });
 
-  it("loads role assignments and derives default model access", async () => {
+  it("ignores legacy language assignments and derives access only from new main binding", async () => {
     authState.token = "token";
-    getRoleModelConfigs.mockResolvedValue([llmConfig]);
+    getRoleModelConfigs.mockRejectedValue(new Error("Retired API"));
 
     render(
       <RoleModelConfigProvider>
@@ -87,33 +72,30 @@ describe("RoleModelConfigProvider", () => {
       expect(screen.getByTestId("loaded")).toHaveTextContent("true"),
     );
     expect(screen.getByTestId("loading")).toHaveTextContent("false");
-    expect(screen.getByTestId("llm")).toHaveTextContent("gpt-4o-mini");
-    expect(screen.getByTestId("has-llm")).toHaveTextContent("true");
-    expect(screen.getByTestId("has-embedding")).toHaveTextContent("false");
-    expect(screen.getByTestId("llm-connected")).toHaveTextContent("true");
+    expect(screen.getByTestId("llm")).toHaveTextContent("none");
+    expect(screen.getByTestId("has-llm")).toHaveTextContent("false");
+    expect(getRoleModelConfigs).not.toHaveBeenCalled();
   });
 
   it("refreshes cached assignments after the shared change event", async () => {
     authState.token = "token";
-    getRoleModelConfigs
-      .mockResolvedValueOnce([llmConfig])
-      .mockResolvedValueOnce([
-        { ...llmConfig, remoteModelId: "gpt-5-mini", name: "Updated chat" },
-      ]);
-
+    getRoleModelConfigs.mockResolvedValue([]);
+    getAgentLanguageModelBindings.mockResolvedValueOnce({main:null,utility:null}).mockResolvedValueOnce({main:{providerId:"new-provider",modelId:"new-main"},utility:null});
     render(
       <RoleModelConfigProvider>
         <Probe />
       </RoleModelConfigProvider>,
     );
-    await screen.findByText("gpt-4o-mini");
+    await waitFor(()=>expect(screen.getByTestId("loaded")).toHaveTextContent("true"));
 
     act(() => {
       broadcastRoleModelConfigChanged();
     });
 
-    await screen.findByText("gpt-5-mini");
-    expect(getRoleModelConfigs).toHaveBeenCalledTimes(2);
+    await screen.findByText("new-main");
+    expect(screen.getByTestId("has-llm")).toHaveTextContent("true");
+    expect(getRoleModelConfigs).not.toHaveBeenCalled();
+    expect(getAgentLanguageModelBindings).toHaveBeenCalledTimes(2);
   });
 
   it("requires consumers to be inside the provider", () => {

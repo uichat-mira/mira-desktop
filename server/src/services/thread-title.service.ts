@@ -1,5 +1,5 @@
 import { threadService } from "@/services/thread.service.js";
-import { providerProxyService } from "@/services/provider-proxy.service/index.js";
+import { utilityModel } from "@/language-models/utility-model.js";
 import { getNormalizedMessageText, type NormalizedChatMessage } from "@/services/provider-proxy.message-protocol.js";
 
 const THINK_TAG_REGEX = /<think\b[^>]*>[\s\S]*?<\/think\s*>/gi;
@@ -131,9 +131,7 @@ export function generateFirstTurnTitle(input: {
       try {
         title = await generateThreadTitleFromQuestion({
           question,
-          generateText: messages => providerProxyService.generateTextForRole(
-            "llm", messages, undefined, AbortSignal.timeout(TITLE_REQUEST_TIMEOUT_MS),
-          ),
+          generateText: messages => utilityModel.generateText(userId, messages, { maxTokens: 2048, signal: AbortSignal.timeout(TITLE_REQUEST_TIMEOUT_MS) }),
         });
         if (shouldGenerateTitle(title)) title = getFallbackThreadTitle(question);
       } catch (error) {

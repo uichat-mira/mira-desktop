@@ -50,6 +50,8 @@ export interface HarnessToolExposure {
 
 
 export interface ResolveHarnessToolCandidatesForTurnInput {
+  /** Authenticated owner for optional auxiliary model resolution. */
+  userId?:number;
   query: string;
   modelHint?: string;
   editFacade?: import("../edit-facade.js").WorkspaceEditFacade;

@@ -240,9 +240,7 @@ const chatPending = {
           "No documents are available yet. Upload content in Knowledge Base before enabling this.",
         thinking: "Assistant is thinking...",
         generating: "Generating a reply. You can cancel at any time.",
-        configureLlm: "Please configure a default LLM first...",
-        configureEmbedding:
-          "Please configure a default embedding model before enabling the knowledge base...",
+        configureLlm: "Select a default main model at the bottom right…",
         inputPlaceholder: "Type a question and press Enter...",
       },
       durableActivity: {

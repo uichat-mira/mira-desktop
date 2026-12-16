@@ -27,7 +27,8 @@ export async function smokeDurableFixture({electronApp,page,backendOrigin,worksp
   const concurrentResponses=new Map();
   let nativeCalls=0,realRead=false,delegated=false;
   let finishObservedTool, finishObservedAnswer;
-  const model=strengthMode?"deepseek-v4.1-flash":"durable-local-fixture";
+  const model=strengthMode?"gpt-oss-120b":"durable-local-fixture";
+  const utilityModelId=titleMode?"durable-utility-fixture":model;
   const effortRequests=[];
   const site=http.createServer((req,res)=>{
     if(req.url==="/v1/models"){
@@ -45,10 +46,11 @@ export async function smokeDurableFixture({electronApp,page,backendOrigin,worksp
           const label=wire.match(/TITLE-DSK046-([ABC])/)?.[1];
           if(label&&body.stream){
             const isTitle=wire.includes("生成一个简短的中文标题");
+            assert.equal(body.model,isTitle?utilityModelId:model,"Title and conversation must use their own explicit bindings");
             const requests=isTitle?titleRequests:mainRequests;
             assert.ok(!requests.has(label),"Duplicate "+(isTitle?"title":"main")+" request: "+label);
             if(isTitle)assert.equal(Boolean(tools.length),false);
-            const base={id:"title-fixture-"+label+"-"+isTitle,object:"chat.completion.chunk",created:1,model};
+            const base={id:"title-fixture-"+label+"-"+isTitle,object:"chat.completion.chunk",created:1,model:body.model};
             res.writeHead(200,{"Content-Type":"text/event-stream","Cache-Control":"no-cache"});
             const chunk=(delta,finish_reason=null)=>res.write("data: "+JSON.stringify({...base,choices:[{index:0,delta,finish_reason}]})+"\n\n");
             if(!isTitle)chunk({role:"assistant",content:"Partial-"+label+". "});
@@ -147,16 +149,9 @@ export async function smokeDurableFixture({electronApp,page,backendOrigin,worksp
       assert.ok(response.ok,p+" status "+response.status);
       return (await response.json()).data;
     };
-    await api("/providers/model-settings/import","PUT",{format:"uichat-mira-model-settings",version:1,exportedAt:new Date().toISOString(),
-      connections:[{id:"durable-fixture",templateCode:"openai-compatible-custom",providerCode:null,displayName:"Loopback fixture",baseUrl:origin+"/v1",apiKey:"fixture-only"}],
-      assignments:["llm","task","agentTask"].map(type=>({type,name:model,providerConnectionId:"durable-fixture",remoteModelId:model,params:{maxTokens:2048,contextWindow:128000}}))});
-    if(strengthMode){
-      const providers=await api("/providers");
-      const connection=providers.find(p=>p.displayName==="Loopback fixture");
-      assert.ok(connection,"Imported fixture connection missing");
-      await api("/providers/"+encodeURIComponent(connection.id)+"/sync-models","POST",{});
-      assert.deepEqual((await api("/agent-execution-settings")).effort.levels,["low","high","max"]);
-    }
+    const provider=await api("/language-models/providers","POST",{name:"Loopback fixture",endpoint:origin+"/v1",protocol:"openai-completions",apiKey:"fixture-only",models:[...new Set([model,utilityModelId])].map(id=>({id,name:id}))});
+    for(const role of ["main","utility"])await api("/language-models/bindings/"+role,"PUT",{binding:{providerId:provider.id,modelId:role==="main"?model:utilityModelId}});
+    if(strengthMode)assert.deepEqual((await api("/agent-execution-settings")).effort.levels,["low","medium","high"]);
     const workspace=await api("/chat-workspaces","POST",{name:"Durable workspace "+suffix,rootPath:workspaceRoot});
     const title="D-"+suffix.slice(0,5),otherTitle="O-"+suffix.slice(0,5);
     const thread=await api("/threads","POST",{title,agentEnabled:true,workspaceId:workspace.id});

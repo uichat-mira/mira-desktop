@@ -1,3 +1,6 @@
+import { utilityModel } from "@/language-models/utility-model.js";
+import { createAssistantTextStream } from "@/services/chat-stream-events.js";
+import { mainChat } from "@/language-models/main-chat.js";
 import { createHash } from "node:crypto";
 import type { FastifyInstance, FastifyReply } from "fastify";
 import { PUBLIC_API_ROUTES } from "@/config/public-api.js";
@@ -10,10 +13,6 @@ import {
 import { threadRequestContextNode } from "@/services/shared-nodes/thread-request-context.node.js";
 import type { RequestContextExecutionNode } from "@/services/shared-nodes/thread-request-context.types.js";
 import { assistantExecutionNodeChunk } from "@/services/chat-stream-events.js";
-import {
-  type ProxyProviderParam,
-  providerProxyService,
-} from "@/services/provider-proxy.service/index.js";
 import {
   normalizeProxyChatMessages,
   getNormalizedMessageText,
@@ -245,8 +244,7 @@ const sendPersistedDefaultChatStream = ({
 
   prepareEventStreamReply(reply);
   return reply.send(
-    providerProxyService.createPersistedChatStream({
-      requestedProvider: "default",
+    mainChat.createPersistedChatStream({
       threadId,
       userId: authUserId,
       userMessageId: latestUserMessageId,
@@ -302,7 +300,8 @@ export const registerProxyProviderChatRoutes = async (
 
       prepareEventStreamReply(reply);
 
-      return reply.send(providerProxyService.streamTaskChat(messages));
+      if(!request.authUser)throw badRequest("Authenticated model owner is required");
+      return reply.send(createAssistantTextStream(()=>utilityModel.streamText(request.authUser!.id,messages,{maxTokens:4096}),{includeStartStep:true}));
     }),
   );
 
@@ -410,10 +409,10 @@ export const registerProxyProviderChatRoutes = async (
           const { preflightConfiguredDurableChat } = await import("@/agent/durable-runtime/configured-model");
           let prepared:Awaited<ReturnType<typeof preflightConfiguredDurableChat>>;
           try {
-            prepared=await preflightConfiguredDurableChat({messages,requestContextMessages,params:roleLlmParams});
+            prepared=await preflightConfiguredDurableChat({userId:authUser.id,messages,requestContextMessages,params:roleLlmParams});
           } catch (error) {
-            const detail=error instanceof Error&&/^(Configured Main model does not declare image input support|Durable images require|Invalid (?:or oversized )?Durable image|Durable document attachments)/.test(error.message)?": "+error.message:"";
-            throw badRequest("The configured model roles or conversation context are not supported by the Durable candidate"+detail);
+            const detail=error instanceof Error&&/^(Main model is not configured|The configured Pi AI protocol requires an API key|Configured Main model does not declare image input support|Durable images require|Invalid (?:or oversized )?Durable image|Durable document attachments)/.test(error.message)?": "+error.message:"";
+            throw badRequest("The configured main model or conversation context are not supported by the Durable candidate"+detail);
           }
           // The lazy module load yields. Recheck ownership immediately before
           // the synchronous persistence/admission boundary.
@@ -430,7 +429,7 @@ export const registerProxyProviderChatRoutes = async (
           const started=startDurableChat({threadId,userId:authUser.id,assistantMessageId,parentId,
             goalText:getNormalizedMessageText(latest).trim()||"回答用户当前问题",
             effortModels:prepared.effortModels,
-            runtimeInput:{messages:prepared.messages,durableChildEnabled:prepared.durableChildEnabled,requestContextMessages,params:roleLlmParams,
+            runtimeInput:{messages:prepared.messages,durableChildEnabled:prepared.durableChildEnabled,nativeModelProvider:prepared.nativeModelProvider,requestContextMessages,params:roleLlmParams,
               workspaceRoot,requestedToolGroupIds:request.body.requestedToolGroupIds},
             persistParent:()=>{
               // The append implementation checks tail, duplicate and pending
@@ -474,12 +473,11 @@ export const registerProxyProviderChatRoutes = async (
       }
 
       prepareEventStreamReply(reply);
-      return reply.send(
-        providerProxyService.streamChat(
-          request.params.provider as ProxyProviderParam,
-          messages,
-        ),
-      );
+      if(request.params.provider==="default"){
+        if(!request.authUser)throw badRequest("Authenticated model owner is required");
+        return reply.send(mainChat.createStream(request.authUser.id,messages));
+      }
+      throw badRequest("Explicit legacy chat providers are retired; configure the main language model");
     }),
   );
 };

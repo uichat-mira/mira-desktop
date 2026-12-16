@@ -1,7 +1,7 @@
 import { nowIso } from "@/utils/time.js";
 import type { MessageResponse } from "@/services/thread.service.js";
 import { ConversationTrimmer } from "@/services/conversation-trimmer.js";
-import { llmSharedNode } from "./llm.node.js";
+import { utilityModel } from "@/language-models/utility-model.js";
 
 export interface ThreadContextSummaryResult {
   contextSummary: string;
@@ -70,7 +70,7 @@ export const threadContextSummaryNode = {
     };
   },
 
-  async generate(messages: MessageResponse[]): Promise<ThreadContextSummaryResult> {
+  async generate(userId: number, messages: MessageResponse[]): Promise<ThreadContextSummaryResult> {
     const visibleMessages = messages.filter(
       (message) => message.role === "user" || message.role === "assistant",
     );
@@ -84,11 +84,7 @@ export const threadContextSummaryNode = {
 
     const transcript = buildTranscript(visibleMessages);
     const contextSummary = (
-      await llmSharedNode.generateText({
-        roleType: "task",
-        requestedProvider: "default",
-        operation: "task-chat",
-        messages: [
+      await utilityModel.generateText(userId, [
           {
             role: "system",
             content:
@@ -104,8 +100,7 @@ export const threadContextSummaryNode = {
             role: "user",
             content: `请为下面这段对话生成可复用的线程上下文摘要：\n\n${transcript}`,
           },
-        ],
-      })
+      ], { maxTokens: 4096 })
     ).trim();
 
     return {

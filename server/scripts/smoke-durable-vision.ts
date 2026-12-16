@@ -3,8 +3,8 @@ import crypto from "node:crypto";
 import path from "node:path";
 import sharp from "sharp";
 import {initializeModelConfigDatabase} from "../src/db/model-config.db";
-import {modelConfigRepository} from "../src/db/repositories";
-import {providerSettingsService} from "../src/services/provider-settings.service";
+import { fixtureMainModel } from "../src/test-support/language-model-fixture";
+import { initializeAuthDatabase } from "../src/db/auth.db";
 import {createTimestampedTestArtifactPath} from "../src/test-support/artifacts";
 import {resolveDurableMainModel,preflightConfiguredDurableChat} from "../src/agent/durable-runtime/configured-model";
 import {projectDurableContext} from "../src/agent/durable-runtime/configured-context";
@@ -16,18 +16,17 @@ async function main(){
   assert.ok(key&&baseUrl&&id,"Authorized research model not configured");
   const url=new URL(baseUrl);
   assert.equal(url.protocol,"https:");assert.ok(!url.username&&!url.password&&!url.search&&!url.hash);
+  initializeAuthDatabase();
   initializeModelConfigDatabase();
-  const c=providerSettingsService.createProviderConnection({templateCode:"openai-compatible-custom",displayName:"AGT-090 synthetic vision smoke",baseUrl,apiKey:key});
-  for(const type of ["llm","agentTask"] as const)
-    modelConfigRepository.upsertDefault({type,name:id,providerConnectionId:c.id,remoteModelId:id,params:JSON.stringify({maxTokens:1024,contextWindow:128000,temperature:0})});
-  const binding=resolveDurableMainModel(true);
+  fixtureMainModel(1,baseUrl,id,"openai-completions",key);
+  const binding=resolveDurableMainModel(1,true);
   assert.ok(binding.sourceModel.input.includes("image"),"Model does not declare vision");
   // Random code exists only inside the pixels, never in the text request or name.
   const code=String(crypto.randomInt(100000,1000000));
   const svg='<svg xmlns="http://www.w3.org/2000/svg" width="640" height="240"><rect width="640" height="240" fill="white"/><text x="320" y="156" text-anchor="middle" font-family="Arial,sans-serif" font-size="110" font-weight="bold" fill="black">'+code+'</text></svg>';
   const data=await sharp(Buffer.from(svg)).png().toBuffer();
-  const messages=await preflightConfiguredDurableChat({messages:[{role:"user",content:"Read the six digits in the attached image. Reply with only the digits.",parts:[{type:"text",text:"Read the six digits in the attached image. Reply with only the digits."},{type:"image",image:"data:image/png;base64,"+data.toString("base64")}]}]});
-  const projected=projectDurableContext({messages},binding.sourceModel);
+  const messages=await preflightConfiguredDurableChat({userId:1,messages:[{role:"user",content:"Read the six digits in the attached image. Reply with only the digits.",parts:[{type:"text",text:"Read the six digits in the attached image. Reply with only the digits."},{type:"image",image:"data:image/png;base64,"+data.toString("base64")}]}]});
+  const projected=projectDurableContext({messages:messages.messages},binding.sourceModel);
   const root=createTimestampedTestArtifactPath("durable","vision-smoke");
   const session=await openDurableCandidate({storageRoot:path.resolve(root),owner:{userId:1,runId:crypto.randomUUID()},model:binding.model,models:binding.models});
   try{

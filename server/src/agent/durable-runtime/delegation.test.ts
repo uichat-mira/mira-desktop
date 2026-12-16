@@ -1,3 +1,4 @@
+import { utilityModel } from "@/language-models/utility-model.js";
 import { DEFAULT_NATIVE_EXECUTION } from "../execution-settings";
 import sharp from "sharp";
 import { initializeExternalMcpDatabase,createExternalMcpServer,connectExternalMcpServer,discoverExternalMcpServer,updateExternalMcpAccess,clearExternalMcpServers } from "@/mcp/external";
@@ -8,7 +9,6 @@ import { assistantDurablePublicChunk } from "@/services/chat-stream-events";
 import fs from "node:fs";
 import path from "node:path";
 import { afterEach, test, expect, vi } from "vitest";
-import { providerProxyService } from "@/services/provider-proxy.service/index.js";
 import { createModels } from "pi-ai-durable";
 import { fauxProvider, fauxAssistantMessage, fauxText, fauxThinking } from "pi-ai-durable/providers/faux";
 import { registerTool } from "@/harness/registry";
@@ -710,8 +710,8 @@ test("candidate chat SSE survives detach, native approval and terminal history r
   const childModel={provider:"transport-child",modelId:child.getModel().id};
   const sourceModel={...main.getModel(),api:"openai-completions",input:["text"]} as Model<"openai-completions">;
   const thread=threadService.createThread({userId:1,title:"新对话"});
-  const titleModel=vi.spyOn(providerProxyService,"generateTextForRole").mockResolvedValue("编辑笔记");
-  const auxiliaryModel=vi.spyOn(providerProxyService,"streamTaskChatText").mockImplementation(async function*(){throw Error("Unexpected auxiliary model");});
+  const titleModel=vi.spyOn(utilityModel,"generateText").mockResolvedValue("编辑笔记");
+  const auxiliaryModel=vi.spyOn(utilityModel,"streamText").mockImplementation(async function*(){throw Error("Unexpected auxiliary model");});
   const messages=[{role:"user" as const,content:"Edit the note."}];
   threadService.createMessage(thread.id,1,{id:"transport-user",role:"user",content:messages[0].content,parts:[{type:"text",text:messages[0].content}]});
 
@@ -758,7 +758,7 @@ test("candidate chat SSE survives detach, native approval and terminal history r
     expect(agentRunStore.get(started.run.id)?.status).toBe("completed");
     expect(threadService.getThreadSummaryById(thread.id,1)?.title).toBe("编辑笔记");
     expect(titleModel).toHaveBeenCalledTimes(1);
-    expect(titleModel).toHaveBeenCalledWith("llm",[{role:"user",content:expect.stringContaining("Edit the note.")}],undefined,expect.any(AbortSignal));
+    expect(titleModel).toHaveBeenCalledWith(1,[{role:"user",content:expect.stringContaining("Edit the note.")}],{maxTokens:2048,signal:expect.any(AbortSignal)});
     expect(auxiliaryModel).not.toHaveBeenCalled();
     expect(calls).toBe(4);expect(fs.readFileSync(path.join(root,"note.txt"),"utf8")).toBe("APPROVED");
     const message=threadService.getMessageById("transport-assistant",1)!;
@@ -1504,43 +1504,43 @@ test("compacted Main restores original scope and settled answer from raw native 
   }finally{await h.close();finishAgentRunControl(f.owner.id,f.lease.leaseId);}
 },20000);
 
-test("native Main and owned Child use their own supported Effort on the actual OpenAI wire",async()=>{
+test("native Main and owned Child share the configured model and supported Effort on the actual OpenAI wire",async()=>{
   const {default:http}=await import("node:http");
-  const {modelConfigRepository,providerModelRepository}=await import("@/db/repositories");
-  const {providerSettingsService}=await import("@/services/provider-settings.service");
+  const {fixtureMainModel}=await import("@/test-support/language-model-fixture");
   const {resolveDurableMainModel,preflightConfiguredDurableChat}=await import("./configured-model");
   const {resolveModelEffort}=await import("@ui-chat-mira/core/agent-effort");
-  const mainId="deepseek-v4.1-flash",childId="glm-5.2";
-  const received:Array<{model:string;reasoning_effort?:string;thinking?:unknown;messages:unknown[]}>=[],counts=new Map<string,number>();
+  const mainId="gpt-oss-120b";
+  const received:Array<{model:string;reasoning_effort?:string;thinking?:unknown;messages:unknown[]}>=[];
   const endpoint=http.createServer((req,res)=>{
     let raw="";req.on("data",chunk=>raw+=chunk);req.on("end",()=>{
       const body=JSON.parse(raw);
       received.push(body);
-      const n=(counts.get(body.model)??0)+1;counts.set(body.model,n);
+      const n=received.length;
       const base={id:"effort-fixture-"+received.length,object:"chat.completion.chunk",created:1,model:body.model};
-      const delta=n===1?{role:"assistant",tool_calls:[{index:0,id:body.model===mainId?"effort-delegate":"effort-read",type:"function",function:body.model===mainId?{name:"delegate_task",arguments:JSON.stringify(task)}:{name:"read",arguments:JSON.stringify({path:"note.txt"})}}]}:{role:"assistant",content:body.model===mainId?"Main verified":marker};
+      const delta=n<=2?{role:"assistant",tool_calls:[{index:0,id:n===1?"effort-delegate":"effort-read",type:"function",function:n===1?{name:"delegate_task",arguments:JSON.stringify(task)}:{name:"read",arguments:JSON.stringify({path:"note.txt"})}}]}:{role:"assistant",content:n===4?"Main verified":marker};
       res.writeHead(200,{"Content-Type":"text/event-stream"});
       const chunk=(delta:object,finish_reason:string|null)=>res.write("data: "+JSON.stringify({...base,choices:[{index:0,delta,finish_reason}]})+"\n\n");
-      chunk(delta,null);chunk({},n===1?"tool_calls":"stop");
+      chunk(delta,null);chunk({},n<=2?"tool_calls":"stop");
       res.write("data: "+JSON.stringify({...base,choices:[],usage:{prompt_tokens:12,completion_tokens:4,total_tokens:16}})+"\n\n");
       res.end("data: [DONE]\n\n");
     });
   });
   await new Promise<void>(r=>endpoint.listen(0,"127.0.0.1",r));
-  const c=providerSettingsService.createProviderConnection({templateCode:"openai-compatible-custom",displayName:"Effort wire fixture",baseUrl:"http://127.0.0.1:"+(endpoint.address() as {port:number}).port+"/v1",apiKey:"fixture-only"});
-  providerModelRepository.replaceForConnection(c.id,[mainId,childId,"unknown-effort-fixture"].map(id=>({providerConnectionId:c.id,remoteModelId:id,modelName:id,rawPayloadJson:JSON.stringify({id,supported_endpoint_types:["openai"]}),isActive:true,syncedAt:new Date().toISOString()})));
-  const bind=(type:"llm"|"agentTask",id:string)=>modelConfigRepository.upsertDefault({type,name:id,providerConnectionId:c.id,remoteModelId:id,params:JSON.stringify({maxTokens:512,contextWindow:128000})});
-  bind("llm",mainId);bind("agentTask",childId);
+  const priorSecret=process.env.LANGUAGE_MODEL_SETTINGS_SECRET;
+  process.env.LANGUAGE_MODEL_SETTINGS_SECRET="disposable-native-effort-fixture-secret";
+  const endpointUrl="http://127.0.0.1:"+(endpoint.address() as {port:number}).port+"/v1";
+  fixtureMainModel(1,endpointUrl,mainId);
   const policy={version:1 as const,autoCompaction:false,maxTurns:8};
   const messages=[{role:"user" as const,content:"Delegate a read."}];
   const thread=threadService.createThread({userId:1,title:"Effort fixture",agentExecutionStrength:"low"});
-  const binding=resolveDurableMainModel(true);
-  const preflight=await preflightConfiguredDurableChat({messages});
-  expect(binding.effort.levels).toEqual(["low","high","max"]);
-  expect(binding.childEffort!.levels).toEqual(["high","max"]);
+  const binding=resolveDurableMainModel(1,true);
+  const preflight=await preflightConfiguredDurableChat({userId:1,messages});
+  expect(binding.effort.levels).toEqual(["low","medium","high"]);
+  expect(binding.childEffort).toEqual(binding.effort);
+  expect(binding.childModel).toEqual(binding.model);
   expect(preflight.effortModels).toEqual({main:binding.effort,child:binding.childEffort});
   const nativeEffort={main:resolveModelEffort(binding.effort,"low","max"),child:resolveModelEffort(binding.childEffort!,"low","max")};
-  expect(nativeEffort).toEqual({main:"low",child:"max"});
+  expect(nativeEffort).toEqual({main:"low",child:"low"});
   const owner=agentRunStore.create({userId:1,threadId:thread.id,goal:createAgentGoal(messages[0].content),runtimeInput:{messages,workspaceRoot:root,nativeExecution:policy,nativeEffort}});
   agentRunStore.update(owner.id,{status:"running"});
   const lease=startAgentRunControlLease(owner.id);
@@ -1550,19 +1550,19 @@ test("native Main and owned Child use their own supported Effort on the actual O
       const result=await handle.wait();
       expect(result.status).toBe("answered");
       expect(results(result.entries)[0]).toMatchObject({isError:false,details:{status:"returned"}});
-      expect(received.map(r=>[r.model,r.reasoning_effort])).toEqual([[mainId,"low"],[childId,"max"],[childId,"max"],[mainId,"low"]]);
+      expect(received.map(r=>[r.model,r.reasoning_effort])).toEqual([[mainId,"low"],[mainId,"low"],[mainId,"low"],[mainId,"low"]]);
       expect(received.every(r=>r.thinking===undefined)).toBe(true);
       expect(result.accounting.committedResponses).toBe(4);
       expect((await handle.trajectorySource.harness.inspect(handle.trajectorySource.context)).tasks).toEqual([]);
     }finally{await handle.close();}
-    bind("llm","unknown-effort-fixture");
-    const unknown=resolveDurableMainModel();
+    fixtureMainModel(1,endpointUrl,"unknown-effort-fixture");
+    const unknown=resolveDurableMainModel(1);
     expect(unknown.effort).toEqual({levels:[],defaultLevel:"off"});
     expect(resolveModelEffort(unknown.effort,"max","high")).toBe("off");
     // Native catalogue cannot authorize an unknown or unrelated model name.
     expect(unknown.sourceModel.reasoning).toBe(false);
     expect(unknown.sourceModel.samplingParams).not.toHaveProperty("reasoning_effort");
-  }finally{finishAgentRunControl(owner.id,lease.leaseId);endpoint.closeAllConnections();await new Promise<void>(r=>endpoint.close(()=>r()));}
+  }finally{if(priorSecret===undefined)delete process.env.LANGUAGE_MODEL_SETTINGS_SECRET;else process.env.LANGUAGE_MODEL_SETTINGS_SECRET=priorSecret;finishAgentRunControl(owner.id,lease.leaseId);endpoint.closeAllConnections();await new Promise<void>(r=>endpoint.close(()=>r()));}
 },20000);
 
 test("legacy effort columns upgrade atomically without changing messages, approval or execution settings",async()=>{

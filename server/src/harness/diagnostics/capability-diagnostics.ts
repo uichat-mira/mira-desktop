@@ -27,6 +27,7 @@ interface DiagnosticToolCandidate {
 }
 
 export interface HarnessCapabilityDiagnosticsInput {
+  userId?:number;
   query: string;
   source?: HarnessTurnSource;
   topK?: number;
@@ -120,7 +121,7 @@ export const resolveHarnessCapabilityDiagnostics = async (
   const source = input.source ?? "agent_intent";
 
   const candidateResolution = await resolveHarnessToolCandidatesForTurn({
-    query: input.query,
+    userId:input.userId,    query: input.query,
     source,
     topK: input.topK,
     minScore: input.minScore,

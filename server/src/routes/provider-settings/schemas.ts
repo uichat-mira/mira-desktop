@@ -14,9 +14,6 @@ const providerCapabilitiesSchema = {
   type: "object",
   required: [
     "syncAdapter",
-    "chatAdapter",
-    "embeddingAdapter",
-    "rerankAdapter",
     "imageAdapter",
     "supportsRoles",
   ],
@@ -25,22 +22,6 @@ const providerCapabilitiesSchema = {
       type: "string",
       enum: ["ollama", "openai-compatible", "cloudflare"],
       description: "Model discovery adapter used to sync provider models.",
-    },
-    chatAdapter: {
-      type: "string",
-      enum: ["ollama", "openai-compatible"],
-      description: "Chat adapter protocol declared by the provider catalog.",
-    },
-    embeddingAdapter: {
-      type: "string",
-      enum: ["ollama", "openai-compatible", "cloudflare", "none"],
-      description:
-        "Embedding adapter protocol declared by the provider catalog.",
-    },
-    rerankAdapter: {
-      type: "string",
-      enum: ["openai-compatible", "none"],
-      description: "Rerank adapter protocol, or none when unsupported.",
     },
     imageAdapter: {
       type: "string",
@@ -551,22 +532,18 @@ export const providerSettingsRouteSchemas = {
             type: "object",
             description: "Current default model assignment by role.",
             required: [
-              "llm",
-              "embedding",
-              "rerank",
-              "task",
-              "agentTask",
-              "evaluation",
+
+
+
+
               "imageGeneration",
               "voice",
             ],
             properties: {
-              llm: roleAssignmentSchema,
-              embedding: roleAssignmentSchema,
-              rerank: roleAssignmentSchema,
-              task: roleAssignmentSchema,
-              agentTask: roleAssignmentSchema,
-              evaluation: roleAssignmentSchema,
+
+
+
+
               imageGeneration: roleAssignmentSchema,
               voice: roleAssignmentSchema,
             },

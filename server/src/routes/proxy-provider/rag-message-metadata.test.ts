@@ -385,12 +385,12 @@ test("getFallbackThreadTitle prefers the user's first sentence", () => {
 });
 
 test("SMOKE-02 preserves a manual title written during the LLM request", async () => {
-  const { providerProxyService } = await import("@/services/provider-proxy.service/index.js");
+  const { utilityModel } = await import("@/language-models/utility-model.js");
   const user = userRepository.create({ username: "title-race-" + Date.now(), passwordHash: "hash", role: "user", isActive: true });
   const thread = threadService.createThread({ userId: user.id, title: "新对话" });
   const first = threadService.createMessage(thread.id, user.id, { role: "user", content: "问题", parts: [{ type: "text", text: "问题" }] });
   let resolveTitle!: (value: string) => void;
-  const model = vi.spyOn(providerProxyService, "generateTextForRole").mockImplementation(
+  const model = vi.spyOn(utilityModel, "generateText").mockImplementation(
     async () => new Promise<string>(resolve => { resolveTitle = resolve; }),
   );
   try {
@@ -398,7 +398,7 @@ test("SMOKE-02 preserves a manual title written during the LLM request", async (
     const duplicate = generateFirstTurnTitle({ threadId: thread.id, userId: user.id, userMessageId: first.id, question: "问题" });
     assert.equal(duplicate, pending);
     assert.equal(model.mock.calls.length, 1);
-    assert.equal(model.mock.calls[0]?.[0], "llm");
+    assert.equal(model.mock.calls[0]?.[0], user.id);
     threadService.updateThread(thread.id, user.id, { title: "手动命名" });
     resolveTitle("自动命名");
     await Promise.all([pending, duplicate]);
@@ -411,13 +411,13 @@ test("SMOKE-02 preserves a manual title written during the LLM request", async (
 });
 
 test("only the first committed user can request a title; deleting the thread during naming cannot resurrect it", async () => {
-  const { providerProxyService } = await import("@/services/provider-proxy.service/index.js");
+  const { utilityModel } = await import("@/language-models/utility-model.js");
   const user = userRepository.create({ username: "title-delete-" + Date.now(), passwordHash: "hash", role: "user", isActive: true });
   const thread = threadService.createThread({ userId: user.id, title: "新对话" });
   const first = threadService.createMessage(thread.id, user.id, { role: "user", content: "First", parts:[{type:"text",text:"First"}] });
   const second = threadService.createMessage(thread.id, user.id, { role: "user", content: "Second", parts:[{type:"text",text:"Second"}] });
   let resolveTitle!: (value: string) => void;
-  const model = vi.spyOn(providerProxyService, "generateTextForRole").mockImplementation(async () => new Promise<string>(resolve => { resolveTitle = resolve; }));
+  const model = vi.spyOn(utilityModel, "generateText").mockImplementation(async () => new Promise<string>(resolve => { resolveTitle = resolve; }));
   try {
     await generateFirstTurnTitle({ threadId: thread.id, userId: user.id, userMessageId: second.id, question: "Second" });
     assert.equal(model.mock.calls.length, 0);

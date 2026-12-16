@@ -15,24 +15,10 @@ export type ProviderSyncAdapter =
   | "ollama"
   | "openai-compatible"
   | "cloudflare";
-export type ProviderChatAdapter = "ollama" | "openai-compatible";
-export type ProviderEmbeddingAdapter =
-  | "ollama"
-  | "openai-compatible"
-  | "cloudflare"
-  | "none";
-export type ProviderRerankAdapter = "openai-compatible" | "none";
 export type ProviderImageAdapter = "openai-images" | "none";
-export type PlannerStructuredOutputAdapter =
-  | "none"
-  | "ollama-json-schema"
-  | "ark-json-schema";
-
 export interface ProviderCapabilitySummary {
   syncAdapter: ProviderSyncAdapter;
-  chatAdapter: ProviderChatAdapter;
-  embeddingAdapter: ProviderEmbeddingAdapter;
-  rerankAdapter: ProviderRerankAdapter;
+
   imageAdapter: ProviderImageAdapter;
   supportsRoles: ModelType[];
 }
@@ -42,11 +28,8 @@ export interface ProviderDefinition {
   displayName: string;
   defaultBaseUrl: string;
   syncAdapter: ProviderSyncAdapter;
-  chatAdapter: ProviderChatAdapter;
-  embeddingAdapter: ProviderEmbeddingAdapter;
-  rerankAdapter: ProviderRerankAdapter;
+
   imageAdapter: ProviderImageAdapter;
-  plannerStructuredOutputAdapter: PlannerStructuredOutputAdapter;
   supportedRoles?: ModelType[];
   callableModelIdPrefix?: string;
 }
@@ -60,44 +43,32 @@ export const PROVIDER_DEFINITIONS = {
     displayName: "Ollama",
     defaultBaseUrl: "http://localhost:11434",
     syncAdapter: "ollama",
-    chatAdapter: "ollama",
-    embeddingAdapter: "ollama",
-    rerankAdapter: "none",
+
     imageAdapter: "none",
-    plannerStructuredOutputAdapter: "ollama-json-schema",
   },
   lmstudio: {
     code: "lmstudio",
     displayName: "LM Studio",
     defaultBaseUrl: "http://127.0.0.1:1234/v1",
     syncAdapter: "openai-compatible",
-    chatAdapter: "openai-compatible",
-    embeddingAdapter: "openai-compatible",
-    rerankAdapter: "none",
+
     imageAdapter: "none",
-    plannerStructuredOutputAdapter: "none",
   },
   openai: {
     code: "openai",
     displayName: "OpenAI",
     defaultBaseUrl: "https://api.openai.com/v1",
     syncAdapter: "openai-compatible",
-    chatAdapter: "openai-compatible",
-    embeddingAdapter: "openai-compatible",
-    rerankAdapter: "none",
+
     imageAdapter: "openai-images",
-    plannerStructuredOutputAdapter: "none",
   },
   google: {
     code: "google",
     displayName: "Google Gemini",
     defaultBaseUrl: "https://generativelanguage.googleapis.com/v1beta/openai",
     syncAdapter: "openai-compatible",
-    chatAdapter: "openai-compatible",
-    embeddingAdapter: "openai-compatible",
-    rerankAdapter: "none",
+
     imageAdapter: "none",
-    plannerStructuredOutputAdapter: "none",
   },
   cloudflare: {
     code: "cloudflare",
@@ -105,11 +76,8 @@ export const PROVIDER_DEFINITIONS = {
     defaultBaseUrl:
       "https://api.cloudflare.com/client/v4/accounts/<ACCOUNT_ID>/ai/v1",
     syncAdapter: "cloudflare",
-    chatAdapter: "openai-compatible",
-    embeddingAdapter: "cloudflare",
-    rerankAdapter: "none",
+
     imageAdapter: "none",
-    plannerStructuredOutputAdapter: "none",
     callableModelIdPrefix: "@cf/",
   },
   volcengine: {
@@ -117,46 +85,34 @@ export const PROVIDER_DEFINITIONS = {
     displayName: "火山引擎",
     defaultBaseUrl: "http://localhost:9997",
     syncAdapter: "openai-compatible",
-    chatAdapter: "openai-compatible",
-    embeddingAdapter: "openai-compatible",
-    rerankAdapter: "openai-compatible",
+
     imageAdapter: "openai-images",
-    plannerStructuredOutputAdapter: "none",
   },
   "volcengine-code-plan": {
     code: "volcengine-code-plan",
     displayName: "火山引擎 Code Plan",
     defaultBaseUrl: "https://ark.cn-beijing.volces.com/api/coding/v3",
     syncAdapter: "openai-compatible",
-    chatAdapter: "openai-compatible",
-    embeddingAdapter: "none",
-    rerankAdapter: "none",
+
     imageAdapter: "none",
-    plannerStructuredOutputAdapter: "ark-json-schema",
-    supportedRoles: ["llm", "task", "agentTask", "evaluation"],
+    supportedRoles: [],
   },
   "volcengine-agent-plan": {
     code: "volcengine-agent-plan",
     displayName: "火山引擎 Agent Plan",
     defaultBaseUrl: "https://ark.cn-beijing.volces.com/api/plan/v3",
     syncAdapter: "openai-compatible",
-    chatAdapter: "openai-compatible",
-    embeddingAdapter: "none",
-    rerankAdapter: "none",
+
     imageAdapter: "none",
-    plannerStructuredOutputAdapter: "ark-json-schema",
-    supportedRoles: ["llm", "task", "agentTask", "evaluation"],
+    supportedRoles: [],
   },
   "openai-compatible-custom": {
     code: "openai-compatible-custom",
     displayName: "Custom OpenAI-Compatible",
     defaultBaseUrl: "https://api.example.com/v1",
     syncAdapter: "openai-compatible",
-    chatAdapter: "openai-compatible",
-    embeddingAdapter: "openai-compatible",
-    rerankAdapter: "openai-compatible",
+
     imageAdapter: "openai-images",
-    plannerStructuredOutputAdapter: "none",
   },
 } satisfies Record<ProviderTemplateCode, ProviderDefinition>;
 
@@ -168,20 +124,6 @@ export const DEFAULT_PROVIDER_CONNECTIONS = [
     displayName: PROVIDER_DEFINITIONS[code].displayName,
     baseUrl: PROVIDER_DEFINITIONS[code].defaultBaseUrl,
   })),
-  {
-    id: "volcengine-code-plan",
-    templateCode: "volcengine-code-plan",
-    providerCode: "volcengine",
-    displayName: PROVIDER_DEFINITIONS["volcengine-code-plan"].displayName,
-    baseUrl: PROVIDER_DEFINITIONS["volcengine-code-plan"].defaultBaseUrl,
-  },
-  {
-    id: "volcengine-agent-plan",
-    templateCode: "volcengine-agent-plan",
-    providerCode: "volcengine",
-    displayName: PROVIDER_DEFINITIONS["volcengine-agent-plan"].displayName,
-    baseUrl: PROVIDER_DEFINITIONS["volcengine-agent-plan"].defaultBaseUrl,
-  },
 ] as Array<{
   id: string;
   templateCode: ProviderTemplateCode;
@@ -216,29 +158,13 @@ export const getProviderDisplayName = (providerCode: ProviderCode) =>
 export const getProviderDefaultBaseUrl = (providerCode: ProviderCode) =>
   getProviderDefinition(providerCode).defaultBaseUrl;
 
-export const getPlannerStructuredOutputAdapter = (
-  templateCode: ProviderTemplateCode,
-): PlannerStructuredOutputAdapter =>
-  getProviderTemplateDefinition(templateCode).plannerStructuredOutputAdapter;
-
 export const getProviderCapabilities = (
   providerCode: ProviderTemplateCode,
 ): ProviderCapabilitySummary => {
   const definition = getProviderTemplateDefinition(providerCode);
   const supportsRoles: ModelType[] = definition.supportedRoles
     ? [...definition.supportedRoles]
-    : [
-        "llm",
-        "task",
-        "agentTask",
-        "evaluation",
-        "embedding",
-        "voice",
-      ];
-
-  if (definition.rerankAdapter !== "none") {
-    supportsRoles.push("rerank");
-  }
+    : ["voice"];
 
   if (definition.imageAdapter !== "none") {
     supportsRoles.push("imageGeneration");
@@ -246,9 +172,7 @@ export const getProviderCapabilities = (
 
   return {
     syncAdapter: definition.syncAdapter,
-    chatAdapter: definition.chatAdapter,
-    embeddingAdapter: definition.embeddingAdapter,
-    rerankAdapter: definition.rerankAdapter,
+
     imageAdapter: definition.imageAdapter,
     supportsRoles,
   };

@@ -49,12 +49,6 @@ export const PUBLIC_API_ROUTES = {
     tag: "Provider Proxy",
     summary: "Stream chat through the configured provider",
   },
-  providerEmbeddings: {
-    method: "POST",
-    path: "/proxy/embeddings/:provider",
-    tag: "Provider Proxy",
-    summary: "Generate embeddings through the configured provider",
-  },
 } as const satisfies Record<string, PublicApiRoute>;
 
 export const OPENAPI_PUBLIC_TAGS = [
@@ -64,7 +58,7 @@ export const OPENAPI_PUBLIC_TAGS = [
   },
   {
     name: "Provider Proxy",
-    description: "公开 Provider chat 与 embeddings 代理接口",
+    description: "公开 Provider chat 代理接口",
   },
   {
     name: "Attachments",

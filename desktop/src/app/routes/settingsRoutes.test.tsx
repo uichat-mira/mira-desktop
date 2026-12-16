@@ -27,9 +27,7 @@ vi.mock("@/features/Settings/pages/General/index", () => ({
 vi.mock("@/features/Settings/pages/Personalization/index", () => ({
   default: () => <div data-testid="personalization-page">personalization-page</div>,
 }));
-vi.mock("@/features/Settings/pages/ModelSetting", () => ({
-  default: () => null,
-}));
+vi.mock("@/features/Settings/pages/ProviderSetting", () => ({ default: () => <div data-testid="provider-settings-page" /> }));
 vi.mock("@/features/Settings/pages/Browser", () => ({ default: () => <div data-testid="browser-settings-page" /> }));
 vi.mock("@/features/Settings/pages/Personas/index", () => ({
   default: () => null,
@@ -65,6 +63,13 @@ function NavigationProbe() {
 }
 
 describe("settings routes", () => {
+  it("mounts a separate provider settings page", () => {
+    render(<MemoryRouter><NavigationProbe /></MemoryRouter>);
+    expect(screen.getByText("settings.navigation.providers:/settings/providers:basic:35:exact:false")).toBeInTheDocument();
+    const router = createMemoryRouter([{path: "/settings", children: settingsRoutes}], {initialEntries: ["/settings/providers"]});
+    render(<RouterProvider router={router} />);
+    expect(screen.getByTestId("provider-settings-page")).toBeInTheDocument();
+  });
   it("exposes the new Agent execution strength settings route", () => {
     render(<MemoryRouter><NavigationProbe /></MemoryRouter>);
     expect(settingsRoutes.some(route=>route.path==="agent")).toBe(true);
@@ -134,7 +139,8 @@ describe("settings routes", () => {
     );
 
     expect(screen.getByText("settings.navigation.general:/settings/general:basic:10:exact:false")).toBeInTheDocument();
-    expect(screen.getByText("settings.navigation.model:/settings/model-setting:basic:30:exact:false")).toBeInTheDocument();
+    expect(screen.queryByText(/model-setting/)).not.toBeInTheDocument();
+    expect(screen.getByText("settings.navigation.providers:/settings/providers:basic:35:exact:false")).toBeInTheDocument();
     expect(
       screen.getByText(
         "settings.navigation.personalization:/settings/personalization:basic:20:exact:false",

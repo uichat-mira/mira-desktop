@@ -28,7 +28,7 @@ test("normalizes legacy empty model-settings references without changing backup 
     ],
     assignments: [
       {
-        type: "agentTask",
+        type: "imageGeneration",
         name: "",
         providerConnectionId: "",
         remoteModelId: "",

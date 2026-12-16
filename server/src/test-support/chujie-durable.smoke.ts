@@ -11,8 +11,7 @@ import { initializeThreadDatabase } from "@/db/thread.db";
 import { userRepository } from "@/db/repositories/user.repository";
 import { browserSettingsRepository } from "@/db/repositories/browser-settings.repository";
 import { agentRunRepository } from "@/db/repositories/agent-run.repository";
-import { modelConfigRepository } from "@/db";
-import { providerSettingsService } from "@/services/provider-settings.service";
+import { fixtureMainModel } from "@/test-support/language-model-fixture";
 import { threadService } from "@/services/thread.service";
 import { registerTool, clearHarnessRegistry } from "@/harness/registry";
 import { chujieActTool } from "@/tools/native/chujie-act.tool";
@@ -43,8 +42,7 @@ async function run(){
   const profileId=verifyLocalBrowserProfileToken(token);assert.ok(profileId);
   browserSettingsRepository.updateApprovalMode(profileId,"confirm");
   const thread=threadService.createThread({userId:user.id,title:"Isolated Durable Chujie"});
-  const connection=providerSettingsService.createProviderConnection({templateCode:"openai-compatible-custom",displayName:"AGT-092 isolated",baseUrl,apiKey:key});
-  for(const type of ["llm","task","agentTask"] as const)modelConfigRepository.upsertDefault({type,name:model,params:JSON.stringify({maxTokens:4096,contextWindow:128000,temperature:0}),providerConnectionId:connection.id,remoteModelId:model});
+  fixtureMainModel(user.id,baseUrl,model,"openai-completions",key);
   configureAgentRunPersistence({create:r=>{agentRunRepository.createPersistedRun(r)},get:agentRunRepository.get.bind(agentRunRepository),update:agentRunRepository.update.bind(agentRunRepository),complete:agentRunRepository.complete.bind(agentRunRepository)});
   clearHarnessRegistry();
   registerTool(chujieLookTool,{resolveReadiness:resolveChujieReadiness});
@@ -114,7 +112,7 @@ async function run(){
       assert.equal(decisions.filter(d=>d.allow&&d.child&&d.toolId===visual.toolId).length,1);
       assert.ok(!projection.includes(visual.data)&&!JSON.stringify(delegated.details).includes(visual.data));
       const details=delegated.details as {childConversationId:ConversationId;childAnswerEntry:number;evidence:{entryId:number;toolId:string;nativeCallId:string}[]};
-      const binding=resolveDurableMainModel(true);
+      const binding=resolveDurableMainModel(user.id,true);
       const reopened=await openDurableCandidate({storageRoot:path.join(root,"native"),owner:{userId:user.id,runId:current.id},models:binding.models,model:binding.model});
       try{
         const child=await reopened.harness.conversation(details.childConversationId,reopened.context);assert.ok(child);

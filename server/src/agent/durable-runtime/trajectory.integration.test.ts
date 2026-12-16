@@ -1,3 +1,4 @@
+import { utilityModel } from "@/language-models/utility-model.js";
 import "@/db";
 import fs from "node:fs";
 import path from "node:path";
@@ -8,7 +9,6 @@ import { openNodeSqliteStorage } from "@earendil-works/pi-durable/storage/sqlite
 import { BACKGROUND_CONTEXT as trajectoryContext } from "@earendil-works/chord/context";
 import { nativeRunAccounting } from "./accounting";
 import { test, expect, vi } from "vitest";
-import { providerProxyService } from "@/services/provider-proxy.service/index.js";
 import { createModels, type Model } from "pi-ai-durable";
 import { fauxProvider, fauxAssistantMessage, fauxText, fauxThinking } from "pi-ai-durable/providers/faux";
 import { readTool } from "@/tools/native/read.tool";
@@ -153,7 +153,7 @@ test("trajectory HTTP: live parallel runs, paged Main/Child facts, original hist
   const admin=userRepository.findById(1)!;
   const other=userRepository.create({username:"trace-other-"+crypto.randomUUID(),passwordHash:"fixture",role:"user",isActive:true});
   const headers={authorization:"Bearer "+createAccessToken(admin)},foreign={authorization:"Bearer "+createAccessToken(other)};
-  const title=vi.spyOn(providerProxyService,"generateTextForRole").mockResolvedValue("Fixture title");
+  const title=vi.spyOn(utilityModel,"generateText").mockResolvedValue("Fixture title");
   const release=Promise.withResolvers<void>(),releaseB=Promise.withResolvers<void>();
   const atEnd=Promise.withResolvers<void>(),atB=Promise.withResolvers<void>();
   const main=fauxProvider({provider:"trajectory-main"}),child=fauxProvider({provider:"trajectory-child"}),b=fauxProvider({provider:"trajectory-other"});
@@ -301,7 +301,7 @@ test("trajectory scale: paired native executions, bounded live/history pages and
   const app=Fastify();app.setErrorHandler(sendRouteError);await app.register(agentRoutes);
   const headers={authorization:"Bearer "+createAccessToken(userRepository.findById(1)!)};
   const address=await app.listen({host:"127.0.0.1",port:0});
-  const title=vi.spyOn(providerProxyService,"generateTextForRole").mockResolvedValue("Scale fixture");
+  const title=vi.spyOn(utilityModel,"generateText").mockResolvedValue("Scale fixture");
   const spy=vi.spyOn(readTool,"execute");
   const cycles=48;
   const contents=Array.from({length:128},(_,i)=>String(i).padStart(3,"0")+": "+"0123456789abcdef".repeat(8)).join("\n");

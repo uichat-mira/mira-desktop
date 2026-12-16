@@ -1,3 +1,6 @@
+import { fixtureMainModel } from "@/test-support/language-model-fixture";
+import { mainChat } from "@/language-models/main-chat.js";
+import { utilityModel } from "@/language-models/utility-model.js";
 import assert from "node:assert/strict";
 import { createHash, randomBytes } from "node:crypto";
 import http from "node:http";
@@ -27,8 +30,6 @@ import {
 import { tailscaleRemoteAccessRepository } from "@/db/repositories/tailscale-remote-access.repository.js";
 import proxyProviderRoute from "@/routes/proxy-provider/index.js";
 import { getLoggerConfig } from "@/logger";
-import { providerProxyService } from "@/services/provider-proxy.service/index.js";
-import * as providerResolution from "@/services/provider-proxy.service/resolution.js";
 import { threadService } from "@/services/thread.service.js";
 import { sendRouteError } from "@/utils/route-errors.js";
 import * as durableTransport from "@/agent/durable-runtime/chat-transport";
@@ -36,7 +37,6 @@ import {
   resolveChatToolSurface,
   __chatToolSurfaceTestUtils,
 } from "./chat-tool-surface.js";
-import { executeDefaultChatToolLoop } from "./chat-tool-loop.js";
 import {
   CLOUD_INTERNAL_REQUEST_HEADER,
   cloudLocalRequestAuthority,
@@ -44,8 +44,6 @@ import {
 import { createTimestampedTestArtifactPath } from "@/test-support/artifacts.js";
 import { configureAgentRunPersistence } from "@/agent/run-store";
 import { agentRunRepository } from "@/db/repositories/agent-run.repository";
-import { providerSettingsService } from "@/services/provider-settings.service";
-import { modelConfigRepository } from "@/db";
 import { cloudRemoteAccessMode } from "@/services/cloud-remote-access-mode.service.js";
 
 const testDbPath = createTimestampedTestArtifactPath(
@@ -131,6 +129,20 @@ const createAuthedApp = async (user: {
   await app.register(proxyProviderRoute);
   return app;
 };
+
+test("provider proxy no longer registers global embeddings", async () => {
+  const app = Fastify();
+  try {
+    await app.register(proxyProviderRoute);
+    await app.ready();
+    assert.equal(
+      app.hasRoute({ method: "POST", url: "/proxy/embeddings/:provider" }),
+      false,
+    );
+  } finally {
+    await app.close();
+  }
+});
 
 // T3 Remote Gateway fixture: the real auth resolver is used so paired device
 // credentials and Cloud one-shot capabilities are exercised, not bypassed.
@@ -249,122 +261,6 @@ test("resolveChatToolSurface respects custom allowlist and maxTools trimming", (
 });
 
 
-test("executeDefaultChatToolLoop invokes Harness when the provider returns a tool call", async () => {
-  clearHarnessRegistry();
-  resetHarnessRuntime();
-  initializeHarnessRuntime();
-
-  const originalFetch = globalThis.fetch;
-  const resolveProviderForRoleSpy = vi
-    .spyOn(providerResolution, "resolveProviderForRole")
-    .mockReturnValue({
-      providerCode: "openai",
-      baseUrl: "https://api.openai.com/v1",
-      apiKey: "test-key",
-      model: "gpt-4o-mini",
-      modelConfigId: "cfg-test",
-      params: {},
-    });
-
-  const toolCallResponse = {
-    id: "chatcmpl-tool-1",
-    object: "chat.completion",
-    created: 0,
-    model: "mock-model",
-    choices: [
-      {
-        index: 0,
-        message: {
-          role: "assistant",
-          content: null,
-          tool_calls: [
-            {
-              id: "call_1",
-              type: "function",
-              function: {
-                name: "web_search",
-                arguments: JSON.stringify({ query: "hello world" }),
-              },
-            },
-          ],
-        },
-        finish_reason: "tool_calls",
-      },
-    ],
-  };
-
-  const finalResponse = {
-    id: "chatcmpl-tool-2",
-    object: "chat.completion",
-    created: 0,
-    model: "mock-model",
-    choices: [
-      {
-        index: 0,
-        message: {
-          role: "assistant",
-          content: "final answer after tool",
-        },
-        finish_reason: "stop",
-      },
-    ],
-  };
-
-  let executeHarnessInvocationCalls = 0;
-  const executeHarnessInvocationSpy = vi
-    .spyOn(harnessInvocations, "executeHarnessInvocation")
-    .mockImplementation(async () => {
-      executeHarnessInvocationCalls += 1;
-    return {
-      id: "inv-1",
-      toolId: "web_search",
-      status: "completed",
-      args: { query: "hello world" },
-      artifacts: [],
-      result: {
-        query: "hello world",
-        provider: "tavily",
-        results: [{ title: "result", link: "https://example.com", snippet: "snippet" }],
-      },
-      startedAt: new Date().toISOString(),
-      finishedAt: new Date().toISOString(),
-    };
-    });
-
-  let fetchCallCount = 0;
-  globalThis.fetch = (async () => {
-    fetchCallCount += 1;
-    const payload = fetchCallCount === 1 ? toolCallResponse : finalResponse;
-    return new Response(JSON.stringify(payload), {
-      status: 200,
-      headers: { "content-type": "application/json" },
-    });
-  }) as typeof fetch;
-
-  try {
-    const result = await executeDefaultChatToolLoop({
-      requestedProvider: "default",
-      threadId: "thread-1",
-      userId: 1,
-      agentEnabled: true,
-      messages: [
-        {
-          role: "user",
-          content: "hello",
-          parts: [{ type: "text", text: "hello" }],
-        },
-      ],
-    });
-
-    assert.equal(executeHarnessInvocationCalls, 1);
-    assert.equal(result?.answer, "final answer after tool");
-  } finally {
-    resolveProviderForRoleSpy.mockRestore();
-    executeHarnessInvocationSpy.mockRestore();
-    globalThis.fetch = originalFetch;
-  }
-});
-
 
 test("POST /proxy/chat/default routes non-RAG threads into persisted default chat", async () => {
   const user = userRepository.create({
@@ -384,23 +280,16 @@ test("POST /proxy/chat/default routes non-RAG threads into persisted default cha
   });
   const app = await createAuthedApp(user);
 
-  const originalStreamChat = providerProxyService.streamChat;
-  const originalPersistedStream = providerProxyService.createPersistedChatStream;
+  const originalPersistedStream = mainChat.createPersistedChatStream;
   const nativeAdmissionSpy = vi.spyOn(durableTransport, "startDurableChat");
-  let streamChatCalls = 0;
   let persistedStreamCalls = 0;
   let capturedThreadId = "";
   let capturedUserMessageId = "";
 
-  providerProxyService.streamChat = () => {
-    streamChatCalls += 1;
-    return Readable.from(["unexpected"]);
-  };
-  providerProxyService.createPersistedChatStream = (input) => {
+  mainChat.createPersistedChatStream = (input) => {
     persistedStreamCalls += 1;
     capturedThreadId = input.threadId;
     capturedUserMessageId = input.userMessageId;
-    assert.equal(input.executeFullAnswer, undefined);
     return Readable.from([""]);
   };
 
@@ -426,14 +315,12 @@ test("POST /proxy/chat/default routes non-RAG threads into persisted default cha
     });
 
     assert.equal(response.statusCode, 200, response.body);
-    assert.equal(streamChatCalls, 0);
     assert.equal(persistedStreamCalls, 1);
     assert.equal(nativeAdmissionSpy.mock.calls.length, 0);
     assert.equal(capturedThreadId, thread.id);
     assert.equal(capturedUserMessageId, "user-message-1");
   } finally {
-    providerProxyService.streamChat = originalStreamChat;
-    providerProxyService.createPersistedChatStream = originalPersistedStream;
+    mainChat.createPersistedChatStream = originalPersistedStream;
     nativeAdmissionSpy.mockRestore();
     await app.close();
   }
@@ -468,9 +355,9 @@ test("paired Direct credentials are denied while Mira Cloud is signed in and rec
         parts: [{ type: "text", text: "Cloud mode question" }] }],
     };
   };
-  const original = providerProxyService.createPersistedChatStream;
+  const original = mainChat.createPersistedChatStream;
   const provider = vi.fn(() => Readable.from([""]));
-  providerProxyService.createPersistedChatStream = provider;
+  mainChat.createPersistedChatStream = provider;
   try {
     const directPayload = makePayload();
     cloudRemoteAccessMode.applyNativeSessionState("signed_in");
@@ -513,7 +400,7 @@ test("paired Direct credentials are denied while Mira Cloud is signed in and rec
     assert.equal(allowed.statusCode, 200, allowed.body);
     assert.equal(provider.mock.calls.length, 3);
   } finally {
-    providerProxyService.createPersistedChatStream = original;
+    mainChat.createPersistedChatStream = original;
     cloudRemoteAccessMode.reset();
     await app.close();
   }
@@ -536,9 +423,9 @@ test("paired device append uses Host history and never truncates earlier message
   const app = await createRemoteGatewayApp();
   const credential = createPairedDeviceCredential(user);
   const auth = { authorization: `Bearer ${credential}` };
-  const original = providerProxyService.createPersistedChatStream;
+  const original = mainChat.createPersistedChatStream;
   let modelMessages: Array<{role:string;content:string;id?:string}> = [];
-  providerProxyService.createPersistedChatStream = (input) => {
+  mainChat.createPersistedChatStream = (input) => {
     modelMessages = input.messages.map(m=>({
       role: m.role, content: m.content, id: m.id,
     }));
@@ -588,7 +475,7 @@ test("paired device append uses Host history and never truncates earlier message
     assert.equal(stale.statusCode,409,stale.body);
     assert.equal(threadService.getMessages(thread.id,user.id).length,3);
   } finally {
-    providerProxyService.createPersistedChatStream=original;
+    mainChat.createPersistedChatStream=original;
     await app.close();
   }
 });
@@ -610,7 +497,7 @@ test("paired canonical append recovers after definitive empty-model failure with
   });
   const app = await createRemoteGatewayApp();
   const credential = createPairedDeviceCredential(user);
-  const oldStream = providerProxyService.streamTextForRole;
+  const oldStream = mainChat.streamText;
   const send = async (id: string, cursor: string) => app.inject({
     method: "POST", url: "/proxy/chat/default",
     headers: { authorization: `Bearer ${credential}` },
@@ -621,7 +508,7 @@ test("paired canonical append recovers after definitive empty-model failure with
     },
   });
   try {
-    providerProxyService.streamTextForRole = async function* () {};
+    mainChat.streamText = async function* () {};
     const failedId = "failed-" + crypto.randomUUID();
     const failed = await send(failedId, oldAnswer.id);
     assert.equal(failed.statusCode, 200, failed.body);
@@ -630,7 +517,7 @@ test("paired canonical append recovers after definitive empty-model failure with
       [oldQuestion.id, oldAnswer.id, failedId]);
     assert.equal(threadService.getMessages(thread.id, user.id).at(-1)?.metadata.remoteAppend?.status,
       "failed");
-    providerProxyService.streamTextForRole = async function* () { yield "Recovery "; yield "worked"; };
+    mainChat.streamText = async function* () { yield "Recovery "; yield "worked"; };
     const nextId = "recovery-" + crypto.randomUUID();
     const recovered = await send(nextId, failedId);
     assert.equal(recovered.statusCode, 200, recovered.body);
@@ -644,7 +531,7 @@ test("paired canonical append recovers after definitive empty-model failure with
     assert.equal(noReplay.statusCode, 409, noReplay.body);
     assert.equal(threadService.getMessages(thread.id, user.id).length, 5);
   } finally {
-    providerProxyService.streamTextForRole = oldStream;
+    mainChat.streamText = oldStream;
     await app.close();
   }
 });
@@ -671,9 +558,9 @@ test("Cloud append shares the Host contract and rejects cross-owner threads and 
   const app = await createRemoteGatewayApp();
   const otherCredential = createPairedDeviceCredential(other);
   const capability = issueCloudChatCapability(owner);
-  const original = providerProxyService.createPersistedChatStream;
+  const original = mainChat.createPersistedChatStream;
   let modelMessages: string[] = [];
-  providerProxyService.createPersistedChatStream = (input) => {
+  mainChat.createPersistedChatStream = (input) => {
     modelMessages = input.messages.map((message) => message.content);
     return Readable.from([""]);
   };
@@ -735,7 +622,7 @@ test("Cloud append shares the Host contract and rejects cross-owner threads and 
       [question.id, answer.id, stableId],
     );
   } finally {
-    providerProxyService.createPersistedChatStream = original;
+    mainChat.createPersistedChatStream = original;
     await app.close();
   }
 });
@@ -757,8 +644,8 @@ test("Desktop branch edit without appendAtTail keeps intentional pruning", async
     parts: [{ type: "text", text: "Original answer" }],
   });
   const app = await createAuthedApp(user);
-  const original = providerProxyService.createPersistedChatStream;
-  providerProxyService.createPersistedChatStream = () => Readable.from([""]);
+  const original = mainChat.createPersistedChatStream;
+  mainChat.createPersistedChatStream = () => Readable.from([""]);
   try {
     const branchId = "branch-edit-" + crypto.randomUUID();
     const response = await app.inject({
@@ -788,7 +675,7 @@ test("Desktop branch edit without appendAtTail keeps intentional pruning", async
       false,
     );
   } finally {
-    providerProxyService.createPersistedChatStream = original;
+    mainChat.createPersistedChatStream = original;
     await app.close();
   }
 });
@@ -871,14 +758,14 @@ test("POST /proxy/chat/default prepends thread context summary as a system reque
   });
   const app = await createAuthedApp(user);
 
-  const originalPersistedStream = providerProxyService.createPersistedChatStream;
+  const originalPersistedStream = mainChat.createPersistedChatStream;
   let capturedMessages:
-    | Parameters<typeof providerProxyService.createPersistedChatStream>[0]["messages"]
+    | Parameters<typeof mainChat.createPersistedChatStream>[0]["messages"]
     | null = null;
   let capturedParams:
-    | Parameters<typeof providerProxyService.createPersistedChatStream>[0]["params"]
+    | Parameters<typeof mainChat.createPersistedChatStream>[0]["params"]
     | null = null;
-  providerProxyService.createPersistedChatStream = (input) => {
+  mainChat.createPersistedChatStream = (input) => {
     capturedMessages = input.messages;
     capturedParams = input.params ?? null;
     return Readable.from([""]);
@@ -914,7 +801,7 @@ test("POST /proxy/chat/default prepends thread context summary as a system reque
     );
     assert.equal(capturedMessages?.[1]?.role, "user");
   } finally {
-    providerProxyService.createPersistedChatStream = originalPersistedStream;
+    mainChat.createPersistedChatStream = originalPersistedStream;
     await app.close();
   }
 });
@@ -955,11 +842,11 @@ test("POST /proxy/chat/default prepends bound role prompt before visible message
   });
   const app = await createAuthedApp(user);
 
-  const originalPersistedStream = providerProxyService.createPersistedChatStream;
+  const originalPersistedStream = mainChat.createPersistedChatStream;
   let capturedMessages:
-    | Parameters<typeof providerProxyService.createPersistedChatStream>[0]["messages"]
+    | Parameters<typeof mainChat.createPersistedChatStream>[0]["messages"]
     | null = null;
-  providerProxyService.createPersistedChatStream = (input) => {
+  mainChat.createPersistedChatStream = (input) => {
     capturedMessages = input.messages;
     return Readable.from([""]);
   };
@@ -991,7 +878,7 @@ test("POST /proxy/chat/default prepends bound role prompt before visible message
     assert.match(capturedMessages?.[0]?.content ?? "", /程序员人设|不要假装运行过代码/);
     assert.equal(capturedMessages?.at(-1)?.role, "user");
   } finally {
-    providerProxyService.createPersistedChatStream = originalPersistedStream;
+    mainChat.createPersistedChatStream = originalPersistedStream;
     await app.close();
   }
 });
@@ -1038,11 +925,11 @@ test("POST /proxy/chat/default applies bound role llmProfile to the default chat
   });
   const app = await createAuthedApp(user);
 
-  const originalPersistedStream = providerProxyService.createPersistedChatStream;
+  const originalPersistedStream = mainChat.createPersistedChatStream;
   let capturedParams:
-    | Parameters<typeof providerProxyService.createPersistedChatStream>[0]["params"]
+    | Parameters<typeof mainChat.createPersistedChatStream>[0]["params"]
     | null = null;
-  providerProxyService.createPersistedChatStream = (input) => {
+  mainChat.createPersistedChatStream = (input) => {
     capturedParams = input.params ?? null;
     return Readable.from([""]);
   };
@@ -1076,7 +963,7 @@ test("POST /proxy/chat/default applies bound role llmProfile to the default chat
       maxTokens: 640,
     });
   } finally {
-    providerProxyService.createPersistedChatStream = originalPersistedStream;
+    mainChat.createPersistedChatStream = originalPersistedStream;
     await app.close();
   }
 });
@@ -1099,9 +986,9 @@ test("POST /proxy/chat/default persists canonical image parts for default chat t
   });
   const app = await createAuthedApp(user);
 
-  const originalPersistedStream = providerProxyService.createPersistedChatStream;
+  const originalPersistedStream = mainChat.createPersistedChatStream;
 
-  providerProxyService.createPersistedChatStream = () => Readable.from([""]);
+  mainChat.createPersistedChatStream = () => Readable.from([""]);
 
   try {
     const response = await app.inject({
@@ -1150,7 +1037,7 @@ test("POST /proxy/chat/default persists canonical image parts for default chat t
       mediaType: "image/webp",
     });
   } finally {
-    providerProxyService.createPersistedChatStream = originalPersistedStream;
+    mainChat.createPersistedChatStream = originalPersistedStream;
     await app.close();
   }
 });
@@ -1173,8 +1060,8 @@ test("POST /proxy/chat/default persists assistant answers after image user messa
   });
   const app = await createAuthedApp(user);
 
-  const originalStreamTextForRole = providerProxyService.streamTextForRole;
-  providerProxyService.streamTextForRole = async function* () { yield "assistant "; yield "reply"; };
+  const originalStreamTextForRole = mainChat.streamText;
+  mainChat.streamText = async function* () { yield "assistant "; yield "reply"; };
 
   try {
     const response = await app.inject({
@@ -1219,7 +1106,7 @@ test("POST /proxy/chat/default persists assistant answers after image user messa
     assert.match(response.body, /"type":"text-delta"[^\n]*"delta":"reply"/);
     assert.equal(assistantMessage?.parts.at(0)?.type, "text");
   } finally {
-    providerProxyService.streamTextForRole = originalStreamTextForRole;
+    mainChat.streamText = originalStreamTextForRole;
     await app.close();
   }
 });
@@ -1242,8 +1129,8 @@ test("POST /proxy/chat/default emits an explicit error when default chat returns
   });
   const app = await createAuthedApp(user);
 
-  const originalStreamTextForRole = providerProxyService.streamTextForRole;
-  providerProxyService.streamTextForRole = async function* () {  };
+  const originalStreamTextForRole = mainChat.streamText;
+  mainChat.streamText = async function* () {  };
 
   try {
     const response = await app.inject({
@@ -1276,7 +1163,7 @@ test("POST /proxy/chat/default emits an explicit error when default chat returns
 
     assert.equal(assistantMessages.length, 0);
   } finally {
-    providerProxyService.streamTextForRole = originalStreamTextForRole;
+    mainChat.streamText = originalStreamTextForRole;
     await app.close();
   }
 });
@@ -1299,8 +1186,8 @@ test("POST /proxy/chat/default does not misroute pure image messages away from p
   });
   const app = await createAuthedApp(user);
 
-  const originalPersistedStream = providerProxyService.createPersistedChatStream;
-  providerProxyService.createPersistedChatStream = () => Readable.from([""]);
+  const originalPersistedStream = mainChat.createPersistedChatStream;
+  mainChat.createPersistedChatStream = () => Readable.from([""]);
 
   try {
     const response = await app.inject({
@@ -1342,7 +1229,7 @@ test("POST /proxy/chat/default does not misroute pure image messages away from p
     assert.equal(persistedUserMessage?.content, "");
     assert.equal(persistedUserMessage?.parts.length, 1);
   } finally {
-    providerProxyService.createPersistedChatStream = originalPersistedStream;
+    mainChat.createPersistedChatStream = originalPersistedStream;
     await app.close();
   }
 });
@@ -1365,8 +1252,8 @@ test("POST /proxy/chat/default preserves pure image user messages with empty con
   });
   const app = await createAuthedApp(user);
 
-  const originalPersistedStream = providerProxyService.createPersistedChatStream;
-  providerProxyService.createPersistedChatStream = () => Readable.from([""]);
+  const originalPersistedStream = mainChat.createPersistedChatStream;
+  mainChat.createPersistedChatStream = () => Readable.from([""]);
 
   try {
     const response = await app.inject({
@@ -1415,7 +1302,7 @@ test("POST /proxy/chat/default preserves pure image user messages with empty con
       mediaType: "image/webp",
     });
   } finally {
-    providerProxyService.createPersistedChatStream = originalPersistedStream;
+    mainChat.createPersistedChatStream = originalPersistedStream;
     await app.close();
   }
 });
@@ -1438,15 +1325,15 @@ test("POST /proxy/chat/default generates a thread title for pure image messages"
   });
   const app = await createAuthedApp(user);
 
-  const originalGenerateTextForRole = providerProxyService.generateTextForRole;
-  const originalStreamTextForRole = providerProxyService.streamTextForRole;
-  providerProxyService.streamTextForRole = async function* () { yield "这是一只猫"; };
-  const originalStreamTaskChatText = providerProxyService.streamTaskChatText;
-  providerProxyService.generateTextForRole = async (role, messages) => {
-    assert.equal(role, "llm");
+  const originalGenerateUtilityText = utilityModel.generateText;
+  const originalStreamTextForRole = mainChat.streamText;
+  mainChat.streamText = async function* () { yield "这是一只猫"; };
+  const originalStreamTaskChatText = utilityModel.streamText;
+  utilityModel.generateText = async (userId, messages) => {
+    assert.equal(userId, user.id);
     return messages[0]?.content.includes("生成一个简短的中文标题") ? "猫咪图片" : "这是一只猫";
   };
-  providerProxyService.streamTaskChatText = async function* () {
+  utilityModel.streamText = async function* () {
     throw new Error("Unexpected auxiliary model invocation");
   };
 
@@ -1484,9 +1371,9 @@ test("POST /proxy/chat/default generates a thread title for pure image messages"
     const persistedThread = threadService.getThreadById(thread.id, user.id);
     assert.equal(persistedThread?.title, "猫咪图片");
   } finally {
-    providerProxyService.streamTextForRole = originalStreamTextForRole;
-    providerProxyService.generateTextForRole = originalGenerateTextForRole;
-    providerProxyService.streamTaskChatText = originalStreamTaskChatText;
+    mainChat.streamText = originalStreamTextForRole;
+    utilityModel.generateText = originalGenerateUtilityText;
+    utilityModel.streamText = originalStreamTaskChatText;
     await app.close();
   }
 });
@@ -1509,16 +1396,16 @@ test("POST /proxy/chat/default falls back to the user's first sentence when LLM 
   });
   const app = await createAuthedApp(user);
 
-  const originalGenerateTextForRole = providerProxyService.generateTextForRole;
-  const originalStreamTextForRole = providerProxyService.streamTextForRole;
-  providerProxyService.streamTextForRole = async function* () { yield "主回复正常"; };
-  const originalStreamTaskChatText = providerProxyService.streamTaskChatText;
-  providerProxyService.generateTextForRole = async (role, messages) => {
-    assert.equal(role, "llm");
+  const originalGenerateUtilityText = utilityModel.generateText;
+  const originalStreamTextForRole = mainChat.streamText;
+  mainChat.streamText = async function* () { yield "主回复正常"; };
+  const originalStreamTaskChatText = utilityModel.streamText;
+  utilityModel.generateText = async (userId, messages) => {
+    assert.equal(userId, user.id);
     if (messages[0]?.content.includes("生成一个简短的中文标题")) throw new Error("LLM unavailable");
     return "主回复正常";
   };
-  providerProxyService.streamTaskChatText = async function* () {
+  utilityModel.streamText = async function* () {
     throw new Error("Unexpected auxiliary model invocation");
   };
 
@@ -1553,9 +1440,9 @@ test("POST /proxy/chat/default falls back to the user's first sentence when LLM 
     const persistedThread = threadService.getThreadById(thread.id, user.id);
     assert.equal(persistedThread?.title, "第一句标题。");
   } finally {
-    providerProxyService.streamTextForRole = originalStreamTextForRole;
-    providerProxyService.generateTextForRole = originalGenerateTextForRole;
-    providerProxyService.streamTaskChatText = originalStreamTaskChatText;
+    mainChat.streamText = originalStreamTextForRole;
+    utilityModel.generateText = originalGenerateUtilityText;
+    utilityModel.streamText = originalStreamTaskChatText;
     await app.close();
   }
 });
@@ -1569,7 +1456,6 @@ test("Durable cutover admission refuses an unsupported model before changing exi
   const app=await createAuthedApp(user);
   const prior=process.env.MIRA_AGENT_RUNTIME;
   process.env.MIRA_AGENT_RUNTIME="durable";
-  const resolver=vi.spyOn(providerResolution,"resolveProviderForRole").mockImplementation(()=>{throw Error("Unsupported configured provider");});
   const legacy=vi.spyOn(durableTransport,"startDurableChat");
   try{
     const result=await app.inject({method:"POST",url:"/proxy/chat/default",
@@ -1577,11 +1463,12 @@ test("Durable cutover admission refuses an unsupported model before changing exi
       payload:{id:thread.id,messageId:before[0].id,clientRequestId:crypto.randomUUID(),agentEnabled:true,
         messages:[{id:before[0].id,role:"user",parts:[{type:"text",text:"Replacement request"}]}]}});
     assert.equal(result.statusCode,400);
-    assert.match(result.body,/model roles or conversation context/);
+    assert.match(result.body,/main model or conversation context/);
+    assert.match(result.body,/Main model is not configured/);
     assert.deepEqual(threadService.getMessages(thread.id,user.id),before);
     assert.equal(legacy.mock.calls.length,0);
   }finally{
-    resolver.mockRestore();legacy.mockRestore();
+    legacy.mockRestore();
     if(prior===undefined)delete process.env.MIRA_AGENT_RUNTIME;else process.env.MIRA_AGENT_RUNTIME=prior;
     await app.close();
   }
@@ -1626,11 +1513,8 @@ test("Durable image admission rejects text-only and unsafe images before visible
   const app=await createAuthedApp(user);
   const prior=process.env.MIRA_AGENT_RUNTIME;
   process.env.MIRA_AGENT_RUNTIME="durable";
-  let model="text-only-fixture";
-  const resolver=vi.spyOn(providerResolution,"resolveProviderForRole").mockImplementation(role=>({
-    providerCode:"volcengine",providerTemplateCode:"openai-compatible-custom",providerConnectionId:"fixture-vision-admission",modelConfigId:"fixture-"+role,
-    baseUrl:"https://must-not-fetch.invalid/v1",apiKey:"fixture-only",model:role==="llm"?model:"text-child",params:{maxTokens:256,contextWindow:8192},
-  }));
+  vi.stubEnv("LANGUAGE_MODEL_SETTINGS_SECRET",randomBytes(32).toString("hex"));
+  fixtureMainModel(user.id,"https://must-not-fetch.invalid/v1","text-only-fixture");
   const legacy=vi.spyOn(durableTransport,"startDurableChat");
   const request=(image:string)=>app.inject({method:"POST",url:"/proxy/chat/default",
     headers:{authorization:"Bearer "+createLocalLoginAccessToken(user)},
@@ -1640,7 +1524,7 @@ test("Durable image admission rejects text-only and unsafe images before visible
     const result=await request("data:image/png;base64,AAAA");
     assert.equal(result.statusCode,400);
     assert.match(result.body,/does not declare image input support/);
-    model="gpt-4o";
+    fixtureMainModel(user.id,"https://must-not-fetch.invalid/v1","gpt-4o");
     const unsafe=await request("https://must-not-fetch.invalid/attachments/other.png");
     assert.equal(unsafe.statusCode,400);
     assert.match(unsafe.body,/remote URLs are not fetched/);
@@ -1649,7 +1533,7 @@ test("Durable image admission rejects text-only and unsafe images before visible
     assert.deepEqual(threadService.getMessages(thread.id,user.id),before);
     assert.equal(legacy.mock.calls.length,0);
   }finally{
-    resolver.mockRestore();legacy.mockRestore();
+    legacy.mockRestore();
     if(prior===undefined)delete process.env.MIRA_AGENT_RUNTIME;else process.env.MIRA_AGENT_RUNTIME=prior;
     await app.close();
   }
@@ -1766,7 +1650,7 @@ test("Durable alone admits local, paired and Cloud turns; context, workspace, hi
       const title=JSON.stringify(body.messages).includes("生成一个简短的中文标题");
       if(title){
         titleCalls++;
-        assert.equal(body.model,"gpt-4o");
+        assert.equal(body.model,"title-utility");
         assert.equal(Boolean(body.tools?.length),false,"Title generation must not expose Agent tools");
       }
       const direct=JSON.stringify(body.messages).includes("Answer directly");
@@ -1782,8 +1666,11 @@ test("Durable alone admits local, paired and Cloud turns; context, workspace, hi
   const app=await createRemoteGatewayApp();
   const user=userRepository.create({username:"native-host-"+crypto.randomUUID(),passwordHash:"hash",role:"user",isActive:true});
   const other=userRepository.create({username:"native-foreign-"+crypto.randomUUID(),passwordHash:"hash",role:"user",isActive:true});
-  const connection=providerSettingsService.createProviderConnection({templateCode:"openai-compatible-custom",displayName:"Isolated Host entry",baseUrl:"http://127.0.0.1:"+(endpoint.address() as {port:number}).port+"/v1",apiKey:"fixture-only"});
-  for(const type of ["llm","task","agentTask"] as const)modelConfigRepository.upsertDefault({type,name:"gpt-4o",providerConnectionId:connection.id,remoteModelId:type==="llm"?"gpt-4o":"gpt-4o-mini",params:JSON.stringify({maxTokens:256,contextWindow:8192})});
+  vi.stubEnv("LANGUAGE_MODEL_SETTINGS_SECRET",randomBytes(32).toString("hex"));
+  fixtureMainModel(user.id,"http://127.0.0.1:"+(endpoint.address() as {port:number}).port+"/v1","gpt-4o");
+  const {languageModelProviders,agentLanguageModelBindings}=await import("@/language-models/repository.js");
+  const utilityProvider=languageModelProviders.create(user.id,{name:"Title fixture",endpoint:"http://127.0.0.1:"+(endpoint.address() as {port:number}).port+"/v1",protocol:"openai-completions",apiKey:"fixture-only",models:[{id:"title-utility",name:"Title fixture"}]});
+  agentLanguageModelBindings.set(user.id,"utility",{binding:{providerId:utilityProvider.id,modelId:"title-utility"}});
   // Isolate the existing asynchronous memory consolidation from counts of
   // synchronous chat and Agent requests. Memory has its own tests.
   const {memoryService}=await import("@/memory/runtime");
@@ -1899,7 +1786,7 @@ test("retired knowledge-bound history is readable but cannot admit a new model r
   const before = threadService.createMessage(thread.id,user.id,{id:crypto.randomUUID(),role:"user",content:"Historical question",parts:[{type:"text",text:"Historical question"}]});
   getSqlite().prepare("UPDATE threads SET knowledge_base_id = (SELECT id FROM knowledge_bases LIMIT 1) WHERE id = ?").run(thread.id);
   const app = await createAuthedApp(user);
-  const model = vi.spyOn(providerProxyService,"createPersistedChatStream");
+  const model = vi.spyOn(mainChat,"createPersistedChatStream");
   try {
     for (const agentEnabled of [false,true]) {
       const response = await app.inject({method:"POST",url:"/proxy/chat/default",payload:{id:thread.id,agentEnabled,messages:[{id:crypto.randomUUID(),role:"user",parts:[{type:"text",text:"New question"}]}]}});
@@ -1911,7 +1798,7 @@ test("retired knowledge-bound history is readable but cannot admit a new model r
   } finally {model.mockRestore();await app.close();}
 });
 
-test("SMOKE-07 admits Main without a Child binding and freezes delegation for each new Run", async () => {
+test("SMOKE-07 uses the Main binding for Child delegation without a separate model role", async () => {
   const prior=process.env.MIRA_AGENT_RUNTIME;
   process.env.MIRA_AGENT_RUNTIME="durable";
   configureAgentRunPersistence({get:agentRunRepository.get.bind(agentRunRepository),update:agentRunRepository.update.bind(agentRunRepository),complete:agentRunRepository.complete.bind(agentRunRepository)});
@@ -1929,14 +1816,10 @@ test("SMOKE-07 admits Main without a Child binding and freezes delegation for ea
   await new Promise<void>(resolve=>endpoint.listen(0,"127.0.0.1",resolve));
   const app=await createRemoteGatewayApp();
   const user=userRepository.create({username:"smoke07-"+crypto.randomUUID(),passwordHash:"hash",role:"user",isActive:true});
-  const connection=providerSettingsService.createProviderConnection({templateCode:"openai-compatible-custom",displayName:"SMOKE-07 fixture",baseUrl:"http://127.0.0.1:"+(endpoint.address() as {port:number}).port+"/v1",apiKey:"fixture-only"});
-  const params=JSON.stringify({maxTokens:256,contextWindow:8192});
-  const bind=(type:"llm"|"task"|"agentTask",remoteModelId:string)=>modelConfigRepository.upsertDefault({type,name:remoteModelId,providerConnectionId:connection.id,remoteModelId,params});
-  const clearChild=()=>modelConfigRepository.updateDefault("agentTask",{name:"",providerCode:null,providerConnectionId:null,remoteModelId:null});
-  bind("llm","gpt-4o");bind("task","gpt-4o-mini");clearChild();
+  vi.stubEnv("LANGUAGE_MODEL_SETTINGS_SECRET",randomBytes(32).toString("hex"));
+  fixtureMainModel(user.id,"http://127.0.0.1:"+(endpoint.address() as {port:number}).port+"/v1","gpt-4o");
   try {
-    for(const enabled of [false,true]){
-      if(enabled)bind("agentTask","gpt-4.1-mini");
+    for(const _ of [0,1]){
       const thread=threadService.createThread({userId:user.id,title:"Existing title",agentEnabled:true});
       const id=crypto.randomUUID();
       const response=await app.inject({method:"POST",url:"/proxy/chat/default",headers:{authorization:"Bearer "+createAccessToken(user)},payload:{
@@ -1948,18 +1831,58 @@ test("SMOKE-07 admits Main without a Child binding and freezes delegation for ea
       assert.equal(packets.find(p=>p.type==="finish")?.finishReason,"stop",response.body);
       assert.equal(packets.filter(p=>p.type==="text-delta").map(p=>p.delta).join(""),"Main completed");
       const run=agentRunRepository.get(packets.find(p=>p.type==="data-durable-binding")?.data.runId)!;
-      assert.equal(run.runtimeInput?.durableChildEnabled,enabled);
+      assert.equal(run.runtimeInput?.durableChildEnabled,true);
+      assert.ok(run.runtimeInput?.nativeModelProvider);
       assert.equal(run.status,"completed");
       const offered=requests.at(-1)?.tools?.map(t=>t.function.name)??[];
-      assert.equal(offered.includes("delegate_task"),enabled);
+      assert.equal(offered.includes("delegate_task"),true);
       assert.equal(requests.at(-1)?.model,"gpt-4o");
       assert.ok(offered.some(name=>name!=="delegate_task"),"Main must still have tools");
     }
     assert.equal(requests.length,2,"No auxiliary or Child requests unless Main delegates");
   }finally{
-    clearChild();
     configureAgentRunPersistence(undefined);
     if(prior===undefined)delete process.env.MIRA_AGENT_RUNTIME;else process.env.MIRA_AGENT_RUNTIME=prior;
     await app.close();endpoint.closeAllConnections();await new Promise<void>(resolve=>endpoint.close(()=>resolve()));
   }
 },20000);
+
+test("default Task and ordinary Chat use separate account bindings and reject retired explicit providers",async()=>{
+  const requests: {model:string;messages:Array<{role:string;content:unknown}>;auth:string|undefined}[]=[];
+  const endpoint=http.createServer((req,res)=>{
+    let raw="";req.on("data",chunk=>raw+=chunk);req.on("end",()=>{
+      const body=JSON.parse(raw);
+      requests.push({model:body.model,messages:body.messages,auth:req.headers.authorization});
+      const base={id:"third-batch-fixture",object:"chat.completion.chunk",created:1,model:body.model};
+      res.writeHead(200,{"Content-Type":"text/event-stream"});
+      res.write("data: "+JSON.stringify({...base,choices:[{index:0,delta:{role:"assistant",content:body.model+" answer"},finish_reason:null}]})+"\n\n");
+      res.write("data: "+JSON.stringify({...base,choices:[{index:0,delta:{},finish_reason:"stop"}]})+"\n\n");
+      res.end("data: [DONE]\n\n");
+    });
+  });
+  await new Promise<void>(resolve=>endpoint.listen(0,"127.0.0.1",resolve));
+  const user=userRepository.create({username:"third-batch-"+crypto.randomUUID(),passwordHash:"hash",role:"user",isActive:true});
+  const app=await createAuthedApp(user);
+  vi.stubEnv("LANGUAGE_MODEL_SETTINGS_SECRET",randomBytes(32).toString("hex"));
+  const {languageModelProviders,agentLanguageModelBindings}=await import("@/language-models/repository.js");
+  const baseUrl="http://127.0.0.1:"+(endpoint.address() as {port:number}).port+"/v1";
+  const c=languageModelProviders.create(user.id,{name:"Fixture",endpoint:baseUrl,protocol:"openai-completions",apiKey:"fixture-only",models:[{id:"main-fixture",name:"Main"},{id:"utility-fixture",name:"Utility"}]});
+  agentLanguageModelBindings.set(user.id,"main",{binding:{providerId:c.id,modelId:"main-fixture"}});
+  const headers={authorization:"Bearer "+createAccessToken(user)};
+  const payload={messages:[{role:"user",parts:[{type:"text",text:"First"}]},{role:"assistant",parts:[{type:"text",text:"Previous answer"}]},{role:"user",parts:[{type:"text",text:"Continue"}]}]};
+  try{
+    const missing=await app.inject({method:"POST",url:"/proxy/task/default",headers,payload});
+    assert.match(missing.body,/Auxiliary model is not configured/);
+    assert.equal(requests.length,0);
+    agentLanguageModelBindings.set(user.id,"utility",{binding:{providerId:c.id,modelId:"utility-fixture"}});
+    const task=await app.inject({method:"POST",url:"/proxy/task/default",headers,payload});
+    assert.equal(task.statusCode,200,task.body);assert.match(task.body,/utility-fixture answer/);
+    const main=await app.inject({method:"POST",url:"/proxy/chat/default",headers,payload});
+    assert.equal(main.statusCode,200,main.body);assert.match(main.body,/main-fixture answer/);
+    const retired=await app.inject({method:"POST",url:"/proxy/chat/openai",headers,payload});
+    assert.equal(retired.statusCode,400,retired.body);
+    assert.deepEqual(requests.map(r=>r.model),["utility-fixture","main-fixture"]);
+    assert.ok(requests.every(r=>r.auth==="Bearer fixture-only"));
+    assert.ok(requests.every(r=>r.messages.some(m=>m.role==="assistant"&&JSON.stringify(m.content).includes("Previous answer"))));
+  }finally{await app.close();endpoint.closeAllConnections();await new Promise<void>(resolve=>endpoint.close(()=>resolve()));}
+});

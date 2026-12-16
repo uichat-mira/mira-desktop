@@ -1030,7 +1030,7 @@ const mcpRoutes: FastifyPluginAsync = async (app) => {
     routeHandler("Failed to resolve Harness tool candidates", async (request) =>
       success(
         await resolveHarnessToolCandidatesForTurn({
-          query: request.query.query,
+          userId:request.authUser?.id,          query: request.query.query,
           source: request.query.source ?? "agent_intent",
           maxTools: request.query.maxTools,
           topK: request.query.topK,
@@ -1078,7 +1078,7 @@ const mcpRoutes: FastifyPluginAsync = async (app) => {
     routeHandler("Failed to resolve Harness capability diagnostics", async (request) =>
       success(
         await resolveHarnessCapabilityDiagnostics({
-          query: request.query.query,
+          userId:request.authUser?.id,          query: request.query.query,
           source: request.query.source,
           topK: request.query.topK,
           minScore: request.query.minScore,

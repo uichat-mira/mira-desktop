@@ -15,9 +15,8 @@ import { initializeKnowledgeBaseDatabase } from "../src/db/knowledge-base.db";
 import { initializeRoleDatabase } from "../src/db/role.db";
 import { initializeThreadDatabase } from "../src/db/thread.db";
 import { agentRunRepository } from "../src/db/repositories/agent-run.repository";
-import { resetDatabaseClients, modelConfigRepository } from "../src/db";
-import { MANAGED_AGENT_TASK_PARAMS, MANAGED_TASK_PARAMS } from "../src/services/model-config.defaults";
-import { providerSettingsService } from "../src/services/provider-settings.service";
+import { resetDatabaseClients } from "../src/db";
+import { fixtureMainModel } from "../src/test-support/language-model-fixture";
 import { threadService } from "../src/services/thread.service";
 import { clearHarnessRegistry, registerTool } from "../src/harness/registry";
 import { readTool } from "../src/tools/native/read.tool";
@@ -50,6 +49,7 @@ async function main() {
   if(start) assert.ok(!fs.existsSync(receiptFile) && !fs.existsSync(note));
   else assert.ok(fs.existsSync(receiptFile) && fs.existsSync(note));
   fs.mkdirSync(workspace,{recursive:true});
+  process.env.LANGUAGE_MODEL_SETTINGS_SECRET ??= "disposable-child-approval-fixture-secret";
   initializeAuthDatabase(); initializeModelConfigDatabase(); initializeKnowledgeBaseDatabase();
   initializeRoleDatabase(); initializeThreadDatabase();
   configureAgentRunPersistence({
@@ -71,9 +71,7 @@ async function main() {
   if(start&&mode==="real"){
     const key=process.env.RESEARCH_API_KEY, baseUrl=process.env.RESEARCH_BASE_URL,model=process.env.RESEARCH_MODELS?.split(",")[0]?.trim();
     assert.ok(key&&baseUrl&&model);const url=new URL(baseUrl);assert.equal(url.protocol,"https:");assert.ok(!url.username&&!url.password&&!url.search&&!url.hash);
-    const provider=providerSettingsService.createProviderConnection({templateCode:"openai-compatible-custom",displayName:"AGT-081 isolated fixture",baseUrl,apiKey:key});
-    for(const type of ["llm","task","agentTask"] as const)modelConfigRepository.upsertDefault({type,name:model,providerConnectionId:provider.id,remoteModelId:model,
-      params:JSON.stringify({contextWindow:128000,...(type==="agentTask"?MANAGED_AGENT_TASK_PARAMS:type==="task"?MANAGED_TASK_PARAMS:{maxTokens:2048,temperature:0})})});
+    fixtureMainModel(1,baseUrl,model,"openai-completions",key);
   }
   const previous=start?undefined:JSON.parse(fs.readFileSync(receiptFile,"utf8"));
   const messages=[{role:"user" as const,content:"Use delegate_task to delegate the following bounded edit to your Child Agent (do not edit yourself): in the existing workspace file note.txt, replace "+oldText+" with "+newText+". Wait for the Child tool evidence and then tell me the exact new text based on its result."}];

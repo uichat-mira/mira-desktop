@@ -1,7 +1,7 @@
 import { memoryService } from "@/memory/runtime.js";
 import { shouldCommitTurnToMemory } from "@/memory/turn-commit-policy.js";
 import { threadService } from "@/services/thread.service.js";
-import type { NormalizedChatMessage } from "@/services/provider-proxy.service/index.js";
+import type { NormalizedChatMessage } from "@/services/provider-proxy.message-protocol.js";
 import {
   getNormalizedMessageText,
   hasNormalizedMessageParts,

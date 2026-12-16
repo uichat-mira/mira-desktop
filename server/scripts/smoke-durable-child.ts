@@ -9,8 +9,8 @@ import { initializeModelConfigDatabase } from "../src/db/model-config.db";
 import { initializeKnowledgeBaseDatabase } from "../src/db/knowledge-base.db";
 import { initializeRoleDatabase } from "../src/db/role.db";
 import { initializeThreadDatabase } from "../src/db/thread.db";
-import { resetDatabaseClients, modelConfigRepository } from "../src/db";
-import { providerSettingsService } from "../src/services/provider-settings.service";
+import { resetDatabaseClients } from "../src/db";
+import { fixtureMainModel } from "../src/test-support/language-model-fixture";
 import { threadService } from "../src/services/thread.service";
 import { clearHarnessRegistry, registerTool } from "../src/harness/registry";
 import { readTool } from "../src/tools/native/read.tool";
@@ -34,21 +34,7 @@ async function main() {
   assert.ok(!url.username && !url.password && !url.search && !url.hash);
   initializeAuthDatabase(); initializeModelConfigDatabase(); initializeKnowledgeBaseDatabase();
   initializeRoleDatabase(); initializeThreadDatabase();
-  const connection = providerSettingsService.createProviderConnection({
-    templateCode: "openai-compatible-custom", displayName: "AGT-080 isolated fixture", baseUrl, apiKey: key,
-  });
-  modelConfigRepository.upsertDefault({
-    type: "llm", name: model, params: JSON.stringify({ maxTokens: 2048, contextWindow: 128000, temperature: 0.2 }),
-    providerConnectionId: connection.id, remoteModelId: model,
-  });
-  modelConfigRepository.upsertDefault({
-    type: "task", name: model, params: JSON.stringify({ maxTokens: 512, contextWindow: 128000, temperature: 0 }),
-    providerConnectionId: connection.id, remoteModelId: model,
-  });
-  modelConfigRepository.upsertDefault({
-    type: "agentTask", name: model, params: JSON.stringify({ maxTokens: 2048, contextWindow: 128000, temperature: 0 }),
-    providerConnectionId: connection.id, remoteModelId: model,
-  });
+  fixtureMainModel(1,baseUrl,model,"openai-completions",key);
   const root = createTimestampedTestArtifactPath("workspace", "durable-child");
   const workspace = path.join(root, "workspace");
   fs.mkdirSync(workspace, { recursive: true });
@@ -76,7 +62,7 @@ async function main() {
       userId: 1, goal, messages, requestContextMessages, workspaceRoot: workspace,
     }, { storageRoot: path.join(root, "durable"), maxTurns: DEFAULT_NATIVE_EXECUTION.maxTurns, autoCompaction: DEFAULT_NATIVE_EXECUTION.autoCompaction, child: true });
     const mainResults = result.entries.flatMap(e=>e.model??[]).filter(m=>m.role==="toolResult");
-    const binding=resolveDurableMainModel(true);
+    const binding=resolveDurableMainModel(1,true);
     const session=await openDurableCandidate({storageRoot:path.join(root,"durable"),owner:{userId:1,runId:run.id},...binding});
     try {
       const {harness,context,conversation}=session;

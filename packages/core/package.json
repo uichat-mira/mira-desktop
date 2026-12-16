@@ -10,7 +10,8 @@
     "./durable-events": "./src/durable-events.ts",
     "./agent-effort": "./src/agent-effort.ts",
     "./tool-risk": "./src/tool-risk.ts",
-    "./trajectory": "./src/trajectory.ts"
+    "./trajectory": "./src/trajectory.ts",
+    "./language-models": "./src/language-models.ts"
   },
   "scripts": {
     "build": "tsc -p tsconfig.json",

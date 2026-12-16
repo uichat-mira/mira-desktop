@@ -21,8 +21,10 @@ export const projectConfiguredContextWindow=(state:ConfiguredContextInput,model:
   const policy=getContextBudgetPolicy({name:"plain-chat",model:model.id,params:{maxTokens:model.maxTokens}});
   const system=ConversationTrimmer.toTokenBudget([...preface,...messages.slice(0,-1).filter(m=>m.role==="system")],policy.prefaceMaxTokens,"head");
   const systemPrompt=system.map(messageText).join("\n\n");
-  const available=Math.max(0,model.contextWindow-model.maxTokens-estimateMessagesTokens([...system,latest]));
-  if(estimateMessagesTokens([...system,latest])>model.contextWindow-model.maxTokens)throw Error("Required native conversation context exceeds the model window.");
+  // Pi represents unknown context windows with zero. In that case apply the
+  // existing app history cap, not a fabricated provider capacity.
+  const available=model.contextWindow>0?Math.max(0,model.contextWindow-model.maxTokens-estimateMessagesTokens([...system,latest])):policy.historyMaxTokens;
+  if(model.contextWindow>0&&estimateMessagesTokens([...system,latest])>model.contextWindow-model.maxTokens)throw Error("Required native conversation context exceeds the model window.");
   const history=ConversationTrimmer.toTokenBudget(messages.slice(0,-1).filter(m=>m.role!=="system"),Math.min(available,policy.historyMaxTokens),"tail");
   return {systemPrompt,latest,history};
 };

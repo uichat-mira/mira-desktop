@@ -1059,7 +1059,7 @@ function UChatMessageRow({
           />}
           <UChatAssistantBubbleShell>
             {textAndMediaParts.length === 0 && isActiveRunMessage && !durablePresentation.hasActivity && !hasDurableOutcome && !activeGeneration ? (
-              <div role="status" className="inline-flex items-center gap-2 text-sm text-text-secondary">
+              <div role="status" className="flex h-chat-avatar items-center gap-2 text-sm text-text-secondary">
                 <UChatWaitingDots />
                 <span className="sr-only">
                   {resolveUChatTypingLabel({
@@ -1122,7 +1122,7 @@ function UChatMessageRow({
 
             {activeGeneration && (
               <div role="status" data-durable-generation-id={activeGeneration.id}
-                className="my-2 flex items-center gap-2 text-chat-trace text-text-tertiary">
+                className={`my-2 flex items-center gap-2 text-chat-trace text-text-tertiary ${activeGeneration.status === "generating" ? "first:my-0 first:min-h-chat-avatar" : ""}`}>
                 {activeGeneration.status === "generating" ? (
                   <>
                     <UChatWaitingDots />
