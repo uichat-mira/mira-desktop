@@ -261,7 +261,7 @@ function parseDocumentVersions(raw: string): Record<string, number> {
   try {
     const parsed = JSON.parse(raw) as unknown;
     if (typeof parsed !== 'object' || parsed === null || Array.isArray(parsed)) throw new Error('invalid map');
-    const result: Record<string, number> = {};
+    const result: Record<string, number> = Object.create(null);
     for (const [id, version] of Object.entries(parsed)) {
       if (!Number.isInteger(version) || version < 1) throw new Error('invalid version');
       result[id] = version;
@@ -427,7 +427,7 @@ export interface DocumentPageQuery {
   collectionId?: string;
   includeDeleted: boolean;
   q?: string;
-  statusScope?: 'active' | 'excluded';
+  indexStatus?: DocumentIndexStatus;
   after?: { updatedAt: string; id: string };
   limit: number;
 }
@@ -445,6 +445,12 @@ export class AtlasStore {
 
   constructor(database: AtlasDatabase) {
     this.database = database;
+    // Filtered pages pin the generation in the same read transaction. No SQL
+    // or JSON decoding inside the function and no second copy of the map.
+    database.db.function('atlas_indexed_version', { directOnly: true }, (id) => {
+      const version = this.activeGenerationVersionsCache?.versions[String(id)];
+      return typeof version === 'number' ? version : null;
+    });
   }
 
   get dbPath(): string {
@@ -860,9 +866,7 @@ export class AtlasStore {
   /**
    * One keyset page of lightweight document summaries ordered by
    * (updated_at DESC, id DESC). Never selects content or normalized_text and
-   * never uses OFFSET. Index-status filtering is applied by the caller from
-   * one active-generation lookup, so this query stays independent of chunk or
-   * per-document status queries.
+   * never uses OFFSET. Only status filters need to resolve membership before LIMIT.
    */
   listDocumentSummaryRows(query: DocumentPageQuery): DocumentSummaryRow[] {
     const clauses: string[] = [];
@@ -871,28 +875,42 @@ export class AtlasStore {
       clauses.push('d.collection_id = ?');
       args.push(query.collectionId);
     }
+    if (query.after) {
+      clauses.push('(d.updated_at, d.id) < (?, ?)');
+      args.push(query.after.updatedAt, query.after.id);
+    }
+    if (query.indexStatus === 'indexed' || query.indexStatus === 'pending') {
+      const generation = this.activeGenerationVersions();
+      if (!generation && query.indexStatus === 'indexed') return [];
+      if (generation) {
+        // Probe IDs from the page index. Only later revisions can supersede
+        // a published version. The history primary key covers this set.
+        const indexed = `(atlas_indexed_version(d.id) IS NOT NULL AND d.id NOT IN (
+          SELECT document_id FROM document_versions
+          WHERE version > 1 AND version > atlas_indexed_version(document_id)
+        ))`;
+        clauses.push(query.indexStatus === 'indexed' ? indexed : `NOT ${indexed}`);
+      }
+      clauses.push("d.status = 'active' AND c.status = 'active'");
+    } else if (query.indexStatus === 'excluded') {
+      clauses.push("(d.status != 'active' OR c.status IS NULL OR c.status != 'active')");
+    }
     if (!query.includeDeleted) clauses.push("d.status != 'deleted'");
     if (query.q) {
       clauses.push('instr(lower(d.title), lower(?)) > 0');
       args.push(query.q);
     }
-    if (query.statusScope === 'active') {
-      clauses.push("d.status = 'active' AND c.status = 'active'");
-    } else if (query.statusScope === 'excluded') {
-      clauses.push("(d.status != 'active' OR c.status IS NULL OR c.status != 'active')");
-    }
-    if (query.after) {
-      clauses.push('(d.updated_at < ? OR (d.updated_at = ? AND d.id < ?))');
-      args.push(query.after.updatedAt, query.after.updatedAt, query.after.id);
-    }
     const where = clauses.length > 0 ? ` WHERE ${clauses.join(' AND ')}` : '';
     args.push(query.limit);
+    // A status-only index would sort every active row before applying LIMIT.
+    const pageIndex = query.collectionId ? 'documents_collection_page_all_idx'
+      : query.includeDeleted ? 'documents_page_all_idx' : 'documents_page_live_idx';
     const rows = this.database.db
       .prepare(
         `SELECT d.id, d.collection_id, d.title, d.source_path, d.origin, d.media_type,
                 d.content_version, d.status, d.created_at, d.updated_at,
                 c.status AS collection_status
-         FROM documents d
+         FROM documents d INDEXED BY ${pageIndex}
          LEFT JOIN collections c ON c.id = d.collection_id
          ${where}
          ORDER BY d.updated_at DESC, d.id DESC

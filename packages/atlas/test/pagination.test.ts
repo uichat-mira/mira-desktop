@@ -8,8 +8,8 @@ function seedDocuments(
   collectionId: string,
   count: number,
   prefix = 'doc',
+  timestamp = '2026-12-01T00:00:00.000Z',
 ) {
-  const timestamp = '2026-12-01T00:00:00.000Z';
   const insert = runtime.database.db.prepare(
     `INSERT INTO documents(id, collection_id, title, source_path, origin, media_type, content, normalized_text,
        content_hash, content_version, status, created_at, updated_at)
@@ -194,6 +194,57 @@ test('backend search, collection and index-status filters combine with cursor pa
   }
 });
 
+test('sparse filters page once, preserve zero-chunk documents and reject stale versions', async () => {
+  const { runtime } = openTestAtlas('pagination-sparse', { provider: new DeterministicTestProvider() });
+  try {
+    const { id: collectionId } = runtime.manager.createCollection({ id: 'sparse', name: 'Sparse' });
+    for (const id of ['empty', 'current', 'stale']) {
+      runtime.manager.importDocument({
+        collectionId, id, title: id, mediaType: 'text/plain', content: id === 'empty' ? '' : id,
+      });
+    }
+    const query = { collectionId, indexStatus: 'indexed', limit: 1 } as const;
+    assert.deepEqual(runtime.manager.listDocumentSummaries(query), { items: [], nextCursor: null });
+    await runAllJobs(runtime);
+    runtime.manager.editDocument('stale', { content: 'next' });
+    seedDocuments(runtime, collectionId, 1501, 'bulk', '2030-01-01T00:00:00.000Z');
+
+    runtime.manager.listDocumentSummaries({ collectionId }); // Prime the immutable generation.
+    const db = runtime.database.db;
+    const prepare = db.prepare.bind(db);
+    const sql: string[] = [];
+    db.prepare = (statement) => {
+      sql.push(statement);
+      return prepare(statement);
+    };
+    const first = runtime.manager.listDocumentSummaries(query);
+    assert.ok(first.nextCursor);
+    const last = runtime.manager.listDocumentSummaries({ ...query, cursor: first.nextCursor });
+    assert.equal(last.nextCursor, null);
+    assert.deepEqual([...first.items, ...last.items].map(d => d.id).sort(), ['current', 'empty']);
+    assert.equal(sql.length, 4, 'one generation lookup and one statement per page');
+    assert.equal(sql.filter(s => s.includes('FROM documents d')).length, 2);
+
+    const pending = runtime.manager.listDocumentSummaries({ indexStatus: 'pending', q: 'stale' });
+    assert.deepEqual(pending.items.map(d => d.id), ['stale']);
+    const filtered = sql.at(-1)!;
+    const plan = prepare(`EXPLAIN QUERY PLAN ${filtered}`).all('stale', 51);
+    assert.match(JSON.stringify(plan), /documents_page_live_idx/);
+    assert.doesNotMatch(JSON.stringify(plan), /TEMP B-TREE/i);
+    sql.length = 0;
+    runtime.manager.listDocumentSummaries({ collectionId });
+    runtime.manager.listDocumentSummaries({ collectionId });
+    assert.doesNotMatch(sql.join(' '), /json_each/i, 'ordinary pages must not expand version JSON');
+    assert.equal(sql.filter(s => s.includes('FROM index_generations')).length, 0);
+    db.prepare = prepare;
+    assert.deepEqual(
+      runtime.manager.listDocumentSummaries({ collectionId, indexStatus: 'indexed', q: 'stale' }).items, [],
+    );
+  } finally {
+    runtime.close();
+  }
+});
+
 test('document page query uses indexes, no OFFSET and a constant number of prepared statements', () => {
   const { runtime } = openTestAtlas('pagination-plan');
   try {
@@ -210,13 +261,13 @@ test('document page query uses indexes, no OFFSET and a constant number of prepa
          FROM documents d
          LEFT JOIN collections c ON c.id = d.collection_id
          WHERE d.collection_id = ? AND d.status != 'deleted'
-           AND (d.updated_at < ? OR (d.updated_at = ? AND d.id < ?))
+           AND (d.updated_at, d.id) < (?, ?)
          ORDER BY d.updated_at DESC, d.id DESC
          LIMIT ?`,
       )
-      .all('plan', '2026-12-02', '2026-12-02', 'p-9999', 51) as Array<{ detail: string }>;
+      .all('plan', '2026-12-02', 'p-9999', 51) as Array<{ detail: string }>;
     const planText = plan.map((row) => row.detail).join('\n');
-    assert.match(planText, /documents_collection_page_all_idx/);
+    assert.match(planText, /documents_collection_page_all_idx.*updated_at/);
     assert.doesNotMatch(planText, /TEMP B-TREE/i);
     assert.doesNotMatch(planText, /SCAN d\b/);
     const globalPlan = raw
@@ -226,11 +277,11 @@ test('document page query uses indexes, no OFFSET and a constant number of prepa
          FROM documents d
          LEFT JOIN collections c ON c.id = d.collection_id
          WHERE d.status != 'deleted'
-           AND (d.updated_at < ? OR (d.updated_at = ? AND d.id < ?))
+           AND (d.updated_at, d.id) < (?, ?)
          ORDER BY d.updated_at DESC, d.id DESC
          LIMIT ?`,
       )
-      .all('2026-12-02', '2026-12-02', 'p-9999', 51) as Array<{ detail: string }>;
+      .all('2026-12-02', 'p-9999', 51) as Array<{ detail: string }>;
     const globalPlanText = globalPlan.map((row) => row.detail).join('\n');
     assert.match(globalPlanText, /documents_page_live_idx/);
     assert.doesNotMatch(globalPlanText, /TEMP B-TREE/i);

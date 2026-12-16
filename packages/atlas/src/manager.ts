@@ -333,8 +333,8 @@ export class AtlasManager {
    *
    * Results are ordered by (updatedAt DESC, id DESC) with an opaque cursor
    * bound to the active filters. Lists never select source content, never use
-   * OFFSET, and compute index status from one active-generation map rather
-   * than querying each document. `nextCursor: null` is the explicit end.
+   * OFFSET, and filter index status in SQLite from the active generation's
+   * document versions before LIMIT. `nextCursor: null` is the explicit end.
    */
   listDocumentSummaries(options: DocumentListQuery = {}): DocumentPage {
     return this.store.read(() => {
@@ -364,55 +364,36 @@ export class AtlasManager {
         throw new AtlasError('INVALID_ARGUMENT', 'limit is out of range');
       }
       const filterDigest = documentListFilterDigest({ collectionId, includeDeleted, q, indexStatus });
-      let after = options.cursor === undefined
+      const after = options.cursor === undefined
         ? undefined
         : decodeDocumentCursor(options.cursor, filterDigest);
-      const generation = this.store.activeGenerationVersions();
-      const statusScope = indexStatus === 'excluded' ? 'excluded' : indexStatus ? 'active' : undefined;
-      const items: DocumentSummary[] = [];
-      let hasMore = false;
-      while (items.length < limit + 1) {
-        const remaining = limit + 1 - items.length;
-        const fetchLimit = indexStatus ? Math.max(remaining, 500) : remaining;
-        const rows = this.store.listDocumentSummaryRows({
-          collectionId,
-          includeDeleted,
-          q,
-          after,
-          limit: fetchLimit,
-          statusScope,
-        });
-        if (rows.length === 0) break;
-        for (const row of rows) {
-          let rowStatus: DocumentIndexStatus;
-          if (row.status !== 'active' || row.collectionStatus !== 'active') rowStatus = 'excluded';
-          else if (!generation) rowStatus = 'pending';
-          else rowStatus = generation.versions[row.id] === row.contentVersion ? 'indexed' : 'pending';
-          if (indexStatus && rowStatus !== indexStatus) continue;
-          items.push({
-            id: row.id,
-            collectionId: row.collectionId,
-            title: row.title,
-            sourcePath: row.sourcePath,
-            origin: row.origin,
-            mediaType: row.mediaType,
-            contentVersion: row.contentVersion,
-            status: row.status,
-            createdAt: row.createdAt,
-            updatedAt: row.updatedAt,
-            indexStatus: rowStatus,
-          });
-          if (items.length > limit) {
-            hasMore = true;
-            break;
-          }
-        }
-        if (hasMore) break;
-        if (rows.length < fetchLimit) break;
-        const lastRow = rows[rows.length - 1];
-        after = { updatedAt: lastRow.updatedAt, id: lastRow.id };
-      }
-      if (items.length > limit) items.length = limit;
+      const generation = indexStatus ? null : this.store.activeGenerationVersions();
+      const rows = this.store.listDocumentSummaryRows({
+        collectionId,
+        includeDeleted,
+        q,
+        indexStatus,
+        after,
+        limit: limit + 1,
+      });
+      const hasMore = rows.length > limit;
+      const pageRows = hasMore ? rows.slice(0, limit) : rows;
+      const items: DocumentSummary[] = pageRows.map((row) => ({
+        id: row.id,
+        collectionId: row.collectionId,
+        title: row.title,
+        sourcePath: row.sourcePath,
+        origin: row.origin,
+        mediaType: row.mediaType,
+        contentVersion: row.contentVersion,
+        status: row.status,
+        createdAt: row.createdAt,
+        updatedAt: row.updatedAt,
+        indexStatus: indexStatus ?? (
+          row.status !== 'active' || row.collectionStatus !== 'active' ? 'excluded'
+          : generation?.versions[row.id] === row.contentVersion ? 'indexed' : 'pending'
+        ),
+      }));
       const last = items[items.length - 1];
       return {
         items,
