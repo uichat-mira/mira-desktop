@@ -261,7 +261,8 @@ const ttsRoutes: FastifyPluginAsync<TtsRouteOptions> = async (app, options) => {
         body = request.body as GptSovitsSynthesisRequest;
       }
 
-      const job = await ttsService.synthesizeGptSovits(body, upload);
+      if(!request.authUser)throw badRequest("Authenticated model owner is required");
+      const job = await ttsService.synthesizeGptSovits(request.authUser.id, body, upload);
       if (job.status === "failed") {
         throw badRequest(job.errorMessage || "GPT-SoVITS synthesis failed");
       }

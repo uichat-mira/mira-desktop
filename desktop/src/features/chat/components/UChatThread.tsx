@@ -1,5 +1,4 @@
 import { isToolApprovalThreshold, type ToolApprovalThreshold } from "@ui-chat-mira/core/tool-risk";
-"use client";
 
 import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
@@ -58,6 +57,7 @@ import {
   resolveExplicitSkillsForSubmission,
 } from "./AgentSkillComposerSuggestion";
 
+import { setAgentLanguageModelBinding } from "@/shared/api/languageModels";
 import { AgentExecutionComposerContext, AgentExecutionComposerControl } from "./AgentExecutionComposerControl";
 import { isAgentExecutionStrength, type AgentExecutionStrength } from "@/shared/api/agentExecution";
 import { TrajectoryActivityAction, useTrajectoryNavigation } from "@/features/trajectory/navigation";
@@ -98,7 +98,7 @@ export default function UChatThread() {
           status?: "waiting_approval" | "blocked" | "completed" | "failed";
         })
       : null;
-  const { hasDefaultEmbedding, hasDefaultLlm, configMap } =
+  const { hasDefaultLlm, mainModel, languageProviders = [], loading: modelsLoading, errorMessage: modelError } =
     useRoleModelConfigs();
   const {
     draftRoleId,
@@ -156,6 +156,26 @@ export default function UChatThread() {
     catch (error) { message.error(error instanceof Error ? error.message : t("settings.agentApproval.saveFailed")); }
     finally { savingStrength.current.delete(activeThreadId); setSavingStrengthIds(new Set(savingStrength.current)); }
   };
+  const [modelSaving, setModelSaving] = useState(false);
+  const modelGroups = useMemo(() => languageProviders.map(provider => ({
+    id: provider.id, label: provider.name,
+    options: provider.models.map(model => ({
+      value: JSON.stringify([provider.id, model.id]), label: model.name, keywords: [model.id],
+    })),
+  })), [languageProviders]);
+  const changeMainModel = async (value: string) => {
+    if (isRunning || modelSaving || modelsLoading) return;
+    const [providerId, modelId] = JSON.parse(value) as [string, string];
+    setModelSaving(true);
+    try {
+      await setAgentLanguageModelBinding("main", { providerId, modelId });
+      message.success(t("settings.agentModels.saved"));
+    } catch (error) {
+      message.error(error instanceof Error ? error.message : t("settings.agentModels.saveFailed"));
+    } finally {
+      setModelSaving(false);
+    }
+  };
   const canRunAgent = isAgentEnabled && !strengthSaving;
   const isAgentRunning =
     isRunning &&
@@ -176,9 +196,7 @@ export default function UChatThread() {
   const { isComposerDisabled, isSendDisabled, placeholder } =
     useUChatComposerState({
       isCurrentThreadRunning: isRunning,
-      hasKnowledgeBase: false,
       hasDefaultLlm,
-      hasDefaultEmbedding,
     });
 
   useEffect(() => {
@@ -527,7 +545,14 @@ export default function UChatThread() {
 
   return (
     <>
-      <AgentExecutionComposerContext.Provider value={{enabled:isAgentEnabled && !historicalKnowledgeThread, disabled:isRunning || strengthSaving, value:strength, approvalValue:approval, onApprovalSelect:value=>void handleApproval(value), modelName:hasDefaultLlm ? configMap.llm?.name || configMap.llm?.remoteModelId || undefined : undefined, modelKey:JSON.stringify([configMap.llm?.providerConnectionId,configMap.llm?.remoteModelId,configMap.llm?.params]), onSelect:value=>void handleStrength(value)}}>
+      <AgentExecutionComposerContext.Provider value={{enabled:isAgentEnabled && !historicalKnowledgeThread, disabled:isRunning || strengthSaving, value:strength, approvalValue:approval, onApprovalSelect:value=>void handleApproval(value), modelPicker: historicalKnowledgeThread ? undefined : {
+        ariaLabel: t("settings.agentModels.defaultMain"),
+        value: mainModel ? JSON.stringify([mainModel.binding.providerId, mainModel.binding.modelId]) : "",
+        selectedLabel: mainModel?.name || t("settings.agentModels.chooseMain"),
+        groups: modelGroups, searchPlaceholder: t("settings.agentModels.search"),
+        emptyText: modelError || t(modelGroups.some(group => group.options.length) ? "settings.agentModels.noMatches" : "settings.agentModels.emptyCatalog"),
+        disabled: isRunning || modelSaving || modelsLoading, onChange: value => void changeMainModel(value),
+      }, modelKey:mainModel?.key??"", onSelect:value=>void handleStrength(value)}}>
       <DesktopChatMessageExtensionsProvider
         onRequestTts={handleRequestTts}
         onRequestImage={showImageAction ? handleRequestImage : undefined}
@@ -550,7 +575,7 @@ export default function UChatThread() {
           hasKnowledgeBase={false}
           placeholder={historicalKnowledgeThread ? t("chat.thread.legacyKnowledgeReadOnly", { defaultValue: "Legacy knowledge-base conversation · read only" }) : placeholder}
           isComposerDisabled={isComposerDisabled || historicalKnowledgeThread}
-          isSendDisabled={isSendDisabled || historicalKnowledgeThread || strengthSaving}
+          isSendDisabled={isSendDisabled || historicalKnowledgeThread || strengthSaving || modelSaving || modelsLoading}
           onComposerTextChange={(value) => runtime.setComposerText(value)}
           onComposerAttachmentsChange={(files) =>
             runtime.setComposerAttachments(files)

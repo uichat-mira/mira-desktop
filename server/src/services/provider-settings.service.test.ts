@@ -10,7 +10,7 @@ import {
   providerModelRepository,
 } from "@/db/repositories";
 import { modelConfigService } from "./model-config.service.js";
-import { buildDefaultParams, MANAGED_TASK_PARAMS, MANAGED_AGENT_TASK_PARAMS } from "./model-config.defaults.js";
+import { buildDefaultParams } from "./model-config.defaults.js";
 import { providerSettingsService } from "./provider-settings.service.js";
 import * as openAiCompatibleProvider from "./openai-compatible-provider.js";
 import { createTimestampedTestArtifactPath } from "@/test-support/artifacts.js";
@@ -155,52 +155,30 @@ test("initializeModelConfigDatabase upgrades legacy model-role tables and seeds 
   const imageGenerationConfig =
     modelConfigRepository.findDefaultByType("imageGeneration");
   assert.ok(taskConfig);
-  assert.ok(agentTaskConfig);
+  assert.ok(!agentTaskConfig);
   assert.ok(imageGenerationConfig);
-  assert.deepEqual(taskConfig ? JSON.parse(taskConfig.params) : null, {
-    enabled: true,
-    temperature: 0,
-    topP: 1,
-    topK: 20,
-    maxTokens: 4096,
-    frequencyPenalty: 0,
-    presencePenalty: 0,
-  });
-  assert.deepEqual(agentTaskConfig ? JSON.parse(agentTaskConfig.params) : null, {
-    enabled: true,
-    temperature: 0,
-    topP: 1,
-    topK: 20,
-    maxTokens: 32768,
-    frequencyPenalty: 0,
-    presencePenalty: 0,
-  });
-  assert.deepEqual(
-    imageGenerationConfig ? JSON.parse(imageGenerationConfig.params) : null,
-    { enabled: true },
-  );
-
-  const paramTemplates = modelConfigService.getParamTemplates();
-  assert.equal(paramTemplates.agentTask.length, 6);
-  assert.equal(paramTemplates.imageGeneration.length, 1);
+  assert.equal(JSON.parse(taskConfig!.params).temperature,0.7);
+  assert.equal(JSON.parse(taskConfig!.params).maxTokens,2048);
+  assert.deepEqual(JSON.parse(imageGenerationConfig!.params),{enabled:true});
+  assert.deepEqual(Object.keys(modelConfigService.getParamTemplates()).sort(),["imageGeneration","voice"]);
+  assert.equal(modelConfigService.getParamTemplates().imageGeneration.length,1);
+  assert.ok(modelConfigService.getAllDefaultConfigs().every(c=>!["llm","task","agentTask","evaluation","embedding","rerank"].includes(c.type)));
 
   const codePlan = providerConnectionRepository.findById("volcengine-code-plan");
   const agentPlan = providerConnectionRepository.findById("volcengine-agent-plan");
   const existingCustom = providerConnectionRepository.findById(
     "existing-custom-provider",
   );
-  assert.equal(codePlan?.templateCode, "volcengine-code-plan");
-  assert.equal(agentPlan?.templateCode, "volcengine-agent-plan");
-  assert.equal(codePlan?.providerCode, "volcengine");
-  assert.equal(agentPlan?.providerCode, "volcengine");
+  assert.ok(!codePlan);
+  assert.ok(!agentPlan);
   assert.equal(existingCustom?.displayName, "Existing Custom Provider");
 });
 
 test("initializeModelConfigDatabase upgrades legacy provider_code constraint so google role binding can persist", () => {
   const updated = modelConfigRepository.upsertDefault({
-    type: "llm",
+    type: "voice",
     name: "gemini-2.5-flash",
-    params: JSON.stringify(buildDefaultParams("llm")),
+    params: JSON.stringify(buildDefaultParams("voice")),
     providerCode: "google",
     providerConnectionId: "google",
     remoteModelId: "gemini-2.5-flash",
@@ -211,7 +189,7 @@ test("initializeModelConfigDatabase upgrades legacy provider_code constraint so 
   assert.equal(updated.remoteModelId, "gemini-2.5-flash");
 });
 
-test("provider settings detail surfaces agentTask and imageGeneration assignments", () => {
+test("provider settings detail surfaces voice and imageGeneration assignments", () => {
   providerModelRepository.replaceForProvider("ollama", [
     {
       providerCode: "ollama",
@@ -233,7 +211,7 @@ test("provider settings detail surfaces agentTask and imageGeneration assignment
     },
   ]);
 
-  providerSettingsService.selectRoleModel("ollama", "agentTask", "qwen-agent");
+  providerSettingsService.selectRoleModel("ollama", "voice", "qwen-agent");
   providerSettingsService.selectRoleModel(
     "openai",
     "imageGeneration",
@@ -245,7 +223,7 @@ test("provider settings detail surfaces agentTask and imageGeneration assignment
   const summaries = providerSettingsService.getProviderSummaries();
   const ollamaSummary = summaries.find((item) => item.code === "ollama");
 
-  assert.deepEqual(ollamaDetail.assignments.agentTask, {
+  assert.deepEqual(ollamaDetail.assignments.voice, {
     providerCode: "ollama",
     providerConnectionId: "ollama",
     providerTemplateCode: "ollama",
@@ -260,7 +238,7 @@ test("provider settings detail surfaces agentTask and imageGeneration assignment
     modelName: "flux-image",
   });
   assert.equal(openAiDetail.provider.capabilities.imageAdapter, "openai-images");
-  assert.ok(ollamaDetail.provider.capabilities.supportsRoles.includes("agentTask"));
+  assert.ok(ollamaDetail.provider.capabilities.supportsRoles.includes("voice"));
   assert.equal(
     openAiDetail.provider.capabilities.supportsRoles.includes("imageGeneration"),
     true,
@@ -275,42 +253,13 @@ test("provider settings expose image adapter capability for openai", () => {
   assert.ok(detail.provider.capabilities.supportsRoles.includes("imageGeneration"));
 });
 
-test("provider settings expose independent Ark Plan templates", () => {
-  const templates = providerSettingsService.listProviderTemplates();
-  const codePlan = templates.find(
-    (template) => template.code === "volcengine-code-plan",
-  );
-  const agentPlan = templates.find(
-    (template) => template.code === "volcengine-agent-plan",
-  );
-
-  assert.equal(codePlan?.displayName, "火山引擎 Code Plan");
-  assert.equal(agentPlan?.displayName, "火山引擎 Agent Plan");
-  assert.equal(codePlan?.capabilities.embeddingAdapter, "none");
-  assert.equal(agentPlan?.capabilities.embeddingAdapter, "none");
-  assert.equal(codePlan?.isCustomTemplate, false);
-  assert.equal(agentPlan?.isCustomTemplate, false);
-});
-
-test("Ark Plan connections cannot be bound to voice or image roles", () => {
-  assert.throws(
-    () =>
-      providerSettingsService.selectRoleModel(
-        "volcengine-agent-plan",
-        "voice",
-        "doubao-seed-2-0-lite",
-      ),
-    /does not support the voice role/,
-  );
-  assert.throws(
-    () =>
-      providerSettingsService.selectRoleModel(
-        "volcengine-code-plan",
-        "imageGeneration",
-        "doubao-seedream-4-0",
-      ),
-    /does not support the imageGeneration role/,
-  );
+test("retired language-only Plan templates are not seeded or advertised", async () => {
+  assert.ok(!providerSettingsService.listProviderTemplates().some(t=>t.code==="volcengine-code-plan"||t.code==="volcengine-agent-plan"));
+  providerConnectionRepository.create({id:"historic-plan",templateCode:"volcengine-code-plan",providerCode:"volcengine",displayName:"Historic plan",baseUrl:"https://ark.example.test/api/coding/v3",apiKeyEncrypted:null,isSystem:true,isEnabled:true,status:"idle",lastError:null,lastSyncedAt:null});
+  assert.ok(!providerSettingsService.getProviderSummaries().some(p=>p.id==="historic-plan"));
+  await assert.rejects(()=>providerSettingsService.syncProviderModels("historic-plan"),/retired/);
+  assert.ok(providerConnectionRepository.findById("historic-plan"));
+  assert.throws(()=>providerSettingsService.selectRoleModel("historic-plan","voice","old"),/does not support/);
 });
 
 test("custom openai-compatible provider exposes image adapter capability", () => {
@@ -340,7 +289,7 @@ test("provider settings can bind a manually typed model id that is not in synced
 
   const updated = providerSettingsService.selectRoleModel(
     custom.id,
-    "llm",
+    "voice",
     "manual-custom-model",
   );
 
@@ -357,8 +306,8 @@ test("model settings backup restores provider secrets, assignments, and params",
     baseUrl: "https://backup.example.com/v1",
     apiKey: "backup-secret",
   });
-  providerSettingsService.selectRoleModel(custom.id, "llm", "backup-model");
-  modelConfigRepository.updateDefault("llm", {
+  providerSettingsService.selectRoleModel(custom.id, "voice", "backup-model");
+  modelConfigRepository.updateDefault("voice", {
     params: JSON.stringify({ temperature: 0.25, maxTokens: 8192 }),
   });
 
@@ -373,11 +322,11 @@ test("model settings backup restores provider secrets, assignments, and params",
     baseUrl: "https://changed.example.com/v1",
     apiKey: "changed-secret",
   });
-  providerSettingsService.resetRoleModel("llm");
+  providerSettingsService.resetRoleModel("voice");
 
   const result = providerSettingsService.importModelSettings(backup);
   const restoredDetail = providerSettingsService.getProviderDetail(custom.id);
-  const restoredConfig = modelConfigRepository.findDefaultByType("llm");
+  const restoredConfig = modelConfigRepository.findDefaultByType("voice");
 
   assert.equal(result.connectionCount, backup.connections.length);
   assert.equal(restoredDetail.provider.displayName, "Backup Provider");
@@ -433,14 +382,14 @@ test("provider settings can create two custom OpenAI-compatible connections and 
     },
   ]);
 
-  const updated = providerSettingsService.selectRoleModel(first.id, "llm", "model-a");
+  const updated = providerSettingsService.selectRoleModel(first.id, "voice", "model-a");
   assert.equal(updated.providerConnectionId, first.id);
   assert.equal(updated.providerTemplateCode, "openai-compatible-custom");
   assert.equal(updated.providerCode, first.id);
 
   const detail = providerSettingsService.getProviderDetail(first.id);
   assert.equal(detail.provider.templateCode, "openai-compatible-custom");
-  assert.deepEqual(detail.assignments.llm, {
+  assert.deepEqual(detail.assignments.voice, {
     providerCode: first.id,
     providerConnectionId: first.id,
     providerTemplateCode: "openai-compatible-custom",
@@ -478,26 +427,26 @@ test("deleting a custom provider clears every default role binding that points t
     },
   ]);
 
-  providerSettingsService.selectRoleModel(custom.id, "llm", "llm-model");
-  providerSettingsService.selectRoleModel(custom.id, "embedding", "embed-model");
+  providerSettingsService.selectRoleModel(custom.id, "imageGeneration", "llm-model");
+  providerSettingsService.selectRoleModel(custom.id, "voice", "embed-model");
 
   providerSettingsService.deleteProviderConnection(custom.id);
 
-  const llmConfig = modelConfigRepository.findDefaultByType("llm");
-  const embeddingConfig = modelConfigRepository.findDefaultByType("embedding");
+  const imageConfig = modelConfigRepository.findDefaultByType("imageGeneration");
+  const voiceConfig = modelConfigRepository.findDefaultByType("voice");
 
-  assert.equal(llmConfig?.providerConnectionId, null);
-  assert.equal(llmConfig?.providerCode, null);
-  assert.equal(llmConfig?.remoteModelId, null);
-  assert.equal(llmConfig?.name, "");
+  assert.equal(imageConfig?.providerConnectionId, null);
+  assert.equal(imageConfig?.providerCode, null);
+  assert.equal(imageConfig?.remoteModelId, null);
+  assert.equal(imageConfig?.name, "");
 
-  assert.equal(embeddingConfig?.providerConnectionId, null);
-  assert.equal(embeddingConfig?.providerCode, null);
-  assert.equal(embeddingConfig?.remoteModelId, null);
-  assert.equal(embeddingConfig?.name, "");
+  assert.equal(voiceConfig?.providerConnectionId, null);
+  assert.equal(voiceConfig?.providerCode, null);
+  assert.equal(voiceConfig?.remoteModelId, null);
+  assert.equal(voiceConfig?.name, "");
   assert.deepEqual(
-    embeddingConfig ? JSON.parse(embeddingConfig.params) : null,
-    buildDefaultParams("embedding"),
+    voiceConfig ? JSON.parse(voiceConfig.params) : null,
+    buildDefaultParams("voice"),
   );
 });
 
@@ -533,36 +482,30 @@ test("google provider can save config and sync models through the provider insta
   listSpy.mockRestore();
 });
 
-test("imported managed roles have the same effective binding before and after startup", () => {
-  const backup=providerSettingsService.exportModelSettings();
-  for(const type of ["task","agentTask"] as const){
-    const assignment=backup.assignments.find(a=>a.type===type)!;
-    assignment.params={...assignment.params,maxTokens:2048,temperature:0.7,contextWindow:128000};
-  }
-  providerSettingsService.importModelSettings(backup);
-  const read=(type:"task"|"agentTask")=>modelConfigRepository.findDefaultByType(type)!;
-  const task=read("task"),child=read("agentTask");
-  assert.deepEqual(JSON.parse(task.params),{...backup.assignments.find(a=>a.type==="task")!.params,...MANAGED_TASK_PARAMS});
-  assert.deepEqual(JSON.parse(child.params),{...backup.assignments.find(a=>a.type==="agentTask")!.params,...MANAGED_AGENT_TASK_PARAMS});
+test("historical language roles stay inert across startup, settings and backup",()=>{
+  const before=modelConfigRepository.findDefaultByType("task")!;
   initializeModelConfigDatabase();
-  assert.equal(read("task").params,task.params);
-  assert.equal(read("agentTask").params,child.params);
-  assert.equal(read("agentTask").id,child.id);
+  assert.deepEqual(modelConfigRepository.findDefaultByType("task"),before);
+  for(const role of ["llm","task","agentTask","evaluation","embedding","rerank"] as const){
+    assert.throws(()=>modelConfigService.getDefaultConfig(role),/retired/);
+    assert.throws(()=>modelConfigService.updateDefaultConfig(role,{params:{temperature:0}}),/retired/);
+    assert.throws(()=>providerSettingsService.resetRoleModel(role as never),/retired/);
+    assert.throws(()=>providerSettingsService.selectRoleModel("ollama",role as never,"old"),/retired/);
+  }
+  const backup=providerSettingsService.exportModelSettings();
+  assert.ok(backup.assignments.every(a=>!["llm","task","agentTask","evaluation","embedding","rerank"].includes(a.type)));
+  assert.throws(()=>providerSettingsService.importModelSettings({...backup,assignments:[...backup.assignments,{type:"task",name:"old",providerConnectionId:null,remoteModelId:null,params:{}}]}));
+  assert.deepEqual(modelConfigRepository.findDefaultByType("task"),before);
 });
 
 
-test("generation defaults are 32K and explicit Main/Child output limits survive initialization and backup", () => {
-  for(const role of ["llm","agentTask"] as const){
-    assert.equal(buildDefaultParams(role).maxTokens,32768);
-    assert.equal(modelConfigService.getParamTemplates(role)[role].find(p=>p.key==="maxTokens")?.defaultValue,32768);
-    modelConfigService.updateDefaultConfig(role,{params:{maxTokens:4096}});
-  }
-  initializeModelConfigDatabase();
-  const backup=providerSettingsService.exportModelSettings();
-  providerSettingsService.importModelSettings(backup);
-  initializeModelConfigDatabase();
-  for(const role of ["llm","agentTask"] as const){
-    assert.equal(modelConfigService.getDefaultConfig(role)?.params.maxTokens,4096);
-    assert.equal(providerSettingsService.resetRoleModel(role).params.maxTokens,32768);
+test("retrieval defaults are not seeded and historical assignments remain inert", () => {
+  for (const type of ["embedding","rerank"] as const) {
+    assert.ok(!modelConfigRepository.findDefaultByType(type));
+    modelConfigRepository.upsertDefault({type,name:"historical",providerCode:"ollama",providerConnectionId:null,remoteModelId:"legacy",params:'{"enabled":true}'});
+    const before = modelConfigRepository.findDefaultByType(type);
+    initializeModelConfigDatabase();
+    assert.deepEqual(modelConfigRepository.findDefaultByType(type),before);
+    assert.ok(!modelConfigService.getAllDefaultConfigs().some(row=>row.type===type));
   }
 });

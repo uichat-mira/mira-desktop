@@ -135,7 +135,7 @@ describe("provider settings routes", () => {
         ],
         assignments: [
           {
-            type: "agentTask",
+            type: "imageGeneration",
             name: "",
             providerConnectionId: "",
             remoteModelId: "",
@@ -156,7 +156,7 @@ describe("provider settings routes", () => {
       ],
       assignments: [
         expect.objectContaining({
-          type: "agentTask",
+          type: "imageGeneration",
           providerConnectionId: null,
           remoteModelId: null,
         }),
@@ -178,7 +178,7 @@ describe("provider settings routes", () => {
 
     const select = await app.inject({
       method: "PUT",
-      url: "/providers/custom-1/select-model/task",
+      url: "/providers/custom-1/select-model/imageGeneration",
       payload: { remoteModelId: "missing-model" },
     });
     expect(select.statusCode).toBe(400);
@@ -191,13 +191,26 @@ describe("provider settings routes", () => {
 
   it("resets a validated role assignment", async () => {
     const app = await createApp();
-    const response = await app.inject({ method: "PUT", url: "/providers/reset-model/rerank" });
+    const response = await app.inject({ method: "PUT", url: "/providers/reset-model/voice" });
     expect(response.statusCode).toBe(200);
-    expect(service.resetRoleModel).toHaveBeenCalledWith("rerank");
+    expect(service.resetRoleModel).toHaveBeenCalledWith("voice");
 
     const invalid = await app.inject({ method: "PUT", url: "/providers/reset-model/not-a-role" });
     expect(invalid.statusCode).toBe(400);
     expect(service.resetRoleModel).toHaveBeenCalledTimes(1);
     await app.close();
   });
+  it("rejects retired assignments and old language-role backup imports",async()=>{
+    const app=await createApp();
+    for(const role of ["llm","task","agentTask","evaluation","embedding","rerank"]){
+      expect((await app.inject({method:"PUT",url:"/providers/ollama/select-model/"+role,payload:{remoteModelId:"old"}})).statusCode).toBe(400);
+      expect((await app.inject({method:"PUT",url:"/providers/reset-model/"+role})).statusCode).toBe(400);
+    }
+    expect((await app.inject({method:"PUT",url:"/providers/model-settings/import",payload:{format:"uichat-mira-model-settings",version:1,exportedAt:"2026-12-15T00:00:00Z",connections:[],assignments:[{type:"llm",name:"old",providerConnectionId:null,remoteModelId:null,params:{}}]}})).statusCode).toBe(400);
+    expect(service.selectRoleModel).not.toHaveBeenCalled();
+    expect(service.resetRoleModel).not.toHaveBeenCalled();
+    expect(service.importModelSettings).not.toHaveBeenCalled();
+    await app.close();
+  });
+
 });

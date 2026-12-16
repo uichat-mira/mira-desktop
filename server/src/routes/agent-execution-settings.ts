@@ -23,11 +23,11 @@ const route: FastifyPluginAsync = async app => {
   }));
   app.get("/agent-execution-settings", { schema: { response: { 200: successEnvelope(bodySchema) } } }, routeHandler("Failed to read Agent settings", async request => {
     if (request.remoteDevice || request.cloudRemoteCaller) throw forbidden("Local Agent settings only");
-    return success({...agentExecutionSettingsRepository.getSettings(request.authUser!.id),effort:configuredMainEffort()});
+    return success({...agentExecutionSettingsRepository.getSettings(request.authUser!.id),effort:configuredMainEffort(request.authUser!.id)});
   }));
   app.put<{ Body: Partial<{ strength: AgentExecutionStrength|null;autoCompaction:boolean;maxTurns:number }>  }>("/agent-execution-settings", { schema: { body: patchSchema, response: { 200: successEnvelope(bodySchema) } } }, routeHandler("Failed to update Agent settings", async request => {
     if (request.remoteDevice || request.cloudRemoteCaller) throw forbidden("Local Agent settings only");
-    return success({...agentExecutionSettingsRepository.setSettings(request.authUser!.id, request.body),effort:configuredMainEffort()});
+    return success({...agentExecutionSettingsRepository.setSettings(request.authUser!.id, request.body),effort:configuredMainEffort(request.authUser!.id)});
   }));
 };
 export default route;

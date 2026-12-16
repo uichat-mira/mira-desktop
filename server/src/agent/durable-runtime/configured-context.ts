@@ -6,9 +6,9 @@ import { projectConfiguredContextWindow, messageText, type ConfiguredContextInpu
 import type { NormalizedChatMessage, NormalizedChatMessagePart } from "@/services/provider-proxy.message-protocol";
 import { getNormalizedMessageText } from "@/services/provider-proxy.message-protocol";
 import { attachmentStorageService, MAX_CHAT_ATTACHMENT_BYTES } from "@/services/attachment-storage.service";
-import { trimHistoricalAttachmentsForProvider } from "@/services/provider-proxy.service/chat-adapters";
+import { trimHistoricalAttachmentsForProvider } from "@/services/chat-attachment-history";
 
-type ContextModel=Model<"openai-completions">;
+type ContextModel=Model<import("pi-ai-durable").Api>;
 type ImagePart=Extract<NormalizedChatMessagePart,{type:"image"}>;
 const maxBytes=MAX_CHAT_ATTACHMENT_BYTES;
 const uuidAttachment=/^\/attachments\/([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})\.(?:png|jpg|jpeg|webp|gif)$/i;
@@ -20,7 +20,7 @@ function parseImage(value:string):ImageContent{
   if(!data.length||data.length>maxBytes||data.toString("base64")!==match[2])throw Error("Invalid Durable image encoding.");
   return {type:"image",mimeType:match[1],data:match[2]};
 }
-async function resolveImage(part:ImagePart,model:ContextModel):Promise<NormalizedChatMessagePart[]>{
+async function resolveImage(part:ImagePart,model:ContextModel,includeSourcePath:boolean):Promise<NormalizedChatMessagePart[]>{
   let value=part.image;
   let source:TextContent|undefined;
   if(!value.startsWith("data:")){
@@ -32,7 +32,7 @@ async function resolveImage(part:ImagePart,model:ContextModel):Promise<Normalize
     if(!stat.isFile()||stat.size>maxBytes)throw Error("Invalid or oversized uploaded image.");
     const stored=await attachmentStorageService.read(fileName);
     value="data:"+stored.contentType+";base64,"+stored.buffer.toString("base64");
-    source={type:"text",text:"Current user image attachment (stored source file): "+JSON.stringify({
+    if(includeSourcePath)source={type:"text",text:"Current user image attachment (stored source file): "+JSON.stringify({
       path:file, fileId:match[1], name:part.filename??fileName, mediaType:stored.contentType,
     })+"\nUse this exact host file for file/terminal operations; it is the source of the adjacent image."};
   }
@@ -50,12 +50,12 @@ async function resolveImage(part:ImagePart,model:ContextModel):Promise<Normalize
 /** Resolve only the current user turn under the existing authenticated local
  * upload contract. The Run gets a byte snapshot; the visible thread keeps its
  * original attachment reference. No remote fetch or path supplied by a model. */
-export async function prepareDurableImageMessages(messages:NormalizedChatMessage[],model:ContextModel){
+export async function prepareDurableImageMessages(messages:NormalizedChatMessage[],model:ContextModel,includeSourcePath=true){
   if(messages.some(m=>m.parts?.some(p=>p.type==="file")))throw Error("Durable document attachments are not supported.");
   const latest=messages.at(-1);
   if(!latest||latest.role!=="user"||!latest.parts?.some(p=>p.type==="image"))return messages;
   if(!model.input.includes("image"))throw Error("Configured Main model does not declare image input support.");
-  const parts=(await Promise.all(latest.parts.map(p=>p.type==="image"?resolveImage(p,model):[p]))).flat();
+  const parts=(await Promise.all(latest.parts.map(p=>p.type==="image"?resolveImage(p,model,includeSourcePath):[p]))).flat();
   return [...messages.slice(0,-1),{...latest,parts}];
 }
 

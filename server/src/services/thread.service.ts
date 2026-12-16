@@ -430,7 +430,7 @@ export const threadService = {
     }
 
     const messages = messageRepository.listByThread(id).map(toMessageResponse);
-    const generated = await threadContextSummaryNode.generate(messages);
+    const generated = await threadContextSummaryNode.generate(userId, messages);
     const updated = threadRepository.updateById(id, {
       contextSummary: generated.contextSummary || null,
       contextSummaryUpdatedAt: generated.contextSummaryUpdatedAt,

@@ -6,8 +6,8 @@ import { evolvingKnowledgeRepository } from "@/db/repositories/evolving-knowledg
 import { createEvolvingKnowledgeService } from "../index.js";
 
 const mockGenerateText = vi.fn();
-vi.mock("@/services/llm.service.js", () => ({
-  llmService: {
+vi.mock("@/language-models/utility-model.js", () => ({
+  utilityModel: {
     generateText: (...args: any[]) => mockGenerateText(...args),
   },
 }));

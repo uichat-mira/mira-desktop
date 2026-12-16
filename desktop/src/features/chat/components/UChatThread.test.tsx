@@ -15,6 +15,8 @@ function WorkbenchFixture({ children }: { children: React.ReactNode }) {
   return <WorkbenchApplicationStateProvider sessionKey={1}>{children}</WorkbenchApplicationStateProvider>;
 }
 
+const picker = vi.hoisted(() => ({ configured: true, save: vi.fn() }));
+vi.mock("@/shared/api/languageModels", () => ({ setAgentLanguageModelBinding: picker.save }));
 const sendMock = vi.fn();
 const updateThreadRuntimeMock = vi.fn();
 const refreshThreadMock = vi.fn();
@@ -50,14 +52,9 @@ vi.mock("@/app/providers/ThemeProvider", () => ({
 
 vi.mock("@/app/providers/RoleModelConfigProvider", () => ({
   useRoleModelConfigs: () => ({
-    configMap: {
-      llm: { name: "gpt-test" },
-      task: null,
-      embedding: null,
-      rerank: null,
-    },
-    hasDefaultEmbedding: true,
-    hasDefaultLlm: true,
+    hasDefaultLlm: picker.configured,
+    languageProviders: [{ id:"fixture", name:"Gateway", models:[{id:"gpt-test",name:"gpt-test"}] }],
+    mainModel:picker.configured ? {binding:{providerId:"fixture",modelId:"gpt-test"},name:"gpt-test",key:"fixture"} : null,
   }),
 }));
 
@@ -212,17 +209,53 @@ describe("UChatThread", () => {
     assert.deepEqual(sendMock.mock.calls[0]?.[0], { agentEnabled: true });
   });
 
+  test("unbound composer lets the user select the default main model", async () => {
+    const user = userEvent.setup();
+    picker.configured = false;
+    try {
+      await act(async () => { render(<UChatThread />, { wrapper: WorkbenchFixture }); });
+      const trigger = screen.getByRole("button", { name: /^Default main model ·/ });
+      assert.match(trigger.textContent ?? "", /Select main model/);
+      await user.click(trigger);
+      await user.click(await screen.findByRole("menuitem", { name: /Main model Select main model/ }));
+      const search = await screen.findByRole("combobox");
+      await user.type(search, "gpt");
+      await user.click(await screen.findByRole("option", { name: "gpt-test" }));
+      await waitFor(() => assert.equal(screen.queryByRole("combobox"), null));
+      assert.deepEqual(picker.save.mock.calls, [["main", {providerId:"fixture",modelId:"gpt-test"}]]);
+    } finally {
+      picker.configured = true;
+    }
+  });
+
+  test("combined trigger opens searchable model panel by keyboard and keeps the current binding", async () => {
+    const user = userEvent.setup();
+    picker.save.mockClear();
+    await act(async () => { render(<UChatThread />, { wrapper: WorkbenchFixture }); });
+    const trigger = screen.getByRole("button", { name: /^Default main model · gpt-test · Medium/ });
+    trigger.focus();
+    await user.keyboard("{Enter}");
+    const model = await screen.findByRole("menuitem", { name: "Main model gpt-test" });
+    model.focus();
+    await user.keyboard("{ArrowRight}");
+    const input = await screen.findByRole("combobox");
+    await waitFor(() => assert.ok(document.activeElement === input));
+    await user.keyboard("Gateway{Enter}");
+    await waitFor(() => assert.equal(screen.queryByRole("combobox"), null));
+    assert.equal(picker.save.mock.calls.length, 0);
+  });
+
   test("welcome strength selection only changes draft, and follows actual account default", async () => {
     const user = userEvent.setup();
     await act(async () => {render(<UChatThread />, {wrapper:WorkbenchFixture});});
-    const trigger=screen.getByRole("button",{name:"Effort"});
+    const trigger=screen.getByRole("button",{name:/^Default main model ·/});
     await waitFor(()=>assert.match(trigger.textContent??"",/Medium/));
-    assert.match(trigger.textContent??"",/gpt-test/);
+    assert.match(screen.getByRole("button",{name:/^Default main model ·/}).textContent??"",/gpt-test/);
     const send=screen.getByRole("button",{name:i18n.t("chat.thread.actions.send")});
     assert.equal(trigger.parentElement,send.parentElement);
 
     await user.click(trigger);
-    const submenu = await screen.findByRole("menuitem",{name:/^Effort ·/});
+    const submenu = await screen.findByRole("menuitem",{name:/^Effort /});
     submenu.focus();
     await user.keyboard("{ArrowRight}");
     const high = await screen.findByRole("menuitem",{name:"High"});
@@ -238,10 +271,10 @@ describe("UChatThread", () => {
     strengthSettingsMock.mockResolvedValue({strength:"medium",effort:{levels:["low","high","max"],defaultLevel:"low"}});
     const user=userEvent.setup();
     await act(async()=>{render(<UChatThread/>,{wrapper:WorkbenchFixture});});
-    const trigger=await screen.findByRole("button",{name:"Effort"});
+    const trigger=await screen.findByRole("button",{name:/^Default main model ·/});
     assert.match(trigger.textContent??"",/Low/);
     await user.click(trigger);
-    const submenu=await screen.findByRole("menuitem",{name:/^Effort ·/});
+    const submenu=await screen.findByRole("menuitem",{name:/^Effort /});
     submenu.focus();await user.keyboard("{ArrowRight}");
     assert.ok(await screen.findByRole("menuitem",{name:"Max"}));
     assert.equal(screen.queryByRole("menuitem",{name:"Medium"}),null);
@@ -249,14 +282,16 @@ describe("UChatThread", () => {
     await user.keyboard("{Escape}");
     strengthSettingsMock.mockResolvedValue({strength:"medium",effort:{levels:[],defaultLevel:"off"}});
     await act(async()=>window.dispatchEvent(new Event("role-model-config-changed")));
-    await waitFor(()=>assert.equal(screen.queryByRole("button",{name:"Effort"}),null));
-    assert.ok(screen.getByRole("button",{name:i18n.t("settings.navigation.agent")}));
+    await waitFor(()=>assert.equal(trigger.textContent,"gpt-test"));
+    await user.click(trigger);
+    assert.equal(screen.queryByRole("menuitem", {name:/^Effort/}),null);
+    assert.ok(screen.getByRole("menuitem", {name:/^Auto-approval/}));
   });
   test("welcome approval selection changes only the welcome draft", async()=>{
     const user=userEvent.setup();
     await act(async()=>{render(<UChatThread/>,{wrapper:WorkbenchFixture});});
-    await user.click(screen.getByRole("button",{name:"Effort"}));
-    const submenu=await screen.findByRole("menuitem",{name:"Auto-approval · Off"});
+    await user.click(screen.getByRole("button",{name:/^Default main model ·/}));
+    const submenu=await screen.findByRole("menuitem",{name:"Auto-approval Off"});
     submenu.focus(); await user.keyboard("{ArrowRight}");
     const high=await screen.findByRole("menuitem",{name:"High risk"});
     high.focus(); await user.keyboard("{Enter}");
@@ -270,8 +305,8 @@ describe("UChatThread", () => {
     updateThreadRuntimeMock.mockImplementation(()=>new Promise<void>(resolve=>{finish=resolve;}));
     const user=userEvent.setup();
     await act(async()=>{render(<UChatThread/>,{wrapper:WorkbenchFixture});});
-    await user.click(screen.getByRole("button",{name:"Effort"}));
-    const submenu=await screen.findByRole("menuitem",{name:"Auto-approval · Off"});
+    await user.click(screen.getByRole("button",{name:/^Default main model ·/}));
+    const submenu=await screen.findByRole("menuitem",{name:"Auto-approval Off"});
     submenu.focus(); await user.keyboard("{ArrowRight}");
     const medium=await screen.findByRole("menuitem",{name:"Medium risk"});
     medium.focus(); await user.keyboard("{Enter}");
@@ -287,10 +322,10 @@ describe("UChatThread", () => {
     updateThreadRuntimeMock.mockImplementation(()=>new Promise<void>(resolve=>{finish=resolve;}));
     const user=userEvent.setup();
     await act(async()=>{render(<UChatThread/>,{wrapper:WorkbenchFixture});});
-    const trigger=screen.getByRole("button",{name:"Effort"});
+    const trigger=screen.getByRole("button",{name:/^Default main model ·/});
     assert.match(trigger.textContent??"",/Low/);
     await user.click(trigger);
-    const submenu = await screen.findByRole("menuitem",{name:/^Effort ·/});
+    const submenu = await screen.findByRole("menuitem",{name:/^Effort /});
     submenu.focus();
     await user.keyboard("{ArrowRight}");
     const high = await screen.findByRole("menuitem",{name:"High"});
@@ -310,9 +345,9 @@ describe("UChatThread", () => {
     updateThreadRuntimeMock.mockRejectedValue(Error("Save denied"));
     const user=userEvent.setup();
     await act(async()=>{render(<UChatThread/>,{wrapper:WorkbenchFixture});});
-    const trigger=screen.getByRole("button",{name:"Effort"});
+    const trigger=screen.getByRole("button",{name:/^Default main model ·/});
     await user.click(trigger);
-    const submenu = await screen.findByRole("menuitem",{name:/^Effort ·/});
+    const submenu = await screen.findByRole("menuitem",{name:/^Effort /});
     submenu.focus();
     await user.keyboard("{ArrowRight}");
     const high = await screen.findByRole("menuitem",{name:"High"});
@@ -489,6 +524,7 @@ describe("UChatThread", () => {
       render(<UChatThread />, { wrapper: WorkbenchFixture });
     });
 
+    assert.ok(screen.getByRole("button", { name: "Default main model" }));
     const editor = screen.getByRole("textbox");
     assert.equal(editor.hasAttribute("disabled"), false);
     fireEvent.change(editor, { target: { value: "thread two draft" } });

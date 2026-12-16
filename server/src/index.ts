@@ -44,6 +44,7 @@ import proxyProviderRoute from "@/routes/proxy-provider/index.js";
 import accountRoute from "@/routes/account";
 import modelConfigRoute from "@/routes/model-config";
 import providerSettingsRoute from "@/routes/provider-settings/index.js";
+import languageModelRoutes from "@/language-models/routes.js";
 import roleRoute from "@/routes/role/index.js";
 import threadRoute from "@/routes/thread/index.js";
 import integrationsRoute from "@/routes/integrations/index.js";
@@ -424,6 +425,7 @@ const setupRoutes = async () => {
   await registerAtlasAdminRoutes(app, atlasAdmin);
   await app.register(modelConfigRoute);
   await app.register(providerSettingsRoute);
+  await app.register(languageModelRoutes);
   await app.register(roleRoute);
   await app.register(threadRoute);
   await app.register(integrationsRoute);

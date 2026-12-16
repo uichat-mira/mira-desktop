@@ -124,7 +124,7 @@ AGT-090 第二段：Durable 复用现有九类 Provider 连接与端点规范化
 
 图像能力以连接同步的输入模态声明优先，缺失时仅采用 Pi 1.8.0 精确 ID 一致的模型目录证据；未知/冲突模型不声明视觉，不按模型名称模糊猜测。候选仅限既有本地认证准入：当前用户图片支持上传得到的 UUID 相对地址或有效 inline data URL，沿用上传大小上限、校验 MIME/编码，拒绝任意网络 URL、路径穿越、文件和符号链接；不扩大原附件存储权限。既有上传存储没有账号级附件所有权台账，本次不新增 ACL，不能据此宣称账号级附件隔离。原用户消息保留引用，Run 固化当前图片字节，Pi 原生 input/Session 持有实际图文，不从历史图片或恢复路径重新读取本地文件。历史附件按现有 Provider 剪裁规则移除，保留文本；无视觉 Main 在写入会话前明确拒绝。KB、非图像文档、远程入口及默认运行时保持原边界。
 
-AGT-090 第三段：Main/Child 使用显式 llm/agentTask 绑定，不走旧的 resolveAgentTaskProvider 回退逻辑；Durable 预匹配的 maxSemanticCalls=0，不引入额外 Task 模型调用。task 配置仍有现存兼容消费者：resolveAgentTaskProvider 在未配置 agentTask 时回退 task，覆盖旧 Planner、普通标题的 task 调用、RAG rewrite、bounded-task-model（语义匹配及专业业务 Skill）、结构化 task 输出以及现有 task HTTP 入口。现有 agentTask 已配置时这些消费者使用 agentTask，并非总是调用 task。保留旧消费者与普通问答路径；不创建第三个 Durable 角色，旧引擎及配置退役由后续任务决定。
+当前 Main/Child 共用账户显式 main 绑定；普通聊天走 Pi 原生语言模型，Task 与辅助调用走 utility。Durable 不引入额外语义模型调用，旧 agentTask→task 回退及聊天适配器已退役。
 
 OpenAI-compatible 原生 Provider 通过 Pi AI 1.8.0 ProviderRequestOptions.fetch 注入现有 createProxyAwareFetch 网络设置。候选使用严格配置读取与流式 Node→Web Response，不在 SOCKS5 代理失败后直连，不等待完整 SSE 结束才交付增量；普通路径保留既有行为。Ollama 继续保持原本的本地直连语义。当前真实 Provider 验证使用已授权自定义连接 deepseek-v4.1-flash，九类配置及代理是独立协议/运行合同验证，不等于全部真实 Provider 可用。真实模型与 Electron/远程入口联合验收留给 AGT-094 等既定任务。
 
@@ -174,7 +174,7 @@ R01 回归证据（2026-12-12，Mac）：真实 Streamdown DOM 新增回归验�
 
 2026-12-13，Mac，候选 R04 commit 81af7d3d。使用隔离 Electron、独立数据库、工作区及实际远端 deepseek-v4.1-flash（mira-ai.tomzlab.cn），无模型桩、无工具模拟，不触碰业务线程。
 
-- 首次普通问答真实烟测失败：persisted default route 固定以 agentEnabled=false 调用旧工具循环，返回 null 后 generateTextForRole 收集完整文本，createPersistedChatStream 再发单个 delta。R05 移除该无效调用，复用原有角色模型、附件预处理、参数与流式 provider adapter；generateTextForRole 仍复用同一生成入口聚合标题等内部用途。保留普通聊天历史保存与原生 Agent 路径，不调整 Pi、审批策略、运行状态或持久化合同。路由回归明确检查普通聊天不安装 full-answer callback、两段独立 SSE 增量以及完整历史。
+- 首次普通问答真实烟测失败：persisted default route 固定以 agentEnabled=false 调用旧工具循环，返回 null 后 generateTextForRole 收集完整文本，createPersistedChatStream 再发单个 delta。R05 移除该无效调用，复用原有角色模型、附件预处理、参数与流式 provider adapter；标题等内部用途现已改用独立辅助模型，旧 generateTextForRole 聚合入口已删除。保留普通聊天历史保存与原生 Agent 路径，不调整 Pi、审批策略、运行状态或持久化合同。路由回归明确检查普通聊天不安装 full-answer callback、两段独立 SSE 增量以及完整历史。
 - 修复后真实 Electron 普通问答：47 次可见文本长度变化、观测跨度 5458ms，最后标记可见且保存成功。不是 token 间隔测量，不承诺每 token 单独绘制。两个真实 Durable 任务同时 running；切线程回到 B 时保留 27 字已有前缀，停止 B 后 A 仍 running。共 3 个用户聊天 POST，无重复发送。日志 r05-real-retry.log（后续测试曾误要求窄栏隐藏列表的选中行可见，导致整次脚本退出非零）。
 - 独立补验：Trajectory 窄栏按现有 container query 在选中详情后隐藏列表。改正烟测断言为精确选中行 attached、真实文件回执 visible、返回聊天 exact message/activity focus；不改产品布局。A run 52565a3a-63bc-4b1e-9c2b-f03cdff8fd32，Child child:16，真实 read tool:29，观察 33 次正文/状态变化，其中 23 次临时正文采样、26 次生成状态采样，最终正文与真实回执一致；正常过程自动收起、手动展开、跨线程选择恢复、最终历史 reload 后 parts 完全一致且默认收起；双向定位无额外聊天 POST。
 - 审批：P run 83b24766-994d-439c-a35a-c9960ed5c1ff，隔离工作区 write 进入实际等待审批，批准前目标文件不存在，界面点击批准后同一消息完成且实际文件内容精确匹配。补验脚本 2 个 POST、exit 0。截图已查看（任务过程、Trajectory 实际工具内容、审批）。所有独立应用、临时数据库及工作区由原 smoke harness 清理；保留匿名合成任务截图与测试日志。

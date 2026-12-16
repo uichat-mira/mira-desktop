@@ -12,6 +12,7 @@ Related:
   - ipc-and-preload.md
   - api-response-spec.md
   - model-config-api.md
+  - language-model-settings-api.md
   - context-budget-runtime.md
   - chat-agent-fast-review-2026-06-27.md
   - mcp-marketplace-agent-integration.md

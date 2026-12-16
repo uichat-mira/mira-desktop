@@ -107,7 +107,7 @@ export const fertilityReportRuntime: SkillDirectiveHandoffRuntime = {
     }
 
     const dimensionPairs = getFertilityDimensionPairs(profile.assessmentScope);
-    const generatedContent = await buildFertilityReportContent(
+    const generatedContent = await buildFertilityReportContent(session.userId,
       assessment,
       dimensionPairs,
     );

@@ -33,7 +33,7 @@ type CandidateOptions = {
 };
 
 export async function runConfiguredDurableMain(input: DurableHostRequest, options: CandidateOptions) {
-  const binding = resolveDurableMainModel(options.child, options.approval ? agentRunStore.get(input.runId)?.runtimeInput?.params : input.params);
+  const binding = resolveDurableMainModel(input.userId, options.child, options.approval ? agentRunStore.get(input.runId)?.runtimeInput?.params : input.params);
   return runPreparedDurableMain(input, options, binding, prepareDurableContext);
 }
 
@@ -46,6 +46,7 @@ export async function openPreparedDurableMain(
   prepare: (state: DurableHostContext) => Promise<Partial<DurableHostContext>>,
 ) {
   const run = agentRunStore.get(input.runId);
+  if (run?.runtimeInput?.nativeModelProvider && run.runtimeInput.nativeModelProvider !== binding.model.provider) throw Error("Durable candidate model binding changed.");
   const signal = getAgentRunSignal(input.runId, input.runControlLeaseId);
   const recoverCancelled=Boolean(options.approval==="resume"&&run?.status==="cancelled");
   if (!run?.runtimeInput || (run.status !== "running"&&!recoverCancelled) || run.threadId !== input.threadId || run.userId !== input.userId ||
@@ -147,7 +148,7 @@ export async function openPreparedDurableMain(
       }
       if (isAgentRunCancellationRequested(input.runId, input.runControlLeaseId)) throw new Error("Run cancelled.");
       if (options.child && !binding.childModel) {
-        throw new Error("Child candidate requires an explicit agentTask binding.");
+        throw new Error("Child candidate requires a configured Main model.");
       }
       if (readSkillDirectiveFromRequestContext(state.requestContextMessages)) throw Error("Stateful Skill Flow is not migrated.");
       const latest = state.messages.at(-1);
@@ -263,7 +264,12 @@ export async function openPreparedDurableMain(
     // that the input was never admitted. Query while the driver lock is held.
     let absent = false;
     if(options.approval==="start"){
-      try{absent=!(await conversation.commit(tx=>tx.submissionByRequest(conversation.id,input.runId),ctx));}
+      try {
+        const submission = await conversation.commit(
+          tx => tx.submissionByRequest(conversation.id, input.runId), ctx,
+        );
+        absent = !submission;
+      }
       catch{/* unknown native state retains the original failure */}
     }
     await close();
@@ -283,5 +289,5 @@ export async function runPreparedDurableMain(
 export function openConfiguredDurableApprovalMain(input:DurableHostRequest, options:CandidateOptions & {approval:"start"|"resume"}) {
   const runtimeInput=agentRunStore.get(input.runId)?.runtimeInput;
   const native=frozenNativeExecution(runtimeInput?.nativeExecution);
-  return openPreparedDurableMain(input,{...options,maxTurns:native.maxTurns,autoCompaction:native.autoCompaction},resolveDurableMainModel(options.child,runtimeInput?.params),prepareDurableContext);
+  return openPreparedDurableMain(input,{...options,maxTurns:native.maxTurns,autoCompaction:native.autoCompaction},resolveDurableMainModel(input.userId, options.child,runtimeInput?.params),prepareDurableContext);
 }

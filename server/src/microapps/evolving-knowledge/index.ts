@@ -1,4 +1,4 @@
-import { llmService } from "@/services/llm.service.js";
+import { utilityModel } from "@/language-models/utility-model.js";
 import { evolvingKnowledgeRepository } from "@/db/repositories/evolving-knowledge.repository.js";
 import type { CaptureInput as RepositoryCaptureInput } from "@/db/repositories/evolving-knowledge.repository.js";
 import { convertCapturedHtmlToMarkdown } from "@/services/evolving-knowledge-html.service.js";
@@ -385,14 +385,10 @@ export async function processCapture(
 
   try {
     // 1. AI 重写 + 标签 + 实体提取
-    const llmResponse = await llmService.generateText({
-      roleType: "llm",
-      messages: [
+    const llmResponse = await utilityModel.generateText(options.userId, [
         { role: "system", content: SUMMARY_PROMPT },
         { role: "user", content: `标题: ${normalizedContent.title}\n\n内容:\n${normalizedContent.markdown}` },
-      ],
-      params: { temperature: 0.3, max_tokens: 800 },
-    });
+      ], { temperature: 0.3, maxTokens: 800 });
 
     const parsed = safeJsonParse<{
       rewrittenSummary: string;
@@ -465,14 +461,10 @@ async function generateRelationsAndInsights(
 
   // 关系检测
   try {
-    const relationRaw = await llmService.generateText({
-      roleType: "llm",
-      messages: [
+    const relationRaw = await utilityModel.generateText(userId, [
         { role: "system", content: RELATION_PROMPT },
         { role: "user", content: context },
-      ],
-      params: { temperature: 0.2, max_tokens: 1200 },
-    });
+      ], { temperature: 0.2, maxTokens: 1200 });
 
     const relations = safeJsonParse<
       Array<{
@@ -519,14 +511,10 @@ async function generateRelationsAndInsights(
         )
         .join("\n\n---\n\n");
 
-      const insightRaw = await llmService.generateText({
-        roleType: "llm",
-        messages: [
+      const insightRaw = await utilityModel.generateText(userId, [
           { role: "system", content: INSIGHT_PROMPT },
           { role: "user", content: insightContext },
-        ],
-        params: { temperature: 0.4, max_tokens: 1500 },
-      });
+        ], { temperature: 0.4, maxTokens: 1500 });
 
       const insights = safeJsonParse<
         Array<{
@@ -902,14 +890,10 @@ async function compileTopicForConcept(
         `[${index}] ${capture.title}\n摘要: ${capture.rewrittenSummary}\n标签: ${capture.aiTags.join(", ")}\n实体: ${capture.aiEntities.map((entity) => entity.name).join(", ")}`,
     )
     .join("\n\n---\n\n");
-  const raw = await llmService.generateText({
-    roleType: "llm",
-    messages: [
+  const raw = await utilityModel.generateText(userId, [
       { role: "system", content: TOPIC_PROMPT },
       { role: "user", content: `主题: ${topic.name}\n\n材料:\n${context}` },
-    ],
-    params: { temperature: 0.2, max_tokens: 1800 },
-  });
+    ], { temperature: 0.2, maxTokens: 1800 });
   const parsed = safeJsonParse<{
     summary: string;
     pendingQuestions: string[];

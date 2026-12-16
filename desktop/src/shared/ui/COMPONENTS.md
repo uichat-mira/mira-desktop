@@ -38,6 +38,7 @@
 - `Modal`
 - `NavItem`
 - `NavigationCardTabs`
+- `GroupedSearchSelect`
 - `SearchSelectModal`
 - `Skeleton`
 - `Select`
@@ -781,6 +782,12 @@ message.destroy();
 - 主体内容优先 `surface-primary`
 - 遮罩和弹层都应克制，避免强黑压迫感
 
+## GroupedSearchSelect
+
+打开后焦点留在搜索框，通过 aria-activedescendant 指向当前选项。选项不逐项占用 Tab 顺序。
+
+用于本地已有目录的紧凑、单选下拉框（例如按接入商选择模型）。基于 Radix Popover，提供固定搜索头、分组滚动列表、当前选中标记及上下键/Enter/Escape 操作。外部通过 `value`、`selectedLabel`、`groups` 与 `onChange` 控制选择；每组选项提供唯一 `value`、`label`、可选 `keywords`，组标题与选项文本均可搜索。组件不负责请求、保存或业务数据解析。普通少量无搜索选项继续使用 Select。
+
 ## SearchSelectModal
 
 用于“打开后自行请求数据、支持搜索、选择单个目标”的通用弹窗。
@@ -1040,3 +1047,5 @@ UChat 的排版与密度已从组件中的任意值抽到 `styles.css` 的 `--ch
 
 - `desktop/src/shared/ui/COMPONENTS.md`
 - `desktop/src/shared/ui/ui-design-guidelines-tailwind.md`
+
+- DropdownMenu 子菜单支持 trailingText 展示当前值。可用 panel 嵌入 GroupedSearchPanel 搜索目录，由外层控制菜单关闭。搜索框保留输入和上下键选择，Esc 退出子菜单。

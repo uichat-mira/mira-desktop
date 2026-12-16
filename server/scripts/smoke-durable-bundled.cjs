@@ -77,7 +77,7 @@ async function main() {
     UI_CHAT_LOG_DIR: path.join(fixture, "logs"), UI_CHAT_ATTACHMENTS_DIR: path.join(fixture, "attachments"),
     UI_CHAT_BACKEND_HOST: "127.0.0.1", UI_CHAT_BACKEND_PORT: String(port),
     UI_CHAT_DESKTOP_RESOURCES_ROOT: resources, SEED_ADMIN_USERNAME: username,
-    SEED_ADMIN_PASSWORD: password, JWT_SECRET: randomUUID(), SETTINGS_SECRET: randomUUID(),
+    SEED_ADMIN_PASSWORD: password, JWT_SECRET: randomUUID(), SETTINGS_SECRET: randomUUID(), LANGUAGE_MODEL_SETTINGS_SECRET: randomUUID(),
     UI_CHAT_ALLOW_BACKEND_REUSE: "0",
   });
   process.chdir(path.join(resources, "server"));
@@ -93,17 +93,11 @@ async function main() {
   }
   const login = (await request(port, "POST", "/login", { username, password })).data;
   assert.ok(login.token && login.user.id);
-  await request(port, "PUT", "/providers/model-settings/import", {
-    format: "uichat-mira-model-settings", version: 1, exportedAt: new Date().toISOString(),
-    connections: [{
-      id: "agt077-bundled-fixture", templateCode: "openai-compatible-custom",
-      providerCode: null, displayName: "AGT-077 isolated fixture", baseUrl: connection, apiKey: authorization,
-    }],
-    assignments: [{
-      type: "llm", name: model, providerConnectionId: "agt077-bundled-fixture",
-      remoteModelId: model, params: { maxTokens: 1024, contextWindow: 128000, temperature: 0.2 },
-    }],
-  }, login.token);
+  const provider = (await request(port, "POST", "/language-models/providers", {
+    name: "AGT-077 isolated fixture", endpoint: connection, protocol: "openai-completions", apiKey: authorization,
+    models: [{id:model,name:model}],
+  }, login.token)).data;
+  await request(port, "PUT", "/language-models/bindings/main", {binding:{providerId:provider.id,modelId:model}}, login.token);
   const marker = "REF-" + randomUUID().slice(0, 8);
   const scope = { storageRoot: path.join(fixture, "durable"), owner: { userId: login.user.id, runId: "bundled-smoke" } };
   let session;

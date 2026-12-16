@@ -1,3 +1,4 @@
+import { isNonLanguageModelType, type NonLanguageModelType } from "@/constants/domain";
 import {
   modelConfigRepository,
   modelParamTemplateRepository,
@@ -5,66 +6,8 @@ import {
 } from "@/db/repositories";
 import type { ModelConfig, ModelParamTemplate, ModelType, ProviderCode } from "@/db/schema";
 
-const sanitizeParamsByType = (
-  type: ModelType,
-  params: Record<string, unknown>,
-): Record<string, unknown> => {
-  if (type === "task" || type === "agentTask" || type === "evaluation") {
-    const sanitized: Record<string, unknown> = {};
-
-    if (typeof params.enabled === "boolean") {
-      sanitized.enabled = params.enabled;
-    }
-    if (typeof params.temperature === "number") {
-      sanitized.temperature = params.temperature;
-    }
-    if (typeof params.topP === "number") {
-      sanitized.topP = params.topP;
-    }
-    if (typeof params.topK === "number") {
-      sanitized.topK = params.topK;
-    }
-    if (typeof params.maxTokens === "number") {
-      sanitized.maxTokens = params.maxTokens;
-    }
-    if (typeof params.frequencyPenalty === "number") {
-      sanitized.frequencyPenalty = params.frequencyPenalty;
-    }
-    if (typeof params.presencePenalty === "number") {
-      sanitized.presencePenalty = params.presencePenalty;
-    }
-
-    return sanitized;
-  }
-
-  if (type !== "rerank") {
-    if (type === "imageGeneration" || type === "voice") {
-      const sanitized: Record<string, unknown> = {};
-
-      if (typeof params.enabled === "boolean") {
-        sanitized.enabled = params.enabled;
-      }
-
-      return sanitized;
-    }
-
-    return params;
-  }
-
-  const sanitized: Record<string, unknown> = {};
-
-  if (typeof params.enabled === "boolean") {
-    sanitized.enabled = params.enabled;
-  }
-  if (typeof params.topN === "number") {
-    sanitized.topN = params.topN;
-  }
-  if (typeof params.scoreThreshold === "number") {
-    sanitized.scoreThreshold = params.scoreThreshold;
-  }
-
-  return sanitized;
-};
+const sanitizeParams = (params: Record<string, unknown>): Record<string, unknown> =>
+  typeof params.enabled === "boolean" ? { enabled: params.enabled } : {};
 
 export interface ModelConfigResponse {
   id: string;
@@ -104,7 +47,7 @@ const toModelConfigResponse = (row: ModelConfig): ModelConfigResponse => {
     providerConnectionDisplayName: connection?.displayName ?? null,
     providerTemplateCode: connection?.templateCode ?? null,
     remoteModelId: row.remoteModelId ?? null,
-    params: sanitizeParamsByType(row.type, JSON.parse(row.params)),
+    params: sanitizeParams(JSON.parse(row.params)),
     isDefault: row.isDefault,
     createdAt: row.createdAt,
     updatedAt: row.updatedAt,
@@ -124,12 +67,13 @@ const toParamTemplateResponse = (
 
 export const modelConfigService = {
   getDefaultConfig(type: ModelType): ModelConfigResponse | null {
+    if (!isNonLanguageModelType(type)) throw Error("Model role retired");
     const config = modelConfigRepository.findDefaultByType(type);
     return config ? toModelConfigResponse(config) : null;
   },
 
   getAllDefaultConfigs(): ModelConfigResponse[] {
-    return modelConfigRepository.findAllDefaults().map(toModelConfigResponse);
+    return modelConfigRepository.findAllDefaults().filter(row=>isNonLanguageModelType(row.type)).map(toModelConfigResponse);
   },
 
   updateDefaultConfig(
@@ -142,13 +86,13 @@ export const modelConfigService = {
       remoteModelId?: string | null;
     },
   ): ModelConfigResponse | null {
+    if (!isNonLanguageModelType(type)) throw Error("Model role retired");
     const current = modelConfigRepository.findDefaultByType(type);
     if (!current) {
       return null;
     }
 
-    const mergedParams = sanitizeParamsByType(
-      type,
+    const mergedParams = sanitizeParams(
       data.params
         ? {
             ...JSON.parse(current.params),
@@ -177,24 +121,17 @@ export const modelConfigService = {
 
   getParamTemplates(
     type?: ModelType,
-  ): Record<ModelType, ParamTemplateResponse[]> {
+  ): Record<NonLanguageModelType, ParamTemplateResponse[]> {
+    if(type&&!isNonLanguageModelType(type))throw Error("Model role retired");
     const rows = type
       ? modelParamTemplateRepository.findByModelType(type)
       : modelParamTemplateRepository.findAll();
 
-    const result: Record<ModelType, ParamTemplateResponse[]> = {
-      llm: [],
-      embedding: [],
-      rerank: [],
-      task: [],
-    agentTask: [],
-    evaluation: [],
-    imageGeneration: [],
-    voice: [],
-  };
-
+    const result: Record<NonLanguageModelType, ParamTemplateResponse[]> = {
+      imageGeneration: [], voice: [],
+    };
     for (const row of rows) {
-      result[row.modelType].push(toParamTemplateResponse(row));
+      if (isNonLanguageModelType(row.modelType)) result[row.modelType].push(toParamTemplateResponse(row));
     }
 
     return result;

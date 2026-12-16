@@ -1,7 +1,5 @@
-import {
-  providerProxyService,
-  type NormalizedChatMessage,
-} from "@/services/provider-proxy.service/index.js";
+import { mainChat } from "@/language-models/main-chat.js";
+import type { NormalizedChatMessage } from "@/services/provider-proxy.message-protocol.js";
 import type {
   FertilityAssessmentState,
   FertilityDimension,
@@ -205,12 +203,13 @@ const fallbackClosing =
   "谢谢您愿意把这些经历和信息交给我们整理。生育评估不是给人生下结论，而是帮助您更清楚地看见当前的位置和下一步可以怎样走。愿接下来的每一次选择都更有依据，也愿您在这个过程中被认真理解、被温柔支持。";
 
 const collectMainModelText = async (
+  userId:number,
   messages: NormalizedChatMessage[],
   options: { maxTokens: number; temperature?: number },
 ) => {
   let output = "";
-  for await (const delta of providerProxyService.streamChatText(
-    "default",
+  for await (const delta of mainChat.streamText(
+    userId,
     messages,
     {
       maxTokens: options.maxTokens,
@@ -269,6 +268,7 @@ ${JSON.stringify(rubrics, null, 2)}
 };
 
 const generateSubjectContent = async (
+  userId:number,
   state: FertilityAssessmentState,
   pairs: ReadonlyArray<FertilityDimensionPair>,
 ) => {
@@ -279,7 +279,7 @@ const generateSubjectContent = async (
   let closingMessage = fallbackClosing;
 
   try {
-    const output = await collectMainModelText(
+    const output = await collectMainModelText(userId,
       [
         { role: "system", content: reportPrompt(pairs), parts: [] },
         {
@@ -327,13 +327,14 @@ const generateSubjectContent = async (
 };
 
 const buildJointSummary = async (
+  userId:number,
   state: FertilityAssessmentState,
   dimensions: Record<string, FertilityDimension>,
   fallbacks: FertilityReportSummary[],
 ) => {
   try {
     const parsed = parseJsonObject(
-      await collectMainModelText(
+      await collectMainModelText(userId,
         [
           {
             role: "system",
@@ -382,6 +383,7 @@ const buildJointSummary = async (
 };
 
 export const buildFertilityReportContent = async (
+  userId:number,
   state: FertilityAssessmentState,
   pairs: ReadonlyArray<FertilityDimensionPair>,
 ): Promise<FertilityReportContent> => {
@@ -390,7 +392,7 @@ export const buildFertilityReportContent = async (
   const groups = [femalePairs, malePairs].filter((group) => group.length > 0);
   const generated = [];
   for (const group of groups) {
-    generated.push(await generateSubjectContent(state, group));
+    generated.push(await generateSubjectContent(userId,state, group));
   }
 
   const dimensions = Object.assign({}, ...generated.map((item) => item.dimensions));
@@ -402,7 +404,7 @@ export const buildFertilityReportContent = async (
     };
   }
 
-  const joint = await buildJointSummary(
+  const joint = await buildJointSummary(userId,
     state,
     dimensions,
     generated.map((item) => item.summary),
@@ -415,9 +417,10 @@ export const buildFertilityReportContent = async (
 };
 
 export const completeFertilityDimensions = async (
+  userId:number,
   state: FertilityAssessmentState,
   pairs: ReadonlyArray<FertilityDimensionPair>,
-) => (await buildFertilityReportContent(state, pairs)).dimensions;
+) => (await buildFertilityReportContent(userId,state, pairs)).dimensions;
 
 export const buildFertilitySummary = async (state: FertilityAssessmentState) =>
   state.summary ?? fallbackSummary(state);

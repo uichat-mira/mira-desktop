@@ -26,7 +26,13 @@ export async function smokeDurableRestart({backendOrigin,workspaceRoot,restart})
         let content="",toolCall;
         if(scenario.vision){
           const image=body.messages?.flatMap(m=>Array.isArray(m.content)?m.content:[]).find(p=>p.type==="image_url");
-          assert.ok(image?.image_url?.url.startsWith("data:image/webp;base64,"));
+          assert.equal(typeof image?.image_url?.url,"string");
+          const encoded=/^data:(image\/(?:png|jpeg|webp));base64,([A-Za-z0-9+/]+={0,2})$/.exec(image.image_url.url);
+          assert.ok(encoded,"Expected native image payload");
+          const pixels=Buffer.from(encoded[2],"base64");
+          assert.ok(pixels.length>0&&pixels.toString("base64")===encoded[2]);
+          scenario.imageBytes=pixels;
+          scenario.imageMime=encoded[1];
           assert.equal(body.temperature,0.13);
           assert.equal(body.top_p,0.81);
           assert.equal(body.max_tokens??body.max_completion_tokens,777);
@@ -48,7 +54,7 @@ export async function smokeDurableRestart({backendOrigin,workspaceRoot,restart})
         chunk({},toolCall?"tool_calls":"stop");
         if(scenario.vision)res.write("data: "+JSON.stringify({...common,choices:[],usage:{prompt_tokens:122,completion_tokens:4,total_tokens:126}})+"\n\n");
         res.end("data: [DONE]\n\n");
-      }catch{res.writeHead(500);res.end();}
+      }catch(error){console.error("Restart fixture request rejected:",error instanceof Error?error.message:String(error));res.writeHead(500);res.end();}
     });
   });
   await new Promise((resolve,reject)=>{fixture.once("error",reject);fixture.listen(0,"127.0.0.1",resolve);});
@@ -69,17 +75,9 @@ export async function smokeDurableRestart({backendOrigin,workspaceRoot,restart})
     throw Error("Durable restart condition timeout");
   };
   try{
-    // Managed sampling is normalized on import. Child output maxTokens is
-    // now user-configurable (AGT-099); only task retains a managed limit.
-    const defaults=(await api("/providers/model-settings/export")).assignments;
-    await api("/providers/model-settings/import","PUT",{format:"uichat-mira-model-settings",version:1,exportedAt:new Date().toISOString(),
-      connections:[{id:"durable-restart",templateCode:"openai-compatible-custom",providerCode:null,displayName:"Isolated fixture",baseUrl:"http://127.0.0.1:"+fixture.address().port+"/v1",apiKey:"fixture-only"}],
-      assignments:["llm","task","agentTask"].map(type=>({type,name:model,providerConnectionId:"durable-restart",remoteModelId:model,params:{...defaults.find(a=>a.type===type).params,maxTokens:2048,temperature:0.7,contextWindow:128000}}))});
-    const imported=(await api("/providers/model-settings/export")).assignments;
-    for(const type of ["task","agentTask"]){
-      const before=defaults.find(a=>a.type===type).params,after=imported.find(a=>a.type===type).params;
-      assert.equal(after.maxTokens,type==="agentTask"?2048:before.maxTokens);assert.equal(after.temperature,before.temperature);
-    }
+    const provider=await api("/language-models/providers","POST",{name:"Isolated fixture",endpoint:"http://127.0.0.1:"+fixture.address().port+"/v1",protocol:"openai-completions",apiKey:"fixture-only",models:[{id:model,name:model}]});
+    await api("/language-models/bindings/main","PUT",{binding:{providerId:provider.id,modelId:model}});
+    assert.deepEqual((await api("/language-models/bindings")).main,{providerId:provider.id,modelId:model});
     const w=await api("/chat-workspaces","POST",{name:"Restart fixture",rootPath:workspaceRoot});
     // Real authenticated upload and canonical chat admission with a protocol
     // fixture. Real provider vision is tested separately by the paid smoke.
@@ -100,10 +98,13 @@ export async function smokeDurableRestart({backendOrigin,workspaceRoot,restart})
     const visionAssistant=visionMessages.find(m=>m.role==="assistant");
     assert.ok(visionAssistant?.metadata?.agent?.runId);
     const visionRun=await api("/agent/runs/"+visionAssistant.metadata.agent.runId);
-    assert.equal(visionRun.status,"completed");
+    assert.equal(visionRun.status,"completed",JSON.stringify({status:visionRun.status,error:visionRun.error??visionRun.errorMessage??null,calls:scenario.calls,imageVerified:scenario.imageVerified}));
     assert.equal(visionAssistant.content,"Image fixture received.");
     assert.equal(visionMessages[0].parts.find(p=>p.type==="image").image,uploaded.url);
     assert.ok(scenario.imageVerified);assert.equal(scenario.calls,1);
+    const decoded=await sharp(scenario.imageBytes).removeAlpha().raw().toBuffer({resolveWithObject:true});
+    assert.equal(decoded.info.width,32);assert.equal(decoded.info.height,32);
+    assert.ok(decoded.data.every((value,index)=>index%3===0?value>=240:value<=15),"Image pixels must preserve the synthetic red square");
     assert.ok(visionStream.includes('"kind":"terminal"'));
     console.log(JSON.stringify({pass:true,mode:"vision",runId:visionRun.id,actualHttpUpload:true,nativeImageWire:true,roleParams:true,visibleAttachmentPreserved:true,status:visionRun.status,calls:scenario.calls}));
     for(const mode of ["approve","cancel"]){

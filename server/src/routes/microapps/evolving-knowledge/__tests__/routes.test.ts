@@ -40,8 +40,8 @@ afterAll(() => {
 });
 
 const mockGenerateText = vi.fn();
-vi.mock("@/services/llm.service.js", () => ({
-  llmService: {
+vi.mock("@/language-models/utility-model.js", () => ({
+  utilityModel: {
     generateText: (...args: any[]) => mockGenerateText(...args),
   },
 }));

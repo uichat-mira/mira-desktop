@@ -792,6 +792,7 @@ async function startBackend() {
       PORT: String(runtimeConfig.backend.port),
       JWT_SECRET: jwtSecret,
       SETTINGS_SECRET: settingsSecret,
+      LANGUAGE_MODEL_SETTINGS_SECRET: settingsSecret,
       UI_CHAT_ALLOW_DEFAULT_BOOTSTRAP: "1",
       UI_CHAT_BACKEND_URL: getBackendUrl(),
       // Non-secret marker: only this Electron-owned Backend child can ask

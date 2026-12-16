@@ -28,7 +28,7 @@ V1 中 RAG 明确不读、不写这套用户长期记忆。知识库线程开启
 1. `thread-request-context-memory.resolver.ts`：长期记忆 request-only 注入槽；
 2. `thread-request-context.node.ts`：Chat 与 Agent 共用的请求上下文链；
 3. 默认对话流：普通 Chat 与 Agent 共用 assistant 消息持久化函数；
-4. `llmSharedNode`：可通过 Mira 的 task 模型执行结构化整理；
+4. `utilityModel`：使用当前账户在智能体设置中明确绑定的辅助模型执行结构化整理；
 5. `UI_CHAT_DATABASE_DIR`：Electron 已统一传入的用户数据目录；
 6. `desktop/src/features/Settings/pages/Personalization/index.tsx`：现有个性化页面已经包含记忆开关、管理抽屉和手工输入区域。
 

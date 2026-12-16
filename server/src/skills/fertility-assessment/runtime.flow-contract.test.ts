@@ -5,9 +5,7 @@ const mocks = vi.hoisted(() => ({
   collectTaskModelText: vi.fn(),
 }));
 
-vi.mock("@/services/task-model.service.js", () => ({
-  collectTaskModelText: mocks.collectTaskModelText,
-}));
+vi.mock("@/language-models/utility-model.js", () => ({utilityModel:{generateText:mocks.collectTaskModelText}}));
 
 import { fertilityAssessmentRuntime } from "./runtime.js";
 

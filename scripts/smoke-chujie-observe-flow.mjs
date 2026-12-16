@@ -59,12 +59,14 @@ export async function smokeChujieObserve({electronApp,page,backendOrigin}) {
     const origin="http://127.0.0.1:"+site.address().port;
     const token=await page.evaluate(()=>JSON.parse(localStorage.getItem("rag-demo-auth-session")).token);
     const headers={Authorization:"Bearer "+token,"Content-Type":"application/json"};
-    const config=await fetch(backendOrigin+"/providers/model-settings/import",{method:"PUT",headers,body:JSON.stringify({
-      format:"uichat-mira-model-settings",version:1,exportedAt:new Date().toISOString(),
-      connections:[{id:"observe-fixture",templateCode:"openai-compatible-custom",providerCode:null,displayName:"Local smoke fixture",baseUrl:origin+"/v1",apiKey:"fixture-only"}],
-      assignments:["llm","task","agentTask"].map(type=>({type,name:"Observe fixture",providerConnectionId:"observe-fixture",remoteModelId:"observe-fixture",params:{}})),
-    })});
-    assert.equal(config.status,200,await config.text());
+    const config=await fetch(backendOrigin+"/language-models/providers",{method:"POST",headers,body:JSON.stringify({name:"Local smoke fixture",endpoint:origin+"/v1",protocol:"openai-completions",apiKey:"fixture-only",models:[{id:"observe-fixture",name:"observe-fixture"}]})});
+    assert.equal(config.status,200);
+    const provider=(await config.json()).data;
+    for(const role of ["main","utility"]){
+      const bound=await fetch(backendOrigin+"/language-models/bindings/"+role,{method:"PUT",headers,body:JSON.stringify({binding:{providerId:provider.id,modelId:"observe-fixture"}})});
+      assert.equal(bound.status,200,await bound.text());
+    }
+    await page.evaluate(()=>window.dispatchEvent(new Event("role-model-config-changed")));
     const title="P51 fixture "+randomUUID().slice(0,8);
     const created=await fetch(backendOrigin+"/threads",{method:"POST",headers,body:JSON.stringify({title,agentEnabled:true})});
     assert.equal(created.status,200);

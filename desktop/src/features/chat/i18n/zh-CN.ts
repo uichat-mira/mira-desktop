@@ -234,8 +234,7 @@ const chatPending = {
         ragUnavailableHint: "当前还没有可用文档，先去知识库上传资料后再开启。",
         thinking: "助手正在思考中...",
         generating: "正在生成回复，可随时取消。",
-        configureLlm: "请先配置默认 LLM...",
-        configureEmbedding: "启用知识库前请先配置默认 Embedding...",
+        configureLlm: "请先在右下角选择默认主模型…",
         inputPlaceholder: "输入问题，回车发送...",
       },
       durableActivity: {

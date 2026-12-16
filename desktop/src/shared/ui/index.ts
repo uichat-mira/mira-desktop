@@ -29,6 +29,7 @@ export { default as NavigationCardTabs } from "./NavigationCardTabs";
 export { message, MessageProvider, useMessage } from "./Message";
 export { Modal, ModalProvider, useModal } from "./Modal";
 export { default as NavItem } from "./NavItem";
+export { default as GroupedSearchSelect } from "./GroupedSearchSelect";
 export { default as SearchSelectModal } from "./SearchSelectModal";
 export { default as Skeleton } from "./Skeleton";
 export { default as Slider } from "./Slider";

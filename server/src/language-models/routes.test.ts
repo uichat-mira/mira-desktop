@@ -1,0 +1,227 @@
+import fs from "node:fs";
+import { randomBytes } from "node:crypto";
+import { createServer, type Server } from "node:http";
+import type { AddressInfo } from "node:net";
+import Fastify from "fastify";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { getSqlite, resetDatabaseClients } from "@/db/index.js";
+import { createTimestampedTestArtifactPath } from "@/test-support/artifacts.js";
+import { languageModelProviders } from "./repository.js";
+import languageModelRoutes from "./routes.js";
+import { utilityModel } from "./utility-model.js";
+
+const path = "/language-models/providers";
+const input = { name: "Custom", endpoint: "https://example.test/custom/api/v1", protocol: "openai-completions", apiKey: "fixture-only-key", models: [{ id: "@cf/meta/model", name: "Model" }] };
+let dbPath: string;
+let app: ReturnType<typeof Fastify>;
+let owner: number | null;
+let upstream: Server | undefined;
+beforeEach(async () => {
+  dbPath = createTimestampedTestArtifactPath("db", "language-models", ".sqlite");
+  vi.stubEnv("DATABASE_URL", `file:${dbPath}`);
+  vi.stubEnv("LANGUAGE_MODEL_SETTINGS_SECRET", randomBytes(32).toString("hex"));
+  resetDatabaseClients();
+  getSqlite().exec("CREATE TABLE users(id INTEGER PRIMARY KEY); INSERT INTO users VALUES (1), (2);");
+  owner = 1;
+  app = Fastify();
+  app.addHook("preHandler", async request => { if (owner) request.authUser = { id: owner, username: `user-${owner}`, role: "user" }; });
+  await app.register(languageModelRoutes);
+});
+afterEach(async () => {
+  await app.close();
+  if (upstream) { upstream.closeAllConnections(); await new Promise<void>(resolve => upstream!.close(() => resolve())); upstream = undefined; }
+  resetDatabaseClients();
+  vi.unstubAllEnvs();
+  for (const suffix of ["", "-wal", "-shm"]) fs.rmSync(dbPath + suffix, { force: true });
+});
+async function create() {
+  const response = await app.inject({ method: "POST", url: path, payload: input });
+  expect(response.statusCode).toBe(200);
+  expect(response.body).not.toContain(input.apiKey);
+  return response.json().data;
+}
+describe("independent language model configuration", () => {
+  it("starts empty, persists across database reopen, and exposes no credential in API responses", async () => {
+    expect((await app.inject({ url: path })).json().data).toEqual([]);
+    const provider = await create();
+    expect(provider).toMatchObject({ name: input.name, endpoint: input.endpoint, protocol: input.protocol, hasApiKey: true, models: input.models });
+    expect(provider).not.toHaveProperty("apiKey");
+    const stored = getSqlite().prepare("SELECT api_key_encrypted FROM language_model_providers").get() as { api_key_encrypted: string };
+    expect(stored.api_key_encrypted).toMatch(/^v1\./);
+    expect(stored.api_key_encrypted).not.toContain(input.apiKey);
+    resetDatabaseClients();
+    expect((await app.inject({ url: path })).json().data).toEqual([provider]);
+    expect(languageModelProviders.resolve(1, provider.id).apiKey).toBe(input.apiKey);
+    const tables = getSqlite().prepare("SELECT name FROM sqlite_master WHERE type='table'").all();
+    expect(tables).toEqual([{ name: "users" }, { name: "language_model_providers" }, { name: "agent_language_model_bindings" }]);
+  });
+  it("isolates accounts and rejects unauthenticated requests", async () => {
+    const provider = await create();
+    owner = 2;
+    expect((await app.inject({ url: path })).json().data).toEqual([]);
+    expect((await app.inject({ method: "PUT", url: `${path}/${provider.id}`, payload: input })).statusCode).toBe(404);
+    expect((await app.inject({ method: "DELETE", url: `${path}/${provider.id}` })).statusCode).toBe(404);
+    owner = null;
+    expect((await app.inject({ url: path })).statusCode).toBe(401);
+  });
+  it("validates protocol and catalog; updates, preserves, replaces and removes keys explicitly", async () => {
+    const provider = await create();
+    const url = `${path}/${provider.id}`;
+    const { apiKey, ...metadata } = input;
+    const put = (payload: unknown) => app.inject({ method: "PUT", url, payload: payload as object });
+    expect((await put({ ...metadata, protocol: "ollama" })).statusCode).toBe(400);
+    expect((await put({ ...metadata, models: [...input.models, ...input.models] })).statusCode).toBe(400);
+    expect((await put({ ...metadata, endpoint: "https://other.example/v1" })).statusCode).toBe(400);
+    expect((await put({ ...metadata, protocol: "anthropic-messages" })).statusCode).toBe(400);
+    expect((await put({ ...metadata, name: "Renamed", models: [] })).json().data).toMatchObject({ name: "Renamed", hasApiKey: true, models: [] });
+    expect(languageModelProviders.resolve(1, provider.id).apiKey).toBe(apiKey);
+    expect((await put({ ...metadata, apiKey: "replacement", protocol: "openai-responses" })).statusCode).toBe(200);
+    expect(languageModelProviders.resolve(1, provider.id).apiKey).toBe("replacement");
+    expect((await put({ ...metadata, apiKey: "", protocol: "anthropic-messages" })).json().data.hasApiKey).toBe(false);
+    expect(languageModelProviders.resolve(1, provider.id).apiKey).toBe("");
+    expect((await app.inject({ method: "DELETE", url })).statusCode).toBe(200);
+    expect((await app.inject({ url: path })).json().data).toEqual([]);
+  });
+  it("fails closed without a valid secret and rejects malformed ciphertext", async () => {
+    const provider = await create();
+    const validSecret = process.env.LANGUAGE_MODEL_SETTINGS_SECRET!;
+    vi.stubEnv("LANGUAGE_MODEL_SETTINGS_SECRET", "");
+    expect((await app.inject({ method: "POST", url: path, payload: input })).statusCode).toBe(503);
+    expect(() => languageModelProviders.resolve(1, provider.id)).toThrow(/Secure language model settings/);
+    vi.stubEnv("LANGUAGE_MODEL_SETTINGS_SECRET", validSecret);
+    getSqlite().prepare("UPDATE language_model_providers SET api_key_encrypted=? WHERE id=?").run("plaintext", provider.id);
+    expect(() => languageModelProviders.resolve(1, provider.id)).toThrow(/Secure language model settings/);
+  });
+  it("discovers and invokes the saved configuration over HTTP without reading old providers", async () => {
+    const seen: { path: string; authorization?: string; model?: string }[] = [];
+    const budgets: number[] = [];
+    let exhaustBudget = false;
+    upstream = createServer(async (req, res) => {
+      const parts: Buffer[] = [];
+      for await (const part of req) parts.push(Buffer.from(part));
+      const body = JSON.parse(Buffer.concat(parts).toString() || "{}");
+      seen.push({ path: req.url!, authorization: req.headers.authorization, model: body.model });
+      if (req.url === "/prefix/v1/models") {
+        res.writeHead(200, { "Content-Type": "application/json" });
+        res.end(JSON.stringify({ data: [{ id: "@cf/meta/model" }, { id: "new", display_name: "New model" }] }));
+        return;
+      }
+      if (req.url === "/prefix/v1/chat/completions") {
+        budgets.push(body.max_completion_tokens ?? body.max_tokens);
+        const chunk = (delta: object, finish_reason: string | null) => ({ id: "fixture", object: "chat.completion.chunk", created: 1, model: body.model, choices: [{ index: 0, delta, finish_reason }] });
+        res.writeHead(200, { "Content-Type": "text/event-stream" });
+        for (const event of [chunk(exhaustBudget ? { reasoning_content: "Thinking" } : { content: "OK" }, null), chunk({}, exhaustBudget ? "length" : "stop"), { ...chunk({}, null), choices: [], usage: { prompt_tokens: 4, completion_tokens: 1, total_tokens: 5 } }]) {
+          res.write("data: " + JSON.stringify(event) + "\n\n");
+        }
+        res.end("data: [DONE]\n\n"); return;
+      }
+      res.writeHead(404); res.end();
+    });
+    await new Promise<void>(resolve => upstream!.listen(0, "127.0.0.1", resolve));
+    const endpoint = "http://127.0.0.1:" + (upstream.address() as AddressInfo).port + "/prefix/v1";
+    const created = await app.inject({ method: "POST", url: path, payload: { ...input, endpoint } });
+    expect(created.statusCode).toBe(200);
+    const id = created.json().data.id;
+    resetDatabaseClients();
+    const discovered = await app.inject({ method: "POST", url: path + "/" + id + "/discover" });
+    expect(discovered.statusCode).toBe(200);
+    expect(discovered.json().data).toEqual([{ id: "@cf/meta/model", name: "@cf/meta/model" }, { id: "new", name: "New model" }]);
+    expect((await app.inject({ url: path })).json().data[0].models).toEqual(input.models);
+    expect((await app.inject({ method: "POST", url: path + "/" + id + "/test", payload: { modelId: "new" } })).statusCode).toBe(400);
+    const tested = await app.inject({ method: "POST", url: path + "/" + id + "/test", payload: { modelId: "@cf/meta/model" } });
+    expect(tested.statusCode).toBe(200);
+    expect(tested.json().data).toEqual({ text: "OK", stopReason: "stop", usage: { input: 4, output: 1, totalTokens: 5 } });
+    expect(tested.body).not.toContain(input.apiKey);
+    owner = 2;
+    expect((await app.inject({ method: "POST", url: path + "/" + id + "/discover" })).statusCode).toBe(404);
+    expect(seen).toEqual([{ path: "/prefix/v1/models", authorization: "Bearer fixture-only-key" }, { path: "/prefix/v1/chat/completions", authorization: "Bearer fixture-only-key", model: "@cf/meta/model" }]);
+    expect(budgets).toEqual([2048]);
+    owner = 1;
+    exhaustBudget = true;
+    const truncated = await app.inject({ method: "POST", url: path + "/" + id + "/test", payload: { modelId: "@cf/meta/model" } });
+    expect(truncated.statusCode).toBe(502);
+    expect(truncated.body).toContain("Model reached the test token limit before returning text");
+
+  });
+  it("uses Claude root URL and follows its native catalog cursor", async () => {
+    const requests: string[] = [];
+    upstream = createServer((req, res) => {
+      requests.push(req.url!);
+      if (req.headers["x-api-key"] !== input.apiKey || req.headers["anthropic-version"] !== "2023-06-01") {
+        res.writeHead(401); res.end(); return;
+      }
+      res.writeHead(200, { "Content-Type": "application/json" });
+      if (req.url === "/custom/v1/models") res.end(JSON.stringify({ data: [{ id: "claude-one", display_name: "One" }], has_more: true, last_id: "claude-one" }));
+      else res.end(JSON.stringify({ data: [{ id: "claude-two" }], has_more: false }));
+    });
+    await new Promise<void>(resolve => upstream!.listen(0, "127.0.0.1", resolve));
+    const endpoint = "http://127.0.0.1:" + (upstream.address() as AddressInfo).port + "/custom";
+    const created = await app.inject({ method: "POST", url: path, payload: { ...input, endpoint, protocol: "anthropic-messages" } });
+    expect(created.statusCode).toBe(200);
+    const result = await app.inject({ method: "POST", url: path + "/" + created.json().data.id + "/discover" });
+    expect(result.statusCode).toBe(200);
+    expect(result.json().data).toEqual([{ id: "claude-one", name: "One" }, { id: "claude-two", name: "claude-two" }]);
+    expect(requests).toEqual(["/custom/v1/models", "/custom/v1/models?after_id=claude-one"]);
+  });
+
+  it("persists independent main and utility selections without fallback and protects bound models", async () => {
+    const bindingPath = "/language-models/bindings";
+    expect((await app.inject({ url: bindingPath })).json().data).toEqual({ main: null, utility: null });
+    const provider = await create();
+    const binding = { providerId: provider.id, modelId: input.models[0].id };
+    const put = (role: string, value: unknown) => app.inject({ method: "PUT", url: bindingPath + "/" + role, payload: { binding: value } });
+    expect((await put("main", binding)).json().data).toEqual(binding);
+    expect((await app.inject({ url: bindingPath })).json().data).toEqual({ main: binding, utility: null });
+    expect((await put("utility", binding)).statusCode).toBe(200);
+    expect((await put("agentTask", binding)).statusCode).toBe(400);
+    expect((await put("utility", { ...binding, modelId: "missing" })).statusCode).toBe(400);
+    resetDatabaseClients();
+    expect((await app.inject({ url: bindingPath })).json().data).toEqual({ main: binding, utility: binding });
+    owner = 2;
+    expect((await app.inject({ url: bindingPath })).json().data).toEqual({ main: null, utility: null });
+    expect((await put("main", binding)).statusCode).toBe(404);
+    owner = 1;
+    expect((await app.inject({ method: "DELETE", url: path + "/" + provider.id })).statusCode).toBe(400);
+    expect((await app.inject({ method: "PUT", url: path + "/" + provider.id, payload: { ...input, models: [] } })).statusCode).toBe(400);
+    expect((await put("main", null)).json().data).toBeNull();
+    expect((await app.inject({ url: bindingPath })).json().data).toEqual({ main: null, utility: binding });
+    expect((await put("utility", null)).json().data).toBeNull();
+    expect((await app.inject({ method: "DELETE", url: path + "/" + provider.id })).statusCode).toBe(200);
+    owner = null;
+    expect((await app.inject({ url: bindingPath })).statusCode).toBe(401);
+    expect((await put("main", binding)).statusCode).toBe(401);
+  });
+
+  it("uses only the current account's explicitly bound auxiliary model for real text generation", async () => {
+    const requests: { model: string; authorization?: string; messages: unknown[]; maxTokens: number }[] = [];
+    upstream = createServer(async (req, res) => {
+      const parts: Buffer[] = [];
+      for await (const part of req) parts.push(Buffer.from(part));
+      const body = JSON.parse(Buffer.concat(parts).toString());
+      requests.push({ model: body.model, authorization: req.headers.authorization, messages: body.messages, maxTokens: body.max_completion_tokens ?? body.max_tokens });
+      res.writeHead(200, { "Content-Type": "text/event-stream" });
+      const chunk = (delta: object, finish_reason: string | null) => ({ id: "fixture", object: "chat.completion.chunk", created: 1, model: body.model, choices: [{ index: 0, delta, finish_reason }] });
+      res.write("data: " + JSON.stringify(chunk({ content: "Auxiliary answer" }, null)) + "\n\n");
+      res.write("data: " + JSON.stringify(chunk({}, "stop")) + "\n\n");
+      res.end("data: [DONE]\n\n");
+    });
+    await new Promise<void>(resolve => upstream!.listen(0, "127.0.0.1", resolve));
+    const endpoint = "http://127.0.0.1:" + (upstream.address() as AddressInfo).port + "/v1";
+    const provider = await app.inject({ method: "POST", url: path, payload: { ...input, endpoint, models: [{ id: "main", name: "Main" }, { id: "utility", name: "Utility" }] } });
+    expect(provider.statusCode).toBe(200);
+    const id = provider.json().data.id;
+    const bind = (role: string, modelId: string) => app.inject({ method: "PUT", url: "/language-models/bindings/" + role, payload: { binding: { providerId: id, modelId } } });
+    expect((await bind("main", "main")).statusCode).toBe(200);
+    const messages = [{ role: "system" as const, content: "Summarize" }, { role: "user" as const, content: "Input" }];
+    await expect(utilityModel.generateText(1, messages, { maxTokens: 2048 })).rejects.toThrow("Auxiliary model is not configured");
+    expect(requests).toHaveLength(0);
+    expect((await bind("utility", "utility")).statusCode).toBe(200);
+    await expect(utilityModel.generateText(2, messages, { maxTokens: 2048 })).rejects.toThrow("Auxiliary model is not configured");
+    expect(requests).toHaveLength(0);
+    expect(await utilityModel.generateText(1, messages, { maxTokens: 2048 })).toBe("Auxiliary answer");
+    expect(requests).toHaveLength(1);
+    expect(requests[0]).toMatchObject({ model: "utility", authorization: "Bearer fixture-only-key", maxTokens: 2048 });
+    expect(requests[0].messages).toEqual(expect.arrayContaining([expect.objectContaining({ content: "Summarize" }), expect.objectContaining({ content: "Input" })]));
+  });
+
+});

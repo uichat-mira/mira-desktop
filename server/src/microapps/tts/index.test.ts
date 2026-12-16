@@ -9,7 +9,7 @@ import { ttsProviderConfigsRepository } from "@/db/repositories/tts-provider-con
 import { ttsSynthesisJobsRepository } from "@/db/repositories/tts-synthesis-jobs.repository.js";
 import { ttsRefAudiosRepository } from "@/db/repositories/tts-ref-audios.repository.js";
 import { ttsRefAudioBindingsRepository } from "@/db/repositories/tts-ref-audio-bindings.repository.js";
-import { llmService } from "@/services/llm.service.js";
+import CONFIG from "@/config/index.js";
 import { createTimestampedTestArtifactPath } from "@/test-support/artifacts.js";
 
 const synthesizeWithGptSovitsMock = vi.fn();
@@ -21,8 +21,8 @@ vi.mock("./gpt-sovits-gradio.js", async () => ({
   synthesizeWithGptSovits: synthesizeWithGptSovitsMock,
 }));
 
-vi.mock("@/services/llm.service.js", async () => ({
-  llmService: {
+vi.mock("@/language-models/utility-model.js", async () => ({
+  utilityModel: {
     generateText: llmGenerateTextMock,
   },
 }));
@@ -123,7 +123,7 @@ test("synthesizeGptSovits merges saved provider config into sparse request paylo
   });
 
   const service = createTtsService({ artifactRoot });
-  const job = await service.synthesizeGptSovits({
+  const job = await service.synthesizeGptSovits(1,{
     text: "你好",
     refAudioPath,
   });
@@ -169,7 +169,7 @@ test("synthesizeGptSovits resolves the server reference audio from the persisted
   });
   ttsRefAudioBindingsRepository.upsert("gpt_sovits", "indexed-db-local-id", stored.summary.id);
 
-  const job = await createTtsService({ artifactRoot }).synthesizeGptSovits({ text: "你好" });
+  const job = await createTtsService({ artifactRoot }).synthesizeGptSovits(1,{ text: "你好" });
   const [input] = synthesizeWithGptSovitsMock.mock.calls[0] as Array<[{
     request: Record<string, unknown>;
   }]>;
@@ -194,7 +194,7 @@ test("synthesizeGptSovits uses the provider's persisted server reference audio i
     },
   });
 
-  const job = await createTtsService({ artifactRoot }).synthesizeGptSovits({ text: "你好" });
+  const job = await createTtsService({ artifactRoot }).synthesizeGptSovits(1,{ text: "你好" });
   assert.equal(job.requestConfig.refAudioId, stored.summary.id);
   assert.equal(ttsRefAudioBindingsRepository.get("gpt_sovits", "indexed-db-local-id"), null);
 });
@@ -215,7 +215,7 @@ test("synthesizeGptSovits resolves an unbound local selection from persisted ref
     },
   });
 
-  const job = await createTtsService({ artifactRoot }).synthesizeGptSovits({ text: "你好" });
+  const job = await createTtsService({ artifactRoot }).synthesizeGptSovits(1,{ text: "你好" });
   assert.equal(job.requestConfig.refAudioId, stored.summary.id);
   assert.equal(
     ttsRefAudioBindingsRepository.get("gpt_sovits", "indexed-db-local-id")?.serverRefAudioId,
@@ -230,7 +230,7 @@ test("synthesizeGptSovits rejects an unbound selected local reference audio id",
   });
 
   await assert.rejects(
-    () => createTtsService({ artifactRoot }).synthesizeGptSovits({ text: "你好" }),
+    () => createTtsService({ artifactRoot }).synthesizeGptSovits(1,{ text: "你好" }),
     /GPT-SoVITS 参考音频未完成服务端绑定/u,
   );
   assert.equal(synthesizeWithGptSovitsMock.mock.calls.length, 0);
@@ -258,7 +258,7 @@ test("synthesizeGptSovits stores uploaded ref audio under backend static route",
   });
 
   const service = createTtsService({ artifactRoot });
-  const job = await service.synthesizeGptSovits(
+  const job = await service.synthesizeGptSovits(1,
     {
       text: "你好",
       refAudioPath: "",
@@ -288,15 +288,11 @@ test("synthesizeGptSovits stores uploaded ref audio under backend static route",
     outputPath: string;
   }]>;
 
-  assert.match(
-    String(input.request.refAudioPath),
-    /^http:\/\/127\.0\.0\.1:8787\/microapps\/tts\/ref-audios\//u,
-  );
+  const expectedRefPrefix = "http://" + CONFIG.HOST + ":" + CONFIG.PORT + "/microapps/tts/ref-audios/";
+  assert.ok(String(input.request.refAudioPath).startsWith(expectedRefPrefix));
   assert.equal(job.requestConfig.serviceUrl, "http://127.0.0.1:9872");
-  assert.match(
-    String(job.requestConfig.refAudioPath),
-    /^http:\/\/127\.0\.0\.1:8787\/microapps\/tts\/ref-audios\//u,
-  );
+  assert.ok(String(job.requestConfig.refAudioPath).startsWith(expectedRefPrefix));
+  assert.equal(job.requestConfig.refAudioPath,input.request.refAudioPath);
 });
 
 test("synthesizeGptSovits rewrites cantonese texts through task model before synthesis", async () => {
@@ -325,7 +321,7 @@ test("synthesizeGptSovits rewrites cantonese texts through task model before syn
   });
 
   const service = createTtsService({ artifactRoot });
-  const job = await service.synthesizeGptSovits({
+  const job = await service.synthesizeGptSovits(1,{
     text: "你好，这里是粤语版。",
     refAudioPath,
     promptText: "",
@@ -343,8 +339,8 @@ test("synthesizeGptSovits rewrites cantonese texts through task model before syn
   });
 
   assert.equal(llmGenerateTextMock.mock.calls.length, 2);
-  assert.equal(llmGenerateTextMock.mock.calls[0][0].roleType, "task");
-  assert.equal(llmGenerateTextMock.mock.calls[1][0].roleType, "task");
+  assert.equal(llmGenerateTextMock.mock.calls[0][0], 1);
+  assert.equal(llmGenerateTextMock.mock.calls[1][0], 1);
   const [input] = synthesizeWithGptSovitsMock.mock.calls[0] as Array<[{
     providerConfig: Record<string, unknown>;
     request: Record<string, unknown>;
@@ -377,7 +373,7 @@ test("synthesizeGptSovits does not rewrite non-cantonese texts", async () => {
   });
 
   const service = createTtsService({ artifactRoot });
-  await service.synthesizeGptSovits({
+  await service.synthesizeGptSovits(1,{
     text: "你好，这里是普通话版。",
     refAudioPath,
     promptText: "",
@@ -421,7 +417,7 @@ test("synthesizeGptSovits falls back to source text when task model is not confi
   });
 
   const service = createTtsService({ artifactRoot });
-  const job = await service.synthesizeGptSovits({
+  const job = await service.synthesizeGptSovits(1,{
     text: "你好，这里是普通话版。",
     refAudioPath,
     promptText: "",
@@ -472,7 +468,7 @@ test("synthesizeGptSovits falls back to source text when task model request fail
   });
 
   const service = createTtsService({ artifactRoot });
-  const job = await service.synthesizeGptSovits({
+  const job = await service.synthesizeGptSovits(1,{
     text: "你好，这里是普通话版。",
     refAudioPath,
     promptText: "",

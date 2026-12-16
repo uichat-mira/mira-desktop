@@ -4,7 +4,7 @@ const taskModel = vi.hoisted(() => ({
   collectTaskModelText: vi.fn(),
 }));
 
-vi.mock("@/services/task-model.service.js", () => taskModel);
+vi.mock("@/language-models/utility-model.js", () => ({utilityModel:{generateText:taskModel.collectTaskModelText}}));
 
 import { createTaskModelCapabilityResolver } from "./capability-resolution.semantic.js";
 
@@ -45,7 +45,7 @@ describe("task-model capability resolver parsing", () => {
 
   it("accepts a single exact candidate id wrapped in punctuation", async () => {
     taskModel.collectTaskModelText.mockResolvedValue("`fixture_document_search`");
-    const resolver = createTaskModelCapabilityResolver(capabilities);
+    const resolver = createTaskModelCapabilityResolver(1,capabilities);
 
     await expect(
       resolver({ query: "search documents", candidates }),
@@ -56,7 +56,7 @@ describe("task-model capability resolver parsing", () => {
     taskModel.collectTaskModelText.mockResolvedValue(
       "fixture_document_search is better than fixture_document",
     );
-    const resolver = createTaskModelCapabilityResolver(capabilities);
+    const resolver = createTaskModelCapabilityResolver(1,capabilities);
 
     await expect(
       resolver({ query: "search documents", candidates }),
@@ -67,7 +67,7 @@ describe("task-model capability resolver parsing", () => {
     taskModel.collectTaskModelText.mockResolvedValue(
       "NONE; fixture_document_search is not appropriate",
     );
-    const resolver = createTaskModelCapabilityResolver(capabilities);
+    const resolver = createTaskModelCapabilityResolver(1,capabilities);
 
     await expect(
       resolver({ query: "show document", candidates }),
@@ -76,7 +76,7 @@ describe("task-model capability resolver parsing", () => {
 
   it("matches the short sibling only when that exact id is the sole candidate token", async () => {
     taskModel.collectTaskModelText.mockResolvedValue("fixture_document");
-    const resolver = createTaskModelCapabilityResolver(capabilities);
+    const resolver = createTaskModelCapabilityResolver(1,capabilities);
 
     await expect(
       resolver({ query: "show document", candidates }),
