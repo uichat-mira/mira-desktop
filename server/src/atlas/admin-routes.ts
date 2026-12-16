@@ -72,6 +72,10 @@ export async function registerAtlasAdminRoutes(app: FastifyInstance, admin: Atla
       admin.listDocuments({
         collectionId: queryText(request.query, "collectionId"),
         includeDeleted: queryFlag(request.query, "includeDeleted"),
+        q: queryText(request.query, "q"),
+        indexStatus: queryText(request.query, "indexStatus"),
+        limit: queryText(request.query, "limit"),
+        cursor: queryText(request.query, "cursor"),
       }),
     ),
   );

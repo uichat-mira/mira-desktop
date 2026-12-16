@@ -19,7 +19,7 @@ test('fresh database initializes a versioned, identifiable schema and reopens un
     const migrations = first.db.prepare('SELECT version FROM schema_migrations ORDER BY version').all() as Array<{
       version: number;
     }>;
-    assert.deepEqual(migrations.map((row) => Number(row.version)), [1,2,ATLAS_SCHEMA_VERSION]);
+    assert.deepEqual(migrations.map((row) => Number(row.version)), [1,2,3,ATLAS_SCHEMA_VERSION]);
     const pragmaId = first.db.prepare('PRAGMA application_id').get() as { application_id: number };
     assert.equal(Number(pragmaId.application_id), ATLAS_APPLICATION_ID);
   } finally {
@@ -136,7 +136,7 @@ test('v2 migration preserves database identity, source versions and active index
   before.close();
   const raw = new DatabaseSync(dbPath);
   try {
-    raw.exec('ALTER TABLE documents DROP COLUMN origin; ALTER TABLE document_versions DROP COLUMN origin; DELETE FROM schema_migrations WHERE version=3; PRAGMA user_version=2;');
+    raw.exec('ALTER TABLE documents DROP COLUMN origin; ALTER TABLE document_versions DROP COLUMN origin; DROP INDEX documents_page_live_idx; DROP INDEX documents_page_all_idx; DROP INDEX documents_collection_page_all_idx; DELETE FROM schema_migrations WHERE version >= 3; PRAGMA user_version=2;');
   } finally { raw.close(); }
   const after = openAtlas({dbPath,provider});
   try {

@@ -60,13 +60,24 @@ describe("Atlas management API contract", () => {
     expect(del).toHaveBeenCalledWith("/atlas/collections/a%2Fb");
   });
 
-  it("maps document list, detail, version, import, and mutations", async () => {
-    vi.mocked(get).mockResolvedValue([]);
+  it("maps cursor-paginated document list, detail, version, import, and mutations", async () => {
+    vi.mocked(get).mockResolvedValue({ items: [], nextCursor: null });
     vi.mocked(post).mockResolvedValue({ results: [], succeeded: 0, failed: 0 });
     vi.mocked(patch).mockResolvedValue({});
     vi.mocked(del).mockResolvedValue({});
+    const controller = new AbortController();
 
-    await listAtlasDocuments({ collectionId: "col-1", includeDeleted: true });
+    const page = await listAtlasDocuments(
+      {
+        collectionId: "col-1",
+        includeDeleted: true,
+        q: "run book",
+        indexStatus: "pending",
+        limit: 50,
+        cursor: "cursor-1",
+      },
+      { signal: controller.signal },
+    );
     await getAtlasDocument("doc/1");
     await getAtlasDocumentVersion("doc/1", 3);
     await importAtlasDocuments([
@@ -76,10 +87,14 @@ describe("Atlas management API contract", () => {
     await setAtlasDocumentEnabled("doc/1", true);
     await deleteAtlasDocument("doc/1");
 
+    expect(page).toEqual({ items: [], nextCursor: null });
     expect(get).toHaveBeenNthCalledWith(
       1,
-      "/atlas/documents?collectionId=col-1&includeDeleted=true",
+      "/atlas/documents?collectionId=col-1&includeDeleted=true&q=run+book&indexStatus=pending&limit=50&cursor=cursor-1",
+      { signal: controller.signal },
     );
+    await listAtlasDocuments();
+    expect(get).toHaveBeenNthCalledWith(4, "/atlas/documents");
     expect(get).toHaveBeenNthCalledWith(2, "/atlas/documents/doc%2F1");
     expect(get).toHaveBeenNthCalledWith(3, "/atlas/documents/doc%2F1/versions/3");
     expect(post).toHaveBeenCalledWith("/atlas/documents/import", {

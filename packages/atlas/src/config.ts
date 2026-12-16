@@ -49,6 +49,13 @@ export const DOCUMENT_LIMITS = {
   maxFileNameChars: 255,
 } as const;
 
+/** Bounds for cursor-paginated management document lists. */
+export const DOCUMENT_PAGE_LIMITS = {
+  defaultLimit: 50,
+  maxLimit: 200,
+  maxQueryChars: 200,
+} as const;
+
 export interface DatabasePathOptions {
   dbPath?: string;
   dataDir?: string;

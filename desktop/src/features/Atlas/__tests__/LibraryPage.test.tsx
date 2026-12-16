@@ -1,6 +1,7 @@
 // @vitest-environment jsdom
-import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
+import { VirtuosoMockContext } from "react-virtuoso";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { ApiError } from "@/shared/lib/request";
 
@@ -153,23 +154,29 @@ function renderPage(
   overrides: Partial<{
     model: typeof configuredModel | typeof unconfiguredModel;
     documents: unknown[];
+    page: { items: unknown[]; nextCursor: string | null };
     indexStatus: typeof indexStatus;
   }> = {},
 ) {
-  if (overrides.documents) api.listAtlasDocuments.mockResolvedValue(overrides.documents);
+  if (overrides.page) api.listAtlasDocuments.mockResolvedValue(overrides.page);
+  else if (overrides.documents) {
+    api.listAtlasDocuments.mockResolvedValue({ items: overrides.documents, nextCursor: null });
+  }
   const onRefreshOverview = vi.fn().mockResolvedValue(undefined);
   const onEditingChange = vi.fn();
-  render(
-    <LibraryPage
-      collections={[uncategorized, collection]}
-      indexStatus={overrides.indexStatus ?? indexStatus}
-      model={overrides.model ?? configuredModel}
-      loading={false}
-      onRefreshOverview={onRefreshOverview}
-      onEditingChange={onEditingChange}
-    />,
+  const view = render(
+    <VirtuosoMockContext.Provider value={{ viewportHeight: 600, itemHeight: 52 }}>
+      <LibraryPage
+        collections={[uncategorized, collection]}
+        indexStatus={overrides.indexStatus ?? indexStatus}
+        model={overrides.model ?? configuredModel}
+        loading={false}
+        onRefreshOverview={onRefreshOverview}
+        onEditingChange={onEditingChange}
+      />
+    </VirtuosoMockContext.Provider>,
   );
-  return { onRefreshOverview, onEditingChange };
+  return { onRefreshOverview, onEditingChange, container: view.container };
 }
 
 function fileWithContent(name: string, content: string) {
@@ -183,11 +190,10 @@ function fileWithContent(name: string, content: string) {
 describe("Atlas LibraryPage", () => {
   beforeEach(() => {
     Object.values(api).forEach((mock) => mock.mockReset());
-    api.listAtlasDocuments.mockResolvedValue([
-      baseDocument,
-      pendingDocument,
-      disabledDocument,
-    ]);
+    api.listAtlasDocuments.mockResolvedValue({
+      items: [baseDocument, pendingDocument, disabledDocument],
+      nextCursor: null,
+    });
     api.getAtlasDocument.mockResolvedValue(detail);
     api.editAtlasDocument.mockResolvedValue({ ...baseDocument, created: false, contentChanged: true, job: null });
     api.setAtlasDocumentEnabled.mockResolvedValue({ ...baseDocument, created: false, contentChanged: false, job: null });
@@ -207,7 +213,7 @@ describe("Atlas LibraryPage", () => {
     expect(screen.getAllByText("atlas.library.status.retrievable")).toHaveLength(1);
     expect(screen.getAllByText("atlas.library.status.pending")).toHaveLength(1);
     expect(screen.getAllByText("atlas.library.status.excluded")).toHaveLength(1);
-    expect(api.listAtlasDocuments).toHaveBeenCalledWith({});
+    expect(api.listAtlasDocuments).toHaveBeenCalledWith({}, { signal: expect.any(AbortSignal) });
   });
 
   it("shows collection actions only for the selected collection and preserves system protection", async () => {
@@ -416,5 +422,123 @@ describe("Atlas LibraryPage", () => {
     expect(screen.getByText("atlas.library.document.deleteDescription")).toBeInTheDocument();
     await user.click(screen.getByRole("button", { name: "atlas.common.confirm" }));
     await waitFor(() => expect(api.deleteAtlasDocument).toHaveBeenCalledWith("doc-1"));
+  });
+
+  it("loads one first page, keeps the virtualized DOM bounded, and marks the explicit end", async () => {
+    const docs = Array.from({ length: 50 }, (_, index) => ({
+      ...baseDocument,
+      id: `doc-${index}`,
+      title: `Document ${index}`,
+    }));
+    const { container } = renderPage({ documents: docs });
+
+    expect(await screen.findByText("Document 0")).toBeInTheDocument();
+    expect(api.listAtlasDocuments).toHaveBeenCalledTimes(1);
+    const renderedRows = container.querySelectorAll("[data-atlas-document-row]");
+    expect(renderedRows.length).toBeGreaterThan(0);
+    expect(renderedRows.length).toBeLessThan(50);
+    expect(screen.getByTestId("atlas-document-list-end")).toHaveTextContent(
+      "atlas.library.endOfList",
+    );
+  });
+
+  it("sends search to the backend and resets to the first page when the scope changes", async () => {
+    const user = userEvent.setup();
+    renderPage({ page: { items: [baseDocument], nextCursor: "cursor-1" } });
+
+    expect(await screen.findByText("Deploy Runbook")).toBeInTheDocument();
+    expect(api.listAtlasDocuments.mock.calls[0][0]).toEqual({});
+
+    await user.type(
+      screen.getByLabelText("atlas.library.searchPlaceholder"),
+      "run",
+    );
+    await waitFor(() =>
+      expect(
+        api.listAtlasDocuments.mock.calls.some(([params]) => params.q === "run"),
+      ).toBe(true),
+    );
+    const searchCall = api.listAtlasDocuments.mock.calls.find(
+      ([params]) => params.q === "run",
+    )!;
+    expect(searchCall[0]).toEqual({ q: "run" });
+    expect(searchCall[0].cursor).toBeUndefined();
+
+    await user.click(screen.getByText("Engineering", { selector: "button span" }));
+    await waitFor(() =>
+      expect(
+        api.listAtlasDocuments.mock.calls.some(
+          ([params]) => params.collectionId === "col-1" && params.q === "run",
+        ),
+      ).toBe(true),
+    );
+    const scopedCall = api.listAtlasDocuments.mock.calls.find(
+      ([params]) => params.collectionId === "col-1" && params.q === "run",
+    )!;
+    expect(scopedCall[0]).toEqual({ collectionId: "col-1", q: "run" });
+    expect(scopedCall[0].cursor).toBeUndefined();
+  });
+
+  it("retries a failed first page from the real retry control", async () => {
+    const user = userEvent.setup();
+    api.listAtlasDocuments
+      .mockRejectedValueOnce(new Error("list failed"))
+      .mockResolvedValueOnce({ items: [baseDocument], nextCursor: null });
+    renderPage();
+
+    expect(await screen.findByText("list failed")).toBeInTheDocument();
+    expect(screen.queryByText("Deploy Runbook")).not.toBeInTheDocument();
+    await user.click(screen.getByRole("button", { name: "atlas.common.retry" }));
+    expect(await screen.findByText("Deploy Runbook")).toBeInTheDocument();
+  });
+
+  it("aborts the old collection request and ignores its late response", async () => {
+    let resolveAll!: (value: { items: unknown[]; nextCursor: string | null }) => void;
+    let resolveEngineering!: (value: { items: unknown[]; nextCursor: string | null }) => void;
+    api.listAtlasDocuments
+      .mockImplementationOnce(
+        () => new Promise((resolve) => { resolveAll = resolve; }),
+      )
+      .mockImplementationOnce(
+        () => new Promise((resolve) => { resolveEngineering = resolve; }),
+      );
+    renderPage();
+
+    await waitFor(() => expect(api.listAtlasDocuments).toHaveBeenCalledTimes(1));
+    const oldSignal = api.listAtlasDocuments.mock.calls[0][1].signal as AbortSignal;
+    fireEvent.click(screen.getByText("Engineering", { selector: "button span" }));
+    await waitFor(() => expect(api.listAtlasDocuments).toHaveBeenCalledTimes(2));
+    expect(api.listAtlasDocuments.mock.calls[1][0]).toEqual({ collectionId: "col-1" });
+    await act(async () => {
+      resolveEngineering({
+        items: [{ ...baseDocument, id: "eng-1", title: "Engineering Document" }],
+        nextCursor: null,
+      });
+    });
+    expect(await screen.findByText("Engineering Document")).toBeInTheDocument();
+    expect(oldSignal.aborted).toBe(true);
+    await act(async () => {
+      resolveAll({
+        items: [{ ...baseDocument, id: "all-1", title: "Late All Document" }],
+        nextCursor: null,
+      });
+    });
+    expect(screen.queryByText("Late All Document")).not.toBeInTheDocument();
+    expect(screen.getByText("Engineering Document")).toBeInTheDocument();
+  });
+
+  it("continues with the returned cursor when the virtualized list reaches its end", async () => {
+    api.listAtlasDocuments
+      .mockResolvedValueOnce({ items: [baseDocument], nextCursor: "cursor-1" })
+      .mockResolvedValueOnce({
+        items: [{ ...baseDocument, id: "doc-second", title: "Second Page Document" }],
+        nextCursor: null,
+      });
+    renderPage();
+
+    expect(await screen.findByText("Deploy Runbook")).toBeInTheDocument();
+    expect(await screen.findByText("Second Page Document")).toBeInTheDocument();
+    expect(api.listAtlasDocuments.mock.calls[1][0]).toEqual({ cursor: "cursor-1" });
+    expect(screen.getByTestId("atlas-document-list-end")).toBeInTheDocument();
   });
 });

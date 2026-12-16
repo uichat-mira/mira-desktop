@@ -144,10 +144,12 @@ describe("Atlas management HTTP bridge", () => {
     expect(imported.results[0].document?.sourcePath).toBe("note.md");
     expect(imported.results[1].document?.sourcePath).toBe("");
 
-    const list = responseData<Array<Record<string, unknown>>>(
+    const listPage = responseData<{ items: Array<Record<string, unknown>>; nextCursor: string | null }>(
       await app.inject({ method: "GET", url: "/atlas/documents", headers }),
     );
+    const list = listPage.items;
     expect(list).toHaveLength(2);
+    expect(listPage.nextCursor).toBeNull();
     for (const document of list) {
       expect(document).not.toHaveProperty("content");
       expect(document).not.toHaveProperty("normalizedText");
@@ -181,6 +183,120 @@ describe("Atlas management HTTP bridge", () => {
     ).toBe(404);
   }, 20000);
 
+  it("paginates management documents with a filter-bound cursor and bounded filters", async () => {
+    await setup(null);
+    const collection = responseData<{ id: string }>(
+      await app.inject({ method: "POST", url: "/atlas/collections", headers, payload: { name: "Paged" } }),
+    );
+    const empty = responseData<{ items: unknown[]; nextCursor: string | null }>(
+      await app.inject({
+        method: "GET",
+        url: "/atlas/documents?collectionId=" + collection.id,
+        headers,
+      }),
+    );
+    expect(empty).toEqual({ items: [], nextCursor: null });
+
+    await app.inject({
+      method: "POST",
+      url: "/atlas/documents/import",
+      headers,
+      payload: {
+        items: Array.from({ length: 7 }, (_, index) => ({
+          origin: "create",
+          documentId: "page-" + index,
+          title: "Paged Document " + index,
+          content: "synthetic body " + index,
+          collectionId: collection.id,
+        })),
+      },
+    });
+
+    const seen: string[] = [];
+    let cursor: string | null = null;
+    let pages = 0;
+    do {
+      const query = new URLSearchParams({ collectionId: collection.id, limit: "2" });
+      if (cursor) query.set("cursor", cursor);
+      const response = await app.inject({
+        method: "GET",
+        url: "/atlas/documents?" + query.toString(),
+        headers,
+      });
+      expect(response.statusCode).toBe(200);
+      const page = responseData<{ items: Array<Record<string, unknown>>; nextCursor: string | null }>(response);
+      expect(page.items.length).toBeLessThanOrEqual(2);
+      for (const item of page.items) {
+        expect(item).not.toHaveProperty("content");
+        expect(item).not.toHaveProperty("normalizedText");
+        expect(item).toHaveProperty("indexStatus");
+      }
+      seen.push(...page.items.map((item) => String(item.id)));
+      cursor = page.nextCursor;
+      pages += 1;
+    } while (cursor);
+    expect(pages).toBe(4);
+    expect(seen).toHaveLength(7);
+    expect(new Set(seen).size).toBe(7);
+
+    const first = responseData<{ items: Array<{ id: string }>; nextCursor: string | null }>(
+      await app.inject({
+        method: "GET",
+        url: "/atlas/documents?collectionId=" + collection.id + "&limit=2",
+        headers,
+      }),
+    );
+    expect(
+      (
+        await app.inject({
+          method: "GET",
+          url: "/atlas/documents?collectionId=" + collection.id + "&q=Document&cursor=" + first.nextCursor,
+          headers,
+        })
+      ).statusCode,
+    ).toBe(400);
+    const invalidCursor = await app.inject({
+      method: "GET",
+      url: "/atlas/documents?cursor=not-a-cursor!",
+      headers,
+    });
+    expect(invalidCursor.statusCode).toBe(400);
+    expect(invalidCursor.json()).toMatchObject({ code: "INVALID_ARGUMENT" });
+    expect(
+      (
+        await app.inject({ method: "GET", url: "/atlas/documents?limit=201", headers })
+      ).statusCode,
+    ).toBe(400);
+    expect(
+      (
+        await app.inject({ method: "GET", url: "/atlas/documents?limit=nope", headers })
+      ).statusCode,
+    ).toBe(400);
+    expect(
+      (
+        await app.inject({ method: "GET", url: "/atlas/documents?indexStatus=unknown", headers })
+      ).statusCode,
+    ).toBe(400);
+
+    const searched = responseData<{ items: Array<{ id: string }>; nextCursor: string | null }>(
+      await app.inject({
+        method: "GET",
+        url: "/atlas/documents?collectionId=" + collection.id + "&q=document%205",
+        headers,
+      }),
+    );
+    expect(searched.items.map((item) => item.id)).toEqual(["page-5"]);
+    const pending = responseData<{ items: Array<{ id: string; indexStatus: string }> }>(
+      await app.inject({
+        method: "GET",
+        url: "/atlas/documents?collectionId=" + collection.id + "&indexStatus=pending",
+        headers,
+      }),
+    );
+    expect(pending.items).toHaveLength(7);
+    expect(pending.items.every((item) => item.indexStatus === "pending")).toBe(true);
+  });
+
   it("imports concurrent uncategorized sources into one stable collection and protects it", async () => {
     await setup(null);
     const items = Array.from({ length: 12 }, (_, index) => ({
@@ -192,9 +308,9 @@ describe("Atlas management HTTP bridge", () => {
       await app.inject({ method: "POST", url: "/atlas/documents/import", headers, payload: { items } }),
     );
     expect(imported).toMatchObject({ succeeded: 12, failed: 0 });
-    const list = responseData<Array<{ collectionId: string }>>(
+    const list = responseData<{ items: Array<{ collectionId: string }>; nextCursor: string | null }>(
       await app.inject({ method: "GET", url: "/atlas/documents", headers }),
-    );
+    ).items;
     expect(list).toHaveLength(12);
     expect(new Set(list.map((document) => document.collectionId))).toEqual(
       new Set([UNCATEGORIZED_COLLECTION.id]),
@@ -409,7 +525,7 @@ describe("Atlas management HTTP bridge", () => {
     const reopened = new AtlasHost(atlasDatabasePath(dir),()=>{});
     cleanup.unshift(()=>reopened.close());
     reopened.start(null);
-    expect(await reopened.access(r=>r.manager.listDocumentSummaries())).toEqual(expect.arrayContaining([
+    expect((await reopened.access(r=>r.manager.listDocumentSummaries())).items).toEqual(expect.arrayContaining([
       expect.objectContaining({id:"p",origin:"paste",sourcePath:""}),
       expect.objectContaining({id:"n",origin:"create",sourcePath:""}),
       expect.objectContaining({id:"u",origin:"upload",sourcePath:"sample.txt"}),

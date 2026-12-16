@@ -261,7 +261,7 @@ function parseDocumentVersions(raw: string): Record<string, number> {
   try {
     const parsed = JSON.parse(raw) as unknown;
     if (typeof parsed !== 'object' || parsed === null || Array.isArray(parsed)) throw new Error('invalid map');
-    const result: Record<string, number> = {};
+    const result: Record<string, number> = Object.create(null);
     for (const [id, version] of Object.entries(parsed)) {
       if (!Number.isInteger(version) || version < 1) throw new Error('invalid version');
       result[id] = version;
@@ -408,6 +408,30 @@ export interface DocumentMutationResult {
   contentChanged: boolean;
 }
 
+/** Lightweight management list row; never contains source text. */
+export interface DocumentSummaryRow {
+  id: string;
+  collectionId: string;
+  title: string;
+  sourcePath: string;
+  origin: DocumentOrigin;
+  mediaType: SupportedMediaType;
+  contentVersion: number;
+  status: DocumentStatus;
+  createdAt: string;
+  updatedAt: string;
+  collectionStatus: CollectionStatus | null;
+}
+
+export interface DocumentPageQuery {
+  collectionId?: string;
+  includeDeleted: boolean;
+  q?: string;
+  indexStatus?: DocumentIndexStatus;
+  after?: { updatedAt: string; id: string };
+  limit: number;
+}
+
 /**
  * Persistence for source assets, jobs and derived index generations.
  *
@@ -417,9 +441,16 @@ export interface DocumentMutationResult {
  */
 export class AtlasStore {
   readonly database: AtlasDatabase;
+  private activeGenerationVersionsCache: { id: string; versions: Record<string, number> } | null = null;
 
   constructor(database: AtlasDatabase) {
     this.database = database;
+    // Filtered pages pin the generation in the same read transaction. No SQL
+    // or JSON decoding inside the function and no second copy of the map.
+    database.db.function('atlas_indexed_version', { directOnly: true }, (id) => {
+      const version = this.activeGenerationVersionsCache?.versions[String(id)];
+      return typeof version === 'number' ? version : null;
+    });
   }
 
   get dbPath(): string {
@@ -830,6 +861,101 @@ export class AtlasStore {
     return (
       this.database.db.prepare(`${DOCUMENT_SELECT}${where} ORDER BY collection_id, id`).all(...args) as unknown as DocumentRow[]
     ).map(toDocument);
+  }
+
+  /**
+   * One keyset page of lightweight document summaries ordered by
+   * (updated_at DESC, id DESC). Never selects content or normalized_text and
+   * never uses OFFSET. Only status filters need to resolve membership before LIMIT.
+   */
+  listDocumentSummaryRows(query: DocumentPageQuery): DocumentSummaryRow[] {
+    const clauses: string[] = [];
+    const args: Array<string | number> = [];
+    if (query.collectionId) {
+      clauses.push('d.collection_id = ?');
+      args.push(query.collectionId);
+    }
+    if (query.after) {
+      clauses.push('(d.updated_at, d.id) < (?, ?)');
+      args.push(query.after.updatedAt, query.after.id);
+    }
+    if (query.indexStatus === 'indexed' || query.indexStatus === 'pending') {
+      const generation = this.activeGenerationVersions();
+      if (!generation && query.indexStatus === 'indexed') return [];
+      if (generation) {
+        // Probe IDs from the page index. Only later revisions can supersede
+        // a published version. The history primary key covers this set.
+        const indexed = `(atlas_indexed_version(d.id) IS NOT NULL AND d.id NOT IN (
+          SELECT document_id FROM document_versions
+          WHERE version > 1 AND version > atlas_indexed_version(document_id)
+        ))`;
+        clauses.push(query.indexStatus === 'indexed' ? indexed : `NOT ${indexed}`);
+      }
+      clauses.push("d.status = 'active' AND c.status = 'active'");
+    } else if (query.indexStatus === 'excluded') {
+      clauses.push("(d.status != 'active' OR c.status IS NULL OR c.status != 'active')");
+    }
+    if (!query.includeDeleted) clauses.push("d.status != 'deleted'");
+    if (query.q) {
+      clauses.push('instr(lower(d.title), lower(?)) > 0');
+      args.push(query.q);
+    }
+    const where = clauses.length > 0 ? ` WHERE ${clauses.join(' AND ')}` : '';
+    args.push(query.limit);
+    // A status-only index would sort every active row before applying LIMIT.
+    const pageIndex = query.collectionId ? 'documents_collection_page_all_idx'
+      : query.includeDeleted ? 'documents_page_all_idx' : 'documents_page_live_idx';
+    const rows = this.database.db
+      .prepare(
+        `SELECT d.id, d.collection_id, d.title, d.source_path, d.origin, d.media_type,
+                d.content_version, d.status, d.created_at, d.updated_at,
+                c.status AS collection_status
+         FROM documents d INDEXED BY ${pageIndex}
+         LEFT JOIN collections c ON c.id = d.collection_id
+         ${where}
+         ORDER BY d.updated_at DESC, d.id DESC
+         LIMIT ?`,
+      )
+      .all(...args) as Array<{
+        id: string;
+        collection_id: string;
+        title: string;
+        source_path: string;
+        origin: DocumentOrigin;
+        media_type: SupportedMediaType;
+        content_version: number;
+        status: DocumentStatus;
+        created_at: string;
+        updated_at: string;
+        collection_status: CollectionStatus | null;
+      }>;
+    return rows.map((row) => ({
+      id: row.id,
+      collectionId: row.collection_id,
+      title: row.title,
+      sourcePath: row.source_path,
+      origin: row.origin,
+      mediaType: row.media_type,
+      contentVersion: Number(row.content_version),
+      status: row.status,
+      createdAt: row.created_at,
+      updatedAt: row.updated_at,
+      collectionStatus: row.collection_status,
+    }));
+  }
+
+  /** Active generation id plus its parsed version map, parsed once per process generation. */
+  activeGenerationVersions(): { id: string; versions: Record<string, number> } | null {
+    const id = this.database.getMeta('active_generation');
+    if (!id) return null;
+    if (this.activeGenerationVersionsCache?.id === id) return this.activeGenerationVersionsCache;
+    const row = this.database.db
+      .prepare('SELECT document_versions FROM index_generations WHERE id = ?')
+      .get(id) as { document_versions: string } | undefined;
+    if (!row) return null;
+    const versions = parseDocumentVersions(row.document_versions);
+    this.activeGenerationVersionsCache = { id, versions };
+    return this.activeGenerationVersionsCache;
   }
 
   documentVersions(documentId: string): DocumentVersionRecord[] {

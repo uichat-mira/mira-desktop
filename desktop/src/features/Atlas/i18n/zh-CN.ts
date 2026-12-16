@@ -30,6 +30,8 @@ const atlas = {
     library: {
       allDocuments: "全部资料",
       loadFailed: "无法读取资料列表",
+      loadingMore: "正在加载更多资料…",
+      endOfList: "已到列表末尾，共显示 {{count}} 篇",
       detailLoadFailed: "无法读取资料详情",
       actionFailed: "操作失败",
       searchPlaceholder: "按名称搜索资料",

@@ -1,4 +1,5 @@
-import { CHUNK_STRATEGY } from './config.ts';
+import { createHash } from 'node:crypto';
+import { CHUNK_STRATEGY, DOCUMENT_PAGE_LIMITS } from './config.ts';
 import { AtlasError } from './errors.ts';
 import type { EmbeddingDescriptor, EmbeddingProvider, EmbeddingProviderStats } from './embeddings.ts';
 import type {
@@ -61,6 +62,99 @@ export interface DocumentDetail {
   document: DocumentRecord;
   indexStatus: DocumentIndexStatus;
   versions: DocumentVersionSummary[];
+}
+
+export interface DocumentListQuery {
+  collectionId?: string;
+  includeDeleted?: boolean;
+  q?: string;
+  indexStatus?: DocumentIndexStatus;
+  limit?: number;
+  cursor?: string;
+}
+
+export interface DocumentPage {
+  items: DocumentSummary[];
+  nextCursor: string | null;
+}
+
+interface DocumentCursorPayload {
+  v: 1;
+  s: 'updated_desc';
+  u: string;
+  i: string;
+  f: string;
+}
+
+const DOCUMENT_CURSOR_MAX_CHARS = 1024;
+const DOCUMENT_INDEX_STATUSES: readonly DocumentIndexStatus[] = ['indexed', 'pending', 'excluded'];
+
+function documentListFilterDigest(query: {
+  collectionId?: string;
+  includeDeleted: boolean;
+  q?: string;
+  indexStatus?: DocumentIndexStatus;
+}): string {
+  return createHash('sha256')
+    .update(
+      JSON.stringify({
+        collectionId: query.collectionId ?? null,
+        includeDeleted: query.includeDeleted,
+        q: query.q ?? null,
+        indexStatus: query.indexStatus ?? null,
+        sort: 'updated_at_desc',
+      }),
+    )
+    .digest('base64url');
+}
+
+function encodeDocumentCursor(
+  row: { updatedAt: string; id: string },
+  filterDigest: string,
+): string {
+  const payload: DocumentCursorPayload = {
+    v: 1,
+    s: 'updated_desc',
+    u: row.updatedAt,
+    i: row.id,
+    f: filterDigest,
+  };
+  return Buffer.from(JSON.stringify(payload), 'utf8').toString('base64url');
+}
+
+function decodeDocumentCursor(raw: string, expectedDigest: string): { updatedAt: string; id: string } {
+  if (
+    typeof raw !== 'string' ||
+    raw.length === 0 ||
+    raw.length > DOCUMENT_CURSOR_MAX_CHARS ||
+    !/^[A-Za-z0-9_-]+$/.test(raw)
+  ) {
+    throw new AtlasError('INVALID_ARGUMENT', 'invalid document list cursor');
+  }
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(Buffer.from(raw, 'base64url').toString('utf8'));
+  } catch {
+    throw new AtlasError('INVALID_ARGUMENT', 'invalid document list cursor');
+  }
+  if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
+    throw new AtlasError('INVALID_ARGUMENT', 'invalid document list cursor');
+  }
+  const payload = parsed as Record<string, unknown>;
+  if (
+    Object.keys(payload).length !== 5 ||
+    payload.v !== 1 ||
+    payload.s !== 'updated_desc' ||
+    typeof payload.u !== 'string' ||
+    payload.u.length === 0 ||
+    typeof payload.i !== 'string' ||
+    payload.i.length === 0 ||
+    typeof payload.f !== 'string' ||
+    payload.f !== expectedDigest
+  ) {
+    throw new AtlasError('INVALID_ARGUMENT', 'invalid document list cursor');
+  }
+  return { updatedAt: payload.u, id: payload.i };
 }
 
 export interface PublicationResult {
@@ -234,34 +328,78 @@ export class AtlasManager {
     });
   }
 
-  listDocuments(options: { collectionId?: string; includeDeleted?: boolean } = {}): Array<
-    DocumentRecord & { indexStatus: DocumentIndexStatus }
-  > {
-    return this.store.read(() =>
-      this.store.listDocuments(options).map((document) => ({
-        ...document,
-        indexStatus: this.store.documentIndexStatus(document),
-      })),
-    );
-  }
-
-  /** Lightweight management list: never returns source content. */
-  listDocumentSummaries(options: { collectionId?: string; includeDeleted?: boolean } = {}): DocumentSummary[] {
-    return this.store.read(() =>
-      this.store.listDocuments(options).map((document) => ({
-        id: document.id,
-        collectionId: document.collectionId,
-        title: document.title,
-        sourcePath: document.sourcePath,
-        origin: document.origin,
-        mediaType: document.mediaType,
-        contentVersion: document.contentVersion,
-        status: document.status,
-        createdAt: document.createdAt,
-        updatedAt: document.updatedAt,
-        indexStatus: this.store.documentIndexStatus(document),
-      })),
-    );
+  /**
+   * Cursor-paginated lightweight management list.
+   *
+   * Results are ordered by (updatedAt DESC, id DESC) with an opaque cursor
+   * bound to the active filters. Lists never select source content, never use
+   * OFFSET, and filter index status in SQLite from the active generation's
+   * document versions before LIMIT. `nextCursor: null` is the explicit end.
+   */
+  listDocumentSummaries(options: DocumentListQuery = {}): DocumentPage {
+    return this.store.read(() => {
+      const collectionId = options.collectionId;
+      if (collectionId !== undefined && (typeof collectionId !== 'string' || !collectionId || collectionId.length > 200)) {
+        throw new AtlasError('INVALID_ARGUMENT', 'collectionId must be a non-empty string');
+      }
+      const includeDeleted = options.includeDeleted ?? false;
+      if (typeof includeDeleted !== 'boolean') {
+        throw new AtlasError('INVALID_ARGUMENT', 'includeDeleted must be a boolean');
+      }
+      let q = options.q;
+      if (q !== undefined) {
+        if (typeof q !== 'string') throw new AtlasError('INVALID_ARGUMENT', 'q must be a string');
+        q = q.trim();
+        if (q.length > DOCUMENT_PAGE_LIMITS.maxQueryChars) {
+          throw new AtlasError('INVALID_ARGUMENT', 'q is too long');
+        }
+        if (!q) q = undefined;
+      }
+      const indexStatus = options.indexStatus;
+      if (indexStatus !== undefined && !DOCUMENT_INDEX_STATUSES.includes(indexStatus)) {
+        throw new AtlasError('INVALID_ARGUMENT', 'indexStatus must be indexed, pending or excluded');
+      }
+      const limit = options.limit ?? DOCUMENT_PAGE_LIMITS.defaultLimit;
+      if (!Number.isSafeInteger(limit) || limit < 1 || limit > DOCUMENT_PAGE_LIMITS.maxLimit) {
+        throw new AtlasError('INVALID_ARGUMENT', 'limit is out of range');
+      }
+      const filterDigest = documentListFilterDigest({ collectionId, includeDeleted, q, indexStatus });
+      const after = options.cursor === undefined
+        ? undefined
+        : decodeDocumentCursor(options.cursor, filterDigest);
+      const generation = indexStatus ? null : this.store.activeGenerationVersions();
+      const rows = this.store.listDocumentSummaryRows({
+        collectionId,
+        includeDeleted,
+        q,
+        indexStatus,
+        after,
+        limit: limit + 1,
+      });
+      const hasMore = rows.length > limit;
+      const pageRows = hasMore ? rows.slice(0, limit) : rows;
+      const items: DocumentSummary[] = pageRows.map((row) => ({
+        id: row.id,
+        collectionId: row.collectionId,
+        title: row.title,
+        sourcePath: row.sourcePath,
+        origin: row.origin,
+        mediaType: row.mediaType,
+        contentVersion: row.contentVersion,
+        status: row.status,
+        createdAt: row.createdAt,
+        updatedAt: row.updatedAt,
+        indexStatus: indexStatus ?? (
+          row.status !== 'active' || row.collectionStatus !== 'active' ? 'excluded'
+          : generation?.versions[row.id] === row.contentVersion ? 'indexed' : 'pending'
+        ),
+      }));
+      const last = items[items.length - 1];
+      return {
+        items,
+        nextCursor: hasMore && last ? encodeDocumentCursor(last, filterDigest) : null,
+      };
+    });
   }
 
   /**

@@ -2,6 +2,7 @@ export { AtlasDatabase, ATLAS_APPLICATION_ID, ATLAS_SCHEMA_VERSION } from './db.
 export {
   CHUNK_STRATEGY,
   DOCUMENT_LIMITS,
+  DOCUMENT_PAGE_LIMITS,
   SEARCH_LIMITS,
   UNCATEGORIZED_COLLECTION,
   isUncategorizedCollectionId,
@@ -43,7 +44,9 @@ export {
   AtlasManager,
   type DocumentDetail,
   type DocumentImportInput,
+  type DocumentListQuery,
   type DocumentMutationOutcome,
+  type DocumentPage,
   type DocumentSummary,
   type DocumentVersionSummary,
   type JobRunResult,

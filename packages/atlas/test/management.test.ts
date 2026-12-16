@@ -183,15 +183,15 @@ test('document index status becomes indexed only for the current published versi
       mediaType: 'text/plain',
       content: '版本一的内容。',
     });
-    assert.equal(runtime.manager.listDocuments()[0].indexStatus, 'pending');
+    assert.equal(runtime.manager.listDocumentSummaries().items[0].indexStatus, 'pending');
     await runAllJobs(runtime);
-    assert.equal(runtime.manager.listDocuments()[0].indexStatus, 'indexed');
+    assert.equal(runtime.manager.listDocumentSummaries().items[0].indexStatus, 'indexed');
     const edited = runtime.manager.editDocument('d', { content: '版本二的内容。' });
     assert.equal(edited.document.contentVersion, 2);
-    assert.equal(runtime.manager.listDocuments()[0].indexStatus, 'pending');
+    assert.equal(runtime.manager.listDocumentSummaries().items[0].indexStatus, 'pending');
     assert.equal(runtime.store.stats().activeGeneration?.stale, true);
     await runAllJobs(runtime);
-    assert.equal(runtime.manager.listDocuments()[0].indexStatus, 'indexed');
+    assert.equal(runtime.manager.listDocumentSummaries().items[0].indexStatus, 'indexed');
     assert.equal(runtime.store.stats().activeGeneration?.stale, false);
   } finally {
     runtime.close();

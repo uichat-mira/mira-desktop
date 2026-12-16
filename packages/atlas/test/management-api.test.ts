@@ -46,7 +46,7 @@ test('management summaries exclude source content and detail is on demand', () =
       content: 'first source body',
     });
     assert.equal(imported.created, true);
-    const summaries = runtime.manager.listDocumentSummaries();
+    const summaries = runtime.manager.listDocumentSummaries().items;
     assert.equal(summaries.length, 1);
     assert.equal('content' in summaries[0], false);
     assert.equal('normalizedText' in summaries[0], false);
