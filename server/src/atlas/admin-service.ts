@@ -2,6 +2,7 @@ import { randomUUID } from "node:crypto";
 import {
   AtlasError,
   DOCUMENT_LIMITS,
+  DOCUMENT_PAGE_LIMITS,
   UNCATEGORIZED_COLLECTION,
   type CollectionRecord,
   type DocumentMutationOutcome,
@@ -301,8 +302,44 @@ export class AtlasAdminService {
     return { ...collection, isSystem: collection.id === UNCATEGORIZED_COLLECTION.id };
   }
 
-  async listDocuments(query: { collectionId?: string; includeDeleted?: boolean }) {
-    return this.host.access((runtime) => runtime.manager.listDocumentSummaries(query));
+  async listDocuments(query: {
+    collectionId?: string;
+    includeDeleted?: boolean;
+    q?: string;
+    indexStatus?: string;
+    limit?: string;
+    cursor?: string;
+  }) {
+    let limit: number | undefined;
+    if (query.limit !== undefined) {
+      if (!/^[0-9]+$/.test(query.limit)) invalid("limit must be a positive integer");
+      limit = Number(query.limit);
+      if (!Number.isSafeInteger(limit) || limit < 1 || limit > DOCUMENT_PAGE_LIMITS.maxLimit) {
+        invalid(`limit must be an integer from 1 to ${DOCUMENT_PAGE_LIMITS.maxLimit}`);
+      }
+    }
+    let indexStatus: "indexed" | "pending" | "excluded" | undefined;
+    if (query.indexStatus !== undefined) {
+      if (
+        query.indexStatus !== "indexed" &&
+        query.indexStatus !== "pending" &&
+        query.indexStatus !== "excluded"
+      ) {
+        invalid("indexStatus must be indexed, pending or excluded");
+      }
+      indexStatus = query.indexStatus;
+    }
+    if (query.cursor !== undefined && query.cursor.length > 1024) invalid("cursor is invalid");
+    return this.host.access((runtime) =>
+      runtime.manager.listDocumentSummaries({
+        collectionId: query.collectionId,
+        includeDeleted: query.includeDeleted,
+        q: query.q,
+        indexStatus,
+        limit,
+        cursor: query.cursor,
+      }),
+    );
   }
 
   async documentDetail(id: string) {

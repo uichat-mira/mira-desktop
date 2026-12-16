@@ -1,5 +1,4 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import type { ColumnDef } from "@tanstack/react-table";
+import { forwardRef, useCallback, useEffect, useMemo, useRef, useState, type ComponentProps } from "react";
 import {
   ArrowLeft,
   Ellipsis,
@@ -22,15 +21,14 @@ import { FileIcon } from "@/shared/ui/FileIcon";
 import IconButton from "@/shared/ui/IconButton";
 import { TextArea, TextInput } from "@/shared/ui/Input";
 import Result from "@/shared/ui/Result";
+import { TableVirtuoso, type TableComponents } from "react-virtuoso";
 import { Select } from "@/shared/ui/Select";
 import Skeleton from "@/shared/ui/Skeleton";
-import Table from "@/shared/ui/Table";
 import {
   deleteAtlasCollection,
   deleteAtlasDocument,
   editAtlasDocument,
   getAtlasDocument,
-  listAtlasDocuments,
   setAtlasCollectionEnabled,
   setAtlasDocumentEnabled,
   type AtlasCollection,
@@ -50,9 +48,9 @@ import VersionsDialog from "../components/VersionsDialog";
 import {
   documentDisplayStatus,
   modelIsActive,
-  statusFilterMatches,
   type DocumentDisplayStatus,
 } from "../status";
+import { useAtlasDocumentPages, type AtlasDocumentQuery } from "../useDocumentPages";
 
 type CollectionSelection = "all" | string;
 type IndexFilter = "all" | AtlasDocumentIndexStatus;
@@ -94,6 +92,54 @@ function fileExtension(document: AtlasDocumentSummary) {
   return "TXT";
 }
 
+const DocumentTableHead = forwardRef<HTMLTableSectionElement, ComponentProps<"thead">>(
+  function DocumentTableHead({ children, style, className, ...rest }, ref) {
+    return (
+      <thead
+        ref={ref}
+        style={style}
+        className={`bg-surface-secondary ${className ?? ""}`}
+        {...rest}
+      >
+        {children}
+      </thead>
+    );
+  },
+);
+
+const DocumentTableBody = forwardRef<HTMLTableSectionElement, ComponentProps<"tbody">>(
+  function DocumentTableBody({ children, ...rest }, ref) {
+    return (
+      <tbody ref={ref} {...rest}>
+        {children}
+      </tbody>
+    );
+  },
+);
+
+const documentTableComponents: TableComponents<AtlasDocumentSummary> = {
+  Table: ({ children, style }) => (
+    <table
+      style={{ ...style, width: "100%", minWidth: 720, tableLayout: "fixed", borderCollapse: "collapse" }}
+      className="text-left text-xs"
+    >
+      {children}
+    </table>
+  ),
+  TableHead: DocumentTableHead,
+  TableRow: ({ children, style, item, context: _context, ...rest }) => (
+    <tr
+      {...rest}
+      style={style}
+      data-atlas-document-row={item.id}
+      className="group border-b border-border/70 transition-colors duration-150 last:border-b-0 hover:bg-surface-secondary/40"
+    >
+      {children}
+    </tr>
+  ),
+  TableBody: DocumentTableBody,
+};
+
 export default function LibraryPage({
   collections,
   indexStatus,
@@ -111,10 +157,8 @@ export default function LibraryPage({
 }) {
   const { t } = useTranslation();
   const [selectedCollectionId, setSelectedCollectionId] = useState<CollectionSelection>("all");
-  const [documents, setDocuments] = useState<AtlasDocumentSummary[]>([]);
-  const [documentsLoading, setDocumentsLoading] = useState(false);
-  const [documentsError, setDocumentsError] = useState("");
   const [keyword, setKeyword] = useState("");
+  const [debouncedKeyword, setDebouncedKeyword] = useState("");
   const [indexFilter, setIndexFilter] = useState<IndexFilter>("all");
   const [detail, setDetail] = useState<AtlasDocumentDetail | null>(null);
   const [detailId, setDetailId] = useState<string | null>(null);
@@ -135,10 +179,7 @@ export default function LibraryPage({
   const [confirmLoading, setConfirmLoading] = useState(false);
   const [actionError, setActionError] = useState("");
 
-  const documentsSequence = useRef(0);
   const detailSequence = useRef(0);
-  const activeSelection = useRef(selectedCollectionId);
-  activeSelection.current = selectedCollectionId;
   const selectedCollection =
     selectedCollectionId === "all"
       ? undefined
@@ -189,33 +230,30 @@ export default function LibraryPage({
     }
   }, [collections, selectedCollectionId]);
 
-  const loadDocuments = useCallback(
-    async (collectionId: CollectionSelection, silent = false) => {
-      if (collectionId !== activeSelection.current) return;
-      const sequence = ++documentsSequence.current;
-      if (!silent) setDocumentsLoading(true);
-      setDocumentsError("");
-      try {
-        const next = await listAtlasDocuments(
-          collectionId === "all" ? {} : { collectionId },
-        );
-        if (sequence === documentsSequence.current && collectionId === activeSelection.current) setDocuments(next);
-      } catch (error) {
-        if (sequence !== documentsSequence.current || collectionId !== activeSelection.current) return;
-        setDocumentsError(
-          error instanceof Error ? error.message : t("atlas.library.loadFailed"),
-        );
-      } finally {
-        if (sequence === documentsSequence.current) setDocumentsLoading(false);
-      }
-    },
-    [t],
-  );
-
   useEffect(() => {
-    void loadDocuments(selectedCollectionId);
-    return () => { documentsSequence.current += 1; };
-  }, [loadDocuments, selectedCollectionId]);
+    const trimmed = keyword.trim();
+    if (trimmed === debouncedKeyword) return;
+    const timer = window.setTimeout(() => setDebouncedKeyword(trimmed), 200);
+    return () => window.clearTimeout(timer);
+  }, [debouncedKeyword, keyword]);
+
+  const documentQuery = useMemo<AtlasDocumentQuery>(() => ({
+    ...(selectedCollectionId === "all" ? {} : { collectionId: selectedCollectionId }),
+    ...(debouncedKeyword ? { q: debouncedKeyword } : {}),
+    ...(indexFilter === "all" ? {} : { indexStatus: indexFilter }),
+  }), [debouncedKeyword, indexFilter, selectedCollectionId]);
+  const {
+    documents,
+    loading: documentsLoading,
+    loadingMore,
+    error: documentsError,
+    loadMoreError,
+    hasMore,
+    reload: reloadDocuments,
+    loadMore,
+    retryFirst,
+    retryMore,
+  } = useAtlasDocumentPages(documentQuery, t("atlas.library.loadFailed"));
 
   const corpusVersion = indexStatus?.corpusVersion;
   const generationId = indexStatus?.activeGeneration?.id;
@@ -224,9 +262,9 @@ export default function LibraryPage({
     const before = listRevision.current;
     listRevision.current = { corpusVersion, generationId };
     if (before.corpusVersion !== corpusVersion || before.generationId !== generationId) {
-      void loadDocuments(selectedCollectionId, true);
+      void reloadDocuments(true);
     }
-  }, [corpusVersion, generationId, selectedCollectionId, loadDocuments]);
+  }, [corpusVersion, generationId, reloadDocuments]);
 
   const loadDetail = useCallback(
     async (id: string, edit = false) => {
@@ -278,9 +316,9 @@ export default function LibraryPage({
 
   const refreshAfterMutation = useCallback(async () => {
     await onRefreshOverview();
-    await loadDocuments(selectedCollectionId);
+    await reloadDocuments();
     if (detailId) await loadDetail(detailId);
-  }, [detailId, loadDocuments, loadDetail, onRefreshOverview, selectedCollectionId]);
+  }, [detailId, loadDetail, onRefreshOverview, reloadDocuments]);
 
   const closeDetail = () => {
     runGuarded(() => {
@@ -414,7 +452,7 @@ export default function LibraryPage({
         }
         setConfirmState(null);
         await onRefreshOverview();
-        await loadDocuments(selectedCollectionId);
+        await reloadDocuments();
       } else if (
         confirmState.kind === "disable-document" ||
         confirmState.kind === "enable-document"
@@ -435,7 +473,6 @@ export default function LibraryPage({
           setDetail(null);
         }
         await onRefreshOverview();
-        await loadDocuments("all");
       } else {
         await setAtlasCollectionEnabled(
           confirmState.collection.id,
@@ -443,7 +480,7 @@ export default function LibraryPage({
         );
         setConfirmState(null);
         await onRefreshOverview();
-        await loadDocuments(selectedCollectionId);
+        await reloadDocuments();
       }
     } catch (error) {
       setConfirmState(null);
@@ -459,114 +496,7 @@ export default function LibraryPage({
     }
   };
 
-  const filteredDocuments = useMemo(() => {
-    const trimmed = keyword.trim().toLowerCase();
-    return documents.filter((document) => {
-      if (trimmed && !document.title.toLowerCase().includes(trimmed)) return false;
-      const display = documentDisplayStatus(
-        document,
-        collectionMap.get(document.collectionId),
-        indexStatus,
-        model,
-      );
-      return statusFilterMatches(display, indexFilter);
-    });
-  }, [collectionMap, documents, indexFilter, indexStatus, keyword, model]);
-
-
-  const columns: ColumnDef<AtlasDocumentSummary>[] = [
-    {
-      accessorKey: "title",
-      header: t("atlas.library.table.name"),
-      meta: { width: "34%", ellipsisTooltip: true },
-      cell: ({ row }) => (
-        <div className="flex min-w-0 items-center gap-2">
-          <FileIcon extension={fileExtension(row.original)} className="h-4 w-4 shrink-0" />
-          <div className="min-w-0">
-            <button
-              type="button"
-              className="block max-w-full truncate text-left font-medium text-text-primary hover:text-primary hover:underline focus-visible:rounded-sm focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/20"
-              onClick={() => runGuarded(() => openDocument(row.original.id))}
-            >
-              {row.original.title}
-            </button>
-            <div className="text-[11px] text-text-tertiary">
-              {mediaLabel(row.original.mediaType, row.original.title)}
-            </div>
-          </div>
-        </div>
-      ),
-    },
-    {
-      id: "collection",
-      header: t("atlas.library.table.collection"),
-      meta: { width: "18%" },
-      cell: ({ row }) =>
-        collectionMap.get(row.original.collectionId)?.name ?? row.original.collectionId,
-    },
-    {
-      id: "status",
-      header: t("atlas.library.table.status"),
-      meta: { width: "18%" },
-      cell: ({ row }) => {
-        const display = documentDisplayStatus(
-          row.original,
-          collectionMap.get(row.original.collectionId),
-          indexStatus,
-          model,
-        );
-        return (
-          <AtlasPill tone={formatStatusTone(display)}>
-            {t(`atlas.library.status.${display}`)}
-          </AtlasPill>
-        );
-      },
-    },
-    {
-      accessorKey: "updatedAt",
-      header: t("atlas.library.table.updated"),
-      meta: { width: "16%", muted: true },
-      cell: ({ row }) => formatDateTime(row.original.updatedAt),
-    },
-    {
-      id: "actions",
-      header: t("atlas.library.table.actions"),
-      meta: { width: 64, align: "right" },
-      cell: ({ row }) => (
-        <DropdownMenu
-          align="end"
-          sideOffset={4}
-          trigger={
-            <button
-              type="button"
-              className="inline-flex h-7 w-7 items-center justify-center rounded-ui-control text-text-secondary transition-colors hover:bg-surface-secondary hover:text-text-primary focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/20"
-              aria-label={t("atlas.library.docActions", { name: row.original.title })}
-            >
-              <Ellipsis className="h-4 w-4" />
-            </button>
-          }
-          items={[
-            { id: "read", label: t("atlas.library.document.read") },
-            { id: "edit", label: t("atlas.library.document.edit") },
-            { id: "versions", label: t("atlas.library.versions.open") },
-            {
-              id: "toggle",
-              label:
-                row.original.status === "active"
-                  ? t("atlas.library.document.disable")
-                  : t("atlas.library.document.enable"),
-            },
-            {
-              id: "delete",
-              label: t("atlas.library.document.delete"),
-              tone: "danger",
-            },
-          ]}
-          onSelect={(item) => handleMenu(row.original, item.id)}
-        />
-      ),
-    },
-  ];
+  const hasActiveFilter = Boolean(debouncedKeyword || indexFilter !== "all");
 
   const confirmCopy = useMemo(() => {
     if (!confirmState) return { title: "", description: "", tone: "danger" as const };
@@ -979,7 +909,7 @@ export default function LibraryPage({
                 className="mb-3"
                 title={t("atlas.library.loadFailed")}
                 action={
-                  <Button size="xs" variant="outline" onClick={() => void loadDocuments(selectedCollectionId)}>
+                  <Button size="xs" variant="outline" onClick={() => void retryFirst()}>
                     {t("atlas.common.retry")}
                   </Button>
                 }
@@ -989,39 +919,193 @@ export default function LibraryPage({
             ) : null}
 
             <div className="min-h-0 flex-1">
-              {loading || documentsLoading ? (
+              {(loading || documentsLoading) && documents.length === 0 ? (
                 <Skeleton height={220} />
-              ) : documentsError ? null : filteredDocuments.length === 0 ? (
+              ) : documents.length === 0 && !documentsError ? (
                 <Result
                   type="empty"
                   size="sm"
                   icon={<FilePlus2 className="h-4 w-4" />}
                   title={
-                    documents.length === 0
-                      ? t("atlas.library.emptyTitle")
-                      : t("atlas.library.noMatchesTitle")
+                    hasActiveFilter
+                      ? t("atlas.library.noMatchesTitle")
+                      : t("atlas.library.emptyTitle")
                   }
                   description={
-                    documents.length === 0
-                      ? t("atlas.library.emptyDescription")
-                      : t("atlas.library.noMatchesDescription")
+                    hasActiveFilter
+                      ? t("atlas.library.noMatchesDescription")
+                      : t("atlas.library.emptyDescription")
                   }
                   action={
-                    documents.length === 0 ? (
+                    hasActiveFilter ? null : (
                       <Button size="sm" variant="outline" onClick={() => setImportOpen(true)}>
                         {t("atlas.library.import.open")}
                       </Button>
-                    ) : null
+                    )
                   }
                 />
-              ) : (
-                <Table
-                  data={filteredDocuments}
-                  columns={columns}
-                  stickyHeader
-                  heightMode="fit"
-                />
-              )}
+              ) : documents.length > 0 ? (
+                <div className="flex min-h-0 flex-1 flex-col overflow-hidden rounded-ui-control border border-border/70 bg-surface-primary">
+                  <TableVirtuoso
+                    style={{ flex: 1, minHeight: 0 }}
+                    data={documents}
+                    components={documentTableComponents}
+                    computeItemKey={(_index, document) => document.id}
+                    defaultItemHeight={52}
+                    increaseViewportBy={200}
+                    fixedHeaderContent={() => (
+                      <tr>
+                        <th
+                          className="border-b border-border px-3 py-2 text-left text-xs font-medium text-text-secondary"
+                          style={{ width: "34%" }}
+                        >
+                          {t("atlas.library.table.name")}
+                        </th>
+                        <th
+                          className="border-b border-border px-3 py-2 text-left text-xs font-medium text-text-secondary"
+                          style={{ width: "18%" }}
+                        >
+                          {t("atlas.library.table.collection")}
+                        </th>
+                        <th
+                          className="border-b border-border px-3 py-2 text-left text-xs font-medium text-text-secondary"
+                          style={{ width: "18%" }}
+                        >
+                          {t("atlas.library.table.status")}
+                        </th>
+                        <th
+                          className="border-b border-border px-3 py-2 text-left text-xs font-medium text-text-secondary"
+                          style={{ width: "16%" }}
+                        >
+                          {t("atlas.library.table.updated")}
+                        </th>
+                        <th
+                          className="border-b border-border px-3 py-2 text-right text-xs font-medium text-text-secondary"
+                          style={{ width: 64 }}
+                        >
+                          {t("atlas.library.table.actions")}
+                        </th>
+                      </tr>
+                    )}
+                    endReached={() => {
+                      if (!loadMoreError) void loadMore();
+                    }}
+                    itemContent={(_index, document) => {
+                      const display = documentDisplayStatus(
+                        document,
+                        collectionMap.get(document.collectionId),
+                        indexStatus,
+                        model,
+                      );
+                      return (
+                        <>
+                          <td
+                            className="overflow-hidden whitespace-nowrap px-3 py-2 text-xs text-text-primary"
+                            style={{ width: "34%" }}
+                          >
+                            <div className="flex min-w-0 items-center gap-2">
+                              <FileIcon extension={fileExtension(document)} className="h-4 w-4 shrink-0" />
+                              <div className="min-w-0">
+                                <button
+                                  type="button"
+                                  className="block max-w-full truncate text-left font-medium text-text-primary hover:text-primary hover:underline focus-visible:rounded-sm focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/20"
+                                  onClick={() => runGuarded(() => openDocument(document.id))}
+                                >
+                                  {document.title}
+                                </button>
+                                <div className="text-[11px] text-text-tertiary">
+                                  {mediaLabel(document.mediaType, document.title)}
+                                </div>
+                              </div>
+                            </div>
+                          </td>
+                          <td
+                            className="overflow-hidden text-ellipsis whitespace-nowrap px-3 py-2 text-xs text-text-primary"
+                            style={{ width: "18%" }}
+                          >
+                            {collectionMap.get(document.collectionId)?.name ?? document.collectionId}
+                          </td>
+                          <td
+                            className="whitespace-nowrap px-3 py-2 text-xs text-text-primary"
+                            style={{ width: "18%" }}
+                          >
+                            <AtlasPill tone={formatStatusTone(display)}>
+                              {t(`atlas.library.status.${display}`)}
+                            </AtlasPill>
+                          </td>
+                          <td
+                            className="whitespace-nowrap px-3 py-2 text-xs text-text-secondary"
+                            style={{ width: "16%" }}
+                          >
+                            {formatDateTime(document.updatedAt)}
+                          </td>
+                          <td
+                            className="whitespace-nowrap px-3 py-2 text-right text-xs text-text-primary"
+                            style={{ width: 64 }}
+                          >
+                            <DropdownMenu
+                              align="end"
+                              sideOffset={4}
+                              trigger={
+                                <button
+                                  type="button"
+                                  className="inline-flex h-7 w-7 items-center justify-center rounded-ui-control text-text-secondary transition-colors hover:bg-surface-secondary hover:text-text-primary focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/20"
+                                  aria-label={t("atlas.library.docActions", { name: document.title })}
+                                >
+                                  <Ellipsis className="h-4 w-4" />
+                                </button>
+                              }
+                              items={[
+                                { id: "read", label: t("atlas.library.document.read") },
+                                { id: "edit", label: t("atlas.library.document.edit") },
+                                { id: "versions", label: t("atlas.library.versions.open") },
+                                {
+                                  id: "toggle",
+                                  label:
+                                    document.status === "active"
+                                      ? t("atlas.library.document.disable")
+                                      : t("atlas.library.document.enable"),
+                                },
+                                {
+                                  id: "delete",
+                                  label: t("atlas.library.document.delete"),
+                                  tone: "danger",
+                                },
+                              ]}
+                              onSelect={(item) => handleMenu(document, item.id)}
+                            />
+                          </td>
+                        </>
+                      );
+                    }}
+                  />
+                  {loadMoreError ? (
+                    <div
+                      role="alert"
+                      className="flex shrink-0 items-center justify-between gap-2 border-t border-border px-3 py-2 text-xs text-danger-text"
+                    >
+                      <span className="min-w-0 truncate">{loadMoreError}</span>
+                      <Button size="xs" variant="outline" onClick={() => retryMore()}>
+                        {t("atlas.common.retry")}
+                      </Button>
+                    </div>
+                  ) : loadingMore ? (
+                    <div
+                      role="status"
+                      className="shrink-0 border-t border-border px-3 py-2 text-center text-xs text-text-tertiary"
+                    >
+                      {t("atlas.library.loadingMore")}
+                    </div>
+                  ) : !hasMore ? (
+                    <div
+                      data-testid="atlas-document-list-end"
+                      className="shrink-0 border-t border-border px-3 py-2 text-center text-xs text-text-tertiary"
+                    >
+                      {t("atlas.library.endOfList", { count: documents.length })}
+                    </div>
+                  ) : null}
+                </div>
+              ) : null}
             </div>
           </>
         )}
@@ -1052,7 +1136,7 @@ export default function LibraryPage({
         onSaved={(documentId) => {
           void (async () => {
             await onRefreshOverview();
-            await loadDocuments(selectedCollectionId);
+            await reloadDocuments();
             openDocument(documentId);
           })();
         }}
@@ -1071,7 +1155,7 @@ export default function LibraryPage({
         onImported={() => {
           void (async () => {
             await onRefreshOverview();
-            await loadDocuments(selectedCollectionId);
+            await reloadDocuments();
           })();
         }}
       />

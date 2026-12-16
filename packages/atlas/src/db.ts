@@ -7,7 +7,7 @@ import { AtlasError } from './errors.ts';
 
 /** 'ATLS' identifies an Atlas database independently of its file name. */
 export const ATLAS_APPLICATION_ID = 0x41544c53;
-export const ATLAS_SCHEMA_VERSION = 3;
+export const ATLAS_SCHEMA_VERSION = 4;
 
 const MIGRATIONS: Array<{ version: number; apply: (db: DatabaseSync) => void }> = [
   {
@@ -176,6 +176,21 @@ const MIGRATIONS: Array<{ version: number; apply: (db: DatabaseSync) => void }> 
       // Preserve them without guessing, and keep provenance with the source.
       db.exec("ALTER TABLE documents ADD COLUMN origin TEXT NOT NULL DEFAULT 'unknown' CHECK (origin IN ('unknown','upload','paste','create'))");
       db.exec("ALTER TABLE document_versions ADD COLUMN origin TEXT NOT NULL DEFAULT 'unknown' CHECK (origin IN ('unknown','upload','paste','create'))");
+    },
+  },
+  {
+    version: 4,
+    apply: (db) => {
+      // Management lists use keyset pagination ordered by (updated_at, id).
+      // Partial live indexes keep the default non-deleted listing index-only
+      // for the keyset predicate; the all-document indexes cover tombstones.
+      db.exec(`
+        CREATE INDEX documents_page_live_idx ON documents(updated_at DESC, id DESC)
+          WHERE status != 'deleted';
+        CREATE INDEX documents_page_all_idx ON documents(updated_at DESC, id DESC);
+        CREATE INDEX documents_collection_page_all_idx
+          ON documents(collection_id, updated_at DESC, id DESC);
+      `);
     },
   },
 ];

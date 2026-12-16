@@ -30,6 +30,8 @@ const atlas = {
     library: {
       allDocuments: "All documents",
       loadFailed: "Could not load documents",
+      loadingMore: "Loading more documents…",
+      endOfList: "End of list · {{count}} loaded",
       detailLoadFailed: "Could not load the document",
       actionFailed: "Operation failed",
       searchPlaceholder: "Search documents by name",

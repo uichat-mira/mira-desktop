@@ -14,8 +14,10 @@ on `feat/598-atlas-workbench-ui`.
   routes, hooks and consumers are untouched.
 - 资料: all/uncategorized/flat collection navigation; system collection
   protection; collection create/edit/enable/disable/delete with real API
-  confirmation and CONFLICT surfacing; lightweight document table with name
-  search and index-state filter; safe plain-text detail; versioned edit via
+  confirmation and CONFLICT surfacing; lightweight cursor-paginated
+  `react-virtuoso` document table (50 per page, backend title search and
+  index-state filter, explicit end, retry for first/more-page failures, scroll
+  continuation) with on-demand plain-text detail; versioned edit via
   `expectedVersion`; read-only version history; disable/enable/delete
   confirmations; import/create/paste through the real management routes.
 - 检索: global or explicit collection scope (invalid scope blocks submission and
@@ -137,3 +139,29 @@ and authorization. These are source/runtime evidence, not an Electron UI
 journey. Local HTTPS fixture launch was blocked; no real cloud or bypass
 was attempted. Actual native UI operations, configured-index UI/MCP parity,
 reopen, packaged entry and maintainer hands-on acceptance remain unverified.
+
+## DSK-047 cursor pagination and virtualized library list
+
+- `GET /atlas/documents` is the only management list route and returns
+  `{ items, nextCursor }`; the old full-array bypass is removed. `collectionId`,
+  `includeDeleted`, `q`, `indexStatus`, `limit` (default 50, max 200) and the
+  opaque filter-bound cursor are handled by the backend.
+- `desktop/src/features/Atlas/useDocumentPages.ts` owns the serial cursor reader.
+  It aborts and sequence-fences old requests on collection/search/filter
+  switches, resets to the first page on those switches and mutations, dedupes
+  keys, and exposes separate first-page retry and load-more retry. A search
+  input is debounced before it becomes a backend query.
+- The library renders rows with `TableVirtuoso`/`react-virtuoso` with stable
+  document-id keys and sticky headers, so only the visible window plus overscan
+  exists in the DOM. Clicking a row still loads `GET /atlas/documents/:id` on
+  demand for source/detail and version history; no list response carries body
+  text.
+- Tests cover empty pages, invalid/mismatched cursors, default/max limits,
+  equal-`updatedAt` key pagination without duplicates or gaps, backend
+  search/collection/index-status filters, edit/disable/delete refresh, bounded
+  virtualized DOM rows, cursor continuation at the list end, first/load-more
+  failure retry, and concurrent collection-switch response fencing.
+- Interface query plans, query counts, response bytes and the local 2×100,000
+  document pilot are recorded in [ATLAS-04B-management-api.md](ATLAS-04B-management-api.md).
+  Electron real-machine scrolling was not executed on this Linux runner and
+  remains a validation gap.

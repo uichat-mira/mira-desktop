@@ -63,11 +63,52 @@ disabled collection is rejected.
 
 ## Documents
 
-`GET /atlas/documents?collectionId=&includeDeleted=` returns lightweight
-metadata only: `id`, `collectionId`, `title`, `sourcePath`, `mediaType`,
-`contentVersion`, `status`, `createdAt`, `updatedAt`, `indexStatus`. It never
-returns `content` or `normalizedText`. Deleted tombstones are excluded by
-default.
+`GET /atlas/documents` is cursor-paginated. There is no legacy full-array
+listing mode. It returns lightweight metadata only and never returns `content`,
+`normalizedText` or `contentHash`.
+
+Query parameters:
+
+| Parameter | Contract |
+|---|---|
+| `collectionId` | optional exact collection filter; empty string is treated as omitted |
+| `includeDeleted` | `true` includes deleted tombstones; default excludes them |
+| `q` | optional title substring search, trimmed, case-insensitive ASCII, at most 200 characters |
+| `indexStatus` | optional `indexed`, `pending` or `excluded`, computed from document/collection state and the active generation |
+| `limit` | optional integer `1..200`; default `50` |
+| `cursor` | optional opaque cursor from the previous page's `nextCursor` |
+
+Filters, search and sorting are evaluated by the Atlas backend before
+pagination. Results have a stable unique order `updatedAt DESC, id DESC`; the
+cursor is a keyset predicate over `(updatedAt, id)` bound to the normalized
+filter set (collection, deleted visibility, search text, index status). A
+malformed, tampered or filter-mismatched cursor fails with `INVALID_ARGUMENT`.
+The response shape is:
+
+```json
+{
+  "items": [
+    {
+      "id": "uuid", "collectionId": "col-1", "title": "Runbook",
+      "sourcePath": "runbook.md", "origin": "upload",
+      "mediaType": "text/markdown", "contentVersion": 2,
+      "status": "active", "createdAt": "...", "updatedAt": "...",
+      "indexStatus": "indexed"
+    }
+  ],
+  "nextCursor": "opaque-or-null"
+}
+```
+
+`nextCursor: null` is the explicit end of the list. An empty result is
+`{ "items": [], "nextCursor": null }`. Pagination uses schema-v4 keyset indexes
+(`documents_page_live_idx`, `documents_page_all_idx`,
+`documents_collection_page_all_idx`) and never uses `OFFSET`. Index status is
+resolved in batch from one active-generation lookup per request (cached by
+immutable generation id in-process); it does not issue one status query per
+document. Editing, disabling, enabling or deleting a document changes the
+next fresh first-page read; clients reset the cursor and re-read from the
+start on filter/collection switches or mutations.
 
 `GET /atlas/documents/:id` returns on-demand management detail:
 `{ document, indexStatus, versions: [{ version, contentHash, sourcePath, origin,
@@ -189,3 +230,36 @@ The independent stdio MCP package entry (`atlas-mcp`) is not started or
 validated by this HTTP delivery, and no UI entry is claimed here. MCP actual
 entry/command availability must be verified separately before documenting it as
 a usable product surface. Full product integration belongs to 04B.2/later work.
+
+## DSK-047 pagination and virtualization evidence
+
+Local GitHub-hosted runner (Linux x64, Node 24.22.3, SQLite 3.54.1), not an
+Electron real-machine run. Reproduce with:
+
+```bash
+node --import ./packages/atlas/test/setup.ts packages/atlas/test/support/pagination-pilot.ts
+```
+
+The pilot seeds two collections with 100,000 documents each (200,000 total,
+equal `updatedAt` values to exercise the `id` tie-breaker) and reads 100
+consecutive pages of 50 from each collection:
+
+- Query plan for a collection page:
+  `SEARCH d USING INDEX documents_collection_page_all_idx (collection_id=?)`
+  then collection primary-key lookup; no `TEMP B-TREE` and no `OFFSET`.
+- Prepared statements: 400 for 200 pages (2 per page), independent of page size
+  and document count; no statement selects content/normalized text.
+- Response fields: `{ items, nextCursor }`; item fields are `id`,
+  `collectionId`, `title`, `sourcePath`, `origin`, `mediaType`,
+  `contentVersion`, `status`, `createdAt`, `updatedAt`, `indexStatus`.
+- First page: 1.44 ms, 13,953 bytes. 200 pages (10,000 items): P50 0.43 ms,
+  P95 0.61 ms, max 1.44 ms, average 13,953 bytes, 0 duplicates, 10,000 unique
+  keys traversed.
+- Legacy same-machine comparison (`store.listDocuments` + per-item
+  `documentIndexStatus` over one 100,000-document collection): 2,565 ms and
+  27,388,954 bytes (26.1 MiB) for the single full response.
+- Renderer test evidence: with 50 loaded rows in a 600px virtual viewport
+  (`VirtuosoMockContext`), only 16 document rows exist in the DOM; tests also
+  cover scroll-to-end cursor continuation, first/more-page retry and stale
+  request fencing. These are jsdom component tests, not Electron real-machine
+  scroll evidence, which remains unavailable in this runner.

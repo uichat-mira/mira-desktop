@@ -134,7 +134,7 @@ function usage(): void {
       `  collections create --name <name> [--id <id>] [--description <text>] [--tags a,b]\n` +
       `  collections update --id <id> [--name <name>] [--description <text>] [--tags a,b] [--status active|disabled]\n` +
       `  collections disable|enable|delete --id <id>\n` +
-      `  documents list [--collection <id>] [--include-deleted]\n` +
+      `  documents list [--collection <id>] [--include-deleted] [--query <text>] [--index-status indexed|pending|excluded] [--limit <n>] [--cursor <cursor>]\n` +
       `  documents import --collection <id> --file <path> [--id <id>] [--title <title>]\n` +
       `  documents edit --id <id> [--file <path>] [--title <title>]\n` +
       `  documents disable|enable|delete --id <id>\n` +
@@ -262,16 +262,29 @@ async function main(): Promise<void> {
 
     if (group === 'documents') {
       if (action === 'list') {
+        const indexStatus = stringFlag(flags, 'index-status') ?? undefined;
+        if (
+          indexStatus !== undefined &&
+          indexStatus !== 'indexed' &&
+          indexStatus !== 'pending' &&
+          indexStatus !== 'excluded'
+        ) {
+          throw new AtlasError('INVALID_ARGUMENT', '--index-status must be indexed, pending or excluded');
+        }
+        const page = runtime.manager.listDocumentSummaries({
+          collectionId: stringFlag(flags, 'collection') ?? undefined,
+          includeDeleted: Boolean(flags['include-deleted']),
+          q: stringFlag(flags, 'query') ?? undefined,
+          indexStatus,
+          limit: numberFlag(flags, 'limit'),
+          cursor: stringFlag(flags, 'cursor') ?? undefined,
+        });
         process.stdout.write(
           `${JSON.stringify(
             {
               command: 'documents list',
-              documents: runtime.manager
-                .listDocuments({
-                  collectionId: stringFlag(flags, 'collection') ?? undefined,
-                  includeDeleted: Boolean(flags['include-deleted']),
-                })
-                .map((document) => ({ ...documentSummary(document), indexStatus: document.indexStatus })),
+              documents: page.items,
+              nextCursor: page.nextCursor,
               providerNote: runtime.providerNote,
             },
             null,

@@ -46,6 +46,20 @@ export interface AtlasDocumentSummary {
   indexStatus: AtlasDocumentIndexStatus;
 }
 
+export interface AtlasDocumentListQuery {
+  collectionId?: string;
+  includeDeleted?: boolean;
+  q?: string;
+  indexStatus?: AtlasDocumentIndexStatus;
+  limit?: number;
+  cursor?: string;
+}
+
+export interface AtlasDocumentPage {
+  items: AtlasDocumentSummary[];
+  nextCursor: string | null;
+}
+
 export interface AtlasDocumentRecord extends Omit<AtlasDocumentSummary, "indexStatus"> {
   content: string;
 }
@@ -371,12 +385,20 @@ export async function deleteAtlasCollection(id: string): Promise<{ id: string; d
   return del<{ id: string; deleted: boolean }>(`/atlas/collections/${encodeURIComponent(id)}`);
 }
 
-export async function listAtlasDocuments(params: { collectionId?: string; includeDeleted?: boolean } = {}): Promise<AtlasDocumentSummary[]> {
+export async function listAtlasDocuments(
+  params: AtlasDocumentListQuery = {},
+  options: { signal?: AbortSignal } = {},
+): Promise<AtlasDocumentPage> {
   const search = new URLSearchParams();
   if (params.collectionId) search.set("collectionId", params.collectionId);
   if (params.includeDeleted) search.set("includeDeleted", "true");
+  if (params.q) search.set("q", params.q);
+  if (params.indexStatus) search.set("indexStatus", params.indexStatus);
+  if (params.limit !== undefined) search.set("limit", String(params.limit));
+  if (params.cursor) search.set("cursor", params.cursor);
   const suffix = search.toString();
-  return get<AtlasDocumentSummary[]>(`/atlas/documents${suffix ? `?${suffix}` : ""}`);
+  const url = `/atlas/documents${suffix ? `?${suffix}` : ""}`;
+  return options.signal ? get<AtlasDocumentPage>(url, { signal: options.signal }) : get<AtlasDocumentPage>(url);
 }
 
 export async function importAtlasDocuments(items: AtlasImportItem[]): Promise<AtlasImportResponse> {

@@ -59,7 +59,7 @@ corepack pnpm --filter @ui-chat-mira/atlas mcp -- --db /path/to/atlas.sqlite
 
 ## 3. 数据库合同
 
-数据库使用 `node:sqlite`（WAL、`busy_timeout=5000`、`foreign_keys=ON`）并加载 `sqlite-vec`。`PRAGMA application_id` 固定为 `0x41544c53`（`ATLS`），`PRAGMA user_version` 是 schema 版本。当前 schema 版本为 `2`。
+数据库使用 `node:sqlite`（WAL、`busy_timeout=5000`、`foreign_keys=ON`）并加载 `sqlite-vec`。`PRAGMA application_id` 固定为 `0x41544c53`（`ATLS`），`PRAGMA user_version` 是 schema 版本。当前 schema 版本为 `4`。
 
 | 表 | 作用 |
 |---|---|
@@ -141,7 +141,7 @@ const read = atlas.reader!.read({ documentId: 'note-1', maxChars: 4000 });
 atlas.close();
 ```
 
-- `AtlasManager` 是唯一管理写入面：collection/document 变更、任务 request/run/retry/inspect、状态统计。
+- `AtlasManager` 是唯一管理写入面：collection/document 变更、游标分页轻量摘要列表（默认 50、上限 200、稳定 `(updatedAt DESC, id DESC)` 排序、键集游标绑定筛选）、任务 request/run/retry/inspect、状态统计。
 - `AtlasReader` 是只读消费面：`listCollections`、`search`、`read`、`stats`。它使用同一数据库和活动索引代，不修改原始资产；查询向量缓存可产生内部写入。list/read 不要求 Embedding 模型，只有 search 要求模型。
 - 检索为 ATLAS-01 已验证基线：FTS5 + sqlite-vec 共享索引、collection prefilter、RRF（k=60）；`rerank` 明确为 `not_configured`，生成调用为 0。
 - 检索结果包含原始字符区间；阅读时再次校验区间与原始内容完全一致，否则 `DATA_INTEGRITY`。`read` 支持 `startOffset` 和 `nextOffset`，用于按字符预算续读长文档。非零 startOffset 必须提供 documentVersion，在同一读取事务内校验当前版本。
