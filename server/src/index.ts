@@ -1,5 +1,6 @@
 import "@/bootstrap-env.js";
 import { resolveAppDataStorageRoot } from "@/utils/app-data-storage-root.js";
+import { createAtlasBuiltin } from "@/atlas/builtin.js";
 import { AtlasHost, atlasDatabasePath } from "@/atlas/host.js";
 import { AtlasModelSettings } from "@/atlas/model-config.js";
 import { registerAtlasModelRoutes } from "@/atlas/model-routes.js";
@@ -133,6 +134,7 @@ const atlasHost = new AtlasHost(atlasDatabasePath(resolveAppDataStorageRoot()), 
   app.log.warn({ code }, "Atlas index driver stopped");
 });
 const atlasModelSettings = new AtlasModelSettings(atlasHost);
+const atlasBuiltin = createAtlasBuiltin(atlasHost, atlasModelSettings);
 const atlasAdmin = new AtlasAdminService(atlasHost);
 const builtinAvatarRoot = path.resolve(process.cwd(), "static", "avatars");
 const clientCoverageRoot = path.resolve(process.cwd(), "client-coverage");
@@ -173,6 +175,7 @@ app.addHook("onClose", async () => {
   canonicalMessageCleanupService.stop();
   hostNotificationDeliveryService.stop();
   try {
+    await atlasBuiltin.stop();
     await atlasModelSettings.close();
     await atlasHost.close();
   } finally {
@@ -421,7 +424,7 @@ const setupRoutes = async () => {
   await app.register(meRoute);
   await app.register(attachmentRoute);
   await app.register(accountRoute);
-  await registerAtlasModelRoutes(app, atlasModelSettings);
+  await registerAtlasModelRoutes(app, atlasModelSettings, atlasBuiltin);
   await registerAtlasAdminRoutes(app, atlasAdmin);
   await app.register(modelConfigRoute);
   await app.register(providerSettingsRoute);
@@ -573,6 +576,7 @@ const start = async () => {
     } catch {
       app.log.error("Atlas host or model initialization failed; inspect Atlas settings");
     }
+    void Promise.resolve().then(() => atlasBuiltin.start()).catch(() => app.log.warn("Atlas MCP unavailable"));
     canonicalMessageCleanupService.start();
     hostNotificationDeliveryService.start();
     await setupForgeRuntime();

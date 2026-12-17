@@ -1,4 +1,4 @@
-import { parseToolAnnotations, type ToolAnnotations } from "@ui-chat-mira/core/tool-risk";
+import type { ToolAnnotations } from "@ui-chat-mira/core/tool-risk";
 import { getSqlite } from "@/db";
 import { mcpBadRequest, mcpInternalError, mcpNotFound } from "../tools/core/errors.js";
 import type { ToolDefinition, ToolImplementation } from "../tools/core/definitions.js";
@@ -12,13 +12,10 @@ import { McpClient, StdioTransport, StreamableHttpTransport } from "@earendil-wo
 import { isDeepStrictEqual } from "node:util";
 import { createHash } from "node:crypto";
 import { redactSensitiveValue } from "../tools/core/redaction.js";
-import {
-  deriveProjectedToolId,
-  toExternalMcpToolDefinition,
-  toProjectedTool,
-} from "./external-tool-adapter.js";
+import { deriveProjectedToolId } from "./external-tool-adapter.js";
 
-const MCP_PROTOCOL_VERSION = "2025-06-18";
+import { createClient, negotiate, normalizeDiscoveredTools, projectTool, toolResult } from "./client.js";
+import { builtinBinding, eligibleBuiltins } from "./builtin.js";
 const DISCLAIMER_TEXT_HASH = "external-mcp-disclaimer-v1";
 
 export type ExternalMcpTransportKind = "streamable-http" | "stdio";
@@ -186,17 +183,6 @@ interface ExternalMcpServerRow {
   discovered_tools_json: string;
   config_json: string;
   secret_json: string;
-}
-
-interface ToolsListResult {
-  tools?: Array<{
-    name?: string;
-    title?: string;
-    description?: string;
-    inputSchema?: Record<string, unknown>;
-    outputSchema?: Record<string, unknown>;
-    annotations?: unknown;
-  }>;
 }
 
 const nowIso = () => new Date().toISOString();
@@ -1241,11 +1227,8 @@ async function acquireClient(row: ExternalMcpServerRow): Promise<LiveMcp> {
         fetch: (url, init) => fetch(url, {...init, redirect:"error",
           signal: AbortSignal.any([...(init?.signal ? [init.signal] : []),AbortSignal.timeout(config.timeoutMs)])}),
       });
-  if(transport instanceof StreamableHttpTransport)transport.setProtocolVersion(MCP_PROTOCOL_VERSION);
-  const client = new McpClient({
-    name:"Mira Desktop",version:"1.0.0",protocolVersion:MCP_PROTOCOL_VERSION,
-    requestTimeoutMs:config.timeoutMs,connectTimeoutMs:config.timeoutMs,
-  });
+
+  const client = createClient(config.timeoutMs);
   const entry: LiveMcp = {client,transport,ready:Promise.resolve()};
   sessions.set(row.id,entry);
   let established=false;
@@ -1255,12 +1238,7 @@ async function acquireClient(row: ExternalMcpServerRow): Promise<LiveMcp> {
     markConnectionFailed(row.id,new Error("External MCP connection closed"),row);
   });
   entry.ready = (async () => {
-    await client.connect(transport);
-    // Preserve the currently supported session-based product contract.
-    // The newer stateless protocol can resend a tools/call with input/header
-    // negotiation; it needs a separate side-effect safety verification.
-    if (client.protocolVersion === "2026-07-28")
-      throw new Error("Stateless MCP protocol is not yet admitted by Mira's invocation contract");
+    await negotiate(client, transport);
     if (sessions.get(row.id) !== entry) throw new Error("MCP configuration changed while connecting");
     const at=nowIso();
     const sessionId=transport instanceof StreamableHttpTransport ? transport.sessionId : "stdio:"+row.id;
@@ -1295,51 +1273,13 @@ export const connectExternalMcpServer = async (serverId: string): Promise<Extern
   return getRequiredServer(serverId);
 };
 
-const normalizeDiscoveredTools = (
-  serverId: string,
-  tools: ToolsListResult["tools"],
-): ExternalMcpDiscoveredTool[] =>
-  (tools ?? [])
-    .filter((tool) => typeof tool.name === "string" && tool.name.trim())
-    .map((tool) => {
-      const remoteToolName = tool.name!.trim();
-      const projected = toProjectedTool({
-        serverId,
-        serverDisplayName: serverId,
-        remoteToolName,
-        title: tool.title?.trim() || remoteToolName,
-        description: tool.description ?? "",
-        inputSchema: tool.inputSchema ?? { type: "object", additionalProperties: true },
-        ...(tool.outputSchema ? { outputSchema: tool.outputSchema } : {}),
-        ...(parseToolAnnotations(tool.annotations) ? { annotations: parseToolAnnotations(tool.annotations) } : {}),
-      });
-      return {
-        name: projected.remoteToolName,
-        title: projected.title,
-        description: projected.description,
-        inputSchema: projected.inputSchema,
-        ...(projected.outputSchema ? { outputSchema: projected.outputSchema } : {}),
-        ...(projected.annotations ? {annotations:projected.annotations} : {}),
-        projectedCapabilityId: projected.id,
-      };
-    });
-
 const registerProjectedTool = (
   server: ExternalMcpServerRecord,
   tool: ExternalMcpDiscoveredTool,
 ) => {
-  const projected = toProjectedTool({
-    serverId: server.id,
-    serverDisplayName: server.displayName,
-    remoteToolName: tool.name,
-    title: tool.title,
-    description: tool.description,
-    inputSchema: tool.inputSchema,
-    ...(tool.outputSchema ? { outputSchema: tool.outputSchema } : {}),
-    ...(tool.annotations ? {annotations:tool.annotations} : {}),
-  });
+  const projected = projectTool(server, tool);
   const implementation: ToolImplementation = {
-    definition: toExternalMcpToolDefinition(projected),
+    definition: projected,
     execute: async (context) => {
       context.pushEvent({
         type: "invocation:progress",
@@ -1383,13 +1323,7 @@ const registerProjectedTool = (
           {code:"external_mcp_outcome_uncertain",retryable:false,suggestedAction:"Reconcile external effects before another invocation."});
       }
       const safe=redactSensitiveValue(remote,secretsFor(row)) as typeof remote;
-      return {
-        content:safe.content.map(block=>({...block})),
-        isError:safe.isError===true,
-        structuredContent:{type:"external_mcp",serverId:server.id,remoteToolName:tool.name,
-          invocationStatus:"completed",recoveryOccurred,result:{...safe,content:safe.content.map(block=>
-            block.type==="image"?{type:"image",mimeType:block.mimeType,omittedFromStructuredResult:true}:block)}},
-      };
+      return toolResult(server.id, tool.name, safe, recoveryOccurred);
     },
   };
   registerTool(implementation);
@@ -1456,6 +1390,7 @@ const isExternalMcpRuntimeEligible = (server: ExternalMcpServerRecord) =>
   isExternalMcpTransportConfigured(server);
 
 export const externalMcpBindingFingerprint = (id:string):string|undefined => {
+  if (id.startsWith("mcp:builtin~")) return builtinBinding(id);
   const matches=listExternalMcpServers().flatMap(server=>server.discoveredTools
     .filter(tool=>tool.projectedCapabilityId===id).map(tool=>({server,tool})));
   if(matches.length!==1)return undefined;
@@ -1467,7 +1402,7 @@ export const externalMcpBindingFingerprint = (id:string):string|undefined => {
 };
 
 export const resolveAgentEligibleExternalMcpCapabilities = (): ToolDefinition[] => {
-  const eligible: ToolDefinition[] = [];
+  const eligible: ToolDefinition[] = eligibleBuiltins();
   for (const server of listExternalMcpServers()) {
     if (!isExternalMcpRuntimeEligible(server) || !server.agentEnabled) {
       continue;

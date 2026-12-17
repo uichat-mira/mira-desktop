@@ -29,7 +29,7 @@ function settingsKey(): Buffer {
   return createHash("sha256").update(value).digest();
 }
 
-function seal(config: ModelConfig): string {
+function seal(config: ModelConfig & { verified: boolean }): string {
   const iv = randomBytes(12);
   const cipher = createCipheriv("aes-256-gcm", settingsKey(), iv);
   cipher.setAAD(AAD);
@@ -37,7 +37,7 @@ function seal(config: ModelConfig): string {
   return ["v1", iv.toString("base64"), cipher.getAuthTag().toString("base64"), body.toString("base64")].join(".");
 }
 
-function unseal(value: string): ModelConfig {
+function unseal(value: string) {
   try {
     const parts = value.split(".");
     if (parts.length !== 4 || parts[0] !== "v1") throw unavailable();
@@ -51,8 +51,8 @@ function unseal(value: string): ModelConfig {
     const decipher = createDecipheriv("aes-256-gcm", settingsKey(), iv);
     decipher.setAAD(AAD);
     decipher.setAuthTag(tag);
-    const config = parseConfig(JSON.parse(Buffer.concat([decipher.update(body), decipher.final()]).toString("utf8")), null);
-    return config;
+    const { verified, ...config } = JSON.parse(Buffer.concat([decipher.update(body), decipher.final()]).toString("utf8"));
+    return { config: parseConfig(config, null), verified: verified === true };
   } catch {
     throw unavailable();
   }
@@ -99,12 +99,12 @@ function table() {
   db.exec("CREATE TABLE IF NOT EXISTS atlas_model_settings (id INTEGER PRIMARY KEY CHECK(id=1), sealed TEXT NOT NULL)");
   return db;
 }
-function load(): ModelConfig | null {
+function load() {
   const row = table().prepare("SELECT sealed FROM atlas_model_settings WHERE id=1").get() as {sealed:string} | undefined;
   return row ? unseal(row.sealed) : null;
 }
-function persist(config: ModelConfig): void {
-  const encrypted = seal(config);
+function persist(config: ModelConfig, verified = false): void {
+  const encrypted = seal({ ...config, verified });
   table().prepare("INSERT INTO atlas_model_settings(id,sealed) VALUES(1,?) ON CONFLICT(id) DO UPDATE SET sealed=excluded.sealed").run(encrypted);
 }
 
@@ -145,6 +145,13 @@ class AuthorizedProvider implements EmbeddingProvider {
 }
 
 export class AtlasModelSettings {
+  onVerification?: () => Promise<void>;
+  private tested: AuthorizedProvider | null = null;
+  get verified() { return !!this.active && this.tested === this.active && !this.changing && !this.closed; }
+  invalidateVerification() {
+    this.tested = null;
+    if (this.config) persist(this.config);
+  }
   private config: ModelConfig | null = null;
   private active: AuthorizedProvider | null = null;
   private status: ConfigStatus = "unconfigured";
@@ -171,10 +178,11 @@ export class AtlasModelSettings {
     if (this.closed || this.changing || this.initialized) throw new AtlasError("CONFLICT", "Atlas model settings busy");
     this.changing = true;
     try {
-      const config = load();
-      this.config = config;
-      if (!config) return;
-      await this.activate(config);
+      const saved = load();
+      if (!saved) return;
+      this.config = saved.config;
+      await this.activate(saved.config);
+      if (saved.verified) this.tested = this.active;
     } catch {
       this.status = "unavailable";
       throw unavailable();
@@ -194,6 +202,7 @@ export class AtlasModelSettings {
       this.config = config;
       await this.activate(config, next);
     } finally { this.changing = false; }
+    await this.onVerification?.();
     return this.view();
   }
 
@@ -201,6 +210,7 @@ export class AtlasModelSettings {
     const next = prepared === undefined
       ? (config.allowCloudTextEgress ? new AuthorizedProvider(configuredProvider(config)) : null)
       : prepared;
+    this.tested = null;
     this.active?.revoke();
     this.active = null;
     this.status = config.allowCloudTextEgress ? "unavailable" : "authorization-required";
@@ -229,8 +239,16 @@ export class AtlasModelSettings {
       this.connectionTests.add(pending);
       let vectors: Float32Array[];
       try { vectors = await pending; } finally { this.connectionTests.delete(pending); }
+      if (this.active !== provider || this.closed) throw unavailable();
+      persist(this.config!, true);
+      this.tested = provider;
+      await this.onVerification?.();
       return { ok: true, dimensions: vectors[0].length, fingerprint: provider.descriptor.fingerprint };
     } catch {
+      if (this.active === provider && !this.closed) {
+        this.invalidateVerification();
+        await this.onVerification?.();
+      }
       // Never relay arbitrary upstream response bodies, credentials or text.
       throw new AtlasError("EMBEDDING_FAILED", "Atlas model connection test failed");
     }

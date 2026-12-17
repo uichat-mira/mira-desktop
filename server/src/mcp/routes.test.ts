@@ -18,6 +18,7 @@ import { clearExternalMcpServers } from "./external.js";
 import { clearToolLabBrowserRuns, createToolLabBrowserRun } from "../tools/tool-lab-browser-runs.js";
 import { sendRouteError } from "@/utils/route-errors.js";
 import { getLoggerConfig } from "@/logger";
+import { initializeAuthDatabase } from "@/db/auth.db";
 import { initializeKnowledgeBaseDatabase } from "@/db/knowledge-base.db";
 import { initializeModelConfigDatabase } from "@/db/model-config.db";
 import { integrationCapabilitiesRepository } from "@/db/repositories/integration-capabilities.repository.js";
@@ -101,6 +102,7 @@ describe("mcp routes", () => {
     clearExternalMcpServers();
     clearToolLabBrowserRuns();
     vi.unstubAllGlobals();
+    initializeAuthDatabase();
     initializeModelConfigDatabase();
     initializeKnowledgeBaseDatabase();
     wecomSettingsRepository.initialize();

@@ -1,3 +1,4 @@
+import { InMemoryTransport } from '@modelcontextprotocol/sdk/inMemory.js';
 import { Server } from '@modelcontextprotocol/sdk/server/index.js';
 import {
   CallToolRequestSchema,
@@ -45,7 +46,7 @@ export const atlasSearchInputSchema = obj({
   query: str({
     minLength: 1,
     maxLength: 2_000,
-    description: 'Keyword or natural-language query. The query is embedded once; no answer is generated.',
+    description: 'Keyword or natural-language query. Vector and hybrid searches send the query to the authorized embedding provider. Lexical search is local.',
   }),
   scope: opt(atlasScopeSchema),
   limit: opt(
@@ -125,19 +126,19 @@ export const ATLAS_MCP_TOOLS: Tool[] = [
   tool(
     'atlas_list',
     'List Atlas knowledge collections',
-    'Discover active knowledge collections in the configured local Atlas database, with document counts, tags and status. Read-only; disabled collections are not returned. No embedding model is required.',
+    'Discover active knowledge collections in the configured local Atlas database, with document counts, tags and status. Read-only; disabled collections are not returned. Lists collections only, not individual documents.',
     atlasListInputSchema,
   ),
   tool(
     'atlas_search',
     'Search Atlas knowledge',
-    'Run the shared Atlas retrieval strategy (pure lexical, pure vector or weighted hybrid RRF with configured K/candidate/limit defaults) across one, several or all active collections. Management search and MCP use the same persisted strategy. Returns bounded snippets with collection/document ids, document version, absolute source offsets and effective parameters/ranking/timing metadata. An explicit unavailable scope fails instead of widening. No answer is generated. Rerank is reported as not_configured unless a real provider is configured.',
+    'Run the shared Atlas retrieval strategy (pure lexical, pure vector or weighted hybrid RRF with configured K/candidate/limit defaults) across all active collections by default or an explicit subset. Vector and hybrid modes require an authorized embedding provider and matching index. No hits returns an empty results array. Management search and MCP use the same persisted strategy. Returns bounded snippets with collection/document ids, document version, chunk ids, absolute UTF-16 source offsets and effective parameters/ranking/timing metadata. An explicit unavailable scope fails instead of widening. No answer is generated. Rerank is reported as not_configured unless a real provider is configured.',
     atlasSearchInputSchema,
   ),
   tool(
     'atlas_read',
     'Read Atlas original content',
-    'Read the original document content or one search chunk from the current document version. Disabled or deleted material is not readable. Output is bounded by max_chars; a truncated document read returns nextOffset and a version-bound continuation call for the next segment. A changed source returns SOURCE_CHANGED; truncated chunk reads return the complete same-version chunk on continuation.',
+    'Read the original document content or one search chunk from the current document version. Disabled or deleted material is not readable. Use document_version from search for citations and all nonzero UTF-16 start offsets. Output is bounded by max_chars; a truncated document read returns nextOffset and a version-bound continuation call for the next segment. A changed source returns SOURCE_CHANGED; truncated chunk reads return the complete same-version chunk on continuation.',
     atlasReadInputSchema,
   ),
 ];
@@ -234,7 +235,7 @@ export interface CreateAtlasMcpServerOptions {
  * the server never exposes the management write surface.
  */
 export function createAtlasMcpServer(
-  runtime: AtlasRuntime,
+  source: AtlasRuntime | { access<T>(fn: (runtime: AtlasRuntime) => Promise<T>): Promise<T> },
   options: CreateAtlasMcpServerOptions = {},
 ): Server {
   const providerError = options.providerError ?? null;
@@ -246,10 +247,11 @@ export function createAtlasMcpServer(
 
   server.setRequestHandler(ListToolsRequestSchema, async () => ({ tools: ATLAS_MCP_TOOLS }));
 
-  server.setRequestHandler(CallToolRequestSchema, async (request) => {
+  server.setRequestHandler(CallToolRequestSchema, async (request, { signal }) => {
     const name = request.params.name;
     const args = request.params.arguments ?? {};
-    try {
+    const invoke = async (runtime: AtlasRuntime) => {
+      signal.throwIfAborted();
       if (name === 'atlas_list') {
         validate(listValidator, args, name);
         const collections = runtime.reader.listCollections().map((collection) => ({
@@ -281,6 +283,7 @@ export function createAtlasMcpServer(
           if (policy.mode !== 'lexical') throw providerError;
         }
         const response = await runtime.reader.search({
+          signal,
           query: input.query,
           scope: input.scope as SearchScope | undefined,
           limit: input.limit,
@@ -330,10 +333,24 @@ export function createAtlasMcpServer(
       }
 
       throw new AtlasError('INVALID_ARGUMENT', 'unknown Atlas MCP tool', { tool: name });
+    };
+    try {
+      return await ('access' in source ? source.access(invoke) : invoke(source));
     } catch (error) {
+      if ('access' in source && (!(error instanceof AtlasError) ||
+        !['INVALID_ARGUMENT', 'SCOPE_NOT_ACCESSIBLE', 'SOURCE_CHANGED', 'NOT_FOUND'].includes(error.code))) {
+        return errorResult(name, new AtlasError(error instanceof AtlasError ? error.code : 'INTERNAL', 'Atlas unavailable'));
+      }
       return errorResult(name, error);
     }
   });
 
   return server;
+}
+
+export async function connectAtlasMcp(source: Parameters<typeof createAtlasMcpServer>[0]) {
+  const [client, peer] = InMemoryTransport.createLinkedPair();
+  const server = createAtlasMcpServer(source);
+  await server.connect(peer);
+  return client;
 }

@@ -23,6 +23,7 @@ import {
   cancelAtlasIndex,
   getAtlasIndexStatus,
   getAtlasModel,
+  getAtlasAgent, checkAtlasAgent, setAtlasAgent, type AtlasAgentAccess,
   getAtlasRetrieval,
   listAtlasIndexJobs,
   rebuildAtlasIndex,
@@ -136,7 +137,25 @@ export default function SettingsPage({
   const [retrievalError, setRetrievalError] = useState("");
   const [saving, setSaving] = useState(false);
   const [retrievalSaving, setRetrievalSaving] = useState(false);
+  const [agent, setAgent] = useState<AtlasAgentAccess>();
+  const [checking, setChecking] = useState(false);
+  const agentRequest = useRef(0);
+  const refreshAgent = useCallback(async (operation = getAtlasAgent) => {
+    const request = ++agentRequest.current;
+    try {
+      const result = await operation();
+      if (request === agentRequest.current) setAgent(result);
+    } catch {
+      if (request === agentRequest.current) setAgent(undefined);
+    }
+  }, []);
+  const updateAgent = async (operation: typeof getAtlasAgent) => {
+    setChecking(true);
+    try { await refreshAgent(operation); }
+    finally { setChecking(false); }
+  };
   const [testing, setTesting] = useState(false);
+  useEffect(() => { void refreshAgent(); }, [modelView, testing, refreshAgent]);
   const [testResult, setTestResult] = useState("");
   const [testError, setTestError] = useState("");
   const [actionLoading, setActionLoading] = useState<string | null>(null);
@@ -1114,6 +1133,22 @@ export default function SettingsPage({
               <p className="mt-1 text-sm leading-6 text-text-secondary">
                 {t("atlas.settings.mcp.description")}
               </p>
+            </div>
+          </div>
+          <div className="mt-3 space-y-2 text-sm">
+            <label className="flex items-start gap-2">
+              <input type="checkbox" className="mt-1" checked={agent?.agentEnabled ?? false}
+                disabled={!agent || checking} onChange={event => {
+                  const enabled = event.currentTarget.checked;
+                  void updateAgent(() => setAtlasAgent(enabled));
+                }} />
+              {t("atlas.settings.agent.grant")}
+            </label>
+            <div className="flex flex-wrap items-center gap-2">
+              <span role="status">{t("atlas.settings.agent." + (checking ? "checking" : agent?.state ?? "host"))}</span>
+              <Button size="sm" variant="outline" disabled={checking} onClick={() => void updateAgent(checkAtlasAgent)}>
+                {t("atlas.settings.agent.check")}
+              </Button>
             </div>
           </div>
           <ul className="mt-3 space-y-1 text-sm text-text-secondary">

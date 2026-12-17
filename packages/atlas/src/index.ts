@@ -80,6 +80,7 @@ export {
   atlasReadInputSchema,
   atlasSearchInputSchema,
   createAtlasMcpServer,
+  connectAtlasMcp,
   type AtlasListInput,
   type AtlasReadInput,
   type AtlasSearchInput,

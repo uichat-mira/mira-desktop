@@ -5,6 +5,8 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 
 const api = vi.hoisted(() => ({
   getAtlasModel: vi.fn(),
+  getAtlasAgent: vi.fn().mockResolvedValue({ state: "ready", agentEnabled: false }),
+  checkAtlasAgent: vi.fn(), setAtlasAgent: vi.fn(),
   getAtlasIndexStatus: vi.fn(),
   getAtlasRetrieval: vi.fn(),
   listAtlasIndexJobs: vi.fn(),
@@ -144,6 +146,7 @@ function renderPage(model = configuredModel, status = indexStatus, onClose = vi.
 describe("Atlas SettingsPage", () => {
   beforeEach(() => {
     Object.values(api).forEach((mock) => mock.mockReset());
+    api.getAtlasAgent.mockResolvedValue({state:"ready",agentEnabled:false});
     api.getAtlasModel.mockResolvedValue(configuredModel);
     api.getAtlasIndexStatus.mockResolvedValue(indexStatus);
     api.getAtlasRetrieval.mockResolvedValue(retrievalView);
@@ -159,6 +162,21 @@ describe("Atlas SettingsPage", () => {
     api.resumeAtlasIndex.mockResolvedValue({ requested: true, reason: "admitted" });
     api.cancelAtlasIndex.mockResolvedValue({ cancellationRequested: false });
     api.retryAtlasIndexJob.mockResolvedValue(runningJob);
+  });
+
+  it("keeps Agent consent separate from embedding consent and supports recheck", async () => {
+    api.setAtlasAgent.mockResolvedValue({state:"ready",agentEnabled:true});
+    api.checkAtlasAgent.mockResolvedValue({state:"unverified",agentEnabled:true});
+    renderPage();
+    const grant = await screen.findByLabelText("atlas.settings.agent.grant");
+    await waitFor(() => expect(grant).toBeEnabled());
+    expect(grant).not.toBeChecked();
+    fireEvent.click(grant);
+    await waitFor(() => expect(grant).toBeChecked());
+    expect(api.setAtlasAgent).toHaveBeenCalledWith(true);
+    fireEvent.click(screen.getByText("atlas.settings.agent.check"));
+    expect(await screen.findByText("atlas.settings.agent.unverified")).toBeInTheDocument();
+    expect(api.testAtlasModel).not.toHaveBeenCalled();
   });
 
   it("renders target/active separation and real business plus native job receipts", async () => {
@@ -209,7 +227,7 @@ describe("Atlas SettingsPage", () => {
     const credential = screen.getByLabelText("atlas.settings.model.credential");
     expect(credential).toHaveAttribute("type", "password");
     await user.type(credential, "secret-value");
-    const consent = screen.getByRole("checkbox");
+    const consent = screen.getByRole("checkbox", { name: /atlas.settings.model.egress/ });
     expect(consent).not.toBeChecked();
     expect(screen.getByRole("button", { name: "atlas.settings.model.test" })).toBeDisabled();
     await user.click(consent);
@@ -238,7 +256,7 @@ describe("Atlas SettingsPage", () => {
     });
     renderPage(unconfiguredModel);
 
-    const consent = await screen.findByRole("checkbox");
+    const consent = await screen.findByRole("checkbox", { name: /atlas.settings.model.egress/ });
     expect(consent).not.toBeChecked();
     await user.type(screen.getByLabelText("atlas.settings.model.model"), "@cf/baai/bge-m3");
     await user.type(

@@ -1,3 +1,4 @@
+import { isDocumentSource } from "@ui-chat-mira/core/durable-events";
 import { createHash, randomUUID } from "node:crypto";
 import {
   AssistantEntry, ToolResultEntry, LiveDoc, type LiveState, type Harness,
@@ -122,7 +123,11 @@ export function createPublicProjection(root:ConversationId,requestId:string){
       const codes=result.data.diagnostics.map(d=>d.code);
       status=codes.some(c=>c==="interrupted"||c==="restart_limit"||c==="aborted")||(m.details as {status?:string}|undefined)?.status==="uncertain"?"uncertain":m.isError?"failed":"completed";
     }
+    const locations = (m?.details as {sources?:unknown} | undefined)?.sources;
+    const sources = status === "completed" && Array.isArray(locations) &&
+      locations.length <= 20 && locations.every(isDocumentSource) ? locations : undefined;
     upsert({...identity("tool:"+t.id,t.conversationId),kind:"tool",taskId:t.id,
+      ...(sources?.length ? {sources} : {}),
       assistantEntryId:input.assistant,callId:safeCall(call.id),toolId:publicTool(call.name),status,entryId:result?.id},ops);
   }
   function emitChild(c:ConversationRecord,ops:PublicOperation[]){
