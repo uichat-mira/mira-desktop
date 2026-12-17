@@ -1,3 +1,4 @@
+import { driveIndex } from "./index-driver.js";
 import path from "node:path";
 import {
   AtlasError,
@@ -25,11 +26,20 @@ const superseded = new Set<HostErrorCode>([
   "SOURCE_CHANGED", "INDEX_REQUEST_SUPERSEDED", "INDEX_TARGET_SUPERSEDED",
 ]);
 
+// The synchronous HTTP connection must not spend SQLite's five-second
+// writer timeout waiting for publication on another thread.
+function openHostRuntime(dbPath: string, provider: EmbeddingProvider | null) {
+  const runtime = openAtlas({ dbPath, provider });
+  runtime.database.db.exec("PRAGMA busy_timeout=50");
+  return runtime;
+}
+
 /** Process-local admission to the existing Atlas native driver, not a scheduler.
  * The Manager's persisted queue, receipts and Durable Tasks remain authoritative.
  * No timer, retry loop, task persistence or cross-process lock is owned here.
  */
 export class AtlasHost {
+  private indexProvider: EmbeddingProvider | null = null;
   private runtime: AtlasRuntime | null = null;
   private accepting = false;
   private initializationFailure: HostErrorCode | null = null;
@@ -57,7 +67,8 @@ export class AtlasHost {
       throw new AtlasError("CONFLICT", "Atlas host already started or closed");
     }
     try {
-      this.runtime = openAtlas({ dbPath: this.dbPath, provider });
+      this.runtime = openHostRuntime(this.dbPath, provider);
+      this.indexProvider = provider;
       this.initializationFailure = null;
     } catch (error) {
       this.initializationFailure = errorCode(error);
@@ -83,6 +94,11 @@ export class AtlasHost {
     this.operations.add(result);
     try {
       return await result;
+    } catch (error) {
+      if ((error as { errcode?: number } | null)?.errcode === 5) {
+        throw new AtlasError("CONFLICT", "Atlas database is busy");
+      }
+      throw error;
     } finally {
       this.operations.delete(result);
     }
@@ -99,12 +115,12 @@ export class AtlasHost {
   get lastDriverFailure(): HostErrorCode | null { return this.driverFailure; }
 
   wake(): void {
-    if (!this.accepting || !this.runtime?.provider) return;
+    if (!this.accepting || !this.indexProvider || !this.runtime?.store.getIndexTarget()) return;
     this.requested = true;
     if (this.driver) return;
     this.driverFailure = null;
     const runtime = this.runtime;
-    const active = this.drain(runtime);
+    const active = this.drain(runtime, this.indexProvider);
     this.driver = active;
     void active.finally(() => {
       if (this.driver === active) this.driver = null;
@@ -115,15 +131,15 @@ export class AtlasHost {
     });
   }
 
-  private async drain(runtime: AtlasRuntime): Promise<void> {
+  private async drain(runtime: AtlasRuntime, provider: EmbeddingProvider): Promise<void> {
     while (this.accepting && this.requested) {
       this.requested = false;
       const controller = new AbortController();
       this.controller = controller;
       try {
-        const result = await runtime.manager.runNextJob({ signal: controller.signal });
+        const result = await driveIndex(this.dbPath, provider, controller.signal);
         // Keep draining actual queued intents, unless the user stopped this run.
-        if (result && !controller.signal.aborted) this.requested = true;
+        if (result && !controller.signal.aborted && runtime.manager.listJobs("queued").length) this.requested = true;
       } catch (error) {
         const code = errorCode(error);
         if (superseded.has(code) && !controller.signal.aborted) {
@@ -160,9 +176,11 @@ export class AtlasHost {
   /** Only signal a locally owned active run, not a foreign or terminal task.
    * The Manager's subsequent native/business receipt decides its outcome. */
   async cancelIndex() {
-    this.requireRuntime();
+    const runtime = this.requireRuntime();
     const controller = this.controller;
-    if (!controller || controller.signal.aborted) return { cancellationRequested: false };
+    if (!controller || controller.signal.aborted || !runtime.manager.listJobs("dispatched").length) {
+      return { cancellationRequested: false };
+    }
     this.requested = false;
     controller.abort();
     await this.idle();
@@ -202,12 +220,14 @@ export class AtlasHost {
     if (this.closing) return;
     const previous = this.runtime!;
     this.runtime = null;
+    this.indexProvider = null;
     previous.close();
     let next: AtlasRuntime | null = null;
     try {
-      next = openAtlas({ dbPath: this.dbPath, provider });
+      next = openHostRuntime(this.dbPath, provider);
       if (provider && requestIndex) next.manager.requestIndex();
       this.runtime = next;
+      this.indexProvider = provider;
       this.initializationFailure = null;
       this.driverFailure = null;
     } catch (error) {
@@ -216,7 +236,7 @@ export class AtlasHost {
       // The original failure remains visible to the caller; management-only
       // access is explicit, and uses the same database without resetting it.
       try {
-        this.runtime = openAtlas({ dbPath: this.dbPath, provider: null });
+        this.runtime = openHostRuntime(this.dbPath, null);
       } catch (openError) {
         this.initializationFailure = errorCode(openError);
         throw openError;
@@ -240,6 +260,7 @@ export class AtlasHost {
     if (this.binding) await this.binding.catch(() => {});
     await this.idle();
     await Promise.allSettled([...this.operations]);
+    this.indexProvider = null;
     this.runtime?.close();
     this.runtime = null;
   }

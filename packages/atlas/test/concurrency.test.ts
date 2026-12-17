@@ -241,3 +241,26 @@ test('model switch after a native process crash settles the obsolete task withou
   }finally{b.close()}
   }
 });
+
+test('a concurrent cancellation before COMMIT rolls back the publication and its receipt', async () => {
+  const { runtime: r } = openTestAtlas('cancel-publish');
+  try {
+    r.manager.createCollection({id:'c',name:'Synthetic'});
+    r.manager.importDocument({id:'d',collectionId:'c',title:'D',content:'old',mediaType:'text/plain'});
+    await runAllJobs(r);
+    const previous = r.store.getActiveGeneration()!.id;
+    const request = r.manager.editDocument('d', {content:'new'}).job!;
+    let reached = false;
+    await assert.rejects(r.manager.runNextJob({
+      publicationCancelled: () => {
+        reached ||= r.database.getMeta('active_generation') !== previous;
+        return reached;
+      },
+    }), {code:'CANCELLED'});
+    assert.ok(reached);
+    assert.equal(r.store.getActiveGeneration()?.id, previous);
+    assert.equal(r.store.getJob(request.id)?.failureCode, 'CANCELLED');
+    assert.equal(r.store.getJob(request.id)?.generationId, null);
+    assert.equal(r.store.integrityCheck(), 'ok');
+  } finally { r.close(); }
+});

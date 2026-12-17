@@ -976,7 +976,7 @@ export class AtlasStore {
     );
   }
 
-  commitGeneration(build: Build, descriptor: EmbeddingDescriptor, chunkStrategy: string): IndexGeneration {
+  commitGeneration(build: Build, descriptor: EmbeddingDescriptor, chunkStrategy: string, publicationCancelled?: () => boolean): IndexGeneration {
     return this.write(() => {
       const job = this.getJob(build.requestId);
       const target = this.getIndexTarget();
@@ -998,7 +998,9 @@ export class AtlasStore {
       if (previousId && previousId !== generationId) {
         this.database.setMeta('last_replaced_generation', previousId);
       }
-      return this.getGeneration(generationId)!;
+      const result = this.getGeneration(generationId)!;
+      if (publicationCancelled?.()) throw new AtlasError('CANCELLED', 'index publication cancelled');
+      return result;
     });
   }
 

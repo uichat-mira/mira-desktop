@@ -234,11 +234,16 @@ copySkillsDir();
 copyStaticDir();
 
 build({
-  entryPoints: [path.join(__dirname, "src/index.ts")],
+  entryPoints: {
+    server: path.join(__dirname, "src/index.ts"),
+    "atlas-index": path.join(__dirname, "src/atlas/index-worker.ts"),
+  },
+  define: { __ATLAS_BUNDLED__: "true" },
   bundle: true,
   platform: "node",
   format: "cjs",
-  outfile: path.join(outputDir, "server.cjs"),
+  outdir: outputDir,
+  outExtension: { ".js": ".cjs" },
   absWorkingDir: __dirname,
   external: [
     "better-sqlite3",

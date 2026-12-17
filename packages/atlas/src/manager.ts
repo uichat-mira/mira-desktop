@@ -458,7 +458,7 @@ export class AtlasManager {
   }
 
   /** Drive one native durable index task, or resume an interrupted one. */
-  async runNextJob(options:{signal?:AbortSignal}={}):Promise<JobRunResult|null> {
+  async runNextJob(options:{signal?:AbortSignal; publicationCancelled?:()=>boolean}={}):Promise<JobRunResult|null> {
     const provider=this.requireProvider();
     const {runNativeIndex}=await import('./native-index.ts');
     return runNativeIndex(this.store,provider,options);

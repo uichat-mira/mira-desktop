@@ -50,20 +50,21 @@ function fromReceipt(store:AtlasStore,job:IndexJob):PublicationResult {
   return {job,generation,embedding:job.embeddingReceipt};
 }
 
-async function buildAndPublish(store:AtlasStore,provider:EmbeddingProvider,job:IndexJob,id:number,signal?:AbortSignal):Promise<PublicationResult> {
+async function buildAndPublish(store:AtlasStore,provider:EmbeddingProvider,job:IndexJob,id:number,signal?:AbortSignal,publicationCancelled?:()=>boolean):Promise<PublicationResult> {
   const descriptor=provider.descriptor;
   if (job.fingerprint!==descriptor.fingerprint) throw new AtlasError('INDEX_FINGERPRINT_MISMATCH','native task provider mismatch');
   signal?.throwIfAborted();
   const build = await prepareIndex(store, provider, job, id, signal);
   signal?.throwIfAborted();
-  const generation = store.commitGeneration(build, descriptor, CHUNK_STRATEGY.id);
+  if (publicationCancelled?.()) throw new AtlasError('CANCELLED', 'index publication cancelled');
+  const generation = store.commitGeneration(build, descriptor, CHUNK_STRATEGY.id, publicationCancelled);
   const embedding = build.receipt;
   return {job:store.getJob(job.id)!,generation,embedding};
 }
 
 /** Native tasks execute the work. Business receipts fence replays and close
  * the crash window between the asset transaction and Durable's checkpoint. */
-function indexTask(store:AtlasStore,provider:EmbeddingProvider,callerSignal?:AbortSignal) {
+function indexTask(store:AtlasStore,provider:EmbeddingProvider,callerSignal?:AbortSignal,publicationCancelled?:()=>boolean) {
   const reject=(input:RequestInput,id:number,code:string,message:string,requeue=false)=>{
     store.write(()=>{
       const rejected=store.rejectRequest(input.requestId,input.attempt,id,code,message);
@@ -88,13 +89,13 @@ function indexTask(store:AtlasStore,provider:EmbeddingProvider,callerSignal?:Abo
           }
           const signal=callerSignal && context.abortSignal ? AbortSignal.any([callerSignal,context.abortSignal]) : callerSignal??context.abortSignal;
           const result=job.status==='succeeded' ? fromReceipt(store,job)
-            : await buildAndPublish(store,provider,job,task.id,signal);
+            : await buildAndPublish(store,provider,job,task.id,signal,publicationCancelled);
           await api.commit(()=>({status:'terminal',outcome:{status:'completed',result:{generationId:result.generation.id}}}),context);
         } catch(error) {
           // Abort is a native protocol: the abort handler, not a second runner,
           // settles the request. A crash before this commit replays the receipt.
           context.abortSignal?.throwIfAborted();
-          if(callerSignal?.aborted) {
+          if(callerSignal?.aborted || publicationCancelled?.()) {
             // The host signal fences publication immediately, even before the
             // native abort mark reaches the running invocation.
             reject(input,task.id,'CANCELLED','index task cancelled');
@@ -169,14 +170,14 @@ function settleReceipt(store:AtlasStore,input:RequestInput,id:number,record:Awai
 /** Explicit one-job driver. Asset writers only commit outbox intents; they
  * never open or resume a Harness. Every invocation owns one native scheduler
  * and closes it before releasing the process mutex. */
-export async function runNativeIndex(store:AtlasStore,provider:EmbeddingProvider,options:{signal?:AbortSignal}={}):Promise<JobRunResult|null> {
+export async function runNativeIndex(store:AtlasStore,provider:EmbeddingProvider,options:{signal?:AbortSignal; publicationCancelled?:()=>boolean}={}):Promise<JobRunResult|null> {
   if(options.signal?.aborted)throw new AtlasError('CANCELLED','index driver cancelled');
   const lock=openDriverLock(store.dbPath);
   try {
     const target=store.getIndexTarget();
     if(!target)return null;
     if(target.descriptor.fingerprint!==provider.descriptor.fingerprint)throw new AtlasError('INDEX_FINGERPRINT_MISMATCH','index driver provider differs from requested target');
-    const task=indexTask(store,provider,options.signal);
+    const task=indexTask(store,provider,options.signal,options.publicationCancelled);
     const registry=createRegistry();
     registry.install(defineExtension({name:'atlas.index',tasks:[task]}));
     const storage=await openNodeSqliteStorage(store.dbPath,{prefix:'atlas_pi_'});
