@@ -453,12 +453,12 @@ export class AtlasManager {
     const provider = this.requireProvider();
     return this.store.write(() => {
       this.store.setIndexTarget(provider.descriptor, CHUNK_STRATEGY.id);
-      return this.store.enqueueJob(provider.descriptor, CHUNK_STRATEGY.id);
+      return this.store.enqueueJob(provider.descriptor, CHUNK_STRATEGY.id, true);
     });
   }
 
   /** Drive one native durable index task, or resume an interrupted one. */
-  async runNextJob(options:{signal?:AbortSignal}={}):Promise<JobRunResult|null> {
+  async runNextJob(options:{signal?:AbortSignal; publicationCancelled?:()=>boolean}={}):Promise<JobRunResult|null> {
     const provider=this.requireProvider();
     const {runNativeIndex}=await import('./native-index.ts');
     return runNativeIndex(this.store,provider,options);

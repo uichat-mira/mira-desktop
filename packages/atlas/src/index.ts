@@ -36,9 +36,7 @@ export {
   type DocumentVersionRecord,
   type IndexGeneration,
   type IndexJob,
-  type IndexSnapshot,
   type JobStatus,
-  type PreparedChunk,
 } from './store.ts';
 export {
   AtlasManager,

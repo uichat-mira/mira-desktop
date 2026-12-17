@@ -1,3 +1,5 @@
+import { Worker } from "node:worker_threads";
+import { once } from "node:events";
 import { mkdtempSync, mkdirSync, rmSync } from "node:fs";
 import path from "node:path";
 import { execFile } from "node:child_process";
@@ -209,4 +211,50 @@ describe("Atlas host: real SQLite and native Durable", () => {
     expect(jobs[0].nativeTask?.outcome).toBe("completed");
     expect(errors).toEqual([]);
   }, 30000);
+
+  it("recovers the same native task after terminating a worker mid-batch", async () => {
+    const { dbPath, makeHost, errors } = fixture();
+    const provider = new DeterministicTestProvider();
+    const direct = openAtlas({ dbPath, provider });
+    const request = seed(direct).job!;
+    const worker = new Worker(new URL("./index-worker.ts", import.meta.url), {
+      workerData: { dbPath, descriptor: provider.descriptor, cancelled: new Int32Array(new SharedArrayBuffer(4)) },
+      env: {}, execArgv: [],
+    });
+    let taskId: number | null;
+    try {
+      const [batch] = await once(worker, "message");
+      expect(batch.kind).toBe("embed");
+      taskId = direct.store.getJob(request.id)!.nativeTaskId;
+      expect(taskId).toBeTruthy();
+    } finally {
+      await worker.terminate();
+      direct.close();
+    }
+    const host = makeHost();
+    host.start(provider);
+    await host.idle();
+    expect(await host.access(r => r.store.getJob(request.id))).toMatchObject({
+      status: "succeeded", nativeTaskId: taskId, attempt: 1,
+    });
+    expect(errors).toEqual([]);
+  }, 20000);
+
+  it("keeps reads available and rejects competing writes while the writer is occupied", async () => {
+    const { dbPath, makeHost } = fixture();
+    const host = makeHost();
+    host.start(null);
+    await host.mutate(seed);
+    const writer = openAtlas({dbPath,provider:null});
+    writer.database.db.exec("BEGIN IMMEDIATE");
+    try {
+      expect(await host.access(r => r.reader.read({documentId:"d"}).document.contentVersion)).toBe(1);
+      await expect(host.mutate(r => r.manager.editDocument("d",{content:"blocked"})))
+        .rejects.toMatchObject({code:"CONFLICT"});
+    } finally {
+      writer.database.db.exec("ROLLBACK");
+      writer.close();
+    }
+    await host.mutate(r => r.manager.editDocument("d",{content:"success"}));
+  });
 });

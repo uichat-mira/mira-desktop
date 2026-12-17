@@ -1,7 +1,5 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { CHUNK_STRATEGY } from '../src/config.ts';
-import { chunkText } from '../src/chunker.ts';
 import { openAtlas } from '../src/runtime.ts';
 import { DeterministicTestProvider, FlakyProvider } from './support/providers.ts';
 import {
@@ -92,38 +90,15 @@ test('a failed generation commit rolls back derived tables and keeps the active 
     const beforeTables = virtualTableNames(runtime).filter(
       (name) => name.startsWith('fts_g_') || name.startsWith('vec_g_'),
     );
-    runtime.manager.requestIndex();
-    // Isolated transaction test: native task ownership is represented by
-    // a dispatched request and its explicit task linkage.
-    const job = runtime.store.nextDispatch(runtime.provider!.descriptor.fingerprint)!;
-    runtime.store.bindNativeTask(job.id,job.attempt,1);
-    const snapshot = runtime.store.read(() => runtime.store.snapshotForIndex());
-    const document = snapshot.documents.find((item) => item.id === 'zh-backup')!;
-    const span = chunkText(document.content)[0];
-    const chunk = {
-      documentId: document.id,
-      collectionId: document.collectionId,
-      documentVersion: document.version,
-      ordinal: span.ordinal,
-      startOffset: span.start,
-      endOffset: span.end,
-      text: span.text,
-      vector: new Float32Array(256).fill(0.1),
-    };
-    assert.throws(
-      () =>
-        runtime.store.commitGeneration({
-          jobId: job.id,
-          attempt: job.attempt,
-          nativeTaskId: 1,
-          embedding: {texts:1,chunks:2,providerRequests:0,textsSent:0,cacheHits:0,embeddingMs:0},
-          descriptor: runtime.provider!.descriptor,
-          chunkStrategy: CHUNK_STRATEGY.id,
-          snapshot,
-          chunks: [chunk, chunk],
-        }),
-      /constraint/i,
-    );
+    runtime.manager.editDocument('zh-backup', {content: 'new revision'});
+    runtime.database.db.exec(`
+      CREATE TEMP TRIGGER fail_receipt BEFORE UPDATE OF status ON index_requests
+      WHEN NEW.status='succeeded' BEGIN SELECT RAISE(ABORT,'synthetic rollback'); END;
+    `);
+    await assert.rejects(runtime.manager.runNextJob(), /synthetic rollback/);
+    assert.equal(runtime.database.db.prepare('SELECT count(*) n FROM index_stage').get()?.n, 0);
+    assert.ok(runtime.store.getChunk(before.id,'zh-backup#v1#c0'));
+    assert.ok((await runtime.reader.search({query:'webhook retry'})).results.some(hit => hit.documentId === 'en-webhook'));
     assert.equal(runtime.store.getActiveGeneration()!.id, before.id);
     assert.deepEqual(
       virtualTableNames(runtime).filter((name) => name.startsWith('fts_g_') || name.startsWith('vec_g_')),
@@ -131,7 +106,7 @@ test('a failed generation commit rolls back derived tables and keeps the active 
       'virtual tables created by a rolled-back commit must not remain',
     );
     assert.equal(runtime.store.integrityCheck(), 'ok');
-    runtime.store.write(()=>runtime.store.rejectRequest(job.id,job.attempt,1,'INTERNAL','synthetic rollback'));
+    assert.equal(runtime.manager.listJobs('failed').length, 1);
   } finally {
     runtime.close();
   }
@@ -340,4 +315,64 @@ test('model switch builds a new full generation and rejects the old fingerprint'
   } finally {
     previous.close();
   }
+});
+
+test('editing A preserves physical B rows, cache and citations without embedding B', async () => {
+  const { runtime: r } = await seedFixtureAtlas('incremental-partitions');
+  const db = r.database.db;
+  try {
+    const storage = r.database.getMeta('index_storage');
+    const first = r.store.getActiveGeneration()!;
+    const chunks = () => db.prepare("SELECT rowid,* FROM chunks WHERE collection_id='en-api' ORDER BY id").all();
+    const before = chunks();
+    const cached = db.prepare('SELECT * FROM embedding_cache ORDER BY text_hash').all();
+    const visible = (await r.reader.search({query:'webhook retry'})).results.find(x => x.documentId === 'en-webhook')!;
+    db.exec(`
+      CREATE TEMP TRIGGER protect_b BEFORE DELETE ON chunks WHEN OLD.collection_id='en-api'
+      BEGIN SELECT RAISE(ABORT,'unchanged partition deleted'); END;
+    `);
+    r.manager.editDocument('zh-backup', {content:'changed backup retention'});
+    const result = (await r.manager.runNextJob())!;
+    assert.notEqual(first.id, result.generation.id);
+    assert.equal(storage, r.database.getMeta('index_storage'));
+    assert.deepEqual(chunks(), before);
+    assert.equal(result.embedding.chunks, r.store.collectionStats('zh-ops').index.chunks);
+    assert.equal(result.embedding.textsSent, 1);
+    for (const row of cached) {
+      assert.deepEqual(db.prepare('SELECT * FROM embedding_cache WHERE fingerprint=? AND text_hash=?')
+        .get(row.fingerprint, row.text_hash), row);
+    }
+    assert.equal(r.reader.read({documentId:visible.documentId, chunkId:visible.chunkId}).chunk?.text, visible.text);
+    const mixed = await r.reader.search({query:'webhook retry changed backup retention',limit:10});
+    assert.deepEqual(new Set(mixed.results.map(x => x.collectionId)), new Set(['zh-ops','en-api']));
+    assert.ok(mixed.results.every((hit, i) => !i || mixed.results[i-1].score >= hit.score));
+    r.manager.disableCollection('zh-ops');
+    const disabled = (await r.manager.runNextJob())!;
+    assert.equal(disabled.embedding.chunks, 0);
+    assert.equal(r.store.collectionStats('zh-ops').index.chunks, 0);
+    assert.deepEqual(chunks(), before);
+    r.manager.enableCollection('zh-ops');
+    await runAllJobs(r);
+    assert.deepEqual(chunks(), before);
+    assert.equal(db.prepare('SELECT count(*) n FROM index_builds').get()?.n, 0);
+    assert.equal(db.prepare('SELECT count(*) n FROM index_generations').get()?.n, 2);
+    assert.deepEqual(db.prepare('PRAGMA foreign_key_check').all(), []);
+  } finally { r.close(); }
+});
+
+test('empty changes skip other collections and reused IDs cannot revive a deleted citation', async () => {
+  const { runtime: r } = await seedFixtureAtlas('incremental-empty');
+  try {
+    r.manager.disableCollection('zh-ops');
+    r.manager.enableCollection('zh-ops');
+    assert.equal((await r.manager.runNextJob())!.embedding.chunks, 0);
+    r.manager.deleteDocument('zh-backup');
+    r.manager.deleteDocument('zh-incident');
+    r.manager.deleteCollection('zh-ops');
+    r.manager.importDocument({...FIXTURE_DOCUMENTS[0], collectionId:'en-api', content:'replacement'});
+    assert.throws(() => r.reader.read({documentId:'zh-backup',chunkId:'zh-backup#v1#c0'}), {code:'NOT_FOUND'});
+    await runAllJobs(r);
+    assert.equal(r.store.getActiveGeneration()?.documentVersions['zh-backup'],2);
+    assert.equal(r.database.db.prepare("SELECT count(*) n FROM chunks WHERE collection_id='zh-ops'").get()?.n,0);
+  } finally { r.close(); }
 });

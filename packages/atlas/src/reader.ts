@@ -448,6 +448,7 @@ export class AtlasReader {
         if (
           !candidate ||
           candidate.documentId !== document.id ||
+          candidate.collectionId !== document.collectionId ||
           candidate.documentVersion !== document.contentVersion
         ) {
           throw new AtlasError('NOT_FOUND', 'chunk is not part of the current document version', {

@@ -73,3 +73,41 @@ opts out of integrity checks. Independent stdio same-DB verification uses
 the production entry for no-model list/read, and the test-only launcher for
 search with a deterministic provider. Actual packaged Electron experience
 and cloud quality remain separate acceptance evidence.
+
+
+## Atlas index worker
+
+The host admits one native driver invocation at a time. Development loads
+`index-worker.ts` using the pinned Node runtime. The server build emits
+`atlas-index.cjs` beside `server.cjs`. Both use the same Manager, Pi Durable
+storage, driver mutex and Atlas database. CLI and MCP entry points are unchanged.
+
+The worker owns the indexing connection, chunking, vector cache, staging and
+publication. Only cache misses cross the channel in bounded batches. The host
+retains the authorized provider and performs network I/O. The worker receives
+an explicit descriptor and an empty environment. Provider errors cross the
+channel as failure codes. There is no automatic main-thread retry.
+
+Cancellation aborts the host request and signals the native task. A shared
+flag is checked before publication and inside the transaction before COMMIT.
+An already committed receipt wins. Shutdown waits for worker exit. Unexpected
+exit stops the driver and surfaces a failure. Explicit resume or subsequent
+startup recovers unfinished work through Durable. A competing host database
+write can return CONFLICT after a 50 ms SQLite busy timeout. This limit applies
+only to the host connection, not the background writer.
+
+### Isolated verification on pilot, 2026-12-17
+
+- Atlas check passed (62 tests and SQLite smoke). Host, admin and model suites
+  passed (26 tests), including worker termination and recovery, cancellation,
+  competing writes, model switches and egress revocation. Root pnpm check passed.
+- macOS arm64, staged Node 26.13.1 and built server. Used isolated local login,
+  imported 52 synthetic documents before binding a model, stubbed fetch locally
+  with constant four-dimensional vectors, and polled /health every 10 ms after
+  each response until the index became visible. The 615,598 chunks included
+  repeated paragraphs. In 21.21 s all 1,737 probes returned HTTP 200, p95
+  0.80 ms and maximum 19.03 ms. A smaller 36,000-chunk run had 143 successful
+  probes, p95 1.05 ms and maximum 2.06 ms. These measure responsiveness only.
+  They do not establish model throughput, retrieval quality or chat latency.
+- Roll back the server and worker together. This isolation change does not
+  modify the DSK-048 schema or create a second task ledger.

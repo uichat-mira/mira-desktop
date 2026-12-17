@@ -19,7 +19,7 @@ test('fresh database initializes a versioned, identifiable schema and reopens un
     const migrations = first.db.prepare('SELECT version FROM schema_migrations ORDER BY version').all() as Array<{
       version: number;
     }>;
-    assert.deepEqual(migrations.map((row) => Number(row.version)), [1,2,3,ATLAS_SCHEMA_VERSION]);
+    assert.deepEqual(migrations.map((row) => Number(row.version)), [1,2,3,4,ATLAS_SCHEMA_VERSION]);
     const pragmaId = first.db.prepare('PRAGMA application_id').get() as { application_id: number };
     assert.equal(Number(pragmaId.application_id), ATLAS_APPLICATION_ID);
   } finally {
@@ -136,6 +136,7 @@ test('v2 migration preserves database identity, source versions and active index
   before.close();
   const raw = new DatabaseSync(dbPath);
   try {
+    removeV5(raw);
     raw.exec('ALTER TABLE documents DROP COLUMN origin; ALTER TABLE document_versions DROP COLUMN origin; DROP INDEX documents_page_live_idx; DROP INDEX documents_page_all_idx; DROP INDEX documents_collection_page_all_idx; DELETE FROM schema_migrations WHERE version >= 3; PRAGMA user_version=2;');
   } finally { raw.close(); }
   const after = openAtlas({dbPath,provider});
@@ -147,4 +148,57 @@ test('v2 migration preserves database identity, source versions and active index
     assert.equal(after.reader.read({documentId:'d'}).content,'Legacy searchable source');
     assert.ok((await after.reader.search({query:'Legacy searchable source'})).results.some(x=>x.documentId==='d'));
   } finally {after.close();}
+});
+
+function removeV5(db: DatabaseSync) {
+  db.exec(`
+    DROP TRIGGER index_build_cleanup;
+    DROP TABLE index_fts_rows;
+    DROP TABLE index_stage;
+    DROP TABLE index_builds;
+    DROP TABLE indexed_sources;
+    DROP VIEW index_sources;
+    DROP INDEX chunks_live_id;
+    DROP INDEX chunks_live_collection;
+    DROP INDEX documents_index_scan;
+    ALTER TABLE index_requests DROP COLUMN rebuild;
+    DELETE FROM meta WHERE key='index_storage';
+    DELETE FROM schema_migrations WHERE version=5;
+    PRAGMA user_version=4;
+  `);
+}
+
+test('v4 migration rolls back interrupted DDL and adopts existing search tables on retry', async () => {
+  const dbPath = freshDatabasePath('migration-v4-retry');
+  const provider = new DeterministicTestProvider();
+  const r = openAtlas({dbPath,provider});
+  r.manager.createCollection({id:'c',name:'Legacy'});
+  r.manager.importDocument({id:'d',collectionId:'c',title:'old',mediaType:'text/plain',content:'legacy probe'});
+  await r.manager.runNextJob();
+  const id = r.store.getActiveGeneration()!.id;
+  const hash = r.store.getDocument('d')!.contentHash;
+  const original = r.database.databaseId();
+  r.close();
+  const raw = new DatabaseSync(dbPath);
+  removeV5(raw);
+  raw.exec('CREATE TABLE index_stage (collision TEXT)');
+  raw.close();
+  assert.throws(() => openAtlas({dbPath,provider}), /index_stage already exists/);
+  const recovery = new DatabaseSync(dbPath);
+  try {
+    assert.equal(recovery.prepare('PRAGMA user_version').get()?.user_version,4);
+    assert.equal(recovery.prepare("SELECT name FROM sqlite_master WHERE name='indexed_sources'").get(),undefined);
+    recovery.exec('DROP TABLE index_stage');
+  } finally { recovery.close(); }
+  const after = openAtlas({dbPath,provider});
+  try {
+    assert.equal(after.database.databaseId(),original);
+    assert.equal(after.database.getMeta('index_storage'),id);
+    assert.equal(after.store.getDocument('d')?.contentHash,hash);
+    assert.equal(after.database.db.prepare("SELECT generation_id FROM indexed_sources WHERE id='d'").get()?.generation_id,id);
+    assert.ok((await after.reader.search({query:'legacy probe'})).results.some(x=>x.documentId==='d'));
+    after.manager.editDocument('d',{content:'updated searchable probe'});
+    assert.equal((await after.manager.runNextJob())!.generation.documentVersions.d,2);
+    assert.equal(after.store.integrityCheck(),'ok');
+  } finally { after.close(); }
 });

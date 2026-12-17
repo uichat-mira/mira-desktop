@@ -11,7 +11,8 @@ import type { AtlasDatabase } from './db.ts';
 import { sha256Hex, embeddingDescriptorSchema, type EmbeddingDescriptor } from './embeddings.ts';
 import { compile, obj, str } from '@earendil-works/pi-schema';
 import { normalizeText } from './chunker.ts';
-import { tokenizeForStorage } from './tokenizer.ts';
+import type { Build } from './index-build.ts';
+import { publish } from './index-publish.ts';
 import { ftsTableName, vectorTableName } from './tables.ts';
 
 const indexTargetSchema = compile(obj({descriptor:embeddingDescriptorSchema,chunkStrategy:str({minLength:1})}));
@@ -116,29 +117,6 @@ export interface ChunkRecord {
   startOffset: number;
   endOffset: number;
   text: string;
-}
-
-export interface IndexableDocument {
-  id: string;
-  collectionId: string;
-  version: number;
-  content: string;
-}
-
-export interface IndexSnapshot {
-  corpusVersion: number;
-  documents: IndexableDocument[];
-}
-
-export interface PreparedChunk {
-  documentId: string;
-  collectionId: string;
-  documentVersion: number;
-  ordinal: number;
-  startOffset: number;
-  endOffset: number;
-  text: string;
-  vector: Float32Array;
 }
 
 interface CollectionRow {
@@ -705,14 +683,18 @@ export class AtlasStore {
     if (!["unknown", "upload", "paste", "create"].includes(origin)) throw new AtlasError("INVALID_ARGUMENT", "invalid document origin");
 
     if (!existing) {
+      // Deleting a collection removes tombstones. Never reuse a still-live
+      // citation version if its document ID is imported again before cleanup.
+      const prior = this.database.db.prepare('SELECT content_version FROM indexed_sources WHERE id=?').get(id);
+      const initialVersion = Number(prior?.content_version ?? 0) + 1;
       this.database.db
         .prepare(
           `INSERT INTO documents(id, collection_id, title, source_path, origin, media_type, content, normalized_text,
              content_hash, content_version, status, created_at, updated_at)
-           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 1, 'active', ?, ?)`,
+           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'active', ?, ?)`,
         )
-        .run(id, collection.id, title, sourcePath, origin, mediaType, content, normalizeText(content), contentHash, timestamp, timestamp);
-      this.insertVersion(id, 1, content, sourcePath, mediaType, timestamp, origin);
+        .run(id, collection.id, title, sourcePath, origin, mediaType, content, normalizeText(content), contentHash, initialVersion, timestamp, timestamp);
+      this.insertVersion(id, initialVersion, content, sourcePath, mediaType, timestamp, origin);
       this.bumpCorpusVersion();
       return { document: this.getDocument(id)!, created: true, contentChanged: true };
     }
@@ -994,229 +976,52 @@ export class AtlasStore {
     );
   }
 
-  indexableDocuments(): IndexableDocument[] {
-    return (
-      this.database.db
-        .prepare(
-          `SELECT d.id, d.collection_id, d.content_version, d.content
-           FROM documents d
-           JOIN collections c ON c.id = d.collection_id
-           WHERE d.status = 'active' AND c.status = 'active'
-           ORDER BY d.id`,
-        )
-        .all() as Array<{ id: string; collection_id: string; content_version: number; content: string }>
-    ).map((row) => ({
-      id: row.id,
-      collectionId: row.collection_id,
-      version: Number(row.content_version),
-      content: row.content,
-    }));
-  }
-
-  snapshotForIndex(): IndexSnapshot {
-    return { corpusVersion: this.corpusVersion(), documents: this.indexableDocuments() };
-  }
-
-  /**
-   * Atomically publish a complete generation.
-   *
-   * The previous ready generation remains active until every chunk, FTS row
-   * and vector is written. Commit re-checks the native task linkage, provider identity
-   * and source document versions, so a stale or concurrently edited snapshot
-   * is rejected instead of overwriting newer data.
-   */
-  commitGeneration(input: {
-    jobId: string;
-    attempt: number;
-    nativeTaskId: number;
-    embedding: EmbeddingReceipt;
-    descriptor: EmbeddingDescriptor;
-    chunkStrategy: string;
-    snapshot: IndexSnapshot;
-    chunks: PreparedChunk[];
-    now?: string;
-  }): IndexGeneration {
-    const committedAt = input.now ?? now();
+  commitGeneration(build: Build, descriptor: EmbeddingDescriptor, chunkStrategy: string, publicationCancelled?: () => boolean): IndexGeneration {
     return this.write(() => {
-      const job = this.getJob(input.jobId);
-      if (!job || job.attempt !== input.attempt || job.status !== 'dispatched' ||
-          job.nativeTaskId !== input.nativeTaskId) {
-        throw new AtlasError('INDEX_REQUEST_SUPERSEDED', 'index publication intent no longer belongs to this native task', {
-          jobId: input.jobId,
-        });
-      }
-      const descriptor = input.descriptor;
+      const job = this.getJob(build.requestId);
       const target = this.getIndexTarget();
-      if (!target || target.descriptor.fingerprint !== descriptor.fingerprint || target.chunkStrategy !== input.chunkStrategy) {
+      if (!job || target?.descriptor.fingerprint !== descriptor.fingerprint || target.chunkStrategy !== chunkStrategy ||
+          job.fingerprint !== descriptor.fingerprint || job.providerId !== descriptor.id ||
+          job.model !== descriptor.model || job.dimensions !== descriptor.dimensions || job.chunkStrategy !== chunkStrategy) {
         throw new AtlasError('INDEX_FINGERPRINT_MISMATCH', 'index target changed before publication');
       }
-      if (
-        job.fingerprint !== descriptor.fingerprint ||
-        job.providerId !== descriptor.id ||
-        job.model !== descriptor.model ||
-        job.dimensions !== descriptor.dimensions ||
-        job.chunkStrategy !== input.chunkStrategy
-      ) {
-        throw new AtlasError('INDEX_FINGERPRINT_MISMATCH', 'job identity does not match the active provider', {
-          jobFingerprint: job.fingerprint,
-          providerFingerprint: descriptor.fingerprint,
-        });
-      }
-
-      const snapshotVersions = new Map(input.snapshot.documents.map((document) => [document.id, document.version]));
-      const snapshotMeta = new Map(input.snapshot.documents.map((document) => [document.id, document]));
-      const currentDocuments = this.indexableDocuments();
-      const currentVersions = new Map(currentDocuments.map((document) => [document.id, document.version]));
-      const snapshotContents = new Map(input.snapshot.documents.map((document) => [document.id, document.content]));
-      if (snapshotVersions.size !== currentVersions.size) {
-        throw new AtlasError('SOURCE_CHANGED', 'document set changed while indexing', {
-          snapshotDocuments: snapshotVersions.size,
-          currentDocuments: currentVersions.size,
-        });
-      }
-      for (const [id, version] of snapshotVersions) {
-        if (currentVersions.get(id) !== version) {
-          throw new AtlasError('SOURCE_CHANGED', 'document version changed while indexing', {
-            documentId: id,
-            indexedVersion: version,
-            currentVersion: currentVersions.get(id) ?? null,
-          });
-        }
-      }
-
-      for (const chunk of input.chunks) {
-        const content = snapshotContents.get(chunk.documentId);
-        const sourceMeta = snapshotMeta.get(chunk.documentId);
-        if (content === undefined || !sourceMeta || sourceMeta.collectionId !== chunk.collectionId) {
-          throw new AtlasError('DATA_INTEGRITY', 'chunk refers to a document outside the index snapshot', {
-            documentId: chunk.documentId,
-          });
-        }
-        if (
-          chunk.startOffset < 0 ||
-          chunk.endOffset < chunk.startOffset ||
-          chunk.endOffset > content.length ||
-          content.slice(chunk.startOffset, chunk.endOffset) !== chunk.text
-        ) {
-          throw new AtlasError('DATA_INTEGRITY', 'chunk offsets do not address the original document content', {
-            documentId: chunk.documentId,
-            ordinal: chunk.ordinal,
-          });
-        }
-        if (chunk.vector.length !== descriptor.dimensions) {
-          throw new AtlasError('EMBEDDING_FAILED', 'chunk vector dimensions do not match the provider', {
-            expected: descriptor.dimensions,
-            received: chunk.vector.length,
-          });
-        }
-      }
-
-      const generationId = randomUUID();
-      this.database.db
-        .prepare(
-          `INSERT INTO index_generations(id, provider_id, model, dimensions, fingerprint, chunk_strategy,
-             document_versions, corpus_version, status, created_at, activated_at, failure_code, failure_reason)
-           VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'ready', ?, ?, NULL, NULL)`,
-        )
-        .run(
-          generationId,
-          descriptor.id,
-          descriptor.model,
-          descriptor.dimensions,
-          descriptor.fingerprint,
-          input.chunkStrategy,
-          JSON.stringify(Object.fromEntries(snapshotVersions)),
-          input.snapshot.corpusVersion,
-          committedAt,
-          committedAt,
-        );
-
-      const ftsTable = ftsTableName(generationId);
-      const vectorTable = vectorTableName(generationId);
-      this.database.db.exec(
-        `CREATE VIRTUAL TABLE ${ftsTable} USING fts5(
-           chunk_id UNINDEXED, collection_id UNINDEXED, tokens, tokenize = 'unicode61'
-         )`,
-      );
-      this.database.db.exec(
-        `CREATE VIRTUAL TABLE ${vectorTable} USING vec0(
-           chunk_id TEXT PRIMARY KEY,
-           collection_id TEXT partition key,
-           embedding FLOAT[${descriptor.dimensions}]
-         )`,
-      );
-
-      const insertChunk = this.database.db.prepare(
-        `INSERT INTO chunks(generation_id, id, document_id, collection_id, document_version, ordinal,
-           start_offset, end_offset, text, token_text)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-      );
-      const insertFts = this.database.db.prepare(
-        `INSERT INTO ${ftsTable}(chunk_id, collection_id, tokens) VALUES (?, ?, ?)`,
-      );
-      const insertVector = this.database.db.prepare(
-        `INSERT INTO ${vectorTable}(chunk_id, collection_id, embedding) VALUES (?, ?, ?)`,
-      );
-      for (const chunk of input.chunks) {
-        const chunkId = `${chunk.documentId}#v${chunk.documentVersion}#c${chunk.ordinal}`;
-        const tokenText = tokenizeForStorage(chunk.text);
-        insertChunk.run(
-          generationId,
-          chunkId,
-          chunk.documentId,
-          chunk.collectionId,
-          chunk.documentVersion,
-          chunk.ordinal,
-          chunk.startOffset,
-          chunk.endOffset,
-          chunk.text,
-          tokenText,
-        );
-        insertFts.run(chunkId, chunk.collectionId, tokenText);
-        insertVector.run(
-          chunkId,
-          chunk.collectionId,
-          new Uint8Array(chunk.vector.buffer, chunk.vector.byteOffset, chunk.vector.byteLength),
-        );
-      }
-
       const previousId = this.database.getMeta('active_generation');
-      this.database.setMeta('active_generation', generationId);
-      const stale = this.database.db
-        .prepare('SELECT id FROM index_generations WHERE id != ?')
-        .all(generationId) as Array<{ id: string }>;
-      for (const generation of stale) {
-        this.database.db.exec(`DROP TABLE IF EXISTS ${ftsTableName(generation.id)}`);
-        this.database.db.exec(`DROP TABLE IF EXISTS ${vectorTableName(generation.id)}`);
-      }
-      this.database.db.prepare('DELETE FROM index_generations WHERE id != ?').run(generationId);
+      const generationId = publish(this, build, descriptor, chunkStrategy);
       this.database.db
         .prepare(
           `UPDATE index_requests SET status = 'succeeded', generation_id = ?, finished_at = ?,
              failure_code = NULL, failure_reason = NULL, embedding_receipt = ?
            WHERE id = ? AND status = 'dispatched' AND attempt = ? AND native_task_id = ?`,
         )
-        .run(generationId, committedAt, JSON.stringify(input.embedding), input.jobId, input.attempt, input.nativeTaskId);
+        .run(generationId, now(), JSON.stringify(build.receipt), build.requestId, build.attempt, build.taskId);
       // Record which generation replaced which, without retaining derived rows.
       if (previousId && previousId !== generationId) {
         this.database.setMeta('last_replaced_generation', previousId);
       }
-      return this.getGeneration(generationId)!;
+      const result = this.getGeneration(generationId)!;
+      if (publicationCancelled?.()) throw new AtlasError('CANCELLED', 'index publication cancelled');
+      return result;
     });
   }
 
   getChunk(generationId: string, chunkId: string): ChunkRecord | null {
-    const row = this.database.db
-      .prepare('SELECT * FROM chunks WHERE generation_id = ? AND id = ?')
-      .get(generationId, chunkId) as ChunkRow | undefined;
+    if (generationId !== this.database.getMeta('active_generation')) return null;
+    const row = this.database.db.prepare('SELECT * FROM chunks WHERE id = ?').get(chunkId) as ChunkRow | undefined;
     return row ? toChunk(row) : null;
   }
 
   countChunks(generationId: string): number {
-    const row = this.database.db
-      .prepare('SELECT COUNT(*) AS count FROM chunks WHERE generation_id = ?')
-      .get(generationId) as { count: number };
+    if (generationId !== this.database.getMeta('active_generation')) return 0;
+    const row = this.database.db.prepare('SELECT COUNT(*) AS count FROM chunks').get() as { count: number };
     return Number(row.count);
+  }
+
+  private storageId(generationId: string): string {
+    const storage = this.database.getMeta('index_storage');
+    if (!storage || this.database.getMeta('active_generation') !== generationId) {
+      throw new AtlasError('SOURCE_CHANGED', 'index publication changed');
+    }
+    return storage;
   }
 
   ftsQuery(
@@ -1226,20 +1031,20 @@ export class AtlasStore {
     limit: number,
   ): Array<{ chunkId: string; score: number }> {
     if (collectionIds.length === 0 || limit <= 0) return [];
-    const table = ftsTableName(generationId);
+    const table = ftsTableName(this.storageId(generationId));
     const placeholders = collectionIds.map(() => '?').join(',');
     const rows = this.database.db
       .prepare(
         `SELECT ${table}.chunk_id, bm25(${table}) AS rank
          FROM ${table}
-         JOIN chunks ch ON ch.generation_id = ? AND ch.id = ${table}.chunk_id
+         JOIN chunks ch ON ch.id = ${table}.chunk_id
          JOIN documents d ON d.id = ch.document_id AND d.collection_id = ch.collection_id
          JOIN collections c ON c.id = d.collection_id
          WHERE tokens MATCH ? AND ch.collection_id IN (${placeholders})
            AND d.status = 'active' AND c.status = 'active' AND d.content_version = ch.document_version
          ORDER BY rank LIMIT ?`,
       )
-      .all(generationId, expression, ...collectionIds, limit) as Array<{ chunk_id: string; rank: number }>;
+      .all(expression, ...collectionIds, limit) as Array<{ chunk_id: string; rank: number }>;
     return rows.map((row) => ({ chunkId: row.chunk_id, score: Number(row.rank) }));
   }
 
@@ -1256,17 +1061,18 @@ export class AtlasStore {
         received: queryVector.length,
       });
     }
-    const table = vectorTableName(generation.id);
+    const table = vectorTableName(this.storageId(generation.id));
+    // The WAL read snapshot fixes scope, corpus and generation together.
+    // Only a divergent corpus needs the expensive live-id prefilter.
+    const changed = generation.corpusVersion !== this.corpusVersion();
+    const live = changed ? `AND chunk_id IN (
+      SELECT ch.id FROM chunks ch JOIN index_sources d
+        ON d.id=ch.document_id AND d.collection_id=ch.collection_id AND d.content_version=ch.document_version
+      WHERE ch.collection_id=?
+    )` : '';
     const statement = this.database.db.prepare(
       `SELECT chunk_id, distance FROM ${table}
-       WHERE embedding MATCH ? AND k = ? AND collection_id = ?
-         AND chunk_id IN (
-           SELECT ch.id FROM chunks ch
-           JOIN documents d ON d.id = ch.document_id AND d.collection_id = ch.collection_id
-           JOIN collections c ON c.id = d.collection_id
-           WHERE ch.generation_id = ? AND ch.collection_id = ?
-             AND d.status = 'active' AND c.status = 'active' AND d.content_version = ch.document_version
-         )`,
+       WHERE embedding MATCH ? AND k = ? AND collection_id = ? ${live}`,
     );
     const hits: Array<{ chunkId: string; distance: number }> = [];
     for (const collectionId of collectionIds) {
@@ -1274,8 +1080,7 @@ export class AtlasStore {
         new Uint8Array(queryVector.buffer, queryVector.byteOffset, queryVector.byteLength),
         limit,
         collectionId,
-        generation.id,
-        collectionId,
+        ...(changed ? [collectionId] : []),
       ) as Array<{ chunk_id: string; distance: number }>;
       for (const row of rows) hits.push({ chunkId: row.chunk_id, distance: Number(row.distance) });
     }
@@ -1290,9 +1095,13 @@ export class AtlasStore {
   }
 
   hasStaleDocuments(generation: IndexGeneration): boolean {
-    const current = this.indexableDocuments();
-    if (current.length !== Object.keys(generation.documentVersions).length) return true;
-    return current.some((document) => generation.documentVersions[document.id] !== document.version);
+    if (generation.corpusVersion === this.corpusVersion()) return false;
+    let count = 0;
+    for (const row of this.database.db.prepare('SELECT id,content_version FROM index_sources').iterate()) {
+      if (generation.documentVersions[String(row.id)] !== row.content_version) return true;
+      count++;
+    }
+    return count !== Object.keys(generation.documentVersions).length;
   }
 
   // Index target is business intent, not execution state. Only explicit rebuild
@@ -1331,7 +1140,7 @@ export class AtlasStore {
    * most one queued job per fingerprint. No transaction is opened here so a
    * caller can atomically pair a document mutation with its job.
    */
-  enqueueJob(descriptor: EmbeddingDescriptor, chunkStrategy: string): { job: IndexJob; created: boolean } {
+  enqueueJob(descriptor: EmbeddingDescriptor, chunkStrategy: string, rebuild = false): { job: IndexJob; created: boolean } {
     const target = this.getIndexTarget();
     if (!target) this.setIndexTarget(descriptor, chunkStrategy);
     else if (target.descriptor.fingerprint !== descriptor.fingerprint || target.chunkStrategy !== chunkStrategy) {
@@ -1358,6 +1167,7 @@ export class AtlasStore {
       .prepare(`${JOB_SELECT} WHERE fingerprint = ? AND status = 'queued'`)
       .get(descriptor.fingerprint) as JobRow | undefined;
     if (!job) throw new AtlasError('DATA_INTEGRITY', 'queued index job could not be read back');
+    if (rebuild) this.database.db.prepare('UPDATE index_requests SET rebuild=1 WHERE id=?').run(job.id);
     return { job: toJob(job), created };
   }
 
@@ -1477,11 +1287,12 @@ export class AtlasStore {
     const generation = this.getActiveGeneration();
     // Polling must not read all original document bodies or reload the generation
     // JSON for every document. Count only active source/version metadata.
-    const active = this.database.db.prepare(
-      "SELECT d.id, d.content_version FROM documents d JOIN collections c ON c.id=d.collection_id WHERE d.status='active' AND c.status='active'",
-    ).all() as unknown as Array<{ id: string; content_version: number }>;
-    const indexed = generation ? active.filter(document => generation.documentVersions[document.id] === document.content_version).length : 0;
-    const pending = active.length - indexed;
+    const { total, indexed } = this.database.db.prepare(`
+      SELECT count(*) AS total, count(i.id) AS indexed FROM index_sources d
+      LEFT JOIN indexed_sources i ON d.id=i.id AND d.content_version=i.content_version
+        AND i.collection_id=d.collection_id
+    `).get() as { total: number; indexed: number };
+    const pending = total - indexed;
     return {
       database: {
         ...this.dbVersion,
@@ -1539,27 +1350,18 @@ export class AtlasStore {
     index: { indexed: number; pending: number; chunks: number };
   } {
     const collection = this.requireCollection(collectionId);
-    const generation = this.getActiveGeneration();
-    let chunks = 0;
-    if (generation) {
-      const row = this.database.db
-        .prepare('SELECT COUNT(*) AS count FROM chunks WHERE generation_id = ? AND collection_id = ?')
-        .get(generation.id, collectionId) as { count: number };
-      chunks = Number(row.count);
-    }
-    const documents = this.listDocuments({ collectionId, includeDeleted: true });
-    return {
-      collection,
-      documents: {
-        active: documents.filter((document) => document.status === 'active').length,
-        disabled: documents.filter((document) => document.status === 'disabled').length,
-        deleted: documents.filter((document) => document.status === 'deleted').length,
-      },
-      index: {
-        indexed: documents.filter((document) => this.documentIndexStatus(document) === 'indexed').length,
-        pending: documents.filter((document) => this.documentIndexStatus(document) === 'pending').length,
-        chunks,
-      },
-    };
+    const counts = this.database.db.prepare(`
+      SELECT count(*) FILTER (WHERE d.status='active') AS active,
+             count(*) FILTER (WHERE d.status='disabled') AS disabled,
+             count(*) FILTER (WHERE d.status='deleted') AS deleted,
+             count(*) FILTER (WHERE d.status='active' AND d.content_version=i.content_version) AS indexed,
+             (SELECT count(*) FROM chunks WHERE collection_id=?) AS chunks
+        FROM documents d LEFT JOIN indexed_sources i ON i.id=d.id AND i.collection_id=d.collection_id
+        WHERE d.collection_id=?
+    `).get(collectionId, collectionId) as Record<string,number>;
+    const { active, disabled, deleted, chunks } = counts;
+    const indexed = collection.status === 'active' ? counts.indexed : 0;
+    const pending = collection.status === 'active' ? active - indexed : 0;
+    return { collection, documents: { active, disabled, deleted }, index: { indexed, pending, chunks } };
   }
 }
