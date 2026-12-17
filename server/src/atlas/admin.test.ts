@@ -575,6 +575,139 @@ describe("Atlas management HTTP bridge", () => {
     expect((await plain.call("atlas_read",{document_id:"mcp-doc"})).isError).toBe(true);
   },30000);
 
+  it("persists retrieval strategy, validates changes, applies immediately to HTTP/MCP and never rebuilds", async () => {
+    await setup(new DeterministicTestProvider());
+    await app.inject({
+      method: "POST",
+      url: "/atlas/documents/import",
+      headers,
+      payload: {
+        items: [{ origin: "paste", documentId: "retrieval-doc", title: "Retrieval", content: "蓝鲸计划 检索策略 恢复" }],
+      },
+    });
+    await host.idle();
+    const statusBefore = responseData<{
+      corpusVersion: number;
+      activeGeneration: { id: string } | null;
+      indexTarget: { descriptor: { fingerprint: string } } | null;
+      jobs: { queued: number; dispatched: number; succeeded: number; failed: number };
+    }>(await app.inject({ method: "GET", url: "/atlas/index", headers }));
+    const jobsBefore = responseData<Array<{ id: string }>>(
+      await app.inject({ method: "GET", url: "/atlas/index/jobs", headers }),
+    );
+    const mcp = await connectAtlasForTest(atlasDatabasePath(dir));
+    cleanup.unshift(() => mcp.close());
+
+    expect((await app.inject({ method: "GET", url: "/atlas/retrieval" })).statusCode).toBe(401);
+    const initial = responseData<{
+      policy: Record<string, unknown>;
+      defaults: Record<string, unknown>;
+      limits: Record<string, unknown>;
+    }>(await app.inject({ method: "GET", url: "/atlas/retrieval", headers }));
+    expect(initial.policy).toEqual({
+      mode: "hybrid",
+      lexicalWeight: 50,
+      vectorWeight: 50,
+      rrfK: 60,
+      candidateLimit: 40,
+      defaultLimit: 8,
+    });
+    expect(initial.defaults).toEqual(initial.policy);
+    expect(initial.limits).toMatchObject({ minWeight: 1, maxWeight: 99, maxCandidateLimit: 200, maxDefaultLimit: 20 });
+
+    const invalidBodies = [
+      { ...initial.policy, extra: true },
+      { ...initial.policy, mode: "semantic" },
+      { ...initial.policy, lexicalWeight: 0, vectorWeight: 100 },
+      { ...initial.policy, lexicalWeight: 30, vectorWeight: 60 },
+      { ...initial.policy, rrfK: 0 },
+      { ...initial.policy, candidateLimit: 5, defaultLimit: 8 },
+      { ...initial.policy, defaultLimit: 21 },
+    ];
+    for (const body of invalidBodies) {
+      const invalid = await app.inject({ method: "PUT", url: "/atlas/retrieval", headers, payload: body });
+      expect(invalid.statusCode).toBe(400);
+      expect((invalid.json() as { code: string }).code).toBe("INVALID_ARGUMENT");
+    }
+    expect(
+      responseData<{ policy: Record<string, unknown> }>(
+        await app.inject({ method: "GET", url: "/atlas/retrieval", headers }),
+      ).policy,
+    ).toEqual(initial.policy);
+
+    const policy = {
+      mode: "hybrid",
+      lexicalWeight: 30,
+      vectorWeight: 70,
+      rrfK: 5,
+      candidateLimit: 50,
+      defaultLimit: 10,
+    };
+    const saved = responseData<{ policy: Record<string, unknown> }>(
+      await app.inject({ method: "PUT", url: "/atlas/retrieval", headers, payload: policy }),
+    );
+    expect(saved.policy).toEqual(policy);
+
+    const search = responseData<{
+      results: Array<{ documentId: string }>;
+      meta: {
+        mode: string;
+        limit: number;
+        limitSource: string;
+        fusion: { rrfK: number; candidateLimit: number; weights: { lexical: number; vector: number } };
+        policy: Record<string, unknown>;
+      };
+    }>(await app.inject({ method: "POST", url: "/atlas/search", headers, payload: { query: "蓝鲸计划 检索" } }));
+    expect(search.results[0].documentId).toBe("retrieval-doc");
+    expect(search.meta).toMatchObject({
+      mode: "hybrid",
+      limit: 10,
+      limitSource: "setting",
+      fusion: { rrfK: 5, candidateLimit: 50, weights: { lexical: 30, vector: 70 } },
+      policy,
+    });
+    const mcpResult = await mcp.call("atlas_search", { query: "蓝鲸计划 检索" });
+    expect(mcpResult.isError).toBe(false);
+    expect(mcpResult.payload.meta).toMatchObject({
+      mode: "hybrid",
+      limit: 10,
+      limitSource: "setting",
+      fusion: { rrfK: 5, candidateLimit: 50, weights: { lexical: 30, vector: 70 } },
+      policy,
+    });
+    const explicitMcp = await mcp.call("atlas_search", { query: "蓝鲸计划 检索", limit: 1 });
+    expect(explicitMcp.payload.meta).toMatchObject({ limit: 1, limitSource: "caller" });
+
+    const statusAfter = responseData<{
+      corpusVersion: number;
+      activeGeneration: { id: string } | null;
+      indexTarget: { descriptor: { fingerprint: string } } | null;
+      jobs: { queued: number; dispatched: number; succeeded: number; failed: number };
+    }>(await app.inject({ method: "GET", url: "/atlas/index", headers }));
+    const jobsAfter = responseData<Array<{ id: string }>>(
+      await app.inject({ method: "GET", url: "/atlas/index/jobs", headers }),
+    );
+    expect(statusAfter).toEqual(statusBefore);
+    expect(jobsAfter.map((job) => job.id)).toEqual(jobsBefore.map((job) => job.id));
+
+    const reset = responseData<{ policy: Record<string, unknown> }>(
+      await app.inject({ method: "POST", url: "/atlas/retrieval/reset", headers }),
+    );
+    expect(reset.policy).toEqual(initial.policy);
+    const resetSearch = responseData<{
+      meta: { fusion: { rrfK: number; weights: { lexical: number; vector: number } }; policy: Record<string, unknown> };
+    }>(await app.inject({ method: "POST", url: "/atlas/search", headers, payload: { query: "蓝鲸计划" } }));
+    expect(resetSearch.meta.fusion).toMatchObject({ rrfK: 60, weights: { lexical: 50, vector: 50 } });
+
+    await app.inject({ method: "PUT", url: "/atlas/retrieval", headers, payload: policy });
+    await host.close();
+    const reopened = new AtlasHost(atlasDatabasePath(dir), () => {});
+    cleanup.unshift(() => reopened.close());
+    reopened.start(new DeterministicTestProvider());
+    host = reopened;
+    expect(await reopened.access((runtime) => runtime.manager.retrievalPolicy())).toEqual(policy);
+  }, 30000);
+
   it("surfaces sanitized native failure and retries through the existing manager", async () => {
     const provider = new FlakyProvider(new DeterministicTestProvider());
     await setup(provider);

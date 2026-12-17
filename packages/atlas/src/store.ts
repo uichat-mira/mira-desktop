@@ -14,8 +14,14 @@ import { normalizeText } from './chunker.ts';
 import type { Build } from './index-build.ts';
 import { publish } from './index-publish.ts';
 import { ftsTableName, vectorTableName } from './tables.ts';
+import {
+  DEFAULT_RETRIEVAL_POLICY,
+  validateRetrievalPolicy,
+  type RetrievalPolicy,
+} from './retrieval-policy.ts';
 
 const indexTargetSchema = compile(obj({descriptor:embeddingDescriptorSchema,chunkStrategy:str({minLength:1})}));
+const RETRIEVAL_POLICY_META_KEY = 'retrieval_policy';
 
 export type CollectionStatus = 'active' | 'disabled';
 export type DocumentOrigin = 'unknown' | 'upload' | 'paste' | 'create';
@@ -463,6 +469,36 @@ export class AtlasStore {
     const next = this.corpusVersion() + 1;
     this.database.setMeta('corpus_version', String(next));
     return next;
+  }
+
+  // Retrieval policy -----------------------------------------------------
+
+  /** Persisted global retrieval policy, or the initial equal-weight hybrid default. */
+  getRetrievalPolicy(): RetrievalPolicy {
+    const raw = this.database.getMeta(RETRIEVAL_POLICY_META_KEY);
+    if (raw === null) return { ...DEFAULT_RETRIEVAL_POLICY };
+    let parsed: unknown;
+    try {
+      parsed = JSON.parse(raw);
+    } catch {
+      throw new AtlasError('DATA_INTEGRITY', 'persisted retrieval policy is invalid');
+    }
+    try {
+      return validateRetrievalPolicy(parsed);
+    } catch {
+      throw new AtlasError('DATA_INTEGRITY', 'persisted retrieval policy is invalid');
+    }
+  }
+
+  setRetrievalPolicy(input: unknown): RetrievalPolicy {
+    const policy = validateRetrievalPolicy(input);
+    this.database.setMeta(RETRIEVAL_POLICY_META_KEY, JSON.stringify(policy));
+    return policy;
+  }
+
+  resetRetrievalPolicy(): RetrievalPolicy {
+    this.database.db.prepare('DELETE FROM meta WHERE key = ?').run(RETRIEVAL_POLICY_META_KEY);
+    return { ...DEFAULT_RETRIEVAL_POLICY };
   }
 
   // Collections -----------------------------------------------------------
@@ -1042,7 +1078,7 @@ export class AtlasStore {
          JOIN collections c ON c.id = d.collection_id
          WHERE tokens MATCH ? AND ch.collection_id IN (${placeholders})
            AND d.status = 'active' AND c.status = 'active' AND d.content_version = ch.document_version
-         ORDER BY rank LIMIT ?`,
+         ORDER BY rank, ${table}.chunk_id LIMIT ?`,
       )
       .all(expression, ...collectionIds, limit) as Array<{ chunk_id: string; rank: number }>;
     return rows.map((row) => ({ chunkId: row.chunk_id, score: Number(row.rank) }));

@@ -63,7 +63,7 @@ corepack pnpm --filter @ui-chat-mira/atlas mcp -- --db /path/to/atlas.sqlite
 
 | 表 | 作用 |
 |---|---|
-| `meta` | `database_id`、`corpus_version`、`active_generation` 等数据库级指针 |
+| `meta` | `database_id`、`corpus_version`、`active_generation`、`retrieval_policy` 等数据库级指针 |
 | `schema_migrations` | 已应用的版本化迁移 |
 | `collections` | 集合元数据、标签、`active/disabled` 状态 |
 | `documents` | 当前原始 UTF-8 内容、规范化文本、来源、媒体类型、内容版本、`active/disabled/deleted` 状态 |
@@ -145,10 +145,21 @@ atlas.close();
 ```
 
 - `AtlasManager` 是唯一管理写入面：collection/document 变更、游标分页轻量摘要列表（默认 50、上限 200、稳定 `(updatedAt DESC, id DESC)` 排序、键集游标绑定筛选）、任务 request/run/retry/inspect、状态统计。
-- `AtlasReader` 是只读消费面：`listCollections`、`search`、`read`、`stats`。它使用同一数据库和活动索引代，不修改原始资产；查询向量缓存可产生内部写入。list/read 不要求 Embedding 模型，只有 search 要求模型。
-- 检索为 ATLAS-01 已验证基线：FTS5 + sqlite-vec 共享索引、collection prefilter、RRF（k=60）；`rerank` 明确为 `not_configured`，生成调用为 0。
-- 检索结果包含原始字符区间；阅读时再次校验区间与原始内容完全一致，否则 `DATA_INTEGRITY`。`read` 支持 `startOffset` 和 `nextOffset`，用于按字符预算续读长文档。非零 startOffset 必须提供 documentVersion，在同一读取事务内校验当前版本。
+- `AtlasReader` 是只读消费面：`listCollections`、`search`、`read`、`stats`。它使用同一数据库和活动索引代，不修改原始资产；查询向量缓存可产生内部写入。list/read 不要求 Embedding 模型；search 是否需要模型由当前检索模式决定。
+- 检索策略全局持久化在共享数据库的 `meta.retrieval_policy`，管理 HTTP 搜索与独立 MCP 读取同一份配置，修改立即跨进程生效，不重建索引、不改模型指纹或语料版本。支持 `hybrid`、`lexical`（纯全文）和 `vector`（纯向量）；混合模式对两路候选做加权 RRF，默认等权 50/50、`k=60`、每路候选 40、默认返回 8。纯全文不请求查询向量且不需要模型；纯向量跳过全文召回。缺少必要依赖（模型授权或活动索引）时明确失败，不静默切换模式。
+- 检索结果包含原始字符区间；阅读时再次校验区间与原始内容完全一致，否则 `DATA_INTEGRITY`。`read` 支持 `startOffset` 和 `nextOffset`，用于按字符预算续读长文档。非零 startOffset 必须提供 documentVersion，在同一读取事务内校验当前版本。详见 [DSK-049 检索策略](../../docs/atlas/DSK-049-retrieval-policy.md)。
+- 检索 `meta` 保留生效参数：`mode`、`limit`/`limitSource`、`fusion.{rrfK,candidateLimit,weights}`、完整 `policy`、`index`、embedding/timing 统计。`rerank` 明确为 `not_configured`，生成调用为 0。
 - MCP 服务只包装 `AtlasReader`，不暴露 `AtlasManager`，因此无法通过协议创建、修改或删除知识。
+
+### 检索策略与优先级
+
+策略字段严格校验：`mode` 为 `hybrid|lexical|vector`；`lexicalWeight`/`vectorWeight` 为 1–99 的整数且合计 100（纯模式保留混合权重，切换回混合时恢复；生效权重固定为 100/0 或 0/100）；`rrfK` 1–1000；`candidateLimit` 1–200 且不小于 `defaultLimit`；`defaultLimit` 1–20。未知字段、非整数、越界和不一致权重返回 `INVALID_ARGUMENT`；持久化值被篡改时返回 `DATA_INTEGRITY`，不静默回退默认值。恢复默认返回等权混合、`k=60`、候选 40、默认返回 8。
+
+- 优先级：调用方显式 `limit` 覆盖策略 `defaultLimit`；省略时使用策略默认。出厂配置沿用 `max(40, 5 × limit)`，自定义配置每路取 `max(policy.candidateLimit, effective limit)`，上限 200。管理搜索与 MCP 均遵循同一规则，MCP `limit` 省略时使用当前持久化默认值。
+- 集合规则：本项只有全局策略，不支持按集合覆盖；任何单集合或多集合范围使用同一份策略。跨集合候选在同一个全局 RRF 中排序，分数相同时按 `chunkId` 升序确定次序。
+- 模式依赖：`lexical` 只需要活动索引代，不请求查询向量、不要求模型，跳过向量召回；`vector` 要求已授权 provider 与匹配指纹的活动代，跳过全文查询；`hybrid` 要求 provider 与匹配指纹，同时查两路；某一路无命中时另一路结果照常返回但 `mode` 不变。缺少 provider 或索引就绪失败时返回原有错误码（`EMBEDDING_NOT_CONFIGURED`、`INDEX_FINGERPRINT_MISMATCH`、`INDEX_NOT_READY` 等），不切换到纯全文或其它模式。
+- MCP 准入：纯全文可在没有 provider / 外发授权配置时执行；`vector`/`hybrid` 仍返回原 provider 准入错误，不绕过授权检查。
+- 重建边界：更新/恢复策略只写 `meta.retrieval_policy`，不修改索引目标、活动代、语料版本或任务队列，也不触发重建。
 
 ## 6. 独立 MCP 服务（ATLAS-03）
 
@@ -164,8 +175,8 @@ node packages/atlas/src/mcp-bin.ts --db /path/to/atlas.sqlite
 - 没有隐式数据库默认路径；启动前必须能解析出唯一数据库。
 - stdout 只写 MCP JSON-RPC；启动、就绪和错误诊断只写 stderr。
 - 管理进程与 MCP 进程使用同一个 SQLite 文件和活动索引代；MCP 不启动索引 scheduler。
-- `atlas_list` / `atlas_read` 不要求模型。没有 provider 时服务仍启动，`atlas_search` 返回 `EMBEDDING_NOT_CONFIGURED`。
-- provider 配置存在但无效（缺凭证、缺外发授权、非法 URL）时同样只降级 search；错误在 search 调用时明确返回，不替换模型、不静默回退。
+- `atlas_list` / `atlas_read` 不要求模型。没有 provider 时服务仍启动：纯全文策略下 `atlas_search` 可执行；`hybrid`/`vector` 返回 `EMBEDDING_NOT_CONFIGURED`。
+- provider 配置存在但无效（缺凭证、缺外发授权、非法 URL）时同样只降级 search；纯全文模式不依赖该配置，可继续执行；`hybrid`/`vector` 在调用时明确返回原始配置错误，不替换模型、不静默切换模式。
 - 凭证只从进程环境或调用方注入，不写日志、数据库或工具返回。云端文本外发仍要求 `ATLAS_ALLOW_CLOUD_TEXT_EGRESS=1`。
 
 ### 工具契约 `atlas-mcp/v1`
@@ -173,7 +184,7 @@ node packages/atlas/src/mcp-bin.ts --db /path/to/atlas.sqlite
 | 工具 | 参数 | 返回 |
 |---|---|---|
 | `atlas_list` | 无（closed object） | active 集合、描述、标签、状态、`documentCount` |
-| `atlas_search` | `query`、可选 `scope`、可选 `limit` | 全局/多集合/单集合融合结果、来源、版本、区间、排序与耗时 |
+| `atlas_search` | `query`、可选 `scope`、可选 `limit`（默认取共享检索策略的 `defaultLimit`） | 全局/多集合/单集合统一融合结果、来源、版本、区间、生效参数、排序与耗时 |
 | `atlas_read` | `document_id`、可选 `document_version`/`chunk_id`/`start_offset`/`max_chars` | 原始内容或当前版本分片、字符区间、截断与续读位置 |
 
 `scope`：
@@ -198,8 +209,9 @@ node packages/atlas/src/mcp-bin.ts --db /path/to/atlas.sqlite
 
 排序与状态（`meta`）：
 
-- `mode: "hybrid"`，`fusion: { method: "rrf", rrfK: 60, candidateLimit }`；跨集合统一融合排序。
-- 查询文本只生成一次查询向量；同一 fingerprint 下按内容哈希复用，`meta.embedding` 报告实际 `providerRequests`、`textsSent`、`cacheHits`。
+- `mode` 为当前生效模式；`policy` 是完整持久化策略；`limitSource` 标明 `caller` 或 `setting`。
+- `fusion: { method: "rrf", rrfK, candidateLimit, weights: { lexical, vector } }` 报告实际生效的加权 RRF 参数；跨集合统一融合排序。默认等权 50/50、`k=60` 与旧版等权 RRF 排序一致。
+- 查询文本只在 `hybrid`/`vector` 模式生成一次查询向量；同一 fingerprint 下按内容哈希复用，`meta.embedding` 报告 `required`、provider 信息和实际 `providerRequests`、`textsSent`、`cacheHits`。纯全文模式 `required: false` 且请求数为 0，provider 可为 `null`。
 - `meta.index.stale` 表示当前活动代与原始资产版本不一致；失效/旧版本分片在 FTS/向量候选阶段已被过滤，不会返回或挤占 top-k。
 - `meta.rerank` 当前固定为 `{ configured: false, status: "not_configured" }`；没有可验证 rerank provider 时不冒充重排。
 - `meta.generation.calls` 固定为 0；`meta.timings` 报告 embedding、lexical、vector、total 毫秒。
@@ -309,6 +321,8 @@ pnpm --filter @ui-chat-mira/atlas typecheck -> exit 0
 pnpm --filter @ui-chat-mira/atlas test -> 49 tests / 49 pass
 pnpm --filter @ui-chat-mira/atlas smoke -> FTS5/sqlite-vec reopen / integrity ok
 ```
+
+DSK-049 检索策略变更新增测试后，本地 Atlas 范围验证为 typecheck 通过、73 tests / 73 pass 与 smoke 通过；基准脚本与限制见 `docs/atlas/DSK-049-retrieval-policy.md`。
 
 其中 6 项为真实 stdio 子进程 + 官方 MCP 客户端 + 真实 SQLite 索引的 MCP 协议/边界测试；确定性哈希向量只证明协议与行为，不代表真实语义质量。Worker 初始候选在 Linux Node v26.13.1 与 v24.22.3 报告 48/48；维护者在 Mac Node v26.13.1 原始候选独立复验 48/48，整改后 49/49。完整证据见 `docs/atlas/ATLAS-03-mcp-service.md`。
 

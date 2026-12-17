@@ -180,9 +180,26 @@ Identity and duplicate strategy is explicit:
 
 `POST /atlas/search` `{ query, scope?, limit? }` delegates to `AtlasReader`:
 scope is `{ "type": "global" }` or `{ "type": "collections", "ids": [...] }`.
-It returns the Reader's real `results` and `meta` (resolved scope, index
-fingerprint/generation, stale flag, RRF ranks, timings, embedding receipt).
-Unavailable scope is rejected, never widened.
+Management search and independent MCP share the persisted retrieval policy
+(`GET/PUT /atlas/retrieval`, `POST /atlas/retrieval/reset`): modes `hybrid`,
+`lexical`, `vector`, weighted RRF, `rrfK`, per-path `candidateLimit` and
+default `defaultLimit`. An explicit caller `limit` overrides the configured
+default. The factory preset uses `max(40, 5 × limit)`. Custom policies use
+`max(candidateLimit, effective limit)` candidates per path
+up to 200. Collections never override the global policy; multi-collection
+candidates share one deterministic global ranking (score descending, then
+`chunkId` ascending). Updating or resetting the policy takes effect immediately
+across processes and never rebuilds the index or changes the model fingerprint.
+
+`AtlasReader` returns the real `results` and `meta` (`mode`, `limit`/
+`limitSource`, `fusion` with `rrfK`, `candidateLimit`, effective `weights`,
+full `policy`, resolved scope, index fingerprint/generation, stale flag,
+embedding/timing receipt). Pure lexical mode requires no provider and reports
+`embedding.required: false` with zero query-vector calls; pure vector skips
+full-text recall. Missing provider/index dependencies fail explicitly with
+`EMBEDDING_NOT_CONFIGURED`, `INDEX_FINGERPRINT_MISMATCH` or `INDEX_NOT_READY`
+instead of switching mode. Unavailable scope is rejected, never widened. See
+[DSK-049 retrieval policy](DSK-049-retrieval-policy.md).
 
 `POST /atlas/read` `{ documentId, chunkId?, documentVersion?, startOffset?,
 maxChars? }` also delegates unchanged to `AtlasReader`: `chunkId` and
@@ -191,6 +208,22 @@ maxChars? }` also delegates unchanged to `AtlasReader`: `chunkId` and
 deleted documents are not readable through the Reader even though management
 detail can read a disabled source. Chunks from an old content version are
 fenced by the Reader.
+
+## Retrieval policy
+
+Routes require the same fresh local login as other management routes.
+
+- `GET /atlas/retrieval` → `{ policy, defaults, limits }`; absent persisted
+  configuration returns equal-weight hybrid (`lexicalWeight: 50`,
+  `vectorWeight: 50`, `rrfK: 60`, `candidateLimit: 40`, `defaultLimit: 8`).
+- `PUT /atlas/retrieval` accepts the complete closed policy object. Weights are
+  integers `1..99` summing to 100; `rrfK` is `1..1000`; `candidateLimit` is
+  `1..200` and must be `>= defaultLimit`; `defaultLimit` is `1..20`. Invalid
+  input returns `INVALID_ARGUMENT` without changing stored state.
+- `POST /atlas/retrieval/reset` restores the default policy.
+- Tampered persisted policy fails closed with `DATA_INTEGRITY`. Changes only
+  update `meta.retrieval_policy`; they never modify index target, active
+  generation, corpus version or job queue.
 
 ## Index status and explicit actions
 

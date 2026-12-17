@@ -3,6 +3,7 @@ import { act, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { ApiError } from "@/shared/lib/request";
+import type { AtlasRetrievalView } from "@/shared/api/atlas";
 
 const api = vi.hoisted(() => ({
   searchAtlas: vi.fn(),
@@ -115,6 +116,7 @@ const searchResponse = {
     mode: "hybrid" as const,
     resolvedScope: { type: "global" as const, collectionIds: ["atlas-uncategorized"] },
     limit: 8,
+    limitSource: "setting" as const,
     index: {
       generationId: "gen-1",
       fingerprint: "fp-1",
@@ -123,10 +125,24 @@ const searchResponse = {
       chunkStrategy: "sentence-window-v1",
       stale: false,
     },
-    fusion: { method: "rrf" as const, rrfK: 60, candidateLimit: 40 },
+    fusion: {
+      method: "rrf" as const,
+      rrfK: 60,
+      candidateLimit: 40,
+      weights: { lexical: 50, vector: 50 },
+    },
+    policy: {
+      mode: "hybrid" as const,
+      lexicalWeight: 50,
+      vectorWeight: 50,
+      rrfK: 60,
+      candidateLimit: 40,
+      defaultLimit: 8,
+    },
     rerank: { configured: false as const, status: "not_configured" as const },
     generation: { calls: 0 as const },
     embedding: {
+      required: true,
       providerId: "cloudflare",
       model: "@cf/baai/bge-m3",
       dimensions: 1024,
@@ -139,12 +155,39 @@ const searchResponse = {
   },
 };
 
-function renderPage(model = configuredModel) {
+const retrievalView: AtlasRetrievalView = {
+  policy: {
+    mode: "hybrid" as const,
+    lexicalWeight: 50,
+    vectorWeight: 50,
+    rrfK: 60,
+    candidateLimit: 40,
+    defaultLimit: 8,
+  },
+  defaults: {
+    mode: "hybrid" as const,
+    lexicalWeight: 50,
+    vectorWeight: 50,
+    rrfK: 60,
+    candidateLimit: 40,
+    defaultLimit: 8,
+  },
+  limits: {
+    minWeight: 1,
+    maxWeight: 99,
+    maxRrfK: 1000,
+    maxCandidateLimit: 200,
+    maxDefaultLimit: 20,
+  },
+};
+
+function renderPage(model = configuredModel, retrieval: AtlasRetrievalView = retrievalView) {
   render(
     <SearchPage
       collections={collections}
       indexStatus={indexStatus}
       model={model}
+      retrieval={retrieval}
       onOpenSettings={vi.fn()}
       onClose={vi.fn()}
     />,
@@ -174,6 +217,74 @@ describe("Atlas SearchPage", () => {
     expect(api.searchAtlas).not.toHaveBeenCalled();
   });
 
+  it("allows pure lexical search without a model and omits the caller limit when no value is selected", async () => {
+    const user = userEvent.setup();
+    const lexicalResponse = {
+      ...searchResponse,
+      meta: {
+        ...searchResponse.meta,
+        mode: "lexical" as const,
+        limit: 5,
+        limitSource: "setting" as const,
+        fusion: {
+          method: "rrf" as const,
+          rrfK: 60,
+          candidateLimit: 40,
+          weights: { lexical: 100, vector: 0 },
+        },
+        policy: {
+          ...searchResponse.meta.policy,
+          mode: "lexical" as const,
+          defaultLimit: 5,
+        },
+        embedding: {
+          ...searchResponse.meta.embedding,
+          required: false,
+          providerId: null,
+          model: null,
+          dimensions: null,
+          fingerprint: null,
+          providerRequests: 0,
+          textsSent: 0,
+          cacheHits: 0,
+        },
+      },
+    };
+    api.searchAtlas.mockResolvedValue(lexicalResponse);
+    renderPage(unconfiguredModel, {
+      ...retrievalView,
+      policy: { ...retrievalView.policy, mode: "lexical" as const, defaultLimit: 5 },
+    });
+
+    expect(screen.queryByText("atlas.search.noModelTitle")).not.toBeInTheDocument();
+    await submitQuery(user, "recover");
+    expect(await screen.findByText("Recovery Notes")).toBeInTheDocument();
+    expect(api.searchAtlas).toHaveBeenCalledWith(
+      { query: "recover", scope: { type: "global" } },
+      { signal: expect.any(AbortSignal) },
+    );
+  });
+
+  it("shows a persisted default limit when the retrieval policy is still unavailable", async () => {
+    const user = userEvent.setup();
+    api.searchAtlas.mockResolvedValue(searchResponse);
+    render(
+      <SearchPage
+        collections={collections}
+        indexStatus={indexStatus}
+        model={configuredModel}
+        retrieval={null}
+        onOpenSettings={vi.fn()}
+        onClose={vi.fn()}
+      />,
+    );
+    await submitQuery(user, "recover");
+    expect(api.searchAtlas).toHaveBeenCalledWith(
+      { query: "recover", scope: { type: "global" } },
+      { signal: expect.any(AbortSignal) },
+    );
+  });
+
   it("refuses an empty explicit collection scope instead of widening it", async () => {
     const user = userEvent.setup();
     renderPage();
@@ -196,7 +307,7 @@ describe("Atlas SearchPage", () => {
     await submitQuery(user, "recover");
     expect(await screen.findByText("Recovery Notes")).toBeInTheDocument();
     expect(api.searchAtlas).toHaveBeenCalledWith(
-      { query: "recover", scope: { type: "global" }, limit: 8 },
+      { query: "recover", scope: { type: "global" } },
       { signal: expect.any(AbortSignal) },
     );
 
@@ -267,7 +378,9 @@ describe("Atlas SearchPage", () => {
     expect(screen.getAllByText("2").length).toBeGreaterThan(0);
 
     await user.click(screen.getByRole("button", { name: "atlas.search.searchDetails" }));
+    expect(screen.getByText("atlas.search.modes.hybrid")).toBeInTheDocument();
     expect(screen.getByText(/RRF · k=60/)).toBeInTheDocument();
+    expect(screen.getByText(/weights 50\/50/)).toBeInTheDocument();
     expect(screen.getByText("atlas.search.details.rerankNotConfigured")).toBeInTheDocument();
     expect(
       screen.getByText(

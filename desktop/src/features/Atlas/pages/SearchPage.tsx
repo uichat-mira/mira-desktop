@@ -16,6 +16,7 @@ import {
   type AtlasIndexStatus,
   type AtlasModelView,
   type AtlasReadResponse,
+  type AtlasRetrievalView,
   type AtlasSearchResponse,
   type AtlasSearchResult,
   type AtlasSearchScope,
@@ -40,18 +41,21 @@ export default function SearchPage({
   collections,
   indexStatus,
   model,
+  retrieval,
   onOpenSettings,
   onClose,
 }: {
   collections: AtlasCollection[];
   indexStatus: AtlasIndexStatus | null;
   model: AtlasModelView | null;
+  retrieval: AtlasRetrievalView | null;
   onOpenSettings: () => void;
   onClose: () => void;
 }) {
   const { t } = useTranslation();
   const [query, setQuery] = useState("");
-  const [limit, setLimit] = useState("8");
+  const [limit, setLimit] = useState("");
+  const limitTouched = useRef(false);
   const [scopeMode, setScopeMode] = useState<ScopeMode>("global");
   const [selectedIds, setSelectedIds] = useState<string[]>([]);
   const [response, setResponse] = useState<AtlasSearchResponse | null>(null);
@@ -85,7 +89,9 @@ export default function SearchPage({
   );
   const modelActive = modelIsActive(model);
   const indexCompatible = indexMatchesModel(indexStatus, model);
-  const preflight = !modelActive
+  const retrievalMode = retrieval?.policy.mode ?? "hybrid";
+  const needsModel = retrievalMode !== "lexical";
+  const preflight = needsModel && !modelActive
     ? t("atlas.search.preflight.noModel")
     : scopeMode === "collections" && selectedIds.length === 0
       ? t("atlas.search.preflight.noScope")
@@ -93,6 +99,12 @@ export default function SearchPage({
         ? t("atlas.search.preflight.invalidScope")
         : "";
   const canSearch = query.trim().length > 0 && !preflight;
+
+  useEffect(() => {
+    const defaultLimit = retrieval?.policy.defaultLimit;
+    if (defaultLimit === undefined || limitTouched.current) return;
+    setLimit(String(defaultLimit));
+  }, [retrieval?.policy.defaultLimit]);
 
   const abortActive = useCallback(() => {
     requestSeq.current += 1;
@@ -119,7 +131,13 @@ export default function SearchPage({
     setQueryChanged(editedQuery && hasSearched);
   };
 
-  const sourceRevision = JSON.stringify([indexStatus?.corpusVersion, indexStatus?.activeGeneration?.id, model?.providerFingerprint, modelActive]);
+  const sourceRevision = JSON.stringify([
+    indexStatus?.corpusVersion,
+    indexStatus?.activeGeneration?.id,
+    model?.providerFingerprint,
+    modelActive,
+    retrieval?.policy,
+  ]);
   const previousRevision = useRef(sourceRevision);
   useEffect(() => {
     if (previousRevision.current === sourceRevision) return;
@@ -181,7 +199,7 @@ export default function SearchPage({
         {
           query: trimmed,
           scope,
-          limit: Number(limit),
+          ...(limitTouched.current && limit ? { limit: Number(limit) } : {}),
         },
         { signal: controller.signal },
       );
@@ -321,7 +339,7 @@ export default function SearchPage({
         onClose={onClose}
       >
         <div className="space-y-4">
-        {!modelActive ? (
+        {needsModel && !modelActive ? (
           <Alert
             variant="warning"
             title={t("atlas.search.noModelTitle")}
@@ -334,12 +352,12 @@ export default function SearchPage({
             {t("atlas.search.noModelDescription")}
           </Alert>
         ) : null}
-        {modelActive && !indexStatus?.activeGeneration ? (
+        {!indexStatus?.activeGeneration ? (
           <Alert variant="warning" title={t("atlas.search.indexNotReadyTitle")}>
             {t("atlas.search.indexNotReadyDescription")}
           </Alert>
         ) : null}
-        {modelActive && indexStatus?.activeGeneration && !indexCompatible ? (
+        {needsModel && modelActive && indexStatus?.activeGeneration && !indexCompatible ? (
           <Alert variant="danger" title={t("atlas.search.fingerprintMismatchTitle")}>
             {t("atlas.search.fingerprintMismatchDescription")}
           </Alert>
@@ -367,6 +385,7 @@ export default function SearchPage({
                 label={t("atlas.search.limit")}
                 value={limit}
                 onChange={(value) => {
+                  limitTouched.current = true;
                   setLimit(value);
                   if (response || error || loading) resetToNotExecuted(false);
                 }}
@@ -623,11 +642,27 @@ export default function SearchPage({
                   </dd>
                 </div>
                 <div className="flex justify-between gap-3">
+                  <dt>{t("atlas.search.details.mode")}</dt>
+                  <dd className="text-right">{t(`atlas.search.modes.${response.meta.mode}`)}</dd>
+                </div>
+                <div className="flex justify-between gap-3">
                   <dt>{t("atlas.search.details.fusion")}</dt>
                   <dd className="text-right">
                     {response.meta.fusion.method.toUpperCase()} · k=
-                    {response.meta.fusion.rrfK} · candidates=
+                    {response.meta.fusion.rrfK} · weights{" "}
+                    {response.meta.fusion.weights.lexical}/{response.meta.fusion.weights.vector} · candidates=
                     {response.meta.fusion.candidateLimit}
+                  </dd>
+                </div>
+                <div className="flex justify-between gap-3">
+                  <dt>{t("atlas.search.details.limitSource")}</dt>
+                  <dd className="text-right">
+                    {t(
+                      response.meta.limitSource === "caller"
+                        ? "atlas.search.details.limitCaller"
+                        : "atlas.search.details.limitSetting",
+                      { limit: response.meta.limit },
+                    )}
                   </dd>
                 </div>
                 <div className="flex justify-between gap-3">

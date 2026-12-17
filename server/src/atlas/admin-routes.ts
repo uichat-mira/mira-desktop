@@ -106,6 +106,12 @@ export async function registerAtlasAdminRoutes(app: FastifyInstance, admin: Atla
   app.post<{ Body: unknown }>("/atlas/search", options, (request) => safe(() => admin.search(request.body)));
   app.post<{ Body: unknown }>("/atlas/read", options, (request) => safe(() => admin.read(request.body)));
 
+  app.get("/atlas/retrieval", options, () => safe(() => admin.getRetrievalPolicy()));
+  app.put<{ Body: unknown }>("/atlas/retrieval", { ...options, bodyLimit: 16384 }, (request) =>
+    safe(() => admin.saveRetrievalPolicy(request.body)),
+  );
+  app.post("/atlas/retrieval/reset", options, () => safe(() => admin.resetRetrievalPolicy()));
+
   app.get("/atlas/index", options, () => safe(() => admin.indexStatus()));
   app.get("/atlas/index/jobs", options, (request) =>
     safe(() => admin.jobs(queryText(request.query, "status"))),

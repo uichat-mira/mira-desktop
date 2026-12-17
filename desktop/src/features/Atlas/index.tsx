@@ -8,10 +8,12 @@ import { Button } from "@/shared/ui/Button";
 import {
   getAtlasIndexStatus,
   getAtlasModel,
+  getAtlasRetrieval,
   listAtlasCollections,
   type AtlasCollection,
   type AtlasIndexStatus,
   type AtlasModelView,
+  type AtlasRetrievalView,
 } from "@/shared/api/atlas";
 import { AtlasConfirmDialog } from "./components/AtlasConfirmDialog";
 import LibraryPage from "./pages/LibraryPage";
@@ -77,22 +79,25 @@ export default function AtlasWorkbench() {
   const [collections, setCollections] = useState<AtlasCollection[]>([]);
   const [indexStatus, setIndexStatus] = useState<AtlasIndexStatus | null>(null);
   const [model, setModel] = useState<AtlasModelView | null>(null);
+  const [retrieval, setRetrieval] = useState<AtlasRetrievalView | null>(null);
   const [overviewLoading, setOverviewLoading] = useState(true);
   const [overviewError, setOverviewError] = useState("");
   const [libraryDirty, setLibraryDirty] = useState(false);
   const overviewSequence = useRef(0);
   const refreshOverview = useCallback(async () => {
     const sequence = ++overviewSequence.current;
-    const [collectionResult, indexResult, modelResult] = await Promise.allSettled([
+    const [collectionResult, indexResult, modelResult, retrievalResult] = await Promise.allSettled([
       listAtlasCollections(),
       getAtlasIndexStatus(),
       getAtlasModel(),
+      getAtlasRetrieval(),
     ]);
     if (sequence !== overviewSequence.current) return;
     if (collectionResult.status === "fulfilled") setCollections(collectionResult.value);
     setIndexStatus(indexResult.status === "fulfilled" ? indexResult.value : null);
     setModel(modelResult.status === "fulfilled" ? modelResult.value : null);
-    const firstFailure = [collectionResult, indexResult, modelResult].find(
+    setRetrieval(retrievalResult.status === "fulfilled" ? retrievalResult.value : null);
+    const firstFailure = [collectionResult, indexResult, modelResult, retrievalResult].find(
       (result) => result.status === "rejected",
     );
     if (firstFailure?.status === "rejected") {
@@ -184,6 +189,7 @@ export default function AtlasWorkbench() {
               collections={collections}
               indexStatus={indexStatus}
               model={model}
+              retrieval={retrieval}
               onClose={closeOverlay}
               onOpenSettings={() => setOverlay("settings")}
             />

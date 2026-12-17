@@ -1,10 +1,13 @@
 import { randomUUID } from "node:crypto";
 import {
   AtlasError,
+  DEFAULT_RETRIEVAL_POLICY,
   DOCUMENT_LIMITS,
   DOCUMENT_PAGE_LIMITS,
+  RETRIEVAL_LIMITS,
   UNCATEGORIZED_COLLECTION,
   type CollectionRecord,
+  type RetrievalPolicy,
   type DocumentMutationOutcome,
   type DocumentRecord,
   type IndexJob,
@@ -300,6 +303,28 @@ export class AtlasAdminService {
 
   private collectionView(collection: CollectionRecord) {
     return { ...collection, isSystem: collection.id === UNCATEGORIZED_COLLECTION.id };
+  }
+
+  async getRetrievalPolicy() {
+    return this.host.access((runtime) => this.retrievalView(runtime.manager.retrievalPolicy()));
+  }
+
+  async saveRetrievalPolicy(body: unknown) {
+    return this.host.access((runtime) =>
+      this.retrievalView(runtime.manager.updateRetrievalPolicy(body)),
+    );
+  }
+
+  async resetRetrievalPolicy() {
+    return this.host.access((runtime) => this.retrievalView(runtime.manager.resetRetrievalPolicy()));
+  }
+
+  private retrievalView(policy: RetrievalPolicy) {
+    return {
+      policy,
+      defaults: { ...DEFAULT_RETRIEVAL_POLICY },
+      limits: { ...RETRIEVAL_LIMITS },
+    };
   }
 
   async listDocuments(query: {

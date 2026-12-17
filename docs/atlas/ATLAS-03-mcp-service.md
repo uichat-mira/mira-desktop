@@ -59,11 +59,11 @@ related:
 | `atlas_read` | `document_id`；`chunk_id` / `start_offset` / `max_chars` 可选 | 原文或当前版本分片、区间、截断、续读参数 |
 
 - `scope` 支持全局、单集合、多集合；显式不可用集合返回 `SCOPE_NOT_ACCESSIBLE`，不扩大范围。
-- search 默认 8 条、最多 20 条；每条片段最多 600 字符。
+- `limit` 1..20；省略时使用共享检索策略的 `defaultLimit`（初始默认 8 条；DSK-049 起可配置），每条片段最多 600 字符。
 - read 默认 4000 字符、最多 12000；`start_offset` 为原始文档绝对位置，不能和 `chunk_id` 同时使用。
 - 成功与失败都带 `contractVersion`、`tool`、`ok`；失败使用 `isError: true` 和 `{ code, message, details }`。
-- `meta.fusion.method = rrf`、`rrfK = 60`；`meta.rerank = { configured: false, status: "not_configured" }`；`meta.generation.calls = 0`。
-- `meta.embedding` 报告实际 provider 请求数、发送文本数和缓存命中；同一 fingerprint 的查询文本复用 `embedding_cache`。
+- 初始合同为 `meta.fusion.method = rrf`、`rrfK = 60`；[DSK-049](DSK-049-retrieval-policy.md) 起按共享持久化策略输出模式、加权 RRF/K/候选/返回参数；`meta.rerank = { configured: false, status: "not_configured" }`；`meta.generation.calls = 0`。
+- `meta.embedding` 报告 `required`、实际 provider 请求数、发送文本数和缓存命中；同一 fingerprint 的查询文本复用 `embedding_cache`。纯全文模式不需要 provider 且请求数为 0。
 
 ## 4. 检索与访问边界
 
@@ -71,7 +71,7 @@ related:
 - 结果返回前再次校验：chunk 存在、文档 `active`、集合 `active`、`document.content_version === chunk.document_version`、原文区间与 `documents.content` 完全一致。
 - 文档被编辑后，旧代中的旧 chunk 不会返回；旧 chunk id 读取得到 `NOT_FOUND`。重新索引后新版本可检索。
 - stale 代（活动代文档版本与原始资产不一致）中的旧版本分片在 FTS join / 向量候选子查询阶段按当前 `content_version` 过滤，不会占用 top-k 名额；本次新增 45 篇 stale + 1 篇 live 的回归测试验证 lexical/vector rank 都为 1。最终结果仍逐条校验。
-- 没有模型时 `atlas_list` / `atlas_read` 正常，`atlas_search` 返回 `EMBEDDING_NOT_CONFIGURED`。
+- 没有模型时 `atlas_list` / `atlas_read` 正常；`atlas_search` 在 `hybrid`/`vector` 下返回 `EMBEDDING_NOT_CONFIGURED`，纯全文模式下可执行（见 [DSK-049](DSK-049-retrieval-policy.md)）。
 - provider 配置无效（缺凭证/缺外发授权/非法 URL）时服务仍启动，但 search 返回原始配置错误；不替换 provider、不静默降级。
 - `ATLAS_ALLOW_CLOUD_TEXT_EGRESS` 未显式授权时不会发起外发请求；错误消息只保留配置名称，不包含 token 值。
 - 当前边界是显式本地数据库内的单用户只读访问；没有多用户 ACL，文档和协议都不虚构权限模型。
