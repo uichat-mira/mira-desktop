@@ -59,7 +59,7 @@ corepack pnpm --filter @ui-chat-mira/atlas mcp -- --db /path/to/atlas.sqlite
 
 ## 3. 数据库合同
 
-数据库使用 `node:sqlite`（WAL、`busy_timeout=5000`、`foreign_keys=ON`）并加载 `sqlite-vec`。`PRAGMA application_id` 固定为 `0x41544c53`（`ATLS`），`PRAGMA user_version` 是 schema 版本。当前 schema 版本为 `4`。
+数据库使用 `node:sqlite`（WAL、`busy_timeout=5000`、`foreign_keys=ON`）并加载 `sqlite-vec`。`PRAGMA application_id` 固定为 `0x41544c53`（`ATLS`），`PRAGMA user_version` 是 schema 版本。当前 schema 版本为 `5`。
 
 | 表 | 作用 |
 |---|---|
@@ -69,12 +69,15 @@ corepack pnpm --filter @ui-chat-mira/atlas mcp -- --db /path/to/atlas.sqlite
 | `documents` | 当前原始 UTF-8 内容、规范化文本、来源、媒体类型、内容版本、`active/disabled/deleted` 状态 |
 | `document_versions` | 每次内容变更的原始版本快照 |
 | `index_generations` | 完整索引代元数据：provider/model/维度/fingerprint/切片策略/文档版本映射 |
-| `chunks` | 某一代的派生分片与原始字符区间（generation 外键级联删除） |
+| `indexed_sources` | 各集合正在提供检索的文档版本与发布代号 |
+| `chunks` | 活动集合的派生片段、来源代号与原始字符区间 |
+| `index_fts_rows` | 按集合定位全文索引行 |
+| `index_builds`、`index_stage` | 在途请求的批次游标、累计用量和暂存片段 |
 | `embedding_cache` | 以 `(fingerprint, sha256(text))` 寻址的向量缓存 |
 | index_requests | 业务投递意图、attempt、native task ID、发布/拒绝回执 |
 | atlas_pi_* | Pi Durable 原生 SQLite storage，任务、checkpoint、终态及 admission 文档 |
 
-每个 generation 还拥有两张物理虚拟表：`fts_g_<hash>`（FTS5）与 `vec_g_<hash>`（sqlite-vec，共享布局 + collection partition key）。切换成功后旧代的虚拟表与 `chunks` 行被删除，因此同一数据库同一时刻只有一个可访问的完整代。
+一次发布更新 `active_generation`。同一模型空间内，集合复用 `index_storage` 指向的全局 FTS5 和按集合分区的 sqlite-vec 表。普通变更只替换受影响集合，显式重建或切换模型时整套替换。详见[集合索引与恢复](../../docs/atlas/DSK-048-collection-index.md)。
 
 ### 迁移与身份
 

@@ -3,11 +3,12 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import * as sqliteVec from 'sqlite-vec';
+import { ftsTableName } from './tables.ts';
 import { AtlasError } from './errors.ts';
 
 /** 'ATLS' identifies an Atlas database independently of its file name. */
 export const ATLAS_APPLICATION_ID = 0x41544c53;
-export const ATLAS_SCHEMA_VERSION = 4;
+export const ATLAS_SCHEMA_VERSION = 5;
 
 const MIGRATIONS: Array<{ version: number; apply: (db: DatabaseSync) => void }> = [
   {
@@ -193,7 +194,70 @@ const MIGRATIONS: Array<{ version: number; apply: (db: DatabaseSync) => void }> 
       `);
     },
   },
+  {
+    version: 5,
+    apply: (db) => {
+      // A v4 publication already has exactly one live FTS/vec pair. Adopt it
+      // in place, including the old collection of a subsequently moved source.
+      db.exec(`
+        ALTER TABLE index_requests ADD COLUMN rebuild INTEGER NOT NULL DEFAULT 0;
+        CREATE UNIQUE INDEX chunks_live_id ON chunks(id);
+        CREATE INDEX chunks_live_collection ON chunks(collection_id);
+        CREATE INDEX documents_index_scan ON documents(collection_id, id, content_version) WHERE status='active';
+        CREATE VIEW index_sources AS
+          SELECT d.id, d.collection_id, d.content_version
+          FROM documents d INDEXED BY documents_index_scan JOIN collections c ON c.id=d.collection_id
+          WHERE d.status='active' AND c.status='active';
+        CREATE TABLE indexed_sources (
+          id TEXT PRIMARY KEY, collection_id TEXT NOT NULL, content_version INTEGER NOT NULL,
+          generation_id TEXT NOT NULL REFERENCES index_generations(id)
+        );
+        CREATE INDEX indexed_sources_collection ON indexed_sources(collection_id);
+        CREATE INDEX indexed_sources_generation ON indexed_sources(generation_id);
+        INSERT INTO meta SELECT 'index_storage',value FROM meta WHERE key='active_generation';
+        INSERT INTO indexed_sources
+          SELECT v.key, coalesce(ch.collection_id,d.collection_id,''), v.value, g.id
+          FROM index_generations g, json_each(g.document_versions) v
+          LEFT JOIN documents d ON d.id=v.key
+          LEFT JOIN chunks ch ON ch.id=v.key || '#v' || v.value || '#c0'
+          WHERE g.id=(SELECT value FROM meta WHERE key='active_generation');
+        CREATE TABLE index_fts_rows (id INTEGER PRIMARY KEY, collection_id TEXT NOT NULL);
+        CREATE INDEX index_fts_collection ON index_fts_rows(collection_id);
+        CREATE TABLE index_builds (
+          request_id TEXT PRIMARY KEY REFERENCES index_requests(id) ON DELETE CASCADE,
+          progress TEXT NOT NULL
+        );
+        CREATE TABLE index_stage (
+          request_id TEXT NOT NULL REFERENCES index_builds(request_id) ON DELETE CASCADE,
+          id TEXT NOT NULL, document_id TEXT NOT NULL, collection_id TEXT NOT NULL,
+          document_version INTEGER NOT NULL, ordinal INTEGER NOT NULL, start_offset INTEGER NOT NULL,
+          end_offset INTEGER NOT NULL, text TEXT NOT NULL, token_text TEXT NOT NULL, text_hash TEXT NOT NULL,
+          PRIMARY KEY(request_id,id)
+        );
+        CREATE TRIGGER index_build_cleanup AFTER UPDATE OF status ON index_requests
+          WHEN NEW.status IN ('failed','succeeded')
+          BEGIN DELETE FROM index_builds WHERE request_id=NEW.id; END;
+      `);
+      const storage = db.prepare("SELECT value FROM meta WHERE key='index_storage'").get();
+      if (storage) {
+        db.exec(`INSERT INTO index_fts_rows SELECT rowid,collection_id FROM ${ftsTableName(String(storage.value))}`);
+      }
+    },
+  },
 ];
+
+// Concurrent cold opens may race on SQLite's lock upgrade for journal_mode.
+// SQLite can return SQLITE_BUSY immediately there despite busy_timeout.
+// Wait on the ordinary writer lock, then retry only the WAL transition.
+function enableWal(db: DatabaseSync) {
+  try {
+    db.exec('PRAGMA journal_mode = WAL');
+  } catch (error) {
+    if ((error as { errcode?: number }).errcode !== 5) throw error;
+    db.exec('BEGIN IMMEDIATE; COMMIT');
+    db.exec('PRAGMA journal_mode = WAL');
+  }
+}
 
 function readPragmaNumber(db: DatabaseSync, name: 'user_version' | 'application_id'): number {
   const row = db.prepare(`PRAGMA ${name}`).get() as Record<string, unknown> | undefined;
@@ -232,7 +296,7 @@ export class AtlasDatabase {
       sqliteVec.load(this.db);
       this.db.enableLoadExtension(false);
       this.db.exec('PRAGMA busy_timeout = 5000');
-      this.db.exec('PRAGMA journal_mode = WAL');
+      enableWal(this.db);
       this.db.exec('PRAGMA foreign_keys = ON');
       this.db.exec('PRAGMA synchronous = NORMAL');
       this.transaction(() => {

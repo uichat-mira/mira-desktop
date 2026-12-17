@@ -7,10 +7,10 @@ import { Harness, createRegistry, defineDocFamily, defineExtension, defineTask, 
 import { openNodeSqliteStorage } from '@earendil-works/pi-durable/storage/sqlite/node';
 import { compile, int, obj, str } from '@earendil-works/pi-schema';
 import { CHUNK_STRATEGY } from './config.ts';
-import { chunkText } from './chunker.ts';
+import { prepareIndex } from './index-build.ts';
 import { AtlasError, failureDetail, type AtlasErrorCode } from './errors.ts';
 import type { EmbeddingProvider } from './embeddings.ts';
-import type { AtlasStore, IndexJob, PreparedChunk } from './store.ts';
+import type { AtlasStore, IndexJob } from './store.ts';
 import type { JobRunResult, PublicationResult, NativeTaskView } from './manager.ts';
 
 const ctx = BACKGROUND_CONTEXT;
@@ -54,34 +54,10 @@ async function buildAndPublish(store:AtlasStore,provider:EmbeddingProvider,job:I
   const descriptor=provider.descriptor;
   if (job.fingerprint!==descriptor.fingerprint) throw new AtlasError('INDEX_FINGERPRINT_MISMATCH','native task provider mismatch');
   signal?.throwIfAborted();
-  const snapshot=store.read(()=>store.snapshotForIndex());
-  const prepared=snapshot.documents.map(document=>({document,spans:chunkText(document.content)}));
-  const texts=prepared.flatMap(entry=>entry.spans.map(span=>span.text));
-  const before=provider.stats;
-  const start=performance.now();
-  let vectors:Float32Array[];
-  try { vectors=await provider.embed(texts,signal); }
-  catch(error) {
-    signal?.throwIfAborted();
-    throw error instanceof AtlasError ? error : new AtlasError('EMBEDDING_FAILED',failureDetail(error).message);
-  }
+  const build = await prepareIndex(store, provider, job, id, signal);
   signal?.throwIfAborted();
-  const embeddingMs=performance.now()-start;
-  const after=provider.stats;
-  if (vectors.length!==texts.length) throw new AtlasError('EMBEDDING_FAILED','embedding provider returned the wrong number of vectors');
-  let offset=0;
-  const chunks:PreparedChunk[]=[];
-  for(const {document,spans} of prepared) for(const span of spans) {
-    const vector=vectors[offset++];
-    if(vector.length!==descriptor.dimensions) throw new AtlasError('EMBEDDING_FAILED','embedding vector dimensions do not match the provider');
-    chunks.push({documentId:document.id,collectionId:document.collectionId,documentVersion:document.version,
-      ordinal:span.ordinal,startOffset:span.start,endOffset:span.end,text:span.text,vector});
-  }
-  const embedding={texts:texts.length,chunks:chunks.length,providerRequests:after.providerRequests-before.providerRequests,
-    textsSent:after.textsSent-before.textsSent,cacheHits:after.cacheHits-before.cacheHits,embeddingMs};
-  signal?.throwIfAborted();
-  const generation=store.commitGeneration({jobId:job.id,attempt:job.attempt,nativeTaskId:id,
-    descriptor,chunkStrategy:CHUNK_STRATEGY.id,snapshot,chunks,embedding});
+  const generation = store.commitGeneration(build, descriptor, CHUNK_STRATEGY.id);
+  const embedding = build.receipt;
   return {job:store.getJob(job.id)!,generation,embedding};
 }
 

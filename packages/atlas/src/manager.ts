@@ -453,7 +453,7 @@ export class AtlasManager {
     const provider = this.requireProvider();
     return this.store.write(() => {
       this.store.setIndexTarget(provider.descriptor, CHUNK_STRATEGY.id);
-      return this.store.enqueueJob(provider.descriptor, CHUNK_STRATEGY.id);
+      return this.store.enqueueJob(provider.descriptor, CHUNK_STRATEGY.id, true);
     });
   }
 

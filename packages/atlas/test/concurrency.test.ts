@@ -164,10 +164,10 @@ test('native cancellation aborts embedding and keeps the last valid generation',
 
 test('real subprocess exits at each native delivery/publication crash boundary and resumes exactly once',async()=>{
   const child=path.resolve(import.meta.dirname,'support/native-crash.ts');
-  for(const mode of ['dispatch','admission','embedding','publication']){
+  for(const mode of ['dispatch','admission','embedding','batch','prepared','publication']){
     const {runtime:r,dbPath}=openTestAtlas('native-crash-'+mode);
     r.manager.createCollection({id:'c',name:'C'});
-    const request=r.manager.importDocument({id:'d',collectionId:'c',title:'D',mediaType:'text/plain',content:'Synthetic durable restart'});
+    const request=r.manager.importDocument({id:'d',collectionId:'c',title:'D',mediaType:'text/plain',content:Array.from({length:130},(_,i)=>'Synthetic durable restart '+i).join('\n\n')});
     const id=request.job!.id;
     r.close();
     await assert.rejects(execFileAsync(process.execPath,[child,dbPath,mode],{
@@ -183,6 +183,13 @@ test('real subprocess exits at each native delivery/publication crash boundary a
       assert.ok(run.job.nativeTaskId,mode);
       assert.equal(run.nativeTask.outcome,'completed',mode);
       assert.equal(run.job.status,'succeeded',mode);
+      assert.equal(run.embedding.chunks,130);
+      assert.equal(reopened.store.countChunks(run.generation.id),130);
+      if(mode==='batch'){
+        assert.equal(reopened.provider!.stats.textsSent,66);
+        assert.equal(reopened.provider!.stats.cacheHits,0,'checkpointed chunks skipped before cache lookup');
+      }
+      if(mode==='prepared')assert.equal(reopened.provider!.stats.providerRequests,0);
       if(mode==='publication'){
         assert.equal(run.generation.id,generationBefore,mode);
         assert.equal(reopened.provider!.stats.providerRequests,0,mode);
