@@ -150,8 +150,10 @@ export function resolveEffectiveRetrieval(
       : policy.mode === 'vector'
         ? { lexical: 0, vector: 100 }
         : { lexical: policy.lexicalWeight, vector: policy.vectorWeight };
+  // Preserve the original candidate window for the factory preset only.
+  const factory = POLICY_KEYS.every(key => policy[key] === DEFAULT_RETRIEVAL_POLICY[key]);
   const candidateLimit = Math.min(
-    Math.max(policy.candidateLimit, limit),
+    Math.max(policy.candidateLimit, factory ? limit * 5 : limit),
     RETRIEVAL_LIMITS.maxCandidateLimit,
   );
   return {

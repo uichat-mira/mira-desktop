@@ -184,7 +184,8 @@ Management search and independent MCP share the persisted retrieval policy
 (`GET/PUT /atlas/retrieval`, `POST /atlas/retrieval/reset`): modes `hybrid`,
 `lexical`, `vector`, weighted RRF, `rrfK`, per-path `candidateLimit` and
 default `defaultLimit`. An explicit caller `limit` overrides the configured
-default; each path retrieves `max(candidateLimit, effective limit)` candidates
+default. The factory preset uses `max(40, 5 × limit)`. Custom policies use
+`max(candidateLimit, effective limit)` candidates per path
 up to 200. Collections never override the global policy; multi-collection
 candidates share one deterministic global ranking (score descending, then
 `chunkId` ascending). Updating or resetting the policy takes effect immediately

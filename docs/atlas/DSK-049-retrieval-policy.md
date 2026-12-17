@@ -27,7 +27,7 @@
 ## 优先级与排序规则
 
 - **返回数**：调用方显式 `limit` 优先于策略 `defaultLimit`；省略 `limit` 时使用策略默认值（MCP schema 不再写入静态默认值）。`meta.limitSource` 为 `caller` 或 `setting`。
-- **候选数**：每路实际候选数为 `max(policy.candidateLimit, effective limit)`，上限 200。显式较大的调用方 `limit` 会抬高候选下限，保证返回数可达。
+- **候选数**：出厂配置沿用 `max(40, 5 × limit)`，自定义配置每路取 `max(policy.candidateLimit, effective limit)`，上限 200。显式较大的调用方 `limit` 会抬高候选下限，保证返回数可达。
 - **多集合与集合覆盖**：本项只有一份全局策略，不提供按集合覆盖。`global`、显式单集合和多集合均使用同一策略；多个集合的候选进入同一个全局加权 RRF，分数相同按 `chunkId` 升序决定次序，因此重复调用与跨集合次序确定且可解释。`meta.policy` 与 `meta.fusion` 保留全部生效参数。
 - **评分**：`score = effectiveLexicalWeight / 100 / (rrfK + lexicalRank) + effectiveVectorWeight / 100 / (rrfK + vectorRank)`（未进入的一路不计）。默认等权 50/50、`k=60` 与旧版等权 RRF 的排序完全一致；分数按权重比例缩放。去重仍以 `chunkId` 为键，两路命中同一片段只保留一条并同时记录两路排名。
 

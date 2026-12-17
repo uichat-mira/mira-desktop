@@ -260,7 +260,7 @@ describe("Atlas SearchPage", () => {
     await submitQuery(user, "recover");
     expect(await screen.findByText("Recovery Notes")).toBeInTheDocument();
     expect(api.searchAtlas).toHaveBeenCalledWith(
-      { query: "recover", scope: { type: "global" }, limit: 5 },
+      { query: "recover", scope: { type: "global" } },
       { signal: expect.any(AbortSignal) },
     );
   });
@@ -307,7 +307,7 @@ describe("Atlas SearchPage", () => {
     await submitQuery(user, "recover");
     expect(await screen.findByText("Recovery Notes")).toBeInTheDocument();
     expect(api.searchAtlas).toHaveBeenCalledWith(
-      { query: "recover", scope: { type: "global" }, limit: 8 },
+      { query: "recover", scope: { type: "global" } },
       { signal: expect.any(AbortSignal) },
     );
 

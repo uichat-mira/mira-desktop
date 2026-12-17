@@ -155,7 +155,7 @@ atlas.close();
 
 策略字段严格校验：`mode` 为 `hybrid|lexical|vector`；`lexicalWeight`/`vectorWeight` 为 1–99 的整数且合计 100（纯模式保留混合权重，切换回混合时恢复；生效权重固定为 100/0 或 0/100）；`rrfK` 1–1000；`candidateLimit` 1–200 且不小于 `defaultLimit`；`defaultLimit` 1–20。未知字段、非整数、越界和不一致权重返回 `INVALID_ARGUMENT`；持久化值被篡改时返回 `DATA_INTEGRITY`，不静默回退默认值。恢复默认返回等权混合、`k=60`、候选 40、默认返回 8。
 
-- 优先级：调用方显式 `limit` 覆盖策略 `defaultLimit`；省略时使用策略默认。单路实际候选数为 `max(policy.candidateLimit, effective limit)`，上限 200。管理搜索与 MCP 均遵循同一规则，MCP `limit` 省略时使用当前持久化默认值。
+- 优先级：调用方显式 `limit` 覆盖策略 `defaultLimit`；省略时使用策略默认。出厂配置沿用 `max(40, 5 × limit)`，自定义配置每路取 `max(policy.candidateLimit, effective limit)`，上限 200。管理搜索与 MCP 均遵循同一规则，MCP `limit` 省略时使用当前持久化默认值。
 - 集合规则：本项只有全局策略，不支持按集合覆盖；任何单集合或多集合范围使用同一份策略。跨集合候选在同一个全局 RRF 中排序，分数相同时按 `chunkId` 升序确定次序。
 - 模式依赖：`lexical` 只需要活动索引代，不请求查询向量、不要求模型，跳过向量召回；`vector` 要求已授权 provider 与匹配指纹的活动代，跳过全文查询；`hybrid` 要求 provider 与匹配指纹，同时查两路；某一路无命中时另一路结果照常返回但 `mode` 不变。缺少 provider 或索引就绪失败时返回原有错误码（`EMBEDDING_NOT_CONFIGURED`、`INDEX_FINGERPRINT_MISMATCH`、`INDEX_NOT_READY` 等），不切换到纯全文或其它模式。
 - MCP 准入：纯全文可在没有 provider / 外发授权配置时执行；`vector`/`hybrid` 仍返回原 provider 准入错误，不绕过授权检查。

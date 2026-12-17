@@ -199,7 +199,7 @@ export default function SearchPage({
         {
           query: trimmed,
           scope,
-          ...(limit ? { limit: Number(limit) } : {}),
+          ...(limitTouched.current && limit ? { limit: Number(limit) } : {}),
         },
         { signal: controller.signal },
       );

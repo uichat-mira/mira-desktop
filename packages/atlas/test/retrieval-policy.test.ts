@@ -494,3 +494,10 @@ test('legacy direct helper rejects invalid options as AtlasError', () => {
     return true;
   });
 });
+
+test('factory candidate window scales with limit without overriding custom budgets', () => {
+  for (const [limit, expected] of [[8, 40], [10, 50], [20, 100]]) {
+    assert.equal(resolveEffectiveRetrieval({ ...DEFAULT_RETRIEVAL_POLICY }, limit).candidateLimit, expected);
+  }
+  assert.equal(resolveEffectiveRetrieval({ ...DEFAULT_RETRIEVAL_POLICY, candidateLimit: 50 }, 20).candidateLimit, 50);
+});
