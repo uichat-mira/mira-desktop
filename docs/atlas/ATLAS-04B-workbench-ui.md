@@ -23,13 +23,19 @@ on `feat/598-atlas-workbench-ui`.
 - 检索: global or explicit collection scope (invalid scope blocks submission and
   never widens), query/limit 1–20, real result order, collapsed technical
   details, Reader-backed source windows, version-bound continuation, and
-  request-sequence/AbortController fencing. Local “stop waiting” never claims a
+  request-sequence/AbortController fencing. The result limit defaults to the
+  persisted retrieval policy and the details show the effective mode, weights,
+  K, candidates and limit source. Pure lexical mode allows search without a
+  configured model; hybrid/vector retain the model gate. Local “stop waiting” never claims a
   server cancellation.
 - 设置: dedicated model form with temporary password state, same-endpoint
   credential reuse, endpoint-change credential requirement, explicit egress
-  consent and revocation; real connection test; lightweight target/active and
-  job receipt views; rebuild/resume/cancel/retry through existing endpoints;
-  rerank shown as not configured; MCP boundary and read-only database fields.
+  consent and revocation; real connection test; retrieval strategy section
+  with hybrid/lexical/vector modes, linked keyword/vector weights, K, candidate
+  and default-result values, validation, save and restore defaults; lightweight
+  target/active and job receipt views; rebuild/resume/cancel/retry through
+  existing endpoints; rerank shown as not configured; MCP boundary and
+  read-only database fields.
 
 ## API mapping
 
@@ -43,6 +49,7 @@ prefix-free.
 | Collections list/create/edit/enable/disable/delete | `GET/POST /atlas/collections`, `PATCH/DELETE /atlas/collections/:id`, `POST /atlas/collections/:id/(enable\|disable)` |
 | Document list/detail/version/import/edit/status/delete | `GET /atlas/documents`, `GET /atlas/documents/:id(/versions/:version)`, `POST /atlas/documents/import`, `PATCH/DELETE /atlas/documents/:id`, `POST .../(enable\|disable)` |
 | Search/read | `POST /atlas/search`, `POST /atlas/read` |
+| Retrieval policy | `GET/PUT /atlas/retrieval`, `POST /atlas/retrieval/reset` |
 | Index status/jobs/actions | `GET /atlas/index`, `GET /atlas/index/jobs`, `POST /atlas/index/(rebuild\|resume\|cancel)`, `POST /atlas/index/jobs/:id/retry` |
 | Model settings/test | `GET/PUT /atlas/model`, `POST /atlas/model/test` |
 

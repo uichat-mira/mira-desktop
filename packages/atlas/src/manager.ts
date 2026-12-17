@@ -214,6 +214,22 @@ export class AtlasManager {
     return this.store.enqueueJob(this.provider.descriptor, CHUNK_STRATEGY.id).job;
   }
 
+  // Retrieval policy -----------------------------------------------------
+
+  /** Reads the shared global retrieval policy used by management search and MCP. */
+  retrievalPolicy() {
+    return this.store.read(() => this.store.getRetrievalPolicy());
+  }
+
+  /** Persists retrieval parameters only; index generations and jobs are untouched. */
+  updateRetrievalPolicy(input: unknown) {
+    return this.store.write(() => this.store.setRetrievalPolicy(input));
+  }
+
+  resetRetrievalPolicy() {
+    return this.store.write(() => this.store.resetRetrievalPolicy());
+  }
+
   // Collections -----------------------------------------------------------
 
   /** Idempotent management bootstrap; safe to call on every startup. */

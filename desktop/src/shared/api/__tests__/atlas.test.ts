@@ -19,15 +19,18 @@ import {
   getAtlasDocumentVersion,
   getAtlasIndexStatus,
   getAtlasModel,
+  getAtlasRetrieval,
   importAtlasDocuments,
   listAtlasCollections,
   listAtlasDocuments,
   listAtlasIndexJobs,
   readAtlas,
   rebuildAtlasIndex,
+  resetAtlasRetrieval,
   resumeAtlasIndex,
   retryAtlasIndexJob,
   saveAtlasModel,
+  saveAtlasRetrieval,
   searchAtlas,
   setAtlasCollectionEnabled,
   setAtlasDocumentEnabled,
@@ -160,16 +163,29 @@ describe("Atlas management API contract", () => {
       allowCloudTextEgress: true,
     });
     await testAtlasModel();
+    await getAtlasRetrieval();
+    const retrievalPolicy = {
+      mode: "hybrid" as const,
+      lexicalWeight: 30,
+      vectorWeight: 70,
+      rrfK: 5,
+      candidateLimit: 50,
+      defaultLimit: 10,
+    };
+    await saveAtlasRetrieval(retrievalPolicy);
+    await resetAtlasRetrieval();
 
     expect(get).toHaveBeenNthCalledWith(1, "/atlas/index");
     expect(get).toHaveBeenNthCalledWith(2, "/atlas/index/jobs?status=failed");
     expect(get).toHaveBeenNthCalledWith(3, "/atlas/model");
+    expect(get).toHaveBeenNthCalledWith(4, "/atlas/retrieval");
     expect(post).toHaveBeenNthCalledWith(1, "/atlas/index/rebuild");
     expect(post).toHaveBeenNthCalledWith(2, "/atlas/index/resume");
     expect(post).toHaveBeenNthCalledWith(3, "/atlas/index/cancel");
     expect(post).toHaveBeenNthCalledWith(4, "/atlas/index/jobs/job%2F1/retry");
     expect(post).toHaveBeenNthCalledWith(5, "/atlas/model/test");
-    expect(put).toHaveBeenCalledWith("/atlas/model", {
+    expect(post).toHaveBeenNthCalledWith(6, "/atlas/retrieval/reset");
+    expect(put).toHaveBeenNthCalledWith(1, "/atlas/model", {
       provider: "cloudflare",
       model: "@cf/baai/bge-m3",
       dimensions: 1024,
@@ -177,5 +193,6 @@ describe("Atlas management API contract", () => {
       credential: "test-credential",
       allowCloudTextEgress: true,
     });
+    expect(put).toHaveBeenNthCalledWith(2, "/atlas/retrieval", retrievalPolicy);
   });
 });

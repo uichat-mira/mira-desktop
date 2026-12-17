@@ -1,13 +1,16 @@
 // @vitest-environment jsdom
-import { render, screen, waitFor, within } from "@testing-library/react";
+import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
 const api = vi.hoisted(() => ({
   getAtlasModel: vi.fn(),
   getAtlasIndexStatus: vi.fn(),
+  getAtlasRetrieval: vi.fn(),
   listAtlasIndexJobs: vi.fn(),
   saveAtlasModel: vi.fn(),
+  saveAtlasRetrieval: vi.fn(),
+  resetAtlasRetrieval: vi.fn(),
   testAtlasModel: vi.fn(),
   rebuildAtlasIndex: vi.fn(),
   resumeAtlasIndex: vi.fn(),
@@ -71,6 +74,27 @@ const indexStatus = {
   driverFailure: null,
 };
 
+const retrievalPolicy = {
+  mode: "hybrid" as const,
+  lexicalWeight: 50,
+  vectorWeight: 50,
+  rrfK: 60,
+  candidateLimit: 40,
+  defaultLimit: 8,
+};
+
+const retrievalView = {
+  policy: retrievalPolicy,
+  defaults: retrievalPolicy,
+  limits: {
+    minWeight: 1,
+    maxWeight: 99,
+    maxRrfK: 1000,
+    maxCandidateLimit: 200,
+    maxDefaultLimit: 20,
+  },
+};
+
 const runningJob = {
   id: "job-dispatched",
   fingerprint: "fp-1",
@@ -122,8 +146,14 @@ describe("Atlas SettingsPage", () => {
     Object.values(api).forEach((mock) => mock.mockReset());
     api.getAtlasModel.mockResolvedValue(configuredModel);
     api.getAtlasIndexStatus.mockResolvedValue(indexStatus);
+    api.getAtlasRetrieval.mockResolvedValue(retrievalView);
     api.listAtlasIndexJobs.mockResolvedValue([runningJob, failedJob]);
     api.saveAtlasModel.mockResolvedValue(configuredModel);
+    api.saveAtlasRetrieval.mockImplementation(async (policy) => ({
+      ...retrievalView,
+      policy,
+    }));
+    api.resetAtlasRetrieval.mockResolvedValue(retrievalView);
     api.testAtlasModel.mockResolvedValue({ ok: true, dimensions: 1024, fingerprint: "fp-1" });
     api.rebuildAtlasIndex.mockResolvedValue({ created: true, job: runningJob });
     api.resumeAtlasIndex.mockResolvedValue({ requested: true, reason: "admitted" });
@@ -301,6 +331,123 @@ describe("Atlas SettingsPage", () => {
     await user.click(screen.getByRole("button", { name: "atlas.common.retry" }));
     await waitFor(() => expect(screen.queryByText("settings offline")).not.toBeInTheDocument());
     expect(screen.getByText("database-id")).toBeInTheDocument();
+  });
+
+  it("links weights, saves the full retrieval policy and acknowledges persistence", async () => {
+    const user = userEvent.setup();
+    renderPage();
+    const slider = await screen.findByLabelText("atlas.settings.retrieval.lexicalWeight");
+    expect(slider).toHaveValue("50");
+    fireEvent.change(slider, { target: { value: "30" } });
+    expect(slider).toHaveValue("30");
+
+    const rrfK = screen.getByLabelText("atlas.settings.retrieval.rrfK");
+    await user.clear(rrfK);
+    await user.type(rrfK, "5");
+    const candidates = screen.getByLabelText("atlas.settings.retrieval.candidateLimit");
+    await user.clear(candidates);
+    await user.type(candidates, "50");
+    const defaultLimit = screen.getByLabelText("atlas.settings.retrieval.defaultLimit");
+    await user.clear(defaultLimit);
+    await user.type(defaultLimit, "10");
+
+    await user.click(screen.getByRole("button", { name: "atlas.settings.retrieval.save" }));
+    await waitFor(() =>
+      expect(api.saveAtlasRetrieval).toHaveBeenCalledWith({
+        mode: "hybrid",
+        lexicalWeight: 30,
+        vectorWeight: 70,
+        rrfK: 5,
+        candidateLimit: 50,
+        defaultLimit: 10,
+      }),
+    );
+    expect(await screen.findByText("atlas.settings.retrieval.saved")).toBeInTheDocument();
+  });
+
+  it("disables weight editing in pure modes while retaining the hybrid split", async () => {
+    const user = userEvent.setup();
+    renderPage();
+    await screen.findByRole("button", { name: "atlas.settings.retrieval.save" });
+    await user.click(screen.getByLabelText("atlas.settings.retrieval.modes.lexical"));
+    const slider = screen.getByLabelText("atlas.settings.retrieval.lexicalWeight");
+    expect(slider).toBeDisabled();
+    expect(slider).toHaveValue("100");
+    await user.click(screen.getByRole("button", { name: "atlas.settings.retrieval.save" }));
+    await waitFor(() =>
+      expect(api.saveAtlasRetrieval).toHaveBeenCalledWith({
+        mode: "lexical",
+        lexicalWeight: 50,
+        vectorWeight: 50,
+        rrfK: 60,
+        candidateLimit: 40,
+        defaultLimit: 8,
+      }),
+    );
+
+    api.saveAtlasRetrieval.mockClear();
+    await user.click(screen.getByLabelText("atlas.settings.retrieval.modes.vector"));
+    const vectorSlider = screen.getByLabelText("atlas.settings.retrieval.lexicalWeight");
+    expect(vectorSlider).toBeDisabled();
+    expect(vectorSlider).toHaveValue("0");
+    await user.click(screen.getByRole("button", { name: "atlas.settings.retrieval.save" }));
+    await waitFor(() =>
+      expect(api.saveAtlasRetrieval).toHaveBeenCalledWith({
+        mode: "vector",
+        lexicalWeight: 50,
+        vectorWeight: 50,
+        rrfK: 60,
+        candidateLimit: 40,
+        defaultLimit: 8,
+      }),
+    );
+  });
+
+  it("rejects incoherent retrieval bounds before saving", async () => {
+    const user = userEvent.setup();
+    renderPage();
+    const candidates = await screen.findByLabelText("atlas.settings.retrieval.candidateLimit");
+    await user.clear(candidates);
+    await user.type(candidates, "5");
+    await user.click(screen.getByRole("button", { name: "atlas.settings.retrieval.save" }));
+    expect(
+      await screen.findByText("atlas.settings.retrieval.candidateBelowLimit"),
+    ).toBeInTheDocument();
+    expect(api.saveAtlasRetrieval).not.toHaveBeenCalled();
+  });
+
+  it("restores retrieval defaults through the reset API and protects unsaved retrieval changes", async () => {
+    const user = userEvent.setup();
+    const onClose = vi.fn();
+    const customView = {
+      ...retrievalView,
+      policy: {
+        mode: "vector" as const,
+        lexicalWeight: 30,
+        vectorWeight: 70,
+        rrfK: 5,
+        candidateLimit: 50,
+        defaultLimit: 10,
+      },
+    };
+    api.getAtlasRetrieval.mockResolvedValue(customView);
+    api.resetAtlasRetrieval.mockResolvedValue(retrievalView);
+    renderPage(configuredModel, indexStatus, onClose);
+
+    await screen.findByRole("button", { name: "atlas.settings.retrieval.restore" });
+    expect(screen.getByLabelText("atlas.settings.retrieval.rrfK")).toHaveValue(5);
+    await user.click(screen.getByRole("button", { name: "atlas.settings.retrieval.restore" }));
+    await waitFor(() => expect(api.resetAtlasRetrieval).toHaveBeenCalledTimes(1));
+    expect(await screen.findByText("atlas.settings.retrieval.restored")).toBeInTheDocument();
+    await waitFor(() =>
+      expect(screen.getByLabelText("atlas.settings.retrieval.rrfK")).toHaveValue(60),
+    );
+    expect(screen.getByLabelText("atlas.settings.retrieval.modes.hybrid")).toBeChecked();
+
+    await user.click(screen.getByLabelText("atlas.settings.retrieval.modes.lexical"));
+    await user.keyboard("{Escape}");
+    expect(onClose).not.toHaveBeenCalled();
+    expect(screen.getByText("atlas.settings.unsavedDescription")).toBeInTheDocument();
   });
 
   it("closes a clean settings dialog and protects unsaved changes on Escape", async () => {

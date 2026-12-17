@@ -52,8 +52,7 @@ export const atlasSearchInputSchema = obj({
     int({
       minimum: 1,
       maximum: SEARCH_LIMITS.maxResults,
-      default: SEARCH_LIMITS.defaultResults,
-      description: `Maximum fused results (default ${SEARCH_LIMITS.defaultResults}, max ${SEARCH_LIMITS.maxResults}).`,
+      description: `Maximum returned results (defaults to the configured Atlas retrieval default, initial ${SEARCH_LIMITS.defaultResults}; max ${SEARCH_LIMITS.maxResults}).`,
     }),
   ),
 });
@@ -132,7 +131,7 @@ export const ATLAS_MCP_TOOLS: Tool[] = [
   tool(
     'atlas_search',
     'Search Atlas knowledge',
-    'Run hybrid FTS5 + sqlite-vec retrieval with globally fused RRF ranking across one, several or all active collections. Returns bounded snippets with collection/document ids, document version, absolute source offsets and real ranking/timing metadata. An explicit unavailable scope fails instead of widening. No answer is generated. Rerank is reported as not_configured unless a real provider is configured.',
+    'Run the shared Atlas retrieval strategy (pure lexical, pure vector or weighted hybrid RRF with configured K/candidate/limit defaults) across one, several or all active collections. Management search and MCP use the same persisted strategy. Returns bounded snippets with collection/document ids, document version, absolute source offsets and effective parameters/ranking/timing metadata. An explicit unavailable scope fails instead of widening. No answer is generated. Rerank is reported as not_configured unless a real provider is configured.',
     atlasSearchInputSchema,
   ),
   tool(
@@ -242,7 +241,7 @@ export function createAtlasMcpServer(
   const server = new Server(ATLAS_MCP_SERVER, {
     capabilities: { tools: {} },
     instructions:
-      'Atlas exposes read-only local knowledge discovery, hybrid retrieval and original-content reading. It never creates, edits or deletes knowledge and never generates answers.',
+      'Atlas exposes read-only local knowledge discovery, configured lexical/vector/hybrid retrieval and original-content reading. It never creates, edits or deletes knowledge and never generates answers.',
   });
 
   server.setRequestHandler(ListToolsRequestSchema, async () => ({ tools: ATLAS_MCP_TOOLS }));
@@ -275,7 +274,12 @@ export function createAtlasMcpServer(
 
       if (name === 'atlas_search') {
         const input = validate<AtlasSearchInput>(searchValidator, args, name);
-        if (providerError) throw providerError;
+        if (providerError) {
+          // Pure lexical retrieval makes no model request. Vector/hybrid still
+          // fail with the original provider/egress admission error.
+          const policy = runtime.store.read(() => runtime.store.getRetrievalPolicy());
+          if (policy.mode !== 'lexical') throw providerError;
+        }
         const response = await runtime.reader.search({
           query: input.query,
           scope: input.scope as SearchScope | undefined,

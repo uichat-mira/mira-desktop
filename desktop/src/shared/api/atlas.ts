@@ -249,6 +249,31 @@ export interface AtlasSearchScopeCollections {
 
 export type AtlasSearchScope = { type: "global" } | AtlasSearchScopeCollections;
 
+export type AtlasRetrievalMode = "hybrid" | "lexical" | "vector";
+
+export interface AtlasRetrievalPolicy {
+  mode: AtlasRetrievalMode;
+  lexicalWeight: number;
+  vectorWeight: number;
+  rrfK: number;
+  candidateLimit: number;
+  defaultLimit: number;
+}
+
+export interface AtlasRetrievalLimits {
+  minWeight: number;
+  maxWeight: number;
+  maxRrfK: number;
+  maxCandidateLimit: number;
+  maxDefaultLimit: number;
+}
+
+export interface AtlasRetrievalView {
+  policy: AtlasRetrievalPolicy;
+  defaults: AtlasRetrievalPolicy;
+  limits: AtlasRetrievalLimits;
+}
+
 export interface AtlasSearchResult {
   chunkId: string;
   documentId: string;
@@ -269,9 +294,10 @@ export interface AtlasSearchResponse {
   results: AtlasSearchResult[];
   meta: {
     query: string;
-    mode: "hybrid";
+    mode: AtlasRetrievalMode;
     resolvedScope: { type: "global" | "collections"; collectionIds: string[] };
     limit: number;
+    limitSource: "caller" | "setting";
     index: {
       generationId: string;
       fingerprint: string;
@@ -280,14 +306,21 @@ export interface AtlasSearchResponse {
       chunkStrategy: string;
       stale: boolean;
     };
-    fusion: { method: "rrf"; rrfK: number; candidateLimit: number };
+    fusion: {
+      method: "rrf";
+      rrfK: number;
+      candidateLimit: number;
+      weights: { lexical: number; vector: number };
+    };
+    policy: AtlasRetrievalPolicy;
     rerank: { configured: false; status: "not_configured" };
     generation: { calls: 0 };
     embedding: {
-      providerId: string;
-      model: string;
-      dimensions: number;
-      fingerprint: string;
+      required: boolean;
+      providerId: string | null;
+      model: string | null;
+      dimensions: number | null;
+      fingerprint: string | null;
       providerRequests: number;
       textsSent: number;
       cacheHits: number;
@@ -441,6 +474,18 @@ export async function readAtlas(
   options: { signal?: AbortSignal } = {},
 ): Promise<AtlasReadResponse> {
   return post<AtlasReadResponse>("/atlas/read", input, { signal: options.signal });
+}
+
+export async function getAtlasRetrieval(): Promise<AtlasRetrievalView> {
+  return get<AtlasRetrievalView>("/atlas/retrieval");
+}
+
+export async function saveAtlasRetrieval(policy: AtlasRetrievalPolicy): Promise<AtlasRetrievalView> {
+  return put<AtlasRetrievalView>("/atlas/retrieval", policy);
+}
+
+export async function resetAtlasRetrieval(): Promise<AtlasRetrievalView> {
+  return post<AtlasRetrievalView>("/atlas/retrieval/reset");
 }
 
 export async function getAtlasIndexStatus(): Promise<AtlasIndexStatus> {

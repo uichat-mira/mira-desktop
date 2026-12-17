@@ -7,6 +7,7 @@ const api = vi.hoisted(() => ({
   listAtlasCollections: vi.fn(),
   getAtlasIndexStatus: vi.fn(),
   getAtlasModel: vi.fn(),
+  getAtlasRetrieval: vi.fn(),
 }));
 
 vi.mock("@/shared/api/atlas", () => api);
@@ -97,14 +98,42 @@ const model = {
   changing: false,
 };
 
+const retrieval = {
+  policy: {
+    mode: "hybrid",
+    lexicalWeight: 50,
+    vectorWeight: 50,
+    rrfK: 60,
+    candidateLimit: 40,
+    defaultLimit: 8,
+  },
+  defaults: {
+    mode: "hybrid",
+    lexicalWeight: 50,
+    vectorWeight: 50,
+    rrfK: 60,
+    candidateLimit: 40,
+    defaultLimit: 8,
+  },
+  limits: {
+    minWeight: 1,
+    maxWeight: 99,
+    maxRrfK: 1000,
+    maxCandidateLimit: 200,
+    maxDefaultLimit: 20,
+  },
+};
+
 describe("Atlas workbench shell", () => {
   beforeEach(() => {
     api.listAtlasCollections.mockReset();
     api.getAtlasIndexStatus.mockReset();
     api.getAtlasModel.mockReset();
+    api.getAtlasRetrieval.mockReset();
     api.listAtlasCollections.mockResolvedValue(collections);
     api.getAtlasIndexStatus.mockResolvedValue(indexStatus);
     api.getAtlasModel.mockResolvedValue(model);
+    api.getAtlasRetrieval.mockResolvedValue(retrieval);
   });
 
   it("has no tabs and only one settings entry", async () => {

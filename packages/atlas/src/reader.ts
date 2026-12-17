@@ -1,6 +1,12 @@
 import { SEARCH_LIMITS } from './config.ts';
 import { AtlasError } from './errors.ts';
-import type { EmbeddingProvider } from './embeddings.ts';
+import type { EmbeddingProvider, EmbeddingProviderStats } from './embeddings.ts';
+import {
+  resolveEffectiveRetrieval,
+  type EffectiveRetrievalPolicy,
+  type RetrievalMode,
+  type RetrievalPolicy,
+} from './retrieval-policy.ts';
 import type { AtlasStore, ChunkRecord, CollectionRecord, DocumentRecord, IndexGeneration } from './store.ts';
 import { tokenize, quoteFtsToken } from './tokenizer.ts';
 
@@ -31,9 +37,10 @@ export interface SearchResponse {
   results: SearchResult[];
   meta: {
     query: string;
-    mode: 'hybrid';
+    mode: RetrievalMode;
     resolvedScope: ResolvedScope;
     limit: number;
+    limitSource: 'caller' | 'setting';
     index: {
       generationId: string;
       fingerprint: string;
@@ -42,14 +49,21 @@ export interface SearchResponse {
       chunkStrategy: string;
       stale: boolean;
     };
-    fusion: { method: 'rrf'; rrfK: number; candidateLimit: number };
+    fusion: {
+      method: 'rrf';
+      rrfK: number;
+      candidateLimit: number;
+      weights: { lexical: number; vector: number };
+    };
+    policy: RetrievalPolicy;
     rerank: { configured: false; status: 'not_configured' };
     generation: { calls: 0 };
     embedding: {
-      providerId: string;
-      model: string;
-      dimensions: number;
-      fingerprint: string;
+      required: boolean;
+      providerId: string | null;
+      model: string | null;
+      dimensions: number | null;
+      fingerprint: string | null;
       providerRequests: number;
       textsSent: number;
       cacheHits: number;
@@ -85,6 +99,13 @@ export interface ReadResponse {
 }
 
 const RRF_K = 60;
+
+export interface WeightedRrfOptions {
+  rrfK?: number;
+  /** Relative contribution of each path. Defaults preserve equal-weight RRF. */
+  lexicalWeight?: number;
+  vectorWeight?: number;
+}
 
 function clampInt(value: number | undefined, fallback: number, min: number, max: number): number {
   if (value === undefined || !Number.isFinite(value)) return fallback;
@@ -125,17 +146,32 @@ interface RrfCandidate {
   ranks: { lexical: number | null; vector: number | null };
 }
 
-/** Reciprocal Rank Fusion over global lexical and vector candidate lists. */
+/** Weighted Reciprocal Rank Fusion over global lexical and vector candidate lists. */
 export function fuseRrf(
   lexicalHits: Array<{ chunkId: string; score: number }>,
   vectorHits: Array<{ chunkId: string; distance: number }>,
+  options: WeightedRrfOptions = {},
 ): RrfCandidate[] {
+  const rrfK = options.rrfK ?? RRF_K;
+  const lexicalWeight = options.lexicalWeight ?? 1;
+  const vectorWeight = options.vectorWeight ?? 1;
+  if (!Number.isFinite(rrfK) || rrfK <= 0) {
+    throw new AtlasError('INVALID_ARGUMENT', 'rrfK must be a positive number');
+  }
+  if (
+    !Number.isFinite(lexicalWeight) ||
+    lexicalWeight < 0 ||
+    !Number.isFinite(vectorWeight) ||
+    vectorWeight < 0
+  ) {
+    throw new AtlasError('INVALID_ARGUMENT', 'RRF weights must be finite non-negative numbers');
+  }
   const byId = new Map<string, RrfCandidate>();
   lexicalHits.forEach((hit, index) => {
     const rank = index + 1;
     byId.set(hit.chunkId, {
       chunkId: hit.chunkId,
-      score: 1 / (RRF_K + rank),
+      score: lexicalWeight / (rrfK + rank),
       ranks: { lexical: rank, vector: null },
     });
   });
@@ -143,12 +179,12 @@ export function fuseRrf(
     const rank = index + 1;
     const existing = byId.get(hit.chunkId);
     if (existing) {
-      existing.score += 1 / (RRF_K + rank);
+      existing.score += vectorWeight / (rrfK + rank);
       existing.ranks.vector = rank;
     } else {
       byId.set(hit.chunkId, {
         chunkId: hit.chunkId,
-        score: 1 / (RRF_K + rank),
+        score: vectorWeight / (rrfK + rank),
         ranks: { lexical: null, vector: rank },
       });
     }
@@ -231,47 +267,140 @@ export class AtlasReader {
     return generation;
   }
 
+  private requireLexicalGeneration(): IndexGeneration {
+    const generation = this.store.getActiveGeneration();
+    if (!generation) {
+      throw new AtlasError('INDEX_NOT_READY', 'no index generation has been published for this database');
+    }
+    return generation;
+  }
+
+  private emptyEmbedding(provider: EmbeddingProvider | null): EmbeddingProviderStats & {
+    providerId: string | null;
+    model: string | null;
+    dimensions: number | null;
+    fingerprint: string | null;
+    required: boolean;
+  } {
+    const descriptor = provider?.descriptor;
+    return {
+      required: false,
+      providerId: descriptor?.id ?? null,
+      model: descriptor?.model ?? null,
+      dimensions: descriptor?.dimensions ?? null,
+      fingerprint: descriptor?.fingerprint ?? null,
+      providerRequests: 0,
+      textsSent: 0,
+      cacheHits: 0,
+    };
+  }
+
+  private emptyResponse(input: {
+    query: string;
+    resolvedScope: ResolvedScope;
+    policy: RetrievalPolicy;
+    effective: EffectiveRetrievalPolicy;
+    generation: IndexGeneration;
+    started: number;
+    provider: EmbeddingProvider | null;
+  }): SearchResponse {
+    const { query, resolvedScope, policy, effective, generation, started, provider } = input;
+    const embedding = this.emptyEmbedding(provider);
+    embedding.required = policy.mode !== 'lexical';
+    return {
+      results: [],
+      meta: {
+        query,
+        mode: policy.mode,
+        resolvedScope,
+        limit: effective.limit,
+        limitSource: effective.limitSource,
+        index: {
+          generationId: generation.id,
+          fingerprint: generation.fingerprint,
+          model: generation.model,
+          dimensions: generation.dimensions,
+          chunkStrategy: generation.chunkStrategy,
+          stale: this.store.hasStaleDocuments(generation),
+        },
+        fusion: {
+          method: 'rrf',
+          rrfK: effective.rrfK,
+          candidateLimit: 0,
+          weights: effective.weights,
+        },
+        policy: { ...policy },
+        rerank: { configured: false, status: 'not_configured' },
+        generation: { calls: 0 },
+        embedding,
+        timings: { embeddingMs: 0, lexicalMs: 0, vectorMs: 0, totalMs: performance.now() - started },
+      },
+    };
+  }
+
   async search(request: { query: string; scope?: SearchScope; limit?: number }): Promise<SearchResponse> {
     const provider = this.provider;
-    if (!provider) throw new AtlasError('EMBEDDING_NOT_CONFIGURED', 'search requires an explicitly configured embedding provider');
     const query = request.query?.trim() ?? '';
     if (!query) throw new AtlasError('INVALID_ARGUMENT', 'query must not be empty');
-    const limit = clampInt(request.limit, SEARCH_LIMITS.defaultResults, 1, SEARCH_LIMITS.maxResults);
+
+    const policy = this.store.read(() => this.store.getRetrievalPolicy());
+    if (policy.mode !== 'lexical' && !provider) {
+      throw new AtlasError('EMBEDDING_NOT_CONFIGURED', 'search requires an explicitly configured embedding provider');
+    }
+    const effective = resolveEffectiveRetrieval(policy, request.limit);
     const started = performance.now();
 
     // Reject before any provider call when the database has no compatible index.
-    this.store.read(() => this.activeGenerationFor(provider));
+    const initialGeneration = this.store.read(() =>
+      policy.mode === 'lexical'
+        ? this.requireLexicalGeneration()
+        : this.activeGenerationFor(provider!),
+    );
     let resolvedScope = this.store.read(() => this.resolveScope(request.scope));
     if (resolvedScope.collectionIds.length === 0) {
-      return this.emptyResponse(query, resolvedScope, limit, started, provider);
+      return this.store.read(() =>
+        this.emptyResponse({
+          query,
+          resolvedScope,
+          policy,
+          effective,
+          generation: initialGeneration,
+          started,
+          provider,
+        }),
+      );
     }
 
-    const statsBefore = provider.stats;
-    const embeddingStarted = performance.now();
-    const [queryVector] = await provider.embed([query]);
-    const embeddingMs = performance.now() - embeddingStarted;
-    const statsAfter = provider.stats;
-    if (!queryVector || queryVector.length !== provider.descriptor.dimensions) {
-      throw new AtlasError('EMBEDDING_FAILED', 'query embedding dimensions do not match the provider');
+    const statsBefore = provider?.stats ?? { providerRequests: 0, textsSent: 0, cacheHits: 0 };
+    let queryVector: Float32Array | null = null;
+    let embeddingMs = 0;
+    if (policy.mode !== 'lexical') {
+      const embeddingStarted = performance.now();
+      const [vector] = await provider!.embed([query]);
+      embeddingMs = performance.now() - embeddingStarted;
+      if (!vector || vector.length !== provider!.descriptor.dimensions) {
+        throw new AtlasError('EMBEDDING_FAILED', 'query embedding dimensions do not match the provider');
+      }
+      queryVector = vector;
     }
-
-    const tokens = tokenize(query);
+    const statsAfter = provider?.stats ?? statsBefore;
+    const tokens = policy.mode === 'vector' ? [] : tokenize(query);
     const expression = tokens.length > 0 ? tokens.map(quoteFtsToken).join(' OR ') : null;
 
     return this.store.read(() => {
       // Re-check after the asynchronous embedding call: scope or model may
       // have changed while the provider was running.
-      const generation = this.activeGenerationFor(provider);
+      const generation =
+        policy.mode === 'lexical'
+          ? this.requireLexicalGeneration()
+          : this.activeGenerationFor(provider!);
       resolvedScope = this.resolveScope(request.scope);
       const stale = this.store.hasStaleDocuments(generation);
-      const candidateLimit = Math.min(
-        Math.max(limit * 5, SEARCH_LIMITS.defaultCandidates),
-        SEARCH_LIMITS.maxCandidates,
-      );
+      const candidateLimit = effective.candidateLimit;
 
       let lexicalHits: Array<{ chunkId: string; score: number }> = [];
       let lexicalMs = 0;
-      if (expression) {
+      if (policy.mode !== 'vector' && expression) {
         const lexicalStarted = performance.now();
         lexicalHits = this.store.ftsQuery(
           generation.id,
@@ -282,20 +411,28 @@ export class AtlasReader {
         lexicalMs = performance.now() - lexicalStarted;
       }
 
-      const vectorStarted = performance.now();
-      const vectorHits = this.store.vectorQuery(
-        generation,
-        queryVector,
-        resolvedScope.collectionIds,
-        candidateLimit,
-      );
-      const vectorMs = performance.now() - vectorStarted;
+      let vectorHits: Array<{ chunkId: string; distance: number }> = [];
+      let vectorMs = 0;
+      if (policy.mode !== 'lexical' && queryVector) {
+        const vectorStarted = performance.now();
+        vectorHits = this.store.vectorQuery(
+          generation,
+          queryVector,
+          resolvedScope.collectionIds,
+          candidateLimit,
+        );
+        vectorMs = performance.now() - vectorStarted;
+      }
 
-      const ranked = fuseRrf(lexicalHits, vectorHits);
+      const ranked = fuseRrf(lexicalHits, vectorHits, {
+        rrfK: effective.rrfK,
+        lexicalWeight: effective.weights.lexical / 100,
+        vectorWeight: effective.weights.vector / 100,
+      });
       const scope = new Set(resolvedScope.collectionIds);
       const results: SearchResult[] = [];
       for (const candidate of ranked) {
-        if (results.length >= limit) break;
+        if (results.length >= effective.limit) break;
         const chunk = this.store.getChunk(generation.id, candidate.chunkId);
         if (!chunk) continue;
         if (!scope.has(chunk.collectionId)) continue;
@@ -323,13 +460,15 @@ export class AtlasReader {
         });
       }
 
+      const descriptor = provider?.descriptor;
       return {
         results,
         meta: {
           query,
-          mode: 'hybrid',
+          mode: policy.mode,
           resolvedScope,
-          limit,
+          limit: effective.limit,
+          limitSource: effective.limitSource,
           index: {
             generationId: generation.id,
             fingerprint: generation.fingerprint,
@@ -338,14 +477,21 @@ export class AtlasReader {
             chunkStrategy: generation.chunkStrategy,
             stale,
           },
-          fusion: { method: 'rrf', rrfK: RRF_K, candidateLimit },
+          fusion: {
+            method: 'rrf',
+            rrfK: effective.rrfK,
+            candidateLimit,
+            weights: effective.weights,
+          },
+          policy: { ...policy },
           rerank: { configured: false, status: 'not_configured' },
           generation: { calls: 0 },
           embedding: {
-            providerId: provider.descriptor.id,
-            model: provider.descriptor.model,
-            dimensions: provider.descriptor.dimensions,
-            fingerprint: provider.descriptor.fingerprint,
+            required: policy.mode !== 'lexical',
+            providerId: descriptor?.id ?? null,
+            model: descriptor?.model ?? null,
+            dimensions: descriptor?.dimensions ?? null,
+            fingerprint: descriptor?.fingerprint ?? null,
             providerRequests: statsAfter.providerRequests - statsBefore.providerRequests,
             textsSent: statsAfter.textsSent - statsBefore.textsSent,
             cacheHits: statsAfter.cacheHits - statsBefore.cacheHits,
@@ -359,47 +505,6 @@ export class AtlasReader {
         },
       };
     });
-  }
-
-  private emptyResponse(
-    query: string,
-    resolvedScope: ResolvedScope,
-    limit: number,
-    started: number,
-    provider: EmbeddingProvider,
-  ): SearchResponse {
-    const generation = this.store.getActiveGeneration();
-    const descriptor = provider.descriptor;
-    return {
-      results: [],
-      meta: {
-        query,
-        mode: 'hybrid',
-        resolvedScope,
-        limit,
-        index: {
-          generationId: generation?.id ?? '',
-          fingerprint: generation?.fingerprint ?? descriptor.fingerprint,
-          model: generation?.model ?? descriptor.model,
-          dimensions: generation?.dimensions ?? descriptor.dimensions,
-          chunkStrategy: generation?.chunkStrategy ?? '',
-          stale: generation ? this.store.hasStaleDocuments(generation) : false,
-        },
-        fusion: { method: 'rrf', rrfK: RRF_K, candidateLimit: 0 },
-        rerank: { configured: false, status: 'not_configured' },
-        generation: { calls: 0 },
-        embedding: {
-          providerId: descriptor.id,
-          model: descriptor.model,
-          dimensions: descriptor.dimensions,
-          fingerprint: descriptor.fingerprint,
-          providerRequests: 0,
-          textsSent: 0,
-          cacheHits: 0,
-        },
-        timings: { embeddingMs: 0, lexicalMs: 0, vectorMs: 0, totalMs: performance.now() - started },
-      },
-    };
   }
 
   read(input: {

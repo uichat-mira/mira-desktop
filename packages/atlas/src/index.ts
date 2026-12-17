@@ -58,7 +58,18 @@ export {
   type SearchResponse,
   type SearchResult,
   type SearchScope,
+  type WeightedRrfOptions,
 } from './reader.ts';
+export {
+  DEFAULT_RETRIEVAL_POLICY,
+  RETRIEVAL_LIMITS,
+  RETRIEVAL_MODES,
+  resolveEffectiveRetrieval,
+  validateRetrievalPolicy,
+  type EffectiveRetrievalPolicy,
+  type RetrievalMode,
+  type RetrievalPolicy,
+} from './retrieval-policy.ts';
 export { openAtlas, type AtlasRuntime, type OpenAtlasOptions } from './runtime.ts';
 export {
   ATLAS_MCP_BOUNDARY,

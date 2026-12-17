@@ -47,8 +47,8 @@ function usage(): string {
     'Usage: atlas-mcp --db <path> | --data-dir <dir>\n' +
     '  --db <path>       explicit SQLite database path (or ATLAS_DB_PATH)\n' +
     '  --data-dir <dir>  directory containing atlas.sqlite (or ATLAS_DATA_DIR)\n\n' +
-    'Search requires explicit embedding provider configuration in the process environment.\n' +
-    'List and read work without a model. No database path has an implicit default.\n'
+    'Search uses the persisted Atlas retrieval strategy; vector and hybrid modes require explicit embedding provider configuration in the process environment.\n' +
+    'Pure lexical search, list and read work without a model. No database path has an implicit default.\n'
   );
 }
 

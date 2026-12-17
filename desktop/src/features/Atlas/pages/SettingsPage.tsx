@@ -18,21 +18,28 @@ import { NumberInput, TextInput } from "@/shared/ui/Input";
 import { Select } from "@/shared/ui/Select";
 import { ModalShell } from "@/shared/ui/Modal";
 import Skeleton from "@/shared/ui/Skeleton";
+import Slider from "@/shared/ui/Slider";
 import {
   cancelAtlasIndex,
   getAtlasIndexStatus,
   getAtlasModel,
+  getAtlasRetrieval,
   listAtlasIndexJobs,
   rebuildAtlasIndex,
+  resetAtlasRetrieval,
   resumeAtlasIndex,
   retryAtlasIndexJob,
   saveAtlasModel,
+  saveAtlasRetrieval,
   testAtlasModel,
   type AtlasIndexJob,
   type AtlasIndexStatus,
   type AtlasModelProvider,
   type AtlasModelStatus,
   type AtlasModelView,
+  type AtlasRetrievalMode,
+  type AtlasRetrievalPolicy,
+  type AtlasRetrievalView,
 } from "@/shared/api/atlas";
 import { ApiError } from "@/shared/lib/request";
 import { copyTextToClipboard } from "@/shared/lib/clipboard";
@@ -64,6 +71,19 @@ function formFromView(view: AtlasModelView | null): ModelForm {
     dimensions: view.config.dimensions,
     endpoint: view.config.endpoint,
     allowCloudTextEgress: view.config.allowCloudTextEgress,
+  };
+}
+
+type RetrievalForm = AtlasRetrievalPolicy;
+
+function retrievalFormFromPolicy(policy: AtlasRetrievalPolicy): RetrievalForm {
+  return {
+    mode: policy.mode,
+    lexicalWeight: policy.lexicalWeight,
+    vectorWeight: policy.vectorWeight,
+    rrfK: policy.rrfK,
+    candidateLimit: policy.candidateLimit,
+    defaultLimit: policy.defaultLimit,
   };
 }
 
@@ -104,6 +124,8 @@ export default function SettingsPage({
 }) {
   const { t } = useTranslation();
   const [modelView, setModelView] = useState<AtlasModelView | null>(model);
+  const [retrievalView, setRetrievalView] = useState<AtlasRetrievalView | null>(null);
+  const [retrievalForm, setRetrievalForm] = useState<RetrievalForm | null>(null);
   const [status, setStatus] = useState<AtlasIndexStatus | null>(indexStatus);
   const [jobs, setJobs] = useState<AtlasIndexJob[]>([]);
   const [loading, setLoading] = useState(true);
@@ -111,7 +133,9 @@ export default function SettingsPage({
   const [form, setForm] = useState<ModelForm>(() => formFromView(model));
   const [credential, setCredential] = useState("");
   const [formError, setFormError] = useState("");
+  const [retrievalError, setRetrievalError] = useState("");
   const [saving, setSaving] = useState(false);
+  const [retrievalSaving, setRetrievalSaving] = useState(false);
   const [testing, setTesting] = useState(false);
   const [testResult, setTestResult] = useState("");
   const [testError, setTestError] = useState("");
@@ -123,6 +147,7 @@ export default function SettingsPage({
   const [copyNotice, setCopyNotice] = useState("");
   const formInitialized = useRef(false);
   const formTouched = useRef(false);
+  const retrievalTouched = useRef(false);
 
   const applyModelView = useCallback((view: AtlasModelView, initializeForm: boolean) => {
     setModelView(view);
@@ -137,14 +162,19 @@ export default function SettingsPage({
       setLoading(true);
       setLoadError("");
       try {
-        const [nextModel, nextStatus, nextJobs] = await Promise.all([
+        const [nextModel, nextStatus, nextJobs, nextRetrieval] = await Promise.all([
           getAtlasModel(),
           getAtlasIndexStatus(),
           listAtlasIndexJobs(),
+          getAtlasRetrieval(),
         ]);
         applyModelView(nextModel, initializeForm && !formTouched.current);
         setStatus(nextStatus);
         setJobs(nextJobs);
+        setRetrievalView(nextRetrieval);
+        if (!retrievalTouched.current) {
+          setRetrievalForm(retrievalFormFromPolicy(nextRetrieval.policy));
+        }
       } catch (error) {
         setLoadError(errorText(error, t("atlas.settings.loadFailed")));
       } finally {
@@ -183,6 +213,14 @@ export default function SettingsPage({
     config.endpoint !== form.endpoint.trim();
   const credentialRequired = !config || providerEndpointChanged || !config.hasCredential;
   const overview = deriveOverview(status, modelView, loading);
+  const retrievalMode = retrievalForm?.mode ?? "hybrid";
+  const effectiveLexicalWeight =
+    retrievalMode === "lexical"
+      ? 100
+      : retrievalMode === "vector"
+        ? 0
+        : retrievalForm?.lexicalWeight ?? 0;
+  const effectiveVectorWeight = 100 - effectiveLexicalWeight;
 
   const updateForm = (patch: Partial<ModelForm>) => {
     formTouched.current = true;
@@ -301,6 +339,90 @@ export default function SettingsPage({
     }
   };
 
+  const updateRetrievalForm = (patch: Partial<RetrievalForm>) => {
+    retrievalTouched.current = true;
+    setRetrievalForm((current) => (current ? { ...current, ...patch } : current));
+    setRetrievalError("");
+  };
+
+  const retrievalPolicyValid = (form: RetrievalForm, view: AtlasRetrievalView): string | null => {
+    const { limits } = view;
+    if (
+      !Number.isInteger(form.lexicalWeight) ||
+      !Number.isInteger(form.vectorWeight) ||
+      form.lexicalWeight < limits.minWeight ||
+      form.lexicalWeight > limits.maxWeight ||
+      form.vectorWeight < limits.minWeight ||
+      form.vectorWeight > limits.maxWeight ||
+      form.lexicalWeight + form.vectorWeight !== 100
+    ) {
+      return t("atlas.settings.retrieval.invalidWeights");
+    }
+    if (!Number.isInteger(form.rrfK) || form.rrfK < 1 || form.rrfK > limits.maxRrfK) {
+      return t("atlas.settings.retrieval.invalidRrfK", { max: limits.maxRrfK });
+    }
+    if (
+      !Number.isInteger(form.candidateLimit) ||
+      form.candidateLimit < 1 ||
+      form.candidateLimit > limits.maxCandidateLimit
+    ) {
+      return t("atlas.settings.retrieval.invalidCandidateLimit", {
+        max: limits.maxCandidateLimit,
+      });
+    }
+    if (
+      !Number.isInteger(form.defaultLimit) ||
+      form.defaultLimit < 1 ||
+      form.defaultLimit > limits.maxDefaultLimit
+    ) {
+      return t("atlas.settings.retrieval.invalidDefaultLimit", { max: limits.maxDefaultLimit });
+    }
+    if (form.candidateLimit < form.defaultLimit) {
+      return t("atlas.settings.retrieval.candidateBelowLimit");
+    }
+    return null;
+  };
+
+  const saveRetrieval = async () => {
+    if (!retrievalView || !retrievalForm) return;
+    const validation = retrievalPolicyValid(retrievalForm, retrievalView);
+    if (validation) {
+      setRetrievalError(validation);
+      return;
+    }
+    setRetrievalSaving(true);
+    setRetrievalError("");
+    try {
+      const next = await saveAtlasRetrieval(retrievalForm);
+      setRetrievalView(next);
+      setRetrievalForm(retrievalFormFromPolicy(next.policy));
+      retrievalTouched.current = false;
+      setActionNotice(t("atlas.settings.retrieval.saved"));
+      await onRefreshOverview();
+    } catch (error) {
+      setRetrievalError(errorText(error, t("atlas.settings.retrieval.saveFailed")));
+    } finally {
+      setRetrievalSaving(false);
+    }
+  };
+
+  const restoreRetrieval = async () => {
+    setRetrievalSaving(true);
+    setRetrievalError("");
+    try {
+      const next = await resetAtlasRetrieval();
+      setRetrievalView(next);
+      setRetrievalForm(retrievalFormFromPolicy(next.policy));
+      retrievalTouched.current = false;
+      setActionNotice(t("atlas.settings.retrieval.restored"));
+      await onRefreshOverview();
+    } catch (error) {
+      setRetrievalError(errorText(error, t("atlas.settings.retrieval.restoreFailed")));
+    } finally {
+      setRetrievalSaving(false);
+    }
+  };
+
   const runIndexAction = async (key: string, action: () => Promise<string>) => {
     setActionLoading(key);
     setActionError("");
@@ -391,10 +513,10 @@ export default function SettingsPage({
     [t],
   );
 
-  const busy = saving || testing || actionLoading !== null;
+  const busy = saving || retrievalSaving || testing || actionLoading !== null;
   const requestClose = () => {
     if (busy || revokeOpen || discardOpen) return;
-    if (formTouched.current) setDiscardOpen(true);
+    if (formTouched.current || retrievalTouched.current) setDiscardOpen(true);
     else onClose();
   };
 
@@ -828,6 +950,146 @@ export default function SettingsPage({
               </div>
             </div>
           </ExpandableSection>
+        </section>
+
+        <section className="border-b border-border pb-5">
+          <h2 className="text-base font-semibold text-text-primary">
+            {t("atlas.settings.retrieval.section")}
+          </h2>
+          <p className="mt-1 text-sm leading-6 text-text-secondary">
+            {t("atlas.settings.retrieval.description")}
+          </p>
+          {retrievalView && retrievalForm ? (
+            <div className="mt-3 space-y-3">
+              <fieldset>
+                <legend className="text-xs font-medium text-text-secondary">
+                  {t("atlas.settings.retrieval.modeLabel")}
+                </legend>
+                <div className="mt-1.5 flex flex-wrap items-center gap-4">
+                  {(["hybrid", "lexical", "vector"] as AtlasRetrievalMode[]).map((mode) => (
+                    <label
+                      key={mode}
+                      className="inline-flex items-center gap-1.5 text-sm text-text-secondary"
+                    >
+                      <input
+                        type="radio"
+                        name="atlas-retrieval-mode"
+                        checked={retrievalForm.mode === mode}
+                        onChange={() => updateRetrievalForm({ mode })}
+                      />
+                      {t(`atlas.settings.retrieval.modes.${mode}`)}
+                    </label>
+                  ))}
+                </div>
+                <p className="mt-1 text-xs leading-5 text-text-tertiary">
+                  {t("atlas.settings.retrieval.modesHint")}
+                </p>
+              </fieldset>
+
+              <div className="max-w-md space-y-1.5">
+                <Slider
+                  label={t("atlas.settings.retrieval.lexicalWeight")}
+                  value={effectiveLexicalWeight}
+                  min={retrievalForm.mode === "hybrid" ? retrievalView.limits.minWeight : 0}
+                  max={retrievalForm.mode === "hybrid" ? retrievalView.limits.maxWeight : 100}
+                  step={1}
+                  disabled={retrievalForm.mode !== "hybrid" || retrievalSaving}
+                  valueFormatter={(value) => `${value}%`}
+                  onChange={(lexicalWeight) =>
+                    updateRetrievalForm({
+                      lexicalWeight,
+                      vectorWeight: 100 - lexicalWeight,
+                    })
+                  }
+                />
+                <p className="text-xs leading-5 text-text-secondary">
+                  {t("atlas.settings.retrieval.weightSummary", {
+                    lexical: effectiveLexicalWeight,
+                    vector: effectiveVectorWeight,
+                  })}
+                </p>
+                {retrievalForm.mode !== "hybrid" ? (
+                  <p className="text-xs leading-5 text-text-tertiary">
+                    {t(
+                      retrievalForm.mode === "lexical"
+                        ? "atlas.settings.retrieval.pureLexicalWeights"
+                        : "atlas.settings.retrieval.pureVectorWeights",
+                    )}
+                  </p>
+                ) : null}
+              </div>
+
+              <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
+                <NumberInput
+                  label={t("atlas.settings.retrieval.rrfK")}
+                  value={retrievalForm.rrfK}
+                  step={1}
+                  disabled={retrievalSaving}
+                  onChange={(value) =>
+                    updateRetrievalForm({ rrfK: Number.isFinite(value) ? value : 0 })
+                  }
+                />
+                <NumberInput
+                  label={t("atlas.settings.retrieval.candidateLimit")}
+                  value={retrievalForm.candidateLimit}
+                  step={1}
+                  disabled={retrievalSaving}
+                  onChange={(value) =>
+                    updateRetrievalForm({ candidateLimit: Number.isFinite(value) ? value : 0 })
+                  }
+                />
+                <NumberInput
+                  label={t("atlas.settings.retrieval.defaultLimit")}
+                  value={retrievalForm.defaultLimit}
+                  step={1}
+                  disabled={retrievalSaving}
+                  onChange={(value) =>
+                    updateRetrievalForm({ defaultLimit: Number.isFinite(value) ? value : 0 })
+                  }
+                />
+              </div>
+              <p className="text-xs leading-5 text-text-tertiary">
+                {t("atlas.settings.retrieval.limitsHint", {
+                  maxRrfK: retrievalView.limits.maxRrfK,
+                  maxCandidateLimit: retrievalView.limits.maxCandidateLimit,
+                  maxDefaultLimit: retrievalView.limits.maxDefaultLimit,
+                })}
+              </p>
+              {retrievalError ? (
+                <p className="text-sm text-danger-text" role="alert">
+                  {retrievalError}
+                </p>
+              ) : null}
+              <div className="flex flex-wrap items-center gap-2">
+                <Button
+                  variant="primary"
+                  onClick={() => void saveRetrieval()}
+                  disabled={retrievalSaving}
+                >
+                  {retrievalSaving
+                    ? t("atlas.common.saving")
+                    : t("atlas.settings.retrieval.save")}
+                </Button>
+                <Button
+                  variant="outline"
+                  onClick={() => void restoreRetrieval()}
+                  disabled={retrievalSaving}
+                >
+                  {t("atlas.settings.retrieval.restore")}
+                </Button>
+                <span className="text-xs text-text-tertiary">
+                  {t("atlas.settings.retrieval.defaultsHint", {
+                    rrfK: retrievalView.defaults.rrfK,
+                    candidateLimit: retrievalView.defaults.candidateLimit,
+                    defaultLimit: retrievalView.defaults.defaultLimit,
+                  })}
+                </span>
+              </div>
+              <p className="text-xs leading-5 text-text-tertiary">
+                {t("atlas.settings.retrieval.noRebuild")}
+              </p>
+            </div>
+          ) : null}
         </section>
 
         <section className="border-b border-border pb-5">

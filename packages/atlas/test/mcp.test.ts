@@ -7,6 +7,7 @@ import { test } from 'node:test';
 import { Client } from '@modelcontextprotocol/sdk/client/index.js';
 import { StdioClientTransport } from '@modelcontextprotocol/sdk/client/stdio.js';
 import { ATLAS_MCP_CONTRACT_VERSION, ATLAS_MCP_SERVER, atlasSearchInputSchema } from '../src/mcp.ts';
+import { DEFAULT_RETRIEVAL_POLICY } from '../src/retrieval-policy.ts';
 import { openAtlas, type AtlasRuntime } from '../src/runtime.ts';
 import {
   runAllJobs,
@@ -138,8 +139,22 @@ test('independent stdio MCP client completes initialize, tools/list and all thre
     for (const result of chineseResults) assertOffsets(seeded.runtime, result);
     const meta = asRecord(chinese.payload.meta, 'meta');
     assert.equal(meta.mode, 'hybrid');
+    assert.equal(meta.limitSource, 'setting');
     assert.equal(asRecord(meta.index, 'index').stale, false);
-    assert.deepEqual(meta.fusion, { method: 'rrf', rrfK: 60, candidateLimit: 40 });
+    assert.deepEqual(meta.fusion, {
+      method: 'rrf',
+      rrfK: 60,
+      candidateLimit: 40,
+      weights: { lexical: 50, vector: 50 },
+    });
+    assert.deepEqual(meta.policy, {
+      mode: 'hybrid',
+      lexicalWeight: 50,
+      vectorWeight: 50,
+      rrfK: 60,
+      candidateLimit: 40,
+      defaultLimit: 8,
+    });
     assert.deepEqual(meta.rerank, { configured: false, status: 'not_configured' });
     assert.deepEqual(meta.generation, { calls: 0 });
     assert.equal(typeof asRecord(meta.timings, 'timings').totalMs, 'number');
@@ -574,6 +589,102 @@ test('stdio stdout carries only MCP JSON-RPC and startup failures stay on stderr
   assert.match(brokenStderr, /explicit database location is required/);
 });
 
+
+test('MCP applies the shared persisted retrieval strategy and keeps model admission for vector/hybrid', { timeout: 30_000 }, async () => {
+  const seeded = await seedFixtureAtlas('mcp-retrieval-policy');
+  try {
+    const lexicalPolicy = { ...DEFAULT_RETRIEVAL_POLICY, mode: 'lexical' as const, defaultLimit: 2 };
+    seeded.runtime.manager.updateRetrievalPolicy(lexicalPolicy);
+
+    const noProvider = await connect(MCP_PRODUCTION_SERVER, seeded.dbPath);
+    try {
+      const lexical = await callTool(noProvider.client, 'atlas_search', { query: '备份保留多少天' });
+      assert.equal(lexical.raw.isError, undefined);
+      const results = asArray(lexical.payload.results, 'results');
+      assert.ok(results.length > 0 && results.length <= 2);
+      const meta = asRecord(lexical.payload.meta, 'meta');
+      assert.equal(meta.mode, 'lexical');
+      assert.equal(meta.limit, 2);
+      assert.equal(meta.limitSource, 'setting');
+      assert.deepEqual(asRecord(meta.fusion, 'fusion').weights, { lexical: 100, vector: 0 });
+      assert.equal(asRecord(meta.policy, 'policy').mode, 'lexical');
+      const embedding = asRecord(meta.embedding, 'embedding');
+      assert.equal(embedding.required, false);
+      assert.equal(embedding.providerId, null);
+      assert.equal(embedding.providerRequests, 0);
+      assert.ok(results.every((item) => asRecord(item.ranks, 'ranks').vector === null));
+
+      const explicit = await callTool(noProvider.client, 'atlas_search', {
+        query: '备份保留多少天',
+        limit: 1,
+      });
+      const explicitMeta = asRecord(explicit.payload.meta, 'meta');
+      assert.equal(explicitMeta.limit, 1);
+      assert.equal(explicitMeta.limitSource, 'caller');
+
+      // Same stdio process observes a strategy change in the shared DB;
+      // vector/hybrid still cannot bypass provider admission.
+      seeded.runtime.manager.updateRetrievalPolicy({ ...DEFAULT_RETRIEVAL_POLICY, mode: 'vector' });
+      const deniedVector = await callTool(noProvider.client, 'atlas_search', { query: '备份保留多少天' });
+      assert.equal(deniedVector.raw.isError, true);
+      assert.equal(asRecord(deniedVector.payload.error, 'error').code, 'EMBEDDING_NOT_CONFIGURED');
+
+      seeded.runtime.manager.updateRetrievalPolicy({ ...DEFAULT_RETRIEVAL_POLICY, mode: 'hybrid' });
+      const deniedHybrid = await callTool(noProvider.client, 'atlas_search', { query: '备份保留多少天' });
+      assert.equal(deniedHybrid.raw.isError, true);
+      assert.equal(asRecord(deniedHybrid.payload.error, 'error').code, 'EMBEDDING_NOT_CONFIGURED');
+    } finally {
+      await noProvider.close();
+    }
+
+    seeded.runtime.manager.updateRetrievalPolicy({ ...DEFAULT_RETRIEVAL_POLICY, mode: 'lexical' });
+    const missingEgress = await connect(MCP_PRODUCTION_SERVER, seeded.dbPath, {
+      ATLAS_EMBED_PROVIDER: 'cloudflare',
+      ATLAS_CF_ACCOUNT_ID: 'account',
+      ATLAS_CF_API_TOKEN: 'token-value',
+    });
+    try {
+      const lexical = await callTool(missingEgress.client, 'atlas_search', { query: '备份保留多少天' });
+      assert.equal(lexical.raw.isError, undefined);
+      seeded.runtime.manager.updateRetrievalPolicy({ ...DEFAULT_RETRIEVAL_POLICY, mode: 'hybrid' });
+      const denied = await callTool(missingEgress.client, 'atlas_search', { query: '备份保留多少天' });
+      assert.equal(denied.raw.isError, true);
+      const error = asRecord(denied.payload.error, 'error');
+      assert.equal(error.code, 'EMBEDDING_NOT_CONFIGURED');
+      assert.match(String(error.message), /ATLAS_ALLOW_CLOUD_TEXT_EGRESS/);
+      assert.equal(JSON.stringify(error).includes('token-value'), false);
+    } finally {
+      await missingEgress.close();
+    }
+
+    seeded.runtime.manager.updateRetrievalPolicy({
+      ...DEFAULT_RETRIEVAL_POLICY,
+      mode: 'vector',
+      rrfK: 5,
+      defaultLimit: 3,
+    });
+    const withProvider = await connect(MCP_TEST_SERVER, seeded.dbPath);
+    try {
+      const vector = await callTool(withProvider.client, 'atlas_search', { query: 'rate limit 429' });
+      assert.equal(vector.raw.isError, undefined);
+      const meta = asRecord(vector.payload.meta, 'meta');
+      assert.equal(meta.mode, 'vector');
+      assert.equal(meta.limit, 3);
+      const fusion = asRecord(meta.fusion, 'fusion');
+      assert.equal(fusion.rrfK, 5);
+      assert.deepEqual(fusion.weights, { lexical: 0, vector: 100 });
+      assert.ok(
+        asArray(vector.payload.results, 'results').every(
+          (item) => asRecord(item.ranks, 'ranks').lexical === null,
+        ),
+      );
+    } finally {
+      await withProvider.close();
+    }
+  } finally {
+    seeded.runtime.close();
+  }
+});
 
 test('version-bound MCP continuation refuses source edits, including chunk re-read and deletion', { timeout: 30_000 }, async () => {
   const seeded = await seedFixtureAtlas('mcp-continuation-version');
