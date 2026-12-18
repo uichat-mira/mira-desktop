@@ -47,7 +47,7 @@ test("attaches a verified image artifact and mirrors it to metadata.media", asyn
   fs.writeFileSync(absolutePath, "png");
   await imageGenerationJobsRepository.create({
     id: "image-task-1", providerId: "test", executionKind: "sync-http", status: "succeeded",
-    requestSummary: { providerId: "test", providerParamKeys: [], inputFileCount: 0, hasWorkflowApiJson: false },
+    requestSummary: { providerId: "test", providerParamKeys: [] },
     artifacts: [{ id: "artifact-1", type: "image", source: "base64", mimeType: "image/png", localPath: absolutePath }],
     createdAt: "2026-01-01T00:00:00.000Z", updatedAt: "2026-01-01T00:00:00.000Z",
   });
@@ -67,7 +67,7 @@ test("rejects relative and task-mismatched paths, and reports cleanup failures",
   fs.writeFileSync(runningPath, "partial-png");
   await imageGenerationJobsRepository.create({
     id: "running-image-task", providerId: "test", executionKind: "sync-http", status: "running",
-    requestSummary: { providerId: "test", providerParamKeys: [], inputFileCount: 0, hasWorkflowApiJson: false },
+    requestSummary: { providerId: "test", providerParamKeys: [] },
     artifacts: [{ id: "running-artifact", type: "image", source: "base64", mimeType: "image/png", localPath: runningPath }],
     createdAt: "2026-01-01T00:00:00.000Z", updatedAt: "2026-01-01T00:00:00.000Z",
   });
@@ -89,7 +89,7 @@ const createAttachedAssistantMedia = async (userId: number, label: string, withP
   const absolutePath = path.join(imageRoot, `${label}-${crypto.randomUUID()}.png`);
   fs.writeFileSync(absolutePath, "png");
   const taskId = `task-${crypto.randomUUID()}`;
-  await imageGenerationJobsRepository.create({ id: taskId, providerId: "test", executionKind: "sync-http", status: "succeeded", requestSummary: { providerId: "test", providerParamKeys: [], inputFileCount: 0, hasWorkflowApiJson: false }, artifacts: [{ id: `artifact-${taskId}`, type: "image", source: "base64", mimeType: "image/png", localPath: absolutePath }], createdAt: "2026-01-01T00:00:00.000Z", updatedAt: "2026-01-01T00:00:00.000Z" });
+  await imageGenerationJobsRepository.create({ id: taskId, providerId: "test", executionKind: "sync-http", status: "succeeded", requestSummary: { providerId: "test", providerParamKeys: [] }, artifacts: [{ id: `artifact-${taskId}`, type: "image", source: "base64", mimeType: "image/png", localPath: absolutePath }], createdAt: "2026-01-01T00:00:00.000Z", updatedAt: "2026-01-01T00:00:00.000Z" });
   const media = await chatMediaService.attach({ threadId: thread.id, messageId: assistant.id, taskId, mediaType: "image", absolutePath, mimeType: "image/png" });
   return { thread, assistant, media, absolutePath, parent };
 };

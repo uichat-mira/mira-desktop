@@ -128,7 +128,7 @@ export const modelConfigService = {
       : modelParamTemplateRepository.findAll();
 
     const result: Record<NonLanguageModelType, ParamTemplateResponse[]> = {
-      imageGeneration: [], voice: [],
+      voice: [],
     };
     for (const row of rows) {
       if (isNonLanguageModelType(row.modelType)) result[row.modelType].push(toParamTemplateResponse(row));

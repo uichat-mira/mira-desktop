@@ -37,6 +37,12 @@ const INTERNAL_PROFILE_BLUEPRINTS: Array<{
     supportingToolIds: ["write", "edit", "delete", "move", "apply_patch"],
   },
   {
+    id: "image_generation", title: "Image Generation", domain: "image_generation",
+    description: "Generate an image from a text prompt and deliver it in chat.",
+    tags: ["image", "generation"], core: true, supportingToolIds: ["generate_image"],
+    workbench: { label: "图像生成", description: "根据文字描述生成图片。", icon: "image", order: 35 },
+  },
+  {
     id: "web",
     title: "Web",
     description: "Access public web information: discover relevant public sources or retrieve a known public URL.",

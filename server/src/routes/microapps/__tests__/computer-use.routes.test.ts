@@ -15,8 +15,6 @@ import { createTimestampedTestArtifactPath } from "@/test-support/artifacts.js";
 import { sendRouteError } from "@/utils/route-errors.js";
 import type { TtsService } from "@/microapps/tts/index.js";
 import microappsRoute, {
-  type ComfyUiStudioRouteService,
-  type ImageGenerationRouteService,
 } from "../index.js";
 
 const testDbPath = createTimestampedTestArtifactPath(
@@ -43,15 +41,6 @@ afterAll(() => {
   }
 });
 
-const imageGenerationService: ImageGenerationRouteService = {
-  async createGeneration() {
-    throw new Error("not used in computer use route tests");
-  },
-  async getGeneration() {
-    throw new Error("not used in computer use route tests");
-  },
-};
-
 const ttsService = {
   async getOverview() {
     return { providers: [], recentJobs: [] };
@@ -68,8 +57,6 @@ const createApp = async () => {
   });
   app.setErrorHandler(sendRouteError);
   await app.register(microappsRoute, {
-    imageGenerationService,
-    comfyUiStudioService: {} as ComfyUiStudioRouteService,
     ttsService,
   });
   return app;

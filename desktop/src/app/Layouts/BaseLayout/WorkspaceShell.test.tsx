@@ -19,6 +19,14 @@ describe("WorkspaceShell", () => {
     expect(screen.queryByRole("link")).not.toBeInTheDocument();
   });
 
+  it("keeps the chat divider on the shell across a route remount without primary content", () => {
+    const chat = <WorkspaceShell sidebarContent={<span>Threads</span>} mainContent={null} />;
+    const { rerender } = render(chat);
+    rerender(null);
+    rerender(chat);
+    expect(screen.getByRole("main")).toHaveClass("border-l", "border-border/70");
+  });
+
   it("keeps the layout default and the existing custom surface presentation distinct", () => {
     const { rerender } = render(
       <WorkspaceShell sidebarContent={null} mainContent={<span>Content</span>} />,

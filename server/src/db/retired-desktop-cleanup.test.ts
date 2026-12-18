@@ -84,3 +84,27 @@ describe("DSK-024 one-time retirement migration", () => {
     } finally { db.close(); }
   });
 });
+
+it("retires only marketplace caches and preserves installed MCP data on repeated startup", () => {
+  const db = new Database(":memory:");
+  try {
+    db.pragma("foreign_keys = ON");
+    db.exec(`
+      CREATE TABLE mcp_marketplace_servers (id TEXT PRIMARY KEY);
+      CREATE TABLE mcp_marketplace_sync_state (cursor TEXT);
+      INSERT INTO mcp_marketplace_servers VALUES ('docs');
+      INSERT INTO mcp_marketplace_sync_state VALUES ('old');
+      CREATE TABLE external_mcp_servers (id TEXT, source TEXT, agent_enabled INTEGER, config_json TEXT, secret_json TEXT);
+      INSERT INTO external_mcp_servers VALUES ('docs','registry',1,'config','secret'), ('local','manual',0,'local','');
+    `);
+    const installed = () => db.prepare("SELECT * FROM external_mcp_servers ORDER BY id").all();
+    const before = installed();
+    expect(migrateRetiredDesktopData(db).droppedTables).toEqual([
+      "mcp_marketplace_servers", "mcp_marketplace_sync_state",
+    ]);
+    expect(migrateRetiredDesktopData(db).droppedTables).toEqual([]);
+    expect(installed()).toEqual(before);
+  } finally {
+    db.close();
+  }
+});

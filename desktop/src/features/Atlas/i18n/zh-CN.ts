@@ -166,7 +166,6 @@ const atlas = {
     },
     search: {
       title: "检索",
-      description: "在资料中查找相关片段，不生成回答。",
       queryLabel: "查询",
       queryPlaceholder: "输入要查找的内容，按 Enter 检索",
       limit: "返回片段数",
@@ -282,7 +281,7 @@ const atlas = {
         advanced: "高级模型参数",
         credential: "凭证",
         credentialPlaceholder: "输入新凭证；已保存凭证不会显示",
-        credentialHint: "凭证仅作为本次表单临时状态，不写入 renderer 存储、URL 或日志。保持原供应商与端点时可留空以复用已保存凭证；更换端点必须输入新凭证。",
+        credentialHint: "留空可沿用已保存的凭证。更换供应商或端点后，请重新输入。",
         credentialRequired: "请输入凭证",
         endpointCredentialRequired: "更换供应商或端点需要输入新凭证",
         egress: "允许将文本发送到该模型端点",
@@ -313,8 +312,8 @@ const atlas = {
         testSuccess: "返回维度 {{dimensions}} · 指纹 {{fingerprint}}",
         testFailedTitle: "连接测试失败",
         testFailed: "模型连接测试失败",
-        testNotIndex: "测试成功不代表索引已生效；索引状态以实际目标/活动代为准。",
-        saveImpact: "保存会持久化配置并重新绑定模型。目标变化时会请求重建索引；失败不会自动切换回旧模型或混用向量。",
+        testNotIndex: "连接测试仅验证模型。请在「索引状态」查看索引是否生效。",
+        saveImpact: "更换索引目标后会请求重建。失败时不会自动切回旧模型或混用向量。",
         revoke: "撤销外发授权",
         revokeTitle: "撤销外发授权？",
         revokeDescription: "撤销后不会发起新的模型请求。已经发送到端点的内容无法撤回。",
@@ -411,7 +410,6 @@ const atlas = {
       },
       rerank: {
         section: "重排序",
-        description: "当前实现没有可用的重排序合同。",
         notConfigured: "未配置",
       },
       agent: {

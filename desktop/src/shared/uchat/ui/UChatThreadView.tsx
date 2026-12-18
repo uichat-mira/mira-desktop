@@ -346,7 +346,6 @@ export function UChatThreadView({
   runStatus,
   threadStatus,
   capabilities,
-  hasKnowledgeBase,
   placeholder,
   isSendDisabled,
   isComposerDisabled = isSendDisabled,
@@ -378,7 +377,6 @@ export function UChatThreadView({
   runStatus: ChatRunStatus;
   threadStatus: "idle" | "loading" | "ready" | "error";
   capabilities: ChatRuntimeCapabilities;
-  hasKnowledgeBase: boolean;
   placeholder: string;
   isComposerDisabled?: boolean;
   isSendDisabled: boolean;
@@ -579,7 +577,7 @@ export function UChatThreadView({
         </div>
 
         <div className="relative flex min-h-0 flex-1">
-          <div className="relative flex min-h-0 min-w-0 flex-1 overflow-hidden rounded-tl-[14px] border-l border-border/70 bg-surface-secondary">
+          <div className="relative flex min-h-0 min-w-0 flex-1 overflow-hidden bg-surface-secondary">
             <UChatThreadHeader
               title={title}
               corner={HeaderCorner ? <HeaderCorner /> : undefined}

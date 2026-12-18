@@ -6,23 +6,13 @@ import {
   supportsRoleForProvider,
 } from "./catalog.js";
 
-test("global provider capabilities exclude retrieval roles", () => {
+test("global provider capabilities exclude retrieval and image roles", () => {
   for (const code of ["volcengine","openai","cloudflare","ollama"] as const) {
+    assert.equal("imageAdapter" in getProviderCapabilities(code), false);
+    assert.equal(supportsRoleForProvider(code,"imageGeneration"),false);
     assert.equal(supportsRoleForProvider(code,"embedding"),false);
     assert.equal(supportsRoleForProvider(code,"rerank"),false);
   }
-});
-
-test("image-generation capability is declared independently from chat compatibility", () => {
-  assert.equal(getProviderDefinition("openai").imageAdapter, "openai-images");
-  assert.equal(getProviderDefinition("volcengine").imageAdapter, "openai-images");
-  assert.equal(getProviderDefinition("ollama").imageAdapter, "none");
-
-  const openAiCapabilities = getProviderCapabilities("openai");
-  assert.ok(openAiCapabilities.supportsRoles.includes("imageGeneration"));
-  assert.equal(supportsRoleForProvider("openai", "imageGeneration"), true);
-  assert.equal(supportsRoleForProvider("volcengine", "imageGeneration"), true);
-  assert.equal(supportsRoleForProvider("cloudflare", "imageGeneration"), false);
 });
 
 test("Volcengine Plan templates expose separate services under one provider", () => {
@@ -42,14 +32,6 @@ test("Volcengine Plan templates expose separate services under one provider", ()
   assert.equal(
     supportsRoleForProvider("volcengine-code-plan", "embedding"),
     false,
-  );
-  assert.equal(
-    getProviderDefinition("volcengine-code-plan").imageAdapter,
-    "none",
-  );
-  assert.equal(
-    getProviderDefinition("volcengine-agent-plan").imageAdapter,
-    "none",
   );
   assert.equal(
     supportsRoleForProvider("volcengine-code-plan", "voice"),

@@ -15,7 +15,6 @@ import {
   approveAgentRun,
   rejectAgentRun,
   createChatWorkspace,
-  listChatWorkspaces,
   updateThread,
   type ChatWorkspace,
 } from "@/shared/api/thread";
@@ -34,13 +33,11 @@ import {
   formatRoleReplyingLabel,
   resolveActiveRoleId,
   resolveRoleAvatarSrc,
-  shouldShowRoleImageAction,
   upsertRoleSummary,
 } from "./roleChatState";
 import { isValidWorkspaceRootPath } from "../core/runtimePolicies";
 import ThreadContextSummaryModalContent from "./ThreadContextSummaryModalContent";
 import {
-  generateChatMessageImage,
   synthesizeChatMessageTts,
 } from "../adapters/chatMediaOrchestration";
 import {
@@ -110,11 +107,11 @@ export default function UChatThread() {
     setDraftRoleId,
     setDraftAgentEnabled,
     setDraftWorkspaceId,
+    draftImageEnabled,
     setDraftImageEnabled,
   } = useChatThreadDraftState();
   const [isRolePickerOpen, setRolePickerOpen] = useState(false);
   const [roles, setRoles] = useState<RoleSummary[]>([]);
-  const [workspaces, setWorkspaces] = useState<ChatWorkspace[]>([]);
   const [workspacePickerOpen, setWorkspacePickerOpen] = useState(false);
   const [workspaceCreateOpen, setWorkspaceCreateOpen] = useState(false);
   const [workspaceName, setWorkspaceName] = useState("");
@@ -234,26 +231,6 @@ export default function UChatThread() {
     return () => window.removeEventListener("uichat:chat-media-updated", handleMediaUpdated);
   }, [activeThreadId, runtime]);
 
-  useEffect(() => {
-    let disposed = false;
-    const loadWorkspaces = async () => {
-      try {
-        setWorkspaces(await listChatWorkspaces());
-      } catch (error) {
-        if (!disposed) {
-          message.error(
-            error instanceof Error ? error.message : t("chat.sidebar.workspaceLoadFailed"),
-          );
-        }
-      }
-    };
-
-    void loadWorkspaces();
-    return () => {
-      disposed = true;
-    };
-  }, [t]);
-
   const activeRoleId = resolveActiveRoleId({
     hasPersistedThread: Boolean(activeThreadId),
     persistedRoleId,
@@ -357,14 +334,14 @@ export default function UChatThread() {
         metadata: {
 
           roleId,
-          imageEnabled: true,
+          imageEnabled: false,
         },
       });
       await runtime.refreshThread(activeThreadId);
       setDraftRoleId(null);
     } else {
       setDraftRoleId(roleId);
-      setDraftImageEnabled(true);
+      setDraftImageEnabled(false);
     }
     return true;
   };
@@ -376,6 +353,7 @@ export default function UChatThread() {
           metadata: {
 
             roleId: null,
+            imageEnabled: false,
           },
         });
         await runtime.refreshThread(activeThreadId);
@@ -409,7 +387,6 @@ export default function UChatThread() {
     try {
       await createChatWorkspace({ name, rootPath });
       setWorkspaceCreateOpen(false);
-      setWorkspaces(await listChatWorkspaces());
     } catch (error) {
       setWorkspaceRootPathError(t("chat.sidebar.workspaceRootPathInvalid"));
     }
@@ -436,7 +413,6 @@ export default function UChatThread() {
     await runtime.refreshThread(targetThreadId);
     setWorkspacePickerOpen(false);
     setWorkspaceTargetThreadId(null);
-    setWorkspaces(await listChatWorkspaces());
   };
 
   const handleAgentSend = async () => {
@@ -519,33 +495,28 @@ export default function UChatThread() {
     if (activeThreadId) await runtime.refreshThread(activeThreadId);
   };
 
-  const handleRequestImage = async (assistantMessage: (typeof messages)[number]) => {
-    if (!activeThread || !activeRoleId) return;
-    try {
-      await generateChatMessageImage(activeThread, assistantMessage);
-      if (activeThreadId) await runtime.refreshThread(activeThreadId);
-    } catch (error) {
-      if (activeThreadId) {
-        await runtime.refreshThread(activeThreadId).catch(() => undefined);
-      }
-      const detail = error instanceof Error ? error.message : t("chat.thread.media.unknownError");
-      message.error(`${t("chat.thread.media.imageFailed")}: ${detail}`);
-    }
-  };
   const regenerateMessage = useCallback((messageId: string) =>
     savingStrength.current.has(activeThreadId) ? undefined : runtime.regenerate(messageId),
     [runtime, activeThreadId]);
   const editMessage = useCallback<NonNullable<React.ComponentProps<typeof UChatThreadView>["onEditUserMessage"]>>(
     (messageId, text, parts) => savingStrength.current.has(activeThreadId) ? undefined : runtime.editUserMessage(messageId, text, parts),
     [runtime, activeThreadId]);
-  const showImageAction = shouldShowRoleImageAction({
-    roleId: activeRoleId,
-    knowledgeBaseId: null,
-  });
+  const imageEnabled = activeThreadId ? activeThread?.metadata?.imageEnabled === true : draftImageEnabled;
+  const toggleImage = async () => {
+    if (isRunning || savingStrength.current.has(activeThreadId)) return;
+    if (!activeThreadId) { setDraftImageEnabled(!imageEnabled); return; }
+    savingStrength.current.add(activeThreadId);
+    setSavingStrengthIds(new Set(savingStrength.current));
+    try { await runtime.updateThread(activeThreadId, {metadata:{imageEnabled:!imageEnabled}}); }
+    catch (e) { message.error(String(e)); }
+    finally { savingStrength.current.delete(activeThreadId); setSavingStrengthIds(new Set(savingStrength.current)); }
+  };
 
   return (
     <>
-      <AgentExecutionComposerContext.Provider value={{enabled:isAgentEnabled && !historicalKnowledgeThread, disabled:isRunning || strengthSaving, value:strength, approvalValue:approval, onApprovalSelect:value=>void handleApproval(value), modelPicker: historicalKnowledgeThread ? undefined : {
+      <AgentExecutionComposerContext.Provider value={{
+        image: activeRoleId ? undefined : { enabled: imageEnabled, toggle: () => void toggleImage() },
+        enabled:isAgentEnabled && !historicalKnowledgeThread, disabled:isRunning || strengthSaving, value:strength, approvalValue:approval, onApprovalSelect:value=>void handleApproval(value), modelPicker: historicalKnowledgeThread ? undefined : {
         ariaLabel: t("settings.agentModels.defaultMain"),
         value: mainModel ? JSON.stringify([mainModel.binding.providerId, mainModel.binding.modelId]) : "",
         selectedLabel: mainModel?.name || t("settings.agentModels.chooseMain"),
@@ -555,8 +526,6 @@ export default function UChatThread() {
       }, modelKey:mainModel?.key??"", onSelect:value=>void handleStrength(value)}}>
       <DesktopChatMessageExtensionsProvider
         onRequestTts={handleRequestTts}
-        onRequestImage={showImageAction ? handleRequestImage : undefined}
-        showImageAction={showImageAction}
       >
         <UChatThreadView
           activeThreadId={activeThreadId}
@@ -572,7 +541,6 @@ export default function UChatThread() {
           runStatus={currentThreadRunStatus}
           threadStatus={threadStatus}
           capabilities={capabilities}
-          hasKnowledgeBase={false}
           placeholder={historicalKnowledgeThread ? t("chat.thread.legacyKnowledgeReadOnly", { defaultValue: "Legacy knowledge-base conversation · read only" }) : placeholder}
           isComposerDisabled={isComposerDisabled || historicalKnowledgeThread}
           isSendDisabled={isSendDisabled || historicalKnowledgeThread || strengthSaving || modelSaving || modelsLoading}

@@ -7,6 +7,7 @@ export type MicroAppProviderConfig = {
   baseUrl: string;
   apiKey: string;
   modelId: string;
+  enabled: boolean;
   updatedAt: string;
 };
 
@@ -16,7 +17,13 @@ export function getMicroAppProviderConfig(app: MicroAppProviderConfig["app"]) {
 
 export function saveMicroAppProviderConfig(
   app: MicroAppProviderConfig["app"],
-  config: Omit<MicroAppProviderConfig, "app" | "updatedAt">,
+  config: Omit<MicroAppProviderConfig, "app" | "updatedAt" | "enabled">,
 ) {
   return put<MicroAppProviderConfig>(`/microapps/provider-config/${app}`, config);
 }
+
+export const getImageReadiness = () =>
+  get<{ state: "ready" | "unavailable" }>("/microapps/image-generation/readiness");
+
+export const setImageGenerationEnabled = (enabled: boolean) =>
+  put<{ enabled: boolean }>("/microapps/image-generation/enabled", { enabled });

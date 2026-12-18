@@ -4,7 +4,6 @@ import { microAppsRepository } from "@/db/repositories/micro-apps.repository.js"
 import { writeStructuredLog } from "@/logger";
 import { mcpBadRequest } from "@/tools/core/errors.js";
 import { evolvingKnowledgeMicroApp } from "./apps/evolving-knowledge.microapp.js";
-import { imageGenerationMicroApp } from "./apps/image-generation.microapp.js";
 import { ttsMicroApp } from "./apps/tts.microapp.js";
 import type {
   MicroAppDefinition,
@@ -13,7 +12,6 @@ import type {
 } from "./types.js";
 
 const definitions = new Map<string, MicroAppDefinition>([
-  [imageGenerationMicroApp.type, imageGenerationMicroApp],
   [ttsMicroApp.type, ttsMicroApp],
   [evolvingKnowledgeMicroApp.type, evolvingKnowledgeMicroApp],
 ]);

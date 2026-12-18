@@ -54,15 +54,14 @@ GET /models/:type/config
 
 `type` 可选：
 
-- `imageGeneration`
 - `voice`
 
-全局 embedding、rerank 已退役。数据库中的历史记录保留，配置接口不再接受这两个角色。
+全局生图、向量和重排角色已退役。历史记录保留，旧角色不参与配置导出。含旧角色的备份无法直接导入。
 
 示例：
 
 ```bash
-curl http://<backend-host>:<backend-port>/models/imageGeneration/config
+curl http://<backend-host>:<backend-port>/models/voice/config
 ```
 
 ### 按类型更新默认配置
@@ -75,7 +74,7 @@ PUT /models/:type/config
 
 ```http
 GET /models/param-templates
-GET /models/param-templates?type=imageGeneration
+GET /models/param-templates?type=voice
 ```
 
 ### 读取服务商列表
@@ -88,7 +87,6 @@ GET /providers
 
 - `assignedRoles`：当前默认绑定到该 provider 的角色列表
 - `capabilities.syncAdapter`：模型同步协议
-- `capabilities.imageAdapter`：生图协议，`none` 表示不支持
 - `capabilities.supportsRoles`：后端 catalog 认定该 provider 可承接的角色列表
 
 ### 导出模型设置
@@ -113,10 +111,7 @@ PUT /providers/model-settings/import
 GET /providers/:providerCode
 ```
 
-`provider.capabilities` 与列表接口保持同一份能力真相，用于判断：
-
-- 当前 provider 是否支持 `imageGeneration`
-- 当前 provider 走哪种 adapter，而不是把生图混成 chat completion
+图像生成独立使用能力页的 OpenAI Images 配置。
 
 ## 前端调用规则
 
@@ -138,5 +133,5 @@ baseURL = getApiBaseUrl()
 
 ```ts
 get("/models");
-put("/models/imageGeneration/config", payload);
+put("/models/voice/config", payload);
 ```

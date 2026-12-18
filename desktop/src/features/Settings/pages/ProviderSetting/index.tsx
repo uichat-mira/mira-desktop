@@ -8,34 +8,55 @@ import { Select } from "@/shared/ui/Select";
 import { Modal } from "@/shared/ui/Modal";
 import { message } from "@/shared/ui/Message";
 import ConfirmDialog from "@/shared/ui/ConfirmDialog";
-import { languageModelProtocols, type LanguageModelEntry as Model, type LanguageModelProtocol, type LanguageModelProvider as Provider, type LanguageModelProviderInput as Input } from "@ui-chat-mira/core/language-models";
+import { workersAiAccount, workersAiEndpoint, languageModelProtocols, type LanguageModelEntry as Model, type LanguageModelProtocol, type LanguageModelProvider as Provider, type LanguageModelProviderInput as Input } from "@ui-chat-mira/core/language-models";
 import { listLanguageModelProviders, createLanguageModelProvider, updateLanguageModelProvider, deleteLanguageModelProvider, discoverLanguageModelProviders, testLanguageModelProvider } from "@/shared/api/languageModels";
 
 const key = "settings.providers.";
 const labels: Record<LanguageModelProtocol, string> = { "openai-completions": "OpenAI (v1)", "openai-responses": "OpenAI (Responses)", "anthropic-messages": "Claude" };
-const protocols = languageModelProtocols.map(value => ({ value, label: labels[value] }));
+const workersAi = "cloudflare-workers-ai";
+const workersAiLabel = "Cloudflare Workers AI";
+type Preset = LanguageModelProtocol | typeof workersAi;
+const protocols = [
+  ...languageModelProtocols.map(value => ({ value, label: labels[value] })),
+  { value: workersAi, label: workersAiLabel },
+];
 const empty: Input = { name: "", endpoint: "", protocol: "openai-completions", apiKey: "", models: [] };
 
-function ProtocolField({ value, onChange }: { value: LanguageModelProtocol; onChange: (value: LanguageModelProtocol) => void }) {
+function ProtocolField({ value, onChange }: { value: Preset; onChange: (value: Preset) => void }) {
   const { t } = useTranslation();
-  return <Select compact label={t(key + "protocol")} value={value} onChange={value => onChange(value as LanguageModelProtocol)} options={protocols} />;
+  return <Select compact label={t(key + "protocol")} value={value} onChange={value => onChange(value as Preset)} options={protocols} />;
 }
 
 function ModelEditor({ initial, models, onClose, onSave }: { initial: Model | null; models: Model[]; onClose: () => void; onSave: (model: Model) => void }) {
   const { t } = useTranslation();
   const [model, setModel] = useState<Model>(initial ?? { id: "", name: "" });
   const id = model.id.trim();
-  const canSave = Boolean(id && !models.some(item => item.id === id && item.id !== initial?.id));
+  const [windowText, setWindow] = useState(String(initial?.contextWindow ?? ""));
+  const [outputText, setOutput] = useState(String(initial?.maxTokens ?? ""));
+  const valid = (text: string) => !text || (/^[1-9][0-9]*$/.test(text) && Number.isSafeInteger(Number(text)));
+  const validLimits = valid(windowText) && valid(outputText) &&
+    (!windowText || !outputText || Number(outputText) < Number(windowText));
+  const discovered = initial?.id === id ? initial.discovered : undefined;
+  const canSave = Boolean(validLimits && id && !models.some(item => item.id === id && item.id !== initial?.id));
   return (
     <div className="space-y-3 rounded-ui-control border border-border bg-surface-secondary p-3">
       <div className="text-xs font-medium text-text-primary">{t(key + (initial ? "editModel" : "addModel"))}</div>
       <div className="grid gap-3 sm:grid-cols-2">
         <TextInput compact label={t(key + "modelId")} value={model.id} onChange={id => setModel({ ...model, id })} autoFocus />
         <TextInput compact label={t(key + "modelName")} value={model.name} onChange={name => setModel({ ...model, name })} />
+        <TextInput compact label={t(key + "contextWindow")} value={windowText} onChange={setWindow}
+          placeholder={String(discovered?.contextWindow ?? t(key + "automatic"))} />
+        <TextInput compact label={t(key + "maxTokens")} value={outputText} onChange={setOutput}
+          placeholder={String(discovered?.maxTokens ?? t(key + "automatic"))} />
       </div>
+      {!validLimits && <p role="alert" className="text-xs text-danger">{t(key + "invalidLimits")}</p>}
       <div className="flex justify-end gap-2">
         <Button size="xs" variant="ghost" onClick={onClose}>{t("common.actions.cancel")}</Button>
-        <Button size="xs" variant="primary" disabled={!canSave} onClick={() => onSave({ id, name: model.name.trim() || id })}>{t(key + "confirmDraft")}</Button>
+        <Button size="xs" variant="primary" disabled={!canSave} onClick={() => onSave({ id, name: model.name.trim() || id,
+          ...(discovered ? { discovered } : {}),
+          ...(windowText ? { contextWindow: Number(windowText) } : {}),
+          ...(outputText ? { maxTokens: Number(outputText) } : {}),
+        })}>{t(key + "confirmDraft")}</Button>
       </div>
     </div>
   );
@@ -51,7 +72,7 @@ function ProviderCard({ provider, onOpen }: { provider: Provider; onOpen: () => 
         <ArrowUpRight size={15} className="text-text-tertiary transition-colors group-hover:text-text-primary" />
       </div>
       <span className="mt-3 block w-full truncate text-sm font-semibold text-text-primary">{provider.name}</span>
-      <span className="mt-1 block w-full truncate text-xs text-text-secondary">{labels[provider.protocol]}</span>
+      <span className="mt-1 block w-full truncate text-xs text-text-secondary">{workersAiAccount(provider) ? workersAiLabel : labels[provider.protocol]}</span>
       <span className="mt-1.5 block w-full truncate text-[11px] text-text-tertiary" title={provider.endpoint}>{provider.endpoint}</span>
       <span className="mt-4 flex w-full items-center justify-between gap-2 border-t border-border pt-3 text-xs text-text-tertiary">
         <span>{t(key + "modelCount", { count: provider.models.length })}</span>
@@ -64,17 +85,32 @@ function ProviderCard({ provider, onOpen }: { provider: Provider; onOpen: () => 
 function ProviderDialog({ provider, onClose, onSaved, onDeleted }: { provider: Provider | null; onClose: () => void; onSaved: (provider: Provider) => void; onDeleted: (id: string) => void }) {
   const { t } = useTranslation();
   const [draft, setDraft] = useState<Input>(() => provider ? { name: provider.name, endpoint: provider.endpoint, protocol: provider.protocol, models: provider.models } : empty);
+  const [account, setAccount] = useState(() => workersAiAccount(draft));
+  const isWorkersAi = account !== null;
+  const changePreset = (preset: Preset) => {
+    if (preset === workersAi) {
+      const id = workersAiAccount({ protocol: "openai-completions", endpoint: draft.endpoint });
+      setAccount(id ?? "");
+      setDraft({ ...draft, protocol: "openai-completions", endpoint: id ? draft.endpoint : "",
+        name: draft.name.trim() ? draft.name : workersAiLabel, apiKey: id ? draft.apiKey : undefined });
+    } else {
+      setAccount(null);
+      setDraft({ ...draft, protocol: preset, ...(isWorkersAi ? { endpoint: "", apiKey: undefined } : {}) });
+    }
+  };
   const [editing, setEditing] = useState<{ model: Model | null } | null>(null);
   const [confirmDelete, setConfirmDelete] = useState(false);
   const [busy, setBusy] = useState(false);
   const connectionChanged = Boolean(provider && (draft.endpoint.trim() !== provider.endpoint || draft.protocol !== provider.protocol || draft.apiKey !== undefined));
   const credentialsNeedUpdate = Boolean(provider?.hasApiKey && draft.apiKey === undefined && (draft.endpoint.trim() !== provider.endpoint || draft.protocol !== provider.protocol));
-  const canSave = Boolean(draft.name.trim() && draft.endpoint.trim() && !credentialsNeedUpdate && !editing && !busy);
+  const canSave = Boolean(draft.name.trim() && draft.endpoint.trim() && (!isWorkersAi || workersAiAccount(draft)) && !credentialsNeedUpdate && !editing && !busy);
   const save = async () => {
     if (!canSave) return;
     setBusy(true);
     try {
-      const saved = provider ? await updateLanguageModelProvider(provider.id, draft) : await createLanguageModelProvider(draft);
+      const sourceChanged = provider && (draft.endpoint.trim() !== provider.endpoint || draft.protocol !== provider.protocol);
+      const data = sourceChanged ? { ...draft, models: draft.models.map(({discovered, ...model}) => model) } : draft;
+      const saved = provider ? await updateLanguageModelProvider(provider.id, data) : await createLanguageModelProvider(draft);
       onSaved(saved);
     } catch (err) { message.error(err instanceof Error ? err.message : t(key + "saveFailed")); }
     finally { setBusy(false); }
@@ -92,7 +128,18 @@ function ProviderDialog({ provider, onClose, onSaved, onDeleted }: { provider: P
     try {
       const found = await discoverLanguageModelProviders(provider.id);
       // Keep existing model names and manual entries; discovery does not silently delete them.
-      setDraft(current => ({ ...current, models: [...current.models, ...found.filter(item => !current.models.some(existing => existing.id === item.id))] }));
+      setDraft(current => {
+        const models = new Map(current.models.map(model => [model.id, model]));
+        for (const item of found) {
+          const existing = models.get(item.id);
+          if (!existing) models.set(item.id, item);
+          else {
+            const { discovered: previous, ...manual } = existing;
+            models.set(item.id, item.discovered ? { ...manual, discovered: item.discovered } : manual);
+          }
+        }
+        return { ...current, models: [...models.values()] };
+      });
     } catch (err) { message.error(err instanceof Error ? err.message : t(key + "operationFailed")); }
     finally { setBusy(false); }
   };
@@ -118,13 +165,21 @@ function ProviderDialog({ provider, onClose, onSaved, onDeleted }: { provider: P
         <div className="space-y-4 px-1">
           <fieldset disabled={busy} className={provider ? "grid grid-cols-1 gap-x-5 gap-y-3 sm:grid-cols-2" : "space-y-3"}>
             <TextInput compact={Boolean(provider)} label={t(key + "name")} value={draft.name} onChange={name => setDraft({ ...draft, name })} autoFocus={!provider} />
-            <ProtocolField value={draft.protocol} onChange={protocol => setDraft({ ...draft, protocol })} />
+            <ProtocolField value={isWorkersAi ? workersAi : draft.protocol} onChange={changePreset} />
+            {isWorkersAi ? (
+              <TextInput compact={Boolean(provider)} label="Account ID" value={account} onChange={value => {
+                const id = value.trim();
+                setAccount(id);
+                setDraft({ ...draft, endpoint: provider && workersAiAccount(provider) === id ? provider.endpoint : workersAiEndpoint(id) });
+              }} />
+            ) : (
             <div className="space-y-1">
               <TextInput compact={Boolean(provider)} label={t(key + "endpoint")} value={draft.endpoint} onChange={endpoint => setDraft({ ...draft, endpoint })} />
               <p className="text-xs text-text-tertiary">{t(key + (draft.protocol === "anthropic-messages" ? "anthropicEndpointHint" : "openaiEndpointHint"))}</p>
             </div>
+            )}
             <div className="space-y-1">
-              <TextInput compact={Boolean(provider)} label={t(key + "apiKey")} type="password" autoComplete="off" placeholder={keyPlaceholder} value={draft.apiKey ?? ""} onChange={apiKey => setDraft({ ...draft, apiKey: apiKey || undefined })} />
+              <TextInput compact={Boolean(provider)} label={isWorkersAi ? "API Token" : t(key + "apiKey")} type="password" autoComplete="off" placeholder={keyPlaceholder} value={draft.apiKey ?? ""} onChange={apiKey => setDraft({ ...draft, apiKey: apiKey || undefined })} />
               {provider?.hasApiKey && <Button size="xs" variant="link" onClick={() => setDraft({ ...draft, apiKey: draft.apiKey === "" ? undefined : "" })}>{t(key + (draft.apiKey === "" ? "retainExistingKey" : "clearKey"))}</Button>}
               {credentialsNeedUpdate && <p className="text-xs text-text-secondary">{t(key + "replaceKeyRequired")}</p>}
             </div>
@@ -133,7 +188,7 @@ function ProviderDialog({ provider, onClose, onSaved, onDeleted }: { provider: P
             <div className="flex flex-wrap items-center justify-between gap-2 pb-2">
               <h3 className="text-sm font-medium text-text-primary">{t(key + "directory")}</h3>
               <div className="flex items-center gap-1">
-                <Button size="xs" variant="ghost" disabled={busy || connectionChanged || Boolean(editing)} title={connectionChanged ? t(key + "saveBeforeOperation") : undefined} onClick={discover}>{t(key + "discover")}</Button>
+                <Button size="xs" variant="ghost" disabled={busy || connectionChanged || Boolean(editing)} title={connectionChanged ? t(key + "saveBeforeOperation") : undefined} onClick={discover}>{t(key + (isWorkersAi ? "importPiModels" : "discover"))}</Button>
                 <Button size="xs" variant="outline" disabled={busy || Boolean(editing)} onClick={() => setEditing({ model: null })}><Plus size={14} />{t(key + "addModel")}</Button>
               </div>
             </div>

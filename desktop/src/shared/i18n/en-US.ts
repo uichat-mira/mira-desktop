@@ -69,7 +69,7 @@ const enUS = {
       evaluationCenter: "Knowledge Evaluation Center",
       development: "Development",
       developmentLogs: "Logs",
-      mcp: "MCP Marketplace",
+      mcp: "Connectors",
       tools: "Tools",
       about: "About",
     },
@@ -974,6 +974,8 @@ const enUS = {
         },
       },
     },
+  },
+  auth: {
     login: {
       badge: "Desktop AI Workspace",
       titlePrefix: "Turn scattered knowledge into ",

@@ -10,7 +10,7 @@ export const MODEL_TYPE_VALUES = [
   "voice",
 ] as const;
 // Historical MODEL_TYPE_VALUES is the persisted SQLite domain, not the active settings API.
-export const NON_LANGUAGE_MODEL_TYPES = ["imageGeneration", "voice"] as const;
+export const NON_LANGUAGE_MODEL_TYPES = ["voice"] as const;
 export type NonLanguageModelType = typeof NON_LANGUAGE_MODEL_TYPES[number];
 export const isNonLanguageModelType = (value: string): value is NonLanguageModelType =>
   (NON_LANGUAGE_MODEL_TYPES as readonly string[]).includes(value);

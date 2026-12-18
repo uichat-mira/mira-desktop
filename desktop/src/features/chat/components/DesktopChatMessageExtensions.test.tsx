@@ -31,20 +31,14 @@ const renderMediaExtensions = ({
   message = baseAssistantMessage(),
   onPreviewImage = vi.fn(),
   onRequestTts = vi.fn(() => Promise.resolve()),
-  onRequestImage,
-  showImageAction = false,
 }: {
   message?: ChatMessage;
   onPreviewImage?: (src: string) => void;
   onRequestTts?: (message: ChatMessage) => void | Promise<void>;
-  onRequestImage?: (message: ChatMessage) => void | Promise<void>;
-  showImageAction?: boolean;
 } = {}) =>
   render(
     <DesktopChatMessageExtensionsProvider
       onRequestTts={onRequestTts}
-      onRequestImage={onRequestImage}
-      showImageAction={showImageAction}
     >
       <DesktopChatMessageExtensions
         message={message}
@@ -79,7 +73,6 @@ afterEach(() => {
 
 test("DesktopChatMessageExtensions renders and previews a generated image", async () => {
   const onPreviewImage = vi.fn();
-  const onRequestImage = vi.fn(() => Promise.resolve());
   renderMediaExtensions({
     message: baseAssistantMessage({
       metadata: {
@@ -87,8 +80,6 @@ test("DesktopChatMessageExtensions renders and previews a generated image", asyn
       },
     }),
     onPreviewImage,
-    onRequestImage,
-    showImageAction: true,
   });
 
   const image = await screen.findByRole("img", {
@@ -99,40 +90,6 @@ test("DesktopChatMessageExtensions renders and previews a generated image", asyn
     ["blob:http://localhost/image-1"],
   ]);
 
-  fireEvent.click(
-    screen.getByRole("button", { name: /generate image|生成图片/i }),
-  );
-  await waitFor(() => assert.equal(onRequestImage.mock.calls.length, 1));
-});
-
-test("DesktopChatMessageExtensions keeps image retry and action pending state synchronized", async () => {
-  let resolveRequest: (() => void) | undefined;
-  const onRequestImage = vi.fn(
-    () =>
-      new Promise<void>((resolve) => {
-        resolveRequest = resolve;
-      }),
-  );
-  renderMediaExtensions({
-    message: baseAssistantMessage({
-      metadata: {
-        media: {
-          image: { status: "failed", errorMessage: "generation failed" },
-        },
-      },
-    }),
-    onRequestImage,
-    showImageAction: true,
-  });
-
-  fireEvent.click(screen.getByRole("button", { name: /retry|重试/i }));
-  const generateButton = screen.getByRole("button", {
-    name: /generate image|生成图片/i,
-  });
-  await waitFor(() => assert.equal(generateButton.hasAttribute("disabled"), true));
-
-  await act(async () => resolveRequest?.());
-  await waitFor(() => assert.equal(generateButton.hasAttribute("disabled"), false));
 });
 
 test("DesktopChatMessageExtensions requests TTS when no completed audio exists", async () => {
@@ -205,8 +162,6 @@ test("DesktopChatMessageExtensions hides image controls when image generation is
     message: baseAssistantMessage({
       metadata: { media: { image: { status: "failed" } } },
     }),
-    onRequestImage: vi.fn(),
-    showImageAction: false,
   });
 
   assert.equal(

@@ -38,23 +38,17 @@ Mira 的“微应用”目前有两层含义：
 `server/src/microapps/runtime.ts` 当前注册：
 
 ```text
-knowledge_query
-image_generation
-computer_use
 tts
 evolving_knowledge
 ```
 
-其中只有 `knowledge_query` 当前完成外部 AccessPoint invoke，并且只支持 `wecom.smart_robot`。
-
-其余 definition 主要为桌面 Studio 保留共享定义和稳定 runtime key；真实能力由各自 service / routes 提供，统一 `MicroAppDefinition.invoke()` 当前明确返回 Studio-only 或 not implemented。
+图像生成由智能体工具 `generate_image` 提供，详见 [[MICROAPP_CURRENT_TRUTH]]。
 
 ## 当前能力索引
 
 | 能力 | 当前身份 | 当前状态 | 主要参考 |
 | --- | --- | --- | --- |
 | Knowledge Query | Integration MicroAPP | WeCom smart robot 可绑定并真实调用 | [[MICROAPP_CURRENT_TRUTH]] |
-| Image Generation | Studio + Domain Runtime | 有任务、实时进度、Artifact、Provider / ComfyUI；无 external invoke | [[microapp/image-generation-comfyui-smoke-guide]] |
 | Playwright | 系统浏览器 + 原子 Tool | 独立浏览器能力；智控 Studio 和安装器已退役 | [[microapp/computer-use-frontend-manual-smoke-guide]] |
 | TTS | Studio + Domain Runtime | Windows / Piper / GPT-SoVITS / API Provider 已接 | [[microapp/tts-studio-runtime-notes]] |
 | 智识进化库 | Experimental Studio + Service | 有真实入口，稳定产品合同仍在演进 | [[MICROAPP_CURRENT_TRUTH]] |
@@ -81,7 +75,6 @@ evolving_knowledge
 
 ## 验收与操作指引
 
-- [[microapp/image-generation-comfyui-smoke-guide]]；
 - [[microapp/computer-use-frontend-manual-smoke-guide]]；
 - `project-control/tasks/`、`project-control/reviews/` 与 `project-control/testEvidence/` 中的对应施工证据。
 

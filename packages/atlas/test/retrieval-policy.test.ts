@@ -22,7 +22,7 @@ test('retrieval policy defaults and strict validation reject invalid values', ()
     vectorWeight: 50,
     rrfK: 60,
     candidateLimit: 40,
-    defaultLimit: 8,
+    defaultLimit: 5,
   });
   assert.deepEqual(validateRetrievalPolicy({ ...DEFAULT_RETRIEVAL_POLICY }), DEFAULT_RETRIEVAL_POLICY);
 
@@ -227,7 +227,7 @@ test('equal-weight hybrid, pure lexical and pure vector call only their required
     assert.equal(vectorCalls, 1);
     assert.equal(stats.providerRequests - beforeHybrid.providerRequests, 1);
     assert.equal(hybrid.meta.mode, 'hybrid');
-    assert.equal(hybrid.meta.limit, 8);
+    assert.equal(hybrid.meta.limit, 5);
     assert.equal(hybrid.meta.limitSource, 'setting');
     assert.equal(hybrid.meta.fusion.rrfK, 60);
     assert.equal(hybrid.meta.fusion.candidateLimit, 40);

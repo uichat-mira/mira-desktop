@@ -120,11 +120,14 @@ test("native approval resumes and cancellation remain exact status updates", () 
 
 
 test("output limit is visible in live and persisted activity without claiming success", () => {
-  const item = {...outcome, status:"unanswered" as const, answerEntryId:undefined, reason:"output_limit" as const};
+  const item = {...outcome, status:"unanswered" as const, answerEntryId:undefined, reason:"output_limit" as const,outputTokens:8192,outputLimit:65536};
   const view = projectActivity([prose("Partial answer"),data(item)]);
   assert.deepEqual(view.segments.map(s=>s.kind),["content","outcome"]);
   render(<UChatDurableOutcome item={item}/>);
   assert.ok(screen.getByText("Model output limit reached; task incomplete"));
+  assert.ok(screen.getByText(/8192/));
+  assert.ok(screen.getByText(/65536/));
+  assert.equal(screen.getByRole("link",{name:"Model settings"}).getAttribute("href"),"#/settings/providers");
   assert.equal(screen.queryByText("Task completed"),null);
   assert.equal(projectActivity([data({...item,reason:"private diagnostic"})]).segments.length,0);
 });

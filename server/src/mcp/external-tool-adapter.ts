@@ -3,13 +3,6 @@ import { createMcpToolName } from "@earendil-works/pi-mcp";
 import type { ToolDefinition } from "../tools/core/definitions.js";
 
 /**
- * Kind of MCP protocol surface a projected record belongs to. Today only the
- * `tool` surface is registered as a Mira Tool; resource/prompt are protocol
- * surfaces and must not be projected here.
- */
-export type ExternalMcpProjectedKind = "tool";
-
-/**
  * Neutral projection of a discovered MCP protocol tool.
  *
  * This is the canonical adapter boundary: everything below already speaks the

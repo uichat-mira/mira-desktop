@@ -154,6 +154,7 @@ export interface CreateMessageInput {
   metadata?: Record<string, unknown>;
   /** Update this message in place without pruning later messages in the thread. */
   preserveDescendants?: boolean;
+  preserveAttachedMedia?: boolean;
 }
 
 const parsePartsJson = (
@@ -639,7 +640,7 @@ export const threadService = {
       ttsEnabled: typeof ttsEnabled === "boolean" ? ttsEnabled : false,
       imageEnabled: typeof imageEnabled === "boolean"
         ? imageEnabled
-        : Boolean(roleId && !knowledgeBaseId),
+        : false,
       contextSummary: contextSummary || null,
       contextSummaryUpdatedAt: contextSummary ? new Date().toISOString() : null,
       status: "active",
@@ -1001,7 +1002,7 @@ export const threadService = {
           ),
         ];
         const cleanupMediaIds = [
-          existing.id,
+          ...(input.preserveAttachedMedia ? [] : [existing.id]),
           ...staleMessages.map((message) => message.id),
         ];
         const cleanupPayload = buildCanonicalCleanupPayload(

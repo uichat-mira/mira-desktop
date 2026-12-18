@@ -9,6 +9,7 @@ export type MicroAppProviderConfig = {
   baseUrl: string;
   apiKey: string;
   modelId: string;
+  enabled: boolean;
   updatedAt: string;
 };
 
@@ -19,18 +20,29 @@ const ensureTable = () => getSqlite().exec(`
     base_url TEXT NOT NULL DEFAULT '',
     api_key_encrypted TEXT,
     model_id TEXT NOT NULL DEFAULT '',
+    enabled INTEGER NOT NULL DEFAULT 1,
     updated_at TEXT NOT NULL DEFAULT (datetime('now'))
   )
 `);
 
 export const microAppProviderConfigsRepository = {
-  initialize() { ensureTable(); },
+  initialize() {
+    ensureTable();
+    const db = getSqlite();
+    if (!db.prepare("SELECT 1 FROM pragma_table_info('micro_app_provider_configs') WHERE name='enabled'").get()) {
+      db.exec("ALTER TABLE micro_app_provider_configs ADD COLUMN enabled INTEGER NOT NULL DEFAULT 1");
+    }
+  },
+  setImageEnabled(enabled: boolean) {
+    return getSqlite().prepare("UPDATE micro_app_provider_configs SET enabled=?, updated_at=datetime('now') WHERE app='image_generation'").run(Number(enabled)).changes === 1;
+  },
   get(app: MicroAppProviderApp): MicroAppProviderConfig | null {
     ensureTable();
     const row = getSqlite().prepare("SELECT * FROM micro_app_provider_configs WHERE app = ?").get(app) as Record<string, unknown> | undefined;
     if (!row) return null;
     return {
       app,
+      enabled: row.enabled === 1,
       kind: row.kind === "volcengine" ? "volcengine" : "openai-compatible",
       baseUrl: String(row.base_url ?? ""),
       apiKey: decryptSecret(typeof row.api_key_encrypted === "string" ? row.api_key_encrypted : null),
@@ -38,7 +50,7 @@ export const microAppProviderConfigsRepository = {
       updatedAt: String(row.updated_at ?? ""),
     };
   },
-  upsert(app: MicroAppProviderApp, input: Omit<MicroAppProviderConfig, "app" | "updatedAt">) {
+  upsert(app: MicroAppProviderApp, input: Omit<MicroAppProviderConfig, "app" | "updatedAt" | "enabled">) {
     ensureTable();
     if (!input.baseUrl.trim() || !input.modelId.trim()) throw new Error("Provider base URL and model ID are required.");
     getSqlite().prepare(`

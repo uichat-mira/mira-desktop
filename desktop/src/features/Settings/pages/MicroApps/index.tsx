@@ -1,6 +1,6 @@
 import { useEffect, useState } from "react";
 import { useTranslation } from "react-i18next";
-import { AudioLines, BookOpen, BrainCircuit, ChevronRight, FileText, Image, MoreHorizontal, PlugZap, Search, Settings } from "lucide-react";
+import { AudioLines, BookOpen, BrainCircuit, ChevronRight, FileText, MoreHorizontal, PlugZap, Search, Settings } from "lucide-react";
 import { Link } from "react-router-dom";
 import SettingsPageLayout from "../../components/SettingsPageLayout";
 import Alert from "@/shared/ui/Alert";
@@ -57,12 +57,6 @@ const featuredStudioEntries = [
     capabilityTags: [],
   },
   {
-    key: "imageGeneration",
-    route: "/settings/micro-apps/image-generation-studio",
-    capability: "imageGeneration",
-    capabilityTags: ["basic"],
-  },
-  {
     key: "ttsStudio",
     route: "/settings/micro-apps/tts-studio",
     capability: "tts",
@@ -84,7 +78,6 @@ const featuredStudioIcons = {
   notion: NotionIcon,
   officeSuite: FileText,
   evolvingKnowledge: BrainCircuit,
-  imageGeneration: Image,
   ttsStudio: AudioLines,
   github: Github,
 } as const;

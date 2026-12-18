@@ -5,6 +5,8 @@ import type Database from "better-sqlite3";
 // once pre-retirement databases are no longer supported for direct upgrades.
 // Children precede parents. All table names are an exact retired-domain allowlist.
 const retiredTables = [
+  "mcp_marketplace_servers",
+  "mcp_marketplace_sync_state",
   "mail_messages",
   "mail_folders",
   "mail_accounts",

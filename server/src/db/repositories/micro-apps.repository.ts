@@ -4,13 +4,11 @@ import { microApps } from "../schema";
 
 export type MicroAppType =
   | "knowledge_query"
-  | "image_generation"
   | "tts"
   | "evolving_knowledge";
 
 export type MicroAppSupportedAccessPoint =
   | "wecom.smart_robot"
-  | "desktop.image_generation_studio"
   | "desktop.tts_studio"
   | "desktop.evolving_knowledge_studio";
 
@@ -67,56 +65,6 @@ const parseJson = <T>(value: string, fallback: T): T => {
   }
 };
 
-export const imageGenerationBindingSchema: MicroAppBindingSchema = {
-  fields: [
-    {
-      key: "providerId",
-      label: "默认 Provider",
-      type: "text",
-      required: true,
-      description: "声明这个微应用默认使用的生图 provider 标识。",
-      placeholder: "openai_images",
-      defaultValue: "openai_images",
-    },
-    {
-      key: "model",
-      label: "默认模型",
-      type: "text",
-      required: true,
-      description: "声明这个微应用默认使用的生图模型。",
-      placeholder: "gpt-image-1",
-      defaultValue: "gpt-image-1",
-    },
-    {
-      key: "defaultSize",
-      label: "默认画幅",
-      type: "text",
-      required: true,
-      description: "调试页初始使用的图片尺寸或画幅。",
-      placeholder: "1024x1024",
-      defaultValue: "1024x1024",
-    },
-    {
-      key: "defaultStylePreset",
-      label: "默认风格",
-      type: "text",
-      required: false,
-      description: "调试页默认填充的风格预设名称。",
-      placeholder: "natural",
-      defaultValue: "natural",
-    },
-    {
-      key: "workflowRunnerProfile",
-      label: "Workflow Runner Profile",
-      type: "text",
-      required: false,
-      description: "可选的本地 workflow runner 配置档标识。",
-      placeholder: "comfyui_local_default",
-      defaultValue: "",
-    },
-  ],
-};
-
 export const ttsBindingSchema: MicroAppBindingSchema = {
   fields: [
     {
@@ -138,15 +86,6 @@ export const ttsBindingSchema: MicroAppBindingSchema = {
 const defaultDefinitionSeeds: Array<
   Omit<MicroAppRecord, "id" | "createdAt" | "updatedAt">
 > = [
-  {
-    type: "image_generation",
-    name: "Image Generation",
-    description: "为桌面内的生图调试工作区保留共享注册定义和稳定 runtime key，不在这里承接实际生成逻辑。",
-    supportedAccessPoints: ["desktop.image_generation_studio"],
-    bindingSchema: imageGenerationBindingSchema,
-    runtimeKey: "image_generation",
-    enabled: true,
-  },
   {
     type: "tts",
     name: "TTS",

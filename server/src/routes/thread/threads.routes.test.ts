@@ -121,6 +121,13 @@ test("thread media switches persist through create and patch", async () => {
   const createdThread = created.json().data as { id: string; ttsEnabled: boolean; imageEnabled: boolean };
   assert.equal(createdThread.ttsEnabled, true);
   assert.equal(createdThread.imageEnabled, true);
+  const legacyAttach = await app.inject({
+    method: "POST",
+    url: "/threads/" + createdThread.id + "/media",
+    headers: { authorization: "Bearer " + token },
+    payload: { messageId: "m", taskId: "old", mediaType: "image", absolutePath: "/old.png", mimeType: "image/png" },
+  });
+  assert.equal(legacyAttach.statusCode, 400);
 
   const updated = await app.inject({
     method: "PATCH",

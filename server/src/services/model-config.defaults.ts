@@ -21,22 +21,11 @@ export interface ParamTemplateSeed {
   default_value: number | string | boolean;
 }
 
-export const DEFAULT_IMAGE_GENERATION_PARAMS = {
-  enabled: true,
-} as const;
-
 export const DEFAULT_VOICE_PARAMS = {
   enabled: true,
 } as const;
 
 export const DEFAULT_ROLE_CONFIGS: DefaultRoleConfig[] = [
-  {
-    type: "imageGeneration",
-    name: "",
-    providerCode: null,
-    remoteModelId: null,
-    params: { ...DEFAULT_IMAGE_GENERATION_PARAMS },
-  },
   {
     type: "voice",
     name: "",
@@ -47,15 +36,6 @@ export const DEFAULT_ROLE_CONFIGS: DefaultRoleConfig[] = [
 ];
 
 export const PARAM_TEMPLATES: ParamTemplateSeed[] = [
-  {
-    model_type: "imageGeneration",
-    param_key: "enabled",
-    param_label: "Enabled",
-    param_type: "boolean",
-    step: null,
-    options: null,
-    default_value: true,
-  },
   {
     model_type: "voice",
     param_key: "enabled",

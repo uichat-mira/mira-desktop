@@ -19,7 +19,6 @@ export const AUTH_EXEMPT_ROUTES: AuthExemptRoute[] = [
   { path: "/app/meta", match: "exact" },
   { path: "/attachments", match: "prefix" },
   { path: "/microapps/tts/ref-audios", match: "prefix" },
-  { path: "/artifacts/image-generation", match: "prefix" },
   { path: "/assets/avatars", match: "prefix" },
   { path: "/client-coverage", match: "prefix" },
   { path: "/server-coverage", match: "prefix" },
@@ -30,10 +29,6 @@ export const AUTH_EXEMPT_ROUTES: AuthExemptRoute[] = [
   // WebSocket clients authenticate in the first hello message because browser WebSocket cannot set Authorization headers.
   { path: "/webbridge", match: "exact" },
   { path: CONFIG.SWAGGER_PREFIX, match: "prefix" },
-];
-
-const AUTH_EXEMPT_PATH_PATTERNS = [
-  /^\/microapps\/image-generation\/generations\/[^/]+\/events$/u,
 ];
 
 export const PUBLIC_API_ROUTES = {
@@ -73,9 +68,6 @@ export const OPENAPI_PUBLIC_TAGS = [
 export const isAuthExemptPath = (url: string) => {
   const pathname = url.split("?")[0] || "/";
 
-  if (AUTH_EXEMPT_PATH_PATTERNS.some((pattern) => pattern.test(pathname))) {
-    return true;
-  }
 
   return AUTH_EXEMPT_ROUTES.some((route) => {
     if (route.match === "exact") {

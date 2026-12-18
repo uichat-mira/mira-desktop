@@ -57,7 +57,7 @@ export const threadSchema = {
     },
     imageEnabled: {
       type: ["boolean", "null"],
-      description: "Whether automatic role image generation is enabled for this thread.",
+      description: "Whether this thread opts in to the generate_image tool.",
     },
     contextSummary: {
       type: ["string", "null"],
@@ -246,7 +246,7 @@ const attachChatMediaSchema = {
   properties: {
     messageId: { type: "string" },
     taskId: { type: "string" },
-    mediaType: { type: "string", enum: ["audio", "image"] },
+    mediaType: { type: "string", enum: ["audio"] },
     absolutePath: { type: "string", minLength: 1 },
     mimeType: { type: "string", minLength: 1 },
   },

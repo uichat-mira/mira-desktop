@@ -8,7 +8,12 @@ const baseUrl = nonempty.max(4096).refine(value => {
     return (url.protocol === "http:" || url.protocol === "https:") && !url.username && !url.password && !url.search && !url.hash;
   } catch { return false; }
 });
-const modelSchema = z.object({ id: nonempty.max(512), name: nonempty.max(512) }).strict();
+const tokens = z.number().int().positive().max(Number.MAX_SAFE_INTEGER).optional();
+const limits = { contextWindow: tokens, maxTokens: tokens };
+const modelSchema = z.object({
+  id: nonempty.max(512), name: nonempty.max(512), ...limits,
+  discovered: z.object(limits).strict().optional(),
+}).strict().refine(m => !m.contextWindow || !m.maxTokens || m.maxTokens < m.contextWindow);
 export const providerInputSchema = z.object({
   name: nonempty.max(256),
   endpoint: baseUrl,

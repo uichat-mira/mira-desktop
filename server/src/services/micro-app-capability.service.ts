@@ -5,24 +5,21 @@ import {
 } from "@/db/repositories";
 
 const capabilityMicroApps: Record<MicroAppCapabilityCode, string> = {
-  imageGeneration: "image_generation",
   tts: "tts",
 };
 
 const providerOptions: Record<MicroAppCapabilityCode, readonly MicroAppProviderId[]> = {
-  imageGeneration: ["api_provider", "comfyui_local"],
   tts: ["piper_local", "gpt_sovits", "api_provider"],
 };
 
 const providerLabels: Record<MicroAppProviderId, string> = {
   api_provider: "API服务商",
-  comfyui_local: "ComfyUI",
   piper_local: "Piper",
   gpt_sovits: "GPT-SoVITS",
 };
 
 const toResponse = (row: ReturnType<typeof microAppCapabilityBindingsRepository.get>) => {
-  if (!row) {
+  if (!row || !providerOptions[row.capabilityCode as MicroAppCapabilityCode]?.includes(row.providerId as MicroAppProviderId)) {
     return null;
   }
 

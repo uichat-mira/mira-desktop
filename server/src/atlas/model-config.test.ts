@@ -98,6 +98,15 @@ describe("Atlas dedicated model settings", () => {
     const result = await tool.execute(ctx);
     expect(result.content).toHaveLength(1);
     expect(result.content[0]).toMatchObject({type:"text", text:expect.stringContaining('"documentVersion":1')});
+    const block = result.content[0];
+    if (block.type !== "text") throw Error("Expected Atlas text result");
+    const response = JSON.parse(block.text);
+    expect(response).not.toHaveProperty("meta");
+    expect(response.results[0]).toMatchObject({
+      documentId: "d", documentVersion: 1, chunkId: expect.any(String),
+      startOffset: 0, endOffset: expect.any(Number), score: expect.any(Number),
+    });
+    expect(response.results[0]).not.toHaveProperty("ranks");
     expect(wire).toHaveBeenCalledTimes(1);
     const read = getToolImplementation("mcp:builtin~atlas:tool:atlas_read")!;
     const stale = await read.execute({...ctx,args:{document_id:"d",document_version:2}});
@@ -197,6 +206,31 @@ describe("Atlas dedicated model settings", () => {
     await host.idle();
     expect(await host.access(r=>r.store.getActiveGeneration()?.documentVersions.d)).toBe(2);
   }, 20000);
+  it.each(["development", undefined])("reopens with the shared Desktop dev key (NODE_ENV=%s)", async mode => {
+    vi.stubEnv("NODE_ENV", mode);
+    vi.stubEnv("UI_CHAT_CLOUD_IPC_CHILD", "1");
+    vi.stubEnv("SETTINGS_SECRET", undefined);
+    vi.stubEnv("LANGUAGE_MODEL_SETTINGS_SECRET", randomBytes(32).toString("hex"));
+    const { host, settings } = await setup();
+    expect(settings.view().storageAvailable).toBe(true);
+    await settings.save(config(false));
+    await settings.close();
+    await host.close();
+    const reopened = await setup();
+    expect(reopened.settings.view().config?.hasCredential).toBe(true);
+    expect(process.env.SETTINGS_SECRET).toBeUndefined();
+    expect(wire).not.toHaveBeenCalled();
+  });
+  it("keeps explicit Atlas keys authoritative and requires one in production", async () => {
+    vi.stubEnv("NODE_ENV", "development");
+    vi.stubEnv("LANGUAGE_MODEL_SETTINGS_SECRET", randomBytes(32).toString("hex"));
+    const { settings } = await setup();
+    vi.stubEnv("SETTINGS_SECRET", "short");
+    expect(settings.view().storageAvailable).toBe(false);
+    vi.stubEnv("NODE_ENV", "production");
+    vi.stubEnv("SETTINGS_SECRET", undefined);
+    expect(settings.view().storageAvailable).toBe(false);
+  });
   it("fails closed for missing, default or changed storage keys", async () => {
     const { host, settings } = await setup();
     vi.stubEnv("SETTINGS_SECRET", "");

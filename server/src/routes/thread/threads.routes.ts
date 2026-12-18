@@ -242,10 +242,10 @@ export const registerThreadRoutes = async (app: FastifyInstance) => {
 
   app.post<{
     Params: { id: string };
-    Body: { messageId: string; taskId: string; mediaType: "audio" | "image"; absolutePath: string; mimeType: string };
+    Body: { messageId: string; taskId: string; mediaType: "audio"; absolutePath: string; mimeType: string };
   }>("/threads/:id/media", { schema: threadRouteSchemas.attachChatMedia }, routeHandler("Failed to attach chat media", async (request) => {
     const params = request.params as { id: string };
-    const body = request.body as { messageId: string; taskId: string; mediaType: "audio" | "image"; absolutePath: string; mimeType: string };
+    const body = request.body as { messageId: string; taskId: string; mediaType: "audio"; absolutePath: string; mimeType: string };
     const thread = threadService.getThreadById(params.id, request.authUser!.id);
     if (!thread) throw notFound(THREAD_NOT_FOUND_MESSAGE);
     return success(await chatMediaService.attach({ threadId: params.id, ...body }), "Chat media attached");

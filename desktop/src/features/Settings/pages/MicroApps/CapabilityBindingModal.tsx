@@ -18,10 +18,6 @@ type CapabilityBindingModalProps = {
 };
 
 const providerOptions: Record<MicroAppCapabilityCode, Array<{ value: MicroAppProviderId; labelKey: string }>> = {
-  imageGeneration: [
-    { value: "api_provider", labelKey: "apiProvider" },
-    { value: "comfyui_local", labelKey: "comfyui" },
-  ],
   tts: [
     { value: "piper_local", labelKey: "piper" },
     { value: "gpt_sovits", labelKey: "gptSovits" },

@@ -2,14 +2,13 @@
 
 import React, {
   createContext,
-  useCallback,
   useContext,
   useEffect,
   useMemo,
   useRef,
   useState,
 } from "react";
-import { Image as ImageIcon, LoaderCircle, Volume2 } from "lucide-react";
+import { LoaderCircle, Volume2 } from "lucide-react";
 import { useTranslation } from "react-i18next";
 import { getChatMediaPreviewUrl } from "@/shared/api/thread";
 import type { ChatMessage } from "@/shared/uchat/core";
@@ -27,9 +26,6 @@ type ChatMediaEntry = {
 
 type DesktopChatMediaContextValue = {
   onRequestTts: (message: ChatMessage) => void | Promise<void>;
-  requestImage?: (message: ChatMessage) => Promise<void>;
-  pendingImageMessageIds: ReadonlySet<string>;
-  showImageAction: boolean;
 };
 
 const DesktopChatMediaContext =
@@ -38,50 +34,16 @@ const DesktopChatMediaContext =
 export function DesktopChatMessageExtensionsProvider({
   children,
   onRequestTts,
-  onRequestImage,
-  showImageAction,
 }: {
   children: React.ReactNode;
   onRequestTts: (message: ChatMessage) => void | Promise<void>;
-  onRequestImage?: (message: ChatMessage) => void | Promise<void>;
-  showImageAction: boolean;
 }) {
-  const [pendingImageMessageIds, setPendingImageMessageIds] = useState(
-    () => new Set<string>(),
-  );
-  const requestImage = useCallback(
-    async (message: ChatMessage) => {
-      if (!onRequestImage) return;
-      setPendingImageMessageIds((current) => {
-        const next = new Set(current);
-        next.add(message.id);
-        return next;
-      });
-      try {
-        await onRequestImage(message);
-      } finally {
-        setPendingImageMessageIds((current) => {
-          const next = new Set(current);
-          next.delete(message.id);
-          return next;
-        });
-      }
-    },
-    [onRequestImage],
-  );
   const value = useMemo<DesktopChatMediaContextValue>(
     () => ({
       onRequestTts,
-      requestImage: onRequestImage ? requestImage : undefined,
-      pendingImageMessageIds,
-      showImageAction,
     }),
     [
-      onRequestImage,
       onRequestTts,
-      pendingImageMessageIds,
-      requestImage,
-      showImageAction,
     ],
   );
 
@@ -113,7 +75,6 @@ function ChatMediaOutput({
   onPreviewImage,
 }: Pick<UChatMessageExtensionProps, "message" | "onPreviewImage">) {
   const { t } = useTranslation();
-  const { requestImage, showImageAction } = useDesktopChatMedia();
   const media = message.metadata?.media as
     | { image?: ChatMediaEntry; tts?: ChatMediaEntry }
     | undefined;
@@ -175,15 +136,6 @@ function ChatMediaOutput({
           <span>
             {t("chat.thread.media.imageFailed")}: {image.errorMessage ?? imageError}
           </span>
-          {showImageAction && requestImage ? (
-            <button
-              type="button"
-              className="font-medium underline underline-offset-2"
-              onClick={() => void requestImage(message)}
-            >
-              {t("chat.thread.media.retry")}
-            </button>
-          ) : null}
         </div>
       ) : null}
       {imageUrl ? (
@@ -347,41 +299,6 @@ function ChatMediaAudioAction({ message }: { message: ChatMessage }) {
   );
 }
 
-function ChatMediaImageAction({ message }: { message: ChatMessage }) {
-  const { t } = useTranslation();
-  const {
-    pendingImageMessageIds,
-    requestImage,
-    showImageAction,
-  } = useDesktopChatMedia();
-  const image = (
-    message.metadata?.media as { image?: ChatMediaEntry } | undefined
-  )?.image;
-  const isRunning =
-    pendingImageMessageIds.has(message.id) ||
-    image?.status === "queued" ||
-    image?.status === "running";
-
-  if (!showImageAction || !requestImage) return null;
-
-  return (
-    <button
-      type="button"
-      className={actionButtonClassName}
-      onClick={() => void requestImage(message)}
-      disabled={isRunning}
-      aria-label={t("chat.thread.media.generateImage")}
-      title={t("chat.thread.media.generateImage")}
-    >
-      {isRunning ? (
-        <LoaderCircle className="h-3.5 w-3.5 animate-spin" />
-      ) : (
-        <ImageIcon className="h-3.5 w-3.5" />
-      )}
-    </button>
-  );
-}
-
 export function DesktopChatMessageExtensions({
   message,
   placement,
@@ -402,7 +319,6 @@ export function DesktopChatMessageExtensions({
   return (
     <>
       <ChatMediaAudioAction message={message} />
-      <ChatMediaImageAction message={message} />
     </>
   );
 }

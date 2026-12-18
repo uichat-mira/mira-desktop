@@ -20,7 +20,8 @@ import {
   X,
 } from "lucide-react";
 import AppPageLayout from "@/app/Layouts/AppPageLayout";
-import { Button, Card, IconButton, MarkdownText, Modal, Result, Skeleton, TextInput } from "@/shared/ui";
+import ExtensionCard from "../ExtensionCard";
+import { Button, IconButton, MarkdownText, Modal, Result, Skeleton, TextInput } from "@/shared/ui";
 import { ModalShell } from "@/shared/ui/Modal";
 import {
   deleteSkill,
@@ -36,7 +37,7 @@ import {
   type SkillRuntimeStatus,
 } from "@/shared/api/skills";
 import { getSkillPresentation, type SkillIconKind } from "./catalog";
-import { EXTENSION_CATALOG_GRID_CLASS } from "../catalogStyles";
+import { EXTENSION_CATALOG_GRID_CLASS, EXTENSION_CATALOG_SCROLL_CLASS } from "../catalogStyles";
 
 const BASE_CATEGORIES = ["精选技能"];
 const PREFERRED_CATEGORIES = ["办公效率", "商业金融", "内容创作", "学术研究", "营销增长", "工程研发"];
@@ -385,7 +386,7 @@ export default function SkillsSettings() {
             </div>
           </div>
 
-          <div className="stable-scrollbar min-h-0 flex-1 overflow-y-auto">
+          <div className={EXTENSION_CATALOG_SCROLL_CLASS}>
             {catalogLoading ? (
               <div className={EXTENSION_CATALOG_GRID_CLASS}><Skeleton.Card showAvatar /><Skeleton.Card showAvatar /><Skeleton.Card showAvatar /></div>
             ) : catalogError ? (
@@ -429,22 +430,17 @@ function SkillCard({ skill, loading, onOpen }: { skill: SkillView; loading: bool
   const { Icon, className } = iconConfig[skill.icon];
   const runtime = runtimeLabel(skill.runtime.status);
   return (
-    <Card interactive padding="none" className="min-h-[132px] overflow-hidden">
-      <button type="button" onClick={onOpen} disabled={loading} className="group block h-full w-full p-4 text-left disabled:cursor-wait">
-        <div className="flex items-start gap-3">
-          <div className={`flex h-11 w-11 shrink-0 items-center justify-center rounded-[11px] ${className}`}><Icon size={22} /></div>
-          <div className="min-w-0 flex-1">
-            <div className="flex flex-wrap items-center gap-x-2 gap-y-1">
-              <h4 className="truncate text-sm font-semibold text-text-primary">{skill.name}</h4>
-              {runtime ? <span className={`text-xs ${runtimeClassName(skill.runtime.status)}`}>· {runtime}</span> : null}
-            </div>
-            <p className="mt-1 text-xs text-text-tertiary">来自 {skill.source}</p>
-          </div>
-          {loading ? <LoaderCircle size={16} className="animate-spin text-text-tertiary" /> : <ChevronRight size={17} className="text-text-tertiary transition-transform group-hover:translate-x-0.5" />}
-        </div>
-        <p className="mt-4 line-clamp-2 text-xs leading-5 text-text-secondary">{skill.description}</p>
-      </button>
-    </Card>
+    <ExtensionCard
+      name={skill.name}
+      source={`来自 ${skill.source}`}
+      description={skill.description}
+      icon={Icon}
+      className={className}
+      status={runtime}
+      statusClass={runtimeClassName(skill.runtime.status)}
+      loading={loading}
+      onOpen={onOpen}
+    />
   );
 }
 

@@ -289,7 +289,7 @@ E05A 当前产品口径：
 - Agent 开关暂时保留，作为历史 non-Agent / legacy RAG 的兼容退路；
 - 关闭后 UI 显式标记为 Compatibility Chat / 兼容 Chat，且不会改写历史 Thread；
 - Skill / Toolkit mention editor 与候选只在 Agent-enabled Conversation 中出现；
-- Role 手动生图入口的资格只看“已绑定 Role 且未绑定 Knowledge Base”，不再因为 Agent 已启用而隐藏。
+- 角色对话不提供生图工具和手动配图入口。
 
 这是一阶段收口合同，不代表 legacy Normal/RAG 已退役。真正删除兼容路径属于 E05B。
 
@@ -345,7 +345,7 @@ Desktop Run Driver 当前映射：
 
 1. Assistant status 变为 complete；
 2. 执行 afterSendSuccess；
-3. 可能启动 TTS / Image 后处理；
+3. 可能启动 TTS 后处理；
 4. 重新读取 Thread 和列表。
 
 ### 9.4 流错误
@@ -417,8 +417,7 @@ UChat 提供：
 Desktop integration 使用扩展渲染：
 
 - TTS；
-- Image；
-- media status / retry / preview。
+- 智能体工具和历史消息的图片状态与预览。
 
 UChat core 不直接调用 TTS 或 Image API。
 

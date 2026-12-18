@@ -7,7 +7,6 @@ import { providerConnectionRepository } from "@/db/repositories/provider-setting
 import { applySqliteConnectionPragmas } from "@/db/init-utils";
 import {
   DEFAULT_PROVIDER_CONNECTIONS,
-  DEFAULT_IMAGE_GENERATION_PARAMS,
   DEFAULT_VOICE_PARAMS,
   DEFAULT_ROLE_CONFIGS,
   PARAM_TEMPLATES,
@@ -546,7 +545,7 @@ export const initializeModelConfigDatabase = (): void => {
     sqlite.exec(`
       UPDATE model_configs
       SET provider_connection_id = provider_code
-      WHERE type IN ('imageGeneration','voice')
+      WHERE type = 'voice'
         AND provider_connection_id IS NULL
         AND provider_code IS NOT NULL
         AND provider_code IN (${providerCodeSqlValues})
@@ -562,31 +561,6 @@ export const initializeModelConfigDatabase = (): void => {
           providerCode: config.providerCode,
           providerConnectionId: config.providerCode,
           remoteModelId: config.remoteModelId,
-        });
-      }
-    }
-
-    const imageGenerationDefault = DEFAULT_ROLE_CONFIGS.find(
-      (config) => config.type === "imageGeneration",
-    );
-    const existingImageGeneration =
-      modelConfigRepository.findDefaultByType("imageGeneration");
-
-    if (imageGenerationDefault && existingImageGeneration) {
-      const currentImageGenerationParams = parseParams(
-        existingImageGeneration.params,
-      );
-      if (
-        typeof currentImageGenerationParams.enabled !== "boolean" ||
-        currentImageGenerationParams.enabled !==
-          DEFAULT_IMAGE_GENERATION_PARAMS.enabled
-      ) {
-        modelConfigRepository.updateDefault("imageGeneration", {
-          params: JSON.stringify({
-            ...currentImageGenerationParams,
-            ...DEFAULT_IMAGE_GENERATION_PARAMS,
-          }),
-          providerConnectionId: existingImageGeneration.providerConnectionId ?? null,
         });
       }
     }

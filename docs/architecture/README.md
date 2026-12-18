@@ -15,7 +15,7 @@ Related:
   - language-model-settings-api.md
   - context-budget-runtime.md
   - chat-agent-fast-review-2026-06-27.md
-  - mcp-marketplace-agent-integration.md
+  - external-mcp-marketplace.md
   - multi-agent-execution-truth.md
   - mira-desktop-workbench-browser-poc.md
 
@@ -221,5 +221,5 @@ UNC 路径，POSIX 宿主接受以 `/` 开头的绝对路径。renderer 使用�
 - `model-config-api.md`
 - `context-budget-runtime.md`
 - `chat-agent-fast-review-2026-06-27.md`
-- `mcp-marketplace-agent-integration.md`
+- `external-mcp-marketplace.md`
 - `multi-agent-execution-truth.md`

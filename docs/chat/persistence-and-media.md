@@ -354,30 +354,11 @@ message.metadata.media.tts
 
 文本 Assistant 不会因为 TTS 失败回滚。
 
-## 13. Image 后处理
+## 13. 智能体生图
 
-自动图片生成条件：
+当会话开启 `imageEnabled` 且能力已启用、配置可用时，普通智能体对话可调用 `generate_image`。角色和知识库会话不提供该工具。
 
-```text
-imageEnabled = true
-+ roleId is bound
-+ knowledgeBaseId is empty
-+ Assistant text succeeded
-+ Image capability enabled
-```
-
-Assistant text 直接作为 prompt。
-
-流程：
-
-```text
-Message metadata: running
-→ Image Generation Runtime / ComfyUI
-→ wait for succeeded Artifact
-→ attach image ChatMedia
-```
-
-知识库 Thread 当前禁用这条自动图片路径，避免 RAG 回答文本自动变成图片 prompt。
+工具使用调用参数中的提示词请求 OpenAI Images。服务端保存图片并绑定到当前助手消息，客户端通过会话媒体 ID 读取和预览。文本回复完成后不再自动发起生图请求。
 
 ## 14. 删除行为
 

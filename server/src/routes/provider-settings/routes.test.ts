@@ -135,7 +135,7 @@ describe("provider settings routes", () => {
         ],
         assignments: [
           {
-            type: "imageGeneration",
+            type: "voice",
             name: "",
             providerConnectionId: "",
             remoteModelId: "",
@@ -156,7 +156,7 @@ describe("provider settings routes", () => {
       ],
       assignments: [
         expect.objectContaining({
-          type: "imageGeneration",
+          type: "voice",
           providerConnectionId: null,
           remoteModelId: null,
         }),
@@ -178,7 +178,7 @@ describe("provider settings routes", () => {
 
     const select = await app.inject({
       method: "PUT",
-      url: "/providers/custom-1/select-model/imageGeneration",
+      url: "/providers/custom-1/select-model/voice",
       payload: { remoteModelId: "missing-model" },
     });
     expect(select.statusCode).toBe(400);

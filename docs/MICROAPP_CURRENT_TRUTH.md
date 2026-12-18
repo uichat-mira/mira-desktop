@@ -99,12 +99,9 @@ MicroApps product hub
 
 ## 3. 严格 MicroApp Registry
 
-当前 `MicroAppType` 只有五种：
+当前运行时注册两种微应用：
 
 ```text
-knowledge_query
-image_generation
-computer_use
 tts
 evolving_knowledge
 ```
@@ -149,43 +146,20 @@ Integration API 当前也只公开 `knowledge_query` 的列表、启停、Access
 
 ## 5. Registered Studio definitions
 
-另外六个 definition 当前承担的是共享注册、桌面入口标识和稳定 runtime key。它们的 `MicroAppDefinition.invoke()` 会明确返回 Studio-only 或 not implemented，而真实能力运行在各自的领域 service 和 HTTP routes 中。
+这两个 definition 当前承担的是共享注册、桌面入口标识和稳定 runtime key。它们的 `MicroAppDefinition.invoke()` 会明确返回 Studio-only 或 not implemented，而真实能力运行在各自的领域 service 和 HTTP routes 中。
 
 | Definition | 产品 / Runtime 当前事实 | Integration invoke |
 | --- | --- | --- |
-| `image_generation` | 有 Provider 配置、持久任务、实时进度、Artifact、OpenAI-compatible 与 ComfyUI Studio | 未实现 |
-| `computer_use` | 有 managed browser runtime 与其运行时管理 Studio、结构化原子 Browser tools、审批；Manual Debug 已退役 | 未实现 |
 | `tts` | 有 Windows、Piper、GPT-SoVITS、API Provider、参考音频与合成 Artifact | 未实现 |
 | `evolving_knowledge` | 有可选 service 与桌面 Studio，仍处于实验和演进阶段 | 不承接外部调用 |
 
-这不是说六项能力“没有实现”，而是说：
-
-> 它们的真实领域 Runtime 已经存在，但尚未统一接入企业集成 MicroApp invocation contract。
-
 ## 6. 独立 Studio / 服务成熟度
 
-### Image Generation Studio
+### 图像生成
 
-当前已经成立：
+图像生成已退出微应用注册表。唯一执行入口是 Pi 原生工具 `generate_image`。在「扩展 → 能力 → 图像生成」配置 OpenAI Images，普通智能体会话按需开启。角色聊天不再自动配图。聊天图片通过会话媒体接口读取。历史图片、任务和配置保留。
 
-- 桌面调试入口；
-- 生图任务创建与持久化；
-- queued / running / succeeded / failed 状态；
-- WebSocket 实时进度；
-- 本地 Artifact 保存与内容读取；
-- OpenAI-compatible 图片 Provider adapter；
-- ComfyUI connection、flow、workflow mapping 和本地执行；
-- 当前 ComfyUI 冒烟指引。
-
-当前没有自动成立：
-
-- 外部 AccessPoint 调用；
-- Chat 自动生图；
-- 通用 Agent 工具暴露；
-- 任意 Provider 已验证兼容；
-- 生产级队列、计费或资产管理。
-
-### Playwright 浏览器能力
+### Playwright### Playwright 浏览器能力
 
 智控微应用及其 Chromium 下载、安装、版本管理和运行时管理 API 已退役。Playwright 仍作为独立的浏览器自动化能力存在，使用系统已安装的 Chrome / Edge（macOS、Windows 当前探测路径）；无可用浏览器时明确披露 unavailable。触界浏览器是独立能力，由 Agent 在可用时选择，不做静默切换或自动下载。
 
@@ -344,7 +318,6 @@ current code + repeatable tests
 - `microapp/wenshu-skill-runtime.md`；
 - `microapp/tts-studio-runtime-notes.md`；
 - `microapp/gpt-sovits-microapp-poc.md`；
-- `microapp/image-generation-comfyui-smoke-guide.md`；
 - `microapp/computer-use-frontend-manual-smoke-guide.md`；
 - `microapp/github-capability-design.md`；
 - `microapp/notion-microapp-functional-design.md`。

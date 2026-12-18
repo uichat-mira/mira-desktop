@@ -248,7 +248,7 @@ export async function updateThread(
 export interface AttachChatMediaInput {
   messageId: string;
   taskId: string;
-  mediaType: "audio" | "image";
+  mediaType: "audio";
   absolutePath: string;
   mimeType: string;
 }

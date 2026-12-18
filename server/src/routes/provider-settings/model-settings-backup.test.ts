@@ -28,7 +28,7 @@ test("normalizes legacy empty model-settings references without changing backup 
     ],
     assignments: [
       {
-        type: "imageGeneration",
+        type: "voice",
         name: "",
         providerConnectionId: "",
         remoteModelId: "",

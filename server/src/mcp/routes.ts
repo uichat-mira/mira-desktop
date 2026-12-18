@@ -40,10 +40,10 @@ import {
   projectToolLabBrowserInvocation,
   resetToolLabBrowserRun,
 } from "../tools/tool-lab-browser-runs.js";
-import { createMcpMarketplaceCatalog } from "./marketplace-catalog.js";
+
 import {
   connectExternalMcpServer,
-  createExternalMcpServer,
+  importExternalMcpServers,
   deleteExternalMcpServer,
   discoverExternalMcpServer,
   getExternalMcpServer,
@@ -252,84 +252,11 @@ const resolveToolLabBrowserRunStep = (input: {
 
 const mcpRoutes: FastifyPluginAsync = async (app) => {
   initializeHarnessRuntime();
-  const marketplaceCatalog = createMcpMarketplaceCatalog();
-  const stopMarketplaceAutoSync = marketplaceCatalog.startAutoSync();
-  app.addHook("onClose", async () => {
-    stopMarketplaceAutoSync();
-  });
-
-  app.get<{
-    Querystring: {
-      cursor?: string;
-      limit?: number;
-      query?: string;
-      category?: string;
-      transport?: "remote" | "local";
-      installable?: boolean;
-    };
-  }>(
-    "/mcp/marketplace/servers",
-    {
-      schema: {
-        tags: ["Tools"],
-        summary: "List marketplace MCP servers",
-        querystring: {
-          type: "object",
-          properties: {
-            cursor: { type: "string" },
-            limit: { type: "integer", minimum: 1, maximum: 100 },
-            query: { type: "string" },
-            category: { type: "string" },
-            transport: { type: "string", enum: ["remote", "local"] },
-            installable: { type: "boolean" },
-          },
-          additionalProperties: false,
-        },
-        response: {
-          200: successEnvelope(objectSchema),
-        },
-      },
-    },
-    routeHandler("Failed to list marketplace MCP servers", async (request) =>
-      success(
-        marketplaceCatalog.list({
-          cursor: request.query.cursor,
-          limit: request.query.limit ?? 20,
-          query: request.query.query,
-          category: request.query.category,
-          transport: request.query.transport,
-          installable: request.query.installable,
-        }),
-      )),
-  );
-
-  app.get(
-    "/mcp/marketplace/sync-status",
-    {
-      schema: {
-        tags: ["Tools"],
-        summary: "Get MCP marketplace catalog sync status",
-        response: { 200: successEnvelope(objectSchema) },
-      },
-    },
-    routeHandler("Failed to get MCP marketplace sync status", async () =>
-      success(marketplaceCatalog.getStatus()),
-    ),
-  );
-
   app.post(
-    "/mcp/marketplace/sync",
-    {
-      schema: {
-        tags: ["Tools"],
-        summary: "Request an MCP marketplace catalog update",
-        response: { 200: successEnvelope(objectSchema) },
-      },
-    },
-    routeHandler("Failed to start MCP marketplace sync", async () => {
-      const result = marketplaceCatalog.requestSync();
-      return success({ started: true, status: result.status });
-    }),
+    "/mcp/external/servers/import",
+    { schema: { tags: ["Tools"], summary: "Import manual MCP servers without connecting" } },
+    routeHandler("Failed to import MCP servers", async (request) =>
+      success(importExternalMcpServers(request.body))),
   );
 
   app.get(
@@ -348,58 +275,6 @@ const mcpRoutes: FastifyPluginAsync = async (app) => {
     },
     routeHandler("Failed to list external MCP servers", async () =>
       success(listExternalMcpServers())),
-  );
-
-  app.post<{
-    Body: {
-      id?: string;
-      registryUrl?: string;
-      packageName?: string;
-      documentationUrl?: string;
-      repositoryUrl?: string;
-      displayName: string;
-      description?: string;
-      version?: string;
-      transport:
-        | {
-            kind: "streamable-http";
-            url: string;
-          }
-        | {
-            kind: "stdio";
-            command: string;
-            args?: string[];
-          };
-      disclaimerAccepted: boolean;
-      disclaimerTextHash?: string;
-    };
-  }>(
-    "/mcp/external/servers",
-    {
-      schema: {
-        tags: ["Tools"],
-        summary: "Create one external MCP server record",
-        response: {
-          200: successEnvelope(objectSchema),
-        },
-      },
-    },
-    routeHandler("Failed to create external MCP server", async (request) =>
-      success(
-        createExternalMcpServer({
-          id: request.body.id,
-          registryUrl: request.body.registryUrl,
-          packageName: request.body.packageName,
-          documentationUrl: request.body.documentationUrl,
-          repositoryUrl: request.body.repositoryUrl,
-          displayName: request.body.displayName,
-          description: request.body.description,
-          version: request.body.version,
-          transport: request.body.transport,
-          disclaimerAccepted: request.body.disclaimerAccepted,
-          disclaimerTextHash: request.body.disclaimerTextHash,
-        }),
-      )),
   );
 
   app.post<{ Params: { id: string } }>(

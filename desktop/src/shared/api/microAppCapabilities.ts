@@ -1,9 +1,8 @@
 import { get, put } from "@/shared/lib/request";
 
-export type MicroAppCapabilityCode = "imageGeneration" | "tts";
+export type MicroAppCapabilityCode = "tts";
 export type MicroAppProviderId =
   | "api_provider"
-  | "comfyui_local"
   | "piper_local"
   | "gpt_sovits";
 

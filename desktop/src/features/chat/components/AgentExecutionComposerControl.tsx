@@ -8,7 +8,9 @@ import GroupedSearchSelect, { GroupedSearchPanel } from "@/shared/ui/GroupedSear
 import DropdownMenu from "@/shared/ui/DropdownMenu";
 import { AGENT_EXECUTION_SETTINGS_UPDATED, getAgentExecutionSettings, isAgentExecutionStrength, type AgentExecutionStrength } from "@/shared/api/agentExecution";
 
-type Control = { enabled: boolean; disabled: boolean; value: AgentExecutionStrength | null; modelPicker?: React.ComponentProps<typeof GroupedSearchSelect>; modelKey?:string; approvalValue: ToolApprovalThreshold | null; onApprovalSelect: (value: ToolApprovalThreshold | null) => void; onSelect: (value: AgentExecutionStrength | null) => void };
+import { getImageReadiness } from "@/shared/api/modelSettings";
+
+type Control = { image?: { enabled: boolean; toggle: () => void }; enabled: boolean; disabled: boolean; value: AgentExecutionStrength | null; modelPicker?: React.ComponentProps<typeof GroupedSearchSelect>; modelKey?:string; approvalValue: ToolApprovalThreshold | null; onApprovalSelect: (value: ToolApprovalThreshold | null) => void; onSelect: (value: AgentExecutionStrength | null) => void };
 export const AgentExecutionComposerContext = createContext<Control | null>(null);
 
 export function AgentExecutionComposerControl() {
@@ -55,6 +57,17 @@ export function AgentExecutionComposerControl() {
     return () => { disposed = true; window.removeEventListener(AGENT_APPROVAL_SETTINGS_UPDATED, refresh); };
   }, [control?.enabled]);
   const [open, setOpen] = useState(false);
+  const [imageReady, setImageReady] = useState(false);
+  const hasImageControl = !!control?.image;
+  useEffect(() => {
+    if (!open || !hasImageControl) return;
+    let active = true;
+    setImageReady(false);
+    getImageReadiness().then(result => {
+      if (active) setImageReady(result.state === "ready");
+    }).catch(() => { if (active) setImageReady(false); });
+    return () => { active = false; };
+  }, [open, hasImageControl]);
   const picker = control?.modelPicker;
   const disabled = control?.disabled || picker?.disabled;
   useEffect(() => { if (disabled || !control?.enabled) setOpen(false); }, [disabled, control?.enabled]);
@@ -87,12 +100,16 @@ export function AgentExecutionComposerControl() {
       {id:"inherit",label:t("settings.agentExecution.inherit")+(defaultStrength ? " · "+t("settings.agentExecution."+defaultStrength) : ""),checked:!explicit},
       ...levels.map(id=>({id,label:t("settings.agentExecution."+id),checked:control.value===id})),
     ]}]:[]),
+    ...(control.image ? [{id:"image", label:t("settings.development.capabilities.groups.image.label"),
+      checked:control.image.enabled, disabled:!imageReady && !control.image.enabled,
+      trailingText:imageReady ? undefined : t("settings.development.capabilities.readiness.unavailable")}] : []),
     {id:"approval",label:t("settings.agentApproval.title"),trailingText:approvalLabel,children:[
       {id:"approval-inherit",label:t("settings.agentExecution.inherit")+(defaultApproval ? " · "+t("settings.agentApproval."+defaultApproval) : ""),checked:control.approvalValue===null},
       ...TOOL_APPROVAL_THRESHOLDS.map(level=>({id:"approval-"+level,label:t("settings.agentApproval."+level),checked:control.approvalValue===level})),
     ]},
   ]} onSelect={item=>{
-    if(item.id==="inherit")control.onSelect(null);
+    if (item.id === "image" && (imageReady || control.image?.enabled)) control.image?.toggle();
+    else if(item.id==="inherit")control.onSelect(null);
     else if(isAgentExecutionStrength(item.id)&&levels.includes(item.id))control.onSelect(item.id);
     else if(item.id==="approval-inherit")control.onApprovalSelect(null);
     else if(item.id.startsWith("approval-")) {

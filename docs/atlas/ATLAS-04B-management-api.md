@@ -215,7 +215,7 @@ Routes require the same fresh local login as other management routes.
 
 - `GET /atlas/retrieval` → `{ policy, defaults, limits }`; absent persisted
   configuration returns equal-weight hybrid (`lexicalWeight: 50`,
-  `vectorWeight: 50`, `rrfK: 60`, `candidateLimit: 40`, `defaultLimit: 8`).
+  `vectorWeight: 50`, `rrfK: 60`, `candidateLimit: 40`, `defaultLimit: 5`).
 - `PUT /atlas/retrieval` accepts the complete closed policy object. Weights are
   integers `1..99` summing to 100; `rrfK` is `1..1000`; `candidateLimit` is
   `1..200` and must be `>= defaultLimit`; `defaultLimit` is `1..20`. Invalid

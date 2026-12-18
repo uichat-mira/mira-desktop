@@ -9,7 +9,7 @@ doc_type: design
 canonical: false
 related:
   - capability-mcp-convergence.md
-  - mcp-marketplace-agent-integration.md
+  - external-mcp-marketplace.md
   - ../atlas/PRD.md
   - ../atlas/ATLAS-04B-host.md
 ---

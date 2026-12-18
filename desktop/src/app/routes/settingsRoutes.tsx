@@ -23,7 +23,6 @@ import BrowserSettings from "@/features/Settings/pages/Browser";
 import RoleSettings from "@/features/Settings/pages/Personas/index";
 import MicroAppsSettings from "@/features/Settings/pages/MicroApps/index";
 import MicroAppDetailPage from "@/features/Settings/pages/MicroApps/Detail";
-import ImageGenerationStudioPage from "@/features/Settings/pages/MicroApps/ImageGeneration";
 import TtsStudioPage from "@/features/Settings/pages/MicroApps/Tts";
 import EvolvingKnowledgeStudioPage from "@/features/Settings/pages/MicroApps/EvolvingKnowledge";
 import NotionMicroAppPage from "@/features/Settings/pages/MicroApps/Notion";
@@ -133,10 +132,6 @@ const settingsRouteTree: SettingsRouteConfig[] = [
         element: <MicroAppDetailPage />,
       },
       {
-        path: "image-generation-studio",
-        element: <ImageGenerationStudioPage />,
-      },
-      {
         path: "jian-xing",
         element: <JianXingPage />,
       },
@@ -152,7 +147,7 @@ const settingsRouteTree: SettingsRouteConfig[] = [
   },
   {
     path: "mcp",
-    element: <Navigate to="/extensions/connectors?view=external" replace />,
+    element: <Navigate to="/extensions/connectors" replace />,
   },
   {
     path: "integrations",

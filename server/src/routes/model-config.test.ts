@@ -16,7 +16,7 @@ import modelConfigRoute from "./model-config.js";
 
 const model = {
   id: "model-1",
-  type: "imageGeneration",
+  type: "voice",
   name: "Primary",
   providerCode: "openai",
   providerConnectionId: "openai",
@@ -43,7 +43,7 @@ describe("model config routes", () => {
     service.getAllDefaultConfigs.mockReturnValue([model]);
     service.getDefaultConfig.mockReturnValue(model);
     service.updateDefaultConfig.mockReturnValue(model);
-    service.getParamTemplates.mockReturnValue({ imageGeneration: [] });
+    service.getParamTemplates.mockReturnValue({ voice: [] });
   });
 
   it("lists and reads active model configurations", async () => {
@@ -52,16 +52,16 @@ describe("model config routes", () => {
     expect(list.statusCode).toBe(200);
     expect(list.json().data).toEqual([model]);
 
-    const detail = await app.inject({ method: "GET", url: "/models/imageGeneration/config" });
+    const detail = await app.inject({ method: "GET", url: "/models/voice/config" });
     expect(detail.statusCode).toBe(200);
-    expect(service.getDefaultConfig).toHaveBeenCalledWith("imageGeneration");
+    expect(service.getDefaultConfig).toHaveBeenCalledWith("voice");
     await app.close();
   });
 
   it("returns 404 when an active role model does not exist", async () => {
     service.getDefaultConfig.mockReturnValue(null);
     const app = await createApp();
-    const response = await app.inject({ method: "GET", url: "/models/imageGeneration/config" });
+    const response = await app.inject({ method: "GET", url: "/models/voice/config" });
     expect(response.statusCode).toBe(404);
     expect(response.json()).toMatchObject({ success: false, code: "NOT_FOUND" });
     await app.close();
@@ -97,7 +97,7 @@ describe("model config routes", () => {
   });
   it("rejects all retired model role endpoints before reaching the service",async()=>{
     const app=await createApp();
-    for(const role of ["llm","task","agentTask","evaluation","embedding","rerank"]){
+    for(const role of ["llm","task","agentTask","evaluation","embedding","rerank","imageGeneration"]){
       expect((await app.inject({method:"GET",url:"/models/"+role+"/config"})).statusCode).toBe(400);
       expect((await app.inject({method:"PUT",url:"/models/"+role+"/config",payload:{params:{}}})).statusCode).toBe(400);
       expect((await app.inject({url:"/models/param-templates?type="+role})).statusCode).toBe(400);

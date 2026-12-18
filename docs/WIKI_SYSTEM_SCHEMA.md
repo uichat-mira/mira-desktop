@@ -266,7 +266,7 @@ docs/
 | --- | --- | --- |
 | `Chat` | 聊天产品域、线程、消息、会话体验 | `uchat.md`、`chat/chat-system-practices.md` |
 | `ModelSetting` | 模型配置、provider 接线、模型能力与接口约束 | `provider/README.md`、`architecture/model-config-api.md` |
-| `MCP` | 外部 MCP 接入、MCP 市场、MCP 资源与能力暴露 | `external-mcp-marketplace.md`、`CONCEPT_MCP.md` |
+| `MCP` | MCP 连接器、MCP 资源与能力暴露 | `external-mcp-marketplace.md`、`CONCEPT_MCP.md` |
 | `Tool` | 内置工具、tool runtime、read/edit/terminal 等工具能力 | `tooling-runtime/tools-protocol.md`、`tooling-runtime/harness-runtime-design.md` |
 | `SKILL` | 助手内部复用的工作动作、skill 与 memory 的桥接层、skill-driven memory 设计 | `skill/README.md`、`skill/skill-memory-poc.md` |
 | `KnowledgeBase` | 知识库内容、导入、检索、workspace | `knowledge-base/api.md`、`knowledge-base/markdown-workspace-mode.md` |

@@ -53,7 +53,7 @@ export const atlasSearchInputSchema = obj({
     int({
       minimum: 1,
       maximum: SEARCH_LIMITS.maxResults,
-      description: `Maximum returned results (defaults to the configured Atlas retrieval default, initial ${SEARCH_LIMITS.defaultResults}; max ${SEARCH_LIMITS.maxResults}).`,
+      description: `Maximum results. Omit for routine searches; increase for broader coverage (configured default, initially ${SEARCH_LIMITS.defaultResults}; max ${SEARCH_LIMITS.maxResults}).`,
     }),
   ),
 });
@@ -126,19 +126,19 @@ export const ATLAS_MCP_TOOLS: Tool[] = [
   tool(
     'atlas_list',
     'List Atlas knowledge collections',
-    'Discover active knowledge collections in the configured local Atlas database, with document counts, tags and status. Read-only; disabled collections are not returned. Lists collections only, not individual documents.',
+    'List active local knowledge collections (知屿知识库) with IDs, tags and document counts. Does not list individual documents or disabled collections.',
     atlasListInputSchema,
   ),
   tool(
     'atlas_search',
     'Search Atlas knowledge',
-    'Run the shared Atlas retrieval strategy (pure lexical, pure vector or weighted hybrid RRF with configured K/candidate/limit defaults) across all active collections by default or an explicit subset. Vector and hybrid modes require an authorized embedding provider and matching index. No hits returns an empty results array. Management search and MCP use the same persisted strategy. Returns bounded snippets with collection/document ids, document version, chunk ids, absolute UTF-16 source offsets and effective parameters/ranking/timing metadata. An explicit unavailable scope fails instead of widening. No answer is generated. Rerank is reported as not_configured unless a real provider is configured.',
+    'Search local knowledge (知屿资料检索) for relevant passages. Defaults to all active collections. Invalid explicit scopes fail without widening. Vector and hybrid queries go to the authorized embedding service. Returns ranked snippets with document version, chunk ID and UTF-16 offsets. Empty results mean no hits.',
     atlasSearchInputSchema,
   ),
   tool(
     'atlas_read',
     'Read Atlas original content',
-    'Read the original document content or one search chunk from the current document version. Disabled or deleted material is not readable. Use document_version from search for citations and all nonzero UTF-16 start offsets. Output is bounded by max_chars; a truncated document read returns nextOffset and a version-bound continuation call for the next segment. A changed source returns SOURCE_CHANGED; truncated chunk reads return the complete same-version chunk on continuation.',
+    'Read original text (知屿原文) by document ID. Pass document_version from search to verify a citation. Use chunk_id or an absolute UTF-16 start_offset. Continuations require the same version. Changed sources return SOURCE_CHANGED. Disabled or deleted material is unavailable.',
     atlasReadInputSchema,
   ),
 ];
@@ -288,6 +288,15 @@ export function createAtlasMcpServer(
           scope: input.scope as SearchScope | undefined,
           limit: input.limit,
         });
+        // Keep diagnostics on the standalone and management surfaces.
+        if ('access' in source) {
+          return jsonResult({
+            contractVersion: ATLAS_MCP_CONTRACT_VERSION,
+            tool: name,
+            ok: true,
+            results: response.results.map(({ ranks, ordinal, ...passage }) => passage),
+          });
+        }
         const results = response.results.map((result) => ({
           ...result,
           continuation: result.truncated

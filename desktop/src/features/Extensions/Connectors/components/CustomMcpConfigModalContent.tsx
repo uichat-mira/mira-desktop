@@ -1,8 +1,9 @@
 import { useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { Button } from "@/shared/ui/Button";
-import type { CustomMcpDraft, CustomMcpMode } from "../customDrafts";
-import { parseCustomMcpConfig, formatCustomMcpConfig } from "../customDrafts";
+import type { ManualMcpServer } from "@/shared/api/tools";
+import type { CustomMcpMode } from "../manualConfig";
+import { parseCustomMcpConfig, formatCustomMcpConfig } from "../manualConfig";
 
 const LOCAL_TEMPLATE = `{
   "mcpServers": {
@@ -21,23 +22,20 @@ const CLOUD_TEMPLATE = `{
   }
 }`;
 
-function draftJson(draft: CustomMcpDraft) {
-  return JSON.stringify({ mcpServers: { [draft.name]: draft.config } }, null, 2);
-}
-
 export default function CustomMcpConfigModalContent({
-  draft,
   onCancel,
   onSubmit,
 }: {
-  draft?: CustomMcpDraft;
   onCancel: () => void;
-  onSubmit: (mode: CustomMcpMode, servers: Array<{ name: string; config: CustomMcpDraft["config"] }>) => void;
+  onSubmit: (servers: ManualMcpServer[], accepted: boolean) => Promise<void>;
 }) {
   const { t } = useTranslation();
-  const [mode, setMode] = useState<CustomMcpMode>(draft?.mode ?? "local");
-  const [localJson, setLocalJson] = useState(draft?.mode === "local" ? draftJson(draft) : LOCAL_TEMPLATE);
-  const [cloudJson, setCloudJson] = useState(draft?.mode === "cloud" ? draftJson(draft) : CLOUD_TEMPLATE);
+  const [mode, setMode] = useState<CustomMcpMode>("local");
+  const [localJson, setLocalJson] = useState(LOCAL_TEMPLATE);
+  const [cloudJson, setCloudJson] = useState(CLOUD_TEMPLATE);
+  const [accepted, setAccepted] = useState(false);
+  const [saving, setSaving] = useState(false);
+  const [saveError, setSaveError] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   const textareaRef = useRef<HTMLTextAreaElement>(null);
   const lineNumbersRef = useRef<HTMLDivElement>(null);
@@ -55,21 +53,30 @@ export default function CustomMcpConfigModalContent({
     setError(null);
   };
 
-  const confirm = () => {
+  const confirm = async () => {
+    setSaveError(null);
     const result = parseCustomMcpConfig(value, mode);
     if (!result.ok) {
       setError(result.error);
       return;
     }
     setError(null);
-    onSubmit(mode, result.servers);
+    if (!accepted || saving) return;
+    setSaving(true);
+    try {
+      await onSubmit(result.servers, accepted);
+    } catch (cause) {
+      setSaveError(cause instanceof Error ? cause.message : t("app.connectors.installFailed"));
+    } finally {
+      setSaving(false);
+    }
   };
 
   return (
-    <div className="space-y-4">
+    <fieldset disabled={saving} className="min-w-0 space-y-4">
       <div className="space-y-1">
         <p className="text-sm leading-6 text-text-secondary">{t("app.connectors.custom.description")}</p>
-        <p className="text-xs leading-5 text-text-tertiary">{t("app.connectors.custom.sessionOnly")}</p>
+        <p className="text-xs leading-5 text-text-tertiary">{t("app.connectors.custom.saveHint")}</p>
       </div>
       <div className="flex items-center gap-1 rounded-ui-control bg-surface-secondary p-1">
         {(["local", "cloud"] as const).map((value) => (
@@ -111,12 +118,16 @@ export default function CustomMcpConfigModalContent({
         {error ? <p role="alert" className="text-xs text-danger">{t(`app.connectors.custom.errors.${error}`)}</p> : null}
       </div>
       <div className="flex flex-wrap items-center justify-between gap-3 border-t border-border pt-3">
-        <p className="text-xs text-warning-text">{t("app.connectors.custom.securityHint")}</p>
+        {saveError && <p role="alert" className="text-xs text-danger">{saveError}</p>}
+        <label className="flex items-center gap-2 text-xs">
+          <input type="checkbox" checked={accepted} onChange={e => setAccepted(e.currentTarget.checked)} />
+          {t("app.connectors.custom.securityHint")}
+        </label>
         <div className="flex shrink-0 gap-2">
           <Button size="sm" variant="secondary" onClick={onCancel}>{t("app.connectors.custom.cancel")}</Button>
-          <Button size="sm" onClick={confirm}>{t("app.connectors.custom.confirm")}</Button>
+          <Button size="sm" disabled={!accepted || saving} onClick={confirm}>{t("app.connectors.custom.confirm")}</Button>
         </div>
       </div>
-    </div>
+    </fieldset>
   );
 }

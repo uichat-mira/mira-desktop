@@ -3,7 +3,6 @@ export * from "./auth";
 export * from "./wecom";
 export * from "./modelSettings";
 export * from "./system";
-export * from "./imageGeneration";
 export * from "./tts";
 export * from "./evolvingKnowledge";
 export * from "./skills";

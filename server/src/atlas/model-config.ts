@@ -20,9 +20,12 @@ const invalid = () => new AtlasError("INVALID_ARGUMENT", "Invalid Atlas model co
 const unavailable = () => new AtlasError("EMBEDDING_NOT_CONFIGURED", STORAGE_ERROR);
 
 function settingsKey(): Buffer {
-  const value = process.env.SETTINGS_SECRET?.trim();
-  // Reuse the host's explicit SETTINGS_SECRET and AES-GCM mechanism, never
-  // crypto.ts's legacy default key or plaintext compatibility path.
+  // The source Desktop backend can run without NODE_ENV. Never change the
+  // process-wide key used by unrelated connectors or retry failed decryption.
+  const dev = process.env.NODE_ENV === "development" ||
+    (process.env.NODE_ENV === undefined && process.env.UI_CHAT_CLOUD_IPC_CHILD === "1");
+  const value = (process.env.SETTINGS_SECRET ??
+    (dev ? process.env.LANGUAGE_MODEL_SETTINGS_SECRET : undefined))?.trim();
   if (!value || value.length < 32 || value === "uichat-rag-test-secret-key-change-in-production") {
     throw unavailable();
   }

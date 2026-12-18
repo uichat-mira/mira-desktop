@@ -166,7 +166,6 @@ const atlas = {
     },
     search: {
       title: "Search",
-      description: "Find relevant passages in your documents. This does not generate an answer.",
       queryLabel: "Query",
       queryPlaceholder: "Enter a query and press Enter",
       limit: "Results",
@@ -282,7 +281,7 @@ const atlas = {
         advanced: "Advanced model parameters",
         credential: "Credential",
         credentialPlaceholder: "Enter a new credential; saved credentials are never shown",
-        credentialHint: "The credential exists only in this form state and is never written to renderer storage, URLs, or logs. It may be omitted while keeping the same provider and endpoint; changing the endpoint requires a new credential.",
+        credentialHint: "Leave blank to reuse the saved credential. Enter a new one if you change the provider or endpoint.",
         credentialRequired: "Enter a credential",
         endpointCredentialRequired: "Changing the provider or endpoint requires a new credential",
         egress: "Allow sending text to this model endpoint",
@@ -313,8 +312,8 @@ const atlas = {
         testSuccess: "Dimensions {{dimensions}} · fingerprint {{fingerprint}}",
         testFailedTitle: "Connection test failed",
         testFailed: "Model connection test failed",
-        testNotIndex: "A passing test does not mean the index is active; index state comes from the actual target and active generation.",
-        saveImpact: "Saving persists the configuration and rebinds the model. A changed target requests a rebuild; failure never silently restores the old model or mixes vectors.",
+        testNotIndex: "The test checks the model only. Check Index status to see whether the index is active.",
+        saveImpact: "Changing the index target requests a rebuild. A failure never switches back to the old model or mixes vectors.",
         revoke: "Revoke egress authorization",
         revokeTitle: "Revoke egress authorization?",
         revokeDescription: "No new model requests will start after revocation. Content already sent to the endpoint cannot be recalled.",
@@ -411,7 +410,6 @@ const atlas = {
       },
       rerank: {
         section: "Rerank",
-        description: "The current implementation has no usable rerank contract.",
         notConfigured: "Not configured",
       },
       agent: {

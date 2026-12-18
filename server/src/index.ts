@@ -21,15 +21,12 @@ import { BrowserSessionManager } from "@/microapps/computer-use/session/manager.
 import { BrowserService } from "@/microapps/computer-use/browser/service.js";
 import { createComputerUseBrowserTools } from "@/tools/native/browser-tools.tool.js";
 import {
-  createComfyUiLocalAdapter,
   createOpenAiImagesAdapter,
-} from "@/microapps/image-generation/adapters/index.js";
-import { LocalImageGenerationArtifactStore } from "@/microapps/image-generation/artifacts/index.js";
+} from "@/image-generation/adapters/index.js";
+import { LocalImageGenerationArtifactStore } from "@/image-generation/artifacts/index.js";
 import {
   createImageGenerationService,
-  createInMemoryImageGenerationRealtimeStore,
-  comfyUiStudioService,
-} from "@/microapps/image-generation/index.js";
+} from "@/image-generation/index.js";
 import { createTtsService } from "@/microapps/tts/index.js";
 import { createEvolvingKnowledgeService } from "@/microapps/evolving-knowledge/index.js";
 import healthRoute from "@/routes/health";
@@ -72,7 +69,6 @@ import { integrationInstancesRepository } from "@/db/repositories/integration-in
 import { notionConnectionRepository } from "@/db/repositories/notion-connection.repository.js";
 import { notionAccessPointsRepository } from "@/db/repositories/notion-access-points.repository.js";
 import { notionActivitiesRepository } from "@/db/repositories/notion-activities.repository.js";
-import { comfyUiStudioRepository } from "@/db/repositories/comfyui-studio.repository.js";
 import { microAppsRepository } from "@/db/repositories/micro-apps.repository.js";
 import { evolvingKnowledgeRepository } from "@/db/repositories/evolving-knowledge.repository.js";
 import { generalSettingsRepository } from "@/db/repositories/general-settings.repository.js";
@@ -107,6 +103,7 @@ import { configureAgentRunPersistence } from "@/agent/run-store.js";
 import { agentRunStore } from "@/agent/run-store.js";
 import { configureInvocationRetention } from "@/tools/core/invocations.js";
 import { createManagedBrowserRuntimeReadinessResolver } from "@/harness/managed-browser-readiness.js";
+import { createImageTool, imageReadiness } from "@/tools/native/generate-image.tool";
 import { registerTool } from "@/harness/registry.js";
 import { computerUseRepository } from "@/db/repositories/computer-use/repository.js";
 import {
@@ -145,7 +142,6 @@ const imageGenerationArtifactRoot = path.resolve(
   ".artifacts",
   "image-generation",
 );
-const imageGenerationArtifactPublicPrefix = "/artifacts/image-generation/";
 const ttsArtifactRoot = path.resolve(process.cwd(), ".artifacts", "tts", "outputs");
 const computerUseArtifactRoot = path.resolve(
   process.cwd(),
@@ -183,56 +179,29 @@ app.addHook("onClose", async () => {
   }
 });
 
-const createImageGenerationAdapterRegistry = () => {
-  const resolveConfiguredImageProvider = (providerId: string) => {
-    const microAppConfig = microAppProviderConfigsRepository.get("image_generation");
-    if (microAppConfig && (providerId === "openai_images" || providerId === "api_provider")) {
-      return {
-        baseUrl: microAppConfig.baseUrl,
-        apiKey: microAppConfig.apiKey,
-        defaultModel: microAppConfig.modelId,
-      };
-    }
-
-    return null;
-  };
-
-  return {
-    getAdapter(providerId: string) {
-      if (providerId === "comfyui_local") {
-        return createComfyUiLocalAdapter({
-          baseUrl: process.env.UI_CHAT_IMAGE_GENERATION_COMFYUI_BASE_URL ?? "",
-          clientId: process.env.UI_CHAT_IMAGE_GENERATION_COMFYUI_CLIENT_ID,
-        });
-      }
-
-      const configuredProvider = resolveConfiguredImageProvider(providerId);
-      if (configuredProvider) {
-        return createOpenAiImagesAdapter({
-          apiKey: configuredProvider.apiKey,
-          baseUrl: configuredProvider.baseUrl,
-          defaultModel: configuredProvider.defaultModel,
-        });
-      }
-
-      return null;
-    },
-  };
+const imageGenerationAdapterRegistry = {
+  getAdapter(providerId: string) {
+    if (providerId !== "openai_images") return null;
+    const config = microAppProviderConfigsRepository.get("image_generation");
+    if (!config?.enabled) return null;
+    return createOpenAiImagesAdapter({
+      apiKey: config.apiKey,
+      baseUrl: config.baseUrl,
+      defaultModel: config.modelId,
+    });
+  },
 };
 
-const imageGenerationRealtimeStore = createInMemoryImageGenerationRealtimeStore();
 
 const imageGenerationService = createImageGenerationService({
-  adapterRegistry: createImageGenerationAdapterRegistry(),
+  adapterRegistry: imageGenerationAdapterRegistry,
   artifactStore: new LocalImageGenerationArtifactStore({
     rootDir: imageGenerationArtifactRoot,
-    publicBaseUrl: imageGenerationArtifactPublicPrefix.slice(0, -1),
   }),
-  // Current strategy is intentionally temporary: jobs stay in process memory
-  // until a dedicated persistent store is approved and implemented.
   jobStore: imageGenerationJobsRepository,
-  realtimeStore: imageGenerationRealtimeStore,
 });
+
+registerTool(createImageTool(imageGenerationService), { resolveReadiness: imageReadiness });
 
 const computerUseRuntimeManager = new ComputerUseRuntimeManager();
 const computerUseBrowserSessions = new BrowserSessionManager({
@@ -290,14 +259,6 @@ const setupPlugins = async () => {
   });
 
   await fs.mkdir(imageGenerationArtifactRoot, { recursive: true });
-  await app.register(fastifyStatic, {
-    root: imageGenerationArtifactRoot,
-    prefix: imageGenerationArtifactPublicPrefix,
-    decorateReply: false,
-    setHeaders(response) {
-      response.setHeader("Cache-Control", "private, no-cache");
-    },
-  });
 
   if (fsSync.existsSync(builtinAvatarRoot)) {
     await app.register(fastifyStatic, {
@@ -335,7 +296,7 @@ const setupPlugins = async () => {
     });
   }
 
-  app.addHook("preHandler", async (request, reply) => {
+  app.addHook("preHandler", async (request) => {
     if (request.method === "OPTIONS" || isAuthExemptPath(request.url)) {
       return;
     }
@@ -434,8 +395,6 @@ const setupRoutes = async () => {
   await app.register(integrationsRoute);
   await app.register(notionRoute);
   await app.register(microappsRoute, {
-    imageGenerationService,
-    comfyUiStudioService,
     ttsService,
     evolvingKnowledgeService,
   });
@@ -492,7 +451,6 @@ const setupDatabase = async () => {
   integrationCapabilitiesRepository.initialize();
   microAppsRepository.initialize();
   evolvingKnowledgeRepository.initialize();
-  comfyUiStudioRepository.initialize();
   integrationCapabilityMicroAppsRepository.initialize();
   ttsProviderConfigsRepository.initialize();
   ttsSynthesisJobsRepository.initialize();

@@ -6,7 +6,6 @@ import { getApiBaseUrl, getChatApiUrl } from "@/shared/platform/desktopRuntime";
 import { getSession } from "@/shared/lib/sessionStorage";
 import type {
   CreateThreadInput,
-  CreateMessageInput as ThreadCreateMessageInput,
   Message as ThreadApiMessage,
   Thread as ThreadApiSummary,
   ThreadWithMessages,
@@ -786,6 +785,12 @@ export class DesktopChatRunDriver implements ChatRunDriver {
             await onEvent({type:"message:start",messageId});
             await onEvent({type:"message:metadata",metadata:{agent:{runtime:"durable",runId,status:"running"}}});
           }
+          return;
+        }
+        if (adapter && payload.type === "data-chat-image") {
+          const id = (payload.data as {mediaId?: unknown})?.mediaId;
+          if (typeof id !== "string" || !id) throw Error("Invalid image reference");
+          await onEvent({type:"message:metadata",metadata:{media:{image:{status:"succeeded",mediaId:id}}}});
           return;
         }
         if(!adapter||payload.type!=="data-durable-public")return;

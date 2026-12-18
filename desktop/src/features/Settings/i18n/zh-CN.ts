@@ -118,6 +118,10 @@ const settingsPending = {
       "directory": "模型目录",
       "discover": "获取可用模型",
       "emptyModels": "暂无模型",
+      "contextWindow": "上下文窗口（Token）",
+      "maxTokens": "最大输出（Token）",
+      "automatic": "自动",
+      "invalidLimits": "请输入正整数，最大输出须小于上下文窗口。",
       "modelName": "模型名称",
       "modelId": "模型 ID",
       "removeModel": "移除 {{id}}",
@@ -142,6 +146,7 @@ const settingsPending = {
       "saveBeforeOperation": "先保存连接配置，再获取或测试模型。",
       "operationFailed": "请求接入商失败",
       "anthropicEndpointHint": "Claude 服务根地址，不含 /v1",
+      "importPiModels": "导入 Pi 内置模型",
       "openaiEndpointHint": "填写完整 Base URL，例如 https://api.openai.com/v1"
     },
     navigation: {
@@ -156,7 +161,7 @@ const settingsPending = {
       microApps: "微应用",
       evaluationCenter: "评测中心",
       development: "开发",
-      mcp: "MCP 市场",
+      mcp: "连接器",
       enterpriseIntegrations: "企业集成",
       integrations: "第三方集成",
       wecom: "企业微信",
@@ -311,13 +316,11 @@ const settingsPending = {
       },
       capabilityBinding: {
         capabilityNames: {
-          imageGeneration: "文生图",
           tts: "TTS",
         },
         provider: "服务商",
         providers: {
           apiProvider: "API 服务商",
-          comfyui: "ComfyUI",
           piper: "Piper",
           gptSovits: "GPT-SoVITS",
         },
@@ -367,13 +370,6 @@ const settingsPending = {
             open: "进入洞见",
           },
         },
-        imageGeneration: {
-          title: "文生图",
-          description: "输入文字生成图片，支持 API 服务商与 ComfyUI。",
-          actions: {
-            open: "调试",
-          },
-        },
         ttsStudio: {
           page: {
             miniTitle: "微应用",
@@ -419,369 +415,6 @@ const settingsPending = {
         bindingEnabled: "已绑定到当前微应用",
         bindingDisabled: "已从当前微应用解绑",
         bindingFailed: "更新绑定关系失败",
-      },
-      imageGenerationStudio: {
-        page: {
-          miniTitle: "生图工作台",
-          title: "文生图",
-          subtitle: "输入文字，生成图片。",
-          description: "选择服务商，填写提示词，查看生成结果。",
-        },
-        banner: {
-          title: "当前边界",
-          description: "这一页只服务微应用界面调试。本任务包不接 chat、第三方平台入口，也不接通用工具面板。",
-          badges: {
-            debugOnly: "仅微应用调试",
-            promptAndWorkflow: "Prompt + Workflow",
-          },
-        },
-        cards: {
-          modeProvider: {
-            title: "模式与 provider",
-            description: "先明确本次执行模式，再确认当前 provider 和 model 目标。",
-            currentTarget: "当前执行目标",
-          },
-          prompt: {
-            title: "Prompt 请求",
-            description: "组织一次 prompt 型生图请求，保留清楚的主 prompt 和精简高级参数。",
-            countTitle: "张数固定",
-            countDescription: "第一版桌面调试页把 Count 锁定为 1，先保证结果区和任务生命周期稳定。",
-          },
-          workflow: {
-            title: "Workflow 请求",
-            description: "粘贴或上传 ComfyUI workflow API JSON，并按需附加运行时 prompt / seed 覆盖值。",
-            uploadHint: "一次只上传一个 JSON 文件。文件上传和编辑区使用同一份数据源。",
-          },
-          actions: {
-            title: "提交动作",
-            description: "驱动单任务生命周期，同时在运行中保留表单状态可见。",
-          },
-          preview: {
-            title: "结果预览",
-            description: "让右栏在空态、生成中、成功和失败时都保持稳定结构。",
-          },
-          taskStatus: {
-            title: "任务状态",
-            description: "按统一任务状态轴展示执行进度，而不是把右栏压成一句状态文案。",
-          },
-          requestSummary: {
-            title: "请求摘要",
-            description: "快速回看本次提交的 provider、model、mode 和摘要信息，不直接铺原始 JSON。",
-          },
-          debugLog: {
-            title: "执行日志",
-            description: "结构化展示提交、运行、结果回收、取消和 blocked 等阶段事件。",
-          },
-          help: {
-            title: "调试说明",
-            description: "把 Prompt / Workflow 使用边界，以及当前 shared API 前置依赖讲清楚。",
-          },
-          diagnostics: {
-            title: "诊断与详情",
-            description: "默认收起，请在需要复盘请求摘要、日志和使用边界时再展开。",
-          },
-          comfyui: {
-            title: "ComfyUI 工作台",
-            description: "这一页先围绕 ComfyUI 的 workflow 组织输入、提交和结果查看，不再和其它服务商共用一套首屏结构。",
-            flowFirst: "当前先按 flow 驱动执行组织页面。先准备 workflow JSON，再填写运行时覆盖项并提交。",
-          },
-          providersPlaceholder: {
-            title: "其它服务商",
-            description: "这里先留作后续扩展入口，不和 ComfyUI 共用同一套工作台结构。",
-            body: "后续如果要接 OpenAI Images、万相或混元，这里再根据各自的请求模型单独展开。当前版本先把 ComfyUI 做清楚。",
-          },
-          connection: {
-            title: "当前连接",
-            description: "先确认当前连的是哪个 ComfyUI，再继续选择和编辑 flow。",
-          },
-          flow: {
-            title: "Flow",
-            description: "把 flow 作为可回看的资产来选择、上传和编辑，而不是每次只临时粘贴 JSON。",
-          },
-          nodeMapping: {
-            title: "节点映射",
-            description: "明确这条 flow 的输入入口和结果出口，让工作台知道本次执行该改哪里、结果该看哪里。",
-            ruleTitle: "路径写法",
-            ruleDescription: "输入路径统一写成“节点 ID.字段名”。例如 `57:27.text`、`57:3.seed`、`57:13.width`。这里默认把字段写进该节点的 inputs 下。",
-          },
-          executionInputs: {
-            title: "本次执行输入",
-            description: "这里只放这次运行真正会生效的运行时覆盖项，不把 flow 本体和本次输入混成一块。",
-            noticeTitle: "当前版本支持范围",
-            noticeDescription: "这轮页面先支持 prompt、seed、尺寸三类输入映射，以及主输出节点、预览节点两类结果绑定。更复杂的 flow 字段映射等后续契约明确后再展开。",
-          },
-        },
-        modes: {
-          prompt: "Prompt 模式",
-          workflow: "Workflow 模式",
-        },
-        tabs: {
-          comfyui: "ComfyUI",
-          providers: "API 服务商",
-        },
-        connection: {
-          status: {
-            unconfigured: "未配置",
-            unverified: "已保存，待校验",
-            connectable: "可连接",
-            failed: "连接失败",
-          },
-          actions: {
-            new: "填写地址",
-            edit: "编辑地址",
-            save: "保存地址",
-            cancel: "取消",
-            test: "测试连接",
-            retry: "重试连接",
-          },
-          fields: {
-            address: "地址",
-          },
-          placeholders: {
-            address: "例如 http://127.0.0.1:8188",
-          },
-          messages: {
-            empty: "还没有填写 ComfyUI 地址。",
-            failed: "目标地址当前不可用，请检查 ComfyUI 是否已启动，或者入口地址是否填写正确。",
-          },
-        },
-        flow: {
-          actions: {
-            new: "新建 Flow",
-            edit: "编辑备注",
-            save: "保存备注",
-            cancel: "取消",
-            inspect: "原始 JSON",
-          },
-          fields: {
-            select: "选择 Flow",
-            name: "Flow 名称",
-            note: "Flow 说明",
-            updatedAt: "最近更新",
-            rawJson: "Flow JSON",
-          },
-          placeholders: {
-            select: "请选择一个 Flow",
-            rawJson: "在这里维护当前 Flow 的原始 workflow JSON。",
-          },
-          messages: {
-            empty: "还没有选中 Flow。先选择、上传或新建一个 Flow，再继续填写本次执行输入。",
-            uploaded: "通过本地文件上传的 Flow",
-            editInDialog: "当前 Flow 的名称、说明和原始 JSON 统一在弹窗里编辑。",
-          },
-          defaults: {
-            newFlowName: "未命名 Flow",
-            newFlowNote: "新建的空白 Flow，请补充 workflow JSON 和备注。",
-          },
-          dialogs: {
-            createTitle: "新建 Flow",
-            editTitle: "编辑 Flow",
-            description: "Flow 的创建和编辑统一通过弹窗完成，首屏卡片只保留选择和摘要，避免把工作台正文压成一大片 JSON 编辑区。",
-          },
-          sources: {
-            template: "模板",
-            upload: "上传",
-            manual: "手动",
-          },
-        },
-        mapping: {
-          fields: {
-            promptPath: "Prompt 节点字段",
-            seedPath: "Seed 节点字段",
-            widthPath: "宽度节点字段",
-            heightPath: "高度节点字段",
-            outputNodeId: "主输出节点",
-            previewNodeId: "预览节点",
-          },
-          placeholders: {
-            promptPath: "例如 57:27.text",
-            seedPath: "例如 57:3.seed",
-            widthPath: "例如 57:13.width",
-            heightPath: "例如 57:13.height",
-            outputNodeId: "例如 9",
-            previewNodeId: "例如 9",
-          },
-          summary: {
-            title: "当前绑定",
-            input: "输入节点",
-            output: "主输出节点",
-            preview: "预览节点",
-          },
-          nodes: {
-            title: "当前 Flow 节点",
-            empty: "当前 JSON 还没有可识别的节点。先保证 workflow JSON 合法，再回来配置映射。",
-          },
-          messages: {
-            previewHint: "结果区当前仍以后端返回的 artifact 为准。节点映射先服务于提交前写回和调试定位。",
-          },
-        },
-        providers: {
-          openaiImages: {
-            label: "OpenAI Images",
-            description: "国际云 provider，适合快速验证 prompt 生图链路。",
-          },
-          wanx: {
-            label: "阿里云万相",
-            description: "国内云 provider 路径，适合验证国内请求链路。",
-          },
-          hunyuan: {
-            label: "腾讯云混元",
-            description: "异步任务型 provider，适合验证 queued / polling 状态流。",
-          },
-          comfyUiLocal: {
-            label: "ComfyUI Local",
-            description: "本地 workflow runner，只接收 API format workflow JSON。",
-          },
-        },
-        environment: {
-          title: "环境提示",
-          workflowHint: "Workflow 模式会自动收敛到 ComfyUI Local，避免页面假装任意 provider 都能直接执行 ComfyUI API JSON。",
-          "openai-images": "云 provider 路径。当前页面已经通过 shared image generation API client 提交请求，并反映后端任务生命周期。",
-          wanx: "国内 provider 路径。API Key、地域等校验不放在这个页面里兜底。",
-          hunyuan: "异步 provider 路径。远端任务还在执行时，状态卡也需要保持可读。",
-          "comfyui-local": "本地 workflow runner 路径。这里只把 ComfyUI API format 视为有效输入。",
-        },
-        fields: {
-          provider: "Provider",
-          model: "Model",
-          prompt: "Prompt",
-          negativePrompt: "Negative Prompt",
-          size: "Size",
-          stylePreset: "Style Preset",
-          seed: "Seed",
-          providerParam: "Provider 专属参数",
-          workflowJson: "Workflow JSON",
-          overridePrompt: "运行时覆盖 prompt",
-          overrideSeed: "运行时覆盖 seed",
-          overrideSize: "运行时覆盖尺寸",
-          mode: "模式",
-          providerJobId: "Provider Job ID",
-          artifactId: "Artifact ID",
-        },
-        placeholders: {
-          model: "例如 gpt-image-1 或 provider 自己的 model id",
-          prompt: "写清楚主体、场景、光线、构图和你要验证的图像质量。",
-          negativePrompt: "可选约束，说明结果里不希望出现什么。",
-          seed: "留空表示使用自动生成的 seed",
-          providerParam: "例如 quality=high、cfg=7、steps=30",
-          workflowJson: "在这里粘贴 ComfyUI API format workflow JSON。",
-          overridePrompt: "可选运行时 prompt 覆盖值",
-          overrideSeed: "可选运行时 seed 覆盖值",
-        },
-        sizes: {
-          square: "1024 × 1024",
-          landscape: "1536 × 1024",
-          portrait: "1024 × 1536",
-        },
-        styles: {
-          none: "不使用预设",
-          cinematic: "电影感",
-          product: "产品图",
-          illustration: "插画",
-        },
-        advanced: {
-          title: "高级参数",
-        },
-        countFixed: "Count = 1",
-        validation: {
-          promptRequired: "Prompt 不能为空，prompt 模式下必须先填主描述。",
-        },
-        workflowJsonStatus: {
-          title: "JSON 状态",
-          empty: "尚未输入 workflow JSON。",
-          valid: "JSON 合法，且看起来是 ComfyUI API format。",
-          "invalid-json": "这不是合法 JSON。",
-          "invalid-comfyui-format": "JSON 合法，但它不是 ComfyUI API format。",
-        },
-        actions: {
-          submit: "开始生成",
-          reset: "重置输入",
-          cancel: "取消任务",
-        },
-        messages: {
-          formDirty: "表单已变更，尚未重新提交。",
-          cancelUnavailable: "当前版本还没有开放取消接口。任务开始后需要等待 provider 或本地 runner 返回终态。",
-        },
-        pageStatus: {
-          "initial-loading": "initial-loading",
-          ready: "ready",
-          submitting: "submitting",
-          polling: "polling",
-          "terminal-success": "terminal-success",
-          "terminal-failed": "terminal-failed",
-        },
-        formStatus: {
-          clean: "clean",
-          dirty: "dirty",
-          invalid: "invalid",
-          "locked-by-running-job": "locked-by-running-job",
-        },
-        taskStatus: {
-          queued: "queued",
-          running: "running",
-          succeeded: "succeeded",
-          failed: "failed",
-          cancelled: "cancelled",
-          blocked: "blocked",
-        },
-        taskStatusDescriptions: {
-          queued: "请求已提交，正在等待 provider 或本地 runner 开始执行。",
-          running: "当前任务正在生成，或正在等待远端结果返回。",
-          succeeded: "图片已生成完成，并已回收到本地预览区。",
-          failed: "任务执行结束，但没有拿到有效图片结果。",
-          cancelled: "当前任务在完成前被用户取消。",
-          blocked: "当前任务因为配置、权限或环境问题无法继续。",
-        },
-        results: {
-          emptyTitle: "还没有结果",
-          emptyDescription: "提交一次 Prompt 请求或 ComfyUI workflow 请求后，这里会出现预览和诊断信息。",
-          previewAlt: "settings.microApps.imageGenerationStudio.results.previewAlt",
-          previewUnavailableTitle: "当前不能直接预览",
-          previewUnavailableNoArtifact: "任务执行成功了，但后端没有返回可直接用于预览的 artifact 摘要。",
-          previewUnavailableNoUrl: "任务执行成功了，但当前 artifact 摘要里没有浏览器可直接打开的预览 URL。",
-          size: "尺寸",
-          source: "产物来源",
-          generatedAt: "生成时间",
-          failedTitle: "任务执行失败",
-          failedSummary: "当前 provider 没有返回有效图片结果。",
-          blockedSummary: "当前任务被配置、权限或环境前置条件阻塞，暂时无法继续。",
-          openDiagnostics: "查看详细诊断",
-        },
-        summary: {
-          empty: "还没有提交快照。第一次运行后，这里会显示结构化请求摘要。",
-          pending: "待返回",
-          autoSeed: "自动 seed",
-        },
-        logs: {
-          empty: "还没有阶段事件。提交一次请求后，这里会显示调试生命周期。",
-          submissionStage: "提交",
-          submissionQueued: "请求快照已记录，任务已进入 queued 状态。",
-          runningStage: "运行中",
-          runningDetail: "任务已进入 running 状态，预览区切换为加载中。",
-          resultStage: "结果",
-          resultSucceeded: "任务执行成功，本地预览元数据已更新。",
-          resultFailed: "任务执行结束，但没有得到可用图片结果。请继续查看请求摘要和诊断区。",
-          resultBlocked: "任务在完成前被阻塞。请检查环境和 provider 约束。",
-          cancelStage: "取消",
-          cancelDetail: "运行中的任务已取消，预览区回到空态。",
-          cancelUnavailable: "页面发起了取消动作，但当前后端路由面还没有暴露取消接口。",
-          submitFailed: "请求在建立任务生命周期之前就失败了。",
-          pollFailed: "任务已经创建，但后续轮询在拿到终态之前失败了。",
-        },
-        help: {
-          promptTitle: "Prompt 模式",
-          promptDescription: "当你要验证 provider 侧 prompt 生图链路时，优先使用 Prompt 模式。",
-          workflowTitle: "Workflow 模式",
-          workflowDescription: "当你要验证 ComfyUI API format workflow 和运行时覆盖参数时，使用 Workflow 模式。",
-          apiFormatTitle: "ComfyUI API format",
-          apiFormatDescription: "这一页把“JSON 合法”和“是可执行的 ComfyUI API format”拆成两层判断，避免把结构错误拖到提交后才暴露。",
-          localStateTitle: "当前本地状态边界",
-          localStateDescription: "当前页面已经通过 shared image generation API client 提交请求，并轮询后端任务状态。现在还剩下的已知缺口是取消能力，因为当前后端路由面还没有把 cancel endpoint 暴露给 desktop client。",
-        },
-        errors: {
-          submitFailed: "提交生图请求失败。",
-          pollFailed: "刷新生图任务状态失败。",
-        },
       },
     },
     tools: {
@@ -875,82 +508,8 @@ const settingsPending = {
       },
     },
     mcp: {
-      miniTitle: "MCP Marketplace",
-      title: "MCP 市场",
-      description:
-        "管理 MCP 市场、第三方 MCP server，以及后续内置 MCP 包。",
-      tabs: {
-        marketplace: "市场",
-        installed: "我的连接器",
-      },
-      marketplace: {
-        description:
-          "浏览候选 MCP server 的元数据与 transport。安装、secret、免责确认和 discover 会由后端 harness 接管。",
-        install: "接入",
-        details: "详情",
-        unsupported: "暂不支持",
-        loadMore: "加载更多",
-        loading: "正在加载市场数据...",
-        refresh: "刷新",
-        retry: "重试",
-        search: "搜索",
-        searchPlaceholder: "搜索名称、标题或描述",
-        transports: "Transport",
-        filterLabel: "筛选",
-        categoryLabel: "分类",
-        syncing: "正在后台更新市场目录，当前列表仍来自本地数据",
-        syncFailed: "市场更新失败，继续显示上次成功的数据",
-        lastUpdated: "市场数据更新时间：",
-        categories: {
-          all: "全部分类",
-          developerTools: "开发工具",
-          data: "数据与数据库",
-          searchKnowledge: "搜索与知识",
-          browserAutomation: "浏览器与自动化",
-          filesOffice: "文件与办公",
-          cloudDevops: "云与 DevOps",
-          communication: "沟通协作",
-          other: "其他",
-        },
-        filters: {
-          all: "全部",
-          installable: "可直接接入",
-          remote: "远程服务",
-          local: "本地包",
-        },
-        detailsDrawer: {
-          close: "关闭 MCP 详情",
-          details: "MCP Server 详情",
-          description: "说明",
-          identity: "版本与维护信息",
-          version: "版本",
-          status: "状态",
-          publishedAt: "发布时间",
-          updatedAt: "更新时间",
-          website: "官方网站",
-          repository: "代码仓库",
-          links: "相关链接",
-          transports: "接入方式",
-          endpoint: "Endpoint",
-          command: "启动命令",
-          packageIdentifier: "包标识",
-          installable: "可直接接入",
-          notInstallable: "当前不支持接入",
-          unknown: "未提供",
-        },
-        emptyTitle: "当前没有可展示的 MCP server",
-        emptyDescription: "后端取回市场元数据后，这里会展示候选 server 列表。",
-      },
       installed: {
-        title: "已安装 MCP Server",
-        description:
-          "这里展示已经进入本地 runtime 的 third-party MCP server、连接状态和 discover 结果。",
-        emptyTitle: "还没有已安装的 MCP Server",
-        emptyDescription:
-          "在“市场”接入支持 streamable-http 或 stdio 的服务后，即可在这里管理。",
-        refresh: "刷新",
-        search: "筛选",
-        searchPlaceholder: "搜索连接器名称、描述或能力 ID",
+        title: "我的连接器",
         configure: "配置",
         connect: "连接",
         discover: "Discover",
@@ -967,56 +526,6 @@ const settingsPending = {
         resources: "Resources",
         prompts: "Prompts",
         projectedId: "Projected ID",
-        retry: "重试",
-      },
-      installDialog: {
-        title: "安装第三方 MCP Server",
-        description:
-          "你将把“{{name}}”接入到本地 MCP runtime。第三方 MCP server 不属于原生 Tool，启用前需要自行确认来源、行为和风险。",
-        confirm: "我已知晓并安装",
-      },
-      guide: {
-        open: "使用指南",
-        close: "关闭使用指南",
-        title: "MCP 使用指南",
-        intro:
-          "这里帮你快速走完一次完整的 MCP 使用流程：找、装、配、连、发现能力，再确认当前边界。",
-        searchHint:
-          "点击搜索图标输入关键词，按 Enter 提交；切换视图保留关键词。全部和外部视图同时搜索市场，内置和已接入视图只筛选本地列表。",
-        sections: {
-          search: {
-            title: "先找市场",
-            body: "在“全部”或“外部”视图浏览市场条目，点击整张卡片查看详情。外部视图可通过筛选菜单选择分类和接入方式。",
-          },
-          install: {
-            title: "再安装",
-            body: "支持接入 `streamable-http` 和 `stdio` 两类 server。在详情中点击接入，成功后打开管理抽屉，当前视图和搜索条件保持不变。",
-          },
-          config: {
-            title: "配置参数",
-            body: "点“配置”后，`streamable-http` 主要补 endpoint、Bearer Token、Headers、超时；`stdio` 主要补 command、args、超时。",
-          },
-          connect: {
-            title: "连接 server",
-            body: "配置完成后点“连接”，backend 会按你的配置向远端发 initialize，请求成功后会保存 session 与协议版本。",
-          },
-          discover: {
-            title: "发现能力",
-            body: "再点“Discover”，backend 会读取远端 tools 并投影到该 MCP Server 的 discovered tools 列表里，供 MCP 产品线单独管理。",
-          },
-          inspect: {
-            title: "查看结果",
-            body: "已接入卡片展示真实连接状态和独立的 Agent 使用权限；管理抽屉中可查看 projected ID、远端 serverInfo、能力明细和错误。",
-          },
-          boundary: {
-            title: "连接 Agent 模式",
-            body: "点击启用，即可连接 Agent 模式。",
-          },
-          officialSource: {
-            title: "官方来源",
-            body: "当前市场源默认指向官方 registry。搜索走上游，返回范围更大，但也会受官方响应速度影响。",
-          },
-        },
       },
       deleteDialog: {
         title: "删除已安装 MCP Server",
@@ -1045,22 +554,9 @@ const settingsPending = {
         saveLoading: "保存中...",
         clearTokenHint: "留空表示保留当前 token；清空并保存可移除 token。",
       },
-      notes: {
-        toggle: "说明",
-        boundaryTitle: "边界",
-        boundaryDescription:
-          "MCP 能力由后端 harness 托管，renderer 只负责浏览、配置和查看状态。chat 暂不介入。",
-        disclaimerTitle: "安装免责",
-        disclaimerDescription:
-          "用户自行安装或连接的第三方 MCP server 后续会在启用时弹出一次免责确认；原生 Tool 不走这个流程，未来内置 MCP 包按 MCP 产品策略管理。",
-      },
       messages: {
-        marketplaceLoadFailed: "加载 MCP 市场失败",
         installedLoadFailed: "加载已安装 MCP server 失败",
         configLoadFailed: "加载 MCP 配置失败",
-        installUnsupported:
-          "当前 MCP server 缺少可安装的 transport 信息",
-        installSucceeded: "MCP server 已安装",
         connectSucceeded: "MCP server 已连接",
         connectFailed: "连接 MCP server 失败",
         discoverSucceeded: "Discover 完成",
@@ -1815,6 +1311,7 @@ const settingsPending = {
             label: "终端",
             description: "执行受控的终端操作。",
           },
+          image: { label: "图像生成", description: "根据文字描述生成图片，调用可能产生费用。" },
           web: {
             label: "网络",
             description: "访问公开 Web 信息。",

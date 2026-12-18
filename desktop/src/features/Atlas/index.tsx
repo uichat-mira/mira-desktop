@@ -136,7 +136,7 @@ export default function AtlasWorkbench() {
     <InternalConnectorWorkbenchLayout
       title={t("atlas.page.title")}
       icon={<BookOpen />}
-      back={inRouter ? { to: "/extensions/connectors?view=internal", label: t("atlas.page.backToConnectors") } : undefined}
+      back={inRouter ? { to: "/extensions/connectors", label: t("atlas.page.backToConnectors") } : undefined}
       slot={
         <div className="flex items-center gap-2">
           <Button

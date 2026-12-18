@@ -135,7 +135,7 @@ describe("standalone routes", () => {
 
     expect(await screen.findByTestId("extensions-connectors")).toBeInTheDocument();
     expect(router.state.location.pathname).toBe("/extensions/connectors");
-    expect(router.state.location.search).toBe("?view=installed");
+    expect(router.state.location.search).toBe("");
   });
 
   it("mounts the Skills surface at /extensions/skills", async () => {

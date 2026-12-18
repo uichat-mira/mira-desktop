@@ -80,7 +80,7 @@ describe("MicroAppsSettings", () => {
 
     await waitFor(() => {
       expect(
-        screen.getByTestId("studio-entry-icon-imageGeneration"),
+        screen.getByTestId("studio-entry-icon-ttsStudio"),
       ).toBeInTheDocument();
     });
 
@@ -113,7 +113,6 @@ describe("MicroAppsSettings", () => {
     ).not.toBeInTheDocument();
     expect(screen.queryByTestId("studio-entry-icon-newsHub")).not.toBeInTheDocument();
     expect(screen.queryByTestId("studio-entry-icon-mailCenter")).not.toBeInTheDocument();
-    expect(screen.getByTestId("studio-entry-icon-imageGeneration")).toBeInTheDocument();
     expect(screen.getByTestId("studio-entry-icon-ttsStudio")).toBeInTheDocument();
     const notionIcon = screen.getByTestId("studio-entry-icon-notion");
     expect(notionIcon).toHaveClass("text-icon-secondary");
@@ -124,8 +123,8 @@ describe("MicroAppsSettings", () => {
       "h-7",
       "w-7",
     );
-    expect(screen.getByTestId("studio-entry-menu-imageGeneration")).toHaveClass("md:opacity-0");
-    expect(screen.getByTestId("studio-entry-menu-imageGeneration")).toHaveClass("md:group-hover/card:opacity-100");
+    expect(screen.getByTestId("studio-entry-menu-ttsStudio")).toHaveClass("md:opacity-0");
+    expect(screen.getByTestId("studio-entry-menu-ttsStudio")).toHaveClass("md:group-hover/card:opacity-100");
     expect(screen.getByTestId("studio-entry-menu-ttsStudio")).toBeInTheDocument();
     expect(screen.queryByTestId("studio-entry-icon-codeGraph")).not.toBeInTheDocument();
     expect(screen.getByTestId("studio-entry-capability-jianXing-toolkit")).toHaveTextContent(
@@ -137,18 +136,14 @@ describe("MicroAppsSettings", () => {
     expect(screen.queryByTestId("studio-entry-capability-mailCenter-mcp")).not.toBeInTheDocument();
     expect(screen.queryByTestId("studio-entry-icon-computerUse")).not.toBeInTheDocument();
     expect(screen.queryByTestId("studio-entry-capability-computerUse-toolkit")).not.toBeInTheDocument();
-    expect(screen.getByTestId("studio-entry-capability-imageGeneration-basic")).toBeInTheDocument();
     expect(screen.getByTestId("studio-entry-capability-ttsStudio-basic")).toBeInTheDocument();
     expect(screen.queryByTestId("studio-entry-capability-codeGraph-toolkit")).not.toBeInTheDocument();
     expect(screen.getByTestId("studio-entry-capability-github-toolkit")).toBeInTheDocument();
     expect(
       screen.queryByTestId(/studio-entry-capability-evolvingKnowledge/),
     ).not.toBeInTheDocument();
-    expect(
-      screen.queryByText("settings.microApps.studioEntries.imageGeneration.badges.focus"),
-    ).not.toBeInTheDocument();
 
-    await userEvent.click(screen.getByTestId("studio-entry-menu-imageGeneration"));
+    await userEvent.click(screen.getByTestId("studio-entry-menu-ttsStudio"));
     expect(
       screen.getByRole("menuitem", {
         name: "settings.microApps.capabilityBinding.configure",
@@ -163,7 +158,7 @@ describe("MicroAppsSettings", () => {
       }),
     );
     expect(apiMocks.openCapabilityBindingModal).toHaveBeenCalledWith(
-      expect.objectContaining({ capability: "imageGeneration" }),
+      expect.objectContaining({ capability: "tts" }),
     );
     expect(screen.getByTestId("micro-apps-studio-grid")).toBeInTheDocument();
   });

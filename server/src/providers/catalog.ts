@@ -15,11 +15,9 @@ export type ProviderSyncAdapter =
   | "ollama"
   | "openai-compatible"
   | "cloudflare";
-export type ProviderImageAdapter = "openai-images" | "none";
 export interface ProviderCapabilitySummary {
   syncAdapter: ProviderSyncAdapter;
 
-  imageAdapter: ProviderImageAdapter;
   supportsRoles: ModelType[];
 }
 
@@ -29,7 +27,6 @@ export interface ProviderDefinition {
   defaultBaseUrl: string;
   syncAdapter: ProviderSyncAdapter;
 
-  imageAdapter: ProviderImageAdapter;
   supportedRoles?: ModelType[];
   callableModelIdPrefix?: string;
 }
@@ -44,7 +41,6 @@ export const PROVIDER_DEFINITIONS = {
     defaultBaseUrl: "http://localhost:11434",
     syncAdapter: "ollama",
 
-    imageAdapter: "none",
   },
   lmstudio: {
     code: "lmstudio",
@@ -52,7 +48,6 @@ export const PROVIDER_DEFINITIONS = {
     defaultBaseUrl: "http://127.0.0.1:1234/v1",
     syncAdapter: "openai-compatible",
 
-    imageAdapter: "none",
   },
   openai: {
     code: "openai",
@@ -60,7 +55,6 @@ export const PROVIDER_DEFINITIONS = {
     defaultBaseUrl: "https://api.openai.com/v1",
     syncAdapter: "openai-compatible",
 
-    imageAdapter: "openai-images",
   },
   google: {
     code: "google",
@@ -68,7 +62,6 @@ export const PROVIDER_DEFINITIONS = {
     defaultBaseUrl: "https://generativelanguage.googleapis.com/v1beta/openai",
     syncAdapter: "openai-compatible",
 
-    imageAdapter: "none",
   },
   cloudflare: {
     code: "cloudflare",
@@ -77,7 +70,6 @@ export const PROVIDER_DEFINITIONS = {
       "https://api.cloudflare.com/client/v4/accounts/<ACCOUNT_ID>/ai/v1",
     syncAdapter: "cloudflare",
 
-    imageAdapter: "none",
     callableModelIdPrefix: "@cf/",
   },
   volcengine: {
@@ -86,7 +78,6 @@ export const PROVIDER_DEFINITIONS = {
     defaultBaseUrl: "http://localhost:9997",
     syncAdapter: "openai-compatible",
 
-    imageAdapter: "openai-images",
   },
   "volcengine-code-plan": {
     code: "volcengine-code-plan",
@@ -94,7 +85,6 @@ export const PROVIDER_DEFINITIONS = {
     defaultBaseUrl: "https://ark.cn-beijing.volces.com/api/coding/v3",
     syncAdapter: "openai-compatible",
 
-    imageAdapter: "none",
     supportedRoles: [],
   },
   "volcengine-agent-plan": {
@@ -103,7 +93,6 @@ export const PROVIDER_DEFINITIONS = {
     defaultBaseUrl: "https://ark.cn-beijing.volces.com/api/plan/v3",
     syncAdapter: "openai-compatible",
 
-    imageAdapter: "none",
     supportedRoles: [],
   },
   "openai-compatible-custom": {
@@ -112,7 +101,6 @@ export const PROVIDER_DEFINITIONS = {
     defaultBaseUrl: "https://api.example.com/v1",
     syncAdapter: "openai-compatible",
 
-    imageAdapter: "openai-images",
   },
 } satisfies Record<ProviderTemplateCode, ProviderDefinition>;
 
@@ -166,14 +154,9 @@ export const getProviderCapabilities = (
     ? [...definition.supportedRoles]
     : ["voice"];
 
-  if (definition.imageAdapter !== "none") {
-    supportsRoles.push("imageGeneration");
-  }
-
   return {
     syncAdapter: definition.syncAdapter,
 
-    imageAdapter: definition.imageAdapter,
     supportsRoles,
   };
 };

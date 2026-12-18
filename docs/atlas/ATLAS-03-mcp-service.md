@@ -59,7 +59,7 @@ related:
 | `atlas_read` | `document_id`；`chunk_id` / `start_offset` / `max_chars` 可选 | 原文或当前版本分片、区间、截断、续读参数 |
 
 - `scope` 支持全局、单集合、多集合；显式不可用集合返回 `SCOPE_NOT_ACCESSIBLE`，不扩大范围。
-- `limit` 1..20；省略时使用共享检索策略的 `defaultLimit`（初始默认 8 条；DSK-049 起可配置），每条片段最多 600 字符。
+- `limit` 1..20；省略时使用共享检索策略的 `defaultLimit`（初始默认 5 条；DSK-049 起可配置），每条片段最多 600 字符。
 - read 默认 4000 字符、最多 12000；`start_offset` 为原始文档绝对位置，不能和 `chunk_id` 同时使用。
 - 成功与失败都带 `contractVersion`、`tool`、`ok`；失败使用 `isError: true` 和 `{ code, message, details }`。
 - 初始合同为 `meta.fusion.method = rrf`、`rrfK = 60`；[DSK-049](DSK-049-retrieval-policy.md) 起按共享持久化策略输出模式、加权 RRF/K/候选/返回参数；`meta.rerank = { configured: false, status: "not_configured" }`；`meta.generation.calls = 0`。

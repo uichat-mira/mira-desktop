@@ -1,3 +1,4 @@
+import * as Tabs from "@radix-ui/react-tabs";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   Ban,
@@ -544,7 +545,8 @@ export default function SettingsPage({
       <ModalShell
         open
         title={t("atlas.settings.title")}
-        width={1120}
+        width={960}
+        bodyClassName="!pt-0"
         height="min(760px, calc(100vh - 3rem))"
         maxHeight="calc(100vh - 3rem)"
         maskClosable={false}
@@ -554,7 +556,17 @@ export default function SettingsPage({
         onClose={requestClose}
       >
       {loading && !modelView && !status ? <Skeleton height={360} /> : (
-      <div className="space-y-5">
+      <Tabs.Root defaultValue="model" className="flex h-full min-h-0 flex-col">
+        <Tabs.List aria-label={t("atlas.settings.title")}
+          className="flex shrink-0 gap-5 overflow-x-auto border-b border-border sm:gap-7">
+          {(["model", "index", "retrieval", "mcp", "storage"] as const).map(tab => (
+            <Tabs.Trigger key={tab} value={tab}
+              className="shrink-0 whitespace-nowrap border-b-2 border-transparent py-3 text-sm font-medium text-text-secondary hover:text-text-primary focus-visible:outline-offset-[-3px] data-[state=active]:border-primary data-[state=active]:text-primary">
+              {t(`atlas.settings.${tab}.section`)}
+            </Tabs.Trigger>
+          ))}
+        </Tabs.List>
+        <div className="shrink-0 space-y-2 empty:hidden [&:not(:empty)]:mt-3">
         {loadError ? (
           <Alert
             variant="danger"
@@ -579,13 +591,11 @@ export default function SettingsPage({
           </Alert>
         ) : null}
 
-        <section className="border-b border-border pb-5">
+        </div>
+        <Tabs.Content value="model" forceMount className="stable-scrollbar min-h-0 flex-1 overflow-y-auto py-4 pr-1 data-[state=inactive]:hidden">
           <div className="flex flex-wrap items-start justify-between gap-2">
             <div>
-              <h2 className="text-base font-semibold text-text-primary">
-                {t("atlas.settings.model.section")}
-              </h2>
-              <p className="mt-1 text-sm leading-6 text-text-secondary">
+              <p className="text-sm leading-6 text-text-secondary">
                 {t("atlas.settings.model.description")}
               </p>
             </div>
@@ -606,11 +616,6 @@ export default function SettingsPage({
                 {t("atlas.settings.model.storedCredential")}:{" "}
                 {config?.hasCredential ? t("atlas.settings.model.credentialPresent") : t("atlas.settings.model.credentialAbsent")}
               </span>
-              {modelView.providerFingerprint ? (
-                <span className="break-all font-mono">
-                  {t("atlas.settings.model.providerFingerprint")}: {modelView.providerFingerprint}
-                </span>
-              ) : null}
             </div>
           ) : null}
           {modelView?.status === "unavailable" ? (
@@ -686,20 +691,25 @@ export default function SettingsPage({
                     : "OpenAI-compatible",
               })}
             </p>
+            {modelView?.providerFingerprint && (
+              <p className="mt-2 break-all font-mono text-xs text-text-tertiary">
+                {t("atlas.settings.model.providerFingerprint")}: {modelView.providerFingerprint}
+              </p>
+            )}
           </ExpandableSection>
 
-          <label className="mt-3 flex items-start gap-2 text-sm text-text-secondary">
+          <label className="mt-4 flex items-start gap-2 border-t border-border pt-4 text-sm text-text-secondary">
             <input
               type="checkbox"
               className="mt-1"
               checked={form.allowCloudTextEgress}
               onChange={(event) => updateForm({ allowCloudTextEgress: event.target.checked })}
             />
-            <span>
+            <span className="min-w-0">
               <span className="font-medium text-text-primary">
                 {t("atlas.settings.model.egress")}
               </span>
-              <span className="mt-0.5 block text-xs leading-5 text-text-tertiary">
+              <span className="mt-0.5 block break-words text-xs leading-5 text-text-tertiary">
                 {t("atlas.settings.model.egressDescription", {
                   endpoint: form.endpoint.trim() || t("atlas.settings.model.endpointUnset"),
                   model: form.model.trim() || t("atlas.settings.model.modelUnset"),
@@ -754,15 +764,11 @@ export default function SettingsPage({
               {testError}
             </Alert>
           ) : null}
-        </section>
-
-        <section className="border-b border-border pb-5">
+        </Tabs.Content>
+        <Tabs.Content value="index" className="stable-scrollbar min-h-0 flex-1 overflow-y-auto py-4 pr-1 data-[state=inactive]:hidden">
           <div className="flex flex-wrap items-start justify-between gap-2">
             <div>
-              <h2 className="text-base font-semibold text-text-primary">
-                {t("atlas.settings.index.section")}
-              </h2>
-              <p className="mt-1 text-sm leading-6 text-text-secondary">
+              <p className="text-sm leading-6 text-text-secondary">
                 {t("atlas.settings.index.description")}
               </p>
             </div>
@@ -969,12 +975,12 @@ export default function SettingsPage({
               </div>
             </div>
           </ExpandableSection>
-        </section>
-
-        <section className="border-b border-border pb-5">
-          <h2 className="text-base font-semibold text-text-primary">
-            {t("atlas.settings.retrieval.section")}
-          </h2>
+          <div className="mt-5 flex items-center gap-3 border-t border-border pt-4 text-sm text-text-secondary">
+            {t("atlas.settings.rerank.section")}
+            <AtlasPill tone="neutral">{t("atlas.settings.rerank.notConfigured")}</AtlasPill>
+          </div>
+        </Tabs.Content>
+        <Tabs.Content value="retrieval" className="stable-scrollbar min-h-0 flex-1 overflow-y-auto py-4 pr-1 data-[state=inactive]:hidden">
           <p className="mt-1 text-sm leading-6 text-text-secondary">
             {t("atlas.settings.retrieval.description")}
           </p>
@@ -1109,28 +1115,12 @@ export default function SettingsPage({
               </p>
             </div>
           ) : null}
-        </section>
-
-        <section className="border-b border-border pb-5">
-          <h2 className="text-base font-semibold text-text-primary">
-            {t("atlas.settings.rerank.section")}
-          </h2>
-          <p className="mt-1 text-sm leading-6 text-text-secondary">
-            {t("atlas.settings.rerank.description")}
-          </p>
-          <div className="mt-2">
-            <AtlasPill tone="neutral">{t("atlas.settings.rerank.notConfigured")}</AtlasPill>
-          </div>
-        </section>
-
-        <section className="border-b border-border pb-5">
+        </Tabs.Content>
+        <Tabs.Content value="mcp" className="stable-scrollbar min-h-0 flex-1 overflow-y-auto py-4 pr-1 data-[state=inactive]:hidden">
           <div className="flex items-start gap-2">
             <Terminal className="mt-0.5 h-4 w-4 shrink-0 text-icon-secondary" aria-hidden="true" />
             <div className="min-w-0">
-              <h2 className="text-base font-semibold text-text-primary">
-                {t("atlas.settings.mcp.section")}
-              </h2>
-              <p className="mt-1 text-sm leading-6 text-text-secondary">
+              <p className="text-sm leading-6 text-text-secondary">
                 {t("atlas.settings.mcp.description")}
               </p>
             </div>
@@ -1172,16 +1162,12 @@ export default function SettingsPage({
             ) : <p>{t("atlas.settings.mcp.pathUnavailable")}</p>}
             <p>{t("atlas.settings.mcp.notTested")}</p>
           </div>
-        </section>
-
-        <section className="pb-3">
+        </Tabs.Content>
+        <Tabs.Content value="storage" className="stable-scrollbar min-h-0 flex-1 overflow-y-auto py-4 pr-1 data-[state=inactive]:hidden">
           <div className="flex items-start gap-2">
             <Database className="mt-0.5 h-4 w-4 shrink-0 text-icon-secondary" aria-hidden="true" />
             <div className="min-w-0">
-              <h2 className="text-base font-semibold text-text-primary">
-                {t("atlas.settings.storage.section")}
-              </h2>
-              <p className="mt-1 text-sm leading-6 text-text-secondary">
+              <p className="text-sm leading-6 text-text-secondary">
                 {t("atlas.settings.storage.description")}
               </p>
             </div>
@@ -1221,8 +1207,8 @@ export default function SettingsPage({
           <p className="mt-2 text-xs leading-5 text-text-tertiary">
             {status?.database.dbPath ? <span className="break-all font-mono">{status.database.dbPath}</span> : t("atlas.settings.storage.pathUnavailable")}
           </p>
-        </section>
-      </div>
+        </Tabs.Content>
+      </Tabs.Root>
       )}
       </ModalShell>
 

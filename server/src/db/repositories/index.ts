@@ -20,7 +20,6 @@ export * from "./host-notification.repository";
 export * from "./canonical-message-cleanup.repository";
 export * from "./role.repository";
 export * from "./agent-run.repository";
-export * from "./comfyui-studio.repository";
 export * from "./micro-app-capability-bindings.repository";
 export * from "./tts-ref-audios.repository";
 export * from "./tts-ref-audio-bindings.repository";

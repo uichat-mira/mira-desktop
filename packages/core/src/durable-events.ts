@@ -9,7 +9,7 @@ export type PublicActivity=PublicActivityIdentity & (
   | {kind:"child";taskId:number;status:"started"|"completed"|"failed"|"cancelled"}
   | {kind:"tool";taskId:number;assistantEntryId?:number;callId:string;toolId:string;status:PublicToolStatus;entryId?:number;sources?:DocumentSource[]}
   | {kind:"native_settlement";submissionId:number;status:"done"|"unanswered";answerEntryId?:number;reason?:"aborted"|"turn_limit"|"model_error"|"interrupted"|"other"}
-  | {kind:"run_outcome";status:"answered"|"unanswered"|"blocked"|"cancelled"|"budget_exhausted";answerEntryId?:number;effectsUncertain:boolean;reason?:"output_limit"|"turn_limit";elapsedMs?:number}
+  | {kind:"run_outcome";status:"answered"|"unanswered"|"blocked"|"cancelled"|"budget_exhausted";answerEntryId?:number;effectsUncertain:boolean;reason?:"output_limit"|"turn_limit";elapsedMs?:number;outputTokens?:number;outputLimit?:number}
 );
 export type PublicOperation={op:"upsert";item:PublicActivity}|{op:"remove";id:string};
 /** A new stream always begins with a replacement snapshot. Only commit frames
@@ -145,7 +145,9 @@ export function isPublicActivity(value:unknown):value is PublicActivity{
     case "native_settlement": return exact(value,[...base,"submissionId","status","answerEntryId","reason"])&&
       integer(value.submissionId)&&oneOf(value.status,["done","unanswered"])&&optional(value.answerEntryId,integer)&&
       optional(value.reason,x=>oneOf(x,["aborted","turn_limit","model_error","interrupted","other"]));
-    case "run_outcome": return exact(value,[...base,"status","answerEntryId","effectsUncertain","reason","elapsedMs"])&&optional(value.elapsedMs,integer)&&
+    case "run_outcome": return exact(value,[...base,"status","answerEntryId","effectsUncertain","reason","elapsedMs","outputTokens","outputLimit"])&&optional(value.elapsedMs,integer)&&
+      optional(value.outputTokens,x=>value.reason==="output_limit"&&integer(x))&&
+      optional(value.outputLimit,x=>value.reason==="output_limit"&&integer(x))&&
       optional(value.reason,x=>(x==="output_limit"||x==="turn_limit")&&value.status==="unanswered")&&
       oneOf(value.status,["answered","unanswered","blocked","cancelled","budget_exhausted"])&&
       optional(value.answerEntryId,integer)&&typeof value.effectsUncertain==="boolean";

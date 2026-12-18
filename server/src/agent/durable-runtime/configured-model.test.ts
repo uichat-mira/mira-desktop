@@ -69,12 +69,56 @@ test("Main and Child share the explicit account binding, and overrides reach act
       expect(req.body).toMatchObject({model:"fixture-main",temperature:0.2,top_p:0.55,frequency_penalty:0.6,presence_penalty:0.7});
       expect(req.body.max_tokens??req.body.max_completion_tokens).toBe(123);
     }
+    const auto = resolveDurableMainModel(1);
+    await auto.models.completeSimple(auto.sourceModel,context);
+    expect(received[2].body).not.toHaveProperty("max_tokens");
+    expect(received[2].body).not.toHaveProperty("max_completion_tokens");
     const changed=resolveDurableMainModel(1,true,{maxTokens:123,temperature:0.2,topP:0.56,frequencyPenalty:0.6,presencePenalty:0.7});
     expect(changed.model.provider).not.toBe(selection.model.provider);
     expect(changed.childModel).toEqual(changed.model);
+    const {name,endpoint:base,protocol,models} = c;
+    languageModelProviders.update(1,c.id,{name,endpoint:base,protocol,models:models.map(m=>({...m,contextWindow:131072,maxTokens:65536}))});
+    const custom = resolveDurableMainModel(1);
+    expect(custom.sourceModel.contextWindow).toBe(131072);
+    await custom.models.completeSimple(custom.sourceModel,context);
+    expect(received[3].body.max_tokens ?? received[3].body.max_completion_tokens).toBe(65536);
     expect(()=>resolveDurableMainModel(2)).toThrow("Main model is not configured");
   }finally{endpoint.closeAllConnections?.();await new Promise<void>(resolve=>endpoint.close(()=>resolve()));}
 },20000);
+
+test("unknown Responses output is omitted and unknown Claude requires a configured limit", async () => {
+  const bodies: Record<string, unknown>[] = [];
+  const server = http.createServer(async (req, res) => {
+    let raw = "";
+    for await (const chunk of req) raw += chunk;
+    bodies.push(JSON.parse(raw));
+    res.writeHead(400, {"Content-Type":"application/json"});
+    res.end(JSON.stringify({error:{message:"wire inspection only"}}));
+  });
+  await new Promise<void>(resolve => server.listen(0,"127.0.0.1",resolve));
+  try {
+    const url = "http://127.0.0.1:" + (server.address() as {port:number}).port;
+    const send = async () => {
+      const binding = resolveDurableMainModel(1);
+      await binding.models.completeSimple(binding.sourceModel, {
+        messages:[{role:"user",content:"Fixture",timestamp:0}],
+      }, {maxRetries:0});
+    };
+    fixtureMainModel(1,url+"/v1","unknown-responses","openai-responses");
+    await send();
+    expect(bodies).toHaveLength(1);
+    expect(bodies[0]).not.toHaveProperty("max_output_tokens");
+    const c = fixtureMainModel(1,url,"unknown-claude","anthropic-messages");
+    expect(() => resolveDurableMainModel(1)).toThrow(/maximum output tokens/);
+    languageModelProviders.update(1,c.id,{name:c.name,endpoint:c.endpoint,protocol:c.protocol,
+      models:c.models.map(m=>({...m,maxTokens:65536}))});
+    await send();
+    expect(bodies[1]?.max_tokens).toBe(65536);
+  } finally {
+    server.closeAllConnections();
+    await new Promise<void>(resolve=>server.close(()=>resolve()));
+  }
+});
 
 test("actual Pi AI streaming survives total duration beyond idle limit, then bounds a stalled body",async()=>{
   let requests=0,closedStall=false;
@@ -116,7 +160,7 @@ test("Main is explicitly required; Child uses Main and unknown capabilities are 
   expect(()=>resolveDurableMainModel(1)).toThrow("Main model is not configured");
   agentLanguageModelBindings.set(1,"main",{binding:{providerId:c.id,modelId:"unknown-main"}});
   const selected=resolveDurableMainModel(1);
-  expect(selected.sourceModel).toMatchObject({input:["text"],reasoning:false,contextWindow:0,maxTokens:8192});
+  expect(selected.sourceModel).toMatchObject({input:["text"],reasoning:false,contextWindow:0,maxTokens:0});
   expect(selected.childModel).toEqual(selected.model);
   const prepared=await preflightConfiguredDurableChat({userId:1,messages:[{role:"user",content:"Hello"}]});
   expect(prepared).toMatchObject({durableChildEnabled:true,nativeModelProvider:selected.model.provider});
