@@ -10,8 +10,8 @@ export async function connect(root, env = {}) {
   const client = new Client({ name: 'wenshu-test', version: '1' })
   await client.connect(
     new StdioClientTransport({
-      command: process.execPath,
-      args: [fileURLToPath(new URL('../src/bin.js', import.meta.url)), root],
+      command: process.env.WENSHU_TEST_NODE || process.execPath,
+      args: [process.env.WENSHU_TEST_ENTRY || fileURLToPath(new URL('../src/bin.js', import.meta.url)), root],
       env: {
         ...Object.fromEntries(
           Object.entries(process.env).filter(([k]) => k.startsWith('WENSHU_')),

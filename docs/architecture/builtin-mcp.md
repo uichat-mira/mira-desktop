@@ -72,7 +72,7 @@ MCP 服务说明（实际发布由 packages/atlas/src/mcp.ts 单点维护）：
 
 ## 6. 文枢 WS-03
 
-文枢与知屿共享内存传输适配器和 BuiltinMcp。主服务异步启动，握手和工具发现后检查运行资源、固定依赖、内存 PDF 生成与回读、渲染和 LibreOffice 版本。检查限时 15 秒，任一依赖缺失时整组不可调用。独立 stdio 继续按工具加载依赖。启动自检不安装依赖、不读取用户文档、不请求模型。
+文枢与知屿共享内存传输适配器和 BuiltinMcp。主服务异步启动，握手和工具发现后检查运行资源、固定依赖、内存 PDF 生成与回读、渲染和 LibreOffice 版本。检查限时 45 秒，任一依赖缺失时整组不可调用。独立 stdio 继续按工具加载依赖。启动自检不安装依赖、不读取用户文档、不请求模型。
 
 「连接器 → 内置 → 文枢」提供状态、授权、检查和依赖安装。GET /wenshu/agent 查询，PUT 提交 agentEnabled，POST /wenshu/agent/check 重新检查，POST /wenshu/agent/install 明确触发 uv 创建应用数据目录下的 wenshu/env 并按哈希安装 Python 3.11 的二进制依赖。需本地登录。安装不改变授权。使用 WENSHU_PYTHON 时由环境管理者维护依赖。LibreOffice 独立安装，可用 WENSHU_SOFFICE 指定。
 

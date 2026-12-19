@@ -34,3 +34,24 @@ T3 由当前会话操作独立客户端，读取文本与真实页面，调整�
 | F3 | 原两页表格提取 483 ms / 20 tokens，Q1/Q2 北区销售 120/121。保留矩阵和空位，跨页表头语义仍需调用者判断。 |
 
 静态公式检查与实际重算分别执行。计算引擎为 LibreOffice，未经 Microsoft Excel 交叉验证。仅有 MCP 的客户端目前无法组合全部库能力。宿主脚本方案沿用现有执行权限，本卡没有开放新执行入口。外部模型、复杂排版与纯 MCP 能力范围仍待验收。
+
+# WS-03 内置 MCP 与安装包验证
+
+2026-12-19 · [#676](https://github.com/uichat-mira/mira-desktop/issues/676) · 宿主接入 08e0a010，打包与公式修正见本节首次提交。
+
+## 主会场真实对话
+
+从隔离配置调用打包后端的 /proxy/chat/default，使用主会场已有对话模型与合成季度数据。测试结束后清除隔离库中的临时接入配置。没有改动用户的日常授权。
+
+- 首轮模型将文字标签作为公式，又尝试原地重算。工具拒绝覆盖，模型仍给出了未验证工作簿的链接。现在 xlsx_create 对含公式的新表默认先经 LibreOffice 重算，逐格验证成功后才发布。仅显式 draft=true 允许跳过。加入错误公式拒绝发布的回归用例。
+- 复跑由主智能体生成 report.docx、sales.xlsx、intro.pptx，Child 创建并回读 summary.pdf。持久化回复有四个工作区链接。独立回读确认收入 120、成本 80、毛利 40，工作表“核心数字”B4 保留 =B2-B3 和缓存值 40，幻灯片三个对象无越界。已查看四份渲染预览。未在桌面逐个点击链接。
+- 复跑耗时 43.55 秒，主会话与 Child 共 8 次模型响应，合计 76,141 tokens，含缓存读取 31,232、输出 2,595。两轮提示不同，不能据此比较性能。此处统计整轮对话，不能与 WS-02 的工具输出计数直接比较。真实模型仅跑了上述组合任务。
+
+## macOS arm64
+
+- pnpm check 通过。服务端 8 个文件 76 项、桌面连接器 11 项通过。
+- 本地未签名 0.107.1 DMG 校验、只读挂载、复制、卸载后，逐一比对后端、独立入口与工作进程资源。隔离启动 Electron，健康检查 2157 ms，自检 ready，agentEnabled 为 false。
+- 使用主机 uv 缓存和外置 LibreOffice 26.8.3.1，在新数据目录执行 WENSHU_SMOKE_INSTALL=1 node scripts/smoke-staged-server-runtime.mjs "$RESOURCES"。启动未自动安装或授权。安装锁定依赖、自检、授权与撤销通过。冷启动曾超过 10 秒，已调整自检超时。
+- 将 WENSHU_TEST_NODE 和 WENSHU_TEST_ENTRY 指向安装包 Resources 下的 node-runtime/node 和 server/wenshu-mcp.cjs，指定 WENSHU_PYTHON 与 WENSHU_SOFFICE 后运行 pnpm --filter @ui-chat-mira/wenshu test。协议与取消、Word、千行公式与 DCF、演示文稿、PDF 共 5 组通过。
+
+未验证无预装依赖的全新操作系统、macOS x64、Windows x64、签名及公证。技能体系另行处理。

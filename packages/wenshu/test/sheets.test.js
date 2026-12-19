@@ -30,7 +30,7 @@ w.save('base.xlsx')`)
     BS: [['=CF!A1+10-PL!C1']],
     DCF: [['=CF!A1*1.02/(0.1-0.02)']],
   }
-  await call('xlsx_create', { sheets, output: 'model.xlsx' })
+  await call('xlsx_create', { sheets, output: 'model.xlsx', draft: true })
   await assert.rejects(
     call('xlsx_read', {
       input: 'f.xlsx',
@@ -81,9 +81,15 @@ assert all(a['Sales'][f'C{i}'].value==f'=A{i}-B{i}' and b['Sales'][f'C{i}'].valu
       .cached[0][0]
   assert.equal(await read('DCF'), 382.5)
   assert.equal(await read('BS'), 0)
+  const verified=await call('xlsx_create',{output:'delivery.xlsx',sheets:{Sales:[[120,80,'=A1-B1']]}})
+  assert.equal(verified.verified,1)
+  assert.equal((await call('xlsx_read',{input:'delivery.xlsx',sheet:'Sales',range:'C1'})).cached[0][0],40)
+  await assert.rejects(call('xlsx_create',{output:'invalid.xlsx',sheets:{Notes:[['=收入-成本']]}}))
+  py("import os;assert not os.path.exists('invalid.xlsx')")
   await call('xlsx_create', {
     sheets: { Bad: [['=1/0']] },
     output: 'error.xlsx',
+    draft: true,
   })
   await assert.rejects(
     call('xlsx_recalculate', { input: 'error.xlsx', output: 'no.xlsx' }),

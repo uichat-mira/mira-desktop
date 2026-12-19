@@ -115,7 +115,10 @@ listener.listen(0, "127.0.0.1");
 await once(listener, "listening");
 const port = listener.address().port;
 await new Promise((resolve, reject) => listener.close(error => error ? reject(error) : resolve()));
+const installDocuments = process.env.WENSHU_SMOKE_INSTALL === "1";
 const env = {
+  ...(installDocuments ? Object.fromEntries(Object.entries(process.env).filter(([key]) =>
+    ["WENSHU_SOFFICE","UV_CACHE_DIR","UV_PYTHON_INSTALL_DIR"].includes(key))) : {}),
   ...Object.fromEntries(Object.entries(process.env).filter(([key]) =>
     ["PATH", "SYSTEMROOT", "WINDIR", "COMSPEC", "PATHEXT", "SYSTEMDRIVE", "LANG"].includes(key.toUpperCase()))),
   HOME: dirs.home, USERPROFILE: dirs.home, APPDATA: dirs.home, LOCALAPPDATA: dirs.home,
@@ -141,7 +144,7 @@ const request = (route, method = "GET", body, token) => new Promise((resolve, re
       ...(data ? {"Content-Type": "application/json", "Content-Length": Buffer.byteLength(data)} : {}),
       ...(token ? {Authorization: "Bearer " + token} : {}),
     },
-    timeout: 3000,
+    timeout: route.endsWith("/install") ? 660000 : route.startsWith("/wenshu/") ? 50000 : 3000,
   }, response => {
     let result = "";
     response.setEncoding("utf8");
@@ -185,6 +188,25 @@ try {
   const login = await request("/login", "POST", {username: "isolated-smoke", password});
   assert.equal(login.status, 200, "Staged backend login failed");
   assert.ok(login.body.data?.token, "Staged login did not issue a token");
+  const access = await request("/wenshu/agent", "GET", undefined, login.body.data.token);
+  assert.equal(access.status, 200, "Document connector status unavailable");
+  assert.equal(access.body.data.agentEnabled, false);
+  const checked = await request("/wenshu/agent/check", "POST", {}, login.body.data.token);
+  assert.equal(checked.body.data?.state, "python", "Clean profile must explicitly report missing Python");
+  for (const name of ["wenshu-mcp.cjs","wenshu/deck.cjs","wenshu/python/worker.py","wenshu/requirements.lock"]) {
+    assert.ok(fs.existsSync(path.join(serverRoot,name)), "Missing document runtime file: "+name);
+  }
+  console.log("Staged WenShu connector starts without granting access or installing dependencies.");
+  if (installDocuments) {
+    const token = login.body.data.token;
+    const installed = await request("/wenshu/agent/install","POST",{},token);
+    assert.deepEqual(installed.body.data,{state:"ready",agentEnabled:false});
+    for (const agentEnabled of [true,false]) {
+      const updated = await request("/wenshu/agent","PUT",{agentEnabled},token);
+      assert.deepEqual(updated.body.data,{state:"ready",agentEnabled});
+    }
+    console.log("WenShu clean install, self-check, grant and revocation passed.");
+  }
   const catalog = await request("/skills/catalog", "GET", undefined, login.body.data.token);
   assert.equal(catalog.status, 200, "Staged Skill catalog failed");
   const skill = catalog.body.data?.skills?.find(skill => skill.id === "packaged-runtime-smoke");

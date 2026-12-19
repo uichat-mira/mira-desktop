@@ -48,6 +48,8 @@ def check():
         )
         if b"LibreOffice" not in check_version.stdout:
             return "libreoffice"
+    except subprocess.TimeoutExpired:
+        return "timeout"
     except (OSError, subprocess.SubprocessError):
         return "libreoffice"
     return ""

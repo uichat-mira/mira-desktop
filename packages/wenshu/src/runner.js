@@ -27,7 +27,7 @@ export function checkWenshu(python, signal) {
     execFile(
       python,
       ['-I', '-B', path.join(runtimeDirectory, 'python/check.py')],
-      { signal, windowsHide: true, timeout: 10000 },
+      { signal, windowsHide: true },
       (error, stdout) => {
         if (error)
           return resolve(error.code === 'ENOENT' ? 'python' : 'dependencies')

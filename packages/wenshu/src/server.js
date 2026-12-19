@@ -28,7 +28,9 @@ export function createWenshuServer({
     server.registerTool(
       name,
       {
-        description,
+        description: shape.output
+          ? description + ' Output must be a new relative path. Never overwrite the input.'
+          : description,
         inputSchema: z.strictObject(shape),
         annotations: {
           readOnlyHint: !shape.output,
@@ -80,10 +82,11 @@ export function createWenshuServer({
   const cell = z.union([z.string(), z.number(), z.boolean(), z.null()])
   tool(
     'xlsx_create',
-    'Create worksheets from rows of values and Excel formulas starting with =. Recalculate separately.',
+    'Create a workbook. Leading = always means a formula. Use cell references like =B2-B3, never labels. Formula results are verified via LibreOffice before saving.',
     {
       output: book,
       sheets: z.record(text, z.array(z.array(cell))),
+      draft: z.boolean().optional().describe('Only for an explicitly requested uncalculated draft. Omit for delivery.'),
     },
   )
   tool(

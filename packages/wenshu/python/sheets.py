@@ -19,7 +19,8 @@ def bounds(area, limit):
     return a, b, c, d
 
 
-def xlsx_create(output, sheets):
+def xlsx_create(output, sheets, draft=False):
+    formulas = 0
     w = Workbook()
     w.remove(w.active)
     for name, rows in sheets.items():
@@ -28,6 +29,16 @@ def xlsx_create(output, sheets):
         s = w.create_sheet(name)
         for row in rows:
             s.append(row)
+            formulas += sum(
+                isinstance(v, str) and len(v) > 1 and v.startswith("=") for v in row
+            )
+    if formulas and not draft:
+        # Keep drafts private until the calculation engine validates every cell.
+        w.save("draft.xlsx")
+        result = xlsx_recalculate("draft.xlsx", output)
+        if result["verified"] != formulas:
+            raise ValueError("Not all formulas were verified")
+        return {"sheets": w.sheetnames, "recalculated": True, **result}
     w.save(output)
     return {
         "sheets": load_workbook(output, read_only=True).sheetnames,
@@ -142,7 +153,7 @@ def xlsx_recalculate(input, output):
                         str,
                     ):
                         raise ValueError(
-                            f"Unverified result {name}!{ref}: {result.value}"
+                            f"Unverified result {name}!{ref}: {result.value}. Use cell references, not labels after =."
                         )
                     v = cell.find(NS + "v")
                     if v is None:

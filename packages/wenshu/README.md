@@ -26,7 +26,7 @@ node src/bin.js /absolute/authorized/workspace
 ```
 
 - Word 用 docx_create 创建标题、章节、插图和目录。docx_review 按唯一正文锚点添加批注，可选修订替换。docx_read 返回正文及修订计数。
-- Excel 用 xlsx_create 建表，xlsx_fill 平移公式，xlsx_recalculate 另存重算副本，xlsx_read 对比公式与缓存。编辑后缓存可能过时。只对重算成功的副本使用结果。读取每次上限 2,000 格，填充上限 100,000 格。
+- Excel 用 xlsx_create 建表，含公式时默认经 LibreOffice 验算后发布，显式 draft=true 仅保存未重算草稿。xlsx_fill 平移公式，xlsx_recalculate 另存重算副本，xlsx_read 对比公式与缓存。编辑后缓存可能过时。只对重算成功的副本使用结果。读取每次上限 2,000 格，填充上限 100,000 格。
 - PPT 用 pptx_create 建可编辑文字和共享版式，pptx_read 查文本、对象与越界，pptx_replace 只替换指定页单一文本片段。几何检查无法证明没有遮挡。
 - PDF 用 pdf_create 排版，pdf_read 提取所选页文本、表格与文档表单，pdf_fill 填文本框，pdf_split 抽取页面，pdf_merge 合并。同名字段冲突会中止。
 - office_export 生成 PDF。page_preview 逐页返回 PNG 引用和 MCP image。逐页查看截断、错字、遮挡，修正源文件后用新文件名重新生成。返回的 structuredContent.artifact 含相对路径和字节数。

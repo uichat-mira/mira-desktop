@@ -233,12 +233,24 @@ copyToolsDir();
 copySkillsDir();
 copyStaticDir();
 
+const wenshu = path.join(projectRoot, "packages/wenshu");
+const documents = path.join(outputDir, "wenshu");
+fs.cpSync(path.join(wenshu, "python"), path.join(documents, "python"), {
+  recursive:true,
+  filter:file => fs.statSync(file).isDirectory() || file.endsWith(".py"),
+});
+for (const name of ["requirements.txt","requirements.lock"]) {
+  fs.copyFileSync(path.join(wenshu, name), path.join(documents, name));
+}
+
 build({
   entryPoints: {
     server: path.join(__dirname, "src/index.ts"),
+    "wenshu/deck": path.join(wenshu, "src/deck.js"),
+    "wenshu-mcp": path.join(wenshu, "src/bin.js"),
     "atlas-index": path.join(__dirname, "src/atlas/index-worker.ts"),
   },
-  define: { __ATLAS_BUNDLED__: "true" },
+  define: { __ATLAS_BUNDLED__: "true", __WENSHU_BUNDLED__: "true" },
   bundle: true,
   platform: "node",
   format: "cjs",

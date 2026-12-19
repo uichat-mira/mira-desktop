@@ -98,7 +98,7 @@ export function wenshuConnector(
         });
       },
     },
-    15000,
+    45000,
   );
 }
 
