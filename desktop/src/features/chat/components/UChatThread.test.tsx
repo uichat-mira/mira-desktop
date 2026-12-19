@@ -126,6 +126,7 @@ vi.mock("@/shared/api/officeSuiteSkills", () => ({
 
 vi.mock("@/shared/api/tools", () => ({
   getMcpTools: vi.fn().mockResolvedValue([]),
+  getImageReadiness: vi.fn().mockResolvedValue({ state: "unavailable" }),
 }));
 
 vi.mock("@/shared/api/thread", () => ({

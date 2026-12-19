@@ -90,8 +90,11 @@ describe("G05 logical workspace visibility", () => {
     const reads = vi.spyOn(fs.promises, "readdir");
     try {
       expect(await glob()).toEqual(["keep.txt", "sub/keep.txt"]);
-      expect(reads.mock.calls.some(([directory]) => String(directory) === path.join(workspace, "blocked"))).toBe(false);
-      expect(reads.mock.calls.some(([directory]) => String(directory) === path.join(workspace, "sub"))).toBe(true);
+      const opened = (name: string) => reads.mock.calls.some(([directory]) =>
+        path.relative(path.resolve(String(directory)), path.join(workspace, name)) === "",
+      );
+      expect(opened("blocked")).toBe(false);
+      expect(opened("sub")).toBe(true);
     } finally {
       reads.mockRestore();
     }
