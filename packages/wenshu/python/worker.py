@@ -14,7 +14,14 @@ def main():
             with zipfile.ZipFile(file) as archive:
                 if sum(e.file_size for e in archive.infolist()) > 256 * 1024**2:
                     raise ValueError("Expanded file exceeds 256 MiB")
-    module = {"pptx":"slides","office":"slides","page":"slides","xlsx": "sheets", "docx": "word"}[name.split("_")[0]]
+    module = {
+        "pdf": "documents",
+        "pptx": "slides",
+        "office": "slides",
+        "page": "slides",
+        "xlsx": "sheets",
+        "docx": "word",
+    }[name.split("_")[0]]
     result = getattr(__import__(module), name)(**data)
     print(json.dumps(result, allow_nan=False))
 
@@ -22,5 +29,5 @@ def main():
 if __name__ == "__main__":
     try:
         main()
-    except Exception as exc:
+    except Exception as exc:  # noqa: BLE001 - serialize worker failures on stderr
         sys.exit(f"{type(exc).__name__}: {exc}")
