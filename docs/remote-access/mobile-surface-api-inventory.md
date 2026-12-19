@@ -109,7 +109,7 @@ It is **not** currently enough for a general image library, file library, projec
 | Mira Host 配置 | pairing + secure device credential + manifest | Canonical/current | Allowed | Ready/current |
 | 常规 | `/general-settings` exists, but currently represents Desktop/backend settings such as SOCKS5 proxy | Implemented desktop-only semantics | No | Do not expose as generic Mobile settings |
 | 通知 | No dedicated Mobile notification/push settings HTTP surface verified | Missing | No | Placeholder |
-| 语音 | TTS APIs exist under `/microapps/tts/**`: overview, voices, syntheses, audio, provider-specific surfaces | Mature server feature | No | Strong candidate if Mobile voice means Host-side TTS; requires Remote contract and a deliberately small surface |
+| 语音 | Desktop `/speech/**` covers TTS settings, playback synthesis and STT dictation | Desktop only | No | No paired-device speech contract |
 | 安全 | `/account/change-password` exists for Desktop authenticated user | Implemented desktop-account API | No | Must not be reused for paired-device identity. A Mobile device-security surface needs its own contract |
 | 存储 | Server has logs/cleanup/media/storage internals, but no Mobile storage-settings contract matching this UI | No exact Mobile contract | No | Placeholder; do not expose destructive Desktop cleanup routes casually |
 | 报告错误 | No dedicated feedback/error-report HTTP route verified in current server tree | Missing | No | Current disabled Mobile submit state is truthful |

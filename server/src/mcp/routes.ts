@@ -1,7 +1,7 @@
 import type { FastifyPluginAsync } from "fastify";
 import { Readable } from "node:stream";
 import { success } from "@/utils/index.js";
-import { routeHandler, unauthorized } from "@/utils/route-errors.js";
+import { badRequest, notFound, routeHandler, unauthorized } from "@/utils/route-errors.js";
 import { successEnvelope } from "@/routes/schema-helpers.js";
 import { initializeHarnessRuntime } from "../harness/runtime.js";
 import {
@@ -54,6 +54,8 @@ import {
   updateExternalMcpAccess,
   updateExternalMcpEnabled,
 } from "./external.js";
+import { imageGenerationSettingsRepository, type ImageConfigInput } from "@/db/repositories/image-generation-settings.repository.js";
+import { imageReadiness } from "@/harness/image-generation-readiness.js";
 import { webSearchSettingsRepository } from "@/db/repositories/web-search-settings.repository.js";
 import { integrationCapabilitiesRepository } from "@/db/repositories/integration-capabilities.repository.js";
 import { integrationInstancesRepository } from "@/db/repositories/integration-instances.repository.js";
@@ -456,6 +458,38 @@ const mcpRoutes: FastifyPluginAsync = async (app) => {
     routeHandler("Failed to delete external MCP server", async (request) =>
       success(deleteExternalMcpServer(request.params.id))),
   );
+
+  app.get("/mcp/image-generation/config", {
+    schema: { tags: ["Tools"], summary: "Get image generation settings without credentials" },
+  }, routeHandler("Failed to load image settings", async () =>
+    success(imageGenerationSettingsRepository.get())));
+
+  app.put<{ Body: ImageConfigInput }>("/mcp/image-generation/config", {
+    schema: {
+      tags: ["Tools"], summary: "Save OpenAI Images settings",
+      body: {
+        type: "object", required: ["baseUrl", "modelId"], additionalProperties: false,
+        properties: { baseUrl: { type: "string" }, modelId: { type: "string" }, apiKey: { type: "string" } },
+      },
+    },
+  }, routeHandler("Failed to save image settings", async request => {
+    const saved = imageGenerationSettingsRepository.save(request.body as ImageConfigInput);
+    if (!saved) throw badRequest("Provide an OpenAI Images URL, model and key. Changing endpoints requires a new key.");
+    return success(saved);
+  }));
+
+  app.put("/mcp/image-generation/enabled", {
+    schema: { tags: ["Tools"], summary: "Enable or disable image generation" },
+  }, routeHandler("Failed to update image generation", async request => {
+    const enabled = (request.body as { enabled?: unknown } | null)?.enabled;
+    if (typeof enabled !== "boolean") throw badRequest("Expected enabled boolean");
+    if (!imageGenerationSettingsRepository.setEnabled(enabled)) throw notFound("Image generation is not configured");
+    return success({ enabled });
+  }));
+
+  app.get("/mcp/image-generation/readiness", {
+    schema: { tags: ["Tools"], summary: "Check local image generation readiness" },
+  }, async () => success(imageReadiness()));
 
   app.get(
     "/mcp/web-search/config",

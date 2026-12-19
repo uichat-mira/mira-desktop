@@ -25,7 +25,6 @@ export interface Thread {
   agentEnabled?: boolean | null;
   agentExecutionStrength?: AgentExecutionStrength | null;
   toolApprovalThreshold?: ToolApprovalThreshold | null;
-  ttsEnabled?: boolean | null;
   imageEnabled?: boolean | null;
   contextSummary: string | null;
   contextSummaryUpdatedAt: string | null;
@@ -85,7 +84,6 @@ export interface CreateThreadInput {
   agentExecutionStrength?: AgentExecutionStrength | null;
   toolApprovalThreshold?: ToolApprovalThreshold | null;
   contextSummary?: string | null;
-  ttsEnabled?: boolean | null;
   imageEnabled?: boolean | null;
 }
 

@@ -1,4 +1,4 @@
-import type { ComponentType, ReactNode } from "react";
+import type { ComponentType, ReactNode, RefObject } from "react";
 import type { ActivityAnchor } from "./durableActivityPresentation";
 import type { ChatMessage } from "../core";
 
@@ -15,6 +15,6 @@ export type UChatThreadSlots = {
   WorkspaceReferenceLink?: ComponentType<{ message: Pick<ChatMessage, "id" | "threadId">; href: string; children?: ReactNode }>;
   DurableActivityAction?: ComponentType<{ message: ChatMessage; activity: ActivityAnchor }>;
   MessageExtensions?: ComponentType<UChatMessageExtensionProps>;
-  ComposerTools?: ComponentType;
+  ComposerTools?: ComponentType<{ inputRef: RefObject<HTMLTextAreaElement>; disabled: boolean; threadId: string | null }>;
   HeaderCorner?: ComponentType;
 };

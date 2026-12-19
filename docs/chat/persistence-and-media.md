@@ -52,7 +52,7 @@ threads
 └─ updated_at
 ```
 
-`tts_enabled`、`image_enabled` 等字段由后续 migration 补入，Thread service 已作为当前字段读取和更新。
+`image_enabled` 等字段由后续 migration 补入，Thread service 已作为当前字段读取和更新。
 
 ### Message
 
@@ -329,22 +329,13 @@ Thread / Message 删除会调用 ChatMedia service 清理这些记录和文件�
 
 ## 12. TTS
 
-条件：
+手动朗读从助手消息按钮触发。再次点击停止，选择其他消息先停止当前朗读。主窗口「设置 → 语音」中的自动朗读按本机账号保存，默认关闭。仅当前可见会话新完成的助手文本回复可自动播放，重开历史会话不触发。
 
-```text
-ttsEnabled = true
-+ Assistant text succeeded
-+ TTS capability enabled
-```
+聊天共享一个播放器。切换线程、离开页面或停止时尚未返回的音频不会开始播放，关闭自动朗读会停止自动任务。已提交的合成仍可能产生费用，完成后附件可供手动回放。历史音频按需加载，加载或播放失败仅展示错误，不重新请求合成。
 
-流程：
+桌面端只把消息文本提交到 POST /speech/syntheses，服务端从 speech_settings 取得已选引擎，生成的文件通过 ChatMedia 关联到消息。回放已保存的媒体无需重新配置引擎。
 
-```text
-Message metadata: running
-→ call Windows / Piper / GPT-SoVITS / API provider
-→ attach audio ChatMedia
-→ success preview
-```
+试听走 POST /speech/preview/:providerId，独立于聊天媒体。GET /speech/settings 返回引擎及参数，密钥只返回是否存在。PUT /speech/settings/:providerId 在一次 SQLite 事务中保存引擎、音色及所需的连接信息。首次启动从旧微应用配置导入可用绑定与兼容端点，保留已有的语音参数和音频。无有效绑定时要求用户重新选择，不自动切换或对外发送文本。
 
 失败写到：
 

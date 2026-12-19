@@ -9,8 +9,6 @@ const apiMocks = vi.hoisted(() => ({
   getIntegrationCapabilityMicroAppBinding: vi.fn(),
   getIntegrationInstances: vi.fn(),
   getIntegrationMicroApps: vi.fn(),
-  getMicroAppCapabilities: vi.fn(),
-  openCapabilityBindingModal: vi.fn(),
 }));
 
 vi.mock("react-i18next", () => ({
@@ -26,14 +24,6 @@ vi.mock("@/shared/api/integrations", () => ({
   getIntegrationMicroApps: apiMocks.getIntegrationMicroApps,
 }));
 
-vi.mock("@/shared/api/microAppCapabilities", () => ({
-  getMicroAppCapabilities: apiMocks.getMicroAppCapabilities,
-}));
-
-vi.mock("../CapabilityBindingModal", () => ({
-  openCapabilityBindingModal: apiMocks.openCapabilityBindingModal,
-}));
-
 describe("MicroAppsSettings", () => {
   beforeEach(() => {
     apiMocks.getIntegrationMicroApps.mockResolvedValue({
@@ -42,9 +32,7 @@ describe("MicroAppsSettings", () => {
     apiMocks.getIntegrationInstances.mockResolvedValue({
       instances: [],
     });
-    apiMocks.getMicroAppCapabilities.mockResolvedValue([]);
     apiMocks.getIntegrationCapabilityMicroAppBinding.mockReset();
-    apiMocks.openCapabilityBindingModal.mockReset();
   });
 
   it("shows a skeleton layout instead of a loading status card on first entry", () => {
@@ -69,7 +57,7 @@ describe("MicroAppsSettings", () => {
     ).not.toBeInTheDocument();
   });
 
-  it("renders compact studio cards and opens capability configuration from the hover menu", async () => {
+  it("renders compact studio cards without retired speech controls", async () => {
     render(
       <MemoryRouter initialEntries={["/settings/micro-apps"]}>
         <Routes>
@@ -80,10 +68,11 @@ describe("MicroAppsSettings", () => {
 
     await waitFor(() => {
       expect(
-        screen.getByTestId("studio-entry-icon-ttsStudio"),
+        screen.getByTestId("studio-entry-icon-notion"),
       ).toBeInTheDocument();
     });
 
+    expect(screen.queryByTestId("studio-entry-icon-ttsStudio")).toBeNull();
     expect(screen.getByTestId("micro-apps-studio-grid")).toHaveClass(
       "grid-cols-2",
       "xl:grid-cols-3",
@@ -113,7 +102,7 @@ describe("MicroAppsSettings", () => {
     ).not.toBeInTheDocument();
     expect(screen.queryByTestId("studio-entry-icon-newsHub")).not.toBeInTheDocument();
     expect(screen.queryByTestId("studio-entry-icon-mailCenter")).not.toBeInTheDocument();
-    expect(screen.getByTestId("studio-entry-icon-ttsStudio")).toBeInTheDocument();
+    expect(screen.getByTestId("studio-entry-icon-notion")).toBeInTheDocument();
     const notionIcon = screen.getByTestId("studio-entry-icon-notion");
     expect(notionIcon).toHaveClass("text-icon-secondary");
     expect(notionIcon.className).not.toMatch(/\bbg-/);
@@ -123,9 +112,6 @@ describe("MicroAppsSettings", () => {
       "h-7",
       "w-7",
     );
-    expect(screen.getByTestId("studio-entry-menu-ttsStudio")).toHaveClass("md:opacity-0");
-    expect(screen.getByTestId("studio-entry-menu-ttsStudio")).toHaveClass("md:group-hover/card:opacity-100");
-    expect(screen.getByTestId("studio-entry-menu-ttsStudio")).toBeInTheDocument();
     expect(screen.queryByTestId("studio-entry-icon-codeGraph")).not.toBeInTheDocument();
     expect(screen.getByTestId("studio-entry-capability-jianXing-toolkit")).toHaveTextContent(
       "settings.microApps.capabilityTags.toolkit",
@@ -136,31 +122,12 @@ describe("MicroAppsSettings", () => {
     expect(screen.queryByTestId("studio-entry-capability-mailCenter-mcp")).not.toBeInTheDocument();
     expect(screen.queryByTestId("studio-entry-icon-computerUse")).not.toBeInTheDocument();
     expect(screen.queryByTestId("studio-entry-capability-computerUse-toolkit")).not.toBeInTheDocument();
-    expect(screen.getByTestId("studio-entry-capability-ttsStudio-basic")).toBeInTheDocument();
     expect(screen.queryByTestId("studio-entry-capability-codeGraph-toolkit")).not.toBeInTheDocument();
     expect(screen.getByTestId("studio-entry-capability-github-toolkit")).toBeInTheDocument();
     expect(
       screen.queryByTestId(/studio-entry-capability-evolvingKnowledge/),
     ).not.toBeInTheDocument();
 
-    await userEvent.click(screen.getByTestId("studio-entry-menu-ttsStudio"));
-    expect(
-      screen.getByRole("menuitem", {
-        name: "settings.microApps.capabilityBinding.configure",
-      }),
-    ).toBeInTheDocument();
-    expect(screen.queryByRole("menuitem", { name: "编辑" })).not.toBeInTheDocument();
-    expect(screen.queryByRole("menuitem", { name: "下载" })).not.toBeInTheDocument();
-
-    await userEvent.click(
-      screen.getByRole("menuitem", {
-        name: "settings.microApps.capabilityBinding.configure",
-      }),
-    );
-    expect(apiMocks.openCapabilityBindingModal).toHaveBeenCalledWith(
-      expect.objectContaining({ capability: "tts" }),
-    );
-    expect(screen.getByTestId("micro-apps-studio-grid")).toBeInTheDocument();
   });
 
   it("filters cards by capability without adding a visible tag to unclassified apps", async () => {

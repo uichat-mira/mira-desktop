@@ -90,7 +90,6 @@ const normalizeThreadSummary = (thread: ThreadApiSummary): ChatThreadSummary => 
     agentEnabled: thread.agentEnabled,
     agentExecutionStrength: thread.agentExecutionStrength ?? null,
     toolApprovalThreshold: thread.toolApprovalThreshold ?? null,
-    ttsEnabled: thread.ttsEnabled,
     imageEnabled: thread.imageEnabled,
     contextSummary: thread.contextSummary,
     contextSummaryUpdatedAt: thread.contextSummaryUpdatedAt,
@@ -443,7 +442,6 @@ export class DesktopChatRepository implements ChatRepository {
     // Welcome settings are captured when the send starts; the active view may
     // have changed by the time its attachments finish uploading.
     const agentEnabled = typeof input?.metadata?.agentEnabled === "boolean" || input?.metadata?.agentEnabled === null ? input.metadata.agentEnabled : createInput?.agentEnabled;
-    const ttsEnabled = typeof input?.metadata?.ttsEnabled === "boolean" || input?.metadata?.ttsEnabled === null ? input.metadata.ttsEnabled : createInput?.ttsEnabled;
     const imageEnabled = typeof input?.metadata?.imageEnabled === "boolean" || input?.metadata?.imageEnabled === null ? input.metadata.imageEnabled : createInput?.imageEnabled;
     const strength = input?.metadata?.agentExecutionStrength;
     const nextStrength = strength === null || isAgentExecutionStrength(strength) ? strength : createInput?.agentExecutionStrength;
@@ -461,9 +459,6 @@ export class DesktopChatRepository implements ChatRepository {
         : {}),
       ...(typeof agentEnabled === "boolean" || agentEnabled === null
         ? { agentEnabled }
-        : {}),
-      ...(typeof ttsEnabled === "boolean" || ttsEnabled === null
-        ? { ttsEnabled }
         : {}),
       ...(typeof imageEnabled === "boolean" || imageEnabled === null
         ? { imageEnabled }
@@ -576,12 +571,6 @@ export class DesktopChatRepository implements ChatRepository {
           ? metadata.agentEnabled
           : undefined
         : undefined;
-    const nextTtsEnabled =
-      metadata && Object.prototype.hasOwnProperty.call(metadata, "ttsEnabled")
-        ? typeof metadata.ttsEnabled === "boolean" || metadata.ttsEnabled === null
-          ? metadata.ttsEnabled
-          : undefined
-        : undefined;
     const nextImageEnabled =
       metadata && Object.prototype.hasOwnProperty.call(metadata, "imageEnabled")
         ? typeof metadata.imageEnabled === "boolean" || metadata.imageEnabled === null
@@ -609,9 +598,6 @@ export class DesktopChatRepository implements ChatRepository {
         : {}),
       ...(typeof nextAgentEnabled === "boolean" || nextAgentEnabled === null
         ? { agentEnabled: nextAgentEnabled }
-        : {}),
-      ...(typeof nextTtsEnabled === "boolean" || nextTtsEnabled === null
-        ? { ttsEnabled: nextTtsEnabled }
         : {}),
       ...(typeof nextImageEnabled === "boolean" || nextImageEnabled === null
         ? { imageEnabled: nextImageEnabled }

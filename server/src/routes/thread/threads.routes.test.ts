@@ -100,7 +100,7 @@ test("PATCH /threads/:id returns 200 when unbinding knowledgeBaseId to null", as
   await app.close();
 });
 
-test("thread media switches persist through create and patch", async () => {
+test("thread create and patch preserve image authorization without exposing the retired speech switch", async () => {
   const app = Fastify({ logger: getLoggerConfig(), serializerOpts: { encoding: "utf8" } });
   app.setErrorHandler(sendRouteError);
   await app.register(threadRoute);
@@ -118,8 +118,8 @@ test("thread media switches persist through create and patch", async () => {
     payload: { ttsEnabled: true, imageEnabled: true },
   });
   assert.equal(created.statusCode, 200, created.body);
-  const createdThread = created.json().data as { id: string; ttsEnabled: boolean; imageEnabled: boolean };
-  assert.equal(createdThread.ttsEnabled, true);
+  const createdThread = created.json().data as { id: string; imageEnabled: boolean };
+  assert.ok(!("ttsEnabled" in createdThread));
   assert.equal(createdThread.imageEnabled, true);
   const legacyAttach = await app.inject({
     method: "POST",
@@ -136,7 +136,7 @@ test("thread media switches persist through create and patch", async () => {
     payload: { ttsEnabled: false, imageEnabled: false },
   });
   assert.equal(updated.statusCode, 200, updated.body);
-  assert.equal(updated.json().data.ttsEnabled, false);
+  assert.ok(!("ttsEnabled" in updated.json().data));
   assert.equal(updated.json().data.imageEnabled, false);
   await app.close();
 });

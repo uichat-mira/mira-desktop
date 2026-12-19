@@ -193,6 +193,7 @@ const chatPending = {
         audioPlayFailed: "Failed to play audio",
         audioFailed: "TTS generation failed",
         unknownError: "Unknown error",
+        stopAudio: "Stop reading",
         playAudio: "Play assistant audio",
       },
       status: {

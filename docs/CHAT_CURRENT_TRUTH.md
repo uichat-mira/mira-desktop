@@ -103,7 +103,6 @@ workspaceId
 knowledgeBaseId
 roleId
 agentEnabled
-ttsEnabled
 imageEnabled
 contextSummary
 contextSummaryUpdatedAt
@@ -120,7 +119,6 @@ updatedAt
 | `knowledgeBaseId` | 历史只读绑定；禁止新绑定及旧检索执行 |
 | `roleId` | 注入 Role prompt；在 Normal / Agent persisted path 合并数值生成参数 |
 | `agentEnabled` | 持久化 Thread 的执行路径选择；Desktop 新对话 draft 默认 `true`，历史 Thread 已持久化的 `false` 继续保留 legacy Normal/RAG compatibility |
-| `ttsEnabled` | Assistant 成功后异步生成语音 |
 | `imageEnabled` | 普通智能体会话允许使用 `generate_image` |
 | `contextSummary` | 作为 request-only system context 注入 |
 | `modelName` | 当前持久化和显示；不驱动默认 Provider Resolution |
@@ -404,18 +402,13 @@ roleId exists
 + no knowledgeBaseId
 ```
 
-## 9. TTS 与图片后处理
+## 9. 语音与图片
 
-`ttsEnabled` 控制回复后的语音合成。`imageEnabled` 控制会话的生图工具授权。
+### 语音
 
-### TTS
+「设置 → 语音」按本机账号控制自动朗读，默认关闭。仅当前可见会话的新助手文本回复可触发自动朗读。手动朗读优先回放已有音频，新合成的音频通过 ChatMedia 绑定消息。
 
-```text
-Assistant persisted
-→ resolve TTS capability
-→ synthesize audio
-→ attach ChatMedia
-```
+听写仅将转写结果插入草稿，录音不进入消息或智能体上下文。详见[桌面语音运行时说明](speech/README.md)。
 
 ### Image
 

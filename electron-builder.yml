@@ -40,8 +40,8 @@ extraResources:
     to: node-runtime
   - from: ./terminal-runtime
     to: terminal-runtime
-  - from: ./micro-apps/tts/piper
-    to: micro-apps/tts/piper
+  - from: ./speech/piper
+    to: speech/piper
     filter:
       - "**/*"
   - from: ./backend
@@ -50,6 +50,11 @@ extraResources:
     to: browser-extension
 
 mac:
+  extraResources:
+    - from: ./speech/mira-dictation
+      to: speech/mira-dictation
+  extendInfo:
+    NSMicrophoneUsageDescription: "用于您主动开启的语音输入和录音测试。"
   target: dmg
   icon: icons/icon.icns
 

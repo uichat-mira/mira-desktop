@@ -18,7 +18,6 @@ export const AUTH_EXEMPT_ROUTES: AuthExemptRoute[] = [
   { path: "/health", match: "exact" },
   { path: "/app/meta", match: "exact" },
   { path: "/attachments", match: "prefix" },
-  { path: "/microapps/tts/ref-audios", match: "prefix" },
   { path: "/assets/avatars", match: "prefix" },
   { path: "/client-coverage", match: "prefix" },
   { path: "/server-coverage", match: "prefix" },

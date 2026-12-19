@@ -8,6 +8,7 @@ import {
   Bot,
   Globe,
   Bolt,
+  AudioLines,
   PanelsTopLeft,
   Server,
   SlidersHorizontal,
@@ -23,7 +24,7 @@ import BrowserSettings from "@/features/Settings/pages/Browser";
 import RoleSettings from "@/features/Settings/pages/Personas/index";
 import MicroAppsSettings from "@/features/Settings/pages/MicroApps/index";
 import MicroAppDetailPage from "@/features/Settings/pages/MicroApps/Detail";
-import TtsStudioPage from "@/features/Settings/pages/MicroApps/Tts";
+import SpeechSettingsPage from "@/features/Settings/pages/Speech";
 import EvolvingKnowledgeStudioPage from "@/features/Settings/pages/MicroApps/EvolvingKnowledge";
 import NotionMicroAppPage from "@/features/Settings/pages/MicroApps/Notion";
 import GitHubMicroAppPage from "@/features/Settings/pages/MicroApps/GitHub";
@@ -70,6 +71,11 @@ const settingsRouteTree: SettingsRouteConfig[] = [
     path: "general",
     element: <GeneralSettings />,
     nav: { labelKey: "settings.navigation.general", icon: Bolt, group: "basic", order: 10 },
+  },
+  {
+    path: "speech",
+    element: <SpeechSettingsPage />,
+    nav: { labelKey: "settings.navigation.speech", icon: AudioLines, group: "basic", order: 15 },
   },
   {
     path: "personalization",
@@ -134,10 +140,6 @@ const settingsRouteTree: SettingsRouteConfig[] = [
       {
         path: "jian-xing",
         element: <JianXingPage />,
-      },
-      {
-        path: "tts-studio",
-        element: <TtsStudioPage />,
       },
       {
         path: "evolving-knowledge-studio",

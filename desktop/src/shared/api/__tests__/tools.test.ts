@@ -31,6 +31,10 @@ import {
   resetMcpCapabilityFixture,
   createMcpToolLabBrowserRun,
   resetMcpToolLabBrowserRun,
+  getImageGenerationConfig,
+  saveImageGenerationConfig,
+  getImageReadiness,
+  setImageGenerationEnabled,
   getMcpWebSearchConfig,
   saveMcpWebSearchConfig,
   getMcpTools,
@@ -270,6 +274,18 @@ describe("tools api", () => {
       "/mcp/tool-lab/browser-runs/reset",
       { handle: run.handle },
     );
+  });
+
+  it("uses only the native capability endpoints for image settings", async () => {
+    const payload = { baseUrl: "https://example.invalid/v1", modelId: "gpt-image-1" };
+    await getImageGenerationConfig();
+    await saveImageGenerationConfig(payload);
+    await setImageGenerationEnabled(false);
+    await getImageReadiness();
+    expect(get).toHaveBeenCalledWith("/mcp/image-generation/config");
+    expect(put).toHaveBeenCalledWith("/mcp/image-generation/config", payload);
+    expect(put).toHaveBeenCalledWith("/mcp/image-generation/enabled", { enabled: false });
+    expect(get).toHaveBeenCalledWith("/mcp/image-generation/readiness");
   });
 
   it("getMcpWebSearchConfig 获取搜索配置", async () => {

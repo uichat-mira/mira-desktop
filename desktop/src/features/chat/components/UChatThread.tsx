@@ -55,6 +55,7 @@ import {
 } from "./AgentSkillComposerSuggestion";
 
 import { setAgentLanguageModelBinding } from "@/shared/api/languageModels";
+import { ComposerDictation } from "./ComposerDictation";
 import { AgentExecutionComposerContext, AgentExecutionComposerControl } from "./AgentExecutionComposerControl";
 import { isAgentExecutionStrength, type AgentExecutionStrength } from "@/shared/api/agentExecution";
 import { TrajectoryActivityAction, useTrajectoryNavigation } from "@/features/trajectory/navigation";
@@ -64,7 +65,10 @@ import { WorkspaceReferenceLink } from "./WorkspaceReferenceLink";
 const desktopChatThreadSlots = {
   WorkspaceReferenceLink,
   DurableActivityAction: TrajectoryActivityAction,
-  ComposerTools: AgentExecutionComposerControl,
+  ComposerTools: ({ inputRef, disabled, threadId }) => <>
+    <AgentExecutionComposerControl />
+    {!disabled && <ComposerDictation key={threadId} inputRef={inputRef} />}
+  </>,
   MessageExtensions: DesktopChatMessageExtensions,
   HeaderCorner: WorkbenchWindowToggle,
 } satisfies UChatThreadSlots;
@@ -489,11 +493,12 @@ export default function UChatThread() {
     }
   };
 
-  const handleRequestTts = async (assistantMessage: (typeof messages)[number]) => {
-    if (!activeThread) return;
-    await synthesizeChatMessageTts(activeThread, assistantMessage);
-    if (activeThreadId) await runtime.refreshThread(activeThreadId);
-  };
+  const handleRequestTts = useCallback(async (assistantMessage: (typeof messages)[number]) => {
+    if (!activeThread || assistantMessage.threadId !== activeThread.id) {
+      throw new Error("The active thread changed.");
+    }
+    return synthesizeChatMessageTts(activeThread, assistantMessage);
+  }, [activeThread]);
 
   const regenerateMessage = useCallback((messageId: string) =>
     savingStrength.current.has(activeThreadId) ? undefined : runtime.regenerate(messageId),
@@ -525,6 +530,7 @@ export default function UChatThread() {
         disabled: isRunning || modelSaving || modelsLoading, onChange: value => void changeMainModel(value),
       }, modelKey:mainModel?.key??"", onSelect:value=>void handleStrength(value)}}>
       <DesktopChatMessageExtensionsProvider
+        threadId={activeThreadId}
         onRequestTts={handleRequestTts}
       >
         <UChatThreadView
@@ -599,6 +605,7 @@ export default function UChatThread() {
             isAgentEnabled
               ? (props) => (
                   <AgentSkillComposerEditor
+                    inputRef={props.inputRef}
                     text={props.value}
                     placeholder={props.placeholder}
                     disabled={props.disabled}

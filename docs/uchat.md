@@ -61,7 +61,6 @@ modelName
 knowledgeBaseId
 roleId
 agentEnabled
-ttsEnabled
 imageEnabled
 contextSummary
 contextSummaryUpdatedAt
@@ -345,7 +344,7 @@ Desktop Run Driver 当前映射：
 
 1. Assistant status 变为 complete；
 2. 执行 afterSendSuccess；
-3. 可能启动 TTS 后处理；
+3. 桌面端仅在本机账号启用自动朗读时，为当前可见线程的新助手文本回复启动朗读；
 4. 重新读取 Thread 和列表。
 
 ### 9.4 流错误

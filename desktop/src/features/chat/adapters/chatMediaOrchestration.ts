@@ -8,13 +8,8 @@ import {
   getThreadById,
   updateChatMessageMetadata,
 } from "@/shared/api/thread";
-import {
-  createGptSovitsSynthesis,
-  createTtsSynthesis,
-  getGptSovitsReferenceAudioId,
-  type TtsProviderId,
-} from "@/shared/api/tts";
-import { getMicroAppCapabilities } from "@/shared/api/microAppCapabilities";
+import { REPLY_COMPLETED } from "@/shared/lib/autoRead";
+import { createTtsSynthesis } from "@/shared/api/tts";
 
 const notifyChatMediaUpdated = (threadId: string, messageId: string) => {
   globalThis.window?.dispatchEvent(new CustomEvent("uichat:chat-media-updated", {
@@ -29,30 +24,23 @@ const assistantText = (message: ChatMessage) =>
     .join("\n")
     .trim();
 
-const runTts = async (thread: ChatThread, message: ChatMessage, providerId: TtsProviderId) => {
+const runTts = async (thread: ChatThread, message: ChatMessage) => {
   const text = assistantText(message);
-  if (!text) return;
-  const response = providerId === "gpt_sovits"
-    ? await createGptSovitsSynthesis({
-        text,
-        refAudioId: await resolveGptReferenceAudioId(),
-      })
-    : await createTtsSynthesis({ providerId, text });
+  if (!text) throw new Error("No text to read.");
+  const response = await createTtsSynthesis({ text });
   const job = response.job;
   if (job.status !== "succeeded" || !job.outputPath || !job.mimeType) {
     throw new Error("TTS did not produce a completed audio artifact.");
   }
-  await attachChatMedia(thread.id, {
+  const media = await attachChatMedia(thread.id, {
     messageId: message.id,
     taskId: job.id,
     mediaType: "audio",
     absolutePath: job.outputPath,
     mimeType: job.mimeType,
   });
+  return media.id;
 };
-
-const resolveGptReferenceAudioId = async () =>
-  (await getGptSovitsReferenceAudioId()).refAudioId;
 
 export const synthesizeChatMessageTts = async (thread: ChatThread, message: ChatMessage) => {
   await persistTtsStatus({
@@ -62,10 +50,7 @@ export const synthesizeChatMessageTts = async (thread: ChatThread, message: Chat
   });
   notifyChatMediaUpdated(thread.id, message.id);
   try {
-    const capabilities = await getMicroAppCapabilities();
-    const tts = capabilities.find(item => item.capabilityCode === "tts" && item.enabled);
-    if (!tts) throw new Error("TTS capability is not configured.");
-    await runTts(thread, message, tts.providerId);
+    return await runTts(thread, message);
   } catch (error) {
     const failure = error instanceof Error ? error : new Error("TTS synthesis failed.");
     await persistTtsStatus({
@@ -75,6 +60,8 @@ export const synthesizeChatMessageTts = async (thread: ChatThread, message: Chat
       errorMessage: failure.message,
     });
     throw failure;
+  } finally {
+    notifyChatMediaUpdated(thread.id, message.id);
   }
 };
 
@@ -121,9 +108,8 @@ export const createChatMediaLifecyclePolicy = (
   ...base,
   async afterSendSuccess(input) {
     await base.afterSendSuccess?.(input);
-    if (input.thread.metadata?.ttsEnabled !== true) return;
-    void synthesizeChatMessageTts(input.thread, input.assistantMessage)
-      .catch(error => console.error("[chat-media] TTS failed", error))
-      .finally(() => notifyChatMediaUpdated(input.thread.id, input.assistantMessage.id));
+    const message = input.assistantMessage;
+    if (message?.role !== "assistant" || message.status !== "complete" || !assistantText(message)) return;
+    globalThis.window?.dispatchEvent(new CustomEvent(REPLY_COMPLETED, { detail: message }));
   },
 });

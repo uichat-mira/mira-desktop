@@ -14,7 +14,6 @@ related:
   - microapp/README.md
   - microapp/office-runtime-task-contract.md
   - microapp/wenshu-skill-runtime.md
-  - microapp/tts-studio-runtime-notes.md
   - microapp/github-capability-design.md
   - integrations/third-party-integration-architecture.md
 ---
@@ -99,10 +98,9 @@ MicroApps product hub
 
 ## 3. 严格 MicroApp Registry
 
-当前运行时注册两种微应用：
+当前运行时注册一种微应用：
 
 ```text
-tts
 evolving_knowledge
 ```
 
@@ -150,14 +148,13 @@ Integration API 当前也只公开 `knowledge_query` 的列表、启停、Access
 
 | Definition | 产品 / Runtime 当前事实 | Integration invoke |
 | --- | --- | --- |
-| `tts` | 有 Windows、Piper、GPT-SoVITS、API Provider、参考音频与合成 Artifact | 未实现 |
 | `evolving_knowledge` | 有可选 service 与桌面 Studio，仍处于实验和演进阶段 | 不承接外部调用 |
 
 ## 6. 独立 Studio / 服务成熟度
 
 ### 图像生成
 
-图像生成已退出微应用注册表。唯一执行入口是 Pi 原生工具 `generate_image`。在「扩展 → 能力 → 图像生成」配置 OpenAI Images，普通智能体会话按需开启。角色聊天不再自动配图。聊天图片通过会话媒体接口读取。历史图片、任务和配置保留。
+图像生成已退出微应用注册表。唯一执行入口是 Pi 原生工具 `generate_image`。在「扩展 → 能力 → 图像生成」配置 OpenAI Images，普通智能体会话按需开启。角色聊天不再自动配图。聊天图片通过会话媒体接口读取。历史图片和任务保留。首次创建独立生图设置表时，事务迁走旧的 OpenAI Images 配置。生图不再读取微应用配置或绑定。
 
 ### Playwright### Playwright 浏览器能力
 
@@ -167,23 +164,9 @@ Integration API 当前也只公开 `knowledge_query` 的列表、启停、Access
 - 运行状态以能力中心的真实 readiness 为准，不再提供独立微应用安装入口。
 - 不清理用户磁盘上历史下载文件，不再读取其安装记录。
 
-### TTS Studio
+### 语音已迁出微应用
 
-当前已经成立：
-
-- Windows 内置语音；
-- bundled Piper runtime；
-- GPT-SoVITS Gradio bridge；
-- OpenAI / OpenAI-compatible speech；
-- 火山 openspeech 适配；
-- voice catalog、provider config、reference audio、synthesis job 和输出 Artifact。
-
-当前边界：
-
-- Provider 配置存在不等于模型已验证可合成；
-- Piper 并非兼容所有中文 voice pack；
-- GPT-SoVITS 当前依赖用户已启动的本地上游；
-- `tts` definition 不承接外部 AccessPoint invocation。
+桌面端由「设置 → 语音」配置朗读与听写。UChat 直接调用[独立语音服务](speech/README.md)，历史音频通过会话媒体读取。详见 [聊天媒体](chat/persistence-and-media.md#12-tts)。
 
 ### 已退役的本地观澜
 
@@ -268,7 +251,7 @@ Platform
 - AccessPoint 类型必须出现在 `supportedAccessPoints`；
 - binding config 属于具体接入点，不写回 definition 本体。
 
-这套模型不能直接套到 Image Studio、TTS Studio、文枢或 GitHub 页面上。
+这套模型不能直接套到 Image Studio、文枢或 GitHub 页面上。
 
 ## 9. 与 Tool / MCP / Skill 的边界
 
@@ -316,8 +299,6 @@ current code + repeatable tests
 
 - `microapp/office-runtime-task-contract.md`；
 - `microapp/wenshu-skill-runtime.md`；
-- `microapp/tts-studio-runtime-notes.md`；
-- `microapp/gpt-sovits-microapp-poc.md`；
 - `microapp/computer-use-frontend-manual-smoke-guide.md`；
 - `microapp/github-capability-design.md`；
 - `microapp/notion-microapp-functional-design.md`。

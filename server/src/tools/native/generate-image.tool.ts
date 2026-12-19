@@ -1,26 +1,10 @@
 import type { ToolImplementation } from "../core/definitions";
 import type { ImageGenerationService } from "@/image-generation/core/service";
-import { microAppProviderConfigsRepository } from "@/db/repositories/micro-app-provider-configs.repository";
+import { imageReadiness } from "@/harness/image-generation-readiness.js";
 import { threadRepository } from "@/db/repositories/thread.repository";
 import { agentRunRepository } from "@/db/repositories/agent-run.repository";
 import { chatMediaRepository } from "@/db/repositories/chat-media.repository";
 import { chatMediaService } from "@/services/chat-media.service";
-import type { HarnessToolRuntimeReadiness } from "@/harness/runtime-readiness";
-
-export function imageReadiness(): HarnessToolRuntimeReadiness {
-  try {
-    const c = microAppProviderConfigsRepository.get("image_generation");
-    if (c && !c.enabled) return {state:"unavailable", code:"image_disabled", reason:"Image generation is disabled."};
-    if (c?.kind === "openai-compatible" && c.modelId.trim() && c.apiKey.trim()) {
-      const url = new URL(c.baseUrl);
-      if (["http:", "https:"].includes(url.protocol) && !url.username && !url.password && !url.search && !url.hash)
-        return { state: "ready", reason: "OpenAI Images configuration present." };
-    }
-  } catch {
-    return { state: "unavailable", reason: "Cannot validate image configuration." };
-  }
-  return { state: "unavailable", reason: "Configure an OpenAI Images endpoint, key and model." };
-}
 
 export function allowsImages(threadId: string, userId: number) {
   const thread = threadRepository.findById(threadId, userId);

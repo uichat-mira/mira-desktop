@@ -25,7 +25,6 @@ export interface ThreadMutationBody {
   agentExecutionStrength?: import("@/agent/execution-settings").AgentExecutionStrength | null;
   toolApprovalThreshold?: import("@ui-chat-mira/core/tool-risk").ToolApprovalThreshold | null;
   /** Whether assistant TTS is enabled for this thread. */
-  ttsEnabled?: boolean | null;
   /** Whether this thread opts in to the generate_image tool. */
   imageEnabled?: boolean | null;
   /** Optional persisted thread context summary. */

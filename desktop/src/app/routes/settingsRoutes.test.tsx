@@ -41,8 +41,8 @@ vi.mock("@/features/Settings/pages/MicroApps/Detail", () => ({
 vi.mock("@/features/Settings/pages/MicroApps/Notion", () => ({
   default: () => <div data-testid="notion-micro-app-page">notion-micro-app-page</div>,
 }));
-vi.mock("@/features/Settings/pages/MicroApps/Tts", () => ({
-  default: () => <div data-testid="tts-studio-page">tts-studio-page</div>,
+vi.mock("@/features/Settings/pages/Speech", () => ({
+  default: () => <div data-testid="speech-page">speech-page</div>,
 }));
 
 function NavigationProbe() {
@@ -232,16 +232,16 @@ describe("settings routes", () => {
   });
 
 
-  it("includes the tts studio route under the micro apps path", () => {
+  it("excludes the retired TTS Studio route", () => {
     const microAppsRoute = settingsRoutes.find((route) => route.path === "micro-apps");
     expect(
       microAppsRoute?.children?.some(
         (route) => route.path === "tts-studio",
       ),
-    ).toBe(true);
+    ).toBe(false);
   });
 
-  it("mounts the tts studio page at /settings/micro-apps/tts-studio", () => {
+  it("mounts voice settings at /settings/speech", () => {
     const router = createMemoryRouter(
       [
         {
@@ -250,12 +250,12 @@ describe("settings routes", () => {
         },
       ],
       {
-        initialEntries: ["/settings/micro-apps/tts-studio"],
+        initialEntries: ["/settings/speech"],
       },
     );
 
     render(<RouterProvider router={router} />);
 
-    expect(screen.getByTestId("tts-studio-page")).toBeInTheDocument();
+    expect(screen.getByTestId("speech-page")).toBeInTheDocument();
   });
 });

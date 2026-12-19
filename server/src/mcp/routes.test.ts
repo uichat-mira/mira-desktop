@@ -2,6 +2,7 @@ import fs from "node:fs";
 import path from "node:path";
 import Fastify from "fastify";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { imageGenerationSettingsRepository } from "@/db/repositories/image-generation-settings.repository.js";
 import mcpRoutes from "./routes.js";
 import {
   clearHarnessRegistry,
@@ -89,6 +90,32 @@ const createToolLabApp = async () => {
 };
 
 describe("mcp routes", () => {
+  it("manages native image generation without a microapp or a credential round trip", async () => {
+    imageGenerationSettingsRepository.initialize();
+    const app = await createToolLabApp();
+    const url = "/mcp/image-generation/config";
+    const payload = { baseUrl: "https://example.invalid/v1", modelId: "gpt-image-1" };
+    const readiness = async () => (await app.inject({ url: "/mcp/image-generation/readiness" })).json().data.state;
+    try {
+      const save = await app.inject({ method: "PUT", url, payload: { ...payload, apiKey: "fixture-secret" } });
+      expect(save.statusCode).toBe(200);
+      expect(save.body).not.toContain("fixture-secret");
+      expect((await app.inject({ url })).json().data).toEqual({ ...payload, enabled: true, hasApiKey: true });
+      expect(await readiness()).toBe("ready");
+      const toggle = await app.inject({ method: "PUT", url: "/mcp/image-generation/enabled", payload: { enabled: false } });
+      expect(toggle.statusCode).toBe(200);
+      expect(await readiness()).toBe("unavailable");
+      const edit = await app.inject({ method: "PUT", url, payload: { ...payload, modelId: "new" } });
+      expect(edit.json().data.enabled).toBe(false);
+      for (const baseUrl of ["https://other.invalid", "https://example.invalid/v2", "file:///tmp"]) {
+        expect((await app.inject({ method: "PUT", url, payload: { ...payload, baseUrl } })).statusCode).toBe(400);
+      }
+      expect(imageGenerationSettingsRepository.credentials()).toMatchObject({
+        apiKey: "fixture-secret", baseUrl: payload.baseUrl, modelId: "new", enabled: false,
+      });
+    } finally { await app.close(); }
+  });
+
   beforeEach(() => {
     fs.mkdirSync(tempRoot, { recursive: true });
     process.env.UI_CHAT_WORKSPACE_ROOT = tempRoot;

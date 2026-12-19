@@ -19,7 +19,6 @@ export const createDesktopThreadCreationPolicy =
           agentEnabled?: boolean | null;
           agentExecutionStrength?: AgentExecutionStrength | null;
           toolApprovalThreshold?: ToolApprovalThreshold | null;
-          ttsEnabled?: boolean | null;
           imageEnabled?: boolean | null;
         }
       | undefined,
@@ -54,9 +53,6 @@ export const createDesktopThreadCreationPolicy =
       if (createInput?.agentExecutionStrength !== undefined) metadata.agentExecutionStrength = createInput.agentExecutionStrength;
       if (createInput?.toolApprovalThreshold !== undefined) metadata.toolApprovalThreshold = createInput.toolApprovalThreshold;
 
-      if (createInput && typeof createInput.ttsEnabled === "boolean") {
-        metadata.ttsEnabled = createInput.ttsEnabled;
-      }
       if (createInput && typeof createInput.imageEnabled === "boolean") {
         metadata.imageEnabled = createInput.imageEnabled;
       }

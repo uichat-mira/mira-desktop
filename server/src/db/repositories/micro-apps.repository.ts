@@ -4,12 +4,10 @@ import { microApps } from "../schema";
 
 export type MicroAppType =
   | "knowledge_query"
-  | "tts"
   | "evolving_knowledge";
 
 export type MicroAppSupportedAccessPoint =
   | "wecom.smart_robot"
-  | "desktop.tts_studio"
   | "desktop.evolving_knowledge_studio";
 
 export type MicroAppBindingFieldType =
@@ -65,37 +63,9 @@ const parseJson = <T>(value: string, fallback: T): T => {
   }
 };
 
-export const ttsBindingSchema: MicroAppBindingSchema = {
-  fields: [
-    {
-      key: "defaultProviderId",
-      label: "默认 Provider",
-      type: "select",
-      required: true,
-      description: "工作台初始使用的语音合成 provider。",
-      defaultValue: "windows_builtin",
-      options: [
-        { label: "Windows Built-in Voice", value: "windows_builtin" },
-        { label: "Piper Local", value: "piper_local" },
-        { label: "GPT-SoVITS", value: "gpt_sovits" },
-      ],
-    },
-  ],
-};
-
 const defaultDefinitionSeeds: Array<
   Omit<MicroAppRecord, "id" | "createdAt" | "updatedAt">
 > = [
-  {
-    type: "tts",
-    name: "TTS",
-    description:
-      "为桌面内的语音合成工作台保留共享注册定义和稳定 runtime key，不在这里承接实际语音合成逻辑。",
-    supportedAccessPoints: ["desktop.tts_studio"],
-    bindingSchema: ttsBindingSchema,
-    runtimeKey: "tts",
-    enabled: true,
-  },
   {
     type: "evolving_knowledge",
     name: "智识进化库",

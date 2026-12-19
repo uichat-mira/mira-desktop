@@ -4,7 +4,9 @@ import React, {
   createContext,
   useContext,
   useEffect,
+  useLayoutEffect,
   useMemo,
+  useCallback,
   useRef,
   useState,
 } from "react";
@@ -13,6 +15,7 @@ import { useTranslation } from "react-i18next";
 import { getChatMediaPreviewUrl } from "@/shared/api/thread";
 import type { ChatMessage } from "@/shared/uchat/core";
 import type { UChatMessageExtensionProps } from "@/shared/uchat/ui";
+import { autoReadEnabled, AUTO_READ_CHANGED, REPLY_COMPLETED } from "@/shared/lib/autoRead";
 import { SkillReportOutput } from "./SkillReportOutput";
 
 const actionButtonClassName =
@@ -24,31 +27,121 @@ type ChatMediaEntry = {
   errorMessage?: string;
 };
 
-type DesktopChatMediaContextValue = {
-  onRequestTts: (message: ChatMessage) => void | Promise<void>;
-};
+type Playback = { id: string; playing: boolean; error?: string };
 
-const DesktopChatMediaContext =
-  createContext<DesktopChatMediaContextValue | null>(null);
+const DesktopChatMediaContext = createContext<{
+  playback: Playback | null;
+  toggle(message: ChatMessage): void;
+} | null>(null);
+
+const audioEntry = (message: ChatMessage) =>
+  (message.metadata?.media as { tts?: ChatMediaEntry } | undefined)?.tts;
 
 export function DesktopChatMessageExtensionsProvider({
-  children,
-  onRequestTts,
+  children, threadId, onRequestTts,
 }: {
   children: React.ReactNode;
-  onRequestTts: (message: ChatMessage) => void | Promise<void>;
+  threadId: string | null;
+  onRequestTts: (message: ChatMessage) => Promise<string>;
 }) {
-  const value = useMemo<DesktopChatMediaContextValue>(
-    () => ({
-      onRequestTts,
-    }),
-    [
-      onRequestTts,
-    ],
-  );
+  const audio = useRef<HTMLAudioElement>(null);
+  const current = useRef<{ id: string; automatic: boolean; url?: string } | null>(null);
+  const [playback, setPlayback] = useState<Playback | null>(null);
+  const pending = useRef(new Map<string, Promise<string>>());
+  const session = useMemo(() => ({
+    attached: new Map<string, string>(),
+    spoken: new Set<string>(),
+  }), [threadId]);
+
+  const stop = useCallback(() => {
+    const previous = current.current;
+    current.current = null;
+    const player = audio.current;
+    if (player && previous?.url) {
+      player.onended = player.onerror = null;
+      player.pause();
+      player.removeAttribute("src");
+      revokeObjectUrl(previous.url);
+    }
+    setPlayback(null);
+  }, []);
+
+  useLayoutEffect(() => stop, [threadId, stop]);
+
+  const play = useCallback(async (message: ChatMessage, automatic: boolean) => {
+    if (!threadId || message.threadId !== threadId || !audio.current) return;
+    const id = message.id;
+    if (automatic && (session.spoken.has(id) || !autoReadEnabled())) return;
+    session.spoken.add(id);
+    const same = current.current?.id === id;
+    stop();
+    if (same) return;
+    const player = audio.current;
+    const ticket = { id, automatic, url: undefined as string | undefined };
+    current.current = ticket;
+    setPlayback({ id, playing: false });
+    const fail = (error: string) => {
+      if (current.current !== ticket) return;
+      stop();
+      setPlayback({ id, playing: false, error });
+    };
+    try {
+      const saved = audioEntry(message);
+      const key = JSON.stringify([threadId, id]);
+      let mediaId = saved?.status === "succeeded" ? saved.mediaId : session.attached.get(id);
+      if (saved?.mediaId) session.attached.delete(id);
+      if (!mediaId) {
+        // Reuse synthesis across stop/replay while thread metadata is catching up.
+        let task = pending.current.get(key);
+        if (!task) {
+          task = onRequestTts(message).finally(() => pending.current.delete(key));
+          pending.current.set(key, task);
+        }
+        mediaId = await task;
+        session.attached.set(id, mediaId);
+      }
+      if (current.current !== ticket) return;
+      const url = await getChatMediaPreviewUrl(threadId, mediaId);
+      if (current.current !== ticket) return revokeObjectUrl(url);
+      ticket.url = url;
+      player.onended = () => { if (current.current === ticket) stop(); };
+      player.onerror = () => fail(player.error?.message || "Audio unavailable");
+      player.src = url;
+      await player.play();
+      if (current.current === ticket) setPlayback({ id, playing: true });
+    } catch (error) {
+      fail(error instanceof Error ? error.message : String(error));
+    }
+  }, [threadId, onRequestTts, stop, session]);
+
+  useLayoutEffect(() => {
+    const completed = (event: Event) => {
+      const reply = (event as CustomEvent<ChatMessage>).detail;
+      if (!document.hidden && !audioEntry(reply)?.mediaId) void play(reply, true);
+    };
+    const sync = () => {
+      if (current.current?.automatic && (document.hidden || !autoReadEnabled())) stop();
+    };
+    document.addEventListener("visibilitychange", sync);
+    window.addEventListener(REPLY_COMPLETED, completed);
+    window.addEventListener(AUTO_READ_CHANGED, sync);
+    window.addEventListener("storage", sync);
+    return () => {
+      document.removeEventListener("visibilitychange", sync);
+      window.removeEventListener(REPLY_COMPLETED, completed);
+      window.removeEventListener(AUTO_READ_CHANGED, sync);
+      window.removeEventListener("storage", sync);
+    };
+  }, [play, stop]);
+
+  const value = useMemo(() => ({
+    playback,
+    toggle: (message: ChatMessage) => void play(message, false),
+  }), [playback, play]);
 
   return (
     <DesktopChatMediaContext.Provider value={value}>
+      <audio ref={audio} preload="none" aria-hidden="true" />
       {children}
     </DesktopChatMediaContext.Provider>
   );
@@ -158,121 +251,24 @@ function ChatMediaOutput({
 
 function ChatMediaAudioAction({ message }: { message: ChatMessage }) {
   const { t } = useTranslation();
-  const { onRequestTts } = useDesktopChatMedia();
-  const tts = (message.metadata?.media as { tts?: ChatMediaEntry } | undefined)
-    ?.tts;
-  const [audioUrl, setAudioUrl] = useState<string | null>(null);
-  const [busy, setBusy] = useState(false);
-  const [isPlaying, setIsPlaying] = useState(false);
-  const [audioError, setAudioError] = useState<string | null>(null);
-  const audioRef = useRef<HTMLAudioElement | null>(null);
-
-  useEffect(() => {
-    let disposed = false;
-    let objectUrl: string | null = null;
-    setIsPlaying(false);
-    setAudioError(null);
-    if (tts?.status === "succeeded" && tts.mediaId) {
-      void getChatMediaPreviewUrl(message.threadId, tts.mediaId)
-        .then((url) => {
-          if (disposed) revokeObjectUrl(url);
-          else {
-            objectUrl = url;
-            setAudioUrl(url);
-            const audio = audioRef.current;
-            if (audio) {
-              audio.src = url;
-              audio.load();
-            }
-          }
-        })
-        .catch((error) => {
-          if (!disposed) {
-            setAudioUrl(null);
-            setAudioError(
-              error instanceof Error
-                ? error.message
-                : t("chat.thread.media.audioLoadFailed"),
-            );
-          }
-        });
-    } else {
-      setAudioUrl(null);
-    }
-    return () => {
-      disposed = true;
-      revokeObjectUrl(objectUrl);
-    };
-  }, [message.threadId, t, tts?.mediaId, tts?.status]);
-
-  const play = async () => {
-    setBusy(true);
-    setAudioError(null);
-    try {
-      let playableUrl = audioUrl;
-      if (!playableUrl && tts?.status === "succeeded" && tts.mediaId) {
-        playableUrl = await getChatMediaPreviewUrl(message.threadId, tts.mediaId);
-        setAudioUrl(playableUrl);
-      }
-      if (playableUrl) {
-        const audio = audioRef.current ?? new Audio(playableUrl);
-        if (audio.src !== playableUrl) {
-          audio.src = playableUrl;
-          audio.load();
-        }
-        await audio.play();
-        setIsPlaying(true);
-      } else {
-        await onRequestTts(message);
-      }
-    } catch (error) {
-      setIsPlaying(false);
-      if (tts?.status === "succeeded" && tts.mediaId) {
-        setAudioUrl(null);
-        try {
-          await onRequestTts(message);
-          return;
-        } catch (regenerationError) {
-          setAudioError(
-            regenerationError instanceof Error
-              ? regenerationError.message
-              : t("chat.thread.media.audioPlayFailed"),
-          );
-        }
-      } else {
-        setAudioError(
-          error instanceof Error
-            ? error.message
-            : t("chat.thread.media.audioPlayFailed"),
-        );
-      }
-    } finally {
-      setBusy(false);
-    }
-  };
-
+  const { playback, toggle } = useDesktopChatMedia();
+  const state = playback?.id === message.id ? playback : null;
+  const active = state !== null && !state.error;
+  const label = t(active ? "chat.thread.media.stopAudio" : "chat.thread.media.playAudio");
+  const tts = audioEntry(message);
+  const error = state?.error ?? (!active && tts?.status === "failed" ? tts.errorMessage : null);
   return (
     <span className="inline-flex items-center gap-1">
-      <audio
-        ref={audioRef}
-        preload="auto"
-        aria-hidden="true"
-        onPlay={() => setIsPlaying(true)}
-        onPause={() => setIsPlaying(false)}
-        onEnded={() => setIsPlaying(false)}
-        onError={() => setIsPlaying(false)}
-      />
       <button
         type="button"
         className={actionButtonClassName}
-        onClick={() => void play()}
-        disabled={busy || tts?.status === "running"}
-        aria-label={t("chat.thread.media.playAudio")}
-        title={t("chat.thread.media.playAudio")}
+        onClick={() => toggle(message)}
+        aria-label={label}
+        title={label}
       >
-        {busy || tts?.status === "running" ? (
+        {active && !state?.playing ? (
           <LoaderCircle className="h-3.5 w-3.5 animate-spin" />
-        ) : isPlaying ? (
+        ) : state?.playing ? (
           <span
             className="relative inline-flex h-3.5 w-3.5 items-center justify-center text-primary"
             data-testid="chat-media-audio-playing"
@@ -285,16 +281,9 @@ function ChatMediaAudioAction({ message }: { message: ChatMessage }) {
           <Volume2 className="h-3.5 w-3.5" />
         )}
       </button>
-      {tts?.status === "failed" ? (
-        <span className="text-xs text-danger-text">
-          {t("chat.thread.media.audioFailed")}: {tts.errorMessage ?? t("chat.thread.media.unknownError")}
-        </span>
-      ) : null}
-      {audioError ? (
-        <span className="text-xs text-danger-text">
-          {t("chat.thread.media.audioPlayFailed")}: {audioError}
-        </span>
-      ) : null}
+      {error && <span role="alert" className="text-xs text-danger-text">
+        {t("chat.thread.media.audioPlayFailed")}: {error}
+      </span>}
     </span>
   );
 }

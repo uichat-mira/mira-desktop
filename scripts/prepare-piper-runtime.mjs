@@ -19,7 +19,7 @@ const runtimeCacheRoot =
   path.join(projectRoot, ".local-runtimes", "piper", "windows-amd64", pinnedVersion);
 const runtimeStageRoot =
   process.env.UIC_TTS_PIPER_STAGE_ROOT?.trim() ||
-  path.join(projectRoot, ".artifacts", "micro-apps", "tts", "piper");
+  path.join(projectRoot, ".artifacts", "speech", "piper");
 const archivePath = path.join(runtimeCacheRoot, "piper_windows_amd64.zip");
 const extractedRoot = path.join(runtimeCacheRoot, "extracted");
 const metadataPath = path.join(runtimeCacheRoot, "manifest.json");

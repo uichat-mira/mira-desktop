@@ -12,7 +12,6 @@ related:
   - ../CURRENT_PRODUCT_TRUTH.md
   - office-runtime-task-contract.md
   - wenshu-skill-runtime.md
-  - tts-studio-runtime-notes.md
   - github-capability-design.md
   - ../archive/microapp/README.md
 ---
@@ -38,7 +37,6 @@ Mira 的“微应用”目前有两层含义：
 `server/src/microapps/runtime.ts` 当前注册：
 
 ```text
-tts
 evolving_knowledge
 ```
 
@@ -50,7 +48,6 @@ evolving_knowledge
 | --- | --- | --- | --- |
 | Knowledge Query | Integration MicroAPP | WeCom smart robot 可绑定并真实调用 | [[MICROAPP_CURRENT_TRUTH]] |
 | Playwright | 系统浏览器 + 原子 Tool | 独立浏览器能力；智控 Studio 和安装器已退役 | [[microapp/computer-use-frontend-manual-smoke-guide]] |
-| TTS | Studio + Domain Runtime | Windows / Piper / GPT-SoVITS / API Provider 已接 | [[microapp/tts-studio-runtime-notes]] |
 | 智识进化库 | Experimental Studio + Service | 有真实入口，稳定产品合同仍在演进 | [[MICROAPP_CURRENT_TRUTH]] |
 | 文枢 | Studio + Domain Runtime + Skill-private Runtime | Office Runtime 与 Skill-owned execution 已成立 | [[microapp/office-runtime-task-contract]] / [[microapp/wenshu-skill-runtime]] |
 | GitHub | Connection UI + Governed Tool Pack | Device Flow、installation 与四领域工具已成立 | [[microapp/github-capability-design]] |
@@ -63,11 +60,6 @@ evolving_knowledge
 - [[microapp/office-runtime-task-contract]]：`office-runtime.v1`；
 - [[microapp/wenshu-skill-runtime]]：DOCX / XLSX / PDF / PPTX Skill 与 Runtime；
 - [[skill/pi-skill-agent-execution]]：Skill-owned SubAgent 执行边界。
-
-### TTS
-
-- [[microapp/tts-studio-runtime-notes]]：Windows、Piper、GPT-SoVITS、API Provider；
-- [[microapp/gpt-sovits-microapp-poc]]：当前 GPT-SoVITS bridge 细节。
 
 ### GitHub
 

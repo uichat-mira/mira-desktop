@@ -144,9 +144,13 @@ Windows 公开镜像：`${R2_PUBLIC_BASE_URL}/mira/latest/<asset-name>`；Intel 
 
 DSK-023：构建不再下载、归档或携带内置 Embedding/Rerank 模型与 WASM runtime。Piper 独立语音运行时不受影响。
 
+## macOS 本地听写
+
+Apple 芯片版使用 macOS SDK 26 及以上版本的 Swift 编译器构建 `server/src/speech/LocalDictation.swift`。开发启动和打包均通过 `scripts/prepare-macos-dictation.mjs` 准备 `speech/mira-dictation`。安装包只携带程序，不含语音模型。运行时要求 macOS 26 及以上版本和已安装的系统识别语言。缺少 SDK 时构建会提示跳过本地听写，其余语音功能保持可用。
+
 ## Piper 运行时资源
 
-Piper 微应用当前按 Windows 首发处理，运行时由应用内置，不要求最终用户额外安装 `piper.exe`。
+Piper 由独立语音服务使用，仅随 Windows 版分发，运行时由应用内置，不要求最终用户额外安装 `piper.exe`。
 
 当前构建输入和 staging 规则：
 
@@ -160,7 +164,7 @@ Piper 微应用当前按 Windows 首发处理，运行时由应用内置，不�
     espeak-ng-data/
     ...
 
-.artifacts/micro-apps/tts/piper/
+.artifacts/speech/piper/
   piper.exe
   onnxruntime.dll
   piper_phonemize.dll
@@ -178,16 +182,15 @@ pnpm prepare:piper-runtime
 
 - 固定下载官方 `piper_windows_amd64.zip`
 - 先复用 `.local-runtimes/` 持久缓存
-- 再复制到 `.artifacts/micro-apps/tts/piper/`
+- 再复制到 `.artifacts/speech/piper/`
 - `prepare-desktop-artifacts` 会自动执行这一步
-- Electron resources 会带上 `micro-apps/tts/piper/` 目录
+- Electron resources 会带上 `speech/piper/` 目录
 
 服务端运行时解析顺序：
 
-1. `UIC_TTS_PIPER_EXECUTABLE`，仅用于显式调试覆盖
-2. `.local-runtimes/piper/.../piper.exe`
-3. `.artifacts/micro-apps/tts/piper/piper.exe`
-4. 打包后的 `resources/micro-apps/tts/piper/piper.exe`
+1. 显式调试覆盖 `UIC_TTS_PIPER_EXECUTABLE`，指定文件不存在时直接报错。
+2. 打包后由 `resources/node-runtime/node.exe` 启动，只读取 `resources/speech/piper/piper.exe`。
+3. 开发环境先读取 `.artifacts/speech/piper/piper.exe`，然后检查 `.local-runtimes/piper/windows-amd64/<version>/extracted/piper/piper.exe`。
 
 业务含义：
 
@@ -200,7 +203,7 @@ pnpm prepare:piper-runtime
 - `phoneme_type=pinyin` 的中文语音包当前不在稳定支持范围内
 - 这不是打包路径问题，而是当前运行时兼容性边界
 - 具体样例和技术债说明见：
-  - `../microapp/tts-studio-runtime-notes.md`
+  - `../speech/README.md`
   - `../developments/defect-log.md`
 
 ## Terminal Dev Runtime

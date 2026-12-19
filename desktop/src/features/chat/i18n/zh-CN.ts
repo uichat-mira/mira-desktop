@@ -190,6 +190,7 @@ const chatPending = {
         audioPlayFailed: "音频播放失败",
         audioFailed: "TTS 生成失败",
         unknownError: "未知错误",
+        stopAudio: "停止朗读",
         playAudio: "播放助手音频",
       },
       status: {

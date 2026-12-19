@@ -207,7 +207,7 @@ Error: CRX signing key not found:
 
 用 staged `electron-builder.yml` 试跑 `electron-builder --mac --x64` 探针时发现：
 
-- `extraResources` 指向 `node-runtime` / `terminal-runtime` / `micro-apps/tts/piper` 等 Windows-only 目录，缺失时 electron-builder **只打印 `file source doesn't exist` 警告，不阻断打包**；
+- `extraResources` 指向 `node-runtime` / `terminal-runtime` / `speech/piper` 等 Windows-only 目录，缺失时 electron-builder **只打印 `file source doesn't exist` 警告，不阻断打包**；
 - 该探针从仓库根目录调用，导致 `files` glob 未命中而报 `Application entry file "index.js" ... does not exist`——这是探针调用方式问题（`build-dist.js` 实际用 `--projectDir=.artifacts/electron-app`），属 L5 待验证项。
 
 ## L4：OS 专属能力 gate
@@ -266,7 +266,7 @@ pnpm exec electron-builder --mac --x64 \
 - ✅ **`.dmg` 成功产出**：`UIChat Mira-0.101.0.dmg`（约 181MB）+ `.blockmap`；
 - ✅ 资源布局正确：`Contents/Resources/` 含 `app.asar`、`server/`（server.cjs + node_modules + skills/tools/static）、`runtime.config.cjs`、`icon.icns`；
 - ✅ **不含 Windows-only 二进制**：`find Resources -name "*.exe" -o -name "*.dll"` 结果为空；
-- ✅ `extraResources` 中缺失的 `node-runtime` / `terminal-runtime` / `micro-apps/tts/piper` 只产生 `file source doesn't exist` 警告，不阻断；
+- ✅ `extraResources` 中缺失的 `node-runtime` / `terminal-runtime` / `speech/piper` 只产生 `file source doesn't exist` 警告，不阻断；
 - ⚠️ **代码签名被跳过**：本机无 `Developer ID Application`，electron-builder 打印 `skipped macOS application code signing`（符合预期）；
 - ⛔ **进程退出码为 1**：`.app` / `.dmg` 产出后，在 update-info 生成阶段抛 `Cannot read properties of null (reading 'provider')`，根因为 staged `package.json` 缺少 `repository` 字段（`Cannot detect repository by .git/config`）。应用本身并未使用 `electron-updater`，该步骤对其无功能意义。
 

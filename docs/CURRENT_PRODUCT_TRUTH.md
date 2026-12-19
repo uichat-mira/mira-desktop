@@ -259,10 +259,10 @@ MicroApps Hub
 - strict `MicroAppDefinition` registry 当前有五种 definition；
 - 只有 `knowledge_query` 完成统一 external AccessPoint invoke，并且只支持 `wecom.smart_robot`；
 - 图像生成由能力页配置，仅通过智能体工具 `generate_image` 执行。
-- TTS 与智识进化库都有各自 Studio / service，但统一 MicroApp invoke 仍为 Studio-only 或未实现；
+- 智识进化库保留独立工作台，未开放外部调用；
 - 文枢和 GitHub 在产品中心有真实能力，但不属于当前五种 strict definition；
 - Computer Use 已有 managed browser、持久任务与 Evidence、模型执行器、审批和 Browser tools；
-- TTS 已有 Windows、Piper、GPT-SoVITS 与 API Provider；
+- 桌面朗读由「设置 → 语音」独立管理，macOS 和 Windows 支持系统语音及 OpenAI 兼容服务，Windows 另有 Piper；
 - 文枢通过 Skill-owned execution 与 private Runtime 工作；
 - GitHub 通过连接入口和四领域 Harness tools 工作；
 - Notion、智识进化库等能力仍需按部分实现或实验状态单独说明。

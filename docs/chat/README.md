@@ -111,7 +111,6 @@ workspaceId
 knowledgeBaseId
 roleId
 agentEnabled
-ttsEnabled
 imageEnabled
 contextSummary
 status
@@ -123,7 +122,7 @@ status
 - `knowledgeBaseId` 决定非 Agent RAG 路由，或作为 Agent 检索输入；
 - `roleId` 注入 Role prompt；
 - `agentEnabled` 选择 Agent 路径；
-- `ttsEnabled / imageEnabled` 控制成功回答后的媒体任务；
+- `imageEnabled` 控制会话生图授权，自动朗读由本机账号设置控制；
 - `contextSummary` 作为不可见 request-only context；
 - `modelName` 当前不驱动默认 Chat Provider Resolution。
 

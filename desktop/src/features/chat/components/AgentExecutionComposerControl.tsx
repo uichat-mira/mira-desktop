@@ -8,7 +8,7 @@ import GroupedSearchSelect, { GroupedSearchPanel } from "@/shared/ui/GroupedSear
 import DropdownMenu from "@/shared/ui/DropdownMenu";
 import { AGENT_EXECUTION_SETTINGS_UPDATED, getAgentExecutionSettings, isAgentExecutionStrength, type AgentExecutionStrength } from "@/shared/api/agentExecution";
 
-import { getImageReadiness } from "@/shared/api/modelSettings";
+import { getImageReadiness } from "@/shared/api/tools";
 
 type Control = { image?: { enabled: boolean; toggle: () => void }; enabled: boolean; disabled: boolean; value: AgentExecutionStrength | null; modelPicker?: React.ComponentProps<typeof GroupedSearchSelect>; modelKey?:string; approvalValue: ToolApprovalThreshold | null; onApprovalSelect: (value: ToolApprovalThreshold | null) => void; onSelect: (value: AgentExecutionStrength | null) => void };
 export const AgentExecutionComposerContext = createContext<Control | null>(null);

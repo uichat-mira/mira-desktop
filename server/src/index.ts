@@ -27,7 +27,10 @@ import { LocalImageGenerationArtifactStore } from "@/image-generation/artifacts/
 import {
   createImageGenerationService,
 } from "@/image-generation/index.js";
-import { createTtsService } from "@/microapps/tts/index.js";
+import { createTtsService } from "@/speech/index.js";
+import speechRoutes from "@/routes/speech.js";
+import { initializeSpeechInput } from "@/db/repositories/speech-input.repository.js";
+import { migrateSpeech } from "@/db/migrate-speech.js";
 import { createEvolvingKnowledgeService } from "@/microapps/evolving-knowledge/index.js";
 import healthRoute from "@/routes/health";
 import appMetaRoute from "@/routes/app-meta";
@@ -78,14 +81,12 @@ import { ttsProviderConfigsRepository } from "@/db/repositories/tts-provider-con
 import { ttsSynthesisJobsRepository } from "@/db/repositories/tts-synthesis-jobs.repository.js";
 import { chatMediaRepository } from "@/db/repositories/chat-media.repository.js";
 import { imageGenerationJobsRepository } from "@/db/repositories/image-generation-jobs.repository.js";
-import { microAppProviderConfigsRepository } from "@/db/repositories/micro-app-provider-configs.repository.js";
+import { imageGenerationSettingsRepository } from "@/db/repositories/image-generation-settings.repository.js";
+import { migrateImageGeneration } from "@/db/migrate-image-generation.js";
 import { chatMediaService } from "@/services/chat-media.service.js";
 import { hostNotificationDeliveryService } from "@/services/host-notification-delivery.service.js";
 import { canonicalMessageCleanupService } from "@/services/canonical-message-cleanup.service.js";
 import { managedMediaCleanupService } from "@/services/managed-media-cleanup.service.js";
-import { microAppCapabilityBindingsRepository } from "@/db/repositories/micro-app-capability-bindings.repository.js";
-import { ttsRefAudiosRepository } from "@/db/repositories/tts-ref-audios.repository.js";
-import { ttsRefAudioBindingsRepository } from "@/db/repositories/tts-ref-audio-bindings.repository.js";
 import { getSqlite, initializeVectorStore } from "@/db";
 import { migrateRetiredDesktopData } from "@/db/retired-desktop-cleanup.js";
 import CONFIG from "@/config";
@@ -95,15 +96,12 @@ import { getAppMeta } from "@/utils/index.js";
 import { sendRouteError, unauthorized } from "@/utils/route-errors.js";
 import { MAX_UPLOAD_FILE_BYTES } from "@/constants/knowledge-base.js";
 import { attachmentStorageRoot } from "@/services/attachment-storage.service.js";
-import {
-  ttsRefAudioPublicPrefix,
-  ttsRefAudioStorageRoot,
-} from "@/services/tts-ref-audio-storage.service.js";
 import { configureAgentRunPersistence } from "@/agent/run-store.js";
 import { agentRunStore } from "@/agent/run-store.js";
 import { configureInvocationRetention } from "@/tools/core/invocations.js";
 import { createManagedBrowserRuntimeReadinessResolver } from "@/harness/managed-browser-readiness.js";
-import { createImageTool, imageReadiness } from "@/tools/native/generate-image.tool";
+import { imageReadiness } from "@/harness/image-generation-readiness.js";
+import { createImageTool } from "@/tools/native/generate-image.tool";
 import { registerTool } from "@/harness/registry.js";
 import { computerUseRepository } from "@/db/repositories/computer-use/repository.js";
 import {
@@ -182,7 +180,7 @@ app.addHook("onClose", async () => {
 const imageGenerationAdapterRegistry = {
   getAdapter(providerId: string) {
     if (providerId !== "openai_images") return null;
-    const config = microAppProviderConfigsRepository.get("image_generation");
+    const config = imageGenerationSettingsRepository.credentials();
     if (!config?.enabled) return null;
     return createOpenAiImagesAdapter({
       apiKey: config.apiKey,
@@ -245,16 +243,6 @@ const setupPlugins = async () => {
         "Cache-Control",
         "private, max-age=31536000, immutable",
       );
-    },
-  });
-
-  await fs.mkdir(ttsRefAudioStorageRoot, { recursive: true });
-  await app.register(fastifyStatic, {
-    root: ttsRefAudioStorageRoot,
-    prefix: ttsRefAudioPublicPrefix,
-    decorateReply: false,
-    setHeaders(response) {
-      response.setHeader("Cache-Control", "private, no-cache");
     },
   });
 
@@ -394,8 +382,8 @@ const setupRoutes = async () => {
   await app.register(threadRoute);
   await app.register(integrationsRoute);
   await app.register(notionRoute);
+  await app.register(speechRoutes, { ttsService });
   await app.register(microappsRoute, {
-    ttsService,
     evolvingKnowledgeService,
   });
   await app.register(wecomRoute);
@@ -456,10 +444,9 @@ const setupDatabase = async () => {
   ttsSynthesisJobsRepository.initialize();
   chatMediaRepository.initialize();
   imageGenerationJobsRepository.initialize();
-  microAppProviderConfigsRepository.initialize();
-  microAppCapabilityBindingsRepository.initialize();
-  ttsRefAudiosRepository.initialize();
-  ttsRefAudioBindingsRepository.initialize();
+  migrateImageGeneration();
+  migrateSpeech();
+  initializeSpeechInput();
   computerUseRepository.initialize();
   initializeExternalMcpDatabase();
   registerAllExternalMcpCapabilities();

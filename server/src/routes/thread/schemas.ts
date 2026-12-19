@@ -51,10 +51,6 @@ export const threadSchema = {
       type: ["boolean", "null"],
       description: "Whether built-in agent tools are enabled for this thread.",
     },
-    ttsEnabled: {
-      type: ["boolean", "null"],
-      description: "Whether assistant TTS is enabled for this thread.",
-    },
     imageEnabled: {
       type: ["boolean", "null"],
       description: "Whether this thread opts in to the generate_image tool.",
@@ -222,7 +218,6 @@ const threadMutationBodySchema = {
       type: ["string", "null"],
       description: "Replacement thread context summary.",
     },
-    ttsEnabled: { type: ["boolean", "null"] },
     imageEnabled: { type: ["boolean", "null"] },
   },
 } as const;

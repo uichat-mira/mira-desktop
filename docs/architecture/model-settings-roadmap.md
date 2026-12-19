@@ -209,9 +209,9 @@ modelset_T001 -> modelset_T002 -> modelset_T003 -> modelset_T004
 
 ## Desktop 智能体图像生成
 
-扩展 → 能力 → 图像生成使用现有 image_generation 配置，仅接受 OpenAI Images 兼容协议。GET /microapps/image-generation/readiness 只检查本地配置，不请求供应商。普通智能体会话通过模型菜单启用，角色聊天不再自动配图。Pi 在会话授权且配置可用时获得 generate_image，执行前再次核对用户、会话和运行状态。一次回复最多交付一张图，复用 chat_media 和 data-chat-image 事件传递媒体 ID。模型只收到执行结果，不接收图片字节。
+扩展 → 能力 → 图像生成通过 GET / PUT `/mcp/image-generation/config` 管理 OpenAI Images 配置。服务端独立存储在 `image_generation_settings`，界面仅读取密钥保存状态。修改服务地址需要重新填写密钥，修改模型保留总开关。GET /mcp/image-generation/readiness 只检查本地配置，不请求供应商。普通智能体会话通过模型菜单启用，角色聊天不再自动配图。Pi 在会话授权且配置可用时获得 generate_image，执行前再次核对用户、会话和运行状态。一次回复最多交付一张图，复用 chat_media 和 data-chat-image 事件传递媒体 ID。模型只收到执行结果，不接收图片字节。
 
-能力页通过 PUT /microapps/image-generation/enabled 保存总开关。关闭保留凭据和各会话偏好，阻止新生图请求，不撤销已提交的请求。
+能力页通过 PUT /mcp/image-generation/enabled 保存总开关。关闭保留凭据和各会话偏好，阻止新生图请求，不撤销已提交的请求。
 
 ## 主模型 Token 规格
 

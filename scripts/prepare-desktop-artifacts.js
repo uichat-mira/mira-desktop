@@ -1,5 +1,6 @@
 import { execSync } from "node:child_process";
 import fs from "node:fs";
+import { prepareMacDictation } from "./prepare-macos-dictation.mjs";
 import path from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import loadLocalEnv from "./load-local-env.cjs";
@@ -20,12 +21,7 @@ const runtimeConfigArtifactsPath = path.join(
   "runtime.config.cjs",
 );
 const browserExtensionArtifactsRoot = path.join(artifactsRoot, "browser-extension");
-const piperRuntimeArtifactsRoot = path.join(
-  artifactsRoot,
-  "micro-apps",
-  "tts",
-  "piper",
-);
+const piperRelativePath = path.join("speech", "piper");
 const electronArtifactsRoot = path.join(artifactsRoot, "electron-app");
 const brandingSourceIconPath = path.join(
   projectRoot,
@@ -220,6 +216,7 @@ if (isWindowsHost) {
 removeDir(electronArtifactsRoot, "old staged Electron app");
 fs.mkdirSync(electronArtifactsRoot, { recursive: true });
 stageElectronShell(projectRoot, electronArtifactsRoot);
+prepareMacDictation(electronArtifactsRoot);
 copyPath(
   desktopArtifactsRoot,
   path.join(electronArtifactsRoot, "desktop", "dist"),
@@ -252,8 +249,8 @@ if (isWindowsHost) {
     destinationRoot: electronArtifactsRoot,
   });
   copyPath(
-    piperRuntimeArtifactsRoot,
-    path.join(electronArtifactsRoot, "micro-apps", "tts", "piper"),
+    path.join(artifactsRoot, piperRelativePath),
+    path.join(electronArtifactsRoot, piperRelativePath),
     "staged Piper runtime",
   );
 } else {

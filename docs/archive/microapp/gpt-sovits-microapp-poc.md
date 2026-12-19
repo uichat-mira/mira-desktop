@@ -1,6 +1,8 @@
 # GPT-SoVITS 微应用对接 POC
 
-Status: Current  
+Status: Archived
+
+2026-12-18 已退役。下文仅记录历史验证结果。
 Owner: microapp / runtime / desktop  
 Last verified: 2026-07-10  
 Layer: raw-source  

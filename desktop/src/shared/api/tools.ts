@@ -229,6 +229,13 @@ export type McpWorkspaceSelection = {
   source: "selected" | "configured" | "managed" | "unset";
 };
 
+export type ImageGenerationConfig = {
+  baseUrl: string;
+  modelId: string;
+  hasApiKey: boolean;
+  enabled: boolean;
+};
+
 export type McpWebSearchConfig = {
   apiKey: string;
   baseUrl: string;
@@ -434,6 +441,18 @@ export function resetMcpToolLabBrowserRun(handle: string) {
     { handle },
   );
 }
+
+export const getImageGenerationConfig = () =>
+  get<ImageGenerationConfig | null>("/mcp/image-generation/config");
+
+export const saveImageGenerationConfig = (input: { baseUrl: string; modelId: string; apiKey?: string }) =>
+  put<ImageGenerationConfig>("/mcp/image-generation/config", input);
+
+export const getImageReadiness = () =>
+  get<{ state: "ready" | "unavailable" }>("/mcp/image-generation/readiness");
+
+export const setImageGenerationEnabled = (enabled: boolean) =>
+  put<{ enabled: boolean }>("/mcp/image-generation/enabled", { enabled });
 
 export function getMcpWebSearchConfig() {
   return get<McpWebSearchConfig>("/mcp/web-search/config");
