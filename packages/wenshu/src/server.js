@@ -29,5 +29,19 @@ export function createWenshuServer({root, python = process.env.WENSHU_PYTHON || 
     input:word,output:word,target:text,comment:text,replacement:text.optional(),author:text
   })
   tool('docx_read','Read visible body paragraphs and revision counts.',{input:word})
+  const book=file('xlsx')
+  const cell=z.union([z.string(),z.number(),z.boolean(),z.null()])
+  tool('xlsx_create','Create worksheets from rows of values and Excel formulas starting with =. Recalculate separately.',{
+    output:book,sheets:z.record(text,z.array(z.array(cell)))
+  })
+  tool('xlsx_read','Read a bounded A1 range with formulas, cached results and numeric summaries. Lists workbook sheets.',{
+    input:book,sheet:text,range:text
+  })
+  tool('xlsx_fill','Copy one Excel formula across an A1 range, translating relative references. Preserves untouched OOXML parts.',{
+    input:book,output:book,sheet:text,range:text,formula:z.string().startsWith('=')
+  })
+  tool('xlsx_recalculate','Run LibreOffice and verify formula caches on a new copy. Refuses missing results or errors.',{
+    input:book,output:book
+  })
   return server
 }
