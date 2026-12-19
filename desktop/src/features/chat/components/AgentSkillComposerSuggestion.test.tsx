@@ -11,8 +11,8 @@ import {
   resolveExplicitSkillsForSubmission,
 } from "./AgentSkillComposerSuggestion";
 
-vi.mock("@/shared/api/officeSuiteSkills", () => ({
-  getWenshuSkillCatalog: vi.fn().mockResolvedValue({
+vi.mock("@/shared/api/skills", () => ({
+  getSkillCatalog: vi.fn().mockResolvedValue({
     skills: [
       {
         id: "xlsx",

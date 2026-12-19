@@ -188,6 +188,17 @@ try {
   const login = await request("/login", "POST", {username: "isolated-smoke", password});
   assert.equal(login.status, 200, "Staged backend login failed");
   assert.ok(login.body.data?.token, "Staged login did not issue a token");
+  for (const name of ["tools/wenshu", "skills/docx", "skills/xlsx", "skills/pptx", "skills/pdf"]) {
+    assert.ok(!fs.existsSync(path.join(serverRoot, name)), "Obsolete document resources: " + name);
+  }
+  for (const [method, route] of [
+    ["GET", "/microapps/office-suite/skills/catalog"],
+    ["POST", "/microapps/office-suite/create"],
+    ["POST", "/microapps/office-suite/inspect"],
+  ]) {
+    const retired = await request(route, method, method === "POST" ? {} : undefined, login.body.data.token);
+    assert.equal(retired.status, 404, "Retired route still registered: " + route);
+  }
   const access = await request("/wenshu/agent", "GET", undefined, login.body.data.token);
   assert.equal(access.status, 200, "Document connector status unavailable");
   assert.equal(access.body.data.agentEnabled, false);
@@ -207,6 +218,8 @@ try {
     }
     console.log("WenShu clean install, self-check, grant and revocation passed.");
   }
+  const anonymous = await request("/skills/catalog", "GET");
+  assert.equal(anonymous.status, 401, "Skill catalog must remain authenticated");
   const catalog = await request("/skills/catalog", "GET", undefined, login.body.data.token);
   assert.equal(catalog.status, 200, "Staged Skill catalog failed");
   const skill = catalog.body.data?.skills?.find(skill => skill.id === "packaged-runtime-smoke");

@@ -56,25 +56,10 @@ describe("AGT-091.2-A installed package contract", () => {
     }
   });
 
-  it("loads all four Office packages only from an eligible domain scope", async () => {
+  it("does not advertise retired Office packages", async () => {
     const unavailable = await discoverNativeSkills("");
-    expect(unavailable.scope.has("docx")).toBe(false);
-    expect(unavailable.scope.has("pdf")).toBe(false);
+    for (const id of ["docx", "xlsx", "pptx", "pdf"]) expect(unavailable.scope.has(id)).toBe(false);
     await expect(discoverNativeSkills("/skill:docx")).rejects.toThrow("unavailable");
-    const doc = await discoverNativeSkills("/skill:docx", ["read", "office_document"]);
-    expect(doc.scope.has("docx")).toBe(true);
-    expect(doc.scope.has("pdf")).toBe(false);
-    const ready = await discoverNativeSkills("", ["read", "office_document", "office_pdf", "office_presentation", "office_spreadsheet"]);
-    expect(ready.scope.has("docx")).toBe(true);
-    expect(ready.scope.has("pdf")).toBe(true);
-    expect(ready.scope.has("pptx")).toBe(true);
-    expect(ready.scope.has("xlsx")).toBe(true);
-    expect(doc.scope.has("pptx")).toBe(false);
-    expect(doc.scope.has("xlsx")).toBe(false);
-    expect((await readScopedSkill(ready.scope, "skill://pptx/references/minimal-deck.json")).content).toContain("pageFiles");
-    expect((await readScopedSkill(ready.scope, "skill://xlsx/references/create.md")).content).toContain("office_spreadsheet");
-    expect((await readScopedSkill(ready.scope, "skill://docx/references/office-runtime-reference.md")).content).toContain("workspace");
-    expect((await readScopedSkill(ready.scope, "skill://pdf/references/toc-layout.md")).content.length).toBeGreaterThan(0);
   });
 
   it("keeps standard imported manifests byte-identical and explicit-only semantics intact", async () => {

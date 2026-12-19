@@ -166,7 +166,7 @@ execution.context = fork
 execution.agent = subAgent
 ```
 
-当前 built-in Office Skills 与通用 discovered Skill execution profile 已支持该模式。
+通用 discovered Skill execution profile 支持该模式。
 
 ```text
 SkillContext + Goal + ExecutionProfile
@@ -285,26 +285,9 @@ Skill declared tools
 ∩ policy boundary
 ```
 
-### Skill-private Runtime
+### 文档能力
 
-例如：
-
-- `office_document`；
-- `office_pdf`；
-- `office_presentation`；
-- `office_spreadsheet`。
-
-Private Runtime：
-
-- 不注册成 Main Planner 的全局工具；
-- 不出现在普通用户工具列表；
-- 通过 managed runtime adapter 执行语义 action；
-- 不能让模型决定 Python executable、PYTHONPATH、pip 或任意 launcher；
-- readiness 与 Skill match 分离；
-- pending binding 不能伪装为 ready；
-- 仍受 Parent 治理、审批、workspace 与审计边界约束。
-
-当前 `wenshu_xlsx_xml_runtime` 仍是 pending binding，不能描述成已完成能力。
+文枢通过内置 MCP 提供文档能力，授权和依赖由「连接器 → 内置 → 文枢」管理。
 
 ## 9. Workspace
 

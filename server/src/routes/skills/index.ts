@@ -1,10 +1,5 @@
 import type { FastifyPluginAsync } from "fastify";
 import {
-  getWenshuCapabilityPackStatus,
-  installWenshuCapabilityPack,
-  isWenshuCapabilityPackProvisioned,
-} from "@/microapps/office-suite/capability-pack.js";
-import {
   getSkillCatalogDetail,
   getSkillCatalogFileContent,
   listSkillCatalogSummaries,
@@ -24,95 +19,17 @@ import { success } from "@/utils/index.js";
 import { badRequest, notFound, routeHandler } from "@/utils/route-errors.js";
 
 const MAX_SKILL_MARKDOWN_BYTES = 512 * 1024;
-const WENSHU_RUNTIME_PREFIX = "wenshu-office@";
-
-export type SkillRuntimeDisplayStatus =
-  | "not-required"
-  | "not-installed"
-  | "available"
-  | "broken"
-  | "unknown";
-
-type RuntimeSnapshot = {
-  status: Exclude<SkillRuntimeDisplayStatus, "not-required" | "unknown">;
-  missing: string[];
-  error?: string;
-};
-
 type SetSkillEnabledBody = {
   enabled: boolean;
 };
 
-const loadWenshuRuntimeSnapshot = async (): Promise<RuntimeSnapshot> => {
-  try {
-    const status = await getWenshuCapabilityPackStatus();
-    if (status.installed && status.missing.length === 0 && !status.error) {
-      return { status: "available", missing: [] };
-    }
-    const provisioned = isWenshuCapabilityPackProvisioned();
-    if (provisioned || status.error) {
-      return {
-        status: "broken",
-        missing: [...status.missing],
-        ...(status.error ? { error: status.error } : {}),
-      };
-    }
-    return { status: "not-installed", missing: [...status.missing] };
-  } catch (error) {
-    return {
-      status: "broken",
-      missing: [],
-      error: error instanceof Error ? error.message : "Runtime status probe failed",
-    };
-  }
-};
-
-const runtimeRequirementKind = (requirements: string[]) => {
-  if (requirements.length === 0) return "none" as const;
-  if (requirements.some((requirement) => requirement.startsWith(WENSHU_RUNTIME_PREFIX))) {
-    return "wenshu-office" as const;
-  }
-  return "unknown" as const;
-};
-
-const withRuntimeStatus = (
-  skill: SkillCatalogSummary,
-  snapshot?: RuntimeSnapshot,
-) => {
-  const kind = runtimeRequirementKind(skill.runtimeRequirements);
-  if (kind === "none") {
-    return {
-      ...skill,
-      runtime: {
-        requirements: [] as string[],
-        status: "not-required" as const,
-      },
-    };
-  }
-  if (kind === "unknown" || !snapshot) {
-    return {
-      ...skill,
-      runtime: {
-        requirements: [...skill.runtimeRequirements],
-        status: "unknown" as const,
-      },
-    };
-  }
-  return {
-    ...skill,
-    runtime: {
-      requirements: [...skill.runtimeRequirements],
-      status: snapshot.status,
-      ...(snapshot.missing.length ? { missing: [...snapshot.missing] } : {}),
-      ...(snapshot.error ? { error: snapshot.error } : {}),
-    },
-  };
-};
-
-const resolveRuntimeSnapshot = async (skills: SkillCatalogSummary[]) =>
-  skills.some((skill) => runtimeRequirementKind(skill.runtimeRequirements) === "wenshu-office")
-    ? await loadWenshuRuntimeSnapshot()
-    : undefined;
+const withRuntimeStatus = <T extends SkillCatalogSummary>(skill: T) => ({
+  ...skill,
+  runtime: {
+    requirements: [...skill.runtimeRequirements],
+    status: skill.runtimeRequirements.length ? "unknown" as const : "not-required" as const,
+  },
+});
 
 const getProtectedSkillIds = async () =>
   new Set(
@@ -134,9 +51,8 @@ const skillsRoutes: FastifyPluginAsync = async (app) => {
     "/skills/catalog",
     routeHandler("Failed to list Skill catalog", async () => {
       const skills = await listSkillCatalogSummaries();
-      const runtimeSnapshot = await resolveRuntimeSnapshot(skills);
       return success(
-        { skills: skills.map((skill) => withRuntimeStatus(skill, runtimeSnapshot)) },
+        { skills: skills.map(withRuntimeStatus) },
         "Skill catalog",
       );
     }),
@@ -184,8 +100,7 @@ const skillsRoutes: FastifyPluginAsync = async (app) => {
     routeHandler<{ Params: { id: string } }>("Failed to load Skill detail", async (request) => {
       const detail = await getSkillCatalogDetail(request.params.id);
       if (!detail) throw notFound(`Skill not found: ${request.params.id}`);
-      const runtimeSnapshot = await resolveRuntimeSnapshot([detail]);
-      return success(withRuntimeStatus(detail, runtimeSnapshot), "Skill detail");
+      return success(withRuntimeStatus(detail), "Skill detail");
     }),
   );
 
@@ -221,8 +136,7 @@ const skillsRoutes: FastifyPluginAsync = async (app) => {
         invalidateSkillDiscovery();
         const detail = await getSkillCatalogDetail(request.params.id);
         if (!detail) throw new Error("Updated Skill could not be rediscovered");
-        const runtimeSnapshot = await resolveRuntimeSnapshot([detail]);
-        return success(withRuntimeStatus(detail, runtimeSnapshot), "Skill updated");
+        return success(withRuntimeStatus(detail), "Skill updated");
       },
     ),
   );
@@ -299,16 +213,10 @@ const skillsRoutes: FastifyPluginAsync = async (app) => {
       async (request) => {
         const detail = await getSkillCatalogDetail(request.params.id);
         if (!detail) throw notFound(`Skill not found: ${request.params.id}`);
-        const kind = runtimeRequirementKind(detail.runtimeRequirements);
-        if (kind === "none") {
+        if (!detail.runtimeRequirements.length) {
           return success(withRuntimeStatus(detail), "Skill does not require a runtime pack");
         }
-        if (kind !== "wenshu-office") {
-          throw badRequest(`Unsupported Skill runtime requirement: ${detail.runtimeRequirements.join(", ")}`);
-        }
-        await installWenshuCapabilityPack();
-        const runtimeSnapshot = await loadWenshuRuntimeSnapshot();
-        return success(withRuntimeStatus(detail, runtimeSnapshot), "Skill runtime installed");
+        throw badRequest(`Unsupported Skill runtime requirement: ${detail.runtimeRequirements.join(", ")}`);
       },
     ),
   );

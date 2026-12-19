@@ -120,8 +120,8 @@ vi.mock("@/shared/api/roles", () => ({
 }));
 const composerTextState = vi.hoisted(() => ({ value: "hello" }));
 
-vi.mock("@/shared/api/officeSuiteSkills", () => ({
-  getWenshuSkillCatalog: vi.fn().mockResolvedValue({ skills: [] }),
+vi.mock("@/shared/api/skills", () => ({
+  getSkillCatalog: vi.fn().mockResolvedValue({ skills: [] }),
 }));
 
 vi.mock("@/shared/api/tools", () => ({

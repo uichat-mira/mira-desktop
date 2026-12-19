@@ -1122,31 +1122,6 @@ export const projectToolEvidence = (
     });
   }
 
-  const unwrapped = asRecord(result.result) ?? result;
-
-  if (definition.id.startsWith("office_")) {
-    const operation = typeof result.operation === "string" ? result.operation : "unknown";
-    const pathFacts = [
-      typeof result.inputPath === "string" ? `Source: ${result.inputPath}` : undefined,
-      typeof result.outputPath === "string" ? `Output: ${result.outputPath}` : undefined,
-    ].filter((value): value is string => Boolean(value));
-    const detail = result.summary ?? result.runtime ?? result.validation ?? result.verification ?? result.recalculation ?? result.data;
-    return baseEvidence({
-      result,
-      isError: normalized.isError,
-      actionTaken: `Executed ${definition.id} operation ${operation}.`,
-      facts: [`toolId=${definition.id}`, ...pathFacts, ...(detail === undefined ? [] : [`Result: ${textPreview(detail)}`])],
-      data: {
-        kind: definition.id,
-        operation,
-        ...(typeof result.inputPath === "string" ? { inputPath: result.inputPath } : {}),
-        ...(typeof result.outputPath === "string" ? { outputPath: result.outputPath } : {}),
-        ...(detail === undefined ? {} : { detailPreview: textPreview(detail) }),
-        ...(typeof result.count === "number" ? { count: result.count } : {}),
-      },
-    });
-  }
-
   const bounded = boundedStructuredPreview(result);
   return baseEvidence({
     result,

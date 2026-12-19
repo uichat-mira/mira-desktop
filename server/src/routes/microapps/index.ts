@@ -2,8 +2,8 @@ import { getAuthUserFromRequest } from "@/db/auth.db.js";
 import type { FastifyPluginAsync } from "fastify";
 import { errorResponse, ErrorCodes } from "@/utils/index.js";
 import type { EvolvingKnowledgeService } from "@/microapps/evolving-knowledge/index.js";
+import skillsRoutes from "../skills/index.js";
 import evolvingKnowledgeRoutes from "./evolving-knowledge/index.js";
-import officeSuiteRoutes from "./office-suite/index.js";
 
 type MicroappsRouteOptions = {
   evolvingKnowledgeService?: EvolvingKnowledgeService;
@@ -32,9 +32,9 @@ const microappsRoute: FastifyPluginAsync<MicroappsRouteOptions> = async (
       .send(errorResponse("Invalid auth token", ErrorCodes.UNAUTHORIZED));
   });
 
-  const evolvingKnowledgeService = options.evolvingKnowledgeService;
+  await app.register(skillsRoutes);
 
-  await app.register(officeSuiteRoutes);
+  const evolvingKnowledgeService = options.evolvingKnowledgeService;
 
   if (evolvingKnowledgeService) {
     await app.register(evolvingKnowledgeRoutes, {

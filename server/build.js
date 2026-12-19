@@ -30,18 +30,6 @@ function writeAppMetaJson() {
   writeAppMetaJsons(projectRoot, [path.join(outputDir, "app-meta.json")]);
 }
 
-function copyToolsDir() {
-  const toolsSource = path.join(__dirname, "tools");
-  const toolsDest = path.join(outputDir, "tools");
-
-  if (!fs.existsSync(toolsSource)) {
-    return;
-  }
-
-  fs.cpSync(toolsSource, toolsDest, { recursive: true, dereference: true });
-  console.log(`Copied built-in tools: ${toolsDest}`);
-}
-
 function copySkillsDir() {
   const skillsSource = path.join(__dirname, "src", "skills");
   const skillsDest = path.join(outputDir, "skills");
@@ -50,24 +38,15 @@ function copySkillsDir() {
     return;
   }
 
-  fs.cpSync(skillsSource, skillsDest, {
-    recursive: true,
-    dereference: true,
-    filter: (source) => {
-      if (fs.statSync(source).isDirectory()) return true;
-      const extension = path.extname(source).toLowerCase();
-      const relative = path.relative(skillsSource, source).split(path.sep).join("/");
-      // The XLSX domain tool executes only these trusted bundled MiniMax
-      // resources via the managed runtime. Keep the general Skill asset
-      // whitelist unchanged; never auto-bundle arbitrary package executables.
-      if (relative.startsWith("xlsx/templates/minimal_xlsx/")) {
-        return relative.endsWith(".xml") || relative.endsWith(".rels");
-      }
-      if (["xlsx/scripts/xlsx_pack.py", "xlsx/scripts/formula_check.py",
-           "xlsx/scripts/libreoffice_recalc.py", "xlsx/LICENSE.minimax-xlsx"].includes(relative)) return true;
-      return [".md", ".txt", ".json", ".yaml", ".yml"].includes(extension);
-    },
-  });
+  // Materialize only resource files, never empty source or cache directories.
+  const extensions = new Set([".md", ".txt", ".json", ".yaml", ".yml"]);
+  for (const entry of fs.readdirSync(skillsSource, { recursive: true, withFileTypes: true })) {
+    if (!entry.isFile() || !extensions.has(path.extname(entry.name).toLowerCase())) continue;
+    const source = path.join(entry.parentPath, entry.name);
+    const target = path.join(skillsDest, path.relative(skillsSource, source));
+    fs.mkdirSync(path.dirname(target), { recursive: true });
+    fs.copyFileSync(source, target);
+  }
   console.log(`Copied built-in Skill resources: ${skillsDest}`);
 }
 
@@ -229,7 +208,6 @@ fs.mkdirSync(outputDir, { recursive: true });
 fs.mkdirSync(outputNodeModules, { recursive: true });
 writeBackendPackageJson();
 writeAppMetaJson();
-copyToolsDir();
 copySkillsDir();
 copyStaticDir();
 

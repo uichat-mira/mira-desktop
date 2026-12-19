@@ -1,10 +1,4 @@
-import { WENSHU_OFFICE_PACK_VERSION } from "@/microapps/office-suite/runtime-pack-paths.js";
-
 export type BuiltInSkillPackageId =
-  | "docx"
-  | "pdf"
-  | "xlsx"
-  | "pptx"
   | "github-collaboration"
   | "wechat-article-layout";
 
@@ -20,11 +14,6 @@ export type BuiltInSkillPackageDefinition = {
   bundled?: boolean;
   featured?: boolean;
   license?: string;
-  runtimePack?: {
-    id: "wenshu-office";
-    version: string;
-    required: true;
-  };
   runtimeCapabilities: string[];
   packageFiles: string[];
   contextIntegration: {
@@ -117,117 +106,12 @@ const BUILT_IN_SKILL_PACKAGES: BuiltInSkillPackageDefinition[] = [
     contextIntegration: progressiveContextIntegration(),
     statefulRuntime: deferredStatefulRuntime(),
   },
-  {
-    id: "docx",
-    version: "1.0.0",
-    name: "Word 文档处理",
-    source: MIRA_LAB_SKILL_SOURCE,
-    category: "办公效率",
-    description:
-      "创建和审阅 Word DOCX：结构化文档生成、非破坏性副本、原生批注与 Track Changes 修订，并保留复杂文档的安全编辑边界。",
-    bundled: true,
-    featured: true,
-    runtimeCapabilities: ["office_document"],
-    packageFiles: [
-      "SKILL.md",
-      "references/office-runtime-reference.md",
-      "runtime/create.ts",
-      "runtime/document-review.ts",
-      "runtime/document.ts",
-      "runtime/runtime.ts",
-      "runtime/contract.ts",
-    ],
-    contextIntegration: progressiveContextIntegration(),
-    statefulRuntime: deferredStatefulRuntime(),
-  },
-  {
-    id: "xlsx",
-    version: "1.0.0",
-    name: "Excel 处理",
-    source: MIRA_LAB_SKILL_SOURCE,
-    category: "办公效率",
-    description:
-      "电子表格高级处理工具，支持公式驱动模型、格式、图表、校验，以及三表模型、DCF 和可比公司分析等财务建模方法。",
-    featured: true,
-    runtimePack: { id: "wenshu-office", version: WENSHU_OFFICE_PACK_VERSION, required: true },
-    runtimeCapabilities: ["office_spreadsheet"],
-    packageFiles: [
-      "SKILL.md",
-      "reference/3_statement_model.md",
-      "reference/DCF_SKILL.md",
-      "reference/COMPS_SKILL.md",
-      "references/create.md",
-      "references/edit.md",
-      "references/format.md",
-      "references/fix.md",
-      "references/validate.md",
-      "references/read-analyze.md",
-      "runtime/xml_package_runtime.py",
-      "scripts/xlsx_pack.py",
-      "scripts/formula_check.py",
-      "scripts/libreoffice_recalc.py",
-      "templates/minimal_xlsx/[Content_Types].xml",
-      "templates/minimal_xlsx/_rels/.rels",
-      "templates/minimal_xlsx/xl/workbook.xml",
-      "templates/minimal_xlsx/xl/_rels/workbook.xml.rels",
-      "templates/minimal_xlsx/xl/styles.xml",
-      "templates/minimal_xlsx/xl/sharedStrings.xml",
-      "templates/minimal_xlsx/xl/worksheets/sheet1.xml",
-      "LICENSE.minimax-xlsx",
-      "MINIMAX_XLSX_NOTICE.md",
-    ],
-    contextIntegration: progressiveContextIntegration(),
-    statefulRuntime: deferredStatefulRuntime(),
-  },
-  {
-    id: "pdf",
-    version: "1.0.0",
-    name: "PDF 文档处理",
-    source: MIRA_LAB_SKILL_SOURCE,
-    category: "办公效率",
-    description:
-      "专业 PDF 创建与处理：结构化报告、目录、图表、公式、引用，以及提取、表单、合并拆分、旋转裁切和元数据操作。",
-    featured: true,
-    runtimePack: { id: "wenshu-office", version: WENSHU_OFFICE_PACK_VERSION, required: true },
-    runtimeCapabilities: ["office_pdf"],
-    packageFiles: [
-      "SKILL.md",
-      "runtime/pdf_create_runtime.py",
-      "runtime/pdf_runtime.py",
-    ],
-    contextIntegration: progressiveContextIntegration(),
-    statefulRuntime: deferredStatefulRuntime(),
-  },
-  {
-    id: "pptx",
-    version: "1.0.0",
-    name: "PowerPoint 处理",
-    source: MIRA_LAB_SKILL_SOURCE,
-    category: "办公效率",
-    description:
-      "结构化生成可编辑 PowerPoint，支持主题、文本、形状、图片、表格和图表，并在生成前执行布局校验。",
-    featured: true,
-    runtimePack: { id: "wenshu-office", version: WENSHU_OFFICE_PACK_VERSION, required: true },
-    runtimeCapabilities: ["office_presentation"],
-    packageFiles: [
-      "SKILL.md",
-      "reference/pptx-swarm.md",
-      "references/minimal-deck.json",
-      "references/pptd-project-contract.md",
-      "references/element-cookbook.md",
-      "references/validation-and-repair.md",
-      "runtime/pptx_runtime.py",
-    ],
-    contextIntegration: progressiveContextIntegration(),
-    statefulRuntime: deferredStatefulRuntime(),
-  },
 ];
 
 export const listBuiltInSkillPackages = (): ListedBuiltInSkillPackageDefinition[] =>
   BUILT_IN_SKILL_PACKAGES.map((definition) => ({
     ...definition,
     id: definition.id,
-    ...(definition.runtimePack ? { runtimePack: { ...definition.runtimePack } } : {}),
     runtimeCapabilities: [...definition.runtimeCapabilities],
     packageFiles: [...definition.packageFiles],
     contextIntegration: { ...definition.contextIntegration },

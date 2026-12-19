@@ -4,9 +4,9 @@ import { useEffect, useMemo, useState } from "react";
 import { Box } from "lucide-react";
 import { Mention, MentionsInput } from "@impelsys/react-mentions";
 import {
-  getWenshuSkillCatalog,
-  type WenshuSkillPackageDefinition,
-} from "@/shared/api/officeSuiteSkills";
+  getSkillCatalog,
+  type SkillCatalogItem,
+} from "@/shared/api/skills";
 import { getMcpTools, type HarnessToolDefinition } from "@/shared/api/tools";
 
 const explicitSkillDraftPattern = /(^|\s)\$([a-z0-9_-]*)$/i;
@@ -20,7 +20,7 @@ const explicitToolkitDraftPattern = /(^|\s)@([^\s]*)$/u;
 const composerEditorMaxHeight = "min(240px, 35vh)";
 
 type AgentSkillSuggestion = Pick<
-  WenshuSkillPackageDefinition,
+  SkillCatalogItem,
   "id" | "name" | "description"
 >;
 
@@ -36,7 +36,7 @@ let agentToolkitsRequest: Promise<AgentToolkitSuggestion[]> | null = null;
 const loadAgentSkills = () => {
   if (cachedAgentSkills) return Promise.resolve(cachedAgentSkills);
   if (!agentSkillsRequest) {
-    agentSkillsRequest = getWenshuSkillCatalog()
+    agentSkillsRequest = getSkillCatalog()
       .then((catalog) => {
         cachedAgentSkills = catalog.skills.map((skill) => ({
           id: skill.id,

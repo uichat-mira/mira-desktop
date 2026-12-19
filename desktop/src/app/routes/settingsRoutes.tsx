@@ -29,7 +29,6 @@ import EvolvingKnowledgeStudioPage from "@/features/Settings/pages/MicroApps/Evo
 import NotionMicroAppPage from "@/features/Settings/pages/MicroApps/Notion";
 import GitHubMicroAppPage from "@/features/Settings/pages/MicroApps/GitHub";
 import JianXingPage from "@/features/Settings/pages/MicroApps/JianXing";
-import OfficeSuitePage from "@/features/Settings/pages/MicroApps/OfficeSuite";
 
 export type SettingsNavGroup =
   | "basic"
@@ -128,10 +127,6 @@ const settingsRouteTree: SettingsRouteConfig[] = [
       {
         path: "github",
         element: <GitHubMicroAppPage />,
-      },
-      {
-        path: "office-suite",
-        element: <OfficeSuitePage />,
       },
       {
         path: ":appId",

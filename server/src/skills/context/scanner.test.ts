@@ -112,11 +112,11 @@ describe("SkillScanner public discovery boundary", () => {
     const root = await fs.mkdtemp(path.join(os.tmpdir(), "mira-system-skill-built-in-"));
     tempDirs.push(root);
 
-    await writeSkill(path.join(root, "pptx"), "name: pptx\ndescription: pptx");
+    await writeSkill(path.join(root, "github-collaboration"), "name: github-collaboration\ndescription: GitHub");
     await writeSkill(path.join(root, "pptx-swarm"), "name: pptx-swarm\ndescription: helper");
 
     const manifests = await new SkillScanner().scan([root]);
 
-    expect(manifests.map((skill) => skill.id)).toEqual(["pptx"]);
+    expect(manifests.map((skill) => skill.id)).toEqual(["github-collaboration"]);
   });
 });

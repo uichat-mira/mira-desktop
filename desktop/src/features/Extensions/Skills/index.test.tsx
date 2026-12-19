@@ -48,9 +48,9 @@ const createSkill = (
   description: "Create and edit spreadsheets.",
   origin: "built-in",
   featured: true,
-  runtimeRequirements: ["wenshu-office@1"],
+  runtimeRequirements: ["example-runtime@1"],
   runtime: {
-    requirements: ["wenshu-office@1"],
+    requirements: ["example-runtime@1"],
     status,
   },
 });

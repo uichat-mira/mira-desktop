@@ -391,18 +391,8 @@ Runtime Pack / Environment
 → state.toolExposure
 ```
 
-文枢当前：
+文枢通过内置 MCP 提供文档能力，授权和依赖由「连接器 → 内置 → 文枢」管理。
 
-```text
-office_document
-→ built-in runtime capability
-
-wenshu-office verified ready
-→ office_pdf
-→ office_spreadsheet
-→ office_presentation
-eligible for Harness registry
-```
 
 Skill 命中不参与 capability 注册决策。
 
@@ -432,7 +422,9 @@ not_matched 时也必须明确记录，而不是无声缺失。
 
 ---
 
-## 14. 当前真实烟测结论
+## 14. 历史烟测记录
+
+以下 Office 示例记录旧版本行为，当前版本已退役这些内置包。
 
 ### 单轮 DCF
 

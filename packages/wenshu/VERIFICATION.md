@@ -55,3 +55,21 @@ T3 由当前会话操作独立客户端，读取文本与真实页面，调整�
 - 将 WENSHU_TEST_NODE 和 WENSHU_TEST_ENTRY 指向安装包 Resources 下的 node-runtime/node 和 server/wenshu-mcp.cjs，指定 WENSHU_PYTHON 与 WENSHU_SOFFICE 后运行 pnpm --filter @ui-chat-mira/wenshu test。协议与取消、Word、千行公式与 DCF、演示文稿、PDF 共 5 组通过。
 
 未验证无预装依赖的全新操作系统、macOS x64、Windows x64、签名及公证。技能体系另行处理。
+
+# WS-04 旧工作台退役与升级验证
+
+2026-12-19 · [#677](https://github.com/uichat-mira/mira-desktop/issues/677) · 回退点 a061d7fb。
+
+## 调用方和依赖
+
+- 删除 OfficeSuite 卡片、设置路由、调试页面和前端专用 API，移除后端 11 个 HTTP 入口、四个旧工具及处理器、专用安装器和工具副本。四份只依赖旧工具的内置技能随包退役，没有添加替代技能或旧版适配器。
+- 聊天输入框的技能建议改用通用目录。通用目录原由旧安装器挂载，改由同一鉴权路由组直接注册。保留用户导入、资源读取和启停。未操作实际用户目录。
+- 服务端移除 docx、exceljs、@types/exceljs、pptxgenjs，xlsx 仅供 document-readers.test.ts 创建样本。文枢包使用固定版本 pptxgenjs，日志归档仍用 adm-zip。通用 read 保留格式识别和授权指引。office_export 是文枢 MCP 的格式转换工具。
+- [#629](https://github.com/uichat-mira/mira-desktop/issues/629) 中两份旧文枢脚本依赖已删除的包和工具 ID。改由治理测试覆盖 Main、Child、拒绝写入和四格式交付，由独立测试覆盖修订、金额重算、模板替换及 PDF 编辑。其他 Durable 烟测入口保留。本轮没有再次调用外部模型。
+
+## 主会场 macOS arm64
+
+- pnpm check 通过。服务端 208 项加微应用路由 6 项通过，桌面 45 项通过。另跳过 Windows Vivliostyle 两项及缺少 pdftotext 的通用读取一项。11 个旧接口通过鉴权后均返回 404。通用目录未登录返回 401，登录后返回 200。
+- 从未签名 DMG 复制应用，隔离启动 Electron，连接器就绪且授权关闭。检查 app.asar 和 server.cjs，office-suite、officeSuite、wenshu-office 和四个旧工具 ID 均为零，builtin~wenshu 仍存在。旧工具及四个技能目录下的文件数由 55 降至 0。server.cjs 从 20,895,245 降至 15,816,720 字节。DMG 从 305,027,473 降至 302,665,420 字节。
+- 新数据目录用主机 uv 缓存和外置 LibreOffice，安装、自检、授权与撤销通过。另用 WS03 安装包建立隔离数据，保留同一数据库、测试密钥、用户技能、私有 Python 环境和工作区，切换 WS04 包内后端。首次测试因脚本每次生成新密钥导致启动失败。固定测试密钥后无须重装，原授权保持关闭，技能目录与文件读取通过。
+- 用 WS04 包内 MCP 回读上轮真实模型生成的四个合成文件，逐一核对 SHA-256 不变。Word、PDF、PPT 均含 120、80、40，Excel 保留 =B2-B3 和缓存值 40。独立包与 DMG 内入口分别执行 5 组测试。未验证真实用户资料迁移、桌面点击、macOS x64 或 Windows x64。

@@ -25,7 +25,7 @@ export async function discoverNativeSkills(query: string, eligibleToolIds: reado
     // Only trusted built-in domain packages whose tools are eligible can enter
     // the native catalog; discovery grants no tool authority.
     const domainReady = !builtin?.runtimeCapabilities.length ||
-      (!entry.userInstalled && (["docx","pdf","pptx","xlsx"].includes(name)) &&
+      (!entry.userInstalled &&
         builtin.runtimeCapabilities.every(id => eligibleToolIds.includes(id)));
     if (isUnavailableSkillId(name) || claimed.has(name) || !domainReady ||
         getSkillConversationFlowRuntime(name) || getSkillDirectiveHandoffRuntime(name)) continue;

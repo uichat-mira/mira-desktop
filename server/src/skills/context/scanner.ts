@@ -19,8 +19,6 @@ const PUBLIC_VISIBILITY = "public";
 const BLOCKED_VISIBILITIES = new Set(["internal", "private", "hidden"]);
 const OFFICIAL_SKILL_SOURCE_ALIASES = new Set([
   "Mira",
-  "Mira WenShu",
-  "Kimi / WenShu",
   MIRA_LAB_SKILL_SOURCE,
 ]);
 const CATEGORY_DISPLAY_NAMES: Record<string, string> = {
@@ -273,9 +271,6 @@ const readCandidateManifest = async (candidate: SkillCandidate): Promise<SkillMa
     ...(rawSource ? { source: normalizeSkillSource(rawSource) } : {}),
     ...(rawCategory ? { category: normalizeCategoryLabel(rawCategory) } : {}),
     ...(frontmatter.license ? { license: String(frontmatter.license).trim() } : {}),
-    ...(fallback?.runtimePack
-      ? { runtimeRequirements: [`${fallback.runtimePack.id}@${fallback.runtimePack.version}`] }
-      : {}),
     execution: resolveExecution({
       frontmatter,
       fallbackRuntimeCapabilities: fallback?.runtimeCapabilities ?? [],
