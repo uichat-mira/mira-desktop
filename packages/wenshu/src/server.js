@@ -16,8 +16,9 @@ export function createWenshuServer({root, python = process.env.WENSHU_PYTHON || 
   function tool(name,description,shape) {
     server.registerTool(name, {description, inputSchema:z.strictObject(shape)}, async (args,extra) => {
       const signal = AbortSignal.any([extra.signal, closed.signal, AbortSignal.timeout(120000)])
-      const result = await run(name,args,signal)
+      const {image,...result} = await run(name,args,signal)
       const content = [{type:'text',text:JSON.stringify(result)}]
+      if (image) content.push({type:'image',mimeType:'image/png',data:image})
       return {content,structuredContent:result}
     })
   }
@@ -42,6 +43,19 @@ export function createWenshuServer({root, python = process.env.WENSHU_PYTHON || 
   })
   tool('xlsx_recalculate','Run LibreOffice and verify formula caches on a new copy. Refuses missing results or errors.',{
     input:book,output:book
+  })
+  const deck=file('pptx')
+  tool('pptx_create','Create editable widescreen slides with a shared master and optional brand color.',{
+    output:deck,title:text,accent:z.string().regex(/^[0-9A-Fa-f]{6}$/).optional(),
+    slides:z.array(z.object({heading:text,body:text})).min(1).max(200)
+  })
+  tool('pptx_replace','Replace one unique text fragment in a slide run while retaining master and unrelated parts.',{
+    input:deck,output:deck,slide:z.number().int().positive(),target:text,replacement:text
+  })
+  tool('pptx_read','Inspect slide text, editable objects and off-slide bounds.',{input:deck})
+  tool('office_export','Render DOCX, XLSX or PPTX to PDF with installed LibreOffice.',{input:file('pptx|xlsx|docx'),output:file('pdf')})
+  tool('page_preview','Render a 1-based document page as a PNG for visual review.',{
+    input:file('pptx|xlsx|docx|pdf'),page:z.number().int().positive(),output:file('png')
   })
   return server
 }

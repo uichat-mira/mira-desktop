@@ -14,7 +14,7 @@ def main():
             with zipfile.ZipFile(file) as archive:
                 if sum(e.file_size for e in archive.infolist()) > 256 * 1024**2:
                     raise ValueError("Expanded file exceeds 256 MiB")
-    module = {"xlsx": "sheets", "docx": "word"}[name.split("_")[0]]
+    module = {"pptx":"slides","office":"slides","page":"slides","xlsx": "sheets", "docx": "word"}[name.split("_")[0]]
     result = getattr(__import__(module), name)(**data)
     print(json.dumps(result, allow_nan=False))
 

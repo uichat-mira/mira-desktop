@@ -9,7 +9,8 @@ const worker = fileURLToPath(new URL('../python/worker.py', import.meta.url))
 function invoke(python, job, signal) {
   return new Promise((resolve, reject) => {
     signal.throwIfAborted()
-    const proc = spawn(python, ['-I', '-B', worker], {
+    const deck = job.name === 'pptx_create'
+    const proc = spawn(deck ? process.execPath : python, deck ? [fileURLToPath(new URL('./deck.js',import.meta.url))] : ['-I', '-B', worker], {
       signal, killSignal: 'SIGKILL', windowsHide: true, cwd: job.temp,
       env: Object.fromEntries(['PATH','SystemRoot','TEMP','TMPDIR','LANG','HOME','WENSHU_SOFFICE']
         .filter(k => process.env[k]).map(k => [k,process.env[k]]))
@@ -59,13 +60,15 @@ export function workspace(root, python) {
       if (args.inputs) data.inputs = args.inputs.map(stage)
       if (args.image) data.image = stage(args.image)
       if (output) data.output = path.join(temp, 'result' + path.extname(output))
-      const result = await invoke(python, {name, data, temp}, signal)
+      let result = await invoke(python, {name, data, temp}, signal)
+      if (name==='pptx_create') result = await invoke(python,{name:'pptx_read',data:{input:data.output},temp},signal)
       signal.throwIfAborted()
       if (output) {
         if (resolve(args.output) !== output) throw Error('Directory changed')
         const info = fs.lstatSync(data.output)
         if (!info.isFile() || !info.size) throw Error('No valid artifact')
         // Same-volume hard link publishes exclusively, even on concurrent requests.
+        if(name==='page_preview') result.image = fs.readFileSync(data.output,'base64')
         fs.linkSync(data.output, output)
         result.artifact = {path: args.output, bytes: info.size}
       }
