@@ -1,7 +1,7 @@
 import { isDocumentSource } from "@ui-chat-mira/core/durable-events";
 import type { SearchResult, ReadResponse } from "@ui-chat-mira/atlas";
 import { isDeepStrictEqual } from "node:util";
-import type { McpTransport, JsonRpcMessage } from "@earendil-works/pi-mcp";
+import { inMemoryTransport } from "../mcp/in-memory.js";
 import { ATLAS_MCP_CONTRACT_VERSION, ATLAS_MCP_TOOLS, AtlasError, connectAtlasMcp } from "@ui-chat-mira/atlas";
 import { getSqlite } from "@/db/index.js";
 import { currentLocalChatSession } from "@/services/chujie-observation.service.js";
@@ -9,30 +9,6 @@ import { BuiltinMcp } from "../mcp/builtin.js";
 import type { McpReply } from "../mcp/client.js";
 import type { AtlasHost } from "./host.js";
 import type { AtlasModelSettings } from "./model-config.js";
-
-async function connect(host: AtlasHost): Promise<McpTransport> {
-  const endpoint = await connectAtlasMcp(host);
-  return {
-    start: () => endpoint.start(),
-    close: () => endpoint.close(),
-    send(message, options) {
-      options?.signal?.throwIfAborted();
-      return endpoint.send(message as Parameters<typeof endpoint.send>[0]);
-    },
-    onMessage(listener) {
-      endpoint.onmessage = message => listener(message as JsonRpcMessage);
-      return () => { endpoint.onmessage = undefined; };
-    },
-    onError(listener) {
-      endpoint.onerror = listener;
-      return () => { endpoint.onerror = undefined; };
-    },
-    onClose(listener) {
-      endpoint.onclose = listener;
-      return () => { endpoint.onclose = undefined; };
-    },
-  };
-}
 
 function payload(reply: McpReply) {
   const block = reply.content[0];
@@ -49,7 +25,7 @@ export function createAtlasBuiltin(host: AtlasHost, settings: AtlasModelSettings
     displayName: "知屿 Atlas · 本地知识库，列出集合、检索资料、按版本读取原文 / List collections, search local knowledge, read sources",
     available: () => settings.verified,
     session: () => currentLocalChatSession(),
-    connect: () => connect(host),
+    connect: async () => inMemoryTransport(await connectAtlasMcp(host)),
     async check(client, tools, signal) {
       if (tools.length !== ATLAS_MCP_TOOLS.length || !ATLAS_MCP_TOOLS.every(expected =>
         tools.some(tool => tool.name === expected.name && isDeepStrictEqual(tool.inputSchema, expected.inputSchema))))

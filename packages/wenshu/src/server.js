@@ -1,5 +1,6 @@
 import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js'
 import { z } from 'zod'
+export { runtimeDirectory, checkWenshu } from './runner.js'
 import { workspace } from './runner.js'
 
 const file = (extensions) =>
@@ -13,7 +14,10 @@ export function createWenshuServer({
   python = process.env.WENSHU_PYTHON || 'python3',
 }) {
   const server = new McpServer({ name: 'wenshu-mcp', version: '0.1.0' })
-  const run = workspace(root, python)
+  const run =
+    typeof root === 'function'
+      ? (name, args, signal) => workspace(root(), python)(name, args, signal)
+      : workspace(root, python)
   const closed = new AbortController()
   const close = server.server.onclose
   server.server.onclose = () => {
@@ -23,7 +27,15 @@ export function createWenshuServer({
   function tool(name, description, shape) {
     server.registerTool(
       name,
-      { description, inputSchema: z.strictObject(shape) },
+      {
+        description,
+        inputSchema: z.strictObject(shape),
+        annotations: {
+          readOnlyHint: !shape.output,
+          destructiveHint: false,
+          openWorldHint: false,
+        },
+      },
       async (args, extra) => {
         const signal = AbortSignal.any([
           extra.signal,

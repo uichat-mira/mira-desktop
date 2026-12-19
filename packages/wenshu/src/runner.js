@@ -1,9 +1,41 @@
 import fs from 'node:fs'
 import path from 'node:path'
-import { spawn } from 'node:child_process'
+import { spawn, execFile } from 'node:child_process'
 import { fileURLToPath } from 'node:url'
 
-const worker = fileURLToPath(new URL('../python/worker.py', import.meta.url))
+const bundled = typeof __WENSHU_BUNDLED__ !== 'undefined'
+export const runtimeDirectory = bundled
+  ? path.join(__dirname, 'wenshu')
+  : fileURLToPath(new URL('../', import.meta.url))
+const worker = path.join(runtimeDirectory, 'python', 'worker.py')
+const deckWorker = path.join(
+  runtimeDirectory,
+  bundled ? 'deck.cjs' : 'src/deck.js',
+)
+
+export function checkWenshu(python, signal) {
+  if (
+    ![
+      worker,
+      deckWorker,
+      path.join(runtimeDirectory, 'python/check.py'),
+      path.join(runtimeDirectory, 'requirements.txt'),
+    ].every((file) => fs.existsSync(file))
+  )
+    return Promise.resolve('resources')
+  return new Promise((resolve) => {
+    execFile(
+      python,
+      ['-I', '-B', path.join(runtimeDirectory, 'python/check.py')],
+      { signal, windowsHide: true, timeout: 10000 },
+      (error, stdout) => {
+        if (error)
+          return resolve(error.code === 'ENOENT' ? 'python' : 'dependencies')
+        resolve(stdout.trim() || undefined)
+      },
+    )
+  })
+}
 
 // Never expose a shell, executable selector or arbitrary source string through MCP.
 function invoke(python, job, signal) {
@@ -12,9 +44,7 @@ function invoke(python, job, signal) {
     const deck = job.name === 'pptx_create'
     const proc = spawn(
       deck ? process.execPath : python,
-      deck
-        ? [fileURLToPath(new URL('./deck.js', import.meta.url))]
-        : ['-I', '-B', worker],
+      deck ? [deckWorker] : ['-I', '-B', worker],
       {
         detached: process.platform !== 'win32',
         windowsHide: true,

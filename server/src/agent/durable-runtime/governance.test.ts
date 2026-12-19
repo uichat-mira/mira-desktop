@@ -1,3 +1,4 @@
+import { createWenshuBuiltin } from "@/wenshu/builtin";
 import { randomBytes } from "node:crypto";
 import { AtlasHost, atlasDatabasePath } from "@/atlas/host";
 import { AtlasModelSettings } from "@/atlas/model-config";
@@ -105,10 +106,16 @@ async function run(
   vision=false,
   prepare: Parameters<typeof runPreparedDurableMain>[3] = async () => ({toolExposure: view}),
   token?: string,
+  childResponses?: Parameters<ReturnType<typeof fauxProvider>["setResponses"]>[0],
 ) {
   const faux = fauxProvider({models:[{id:"faux-1",input:vision?["text","image"]:["text"]}]});
   const models = createModels(); models.setProvider(faux.provider);
   faux.setResponses(responses);
+  const child = fauxProvider({provider:"fixture-agentTask"});
+  if(childResponses) {
+    models.setProvider(child.provider);
+    child.setResponses(childResponses);
+  }
   const model = { provider: "faux", modelId: "faux-1" };
   const sourceModel: Model<"openai-completions"> = {
     ...faux.getModel(), api: "openai-completions", input: vision?["text","image"]:["text"],
@@ -123,8 +130,8 @@ async function run(
   const frames: DurablePublicFrame[] = [];
   try {
     const execute = () => runPreparedDurableMain(mutateInput?.(input) ?? input,
-      { storageRoot: path.join(root, "durable"), maxTurns: 8, onPublicEvent: frame => frames.push(frame) },
-      { models, model, sourceModel }, prepare);
+      { storageRoot: path.join(root, "durable"), maxTurns: 8, child:!!childResponses, onPublicEvent: frame => frames.push(frame) },
+      { models, model, sourceModel, ...(childResponses ? {childModel:{provider:"fixture-agentTask",modelId:child.getModel().id}} : {}) }, prepare);
     const result = token ? await withLocalChujieAuthority({ token, userId: 1, threadId: thread.id }, execute) : await execute();
     return { result, owner, faux, frames };
   } finally { finishAgentRunControl(owner.id, lease.leaseId); }
@@ -556,3 +563,54 @@ test("local Pi discovers Atlas, retrieves once, follows the source and emits onl
     vi.unstubAllEnvs();
   }
 }, 20000);
+
+// Requires the document runtime and LibreOffice, never a real provider.
+test.runIf(process.env.WENSHU_PYTHON && process.env.WENSHU_SOFFICE)("local Pi discovers WenShu and delivers four documents under the active workspace", async () => {
+  vi.stubEnv("JWT_SECRET", randomBytes(32).toString("hex"));
+  const user = getSqlite().prepare("SELECT id,username,role FROM users WHERE id=1").get() as {id:number;username:string;role:"admin"};
+  const token = createLocalLoginAccessToken(user);
+  const profile = verifyLocalBrowserProfileToken(token)!;
+  const service = createWenshuBuiltin(root);
+  const tasks = [
+    ["docx_create",{output:"report.docx",title:"Northwind",sections:[{heading:"Sales",body:"120"}]}],
+    ["xlsx_create",{output:"sales.xlsx",sheets:{Sales:[[120,80,"=A1-B1"]]}}],
+    ["pptx_create",{output:"intro.pptx",title:"Northwind",slides:[{heading:"Sales",body:"120"}]}],
+    ["pdf_create",{output:"summary.pdf",title:"Northwind",paragraphs:["Sales 120"]}],
+  ] as const;
+  const invoke = (name:string,args:Record<string,unknown>) => run(exposure([],[]),[
+    turn(call("discover","tool_search",{query:name})),
+    turn(call("create",externalMcpModelName("mcp:builtin~wenshu:tool:"+name),args)),
+    fauxAssistantMessage("[" + args.output + "](#mira-workspace/" + args.output + ")"),
+  ], undefined, false, prepareDurableContext, token);
+  try {
+    await service.start();
+    expect(service.view(profile)).toEqual({state:"ready",agentEnabled:false});
+    expect((await service.update(profile,true)).state).toBe("ready");
+    const denied = await invoke("docx_create",tasks[0][1]);
+    expect(toolResults(denied.result)[1]).toMatchObject({isError:true,details:{status:"blocked"}});
+    expect(fs.existsSync(path.join(root,"report.docx"))).toBe(false);
+    agentExecutionSettingsRepository.setApproval(1,"high");
+    for(const [name,args] of tasks) {
+      const {result}=await invoke(name,args);
+      const records=toolResults(result);
+      expect(records[1], JSON.stringify(records).slice(-1200)).toMatchObject({isError:false});
+      expect(fs.statSync(path.join(root,args.output)).size).toBeGreaterThan(100);
+      expect(JSON.stringify(records[1])).toContain(args.output);
+      expect(result.answer).toContain("#mira-workspace/"+args.output);
+    }
+    const delegated = await run(exposure([],[]),[
+      turn(call("parent","delegate_task",{goal:"Write child.pdf",acceptanceCriteria:["Report file"]})),
+      fauxAssistantMessage("[child.pdf](#mira-workspace/child.pdf)"),
+    ],undefined,false,prepareDurableContext,token,[
+      turn(call("search","tool_search",{query:"pdf_create"})),
+      turn(call("write",externalMcpModelName("mcp:builtin~wenshu:tool:pdf_create"),{...tasks[3][1],output:"child.pdf"})),
+      fauxAssistantMessage("Saved child.pdf"),
+    ]);
+    expect(toolResults(delegated.result)[0].details).toMatchObject({status:"returned"});
+    expect(fs.readFileSync(path.join(root,"child.pdf")).subarray(0,4).toString()).toBe("%PDF");
+    const collision=await invoke("docx_create",tasks[0][1]);
+    expect(toolResults(collision.result)[1].isError).toBe(true);
+    expect(service.view(profile).state).toBe("ready");
+    await service.update(profile,false);
+  } finally { await service.stop(); }
+}, 60000);

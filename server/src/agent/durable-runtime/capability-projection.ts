@@ -9,7 +9,6 @@ import { resolveCoreCapabilityToolIds } from "@/harness/core-capability-scope";
 import type { ToolDefinition } from "@/tools/core/definitions";
 import { listToolDefinitions } from "@/harness/registry";
 import { resolveToolRuntimeReadiness } from "@/harness/runtime-readiness";
-import { reconcileWenshuOfficeHarnessCapabilities } from "@/harness/wenshu-office-capability";
 import { resolveAgentEligibleExternalMcpCapabilities } from "@/mcp/external";
 import type { DurableHostContext } from "./host-context";
 import { resolveRequestedToolGroupHints } from "../requested-tool-groups";
@@ -53,7 +52,6 @@ export function projectDurableExposure(eligibleIds: readonly string[], initially
 /** The native admission path uses the same Harness exposure policy as the
  * legacy resolver, without asking that resolver to rank or promote schemas. */
 export async function prepareDurableContext(state: DurableHostContext): Promise<Partial<DurableHostContext>> {
-  reconcileWenshuOfficeHarnessCapabilities();
   const exposure = resolveHarnessToolExposure({
     source: "agent_intent",
     nativeAgent: true,

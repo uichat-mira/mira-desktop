@@ -60,6 +60,9 @@ vi.mock("@/shared/ui/Message", () => ({
 }));
 
 
+const ws = vi.hoisted(() => ({ getWenshuAgent: vi.fn(), setWenshuAgent: vi.fn(), checkWenshuAgent: vi.fn(), installWenshu:vi.fn() }));
+vi.mock("@/shared/api/wenshu", () => ws);
+
 const atlas = vi.hoisted(() => ({ getAtlasAgent: vi.fn(), setAtlasAgent: vi.fn(), checkAtlasAgent: vi.fn() }));
 vi.mock("@/shared/api/atlas", () => atlas);
 
@@ -107,8 +110,23 @@ describe("Connectors", () => {
       hasBearerToken: true,
     });
 
+    ws.getWenshuAgent.mockResolvedValue({state:"python",agentEnabled:false});
     atlas.getAtlasAgent.mockResolvedValue({ state: "ready", agentEnabled: false });
     getExternalMcpServersMock.mockResolvedValue([]);
+  });
+
+  it("repairs WenShu independently from granting access", async () => {
+    const user = userEvent.setup();
+    ws.installWenshu.mockResolvedValue({state:"ready",agentEnabled:false});
+    ws.setWenshuAgent.mockResolvedValue({state:"ready",agentEnabled:true});
+    renderPage();
+    await user.click(await screen.findByText("app.connectors.wenshu"));
+    await user.click(await screen.findByText("app.connectors.wenshuInstall"));
+    expect(ws.installWenshu).toHaveBeenCalledOnce();
+    expect(screen.getByRole("checkbox")).not.toBeChecked();
+    await user.click(screen.getByRole("checkbox"));
+    expect(ws.setWenshuAgent).toHaveBeenCalledWith(true);
+    expect(atlas.setAtlasAgent).not.toHaveBeenCalled();
   });
 
   it("shows real Atlas status independently from external loading and grant", async () => {

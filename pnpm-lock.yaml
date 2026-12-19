@@ -317,6 +317,9 @@ importers:
       '@fastify/websocket':
         specifier: ^8.3.1
         version: 8.3.1
+      '@modelcontextprotocol/sdk':
+        specifier: 1.29.0
+        version: 1.29.0(@cfworker/json-schema@4.1.1)(zod@3.25.76)
       '@mozilla/readability':
         specifier: ^0.6.0
         version: 0.6.0
@@ -326,6 +329,9 @@ importers:
       '@ui-chat-mira/core':
         specifier: workspace:^
         version: link:../packages/core
+      '@ui-chat-mira/wenshu':
+        specifier: workspace:^
+        version: link:../packages/wenshu
       '@wecom/aibot-node-sdk':
         specifier: ^1.0.7
         version: 1.0.7
@@ -9034,7 +9040,6 @@ snapshots:
       '@cfworker/json-schema': 4.1.1
     transitivePeerDependencies:
       - supports-color
-    optional: true
 
   '@modelcontextprotocol/sdk@1.29.0(@cfworker/json-schema@4.1.1)(zod@4.4.3)':
     dependencies:
@@ -15075,7 +15080,6 @@ snapshots:
   zod-to-json-schema@3.25.2(zod@3.25.76):
     dependencies:
       zod: 3.25.76
-    optional: true
 
   zod-to-json-schema@3.25.2(zod@4.4.3):
     dependencies:

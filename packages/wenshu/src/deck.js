@@ -47,5 +47,4 @@ for (const { heading, body } of data.slides) {
     color: 'DFEBF7',
   })
 }
-await deck.writeFile({ fileName: data.output })
-console.log('{}')
+deck.writeFile({ fileName: data.output }).then(() => console.log('{}'))

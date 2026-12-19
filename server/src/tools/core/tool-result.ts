@@ -120,11 +120,11 @@ const projectReadEvidence = (toolId: string, result: Record<string, unknown>, is
       typeof result.sizeBytes === "number" ? result.sizeBytes : undefined;
     const maxBytes =
       typeof result.maxBytes === "number" ? result.maxBytes : undefined;
-    const suggestedSkill =
-      typeof result.suggestedSkill === "string" ? result.suggestedSkill : undefined;
+    const suggestedConnector =
+      typeof result.suggestedConnector === "string" ? result.suggestedConnector : undefined;
     const gap =
       reason === "office_owned"
-        ? `Office-native file ${path} is owned by the ${suggestedSkill ?? fileType ?? "Office"} Skill domain.`
+        ? `Office-native file ${path} requires the authorized WenShu MCP connector.`
         : reason === "file_too_large"
           ? `Image file ${path} exceeds the canonical read image transport limit.`
           : reason === "unknown_encoding"
@@ -144,7 +144,7 @@ const projectReadEvidence = (toolId: string, result: Record<string, unknown>, is
         ...(mimeType ? [`mimeType=${mimeType}`] : []),
         ...(sizeBytes === undefined ? [] : [`sizeBytes=${sizeBytes}`]),
         ...(maxBytes === undefined ? [] : [`maxBytes=${maxBytes}`]),
-        ...(suggestedSkill ? [`suggestedSkill=${suggestedSkill}`] : []),
+        ...(suggestedConnector ? [`suggestedConnector=${suggestedConnector}`] : []),
       ],
       gaps: [gap],
       status: "partial",
@@ -158,7 +158,7 @@ const projectReadEvidence = (toolId: string, result: Record<string, unknown>, is
           ...(mimeType ? { mimeType } : {}),
           ...(sizeBytes === undefined ? {} : { sizeBytes }),
           ...(maxBytes === undefined ? {} : { maxBytes }),
-          ...(suggestedSkill ? { suggestedSkill } : {}),
+          ...(suggestedConnector ? { suggestedConnector } : {}),
         },
         truncated: false,
         redacted: false,

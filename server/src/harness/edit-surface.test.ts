@@ -21,7 +21,7 @@ describe("public edit tool surface", () => {
     clearHarnessRegistry();
   });
 
-  it("registers both edit facades and native Office tools while default Agent exposure keeps only primitives", () => {
+  it("registers edit primitives without the retired Office tools", () => {
     initializeHarnessRuntime();
 
     const registeredEditToolIds = listToolDefinitions()
@@ -33,10 +33,6 @@ describe("public edit tool surface", () => {
       "delete",
       "edit",
       "move",
-      "office_document",
-      "office_pdf",
-      "office_presentation",
-      "office_spreadsheet",
       "write",
     ]);
 

@@ -97,7 +97,7 @@ describe("workspace resource", () => {
     });
   });
 
-  it("routes Office files to their Skill-owned runtimes", async () => {
+  it("suggests the document connector for Office files", async () => {
     for (const extension of ["docx", "pptx", "xlsx"]) {
       const fileName = `sample.${extension}`;
       fs.writeFileSync(path.join(tempRoot, fileName), "office fixture");
@@ -112,7 +112,7 @@ describe("workspace resource", () => {
         path: fileName,
         reason: "office_owned",
         fileType: extension,
-        suggestedSkill: extension,
+        suggestedConnector: "builtin~wenshu",
       });
     }
   });

@@ -14,8 +14,20 @@ def parse(blob):
     return tree
 
 
+def office_program():
+    configured = os.environ.get("WENSHU_SOFFICE") or shutil.which("soffice")
+    if configured:
+        return configured
+    paths = [
+        Path("/Applications/LibreOffice.app/Contents/MacOS/soffice"),
+        Path(os.environ.get("ProgramFiles", "C:/Program Files"))
+        / "LibreOffice/program/soffice.com",
+    ]
+    return next((str(p) for p in paths if p.is_file() and p.is_absolute()), None)
+
+
 def convert(source, fmt):
-    exe = os.environ.get("WENSHU_SOFFICE") or shutil.which("soffice")
+    exe = office_program()
     if not exe:
         raise RuntimeError("LibreOffice required: set WENSHU_SOFFICE")
     with ZipFile(source) as package:
