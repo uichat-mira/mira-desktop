@@ -1,0 +1,26 @@
+import json
+import sys
+import zipfile
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+
+
+def main():
+    job = json.load(sys.stdin)
+    name, data = job["name"], job["data"]
+    for file in [data.get("input"), *data.get("inputs", [])]:
+        if file and zipfile.is_zipfile(file):
+            with zipfile.ZipFile(file) as archive:
+                if sum(e.file_size for e in archive.infolist()) > 256 * 1024**2:
+                    raise ValueError("Expanded file exceeds 256 MiB")
+    module = {"docx": "word"}[name.split("_")[0]]
+    result = getattr(__import__(module), name)(**data)
+    print(json.dumps(result, allow_nan=False))
+
+
+if __name__ == "__main__":
+    try:
+        main()
+    except Exception as exc:
+        sys.exit(f"{type(exc).__name__}: {exc}")

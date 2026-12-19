@@ -1,0 +1,75 @@
+import fs from 'node:fs'
+import path from 'node:path'
+import { spawn } from 'node:child_process'
+import { fileURLToPath } from 'node:url'
+
+const worker = fileURLToPath(new URL('../python/worker.py', import.meta.url))
+
+// Never expose a shell, executable selector or arbitrary source string through MCP.
+function invoke(python, job, signal) {
+  return new Promise((resolve, reject) => {
+    signal.throwIfAborted()
+    const proc = spawn(python, ['-I', '-B', worker], {
+      signal, killSignal: 'SIGKILL', windowsHide: true, cwd: job.temp,
+      env: Object.fromEntries(['PATH','SystemRoot','TEMP','TMPDIR','LANG','HOME','WENSHU_SOFFICE']
+        .filter(k => process.env[k]).map(k => [k,process.env[k]]))
+    })
+    let result = '', error = '', failure
+    proc.on('error', e => { failure = e })
+    proc.stdin.on('error', e => { failure ??= e })
+    proc.stdout.setEncoding('utf8').on('data', chunk => {
+      result += chunk
+      if (result.length > 8000000) { failure = Error('Output too large'); proc.kill('SIGKILL') }
+    })
+    proc.stderr.setEncoding('utf8').on('data', chunk => { error = (error + chunk).slice(-1500) })
+    proc.on('close', code => {
+      if (failure || code !== 0) return reject(failure || Error(error || 'Worker failed: ' + code))
+      try { resolve(JSON.parse(result)) } catch (e) { reject(e) }
+    })
+    proc.stdin.end(JSON.stringify(job))
+  })
+}
+
+export function workspace(root, python) {
+  if (!path.isAbsolute(root) || !fs.statSync(root).isDirectory()) throw Error('Absolute workspace required')
+  root = fs.realpathSync(root)
+  function resolve(name) {
+    const parts = name.split(/[\\/]/)
+    if (parts.some(x => !x || x === '.' || x === '..' || /[:\x00-\x1f]/.test(x))) throw Error('Invalid workspace path')
+    const file = path.join(root, ...parts)
+    if (fs.realpathSync(path.dirname(file)) !== path.dirname(file)) throw Error('Linked directory refused')
+    return file
+  }
+  return async (name, args, signal) => {
+    const output = args.output && resolve(args.output)
+    if (output && fs.existsSync(output)) throw Error('Output exists; choose a new path')
+    const temp = fs.mkdtempSync(path.join(root, '.wenshu-'))
+    try {
+      let index = 0, size = 0
+      function stage(value) {
+        const file = resolve(value)
+        const info = fs.lstatSync(file)
+        if (!info.isFile() || info.nlink !== 1 || (size += info.size) > 128*1024*1024) throw Error('Invalid or oversized input')
+        const staged = path.join(temp, String(++index) + path.extname(value).toLowerCase())
+        fs.copyFileSync(file, staged, fs.constants.COPYFILE_EXCL)
+        return staged
+      }
+      const data = {...args}
+      if (args.input) data.input = stage(args.input)
+      if (args.inputs) data.inputs = args.inputs.map(stage)
+      if (args.image) data.image = stage(args.image)
+      if (output) data.output = path.join(temp, 'result' + path.extname(output))
+      const result = await invoke(python, {name, data, temp}, signal)
+      signal.throwIfAborted()
+      if (output) {
+        if (resolve(args.output) !== output) throw Error('Directory changed')
+        const info = fs.lstatSync(data.output)
+        if (!info.isFile() || !info.size) throw Error('No valid artifact')
+        // Same-volume hard link publishes exclusively, even on concurrent requests.
+        fs.linkSync(data.output, output)
+        result.artifact = {path: args.output, bytes: info.size}
+      }
+      return result
+    } finally { fs.rmSync(temp, {recursive:true,force:true}) }
+  }
+}
