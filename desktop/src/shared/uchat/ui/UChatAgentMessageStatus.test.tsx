@@ -30,7 +30,7 @@ test("UChatAgentMessageStatus approves a waiting Agent run", async () => {
       message={agentMessage({
         status: "waiting_approval",
         runId: "run-1",
-        pendingApproval: { reason: "Allow file write" },
+        pendingApproval: { id: "approval-1", reason: "Allow file write" },
       })}
       hideFailedStatus={false}
       controller={{
@@ -44,7 +44,7 @@ test("UChatAgentMessageStatus approves a waiting Agent run", async () => {
   assert.ok(screen.getByText("Allow file write"));
   fireEvent.click(screen.getByRole("button", { name: "Approve" }));
   await waitFor(() => {
-    assert.deepEqual(onApprove.mock.calls[0], ["run-1"]);
+    assert.deepEqual(onApprove.mock.calls[0], ["run-1", "approval-1"]);
   });
 });
 

@@ -1,4 +1,4 @@
-import { collectTaskModelText } from "@/services/task-model.service.js";
+import { utilityModel } from "@/language-models/utility-model.js";
 import type {
   SkillConversationFlowRuntime,
   SkillDirective,
@@ -509,13 +509,14 @@ const recentConversation = (messages: SkillFlowRuntimeInput["messages"]) =>
     }));
 
 const analyzeTurn = async (input: {
+  userId:number;
   state: FertilityAssessmentState;
   query: string;
   round: number;
   messages: SkillFlowRuntimeInput["messages"];
 }) => {
   const parsed = parseJsonObject(
-    await collectTaskModelText(
+    await utilityModel.generateText(input.userId,
       [
         { role: "system", content: analysisSystemPrompt, parts: [] },
         {
@@ -546,7 +547,6 @@ const analyzeTurn = async (input: {
       {
         maxTokens: 1800,
         temperature: 0,
-        purpose: "fertility-assessment-update-case-record",
       },
     ),
   );
@@ -723,7 +723,7 @@ export const fertilityAssessmentRuntime: SkillConversationFlowRuntime = {
     let analysis: Awaited<ReturnType<typeof analyzeTurn>>;
     try {
       analysis = await analyzeTurn({
-        state: currentState,
+        userId:input.userId,        state: currentState,
         query: input.query,
         round: nextRound,
         messages: input.messages,

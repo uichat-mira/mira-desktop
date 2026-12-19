@@ -1,3 +1,5 @@
+import { WENSHU_OFFICE_PACK_VERSION } from "@/microapps/office-suite/runtime-pack-paths.js";
+
 export type BuiltInSkillPackageId =
   | "docx"
   | "pdf"
@@ -147,17 +149,32 @@ const BUILT_IN_SKILL_PACKAGES: BuiltInSkillPackageDefinition[] = [
     description:
       "电子表格高级处理工具，支持公式驱动模型、格式、图表、校验，以及三表模型、DCF 和可比公司分析等财务建模方法。",
     featured: true,
-    runtimePack: { id: "wenshu-office", version: "1.0.0", required: true },
+    runtimePack: { id: "wenshu-office", version: WENSHU_OFFICE_PACK_VERSION, required: true },
     runtimeCapabilities: ["office_spreadsheet"],
     packageFiles: [
       "SKILL.md",
       "reference/3_statement_model.md",
       "reference/DCF_SKILL.md",
       "reference/COMPS_SKILL.md",
-      "runtime/xlsx_runtime.py",
-      "runtime/xlsx_finalize.py",
-      "runtime/xlsx_tools.py",
-      "LICENSE.txt",
+      "references/create.md",
+      "references/edit.md",
+      "references/format.md",
+      "references/fix.md",
+      "references/validate.md",
+      "references/read-analyze.md",
+      "runtime/xml_package_runtime.py",
+      "scripts/xlsx_pack.py",
+      "scripts/formula_check.py",
+      "scripts/libreoffice_recalc.py",
+      "templates/minimal_xlsx/[Content_Types].xml",
+      "templates/minimal_xlsx/_rels/.rels",
+      "templates/minimal_xlsx/xl/workbook.xml",
+      "templates/minimal_xlsx/xl/_rels/workbook.xml.rels",
+      "templates/minimal_xlsx/xl/styles.xml",
+      "templates/minimal_xlsx/xl/sharedStrings.xml",
+      "templates/minimal_xlsx/xl/worksheets/sheet1.xml",
+      "LICENSE.minimax-xlsx",
+      "MINIMAX_XLSX_NOTICE.md",
     ],
     contextIntegration: progressiveContextIntegration(),
     statefulRuntime: deferredStatefulRuntime(),
@@ -171,7 +188,7 @@ const BUILT_IN_SKILL_PACKAGES: BuiltInSkillPackageDefinition[] = [
     description:
       "专业 PDF 创建与处理：结构化报告、目录、图表、公式、引用，以及提取、表单、合并拆分、旋转裁切和元数据操作。",
     featured: true,
-    runtimePack: { id: "wenshu-office", version: "1.0.0", required: true },
+    runtimePack: { id: "wenshu-office", version: WENSHU_OFFICE_PACK_VERSION, required: true },
     runtimeCapabilities: ["office_pdf"],
     packageFiles: [
       "SKILL.md",
@@ -190,11 +207,15 @@ const BUILT_IN_SKILL_PACKAGES: BuiltInSkillPackageDefinition[] = [
     description:
       "结构化生成可编辑 PowerPoint，支持主题、文本、形状、图片、表格和图表，并在生成前执行布局校验。",
     featured: true,
-    runtimePack: { id: "wenshu-office", version: "1.0.0", required: true },
+    runtimePack: { id: "wenshu-office", version: WENSHU_OFFICE_PACK_VERSION, required: true },
     runtimeCapabilities: ["office_presentation"],
     packageFiles: [
       "SKILL.md",
       "reference/pptx-swarm.md",
+      "references/minimal-deck.json",
+      "references/pptd-project-contract.md",
+      "references/element-cookbook.md",
+      "references/validation-and-repair.md",
       "runtime/pptx_runtime.py",
     ],
     contextIntegration: progressiveContextIntegration(),

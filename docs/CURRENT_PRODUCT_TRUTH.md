@@ -66,6 +66,13 @@ UIChat Mira 是一个 **本地优先、桌面优先、多 Provider 的个人 AI 
 - 主项目提供统一开发、构建、校验和发布脚本；
 - 桌面端是当前主要产品形态。
 
+### Workbench 与原生 Browser（局部事实核对：2026-12-05）
+
+- Workbench 已有 Thread 关联的 Surface/Tab、Main-owned Electron WebContentsView Browser Host 和 Browser Chrome（P3）；Browser Preview 不提供原生网页替身。
+- P4.1 按本地账号实例隔离并持久保存 Browser Profile 的 Cookie/站点数据；P4.2 保存 Tab 的 URL/标题与布局 checkpoint；P4.3 提供导航/Native Carrier 失败恢复。网站登录期限不保证，恢复 Tab 不等于恢复 DOM、表单、JS heap 或 Agent 任务。
+- **未交付**：Agent 对内置 Browser Target 的 Observe/Interact、人类与 AI 的控制权交接。现有 Chrome 触界/managed/attached browser tools 是独立的既有路径，不代表内置触界已实现。
+- 新的「触界浏览器」方向：供 Mira 工作、人类可介入的第一方网页环境；这属于 P5 规划而不是本节已经成立的产品能力。方向与接力见 [[architecture/chujie-browser-p5-direction]]，工程实现真相见 [[architecture/README]]。
+
 ### Chat 与 Provider
 
 完整事实见 [[PROVIDER_CURRENT_TRUTH]]。
@@ -75,7 +82,6 @@ UIChat Mira 是一个 **本地优先、桌面优先、多 Provider 的个人 AI 
 - 支持多个内置 Provider Template 与多个自定义 OpenAI-compatible Connection；
 - Provider Template、Provider Connection、模型目录缓存和模型角色绑定是独立对象；
 - 模型设置总览当前显示 `llm / task / agentTask / evaluation / embedding / rerank` 六个角色；
-- `imageGeneration / voice` 存在于全局角色 schema，但对应 Studio 仍有独立 Provider 配置；
 - 模型目录同步支持 Ollama、OpenAI-compatible、Cloudflare 与 Ark Plan 路径；
 - Chat 根据角色绑定解析具体 Connection、模型、参数与 adapter；
 - AgentTask 未显式绑定时，当前兼容路径回退到 Task；
@@ -196,11 +202,11 @@ UIChat Mira 是一个 **本地优先、桌面优先、多 Provider 的个人 AI 
 当前已经成立：
 
 - Harness 是 registry、公共面、暴露、边界、审批、执行、结果和审计控制平面；
-- 公共 Read 面是 `read_discover / grep / read_open / codebase_explore`；
+- 公共 Read 面是 `read / list / glob / grep`；
 - 公共 Edit 面是 canonical `write / edit / delete / move`，四者统一经过 File Mutation Runtime；旧本地 mutation wrapper/runtime 已退出可执行 registry；
-- Search 区分公共互联网 `web_search` 与本地 News Hub `news_search`；
+- Search 使用公共互联网 `web_search`；本地观澜已退役；
 - `terminal` 是完整 host shell / PTY runtime，不是强隔离 sandbox；
-- Managed Browser、Attached Browser、Mail、GitHub、问策和 External MCP 可以按真实 availability 进入工具面；
+- Managed Browser、Attached Browser、GitHub 和 External MCP 可以按真实 availability 进入工具面；
 - Harness authority+readiness envelope 在 <=20 时全部作为 compact metadata catalog discoverable（无需 Tool Search），Planner 只对 Progressive Resolution 选中的 capability 的 Tool 披露 full schema，并受默认 8 步 disclosure budget 约束；<=20 与 >20 都运行 exact/structural/lexical 的确定性 selection，只有 genuine ambiguity 才复用一次 bounded cheap semantic Resolver，候选列表只保留给 trace/metadata，metadata-only Tool 不作为 callable Planner Tool；
 - Mira 以 MCP Host 为主，external MCP 必须 connected、discovered、显式 Agent Access、approval 后执行；
 - `delegate_task` 属于 Agent Runtime，不是普通 Harness Tool；
@@ -208,11 +214,7 @@ UIChat Mira 是一个 **本地优先、桌面优先、多 Provider 的个人 AI 
 
 当前已知 Tool 偏差：settled exact-invocation 审批口径包含 `toolCallId`，但 core matcher 当前只使用 `toolId + inputHash`；该问题本轮只记录，未修改 Runtime。
 
-MCP 市场目录以 SQLite 为读取真相，官方 Registry 只作为 backend 同步源。空目录只取得首个 100 条页面，本地市场目录硬上限也是 100 条，不继续遍历官方游标。之后按 6 小时间隔增量更新；增量请求使用带 5 分钟重叠的 `updated_since` 并处理 deleted 条目。列表、搜索、分类、transport 与可安装性筛选优先查询本地目录，本地搜索未命中时可按需向 Registry 补充结果。
-
-市场目录不保存 Registry 原始条目 JSON，只保存展示、搜索和安装需要的规范化字段。超出 100 条时优先清理 deleted、不可安装和长期未更新的市场记录；该清理不影响独立保存的已安装 MCP。市场同步失败不会清空最后一次成功数据；同一 backend 进程只运行一个同步任务。自动同步失败后按 1、2、4 分钟逐步退避，最长等待 6 小时；失败状态下普通列表读取不立即重试，手动刷新和应用重启仍可重新尝试。扩展 → 连接器的外部视图会显示同步中、失败和最后成功更新时间，刷新按钮请求后台更新，不直接等待 Registry 返回列表。
-
-连接器前端统一入口为 `/extensions/connectors`，默认“已接入”；通过 `?view=installed|internal|external|custom` 保存四个互斥视图。“已接入”只展示后端真实安装记录，包括已停用、失败、手动添加和市场来源的服务；“内部”展示七个已有功能入口；“外部”只展示尚未接入的市场条目，并以安装记录 ID 去重；“自定义”提供本地/云端 JSON 配置和当前页面会话内的草稿卡片。页面使用技能页同款轻量工具栏和双列卡片，窄窗口为单列。自定义草稿可以编辑和移除，不写浏览器存储、后端或 MCP runtime。内置卡片只导航，不代表统一连接状态；已接入卡片分别展示连接状态与 Agent 使用权限。整卡点击进入功能页面、管理抽屉或市场详情，配置、连接、Discover、授权和删除在管理抽屉中完成。统一搜索回车提交，关键词跨视图保留；市场分类与接入方式筛选只在外部生效。市场接入成功后切换到“已接入”并打开管理。首次读取安装记录失败时显示错误和重试，暂不展示外部市场条目为可接入。旧 `?tab=marketplace` 和 `/settings/mcp` 定位外部；旧 `/extensions/mcp` 跳转已接入，`view=builtin` 和 `view=all` 分别兼容到内部和已接入。设置导航不再重复展示市场入口。
+连接器入口为 `/extensions/connectors`。内置连接器展示知屿的自检状态与本机当前账号授权。我的连接器读取后端保存的 stdio 与 Streamable HTTP 服务，包括此前从市场添加的记录。配置保存、连接、能力发现、智能体授权分别判断。新导入服务默认未授权。未迁移的微应用沿用原入口。桌面端不再同步第三方市场。Mira ID 云连接器仅有协议草案，见 [连接器契约](architecture/external-mcp-marketplace.md)。
 
 ### Skill
 
@@ -254,14 +256,13 @@ MicroApps Hub
 当前已经成立：
 
 - 设置页 MicroApps Hub 是宽产品入口，包含 Studio、领域 Runtime、Skill、Tool / MCP 集成和外部连接；
-- strict `MicroAppDefinition` registry 当前有七种 definition；
+- strict `MicroAppDefinition` registry 当前有五种 definition；
 - 只有 `knowledge_query` 完成统一 external AccessPoint invoke，并且只支持 `wecom.smart_robot`；
-- Image Generation、Computer Use、TTS、News Hub、CodeGraph 与智识进化库都有各自 Studio / service，但统一 MicroApp invoke 仍为 Studio-only 或未实现；
-- Mail Center、文枢、GitHub 和问策在产品中心有真实能力，但不属于当前七种 strict definition；
-- Image Generation 已有任务、实时进度、Artifact、Provider / ComfyUI；
+- 图像生成由能力页配置，仅通过智能体工具 `generate_image` 执行。
+- 智识进化库保留独立工作台，未开放外部调用；
+- 文枢和 GitHub 在产品中心有真实能力，但不属于当前五种 strict definition；
 - Computer Use 已有 managed browser、持久任务与 Evidence、模型执行器、审批和 Browser tools；
-- TTS 已有 Windows、Piper、GPT-SoVITS 与 API Provider；
-- News Hub 与 Mail Center 分别通过 `news_search` 与 `mail_query` 进入 Agent 工具面；
+- 桌面朗读由「设置 → 语音」独立管理，macOS 和 Windows 支持系统语音及 OpenAI 兼容服务，Windows 另有 Piper；
 - 文枢通过 Skill-owned execution 与 private Runtime 工作；
 - GitHub 通过连接入口和四领域 Harness tools 工作；
 - Notion、智识进化库等能力仍需按部分实现或实验状态单独说明。
@@ -300,7 +301,6 @@ MicroApps Hub
 - “已经完成通用长期记忆系统”；
 - “已经完成强隔离 Sandbox”；
 - “Terminal 只能在 workspace 内执行”；
-- “CodeGraph 仍只是文档计划”；
 - “external MCP 安装后自动获得 Agent Access”；
 - “手机端、服务器端和网页端已经是正式交付形态”；
 - “文档里写过的计划就是产品承诺”。

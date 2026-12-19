@@ -14,7 +14,7 @@ Status: implementation contract for DSK-010, scoped to [#429](https://github.com
 Packaged Electron spawns the bundled Backend with Node's dedicated inherited IPC channel (`stdio: ["ignore", "pipe", "pipe", "ipc"]`) and attaches the native handler **only to that exact ChildProcess instance**. Messages use Node's `process.send` and ChildProcess `message` listeners. No TCP, localhost HTTP, named pipe listener, filesystem mailbox, bearer environment variable or renderer forwarding is added.
 
 Development now uses the same ownership model through the standard
-`pnpm dev:electron:win` / `pnpm dev:electron:mac` entrypoints (see DSK-016 below).
+`pnpm dev` entrypoint (see DSK-016 below).
 `electron/dev-launcher.cjs` starts only Vite; Electron Main spawns the source
 Backend with this same inherited IPC channel and attaches the native handler to
 that exact ChildProcess. A Backend launched any other way has no
@@ -123,8 +123,7 @@ history, not current release guidance.
   as the product default or silently route to the Legacy production hostname.
   Release wiring of an official Cloud-only endpoint and genuine Desktop
   sign-in/restart/Host revoke T3 remain separate acceptance evidence.
-- The standard development entrypoints (`pnpm dev:electron:win` /
-  `pnpm dev:electron:mac`) keep the Vite renderer in HMR mode and skip the
+- The standard development entrypoint (`pnpm dev`) keeps the Vite renderer in HMR mode and skip the
   independent Backend launcher. Electron Main starts the source Backend
   directly with the workspace Node executable and `tsx`, attaches the same
   private ticket and Host Grant IPC bridges, and marks only that exact child
@@ -134,9 +133,8 @@ history, not current release guidance.
   source changes are applied by an Electron Main restart loop that preserves
   the private IPC relationship; `tsx watch` is not used because its
   intermediate supervisor cannot receive Electron's child IPC channel.
-- `dev:electron:win:cloud-pilot` / `dev:electron:mac:cloud-pilot` remain only
-  as compatibility aliases for the standard commands. No development flow
-  requires `UI_CHAT_CLOUD_PILOT`.
+- Use the standard development commands for Cloud-capable Desktop Host. No
+  development flow requires `UI_CHAT_CLOUD_PILOT` or a separate launch alias.
 - Both development and packaged runtimes resolve the same application-owned
   official Cloud endpoint with no local `.env` requirement. An operator-only
   `UI_CHAT_CLOUD_RELAY_URL` may override it for controlled testing; it never
@@ -196,7 +194,7 @@ change the DSK-005 / DSK-007 / DSK-010 credential or transport contracts.
 - Direct Electron launches or harnesses that manage their own Backend still
   work but have no owned IPC channel; Cloud Host stays unavailable there with
   the existing explicit bridge failure. Only the standard
-  `pnpm dev:electron:win` / `pnpm dev:electron:mac` entrypoints provide
+  `pnpm dev` entrypoint provide
   Cloud-capable development.
 
 ## DSK-017 — Legacy paired/self-hosted Relay retired (2026-11-24)

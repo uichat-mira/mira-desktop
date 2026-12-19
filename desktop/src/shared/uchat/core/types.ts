@@ -7,6 +7,7 @@ export type ChatRole = "system" | "user" | "assistant";
 export type ChatMessagePart =
   | {
       type: "text";
+      id?: string;
       text: string;
     }
   | {
@@ -29,8 +30,7 @@ export type ChatMessagePart =
       value: unknown;
     };
 
-// Run status represents the single assistant generation lifecycle in the
-// runtime. activeRunThreadId identifies which thread owns a running task.
+// Run status is the UI projection of one thread's generation lifecycle.
 export type ChatRunStatus =
   | { type: "idle" }
   | { type: "running" }
@@ -114,8 +114,6 @@ export interface ChatComposerAction {
 
 export interface ChatMessagePresentationHints {
   preferMarkdownForText?: boolean;
-  assistantMaxWidth?: "compact" | "regular" | "wide";
-  userMaxWidth?: "compact" | "regular" | "wide";
 }
 
 export interface ChatThreadContextTag {
@@ -158,8 +156,7 @@ export interface ChatRuntimeState {
   composerDrafts: Record<string, ChatComposerState>;
   threadListStatus: "idle" | "loading" | "ready" | "error";
   threadStatus: "idle" | "loading" | "ready" | "error";
-  runStatus: ChatRunStatus;
-  activeRunThreadId: string | null;
+  runStatuses: Record<string, ChatRunStatus>;
   hydratedThreadIds: string[];
   capabilities: ChatRuntimeCapabilities;
 }
@@ -260,6 +257,7 @@ export type ChatRunEvent =
   | { type: "message:error"; messageId?: string; errorMessage: string }
   | { type: "message:finish"; messageId?: string }
   | { type: "run:error"; errorMessage: string }
+  | { type: "run:cancelled" }
   | { type: "run:finish" };
 
 // ChatRunContext provides the driver with the current thread snapshot and the
@@ -278,6 +276,8 @@ export interface ChatRunContext {
 // ChatRunDriver is the assistant execution boundary. It can be implemented by
 // SSE, WebSocket, polling, local mocks, or any future transport.
 export interface ChatRunDriver {
+  /** Optional read-only subscription to an already admitted assistant run. */
+  reattach?(context:{thread:ChatThread;assistant:ChatMessage;signal:AbortSignal},onEvent:(event:ChatRunEvent)=>void|Promise<void>):Promise<void>;
   run(
     context: ChatRunContext,
     onEvent: (event: ChatRunEvent) => void | Promise<void>,

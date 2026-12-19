@@ -56,6 +56,15 @@ function copySkillsDir() {
     filter: (source) => {
       if (fs.statSync(source).isDirectory()) return true;
       const extension = path.extname(source).toLowerCase();
+      const relative = path.relative(skillsSource, source).split(path.sep).join("/");
+      // The XLSX domain tool executes only these trusted bundled MiniMax
+      // resources via the managed runtime. Keep the general Skill asset
+      // whitelist unchanged; never auto-bundle arbitrary package executables.
+      if (relative.startsWith("xlsx/templates/minimal_xlsx/")) {
+        return relative.endsWith(".xml") || relative.endsWith(".rels");
+      }
+      if (["xlsx/scripts/xlsx_pack.py", "xlsx/scripts/formula_check.py",
+           "xlsx/scripts/libreoffice_recalc.py", "xlsx/LICENSE.minimax-xlsx"].includes(relative)) return true;
       return [".md", ".txt", ".json", ".yaml", ".yml"].includes(extension);
     },
   });
@@ -200,6 +209,7 @@ function writeBackendPackageJson() {
       jsdom: serverPackage.dependencies.jsdom,
       "playwright-core": serverPackage.dependencies["playwright-core"],
       sharp: serverPackage.dependencies.sharp,
+      "@earendil-works/pi-images": serverPackage.dependencies["@earendil-works/pi-images"],
       "sqlite-vec": serverPackage.dependencies["sqlite-vec"],
       "node-pty": serverPackage.dependencies["node-pty"],
       bindings: "^1.5.0",
@@ -224,11 +234,16 @@ copySkillsDir();
 copyStaticDir();
 
 build({
-  entryPoints: [path.join(__dirname, "src/index.ts")],
+  entryPoints: {
+    server: path.join(__dirname, "src/index.ts"),
+    "atlas-index": path.join(__dirname, "src/atlas/index-worker.ts"),
+  },
+  define: { __ATLAS_BUNDLED__: "true" },
   bundle: true,
   platform: "node",
   format: "cjs",
-  outfile: path.join(outputDir, "server.cjs"),
+  outdir: outputDir,
+  outExtension: { ".js": ".cjs" },
   absWorkingDir: __dirname,
   external: [
     "better-sqlite3",
@@ -245,6 +260,7 @@ build({
     copyPackageTree("jsdom");
     copyPackage("playwright-core");
     copyPackage("sharp");
+    copyPackage("@earendil-works/pi-images");
     copyPackage("detect-libc");
     copyPackage("semver");
     copyPackage("@img/colour");

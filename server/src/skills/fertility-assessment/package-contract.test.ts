@@ -1,40 +1,22 @@
 import path from "node:path";
+import fs from "node:fs/promises";
 import { fileURLToPath } from "node:url";
 import { describe, expect, it } from "vitest";
-import { SkillLoader } from "../context/loader.js";
 import { SkillScanner } from "../context/scanner.js";
 import { getSkillDirectiveHandoffRuntime } from "../flow/registry.js";
+import { fertilityAssessmentRuntime } from "./runtime.js";
 
-const currentDir = path.dirname(fileURLToPath(import.meta.url));
-const skillsRoot = path.resolve(currentDir, "..");
+const skillsRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 
-describe("fertility-assessment Skill package", () => {
-  it("exposes one discoverable Skill with progressive-disclosure references", async () => {
+describe("suspended fertility-assessment Skill package", () => {
+  it("keeps the package and business resources without exposing it", async () => {
     const manifests = await new SkillScanner().scan([skillsRoot]);
-    const fertilitySkills = manifests.filter((manifest) =>
-      manifest.id.startsWith("fertility-"),
-    );
-
-    expect(fertilitySkills.map((manifest) => manifest.id)).toEqual([
-      "fertility-assessment",
-    ]);
-
-    const manifest = fertilitySkills[0];
-    expect(manifest).toBeDefined();
-
-    const resources = await new SkillLoader().listResources(manifest!);
-    expect(resources.map((resource) => resource.uri)).toEqual(
-      expect.arrayContaining([
-        "skill://fertility-assessment/references/assessment-framework.md",
-        "skill://fertility-assessment/references/report-contract.md",
-      ]),
-    );
-  });
-
-  it("keeps report generation as an internal handoff owned by fertility-assessment", () => {
-    expect(getSkillDirectiveHandoffRuntime("fertility-report")).toMatchObject({
-      skillId: "fertility-assessment",
-      version: "1.0.0",
-    });
+    expect(manifests.filter(manifest => manifest.id.startsWith("fertility-"))).toEqual([]);
+    const packageRoot = path.join(skillsRoot, "健康", "fertility-assessment");
+    await expect(fs.readFile(path.join(packageRoot, "SKILL.md"), "utf8")).resolves.toContain("visibility: internal");
+    await expect(fs.readFile(path.join(packageRoot, "references", "assessment-framework.md"), "utf8")).resolves.toBeTruthy();
+    await expect(fs.readFile(path.join(packageRoot, "references", "report-contract.md"), "utf8")).resolves.toBeTruthy();
+    expect(fertilityAssessmentRuntime.createInitialState()).toBeDefined();
+    expect(getSkillDirectiveHandoffRuntime("fertility-report")).toBeNull();
   });
 });

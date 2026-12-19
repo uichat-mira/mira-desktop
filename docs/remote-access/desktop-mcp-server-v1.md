@@ -167,8 +167,8 @@ The current core profiles are:
 
 Only Tools that are both in a core profile and currently registered create this
 projection. Acceptance placeholders are not core Tools. A registered Tool that
-is outside these profiles (for example GitHub, Mail, News, External Expert,
-Attached Browser, CodeGraph, or an external MCP capability) does not become
+is outside these profiles (for example GitHub,
+Attached Browser, or an external MCP capability) does not become
 remotely available merely because it was registered or granted Agent access.
 
 The same core mark is projected as `coreCapability` on
@@ -191,6 +191,27 @@ existing invocation path revalidates the same core availability.
 
 Ungrouped Tools inside the core scope remain real `tools/list` entries. They are
 not invented into a semantic capability group.
+
+### Behavioral annotations
+
+The standard MCP `annotations` are projected from each core Tool's authored
+`ToolDefinition.behavior`, not inferred from execution Policy's `sideEffect`.
+Read-only tools declare read-only and open-world behavior; destructive and
+idempotent hints apply only to non-read-only tools. A missing declaration is
+omitted, not synthesized from protocol defaults. The current core definitions
+cover Workspace Lookup, Workspace Edit, Web, Managed Browser and Terminal.
+Public Web queries are read-only and open-world. File mutation tools can replace
+or delete existing state. Browser observation is read-only (result artifacts do
+not mutate the target); browser interactions can run site handlers and must not
+promise additive-only or repeat-safe behavior. Terminal's full schema includes
+arbitrary commands and process control, so its declaration is conservative.
+Mixed-action declarations describe the entire admitted tool schema.
+
+Mobile owns risk classification from trusted, current catalog evidence
+([MOB-122](https://github.com/uichat-mira/mira-mobile/issues/451)).
+Hints are not permissions, data-disclosure consent, execution guarantees or
+retry authority; existing execution Policy and approval behavior are unchanged.
+Non-core tools are outside this review and remain unchanged.
 
 ### UI marking and runtime authority
 

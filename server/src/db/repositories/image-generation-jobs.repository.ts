@@ -1,7 +1,7 @@
 import { eq } from "drizzle-orm";
 import { getDb, getSqlite } from "../index.js";
 import { imageGenerationJobs } from "../schema.js";
-import type { ImageGenerationJob, ImageGenerationJobStore } from "@/microapps/image-generation/core/types.js";
+import type { ImageGenerationJob, ImageGenerationJobStore } from "@/image-generation/core/types.js";
 
 const ensureTable = () => {
   getSqlite().exec(`

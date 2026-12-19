@@ -14,7 +14,6 @@ related:
   - microapp/README.md
   - microapp/office-runtime-task-contract.md
   - microapp/wenshu-skill-runtime.md
-  - microapp/tts-studio-runtime-notes.md
   - microapp/github-capability-design.md
   - integrations/third-party-integration-architecture.md
 ---
@@ -99,15 +98,9 @@ MicroApps product hub
 
 ## 3. 严格 MicroApp Registry
 
-当前 `MicroAppType` 只有七种：
+当前运行时注册一种微应用：
 
 ```text
-knowledge_query
-news_hub
-image_generation
-computer_use
-tts
-codegraph
 evolving_knowledge
 ```
 
@@ -120,7 +113,7 @@ evolving_knowledge
 - `bindingSchema`；
 - `invoke(...)`。
 
-数据库会为七种 definition 建立 seed，但 seed 的 `enabled=true` 只表示定义启用，不表示对应领域 Runtime、外部连接或 Agent access 已经 ready。
+数据库会为五种 definition 建立 seed，但 seed 的 `enabled=true` 只表示定义启用，不表示对应领域 Runtime、外部连接或 Agent access 已经 ready。
 
 ## 4. 当前唯一真实的 Integration MicroAPP
 
@@ -151,113 +144,37 @@ Integration API 当前也只公开 `knowledge_query` 的列表、启停、Access
 
 ## 5. Registered Studio definitions
 
-另外六个 definition 当前承担的是共享注册、桌面入口标识和稳定 runtime key。它们的 `MicroAppDefinition.invoke()` 会明确返回 Studio-only 或 not implemented，而真实能力运行在各自的领域 service 和 HTTP routes 中。
+这两个 definition 当前承担的是共享注册、桌面入口标识和稳定 runtime key。它们的 `MicroAppDefinition.invoke()` 会明确返回 Studio-only 或 not implemented，而真实能力运行在各自的领域 service 和 HTTP routes 中。
 
 | Definition | 产品 / Runtime 当前事实 | Integration invoke |
 | --- | --- | --- |
-| `news_hub` | 有来源配置、抓取、TTL、去重、本地持久化、列表与搜索；可通过 `news_search` 进入 Harness | 未实现 |
-| `image_generation` | 有 Provider 配置、持久任务、实时进度、Artifact、OpenAI-compatible 与 ComfyUI Studio | 未实现 |
-| `computer_use` | 有 managed browser runtime 与其运行时管理 Studio、结构化原子 Browser tools、审批；Manual Debug 已退役 | 未实现 |
-| `tts` | 有 Windows、Piper、GPT-SoVITS、API Provider、参考音频与合成 Artifact | 未实现 |
-| `codegraph` | 有 CodeGraph Studio；Agent 通过 `codebase_explore` wrapper 使用受控能力 | 不承接外部调用 |
 | `evolving_knowledge` | 有可选 service 与桌面 Studio，仍处于实验和演进阶段 | 不承接外部调用 |
-
-这不是说六项能力“没有实现”，而是说：
-
-> 它们的真实领域 Runtime 已经存在，但尚未统一接入企业集成 MicroApp invocation contract。
 
 ## 6. 独立 Studio / 服务成熟度
 
-### Image Generation Studio
+### 图像生成
 
-当前已经成立：
+图像生成已退出微应用注册表。唯一执行入口是 Pi 原生工具 `generate_image`。在「扩展 → 能力 → 图像生成」配置 OpenAI Images，普通智能体会话按需开启。角色聊天不再自动配图。聊天图片通过会话媒体接口读取。历史图片和任务保留。首次创建独立生图设置表时，事务迁走旧的 OpenAI Images 配置。生图不再读取微应用配置或绑定。
 
-- 桌面调试入口；
-- 生图任务创建与持久化；
-- queued / running / succeeded / failed 状态；
-- WebSocket 实时进度；
-- 本地 Artifact 保存与内容读取；
-- OpenAI-compatible 图片 Provider adapter；
-- ComfyUI connection、flow、workflow mapping 和本地执行；
-- 当前 ComfyUI 冒烟指引。
+### Playwright### Playwright 浏览器能力
 
-当前没有自动成立：
+智控微应用及其 Chromium 下载、安装、版本管理和运行时管理 API 已退役。Playwright 仍作为独立的浏览器自动化能力存在，使用系统已安装的 Chrome / Edge（macOS、Windows 当前探测路径）；无可用浏览器时明确披露 unavailable。触界浏览器是独立能力，由 Agent 在可用时选择，不做静默切换或自动下载。
 
-- 外部 AccessPoint 调用；
-- Chat 自动生图；
-- 通用 Agent 工具暴露；
-- 任意 Provider 已验证兼容；
-- 生产级队列、计费或资产管理。
+- 保留原子 Browser tools、隔离会话和现有审批约束；不改变工具协议。
+- 运行状态以能力中心的真实 readiness 为准，不再提供独立微应用安装入口。
+- 不清理用户磁盘上历史下载文件，不再读取其安装记录。
 
-### Computer Use Studio
+### 语音已迁出微应用
 
-当前已经成立：
+桌面端由「设置 → 语音」配置朗读与听写。UChat 直接调用[独立语音服务](speech/README.md)，历史音频通过会话媒体读取。详见 [聊天媒体](chat/persistence-and-media.md#12-tts)。
 
-- managed browser runtime 解析与安装（配置按平台分发：win32 → win64 包、darwin/arm64 → mac-arm64 包；其余平台显式无托管配置，不得伪装支持）；
-- darwin 系统浏览器探测（`/Applications` 下的 Chrome / Edge）；
-- Browser session 与结构化原子 browser tools；
-- Desktop Studio 作为 Managed Browser 运行时管理面：运行时状态、受管 / 系统浏览器检测、可执行文件路径与安装 / 重新安装；
-- 高风险动作审批；
-- Agent 可按真实 availability 使用 Managed Browser tools。
+### 已退役的本地观澜
 
-当前边界：
+DSK-021：本地资讯服务、专属 Tool 和 MicroApp definition 已移除。旧资讯表由 DSK-024 升级迁移自动清理。云端观澜独立于 Desktop。
 
-- 核心执行面是受控浏览器，不是宿主桌面任意遥控；
-- 浏览器 Runtime 未安装时不能伪装 ready；托管记录与本平台布局不一致时判无效（不得返回 ready-managed）；
-- darwin x64 / linux 没有托管包配置，只能依赖系统浏览器，`installManagedRuntime` 会明确报错；
-- 独立的 Studio Model Run、任务执行路径与 Manual Debug 会话均已退役；
-- `browser_observe` / `browser_act` 已从注册、Profile 与 Agent 暴露中移除，没有保留兼容消费方；`browser_assert` 保留为正式 v1 Tool；
-- 网页任务统一由主 Agent / Generic Child 的 `browser` 能力与原子 Tools 执行；
-- `computer_use` definition 的统一 external invoke 仍未实现。
+### 已退役的 CodeGraph
 
-### TTS Studio
-
-当前已经成立：
-
-- Windows 内置语音；
-- bundled Piper runtime；
-- GPT-SoVITS Gradio bridge；
-- OpenAI / OpenAI-compatible speech；
-- 火山 openspeech 适配；
-- voice catalog、provider config、reference audio、synthesis job 和输出 Artifact。
-
-当前边界：
-
-- Provider 配置存在不等于模型已验证可合成；
-- Piper 并非兼容所有中文 voice pack；
-- GPT-SoVITS 当前依赖用户已启动的本地上游；
-- `tts` definition 不承接外部 AccessPoint invocation。
-
-### News Hub
-
-当前已经成立：
-
-- 多来源配置与拉取；
-- TTL、来源状态、去重和本地持久化；
-- overview、refresh 和查询；
-- `news_search` 读取本地 News Hub 缓存。
-
-当前边界：
-
-- `news_search` 不等于实时公网 `web_search`；
-- 页面刷新和纯读取 Tool 的语义必须分开；
-- `news_hub` definition 不承接外部 AccessPoint invocation。
-
-### CodeGraph Studio
-
-当前已经成立：
-
-- Provider / runtime 配置和状态；
-- 受控 Managed CodeGraph runtime；
-- Harness 中的单一公共入口 `codebase_explore`；
-- workspace source verification；
-- provider 不可用时的结构化降级。
-
-当前边界：
-
-- Studio readiness 不等于 Agent E2E 成功；
-- 原生命令不暴露给 Main Planner；
-- `codegraph` definition 不承接外部 MicroApp invocation。
+AGT-074：移除 Studio、托管运行时及专属工具。代码探索使用通用文件工具；用户工作区索引及历史执行记录保留，废弃的 SQLite 注册由 DSK-024 清理。
 
 ### 智识进化库
 
@@ -270,18 +187,17 @@ Integration API 当前也只公开 `knowledge_query` 的列表、启停、Access
 
 ## 7. 产品中心中不属于 strict registry 的能力
 
-以下入口出现在 MicroApps Hub，但不是当前七种 `MicroAppDefinition`：
+MicroApps Hub 中仍有不属于当前五种 `MicroAppDefinition` 的入口；本节另记录已退役的邮件中心，不代表现行入口。
 
-### Mail Center
+### 已退役的本地邮件中心
 
-- 有多账号 SMTP / IMAP 配置；
-- 密码加密存储；
-- SMTP 诊断；
-- IMAP 同步和本地缓存；
-- 邮件列表与详情；
-- Agent 通过独立 `mail_query` 能力受控读取。
+DSK-022：本地邮件账户、SMTP/IMAP、缓存服务及专属 Tool 已退役。旧邮件表由 DSK-024 升级迁移自动清理。邮件业务由独立狐邮承接。
 
-Mail Center 是领域服务和产品入口，不需要为了进入 Agent 而伪装成 Integration MicroAPP。
+### 退役数据库迁移（DSK-024）
+
+升级后的首次 backend 启动，在数据库初始化完成后、HTTP 路由开放前执行一次性迁移：事务内删除八张已退役的资讯/邮件表及其专属索引、news_hub/codegraph 注册和专属绑定。未知入向外键或相关共享表触发器、完整性/外键校验失败均中止启动并回滚本次迁移；保留其他业务数据、知识库索引和历史执行记录。
+
+废弃对象全部不存在时直接跳过，不重复扫描全库，不创建迁移台账、备份文件或手动清理入口。已成功提交的删除不可通过降级自动恢复；退役旧版本后应移除本迁移代码。
 
 ### 文枢 / Office Suite
 
@@ -298,21 +214,13 @@ Product Studio
 + Skill-private Runtime
 ```
 
-而不是七种 Integration MicroApp definition 之一。
+而不是五种 Integration MicroApp definition 之一。
 
 ### GitHub
 
 - 微应用页面负责 Device Flow、installation、仓库授权范围和连接状态；
 - Agent 能力由四个领域工具提供：`github_repository / github_issue / github_pull_request / github_actions`；
 - GitHub 页面本身不是 Harness Tool，也不是 Integration MicroAPP。
-
-### 问策 / External Expert
-
-- 有 External Expert service、WebBridge 和 Provider adapter；
-- 可连接用户已登录网页并发送咨询；
-- 外部专家只提供建议，Mira 决定是否继续执行；
-- 页面 ready 不等于 Provider 独立握手已经完成；
-- Agent 通过独立工具能力使用它，不依赖 `MicroAppDefinition` registry。
 
 ### Notion
 
@@ -343,7 +251,7 @@ Platform
 - AccessPoint 类型必须出现在 `supportedAccessPoints`；
 - binding config 属于具体接入点，不写回 definition 本体。
 
-这套模型不能直接套到 Image Studio、TTS Studio、文枢或 GitHub 页面上。
+这套模型不能直接套到 Image Studio、文枢或 GitHub 页面上。
 
 ## 9. 与 Tool / MCP / Skill 的边界
 
@@ -391,12 +299,8 @@ current code + repeatable tests
 
 - `microapp/office-runtime-task-contract.md`；
 - `microapp/wenshu-skill-runtime.md`；
-- `microapp/tts-studio-runtime-notes.md`；
-- `microapp/gpt-sovits-microapp-poc.md`；
-- `microapp/image-generation-comfyui-smoke-guide.md`；
 - `microapp/computer-use-frontend-manual-smoke-guide.md`；
 - `microapp/github-capability-design.md`；
-- `microapp/external-expert-bridge-design.md`；
 - `microapp/notion-microapp-functional-design.md`。
 
 ## 12. 本轮不做

@@ -91,7 +91,10 @@ const PROTOCOL_VERSION = 1;
 const MIN_EXTENSION_VERSION = "0.7.1";
 const HELLO_TIMEOUT_MS = 5000;
 const DEFAULT_REQUEST_TIMEOUT_MS = 30_000;
-const EXPERT_REQUEST_TIMEOUT_MS = 125_000;
+const WEBBRIDGE_TOOLS = new Set(["look", "browse", "act", "transfer"]);
+const WEBBRIDGE_CAPABILITIES = new Set([...WEBBRIDGE_TOOLS, "clip_rules"]);
+const isSupportedWebBridgeTool = (tool: unknown): tool is string =>
+  typeof tool === "string" && WEBBRIDGE_TOOLS.has(tool);
 const clients = new Map<string, WebBridgeClient>();
 const pending = new Map<string, PendingRequest>();
 const extensionClients = new Map<number, WebBridgeClient>();
@@ -134,6 +137,14 @@ export const invokeWebBridge = (input: {
   params: Record<string, unknown>;
   signal?: AbortSignal;
 }) => new Promise<unknown>((resolve, reject) => {
+  if (!isSupportedWebBridgeTool(input.tool)) {
+    reject(new WebBridgeInvocationError({
+      code: "UNSUPPORTED_TOOL",
+      message: "不支持的触界工具",
+      retryable: false,
+    }));
+    return;
+  }
   const extensionClient = extensionClients.get(input.userId);
   if (!extensionClient || extensionClient.socket.readyState !== 1) {
     reject(new WebBridgeInvocationError({
@@ -158,17 +169,16 @@ export const invokeWebBridge = (input: {
   const pendingRequest: PendingRequest = { userId: input.userId, originalId: id, resolve, reject };
   pending.set(relayId, pendingRequest);
   send(extensionClient, { version: PROTOCOL_VERSION, type: "request", id: relayId, tool: input.tool, params: input.params });
-  const isExpertRequest = input.tool.startsWith("expert.");
   const timer = setTimeout(() => {
     if (pending.delete(relayId)) {
       reject(new WebBridgeInvocationError({
-        code: isExpertRequest ? "CHATGPT_RESPONSE_TIMEOUT" : "ACTION_TIMEOUT",
-        message: isExpertRequest ? "等待外部专家回复超时" : "触界浏览器操作超时",
+        code: "ACTION_TIMEOUT",
+        message: "触界浏览器操作超时",
         retryable: true,
-        suggestedAction: isExpertRequest ? "确认外部网页仍在生成回复后再重试" : "重新观察当前页面状态后再决定是否重试",
+        suggestedAction: "重新观察当前页面状态后再决定是否重试",
       }));
     }
-  }, isExpertRequest ? EXPERT_REQUEST_TIMEOUT_MS : DEFAULT_REQUEST_TIMEOUT_MS);
+  }, DEFAULT_REQUEST_TIMEOUT_MS);
   pendingRequest.timer = timer;
   const abort = () => {
     clearTimeout(timer);
@@ -247,8 +257,12 @@ const attachWebBridgeClient = (socket: WebBridgeSocket) => {
         const existingExtension = extensionClients.get(user.id);
         if (existingExtension && existingExtension !== client) existingExtension.socket.close();
         extensionClients.set(user.id, client);
-        extensionTools = Array.isArray(message.tools) ? message.tools : [];
-        extensionCapabilities = Array.isArray(message.capabilities) ? message.capabilities : [];
+        extensionTools = Array.isArray(message.tools)
+          ? message.tools.filter((tool) => tool && typeof tool === "object" && isSupportedWebBridgeTool(tool.name))
+          : [];
+        extensionCapabilities = Array.isArray(message.capabilities)
+          ? message.capabilities.filter((capability) => typeof capability === "string" && WEBBRIDGE_CAPABILITIES.has(capability))
+          : [];
         send(client, {
           version: PROTOCOL_VERSION,
           type: "hello_ack",
@@ -315,6 +329,10 @@ const attachWebBridgeClient = (socket: WebBridgeSocket) => {
       }
       if (typeof message.id !== "string" || typeof message.tool !== "string") {
         sendError(client, typeof message.id === "string" ? message.id : null, "INVALID_REQUEST", "工具请求缺少 id 或 tool");
+        return;
+      }
+      if (!isSupportedWebBridgeTool(message.tool)) {
+        sendError(client, message.id, "UNSUPPORTED_TOOL", "不支持的触界工具");
         return;
       }
       const relayId = `${client.id}:${message.id}`;

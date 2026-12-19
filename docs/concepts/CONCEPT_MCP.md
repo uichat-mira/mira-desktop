@@ -18,7 +18,7 @@ Doc Type: overview
 
 建议这样分工：
 
-- `docs/architecture/external-mcp-marketplace.md` 讲第三方 MCP 的市场、安装、连接、投影与产品 surface
+- `docs/architecture/external-mcp-marketplace.md` 讲内置与自定义 MCP 的接入边界和 Mira ID 协议草案
 - `docs/tooling-runtime/README.md` 讲工具运行时总入口
 - `docs/tooling-runtime/tools-protocol.md` 讲统一协议
 - `docs/tooling-runtime/harness-runtime-design.md` 讲 harness 控制平面

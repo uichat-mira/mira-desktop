@@ -1,50 +1,38 @@
 // @vitest-environment jsdom
-import type { SVGProps } from "react";
 import { render, screen } from "@testing-library/react";
 import { describe, expect, it } from "vitest";
 import { UChatThreadHeader } from "../UChatThreadHeader";
 
-const MockIcon = (props: SVGProps<SVGSVGElement>) => (
-  <svg data-testid="mock-icon" {...props} />
-);
-
 describe("UChatThreadHeader", () => {
-  it("renders title", () => {
-    render(<UChatThreadHeader title="Thread A" badges={[]} />);
-    expect(screen.getByText("Thread A")).toBeInTheDocument();
+  it("renders title in the platform-aware thread header region", () => {
+    render(<UChatThreadHeader title="Thread A" />);
+    const title = screen.getByText("Thread A");
+    expect(title).toBeInTheDocument();
+    expect(title.closest(".mira-window-workspace-header-region")).not.toBeNull();
   });
 
-  it("renders badges with icons", () => {
+  it("renders app-owned controls inside an explicit no-drag corner seat", () => {
     render(
       <UChatThreadHeader
         title="Thread A"
-        badges={[
-          { key: "kb", name: "Knowledge Base", icon: MockIcon },
-          { key: "agent", name: "Agent", icon: MockIcon },
-        ]}
+        corner={<button type="button">Workbench</button>}
       />,
     );
 
-    expect(screen.getAllByTestId("mock-icon")).toHaveLength(2);
-    const wrappers = screen
-      .getAllByTestId("mock-icon")
-      .map((el) => el.parentElement?.parentElement);
-    expect(wrappers[0]).toHaveAttribute("data-tooltip-content", "Knowledge Base");
-    expect(wrappers[1]).toHaveAttribute("data-tooltip-content", "Agent");
-  });
-
-  it("renders no badges when badges is empty", () => {
-    const { container } = render(
-      <UChatThreadHeader title="Thread A" badges={[]} />,
-    );
-    expect(container.querySelector("[data-tooltip-id]")).not.toBeInTheDocument();
+    const button = screen.getByRole("button", { name: "Workbench" });
+    const corner = button.closest("[data-uchat-thread-header-corner]");
+    expect(corner).not.toBeNull();
+    expect(corner).toHaveClass("mira-window-no-drag");
+    expect(corner?.closest(".mira-window-workspace-header-region")).not.toBeNull();
   });
 
   it("truncates long title", () => {
     render(
-      <UChatThreadHeader title="A very long thread title that should be truncated" badges={[]} />,
+      <UChatThreadHeader title="A very long thread title that should be truncated" />,
     );
-    const title = screen.getByText("A very long thread title that should be truncated");
+    const title = screen.getByText(
+      "A very long thread title that should be truncated",
+    );
     expect(title).toHaveClass("truncate");
   });
 });

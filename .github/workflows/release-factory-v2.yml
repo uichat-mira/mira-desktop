@@ -9,8 +9,6 @@ on:
     secrets:
       MIRA_CLIPPER_CRX_PROD_PEM:
         required: false
-      HF_TOKEN:
-        required: false
 
 concurrency:
   group: release-factory-v2-${{ github.ref }}
@@ -426,8 +424,6 @@ jobs:
     timeout-minutes: 65
     env:
       MIRA_VALIDATION_ROOT: 'D:\mira-release\workspace'
-      LOCAL_MODEL_RAW_ROOT: 'D:\mira-release\binary-cache\local-models'
-      LOCAL_MODEL_ALLOW_NETWORK: '1'
       CI: 'true'
     steps:
       - uses: actions/checkout@v4
@@ -473,14 +469,6 @@ jobs:
           path: 'D:\mira-release\workspace\.local-runtimes\vivliostyle'
           key: windows-release-factory-vivliostyle-${{ hashFiles('scripts/prepare-vivliostyle-runtime.mjs') }}
 
-      - name: Cache local model sources
-        uses: actions/cache@v4
-        with:
-          path: 'D:\mira-release\binary-cache\local-models'
-          key: windows-release-factory-models-${{ hashFiles('scripts/prepare-local-model-packs.mjs') }}
-          restore-keys: |
-            windows-release-factory-models-
-
       - name: Install build dependencies
         shell: pwsh
         run: |
@@ -508,8 +496,6 @@ jobs:
 
       - name: Build shared payload without repeating tests
         shell: pwsh
-        env:
-          HF_TOKEN: ${{ secrets.HF_TOKEN }}
         run: pnpm --dir "$env:MIRA_VALIDATION_ROOT" release:payload:win:validated
 
       - name: Upload frozen shared payload

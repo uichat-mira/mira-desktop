@@ -3,6 +3,7 @@ import React, {
   useCallback,
   useContext,
   useEffect,
+  useId,
   useMemo,
   useRef,
   useState,
@@ -155,6 +156,7 @@ export const ModalShell: React.FC<ModalShellProps> = ({
 }) => {
   const { t } = useTranslation();
 
+  const titleId = useId();
   const showTitle = title || showCloseButton;
 
   useEffect(() => {
@@ -180,7 +182,7 @@ export const ModalShell: React.FC<ModalShellProps> = ({
   }
 
   return createPortal(
-    <div className="fixed inset-0 z-[100] flex items-center justify-center p-4 sm:p-6">
+    <div className="mira-modal-viewport mira-window-no-drag fixed inset-x-0 bottom-0 z-[100] flex items-center justify-center p-4 sm:p-6">
       <button
         type="button"
         aria-label={t("ui.modal.closeAria")}
@@ -194,18 +196,19 @@ export const ModalShell: React.FC<ModalShellProps> = ({
       <section
         role="dialog"
         aria-modal="true"
-        className="relative z-[101] flex w-full flex-col overflow-hidden rounded-ui-panel border border-border bg-surface-elevated shadow-shadow-xl motion-safe:animate-in motion-safe:fade-in motion-safe:zoom-in-95 motion-safe:duration-200"
+        aria-labelledby={title ? titleId : undefined}
+        className="relative z-[101] flex min-h-0 w-full flex-col overflow-hidden rounded-ui-panel border border-border bg-surface-elevated shadow-shadow-xl motion-safe:animate-in motion-safe:fade-in motion-safe:zoom-in-95 motion-safe:duration-200"
         style={{
           maxWidth: resolveWidthStyle(width),
           height: resolveSizeStyle(height),
-          maxHeight: resolveSizeStyle(maxHeight) ?? "calc(100vh - 2rem)",
+          maxHeight: maxHeight === undefined ? "100%" : "min(100%, " + resolveSizeStyle(maxHeight) + ")",
         }}
       >
         {showTitle && (
           <header className="flex shrink-0 items-start justify-between gap-3 border-b border-border px-4 py-2.5">
             <div className={`min-w-0 flex-1`}>
               {title ? (
-                <div className="text-[15px] leading-8 font-semibold text-text-primary">
+                <div id={titleId} className="text-[15px] leading-8 font-semibold text-text-primary">
                   {title}
                 </div>
               ) : null}

@@ -1,56 +1,76 @@
+import { useTranslation } from "react-i18next";
 import { useEffect, useMemo, useState } from "react";
 import { Loader2 } from "lucide-react";
 import { Button } from "@/shared/ui/Button";
 import { TextArea, TextInput } from "@/shared/ui/Input";
-import type {
-  ExternalMcpConfigSchemaResolution,
-  ExternalMcpServerConfigRecord,
+import {
+  getExternalMcpServerConfig,
+  getExternalMcpServerConfigSchema,
+  updateExternalMcpServerConfig,
+  type ExternalMcpConfigSchemaResolution,
+  type ExternalMcpConfigUpdate,
+  type ExternalMcpServerConfigRecord,
 } from "@/shared/api/tools";
 
-type McpConfigModalContentProps = {
+type ConfigData = {
   schema: ExternalMcpConfigSchemaResolution;
   config: ExternalMcpServerConfigRecord;
-  isSubmitting: boolean;
-  error: string | null;
-  labels: {
-    launcher: string;
-    packageLauncher: string;
-    localLauncher: string;
-    endpointUrl: string;
-    bearerToken: string;
-    timeoutMs: string;
-    customHeadersJson: string;
-    cwd: string;
-    envJson: string;
-    authType: string;
-    authTypeNone: string;
-    authTypeBearer: string;
-    knownPartial: string;
-    notesTitle: string;
-    cancel: string;
-    save: string;
-    saveLoading: string;
-    clearTokenHint: string;
-  };
-  onCancel: () => void;
-  onSubmit: (input: {
-    endpointUrl?: string;
-    command?: string;
-    argsText?: string;
-    cwd?: string;
-    envJson?: string;
-    authType: "none" | "bearer";
-    timeoutMs: number;
-    customHeadersJson: string;
-    bearerToken?: string | null;
-  }) => void | Promise<void>;
 };
+
+type McpConfigModalContentProps = {
+  serverId: string;
+  onCancel: () => void;
+  onSaved: () => void;
+};
+
+export default function McpConfigModalContent({ serverId, onCancel, onSaved }: McpConfigModalContentProps) {
+  const { t } = useTranslation();
+  const [data, setData] = useState<ConfigData | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  const [isSubmitting, setIsSubmitting] = useState(false);
+
+  useEffect(() => {
+    let cancelled = false;
+    Promise.all([getExternalMcpServerConfigSchema(serverId), getExternalMcpServerConfig(serverId)])
+      .then(([schema, config]) => {
+        if (!cancelled) setData({ schema, config });
+      })
+      .catch((cause: unknown) => {
+        if (!cancelled) setError(cause instanceof Error && cause.message ? cause.message : t("settings.mcp.messages.configLoadFailed"));
+      });
+    return () => { cancelled = true; };
+  }, [serverId, t]);
+
+  if (!data) {
+    return error ? (
+      <div role="alert" className="rounded-ui-control border border-danger/20 bg-danger/5 px-3 py-2 text-sm text-danger">{error}</div>
+    ) : (
+      <div className="flex min-h-[220px] items-center justify-center gap-2 text-sm text-text-secondary">
+        <Loader2 className="size-4 animate-spin" />{t("settings.mcp.config.loading")}
+      </div>
+    );
+  }
+
+  const save = async (input: ExternalMcpConfigUpdate) => {
+    setIsSubmitting(true);
+    setError(null);
+    try {
+      await updateExternalMcpServerConfig(serverId, input);
+    } catch (cause) {
+      setError(cause instanceof Error ? cause.message : t("settings.mcp.messages.configSaveFailed"));
+      setIsSubmitting(false);
+      return;
+    }
+    onSaved();
+  };
+
+  return <ConfigForm {...data} isSubmitting={isSubmitting} error={error} onCancel={onCancel} onSubmit={save} />;
+}
 
 type FormState = {
   endpointUrl: string;
   command: string;
   argsText: string;
-  packageName: string;
   cwd: string;
   envJson: string;
   authType: "none" | "bearer";
@@ -59,39 +79,24 @@ type FormState = {
   bearerToken: string;
 };
 
-const getFieldLabel = (
-  key: string,
-  labels: McpConfigModalContentProps["labels"],
-  fallback: string,
-) => {
-  switch (key) {
-    case "endpointUrl":
-      return labels.endpointUrl;
-    case "bearerToken":
-      return labels.bearerToken;
-    case "timeoutMs":
-      return labels.timeoutMs;
-    case "customHeadersJson":
-      return labels.customHeadersJson;
-    default:
-      return fallback;
-  }
-};
-
-export default function McpConfigModalContent({
+function ConfigForm({
   schema,
   config,
   isSubmitting,
   error,
-  labels,
   onCancel,
   onSubmit,
-}: McpConfigModalContentProps) {
+}: ConfigData & {
+  isSubmitting: boolean;
+  error: string | null;
+  onCancel: () => void;
+  onSubmit: (input: ExternalMcpConfigUpdate) => Promise<void>;
+}) {
+  const { t } = useTranslation();
   const [form, setForm] = useState<FormState>({
     endpointUrl: config.endpointUrl ?? "",
     command: config.command ?? "",
     argsText: config.argsText ?? "",
-    packageName: config.packageName ?? "",
     cwd: config.cwd ?? "",
     envJson: config.envJson ?? "{}",
     authType: config.authType,
@@ -100,21 +105,6 @@ export default function McpConfigModalContent({
     bearerToken: "",
   });
 
-  useEffect(() => {
-    setForm({
-      endpointUrl: config.endpointUrl ?? "",
-      command: config.command ?? "",
-      argsText: config.argsText ?? "",
-      packageName: config.packageName ?? "",
-      cwd: config.cwd ?? "",
-      envJson: config.envJson ?? "{}",
-      authType: config.authType,
-      timeoutMs: String(config.timeoutMs),
-      customHeadersJson: config.customHeadersJson,
-      bearerToken: "",
-    });
-  }, [config]);
-
   const fieldKeys = useMemo(() => new Set(schema.fields.map((field) => field.key)), [schema.fields]);
   const showsAuth = fieldKeys.has("bearerToken") || fieldKeys.has("customHeadersJson");
   const isCommandTransport =
@@ -122,7 +112,9 @@ export default function McpConfigModalContent({
   const packageHint = config.packageName?.trim();
 
   const renderField = (field: ExternalMcpConfigSchemaResolution["fields"][number]) => {
-    const label = getFieldLabel(field.key, labels, field.label);
+    const label = ["endpointUrl", "bearerToken", "timeoutMs", "customHeadersJson"].includes(field.key)
+      ? t("settings.mcp.config." + field.key)
+      : field.label;
     const commonProps = {
       label,
       placeholder: field.placeholder,
@@ -200,10 +192,10 @@ export default function McpConfigModalContent({
               value={form.bearerToken}
               onChange={(value) => setForm((current) => ({ ...current, bearerToken: value }))}
               type="password"
-              placeholder={config.hasBearerToken ? labels.clearTokenHint : field.placeholder}
+              placeholder={config.hasBearerToken ? t("settings.mcp.config.clearTokenHint") : field.placeholder}
             />
             {config.hasBearerToken ? (
-              <div className="text-xs text-text-tertiary">{labels.clearTokenHint}</div>
+              <div className="text-xs text-text-tertiary">{t("settings.mcp.config.clearTokenHint")}</div>
             ) : null}
           </div>
         );
@@ -224,12 +216,12 @@ export default function McpConfigModalContent({
     <div className="flex h-full min-h-0 flex-col">
       <div className="stable-scrollbar min-h-0 flex-1 space-y-4 overflow-y-auto pr-1">
         <div className="rounded-ui-control border border-border bg-surface-secondary px-3 py-2 text-xs text-text-secondary">
-          {labels.knownPartial}
+          {t("settings.mcp.config.knownPartial")}
         </div>
 
         {isCommandTransport ? (
           <div className="space-y-2 rounded-ui-control border border-border bg-surface-secondary px-3 py-3">
-            <div className="text-xs font-medium text-text-secondary">{labels.launcher}</div>
+            <div className="text-xs font-medium text-text-secondary">{t("settings.mcp.config.launcher")}</div>
             <div className="flex flex-wrap items-center gap-2 text-sm text-text-primary">
               <span className="rounded-full border border-border bg-surface-primary px-2 py-0.5 text-[11px] text-text-tertiary">
                 {form.command || "npx"}
@@ -241,7 +233,7 @@ export default function McpConfigModalContent({
               ) : null}
             </div>
             <div className="text-xs leading-5 text-text-tertiary">
-              {packageHint ? labels.packageLauncher : labels.localLauncher}
+              {packageHint ? t("settings.mcp.config.packageLauncher") : t("settings.mcp.config.localLauncher")}
             </div>
           </div>
         ) : null}
@@ -250,7 +242,7 @@ export default function McpConfigModalContent({
 
         {showsAuth ? (
           <div className="space-y-2">
-            <div className="text-xs font-medium text-text-secondary">{labels.authType}</div>
+            <div className="text-xs font-medium text-text-secondary">{t("settings.mcp.config.authType")}</div>
             <div className="flex flex-wrap gap-2">
               <Button
                 variant={form.authType === "none" ? "secondary" : "outline"}
@@ -258,7 +250,7 @@ export default function McpConfigModalContent({
                 onClick={() => setForm((current) => ({ ...current, authType: "none" }))}
                 disabled={isSubmitting}
               >
-                {labels.authTypeNone}
+                {t("settings.mcp.config.authTypeNone")}
               </Button>
               <Button
                 variant={form.authType === "bearer" ? "secondary" : "outline"}
@@ -266,7 +258,7 @@ export default function McpConfigModalContent({
                 onClick={() => setForm((current) => ({ ...current, authType: "bearer" }))}
                 disabled={isSubmitting}
               >
-                {labels.authTypeBearer}
+                {t("settings.mcp.config.authTypeBearer")}
               </Button>
             </div>
           </div>
@@ -274,7 +266,7 @@ export default function McpConfigModalContent({
 
         {schema.notes && schema.notes.length > 0 ? (
           <div className="space-y-1 rounded-ui-control border border-border bg-surface-secondary px-3 py-3">
-            <div className="text-xs font-medium text-text-secondary">{labels.notesTitle}</div>
+            <div className="text-xs font-medium text-text-secondary">{t("settings.mcp.config.notesTitle")}</div>
             {schema.notes.map((note) => (
               <div key={note} className="text-xs text-text-tertiary">
                 {note}
@@ -292,7 +284,7 @@ export default function McpConfigModalContent({
 
       <div className="mt-4 flex shrink-0 justify-end gap-2 border-t border-border pt-4">
         <Button variant="ghost" size="sm" onClick={onCancel} disabled={isSubmitting}>
-          {labels.cancel}
+          {t("settings.mcp.config.cancel")}
         </Button>
         <Button
           variant="primary"
@@ -316,7 +308,7 @@ export default function McpConfigModalContent({
           }
         >
           {isSubmitting ? <Loader2 className="h-4 w-4 animate-spin" /> : null}
-          {isSubmitting ? labels.saveLoading : labels.save}
+          {isSubmitting ? t("settings.mcp.config.saveLoading") : t("settings.mcp.config.save")}
         </Button>
       </div>
     </div>

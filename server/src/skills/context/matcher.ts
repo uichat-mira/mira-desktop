@@ -1,4 +1,5 @@
 import path from "node:path";
+import { isUnavailableSkillId } from "../availability.js";
 import type { NormalizedChatMessage } from "@/services/provider-proxy.message-protocol.js";
 import type {
   SkillManifest,
@@ -43,38 +44,6 @@ const SEMANTIC_HINTS: Record<string, Array<{ pattern: RegExp; weight: number; la
   pptx: [
     { pattern: /\bpptx?\b|powerpoint/i, weight: 0.92, label: "PowerPoint/PPTX" },
     { pattern: /幻灯片|演示文稿|路演.*(?:ppt|演示)|deck\b/i, weight: 0.82, label: "presentation" },
-  ],
-  miradocs: [
-    {
-      pattern: /\bmiradocs\b|mira\s*docs|@uichat-mira\/docs/i,
-      weight: 0.97,
-      label: "MiraDocs product",
-    },
-    {
-      pattern:
-        /(?:新建|创建|搭建|初始化|建一个|建个|做一个|做个).{0,16}(?:MiraDocs|文档站|博客站|网站|站点)|(?:MiraDocs|文档站|博客站|网站|站点).{0,12}(?:新建|创建|搭建|初始化)/i,
-      weight: 0.68,
-      label: "site creation",
-    },
-    {
-      pattern:
-        /(?:把|将).{0,30}(?:文章|Markdown|博客|文档).{0,16}(?:发成|发布|放到|上线)|(?:发布|上线).{0,16}(?:博客|文档|文章|Markdown)/i,
-      weight: 0.88,
-      label: "content publishing",
-    },
-    {
-      pattern:
-        /(?:MiraDocs|文档站|博客站|网站|站点).{0,24}(?:构建失败|部署失败|内容未发现|链接失效|诊断|修复|升级|迁移|改名|改标题|改导航|GitHub Pages)|(?:修复|诊断|升级|迁移|修改|维护).{0,24}(?:MiraDocs|文档站|博客站|网站|站点)/i,
-      weight: 0.84,
-      label: "site maintenance",
-    },
-  ],
-  "fertility-assessment": [
-    {
-      pattern: /备孕.*(?:评估|分析|报告)|生育力.*(?:评估|分析|报告)|夫妻.*备孕|试管.*(?:复盘|评估|报告)/i,
-      weight: 0.96,
-      label: "fertility assessment",
-    },
   ],
 };
 
@@ -167,11 +136,13 @@ export class SkillMatcher {
     messages: NormalizedChatMessage[];
     manifests: SkillManifest[];
   }): SkillMatchResult {
-    const explicit = matchExplicit(input.query, input.manifests);
+    const manifests = input.manifests.filter(manifest => !isUnavailableSkillId(manifest.id));
+    const explicit = matchExplicit(input.query, manifests);
     if (explicit) return { primary: explicit, secondary: [] };
 
+    const automatic = manifests.filter(manifest => !manifest.disableModelInvocation);
     const candidates: SkillMatchCandidate[] = [];
-    const availableIds = new Set(input.manifests.map((manifest) => manifest.id));
+    const availableIds = new Set(automatic.map((manifest) => manifest.id));
     for (const [index, skillId] of detectAttachmentSkillIds(input.messages).entries()) {
       if (!availableIds.has(skillId)) continue;
       candidates.push(
@@ -183,7 +154,7 @@ export class SkillMatcher {
         }),
       );
     }
-    candidates.push(...semanticCandidates(input.query, input.manifests));
+    candidates.push(...semanticCandidates(input.query, automatic));
 
     const bestBySkill = new Map<string, SkillMatchCandidate>();
     for (const candidate of candidates) {

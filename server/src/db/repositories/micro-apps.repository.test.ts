@@ -14,7 +14,7 @@ describe("microAppsRepository.initialize", () => {
     delete process.env.DATABASE_URL;
   });
 
-  it("backfills stale knowledge_query definitions so the settings card remains visible", () => {
+  it("keeps historical knowledge_query rows without exposing them", () => {
     const sqlite = getSqlite();
     sqlite.exec(`
       CREATE TABLE IF NOT EXISTS micro_app_definitions (
@@ -54,22 +54,8 @@ describe("microAppsRepository.initialize", () => {
 
     microAppsRepository.initialize();
 
-    const restored = microAppsRepository.getByType("knowledge_query");
-    expect(restored).toMatchObject({
-      id: "stale-knowledge-query",
-      type: "knowledge_query",
-      runtimeKey: "knowledge-query",
-      supportedAccessPoints: ["wecom.smart_robot"],
-    });
-    expect(restored?.description.length).toBeGreaterThan(0);
-    expect(restored?.bindingSchema.fields).toEqual(
-      expect.arrayContaining([
-        expect.objectContaining({
-          key: "knowledgeBaseId",
-          type: "knowledge_base_select",
-          required: true,
-        }),
-      ]),
-    );
+    expect(microAppsRepository.getByType("knowledge_query")).toBeNull();
+    expect(microAppsRepository.list().some(item=>item.type==="knowledge_query")).toBe(false);
+    expect(sqlite.prepare("SELECT id FROM micro_app_definitions WHERE id=?").get("stale-knowledge-query")).toBeTruthy();
   });
 });

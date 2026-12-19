@@ -122,7 +122,7 @@ Create / Review 后应通过现有公开 Read 路径重新打开产物，确认�
 - `server/src/skills/docx/SKILL.md`
 - `server/src/skills/docx/references/office-runtime-reference.md`
 - `server/src/skills/registry.ts`
-- `server/src/mcp/tools/office-document.tool.ts`
+- `server/src/tools/native/office-document.tool.ts`
 - `server/src/agent/nodes/prepare-context.ts`
 - `server/src/microapps/office-suite/contract.ts`
 - `server/src/microapps/office-suite/runtime.ts`

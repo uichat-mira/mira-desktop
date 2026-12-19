@@ -1,21 +1,16 @@
 ---
-id: github-collaboration
-displayName: GitHub 协作
+name: github-collaboration
 description: "理解和维护已授权的 GitHub 项目，管理 Issue、审查 Pull Request、诊断 Actions，并在 Harness 审批边界内安全推进远程变更。"
-version: 0.1.0
-category: development
-visibility: public
-source: Mira
-status: draft
-executionContext: fork
-agent: subAgent
-allowedTools: github_repository, github_issue, github_pull_request, github_actions
-workspaceBound: false
+metadata:
+  displayName: "GitHub 协作"
+  version: "0.1.0"
+  category: "development"
+  visibility: "public"
+  source: "Mira"
+  status: "draft"
 ---
 
-# Draft status
-
-这是一份 GitHub 协作 Base Skill 拟稿。
+# GitHub 协作
 
 它通过渐进式披露向 Agent 提供 GitHub 项目协作方法、执行顺序、质量规则和交付格式。它不是 Tool，不注册能力，不扩大 `state.toolExposure`，不绕过 Harness 的仓库授权、Policy、审批、Evidence 或 Trace。
 
@@ -28,7 +23,7 @@ github_pull_request
 github_actions
 ```
 
-Skill 命中只表示“当前任务应该采用 GitHub 协作方法”。四个工具是否真实可用，继续以 Harness 和当前环境为准。
+选择此 Skill 只表示“当前任务应该采用 GitHub 协作方法”。四个工具是否真实可用，继续以 Harness 和当前环境为准。
 
 # 一句话目标
 

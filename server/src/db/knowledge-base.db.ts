@@ -401,7 +401,7 @@ const ensureDefaultKnowledgeBase = () => {
     .run();
 };
 
-export const initializeKnowledgeBaseDatabase = () => {
+export const initializeKnowledgeBaseDatabase = (options: { historicalOnly?: boolean } = {}) => {
   try {
     const sqlite = getSqlite();
     applySqliteConnectionPragmas(sqlite);
@@ -409,8 +409,10 @@ export const initializeKnowledgeBaseDatabase = () => {
     ensureKnowledgeBaseTables();
     ensureKnowledgeBaseMetadataColumn(sqlite);
     repairKnowledgeBaseModelConfigForeignKeys(sqlite);
-    ensureDocumentChunkFts();
-    ensureDefaultKnowledgeBase();
+    if (!options.historicalOnly) {
+      ensureDocumentChunkFts();
+      ensureDefaultKnowledgeBase();
+    }
   } catch (error) {
     console.error("Failed to initialize knowledge base database:", error);
     throw error;

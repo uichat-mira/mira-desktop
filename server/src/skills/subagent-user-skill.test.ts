@@ -2,7 +2,6 @@ import fs from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
-import { resolveSubAgentExecutionProfile } from "./agent/profiles.js";
 import { SkillScanner } from "./context/scanner.js";
 import {
   importMarkdownSkill,
@@ -31,7 +30,7 @@ const createUserRoot = async () => {
 };
 
 describe("uploaded Skill -> subAgent contract", () => {
-  it("keeps the author content and appends only missing executable-manual sections", async () => {
+  it("keeps the author content without injecting a private Agent manual", async () => {
     await createUserRoot();
 
     const imported = await importMarkdownSkill({
@@ -41,15 +40,15 @@ describe("uploaded Skill -> subAgent contract", () => {
     });
 
     expect(imported.content).toContain("# 产品复盘教练");
-    expect(imported.content).toContain("executionContext: fork");
-    expect(imported.content).toContain("agent: subAgent");
-    expect(imported.content).toContain("## 何时使用");
-    expect(imported.content).toContain("## 执行计划");
-    expect(imported.content).toContain("## 边界与安全");
-    expect(imported.content).toContain("## 完成标准");
+    expect(imported.content).not.toContain("executionContext: fork");
+    expect(imported.content).not.toContain("agent: subAgent");
+    expect(imported.content).not.toContain("## 何时使用");
+    expect(imported.content).not.toContain("## 执行计划");
+    expect(imported.content).not.toContain("## 边界与安全");
+    expect(imported.content).not.toContain("## 完成标准");
   });
 
-  it("automatically derives one subAgent profile without granting Markdown-declared tools", async () => {
+  it("keeps uploaded Skill metadata unprivileged without granting Markdown-declared tools", async () => {
     const root = await createUserRoot();
 
     const imported = await importMarkdownSkill({
@@ -81,18 +80,7 @@ Use the requested capabilities.`,
       workspaceBound: false,
     });
 
-    const profile = resolveSubAgentExecutionProfile({
-      id: manifest!.id,
-      execution: manifest!.execution,
-    });
-    expect(profile).toEqual({
-      skillId: imported.id,
-      mode: "forked-agent",
-      engine: "pi-agent-core",
-      allowedHarnessToolIds: [],
-      runtimeBindings: [],
-      workspaceBound: false,
-    });
+
   });
 
   it("keeps a manually placed user package unprivileged even when it reuses a built-in id", async () => {

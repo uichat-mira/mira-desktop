@@ -5,7 +5,7 @@ import { RequireAuth } from "./route-guards/RequireAuth";
 import LoginPage from "../features/auth/pages/LoginPage";
 import ExtensionAuthorizePage from "../features/auth/pages/ExtensionAuthorizePage";
 import BaseLayout from "@/app/Layouts/BaseLayout";
-import HomePage from "@/features/dashboard/pages/HomePage";
+import HomePage from "@/features/home/pages/HomePage";
 import { RouteErrorBoundary } from "@/shared/ui/ErrorBoundary";
 import { settingsRoutes } from "@/app/routes/settingsRoutes";
 import { ChatApplicationStateBoundary } from "@/app/ChatApplicationStateBoundary";

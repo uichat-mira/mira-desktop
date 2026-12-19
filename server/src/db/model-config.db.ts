@@ -7,11 +7,8 @@ import { providerConnectionRepository } from "@/db/repositories/provider-setting
 import { applySqliteConnectionPragmas } from "@/db/init-utils";
 import {
   DEFAULT_PROVIDER_CONNECTIONS,
-  DEFAULT_IMAGE_GENERATION_PARAMS,
   DEFAULT_VOICE_PARAMS,
   DEFAULT_ROLE_CONFIGS,
-  MANAGED_AGENT_TASK_PARAMS,
-  MANAGED_TASK_PARAMS,
   PARAM_TEMPLATES,
 } from "@/services/model-config.defaults.js";
 import {
@@ -29,23 +26,6 @@ const parseParams = (paramsJson: string) => {
   } catch {
     return {};
   }
-};
-
-const hasLegacyTaskParams = (params: Record<string, unknown>) =>
-  params.temperature === 0.7 &&
-  params.topP === 0.9 &&
-  params.topK === 40 &&
-  params.maxTokens === 2048 &&
-  params.frequencyPenalty === 0 &&
-  params.presencePenalty === 0;
-
-const needsManagedTaskParams = (params: Record<string, unknown>) => {
-  const expectedEntries = Object.entries(MANAGED_TASK_PARAMS);
-
-  return (
-    hasLegacyTaskParams(params) ||
-    expectedEntries.some(([key, value]) => params[key] !== value)
-  );
 };
 
 const providerCodeSqlValues = toSqlEnumValues(PROVIDER_CODE_VALUES);
@@ -565,7 +545,8 @@ export const initializeModelConfigDatabase = (): void => {
     sqlite.exec(`
       UPDATE model_configs
       SET provider_connection_id = provider_code
-      WHERE provider_connection_id IS NULL
+      WHERE type = 'voice'
+        AND provider_connection_id IS NULL
         AND provider_code IS NOT NULL
         AND provider_code IN (${providerCodeSqlValues})
     `);
@@ -580,88 +561,6 @@ export const initializeModelConfigDatabase = (): void => {
           providerCode: config.providerCode,
           providerConnectionId: config.providerCode,
           remoteModelId: config.remoteModelId,
-        });
-      }
-    }
-
-    const rerankDefault = DEFAULT_ROLE_CONFIGS.find(
-      (config) => config.type === "rerank",
-    );
-    const existingRerank = modelConfigRepository.findDefaultByType("rerank");
-
-    if (
-      rerankDefault &&
-      existingRerank &&
-      !existingRerank.providerCode &&
-      !existingRerank.remoteModelId
-    ) {
-      modelConfigRepository.upsertDefault({
-        type: rerankDefault.type,
-        name: rerankDefault.name,
-        params: JSON.stringify(rerankDefault.params),
-        providerCode: rerankDefault.providerCode,
-        providerConnectionId: rerankDefault.providerCode,
-        remoteModelId: rerankDefault.remoteModelId,
-      });
-    }
-
-    const existingTask = modelConfigRepository.findDefaultByType("task");
-
-    if (existingTask) {
-      const currentTaskParams = parseParams(existingTask.params);
-      if (needsManagedTaskParams(currentTaskParams)) {
-        modelConfigRepository.updateDefault("task", {
-          params: JSON.stringify({
-            ...currentTaskParams,
-            ...MANAGED_TASK_PARAMS,
-          }),
-        });
-      }
-    }
-
-    const agentTaskDefault = DEFAULT_ROLE_CONFIGS.find(
-      (config) => config.type === "agentTask",
-    );
-    const existingAgentTask = modelConfigRepository.findDefaultByType("agentTask");
-
-    if (agentTaskDefault && existingAgentTask) {
-      const currentAgentTaskParams = parseParams(existingAgentTask.params);
-      const needsUpdate = Object.entries(MANAGED_AGENT_TASK_PARAMS).some(
-        ([key, value]) => currentAgentTaskParams[key] !== value,
-      );
-
-      if (needsUpdate) {
-        modelConfigRepository.updateDefault("agentTask", {
-          params: JSON.stringify({
-            ...currentAgentTaskParams,
-            ...MANAGED_AGENT_TASK_PARAMS,
-          }),
-          providerConnectionId: existingAgentTask.providerConnectionId ?? null,
-        });
-      }
-    }
-
-    const imageGenerationDefault = DEFAULT_ROLE_CONFIGS.find(
-      (config) => config.type === "imageGeneration",
-    );
-    const existingImageGeneration =
-      modelConfigRepository.findDefaultByType("imageGeneration");
-
-    if (imageGenerationDefault && existingImageGeneration) {
-      const currentImageGenerationParams = parseParams(
-        existingImageGeneration.params,
-      );
-      if (
-        typeof currentImageGenerationParams.enabled !== "boolean" ||
-        currentImageGenerationParams.enabled !==
-          DEFAULT_IMAGE_GENERATION_PARAMS.enabled
-      ) {
-        modelConfigRepository.updateDefault("imageGeneration", {
-          params: JSON.stringify({
-            ...currentImageGenerationParams,
-            ...DEFAULT_IMAGE_GENERATION_PARAMS,
-          }),
-          providerConnectionId: existingImageGeneration.providerConnectionId ?? null,
         });
       }
     }

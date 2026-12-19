@@ -1,16 +1,13 @@
 ---
-id: wechat-article-layout
-displayName: 微信公众号文章排版
+name: wechat-article-layout
 description: "把 URL、上传文件、工作区 Markdown 或粘贴正文排成微信公众号可直接粘贴的 HTML。支持终端暗黑、清爽简约、杂志暖调、学术规整；未指定风格时先确认。"
-version: 0.1.0
-category: content
-visibility: public
-source: Mira
-status: review
-execution.context: fork
-execution.agent: subAgent
-execution.allowedTools: read, terminal
-execution.workspaceBound: true
+metadata:
+  displayName: "微信公众号文章排版"
+  version: "0.1.0"
+  category: "content"
+  visibility: "public"
+  source: "Mira"
+  status: "review"
 ---
 
 # 公众号文章排版
@@ -54,7 +51,7 @@ execution.workspaceBound: true
 
 ## 2. 生成 HTML
 
-用 `skill_read_resource` 读取脚本。脚本会自动物化到工作区，结果返回 `workspacePath`。
+用当前已授权的 `read` 读取脚本资源，将其原样通过已授权的 write 写入工作区，取得工作区相对路径 `workspacePath`；写入及执行均遵循现有审批。旧 Planner 如已提供 `skill_read_resource`，可使用其物化结果，避免重复写入。
 
 输出文件固定为工作区根目录的 `article-wechat.html`，直接执行：
 
@@ -62,7 +59,7 @@ execution.workspaceBound: true
 python <workspacePath> --input <article.md> --output article-wechat.html --style <style> --title <title> --source <source>
 ```
 
-禁止把脚本源码拼进 `terminal.command`，也不要再次复制或重写脚本。Windows 可回退 `py -3`。不得运行 `pip`、`conda` 或创建虚拟环境；脚本只用 `argparse`、`os`、`re`。没有 Python 时返回 capability 缺口。
+禁止把脚本源码拼进 `terminal.command`，不要重写脚本或重复物化。Windows 可回退 `py -3`。不得运行 `pip`、`conda` 或创建虚拟环境；脚本只用 `argparse`、`os`、`re`。没有 Python 时返回 capability 缺口。
 
 ## 3. 处理图片
 

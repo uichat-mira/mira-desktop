@@ -4,8 +4,8 @@ import { afterAll, beforeAll, test } from "vitest";
 import { resetDatabaseClients } from "@/db/index.js";
 import { createTimestampedTestArtifactPath } from "@/test-support/artifacts.js";
 import { imageGenerationJobsRepository } from "./image-generation-jobs.repository.js";
-import { createImageGenerationService } from "@/microapps/image-generation/core/service.js";
-import { LocalImageGenerationArtifactStore } from "@/microapps/image-generation/artifacts/store.js";
+import { createImageGenerationService } from "@/image-generation/core/service.js";
+import { LocalImageGenerationArtifactStore } from "@/image-generation/artifacts/store.js";
 
 const dbPath = createTimestampedTestArtifactPath("db", "image-generation-persistence", ".sqlite");
 
@@ -25,7 +25,7 @@ test("persists a generation job across database client restart", async () => {
     providerId: "test",
     executionKind: "sync-http" as const,
     status: "succeeded" as const,
-    requestSummary: { providerId: "test", providerParamKeys: [], inputFileCount: 0, hasWorkflowApiJson: false },
+    requestSummary: { providerId: "test", providerParamKeys: [] },
     artifacts: [{ id: "artifact", type: "image" as const, source: "base64" as const, mimeType: "image/png", localPath: "D:\\media\\result.png" }],
     createdAt: "2026-01-01T00:00:00.000Z",
     updatedAt: "2026-01-01T00:01:00.000Z",
@@ -49,7 +49,7 @@ test("image generation service restores a real artifact after database client re
   assert.equal(fs.existsSync(artifactPath), true);
   resetDatabaseClients();
   imageGenerationJobsRepository.initialize();
-  const restored = await createService().getGeneration(created.id);
+  const restored = await imageGenerationJobsRepository.getById(created.id);
   assert.equal(restored?.id, created.id);
   assert.equal(restored?.artifacts[0]?.localPath, artifactPath);
   assert.equal(fs.readFileSync(restored!.artifacts[0]!.localPath!, "utf8"), "real-png");

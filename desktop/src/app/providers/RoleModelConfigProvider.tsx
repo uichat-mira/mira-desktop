@@ -7,47 +7,17 @@ import {
   useState,
   type ReactNode,
 } from "react";
+import { getAgentLanguageModelBindings, listLanguageModelProviders } from "@/shared/api/languageModels";
+import type { AgentLanguageModelBinding, LanguageModelProvider } from "@ui-chat-mira/core/language-models";
 import { useAuth } from "@/app/providers/AuthProvider";
-import {
-  getRoleModelConfigs,
-  type RoleModelConfig,
-  type RoleModelType,
-} from "@/shared/api/modelSettings";
-import {
-  hasConfiguredProviderBinding,
-  resolveGlobalModelAccessStatus,
-  type GlobalModelAccessStatus,
-} from "@/shared/business/modelAccess";
-
-type RoleModelConfigMap = Record<RoleModelType, RoleModelConfig | null>;
-
 type RoleModelConfigContextValue = {
-  configs: RoleModelConfig[];
-  configMap: RoleModelConfigMap;
-  modelAccessStatus: GlobalModelAccessStatus;
   loading: boolean;
   loaded: boolean;
   errorMessage: string;
   hasDefaultLlm: boolean;
-  hasDefaultEmbedding: boolean;
-  refresh: () => Promise<RoleModelConfig[]>;
-};
-
-const emptyConfigMap: RoleModelConfigMap = {
-  llm: null,
-  embedding: null,
-  rerank: null,
-  task: null,
-  agentTask: null,
-  evaluation: null,
-  imageGeneration: null,
-  voice: null,
-};
-
-const disconnectedModelAccessStatus: GlobalModelAccessStatus = {
-  llmConnected: false,
-  embeddingConnected: false,
-  rerankConnected: false,
+  languageProviders: LanguageModelProvider[];
+  mainModel: {binding:AgentLanguageModelBinding;name:string;key:string}|null;
+  refresh: () => Promise<void>;
 };
 
 const RoleModelConfigContext =
@@ -55,66 +25,46 @@ const RoleModelConfigContext =
 
 const ROLE_MODEL_CONFIG_CHANGED_EVENT = "role-model-config-changed";
 
-function hasConfiguredRoleModel(
-  config: RoleModelConfig | null | undefined,
-): boolean {
-  return hasConfiguredProviderBinding(config);
-}
-
-function buildConfigMap(configs: RoleModelConfig[]): RoleModelConfigMap {
-  const nextMap = { ...emptyConfigMap };
-
-  for (const config of configs) {
-    nextMap[config.type] = config;
-  }
-
-  return nextMap;
-}
-
-/**
- * RoleModelConfigProvider caches default model assignments for chat/runtime
- * gating and settings display.
- *
- * Risk note:
- * Chat send availability, RAG gating and provider-specific transport behavior
- * all read from this provider. Treat it as shared runtime state, not a purely
- * settings-page concern.
- */
 export function RoleModelConfigProvider({
   children,
 }: {
   children: ReactNode;
 }) {
   const { session } = useAuth();
-  const [configs, setConfigs] = useState<RoleModelConfig[]>([]);
+  const [languageProviders, setLanguageProviders] = useState<LanguageModelProvider[]>([]);
+  const [mainModel,setMainModel]=useState<RoleModelConfigContextValue["mainModel"]>(null);
   const [loading, setLoading] = useState(false);
   const [loaded, setLoaded] = useState(false);
   const [errorMessage, setErrorMessage] = useState("");
 
   const refresh = useCallback(async () => {
     if (!session?.token) {
-      setConfigs([]);
+      setLanguageProviders([]);
+      setMainModel(null);
       setLoading(false);
       setLoaded(false);
       setErrorMessage("");
-      return [];
+      return;
     }
 
     setLoading(true);
 
     try {
-      const nextConfigs = await getRoleModelConfigs();
-      setConfigs(nextConfigs);
+      const [bindings, providers] = await Promise.all([getAgentLanguageModelBindings(),listLanguageModelProviders()]);
+      setLanguageProviders(providers);
+      const selected=bindings.main;
+      const provider=selected?providers.find(p=>p.id===selected.providerId):undefined;
+      const entry=provider?.models.find(m=>m.id===selected?.modelId);
+      setMainModel(selected&&provider&&entry?{binding:selected,name:entry.name,key:JSON.stringify([selected,provider.protocol,provider.endpoint])}:null);
       setLoaded(true);
       setErrorMessage("");
-      return nextConfigs;
     } catch (error) {
-      setConfigs([]);
+      setLanguageProviders([]);
+      setMainModel(null);
       setLoaded(true);
       setErrorMessage(
         error instanceof Error ? error.message : "加载模型配置失败",
       );
-      throw error;
     } finally {
       setLoading(false);
     }
@@ -122,7 +72,8 @@ export function RoleModelConfigProvider({
 
   useEffect(() => {
     if (!session?.token) {
-      setConfigs([]);
+      setLanguageProviders([]);
+      setMainModel(null);
       setLoading(false);
       setLoaded(false);
       setErrorMessage("");
@@ -154,34 +105,22 @@ export function RoleModelConfigProvider({
     };
   }, [refresh, session?.token]);
 
-  const configMap = useMemo(() => buildConfigMap(configs), [configs]);
-  const modelAccessStatus = useMemo(
-    () =>
-      loaded
-        ? resolveGlobalModelAccessStatus(configs)
-        : disconnectedModelAccessStatus,
-    [configs, loaded],
-  );
-
   const value = useMemo<RoleModelConfigContextValue>(
     () => ({
-      configs,
-      configMap,
-      modelAccessStatus,
       loading,
       loaded,
       errorMessage,
-      hasDefaultLlm: hasConfiguredRoleModel(configMap.llm),
-      hasDefaultEmbedding: hasConfiguredRoleModel(configMap.embedding),
+      hasDefaultLlm: Boolean(mainModel),
+      languageProviders,
+      mainModel,
       refresh,
     }),
     [
-      configs,
-      configMap,
-      modelAccessStatus,
       loading,
       loaded,
       errorMessage,
+      languageProviders,
+      mainModel,
       refresh,
     ],
   );

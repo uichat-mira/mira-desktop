@@ -6,7 +6,7 @@ description: 当用户希望进行个人或夫妻备孕/生育力梳理、复盘
 version: 1.1.0
 source: Mira Lab
 category: 健康
-visibility: public
+visibility: internal
 ---
 
 # 备孕全景评估

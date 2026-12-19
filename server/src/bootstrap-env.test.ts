@@ -7,7 +7,7 @@ import {
   findWorkspaceRoot,
 } from "./bootstrap-env.js";
 
-const touchedEnvKeys = ["LOCAL_MODEL_RAW_ROOT", "LOCAL_ONNX_WASM_ROOT"];
+const touchedEnvKeys = ["MIRA_TEST_BOOTSTRAP_PATH", "MIRA_TEST_BOOTSTRAP_RUNTIME"];
 
 afterEach(() => {
   for (const key of touchedEnvKeys) {
@@ -41,14 +41,14 @@ describe("bootstrap-env", () => {
     await fs.writeFile(
       path.join(tempRoot, ".env"),
       [
-        "LOCAL_MODEL_RAW_ROOT=D:\\models\\raw",
-        "LOCAL_ONNX_WASM_ROOT=D:\\runtime\\onnx",
+        "MIRA_TEST_BOOTSTRAP_PATH=D:\\models\\raw",
+        "MIRA_TEST_BOOTSTRAP_RUNTIME=D:\\runtime\\onnx",
       ].join("\n"),
     );
 
     applyWorkspaceEnvBootstrap(nestedDir);
 
-    expect(process.env.LOCAL_MODEL_RAW_ROOT).toBe("D:\\models\\raw");
-    expect(process.env.LOCAL_ONNX_WASM_ROOT).toBe("D:\\runtime\\onnx");
+    expect(process.env.MIRA_TEST_BOOTSTRAP_PATH).toBe("D:\\models\\raw");
+    expect(process.env.MIRA_TEST_BOOTSTRAP_RUNTIME).toBe("D:\\runtime\\onnx");
   });
 });

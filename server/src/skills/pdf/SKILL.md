@@ -5,6 +5,9 @@ description: "Create and process PDF files through Mira WenShu. Supports profess
 
 # Routing
 
+Use the deterministic domain tool only when `office_pdf` is already admitted in the current tool scope. Read its schema and respect its workspace and approval contract. A Skill does not register tools, start a private Agent, install dependencies or grant permission. If the tool or managed runtime is unavailable, report the gap.
+
+
 ## Route A — Create a new PDF
 Use `office_pdf` with `operation=create` and a structured `spec`.
 
@@ -138,7 +141,7 @@ Split/image extraction use an `outputDir` and may produce multiple artifacts.
 - Use charts only when they clarify real data; do not invent numbers to decorate a report.
 - Tables should remain readable rather than cramming excessive columns into one page.
 - References/citations must be real and verifiable when the task requires sourced factual content.
-- For image blocks, source assets must remain inside the active workspace.
+- For image blocks, source assets must remain inside the active workspace. Use structured blocks, not inline HTML/ReportLab tags. Markdown conversion is local-only; it requires the managed renderer resource policy and must not fetch remote assets.
 - A generated TOC must remain single-column, horizontally readable, correctly indented and page-number aligned.
 
 # Hard rules

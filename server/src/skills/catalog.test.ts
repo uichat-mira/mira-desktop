@@ -22,7 +22,7 @@ describe("Skill presentation catalog", () => {
       id: "xlsx",
       origin: "built-in",
       featured: true,
-      runtimeRequirements: ["wenshu-office@1.0.0"],
+      runtimeRequirements: ["wenshu-office@1.1.0"],
     });
     expect(xlsx).not.toHaveProperty("packageStatus");
     expect(docx).not.toHaveProperty("files");
@@ -42,7 +42,7 @@ describe("Skill presentation catalog", () => {
   it("resolves packaged WenShu runtime source files without inlining them into catalog lists", async () => {
     const detail = await getSkillCatalogDetail("xlsx");
     expect(
-      detail?.files.find((file) => file.path === "runtime/xlsx_runtime.py"),
+      detail?.files.find((file) => file.path === "runtime/xml_package_runtime.py"),
     ).toMatchObject({
       kind: "runtime",
       previewable: true,
@@ -50,8 +50,8 @@ describe("Skill presentation catalog", () => {
       declaredOnly: false,
     });
 
-    const content = await getSkillCatalogFileContent("xlsx", "runtime/xlsx_runtime.py");
-    expect(content?.content).toContain("WenShu spreadsheet runtime");
+    const content = await getSkillCatalogFileContent("xlsx", "runtime/xml_package_runtime.py");
+    expect(content?.content).toContain("Managed adapter for the bundled MiniMax OOXML template");
   });
 
   it("rejects path traversal and missing package files", async () => {

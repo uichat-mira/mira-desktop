@@ -1,17 +1,14 @@
-import type { FastifyInstance, FastifyPluginAsync } from "fastify";
-import { requireAuth } from "@/db/auth.db";
+import type { FastifyInstance, FastifyPluginAsync, FastifyRequest } from "fastify";
+import { requireAuth, verifyLocalBrowserProfileToken } from "@/db/auth.db";
 import { routeHandler } from "@/utils/route-errors";
 import { success } from "@/utils/index";
 import { successEnvelope, errorEnvelope } from "@/routes/schema-helpers";
-import { agentRunStore } from "./run-store";
-import { notFound } from "@/utils/route-errors";
+import { notFound, badRequest } from "@/utils/route-errors";
 import type { AgentRun } from "./types";
-import {
-  persistAgentAssistantState,
-  scheduleApprovedAgentRunResume,
-} from "./resume";
 import { getAgentRunById } from "./run-read";
-import { cancelAgentRunExecution } from "./run-control";
+import { attachDurableChat, cancelDurableChat, decideDurableChat, isDurableChatRun, readDurableChatRun, recoverDurableChat } from "./durable-runtime/chat-transport";
+import { registerTrajectoryRoutes } from "./durable-runtime/trajectory-routes";
+import { prepareEventStreamReply } from "@/routes/proxy-provider/stream-protocol";
 
 const agentApprovalRequestSchema = {
   type: "object",
@@ -95,8 +92,16 @@ const verifyRunOwnership = (run: AgentRun | undefined, userId: number) => {
   return run.userId === userId ? run : null;
 };
 
+// Run authority follows existing authenticated ownership and route scopes.
+// Native browser authority is an independent local-only credential.
+const localBrowserToken=(request:FastifyRequest)=>{
+  const header=request.headers.authorization;
+  return !request.remoteDevice&&!request.cloudRemoteCaller&&header?.startsWith("Bearer ")&&verifyLocalBrowserProfileToken(header.slice(7))?header.slice(7):undefined;
+};
+
 const registerAgentRoutes: FastifyPluginAsync = async (app: FastifyInstance) => {
   app.addHook("preHandler", requireAuth);
+  registerTrajectoryRoutes(app);
 
   app.get<{ Params: AgentRouteParams }>(
     "/agent/runs/:runId",
@@ -123,11 +128,32 @@ const registerAgentRoutes: FastifyPluginAsync = async (app: FastifyInstance) => 
         throw notFound("Agent run not found");
       }
 
+      if(isDurableChatRun(visibleRun)){
+        return success(await readDurableChatRun(visibleRun,authUser.id));
+      }
       return success(visibleRun);
     }),
   );
 
-  app.post<{ Params: AgentRouteParams }>(
+  app.get<{Params:AgentRouteParams}>("/agent/runs/:runId/events",routeHandler("获取 Durable 事件失败",async(request,reply)=>{
+    if(!request.authUser)throw notFound("Agent run not found");
+    const run=verifyRunOwnership(getAgentRunById((request.params as AgentRouteParams).runId),request.authUser.id);
+    if(!run||!isDurableChatRun(run))throw notFound("Agent run not found");
+    const stream=attachDurableChat(run,request.authUser.id);
+    prepareEventStreamReply(reply);
+    return reply.send(stream);
+  }));
+
+  app.post<{Params:AgentRouteParams}>("/agent/runs/:runId/recover",routeHandler("恢复 Durable 运行失败",async(request,reply)=>{
+    if(!request.authUser)throw notFound("Agent run not found");
+    const run=verifyRunOwnership(getAgentRunById((request.params as AgentRouteParams).runId),request.authUser.id);
+    if(!run||!isDurableChatRun(run))throw notFound("Agent run not found");
+    const stream=await recoverDurableChat(run,request.authUser.id,undefined,localBrowserToken(request));
+    prepareEventStreamReply(reply);
+    return reply.send(stream);
+  }));
+
+  app.post<{ Params: AgentRouteParams; Body: { approvalId?: string } }>(
     "/agent/runs/:runId/approve",
     {
       schema: {
@@ -152,16 +178,15 @@ const registerAgentRoutes: FastifyPluginAsync = async (app: FastifyInstance) => 
         throw notFound("Agent run not found");
       }
 
-      if (!visibleRun.pendingApproval) {
-        return success(visibleRun);
+      if(isDurableChatRun(visibleRun)){
+        return success(await decideDurableChat(visibleRun,authUser.id,request.body?.approvalId,true,localBrowserToken(request)));
       }
-
-      const runningRun = scheduleApprovedAgentRunResume(visibleRun.id);
-      return success(runningRun);
+      if (TERMINAL_AGENT_RUN_STATUSES.has(visibleRun.status)) return success(visibleRun);
+      throw badRequest("Historical Agent runs are read-only and cannot resume under the Durable Host");
     }),
   );
 
-  app.post<{ Params: AgentRouteParams }>(
+  app.post<{ Params: AgentRouteParams; Body: { approvalId?: string } }>(
     "/agent/runs/:runId/reject",
     {
       schema: {
@@ -186,27 +211,11 @@ const registerAgentRoutes: FastifyPluginAsync = async (app: FastifyInstance) => 
         throw notFound("Agent run not found");
       }
 
-      if (visibleRun.status !== "waiting_approval" || !visibleRun.pendingApproval) {
-        return success(visibleRun);
+      if(isDurableChatRun(visibleRun)){
+        return success(await decideDurableChat(visibleRun,authUser.id,request.body?.approvalId,false));
       }
-
-      const next = agentRunStore.complete(visibleRun.id, {
-        status: "blocked",
-        pendingApproval: undefined,
-        pendingToolCall: undefined,
-        selectedToolId: undefined,
-        blockedReason: "User rejected the pending approval request.",
-        terminalReason: "approval_rejected",
-      });
-      persistAgentAssistantState({
-        run: next,
-        status: "blocked",
-        content: "你已拒绝这次需要审批的工具调用，工具没有执行。",
-        blockedReason: "User rejected the pending approval request.",
-        terminalReason: "approval_rejected",
-      });
-
-      return success(next);
+      if (TERMINAL_AGENT_RUN_STATUSES.has(visibleRun.status)) return success(visibleRun);
+      throw badRequest("Historical Agent runs are read-only and cannot resume under the Durable Host");
     }),
   );
 
@@ -235,26 +244,11 @@ const registerAgentRoutes: FastifyPluginAsync = async (app: FastifyInstance) => 
         throw notFound("Agent run not found");
       }
 
-      if (TERMINAL_AGENT_RUN_STATUSES.has(visibleRun.status)) {
-        return success(visibleRun);
+      if(isDurableChatRun(visibleRun)){
+        return success(await cancelDurableChat(visibleRun,authUser.id));
       }
-
-      cancelAgentRunExecution(visibleRun.id);
-      const next = agentRunStore.complete(visibleRun.id, {
-        status: "cancelled",
-        pendingApproval: undefined,
-        pendingToolCall: undefined,
-        selectedToolId: undefined,
-        terminalReason: "cancelled",
-      });
-      persistAgentAssistantState({
-        run: next,
-        status: "cancelled",
-        content: "Agent 运行已取消。",
-        terminalReason: "cancelled",
-      });
-
-      return success(next);
+      if (TERMINAL_AGENT_RUN_STATUSES.has(visibleRun.status)) return success(visibleRun);
+      throw badRequest("Historical Agent runs are read-only and cannot resume under the Durable Host");
     }),
   );
 };

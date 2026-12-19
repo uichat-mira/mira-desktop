@@ -1,21 +1,22 @@
+import { z } from "zod";
+import type { ToolAnnotations } from "@ui-chat-mira/core/tool-risk";
 import { getSqlite } from "@/db";
-import { mcpBadRequest, mcpInternalError, mcpNotFound } from "./core/errors.js";
-import type { ToolDefinition, ToolImplementation } from "./core/definitions.js";
+import { mcpBadRequest, mcpInternalError, mcpNotFound } from "../tools/core/errors.js";
+import type { ToolDefinition, ToolImplementation } from "../tools/core/definitions.js";
 import {
   getToolImplementation,
   listToolDefinitions,
   registerTool,
   unregisterTool,
 } from "../harness/registry.js";
-import { StdioMcpSession } from "./stdio-session.js";
-import { redactExternalMcpValue } from "./external-redaction.js";
-import {
-  deriveProjectedToolId,
-  toExternalMcpToolDefinition,
-  toProjectedTool,
-} from "./external-tool-adapter.js";
+import { McpClient, StdioTransport, StreamableHttpTransport } from "@earendil-works/pi-mcp";
+import { isDeepStrictEqual } from "node:util";
+import { createHash } from "node:crypto";
+import { redactSensitiveValue } from "../tools/core/redaction.js";
+import { deriveProjectedToolId } from "./external-tool-adapter.js";
 
-const MCP_PROTOCOL_VERSION = "2025-06-18";
+import { createClient, negotiate, normalizeDiscoveredTools, projectTool, toolResult } from "./client.js";
+import { builtinBinding, eligibleBuiltins } from "./builtin.js";
 const DISCLAIMER_TEXT_HASH = "external-mcp-disclaimer-v1";
 
 export type ExternalMcpTransportKind = "streamable-http" | "stdio";
@@ -53,6 +54,7 @@ export interface ExternalMcpDiscoveredTool {
   description: string;
   inputSchema: Record<string, unknown>;
   outputSchema?: Record<string, unknown>;
+  annotations?: ToolAnnotations;
   projectedCapabilityId: string;
 }
 
@@ -70,7 +72,7 @@ export interface ExternalMcpConfigField {
 export interface ExternalMcpConfigSchemaResolution {
   fields: ExternalMcpConfigField[];
   completeness: "known-partial" | "known-good" | "unknown";
-  sources: Array<"preset" | "marketplace" | "server-self-describe" | "manual">;
+  sources: Array<"preset" | "server-self-describe" | "manual">;
   notes?: string[];
 }
 
@@ -184,33 +186,6 @@ interface ExternalMcpServerRow {
   secret_json: string;
 }
 
-interface JsonRpcResponse<T> {
-  jsonrpc?: "2.0";
-  id?: string | number | null;
-  result?: T;
-  error?: {
-    code?: number;
-    message?: string;
-  };
-}
-
-interface InitializeResult {
-  protocolVersion?: string;
-  serverInfo?: ExternalMcpRemoteServerInfo;
-  capabilities?: Record<string, unknown>;
-  sessionId?: string;
-}
-
-interface ToolsListResult {
-  tools?: Array<{
-    name?: string;
-    title?: string;
-    description?: string;
-    inputSchema?: Record<string, unknown>;
-    outputSchema?: Record<string, unknown>;
-  }>;
-}
-
 const nowIso = () => new Date().toISOString();
 
 const slugifyServerId = (value: string) =>
@@ -234,14 +209,6 @@ const sanitizeServerId = (input: CreateExternalMcpServerInput) => {
     throw mcpBadRequest("External MCP server id is required");
   }
   return id;
-};
-
-const parseJsonObject = (value: string): Record<string, unknown> => {
-  const parsed = JSON.parse(value);
-  if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) {
-    throw new Error("Expected JSON object");
-  }
-  return parsed as Record<string, unknown>;
 };
 
 const parseDiscoveredTools = (value: string): ExternalMcpDiscoveredTool[] => {
@@ -324,22 +291,22 @@ const parseSecretJson = (
 };
 
 const DEFAULT_TIMEOUT_MS = 30000;
-const stdioSessions = new Map<string, StdioMcpSession>();
-
-const redactExternalMcpText = (value: string, row?: ExternalMcpServerRow) => {
-  const secret = row ? parseSecretJson(row.secret_json).bearerToken : undefined;
-  return String(redactExternalMcpValue(value, secret ? [secret] : []));
+type LiveMcp = {
+  client: McpClient;
+  transport: StdioTransport | StreamableHttpTransport;
+  ready: Promise<void>;
 };
+const sessions = new Map<string, LiveMcp>();
 
+const secretsFor = (row?: ExternalMcpServerRow) => {
+  if (!row) return [];
+  const config = toRuntimeConfig(row);
+  return [config.bearerToken ?? "", ...Object.values(config.customHeaders), ...Object.values(config.env ?? {})].filter(Boolean);
+};
+const redactExternalMcpText = (value: string, row?: ExternalMcpServerRow) =>
+  String(redactSensitiveValue(value, secretsFor(row)));
 const externalMcpFailure = (error: unknown, row?: ExternalMcpServerRow) =>
   new Error(redactExternalMcpText(error instanceof Error ? error.message : String(error), row));
-
-const canRecoverExternalMcpSession = (error: unknown) => {
-  const message = error instanceof Error ? error.message : String(error);
-  return /session|initialize|timed out|HTTP (?:400|404|405|406|410)|not available|closed unexpectedly/iu.test(
-    message,
-  );
-};
 
 const toRuntimeConfig = (row: ExternalMcpServerRow): ExternalMcpRuntimeConfig => {
   const config = parseConfigJson(row.config_json);
@@ -398,7 +365,7 @@ const formatConnectFailureMessage = (row: ExternalMcpServerRow, error: unknown) 
     return "连接失败：当前系统环境里找不到 uvx。请确认 uv 已安装，或把启动命令改成可执行的完整路径。";
   }
 
-  if (raw.includes("timeout")) {
+  if (raw.includes("timeout") || raw.includes("timed out")) {
     return `连接失败：请求超时。${raw}`;
   }
 
@@ -842,6 +809,53 @@ const ensureStdioCommand = (command: string | undefined) => {
   return normalized;
 };
 
+const importSchema = z.object({
+  disclaimerAccepted: z.literal(true),
+  servers: z.array(z.object({
+    name: z.string().trim().min(1),
+    config: z.union([
+      z.object({
+        command: z.string().trim().min(1),
+        args: z.array(z.string()).optional(),
+        env: z.record(z.string()).optional(),
+      }).strict(),
+      z.object({
+        url: z.string().url(),
+        headers: z.record(z.string()).optional(),
+      }).strict(),
+    ]),
+  })).min(1),
+});
+
+// Never inherit an existing Agent grant, even on a normalized ID collision.
+export const importExternalMcpServers = (input: unknown) => {
+  const parsed = importSchema.safeParse(input);
+  if (!parsed.success) throw mcpBadRequest("Invalid MCP configuration or missing consent");
+  initializeExternalMcpDatabase();
+  return getSqlite().transaction(() => parsed.data.servers.map(({ name, config }) => {
+    const id = slugifyServerId(name) || "manual-" + createHash("sha256").update(name).digest("hex").slice(0, 24);
+    const local = "command" in config;
+    createExternalMcpServer({
+      id,
+      displayName: name,
+      disclaimerAccepted: true,
+      transport: local
+        ? { kind: "stdio", command: config.command, args: config.args }
+        : { kind: "streamable-http", url: config.url },
+    });
+    if (local ? config.env : config.headers) {
+      updateExternalMcpServerConfig(id, {
+        endpointUrl: local ? undefined : config.url,
+        envJson: local ? JSON.stringify(config.env) : undefined,
+        authType: "none",
+        timeoutMs: DEFAULT_TIMEOUT_MS,
+        customHeadersJson: local ? "{}" : JSON.stringify(config.headers),
+      });
+    }
+    return id;
+  }))();
+};
+
 export const createExternalMcpServer = (
   input: CreateExternalMcpServerInput,
 ): ExternalMcpServerRecord => {
@@ -868,11 +882,7 @@ export const createExternalMcpServer = (
   }
 
   initializeExternalMcpDatabase();
-  const existing = getServerRow(id);
-  if (existing) {
-    unregisterExternalMcpServerCapabilities(toRecord(existing));
-    disposeExternalMcpServerSession(id);
-  }
+  if (getServerRow(id)) throw mcpBadRequest("MCP server already exists: " + input.displayName);
   const nextRecord = {
     id,
     source: input.registryUrl ? "registry" : "manual",
@@ -889,10 +899,10 @@ export const createExternalMcpServer = (
     argsJson: JSON.stringify(args),
     status: "configured" as const,
     enabled: 1,
-    agentEnabled: existing ? Number(existing.agent_enabled ?? 0) : 0,
+    agentEnabled: 0,
     disclaimerAcceptedAt: createdAt,
     disclaimerTextHash: input.disclaimerTextHash ?? DISCLAIMER_TEXT_HASH,
-    createdAt: existing?.created_at ?? createdAt,
+    createdAt: createdAt,
     updatedAt: createdAt,
     lastConnectedAt: null,
     lastError: null,
@@ -901,62 +911,26 @@ export const createExternalMcpServer = (
     remoteServerInfoJson: "null",
     remoteCapabilitiesJson: "null",
     discoveredToolsJson: "[]",
-    configJson: existing?.config_json ?? "{}",
-    secretJson: existing?.secret_json ?? "{}",
+    configJson: "{}",
+    secretJson: "{}",
   };
 
-  if (existing) {
-    getSqlite()
-      .prepare(
-        `
-          UPDATE external_mcp_servers
-          SET source = @source,
-              registry_url = @registryUrl,
-              package_name = @packageName,
-              documentation_url = @documentationUrl,
-              repository_url = @repositoryUrl,
-              display_name = @displayName,
-              description = @description,
-              version = @version,
-              transport_kind = @transportKind,
-              endpoint_url = @endpointUrl,
-              command = @command,
-              args_json = @argsJson,
-              status = @status,
-              enabled = @enabled,
-              agent_enabled = @agentEnabled,
-              disclaimer_accepted_at = @disclaimerAcceptedAt,
-              disclaimer_text_hash = @disclaimerTextHash,
-              last_connected_at = @lastConnectedAt,
-              last_error = @lastError,
-              session_id = @sessionId,
-              protocol_version = @protocolVersion,
-              remote_server_info_json = @remoteServerInfoJson,
-              remote_capabilities_json = @remoteCapabilitiesJson,
-              discovered_tools_json = @discoveredToolsJson,
-              updated_at = @updatedAt
-          WHERE id = @id
-        `,
-      )
-      .run(nextRecord);
-  } else {
-    getSqlite()
-      .prepare(
-        `
-          INSERT INTO external_mcp_servers (
-            id, source, registry_url, package_name, documentation_url, repository_url, display_name, description, version,
-            transport_kind, endpoint_url, command, args_json, status, enabled, agent_enabled, disclaimer_accepted_at,
-            disclaimer_text_hash, created_at, updated_at, remote_server_info_json,
-            remote_capabilities_json, discovered_tools_json, config_json, secret_json
-          )
-          VALUES (@id, @source, @registryUrl, @packageName, @documentationUrl, @repositoryUrl, @displayName, @description, @version,
-            @transportKind, @endpointUrl, @command, @argsJson, @status, @enabled, @agentEnabled, @disclaimerAcceptedAt,
-            @disclaimerTextHash, @createdAt, @updatedAt, @remoteServerInfoJson,
-            @remoteCapabilitiesJson, @discoveredToolsJson, @configJson, @secretJson)
-        `,
-      )
-      .run(nextRecord);
-  }
+  getSqlite()
+    .prepare(
+      `
+        INSERT INTO external_mcp_servers (
+          id, source, registry_url, package_name, documentation_url, repository_url, display_name, description, version,
+          transport_kind, endpoint_url, command, args_json, status, enabled, agent_enabled, disclaimer_accepted_at,
+          disclaimer_text_hash, created_at, updated_at, remote_server_info_json,
+          remote_capabilities_json, discovered_tools_json, config_json, secret_json
+        )
+        VALUES (@id, @source, @registryUrl, @packageName, @documentationUrl, @repositoryUrl, @displayName, @description, @version,
+          @transportKind, @endpointUrl, @command, @argsJson, @status, @enabled, @agentEnabled, @disclaimerAcceptedAt,
+          @disclaimerTextHash, @createdAt, @updatedAt, @remoteServerInfoJson,
+          @remoteCapabilitiesJson, @discoveredToolsJson, @configJson, @secretJson)
+      `,
+    )
+    .run(nextRecord);
   return getRequiredServer(id);
 };
 
@@ -1004,7 +978,7 @@ export const getExternalMcpServerConfigSchema = (
         },
       ],
       completeness: "known-partial",
-      sources: server.source === "registry" ? ["marketplace", "manual"] : ["manual"],
+      sources: ["manual"],
       notes: [
         "This schema is a known configuration draft for stdio MCP servers and may be incomplete.",
         "Args must be entered as a JSON string array.",
@@ -1048,7 +1022,7 @@ export const getExternalMcpServerConfigSchema = (
       },
     ],
     completeness: "known-partial",
-    sources: server.source === "registry" ? ["marketplace", "manual"] : ["manual"],
+    sources: ["manual"],
     notes: [
       "This schema is a known configuration draft for streamable-http MCP servers and may be incomplete.",
     ],
@@ -1212,382 +1186,144 @@ const summarizeRemoteCapabilities = (
   };
 };
 
-const parseJsonRpcResponse = async <T>(response: Response): Promise<JsonRpcResponse<T>> => {
-  const contentType = response.headers.get("content-type") ?? "";
-  const body = await response.text();
-  const payload = contentType.includes("text/event-stream")
-    ? body
-        .split(/\r?\n/)
-        .filter((line) => line.startsWith("data:"))
-        .map((line) => line.slice(5).trim())
-        .find((line) => line && line !== "[DONE]")
-    : body;
-
-  if (!payload) {
-    throw new Error("MCP server returned an empty response");
-  }
-  return parseJsonObject(payload) as JsonRpcResponse<T>;
-};
-
-const postJsonRpc = async <T>(
-  server: ExternalMcpServerRecord,
-  method: string,
-  params: Record<string, unknown>,
-  sessionId?: string,
-): Promise<{ result: T; sessionId?: string; protocolVersion?: string }> => {
-  const row = getServerRow(server.id);
-  if (!row) {
-    throw mcpNotFound(`External MCP server not found: ${server.id}`);
-  }
-  const runtimeConfig = toRuntimeConfig(row);
-  if (row.transport_kind === "stdio") {
-    try {
-      const session = getOrCreateStdioSession(server.id, row);
-      const result = await session.request<T>(method, params, runtimeConfig.timeoutMs);
-      return {
-        result,
-        sessionId: server.sessionId,
-        protocolVersion: server.protocolVersion ?? MCP_PROTOCOL_VERSION,
-      };
-    } catch (error) {
-      throw externalMcpFailure(error, row);
-    }
-  }
-  if (!runtimeConfig.endpointUrl) {
-    throw new Error("External MCP endpoint URL is not configured");
-  }
-  const id = crypto.randomUUID();
-  const headers: Record<string, string> = {
-    Accept: "application/json, text/event-stream",
-    "Content-Type": "application/json",
-    "MCP-Protocol-Version": server.protocolVersion ?? MCP_PROTOCOL_VERSION,
-    ...runtimeConfig.customHeaders,
-  };
-  if (runtimeConfig.authType === "bearer" && runtimeConfig.bearerToken) {
-    headers.Authorization = `Bearer ${runtimeConfig.bearerToken}`;
-  }
-  if (sessionId) {
-    headers["Mcp-Session-Id"] = sessionId;
-  }
-
-  const response = await fetch(runtimeConfig.endpointUrl, {
-    method: "POST",
-    headers,
-    signal: AbortSignal.timeout(runtimeConfig.timeoutMs),
-    body: JSON.stringify({
-      jsonrpc: "2.0",
-      id,
-      method,
-      params,
-    }),
-  });
-  if (!response.ok) {
-    throw externalMcpFailure(`MCP ${method} failed with HTTP ${response.status}`, row);
-  }
-  let message: JsonRpcResponse<T>;
-  try {
-    message = await parseJsonRpcResponse<T>(response);
-  } catch (error) {
-    throw externalMcpFailure(error, row);
-  }
-  if (message.error) {
-    throw externalMcpFailure(message.error.message ?? `MCP ${method} failed`, row);
-  }
-  if (message.result === undefined) {
-    throw externalMcpFailure(`MCP ${method} response did not include result`, row);
-  }
-  return {
-    result: message.result,
-    sessionId: response.headers.get("mcp-session-id") ?? undefined,
-    protocolVersion: response.headers.get("mcp-protocol-version") ?? undefined,
-  };
-};
-
-const sendInitializedNotification = async (
-  server: ExternalMcpServerRecord,
-  sessionId?: string,
-) => {
-  const row = getServerRow(server.id);
-  if (!row) {
-    throw mcpNotFound(`External MCP server not found: ${server.id}`);
-  }
-  const runtimeConfig = toRuntimeConfig(row);
-  if (row.transport_kind === "stdio") {
-    const session = getOrCreateStdioSession(server.id, row);
-    session.notify("notifications/initialized", {});
-    return;
-  }
-  if (!runtimeConfig.endpointUrl) {
-    throw new Error("External MCP endpoint URL is not configured");
-  }
-  const headers: Record<string, string> = {
-    Accept: "application/json, text/event-stream",
-    "Content-Type": "application/json",
-    "MCP-Protocol-Version": server.protocolVersion ?? MCP_PROTOCOL_VERSION,
-    ...runtimeConfig.customHeaders,
-  };
-  if (runtimeConfig.authType === "bearer" && runtimeConfig.bearerToken) {
-    headers.Authorization = `Bearer ${runtimeConfig.bearerToken}`;
-  }
-  if (sessionId) {
-    headers["Mcp-Session-Id"] = sessionId;
-  }
-  await fetch(runtimeConfig.endpointUrl, {
-    method: "POST",
-    headers,
-    signal: AbortSignal.timeout(runtimeConfig.timeoutMs),
-    body: JSON.stringify({
-      jsonrpc: "2.0",
-      method: "notifications/initialized",
-      params: {},
-    }),
-  });
-};
-
-const handleStdioSessionExit = (serverId: string, message: string) => {
-  stdioSessions.delete(serverId);
-  const row = getServerRow(serverId);
-  if (!row) {
-    return;
-  }
-
-  getSqlite()
-    .prepare(
-      `
-        UPDATE external_mcp_servers
-        SET status = 'failed',
-            last_error = @lastError,
-            session_id = NULL,
-            updated_at = @updatedAt
-        WHERE id = @id
-      `,
-    )
-    .run({
-      id: serverId,
-      lastError: message,
-      updatedAt: nowIso(),
-    });
-};
-
-const getOrCreateStdioSession = (serverId: string, row: ExternalMcpServerRow) => {
-  const existing = stdioSessions.get(serverId);
-  if (existing) {
-    return existing;
-  }
-
-  const runtimeConfig = toRuntimeConfig(row);
-  if (!runtimeConfig.command) {
-    throw mcpBadRequest("External stdio MCP command is required");
-  }
-
-  const session = new StdioMcpSession({
-    command: runtimeConfig.command,
-    args: runtimeConfig.args,
-    ...(runtimeConfig.cwd ? { cwd: runtimeConfig.cwd } : {}),
-    ...(runtimeConfig.env ? { env: runtimeConfig.env } : {}),
-    onExit: (message) => handleStdioSessionExit(serverId, message),
-  });
-  stdioSessions.set(serverId, session);
-  return session;
-};
-
+// Only Pi owns framing, request correlation, negotiated protocol and I/O.
+// This map owns live clients for the existing persisted connector records.
 const disposeExternalMcpServerSession = (serverId: string) => {
-  const session = stdioSessions.get(serverId);
-  if (!session) {
-    return;
-  }
-  stdioSessions.delete(serverId);
-  session.dispose();
+  const live = sessions.get(serverId);
+  if (!live) return;
+  sessions.delete(serverId);
+  void live.client.close().catch(() => {});
 };
 
-export const connectExternalMcpServer = async (
-  serverId: string,
-): Promise<ExternalMcpServerRecord> => {
-  const row = getServerRow(serverId);
-  if (!row) {
-    throw mcpNotFound(`External MCP server not found: ${serverId}`);
+const markConnectionFailed = (serverId: string, error: unknown, row: ExternalMcpServerRow) => {
+  getSqlite().prepare(
+    "UPDATE external_mcp_servers SET status='failed', last_error=?, session_id=NULL, updated_at=? WHERE id=?"
+  ).run(externalMcpFailure(error,row).message, nowIso(), serverId);
+};
+
+async function acquireClient(row: ExternalMcpServerRow): Promise<LiveMcp> {
+  let live = sessions.get(row.id);
+  if (live) {
+    await live.ready;
+    if (sessions.get(row.id) !== live || live.client.connectionState !== "connected")
+      throw new Error("MCP connection is no longer available");
+    return live;
   }
-  const server = toRecord(row);
+  const config = toRuntimeConfig(row);
+  const headers = new Headers(config.customHeaders);
+  if (config.authType === "bearer" && config.bearerToken)
+    headers.set("Authorization", "Bearer " + config.bearerToken);
+  const transport = row.transport_kind === "stdio"
+    ? new StdioTransport({
+        command: config.command!, args: config.args, cwd: config.cwd,
+        env: config.env, inheritEnv: true,
+      })
+    : new StreamableHttpTransport({
+        url: config.endpointUrl!,
+        headers: Object.fromEntries(headers.entries()),
+        // Existing connector contract uses request-scoped POST/SSE, not a
+        // background notification subscription. Pi still owns SSE framing.
+        openGetStream: false,
+        fetch: (url, init) => fetch(url, {...init, redirect:"error",
+          signal: AbortSignal.any([...(init?.signal ? [init.signal] : []),AbortSignal.timeout(config.timeoutMs)])}),
+      });
+
+  const client = createClient(config.timeoutMs);
+  const entry: LiveMcp = {client,transport,ready:Promise.resolve()};
+  sessions.set(row.id,entry);
+  let established=false;
+  client.onClose(() => {
+    if (!established || sessions.get(row.id) !== entry) return;
+    sessions.delete(row.id);
+    markConnectionFailed(row.id,new Error("External MCP connection closed"),row);
+  });
+  entry.ready = (async () => {
+    await negotiate(client, transport);
+    if (sessions.get(row.id) !== entry) throw new Error("MCP configuration changed while connecting");
+    const at=nowIso();
+    const sessionId=transport instanceof StreamableHttpTransport ? transport.sessionId : "stdio:"+row.id;
+    getSqlite().prepare(`
+      UPDATE external_mcp_servers SET status='connected',last_connected_at=@at,
+      last_error=NULL,session_id=@sessionId,protocol_version=@protocolVersion,
+      remote_server_info_json=@info,remote_capabilities_json=@capabilities,updated_at=@at WHERE id=@id
+    `).run({id:row.id,at,sessionId:sessionId??null,protocolVersion:client.protocolVersion??null,
+      info:JSON.stringify(client.serverInfo??null),
+      capabilities:JSON.stringify(summarizeRemoteCapabilities(client.serverCapabilities as Record<string,unknown>)??null)});
+    established=true;
+  })();
   try {
-    const initialized = await postJsonRpc<InitializeResult>(server, "initialize", {
-      protocolVersion: MCP_PROTOCOL_VERSION,
-      capabilities: {},
-      clientInfo: {
-        name: "ui-chat-rag-tester",
-        version: "0.7.1",
-      },
-    });
-    const protocolVersion =
-      initialized.result.protocolVersion ?? initialized.protocolVersion ?? MCP_PROTOCOL_VERSION;
-    const sessionId =
-      initialized.result.sessionId ??
-      initialized.sessionId ??
-      (server.transport.kind === "stdio" ? `stdio:${server.id}` : undefined);
-    const at = nowIso();
-    initializeExternalMcpDatabase();
-    getSqlite()
-      .prepare(
-        `
-          UPDATE external_mcp_servers
-          SET status = 'connected',
-              last_connected_at = @at,
-              last_error = NULL,
-              session_id = @sessionId,
-              protocol_version = @protocolVersion,
-              remote_server_info_json = @remoteServerInfoJson,
-              remote_capabilities_json = @remoteCapabilitiesJson,
-              updated_at = @at
-          WHERE id = @id
-        `,
-      )
-      .run({
-        id: serverId,
-        sessionId: sessionId ?? null,
-        protocolVersion,
-        remoteServerInfoJson: JSON.stringify(initialized.result.serverInfo ?? null),
-        remoteCapabilitiesJson: JSON.stringify(
-          summarizeRemoteCapabilities(initialized.result.capabilities) ?? null,
-        ),
-        at,
-      });
-    await sendInitializedNotification(
-      { ...server, sessionId, protocolVersion },
-      sessionId,
-    );
+    await entry.ready;
+    if (sessions.get(row.id)!==entry || client.connectionState!=="connected")
+      throw new Error("MCP connection is no longer available");
+    return entry;
   } catch (error) {
-    disposeExternalMcpServerSession(serverId);
-    const at = nowIso();
-    getSqlite()
-      .prepare(
-        `
-          UPDATE external_mcp_servers
-          SET status = 'failed', last_error = @lastError, updated_at = @at
-          WHERE id = @id
-        `,
-      )
-      .run({
-        id: serverId,
-        lastError: error instanceof Error ? error.message : String(error),
-        at,
-      });
-    throw mcpInternalError(formatConnectFailureMessage(row, error), { cause: error });
+    if(sessions.get(row.id)===entry){
+      disposeExternalMcpServerSession(row.id);
+      markConnectionFailed(row.id,error,row);
+    }
+    throw externalMcpFailure(error,row);
   }
+}
+
+export const connectExternalMcpServer = async (serverId: string): Promise<ExternalMcpServerRecord> => {
+  const row=getServerRow(serverId);
+  if(!row) throw mcpNotFound(`External MCP server not found: ${serverId}`);
+  try { await acquireClient(row); }
+  catch(error) { throw mcpInternalError(formatConnectFailureMessage(row,externalMcpFailure(error,row))); }
   return getRequiredServer(serverId);
 };
-
-const normalizeDiscoveredTools = (
-  serverId: string,
-  tools: ToolsListResult["tools"],
-): ExternalMcpDiscoveredTool[] =>
-  (tools ?? [])
-    .filter((tool) => typeof tool.name === "string" && tool.name.trim())
-    .map((tool) => {
-      const remoteToolName = tool.name!.trim();
-      const projected = toProjectedTool({
-        serverId,
-        serverDisplayName: serverId,
-        remoteToolName,
-        title: tool.title?.trim() || remoteToolName,
-        description: tool.description ?? "",
-        inputSchema: tool.inputSchema ?? { type: "object", additionalProperties: true },
-        ...(tool.outputSchema ? { outputSchema: tool.outputSchema } : {}),
-      });
-      return {
-        name: projected.remoteToolName,
-        title: projected.title,
-        description: projected.description,
-        inputSchema: projected.inputSchema,
-        ...(projected.outputSchema ? { outputSchema: projected.outputSchema } : {}),
-        projectedCapabilityId: projected.id,
-      };
-    });
 
 const registerProjectedTool = (
   server: ExternalMcpServerRecord,
   tool: ExternalMcpDiscoveredTool,
 ) => {
-  const projected = toProjectedTool({
-    serverId: server.id,
-    serverDisplayName: server.displayName,
-    remoteToolName: tool.name,
-    title: tool.title,
-    description: tool.description,
-    inputSchema: tool.inputSchema,
-    ...(tool.outputSchema ? { outputSchema: tool.outputSchema } : {}),
-  });
+  const projected = projectTool(server, tool);
   const implementation: ToolImplementation = {
-    definition: toExternalMcpToolDefinition(projected),
+    definition: projected,
     execute: async (context) => {
       context.pushEvent({
         type: "invocation:progress",
         message: `Calling MCP capability ${tool.name} on ${server.displayName}`,
       });
-      const invoke = async (candidate: ExternalMcpServerRecord, recoveryOccurred: boolean) => {
-        const current = getRequiredServer(candidate.id);
-        const discovered = current.discoveredTools.find(
-          (item) => item.name === tool.name && item.projectedCapabilityId === tool.projectedCapabilityId,
-        );
-        const registered = getToolImplementation(tool.projectedCapabilityId);
-        if (
-          !current.enabled ||
-          !current.agentEnabled ||
-          !isExternalMcpRuntimeEligible(current) ||
-          !discovered ||
-          !registered ||
-          registered.definition.source !== "external"
-        ) {
+      const assertCurrent = () => {
+        const current=getRequiredServer(server.id);
+        const discovered=current.discoveredTools.find(item=>item.projectedCapabilityId===projected.id);
+        const registered=getToolImplementation(projected.id);
+        if(!current.enabled || !current.agentEnabled || !isExternalMcpRuntimeEligible(current) ||
+           !discovered || !isDeepStrictEqual(discovered,tool) || registered!==implementation)
           throw new Error("External MCP capability is no longer eligible for Agent execution");
-        }
-        const response = await postJsonRpc<unknown>(
-          current,
-          "tools/call",
-          { name: tool.name, arguments: context.args },
-          current.sessionId,
-        );
-        const remote = response.result && typeof response.result === "object"
-          ? response.result as {
-              content?: Array<{ type: string; [key: string]: unknown }>;
-              structuredContent?: unknown;
-              isError?: boolean;
-              [key: string]: unknown;
-            }
-          : {};
-        return {
-          content: remote.content,
-          isError: remote.isError === true,
-          structuredContent: {
-            type: "external_mcp",
-            serverId: current.id,
-            remoteToolName: tool.name,
-            invocationStatus: "completed",
-            recoveryOccurred,
-            result: response.result,
-          },
-        };
+        return current;
       };
-
-      try {
-        return await invoke(getRequiredServer(server.id), false);
-      } catch (firstError) {
-        const latest = getRequiredServer(server.id);
-        if (!latest.enabled || !latest.agentEnabled || !canRecoverExternalMcpSession(firstError)) {
-          throw firstError;
-        }
-        // One reinitialize handles stale persisted sessions without unbounded retries.
-        disposeExternalMcpServerSession(server.id);
-        try {
-          const reinitialized = await connectExternalMcpServer(server.id);
-          return await invoke(reinitialized, true);
-        } catch (secondError) {
-          const row = getServerRow(server.id);
-          throw externalMcpFailure(
-            `External MCP recovery exhausted after one recovery attempt: ${
-              secondError instanceof Error ? secondError.message : String(secondError)
-            }`,
-            row ?? undefined,
-          );
-        }
+      assertCurrent();
+      context.signal.throwIfAborted();
+      const row=getServerRow(server.id)!;
+      const recoveryOccurred=!sessions.has(server.id);
+      // Reconnect BEFORE dispatch only. A process restart may leave a
+      // persisted connected record, but never a live client.
+      const live=await acquireClient(row);
+      if(recoveryOccurred){
+        const fresh=normalizeDiscoveredTools(server.id,await live.client.listTools({signal:context.signal}));
+        if(new Set(fresh.map(t=>t.projectedCapabilityId)).size!==fresh.length || !fresh.some(item=>isDeepStrictEqual(item,tool)))
+          throw new Error("External MCP discovery changed; rediscover before invoking");
       }
+      assertCurrent();
+      if(sessions.get(server.id)!==live) throw new Error("MCP connection changed before dispatch");
+      context.signal.throwIfAborted();
+      let remote;
+      try {
+        remote=await live.client.callTool(tool.name,context.args,{signal:context.signal});
+      }catch(error){
+        // Never repeat tools/call after sending it. A missing reply is not
+        // evidence the operation failed before producing a side effect.
+        if(sessions.get(server.id)===live){
+          disposeExternalMcpServerSession(server.id);
+          markConnectionFailed(server.id,error,row);
+        }
+        throw Object.assign(new Error("External MCP outcome uncertain; reconcile before retrying. "+externalMcpFailure(error,row).message),
+          {code:"external_mcp_outcome_uncertain",retryable:false,suggestedAction:"Reconcile external effects before another invocation."});
+      }
+      const safe=redactSensitiveValue(remote,secretsFor(row)) as typeof remote;
+      return toolResult(server.id, tool.name, safe, recoveryOccurred);
     },
   };
   registerTool(implementation);
@@ -1619,6 +1355,7 @@ export const registerExternalMcpServerCapabilities = (
   if (!isExternalMcpRuntimeEligible(server)) {
     return;
   }
+  if(new Set(server.discoveredTools.map(t=>t.projectedCapabilityId)).size!==server.discoveredTools.length)return;
   for (const tool of server.discoveredTools) {
     if (tool.projectedCapabilityId !== deriveProjectedToolId(server.id, tool.name)) {
       continue;
@@ -1652,8 +1389,20 @@ const isExternalMcpRuntimeEligible = (server: ExternalMcpServerRecord) =>
   server.discoveredTools.length > 0 &&
   isExternalMcpTransportConfigured(server);
 
+export const externalMcpBindingFingerprint = (id:string):string|undefined => {
+  if (id.startsWith("mcp:builtin~")) return builtinBinding(id);
+  const matches=listExternalMcpServers().flatMap(server=>server.discoveredTools
+    .filter(tool=>tool.projectedCapabilityId===id).map(tool=>({server,tool})));
+  if(matches.length!==1)return undefined;
+  const {server,tool}=matches[0]!;
+  const row=getServerRow(server.id);
+  if(!row || !server.agentEnabled || !isExternalMcpRuntimeEligible(server))return undefined;
+  return createHash("sha256").update(JSON.stringify([server.id,tool.name,row.transport_kind,
+    row.endpoint_url,row.command,row.args_json,row.cwd,row.env_json,row.config_json,row.secret_json,...(tool.annotations ? [tool.annotations] : [])])).digest("hex");
+};
+
 export const resolveAgentEligibleExternalMcpCapabilities = (): ToolDefinition[] => {
-  const eligible: ToolDefinition[] = [];
+  const eligible: ToolDefinition[] = eligibleBuiltins();
   for (const server of listExternalMcpServers()) {
     if (!isExternalMcpRuntimeEligible(server) || !server.agentEnabled) {
       continue;
@@ -1679,17 +1428,18 @@ export const resolveAgentEligibleExternalMcpCapabilities = (): ToolDefinition[] 
 export const discoverExternalMcpServer = async (
   serverId: string,
 ): Promise<ExternalMcpServerRecord> => {
-  let server = getRequiredServer(serverId);
-  if (server.status !== "connected") {
-    server = await connectExternalMcpServer(serverId);
+  const row=getServerRow(serverId);
+  if(!row) throw mcpNotFound(`External MCP server not found: ${serverId}`);
+  const live=await acquireClient(row);
+  const server=getRequiredServer(serverId);
+  const discoveredTools=normalizeDiscoveredTools(server.id,await live.client.listTools().catch(error=>{throw externalMcpFailure(error,row)}));
+  if(sessions.get(serverId)!==live) throw new Error("MCP configuration changed during discovery");
+  if(new Set(discoveredTools.map(t=>t.projectedCapabilityId)).size!==discoveredTools.length){
+    unregisterExternalMcpServerCapabilities(server);
+    disposeExternalMcpServerSession(serverId);
+    markConnectionFailed(serverId,new Error("External MCP canonical identity collision"),row);
+    throw mcpBadRequest("External MCP tool names collide in the existing canonical identity; discovery rejected");
   }
-  const response = await postJsonRpc<ToolsListResult>(
-    server,
-    "tools/list",
-    {},
-    server.sessionId,
-  );
-  const discoveredTools = normalizeDiscoveredTools(server.id, response.result.tools);
   const at = nowIso();
   unregisterExternalMcpServerCapabilities(server);
   getSqlite()

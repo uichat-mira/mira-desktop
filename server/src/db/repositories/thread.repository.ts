@@ -22,8 +22,6 @@ export interface ThreadWithMessageCount extends Thread {
   lastMessageContent: string | null;
 }
 
-type MessageRow = Message & { partsJson?: string | null };
-
 const selectMessageColumns = {
   id: messages.id,
   threadId: messages.threadId,
@@ -96,6 +94,9 @@ export const threadRepository = {
         knowledgeBaseId: threads.knowledgeBaseId,
         roleId: threads.roleId,
         agentEnabled: threads.agentEnabled,
+        imageEnabled: threads.imageEnabled,
+        agentExecutionStrength: threads.agentExecutionStrength,
+        toolApprovalThreshold: threads.toolApprovalThreshold,
         contextSummary: threads.contextSummary,
         contextSummaryUpdatedAt: threads.contextSummaryUpdatedAt,
         status: threads.status,

@@ -99,7 +99,7 @@ export default function MicroAppDetailPage() {
       ]);
 
       const nextMicroApp =
-        microAppResult.microApps.find((item) => item.id === appId) ?? null;
+        microAppResult.microApps.find((item) => item.id === appId && item.type !== "knowledge_query") ?? null;
       if (!nextMicroApp) {
         setMicroApp(null);
         setBindingItems([]);

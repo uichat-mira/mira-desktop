@@ -224,7 +224,7 @@ def extract_images(input_path: str, output_dir: str) -> dict[str, Any]:
                     if obj.get("/Subtype") != "/Image":
                         continue
                     raw = pikepdf.PdfImage(obj)
-                    stem = destination / f"page-{page_index:03d}-{str(name).lstrip('/')}"
+                    stem = destination / f"page-{page_index:03d}-{len(outputs)+1:03d}"
                     output = raw.extract_to(fileprefix=str(stem))
                     outputs.append(str(output))
                 except Exception:
@@ -240,7 +240,7 @@ def form_info(input_path: str) -> dict[str, Any]:
         if not acro:
             return {"fields": [], "count": 0}
         for field in acro.get("/Fields", []):
-            obj = field.get_object()
+            obj = field
             fields.append({
                 "name": str(obj.get("/T", "")),
                 "type": str(obj.get("/FT", "")),
@@ -259,7 +259,7 @@ def fill_form(input_path: str, output: str, data: dict[str, Any]) -> dict[str, A
         acro["/NeedAppearances"] = True
         updated: list[str] = []
         for field in acro.get("/Fields", []):
-            obj = field.get_object()
+            obj = field
             name = str(obj.get("/T", ""))
             if name in data:
                 obj["/V"] = pikepdf.String(str(data[name]))
@@ -343,7 +343,7 @@ def meta_set(input_path: str, output: str, data: dict[str, Any]) -> dict[str, An
     return {"output": output, "updated": [str(k).title() for k in data if str(k).title() in allowed]}
 
 
-def md_to_pdf(input_path: str, output: str) -> dict[str, Any]:
+def md_to_pdf(input_path: str, output: str, workspace_root: str | None = None) -> dict[str, Any]:
     import markdown2
     from xhtml2pdf import pisa
     text = Path(input_path).read_text(encoding="utf-8")
@@ -357,11 +357,20 @@ def md_to_pdf(input_path: str, output: str) -> dict[str, Any]:
     pre { background: #f3f4f6; padding: 8px; }
     """
     document = f"<html><head><meta charset='utf-8'><style>{css}</style></head><body>{html}</body></html>"
+    options = {}
+    if workspace_root:
+        # Older packs without the fetch-layer security policy fail closed.
+        # link_callback alone is not a security boundary in xhtml2pdf.
+        from xhtml2pdf.config.resources import ResourceAccessPolicy
+        options["resource_policy"] = ResourceAccessPolicy.server(
+            base_dir=Path(workspace_root).resolve(), allow_remote=False
+        )
+        options["path"] = str(Path(input_path).resolve())
     Path(output).parent.mkdir(parents=True, exist_ok=True)
     with open(output, "wb") as fh:
-        status = pisa.CreatePDF(document, dest=fh, encoding="utf-8")
-    if status.err:
-        raise RuntimeError(f"xhtml2pdf reported {status.err} errors")
+        status = pisa.CreatePDF(document, dest=fh, encoding="utf-8", **options)
+    if status.err or (workspace_root and status.warn):
+        raise RuntimeError(f"xhtml2pdf reported {status.err} errors and {status.warn} warnings")
     return {"output": output, "bytes": Path(output).stat().st_size}
 
 
@@ -372,6 +381,7 @@ def main() -> None:
         "form_info", "form_fill", "merge", "split", "rotate", "crop",
         "meta_get", "meta_set", "md2pdf",
     ])
+    parser.add_argument("--workspace-root")
     parser.add_argument("--input")
     parser.add_argument("--inputs", nargs="*")
     parser.add_argument("--output")
@@ -424,7 +434,7 @@ def main() -> None:
             data = meta_set(args.input, args.output, load_json(args.data))
         else:
             if not args.input or not args.output: raise ValueError("md2pdf requires --input and --output")
-            data = md_to_pdf(args.input, args.output)
+            data = md_to_pdf(args.input, args.output, args.workspace_root)
         emit({"status": "success", "data": data})
     except Exception as exc:
         emit({"status": "error", "error": type(exc).__name__, "message": str(exc)}, 1)

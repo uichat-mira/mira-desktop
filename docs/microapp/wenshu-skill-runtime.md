@@ -17,6 +17,14 @@ Related:
   - ./office-runtime-task-contract.md
   - ./wenshu-pptx-swarm.md
 
+## AGT-091 原生候选边界（2026-12-08）
+
+原生 Pi Durable 候选使用标准 Agent Skills 渐进发现。四个文枢工具由同一个 Harness 注册、准入、披露、审批并执行；Skill 正文不授权，不强制专属 Child Agent。DOCX 依赖 Node/OOXML；PDF、PPTX、XLSX 依赖受管 WenShu Office pack。旧 Planner、Tool Lab 和 Remote MCP 公开能力范围不扩张，既有私有消费者留待 AGT-088 退役；不切换默认运行时。
+
+- PPTX：保留 Kimi 原生 `entry + pageFiles`、checker / converter。validate、create、create_batch、inspect；批量先完成全部校验、渲染，再发布输出。没有任意无损编辑现有 PPTX 的承诺。
+- XLSX：`office_spreadsheet` 使用 bundled MiniMax XML 模板、pack、formula_check，支持 template / inspect / read_part / create / modify / verify。仅提交需要替换的 XML parts；未列出的部件保持原始字节，原文件不改。先进行静态包与公式校验再交付。不以 openpyxl round-trip 创建或编辑文件，不执行任意脚本。recalc 仅为明确请求的简单 XLSX 单独验证副本；LibreOffice 缺失或复杂工作簿不支持时明确失败，不能宣称已重算。Windows 打包和复杂宏工作簿的实际兼容性须另有证据。
+- 现行 native 路由以 `server/src/harness/wenshu-office-capability.ts`、`server/src/agent/durable-runtime/skill.ts` 和领域 Tool 为准。下文旧 Planner / 私有 Skill Agent 描述只适用于仍保留的旧消费者，不是 native 执行合同。
+
 ## Purpose
 
 这页记录文枢四个首批 Base Skill、Runtime Pack、Domain Runtime、Harness execution capability 与当前真实烟测状态。

@@ -61,7 +61,8 @@ Related:
 | `/` | 认证后首页 | `desktop/src/app/router.tsx` |
 | `/chat` | 聊天工作区 | `desktop/src/app/router.tsx` |
 | `/settings` | 设置工作区壳层 | `desktop/src/app/router.tsx` |
-| `/cloud-account` | 独立云账号页面，从手机图标菜单进入 | `desktop/src/app/routes/standaloneRoutes.tsx` |
+| `/mobile-access` | 移动访问工作区，默认进入云账号，从手机图标菜单进入 | `desktop/src/app/routes/standaloneRoutes.tsx` |
+| `/help` | 帮助工作区，默认进入关于 | `desktop/src/app/routes/standaloneRoutes.tsx` |
 | `/login` | 游客态登录页 | `desktop/src/app/router.tsx` |
 
 ### 设置工作区路由
@@ -73,24 +74,19 @@ Related:
 | `/settings/general` | 是 | 顶层入口 |
 | `/settings/model-setting` | 是 | 顶层入口 |
 | `/settings/roles` | 是 | 顶层入口 |
-| `/settings/development` | 是 | 顶层入口，下面还有深层页 |
-| `/settings/development/logs` | 否 | 深层页 |
-| `/settings/development/database` | 否 | 深层页 |
-| `/settings/development/client-tests` | 否 | 深层页 |
-| `/settings/development/server-tests` | 否 | 深层页 |
-| `/settings/development/docs` | 否 | 深层页 |
-| `/settings/development/api-docs` | 否 | 深层页 |
-| `/settings/development/base-information` | 否 | 深层页 |
 | `/settings/mcp` | 是 | 顶层入口 |
 | `/settings/integrations` | 是 | 顶层入口 |
 | `/settings/tools` | 是 | 顶层入口 |
-| `/settings/about` | 是 | 顶层入口 |
 
-### 手机图标菜单（2026-10-26）
+### 手机图标菜单（2026-12-09）
 
-手机图标复用侧边栏通用 `DropdownMenu` 交互，菜单项顺序为“云账号”（`/cloud-account`）在前，“远程连接”（`/remote-access`）在后。任一页面激活时，手机图标高亮，菜单对应项目显示选中状态。
+手机图标复用侧边栏通用 `DropdownMenu` 交互，菜单项顺序为“云账号”（`/mobile-access/cloud-account`）在前，“远程连接”（`/mobile-access/remote-access`）在后。`/mobile-access` 默认进入云账号；任一子页面激活时，手机图标高亮，菜单对应项目显示选中状态。
 
-云账号页面及测试位于 `desktop/src/features/CloudAccount/`，使用应用级 `AppPageLayout` 和 `StandaloneWorkspace`。设置导航及 `/settings/account` 路由已移除，原 `Settings/pages/Account/` 目录不再保留。此迁移只改变前端入口和页面归属，不改变云账号登录、权限或连接协议。
+两页共同归属于 `desktop/src/features/MobileAccess/`，分别由 `CloudAccount/` 和 `RemoteAccess/` 持有，公共手机权限组件及模式定义位于 `shared/`。统一使用全宽 `AppPageLayout`、共同页眉和 `StandaloneWorkspace`。旧顶层云账号与远程连接路由不再注册，原设置账号页面也不再保留。此迁移只改变前端入口和页面归属，不改变云账号登录、权限或连接协议。
+
+### 帮助菜单（2026-12-09）
+
+帮助图标内的关于和开发统一归属 `features/Help/` 与 `/help` 路由。 `/help/about` 保留品牌、版本和环境信息；`/help/development` 由路由默认跳转到 `logs`，另含 `database`、`client-tests`、`server-tests`。开发页签与子路由共同使用 `Development/tabs.ts`，所有页面统一全宽 `AppPageLayout` 和 `StandaloneWorkspace`。公共环境信息组件位于 `Help/shared/`。旧顶层及设置内关于/开发路由不注册；外部帮助链接保持原行为。
 
 ### 侧边栏入口调整（2026-10-31）
 

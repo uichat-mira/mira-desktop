@@ -13,6 +13,7 @@ import {
 } from "lucide-react";
 import { useMemo, useState } from "react";
 import { useTranslation } from "react-i18next";
+import ImageConfigPanel from "./components/ImageConfigPanel";
 import AppPageLayout from "@/app/Layouts/AppPageLayout";
 import Alert from "@/shared/ui/Alert";
 import { Button, IconButton } from "@/shared/ui/Button";
@@ -127,6 +128,7 @@ export default function CapabilitiesPage() {
       <AppPageLayout
         miniTitle={t("app.navigation.extensions")}
         title={t("app.navigation.capabilities")}
+        contentWidth="full"
         contentClassName="pt-6"
       >
         <div className="flex h-full items-center justify-center text-sm text-text-secondary">
@@ -142,6 +144,7 @@ export default function CapabilitiesPage() {
       <AppPageLayout
         miniTitle={t("app.navigation.extensions")}
         title={t("app.navigation.capabilities")}
+        contentWidth="full"
         contentClassName="pt-6"
       >
         <div className="h-full overflow-y-auto">
@@ -189,7 +192,7 @@ export default function CapabilitiesPage() {
           />
         </div>
       }
-      containerClassName="max-w-none"
+      contentWidth="full"
       contentClassName="pt-6 !pb-0 !pr-0"
     >
       <div className="grid h-full min-h-0 grid-cols-[260px_minmax(0,1fr)] gap-0 overflow-hidden">
@@ -251,6 +254,9 @@ export default function CapabilitiesPage() {
               </div>
             ) : null}
 
+            {selectedTool.id === "generate_image" && (
+              <ImageConfigPanel onSaved={capabilities.refresh} />
+            )}
             {selectedCase && capabilities.readiness.state === "unavailable" ? (
               <Alert
                 variant="warning"
@@ -340,7 +346,7 @@ export default function CapabilitiesPage() {
                   );
                 })}
               </div>
-              {capabilities.toolCases.length === 0 ? (
+              {selectedTool.id !== "generate_image" && capabilities.toolCases.length === 0 ? (
                 <div className="rounded-ui-control border border-border bg-surface-secondary px-4 py-5 text-sm text-text-secondary">
                   {t("settings.development.capabilities.noCases")}
                 </div>

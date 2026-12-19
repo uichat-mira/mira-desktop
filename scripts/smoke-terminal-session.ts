@@ -15,8 +15,8 @@ const [
   { executeTerminalSessionRuntime },
   { clearTerminalSessions, listTerminalSessions },
 ] = await Promise.all([
-  import("../server/src/mcp/terminal/runtime-host.js"),
-  import("../server/src/mcp/terminal-sessions.js"),
+  import("../server/src/tools/terminal/runtime-host.js"),
+  import("../server/src/tools/terminal-sessions.js"),
 ]);
 
 const shell = path.join(

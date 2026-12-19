@@ -12,8 +12,8 @@ import { resetDatabaseClients } from "@/db/index.js";
 import {
   userRepository,
 } from "@/db/repositories/index.js";
-import { initializeHarnessRuntime, resetHarnessRuntime } from "@/mcp/bootstrap.js";
-import { clearWorkspaceSelection } from "@/mcp/workspace.js";
+import { initializeHarnessRuntime, resetHarnessRuntime } from "@/harness/runtime.js";
+import { clearWorkspaceSelection } from "@/tools/workspace.js";
 import { remoteThreadWorkspaceService } from "@/services/remote-thread-workspace.service.js";
 import { sendRouteError } from "@/utils/route-errors.js";
 import remoteMcpRoute, { MCP_PROTOCOL_VERSION } from "./remote-mcp.js";

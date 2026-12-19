@@ -150,38 +150,117 @@ export function ForgeWorkspace({
     }
   };
 
+  const sidebar = (
+    <aside
+      className="flex w-12 shrink-0 flex-col overflow-hidden border-r border-border bg-surface-primary md:w-60"
+      aria-label="Project Rail"
+    >
+      <div className="flex shrink-0 flex-col gap-1 px-1.5 py-2 md:px-3">
+        <div className="flex min-w-0 items-center gap-2 px-1 py-1">
+          <span className="grid h-7 w-7 shrink-0 place-items-center rounded-ui-control bg-ink text-xs font-semibold text-text-inverted">淬</span>
+          <span className="hidden min-w-0 truncate font-serif text-lg md:block">淬行</span>
+        </div>
+        <nav aria-label="Forge workspace actions" className="flex flex-col gap-1">
+          {onBackToChat ? (
+            <Button size="sm" variant="ghost" aria-label="Back to chat" title="Back to chat" className="w-full !px-0 md:justify-start md:!px-2" onClick={onBackToChat}>
+              <ArrowLeft className="h-4 w-4 shrink-0" />
+              <span className="hidden md:inline">Back to chat</span>
+            </Button>
+          ) : null}
+          {snapshot?.projects.length ? (
+            <>
+              <Button size="sm" variant="ghost" aria-label="Open project rail" title="Projects" className="w-full !px-0 md:hidden" onClick={() => setMobileRailOpen(true)}>
+                <Menu className="h-4 w-4" />
+              </Button>
+              {activeRuntime ? (
+                <Button size="sm" variant="ghost" title={`${builderLabel(activeRuntime.builder)} · ${activeRuntime.taskId}`} aria-label="Active Builder" className="w-full min-w-0 !px-0 md:justify-start md:!px-2" onClick={() => setRuntimePanel("summary")}>
+                  <Hammer className="h-4 w-4 shrink-0" />
+                  <span className="hidden min-w-0 truncate md:inline">{builderLabel(activeRuntime.builder)} · {activeRuntime.taskId}</span>
+                </Button>
+              ) : null}
+              <Button size="sm" variant="ghost" aria-label={`${snapshot.activeRuntimeCount} active`} title={`${snapshot.activeRuntimeCount} active`} className="w-full !px-0 md:justify-start md:!px-2" onClick={() => setRuntimePanel("summary")}>
+                <Activity className="h-4 w-4 shrink-0" />
+                <span className="hidden md:inline">{snapshot.activeRuntimeCount} active</span>
+              </Button>
+              <Button size="sm" variant="ghost" aria-label={`${snapshot.attentionCount} attention`} title={`${snapshot.attentionCount} attention`} className="w-full !px-0 md:justify-start md:!px-2" onClick={() => setRuntimePanel("inspector")}>
+                <CircleAlert className="h-4 w-4 shrink-0" />
+                <span className="hidden md:inline">{snapshot.attentionCount} attention</span>
+              </Button>
+              <Button size="sm" variant="ghost" aria-label="Command palette" title="Command palette" className="w-full !px-0 md:justify-start md:!px-2" onClick={() => setCommandOpen(true)}>
+                <Search className="h-4 w-4 shrink-0" />
+                <span className="hidden md:inline">Command palette</span>
+              </Button>
+            </>
+          ) : null}
+          {onSwitchView ? (
+            <Button size="sm" variant="ghost" aria-label="终端" title="终端" className="w-full !px-0 md:justify-start md:!px-2" onClick={onSwitchView}>
+              <Terminal className="h-4 w-4 shrink-0" />
+              <span className="hidden md:inline">终端</span>
+            </Button>
+          ) : null}
+          {!snapshot?.projects.length ? (
+            <Button size="sm" variant="ghost" aria-label="Register project" title="Register project" className="w-full !px-0 md:justify-start md:!px-2" onClick={() => setRegisterOpen(true)}>
+              <Plus className="h-4 w-4 shrink-0" />
+              <span className="hidden md:inline">Register project</span>
+            </Button>
+          ) : null}
+        </nav>
+      </div>
+      {snapshot?.projects.length ? (
+        <>
+          <div className="hidden h-10 shrink-0 items-center justify-between px-3 md:flex">
+            <span className="text-caption text-text-tertiary">PROJECTS</span>
+            <IconButton
+              ariaLabel="Register project"
+              size="sm"
+              onClick={() => setRegisterOpen(true)}
+            >
+              <Plus className="h-4 w-4" />
+            </IconButton>
+          </div>
+          <div className="stable-scrollbar hidden min-h-0 flex-1 overflow-y-auto p-2 md:block">
+            {snapshot.projects.map((project) => (
+              <button
+                key={project.id}
+                type="button"
+                aria-pressed={project.id === snapshot.selectedProjectId}
+                onClick={() => runViewAction(onSelectProject?.(project.id))}
+                className={
+                  "mb-1 flex w-full items-center gap-2 rounded-ui-control px-2 py-2 text-left text-sm transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/20 " +
+                  (project.id === snapshot.selectedProjectId
+                    ? "bg-surface-secondary text-text-primary"
+                    : "text-text-secondary hover:bg-surface-secondary")
+                }
+              >
+                <span
+                  className={
+                    "h-2 w-2 rounded-full " +
+                    (project.attentionCount
+                      ? "bg-danger"
+                      : project.activeRuntimeCount
+                        ? "bg-primary"
+                        : "bg-success")
+                  }
+                />
+                <span className="min-w-0 flex-1 truncate">{project.name}</span>
+                {project.activeRuntimeCount ? (
+                  <span className="font-mono text-[11px] text-primary">
+                    {project.activeRuntimeCount}
+                  </span>
+                ) : null}
+              </button>
+            ))}
+          </div>
+        </>
+      ) : null}
+    </aside>
+  );
+
   if (!snapshot || snapshot.projects.length === 0) {
     return (
-      <div className="flex h-full min-h-0 flex-col bg-surface-secondary text-text-primary">
-        <header className="flex h-14 shrink-0 items-center justify-between border-b border-border bg-surface-primary px-4 sm:px-6">
-          <div className="flex items-center gap-3">
-            {onBackToChat ? (
-              <IconButton ariaLabel="Back to chat" size="sm" onClick={onBackToChat}>
-                <ArrowLeft className="h-4 w-4" />
-              </IconButton>
-            ) : null}
-            <span className="grid h-7 w-7 place-items-center rounded-ui-control bg-ink text-xs font-semibold text-text-inverted">
-              淬
-            </span>
-            <span className="font-serif text-lg">淬行</span>
-            <span className="text-xs text-text-tertiary">
-              Mira Desktop / Forge
-            </span>
-          </div>
-          <div className="flex items-center gap-1">
-            {onSwitchView ? (
-              <Button size="sm" variant="ghost" onClick={onSwitchView}>
-                <Terminal className="h-4 w-4" />
-                终端
-              </Button>
-            ) : null}
-            <Button size="sm" variant="primary" onClick={() => setRegisterOpen(true)}>
-              <Plus className="h-4 w-4" />
-              Register project
-            </Button>
-          </div>
-        </header>
-        <main className="flex min-h-0 flex-1 items-center justify-center p-6">
+      <div className="flex h-full min-h-0 bg-surface-secondary text-text-primary">
+        {sidebar}
+        <main className="flex min-h-0 min-w-0 flex-1 items-center justify-center p-6">
           <section className="max-w-md text-center">
             <div className="mx-auto grid h-12 w-12 place-items-center rounded-full bg-primary/10 text-primary">
               <GitBranch className="h-5 w-5" />
@@ -216,137 +295,8 @@ export function ForgeWorkspace({
 
   return (
     <div className="flex h-full min-h-0 flex-col bg-surface-secondary text-text-primary">
-      <header className="flex h-14 shrink-0 items-center gap-3 border-b border-border bg-surface-primary px-3 sm:px-5">
-        <IconButton
-          ariaLabel="Open project rail"
-          className="md:hidden"
-          onClick={() => setMobileRailOpen(true)}
-        >
-          <Menu className="h-4 w-4" />
-        </IconButton>
-        {onBackToChat ? (
-          <IconButton
-            ariaLabel="Back to chat"
-            className="hidden md:inline-flex"
-            size="sm"
-            onClick={onBackToChat}
-          >
-            <ArrowLeft className="h-4 w-4" />
-          </IconButton>
-        ) : null}
-        <div className="flex items-center gap-2">
-          <span className="grid h-7 w-7 place-items-center rounded-ui-control bg-ink text-xs font-semibold text-text-inverted">
-            淬
-          </span>
-          <span className="font-serif text-lg">淬行</span>
-        </div>
-        <span className="text-text-tertiary">/</span>
-        <span className="min-w-0 truncate text-sm text-text-secondary">
-          {snapshot.projects.find(
-            (project) => project.id === snapshot.selectedProjectId,
-          )?.name ?? "Workspace"}
-        </span>
-
-        <div className="ml-auto flex min-w-0 items-center gap-1">
-          {activeRuntime ? (
-            <Button
-              size="sm"
-              variant="ghost"
-              className="hidden max-w-[240px] sm:inline-flex"
-              onClick={() => setRuntimePanel("summary")}
-            >
-              <Hammer className="h-4 w-4" />
-              <span className="truncate">
-                {builderLabel(activeRuntime.builder)} · {activeRuntime.taskId}
-              </span>
-            </Button>
-          ) : null}
-          <Button
-            size="sm"
-            variant="ghost"
-            onClick={() => setRuntimePanel("summary")}
-          >
-            <Activity className="h-4 w-4" />
-            {snapshot.activeRuntimeCount} active
-          </Button>
-          <Button
-            size="sm"
-            variant="ghost"
-            className="hidden sm:inline-flex"
-            onClick={() => setRuntimePanel("inspector")}
-          >
-            <CircleAlert className="h-4 w-4" />
-            {snapshot.attentionCount} attention
-          </Button>
-          {onSwitchView ? (
-            <Button
-              size="sm"
-              variant="ghost"
-              className="hidden sm:inline-flex"
-              onClick={onSwitchView}
-            >
-              <Terminal className="h-4 w-4" />
-              终端
-            </Button>
-          ) : null}
-          <IconButton
-            ariaLabel="Command palette"
-            onClick={() => setCommandOpen(true)}
-          >
-            <Search className="h-4 w-4" />
-          </IconButton>
-        </div>
-      </header>
-
       <div className="flex min-h-0 flex-1">
-        <aside
-          className="hidden w-60 shrink-0 flex-col border-r border-border bg-surface-primary md:flex"
-          aria-label="Project Rail"
-        >
-          <div className="flex h-12 items-center justify-between border-b border-border px-3">
-            <span className="text-caption text-text-tertiary">PROJECTS</span>
-            <IconButton
-              ariaLabel="Register project"
-              size="sm"
-              onClick={() => setRegisterOpen(true)}
-            >
-              <Plus className="h-4 w-4" />
-            </IconButton>
-          </div>
-          <div className="stable-scrollbar min-h-0 flex-1 overflow-y-auto p-2">
-            {snapshot.projects.map((project) => (
-              <button
-                key={project.id}
-                type="button"
-                aria-pressed={project.id === snapshot.selectedProjectId}
-                onClick={() => runViewAction(onSelectProject?.(project.id))}
-                className={
-                  "mb-1 flex w-full items-center gap-2 rounded-ui-control px-2 py-2 text-left text-sm transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/20 " +
-                  (project.id === snapshot.selectedProjectId
-                    ? "bg-surface-secondary text-text-primary"
-                    : "text-text-secondary hover:bg-surface-secondary")
-                }
-              >
-                <span
-                  className={
-                    "h-2 w-2 rounded-full " +
-                    (project.attentionCount
-                      ? "bg-danger"
-                      : project.activeRuntimeCount
-                        ? "bg-primary"
-                        : "bg-success")
-                  }
-                />
-                <span className="min-w-0 flex-1 truncate">{project.name}</span>
-                {project.activeRuntimeCount ? (
-                  <span className="font-mono text-[11px] text-primary">
-                    {project.activeRuntimeCount}
-                  </span>
-                ) : null}
-              </button>
-            ))}
-          </div>
-        </aside>
+        {sidebar}
 
         <main className="flex min-w-0 flex-1 flex-col">
           <div className="flex items-center justify-between border-b border-border bg-surface-secondary px-4 py-3 sm:px-7">

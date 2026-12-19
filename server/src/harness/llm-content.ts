@@ -43,25 +43,6 @@ type ArrayCandidate = {
   path: string[];
 };
 
-const tryParseJsonText = (value: string): unknown => {
-  const text = value.trim();
-  if (
-    text.length < 2 ||
-    !(
-      (text.startsWith("{") && text.endsWith("}")) ||
-      (text.startsWith("[") && text.endsWith("]"))
-    )
-  ) {
-    return value;
-  }
-
-  try {
-    return JSON.parse(text) as unknown;
-  } catch {
-    return value;
-  }
-};
-
 const findPrimaryArray = (
   value: unknown,
   depth = 0,
@@ -101,8 +82,8 @@ const projectValue = (
   primaryArray?: unknown[],
   primaryArrayPath?: string,
 ): unknown => {
-  if (value === primaryArray) {
-    return `[${primaryArray!.length} item(s) projected separately from ${primaryArrayPath || "root"}]`;
+  if (primaryArray !== undefined && value === primaryArray) {
+    return `[${primaryArray.length} item(s) projected separately from ${primaryArrayPath || "root"}]`;
   }
 
   if (value === null || typeof value === "boolean" || typeof value === "number") {
@@ -114,17 +95,6 @@ const projectValue = (
   }
 
   if (typeof value === "string") {
-    const parsed = tryParseJsonText(value);
-    if (parsed !== value) {
-      return projectValue(
-        parsed,
-        depth,
-        seen,
-        stats,
-        primaryArray,
-        primaryArrayPath,
-      );
-    }
     if (value.length <= HARNESS_LLM_MAX_STRING_CHARS) {
       return value;
     }
@@ -234,7 +204,7 @@ const boundText = (
   }
   stats.budgetTruncation = true;
   const boundedLength = Math.max(0, limit - marker.length);
-  return `${text.slice(0, boundedLength).trimEnd()}${marker}`;
+  return `${text.slice(0, boundedLength).trimEnd()}${marker.slice(0, limit)}`;
 };
 
 const serializeCollectionFairly = (
@@ -282,8 +252,10 @@ const serializeCollectionFairly = (
   const perItemBudget = selectedItems.length
     ? Math.max(32, Math.floor(availableForItems / selectedItems.length))
     : 0;
+  let originalItemChars = 0;
   const itemSections = selectedItems.map((item, index) => {
     const raw = serializeProjectedValue(item, stats);
+    originalItemChars += raw.length;
     const bounded = boundText(raw, perItemBudget, stats, "...[item clipped]");
     return `${itemHeaders[index]}\n${bounded}`;
   });
@@ -302,17 +274,7 @@ const serializeCollectionFairly = (
     ),
     collectionPath,
     collectionItemCount: candidate.value.length,
-    originalCharCount:
-      metadataRaw.length +
-      selectedItems.reduce<number>(
-        (sum: number, item: unknown) => sum + serializeProjectedValue(item, {
-          omittedArrayItems: 0,
-          omittedObjectKeys: 0,
-          structuralTruncation: false,
-          budgetTruncation: false,
-        }).length,
-        0,
-      ),
+    originalCharCount: metadataRaw.length + originalItemChars,
   };
 };
 
@@ -324,54 +286,35 @@ export const projectHarnessResultForLlm = (
     return undefined;
   }
 
-  const normalizedResult =
-    typeof result === "string" ? tryParseJsonText(result) : result;
-  const stats: ProjectionStats = {
+  let stats: ProjectionStats = {
     omittedArrayItems: 0,
     omittedObjectKeys: 0,
     structuralTruncation: false,
     budgetTruncation: false,
   };
-  const primaryArray = findPrimaryArray(normalizedResult);
+  // A complete result is already the tool's response. Collection distribution
+  // is only needed when the normal projection would exceed the output budget.
+  const serialized = serializeProjectedValue(result, stats);
+  const primaryArray = serialized.length > charLimit ? findPrimaryArray(result) : null;
   let text: string;
-  let originalCharCount: number;
+  let originalCharCount = serialized.length;
   let collectionPath: string | undefined;
   let collectionItemCount: number | undefined;
 
   if (primaryArray) {
-    const projected = serializeCollectionFairly(
-      normalizedResult,
-      primaryArray,
-      charLimit,
-      stats,
-    );
+    stats = { omittedArrayItems: 0, omittedObjectKeys: 0, structuralTruncation: false, budgetTruncation: false };
+    const projected = serializeCollectionFairly(result, primaryArray, charLimit, stats);
     text = projected.text;
     originalCharCount = projected.originalCharCount;
     collectionPath = projected.collectionPath;
     collectionItemCount = projected.collectionItemCount;
   } else {
-    const serialized = serializeProjectedValue(normalizedResult, stats);
-    originalCharCount = serialized.length;
-    text = boundText(
-      serialized,
-      charLimit,
-      stats,
-      `\n...[Harness result truncated by LLM budget; originalCharCount=${serialized.length}]`,
-    );
+    text = boundText(serialized, charLimit, stats,
+      `\n...[Harness result truncated by LLM budget; originalCharCount=${serialized.length}]`);
   }
-
+  // Keep diagnostic counters alongside content, not in the model transcript.
+  // Structural clipping already has an explicit marker at the affected value.
   const truncated = stats.structuralTruncation || stats.budgetTruncation;
-  const metadata = [
-    `truncated=${truncated}`,
-    `originalCharCount=${originalCharCount}`,
-    `includedCharCount=${text.length}`,
-    `omittedArrayItems=${stats.omittedArrayItems}`,
-    `omittedObjectKeys=${stats.omittedObjectKeys}`,
-    ...(collectionPath ? [`collectionPath=${collectionPath}`] : []),
-    ...(typeof collectionItemCount === "number"
-      ? [`collectionItemCount=${collectionItemCount}`]
-      : []),
-  ].join("\n");
 
   return {
     version: 1,
@@ -379,7 +322,7 @@ export const projectHarnessResultForLlm = (
     blocks: [
       {
         type: "text",
-        text: [metadata, "result:", text || "(empty result)"].join("\n"),
+        text: text || "(empty result)",
       },
     ],
     truncated,
@@ -426,7 +369,9 @@ export const projectHarnessContentForLlm = (
   const projectedText =
     textualBlocks.length === 0
       ? undefined
-      : textualBlocks.every(
+      : textualBlocks.length === 1 && textualBlocks[0].type === "json" && "json" in textualBlocks[0]
+        ? projectHarnessResultForLlm(textualBlocks[0].json, charLimit)
+        : textualBlocks.every(
             (block) => block.type === "text" && typeof block.text === "string",
           )
         ? projectHarnessResultForLlm(

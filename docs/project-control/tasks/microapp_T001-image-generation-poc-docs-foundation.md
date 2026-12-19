@@ -11,7 +11,7 @@ canonical: true
 related:
   - docs/project-control/project-control-ledger.md
   - docs/microapp/README.md
-  - docs/microapp/image-generation-microapp-poc.md
+  - docs/archive/microapp/image-generation-microapp-poc.md
   - docs/architecture/README.md
   - docs/architecture/ipc-and-preload.md
 task_state: READY_FOR_REVIEW

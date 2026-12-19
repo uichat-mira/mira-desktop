@@ -24,7 +24,7 @@ Doc Type: overview
 
 - [[architecture/README]]：运行时边界、请求契约、打包与运行时进程模型
 - [[architecture/ipc-and-preload]]：renderer 和 native 的边界规则
-- [[architecture/external-mcp-marketplace]]：外接 MCP 市场、外部 server 连接、权限与 harness 接入边界
+- [[architecture/external-mcp-marketplace]]：MCP 连接器、外部服务与 Mira ID 协议草案
 - [[tooling-runtime/README]]：工具运行时总入口与协议分层
 - [[architecture/api-response-spec]]：统一 API 响应 envelope
 - [[architecture/model-config-api]]：模型配置相关接口契约

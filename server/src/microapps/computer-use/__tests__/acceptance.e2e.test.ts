@@ -91,9 +91,9 @@ describe("Computer Use T122 server acceptance", () => {
       runtime: {
         resolveRuntime: () => ({
           status: "not_installed",
-          strategy: "download",
+          strategy: "unavailable",
           inspectedCandidates: [],
-          reason: "Managed Chromium is not installed.",
+          reason: "No supported system browser (Chrome or Edge) was found. Playwright is unavailable; use the native Chujie browser when available.",
         }),
       },
       launcher: { launch: vi.fn() },
@@ -110,10 +110,10 @@ describe("Computer Use T122 server acceptance", () => {
       runtime: {
         resolveRuntime: () => ({
           status: "ready",
-          strategy: "managed",
+          strategy: "system",
           runtime: {
-            source: "managed",
-            channel: "chromium",
+            source: "system",
+            channel: "chrome",
             executablePath: "C:/managed/chrome.exe",
             version: "test",
             installedAt: new Date().toISOString(),
@@ -172,7 +172,7 @@ describe("Computer Use T122 server acceptance", () => {
   it("keeps domain and stale-ref failures as explicit non-success results", async () => {
     const page = createPage();
     const manager = new BrowserSessionManager({
-      runtime: { resolveRuntime: () => ({ status: "ready", strategy: "managed", runtime: { source: "managed", channel: "chromium", executablePath: "C:/chrome.exe", version: "test", installedAt: "now" }, inspectedCandidates: [] }) },
+      runtime: { resolveRuntime: () => ({ status: "ready", strategy: "system", runtime: { source: "system", channel: "chrome", executablePath: "C:/chrome.exe", version: "test", installedAt: "now" }, inspectedCandidates: [] }) },
       launcher: { launch: vi.fn(async () => ({ newContext: vi.fn(async () => ({ newPage: vi.fn(async () => page), pages: vi.fn(() => [page]), close: vi.fn(async () => undefined) })), close: vi.fn(async () => undefined) })) },
     });
     managers.push(manager);

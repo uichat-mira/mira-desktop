@@ -4,9 +4,9 @@ const mocks = vi.hoisted(() => ({
   streamChatText: vi.fn(),
 }));
 
-vi.mock("@/services/provider-proxy.service/index.js", () => ({
-  providerProxyService: {
-    streamChatText: mocks.streamChatText,
+vi.mock("@/language-models/main-chat.js", () => ({
+  mainChat: {
+    streamText: mocks.streamChatText,
   },
 }));
 
@@ -118,11 +118,11 @@ describe("fertility report one-pass generation", () => {
   });
 
   it("uses the main model once for one subject and returns all ten dimensions", async () => {
-    const result = await buildFertilityReportContent(state, FEMALE_DIMENSIONS);
+    const result = await buildFertilityReportContent(1,state, FEMALE_DIMENSIONS);
 
     expect(mocks.streamChatText).toHaveBeenCalledTimes(1);
     expect(mocks.streamChatText).toHaveBeenCalledWith(
-      "default",
+      1,
       expect.any(Array),
       expect.objectContaining({ maxTokens: 12000 }),
     );
@@ -142,7 +142,7 @@ describe("fertility report one-pass generation", () => {
       throw new Error("model unavailable");
     });
 
-    const result = await completeFertilityDimensions(state, FEMALE_DIMENSIONS);
+    const result = await completeFertilityDimensions(1,state, FEMALE_DIMENSIONS);
 
     expect(mocks.streamChatText).toHaveBeenCalledTimes(1);
     expect(Object.keys(result)).toHaveLength(10);
@@ -158,7 +158,7 @@ describe("fertility report one-pass generation", () => {
       yield highConcernReportPayload;
     });
 
-    const result = await completeFertilityDimensions(state, FEMALE_DIMENSIONS);
+    const result = await completeFertilityDimensions(1,state, FEMALE_DIMENSIONS);
     const oocyte = result.female_oocyte_context;
 
     expect(mocks.streamChatText).toHaveBeenCalledTimes(1);

@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useState } from "react";
 import { useNavigate } from "react-router-dom";
 import { Button, FullPageStatus } from "@/shared/ui";
+import { WindowChromeRegion } from "@/app/Layouts/WindowChromeRegion";
 import ForgeWorkspace, {
   type ForgeWorkspaceProps,
 } from "../components/ForgeWorkspace";
@@ -9,6 +10,28 @@ import ForgeTerminalIntro, {
   type ForgeTerminalIntroWorkspaceState,
 } from "../components/ForgeTerminalIntro";
 import useForgeWorkspace from "../hooks/useForgeWorkspace";
+
+function ForgeSurfaceFrame({
+  terminal = false,
+  children,
+}: {
+  terminal?: boolean;
+  children: React.ReactNode;
+}) {
+  return (
+    <div
+      className={
+        "flex h-full min-h-0 flex-col " +
+        (terminal ? "bg-ink" : "bg-surface-secondary")
+      }
+    >
+      <WindowChromeRegion
+        className={terminal ? "w-full bg-ink" : "w-full bg-surface-primary"}
+      />
+      <div className="min-h-0 flex-1">{children}</div>
+    </div>
+  );
+}
 
 const FORGE_VIEW_MODE_KEY = "mira:forge:view-mode";
 
@@ -52,20 +75,27 @@ export default function CuixingPage() {
 
   if (viewMode === "terminal" && terminalIntroVisible) {
     return (
-      <ForgeTerminalIntro
-        workspaceState={terminalIntroWorkspaceState}
-        onComplete={() => setTerminalIntroVisible(false)}
-      />
+      <ForgeSurfaceFrame terminal>
+        <ForgeTerminalIntro
+          workspaceState={terminalIntroWorkspaceState}
+          onComplete={() => setTerminalIntroVisible(false)}
+        />
+      </ForgeSurfaceFrame>
     );
   }
 
   if (workspace.loading && !workspace.snapshot) {
-    return <FullPageStatus message="正在打开淬行…" />;
+    return (
+      <ForgeSurfaceFrame terminal={viewMode === "terminal"}>
+        <FullPageStatus message="正在打开淬行…" />
+      </ForgeSurfaceFrame>
+    );
   }
 
   if (workspace.error && !workspace.snapshot) {
     return (
-      <main className="flex h-full min-h-0 items-center justify-center bg-surface-secondary p-6">
+      <ForgeSurfaceFrame terminal={viewMode === "terminal"}>
+        <main className="flex h-full min-h-0 items-center justify-center bg-surface-secondary p-6">
         <section className="w-full max-w-lg rounded-ui-panel border border-border bg-surface-primary p-5 text-sm text-text-secondary shadow-shadow-sm">
           <h1 className="text-base font-semibold text-text-primary">
             淬行加载失败
@@ -85,7 +115,8 @@ export default function CuixingPage() {
             </Button>
           </div>
         </section>
-      </main>
+        </main>
+      </ForgeSurfaceFrame>
     );
   }
 
@@ -106,23 +137,27 @@ export default function CuixingPage() {
 
   if (viewMode === "terminal") {
     return (
-      <ForgeTerminalWorkspace
-        {...commonProps}
-        onSwitchView={() => {
-          setTerminalIntroVisible(false);
-          setViewMode("standard");
-        }}
-      />
+      <ForgeSurfaceFrame terminal>
+        <ForgeTerminalWorkspace
+          {...commonProps}
+          onSwitchView={() => {
+            setTerminalIntroVisible(false);
+            setViewMode("standard");
+          }}
+        />
+      </ForgeSurfaceFrame>
     );
   }
 
   return (
-    <ForgeWorkspace
-      {...commonProps}
-      onSwitchView={() => {
-        setTerminalIntroVisible(true);
-        setViewMode("terminal");
-      }}
-    />
+    <ForgeSurfaceFrame>
+      <ForgeWorkspace
+        {...commonProps}
+        onSwitchView={() => {
+          setTerminalIntroVisible(true);
+          setViewMode("terminal");
+        }}
+      />
+    </ForgeSurfaceFrame>
   );
 }

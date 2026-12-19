@@ -13,7 +13,6 @@ related:
   - ../TOOL_CURRENT_TRUTH.md
   - ../harness/README.md
   - ../skill/README.md
-  - ../../server/src/skills/development/miradocs/SKILL.md
   - ../archive/microapp/github-capability-design-pre-implementation.md
 ---
 
@@ -317,9 +316,9 @@ Tool success 只证明一次远端调用完成。
 
 这些结果必须进入 Evidence，再由 Planner 判断用户全局目标。
 
-## 12. 与 Skill 和 MiraDocs 的关系
+## 12. 与 Skill 的关系
 
-GitHub 协作 Skill 与 MiraDocs Skill 可以提供工作方法、步骤顺序、读前写后验证和交付约束，但：
+GitHub 协作 Skill 可以提供工作方法、步骤顺序、读前写后验证和交付约束，但：
 
 - 不扩大 ToolExposure；
 - 不绕过 installation scope；

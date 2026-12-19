@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
-import type { ToolDefinition } from "@/mcp/core/definitions.js";
-import { withWorkbenchMetadata } from "@/mcp/workbench-metadata.js";
+import type { ToolDefinition } from "@/tools/core/definitions.js";
+import { withWorkbenchMetadata } from "@/tools/workbench-metadata.js";
 import {
   resolveCoreCapabilityScope,
   resolveCoreCapabilityToolIds,
@@ -35,7 +35,6 @@ const definitions: ToolDefinition[] = [
   definition("mail_query", "mail"),
   definition("news_search", "web_search"),
   definition("browser_attached_look", "browser_action"),
-  definition("ask_external_expert", "external_expert"),
 ];
 
 describe("core capability scope", () => {
@@ -64,7 +63,6 @@ describe("core capability scope", () => {
     expect(scope.toolIds.has("mail_query")).toBe(false);
     expect(scope.toolIds.has("news_search")).toBe(false);
     expect(scope.toolIds.has("browser_attached_look")).toBe(false);
-    expect(scope.toolIds.has("ask_external_expert")).toBe(false);
   });
 
   it("never marks a one-to-one fallback Tool as core", () => {
@@ -82,7 +80,6 @@ describe("core capability scope", () => {
     expect(coreFlags.get("browser_navigate")).toBe(true);
     expect(coreFlags.get("github_repository")).toBe(false);
     expect(coreFlags.get("browser_attached_look")).toBe(false);
-    expect(coreFlags.get("ask_external_expert")).toBe(false);
   });
 
   it("does not include acceptance placeholders that are absent from the registry", () => {

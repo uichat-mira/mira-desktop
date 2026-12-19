@@ -1,6 +1,5 @@
 "use client";
 
-import type { ComponentType } from "react";
 import { Bot } from "lucide-react";
 import { useTranslation } from "react-i18next";
 
@@ -16,8 +15,8 @@ export type UChatAgentUIController = {
   submissionAvailability?: UChatAgentAvailability;
   onToggle?: () => void | Promise<void>;
   onSubmit?: () => void | Promise<void>;
-  onApprove?: (runId: string) => void | Promise<void>;
-  onReject?: (runId: string) => void | Promise<void>;
+  onApprove?: (runId: string, approvalId?: string) => void | Promise<void>;
+  onReject?: (runId: string, approvalId?: string) => void | Promise<void>;
 };
 
 export function UChatAgentModeControl({
@@ -89,10 +88,8 @@ export function resolveUChatAgentSubmission({
 
 export function UChatAgentComposerTools({
   controller,
-  Extension,
 }: {
   controller?: UChatAgentUIController;
-  Extension?: ComponentType;
 }) {
   return (
     <>
@@ -103,7 +100,6 @@ export function UChatAgentComposerTools({
           onToggle={controller.onToggle}
         />
       ) : null}
-      {Extension ? <Extension /> : null}
     </>
   );
 }

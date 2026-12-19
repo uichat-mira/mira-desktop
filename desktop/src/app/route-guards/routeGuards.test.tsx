@@ -1,11 +1,12 @@
 // @vitest-environment jsdom
+import { transferableAbortController } from "node:util";
 import { render, screen, waitFor } from "@testing-library/react";
 import {
   createMemoryRouter,
   RouterProvider,
   useLocation,
 } from "react-router-dom";
-import { beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { CatchAllRedirect } from "./CatchAllRedirect";
 import { GuestOnly } from "./GuestOnly";
 import { RequireAuth } from "./RequireAuth";
@@ -30,7 +31,11 @@ function LocationProbe() {
 }
 
 describe("route guards", () => {
+  afterEach(() => vi.unstubAllGlobals());
+
   beforeEach(() => {
+    // React Router constructs Node Requests, which require Node's AbortSignal.
+    vi.stubGlobal("AbortController", transferableAbortController().constructor);
     authState.isCheckingSession = false;
     authState.session = null;
   });

@@ -1,4 +1,4 @@
-import { llmSharedNode } from "@/services/shared-nodes/llm.node.js";
+import { utilityModel } from "@/language-models/utility-model.js";
 import type {
   ConsolidationInput,
   MemoryConsolidator,
@@ -129,11 +129,7 @@ export class LlmMemoryConsolidator implements MemoryConsolidator {
       updatedAt: record.updatedAt,
     }));
 
-    const raw = await llmSharedNode.generateText({
-      roleType: "task",
-      requestedProvider: "default",
-      operation: "task-chat",
-      messages: [
+    const raw = await utilityModel.generateText(input.userId, [
         {
           role: "system",
           content: SYSTEM_PROMPT,
@@ -148,8 +144,7 @@ export class LlmMemoryConsolidator implements MemoryConsolidator {
             },
           }),
         },
-      ],
-    });
+    ], { maxTokens: 4096 });
 
     return parseProposals(raw);
   }

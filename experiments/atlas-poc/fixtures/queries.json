@@ -1,0 +1,99 @@
+{
+  "version": 1,
+  "queries": [
+    {
+      "id": "q-zh-backup",
+      "query": "备份保留多少天",
+      "language": "zh",
+      "scope": { "type": "collections", "ids": ["zh-ops"] },
+      "labels": [{ "documentId": "zh-ops-backup", "snippet": "保留 14 天", "grade": 2 }]
+    },
+    {
+      "id": "q-zh-incident",
+      "query": "P1 告警需要多久响应",
+      "language": "zh",
+      "scope": { "type": "collections", "ids": ["zh-ops"] },
+      "labels": [{ "documentId": "zh-ops-incident", "snippet": "15 分钟内响应", "grade": 2 }]
+    },
+    {
+      "id": "q-zh-network",
+      "query": "后端应该绑定哪个地址",
+      "language": "zh",
+      "scope": { "type": "collections", "ids": ["zh-ops"] },
+      "labels": [{ "documentId": "zh-ops-network", "snippet": "127.0.0.1", "grade": 2 }]
+    },
+    {
+      "id": "q-zh-release",
+      "query": "发布回滚保留几个版本",
+      "language": "zh",
+      "scope": { "type": "collections", "ids": ["zh-ops"] },
+      "labels": [{ "documentId": "zh-ops-release", "snippet": "最近 3 个版本", "grade": 2 }]
+    },
+    {
+      "id": "q-en-auth",
+      "query": "how long is a bearer token valid",
+      "language": "en",
+      "scope": { "type": "collections", "ids": ["en-api"] },
+      "labels": [{ "documentId": "en-api-auth", "snippet": "90 days", "grade": 2 }]
+    },
+    {
+      "id": "q-en-rate",
+      "query": "what status code is returned after the rate limit",
+      "language": "en",
+      "scope": { "type": "collections", "ids": ["en-api"] },
+      "labels": [{ "documentId": "en-api-rate", "snippet": "429", "grade": 2 }]
+    },
+    {
+      "id": "q-en-webhook",
+      "query": "how many webhook delivery attempts",
+      "language": "en",
+      "scope": { "type": "collections", "ids": ["en-api"] },
+      "labels": [{ "documentId": "en-api-webhook", "snippet": "five attempts", "grade": 2 }]
+    },
+    {
+      "id": "q-en-errors",
+      "query": "status code for a conflicting resource",
+      "language": "en",
+      "scope": { "type": "collections", "ids": ["en-api"] },
+      "labels": [{ "documentId": "en-api-errors", "snippet": "409", "grade": 2 }]
+    },
+    {
+      "id": "q-mixed-scope",
+      "query": "scope 会不会自动扩大",
+      "language": "mixed",
+      "scope": { "type": "global" },
+      "labels": [{ "documentId": "mixed-scope", "snippet": "不得自动扩大检索范围", "grade": 2 }]
+    },
+    {
+      "id": "q-mixed-index",
+      "query": "embedding fingerprint mismatch 时旧向量能复用吗",
+      "language": "mixed",
+      "scope": { "type": "global" },
+      "labels": [{ "documentId": "mixed-index", "snippet": "旧向量不得复用", "grade": 2 }]
+    },
+    {
+      "id": "q-mixed-read",
+      "query": "read 最多返回多少字符",
+      "language": "mixed",
+      "scope": { "type": "collections", "ids": ["mixed-product", "zh-ops"] },
+      "labels": [{ "documentId": "mixed-read", "snippet": "12000 字符", "grade": 2 }]
+    },
+    {
+      "id": "q-mixed-cost",
+      "query": "相同 fingerprint 查询会重复调用模型吗",
+      "language": "mixed",
+      "scope": { "type": "global" },
+      "labels": [{ "documentId": "mixed-cost", "snippet": "只向量化一次", "grade": 2 }]
+    },
+    {
+      "id": "q-multi-collection",
+      "query": "端口和 rate limit",
+      "language": "mixed",
+      "scope": { "type": "collections", "ids": ["zh-ops", "en-api"] },
+      "labels": [
+        { "documentId": "zh-ops-network", "snippet": "127.0.0.1", "grade": 2 },
+        { "documentId": "en-api-rate", "snippet": "429", "grade": 1 }
+      ]
+    }
+  ]
+}

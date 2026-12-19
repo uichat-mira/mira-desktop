@@ -1,4 +1,4 @@
-import { mcpInternalError } from "@/mcp/core/errors.js";
+import { mcpInternalError } from "@/tools/core/errors.js";
 import { resolveWecomConfig } from "./config.js";
 
 const WECOM_API_BASE = "https://qyapi.weixin.qq.com/cgi-bin";

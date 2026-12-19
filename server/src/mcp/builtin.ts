@@ -1,0 +1,132 @@
+import type { DocumentSource } from "@ui-chat-mira/core/durable-events";
+import { randomUUID } from "node:crypto";
+import type { McpClient, McpTransport } from "@earendil-works/pi-mcp";
+import { getToolImplementation, registerTool, unregisterTool } from "../harness/registry.js";
+import type { ToolImplementation, ToolInvocationContext } from "../tools/core/definitions.js";
+import { createClient, negotiate, normalizeDiscoveredTools, projectTool, toolResult, type McpReply } from "./client.js";
+
+type Session = { profileId: string; userId: number; threadId: string };
+type Connector = {
+  id: `builtin~${string}`;
+  displayName: string;
+  connect(): Promise<McpTransport>;
+  check(client: McpClient, tools: Awaited<ReturnType<McpClient["listTools"]>>, signal: AbortSignal): Promise<string | undefined>;
+  failure(reply: McpReply): string | undefined;
+  sources?(text: string): DocumentSource[];
+  session(): Session | undefined;
+  available?(): boolean;
+};
+type Entry = { sources?: Connector["sources"]; implementation: ToolImplementation; binding(): string | undefined };
+const entries = new Map<string, Entry>();
+export const builtinSources = (id: string, text: string) => entries.get(id)?.sources?.(text);
+export const builtinBinding = (id: string) => entries.get(id)?.binding();
+export const eligibleBuiltins = () => Array.from(entries.values())
+  .filter(entry => entry.binding()).map(entry => entry.implementation.definition);
+
+export class BuiltinMcp {
+  private state = "stopped";
+  get status() { return this.state; }
+  private live?: { client: McpClient; abort: AbortController };
+  private owner?: string;
+  private readonly registrations = new Set<string>();
+  constructor(private readonly spec: Connector, private readonly timeoutMs = 5000) {}
+
+  view(profile: string) {
+    return { state: this.state, agentEnabled: this.owner === profile };
+  }
+
+  async setOwner(profile?: string) {
+    this.owner = profile;
+    await this.check();
+  }
+
+  stop(state = "stopped") {
+    this.state = state;
+    const old = this.live;
+    this.live = undefined;
+    for (const id of this.registrations) {
+      if (getToolImplementation(id) === entries.get(id)?.implementation) unregisterTool(id);
+      entries.delete(id);
+    }
+    this.registrations.clear();
+    old?.abort.abort();
+    return old?.client.close().catch(() => undefined);
+  }
+
+  async check() {
+    void this.stop("checking");
+    const client = createClient(30000);
+    const live = this.live = { client, abort: new AbortController() };
+    const { signal } = live.abort;
+    client.onClose(() => {
+      if (this.live === live) void this.stop("disconnected");
+    });
+    const deadline = performance.now() + this.timeoutMs;
+    const timer = setTimeout(() => {
+      if (this.live === live) void this.stop("timeout");
+    }, this.timeoutMs);
+    const open = async () => {
+      const transport = await this.spec.connect();
+      if (signal.aborted) return transport.close();
+      await negotiate(client, transport);
+      const tools = await client.listTools({ signal });
+      const discovered = normalizeDiscoveredTools(this.spec.id, tools);
+      const ids = new Set(discovered.map(t => t.projectedCapabilityId));
+      if (!ids.size || ids.size !== tools.length || [...ids].some(id => id.endsWith(":")))
+        throw Error("Invalid MCP discovery");
+      const failure = await this.spec.check(client, tools, signal);
+      if (signal.aborted) return;
+      if (performance.now() >= deadline) return this.stop("timeout");
+      if (failure) return this.stop(failure);
+      if ([...ids].some(id => getToolImplementation(id) || entries.has(id))) return this.stop("conflict");
+      this.state = "ready";
+      if (!this.owner) return;
+      const binding = randomUUID();
+      for (const tool of discovered) {
+        const id = tool.projectedCapabilityId;
+        const authorized = (context?: ToolInvocationContext) => {
+          if (this.live !== live || this.spec.available?.() === false || getToolImplementation(id) !== implementation) return false;
+          const session = this.spec.session();
+          return session && session.profileId === this.owner &&
+            (!context || (session.threadId === context.threadId && session.userId === context.userId));
+        };
+        const implementation: ToolImplementation = {
+          definition: projectTool(this.spec, tool),
+          execute: async context => {
+            if (!authorized(context)) throw Error("MCP access denied");
+            const active = AbortSignal.any([signal, context.signal]);
+            active.throwIfAborted();
+            let reply: McpReply;
+            try {
+              reply = await client.callTool(tool.name, context.args, { signal: active });
+            } catch {
+              if (!active.aborted) void this.stop("disconnected");
+              throw Error("MCP call interrupted");
+            }
+            active.throwIfAborted();
+            if (!authorized(context)) throw Error("MCP access denied");
+            let fault;
+            try { fault = this.spec.failure(reply); }
+            catch { fault = "host"; }
+            if (fault) {
+              void this.stop(fault);
+              throw Error("MCP self-check required");
+            }
+            return toolResult(this.spec.id, tool.name, reply);
+          },
+        };
+        entries.set(id, { sources: this.spec.sources, implementation, binding: () => authorized() ? binding : undefined });
+        this.registrations.add(id);
+        registerTool(implementation);
+      }
+    };
+    try {
+      await Promise.race([open(), new Promise<void>(resolve =>
+        signal.addEventListener("abort", () => resolve(), { once: true }))]);
+    } catch {
+      if (!signal.aborted) void this.stop("protocol");
+    } finally {
+      clearTimeout(timer);
+    }
+  }
+}

@@ -40,7 +40,7 @@ describe('manifest.json', () => {
   });
 
   it('应声明持续页面操作所需权限', () => {
-    const required = ['activeTab', 'storage', 'scripting', 'contextMenus', 'identity', 'sidePanel', 'debugger'];
+    const required = ['activeTab', 'storage', 'scripting', 'contextMenus', 'identity', 'sidePanel'];
     const perms = manifest.permissions || [];
     for (const p of required) {
       assert.ok(perms.includes(p), `缺少权限: ${p}`);
@@ -51,7 +51,7 @@ describe('manifest.json', () => {
   });
 
   it('不应请求敏感权限', () => {
-    const forbidden = ['history', 'webNavigation', 'cookies', 'bookmarks'];
+    const forbidden = ['history', 'webNavigation', 'cookies', 'bookmarks', 'debugger'];
     const perms = [...(manifest.permissions || []), ...(manifest.host_permissions || [])];
     for (const p of forbidden) {
       assert.ok(!perms.includes(p), `不应包含敏感权限: ${p}`);
@@ -86,18 +86,10 @@ describe('manifest.json', () => {
     )));
   });
 
-  it('应暴露本地 ChatGPT.js 资源给页面适配器', () => {
-    assert.deepEqual(manifest.web_accessible_resources, [{
-      resources: ['lib/chatgpt.min.js'],
-      matches: ['<all_urls>'],
-    }]);
-  });
-
   it('应在页面脚本加载规则模块后再加载提取器', () => {
     assert.deepEqual(manifest.content_scripts?.[0]?.js, [
       'lib/clip-rules.js',
       'lib/extractor.js',
-      'lib/chatgpt-adapter.js',
       'content/content.js',
     ]);
   });

@@ -1,6 +1,6 @@
 # 生育力 / 备孕全景评估 Skill Package
 
-Status: Current
+Status: Suspended (AGT-091.2-A)
 Protocol: Skill V1 + optional Conversation Flow Runtime
 Owner: skill / runtime / docs
 Last verified: 2026-07-24
@@ -13,11 +13,11 @@ Related:
   - ./README.md
   - ./skill-context-design.md
   - ./skill-conversation-flow-directive-design.md
-  - ../../server/src/skills/fertility-assessment/SKILL.md
+  - ../../server/src/skills/健康/fertility-assessment/SKILL.md
 
 ## 当前边界
 
-当前对用户可发现的业务 Skill 只有一个：
+AGT-091.2-A 起暂停公开发现、显式激活与会话续跑；原业务代码和历史报告保留。下文记录原有业务结构，不代表当前可执行。原业务 Skill：
 
 ```text
 fertility-assessment

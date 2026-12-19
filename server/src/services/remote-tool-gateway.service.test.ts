@@ -1,6 +1,7 @@
 import { createHash } from "node:crypto";
 import { beforeEach, describe, expect, test, vi } from "vitest";
 import { createInvocationInputHash } from "@/agent/approval-fingerprint.js";
+import type * as HarnessRuntime from "@/harness/runtime.js";
 
 const mocks = vi.hoisted(() => ({
   execute: vi.fn(),
@@ -32,7 +33,8 @@ vi.mock("@/harness/registry.js", () => ({
   listInternalToolDefinitions: vi.fn(() => []),
 }));
 
-vi.mock("@/mcp/bootstrap.js", () => ({
+vi.mock("@/harness/runtime.js", async (importOriginal) => ({
+  ...(await importOriginal<typeof HarnessRuntime>()),
   initializeHarnessRuntime: mocks.initialize,
 }));
 
@@ -40,7 +42,7 @@ vi.mock("@/mcp/external.js", () => ({
   resolveAgentEligibleExternalMcpCapabilities: mocks.eligibleExternal,
 }));
 
-vi.mock("@/mcp/core/invocations.js", () => ({
+vi.mock("@/tools/core/invocations.js", () => ({
   resolveInvocationApproval: mocks.resolveApproval,
   claimInvocationApproval: mocks.claimApproval,
   finalizeClaimedInvocationApproval: mocks.finalizeApproval,

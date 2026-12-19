@@ -166,14 +166,26 @@ test("malformed ticket fails closed without forwarding secrets", async () => {
   bridge.dispose();
 });
 
-test("both Electron staging paths include the native IPC module", () => {
+test("both Electron staging paths include the native IPC module", async () => {
   const root = path.resolve(__dirname, "..");
   const read = (name) => fs.readFileSync(path.join(root, name), "utf8");
-  assert.match(read("electron-builder.yml"), /^  - cloud-relay-ticket-ipc\.cjs$/m);
+  const { stageElectronShell } = await import("../scripts/electron-shell-staging.mjs");
   assert.match(read("scripts/prepare-desktop-artifacts.js"),
-    /path\.join\(projectRoot, "electron", "cloud-relay-ticket-ipc\.cjs"\)/);
+    /stageElectronShell\(projectRoot, electronArtifactsRoot\)/);
   assert.match(read("scripts/release/package-electron-from-payload.mjs"),
-    /"cloud-relay-ticket-ipc\.cjs"/);
+    /stageElectronShell\(projectRoot, electronRoot\)/);
+  const artifactRoot = path.join(root, ".test-artifact");
+  fs.mkdirSync(artifactRoot, { recursive: true });
+  const staged = fs.mkdtempSync(path.join(artifactRoot, "electron-cloud-shell-"));
+  try {
+    const files = stageElectronShell(root, staged);
+    assert.ok(files.includes("cloud-relay-ticket-ipc.cjs"));
+    assert.deepEqual(fs.readFileSync(path.join(staged, "cloud-relay-ticket-ipc.cjs")),
+      fs.readFileSync(path.join(root, "electron", "cloud-relay-ticket-ipc.cjs")));
+    assert.equal(typeof require(path.join(staged, "cloud-relay-ticket-ipc.cjs")).attachCloudRelayTicketIpc, "function");
+  } finally {
+    fs.rmSync(staged, { recursive: true, force: true });
+  }
 });
 
 test("DSK-007 native grant channel serves only the exact owned child envelope", async () => {

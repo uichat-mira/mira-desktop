@@ -1,28 +1,7 @@
 // @vitest-environment jsdom
 import { render, screen } from "@testing-library/react";
-import { describe, expect, it, vi } from "vitest";
+import { describe, expect, it } from "vitest";
 import SettingsSubPageLayout from "./SettingsSubPageLayout";
-
-vi.mock("./Header", () => ({
-  default: ({
-    miniTitle,
-    title,
-    description,
-    slot,
-  }: {
-    miniTitle: string;
-    title: string;
-    description?: string;
-    slot?: React.ReactNode;
-  }) => (
-    <div data-testid="settings-header">
-      <span>{miniTitle}</span>
-      <span>{title}</span>
-      {description ? <span>{description}</span> : null}
-      {slot}
-    </div>
-  ),
-}));
 
 describe("SettingsSubPageLayout", () => {
   it("renders the same header and body shell as the main settings layout", () => {
@@ -37,7 +16,7 @@ describe("SettingsSubPageLayout", () => {
       </SettingsSubPageLayout>,
     );
 
-    expect(screen.getByTestId("settings-header")).toBeInTheDocument();
+    expect(container.querySelector(".mira-window-chrome-region")).toBeInTheDocument();
     expect(screen.getByText("Micro Apps")).toBeInTheDocument();
     expect(screen.getByText("News Hub")).toBeInTheDocument();
     expect(screen.getByText("Second-level workspace")).toBeInTheDocument();

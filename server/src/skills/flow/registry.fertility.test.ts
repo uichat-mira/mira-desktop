@@ -6,18 +6,10 @@ import {
 } from "./registry.js";
 
 describe("fertility assessment runtime registry", () => {
-  it("keeps one public conversation flow and one internal report handoff", () => {
-    const publicRuntime = getSkillConversationFlowRuntime("fertility-assessment");
-    const accidentalSecondFlow = getSkillConversationFlowRuntime("fertility-report");
-    const internalReportStage = getSkillDirectiveHandoffRuntime("fertility-report");
-
-    expect(publicRuntime?.skillId).toBe("fertility-assessment");
-    expect(accidentalSecondFlow).toBeNull();
-    expect(internalReportStage?.skillId).toBe("fertility-assessment");
-    expect(
-      listSkillConversationFlowRuntimes().filter(
-        (runtime) => runtime.skillId === "fertility-assessment",
-      ),
-    ).toHaveLength(1);
+  it("blocks new assessment and report handoff while the business implementation is retained", () => {
+    expect(getSkillConversationFlowRuntime("fertility-assessment")).toBeNull();
+    expect(getSkillConversationFlowRuntime("fertility-report")).toBeNull();
+    expect(getSkillDirectiveHandoffRuntime("fertility-report")).toBeNull();
+    expect(listSkillConversationFlowRuntimes()).toEqual([]);
   });
 });

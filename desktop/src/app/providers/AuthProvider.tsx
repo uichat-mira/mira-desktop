@@ -17,6 +17,7 @@ import {
 } from "@/shared/lib/sessionStorage";
 import { SessionState } from "@/shared/types/auth";
 import { getCurrentUser } from "@/shared/api/auth";
+import { revokeDesktopBrowserScope } from "@/shared/platform/desktopBrowser";
 
 type AuthContextValue = {
   session: SessionState | null;
@@ -47,9 +48,12 @@ export function AuthProvider({ children }: AuthProviderProps) {
   const [isCheckingSession, setIsCheckingSession] = useState(true);
   const [authErrorMessage, setAuthErrorMessage] = useState("");
   const sessionRevisionRef = useRef(0);
+  const tokenRef = useRef(session?.token ?? null);
 
   const logout = useCallback((message = "") => {
     sessionRevisionRef.current += 1;
+    tokenRef.current = null;
+    void revokeDesktopBrowserScope().catch((error) => console.error("[Browser scope revoke]", error));
     clearSessionFromStorage();
     setSession(null);
     setAuthErrorMessage(message);
@@ -57,6 +61,10 @@ export function AuthProvider({ children }: AuthProviderProps) {
 
   const login = useCallback((nextSession: SessionState) => {
     sessionRevisionRef.current += 1;
+    if (tokenRef.current !== nextSession.token) {
+      void revokeDesktopBrowserScope().catch((error) => console.error("[Browser scope revoke]", error));
+      tokenRef.current = nextSession.token;
+    }
     writeSessionToStorage(nextSession);
     setSession(nextSession);
     setAuthErrorMessage("");

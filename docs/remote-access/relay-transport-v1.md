@@ -80,5 +80,5 @@ history only; it is not a current configuration or compatibility contract.
   of the old settings table and preservation of Direct devices.
 - `server/src/routes/remote-access.test.ts` proves the retired routes are gone
   and pairing requires a ready Direct URL.
-- `desktop/src/features/RemoteAccess/*.test.tsx` prove the legacy UI is gone
+- `desktop/src/features/MobileAccess/RemoteAccess/*.test.tsx` prove the legacy UI is gone
   and pairing follows Tailscale readiness.

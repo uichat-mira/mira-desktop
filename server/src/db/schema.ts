@@ -1,3 +1,4 @@
+import { AGENT_EFFORT_LEVELS } from "@ui-chat-mira/core/agent-effort";
 import {
   index,
   integer,
@@ -393,71 +394,6 @@ export const microApps = sqliteTable(
 export type MicroApp = typeof microApps.$inferSelect;
 export type NewMicroApp = typeof microApps.$inferInsert;
 
-export const comfyUiConnections = sqliteTable(
-  "comfyui_connections",
-  {
-    id: text("id")
-      .primaryKey()
-      .default(sql`(lower(hex(randomblob(16))))`),
-    baseUrl: text("base_url").notNull().default(""),
-    clientId: text("client_id"),
-    status: text("status", {
-      enum: ["unconfigured", "unverified", "connectable", "failed"],
-    })
-      .notNull()
-      .default("unconfigured"),
-    lastErrorJson: text("last_error_json"),
-    lastCheckedAt: text("last_checked_at"),
-    createdAt: text("created_at")
-      .notNull()
-      .default(sql`CURRENT_TIMESTAMP`),
-    updatedAt: text("updated_at")
-      .notNull()
-      .default(sql`CURRENT_TIMESTAMP`),
-  },
-  (table) => ({
-    statusIdx: index("idx_comfyui_connections_status").on(table.status),
-    updatedAtIdx: index("idx_comfyui_connections_updated_at").on(table.updatedAt),
-  }),
-);
-
-export type ComfyUiConnectionRow = typeof comfyUiConnections.$inferSelect;
-export type NewComfyUiConnectionRow = typeof comfyUiConnections.$inferInsert;
-
-export const comfyUiFlows = sqliteTable(
-  "comfyui_flows",
-  {
-    id: text("id")
-      .primaryKey()
-      .default(sql`(lower(hex(randomblob(16))))`),
-    connectionId: text("connection_id").references(() => comfyUiConnections.id, {
-      onDelete: "set null",
-    }),
-    name: text("name").notNull().default(""),
-    note: text("note").notNull().default(""),
-    source: text("source", {
-      enum: ["template", "upload", "manual"],
-    })
-      .notNull()
-      .default("manual"),
-    workflowApiJson: text("workflow_api_json").notNull().default("{}"),
-    mappingJson: text("mapping_json").notNull().default("{}"),
-    createdAt: text("created_at")
-      .notNull()
-      .default(sql`CURRENT_TIMESTAMP`),
-    updatedAt: text("updated_at")
-      .notNull()
-      .default(sql`CURRENT_TIMESTAMP`),
-  },
-  (table) => ({
-    connectionIdx: index("idx_comfyui_flows_connection_id").on(table.connectionId),
-    updatedAtIdx: index("idx_comfyui_flows_updated_at").on(table.updatedAt),
-  }),
-);
-
-export type ComfyUiFlowRow = typeof comfyUiFlows.$inferSelect;
-export type NewComfyUiFlowRow = typeof comfyUiFlows.$inferInsert;
-
 export const integrationCapabilityMicroApps = sqliteTable(
   "integration_capability_micro_app_bindings",
   {
@@ -550,33 +486,6 @@ export const ttsSynthesisJobs = sqliteTable(
 export type TtsSynthesisJobRow = typeof ttsSynthesisJobs.$inferSelect;
 export type NewTtsSynthesisJobRow = typeof ttsSynthesisJobs.$inferInsert;
 
-export const ttsRefAudios = sqliteTable(
-  "tts_ref_audios",
-  {
-    id: text("id")
-      .primaryKey()
-      .default(sql`(lower(hex(randomblob(16))))`),
-    originalName: text("original_name").notNull().default("ref-audio.wav"),
-    mimeType: text("mime_type").notNull().default("audio/wav"),
-    byteSize: integer("byte_size").notNull(),
-    sha256: text("sha256").notNull(),
-    audioBlob: blob("audio_blob", { mode: "buffer" }).notNull(),
-    createdAt: text("created_at")
-      .notNull()
-      .default(sql`CURRENT_TIMESTAMP`),
-    lastUsedAt: text("last_used_at")
-      .notNull()
-      .default(sql`CURRENT_TIMESTAMP`),
-  },
-  (table) => ({
-    hashIdx: uniqueIndex("idx_tts_ref_audios_sha256").on(table.sha256),
-    lastUsedIdx: index("idx_tts_ref_audios_last_used_at").on(table.lastUsedAt),
-  }),
-);
-
-export type TtsRefAudioRow = typeof ttsRefAudios.$inferSelect;
-export type NewTtsRefAudioRow = typeof ttsRefAudios.$inferInsert;
-
 export const chatMedia = sqliteTable(
   "chat_media",
   {
@@ -615,34 +524,6 @@ export type IntegrationCapabilityMicroApp =
 export type NewIntegrationCapabilityMicroApp =
   typeof integrationCapabilityMicroApps.$inferInsert;
 
-export const microAppCapabilityBindings = sqliteTable(
-  "micro_app_capability_bindings",
-  {
-    id: text("id")
-      .primaryKey()
-      .default(sql`(lower(hex(randomblob(16))))`),
-    microAppCode: text("micro_app_code").notNull(),
-    capabilityCode: text("capability_code").notNull(),
-    providerId: text("provider_id").notNull(),
-    enabled: integer("enabled", { mode: "boolean" }).notNull().default(true),
-    createdAt: text("created_at")
-      .notNull()
-      .default(sql`CURRENT_TIMESTAMP`),
-    updatedAt: text("updated_at")
-      .notNull()
-      .default(sql`CURRENT_TIMESTAMP`),
-  },
-  (table) => ({
-    capabilityIdx: uniqueIndex("idx_micro_app_capability_bindings_capability").on(
-      table.microAppCode,
-      table.capabilityCode,
-    ),
-    providerIdx: index("idx_micro_app_capability_bindings_provider").on(
-      table.providerId,
-    ),
-  }),
-);
-
 export const computerUseInvocations = sqliteTable(
   "computer_use_invocations",
   {
@@ -657,192 +538,6 @@ export const computerUseInvocations = sqliteTable(
 
 export type ComputerUseInvocationRow = typeof computerUseInvocations.$inferSelect;
 
-export type MicroAppCapabilityBindingRow =
-  typeof microAppCapabilityBindings.$inferSelect;
-export type NewMicroAppCapabilityBindingRow =
-  typeof microAppCapabilityBindings.$inferInsert;
-
-export const mailAccounts = sqliteTable(
-  "mail_accounts",
-  {
-    id: text("id")
-      .primaryKey()
-      .default(sql`(lower(hex(randomblob(16))))`),
-    userId: integer("user_id")
-      .notNull()
-      .references(() => users.id, { onDelete: "cascade" }),
-    name: text("name").notNull().default(""),
-    emailAddress: text("email_address").notNull().default(""),
-    smtpHost: text("smtp_host").notNull().default(""),
-    smtpPort: integer("smtp_port").notNull().default(587),
-    smtpSecure: integer("smtp_secure", { mode: "boolean" }).notNull().default(false),
-    smtpUsername: text("smtp_username").notNull().default(""),
-    smtpPasswordEncrypted: text("smtp_password_encrypted"),
-    imapHost: text("imap_host").notNull().default(""),
-    imapPort: integer("imap_port").notNull().default(993),
-    imapSecure: integer("imap_secure", { mode: "boolean" }).notNull().default(true),
-    imapUsername: text("imap_username").notNull().default(""),
-    imapPasswordEncrypted: text("imap_password_encrypted"),
-    inboxFolderPath: text("inbox_folder_path").notNull().default("INBOX"),
-    status: text("status", { enum: ["idle", "connected", "error"] })
-      .notNull()
-      .default("idle"),
-    lastError: text("last_error"),
-    lastSyncedAt: text("last_synced_at"),
-    isDefault: integer("is_default", { mode: "boolean" }).notNull().default(false),
-    createdAt: text("created_at")
-      .notNull()
-      .default(sql`CURRENT_TIMESTAMP`),
-    updatedAt: text("updated_at")
-      .notNull()
-      .default(sql`CURRENT_TIMESTAMP`),
-  },
-  (table) => ({
-    userIdx: index("idx_mail_accounts_user_id").on(table.userId),
-    statusIdx: index("idx_mail_accounts_status").on(table.status),
-    defaultIdx: uniqueIndex("idx_mail_accounts_user_default")
-      .on(table.userId, table.isDefault)
-      .where(sql`${table.isDefault} = 1`),
-  }),
-);
-
-export type MailAccount = typeof mailAccounts.$inferSelect;
-export type NewMailAccount = typeof mailAccounts.$inferInsert;
-
-export const mailFolders = sqliteTable(
-  "mail_folders",
-  {
-    id: text("id")
-      .primaryKey()
-      .default(sql`(lower(hex(randomblob(16))))`),
-    accountId: text("account_id")
-      .notNull()
-      .references(() => mailAccounts.id, { onDelete: "cascade" }),
-    folderKey: text("folder_key").notNull().default("inbox"),
-    folderName: text("folder_name").notNull().default("Inbox"),
-    folderPath: text("folder_path").notNull().default("INBOX"),
-    messageCount: integer("message_count").notNull().default(0),
-    unreadCount: integer("unread_count").notNull().default(0),
-    syncStatus: text("sync_status", {
-      enum: ["idle", "syncing", "succeeded", "failed"],
-    })
-      .notNull()
-      .default("idle"),
-    lastSyncedAt: text("last_synced_at"),
-    lastError: text("last_error"),
-    createdAt: text("created_at")
-      .notNull()
-      .default(sql`CURRENT_TIMESTAMP`),
-    updatedAt: text("updated_at")
-      .notNull()
-      .default(sql`CURRENT_TIMESTAMP`),
-  },
-  (table) => ({
-    accountIdx: index("idx_mail_folders_account_id").on(table.accountId),
-    uniqueFolderIdx: uniqueIndex("idx_mail_folders_account_folder_key").on(
-      table.accountId,
-      table.folderKey,
-    ),
-  }),
-);
-
-export type MailFolder = typeof mailFolders.$inferSelect;
-export type NewMailFolder = typeof mailFolders.$inferInsert;
-
-export const mailMessages = sqliteTable(
-  "mail_messages",
-  {
-    id: text("id")
-      .primaryKey()
-      .default(sql`(lower(hex(randomblob(16))))`),
-    accountId: text("account_id")
-      .notNull()
-      .references(() => mailAccounts.id, { onDelete: "cascade" }),
-    folderId: text("folder_id")
-      .notNull()
-      .references(() => mailFolders.id, { onDelete: "cascade" }),
-    remoteUid: integer("remote_uid").notNull(),
-    messageId: text("message_id"),
-    subject: text("subject").notNull().default(""),
-    fromDisplay: text("from_display").notNull().default(""),
-    fromAddress: text("from_address").notNull().default(""),
-    toJson: text("to_json").notNull().default("[]"),
-    previewText: text("preview_text").notNull().default(""),
-    textContent: text("text_content").notNull().default(""),
-    htmlContent: text("html_content").notNull().default(""),
-    sentAt: text("sent_at"),
-    receivedAt: text("received_at"),
-    isRead: integer("is_read", { mode: "boolean" }).notNull().default(false),
-    isFlagged: integer("is_flagged", { mode: "boolean" }).notNull().default(false),
-    hasAttachments: integer("has_attachments", { mode: "boolean" })
-      .notNull()
-      .default(false),
-    rawHeadersJson: text("raw_headers_json").notNull().default("{}"),
-    createdAt: text("created_at")
-      .notNull()
-      .default(sql`CURRENT_TIMESTAMP`),
-    updatedAt: text("updated_at")
-      .notNull()
-      .default(sql`CURRENT_TIMESTAMP`),
-  },
-  (table) => ({
-    folderReceivedIdx: index("idx_mail_messages_folder_received").on(
-      table.folderId,
-      table.receivedAt,
-    ),
-    accountIdx: index("idx_mail_messages_account_id").on(table.accountId),
-    uniqueRemoteUidIdx: uniqueIndex("idx_mail_messages_folder_remote_uid").on(
-      table.folderId,
-      table.remoteUid,
-    ),
-  }),
-);
-
-export type MailMessage = typeof mailMessages.$inferSelect;
-export type NewMailMessage = typeof mailMessages.$inferInsert;
-
-export const newsItems = sqliteTable(
-  "news_items",
-  {
-    id: text("id")
-      .primaryKey()
-      .default(sql`(lower(hex(randomblob(16))))`),
-    sourceType: text("source_type").notNull().default("rss"),
-    sourceName: text("source_name").notNull().default(""),
-    sourceKey: text("source_key").notNull().default(""),
-    externalId: text("external_id").notNull().default(""),
-    title: text("title").notNull().default(""),
-    summary: text("summary").notNull().default(""),
-    contentText: text("content_text").notNull().default(""),
-    url: text("url").notNull().default(""),
-    author: text("author"),
-    publishedAt: text("published_at"),
-    ingestedAt: text("ingested_at").notNull().default(sql`CURRENT_TIMESTAMP`),
-    lang: text("lang").notNull().default("en"),
-    topic: text("topic").notNull().default("technology"),
-    tagsJson: text("tags_json").notNull().default("[]"),
-    rawPayloadJson: text("raw_payload_json").notNull().default("{}"),
-    createdAt: text("created_at")
-      .notNull()
-      .default(sql`CURRENT_TIMESTAMP`),
-    updatedAt: text("updated_at")
-      .notNull()
-      .default(sql`CURRENT_TIMESTAMP`),
-  },
-  (table) => ({
-    sourceKeyIdx: index("idx_news_items_source_key").on(table.sourceKey),
-    sourceTypeIdx: index("idx_news_items_source_type").on(table.sourceType),
-    publishedIdx: index("idx_news_items_published_at").on(table.publishedAt),
-    ingestedIdx: index("idx_news_items_ingested_at").on(table.ingestedAt),
-    sourceExternalUniqueIdx: uniqueIndex("idx_news_items_source_external").on(
-      table.sourceKey,
-      table.externalId,
-    ),
-  }),
-);
-
-export type NewsItem = typeof newsItems.$inferSelect;
-export type NewNewsItem = typeof newsItems.$inferInsert;
 
 export const externalIdentityBindings = sqliteTable(
   "external_identity_bindings",
@@ -1173,10 +868,9 @@ export const threads = sqliteTable(
     roleId: text("role_id").references(() => roles.id, {
       onDelete: "set null",
     }),
+    agentExecutionStrength: text("agent_execution_strength", { enum: AGENT_EFFORT_LEVELS }),
+    toolApprovalThreshold: text("tool_approval_threshold", { enum: ["off", "low", "medium", "high"] }),
     agentEnabled: integer("agent_enabled", { mode: "boolean" })
-      .notNull()
-      .default(false),
-    ttsEnabled: integer("tts_enabled", { mode: "boolean" })
       .notNull()
       .default(false),
     imageEnabled: integer("image_enabled", { mode: "boolean" })

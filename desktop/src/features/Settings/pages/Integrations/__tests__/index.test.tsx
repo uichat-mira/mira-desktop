@@ -22,9 +22,6 @@ vi.mock("react-i18next", () => ({
   }),
 }));
 
-vi.mock("@/shared/api/knowledgeBase", () => ({
-  listKnowledgeBases: vi.fn(() => new Promise(() => {})),
-}));
 
 vi.mock("@/shared/api/integrations", () => ({
   getIntegrationCapabilityMicroAppBinding:

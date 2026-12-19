@@ -1,7 +1,7 @@
+import { buildSocks5ProxyUrl } from "./socks5-proxy-config.js";
 import assert from "node:assert/strict";
 import { test } from "vitest";
 import {
-  buildSocks5ProxyUrl,
   createOpenAICompatibleModelsUrl,
   normalizeOpenAICompatibleBaseUrl,
 } from "./openai-compatible-provider.js";

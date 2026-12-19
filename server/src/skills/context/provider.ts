@@ -221,6 +221,7 @@ export class SkillContextProvider {
   }): Promise<SkillContext | undefined> {
     await this.registry.ensureLoaded();
     const manifests = this.registry.listAvailable();
+    const automaticManifests = manifests.filter(manifest => !manifest.disableModelInvocation);
     let match = this.matcher.match({
       query: input.query,
       messages: input.messages,
@@ -257,10 +258,10 @@ export class SkillContextProvider {
     // Summary-only discovery is available even without a deterministic match.
     // Keep SKILL.md and Resource bodies unread until explicitly selected.
     if (!match.primary) {
-      if (manifests.length === 0) return undefined;
+      if (automaticManifests.length === 0) return undefined;
       const view = projectSkillVisibilityView({
         scope: createMainAgentSkillVisibilityScope({ scopeId: "main_agent" }),
-        skills: manifests,
+        skills: automaticManifests,
       });
       return {
         instruction: SKILL_CONTEXT_INSTRUCTION,
@@ -295,7 +296,7 @@ export class SkillContextProvider {
 
     let visibilityView = projectSkillVisibilityView({
       scope: createMainAgentSkillVisibilityScope({ scopeId: "main_agent" }),
-      skills: manifests.map((candidate) =>
+      skills: manifests.filter(candidate => !candidate.disableModelInvocation || candidate.id === manifest.id).map((candidate) =>
         candidate.id === manifest.id ? { ...candidate, resources } : candidate,
       ),
     });

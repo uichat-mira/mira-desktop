@@ -13,19 +13,7 @@ office_presentation
 
 Do not expose `add_slide`, `add_text`, raw OOXML, `python-pptx`, or renderer primitives as the presentation method. The Agent produces a complete Kimi PPTD project; WenShu checks and renders it.
 
-SkillContext does not expand canonical ToolExposure. The Skill runtime owns execution through the internal WenShu Python invocation contract. The Agent may materialize the native PPTD project with the exposed file capability, but it must never invoke Python, `kimi_ppt_dsl`, or a renderer through `terminal`.
-
-The internal invocation contains only:
-
-```json
-{
-  "runtime": "wenshu-office",
-  "script": "pptx/pptx_runtime.py",
-  "args": ["validate|create|inspect", "...runtime-owned arguments"]
-}
-```
-
-Do not provide a Python executable, `PYTHONPATH`, shell command, `python -m`, or package-install command. The WenShu launcher selects Mira's system development Python, injects the managed Runtime Pack, resolves the bundled script, and reports deterministic success or failure.
+Use `office_presentation` when it is available in your governed tool scope. Main or Child may validate and create directly; the Skill grants no extra authority. All renderer execution stays inside the managed WenShu runtime, not a shell or an arbitrary Python invocation.
 
 # Progressive disclosure
 
@@ -36,11 +24,7 @@ Do not load every reference into context at once. Read the smallest resource nee
 - `skill://pptx/references/element-cookbook.md` — read only when exact rich-text, shape, image, icon, table, or chart fields are needed.
 - `skill://pptx/references/validation-and-repair.md` — read after checker errors or meaningful warnings.
 
-References are L2 context resources, not new tools. Reading one does not alter ToolExposure or create a hidden Skill loop. Continue through the normal Parent Agent cycle:
-
-```text
-Planner → tool call → Evidence → Planner
-```
+References are L2 context resources, not new tools. Reading one does not alter ToolExposure or create a hidden Skill loop. The native Agent may read references and call the already-admitted domain tool directly.
 
 A normal PPT task may involve several internal interactions while constructing and validating the protocol input. Once a valid project is passed to `create`, renderer success or renderer failure is authoritative. Do not ask a model to reinterpret the produced PPTX as a completion gate.
 

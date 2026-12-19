@@ -62,7 +62,7 @@ ChatWorkspace
 - `AgentRun`：Agent 的运行、审批、Evidence 与 checkpoint 真相；
 - `ChatMedia`：成功 Assistant 后附加的音频或图片结果。
 
-默认空间的目录创建、自定义路径缺失语义和 MiraDocs staging 以 [[chat/workspace]] 为准。
+默认空间的目录创建及自定义路径缺失语义以 [[chat/workspace]] 为准。
 
 ## 三条真实发送链
 
@@ -111,7 +111,6 @@ workspaceId
 knowledgeBaseId
 roleId
 agentEnabled
-ttsEnabled
 imageEnabled
 contextSummary
 status
@@ -123,7 +122,7 @@ status
 - `knowledgeBaseId` 决定非 Agent RAG 路由，或作为 Agent 检索输入；
 - `roleId` 注入 Role prompt；
 - `agentEnabled` 选择 Agent 路径；
-- `ttsEnabled / imageEnabled` 控制成功回答后的媒体任务；
+- `imageEnabled` 控制会话生图授权，自动朗读由本机账号设置控制；
 - `contextSummary` 作为不可见 request-only context；
 - `modelName` 当前不驱动默认 Chat Provider Resolution。
 
@@ -190,7 +189,6 @@ ON DELETE CASCADE
 其他已知漂移：
 
 - 生产 launcher 传入默认 Workspace 路径前未明确创建物理目录；
-- MiraDocs GitHub 模式此前没有独立 task staging 合同；
 - Normal Chat Tool Loop 当前不可达；
 - `Thread.modelName` 不驱动默认 Chat；
 - Stop 不保证后台工作停止；

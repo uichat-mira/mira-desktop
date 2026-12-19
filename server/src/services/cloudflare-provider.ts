@@ -1,7 +1,6 @@
+import { trimTrailingSlash } from "@ui-chat-mira/core";
 import { fetchJsonWithTimeout } from "@/utils/http.js";
 import { CLOUDFLARE_ACCOUNT_BASE_URL_GUIDE } from "@/providers/catalog.js";
-
-const trimTrailingSlash = (value: string) => value.replace(/\/+$/, "");
 
 const CLOUDFLARE_ACCOUNT_URL_PATTERN =
   /^(https:\/\/api\.cloudflare\.com\/client\/v4\/accounts\/([^/]+))(?:\/ai(?:\/v1)?)?$/i;
@@ -11,11 +10,6 @@ interface CloudflareApiEnvelope<T> {
   errors?: Array<{ message?: string }>;
   messages?: Array<{ message?: string }>;
   result?: T;
-}
-
-interface CloudflareEmbeddingResult {
-  data?: number[][];
-  shape?: number[];
 }
 
 const isCloudflareApiEnvelope = <T>(
@@ -54,11 +48,6 @@ export const normalizeCloudflareOpenAICompatibleBaseUrl = (
 const resolveCloudflareModelSearchUrl = (baseUrl: string) => {
   const { accountUrl } = resolveCloudflareAccountUrl(baseUrl);
   return `${accountUrl}/ai/models/search`;
-};
-
-export const resolveCloudflareRunUrl = (baseUrl: string, model: string) => {
-  const { accountUrl } = resolveCloudflareAccountUrl(baseUrl);
-  return `${accountUrl}/ai/run/${model.replace(/^\/+/, "")}`;
 };
 
 const toCloudflareCallableModel = (model: Record<string, unknown>) => {
@@ -110,50 +99,4 @@ export const listCloudflareModels = async (baseUrl: string, apiKey: string) => {
         raw: Record<string, unknown>;
       } => Boolean(model),
     );
-};
-
-export const createCloudflareEmbeddings = async ({
-  baseUrl,
-  apiKey,
-  model,
-  input,
-  params,
-}: {
-  baseUrl: string;
-  apiKey: string;
-  model: string;
-  input: string[];
-  params: Record<string, unknown>;
-}) => {
-  const headers: HeadersInit = {
-    "Content-Type": "application/json",
-  };
-
-  if (apiKey.trim()) {
-    headers.Authorization = `Bearer ${apiKey.trim()}`;
-  }
-
-  const response = await fetchJsonWithTimeout<
-    CloudflareApiEnvelope<CloudflareEmbeddingResult> | CloudflareEmbeddingResult
-  >(resolveCloudflareRunUrl(baseUrl, model), {
-    method: "POST",
-    headers,
-    body: JSON.stringify({
-      text: input,
-      ...(typeof params.pooling === "string" ? { pooling: params.pooling } : {}),
-    }),
-  });
-
-  if (isCloudflareApiEnvelope(response) && response.success === false) {
-    const message =
-      response.errors?.map((item) => item.message).filter(Boolean).join("; ") ||
-      "Cloudflare embedding request failed";
-    throw new Error(message);
-  }
-
-  const result = isCloudflareApiEnvelope(response) ? (response.result ?? {}) : response;
-
-  return (result.data ?? []).filter(
-    (embedding: number[]) => embedding.length > 0,
-  );
 };

@@ -3,7 +3,6 @@
 import { useEffect } from "react";
 import { useLocation } from "react-router-dom";
 import { useRoleModelConfigs } from "@/app/providers/RoleModelConfigProvider";
-import { useChatKnowledgeBaseState } from "@/features/chat/core/knowledgeBaseState";
 
 /**
  * Refresh model config when returning to chat so runtime gating stays in sync
@@ -23,28 +22,3 @@ export function ChatRouteModelConfigRefresher() {
 
   return null;
 }
-
-/**
- * Refresh knowledge base availability on chat re-entry.
- *
- * Risk note:
- * This provider influences thread creation fallback and RAG availability.
- * Stale state here causes the selected knowledge base and newly-created thread
- * binding to drift apart.
- */
-function ChatRouteKnowledgeBaseRefresher() {
-  const location = useLocation();
-  const { refresh } = useChatKnowledgeBaseState();
-
-  useEffect(() => {
-    if (!location.pathname.startsWith("/chat")) {
-      return;
-    }
-
-    void refresh();
-  }, [location.pathname, refresh]);
-
-  return null;
-}
-
-export { ChatRouteKnowledgeBaseRefresher };

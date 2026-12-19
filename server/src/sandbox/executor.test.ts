@@ -3,7 +3,7 @@ import { mkdtemp, mkdir, rm, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { executeSandboxedCommand, resolveSandboxEnv } from "./executor.js";
-import { clearWorkspaceSelection } from "@/mcp/workspace.js";
+import { clearWorkspaceSelection } from "@/tools/workspace.js";
 import { getTestArtifactDir } from "@/test-support/artifacts.js";
 
 const shellProfile = {

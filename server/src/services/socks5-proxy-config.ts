@@ -1,8 +1,7 @@
 import type { GeneralSettingsRecord } from "@/db/repositories/general-settings.repository.js";
 
 // One source of truth for the encrypted General Settings SOCKS5 fields.
-// Cloud Relay requires proxy-side DNS ("socks5h") on networks where
-// the local DNS result is unroutable; existing consumers retain "socks5".
+// Model requests and Cloud Relay opt into proxy-side DNS ("socks5h").
 export const buildSocks5ProxyUrl = (
   settings: GeneralSettingsRecord,
   scheme: "socks5" | "socks5h" = "socks5",

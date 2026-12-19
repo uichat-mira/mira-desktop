@@ -24,33 +24,29 @@ related:
 
 ## 1. 结论先说
 
-Mira 当前 Chat 由桌面 UChat、Thread / Message 持久化、请求上下文装配和三条后端执行路径共同组成：
+Mira 当前 Chat 由桌面 UChat、Thread / Message 持久化、请求上下文装配和两条后端执行路径共同组成：
 
 ```text
 ChatWorkspace
 → Thread
 → Message Parts / Metadata
 → Request-only Thread Context
-→ Normal Chat | RAG Chat | Agent Chat
+→ Normal Chat | Agent Chat
 → SSE Events
 → UChat Runtime
 → Persisted Assistant Message
 → Optional TTS / Image Media
 ```
 
-三条真实发送链：
+两条真实发送链（旧 RAG 已退役）：
 
 ```text
 Normal Chat
 → global llm role
 
-RAG Chat
-→ bound Knowledge Base
-→ RAG Pipeline
-
 Agent Chat
 → AgentRun
-→ Main Agent Runtime
+→ Pi Durable Main
 ```
 
 这些状态不能互相替代：
@@ -65,8 +61,8 @@ Role 已绑定
 Thread.modelName 已保存
 != 本轮真的使用该模型
 
-Knowledge Base 已绑定
-!= 本轮一定进入 RAG
+历史 Knowledge Base 绑定
+!= 可重新执行旧 RAG
 
 Stop 前端流
 != backend Provider / Agent 已停止
@@ -107,7 +103,6 @@ workspaceId
 knowledgeBaseId
 roleId
 agentEnabled
-ttsEnabled
 imageEnabled
 contextSummary
 contextSummaryUpdatedAt
@@ -121,11 +116,10 @@ updatedAt
 | 字段 | 当前作用 |
 | --- | --- |
 | `workspaceId` | 用户显式选择的 ChatWorkspace；Agent 为 null 时改用对话私有执行 namespace |
-| `knowledgeBaseId` | 非 Agent 时选择 RAG；Agent 时作为检索输入 |
+| `knowledgeBaseId` | 历史只读绑定；禁止新绑定及旧检索执行 |
 | `roleId` | 注入 Role prompt；在 Normal / Agent persisted path 合并数值生成参数 |
 | `agentEnabled` | 持久化 Thread 的执行路径选择；Desktop 新对话 draft 默认 `true`，历史 Thread 已持久化的 `false` 继续保留 legacy Normal/RAG compatibility |
-| `ttsEnabled` | Assistant 成功后异步生成语音 |
-| `imageEnabled` | 满足条件时 Assistant 成功后异步生成图片 |
+| `imageEnabled` | 普通智能体会话允许使用 `generate_image` |
 | `contextSummary` | 作为 request-only system context 注入 |
 | `modelName` | 当前持久化和显示；不驱动默认 Provider Resolution |
 
@@ -206,13 +200,13 @@ activeThreadId = null
 
 Desktop Welcome draft 的 `agentEnabled` 默认是 `true`。单纯进入 Welcome 不会预创建数据库 Thread；首次发送会按当前 draft 创建 Thread 并写入该选择。若用户在发送前执行了需要持久 Thread 的显式操作（例如绑定 Workspace），Thread 可由该操作提前创建。重新进入“新对话”会恢复 Agent 默认值。
 
-已有 Thread 不跟随 Welcome 默认值重写；其执行路径继续由持久化的 `agentEnabled` 决定，因此历史 `agentEnabled=false` Thread 仍保留 Normal/RAG compatibility。
+已有 Thread 不跟随 Welcome 默认值重写；其执行路径继续由持久化的 `agentEnabled` 决定，因此历史 `agentEnabled=false` Thread 仍走普通问答；旧知识库会话只保留历史。
 
-## 4. 三条发送路径
+## 4. 当前发送路径与退役边界
 
 ### 4.1 Normal Chat
 
-条件：Agent 未启用，且未满足 RAG 路由。
+条件：Agent 未启用；旧 RAG 路由已退役。
 
 ```text
 Persist latest User Message
@@ -221,35 +215,18 @@ Persist latest User Message
 → generate text
 → stream SSE
 → persist non-empty Assistant on stop
-→ title generation
 → optional media
 ```
 
+普通 Chat 与 Pi Durable 在未命名线程的首条用户消息持久化成功后独立启动 `server/src/services/thread-title.service.ts`（Durable 在原生 Run 绑定事务提交后）。只使用首条用户消息及当前全局 `llm`，不调用 `agentTask` 或 `task`。同线程在途请求合并；写回前复核所有权、未命名状态及首条消息 ID。标题请求独立于 Agent 预算，保留 15 秒 AbortSignal 及既有用户首句的失败回退，不等待主回答或成功 SSE 结束；主回答失败、取消、空结果及恢复不另触发命名。Desktop 运行中标题同步见 [UChat 首轮标题提前](uchat.md#dsk-046--首轮标题提前)。
+
 普通 Chat 当前不经过 Main Planner，也不调用 Harness Tool。
 
-代码存在 `executeDefaultChatToolLoop`，但当前调用固定传入 `agentEnabled: false`，函数立即返回；Agent=true 时调用方已经转入 Agent branch。这段 Normal Chat Tool Loop 当前不可达。
+旧 `executeDefaultChatToolLoop` 无生产调用方；普通问答直接使用既有 provider 流式路径，Agent=true 进入 Durable。
 
-### 4.2 RAG Chat
+### 4.2 旧 RAG（已退役）
 
-进入条件：
-
-- Thread 有 `knowledgeBaseId`；
-- Agent 未启用；
-- 已认证 Thread；
-- 当前消息能提取最新 User 文本问题。
-
-```text
-Persist latest User Message
-→ validate bound Knowledge Base
-→ empty-KB fixed refusal or RAG Pipeline
-→ stream answer / nodes / sources
-→ persist Assistant + rag metadata
-→ title generation
-```
-
-Assistant metadata 保存 question、topK、topN、sources 和 optional routeReason。
-
-只上传文件或图片且没有文本问题时，RAG input 可能不成立，请求会退回 Normal Chat。
+旧知识库、RAG 模式、旧评测与企业微信知识问答停止执行。旧会话与资料保留，历史来源继续可读。新知识由 Atlas 持有，不提供旧检索兼容层。
 
 ### 4.3 Agent Chat
 
@@ -263,12 +240,12 @@ agentEnabled = true
 Persist latest User Message
 → collect request-only Thread context
 → create AgentRun
-→ Main Agent Runtime
+→ Pi Durable Main
 → approval / resume / Evidence / finalization
 → project result into Assistant Message
 ```
 
-Agent Thread 自动确保 Workspace。Knowledge Base 不走独立 RAG route，而作为 Agent 可用检索输入。
+Agent Thread 自动确保 Workspace。旧知识库绑定不再接受新执行；Atlas 由现行知识工具提供检索。
 
 ## 5. Request-only Thread Context
 
@@ -287,7 +264,7 @@ Role
 
 Role resolver 把 description、worldview、persona、scenario、example dialogues、style 和 constraints 拼成 system prompt。
 
-Normal / Agent persisted path 另外读取 Role LLM profile 的数值参数。RAG route 当前只收到 Role prompt，没有收到该 profile 参数覆盖。
+Normal / Agent persisted path 另外读取 Role LLM profile 的数值参数。
 
 Role 不绑定独立 Provider，也不覆盖全局 `llm` Connection / model id。
 
@@ -382,7 +359,7 @@ rewrite current timeline
 - 最大 8 MB；
 - 支持常见图片；
 - 支持文本、Markdown、CSV、JSON、YAML、代码、日志、PDF、DOCX、PPTX、XLSX 等白名单；
-- 保存到本地 attachment storage；
+- 保存到本地 attachment storage；桌面直接上传原始文件，PNG/JPEG/WebP/GIF 按实际编码保存原始字节，原有不支持内联的格式转换仍保留既有兼容范围；
 - 非图片在上传阶段先执行结构化解析验证。
 
 ### 请求注入
@@ -398,7 +375,7 @@ parsed text
 
 历史文件不会每轮自动重新提取全文。
 
-Image part 保持图片输入协议；具体模型能否理解图片由 concrete Provider / model 决定。
+Image part 保持图片输入协议；具体模型能否理解图片由 concrete Provider / model 决定。Durable admission 使用 Pi 1.8.0 官方 `fitImage` 和 `createPiImages` 适配模型输入限制；原文件不因模型缩放被修改，变换说明进入原生模型内容。仅当前已上传附件的真实 Host 路径、ID、实际 MIME 随相邻图像进入冻结 Run 的原生用户输入，公开 Thread 保持原始引用，历史像素不自动重注入。Read 的精确外部路径审批及 Terminal 既有审批继续有效；inline data URL 不编造磁盘路径。
 
 ### 清理缺口
 
@@ -425,32 +402,17 @@ roleId exists
 + no knowledgeBaseId
 ```
 
-## 9. TTS 与图片后处理
+## 9. 语音与图片
 
-`ttsEnabled` / `imageEnabled` 是 Assistant 成功后的 desktop media lifecycle，不是模型原生输入能力。
+### 语音
 
-### TTS
+「设置 → 语音」按本机账号控制自动朗读，默认关闭。仅当前可见会话的新助手文本回复可触发自动朗读。手动朗读优先回放已有音频，新合成的音频通过 ChatMedia 绑定消息。
 
-```text
-Assistant persisted
-→ resolve TTS capability
-→ synthesize audio
-→ attach ChatMedia
-```
+听写仅将转写结果插入草稿，录音不进入消息或智能体上下文。详见[桌面语音运行时说明](speech/README.md)。
 
 ### Image
 
-自动图片条件：
-
-```text
-imageEnabled = true
-+ roleId exists
-+ no knowledgeBaseId
-```
-
-Assistant text 作为 prompt，调用 Image Generation Runtime，再绑定 Artifact。
-
-媒体任务异步执行。文本回答成功不等于媒体成功；失败状态写入 Message metadata。
+普通智能体会话开启生图且配置可用时，Pi 可以选择 `generate_image`。服务端在工具执行时绑定图片，客户端按媒体 ID 预览。角色和知识库会话不提供该工具。
 
 ## 10. 删除行为
 
@@ -548,7 +510,6 @@ Mira 当前没有承诺：
 - `desktop/src/features/chat/adapters/chatMediaOrchestration.ts`；
 - `desktop/src/features/chat/components/UChatThread.tsx`；
 - `server/src/routes/proxy-provider/chat.routes.ts`；
-- `server/src/routes/proxy-provider/rag-thread.ts`；
 - `server/src/routes/proxy-provider/message-persistence.ts`；
 - `server/src/routes/proxy-provider/chat-tool-loop.ts`；
 - `server/src/services/thread.service.ts`；

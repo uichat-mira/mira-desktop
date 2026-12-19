@@ -20,7 +20,7 @@ describe("WenShu built-in Skill packages", () => {
     for (const id of ["pdf", "pptx", "xlsx"] as const) {
       expect(getBuiltInSkillPackage(id)?.runtimePack).toEqual({
         id: "wenshu-office",
-        version: "1.0.0",
+        version: "1.1.0",
         required: true,
       });
     }

@@ -1,8 +1,8 @@
 import { integrationCapabilitiesRepository } from "@/db/repositories/integration-capabilities.repository.js";
 import { integrationInstancesRepository } from "@/db/repositories/integration-instances.repository.js";
-import { mcpBadRequest, mcpInternalError } from "@/mcp/core/errors.js";
+import { mcpBadRequest, mcpInternalError } from "@/tools/core/errors.js";
 import { writeStructuredLog } from "@/logger";
-import { microAppRuntime } from "@/microapps/runtime.js";
+import { microAppRuntime, supportsMicroAppBinding } from "@/microapps/runtime.js";
 import { resolveWecomConfig } from "./config.js";
 
 export type SmartRobotConnectionStatus =
@@ -563,6 +563,11 @@ export const startWecomSmartRobotByCapability = async (capabilityId: string) => 
     throw mcpBadRequest("Smart robot botId and secret are required");
   }
 
+  const binding = await microAppRuntime.resolveBoundMicroApp(capabilityId);
+  if (!binding || !binding.microApp.enabled || !binding.binding.enabled ||
+      !supportsMicroAppBinding("wecom.smart_robot", binding.microApp.type)) {
+    throw mcpBadRequest("No supported application is bound to this robot; legacy RAG question answering has been retired");
+  }
   const entry = getOrCreateRuntimeEntry(capabilityId);
   if (entry.client && entry.status === "connected") {
     return buildStatusFromCapability(capability, entry);

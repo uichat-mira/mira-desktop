@@ -1,3 +1,4 @@
+import { trimTrailingSlash } from "@ui-chat-mira/core";
 import {
   modelConfigRepository,
   providerConnectionRepository,
@@ -8,7 +9,6 @@ import type {
   ModelType,
   ProviderCode,
   ProviderConnection,
-  ProviderModel,
   ProviderStatus,
   ProviderTemplateCode,
 } from "@/db/schema";
@@ -23,7 +23,6 @@ import {
   supportsRoleForProvider,
 } from "@/providers/catalog.js";
 import { listCloudflareModels } from "@/services/cloudflare-provider.js";
-import { createArkPlanAdapter } from "@/services/ark-plan-adapter.js";
 import { listOpenAICompatibleModels } from "@/services/openai-compatible-provider.js";
 import { decryptSecret, encryptSecret } from "@/utils/crypto.js";
 import {
@@ -34,7 +33,7 @@ import {
 } from "@/utils/errors.js";
 import { fetchJsonWithTimeout } from "@/utils/http.js";
 import { nowIso } from "@/utils/time.js";
-import { MODEL_TYPE_VALUES } from "@/constants/domain.js";
+import { NON_LANGUAGE_MODEL_TYPES, isNonLanguageModelType, type NonLanguageModelType } from "@/constants/domain.js";
 import { PROVIDER_TEMPLATE_CODE_VALUES } from "@/providers/codes.js";
 import { z } from "zod";
 
@@ -58,7 +57,7 @@ const modelSettingsBackupSchema = z
     ),
     assignments: z.array(
       z.object({
-        type: z.enum(MODEL_TYPE_VALUES),
+        type: z.enum(NON_LANGUAGE_MODEL_TYPES),
         name: z.string(),
         providerConnectionId: z.string().trim().min(1).nullable(),
         remoteModelId: z.string().trim().min(1).nullable(),
@@ -81,7 +80,7 @@ export interface ProviderSummaryResponse {
   status: ProviderStatus;
   lastError: string | null;
   lastSyncedAt: string | null;
-  assignedRoles: ModelType[];
+  assignedRoles: NonLanguageModelType[];
   isSystem: boolean;
   capabilities: ReturnType<typeof getProviderCapabilities>;
 }
@@ -107,7 +106,7 @@ export interface ProviderDetailResponse {
     name: string;
   }>;
   assignments: Record<
-    ModelType,
+    NonLanguageModelType,
     {
       providerCode: string;
       providerConnectionId: string;
@@ -134,8 +133,6 @@ export interface SyncModelsResponse {
 const providerDefaults = Object.fromEntries(
   DEFAULT_PROVIDER_CONNECTIONS.map((item) => [item.id, item]),
 ) as Record<string, (typeof DEFAULT_PROVIDER_CONNECTIONS)[number]>;
-
-const trimTrailingSlash = (value: string) => value.replace(/\/+$/, "");
 
 const isBuiltinProviderCode = (value: string): value is ProviderCode =>
   (PROVIDER_CODE_ENUM as readonly string[]).includes(value);
@@ -206,24 +203,12 @@ const listProviderModels = async (
     return listCloudflareModels(baseUrl, apiKey);
   }
 
-  if (
-    templateCode === "volcengine-code-plan" ||
-    templateCode === "volcengine-agent-plan"
-  ) {
-    return createArkPlanAdapter({
-      service:
-        templateCode === "volcengine-code-plan" ? "code-plan" : "agent-plan",
-      baseUrl,
-      apiKey,
-    }).listModels();
-  }
-
   return listOpenAICompatibleModels(baseUrl, apiKey);
 };
 
 const toProviderSummary = (
   connection: ProviderConnection,
-  assignedRoles: ModelType[],
+  assignedRoles: NonLanguageModelType[],
 ): ProviderSummaryResponse => ({
   id: connection.id,
   code: connection.id,
@@ -244,67 +229,14 @@ const getAssignments = () => {
   const defaults = modelConfigRepository.findAllDefaults();
 
   return {
-    llm:
-      defaults.find((config) => config.type === "llm" && config.remoteModelId) ??
-      null,
-    task:
-      defaults.find((config) => config.type === "task" && config.remoteModelId) ??
-      null,
-    agentTask:
-      defaults.find((config) => config.type === "agentTask" && config.remoteModelId) ??
-      null,
-    embedding:
-      defaults.find((config) => config.type === "embedding" && config.remoteModelId) ??
-      null,
-    rerank:
-      defaults.find((config) => config.type === "rerank" && config.remoteModelId) ??
-      null,
-    evaluation:
-      defaults.find((config) => config.type === "evaluation" && config.remoteModelId) ??
-      null,
-    imageGeneration:
-      defaults.find(
-        (config) => config.type === "imageGeneration" && config.remoteModelId,
-      ) ?? null,
     voice:
       defaults.find((config) => config.type === "voice" && config.remoteModelId) ??
       null,
   };
 };
 
-const getEmbeddingDimensionsFromProviderModel = (
-  providerModel: ProviderModel,
-): number | undefined => {
-  try {
-    const raw = providerModel.rawPayloadJson
-      ? JSON.parse(providerModel.rawPayloadJson)
-      : null;
-
-    const candidates = [
-      raw?.details?.embedding_length,
-      raw?.embedding_length,
-      raw?.dimensions,
-      raw?.dim,
-    ];
-
-    for (const candidate of candidates) {
-      if (
-        typeof candidate === "number" &&
-        Number.isInteger(candidate) &&
-        candidate > 0
-      ) {
-        return candidate;
-      }
-    }
-  } catch {
-    // Ignore malformed provider payloads and fall back to static defaults.
-  }
-
-  return undefined;
-};
-
 const toRoleAssignment = (
-  roleConfig: ReturnType<typeof getAssignments>[ModelType],
+  roleConfig: ReturnType<typeof getAssignments>[NonLanguageModelType],
   targetConnection: ProviderConnection,
 ) => {
   if (!roleConfig?.remoteModelId || !roleConfig.providerConnectionId) {
@@ -337,7 +269,7 @@ const clearDefaultRoleBindingsForConnection = (providerConnectionId: string) => 
   const defaults = modelConfigRepository.findAllDefaults();
 
   defaults
-    .filter((config) => config.providerConnectionId === providerConnectionId)
+    .filter((config): config is typeof config & {type:NonLanguageModelType} => isNonLanguageModelType(config.type) && config.providerConnectionId === providerConnectionId)
     .forEach((config) => {
       modelConfigRepository.upsertDefault({
         type: config.type,
@@ -364,7 +296,7 @@ export const providerSettingsService = {
         baseUrl: connection.baseUrl,
         apiKey: decryptSecret(connection.apiKeyEncrypted),
       })),
-      assignments: modelConfigRepository.findAllDefaults().map((config) => ({
+      assignments: modelConfigRepository.findAllDefaults().filter((config):config is typeof config & {type:NonLanguageModelType}=>isNonLanguageModelType(config.type)).map((config) => ({
         type: config.type,
         name: config.name,
         providerConnectionId: config.providerConnectionId ?? null,
@@ -488,8 +420,6 @@ export const providerSettingsService = {
       "google",
       "cloudflare",
       "volcengine",
-      "volcengine-code-plan",
-      "volcengine-agent-plan",
       "openai-compatible-custom",
     ];
 
@@ -509,9 +439,9 @@ export const providerSettingsService = {
     const connections = providerConnectionRepository.findAll();
     const assignments = getAssignments();
 
-    return connections.map((connection) => {
+    return connections.filter(connection=>getProviderCapabilities(connection.templateCode).supportsRoles.length>0).map((connection) => {
       const assignedRoles = (Object.entries(assignments) as Array<
-        [ModelType, typeof assignments.llm]
+        [NonLanguageModelType, typeof assignments.voice]
       >)
         .filter(([, value]) => value?.providerConnectionId === connection.id)
         .map(([role]) => role);
@@ -546,13 +476,6 @@ export const providerSettingsService = {
         name: model.modelName,
       })),
       assignments: {
-        llm: toRoleAssignment(assignments.llm, connection),
-        task: toRoleAssignment(assignments.task, connection),
-        agentTask: toRoleAssignment(assignments.agentTask, connection),
-        embedding: toRoleAssignment(assignments.embedding, connection),
-        rerank: toRoleAssignment(assignments.rerank, connection),
-        evaluation: toRoleAssignment(assignments.evaluation, connection),
-        imageGeneration: toRoleAssignment(assignments.imageGeneration, connection),
         voice: toRoleAssignment(assignments.voice, connection),
       },
     };
@@ -618,6 +541,7 @@ export const providerSettingsService = {
 
   async syncProviderModels(providerId: string): Promise<SyncModelsResponse> {
     const connection = requireConnection(providerId);
+    if(!getProviderCapabilities(connection.templateCode).supportsRoles.length)throw Error("Language-only provider template retired");
 
     providerConnectionRepository.updateStatus(
       connection.id,
@@ -683,7 +607,7 @@ export const providerSettingsService = {
 
   selectRoleModel(
     providerId: string,
-    role: ModelType,
+    role: NonLanguageModelType,
     remoteModelId: string,
     connectionPayload?: {
       displayName?: string;
@@ -691,6 +615,7 @@ export const providerSettingsService = {
       apiKey?: string;
     },
   ) {
+    if(!isNonLanguageModelType(role))throw Error("Model role retired");
     const connection = requireConnection(providerId);
     if (!supportsRoleForProvider(connection.templateCode, role)) {
       throw new Error(
@@ -721,29 +646,7 @@ export const providerSettingsService = {
       normalizedRemoteModelId,
     );
 
-    const currentDefault = modelConfigRepository.findDefaultByType(role);
     const params = buildDefaultParams(role);
-    const embeddingDimensions =
-      role === "embedding" && providerModel
-        ? getEmbeddingDimensionsFromProviderModel(providerModel)
-        : undefined;
-
-    if (role === "embedding" && embeddingDimensions) {
-      params.dimensions = embeddingDimensions;
-    }
-
-    if (role === "rerank") {
-      const currentParams =
-        currentDefault?.params && currentDefault.params.trim()
-          ? JSON.parse(currentDefault.params)
-          : {};
-
-      params.enabled =
-        typeof currentParams.enabled === "boolean"
-          ? currentParams.enabled
-          : true;
-    }
-
     const updated = modelConfigRepository.upsertDefault({
       type: role,
       name: providerModel?.modelName ?? normalizedRemoteModelId,
@@ -772,7 +675,8 @@ export const providerSettingsService = {
     };
   },
 
-  resetRoleModel(role: ModelType) {
+  resetRoleModel(role: NonLanguageModelType) {
+    if(!isNonLanguageModelType(role))throw Error("Model role retired");
     const updated = modelConfigRepository.upsertDefault({
       type: role,
       name: "",

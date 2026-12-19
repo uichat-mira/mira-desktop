@@ -7,9 +7,9 @@ import { chromium, type Page } from "playwright-core";
 import { describe, expect, it } from "vitest";
 import { BrowserService } from "../browser/service.js";
 import { BrowserSessionManager } from "../session/manager.js";
-import { createComputerUseBrowserTools } from "../../../mcp/tools/browser-tools.tool.js";
-import { clearRegistry, listToolDefinitions, registerTool } from "../../../mcp/core/registry.js";
-import { clearInvocations, executeInvocation } from "../../../mcp/core/invocations.js";
+import { createComputerUseBrowserTools } from "../../../tools/native/browser-tools.tool.js";
+import { clearRegistry, listToolDefinitions, registerTool } from "../../../tools/core/registry.js";
+import { clearInvocations, executeInvocation } from "../../../tools/core/invocations.js";
 import {
   clearHarnessInvocations,
   executeHarnessInvocation,
@@ -19,8 +19,9 @@ import {
   acquireToolLabBrowserRunStep,
   clearToolLabBrowserRuns,
   createToolLabBrowserRun,
-} from "../../../mcp/tool-lab-browser-runs.js";
+} from "../../../tools/tool-lab-browser-runs.js";
 import { createInvocationInputHash } from "@/agent/approval-fingerprint.js";
+import { getHarnessLlmContentText } from "@/harness/llm-content.js";
 
 const root = path.join(path.basename(process.cwd()) === "server" ? path.resolve(process.cwd(), "..") : process.cwd(), ".test-artifact", "computer-use", "agt-006");
 const executableCandidates = (() => {
@@ -45,6 +46,45 @@ const installedBrowsers = [
 const executablePath = installedBrowsers.find((file): file is string => Boolean(file && fs.existsSync(file)));
 
 describe.skipIf(!executablePath)("Managed Browser real Chromium DOM fixture", () => {
+  it("preserves actual successful observations and navigation errors in Harness model output", async () => {
+    fs.mkdirSync(root, { recursive: true });
+    const file = path.join(root, `projection-${crypto.randomUUID()}.html`);
+    fs.writeFileSync(file, '<html><head><title>Projection fixture</title></head><body><h1>Actual browser page</h1></body></html>');
+    const manager = new BrowserSessionManager({ launcher: { launch: opts => chromium.launch({ ...opts, executablePath }) }, artifactRoot: root });
+    const browser = new BrowserService(manager);
+    try {
+      clearRegistry(); clearHarnessInvocations();
+      for (const tool of createComputerUseBrowserTools(browser, { sessionManager: manager })) registerTool(tool);
+      const threadId = `projection-${crypto.randomUUID()}`;
+      const navigate = (url: string) => {
+        const args = { url };
+        return executeHarnessInvocation({ toolId: "browser_navigate", threadId, args, approvedInvocations: [{ toolId: "browser_navigate", inputHash: createInvocationInputHash(args) }] });
+      };
+      const opened = await navigate(pathToFileURL(file).href);
+      expect(opened.status).toBe("completed");
+      expect(opened.result).toMatchObject({ ok: true, page: { title: "Projection fixture" } });
+      expect(getHarnessLlmContentText(opened.llmContent)).toContain("Actual browser page");
+      const snapshot = await executeHarnessInvocation({ toolId: "browser_snapshot", threadId, args: { includeVisibleText: false } });
+      expect(snapshot.status).toBe("completed");
+      expect(snapshot.result).toMatchObject({ ok: true, observation: { visibleText: undefined } });
+      expect(getHarnessLlmContentText(snapshot.llmContent)).toContain("Actual browser page");
+      expect(snapshot.llmContent?.truncated).toBe(false);
+      const blocked = await navigate("mailto:fixture@example.invalid");
+      expect(blocked.status).toBe("completed");
+      expect(blocked.toolIsError).toBe(true);
+      const error = (blocked.result as { error: { code: string; message: string } }).error;
+      expect(error.code).toBe("navigation_blocked");
+      const text = getHarnessLlmContentText(blocked.llmContent);
+      expect(text).toContain(error.code);
+      expect(text).toContain(error.message);
+      expect(text).not.toContain("serialization failed");
+      expect(blocked.llmContent?.truncated).toBe(false);
+    } finally {
+      await manager.closeAll(); clearRegistry(); clearHarnessInvocations();
+      fs.rmSync(file, { force: true });
+    }
+  }, 30000);
+
   it("rejects reused refs after DOM replacement and emits real Screenshot Artifact", async () => {
     fs.mkdirSync(root, { recursive: true });
     const file = path.join(root, `fixture-${crypto.randomUUID()}.html`);
@@ -68,7 +108,7 @@ describe.skipIf(!executablePath)("Managed Browser real Chromium DOM fixture", ()
       const bootArgs = { url: pathToFileURL(file).href };
       const boot = await executeInvocation({ toolId: "browser_navigate", threadId, args: bootArgs, approvedInvocations: [{ toolId: "browser_navigate", inputHash: createInvocationInputHash(bootArgs) }] });
       expect(boot.status).toBe("completed");
-      const sessionId = boot.args.sessionId as string;
+      const sessionId = (boot.result as { sessionId: string }).sessionId;
       const before = await executeInvocation({ toolId: "browser_snapshot", threadId, args: {} });
       expect(before.status).toBe("completed");
       const observed = await browser.observe({ sessionId });
@@ -167,7 +207,7 @@ describe.skipIf(!executablePath)("Managed Browser real Chromium DOM fixture", ()
       const navArgs = { url: firstUrl };
       const boot = await executeInvocation({ toolId: "browser_navigate", threadId, args: navArgs, approvedInvocations: [approve("browser_navigate", navArgs)] });
       expect(boot.status).toBe("completed");
-      const sessionId = boot.args.sessionId as string;
+      const sessionId = (boot.result as { sessionId: string }).sessionId;
       const session = manager.get(sessionId)!;
       const firstPage = session.page;
 
@@ -367,7 +407,7 @@ describe.skipIf(!executablePath)("Managed Browser real Chromium DOM fixture", ()
       const beforeResult = before.result as { page: { url: string; snapshotHash: string }; observation?: { snapshot?: string } };
       const ref = beforeResult.observation?.snapshot?.match(/button "Confirm" \[ref=(e\d+)\]/)?.[1]!;
       expect(ref).toBeTruthy();
-      const sessionId = nav.args.sessionId as string;
+      const sessionId = (nav.result as { sessionId: string }).sessionId;
       await manager.get(sessionId)!.page.evaluate(() => {
         const original = document.getElementById("replace")!;
         original.replaceWith(original.cloneNode(true));
@@ -408,7 +448,7 @@ describe.skipIf(!executablePath)("Managed Browser real Chromium DOM fixture", ()
       const bootArgs = { url: fileUrl };
       const boot = await executeInvocation({ toolId: "browser_navigate", threadId, args: bootArgs, approvedInvocations: [approve("browser_navigate", bootArgs)] });
       expect(boot.status).toBe("completed");
-      const sessionId = boot.args.sessionId as string;
+      const sessionId = (boot.result as { sessionId: string }).sessionId;
       const page = manager.get(sessionId)!.page;
 
       const snapshot = await executeInvocation({ toolId: "browser_snapshot", threadId, args: {} });
@@ -546,7 +586,7 @@ describe.skipIf(!executablePath)("Managed Browser real Chromium DOM fixture", ()
       const bootArgs = { url: fileUrl };
       const boot = await executeInvocation({ toolId: "browser_navigate", threadId, args: bootArgs, approvedInvocations: [approve("browser_navigate", bootArgs)] });
       expect(boot.status).toBe("completed");
-      const sessionId = boot.args.sessionId as string;
+      const sessionId = (boot.result as { sessionId: string }).sessionId;
       const page = manager.get(sessionId)!.page;
 
       const before = await snapshotResult(threadId);

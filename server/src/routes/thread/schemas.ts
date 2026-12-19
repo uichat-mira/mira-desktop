@@ -1,3 +1,4 @@
+import { AGENT_EFFORT_LEVELS } from "@ui-chat-mira/core/agent-effort";
 import {
   MAX_MESSAGE_CONTENT_LENGTH,
   MESSAGE_ROLE_VALUES,
@@ -44,17 +45,15 @@ export const threadSchema = {
       type: ["string", "null"],
       description: "Role bound to this thread.",
     },
+    agentExecutionStrength: { enum: [...AGENT_EFFORT_LEVELS, null] },
+    toolApprovalThreshold: { enum: ["off", "low", "medium", "high", null] },
     agentEnabled: {
       type: ["boolean", "null"],
       description: "Whether built-in agent tools are enabled for this thread.",
     },
-    ttsEnabled: {
-      type: ["boolean", "null"],
-      description: "Whether assistant TTS is enabled for this thread.",
-    },
     imageEnabled: {
       type: ["boolean", "null"],
-      description: "Whether automatic role image generation is enabled for this thread.",
+      description: "Whether this thread opts in to the generate_image tool.",
     },
     contextSummary: {
       type: ["string", "null"],
@@ -121,6 +120,7 @@ export const messageSchema = {
             additionalProperties: false,
             properties: {
               type: { const: "text" },
+              id: { type: "string" },
               text: { type: "string" },
             },
           },
@@ -208,6 +208,8 @@ const threadMutationBodySchema = {
       type: ["string", "null"],
       description: "Role bound to this thread.",
     },
+    agentExecutionStrength: { enum: [...AGENT_EFFORT_LEVELS, null] },
+    toolApprovalThreshold: { enum: ["off", "low", "medium", "high", null] },
     agentEnabled: {
       type: ["boolean", "null"],
       description: "Whether built-in agent tools are enabled for this thread.",
@@ -216,7 +218,6 @@ const threadMutationBodySchema = {
       type: ["string", "null"],
       description: "Replacement thread context summary.",
     },
-    ttsEnabled: { type: ["boolean", "null"] },
     imageEnabled: { type: ["boolean", "null"] },
   },
 } as const;
@@ -240,7 +241,7 @@ const attachChatMediaSchema = {
   properties: {
     messageId: { type: "string" },
     taskId: { type: "string" },
-    mediaType: { type: "string", enum: ["audio", "image"] },
+    mediaType: { type: "string", enum: ["audio"] },
     absolutePath: { type: "string", minLength: 1 },
     mimeType: { type: "string", minLength: 1 },
   },

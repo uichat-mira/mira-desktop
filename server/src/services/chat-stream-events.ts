@@ -1,4 +1,5 @@
 import { Readable } from "node:stream";
+import type { DurablePublicFrame } from "@ui-chat-mira/core/durable-events";
 
 export type AssistantStreamFinishReason = "stop" | "error";
 
@@ -53,6 +54,10 @@ export const toAssistantSseChunk = (data: unknown): string =>
   `data: ${JSON.stringify(data)}\n\n`;
 
 /** Terminal SSE marker used by the desktop chat stream. */
+/** Candidate transport envelope. No route is enabled by defining it. */
+export const assistantDurablePublicChunk = (frame: DurablePublicFrame): string =>
+  toAssistantSseChunk({type:"data-durable-public",data:frame});
+
 export const assistantDoneChunk = (): string => "data: [DONE]\n\n";
 
 export const assistantStartChunk = (messageId?: string): string =>

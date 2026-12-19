@@ -5,22 +5,22 @@ import zhCN from "./zh-CN";
 import enUS from "./en-US";
 
 /* ── Feature-level i18n shards ─────────────────────────────── */
-import dashboardZh from "@/features/dashboard/i18n/zh-CN";
-import dashboardEn from "@/features/dashboard/i18n/en-US";
+import homeZh from "@/features/home/i18n/zh-CN";
+import homeEn from "@/features/home/i18n/en-US";
 import chatPendingZh from "@/features/chat/i18n/zh-CN";
 import chatPendingEn from "@/features/chat/i18n/en-US";
 import settingsPendingZh from "@/features/Settings/i18n/zh-CN";
 import settingsPendingEn from "@/features/Settings/i18n/en-US";
-import remoteAccessZh from "@/features/RemoteAccess/i18n/zh-CN";
-import remoteAccessEn from "@/features/RemoteAccess/i18n/en-US";
-import skillsZh from "@/features/Skills/i18n/zh-CN";
-import skillsEn from "@/features/Skills/i18n/en-US";
-import codeGraphZh from "@/features/Settings/pages/MicroApps/CodeGraph/i18n/zh-CN";
-import codeGraphEn from "@/features/Settings/pages/MicroApps/CodeGraph/i18n/en-US";
+import remoteAccessZh from "@/features/MobileAccess/RemoteAccess/i18n/zh-CN";
+import remoteAccessEn from "@/features/MobileAccess/RemoteAccess/i18n/en-US";
+import skillsZh from "@/features/Extensions/Skills/i18n/zh-CN";
+import skillsEn from "@/features/Extensions/Skills/i18n/en-US";
 import jianXingZh from "@/features/Settings/pages/MicroApps/JianXing/i18n/zh-CN";
 import jianXingEn from "@/features/Settings/pages/MicroApps/JianXing/i18n/en-US";
 import integrationsZh from "@/features/Settings/pages/Integrations/i18n/zh-CN";
 import integrationsEn from "@/features/Settings/pages/Integrations/i18n/en-US";
+import atlasZh from "@/features/Atlas/i18n/zh-CN";
+import atlasEn from "@/features/Atlas/i18n/en-US";
 
 /* ── App & shared UI i18n shards ──────────────────────────── */
 import appZh from "@/app/i18n/zh-CN";
@@ -65,26 +65,26 @@ const baseResources = {
 
 const shards = {
   "zh-CN": [
-    dashboardZh,
+    homeZh,
     chatPendingZh,
     settingsPendingZh,
     remoteAccessZh,
     skillsZh,
-    codeGraphZh,
     jianXingZh,
     integrationsZh,
+    atlasZh,
     appZh,
     uiZh,
   ],
   "en-US": [
-    dashboardEn,
+    homeEn,
     chatPendingEn,
     settingsPendingEn,
     remoteAccessEn,
     skillsEn,
-    codeGraphEn,
     jianXingEn,
     integrationsEn,
+    atlasEn,
     appEn,
     uiEn,
   ],

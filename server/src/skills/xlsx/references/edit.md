@@ -5,11 +5,10 @@ Use this route whenever an existing `.xlsx` or `.xlsm` is being changed.
 ## Required flow
 
 ```text
-scripts/xlsx_unpack.py input.xlsx workdir/
-→ locate exact workbook/sheet/style/shared-string nodes
-→ change only requested OOXML
-→ scripts/xlsx_pack.py workdir/ output.xlsx
-→ scripts/formula_check.py output.xlsx
+office_spreadsheet inspect(inputPath)
+→ read_part(inputPath, part) to locate exact XML
+→ modify(inputPath, outputPath, parts) with only changed XML
+→ bundled packer and formula checker validate before publication
 ```
 
 ## Integrity rules

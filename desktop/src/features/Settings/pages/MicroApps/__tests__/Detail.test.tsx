@@ -53,7 +53,7 @@ describe("MicroAppDetailPage", () => {
     apiMocks.getIntegrationCapabilityStatus.mockReset();
   });
 
-  it("keeps the enterprise micro app detail page focused on its own config and does not inject the studio entry", async () => {
+  it("does not mount the retired knowledge-query configuration", async () => {
     render(
       <MemoryRouter initialEntries={["/settings/micro-apps/knowledge-query"]}>
         <Routes>
@@ -69,22 +69,7 @@ describe("MicroAppDetailPage", () => {
       </MemoryRouter>,
     );
 
-    await waitFor(() => {
-      expect(screen.getByDisplayValue("Knowledge Query")).toBeInTheDocument();
-    });
-
-    expect(
-      screen.queryByRole("link", {
-        name: /settings\.microApps\.studioEntries\.computerUse\.actions\.open/,
-      }),
-    ).not.toBeInTheDocument();
-
-    expect(
-      screen.queryByText("settings.microApps.page.miniTitle"),
-    ).not.toBeInTheDocument();
-
-    fireEvent.click(screen.getByRole("button", { name: "Back to micro apps" }));
-
-    expect(window.location.hash).toBe("#/settings/micro-apps");
+    await screen.findByText("settings.microApps.detail.notFound");
+    expect(screen.queryByDisplayValue("Knowledge Query")).not.toBeInTheDocument();
   });
 });

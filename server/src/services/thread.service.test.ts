@@ -48,7 +48,7 @@ afterAll(() => {
   }
 });
 
-test("createThread stores knowledgeBaseId only when provided", () => {
+test("createThread rejects retired knowledge bindings", () => {
   const user = userRepository.create({
     username: `user-${crypto.randomUUID()}`,
     passwordHash: "hash",
@@ -69,11 +69,7 @@ test("createThread stores knowledgeBaseId only when provided", () => {
   assert.equal(noKbThread.knowledgeBaseId, null);
   assert.equal(noKbThread.contextSummary, null);
 
-  const kbThread = threadService.createThread({
-    userId: user.id,
-    knowledgeBaseId: knowledgeBase.id,
-  });
-  assert.equal(kbThread.knowledgeBaseId, knowledgeBase.id);
+  assert.throws(() => threadService.createThread({userId:user.id,knowledgeBaseId:knowledgeBase.id}), /retired/);
 });
 
 test("canonical append keeps all earlier messages and atomically rejects stale, duplicate and concurrent tails", () => {
@@ -574,35 +570,14 @@ test("thread summary responses do not expose legacy RAG flags", () => {
   assert.equal("ragEnabled" in summary, false);
 });
 
-test("updateThread unbinds and rebinds knowledge base", () => {
-  const user = userRepository.create({
-    username: `user-${crypto.randomUUID()}`,
-    passwordHash: "hash",
-    role: "user",
-    isActive: true,
-  });
-  const knowledgeBase = knowledgeBaseRepository.create({
-    name: `KB-${crypto.randomUUID()}`,
-    description: "",
-    status: "active",
-    chunkingConfigJson: "{}",
-    metadataJson: "{}",
-  });
-
-  const created = threadService.createThread({
-    userId: user.id,
-    knowledgeBaseId: knowledgeBase.id,
-  });
-
-  const unbound = threadService.updateThread(created.id, user.id, {
-    knowledgeBaseId: null,
-  });
-  assert.equal(unbound?.knowledgeBaseId, null);
-
-  const rebound = threadService.updateThread(created.id, user.id, {
-    knowledgeBaseId: knowledgeBase.id,
-  });
-  assert.equal(rebound?.knowledgeBaseId, knowledgeBase.id);
+test("historical knowledge bindings can be cleared but not added", () => {
+  const user = userRepository.create({username:"retired-"+crypto.randomUUID(),passwordHash:"hash",role:"user",isActive:true});
+  const thread = threadService.createThread({userId:user.id});
+  const kb = knowledgeBaseRepository.create({name:"Historical KB",description:"",status:"active",chunkingConfigJson:"{}",metadataJson:"{}"});
+  getSqlite().prepare("UPDATE threads SET knowledge_base_id=? WHERE id=?").run(kb.id,thread.id);
+  assert.equal(threadService.getThreadSummaryById(thread.id,user.id)?.knowledgeBaseId,kb.id);
+  assert.throws(()=>threadService.updateThread(thread.id,user.id,{knowledgeBaseId:kb.id}),/retired/);
+  assert.equal(threadService.updateThread(thread.id,user.id,{knowledgeBaseId:null})?.knowledgeBaseId,null);
 });
 
 test("deleteChatWorkspace removes threads bound to that workspace", () => {

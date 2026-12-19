@@ -1,5 +1,5 @@
 import type { ChatRuntimeStoreApi } from "./store";
-import { createChatRuntimeStore } from "./store";
+import { createChatRuntimeStore, getThreadRunStatus } from "./store";
 import type {
   ChatAttachmentDriver,
   ChatComposerAction,
@@ -10,6 +10,7 @@ import type {
   ChatRepository,
   ChatRunDriver,
   ChatRunContext,
+  ChatRunStatus,
   ChatRuntimeCapabilities,
   ChatSendLifecyclePolicy,
   ChatToolTraceEntry,
@@ -38,6 +39,15 @@ export type ChatRuntimeOptions = {
   now?: () => string;
 };
 
+type RunOperation = {
+  threadId: string | null;
+  controller: AbortController;
+  outcome?: ChatRunStatus;
+  settling?: boolean;
+};
+
+type ThreadCreateInput = { title?: string; metadata?: Record<string, unknown> };
+
 type SendOverrides = {
   history?: ChatMessage[];
   userMessageId?: string;
@@ -64,7 +74,13 @@ const mergeMessagePartsPreservingRuntimeData = (
   persistedParts: ChatMessagePart[],
   currentParts: ChatMessagePart[],
 ) => {
-  const runtimeDataParts = currentParts.filter((part) => part.type === "data");
+  // Durable activity is an authoritative ordered snapshot, not a collection
+  // of append-only legacy trace fragments. Never reappend stale activity
+  // statuses to the persisted message during reconciliation.
+  const isDurable = (part: ChatMessagePart) =>
+    part.type === "data" && part.name === "durable-activity";
+  if (persistedParts.some(isDurable)) return persistedParts;
+  const runtimeDataParts = currentParts.filter((part): part is Extract<ChatMessagePart, { type: "data" }> => part.type === "data" && !isDurable(part));
   if (runtimeDataParts.length === 0) {
     return persistedParts;
   }
@@ -116,6 +132,9 @@ const mergeThreadMessagesPreservingRuntimeState = (
       return persistedMessage;
     }
 
+    if((persistedMessage.metadata?.agent as {runtime?:string}|undefined)?.runtime==="durable"){
+      return persistedMessage;
+    }
     return {
       ...persistedMessage,
       parts: mergeMessagePartsPreservingRuntimeData(
@@ -231,8 +250,89 @@ export class ChatRuntime {
   readonly policies: ChatRuntimePolicies;
   readonly createId: () => string;
   readonly now: () => string;
-  private currentRunController: AbortController | null = null;
-  private isSendPreparing = false;
+  private readonly operations = new Map<string | null, RunOperation>();
+  private disposed = false;
+  private listLoadRevision = 0;
+  private readonly refreshRevisions = new Map<string, number>();
+
+  getRunStatus(threadId: string | null): ChatRunStatus {
+    return getThreadRunStatus(this.getState(), threadId);
+  }
+
+  hasLocalRun(threadId: string | null) {
+    return this.operations.has(threadId);
+  }
+
+  isThreadBusy(threadId: string | null) {
+    return this.hasLocalRun(threadId) || this.getRunStatus(threadId).type === "running";
+  }
+
+  private beginOperation(threadId: string | null): RunOperation {
+    if (this.disposed || this.operations.has(threadId)) {
+      throw new Error("A run is already in progress or the runtime is disposed");
+    }
+    const operation = { threadId, controller: new AbortController() };
+    this.operations.set(threadId, operation);
+    if (threadId !== null) this.invalidateRefresh(threadId);
+    this.store.getState().setRunStatus(threadId, { type: "running" });
+    return operation;
+  }
+
+  private ownsOperation(operation: RunOperation) {
+    return !this.disposed && this.operations.get(operation.threadId) === operation;
+  }
+
+  private setOperationStatus(operation: RunOperation, status: ChatRunStatus) {
+    if (this.ownsOperation(operation) && status.type !== "running") {
+      operation.outcome = status;
+    }
+  }
+
+  private moveOperation(operation: RunOperation, threadId: string) {
+    if (operation.threadId === threadId) return;
+    if (!this.ownsOperation(operation) || this.operations.has(threadId)) {
+      throw new Error("Run ownership changed during thread creation");
+    }
+    const previous = operation.threadId;
+    this.operations.delete(previous);
+    operation.threadId = threadId;
+    this.operations.set(threadId, operation);
+    this.invalidateRefresh(threadId);
+    this.store.getState().setRunStatus(threadId, { type: "running" });
+    this.store.getState().setRunStatus(previous, { type: "idle" });
+  }
+
+  private endOperation(operation: RunOperation) {
+    if (this.operations.get(operation.threadId) !== operation) return;
+    this.operations.delete(operation.threadId);
+    if (!this.disposed) {
+      this.store.getState().setRunStatus(operation.threadId, operation.outcome ?? { type: "idle" });
+    }
+  }
+
+  private invalidateRefresh(threadId: string) {
+    const revision = (this.refreshRevisions.get(threadId) ?? 0) + 1;
+    this.refreshRevisions.set(threadId, revision);
+    return revision;
+  }
+
+  private async executeOperation(operation: RunOperation, work: () => Promise<void>) {
+    try {
+      await work();
+    } catch (error) {
+      if (error instanceof Error && error.name === "AbortError") {
+        this.setOperationStatus(operation, { type: "cancelled" });
+        return;
+      }
+      this.setOperationStatus(operation, {
+        type: "error",
+        message: error instanceof Error ? error.message : String(error),
+      });
+      throw error;
+    } finally {
+      this.endOperation(operation);
+    }
+  }
 
   constructor(options: ChatRuntimeOptions) {
     this.store = createChatRuntimeStore();
@@ -267,19 +367,30 @@ export class ChatRuntime {
   // to the persisted backend truth so titles, message metadata, and failed runs
   // do not drift from what a refresh would show.
   private async reconcileThreadAfterSend(threadId: string) {
-    await this.refreshThread(threadId);
+    await this.refreshThread(threadId, true);
     await this.loadThreads();
   }
 
   // Loads lightweight thread summaries for the sidebar or thread switcher.
   async loadThreads() {
+    const revision = ++this.listLoadRevision;
     this.store.getState().setThreadListStatus("loading");
     try {
       const summaries = await this.repository.listThreads();
+      if (this.disposed || revision !== this.listLoadRevision) return this.getState().threads;
       const threads: ChatThread[] = summaries.map((thread) => ({
         ...thread,
         messages: [],
       }));
+      // A list response started before a concurrent welcome send created its
+      // thread must not discard that thread's optimistic messages.
+      for (const id of this.operations.keys()) {
+        const current = id === null ? null : this.getThread(id);
+        if (!current) continue;
+        const index = threads.findIndex(thread => thread.id === current.id);
+        if (index < 0) threads.push(current);
+        else threads[index] = current;
+      }
       this.store.getState().setThreads(threads);
       this.store.getState().setThreadListStatus("ready");
 
@@ -302,67 +413,115 @@ export class ChatRuntime {
 
       return threads;
     } catch (error) {
-      this.store.getState().setThreadListStatus("error");
+      if (!this.disposed && revision === this.listLoadRevision) this.store.getState().setThreadListStatus("error");
       throw error;
     }
   }
 
-  // Ensures there is an active thread to send into. It either hydrates the
-  // requested thread or creates a fresh one through the repository boundary.
-  async ensureThread(
-    threadId?: string | null,
-    createOverrides?: {
-      title?: string;
-      metadata?: Record<string, unknown>;
-    },
-  ) {
-    if (threadId) {
-      return this.selectThread(threadId);
-    }
-
-    const reusableThreadId =
-      this.policies.threadCreation?.findReusableThread?.(this.getState()) ?? null;
-    if (reusableThreadId) {
-      return this.selectThread(reusableThreadId);
-    }
-
-    const createInput = this.policies.threadCreation?.buildCreateInput?.(this.getState());
-    const mergedMetadata = {
-      ...(createInput?.metadata ?? {}),
-      ...(createOverrides?.metadata ?? {}),
+  // Capture welcome settings before asynchronous preparation. The view may
+  // have changed by the time an attachment upload or create request settles.
+  private getThreadCreateInput(overrides?: ThreadCreateInput): ThreadCreateInput {
+    const input = this.policies.threadCreation?.buildCreateInput?.(this.getState());
+    return {
+      ...input,
+      ...overrides,
+      metadata: { ...input?.metadata, ...overrides?.metadata },
     };
-    const created = await this.repository.createThread({
-      ...(typeof createInput?.title === "string" ? { title: createInput.title } : {}),
-      ...(typeof createOverrides?.title === "string"
-        ? { title: createOverrides.title }
-        : {}),
-      ...(Object.keys(mergedMetadata).length > 0
-        ? { metadata: mergedMetadata }
-        : {}),
-    });
-    this.store.getState().upsertThread(created);
-    this.store.getState().setActiveThreadId(created.id);
-    this.store.getState().markHydrated(created.id);
-    return created;
   }
 
-  private async resolveThreadForSend(threadId: string | null) {
-    if (!threadId) {
-      return this.ensureThread(null);
-    }
+  private async createThreadFromInput(input: ThreadCreateInput) {
+    return this.repository.createThread({
+      ...(input.title !== undefined ? { title: input.title } : {}),
+      ...(input.metadata && Object.keys(input.metadata).length ? { metadata: input.metadata } : {}),
+    });
+  }
 
-    if (this.getState().hydratedThreadIds.includes(threadId)) {
-      return this.getThread(threadId);
+  async ensureThread(threadId?: string | null, createOverrides?: ThreadCreateInput) {
+    if (threadId) return this.selectThread(threadId);
+    if (this.isThreadBusy(null)) throw new Error("Welcome send is in progress");
+    const selected = this.getState().activeThreadId;
+    const reusable = this.policies.threadCreation?.findReusableThread?.(this.getState());
+    if (reusable) return this.selectThread(reusable);
+    const operation = this.beginOperation(null);
+    try {
+      const created = await this.createThreadFromInput(this.getThreadCreateInput(createOverrides));
+      if (!this.disposed) {
+        this.store.getState().upsertThread(created);
+        this.store.getState().markHydrated(created.id);
+      }
+      operation.controller.signal.throwIfAborted();
+      if (!this.disposed && this.getState().activeThreadId === selected) {
+        this.store.getState().setActiveThreadId(created.id);
+      }
+      return created;
+    } finally {
+      this.endOperation(operation);
     }
+  }
 
-    if (this.getState().activeThreadId === threadId) {
-      return this.selectThread(threadId);
+  private async resolveThreadForSend(operation: RunOperation, creation?: ThreadCreateInput, reusable?: string | null) {
+    const threadId = operation.threadId;
+    if (threadId === null) {
+      if (reusable && this.isThreadBusy(reusable)) throw new Error("A run is already in progress");
+      const thread = reusable
+        ? await this.repository.getThread(reusable)
+        : await this.createThreadFromInput(creation ?? {});
+      if (!this.disposed && !reusable && operation.controller.signal.aborted) {
+        // Creation itself cannot be aborted. Preserve the resulting empty
+        // thread rather than hiding an already committed server-side object.
+        this.store.getState().upsertThread(thread);
+        this.store.getState().markHydrated(thread.id);
+      }
+      operation.controller.signal.throwIfAborted();
+      this.moveOperation(operation, thread.id);
+      this.store.getState().upsertThread(thread);
+      this.store.getState().markHydrated(thread.id);
+      if (this.getState().activeThreadId === null) {
+        this.store.getState().setActiveThreadId(thread.id);
+        this.store.getState().setThreadStatus("ready");
+      }
+      return thread;
     }
-
+    if (this.getState().hydratedThreadIds.includes(threadId)) return this.getThread(threadId);
     const thread = await this.repository.getThread(threadId);
+    operation.controller.signal.throwIfAborted();
     this.store.getState().upsertThread(thread);
     this.store.getState().markHydrated(threadId);
     return thread;
+  }
+
+  private attachPersistedRun(thread: ChatThread) {
+    if (this.disposed || this.hasLocalRun(thread.id) || !this.runDriver.reattach) return;
+    const assistant = thread.messages.at(-1);
+    const agent = assistant?.metadata?.agent as { runtime?: string; runId?: string; status?: string } | undefined;
+    if (!assistant || assistant.role !== "assistant" || agent?.runtime !== "durable" || !agent.runId ||
+        !["running", "waiting_approval"].includes(agent.status ?? "")) return;
+    const operation = this.beginOperation(thread.id);
+    const controller = operation.controller;
+    void this.executeOperation(operation, async () => {
+      try {
+        await this.runDriver.reattach!({ thread, assistant, signal: controller.signal }, event => {
+          if (!this.ownsOperation(operation)) return;
+          const current = this.getMessage(thread.id, assistant.id);
+          if (!current) return;
+          if (event.type === "message:replace") this.store.getState().replaceMessage(thread.id, assistant.id, { ...current, parts: event.parts });
+          else if (event.type === "message:metadata") this.store.getState().patchMessage(thread.id, assistant.id, { metadata: mergeMetadata(current.metadata, event.metadata) });
+          else if (event.type === "message:finish") this.store.getState().patchMessage(thread.id, assistant.id, { status: "complete" });
+          else if (event.type === "run:error") {
+            this.setOperationStatus(operation, { type: "error", message: event.errorMessage });
+            this.store.getState().patchMessage(thread.id, assistant.id, { status: "error", errorMessage: event.errorMessage });
+          } else if (event.type === "run:cancelled") {
+            this.setOperationStatus(operation, { type: "cancelled" });
+            this.store.getState().patchMessage(thread.id, assistant.id, { status: "cancelled" });
+          }
+        });
+      } finally {
+        operation.settling = true;
+        // Reconcile while retaining ownership: no recursive reattachment or
+        // replacement of a newer controller by the old stream's finally.
+        if (this.ownsOperation(operation)) await this.refreshThread(thread.id, true).catch(() => {});
+      }
+    }).catch(() => {});
   }
 
   // Hydrates a thread on first entry and reuses cached history afterwards.
@@ -375,18 +534,29 @@ export class ChatRuntime {
     }
 
     if (this.getState().hydratedThreadIds.includes(threadId)) {
-      return this.getActiveThread();
+      const thread = this.getThread(threadId);
+      this.store.getState().setThreadStatus("ready");
+      if (thread) this.attachPersistedRun(thread);
+      return thread;
     }
 
     this.store.getState().setThreadStatus("loading");
     try {
       const thread = await this.repository.getThread(threadId);
-      this.store.getState().upsertThread(thread);
-      this.store.getState().markHydrated(threadId);
-      this.store.getState().setThreadStatus("ready");
-      return thread;
+      if (this.disposed) return null;
+      // A send or another hydration may have established a newer in-memory
+      // snapshot while the request was in flight.
+      const current = this.getState().hydratedThreadIds.includes(threadId) ? this.getThread(threadId) : null;
+      const hydrated = current ?? thread;
+      if (!current) {
+        this.store.getState().upsertThread(hydrated);
+        this.store.getState().markHydrated(threadId);
+      }
+      if (this.getState().activeThreadId === threadId) this.store.getState().setThreadStatus("ready");
+      this.attachPersistedRun(hydrated);
+      return hydrated;
     } catch (error) {
-      this.store.getState().setThreadStatus("error");
+      if (this.getState().activeThreadId === threadId) this.store.getState().setThreadStatus("error");
       throw error;
     }
   }
@@ -398,18 +568,29 @@ export class ChatRuntime {
       return;
     }
 
-    const updated = await this.repository.updateThread(threadId, { title });
-    this.store.getState().upsertThread(updated);
+    await this.updateThread(threadId, { title });
   }
 
   // Refreshes one thread from the repository and replaces the hydrated copy in
   // the runtime store. UI code should prefer this over calling app APIs.
-  async refreshThread(threadId: string) {
+  async refreshThread(threadId: string, reconcile = false) {
+    // The attached stream is the current UI projection. A separate refresh
+    // must not overwrite its committed parts with an older persisted snapshot.
+    if (!reconcile && this.hasLocalRun(threadId)) {
+      const current = this.getThread(threadId);
+      if (current) return current;
+    }
+    const revision = this.invalidateRefresh(threadId);
+    const owner = this.operations.get(threadId);
     const refreshed = await this.repository.getThread(threadId);
     const current = this.getThread(threadId);
+    if (this.disposed || revision !== this.refreshRevisions.get(threadId) ||
+        this.operations.get(threadId) !== owner ||
+        (!reconcile && this.hasLocalRun(threadId))) return current ?? refreshed;
     const merged = mergeThreadMessagesPreservingRuntimeState(refreshed, current);
     this.store.getState().upsertThread(merged);
     this.store.getState().markHydrated(threadId);
+    if (!reconcile) this.attachPersistedRun(merged);
     return merged;
   }
 
@@ -449,6 +630,7 @@ export class ChatRuntime {
   // Archives a thread and removes it from the active in-memory list when the
   // repository exposes archival support.
   async archiveThread(threadId: string) {
+    if (this.isThreadBusy(threadId)) throw new Error("A run is already in progress");
     if (!this.repository.archiveThread) {
       throw new Error("Thread archive is not supported by this repository");
     }
@@ -460,6 +642,7 @@ export class ChatRuntime {
   // Deletes a thread and refreshes the thread list so selection can move to a
   // surviving thread.
   async deleteThread(threadId: string) {
+    if (this.isThreadBusy(threadId)) throw new Error("A run is already in progress");
     if (!this.repository.deleteThread) {
       throw new Error("Thread deletion is not supported by this repository");
     }
@@ -476,14 +659,14 @@ export class ChatRuntime {
   }
 
   // Cancels the in-flight assistant run if the current transport supports AbortSignal.
-  cancelSend() {
-    if (!this.currentRunController) {
-      return;
-    }
+  cancelSend(threadId: string | null = this.getState().activeThreadId) {
+    const operation = this.operations.get(threadId);
+    if (operation && !operation.settling) operation.controller.abort();
+  }
 
-    this.currentRunController.abort();
-    this.currentRunController = null;
-    this.store.getState().setRunStatus({ type: "cancelled" });
+  dispose() {
+    this.disposed = true;
+    for (const operation of this.operations.values()) operation.controller.abort();
   }
 
   // Removes one message from the in-memory thread snapshot. This is used to
@@ -543,7 +726,7 @@ export class ChatRuntime {
 
   // Uploads pending composer attachments through the attachment driver and
   // stores the resulting canonical message parts on the draft entries.
-  private async uploadComposerAttachments(threadId: string | null) {
+  private async uploadComposerAttachments(threadId: string | null, signal: AbortSignal) {
     if (!this.attachmentDriver) {
       return;
     }
@@ -552,6 +735,7 @@ export class ChatRuntime {
     const next = [...attachments];
 
     for (let index = 0; index < next.length; index += 1) {
+      signal.throwIfAborted();
       const attachment = next[index];
       if (!attachment || attachment.status === "uploaded") {
         continue;
@@ -585,27 +769,37 @@ export class ChatRuntime {
 
   // Sends the current composer draft through the configured run driver.
   private async sendInternal(
+    operation: RunOperation,
     overrides: SendOverrides = {},
-    onRunStarted?: () => void,
   ) {
-    const sourceThreadId = this.getState().activeThreadId;
-    await this.uploadComposerAttachments(sourceThreadId);
+    const sourceThreadId = operation.threadId;
+    const creation = sourceThreadId === null ? this.getThreadCreateInput() : undefined;
+    const reusable = sourceThreadId === null ? this.policies.threadCreation?.findReusableThread?.(this.getState()) : undefined;
+    const controller = operation.controller;
+    if (!overrides.userParts) await this.uploadComposerAttachments(sourceThreadId, controller.signal);
+    controller.signal.throwIfAborted();
     const parts =
       overrides.userParts ?? buildOutgoingUserParts(this.getComposerDraft(sourceThreadId));
     if (parts.length === 0) {
       return;
     }
 
-    const thread = await this.resolveThreadForSend(sourceThreadId);
+    const thread = await this.resolveThreadForSend(operation, creation, reusable);
     if (!thread) {
       throw new Error("No active thread");
     }
 
+    const pending = thread.messages.at(-1)?.metadata?.agent as { runtime?: string; status?: string } | undefined;
+    if (pending?.runtime === "durable" && ["running", "waiting_approval"].includes(pending.status ?? "")) {
+      throw new Error("A persisted run already owns this thread; reopen the thread to resume it");
+    }
+    controller.signal.throwIfAborted();
     await this.policies.sendLifecycle?.beforeSend?.({
       state: this.getState(),
       activeThread: thread,
     });
 
+    controller.signal.throwIfAborted();
     const history = overrides.history ?? thread.messages;
     const currentUserMessageId = overrides.userMessageId ?? null;
     const historyAlreadyContainsCurrentUser =
@@ -626,7 +820,7 @@ export class ChatRuntime {
       status: "complete",
     };
 
-    const assistantMessageId = overrides.assistantMessageId ?? this.createId();
+    let assistantMessageId = overrides.assistantMessageId ?? this.createId();
     const assistantMessage: ChatMessage = {
       id: assistantMessageId,
       threadId: thread.id,
@@ -656,21 +850,38 @@ export class ChatRuntime {
     if (sourceThreadId !== thread.id) {
       this.store.getState().resetComposerForThread(thread.id);
     }
-    this.store.getState().setRunStatus({ type: "running" }, thread.id);
-
-    this.currentRunController = new AbortController();
-    onRunStarted?.();
+    this.setOperationStatus(operation, { type: "running" });
     try {
       let streamErrorMessage: string | null = null;
+      let runCancelled=false;
       await this.runDriver.run(
         {
           thread: activeThread,
           message: userMessage,
           history: activeThread.messages,
-          signal: this.currentRunController.signal,
+          signal: controller.signal,
           options: overrides.runOptions,
         },
         async (event) => {
+          if (!this.ownsOperation(operation)) return;
+          if(event.type==="message:start"&&event.messageId&&event.messageId!==assistantMessageId){
+            const current=this.getMessage(thread.id,assistantMessageId);
+            const persisted=this.getMessage(thread.id,event.messageId);
+            if(current&&persisted?.parentId===current.parentId&&persisted.role==="assistant"){
+              this.store.getState().removeMessage(thread.id,assistantMessageId);
+              assistantMessageId=event.messageId;
+            }else if(current&&!persisted){
+              this.store.getState().replaceMessage(thread.id,assistantMessageId,{...current,id:event.messageId});
+              assistantMessageId=event.messageId;
+            }
+            return;
+          }
+          if(event.type==="run:cancelled"){
+            runCancelled=true;
+            this.store.getState().patchMessage(thread.id,assistantMessageId,{status:"cancelled"});
+            this.setOperationStatus(operation, { type: "cancelled" });
+            return;
+          }
           if (event.type === "message:part") {
             this.store
               .getState()
@@ -744,7 +955,7 @@ export class ChatRuntime {
 
           if (event.type === "run:error") {
             streamErrorMessage = event.errorMessage;
-            this.store.getState().setRunStatus({
+            this.setOperationStatus(operation, {
               type: "error",
               message: event.errorMessage,
             });
@@ -755,14 +966,14 @@ export class ChatRuntime {
             return;
           }
 
-          if (event.type === "run:finish") {
-            if (streamErrorMessage) {
-              return;
-            }
-            this.store.getState().setRunStatus({ type: "idle" });
-          }
+          // Keep ownership through reconciliation and post-send media work.
+          // A terminal event alone does not release the local operation.
         },
       );
+      if (!this.ownsOperation(operation)) return;
+      operation.settling = true;
+      if (runCancelled) { await this.reconcileThreadAfterSend(thread.id); return; }
+      controller.signal.throwIfAborted();
       if (streamErrorMessage) {
         const streamError = new Error(streamErrorMessage);
         await this.policies.sendLifecycle?.afterSendError?.({
@@ -777,8 +988,6 @@ export class ChatRuntime {
         }
         return;
       }
-      this.store.getState().setRunStatus({ type: "idle" });
-
       const completedAssistantMessage = this.getMessage(thread.id, assistantMessageId);
       const completedThread = this.getThread(thread.id);
       if (completedAssistantMessage && completedThread) {
@@ -793,13 +1002,12 @@ export class ChatRuntime {
     } catch (error) {
       const normalizedError =
         error instanceof Error ? error : new Error("Failed to run chat");
-      const isCancelled =
-        this.currentRunController?.signal.aborted ||
-        normalizedError.name === "AbortError";
-      this.currentRunController = null;
+      if (!this.ownsOperation(operation)) return;
+      operation.settling = true;
+      const isCancelled = normalizedError.name === "AbortError";
       if (isCancelled) {
         this.store.getState().removeMessage(thread.id, assistantMessageId);
-        this.store.getState().setRunStatus({ type: "cancelled" });
+        this.setOperationStatus(operation, { type: "cancelled" });
         try {
           await this.reconcileThreadAfterSend(thread.id);
         } catch {
@@ -808,7 +1016,7 @@ export class ChatRuntime {
         return;
       }
       const errorMessage = normalizedError.message;
-      this.store.getState().setRunStatus({
+      this.setOperationStatus(operation, {
         type: "error",
         message: errorMessage,
       });
@@ -830,35 +1038,18 @@ export class ChatRuntime {
         // is best-effort and must not hide the transport error that triggered it.
       }
       throw error;
-    } finally {
-      this.currentRunController = null;
     }
   }
 
   async send(options?: SendOverrides["runOptions"]) {
-    if (this.isSendPreparing || this.currentRunController) {
-      return;
-    }
-
-    this.isSendPreparing = true;
-    const releasePreparationLock = () => {
-      this.isSendPreparing = false;
-    };
-
-    try {
-      await this.sendInternal(
-        {
-          ...(options ? { runOptions: options } : {}),
-        },
-        releasePreparationLock,
-      );
-    } finally {
-      releasePreparationLock();
-    }
+    const threadId = this.getState().activeThreadId;
+    if (this.disposed || this.isThreadBusy(threadId)) return;
+    const operation = this.beginOperation(threadId);
+    await this.executeOperation(operation, () => this.sendInternal(operation, { runOptions: options }));
   }
 
   async regenerate(messageId: string) {
-    if (this.currentRunController) {
+    if (this.isThreadBusy(this.getState().activeThreadId)) {
       throw new Error("A run is already in progress");
     }
 
@@ -892,18 +1083,21 @@ export class ChatRuntime {
       throw new Error("Parent user message not found");
     }
 
-    const nextHistory = thread.messages.slice(0, userIndex + 1);
-    this.store.getState().upsertThread({
-      ...thread,
-      messages: nextHistory,
-    });
+    const operation = this.beginOperation(thread.id);
+    await this.executeOperation(operation, async () => {
+      const nextHistory = thread.messages.slice(0, userIndex + 1);
+      this.store.getState().upsertThread({
+        ...thread,
+        messages: nextHistory,
+      });
 
-    const userParts = userMessage.parts;
-    await this.sendInternal({
-      history: nextHistory,
-      userMessageId: userMessage.id,
-      userParts,
-      skipUserAppend: true,
+      const userParts = userMessage.parts;
+      await this.sendInternal(operation, {
+        history: nextHistory,
+        userMessageId: userMessage.id,
+        userParts,
+        skipUserAppend: true,
+      });
     });
   }
 
@@ -912,7 +1106,7 @@ export class ChatRuntime {
     text: string,
     parts?: ChatMessagePart[],
   ) {
-    if (this.currentRunController) {
+    if (this.isThreadBusy(this.getState().activeThreadId)) {
       throw new Error("A run is already in progress");
     }
 
@@ -931,45 +1125,47 @@ export class ChatRuntime {
       throw new Error("Edit target must be a user message");
     }
 
-    const nextHistory = thread.messages.slice(0, index + 1);
-    const nextUserParts =
-      parts && parts.length > 0
-        ? parts
-        : [{ type: "text", text } satisfies ChatMessagePart];
-    const nextContent =
-      nextUserParts
-        .filter((part) => part.type === "text")
-        .map((part) => part.text)
-        .join("\n")
-        .trim() || text;
-    const updatedTargetMessage: ChatMessage = {
-      ...targetMessage,
-      parts: nextUserParts,
-    };
-    const nextLocalHistory = [
-      ...thread.messages.slice(0, index),
-      updatedTargetMessage,
-    ];
+    const operation = this.beginOperation(thread.id);
+    await this.executeOperation(operation, async () => {
+      const nextUserParts =
+        parts && parts.length > 0
+          ? parts
+          : [{ type: "text", text } satisfies ChatMessagePart];
+      const nextContent =
+        nextUserParts
+          .filter((part) => part.type === "text")
+          .map((part) => part.text)
+          .join("\n")
+          .trim() || text;
+      const updatedTargetMessage: ChatMessage = {
+        ...targetMessage,
+        parts: nextUserParts,
+      };
+      const nextLocalHistory = [
+        ...thread.messages.slice(0, index),
+        updatedTargetMessage,
+      ];
 
-    this.store.getState().upsertThread({
-      ...thread,
-      messages: nextLocalHistory,
-    });
+      this.store.getState().upsertThread({
+        ...thread,
+        messages: nextLocalHistory,
+      });
 
-    await this.repository.createMessage(thread.id, {
-      id: targetMessage.id,
-      role: "user",
-      content: nextContent,
-      parentId: targetMessage.parentId,
-      parts: nextUserParts,
-      metadata: targetMessage.metadata,
-    });
+      await this.repository.createMessage(thread.id, {
+        id: targetMessage.id,
+        role: "user",
+        content: nextContent,
+        parentId: targetMessage.parentId,
+        parts: nextUserParts,
+        metadata: targetMessage.metadata,
+      });
 
-    await this.sendInternal({
-      history: nextLocalHistory,
-      userMessageId: targetMessage.id,
-      userParts: nextUserParts,
-      skipUserAppend: true,
+      await this.sendInternal(operation, {
+        history: nextLocalHistory,
+        userMessageId: targetMessage.id,
+        userParts: nextUserParts,
+        skipUserAppend: true,
+      });
     });
   }
 

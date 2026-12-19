@@ -1,9 +1,9 @@
 "use client";
 
-import { ChevronDown, ChevronRight, Folder, FolderOpen, MoreHorizontal, Plus, Search } from "lucide-react";
+import { ChevronDown, ChevronRight, Folder, FolderOpen, MoreHorizontal, Loader2, Plus, Search } from "lucide-react";
 import { useMemo, useState } from "react";
 import { useTranslation } from "react-i18next";
-import type { ChatSidebarEntry, ChatThreadSummary } from "../core";
+import type { ChatSidebarEntry, ChatThreadSummary, ChatRunStatus } from "../core";
 import DropdownMenu from "@/shared/ui/DropdownMenu";
 import Tooltip from "@/shared/ui/Tooltip";
 
@@ -108,6 +108,7 @@ function ThreadActionsMenu({
 export function UChatSidebarView({
   threads,
   activeThreadId,
+  runStatuses = {},
   threadListStatus,
   capabilities,
   sidebarEntries,
@@ -123,6 +124,7 @@ export function UChatSidebarView({
 }: {
   threads: ChatThreadSummary[];
   activeThreadId: string | null;
+  runStatuses?: Record<string, ChatRunStatus>;
   threadListStatus: "idle" | "loading" | "ready" | "error";
   capabilities: {
     archiveThread?: boolean;
@@ -357,8 +359,11 @@ export function UChatSidebarView({
                               onClick={() => {
                                 void onSelectThread(thread.id);
                               }}
+                              data-run-status={runStatuses[thread.id]?.type ?? "idle"}
+                              aria-description={runStatuses[thread.id]?.type === "running" ? t("chat.thread.agent.running") : undefined}
                               className={`${threadTitleButtonClassName} px-3 py-2 pr-10`}
                             >
+                              {runStatuses[thread.id]?.type === "running" && <Loader2 aria-hidden="true" className="mr-1.5 size-3.5 shrink-0 self-center animate-spin" />}
                               <span className="min-w-0 flex-1 overflow-hidden">
                                 <span className="block truncate text-sm leading-5">
                                   {formatThreadTitle(
@@ -371,7 +376,7 @@ export function UChatSidebarView({
                               <ThreadActionsMenu
                                 threadId={thread.id}
                                 isActive={isActive}
-                                capabilities={capabilities}
+                                capabilities={runStatuses[thread.id]?.type === "running" ? {} : capabilities}
                                 onArchiveThread={onArchiveThread}
                                 onDeleteThread={onDeleteThread}
                               />
@@ -436,8 +441,11 @@ export function UChatSidebarView({
                     onClick={() => {
                       void onSelectThread(thread.id);
                     }}
+                    data-run-status={runStatuses[thread.id]?.type ?? "idle"}
+                    aria-description={runStatuses[thread.id]?.type === "running" ? t("chat.thread.agent.running") : undefined}
                     className={`${threadTitleButtonClassName} px-4 py-2 pr-11`}
                   >
+                    {runStatuses[thread.id]?.type === "running" && <Loader2 aria-hidden="true" className="mr-1.5 size-3.5 shrink-0 self-center animate-spin" />}
                     <span className="min-w-0 flex-1 overflow-hidden">
                       <span className="block truncate text-sm leading-5">
                         {formatThreadTitle(
@@ -451,7 +459,7 @@ export function UChatSidebarView({
                     <ThreadActionsMenu
                       threadId={thread.id}
                       isActive={isActive}
-                      capabilities={capabilities}
+                      capabilities={runStatuses[thread.id]?.type === "running" ? {} : capabilities}
                       onArchiveThread={onArchiveThread}
                       onDeleteThread={onDeleteThread}
                     />

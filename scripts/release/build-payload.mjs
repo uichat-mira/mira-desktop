@@ -2,7 +2,6 @@ import fs from "node:fs";
 import path from "node:path";
 import {
   artifactsRoot,
-  copyOptional,
   copyRequired,
   payloadRoot,
   projectRoot,
@@ -185,19 +184,6 @@ copyRequired(
   path.join(payloadRoot, "runtime.config.cjs"),
   "runtime configuration",
 );
-
-const copiedModels = copyOptional(
-  path.join(artifactsRoot, "model-packs", "dist"),
-  path.join(payloadRoot, "model-packs"),
-  "local model packs",
-);
-if (copiedModels) {
-  copyRequired(
-    path.join(projectRoot, "node_modules", "onnxruntime-web", "dist"),
-    path.join(payloadRoot, "model-runtime", "onnxruntime-web"),
-    "ONNX Runtime Web",
-  );
-}
 
 const manifest = writePayloadManifest(validation);
 verifyPayload({

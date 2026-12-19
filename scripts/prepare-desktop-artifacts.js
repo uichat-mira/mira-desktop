@@ -1,9 +1,11 @@
-import { execSync } from "node:child_process";
+import { execFileSync, execSync } from "node:child_process";
 import fs from "node:fs";
+import { prepareMacDictation } from "./prepare-macos-dictation.mjs";
 import path from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import loadLocalEnv from "./load-local-env.cjs";
 import { stageTerminalDevRuntime } from "./terminal-runtime-staging.js";
+import { stageElectronShell } from "./electron-shell-staging.mjs";
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -19,20 +21,8 @@ const runtimeConfigArtifactsPath = path.join(
   "runtime.config.cjs",
 );
 const browserExtensionArtifactsRoot = path.join(artifactsRoot, "browser-extension");
-const piperRuntimeArtifactsRoot = path.join(
-  artifactsRoot,
-  "micro-apps",
-  "tts",
-  "piper",
-);
+const piperRelativePath = path.join("speech", "piper");
 const electronArtifactsRoot = path.join(artifactsRoot, "electron-app");
-const localModelDistRoot = path.join(artifactsRoot, "model-packs", "dist");
-const onnxRuntimeWebDistRoot = path.join(
-  projectRoot,
-  "node_modules",
-  "onnxruntime-web",
-  "dist",
-);
 const brandingSourceIconPath = path.join(
   projectRoot,
   "desktop",
@@ -55,11 +45,6 @@ const testReportGeneratorUrl = pathToFileURL(
 const iconGeneratorUrl = pathToFileURL(
   path.join(projectRoot, "scripts", "generate-icons.js"),
 ).href;
-const shouldPrepareLocalModels =
-  process.env.LOCAL_MODEL_RAW_ROOT?.trim() ||
-  process.env.LOCAL_MODEL_ALLOW_NETWORK === "1" ||
-  process.env.LOCAL_MODEL_ALLOW_NETWORK === "true" ||
-  process.env.CI === "true";
 const skipTests =
   process.env.UICHAT_MIRA_SKIP_TESTS === "1" ||
   process.env.UICHAT_MIRA_SKIP_TESTS === "true" ||
@@ -139,23 +124,6 @@ const { generateDesktopIcons } = await import(iconGeneratorUrl);
 writeAppMetaJsons(projectRoot, [serverAppMetaPath, serverBundleAppMetaPath]);
 generateDesktopIcons(projectRoot, brandingSourceIconPath);
 
-if (shouldPrepareLocalModels) {
-  execSync("pnpm prepare:local-model-packs", {
-    cwd: projectRoot,
-    stdio: "inherit",
-    env: process.env,
-  });
-  execSync("pnpm archive:local-model-packs", {
-    cwd: projectRoot,
-    stdio: "inherit",
-    env: process.env,
-  });
-} else {
-  console.log(
-    "Skipping local model pack preparation because LOCAL_MODEL_RAW_ROOT/LOCAL_MODEL_ALLOW_NETWORK is not set.",
-  );
-}
-
 let desktopReportPath;
 let serverReportPath;
 
@@ -170,21 +138,15 @@ if (skipTests) {
 execSync("pnpm internal:build:desktop", { cwd: projectRoot, stdio: "inherit" });
 execSync("pnpm internal:build:server", { cwd: projectRoot, stdio: "inherit" });
 
+function runNodeScript(filename) {
+  execFileSync(process.execPath, [path.join(__dirname, filename)], { cwd: projectRoot, stdio: "inherit" });
+}
+
+runNodeScript(isWindowsHost ? "prepare-terminal-runtime.mjs" : "prepare-node-runtime.mjs");
+runNodeScript("smoke-staged-server-runtime.mjs");
 if (isWindowsHost) {
-  execSync("pnpm prepare:terminal-runtime", { cwd: projectRoot, stdio: "inherit" });
-  execSync("node scripts/smoke-staged-server-runtime.mjs", {
-    cwd: projectRoot,
-    stdio: "inherit",
-    env: process.env,
-  });
-  execSync("pnpm prepare:piper-runtime", { cwd: projectRoot, stdio: "inherit" });
+  runNodeScript("prepare-piper-runtime.mjs");
 } else {
-  execSync("pnpm prepare:node-runtime", { cwd: projectRoot, stdio: "inherit" });
-  execSync("node scripts/smoke-staged-server-runtime.mjs", {
-    cwd: projectRoot,
-    stdio: "inherit",
-    env: process.env,
-  });
   console.warn(
     `[desktop-artifacts] Prepared and verified the Node backend runtime for ${process.platform}. Terminal Dev Runtime (git/uv/ripgrep) and Piper remain Windows-only and are explicitly unavailable on this platform.`,
   );
@@ -247,36 +209,8 @@ if (isWindowsHost) {
 
 removeDir(electronArtifactsRoot, "old staged Electron app");
 fs.mkdirSync(electronArtifactsRoot, { recursive: true });
-copyPath(
-  path.join(projectRoot, "electron", "main.cjs"),
-  path.join(electronArtifactsRoot, "main.cjs"),
-  "Electron main entry",
-);
-copyPath(
-  path.join(projectRoot, "electron", "cloud-account.cjs"),
-  path.join(electronArtifactsRoot, "cloud-account.cjs"),
-  "Electron Cloud OAuth controller",
-);
-copyPath(
-  path.join(projectRoot, "electron", "cloud-relay-ticket-ipc.cjs"),
-  path.join(electronArtifactsRoot, "cloud-relay-ticket-ipc.cjs"),
-  "Electron private Cloud Relay IPC broker",
-);
-copyPath(
-  path.join(projectRoot, "electron", "preload.cjs"),
-  path.join(electronArtifactsRoot, "preload.cjs"),
-  "Electron preload entry",
-);
-copyPath(
-  path.join(projectRoot, "electron", "package.json"),
-  path.join(electronArtifactsRoot, "package.json"),
-  "Electron package manifest",
-);
-copyPath(
-  path.join(projectRoot, "electron-builder.yml"),
-  path.join(electronArtifactsRoot, "electron-builder.yml"),
-  "electron-builder config",
-);
+stageElectronShell(projectRoot, electronArtifactsRoot);
+prepareMacDictation(electronArtifactsRoot);
 copyPath(
   desktopArtifactsRoot,
   path.join(electronArtifactsRoot, "desktop", "dist"),
@@ -309,8 +243,8 @@ if (isWindowsHost) {
     destinationRoot: electronArtifactsRoot,
   });
   copyPath(
-    piperRuntimeArtifactsRoot,
-    path.join(electronArtifactsRoot, "micro-apps", "tts", "piper"),
+    path.join(artifactsRoot, piperRelativePath),
+    path.join(electronArtifactsRoot, piperRelativePath),
     "staged Piper runtime",
   );
 } else {
@@ -323,23 +257,4 @@ if (isWindowsHost) {
     `[desktop-artifacts] Staged the Node backend runtime for ${process.platform}; Terminal Dev Runtime and Piper remain unavailable on this platform.`,
   );
 }
-fs.mkdirSync(path.join(electronArtifactsRoot, "model-packs"), { recursive: true });
-fs.mkdirSync(path.join(electronArtifactsRoot, "model-runtime"), { recursive: true });
-if (fs.existsSync(localModelDistRoot)) {
-  copyPath(
-    localModelDistRoot,
-    path.join(electronArtifactsRoot, "model-packs"),
-    "staged local model packs",
-  );
-  copyPath(
-    onnxRuntimeWebDistRoot,
-    path.join(electronArtifactsRoot, "model-runtime", "onnxruntime-web"),
-    "staged ONNX Runtime Web files",
-  );
-} else {
-  console.log(
-    `Skipping local model resources because no archived model pack was found at: ${localModelDistRoot}`,
-  );
-}
-
 console.log("Desktop artifacts are ready.");

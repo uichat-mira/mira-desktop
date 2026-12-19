@@ -9,18 +9,7 @@ const CAPTURE_MENU_ID = 'mira-clipper-capture';
 const WEBBRIDGE_PROTOCOL_VERSION = 1;
 const WEBBRIDGE_PATH = '/webbridge';
 const WEBBRIDGE_REQUEST_TIMEOUT_MS = 30000;
-const WEBBRIDGE_EXPERT_TIMEOUT_MS = 125000;
 const WEBBRIDGE_KEEPALIVE_INTERVAL_MS = 20000;
-const CHATGPT_CDP_PROTOCOL_VERSION = '1.3';
-const CHATGPT_CDP_COMMAND_TIMEOUT_MS = 5000;
-const CHATGPT_CDP_SEND_CONFIRM_TIMEOUT_MS = 10000;
-const CHATGPT_CDP_RESPONSE_TIMEOUT_MS = 110000;
-const CHATGPT_CDP_POLL_INTERVAL_MS = 250;
-const CHATGPT_CDP_FOCUS_TIMEOUT_MS = 2000;
-const CHATGPT_CDP_FOCUS_RETRY_MS = 100;
-const CHATGPT_CDP_LONG_INPUT_THRESHOLD = 1000;
-const CHATGPT_CDP_LONG_INPUT_SETTLE_MS = 800;
-const expertCdpTabs = new Set();
 
 function normalizeClipRules(value) {
   return self.MiraClipRules?.normalizeRules(value) || {};
@@ -596,7 +585,7 @@ async function connectWebBridge() {
         });
         scheduleWebBridgeReconnect();
       });
-      nativeSocket.send(JSON.stringify({ version: 1, protocolVersion: WEBBRIDGE_PROTOCOL_VERSION, type: 'hello', client: 'mira-webbridge-extension', extensionName: '触界', extensionVersion: EXTENSION_VERSION, backendUrl: config.backendUrl, accessToken: config.accessToken, transport: config.transport, capabilities: ['look', 'browse', 'act', 'transfer', 'clip_rules', 'external_expert'], tools: WEBBRIDGE_TOOL_DEFINITIONS }));
+      nativeSocket.send(JSON.stringify({ version: 1, protocolVersion: WEBBRIDGE_PROTOCOL_VERSION, type: 'hello', client: 'mira-webbridge-extension', extensionName: '触界', extensionVersion: EXTENSION_VERSION, backendUrl: config.backendUrl, accessToken: config.accessToken, transport: config.transport, capabilities: ['look', 'browse', 'act', 'transfer', 'clip_rules'], tools: WEBBRIDGE_TOOL_DEFINITIONS }));
       return;
     } catch (error) {
       publishWebBridgeStatus('error', {
@@ -626,7 +615,7 @@ async function connectWebBridge() {
       extensionVersion: EXTENSION_VERSION,
       accessToken: config.accessToken || undefined,
       transport: config.transport,
-      capabilities: ['look', 'browse', 'act', 'transfer', 'clip_rules', 'external_expert'],
+      capabilities: ['look', 'browse', 'act', 'transfer', 'clip_rules'],
       tools: WEBBRIDGE_TOOL_DEFINITIONS,
     }));
     publishWebBridgeStatus('connecting', { transport: 'websocket', message: '正在完成触界 WebSocket 握手' });
@@ -840,26 +829,26 @@ async function handleWebBridgeMessage(socket, rawMessage) {
 
   if (request.type !== 'request' || typeof request.id !== 'string') return;
 
+  if (!WEBBRIDGE_TOOL_DEFINITIONS.some((definition) => definition.name === request.tool)) {
+    sendWebBridgeResponse(socket, request.id, bridgeError('UNSUPPORTED_TOOL', `不支持的工具：${request.tool}`, null, false));
+    return;
+  }
+
   try {
     await ensureWebBridgeOperationReady();
-    const isExpertTool = typeof request.tool === 'string' && request.tool.startsWith('expert.');
-    const operation = isExpertTool ? '问策' : describeOperation(request.tool, request.params || {});
-    const requestedTabId = Number(request.params?.tabId);
-    const tabId = isExpertTool
-      ? (Number.isInteger(requestedTabId) ? requestedTabId : undefined)
-      : await getAuthorizedTabId();
-    if (!isExpertTool) await ensureVisibleControl(tabId, operation);
+    const operation = describeOperation(request.tool, request.params || {});
+    const tabId = await getAuthorizedTabId();
+    await ensureVisibleControl(tabId, operation);
     const result = await withTimeout(
       executeWebBridgeTool(request.tool, { ...(request.params || {}), tabId }),
-      isExpertTool ? WEBBRIDGE_EXPERT_TIMEOUT_MS : WEBBRIDGE_REQUEST_TIMEOUT_MS,
-      isExpertTool ? 'CHATGPT_RESPONSE_TIMEOUT' : 'ACTION_TIMEOUT',
+      WEBBRIDGE_REQUEST_TIMEOUT_MS,
+      'ACTION_TIMEOUT',
     );
-    if (!isExpertTool) await finishVisibleControl(tabId, operation, true);
+    await finishVisibleControl(tabId, operation, true);
     sendWebBridgeResponse(socket, request.id, { ok: true, result });
   } catch (error) {
-    const isExpertTool = typeof request.tool === 'string' && request.tool.startsWith('expert.');
-    const operation = isExpertTool ? '问策' : describeOperation(request.tool, request.params || {});
-    if (!isExpertTool && Number.isInteger(webBridge.activeTabId)) await finishVisibleControl(webBridge.activeTabId, operation, false, error.message || '浏览器操作失败');
+    const operation = describeOperation(request.tool, request.params || {});
+    if (Number.isInteger(webBridge.activeTabId)) await finishVisibleControl(webBridge.activeTabId, operation, false, error.message || '浏览器操作失败');
     const normalized = error?.bridgeError || bridgeError(error?.code || 'ACTION_FAILED', error.message || '浏览器操作失败', null, false);
     sendWebBridgeResponse(socket, request.id, normalized);
   }
@@ -888,7 +877,6 @@ async function getAuthorizedTabId() {
 async function ensurePageBridge(tabId) {
   try {
     await chrome.tabs.sendMessage(tabId, { type: 'WEBBRIDGE_PING' });
-    await ensureChatGPTLibrary(tabId);
     return;
   } catch (_) {
     // Navigation and reload destroy the content script. Reinstall it before retrying.
@@ -903,11 +891,6 @@ async function ensurePageBridge(tabId) {
       target: { tabId },
       files: [`${extensionAssetPrefix}lib/extractor.js`],
     });
-    await ensureChatGPTLibrary(tabId);
-    await chrome.scripting.executeScript({
-      target: { tabId },
-      files: [`${extensionAssetPrefix}lib/chatgpt-adapter.js`],
-    });
     await chrome.scripting.executeScript({
       target: { tabId },
       files: [`${extensionAssetPrefix}content/content.js`],
@@ -915,26 +898,6 @@ async function ensurePageBridge(tabId) {
   } catch (error) {
     throw Object.assign(new Error(`无法注入页面桥接：${error.message || '当前页面不允许操作'}`), {
       bridgeError: bridgeError('PAGE_BRIDGE_UNAVAILABLE', `无法注入页面桥接：${error.message || '当前页面不允许操作'}`, 'open_extension', true),
-    });
-  }
-}
-
-async function ensureChatGPTLibrary(tabId) {
-  const tab = await chrome.tabs.get(tabId);
-  if (!/^https:\/\/(chatgpt\.com|chat\.openai\.com)\//i.test(tab.url || '')) return;
-  const [{ result: loaded }] = await chrome.scripting.executeScript({
-    target: { tabId },
-    func: () => Boolean(globalThis.chatgpt),
-  });
-  if (loaded) return;
-  try {
-    await chrome.scripting.executeScript({
-      target: { tabId },
-      files: [`${extensionAssetPrefix}lib/chatgpt.min.js`],
-    });
-  } catch (cause) {
-    throw Object.assign(new Error(`ChatGPT.js 注入失败：${cause?.message || '未知错误'}`), {
-      bridgeError: bridgeError('CHATGPT_LIBRARY_UNAVAILABLE', `ChatGPT.js 注入失败：${cause?.message || '未知错误'}`, 'retry', true),
     });
   }
 }
@@ -962,508 +925,7 @@ async function sendPageMessage(tabId, message) {
   }
 }
 
-function chatGPTCdpError(code, message, diagnostics, retryable = true) {
-  const detail = diagnostics ? ` [${diagnostics}]` : '';
-  const fullMessage = `${message}${detail}`;
-  return Object.assign(new Error(fullMessage), {
-    code,
-    diagnostics,
-    bridgeError: bridgeError(code, fullMessage, 'retry', retryable),
-  });
-}
-
-function normalizeCdpText(value) {
-  return String(value || '').replace(/\u00a0/g, ' ').replace(/\u200b/g, '').replace(/\r\n/g, '\n').trim();
-}
-
-function chatGPTCdpTextMatches(actual, expected) {
-  const normalizedActual = normalizeCdpText(actual);
-  const normalizedExpected = normalizeCdpText(expected);
-  if (normalizedActual === normalizedExpected) return true;
-  return normalizedActual.replace(/\s+/g, ' ') === normalizedExpected.replace(/\s+/g, ' ');
-}
-
-function describeChatGPTCdpState(state, expectedMessage, beforeState) {
-  if (!state) return 'state=unavailable';
-  return [
-    `visibility=${state.visibility || 'unknown'}`,
-    `documentHasFocus=${Boolean(state.documentHasFocus)}`,
-    `composerType=${state.composerType || 'unknown'}`,
-    `composerId=${state.composerId || 'none'}`,
-    `composerRole=${state.composerRole || 'none'}`,
-    `composerConnected=${Boolean(state.composerConnected)}`,
-    `composerTextMatches=${chatGPTCdpTextMatches(state.composerText, expectedMessage)}`,
-    `composerTextLength=${normalizeCdpText(state.composerText).length}`,
-    `expectedTextLength=${normalizeCdpText(expectedMessage).length}`,
-    `composerEmpty=${!normalizeCdpText(state.composerText)}`,
-    `formExists=${Boolean(state.formExists)}`,
-    `formButtons=${state.formButtonCount ?? 'unknown'}`,
-    `sendButton=${Boolean(state.sendButtonExists)}`,
-    `sendButtonTestId=${state.sendButtonTestId || 'none'}`,
-    `sendButtonType=${state.sendButtonType || 'none'}`,
-    `sendButtonDisabled=${Boolean(state.sendButtonDisabled)}`,
-    `sendButtonAriaDisabled=${state.sendButtonAriaDisabled || 'unknown'}`,
-    `userMessages=${beforeState?.userCount ?? 'unknown'}->${state.userCount ?? 'unknown'}`,
-    `assistantMessages=${beforeState?.assistantCount ?? 'unknown'}->${state.assistantCount ?? 'unknown'}`,
-    `conversation=${beforeState?.conversationId || 'none'}->${state.conversationId || 'none'}`,
-    `generating=${Boolean(state.generating)}`,
-  ].join(',');
-}
-
-async function sendChatGPTCdpCommand(tabId, method, params = {}) {
-  let timer;
-  const timeout = new Promise((_, reject) => {
-    timer = setTimeout(() => {
-      reject(chatGPTCdpError(
-        'CHATGPT_CDP_COMMAND_TIMEOUT',
-        'ChatGPT CDP 命令超时',
-        `method=${method},tabId=${tabId}`,
-      ));
-    }, CHATGPT_CDP_COMMAND_TIMEOUT_MS);
-  });
-  try {
-    return await Promise.race([
-      chrome.debugger.sendCommand({ tabId }, method, params),
-      timeout,
-    ]);
-  } finally {
-    clearTimeout(timer);
-  }
-}
-
-async function readChatGPTCdpState(tabId) {
-  const response = await sendChatGPTCdpCommand(tabId, 'Runtime.evaluate', {
-    expression: `(() => {
-      const isVisible = (element) => {
-        if (!(element instanceof Element) || !element.isConnected) return false;
-        const style = getComputedStyle(element);
-        const rect = element.getBoundingClientRect();
-        return style.display !== 'none'
-          && style.visibility !== 'hidden'
-          && style.pointerEvents !== 'none'
-          && rect.width > 0
-          && rect.height > 0;
-      };
-      const textOf = (element) => {
-        if (!element) return '';
-        if (element instanceof HTMLTextAreaElement || element instanceof HTMLInputElement) return element.value || '';
-        return element.innerText || element.textContent || '';
-      };
-      const composer = document.querySelector('#prompt-textarea')
-        || document.querySelector('textarea[data-testid="prompt-textarea"]')
-        || document.querySelector('[contenteditable="true"][data-testid="prompt-textarea"]');
-      const form = composer?.closest?.('form');
-      const formButtons = form ? Array.from(form.querySelectorAll('button')) : [];
-      const sendButton = form?.querySelector?.('button[data-testid="send-button"]')
-        || formButtons.find((button) => {
-          const label = (button.getAttribute('aria-label') || '').toLowerCase();
-          return button.type === 'submit' && (label.includes('send') || label.includes('\u53d1\u9001'));
-        })
-        || null;
-      const sendRect = sendButton?.getBoundingClientRect?.();
-      const userMessages = Array.from(document.querySelectorAll('[data-message-author-role="user"]'));
-      const assistantMessages = Array.from(document.querySelectorAll('[data-message-author-role="assistant"]'));
-      const stopButton = document.querySelector('button[data-testid="stop-button"]');
-      const match = location.pathname.match(/^\\/c\\/([^/?#]+)/);
-      return {
-        url: location.href,
-        conversationId: match ? decodeURIComponent(match[1]) : '',
-        visibility: document.visibilityState,
-        documentHasFocus: document.hasFocus(),
-        composerType: composer instanceof HTMLTextAreaElement
-          ? 'textarea'
-          : composer instanceof HTMLInputElement
-            ? 'input'
-            : composer?.isContentEditable
-              ? 'contenteditable'
-              : composer?.tagName?.toLowerCase() || 'unknown',
-        composerId: composer?.id || '',
-        composerRole: composer?.getAttribute?.('role') || '',
-        composerConnected: Boolean(composer?.isConnected),
-        composerText: textOf(composer),
-        formExists: Boolean(form?.isConnected),
-        formButtonCount: formButtons.length,
-        sendButtonExists: Boolean(sendButton?.isConnected),
-        sendButtonTestId: sendButton?.getAttribute?.('data-testid') || '',
-        sendButtonType: sendButton?.getAttribute?.('type') || '',
-        sendButtonDisabled: Boolean(sendButton?.disabled || sendButton?.hasAttribute?.('disabled')),
-        sendButtonAriaDisabled: sendButton?.getAttribute?.('aria-disabled') || '',
-        sendButtonVisible: isVisible(sendButton),
-        sendButtonCenter: sendRect && sendRect.width > 0 && sendRect.height > 0
-          ? { x: sendRect.left + sendRect.width / 2, y: sendRect.top + sendRect.height / 2 }
-          : null,
-        generating: isVisible(stopButton),
-        userCount: userMessages.length,
-        latestUserText: textOf(userMessages[userMessages.length - 1]),
-        assistantCount: assistantMessages.length,
-        latestAssistantText: textOf(assistantMessages[assistantMessages.length - 1]),
-      };
-    })()`,
-    returnByValue: true,
-    awaitPromise: false,
-  });
-  if (response?.exceptionDetails) {
-    throw new Error(response.exceptionDetails.text || 'ChatGPT 页面状态读取失败');
-  }
-  return response?.result?.value || null;
-}
-
-async function waitForChatGPTCdpState(tabId, predicate, timeoutMs) {
-  const deadline = Date.now() + timeoutMs;
-  let lastState = null;
-  let lastError = null;
-  while (Date.now() < deadline) {
-    try {
-      lastState = await readChatGPTCdpState(tabId);
-      lastError = null;
-      if (lastState && predicate(lastState)) return { matched: true, state: lastState, error: null };
-    } catch (error) {
-      lastError = error;
-    }
-    await new Promise((resolve) => setTimeout(resolve, CHATGPT_CDP_POLL_INTERVAL_MS));
-  }
-  return { matched: false, state: lastState, error: lastError };
-}
-
-async function focusAndSelectChatGPTComposer(tabId) {
-  const deadline = Date.now() + CHATGPT_CDP_FOCUS_TIMEOUT_MS;
-  let result = null;
-  while (Date.now() < deadline) {
-    const response = await sendChatGPTCdpCommand(tabId, 'Runtime.evaluate', {
-      expression: `(() => {
-        const composer = document.querySelector('#prompt-textarea')
-          || document.querySelector('textarea[data-testid="prompt-textarea"]')
-          || document.querySelector('[contenteditable="true"][data-testid="prompt-textarea"]');
-        if (!composer?.isConnected) return { ok: false, reason: 'composer_missing' };
-        composer.focus({ preventScroll: true });
-        let selectionInside = false;
-        if (composer instanceof HTMLTextAreaElement || composer instanceof HTMLInputElement) {
-          composer.select();
-        } else {
-          const selection = getSelection();
-          const range = document.createRange();
-          range.selectNodeContents(composer);
-          selection?.removeAllRanges();
-          selection?.addRange(range);
-          selectionInside = Boolean(selection?.anchorNode && composer.contains(selection.anchorNode));
-        }
-        const activeElement = document.activeElement;
-        const activeElementMatches = activeElement === composer || Boolean(activeElement && composer.contains(activeElement));
-        return {
-          ok: activeElementMatches || selectionInside,
-          activeElementMatches,
-          selectionInside,
-          activeElementTag: activeElement?.tagName?.toLowerCase() || 'none',
-          activeElementId: activeElement?.id || '',
-        };
-      })()`,
-      returnByValue: true,
-    });
-    result = response?.result?.value;
-    if (result?.ok) return;
-    await new Promise((resolve) => setTimeout(resolve, CHATGPT_CDP_FOCUS_RETRY_MS));
-  }
-  throw chatGPTCdpError(
-    'INPUT_NOT_ACCEPTED',
-    'CDP 未能聚焦 ChatGPT 输入框',
-    [
-      `reason=${result?.reason || 'focus_failed'}`,
-      `activeElement=${result?.activeElementTag || 'unknown'}#${result?.activeElementId || ''}`,
-      `selectionInside=${Boolean(result?.selectionInside)}`,
-    ].join(','),
-  );
-}
-
-async function clickChatGPTSendButtonViaCdp(tabId, center) {
-  if (!center || !Number.isFinite(center.x) || !Number.isFinite(center.y)) {
-    throw chatGPTCdpError('SEND_BUTTON_NOT_READY', 'ChatGPT 发送按钮位置不可用', 'sendButtonCenter=false');
-  }
-  try {
-    await sendChatGPTCdpCommand(tabId, 'Input.dispatchMouseEvent', {
-      type: 'mousePressed',
-      x: center.x,
-      y: center.y,
-      button: 'left',
-      buttons: 1,
-      clickCount: 1,
-    });
-    await sendChatGPTCdpCommand(tabId, 'Input.dispatchMouseEvent', {
-      type: 'mouseReleased',
-      x: center.x,
-      y: center.y,
-      button: 'left',
-      buttons: 0,
-      clickCount: 1,
-    });
-  } catch (error) {
-    throw chatGPTCdpError(
-      'SEND_TRIGGER_FAILED',
-      'ChatGPT CDP 点击发送失败',
-      `cause=${error?.message || 'unknown'}`,
-    );
-  }
-}
-
-async function pressChatGPTEnterViaCdp(tabId) {
-  const key = {
-    key: 'Enter',
-    code: 'Enter',
-    windowsVirtualKeyCode: 13,
-    nativeVirtualKeyCode: 13,
-  };
-  await sendChatGPTCdpCommand(tabId, 'Input.dispatchKeyEvent', { type: 'rawKeyDown', ...key });
-  await sendChatGPTCdpCommand(tabId, 'Input.dispatchKeyEvent', { type: 'keyUp', ...key });
-}
-
-async function insertChatGPTComposerTextViaCdp(tabId, message) {
-  const lines = String(message).replace(/\r\n?/g, '\n').split('\n');
-  const lineBreakKey = {
-    key: 'Enter',
-    code: 'Enter',
-    windowsVirtualKeyCode: 13,
-    nativeVirtualKeyCode: 13,
-    modifiers: 8,
-  };
-  for (let index = 0; index < lines.length; index += 1) {
-    if (lines[index]) {
-      await sendChatGPTCdpCommand(tabId, 'Input.insertText', { text: lines[index] });
-    }
-    if (index < lines.length - 1) {
-      await sendChatGPTCdpCommand(tabId, 'Input.dispatchKeyEvent', { type: 'rawKeyDown', ...lineBreakKey });
-      await sendChatGPTCdpCommand(tabId, 'Input.dispatchKeyEvent', { type: 'keyUp', ...lineBreakKey });
-    }
-  }
-  return { lineCount: lines.length };
-}
-
-function isChatGPTSendAcknowledged(state, beforeState, expectedMessage) {
-  const userMessageAdded = state.userCount > beforeState.userCount
-    && chatGPTCdpTextMatches(state.latestUserText, expectedMessage);
-  const composerCleared = !normalizeCdpText(state.composerText);
-  const sendProgressed = state.userCount > beforeState.userCount
-    || state.conversationId !== beforeState.conversationId
-    || state.generating;
-  return userMessageAdded || (composerCleared && sendProgressed);
-}
-
-async function waitForChatGPTReplyViaCdp(tabId, beforeState) {
-  const deadline = Date.now() + CHATGPT_CDP_RESPONSE_TIMEOUT_MS;
-  let previousText = '';
-  let stableSince = 0;
-  let lastState = null;
-  let lastError = null;
-  while (Date.now() < deadline) {
-    try {
-      lastState = await readChatGPTCdpState(tabId);
-      lastError = null;
-      const latestText = normalizeCdpText(lastState.latestAssistantText);
-      const hasNewAssistant = lastState.assistantCount > beforeState.assistantCount
-        || (latestText && latestText !== normalizeCdpText(beforeState.latestAssistantText));
-      if (hasNewAssistant && latestText) {
-        if (latestText !== previousText) {
-          previousText = latestText;
-          stableSince = Date.now();
-        } else if (!lastState.generating && Date.now() - stableSince >= 1000) {
-          return { reply: latestText, state: lastState };
-        }
-      }
-    } catch (error) {
-      lastError = error;
-    }
-    await new Promise((resolve) => setTimeout(resolve, CHATGPT_CDP_POLL_INTERVAL_MS));
-  }
-  const diagnostics = `${describeChatGPTCdpState(lastState, '', beforeState)},lastCdpError=${lastError?.message || 'none'}`;
-  throw chatGPTCdpError('RESPONSE_TIMEOUT', '等待 ChatGPT 回复完成超时', diagnostics);
-}
-
-async function runChatGPTCdpOperation(tabId, operation) {
-  if (expertCdpTabs.has(tabId)) {
-    throw chatGPTCdpError('CHATGPT_CDP_BUSY', 'ChatGPT 专家正在处理上一条咨询', `tabId=${tabId}`);
-  }
-  expertCdpTabs.add(tabId);
-  let attached = false;
-  let focusEmulationEnabled = false;
-  try {
-    await chrome.debugger.attach({ tabId }, CHATGPT_CDP_PROTOCOL_VERSION);
-    attached = true;
-    console.info('[WebBridge][expert][cdp]', { phase: 'attached', tabId, activate: false, focus: false });
-    await sendChatGPTCdpCommand(tabId, 'Page.enable');
-    await sendChatGPTCdpCommand(tabId, 'Page.setWebLifecycleState', { state: 'active' });
-    await sendChatGPTCdpCommand(tabId, 'Emulation.setFocusEmulationEnabled', { enabled: true });
-    focusEmulationEnabled = true;
-    await sendChatGPTCdpCommand(tabId, 'Runtime.enable');
-    console.info('[WebBridge][expert][cdp]', {
-      phase: 'target_ready',
-      tabId,
-      lifecycleState: 'active',
-      focusEmulation: true,
-      activate: false,
-      focus: false,
-    });
-    return await operation();
-  } catch (error) {
-    if (error?.bridgeError) throw error;
-    const code = attached ? 'CHATGPT_CDP_FAILED' : 'CHATGPT_CDP_ATTACH_FAILED';
-    throw chatGPTCdpError(code, attached ? 'ChatGPT CDP 操作失败' : '无法连接 ChatGPT 调试目标', `cause=${error?.message || 'unknown'}`);
-  } finally {
-    if (attached) {
-      if (focusEmulationEnabled) {
-        try {
-          await sendChatGPTCdpCommand(tabId, 'Emulation.setFocusEmulationEnabled', { enabled: false });
-        } catch (error) {
-          console.warn('[WebBridge][expert][cdp]', {
-            phase: 'focus_emulation_reset_failed',
-            tabId,
-            cause: error?.message || 'unknown',
-          });
-        }
-      }
-      try {
-        await chrome.debugger.detach({ tabId });
-        console.info('[WebBridge][expert][cdp]', { phase: 'detached', tabId, activate: false, focus: false });
-      } catch (error) {
-        console.warn('[WebBridge][expert][cdp]', { phase: 'detach_failed', tabId, cause: error?.message || 'unknown' });
-      }
-    }
-    expertCdpTabs.delete(tabId);
-  }
-}
-
-async function sendChatGPTMessageViaCdp(tabId, params) {
-  const message = typeof params.message === 'string' ? params.message : '';
-  if (!message.trim()) throw chatGPTCdpError('CHATGPT_MESSAGE_EMPTY', '咨询内容不能为空', null, false);
-
-  return runChatGPTCdpOperation(tabId, async () => {
-    const initial = await waitForChatGPTCdpState(
-      tabId,
-      (state) => state.composerConnected && state.formExists,
-      CHATGPT_CDP_SEND_CONFIRM_TIMEOUT_MS,
-    );
-    const beforeState = initial.state;
-    if (!initial.matched) {
-      const diagnostics = `${describeChatGPTCdpState(beforeState, message, beforeState)},lastCdpError=${initial.error?.message || 'none'}`;
-      throw chatGPTCdpError('INPUT_NOT_ACCEPTED', 'ChatGPT 输入框不可用', diagnostics);
-    }
-    const sessionRef = params.sessionRef;
-    const isNewConversation = !sessionRef || sessionRef.kind === 'provider_state';
-    if (isNewConversation && beforeState.conversationId) {
-      throw chatGPTCdpError('CHATGPT_THREAD_UNAVAILABLE', '新专家连接未处于空白 ChatGPT 对话', describeChatGPTCdpState(beforeState, message, beforeState), false);
-    }
-    if (!isNewConversation && (
-      !beforeState.conversationId
-      || sessionRef.kind !== 'conversation_id'
-      || sessionRef.value !== beforeState.conversationId
-    )) {
-      throw chatGPTCdpError('CHATGPT_THREAD_UNAVAILABLE', '当前标签页不是已绑定的 ChatGPT 对话线程', describeChatGPTCdpState(beforeState, message, beforeState), false);
-    }
-
-    await focusAndSelectChatGPTComposer(tabId);
-    const inserted = await insertChatGPTComposerTextViaCdp(tabId, message);
-    const inputSettleMs = message.length >= CHATGPT_CDP_LONG_INPUT_THRESHOLD
-      ? CHATGPT_CDP_LONG_INPUT_SETTLE_MS
-      : 0;
-    if (inputSettleMs > 0) {
-      await new Promise((resolve) => setTimeout(resolve, inputSettleMs));
-    }
-    console.info('[WebBridge][expert][cdp]', {
-      phase: 'input_dispatched',
-      tabId,
-      messageLength: message.length,
-      lineCount: inserted.lineCount,
-      inputSettleMs,
-      activate: false,
-      focus: false,
-    });
-    const ready = await waitForChatGPTCdpState(
-      tabId,
-      (state) => chatGPTCdpTextMatches(state.composerText, message)
-        && state.sendButtonExists
-        && state.sendButtonVisible
-        && !state.sendButtonDisabled
-        && state.sendButtonAriaDisabled !== 'true',
-      CHATGPT_CDP_SEND_CONFIRM_TIMEOUT_MS,
-    );
-    if (!ready.matched) {
-      const diagnostics = `${describeChatGPTCdpState(ready.state, message, beforeState)},lastCdpError=${ready.error?.message || 'none'}`;
-      throw chatGPTCdpError(
-        ready.state?.sendButtonExists ? 'INPUT_NOT_ACCEPTED' : 'SEND_BUTTON_NOT_READY',
-        'ChatGPT 没有接受 CDP 输入或发送按钮未就绪',
-        diagnostics,
-      );
-    }
-    console.info('[WebBridge][expert][cdp]', {
-      phase: 'input_ready',
-      tabId,
-      visibility: ready.state.visibility,
-      documentHasFocus: ready.state.documentHasFocus,
-      composerType: ready.state.composerType,
-      activate: false,
-      focus: false,
-    });
-
-    await clickChatGPTSendButtonViaCdp(tabId, ready.state.sendButtonCenter);
-    let acknowledgement = await waitForChatGPTCdpState(
-      tabId,
-      (state) => isChatGPTSendAcknowledged(state, beforeState, message),
-      CHATGPT_CDP_SEND_CONFIRM_TIMEOUT_MS,
-    );
-    if (!acknowledgement.matched) {
-      const state = acknowledgement.state;
-      const noEvidenceOfSend = state
-        && state.userCount === beforeState.userCount
-        && state.conversationId === beforeState.conversationId
-        && chatGPTCdpTextMatches(state.composerText, message)
-        && !state.generating;
-      if (!noEvidenceOfSend) {
-        const diagnostics = `${describeChatGPTCdpState(state, message, beforeState)},lastCdpError=${acknowledgement.error?.message || 'none'}`;
-        throw chatGPTCdpError('SEND_NOT_CONFIRMED', 'ChatGPT 未确认本轮咨询已发送', diagnostics);
-      }
-      await focusAndSelectChatGPTComposer(tabId);
-      await pressChatGPTEnterViaCdp(tabId);
-      acknowledgement = await waitForChatGPTCdpState(
-        tabId,
-        (nextState) => isChatGPTSendAcknowledged(nextState, beforeState, message),
-        CHATGPT_CDP_SEND_CONFIRM_TIMEOUT_MS,
-      );
-      if (!acknowledgement.matched) {
-        const diagnostics = `${describeChatGPTCdpState(acknowledgement.state, message, beforeState)},lastCdpError=${acknowledgement.error?.message || 'none'}`;
-        throw chatGPTCdpError('SEND_NOT_CONFIRMED', 'ChatGPT 未确认 CDP 备用发送', diagnostics);
-      }
-    }
-    console.info('[WebBridge][expert][cdp]', {
-      phase: 'send_acknowledged',
-      tabId,
-      userMessagesBefore: beforeState.userCount,
-      userMessagesAfter: acknowledgement.state.userCount,
-      conversationBefore: beforeState.conversationId || null,
-      conversationAfter: acknowledgement.state.conversationId || null,
-      activate: false,
-      focus: false,
-    });
-
-    const completed = await waitForChatGPTReplyViaCdp(tabId, beforeState);
-    console.info('[WebBridge][expert][cdp]', {
-      phase: 'reply_complete',
-      tabId,
-      assistantMessagesBefore: beforeState.assistantCount,
-      assistantMessagesAfter: completed.state.assistantCount,
-      replyLength: completed.reply.length,
-      activate: false,
-      focus: false,
-    });
-    return {
-      reply: completed.reply,
-      sessionRef: completed.state.conversationId
-        ? { kind: 'conversation_id', value: completed.state.conversationId }
-        : sessionRef,
-    };
-  });
-}
-
 async function executeWebBridgeTool(tool, params) {
-  if (tool === 'expert.connect' || tool === 'expert.send_message') {
-    return executeExpertTool(tool, params);
-  }
   if (!['look', 'browse', 'act', 'transfer'].includes(tool)) {
     throw Object.assign(new Error(`不支持的工具：${tool}`), {
       bridgeError: bridgeError('UNSUPPORTED_TOOL', `不支持的工具：${tool}`, null, false),
@@ -1475,88 +937,6 @@ async function executeWebBridgeTool(tool, params) {
   if (tool === 'browse') return executeBrowse(tabId, params);
   if (tool === 'act') return executeAct(tabId, params);
   return executeTransfer(tabId, params);
-}
-
-async function executeExpertTool(tool, params) {
-  if (params.provider !== 'chatgpt') {
-    throw Object.assign(new Error(`当前仅支持 ChatGPT 专家：${params.provider || 'unknown'}`), {
-      bridgeError: bridgeError('EXPERT_PROVIDER_UNSUPPORTED', '当前仅支持 ChatGPT 专家', null, false),
-    });
-  }
-  const tabId = await resolveExpertTabId(tool, params.tabId);
-  const readActiveTabId = async () => {
-    const [activeTab] = await chrome.tabs.query({ active: true, lastFocusedWindow: true });
-    return Number.isInteger(activeTab?.id) ? activeTab.id : null;
-  };
-  console.info('[WebBridge][expert]', {
-    phase: 'before',
-    function: 'executeExpertTool',
-    tool,
-    activeTabId: await readActiveTabId(),
-    targetChatGPTTabId: tabId,
-    activate: false,
-    focus: false,
-  });
-  let response;
-  try {
-    response = tool === 'expert.send_message'
-      ? await sendChatGPTMessageViaCdp(tabId, params)
-      : await sendPageMessage(tabId, {
-        type: 'WEBBRIDGE_EXPERT',
-        provider: params.provider,
-        command: tool.slice('expert.'.length),
-        sessionRef: params.sessionRef,
-        message: params.message,
-      });
-  } finally {
-    console.info('[WebBridge][expert]', {
-      phase: 'after',
-      function: 'executeExpertTool',
-      tool,
-      activeTabId: await readActiveTabId(),
-      targetChatGPTTabId: tabId,
-      activate: false,
-      focus: false,
-    });
-  }
-  const result = response?.result || response;
-  return tool === 'expert.connect' && result && typeof result === 'object'
-    ? { ...result, tabId }
-    : result;
-}
-
-async function resolveExpertTabId(tool, requestedTabId) {
-  if (Number.isInteger(requestedTabId) && requestedTabId > 0) {
-    try {
-      const tab = await chrome.tabs.get(requestedTabId);
-      if (tab?.id && /^https:\/\/(chatgpt\.com|chat\.openai\.com)\//i.test(tab.url || '')) return tab.id;
-    } catch (_) {
-      // A closed or restored tab gets a new Chrome tab id.
-    }
-  }
-  if (tool !== 'expert.connect') {
-    throw Object.assign(new Error('已绑定的 ChatGPT 标签页已失效，请重新绑定'), {
-      bridgeError: bridgeError('EXPERT_TAB_EXPIRED', '已绑定的 ChatGPT 标签页已失效，请重新绑定', 'retry', true),
-    });
-  }
-
-  const [activeTab] = await chrome.tabs.query({ active: true, lastFocusedWindow: true });
-  console.info('[WebBridge][expert]', {
-    phase: 'create',
-    function: 'resolveExpertTabId',
-    tool,
-    activeTabId: Number.isInteger(activeTab?.id) ? activeTab.id : null,
-    targetChatGPTTabId: null,
-    activate: false,
-    focus: false,
-  });
-  const tab = await chrome.tabs.create({ url: 'https://chatgpt.com/', active: false });
-  if (!Number.isInteger(tab.id)) {
-    throw Object.assign(new Error('无法打开 ChatGPT 标签页'), {
-      bridgeError: bridgeError('CHATGPT_TAB_UNAVAILABLE', '无法打开 ChatGPT 标签页', 'retry', true),
-    });
-  }
-  return tab.id;
 }
 
 async function executeLook(tabId, params) {

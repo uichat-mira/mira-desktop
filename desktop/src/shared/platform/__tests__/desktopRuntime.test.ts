@@ -27,8 +27,8 @@ describe("desktopRuntime", () => {
   function resetWindow() {
     setWindow(window);
     delete (window as unknown as Record<string, unknown>).desktopRuntime;
-    delete (window as unknown as Record<string, unknown>).desktopApi;
-    delete (window as unknown as Record<string, unknown>).electronAPI;
+    delete (window as unknown as Record<string, unknown>).desktopShell;
+    delete (window as unknown as Record<string, unknown>).chujieNative;
   }
 
   beforeEach(() => {
@@ -82,26 +82,6 @@ describe("desktopRuntime", () => {
     const runtime = getDesktopRuntime();
 
     expect(runtime).toEqual(injected);
-  });
-
-  it("兼容旧版 electron desktopApi", () => {
-    setWindow({
-      ...window,
-      desktopApi: {
-        platform: "darwin",
-        isPackaged: false,
-        backendUrl: "http://localhost:4000",
-      },
-    } as unknown as typeof globalThis.window);
-
-    const runtime = getDesktopRuntime();
-
-    expect(runtime).toEqual({
-      hostKind: "electron",
-      platform: "darwin",
-      isPackaged: false,
-      backendUrl: "http://localhost:4000",
-    });
   });
 
   it("isDesktopShell 正确判断", () => {
@@ -217,8 +197,8 @@ describe("desktopRuntime", () => {
     );
   });
 
-  it("openExternalUrl electron 环境使用 invoke", async () => {
-    const invoke = vi.fn();
+  it("openExternalUrl electron 环境使用 desktopShell bridge", async () => {
+    const openExternal = vi.fn();
     setWindow({
       ...window,
       desktopRuntime: {
@@ -227,15 +207,12 @@ describe("desktopRuntime", () => {
         isPackaged: true,
         backendUrl: "",
       },
-      electronAPI: { invoke },
+      desktopShell: { openExternal },
     } as unknown as typeof globalThis.window);
 
     await openExternalUrl("https://example.com");
 
-    expect(invoke).toHaveBeenCalledWith(
-      "desktop:open-external",
-      "https://example.com",
-    );
+    expect(openExternal).toHaveBeenCalledWith("https://example.com");
   });
 
   it("Electron 桌面环境缺少 IPC 时不静默退回浏览器打开链接", async () => {
@@ -250,7 +227,7 @@ describe("desktopRuntime", () => {
       open: vi.fn(),
     } as unknown as typeof globalThis.window);
 
-    await expect(openExternalUrl("https://example.com")).rejects.toThrow("Electron IPC 不可用");
+    await expect(openExternalUrl("https://example.com")).rejects.toThrow("Electron native bridge 不可用");
     expect(window.open).not.toHaveBeenCalled();
   });
 
@@ -267,16 +244,20 @@ describe("desktopRuntime", () => {
       open,
     } as unknown as typeof globalThis.window);
 
-    await expect(downloadBrowserExtension()).rejects.toThrow("Electron IPC 不可用");
-    await expect(installNativeMessagingHost()).rejects.toThrow("Electron IPC 不可用");
-    await expect(getNativeMessagingHostStatus()).rejects.toThrow("Electron IPC 不可用");
-    await expect(uninstallNativeMessagingHost()).rejects.toThrow("Electron IPC 不可用");
+    await expect(downloadBrowserExtension()).rejects.toThrow("Electron native bridge 不可用");
+    await expect(installNativeMessagingHost()).rejects.toThrow("Electron native bridge 不可用");
+    await expect(getNativeMessagingHostStatus()).rejects.toThrow("Electron native bridge 不可用");
+    await expect(uninstallNativeMessagingHost()).rejects.toThrow("Electron native bridge 不可用");
     expect(open).not.toHaveBeenCalled();
   });
 
-  it("getNativeMessagingHostStatus electron 环境使用原生状态查询", async () => {
-    const nativeStatus = { status: "installed", installed: true };
-    const invoke = vi.fn().mockResolvedValue(nativeStatus);
+  it("Electron 环境通过 chujieNative bridge 调用触界原生能力", async () => {
+    const nativeStatus = { status: "installed" as const, installed: true };
+    const downloadBrowserExtensionBridge = vi.fn().mockResolvedValue("/tmp/chujie.crx");
+    const installNativeMessagingHostBridge = vi.fn().mockResolvedValue({ ok: true });
+    const getNativeMessagingHostStatusBridge = vi.fn().mockResolvedValue(nativeStatus);
+    const uninstallNativeMessagingHostBridge = vi.fn().mockResolvedValue({ ok: true });
+
     setWindow({
       ...window,
       desktopRuntime: {
@@ -285,11 +266,23 @@ describe("desktopRuntime", () => {
         isPackaged: true,
         backendUrl: "",
       },
-      electronAPI: { invoke },
+      chujieNative: {
+        downloadBrowserExtension: downloadBrowserExtensionBridge,
+        installNativeMessagingHost: installNativeMessagingHostBridge,
+        getNativeMessagingHostStatus: getNativeMessagingHostStatusBridge,
+        uninstallNativeMessagingHost: uninstallNativeMessagingHostBridge,
+      },
     } as unknown as typeof globalThis.window);
 
+    await expect(downloadBrowserExtension()).resolves.toBe("/tmp/chujie.crx");
+    await expect(installNativeMessagingHost()).resolves.toEqual({ ok: true });
     await expect(getNativeMessagingHostStatus()).resolves.toEqual(nativeStatus);
-    expect(invoke).toHaveBeenCalledWith("desktop:get-native-host-status");
+    await expect(uninstallNativeMessagingHost()).resolves.toEqual({ ok: true });
+
+    expect(downloadBrowserExtensionBridge).toHaveBeenCalledTimes(1);
+    expect(installNativeMessagingHostBridge).toHaveBeenCalledTimes(1);
+    expect(getNativeMessagingHostStatusBridge).toHaveBeenCalledTimes(1);
+    expect(uninstallNativeMessagingHostBridge).toHaveBeenCalledTimes(1);
   });
 
   it("getNativeMessagingHostStatus 浏览器环境返回不支持", async () => {
@@ -300,7 +293,7 @@ describe("desktopRuntime", () => {
   });
 
   it("openExternalUrl electron 环境将 mailto 交给系统邮件客户端", async () => {
-    const invoke = vi.fn();
+    const openExternal = vi.fn();
     setWindow({
       ...window,
       desktopRuntime: {
@@ -309,13 +302,12 @@ describe("desktopRuntime", () => {
         isPackaged: true,
         backendUrl: "",
       },
-      electronAPI: { invoke },
+      desktopShell: { openExternal },
     } as unknown as typeof globalThis.window);
 
     await openExternalUrl("mailto:dangjingtao@gmail.com?subject=UIChat%20Mira");
 
-    expect(invoke).toHaveBeenCalledWith(
-      "desktop:open-external",
+    expect(openExternal).toHaveBeenCalledWith(
       "mailto:dangjingtao@gmail.com?subject=UIChat%20Mira",
     );
   });

@@ -7,7 +7,7 @@ Validation is performed by code, not by asking a model to inspect the workbook a
 Request the deterministic WenShu Runtime to run the registered XLSX validation operation. Do not run a Python script from `terminal`.
 
 ```bash
-runtime=wenshu-office script=xlsx/xlsx_runtime.py operation=verify input=output.xlsx
+office_spreadsheet operation=verify inputPath=output.xlsx
 ```
 
 This route checks package/formula structure that can be determined without executing Excel formulas, including malformed/missing package parts, formula error cells, broken sheet references, and shared-formula integrity.
@@ -19,8 +19,8 @@ A non-zero exit code is a validation failure. Repair the workbook/protocol and r
 When actual formula execution is required and LibreOffice is available:
 
 ```bash
-runtime=wenshu-office script=xlsx/xlsx_tools.py operation=recalc input=output.xlsx
-runtime=wenshu-office script=xlsx/xlsx_runtime.py operation=verify input=recalculated.xlsx
+office_spreadsheet operation=recalc inputPath=output.xlsx outputPath=recalculated.xlsx
+office_spreadsheet operation=verify inputPath=recalculated.xlsx
 ```
 
 LibreOffice absence is not evidence that recalculation succeeded. Report Tier-2 as unavailable rather than silently falling back to "calculation mode auto" and calling it recalculated.

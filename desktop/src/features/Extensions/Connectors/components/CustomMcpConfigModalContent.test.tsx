@@ -26,6 +26,7 @@ describe("CustomMcpConfigModalContent", () => {
     render(<CustomMcpConfigModalContent onCancel={vi.fn()} onSubmit={vi.fn()} />);
     const editor = screen.getByRole("textbox", { name: "app.connectors.custom.jsonLabel" });
     fireEvent.change(editor, { target: { value: "{" } });
+    await user.click(screen.getByRole("checkbox"));
     await user.click(screen.getByRole("button", { name: "app.connectors.custom.confirm" }));
     expect(screen.getByRole("alert")).toHaveTextContent("app.connectors.custom.errors.invalidJson");
     expect(editor).toHaveValue("{");
@@ -34,7 +35,7 @@ describe("CustomMcpConfigModalContent", () => {
     expect(editor).toHaveValue("{");
   });
 
-  it("submits one draft per parsed service only after the current mode validates", async () => {
+  it("submits parsed services only after the current mode validates", async () => {
     const user = userEvent.setup();
     const onSubmit = vi.fn();
     render(<CustomMcpConfigModalContent onCancel={vi.fn()} onSubmit={onSubmit} />);
@@ -42,10 +43,11 @@ describe("CustomMcpConfigModalContent", () => {
     fireEvent.change(editor, { target: { value: '{"mcpServers":{"one":{"command":"node"},"two":{"command":"npx","args":["-y"]}}}' } });
     await user.click(screen.getByRole("button", { name: "app.connectors.custom.format" }));
     expect((editor as HTMLTextAreaElement).value).toContain("\n");
+    await user.click(screen.getByRole("checkbox"));
     await user.click(screen.getByRole("button", { name: "app.connectors.custom.confirm" }));
-    expect(onSubmit).toHaveBeenCalledWith("local", [
+    expect(onSubmit).toHaveBeenCalledWith([
       { name: "one", config: { command: "node" } },
       { name: "two", config: { command: "npx", args: ["-y"] } },
-    ]);
+    ], true);
   });
 });

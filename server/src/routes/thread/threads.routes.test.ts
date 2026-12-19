@@ -11,7 +11,7 @@ import { resetDatabaseClients } from "@/db/index.js";
 import { knowledgeBaseRepository, roleRepository, userRepository } from "@/db/repositories";
 import threadRoute from "@/routes/thread/index.js";
 import { getLoggerConfig } from "@/logger";
-import { llmService } from "@/services/llm.service.js";
+import { utilityModel } from "@/language-models/utility-model.js";
 import { sendRouteError } from "@/utils/route-errors.js";
 import { threadService } from "@/services/thread.service.js";
 import { managedMediaCleanupService } from "@/services/managed-media-cleanup.service.js";
@@ -68,8 +68,8 @@ test("PATCH /threads/:id returns 200 when unbinding knowledgeBaseId to null", as
   });
   const thread = threadService.createThread({
     userId: user.id,
-    knowledgeBaseId: knowledgeBase.id,
   });
+  (await import("@/db")).getSqlite().prepare("UPDATE threads SET knowledge_base_id=? WHERE id=?").run(knowledgeBase.id,thread.id);
 
   const response = await app.inject({
     method: "PATCH",
@@ -100,7 +100,7 @@ test("PATCH /threads/:id returns 200 when unbinding knowledgeBaseId to null", as
   await app.close();
 });
 
-test("thread media switches persist through create and patch", async () => {
+test("thread create and patch preserve image authorization without exposing the retired speech switch", async () => {
   const app = Fastify({ logger: getLoggerConfig(), serializerOpts: { encoding: "utf8" } });
   app.setErrorHandler(sendRouteError);
   await app.register(threadRoute);
@@ -118,9 +118,16 @@ test("thread media switches persist through create and patch", async () => {
     payload: { ttsEnabled: true, imageEnabled: true },
   });
   assert.equal(created.statusCode, 200, created.body);
-  const createdThread = created.json().data as { id: string; ttsEnabled: boolean; imageEnabled: boolean };
-  assert.equal(createdThread.ttsEnabled, true);
+  const createdThread = created.json().data as { id: string; imageEnabled: boolean };
+  assert.ok(!("ttsEnabled" in createdThread));
   assert.equal(createdThread.imageEnabled, true);
+  const legacyAttach = await app.inject({
+    method: "POST",
+    url: "/threads/" + createdThread.id + "/media",
+    headers: { authorization: "Bearer " + token },
+    payload: { messageId: "m", taskId: "old", mediaType: "image", absolutePath: "/old.png", mimeType: "image/png" },
+  });
+  assert.equal(legacyAttach.statusCode, 400);
 
   const updated = await app.inject({
     method: "PATCH",
@@ -129,7 +136,7 @@ test("thread media switches persist through create and patch", async () => {
     payload: { ttsEnabled: false, imageEnabled: false },
   });
   assert.equal(updated.statusCode, 200, updated.body);
-  assert.equal(updated.json().data.ttsEnabled, false);
+  assert.ok(!("ttsEnabled" in updated.json().data));
   assert.equal(updated.json().data.imageEnabled, false);
   await app.close();
 });
@@ -433,7 +440,7 @@ test("POST /threads/:id/messages accepts pure image message parts with empty con
 
 test("POST /threads/:id/context-summary generates and persists thread context summary", async () => {
   const generateSpy = vi
-    .spyOn(llmService, "generateText")
+    .spyOn(utilityModel, "generateText")
     .mockResolvedValue("用户偏好简洁回答；当前正在继续后端改造。");
   const app = Fastify({
     logger: getLoggerConfig(),
@@ -491,4 +498,22 @@ test("POST /threads/:id/context-summary generates and persists thread context su
   assert.equal(generateSpy.mock.calls.length, 1);
 
   await app.close();
+});
+
+test("G09-D upgrades an existing thread table and retains unrelated data",async()=>{
+  const {getSqlite}=await import("@/db");
+  const db=getSqlite();
+  const user=userRepository.create({username:"strength-migration-"+crypto.randomUUID(),passwordHash:"hash",role:"user",isActive:true});
+  const thread=threadService.createThread({userId:user.id,title:"Legacy thread"});
+  db.exec("ALTER TABLE threads DROP COLUMN agent_execution_strength");
+  db.exec("ALTER TABLE threads DROP COLUMN tool_approval_threshold");
+  initializeThreadDatabase();
+  const migrated=threadService.getThreadById(thread.id,user.id);
+  assert.equal(migrated?.title,"Legacy thread");assert.equal(migrated?.agentExecutionStrength,null);
+  assert.equal(migrated?.toolApprovalThreshold,null);
+  threadService.updateThread(thread.id,user.id,{agentExecutionStrength:"high",toolApprovalThreshold:"medium"});
+  initializeThreadDatabase();
+  assert.equal(threadService.getThreadById(thread.id,user.id)?.agentExecutionStrength,"high");
+  assert.equal(threadService.getThreadById(thread.id,user.id)?.toolApprovalThreshold,"medium");
+  assert.throws(()=>db.prepare("UPDATE threads SET agent_execution_strength=? WHERE id=?").run("invalid",thread.id),/CHECK/);
 });

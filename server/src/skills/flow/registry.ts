@@ -1,23 +1,12 @@
-import { fertilityAssessmentRuntime } from "../fertility-assessment/runtime.js";
-import {
-  FERTILITY_REPORT_INTERNAL_HANDOFF_ID,
-  fertilityAssessmentReportRuntime,
-} from "../fertility-assessment/runtime/report-handoff.js";
 import type {
   SkillConversationFlowRuntime,
   SkillDirectiveHandoffRuntime,
 } from "./types.js";
 
-const conversationFlowRuntimes = new Map<string, SkillConversationFlowRuntime>([
-  [fertilityAssessmentRuntime.skillId, fertilityAssessmentRuntime],
-]);
-
-const directiveHandoffRuntimes = new Map<string, SkillDirectiveHandoffRuntime>([
-  // Compatibility lookup for the report stage emitted by the existing flow.
-  // The resolved runtime is owned by the single public fertility-assessment
-  // Skill and must never be registered as a second conversation flow.
-  [FERTILITY_REPORT_INTERNAL_HANDOFF_ID, fertilityAssessmentReportRuntime],
-]);
+// AGT-091.2-A: no active stateful business Skill is registered. The
+// fertility assessment/report implementations remain intact for later work.
+const conversationFlowRuntimes = new Map<string, SkillConversationFlowRuntime>();
+const directiveHandoffRuntimes = new Map<string, SkillDirectiveHandoffRuntime>();
 
 export const getSkillConversationFlowRuntime = (skillId: string) =>
   conversationFlowRuntimes.get(skillId) ?? null;
