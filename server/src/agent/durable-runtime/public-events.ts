@@ -53,7 +53,15 @@ export function publicText(message:Pick<AssistantMessage,"content">,committed:bo
   // revision. Hold the unfinished lexical fragment BEFORE sanitizing. The
   // committed Entry will release ordinary trailing prose. Never rely on
   // retroactive redaction of text already sent to a client.
-  const publishable=committed?joined:joined.replace(/[\x21-\x7e]+$/u,"");
+  let end = joined.length;
+  if (!committed) {
+    while (end > 0) {
+      const code = joined.charCodeAt(end - 1);
+      if (code < 0x21 || code > 0x7e) break;
+      end--;
+    }
+  }
+  const publishable = joined.slice(0, end);
   const text=String(redactSensitiveValue(publishable
     .replace(/(["']?(?:api[-_]?key|authorization|password|secret|access[-_]?token|refresh[-_]?token)["']?\s*:\s*)["'][^"']*(?:["']|$)/giu,"$1[REDACTED]")
     .replace(/\bBearer\s+[A-Za-z0-9._~+\/-]+=*/giu,"Bearer [REDACTED]")

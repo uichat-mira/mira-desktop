@@ -1,3 +1,4 @@
+import { trimTrailingSlash } from "@ui-chat-mira/core";
 import {
   modelConfigRepository,
   providerConnectionRepository,
@@ -132,8 +133,6 @@ export interface SyncModelsResponse {
 const providerDefaults = Object.fromEntries(
   DEFAULT_PROVIDER_CONNECTIONS.map((item) => [item.id, item]),
 ) as Record<string, (typeof DEFAULT_PROVIDER_CONNECTIONS)[number]>;
-
-const trimTrailingSlash = (value: string) => value.replace(/\/+$/, "");
 
 const isBuiltinProviderCode = (value: string): value is ProviderCode =>
   (PROVIDER_CODE_ENUM as readonly string[]).includes(value);

@@ -1,3 +1,4 @@
+import { trimSeparator } from "@ui-chat-mira/core";
 import { parseToolAnnotations, type ToolAnnotations } from "@ui-chat-mira/core/tool-risk";
 import { createMcpToolName } from "@earendil-works/pi-mcp";
 import type { ToolDefinition } from "../tools/core/definitions.js";
@@ -38,12 +39,7 @@ export interface ExternalMcpProjectedToolInput {
 }
 
 const slugifyToolName = (value: string) =>
-  value
-    .trim()
-    .toLowerCase()
-    .replace(/[^a-z0-9._-]+/g, "-")
-    .replace(/^-+|-+$/g, "")
-    .slice(0, 80);
+  trimSeparator(value.trim().toLowerCase().replace(/[^a-z0-9._-]+/g, "-"), "-").slice(0, 80);
 
 /**
  * Canonical projected Tool id for a discovered MCP protocol tool.

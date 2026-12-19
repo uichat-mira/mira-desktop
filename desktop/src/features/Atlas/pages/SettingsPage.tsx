@@ -1,5 +1,5 @@
 import * as Tabs from "@radix-ui/react-tabs";
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useId, useMemo, useRef, useState } from "react";
 import {
   Ban,
   Database,
@@ -125,6 +125,7 @@ export default function SettingsPage({
   onClose: () => void;
 }) {
   const { t } = useTranslation();
+  const egressId = useId();
   const [modelView, setModelView] = useState<AtlasModelView | null>(model);
   const [retrievalView, setRetrievalView] = useState<AtlasRetrievalView | null>(null);
   const [retrievalForm, setRetrievalForm] = useState<RetrievalForm | null>(null);
@@ -698,10 +699,11 @@ export default function SettingsPage({
             )}
           </ExpandableSection>
 
-          <label className="mt-4 flex items-start gap-2 border-t border-border pt-4 text-sm text-text-secondary">
+          <label htmlFor={egressId} className="mt-4 flex items-start gap-2 border-t border-border pt-4 text-sm text-text-secondary">
             <input
               type="checkbox"
               className="mt-1"
+              id={egressId}
               checked={form.allowCloudTextEgress}
               onChange={(event) => updateForm({ allowCloudTextEgress: event.target.checked })}
             />

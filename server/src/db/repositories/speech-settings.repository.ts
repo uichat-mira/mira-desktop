@@ -1,3 +1,4 @@
+import { trimTrailingSlash } from "@ui-chat-mira/core";
 import { decryptSecret, encryptSecret } from "@/utils/crypto.js";
 import { getSqlite } from "../index.js";
 import { ttsProviderConfigsRepository, type TtsProviderId } from "./tts-provider-configs.repository.js";
@@ -17,7 +18,7 @@ export type SpeechUpdate = {
 const read = () => getSqlite().prepare("SELECT * FROM speech_settings WHERE id = 1").get() as SpeechRow;
 
 function resolveApi(input: SpeechUpdate) {
-  const baseUrl = input.api?.baseUrl.trim().replace(/\/+$/, "");
+  const baseUrl = trimTrailingSlash(input.api?.baseUrl.trim() ?? "");
   const modelId = input.api?.modelId.trim();
   if (!baseUrl || !modelId || !/^https?:\/\//i.test(baseUrl) || !URL.canParse(baseUrl)
     || typeof input.config.voice !== "string" || !input.config.voice.trim()) {
@@ -25,7 +26,7 @@ function resolveApi(input: SpeechUpdate) {
   }
   const old = read();
   const key = input.api?.apiKey;
-  const encrypted = key === undefined && baseUrl === old.base_url.replace(/\/+$/, "")
+  const encrypted = key === undefined && baseUrl === trimTrailingSlash(old.base_url)
     ? old.api_key_encrypted : encryptSecret(key?.trim() ?? "");
   return { baseUrl, modelId, encrypted };
 }

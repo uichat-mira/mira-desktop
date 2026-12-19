@@ -1,3 +1,4 @@
+import { trimTrailingSlash } from "@ui-chat-mira/core";
 import type {
   ImageGenerationAdapterRunResult,
   ImageGenerationAdapterStartInput,
@@ -28,8 +29,6 @@ type OpenAiImagesResponse = {
     url?: string;
   }>;
 };
-
-const trimTrailingSlash = (value: string) => value.replace(/\/+$/, "");
 
 const sanitizeApiKey = (value: string) =>
   value.trim().replace(/^Bearer\s+/i, "");

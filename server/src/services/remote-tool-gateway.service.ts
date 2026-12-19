@@ -1,3 +1,4 @@
+import { trimSeparator } from "@ui-chat-mira/core";
 import { createHash } from "node:crypto";
 import { createInvocationInputHash } from "@/agent/approval-fingerprint.js";
 import {
@@ -199,9 +200,7 @@ const toModelToolName = (toolId: string) => {
   }
 
   const readable =
-    toolId
-      .replace(/[^A-Za-z0-9_-]+/gu, "_")
-      .replace(/^_+|_+$/gu, "")
+    trimSeparator(toolId.replace(/[^A-Za-z0-9_-]+/gu, "_"), "_")
       .slice(0, 48) || "tool";
   const suffix = createHash("sha256").update(toolId, "utf8").digest("hex").slice(0, 10);
   return `${readable}_${suffix}`.slice(0, 64);

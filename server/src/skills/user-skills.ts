@@ -43,10 +43,8 @@ const deriveDescription = (body: string, title: string) => {
 
 const slugify = (value: string) => {
   const normalized = value.normalize("NFKC").toLowerCase();
-  const slug = normalized
-    .replace(/[^a-z0-9]+/g, "-")
-    .replace(/^-+|-+$/g, "")
-    .slice(0, 64).replace(/-+$/, "");
+  const compact = normalized.replace(/[^a-z0-9]+/g, "-").replace(/^-/, "");
+  const slug = compact.slice(0, 64).replace(/-$/, "");
   if (slug) return slug;
   const digest = createHash("sha1").update(normalized).digest("hex").slice(0, 8);
   return `skill-${digest}`;

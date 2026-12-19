@@ -1,3 +1,4 @@
+import { trimTrailingSlash } from "@ui-chat-mira/core";
 import { decryptSecret, encryptSecret } from "@/utils/crypto.js";
 import { getSqlite } from "../index.js";
 
@@ -53,7 +54,7 @@ export function saveInputSettings(input: InputSettings) {
       /[?#]/.test(url.href) || !model || (language && !/^[a-z]{2}$/.test(language))) {
     throw new Error("Invalid transcription settings");
   }
-  const base = url.href.replace(/\/+$/, "");
+  const base = trimTrailingSlash(url.href);
   const current = read();
   const key = input.apiKey === undefined && base === current.baseUrl
     ? current.encrypted : encryptSecret(input.apiKey?.trim());

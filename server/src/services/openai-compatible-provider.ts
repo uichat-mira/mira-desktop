@@ -1,3 +1,4 @@
+import { trimTrailingSlash } from "@ui-chat-mira/core";
 import { createProxyAwareFetch } from "./model-network.js";
 import {
   isCloudflareBaseUrl,
@@ -5,7 +6,6 @@ import {
 } from "@/services/cloudflare-provider.js";
 import { resolveArkPlanModelsUrl } from "@/services/ark-plan-adapter.js";
 
-const trimTrailingSlash = (value: string) => value.replace(/\/+$/, "");
 const GOOGLE_OPENAI_COMPATIBLE_BASE_URL =
   "https://generativelanguage.googleapis.com/v1beta/openai";
 

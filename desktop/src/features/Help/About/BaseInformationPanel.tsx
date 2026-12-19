@@ -270,7 +270,7 @@ export default function BaseInformationPanel({
             type="button"
             onClick={() => {
               if (item.href) {
-                handleExternalLinkClick(item.href);
+                void handleExternalLinkClick(item.href);
               }
             }}
             className={item.href ? "hover:bg-surface-secondary" : ""}

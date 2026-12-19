@@ -1,3 +1,4 @@
+import { trimTrailingSlash } from "@ui-chat-mira/core";
 import type {
   ToolExecutionEnvironment,
   ToolInvocationContext,
@@ -117,13 +118,11 @@ const resolveTavilyApiKey = (environment: ToolExecutionEnvironment) =>
   ).trim();
 
 const resolveSearxngBaseUrl = (environment: ToolExecutionEnvironment) =>
-  (
+  trimTrailingSlash((
     resolveTrustedToolConfig(environment)?.baseUrl ||
     webSearchSettingsRepository.get().searxngBaseUrl ||
     (process.env.SEARXNG_BASE_URL ?? "")
-  )
-    .trim()
-    .replace(/\/+$/, "");
+  ).trim());
 
 const isSupportedSearxngBaseUrl = (value: string) => {
   if (!value) {
@@ -357,7 +356,7 @@ const normalizeResultLinkKey = (link: string) => {
     url.protocol = url.protocol.toLowerCase();
     url.hostname = url.hostname.toLowerCase();
     if (url.pathname.length > 1) {
-      url.pathname = url.pathname.replace(/\/+$/, "");
+      url.pathname = trimTrailingSlash(url.pathname);
     }
     return url.toString();
   } catch {

@@ -2,7 +2,7 @@
  * 认证模块
  */
 import { createHash, randomBytes, randomUUID, scryptSync, timingSafeEqual } from "node:crypto";
-import { FastifyReply, FastifyRequest, preHandlerHookHandler } from "fastify";
+import { FastifyReply, FastifyRequest, preHandlerAsyncHookHandler } from "fastify";
 import jwt from "jsonwebtoken";
 import { getSqlite, userRepository } from "@/db";
 import { applySqliteConnectionPragmas } from "@/db/init-utils";
@@ -417,7 +417,7 @@ export const getAuthUserFromRequest = (
   return remote.user;
 };
 
-export const requireAuth: preHandlerHookHandler = async (
+export const requireAuth: preHandlerAsyncHookHandler = async (
   request: FastifyRequest,
   reply: FastifyReply,
 ) => {

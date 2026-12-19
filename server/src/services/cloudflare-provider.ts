@@ -1,7 +1,6 @@
+import { trimTrailingSlash } from "@ui-chat-mira/core";
 import { fetchJsonWithTimeout } from "@/utils/http.js";
 import { CLOUDFLARE_ACCOUNT_BASE_URL_GUIDE } from "@/providers/catalog.js";
-
-const trimTrailingSlash = (value: string) => value.replace(/\/+$/, "");
 
 const CLOUDFLARE_ACCOUNT_URL_PATTERN =
   /^(https:\/\/api\.cloudflare\.com\/client\/v4\/accounts\/([^/]+))(?:\/ai(?:\/v1)?)?$/i;

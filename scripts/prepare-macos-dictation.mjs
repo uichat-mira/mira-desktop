@@ -7,8 +7,8 @@ const root = fileURLToPath(new URL("../", import.meta.url));
 
 export function prepareMacDictation(destination) {
   if (process.platform !== "darwin" || process.arch !== "arm64") return;
-  const sdk = spawnSync("xcrun", ["--sdk", "macosx", "--show-sdk-version"], { encoding: "utf8" });
-  if (sdk.status !== 0 || !(parseInt(sdk.stdout, 10) >= 26)) {
+  const sdk = spawnSync("/usr/bin/xcrun", ["--sdk", "macosx", "--show-sdk-version"], { encoding: "utf8" });
+  if (sdk.status !== 0 || !(Number.parseInt(sdk.stdout, 10) >= 26)) {
     console.warn("Local dictation unavailable: building the helper requires macOS SDK 26 or later.");
     return;
   }
@@ -16,6 +16,6 @@ export function prepareMacDictation(destination) {
   const output = path.join(destination, "speech/mira-dictation");
   if (fs.existsSync(output) && fs.statSync(output).mtimeMs >= fs.statSync(source).mtimeMs) return;
   fs.mkdirSync(path.dirname(output), { recursive: true });
-  execFileSync("xcrun", ["swiftc", "-O", "-parse-as-library", "-target", "arm64-apple-macosx26.0",
+  execFileSync("/usr/bin/xcrun", ["swiftc", "-O", "-parse-as-library", "-target", "arm64-apple-macosx26.0",
     source, "-o", output], { stdio: "inherit" });
 }

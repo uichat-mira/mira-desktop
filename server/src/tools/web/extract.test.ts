@@ -85,12 +85,15 @@ describe("web content extraction", () => {
     expect(result.content).not.toContain("\uFFFD");
   });
 
-  it("decodes HTML using the meta charset when the header omits it", () => {
+  it.each([
+    '<meta charset="gbk">',
+    '<meta http-equiv="Content-Type" content="text/html; charset=gbk">',
+  ])("decodes HTML using %s when the header omits the charset", (meta) => {
     const chinese =
       "当响应头没有声明字符集时，HTML 里的 meta 字符集声明也应该被正确识别并用于解码。".repeat(
         2,
       );
-    const html = `<!doctype html><html><head><meta charset="gbk"><title>元数据</title></head><body><article><h1>元数据</h1><p>${chinese}</p></article></body></html>`;
+    const html = `<!doctype html><html><head>${meta}<title>元数据</title></head><body><article><h1>元数据</h1><p>${chinese}</p></article></body></html>`;
     const body = iconv.encode(html, "gbk");
 
     const result = extractWebContent({
