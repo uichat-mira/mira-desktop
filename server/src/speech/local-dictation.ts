@@ -5,7 +5,7 @@ import path from "node:path";
 import { badRequest } from "@/utils/route-errors.js";
 
 function executable() {
-  if (process.platform !== "darwin" || process.arch !== "arm64" || parseInt(release(), 10) < 25) return;
+  if (process.platform !== "darwin" || process.arch !== "arm64" || Number.parseInt(release(), 10) < 25) return;
   const nodeDir = path.dirname(process.execPath);
   const root = path.basename(nodeDir) === "node-runtime"
     ? path.dirname(nodeDir)

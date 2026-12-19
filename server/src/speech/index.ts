@@ -1,3 +1,4 @@
+import { trimTrailingSlash } from "@ui-chat-mira/core";
 import fs from "node:fs/promises";
 import fsSync from "node:fs";
 import path from "node:path";
@@ -182,7 +183,7 @@ const getApiProviderVoiceConfig = (config: Record<string, unknown>) => {
 };
 
 const buildOpenAiCompatibleSpeechUrl = (baseUrl: string) =>
-  `${baseUrl.replace(/\/+$/, "")}/audio/speech`;
+  `${trimTrailingSlash(baseUrl)}/audio/speech`;
 
 const getSpeechResponseMimeType = (
   responseFormat: string,
@@ -314,8 +315,13 @@ async function listMacVoices(): Promise<TtsVoiceSummary[]> {
   const { stdout } = await exec("/usr/bin/say", ["-v", "?"]);
   const voices: TtsVoiceSummary[] = [];
   for (const line of stdout.split(/\r?\n/)) {
-    const match = line.match(/^(.+?)\s+([a-zA-Z]{2,3}[_-]\S+)\s+#/);
-    if (match) voices.push({ id: match[1], label: match[1] + " · " + match[2], providerId: MAC_PROVIDER_ID });
+    const comment = line.indexOf("#");
+    if (comment < 0) continue;
+    const header = line.slice(0, comment).trimEnd();
+    const locale = header.split(/\s+/).at(-1);
+    if (!locale || !/^[a-zA-Z]{2,3}[_-]\S+$/.test(locale)) continue;
+    const id = header.slice(0, -locale.length).trimEnd();
+    if (id) voices.push({ id, label: id + " · " + locale, providerId: MAC_PROVIDER_ID });
   }
   return voices;
 }

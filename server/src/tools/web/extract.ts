@@ -93,15 +93,11 @@ const parseCharsetFromContentType = (contentType: string) => {
 
 const sniffHtmlMetaCharset = (body: Buffer) => {
   const head = body.subarray(0, SNIFF_SAMPLE_BYTES).toString("latin1");
-  const direct = /<meta[^>]+charset\s*=\s*["']?\s*([a-z0-9_-]+)/i.exec(head);
-  if (direct?.[1]) {
-    return direct[1];
+  for (const tag of head.matchAll(/<meta\b[^<>]*>/gi)) {
+    const charset = /\bcharset\s*=\s*(?:["']\s*)?([a-z0-9_-]+)/i.exec(tag[0]);
+    if (charset) return charset[1];
   }
-  const httpEquiv =
-    /<meta[^>]+http-equiv\s*=\s*["']?content-type["']?[^>]*content\s*=\s*["'][^"']*charset\s*=\s*([a-z0-9_-]+)/i.exec(
-      head,
-    );
-  return httpEquiv?.[1];
+  return undefined;
 };
 
 const resolveCharset = (input: {

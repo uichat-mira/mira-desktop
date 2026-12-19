@@ -141,7 +141,7 @@ export function DesktopChatMessageExtensionsProvider({
 
   return (
     <DesktopChatMediaContext.Provider value={value}>
-      <audio ref={audio} preload="none" aria-hidden="true" />
+      <audio ref={audio} preload="none" />
       {children}
     </DesktopChatMediaContext.Provider>
   );

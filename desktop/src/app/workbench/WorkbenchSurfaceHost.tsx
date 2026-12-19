@@ -190,7 +190,8 @@ export function WorkbenchSurfaceHost({
           aria-orientation="vertical"
           aria-label={`${t("common.actions.resize")} ${auxiliaryTitle}`}
           aria-hidden={!split}
-          tabIndex={split ? 0 : -1}
+          aria-valuenow={split && containerWidth ? Math.round(100 * splitWidth / containerWidth) : undefined}
+          tabIndex={split ? 0 : undefined}
           data-resizing={dragging ? "true" : "false"}
           className="mira-window-no-drag group relative z-10 shrink-0 cursor-col-resize touch-none outline-none transition-[width,opacity] duration-[220ms] ease-[cubic-bezier(0.22,1,0.36,1)] before:absolute before:inset-y-0 before:-left-1.5 before:right-0 before:content-['']"
           style={{

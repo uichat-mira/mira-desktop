@@ -1,3 +1,4 @@
+import { trimTrailingSlash } from "@ui-chat-mira/core";
 import { decryptSecret, encryptSecret } from "@/utils/crypto.js";
 import { getSqlite } from "../index.js";
 
@@ -44,12 +45,12 @@ export const imageGenerationSettingsRepository = {
   },
 
   save(input: ImageConfigInput) {
-    const baseUrl = input.baseUrl.trim().replace(/\/+$/, "");
+    const baseUrl = trimTrailingSlash(input.baseUrl.trim());
     const modelId = input.modelId.trim();
     if (!validImageEndpoint(baseUrl) || !modelId) return null;
     const current = read();
     const encrypted = input.apiKey === undefined
-      ? (current?.base_url.replace(/\/+$/, "") === baseUrl ? current.api_key_encrypted : null)
+      ? (current && trimTrailingSlash(current.base_url) === baseUrl ? current.api_key_encrypted : null)
       : encryptSecret(input.apiKey.trim());
     if (!encrypted) return null;
     const row = getSqlite().prepare(`INSERT INTO image_generation_settings

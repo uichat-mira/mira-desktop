@@ -1,3 +1,4 @@
+import { trimTrailingSlash } from "@ui-chat-mira/core";
 import { createCipheriv, createDecipheriv, createHash, randomBytes } from "node:crypto";
 import { AtlasError, createEmbeddingFromEnv, type EmbeddingProvider } from "@ui-chat-mira/atlas";
 import { getSqlite } from "@/db/index.js";
@@ -82,7 +83,7 @@ function parseConfig(value: unknown, previous: ModelConfig | null): ModelConfig 
     let url: URL;
     try { url = new URL(endpoint); } catch { throw invalid(); }
     if (url.protocol !== "https:" || url.username || url.password || url.search || url.hash) throw invalid();
-    endpoint = url.href.replace(/\/+$/, "");
+    endpoint = trimTrailingSlash(url.href);
   }
   // A retained credential may only be used for the same account/endpoint.
   const credential = v.credential === undefined

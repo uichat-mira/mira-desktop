@@ -1,9 +1,8 @@
+import { trimTrailingSlash } from "@ui-chat-mira/core";
 type ArkPlanService = "code-plan" | "agent-plan";
 
 const PLAN_API_PATH_PATTERN = /^\/api\/(plan|coding)\/(v\d+)$/i;
 const OFFICIAL_ARK_HOST_PATTERN = /^ark\..+\.volces\.com$/i;
-
-const trimTrailingSlash = (value: string) => value.replace(/\/+$/, "");
 
 const assertSupportedBaseUrl = (baseUrl: string) => {
   const normalized = trimTrailingSlash(baseUrl.trim());

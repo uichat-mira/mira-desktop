@@ -1,3 +1,4 @@
+import { trimTrailingSlash } from "@ui-chat-mira/core";
 import { useEffect, useState } from "react";
 import { useTranslation } from "react-i18next";
 import Switch from "@/shared/ui/Switch";
@@ -15,7 +16,7 @@ export default function ImageConfigPanel({ onSaved }: { onSaved: () => Promise<u
   const [enabled, setEnabled] = useState<boolean | null>(null);
   const [busy, setBusy] = useState(true);
   const [error, setError] = useState("");
-  const reuseKey = Boolean(savedEndpoint) && savedEndpoint === baseUrl.trim().replace(/\/+$/, "");
+  const reuseKey = Boolean(savedEndpoint) && savedEndpoint === trimTrailingSlash(baseUrl.trim());
   useEffect(() => {
     let active = true;
     getImageGenerationConfig().then(config => {
@@ -23,7 +24,7 @@ export default function ImageConfigPanel({ onSaved }: { onSaved: () => Promise<u
       setEnabled(config.enabled);
       setUrl(config.baseUrl);
       setModel(config.modelId);
-      if (config.hasApiKey) setSavedEndpoint(config.baseUrl.replace(/\/+$/, ""));
+      if (config.hasApiKey) setSavedEndpoint(trimTrailingSlash(config.baseUrl));
     }).catch(e => { if (active) setError(String(e)); })
       .finally(() => { if (active) setBusy(false); });
     return () => { active = false; };

@@ -78,7 +78,8 @@ export function registerDurableFixture(onRoot: (root: string) => void) {
     else process.env.DATABASE_URL = priorDb;
     fs.rmSync(root, { recursive: true, force: true });
   });
-  async function fixture(view:AgentToolExposureState, parentResponses:Responses, childResponses:Responses,approval?:"start"|"resume",skillQuery?:string,onPublicEvent?:DurablePublicSink, tokensPerSecond?:number,vision=false,nativeExecution:NativeExecutionPolicy={version:1,autoCompaction:true,maxTurns:8},approvalThreshold?:import("@ui-chat-mira/core/tool-risk").ToolApprovalThreshold, modelWindow?:number) {
+  const defaultPolicy = (): NativeExecutionPolicy => ({ version: 1, autoCompaction: true, maxTurns: 8 });
+  async function fixture(view:AgentToolExposureState, parentResponses:Responses, childResponses:Responses,approval?:"start"|"resume",skillQuery?:string,onPublicEvent?:DurablePublicSink, tokensPerSecond?:number,vision=false,nativeExecution:NativeExecutionPolicy=defaultPolicy(),approvalThreshold?:import("@ui-chat-mira/core/tool-risk").ToolApprovalThreshold, modelWindow?:number) {
     const main=fauxProvider({provider:"fixture-llm",tokensPerSecond,models:[{id:"faux-1",...(modelWindow?{contextWindow:modelWindow,maxTokens:16384}:{}),input:vision?["text","image"]:["text"]}]});
     const child=fauxProvider({provider:"fixture-agentTask",models:[{id:"faux-1",...(modelWindow?{contextWindow:modelWindow,maxTokens:16384}:{}),input:vision?["text","image"]:["text"]}]});
     const models=createModels();models.setProvider(main.provider);models.setProvider(child.provider);
