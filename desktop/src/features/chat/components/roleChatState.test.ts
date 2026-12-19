@@ -4,50 +4,9 @@ import {
   buildThreadContextTags,
   formatRoleReplyingLabel,
   resolveActiveRoleId,
-  resolveChatMediaSettings,
   resolveRoleAvatarSrc,
-  shouldShowRoleImageAction,
   upsertRoleSummary,
 } from "./roleChatState";
-
-test("Role image action is available for Agent conversations when no Knowledge Base is bound", () => {
-  assert.equal(
-    shouldShowRoleImageAction({
-      roleId: "role-1",
-      knowledgeBaseId: null,
-    }),
-    true,
-  );
-});
-
-test("Role image action stays hidden when a Knowledge Base is bound", () => {
-  assert.equal(
-    shouldShowRoleImageAction({
-      roleId: "role-1",
-      knowledgeBaseId: "kb-1",
-    }),
-    false,
-  );
-});
-
-test("resolveChatMediaSettings keeps persisted image state when RAG hides the control", () => {
-  assert.deepEqual(resolveChatMediaSettings({
-    hasPersistedThread: true,
-    persistedSettings: { imageEnabled: true, ttsEnabled: true },
-    welcomeSettings: { imageEnabled: false, ttsEnabled: false },
-    hasRole: true,
-    hasKnowledgeBase: true,
-  }), { imageEnabled: true, ttsEnabled: true });
-});
-
-test("resolveChatMediaSettings defaults welcome RP image generation on", () => {
-  assert.equal(resolveChatMediaSettings({
-    hasPersistedThread: false,
-    welcomeSettings: { imageEnabled: true, ttsEnabled: false },
-    hasRole: true,
-    hasKnowledgeBase: false,
-  }).imageEnabled, true);
-});
 
 test("resolveActiveRoleId prefers the persisted thread role over the welcome draft", () => {
   const roleId = resolveActiveRoleId({

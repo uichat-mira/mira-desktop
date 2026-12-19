@@ -4,16 +4,25 @@ import { badRequest, createRouteError } from "@/utils/route-errors.js";
 import { languageModelProviders } from "./repository.js";
 import { createProxyAwareFetch } from "@/services/model-network.js";
 import { bindLanguageModel } from "./pi-runtime.js";
-import type { LanguageModelEntry } from "@ui-chat-mira/core/language-models";
+import { getBuiltinModels } from "pi-ai-durable/providers/all";
+import { workersAiAccount, type LanguageModelEntry } from "@ui-chat-mira/core/language-models";
 
 const TEST_MAX_TOKENS = 2048;
 const failed = (message: string) => createRouteError({ statusCode: 502, code: "LANGUAGE_MODEL_PROVIDER_FAILED", message });
+const advertised = z.number().int().positive().max(Number.MAX_SAFE_INTEGER).optional().catch(undefined);
 const pageSchema = z.object({
-  data: z.array(z.object({ id: z.string().min(1).max(512), display_name: z.string().optional() })),
+  data: z.array(z.object({ id: z.string().min(1).max(512), display_name: z.string().optional(),
+    context_length: advertised, context_window: advertised, max_output_tokens: advertised,
+    limit: z.object({ context: advertised, output: advertised }).optional().catch(undefined) })),
   has_more: z.boolean().optional(), last_id: z.string().nullish(),
 });
 export async function discoverLanguageModels(userId: number, providerId: string, signal?: AbortSignal): Promise<LanguageModelEntry[]> {
   const connection = languageModelProviders.resolve(userId, providerId);
+  if (workersAiAccount(connection)) {
+    return getBuiltinModels("cloudflare-workers-ai")
+      .filter(model => model.api === connection.protocol)
+      .map(({ id, name }) => ({ id, name }));
+  }
   const claude = connection.protocol === "anthropic-messages";
   const base = trimEdges(connection.endpoint, "/", true);
   const url = new URL(base + (claude ? "/v1/models" : "/models"));
@@ -30,7 +39,12 @@ export async function discoverLanguageModels(userId: number, providerId: string,
     if (!response.ok) throw failed("Model discovery failed (HTTP " + response.status + "); enter model IDs manually if this endpoint does not expose a catalog");
     const parsed = pageSchema.safeParse(await response.json().catch(() => null));
     if (!parsed.success) throw failed("Provider returned an invalid model catalog");
-    for (const item of parsed.data.data) models.set(item.id, { id: item.id, name: item.display_name?.trim() || item.id });
+    for (const item of parsed.data.data) {
+      const contextWindow = item.context_window ?? item.context_length ?? item.limit?.context;
+      const maxTokens = item.max_output_tokens ?? item.limit?.output;
+      models.set(item.id, { id: item.id, name: item.display_name?.trim() || item.id,
+        ...(contextWindow || maxTokens ? { discovered: { contextWindow, maxTokens } } : {}) });
+    }
     if (!parsed.data.has_more) return [...models.values()];
     if (!claude || !parsed.data.last_id || parsed.data.last_id === url.searchParams.get("after_id")) throw failed("Provider catalog pagination is unsupported or invalid");
     url.searchParams.set("after_id", parsed.data.last_id);

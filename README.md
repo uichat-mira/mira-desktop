@@ -100,15 +100,15 @@ pnpm prepare:piper-runtime
 
 - 从固定版本的官方 Piper Windows 包下载运行时
 - 缓存到 `.local-runtimes/piper/`
-- staging 到 `.artifacts/micro-apps/tts/piper/`
-- 只随 `TTS` 微应用自己的资源目录入包
+- staging 到 `.artifacts/speech/piper/`
+- 随独立语音服务资源入包
 
 当前支持边界：
 
 - 当前内置 `Piper` 运行时稳定支持 `phoneme_type=espeak` 的语音包
 - `phoneme_type=pinyin` 的中文语音包当前不在稳定支持范围内
 - 这是一条已确认的运行时兼容性技术债，详见：
-  - `docs/microapp/tts-studio-runtime-notes.md`
+  - `docs/speech/README.md`
   - `docs/developments/defect-log.md`
 
 ## Health Checks

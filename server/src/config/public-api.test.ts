@@ -8,15 +8,21 @@ describe("public api auth exemptions", () => {
     expect(isAuthExemptPath("/api-docs/json")).toBe(true);
   });
 
-  it("treats image generation artifact and realtime event routes as auth exempt", () => {
+  it("requires auth for all image capability routes", () => {
+    for (const path of ["config", "enabled", "readiness"]) {
+      expect(isAuthExemptPath("/mcp/image-generation/" + path)).toBe(false);
+    }
+  });
+
+  it("requires auth for retired studio paths", () => {
     expect(
       isAuthExemptPath("/artifacts/image-generation/job-1/result.png"),
-    ).toBe(true);
+    ).toBe(false);
     expect(
       isAuthExemptPath(
         "/microapps/image-generation/generations/job-1/events?token=abc",
       ),
-    ).toBe(true);
+    ).toBe(false);
     expect(
       isAuthExemptPath("/microapps/image-generation/generations/job-1"),
     ).toBe(false);

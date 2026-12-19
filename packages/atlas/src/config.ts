@@ -13,7 +13,7 @@ export const CHUNK_STRATEGY = {
 
 /** Bounded response sizes for the read-only consumption interface. */
 export const SEARCH_LIMITS = {
-  defaultResults: 8,
+  defaultResults: 5,
   maxResults: 20,
   defaultCandidates: 40,
   maxCandidates: 200,

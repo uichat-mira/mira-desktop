@@ -5,7 +5,6 @@ import {
   success,
   MODEL_CONFIG_NOT_FOUND_MESSAGE,
 } from "@/utils/index.js";
-import { PROVIDER_CODE_ENUM } from "@/providers/catalog.js";
 import { modelTypeSchema, successEnvelope, errorEnvelope } from "@/routes/schema-helpers.js";
 import { notFound, routeHandler } from "@/utils/route-errors.js";
 
@@ -218,7 +217,6 @@ const modelConfigRoute: FastifyPluginAsync = async (app) => {
 
 
 
-              "imageGeneration",
               "voice",
             ],
             properties: {
@@ -226,7 +224,6 @@ const modelConfigRoute: FastifyPluginAsync = async (app) => {
 
 
 
-              imageGeneration: { type: "array", items: paramTemplateItemSchema },
               voice: { type: "array", items: paramTemplateItemSchema },
             },
           }),

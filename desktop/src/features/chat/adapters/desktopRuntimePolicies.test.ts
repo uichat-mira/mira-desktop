@@ -167,7 +167,7 @@ test("desktop thread creation policy keeps roleId on welcome-state drafts", () =
   });
 });
 
-test("desktop thread creation policy forwards welcome media switches", () => {
+test("desktop thread creation policy forwards only the active welcome media switch", () => {
   const policy = createDesktopThreadCreationPolicy(() => ({
     ttsEnabled: true,
     imageEnabled: true,
@@ -175,7 +175,6 @@ test("desktop thread creation policy forwards welcome media switches", () => {
 
   assert.deepEqual(policy.buildCreateInput?.(createState()), {
     metadata: {
-      ttsEnabled: true,
       imageEnabled: true,
     },
   });

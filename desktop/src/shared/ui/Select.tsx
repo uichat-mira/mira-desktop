@@ -171,6 +171,7 @@ export const Select: React.FC<SelectProps> = ({
             aria-describedby={describedById}
             className={`
               inline-flex
+              [&>span]:min-w-0
               min-w-0
               w-full
               items-center

@@ -41,11 +41,8 @@ vi.mock("@/features/Settings/pages/MicroApps/Detail", () => ({
 vi.mock("@/features/Settings/pages/MicroApps/Notion", () => ({
   default: () => <div data-testid="notion-micro-app-page">notion-micro-app-page</div>,
 }));
-vi.mock("@/features/Settings/pages/MicroApps/ImageGeneration", () => ({
-  default: () => <div data-testid="image-generation-studio-page">image-generation-studio-page</div>,
-}));
-vi.mock("@/features/Settings/pages/MicroApps/Tts", () => ({
-  default: () => <div data-testid="tts-studio-page">tts-studio-page</div>,
+vi.mock("@/features/Settings/pages/Speech", () => ({
+  default: () => <div data-testid="speech-page">speech-page</div>,
 }));
 
 function NavigationProbe() {
@@ -98,7 +95,7 @@ describe("settings routes", () => {
     render(<MemoryRouter><NavigationProbe /></MemoryRouter>);
     expect(screen.queryByText(/settings.navigation.account/)).not.toBeInTheDocument();
   });
-  it("redirects the legacy settings MCP URL to the connector marketplace", async () => {
+  it("redirects the legacy settings MCP URL to the connector list", async () => {
     function TestRoutes() {
       const location = useLocation();
       const routes = useRoutes([
@@ -109,7 +106,7 @@ describe("settings routes", () => {
     }
     render(<MemoryRouter initialEntries={["/settings/mcp"]}><TestRoutes /></MemoryRouter>);
     await screen.findByTestId("connector-market");
-    expect(screen.getByTestId("route-location")).toHaveTextContent("/extensions/connectors?view=external");
+    expect(screen.getByTestId("route-location")).toHaveTextContent("/extensions/connectors");
   });
   it("includes mcp route in route objects", () => {
     expect(settingsRoutes.some((route) => route.path === "mcp")).toBe(true);
@@ -215,31 +212,9 @@ describe("settings routes", () => {
     expect(screen.getByTestId("notion-micro-app-page")).toBeInTheDocument();
   });
 
-  it("includes the image generation studio route under the micro apps path", () => {
-    const microAppsRoute = settingsRoutes.find((route) => route.path === "micro-apps");
-    expect(
-      microAppsRoute?.children?.some(
-        (route) => route.path === "image-generation-studio",
-      ),
-    ).toBe(true);
-  });
-
-  it("mounts the image generation studio page at /settings/micro-apps/image-generation-studio", () => {
-    const router = createMemoryRouter(
-      [
-        {
-          path: "/settings",
-          children: settingsRoutes,
-        },
-      ],
-      {
-        initialEntries: ["/settings/micro-apps/image-generation-studio"],
-      },
-    );
-
-    render(<RouterProvider router={router} />);
-
-    expect(screen.getByTestId("image-generation-studio-page")).toBeInTheDocument();
+  it("does not register the retired image studio", () => {
+    const microAppsRoute = settingsRoutes.find(route => route.path === "micro-apps");
+    expect(microAppsRoute?.children?.some(route => route.path === "image-generation-studio")).toBe(false);
   });
 
   it("does not register the retired computer use studio", () => {
@@ -257,16 +232,16 @@ describe("settings routes", () => {
   });
 
 
-  it("includes the tts studio route under the micro apps path", () => {
+  it("excludes the retired TTS Studio route", () => {
     const microAppsRoute = settingsRoutes.find((route) => route.path === "micro-apps");
     expect(
       microAppsRoute?.children?.some(
         (route) => route.path === "tts-studio",
       ),
-    ).toBe(true);
+    ).toBe(false);
   });
 
-  it("mounts the tts studio page at /settings/micro-apps/tts-studio", () => {
+  it("mounts voice settings at /settings/speech", () => {
     const router = createMemoryRouter(
       [
         {
@@ -275,12 +250,12 @@ describe("settings routes", () => {
         },
       ],
       {
-        initialEntries: ["/settings/micro-apps/tts-studio"],
+        initialEntries: ["/settings/speech"],
       },
     );
 
     render(<RouterProvider router={router} />);
 
-    expect(screen.getByTestId("tts-studio-page")).toBeInTheDocument();
+    expect(screen.getByTestId("speech-page")).toBeInTheDocument();
   });
 });

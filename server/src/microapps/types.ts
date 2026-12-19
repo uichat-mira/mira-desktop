@@ -7,8 +7,6 @@ export type MicroAppSupportedAccessPoint = Extract<
   IntegrationCapabilityType,
   "wecom.smart_robot"
 >
-  | "desktop.image_generation_studio"
-  | "desktop.tts_studio"
   | "desktop.evolving_knowledge_studio";
 
 export type IntegrationConversationKind = "direct" | "group";

@@ -2,13 +2,14 @@
 export type PublicRunOwner=Readonly<{userId:number;runId:string;threadId:string}>;
 export type PublicActivityIdentity={id:string;conversationId:number;parentConversationId?:number;parentTaskId?:number};
 export type PublicToolStatus="requested"|"running"|"approval_wait"|"approval_resumed"|"waiting"|"completed"|"failed"|"cancelled"|"uncertain";
+export type DocumentSource = { documentId: string; version: number; startOffset: number; endOffset: number };
 export type PublicActivity=PublicActivityIdentity & (
   | {kind:"text";entryId?:number;taskId?:number;attempt?:number;block:number;text:string;committed:boolean;interrupted?:boolean}
   | {kind:"generation";taskId:number;attempt:number;status:"generating"|"retrying"|"deferred"}
   | {kind:"child";taskId:number;status:"started"|"completed"|"failed"|"cancelled"}
-  | {kind:"tool";taskId:number;assistantEntryId?:number;callId:string;toolId:string;status:PublicToolStatus;entryId?:number}
+  | {kind:"tool";taskId:number;assistantEntryId?:number;callId:string;toolId:string;status:PublicToolStatus;entryId?:number;sources?:DocumentSource[]}
   | {kind:"native_settlement";submissionId:number;status:"done"|"unanswered";answerEntryId?:number;reason?:"aborted"|"turn_limit"|"model_error"|"interrupted"|"other"}
-  | {kind:"run_outcome";status:"answered"|"unanswered"|"blocked"|"cancelled"|"budget_exhausted";answerEntryId?:number;effectsUncertain:boolean;reason?:"output_limit"|"turn_limit";elapsedMs?:number}
+  | {kind:"run_outcome";status:"answered"|"unanswered"|"blocked"|"cancelled"|"budget_exhausted";answerEntryId?:number;effectsUncertain:boolean;reason?:"output_limit"|"turn_limit";elapsedMs?:number;outputTokens?:number;outputLimit?:number}
 );
 export type PublicOperation={op:"upsert";item:PublicActivity}|{op:"remove";id:string};
 /** A new stream always begins with a replacement snapshot. Only commit frames
@@ -116,6 +117,13 @@ const exact=(obj:Record<string,unknown>,keys:readonly string[])=>Object.keys(obj
 
 /** Reject malformed or private extra fields at the transport boundary. The
  * backend still owns authentication and filtering of ordinary model text. */
+export function isDocumentSource(value: unknown): value is DocumentSource {
+  return record(value) && exact(value, ["documentId","version","startOffset","endOffset"]) &&
+    identifier(value.documentId) && value.documentId.length <= 200 &&
+    integer(value.version) && value.version > 0 && integer(value.startOffset) &&
+    integer(value.endOffset) && value.endOffset >= value.startOffset;
+}
+
 export function isPublicActivity(value:unknown):value is PublicActivity{
   if(!record(value)||!identifier(value.id)||!integer(value.conversationId)||
     !optional(value.parentConversationId,integer)||!optional(value.parentTaskId,integer))return false;
@@ -129,13 +137,17 @@ export function isPublicActivity(value:unknown):value is PublicActivity{
     case "generation": return exact(value,[...base,"taskId","attempt","status"])&&
       integer(value.taskId)&&integer(value.attempt)&&oneOf(value.status,["generating","retrying","deferred"]);
     case "child": return exact(value,[...base,"taskId","status"])&&integer(value.taskId)&&oneOf(value.status,["started","completed","failed","cancelled"]);
-    case "tool": return exact(value,[...base,"taskId","assistantEntryId","callId","toolId","status","entryId"])&&
+    case "tool": return exact(value,[...base,"taskId","assistantEntryId","callId","toolId","status","entryId","sources"])&&
+      optional(value.sources, sources => value.status === "completed" && Array.isArray(sources) &&
+        sources.length <= 20 && sources.every(isDocumentSource))&&
       integer(value.taskId)&&optional(value.assistantEntryId,integer)&&identifier(value.callId)&&identifier(value.toolId)&&
       optional(value.entryId,integer)&&oneOf(value.status,["requested","running","approval_wait","approval_resumed","waiting","completed","failed","cancelled","uncertain"]);
     case "native_settlement": return exact(value,[...base,"submissionId","status","answerEntryId","reason"])&&
       integer(value.submissionId)&&oneOf(value.status,["done","unanswered"])&&optional(value.answerEntryId,integer)&&
       optional(value.reason,x=>oneOf(x,["aborted","turn_limit","model_error","interrupted","other"]));
-    case "run_outcome": return exact(value,[...base,"status","answerEntryId","effectsUncertain","reason","elapsedMs"])&&optional(value.elapsedMs,integer)&&
+    case "run_outcome": return exact(value,[...base,"status","answerEntryId","effectsUncertain","reason","elapsedMs","outputTokens","outputLimit"])&&optional(value.elapsedMs,integer)&&
+      optional(value.outputTokens,x=>value.reason==="output_limit"&&integer(x))&&
+      optional(value.outputLimit,x=>value.reason==="output_limit"&&integer(x))&&
       optional(value.reason,x=>(x==="output_limit"||x==="turn_limit")&&value.status==="unanswered")&&
       oneOf(value.status,["answered","unanswered","blocked","cancelled","budget_exhausted"])&&
       optional(value.answerEntryId,integer)&&typeof value.effectsUncertain==="boolean";

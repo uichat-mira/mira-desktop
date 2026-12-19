@@ -1,4 +1,5 @@
-import { parseToolAnnotations, type ToolAnnotations } from "@ui-chat-mira/core/tool-risk";
+import { z } from "zod";
+import type { ToolAnnotations } from "@ui-chat-mira/core/tool-risk";
 import { getSqlite } from "@/db";
 import { mcpBadRequest, mcpInternalError, mcpNotFound } from "../tools/core/errors.js";
 import type { ToolDefinition, ToolImplementation } from "../tools/core/definitions.js";
@@ -12,13 +13,10 @@ import { McpClient, StdioTransport, StreamableHttpTransport } from "@earendil-wo
 import { isDeepStrictEqual } from "node:util";
 import { createHash } from "node:crypto";
 import { redactSensitiveValue } from "../tools/core/redaction.js";
-import {
-  deriveProjectedToolId,
-  toExternalMcpToolDefinition,
-  toProjectedTool,
-} from "./external-tool-adapter.js";
+import { deriveProjectedToolId } from "./external-tool-adapter.js";
 
-const MCP_PROTOCOL_VERSION = "2025-06-18";
+import { createClient, negotiate, normalizeDiscoveredTools, projectTool, toolResult } from "./client.js";
+import { builtinBinding, eligibleBuiltins } from "./builtin.js";
 const DISCLAIMER_TEXT_HASH = "external-mcp-disclaimer-v1";
 
 export type ExternalMcpTransportKind = "streamable-http" | "stdio";
@@ -74,7 +72,7 @@ export interface ExternalMcpConfigField {
 export interface ExternalMcpConfigSchemaResolution {
   fields: ExternalMcpConfigField[];
   completeness: "known-partial" | "known-good" | "unknown";
-  sources: Array<"preset" | "marketplace" | "server-self-describe" | "manual">;
+  sources: Array<"preset" | "server-self-describe" | "manual">;
   notes?: string[];
 }
 
@@ -188,17 +186,6 @@ interface ExternalMcpServerRow {
   secret_json: string;
 }
 
-interface ToolsListResult {
-  tools?: Array<{
-    name?: string;
-    title?: string;
-    description?: string;
-    inputSchema?: Record<string, unknown>;
-    outputSchema?: Record<string, unknown>;
-    annotations?: unknown;
-  }>;
-}
-
 const nowIso = () => new Date().toISOString();
 
 const slugifyServerId = (value: string) =>
@@ -222,14 +209,6 @@ const sanitizeServerId = (input: CreateExternalMcpServerInput) => {
     throw mcpBadRequest("External MCP server id is required");
   }
   return id;
-};
-
-const parseJsonObject = (value: string): Record<string, unknown> => {
-  const parsed = JSON.parse(value);
-  if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) {
-    throw new Error("Expected JSON object");
-  }
-  return parsed as Record<string, unknown>;
 };
 
 const parseDiscoveredTools = (value: string): ExternalMcpDiscoveredTool[] => {
@@ -386,7 +365,7 @@ const formatConnectFailureMessage = (row: ExternalMcpServerRow, error: unknown) 
     return "连接失败：当前系统环境里找不到 uvx。请确认 uv 已安装，或把启动命令改成可执行的完整路径。";
   }
 
-  if (raw.includes("timeout")) {
+  if (raw.includes("timeout") || raw.includes("timed out")) {
     return `连接失败：请求超时。${raw}`;
   }
 
@@ -830,6 +809,53 @@ const ensureStdioCommand = (command: string | undefined) => {
   return normalized;
 };
 
+const importSchema = z.object({
+  disclaimerAccepted: z.literal(true),
+  servers: z.array(z.object({
+    name: z.string().trim().min(1),
+    config: z.union([
+      z.object({
+        command: z.string().trim().min(1),
+        args: z.array(z.string()).optional(),
+        env: z.record(z.string()).optional(),
+      }).strict(),
+      z.object({
+        url: z.string().url(),
+        headers: z.record(z.string()).optional(),
+      }).strict(),
+    ]),
+  })).min(1),
+});
+
+// Never inherit an existing Agent grant, even on a normalized ID collision.
+export const importExternalMcpServers = (input: unknown) => {
+  const parsed = importSchema.safeParse(input);
+  if (!parsed.success) throw mcpBadRequest("Invalid MCP configuration or missing consent");
+  initializeExternalMcpDatabase();
+  return getSqlite().transaction(() => parsed.data.servers.map(({ name, config }) => {
+    const id = slugifyServerId(name) || "manual-" + createHash("sha256").update(name).digest("hex").slice(0, 24);
+    const local = "command" in config;
+    createExternalMcpServer({
+      id,
+      displayName: name,
+      disclaimerAccepted: true,
+      transport: local
+        ? { kind: "stdio", command: config.command, args: config.args }
+        : { kind: "streamable-http", url: config.url },
+    });
+    if (local ? config.env : config.headers) {
+      updateExternalMcpServerConfig(id, {
+        endpointUrl: local ? undefined : config.url,
+        envJson: local ? JSON.stringify(config.env) : undefined,
+        authType: "none",
+        timeoutMs: DEFAULT_TIMEOUT_MS,
+        customHeadersJson: local ? "{}" : JSON.stringify(config.headers),
+      });
+    }
+    return id;
+  }))();
+};
+
 export const createExternalMcpServer = (
   input: CreateExternalMcpServerInput,
 ): ExternalMcpServerRecord => {
@@ -856,11 +882,7 @@ export const createExternalMcpServer = (
   }
 
   initializeExternalMcpDatabase();
-  const existing = getServerRow(id);
-  if (existing) {
-    unregisterExternalMcpServerCapabilities(toRecord(existing));
-    disposeExternalMcpServerSession(id);
-  }
+  if (getServerRow(id)) throw mcpBadRequest("MCP server already exists: " + input.displayName);
   const nextRecord = {
     id,
     source: input.registryUrl ? "registry" : "manual",
@@ -877,10 +899,10 @@ export const createExternalMcpServer = (
     argsJson: JSON.stringify(args),
     status: "configured" as const,
     enabled: 1,
-    agentEnabled: existing ? Number(existing.agent_enabled ?? 0) : 0,
+    agentEnabled: 0,
     disclaimerAcceptedAt: createdAt,
     disclaimerTextHash: input.disclaimerTextHash ?? DISCLAIMER_TEXT_HASH,
-    createdAt: existing?.created_at ?? createdAt,
+    createdAt: createdAt,
     updatedAt: createdAt,
     lastConnectedAt: null,
     lastError: null,
@@ -889,62 +911,26 @@ export const createExternalMcpServer = (
     remoteServerInfoJson: "null",
     remoteCapabilitiesJson: "null",
     discoveredToolsJson: "[]",
-    configJson: existing?.config_json ?? "{}",
-    secretJson: existing?.secret_json ?? "{}",
+    configJson: "{}",
+    secretJson: "{}",
   };
 
-  if (existing) {
-    getSqlite()
-      .prepare(
-        `
-          UPDATE external_mcp_servers
-          SET source = @source,
-              registry_url = @registryUrl,
-              package_name = @packageName,
-              documentation_url = @documentationUrl,
-              repository_url = @repositoryUrl,
-              display_name = @displayName,
-              description = @description,
-              version = @version,
-              transport_kind = @transportKind,
-              endpoint_url = @endpointUrl,
-              command = @command,
-              args_json = @argsJson,
-              status = @status,
-              enabled = @enabled,
-              agent_enabled = @agentEnabled,
-              disclaimer_accepted_at = @disclaimerAcceptedAt,
-              disclaimer_text_hash = @disclaimerTextHash,
-              last_connected_at = @lastConnectedAt,
-              last_error = @lastError,
-              session_id = @sessionId,
-              protocol_version = @protocolVersion,
-              remote_server_info_json = @remoteServerInfoJson,
-              remote_capabilities_json = @remoteCapabilitiesJson,
-              discovered_tools_json = @discoveredToolsJson,
-              updated_at = @updatedAt
-          WHERE id = @id
-        `,
-      )
-      .run(nextRecord);
-  } else {
-    getSqlite()
-      .prepare(
-        `
-          INSERT INTO external_mcp_servers (
-            id, source, registry_url, package_name, documentation_url, repository_url, display_name, description, version,
-            transport_kind, endpoint_url, command, args_json, status, enabled, agent_enabled, disclaimer_accepted_at,
-            disclaimer_text_hash, created_at, updated_at, remote_server_info_json,
-            remote_capabilities_json, discovered_tools_json, config_json, secret_json
-          )
-          VALUES (@id, @source, @registryUrl, @packageName, @documentationUrl, @repositoryUrl, @displayName, @description, @version,
-            @transportKind, @endpointUrl, @command, @argsJson, @status, @enabled, @agentEnabled, @disclaimerAcceptedAt,
-            @disclaimerTextHash, @createdAt, @updatedAt, @remoteServerInfoJson,
-            @remoteCapabilitiesJson, @discoveredToolsJson, @configJson, @secretJson)
-        `,
-      )
-      .run(nextRecord);
-  }
+  getSqlite()
+    .prepare(
+      `
+        INSERT INTO external_mcp_servers (
+          id, source, registry_url, package_name, documentation_url, repository_url, display_name, description, version,
+          transport_kind, endpoint_url, command, args_json, status, enabled, agent_enabled, disclaimer_accepted_at,
+          disclaimer_text_hash, created_at, updated_at, remote_server_info_json,
+          remote_capabilities_json, discovered_tools_json, config_json, secret_json
+        )
+        VALUES (@id, @source, @registryUrl, @packageName, @documentationUrl, @repositoryUrl, @displayName, @description, @version,
+          @transportKind, @endpointUrl, @command, @argsJson, @status, @enabled, @agentEnabled, @disclaimerAcceptedAt,
+          @disclaimerTextHash, @createdAt, @updatedAt, @remoteServerInfoJson,
+          @remoteCapabilitiesJson, @discoveredToolsJson, @configJson, @secretJson)
+      `,
+    )
+    .run(nextRecord);
   return getRequiredServer(id);
 };
 
@@ -992,7 +978,7 @@ export const getExternalMcpServerConfigSchema = (
         },
       ],
       completeness: "known-partial",
-      sources: server.source === "registry" ? ["marketplace", "manual"] : ["manual"],
+      sources: ["manual"],
       notes: [
         "This schema is a known configuration draft for stdio MCP servers and may be incomplete.",
         "Args must be entered as a JSON string array.",
@@ -1036,7 +1022,7 @@ export const getExternalMcpServerConfigSchema = (
       },
     ],
     completeness: "known-partial",
-    sources: server.source === "registry" ? ["marketplace", "manual"] : ["manual"],
+    sources: ["manual"],
     notes: [
       "This schema is a known configuration draft for streamable-http MCP servers and may be incomplete.",
     ],
@@ -1241,11 +1227,8 @@ async function acquireClient(row: ExternalMcpServerRow): Promise<LiveMcp> {
         fetch: (url, init) => fetch(url, {...init, redirect:"error",
           signal: AbortSignal.any([...(init?.signal ? [init.signal] : []),AbortSignal.timeout(config.timeoutMs)])}),
       });
-  if(transport instanceof StreamableHttpTransport)transport.setProtocolVersion(MCP_PROTOCOL_VERSION);
-  const client = new McpClient({
-    name:"Mira Desktop",version:"1.0.0",protocolVersion:MCP_PROTOCOL_VERSION,
-    requestTimeoutMs:config.timeoutMs,connectTimeoutMs:config.timeoutMs,
-  });
+
+  const client = createClient(config.timeoutMs);
   const entry: LiveMcp = {client,transport,ready:Promise.resolve()};
   sessions.set(row.id,entry);
   let established=false;
@@ -1255,12 +1238,7 @@ async function acquireClient(row: ExternalMcpServerRow): Promise<LiveMcp> {
     markConnectionFailed(row.id,new Error("External MCP connection closed"),row);
   });
   entry.ready = (async () => {
-    await client.connect(transport);
-    // Preserve the currently supported session-based product contract.
-    // The newer stateless protocol can resend a tools/call with input/header
-    // negotiation; it needs a separate side-effect safety verification.
-    if (client.protocolVersion === "2026-07-28")
-      throw new Error("Stateless MCP protocol is not yet admitted by Mira's invocation contract");
+    await negotiate(client, transport);
     if (sessions.get(row.id) !== entry) throw new Error("MCP configuration changed while connecting");
     const at=nowIso();
     const sessionId=transport instanceof StreamableHttpTransport ? transport.sessionId : "stdio:"+row.id;
@@ -1295,51 +1273,13 @@ export const connectExternalMcpServer = async (serverId: string): Promise<Extern
   return getRequiredServer(serverId);
 };
 
-const normalizeDiscoveredTools = (
-  serverId: string,
-  tools: ToolsListResult["tools"],
-): ExternalMcpDiscoveredTool[] =>
-  (tools ?? [])
-    .filter((tool) => typeof tool.name === "string" && tool.name.trim())
-    .map((tool) => {
-      const remoteToolName = tool.name!.trim();
-      const projected = toProjectedTool({
-        serverId,
-        serverDisplayName: serverId,
-        remoteToolName,
-        title: tool.title?.trim() || remoteToolName,
-        description: tool.description ?? "",
-        inputSchema: tool.inputSchema ?? { type: "object", additionalProperties: true },
-        ...(tool.outputSchema ? { outputSchema: tool.outputSchema } : {}),
-        ...(parseToolAnnotations(tool.annotations) ? { annotations: parseToolAnnotations(tool.annotations) } : {}),
-      });
-      return {
-        name: projected.remoteToolName,
-        title: projected.title,
-        description: projected.description,
-        inputSchema: projected.inputSchema,
-        ...(projected.outputSchema ? { outputSchema: projected.outputSchema } : {}),
-        ...(projected.annotations ? {annotations:projected.annotations} : {}),
-        projectedCapabilityId: projected.id,
-      };
-    });
-
 const registerProjectedTool = (
   server: ExternalMcpServerRecord,
   tool: ExternalMcpDiscoveredTool,
 ) => {
-  const projected = toProjectedTool({
-    serverId: server.id,
-    serverDisplayName: server.displayName,
-    remoteToolName: tool.name,
-    title: tool.title,
-    description: tool.description,
-    inputSchema: tool.inputSchema,
-    ...(tool.outputSchema ? { outputSchema: tool.outputSchema } : {}),
-    ...(tool.annotations ? {annotations:tool.annotations} : {}),
-  });
+  const projected = projectTool(server, tool);
   const implementation: ToolImplementation = {
-    definition: toExternalMcpToolDefinition(projected),
+    definition: projected,
     execute: async (context) => {
       context.pushEvent({
         type: "invocation:progress",
@@ -1383,13 +1323,7 @@ const registerProjectedTool = (
           {code:"external_mcp_outcome_uncertain",retryable:false,suggestedAction:"Reconcile external effects before another invocation."});
       }
       const safe=redactSensitiveValue(remote,secretsFor(row)) as typeof remote;
-      return {
-        content:safe.content.map(block=>({...block})),
-        isError:safe.isError===true,
-        structuredContent:{type:"external_mcp",serverId:server.id,remoteToolName:tool.name,
-          invocationStatus:"completed",recoveryOccurred,result:{...safe,content:safe.content.map(block=>
-            block.type==="image"?{type:"image",mimeType:block.mimeType,omittedFromStructuredResult:true}:block)}},
-      };
+      return toolResult(server.id, tool.name, safe, recoveryOccurred);
     },
   };
   registerTool(implementation);
@@ -1456,6 +1390,7 @@ const isExternalMcpRuntimeEligible = (server: ExternalMcpServerRecord) =>
   isExternalMcpTransportConfigured(server);
 
 export const externalMcpBindingFingerprint = (id:string):string|undefined => {
+  if (id.startsWith("mcp:builtin~")) return builtinBinding(id);
   const matches=listExternalMcpServers().flatMap(server=>server.discoveredTools
     .filter(tool=>tool.projectedCapabilityId===id).map(tool=>({server,tool})));
   if(matches.length!==1)return undefined;
@@ -1467,7 +1402,7 @@ export const externalMcpBindingFingerprint = (id:string):string|undefined => {
 };
 
 export const resolveAgentEligibleExternalMcpCapabilities = (): ToolDefinition[] => {
-  const eligible: ToolDefinition[] = [];
+  const eligible: ToolDefinition[] = eligibleBuiltins();
   for (const server of listExternalMcpServers()) {
     if (!isExternalMcpRuntimeEligible(server) || !server.agentEnabled) {
       continue;

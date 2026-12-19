@@ -156,12 +156,10 @@ test("initializeModelConfigDatabase upgrades legacy model-role tables and seeds 
     modelConfigRepository.findDefaultByType("imageGeneration");
   assert.ok(taskConfig);
   assert.ok(!agentTaskConfig);
-  assert.ok(imageGenerationConfig);
+  assert.ok(!imageGenerationConfig);
   assert.equal(JSON.parse(taskConfig!.params).temperature,0.7);
   assert.equal(JSON.parse(taskConfig!.params).maxTokens,2048);
-  assert.deepEqual(JSON.parse(imageGenerationConfig!.params),{enabled:true});
-  assert.deepEqual(Object.keys(modelConfigService.getParamTemplates()).sort(),["imageGeneration","voice"]);
-  assert.equal(modelConfigService.getParamTemplates().imageGeneration.length,1);
+  assert.deepEqual(Object.keys(modelConfigService.getParamTemplates()).sort(),["voice"]);
   assert.ok(modelConfigService.getAllDefaultConfigs().every(c=>!["llm","task","agentTask","evaluation","embedding","rerank"].includes(c.type)));
 
   const codePlan = providerConnectionRepository.findById("volcengine-code-plan");
@@ -189,7 +187,7 @@ test("initializeModelConfigDatabase upgrades legacy provider_code constraint so 
   assert.equal(updated.remoteModelId, "gemini-2.5-flash");
 });
 
-test("provider settings detail surfaces voice and imageGeneration assignments", () => {
+test("provider settings detail surfaces only the voice assignment", () => {
   providerModelRepository.replaceForProvider("ollama", [
     {
       providerCode: "ollama",
@@ -200,28 +198,14 @@ test("provider settings detail surfaces voice and imageGeneration assignments", 
       syncedAt: "2026-07-06T10:00:00.000Z",
     },
   ]);
-  providerModelRepository.replaceForProvider("openai", [
-    {
-      providerCode: "openai",
-      remoteModelId: "flux-image",
-      modelName: "flux-image",
-      rawPayloadJson: JSON.stringify({ name: "flux-image" }),
-      isActive: true,
-      syncedAt: "2026-07-06T10:00:00.000Z",
-    },
-  ]);
-
   providerSettingsService.selectRoleModel("ollama", "voice", "qwen-agent");
-  providerSettingsService.selectRoleModel(
-    "openai",
-    "imageGeneration",
-    "flux-image",
-  );
 
   const ollamaDetail = providerSettingsService.getProviderDetail("ollama");
   const openAiDetail = providerSettingsService.getProviderDetail("openai");
   const summaries = providerSettingsService.getProviderSummaries();
   const ollamaSummary = summaries.find((item) => item.code === "ollama");
+  assert.deepEqual(Object.keys(openAiDetail.assignments), ["voice"]);
+  assert.deepEqual(ollamaSummary?.capabilities.supportsRoles, ["voice"]);
 
   assert.deepEqual(ollamaDetail.assignments.voice, {
     providerCode: "ollama",
@@ -230,27 +214,7 @@ test("provider settings detail surfaces voice and imageGeneration assignments", 
     remoteModelId: "qwen-agent",
     modelName: "qwen-agent",
   });
-  assert.deepEqual(openAiDetail.assignments.imageGeneration, {
-    providerCode: "openai",
-    providerConnectionId: "openai",
-    providerTemplateCode: "openai",
-    remoteModelId: "flux-image",
-    modelName: "flux-image",
-  });
-  assert.equal(openAiDetail.provider.capabilities.imageAdapter, "openai-images");
   assert.ok(ollamaDetail.provider.capabilities.supportsRoles.includes("voice"));
-  assert.equal(
-    openAiDetail.provider.capabilities.supportsRoles.includes("imageGeneration"),
-    true,
-  );
-  assert.equal(ollamaSummary?.capabilities.imageAdapter, "none");
-});
-
-test("provider settings expose image adapter capability for openai", () => {
-  const detail = providerSettingsService.getProviderDetail("openai");
-
-  assert.equal(detail.provider.capabilities.imageAdapter, "openai-images");
-  assert.ok(detail.provider.capabilities.supportsRoles.includes("imageGeneration"));
 });
 
 test("retired language-only Plan templates are not seeded or advertised", async () => {
@@ -260,23 +224,6 @@ test("retired language-only Plan templates are not seeded or advertised", async 
   await assert.rejects(()=>providerSettingsService.syncProviderModels("historic-plan"),/retired/);
   assert.ok(providerConnectionRepository.findById("historic-plan"));
   assert.throws(()=>providerSettingsService.selectRoleModel("historic-plan","voice","old"),/does not support/);
-});
-
-test("custom openai-compatible provider exposes image adapter capability", () => {
-  const custom = providerSettingsService.createProviderConnection({
-    templateCode: "openai-compatible-custom",
-    displayName: "Custom Image Provider",
-    baseUrl: "https://image.example.com/v1",
-    apiKey: "image-key",
-  });
-
-  const detail = providerSettingsService.getProviderDetail(custom.id);
-
-  assert.equal(detail.provider.capabilities.imageAdapter, "openai-images");
-  assert.equal(
-    detail.provider.capabilities.supportsRoles.includes("imageGeneration"),
-    true,
-  );
 });
 
 test("provider settings can bind a manually typed model id that is not in synced models", () => {
@@ -427,18 +374,12 @@ test("deleting a custom provider clears every default role binding that points t
     },
   ]);
 
-  providerSettingsService.selectRoleModel(custom.id, "imageGeneration", "llm-model");
   providerSettingsService.selectRoleModel(custom.id, "voice", "embed-model");
 
   providerSettingsService.deleteProviderConnection(custom.id);
 
-  const imageConfig = modelConfigRepository.findDefaultByType("imageGeneration");
   const voiceConfig = modelConfigRepository.findDefaultByType("voice");
 
-  assert.equal(imageConfig?.providerConnectionId, null);
-  assert.equal(imageConfig?.providerCode, null);
-  assert.equal(imageConfig?.remoteModelId, null);
-  assert.equal(imageConfig?.name, "");
 
   assert.equal(voiceConfig?.providerConnectionId, null);
   assert.equal(voiceConfig?.providerCode, null);
@@ -499,8 +440,8 @@ test("historical language roles stay inert across startup, settings and backup",
 });
 
 
-test("retrieval defaults are not seeded and historical assignments remain inert", () => {
-  for (const type of ["embedding","rerank"] as const) {
+test("retired defaults are not seeded and historical assignments remain inert", () => {
+  for (const type of ["embedding","rerank","imageGeneration"] as const) {
     assert.ok(!modelConfigRepository.findDefaultByType(type));
     modelConfigRepository.upsertDefault({type,name:"historical",providerCode:"ollama",providerConnectionId:null,remoteModelId:"legacy",params:'{"enabled":true}'});
     const before = modelConfigRepository.findDefaultByType(type);

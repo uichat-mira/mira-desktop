@@ -54,7 +54,7 @@ function Chat(){
   return <UChatThreadView activeThreadId={current.activeThreadId} focus={nav?.focus} title="Thread"
     messages={current.threads.find(t=>t.id===current.activeThreadId)?.messages??[]}
     composer={{text:"",attachments:[]}} runStatus={{type:"idle"}} threadStatus="ready"
-    capabilities={{composerActions:[],messagePresentation:{}}} hasKnowledgeBase={false} placeholder="Type" isSendDisabled={false}
+    capabilities={{composerActions:[],messagePresentation:{}}} placeholder="Type" isSendDisabled={false}
     onComposerTextChange={()=>{}} onComposerAttachmentsChange={()=>{}} onSend={()=>{}} onComposerAction={()=>{}}
     threadContextTags={[]} resolveAttachmentSource={s=>s} slots={{DurableActivityAction:TrajectoryActivityAction}}/>;
 }

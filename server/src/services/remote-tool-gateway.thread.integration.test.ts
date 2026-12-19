@@ -268,9 +268,9 @@ describe("official Cloud MCP thread workspace execution", () => {
     const workspaceRoot = remoteThreadWorkspaceService.plan({ ...context, userId: user.id }).rootPath;
     expect(workspaceRoot).toBeTruthy();
     expect(fs.statSync(workspaceRoot!).isDirectory()).toBe(true);
-    expect(completed.content ?? "").toContain(workspaceRoot!);
     const receipt = getHarnessInvocation(completed.invocationId)?.result as { output: string; stdout: string; stderr: string; exitCode: number; continuationId: string; nextOutputOffset: number };
     const modelOutput = JSON.parse(completed.content!);
+    expect(modelOutput.output).toContain(workspaceRoot!);
     expect(modelOutput).toMatchObject({output:receipt.output,exitCode:receipt.exitCode,continuationId:receipt.continuationId,nextOutputOffset:receipt.nextOutputOffset});
     expect(modelOutput).not.toHaveProperty("stdout");
     expect(modelOutput).not.toHaveProperty("stderr");

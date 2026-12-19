@@ -126,10 +126,10 @@ vi.mock("@/shared/api/officeSuiteSkills", () => ({
 
 vi.mock("@/shared/api/tools", () => ({
   getMcpTools: vi.fn().mockResolvedValue([]),
+  getImageReadiness: vi.fn().mockResolvedValue({ state: "unavailable" }),
 }));
 
 vi.mock("@/shared/api/thread", () => ({
-  listChatWorkspaces: vi.fn().mockResolvedValue([]),
   createChatWorkspace: vi.fn(),
   updateThread: vi.fn(),
   approveAgentRun: vi.fn(),
@@ -465,7 +465,7 @@ describe("UChatThread", () => {
     );
   });
 
-  test("keeps Role image action available when Agent is enabled and no Knowledge Base is bound", async () => {
+  test("renders saved role replies without the retired image action", async () => {
     runtimeSelectorState.activeThreadId = "thread-1";
     runtimeSelectorState.threads = [
       {
@@ -498,11 +498,8 @@ describe("UChatThread", () => {
       render(<UChatThread />, { wrapper: WorkbenchFixture });
     });
 
-    assert.ok(
-      screen.getByRole("button", {
-        name: i18n.t("chat.thread.media.generateImage"),
-      }),
-    );
+    assert.ok(screen.getByText("A cinematic portrait."));
+    assert.equal(screen.queryByRole("button", { name: /generate image|生成图片/i }), null);
   });
 
   test("allows another thread to send while a different thread is running", async () => {

@@ -244,6 +244,15 @@ export class AtlasReader {
     return { type: 'collections', collectionIds: ids };
   }
 
+  checkIndex() {
+    const provider = this.provider;
+    if (!provider) throw new AtlasError('EMBEDDING_NOT_CONFIGURED', 'Model required');
+    return this.store.read(() => {
+      const generation = this.activeGenerationFor(provider);
+      if (generation.status !== 'ready' || !this.store.countChunks(generation.id)) throw new AtlasError('INDEX_NOT_READY', 'No indexed chunks');
+    });
+  }
+
   private activeGenerationFor(provider: EmbeddingProvider): IndexGeneration {
     const generation = this.store.getActiveGeneration();
     if (!generation) {
@@ -338,7 +347,7 @@ export class AtlasReader {
     };
   }
 
-  async search(request: { query: string; scope?: SearchScope; limit?: number }): Promise<SearchResponse> {
+  async search(request: { signal?: AbortSignal; query: string; scope?: SearchScope; limit?: number }): Promise<SearchResponse> {
     const provider = this.provider;
     const query = request.query?.trim() ?? '';
     if (!query) throw new AtlasError('INVALID_ARGUMENT', 'query must not be empty');
@@ -376,7 +385,7 @@ export class AtlasReader {
     let embeddingMs = 0;
     if (policy.mode !== 'lexical') {
       const embeddingStarted = performance.now();
-      const [vector] = await provider!.embed([query]);
+      const [vector] = await provider!.embed([query], request.signal);
       embeddingMs = performance.now() - embeddingStarted;
       if (!vector || vector.length !== provider!.descriptor.dimensions) {
         throw new AtlasError('EMBEDDING_FAILED', 'query embedding dimensions do not match the provider');

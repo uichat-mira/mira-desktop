@@ -92,6 +92,26 @@ describe("independent language model configuration", () => {
     getSqlite().prepare("UPDATE language_model_providers SET api_key_encrypted=? WHERE id=?").run("plaintext", provider.id);
     expect(() => languageModelProviders.resolve(1, provider.id)).toThrow(/Secure language model settings/);
   });
+  it("uses the Pi Workers AI chat catalog offline only for canonical Workers AI endpoints", async () => {
+    const { getBuiltinModels } = await import("pi-ai-durable/providers/all");
+    const { workersAiAccount } = await import("@ui-chat-mira/core/language-models");
+    const endpoint = "https://api.cloudflare.com/client/v4/accounts/" + "a".repeat(32) + "/ai/v1";
+    const provider = languageModelProviders.create(1, { ...input, endpoint, models: [] });
+    expect(workersAiAccount({ ...provider, endpoint: endpoint + "/other" })).toBeNull();
+    expect(workersAiAccount({ ...provider, protocol: "openai-responses" })).toBeNull();
+    expect(workersAiAccount({ ...provider, endpoint: endpoint.replace(".com/", ".com.example/") })).toBeNull();
+    const network = vi.spyOn(globalThis, "fetch").mockRejectedValue(new Error("Unexpected network request"));
+    try {
+      const response = await app.inject({ method: "POST", url: path + "/" + provider.id + "/discover" });
+      expect(response.statusCode).toBe(200);
+      const expected = getBuiltinModels("cloudflare-workers-ai").filter(m => m.api === "openai-completions");
+      expect(expected.length).toBeGreaterThan(0);
+      expect(response.json().data).toEqual(expected.map(({ id, name }) => ({ id, name })));
+      expect(network).not.toHaveBeenCalled();
+      expect(languageModelProviders.resolve(1, provider.id).models).toEqual([]);
+    } finally { network.mockRestore(); }
+  });
+
   it("discovers and invokes the saved configuration over HTTP without reading old providers", async () => {
     const seen: { path: string; authorization?: string; model?: string }[] = [];
     const budgets: number[] = [];
@@ -103,7 +123,7 @@ describe("independent language model configuration", () => {
       seen.push({ path: req.url!, authorization: req.headers.authorization, model: body.model });
       if (req.url === "/prefix/v1/models") {
         res.writeHead(200, { "Content-Type": "application/json" });
-        res.end(JSON.stringify({ data: [{ id: "@cf/meta/model" }, { id: "new", display_name: "New model" }] }));
+        res.end(JSON.stringify({ data: [{ id: "@cf/meta/model" }, { id: "new", display_name: "New model", context_length:131072,max_output_tokens:65536 }] }));
         return;
       }
       if (req.url === "/prefix/v1/chat/completions") {
@@ -125,7 +145,7 @@ describe("independent language model configuration", () => {
     resetDatabaseClients();
     const discovered = await app.inject({ method: "POST", url: path + "/" + id + "/discover" });
     expect(discovered.statusCode).toBe(200);
-    expect(discovered.json().data).toEqual([{ id: "@cf/meta/model", name: "@cf/meta/model" }, { id: "new", name: "New model" }]);
+    expect(discovered.json().data).toEqual([{ id: "@cf/meta/model", name: "@cf/meta/model" }, { id: "new", name: "New model", discovered:{contextWindow:131072,maxTokens:65536} }]);
     expect((await app.inject({ url: path })).json().data[0].models).toEqual(input.models);
     expect((await app.inject({ method: "POST", url: path + "/" + id + "/test", payload: { modelId: "new" } })).statusCode).toBe(400);
     const tested = await app.inject({ method: "POST", url: path + "/" + id + "/test", payload: { modelId: "@cf/meta/model" } });

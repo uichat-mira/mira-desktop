@@ -7,6 +7,11 @@ import { getSqlite, resetDatabaseClients } from "@/db/index.js";
 import { createAccessToken, createLocalLoginAccessToken, initializeAuthDatabase } from "@/db/auth.db.js";
 import { sendRouteError } from "@/utils/route-errors.js";
 import { AtlasHost, atlasDatabasePath } from "./host.js";
+import { createAtlasBuiltin } from "./builtin.js";
+import * as authority from "@/services/chujie-observation.service.js";
+import { getToolImplementation, listToolDefinitions } from "@/harness/registry.js";
+import { builtinBinding, eligibleBuiltins } from "../mcp/builtin.js";
+import type { ToolInvocationContext } from "../tools/core/definitions.js";
 import { AtlasModelSettings } from "./model-config.js";
 import { registerAtlasModelRoutes } from "./model-routes.js";
 
@@ -56,12 +61,82 @@ beforeEach(() => {
 afterEach(async () => {
   for (const fn of cleanup.splice(0)) await fn();
   resetDatabaseClients();
+  vi.restoreAllMocks();
   vi.unstubAllGlobals();
   vi.unstubAllEnvs();
   rmSync(dir, { recursive: true, force: true });
 });
 
 describe("Atlas dedicated model settings", () => {
+  it("negotiates Pi MCP, gates all tools, revokes old handles and recovers without billing probes", async () => {
+    const { host, settings } = await setup();
+    const service = createAtlasBuiltin(host, settings);
+    cleanup.unshift(() => service.stop());
+    const profile = "local";
+    const session = vi.spyOn(authority, "currentLocalChatSession").mockReturnValue({ profileId: profile, userId: 1, threadId: "t" });
+    await service.start();
+    expect(service.view(profile)).toEqual({ state: "model", agentEnabled: false });
+    await settings.save(config(true));
+    await host.idle();
+    expect((await service.update(profile)).state).toBe("unverified");
+    expect(wire).not.toHaveBeenCalled();
+    await settings.testConnection();
+    expect(service.view(profile).state).toBe("empty");
+    await seed(host);
+    await host.idle();
+    await service.update(profile);
+    expect(service.view(profile).state).toBe("ready");
+    expect(eligibleBuiltins()).toHaveLength(0);
+    wire.mockClear();
+    await service.update(profile, true);
+    expect(eligibleBuiltins()).toHaveLength(3);
+    expect(wire).not.toHaveBeenCalled();
+    const id = "mcp:builtin~atlas:tool:atlas_search";
+    const binding = builtinBinding(id);
+    const tool = getToolImplementation(id)!;
+    const ctx = { userId: 1, threadId: "t", args: { query: "Synthetic" }, signal: new AbortController().signal } as ToolInvocationContext;
+    const result = await tool.execute(ctx);
+    expect(result.content).toHaveLength(1);
+    expect(result.content[0]).toMatchObject({type:"text", text:expect.stringContaining('"documentVersion":1')});
+    const block = result.content[0];
+    if (block.type !== "text") throw Error("Expected Atlas text result");
+    const response = JSON.parse(block.text);
+    expect(response).not.toHaveProperty("meta");
+    expect(response.results[0]).toMatchObject({
+      documentId: "d", documentVersion: 1, chunkId: expect.any(String),
+      startOffset: 0, endOffset: expect.any(Number), score: expect.any(Number),
+    });
+    expect(response.results[0]).not.toHaveProperty("ranks");
+    expect(wire).toHaveBeenCalledTimes(1);
+    const read = getToolImplementation("mcp:builtin~atlas:tool:atlas_read")!;
+    const stale = await read.execute({...ctx,args:{document_id:"d",document_version:2}});
+    expect(stale.isError).toBe(true);
+    expect(service.view(profile).state).toBe("ready");
+    session.mockReturnValue(undefined);
+    expect(eligibleBuiltins()).toHaveLength(0);
+    await expect(tool.execute(ctx)).rejects.toThrow();
+    session.mockReturnValue({profileId:profile,userId:1,threadId:"t"});
+    await expect(tool.execute({...ctx,threadId:"other"})).rejects.toThrow();
+    const pending = service.update(profile,false);
+    expect(builtinBinding(id)).toBeUndefined();
+    await pending;
+    await service.update(profile,true);
+    expect(builtinBinding(id)).not.toEqual(binding);
+    await expect(tool.execute(ctx)).rejects.toThrow();
+    expect(wire).toHaveBeenCalledTimes(1);
+    expect(listToolDefinitions().filter(d=>d.id.startsWith("mcp:builtin~"))).toHaveLength(3);
+    wire.mockResolvedValueOnce(Response.json({}, {status:401}));
+    await expect(getToolImplementation(id)!.execute({...ctx,args:{query:"uncached"}})).rejects.toThrow();
+    expect(eligibleBuiltins()).toHaveLength(0);
+    expect((await service.update(profile)).state).toBe("unverified");
+    await settings.testConnection();
+    expect(eligibleBuiltins()).toHaveLength(3);
+    const change = settings.save(config(false));
+    await change;
+    expect(eligibleBuiltins()).toHaveLength(0);
+    await service.stop();
+    expect(getToolImplementation(id)).toBeUndefined();
+  }, 20000);
   it("stores only authenticated ciphertext, denies egress by default, and retains originals", async () => {
     const { host, settings } = await setup();
     await seed(host);
@@ -98,6 +173,7 @@ describe("Atlas dedicated model settings", () => {
     const reopened = await setup();
     await reopened.host.idle();
     expect(reopened.settings.view().status).toBe("configured");
+    expect(reopened.settings.verified).toBe(true);
     expect(wire).not.toHaveBeenCalled();
     expect(await reopened.host.access(r => r.store.getActiveGeneration()?.documentVersions.d)).toBe(1);
   }, 20000);
@@ -130,6 +206,31 @@ describe("Atlas dedicated model settings", () => {
     await host.idle();
     expect(await host.access(r=>r.store.getActiveGeneration()?.documentVersions.d)).toBe(2);
   }, 20000);
+  it.each(["development", undefined])("reopens with the shared Desktop dev key (NODE_ENV=%s)", async mode => {
+    vi.stubEnv("NODE_ENV", mode);
+    vi.stubEnv("UI_CHAT_CLOUD_IPC_CHILD", "1");
+    vi.stubEnv("SETTINGS_SECRET", undefined);
+    vi.stubEnv("LANGUAGE_MODEL_SETTINGS_SECRET", randomBytes(32).toString("hex"));
+    const { host, settings } = await setup();
+    expect(settings.view().storageAvailable).toBe(true);
+    await settings.save(config(false));
+    await settings.close();
+    await host.close();
+    const reopened = await setup();
+    expect(reopened.settings.view().config?.hasCredential).toBe(true);
+    expect(process.env.SETTINGS_SECRET).toBeUndefined();
+    expect(wire).not.toHaveBeenCalled();
+  });
+  it("keeps explicit Atlas keys authoritative and requires one in production", async () => {
+    vi.stubEnv("NODE_ENV", "development");
+    vi.stubEnv("LANGUAGE_MODEL_SETTINGS_SECRET", randomBytes(32).toString("hex"));
+    const { settings } = await setup();
+    vi.stubEnv("SETTINGS_SECRET", "short");
+    expect(settings.view().storageAvailable).toBe(false);
+    vi.stubEnv("NODE_ENV", "production");
+    vi.stubEnv("SETTINGS_SECRET", undefined);
+    expect(settings.view().storageAvailable).toBe(false);
+  });
   it("fails closed for missing, default or changed storage keys", async () => {
     const { host, settings } = await setup();
     vi.stubEnv("SETTINGS_SECRET", "");
@@ -212,10 +313,17 @@ describe("Atlas dedicated model settings", () => {
     const app = Fastify();
     cleanup.unshift(() => app.close());
     app.setErrorHandler(sendRouteError);
-    await registerAtlasModelRoutes(app, settings);
+    const builtin = createAtlasBuiltin(host, settings);
+    cleanup.unshift(() => builtin.stop());
+    await builtin.start();
+    await registerAtlasModelRoutes(app, settings, builtin);
+    expect((await app.inject({method:"PUT",url:"/atlas/agent",payload:{agentEnabled:true}})).statusCode).toBe(401);
     expect((await app.inject({method:"GET",url:"/atlas/model"})).statusCode).toBe(401);
     expect((await app.inject({method:"PUT",url:"/atlas/model",headers:{authorization:"Bearer "+createAccessToken(user)},payload:config(true)})).statusCode).toBe(401);
     const headers = {authorization:"Bearer "+createLocalLoginAccessToken(user)};
+    const grant = await app.inject({method:"PUT",url:"/atlas/agent",headers,payload:{agentEnabled:true}});
+    expect(grant.json().data).toEqual({state:"model",agentEnabled:true});
+    expect(wire).not.toHaveBeenCalled();
     const malformed = await app.inject({method:"PUT",url:"/atlas/model",
       headers:{...headers,"content-type":"application/json"},payload:JSON.stringify({credential}).slice(0,-1)+" INVALID"});
     expect(malformed.statusCode).toBe(400);

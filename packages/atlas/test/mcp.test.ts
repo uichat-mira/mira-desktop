@@ -153,7 +153,7 @@ test('independent stdio MCP client completes initialize, tools/list and all thre
       vectorWeight: 50,
       rrfK: 60,
       candidateLimit: 40,
-      defaultLimit: 8,
+      defaultLimit: 5,
     });
     assert.deepEqual(meta.rerank, { configured: false, status: 'not_configured' });
     assert.deepEqual(meta.generation, { calls: 0 });

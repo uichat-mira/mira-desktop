@@ -1,3 +1,4 @@
+import { builtinSources } from "@/mcp/builtin.js";
 import {
   createRegistry, defineExtension, defineTool, GenerationTask, ToolTask, hook,
   ToolResultEntry, type EntryRecord, type EntryId, type Cursor, type ToolRegistration, type PromptSection,
@@ -235,7 +236,9 @@ export function createDurableGovernance(state: DurableHostContext, durableApprov
           const ref=result.images?.length?(await api.agent(context)).model:undefined;
           const imageModel=ref?api.models.getModel(ref.provider,ref.modelId):undefined;
           const projected=await projectNativeResult(result.text,result.images??[],options.vision===true,context.abortSignal,imageModel);
+          const sources = result.status === "completed" ? builtinSources(meta.toolId, result.text) : undefined;
           const details = {
+            ...(sources?.length ? {sources} : {}),
             runId: state.runId, nativeCallId: api.callId, nativeTaskId: api.taskId,
             toolId: meta.toolId, status: uncertain?"uncertain":result.status,
             ...(reconciliation?{reconciliation}:{}),

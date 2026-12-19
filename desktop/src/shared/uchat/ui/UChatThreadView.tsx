@@ -346,7 +346,6 @@ export function UChatThreadView({
   runStatus,
   threadStatus,
   capabilities,
-  hasKnowledgeBase,
   placeholder,
   isSendDisabled,
   isComposerDisabled = isSendDisabled,
@@ -378,7 +377,6 @@ export function UChatThreadView({
   runStatus: ChatRunStatus;
   threadStatus: "idle" | "loading" | "ready" | "error";
   capabilities: ChatRuntimeCapabilities;
-  hasKnowledgeBase: boolean;
   placeholder: string;
   isComposerDisabled?: boolean;
   isSendDisabled: boolean;
@@ -406,6 +404,7 @@ export function UChatThreadView({
   agent?: UChatAgentUIController;
   /** Optional app-owned editor replacing the default textarea. */
   renderComposerEditor?: (props: {
+    inputRef: React.RefObject<HTMLTextAreaElement>;
     value: string;
     placeholder: string;
     disabled: boolean;
@@ -457,6 +456,7 @@ export function UChatThreadView({
     setEditingUserMessage(current => current?.id === id ? { ...current, draftText: current.originalText } : current);
   }, []);
   const cancelEditUserMessage = useCallback(() => setEditingUserMessage(null), []);
+  const composerInput = useRef<HTMLTextAreaElement | null>(null);
   const scrollViewportRef = useRef<HTMLDivElement | null>(null);
   const contentColumnRef = useRef<HTMLDivElement | null>(null);
   const disclosureChoices = useRef(new Map<string, boolean>());
@@ -579,7 +579,7 @@ export function UChatThreadView({
         </div>
 
         <div className="relative flex min-h-0 flex-1">
-          <div className="relative flex min-h-0 min-w-0 flex-1 overflow-hidden rounded-tl-[14px] border-l border-border/70 bg-surface-secondary">
+          <div className="relative flex min-h-0 min-w-0 flex-1 overflow-hidden bg-surface-secondary">
             <UChatThreadHeader
               title={title}
               corner={HeaderCorner ? <HeaderCorner /> : undefined}
@@ -711,6 +711,7 @@ export function UChatThreadView({
 
                         {renderComposerEditor ? (
                           renderComposerEditor({
+                            inputRef: composerInput,
                             value: composer.text,
                             placeholder,
                             disabled: isComposerDisabled,
@@ -725,6 +726,7 @@ export function UChatThreadView({
                           })
                         ) : (
                           <textarea
+                            ref={composerInput}
                             value={composer.text}
                             onChange={(event) =>
                               onComposerTextChange(event.target.value)
@@ -771,7 +773,7 @@ export function UChatThreadView({
                           }
                           submitLabel={t("chat.thread.actions.send")}
                           composerTools={<UChatAgentComposerTools controller={agent} />}
-                          composerEndTools={slots?.ComposerTools ? <slots.ComposerTools /> : null}
+                          composerEndTools={slots?.ComposerTools ? <slots.ComposerTools inputRef={composerInput} disabled={isComposerDisabled} threadId={activeThreadId} /> : null}
                           onComposerAction={onComposerAction}
                           onRemoveThreadContextTag={onRemoveThreadContextTag}
                           onSubmit={() => {

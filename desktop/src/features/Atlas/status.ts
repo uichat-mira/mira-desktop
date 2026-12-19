@@ -1,6 +1,5 @@
 import type {
   AtlasCollection,
-  AtlasDocumentIndexStatus,
   AtlasDocumentSummary,
   AtlasIndexStatus,
   AtlasModelView,
@@ -100,16 +99,4 @@ export function documentDisplayStatus(
   }
   if (!indexMatchesModel(index, model)) return "indexedNotRetrievable";
   return "retrievable";
-}
-
-export function statusFilterMatches(
-  status: DocumentDisplayStatus,
-  filter: "all" | AtlasDocumentIndexStatus,
-): boolean {
-  if (filter === "all") return true;
-  if (filter === "indexed") {
-    return status === "retrievable" || status === "indexedNotRetrievable";
-  }
-  if (filter === "pending") return status === "pending" || status === "pendingConfiguration" || status === "updateFailed";
-  return status === "excluded";
 }

@@ -22,6 +22,8 @@ export function bindLanguageModel(connection: Connection, modelId: string, metad
   if (!connection.apiKey) throw badRequest("The configured Pi AI protocol requires an API key");
   const model: Model<LanguageModelProtocol> = {
     ...metadata,
+    contextWindow: entry.contextWindow ?? entry.discovered?.contextWindow ?? metadata.contextWindow,
+    maxTokens: Math.min(metadata.maxTokens, entry.maxTokens ?? entry.discovered?.maxTokens ?? metadata.maxTokens),
     id: entry.id,
     name: entry.name,
     provider: "mira-language-" + connection.id,
@@ -34,7 +36,7 @@ export function bindLanguageModel(connection: Connection, modelId: string, metad
       // Native Pi owns message conversion, parsing, reasoning and tool events.
       // This binding does not resolve ambient credentials or run tool calls.
       return nativeLanguageModelApis[connection.protocol].streamSimple(model, normalizeContext(context), {
-        ...options, apiKey: connection.apiKey, cacheRetention: "none",
+        ...options, maxTokens: Math.min(options.maxTokens ?? model.maxTokens, model.maxTokens), apiKey: connection.apiKey, cacheRetention: "none",
         fetch: (input, init) => fetcher(input, { ...init, redirect: "error" }),
       });
     },

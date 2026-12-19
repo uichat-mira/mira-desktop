@@ -103,7 +103,6 @@ workspaceId
 knowledgeBaseId
 roleId
 agentEnabled
-ttsEnabled
 imageEnabled
 contextSummary
 contextSummaryUpdatedAt
@@ -120,8 +119,7 @@ updatedAt
 | `knowledgeBaseId` | 历史只读绑定；禁止新绑定及旧检索执行 |
 | `roleId` | 注入 Role prompt；在 Normal / Agent persisted path 合并数值生成参数 |
 | `agentEnabled` | 持久化 Thread 的执行路径选择；Desktop 新对话 draft 默认 `true`，历史 Thread 已持久化的 `false` 继续保留 legacy Normal/RAG compatibility |
-| `ttsEnabled` | Assistant 成功后异步生成语音 |
-| `imageEnabled` | 满足条件时 Assistant 成功后异步生成图片 |
+| `imageEnabled` | 普通智能体会话允许使用 `generate_image` |
 | `contextSummary` | 作为 request-only system context 注入 |
 | `modelName` | 当前持久化和显示；不驱动默认 Provider Resolution |
 
@@ -404,32 +402,17 @@ roleId exists
 + no knowledgeBaseId
 ```
 
-## 9. TTS 与图片后处理
+## 9. 语音与图片
 
-`ttsEnabled` / `imageEnabled` 是 Assistant 成功后的 desktop media lifecycle，不是模型原生输入能力。
+### 语音
 
-### TTS
+「设置 → 语音」按本机账号控制自动朗读，默认关闭。仅当前可见会话的新助手文本回复可触发自动朗读。手动朗读优先回放已有音频，新合成的音频通过 ChatMedia 绑定消息。
 
-```text
-Assistant persisted
-→ resolve TTS capability
-→ synthesize audio
-→ attach ChatMedia
-```
+听写仅将转写结果插入草稿，录音不进入消息或智能体上下文。详见[桌面语音运行时说明](speech/README.md)。
 
 ### Image
 
-自动图片条件：
-
-```text
-imageEnabled = true
-+ roleId exists
-+ no knowledgeBaseId
-```
-
-Assistant text 作为 prompt，调用 Image Generation Runtime，再绑定 Artifact。
-
-媒体任务异步执行。文本回答成功不等于媒体成功；失败状态写入 Message metadata。
+普通智能体会话开启生图且配置可用时，Pi 可以选择 `generate_image`。服务端在工具执行时绑定图片，客户端按媒体 ID 预览。角色和知识库会话不提供该工具。
 
 ## 10. 删除行为
 

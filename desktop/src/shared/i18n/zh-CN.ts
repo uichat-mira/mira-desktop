@@ -70,7 +70,7 @@ const zhCN = {
       evaluationCenter: "知识评测中心",
       development: "开发",
       developmentLogs: "日志",
-      mcp: "MCP 市场",
+      mcp: "连接器",
       tools: "工具",
       about: "关于",
     },
@@ -928,6 +928,8 @@ const zhCN = {
         },
       },
     },
+  },
+  auth: {
     login: {
       badge: "桌面 AI 工作台",
       titlePrefix: "把散落的知识，变成",

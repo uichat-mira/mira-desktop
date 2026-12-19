@@ -2,6 +2,7 @@ import fs from "node:fs";
 import path from "node:path";
 import Fastify from "fastify";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { imageGenerationSettingsRepository } from "@/db/repositories/image-generation-settings.repository.js";
 import mcpRoutes from "./routes.js";
 import {
   clearHarnessRegistry,
@@ -14,10 +15,11 @@ import {
 } from "../harness/invocations.js";
 import { resetHarnessRuntime } from "@/harness/runtime.js";
 import { clearWorkspaceSelection } from "../tools/workspace.js";
-import { clearExternalMcpServers } from "./external.js";
+import { clearExternalMcpServers, createExternalMcpServer, getExternalMcpServer } from "./external.js";
 import { clearToolLabBrowserRuns, createToolLabBrowserRun } from "../tools/tool-lab-browser-runs.js";
 import { sendRouteError } from "@/utils/route-errors.js";
 import { getLoggerConfig } from "@/logger";
+import { initializeAuthDatabase } from "@/db/auth.db";
 import { initializeKnowledgeBaseDatabase } from "@/db/knowledge-base.db";
 import { initializeModelConfigDatabase } from "@/db/model-config.db";
 import { integrationCapabilitiesRepository } from "@/db/repositories/integration-capabilities.repository.js";
@@ -88,6 +90,32 @@ const createToolLabApp = async () => {
 };
 
 describe("mcp routes", () => {
+  it("manages native image generation without a microapp or a credential round trip", async () => {
+    imageGenerationSettingsRepository.initialize();
+    const app = await createToolLabApp();
+    const url = "/mcp/image-generation/config";
+    const payload = { baseUrl: "https://example.invalid/v1", modelId: "gpt-image-1" };
+    const readiness = async () => (await app.inject({ url: "/mcp/image-generation/readiness" })).json().data.state;
+    try {
+      const save = await app.inject({ method: "PUT", url, payload: { ...payload, apiKey: "fixture-secret" } });
+      expect(save.statusCode).toBe(200);
+      expect(save.body).not.toContain("fixture-secret");
+      expect((await app.inject({ url })).json().data).toEqual({ ...payload, enabled: true, hasApiKey: true });
+      expect(await readiness()).toBe("ready");
+      const toggle = await app.inject({ method: "PUT", url: "/mcp/image-generation/enabled", payload: { enabled: false } });
+      expect(toggle.statusCode).toBe(200);
+      expect(await readiness()).toBe("unavailable");
+      const edit = await app.inject({ method: "PUT", url, payload: { ...payload, modelId: "new" } });
+      expect(edit.json().data.enabled).toBe(false);
+      for (const baseUrl of ["https://other.invalid", "https://example.invalid/v2", "file:///tmp"]) {
+        expect((await app.inject({ method: "PUT", url, payload: { ...payload, baseUrl } })).statusCode).toBe(400);
+      }
+      expect(imageGenerationSettingsRepository.credentials()).toMatchObject({
+        apiKey: "fixture-secret", baseUrl: payload.baseUrl, modelId: "new", enabled: false,
+      });
+    } finally { await app.close(); }
+  });
+
   beforeEach(() => {
     fs.mkdirSync(tempRoot, { recursive: true });
     process.env.UI_CHAT_WORKSPACE_ROOT = tempRoot;
@@ -101,6 +129,7 @@ describe("mcp routes", () => {
     clearExternalMcpServers();
     clearToolLabBrowserRuns();
     vi.unstubAllGlobals();
+    initializeAuthDatabase();
     initializeModelConfigDatabase();
     initializeKnowledgeBaseDatabase();
     wecomSettingsRepository.initialize();
@@ -807,91 +836,35 @@ describe("mcp routes", () => {
     await app.close();
   });
 
-  it("lists marketplace MCP servers through the registry adapter", async () => {
-    const seenUrls: string[] = [];
-    vi.stubGlobal("fetch", async (url: URL) => {
-      seenUrls.push(String(url));
-      return new Response(
-        JSON.stringify({
-          servers: [
-            {
-              server: {
-                name: "example.com/search",
-                title: "Example Search",
-                description: "Search remote data",
-                version: "1.0.0",
-                remotes: [
-                  {
-                    type: "streamable-http",
-                    url: "https://example.com/mcp",
-                  },
-                ],
-              },
-              _meta: {
-                "io.modelcontextprotocol.registry/official": {
-                  status: "active",
-                  isLatest: true,
-                },
-              },
-            },
-          ],
-          metadata: {
-            count: 1,
-          },
-        }),
-        { status: 200 },
-      );
-    });
-
-    const app = Fastify({
-      logger: getLoggerConfig(),
-      serializerOpts: { encoding: "utf8" },
-    });
-    app.setErrorHandler(sendRouteError);
-    await app.register(mcpRoutes);
-
-    const response = await app.inject({
-      method: "GET",
-      url: "/mcp/marketplace/servers?limit=5&query=search",
-    });
-
-    expect(response.statusCode).toBe(200);
-    await vi.waitFor(() =>
-      expect(seenUrls).toEqual([
-        "https://registry.modelcontextprotocol.io/v0.1/servers?limit=100&search=search&version=latest",
-        "https://registry.modelcontextprotocol.io/v0.1/servers?limit=100&version=latest",
-      ]),
-    );
-    expect(response.json()).toMatchObject({
-      success: true,
-      data: {
-        servers: [],
-        metadata: {
-          count: 0,
-          cache: { hit: true },
-          sync: { status: "syncing" },
-        },
-      },
-    });
-
-    await app.close();
+  it("imports local and HTTP configs atomically without connecting or granting access", async () => {
+    const app = await createToolLabApp();
+    const base = "/mcp/external/servers";
+    const submit = (servers: unknown[], disclaimerAccepted = true) =>
+      app.inject({ method: "POST", url: base + "/import", payload: { servers, disclaimerAccepted } });
+    const local = { name: "文档", config: { command: "node", args: ["test.js"], env: { KEY: "local-secret" } } };
+    const remote = { name: "remote", config: { url: "https://example.org/mcp", headers: { "X-Key": "remote-secret" } } };
+    try {
+      expect((await submit([local], false)).statusCode).toBe(400);
+      const result = await submit([local, remote]);
+      expect(result.statusCode).toBe(200);
+      expect(result.body).not.toContain("secret");
+      const [id] = result.json().data;
+      const read = async (path: string) => (await app.inject({ method: "GET", url: base + path })).json().data;
+      expect(JSON.parse((await read("/" + id + "/config")).envJson)).toEqual(local.config.env);
+      expect(JSON.parse((await read("/remote/config")).customHeadersJson)).toEqual(remote.config.headers);
+      expect((await submit([{ ...local, name: "rollback" }, remote])).statusCode).toBe(400);
+      const list = await read("");
+      expect(list).toHaveLength(2);
+      for (const item of list) expect(item).toMatchObject({ status: "configured", agentEnabled: false });
+      expect((await app.inject({ method: "GET", url: "/mcp/marketplace/servers" })).statusCode).toBe(404);
+    } finally {
+      await app.close();
+    }
   });
 
   it("creates, connects, discovers, and invokes an external MCP capability", async () => {
     const fetchMock = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
       const url = String(input);
-      if (url.startsWith("https://registry.modelcontextprotocol.io/")) {
-        return new Response(
-          JSON.stringify({
-            servers: [],
-            metadata: {
-              count: 0,
-              nextCursor: null,
-            },
-          }),
-          { status: 200 },
-        );
-      }
 
       const body = JSON.parse(String(init?.body ?? "{}")) as {
         id?: string | number;
@@ -1011,23 +984,18 @@ describe("mcp routes", () => {
         disclaimerAccepted: false,
       },
     });
-    expect(rejectedCreate.statusCode).toBe(400);
+    expect(rejectedCreate.statusCode).toBe(404);
 
-    const createResponse = await app.inject({
+    const imported = await app.inject({
       method: "POST",
-      url: "/mcp/external/servers",
+      url: "/mcp/external/servers/import",
       payload: {
-        displayName: "Remote Docs",
-        description: "Third-party docs capability",
-        transport: {
-          kind: "streamable-http",
-          url: "https://remote.example/mcp",
-        },
         disclaimerAccepted: true,
+        servers: [{ name: "Remote Docs", config: { url: "https://remote.example/mcp" } }],
       },
     });
-    expect(createResponse.statusCode).toBe(200);
-    const createdServer = (createResponse.json() as { data: { id: string; status: string } }).data;
+    expect(imported.statusCode).toBe(200);
+    const createdServer = getExternalMcpServer(imported.json().data[0]);
     expect(createdServer.id).toBe("remote-docs");
     expect(createdServer.status).toBe("configured");
 
@@ -1258,18 +1226,6 @@ describe("mcp routes", () => {
     const fetchMock = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
       const url = String(input);
 
-      if (url.startsWith("https://registry.modelcontextprotocol.io/")) {
-        return new Response(
-          JSON.stringify({
-            servers: [],
-            metadata: {
-              count: 0,
-              nextCursor: null,
-            },
-          }),
-          { status: 200 },
-        );
-      }
 
       const body = JSON.parse(String(init?.body ?? "{}")) as {
         id?: string | number;
@@ -1327,24 +1283,16 @@ describe("mcp routes", () => {
     app.setErrorHandler(sendRouteError);
     await app.register(mcpRoutes);
 
-    const createResponse = await app.inject({
-      method: "POST",
-      url: "/mcp/external/servers",
-      payload: {
-        displayName: "Secure Remote",
-        documentationUrl: "https://docs.example.dev/mcp",
-        repositoryUrl: "https://github.com/example/secure-remote",
-        transport: {
-          kind: "streamable-http",
-          url: "https://remote.example/mcp",
-        },
-        disclaimerAccepted: true,
+    const createdServer = createExternalMcpServer({
+      displayName: "Secure Remote",
+      documentationUrl: "https://docs.example.dev/mcp",
+      repositoryUrl: "https://github.com/example/secure-remote",
+      transport: {
+        kind: "streamable-http",
+        url: "https://remote.example/mcp",
       },
+      disclaimerAccepted: true,
     });
-    expect(createResponse.statusCode).toBe(200);
-    const createdServer = (createResponse.json() as {
-      data: { id: string; documentationUrl?: string; repositoryUrl?: string };
-    }).data;
     expect(createdServer).toMatchObject({
       documentationUrl: "https://docs.example.dev/mcp",
       repositoryUrl: "https://github.com/example/secure-remote",
@@ -1439,23 +1387,17 @@ describe("mcp routes", () => {
     app.setErrorHandler(sendRouteError);
     await app.register(mcpRoutes);
 
-    const createResponse = await app.inject({
-      method: "POST",
-      url: "/mcp/external/servers",
-      payload: {
-        displayName: "Local Docs",
-        packageName: "@demo/local-docs-mcp",
-        transport: {
-          kind: "stdio",
-          command: "npx",
-          args: ["-y", "@demo/local-docs-mcp"],
-        },
-        disclaimerAccepted: true,
-        disclaimerTextHash: "external-mcp-disclaimer-v1",
+    const createdServer = createExternalMcpServer({
+      displayName: "Local Docs",
+      packageName: "@demo/local-docs-mcp",
+      transport: {
+        kind: "stdio",
+        command: "npx",
+        args: ["-y", "@demo/local-docs-mcp"],
       },
+      disclaimerAccepted: true,
+      disclaimerTextHash: "external-mcp-disclaimer-v1",
     });
-    expect(createResponse.statusCode).toBe(200);
-    const createdServer = (createResponse.json() as { data: { id: string } }).data;
 
     const patchResponse = await app.inject({
       method: "PATCH",
@@ -1499,29 +1441,17 @@ describe("mcp routes", () => {
     app.setErrorHandler(sendRouteError);
     await app.register(mcpRoutes);
 
-    const createResponse = await app.inject({
+    const imported = await app.inject({
       method: "POST",
-      url: "/mcp/external/servers",
+      url: "/mcp/external/servers/import",
       payload: {
-        displayName: "Local Docs",
-        transport: {
-          kind: "stdio",
-          command: process.execPath,
-          args: [path.resolve("src/test-support/mcp-stdio-fixture.cjs"),"routes"],
-        },
         disclaimerAccepted: true,
+        servers: [{ name: "Local Docs", config: { command: process.execPath, args: [path.resolve("src/test-support/mcp-stdio-fixture.cjs"),"routes"] } }],
       },
     });
-    expect(createResponse.statusCode).toBe(200);
-    expect((createResponse.json() as { data: { transport: { kind: string; command: string } } }).data)
-      .toMatchObject({
-        transport: {
-          kind: "stdio",
-          command: process.execPath,
-        },
-      });
-
-    const createdServer = (createResponse.json() as { data: { id: string } }).data;
+    expect(imported.statusCode).toBe(200);
+    const createdServer = getExternalMcpServer(imported.json().data[0]);
+    expect(createdServer.transport).toMatchObject({ kind: "stdio", command: process.execPath });
 
     const configSchemaResponse = await app.inject({
       method: "GET",
@@ -1717,19 +1647,16 @@ describe("mcp routes", () => {
     app.setErrorHandler(sendRouteError);
     await app.register(mcpRoutes);
 
-    const createResponse = await app.inject({
+    const imported = await app.inject({
       method: "POST",
-      url: "/mcp/external/servers",
+      url: "/mcp/external/servers/import",
       payload: {
-        displayName: "Mutable Remote",
-        transport: {
-          kind: "streamable-http",
-          url: "https://remote.example/mcp",
-        },
         disclaimerAccepted: true,
+        servers: [{ name: "Mutable Remote", config: { url: "https://remote.example/mcp" } }],
       },
     });
-    const createdServer = (createResponse.json() as { data: { id: string } }).data;
+    expect(imported.statusCode).toBe(200);
+    const createdServer = getExternalMcpServer(imported.json().data[0]);
 
     const firstDiscoverResponse = await app.inject({
       method: "POST",

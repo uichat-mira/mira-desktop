@@ -1,6 +1,6 @@
 import type { AgentEffort, ModelEffort } from "@ui-chat-mira/core/agent-effort";
 import type { Models } from "pi-ai-durable";
-import { createRegistry, section, type ModelRef } from "@earendil-works/pi-durable";
+import { DEFAULT_COMPACTION_POLICY, createRegistry, section, type ModelRef } from "@earendil-works/pi-durable";
 import { discoverNativeSkills, verifySkillReads } from "./skill";
 import { readSkillDirectiveFromRequestContext } from "@/skills/flow/context";
 import { frozenNativeExecution } from "../execution-settings";
@@ -80,11 +80,21 @@ export async function openPreparedDurableMain(
   state.mainModelHint = binding.sourceModel.id;
   const projected = projectDurableContext(state, binding.sourceModel);
   const registry = createRegistry();
+  const {contextWindow, maxTokens} = binding.sourceModel;
+  // Keep Pi defaults when they fit. On small windows leave room for a retained tail
+  // and avoid a negative threshold that launches compaction on every turn.
+  const reserveTokens = Math.max(maxTokens, Math.min(DEFAULT_COMPACTION_POLICY.reserveTokens, Math.floor(contextWindow / 2)));
+  const inputRoom = contextWindow - reserveTokens;
+  const keepRecentTokens = Math.min(DEFAULT_COMPACTION_POLICY.keepRecentTokens, Math.floor(inputRoom / 2));
+  const backgroundTokens = inputRoom > keepRecentTokens + DEFAULT_COMPACTION_POLICY.backgroundTokens
+    ? DEFAULT_COMPACTION_POLICY.backgroundTokens : 0;
   const session = await openDurableCandidate({
     storageRoot: options.storageRoot,
     owner: { userId: input.userId, runId: input.runId },
     model: binding.model, models: binding.models, registry,
-    settings: { toolExecution: "sequential", compaction: { enabled: options.autoCompaction ?? true } },
+    settings: { toolExecution: "sequential", compaction: { enabled: options.autoCompaction ?? true,
+      ...(contextWindow > 0 ? {reserveTokens, keepRecentTokens, backgroundTokens} : {}),
+    } },
   });
   const { conversation, context: ctx } = session;
   let activeGovernance:ReturnType<typeof createDurableGovernance>|undefined;
@@ -242,7 +252,11 @@ export async function openPreparedDurableMain(
       settlement,
       exposure: state.toolExposure,
     };
-    publicEvents?.terminal({kind:"run_outcome",status:outcome.status,effectsUncertain:uncertain,...(reason?{reason}:{}),...(outcome.status==="answered"&&answerEntry?{answerEntryId:answerEntry.id}:{})});
+    const truncated = answerEntry?.model?.find(m => m.role === "assistant" && m.stopReason === "length");
+    publicEvents?.terminal({kind:"run_outcome",status:outcome.status,effectsUncertain:uncertain,
+      ...(reason === "output_limit" && truncated?.role === "assistant" ? {
+        outputTokens: truncated.usage.output, ...(maxTokens ? {outputLimit:maxTokens} : {}),
+      } : {}),...(reason?{reason}:{}),...(outcome.status==="answered"&&answerEntry?{answerEntryId:answerEntry.id}:{})});
     return outcome;
     };
     return {

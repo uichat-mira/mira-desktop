@@ -51,13 +51,9 @@ export const threadSchema = {
       type: ["boolean", "null"],
       description: "Whether built-in agent tools are enabled for this thread.",
     },
-    ttsEnabled: {
-      type: ["boolean", "null"],
-      description: "Whether assistant TTS is enabled for this thread.",
-    },
     imageEnabled: {
       type: ["boolean", "null"],
-      description: "Whether automatic role image generation is enabled for this thread.",
+      description: "Whether this thread opts in to the generate_image tool.",
     },
     contextSummary: {
       type: ["string", "null"],
@@ -222,7 +218,6 @@ const threadMutationBodySchema = {
       type: ["string", "null"],
       description: "Replacement thread context summary.",
     },
-    ttsEnabled: { type: ["boolean", "null"] },
     imageEnabled: { type: ["boolean", "null"] },
   },
 } as const;
@@ -246,7 +241,7 @@ const attachChatMediaSchema = {
   properties: {
     messageId: { type: "string" },
     taskId: { type: "string" },
-    mediaType: { type: "string", enum: ["audio", "image"] },
+    mediaType: { type: "string", enum: ["audio"] },
     absolutePath: { type: "string", minLength: 1 },
     mimeType: { type: "string", minLength: 1 },
   },

@@ -14,7 +14,6 @@ const providerCapabilitiesSchema = {
   type: "object",
   required: [
     "syncAdapter",
-    "imageAdapter",
     "supportsRoles",
   ],
   properties: {
@@ -22,11 +21,6 @@ const providerCapabilitiesSchema = {
       type: "string",
       enum: ["ollama", "openai-compatible", "cloudflare"],
       description: "Model discovery adapter used to sync provider models.",
-    },
-    imageAdapter: {
-      type: "string",
-      enum: ["openai-images", "none"],
-      description: "Image adapter protocol, or none when unsupported.",
     },
     supportsRoles: {
       type: "array",
@@ -536,7 +530,6 @@ export const providerSettingsRouteSchemas = {
 
 
 
-              "imageGeneration",
               "voice",
             ],
             properties: {
@@ -544,7 +537,6 @@ export const providerSettingsRouteSchemas = {
 
 
 
-              imageGeneration: roleAssignmentSchema,
               voice: roleAssignmentSchema,
             },
           },

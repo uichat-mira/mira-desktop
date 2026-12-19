@@ -523,3 +523,8 @@ export async function saveAtlasModel(input: AtlasModelSaveInput): Promise<AtlasM
 export async function testAtlasModel(): Promise<AtlasModelTestResult> {
   return post<AtlasModelTestResult>("/atlas/model/test");
 }
+
+export type AtlasAgentAccess = { state: string; agentEnabled: boolean };
+export const getAtlasAgent = () => get<AtlasAgentAccess>("/atlas/agent");
+export const checkAtlasAgent = () => post<AtlasAgentAccess>("/atlas/agent/check");
+export const setAtlasAgent = (agentEnabled: boolean) => put<AtlasAgentAccess>("/atlas/agent", { agentEnabled });

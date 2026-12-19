@@ -42,6 +42,8 @@ export class AtlasHost {
   private indexProvider: EmbeddingProvider | null = null;
   private runtime: AtlasRuntime | null = null;
   private accepting = false;
+  onUnavailable?: () => void;
+  onIndexed?: () => void;
   private initializationFailure: HostErrorCode | null = null;
   private driverFailure: HostErrorCode | null = null;
   private closing = false;
@@ -126,6 +128,7 @@ export class AtlasHost {
       if (this.driver === active) this.driver = null;
       // A mutation may have committed while the last run returned null.
       if (this.requested && this.accepting) this.wake();
+      else if (this.accepting) this.onIndexed?.();
     }).catch(() => {
       // The driver reports only safe codes; protect the host from logger failures.
     });
@@ -201,6 +204,7 @@ export class AtlasHost {
       return Promise.reject(new AtlasError("CONFLICT", "Atlas host cannot rebind now"));
     }
     this.accepting = false;
+    this.onUnavailable?.();
     this.requested = false;
     const change = this.replace(provider, requestIndex);
     this.binding = change;
@@ -249,6 +253,7 @@ export class AtlasHost {
     if (this.closed) return this.closed;
     this.closing = true;
     this.accepting = false;
+    this.onUnavailable?.();
     this.requested = false;
     this.closed = this.finishClose();
     return this.closed;

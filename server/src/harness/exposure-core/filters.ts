@@ -22,6 +22,9 @@ export const getDefinitionBlockReason = (
     return "WenShu domain tools are admitted only to the native Agent scope.";
   }
 
+  if (definition.id === "generate_image" && !input?.nativeAgent && input?.source !== "tools_list")
+    return "Image generation requires an enabled native chat session.";
+
   // External MCP exposure follows the user's explicit Agent Access switch only.
   // Harness does not apply semantic, domain, sandbox, browser, or terminal heuristics.
   if (definition.source === "external") {

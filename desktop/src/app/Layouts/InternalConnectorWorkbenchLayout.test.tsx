@@ -14,7 +14,7 @@ function Example() {
       miniTitle="Connector"
       title="Example"
       description="Connector description"
-      back={{ to: "/extensions/connectors?view=internal", label: "Back to connectors" }}
+      back={{ to: "/extensions/connectors", label: "Back to connectors" }}
       tabs={[{ value: "list", label: "Library" }, { value: "settings", label: "Settings" }]}
       activeTab={tab}
       onTabChange={setTab}
@@ -40,6 +40,6 @@ describe("internal connector workbench layout", () => {
     await user.click(screen.getByRole("tab", { name: "Settings" }));
     expect(screen.getByRole("tabpanel", { name: "Settings" })).toHaveTextContent("Settings content");
     await user.click(screen.getByRole("link", { name: "Back to connectors" }));
-    expect(screen.getByText("/extensions/connectors?view=internal")).toBeInTheDocument();
+    expect(screen.getByText("/extensions/connectors")).toBeInTheDocument();
   });
 });

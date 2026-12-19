@@ -48,7 +48,7 @@ export const standaloneRoutes = [
       { index: true, element: <Navigate to="capabilities" replace /> },
       { path: "capabilities", element: <CapabilitiesPage /> },
       { path: "connectors", element: <ConnectorsPage /> },
-      { path: "mcp", element: <Navigate to="/extensions/connectors?view=installed" replace /> },
+      { path: "mcp", element: <Navigate to="/extensions/connectors" replace /> },
       { path: "skills", element: <SkillsPage /> },
       { path: "tools", element: <Navigate to="/extensions/capabilities" replace /> },
     ],

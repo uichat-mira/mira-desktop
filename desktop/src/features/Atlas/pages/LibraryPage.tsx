@@ -185,7 +185,6 @@ export default function LibraryPage({
       ? undefined
       : collections.find((collection) => collection.id === selectedCollectionId);
   const uncategorized = collections.find((collection) => collection.isSystem);
-  const activeCollections = collections.filter((collection) => collection.status === "active");
   const collectionMap = useMemo(
     () => new Map(collections.map((collection) => [collection.id, collection])),
     [collections],
@@ -945,7 +944,7 @@ export default function LibraryPage({
                   }
                 />
               ) : documents.length > 0 ? (
-                <div className="flex min-h-0 flex-1 flex-col overflow-hidden rounded-ui-control border border-border/70 bg-surface-primary">
+                <div className="flex h-full min-h-0 flex-col overflow-hidden rounded-ui-control border border-border/70 bg-surface-primary">
                   <TableVirtuoso
                     style={{ flex: 1, minHeight: 0 }}
                     data={documents}

@@ -10,7 +10,6 @@ import {
 const authState = vi.hoisted(() => ({
   token: null as string | null,
 }));
-const getRoleModelConfigs = vi.hoisted(() => vi.fn());
 const getAgentLanguageModelBindings=vi.hoisted(()=>vi.fn());
 const listLanguageModelProviders=vi.hoisted(()=>vi.fn());
 vi.mock("@/shared/api/languageModels",()=>({getAgentLanguageModelBindings,listLanguageModelProviders}));
@@ -19,10 +18,6 @@ vi.mock("@/app/providers/AuthProvider", () => ({
   useAuth: () => ({
     session: authState.token ? { token: authState.token } : null,
   }),
-}));
-
-vi.mock("@/shared/api/modelSettings", () => ({
-  getRoleModelConfigs,
 }));
 
 function Probe() {
@@ -41,7 +36,6 @@ function Probe() {
 describe("RoleModelConfigProvider", () => {
   beforeEach(() => {
     authState.token = null;
-    getRoleModelConfigs.mockReset();
     getAgentLanguageModelBindings.mockReset().mockResolvedValue({main:null,utility:null});
     listLanguageModelProviders.mockReset().mockResolvedValue([{id:"new-provider",name:"New",endpoint:"https://fixture.invalid/v1",protocol:"openai-completions",hasApiKey:true,models:[{id:"new-main",name:"New Main"}]}]);
   });
@@ -55,12 +49,11 @@ describe("RoleModelConfigProvider", () => {
 
     expect(screen.getByTestId("loaded")).toHaveTextContent("false");
     expect(screen.getByTestId("count")).toHaveTextContent("0");
-    expect(getRoleModelConfigs).not.toHaveBeenCalled();
+    expect(getAgentLanguageModelBindings).not.toHaveBeenCalled();
   });
 
   it("ignores legacy language assignments and derives access only from new main binding", async () => {
     authState.token = "token";
-    getRoleModelConfigs.mockRejectedValue(new Error("Retired API"));
 
     render(
       <RoleModelConfigProvider>
@@ -74,12 +67,10 @@ describe("RoleModelConfigProvider", () => {
     expect(screen.getByTestId("loading")).toHaveTextContent("false");
     expect(screen.getByTestId("llm")).toHaveTextContent("none");
     expect(screen.getByTestId("has-llm")).toHaveTextContent("false");
-    expect(getRoleModelConfigs).not.toHaveBeenCalled();
   });
 
   it("refreshes cached assignments after the shared change event", async () => {
     authState.token = "token";
-    getRoleModelConfigs.mockResolvedValue([]);
     getAgentLanguageModelBindings.mockResolvedValueOnce({main:null,utility:null}).mockResolvedValueOnce({main:{providerId:"new-provider",modelId:"new-main"},utility:null});
     render(
       <RoleModelConfigProvider>
@@ -94,7 +85,6 @@ describe("RoleModelConfigProvider", () => {
 
     await screen.findByText("new-main");
     expect(screen.getByTestId("has-llm")).toHaveTextContent("true");
-    expect(getRoleModelConfigs).not.toHaveBeenCalled();
     expect(getAgentLanguageModelBindings).toHaveBeenCalledTimes(2);
   });
 

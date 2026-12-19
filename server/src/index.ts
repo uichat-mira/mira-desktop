@@ -1,5 +1,6 @@
 import "@/bootstrap-env.js";
 import { resolveAppDataStorageRoot } from "@/utils/app-data-storage-root.js";
+import { createAtlasBuiltin } from "@/atlas/builtin.js";
 import { AtlasHost, atlasDatabasePath } from "@/atlas/host.js";
 import { AtlasModelSettings } from "@/atlas/model-config.js";
 import { registerAtlasModelRoutes } from "@/atlas/model-routes.js";
@@ -20,16 +21,16 @@ import { BrowserSessionManager } from "@/microapps/computer-use/session/manager.
 import { BrowserService } from "@/microapps/computer-use/browser/service.js";
 import { createComputerUseBrowserTools } from "@/tools/native/browser-tools.tool.js";
 import {
-  createComfyUiLocalAdapter,
   createOpenAiImagesAdapter,
-} from "@/microapps/image-generation/adapters/index.js";
-import { LocalImageGenerationArtifactStore } from "@/microapps/image-generation/artifacts/index.js";
+} from "@/image-generation/adapters/index.js";
+import { LocalImageGenerationArtifactStore } from "@/image-generation/artifacts/index.js";
 import {
   createImageGenerationService,
-  createInMemoryImageGenerationRealtimeStore,
-  comfyUiStudioService,
-} from "@/microapps/image-generation/index.js";
-import { createTtsService } from "@/microapps/tts/index.js";
+} from "@/image-generation/index.js";
+import { createTtsService } from "@/speech/index.js";
+import speechRoutes from "@/routes/speech.js";
+import { initializeSpeechInput } from "@/db/repositories/speech-input.repository.js";
+import { migrateSpeech } from "@/db/migrate-speech.js";
 import { createEvolvingKnowledgeService } from "@/microapps/evolving-knowledge/index.js";
 import healthRoute from "@/routes/health";
 import appMetaRoute from "@/routes/app-meta";
@@ -71,7 +72,6 @@ import { integrationInstancesRepository } from "@/db/repositories/integration-in
 import { notionConnectionRepository } from "@/db/repositories/notion-connection.repository.js";
 import { notionAccessPointsRepository } from "@/db/repositories/notion-access-points.repository.js";
 import { notionActivitiesRepository } from "@/db/repositories/notion-activities.repository.js";
-import { comfyUiStudioRepository } from "@/db/repositories/comfyui-studio.repository.js";
 import { microAppsRepository } from "@/db/repositories/micro-apps.repository.js";
 import { evolvingKnowledgeRepository } from "@/db/repositories/evolving-knowledge.repository.js";
 import { generalSettingsRepository } from "@/db/repositories/general-settings.repository.js";
@@ -81,14 +81,12 @@ import { ttsProviderConfigsRepository } from "@/db/repositories/tts-provider-con
 import { ttsSynthesisJobsRepository } from "@/db/repositories/tts-synthesis-jobs.repository.js";
 import { chatMediaRepository } from "@/db/repositories/chat-media.repository.js";
 import { imageGenerationJobsRepository } from "@/db/repositories/image-generation-jobs.repository.js";
-import { microAppProviderConfigsRepository } from "@/db/repositories/micro-app-provider-configs.repository.js";
+import { imageGenerationSettingsRepository } from "@/db/repositories/image-generation-settings.repository.js";
+import { migrateImageGeneration } from "@/db/migrate-image-generation.js";
 import { chatMediaService } from "@/services/chat-media.service.js";
 import { hostNotificationDeliveryService } from "@/services/host-notification-delivery.service.js";
 import { canonicalMessageCleanupService } from "@/services/canonical-message-cleanup.service.js";
 import { managedMediaCleanupService } from "@/services/managed-media-cleanup.service.js";
-import { microAppCapabilityBindingsRepository } from "@/db/repositories/micro-app-capability-bindings.repository.js";
-import { ttsRefAudiosRepository } from "@/db/repositories/tts-ref-audios.repository.js";
-import { ttsRefAudioBindingsRepository } from "@/db/repositories/tts-ref-audio-bindings.repository.js";
 import { getSqlite, initializeVectorStore } from "@/db";
 import { migrateRetiredDesktopData } from "@/db/retired-desktop-cleanup.js";
 import CONFIG from "@/config";
@@ -98,14 +96,12 @@ import { getAppMeta } from "@/utils/index.js";
 import { sendRouteError, unauthorized } from "@/utils/route-errors.js";
 import { MAX_UPLOAD_FILE_BYTES } from "@/constants/knowledge-base.js";
 import { attachmentStorageRoot } from "@/services/attachment-storage.service.js";
-import {
-  ttsRefAudioPublicPrefix,
-  ttsRefAudioStorageRoot,
-} from "@/services/tts-ref-audio-storage.service.js";
 import { configureAgentRunPersistence } from "@/agent/run-store.js";
 import { agentRunStore } from "@/agent/run-store.js";
 import { configureInvocationRetention } from "@/tools/core/invocations.js";
 import { createManagedBrowserRuntimeReadinessResolver } from "@/harness/managed-browser-readiness.js";
+import { imageReadiness } from "@/harness/image-generation-readiness.js";
+import { createImageTool } from "@/tools/native/generate-image.tool";
 import { registerTool } from "@/harness/registry.js";
 import { computerUseRepository } from "@/db/repositories/computer-use/repository.js";
 import {
@@ -133,6 +129,7 @@ const atlasHost = new AtlasHost(atlasDatabasePath(resolveAppDataStorageRoot()), 
   app.log.warn({ code }, "Atlas index driver stopped");
 });
 const atlasModelSettings = new AtlasModelSettings(atlasHost);
+const atlasBuiltin = createAtlasBuiltin(atlasHost, atlasModelSettings);
 const atlasAdmin = new AtlasAdminService(atlasHost);
 const builtinAvatarRoot = path.resolve(process.cwd(), "static", "avatars");
 const clientCoverageRoot = path.resolve(process.cwd(), "client-coverage");
@@ -143,7 +140,6 @@ const imageGenerationArtifactRoot = path.resolve(
   ".artifacts",
   "image-generation",
 );
-const imageGenerationArtifactPublicPrefix = "/artifacts/image-generation/";
 const ttsArtifactRoot = path.resolve(process.cwd(), ".artifacts", "tts", "outputs");
 const computerUseArtifactRoot = path.resolve(
   process.cwd(),
@@ -173,6 +169,7 @@ app.addHook("onClose", async () => {
   canonicalMessageCleanupService.stop();
   hostNotificationDeliveryService.stop();
   try {
+    await atlasBuiltin.stop();
     await atlasModelSettings.close();
     await atlasHost.close();
   } finally {
@@ -180,56 +177,29 @@ app.addHook("onClose", async () => {
   }
 });
 
-const createImageGenerationAdapterRegistry = () => {
-  const resolveConfiguredImageProvider = (providerId: string) => {
-    const microAppConfig = microAppProviderConfigsRepository.get("image_generation");
-    if (microAppConfig && (providerId === "openai_images" || providerId === "api_provider")) {
-      return {
-        baseUrl: microAppConfig.baseUrl,
-        apiKey: microAppConfig.apiKey,
-        defaultModel: microAppConfig.modelId,
-      };
-    }
-
-    return null;
-  };
-
-  return {
-    getAdapter(providerId: string) {
-      if (providerId === "comfyui_local") {
-        return createComfyUiLocalAdapter({
-          baseUrl: process.env.UI_CHAT_IMAGE_GENERATION_COMFYUI_BASE_URL ?? "",
-          clientId: process.env.UI_CHAT_IMAGE_GENERATION_COMFYUI_CLIENT_ID,
-        });
-      }
-
-      const configuredProvider = resolveConfiguredImageProvider(providerId);
-      if (configuredProvider) {
-        return createOpenAiImagesAdapter({
-          apiKey: configuredProvider.apiKey,
-          baseUrl: configuredProvider.baseUrl,
-          defaultModel: configuredProvider.defaultModel,
-        });
-      }
-
-      return null;
-    },
-  };
+const imageGenerationAdapterRegistry = {
+  getAdapter(providerId: string) {
+    if (providerId !== "openai_images") return null;
+    const config = imageGenerationSettingsRepository.credentials();
+    if (!config?.enabled) return null;
+    return createOpenAiImagesAdapter({
+      apiKey: config.apiKey,
+      baseUrl: config.baseUrl,
+      defaultModel: config.modelId,
+    });
+  },
 };
 
-const imageGenerationRealtimeStore = createInMemoryImageGenerationRealtimeStore();
 
 const imageGenerationService = createImageGenerationService({
-  adapterRegistry: createImageGenerationAdapterRegistry(),
+  adapterRegistry: imageGenerationAdapterRegistry,
   artifactStore: new LocalImageGenerationArtifactStore({
     rootDir: imageGenerationArtifactRoot,
-    publicBaseUrl: imageGenerationArtifactPublicPrefix.slice(0, -1),
   }),
-  // Current strategy is intentionally temporary: jobs stay in process memory
-  // until a dedicated persistent store is approved and implemented.
   jobStore: imageGenerationJobsRepository,
-  realtimeStore: imageGenerationRealtimeStore,
 });
+
+registerTool(createImageTool(imageGenerationService), { resolveReadiness: imageReadiness });
 
 const computerUseRuntimeManager = new ComputerUseRuntimeManager();
 const computerUseBrowserSessions = new BrowserSessionManager({
@@ -276,25 +246,7 @@ const setupPlugins = async () => {
     },
   });
 
-  await fs.mkdir(ttsRefAudioStorageRoot, { recursive: true });
-  await app.register(fastifyStatic, {
-    root: ttsRefAudioStorageRoot,
-    prefix: ttsRefAudioPublicPrefix,
-    decorateReply: false,
-    setHeaders(response) {
-      response.setHeader("Cache-Control", "private, no-cache");
-    },
-  });
-
   await fs.mkdir(imageGenerationArtifactRoot, { recursive: true });
-  await app.register(fastifyStatic, {
-    root: imageGenerationArtifactRoot,
-    prefix: imageGenerationArtifactPublicPrefix,
-    decorateReply: false,
-    setHeaders(response) {
-      response.setHeader("Cache-Control", "private, no-cache");
-    },
-  });
 
   if (fsSync.existsSync(builtinAvatarRoot)) {
     await app.register(fastifyStatic, {
@@ -332,7 +284,7 @@ const setupPlugins = async () => {
     });
   }
 
-  app.addHook("preHandler", async (request, reply) => {
+  app.addHook("preHandler", async (request) => {
     if (request.method === "OPTIONS" || isAuthExemptPath(request.url)) {
       return;
     }
@@ -421,7 +373,7 @@ const setupRoutes = async () => {
   await app.register(meRoute);
   await app.register(attachmentRoute);
   await app.register(accountRoute);
-  await registerAtlasModelRoutes(app, atlasModelSettings);
+  await registerAtlasModelRoutes(app, atlasModelSettings, atlasBuiltin);
   await registerAtlasAdminRoutes(app, atlasAdmin);
   await app.register(modelConfigRoute);
   await app.register(providerSettingsRoute);
@@ -430,10 +382,8 @@ const setupRoutes = async () => {
   await app.register(threadRoute);
   await app.register(integrationsRoute);
   await app.register(notionRoute);
+  await app.register(speechRoutes, { ttsService });
   await app.register(microappsRoute, {
-    imageGenerationService,
-    comfyUiStudioService,
-    ttsService,
     evolvingKnowledgeService,
   });
   await app.register(wecomRoute);
@@ -489,16 +439,14 @@ const setupDatabase = async () => {
   integrationCapabilitiesRepository.initialize();
   microAppsRepository.initialize();
   evolvingKnowledgeRepository.initialize();
-  comfyUiStudioRepository.initialize();
   integrationCapabilityMicroAppsRepository.initialize();
   ttsProviderConfigsRepository.initialize();
   ttsSynthesisJobsRepository.initialize();
   chatMediaRepository.initialize();
   imageGenerationJobsRepository.initialize();
-  microAppProviderConfigsRepository.initialize();
-  microAppCapabilityBindingsRepository.initialize();
-  ttsRefAudiosRepository.initialize();
-  ttsRefAudioBindingsRepository.initialize();
+  migrateImageGeneration();
+  migrateSpeech();
+  initializeSpeechInput();
   computerUseRepository.initialize();
   initializeExternalMcpDatabase();
   registerAllExternalMcpCapabilities();
@@ -573,6 +521,7 @@ const start = async () => {
     } catch {
       app.log.error("Atlas host or model initialization failed; inspect Atlas settings");
     }
+    void Promise.resolve().then(() => atlasBuiltin.start()).catch(() => app.log.warn("Atlas MCP unavailable"));
     canonicalMessageCleanupService.start();
     hostNotificationDeliveryService.start();
     await setupForgeRuntime();

@@ -52,35 +52,7 @@ describe("external MCP connect", () => {
     );
   });
 
-  it("reuses an installed external MCP server id instead of failing on duplicate install", async () => {
-    const first = createExternalMcpServer({
-      id: "ac.tandem.docs-mcp",
-      displayName: "Tandem Docs",
-      registryUrl: "https://registry.modelcontextprotocol.io/v0.1/servers",
-      transport: {
-        kind: "streamable-http",
-        url: "https://tandem.ac/mcp",
-      },
-      disclaimerAccepted: true,
-    });
-
-    const second = createExternalMcpServer({
-      id: "ac.tandem.docs-mcp",
-      displayName: "Tandem Docs",
-      registryUrl: "https://registry.modelcontextprotocol.io/v0.1/servers",
-      transport: {
-        kind: "streamable-http",
-        url: "https://tandem.ac/mcp",
-      },
-      disclaimerAccepted: true,
-    });
-
-    expect(first.id).toBe("ac.tandem.docs-mcp");
-    expect(second.id).toBe("ac.tandem.docs-mcp");
-    expect(second.status).toBe("configured");
-  });
-
-  it("resets prior runtime state when reinstalling the same server id", async () => {
+  it("rejects duplicate IDs without changing access, endpoint or live tools", async () => {
     const external=await import("./external.js");
     const first = external.createExternalMcpServer({
       id: "slideshot",
@@ -98,22 +70,16 @@ describe("external MCP connect", () => {
     expect(discovered.status).toBe("connected");
     expect(discovered.discoveredTools).toHaveLength(1);
 
-    const reinstalled = external.createExternalMcpServer({
-      id: "slideshot",
-      displayName: "Slideshot",
-      transport: {
-        kind: "stdio",
-        command: process.execPath,
-        args: [path.resolve("src/test-support/mcp-stdio-fixture.cjs")],
-      },
+    const granted = external.updateExternalMcpAccess(first.id, { agentEnabled: true });
+    expect(() => external.createExternalMcpServer({
+      id: first.id,
+      displayName: "Different server",
+      transport: { kind: "streamable-http", url: "https://example.org/mcp" },
       disclaimerAccepted: true,
-    });
-
-    expect(reinstalled.status).toBe("configured");
-    expect(reinstalled.sessionId).toBeUndefined();
-    expect(reinstalled.protocolVersion).toBeUndefined();
-    expect(reinstalled.discoveredTools).toHaveLength(0);
-    expect(reinstalled.remoteServerInfo).toBeUndefined();
+    })).toThrow(/already exists/);
+    expect(external.getExternalMcpServer(first.id)).toEqual(granted);
+    expect(granted.agentEnabled).toBe(true);
+    expect(granted.discoveredTools).toHaveLength(1);
   });
 
   it("stores cwd and envJson in stdio config updates", async () => {

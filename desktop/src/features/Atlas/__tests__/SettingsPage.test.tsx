@@ -5,6 +5,8 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 
 const api = vi.hoisted(() => ({
   getAtlasModel: vi.fn(),
+  getAtlasAgent: vi.fn().mockResolvedValue({ state: "ready", agentEnabled: false }),
+  checkAtlasAgent: vi.fn(), setAtlasAgent: vi.fn(),
   getAtlasIndexStatus: vi.fn(),
   getAtlasRetrieval: vi.fn(),
   listAtlasIndexJobs: vi.fn(),
@@ -144,6 +146,7 @@ function renderPage(model = configuredModel, status = indexStatus, onClose = vi.
 describe("Atlas SettingsPage", () => {
   beforeEach(() => {
     Object.values(api).forEach((mock) => mock.mockReset());
+    api.getAtlasAgent.mockResolvedValue({state:"ready",agentEnabled:false});
     api.getAtlasModel.mockResolvedValue(configuredModel);
     api.getAtlasIndexStatus.mockResolvedValue(indexStatus);
     api.getAtlasRetrieval.mockResolvedValue(retrievalView);
@@ -161,15 +164,35 @@ describe("Atlas SettingsPage", () => {
     api.retryAtlasIndexJob.mockResolvedValue(runningJob);
   });
 
+  it("keeps Agent consent separate from embedding consent and supports recheck", async () => {
+    api.setAtlasAgent.mockResolvedValue({state:"ready",agentEnabled:true});
+    api.checkAtlasAgent.mockResolvedValue({state:"unverified",agentEnabled:true});
+    renderPage();
+    await userEvent.setup().click(await screen.findByRole("tab", {name:"atlas.settings.mcp.section"}));
+    const grant = await screen.findByLabelText("atlas.settings.agent.grant");
+    await waitFor(() => expect(grant).toBeEnabled());
+    expect(grant).not.toBeChecked();
+    fireEvent.click(grant);
+    await waitFor(() => expect(grant).toBeChecked());
+    expect(api.setAtlasAgent).toHaveBeenCalledWith(true);
+    fireEvent.click(screen.getByText("atlas.settings.agent.check"));
+    expect(await screen.findByText("atlas.settings.agent.unverified")).toBeInTheDocument();
+    expect(api.testAtlasModel).not.toHaveBeenCalled();
+  });
+
   it("renders target/active separation and real business plus native job receipts", async () => {
     renderPage();
 
-    expect(await screen.findByText("atlas.settings.index.retrievable")).toBeInTheDocument();
-    expect(screen.getByText("database-id")).toBeInTheDocument();
-    expect(screen.getByText("/synthetic/atlas.sqlite", { exact: true })).toBeInTheDocument();
+    const user = userEvent.setup();
+    await user.click(await screen.findByRole("tab", { name: "atlas.settings.storage.section" }));
+    expect(screen.getByText("database-id")).toBeVisible();
+    expect(screen.getByText("/synthetic/atlas.sqlite", { exact: true })).toBeVisible();
+    expect(screen.getByText("2.0 KB")).toBeVisible();
+    await user.click(screen.getByRole("tab", { name: "atlas.settings.mcp.section" }));
     expect(screen.getByText(/"command": "atlas-mcp"/)).toHaveTextContent("/synthetic/atlas.sqlite");
-    expect(screen.getByText("2.0 KB")).toBeInTheDocument();
-
+    await user.click(screen.getByRole("tab", { name: "atlas.settings.index.section" }));
+    expect(screen.getByText("atlas.settings.index.retrievable")).toBeVisible();
+    expect(screen.getByText("atlas.settings.rerank.notConfigured")).toBeVisible();
     expect(await screen.findByText("job-dispatched")).toBeInTheDocument();
     expect(screen.getByText("atlas.settings.index.jobDispatchedNoNative")).toBeInTheDocument();
     expect(screen.getByText("job-failed")).toBeInTheDocument();
@@ -209,7 +232,7 @@ describe("Atlas SettingsPage", () => {
     const credential = screen.getByLabelText("atlas.settings.model.credential");
     expect(credential).toHaveAttribute("type", "password");
     await user.type(credential, "secret-value");
-    const consent = screen.getByRole("checkbox");
+    const consent = screen.getByRole("checkbox", { name: /atlas.settings.model.egress/ });
     expect(consent).not.toBeChecked();
     expect(screen.getByRole("button", { name: "atlas.settings.model.test" })).toBeDisabled();
     await user.click(consent);
@@ -238,7 +261,7 @@ describe("Atlas SettingsPage", () => {
     });
     renderPage(unconfiguredModel);
 
-    const consent = await screen.findByRole("checkbox");
+    const consent = await screen.findByRole("checkbox", { name: /atlas.settings.model.egress/ });
     expect(consent).not.toBeChecked();
     await user.type(screen.getByLabelText("atlas.settings.model.model"), "@cf/baai/bge-m3");
     await user.type(
@@ -303,6 +326,7 @@ describe("Atlas SettingsPage", () => {
     const user = userEvent.setup();
     renderPage();
 
+    await user.click(await screen.findByRole("tab", { name: "atlas.settings.index.section" }));
     await user.click(await screen.findByRole("button", { name: "atlas.settings.index.rebuild" }));
     expect(await screen.findByText("atlas.settings.index.rebuildQueued")).toBeInTheDocument();
     expect(api.rebuildAtlasIndex).toHaveBeenCalledTimes(1);
@@ -330,12 +354,31 @@ describe("Atlas SettingsPage", () => {
     api.getAtlasModel.mockResolvedValue(configuredModel);
     await user.click(screen.getByRole("button", { name: "atlas.common.retry" }));
     await waitFor(() => expect(screen.queryByText("settings offline")).not.toBeInTheDocument());
+    await user.click(screen.getByRole("tab", { name: "atlas.settings.storage.section" }));
     expect(screen.getByText("database-id")).toBeInTheDocument();
+  });
+
+  it("keeps unsaved model edits when navigating the settings tabs by keyboard", async () => {
+    const user = userEvent.setup();
+    renderPage();
+    const tab = await screen.findByRole("tab", { name: "atlas.settings.model.section" });
+    expect(tab).toHaveAttribute("aria-selected", "true");
+    expect(screen.getAllByRole("tab")).toHaveLength(5);
+    const input = screen.getByLabelText("atlas.settings.model.model");
+    await user.type(input, "-draft");
+    await user.click(tab);
+    await user.keyboard("{ArrowRight}");
+    expect(await screen.findByRole("tabpanel", { name: "atlas.settings.index.section" })).toBeVisible();
+    await user.keyboard("{Home}");
+    await waitFor(() => expect(tab).toHaveAttribute("aria-selected", "true"));
+    expect(input).toHaveValue(configuredModel.config.model + "-draft");
+    expect(api.saveAtlasModel).not.toHaveBeenCalled();
   });
 
   it("links weights, saves the full retrieval policy and acknowledges persistence", async () => {
     const user = userEvent.setup();
     renderPage();
+    await userEvent.setup().click(await screen.findByRole("tab", {name:"atlas.settings.retrieval.section"}));
     const slider = await screen.findByLabelText("atlas.settings.retrieval.lexicalWeight");
     expect(slider).toHaveValue("50");
     fireEvent.change(slider, { target: { value: "30" } });
@@ -368,6 +411,7 @@ describe("Atlas SettingsPage", () => {
   it("disables weight editing in pure modes while retaining the hybrid split", async () => {
     const user = userEvent.setup();
     renderPage();
+    await userEvent.setup().click(await screen.findByRole("tab", {name:"atlas.settings.retrieval.section"}));
     await screen.findByRole("button", { name: "atlas.settings.retrieval.save" });
     await user.click(screen.getByLabelText("atlas.settings.retrieval.modes.lexical"));
     const slider = screen.getByLabelText("atlas.settings.retrieval.lexicalWeight");
@@ -406,6 +450,7 @@ describe("Atlas SettingsPage", () => {
   it("rejects incoherent retrieval bounds before saving", async () => {
     const user = userEvent.setup();
     renderPage();
+    await userEvent.setup().click(await screen.findByRole("tab", {name:"atlas.settings.retrieval.section"}));
     const candidates = await screen.findByLabelText("atlas.settings.retrieval.candidateLimit");
     await user.clear(candidates);
     await user.type(candidates, "5");
@@ -433,6 +478,7 @@ describe("Atlas SettingsPage", () => {
     api.getAtlasRetrieval.mockResolvedValue(customView);
     api.resetAtlasRetrieval.mockResolvedValue(retrievalView);
     renderPage(configuredModel, indexStatus, onClose);
+    await userEvent.setup().click(await screen.findByRole("tab", {name:"atlas.settings.retrieval.section"}));
 
     await screen.findByRole("button", { name: "atlas.settings.retrieval.restore" });
     expect(screen.getByLabelText("atlas.settings.retrieval.rrfK")).toHaveValue(5);

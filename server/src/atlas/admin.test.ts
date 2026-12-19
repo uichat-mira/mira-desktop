@@ -610,7 +610,7 @@ describe("Atlas management HTTP bridge", () => {
       vectorWeight: 50,
       rrfK: 60,
       candidateLimit: 40,
-      defaultLimit: 8,
+      defaultLimit: 5,
     });
     expect(initial.defaults).toEqual(initial.policy);
     expect(initial.limits).toMatchObject({ minWeight: 1, maxWeight: 99, maxCandidateLimit: 200, maxDefaultLimit: 20 });

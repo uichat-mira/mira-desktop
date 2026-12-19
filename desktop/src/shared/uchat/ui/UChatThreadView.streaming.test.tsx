@@ -37,7 +37,6 @@ const threadView = (message: ChatMessage, runStatus: ChatRunStatus) => (
     runStatus={runStatus}
     threadStatus="ready"
     capabilities={{ composerActions: [], messagePresentation: {} }}
-    hasKnowledgeBase={false}
     placeholder="Type"
     isSendDisabled={false}
     onComposerTextChange={() => {}}

@@ -1,5 +1,6 @@
 "use client";
 
+import { DocumentSources } from "./DocumentSources";
 import { useLayoutEffect, useRef, type ReactNode } from "react";
 import { UChatProcessDisclosure, useProcessDisclosureChoice } from "./UChatProcessDisclosure";
 import { useTranslation } from "react-i18next";
@@ -106,6 +107,7 @@ function ActivityRow({ node, owners, nested = false, focus, action }: {
       ) : <div className={rowClass}>{row}</div>}
       {action?.(item)}
       </div>
+      {item.kind === "tool" && item.sources?.length ? <DocumentSources sources={item.sources} /> : null}
       {canExpand && !open && <div className="pb-1 pl-7"><ActivityCounts items={descendantItems} /></div>}
       {canExpand && (
         <UChatProcessDisclosure open={open} immediate={revealsTarget}>
@@ -204,6 +206,11 @@ export function UChatDurableOutcome({ item }: { item: RunOutcome }) {
     <div data-durable-outcome={item.status} className="my-2 flex min-w-0 flex-wrap items-center gap-2 text-xs text-text-secondary">
       <StatusIcon status={item.status} />
       <UChatDurableOutcomeLabel item={item} />
+      {item.reason === "output_limit" && <>
+        {item.outputTokens !== undefined && <span>{t(labelKey+"generatedTokens", {count:item.outputTokens})}</span>}
+        {item.outputLimit !== undefined && <span>{t(labelKey+"modelLimit", {count:item.outputLimit})}</span>}
+        <a href="#/settings/providers" className="text-primary hover:underline">{t(labelKey+"modelSettings")}</a>
+      </>}
       {item.effectsUncertain && <span className="break-words text-warning-text">{t(labelKey + "effectsUncertain")}</span>}
     </div>
   );

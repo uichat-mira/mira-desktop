@@ -229,64 +229,17 @@ export type McpWorkspaceSelection = {
   source: "selected" | "configured" | "managed" | "unset";
 };
 
+export type ImageGenerationConfig = {
+  baseUrl: string;
+  modelId: string;
+  hasApiKey: boolean;
+  enabled: boolean;
+};
+
 export type McpWebSearchConfig = {
   apiKey: string;
   baseUrl: string;
   maxResults: number;
-};
-
-export type McpMarketplaceTransport =
-  | {
-      kind: "streamable-http";
-      packageType: "remote";
-      installable: true;
-      label: string;
-      url: string;
-    }
-  | {
-      kind: "stdio";
-      packageType: "npm";
-      installable: true;
-      label: string;
-      command?: string;
-      args?: string[];
-      packageIdentifier: string;
-    }
-  | {
-      kind: "package";
-      packageType: "pypi" | "oci" | "unknown";
-      installable: false;
-      label: string;
-      packageIdentifier: string;
-    };
-
-export type McpMarketplaceServer = {
-  id: string;
-  name: string;
-  title: string;
-  description: string;
-  version: string | null;
-  status: string | null;
-  isLatest: boolean | null;
-  publishedAt: string | null;
-  updatedAt: string | null;
-  websiteUrl: string | null;
-  repositoryUrl: string | null;
-  transports: McpMarketplaceTransport[];
-  category?: string;
-  categorySource?: "publisher" | "inferred" | "uncategorized";
-};
-
-export type McpMarketplaceSyncStatus = {
-  sourceUrl: string;
-  status: "idle" | "syncing" | "failed";
-  mode: "full" | "incremental" | null;
-  lastAttemptAt: string | null;
-  lastSuccessfulSyncAt: string | null;
-  lastFullSyncAt: string | null;
-  updatedCount: number;
-  lastError: string | null;
-  nextAutoSyncAt: string | null;
 };
 
 export type ExternalMcpServerRecord = {
@@ -354,7 +307,7 @@ export type ExternalMcpConfigField = {
 export type ExternalMcpConfigSchemaResolution = {
   fields: ExternalMcpConfigField[];
   completeness: "known-partial" | "known-good" | "unknown";
-  sources: Array<"preset" | "marketplace" | "server-self-describe" | "manual">;
+  sources: Array<"preset" | "server-self-describe" | "manual">;
   notes?: string[];
 };
 
@@ -373,89 +326,21 @@ export type ExternalMcpServerConfigRecord = {
 
 const MCP_REQUEST_TIMEOUT_MS = 300000;
 
-export function getMcpMarketplaceServers(params?: {
-  cursor?: string;
-  limit?: number;
-  query?: string;
-  category?: string;
-  transport?: "remote" | "local";
-  installable?: boolean;
-  signal?: AbortSignal;
-}) {
-  const searchParams = new URLSearchParams();
-  if (params?.cursor) searchParams.set("cursor", params.cursor);
-  if (params?.limit) searchParams.set("limit", String(params.limit));
-  if (params?.query) searchParams.set("query", params.query);
-  if (params?.category) searchParams.set("category", params.category);
-  if (params?.transport) searchParams.set("transport", params.transport);
-  if (typeof params?.installable === "boolean") {
-    searchParams.set("installable", String(params.installable));
-  }
-  const query = searchParams.toString();
-  return get<{
-    servers: McpMarketplaceServer[];
-    metadata: {
-      count: number;
-      nextCursor: string | null;
-      sourceUrl: string;
-      cache: {
-        hit: boolean;
-        stale: boolean;
-        cachedAt: string | null;
-      };
-      sync?: McpMarketplaceSyncStatus;
-      searchPending?: boolean;
-    };
-  }>(`/mcp/marketplace/servers${query ? `?${query}` : ""}`, {
-    signal: params?.signal,
+export type ManualMcpServer = {
+  name: string;
+  config:
+    | { command: string; args?: string[]; env?: Record<string, string> }
+    | { url: string; headers?: Record<string, string> };
+};
+
+export function importExternalMcpServers(servers: ManualMcpServer[], disclaimerAccepted: boolean) {
+  return post<string[]>("/mcp/external/servers/import", { servers, disclaimerAccepted }, {
     timeout: MCP_REQUEST_TIMEOUT_MS,
   });
-}
-
-export function getMcpMarketplaceSyncStatus() {
-  return get<McpMarketplaceSyncStatus>("/mcp/marketplace/sync-status", {
-    timeout: MCP_REQUEST_TIMEOUT_MS,
-  });
-}
-
-export function requestMcpMarketplaceSync() {
-  return post<{ started: boolean; status: McpMarketplaceSyncStatus }>(
-    "/mcp/marketplace/sync",
-    undefined,
-    { timeout: MCP_REQUEST_TIMEOUT_MS },
-  );
 }
 
 export function getExternalMcpServers() {
   return get<ExternalMcpServerRecord[]>("/mcp/external/servers", {
-    timeout: MCP_REQUEST_TIMEOUT_MS,
-  });
-}
-
-export function createExternalMcpServer(
-  input: {
-    id?: string;
-    registryUrl?: string;
-    packageName?: string;
-    documentationUrl?: string;
-    repositoryUrl?: string;
-    displayName: string;
-    description?: string;
-    version?: string;
-    transport:
-      | {
-          kind: "streamable-http";
-          url: string;
-        }
-      | {
-          kind: "stdio";
-          command: string;
-          args?: string[];
-        };
-    disclaimerAccepted: boolean;
-  },
-) {
-  return post<ExternalMcpServerRecord>("/mcp/external/servers", input, {
     timeout: MCP_REQUEST_TIMEOUT_MS,
   });
 }
@@ -502,27 +387,25 @@ export function getExternalMcpServerConfig(id: string) {
   });
 }
 
+export type ExternalMcpConfigUpdate = {
+  endpointUrl?: string;
+  command?: string;
+  argsText?: string;
+  cwd?: string;
+  envJson?: string;
+  authType: "none" | "bearer";
+  timeoutMs: number;
+  customHeadersJson: string;
+  bearerToken?: string | null;
+};
+
 export function updateExternalMcpServerConfig(
   id: string,
-  input: {
-    endpointUrl?: string;
-    command?: string;
-    argsText?: string;
-    cwd?: string;
-    envJson?: string;
-    authType: "none" | "bearer";
-    timeoutMs: number;
-    customHeadersJson: string;
-    bearerToken?: string | null;
-  },
+  input: ExternalMcpConfigUpdate,
 ) {
   return patch<ExternalMcpServerConfigRecord>(`/mcp/external/servers/${id}/config`, input, {
     timeout: MCP_REQUEST_TIMEOUT_MS,
   });
-}
-
-export function getMcpWorkspaceSelection() {
-  return get<McpWorkspaceSelection>("/mcp/workspace");
 }
 
 export type McpCapabilityFixtureResetResult = {
@@ -531,10 +414,6 @@ export type McpCapabilityFixtureResetResult = {
   fixtureRoot: string;
   resetAt: string;
 };
-
-export function getMcpCapabilityWorkspaceSelection() {
-  return get<McpWorkspaceSelection>("/mcp/tool-lab/workspace");
-}
 
 export function getMcpManagedCapabilityWorkspaceSelection() {
   return get<McpWorkspaceSelection>("/mcp/tool-lab/workspace/managed");
@@ -556,12 +435,6 @@ export function createMcpToolLabBrowserRun() {
   return post<ToolLabBrowserRun>("/mcp/tool-lab/browser-runs");
 }
 
-export function getMcpToolLabBrowserRun(handle: string) {
-  return post<ToolLabBrowserRun>("/mcp/tool-lab/browser-runs/status", {
-    handle,
-  });
-}
-
 export function resetMcpToolLabBrowserRun(handle: string) {
   return post<{ handle: string; reset: true }>(
     "/mcp/tool-lab/browser-runs/reset",
@@ -569,16 +442,24 @@ export function resetMcpToolLabBrowserRun(handle: string) {
   );
 }
 
+export const getImageGenerationConfig = () =>
+  get<ImageGenerationConfig | null>("/mcp/image-generation/config");
+
+export const saveImageGenerationConfig = (input: { baseUrl: string; modelId: string; apiKey?: string }) =>
+  put<ImageGenerationConfig>("/mcp/image-generation/config", input);
+
+export const getImageReadiness = () =>
+  get<{ state: "ready" | "unavailable" }>("/mcp/image-generation/readiness");
+
+export const setImageGenerationEnabled = (enabled: boolean) =>
+  put<{ enabled: boolean }>("/mcp/image-generation/enabled", { enabled });
+
 export function getMcpWebSearchConfig() {
   return get<McpWebSearchConfig>("/mcp/web-search/config");
 }
 
 export function saveMcpWebSearchConfig(input: Partial<McpWebSearchConfig>) {
   return put<McpWebSearchConfig>("/mcp/web-search/config", input);
-}
-
-export function selectMcpWorkspaceRoot(rootPath: string) {
-  return post<McpWorkspaceSelection>("/mcp/workspace/select", { rootPath });
 }
 
 export function getMcpTools() {

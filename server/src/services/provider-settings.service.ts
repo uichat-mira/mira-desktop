@@ -8,7 +8,6 @@ import type {
   ModelType,
   ProviderCode,
   ProviderConnection,
-  ProviderModel,
   ProviderStatus,
   ProviderTemplateCode,
 } from "@/db/schema";
@@ -231,10 +230,6 @@ const getAssignments = () => {
   const defaults = modelConfigRepository.findAllDefaults();
 
   return {
-    imageGeneration:
-      defaults.find(
-        (config) => config.type === "imageGeneration" && config.remoteModelId,
-      ) ?? null,
     voice:
       defaults.find((config) => config.type === "voice" && config.remoteModelId) ??
       null,
@@ -447,7 +442,7 @@ export const providerSettingsService = {
 
     return connections.filter(connection=>getProviderCapabilities(connection.templateCode).supportsRoles.length>0).map((connection) => {
       const assignedRoles = (Object.entries(assignments) as Array<
-        [NonLanguageModelType, typeof assignments.imageGeneration]
+        [NonLanguageModelType, typeof assignments.voice]
       >)
         .filter(([, value]) => value?.providerConnectionId === connection.id)
         .map(([role]) => role);
@@ -482,7 +477,6 @@ export const providerSettingsService = {
         name: model.modelName,
       })),
       assignments: {
-        imageGeneration: toRoleAssignment(assignments.imageGeneration, connection),
         voice: toRoleAssignment(assignments.voice, connection),
       },
     };

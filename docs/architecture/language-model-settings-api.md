@@ -10,7 +10,7 @@ Last verified: 2026-12-16
 
 - 后端路径（不含开发态 `/api`）：`GET/POST /language-models/providers`、`PUT/DELETE /language-models/providers/:id`。
 - 采用现有统一 API envelope 与本地登录鉴权；数据按本地账户隔离，远程设备与 Cloud caller 不使用此配置 API。
-- 每个接入商包含 UUID、显示名称、HTTP(S) Base URL、显式协议、API Key 与模型目录（ID、名称）。不添加厂商分支，不拼接 `/v1`，模型 ID 保留原始 `@` 和 `/` 等字符。
+- 每个接入商包含 UUID、显示名称、HTTP(S) Base URL、显式协议、API Key 与模型目录（ID、名称）。通用连接不拼接 `/v1`，模型 ID 保留原始 `@` 和 `/` 等字符。
 - 协议唯一枚举与公开 DTO 位于 `packages/core/src/language-models.ts`，后端校验见 `server/src/language-models/config.ts`。仅三种协议：`openai-completions`、`openai-responses`、`anthropic-messages`。可配置协议不等于已验证实际运行能力。
 - 写入 DTO：`{name, endpoint, protocol, apiKey?, models:[{id,name}]}`。读接口仅返回 `{id,name,endpoint,protocol,hasApiKey,models}`。省略 `apiKey` 表示保留原密钥；显式空字符串表示清除。已有密钥时，改变 endpoint 或 protocol 必须显式替换或清除，避免旧密钥被带往新地址。
 - 存储：`language_model_providers` 独立表，账户删除时级联清理。无预置行。API Key 采用 AES-256-GCM，AAD 绑定数据域、账户及记录 ID，缺少有效密钥时明确失败，不读取默认值或旧凭据。开发环境使用独立 `LANGUAGE_MODEL_SETTINGS_SECRET`；生产 Electron 将宿主已有持久 settings secret 显式传入该环境变量，AAD 隔离数据域。旧系统密钥保持不变。
@@ -23,7 +23,9 @@ Last verified: 2026-12-16
 
 ## 协议基础层
 
-- `POST /language-models/providers/:id/discover`：OpenAI 两种协议使用所填 Base URL 下的 `/models`；Claude 使用所填服务根地址下的 `/v1/models`（支持 Claude 游标分页）。目录不代表每个条目均可生成语言，调用失败时允许手工维护模型。地址无厂商特判，不补写 /v1。
+- `POST /language-models/providers/:id/discover`：通用 OpenAI 两种协议使用所填 Base URL 下的 `/models`；Claude 使用所填服务根地址下的 `/v1/models`（支持 Claude 游标分页）。目录不代表每个条目均可生成语言，调用失败时允许手工维护模型。通用连接不补写 /v1。
+- Cloudflare Workers AI 是设置预设。Account ID 为 32 个十六进制字符，保存为 `https://api.cloudflare.com/client/v4/accounts/{accountId}/ai/v1` 和 `openai-completions`。已保存的同格式地址（允许结尾一个斜杠）自动识别。更换账户仍需显式处理原凭据。
+- 该预设的 discover 从 Pi AI 的 `cloudflare-workers-ai` 内置目录读取 Chat Completions 条目，不请求远端目录，不验证 Token 或账户权限。导入时保留手工条目和已有名称，保存草稿后生效。主模型按同一 Pi 目录匹配能力，推理复用原有 Pi Chat Completions、账户凭据与代理。
 - `POST /language-models/providers/:id/test`：请求体 `{modelId}`，仅测试已保存的模型，通过 Pi AI 原生流式传输发送固定短提示，返回文本、停止原因及 token 用量；测试最多 2048 输出 tokens，未知上下文窗口按 Pi 原生语义传 0，不虚构模型容量。测试预算不代表真实模型能力。调用失败与取消明确返回失败，不重试其他协议或旧 Provider。Pi AI 当前要求显式 API key；无认证本地模型的调用支持尚待确认。
 - `server/src/language-models/pi-runtime.ts` 绑定连接、目录模型与调用者明确提供的原生模型能力元数据，直接使用 Pi AI 的三个 API 实现；不解析 SSE、不重建工具事件、不执行工具。已用于辅助模型及主模型运行时，Durable 通过 Pi 原生 Models/Provider 注册三协议；模型身份变更拒绝恢复、SOCKS5 及流式已在本地契约验证，真实商用端点仍待烟测。
 - `pi-runtime.test.ts` 用本地真实 HTTP/SSE 对端验证 SDK 的三协议请求路径、认证、文本/思考增量、工具参数、签名、用量、错误和取消。Chat Completions 的 reasoning_content 属于兼容扩展，并非 OpenAI v1 保证。此测试不证明任一实际商用端点兼容。
@@ -53,11 +55,11 @@ Last verified: 2026-12-16
 ## 第四批清退收口（历史）
 
 - 旧 llm/task/agentTask/evaluation 不再启动建默认项、改写采样参数、提供设置或参数模板；旧角色读写、选择、重置和混合备份导入由 API 拒绝。旧行与 SQLite 枚举仅保留历史读取和共享数据库结构，不迁移、不主动删除；数据库新语言域独立。
-- 旧共享配置 API 仅接纳 embedding、rerank、imageGeneration、voice；保留其非语言备份合同，新语言模型不参与备份。检索界面移除旧模型角色控件与客户端混合备份方法。仅有语言用途的历史 Ark Plan 模板不再初始化、显示或同步。
+- 旧共享配置 API 仅接纳 voice；保留其非语言备份合同，新语言模型不参与备份。检索界面移除旧模型角色控件与客户端混合备份方法。仅有语言用途的历史 Ark Plan 模板不再初始化、显示或同步。
 - 历史非语言 Provider 目录中的 Ark 模型发现 URL helper 暂保留（现有共享发现调用仍依赖），不再维护专用聊天客户端。
 
 ## 第六批 · 全局检索配置退役
 
 聊天加载主模型和接入商目录，不请求旧角色配置。全局设置不再提供检索模型入口。Atlas 独立管理检索配置，切换聊天模型不改变其索引设置。
 
-旧共享配置 API 仅保留 imageGeneration、voice。历史 embedding、rerank 记录留在原库，不初始化默认项、不参与运行时解析和配置导出。旧向量代理已移除。详见[模型配置 API](model-config-api.md)。
+旧共享配置 API 仅保留 voice。历史 embedding、rerank、imageGeneration 记录留在原库，不初始化默认项、不参与运行时解析和配置导出。旧向量代理已移除。详见[模型配置 API](model-config-api.md)。

@@ -1,12 +1,11 @@
 import { useEffect, useState } from "react";
 import { useTranslation } from "react-i18next";
-import { AudioLines, BookOpen, BrainCircuit, ChevronRight, FileText, Image, MoreHorizontal, PlugZap, Search, Settings } from "lucide-react";
+import { BookOpen, BrainCircuit, ChevronRight, FileText, PlugZap, Search } from "lucide-react";
 import { Link } from "react-router-dom";
 import SettingsPageLayout from "../../components/SettingsPageLayout";
 import Alert from "@/shared/ui/Alert";
 import Badge from "@/shared/ui/Badge";
 import Card from "@/shared/ui/Card";
-import DropdownMenu from "@/shared/ui/DropdownMenu";
 import { Button, GithubIcon as Github, IconButton, NotionIcon, Result, Skeleton, TextInput } from "@/shared/ui";
 import { message } from "@/shared/ui/Message";
 import {
@@ -14,12 +13,6 @@ import {
   getIntegrationMicroApps,
   type MicroAppRecord,
 } from "@/shared/api/integrations";
-import {
-  getMicroAppCapabilities,
-  type MicroAppCapabilityBinding,
-  type MicroAppCapabilityCode,
-} from "@/shared/api/microAppCapabilities";
-import { openCapabilityBindingModal } from "./CapabilityBindingModal";
 
 const microAppSummaryKey = (microApp: MicroAppRecord) => {
   if (microApp.type === "knowledge_query") {
@@ -32,19 +25,16 @@ const featuredStudioEntries = [
   {
     key: "jianXing",
     route: "/settings/micro-apps/jian-xing",
-    capability: undefined,
     capabilityTags: ["toolkit"],
   },
   {
     key: "notion",
     route: "/settings/micro-apps/notion",
-    capability: undefined,
     capabilityTags: ["basic"],
   },
   {
     key: "officeSuite",
     route: "/settings/micro-apps/office-suite",
-    capability: undefined,
     capabilityTags: ["skill"],
     title: "文枢",
     description: "Word、Excel 与 PowerPoint 的本地处理与调试工作台。",
@@ -53,25 +43,11 @@ const featuredStudioEntries = [
   {
     key: "evolvingKnowledge",
     route: "/settings/micro-apps/evolving-knowledge-studio",
-    capability: undefined,
     capabilityTags: [],
-  },
-  {
-    key: "imageGeneration",
-    route: "/settings/micro-apps/image-generation-studio",
-    capability: "imageGeneration",
-    capabilityTags: ["basic"],
-  },
-  {
-    key: "ttsStudio",
-    route: "/settings/micro-apps/tts-studio",
-    capability: "tts",
-    capabilityTags: ["basic"],
   },
   {
     key: "github",
     route: "/settings/micro-apps/github",
-    capability: undefined,
     capabilityTags: ["toolkit"],
     title: "GitHub",
     description: "连接 GitHub，选择 Mira 可以使用的项目，并查看仓库协作与交付状态。",
@@ -84,8 +60,6 @@ const featuredStudioIcons = {
   notion: NotionIcon,
   officeSuite: FileText,
   evolvingKnowledge: BrainCircuit,
-  imageGeneration: Image,
-  ttsStudio: AudioLines,
   github: Github,
 } as const;
 
@@ -116,19 +90,16 @@ export default function MicroAppsSettings() {
   const [searchOpen, setSearchOpen] = useState(false);
   const [loading, setLoading] = useState(true);
   const [microApps, setMicroApps] = useState<MicroAppRecord[]>([]);
-  const [capabilityBindings, setCapabilityBindings] = useState<MicroAppCapabilityBinding[]>([]);
 
   const load = async () => {
     setLoading(true);
     try {
-      const [microAppResult, , capabilityResult] = await Promise.all([
+      const [microAppResult] = await Promise.all([
         getIntegrationMicroApps({ type: "knowledge_query" }),
         getIntegrationInstances({ provider: "wecom", includeCapabilities: true }),
-        getMicroAppCapabilities(),
       ]);
 
       setMicroApps(microAppResult.microApps.filter(item => item.type !== "knowledge_query"));
-      setCapabilityBindings(capabilityResult);
     } catch (error) {
       message.error(error instanceof Error ? error.message : t("settings.microApps.messages.loadFailed"));
     } finally {
@@ -300,36 +271,11 @@ export default function MicroAppsSettings() {
         {visibleStudioEntries.map((entry) => {
           const key = `settings.microApps.studioEntries.${entry.key}` as const;
           const EntryIcon = featuredStudioIcons[entry.key];
-          const capability = entry.capability as MicroAppCapabilityCode | undefined;
-          const binding = capability
-            ? capabilityBindings.find((item) => item.capabilityCode === capability) ?? null
-            : null;
-          const capabilityName = capability
-            ? t(`settings.microApps.capabilityBinding.capabilityNames.${capability}`)
-            : "";
           const entryTitle = "title" in entry ? entry.title : t(`${key}.title`);
           const entryDescription =
             "description" in entry ? entry.description : t(`${key}.description`);
           const actionLabel =
             "actionLabel" in entry ? entry.actionLabel : t(`${key}.actions.open`);
-          const openCapabilityConfiguration = () => {
-            if (!capability) return;
-            openCapabilityBindingModal({
-              capability,
-              title: t("settings.microApps.capabilityBinding.title", {
-                capability: capabilityName,
-              }),
-              currentBinding: binding,
-              onSaved: (nextBinding) => {
-                setCapabilityBindings((current) => [
-                  ...current.filter(
-                    (item) => item.capabilityCode !== capability,
-                  ),
-                  nextBinding,
-                ]);
-              },
-            });
-          };
 
           return (
             <Card
@@ -342,7 +288,7 @@ export default function MicroAppsSettings() {
               <Link
                 to={entry.route}
                 aria-label={`${actionLabel}：${entryTitle}`}
-                className={`group block h-full w-full p-4 text-left ${capability ? "pr-14" : ""}`}
+                className="group block h-full w-full p-4 text-left"
               >
                 <div className="flex items-start gap-3">
                   <span
@@ -374,48 +320,12 @@ export default function MicroAppsSettings() {
                       </span>
                     ))}
                   </div>
-                  {!capability ? (
                     <ChevronRight className="h-[17px] w-[17px] shrink-0 text-text-tertiary transition-transform group-hover:translate-x-0.5" />
-                  ) : null}
                 </div>
                 <p className="mt-4 line-clamp-2 text-xs leading-5 text-text-secondary">
                   {entryDescription}
                 </p>
               </Link>
-
-              {capability ? (
-                <div className="absolute right-3 top-3">
-                  <DropdownMenu
-                    align="end"
-                    sideOffset={4}
-                    trigger={
-                      <button
-                        type="button"
-                        aria-label={t("settings.microApps.capabilityBinding.moreActionsAriaLabel", {
-                          capability: capabilityName,
-                        })}
-                        title={t("settings.microApps.capabilityBinding.moreActionsAriaLabel", {
-                          capability: capabilityName,
-                        })}
-                        data-testid={`studio-entry-menu-${entry.key}`}
-                        className="inline-flex h-8 w-8 items-center justify-center rounded-ui-control bg-surface-secondary text-icon-tertiary opacity-100 transition-all hover:text-icon-primary focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/20 data-[state=open]:pointer-events-auto data-[state=open]:opacity-100 md:pointer-events-none md:opacity-0 md:group-focus-within/card:pointer-events-auto md:group-focus-within/card:opacity-100 md:group-hover/card:pointer-events-auto md:group-hover/card:opacity-100"
-                      >
-                        <MoreHorizontal className="h-4 w-4" />
-                      </button>
-                    }
-                    items={[
-                      {
-                        id: "configure",
-                        label: t("settings.microApps.capabilityBinding.configure"),
-                        leadingIcon: <Settings className="h-4 w-4" />,
-                      },
-                    ]}
-                    onSelect={(item) => {
-                      if (item.id === "configure") openCapabilityConfiguration();
-                    }}
-                  />
-                </div>
-              ) : null}
             </Card>
           );
         })}

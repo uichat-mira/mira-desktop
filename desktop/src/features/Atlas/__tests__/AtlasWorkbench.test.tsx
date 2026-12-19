@@ -7,6 +7,8 @@ const api = vi.hoisted(() => ({
   listAtlasCollections: vi.fn(),
   getAtlasIndexStatus: vi.fn(),
   getAtlasModel: vi.fn(),
+  getAtlasAgent: vi.fn().mockResolvedValue({ state: "ready", agentEnabled: false }),
+  checkAtlasAgent: vi.fn(), setAtlasAgent: vi.fn(),
   getAtlasRetrieval: vi.fn(),
 }));
 

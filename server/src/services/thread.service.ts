@@ -35,7 +35,6 @@ export interface ThreadResponse {
   agentEnabled: boolean;
   agentExecutionStrength: AgentExecutionStrength | null;
   toolApprovalThreshold: ToolApprovalThreshold | null;
-  ttsEnabled: boolean;
   imageEnabled: boolean;
   contextSummary: string | null;
   contextSummaryUpdatedAt: string | null;
@@ -95,7 +94,6 @@ export interface CreateThreadInput {
   agentEnabled?: boolean | null;
   agentExecutionStrength?: AgentExecutionStrength | null;
   toolApprovalThreshold?: ToolApprovalThreshold | null;
-  ttsEnabled?: boolean | null;
   imageEnabled?: boolean | null;
   contextSummary?: string | null;
 }
@@ -154,6 +152,7 @@ export interface CreateMessageInput {
   metadata?: Record<string, unknown>;
   /** Update this message in place without pruning later messages in the thread. */
   preserveDescendants?: boolean;
+  preserveAttachedMedia?: boolean;
 }
 
 const parsePartsJson = (
@@ -263,7 +262,6 @@ const toThreadResponse = (
     agentEnabled: thread.agentEnabled ?? false,
     agentExecutionStrength: thread.agentExecutionStrength ?? null,
     toolApprovalThreshold: thread.toolApprovalThreshold ?? null,
-    ttsEnabled: thread.ttsEnabled ?? false,
     imageEnabled: thread.imageEnabled ?? false,
     contextSummary: thread.contextSummary ?? null,
     contextSummaryUpdatedAt: thread.contextSummaryUpdatedAt ?? null,
@@ -294,7 +292,6 @@ const toThreadResponseFromStats = (
     agentEnabled: thread.agentEnabled ?? false,
     agentExecutionStrength: thread.agentExecutionStrength ?? null,
     toolApprovalThreshold: thread.toolApprovalThreshold ?? null,
-    ttsEnabled: thread.ttsEnabled ?? false,
     imageEnabled: thread.imageEnabled ?? false,
     contextSummary: thread.contextSummary ?? null,
     contextSummaryUpdatedAt: thread.contextSummaryUpdatedAt ?? null,
@@ -614,7 +611,6 @@ export const threadService = {
     const knowledgeBaseId = input.knowledgeBaseId?.trim();
     const roleId = input.roleId?.trim();
     const agentEnabled = input.agentEnabled;
-    const ttsEnabled = input.ttsEnabled;
     const imageEnabled = input.imageEnabled;
     const contextSummary = input.contextSummary?.trim();
 
@@ -636,10 +632,9 @@ export const threadService = {
       agentEnabled: typeof agentEnabled === "boolean" ? agentEnabled : false,
       agentExecutionStrength: input.agentExecutionStrength ?? null,
       toolApprovalThreshold: input.toolApprovalThreshold ?? null,
-      ttsEnabled: typeof ttsEnabled === "boolean" ? ttsEnabled : false,
       imageEnabled: typeof imageEnabled === "boolean"
         ? imageEnabled
-        : Boolean(roleId && !knowledgeBaseId),
+        : false,
       contextSummary: contextSummary || null,
       contextSummaryUpdatedAt: contextSummary ? new Date().toISOString() : null,
       status: "active",
@@ -675,7 +670,6 @@ export const threadService = {
       input.agentEnabled === undefined &&
       input.agentExecutionStrength === undefined &&
       input.toolApprovalThreshold === undefined &&
-      input.ttsEnabled === undefined &&
       input.imageEnabled === undefined &&
       input.contextSummary === undefined
     ) {
@@ -728,8 +722,6 @@ export const threadService = {
     if (input.agentEnabled === null) {
       updateData.agentEnabled = null;
     }
-    if (typeof input.ttsEnabled === "boolean") updateData.ttsEnabled = input.ttsEnabled;
-    if (input.ttsEnabled === null) updateData.ttsEnabled = false;
     if (typeof input.imageEnabled === "boolean") updateData.imageEnabled = input.imageEnabled;
     if (input.imageEnabled === null) updateData.imageEnabled = false;
     if (typeof input.contextSummary === "string") {
@@ -1001,7 +993,7 @@ export const threadService = {
           ),
         ];
         const cleanupMediaIds = [
-          existing.id,
+          ...(input.preserveAttachedMedia ? [] : [existing.id]),
           ...staleMessages.map((message) => message.id),
         ];
         const cleanupPayload = buildCanonicalCleanupPayload(

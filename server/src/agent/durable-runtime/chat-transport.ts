@@ -34,6 +34,8 @@ type Terminal=Extract<PublicActivity,{kind:"run_outcome"}>;
 
 // This object owns only the presentation subscription and canonical message
 // projection. Native Durable is the sole execution driver/approval authority.
+const imageChunk = (mediaId: string) => toAssistantSseChunk({type:"data-chat-image", data:{mediaId}});
+
 class ChatProjection {
   private view;
   private listeners=new Set<Attachment>();
@@ -42,6 +44,7 @@ class ChatProjection {
   private terminal:Terminal|undefined;
   private approval:Pick<NonNullable<AgentRun["pendingApproval"]>,"id"|"toolId"|"reason">|undefined;
   private failedStatus:"failed"|"cancelled"|undefined;
+  private imageId?: string;
   private persisted=false;
   private lastPersisted="";
   constructor(private readonly run:AgentRun,restoring=false){
@@ -54,14 +57,16 @@ class ChatProjection {
     const status=this.terminal?.status;
     const publicStatus=this.failedStatus??(this.approval?"waiting_approval":status==="answered"?"completed":status==="cancelled"?"cancelled":status==="blocked"||status==="budget_exhausted"?"blocked":status?"failed":"running");
     const safeParts=parts.length?parts:[{type:"data" as const,name:"durable-binding",value:{runId:this.run.id}}];
-    const metadata={lineage:{parentId:this.run.assistantParentId},agent:{runId:this.run.id,traceId:this.run.traceId,runtime:"durable",status:publicStatus,...(this.approval?{pendingApproval:this.approval}:{})}};
+    const previous = this.persisted ? threadService.getMessageById(this.run.assistantMessageId!,this.run.userId) : null;
+    if (this.persisted && !previous) throw Error("Durable assistant message was removed");
+    const media = previous?.metadata?.media as {image?:{mediaId?:string}} | undefined;
+    this.imageId = media?.image?.mediaId;
+    const metadata={...(media ? {media} : {}),lineage:{parentId:this.run.assistantParentId},agent:{runId:this.run.id,traceId:this.run.traceId,runtime:"durable",status:publicStatus,...(this.approval?{pendingApproval:this.approval}:{})}};
     const fingerprint=JSON.stringify([safeParts,metadata]);
     if(fingerprint===this.lastPersisted)return;
-    if(this.persisted&&!threadService.getMessageById(this.run.assistantMessageId!,this.run.userId))
-      throw Error("Durable assistant message was removed");
     threadService.createMessage(this.run.threadId,this.run.userId,{
       id:this.run.assistantMessageId!,parentId:this.run.assistantParentId,role:"assistant",content:text,parts:safeParts,
-      metadata,preserveDescendants:true,
+      metadata,preserveDescendants:true,preserveAttachedMedia:!!media,
     });
     this.persisted=true;this.lastPersisted=fingerprint;
   }
@@ -96,6 +101,7 @@ class ChatProjection {
     // Memory-only LiveDoc updates have no committed history to persist or replay.
     if(frame.kind!=="live")try{this.persist();}catch(error){this.failure=error;this.disconnect();return;}
     for(const a of this.listeners){
+      if (this.imageId && frame.kind === "terminal") this.write(a, imageChunk(this.imageId));
       this.write(a,assistantDurablePublicChunk({...frame,streamId:a.streamId}));
       if(frame.kind!=="live")this.publishCommitted(a);
     }
@@ -123,6 +129,7 @@ class ChatProjection {
         version:1,userId:this.run.userId,threadId:this.run.threadId,runId:this.run.id,streamId:a.streamId,
         kind:"snapshot",items:this.view.items.filter(i=>i.kind!=="run_outcome"),
       }));
+      if (this.imageId) this.write(a, imageChunk(this.imageId));
       if(this.terminal)this.write(a,assistantDurablePublicChunk({version:1,userId:this.run.userId,threadId:this.run.threadId,runId:this.run.id,streamId:a.streamId,kind:"terminal",item:this.terminal}));
     }
     this.publishCommitted(a);
@@ -346,7 +353,8 @@ export function attachDurableChat(run:AgentRun,userId:number){
   const snapshot=parseDurablePublicFrame({...identity,kind:"snapshot",items});
   const terminal=parseDurablePublicFrame({...identity,kind:"terminal",item:outcome});
   if(!snapshot||!terminal)throw Error("Persisted Durable projection is invalid");
-  return Readable.from([toAssistantSseChunk({type:"data-durable-binding",data:{runId:run.id,threadId:run.threadId,userId,messageId:run.assistantMessageId}}),assistantDurablePublicChunk(snapshot),...message.parts.filter(p=>p.type==="text").map((p,i)=>assistantTextDeltaChunk((i?"\n":"")+p.text,p.id)),assistantDurablePublicChunk(terminal),assistantFinishChunk({finishReason:outcome.status==="answered"?"stop":"error"}),assistantDoneChunk()]);
+  const imageId = (message.metadata?.media as {image?:{mediaId?:string}} | undefined)?.image?.mediaId;
+  return Readable.from([toAssistantSseChunk({type:"data-durable-binding",data:{runId:run.id,threadId:run.threadId,userId,messageId:run.assistantMessageId}}),assistantDurablePublicChunk(snapshot),...message.parts.filter(p=>p.type==="text").map((p,i)=>assistantTextDeltaChunk((i?"\n":"")+p.text,p.id)),...(imageId ? [imageChunk(imageId)] : []),assistantDurablePublicChunk(terminal),assistantFinishChunk({finishReason:outcome.status==="answered"?"stop":"error"}),assistantDoneChunk()]);
 }
 async function refreshApproval(live:Active){
   if(!live.handle||agentRunStore.get(live.run.id)?.status!=="running")return [];

@@ -114,7 +114,6 @@ rerank
 task
 agentTask
 evaluation
-imageGeneration
 voice
 ```
 
@@ -168,7 +167,6 @@ params
 | 向量模型 | `embedding` | 远程文本向量化 | 可选择模型、编辑参数 |
 | 排序模型 | `rerank` | 远程候选重排 | 可选择模型、编辑参数 |
 
-`imageGeneration` 与 `voice` 虽然存在于全局模型角色和 Provider capability schema 中，但当前主要由 Image Generation Studio 与 TTS Studio 的独立 Provider 配置管理，不在这六张总览卡中。
 
 ## 5. 当前 Provider Template
 
@@ -280,12 +278,9 @@ DSK-023 退役内置 ONNX/WASM 模型包；知识库通过 Provider Proxy 使用
 
 ## 10. Image 与 Voice 的独立配置
 
-当前代码同时存在：
+图像生成在能力页独立配置，通过 `generate_image` 调用 OpenAI Images。全局模型设置只保留语音角色。
 
-1. 全局模型角色：`imageGeneration` / `voice`；
-2. MicroApp Studio provider config：`image_generation` / `tts`。
-
-Studio 配置保存：
+独立配置保存以下字段。
 
 ```text
 kind
@@ -294,7 +289,6 @@ apiKey
 modelId
 ```
 
-这两套来源尚未完全统一。首次聊天配置不应要求用户先处理 Image 或 TTS；相关能力应分别在对应 Studio 中配置和验证。
 
 ## 11. 导入、导出与凭据安全
 

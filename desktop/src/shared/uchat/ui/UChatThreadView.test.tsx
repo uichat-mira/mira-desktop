@@ -91,7 +91,6 @@ test("UChatThreadView hides legacy tool trace card when execution trace parts ex
       runStatus={{ type: "idle" }}
       threadStatus="ready"
       capabilities={{ composerActions: [], messagePresentation: {} }}
-      hasKnowledgeBase={false}
       placeholder="Type"
       isSendDisabled={false}
       onComposerTextChange={() => {}}
@@ -128,7 +127,6 @@ test("UChatThreadView mounts named message extensions in content and action posi
       runStatus={{ type: "idle" }}
       threadStatus="ready"
       capabilities={{ composerActions: [], messagePresentation: {} }}
-      hasKnowledgeBase={false}
       placeholder="Type"
       isSendDisabled={false}
       onComposerTextChange={() => {}}
@@ -184,7 +182,6 @@ test("UChatThreadView keeps attachments functional in the compact user message e
       runStatus={{ type: "idle" }}
       threadStatus="ready"
       capabilities={{ composerActions: [], messagePresentation: {} }}
-      hasKnowledgeBase={false}
       placeholder="Type"
       isSendDisabled={false}
       onComposerTextChange={() => {}}
@@ -241,7 +238,6 @@ test("UChatThreadView shows loading skeleton instead of welcome hero while hydra
       runStatus={{ type: "idle" }}
       threadStatus="loading"
       capabilities={{ composerActions: [], messagePresentation: {} }}
-      hasKnowledgeBase={false}
       placeholder="Type"
       isSendDisabled={false}
       onComposerTextChange={() => {}}
@@ -267,7 +263,6 @@ test("UChatThreadView still shows welcome hero for the draft welcome state", () 
       runStatus={{ type: "idle" }}
       threadStatus="idle"
       capabilities={{ composerActions: [], messagePresentation: {} }}
-      hasKnowledgeBase={false}
       placeholder="Type"
       isSendDisabled={false}
       onComposerTextChange={() => {}}
@@ -305,7 +300,6 @@ test("UChatThreadView still shows legacy tool trace card when no execution trace
       runStatus={{ type: "idle" }}
       threadStatus="ready"
       capabilities={{ composerActions: [], messagePresentation: {} }}
-      hasKnowledgeBase={false}
       placeholder="Type"
       isSendDisabled={false}
       onComposerTextChange={() => {}}
@@ -332,7 +326,6 @@ test("UChatThreadView calls onAgentSend when the Agent button is clicked", () =>
       runStatus={{ type: "idle" }}
       threadStatus="ready"
       capabilities={{ composerActions: [], messagePresentation: {} }}
-      hasKnowledgeBase={false}
       placeholder="Type"
       isSendDisabled={false}
       onComposerTextChange={() => {}}
@@ -373,7 +366,6 @@ test("UChatThreadView renders Agent mode through the composer tools slot", () =>
       runStatus={{ type: "idle" }}
       threadStatus="ready"
       capabilities={{ composerActions: [], messagePresentation: {} }}
-      hasKnowledgeBase={false}
       placeholder="Type"
       isSendDisabled={false}
       onComposerTextChange={() => {}}
@@ -414,7 +406,6 @@ test("UChatThreadView disables send arrow when Agent is enabled but workspace is
       runStatus={{ type: "idle" }}
       threadStatus="ready"
       capabilities={{ composerActions: [], messagePresentation: {} }}
-      hasKnowledgeBase={false}
       placeholder="Type"
       isSendDisabled={false}
       onComposerTextChange={() => {}}
@@ -458,7 +449,6 @@ test("UChatThreadView keeps normal send enabled when Agent toggle is off", () =>
       runStatus={{ type: "idle" }}
       threadStatus="ready"
       capabilities={{ composerActions: [], messagePresentation: {} }}
-      hasKnowledgeBase={false}
       placeholder="Type"
       isSendDisabled={false}
       onComposerTextChange={() => {}}
@@ -499,7 +489,6 @@ test("UChatThreadView renders the ComposerTools slot", () => {
       runStatus={{ type: "idle" }}
       threadStatus="ready"
       capabilities={{ composerActions: [], messagePresentation: {} }}
-      hasKnowledgeBase={false}
       placeholder="Type"
       isSendDisabled={false}
       onComposerTextChange={() => {}}
@@ -527,7 +516,6 @@ test("UChatThreadView renders app-owned composer suggestions above the composer"
       runStatus={{ type: "idle" }}
       threadStatus="ready"
       capabilities={{ composerActions: [], messagePresentation: {} }}
-      hasKnowledgeBase={false}
       placeholder="Type"
       isSendDisabled={false}
       onComposerTextChange={() => {}}
@@ -585,7 +573,6 @@ test("UChatThreadView exposes workspace submenu actions from composer menu", asy
         ],
         messagePresentation: {},
       }}
-      hasKnowledgeBase={false}
       placeholder="Type"
       isSendDisabled={false}
       onComposerTextChange={() => {}}
@@ -623,7 +610,6 @@ test("UChatThreadView renders blocked agent status", () => {
       runStatus={{ type: "idle" }}
       threadStatus="ready"
       capabilities={{ composerActions: [], messagePresentation: {} }}
-      hasKnowledgeBase={false}
       placeholder="Type"
       isSendDisabled={false}
       onComposerTextChange={() => {}}
@@ -658,7 +644,6 @@ test("UChatThreadView renders failed agent status when failure card is not prese
       runStatus={{ type: "idle" }}
       threadStatus="ready"
       capabilities={{ composerActions: [], messagePresentation: {} }}
-      hasKnowledgeBase={false}
       placeholder="Type"
       isSendDisabled={false}
       onComposerTextChange={() => {}}
@@ -694,7 +679,6 @@ test("UChatThreadView shows agent running copy for streaming agent reply", () =>
       runStatus={{ type: "running" }}
       threadStatus="ready"
       capabilities={{ composerActions: [], messagePresentation: {} }}
-      hasKnowledgeBase={false}
       placeholder="Type"
       isSendDisabled={false}
       onComposerTextChange={() => {}}
@@ -735,7 +719,6 @@ test("UChatThreadView shows approve and reject actions for waiting approval agen
       runStatus={{ type: "idle" }}
       threadStatus="ready"
       capabilities={{ composerActions: [], messagePresentation: {} }}
-      hasKnowledgeBase={false}
       placeholder="Type"
       isSendDisabled={false}
       onComposerTextChange={() => {}}
@@ -781,7 +764,6 @@ test("UChatThreadView calls approve action for waiting approval agent messages",
       runStatus={{ type: "idle" }}
       threadStatus="ready"
       capabilities={{ composerActions: [], messagePresentation: {} }}
-      hasKnowledgeBase={false}
       placeholder="Type"
       isSendDisabled={false}
       onComposerTextChange={() => {}}
@@ -832,7 +814,6 @@ test("UChatThreadView calls reject action for waiting approval agent messages", 
       runStatus={{ type: "idle" }}
       threadStatus="ready"
       capabilities={{ composerActions: [], messagePresentation: {} }}
-      hasKnowledgeBase={false}
       placeholder="Type"
       isSendDisabled={false}
       onComposerTextChange={() => {}}
@@ -885,7 +866,6 @@ test("UChatThreadView shows inline error and re-enables buttons when approval fa
       runStatus={{ type: "idle" }}
       threadStatus="ready"
       capabilities={{ composerActions: [], messagePresentation: {} }}
-      hasKnowledgeBase={false}
       placeholder="Type"
       isSendDisabled={false}
       onComposerTextChange={() => {}}
@@ -919,7 +899,7 @@ test("Durable assistant displays native text and tool anchors in message order",
     {type:"data",name:"durable-activity",value:{id:"tool:4",kind:"tool",conversationId:1,taskId:4,callId:"read-4",toolId:"read",status:"completed",entryId:8}},
     {type:"text",id:"entry:9:0",text:"Finished the note."},
   ]})]} composer={{text:"",attachments:[]}} runStatus={{type:"idle"}} threadStatus="ready"
-    capabilities={{composerActions:[],messagePresentation:{}}} hasKnowledgeBase={false} placeholder="Type" isSendDisabled={false}
+    capabilities={{composerActions:[],messagePresentation:{}}} placeholder="Type" isSendDisabled={false}
     onComposerTextChange={()=>{}} onComposerAttachmentsChange={()=>{}} onSend={()=>{}} onComposerAction={()=>{}}
     threadContextTags={[]} resolveAttachmentSource={v=>v}/>);
   const first=screen.getByText("Checking the note.");
@@ -938,7 +918,7 @@ test("Durable approval is reachable with exact identity even when activity is co
     parts:[{type:"data",name:"durable-activity",value:child},{type:"data",name:"durable-activity",value:tool}],
     metadata:{agent:{runtime:"durable",status:"waiting_approval",runId:"native-run",pendingApproval:{id:"exact-approval",toolId:"edit",reason:"Manual approval"}}},
   })]} composer={{text:"",attachments:[]}} runStatus={{type:"running"}} threadStatus="ready"
-    capabilities={{composerActions:[],messagePresentation:{}}} hasKnowledgeBase={false} placeholder="Type" isSendDisabled={false}
+    capabilities={{composerActions:[],messagePresentation:{}}} placeholder="Type" isSendDisabled={false}
     onComposerTextChange={()=>{}} onComposerAttachmentsChange={()=>{}} onSend={()=>{}} onComposerAction={()=>{}}
     agent={{enabled:true,onApprove,onReject:()=>Promise.resolve()}} threadContextTags={[]} resolveAttachmentSource={v=>v}/>);
   const group=screen.getByRole("button",{name:"Activity · 2"});
@@ -956,7 +936,7 @@ test("Durable direct answer does not create extra activity, legacy trace or sett
     {type:"data",name:"durable-activity",value:{id:"outcome:run",conversationId:1,kind:"run_outcome",status:"answered",answerEntryId:1,effectsUncertain:false}},
     {type:"data",name:"durable-activity",value:{kind:"tool",raw:{reasoning:"PRIVATE"}}},
   ]})]} composer={{text:"",attachments:[]}} runStatus={{type:"idle"}} threadStatus="ready"
-    capabilities={{composerActions:[],messagePresentation:{}}} hasKnowledgeBase={false} placeholder="Type" isSendDisabled={false}
+    capabilities={{composerActions:[],messagePresentation:{}}} placeholder="Type" isSendDisabled={false}
     onComposerTextChange={()=>{}} onComposerAttachmentsChange={()=>{}} onSend={()=>{}} onComposerAction={()=>{}}
     threadContextTags={[]} resolveAttachmentSource={v=>v}/>);
   assert.ok(screen.getByText("Direct answer."));
@@ -971,7 +951,7 @@ test("Durable terminal failure is expressed once without the redundant legacy fa
     status:"error",metadata:{agent:{runtime:"durable",status:"failed",runId:"native-run"}},
     parts:[{type:"data",name:"durable-activity",value:{id:"outcome:run",conversationId:1,kind:"run_outcome",status:"unanswered",effectsUncertain:false}}],
   })]} composer={{text:"",attachments:[]}} runStatus={{type:"idle"}} threadStatus="ready"
-    capabilities={{composerActions:[],messagePresentation:{}}} hasKnowledgeBase={false} placeholder="Type" isSendDisabled={false}
+    capabilities={{composerActions:[],messagePresentation:{}}} placeholder="Type" isSendDisabled={false}
     onComposerTextChange={()=>{}} onComposerAttachmentsChange={()=>{}} onSend={()=>{}} onComposerAction={()=>{}}
     threadContextTags={[]} resolveAttachmentSource={v=>v}/>);
   assert.ok(screen.getByText("Task ended without an answer"));
@@ -988,7 +968,7 @@ test("Durable workspace links use the resource slot; external links and literal 
     ]})]}
     composer={{text:"",attachments:[]}} runStatus={{type:"idle"}} threadStatus="ready"
     capabilities={{composerActions:[],messagePresentation:{}}}
-    hasKnowledgeBase={false} placeholder="Type" isSendDisabled={false}
+    placeholder="Type" isSendDisabled={false}
     onComposerTextChange={()=>{}} onComposerAttachmentsChange={()=>{}} onSend={()=>{}} onComposerAction={()=>{}}
     threadContextTags={[]} resolveAttachmentSource={value=>value}
     slots={{WorkspaceReferenceLink:({message,href,children})=><button onClick={()=>onReference(message,href)}>{children}</button>}}
@@ -1013,7 +993,6 @@ test("SMOKE-01 hides only the active assistant actions until settlement, includi
       runStatus={{ type: running ? "running" : "idle" }}
       threadStatus="ready"
       capabilities={{ composerActions: [], messagePresentation: {} }}
-      hasKnowledgeBase={false}
       placeholder="Type"
       isSendDisabled={false}
       onComposerTextChange={() => {}}
@@ -1057,7 +1036,7 @@ test("Durable terminal answer stays outside the process disclosure and exact foc
   const view = (message:ChatMessage,focus?:{threadId:string;messageId:string;textId:string;requestId:number}) =>
     <UChatThreadView activeThreadId="thread-1" title="Thread" messages={[message]} focus={focus}
       composer={{text:"",attachments:[]}} runStatus={{type:message.status==="streaming"?"running":"idle"}} threadStatus="ready"
-      capabilities={{composerActions:[],messagePresentation:{}}} hasKnowledgeBase={false} placeholder="Type" isSendDisabled={false}
+      capabilities={{composerActions:[],messagePresentation:{}}} placeholder="Type" isSendDisabled={false}
       onComposerTextChange={()=>{}} onComposerAttachmentsChange={()=>{}} onSend={()=>{}} onComposerAction={()=>{}}
       threadContextTags={[]} resolveAttachmentSource={v=>v}/>;
   const {container,rerender}=render(view(baseAssistantMessage({parts,status:"streaming"})));
@@ -1092,7 +1071,7 @@ test("Recovered tool failure is collapsed with a native final answer but remains
     {type:"text",id:"entry:9:0",text:"Recovered answer."},
     {type:"data",name:"durable-activity",value:{id:"outcome:run",conversationId:1,kind:"run_outcome",status:"answered",answerEntryId:9,effectsUncertain:false}},
   ]})]} composer={{text:"",attachments:[]}} runStatus={{type:"idle"}} threadStatus="ready"
-    capabilities={{composerActions:[],messagePresentation:{}}} hasKnowledgeBase={false} placeholder="Type" isSendDisabled={false}
+    capabilities={{composerActions:[],messagePresentation:{}}} placeholder="Type" isSendDisabled={false}
     onComposerTextChange={()=>{}} onComposerAttachmentsChange={()=>{}} onSend={()=>{}} onComposerAction={()=>{}}
     threadContextTags={[]} resolveAttachmentSource={v=>v}/>);
   const header = screen.getByRole("button",{name:"Task completed"});
@@ -1111,7 +1090,7 @@ test("native live generation remains visible after public prose and disappears a
   const view=(parts:ChatMessage["parts"],running:boolean)=><UChatThreadView activeThreadId="thread-1" title="Thread"
     messages={[baseAssistantMessage({parts,status:running?"streaming":"complete"})]}
     composer={{text:"",attachments:[]}} runStatus={{type:running?"running":"idle"}} threadStatus="ready"
-    capabilities={{composerActions:[],messagePresentation:{}}} hasKnowledgeBase={false} placeholder="Type" isSendDisabled={false}
+    capabilities={{composerActions:[],messagePresentation:{}}} placeholder="Type" isSendDisabled={false}
     onComposerTextChange={()=>{}} onComposerAttachmentsChange={()=>{}} onSend={()=>{}} onComposerAction={()=>{}}
     threadContextTags={[]} resolveAttachmentSource={v=>v}/>;
   const {container,rerender}=render(view([],true));
@@ -1146,7 +1125,7 @@ test("disclosure choices survive thread remount and stay scoped to native run", 
   const view=(threadId:string)=><UChatThreadView activeThreadId={threadId} title="Thread"
     messages={[baseAssistantMessage({id:"same-message",threadId,parts,metadata:{agent:{runtime:"durable",runId:"same-run",status:"completed"}}})]}
     composer={{text:"",attachments:[]}} runStatus={{type:"idle"}} threadStatus="ready"
-    capabilities={{composerActions:[],messagePresentation:{}}} hasKnowledgeBase={false} placeholder="Type" isSendDisabled={false}
+    capabilities={{composerActions:[],messagePresentation:{}}} placeholder="Type" isSendDisabled={false}
     onComposerTextChange={()=>{}} onComposerAttachmentsChange={()=>{}} onSend={()=>{}} onComposerAction={()=>{}}
     threadContextTags={[]} resolveAttachmentSource={v=>v}/>;
   const {rerender}=render(view("A"));
@@ -1185,7 +1164,7 @@ test("unchanged history avoids repeated row work during live output, without fre
   const view=(live:ChatMessage, draft:string, onApprove=approve, onRegenerate?: (id:string)=>void)=>
     <UChatThreadView activeThreadId="thread-1" title="Thread" messages={[history,pending,live]}
       composer={{text:draft,attachments:[]}} runStatus={{type:"running"}} threadStatus="ready"
-      capabilities={capabilities} hasKnowledgeBase={false} placeholder="Type" isSendDisabled={false}
+      capabilities={capabilities} placeholder="Type" isSendDisabled={false}
       onComposerTextChange={noop} onComposerAttachmentsChange={noop} onSend={noop} onComposerAction={noop}
       threadContextTags={[]} resolveAttachmentSource={identity} slots={slots}
       agent={{enabled:true,running:true,onApprove}} onRegenerate={onRegenerate}/>;
@@ -1209,7 +1188,7 @@ test("user and assistant bubbles fill available message width without role-speci
   const {container}=render(<UChatThreadView activeThreadId="thread-1" title="Thread"
     messages={[baseUserMessage(),baseAssistantMessage()]}
     composer={{text:"",attachments:[]}} runStatus={{type:"idle"}} threadStatus="ready"
-    capabilities={{composerActions:[],messagePresentation:{}}} hasKnowledgeBase={false} placeholder="Type" isSendDisabled={false}
+    capabilities={{composerActions:[],messagePresentation:{}}} placeholder="Type" isSendDisabled={false}
     onComposerTextChange={()=>{}} onComposerAttachmentsChange={()=>{}} onSend={()=>{}} onComposerAction={()=>{}}
     threadContextTags={[]} resolveAttachmentSource={v=>v}/>);
   const user=container.querySelector("[data-uchat-user-bubble]")!;

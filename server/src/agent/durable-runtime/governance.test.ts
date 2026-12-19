@@ -1,3 +1,12 @@
+import { randomBytes } from "node:crypto";
+import { AtlasHost, atlasDatabasePath } from "@/atlas/host";
+import { AtlasModelSettings } from "@/atlas/model-config";
+import { createAtlasBuiltin } from "@/atlas/builtin";
+import { createLocalLoginAccessToken, verifyLocalBrowserProfileToken } from "@/db/auth.db";
+import { getSqlite } from "@/db";
+import { withLocalChujieAuthority } from "@/services/chujie-observation.service";
+import { agentExecutionSettingsRepository } from "@/db/repositories/agent-execution-settings.repository";
+import { externalMcpModelName } from "@/mcp/external-tool-adapter";
 import sharp from "sharp";
 import fs from "node:fs";
 import path from "node:path";
@@ -95,6 +104,7 @@ async function run(
   mutateInput?: (input: DurableHostRequest) => DurableHostRequest,
   vision=false,
   prepare: Parameters<typeof runPreparedDurableMain>[3] = async () => ({toolExposure: view}),
+  token?: string,
 ) {
   const faux = fauxProvider({models:[{id:"faux-1",input:vision?["text","image"]:["text"]}]});
   const models = createModels(); models.setProvider(faux.provider);
@@ -112,9 +122,10 @@ async function run(
   const input: DurableHostRequest = { runId: owner.id, runControlLeaseId: lease.leaseId, userId: 1, threadId: thread.id, goal, messages, workspaceRoot: root };
   const frames: DurablePublicFrame[] = [];
   try {
-    const result = await runPreparedDurableMain(mutateInput?.(input) ?? input,
+    const execute = () => runPreparedDurableMain(mutateInput?.(input) ?? input,
       { storageRoot: path.join(root, "durable"), maxTurns: 8, onPublicEvent: frame => frames.push(frame) },
       { models, model, sourceModel }, prepare);
+    const result = token ? await withLocalChujieAuthority({ token, userId: 1, threadId: thread.id }, execute) : await execute();
     return { result, owner, faux, frames };
   } finally { finishAgentRunControl(owner.id, lease.leaseId); }
 }
@@ -468,3 +479,80 @@ test("native presentation section teaches explicit workspace links without a del
   expect(result.status).toBe("answered");
   expect(result.answer).toContain("[note.txt](#mira-workspace/note.txt)");
 });
+
+test("local Pi discovers Atlas, retrieves once, follows the source and emits only version locators", async () => {
+  vi.stubEnv("SETTINGS_SECRET", randomBytes(32).toString("hex"));
+  vi.stubEnv("JWT_SECRET", randomBytes(32).toString("hex"));
+  const user = getSqlite().prepare("SELECT id,username,role FROM users WHERE id=1").get() as {id:number;username:string;role:"admin"};
+  const token = createLocalLoginAccessToken(user);
+  const profile = verifyLocalBrowserProfileToken(token)!;
+  const host = new AtlasHost(atlasDatabasePath(root), () => {});
+  const settings = new AtlasModelSettings(host);
+  const service = createAtlasBuiltin(host, settings);
+  const fetchMock = vi.fn(async () => Response.json({success:true,result:{data:[[1,0,0,0]]}}));
+  vi.stubGlobal("fetch", fetchMock);
+  try {
+    host.start();
+    await settings.restore();
+    await service.start();
+    await host.mutate(r => {
+      r.manager.createCollection({id:"c",name:"Test"});
+      r.manager.importDocument({id:"d",collectionId:"c",title:"Test",content:marker,mediaType:"text/plain"});
+    });
+    await settings.save({provider:"cloudflare",endpoint:"a".repeat(32),credential:"synthetic",model:"@cf/baai/bge-m3",dimensions:4,allowCloudTextEgress:true});
+    await host.idle();
+    await settings.testConnection();
+    expect((await service.update(profile,true)).state).toBe("ready");
+    agentExecutionSettingsRepository.setApproval(1,"high");
+    const search = externalMcpModelName("mcp:builtin~atlas:tool:atlas_search");
+    const read = externalMcpModelName("mcp:builtin~atlas:tool:atlas_read");
+    fetchMock.mockClear();
+    const {result,frames} = await run(exposure([],[]), [
+      ctx => {
+        expect(JSON.stringify(ctx.messages)).toContain("Atlas");
+        expect(JSON.stringify(ctx.messages)).not.toContain(marker);
+        return turn(call("discover","tool_search",{query:"atlas_search atlas_read"}));
+      },
+      turn(call("find",search,{query:"MIRA"})),
+      ctx => {
+        expect(JSON.stringify(ctx.messages).split(marker)).toHaveLength(2);
+        return turn(call("follow",read,{document_id:"d",document_version:1}));
+      },
+      fauxAssistantMessage("Done"),
+    ], undefined, false, prepareDurableContext, token);
+    const records = toolResults(result);
+    expect(records.map(m=>[m.toolName,m.isError])).toEqual([["tool_search",false],[search,false],[read,false]]);
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+    expect(JSON.stringify(frames)).not.toContain(marker);
+    expect(JSON.stringify(frames)).toContain('"sources":[{"documentId":"d"');
+    expect(frames.every(f=>!!parseDurablePublicFrame(f))).toBe(true);
+    const plain = await run(exposure([],[]),[fauxAssistantMessage("Hello")],undefined,false,prepareDurableContext,token);
+    expect(toolResults(plain.result)).toHaveLength(0);
+    const revoked = await run(exposure([],[]), [
+      turn(call("discover", "tool_search", {query:"atlas_search"})),
+      async () => {
+        await service.update(profile, false);
+        await service.update(profile, true);
+        return turn(call("old", search, {query:"different query"}));
+      },
+      fauxAssistantMessage("Access expired"),
+    ], undefined, false, prepareDurableContext, token);
+    const rejected = toolResults(revoked.result);
+    expect(rejected[0].details).toMatchObject({loaded: expect.arrayContaining([search])});
+    expect(rejected[1]).toMatchObject({toolName:search, isError:true});
+    const remote = await run(exposure([],[]), [
+      ctx => {
+        expect(JSON.stringify(ctx.messages)).not.toContain("Atlas");
+        return fauxAssistantMessage("Hello");
+      },
+    ], undefined, false, prepareDurableContext);
+    expect(remote.result.status).toBe("answered");
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+  } finally {
+    await service.stop();
+    await settings.close();
+    await host.close();
+    vi.unstubAllGlobals();
+    vi.unstubAllEnvs();
+  }
+}, 20000);

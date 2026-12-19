@@ -3,6 +3,7 @@ import { AtlasError } from "@ui-chat-mira/atlas";
 import { verifyLocalBrowserProfileToken } from "@/db/auth.db.js";
 import { errorResponse, success } from "@/utils/response.js";
 import { createRouteError, sendRouteError, unauthorized } from "@/utils/route-errors.js";
+import type { createAtlasBuiltin } from "./builtin.js";
 import type { AtlasModelSettings } from "./model-config.js";
 
 async function requireLocal(request: FastifyRequest) {
@@ -29,7 +30,7 @@ async function safe<T>(fn: () => T | Promise<T>) {
   }
 }
 
-export async function registerAtlasModelRoutes(app: FastifyInstance, settings: AtlasModelSettings) {
+export async function registerAtlasModelRoutes(app: FastifyInstance, settings: AtlasModelSettings, builtin?: ReturnType<typeof createAtlasBuiltin>) {
   // Parse failures can echo fragments of the credential-bearing body. Keep
   // those diagnostics outside the generic error logger and response.
   const errorHandler = (err: FastifyError, request: FastifyRequest, reply: FastifyReply) => {
@@ -41,6 +42,19 @@ export async function registerAtlasModelRoutes(app: FastifyInstance, settings: A
     return sendRouteError(err, request, reply);
   };
   const options = { preHandler: requireLocal, errorHandler };
+  if (builtin) {
+    const profile = (request: FastifyRequest) => {
+      const id = verifyLocalBrowserProfileToken(request.headers.authorization!.slice(7));
+      if (!id) throw unauthorized("Atlas requires local login");
+      return id;
+    };
+    app.get("/atlas/agent", options, request => safe(() => builtin.view(profile(request))));
+    app.post("/atlas/agent/check", options, request => safe(() => builtin.update(profile(request))));
+    app.put<{ Body: { agentEnabled: boolean } }>("/atlas/agent", options, request => safe(() => {
+      if (typeof request.body?.agentEnabled !== "boolean") throw new AtlasError("INVALID_ARGUMENT", "Expected agentEnabled");
+      return builtin.update(profile(request), request.body.agentEnabled);
+    }));
+  }
   app.get("/atlas/model", options, () => safe(() => settings.view()));
   app.put<{ Body: unknown }>("/atlas/model", { ...options, bodyLimit: 16384 }, request => safe(() => settings.save(request.body)));
   app.post("/atlas/model/test", options, () => safe(() => settings.testConnection()));

@@ -28,14 +28,21 @@ export type ChujieAction =
 const hasTransport = (transport: ChujieObservationTransport) =>
   (transport !== nativeTransport || process.env.UI_CHAT_CLOUD_IPC_CHILD === "1") &&
   transport.connected === true && typeof transport.send === "function";
-const validScope = (scope:Scope) => {
+const validLocalSession = (scope:Scope) => {
   try {
-    return scope.active && hasTransport(scope.transport) &&
+    return scope.active &&
       verifyAccessToken(scope.token)?.id === scope.userId &&
       verifyLocalBrowserProfileToken(scope.token) === scope.profileId &&
       !!threadRepository.findById(scope.threadId,scope.userId);
   }catch{return false;}
 };
+const validScope = (scope: Scope) => hasTransport(scope.transport) && validLocalSession(scope);
+export function currentLocalChatSession() {
+  const scope = authority.getStore();
+  if (scope && validLocalSession(scope)) {
+    return { profileId: scope.profileId, threadId: scope.threadId, userId: scope.userId };
+  }
+}
 const currentScope = () => {
   const scope = authority.getStore();
   return scope?.available && validScope(scope) ? scope : undefined;
@@ -105,7 +112,7 @@ export async function withLocalChujieAuthority<T>(input: {
 }, execute: (refresh?:RefreshLocalChujieAuthority) => Promise<T>, transport = nativeTransport): Promise<T> {
   const token = input.token;
   const unprivileged = () => authority.run(undefined,()=>execute());
-  if (!token || !hasTransport(transport)) return unprivileged();
+  if (!token) return unprivileged();
   let profileId:string|null;
   try {
     profileId=verifyLocalBrowserProfileToken(token);
@@ -128,8 +135,8 @@ export async function withLocalChujieAuthority<T>(input: {
     return scope.available;
   };
   try {
-    scope.available=await preflight();
-    return await authority.run(scope,()=>execute(refresh));
+    scope.available=hasTransport(transport) && await preflight();
+    return await authority.run(scope,()=>execute(hasTransport(transport) ? refresh : undefined));
   } finally { scope.active = false; scope.available=false; scope.token = ""; }
 }
 
@@ -143,8 +150,8 @@ export const currentChujieProfileBinding=()=>currentScope()?.profileId;
 // driver close still invalidate the captured object.
 export type LocalChujieAuthorityBinding = <T>(execute:()=>T)=>T;
 export function captureLocalChujieAuthority():LocalChujieAuthorityBinding {
-  const scope=currentScope();
-  return execute=>authority.run(scope&&validScope(scope)&&scope.available?scope:undefined,execute);
+  const scope=authority.getStore();
+  return execute=>authority.run(scope && validLocalSession(scope) ? scope : undefined,execute);
 }
 
 

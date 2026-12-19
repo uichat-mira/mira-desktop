@@ -11,7 +11,7 @@ related:
   - ../TOOL_CURRENT_TRUTH.md
   - ../AGENT_CURRENT_TRUTH.md
   - durable-main-governance-candidate.md
-  - mcp-marketplace-agent-integration.md
+  - external-mcp-marketplace.md
   - ../atlas/PRD.md
   - ../remote-access/desktop-mcp-server-v1.md
 ---

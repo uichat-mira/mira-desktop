@@ -13,6 +13,7 @@ import {
 } from "lucide-react";
 import { useMemo, useState } from "react";
 import { useTranslation } from "react-i18next";
+import ImageConfigPanel from "./components/ImageConfigPanel";
 import AppPageLayout from "@/app/Layouts/AppPageLayout";
 import Alert from "@/shared/ui/Alert";
 import { Button, IconButton } from "@/shared/ui/Button";
@@ -253,6 +254,9 @@ export default function CapabilitiesPage() {
               </div>
             ) : null}
 
+            {selectedTool.id === "generate_image" && (
+              <ImageConfigPanel onSaved={capabilities.refresh} />
+            )}
             {selectedCase && capabilities.readiness.state === "unavailable" ? (
               <Alert
                 variant="warning"
@@ -342,7 +346,7 @@ export default function CapabilitiesPage() {
                   );
                 })}
               </div>
-              {capabilities.toolCases.length === 0 ? (
+              {selectedTool.id !== "generate_image" && capabilities.toolCases.length === 0 ? (
                 <div className="rounded-ui-control border border-border bg-surface-secondary px-4 py-5 text-sm text-text-secondary">
                   {t("settings.development.capabilities.noCases")}
                 </div>

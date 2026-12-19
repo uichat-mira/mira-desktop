@@ -190,6 +190,7 @@ function useAgentSkills(active: boolean) {
 }
 
 export function AgentSkillComposerEditor({
+  inputRef,
   text,
   placeholder,
   disabled,
@@ -197,6 +198,7 @@ export function AgentSkillComposerEditor({
   onSubmit,
   onPasteFiles,
 }: {
+  inputRef?: React.RefObject<HTMLTextAreaElement>;
   text: string;
   placeholder: string;
   disabled: boolean;
@@ -237,6 +239,7 @@ export function AgentSkillComposerEditor({
         </span>
       ) : null}
       <MentionsInput
+        inputRef={inputRef}
         value={text}
         disabled={disabled}
         aria-label={placeholder}

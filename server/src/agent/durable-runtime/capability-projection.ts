@@ -1,3 +1,4 @@
+import { allowsImages } from "@/tools/native/generate-image.tool";
 import { WORKSPACE_PRESENTATION } from "@ui-chat-mira/core";
 import { section } from "@earendil-works/pi-durable";
 import { getHarnessEnvironmentSnapshot } from "@/harness/environment";
@@ -61,7 +62,9 @@ export async function prepareDurableContext(state: DurableHostContext): Promise<
     editFacade: resolveWorkspaceEditFacadeForModel(state.mainModelHint),
   });
   // Admission has already checked readiness and the selected edit facade.
-  return { toolExposure: projectAdmittedDefinitions(exposure.exposedDefinitions, listToolDefinitions()) };
+  return { toolExposure: projectAdmittedDefinitions(exposure.exposedDefinitions.filter(
+    d => d.id !== "generate_image" || allowsImages(state.threadId, state.userId)
+  ), listToolDefinitions()) };
 }
 
 /** Describe only the governed scope. Partial groups cannot advertise the

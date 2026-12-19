@@ -60,6 +60,7 @@ export async function invokeFrozenNativeCall(state:DurableHostContext,call:Froze
   const environment=environmentFor(state);
   // One exact approval grant, scoped to this native invocation only.
   const invocation=await runWithWorkspaceRootOverride(state.workspaceRoot,()=>executeHarnessInvocation({
+    ...(call.toolId === "generate_image" ? { turnId: state.runId } : {}),
     toolId:call.toolId,args:structuredClone(call.args),userId:state.userId,threadId:state.threadId,agentThreadId:state.threadId,
     ...(environment?{environment}:{}),...(signal?{signal}:{}),
     ...(approved?{approvedInvocations:[{toolId:call.toolId,inputHash:createInvocationInputHash(call.args)}]}:{}),

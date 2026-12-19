@@ -12,7 +12,7 @@
 | `lexicalWeight` / `vectorWeight` | 50 / 50 | 均为 1–99 的整数且合计 100；混合模式直接使用；纯模式生效权重固定为 100/0 或 0/100，并保留混合权重供切回 |
 | `rrfK` | 60 | 整数 1–1000 |
 | `candidateLimit` | 40 | 整数 1–200，且不小于 `defaultLimit` |
-| `defaultLimit` | 8 | 整数 1–20 |
+| `defaultLimit` | 5 | 整数 1–20 |
 
 - 未知字段、非整数、越界、权重不一致或候选数小于返回数均在写入前以 `INVALID_ARGUMENT` 拒绝。
 - 恢复默认写回 `hybrid`、50/50、`rrfK=60`、候选 40、返回 8。重启后保留合法配置；若持久化 JSON 被篡改为非法值，读取返回 `DATA_INTEGRITY`，不会静默回退。

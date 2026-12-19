@@ -127,6 +127,7 @@ Historical、Archived、Superseded、Deprecated、Completed，以及 `archive/` 
 
 ### 架构方向与调查（Planning）
 
+- [[architecture/builtin-mcp]]：内置 MCP 接入规范，知屿首例，涵盖统一消费、自检、生命周期和验收边界（待实施）。
 - [[architecture/capability-mcp-convergence]]：维护者确认的核心能力解耦、Pi 原生运行接入及统一 MCP 客户端方向；源码证据、正反面论证和待验证事项，不代表已实现。
 
 ### macOS 平台规划与历史证据
