@@ -43,20 +43,33 @@ jobs:
           fetch-depth: 1
           persist-credentials: false
 
+      - name: Install pinned OpenCode CLI
+        working-directory: ${{ runner.temp }}
+        env:
+          VERSION: "1.19.6"
+          SHA256: 47734e08968b30cc22a0bffb6d9feeed76ad4aa743213a12122040392d09a057
+        run: |
+          set -euo pipefail
+          curl -fsSL --retry 3 "https://github.com/anomalyco/opencode/releases/download/v${VERSION}/opencode-linux-x64.tar.gz" -o opencode.tar.gz
+          echo "$SHA256  opencode.tar.gz" | sha256sum --check
+          mkdir oc-bin
+          tar -xzf opencode.tar.gz -C oc-bin
+          ./oc-bin/opencode --version
+          ./oc-bin/opencode github run --help
+
       - name: Review pull request with DeepSeek V4.1 Flash
         id: primary-review
         if: steps.credentials.outputs.ready == 'true'
         continue-on-error: true
-        uses: anomalyco/opencode/github@77fc88c8ade8e5a620ebbe1197f3a572d29ae91a
+        run: '"$RUNNER_TEMP/oc-bin/opencode" github run'
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           OPENCODE_API_KEY: ${{ secrets.AI_PROVIDER_OPENCODE_GO_KEY }}
           OPENCODE_PERMISSION: '{"bash":"deny","edit":"deny","task":"deny","webfetch":"deny","websearch":"deny","external_directory":"deny"}'
-        with:
-          use_github_token: true
-          share: "false"
-          model: opencode-go/deepseek-v4.1-flash
-          prompt: |
+          USE_GITHUB_TOKEN: "true"
+          SHARE: "false"
+          MODEL: opencode-go/deepseek-v4.1-flash
+          PROMPT: |
             Review this pull request as an independent, advisory reviewer only.
             Follow the Mira organization AI review policy and applicable repository AGENTS.md.
             Start with the GitHub PR diff. Inspect only changed files and the minimal
@@ -71,16 +84,15 @@ jobs:
 
       - name: Retry review with Union Alpha Free
         if: steps.credentials.outputs.ready == 'true' && steps.primary-review.outcome == 'failure'
-        uses: anomalyco/opencode/github@77fc88c8ade8e5a620ebbe1197f3a572d29ae91a
+        run: '"$RUNNER_TEMP/oc-bin/opencode" github run'
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           OPENCODE_API_KEY: ${{ secrets.AI_PROVIDER_OPENCODE_GO_KEY }}
           OPENCODE_PERMISSION: '{"bash":"deny","edit":"deny","task":"deny","webfetch":"deny","websearch":"deny","external_directory":"deny"}'
-        with:
-          use_github_token: true
-          share: "false"
-          model: opencode-go/union-alpha
-          prompt: |
+          USE_GITHUB_TOKEN: "true"
+          SHARE: "false"
+          MODEL: opencode-go/union-alpha
+          PROMPT: |
             Retry this pull request review as an independent advisory reviewer.
             Focus on the current PR diff and only directly related context.
             Do not perform broad repository discovery, tests, builds or web browsing.
