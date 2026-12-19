@@ -1,4 +1,4 @@
-import { execSync } from "node:child_process";
+import { execFileSync, execSync } from "node:child_process";
 import fs from "node:fs";
 import { prepareMacDictation } from "./prepare-macos-dictation.mjs";
 import path from "node:path";
@@ -138,21 +138,15 @@ if (skipTests) {
 execSync("pnpm internal:build:desktop", { cwd: projectRoot, stdio: "inherit" });
 execSync("pnpm internal:build:server", { cwd: projectRoot, stdio: "inherit" });
 
+function runNodeScript(filename) {
+  execFileSync(process.execPath, [path.join(__dirname, filename)], { cwd: projectRoot, stdio: "inherit" });
+}
+
+runNodeScript(isWindowsHost ? "prepare-terminal-runtime.mjs" : "prepare-node-runtime.mjs");
+runNodeScript("smoke-staged-server-runtime.mjs");
 if (isWindowsHost) {
-  execSync("pnpm prepare:terminal-runtime", { cwd: projectRoot, stdio: "inherit" });
-  execSync("node scripts/smoke-staged-server-runtime.mjs", {
-    cwd: projectRoot,
-    stdio: "inherit",
-    env: process.env,
-  });
-  execSync("pnpm prepare:piper-runtime", { cwd: projectRoot, stdio: "inherit" });
+  runNodeScript("prepare-piper-runtime.mjs");
 } else {
-  execSync("pnpm prepare:node-runtime", { cwd: projectRoot, stdio: "inherit" });
-  execSync("node scripts/smoke-staged-server-runtime.mjs", {
-    cwd: projectRoot,
-    stdio: "inherit",
-    env: process.env,
-  });
   console.warn(
     `[desktop-artifacts] Prepared and verified the Node backend runtime for ${process.platform}. Terminal Dev Runtime (git/uv/ripgrep) and Piper remain Windows-only and are explicitly unavailable on this platform.`,
   );
