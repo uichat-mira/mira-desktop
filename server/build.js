@@ -34,18 +34,19 @@ function copySkillsDir() {
   const skillsSource = path.join(__dirname, "src", "skills");
   const skillsDest = path.join(outputDir, "skills");
 
-  if (!fs.existsSync(skillsSource)) {
-    return;
-  }
-
-  // Materialize only resource files, never empty source or cache directories.
-  const extensions = new Set([".md", ".txt", ".json", ".yaml", ".yml"]);
-  for (const entry of fs.readdirSync(skillsSource, { recursive: true, withFileTypes: true })) {
-    if (!entry.isFile() || !extensions.has(path.extname(entry.name).toLowerCase())) continue;
-    const source = path.join(entry.parentPath, entry.name);
-    const target = path.join(skillsDest, path.relative(skillsSource, source));
-    fs.mkdirSync(path.dirname(target), { recursive: true });
-    fs.copyFileSync(source, target);
+  const packages = JSON.parse(fs.readFileSync(path.join(skillsSource, "bundled-files.json"), "utf8"));
+  for (const [directory, files] of Object.entries(packages)) {
+    for (const file of files) {
+      const relative = directory + "/" + file;
+      const source = path.join(skillsSource, relative);
+      if (relative.split("/").some(part => !part || part.startsWith(".") || part.includes("\\") || part.includes(":")) ||
+          fs.realpathSync(source) !== source || !fs.statSync(source).isFile()) {
+        throw new Error("Invalid bundled Skill resource: " + relative);
+      }
+      const target = path.join(skillsDest, relative);
+      fs.mkdirSync(path.dirname(target), {recursive: true});
+      fs.copyFileSync(source, target);
+    }
   }
   console.log(`Copied built-in Skill resources: ${skillsDest}`);
 }

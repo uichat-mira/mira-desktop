@@ -1,3 +1,5 @@
+import bundledFiles from "./bundled-files.json";
+
 export type BuiltInSkillPackageId =
   | "github-collaboration"
   | "wechat-article-layout";
@@ -77,14 +79,7 @@ const BUILT_IN_SKILL_PACKAGES: BuiltInSkillPackageDefinition[] = [
       "读取已授权 GitHub 项目的状态、Issue、Pull Request 和 Actions，并在 Harness 审批边界内推进远程协作。",
     bundled: true,
     runtimeCapabilities: [],
-    packageFiles: [
-      "SKILL.md",
-      "references/project-pulse.md",
-      "references/issue-stewardship.md",
-      "references/pr-review.md",
-      "references/actions-triage.md",
-      "references/delivery-flow.md",
-    ],
+    packageFiles: bundledFiles["development/github-collaboration"],
     contextIntegration: progressiveContextIntegration(),
     statefulRuntime: deferredStatefulRuntime(),
   },
@@ -98,11 +93,7 @@ const BUILT_IN_SKILL_PACKAGES: BuiltInSkillPackageDefinition[] = [
       "把 URL、Markdown 或正文排版成微信公众号编辑器可直接粘贴的 HTML，并通过通用终端执行无第三方依赖的 Python 生成器。",
     bundled: true,
     runtimeCapabilities: [],
-    packageFiles: [
-      "SKILL.md",
-      "references/dark-mode-mapping.md",
-      "scripts/build_wechat_html.py",
-    ],
+    packageFiles: bundledFiles["content/wechat-article-layout"],
     contextIntegration: progressiveContextIntegration(),
     statefulRuntime: deferredStatefulRuntime(),
   },

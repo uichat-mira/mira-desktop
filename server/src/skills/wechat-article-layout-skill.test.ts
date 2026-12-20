@@ -59,10 +59,10 @@ describe("WeChat article layout Skill", () => {
     expect(body).toContain("杂志/暖调/暖色 → `magazine-warm`");
     expect(body).toContain("不要要求用户输入英文枚举");
     expect(body).toContain("本轮上传文件");
-    expect(body).toContain("skill_read_resource");
-    expect(body).toContain("workspacePath");
+    expect(body).not.toContain("skill_read_resource");
+    expect(body).toContain('"skillUri":"skill://wechat-article-layout/scripts/build_wechat_html.py"');
     expect(body).toContain("--output article-wechat.html");
-    expect(body).toContain("禁止把脚本源码拼进 `terminal.command`");
+    expect(body).toContain("禁止把脚本源码拼进 terminal.command");
     expect(body).toContain("没有真实文件 Evidence 不得宣称完成");
     expect(body).not.toContain("原样写到");
     expect(body).not.toContain("不注册专用 Runtime");

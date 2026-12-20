@@ -47,6 +47,16 @@ related:
 
 2026-12-20 在 macOS 用正式构建产物启动隔离服务，认证后按目录导入、同名替换、导出、停启、卸载、ZIP 重装，逐文件对比安装根下的 内容创作/skill-creator。OpenAI skills 的 skill-creator 共 7 个文件、56,734 字节，Anthropic skills 的 skill-creator 共 18 个文件、224,992 字节，@howaboua/pi-skill-foundations@0.0.3 从三个候选中选取 skill-creator 共 1 个文件、3,910 字节。三组字节一致，未确认的同名覆盖返回 400，旧包保持原样。
 
+## 内置资源与工作区副本
+
+[分发清单](../../server/src/skills/bundled-files.json)按分类和技能目录列出正式构建文件。新增脚本、模板或参考资料时同步更新清单。构建只复制列出的文件，缺失或链接会使构建失败。打包烟测对照源码检查完整文件列表和 SHA-256，再从已登录的服务读取公众号脚本及参考资料。
+
+- 文本用 read 读取。要把脚本或模板原样放进工作区，调用 write，传入 path 和 skillUri，省略 content。示例为 `{"path":"layout.py","skillUri":"skill://wechat-article-layout/scripts/build_wechat_html.py"}`。资源复制仅创建新文件，不转码、不返回源码差异。
+- 调用方必须同时拥有当前技能的读取范围和 write 权限。复制走现有文件审批与工作区路径检查。恢复时按回执复核所用资源的原始字节。
+- 执行仍须单独申请 terminal。公众号生成器仅依赖 Python 3 标准库。拒绝后停止，解释器或模块缺失时报告具体依赖，不自动安装。
+
+在仓库根运行 `node server/build.js` 和 `node scripts/smoke-staged-server-runtime.mjs`。在 server 目录运行 `MIRA_SKILL_PYTHON_SMOKE=1 MIRA_SKILLS_ROOT="$PWD/../.artifacts/server-bundle/skills" node_modules/.bin/vitest run src/agent/durable-runtime/approval-gate.test.ts`，可在 macOS / Linux 对打包资源实跑公众号排版与缺模块诊断。
+
 ## 验证
 
 - [技能包合同](../../server/src/skills/native-package-contract.test.ts) 覆盖自动目录、显式调用、隔离读取、资源更新和停用。

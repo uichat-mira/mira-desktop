@@ -143,10 +143,11 @@ export function createDurableGovernance(state: DurableHostContext, durableApprov
         const id=canonicalId(call.name);
         const discovery=call.name===TOOL_SEARCH_TOOL_NAME;
         if (blocked() || (!discovery && (!id || !allowed(id)))) return { block: "Tool is unavailable in the current governed scope." };
-        if (call.name === "read" && typeof call.arguments.path === "string" && call.arguments.path.trim().startsWith("skill:/")) {
+        const skillPath = id === "read" ? call.arguments.path : id === "write" ? call.arguments.skillUri : undefined;
+        if (typeof skillPath === "string" && (id === "write" || skillPath.trim().startsWith("skill:/"))) {
           try {
-            const {id} = parseSkillPath(call.arguments.path.trim());
-            if (!options.skillScope?.has(id)) throw Error();
+            const {id} = parseSkillPath(skillPath.trim());
+            if (!allowed("read") || !options.skillScope?.has(id)) throw Error();
           } catch {
             return {block: "Skill resource is unavailable in the current governed scope."};
           }
@@ -212,9 +213,10 @@ export function createDurableGovernance(state: DurableHostContext, durableApprov
         callers: ["model"],
         async execute(args, api, context) {
           return withAuthority(async()=>{
+          const copyingSkill = meta.toolId === "write" && args && typeof args === "object" && "skillUri" in args;
           const skillRead: SkillReadInvocation = {scope: options.skillScope ?? new Map()};
           let result: NativeInvocationResult;
-          if (blocked() || context.abortSignal?.aborted || !allowed(meta.toolId)) {
+          if (blocked() || context.abortSignal?.aborted || !allowed(meta.toolId) || (copyingSkill && !allowed("read"))) {
             result = { status: "blocked", text: "Tool is unavailable in the current governed scope." };
           } else if (!args || typeof args !== "object" || Array.isArray(args)) {
             result = { status: "failed", text: "Tool arguments must be an object." };

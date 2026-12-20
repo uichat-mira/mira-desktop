@@ -22,24 +22,34 @@ export function parseSkillPath(uri: string) {
   return { id, parts };
 }
 
-export async function readPackageText(file: string) {
+async function readPackageBytes(file: string, limit: number) {
   if (await fs.realpath(file) !== file) throw Error("Skill package links are unavailable.");
   const handle = await fs.open(file, constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK);
   try {
     const stat = await handle.stat();
     const current = await fs.lstat(file);
-    if (!stat.isFile() || stat.size > 2 * 1024 * 1024 || stat.ino !== current.ino ||
+    if (!stat.isFile() || stat.size > limit || stat.ino !== current.ino ||
         stat.dev !== current.dev || await fs.realpath(file) !== file) throw Error("Invalid Skill resource.");
     const bytes = Buffer.alloc(stat.size);
-    const { bytesRead } = await handle.read(bytes);
-    if (bytesRead !== bytes.length || bytes.includes(0)) throw Error("Expected a text Skill resource.");
-    return new TextDecoder("utf-8", { fatal: true }).decode(bytes);
+    let offset = 0;
+    while (offset < bytes.length) {
+      const {bytesRead} = await handle.read(bytes, offset, bytes.length - offset, offset);
+      if (!bytesRead) throw Error("Incomplete Skill resource.");
+      offset += bytesRead;
+    }
+    return bytes;
   } finally {
     await handle.close();
   }
 }
 
-export async function readScopedSkill(scope: SkillReadScope, uri: string) {
+export async function readPackageText(file: string) {
+  const bytes = await readPackageBytes(file, 2 * 1024 * 1024);
+  if (bytes.includes(0)) throw Error("Expected a text Skill resource. Use write with skillUri for binary resources.");
+  return new TextDecoder("utf-8", {fatal: true}).decode(bytes);
+}
+
+async function resolveResource(scope: SkillReadScope, uri: string) {
   const { id, parts } = parseSkillPath(uri);
   if (isUnavailableSkillId(id)) throw Error("Skill is unavailable in this scope.");
   const entry = scope.get(id);
@@ -50,8 +60,19 @@ export async function readScopedSkill(scope: SkillReadScope, uri: string) {
   }
   const body = await readPackageText(path.join(entry.directory, "SKILL.md"));
   if (hashSkillBody(body) !== entry.bodyHash) throw Error("Skill changed after discovery.");
-  const content = isBody ? body : await readPackageText(path.join(entry.directory, ...parts));
+  return {parts, isBody, body, file: path.join(entry.directory, ...parts)};
+}
+
+export async function readScopedSkillBytes(scope: SkillReadScope, uri: string) {
+  const {file, isBody} = await resolveResource(scope, uri);
+  if (isBody) throw Error("Use read for Skill instructions.");
+  return readPackageBytes(file, 32 * 1024 * 1024);
+}
+
+export async function readScopedSkill(scope: SkillReadScope, uri: string) {
+  const {parts, isBody, body, file} = await resolveResource(scope, uri);
+  const content = isBody ? body : await readPackageText(file);
   return { uri, kind: isBody ? "instructions" : parts[0], name: parts.at(-1)!, content };
 }
 
-export const hashSkillBody = (content: string) => createHash("sha256").update(content).digest("hex");
+export const hashSkillBody = (content: string | Buffer) => createHash("sha256").update(content).digest("hex");

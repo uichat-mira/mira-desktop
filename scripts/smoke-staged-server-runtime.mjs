@@ -1,6 +1,6 @@
 import { execFileSync, spawn } from "node:child_process";
 import assert from "node:assert/strict";
-import { randomUUID } from "node:crypto";
+import { createHash, randomUUID } from "node:crypto";
 import net from "node:net";
 import http from "node:http";
 import { once } from "node:events";
@@ -33,6 +33,20 @@ for (const [label, targetPath] of [
     throw new Error(`Missing ${label}: ${targetPath}`);
   }
 }
+
+const skillSource = path.join(projectRoot, "server/src/skills");
+const skillBundle = path.join(serverRoot, "skills");
+const packages = JSON.parse(fs.readFileSync(path.join(skillSource, "bundled-files.json"), "utf8"));
+const resources = Object.entries(packages).flatMap(([directory, files]) => files.map(file => directory + "/" + file));
+const actual = fs.readdirSync(skillBundle, {recursive: true})
+  .filter(file => !fs.lstatSync(path.join(skillBundle, file)).isDirectory())
+  .map(file => file.split(path.sep).join("/"));
+assert.deepEqual(actual.sort(), resources.sort(), "Unexpected bundled Skill files");
+const digest = file => createHash("sha256").update(fs.readFileSync(file)).digest("hex");
+for (const file of resources) {
+  assert.equal(digest(path.join(skillBundle, file)), digest(path.join(skillSource, file)), file);
+}
+console.log("Verified bundled Skill files and SHA-256:", resources.length);
 
 const probe = String.raw`
 const Database = require('better-sqlite3');
@@ -228,6 +242,11 @@ try {
   assert.equal(skill.name, "Packaged Runtime Smoke");
   assert.ok(!catalog.body.data.skills.some(skill => skill.id === "invalid-runtime-smoke"),
     "Staged catalog exposed an invalid YAML manifest");
+  for (const file of packages["content/wechat-article-layout"]) {
+    const response = await request("/skills/wechat-article-layout/files/" + file, "GET", undefined, login.body.data.token);
+    assert.equal(response.status, 200, file);
+    assert.equal(response.body.data.content, fs.readFileSync(path.join(skillSource, "content/wechat-article-layout", file), "utf8"));
+  }
   const resource = await request("/skills/packaged-runtime-smoke/files/SKILL.md", "GET", undefined, login.body.data.token);
   assert.equal(resource.status, 200, "Staged standard Skill resource read failed");
   assert.equal(resource.body.data?.content, skillManifest, "Staged Skill bytes changed");

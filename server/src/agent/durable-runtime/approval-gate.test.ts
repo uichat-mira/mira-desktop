@@ -1,3 +1,6 @@
+import { discoverNativeSkills, verifySkillReads } from "./skill";
+import { writeTool } from "@/tools/native/write.tool";
+import { terminalTool } from "@/tools/native/terminal-session.tool";
 import { EventEmitter } from "node:events";
 import { createLocalLoginAccessToken, verifyLocalBrowserProfileToken } from "@/db/auth.db";
 import { userRepository } from "@/db/repositories/user.repository";
@@ -87,7 +90,7 @@ const toolResults = (result: Awaited<ReturnType<Awaited<ReturnType<typeof openPr
 
 
 const args = {path:"note.txt", edits:[{oldText:marker,newText:"APPROVED"}]};
-async function fixture(responses: Parameters<ReturnType<typeof fauxProvider>["setResponses"]>[0],deferEdit=false,overrideView?:AgentToolExposureState) {
+async function fixture(responses: Parameters<ReturnType<typeof fauxProvider>["setResponses"]>[0],deferEdit=false,overrideView?:AgentToolExposureState, skills=false) {
   const faux = fauxProvider(); const models = createModels(); models.setProvider(faux.provider);
   faux.setResponses(responses);
   const binding = {models, model:{provider:"faux",modelId:"faux-1"},
@@ -100,7 +103,7 @@ async function fixture(responses: Parameters<ReturnType<typeof fauxProvider>["se
   const lease=startAgentRunControlLease(owner.id);
   const input={runId:owner.id,runControlLeaseId:lease.leaseId,userId:1,threadId:thread.id,goal,messages,workspaceRoot:root};
   const prepare=async()=>({toolExposure:overrideView??exposure(["edit","read"],deferEdit?["read"]:["edit","read"])});
-  const open=(approval:"start"|"resume")=>openPreparedDurableMain(input,{storageRoot:path.join(root,"durable"),maxTurns:8,approval},binding,prepare);
+  const open=(approval:"start"|"resume")=>openPreparedDurableMain(input,{storageRoot:path.join(root,"durable"),maxTurns:8,approval,skills},binding,prepare);
   return {open, owner, faux, finish:()=>finishAgentRunControl(owner.id,lease.leaseId)};
 }
 type Opened=Awaited<ReturnType<typeof openPreparedDurableMain>>;
@@ -424,3 +427,111 @@ test("retired planner-encoded approval memos cannot authorize a native effect", 
     expect(fs.readFileSync(path.join(root,"note.txt"),"utf8")).toBe(marker);
   } finally { f.finish(); }
 });
+
+function skillExposure() {
+  const defs = [readTool, writeTool, terminalTool];
+  registerTool(writeTool);
+  registerTool(terminalTool);
+  const names = defs.map(t => t.definition.id);
+  return {eligibleTools:names, exposedTools:names, toolMeta:defs.map(({definition:d}) => ({
+    toolId:d.id, title:d.title, description:d.description, domain:d.domain, source:d.source,
+    capabilities:d.capabilities, inputSchema:d.inputSchema,
+  }))};
+}
+
+const generatorUri = "skill://wechat-article-layout/scripts/build_wechat_html.py";
+const generator = {path:"generator.py", skillUri:generatorUri};
+const python = process.platform === "win32" ? "py -3" : "python3";
+const generate = {command:python + " generator.py --input article.md --output article-wechat.html --style minimal-light"};
+
+test("copying a Skill script never grants permission to execute it", async () => {
+  const f = await fixture([
+    turn(call("copy","write",generator)),
+    turn(call("run","terminal",generate)),
+    fauxAssistantMessage("Stopped."),
+  ], false, skillExposure(), true);
+  fs.writeFileSync(path.join(root,"article.md"),"This article must never be generated.");
+  const h = await f.open("start");
+  try {
+    const copy = await pending(h);
+    expect(copy.approval.input).toEqual(generator);
+    expect(fs.existsSync(path.join(root, generator.path))).toBe(false);
+    await h.decide(1,copy.identity,true);
+    const run = await pending(h,copy.identity.taskId);
+    expect(run.identity.toolId).toBe("terminal");
+    expect(fs.readFileSync(path.join(root,generator.path))).toEqual(fs.readFileSync(
+      path.resolve(import.meta.dirname, "../../skills/content/wechat-article-layout/scripts/build_wechat_html.py")));
+    await h.decide(1,run.identity,false);
+    const results = toolResults(await h.wait());
+    expect(results[0].details).toMatchObject({skillRead:{uri:generatorUri}});
+    expect(JSON.stringify(results[0])).not.toContain("import argparse");
+    expect(results[1].isError).toBe(true);
+    expect(fs.existsSync(path.join(root,"article-wechat.html"))).toBe(false);
+  } finally { await h.close(); f.finish(); }
+},20000);
+
+test.each(["traversal", "no read"])("Skill copy blocks %s before write approval", async mode => {
+  const view = skillExposure();
+  if (mode === "no read") view.eligibleTools = ["write","terminal"];
+  const f = await fixture([
+    turn(call("bad","write",mode === "no read" ? generator : {...generator,skillUri:"skill://wechat-article-layout/../other.py"})),
+    fauxAssistantMessage("Blocked."),
+  ],false,view,true);
+  const h = await f.open("start");
+  try {
+    const results = toolResults(await h.wait());
+    expect(JSON.stringify(results)).toContain("Skill resource is unavailable");
+    expect(fs.existsSync(path.join(root,generator.path))).toBe(false);
+  } finally { await h.close(); f.finish(); }
+},20000);
+
+test("approved Skill template copy preserves opaque bytes without exposing them in the result", async () => {
+  const user = path.join(root,"skills");
+  const dir = path.join(user,"examples","report-demo");
+  fs.mkdirSync(path.join(dir,"assets"),{recursive:true});
+  fs.writeFileSync(path.join(dir,"SKILL.md"),"---\nname: report-demo\ndescription: Copy a report\n---\nUse the template.");
+  const template = Buffer.from([0,255,128,10,13,0]);
+  fs.writeFileSync(path.join(dir,"assets","report.bin"),template);
+  vi.stubEnv("MIRA_USER_SKILLS_ROOT",user);
+  const input = {skillUri:"skill://report-demo/assets/report.bin",path:"template.bin"};
+  const f = await fixture([turn(call("template","write",input)),fauxAssistantMessage("Copied.")], false, skillExposure(), true);
+  const h = await f.open("start");
+  try {
+    const copy = await pending(h);
+    await h.decide(1,copy.identity,true);
+    const completed = await h.wait();
+    const results = toolResults(completed);
+    expect(results[0].isError).toBe(false);
+    expect(fs.readFileSync(path.join(root,input.path))).toEqual(template);
+    const catalog = await discoverNativeSkills("");
+    await verifySkillReads(catalog,completed.entries);
+    fs.writeFileSync(path.join(dir,"assets","report.bin"),"changed");
+    await expect(verifySkillReads(catalog,completed.entries)).rejects.toThrow("binding changed");
+  } finally { vi.unstubAllEnvs(); await h.close(); f.finish(); }
+},20000);
+
+test.runIf(process.env.MIRA_SKILL_PYTHON_SMOKE === "1")("approved terminal renders a WeChat article and surfaces missing Python dependencies", async () => {
+  fs.writeFileSync(path.join(root,"article.md"),"# 给未来的信\n\n十二月的广州，木棉树下还有人读书。\n\n## 写在重逢之间\n\n> 慢一点，再慢一点。\n\n- 翻开书页\n- 写下今天\n");
+  const f = await fixture([
+    turn(call("copy","write",generator)),
+    turn(call("generate","terminal",generate)),
+    turn(call("missing","terminal",{command:python+' -c "import mira_missing_skill_fixture"'})),
+    fauxAssistantMessage("Checked."),
+  ], false, skillExposure(), true);
+  const h = await f.open("start");
+  try {
+    let last: number | undefined;
+    for (const id of ["write","terminal","terminal"]) {
+      const item = await pending(h,last);
+      expect(item.identity.toolId).toBe(id);
+      await h.decide(1,item.identity,true);
+      last = item.identity.taskId;
+    }
+    const results = toolResults(await h.wait());
+    expect(JSON.stringify(results[2].content)).toContain("ModuleNotFoundError");
+    expect(JSON.stringify(results[2].content)).toContain("mira_missing_skill_fixture");
+    const html = fs.readFileSync(path.join(root,"article-wechat.html"),"utf8");
+    for (const part of ["<section>", "十二月的广州", "写在重逢之间", "慢一点", "翻开书页", "写下今天"]) expect(html).toContain(part);
+    expect(html).not.toMatch(/<script/i);
+  } finally { await h.close(); f.finish(); }
+},30000);

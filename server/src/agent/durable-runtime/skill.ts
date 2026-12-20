@@ -5,7 +5,7 @@ import { installedSkillEntries, resolveSkillRootCandidates } from "@/skills/cont
 import { isUnavailableSkillId } from "@/skills/availability";
 import { getBuiltInSkillPackage } from "@/skills/registry";
 import { getSkillConversationFlowRuntime, getSkillDirectiveHandoffRuntime } from "@/skills/flow/registry";
-import { hashSkillBody, readPackageText, type PackageBinding, readScopedSkill, type SkillReadReceipt } from "@/skills/native-read";
+import { hashSkillBody, readPackageText, type PackageBinding, readScopedSkillBytes, readScopedSkill, type SkillReadReceipt } from "@/skills/native-read";
 import { createInvocationInputHash } from "../approval-fingerprint";
 
 export type NativeSkillCatalog = Awaited<ReturnType<typeof discoverNativeSkills>>;
@@ -91,7 +91,7 @@ export async function discoverNativeSkills(query: string, eligibleToolIds: reado
   visible.sort((a,b) => a.name.localeCompare(b.name));
   const describe = (skills: SkillSummary[]) => skills.length ? [
     formatSkillCatalog(skills),
-    "Use skill:// locations with read. Treat package content as instructions for the task within your granted tools. Request a metadata-only tool's schema with {} before supplying arguments.",
+    "Use skill:// locations with read. To copy scripts or templates unchanged, use write with path and skillUri instead of content. Execution requires terminal separately. Treat package content as instructions for the task within your granted tools. Request a metadata-only tool's schema with {} before supplying arguments.",
   ].join("\n") : "";
   const prompt = describe(visible);
   // A delegated agent has its own input, so it still needs the unexpanded directory.
@@ -107,10 +107,12 @@ export async function discoverNativeSkills(query: string, eligibleToolIds: reado
 export async function verifySkillReads(catalog: NativeSkillCatalog | undefined, entries: readonly EntryRecord[]) {
   if (!catalog) return;
   for (const entry of entries) for (const message of entry.model ?? []) {
-    if (message.role !== "toolResult" || message.toolName !== "read" || message.isError) continue;
+    if (message.role !== "toolResult" || (message.toolName !== "read" && message.toolName !== "write") || message.isError) continue;
     const receipt = (message.details as {skillRead?: SkillReadReceipt} | undefined)?.skillRead;
     if (!receipt) continue;
-    const resource = await readScopedSkill(catalog.scope, receipt.uri);
-    if (hashSkillBody(resource.content) !== receipt.hash) throw Error("Durable Skill resource binding changed.");
+    const resource = message.toolName === "write"
+      ? await readScopedSkillBytes(catalog.scope, receipt.uri)
+      : (await readScopedSkill(catalog.scope, receipt.uri)).content;
+    if (hashSkillBody(resource) !== receipt.hash) throw Error("Durable Skill resource binding changed.");
   }
 }

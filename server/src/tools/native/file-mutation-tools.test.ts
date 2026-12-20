@@ -37,6 +37,7 @@ describe("canonical file mutation tool contracts", () => {
     expect(Object.keys(writeTool.definition.inputSchema.properties ?? {})).toEqual([
       "path",
       "content",
+      "skillUri",
       "overwrite",
     ]);
     expect(Object.keys(editTool.definition.inputSchema.properties ?? {})).toEqual([
