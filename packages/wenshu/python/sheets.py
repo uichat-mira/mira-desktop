@@ -1,3 +1,4 @@
+from contextlib import closing
 from datetime import date, time
 from math import isfinite
 from zipfile import ZipFile
@@ -42,10 +43,8 @@ def xlsx_create(output, sheets, draft=False):
             raise ValueError("Not all formulas were verified")
         return {"sheets": w.sheetnames, "recalculated": True, **result}
     w.save(output)
-    return {
-        "sheets": load_workbook(output, read_only=True).sheetnames,
-        "recalculated": False,
-    }
+    with closing(load_workbook(output, read_only=True)) as saved:
+        return {"sheets": saved.sheetnames, "recalculated": False}
 
 
 def value(c):
@@ -56,8 +55,6 @@ def value(c):
 
 def xlsx_read(input, sheet, range):
     a, b, c, d = bounds(range, 2000)
-    w = load_workbook(input, read_only=True)
-    cache = load_workbook(input, read_only=True, data_only=True)
 
     def read(ws):
         return [
@@ -65,10 +62,14 @@ def xlsx_read(input, sheet, range):
             for row in ws.iter_rows(min_col=a, min_row=b, max_col=c, max_row=d)
         ]
 
-    rows, results = read(w[sheet]), read(cache[sheet])
+    with closing(load_workbook(input, read_only=True)) as book:
+        names = book.sheetnames
+        rows = read(book[sheet])
+    with closing(load_workbook(input, read_only=True, data_only=True)) as cache:
+        results = read(cache[sheet])
     nums = [v for row in results for v in row if type(v) in (int, float)]
     return {
-        "sheets": w.sheetnames,
+        "sheets": names,
         "rows": rows,
         "cached": results,
         "numericCount": len(nums),
@@ -80,8 +81,8 @@ def xlsx_fill(input, output, sheet, range, formula):
     from builtins import range as span
 
     a, b, c, d = bounds(range, 100000)
-    w = load_workbook(input, read_only=True)
-    part = w[sheet]._worksheet_path
+    with closing(load_workbook(input, read_only=True)) as book:
+        part = book[sheet]._worksheet_path
     transform = Translator(formula, origin=f"{get_column_letter(a)}{b}")
     with ZipFile(input) as src, ZipFile(output, "w") as dst:
         root = parse(src.read(part))
@@ -122,9 +123,9 @@ def xlsx_fill(input, output, sheet, range, formula):
             dst.writestr(
                 item, ET.tostring(root) if item.filename == part else src.read(item)
             )
-    check = load_workbook(output, read_only=True)[sheet]
-    if check.cell(b, a).value != formula:
-        raise ValueError("Formula roundtrip failed")
+    with closing(load_workbook(output, read_only=True)) as saved:
+        if saved[sheet].cell(b, a).value != formula:
+            raise ValueError("Formula roundtrip failed")
     return {
         "cells": (c - a + 1) * (d - b + 1),
         "recalculated": False,
@@ -132,7 +133,16 @@ def xlsx_fill(input, output, sheet, range, formula):
     }
 
 
-def xlsx_recalculate(input, output):
+def cache_matches(cell, kind, text):
+    if cell.get("t", "n") != kind:
+        return False
+    cached = cell.findtext(NS + "v")
+    if kind == "n" and cached:
+        return float(cached) == float(text)
+    return cached == text
+
+
+def xlsx_recalculate(input, output, *, cache_issues=None):
     # Only transplant computed values. Keep charts, styles and original formula text.
     import ironcalc
 
@@ -140,10 +150,10 @@ def xlsx_recalculate(input, output):
     calc = ironcalc.load_from_xlsx(str(input))
     calc.evaluate()
     sheets = {s["name"]: i for i, s in enumerate(calc.get_worksheets_properties())}
-    original = load_workbook(input, read_only=True)
+    with closing(load_workbook(input, read_only=True)) as original:
+        parts = {s._worksheet_path: s.title for s in original.worksheets}
     total = 0
     with ZipFile(input) as src, ZipFile(output, "w") as dst:
-        parts = {s._worksheet_path: s.title for s in original.worksheets}
         for item in src.infolist():
             buf = src.read(item)
             if item.filename in parts:
@@ -165,20 +175,27 @@ def xlsx_recalculate(input, output):
                         raise ValueError(
                             f"Unverified result {name}!{ref}: {val}. Use cell references, not labels after =."
                         )
+                    if isinstance(val, bool):
+                        result_type, text = "b", str(int(val))
+                    else:
+                        result_type = "str" if isinstance(val, str) else "n"
+                        text = str(val)
+                    # Compare before replacing the staged value. The original stays untouched.
+                    if (
+                        cache_issues is not None
+                        and len(cache_issues) < 20
+                        and not cache_matches(cell, result_type, text)
+                    ):
+                        cache_issues.append(
+                            f"{name}!{ref}: run xlsx_recalculate on a new copy"
+                        )
                     v = cell.find(NS + "v")
                     if v is None:
                         v = ET.SubElement(cell, NS + "v")
-                    cell.set(
-                        "t",
-                        "b"
-                        if isinstance(val, bool)
-                        else "str"
-                        if isinstance(val, str)
-                        else "n",
-                    )
-                    v.text = str(int(val) if isinstance(val, bool) else val)
+                    cell.set("t", result_type)
+                    v.text = text
                     total += 1
                 buf = ET.tostring(root)
             dst.writestr(item, buf)
-    load_workbook(output, read_only=True, data_only=True)
+    load_workbook(output, read_only=True, data_only=True).close()
     return {"engine": "IronCalc", "verified": total}

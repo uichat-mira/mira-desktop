@@ -32,16 +32,13 @@ def validate_package(source):
                         raise ValueError("External formula refused")
 
 
-CALCULATED = Path("calculated.xlsx")
-
-
-def workbook_for_export(source):
+def workbook_for_export(source, cache_issues):
     # office2pdf renders chart caches. Refresh them only in the private print copy.
     from openpyxl import load_workbook
     from sheets import xlsx_recalculate
 
-    calculated = CALCULATED
-    xlsx_recalculate(source, calculated)
+    calculated = Path("calculated.xlsx")
+    xlsx_recalculate(source, calculated, cache_issues=cache_issues)
     with ZipFile(calculated) as src:
         charts = {k for k in src.namelist() if k.startswith("xl/charts/chart") and k.endswith(".xml")}
         if not charts:
@@ -100,11 +97,11 @@ def refresh_chart(data, book):
     return ET.tostring(root)
 
 
-def convert(source):
+def convert(source, *, cache_issues=None):
     from office2pdf import ConvertOptions, convert_path
 
     if Path(source).suffix == ".xlsx":
-        source = workbook_for_export(source)
+        source = workbook_for_export(source, cache_issues)
     else:
         validate_package(source)
     face = {"darwin": "Heiti SC", "win32": "Microsoft YaHei"}.get(sys.platform)

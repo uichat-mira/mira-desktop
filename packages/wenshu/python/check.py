@@ -4,13 +4,20 @@ from importlib.metadata import version
 from pathlib import Path
 
 
-def check():
-    for line in (
-        (Path(__file__).parent.parent / "requirements.txt").read_text().splitlines()
-    ):
+def verified_packages():
+    requirements = Path(__file__).parent.parent / "requirements.txt"
+    packages = {}
+    for line in requirements.read_text().splitlines():
         name, expected = line.split("==")
-        if version(name) != expected:
-            return "dependencies"
+        actual = version(name)
+        if actual != expected:
+            raise ValueError(f"{name}: expected {expected}, found {actual}")
+        packages[name] = actual
+    return packages
+
+
+def check():
+    verified_packages()
     import docx
     import ironcalc
     import office2pdf
