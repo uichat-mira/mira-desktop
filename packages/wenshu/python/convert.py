@@ -72,22 +72,29 @@ def refresh_chart(data, book):
             raise ValueError("A chart series requires a finite row or column")
         if not 1 <= (right - left + 1) * (bottom - top + 1) <= 100000:
             raise ValueError("Invalid chart series size")
-        numeric = ref.tag == ns + "numRef"
-        tag = "numCache" if numeric else "strCache"
         sheet = book[name.replace("''", "'")]
         rows = sheet.iter_rows(min_row=top, max_row=bottom, min_col=left, max_col=right)
-        points = []
+        values = {}
         for i, cell in enumerate(c for row in rows for c in row):
-            if cell.value is None:
-                continue
             if cell.data_type == "e":
                 raise ValueError("Chart references an error cell")
-            if numeric:
-                points.append(NumVal(idx=i, v=cell.value))
-            else:
-                points.append(StrVal(idx=i, v=str(cell.value)))
-        if not points:
+            if cell.value is not None:
+                values[i] = cell.value
+        if not values:
             raise ValueError("Empty chart reference")
+        numeric = ref.tag == ns + "numRef"
+        # openpyxl set_categories writes numRef even for text labels. Only
+        # retype the category axis of the print copy, never the data series.
+        if numeric and any(isinstance(v, str) for v in values.values()):
+            if ref.getparent().tag != ns + "cat":
+                raise ValueError(f"Chart series {formula} contains text. Exclude labels from numeric data.")
+            ref.tag = ns + "strRef"
+            for old in ref.findall(ns + "numCache"):
+                ref.remove(old)
+            numeric = False
+        tag = "numCache" if numeric else "strCache"
+        points = [NumVal(idx=i, v=v) if numeric else StrVal(idx=i, v=str(v))
+                  for i, v in values.items()]
         count = max(right - left, bottom - top) + 1
         cache = (NumData if numeric else StrData)(ptCount=count, pt=points)
         old = ref.find(ns + tag)
