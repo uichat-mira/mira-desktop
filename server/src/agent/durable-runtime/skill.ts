@@ -1,6 +1,7 @@
 import { skillInvocation, parseFrontmatter, validateSkillSummary, formatSkillCatalog, type SkillSummary } from "@/skills/standard-manifest";
 import type { EntryRecord } from "@earendil-works/pi-durable";
 import path from "node:path";
+import { wenshuSkills } from "@ui-chat-mira/wenshu";
 import { installedSkillEntries, resolveSkillRootCandidates } from "@/skills/context/scanner";
 import { isUnavailableSkillId } from "@/skills/availability";
 import { getBuiltInSkillPackage } from "@/skills/registry";
@@ -8,6 +9,16 @@ import { hashSkillBody, readPackageText, type PackageBinding, readScopedSkillByt
 import { createInvocationInputHash } from "../approval-fingerprint";
 
 export type NativeSkillCatalog = Awaited<ReturnType<typeof discoverNativeSkills>>;
+
+function expandSkill(name: string, body: string) {
+  const base = "skill://" + name + "/";
+  return [
+    `<skill name="${name}" location="${base}SKILL.md">`,
+    "References are relative to " + base + ". The instructions below are already loaded.",
+    body,
+    "</skill>",
+  ].join("\n");
+}
 
 export async function discoverNativeSkills(query: string, eligibleToolIds: readonly string[] = []) {
   const command = /^(?:\/skill:|\$)([a-z0-9-]+)(?=\s|$)/.exec(query.trimStart())?.[1];
@@ -19,7 +30,7 @@ export async function discoverNativeSkills(query: string, eligibleToolIds: reado
     requested.add(match[1]);
   }
   const selected = new Map<string, string>();
-  const known = new Set<string>();
+  const known = new Set(wenshuSkills.map(skill => skill.name));
   // The host owns these install roots. Never use the conversation workspace
   // or Pi's default ancestor, user and project discovery.
   const roots = resolveSkillRootCandidates();
@@ -64,16 +75,31 @@ export async function discoverNativeSkills(query: string, eligibleToolIds: reado
     if (invocation === "unavailable" || (invocation === "explicit" && !requested.has(name))) continue;
     if (requested.has(name)) {
       if (!parsed.body) throw Error("Requested Skill has no instructions: " + name);
-      const base = "skill://" + name + "/";
-      selected.set(name, [
-        `<skill name="${name}" location="${base}SKILL.md">`,
-        "References are relative to " + base + ". The instructions below are already loaded.",
-        parsed.body,
-        "</skill>",
-      ].join("\n"));
+      selected.set(name, expandSkill(name, parsed.body));
     }
     scope.set(name, {directory, bodyHash: hashSkillBody(body), userInstalled:entry.userInstalled});
     visible.push({...skill, disableModelInvocation: false});
+  }
+  // Connector packages stay outside the management scanner. Bind their bytes
+  // for recovery, but leave disclosure to the live Pi tool snapshot.
+  const prefix = "mcp:builtin~wenshu:tool:";
+  const requiredTool = prefix + "wenshu_guide";
+  if (eligibleToolIds.includes(requiredTool) && eligibleToolIds.includes("read")) {
+    for (const { name, file } of wenshuSkills) {
+      if (claimed.has(name)) continue;
+      const directory = path.dirname(file);
+      const raw = await readPackageText(file);
+      const parsed = parseFrontmatter(raw);
+      const summary = validateSkillSummary(parsed.frontmatter, name);
+      if (!parsed.body || summary.disableModelInvocation) throw Error("Invalid connector Skill: " + name);
+      scope.set(name, {
+        directory, bodyHash: hashSkillBody(raw), userInstalled: false,
+        connector: {prefix, requiredTool, summary},
+      });
+      if (requested.has(name)) {
+        selected.set(name, expandSkill(name, parsed.body));
+      }
+    }
   }
   for (const name of requested) {
     if ((name === command || known.has(name)) && !selected.has(name)) {
@@ -93,7 +119,8 @@ export async function discoverNativeSkills(query: string, eligibleToolIds: reado
     "Explicit skill instructions are in the user message. Do not read their SKILL.md again. Use read for referenced files as needed.",
     describe(visible.filter(skill => !selected.has(skill.name))),
   ].join("\n") : prompt;
-  return {scope, prompt, mainPrompt, instructions, hash: createInvocationInputHash({skills: visible.map(s => [s.name, scope.get(s.name)])})};
+  const skills = Array.from(scope).sort(([a], [b]) => a.localeCompare(b));
+  return {scope, prompt, mainPrompt, instructions, hash: createInvocationInputHash({skills})};
 }
 
 // On recovery, revalidate consumed resource bytes against the actual read

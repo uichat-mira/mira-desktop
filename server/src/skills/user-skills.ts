@@ -1,3 +1,4 @@
+import { wenshuSkills } from "@ui-chat-mira/wenshu";
 import { checkDirectory, checkPath, checkSkillId, type PackageFiles } from "./skill-package.js";
 import { parseFrontmatter, isStandardManifest, validateSkillSummary, projectSkillMetadata } from "./standard-manifest.js";
 import { isUnavailableSkillId } from "./availability.js";
@@ -8,7 +9,7 @@ import path from "node:path";
 import { resolveUserSkillsRoot } from "./context/scanner.js";
 
 const MAX_IMPORTED_SKILL_BYTES = 512 * 1024;
-const RESERVED_SKILL_IDS = new Set(["docx", "xlsx", "pdf", "pptx"]);
+const RESERVED_SKILL_IDS = new Set(["docx", "xlsx", "pdf", "pptx", ...wenshuSkills.map(skill => skill.name)]);
 const DEFAULT_CATEGORY = "内容创作";
 const BLOCKED_VISIBILITIES = new Set(["internal", "private", "hidden"]);
 const SEMVER_PATTERN = /^\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?(?:\+[0-9A-Za-z.-]+)?$/;

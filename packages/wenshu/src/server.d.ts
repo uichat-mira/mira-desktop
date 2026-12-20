@@ -5,6 +5,7 @@ export function createWenshuServer(options: {
   python?: string
 }): McpServer
 export const runtimeDirectory: string
+export const wenshuSkills: readonly { format: string; name: string; file: string }[]
 export function checkWenshu(
   python: string,
   signal: AbortSignal,

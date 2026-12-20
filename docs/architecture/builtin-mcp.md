@@ -78,4 +78,6 @@ MCP 服务说明（实际发布由 packages/atlas/src/mcp.ts 单点维护）：
 
 「连接器 → 内置 → 文枢」提供状态、授权、检查和依赖安装。GET /wenshu/agent 查询，PUT 提交 agentEnabled，POST /wenshu/agent/check 重新检查，POST /wenshu/agent/install 明确触发 uv 创建应用数据目录下的 wenshu/env 并按哈希安装 Python 3.11 的二进制依赖。需本地登录。安装不改变授权。使用 WENSHU_PYTHON 时由环境管理者维护依赖。Excel 重算使用 IronCalc。MCP 的 Office 导出与版面预览通过同一依赖安装流程获取 office2pdf-python。主包仅携带脚本和依赖清单，升级旧环境需重新执行安装。
 
-仅当前授权账号的有效本地对话可用。每次调用从当前执行上下文取得工作区，用户参数不能指定根目录。写操作声明 local-write，沿用现有审批，输出文件必须为新路径。成功回执经 addArtifact 交付，最终回答使用既有工作区链接。撤权、重绑和关闭均使旧绑定失效。旧原生工具不再注册，工具实验室不得直接调用内置连接器。未修改技能体系。
+仅当前授权账号的有效本地对话可用。每次调用从当前执行上下文取得工作区，用户参数不能指定根目录。写操作声明 local-write，沿用现有审批，输出文件必须为新路径。成功回执经 addArtifact 交付，最终回答使用既有工作区链接。撤权、重绑和关闭均使旧绑定失效。旧原生工具不再注册，工具实验室不得直接调用内置连接器。
+
+文枢的四项技能归属 `packages/wenshu/skills/wenshu-{docx,xlsx,pptx,pdf}`，与连接器一起打包，不进入独立技能页。独立 MCP 的 wenshu_guide 与本地 Pi 读取相同的 SKILL.md。仅当 read 和文枢指南工具进入授权范围时才绑定技能。普通对话初始只显示连接器摘要，用户选中文枢工具组或 Pi 加载文枢工具后才列出技能摘要。模型通过 read 按需获取正文，显式技能调用沿用 Main 首轮展开规则。Child 根据自身工具范围披露，审批恢复校验绑定与读取记录。技能不授予工具权限。

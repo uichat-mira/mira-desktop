@@ -121,6 +121,9 @@ describe("Connectors", () => {
     ws.setWenshuAgent.mockResolvedValue({state:"ready",agentEnabled:true});
     renderPage();
     await user.click(await screen.findByText("app.connectors.wenshu"));
+    for (const format of ["Word", "Excel", "PowerPoint", "PDF"]) {
+      expect(screen.getByText("app.connectors.wenshuSkill" + format)).toBeTruthy();
+    }
     await user.click(await screen.findByText("app.connectors.wenshuInstall"));
     expect(ws.installWenshu).toHaveBeenCalledOnce();
     expect(screen.getByRole("checkbox")).not.toBeChecked();

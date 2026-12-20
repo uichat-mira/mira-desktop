@@ -1,3 +1,4 @@
+import type { SkillSummary } from "./standard-manifest.js";
 import { isUnavailableSkillId } from "./availability.js";
 import { AsyncLocalStorage } from "node:async_hooks";
 import { createHash } from "node:crypto";
@@ -5,7 +6,12 @@ import { constants } from "node:fs";
 import fs from "node:fs/promises";
 import path from "node:path";
 
-export type PackageBinding = { directory: string; bodyHash: string; userInstalled: boolean };
+export type PackageBinding = {
+  directory: string;
+  bodyHash: string;
+  userInstalled: boolean;
+  connector?: { prefix: string; requiredTool: string; summary: SkillSummary };
+};
 export type SkillReadScope = ReadonlyMap<string, PackageBinding>;
 export type SkillReadReceipt = { uri: string; hash: string };
 export type SkillReadInvocation = { scope: SkillReadScope; receipt?: SkillReadReceipt };

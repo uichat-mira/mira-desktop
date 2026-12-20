@@ -6,6 +6,11 @@ const app = {
       openAtlas: "打开知屿",
       wenshu: "文枢",
       wenshuSummary: "在当前工作区创建、审阅和转换 Word、Excel、PPT 和 PDF 文件。",
+      wenshuSkills: "随文枢启用的技能",
+      wenshuSkillWord: "Word 排版与修订",
+      wenshuSkillExcel: "Excel 建模与公式核验",
+      wenshuSkillPowerPoint: "PowerPoint 设计与版式检查",
+      wenshuSkillPDF: "PDF 提取、填表与合并",
       wenshuGrant: "允许本地对话智能体读取工作区文档、向对话模型提供所需内容并生成新文件。",
       wenshuInstall: "使用 uv 下载并安装或修复依赖",
       wenshuState: {

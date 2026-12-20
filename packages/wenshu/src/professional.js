@@ -1,16 +1,10 @@
+import { readFile } from 'node:fs/promises'
 import { createRequire } from 'node:module'
-import { sdk } from './runner.js'
+import { wenshuSkills, sdk } from './runner.js'
 
 export function nodeRuntime() {
   const PptxGenJS = createRequire(sdk)(sdk)
   return { executable: process.execPath, version: process.version, pptxgenjs: new PptxGenJS().version, sdk }
-}
-
-const guides = {
-  docx: 'Use python-docx Document(path) for existing work. Set styles before adding headings, sections and tables. Keep column widths within page width minus margins. Use add_picture with one dimension to retain aspect ratio. Edit run.text to preserve formatting, or docx_review for tracked changes. Check page breaks and table wrapping.',
-  xlsx: 'Use openpyxl Workbook or load_workbook(data_only=False). Separate assumptions from formulas. Use number_format, PatternFill, conditional_formatting and native chart.Reference ranges. Quote sheet names. Never save a data_only workbook over formulas. Save a draft, then xlsx_recalculate to a NEW file, xlsx_read the cached totals and check independently. Validate the recalculated file.',
-  pptx: 'For custom slides use PptxGenJS from the absolute SDK path, CommonJS .cjs, LAYOUT_WIDE (13.333 × 7.5 inches). Compose editable addText, addShape, addImage, addTable and addChart. Use fresh options objects. Keep titles clear of chart labels and use contrasting colors. For existing decks use python-pptx Presentation(path), changing individual runs. Check bounds and inspect rendered pages for overlaps.',
-  pdf: 'Use ReportLab Platypus for flowing text and tables, Canvas for custom graphics (points, origin bottom left). Register a suitable font for non-Latin text. Use pypdf for pages/forms and pdfplumber for tables. Check page count, text and margins. Preserve editable source for corrections.',
 }
 
 const samples = {
@@ -44,6 +38,7 @@ for i, revenue in enumerate([120, 165, 190, 215], 2):
 chart = BarChart()
 chart.title = "Quarterly profit"
 chart.add_data(Reference(s, min_col=4, min_row=2, max_row=5))
+chart.set_categories(Reference(s, min_col=1, min_row=2, max_row=5))
 s.add_chart(chart, "F2")
 with open("draft.xlsx", "xb") as output:
     w.save(output)`,
@@ -65,10 +60,11 @@ with open("review.pdf","xb") as output:
     SimpleDocTemplate(output).build([table])`,
 }
 
-export const guide = ({ format }) => ({
-  format, guidance: guides[format],
-  workflow: 'Use wenshu_runtime and wenshu_examples. Run your own script only through authorized host tools in the workspace. Use new names. Check with wenshu_validate, correct the source and rerun before delivery. Inspect page_preview when vision is available. Without image input report visual review as pending, never infer it from structure.',
-})
+export async function guide({ format }) {
+  const { file } = wenshuSkills.find(skill => skill.format === format)
+  const guidance = await readFile(file, 'utf8')
+  return { format, guidance, workflow: 'Follow the included WenShu skill. No additional skill lookup is needed.' }
+}
 export const example = ({ format }) => ({
   format, runtime: format === 'pptx' ? 'node' : 'python',
   filename: format === 'pptx' ? 'build.cjs' : 'build.py', code: samples[format],

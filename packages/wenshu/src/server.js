@@ -1,8 +1,8 @@
 import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js'
 import { z } from 'zod'
-export { runtimeDirectory, checkWenshu } from './runner.js'
+import { wenshuSkills, workspace } from './runner.js'
+export { runtimeDirectory, checkWenshu, wenshuSkills } from './runner.js'
 import { example, guide, nodeRuntime } from './professional.js'
-import { workspace } from './runner.js'
 
 const file = (extensions) =>
   z.string().regex(new RegExp('\\.(' + extensions + ')$'))
@@ -53,7 +53,7 @@ export function createWenshuServer({
       },
     )
   }
-  const format = z.enum(['docx', 'xlsx', 'pptx', 'pdf'])
+  const format = z.enum(wenshuSkills.map(skill => skill.format))
   tool('wenshu_runtime',
     'Discover local Python and Node SDKs for professional Office files, editable charts, custom layouts and styling. Use host-authorized script execution only. No installation or execution of user code here.',
     {}, async (name, args, signal) => ({

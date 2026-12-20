@@ -16,6 +16,10 @@ node src/bin.js /absolute/authorized/workspace
 
 将最后一行作为客户端启动命令，也可使用安装后的 bin 名 `wenshu-mcp`。将 WENSHU_PYTHON 传入客户端环境。IronCalc 重算 Excel，office2pdf-python 在本机导出 PDF 和预览 Office 页面。中文渲染需可用的 CJK 字体。Desktop 仅在用户点击文枢安装依赖时下载运行库，升级旧环境也需重新安装依赖。执行 `pnpm test` 运行完整测试。可用 WENSHU_TEST_DIR 指定临时目录，WENSHU_KEEP=1 保留证据。
 
+## 随连接器提供的技能
+
+`skills/wenshu-docx`、`skills/wenshu-xlsx`、`skills/wenshu-pptx`、`skills/wenshu-pdf` 分别维护 Word 审阅、Excel 建模、演示设计和 PDF 处理流程。每个目录的 SKILL.md 是独立 MCP 指南与 Mira 本地技能的共同来源。独立客户端通过 wenshu_guide 按格式获取，Mira 在选中或加载文枢工具时展示摘要，按需读取。修改工作流时只需维护对应的 SKILL.md。
+
 ## 调用
 
 通过 tools/list 获取参数。只传工作区相对路径，父目录需要已存在。tools/call 示例为

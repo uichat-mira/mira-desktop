@@ -6,6 +6,11 @@ const app = {
       openAtlas: "Open Atlas",
       wenshu: "WenShu",
       wenshuSummary: "Create, review and convert Word, Excel, PowerPoint and PDF files in this workspace.",
+      wenshuSkills: "Skills included with WenShu",
+      wenshuSkillWord: "Word layout and revisions",
+      wenshuSkillExcel: "Excel models and formula checks",
+      wenshuSkillPowerPoint: "PowerPoint design and layout review",
+      wenshuSkillPDF: "PDF extraction, forms and merging",
       wenshuGrant: "Allow local chat agents to read workspace documents, share relevant content with the chat model and create new files.",
       wenshuInstall: "Download and install or repair dependencies with uv",
       wenshuState: {

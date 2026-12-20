@@ -39,6 +39,7 @@ import { parseDurablePublicFrame, type DurablePublicFrame } from "@ui-chat-mira/
 import { projectDurableExposure, prepareDurableContext } from "./capability-projection";
 import { resolveCoreCapabilityScope } from "@/harness/core-capability-scope";
 import { resolveHarnessToolExposure } from "@/harness/exposure-core";
+import { withWorkbenchMetadata } from "@/tools/workbench-metadata";
 import { listToolDefinitions } from "@/harness/registry";
 import * as registryModule from "@/harness/registry";
 import * as environmentModule from "@/harness/environment";
@@ -107,6 +108,7 @@ async function run(
   prepare: Parameters<typeof runPreparedDurableMain>[3] = async () => ({toolExposure: view}),
   token?: string,
   childResponses?: Parameters<ReturnType<typeof fauxProvider>["setResponses"]>[0],
+  skills = false,
 ) {
   const faux = fauxProvider({models:[{id:"faux-1",input:vision?["text","image"]:["text"]}]});
   const models = createModels(); models.setProvider(faux.provider);
@@ -130,7 +132,7 @@ async function run(
   const frames: DurablePublicFrame[] = [];
   try {
     const execute = () => runPreparedDurableMain(mutateInput?.(input) ?? input,
-      { storageRoot: path.join(root, "durable"), maxTurns: 8, child:!!childResponses, onPublicEvent: frame => frames.push(frame) },
+      { storageRoot: path.join(root, "durable"), maxTurns: 8, skills, child:!!childResponses, onPublicEvent: frame => frames.push(frame) },
       { models, model, sourceModel, ...(childResponses ? {childModel:{provider:"fixture-agentTask",modelId:child.getModel().id}} : {}) }, prepare);
     const result = token ? await withLocalChujieAuthority({ token, userId: 1, threadId: thread.id }, execute) : await execute();
     return { result, owner, faux, frames };
@@ -586,6 +588,33 @@ test.runIf(process.env.WENSHU_PYTHON)("local Pi discovers WenShu and delivers fo
     await service.start();
     expect(service.view(profile)).toEqual({state:"ready",agentEnabled:false});
     expect((await service.update(profile,true)).state).toBe("ready");
+    const uri = "skill://wenshu-xlsx/SKILL.md";
+    const marker = "Independently reconcile one period";
+    const inspect = await run(exposure([],[]), [
+      ctx => {
+        expect(JSON.stringify(ctx.messages)).toContain("WenShu");
+        expect(JSON.stringify(ctx.messages)).not.toContain(uri);
+        return turn(call("discover", "tool_search", {query:"xlsx_create"}));
+      },
+      ctx => {
+        const prompt = JSON.stringify(ctx.messages);
+        expect(prompt).toContain(uri);
+        expect(prompt).not.toContain(marker);
+        return turn(call("guide", "read", {path:uri}));
+      },
+      fauxAssistantMessage("Read"),
+    ], undefined, false, prepareDurableContext, token, undefined, true);
+    expect(JSON.stringify(toolResults(inspect.result)[1])).toContain(marker);
+    const group = withWorkbenchMetadata(listToolDefinitions())
+      .find(tool => tool.id === "mcp:builtin~wenshu:tool:wenshu_guide")!.workbench!.groupId;
+    const selected = await run(exposure([],[]), [
+      ctx => {
+        expect(JSON.stringify(ctx.messages)).toContain(uri);
+        expect(JSON.stringify(ctx.messages)).not.toContain(marker);
+        return fauxAssistantMessage("Available");
+      },
+    ], input => ({...input, requestedToolGroupIds:[group]}), false, prepareDurableContext, token, undefined, true);
+    expect(selected.result.status).toBe("answered");
     const denied = await invoke("docx_create",tasks[0][1]);
     expect(toolResults(denied.result)[1]).toMatchObject({isError:true,details:{status:"blocked"}});
     expect(fs.existsSync(path.join(root,"report.docx"))).toBe(false);
@@ -602,15 +631,29 @@ test.runIf(process.env.WENSHU_PYTHON)("local Pi discovers WenShu and delivers fo
       turn(call("parent","delegate_task",{goal:"Write child.pdf",acceptanceCriteria:["Report file"]})),
       fauxAssistantMessage("[child.pdf](#mira-workspace/child.pdf)"),
     ],undefined,false,prepareDurableContext,token,[
-      turn(call("search","tool_search",{query:"pdf_create"})),
-      turn(call("write",externalMcpModelName("mcp:builtin~wenshu:tool:pdf_create"),{...tasks[3][1],output:"child.pdf"})),
+      ctx => {
+        expect(JSON.stringify(ctx.messages)).not.toContain("skill://wenshu-pdf/");
+        return turn(call("search","tool_search",{query:"pdf_create"}));
+      },
+      ctx => {
+        expect(JSON.stringify(ctx.messages)).toContain("skill://wenshu-pdf/");
+        return turn(call("write",externalMcpModelName("mcp:builtin~wenshu:tool:pdf_create"),{...tasks[3][1],output:"child.pdf"}));
+      },
       fauxAssistantMessage("Saved child.pdf"),
-    ]);
+    ], true);
     expect(toolResults(delegated.result)[0].details).toMatchObject({status:"returned"});
     expect(fs.readFileSync(path.join(root,"child.pdf")).subarray(0,4).toString()).toBe("%PDF");
     const collision=await invoke("docx_create",tasks[0][1]);
     expect(toolResults(collision.result)[1].isError).toBe(true);
     expect(service.view(profile).state).toBe("ready");
     await service.update(profile,false);
+    const off = await run(exposure([],[]), [
+      ctx => {
+        expect(JSON.stringify(ctx.messages)).not.toContain(uri);
+        return turn(call("not-available", "read", {path:uri}));
+      },
+      fauxAssistantMessage("Unavailable"),
+    ], input => ({...input, requestedToolGroupIds:[group]}), false, prepareDurableContext, token, undefined, true);
+    expect(toolResults(off.result)[0].isError).toBe(true);
   } finally { await service.stop(); }
 }, 60000);

@@ -214,6 +214,10 @@ try {
     const retired = await request(route, method, method === "POST" ? {} : undefined, login.body.data.token);
     assert.equal(retired.status, 404, "Retired route still registered: " + route);
   }
+  for (const format of ["docx", "xlsx", "pptx", "pdf"]) {
+    const name = "wenshu-" + format;
+    assert.ok(fs.existsSync(path.join(serverRoot, "wenshu", "skills", name, "SKILL.md")), name);
+  }
   const access = await request("/wenshu/agent", "GET", undefined, login.body.data.token);
   assert.equal(access.status, 200, "Document connector status unavailable");
   assert.equal(access.body.data.agentEnabled, false);

@@ -214,6 +214,7 @@ copyStaticDir();
 
 const wenshu = path.join(projectRoot, "packages/wenshu");
 const documents = path.join(outputDir, "wenshu");
+fs.cpSync(path.join(wenshu, "skills"), path.join(documents, "skills"), { recursive: true });
 fs.cpSync(path.join(wenshu, "python"), path.join(documents, "python"), {
   recursive:true,
   filter:file => fs.statSync(file).isDirectory() || file.endsWith(".py"),

@@ -14,7 +14,9 @@ test('host runs SDK examples, validates originals and repairs stale formula cach
   assert.ok(env.python.packages.openpyxl && env.node.pptxgenjs)
   const validate = input => call('wenshu_validate', { input })
   for (const format of ['docx', 'xlsx', 'pptx', 'pdf']) {
-    assert.ok((await call('wenshu_guide', { format })).guidance)
+    const { guidance } = await call('wenshu_guide', { format })
+    assert.ok(guidance.includes('name: wenshu-' + format))
+    assert.match(guidance, /wenshu_validate/)
     const { runtime, filename, code } = await call('wenshu_examples', { format })
     fs.writeFileSync(path.join(root, filename), code)
     execFileSync(env[runtime].executable, [filename], { cwd: root, timeout: 30000 })

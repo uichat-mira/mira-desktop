@@ -115,6 +115,26 @@ describe("AGT-091.2-A installed package contract", () => {
     expect((await discoverNativeSkills("")).scope.has(skillId)).toBe(false);
   });
 
+  it("binds connector skills only for eligible tools, outside the standalone catalog", async () => {
+    const tool = "mcp:builtin~wenshu:tool:wenshu_guide";
+    const available = await discoverNativeSkills("", ["read", tool]);
+    const managed = await listSkillCatalogSummaries();
+    for (const format of ["docx", "xlsx", "pptx", "pdf"]) {
+      const name = "wenshu-" + format;
+      expect(managed.some(item => item.id === name)).toBe(false);
+      expect(available.mainPrompt).not.toContain(name);
+      expect(available.prompt).not.toContain(name);
+      expect(available.scope.get(name)?.connector?.summary.name).toBe(name);
+      const uri = "skill://" + name + "/SKILL.md";
+      const {content} = await readScopedSkill(available.scope, uri);
+      expect(content).toContain("wenshu_validate");
+      const explicit = await discoverNativeSkills("$" + name, ["read", tool]);
+      expect(explicit.instructions).toContain(parseFrontmatter(content).body);
+      await expect(discoverNativeSkills("$" + name, ["read"])).rejects.toThrow("unavailable");
+    }
+    expect((await discoverNativeSkills("", [tool])).scope.has("wenshu-xlsx")).toBe(false);
+  });
+
   it("does not advertise retired Office packages", async () => {
     const unavailable = await discoverNativeSkills("");
     for (const id of ["docx", "xlsx", "pptx", "pdf"]) expect(unavailable.scope.has(id)).toBe(false);

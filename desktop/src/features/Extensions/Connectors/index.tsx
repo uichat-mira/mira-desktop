@@ -290,7 +290,14 @@ export default function ConnectorsPage() {
 
       <ModalShell open={wenshuOpen} onClose={() => setWenshuOpen(false)} width={580} footer={null} title={t("app.connectors.wenshu")}>
         <div className="space-y-4">
-          <p className="text-sm leading-6 text-text-secondary">{t("app.connectors.wenshuSummary")}</p>
+          <div className="space-y-2">
+            <h3 className="text-sm font-medium">{t("app.connectors.wenshuSkills")}</h3>
+            <ul className="grid grid-cols-2 gap-x-3 gap-y-2 text-sm text-text-secondary">
+              {(["Word", "Excel", "PowerPoint", "PDF"] as const).map(format => (
+                <li key={format}>{t("app.connectors.wenshuSkill" + format)}</li>
+              ))}
+            </ul>
+          </div>
           <div className="flex flex-wrap items-center gap-3 border-t border-border pt-4">
             <span className="flex-1" role="status">{wsStatus}</span>
             <Button size="xs" variant="secondary" disabled={ws.busy || installing} onClick={() => void ws.refresh(checkWenshuAgent)}>

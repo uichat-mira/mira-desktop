@@ -10,6 +10,8 @@ import type { ToolDefinition } from "@/tools/core/definitions";
 import { listToolDefinitions } from "@/harness/registry";
 import { resolveToolRuntimeReadiness } from "@/harness/runtime-readiness";
 import { resolveAgentEligibleExternalMcpCapabilities } from "@/mcp/external";
+import { formatSkillCatalog } from "@/skills/standard-manifest";
+import type { SkillReadScope } from "@/skills/native-read";
 import type { DurableHostContext } from "./host-context";
 import { resolveRequestedToolGroupHints } from "../requested-tool-groups";
 import type { AgentToolExposureState } from "../types";
@@ -73,12 +75,26 @@ export async function prepareDurableContext(state: DurableHostContext): Promise<
  * The registry/profile catalog and host shell identity are run-stable; resolve
  * them once per governed scope. Pi renders sections before every request, so
  * live scope comes from its Agent snapshot instead of re-projecting the catalog. */
-export function createDurableCapabilitySections(state: DurableHostContext, canonicalId: (name: string) => string | undefined) {
+export function createDurableCapabilitySections(
+  state: DurableHostContext,
+  canonicalId: (name: string) => string | undefined,
+  skillScope?: SkillReadScope,
+) {
   const shell = getHarnessEnvironmentSnapshot().terminal.shellProfile;
   const definitions = listToolDefinitions();
   const profiles = resolveHarnessCapabilityProfiles(definitions);
   const requested = resolveRequestedToolGroupHints(definitions, state.requestedToolGroupIds);
+  const attached = [...(skillScope?.values() ?? [])].flatMap(binding => binding.connector ?? []);
+  const selected = new Set(requested.flatMap(group => group.toolIds));
   return [
+    ...(attached.length ? [section("connector-skills", ({agent}) => {
+      const active = agent.tools.map(tool => canonicalId(tool.name));
+      const available = new Set([...active, ...agent.deferred.map(tool => canonicalId(tool.name))]);
+      if (!available.has("read")) return "";
+      return formatSkillCatalog(attached.filter(({prefix, requiredTool}) =>
+        available.has(requiredTool) && (selected.has(requiredTool) || active.some(id => id?.startsWith(prefix)))
+      ).map(entry => entry.summary));
+    })] : []),
     section("environment", () => {
       return [
         `Platform: ${process.platform}`,

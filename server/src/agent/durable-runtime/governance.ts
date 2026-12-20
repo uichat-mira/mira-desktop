@@ -147,7 +147,8 @@ export function createDurableGovernance(state: DurableHostContext, durableApprov
         if (typeof skillPath === "string" && (id === "write" || skillPath.trim().startsWith("skill:/"))) {
           try {
             const {id} = parseSkillPath(skillPath.trim());
-            if (!allowed("read") || !options.skillScope?.has(id)) throw Error();
+            const binding = options.skillScope?.get(id);
+            if (!allowed("read") || !binding || (binding.connector && !allowed(binding.connector.requiredTool))) throw Error();
           } catch {
             return {block: "Skill resource is unavailable in the current governed scope."};
           }
@@ -269,7 +270,7 @@ export function createDurableGovernance(state: DurableHostContext, durableApprov
   // frozen fingerprint, and a failed check revokes the tool for this run.
   // Reuse the extension and its registrations unless that set actually
   // changes; Pi resolves selection/modelTools by name, not by object.
-  const sections = [...createDurableCapabilitySections(state, canonicalId), ...(options.sections ?? [])];
+  const sections = [...createDurableCapabilitySections(state, canonicalId, options.skillScope), ...(options.sections ?? [])];
   let extension = defineExtension({
     name: options.extensionName ?? "mira.governed-main", hooks, sections, tools: [],
   });

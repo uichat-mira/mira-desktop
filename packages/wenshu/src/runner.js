@@ -7,6 +7,11 @@ const bundled = typeof __WENSHU_BUNDLED__ !== 'undefined'
 export const runtimeDirectory = bundled
   ? path.join(__dirname, 'wenshu')
   : fileURLToPath(new URL('../', import.meta.url))
+export const wenshuSkills = ['docx', 'xlsx', 'pptx', 'pdf'].map(format => ({
+  format,
+  name: 'wenshu-' + format,
+  file: path.join(runtimeDirectory, 'skills', 'wenshu-' + format, 'SKILL.md'),
+}))
 export const sdk = path.join(runtimeDirectory, bundled ? 'pptx-sdk.cjs' : 'src/pptx-sdk.cjs')
 const worker = path.join(runtimeDirectory, 'python', 'worker.py')
 const deckWorker = path.join(
@@ -19,6 +24,7 @@ export function checkWenshu(python, signal) {
     ![
       worker,
       deckWorker,
+      ...wenshuSkills.map(skill => skill.file),
       sdk,
       path.join(runtimeDirectory, 'python/professional.py'),
       path.join(runtimeDirectory, 'python/check.py'),
