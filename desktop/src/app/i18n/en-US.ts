@@ -168,6 +168,17 @@ const app = {
         copyPath: "Copy full path",
         previousPage: "Previous page",
         nextPage: "Next page",
+        draft: {
+          review: "Review skill",
+          cancel: "Cancel",
+          save: "Save skill",
+          update: "Update skill",
+          saved: "Skill saved for new conversations",
+          failed: "Could not load skill draft",
+          check: "Check the rules, examples and sensitive information before saving for new chats.",
+          unchanged: "Matches the installed version",
+          before: "Previous version",
+        },
         previewFailed: "Preview failed",
       },
       browser: {

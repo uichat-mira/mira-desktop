@@ -35,13 +35,17 @@ type Selection = {file?: string; replace?: string};
 
 // Only the short publish/rediscover cycle needs serialization, never the upload.
 let pending = Promise.resolve();
-export function publish(upload: Awaited<ReturnType<typeof readUpload>>, selection: Selection) {
-  const result = pending.then(() => processPackage(upload, selection));
+export function withPackageLock<T>(operation: () => Promise<T>) {
+  const result = pending.then(operation);
   pending = result.then(() => {}, () => {});
   return result;
 }
 
-async function processPackage({markdown, files}: Awaited<ReturnType<typeof readUpload>>, selection: Selection) {
+export function publish(upload: Awaited<ReturnType<typeof readUpload>>, selection: Selection) {
+  return withPackageLock(() => processPackage(upload, selection));
+}
+
+export async function processPackage({markdown, files}: Awaited<ReturnType<typeof readUpload>>, selection: Selection) {
   const disabled = new Set<string>();
   const catalog = await listSkillCatalogSummaries(disabled);
   const protectedIds = new Set(catalog.filter(s => s.origin !== "user").map(s => s.id));

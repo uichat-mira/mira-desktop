@@ -119,7 +119,7 @@ export async function checkDirectory(root: string, dir: string) {
   }
 }
 
-export async function exportPackage(root: string, dir: string) {
+export async function readPackageFiles(root: string, dir: string) {
   await checkDirectory(root, dir);
   const input = new PackageInput();
   async function visit(prefix: string) {
@@ -132,8 +132,13 @@ export async function exportPackage(root: string, dir: string) {
     }
   }
   await visit("");
+  return input.files;
+}
+
+export async function exportPackage(root: string, dir: string) {
+  const files = await readPackageFiles(root, dir);
   const zip = new AdmZip();
-  for (const [file, bytes] of input.files) zip.addFile(path.basename(dir) + "/" + file, bytes);
+  for (const [file, bytes] of files) zip.addFile(path.basename(dir) + "/" + file, bytes);
   const archive = zip.toBuffer();
   if (archive.length > MAX_BYTES) throw new Error("导出 ZIP 超过 32 MiB");
   return archive;

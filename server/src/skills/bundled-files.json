@@ -23,5 +23,9 @@
   ],
   "工程研发/product-critic": [
     "SKILL.md"
+  ],
+  "development/skill-creator": [
+    "SKILL.md",
+    "LICENSE"
   ]
 }

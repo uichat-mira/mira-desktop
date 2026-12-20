@@ -10,7 +10,7 @@ import { loadSkillResource } from "./context/loader";
 import { readScopedSkill, hashSkillBody } from "./native-read";
 import { importMarkdownSkill, updateUserSkill, setUserSkillEnabled } from "./user-skills";
 
-const ordinary = ["github-collaboration", "wechat-article-layout", "black-mirror-writer", "deep-interview", "product-critic"];
+const ordinary = ["skill-creator", "github-collaboration", "wechat-article-layout", "black-mirror-writer", "deep-interview", "product-critic"];
 const unavailable = ["miradocs", "fertility-assessment", "fertility-report"];
 const systemRoot = path.resolve(import.meta.dirname);
 let root: string;
@@ -33,7 +33,7 @@ afterEach(async () => {
 });
 
 describe("AGT-091.2-A installed package contract", () => {
-  it("discovers the five ordinary packages through the standard catalog and reads their actual resources", async () => {
+  it("discovers the bundled ordinary packages through the standard catalog and reads their actual resources", async () => {
     const native = await discoverNativeSkills("");
     const managed = await listSkillCatalogSummaries();
     for (const id of ordinary) {
@@ -44,7 +44,7 @@ describe("AGT-091.2-A installed package contract", () => {
       const { frontmatter } = parseFrontmatter(body.content);
       expect(frontmatter.name).toBe(id);
       expect(typeof frontmatter.description).toBe("string");
-      expect(Object.keys(frontmatter).sort()).toEqual(["description", "metadata", "name"]);
+      expect(Object.keys(frontmatter).sort()).toEqual(id === "skill-creator" ? ["description", "last-changed", "license", "metadata", "name"] : ["description", "metadata", "name"]);
       expect(native.prompt).toContain(uri);
       const detail = await getSkillCatalogDetail(id);
       expect(detail).not.toBeNull();

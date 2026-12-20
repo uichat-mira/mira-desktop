@@ -57,6 +57,27 @@ related:
 
 在仓库根运行 `node server/build.js` 和 `node scripts/smoke-staged-server-runtime.mjs`。在 server 目录运行 `MIRA_SKILL_PYTHON_SMOKE=1 MIRA_SKILLS_ROOT="$PWD/../.artifacts/server-bundle/skills" node_modules/.bin/vitest run src/agent/durable-runtime/approval-gate.test.ts`，可在 macOS / Linux 对打包资源实跑公众号排版与缺模块诊断。
 
+## 从对话创建与修订
+
+内置 [skill-creator](../../server/src/skills/development/skill-creator/SKILL.md) 改编自 Igor Warzocha 的 [@howaboua/pi-skill-foundations 0.0.3](https://www.npmjs.com/package/@howaboua/pi-skill-foundations/v/0.0.3)，保留 [MIT 许可](../../server/src/skills/development/skill-creator/LICENSE)。上游包 SHA-256 为 `2b6035d51c07a4760a32dc9c3ae3492efd674abd7d12e2feb5d53a3b57b890e8`。Mira 增加中文触发条件、草稿布局和本地确认步骤，限定创建时的参考来源。没有新增模型服务、安装钩子或后台对话采集。
+
+1. 在对话中明确要求把纠正保存成技能，也可用 `/skill:skill-creator` 点名。沿用当前会话模型和已授权的工具。创建器写入当前工作区的 `skill-drafts/<name>/`，正文说明触发范围，`references/checklist.md` 提供验收标准，`examples/cases.md` 包含正反例。样例推演不能替代实际执行。
+2. 从回答链接打开 SKILL.md，选择“审阅技能”。本地桌面通过 `POST /threads/:id/workspace-files/skill-draft` 复用已验证的工作区范围。空对象只预览，提供预览返回的版本摘要作为 confirm 才保存。检查常见凭据模式，用户仍须核对敏感信息。关闭审阅保留工作区草稿，不修改已安装版本。
+3. 同名修订显示逐文件差异，仅更新上述三个文本文件，保留安装包的其他附件。重新核对源草稿和已安装版本，内容已变化则要求重新预览。保存经用户技能安装流程完成，新会话按描述发现，按需读取清单。其他布局的完整技能包仍走目录或 ZIP 导入。
+
+### SK05 实测记录
+
+2026-12-20，macOS 隔离工作区，正式服务构建产物，Mira 主模型 `deepseek-v4.1-flash-1214`。使用合成输入，记录从提交到检测到完成的秒数，轮询间隔约一秒。创建、修订之间由测试端调用预览和确认接口，新会话未点名技能。桌面确认与取消另有组件测试。
+
+| 任务 | 创建 | 修订 | 新会话正例 | 近似反例 |
+| --- | --- | --- | --- | --- |
+| 年度预算审查 | 38.2 s | 41.2 s | 11.1 s，月利润 40→140→40，年度 480→580→480，无原件不判通过 | 5.1 s，表格居中，零工具 |
+| 会议纪要验收 | 51.2 s | 41.5 s | 20.3 s，区分建议与决议，负责人待确认，行动项补第 4 段来源 | 5.0 s，普通会议邀请，零工具 |
+
+创建时 read 创建器、list 检查目录、write 三个文件。修订时 read 原技能和附件，edit 三份草稿，再 read 核对。正例在 Durable 回执中均有对应 SKILL.md 与 references/checklist.md。纪要正例还调用 list 和 terminal 检查输出长度。反例只考察未触发，邀请函回答自行补了时间地点，不能作为真实会议信息。预算为数值推演，未操作真实工作簿。
+
+首次创建纪要草稿时，模型探测未安装的同名技能被拒，随后读取同工作区的预算草稿作参考。收紧创建器指引后，在保留预算草稿的工作区重测纪要创建（76.3 s）。list 目标目录返回尚不存在，随后 write 三个文件成功，未再读取预算草稿。此约束依赖模型遵循指引，不能替代工作区权限隔离。
+
 ## 验证
 
 - [技能包合同](../../server/src/skills/native-package-contract.test.ts) 覆盖自动目录、显式调用、隔离读取、资源更新和停用。

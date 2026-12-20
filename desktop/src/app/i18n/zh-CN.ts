@@ -168,6 +168,17 @@ const app = {
         copyPath: "复制完整路径",
         previousPage: "上一页",
         nextPage: "下一页",
+        draft: {
+          review: "审阅技能",
+          cancel: "取消",
+          save: "确认保存",
+          update: "确认更新",
+          saved: "技能已保存，可在新对话使用",
+          failed: "技能草稿加载失败",
+          check: "请核对规则、样例和敏感信息。确认后，新对话可使用此技能。",
+          unchanged: "与已安装版本一致",
+          before: "原版",
+        },
         previewFailed: "预览失败",
       },
       browser: {
