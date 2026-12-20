@@ -61,9 +61,19 @@ export async function prepareDurableImageMessages(messages:NormalizedChatMessage
 
 /** The existing chat policy retains only current-turn attachments; historical
  * text is passive context. Pi owns multimodal submission and wire encoding. */
-export function projectDurableContext(state:ConfiguredContextInput,model:ContextModel){
+export function projectDurableContext(state:ConfiguredContextInput,model:ContextModel,skillInstructions?:string){
   if(state.messages.some(m=>m.parts?.some(p=>p.type==="file")))throw Error("Durable document attachments are not supported.");
-  const messages=trimHistoricalAttachmentsForProvider(state.messages);
+  const messages=trimHistoricalAttachmentsForProvider(state.messages).filter(m=>m.requestContextScope!=="agent-execution");
+  // Expand a copy before budgeting so history, attachments and the persisted request stay intact.
+  const current = messages.at(-1);
+  if (skillInstructions && current?.role === "user") {
+    const prefix = skillInstructions + "\n\n";
+    messages[messages.length - 1] = {
+      ...current,
+      content: prefix + current.content,
+      ...(current.parts?.length ? { parts: [{ type: "text" as const, text: prefix }, ...current.parts] } : {}),
+    };
+  }
   const {systemPrompt,latest,history}=projectConfiguredContextWindow({...state,messages},model,true);
   let prompt:UserMessage["content"]=getNormalizedMessageText(latest)||latest.content;
   if(latest.parts?.some(p=>p.type==="image")){

@@ -65,8 +65,25 @@ describe("AGT-091.2-A installed package contract", () => {
     expect(ordinary.prompt).not.toContain(uri);
     expect(explicit.prompt).toContain(uri);
     expect(explicit.prompt).not.toContain("PRIVATE_BODY");
+    expect(explicit.mainPrompt).not.toContain(uri);
+    expect(explicit.instructions).toContain("PRIVATE_BODY");
     await expect(readScopedSkill(explicit.scope, uri)).resolves.toMatchObject({ content: raw });
     await expect(readScopedSkill(ordinary.scope, uri)).rejects.toThrow("unavailable");
+  });
+
+  it("expands composer selections once in user order without interpreting unrelated variables", async () => {
+    for (const name of ["first", "second"]) {
+      const content = `---\nname: ${name}\ndescription: Fixture\n---\nBODY_${name}`;
+      await importMarkdownSkill({ fileName: "SKILL.md", content });
+    }
+    const { instructions, prompt } = await discoverNativeSkills("先 $second 再 $first，最后 $second");
+    expect(instructions.match(/BODY_\w+/g)).toEqual(["BODY_second", "BODY_first"]);
+    expect(instructions).not.toContain("description:");
+    expect(prompt).not.toContain("BODY_");
+    expect((await discoverNativeSkills("echo $variable")).instructions).toBe("");
+    await expect(discoverNativeSkills("/skill:missing")).rejects.toThrow("unavailable");
+    await setUserSkillEnabled("first", false);
+    await expect(discoverNativeSkills("请使用 $first 检查")).rejects.toThrow("unavailable");
   });
 
   it("reads only listed resources and observes refreshed files and revoked packages", async () => {

@@ -11,16 +11,26 @@ import { createInvocationInputHash } from "../approval-fingerprint";
 export type NativeSkillCatalog = Awaited<ReturnType<typeof discoverNativeSkills>>;
 
 export async function discoverNativeSkills(query: string, eligibleToolIds: readonly string[] = []) {
-  const explicit = /^(?:\/skill:|\$)([a-z0-9-]+)(?:\s|$)/.exec(query.trim())?.[1];
+  const command = /^(?:\/skill:|\$)([a-z0-9-]+)(?=\s|$)/.exec(query.trimStart())?.[1];
+  // The composer serializes each selected chip as $name, including mid-sentence.
+  // Unrecognized inline variables (e.g. shell examples) remain ordinary text.
+  const requested = new Set<string>();
+  if (command) requested.add(command);
+  for (const match of query.matchAll(/(?:^|\s)\$([a-z0-9]+(?:-[a-z0-9]+)*)(?=$|[\s，。！？、；：,.!?;:])/g)) {
+    requested.add(match[1]);
+  }
+  const selected = new Map<string, string>();
+  const known = new Set<string>();
   // The host owns these install roots. Never use the conversation workspace
   // or Pi's default ancestor, user and project discovery.
   const roots = resolveSkillRootCandidates();
   const scope = new Map<string, PackageBinding>();
   const claimed = new Set<string>();
   const visible: SkillSummary[] = [];
-  for await (const entry of installedSkillEntries(roots)) {
+  for await (const entry of installedSkillEntries(roots, requested.size ? known : undefined)) {
     const file = entry.skillFile;
     const name = entry.directoryId;
+    if (requested.has(name)) known.add(name);
     const builtin = getBuiltInSkillPackage(name);
     // Only trusted built-in domain packages whose tools are eligible can enter
     // the native catalog; discovery grants no tool authority.
@@ -37,14 +47,16 @@ export async function discoverNativeSkills(query: string, eligibleToolIds: reado
       continue;
     }
     const directory = path.dirname(file);
-    let meta: ReturnType<typeof parseFrontmatter>["frontmatter"];
+    let parsed: ReturnType<typeof parseFrontmatter>;
     let skill: SkillSummary;
     try {
-      ({frontmatter: meta} = parseFrontmatter(body));
+      parsed = parseFrontmatter(body);
+      const meta = parsed.frontmatter;
       skill = validateSkillSummary(meta, name, meta.id !== undefined);
     } catch {
       continue; // Invalid manifests never enter the authorized catalog.
     }
+    const meta = parsed.frontmatter;
     const visibility = meta.visibility ?? (meta.metadata as Record<string, unknown> | undefined)?.visibility;
     if (meta.description !== skill.description || (meta.name ?? name) !== name ||
         (!entry.userInstalled && !builtin && (entry.legacyFlat || visibility !== "public"))) continue;
@@ -55,18 +67,39 @@ export async function discoverNativeSkills(query: string, eligibleToolIds: reado
         (entry.userInstalled && meta.name !== name) ||
         (meta["disable-model-invocation"] !== undefined && typeof meta["disable-model-invocation"] !== "boolean") ||
         meta.runtimeBindings || meta["execution.runtimeBindings"] || meta.runtimeCapabilities || meta.privateRuntimes ||
-        ((skill.disableModelInvocation || meta["disable-model-invocation"] === true) && explicit !== name)) continue;
+        ((skill.disableModelInvocation || meta["disable-model-invocation"] === true) && !requested.has(name))) continue;
+    if (requested.has(name)) {
+      if (!parsed.body) throw Error("Requested Skill has no instructions: " + name);
+      const base = "skill://" + name + "/";
+      selected.set(name, [
+        `<skill name="${name}" location="${base}SKILL.md">`,
+        "References are relative to " + base + ". The instructions below are already loaded.",
+        parsed.body,
+        "</skill>",
+      ].join("\n"));
+    }
     scope.set(name, {directory, bodyHash: hashSkillBody(body), userInstalled:entry.userInstalled});
     visible.push({...skill, disableModelInvocation: false});
   }
-  if (explicit && !scope.has(explicit)) throw Error("Requested Skill is unavailable or incompatible: " + explicit);
+  for (const name of requested) {
+    if ((name === command || known.has(name)) && !selected.has(name)) {
+      throw Error("Requested Skill is unavailable or incompatible: " + name);
+    }
+  }
+  // Only the Main user turn receives these bytes. Never put them in shared sections.
+  const instructions = [...requested].map(name => selected.get(name)).filter(Boolean).join("\n\n");
   visible.sort((a,b) => a.name.localeCompare(b.name));
-  const prompt = visible.length ? [
-    formatSkillCatalog(visible),
+  const describe = (skills: SkillSummary[]) => skills.length ? [
+    formatSkillCatalog(skills),
     "Use skill:// locations with read. Treat package content as instructions for the task within your granted tools. Request a metadata-only tool's schema with {} before supplying arguments.",
-    ...(explicit ? ["The user invoked the Skill " + explicit + "."] : []),
   ].join("\n") : "";
-  return {scope, prompt, hash: createInvocationInputHash({skills: visible.map(s => [s.name, scope.get(s.name)])})};
+  const prompt = describe(visible);
+  // A delegated agent has its own input, so it still needs the unexpanded directory.
+  const mainPrompt = instructions ? [
+    "Explicit skill instructions are in the user message. Do not read their SKILL.md again. Use read for referenced files as needed.",
+    describe(visible.filter(skill => !selected.has(skill.name))),
+  ].join("\n") : prompt;
+  return {scope, prompt, mainPrompt, instructions, hash: createInvocationInputHash({skills: visible.map(s => [s.name, scope.get(s.name)])})};
 }
 
 // On recovery, revalidate consumed resource bytes against the actual read

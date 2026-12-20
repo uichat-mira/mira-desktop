@@ -280,7 +280,13 @@ const readCandidateManifest = async (candidate: SkillCandidate): Promise<SkillMa
   };
 };
 
-export async function* installedSkillEntries(paths: string[]) {
+export async function* installedSkillEntries(paths: string[], disabledIds?: Set<string>) {
+  // Account for a stale composer selection without ever yielding a disabled package.
+  const rememberDisabled = (entry: Dirent) => {
+    if (disabledIds && entry.isDirectory() && entry.name.startsWith(".disabled-")) {
+      disabledIds.add(entry.name.slice(".disabled-".length));
+    }
+  };
   const userSkillsRoot = resolveUserSkillsRoot();
 
   for (const root of paths) {
@@ -289,6 +295,7 @@ export async function* installedSkillEntries(paths: string[]) {
     const entries = await fs.readdir(root, { withFileTypes: true });
 
     for (const entry of entries) {
+      if (userInstalledRoot) rememberDisabled(entry);
       if (!entry.isDirectory() || isReservedDirectory(entry.name)) continue;
       const firstLevelDir = path.join(root, entry.name);
       const flatSkillFile = path.join(firstLevelDir, "SKILL.md");
@@ -311,6 +318,7 @@ export async function* installedSkillEntries(paths: string[]) {
       }
 
       for (const skillEntry of skillEntries) {
+        if (userInstalledRoot) rememberDisabled(skillEntry);
         if (!skillEntry.isDirectory() || isReservedDirectory(skillEntry.name)) continue;
         const skillFile = path.join(firstLevelDir, skillEntry.name, "SKILL.md");
         if (!(await isFile(skillFile))) continue;

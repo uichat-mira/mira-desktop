@@ -12,6 +12,7 @@ import { agentRunStore } from "../run-store";
 import { getAgentRunSignal, isAgentRunCancellationRequested } from "../run-control";
 import { prepareDurableContext } from "./capability-projection";
 import { readNativeAnswer } from "./native-answer";
+import { messageText } from "../configured-context-window";
 import { projectDurableContext } from "./configured-context";
 import { resolveDurableMainModel } from "./configured-model";
 import { openDurableCandidate, readNativeEntries } from "./session";
@@ -78,7 +79,6 @@ export async function openPreparedDurableMain(
   const childEffort=effective(binding.childEffort,run.runtimeInput.nativeEffort?.child);
   const state: DurableHostContext = createDurableHostContext(input);
   state.mainModelHint = binding.sourceModel.id;
-  const projected = projectDurableContext(state, binding.sourceModel);
   const registry = createRegistry();
   const {contextWindow, maxTokens} = binding.sourceModel;
   // Keep Pi defaults when they fit. On small windows leave room for a retained tail
@@ -161,10 +161,12 @@ export async function openPreparedDurableMain(
         throw new Error("Child candidate requires a configured Main model.");
       }
       if (readSkillDirectiveFromRequestContext(state.requestContextMessages)) throw Error("Stateful Skill Flow is not migrated.");
-      const latest = state.messages.at(-1);
-      const catalog = options.skills ? await discoverNativeSkills(latest?.role === "user" ? latest.content : "", state.toolExposure.eligibleTools ?? []) : undefined;
-      const sections = catalog?.prompt && state.toolExposure.eligibleTools?.includes("read")
-        ? [section("skills", () => catalog.prompt)] : undefined;
+      const latest = state.messages.filter(m => m.requestContextScope !== "agent-execution").at(-1);
+      const catalog = options.skills ? await discoverNativeSkills(latest?.role === "user" ? messageText(latest) : "", state.toolExposure.eligibleTools ?? []) : undefined;
+      const canRead = state.toolExposure.eligibleTools?.includes("read");
+      if (catalog?.instructions && !canRead) throw Error("Explicit Skill requires read access.");
+      const sections = catalog?.mainPrompt && canRead
+        ? [section("skills", () => catalog.mainPrompt)] : undefined;
       let originalOffered:string[]|undefined;
       let fingerprints:Record<string,string>|undefined;
       if(options.approval==="resume"){
@@ -201,6 +203,7 @@ export async function openPreparedDurableMain(
       await attachPublicEvents();
     } else {
     if (entries.length) throw new Error("Cannot start an existing Durable submission.");
+    const projected = projectDurableContext(state, binding.sourceModel, catalog?.instructions);
     await attachPublicEvents();
     await conversation.configure({
       extensions: [governance.extension],

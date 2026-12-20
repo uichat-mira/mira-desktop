@@ -245,6 +245,12 @@ test("image-only, uploaded snapshot and malformed/remote/foreign path boundaries
     const {messages:snapshot}=await preflightConfiguredDurableChat({userId:1,messages:original});
     expect(original[0].parts?.[0]).toMatchObject({image:saved.url});
     const projected=projectDurableContext({messages:snapshot},resolveDurableMainModel(1).sourceModel);
+    const model = resolveDurableMainModel(1).sourceModel;
+    const expanded = projectDurableContext({messages:snapshot}, model, "SKILL_BODY");
+    expect(expanded.prompt).toEqual([{type:"text", text:"SKILL_BODY\n\n"}, ...projected.prompt]);
+    expect(JSON.stringify(snapshot)).not.toContain("SKILL_BODY");
+    expect(() => projectDurableContext({messages:snapshot}, {...model, contextWindow:128, maxTokens:64},
+      "SKILL_BODY ".repeat(1024))).toThrow(/exceeds the model window/);
     const storedPath=path.join(attachmentStorageService.root,saved.fileName);
     expect(projected.prompt).toEqual([
       {type:"text",text:expect.stringContaining(JSON.stringify(storedPath))},
