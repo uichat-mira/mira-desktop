@@ -57,7 +57,6 @@ function invoke(python, job, signal) {
             'TMPDIR',
             'LANG',
             'HOME',
-            'WENSHU_SOFFICE',
           ]
             .filter((k) => process.env[k])
             .map((k) => [k, process.env[k]]),
@@ -67,7 +66,7 @@ function invoke(python, job, signal) {
     let result = '',
       error = '',
       failure
-    // Stop the conversion process as well as its Python parent on POSIX.
+    // Cancel the worker process group on POSIX.
     function stop() {
       if (!proc.pid || proc.exitCode !== null || proc.signalCode !== null)
         return

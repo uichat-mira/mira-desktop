@@ -27,12 +27,10 @@ d.save('source.docx')`)
     output: 'report.docx',
   }
   assert.equal((await call('docx_create', report)).pictures, 1)
-  if (process.env.WENSHU_SOFFICE) {
-    await call('office_export', { input: 'report.docx', output: 'report.pdf' })
-    const pdf = await call('pdf_read', { input: 'report.pdf', pages: [1] })
-    assert.match(pdf.results[0].text, /经营简报/)
-    assert.equal(pdf.results[0].text.match(/Sales/g)?.length, 2)
-  }
+  await call('office_export', { input: 'report.docx', output: 'report.pdf' })
+  const pdf = await call('pdf_read', { input: 'report.pdf', pages: [1] })
+  assert.match(pdf.results[0].text, /经营简报/)
+  assert.equal(pdf.results[0].text.match(/Sales/g)?.length, 2)
   const review = {
     input: 'source.docx',
     output: 'copy.docx',
@@ -52,6 +50,13 @@ from lxml import etree as E
 assert b'TOC' in ZipFile('report.docx').read('word/document.xml')
 r=E.fromstring(ZipFile('copy.docx').read('word/document.xml'))
 assert ''.join(r.xpath('//*[local-name()="delText"]/text()'))=='30 days'`)
+  await call('office_export', { input: 'copy.docx', output: 'review.pdf' })
+  const reviewPdf = await call('pdf_read', { input: 'review.pdf', pages: [1] })
+  assert.match(reviewPdf.results[0].text, /45 days/)
+  assert.doesNotMatch(reviewPdf.results[0].text, /30 days/)
+  py(`import pdfplumber
+with pdfplumber.open('report.pdf') as pdf:
+ assert pdf.pages[0].images`)
   for (const change of [
     { output: 'source.docx' },
     { input: '../other.docx' },
@@ -77,4 +82,25 @@ assert ''.join(r.xpath('//*[local-name()="delText"]/text()'))=='30 days'`)
   } finally {
     await missing.close()
   }
+})
+
+test('export retains table content and rejects a broken document', async (t) => {
+  const { call, py, root } = await fixture(t)
+  py(`from docx import Document
+d=Document()
+table=d.add_table(rows=2,cols=2)
+table.style='Table Grid'
+for row,values in zip(table.rows,[['收入','利润'],['120','40']]):
+ for cell,value in zip(row.cells,values): cell.text=value
+d.save('table.docx')`)
+  await call('office_export', { input: 'table.docx', output: 'table.pdf' })
+  py(`import pdfplumber
+with pdfplumber.open('table.pdf') as pdf:
+ page=pdf.pages[0]
+ text=page.extract_text().replace(' ','')
+ assert all(value in text for value in ['收入','利润','120','40']), text
+ assert len(page.edges)>=6`)
+  fs.writeFileSync(path.join(root, 'broken.docx'), 'invalid')
+  await assert.rejects(call('office_export', { input: 'broken.docx', output: 'bad.pdf' }))
+  assert.equal(fs.existsSync(path.join(root, 'bad.pdf')), false)
 })

@@ -152,7 +152,7 @@ export function createWenshuServer({
   )
   tool(
     'office_export',
-    'Render DOCX, XLSX or PPTX to PDF with installed LibreOffice.',
+    'Render DOCX, XLSX or PPTX to PDF locally with office2pdf.',
     { input: file('pptx|xlsx|docx'), output: file('pdf') },
   )
   tool(

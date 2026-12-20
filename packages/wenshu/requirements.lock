@@ -523,6 +523,14 @@ lxml==6.2.1 \
     #   -r requirements.txt
     #   python-docx
     #   python-pptx
+office2pdf-python==0.4.1 \
+    --hash=sha256:119d7b244e4f7b8670a793fdb30d4cea119f701435a0b742506154bd95192cce \
+    --hash=sha256:1a8451c394d32339f53d2dc16502e07472c0b523ef7972886604aeb209f77091 \
+    --hash=sha256:293d9ad29b8dc7b9b17b04e3b58193cac6d54058c10ee9f551552dd32c86cf9f \
+    --hash=sha256:3d8be5a21ab3f2f0877bd0caaa27d0896eb8b1b8ce9c393d00ce209d18cffb98 \
+    --hash=sha256:74377c936de3bb66196a6122353e967380afcb4d7dea1567a408f6135a2ae088 \
+    --hash=sha256:92549aad77643287735a7b94ad6aa7cefe14018d1c0d9ac3f439635d720d6abc \
+    --hash=sha256:ccd6365a43c46ba94eb5e9d1595cd9e37014f72cd760381d8c93146000f9c7ca
 openpyxl==3.1.5 \
     --hash=sha256:5282c12b107bffeef825f4617dc029afaf41d0ea60823bbb665ef3079dc79de2 \
     --hash=sha256:cf0e3cf56142039133628b5acffe8ef0c12bc902d2aadd3e0fe5878dc08d1050

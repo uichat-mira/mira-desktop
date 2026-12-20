@@ -1,4 +1,3 @@
-import shutil
 from pathlib import Path
 from zipfile import ZipFile
 
@@ -54,7 +53,7 @@ def pptx_replace(input, output, slide, target, replacement):
 def office_export(input, output):
     import pypdfium2 as pdf
 
-    shutil.copyfile(convert(input, "pdf"), output)
+    Path(output).write_bytes(convert(input))
     with pdf.PdfDocument(output) as doc:
         return {"pages": len(doc)}
 
@@ -62,7 +61,7 @@ def office_export(input, output):
 def page_preview(input, output, page):
     import pypdfium2 as pdf
 
-    source = input if Path(input).suffix == ".pdf" else str(convert(input, "pdf"))
+    source = input if Path(input).suffix == ".pdf" else convert(input)
     with pdf.PdfDocument(source) as doc:
         doc.init_forms()
         p = doc[page - 1]

@@ -25,7 +25,7 @@ test("missing interpreter fails closed without touching a workspace", async () =
   }
 });
 
-test.runIf(process.env.WENSHU_PYTHON && process.env.WENSHU_SOFFICE)(
+test.runIf(process.env.WENSHU_PYTHON)(
   "binds per invocation, rejects stale handles, cancels and publishes only completed artifacts",
   async () => {
     const service = wenshuConnector(process.env.WENSHU_PYTHON!, session);

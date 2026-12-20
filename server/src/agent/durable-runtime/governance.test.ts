@@ -564,8 +564,8 @@ test("local Pi discovers Atlas, retrieves once, follows the source and emits onl
   }
 }, 20000);
 
-// Requires the document runtime and LibreOffice, never a real provider.
-test.runIf(process.env.WENSHU_PYTHON && process.env.WENSHU_SOFFICE)("local Pi discovers WenShu and delivers four documents under the active workspace", async () => {
+// Requires the document runtime, never a real provider.
+test.runIf(process.env.WENSHU_PYTHON)("local Pi discovers WenShu and delivers four documents under the active workspace", async () => {
   vi.stubEnv("JWT_SECRET", randomBytes(32).toString("hex"));
   const user = getSqlite().prepare("SELECT id,username,role FROM users WHERE id=1").get() as {id:number;username:string;role:"admin"};
   const token = createLocalLoginAccessToken(user);

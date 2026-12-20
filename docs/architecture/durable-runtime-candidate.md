@@ -72,7 +72,7 @@ All scripts below are isolated verification fixtures. They never open a producti
 | Child delegation | `DATABASE_URL=file::memory: node --import tsx scripts/smoke-durable-child.ts` | Research env including the agentTask role. |
 | Skill flows | `DATABASE_URL=file::memory: node --import tsx scripts/smoke-durable-skill.ts [scenario]` | Research env; isolated `MIRA_SKILLS_ROOT`/`MIRA_USER_SKILLS_ROOT` written by the fixture. |
 | Pi MCP | `DATABASE_URL=file::memory: node --import tsx scripts/smoke-durable-pi-mcp.ts` | Research env; loopback HTTP and stdio MCP fixtures only. |
-| WenShu | `pnpm exec vitest run src/agent/durable-runtime/governance.test.ts -t WenShu` | Set WENSHU_PYTHON and WENSHU_SOFFICE. See [package verification](../../packages/wenshu/VERIFICATION.md). |
+| WenShu | `pnpm exec vitest run src/agent/durable-runtime/governance.test.ts -t WenShu` | Set WENSHU_PYTHON to the interpreter with the locked document dependencies. See [package verification](../../packages/wenshu/VERIFICATION.md). |
 | Native vision | `DATABASE_URL=file::memory: node --import tsx scripts/smoke-durable-vision.ts` | Research env whose llm/agentTask model declares image input. |
 | Direct session | `DATABASE_URL=file::memory: node --import tsx scripts/smoke-durable-main.ts <start\|resume> <unique-run-id>` | Research env; stable in-memory model binding, separate processes share one artifact directory. |
 | Bundled backend | `node --env-file=<research-env> scripts/smoke-durable-bundled.cjs <resources-root> <new-empty-artifact-dir>` | Built package resources, packaged Node 26 runtime, empty fixture directory; no installed app or user data. |

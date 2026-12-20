@@ -30,8 +30,6 @@ a,b=ZipFile('brand.pptx'),ZipFile('launch.pptx')
 assert a.namelist()==b.namelist()
 assert [k for k in a.namelist() if a.read(k)!=b.read(k)]==['ppt/slides/slide3.xml']
 assert any(b'Northwind' in b.read(k) for k in b.namelist() if k.startswith('ppt/slideLayouts/'))`)
-  if (!process.env.WENSHU_SOFFICE)
-    return t.diagnostic('LibreOffice rendering omitted')
   assert.equal(
     (
       await call('office_export', {
@@ -41,6 +39,15 @@ assert any(b'Northwind' in b.read(k) for k in b.namelist() if k.startswith('ppt/
     ).pages,
     3,
   )
+  const pdf = await call('pdf_read', { input: 'launch.pdf', pages: [1, 2, 3] })
+  for (const [index, heading] of ['Product', 'Brand', 'Launch'].entries()) {
+    assert.match(pdf.results[index].text, /Northwind/)
+    assert.ok(pdf.results[index].text.includes(heading))
+  }
+  const preview = await call('page_preview', {
+    input: 'launch.pptx', page: 3, output: 'direct.png',
+  })
+  assert.equal(preview.pages, 3)
   for (const page of [1, 2, 3]) {
     const r = await client.callTool({
       name: 'page_preview',

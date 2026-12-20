@@ -118,7 +118,7 @@ await new Promise((resolve, reject) => listener.close(error => error ? reject(er
 const installDocuments = process.env.WENSHU_SMOKE_INSTALL === "1";
 const env = {
   ...(installDocuments ? Object.fromEntries(Object.entries(process.env).filter(([key]) =>
-    ["WENSHU_SOFFICE","UV_CACHE_DIR","UV_PYTHON_INSTALL_DIR"].includes(key))) : {}),
+    ["UV_CACHE_DIR","UV_PYTHON_INSTALL_DIR"].includes(key))) : {}),
   ...Object.fromEntries(Object.entries(process.env).filter(([key]) =>
     ["PATH", "SYSTEMROOT", "WINDIR", "COMSPEC", "PATHEXT", "SYSTEMDRIVE", "LANG"].includes(key.toUpperCase()))),
   HOME: dirs.home, USERPROFILE: dirs.home, APPDATA: dirs.home, LOCALAPPDATA: dirs.home,

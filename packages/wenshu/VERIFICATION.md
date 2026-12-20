@@ -82,3 +82,13 @@ T3 由当前会话操作独立客户端，读取文本与真实页面，调整�
 - 配置真实 LibreOffice 后，包内 pnpm test 7 组通过。server 目录 pnpm exec vitest run src/wenshu/builtin.test.ts 两组通过，含内置建表、引擎核对及文件引用。根目录 pnpm check 通过。整组自检仍需要 LibreOffice。
 - 隔离对照使用 office2pdf 0.12.1（Apache-2.0），arm64 CLI 77370848 字节，strip -x 副本 64781496 字节，未加入发行依赖。对照 sheets.test.js 的千行样本，对原件与仅替换 xl/charts/chart1.xml 的副本执行 office2pdf。副本用 openpyxl NumData 将 Sales!A1:A4 的 120、121、122、123 写入系列 numCache。两份均返回成功、28 页，第 28 页原件空框，副本显示四根柱子。仅验证该系列，未验证通用图表缓存生成与失效处理。
 - 主会场 .test-artifact/ws06 下 cache.py、visual.py、pdf/ 及 compare.jpg 保留对照与逐页栅格。8 份输出 64 页通过非空检查。非空不能证明排版正确。未完成无 LibreOffice 的内置启动、全部版式保真及三平台安装验收。
+
+## WS-06 第二轮 · 2026-12-20 · #679
+
+基线 85cacc19，macOS arm64，Node 26.13.1、Python 3.11.16。采用按需安装，50 MiB 限额用于主安装包增量。下述结果取代第一轮的转换器选型与自检结论。
+
+- 通过既有安装动作获取 office2pdf-python 0.4.1（Apache-2.0，绑定 office2pdf 0.9.1），不携带原生 CLI。Python wheel 下载字节数按 PyPI 元数据分别为 macOS arm64 30157075、macOS x64 30126346、Windows x64 29509802。首个平台隔离安装后模块与元数据 75145182 字节。另两平台仅核对发行物和哈希，未做运行验收。
+- 生产 Vite 输出相对 WS05 前从 72060021 增至 87905773 字节（+15.11 MiB）。渲染资源和 server-bundle 均无 IronCalc 与 office2pdf 二进制。未测签名发行安装包差值。
+- 根目录 pnpm check、node server/build.js 通过。配置 UV_CACHE_DIR、UV_PYTHON_INSTALL_DIR 后执行 WENSHU_SMOKE_INSTALL=1 node scripts/smoke-staged-server-runtime.mjs。干净配置首次检查报告缺少 Python，显式安装后状态 ready，默认未授权，授权和撤权通过。
+- macOS sandbox-exec 禁止读取和执行 /Applications/LibreOffice.app，验证系统 soffice 不可访问。WENSHU_PYTHON 指向按锁文件安装的解释器。独立测试通过 WENSHU_TEST_NODE 和 WENSHU_TEST_ENTRY 指向 .artifacts 下的 node-runtime/node 与 server-bundle/wenshu-mcp.cjs，包内 node --test --test-concurrency=1 test/*.test.js 8 项通过。server 目录 pnpm exec vitest run src/wenshu/builtin.test.ts src/agent/durable-runtime/governance.test.ts 22 项通过，含本地 Pi 模拟模型调用。desktop 的 Connectors 和 workspace-files 共 21 项通过。
+- 主会场 .test-artifact/ws06/nolo 下报告、合同、演示、千行图表、表格导出共 34 页，逐页栅格非空，关键页对照见 rendered.jpg。报告保留目录、中文与插图，合同显示修订后的 45 天，三页承接母版，表格有内容与边框。无缓存跨表图表第 28 页含四根实色柱，输入仍无缓存。错误公式及损坏文件不交付。未覆盖所有 Excel 图表或复杂字体版式。

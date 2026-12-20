@@ -24,6 +24,21 @@ w.save('base.xlsx')`)
     formula: '=A1-B1',
   })
   assert.equal(r.cells, 1000)
+  const exported = await call('office_export', { input: 'f.xlsx', output: 'chart.pdf' })
+  assert.ok(exported.pages > 1)
+  py(`from zipfile import ZipFile
+import pypdfium2 as pdf
+from itertools import groupby
+with ZipFile('f.xlsx') as src:
+ assert b'numCache' not in src.read('xl/charts/chart1.xml')
+with pdf.PdfDocument('chart.pdf') as doc:
+ page=doc[len(doc)-1]
+ image=page.render(scale=1).to_pil().convert('RGB')
+ # An empty chart frame also produces a valid PDF. Require four filled bars.
+ def blue_column(x):
+  return sum(b-r>60 for r,g,b in image.crop((x,0,x+1,image.height)).get_flattened_data())>30
+ runs=groupby(map(blue_column,range(image.width)))
+ assert sum(1 for blue,columns in runs if blue and len(list(columns))>5)==4`)
   const sheets = {
     PL: [[120, 80, '=A1-B1']],
     CF: [['=PL!C1-10']],
@@ -92,6 +107,11 @@ assert all(a['Sales'][f'C{i}'].value==f'=A{i}-B{i}' and b['Sales'][f'C{i}'].valu
   await assert.rejects(
     call('xlsx_recalculate', { input: 'error.xlsx', output: 'no.xlsx' }),
   )
+  await assert.rejects(
+    call('office_export', { input: 'error.xlsx', output: 'invalid.pdf' }),
+    /#DIV\/0!/,
+  )
+  py("import os; assert not os.path.exists('invalid.pdf')")
   py("import os;assert not os.path.exists('no.xlsx')")
 })
 

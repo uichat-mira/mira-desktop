@@ -1,6 +1,4 @@
-import os
-import shutil
-import subprocess
+import sys
 from pathlib import Path
 from zipfile import ZipFile
 
@@ -12,18 +10,6 @@ def parse(blob):
     if tree.getroottree().docinfo.doctype:
         raise ValueError("No DTDs in office documents")
     return tree
-
-
-def office_program():
-    configured = os.environ.get("WENSHU_SOFFICE") or shutil.which("soffice")
-    if configured:
-        return configured
-    paths = [
-        Path("/Applications/LibreOffice.app/Contents/MacOS/soffice"),
-        Path(os.environ.get("ProgramFiles", "C:/Program Files"))
-        / "LibreOffice/program/soffice.com",
-    ]
-    return next((str(p) for p in paths if p.is_file() and p.is_absolute()), None)
 
 
 def validate_package(source):
@@ -46,41 +32,81 @@ def validate_package(source):
                         raise ValueError("External formula refused")
 
 
-def convert(source, fmt):
-    exe = office_program()
-    if not exe:
-        raise RuntimeError("LibreOffice required: set WENSHU_SOFFICE")
-    validate_package(source)
-    dest = Path.cwd() / "converted"
-    dest.mkdir()
-    profile_path = Path.cwd() / "profile"
-    # macOS headless LibreOffice can see only bundled faces. Register a local
-    # CJK font in this invocation's private profile without copying it.
-    face = Path("/System/Library/Fonts/STHeiti Light.ttc")
-    if face.is_file():
-        fonts = profile_path / "user" / "fonts"
-        fonts.mkdir(parents=True)
-        (fonts / "Heiti.ttc").symlink_to(face)
-    profile = profile_path.as_uri()
-    r = subprocess.run(
-        [
-            exe,
-            "-env:UserInstallation=" + profile,
-            "--headless",
-            "--norestore",
-            "--convert-to",
-            fmt,
-            "--outdir",
-            str(dest),
-            source,
-        ],
-        check=False,
-        capture_output=True,
-        timeout=80,
-    )
-    product = dest / (Path(source).stem + "." + fmt)
-    if r.returncode or not product.is_file():
-        raise RuntimeError(
-            "LibreOffice conversion failed: " + r.stderr.decode(errors="replace")[-350:]
-        )
-    return product
+def workbook_for_export(source):
+    # office2pdf renders chart caches. Refresh them only in the private print copy.
+    from openpyxl import load_workbook
+    from sheets import xlsx_recalculate
+
+    calculated = Path("calculated.xlsx")
+    xlsx_recalculate(source, calculated)
+    with ZipFile(calculated) as src:
+        charts = {k for k in src.namelist() if k.startswith("xl/charts/chart") and k.endswith(".xml")}
+        if not charts:
+            return calculated
+        book = load_workbook(calculated, read_only=True, data_only=True)
+        target = Path("print.xlsx")
+        try:
+            with ZipFile(target, "w") as dst:
+                for item in src.infolist():
+                    data = src.read(item)
+                    if item.filename in charts:
+                        data = refresh_chart(data, book)
+                    dst.writestr(item, data)
+        finally:
+            book.close()
+        return target
+
+
+def refresh_chart(data, book):
+    from openpyxl.utils.cell import range_to_tuple
+    from openpyxl.chart.data_source import NumData, NumVal, StrData, StrVal
+
+    ns = "{http://schemas.openxmlformats.org/drawingml/2006/chart}"
+    root = parse(data)
+    if root.find(".//" + ns + "multiLvlStrRef") is not None:
+        raise ValueError("Multilevel chart references are unsupported")
+    for ref in root.iter(ns + "numRef", ns + "strRef"):
+        formula = ref.findtext(ns + "f")
+        name, (left, top, right, bottom) = range_to_tuple(formula)
+        if not all((left, top, right, bottom)) or (left != right and top != bottom):
+            raise ValueError("A chart series requires a finite row or column")
+        if not 1 <= (right - left + 1) * (bottom - top + 1) <= 100000:
+            raise ValueError("Invalid chart series size")
+        numeric = ref.tag == ns + "numRef"
+        tag = "numCache" if numeric else "strCache"
+        sheet = book[name.replace("''", "'")]
+        rows = sheet.iter_rows(min_row=top, max_row=bottom, min_col=left, max_col=right)
+        points = []
+        for i, cell in enumerate(c for row in rows for c in row):
+            if cell.value is None:
+                continue
+            if cell.data_type == "e":
+                raise ValueError("Chart references an error cell")
+            if numeric:
+                points.append(NumVal(idx=i, v=cell.value))
+            else:
+                points.append(StrVal(idx=i, v=str(cell.value)))
+        if not points:
+            raise ValueError("Empty chart reference")
+        count = max(right - left, bottom - top) + 1
+        cache = (NumData if numeric else StrData)(ptCount=count, pt=points)
+        old = ref.find(ns + tag)
+        if old is not None:
+            ref.remove(old)
+        ref.insert(1, cache.to_tree(tagname=tag, namespace=ns[1:-1]))
+    return ET.tostring(root)
+
+
+def convert(source):
+    from office2pdf import ConvertOptions, convert_path
+
+    if Path(source).suffix == ".xlsx":
+        source = workbook_for_export(source)
+    else:
+        validate_package(source)
+    face = {"darwin": "Heiti SC", "win32": "Microsoft YaHei"}.get(sys.platform)
+    result = convert_path(source, ConvertOptions(last_resort_font_family=face))
+    for warning in result.warnings:
+        if warning.kind != "FallbackUsed" or warning.to == ".notdef":
+            raise ValueError(warning.message)
+    return result.pdf

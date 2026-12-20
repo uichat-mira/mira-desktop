@@ -19,7 +19,6 @@ const app = {
         host: "服务不可用",
         python: "缺少 Python 环境",
         dependencies: "文档依赖缺失或版本不匹配",
-        libreoffice: "请安装 LibreOffice 后重新自检",
         resources: "运行文件缺失，请重新安装 Mira",
         installing: "正在安装",
         installFailed: "安装失败，请检查 uv 和网络。自定义 Python 环境需手动修复。",

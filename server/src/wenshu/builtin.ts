@@ -73,7 +73,6 @@ export function wenshuConnector(
         const text = first?.type === "text" ? first.text : "";
         if (/ModuleNotFoundError|ImportError|spawn .* ENOENT/.test(text))
           return "dependencies";
-        if (/LibreOffice required/.test(text)) return "libreoffice";
       },
       deliver(context, reply) {
         const output = context.args.output;

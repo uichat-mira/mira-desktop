@@ -19,7 +19,6 @@ const app = {
         host: "Unavailable",
         python: "Python environment missing",
         dependencies: "Missing or mismatched dependencies",
-        libreoffice: "Install LibreOffice and check again",
         resources: "Missing runtime files. Reinstall Mira.",
         installing: "Installing",
         installFailed: "Check uv and connectivity. Repair custom Python environments manually.",
