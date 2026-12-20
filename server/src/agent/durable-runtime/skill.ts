@@ -1,4 +1,4 @@
-import { parseFrontmatter, validateSkillSummary, formatSkillCatalog, type SkillSummary } from "@/skills/standard-manifest";
+import { skillInvocation, parseFrontmatter, validateSkillSummary, formatSkillCatalog, type SkillSummary } from "@/skills/standard-manifest";
 import type { EntryRecord } from "@earendil-works/pi-durable";
 import path from "node:path";
 import { installedSkillEntries, resolveSkillRootCandidates } from "@/skills/context/scanner";
@@ -62,12 +62,8 @@ export async function discoverNativeSkills(query: string, eligibleToolIds: reado
         (!entry.userInstalled && !builtin && (entry.legacyFlat || visibility !== "public"))) continue;
     // The first installed identity wins, including when it is explicit-only.
     claimed.add(name);
-    if ((visibility !== undefined && visibility !== "public") ||
-        (meta.id !== undefined && meta.id !== name) ||
-        (entry.userInstalled && meta.name !== name) ||
-        (meta["disable-model-invocation"] !== undefined && typeof meta["disable-model-invocation"] !== "boolean") ||
-        meta.runtimeBindings || meta["execution.runtimeBindings"] || meta.runtimeCapabilities || meta.privateRuntimes ||
-        ((skill.disableModelInvocation || meta["disable-model-invocation"] === true) && !requested.has(name))) continue;
+    const invocation = skillInvocation(meta, name, entry.userInstalled, skill);
+    if (invocation === "unavailable" || (invocation === "explicit" && !requested.has(name))) continue;
     if (requested.has(name)) {
       if (!parsed.body) throw Error("Requested Skill has no instructions: " + name);
       const base = "skill://" + name + "/";

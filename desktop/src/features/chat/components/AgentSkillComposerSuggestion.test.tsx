@@ -2,7 +2,9 @@
 import { getSkillCatalog } from "@/shared/api/skills";
 import assert from "node:assert/strict";
 import { fireEvent, render, screen, waitFor } from "@testing-library/react";
-import { test, vi } from "vitest";
+import { beforeEach, test, vi } from "vitest";
+import i18n from "@/shared/i18n";
+beforeEach(async () => { await i18n.changeLanguage("zh-CN"); });
 import {
   AgentSkillComposerEditor,
   AgentSkillComposerSuggestion,
@@ -15,8 +17,10 @@ import {
 vi.mock("@/shared/api/skills", () => ({
   getSkillCatalog: vi.fn().mockResolvedValue({
     skills: [
+      { id: "blocked", name: "Blocked", description: "Hidden", invocation: "unavailable" },
       {
         id: "xlsx",
+        invocation: "explicit",
         name: "Excel 分析",
         description: "分析电子表格和财务模型",
       },
@@ -220,4 +224,12 @@ test("refreshes open suggestions after package changes", async () => {
   vi.mocked(getSkillCatalog).mockResolvedValueOnce({skills: []});
   fireEvent(window, new Event("mira:skills-changed"));
   await waitFor(() => assert.equal(screen.queryByText("Excel 分析"), null));
+});
+
+test("offers explicit skills but omits unavailable packages in English", async () => {
+  await i18n.changeLanguage("en-US");
+  render(<AgentSkillComposerSuggestion text="$" onSelect={vi.fn()} />);
+  await screen.findByRole("option", { name: "Use skill Excel 分析" });
+  assert.ok(screen.getByText(/Explicit only/));
+  assert.equal(screen.queryByText("Blocked"), null);
 });

@@ -38,13 +38,15 @@ describe("AGT-091.2-A installed package contract", () => {
     const managed = await listSkillCatalogSummaries();
     for (const id of ordinary) {
       expect(native.scope.has(id)).toBe(true);
-      expect(managed.some(s => s.id === id)).toBe(true);
+      const item = managed.find(s => s.id === id);
+      expect(item).toMatchObject({ origin: "built-in", invocation: "automatic" });
+      if (id === "wechat-article-layout") expect(item?.runtimeRequirements).toContain("Python 3");
       const uri = "skill://" + id + "/SKILL.md";
       const body = await readScopedSkill(native.scope, uri);
       const { frontmatter } = parseFrontmatter(body.content);
       expect(frontmatter.name).toBe(id);
       expect(typeof frontmatter.description).toBe("string");
-      expect(Object.keys(frontmatter).sort()).toEqual(id === "skill-creator" ? ["description", "last-changed", "license", "metadata", "name"] : ["description", "metadata", "name"]);
+      expect(Object.keys(frontmatter).sort()).toEqual(id === "skill-creator" ? ["description", "last-changed", "license", "metadata", "name"] : id === "wechat-article-layout" ? ["compatibility", "description", "metadata", "name"] : ["description", "metadata", "name"]);
       expect(native.prompt).toContain(uri);
       const detail = await getSkillCatalogDetail(id);
       expect(detail).not.toBeNull();
@@ -60,6 +62,7 @@ describe("AGT-091.2-A installed package contract", () => {
     const uri = `skill://${id}/SKILL.md`;
     const raw = "---\nname: manual-example\ndescription: Manual only\ndisable-model-invocation: true\n---\nPRIVATE_BODY";
     await importMarkdownSkill({ fileName: "SKILL.md", content: raw });
+    expect(await getSkillCatalogDetail(id)).toMatchObject({ invocation: "explicit" });
     const ordinary = await discoverNativeSkills("manual-example");
     const explicit = await discoverNativeSkills("/skill:manual-example");
     expect(ordinary.prompt).not.toContain(uri);
@@ -137,6 +140,15 @@ describe("AGT-091.2-A installed package contract", () => {
     await expect(discoverNativeSkills("/skill:standard-example")).rejects.toThrow("unavailable");
     await setUserSkillEnabled(installed.id, true);
     expect((await discoverNativeSkills("/skill:standard-example")).scope.has(installed.id)).toBe(true);
+  });
+
+  it("keeps unsupported execution declarations out of chat without hiding the installed package", async () => {
+    const folder = path.join(root, "unsupported");
+    await fs.mkdir(folder);
+    const raw = "---\nname: unsupported\ndescription: Unsupported execution\nruntimeBindings: special\n---\nBody";
+    await fs.writeFile(path.join(folder, "SKILL.md"), raw);
+    expect(await getSkillCatalogDetail("unsupported")).toMatchObject({ invocation: "unavailable" });
+    await expect(discoverNativeSkills("/skill:unsupported")).rejects.toThrow("unavailable");
   });
 
   it("rejects malformed standard imports and keeps invalid installed manifests out of both catalogs", async () => {

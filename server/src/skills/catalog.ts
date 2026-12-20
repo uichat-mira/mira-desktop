@@ -27,7 +27,6 @@ const TEXT_FILE_EXTENSIONS = new Set([
 ]);
 const MAX_CATALOG_FILES = 200;
 const MAX_FILE_CONTENT_BYTES = 512 * 1024;
-const MAX_FRONTMATTER_BYTES = 32 * 1024;
 
 export type SkillPackageOrigin = "built-in" | "user" | "external";
 export type SkillFileKind =
@@ -49,6 +48,7 @@ export type SkillCatalogSummary = {
   description: string;
   origin: SkillPackageOrigin;
   featured: boolean;
+  invocation: NonNullable<SkillManifest["invocation"]>;
   license?: string;
   runtimeRequirements: string[];
 };
@@ -99,51 +99,10 @@ const listRelativeFiles = async (root: string) => {
   return files;
 };
 
-const readFrontmatterMetadata = async (filePath: string) => {
-  try {
-    const handle = await fs.open(filePath, "r");
-    try {
-      const buffer = Buffer.alloc(MAX_FRONTMATTER_BYTES);
-      const { bytesRead } = await handle.read(buffer, 0, buffer.length, 0);
-      const lines = buffer.subarray(0, bytesRead).toString("utf8").replace(/^\uFEFF/, "").split(/\r?\n/);
-      if (lines[0]?.trim() !== "---") return {} as Record<string, string>;
-      const metadata: Record<string, string> = {};
-      for (let index = 1; index < lines.length; index += 1) {
-        const line = lines[index]?.trim() ?? "";
-        if (line === "---") return metadata;
-        const separator = line.indexOf(":");
-        if (separator <= 0) continue;
-        const key = line.slice(0, separator).trim();
-        let value = line.slice(separator + 1).trim();
-        if (
-          (value.startsWith('"') && value.endsWith('"')) ||
-          (value.startsWith("'") && value.endsWith("'"))
-        ) {
-          value = value.slice(1, -1);
-        }
-        if (key && value) metadata[key] = value;
-      }
-      return {} as Record<string, string>;
-    } finally {
-      await handle.close();
-    }
-  } catch {
-    return {} as Record<string, string>;
-  }
-};
-
 const isPathWithin = (root: string, target: string) => {
   const relative = path.relative(path.resolve(root), path.resolve(target));
   return relative === "" || (!relative.startsWith("..") && !path.isAbsolute(relative));
 };
-
-const parseBoolean = (value: string | undefined) =>
-  Boolean(value && ["true", "1", "yes", "on"].includes(value.trim().toLowerCase()));
-
-const parseRuntimeRequirements = (value: string | undefined) =>
-  value
-    ? value.split(",").map((item) => item.trim()).filter(Boolean)
-    : [];
 
 const resolveOrigin = (manifest: SkillManifest): SkillPackageOrigin => {
   if (manifest.origin) return manifest.origin;
@@ -151,21 +110,19 @@ const resolveOrigin = (manifest: SkillManifest): SkillPackageOrigin => {
   return isPathWithin(resolveUserSkillsRoot(), manifest.entry) ? "user" : "external";
 };
 
-const toSummary = async (manifest: SkillManifest): Promise<SkillCatalogSummary> => {
+const toSummary = (manifest: SkillManifest): SkillCatalogSummary => {
   const builtIn = getBuiltInSkillPackage(manifest.id);
-  const metadata = builtIn?.featured ? {} : await readFrontmatterMetadata(manifest.entry);
-  const runtimeRequirements = manifest.runtimeRequirements
-    ? [...manifest.runtimeRequirements]
-    : parseRuntimeRequirements(metadata.runtimeRequirements || metadata.runtime);
+  const runtimeRequirements = manifest.runtimeRequirements ?? [];
   return {
     id: manifest.id,
     version: manifest.version,
     name: manifest.name,
-    source: manifest.source || builtIn?.source || "Mira",
+    source: manifest.source || (manifest.origin === "user" ? "用户导入" : builtIn?.source || "Mira"),
     category: manifest.category || builtIn?.category || "其他",
     description: manifest.description,
     origin: resolveOrigin(manifest),
-    featured: builtIn?.featured ?? parseBoolean(metadata.featured),
+    featured: builtIn?.featured ?? manifest.featured ?? false,
+    invocation: manifest.invocation ?? "unavailable",
     ...(manifest.license || builtIn?.license ? { license: manifest.license || builtIn?.license } : {}),
     runtimeRequirements,
   };
@@ -257,13 +214,13 @@ const getManifest = async (id: string) => {
 export const listSkillCatalogSummaries = async (disabledIds?: Set<string>): Promise<SkillCatalogSummary[]> => {
   const registry = getDefaultSkillRegistry();
   const manifests = await registry.refresh(disabledIds);
-  return await Promise.all(manifests.map((manifest) => toSummary(manifest)));
+  return manifests.map(toSummary);
 };
 
 export const getSkillCatalogDetail = async (id: string): Promise<SkillCatalogDetail | null> => {
   const manifest = await getManifest(id);
   if (!manifest) return null;
-  const summary = await toSummary(manifest);
+  const summary = toSummary(manifest);
   const root = path.dirname(manifest.entry);
   const discoveredFiles = await listRelativeFiles(root);
   const declaredFiles = getBuiltInSkillPackage(id)?.packageFiles ?? [];

@@ -1,6 +1,7 @@
 ---
 name: wechat-article-layout
 description: "把 URL、上传文件、工作区 Markdown 或粘贴正文排成微信公众号可直接粘贴的 HTML。支持终端暗黑、清爽简约、杂志暖调、学术规整；未指定风格时先确认。"
+compatibility: "Python 3"
 metadata:
   displayName: "微信公众号文章排版"
   version: "0.1.0"

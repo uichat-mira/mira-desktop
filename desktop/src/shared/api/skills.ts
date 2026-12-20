@@ -18,6 +18,7 @@ export type SkillRuntimeDisplay = {
 };
 
 export type SkillCatalogItem = {
+  invocation: "automatic" | "explicit" | "unavailable";
   id: string;
   version: string;
   name: string;

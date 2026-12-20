@@ -1,4 +1,5 @@
-import { parseFrontmatter, isStandardManifest, validateSkillSummary, projectSkillMetadata, MAX_SKILL_FRONTMATTER_BYTES } from "../standard-manifest.js";
+import bundledFiles from "../bundled-files.json";
+import { skillInvocation, parseFrontmatter, isStandardManifest, validateSkillSummary, projectSkillMetadata, MAX_SKILL_FRONTMATTER_BYTES } from "../standard-manifest.js";
 import { isUnavailableSkillId } from "../availability.js";
 import type { Dirent } from "node:fs";
 import fs from "node:fs/promises";
@@ -23,6 +24,7 @@ const OFFICIAL_SKILL_SOURCE_ALIASES = new Set([
 ]);
 const CATEGORY_DISPLAY_NAMES: Record<string, string> = {
   development: "工程研发",
+  content: "内容创作",
 };
 
 const normalizeSkillSource = (value: string) =>
@@ -216,9 +218,15 @@ const readCandidateManifest = async (candidate: SkillCandidate): Promise<SkillMa
   }
 
   let frontmatter: Record<string, string>;
+  let invocation: SkillManifest["invocation"] = "unavailable";
   try {
     const {frontmatter: meta} = parseFrontmatter(manifestWindow);
-    if (isStandardManifest(meta)) validateSkillSummary(meta, candidate.directoryId);
+    try {
+      const summary = validateSkillSummary(meta, candidate.directoryId, meta.id !== undefined);
+      invocation = skillInvocation(meta, candidate.directoryId, candidate.userInstalled, summary);
+    } catch {
+      if (isStandardManifest(meta)) return null;
+    }
     frontmatter = projectSkillMetadata(meta);
     if (isStandardManifest(meta)) frontmatter.id = String(meta.name);
   } catch {
@@ -244,13 +252,14 @@ const readCandidateManifest = async (candidate: SkillCandidate): Promise<SkillMa
   ).trim();
   if (!id || isUnavailableSkillId(id) || isUnavailableSkillId(candidate.directoryId)) return null;
 
+  const requirements = frontmatter.runtimeRequirements || frontmatter.runtime;
   const rawSource = String(frontmatter.source || fallback?.source || "").trim();
   const rawCategory = String(
     candidate.categoryFromDirectory || frontmatter.category || fallback?.category || "",
   ).trim();
   const origin = resolveOrigin({
     userInstalled: candidate.userInstalled,
-    builtIn: Boolean(fallback),
+    builtIn: Boolean(fallback) || Object.hasOwn(bundledFiles, candidate.categoryFromDirectory + "/" + candidate.directoryId),
   });
 
   return {
@@ -267,7 +276,12 @@ const readCandidateManifest = async (candidate: SkillCandidate): Promise<SkillMa
     version: String(frontmatter.version || fallback?.version || "1.0.0"),
     entry: candidate.skillFile,
     origin,
-    ...(frontmatter["disable-model-invocation"] === "true" ? { disableModelInvocation: true } : {}),
+    invocation,
+    ...(invocation === "explicit" ? { disableModelInvocation: true } : {}),
+    featured: parseBoolean(frontmatter.featured, false),
+    runtimeRequirements: requirements
+      ? parseList(requirements)
+      : frontmatter.compatibility ? [frontmatter.compatibility] : undefined,
     ...(rawSource ? { source: normalizeSkillSource(rawSource) } : {}),
     ...(rawCategory ? { category: normalizeCategoryLabel(rawCategory) } : {}),
     ...(frontmatter.license ? { license: String(frontmatter.license).trim() } : {}),
@@ -284,7 +298,8 @@ export async function* installedSkillEntries(paths: string[], disabledIds?: Set<
   // Account for a stale composer selection without ever yielding a disabled package.
   const rememberDisabled = (entry: Dirent) => {
     if (disabledIds && entry.isDirectory() && entry.name.startsWith(".disabled-")) {
-      disabledIds.add(entry.name.slice(".disabled-".length));
+      const id = entry.name.slice(".disabled-".length);
+      if (id && !isUnavailableSkillId(id)) disabledIds.add(id);
     }
   };
   const userSkillsRoot = resolveUserSkillsRoot();

@@ -1,3 +1,4 @@
+import { useTranslation } from "react-i18next";
 import { useRef, useState } from "react";
 import { Upload } from "lucide-react";
 import { importSkillPackage, type PackageChoice, type SkillDetail } from "@/shared/api/skills";
@@ -5,6 +6,7 @@ import { Button } from "@/shared/ui";
 import { ModalShell } from "@/shared/ui/Modal";
 
 export function PackageImport({onInstalled}: {onInstalled: (skill: SkillDetail) => void}) {
+  const {t} = useTranslation();
   const folder = useRef<HTMLInputElement | null>(null);
   const file = useRef<HTMLInputElement>(null);
   const [open, setOpen] = useState(false);
@@ -30,7 +32,7 @@ export function PackageImport({onInstalled}: {onInstalled: (skill: SkillDetail) 
         onInstalled(result);
       }
     } catch (reason) {
-      setError(reason instanceof Error ? reason.message : "导入失败");
+      setError(reason instanceof Error ? reason.message : t("settings.skills.center.importFailed"));
     } finally {
       setBusy(false);
     }
@@ -43,15 +45,15 @@ export function PackageImport({onInstalled}: {onInstalled: (skill: SkillDetail) 
   }
 
   return <>
-    <Button size="xs" variant="secondary" onClick={() => setOpen(true)}><Upload size={14} />导入技能</Button>
-    <ModalShell open={open} onClose={() => { if (!busy) close(); }} title="导入技能" width={480} footer={null}>
+    <Button size="xs" variant="secondary" onClick={() => setOpen(true)}><Upload size={14} />{t("settings.skills.center.importSkill")}</Button>
+    <ModalShell open={open} onClose={() => { if (!busy) close(); }} title={t("settings.skills.center.importSkill")} width={480} footer={null}>
       <input hidden ref={file} type="file" accept=".md,.zip" onChange={event => pick(event.target)} />
       <input hidden ref={node => { node?.setAttribute("webkitdirectory", ""); folder.current = node; }} type="file" onChange={event => pick(event.target)} />
       <div className="flex gap-2">
-        <Button size="sm" variant="secondary" disabled={busy} onClick={() => folder.current?.click()}>选择文件夹</Button>
-        <Button size="sm" variant="secondary" disabled={busy} onClick={() => file.current?.click()}>选择 ZIP 或 Markdown</Button>
+        <Button size="sm" variant="secondary" disabled={busy} onClick={() => folder.current?.click()}>{t("settings.skills.center.folder")}</Button>
+        <Button size="sm" variant="secondary" disabled={busy} onClick={() => file.current?.click()}>{t("settings.skills.center.choose")}</Button>
       </div>
-      {busy && <p className="mt-3 text-sm">正在处理…</p>}
+      {busy && <p className="mt-3 text-sm">{t("settings.skills.center.processing")}</p>}
       {error && <p role="alert" className="mt-3 text-sm">{error}</p>}
       <div className="max-h-72 overflow-y-auto">
         {preview?.choices.map(choice => (
@@ -62,7 +64,7 @@ export function PackageImport({onInstalled}: {onInstalled: (skill: SkillDetail) 
             </div>
             <Button size="xs" variant="secondary" disabled={busy || choice.protected || choice.disabled}
               onClick={() => void upload(preview.files, choice)}>
-              {choice.protected ? "名称已保留" : choice.disabled ? "请先启用" : choice.installed ? "替换已安装版本" : "安装"}
+              {choice.protected ? t("settings.skills.center.reserved") : choice.disabled ? t("settings.skills.center.enableFirst") : choice.installed ? t("settings.skills.center.replace") : t("settings.skills.center.install")}
             </Button>
           </div>
         ))}

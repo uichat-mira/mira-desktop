@@ -16,32 +16,15 @@ const api = vi.hoisted(() => ({
   updateSkill: vi.fn(),
 }));
 
-const metadataTranslations: Record<string, string> = {
-  "app.navigation.extensions": "扩展",
-  "app.navigation.skills": "技能",
-  "settings.skills.metadata.labels.executionContext": "执行模式",
-  "settings.skills.metadata.labels.executionAgent": "执行智能体",
-  "settings.skills.metadata.labels.allowedTools": "可用工具",
-  "settings.skills.metadata.labels.workspaceBound": "工作区范围",
-  "settings.skills.metadata.values.executionContext.fork": "独立执行",
-  "settings.skills.metadata.values.executionAgent.subAgent": "子智能体",
-  "settings.skills.metadata.values.workspaceBound.true": "仅当前工作区",
-  "settings.skills.metadata.values.tools.read": "读取文件",
-  "settings.skills.metadata.values.tools.terminalSession": "终端",
-};
-
+import i18n from "@/shared/i18n";
 vi.mock("@/shared/api/skills", () => api);
-vi.mock("react-i18next", () => ({
-  useTranslation: () => ({
-    t: (key: string, options?: { defaultValue?: string }) =>
-      metadataTranslations[key] ?? options?.defaultValue ?? key,
-  }),
-}));
+beforeEach(async () => { await i18n.changeLanguage("zh-CN"); });
 
 const createSkill = (
   status: SkillCatalogItem["runtime"]["status"],
 ): SkillCatalogItem => ({
   id: "xlsx",
+  invocation: "automatic",
   version: "1.0.0",
   name: "Spreadsheet Skill",
   source: "UIChat Mira",
@@ -176,4 +159,22 @@ it("requires an explicit choice before replacing an installed package", async ()
   await user.click(replace);
   expect(api.importSkillPackage).toHaveBeenLastCalledWith([file], choice);
   await screen.findByText("更新失败");
+});
+
+it("shows unfeatured imports by default and copies the explicit command in English", async () => {
+  await i18n.changeLanguage("en-US");
+  const user = userEvent.setup();
+  const skill = {
+    ...createDetail("unknown"), id: "manual-only", origin: "user", source: "用户导入",
+    featured: false, invocation: "explicit",
+  };
+  api.getSkillCatalog.mockResolvedValue({ skills: [skill] });
+  api.getSkillDetail.mockResolvedValue(skill);
+  render(<SkillsSettings />);
+  await user.click(await screen.findByRole("button", { name: /Spreadsheet Skill/ }));
+  expect(await screen.findByText("User import")).toBeVisible();
+  expect(screen.getAllByText("Explicit only").length).toBeGreaterThan(0);
+  expect(screen.getByText(/example-runtime@1/)).toBeVisible();
+  await user.click(screen.getByRole("button", { name: "Copy command" }));
+  expect(await navigator.clipboard.readText()).toBe("/skill:manual-only");
 });

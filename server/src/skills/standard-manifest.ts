@@ -109,3 +109,16 @@ export function formatSkillCatalog(skills: readonly SkillSummary[]): string {
     "</available_skills>",
   ].join("\n");
 }
+
+// Management may still show an incompatible package for repair or removal.
+// Only an eligible package may be offered to the composer or Durable.
+export function skillInvocation(meta: SkillFrontmatter, name: string, userInstalled: boolean, summary: SkillSummary) {
+  const visibility = meta.visibility ?? (meta.metadata as SkillFrontmatter | undefined)?.visibility;
+  if ((visibility !== undefined && visibility !== "public") ||
+      (meta.id !== undefined && meta.id !== name) ||
+      (userInstalled && meta.name !== name) ||
+      meta.runtimeBindings || meta["execution.runtimeBindings"] || meta.runtimeCapabilities || meta.privateRuntimes) {
+    return "unavailable";
+  }
+  return summary.disableModelInvocation ? "explicit" : "automatic";
+}
