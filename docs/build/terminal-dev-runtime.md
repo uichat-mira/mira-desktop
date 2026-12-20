@@ -2,7 +2,7 @@
 
 Status: Current
 Owner: runtime
-Last verified: 2026-11-24
+Last verified: 2026-12-21
 Layer: raw-source
 Module: Build
 Feature: TerminalDevRuntime
@@ -19,11 +19,49 @@ Related:
 
 Terminal Dev Runtime 只为现有 `terminal_session -> host_spawn / PTY -> Windows Job Object -> host runtime` 提供随包开发工具。它不改变终端工具合同、PTY 持久会话、进程树归属、workspace、approval、Harness、Planner 或 Agent Graph。
 
-当前只维护 Windows x64 发行物。
+## 目标与接入状态
+
+| 锁键 | manifest 平台 / 架构 | 当前准备入口 |
+| --- | --- | --- |
+| `win32-x64` | `windows` / `x64` | 完整准备现有六个入口 |
+| `darwin-x64` | `darwin` / `x64` | 独立后端 Node，套件待 DEV-02 |
+| `darwin-arm64` | `darwin` / `arm64` | 独立后端 Node，套件待 DEV-02 |
+
+`terminal-runtime.lock.json` 的 schemaVersion 为 2。每个目标从 `node-runtime.lock.json` 取 Node 归档，npm 和 npx 由同一归档提供。其余组件在 `targets[目标].components` 声明。值为 null 时，直接运行套件准备会报错。Mac 正常构建继续调用 `prepare-node-runtime.mjs`，该入口仅处理 Darwin 的 tar.gz。不得将后端 Node 可用当作整套工具可用。
+
+DEV-02 应同时补齐两个 Mac 目标的归档、原生解包与暂存接线，复用后端 Node。DEV-03 在 Windows 现有资源上增补组件。新增入口时同步更新 `terminal-runtime-contract.mjs` 中的入口映射、版本与体积来源、私有 PATH 和验证用例。DEV-04 消费发行物中的 v1 清单，不需要读取构建锁。
+
+### 清单样例
+
+下列是 Windows 真实暂存的字段节选。完整文件另含其余五个组件、授权和体积数据。
+
+```json
+{
+  "version": 1,
+  "platform": "windows",
+  "architecture": "x64",
+  "components": {
+    "node": {
+      "component": "node",
+      "version": "26.13.1",
+      "runtimePath": "node-runtime/node.exe",
+      "architecture": "x64",
+      "sourceUrl": "https://nodejs.org/download/release/v26.13.1/node-v26.13.1-win-x64.zip",
+      "archiveSha256": "e2edda75bfb089654705cf65a13b58933bfd5f57148e8ebda916f58a2474f1f7",
+      "runtimeSha256": "f5109dc868ec38703ad8f305e0aceece717cb60d4889873f434017af4e96cccb",
+      "license": "MIT",
+      "licenseUrl": "https://github.com/nodejs/node/blob/v26.13.1/LICENSE"
+    }
+  },
+  "pathOrder": ["node-runtime", "terminal-runtime/bin", "terminal-runtime/git/cmd", "terminal-runtime/git/mingw64/bin", "terminal-runtime/git/usr/bin", "system"]
+}
+```
+
+运行 `node --test scripts/terminal-runtime-contract.test.mjs`。三目标夹具只构造二进制头与脚本入口，用于验证目标选择、清单生成、复制、损坏拒绝和缓存隔离。真实归档需分平台单独验证。
 
 ## 固定组件
 
-版本、下载 URL、许可证与 SHA-256 的单点真相位于 `scripts/terminal-runtime.lock.json`。构建不请求 `latest`：
+Node 的版本、下载 URL、许可证与 SHA-256 见 `scripts/node-runtime.lock.json`，其余归档见 `scripts/terminal-runtime.lock.json`。构建不请求 `latest`：
 
 | Component | Version | Distribution | License |
 | --- | --- | --- | --- |
@@ -46,10 +84,10 @@ pnpm prepare:terminal-runtime
 流程：
 
 1. 从锁文件读取固定 archive。
-2. 复用 `.local-runtimes/terminal-dev/windows-x64/` 缓存。
-3. 下载完成后校验 archive SHA-256；不匹配就删除并失败。
+2. 复用 `.local-runtimes/terminal-dev/<目标>/<组件>/<版本>/` 内的归档。自定义 `MIRA_TERMINAL_RUNTIME_CACHE_ROOT` 时仍追加目标目录。
+3. 每次核对归档 SHA-256。损坏的缓存在线时重新获取，离线时报错。始终从已验证归档重新解压，不信任旧解压目录中的标记。
 4. staging Node、npm/npx、MinGit、uv、ripgrep。
-5. 执行实际 `--version` 校验。
+5. 校验原生入口的 PE x64 或 Mach-O 架构，再执行实际 `--version` 校验。复制到发行目录前后均核对目标、私有 PATH、入口与 SHA-256。
 6. 生成 executable SHA-256、`manifest.json` 和 `THIRD_PARTY_NOTICES.md`。
 
 设置 `MIRA_TERMINAL_RUNTIME_OFFLINE=1` 后只允许使用已通过校验的缓存，不会联网。构建阶段不会下载 `latest`，应用运行时也不会下载 Git、uv 或 ripgrep。

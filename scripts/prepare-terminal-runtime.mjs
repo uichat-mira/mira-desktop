@@ -1,4 +1,4 @@
-import crypto from "node:crypto";
+import { buildManifest, cacheDirectory, selectTarget, sha256File, verifyEntries } from "./terminal-runtime-contract.mjs";
 import { execFileSync } from "node:child_process";
 import fs from "node:fs";
 import path from "node:path";
@@ -7,11 +7,12 @@ import { fileURLToPath } from "node:url";
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
 const projectRoot = path.join(__dirname, "..");
-const lockPath = path.join(__dirname, "terminal-runtime.lock.json");
-const lock = JSON.parse(fs.readFileSync(lockPath, "utf8"));
-const cacheRoot = process.env.MIRA_TERMINAL_RUNTIME_CACHE_ROOT?.trim()
-  ? path.resolve(process.env.MIRA_TERMINAL_RUNTIME_CACHE_ROOT.trim())
-  : path.join(projectRoot, ".local-runtimes", "terminal-dev", "windows-x64");
+const lock = selectTarget();
+const cacheRoot = cacheDirectory(
+  path.resolve(process.env.MIRA_TERMINAL_RUNTIME_CACHE_ROOT?.trim() ||
+    path.join(projectRoot, ".local-runtimes", "terminal-dev")),
+  lock,
+);
 const artifactsRoot = process.env.MIRA_TERMINAL_RUNTIME_ARTIFACTS_ROOT?.trim()
   ? path.resolve(process.env.MIRA_TERMINAL_RUNTIME_ARTIFACTS_ROOT.trim())
   : path.join(projectRoot, ".artifacts");
@@ -24,23 +25,6 @@ const offline = ["1", "true"].includes(
 const ensureDir = (targetPath) => fs.mkdirSync(targetPath, { recursive: true });
 const removeDir = (targetPath) =>
   fs.rmSync(targetPath, { recursive: true, force: true });
-const normalizePath = (value) => value.replaceAll("\\", "/");
-
-function assertSupportedHost() {
-  if (process.platform !== lock.platform || process.arch !== lock.architecture) {
-    throw new Error(
-      `Terminal Dev Runtime preparation requires ${lock.platform}/${lock.architecture}; current host is ${process.platform}/${process.arch}.`,
-    );
-  }
-}
-
-function sha256File(filePath) {
-  const hash = crypto.createHash("sha256");
-  const contents = fs.readFileSync(filePath);
-  hash.update(contents);
-  return hash.digest("hex");
-}
-
 function toPowerShellLiteral(value) {
   return `'${value.replaceAll("'", "''")}'`;
 }
@@ -107,17 +91,9 @@ async function ensureArchive(componentName, component) {
   return { archivePath, componentCacheRoot };
 }
 
-function extractArchive(componentName, component, archivePath, componentCacheRoot) {
+function extractArchive(archivePath, componentCacheRoot) {
   const extractedRoot = path.join(componentCacheRoot, "extracted");
-  const markerPath = path.join(extractedRoot, ".archive-sha256");
-  if (
-    fs.existsSync(markerPath) &&
-    fs.readFileSync(markerPath, "utf8").trim() === component.sha256
-  ) {
-    console.log(`Using cached extracted ${componentName} runtime: ${extractedRoot}`);
-    return extractedRoot;
-  }
-
+  // A marker cannot prove that the extracted files are still intact.
   removeDir(extractedRoot);
   ensureDir(extractedRoot);
   execFileSync(
@@ -133,7 +109,6 @@ function extractArchive(componentName, component, archivePath, componentCacheRoo
     ],
     { stdio: "inherit", windowsHide: true },
   );
-  fs.writeFileSync(markerPath, `${component.sha256}\n`);
   return extractedRoot;
 }
 
@@ -239,31 +214,14 @@ function writeNotices(npmVersion) {
   fs.writeFileSync(path.join(terminalStageRoot, "THIRD_PARTY_NOTICES.md"), contents);
 }
 
-function createComponent(component, runtimePath, version, sizes, extras = {}) {
-  return {
-    component: extras.component ?? path.basename(runtimePath, path.extname(runtimePath)),
-    version,
-    runtimePath: normalizePath(runtimePath),
-    architecture: lock.architecture,
-    sourceUrl: component.url,
-    archiveSha256: component.sha256,
-    license: component.license,
-    downloadSizeBytes: sizes.downloadSizeBytes,
-    stagedSizeBytes: sizes.stagedSizeBytes,
-    ...extras,
-  };
-}
-
 async function main() {
-  assertSupportedHost();
+  fs.rmSync(path.join(terminalStageRoot, "manifest.json"), { force: true });
   const prepared = {};
   for (const [name, component] of Object.entries(lock.components)) {
     const cached = await ensureArchive(name, component);
     prepared[name] = {
       ...cached,
       extractedRoot: extractArchive(
-        name,
-        component,
         cached.archivePath,
         cached.componentCacheRoot,
       ),
@@ -277,6 +235,7 @@ async function main() {
   stageStandaloneExecutable(prepared.uv.extractedRoot, "uv.exe");
   stageStandaloneExecutable(prepared.ripgrep.extractedRoot, "rg.exe");
 
+  verifyEntries(lock, artifactsRoot);
   const nodeVersion = commandVersion(path.join(nodeStageRoot, "node.exe"), ["--version"])
     .replace(/^v/, "");
   const npmVersion = commandVersion(path.join(nodeStageRoot, "node.exe"), [
@@ -303,66 +262,27 @@ async function main() {
   const uvSize = fs.statSync(path.join(terminalStageRoot, "bin", "uv.exe")).size;
   const rgSize = fs.statSync(path.join(terminalStageRoot, "bin", "rg.exe")).size;
 
-  const manifest = {
-    version: 1,
-    platform: "windows",
-    architecture: lock.architecture,
-    components: {
-      node: createComponent(lock.components.node, "node-runtime/node.exe", nodeVersion, {
-        downloadSizeBytes: archiveSize("node"),
-        stagedSizeBytes: nodeCoreSize,
-      }, { component: "node", runtimeSha256: sha256File(path.join(nodeStageRoot, "node.exe")) }),
-      npm: createComponent(lock.components.node, "node-runtime/npm.cmd", npmVersion, {
-        downloadSizeBytes: 0,
-        stagedSizeBytes: npmSize,
-      }, {
-        component: "npm",
-        distributedWith: "node",
-        license: "Artistic-2.0 and bundled dependency licenses",
-        licenseUrl: `https://github.com/npm/cli/blob/v${npmVersion}/LICENSE`,
-        runtimeSha256: sha256File(path.join(nodeStageRoot, "npm.cmd")),
-      }),
-      npx: createComponent(lock.components.node, "node-runtime/npx.cmd", npmVersion, {
-        downloadSizeBytes: 0,
-        stagedSizeBytes: fs.statSync(path.join(nodeStageRoot, "npx.cmd")).size,
-      }, {
-        component: "npx",
-        distributedWith: "node",
-        license: "Artistic-2.0 and bundled dependency licenses",
-        licenseUrl: `https://github.com/npm/cli/blob/v${npmVersion}/LICENSE`,
-        runtimeSha256: sha256File(path.join(nodeStageRoot, "npx.cmd")),
-      }),
-      git: createComponent(lock.components.git, "terminal-runtime/git/cmd/git.exe", gitVersion, {
-        downloadSizeBytes: archiveSize("git"),
-        stagedSizeBytes: gitSize,
-      }, { component: "git", distribution: "MinGit", runtimeSha256: sha256File(path.join(terminalStageRoot, "git", "cmd", "git.exe")) }),
-      uv: createComponent(lock.components.uv, "terminal-runtime/bin/uv.exe", uvVersion, {
-        downloadSizeBytes: archiveSize("uv"),
-        stagedSizeBytes: uvSize,
-      }, { component: "uv", runtimeSha256: sha256File(path.join(terminalStageRoot, "bin", "uv.exe")) }),
-      ripgrep: createComponent(lock.components.ripgrep, "terminal-runtime/bin/rg.exe", ripgrepVersion, {
-        downloadSizeBytes: archiveSize("ripgrep"),
-        stagedSizeBytes: rgSize,
-      }, { component: "ripgrep", runtimeSha256: sha256File(path.join(terminalStageRoot, "bin", "rg.exe")) }),
+  const downloads = Object.fromEntries(
+    Object.keys(prepared).map(name => [name, archiveSize(name)]),
+  );
+  const nodeBytes = directorySize(nodeStageRoot);
+  const terminalBytes = directorySize(terminalStageRoot);
+  const manifest = buildManifest(
+    lock, artifactsRoot,
+    { node: nodeVersion, npm: npmVersion, git: gitVersion, uv: uvVersion, ripgrep: ripgrepVersion },
+    downloads,
+    {
+      node: nodeCoreSize, npm: npmSize,
+      npx: fs.statSync(path.join(nodeStageRoot, "npx.cmd")).size,
+      git: gitSize, uv: uvSize, ripgrep: rgSize,
     },
-    pathOrder: [
-      "node-runtime",
-      "terminal-runtime/bin",
-      "terminal-runtime/git/cmd",
-      "terminal-runtime/git/mingw64/bin",
-      "terminal-runtime/git/usr/bin",
-      "system",
-    ],
-    sizes: {
-      nodeRuntimeStagedBytes: directorySize(nodeStageRoot),
-      terminalRuntimeStagedBytes: directorySize(terminalStageRoot),
-      totalStagedBytes: directorySize(nodeStageRoot) + directorySize(terminalStageRoot),
-      totalDownloadBytes: Object.keys(lock.components).reduce(
-        (total, name) => total + archiveSize(name),
-        0,
-      ),
+    {
+      nodeRuntimeStagedBytes: nodeBytes,
+      terminalRuntimeStagedBytes: terminalBytes,
+      totalStagedBytes: nodeBytes + terminalBytes,
+      totalDownloadBytes: Object.values(downloads).reduce((sum, bytes) => sum + bytes, 0),
     },
-  };
+  );
   fs.writeFileSync(
     path.join(terminalStageRoot, "manifest.json"),
     `${JSON.stringify(manifest, null, 2)}\n`,

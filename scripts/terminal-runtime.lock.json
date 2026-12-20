@@ -1,39 +1,39 @@
 {
-  "schemaVersion": 1,
-  "platform": "win32",
-  "architecture": "x64",
-  "components": {
-    "node": {
-      "version": "26.13.1",
-      "archiveName": "node-v26.13.1-win-x64.zip",
-      "url": "https://nodejs.org/download/release/v26.13.1/node-v26.13.1-win-x64.zip",
-      "sha256": "e2edda75bfb089654705cf65a13b58933bfd5f57148e8ebda916f58a2474f1f7",
-      "license": "MIT",
-      "licenseUrl": "https://github.com/nodejs/node/blob/v26.13.1/LICENSE"
+  "schemaVersion": 2,
+  "targets": {
+    "win32-x64": {
+      "components": {
+        "git": {
+          "version": "2.55.0.windows.3",
+          "archiveName": "MinGit-2.55.0.3-64-bit.zip",
+          "url": "https://github.com/git-for-windows/git/releases/download/v2.55.0.windows.3/MinGit-2.55.0.3-64-bit.zip",
+          "sha256": "f48e2d2dc74a24454adc6d8fd0ac25bf9c2386f19cfb06202b9465aaad4f9f05",
+          "license": "GPL-2.0-only and bundled component licenses",
+          "licenseUrl": "https://github.com/git-for-windows/git/blob/v2.55.0.windows.3/COPYING"
+        },
+        "uv": {
+          "version": "0.11.31",
+          "archiveName": "uv-x86_64-pc-windows-msvc.zip",
+          "url": "https://github.com/astral-sh/uv/releases/download/0.11.31/uv-x86_64-pc-windows-msvc.zip",
+          "sha256": "410c2fd3126ff621c9450a21cfc200002c7540dc48d130069a8f619cdb0a811b",
+          "license": "Apache-2.0 OR MIT",
+          "licenseUrl": "https://github.com/astral-sh/uv/tree/0.11.31#license"
+        },
+        "ripgrep": {
+          "version": "15.2.0",
+          "archiveName": "ripgrep-15.2.0-x86_64-pc-windows-msvc.zip",
+          "url": "https://github.com/BurntSushi/ripgrep/releases/download/15.2.0/ripgrep-15.2.0-x86_64-pc-windows-msvc.zip",
+          "sha256": "71b2fef860abe467217a538ff31de02f5258807c0129f771846f87bd029aafc5",
+          "license": "Unlicense OR MIT",
+          "licenseUrl": "https://github.com/BurntSushi/ripgrep/tree/15.2.0#license"
+        }
+      }
     },
-    "git": {
-      "version": "2.55.0.windows.3",
-      "archiveName": "MinGit-2.55.0.3-64-bit.zip",
-      "url": "https://github.com/git-for-windows/git/releases/download/v2.55.0.windows.3/MinGit-2.55.0.3-64-bit.zip",
-      "sha256": "f48e2d2dc74a24454adc6d8fd0ac25bf9c2386f19cfb06202b9465aaad4f9f05",
-      "license": "GPL-2.0-only and bundled component licenses",
-      "licenseUrl": "https://github.com/git-for-windows/git/blob/v2.55.0.windows.3/COPYING"
+    "darwin-x64": {
+      "components": null
     },
-    "uv": {
-      "version": "0.11.31",
-      "archiveName": "uv-x86_64-pc-windows-msvc.zip",
-      "url": "https://github.com/astral-sh/uv/releases/download/0.11.31/uv-x86_64-pc-windows-msvc.zip",
-      "sha256": "410c2fd3126ff621c9450a21cfc200002c7540dc48d130069a8f619cdb0a811b",
-      "license": "Apache-2.0 OR MIT",
-      "licenseUrl": "https://github.com/astral-sh/uv/tree/0.11.31#license"
-    },
-    "ripgrep": {
-      "version": "15.2.0",
-      "archiveName": "ripgrep-15.2.0-x86_64-pc-windows-msvc.zip",
-      "url": "https://github.com/BurntSushi/ripgrep/releases/download/15.2.0/ripgrep-15.2.0-x86_64-pc-windows-msvc.zip",
-      "sha256": "71b2fef860abe467217a538ff31de02f5258807c0129f771846f87bd029aafc5",
-      "license": "Unlicense OR MIT",
-      "licenseUrl": "https://github.com/BurntSushi/ripgrep/tree/15.2.0#license"
+    "darwin-arm64": {
+      "components": null
     }
   }
 }

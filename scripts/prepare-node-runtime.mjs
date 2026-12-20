@@ -1,4 +1,4 @@
-import crypto from "node:crypto";
+import { sha256File, verifyNativeEntry } from "./terminal-runtime-contract.mjs";
 import { execFileSync } from "node:child_process";
 import fs from "node:fs";
 import path from "node:path";
@@ -25,10 +25,6 @@ const offline = ["1", "true"].includes(
 const ensureDir = (targetPath) => fs.mkdirSync(targetPath, { recursive: true });
 const removeDir = (targetPath) =>
   fs.rmSync(targetPath, { recursive: true, force: true });
-
-function sha256File(filePath) {
-  return crypto.createHash("sha256").update(fs.readFileSync(filePath)).digest("hex");
-}
 
 async function downloadFile(url, destinationPath) {
   if (offline) {
@@ -76,19 +72,9 @@ async function ensureArchive() {
 
 function extractArchive(archivePath) {
   const extractedRoot = path.join(cacheRoot, "extracted");
-  const markerPath = path.join(extractedRoot, ".archive-sha256");
-  if (
-    fs.existsSync(markerPath) &&
-    fs.readFileSync(markerPath, "utf8").trim() === platformEntry.sha256
-  ) {
-    console.log(`Using cached extracted Node runtime: ${extractedRoot}`);
-    return extractedRoot;
-  }
-
   removeDir(extractedRoot);
   ensureDir(extractedRoot);
   execFileSync("tar", ["-xzf", archivePath, "-C", extractedRoot], { stdio: "inherit" });
-  fs.writeFileSync(markerPath, `${platformEntry.sha256}\n`);
   return extractedRoot;
 }
 
@@ -106,7 +92,7 @@ function findNodeBinary(searchRoot) {
 }
 
 async function main() {
-  if (!platformEntry) {
+  if (process.platform !== "darwin" || !platformEntry) {
     throw new Error(
       `Node runtime preparation is not configured for ${platformKey}. Add an entry to scripts/node-runtime.lock.json.`,
     );
@@ -131,10 +117,12 @@ async function main() {
     fs.copyFileSync(licenseSource, path.join(nodeStageRoot, "LICENSE"));
   }
 
+  verifyNativeEntry({ platform: process.platform, architecture: process.arch, target: platformKey }, stagedNode);
   const version = execFileSync(stagedNode, ["--version"], { encoding: "utf8" })
     .trim()
     .replace(/^v/, "");
 
+  if (version !== lock.version) throw new Error("Unexpected Node version: " + version);
   const manifest = {
     schemaVersion: 1,
     platform: process.platform,
