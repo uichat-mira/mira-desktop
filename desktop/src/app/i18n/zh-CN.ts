@@ -167,6 +167,8 @@ const app = {
         toggleTree: "文件树",
         saveAs: "另存为…",
         copyPath: "复制完整路径",
+        previousPage: "上一页",
+        nextPage: "下一页",
         previewFailed: "预览失败",
       },
       browser: {

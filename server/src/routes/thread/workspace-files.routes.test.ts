@@ -124,6 +124,16 @@ test("file surface reads current and original roots independently; metadata, laz
   expect(initial.target.scopeKey).toMatch(/^[a-f0-9]{64}$/);
   expect(original.body).not.toContain(f.workspace);
   const scoped={...reference,scopeKey:initial.target.scopeKey};
+  for (const format of ["docx","xlsx","pptx","pdf"]) {
+    const relativePath = "测试." + format.toUpperCase();
+    const bytes = Buffer.from([0, 255, 1, 2]);
+    fs.writeFileSync(path.join(f.workspace, relativePath), bytes);
+    const response = await query({...scoped, relativePath, view:"preview"});
+    expect(response.json().data.preview).toEqual({kind:"document",format,base64:bytes.toString("base64")});
+  }
+  fs.writeFileSync(path.join(f.workspace,"large.pdf"), "");
+  fs.truncateSync(path.join(f.workspace,"large.pdf"), 16*1024*1024+1);
+  expect((await query({...scoped,relativePath:"large.pdf",view:"preview"})).json().data.preview.kind).toBe("unsupported");
   const children=await query({...scoped,relativePath:".",view:"children"});
   expect(children.statusCode,children.body).toBe(200);
   expect(children.json().data.entries.map((e:{relativePath:string})=>e.relativePath)).toContain("output");

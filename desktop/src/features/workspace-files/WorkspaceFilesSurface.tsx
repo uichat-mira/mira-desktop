@@ -11,6 +11,7 @@ import { parseWorkspaceReference, workspaceRelativePath, type WorkspaceFileNode,
 import { readWorkspaceFiles } from "@/shared/api/workspaceFiles";
 import { isDesktopWorkspaceFilesAvailable } from "@/shared/platform/desktopWorkspaceFiles";
 import { WorkspaceFileActions, fileActionClass, runWorkspaceFileAction } from "./WorkspaceFileActions";
+import { WorkspaceDocumentPreview } from "./WorkspaceDocumentPreview";
 import { WorkspaceTextPreview } from "./WorkspaceTextPreview";
 
 export const WORKSPACE_FILES_DEFINITION_ID = "workspace-files";
@@ -161,6 +162,8 @@ function WorkspaceFilesBody({context,runtime,initial,threadId,visible}:{
             <div className="flex min-h-0 flex-1 items-center justify-center overflow-hidden p-4">
               <img className="block max-h-full max-w-full object-contain" src={view.preview.dataUrl} alt={basename(view.node.relativePath)} draggable={false} onError={()=>setImageFailed(true)}/>
             </div>:
+          view.preview?.kind==="document"?
+            visible && <WorkspaceDocumentPreview preview={view.preview}/>:
           view.preview?.kind==="text"?
             <WorkspaceTextPreview path={view.node.relativePath} text={view.preview.text}/>:
             <Empty>{t(key+(imageFailed?".previewFailed":".unsupported"))}</Empty>:null}

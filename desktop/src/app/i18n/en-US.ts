@@ -167,6 +167,8 @@ const app = {
         toggleTree: "Toggle file tree",
         saveAs: "Save as…",
         copyPath: "Copy full path",
+        previousPage: "Previous page",
+        nextPage: "Next page",
         previewFailed: "Preview failed",
       },
       browser: {
