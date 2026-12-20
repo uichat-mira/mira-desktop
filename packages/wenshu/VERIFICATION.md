@@ -92,3 +92,11 @@ T3 由当前会话操作独立客户端，读取文本与真实页面，调整�
 - 根目录 pnpm check、node server/build.js 通过。配置 UV_CACHE_DIR、UV_PYTHON_INSTALL_DIR 后执行 WENSHU_SMOKE_INSTALL=1 node scripts/smoke-staged-server-runtime.mjs。干净配置首次检查报告缺少 Python，显式安装后状态 ready，默认未授权，授权和撤权通过。
 - macOS sandbox-exec 禁止读取和执行 /Applications/LibreOffice.app，验证系统 soffice 不可访问。WENSHU_PYTHON 指向按锁文件安装的解释器。独立测试通过 WENSHU_TEST_NODE 和 WENSHU_TEST_ENTRY 指向 .artifacts 下的 node-runtime/node 与 server-bundle/wenshu-mcp.cjs，包内 node --test --test-concurrency=1 test/*.test.js 8 项通过。server 目录 pnpm exec vitest run src/wenshu/builtin.test.ts src/agent/durable-runtime/governance.test.ts 22 项通过，含本地 Pi 模拟模型调用。desktop 的 Connectors 和 workspace-files 共 21 项通过。
 - 主会场 .test-artifact/ws06/nolo 下报告、合同、演示、千行图表、表格导出共 34 页，逐页栅格非空，关键页对照见 rendered.jpg。报告保留目录、中文与插图，合同显示修订后的 45 天，三页承接母版，表格有内容与边框。无缓存跨表图表第 28 页含四根实色柱，输入仍无缓存。错误公式及损坏文件不交付。未覆盖所有 Excel 图表或复杂字体版式。
+
+## WS-07 · 2026-12-20 · #680
+
+主会场 macOS arm64，基线 1abe8a6c。工具数 17 → 21。新增 4 项只读。源代码与打包入口均通过包内协议回归 9 项，内置连接器及 durable-runtime/governance.test.ts 共 22 项通过，pnpm check 和打包服务烟测通过。测试在主会场 .test-artifact/ws07 保存日志和合成样本。
+
+- 构建用 node server/build.js。独立验证设置 WENSHU_PYTHON 为 WS06 锁定环境，WENSHU_TEST_NODE、WENSHU_TEST_ENTRY 指向 .artifacts/node-runtime/node 和 .artifacts/server-bundle/wenshu-mcp.cjs，在 packages/wenshu 运行 pnpm test。test/professional.test.js 通过 MCP 取得示例并由测试宿主执行。验证图表、公式、样式、表格、页面渲染，检查过期缓存、计算错误、越界、损坏文件、额外命令参数和越权路径。SDK 与快捷工具共用模块，打包后 pptx-sdk.cjs 731927 字节，deck.cjs 2416 字节，原单入口约 696 KiB。未测完整安装包差值。
+- 隔离真实模型 deepseek-v4.1-flash-1214，通过打包服务对话接口，禁用系统 Office 访问。第一次在 SDK 去重前运行，99.4 秒。模型通过宿主脚本修复越界标题并导出 PDF。独立回读原文件字节未变、中文标题与图表在页内，四季度数据完整。page_preview 生成图片，因模型不接收图片，宿主投影返回错误。人工复核渲染图，未验证模型视觉能力。
+- 去重后再次构建，同模型 26.2 秒。工具发现 → 运行时、示例、指南 → 宿主写入和执行 .cjs → 验证并返回工作区链接。回读 trend.pptx 为原生 LINE_MARKERS，内含 Excel 工作簿，Q1–Q4 为 18、32、46、75。未在 Windows 或 Intel Mac 运行。独立客户端自行提供执行环境。

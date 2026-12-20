@@ -224,6 +224,7 @@ for (const name of ["requirements.txt","requirements.lock"]) {
 build({
   entryPoints: {
     server: path.join(__dirname, "src/index.ts"),
+    "wenshu/pptx-sdk": path.join(wenshu, "src/pptx-sdk.cjs"),
     "wenshu/deck": path.join(wenshu, "src/deck.js"),
     "wenshu-mcp": path.join(wenshu, "src/bin.js"),
     "atlas-index": path.join(__dirname, "src/atlas/index-worker.ts"),
@@ -236,6 +237,7 @@ build({
   outExtension: { ".js": ".cjs" },
   absWorkingDir: __dirname,
   external: [
+    "./pptx-sdk.cjs",
     "better-sqlite3",
     "jsdom",
     "playwright-core",

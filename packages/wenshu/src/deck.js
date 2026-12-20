@@ -1,5 +1,5 @@
 import fs from 'node:fs'
-import PptxGenJS from 'pptxgenjs'
+import PptxGenJS from './pptx-sdk.cjs'
 
 const { data } = JSON.parse(fs.readFileSync(0, 'utf8'))
 const deck = new PptxGenJS()

@@ -1,6 +1,7 @@
 import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js'
 import { z } from 'zod'
 export { runtimeDirectory, checkWenshu } from './runner.js'
+import { example, guide, nodeRuntime } from './professional.js'
 import { workspace } from './runner.js'
 
 const file = (extensions) =>
@@ -24,7 +25,7 @@ export function createWenshuServer({
     closed.abort()
     close?.()
   }
-  function tool(name, description, shape) {
+  function tool(name, description, shape, handle = run) {
     server.registerTool(
       name,
       {
@@ -44,7 +45,7 @@ export function createWenshuServer({
           closed.signal,
           AbortSignal.timeout(120000),
         ])
-        const { image, ...result } = await run(name, args, signal)
+        const { image, ...result } = await handle(name, args, signal)
         const content = [{ type: 'text', text: JSON.stringify(result) }]
         if (image)
           content.push({ type: 'image', mimeType: 'image/png', data: image })
@@ -52,6 +53,20 @@ export function createWenshuServer({
       },
     )
   }
+  const format = z.enum(['docx', 'xlsx', 'pptx', 'pdf'])
+  tool('wenshu_runtime',
+    'Discover local Python and Node SDKs for professional Office files, editable charts, custom layouts and styling. Use host-authorized script execution only. No installation or execution of user code here.',
+    {}, async (name, args, signal) => ({
+      node: nodeRuntime(),
+      python: await run(name, args, signal),
+      usage: 'Use wenshu_guide and wenshu_examples by format. Run a workspace script using the returned executable via authorized host tools. If unavailable, report that limitation.',
+    }))
+  tool('wenshu_guide', 'Read professional SDK and verification guidance for one document format.',
+    { format }, (_, args) => guide(args))
+  tool('wenshu_examples', 'Get a runnable workspace script for a styled table, native Excel or PowerPoint chart, or PDF.',
+    { format }, (_, args) => example(args))
+  tool('wenshu_validate', 'Check structure, recalculated formulas, slide bounds and page rendering without changing the file. Inspect page_preview separately.',
+    { input: file('docx|xlsx|pptx|pdf') })
   tool(
     'docx_create',
     'Create a Word report. Each section starts with a heading. Use a new workspace-relative output.',

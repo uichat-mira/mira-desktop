@@ -204,7 +204,7 @@ try {
   assert.equal(access.body.data.agentEnabled, false);
   const checked = await request("/wenshu/agent/check", "POST", {}, login.body.data.token);
   assert.equal(checked.body.data?.state, "python", "Clean profile must explicitly report missing Python");
-  for (const name of ["wenshu-mcp.cjs","wenshu/deck.cjs","wenshu/python/worker.py","wenshu/requirements.lock"]) {
+  for (const name of ["wenshu-mcp.cjs","wenshu/deck.cjs","wenshu/pptx-sdk.cjs","wenshu/python/professional.py","wenshu/python/worker.py","wenshu/requirements.lock"]) {
     assert.ok(fs.existsSync(path.join(serverRoot,name)), "Missing document runtime file: "+name);
   }
   console.log("Staged WenShu connector starts without granting access or installing dependencies.");

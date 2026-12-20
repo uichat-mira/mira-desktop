@@ -16,6 +16,7 @@ def main():
                 if sum(e.file_size for e in archive.infolist()) > 256 * 1024**2:
                     raise ValueError("Expanded file exceeds 256 MiB")
     module = {
+        "wenshu": "professional",
         "pdf": "documents",
         "pptx": "slides",
         "office": "slides",

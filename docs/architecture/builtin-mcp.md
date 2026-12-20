@@ -74,6 +74,8 @@ MCP 服务说明（实际发布由 packages/atlas/src/mcp.ts 单点维护）：
 
 文枢与知屿共享内存传输适配器和 BuiltinMcp。主服务异步启动，握手和工具发现后检查运行资源、固定依赖、IronCalc 公式求值、内存 PDF 生成与回读、渲染及 office2pdf 内存 DOCX 转 PDF 回读。检查限时 45 秒，任一依赖缺失时整组不可调用。独立 stdio 继续按工具加载依赖。启动自检不安装依赖、不读取用户文档、不请求模型。
 
+文枢提供 17 个快捷工具与 4 个只读专业工具。wenshu_runtime 返回本机可执行路径、SDK 入口和版本，wenshu_guide 与 wenshu_examples 按格式提供说明和样例，wenshu_validate 在私有暂存目录检查文件。打包时 deck.cjs 与工作区脚本共用 pptx-sdk.cjs。脚本仅在宿主已有授权执行环境运行，文枢没有通用脚本执行入口。结构校验不代表模型已查看画面。
+
 「连接器 → 内置 → 文枢」提供状态、授权、检查和依赖安装。GET /wenshu/agent 查询，PUT 提交 agentEnabled，POST /wenshu/agent/check 重新检查，POST /wenshu/agent/install 明确触发 uv 创建应用数据目录下的 wenshu/env 并按哈希安装 Python 3.11 的二进制依赖。需本地登录。安装不改变授权。使用 WENSHU_PYTHON 时由环境管理者维护依赖。Excel 重算使用 IronCalc。MCP 的 Office 导出与版面预览通过同一依赖安装流程获取 office2pdf-python。主包仅携带脚本和依赖清单，升级旧环境需重新执行安装。
 
 仅当前授权账号的有效本地对话可用。每次调用从当前执行上下文取得工作区，用户参数不能指定根目录。写操作声明 local-write，沿用现有审批，输出文件必须为新路径。成功回执经 addArtifact 交付，最终回答使用既有工作区链接。撤权、重绑和关闭均使旧绑定失效。旧原生工具不再注册，工具实验室不得直接调用内置连接器。未修改技能体系。

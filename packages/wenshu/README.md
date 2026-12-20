@@ -30,7 +30,14 @@ node src/bin.js /absolute/authorized/workspace
 - PDF 用 pdf_create 排版，pdf_read 提取所选页文本、表格与文档表单，pdf_fill 填文本框，pdf_split 抽取页面，pdf_merge 合并。同名字段冲突会中止。
 - office_export 生成 PDF。Excel 在临时副本上重算并刷新图表缓存，支持单行或单列直接引用，每系列最多 100,000 格。多级分类、空系列、错误引用、转换器报告的内容缺失会中止导出。page_preview 逐页返回 PNG 引用和 MCP image。逐页查看截断、错字、遮挡，修正源文件后用新文件名重新生成。返回的 structuredContent.artifact 含相对路径和字节数。
 
-复杂排版、图表或数据建模可在宿主已有授权执行环境直接调用相同的 Python 库或 PptxGenJS。用指定的 Python 解释器运行工作区脚本，Node 脚本可通过 createRequire 指向本包的 package.json 解析 pptxgenjs。将新副本交给上述读取、重算及预览工具。脚本执行权限由宿主提供，MCP 不接收命令、脚本或解释器路径。
+## 专业脚本
+
+需要原生图表、自定义布局、模板细改或样式时使用以下流程。独立客户端和内置 MCP 均提供四个只读工具。
+
+1. 用 `wenshu_runtime({})` 获取本机 Python、Node 的 executable、包版本和 node.sdk。路径只适用于同机执行环境，不能跨主机使用。
+2. 用 `wenshu_guide` 和 `wenshu_examples` 按 format 读取一份指南和脚本，格式为 docx、xlsx、pptx 或 pdf。保持脚本与文档在授权工作区，使用新文件名。示例用独占创建防止覆盖。
+3. 仅通过已有授权的宿主执行工具运行脚本。Python 使用返回的解释器，Node 用返回的可执行文件运行 .cjs 并 require 返回的 SDK 绝对路径。不要假定全局 Node 模块可用。缺少宿主执行权限时明确告知限制。文枢不接受代码、命令或解释器参数。
+4. 公式草稿先用 xlsx_recalculate 另存。用 `wenshu_validate({input})` 检查结构和页面可渲染性、Excel 缓存与重算差异、PPT 顶层对象越界。计算错误、解析失败会返回工具错误。valid 不代表没有重叠或裁切，仍需 page_preview 逐页检查，修改源脚本后另存并复验。工具不修改原文件。
 
 ## 边界
 

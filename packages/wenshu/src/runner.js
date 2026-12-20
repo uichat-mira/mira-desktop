@@ -7,6 +7,7 @@ const bundled = typeof __WENSHU_BUNDLED__ !== 'undefined'
 export const runtimeDirectory = bundled
   ? path.join(__dirname, 'wenshu')
   : fileURLToPath(new URL('../', import.meta.url))
+export const sdk = path.join(runtimeDirectory, bundled ? 'pptx-sdk.cjs' : 'src/pptx-sdk.cjs')
 const worker = path.join(runtimeDirectory, 'python', 'worker.py')
 const deckWorker = path.join(
   runtimeDirectory,
@@ -18,6 +19,8 @@ export function checkWenshu(python, signal) {
     ![
       worker,
       deckWorker,
+      sdk,
+      path.join(runtimeDirectory, 'python/professional.py'),
       path.join(runtimeDirectory, 'python/check.py'),
       path.join(runtimeDirectory, 'requirements.txt'),
     ].every((file) => fs.existsSync(file))
