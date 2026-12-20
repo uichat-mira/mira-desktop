@@ -14,7 +14,6 @@ const platformEntry = lock.platforms[platformKey];
 const artifactsRoot = process.env.MIRA_NODE_RUNTIME_ARTIFACTS_ROOT?.trim()
   ? path.resolve(process.env.MIRA_NODE_RUNTIME_ARTIFACTS_ROOT.trim())
   : path.join(projectRoot, ".artifacts");
-const nodeStageRoot = path.join(artifactsRoot, "node-runtime");
 const cacheRoot = process.env.MIRA_NODE_RUNTIME_CACHE_ROOT?.trim()
   ? path.resolve(process.env.MIRA_NODE_RUNTIME_CACHE_ROOT.trim())
   : path.join(projectRoot, ".local-runtimes", "node-runtime", platformKey);
@@ -26,9 +25,9 @@ const ensureDir = (targetPath) => fs.mkdirSync(targetPath, { recursive: true });
 const removeDir = (targetPath) =>
   fs.rmSync(targetPath, { recursive: true, force: true });
 
-async function downloadFile(url, destinationPath) {
+async function downloadFile(url, destinationPath, offline) {
   if (offline) {
-    throw new Error(`Missing verified Node archive in offline mode: ${destinationPath}`);
+    throw new Error(`Missing verified runtime archive in offline mode: ${destinationPath}`);
   }
 
   const partialPath = `${destinationPath}.partial`;
@@ -42,35 +41,35 @@ async function downloadFile(url, destinationPath) {
   fs.renameSync(partialPath, destinationPath);
 }
 
-async function ensureArchive() {
+export async function ensureArchive(component, cacheRoot, offline) {
   ensureDir(cacheRoot);
-  const archivePath = path.join(cacheRoot, platformEntry.archiveName);
+  const archivePath = path.join(cacheRoot, component.archiveName);
 
   if (fs.existsSync(archivePath)) {
     const actual = sha256File(archivePath);
-    if (actual === platformEntry.sha256) {
-      console.log(`Using verified cached Node archive: ${archivePath}`);
+    if (actual === component.sha256) {
+      console.log(`Using verified cached archive: ${archivePath}`);
       return archivePath;
     }
     fs.rmSync(archivePath, { force: true });
     if (offline) {
-      throw new Error(`Cached Node archive checksum mismatch in offline mode: ${actual}`);
+      throw new Error(`Cached runtime archive checksum mismatch in offline mode: ${actual}`);
     }
   }
 
-  console.log(`Downloading Node ${lock.version} (${platformKey}): ${platformEntry.url}`);
-  await downloadFile(platformEntry.url, archivePath);
+  console.log(`Downloading ${component.archiveName}: ${component.url}`);
+  await downloadFile(component.url, archivePath, offline);
   const actual = sha256File(archivePath);
-  if (actual !== platformEntry.sha256) {
+  if (actual !== component.sha256) {
     fs.rmSync(archivePath, { force: true });
     throw new Error(
-      `Node archive checksum mismatch. Expected ${platformEntry.sha256}, received ${actual}.`,
+      `${component.archiveName} archive checksum mismatch. Expected ${component.sha256}, received ${actual}.`,
     );
   }
   return archivePath;
 }
 
-function extractArchive(archivePath) {
+export function extractArchive(archivePath, cacheRoot) {
   const extractedRoot = path.join(cacheRoot, "extracted");
   removeDir(extractedRoot);
   ensureDir(extractedRoot);
@@ -78,30 +77,19 @@ function extractArchive(archivePath) {
   return extractedRoot;
 }
 
-function findNodeBinary(searchRoot) {
-  for (const entry of fs.readdirSync(searchRoot, { withFileTypes: true })) {
-    const candidate = path.join(searchRoot, entry.name);
-    if (entry.isDirectory()) {
-      const nested = findNodeBinary(candidate);
-      if (nested) return nested;
-    } else if (entry.isFile() && entry.name === "node") {
-      return candidate;
-    }
-  }
-  return null;
-}
-
-async function main() {
+export async function prepareNode(root = artifactsRoot, offlineOnly = false) {
+  const nodeStageRoot = path.join(root, "node-runtime");
   if (process.platform !== "darwin" || !platformEntry) {
     throw new Error(
       `Node runtime preparation is not configured for ${platformKey}. Add an entry to scripts/node-runtime.lock.json.`,
     );
   }
 
-  const archivePath = await ensureArchive();
-  const extractedRoot = extractArchive(archivePath);
-  const nodeBinary = findNodeBinary(extractedRoot);
-  if (!nodeBinary) {
+  const archivePath = await ensureArchive(platformEntry, cacheRoot, offline || offlineOnly);
+  const extractedRoot = extractArchive(archivePath, cacheRoot);
+  const sourceRoot = path.join(extractedRoot, platformEntry.archiveName.replace(/\.tar\.gz$/, ""));
+  const nodeBinary = path.join(sourceRoot, "bin", "node");
+  if (!fs.existsSync(nodeBinary)) {
     throw new Error(`Node archive did not contain a node binary: ${extractedRoot}`);
   }
 
@@ -142,6 +130,7 @@ async function main() {
 
   console.log(`Prepared Node runtime: ${nodeStageRoot}`);
   console.log(`Node version: ${version}`);
+  return { sourceRoot, archivePath, version };
 }
 
-await main();
+if (import.meta.main) await prepareNode();

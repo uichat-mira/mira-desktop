@@ -293,4 +293,9 @@ async function main() {
   console.log(JSON.stringify(manifest.sizes, null, 2));
 }
 
-await main();
+if (process.platform === "darwin") {
+  const { prepareMacTerminal } = await import("./prepare-macos-terminal.mjs");
+  await prepareMacTerminal(lock, artifactsRoot, cacheRoot, offline);
+} else {
+  await main();
+}

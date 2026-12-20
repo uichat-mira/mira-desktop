@@ -30,10 +30,76 @@
       }
     },
     "darwin-x64": {
-      "components": null
+      "components": {
+        "git": {
+          "version": "2.56.1",
+          "archiveName": "dugite-native-v2.56.1-238326e-macOS-x64.tar.gz",
+          "url": "https://github.com/desktop/dugite-native/releases/download/v2.56.1/dugite-native-v2.56.1-238326e-macOS-x64.tar.gz",
+          "sha256": "3fdb0c2f102fe0273d64b5d5fb77315c19f2b4648a154593723cb9ed98f2bc7d",
+          "license": "GPL-2.0-only and bundled component licenses",
+          "licenseUrl": "https://github.com/git/git/blob/v2.56.1/COPYING"
+        },
+        "uv": {
+          "version": "0.11.31",
+          "archiveName": "uv-x86_64-apple-darwin.tar.gz",
+          "url": "https://github.com/astral-sh/uv/releases/download/0.11.31/uv-x86_64-apple-darwin.tar.gz",
+          "sha256": "33ee6bd62b57fcd77a499deb54e4432dc1e1a2f3d34930ba987ad8b43f9c7bc7",
+          "license": "Apache-2.0 OR MIT",
+          "licenseUrl": "https://github.com/astral-sh/uv/blob/0.11.31/LICENSE-MIT"
+        },
+        "ripgrep": {
+          "version": "15.2.0",
+          "archiveName": "ripgrep-15.2.0-x86_64-apple-darwin.tar.gz",
+          "url": "https://github.com/BurntSushi/ripgrep/releases/download/15.2.0/ripgrep-15.2.0-x86_64-apple-darwin.tar.gz",
+          "sha256": "af7825fcc69a2afc7a7aea55fc9af90e26421d8f20fe59df32e233c0b8a231c1",
+          "license": "Unlicense OR MIT",
+          "licenseUrl": "https://github.com/BurntSushi/ripgrep/blob/15.2.0/LICENSE-MIT"
+        },
+        "jq": {
+          "version": "1.8.1",
+          "archiveName": "jq-macos-amd64",
+          "url": "https://github.com/jqlang/jq/releases/download/jq-1.8.1/jq-macos-amd64",
+          "sha256": "e80dbe0d2a2597e3c11c404f03337b981d74b4a8504b70586c354b7697a7c27f",
+          "license": "MIT and bundled component licenses",
+          "licenseUrl": "https://github.com/jqlang/jq/blob/jq-1.8.1/COPYING"
+        }
+      }
     },
     "darwin-arm64": {
-      "components": null
+      "components": {
+        "git": {
+          "version": "2.56.1",
+          "archiveName": "dugite-native-v2.56.1-238326e-macOS-arm64.tar.gz",
+          "url": "https://github.com/desktop/dugite-native/releases/download/v2.56.1/dugite-native-v2.56.1-238326e-macOS-arm64.tar.gz",
+          "sha256": "a882ec6882416b57d212a22bac845ae27944f96cf73453a864f6a12c17863a79",
+          "license": "GPL-2.0-only and bundled component licenses",
+          "licenseUrl": "https://github.com/git/git/blob/v2.56.1/COPYING"
+        },
+        "uv": {
+          "version": "0.11.31",
+          "archiveName": "uv-aarch64-apple-darwin.tar.gz",
+          "url": "https://github.com/astral-sh/uv/releases/download/0.11.31/uv-aarch64-apple-darwin.tar.gz",
+          "sha256": "b2b93e82a6786f9c7cb89fd4ca0e859a147b292ae8f6f95784f9742f0efec39e",
+          "license": "Apache-2.0 OR MIT",
+          "licenseUrl": "https://github.com/astral-sh/uv/blob/0.11.31/LICENSE-MIT"
+        },
+        "ripgrep": {
+          "version": "15.2.0",
+          "archiveName": "ripgrep-15.2.0-aarch64-apple-darwin.tar.gz",
+          "url": "https://github.com/BurntSushi/ripgrep/releases/download/15.2.0/ripgrep-15.2.0-aarch64-apple-darwin.tar.gz",
+          "sha256": "3750b2e93f37e0c692657da574d7019a101c0084da05a790c83fd335bad973e4",
+          "license": "Unlicense OR MIT",
+          "licenseUrl": "https://github.com/BurntSushi/ripgrep/blob/15.2.0/LICENSE-MIT"
+        },
+        "jq": {
+          "version": "1.8.1",
+          "archiveName": "jq-macos-arm64",
+          "url": "https://github.com/jqlang/jq/releases/download/jq-1.8.1/jq-macos-arm64",
+          "sha256": "a9fe3ea2f86dfc72f6728417521ec9067b343277152b114f4e98d8cb0e263603",
+          "license": "MIT and bundled component licenses",
+          "licenseUrl": "https://github.com/jqlang/jq/blob/jq-1.8.1/COPYING"
+        }
+      }
     }
   }
 }

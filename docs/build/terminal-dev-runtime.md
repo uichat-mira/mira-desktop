@@ -24,12 +24,12 @@ Terminal Dev Runtime 只为现有 `terminal_session -> host_spawn / PTY -> Windo
 | 锁键 | manifest 平台 / 架构 | 当前准备入口 |
 | --- | --- | --- |
 | `win32-x64` | `windows` / `x64` | 完整准备现有六个入口 |
-| `darwin-x64` | `darwin` / `x64` | 独立后端 Node，套件待 DEV-02 |
-| `darwin-arm64` | `darwin` / `arm64` | 独立后端 Node，套件待 DEV-02 |
+| `darwin-x64` | `darwin` / `x64` | 共用后端 Node，九个入口 |
+| `darwin-arm64` | `darwin` / `arm64` | 共用后端 Node，九个入口 |
 
-`terminal-runtime.lock.json` 的 schemaVersion 为 2。每个目标从 `node-runtime.lock.json` 取 Node 归档，npm 和 npx 由同一归档提供。其余组件在 `targets[目标].components` 声明。值为 null 时，直接运行套件准备会报错。Mac 正常构建继续调用 `prepare-node-runtime.mjs`，该入口仅处理 Darwin 的 tar.gz。不得将后端 Node 可用当作整套工具可用。
+`terminal-runtime.lock.json` 的 schemaVersion 为 2。每个目标从 `node-runtime.lock.json` 取 Node 归档，npm 和 npx 由同一归档提供。其余组件在 `targets[目标].components` 声明。值为 null 时，直接运行套件准备会报错。三个目标统一调用 `prepare-terminal-runtime.mjs`。macOS 从同一个 Node 归档提取后端和 npm，复用原有 Node 缓存。
 
-DEV-02 应同时补齐两个 Mac 目标的归档、原生解包与暂存接线，复用后端 Node。DEV-03 在 Windows 现有资源上增补组件。新增入口时同步更新 `terminal-runtime-contract.mjs` 中的入口映射、版本与体积来源、私有 PATH 和验证用例。DEV-04 消费发行物中的 v1 清单，不需要读取构建锁。
+DEV-03 在 Windows 现有资源上增补组件。新增入口时同步更新 `terminal-runtime-contract.mjs` 中的入口映射、版本与体积来源、私有 PATH 和验证用例。DEV-04 消费发行物中的 v1 清单，不需要读取构建锁。
 
 ### 清单样例
 
@@ -59,7 +59,41 @@ DEV-02 应同时补齐两个 Mac 目标的归档、原生解包与暂存接线�
 
 运行 `node --test scripts/terminal-runtime-contract.test.mjs`。三目标夹具只构造二进制头与脚本入口，用于验证目标选择、清单生成、复制、损坏拒绝和缓存隔离。真实归档需分平台单独验证。
 
-## 固定组件
+## macOS 资源与复验
+
+两个目标分别锁定原生 Node 26.13.1、Dugite Native 2.56.1、uv 0.11.31、ripgrep 15.2.0 和 jq 1.8.1。npm/npx 11.20.0 共用 Node，uvx 共用 uv 归档。系统提供 /bin/sh 和 /bin/bash。构建机的 otool 只供依赖审计。应用不安装 Homebrew、CLT、Bash 或 Python。
+
+私有 PATH 依次为 `node-runtime`、`terminal-runtime/bin`、`terminal-runtime/git/bin` 和系统目录。Dugite 的默认 exec-path 为 //libexec/git-core。Git 启动脚本将 helper 和默认模板定位到包内，原生 Git 摘要另存为 binarySha256。保留相对链接、Git LFS 3.8.1 和 HTTPS helper，使用系统 libcurl，不分发可选的 Git Credential Manager 和 .NET。许可与源码表随包置于 `terminal-runtime/licenses`。正式分发前需提供对应 GPL 源码、补丁及构建脚本。
+
+在匹配目标的 Node 环境中分别运行 `pnpm build mac` 或 `pnpm build mac-arm64`。仅开发套件调试可运行 `pnpm prepare:terminal-runtime` 后对 .artifacts 验证。终验用 DMG 中实际取出的资源目录，签名后复验同一份清单。任何改写原生入口的签名步骤都必须在生成其摘要前完成。
+
+```bash
+node --test scripts/terminal-runtime-contract.test.mjs
+R="/path/to/UIChat Mira.app/Contents/Resources"
+node scripts/smoke-macos-terminal.mjs "$R" https://github.com/octocat/Hello-World.git
+node scripts/smoke-staged-server-runtime.mjs "$R"
+codesign --verify --deep --strict --verbose=2 "$R/../.."
+spctl --assess --type execute --verbose=2 "$R/../.."
+```
+
+HTTPS 参数可指向自有测试库并通过 GIT_SSL_CAINFO 指定 CA。离线省略 URL 时仅跳过 HTTPS。探针使用临时 HOME、中文空格路径、私有 PATH 和系统 Bash，不读取用户 shell 配置。DEV-04 负责在真实 Terminal 会话中消费清单。
+
+### DEV-02 分会场验证记录（2026-12-21）
+
+基线 bcd7a178，Electron 45.1.0，0.107.1 内部候选。两次打包均用同架构 Node 26.13.1、同版本 Electron 和相同打包选项，跳过内建测试报告。ARM64 为原生运行，Intel 为同机 Rosetta 下使用 x64 Node、原生依赖和 Electron，未验证 Intel 实机。部分上游归档由镜像补齐并按官方 SHA-256 核验。候选 DMG 沿用内部未签名流程。
+
+| 目标 | 基线 → 候选（字节） | 增量 | Node 与套件暂存（字节） | DMG SHA-256 |
+| --- | ---: | ---: | ---: | --- |
+| arm64 | 307938683 → 353638518 | 43.58 MiB | 255005074 | `e5333130d21cd4996aa29857000d81158c0ce5629245e96f032247080e61efe4` |
+| x64 | 313010485 → 361624786 | 46.36 MiB | 266751032 | `063f6538cf9d65ec4811ac5f7b868b380f8aa3f0eeb45ecf01b7e8f70f96bcca` |
+
+从只读挂载的 DMG 复制应用，分别核对两个运行时目录的 2165 项文件与链接。内容、执行位和链接目标均一致。每包仅一个 node 文件。每套 17 个 Mach-O 可执行文件均为目标架构，otool 仅见 /usr/lib 与 /System/Library。两套 terminal-runtime/manifest.json 的 SHA-256 分别为 arm64 `05accd25a3232bf91d0494dc51d6c070029f1be0ba30cd0dda2f5ea7e5ec5141` 和 x64 `ccd40a15cb1e5185a7e9d6b6fd59c73bb8bc1c9105e2dc2f2b17d5f2f3170589`。
+
+两端均通过 Bash 3.2、九入口版本、npm pkg、npx 离线本地命令、Git init/commit/worktree、模板、LFS、rg 和 jq。HTTPS ls-remote 在本地受信测试 CA、Gitee 和 kernel.org 均返回 HEAD，GitHub 直连超时。包内 Node ABI 147、SQLite、鉴权和技能目录通过，独立后端 health 分别为 3792 / 6465 ms。隔离用户目录和端口启动 Electron 到 /health 200 首轮约 7 / 40 秒，包含 Rosetta 首启开销。构建机装有 CLT，已隔离第三方 PATH，尚缺未装 CLT 的干净设备实测。pnpm check 与 11 项合同测试通过。
+
+仅给外层应用临时签名无法通过嵌套 Helper 的严格检查。在提取的应用副本上执行本地 ad hoc 深签后，两端 codesign --verify --deep --strict、九入口回归和本地 HTTPS 均通过，两个运行时目录与暂存文件再次逐项核对一致。深签副本启动到 /health 200 分别约 6 / 49 秒。没有可用 Developer ID，未公证，不能作为 Gatekeeper 认可的发行包。真实 Terminal 联验留给 DEV-04。
+
+## Windows 固定组件
 
 Node 的版本、下载 URL、许可证与 SHA-256 见 `scripts/node-runtime.lock.json`，其余归档见 `scripts/terminal-runtime.lock.json`。构建不请求 `latest`：
 
@@ -86,13 +120,13 @@ pnpm prepare:terminal-runtime
 1. 从锁文件读取固定 archive。
 2. 复用 `.local-runtimes/terminal-dev/<目标>/<组件>/<版本>/` 内的归档。自定义 `MIRA_TERMINAL_RUNTIME_CACHE_ROOT` 时仍追加目标目录。
 3. 每次核对归档 SHA-256。损坏的缓存在线时重新获取，离线时报错。始终从已验证归档重新解压，不信任旧解压目录中的标记。
-4. staging Node、npm/npx、MinGit、uv、ripgrep。
+4. 按目标暂存 Node、npm/npx 和对应的开发工具。
 5. 校验原生入口的 PE x64 或 Mach-O 架构，再执行实际 `--version` 校验。复制到发行目录前后均核对目标、私有 PATH、入口与 SHA-256。
 6. 生成 executable SHA-256、`manifest.json` 和 `THIRD_PARTY_NOTICES.md`。
 
 设置 `MIRA_TERMINAL_RUNTIME_OFFLINE=1` 后只允许使用已通过校验的缓存，不会联网。构建阶段不会下载 `latest`，应用运行时也不会下载 Git、uv 或 ripgrep。
 
-## 目录结构
+## Windows 目录结构
 
 ```text
 resources/
@@ -119,7 +153,7 @@ resources/
 
 `server/build.js` 将 `node-pty` 作为外置 native dependency 复制到 Backend bundle，只保留 Windows x64 runtime 文件并删除 PDB；构建结束立即执行一次 `require("node-pty")`。
 
-## PATH 与失败行为
+## Windows PATH 与失败行为
 
 Backend 中的 `server/src/tools/terminal/dev-runtime.ts` 统一构造：
 

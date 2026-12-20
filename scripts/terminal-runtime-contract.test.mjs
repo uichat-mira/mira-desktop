@@ -3,7 +3,7 @@ import fs from "node:fs";
 import path from "node:path";
 import test from "node:test";
 import { fileURLToPath } from "node:url";
-import { buildManifest, cacheDirectory, selectTarget } from "./terminal-runtime-contract.mjs";
+import { buildManifest, macGitBinary, macGitLauncher, cacheDirectory, selectTarget } from "./terminal-runtime-contract.mjs";
 import { stageTerminalDevRuntime } from "./terminal-runtime-staging.js";
 import nodeLock from "./node-runtime.lock.json" with { type: "json" };
 
@@ -15,7 +15,7 @@ function fixture(t, target) {
   const root = fs.mkdtempSync(path.join(base, "fixture-"));
   t.after(() => fs.rmSync(root, { recursive: true, force: true }));
   const components = {};
-  for (const name of ["git", "uv", "ripgrep"]) {
+  for (const name of ["git", "uv", "ripgrep", "jq"]) {
     const archiveName = name + "-" + target + ".zip";
     components[name] = {
       version: "1", archiveName, url: "https://example.invalid/" + archiveName,
@@ -38,7 +38,13 @@ function fixture(t, target) {
     fs.mkdirSync(path.dirname(file), { recursive: true });
     fs.writeFileSync(file, ["npm", "npx"].includes(name) ? name : header);
   }
-  const versions = { node: nodeLock.version, npm: "11", git: "1", uv: "1", ripgrep: "1" };
+  if (plan.platform === "darwin") {
+    const binary = path.join(root, macGitBinary);
+    fs.mkdirSync(path.dirname(binary), { recursive: true });
+    fs.writeFileSync(binary, header);
+    fs.writeFileSync(path.join(root, plan.paths.git), macGitLauncher);
+  }
+  const versions = { node: nodeLock.version, npm: "11", git: "1", uv: "1", ripgrep: "1", uvx: "1", jq: "1" };
   const bytes = Object.fromEntries(Object.keys(plan.paths).map(name => [name, 128]));
   const build = () => buildManifest(plan, root, versions, bytes, bytes, {});
   const manifest = build();
@@ -50,7 +56,7 @@ function fixture(t, target) {
 }
 
 for (const target of targets) {
-  test(target + " stages the six v1 entries and preserves Node provenance", t => {
+  test(target + " stages the v1 entries and preserves Node provenance", t => {
     const { stage, manifest, destinationRoot } = fixture(t, target);
     assert.deepEqual(stage(), manifest);
     assert.equal(manifest.platform, target.startsWith("win") ? "windows" : "darwin");
@@ -58,7 +64,13 @@ for (const target of targets) {
     assert.equal(manifest.components.node.archiveSha256, nodeLock.platforms[target].sha256);
     assert.equal(manifest.components.npx.distributedWith, "node");
     assert.equal(manifest.pathOrder.at(-1), "system");
-    assert.deepEqual(Object.keys(manifest.components), ["node", "npm", "npx", "git", "uv", "ripgrep"]);
+    const expected = ["node", "npm", "npx", "git", "uv", "ripgrep"];
+    if (target.startsWith("darwin")) {
+      expected.push("uvx", "jq");
+      assert.equal(manifest.components.uvx.archiveSha256, manifest.components.uv.archiveSha256);
+      assert.equal(manifest.components.uvx.downloadSizeBytes, 0);
+    }
+    assert.deepEqual(Object.keys(manifest.components), expected);
     for (const entry of Object.values(manifest.components)) {
       assert.ok(fs.existsSync(path.join(destinationRoot, entry.runtimePath)));
       assert.ok(manifest.pathOrder.includes(path.posix.dirname(entry.runtimePath)));
@@ -81,7 +93,10 @@ for (const target of targets) {
 test("target selection separates caches and refuses incomplete targets", () => {
   assert.equal(new Set(targets.map(target => cacheDirectory(base, { target }))).size, 3);
   assert.equal(selectTarget("win32-x64").components.node.version, nodeLock.version);
-  for (const target of targets.slice(1)) assert.throws(() => selectTarget(target), /not configured/);
+  for (const target of targets.slice(1)) {
+    assert.equal(selectTarget(target).components.node.sha256, nodeLock.platforms[target].sha256);
+    assert.throws(() => selectTarget(target, { targets: { [target]: { components: null } } }), /not configured/);
+  }
   assert.throws(() => selectTarget("linux-x64"), /Unsupported/);
   assert.throws(() => selectTarget("darwin-x64", { targets: { "darwin-x64": { components: {} } } }), /Invalid component/);
 });
@@ -113,4 +128,12 @@ test("a missing manifest component is not repaired from PATH", t => {
   delete manifest.components.npm;
   save();
   assert.throws(stage, /component: npm/);
+});
+
+test("macOS validates both Git launcher and native helper", t => {
+  const { root, plan, stage } = fixture(t, "darwin-arm64");
+  fs.appendFileSync(path.join(root, macGitBinary), "changed");
+  assert.throws(stage, /Git binary checksum mismatch/);
+  fs.appendFileSync(path.join(root, plan.paths.git), "changed");
+  assert.throws(stage, /Invalid Git launcher/);
 });

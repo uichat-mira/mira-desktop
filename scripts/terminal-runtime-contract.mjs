@@ -8,6 +8,20 @@ export const hostTarget = process.platform + "-" + process.arch;
 export const sha256File = file =>
   crypto.createHash("sha256").update(fs.readFileSync(file)).digest("hex");
 
+export const macGitBinary = "terminal-runtime/git/libexec/git-core/git";
+export const macGitLauncher = `#!/bin/sh
+set -e
+root=$(cd -P "$(dirname "$0")/.." && pwd)
+export GIT_EXEC_PATH="$root/libexec/git-core"
+export GIT_TEMPLATE_DIR="\${GIT_TEMPLATE_DIR:-$root/share/git-core/templates}"
+exec "$GIT_EXEC_PATH/git" "$@"
+`;
+
+export function archiveOwner(name) {
+  if (name === "npm" || name === "npx") return "node";
+  return name === "uvx" ? "uv" : name;
+}
+
 export function selectTarget(target = hostTarget, lock = terminalLock) {
   const entry = lock.targets[target];
   if (!Object.hasOwn(lock.targets, target) || !nodeLock.platforms[target]) {
@@ -29,7 +43,11 @@ export function selectTarget(target = hostTarget, lock = terminalLock) {
     uv: win ? "terminal-runtime/bin/uv.exe" : "terminal-runtime/bin/uv",
     ripgrep: win ? "terminal-runtime/bin/rg.exe" : "terminal-runtime/bin/rg",
   };
-  for (const name of ["node", "git", "uv", "ripgrep"]) {
+  if (!win) {
+    paths.uvx = "terminal-runtime/bin/uvx";
+    paths.jq = "terminal-runtime/bin/jq";
+  }
+  for (const name of new Set(Object.keys(paths).map(archiveOwner))) {
     const c = components[name];
     if (!c?.version || !c.license || !c.licenseUrl || !c.archiveName ||
         !c.url?.endsWith("/" + c.archiveName) || !/^[a-f0-9]{64}$/.test(c.sha256)) {
@@ -57,7 +75,12 @@ export function verifyEntries(plan, root) {
       throw new Error("Missing runtime entry: " + file);
     }
     if (name === "npm" || name === "npx") continue;
-    verifyNativeEntry(plan, file);
+    if (name === "git" && plan.platform === "darwin") {
+      if (fs.readFileSync(file, "utf8") !== macGitLauncher) throw new Error("Invalid Git launcher");
+      verifyNativeEntry(plan, path.join(root, macGitBinary));
+    } else {
+      verifyNativeEntry(plan, file);
+    }
   }
 }
 
@@ -84,7 +107,8 @@ export function buildManifest(plan, root, versions, downloads, staged, sizes) {
   const components = {};
   for (const [name, runtimePath] of Object.entries(plan.paths)) {
     const npm = name === "npm" || name === "npx";
-    const source = plan.components[npm ? "node" : name];
+    const owner = archiveOwner(name);
+    const source = plan.components[owner];
     const version = npm ? versions.npm : versions[name];
     if (!version || (!npm && version !== source.version)) {
       throw new Error("Runtime version mismatch for " + name + ": " + version);
@@ -92,13 +116,16 @@ export function buildManifest(plan, root, versions, downloads, staged, sizes) {
     components[name] = {
       component: name, version, runtimePath, architecture: plan.architecture,
       sourceUrl: source.url, archiveSha256: source.sha256,
+      ...(name === "git" && plan.platform === "darwin" && {
+        binarySha256: sha256File(path.join(root, macGitBinary)),
+      }),
       runtimeSha256: sha256File(path.join(root, runtimePath)),
       license: npm ? "Artistic-2.0 and bundled dependency licenses" : source.license,
       licenseUrl: npm ? "https://github.com/npm/cli/blob/v" + version + "/LICENSE" : source.licenseUrl,
-      downloadSizeBytes: npm ? 0 : downloads[name],
+      downloadSizeBytes: name === owner ? downloads[name] : 0,
       stagedSizeBytes: staged[name],
-      ...(npm && { distributedWith: "node" }),
-      ...(name === "git" && plan.platform === "windows" && { distribution: "MinGit" }),
+      ...(name !== owner && { distributedWith: owner }),
+      ...(name === "git" && { distribution: plan.platform === "windows" ? "MinGit" : "Dugite Native" }),
     };
   }
   return { version: 1, platform: plan.platform, architecture: plan.architecture,
