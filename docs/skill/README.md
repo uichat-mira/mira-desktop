@@ -1,7 +1,7 @@
 ---
 status: current
 owner: skill-runtime
-last_verified: 2026-12-20
+last_verified: 2026-12-21
 layer: wiki
 module: SKILL
 feature: SkillSystem
@@ -99,7 +99,17 @@ Mira 主模型 `deepseek-v4.1-flash-1214` 使用合成输入。按 Durable 工�
 | 点名第三方 agents-md | 检查目录和已有文件，write，读取 AGENTS.md 核对 | 只保留不得编辑生成目录、发布须经维护者批准两条规则。 |
 | 停用后询问表格居中 | 目录中已移除，零工具调用，无新文件 | 只回答居中操作。停用后的强制点名拒绝另由合同测试覆盖。 |
 
-Windows 未实机验证。历史报告跨版本访问和退役入口清退需在 SK07 后复验。
+Windows 未实机验证。历史报告跨版本访问和退役入口的复验见下节。
+
+## 历史报告与退役边界（SK07）
+
+移除生育评估、评分、报告生成、状态机和专用 Vivliostyle 运行时。不迁移或清理用户目录。保留退役标识的拒绝规则，旧安装副本不能导入、启用、读取或点名。旧运行记录包含业务指令时仍在模型调用前拒绝执行。
+
+[历史报告路由](../../server/src/routes/thread/skill-reports.routes.ts)继续使用原会话、原用户和原文件路径。已有清单必须匹配当前用户和会话。无清单时沿用旧会话状态或已保存的助手消息标记确认归属，并补齐清单。读取历史 HTML 和下载已有 PDF 不需要生成引擎。公众号排版共用的历史预览入口保留。
+
+2026-12-21 在 macOS 上，以 7ae32b2a 建立合成 SQLite 会话及三组报告。清退前、后用同一组数据分别验证 HTML、PDF、跨用户及同用户跨会话访问。合法请求返回 200，越权请求返回 404。首次访问补齐清单后，升级前后 9 个文件的校验值相同。另用[路由测试](../../server/src/routes/thread/skill-reports.routes.test.ts)复测无清单的首次访问。
+
+独立的 Electron 隔离窗口加载构建产物，从历史列表打开合成会话，核对内嵌 HTML 后点击 PDF，下载的 14,960 字节与预置文件逐字节相同。扫描暂存服务端与 Electron 目录，无旧业务资源及专用 PDF 运行时。未测试 Windows 和安装器覆盖升级。
 
 ## 验证
 
@@ -107,4 +117,4 @@ Windows 未实机验证。历史报告跨版本访问和退役入口清退需在
 - [委派与恢复](../../server/src/agent/durable-runtime/delegation.test.ts) 覆盖主子会话作用域、审批和已读资源变更。
 - 正式包还应检查实际资源是否存在。仅验证目录条目无法证明脚本已随包交付。
 
-旧的[匹配与披露设计](skill-context-design.md)和[子智能体执行设计](pi-skill-agent-execution.md)只用于追溯历史。文枢通过内置 MCP 提供文档能力。生育评估及报告生成仍暂停注册。
+旧的[匹配与披露设计](skill-context-design.md)和[子智能体执行设计](pi-skill-agent-execution.md)只用于追溯历史。文枢通过内置 MCP 提供文档能力。生育评估及报告生成已退役，历史报告仍可读取。

@@ -2,7 +2,7 @@ import type { AgentEffort, ModelEffort } from "@ui-chat-mira/core/agent-effort";
 import type { Models } from "pi-ai-durable";
 import { DEFAULT_COMPACTION_POLICY, createRegistry, section, type ModelRef } from "@earendil-works/pi-durable";
 import { discoverNativeSkills, verifySkillReads } from "./skill";
-import { readSkillDirectiveFromRequestContext } from "@/skills/flow/context";
+import { hasRetiredSkillDirective } from "./retired-skill-directive";
 import { frozenNativeExecution } from "../execution-settings";
 import { nativeRunAccounting } from "./accounting";
 import { openPublicEvents, type DurablePublicSink } from "./public-events";
@@ -160,7 +160,7 @@ export async function openPreparedDurableMain(
       if (options.child && !binding.childModel) {
         throw new Error("Child candidate requires a configured Main model.");
       }
-      if (readSkillDirectiveFromRequestContext(state.requestContextMessages)) throw Error("Stateful Skill Flow is not migrated.");
+      if (hasRetiredSkillDirective(state.requestContextMessages)) throw Error("This skill flow has been retired.");
       const latest = state.messages.filter(m => m.requestContextScope !== "agent-execution").at(-1);
       const catalog = options.skills ? await discoverNativeSkills(latest?.role === "user" ? messageText(latest) : "", state.toolExposure.eligibleTools ?? []) : undefined;
       const canRead = state.toolExposure.eligibleTools?.includes("read");

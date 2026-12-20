@@ -202,6 +202,7 @@ try {
   const login = await request("/login", "POST", {username: "isolated-smoke", password});
   assert.equal(login.status, 200, "Staged backend login failed");
   assert.ok(login.body.data?.token, "Staged login did not issue a token");
+  assert.ok(!fs.existsSync(path.join(serverRoot, "vivliostyle-runtime")), "Retired report runtime was staged");
   for (const name of ["tools/wenshu", "skills/docx", "skills/xlsx", "skills/pptx", "skills/pdf"]) {
     assert.ok(!fs.existsSync(path.join(serverRoot, name)), "Obsolete document resources: " + name);
   }
@@ -236,6 +237,8 @@ try {
   assert.equal(anonymous.status, 401, "Skill catalog must remain authenticated");
   const catalog = await request("/skills/catalog", "GET", undefined, login.body.data.token);
   assert.equal(catalog.status, 200, "Staged Skill catalog failed");
+  assert.ok(!catalog.body.data.skills.some(skill => ["fertility-assessment", "fertility-report"].includes(skill.id)),
+    "Staged catalog exposed a retired report skill");
   const skill = catalog.body.data?.skills?.find(skill => skill.id === "packaged-runtime-smoke");
   assert.ok(skill, "Staged Skill catalog did not discover the standard manifest");
   assert.equal(skill.description, "Verify standard package loading.");

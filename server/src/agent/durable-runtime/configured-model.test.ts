@@ -154,6 +154,15 @@ test("actual Pi AI streaming survives total duration beyond idle limit, then bou
   }finally{endpoint.closeAllConnections();await new Promise<void>(r=>endpoint.close(()=>r()));}
 },15000);
 
+test("retired skill directives cannot reach model selection when replaying an old turn", async () => {
+  const content = "MIRA_SKILL_DIRECTIVE_V1:" + JSON.stringify({ skillId: "fertility-assessment", phase: "ready" });
+  await expect(preflightConfiguredDurableChat({
+    userId: 1,
+    messages: [{ role: "user", content: "Continue" }],
+    requestContextMessages: [{ role: "system", content, parts: [], requestContextScope: "agent-execution" }],
+  })).rejects.toThrow("This skill flow has been retired.");
+});
+
 test("Main is explicitly required; Child uses Main and unknown capabilities are not invented",async()=>{
   const c=fixtureLanguageModelProvider(1,"https://fixture.invalid/v1",["utility-only","unknown-main"]);
   agentLanguageModelBindings.set(1,"utility",{binding:{providerId:c.id,modelId:"utility-only"}});

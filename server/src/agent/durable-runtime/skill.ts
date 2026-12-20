@@ -4,7 +4,6 @@ import path from "node:path";
 import { installedSkillEntries, resolveSkillRootCandidates } from "@/skills/context/scanner";
 import { isUnavailableSkillId } from "@/skills/availability";
 import { getBuiltInSkillPackage } from "@/skills/registry";
-import { getSkillConversationFlowRuntime, getSkillDirectiveHandoffRuntime } from "@/skills/flow/registry";
 import { hashSkillBody, readPackageText, type PackageBinding, readScopedSkillBytes, readScopedSkill, type SkillReadReceipt } from "@/skills/native-read";
 import { createInvocationInputHash } from "../approval-fingerprint";
 
@@ -37,8 +36,7 @@ export async function discoverNativeSkills(query: string, eligibleToolIds: reado
     const domainReady = !builtin?.runtimeCapabilities.length ||
       (!entry.userInstalled &&
         builtin.runtimeCapabilities.every(id => eligibleToolIds.includes(id)));
-    if (isUnavailableSkillId(name) || claimed.has(name) || !domainReady ||
-        getSkillConversationFlowRuntime(name) || getSkillDirectiveHandoffRuntime(name)) continue;
+    if (isUnavailableSkillId(name) || claimed.has(name) || !domainReady) continue;
     let body: string;
     try {
       body = await readPackageText(file);

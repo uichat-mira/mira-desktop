@@ -13,7 +13,6 @@ Doc Type: current-contract
 Canonical: true
 Related:
   - office-suite-microapp-design.md
-  - ../skill/skill-runtime-design.md
   - ../skill/README.md
 
 ## Purpose
@@ -437,6 +436,5 @@ office-runtime.v1
 
 - `office-suite-microapp-design.md`
 - `README.md`
-- `../skill/skill-runtime-design.md`
 - `../skill/README.md`
 - `../knowledge-system/DOCUMENTATION_STANDARDS.md`

@@ -463,12 +463,6 @@ jobs:
           path: 'D:\mira-release\workspace\.local-runtimes\piper'
           key: windows-release-factory-piper-${{ hashFiles('scripts/prepare-piper-runtime.mjs') }}
 
-      - name: Cache Vivliostyle Runtime
-        uses: actions/cache@v4
-        with:
-          path: 'D:\mira-release\workspace\.local-runtimes\vivliostyle'
-          key: windows-release-factory-vivliostyle-${{ hashFiles('scripts/prepare-vivliostyle-runtime.mjs') }}
-
       - name: Install build dependencies
         shell: pwsh
         run: |

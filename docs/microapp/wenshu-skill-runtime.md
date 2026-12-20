@@ -15,7 +15,6 @@ Canonical: true
 Related:
   - ../skill/README.md
   - ../skill/skill-context-design.md
-  - ../skill/skill-runtime-design.md
   - ../skill/skill-package-runtime-contract.md
   - ./office-runtime-task-contract.md
   - ./wenshu-pptx-swarm.md

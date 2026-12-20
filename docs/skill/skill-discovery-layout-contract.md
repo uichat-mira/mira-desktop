@@ -14,7 +14,7 @@ Related:
   - ./skill-context-design.md
   - ./skill-package-runtime-contract.md
 
-> AGT-091.2-A：备孕全景评估暂停发现和执行，MiraDocs 专属包已退役。旧 Planner 的执行兼容仅保留至 AGT-088；新运行时以 Pi 原生目录为准。
+> AGT-091.2-A：备孕评估、报告生成和 MiraDocs 专属包已退役。旧安装副本不得进入 Pi 原生目录。
 
 ## Purpose
 
