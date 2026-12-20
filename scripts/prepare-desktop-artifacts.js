@@ -238,7 +238,7 @@ copyPath(
   "staged browser extension",
 );
 stageTerminalDevRuntime({ artifactsRoot, destinationRoot: electronArtifactsRoot });
-if (process.platform === "darwin") runNodeScript("smoke-macos-terminal.mjs");
+runNodeScript(isWindowsHost ? "smoke-windows-terminal.mjs" : "smoke-macos-terminal.mjs");
 if (isWindowsHost) {
   copyPath(
     path.join(artifactsRoot, piperRelativePath),

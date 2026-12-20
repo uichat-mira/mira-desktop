@@ -23,17 +23,17 @@ Terminal Dev Runtime 只为现有 `terminal_session -> host_spawn / PTY -> Windo
 
 | 锁键 | manifest 平台 / 架构 | 当前准备入口 |
 | --- | --- | --- |
-| `win32-x64` | `windows` / `x64` | 完整准备现有六个入口 |
+| `win32-x64` | `windows` / `x64` | 九个入口，默认 PowerShell，显式 Bash |
 | `darwin-x64` | `darwin` / `x64` | 共用后端 Node，九个入口 |
 | `darwin-arm64` | `darwin` / `arm64` | 共用后端 Node，九个入口 |
 
 `terminal-runtime.lock.json` 的 schemaVersion 为 2。每个目标从 `node-runtime.lock.json` 取 Node 归档，npm 和 npx 由同一归档提供。其余组件在 `targets[目标].components` 声明。值为 null 时，直接运行套件准备会报错。三个目标统一调用 `prepare-terminal-runtime.mjs`。macOS 从同一个 Node 归档提取后端和 npm，复用原有 Node 缓存。
 
-DEV-03 在 Windows 现有资源上增补组件。新增入口时同步更新 `terminal-runtime-contract.mjs` 中的入口映射、版本与体积来源、私有 PATH 和验证用例。DEV-04 消费发行物中的 v1 清单，不需要读取构建锁。
+新增入口时同步更新 `terminal-runtime-contract.mjs` 中的入口映射、版本与体积来源、私有 PATH 和验证用例。DEV-04 消费发行物中的 v1 清单，不需要读取构建锁。
 
 ### 清单样例
 
-下列是 Windows 真实暂存的字段节选。完整文件另含其余五个组件、授权和体积数据。
+下列是 Windows 真实暂存的字段节选。完整文件另含其余八个组件、授权和体积数据。
 
 ```json
 {
@@ -102,12 +102,43 @@ Node 的版本、下载 URL、许可证与 SHA-256 见 `scripts/node-runtime.loc
 | Node | 26.13.1 | 官方 Windows x64 archive | MIT |
 | npm / npx | 11.20.0 | Node archive 内置 | Artistic-2.0（npm 自身） |
 | Git | 2.55.0.windows.3 | MinGit 64-bit | GPL-2.0-only 与随包组件许可证 |
-| uv | 0.11.31 | 官方 Windows x64 archive | Apache-2.0 OR MIT |
+| uv / uvx | 0.11.31 | 官方 Windows x64 archive | Apache-2.0 OR MIT |
 | ripgrep | 15.2.0 | 官方 MSVC Windows x64 archive | Unlicense OR MIT |
+| jq | 1.8.1 | jq-win64.exe | MIT 及随包声明 |
+| Bash | 5.3.15 | PortableGit 2.55.0.3 x64 | GPL-3.0-or-later 及组件许可 |
 
-选择标准 MinGit，不使用 Portable Git。当前 MinGit 保留 `git-remote-http(s)`、OpenSSL/curl DLL、CA bundle、OpenSSH、Git Credential Manager、worktree 与 Git 子命令依赖，不提供完整 Git Bash 桌面环境、GUI 或文档集合。
+Windows 以 MinGit 为主体，从同版 PortableGit 仅提取下列增量。MinGit 保留 `git-remote-http(s)`、OpenSSL/curl DLL、CA bundle、OpenSSH、Git Credential Manager、worktree 与 Git 子命令依赖，不提供完整 Git Bash 桌面环境、GUI 或文档集合。
 
 Python 不随安装包预装。`uv` 在用户需要时下载并管理 Python；这不改变未来 `python_session` 或 managed Python sandbox 合同。
+
+### Windows 精简清单
+
+`scripts/terminal-runtime-contract.mjs` 的 portableGitFiles 和 minGitFiles 定义精简增量与复用依赖。构建先校验归档 SHA-256，再用 electron-builder 的 7za 按清单解包，不执行自解压程序。既有文件禁止覆盖。清单的 components.bash.files 记录 28 个文件的相对路径与 SHA-256，准备和暂存检查 x64 PE，复制前后校验内容。
+
+- 新增 bash、chmod、cygpath、gzip、kill、patch、ps、sleep、tar、tee、unzip、which 和 msys-bz2-1.dll。新增程序与 DLL 共 3797227 字节。
+- 复用 sh、grep、sed、awk、find、xargs 和 msys-2.0、msys-intl-8、msys-iconv-2、msys-pcre-1、msys-gmp-10、msys-mpfr-6、msys-readline8、msys-gcc_s-seh-1、msys-ncursesw6 DLL。保留 sh.exe，显式 Bash 必须使用 git/usr/bin/bash.exe。PowerShell 的 ps、kill、sleep、tee 别名不变。在 Bash 内需要外部同名程序时使用 .exe 后缀。
+- 来源为 Git for Windows v2.55.0.windows.3。增量对应 bash 5.3.015-1、coreutils 8.32-5、msys2-runtime 3.6.9-2、gzip 1.14-2、patch 2.7.6-3、tar 1.35-3、which 2.25-1、unzip 6.0-3、bzip2 1.0.8-4。随包保留 MinGit 许可和 THIRD_PARTY_NOTICES.md，licenses/ 包含 GPLv3、unzip、bzip2 和 jq 文本。正式再分发前需配套对应源码、补丁和构建脚本，来源索引不能替代源码。
+
+### DEV-03 隔离验证（2026-12-21）
+
+Windows x64 同机对照基线 b49a0d66。两组均用 Electron 45.1.0、electron-builder 24.13.3、同一 electron-builder.yml 和相同壳文件（package.json、main.cjs、runtime.config.cjs），仅替换两棵 runtime 目录。部分下载通过镜像取得，摘要按官方发布值校验。这里测量真实 NSIS 压缩与展开差值，未引入桌面渲染资源、后端、Piper 或浏览器扩展，不能据此推断完整应用大小或启动结果。
+
+| 资源 | NSIS 字节 | 展开字节 | Setup SHA-256 |
+| --- | ---: | ---: | --- |
+| 基线 | 193382540 | 661213143 | 4b13b7d6ccd11910a69d5de36d46ad2b8965da8d273672e0582f475c752f9ef9 |
+| DEV-03 | 195377644 | 666431311 | 08864364bfb2ec234b29f7348f9f549456c47ff3dfa1860f3b0a4c43526f7123 |
+| 增量 | 1995104 | 5218168 | 包含 jq、uvx、声明与清单 |
+
+从 Setup 提取的 terminal-runtime/manifest.json SHA-256 为 `436a28f6f77ea779a7691251e7df2c1b6c4453a5853d46dc60440e84226fceb9`。九个应用入口全部解析到包内。Bash 输出 `BASH_VERSION=5.3.15(1)-release posix=off` 和 `/usr/bin/bash`。隔离 PATH 后 npm、npx 离线样例、Git 提交、worktree、中文空格路径、管道、cygpath、tar/gzip、unzip 和 jq 均通过。逐个移走 bash.exe、tar.exe、msys-2.0.dll、msys-bz2-1.dll 时校验拒绝，恢复后通过。实测设备已装 Git，未验证全新 Windows 镜像。完整应用和真实 Terminal 会话留给 DEV-04 与 #606。
+
+```powershell
+node --test scripts/terminal-runtime-contract.test.mjs
+pnpm prepare:terminal-runtime
+node scripts/smoke-windows-terminal.mjs .artifacts
+# 对从对应 NSIS 解开的 resources 再运行一次
+node scripts/smoke-windows-terminal.mjs "<解包目录>\resources"
+pnpm check
+```
 
 ## 准备、缓存与校验
 
@@ -141,10 +172,14 @@ resources/
     THIRD_PARTY_NOTICES.md
     bin/
       uv.exe
+      uvx.exe
+      jq.exe
       rg.exe
+    licenses/
     git/
       cmd/git.exe
       mingw64/
+      usr/bin/bash.exe
       usr/bin/ssh.exe
       LICENSE.txt
 ```

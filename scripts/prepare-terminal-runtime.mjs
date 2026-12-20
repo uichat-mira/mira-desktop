@@ -1,4 +1,5 @@
-import { buildManifest, cacheDirectory, selectTarget, sha256File, verifyEntries } from "./terminal-runtime-contract.mjs";
+import { createRequire } from "node:module";
+import { buildManifest, portableGitFiles, cacheDirectory, selectTarget, sha256File, verifyEntries } from "./terminal-runtime-contract.mjs";
 import { execFileSync } from "node:child_process";
 import fs from "node:fs";
 import path from "node:path";
@@ -169,6 +170,34 @@ function stageGit(extractedRoot) {
   fs.cpSync(runtimeRoot, path.join(terminalStageRoot, "git"), { recursive: true });
 }
 
+function stageWindowsTools(prepared) {
+  // Use electron-builder's bundled extractor. Never run the PortableGit installer.
+  const resolve = createRequire(import.meta.url);
+  const { path7za } = createRequire(resolve.resolve("electron-builder"))("7zip-bin");
+  const git = path.join(terminalStageRoot, "git");
+  const licenses = path.join(terminalStageRoot, "licenses");
+  ensureDir(licenses);
+  const texts = {
+    "usr/share/licenses/unzip/LICENSE": "unzip.txt",
+    "mingw64/share/licenses/bzip2/LICENSE": "bzip2.txt",
+    "mingw64/share/licenses/libiconv/COPYING": "GPL-3.0.txt",
+  };
+  const temp = path.join(prepared.bash.componentCacheRoot, "selected");
+  removeDir(temp);
+  const files = portableGitFiles.map(name => "usr/bin/" + name);
+  execFileSync(path7za, ["x", "-y", "-o" + temp, prepared.bash.archivePath,
+    ...[...files, ...Object.keys(texts)].map(file => path.normalize(file))],
+    { windowsHide: true });
+  for (const file of files) {
+    fs.copyFileSync(path.join(temp, file), path.join(git, file), fs.constants.COPYFILE_EXCL);
+  }
+  for (const [file, dest] of Object.entries(texts)) {
+    fs.copyFileSync(path.join(temp, file), path.join(licenses, dest));
+  }
+  fs.copyFileSync(path.join(__dirname, "macos-runtime-licenses/jq.txt"), path.join(licenses, "jq.txt"));
+  fs.copyFileSync(prepared.jq.archivePath, path.join(terminalStageRoot, "bin/jq.exe"));
+}
+
 function stageStandaloneExecutable(extractedRoot, filename) {
   const sourcePath = findFile(extractedRoot, filename);
   if (!sourcePath) {
@@ -208,6 +237,11 @@ function writeNotices(npmVersion) {
     ),
     `| npm / npx | ${npmVersion} | Artistic-2.0 and bundled dependency licenses | distributed in ${components.node.url} | \`${components.node.sha256}\` |`,
     "",
+    "PortableGit additions under git/usr/bin: " + portableGitFiles.join(", "),
+    "Bash, coreutils, gzip, patch, tar and which use the GNU GPL. See licenses/ for GPLv3, bzip2, unzip and jq.",
+    "MSYS2 runtime tools and libraries use their respective licenses. See git/LICENSE.txt and git/usr/share/licenses.",
+    "Source recipes: https://github.com/git-for-windows/MSYS2-packages and https://github.com/msys2/MSYS2-packages",
+    "Before redistribution supply matching sources, patches and build scripts for copyleft components.",
     "Node's archive supplies npm and npx; their license file is retained at `node-runtime/node_modules/npm/LICENSE`. MinGit retains its bundled component license files under the Git runtime directory.",
     "",
   ].join("\n");
@@ -221,10 +255,8 @@ async function main() {
     const cached = await ensureArchive(name, component);
     prepared[name] = {
       ...cached,
-      extractedRoot: extractArchive(
-        cached.archivePath,
-        cached.componentCacheRoot,
-      ),
+      extractedRoot: name === "bash" || name === "jq" ? null :
+        extractArchive(cached.archivePath, cached.componentCacheRoot),
     };
   }
 
@@ -232,6 +264,8 @@ async function main() {
   ensureDir(path.join(terminalStageRoot, "bin"));
   stageNode(prepared.node.extractedRoot);
   stageGit(prepared.git.extractedRoot);
+  stageWindowsTools(prepared);
+  stageStandaloneExecutable(prepared.uv.extractedRoot, "uvx.exe");
   stageStandaloneExecutable(prepared.uv.extractedRoot, "uv.exe");
   stageStandaloneExecutable(prepared.ripgrep.extractedRoot, "rg.exe");
 
@@ -251,6 +285,10 @@ async function main() {
   const ripgrepVersion = commandVersion(path.join(terminalStageRoot, "bin", "rg.exe"), [
     "--version",
   ]).split(/\s+/)[1];
+  const uvxVersion = commandVersion(path.join(terminalStageRoot, "bin/uvx.exe"), ["--version"]).split(/\s+/)[1];
+  const jqVersion = commandVersion(path.join(terminalStageRoot, "bin/jq.exe"), ["--version"]).replace(/^jq-/, "");
+  const bashVersion = commandVersion(path.join(artifactsRoot, lock.paths.bash), ["--noprofile", "--norc", "-c",
+    'printf "%s" "$BASH_VERSION"']).split("(")[0];
   writeNotices(npmVersion);
 
   const archiveSize = (name) => fs.statSync(prepared[name].archivePath).size;
@@ -258,7 +296,10 @@ async function main() {
     fs.statSync(path.join(nodeStageRoot, "LICENSE")).size;
   const npmSize = directorySize(path.join(nodeStageRoot, "node_modules", "npm")) +
     fs.statSync(path.join(nodeStageRoot, "npm.cmd")).size;
-  const gitSize = directorySize(path.join(terminalStageRoot, "git"));
+  const fileSize = name => fs.statSync(path.join(artifactsRoot, lock.paths[name])).size;
+  const bashSize = portableGitFiles.reduce((bytes, file) =>
+    bytes + fs.statSync(path.join(terminalStageRoot, "git/usr/bin", file)).size, 0);
+  const gitSize = directorySize(path.join(terminalStageRoot, "git")) - bashSize;
   const uvSize = fs.statSync(path.join(terminalStageRoot, "bin", "uv.exe")).size;
   const rgSize = fs.statSync(path.join(terminalStageRoot, "bin", "rg.exe")).size;
 
@@ -269,12 +310,14 @@ async function main() {
   const terminalBytes = directorySize(terminalStageRoot);
   const manifest = buildManifest(
     lock, artifactsRoot,
-    { node: nodeVersion, npm: npmVersion, git: gitVersion, uv: uvVersion, ripgrep: ripgrepVersion },
+    { node: nodeVersion, npm: npmVersion, git: gitVersion, uv: uvVersion, ripgrep: ripgrepVersion,
+      bash: bashVersion, jq: jqVersion, uvx: uvxVersion },
     downloads,
     {
       node: nodeCoreSize, npm: npmSize,
       npx: fs.statSync(path.join(nodeStageRoot, "npx.cmd")).size,
       git: gitSize, uv: uvSize, ripgrep: rgSize,
+      bash: bashSize, jq: fileSize("jq"), uvx: fileSize("uvx"),
     },
     {
       nodeRuntimeStagedBytes: nodeBytes,

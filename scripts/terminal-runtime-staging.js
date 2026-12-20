@@ -1,6 +1,6 @@
 import fs from "node:fs";
 import path from "node:path";
-import { archiveOwner, macGitBinary, selectTarget, sha256File, verifyEntries } from "./terminal-runtime-contract.mjs";
+import { archiveOwner, macGitBinary, selectTarget, sha256File, verifyEntries, windowsToolHashes } from "./terminal-runtime-contract.mjs";
 
 export function verifyManifest(root, plan) {
   const file = path.join(root, "terminal-runtime", "manifest.json");
@@ -20,6 +20,11 @@ export function verifyManifest(root, plan) {
         (npm ? entry.version !== manifest.components.npm.version : entry.version !== source.version) ||
         entry.sourceUrl !== source.url || entry.archiveSha256 !== source.sha256) {
       throw new Error("Invalid runtime manifest component: " + name);
+    }
+    if (name === "bash") {
+      for (const [resource, hash] of Object.entries(windowsToolHashes(plan, root))) {
+        if (entry.files?.[resource] !== hash) throw new Error("Windows tool checksum mismatch: " + resource);
+      }
     }
     if (name === "git" && plan.platform === "darwin" &&
         entry.binarySha256 !== sha256File(path.join(root, macGitBinary))) {

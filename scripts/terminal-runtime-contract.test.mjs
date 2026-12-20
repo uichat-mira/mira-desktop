@@ -3,7 +3,7 @@ import fs from "node:fs";
 import path from "node:path";
 import test from "node:test";
 import { fileURLToPath } from "node:url";
-import { buildManifest, macGitBinary, macGitLauncher, cacheDirectory, selectTarget } from "./terminal-runtime-contract.mjs";
+import { buildManifest, macGitBinary, macGitLauncher, minGitFiles, portableGitFiles, cacheDirectory, selectTarget } from "./terminal-runtime-contract.mjs";
 import { stageTerminalDevRuntime } from "./terminal-runtime-staging.js";
 import nodeLock from "./node-runtime.lock.json" with { type: "json" };
 
@@ -22,6 +22,7 @@ function fixture(t, target) {
       sha256: "a".repeat(64), license: "fixture", licenseUrl: "https://example.invalid/license",
     };
   }
+  if (target === "win32-x64") components.bash = { ...components.git, gitVersion: "1" };
   const plan = selectTarget(target, { targets: { [target]: { components } } });
   const header = Buffer.alloc(128);
   if (target === "win32-x64") {
@@ -44,7 +45,12 @@ function fixture(t, target) {
     fs.writeFileSync(binary, header);
     fs.writeFileSync(path.join(root, plan.paths.git), macGitLauncher);
   }
-  const versions = { node: nodeLock.version, npm: "11", git: "1", uv: "1", ripgrep: "1", uvx: "1", jq: "1" };
+  if (plan.platform === "windows") {
+    for (const file of [...portableGitFiles, ...minGitFiles]) {
+      fs.writeFileSync(path.join(root, "terminal-runtime/git/usr/bin", file), header);
+    }
+  }
+  const versions = { bash: "1", node: nodeLock.version, npm: "11", git: "1", uv: "1", ripgrep: "1", uvx: "1", jq: "1" };
   const bytes = Object.fromEntries(Object.keys(plan.paths).map(name => [name, 128]));
   const build = () => buildManifest(plan, root, versions, bytes, bytes, {});
   const manifest = build();
@@ -65,11 +71,10 @@ for (const target of targets) {
     assert.equal(manifest.components.npx.distributedWith, "node");
     assert.equal(manifest.pathOrder.at(-1), "system");
     const expected = ["node", "npm", "npx", "git", "uv", "ripgrep"];
-    if (target.startsWith("darwin")) {
-      expected.push("uvx", "jq");
-      assert.equal(manifest.components.uvx.archiveSha256, manifest.components.uv.archiveSha256);
-      assert.equal(manifest.components.uvx.downloadSizeBytes, 0);
-    }
+    expected.push("uvx", "jq");
+    if (target === "win32-x64") expected.push("bash");
+    assert.equal(manifest.components.uvx.archiveSha256, manifest.components.uv.archiveSha256);
+    assert.equal(manifest.components.uvx.downloadSizeBytes, 0);
     assert.deepEqual(Object.keys(manifest.components), expected);
     for (const entry of Object.values(manifest.components)) {
       assert.ok(fs.existsSync(path.join(destinationRoot, entry.runtimePath)));
@@ -136,4 +141,16 @@ test("macOS validates both Git launcher and native helper", t => {
   assert.throws(stage, /Git binary checksum mismatch/);
   fs.appendFileSync(path.join(root, plan.paths.git), "changed");
   assert.throws(stage, /Invalid Git launcher/);
+});
+
+test("Windows rejects missing DLLs and damaged shell utilities before staging", t => {
+  const { root, stage, plan } = fixture(t, "win32-x64");
+  const bin = path.dirname(path.join(root, plan.paths.bash));
+  stage();
+  fs.appendFileSync(path.join(bin, "tar.exe"), "damage");
+  assert.throws(stage, /Windows tool checksum mismatch.*tar.exe/);
+  fs.unlinkSync(path.join(bin, "msys-bz2-1.dll"));
+  assert.throws(stage, /msys-bz2-1.dll/);
+  const components = { ...plan.components, bash: { ...plan.components.bash, gitVersion: "other" } };
+  assert.throws(() => selectTarget(plan.target, { targets: { [plan.target]: { components } } }), /same release/);
 });

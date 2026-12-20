@@ -17,6 +17,28 @@ export GIT_TEMPLATE_DIR="\${GIT_TEMPLATE_DIR:-$root/share/git-core/templates}"
 exec "$GIT_EXEC_PATH/git" "$@"
 `;
 
+export const portableGitFiles = [
+  "bash.exe", "chmod.exe", "cygpath.exe", "gzip.exe", "kill.exe", "patch.exe",
+  "ps.exe", "sleep.exe", "tar.exe", "tee.exe", "unzip.exe", "which.exe", "msys-bz2-1.dll",
+];
+export const minGitFiles = [
+  "sh.exe", "grep.exe", "sed.exe", "awk.exe", "find.exe", "xargs.exe",
+  "msys-2.0.dll", "msys-intl-8.dll", "msys-iconv-2.dll", "msys-pcre-1.dll",
+  "msys-gmp-10.dll", "msys-mpfr-6.dll", "msys-readline8.dll", "msys-gcc_s-seh-1.dll",
+  "msys-ncursesw6.dll",
+];
+
+export function windowsToolHashes(plan, root) {
+  const hashes = {};
+  for (const name of [...portableGitFiles, ...minGitFiles]) {
+    const relative = "terminal-runtime/git/usr/bin/" + name;
+    const file = path.join(root, relative);
+    verifyNativeEntry(plan, file);
+    hashes[relative] = sha256File(file);
+  }
+  return hashes;
+}
+
 export function archiveOwner(name) {
   if (name === "npm" || name === "npx") return "node";
   return name === "uvx" ? "uv" : name;
@@ -43,16 +65,18 @@ export function selectTarget(target = hostTarget, lock = terminalLock) {
     uv: win ? "terminal-runtime/bin/uv.exe" : "terminal-runtime/bin/uv",
     ripgrep: win ? "terminal-runtime/bin/rg.exe" : "terminal-runtime/bin/rg",
   };
-  if (!win) {
-    paths.uvx = "terminal-runtime/bin/uvx";
-    paths.jq = "terminal-runtime/bin/jq";
-  }
+  paths.uvx = win ? "terminal-runtime/bin/uvx.exe" : "terminal-runtime/bin/uvx";
+  paths.jq = win ? "terminal-runtime/bin/jq.exe" : "terminal-runtime/bin/jq";
+  if (win) paths.bash = "terminal-runtime/git/usr/bin/bash.exe";
   for (const name of new Set(Object.keys(paths).map(archiveOwner))) {
     const c = components[name];
     if (!c?.version || !c.license || !c.licenseUrl || !c.archiveName ||
         !c.url?.endsWith("/" + c.archiveName) || !/^[a-f0-9]{64}$/.test(c.sha256)) {
       throw new Error("Invalid component lock: " + target + "/" + name);
     }
+  }
+  if (win && components.bash.gitVersion !== components.git.version) {
+    throw new Error("PortableGit and MinGit must use the same release");
   }
   const gitDirs = win
     ? ["terminal-runtime/git/cmd", "terminal-runtime/git/mingw64/bin", "terminal-runtime/git/usr/bin"]
@@ -119,6 +143,7 @@ export function buildManifest(plan, root, versions, downloads, staged, sizes) {
       ...(name === "git" && plan.platform === "darwin" && {
         binarySha256: sha256File(path.join(root, macGitBinary)),
       }),
+      ...(name === "bash" && { files: windowsToolHashes(plan, root) }),
       runtimeSha256: sha256File(path.join(root, runtimePath)),
       license: npm ? "Artistic-2.0 and bundled dependency licenses" : source.license,
       licenseUrl: npm ? "https://github.com/npm/cli/blob/v" + version + "/LICENSE" : source.licenseUrl,

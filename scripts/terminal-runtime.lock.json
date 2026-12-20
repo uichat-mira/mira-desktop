@@ -26,6 +26,23 @@
           "sha256": "71b2fef860abe467217a538ff31de02f5258807c0129f771846f87bd029aafc5",
           "license": "Unlicense OR MIT",
           "licenseUrl": "https://github.com/BurntSushi/ripgrep/tree/15.2.0#license"
+        },
+        "bash": {
+          "version": "5.3.15",
+          "gitVersion": "2.55.0.windows.3",
+          "archiveName": "PortableGit-2.55.0.3-64-bit.7z.exe",
+          "url": "https://github.com/git-for-windows/git/releases/download/v2.55.0.windows.3/PortableGit-2.55.0.3-64-bit.7z.exe",
+          "sha256": "ab00566336b5472120f9a52d34f2e79c5406535792acb0548001ffd0bd090e5d",
+          "license": "GPL-3.0-or-later and bundled component licenses",
+          "licenseUrl": "https://www.gnu.org/licenses/gpl-3.0.html"
+        },
+        "jq": {
+          "version": "1.8.1",
+          "archiveName": "jq-win64.exe",
+          "url": "https://github.com/jqlang/jq/releases/download/jq-1.8.1/jq-win64.exe",
+          "sha256": "23cb60a1354eed6bcc8d9b9735e8c7b388cd1fdcb75726b93bc299ef22dd9334",
+          "license": "MIT and bundled component licenses",
+          "licenseUrl": "https://github.com/jqlang/jq/blob/jq-1.8.1/COPYING"
         }
       }
     },
