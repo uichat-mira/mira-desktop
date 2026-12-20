@@ -10,7 +10,6 @@ import {
   MIRA_LAB_SKILL_SOURCE,
 } from "../registry.js";
 import type {
-  SkillExecutionManifest,
   SkillManifest,
   SkillPackageOrigin,
 } from "./types.js";
@@ -44,7 +43,7 @@ const stripQuotes = (value: string) => {
   return trimmed;
 };
 
-const readFrontmatterWindow = async (filePath: string) => {
+export const readFrontmatterWindow = async (filePath: string) => {
   const handle = await fs.open(filePath, "r");
   try {
     const buffer = Buffer.alloc(MAX_MANIFEST_BYTES);
@@ -147,68 +146,6 @@ const resolveOrigin = (input: {
   return input.builtIn ? "built-in" : "external";
 };
 
-const resolveExecution = (input: {
-  frontmatter: Record<string, string>;
-  fallbackRuntimeCapabilities: string[];
-  skillId: string;
-  origin: SkillPackageOrigin;
-}): SkillExecutionManifest => {
-  const declaredTools = parseList(
-    input.frontmatter["execution.allowedTools"] ||
-      input.frontmatter.allowedTools ||
-      input.frontmatter.allowedToolIds ||
-      input.frontmatter.tools,
-  );
-  const declaredRuntimes = parseList(
-    input.frontmatter["execution.runtimeBindings"] ||
-      input.frontmatter.runtimeBindings ||
-      input.frontmatter.runtimeCapabilities ||
-      input.frontmatter.privateRuntimes,
-  );
-  const declaredAgent = String(
-    input.frontmatter["execution.agent"] || input.frontmatter.agent || "",
-  ).trim();
-  const declaredWorkspaceBound =
-    input.frontmatter["execution.workspaceBound"] || input.frontmatter.workspaceBound;
-
-  // Imported user Skills are instructions, not capability grants. They always
-  // receive a subAgent, but no Tool/Runtime is made visible merely because the
-  // Markdown asked for it. A later governed binding flow may satisfy those
-  // requirements explicitly.
-  // Legacy Planner compatibility only; remove with AGT-088. The native
-  // Durable catalog never interprets this allowlist as a grant.
-  const legacyTools = input.origin === "built-in"
-    ? input.skillId === "github-collaboration"
-      ? ["github_repository", "github_issue", "github_pull_request", "github_actions"]
-      : input.skillId === "wechat-article-layout" ? ["read", "terminal"] : undefined
-    : undefined;
-  const allowedTools = input.origin === "user" ? [] : legacyTools ?? declaredTools;
-  const runtimeBindings =
-    input.origin === "user"
-      ? []
-      : unique([
-          ...declaredRuntimes,
-          ...(declaredRuntimes.length === 0 ? input.fallbackRuntimeCapabilities : []),
-        ]);
-  const workspaceBound =
-    input.origin === "user"
-      ? false
-      : legacyTools ? input.skillId === "wechat-article-layout"
-      : declaredWorkspaceBound
-        ? parseBoolean(declaredWorkspaceBound, runtimeBindings.length > 0)
-        : runtimeBindings.length > 0
-          ? true
-          : undefined;
-
-  return {
-    context: "fork",
-    agent: input.origin === "user" ? "subAgent" : declaredAgent || "subAgent",
-    allowedTools,
-    runtimeBindings,
-    ...(workspaceBound !== undefined ? { workspaceBound } : {}),
-  };
-};
-
 const readCandidateManifest = async (candidate: SkillCandidate): Promise<SkillManifest | null> => {
   let manifestWindow: string;
   try {
@@ -277,7 +214,6 @@ const readCandidateManifest = async (candidate: SkillCandidate): Promise<SkillMa
     entry: candidate.skillFile,
     origin,
     invocation,
-    ...(invocation === "explicit" ? { disableModelInvocation: true } : {}),
     featured: parseBoolean(frontmatter.featured, false),
     runtimeRequirements: requirements
       ? parseList(requirements)
@@ -285,12 +221,6 @@ const readCandidateManifest = async (candidate: SkillCandidate): Promise<SkillMa
     ...(rawSource ? { source: normalizeSkillSource(rawSource) } : {}),
     ...(rawCategory ? { category: normalizeCategoryLabel(rawCategory) } : {}),
     ...(frontmatter.license ? { license: String(frontmatter.license).trim() } : {}),
-    execution: resolveExecution({
-      frontmatter,
-      fallbackRuntimeCapabilities: fallback?.runtimeCapabilities ?? [],
-      skillId: id,
-      origin,
-    }),
   };
 };
 
@@ -376,6 +306,11 @@ export class SkillScanner {
   }
 }
 
+const copyManifest = (manifest: SkillManifest) => ({
+  ...manifest,
+  runtimeRequirements: manifest.runtimeRequirements?.slice(),
+});
+
 export class SkillRegistry {
   private manifests = new Map<string, SkillManifest>();
   private loaded = false;
@@ -394,52 +329,14 @@ export class SkillRegistry {
     return this.listAvailable();
   }
 
-  register(manifest: SkillManifest) {
-    if (isUnavailableSkillId(manifest.id)) return;
-    this.manifests.set(manifest.id, {
-      ...manifest,
-      execution: manifest.execution
-        ? {
-            ...manifest.execution,
-            allowedTools: [...manifest.execution.allowedTools],
-            runtimeBindings: [...manifest.execution.runtimeBindings],
-          }
-        : undefined,
-    });
-  }
-
   get(id: string, version?: string) {
-    const manifest = this.manifests.get(id) ?? null;
+    const manifest = this.manifests.get(id);
     if (!manifest || (version && manifest.version !== version)) return null;
-    return {
-      ...manifest,
-      runtimeRequirements: manifest.runtimeRequirements
-        ? [...manifest.runtimeRequirements]
-        : undefined,
-      execution: manifest.execution
-        ? {
-            ...manifest.execution,
-            allowedTools: [...manifest.execution.allowedTools],
-            runtimeBindings: [...manifest.execution.runtimeBindings],
-          }
-        : undefined,
-    };
+    return copyManifest(manifest);
   }
 
   listAvailable() {
-    return [...this.manifests.values()].map((manifest) => ({
-      ...manifest,
-      runtimeRequirements: manifest.runtimeRequirements
-        ? [...manifest.runtimeRequirements]
-        : undefined,
-      execution: manifest.execution
-        ? {
-            ...manifest.execution,
-            allowedTools: [...manifest.execution.allowedTools],
-            runtimeBindings: [...manifest.execution.runtimeBindings],
-          }
-        : undefined,
-    }));
+    return [...this.manifests.values()].map(copyManifest);
   }
 
   invalidate() {

@@ -90,3 +90,16 @@ it("does not use legacy metadata to relocate a package beyond its category", asy
   expect(result.skipped).toHaveLength(1);
   expect(await fs.readdir(root)).toEqual(["legacy"]);
 });
+
+it("keeps the standard name as the identity even with an upstream metadata id", async () => {
+  const root = await fs.mkdtemp(path.join(getTestArtifactDir("skills"), "identity-"));
+  tempDirs.push(root);
+  process.env.MIRA_USER_SKILLS_ROOT = root;
+  const dir = path.join(root, "review-demo");
+  await fs.mkdir(dir);
+  const raw = "---\nname: review-demo\ndescription: Review\nmetadata:\n  id: upstream-id\n---\nBody";
+  await fs.writeFile(path.join(dir, "SKILL.md"), raw);
+  const result = await migrateLegacyUserSkillPackages();
+  expect(result.migrated.map(item => item.id)).toEqual(["review-demo"]);
+  expect(await fs.readFile(path.join(result.migrated[0].to, "SKILL.md"), "utf8")).toBe(raw);
+});

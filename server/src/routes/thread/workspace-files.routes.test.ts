@@ -185,6 +185,11 @@ test("local draft review binds both versions, preserves prior attachments and ne
     fs.writeFileSync(path.join(dir,"private.txt"),"Do not import.");
     const url=f.url+"/skill-draft?"+new URLSearchParams({relativePath,scopeKey,messageId:f.id,href:f.href});
     const post=(confirm?:string)=>app.inject({method:"POST",url,headers:{authorization:"Bearer "+f.token},payload:{confirm}});
+    const entry = path.join(dir, "SKILL.md");
+    const original = fs.readFileSync(entry, "utf8");
+    fs.writeFileSync(entry, original.replace("name:", "runtimeBindings: unsupported\nname:"));
+    expect((await post()).statusCode).toBe(400);
+    fs.writeFileSync(entry, original);
     const first=await post();
     expect(first.statusCode,first.body).toBe(200);
     expect(first.json().data.changes).toHaveLength(3);

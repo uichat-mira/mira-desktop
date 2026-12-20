@@ -18,7 +18,7 @@ const loadManifest = async () => {
 };
 
 describe("WeChat article layout Skill", () => {
-  it("discovers as a built-in fork Skill using the governed terminal", async () => {
+  it("declares the interpreter required by the bundled script", async () => {
     const manifest = await loadManifest();
 
     expect(manifest).toMatchObject({
@@ -27,13 +27,8 @@ describe("WeChat article layout Skill", () => {
       version: "0.1.0",
       source: "Mira Lab",
       origin: "built-in",
-      execution: {
-        context: "fork",
-        agent: "subAgent",
-        allowedTools: ["read", "terminal"],
-        runtimeBindings: [],
-        workspaceBound: true,
-      },
+      invocation: "automatic",
+      runtimeRequirements: ["Python 3"],
     });
   });
 

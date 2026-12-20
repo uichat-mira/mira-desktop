@@ -1,5 +1,5 @@
 import fs from "node:fs/promises";
-import os from "node:os";
+import { getTestArtifactDir } from "@/test-support/artifacts";
 import path from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 import { SkillScanner } from "./context/scanner.js";
@@ -23,13 +23,13 @@ afterEach(async () => {
 });
 
 const createUserRoot = async () => {
-  const root = await fs.mkdtemp(path.join(os.tmpdir(), "mira-subagent-skill-"));
+  const root = await fs.mkdtemp(path.join(getTestArtifactDir("skills"), "mira-subagent-skill-"));
   tempDirs.push(root);
   process.env.MIRA_USER_SKILLS_ROOT = root;
   return root;
 };
 
-describe("uploaded Skill -> subAgent contract", () => {
+describe("user Skill discovery contract", () => {
   it("keeps the author content without injecting a private Agent manual", async () => {
     await createUserRoot();
 
@@ -72,15 +72,8 @@ Use the requested capabilities.`,
     const manifest = manifests.find((candidate) => candidate.id === imported.id);
     expect(manifest).toBeDefined();
     expect(manifest?.origin).toBe("user");
-    expect(manifest?.execution).toEqual({
-      context: "fork",
-      agent: "subAgent",
-      allowedTools: [],
-      runtimeBindings: [],
-      workspaceBound: false,
-    });
-
-
+    expect(manifest?.invocation).toBe("automatic");
+    expect(imported.content).not.toMatch(/allowedTools|runtimeBindings|workspaceBound/);
   });
 
   it("keeps a manually placed user package unprivileged even when it reuses a built-in id", async () => {
@@ -108,13 +101,7 @@ This user package must never inherit the built-in Office runtime.`,
     expect(manifest).toMatchObject({
       id: "docx",
       origin: "user",
-      execution: {
-        context: "fork",
-        agent: "subAgent",
-        allowedTools: [],
-        runtimeBindings: [],
-        workspaceBound: false,
-      },
+      invocation: "unavailable",
     });
     expect(manifest?.runtimeRequirements).toBeUndefined();
   });
@@ -150,7 +137,7 @@ A reusable workflow.`,
       (skill) => skill.id === imported.id,
     );
     expect(restored?.version).toBe("1.2.3");
-    expect(restored?.execution?.agent).toBe("subAgent");
+    expect(restored?.invocation).toBe("automatic");
   });
 
   it("rejects non-semantic versions before creating a package", async () => {

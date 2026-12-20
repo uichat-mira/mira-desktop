@@ -1,9 +1,9 @@
 import type { Dirent } from "node:fs";
 import fs from "node:fs/promises";
 import path from "node:path";
-import { getDefaultSkillRegistry, resolveUserSkillsRoot } from "./context/scanner.js";
+import { getDefaultSkillRegistry } from "./context/scanner.js";
 import { getBuiltInSkillPackage } from "./registry.js";
-import type { SkillManifest } from "./context/types.js";
+import type { SkillManifest, SkillPackageOrigin } from "./context/types.js";
 
 const TEXT_FILE_EXTENSIONS = new Set([
   ".md",
@@ -28,7 +28,7 @@ const TEXT_FILE_EXTENSIONS = new Set([
 const MAX_CATALOG_FILES = 200;
 const MAX_FILE_CONTENT_BYTES = 512 * 1024;
 
-export type SkillPackageOrigin = "built-in" | "user" | "external";
+export type { SkillPackageOrigin } from "./context/types.js";
 export type SkillFileKind =
   | "entry"
   | "reference"
@@ -48,7 +48,7 @@ export type SkillCatalogSummary = {
   description: string;
   origin: SkillPackageOrigin;
   featured: boolean;
-  invocation: NonNullable<SkillManifest["invocation"]>;
+  invocation: SkillManifest["invocation"];
   license?: string;
   runtimeRequirements: string[];
 };
@@ -104,12 +104,6 @@ const isPathWithin = (root: string, target: string) => {
   return relative === "" || (!relative.startsWith("..") && !path.isAbsolute(relative));
 };
 
-const resolveOrigin = (manifest: SkillManifest): SkillPackageOrigin => {
-  if (manifest.origin) return manifest.origin;
-  if (getBuiltInSkillPackage(manifest.id)) return "built-in";
-  return isPathWithin(resolveUserSkillsRoot(), manifest.entry) ? "user" : "external";
-};
-
 const toSummary = (manifest: SkillManifest): SkillCatalogSummary => {
   const builtIn = getBuiltInSkillPackage(manifest.id);
   const runtimeRequirements = manifest.runtimeRequirements ?? [];
@@ -120,10 +114,10 @@ const toSummary = (manifest: SkillManifest): SkillCatalogSummary => {
     source: manifest.source || (manifest.origin === "user" ? "用户导入" : builtIn?.source || "Mira"),
     category: manifest.category || builtIn?.category || "其他",
     description: manifest.description,
-    origin: resolveOrigin(manifest),
-    featured: builtIn?.featured ?? manifest.featured ?? false,
-    invocation: manifest.invocation ?? "unavailable",
-    ...(manifest.license || builtIn?.license ? { license: manifest.license || builtIn?.license } : {}),
+    origin: manifest.origin,
+    featured: manifest.featured ?? false,
+    invocation: manifest.invocation,
+    ...(manifest.license ? { license: manifest.license } : {}),
     runtimeRequirements,
   };
 };
@@ -223,7 +217,7 @@ export const getSkillCatalogDetail = async (id: string): Promise<SkillCatalogDet
   const summary = toSummary(manifest);
   const root = path.dirname(manifest.entry);
   const discoveredFiles = await listRelativeFiles(root);
-  const declaredFiles = getBuiltInSkillPackage(id)?.packageFiles ?? [];
+  const declaredFiles = summary.origin === "built-in" ? getBuiltInSkillPackage(id)?.packageFiles ?? [] : [];
   const filePaths = [...new Set(["SKILL.md", ...declaredFiles, ...discoveredFiles])];
   const files = await Promise.all(filePaths.map((relativePath) => inspectFile(root, relativePath)));
   return { ...summary, files };

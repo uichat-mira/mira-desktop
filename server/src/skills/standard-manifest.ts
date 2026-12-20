@@ -76,10 +76,13 @@ export const isStandardManifest = (frontmatter: SkillFrontmatter) =>
   );
 
 // Preserve the existing management/legacy projection, not a second parser.
-// Flat list values are retained for the old Planner's list consumer.
+// Keep list values for package metadata and dependency display.
 export function projectSkillMetadata(frontmatter: SkillFrontmatter): Record<string, string> {
   const metadata = isRecord(frontmatter.metadata) ? frontmatter.metadata : {};
   const values = {...metadata, ...frontmatter};
+  // Only top-level identity fields can name a package, including during migration.
+  if (!Object.hasOwn(frontmatter, "id")) delete values.id;
+  if (!Object.hasOwn(frontmatter, "name")) delete values.name;
   return Object.fromEntries(Object.entries(values).flatMap(([key, value]) => {
     if (typeof value === "string" || typeof value === "boolean" || typeof value === "number") return [[key, String(value)]];
     if (Array.isArray(value) && value.every(item => typeof item === "string")) return [[key, JSON.stringify(value)]];

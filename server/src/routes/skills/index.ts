@@ -199,21 +199,6 @@ const skillsRoutes: FastifyPluginAsync = async (app) => {
       return success({ id: request.params.id }, "Skill deleted");
     }),
   );
-
-  app.post<{ Params: { id: string } }>(
-    "/skills/:id/runtime/install",
-    routeHandler<{ Params: { id: string } }>(
-      "Failed to install Skill runtime",
-      async (request) => {
-        const detail = await getSkillCatalogDetail(request.params.id);
-        if (!detail) throw notFound(`Skill not found: ${request.params.id}`);
-        if (!detail.runtimeRequirements.length) {
-          return success(withRuntimeStatus(detail), "Skill does not require a runtime pack");
-        }
-        throw badRequest(`Unsupported Skill runtime requirement: ${detail.runtimeRequirements.join(", ")}`);
-      },
-    ),
-  );
 };
 
 export default skillsRoutes;

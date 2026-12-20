@@ -20,7 +20,6 @@ const parseMarkdown = (raw: string) => {
   const standard = isStandardManifest(frontmatter);
   if (standard) validateSkillSummary(frontmatter);
   const metadata = projectSkillMetadata(frontmatter);
-  if (standard) delete metadata.id; // Nested metadata cannot choose package identity.
   return {metadata, body, standard, frontmatter};
 };
 
@@ -332,9 +331,10 @@ export const updateUserSkill = async (
   const id = String(parsed.metadata.id || parsed.metadata.name || path.basename(path.dirname(resolvedEntry))).trim();
   if (isUnavailableSkillId(id)) throw new Error("Skill identity is unavailable");
   checkSkillId(id);
-  const currentName = String(parsed.metadata.displayName || parsed.metadata.title || deriveTitle(parsed.body, "SKILL.md")).trim();
+  const currentName = String(parsed.metadata.displayName || parsed.metadata.title || (native ? id : deriveTitle(parsed.body, "SKILL.md"))).trim();
   const name = input.name?.trim() || currentName;
-  const version = input.version?.trim() ? normalizeVersion(input.version.trim()) : native ? String(parsed.metadata.version || "1.0.0") : normalizeVersion(String(parsed.metadata.version || "1.0.0"));
+  const versionText = input.version?.trim() || parsed.metadata.version || "1.0.0";
+  const version = native ? versionText : normalizeVersion(versionText);
   const source = input.source?.trim() || String(parsed.metadata.source || "用户导入").trim();
   const category = normalizeCategory(
     input.category?.trim() || String(parsed.metadata.category || DEFAULT_CATEGORY),
@@ -359,15 +359,23 @@ export const updateUserSkill = async (
         "featured",
       ].includes(key),
   );
-  if (native) validateSkillSummary({...native, name: id, description}, id);
+  // Keep one editable value per field. Top-level fields otherwise shadow metadata on reload.
+  const fields = { displayName: name, version, source, category, visibility, featured: String(featured) };
+  if (native) {
+    for (const key of Object.keys(fields)) delete native[key];
+  }
   const content = native
     ? ["---", ...Object.entries({
         ...native, name: id, description,
         metadata: { ...(native.metadata as Record<string, unknown> | undefined),
-          displayName: name, version, source, category, visibility, featured: String(featured) },
+          ...fields },
       }).map(([key, value]) => `${key}: ${JSON.stringify(value)}`), "---", "", parsed.body, ""].join("\n")
     : buildSkillMarkdown({ id, name, version, source, category, description, visibility, featured,
         body: parsed.body, preservedMetadata });
+  if (native) {
+    if (Buffer.byteLength(content) > MAX_IMPORTED_SKILL_BYTES) throw new Error("技能正文超过 512 KiB");
+    validateSkillSummary(parseFrontmatter(content).frontmatter, id);
+  }
   const root = resolveUserSkillsRoot();
   const currentSkillDir = path.dirname(resolvedEntry);
   const targetSkillDir = path.join(root, category, id);

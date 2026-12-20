@@ -1,5 +1,5 @@
 import fs from "node:fs/promises";
-import os from "node:os";
+import { getTestArtifactDir } from "@/test-support/artifacts";
 import path from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 import { SkillScanner } from "./scanner.js";
@@ -20,7 +20,7 @@ afterEach(async () => {
 
 describe("SkillScanner public discovery boundary", () => {
   it("treats category/skill as one public user Skill and never scans inside that package", async () => {
-    const root = await fs.mkdtemp(path.join(os.tmpdir(), "mira-user-skill-scan-"));
+    const root = await fs.mkdtemp(path.join(getTestArtifactDir("skills"), "mira-user-skill-scan-"));
     tempDirs.push(root);
     process.env.MIRA_USER_SKILLS_ROOT = root;
 
@@ -47,7 +47,7 @@ describe("SkillScanner public discovery boundary", () => {
   });
 
   it("keeps legacy user-installed flat packages discoverable for local migration compatibility", async () => {
-    const root = await fs.mkdtemp(path.join(os.tmpdir(), "mira-user-skill-legacy-"));
+    const root = await fs.mkdtemp(path.join(getTestArtifactDir("skills"), "mira-user-skill-legacy-"));
     tempDirs.push(root);
     process.env.MIRA_USER_SKILLS_ROOT = root;
 
@@ -61,7 +61,7 @@ describe("SkillScanner public discovery boundary", () => {
   });
 
   it("requires non-built-in source Skills to use category/skill layout", async () => {
-    const root = await fs.mkdtemp(path.join(os.tmpdir(), "mira-system-skill-scan-"));
+    const root = await fs.mkdtemp(path.join(getTestArtifactDir("skills"), "mira-system-skill-scan-"));
     tempDirs.push(root);
 
     await writeSkill(
@@ -97,7 +97,7 @@ describe("SkillScanner public discovery boundary", () => {
   });
 
   it("lets visibility: internal block canonical public-looking metadata", async () => {
-    const root = await fs.mkdtemp(path.join(os.tmpdir(), "mira-system-skill-internal-"));
+    const root = await fs.mkdtemp(path.join(getTestArtifactDir("skills"), "mira-system-skill-internal-"));
     tempDirs.push(root);
 
     await writeSkill(
@@ -109,7 +109,7 @@ describe("SkillScanner public discovery boundary", () => {
   });
 
   it("keeps registered built-ins discoverable during flat-layout compatibility", async () => {
-    const root = await fs.mkdtemp(path.join(os.tmpdir(), "mira-system-skill-built-in-"));
+    const root = await fs.mkdtemp(path.join(getTestArtifactDir("skills"), "mira-system-skill-built-in-"));
     tempDirs.push(root);
 
     await writeSkill(path.join(root, "github-collaboration"), "name: github-collaboration\ndescription: GitHub");

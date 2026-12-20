@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { render, screen, waitFor } from "@testing-library/react";
+import { render, screen } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import type { SkillCatalogItem, SkillDetail, SkillFileDescriptor } from "@/shared/api/skills";
@@ -12,7 +12,6 @@ const api = vi.hoisted(() => ({
   getSkillFileContent: vi.fn(),
   importSkillPackage: vi.fn(),
   setSkillEnabled: vi.fn(),
-  installSkillRuntime: vi.fn(),
   updateSkill: vi.fn(),
 }));
 
@@ -60,41 +59,23 @@ describe("SkillsSettings detail actions", () => {
     vi.clearAllMocks();
   });
 
-  it("does not show use or uninstall actions for an available skill", async () => {
-    const skill = createSkill("available");
+  it("shows declared dependencies without promising installation or verification", async () => {
+    const skill = createSkill("unknown");
     api.getSkillCatalog.mockResolvedValue({ skills: [skill] });
-    api.getSkillDetail.mockResolvedValue(createDetail("available"));
+    api.getSkillDetail.mockResolvedValue(createDetail("unknown"));
 
     await openDetail();
     expect(screen.getByRole("button", { name: /Spreadsheet Skill/ }).parentElement?.parentElement).toHaveClass("w-full", "grid-cols-1", "md:grid-cols-2", "xl:grid-cols-3");
 
     expect(screen.queryByRole("button", { name: "去使用" })).not.toBeInTheDocument();
+    expect(screen.getByText("未验证")).toBeVisible();
+    expect(screen.getByText(/example-runtime@1/)).toBeVisible();
     expect(screen.queryByRole("button", { name: "安装" })).not.toBeInTheDocument();
     expect(screen.queryByRole("button", { name: "卸载" })).not.toBeInTheDocument();
   });
 
-  it("installs a missing runtime and hides the action after success", async () => {
-    const missingSkill = createSkill("not-installed");
-    const installedDetail = createDetail("available");
-    api.getSkillCatalog
-      .mockResolvedValueOnce({ skills: [missingSkill] })
-      .mockResolvedValueOnce({ skills: [createSkill("available")] });
-    api.getSkillDetail.mockResolvedValue(createDetail("not-installed"));
-    api.installSkillRuntime.mockResolvedValue(installedDetail);
-
-    const user = await openDetail();
-    await user.click(screen.getByRole("button", { name: "安装" }));
-
-    await waitFor(() => expect(api.installSkillRuntime).toHaveBeenCalledWith("xlsx"));
-    await waitFor(() => {
-      expect(screen.queryByRole("button", { name: "安装" })).not.toBeInTheDocument();
-    });
-    expect(screen.queryByRole("button", { name: "去使用" })).not.toBeInTheDocument();
-    expect(screen.queryByRole("button", { name: "卸载" })).not.toBeInTheDocument();
-  });
-
   it("localizes known Skill metadata and preserves unknown fields", async () => {
-    const skill = createSkill("available");
+    const skill = createSkill("unknown");
     const entry: SkillFileDescriptor = {
       path: "SKILL.md",
       name: "SKILL.md",
@@ -107,7 +88,7 @@ describe("SkillsSettings detail actions", () => {
       declaredOnly: false,
     };
     api.getSkillCatalog.mockResolvedValue({ skills: [skill] });
-    api.getSkillDetail.mockResolvedValue(createDetail("available", [entry]));
+    api.getSkillDetail.mockResolvedValue(createDetail("unknown", [entry]));
     api.getSkillFileContent.mockResolvedValue({
       path: "SKILL.md",
       mimeType: "text/markdown",

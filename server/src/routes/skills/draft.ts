@@ -5,7 +5,7 @@ import { getSkillCatalogDetail } from "@/skills/catalog.js";
 import { getDefaultSkillRegistry, resolveUserSkillsRoot } from "@/skills/context/scanner.js";
 import { isUnavailableSkillId } from "@/skills/availability.js";
 import { PackageInput, readPackageFiles } from "@/skills/skill-package.js";
-import { isStandardManifest, parseFrontmatter, validateSkillSummary } from "@/skills/standard-manifest.js";
+import { isStandardManifest, parseFrontmatter, skillInvocation, validateSkillSummary } from "@/skills/standard-manifest.js";
 import { createMutationDiff } from "@/tools/file-mutation/diff.js";
 import { processPackage, withPackageLock } from "./packages.js";
 
@@ -24,7 +24,8 @@ export async function reviewDraft(input: Parameters<typeof readWorkspaceFileView
     draft.set(file, preview.text);
   }
   const {frontmatter,body} = parseFrontmatter(draft.get("SKILL.md")!);
-  if (!isStandardManifest(frontmatter) || validateSkillSummary(frontmatter,id).disableModelInvocation ||
+  if (!isStandardManifest(frontmatter) ||
+      skillInvocation(frontmatter, id, true, validateSkillSummary(frontmatter, id)) !== "automatic" ||
       !body.includes("references/checklist.md")) throw Error("请检查技能名称、自动调用设置和验收清单引用");
 
   return withPackageLock(async () => {

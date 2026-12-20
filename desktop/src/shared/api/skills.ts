@@ -3,18 +3,9 @@ import { client, del, get, post, put } from "@/shared/lib/request";
 const SKILLS_ROUTE = "/skills";
 
 export type SkillPackageOrigin = "built-in" | "user" | "external";
-export type SkillRuntimeStatus =
-  | "not-required"
-  | "not-installed"
-  | "available"
-  | "broken"
-  | "unknown";
-
 export type SkillRuntimeDisplay = {
   requirements: string[];
-  status: SkillRuntimeStatus;
-  missing?: string[];
-  error?: string;
+  status: "not-required" | "unknown";
 };
 
 export type SkillCatalogItem = {
@@ -97,12 +88,6 @@ export const getSkillFileContent = (id: string, filePath: string) => {
   );
 };
 
-export const importSkillMarkdown = (file: File) => {
-  const formData = new FormData();
-  formData.append("file", file);
-  return post<SkillDetail>(`${SKILLS_ROUTE}/import`, formData);
-};
-
 export const updateSkill = (id: string, input: UpdateSkillInput) =>
   put<SkillDetail>(`${SKILLS_ROUTE}/${encodeURIComponent(id)}`, input);
 
@@ -114,9 +99,6 @@ export const setSkillEnabled = (id: string, enabled: boolean) =>
 
 export const deleteSkill = (id: string) =>
   del<{ id: string }>(`${SKILLS_ROUTE}/${encodeURIComponent(id)}`);
-
-export const installSkillRuntime = (id: string) =>
-  post<SkillDetail>(`${SKILLS_ROUTE}/${encodeURIComponent(id)}/runtime/install`, {});
 
 export type PackageChoice = {
   file: string;

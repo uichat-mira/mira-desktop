@@ -1,5 +1,5 @@
 import fs from "node:fs/promises";
-import os from "node:os";
+import { getTestArtifactDir } from "@/test-support/artifacts";
 import path from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 import { SkillScanner } from "./context/scanner.js";
@@ -16,7 +16,7 @@ afterEach(async () => {
 
 describe("Markdown Skill import", () => {
   it("turns a plain Markdown document into a categorized discoverable Skill package", async () => {
-    const root = await fs.mkdtemp(path.join(os.tmpdir(), "mira-user-skills-"));
+    const root = await fs.mkdtemp(path.join(getTestArtifactDir("skills"), "mira-user-skills-"));
     tempDirs.push(root);
     process.env.MIRA_USER_SKILLS_ROOT = root;
 
@@ -45,7 +45,7 @@ describe("Markdown Skill import", () => {
   });
 
   it("preserves explicit internal visibility and keeps that package out of Registry", async () => {
-    const root = await fs.mkdtemp(path.join(os.tmpdir(), "mira-user-skills-"));
+    const root = await fs.mkdtemp(path.join(getTestArtifactDir("skills"), "mira-user-skills-"));
     tempDirs.push(root);
     process.env.MIRA_USER_SKILLS_ROOT = root;
 
@@ -60,7 +60,7 @@ describe("Markdown Skill import", () => {
   });
 
   it("preserves explicit metadata while using category as the first-level directory", async () => {
-    const root = await fs.mkdtemp(path.join(os.tmpdir(), "mira-user-skills-"));
+    const root = await fs.mkdtemp(path.join(getTestArtifactDir("skills"), "mira-user-skills-"));
     tempDirs.push(root);
     process.env.MIRA_USER_SKILLS_ROOT = root;
 
@@ -80,7 +80,7 @@ describe("Markdown Skill import", () => {
   });
 
   it("moves the whole user Skill package when its category changes", async () => {
-    const root = await fs.mkdtemp(path.join(os.tmpdir(), "mira-user-skills-"));
+    const root = await fs.mkdtemp(path.join(getTestArtifactDir("skills"), "mira-user-skills-"));
     tempDirs.push(root);
     process.env.MIRA_USER_SKILLS_ROOT = root;
 
@@ -111,7 +111,7 @@ describe("Markdown Skill import", () => {
   });
 
   it("keeps legacy flat user packages discoverable and migrates them on edit", async () => {
-    const root = await fs.mkdtemp(path.join(os.tmpdir(), "mira-user-skills-"));
+    const root = await fs.mkdtemp(path.join(getTestArtifactDir("skills"), "mira-user-skills-"));
     tempDirs.push(root);
     process.env.MIRA_USER_SKILLS_ROOT = root;
 
@@ -133,7 +133,7 @@ describe("Markdown Skill import", () => {
   });
 
   it("physically deletes user packages, preserves shared categories, then removes empty category folders", async () => {
-    const root = await fs.mkdtemp(path.join(os.tmpdir(), "mira-user-skills-"));
+    const root = await fs.mkdtemp(path.join(getTestArtifactDir("skills"), "mira-user-skills-"));
     tempDirs.push(root);
     process.env.MIRA_USER_SKILLS_ROOT = root;
 
@@ -156,7 +156,7 @@ describe("Markdown Skill import", () => {
     await expect(fs.stat(path.dirname(second.entry))).rejects.toThrow();
     await expect(fs.stat(categoryDir)).rejects.toThrow();
 
-    const outside = path.join(os.tmpdir(), "SKILL.md");
+    const outside = path.join(getTestArtifactDir("skills"), "SKILL.md");
     await expect(updateUserSkill(outside, { name: "Nope" })).rejects.toThrow(
       "Only user-installed Skill packages can be modified",
     );

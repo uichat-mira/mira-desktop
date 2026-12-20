@@ -130,7 +130,7 @@ describe("AGT-091.2-A installed package contract", () => {
     expect((await readScopedSkill(explicit.scope, "skill://standard-example/SKILL.md")).content).toBe(raw);
     expect((await discoverNativeSkills("Unrelated request")).prompt).not.toContain(installed.id);
     expect((await discoverNativeSkills("$standard-example")).scope.has(installed.id)).toBe(true);
-    const updated = await updateUserSkill(installed.entry, { name: "Example" });
+    const updated = await updateUserSkill(installed.entry, { name: "Example", version: "2026.12" });
     const { frontmatter, body } = parseFrontmatter(updated.content);
     expect(frontmatter["disable-model-invocation"]).toBe(true);
     expect(frontmatter.metadata).toMatchObject({ author: "upstream", version: "2026.12", displayName: "Example" });
@@ -140,6 +140,13 @@ describe("AGT-091.2-A installed package contract", () => {
     await expect(discoverNativeSkills("/skill:standard-example")).rejects.toThrow("unavailable");
     await setUserSkillEnabled(installed.id, true);
     expect((await discoverNativeSkills("/skill:standard-example")).scope.has(installed.id)).toBe(true);
+  });
+
+  it("edits top-level display metadata without leaving stale values in the catalog", async () => {
+    const raw = "---\nname: demo-edit\ndisplayName: Original\nversion: '1.0.0'\nfeatured: true\ndescription: Demo\n---\nHello";
+    const item = await importMarkdownSkill({ fileName: "SKILL.md", content: raw });
+    await updateUserSkill(item.entry, { name: "Updated", version: "2.0.0", featured: false });
+    expect(await getSkillCatalogDetail(item.id)).toMatchObject({ name: "Updated", version: "2.0.0", featured: false });
   });
 
   it("keeps unsupported execution declarations out of chat without hiding the installed package", async () => {
@@ -179,7 +186,7 @@ describe("AGT-091.2-A installed package contract", () => {
     const installed = await importMarkdownSkill({fileName: "SKILL.md", content: raw});
     const manifest = (await new SkillScanner().scan()).find(s => s.id === installed.id);
     expect(manifest).toBeDefined();
-    expect(manifest?.disableModelInvocation).toBe(true);
+    expect(manifest?.invocation).toBe("explicit");
     expect((await discoverNativeSkills("")).scope.has(installed.id)).toBe(false);
     expect((await discoverNativeSkills("/skill:nested-policy")).scope.has(installed.id)).toBe(true);
   });

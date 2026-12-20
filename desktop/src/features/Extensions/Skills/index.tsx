@@ -6,15 +6,12 @@ import { parse as parseYaml, stringify as stringifyYaml } from "yaml";
 import {
   Check,
   ChevronRight,
-  Download,
   File,
-  FileSpreadsheet,
   FileText,
   Folder,
   FolderOpen,
   LoaderCircle,
   Pencil,
-  Presentation,
   Search,
   Trash2,
   X,
@@ -30,14 +27,11 @@ import {
   getSkillFileContent,
   exportSkillPackage,
   setSkillEnabled,
-  installSkillRuntime,
   updateSkill,
   type SkillCatalogItem,
   type SkillDetail,
   type SkillFileDescriptor,
-  type SkillRuntimeStatus,
 } from "@/shared/api/skills";
-import { getSkillPresentation, type SkillIconKind } from "./catalog";
 import { EXTENSION_CATALOG_GRID_CLASS, EXTENSION_CATALOG_SCROLL_CLASS } from "../catalogStyles";
 
 const categoryKeys: Record<string, string> = {
@@ -78,28 +72,6 @@ function SkillCommand({ id, starter }: { id: string; starter?: string }) {
 }
 
 const PREFERRED_CATEGORIES = ["办公效率", "商业金融", "内容创作", "学术研究", "营销增长", "工程研发"];
-
-const iconConfig: Record<SkillIconKind, { Icon: typeof FileText; className: string }> = {
-  spreadsheet: { Icon: FileSpreadsheet, className: "bg-emerald-50 text-emerald-500" },
-  pdf: { Icon: FileText, className: "bg-red-50 text-red-400" },
-  word: { Icon: FileText, className: "bg-blue-50 text-blue-500" },
-  presentation: { Icon: Presentation, className: "bg-violet-50 text-violet-500" },
-  markdown: { Icon: FileText, className: "bg-surface-secondary text-text-tertiary" },
-};
-
-const runtimeLabel = (t: TFunction, status: SkillRuntimeStatus) => {
-  if (status === "available") return t("settings.skills.center.available");
-  if (status === "not-installed") return t("settings.skills.center.missingRuntime");
-  if (status === "broken") return t("settings.skills.center.broken");
-  if (status === "unknown") return t("settings.skills.center.unknown");
-  return null;
-};
-
-const runtimeClassName = (status: SkillRuntimeStatus) => {
-  if (status === "available") return "text-success-text";
-  if (status === "broken") return "text-danger-text";
-  return "text-text-tertiary";
-};
 
 const originLabel = (t: TFunction, origin: SkillCatalogItem["origin"]) => {
   if (origin === "built-in") return t("settings.skills.center.builtin");
@@ -230,15 +202,6 @@ const formatLocalizedMetadataValue = (key: string, value: unknown, t: TFunction)
   return translationKey ? translateMetadata(t, translationKey, fallback) : fallback;
 };
 
-type SkillView = SkillCatalogItem & {
-  icon: SkillIconKind;
-};
-
-const toSkillView = (skill: SkillCatalogItem): SkillView => {
-  const presentation = getSkillPresentation(skill.id);
-  return { ...skill, icon: presentation.icon };
-};
-
 export default function SkillsSettings() {
   const { t } = useTranslation();
   const [disabledIds, setDisabledIds] = useState<string[]>([]);
@@ -252,7 +215,6 @@ export default function SkillsSettings() {
   const [catalogError, setCatalogError] = useState<string | null>(null);
   const [detailLoadingId, setDetailLoadingId] = useState<string | null>(null);
   const [selectedSkill, setSelectedSkill] = useState<SkillDetail | null>(null);
-  const [installingSkillId, setInstallingSkillId] = useState<string | null>(null);
   const [deletingSkillId, setDeletingSkillId] = useState<string | null>(null);
 
   const showNotice = useCallback((message: string) => {
@@ -281,16 +243,14 @@ export default function SkillsSettings() {
     return () => window.removeEventListener("mira:skills-changed", reload);
   }, [loadCatalog]);
 
-  const skillViews = useMemo(() => skills.map(toSkillView), [skills]);
-
   const categories = useMemo(() => {
-    const discovered = [...new Set(skillViews.map((skill) => skill.category).filter(Boolean))];
+    const discovered = [...new Set(skills.map((skill) => skill.category).filter(Boolean))];
     const ordered = [
       ...PREFERRED_CATEGORIES.filter((category) => discovered.includes(category)),
       ...discovered.filter((category) => !PREFERRED_CATEGORIES.includes(category)),
     ];
-    return ["", ...(skillViews.some(skill => skill.featured) ? ["精选技能"] : []), ...ordered.filter(category => category !== "精选技能")];
-  }, [skillViews]);
+    return ["", ...(skills.some(skill => skill.featured) ? ["精选技能"] : []), ...ordered.filter(category => category !== "精选技能")];
+  }, [skills]);
 
   useEffect(() => {
     if (!categories.includes(activeCategory)) setActiveCategory("");
@@ -298,14 +258,14 @@ export default function SkillsSettings() {
 
   const visibleSkills = useMemo(() => {
     const normalizedQuery = query.trim().toLowerCase();
-    return skillViews.filter((skill) => {
+    return skills.filter((skill) => {
       const matchesCategory = !activeCategory || (activeCategory === "精选技能"
         ? skill.featured
         : skill.category === activeCategory);
       const matchesQuery = !normalizedQuery || `${skill.id} ${skill.name} ${skill.description} ${sourceLabel(t, skill.source)} ${categoryLabel(t, skill.category)}`.toLowerCase().includes(normalizedQuery);
       return matchesCategory && matchesQuery;
     });
-  }, [activeCategory, query, skillViews, t]);
+  }, [activeCategory, query, skills, t]);
   const visibleDisabled = activeCategory ? [] : disabledIds.filter(id => id.toLowerCase().includes(query.trim().toLowerCase()));
 
   const openSkill = async (id: string) => {
@@ -333,26 +293,7 @@ export default function SkillsSettings() {
     }
   };
 
-  const installSkill = async (skill: SkillDetail) => {
-    setInstallingSkillId(skill.id);
-    showNotice(skill.runtime.status === "broken" ? t("settings.skills.center.repairing") : t("settings.skills.center.installing"));
-    try {
-      const installed = await installSkillRuntime(skill.id);
-      setSelectedSkill(installed);
-      refreshSkills();
-      showNotice(
-        installed.runtime.status === "available"
-          ? t("settings.skills.center.ready")
-          : installed.runtime.error || t("settings.skills.center.unavailable"),
-      );
-    } catch (error) {
-      showNotice(error instanceof Error ? error.message : t("settings.skills.center.installFailed"));
-    } finally {
-      setInstallingSkillId(null);
-    }
-  };
-
-  const handleSkillChanged = async (skill: SkillDetail) => {
+  const handleSkillChanged = (skill: SkillDetail) => {
     setSelectedSkill(skill);
     refreshSkills();
   };
@@ -459,11 +400,9 @@ export default function SkillsSettings() {
       {selectedSkill ? (
         <SkillDetailModal
           skill={selectedSkill}
-          installing={installingSkillId === selectedSkill.id}
           deleting={deletingSkillId === selectedSkill.id}
           onClose={() => setSelectedSkill(null)}
-          onInstall={() => void installSkill(selectedSkill)}
-          onChanged={(skill) => void handleSkillChanged(skill)}
+          onChanged={handleSkillChanged}
           onDisable={() => void toggle(selectedSkill.id, false)}
           onDelete={() => void handleDelete(selectedSkill)}
           onNotice={showNotice}
@@ -473,17 +412,16 @@ export default function SkillsSettings() {
   );
 }
 
-function SkillCard({ skill, loading, onOpen }: { skill: SkillView; loading: boolean; onOpen: () => void }) {
+function SkillCard({ skill, loading, onOpen }: { skill: SkillCatalogItem; loading: boolean; onOpen: () => void }) {
   const { t } = useTranslation();
-  const { Icon, className } = iconConfig[skill.icon];
   const invocation = invocationLabel(t, skill);
   return (
     <ExtensionCard
       name={skill.name}
-      source={t("settings.skills.center.from",{source:sourceLabel(t,skill.source)})}
+      source={t("settings.skills.center.from", { source: sourceLabel(t, skill.source) })}
       description={skill.description}
-      icon={Icon}
-      className={className}
+      icon={FileText}
+      className="bg-surface-secondary text-text-tertiary"
       status={invocation}
       statusClass={skill.invocation === "unavailable" ? "text-danger-text" : "text-text-tertiary"}
       loading={loading}
@@ -494,20 +432,16 @@ function SkillCard({ skill, loading, onOpen }: { skill: SkillView; loading: bool
 
 function SkillDetailModal({
   skill,
-  installing,
   deleting,
   onClose,
-  onInstall,
   onChanged,
   onDisable,
   onDelete,
   onNotice,
 }: {
   skill: SkillDetail;
-  installing: boolean;
   deleting: boolean;
   onClose: () => void;
-  onInstall: () => void;
   onChanged: (skill: SkillDetail) => void;
   onDisable: () => void;
   onDelete: () => void;
@@ -629,12 +563,6 @@ function SkillDetailModal({
                 </Button>
               </>
             ) : null}
-            {skill.runtime.status === "not-installed" || skill.runtime.status === "broken" ? (
-              <Button size="xs" variant="secondary" onClick={onInstall} disabled={installing || deleting || saving}>
-                {installing ? <LoaderCircle size={14} className="animate-spin" /> : <Download size={14} />}
-                {installing ? t("settings.skills.center.preparing") : skill.runtime.status === "broken" ? t("settings.skills.center.repair") : t("settings.skills.center.install")}
-              </Button>
-            ) : null}
             <IconButton ariaLabel={t("settings.skills.center.close")} size="sm" onClick={onClose}><X size={18} /></IconButton>
           </div>
         </div>
@@ -650,13 +578,11 @@ function SkillDetailModal({
             <dt className="text-text-tertiary">{t("settings.skills.center.category")}</dt><dd className="text-text-secondary">{categoryLabel(t, skill.category)}</dd>
             <dt className="text-text-tertiary">{t("settings.skills.center.type")}</dt><dd className="text-text-secondary">{originLabel(t, skill.origin)}</dd>
             {skill.license ? <><dt className="text-text-tertiary">{t("settings.skills.center.license")}</dt><dd className="break-words text-text-secondary">{skill.license}</dd></> : null}
-            <dt className="text-text-tertiary">{t("settings.skills.center.runtime")}</dt><dd className={runtimeClassName(skill.runtime.status)}>{runtimeLabel(t, skill.runtime.status) || t("settings.skills.center.none")}</dd>
+            <dt className="text-text-tertiary">{t("settings.skills.center.runtime")}</dt><dd className="text-text-secondary">{skill.runtime.status === "unknown" ? t("settings.skills.center.unknown") : t("settings.skills.center.none")}</dd>
             <dt className="text-text-tertiary">{t("settings.skills.center.status")}</dt><dd>{invocationLabel(t, skill)}</dd>
           </dl>
           {skill.invocation !== "unavailable" && <SkillCommand key={skill.id} id={skill.id} />}
           {skill.runtime.requirements.length ? <p className="mt-3 px-2 text-[11px] leading-5 text-text-tertiary">{t("settings.skills.center.requirements")} {skill.runtime.requirements.join(", ")}</p> : null}
-          {skill.runtime.missing?.length ? <p className="mt-2 px-2 text-[11px] leading-5 text-danger-text">{t("settings.skills.center.missing")} {skill.runtime.missing.join(", ")}</p> : null}
-          {skill.runtime.error ? <p className="mt-2 px-2 text-[11px] leading-5 text-danger-text">{skill.runtime.error}</p> : null}
 
           <div className="mt-5 border-t border-border pt-4">
             <p className="px-2 text-[11px] font-semibold uppercase tracking-[0.1em] text-text-tertiary">{t("settings.skills.center.files")}</p>

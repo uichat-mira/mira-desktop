@@ -2,45 +2,10 @@ import { checkDirectory, checkSkillId } from "./skill-package.js";
 import type { Dirent } from "node:fs";
 import fs from "node:fs/promises";
 import path from "node:path";
-import { resolveUserSkillsRoot } from "./context/scanner.js";
+import { parseFrontmatter, projectSkillMetadata } from "./standard-manifest.js";
+import { readFrontmatterWindow, resolveUserSkillsRoot } from "./context/scanner.js";
 
 const DEFAULT_CATEGORY = "内容创作";
-const MAX_MANIFEST_BYTES = 32 * 1024;
-
-const stripQuotes = (value: string) => {
-  const trimmed = value.trim();
-  if (
-    (trimmed.startsWith('"') && trimmed.endsWith('"')) ||
-    (trimmed.startsWith("'") && trimmed.endsWith("'"))
-  ) {
-    return trimmed.slice(1, -1);
-  }
-  return trimmed;
-};
-
-const readFrontmatter = async (skillFile: string) => {
-  const handle = await fs.open(skillFile, "r");
-  try {
-    const buffer = Buffer.alloc(MAX_MANIFEST_BYTES);
-    const { bytesRead } = await handle.read(buffer, 0, buffer.length, 0);
-    const lines = buffer.subarray(0, bytesRead).toString("utf8").replace(/^\uFEFF/, "").split(/\r?\n/);
-    if (lines[0]?.trim() !== "---") return {} as Record<string, string>;
-
-    const metadata: Record<string, string> = {};
-    for (let index = 1; index < lines.length; index += 1) {
-      const line = lines[index]?.trim() ?? "";
-      if (line === "---") return metadata;
-      const separator = line.indexOf(":");
-      if (separator <= 0) continue;
-      const key = line.slice(0, separator).trim();
-      const value = line.slice(separator + 1).trim();
-      if (key && value) metadata[key] = stripQuotes(value);
-    }
-    return {} as Record<string, string>;
-  } finally {
-    await handle.close();
-  }
-};
 
 const normalizeCategory = (value: string) => {
   const normalized = value
@@ -93,7 +58,8 @@ export const migrateLegacyUserSkillPackages = async (): Promise<UserSkillMigrati
 
     let metadata: Record<string, string>;
     try {
-      metadata = await readFrontmatter(skillFile);
+      const { frontmatter } = parseFrontmatter(await readFrontmatterWindow(skillFile));
+      metadata = projectSkillMetadata(frontmatter);
     } catch (error) {
       result.skipped.push({
         id: entry.name,
