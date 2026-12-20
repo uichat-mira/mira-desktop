@@ -112,7 +112,7 @@ const isDirectory = async (target: string) => {
 
 const isFile = async (target: string) => {
   try {
-    return (await fs.stat(target)).isFile();
+    return (await fs.lstat(target)).isFile();
   } catch {
     return false;
   }
@@ -347,10 +347,10 @@ export async function* installedSkillEntries(paths: string[], disabledIds?: Set<
  * catalog entries or Agent-matchable Skills. Directories beginning with '_' or '.' are ignored.
  */
 export class SkillScanner {
-  async scan(paths = resolveSkillRootCandidates()): Promise<SkillManifest[]> {
+  async scan(paths = resolveSkillRootCandidates(), disabledIds?: Set<string>): Promise<SkillManifest[]> {
     const manifests: SkillManifest[] = [];
     const seen = new Set<string>();
-    for await (const candidate of installedSkillEntries(paths)) {
+    for await (const candidate of installedSkillEntries(paths, disabledIds)) {
       const manifest = await readCandidateManifest(candidate);
       if (manifest && !seen.has(manifest.id)) {
         seen.add(manifest.id);
@@ -371,8 +371,8 @@ export class SkillRegistry {
     if (!this.loaded) await this.refresh();
   }
 
-  async refresh() {
-    const manifests = await this.scanner.scan();
+  async refresh(disabledIds?: Set<string>) {
+    const manifests = await this.scanner.scan(undefined, disabledIds);
     this.manifests.clear();
     for (const manifest of manifests) this.manifests.set(manifest.id, manifest);
     this.loaded = true;

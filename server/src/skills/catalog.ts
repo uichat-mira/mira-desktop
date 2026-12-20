@@ -254,9 +254,9 @@ const getManifest = async (id: string) => {
   return registry.get(id);
 };
 
-export const listSkillCatalogSummaries = async (): Promise<SkillCatalogSummary[]> => {
+export const listSkillCatalogSummaries = async (disabledIds?: Set<string>): Promise<SkillCatalogSummary[]> => {
   const registry = getDefaultSkillRegistry();
-  const manifests = await registry.refresh();
+  const manifests = await registry.refresh(disabledIds);
   return await Promise.all(manifests.map((manifest) => toSummary(manifest)));
 };
 

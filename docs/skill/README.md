@@ -36,6 +36,17 @@ related:
 
 无 Durable 绑定的资源请求只允许读取当前注册包列出的资源，按请求从磁盘读取。管理端目录可见性不能代替对话授权。
 
+## 用户技能包
+
+在「技能 → 导入技能」选择目录、ZIP 或 Markdown。标准包按清单名称安装，保留正文及相对资源的原始字节。普通 Markdown 仍生成清单。单次最多 1,024 个条目，上传及解压后均限 32 MiB，正文限 512 KiB。归档处理复用服务端 adm-zip，不引入客户端解压库。
+
+- 目录通过 multipart 的 `path:<编码后的相对路径>` 上传。单文件使用 `file`。`POST /skills/import?preview=1` 返回标准包候选，选定清单路径后重传。更新须显式指定同名用户技能，停用包须先启用。普通 Markdown 直接导入。
+- Pi 包读取根目录或单层外包装下的 package.json，仅从 pi.skills 声明的相对目录或 SKILL.md 路径选择，未声明时使用 skills/。只落盘所选技能子树，不运行 npm、安装钩子或扩展。脚本按文件保存。
+- 暂存完成后替换原目录，重新发现并核对用户来源和入口。失败时恢复旧目录。停用包只在管理列表显示，启用、删除或更新后刷新聊天候选。通过 GET /skills/:id/export 导出用户技能 ZIP。
+- [包测试](../../server/src/skills/skill-package.test.ts)覆盖二进制、BOM、换行、混合包选择、路径穿越、链接拒绝和发布后回滚。
+
+2026-12-20 在 macOS 用正式构建产物启动隔离服务，认证后按目录导入、同名替换、导出、停启、卸载、ZIP 重装，逐文件对比安装根下的 内容创作/skill-creator。OpenAI skills 的 skill-creator 共 7 个文件、56,734 字节，Anthropic skills 的 skill-creator 共 18 个文件、224,992 字节，@howaboua/pi-skill-foundations@0.0.3 从三个候选中选取 skill-creator 共 1 个文件、3,910 字节。三组字节一致，未确认的同名覆盖返回 400，旧包保持原样。
+
 ## 验证
 
 - [技能包合同](../../server/src/skills/native-package-contract.test.ts) 覆盖自动目录、显式调用、隔离读取、资源更新和停用。

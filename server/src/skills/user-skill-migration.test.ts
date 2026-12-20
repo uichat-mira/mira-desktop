@@ -1,5 +1,5 @@
 import fs from "node:fs/promises";
-import os from "node:os";
+import { getTestArtifactDir } from "@/test-support/artifacts";
 import path from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 import { migrateLegacyUserSkillPackages } from "./user-skill-migration.js";
@@ -15,7 +15,7 @@ afterEach(async () => {
 
 describe("legacy user Skill migration", () => {
   it("moves the whole flat package into category/skill layout", async () => {
-    const root = await fs.mkdtemp(path.join(os.tmpdir(), "mira-skill-migrate-"));
+    const root = await fs.mkdtemp(path.join(getTestArtifactDir("skills"), "mira-skill-migrate-"));
     tempDirs.push(root);
     process.env.MIRA_USER_SKILLS_ROOT = root;
 
@@ -40,7 +40,7 @@ describe("legacy user Skill migration", () => {
   });
 
   it("does not touch already categorized packages", async () => {
-    const root = await fs.mkdtemp(path.join(os.tmpdir(), "mira-skill-migrate-"));
+    const root = await fs.mkdtemp(path.join(getTestArtifactDir("skills"), "mira-skill-migrate-"));
     tempDirs.push(root);
     process.env.MIRA_USER_SKILLS_ROOT = root;
 
@@ -57,7 +57,7 @@ describe("legacy user Skill migration", () => {
   });
 
   it("does not overwrite an existing canonical target", async () => {
-    const root = await fs.mkdtemp(path.join(os.tmpdir(), "mira-skill-migrate-"));
+    const root = await fs.mkdtemp(path.join(getTestArtifactDir("skills"), "mira-skill-migrate-"));
     tempDirs.push(root);
     process.env.MIRA_USER_SKILLS_ROOT = root;
 
@@ -76,4 +76,17 @@ describe("legacy user Skill migration", () => {
     ]);
     await expect(fs.stat(path.join(legacy, "SKILL.md"))).resolves.toBeDefined();
   });
+});
+
+it("does not use legacy metadata to relocate a package beyond its category", async () => {
+  const root = await fs.mkdtemp(path.join(getTestArtifactDir("skills"), "mira-skill-migrate-"));
+  tempDirs.push(root);
+  process.env.MIRA_USER_SKILLS_ROOT = root;
+  const dir = path.join(root, "legacy");
+  await fs.mkdir(dir);
+  await fs.writeFile(path.join(dir, "SKILL.md"), "---\nid: ../other\ncategory: tests\n---\n");
+  const result = await migrateLegacyUserSkillPackages();
+  expect(result.migrated).toHaveLength(0);
+  expect(result.skipped).toHaveLength(1);
+  expect(await fs.readdir(root)).toEqual(["legacy"]);
 });

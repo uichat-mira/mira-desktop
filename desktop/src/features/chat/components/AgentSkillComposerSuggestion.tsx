@@ -24,7 +24,6 @@ type AgentSkillSuggestion = Pick<
   "id" | "name" | "description"
 >;
 
-let cachedAgentSkills: AgentSkillSuggestion[] | null = null;
 let agentSkillsRequest: Promise<AgentSkillSuggestion[]> | null = null;
 type AgentToolkitSuggestion = Pick<
   NonNullable<HarnessToolDefinition["workbench"]>,
@@ -34,24 +33,30 @@ let cachedAgentToolkits: AgentToolkitSuggestion[] | null = null;
 let agentToolkitsRequest: Promise<AgentToolkitSuggestion[]> | null = null;
 
 const loadAgentSkills = () => {
-  if (cachedAgentSkills) return Promise.resolve(cachedAgentSkills);
   if (!agentSkillsRequest) {
-    agentSkillsRequest = getSkillCatalog()
-      .then((catalog) => {
-        cachedAgentSkills = catalog.skills.map((skill) => ({
-          id: skill.id,
-          name: skill.name,
-          description: skill.description,
-        }));
-        return cachedAgentSkills;
-      })
-      .catch((error) => {
-        agentSkillsRequest = null;
-        throw error;
-      });
+    agentSkillsRequest = getSkillCatalog().then(catalog => catalog.skills).catch(error => {
+      agentSkillsRequest = null;
+      throw error;
+    });
   }
   return agentSkillsRequest;
 };
+
+function useSkillRevision() {
+  const [revision, setRevision] = useState(0);
+  useEffect(() => {
+    const refresh = () => {
+      agentSkillsRequest = null;
+      setRevision(value => value + 1);
+    };
+    window.addEventListener("mira:skills-changed", refresh);
+    return () => {
+      window.removeEventListener("mira:skills-changed", refresh);
+      agentSkillsRequest = null;
+    };
+  }, []);
+  return revision;
+}
 
 const loadAgentToolkits = () => {
   if (cachedAgentToolkits) return Promise.resolve(cachedAgentToolkits);
@@ -169,10 +174,11 @@ export const insertExplicitToolkit = (text: string, groupId: string) =>
   );
 
 function useAgentSkills(active: boolean) {
+  const revision = useSkillRevision();
   const [skills, setSkills] = useState<AgentSkillSuggestion[]>([]);
 
   useEffect(() => {
-    if (!active || skills.length > 0) return;
+    if (!active) return;
 
     let disposed = false;
     void loadAgentSkills()
@@ -184,7 +190,7 @@ function useAgentSkills(active: boolean) {
     return () => {
       disposed = true;
     };
-  }, [active, skills.length]);
+  }, [active, revision]);
 
   return skills;
 }
@@ -333,6 +339,8 @@ export function AgentSkillComposerSuggestion({
   const [loaded, setLoaded] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const query = getAgentSkillDraftQuery(text);
+  const revision = useSkillRevision();
+  useEffect(() => setLoaded(false), [revision]);
 
   useEffect(() => {
     if (query === null || loaded) return;

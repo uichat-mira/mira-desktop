@@ -1,4 +1,5 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { PackageImport } from "./PackageImport";
+import { useCallback, useEffect, useMemo, useState } from "react";
 import type { TFunction } from "i18next";
 import { useTranslation } from "react-i18next";
 import { parse as parseYaml, stringify as stringifyYaml } from "yaml";
@@ -16,7 +17,6 @@ import {
   Presentation,
   Search,
   Trash2,
-  Upload,
   X,
 } from "lucide-react";
 import AppPageLayout from "@/app/Layouts/AppPageLayout";
@@ -28,7 +28,8 @@ import {
   getSkillCatalog,
   getSkillDetail,
   getSkillFileContent,
-  importSkillMarkdown,
+  exportSkillPackage,
+  setSkillEnabled,
   installSkillRuntime,
   updateSkill,
   type SkillCatalogItem,
@@ -204,7 +205,7 @@ const toSkillView = (skill: SkillCatalogItem): SkillView => {
 
 export default function SkillsSettings() {
   const { t } = useTranslation();
-  const importInputRef = useRef<HTMLInputElement | null>(null);
+  const [disabledIds, setDisabledIds] = useState<string[]>([]);
   const [activeCategory, setActiveCategory] = useState("精选技能");
   const [query, setQuery] = useState("");
   const [searchOpen, setSearchOpen] = useState(false);
@@ -212,7 +213,6 @@ export default function SkillsSettings() {
   const [skills, setSkills] = useState<SkillCatalogItem[]>([]);
   const [catalogLoading, setCatalogLoading] = useState(true);
   const [catalogError, setCatalogError] = useState<string | null>(null);
-  const [importingSkill, setImportingSkill] = useState(false);
   const [detailLoadingId, setDetailLoadingId] = useState<string | null>(null);
   const [selectedSkill, setSelectedSkill] = useState<SkillDetail | null>(null);
   const [installingSkillId, setInstallingSkillId] = useState<string | null>(null);
@@ -229,6 +229,7 @@ export default function SkillsSettings() {
     try {
       const response = await getSkillCatalog();
       setSkills(response.skills);
+      setDisabledIds(response.disabledIds ?? []);
     } catch (error) {
       setCatalogError(error instanceof Error ? error.message : "技能目录加载失败");
     } finally {
@@ -277,19 +278,18 @@ export default function SkillsSettings() {
     }
   };
 
-  const handleImport = async (file: File) => {
-    setImportingSkill(true);
+  const refreshSkills = async () => {
+    window.dispatchEvent(new Event("mira:skills-changed"));
+    await loadCatalog();
+  };
+
+  const toggle = async (id: string, enabled: boolean) => {
     try {
-      const imported = await importSkillMarkdown(file);
-      await loadCatalog();
-      setQuery("");
-      setSelectedSkill(imported);
-      showNotice(`「${imported.name}」已导入`);
+      await setSkillEnabled(id, enabled);
+      setSelectedSkill(null);
+      await refreshSkills();
     } catch (error) {
-      showNotice(error instanceof Error ? error.message : "Markdown Skill 导入失败");
-    } finally {
-      setImportingSkill(false);
-      if (importInputRef.current) importInputRef.current.value = "";
+      showNotice(error instanceof Error ? error.message : "技能状态更新失败");
     }
   };
 
@@ -299,7 +299,7 @@ export default function SkillsSettings() {
     try {
       const installed = await installSkillRuntime(skill.id);
       setSelectedSkill(installed);
-      await loadCatalog();
+      await refreshSkills();
       showNotice(
         installed.runtime.status === "available"
           ? "技能运行环境已就绪"
@@ -314,7 +314,7 @@ export default function SkillsSettings() {
 
   const handleSkillChanged = async (skill: SkillDetail) => {
     setSelectedSkill(skill);
-    await loadCatalog();
+    await refreshSkills();
   };
 
   const handleDelete = (skill: SkillDetail) => {
@@ -329,7 +329,7 @@ export default function SkillsSettings() {
         try {
           await deleteSkill(skill.id);
           setSelectedSkill(null);
-          await loadCatalog();
+          await refreshSkills();
           showNotice(`「${skill.name}」已删除`);
         } catch (error) {
           showNotice(error instanceof Error ? error.message : "Skill 删除失败");
@@ -361,20 +361,11 @@ export default function SkillsSettings() {
               </div>
             </div>
 
-            <input
-              ref={importInputRef}
-              type="file"
-              accept=".md,text/markdown,text/plain"
-              className="hidden"
-              onChange={(event) => {
-                const file = event.target.files?.[0];
-                if (file) void handleImport(file);
-              }}
-            />
-            <Button size="xs" variant="secondary" disabled={importingSkill} onClick={() => importInputRef.current?.click()}>
-              {importingSkill ? <LoaderCircle size={14} className="animate-spin" /> : <Upload size={14} />}
-              {importingSkill ? "导入中…" : "导入 Markdown"}
-            </Button>
+            <PackageImport onInstalled={skill => {
+              setQuery("");
+              setSelectedSkill(skill);
+              void refreshSkills();
+            }} />
             <div className={`h-8 shrink-0 overflow-hidden transition-[width] duration-200 ease-out ${searchOpen ? "w-40" : "w-8"}`}>
               {searchOpen ? (
                 <TextInput autoFocus ariaLabel="搜索技能" compact placeholder="搜索技能" value={query} onChange={setQuery} onBlur={() => setSearchOpen(false)} />
@@ -387,11 +378,17 @@ export default function SkillsSettings() {
           </div>
 
           <div className={EXTENSION_CATALOG_SCROLL_CLASS}>
+            {disabledIds.map(id => (
+              <div key={id} className="mb-2 flex items-center gap-3 text-sm text-text-secondary">
+                <span>{id} · 已停用</span>
+                <Button size="xs" variant="secondary" onClick={() => void toggle(id, true)}>启用</Button>
+              </div>
+            ))}
             {catalogLoading ? (
               <div className={EXTENSION_CATALOG_GRID_CLASS}><Skeleton.Card showAvatar /><Skeleton.Card showAvatar /><Skeleton.Card showAvatar /></div>
             ) : catalogError ? (
               <Result variant="danger" size="sm" title="技能目录加载失败" description={catalogError} action={<Button size="sm" variant="secondary" onClick={() => void loadCatalog()}>重新加载</Button>} />
-            ) : visibleSkills.length ? (
+            ) : visibleSkills.length || disabledIds.length ? (
               <div className={EXTENSION_CATALOG_GRID_CLASS}>
                 {visibleSkills.map((skill) => (
                   <SkillCard
@@ -418,6 +415,7 @@ export default function SkillsSettings() {
           onClose={() => setSelectedSkill(null)}
           onInstall={() => void installSkill(selectedSkill)}
           onChanged={(skill) => void handleSkillChanged(skill)}
+          onDisable={() => void toggle(selectedSkill.id, false)}
           onDelete={() => void handleDelete(selectedSkill)}
           onNotice={showNotice}
         />
@@ -451,6 +449,7 @@ function SkillDetailModal({
   onClose,
   onInstall,
   onChanged,
+  onDisable,
   onDelete,
   onNotice,
 }: {
@@ -460,6 +459,7 @@ function SkillDetailModal({
   onClose: () => void;
   onInstall: () => void;
   onChanged: (skill: SkillDetail) => void;
+  onDisable: () => void;
   onDelete: () => void;
   onNotice: (message: string) => void;
 }) {
@@ -568,6 +568,9 @@ function SkillDetailModal({
           <div className="ml-auto flex shrink-0 items-center gap-1">
             {skill.origin === "user" ? (
               <>
+                <Button size="xs" variant="ghost" disabled={saving || deleting}
+                  onClick={() => void exportSkillPackage(skill.id).catch(() => onNotice("技能导出失败"))}>导出 ZIP</Button>
+                <Button size="xs" variant="ghost" disabled={saving || deleting} onClick={onDisable}>停用</Button>
                 <Button size="xs" variant="ghost" onClick={() => setEditing((value) => !value)} disabled={saving || deleting}>
                   <Pencil size={14} />{editing ? "返回文件" : "编辑"}
                 </Button>

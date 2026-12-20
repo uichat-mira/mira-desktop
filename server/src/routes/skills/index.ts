@@ -1,3 +1,6 @@
+import path from "node:path";
+import { exportPackage } from "@/skills/skill-package.js";
+import { publish, readUpload } from "./packages.js";
 import type { FastifyPluginAsync } from "fastify";
 import {
   getSkillCatalogDetail,
@@ -5,11 +8,10 @@ import {
   listSkillCatalogSummaries,
   type SkillCatalogSummary,
 } from "@/skills/catalog.js";
-import { getDefaultSkillRegistry } from "@/skills/context/scanner.js";
+import { getDefaultSkillRegistry, resolveUserSkillsRoot } from "@/skills/context/scanner.js";
 import { migrateLegacyUserSkillPackages } from "@/skills/user-skill-migration.js";
 import {
   deleteUserSkill,
-  importMarkdownSkill,
   setUserSkillEnabled,
   updateUserSkill,
   type UpdateUserSkillInput,
@@ -17,7 +19,7 @@ import {
 import { success } from "@/utils/index.js";
 import { badRequest, notFound, routeHandler } from "@/utils/route-errors.js";
 
-const MAX_SKILL_MARKDOWN_BYTES = 512 * 1024;
+
 type SetSkillEnabledBody = {
   enabled: boolean;
 };
@@ -48,47 +50,41 @@ const skillsRoutes: FastifyPluginAsync = async (app) => {
   app.get(
     "/skills/catalog",
     routeHandler("Failed to list Skill catalog", async () => {
-      const skills = await listSkillCatalogSummaries();
+      const disabledIds = new Set<string>();
+      const skills = await listSkillCatalogSummaries(disabledIds);
       return success(
-        { skills: skills.map(withRuntimeStatus) },
+        { skills: skills.map(withRuntimeStatus), disabledIds: [...disabledIds] },
         "Skill catalog",
       );
     }),
   );
 
-  app.post(
+  type ImportQuery = {Querystring: {preview?: string; file?: string; replace?: string}};
+  app.post<ImportQuery>(
     "/skills/import",
-    routeHandler("Failed to import Markdown Skill", async (request) => {
-      const upload = await request.file({
-        limits: {
-          files: 1,
-          fileSize: MAX_SKILL_MARKDOWN_BYTES,
-        },
-      });
-      if (!upload) throw badRequest("请选择一个 Markdown 文件");
-      if (!upload.filename.toLowerCase().endsWith(".md")) {
-        throw badRequest("当前只支持导入 .md / SKILL.md 文件");
-      }
-      const buffer = await upload.toBuffer();
-      if (buffer.byteLength === 0) throw badRequest("Markdown 文件内容为空");
-      const protectedSkillIds = await getProtectedSkillIds();
+    routeHandler<ImportQuery>("Failed to import Skill", async (request) => {
       try {
-        const imported = await importMarkdownSkill({
-          fileName: upload.filename,
-          content: buffer.toString("utf8"),
-        });
-        if (protectedSkillIds.has(imported.id)) {
-          await deleteUserSkill(imported.entry);
-          throw new Error(
-            `Skill id ${imported.id} is reserved by a system-installed Skill`,
-          );
-        }
-        invalidateSkillDiscovery();
-        const detail = await getSkillCatalogDetail(imported.id);
-        if (!detail) throw new Error("Imported Skill could not be rediscovered");
-        return success(withRuntimeStatus(detail), `Skill「${imported.name}」已导入`);
+        const result = await publish(await readUpload(request, request.query.preview === "1" || !!request.query.file), request.query);
+        if ("choices" in result) return success(result, "请选择技能");
+        if (!result.detail) throw new Error("技能导入失败");
+        return success(withRuntimeStatus(result.detail), "技能已导入");
       } catch (error) {
-        throw badRequest(error instanceof Error ? error.message : "Markdown Skill 导入失败");
+        throw badRequest(error instanceof Error ? error.message : "技能导入失败");
+      }
+    }),
+  );
+
+  app.get<{Params: {id: string}}>(
+    "/skills/:id/export",
+    routeHandler<{Params: {id: string}}>("Failed to export Skill", async (request, reply) => {
+      const detail = await getSkillCatalogDetail(request.params.id);
+      const manifest = getDefaultSkillRegistry().get(request.params.id);
+      if (!manifest || detail?.origin !== "user") throw badRequest("只能导出用户技能");
+      try {
+        const zip = await exportPackage(resolveUserSkillsRoot(), path.dirname(manifest.entry));
+        return reply.type("application/zip").send(zip);
+      } catch (error) {
+        throw badRequest(error instanceof Error ? error.message : "技能导出失败");
       }
     }),
   );

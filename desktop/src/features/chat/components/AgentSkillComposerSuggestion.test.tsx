@@ -1,4 +1,5 @@
 // @vitest-environment jsdom
+import { getSkillCatalog } from "@/shared/api/skills";
 import assert from "node:assert/strict";
 import { fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { test, vi } from "vitest";
@@ -211,4 +212,12 @@ test("caps long composer content and scrolls inside the editor", async () => {
   );
   assert.equal(editor.style.maxHeight, "min(240px, 35vh)");
   assert.equal(editor.style.overflowY, "auto");
+});
+
+test("refreshes open suggestions after package changes", async () => {
+  render(<AgentSkillComposerSuggestion text="$xlsx" onSelect={vi.fn()} />);
+  await screen.findByText("Excel 分析");
+  vi.mocked(getSkillCatalog).mockResolvedValueOnce({skills: []});
+  fireEvent(window, new Event("mira:skills-changed"));
+  await waitFor(() => assert.equal(screen.queryByText("Excel 分析"), null));
 });

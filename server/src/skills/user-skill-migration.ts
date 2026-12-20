@@ -1,3 +1,4 @@
+import { checkDirectory, checkSkillId } from "./skill-package.js";
 import type { Dirent } from "node:fs";
 import fs from "node:fs/promises";
 import path from "node:path";
@@ -55,7 +56,7 @@ const normalizeCategory = (value: string) => {
 
 const isFile = async (target: string) => {
   try {
-    return (await fs.stat(target)).isFile();
+    return (await fs.lstat(target)).isFile();
   } catch {
     return false;
   }
@@ -104,6 +105,12 @@ export const migrateLegacyUserSkillPackages = async (): Promise<UserSkillMigrati
 
     const id = String(metadata.id || metadata.name || entry.name).trim() || entry.name;
     const category = normalizeCategory(String(metadata.category || DEFAULT_CATEGORY));
+    try {
+      checkSkillId(id);
+    } catch {
+      result.skipped.push({id, path: legacyDir, reason: "Invalid Skill id"});
+      continue;
+    }
     const targetDir = path.join(root, category, id);
     const targetSkillFile = path.join(targetDir, "SKILL.md");
 
@@ -114,6 +121,7 @@ export const migrateLegacyUserSkillPackages = async (): Promise<UserSkillMigrati
 
     try {
       await fs.mkdir(path.dirname(targetDir), { recursive: true });
+      await checkDirectory(root, path.dirname(targetDir));
       await fs.rename(legacyDir, targetDir);
       result.migrated.push({ id, from: legacyDir, to: targetDir });
     } catch (error) {

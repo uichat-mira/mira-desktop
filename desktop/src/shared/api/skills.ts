@@ -1,4 +1,4 @@
-import { del, get, post, put } from "@/shared/lib/request";
+import { client, del, get, post, put } from "@/shared/lib/request";
 
 const SKILLS_ROUTE = "/skills";
 
@@ -81,7 +81,7 @@ export type SetSkillEnabledResult = {
 };
 
 export const getSkillCatalog = () =>
-  get<{ skills: SkillCatalogItem[] }>(`${SKILLS_ROUTE}/catalog`);
+  get<{ skills: SkillCatalogItem[]; disabledIds?: string[] }>(`${SKILLS_ROUTE}/catalog`);
 
 export const getSkillDetail = (id: string) =>
   get<SkillDetail>(`${SKILLS_ROUTE}/${encodeURIComponent(id)}`);
@@ -116,3 +116,29 @@ export const deleteSkill = (id: string) =>
 
 export const installSkillRuntime = (id: string) =>
   post<SkillDetail>(`${SKILLS_ROUTE}/${encodeURIComponent(id)}/runtime/install`, {});
+
+export type PackageChoice = {
+  file: string;
+  id: string;
+  installed: boolean;
+  disabled: boolean;
+  protected: boolean;
+};
+
+export function importSkillPackage(files: File[], choice?: PackageChoice) {
+  const data = new FormData();
+  for (const file of files) {
+    data.append(file.webkitRelativePath ? "path:" + encodeURIComponent(file.webkitRelativePath) : "file", file);
+  }
+  const params = choice ? {file: choice.file, replace: choice.installed ? choice.id : undefined} : {preview: "1"};
+  return post<SkillDetail | {choices: PackageChoice[]}>(SKILLS_ROUTE + "/import", data, {params});
+}
+
+export async function exportSkillPackage(id: string) {
+  const {data} = await client.get<Blob>(SKILLS_ROUTE + "/" + encodeURIComponent(id) + "/export", {responseType: "blob"});
+  const link = document.createElement("a");
+  link.href = URL.createObjectURL(data);
+  link.download = id + ".zip";
+  link.click();
+  setTimeout(() => URL.revokeObjectURL(link.href), 1000);
+}
