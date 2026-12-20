@@ -26,10 +26,7 @@ def office_program():
     return next((str(p) for p in paths if p.is_file() and p.is_absolute()), None)
 
 
-def convert(source, fmt):
-    exe = office_program()
-    if not exe:
-        raise RuntimeError("LibreOffice required: set WENSHU_SOFFICE")
+def validate_package(source):
     with ZipFile(source) as package:
         for key in package.namelist():
             if key.endswith(".rels") and parse(package.read(key)).xpath(
@@ -47,6 +44,13 @@ def convert(source, fmt):
                         for s in ("WEBSERVICE", "DDE(", "RTD(", "://", "FILE:", "|")
                     ):
                         raise ValueError("External formula refused")
+
+
+def convert(source, fmt):
+    exe = office_program()
+    if not exe:
+        raise RuntimeError("LibreOffice required: set WENSHU_SOFFICE")
+    validate_package(source)
     dest = Path.cwd() / "converted"
     dest.mkdir()
     profile_path = Path.cwd() / "profile"

@@ -82,7 +82,7 @@ export function createWenshuServer({
   const cell = z.union([z.string(), z.number(), z.boolean(), z.null()])
   tool(
     'xlsx_create',
-    'Create a workbook. Leading = always means a formula. Use cell references like =B2-B3, never labels. Formula results are verified via LibreOffice before saving.',
+    'Create a workbook. Leading = always means a formula. Use cell references like =B2-B3, never labels. Formula results are verified via IronCalc before saving.',
     {
       output: book,
       sheets: z.record(text, z.array(z.array(cell))),
@@ -111,7 +111,7 @@ export function createWenshuServer({
   )
   tool(
     'xlsx_recalculate',
-    'Run LibreOffice and verify formula caches on a new copy. Refuses missing results or errors.',
+    'Run IronCalc and verify formula caches on a new copy. Refuses missing results or errors.',
     {
       input: book,
       output: book,

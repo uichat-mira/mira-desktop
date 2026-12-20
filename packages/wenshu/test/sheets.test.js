@@ -41,8 +41,6 @@ w.save('base.xlsx')`)
   py(`from zipfile import ZipFile
 with ZipFile('base.xlsx') as a, ZipFile('f.xlsx') as b:
  assert [k for k in a.namelist() if a.read(k)!=b.read(k)]==['xl/worksheets/sheet1.xml']`)
-  if (!process.env.WENSHU_SOFFICE)
-    return t.diagnostic('LibreOffice checks require WENSHU_SOFFICE')
   assert.equal(
     (
       await call('xlsx_recalculate', {
@@ -95,4 +93,67 @@ assert all(a['Sales'][f'C{i}'].value==f'=A{i}-B{i}' and b['Sales'][f'C{i}'].valu
     call('xlsx_recalculate', { input: 'error.xlsx', output: 'no.xlsx' }),
   )
   py("import os;assert not os.path.exists('no.xlsx')")
+})
+
+test('recomputes changed cross-sheet DCF and NPV without trusting stale caches', async (t) => {
+  const { call, py } = await fixture(t)
+  const initial = await call('xlsx_create', {
+    sheets: {
+      收入: [[120], [140]],
+      现金流: [["='收入'!A1-80"], ["='收入'!A2-80"]],
+      估值: [["='现金流'!A1*1.02/(0.1-0.02)", "=NPV(0.1,'现金流'!A1:A2)", '=1>0', '="#DIV/0!"']],
+    },
+    output: 'before.xlsx',
+  })
+  assert.equal(initial.engine, 'IronCalc')
+  assert.equal(initial.verified, 6)
+  await call('xlsx_fill', {
+    input: 'before.xlsx', output: 'changed.xlsx',
+    sheet: '收入', range: 'A1', formula: '=150',
+  })
+  await call('xlsx_recalculate', { input: 'changed.xlsx', output: 'after.xlsx' })
+  for (const [input, cash] of [['before.xlsx', 40], ['after.xlsx', 70]]) {
+    const { rows, cached } = await call('xlsx_read', { input, sheet: '估值', range: 'A1:D1' })
+    assert.equal(rows[0][1], "=NPV(0.1,'现金流'!A1:A2)")
+    const [dcf, npv, logical, text] = cached[0]
+    assert.ok(Math.abs(dcf - cash * 12.75) < 1e-9)
+    assert.ok(Math.abs(npv - (cash / 1.1 + 60 / 1.21)) < 1e-9)
+    assert.equal(logical, true)
+    assert.equal(text, '#DIV/0!')
+  }
+  await assert.rejects(call('xlsx_create', {
+    sheets: { Bad: [['=1/0']] }, output: 'failed.xlsx',
+  }), /#DIV\/0!/)
+  py("import os; assert not os.path.exists('failed.xlsx')")
+})
+
+test('shared formula references move by row and external formulas never publish', async (t) => {
+  const { call, py } = await fixture(t)
+  await call('xlsx_create', {
+    sheets: { Sales: [[120, 80, '=A1-B1'], [200, 81, '=A2-B2']] },
+    draft: true, output: 'base.xlsx',
+  })
+  py(`from zipfile import ZipFile
+from lxml import etree as ET
+with ZipFile('base.xlsx') as src, ZipFile('shared.xlsx','w') as dst:
+ for key in src.namelist():
+  data=src.read(key)
+  if key=='xl/worksheets/sheet1.xml':
+   root=ET.fromstring(data)
+   first,second=root.xpath('//*[local-name()="f"]')
+   for node in (first,second):
+    node.set('t','shared')
+    node.set('si','0')
+   first.set('ref','C1:C2')
+   second.text=None
+   data=ET.tostring(root)
+  dst.writestr(key,data)`)
+  await call('xlsx_recalculate', { input: 'shared.xlsx', output: 'verified.xlsx' })
+  const result = await call('xlsx_read', { input: 'verified.xlsx', sheet: 'Sales', range: 'C1:C2' })
+  assert.deepEqual(result.cached, [[40], [119]])
+  assert.deepEqual(result.rows, [['=A1-B1'], ['=A2-B2']])
+  await assert.rejects(call('xlsx_create', {
+    sheets: { Bad: [['=WEBSERVICE("https://example.invalid")']] }, output: 'external.xlsx',
+  }), /External formula refused/)
+  py("import os; assert not os.path.exists('external.xlsx')")
 })

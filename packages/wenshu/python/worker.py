@@ -1,4 +1,5 @@
 import json
+import os
 import sys
 import zipfile
 from pathlib import Path
@@ -22,8 +23,12 @@ def main():
         "xlsx": "sheets",
         "docx": "word",
     }[name.split("_")[0]]
-    result = getattr(__import__(module), name)(**data)
-    print(json.dumps(result, allow_nan=False))
+    # Native libraries (including IronCalc) can log directly to fd 1.
+    # Reserve a private descriptor for the single JSON protocol response.
+    with os.fdopen(os.dup(1), "w", encoding="utf-8") as response:
+        os.dup2(2, 1)
+        result = getattr(__import__(module), name)(**data)
+        print(json.dumps(result, allow_nan=False), file=response)
 
 
 if __name__ == "__main__":

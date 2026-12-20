@@ -15,7 +15,7 @@ export WENSHU_SOFFICE="/Applications/LibreOffice.app/Contents/MacOS/soffice"
 node src/bin.js /absolute/authorized/workspace
 ```
 
-将最后一行作为客户端启动命令，也可使用安装后的 bin 名 `wenshu-mcp`。显式传入两个环境变量。LibreOffice 用于重算及 Office 导出、预览，其他工具按需加载依赖。Linux 中文渲染需安装可用的 CJK 字体。未提供 WENSHU_SOFFICE 时使用 PATH 中的 soffice，缺失会报错。完整测试须显式配置 WENSHU_SOFFICE，执行 `pnpm test`。可用 WENSHU_TEST_DIR 指定临时目录，WENSHU_KEEP=1 保留证据。
+将最后一行作为客户端启动命令，也可使用安装后的 bin 名 `wenshu-mcp`。显式传入两个环境变量。IronCalc 在本地重算 Excel。LibreOffice 用于 Office 导出和 MCP 版面预览，其他工具按需加载依赖。Linux 中文渲染需安装可用的 CJK 字体。未提供 WENSHU_SOFFICE 时使用 PATH 中的 soffice，缺失会报错。完整测试须显式配置 WENSHU_SOFFICE，执行 `pnpm test`。可用 WENSHU_TEST_DIR 指定临时目录，WENSHU_KEEP=1 保留证据。
 
 ## 调用
 
@@ -26,7 +26,7 @@ node src/bin.js /absolute/authorized/workspace
 ```
 
 - Word 用 docx_create 创建标题、章节、插图和目录。docx_review 按唯一正文锚点添加批注，可选修订替换。docx_read 返回正文及修订计数。
-- Excel 用 xlsx_create 建表，含公式时默认经 LibreOffice 验算后发布，显式 draft=true 仅保存未重算草稿。xlsx_fill 平移公式，xlsx_recalculate 另存重算副本，xlsx_read 对比公式与缓存。编辑后缓存可能过时。只对重算成功的副本使用结果。读取每次上限 2,000 格，填充上限 100,000 格。
+- Excel 用 xlsx_create 建表，含公式时默认经 IronCalc 验算后发布。支持普通与共享公式，拒绝数组公式、数据表公式及计算错误，显式 draft=true 仅保存未重算草稿。xlsx_fill 平移公式，xlsx_recalculate 另存重算副本，xlsx_read 对比公式与缓存。编辑后缓存可能过时。只对重算成功的副本使用结果。读取每次上限 2,000 格，填充上限 100,000 格。
 - PPT 用 pptx_create 建可编辑文字和共享版式，pptx_read 查文本、对象与越界，pptx_replace 只替换指定页单一文本片段。几何检查无法证明没有遮挡。
 - PDF 用 pdf_create 排版，pdf_read 提取所选页文本、表格与文档表单，pdf_fill 填文本框，pdf_split 抽取页面，pdf_merge 合并。同名字段冲突会中止。
 - office_export 生成 PDF。page_preview 逐页返回 PNG 引用和 MCP image。逐页查看截断、错字、遮挡，修正源文件后用新文件名重新生成。返回的 structuredContent.artifact 含相对路径和字节数。
@@ -42,5 +42,5 @@ node src/bin.js /absolute/authorized/workspace
 选型、固定上游提交及对照实验见 [WS-01](../../docs/architecture/wenshu-ws01.md)。沿用 OpenAI 的逐页渲染、Anthropic 的修订校验与公式缓存分离方法。采用上游库 API，未复制第三方技能包、字体、Office 二进制或旧文枢代码。
 
 - npm 版本见 package.json 和根 pnpm-lock.yaml。[MCP SDK](https://github.com/modelcontextprotocol/typescript-sdk)、[Zod](https://github.com/colinhacks/zod)、[PptxGenJS](https://github.com/gitbrent/PptxGenJS) 均为 MIT。
-- PyPI 直接依赖见 requirements.txt。python-docx、python-pptx、openpyxl、pdfplumber 为 MIT，Pillow 为 MIT-CMU，lxml、pypdf 和 ReportLab 使用 BSD 系许可。pypdfium2 及 PDFium 需随发行方式核对上游 LICENSE、第三方许可及 NOTICE。LibreOffice 26.8.3.1 在本次验收中外置使用。
+- PyPI 直接依赖见 requirements.txt。IronCalc 0.9.1（MIT 或 Apache-2.0）使用 Python 3.11 二进制包，升级时同步 requirements.lock 中各平台 wheel 的 SHA-256 并重跑 test/sheets.test.js。python-docx、python-pptx、openpyxl、pdfplumber 为 MIT，Pillow 为 MIT-CMU，lxml、pypdf 和 ReportLab 使用 BSD 系许可。pypdfium2 及 PDFium 需随发行方式核对上游 LICENSE、第三方许可及 NOTICE。LibreOffice 26.8.3.1 在本次验收中外置使用。
 - 升级时逐项比对 API、依赖树和许可，重新生成锁文件，复跑独立安装、协议测试及 [12 题](VERIFICATION.md)，对比文件结构、公式缓存及页面。发布打包前单独核对二进制和字体再分发条件。

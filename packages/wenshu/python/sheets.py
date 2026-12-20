@@ -1,10 +1,12 @@
 from datetime import date, time
+from math import isfinite
 from zipfile import ZipFile
 
-from convert import convert, parse
+from convert import parse, validate_package
 from lxml import etree as ET
 from openpyxl import Workbook, load_workbook
 from openpyxl.formula.translate import Translator
+from openpyxl.utils.cell import coordinate_to_tuple
 from openpyxl.utils import column_index_from_string, get_column_letter, range_boundaries
 
 NS = "{http://schemas.openxmlformats.org/spreadsheetml/2006/main}"
@@ -132,7 +134,12 @@ def xlsx_fill(input, output, sheet, range, formula):
 
 def xlsx_recalculate(input, output):
     # Only transplant computed values. Keep charts, styles and original formula text.
-    calc = load_workbook(convert(input, "xlsx"), data_only=True)
+    import ironcalc
+
+    validate_package(input)
+    calc = ironcalc.load_from_xlsx(str(input))
+    calc.evaluate()
+    sheets = {s["name"]: i for i, s in enumerate(calc.get_worksheets_properties())}
     original = load_workbook(input, read_only=True)
     total = 0
     with ZipFile(input) as src, ZipFile(output, "w") as dst:
@@ -145,20 +152,22 @@ def xlsx_recalculate(input, output):
                 for f in root.iter(NS + "f"):
                     cell = f.getparent()
                     ref = cell.get("r")
-                    result = calc[name][ref]
-                    if result.data_type == "e" or type(result.value) not in (
-                        int,
-                        float,
-                        bool,
-                        str,
+                    if f.get("t", "normal") not in ("normal", "shared"):
+                        raise ValueError(f"Unsupported formula type at {name}!{ref}")
+                    pos = (sheets[name], *coordinate_to_tuple(ref))
+                    kind = calc.get_cell_type(*pos)
+                    val = calc.get_cell_value(*pos)
+                    if (
+                        kind == ironcalc.CellType.ErrorValue
+                        or type(val) not in (int, float, bool, str)
+                        or (isinstance(val, float) and not isfinite(val))
                     ):
                         raise ValueError(
-                            f"Unverified result {name}!{ref}: {result.value}. Use cell references, not labels after =."
+                            f"Unverified result {name}!{ref}: {val}. Use cell references, not labels after =."
                         )
                     v = cell.find(NS + "v")
                     if v is None:
                         v = ET.SubElement(cell, NS + "v")
-                    val = result.value
                     cell.set(
                         "t",
                         "b"
@@ -172,4 +181,4 @@ def xlsx_recalculate(input, output):
                 buf = ET.tostring(root)
             dst.writestr(item, buf)
     load_workbook(output, read_only=True, data_only=True)
-    return {"engine": "LibreOffice", "verified": total}
+    return {"engine": "IronCalc", "verified": total}

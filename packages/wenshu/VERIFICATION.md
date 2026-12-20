@@ -73,3 +73,12 @@ T3 由当前会话操作独立客户端，读取文本与真实页面，调整�
 - 从未签名 DMG 复制应用，隔离启动 Electron，连接器就绪且授权关闭。检查 app.asar 和 server.cjs，office-suite、officeSuite、wenshu-office 和四个旧工具 ID 均为零，builtin~wenshu 仍存在。旧工具及四个技能目录下的文件数由 55 降至 0。server.cjs 从 20,895,245 降至 15,816,720 字节。DMG 从 305,027,473 降至 302,665,420 字节。
 - 新数据目录用主机 uv 缓存和外置 LibreOffice，安装、自检、授权与撤销通过。另用 WS03 安装包建立隔离数据，保留同一数据库、测试密钥、用户技能、私有 Python 环境和工作区，切换 WS04 包内后端。首次测试因脚本每次生成新密钥导致启动失败。固定测试密钥后无须重装，原授权保持关闭，技能目录与文件读取通过。
 - 用 WS04 包内 MCP 回读上轮真实模型生成的四个合成文件，逐一核对 SHA-256 不变。Word、PDF、PPT 均含 120、80、40，Excel 保留 =B2-B3 和缓存值 40。独立包与 DMG 内入口分别执行 5 组测试。未验证真实用户资料迁移、桌面点击、macOS x64 或 Windows x64。
+
+## WS-06 第一轮 · 2026-12-20 · #679
+
+基线 73808436，macOS arm64，Node 26.13.1，Python 3.11.16。隔离环境通过 uv pip install --only-binary :all: --require-hashes -r requirements.lock 安装。IronCalc 0.9.1 的 CPython 3.11 wheel 在 macOS arm64、macOS x64、Windows x64 分别为 3321473、3426005、3451484 字节。仅首个平台实测，安装后新增文件合计 8875025 字节。WS05 渲染资源另计 15.11 MiB。未测安装包差值。
+
+- 在包目录设 WENSHU_PYTHON 指向隔离解释器，执行 `WENSHU_SOFFICE=/nonexistent node --test test/sheets.test.js`，3 组通过。千行、跨表、图表、共享公式、中文工作表和过期缓存均走 stdio。DCF 510 → 892.5，NPV 按两笔独立贴现值核对。错误值、错误同名文本和外部公式分别验证。数组与数据表公式拒绝重算。
+- 配置真实 LibreOffice 后，包内 pnpm test 7 组通过。server 目录 pnpm exec vitest run src/wenshu/builtin.test.ts 两组通过，含内置建表、引擎核对及文件引用。根目录 pnpm check 通过。整组自检仍需要 LibreOffice。
+- 隔离对照使用 office2pdf 0.12.1（Apache-2.0），arm64 CLI 77370848 字节，strip -x 副本 64781496 字节，未加入发行依赖。对照 sheets.test.js 的千行样本，对原件与仅替换 xl/charts/chart1.xml 的副本执行 office2pdf。副本用 openpyxl NumData 将 Sales!A1:A4 的 120、121、122、123 写入系列 numCache。两份均返回成功、28 页，第 28 页原件空框，副本显示四根柱子。仅验证该系列，未验证通用图表缓存生成与失效处理。
+- 主会场 .test-artifact/ws06 下 cache.py、visual.py、pdf/ 及 compare.jpg 保留对照与逐页栅格。8 份输出 64 页通过非空检查。非空不能证明排版正确。未完成无 LibreOffice 的内置启动、全部版式保真及三平台安装验收。

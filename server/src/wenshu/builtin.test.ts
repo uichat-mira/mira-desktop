@@ -93,6 +93,23 @@ test.runIf(process.env.WENSHU_PYTHON && process.env.WENSHU_SOFFICE)(
             metadata: expect.objectContaining({ path: args.output }),
           }),
         );
+        const create = getToolImplementation("mcp:builtin~wenshu:tool:xlsx_create")!;
+        const sheet = await create.execute({
+          ...ctx,
+          signal: new AbortController().signal,
+          args: {
+            sheets: { Sales: [[120, 80, "=A1-B1"]], Summary: [["=Sales!C1"]] },
+            output: "profit.xlsx",
+          },
+        });
+        expect(sheet.isError).toBe(false);
+        expect(JSON.stringify(sheet.content)).toContain("IronCalc");
+        expect(addArtifact).toHaveBeenLastCalledWith(
+          expect.objectContaining({
+            kind: "table",
+            metadata: expect.objectContaining({ path: "profit.xlsx" }),
+          }),
+        );
       });
     } finally {
       await service.stop();
