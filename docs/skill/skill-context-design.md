@@ -1,6 +1,6 @@
 # Skill Context / Progressive Disclosure 设计
 
-Status: Current
+Status: Superseded
 Protocol: V1 Settled
 Owner: chat / runtime / docs
 Last verified: 2026-07-23
@@ -8,12 +8,14 @@ Layer: raw-source
 Module: SKILL
 Feature: SkillContext
 Doc Type: design
-Canonical: true
+Canonical: false
 Related:
   - ./README.md
   - ./skill-runtime-design.md
   - ./skill-package-runtime-contract.md
   - ../harness/agentgraph-harness-protocol.md
+
+> SK01 已移除本文中的匹配器、披露视图和上下文提供器。当前行为见[技能合同](README.md)。
 
 ## Purpose
 

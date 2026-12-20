@@ -1,12 +1,12 @@
 ---
-status: current
+status: superseded
 owner: agent-runtime / skill-runtime
 last_verified: 2026-07-30
 layer: raw-source
 module: Agent
 feature: SubAgentExecution
 doc_type: reference
-canonical: true
+canonical: false
 related:
   - ../AGENT_CURRENT_TRUTH.md
   - README.md
@@ -15,9 +15,9 @@ related:
   - ../../server/src/agent/nodes/generic-task-subagent.ts
 ---
 
-# SubAgent 与 Skill 执行当前参考
+# SubAgent 与 Skill 执行历史参考
 
-> 本页记录当前已经落地的 task-local SubAgent execution。它不再是 Candidate / Pilot，也不代表 Mira 已经成为开放式多 Agent 系统。
+> 旧执行路径已退役。当前调用和恢复语义见[技能合同](README.md)。
 
 ## 1. 当前存在两类 SubAgent
 

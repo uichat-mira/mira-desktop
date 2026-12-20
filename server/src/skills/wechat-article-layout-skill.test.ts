@@ -2,8 +2,9 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { describe, expect, it } from "vitest";
 import { SkillLoader } from "./context/loader.js";
-import { SkillContextProvider } from "./context/provider.js";
-import { SkillRegistry, SkillScanner } from "./context/scanner.js";
+import { readFile } from "node:fs/promises";
+import { parseFrontmatter } from "./standard-manifest.js";
+import { SkillScanner } from "./context/scanner.js";
 
 const skillsRoot = path.dirname(fileURLToPath(import.meta.url));
 
@@ -49,22 +50,8 @@ describe("WeChat article layout Skill", () => {
 
   it("keeps the agent instructions concise and operational", async () => {
     const manifest = await loadManifest();
-    const registry = new SkillRegistry({
-      scan: async () => [manifest],
-    } as SkillScanner);
-    const provider = new SkillContextProvider(registry);
-    const context = await provider.prepare({
-      query: "$wechat-article-layout 帮我把这篇文章排成公众号可粘贴 HTML",
-      messages: [
-        {
-          role: "user",
-          content: "$wechat-article-layout 帮我把这篇文章排成公众号可粘贴 HTML",
-        },
-      ],
-    });
-    const body = context?.primary?.body ?? "";
-
-    expect(context?.primary?.id).toBe("wechat-article-layout");
+    const { body } = parseFrontmatter(await readFile(manifest.entry, "utf8"));
+    expect(manifest.id).toBe("wechat-article-layout");
     expect(body.length).toBeLessThan(3_000);
     expect(body).toContain(
       "请选择排版风格：终端暗黑、清爽简约、杂志暖调、学术规整",

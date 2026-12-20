@@ -6,8 +6,7 @@ import { discoverNativeSkills } from "@/agent/durable-runtime/skill";
 import { createTimestampedTestArtifactPath } from "@/test-support/artifacts";
 import { getSkillCatalogDetail, listSkillCatalogSummaries } from "./catalog";
 import { SkillScanner, getDefaultSkillRegistry } from "./context/scanner";
-import { SkillContextProvider } from "./context/provider";
-import { SkillMatcher } from "./context/matcher";
+import { loadSkillResource } from "./context/loader";
 import { readScopedSkill, hashSkillBody } from "./native-read";
 import { importMarkdownSkill, updateUserSkill, setUserSkillEnabled } from "./user-skills";
 
@@ -56,6 +55,46 @@ describe("AGT-091.2-A installed package contract", () => {
     }
   });
 
+  it("discloses summaries only and keeps explicit reads local to their scope", async () => {
+    const id = "manual-example";
+    const uri = `skill://${id}/SKILL.md`;
+    const raw = "---\nname: manual-example\ndescription: Manual only\ndisable-model-invocation: true\n---\nPRIVATE_BODY";
+    await importMarkdownSkill({ fileName: "SKILL.md", content: raw });
+    const ordinary = await discoverNativeSkills("manual-example");
+    const explicit = await discoverNativeSkills("/skill:manual-example");
+    expect(ordinary.prompt).not.toContain(uri);
+    expect(explicit.prompt).toContain(uri);
+    expect(explicit.prompt).not.toContain("PRIVATE_BODY");
+    await expect(readScopedSkill(explicit.scope, uri)).resolves.toMatchObject({ content: raw });
+    await expect(readScopedSkill(ordinary.scope, uri)).rejects.toThrow("unavailable");
+  });
+
+  it("reads only listed resources and observes refreshed files and revoked packages", async () => {
+    const skillId = "resource-example";
+    const content = "---\nname: resource-example\ndescription: Test references\n---\nBODY_MARKER";
+    const { entry } = await importMarkdownSkill({ fileName: "SKILL.md", content });
+    const directory = path.join(path.dirname(entry), "references");
+    await fs.mkdir(directory, { recursive: true });
+    const file = path.join(directory, "guide.md");
+    await fs.writeFile(file, "RESOURCE_MARKER");
+    const uri = `skill://${skillId}/references/guide.md`;
+    const read = () => loadSkillResource({ skillId, uri });
+    const native = await discoverNativeSkills("an unrelated task");
+    expect(native.prompt).toContain("Test references");
+    expect(native.prompt).not.toMatch(/BODY_MARKER|RESOURCE_MARKER|guide[.]md/);
+    await expect(readScopedSkill(native.scope, uri)).resolves.toMatchObject({ content: "RESOURCE_MARKER" });
+    await expect(read()).resolves.toMatchObject({ content: "RESOURCE_MARKER" });
+    await expect(loadSkillResource({ skillId, uri: uri.replace("guide.md", "../SKILL.md") }))
+      .rejects.toThrow("Unknown skill resource");
+    await fs.writeFile(file, "revised");
+    getDefaultSkillRegistry().invalidate();
+    await expect(read()).resolves.toMatchObject({ content: "revised" });
+    await setUserSkillEnabled(skillId, false);
+    getDefaultSkillRegistry().invalidate();
+    await expect(read()).rejects.toThrow("Unknown skill");
+    expect((await discoverNativeSkills("")).scope.has(skillId)).toBe(false);
+  });
+
   it("does not advertise retired Office packages", async () => {
     const unavailable = await discoverNativeSkills("");
     for (const id of ["docx", "xlsx", "pptx", "pdf"]) expect(unavailable.scope.has(id)).toBe(false);
@@ -69,12 +108,8 @@ describe("AGT-091.2-A installed package contract", () => {
     expect((await discoverNativeSkills("standard-example")).scope.has(installed.id)).toBe(false);
     const explicit = await discoverNativeSkills("/skill:standard-example");
     expect((await readScopedSkill(explicit.scope, "skill://standard-example/SKILL.md")).content).toBe(raw);
-    const manifests = await new SkillScanner().scan();
-    const matcher = new SkillMatcher();
-    const context = await new SkillContextProvider().prepare({ query: "Unrelated request", messages: [] });
-    expect(context?.skillVisibility?.skills.some(s => s.skillId === installed.id)).toBe(false);
-    expect(matcher.match({ query: "standard-example", messages: [], manifests }).primary).toBeNull();
-    expect(matcher.match({ query: "$standard-example", messages: [], manifests }).primary?.skillId).toBe(installed.id);
+    expect((await discoverNativeSkills("Unrelated request")).prompt).not.toContain(installed.id);
+    expect((await discoverNativeSkills("$standard-example")).scope.has(installed.id)).toBe(true);
     const updated = await updateUserSkill(installed.entry, { name: "Example" });
     const { frontmatter, body } = parseFrontmatter(updated.content);
     expect(frontmatter["disable-model-invocation"]).toBe(true);

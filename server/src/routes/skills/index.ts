@@ -5,7 +5,6 @@ import {
   listSkillCatalogSummaries,
   type SkillCatalogSummary,
 } from "@/skills/catalog.js";
-import { getDefaultSkillContextProvider } from "@/skills/context/provider.js";
 import { getDefaultSkillRegistry } from "@/skills/context/scanner.js";
 import { migrateLegacyUserSkillPackages } from "@/skills/user-skill-migration.js";
 import {
@@ -40,7 +39,6 @@ const getProtectedSkillIds = async () =>
 
 const invalidateSkillDiscovery = () => {
   getDefaultSkillRegistry().invalidate();
-  getDefaultSkillContextProvider().invalidate();
 };
 
 const skillsRoutes: FastifyPluginAsync = async (app) => {
