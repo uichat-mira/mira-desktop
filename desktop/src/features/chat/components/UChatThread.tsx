@@ -160,10 +160,14 @@ export default function UChatThread() {
   const [modelSaving, setModelSaving] = useState(false);
   const modelGroups = useMemo(() => languageProviders.map(provider => ({
     id: provider.id, label: provider.name,
-    options: provider.models.map(model => ({
-      value: JSON.stringify([provider.id, model.id]), label: model.name, keywords: [model.id],
-    })),
-  })), [languageProviders]);
+    options: provider.models.map(model => {
+      const info = provider.resolved?.[model.id];
+      const label = [model.name, info?.vision && t("settings.providers.vision"),
+        ...(info?.levels ?? []).map(level=>t("settings.agentExecution."+level))].filter(Boolean).join(" · ");
+      return {value: JSON.stringify([provider.id, model.id]), label, keywords: [model.id]};
+    }),
+  })), [languageProviders,t]);
+  const currentVision = mainModel && languageProviders.find(p=>p.id===mainModel.binding.providerId)?.resolved?.[mainModel.binding.modelId]?.vision;
   const changeMainModel = async (value: string) => {
     if (isRunning || modelSaving || modelsLoading) return;
     const [providerId, modelId] = JSON.parse(value) as [string, string];
@@ -524,7 +528,7 @@ export default function UChatThread() {
         enabled:isAgentEnabled && !historicalKnowledgeThread, disabled:isRunning || strengthSaving, value:strength, approvalValue:approval, onApprovalSelect:value=>void handleApproval(value), modelPicker: historicalKnowledgeThread ? undefined : {
         ariaLabel: t("settings.agentModels.defaultMain"),
         value: mainModel ? JSON.stringify([mainModel.binding.providerId, mainModel.binding.modelId]) : "",
-        selectedLabel: mainModel?.name || t("settings.agentModels.chooseMain"),
+        selectedLabel: mainModel ? mainModel.name + (currentVision ? " · "+t("settings.providers.vision") : "") : t("settings.agentModels.chooseMain"),
         groups: modelGroups, searchPlaceholder: t("settings.agentModels.search"),
         emptyText: modelError || t(modelGroups.some(group => group.options.length) ? "settings.agentModels.noMatches" : "settings.agentModels.emptyCatalog"),
         disabled: isRunning || modelSaving || modelsLoading, onChange: value => void changeMainModel(value),

@@ -316,7 +316,7 @@ resources/node-runtime/node.exe resources/server/server.cjs
 
 macOS 上的 `pnpm dev` 会在启动前执行 `scripts/prepare-electron-macos-dev.mjs`。该脚本只在 Darwin 上为 npm 下载的 `Electron.app` 补本机 ad-hoc 开发签名，用于通过本地 Gatekeeper 执行检查；它不会进入 release payload，也不能替代正式包的 Developer ID 签名、公证与 staple。
 
-随后执行的 `scripts/prepare-node-pty-macos-dev.mjs` 只恢复当前 `darwin-${arch}` node-pty `spawn-helper` 的执行位，用于修复上游 npm 包权限缺失导致的 `posix_spawnp failed`。它不读取或修改 `win32-*` 预构建目录；正式 macOS payload 仍需在 staging 阶段独立验证文件模式。
+随后执行的 `scripts/prepare-node-pty-macos-dev.mjs` 只恢复当前 `darwin-${arch}` node-pty `spawn-helper` 的执行位，用于修复上游 npm 包权限缺失导致的 `posix_spawnp failed`。它不读取或修改 `win32-*` 预构建目录；正式打包时，`server/build.js` 独立将 macOS 暂存副本中当前架构的 `spawn-helper` 权限设为 `0755`。`scripts/smoke-staged-server-runtime.mjs` 使用随包 Node 通过 node-pty 启动系统 Shell 并核对退出码。
 
 macOS 开发态 smoke：
 

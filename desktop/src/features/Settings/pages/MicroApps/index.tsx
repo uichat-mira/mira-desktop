@@ -1,6 +1,6 @@
 import { useEffect, useState } from "react";
 import { useTranslation } from "react-i18next";
-import { BookOpen, ChevronRight, FileText, Search } from "lucide-react";
+import { BookOpen, ChevronRight, Search } from "lucide-react";
 import { Link } from "react-router-dom";
 import SettingsPageLayout from "../../components/SettingsPageLayout";
 import Alert from "@/shared/ui/Alert";
@@ -28,14 +28,6 @@ const featuredStudioEntries = [
     capabilityTags: ["basic"],
   },
   {
-    key: "officeSuite",
-    route: "/settings/micro-apps/office-suite",
-    capabilityTags: ["skill"],
-    title: "文枢",
-    description: "Word、Excel 与 PowerPoint 的本地处理与调试工作台。",
-    actionLabel: "打开",
-  },
-  {
     key: "github",
     route: "/settings/micro-apps/github",
     capabilityTags: ["toolkit"],
@@ -47,7 +39,6 @@ const featuredStudioEntries = [
 
 const featuredStudioIcons = {
   notion: NotionIcon,
-  officeSuite: FileText,
   github: Github,
 } as const;
 
@@ -55,7 +46,6 @@ const capabilityFilters = [
   "all",
   "basic",
   "mcp",
-  "skill",
   "toolkit",
 ] as const;
 

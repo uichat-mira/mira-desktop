@@ -13,8 +13,7 @@ import {
   getSkillCatalog,
   getSkillDetail,
   getSkillFileContent,
-  importSkillMarkdown,
-  installSkillRuntime,
+  importSkillPackage,
   updateSkill,
 } from "../skills";
 
@@ -36,22 +35,23 @@ describe("skills api", () => {
     expect(get).toHaveBeenCalledWith("/skills/my%20skill/files/reference/%E7%A4%BA%E4%BE%8B.md");
   });
 
-  it("imports, updates, deletes and installs runtime through /skills", async () => {
+  it("previews packages before explicit replacement, edits and deletion", async () => {
     vi.mocked(post).mockResolvedValue({});
     vi.mocked(put).mockResolvedValue({});
     vi.mocked(del).mockResolvedValue({ id: "demo" });
 
     const file = new File(["# Demo"], "SKILL.md", { type: "text/markdown" });
-    await importSkillMarkdown(file);
-    expect(post).toHaveBeenCalledWith("/skills/import", expect.any(FormData));
+    await importSkillPackage([file]);
+    expect(post).toHaveBeenCalledWith("/skills/import", expect.any(FormData), { params: { preview: "1" } });
+    await importSkillPackage([file], { id: "demo", file: "SKILL.md", installed: true, disabled: false, protected: false });
+    expect(post).toHaveBeenLastCalledWith("/skills/import", expect.any(FormData), {
+      params: { file: "SKILL.md", replace: "demo" },
+    });
 
     await updateSkill("demo", { name: "Demo 2", featured: true });
     expect(put).toHaveBeenCalledWith("/skills/demo", { name: "Demo 2", featured: true });
 
     await deleteSkill("demo");
     expect(del).toHaveBeenCalledWith("/skills/demo");
-
-    await installSkillRuntime("demo");
-    expect(post).toHaveBeenCalledWith("/skills/demo/runtime/install", {});
   });
 });

@@ -209,6 +209,7 @@ export interface ToolDefinition {
   domain: ToolDomain;
   source: "internal" | "external";
   sourceLabel?: string;
+  connector?: { id: string; name: string; summary: string };
   mode: ToolMode;
   inputSchema: Record<string, unknown>;
   inputSchemaByExposure?: Partial<

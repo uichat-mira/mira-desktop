@@ -4,14 +4,17 @@ import { useEffect, useMemo, useState } from "react";
 import { Box } from "lucide-react";
 import { Mention, MentionsInput } from "@impelsys/react-mentions";
 import {
-  getWenshuSkillCatalog,
-  type WenshuSkillPackageDefinition,
-} from "@/shared/api/officeSuiteSkills";
+  getSkillCatalog,
+  type SkillCatalogItem,
+} from "@/shared/api/skills";
 import { getMcpTools, type HarnessToolDefinition } from "@/shared/api/tools";
+
+import { useTranslation } from "react-i18next";
 
 const explicitSkillDraftPattern = /(^|\s)\$([a-z0-9_-]*)$/i;
 const appliedSkillPattern = /@\(([a-z0-9_-]+)\)/gi;
-const appliedToolkitPattern = /~\(([a-z0-9_-]+)\)/gi;
+// The composer inserts one separator after a toolkit mention.
+const appliedToolkitPattern = /~\(([a-z0-9_-]+)\) ?/gi;
 const appliedSkillMarkup = "@(__id__)";
 const appliedSkillRegex = /@\(([a-z0-9_-]+)\)/;
 const appliedToolkitMarkup = "~(__id__)";
@@ -20,11 +23,10 @@ const explicitToolkitDraftPattern = /(^|\s)@([^\s]*)$/u;
 const composerEditorMaxHeight = "min(240px, 35vh)";
 
 type AgentSkillSuggestion = Pick<
-  WenshuSkillPackageDefinition,
-  "id" | "name" | "description"
+  SkillCatalogItem,
+  "id" | "name" | "description" | "invocation"
 >;
 
-let cachedAgentSkills: AgentSkillSuggestion[] | null = null;
 let agentSkillsRequest: Promise<AgentSkillSuggestion[]> | null = null;
 type AgentToolkitSuggestion = Pick<
   NonNullable<HarnessToolDefinition["workbench"]>,
@@ -34,24 +36,30 @@ let cachedAgentToolkits: AgentToolkitSuggestion[] | null = null;
 let agentToolkitsRequest: Promise<AgentToolkitSuggestion[]> | null = null;
 
 const loadAgentSkills = () => {
-  if (cachedAgentSkills) return Promise.resolve(cachedAgentSkills);
   if (!agentSkillsRequest) {
-    agentSkillsRequest = getWenshuSkillCatalog()
-      .then((catalog) => {
-        cachedAgentSkills = catalog.skills.map((skill) => ({
-          id: skill.id,
-          name: skill.name,
-          description: skill.description,
-        }));
-        return cachedAgentSkills;
-      })
-      .catch((error) => {
-        agentSkillsRequest = null;
-        throw error;
-      });
+    agentSkillsRequest = getSkillCatalog().then(catalog => catalog.skills.filter(skill => skill.invocation !== "unavailable")).catch(error => {
+      agentSkillsRequest = null;
+      throw error;
+    });
   }
   return agentSkillsRequest;
 };
+
+function useSkillRevision() {
+  const [revision, setRevision] = useState(0);
+  useEffect(() => {
+    const refresh = () => {
+      agentSkillsRequest = null;
+      setRevision(value => value + 1);
+    };
+    window.addEventListener("mira:skills-changed", refresh);
+    return () => {
+      window.removeEventListener("mira:skills-changed", refresh);
+      agentSkillsRequest = null;
+    };
+  }, []);
+  return revision;
+}
 
 const loadAgentToolkits = () => {
   if (cachedAgentToolkits) return Promise.resolve(cachedAgentToolkits);
@@ -151,12 +159,7 @@ export const resolveExplicitSkillsForSubmission = (text: string) => {
     appliedSkillPattern,
     (_match, skillId: string) => `$${skillId}`,
   );
-  if (!appliedToolkitPattern.test(resolvedSkills)) return resolvedSkills;
-  appliedToolkitPattern.lastIndex = 0;
-  return resolvedSkills
-    .replace(appliedToolkitPattern, "")
-    .replace(/[ \t]{2,}/g, " ")
-    .trim();
+  return resolvedSkills.replace(appliedToolkitPattern, "");
 };
 
 export const getExplicitToolkitIds = (text: string) =>
@@ -169,10 +172,11 @@ export const insertExplicitToolkit = (text: string, groupId: string) =>
   );
 
 function useAgentSkills(active: boolean) {
+  const revision = useSkillRevision();
   const [skills, setSkills] = useState<AgentSkillSuggestion[]>([]);
 
   useEffect(() => {
-    if (!active || skills.length > 0) return;
+    if (!active) return;
 
     let disposed = false;
     void loadAgentSkills()
@@ -184,7 +188,7 @@ function useAgentSkills(active: boolean) {
     return () => {
       disposed = true;
     };
-  }, [active, skills.length]);
+  }, [active, revision]);
 
   return skills;
 }
@@ -332,7 +336,10 @@ export function AgentSkillComposerSuggestion({
   const [skills, setSkills] = useState<AgentSkillSuggestion[]>([]);
   const [loaded, setLoaded] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const { t } = useTranslation();
   const query = getAgentSkillDraftQuery(text);
+  const revision = useSkillRevision();
+  useEffect(() => setLoaded(false), [revision]);
 
   useEffect(() => {
     if (query === null || loaded) return;
@@ -348,7 +355,7 @@ export function AgentSkillComposerSuggestion({
       })
       .catch(() => {
         if (!disposed) {
-          setError("技能列表暂时不可用");
+          setError(t("settings.skills.center.pickerError"));
           setLoaded(true);
         }
       });
@@ -356,7 +363,7 @@ export function AgentSkillComposerSuggestion({
     return () => {
       disposed = true;
     };
-  }, [loaded, query]);
+  }, [loaded, query, revision, t]);
 
   const matches = useMemo(() => {
     if (query === null) return [];
@@ -380,19 +387,19 @@ export function AgentSkillComposerSuggestion({
   return (
     <div
       role="listbox"
-      aria-label="Agent skills"
+      aria-label={t("settings.skills.center.picker")}
       className="max-h-80 overflow-y-auto rounded-ui-control border border-border/70 bg-surface-primary py-1 shadow-sm"
     >
       {error ? <p className="px-3 py-2 text-xs text-text-tertiary">{error}</p> : null}
       {!error && matches.length === 0 ? (
-        <p className="px-3 py-2 text-xs text-text-tertiary">没有匹配的技能</p>
+        <p className="px-3 py-2 text-xs text-text-tertiary">{t("settings.skills.center.empty")}</p>
       ) : null}
       {matches.map((skill, index) => (
         <button
           key={skill.id}
           type="button"
           role="option"
-          aria-label={`使用技能 ${skill.name}`}
+          aria-label={t("settings.skills.center.pick", { name: skill.name })}
           onMouseDown={(event) => event.preventDefault()}
           onMouseEnter={() => setActiveIndex(index)}
           onClick={() => onSelect(skill.id)}
@@ -405,7 +412,7 @@ export function AgentSkillComposerSuggestion({
           <span className="flex min-w-0 items-baseline gap-2">
             <span className="shrink-0 text-sm text-text-primary">{skill.name}</span>
             <span className="truncate text-xs text-text-tertiary">
-              {skill.description}
+              {skill.id} · {skill.invocation === "explicit" && t("settings.skills.center.manual") + " · "}{skill.description}
             </span>
           </span>
         </button>

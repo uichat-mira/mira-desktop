@@ -244,6 +244,52 @@ describe("terminal tool", () => {
     );
   });
 
+  it.each(["powershell", "cmd", "posix"] as const)(
+    "isolates the %s exit code after unterminated output on an 80-column PTY", async (mode) => {
+      const mock = createMockSession({ id: "session-conpty" });
+      terminalMocks.createTerminalSessionMock.mockReturnValue(mock.session);
+      terminalMocks.writeTerminalSessionMock.mockImplementation(() => {
+        const command = String(terminalMocks.writeTerminalSessionMock.mock.calls.at(-1)?.[1]);
+        const marker = extractMarker();
+        const separator = {
+          powershell: 'Write-Output "`n',
+          cmd: "echo. & echo ",
+          posix: "printf '\\n",
+        }[mode];
+        expect(command).toContain(separator + marker);
+        const line = marker + ":-2147483648";
+        queueMicrotask(() => {
+          mock.emitData("x".repeat(41) + "\r\n");
+          mock.emitData(line.replace(/(.{80})/g, "$1\r\n") + "\r\n");
+        });
+        return mock.session;
+      });
+
+      const environment = createHarnessEnvironmentSnapshot();
+      const { terminalTool } = await import("./terminal-session.tool.js");
+      const result = await terminalTool.execute({
+        invocationId: crypto.randomUUID(),
+        args: { command: "cmd /c exit -2147483648", sessionMode: "persistent", timeoutMs: 500 },
+        signal: new AbortController().signal,
+        environment: {
+          ...environment,
+          terminal: {
+            ...environment.terminal,
+            shellProfile: {
+              ...environment.terminal.shellProfile,
+              shell: mode === "posix" ? "bash" : mode + ".exe", argsMode: mode,
+            },
+          },
+        },
+        pushEvent() {},
+        addArtifact(artifact) { return { id: "a", ...artifact }; },
+      });
+      expect(result.structuredContent).toMatchObject({
+        commandCompleted: true, timedOut: false, exitCode: -2147483648, output: "x".repeat(41) + "\r\n",
+      });
+    },
+  );
+
   it("supports attaching to an existing persistent terminal session", async () => {
     const mock = createMockSession({ id: "session-existing" });
     terminalMocks.getTerminalSessionMock.mockReturnValue(mock.session);

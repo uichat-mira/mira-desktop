@@ -128,6 +128,16 @@ test("file surface reads current and original roots independently; metadata, laz
   expect(initial.target.scopeKey).toMatch(/^[a-f0-9]{64}$/);
   expect(original.body).not.toContain(f.workspace);
   const scoped={...reference,scopeKey:initial.target.scopeKey};
+  for (const format of ["docx","xlsx","pptx","pdf"]) {
+    const relativePath = "测试." + format.toUpperCase();
+    const bytes = Buffer.from([0, 255, 1, 2]);
+    fs.writeFileSync(path.join(f.workspace, relativePath), bytes);
+    const response = await query({...scoped, relativePath, view:"preview"});
+    expect(response.json().data.preview).toEqual({kind:"document",format,base64:bytes.toString("base64")});
+  }
+  fs.writeFileSync(path.join(f.workspace,"large.pdf"), "");
+  fs.truncateSync(path.join(f.workspace,"large.pdf"), 16*1024*1024+1);
+  expect((await query({...scoped,relativePath:"large.pdf",view:"preview"})).json().data.preview.kind).toBe("unsupported");
   const children=await query({...scoped,relativePath:".",view:"children"});
   expect(children.statusCode,children.body).toBe(200);
   expect(children.json().data.entries.map((e:{relativePath:string})=>e.relativePath)).toContain("output");
@@ -159,4 +169,59 @@ test("file surface reads current and original roots independently; metadata, laz
   expect((await query({...scoped,relativePath:"image.svg"},createLocalLoginAccessToken({id:other.id,username:other.username,role:other.role}))).statusCode).toBe(404);
   fs.rmSync(path.join(f.workspace,"image.svg"));
   expect((await query({...scoped,relativePath:"image.svg"},f.token,"/native-target")).statusCode).toBe(404);
+});
+
+test("local draft review binds both versions, preserves prior attachments and never installs on preview",async()=>{
+  const f=fixture();
+  const {getDefaultSkillRegistry}=await import("@/skills/context/scanner");
+  const oldRoot=process.env.MIRA_USER_SKILLS_ROOT;
+  const installed=path.join(root,"installed");
+  process.env.MIRA_USER_SKILLS_ROOT=installed;
+  try {
+    const scopeKey=(await f.resolve()).json().data.target.scopeKey;
+    const relativePath="skill-drafts/review-demo/SKILL.md";
+    const dir=path.dirname(path.join(f.workspace,relativePath));
+    for(const name of ["examples","references"])fs.mkdirSync(path.join(dir,name),{recursive:true});
+    fs.writeFileSync(path.join(dir,"SKILL.md"),"---\nname: review-demo\ndescription: Verify a draft\n---\nRead references/checklist.md");
+    fs.writeFileSync(path.join(dir,"examples/cases.md"),"Review budgets. Do not format spreadsheets.");
+    const checklist=path.join(dir,"references/checklist.md");
+    fs.writeFileSync(checklist,"Check the original.");
+    fs.writeFileSync(path.join(dir,"private.txt"),"Do not import.");
+    const url=f.url+"/skill-draft?"+new URLSearchParams({relativePath,scopeKey,messageId:f.id,href:f.href});
+    const post=(confirm?:string)=>app.inject({method:"POST",url,headers:{authorization:"Bearer "+f.token},payload:{confirm}});
+    const entry = path.join(dir, "SKILL.md");
+    const original = fs.readFileSync(entry, "utf8");
+    fs.writeFileSync(entry, original.replace("name:", "runtimeBindings: unsupported\nname:"));
+    expect((await post()).statusCode).toBe(400);
+    fs.writeFileSync(entry, original);
+    const first=await post();
+    expect(first.statusCode,first.body).toBe(200);
+    expect(first.json().data.changes).toHaveLength(3);
+    expect(fs.existsSync(installed)).toBe(false);
+    expect((await post(first.json().data.revision)).statusCode).toBe(200);
+    const pkg=path.join(installed,"内容创作/review-demo");
+    expect(fs.existsSync(path.join(pkg,"private.txt"))).toBe(false);
+    const extra=path.join(pkg,"example.bin");
+    fs.writeFileSync(extra,Buffer.from([0,255]));
+    fs.writeFileSync(checklist,"Also check the copy.");
+    const revision=(await post()).json().data;
+    expect(revision.changes[0].diff).toContain("-Check the original.");
+    expect(revision.changes[0].diff).toContain("+Also check the copy.");
+    const old=path.join(pkg,"references/checklist.md");
+    expect(fs.readFileSync(old,"utf8")).toBe("Check the original.");
+    fs.writeFileSync(checklist,"Different draft");
+    expect((await post(revision.revision)).statusCode).toBe(400);
+    fs.writeFileSync(checklist,"Also check the copy.");
+    fs.writeFileSync(old,"Concurrent revision");
+    expect((await post(revision.revision)).statusCode).toBe(400);
+    expect(fs.readFileSync(old,"utf8")).toBe("Concurrent revision");
+    expect((await post((await post()).json().data.revision)).statusCode).toBe(200);
+    expect(fs.readFileSync(extra)).toEqual(Buffer.from([0,255]));
+    fs.writeFileSync(checklist,"api_key: synthetic_example_only");
+    expect((await post()).statusCode).toBe(400);
+    expect(fs.readFileSync(old,"utf8")).toBe("Also check the copy.");
+  } finally {
+    if(oldRoot===undefined)delete process.env.MIRA_USER_SKILLS_ROOT;else process.env.MIRA_USER_SKILLS_ROOT=oldRoot;
+    getDefaultSkillRegistry().invalidate();
+  }
 });

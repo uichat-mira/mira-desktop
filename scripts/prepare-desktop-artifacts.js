@@ -123,13 +123,13 @@ function runNodeScript(filename) {
   execFileSync(process.execPath, [path.join(__dirname, filename)], { cwd: projectRoot, stdio: "inherit" });
 }
 
-runNodeScript(isWindowsHost ? "prepare-terminal-runtime.mjs" : "prepare-node-runtime.mjs");
+runNodeScript("prepare-terminal-runtime.mjs");
 runNodeScript("smoke-staged-server-runtime.mjs");
 if (isWindowsHost) {
   runNodeScript("prepare-piper-runtime.mjs");
 } else {
   console.warn(
-    `[desktop-artifacts] Prepared and verified the Node backend runtime for ${process.platform}. Terminal Dev Runtime (git/uv/ripgrep) and Piper remain Windows-only and are explicitly unavailable on this platform.`,
+    `[desktop-artifacts] Prepared and verified the Node backend runtime for ${process.platform}. Piper remains Windows-only and is explicitly unavailable on this platform.`,
   );
 }
 
@@ -185,24 +185,13 @@ copyPath(
   path.join(electronArtifactsRoot, "icons"),
   "staged icons",
 );
+stageTerminalDevRuntime({ artifactsRoot, destinationRoot: electronArtifactsRoot });
+runNodeScript(isWindowsHost ? "smoke-windows-terminal.mjs" : "smoke-macos-terminal.mjs");
 if (isWindowsHost) {
-  stageTerminalDevRuntime({
-    artifactsRoot,
-    destinationRoot: electronArtifactsRoot,
-  });
   copyPath(
     path.join(artifactsRoot, piperRelativePath),
     path.join(electronArtifactsRoot, piperRelativePath),
     "staged Piper runtime",
-  );
-} else {
-  copyPath(
-    path.join(artifactsRoot, "node-runtime"),
-    path.join(electronArtifactsRoot, "node-runtime"),
-    "staged Node backend runtime",
-  );
-  console.warn(
-    `[desktop-artifacts] Staged the Node backend runtime for ${process.platform}; Terminal Dev Runtime and Piper remain unavailable on this platform.`,
   );
 }
 console.log("Desktop artifacts are ready.");

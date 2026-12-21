@@ -1,6 +1,7 @@
+import { connectorPackages, stagedSkillDirectory } from "../server/src/mcp/connector-packages.ts";
 import { execFileSync, spawn } from "node:child_process";
 import assert from "node:assert/strict";
-import { randomUUID } from "node:crypto";
+import { createHash, randomUUID } from "node:crypto";
 import net from "node:net";
 import http from "node:http";
 import { once } from "node:events";
@@ -33,6 +34,20 @@ for (const [label, targetPath] of [
   }
 }
 
+const skillSource = path.join(projectRoot, "server/src/skills");
+const skillBundle = path.join(serverRoot, "skills");
+const packages = JSON.parse(fs.readFileSync(path.join(skillSource, "bundled-files.json"), "utf8"));
+const resources = Object.entries(packages).flatMap(([directory, files]) => files.map(file => directory + "/" + file));
+const actual = fs.readdirSync(skillBundle, {recursive: true})
+  .filter(file => !fs.lstatSync(path.join(skillBundle, file)).isDirectory())
+  .map(file => file.split(path.sep).join("/"));
+assert.deepEqual(actual.sort(), resources.sort(), "Unexpected bundled Skill files");
+const digest = file => createHash("sha256").update(fs.readFileSync(file)).digest("hex");
+for (const file of resources) {
+  assert.equal(digest(path.join(skillBundle, file)), digest(path.join(skillSource, file)), file);
+}
+console.log("Verified bundled Skill files and SHA-256:", resources.length);
+
 const probe = String.raw`
 const Database = require('better-sqlite3');
 const db = new Database(':memory:');
@@ -50,6 +65,20 @@ try {
   }));
 } finally {
   db.close();
+}
+
+// Loading the native addon alone does not exercise the macOS spawn-helper.
+if (process.platform === 'darwin') {
+  const pty = require('./node_modules/node-pty').spawn('/bin/sh', ['-c', 'exit 17']);
+  const timer = setTimeout(() => {
+    pty.kill();
+    throw new Error('Staged node-pty did not exit');
+  }, 10000);
+  pty.onExit(({ exitCode, signal }) => {
+    clearTimeout(timer);
+    if (exitCode !== 17 || signal) throw new Error('Unexpected staged PTY exit: ' + exitCode);
+    console.log('Staged macOS PTY spawn passed');
+  });
 }
 `;
 
@@ -112,7 +141,10 @@ listener.listen(0, "127.0.0.1");
 await once(listener, "listening");
 const port = listener.address().port;
 await new Promise((resolve, reject) => listener.close(error => error ? reject(error) : resolve()));
+const installDocuments = process.env.WENSHU_SMOKE_INSTALL === "1";
 const env = {
+  ...(installDocuments ? Object.fromEntries(Object.entries(process.env).filter(([key]) =>
+    ["UV_CACHE_DIR","UV_PYTHON_INSTALL_DIR"].includes(key))) : {}),
   ...Object.fromEntries(Object.entries(process.env).filter(([key]) =>
     ["PATH", "SYSTEMROOT", "WINDIR", "COMSPEC", "PATHEXT", "SYSTEMDRIVE", "LANG"].includes(key.toUpperCase()))),
   HOME: dirs.home, USERPROFILE: dirs.home, APPDATA: dirs.home, LOCALAPPDATA: dirs.home,
@@ -138,7 +170,7 @@ const request = (route, method = "GET", body, token) => new Promise((resolve, re
       ...(data ? {"Content-Type": "application/json", "Content-Length": Buffer.byteLength(data)} : {}),
       ...(token ? {Authorization: "Bearer " + token} : {}),
     },
-    timeout: 3000,
+    timeout: route.endsWith("/install") ? 660000 : route.startsWith("/wenshu/") ? 50000 : 3000,
   }, response => {
     let result = "";
     response.setEncoding("utf8");
@@ -182,14 +214,66 @@ try {
   const login = await request("/login", "POST", {username: "isolated-smoke", password});
   assert.equal(login.status, 200, "Staged backend login failed");
   assert.ok(login.body.data?.token, "Staged login did not issue a token");
+  assert.ok(!fs.existsSync(path.join(serverRoot, "vivliostyle-runtime")), "Retired report runtime was staged");
+  for (const name of ["tools/wenshu", "skills/docx", "skills/xlsx", "skills/pptx", "skills/pdf"]) {
+    assert.ok(!fs.existsSync(path.join(serverRoot, name)), "Obsolete document resources: " + name);
+  }
+  for (const [method, route] of [
+    ["GET", "/microapps/office-suite/skills/catalog"],
+    ["POST", "/microapps/office-suite/create"],
+    ["POST", "/microapps/office-suite/inspect"],
+  ]) {
+    const retired = await request(route, method, method === "POST" ? {} : undefined, login.body.data.token);
+    assert.equal(retired.status, 404, "Retired route still registered: " + route);
+  }
+  for (const pkg of connectorPackages) {
+    const target = stagedSkillDirectory(serverRoot, pkg);
+    for (const {file} of pkg.skills) assert.ok(fs.existsSync(file), file);
+    const files = dir => fs.readdirSync(dir, {recursive: true, withFileTypes: true})
+      .filter(entry => entry.isFile())
+      .map(entry => path.relative(dir, path.join(entry.parentPath, entry.name))).sort();
+    const staged = files(target);
+    assert.deepEqual(staged, files(pkg.directory), pkg.id);
+    for (const name of staged) {
+      assert.ok(fs.readFileSync(path.join(target, name)).equals(fs.readFileSync(path.join(pkg.directory, name))), name);
+    }
+  }
+  const access = await request("/wenshu/agent", "GET", undefined, login.body.data.token);
+  assert.equal(access.status, 200, "Document connector status unavailable");
+  assert.equal(access.body.data.agentEnabled, false);
+  const checked = await request("/wenshu/agent/check", "POST", {}, login.body.data.token);
+  assert.equal(checked.body.data?.state, "python", "Clean profile must explicitly report missing Python");
+  for (const name of ["wenshu-mcp.cjs","wenshu/deck.cjs","wenshu/pptx-sdk.cjs","wenshu/python/professional.py","wenshu/python/worker.py","wenshu/requirements.lock"]) {
+    assert.ok(fs.existsSync(path.join(serverRoot,name)), "Missing document runtime file: "+name);
+  }
+  console.log("Staged WenShu connector starts without granting access or installing dependencies.");
+  if (installDocuments) {
+    const token = login.body.data.token;
+    const installed = await request("/wenshu/agent/install","POST",{},token);
+    assert.deepEqual(installed.body.data,{state:"ready",agentEnabled:false});
+    for (const agentEnabled of [true,false]) {
+      const updated = await request("/wenshu/agent","PUT",{agentEnabled},token);
+      assert.deepEqual(updated.body.data,{state:"ready",agentEnabled});
+    }
+    console.log("WenShu clean install, self-check, grant and revocation passed.");
+  }
+  const anonymous = await request("/skills/catalog", "GET");
+  assert.equal(anonymous.status, 401, "Skill catalog must remain authenticated");
   const catalog = await request("/skills/catalog", "GET", undefined, login.body.data.token);
   assert.equal(catalog.status, 200, "Staged Skill catalog failed");
+  assert.ok(!catalog.body.data.skills.some(skill => ["fertility-assessment", "fertility-report"].includes(skill.id)),
+    "Staged catalog exposed a retired report skill");
   const skill = catalog.body.data?.skills?.find(skill => skill.id === "packaged-runtime-smoke");
   assert.ok(skill, "Staged Skill catalog did not discover the standard manifest");
   assert.equal(skill.description, "Verify standard package loading.");
   assert.equal(skill.name, "Packaged Runtime Smoke");
   assert.ok(!catalog.body.data.skills.some(skill => skill.id === "invalid-runtime-smoke"),
     "Staged catalog exposed an invalid YAML manifest");
+  for (const file of packages["content/wechat-article-layout"]) {
+    const response = await request("/skills/wechat-article-layout/files/" + file, "GET", undefined, login.body.data.token);
+    assert.equal(response.status, 200, file);
+    assert.equal(response.body.data.content, fs.readFileSync(path.join(skillSource, "content/wechat-article-layout", file), "utf8"));
+  }
   const resource = await request("/skills/packaged-runtime-smoke/files/SKILL.md", "GET", undefined, login.body.data.token);
   assert.equal(resource.status, 200, "Staged standard Skill resource read failed");
   assert.equal(resource.body.data?.content, skillManifest, "Staged Skill bytes changed");

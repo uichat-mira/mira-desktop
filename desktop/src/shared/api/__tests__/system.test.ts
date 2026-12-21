@@ -8,6 +8,7 @@ import { get } from "@/shared/lib/request";
 import {
   getServiceHealth,
   getAppMeta,
+  getTerminalRuntime,
   getDatabaseHealth,
   type AppMetaData,
   type DatabaseHealthData,
@@ -70,4 +71,16 @@ describe("system api", () => {
     expect(get).toHaveBeenCalledWith("/db/health");
     expect(result).toBe(sampleDbHealth);
   });
+});
+
+it("reads authenticated runtime results through the shared client and rejects incomplete data", async () => {
+  const signal = new AbortController().signal;
+  vi.mocked(get).mockResolvedValueOnce({ components: [] });
+  await expect(getTerminalRuntime(signal)).rejects.toThrow(
+    "Invalid terminal runtime",
+  );
+  expect(get).toHaveBeenCalledWith(
+    "/app/terminal-runtime",
+    expect.objectContaining({ signal }),
+  );
 });

@@ -54,6 +54,7 @@ const startRemoteMcp = async (mode: RemoteMode, imageData?:string, annotations?:
         result: {
           protocolVersion: "2025-06-18",
           serverInfo: { name: "blackbox", version: "1.0.0" },
+          instructions: "Read health. token=private-value\nNEVER_DISCLOSE_SECOND_LINE",
           capabilities: { tools: {} },
         },
       });
@@ -155,6 +156,9 @@ describe("external MCP Agent blackbox", () => {
       registerAllExternalMcpCapabilities();
 
       const toolId = "mcp:blackbox-http:tool:health_check";
+      assert.deepEqual(resolveAgentEligibleExternalMcpCapabilities()[0]?.connector, {
+        id: created.id, name: "Blackbox HTTP", summary: "Read health. token=[REDACTED]",
+      });
       assert.deepEqual(resolveAgentEligibleExternalMcpCapabilities().map((tool) => tool.id), [toolId]);
       const args = {};
       const first = await executeHarnessInvocation({ toolId, args });

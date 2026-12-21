@@ -15,7 +15,8 @@ import {
   createWindowsJobCommandArgs,
   getWindowsJobMarker,
 } from "./windows-job-object.js";
-import { resolveTerminalDevRuntimeEnvironment } from "./dev-runtime.js";
+import { getWorkspaceSelection } from "../workspace.js";
+import { initializePosixPath, resolveTerminalDevRuntimeEnvironment } from "./dev-runtime.js";
 import { normalizeTerminalOutputLimitBytes } from "./persistent-output-store.js";
 
 export interface HostShellProfile {
@@ -183,20 +184,22 @@ export const resolveHostCwd = (input: {
   };
 };
 
-export const resolveHostEnv = (overrides?: Record<string, string>) =>
-  resolveTerminalDevRuntimeEnvironment(
-    Object.fromEntries(
-    Object.entries({
-      ...process.env,
-      ...(overrides ?? {}),
-    }).filter((entry): entry is [string, string] => typeof entry[1] === "string"),
-    ),
-  );
+export const resolveHostEnv = (overrides: Record<string, string> = {}) => {
+  const env = Object.fromEntries(Object.entries(process.env)
+    .filter((entry): entry is [string, string] => typeof entry[1] === "string"));
+  for (const [key, value] of Object.entries(overrides)) {
+    if (key.toLowerCase() === "path") {
+      for (const name of Object.keys(env)) if (name.toLowerCase() === "path") delete env[name];
+    }
+    env[key] = value;
+  }
+  return resolveTerminalDevRuntimeEnvironment(env, getWorkspaceSelection().rootPath);
+};
 
 const buildNormalShellArgs = (profile: HostShellProfile, command: string) => {
   if (profile.argsMode === "powershell") return ["-NoProfile", "-Command", command];
   if (profile.argsMode === "cmd") return ["/d", "/s", "/c", command];
-  return ["-lc", command];
+  return ["-lc", initializePosixPath(command)];
 };
 
 const resolveLaunchSpec = (profile: HostShellProfile, command: string) => {

@@ -1,8 +1,8 @@
 import type { AgentEffort, ModelEffort } from "@ui-chat-mira/core/agent-effort";
 import type { Models } from "pi-ai-durable";
-import { DEFAULT_COMPACTION_POLICY, createRegistry, section, type ModelRef } from "@earendil-works/pi-durable";
+import { DEFAULT_COMPACTION_POLICY, createRegistry, type ModelRef } from "@earendil-works/pi-durable";
 import { discoverNativeSkills, verifySkillReads } from "./skill";
-import { readSkillDirectiveFromRequestContext } from "@/skills/flow/context";
+import { hasRetiredSkillDirective } from "./retired-skill-directive";
 import { frozenNativeExecution } from "../execution-settings";
 import { nativeRunAccounting } from "./accounting";
 import { openPublicEvents, type DurablePublicSink } from "./public-events";
@@ -12,6 +12,7 @@ import { agentRunStore } from "../run-store";
 import { getAgentRunSignal, isAgentRunCancellationRequested } from "../run-control";
 import { prepareDurableContext } from "./capability-projection";
 import { readNativeAnswer } from "./native-answer";
+import { messageText } from "../configured-context-window";
 import { projectDurableContext } from "./configured-context";
 import { resolveDurableMainModel } from "./configured-model";
 import { openDurableCandidate, readNativeEntries } from "./session";
@@ -78,7 +79,6 @@ export async function openPreparedDurableMain(
   const childEffort=effective(binding.childEffort,run.runtimeInput.nativeEffort?.child);
   const state: DurableHostContext = createDurableHostContext(input);
   state.mainModelHint = binding.sourceModel.id;
-  const projected = projectDurableContext(state, binding.sourceModel);
   const registry = createRegistry();
   const {contextWindow, maxTokens} = binding.sourceModel;
   // Keep Pi defaults when they fit. On small windows leave room for a retained tail
@@ -160,11 +160,11 @@ export async function openPreparedDurableMain(
       if (options.child && !binding.childModel) {
         throw new Error("Child candidate requires a configured Main model.");
       }
-      if (readSkillDirectiveFromRequestContext(state.requestContextMessages)) throw Error("Stateful Skill Flow is not migrated.");
-      const latest = state.messages.at(-1);
-      const catalog = options.skills ? await discoverNativeSkills(latest?.role === "user" ? latest.content : "", state.toolExposure.eligibleTools ?? []) : undefined;
-      const sections = catalog?.prompt && state.toolExposure.eligibleTools?.includes("read")
-        ? [section("skills", () => catalog.prompt)] : undefined;
+      if (hasRetiredSkillDirective(state.requestContextMessages)) throw Error("This skill flow has been retired.");
+      const latest = state.messages.filter(m => m.requestContextScope !== "agent-execution").at(-1);
+      const catalog = options.skills ? await discoverNativeSkills(latest?.role === "user" ? messageText(latest) : "", state.toolExposure.eligibleTools ?? []) : undefined;
+      const canRead = state.toolExposure.eligibleTools?.includes("read");
+      if (catalog?.instructions && !canRead) throw Error("Explicit Skill requires read access.");
       let originalOffered:string[]|undefined;
       let fingerprints:Record<string,string>|undefined;
       if(options.approval==="resume"){
@@ -187,10 +187,10 @@ export async function openPreparedDurableMain(
         parent:state,registry,model:binding.childModel,thinkingLevel:childEffort,maxTurns:options.maxTurns,durableApproval:Boolean(options.approval),catalog,
         parentAllows:id=>activeGovernance?.allowed(id)===true,
         parentVision:binding.sourceModel.input.includes("image"),
-        childVision:binding.models.getModel(binding.childModel.provider,binding.childModel.modelId)?.input.includes("image")===true,
+        childModel:binding.models.getModel(binding.childModel.provider,binding.childModel.modelId),
       }):undefined;
       const governance=createDurableGovernance(state,Boolean(options.approval),originalOffered,registry,
-        {delegation:delegation?.tool,skillScope:catalog?.scope,sections,fingerprints,vision:binding.sourceModel.input.includes("image")});
+        {delegation:delegation?.tool,catalog,contextWindow,fingerprints,vision:binding.sourceModel.input.includes("image")});
       activeGovernance=governance;
       if(options.approval==="resume"){
         if(delegation)await delegation.restore(session.harness,conversation.id,ctx);
@@ -201,6 +201,7 @@ export async function openPreparedDurableMain(
       await attachPublicEvents();
     } else {
     if (entries.length) throw new Error("Cannot start an existing Durable submission.");
+    const projected = projectDurableContext(state, binding.sourceModel, catalog?.instructions);
     await attachPublicEvents();
     await conversation.configure({
       extensions: [governance.extension],

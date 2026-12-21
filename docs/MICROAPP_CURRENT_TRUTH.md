@@ -12,8 +12,7 @@ related:
   - CURRENT_PRODUCT_TRUTH.md
   - TOOL_CURRENT_TRUTH.md
   - microapp/README.md
-  - microapp/office-runtime-task-contract.md
-  - microapp/wenshu-skill-runtime.md
+  - architecture/builtin-mcp.md
   - microapp/github-capability-design.md
   - integrations/third-party-integration-architecture.md
 ---
@@ -152,22 +151,9 @@ DSK-022：本地邮件账户、SMTP/IMAP、缓存服务及专属 Tool 已退役�
 
 废弃对象全部不存在时直接跳过，不重复扫描全库，不创建迁移台账、备份文件或手动清理入口。已成功提交的删除不可通过降级自动恢复；退役旧版本后应移除本迁移代码。
 
-### 文枢 / Office Suite
+### 文枢
 
-- 有 Office Studio；
-- 有 `office-runtime.v1` 任务合同；
-- DOCX / XLSX / PPTX / PDF 由 Skill-owned execution 和 private Runtime 使用；
-- 不把 Office 原子操作扩散到 Main Planner 全局工具面。
-
-文枢当前更准确的身份是：
-
-```text
-Product Studio
-+ Domain Runtime
-+ Skill-private Runtime
-```
-
-它不依赖微应用注册表。
+文枢通过内置 MCP 提供文档能力，授权和依赖由「连接器 → 内置 → 文枢」管理。微应用中心已移除旧工作台。
 
 ### GitHub
 
@@ -204,7 +190,7 @@ Platform
 - AccessPoint 类型必须出现在 `supportedAccessPoints`；
 - binding config 属于具体接入点，不写回 definition 本体。
 
-这套模型不能直接套到 Image Studio、文枢或 GitHub 页面上。
+这套模型不能直接套到 Image Studio 或 GitHub 页面上。
 
 ## 9. 与 Tool / MCP / Skill 的边界
 
@@ -218,7 +204,7 @@ MCP 是能力发现和调用协议。MicroApp 可以消费或提供 MCP 相关�
 
 ### Skill
 
-Skill 是领域知识与执行 Profile。文枢通过 Skill-owned SubAgent / private Runtime 工作，不需要把 Office Runtime 注册成全局 MicroApp invoke 或一排 Harness tools。
+Skill 的发现与 MCP 授权独立。
 
 ### Integration MicroAPP
 
@@ -250,8 +236,7 @@ current code + repeatable tests
 
 当前关键参考：
 
-- `microapp/office-runtime-task-contract.md`；
-- `microapp/wenshu-skill-runtime.md`；
+- `architecture/builtin-mcp.md`；
 - `microapp/computer-use-frontend-manual-smoke-guide.md`；
 - `microapp/github-capability-design.md`；
 - `microapp/notion-microapp-functional-design.md`。

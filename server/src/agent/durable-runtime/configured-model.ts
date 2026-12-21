@@ -1,4 +1,4 @@
-import { readSkillDirectiveFromRequestContext } from "@/skills/flow/context";
+import { hasRetiredSkillDirective } from "./retired-skill-directive";
 import type { ModelEffort } from "@ui-chat-mira/core/agent-effort";
 import { resolveMainModel } from "@/language-models/main-model";
 import { agentLanguageModelBindings } from "@/language-models/repository";
@@ -13,7 +13,7 @@ export function resolveDurableMainModel(userId: number, includeChild = true, mai
 
 /** Validate the same account-owned model and context before committing a turn. */
 export async function preflightConfiguredDurableChat(input: ConfiguredContextInput & { userId: number; params?: Record<string, unknown> }) {
-  if (readSkillDirectiveFromRequestContext(input.requestContextMessages)) throw Error("Stateful Skill Flow is not migrated.");
+  if (hasRetiredSkillDirective(input.requestContextMessages)) throw Error("This skill flow has been retired.");
   const binding = resolveDurableMainModel(input.userId, true, input.params);
   const messages = await prepareDurableImageMessages(input.messages, binding.sourceModel);
   projectDurableContext({...input, messages}, binding.sourceModel);

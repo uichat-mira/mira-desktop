@@ -1,3 +1,4 @@
+import { renderDirectory } from "./directory";
 import { utilityModel } from "@/language-models/utility-model.js";
 import { DEFAULT_NATIVE_EXECUTION } from "../execution-settings";
 import sharp from "sharp";
@@ -288,6 +289,31 @@ afterEach(()=>{
   if(savedSkillRoot===undefined)delete process.env.MIRA_SKILLS_ROOT;else process.env.MIRA_SKILLS_ROOT=savedSkillRoot;
   if(savedUserRoot===undefined)delete process.env.MIRA_USER_SKILLS_ROOT;else process.env.MIRA_USER_SKILLS_ROOT=savedUserRoot;
 });
+test("Main receives complete locations and a truncation notice for a long catalog", async () => {
+  const category = path.dirname(path.dirname(skillFixture("user")));
+  for (let i = 0; i < 16; i++) {
+    const id = "item-" + i;
+    const dir = path.join(category, id);
+    fs.mkdirSync(dir);
+    fs.writeFileSync(path.join(dir, "SKILL.md"), [
+      "---", "name: " + id, "description: " + "预算".repeat(320), "---", "DO_NOT_LOAD",
+    ].join("\n"));
+  }
+  const f = await fixture(exposure(["read"], ["read"]), [ctx => {
+    const text = JSON.stringify(ctx.messages);
+    expect(text).toContain("[Directory shortened]");
+    expect(text).not.toContain("DO_NOT_LOAD");
+    expect(text.match(/skill:\/\/item-\d+\/SKILL\.md/g)).toHaveLength(16);
+    return fauxAssistantMessage("OK");
+  }], [], undefined, "Inspect note.txt");
+  try {
+    expect((await f.handle.wait()).status).toBe("answered");
+  } finally {
+    await f.handle.close();
+    finishAgentRunControl(f.owner.id, f.lease.leaseId);
+  }
+}, 20000);
+
 test("Child discovers instructions and reads them with ordinary governed evidence",async()=>{
   skillFixture("user","terminal");
   const f=await fixture(exposure(["read"],["read"]),[
@@ -307,6 +333,28 @@ test("Child discovers instructions and reads them with ordinary governed evidenc
     expect(results(r.entries)[0]).toMatchObject({isError:false,details:{status:"returned",evidence:[{nativeCallId:"body",toolId:"read"}]}});
   }finally{await f.handle.close();finishAgentRunControl(f.owner.id,f.lease.leaseId);}
 },20000);
+test.each(["/skill:", "$"])("Main expands %s once without a read turn", async prefix => {
+  skillFixture("user");
+  const query = prefix + skillId + " 请检查 note.txt";
+  const f = await fixture(exposure(["read"], ["read"]), [ctx => {
+    const text = JSON.stringify(ctx.messages);
+    expect(text.split(instructionMarker)).toHaveLength(2);
+    expect(text).toContain("请检查 note.txt");
+    expect(text).toContain("skill://" + skillId + "/");
+    return fauxAssistantMessage("OK");
+  }], [], undefined, query);
+  try {
+    const result = await f.handle.wait();
+    expect(result.status).toBe("answered");
+    expect(f.modelCalls()).toBe(1);
+    expect(results(result.entries)).toEqual([]);
+    expect(f.owner.runtimeInput?.messages?.at(-1)?.content).toBe(query);
+  } finally {
+    await f.handle.close();
+    finishAgentRunControl(f.owner.id, f.lease.leaseId);
+  }
+});
+
 test("Skill approval is bound across resume and cannot change its instruction/profile",async()=>{
   const entry=skillFixture("external","edit");
   const ref=path.join(path.dirname(entry),"references","format.md");
@@ -338,12 +386,14 @@ test("explicit-only packages and resource boundaries apply to reads as well as t
   const file=skillFixture("user");
   fs.writeFileSync(file,fs.readFileSync(file,"utf8").replace("version:", "disable-model-invocation: true\nversion:"));
   const hidden=await discoverNativeSkills("inspect the fixture");
-  expect(hidden.prompt).not.toContain(skillId);
+  expect(renderDirectory([], new Set(["read"]), hidden)).not.toContain(skillId);
   const prefix="skill://"+skillId+"/";
   await expect(readScopedSkill(hidden.scope,prefix+"SKILL.md")).rejects.toThrow(/scope/);
   const explicit=await discoverNativeSkills("/skill:"+skillId+" inspect");
-  expect(explicit.prompt).toContain(prefix+"SKILL.md");
-  expect(explicit.prompt).not.toContain(instructionMarker);
+  expect(renderDirectory([], new Set(["read"]), explicit, true)).toContain(prefix+"SKILL.md");
+  expect(renderDirectory([], new Set(["read"]), explicit, true)).not.toContain(instructionMarker);
+  expect(explicit.instructions).toContain(instructionMarker);
+  expect(hidden.instructions).toBe("");
   const refs=path.join(path.dirname(file),"references");
   fs.mkdirSync(refs);
   fs.symlinkSync(path.join(root,"note.txt"),path.join(refs,"link"));
@@ -370,6 +420,8 @@ test("installation scope excludes project packages and resolves duplicate names 
   expect(catalog.scope.has(skillId)).toBe(false);
   expect(catalog.scope.has("uninstalled")).toBe(false);
   const explicit=await discoverNativeSkills("/skill:"+skillId);
+  expect(explicit.instructions).toContain(instructionMarker);
+  expect(explicit.instructions).not.toContain("USER COPY");
   expect((await readScopedSkill(explicit.scope,"skill://"+skillId+"/SKILL.md")).content).toContain(instructionMarker);
 });
 test("Main cannot use an unlisted package or traverse out of a package through governed read",async()=>{
@@ -1470,11 +1522,15 @@ test("elapsed duration uses only terminal root generations and omits missing or 
 
 
 test("compacted Main restores original scope and settled answer from raw native history",async()=>{
+  skillFixture("user");
   const f=await fixture(exposure(["read"],["read"]),[
-    turn(call("before-compact","read",{path:"note.txt"})),
+    ctx => {
+      expect(JSON.stringify(ctx.messages).split("skill://"+skillId+"/SKILL.md")).toHaveLength(2);
+      return turn(call("before-compact","read",{path:"note.txt"}));
+    },
     fauxAssistantMessage("Original answer: "+marker),
     fauxAssistantMessage("Native compaction summary."),
-  ],[],"start");
+  ],[],"start","Read note.txt");
   let h=f.handle;
   try {
     const original=await h.wait();
@@ -1531,7 +1587,9 @@ test("native Main and owned Child share the configured model and supported Effor
   const endpointUrl="http://127.0.0.1:"+(endpoint.address() as {port:number}).port+"/v1";
   fixtureMainModel(1,endpointUrl,mainId);
   const policy={version:1 as const,autoCompaction:false,maxTurns:8};
-  const messages=[{role:"user" as const,content:"Delegate a read."}];
+  skillFixture("user");
+  const originalText="请使用 $"+skillId+" Delegate a read.";
+  const messages=[{role:"user" as const,content:originalText}];
   const thread=threadService.createThread({userId:1,title:"Effort fixture",agentExecutionStrength:"low"});
   const binding=resolveDurableMainModel(1,true);
   const preflight=await preflightConfiguredDurableChat({userId:1,messages});
@@ -1545,13 +1603,23 @@ test("native Main and owned Child share the configured model and supported Effor
   agentRunStore.update(owner.id,{status:"running"});
   const lease=startAgentRunControlLease(owner.id);
   try{
-    const handle=await openPreparedDurableMain({runId:owner.id,userId:1,threadId:thread.id,goal:owner.goal,messages,workspaceRoot:root,runControlLeaseId:lease.leaseId},{storageRoot:path.join(root,"effort-wire"),maxTurns:8,autoCompaction:false,child:true,approval:"start"},binding,async()=>({toolExposure:exposure(["read"],["read"])}));
+    const handle=await openPreparedDurableMain({runId:owner.id,userId:1,threadId:thread.id,goal:owner.goal,messages,workspaceRoot:root,runControlLeaseId:lease.leaseId},{storageRoot:path.join(root,"effort-wire"),maxTurns:8,autoCompaction:false,child:true,skills:true,approval:"start"},binding,async()=>({toolExposure:exposure(["read"],["read"])}));
     try{
       const result=await handle.wait();
       expect(result.status).toBe("answered");
       expect(results(result.entries)[0]).toMatchObject({isError:false,details:{status:"returned"}});
       expect(received.map(r=>[r.model,r.reasoning_effort])).toEqual([[mainId,"low"],[mainId,"low"],[mainId,"low"],[mainId,"low"]]);
       expect(received.every(r=>r.thinking===undefined)).toBe(true);
+      for (const i of [0,3]) {
+        const user = received[i].messages.find(m => (m as {role:string}).role === "user");
+        expect(JSON.stringify(user)).toContain(originalText);
+        expect(JSON.stringify(user)).toContain("skill://"+skillId+"/");
+        expect(JSON.stringify(user)).not.toContain("allowedTools:");
+        expect(JSON.stringify(received[i].messages).split(instructionMarker)).toHaveLength(2);
+      }
+      for (const i of [1,2]) expect(JSON.stringify(received[i].messages)).not.toContain(instructionMarker);
+      expect(agentRunStore.get(owner.id)?.runtimeInput?.messages).toEqual(messages);
+      expect(messages[0].content).toBe(originalText);
       expect(result.accounting.committedResponses).toBe(4);
       expect((await handle.trajectorySource.harness.inspect(handle.trajectorySource.context)).tasks).toEqual([]);
     }finally{await handle.close();}

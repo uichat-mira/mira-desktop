@@ -21,7 +21,7 @@ describe("public edit tool surface", () => {
     clearHarnessRegistry();
   });
 
-  it("registers both edit facades and native Office tools while default Agent exposure keeps only primitives", () => {
+  it("registers edit primitives without the retired Office tools", () => {
     initializeHarnessRuntime();
 
     const registeredEditToolIds = listToolDefinitions()
@@ -33,10 +33,6 @@ describe("public edit tool surface", () => {
       "delete",
       "edit",
       "move",
-      "office_document",
-      "office_pdf",
-      "office_presentation",
-      "office_spreadsheet",
       "write",
     ]);
 
@@ -119,16 +115,20 @@ describe("public edit tool surface", () => {
       .filter((definition) => definition.domain === "edit");
     const byId = new Map(definitions.map((definition) => [definition.id, definition]));
 
-    expect(byId.get("write")?.description).toMatch(/complete.*edit/i);
+    const write = byId.get("write");
+    expect(write?.description).toMatch(/whole-file replacement.*edit for localized changes/i);
+    expect(write?.description).toMatch(/skillUri .*create only/i);
     expect(byId.get("edit")?.description).toMatch(/localized.*write/i);
     expect(byId.get("move")?.description).toMatch(/path identity.*write\/edit.*delete/i);
     expect(byId.get("delete")?.description).toMatch(/move.*write\/edit/i);
 
-    expect(byId.get("write")?.inputSchema).toMatchObject({
-      required: ["path", "content"],
+    expect(write?.inputSchema).toMatchObject({
+      required: ["path"],
+      additionalProperties: false,
       properties: {
         path: { type: "string" },
-        content: { type: "string" },
+        content: { type: "string", description: expect.stringMatching(/complete/i) },
+        skillUri: { type: "string", description: expect.stringMatching(/instead of content/i) },
         overwrite: { type: "boolean" },
       },
     });

@@ -154,23 +154,15 @@ describe("mcp routes", () => {
       for (const action of ["look", "browse", "act", "transfer"]) {
         const toolId = "browser_attached_" + action;
         expect(getToolImplementation(toolId)).toBeUndefined();
-        for (const url of ["/mcp/invocations", "/mcp/invocations/stream"]) {
-          const response = await app.inject({
-            method: "POST", url, headers, payload: { toolId, args: {} },
+        for (const url of ["/mcp/invocations", "/mcp/invocations/stream", "/mcp/invocations/old-session/approval"]) {
+          const payload = url.endsWith("/approval") ? { toolId, decision: "approved" } : { toolId, args: {} };
+          const response = await app.inject({ method: "POST", url, headers, payload });
+          // Reject stale IDs before opening SSE or looking up an approval.
+          expect(response.statusCode).toBe(404);
+          expect(response.headers["content-type"]).toContain("application/json");
+          expect(response.json()).toMatchObject({
+            success: false, code: "NOT_FOUND", message: "Tool is unavailable on this surface.",
           });
-          if (url.endsWith("/stream")) {
-            expect(response.statusCode).toBe(200);
-            const events = response.body.split(/\r?\n/)
-              .filter(line => line.startsWith("data: "))
-              .map(line => JSON.parse(line.slice(6)));
-            expect(events).toEqual([
-              expect.objectContaining({ type: "invocation:error", message: `Tool not found: ${toolId}` }),
-              expect.objectContaining({ type: "invocation:finish", status: "failed" }),
-            ]);
-          } else {
-            expect(response.statusCode).toBe(404);
-            expect(response.body).toContain(`Tool not found: ${toolId}`);
-          }
         }
       }
     } finally {
@@ -181,8 +173,8 @@ describe("mcp routes", () => {
   it("keeps native Office tools out of direct MCP enumeration and execution", async () => {
     const app = await createToolLabApp();
     try {
-      expect(getToolImplementation("office_document")).toBeDefined();
-      expect(getToolImplementation("office_pdf")).toBeDefined();
+      expect(getToolImplementation("office_document")).toBeUndefined();
+      expect(getToolImplementation("office_pdf")).toBeUndefined();
       for (const url of ["/mcp/tools", "/mcp/tools?source=agent_intent"]) {
         const response = await app.inject({ method: "GET", url, headers: {"x-test-user":"1"} });
         expect(response.statusCode).toBe(200);
@@ -192,7 +184,7 @@ describe("mcp routes", () => {
         expect(response.body).not.toContain('"id":"office_spreadsheet"');
       }
       for (const url of ["/mcp/invocations", "/mcp/invocations/stream"]) {
-        for (const toolId of ["office_document","office_pdf","office_presentation","office_spreadsheet"]) {
+        for (const toolId of ["office_document","office_pdf","office_presentation","office_spreadsheet","mcp:builtin~wenshu:tool:docx_create"]) {
           const response = await app.inject({ method: "POST", url, headers: {"x-test-user":"1"},
             payload: {toolId,args:{operation:"create",outputPath:"forged.docx",title:"No"}} });
           expect(response.statusCode).toBe(404);

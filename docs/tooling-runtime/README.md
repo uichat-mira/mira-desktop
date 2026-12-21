@@ -91,7 +91,7 @@ Registry
 - 内置触界浏览器使用 `chujie_look` 和 `chujie_act`；
 - GitHub：`github_repository / issue / pull_request / actions`；
 - External MCP：`mcp:<serverId>:tool:<toolName>`，需要连接、discovery 和 Agent Access；
-- WenShu / Office private runtime：只进入 Skill-owned execution，不进入普通 Main Tool Exposure。
+- 文枢通过内置 MCP 提供文档能力，授权和依赖由「连接器 → 内置 → 文枢」管理。
 
 ## Tool Exposure
 

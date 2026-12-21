@@ -9,8 +9,8 @@ import {WorkbenchSurfaceHost} from "@/app/workbench/WorkbenchSurfaceHost";
 import {registerWorkspaceFiles,openWorkspaceFileSurface,workspaceFileAddress,parseWorkspaceFileAddress,WORKSPACE_FILES_DEFINITION_ID} from "./WorkspaceFilesSurface";
 import type {WorkspaceFileTarget,WorkspaceFileNode} from "@ui-chat-mira/core";
 
-const mocks=vi.hoisted(()=>({read:vi.fn(),perform:vi.fn()}));
-vi.mock("@/shared/api/workspaceFiles",()=>({readWorkspaceFiles:mocks.read}));
+const mocks=vi.hoisted(()=>({read:vi.fn(),perform:vi.fn(),draft:vi.fn()}));
+vi.mock("@/shared/api/workspaceFiles",()=>({readWorkspaceFiles:mocks.read,reviewSkillDraft:mocks.draft}));
 vi.mock("@/shared/platform/desktopWorkspaceFiles",()=>({isDesktopWorkspaceFilesAvailable:()=>true,performWorkspaceFileAction:mocks.perform}));
 beforeAll(async()=>{await i18n.changeLanguage("en-US");});
 afterEach(()=>vi.resetAllMocks());
@@ -80,4 +80,25 @@ test("opening a directory expands its children without preventing later manual c
   expect(await screen.findByRole("button",{name:"inside.txt"})).toBeTruthy();
   fireEvent.click(child);
   await waitFor(()=>expect(screen.queryByRole("button",{name:"inside.txt"})).toBeNull());
+});
+
+test("skill draft review shows changes, cancellation never saves and confirmation sends the reviewed revision",async()=>{
+  const runtime=fixture();
+  const draft={...target,relativePath:"skill-drafts/budget-review/SKILL.md"};
+  openWorkspaceFileSurface(runtime,draft);
+  mocks.draft.mockResolvedValue({id:"budget-review",updating:true,revision:"revision-a",changes:[
+    {file:"references/checklist.md",diff:"-Check only totals\n+Verify the original",text:"Verify the original"},
+  ]});
+  render(<WorkbenchRuntimeProvider runtime={runtime}><WorkbenchSurfaceHost primary={<div>Chat</div>}/></WorkbenchRuntimeProvider>);
+  const review=await screen.findByRole("button",{name:"Review skill"});
+  fireEvent.click(review);
+  await screen.findByText("+Verify the original");
+  fireEvent.click(screen.getByRole("button",{name:"Cancel"}));
+  expect(mocks.draft).toHaveBeenCalledTimes(1);
+  expect(mocks.draft).toHaveBeenCalledWith(draft,undefined);
+  fireEvent.click(review);
+  const update=await screen.findByRole("button",{name:"Update skill"});
+  mocks.draft.mockResolvedValueOnce({saved:true,id:"budget-review"});
+  fireEvent.click(update);
+  await waitFor(()=>expect(mocks.draft).toHaveBeenLastCalledWith(draft,"revision-a"));
 });

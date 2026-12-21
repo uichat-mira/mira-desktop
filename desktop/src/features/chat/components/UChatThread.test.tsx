@@ -53,7 +53,7 @@ vi.mock("@/app/providers/ThemeProvider", () => ({
 vi.mock("@/app/providers/RoleModelConfigProvider", () => ({
   useRoleModelConfigs: () => ({
     hasDefaultLlm: picker.configured,
-    languageProviders: [{ id:"fixture", name:"Gateway", models:[{id:"gpt-test",name:"gpt-test"}] }],
+    languageProviders: [{ id:"fixture", name:"Gateway", resolved:picker.configured ? {} : {"gpt-test":{vision:true,levels:["low","high"]}}, models:[{id:"gpt-test",name:"gpt-test"}] }],
     mainModel:picker.configured ? {binding:{providerId:"fixture",modelId:"gpt-test"},name:"gpt-test",key:"fixture"} : null,
   }),
 }));
@@ -120,8 +120,8 @@ vi.mock("@/shared/api/roles", () => ({
 }));
 const composerTextState = vi.hoisted(() => ({ value: "hello" }));
 
-vi.mock("@/shared/api/officeSuiteSkills", () => ({
-  getWenshuSkillCatalog: vi.fn().mockResolvedValue({ skills: [] }),
+vi.mock("@/shared/api/skills", () => ({
+  getSkillCatalog: vi.fn().mockResolvedValue({ skills: [] }),
 }));
 
 vi.mock("@/shared/api/tools", () => ({
@@ -220,7 +220,7 @@ describe("UChatThread", () => {
       await user.click(await screen.findByRole("menuitem", { name: /Main model Select main model/ }));
       const search = await screen.findByRole("combobox");
       await user.type(search, "gpt");
-      await user.click(await screen.findByRole("option", { name: "gpt-test" }));
+      await user.click(await screen.findByRole("option", { name: "gpt-test · Image input · Low · High" }));
       await waitFor(() => assert.equal(screen.queryByRole("combobox"), null));
       assert.deepEqual(picker.save.mock.calls, [["main", {providerId:"fixture",modelId:"gpt-test"}]]);
     } finally {

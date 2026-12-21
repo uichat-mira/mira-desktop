@@ -10,8 +10,7 @@ canonical: true
 related:
   - ../MICROAPP_CURRENT_TRUTH.md
   - ../CURRENT_PRODUCT_TRUTH.md
-  - office-runtime-task-contract.md
-  - wenshu-skill-runtime.md
+  - ../architecture/builtin-mcp.md
   - github-capability-design.md
   - ../archive/microapp/README.md
 ---
@@ -43,17 +42,12 @@ Mira 的“微应用”目前有两层含义：
 | --- | --- | --- | --- |
 | Playwright | 系统浏览器 + 原子 Tool | 独立浏览器能力；智控 Studio 和安装器已退役 | [[microapp/computer-use-frontend-manual-smoke-guide]] |
 | 智识进化库 | 已退役 | 升级时删除专属历史数据 | [[MICROAPP_CURRENT_TRUTH]] |
-| 文枢 | Studio + Domain Runtime + Skill-private Runtime | Office Runtime 与 Skill-owned execution 已成立 | [[microapp/office-runtime-task-contract]] / [[microapp/wenshu-skill-runtime]] |
 | GitHub | Connection UI + Governed Tool Pack | Device Flow、installation 与四领域工具已成立 | [[microapp/github-capability-design]] |
 | Notion | Connection / AccessPoint partial implementation | 连接和部分资源能力存在；完整 Agent / sync 未完成 | [[microapp/notion-microapp-functional-design]] |
 
 ## 当前合同
 
-### 文枢 / Office
-
-- [[microapp/office-runtime-task-contract]]：`office-runtime.v1`；
-- [[microapp/wenshu-skill-runtime]]：DOCX / XLSX / PDF / PPTX Skill 与 Runtime；
-- [[skill/pi-skill-agent-execution]]：Skill-owned SubAgent 执行边界。
+文枢通过内置 MCP 提供文档能力，授权和依赖由「连接器 → 内置 → 文枢」管理。参见 [内置 MCP](../architecture/builtin-mcp.md)。
 
 ### GitHub
 
@@ -91,7 +85,7 @@ Agent 必须通过明确 Tool 或 Skill contract 使用能力。
 
 ### 4. 不从 Agent access 推断 Integration invoke
 
-GitHub tools、Browser tools 和文枢 Skill 都不因此成为 `MicroAppDefinition.invoke()`。
+GitHub tools 和 Browser tools 都不因此成为 `MicroAppDefinition.invoke()`。
 
 ## 历史归档
 

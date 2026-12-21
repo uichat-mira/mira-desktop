@@ -9,8 +9,9 @@ import { resolveCoreCapabilityToolIds } from "@/harness/core-capability-scope";
 import type { ToolDefinition } from "@/tools/core/definitions";
 import { listToolDefinitions } from "@/harness/registry";
 import { resolveToolRuntimeReadiness } from "@/harness/runtime-readiness";
-import { reconcileWenshuOfficeHarnessCapabilities } from "@/harness/wenshu-office-capability";
 import { resolveAgentEligibleExternalMcpCapabilities } from "@/mcp/external";
+import { directoryBudget, renderDirectory } from "./directory";
+import type { NativeSkillCatalog } from "./skill";
 import type { DurableHostContext } from "./host-context";
 import { resolveRequestedToolGroupHints } from "../requested-tool-groups";
 import type { AgentToolExposureState } from "../types";
@@ -53,7 +54,6 @@ export function projectDurableExposure(eligibleIds: readonly string[], initially
 /** The native admission path uses the same Harness exposure policy as the
  * legacy resolver, without asking that resolver to rank or promote schemas. */
 export async function prepareDurableContext(state: DurableHostContext): Promise<Partial<DurableHostContext>> {
-  reconcileWenshuOfficeHarnessCapabilities();
   const exposure = resolveHarnessToolExposure({
     source: "agent_intent",
     nativeAgent: true,
@@ -75,12 +75,25 @@ export async function prepareDurableContext(state: DurableHostContext): Promise<
  * The registry/profile catalog and host shell identity are run-stable; resolve
  * them once per governed scope. Pi renders sections before every request, so
  * live scope comes from its Agent snapshot instead of re-projecting the catalog. */
-export function createDurableCapabilitySections(state: DurableHostContext, canonicalId: (name: string) => string | undefined) {
+export function createDurableCapabilitySections(
+  state: DurableHostContext,
+  canonicalId: (name: string) => string | undefined,
+  options: {catalog?: NativeSkillCatalog; contextWindow?: number; parentAllows?: (id:string)=>boolean} = {},
+) {
   const shell = getHarnessEnvironmentSnapshot().terminal.shellProfile;
   const definitions = listToolDefinitions();
   const profiles = resolveHarnessCapabilityProfiles(definitions);
   const requested = resolveRequestedToolGroupHints(definitions, state.requestedToolGroupIds);
+  const budget = directoryBudget(options.contextWindow);
   return [
+    section("directory", ({agent}) => {
+      const scope = new Set([...agent.tools, ...agent.deferred].map(tool => canonicalId(tool.name)));
+      const connectors = new Map<string, NonNullable<ToolDefinition["connector"]>>();
+      for (const {id, connector} of definitions) {
+        if (connector && scope.has(id)) connectors.set(connector.id, connector);
+      }
+      return renderDirectory([...connectors.values()], scope, options.catalog, !!options.parentAllows, budget);
+    }),
     section("environment", () => {
       return [
         `Platform: ${process.platform}`,
@@ -97,21 +110,18 @@ export function createDurableCapabilitySections(state: DurableHostContext, canon
       const scope = new Set([...agent.tools, ...agent.deferred].map(tool => canonicalId(tool.name)));
       const available = new Map(definitions.filter(d => scope.has(d.id)).map(d => [d.id, d]));
       const entries: string[] = [];
-      const externalGroups = new Set<string>();
       const ungrouped: string[] = [];
       for (const profile of profiles) {
         const members = profile.supportingToolIds.flatMap(id => available.has(id) ? [available.get(id)!] : []);
         if (!members.length) continue;
-        if (profile.source === "external") {
-          externalGroups.add(profile.sourceLabel ?? profile.title);
-        } else if (profile.fallback) {
+        if (profile.source === "external") continue;
+        if (profile.fallback) {
           ungrouped.push(...members.map(d => d.title));
         } else {
           entries.push(`- ${profile.title}: ${members.length === profile.supportingToolIds.length ? profile.description : members.map(d => d.title).join(", ")}`);
         }
       }
       if (ungrouped.length) entries.push(`- Other native tools: ${ungrouped.join(", ")}`);
-      for (const label of externalGroups) entries.push(`- MCP connector: ${label}`);
       const preferences = requested.filter(group => group.toolIds.some(id => available.has(id))).map(group => group.groupLabel);
       const search = agent.tools.some(tool => tool.name === "tool_search");
       return [

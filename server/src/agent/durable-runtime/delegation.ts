@@ -2,7 +2,7 @@ import type { AgentEffort } from "@ui-chat-mira/core/agent-effort";
 import { projectNativeResult } from "./native-images";
 import { captureLocalChujieAuthority } from "@/services/chujie-observation.service";
 import {
-  configure, defineTool, section, SubmissionSettled, ToolResultEntry,
+  configure, defineTool, SubmissionSettled, ToolResultEntry,
   type ModelRef, type Cursor, type Harness, type ConversationId, type TaskId, type EntryId,
   createRegistry,
 } from "@earendil-works/pi-durable";
@@ -44,7 +44,7 @@ export function createDurableDelegation(input: {
   catalog?: NativeSkillCatalog;
   parentAllows?: (id:string)=>boolean;
   parentVision?:boolean;
-  childVision?:boolean;
+  childModel?: {contextWindow: number; input: readonly string[]};
 }) {
   const { parent, registry } = input;
   const withAuthority=captureLocalChujieAuthority();
@@ -60,15 +60,14 @@ export function createDurableDelegation(input: {
       id !== GENERIC_TASK_DELEGATE_TOOL_ID && (!scope || scope.eligible.includes(id)));
     state.toolExposure = projectDurableExposure(delegated, scope?.offered ?? parent.toolExposure?.exposedTools ?? [], scope?.visible);
     const offered = scope?.offered ?? state.toolExposure.exposedTools;
-    const eligible = state.toolExposure.eligibleTools ?? [];
     const governance=createDurableGovernance(state,Boolean(input.durableApproval),offered,registry,{
       extensionName:"mira.governed-child."+ownerTask,
-      sections:input.catalog?.prompt && eligible.includes("read") ? [section("skills",()=>input.catalog!.prompt)] : undefined,
-      skillScope:input.catalog?.scope,
+      catalog:input.catalog,
+      contextWindow:input.childModel?.contextWindow,
       fingerprints:scope?.fingerprints,
       ownerInterrupted,
       browserAuthority:withAuthority,
-      vision:input.childVision===true,
+      vision:input.childModel?.input.includes("image")===true,
       parentAllows:name=>Boolean(parent.toolExposure?.eligibleTools?.includes(name))&&(input.parentAllows?.(name)??true),
     });
     return {state,governance};

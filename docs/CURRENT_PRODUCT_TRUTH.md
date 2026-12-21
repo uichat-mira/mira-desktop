@@ -257,10 +257,9 @@ MicroApps Hub
 - 严格微应用注册表已无内置定义，历史绑定不再激活旧功能。
 - 图像生成由能力页配置，仅通过智能体工具 `generate_image` 执行。
 - 「洞见」智识进化库与剪藏已退役，升级时清除专属历史数据，保留共享附件文件。
-- 文枢和 GitHub 有独立入口。
 - Computer Use 已有 managed browser、持久任务与 Evidence、模型执行器、审批和 Browser tools；
 - 桌面朗读由「设置 → 语音」独立管理，macOS 和 Windows 支持系统语音及 OpenAI 兼容服务，Windows 另有 Piper；
-- 文枢通过 Skill-owned execution 与 private Runtime 工作；
+- 文枢通过内置 MCP 提供文档能力，授权和依赖由「连接器 → 内置 → 文枢」管理。
 - GitHub 通过连接入口和四领域 Harness tools 工作；
 - Notion 仍需按部分实现说明。
 

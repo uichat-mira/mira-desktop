@@ -76,10 +76,13 @@ export const isStandardManifest = (frontmatter: SkillFrontmatter) =>
   );
 
 // Preserve the existing management/legacy projection, not a second parser.
-// Flat list values are retained for the old Planner's list consumer.
+// Keep list values for package metadata and dependency display.
 export function projectSkillMetadata(frontmatter: SkillFrontmatter): Record<string, string> {
   const metadata = isRecord(frontmatter.metadata) ? frontmatter.metadata : {};
   const values = {...metadata, ...frontmatter};
+  // Only top-level identity fields can name a package, including during migration.
+  if (!Object.hasOwn(frontmatter, "id")) delete values.id;
+  if (!Object.hasOwn(frontmatter, "name")) delete values.name;
   return Object.fromEntries(Object.entries(values).flatMap(([key, value]) => {
     if (typeof value === "string" || typeof value === "boolean" || typeof value === "number") return [[key, String(value)]];
     if (Array.isArray(value) && value.every(item => typeof item === "string")) return [[key, JSON.stringify(value)]];
@@ -87,25 +90,15 @@ export function projectSkillMetadata(frontmatter: SkillFrontmatter): Record<stri
   }));
 }
 
-const escapeXml = (value: string) => value.replace(/&/g, "&amp;").replace(/</g, "&lt;")
-  .replace(/>/g, "&gt;").replace(/"/g, "&quot;").replace(/'/g, "&apos;");
-
-export function formatSkillCatalog(skills: readonly SkillSummary[]): string {
-  const visible = skills.filter(skill => !skill.disableModelInvocation);
-  if (!visible.length) return "";
-  return [
-    "The following skills provide specialized instructions for specific tasks.",
-    "Use the read tool to load the selected Skill when its description matches the task.",
-    "Resolve package resources relative to the Skill's skill:// location.",
-    "",
-    "<available_skills>",
-    ...visible.flatMap(skill => [
-      "  <skill>",
-      "    <name>" + escapeXml(skill.name) + "</name>",
-      "    <description>" + escapeXml(skill.description) + "</description>",
-      "    <location>skill://" + escapeXml(skill.name) + "/SKILL.md</location>",
-      "  </skill>",
-    ]),
-    "</available_skills>",
-  ].join("\n");
+// Management may still show an incompatible package for repair or removal.
+// Only an eligible package may be offered to the composer or Durable.
+export function skillInvocation(meta: SkillFrontmatter, name: string, userInstalled: boolean, summary: SkillSummary) {
+  const visibility = meta.visibility ?? (meta.metadata as SkillFrontmatter | undefined)?.visibility;
+  if ((visibility !== undefined && visibility !== "public") ||
+      (meta.id !== undefined && meta.id !== name) ||
+      (userInstalled && meta.name !== name) ||
+      meta.runtimeBindings || meta["execution.runtimeBindings"] || meta.runtimeCapabilities || meta.privateRuntimes) {
+    return "unavailable";
+  }
+  return summary.disableModelInvocation ? "explicit" : "automatic";
 }

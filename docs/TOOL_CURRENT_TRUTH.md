@@ -547,7 +547,7 @@ grep
 - 单次输出有限，但通过 `nextOffset` 可以继续读取，不把单次上限当成文件能力上限；
 - 常见 UTF BOM / UTF-16 文本按明确编码读取；
 - 二进制返回 structured unsupported；
-- DOCX / XLSX / PPTX / PDF 不由 generic `read` 解析，返回 Office/WenShu Skill routing outcome；
+- 通用 `read` 对 DOCX、XLSX、PPTX、PDF 返回 `office_owned`，提示使用已授权的文枢连接器。
 - 图片通过同一个 `read` 返回，不新增 `read_image`；
 - 图片实现以 Gemini CLI `read_file` 为单一参考基线：SVG 继续按文本读取，其他 `image/*` 文件在 20 MB 单文件上限内以 MIME + base64 的 model-facing image block 进入 Harness；
 - base64 不进入 structured result、Evidence、普通 invocation 读取或日志；Harness 仅把图片作为当前模型调用所需的内容传递；
@@ -902,7 +902,7 @@ cutover。完整合同见
 
 ## 10. Office 与 Skill
 
-现行 Office document / PDF / presentation / spreadsheet 由 Harness 注册并依据 managed runtime pack、readiness 与实际 Agent Access 提供。旧 Skill-private 执行 adapter 已退役。标准 Skill 的声明或内容不自动授予工具、权限或运行时可用性。
+文枢通过内置 MCP 提供文档能力，授权和依赖由「连接器 → 内置 → 文枢」管理。Skill 的声明或内容不自动授予工具权限。
 
 ## 11. 工具披露
 

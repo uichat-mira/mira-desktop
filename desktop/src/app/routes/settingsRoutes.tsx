@@ -27,7 +27,6 @@ import MicroAppDetailPage from "@/features/Settings/pages/MicroApps/Detail";
 import SpeechSettingsPage from "@/features/Settings/pages/Speech";
 import NotionMicroAppPage from "@/features/Settings/pages/MicroApps/Notion";
 import GitHubMicroAppPage from "@/features/Settings/pages/MicroApps/GitHub";
-import OfficeSuitePage from "@/features/Settings/pages/MicroApps/OfficeSuite";
 
 export type SettingsNavGroup =
   | "basic"
@@ -126,10 +125,6 @@ const settingsRouteTree: SettingsRouteConfig[] = [
       {
         path: "github",
         element: <GitHubMicroAppPage />,
-      },
-      {
-        path: "office-suite",
-        element: <OfficeSuitePage />,
       },
       {
         path: ":appId",

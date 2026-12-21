@@ -1,7 +1,7 @@
 import { getAuthUserFromRequest } from "@/db/auth.db.js";
 import type { FastifyPluginAsync } from "fastify";
 import { errorResponse, ErrorCodes } from "@/utils/index.js";
-import officeSuiteRoutes from "./office-suite/index.js";
+import skillsRoutes from "../skills/index.js";
 
 const microappsRoute: FastifyPluginAsync = async (app) => {
   app.addHook("preHandler", async (request, reply) => {
@@ -23,7 +23,7 @@ const microappsRoute: FastifyPluginAsync = async (app) => {
       .send(errorResponse("Invalid auth token", ErrorCodes.UNAUTHORIZED));
   });
 
-  await app.register(officeSuiteRoutes);
+  await app.register(skillsRoutes);
 };
 
 export default microappsRoute;

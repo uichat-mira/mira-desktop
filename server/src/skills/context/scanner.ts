@@ -1,4 +1,6 @@
-import { parseFrontmatter, isStandardManifest, validateSkillSummary, projectSkillMetadata, MAX_SKILL_FRONTMATTER_BYTES } from "../standard-manifest.js";
+import { connectorSkills } from "../../mcp/connector-packages.js";
+import bundledFiles from "../bundled-files.json";
+import { skillInvocation, parseFrontmatter, isStandardManifest, validateSkillSummary, projectSkillMetadata, MAX_SKILL_FRONTMATTER_BYTES } from "../standard-manifest.js";
 import { isUnavailableSkillId } from "../availability.js";
 import type { Dirent } from "node:fs";
 import fs from "node:fs/promises";
@@ -9,7 +11,6 @@ import {
   MIRA_LAB_SKILL_SOURCE,
 } from "../registry.js";
 import type {
-  SkillExecutionManifest,
   SkillManifest,
   SkillPackageOrigin,
 } from "./types.js";
@@ -19,12 +20,11 @@ const PUBLIC_VISIBILITY = "public";
 const BLOCKED_VISIBILITIES = new Set(["internal", "private", "hidden"]);
 const OFFICIAL_SKILL_SOURCE_ALIASES = new Set([
   "Mira",
-  "Mira WenShu",
-  "Kimi / WenShu",
   MIRA_LAB_SKILL_SOURCE,
 ]);
 const CATEGORY_DISPLAY_NAMES: Record<string, string> = {
   development: "工程研发",
+  content: "内容创作",
 };
 
 const normalizeSkillSource = (value: string) =>
@@ -44,7 +44,7 @@ const stripQuotes = (value: string) => {
   return trimmed;
 };
 
-const readFrontmatterWindow = async (filePath: string) => {
+export const readFrontmatterWindow = async (filePath: string) => {
   const handle = await fs.open(filePath, "r");
   try {
     const buffer = Buffer.alloc(MAX_MANIFEST_BYTES);
@@ -114,7 +114,7 @@ const isDirectory = async (target: string) => {
 
 const isFile = async (target: string) => {
   try {
-    return (await fs.stat(target)).isFile();
+    return (await fs.lstat(target)).isFile();
   } catch {
     return false;
   }
@@ -147,68 +147,6 @@ const resolveOrigin = (input: {
   return input.builtIn ? "built-in" : "external";
 };
 
-const resolveExecution = (input: {
-  frontmatter: Record<string, string>;
-  fallbackRuntimeCapabilities: string[];
-  skillId: string;
-  origin: SkillPackageOrigin;
-}): SkillExecutionManifest => {
-  const declaredTools = parseList(
-    input.frontmatter["execution.allowedTools"] ||
-      input.frontmatter.allowedTools ||
-      input.frontmatter.allowedToolIds ||
-      input.frontmatter.tools,
-  );
-  const declaredRuntimes = parseList(
-    input.frontmatter["execution.runtimeBindings"] ||
-      input.frontmatter.runtimeBindings ||
-      input.frontmatter.runtimeCapabilities ||
-      input.frontmatter.privateRuntimes,
-  );
-  const declaredAgent = String(
-    input.frontmatter["execution.agent"] || input.frontmatter.agent || "",
-  ).trim();
-  const declaredWorkspaceBound =
-    input.frontmatter["execution.workspaceBound"] || input.frontmatter.workspaceBound;
-
-  // Imported user Skills are instructions, not capability grants. They always
-  // receive a subAgent, but no Tool/Runtime is made visible merely because the
-  // Markdown asked for it. A later governed binding flow may satisfy those
-  // requirements explicitly.
-  // Legacy Planner compatibility only; remove with AGT-088. The native
-  // Durable catalog never interprets this allowlist as a grant.
-  const legacyTools = input.origin === "built-in"
-    ? input.skillId === "github-collaboration"
-      ? ["github_repository", "github_issue", "github_pull_request", "github_actions"]
-      : input.skillId === "wechat-article-layout" ? ["read", "terminal"] : undefined
-    : undefined;
-  const allowedTools = input.origin === "user" ? [] : legacyTools ?? declaredTools;
-  const runtimeBindings =
-    input.origin === "user"
-      ? []
-      : unique([
-          ...declaredRuntimes,
-          ...(declaredRuntimes.length === 0 ? input.fallbackRuntimeCapabilities : []),
-        ]);
-  const workspaceBound =
-    input.origin === "user"
-      ? false
-      : legacyTools ? input.skillId === "wechat-article-layout"
-      : declaredWorkspaceBound
-        ? parseBoolean(declaredWorkspaceBound, runtimeBindings.length > 0)
-        : runtimeBindings.length > 0
-          ? true
-          : undefined;
-
-  return {
-    context: "fork",
-    agent: input.origin === "user" ? "subAgent" : declaredAgent || "subAgent",
-    allowedTools,
-    runtimeBindings,
-    ...(workspaceBound !== undefined ? { workspaceBound } : {}),
-  };
-};
-
 const readCandidateManifest = async (candidate: SkillCandidate): Promise<SkillManifest | null> => {
   let manifestWindow: string;
   try {
@@ -218,9 +156,15 @@ const readCandidateManifest = async (candidate: SkillCandidate): Promise<SkillMa
   }
 
   let frontmatter: Record<string, string>;
+  let invocation: SkillManifest["invocation"] = "unavailable";
   try {
     const {frontmatter: meta} = parseFrontmatter(manifestWindow);
-    if (isStandardManifest(meta)) validateSkillSummary(meta, candidate.directoryId);
+    try {
+      const summary = validateSkillSummary(meta, candidate.directoryId, meta.id !== undefined);
+      invocation = skillInvocation(meta, candidate.directoryId, candidate.userInstalled, summary);
+    } catch {
+      if (isStandardManifest(meta)) return null;
+    }
     frontmatter = projectSkillMetadata(meta);
     if (isStandardManifest(meta)) frontmatter.id = String(meta.name);
   } catch {
@@ -244,15 +188,17 @@ const readCandidateManifest = async (candidate: SkillCandidate): Promise<SkillMa
   const id = String(
     frontmatter.id || frontmatter.name || fallback?.id || candidate.directoryId,
   ).trim();
-  if (!id || isUnavailableSkillId(id) || isUnavailableSkillId(candidate.directoryId)) return null;
+  if (!id || isUnavailableSkillId(id) || isUnavailableSkillId(candidate.directoryId) ||
+      connectorSkills.has(id) || connectorSkills.has(candidate.directoryId)) return null;
 
+  const requirements = frontmatter.runtimeRequirements || frontmatter.runtime;
   const rawSource = String(frontmatter.source || fallback?.source || "").trim();
   const rawCategory = String(
     candidate.categoryFromDirectory || frontmatter.category || fallback?.category || "",
   ).trim();
   const origin = resolveOrigin({
     userInstalled: candidate.userInstalled,
-    builtIn: Boolean(fallback),
+    builtIn: Boolean(fallback) || Object.hasOwn(bundledFiles, candidate.categoryFromDirectory + "/" + candidate.directoryId),
   });
 
   return {
@@ -269,23 +215,25 @@ const readCandidateManifest = async (candidate: SkillCandidate): Promise<SkillMa
     version: String(frontmatter.version || fallback?.version || "1.0.0"),
     entry: candidate.skillFile,
     origin,
-    ...(frontmatter["disable-model-invocation"] === "true" ? { disableModelInvocation: true } : {}),
+    invocation,
+    featured: parseBoolean(frontmatter.featured, false),
+    runtimeRequirements: requirements
+      ? parseList(requirements)
+      : frontmatter.compatibility ? [frontmatter.compatibility] : undefined,
     ...(rawSource ? { source: normalizeSkillSource(rawSource) } : {}),
     ...(rawCategory ? { category: normalizeCategoryLabel(rawCategory) } : {}),
     ...(frontmatter.license ? { license: String(frontmatter.license).trim() } : {}),
-    ...(fallback?.runtimePack
-      ? { runtimeRequirements: [`${fallback.runtimePack.id}@${fallback.runtimePack.version}`] }
-      : {}),
-    execution: resolveExecution({
-      frontmatter,
-      fallbackRuntimeCapabilities: fallback?.runtimeCapabilities ?? [],
-      skillId: id,
-      origin,
-    }),
   };
 };
 
-export async function* installedSkillEntries(paths: string[]) {
+export async function* installedSkillEntries(paths: string[], disabledIds?: Set<string>) {
+  // Account for a stale composer selection without ever yielding a disabled package.
+  const rememberDisabled = (entry: Dirent) => {
+    if (disabledIds && entry.isDirectory() && entry.name.startsWith(".disabled-")) {
+      const id = entry.name.slice(".disabled-".length);
+      if (id && !isUnavailableSkillId(id)) disabledIds.add(id);
+    }
+  };
   const userSkillsRoot = resolveUserSkillsRoot();
 
   for (const root of paths) {
@@ -294,6 +242,7 @@ export async function* installedSkillEntries(paths: string[]) {
     const entries = await fs.readdir(root, { withFileTypes: true });
 
     for (const entry of entries) {
+      if (userInstalledRoot) rememberDisabled(entry);
       if (!entry.isDirectory() || isReservedDirectory(entry.name)) continue;
       const firstLevelDir = path.join(root, entry.name);
       const flatSkillFile = path.join(firstLevelDir, "SKILL.md");
@@ -316,6 +265,7 @@ export async function* installedSkillEntries(paths: string[]) {
       }
 
       for (const skillEntry of skillEntries) {
+        if (userInstalledRoot) rememberDisabled(skillEntry);
         if (!skillEntry.isDirectory() || isReservedDirectory(skillEntry.name)) continue;
         const skillFile = path.join(firstLevelDir, skillEntry.name, "SKILL.md");
         if (!(await isFile(skillFile))) continue;
@@ -344,10 +294,10 @@ export async function* installedSkillEntries(paths: string[]) {
  * catalog entries or Agent-matchable Skills. Directories beginning with '_' or '.' are ignored.
  */
 export class SkillScanner {
-  async scan(paths = resolveSkillRootCandidates()): Promise<SkillManifest[]> {
+  async scan(paths = resolveSkillRootCandidates(), disabledIds?: Set<string>): Promise<SkillManifest[]> {
     const manifests: SkillManifest[] = [];
     const seen = new Set<string>();
-    for await (const candidate of installedSkillEntries(paths)) {
+    for await (const candidate of installedSkillEntries(paths, disabledIds)) {
       const manifest = await readCandidateManifest(candidate);
       if (manifest && !seen.has(manifest.id)) {
         seen.add(manifest.id);
@@ -357,6 +307,11 @@ export class SkillScanner {
     return manifests;
   }
 }
+
+const copyManifest = (manifest: SkillManifest) => ({
+  ...manifest,
+  runtimeRequirements: manifest.runtimeRequirements?.slice(),
+});
 
 export class SkillRegistry {
   private manifests = new Map<string, SkillManifest>();
@@ -368,60 +323,22 @@ export class SkillRegistry {
     if (!this.loaded) await this.refresh();
   }
 
-  async refresh() {
-    const manifests = await this.scanner.scan();
+  async refresh(disabledIds?: Set<string>) {
+    const manifests = await this.scanner.scan(undefined, disabledIds);
     this.manifests.clear();
     for (const manifest of manifests) this.manifests.set(manifest.id, manifest);
     this.loaded = true;
     return this.listAvailable();
   }
 
-  register(manifest: SkillManifest) {
-    if (isUnavailableSkillId(manifest.id)) return;
-    this.manifests.set(manifest.id, {
-      ...manifest,
-      execution: manifest.execution
-        ? {
-            ...manifest.execution,
-            allowedTools: [...manifest.execution.allowedTools],
-            runtimeBindings: [...manifest.execution.runtimeBindings],
-          }
-        : undefined,
-    });
-  }
-
   get(id: string, version?: string) {
-    const manifest = this.manifests.get(id) ?? null;
+    const manifest = this.manifests.get(id);
     if (!manifest || (version && manifest.version !== version)) return null;
-    return {
-      ...manifest,
-      runtimeRequirements: manifest.runtimeRequirements
-        ? [...manifest.runtimeRequirements]
-        : undefined,
-      execution: manifest.execution
-        ? {
-            ...manifest.execution,
-            allowedTools: [...manifest.execution.allowedTools],
-            runtimeBindings: [...manifest.execution.runtimeBindings],
-          }
-        : undefined,
-    };
+    return copyManifest(manifest);
   }
 
   listAvailable() {
-    return [...this.manifests.values()].map((manifest) => ({
-      ...manifest,
-      runtimeRequirements: manifest.runtimeRequirements
-        ? [...manifest.runtimeRequirements]
-        : undefined,
-      execution: manifest.execution
-        ? {
-            ...manifest.execution,
-            allowedTools: [...manifest.execution.allowedTools],
-            runtimeBindings: [...manifest.execution.runtimeBindings],
-          }
-        : undefined,
-    }));
+    return [...this.manifests.values()].map(copyManifest);
   }
 
   invalidate() {

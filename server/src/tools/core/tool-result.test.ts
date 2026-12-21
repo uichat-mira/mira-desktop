@@ -451,19 +451,19 @@ describe("ToolResult B-prime normalization", () => {
           path: "proposal.docx",
           reason: "office_owned",
           fileType: "docx",
-          suggestedSkill: "docx",
+          suggestedConnector: "builtin~wenshu",
         },
       }),
     );
     expect(officeRouted?.status).toBe("partial");
-    expect(officeRouted?.facts).toContain("suggestedSkill=docx");
+    expect(officeRouted?.facts).toContain("suggestedConnector=builtin~wenshu");
     expect(officeRouted?.data).toMatchObject({
       kind: "generic_structured",
       unsupported: true,
       preview: {
         path: "proposal.docx",
         reason: "office_owned",
-        suggestedSkill: "docx",
+        suggestedConnector: "builtin~wenshu",
       },
     });
 
