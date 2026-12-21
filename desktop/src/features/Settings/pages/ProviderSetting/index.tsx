@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useState } from "react";
 import { useTranslation } from "react-i18next";
+import { AGENT_EFFORT_LEVELS } from "@ui-chat-mira/core/agent-effort";
 import { ArrowUpRight, ChevronDown, ChevronRight, Plus, Server, Trash2 } from "lucide-react";
 import SettingsPageLayout from "../../components/SettingsPageLayout";
 import { Button, IconButton } from "@/shared/ui/Button";
@@ -22,6 +23,17 @@ const protocols = [
   { value: workersAi, label: workersAiLabel },
 ];
 const empty: Input = { name: "", endpoint: "", protocol: "openai-completions", apiKey: "", models: [] };
+
+function sameCapabilities(a: Model["discovered"], b: Model["discovered"]) {
+  return a?.input?.join() === b?.input?.join() && a?.reasoning === b?.reasoning &&
+    a?.contextWindow === b?.contextWindow && a?.maxTokens === b?.maxTokens;
+}
+
+function sameModel(saved: Model | undefined, model: Model) {
+  return saved === model || (!!saved && saved.name === model.name && saved.piTemplate === model.piTemplate &&
+    sameCapabilities(saved, model) && sameCapabilities(saved.discovered, model.discovered) &&
+    AGENT_EFFORT_LEVELS.every(level => saved.thinkingLevelMap?.[level] === model.thinkingLevelMap?.[level]));
+}
 
 function ProtocolField({ value, onChange }: { value: Preset; onChange: (value: Preset) => void }) {
   const { t } = useTranslation();
@@ -67,7 +79,7 @@ function ProviderDialog({ provider, onClose, onSaved, onDeleted }: { provider: P
     }
   };
   const [verified, setVerified] = useState<Model | null>(null);
-  const savedModels = useMemo(() => new Set(provider?.models), [provider?.models]);
+  const savedModels = useMemo(() => new Map(provider?.models.map(model => [model.id, model])), [provider?.models]);
   const sourceChanged = Boolean(provider && (draft.endpoint.trim() !== provider.endpoint || draft.protocol !== provider.protocol));
   const preview = useMemo(() => sourceChanged ? draft.models.map(({discovered,...model})=>model) : draft.models,[sourceChanged,draft.models]);
   const {values: resolved,failed} = useCapabilities(draft.endpoint,draft.protocol,preview,provider ?? undefined);
@@ -105,9 +117,10 @@ function ProviderDialog({ provider, onClose, onSaved, onDeleted }: { provider: P
         for (const item of found) {
           const existing = models.get(item.id);
           if (!existing) models.set(item.id, item);
-          else {
-            const { discovered: previous, ...manual } = existing;
-            models.set(item.id, item.discovered ? { ...manual, discovered: item.discovered } : manual);
+          else if (item.discovered) {
+            // A catalog can omit individual fields or return only model IDs.
+            const discovered = { ...existing.discovered, ...item.discovered };
+            if (!sameCapabilities(existing.discovered, discovered)) models.set(item.id, { ...existing, discovered });
           }
         }
         return { ...current, models: [...models.values()] };
@@ -115,7 +128,8 @@ function ProviderDialog({ provider, onClose, onSaved, onDeleted }: { provider: P
     } catch (err) { message.error(err instanceof Error ? err.message : t(key + "operationFailed")); }
     finally { setBusy(false); }
   };
-  const canTest = (model: Model) => !busy && !connectionChanged && !editing && savedModels.has(model);
+  const isSaved = (model: Model) => sameModel(savedModels.get(model.id), model);
+  const canTest = (model: Model) => !busy && !connectionChanged && !editing && isSaved(model);
   const test = async (model: Model, vision = false) => {
     const modelId = model.id;
     if (!provider || !canTest(model)) return;
@@ -181,7 +195,7 @@ function ProviderDialog({ provider, onClose, onSaved, onDeleted }: { provider: P
               {draft.models.map(model => {
                 const info = resolved?.[model.id];
                 const expanded = editing?.model === model;
-                const changed = !savedModels.has(model);
+                const changed = !isSaved(model);
                 const summary = info && [
                   t(key+(info.vision ? "withImages" : info.sources.input==="unknown" ? "unconfirmed" : "textOnly")),
                   info.reasoning && t(key+"reasoning"),

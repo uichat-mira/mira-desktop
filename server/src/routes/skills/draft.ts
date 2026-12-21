@@ -38,7 +38,9 @@ export async function reviewDraft(input: Parameters<typeof readWorkspaceFileView
     const previous = existing ? await readPackageFiles(resolveUserSkillsRoot(), path.dirname(existing.entry)) : new Map<string,Buffer>();
     const merged = new PackageInput();
     const hash = createHash("sha256").update(JSON.stringify([input.scopeKey,id,Boolean(existing)]));
-    for (const file of [...previous.keys()].sort()) {
+    // Revision bytes must have the same order regardless of the host locale.
+    const files = [...previous.keys()].sort((a, b) => a < b ? -1 : a > b ? 1 : 0);
+    for (const file of files) {
       const bytes = previous.get(file)!;
       hash.update(JSON.stringify([file,bytes.length])).update(bytes);
       if (!draft.has(file)) merged.add(file,bytes);

@@ -139,6 +139,13 @@ test("does not trim ordinary composer text while resolving markers", () => {
   assert.equal(resolveExplicitSkillsForSubmission("  保留首尾空格  "), "  保留首尾空格  ");
 });
 
+test("removes toolkit markers without rewriting indentation or Markdown spaces", () => {
+  const code = "    if ready:\n\t\tprint('a  b')  \n";
+  assert.equal(resolveExplicitSkillsForSubmission(code + "~(web_search)"), code);
+  assert.equal(resolveExplicitSkillsForSubmission("~(web_search) " + code), code);
+  assert.equal(resolveExplicitSkillsForSubmission("  @(pdf) ~(a) ~(b) done  "), "  $pdf done  ");
+});
+
 test("shows matching tool packages and selects a tool package", async () => {
   const onSelect = vi.fn();
   render(<AgentToolkitComposerSuggestion text="@网络" onSelect={onSelect} />);

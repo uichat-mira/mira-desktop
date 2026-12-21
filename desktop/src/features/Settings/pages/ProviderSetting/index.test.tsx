@@ -258,6 +258,38 @@ describe("independent language model settings", () => {
     expect(updateLanguageModelProvider).not.toHaveBeenCalled();
   });
 
+  it("keeps saved models testable on unchanged discovery and flags actual capability changes", async () => {
+    const saved = { id: "relay", name: "Custom", discovered: { reasoning: false, contextWindow: 8192 } };
+    vi.mocked(listLanguageModelProviders).mockResolvedValue([{ ...provider, models: [saved] }]);
+    const found = { id: "relay", name: "Remote" };
+    vi.mocked(discoverLanguageModelProviders)
+      .mockResolvedValueOnce([found])
+      .mockResolvedValueOnce([{ ...found, discovered: { contextWindow: 8192, reasoning: false } }])
+      .mockResolvedValueOnce([{ ...found, discovered: { reasoning: true } }])
+      .mockResolvedValueOnce([{ ...found, discovered: { reasoning: false } }])
+      .mockResolvedValueOnce([{ ...found, discovered: { reasoning: true } }]);
+    const user = userEvent.setup();
+    render(<ProviderSettings />);
+    const dialog = within(await openExisting(user));
+    const button = (name: string) => dialog.getByRole("button", { name: "settings.providers." + name });
+    for (let i = 0; i < 2; i++) {
+      await user.click(button("discover"));
+      expect(button("testModel")).toBeEnabled();
+      expect(button("testVision")).toBeEnabled();
+      expect(dialog.queryByText("settings.providers.draft")).toBeNull();
+    }
+    await user.click(button("discover"));
+    expect(button("testModel")).toBeDisabled();
+    expect(button("testVision")).toBeDisabled();
+    await user.click(button("discover"));
+    expect(button("testModel")).toBeEnabled();
+    await user.click(button("discover"));
+    await user.click(button("save"));
+    expect(updateLanguageModelProvider).toHaveBeenCalledWith(provider.id, expect.objectContaining({
+      models: [{ ...saved, discovered: { reasoning: true, contextWindow: 8192 } }],
+    }));
+  });
+
   it("reports a failed model test through the global Message without adding an inline error", async () => {
     vi.mocked(listLanguageModelProviders).mockResolvedValue([{ ...provider, models: [{ id: "saved", name: "Saved" }] }]);
     vi.mocked(testLanguageModelProvider).mockRejectedValueOnce(new Error("Model returned no text"));

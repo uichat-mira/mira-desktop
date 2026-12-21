@@ -21,7 +21,7 @@ export function findTemplate(key: string, protocol: LanguageModelProtocol) {
 }
 
 export function listTemplates(protocol: LanguageModelProtocol) {
-  return catalog.filter(m => m.api === protocol).map(templateKey).sort();
+  return catalog.filter(m => m.api === protocol).map(templateKey).sort((a, b) => a.localeCompare(b));
 }
 
 /** Only an explicit template can borrow wire parameters across model IDs.

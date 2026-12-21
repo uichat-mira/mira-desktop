@@ -13,7 +13,8 @@ import { useTranslation } from "react-i18next";
 
 const explicitSkillDraftPattern = /(^|\s)\$([a-z0-9_-]*)$/i;
 const appliedSkillPattern = /@\(([a-z0-9_-]+)\)/gi;
-const appliedToolkitPattern = /~\(([a-z0-9_-]+)\)/gi;
+// The composer inserts one separator after a toolkit mention.
+const appliedToolkitPattern = /~\(([a-z0-9_-]+)\) ?/gi;
 const appliedSkillMarkup = "@(__id__)";
 const appliedSkillRegex = /@\(([a-z0-9_-]+)\)/;
 const appliedToolkitMarkup = "~(__id__)";
@@ -158,12 +159,7 @@ export const resolveExplicitSkillsForSubmission = (text: string) => {
     appliedSkillPattern,
     (_match, skillId: string) => `$${skillId}`,
   );
-  if (!appliedToolkitPattern.test(resolvedSkills)) return resolvedSkills;
-  appliedToolkitPattern.lastIndex = 0;
-  return resolvedSkills
-    .replace(appliedToolkitPattern, "")
-    .replace(/[ \t]{2,}/g, " ")
-    .trim();
+  return resolvedSkills.replace(appliedToolkitPattern, "");
 };
 
 export const getExplicitToolkitIds = (text: string) =>
