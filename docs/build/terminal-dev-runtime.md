@@ -188,7 +188,26 @@ resources/
 
 `server/build.js` 将 `node-pty` 作为外置 native dependency 复制到 Backend bundle，只保留 Windows x64 runtime 文件并删除 PDB；构建结束立即执行一次 `require("node-pty")`。
 
-## Windows PATH 与失败行为
+## 三端 Terminal 解析与关于页查询（DEV-04）
+
+认证后请求 `GET /app/terminal-runtime`，无请求参数，返回 success 信封，禁止缓存。查询使用后端当前工作区和进程环境，不能传入待执行命令或任意目录。它不读取已经打开的 PTY 内部状态，也不预测会话内后续执行的 activate、alias 或 PATH 修改。
+
+- data 包含 platform（win32 / darwin）、architecture、manifestValid 和 components 数组。组件项包含 component、source、status，可选 version、executablePath 和 bundleIssue。来源为 bundled、project、system、uv 或 unavailable。状态为 available、unknown、unavailable、failed、timeout 或 not-installed。声明版本不作为探测成功依据。
+- 已激活的虚拟环境和已有 PATH 内的工作区路径优先，然后是通过校验的私有目录，再保留系统路径。不会自动添加未选中的项目脚本目录。POSIX 启动文件可能重排 PATH，因此在启动后、首条命令前再次前置私有路径，复用会话不重复初始化。
+- 工具缺失、摘要错误、目标不符或同组目录被禁用时，bundleIssue 与实际来源并列展示。Windows System32 的 bash 占位入口不能作为可用 Bash。关于页不得按清单推断可用性。项目工具和未验证的脚本入口只报告来源，版本未知，查询不执行项目脚本。
+- python 表示 PATH 中的解释器，managedPython 表示 uv 离线清单中的安装。仅用 uv python list 查询已有安装，禁止下载。空清单为 not-installed，查询异常为 failed 或 timeout。此接口不记录过去的安装操作，也不主动获取 Python。
+
+### 验证矩阵（2026-12-21）
+
+| 环境 | 结果 |
+| --- | --- |
+| Windows x64，DEV-03 NSIS 提取资源 | PowerShell 5.1，包内 Bash 5.3.15，九个入口命中随包版本，隔离 PATH 下 Python 不可用，uv 管理的解释器未安装 |
+| Darwin arm64，DEV-02 DMG 提取资源 | 八个包内工具版本一致，系统 zsh 5.9、Bash 3.2.57，uv 清单发现 3.13.15。一次性、首次持久和复用会话中的 Git、Node、jq 均命中包内路径 |
+| Darwin x64，Rosetta，DEV-02 DMG 提取资源 | 八个包内工具及系统 Shell 一致，uv 管理的解释器未安装。三类命令命中包内路径。空 zsh 配置下完整会话测试通过 |
+
+默认 zsh 配置下，Rosetta 续读测试在 350 ms 等待后只读到 oh-my-zsh 初始化警告，基线 6e872bbb 同样复现。单独延长观测至 2500 ms 后输出、取消、清理通过，未调整正式超时或会话控制。ARM64 暂存后端匿名请求返回 401，登录后返回 200。Windows 完整应用 PTY 和 Intel 实机仍需 #606 验证。
+
+## Windows 私有目录顺序
 
 Backend 中的 `server/src/tools/terminal/dev-runtime.ts` 统一构造：
 
@@ -201,9 +220,9 @@ terminal-runtime/git/usr/bin
 system PATH
 ```
 
-它不修改全局 PATH、不写注册表，也不需要管理员权限。即使调用者提供命令级 PATH override，Mira runtime 仍在该 PATH 前面。
+它不修改全局 PATH、不写注册表，也不需要管理员权限。命令级 PATH 中的项目环境按上述优先级保留。
 
-运行时读取 manifest，并以 executable SHA-256 检查 bundled 命令。组件状态分为 `bundled`、`system`、`unavailable`，同时写入子进程环境变量 `UI_CHAT_TERMINAL_RUNTIME_COMPONENTS`。bundled 文件缺失或校验失败时，对应共享 PATH 目录会被整体移除，避免 shell 继续命中损坏文件；系统 PATH 仍可提供对应命令，两者都没有时状态为 `unavailable`。`rg` capability 探测与实际内容搜索都使用同一解析结果和 executable path。
+运行时读取 manifest，并以 executable SHA-256 检查 bundled 命令。命令来源分为 `bundled`、`project`、`system`、`unavailable`，同时写入子进程环境变量 `UI_CHAT_TERMINAL_RUNTIME_COMPONENTS`。bundled 文件缺失或校验失败时，对应共享 PATH 目录会被整体移除，避免 shell 继续命中损坏文件；系统 PATH 仍可提供对应命令，两者都没有时状态为 `unavailable`。`rg` capability 探测与实际内容搜索都使用同一解析结果和 executable path。
 
 现有 `grep` 与 read content locate 共用内部 ripgrep provider：优先 `bundled-ripgrep`，bundled 缺失或完整性校验失败时由 Terminal Dev Runtime resolver 选择 `system-ripgrep`，两者都不可用或执行失败时使用 `node-content-scan`。实际 provider 会写入搜索结果 artifact metadata；这不会新增 Planner-facing Tool，也不改变现有 grep/read Tool Contract。
 

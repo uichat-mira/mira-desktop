@@ -1,8 +1,19 @@
+import { probeTerminalRuntime } from "@/tools/terminal/dev-runtime-probe.js";
+import { createDefaultTerminalShellProfile } from "@/harness/environment.js";
+import { getWorkspaceSelection } from "@/tools/workspace.js";
 import type { FastifyPluginAsync } from "fastify";
 import { success, getAppMeta } from "@/utils/index.js";
 import { successEnvelope } from "@/routes/schema-helpers.js";
 
 const appMetaRoute: FastifyPluginAsync = async (app) => {
+  app.get("/app/terminal-runtime", {
+    schema: { tags: ["System"], operationId: "getTerminalRuntime",
+      response: { 200: successEnvelope({ type: "object", additionalProperties: true }) } },
+  }, async (_request, reply) => {
+    reply.header("Cache-Control", "no-store");
+    return success(await probeTerminalRuntime(createDefaultTerminalShellProfile().shell, getWorkspaceSelection().rootPath));
+  });
+
   app.get(
     "/app/meta",
     {

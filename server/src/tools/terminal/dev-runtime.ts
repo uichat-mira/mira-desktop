@@ -2,8 +2,8 @@ import fs from "node:fs";
 import path from "node:path";
 import crypto from "node:crypto";
 
-type RuntimeComponentName = "node" | "npm" | "npx" | "git" | "uv" | "ripgrep";
-type RuntimeSource = "bundled" | "system" | "unavailable";
+export type RuntimeComponentName = keyof typeof componentCommands;
+type RuntimeSource = "project" | "bundled" | "system" | "unavailable";
 
 type RuntimeManifestComponent = {
   component: RuntimeComponentName;
@@ -11,6 +11,8 @@ type RuntimeManifestComponent = {
   runtimePath: string;
   architecture: string;
   runtimeSha256: string;
+  binarySha256?: string;
+  files?: Record<string, string>;
 };
 
 type RuntimeManifest = {
@@ -25,6 +27,7 @@ export type TerminalDevRuntimeComponentStatus = {
   component: RuntimeComponentName;
   source: RuntimeSource;
   version?: string;
+  bundleIssue?: string;
   executablePath?: string;
 };
 
@@ -33,23 +36,31 @@ export type TerminalDevRuntimeResolution = {
   manifestPath: string | null;
   manifestValid: boolean;
   pathEntries: string[];
+  searchPath: string;
+  privatePath: string;
   components: Record<RuntimeComponentName, TerminalDevRuntimeComponentStatus>;
 };
 
-const componentCommands: Record<RuntimeComponentName, string> = {
+const componentCommands = {
   node: "node",
   npm: "npm",
   npx: "npx",
   git: "git",
   uv: "uv",
   ripgrep: "rg",
+  uvx: "uvx",
+  jq: "jq",
+  bash: "bash",
+  python: "python",
 };
 
-const expectedComponents = Object.keys(componentCommands) as RuntimeComponentName[];
-let warnedManifestPath: string | null = null;
+const expectedComponents = Object.keys(
+  componentCommands,
+) as RuntimeComponentName[];
+
 const integrityCache = new Map<
   string,
-  { mtimeMs: number; size: number; sha256: string }
+  { mtimeMs: number; ctimeMs: number; size: number; sha256: string }
 >();
 
 const hasValidRuntimeIntegrity = (
@@ -61,17 +72,26 @@ const hasValidRuntimeIntegrity = (
     const cached = integrityCache.get(executablePath);
     if (
       cached?.mtimeMs === stat.mtimeMs &&
+      cached.ctimeMs === stat.ctimeMs &&
       cached.size === stat.size &&
       cached.sha256 === expectedSha256
     ) {
       return true;
     }
-    const actual = crypto
-      .createHash("sha256")
-      .update(fs.readFileSync(executablePath))
-      .digest("hex");
+    const digest = crypto.createHash("sha256");
+    const chunk = Buffer.allocUnsafe(Math.min(stat.size, 1024 * 1024));
+    const fd = fs.openSync(executablePath, "r");
+    try {
+      let count;
+      while ((count = fs.readSync(fd, chunk)) > 0)
+        digest.update(chunk.subarray(0, count));
+    } finally {
+      fs.closeSync(fd);
+    }
+    const actual = digest.digest("hex");
     integrityCache.set(executablePath, {
       mtimeMs: stat.mtimeMs,
+      ctimeMs: stat.ctimeMs,
       size: stat.size,
       sha256: actual,
     });
@@ -81,25 +101,11 @@ const hasValidRuntimeIntegrity = (
   }
 };
 
-const resolvePathValue = (env: NodeJS.ProcessEnv | Record<string, string | undefined>) =>
-  Object.entries(env).find(([name]) => name.toLowerCase() === "path")?.[1] ?? "";
-
-const executableCandidates = (command: string) => {
-  if (path.extname(command)) return [command];
-  return process.platform === "win32"
-    ? [`${command}.exe`, `${command}.cmd`, `${command}.bat`, command]
-    : [command];
-};
-
-const findSystemExecutable = (command: string, systemPath: string) => {
-  for (const directory of systemPath.split(path.delimiter).filter(Boolean)) {
-    for (const candidate of executableCandidates(command)) {
-      const executablePath = path.join(directory.replace(/^"|"$/g, ""), candidate);
-      if (fs.existsSync(executablePath)) return executablePath;
-    }
-  }
-  return null;
-};
+const resolvePathValue = (
+  env: NodeJS.ProcessEnv | Record<string, string | undefined>,
+) =>
+  Object.entries(env).find(([name]) => name.toLowerCase() === "path")?.[1] ??
+  "";
 
 const resolveResourcesRoot = (
   env: NodeJS.ProcessEnv | Record<string, string | undefined>,
@@ -110,143 +116,267 @@ const resolveResourcesRoot = (
   if (configuredRoot) return path.resolve(configuredRoot);
 
   const cwdParent = path.resolve(process.cwd(), "..");
-  if (fs.existsSync(path.join(cwdParent, "terminal-runtime", "manifest.json"))) {
+  if (
+    fs.existsSync(path.join(cwdParent, "terminal-runtime", "manifest.json"))
+  ) {
     return cwdParent;
   }
   return null;
 };
 
-const readManifest = (manifestPath: string): RuntimeManifest | null => {
+const windows = process.platform === "win32";
+const gitDir = windows
+  ? "terminal-runtime/git/cmd"
+  : "terminal-runtime/git/bin";
+const usr = "terminal-runtime/git/usr/bin";
+const bin = "terminal-runtime/bin";
+const allowed = [
+  "node-runtime",
+  bin,
+  gitDir,
+  ...(windows ? ["terminal-runtime/git/mingw64/bin", usr] : []),
+];
+const bundledNames = expectedComponents.filter(
+  (name) => name !== "python" && (windows || name !== "bash"),
+);
+
+function expectedPath(name: RuntimeComponentName) {
+  const dir =
+    name === "git"
+      ? gitDir
+      : name === "bash"
+        ? usr
+        : ["node", "npm", "npx"].includes(name)
+          ? "node-runtime"
+          : bin;
+  const suffix = windows
+    ? name === "npm" || name === "npx"
+      ? ".cmd"
+      : ".exe"
+    : "";
+  return dir + "/" + componentCommands[name] + suffix;
+}
+
+function inside(dir: string, file: string) {
+  const rel = path.relative(dir, file);
+  return (
+    !path.isAbsolute(rel) && rel !== ".." && !rel.startsWith(".." + path.sep)
+  );
+}
+
+function executable(file: string) {
   try {
-    const parsed = JSON.parse(fs.readFileSync(manifestPath, "utf8")) as RuntimeManifest;
-    if (
-      parsed.version !== 1 ||
-      !Array.isArray(parsed.pathOrder) ||
-      !parsed.components ||
-      expectedComponents.some((name) => {
-        const component = parsed.components[name];
-        return !component?.runtimePath ||
-          !/^[a-f\d]{64}$/i.test(component.runtimeSha256);
-      })
-    ) {
-      throw new Error("manifest schema is incomplete");
-    }
-    return parsed;
-  } catch (error) {
-    if (warnedManifestPath !== manifestPath) {
-      warnedManifestPath = manifestPath;
-      console.warn(
-        `Terminal Dev Runtime manifest is unavailable or invalid at ${manifestPath}: ${
-          error instanceof Error ? error.message : String(error)
-        }`,
-      );
-    }
-    return null;
+    fs.accessSync(file, fs.constants.X_OK);
+    return fs.statSync(file).isFile();
+  } catch {
+    return false;
   }
-};
+}
 
-export const inspectTerminalDevRuntime = (input: {
-  env?: NodeJS.ProcessEnv | Record<string, string | undefined>;
-  resourcesRoot?: string;
-  systemPath?: string;
-} = {}): TerminalDevRuntimeResolution => {
+export function findCommand(command: string, dirs: string[]) {
+  if (path.isAbsolute(command))
+    return executable(command) ? command : undefined;
+  const suffixes =
+    windows && !path.extname(command) ? [".exe", ".cmd", ".bat"] : [""];
+  for (const dir of dirs) {
+    for (const suffix of suffixes) {
+      const file = path.join(dir, command + suffix);
+      if (path.isAbsolute(file) && executable(file)) return file;
+    }
+  }
+}
+
+function checkFile(root: string, relative: string, sha: string) {
+  const file = path.resolve(root, relative);
+  if (!inside(root, file)) return "invalid-manifest";
+  try {
+    if (!inside(fs.realpathSync(root), fs.realpathSync(file)))
+      return "outside-bundle";
+  } catch {
+    return "missing";
+  }
+  if (!executable(file)) return "not-executable";
+  return hasValidRuntimeIntegrity(file, sha) ? undefined : "checksum";
+}
+
+export function inspectTerminalDevRuntime(
+  input: {
+    env?: NodeJS.ProcessEnv;
+    resourcesRoot?: string;
+    systemPath?: string;
+    workspaceRoot?: string | null;
+  } = {},
+): TerminalDevRuntimeResolution {
   const env = input.env ?? process.env;
-  const systemPath = input.systemPath ?? resolvePathValue(env);
-  const resourcesRoot = resolveResourcesRoot(env, input.resourcesRoot);
-  const manifestPath = resourcesRoot
-    ? path.join(resourcesRoot, "terminal-runtime", "manifest.json")
-    : null;
-  const manifest = manifestPath && fs.existsSync(manifestPath)
-    ? readManifest(manifestPath)
-    : null;
-  const bundledIntegrity = Object.fromEntries(
-    expectedComponents.map((name) => {
-      const bundledComponent = manifest?.components[name];
-      const bundledPath = bundledComponent && resourcesRoot
-        ? path.resolve(resourcesRoot, bundledComponent.runtimePath)
-        : null;
-      return [
-        name,
-        Boolean(
-          bundledComponent &&
-          bundledPath &&
-          fs.existsSync(bundledPath) &&
-          hasValidRuntimeIntegrity(bundledPath, bundledComponent.runtimeSha256),
-        ),
-      ];
-    }),
-  ) as Record<RuntimeComponentName, boolean>;
-  const isPathGroupValid = (entry: string) => {
-    const normalized = entry.replaceAll("\\", "/").replace(/\/$/, "");
-    if (normalized === "node-runtime") {
-      return ["node", "npm", "npx"].every(
-        (name) => bundledIntegrity[name as RuntimeComponentName],
+  const root = resolveResourcesRoot(env, input.resourcesRoot);
+  const manifestPath =
+    root && path.join(root, "terminal-runtime/manifest.json");
+  let manifest: RuntimeManifest | undefined;
+  let issue: string | undefined;
+  if (manifestPath) {
+    try {
+      const m: RuntimeManifest = JSON.parse(
+        fs.readFileSync(manifestPath, "utf8"),
       );
-    }
-    if (normalized === "terminal-runtime/bin") {
-      return ["uv", "ripgrep"].every(
-        (name) => bundledIntegrity[name as RuntimeComponentName],
-      );
-    }
-    if (normalized.startsWith("terminal-runtime/git/")) {
-      return bundledIntegrity.git;
-    }
-    return true;
-  };
-  const pathEntries = manifest && resourcesRoot
-    ? manifest.pathOrder
-        .filter((entry) => entry !== "system")
-        .filter(isPathGroupValid)
-        .map((entry) => path.resolve(resourcesRoot, entry))
-        .filter((entry) => fs.existsSync(entry))
-    : [];
-
-  const components = Object.fromEntries(
-    expectedComponents.map((name) => {
-      const bundledComponent = manifest?.components[name];
-      const bundledPath = bundledComponent && resourcesRoot
-        ? path.resolve(resourcesRoot, bundledComponent.runtimePath)
-        : null;
       if (
-        bundledComponent &&
-        bundledPath &&
-        bundledIntegrity[name] &&
-        pathEntries.includes(path.dirname(bundledPath))
+        m.platform !== (windows ? "windows" : process.platform) ||
+        m.architecture !== process.arch
       ) {
-        return [name, {
-          component: name,
-          source: "bundled",
-          version: bundledComponent.version,
-          executablePath: bundledPath,
-        } satisfies TerminalDevRuntimeComponentStatus];
+        issue = "wrong-target";
+      } else if (
+        m.version !== 1 ||
+        JSON.stringify(m.pathOrder) !== JSON.stringify([...allowed, "system"])
+      ) {
+        issue = "invalid-manifest";
+      } else manifest = m;
+    } catch {
+      issue = fs.existsSync(manifestPath)
+        ? "invalid-manifest"
+        : "missing-manifest";
+    }
+  }
+  const issues = new Map<RuntimeComponentName, string>();
+  const badDirs = new Set<string>();
+  for (const name of bundledNames) {
+    const entry = manifest?.components?.[name];
+    const relative = expectedPath(name);
+    let error = issue;
+    if (root && manifest) {
+      if (
+        entry?.component !== name ||
+        entry.runtimePath !== relative ||
+        !entry.version
+      )
+        error = "invalid-manifest";
+      else if (entry.architecture !== process.arch) error = "wrong-target";
+      else {
+        error = checkFile(root, relative, entry.runtimeSha256);
+        if (!error && name === "git" && !windows) {
+          error = checkFile(
+            root,
+            "terminal-runtime/git/libexec/git-core/git",
+            entry.binarySha256 ?? "",
+          );
+        }
+        if (!error && name === "bash") {
+          const files = entry.files ?? {};
+          if (!files[usr + "/msys-2.0.dll"] || !files[usr + "/msys-bz2-1.dll"])
+            error = "invalid-manifest";
+          for (const [file, hash] of Object.entries(files)) {
+            error ??= checkFile(root, file, hash);
+          }
+        }
       }
-
-      const systemPathname = findSystemExecutable(componentCommands[name], systemPath);
-      return [name, {
-        component: name,
-        source: systemPathname ? "system" : "unavailable",
-        ...(systemPathname ? { executablePath: systemPathname } : {}),
-      } satisfies TerminalDevRuntimeComponentStatus];
-    }),
-  ) as Record<RuntimeComponentName, TerminalDevRuntimeComponentStatus>;
-
+    }
+    if (error) {
+      issues.set(name, error);
+      badDirs.add(path.posix.dirname(relative));
+    }
+  }
+  const pathEntries =
+    root && manifest
+      ? allowed
+          .filter(
+            (dir) =>
+              !badDirs.has(dir) &&
+              (!dir.includes("/git/") ||
+                (!badDirs.has(gitDir) && !badDirs.has(usr))),
+          )
+          .map((dir) => path.join(root, dir))
+          .filter((dir) => fs.existsSync(dir))
+      : [];
+  const workspace = input.workspaceRoot ?? env.UI_CHAT_WORKSPACE_ROOT;
+  const virtual = env.VIRTUAL_ENV || env.CONDA_PREFIX;
+  const isProject = (file: string) =>
+    Boolean(
+      (workspace && inside(workspace, file)) ||
+        (virtual && inside(virtual, file)),
+    );
+  const dirs = (input.systemPath ?? resolvePathValue(env))
+    .split(path.delimiter)
+    .map((dir) => dir.replace(/^"|"$/g, ""))
+    .filter(
+      (dir) =>
+        dir &&
+        !(
+          root &&
+          allowed.some((d) => path.resolve(dir) === path.resolve(root, d))
+        ),
+    );
+  const project = dirs.filter((dir) => path.isAbsolute(dir) && isProject(dir));
+  if (virtual && path.isAbsolute(virtual)) {
+    project.unshift(path.join(virtual, windows ? "Scripts" : "bin"));
+    if (windows && env.CONDA_PREFIX === virtual) project.unshift(virtual);
+  }
+  const search = [
+    ...new Set(project),
+    ...pathEntries,
+    ...dirs.filter((dir) => !project.includes(dir)),
+  ];
+  const components = {} as TerminalDevRuntimeResolution["components"];
+  for (const name of expectedComponents) {
+    const file =
+      findCommand(componentCommands[name], search) ??
+      (name === "python" && !windows
+        ? findCommand("python3", search)
+        : undefined);
+    const placeholder =
+      file &&
+      windows &&
+      /[\\/](?:System32[\\/]bash|WindowsApps[\\/](?:bash|python3?))\.exe$/i.test(
+        file,
+      );
+    const bundled =
+      file &&
+      root &&
+      manifest &&
+      file === path.join(root, expectedPath(name)) &&
+      pathEntries.includes(path.dirname(file));
+    const source =
+      !file || placeholder
+        ? "unavailable"
+        : bundled
+          ? "bundled"
+          : isProject(file)
+            ? "project"
+            : "system";
+    components[name] = {
+      component: name,
+      source,
+      executablePath: source === "unavailable" ? undefined : file,
+      bundleIssue: placeholder
+        ? "placeholder"
+        : (issues.get(name) ??
+          (manifest &&
+          bundledNames.includes(name) &&
+          !pathEntries.includes(
+            path.join(root!, path.posix.dirname(expectedPath(name))),
+          )
+            ? "group-disabled"
+            : undefined)),
+    };
+  }
   return {
-    resourcesRoot,
+    resourcesRoot: root,
     manifestPath,
-    manifestValid: Boolean(manifest),
+    manifestValid: !!manifest && !issues.size,
     pathEntries,
+    privatePath: [...new Set(project), ...pathEntries].join(path.delimiter),
+    searchPath: search.join(path.delimiter),
     components,
   };
-};
-
+}
 export const resolveTerminalDevRuntimeEnvironment = (
   env: Record<string, string>,
+  workspaceRoot?: string | null,
 ) => {
   const systemPath = resolvePathValue(env);
-  const resolution = inspectTerminalDevRuntime({ env, systemPath });
-  const mergedPath = [...resolution.pathEntries, systemPath]
-    .filter(Boolean)
-    .join(path.delimiter);
+  const resolution = inspectTerminalDevRuntime({
+    env,
+    systemPath,
+    workspaceRoot,
+  });
+  const mergedPath = resolution.searchPath;
   const normalizedEnv = Object.fromEntries(
     Object.entries(env).filter(([name]) => name.toLowerCase() !== "path"),
   );
@@ -254,6 +384,7 @@ export const resolveTerminalDevRuntimeEnvironment = (
   return {
     ...normalizedEnv,
     PATH: mergedPath,
+    UI_CHAT_TERMINAL_PRIVATE_PATH: resolution.privatePath,
     UI_CHAT_TERMINAL_RUNTIME_MANIFEST: resolution.manifestPath ?? "",
     UI_CHAT_TERMINAL_RUNTIME_COMPONENTS: JSON.stringify(
       Object.fromEntries(
@@ -268,4 +399,18 @@ export const resolveTerminalDevRuntimeEnvironment = (
 
 export const resolveTerminalRuntimeExecutable = (
   component: RuntimeComponentName,
-) => inspectTerminalDevRuntime().components[component];
+) => {
+  const result = inspectTerminalDevRuntime().components[component];
+  if (result.source === "project")
+    return { source: "unavailable" as const, executablePath: undefined };
+  return { ...result, source: result.source };
+};
+
+// Login and interactive startup files can move system tools ahead of the verified paths.
+// Apply once, then respect PATH changes made inside the live session.
+export function initializePosixPath(command: string) {
+  return (
+    'if [ -n "$UI_CHAT_TERMINAL_PRIVATE_PATH" ]; then export PATH="$UI_CHAT_TERMINAL_PRIVATE_PATH:$PATH"; fi; ' +
+    command
+  );
+}

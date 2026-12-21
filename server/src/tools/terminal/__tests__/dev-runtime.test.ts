@@ -1,5 +1,5 @@
 import fs from "node:fs";
-import os from "node:os";
+import { probeTerminalRuntime } from "../dev-runtime-probe.js";
 import path from "node:path";
 import crypto from "node:crypto";
 
@@ -13,7 +13,12 @@ import {
 const tempRoots: string[] = [];
 
 const makeTempRoot = () => {
-  const root = fs.mkdtempSync(path.join(os.tmpdir(), "mira-terminal-dev-runtime-"));
+  const base = path.resolve(
+    import.meta.dirname,
+    "../../../../../.test-artifact",
+  );
+  fs.mkdirSync(base, { recursive: true });
+  const root = fs.mkdtempSync(path.join(base, "mira-terminal-dev-runtime-"));
   tempRoots.push(root);
   return root;
 };
@@ -21,48 +26,82 @@ const makeTempRoot = () => {
 const writeExecutable = (root: string, relativePath: string) => {
   const destination = path.join(root, relativePath);
   fs.mkdirSync(path.dirname(destination), { recursive: true });
-  fs.writeFileSync(destination, "test");
+  fs.writeFileSync(destination, "test", { mode: 0o755 });
 };
 
 const systemExecutableName = (command: string) =>
   process.platform === "win32" ? `${command}.exe` : command;
 
 const writeManifest = (resourcesRoot: string) => {
+  const win = process.platform === "win32";
+  const exe = win ? ".exe" : "";
   const components = {
-    node: "node-runtime/node.exe",
-    npm: "node-runtime/npm.cmd",
-    npx: "node-runtime/npx.cmd",
-    git: "terminal-runtime/git/cmd/git.exe",
-    uv: "terminal-runtime/bin/uv.exe",
-    ripgrep: "terminal-runtime/bin/rg.exe",
-  } as const;
+    node: "node-runtime/node" + exe,
+    npm: "node-runtime/npm" + (win ? ".cmd" : ""),
+    npx: "node-runtime/npx" + (win ? ".cmd" : ""),
+    git: win
+      ? "terminal-runtime/git/cmd/git.exe"
+      : "terminal-runtime/git/bin/git",
+    uv: "terminal-runtime/bin/uv" + exe,
+    uvx: "terminal-runtime/bin/uvx" + exe,
+    jq: "terminal-runtime/bin/jq" + exe,
+    ripgrep: "terminal-runtime/bin/rg" + exe,
+    ...(win && { bash: "terminal-runtime/git/usr/bin/bash.exe" }),
+  };
+  const hash = crypto.createHash("sha256").update("test").digest("hex");
+  const files = Object.fromEntries(
+    ["msys-2.0.dll", "msys-bz2-1.dll"].map((name) => {
+      const file = "terminal-runtime/git/usr/bin/" + name;
+      writeExecutable(resourcesRoot, file);
+      return [file, hash];
+    }),
+  );
+  writeExecutable(resourcesRoot, "terminal-runtime/git/libexec/git-core/git");
   for (const relativePath of Object.values(components)) {
     writeExecutable(resourcesRoot, relativePath);
   }
-  const manifestPath = path.join(resourcesRoot, "terminal-runtime", "manifest.json");
-  fs.writeFileSync(manifestPath, JSON.stringify({
-    version: 1,
-    platform: "windows",
-    architecture: "x64",
-    components: Object.fromEntries(
-      Object.entries(components).map(([component, runtimePath]) => [component, {
-        component,
-        version: "test",
-        runtimePath,
-        architecture: "x64",
-        runtimeSha256: crypto
-          .createHash("sha256")
-          .update(fs.readFileSync(path.join(resourcesRoot, runtimePath)))
-          .digest("hex"),
-      }]),
-    ),
-    pathOrder: [
-      "node-runtime",
-      "terminal-runtime/bin",
-      "terminal-runtime/git/cmd",
-      "system",
-    ],
-  }));
+  const manifestPath = path.join(
+    resourcesRoot,
+    "terminal-runtime",
+    "manifest.json",
+  );
+  fs.writeFileSync(
+    manifestPath,
+    JSON.stringify({
+      version: 1,
+      platform: win ? "windows" : process.platform,
+      architecture: process.arch,
+      components: Object.fromEntries(
+        Object.entries(components).map(([component, runtimePath]) => [
+          component,
+          {
+            component,
+            version: "test",
+            files,
+            binarySha256: hash,
+            runtimePath,
+            architecture: process.arch,
+            runtimeSha256: crypto
+              .createHash("sha256")
+              .update(fs.readFileSync(path.join(resourcesRoot, runtimePath)))
+              .digest("hex"),
+          },
+        ]),
+      ),
+      pathOrder: [
+        "node-runtime",
+        "terminal-runtime/bin",
+        ...(win
+          ? [
+              "terminal-runtime/git/cmd",
+              "terminal-runtime/git/mingw64/bin",
+              "terminal-runtime/git/usr/bin",
+            ]
+          : ["terminal-runtime/git/bin"]),
+        "system",
+      ],
+    }),
+  );
 };
 
 afterEach(() => {
@@ -84,7 +123,9 @@ describe("Terminal Dev Runtime resolution", () => {
     expect(resolution.components.node.source).toBe("bundled");
     expect(resolution.components.git.source).toBe("bundled");
     expect(resolution.components.ripgrep.source).toBe("bundled");
-    expect(resolution.pathEntries[0]).toBe(path.join(resourcesRoot, "node-runtime"));
+    expect(resolution.pathEntries[0]).toBe(
+      path.join(resourcesRoot, "node-runtime"),
+    );
   });
 
   it("preserves system PATH and reports unavailable components without a manifest", () => {
@@ -113,7 +154,9 @@ describe("Terminal Dev Runtime resolution", () => {
       path.join(resourcesRoot, "node-runtime"),
     );
     expect(resolved.PATH).toContain("C:\\custom-system-bin");
-    expect(JSON.parse(resolved.UI_CHAT_TERMINAL_RUNTIME_COMPONENTS).uv).toBe("bundled");
+    expect(JSON.parse(resolved.UI_CHAT_TERMINAL_RUNTIME_COMPONENTS).uv).toBe(
+      "bundled",
+    );
   });
 
   it("rejects a corrupted bundled executable and reports the system fallback", () => {
@@ -121,7 +164,11 @@ describe("Terminal Dev Runtime resolution", () => {
     const systemRoot = makeTempRoot();
     writeManifest(resourcesRoot);
     writeExecutable(systemRoot, systemExecutableName("rg"));
-    const manifestPath = path.join(resourcesRoot, "terminal-runtime", "manifest.json");
+    const manifestPath = path.join(
+      resourcesRoot,
+      "terminal-runtime",
+      "manifest.json",
+    );
     const manifest = JSON.parse(fs.readFileSync(manifestPath, "utf8"));
     manifest.components.ripgrep.runtimeSha256 = "0".repeat(64);
     fs.writeFileSync(manifestPath, JSON.stringify(manifest));
@@ -143,4 +190,124 @@ describe("Terminal Dev Runtime resolution", () => {
       path.join(resourcesRoot, "terminal-runtime", "bin"),
     );
   });
+});
+
+describe("Terminal environment diagnostics", () => {
+  it("rejects a foreign architecture and untrusted search paths", () => {
+    const root = makeTempRoot();
+    writeManifest(root);
+    const file = path.join(root, "terminal-runtime/manifest.json");
+    const manifest = JSON.parse(fs.readFileSync(file, "utf8"));
+    const inspect = () =>
+      inspectTerminalDevRuntime({ resourcesRoot: root, systemPath: "" });
+    manifest.architecture = process.arch === "arm64" ? "x64" : "arm64";
+    fs.writeFileSync(file, JSON.stringify(manifest));
+    expect(inspect().components.node.bundleIssue).toBe("wrong-target");
+    manifest.architecture = process.arch;
+    manifest.pathOrder.unshift("../foreign");
+    fs.writeFileSync(file, JSON.stringify(manifest));
+    expect(inspect().pathEntries).toEqual([]);
+  });
+
+  it("keeps an active project ahead of bundled tools without running its scripts", async () => {
+    const root = makeTempRoot();
+    const project = makeTempRoot();
+    const original = process.env.PATH;
+    writeManifest(root);
+    const virtual = path.join(project, ".venv");
+    const dir = path.join(
+      virtual,
+      process.platform === "win32" ? "Scripts" : "bin",
+    );
+    writeExecutable(dir, systemExecutableName("python"));
+    writeExecutable(project, systemExecutableName("node"));
+    const env = {
+      VIRTUAL_ENV: virtual,
+      PATH: project,
+      UI_CHAT_DESKTOP_RESOURCES_ROOT: root,
+    };
+    const resolved = resolveTerminalDevRuntimeEnvironment(env, project);
+    expect(resolved.PATH.split(path.delimiter).slice(0, 2)).toEqual([
+      dir,
+      project,
+    ]);
+    const result = await probeTerminalRuntime("absent", project, {
+      VIRTUAL_ENV: virtual,
+      PATH: project,
+    });
+    for (const name of ["node", "python"]) {
+      expect(result.components.find((c) => c.component === name)).toMatchObject(
+        { source: "project", status: "unknown" },
+      );
+    }
+    expect(process.env.PATH).toBe(original);
+  });
+
+  it("reports missing siblings and excludes the whole shared directory", () => {
+    const root = makeTempRoot();
+    writeManifest(root);
+    fs.unlinkSync(
+      path.join(root, "terminal-runtime/bin", systemExecutableName("jq")),
+    );
+    const { components } = inspectTerminalDevRuntime({
+      resourcesRoot: root,
+      systemPath: "",
+    });
+    expect(components.jq.bundleIssue).toBe("missing");
+    expect(components.uv.bundleIssue).toBe("group-disabled");
+    expect(components.uv.source).toBe("unavailable");
+  });
+
+  it.skipIf(process.platform === "win32")(
+    "separates timeouts, malformed versions and failed inventories",
+    async () => {
+      const root = makeTempRoot();
+      writeManifest(root);
+      const file = path.join(root, "terminal-runtime/manifest.json");
+      const manifest = JSON.parse(fs.readFileSync(file, "utf8"));
+      for (const [key, script] of Object.entries({
+        jq: "exec /bin/sleep 5",
+        ripgrep: "echo unknown",
+        uv: 'if [ "$1" = --version ]; then echo uv 1.2.3; else exit 1; fi',
+      })) {
+        const entry = manifest.components[key];
+        const content = "#!/bin/sh\n" + script + "\n";
+        fs.writeFileSync(path.join(root, entry.runtimePath), content);
+        entry.runtimeSha256 = crypto
+          .createHash("sha256")
+          .update(content)
+          .digest("hex");
+      }
+      fs.writeFileSync(file, JSON.stringify(manifest));
+      const result = await probeTerminalRuntime(
+        "absent",
+        null,
+        { PATH: "", UI_CHAT_DESKTOP_RESOURCES_ROOT: root },
+        2500,
+      );
+      const statuses = Object.fromEntries(
+        result.components.map((c) => [c.component, c.status]),
+      );
+      expect(statuses).toMatchObject({
+        jq: "timeout",
+        ripgrep: "unknown",
+        managedPython: "failed",
+      });
+    },
+  );
+});
+
+it.skipIf(process.platform === "win32")("reasserts the private PATH after login initialization only for the child", async () => {
+  const { execFileSync } = await import("node:child_process");
+  const { initializePosixPath } = await import("../dev-runtime.js");
+  const root = makeTempRoot();
+  writeManifest(root);
+  const env = resolveTerminalDevRuntimeEnvironment({
+    PATH: "/usr/bin:/bin",
+    UI_CHAT_DESKTOP_RESOURCES_ROOT: root,
+  });
+  const before = process.env.PATH;
+  const actual = execFileSync("/bin/sh", ["-c", "PATH=/usr/bin:/bin; " + initializePosixPath("command -v git")], { env, encoding: "utf8" });
+  expect(actual.trim()).toBe(path.join(root, "terminal-runtime/git/bin/git"));
+  expect(process.env.PATH).toBe(before);
 });

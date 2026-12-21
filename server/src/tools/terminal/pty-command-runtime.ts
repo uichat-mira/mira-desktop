@@ -1,3 +1,4 @@
+import { initializePosixPath } from "./dev-runtime.js";
 import type {
   ToolExecutionEnvironment,
   ToolInvocationEventInput,
@@ -144,7 +145,8 @@ export const runPersistentCommand = async (input: {
   const markerPattern = new RegExp(`${escapeRegex(marker)}:(-?\\d+)`);
   const wrappedCommand = buildWrappedCommand(
     input.shellProfile,
-    input.command,
+    !input.reusedSession && input.shellProfile.argsMode === "posix"
+      ? initializePosixPath(input.command) : input.command,
     marker,
   );
   const outputRecord = createPersistentTerminalOutput({
