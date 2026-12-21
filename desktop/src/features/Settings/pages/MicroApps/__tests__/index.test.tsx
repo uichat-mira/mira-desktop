@@ -122,13 +122,10 @@ describe("MicroAppsSettings", () => {
     expect(screen.queryByTestId("studio-entry-capability-computerUse-toolkit")).not.toBeInTheDocument();
     expect(screen.queryByTestId("studio-entry-capability-codeGraph-toolkit")).not.toBeInTheDocument();
     expect(screen.getByTestId("studio-entry-capability-github-toolkit")).toBeInTheDocument();
-    expect(
-      screen.queryByTestId(/studio-entry-capability-evolvingKnowledge/),
-    ).not.toBeInTheDocument();
-
+    expect(screen.queryByTestId("studio-entry-card-evolvingKnowledge")).not.toBeInTheDocument();
   });
 
-  it("filters cards by capability without adding a visible tag to unclassified apps", async () => {
+  it("filters cards by capability and restores all cards", async () => {
     render(
       <MemoryRouter initialEntries={["/settings/micro-apps"]}>
         <Routes>
@@ -144,16 +141,11 @@ describe("MicroAppsSettings", () => {
     );
     expect(screen.getByTestId("studio-entry-card-officeSuite")).toBeInTheDocument();
     expect(screen.queryByTestId("studio-entry-card-notion")).not.toBeInTheDocument();
-    expect(screen.queryByTestId("studio-entry-card-evolvingKnowledge")).not.toBeInTheDocument();
 
     await userEvent.click(
-      screen.getByRole("button", { name: "settings.microApps.filters.unclassified" }),
+      screen.getByRole("button", { name: "settings.microApps.filters.all" }),
     );
-    expect(screen.getByTestId("studio-entry-card-evolvingKnowledge")).toBeInTheDocument();
-    expect(
-      screen.queryByTestId(/studio-entry-capability-evolvingKnowledge/),
-    ).not.toBeInTheDocument();
-    expect(screen.queryByTestId("studio-entry-card-officeSuite")).not.toBeInTheDocument();
+    expect(screen.getByTestId("studio-entry-card-notion")).toBeInTheDocument();
   });
 
   it("expands the search control and filters cards locally", async () => {

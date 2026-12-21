@@ -31,7 +31,6 @@ import { createTtsService } from "@/speech/index.js";
 import speechRoutes from "@/routes/speech.js";
 import { initializeSpeechInput } from "@/db/repositories/speech-input.repository.js";
 import { migrateSpeech } from "@/db/migrate-speech.js";
-import { createEvolvingKnowledgeService } from "@/microapps/evolving-knowledge/index.js";
 import healthRoute from "@/routes/health";
 import appMetaRoute from "@/routes/app-meta";
 import dbHealthRoute from "@/routes/dbHealth";
@@ -71,7 +70,6 @@ import { notionConnectionRepository } from "@/db/repositories/notion-connection.
 import { notionAccessPointsRepository } from "@/db/repositories/notion-access-points.repository.js";
 import { notionActivitiesRepository } from "@/db/repositories/notion-activities.repository.js";
 import { microAppsRepository } from "@/db/repositories/micro-apps.repository.js";
-import { evolvingKnowledgeRepository } from "@/db/repositories/evolving-knowledge.repository.js";
 import { generalSettingsRepository } from "@/db/repositories/general-settings.repository.js";
 import { webSearchSettingsRepository } from "@/db/repositories/web-search-settings.repository.js";
 import { wecomSettingsRepository } from "@/db/repositories/wecom-settings.repository.js";
@@ -213,7 +211,6 @@ for (const tool of createComputerUseBrowserTools(computerUseBrowserService, { se
 const ttsService = createTtsService({ artifactRoot: ttsArtifactRoot });
 chatMediaService.configureRoots({ imageGenerationRoot: imageGenerationArtifactRoot, ttsRoot: ttsArtifactRoot });
 managedMediaCleanupService.configureRoots({ imageGenerationRoot: imageGenerationArtifactRoot, ttsRoot: ttsArtifactRoot });
-const evolvingKnowledgeService = createEvolvingKnowledgeService();
 const setupPlugins = async () => {
   const appMeta = getAppMeta();
 
@@ -380,9 +377,7 @@ const setupRoutes = async () => {
   await app.register(integrationsRoute);
   await app.register(notionRoute);
   await app.register(speechRoutes, { ttsService });
-  await app.register(microappsRoute, {
-    evolvingKnowledgeService,
-  });
+  await app.register(microappsRoute);
   await app.register(wecomRoute);
   await app.register(agentRoute);
   await app.register(mcpRoutes);
@@ -434,7 +429,6 @@ const setupDatabase = async () => {
   notionActivitiesRepository.initialize();
   integrationCapabilitiesRepository.initialize();
   microAppsRepository.initialize();
-  evolvingKnowledgeRepository.initialize();
   integrationCapabilityMicroAppsRepository.initialize();
   ttsProviderConfigsRepository.initialize();
   ttsSynthesisJobsRepository.initialize();

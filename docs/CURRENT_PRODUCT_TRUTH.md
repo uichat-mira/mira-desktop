@@ -122,7 +122,6 @@ UIChat Mira 是一个 **本地优先、桌面优先、多 Provider 的个人 AI 
 - RAG Graph 当前执行 rewrite、embed、retrieve、rerank / fallback、generate；
 - Chat thread 可以绑定一个 knowledgeBaseId，并持久化最终 sources；
 - Main Agent 可以把知识库 sources 累积为 Retrieval Evidence；
-- `knowledge_query` MicroApp 可以将企业微信智能机器人接入指定知识库。
 
 当前已知边界：
 
@@ -255,16 +254,15 @@ MicroApps Hub
 当前已经成立：
 
 - 设置页 MicroApps Hub 是宽产品入口，包含 Studio、领域 Runtime、Skill、Tool / MCP 集成和外部连接；
-- strict `MicroAppDefinition` registry 当前有五种 definition；
-- 只有 `knowledge_query` 完成统一 external AccessPoint invoke，并且只支持 `wecom.smart_robot`；
+- 严格微应用注册表已无内置定义，历史绑定不再激活旧功能。
 - 图像生成由能力页配置，仅通过智能体工具 `generate_image` 执行。
-- 智识进化库保留独立工作台，未开放外部调用；
-- 文枢和 GitHub 在产品中心有真实能力，但不属于当前五种 strict definition；
+- 「洞见」智识进化库与剪藏已退役，原始数据保留。
+- 文枢和 GitHub 有独立入口。
 - Computer Use 已有 managed browser、持久任务与 Evidence、模型执行器、审批和 Browser tools；
 - 桌面朗读由「设置 → 语音」独立管理，macOS 和 Windows 支持系统语音及 OpenAI 兼容服务，Windows 另有 Piper；
 - 文枢通过 Skill-owned execution 与 private Runtime 工作；
 - GitHub 通过连接入口和四领域 Harness tools 工作；
-- Notion、智识进化库等能力仍需按部分实现或实验状态单独说明。
+- Notion 仍需按部分实现说明。
 
 产品入口、definition、领域 Runtime、Integration invoke 和 Agent access 必须逐层证明，不能互相代替。
 

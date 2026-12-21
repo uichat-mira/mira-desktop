@@ -20,7 +20,7 @@ related:
 
 ## 升级前要告诉用户什么
 
-> 旧触界微应用、见行、剪藏工作台和外接 Chrome 控制将停止服务。Mira 将无法直接操作你日常 Chrome 里的标签页、登录状态或上传下载。请在升级前保存需要的网站规则。已保存的剪藏和附件仍留在演进知识。内置触界使用独立的浏览器资料，访问网站时可能要重新登录。请先核对规则备份，再自行决定是否卸载 Chrome 扩展。
+> 旧触界微应用、见行、剪藏工作台和外接 Chrome 控制将停止服务。Mira 将无法直接操作你日常 Chrome 里的标签页、登录状态或上传下载。请在升级前保存需要的网站规则。「洞见」智识进化库同时退役。历史剪藏和附件保留在原处，新版无法查看，不迁入知屿。请在升级前另存需要的内容。内置触界使用独立的浏览器资料，访问网站时可能要重新登录。请先核对规则备份，再自行决定是否卸载 Chrome 扩展。
 
 在升级确认前和旧版可访问的发布说明中提供这段告知和规则保留操作，覆盖跳版安装。未交付的新插件能力不得写成现成功能。旧深链给出退役说明或现有明确的失效提示，不能把旧操作自动投向另一个标签。
 
@@ -35,7 +35,7 @@ related:
 | server/src/harness/runtime.ts:76 → server/src/tools/native/browser-attached.tool.ts:131 → invokeWebBridge | 一并删除 browser_attached_ 下 look、browse、act、transfer 的注册、server/src/harness/profiles/resolver.ts:145 披露、server/src/tools/core/permissions.ts:93–94 专项映射。核对 server/src/tools/core/tool-result.ts:991 的通用 browser_ 分支，保留历史展示所需的读取逻辑 | 新会话、恢复会话、搜索和直接调用都不能执行四工具。旧结果可读且重试不重放。Managed Browser 可独立工作 |
 | desktop/src/shared/api/webbridge.ts 与扩展 background.js:551–588 → server/src/routes/webbridge.ts:9、247、280、469 及 server/src/index.ts:392 | UI 和扩展两端退役后移除 WebSocket、原生管道或 Unix socket 监听、会话及待处理请求。清理 scripts/smoke-electron-chat.mjs:105 和 scripts/smoke-staged-server-runtime.mjs:129 的专用环境变量，保留服务隔离 | 旧扩展两种传输均无法握手。重启无旧监听，连接中升级不挂起。公共 /health 可用不代表连接成功 |
 | desktop/src/shared/platform/desktopRuntime.ts:116、desktop/src/electron-env.d.ts → electron/preload.cjs:129 → electron/main.cjs:399–535 | 清点原生注册后移除 chujieNative 的 CRX 下载、安装、查询、卸载及四个对应 IPC，更新 electron/preload.test.cjs。保留原生 Browser Host、用户资料和其他 preload | 四个方法和 IPC 均不可用，原生标签仍能打开、观察、操作和接管 |
-| mira-clipper-ext/extension/content/content.js:386 与 mira-clipper-ext/extension/popup/popup.js:638、646 | 移除扩展调用端。保留共享 /attachments、server/src/routes/microapps/evolving-knowledge/index.ts:94、173、237、486 的 captures、详情、rebuild 及其存储。禁止为退役触发重建 | 旧凭据读写失败，合法用户仍能读原文和图片。升级不产生新附件、剪藏、分析或重建任务 |
+| 剪藏和智识进化库 | 删除洞见工作台、服务、注册、剪藏、分析、概念、观点和重建接口。共享附件服务保留 | 所有账号访问旧接口均为 404。旧库和附件原地保留，新装不建表 |
 
 ### 两个容易漏掉的切换条件
 
@@ -69,7 +69,7 @@ related:
 | --- | --- |
 | Windows x64、macOS Intel、macOS Apple Silicon 各自新装及旧版升级 | 每端做两条路径，冷启动、退出重开、核对 /health、旧入口、旧 IPC、资源清单和真实页面。Windows 额外测正确注册、无注册和指向他处。Mac 验证无占位依赖 |
 | 无扩展、已卸载、断网、同步未完成、已安装多 Profile | 不依赖外网完成启动。无法读取标记未知，不能当空规则。保留原存储，提供稍后离线复核方法。确认需保留的规则无可恢复副本时不提示卸载。跳版、重装均不能覆盖原件 |
-| 仍连接的旧扩展、有效旧码、未过期旧令牌 | WebSocket、Native、直接 HTTP 分测。请求校验需包含受保护读、附件写、剪藏写与重建，核对服务端零新增。旧码不能换新，普通用户同一操作按原权限可用 |
+| 仍连接的旧扩展、有效旧码、未过期旧令牌 | 旧码不能换新，旧凭据无法访问受保护资源。普通账号仍可操作共享附件。剪藏与重建接口对所有人均已下线 |
 | 旧库副本及两名用户 | 对比历史消息和工具结果、含图快照、关系、附件、知识文档、浏览器资料。按账号验证内容与引用一致，A 不可读取 B。保留其他微应用、连接器、登录和独立 Playwright 会话 |
 | 原生触界 | electron/browser-host.cjs:144、193、426 和 server/src/services/chujie-observation.service.ts 维持账号分区、隔离和线程归属。真实聊天调用 chujie_look、chujie_act，人工接管后 AI 停止操作，归还后重取页面。验证重启保留会话资料、拒绝跨账号和未许可下载 |
 | 中断、回退与重试 | 分别在规则保留、断桥、换包中断，复启核对状态、重复升级不重复写入，恢复副本后逐项对账。无恢复证据或共享依赖不明即暂停对应删除 |
@@ -87,5 +87,5 @@ related:
 - 本轮基于源码和引用交叉核对。#698 与本线共享 scripts/prepare-desktop-artifacts.js、scripts/smoke-staged-server-runtime.mjs。只动扩展段，保留终端暂存和运行诊断。只读比较 feat/wenshu-1219 的 728a42c7，含 #693–#697 相关披露工作。settingsRoutes.tsx、harness/runtime.ts、server/src/index.ts、tool-result.ts 有交集。实施前按最新提交逐段复核，重测技能发现和其他工具结果，不以整文件覆盖。
 - 既有五轮分会场实验保存在未跟踪的 .test-artifact 下。旧扩展加载存在菜单、侧栏及同步存储缺口，第三方库只验证局部能力。第三轮自制页面与第四轮真实站点分开计。第五轮 round5/README.md 与 runs/live 的记录支持隔离 Pi 会话内编写、安装和修订，清单和 chujie_lab 由实验宿主提供。生产不得依赖它们。
 - CJ-02 在 macOS arm64 使用基线扩展与旧服务副本演练。Chrome for Testing 156 离线读取两条原始规则，未知字段、空值与中文域名保留，重启后复读一致，另一 Profile 无此数据。未验证云同步。
-- 旧服务手工授权码换出的有效 JWT 在停桥后仍能读取剪藏。启用账号绑定校验后，同一凭据在升级及重启后访问原文、上传附件、新增剪藏、触发重建均返回 401。旧版正常登录和新版登录读取原文均返回 200。新装和升级副本的四条旧路由均为 404。四工具的普通请求均返回 404，流式请求仅返回找不到工具和失败结束事件。
+- CJ-02 第一阶段验证了旧扩展凭据失效。随后按产品决定一并退役智识进化库。macOS 暂存后端实测升级、重启和新装，持正常登录凭据访问全部 27 条旧接口均返回 404。合成升级库 22 张表内容及样本附件一致。
 - 对比合成旧库、升级及恢复副本的 threads、messages、knowledge_captures、knowledge_attachments、browser_profile_identities 和关联样本文件。未改真实数据。正式发行仍需核对 Windows 注册归属、三端安装包、用户告知和回退。

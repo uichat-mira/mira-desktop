@@ -3,16 +3,11 @@ import { integrationCapabilityMicroAppsRepository } from "@/db/repositories/inte
 import { microAppsRepository } from "@/db/repositories/micro-apps.repository.js";
 import { writeStructuredLog } from "@/logger";
 import { mcpBadRequest } from "@/tools/core/errors.js";
-import { evolvingKnowledgeMicroApp } from "./apps/evolving-knowledge.microapp.js";
+import { definitions } from "./definitions.js";
 import type {
-  MicroAppDefinition,
   MicroAppInvokeRequest,
   MicroAppInvokeResponse,
 } from "./types.js";
-
-const definitions = new Map<string, MicroAppDefinition>([
-  [evolvingKnowledgeMicroApp.type, evolvingKnowledgeMicroApp],
-]);
 
 const getDefinition = (type: string) => definitions.get(type) ?? null;
 

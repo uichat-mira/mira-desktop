@@ -34,21 +34,15 @@ Mira 的“微应用”目前有两层含义：
 
 ## 当前严格 Registry
 
-`server/src/microapps/runtime.ts` 当前注册：
-
-```text
-evolving_knowledge
-```
-
+当前没有已注册的内置微应用。
 图像生成由智能体工具 `generate_image` 提供，详见 [[MICROAPP_CURRENT_TRUTH]]。
 
 ## 当前能力索引
 
 | 能力 | 当前身份 | 当前状态 | 主要参考 |
 | --- | --- | --- | --- |
-| Knowledge Query | Integration MicroAPP | WeCom smart robot 可绑定并真实调用 | [[MICROAPP_CURRENT_TRUTH]] |
 | Playwright | 系统浏览器 + 原子 Tool | 独立浏览器能力；智控 Studio 和安装器已退役 | [[microapp/computer-use-frontend-manual-smoke-guide]] |
-| 智识进化库 | Experimental Studio + Service | 有真实入口，稳定产品合同仍在演进 | [[MICROAPP_CURRENT_TRUTH]] |
+| 智识进化库 | 已退役 | 原始数据保留，无查看入口 | [[MICROAPP_CURRENT_TRUTH]] |
 | 文枢 | Studio + Domain Runtime + Skill-private Runtime | Office Runtime 与 Skill-owned execution 已成立 | [[microapp/office-runtime-task-contract]] / [[microapp/wenshu-skill-runtime]] |
 | GitHub | Connection UI + Governed Tool Pack | Device Flow、installation 与四领域工具已成立 | [[microapp/github-capability-design]] |
 | Notion | Connection / AccessPoint partial implementation | 连接和部分资源能力存在；完整 Agent / sync 未完成 | [[microapp/notion-microapp-functional-design]] |
@@ -77,7 +71,7 @@ evolving_knowledge
 以下内容仍需按正文范围阅读，不能提升为完整产品事实：
 
 - [[microapp/notion-microapp-functional-design]]；
-- 智识进化库相关设计与 Studio 记录；
+- 已退役的智识进化库设计与 Studio 历史记录；
 - 尚未完成 external invoke 的各 Studio definition；
 - 未进入 current contract 的未来 Integration provider / AccessPoint。
 

@@ -25,7 +25,6 @@ import RoleSettings from "@/features/Settings/pages/Personas/index";
 import MicroAppsSettings from "@/features/Settings/pages/MicroApps/index";
 import MicroAppDetailPage from "@/features/Settings/pages/MicroApps/Detail";
 import SpeechSettingsPage from "@/features/Settings/pages/Speech";
-import EvolvingKnowledgeStudioPage from "@/features/Settings/pages/MicroApps/EvolvingKnowledge";
 import NotionMicroAppPage from "@/features/Settings/pages/MicroApps/Notion";
 import GitHubMicroAppPage from "@/features/Settings/pages/MicroApps/GitHub";
 import OfficeSuitePage from "@/features/Settings/pages/MicroApps/OfficeSuite";
@@ -135,10 +134,6 @@ const settingsRouteTree: SettingsRouteConfig[] = [
       {
         path: ":appId",
         element: <MicroAppDetailPage />,
-      },
-      {
-        path: "evolving-knowledge-studio",
-        element: <EvolvingKnowledgeStudioPage />,
       },
     ],
   },

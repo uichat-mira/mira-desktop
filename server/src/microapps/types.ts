@@ -6,8 +6,7 @@ import type { MicroAppRecord, MicroAppType } from "@/db/repositories/micro-apps.
 export type MicroAppSupportedAccessPoint = Extract<
   IntegrationCapabilityType,
   "wecom.smart_robot"
->
-  | "desktop.evolving_knowledge_studio";
+>;
 
 export type IntegrationConversationKind = "direct" | "group";
 

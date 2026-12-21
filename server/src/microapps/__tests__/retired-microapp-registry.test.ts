@@ -18,7 +18,21 @@ describe("retired microapp registry", () => {
     delete process.env.DATABASE_URL;
   });
 
-  it("removes retired mail tables on upgrade without removing the knowledge registry", () => {
+  it("never seeds or exposes the retired capture studio on upgrade", () => {
+    const db = getSqlite();
+    const type = "evolving_knowledge";
+    const lookup = db.prepare("SELECT id FROM micro_app_definitions WHERE type = ?");
+    expect(lookup.get(type)).toBeUndefined();
+    db.prepare("INSERT INTO micro_app_definitions (id, type, name, runtime_key) VALUES (?, ?, ?, ?)")
+      .run("legacy-studio", type, "洞见", type);
+    microAppsRepository.initialize();
+    expect(microAppsRepository.getById("legacy-studio")).toBeNull();
+    expect(microAppsRepository.list()).toEqual([]);
+    expect(microAppRuntime.getDefinition(type)).toBeNull();
+    expect(lookup.get(type)).toEqual({ id: "legacy-studio" });
+  });
+
+  it("removes retired mail tables on upgrade", () => {
     const db = getSqlite();
     db.exec("CREATE TABLE mail_accounts (id TEXT PRIMARY KEY, smtp_password_encrypted TEXT); CREATE TABLE mail_folders (id TEXT PRIMARY KEY, account_id TEXT); CREATE TABLE mail_messages (id TEXT PRIMARY KEY, folder_id TEXT, subject TEXT)");
     db.prepare("INSERT INTO mail_accounts VALUES (?, ?)").run("account-1", "encrypted-fixture");

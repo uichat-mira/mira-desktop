@@ -368,7 +368,6 @@ const settingsPending = {
         mcp: "MCP",
         skill: "Skill",
         toolkit: "Toolkit",
-        unclassified: "Unclassified",
       },
       search: {
         ariaLabel: "Search micro apps",
@@ -401,14 +400,6 @@ const settingsPending = {
           title: "Notion",
           description: "Connect a Notion workspace for page search, database queries, content archiving, and knowledge sync.",
           actions: { open: "Open Notion" },
-        },
-        evolvingKnowledge: {
-          title: "Insights",
-          description:
-            "A multimedia knowledge capture and AI self-organization system. Capture web pages, images, audio, and video; AI automatically rewrites, tags, discovers concept connections, and cross-time insights.",
-          actions: {
-            open: "Open Insights",
-          },
         },
       },
       states: {
