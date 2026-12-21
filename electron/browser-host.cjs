@@ -1001,7 +1001,6 @@ function createDesktopBrowserHost({
   return {
     acquire,
     pluginRequest,
-    plugins: plugins && { outline: plugins.outline, preview: plugins.preview, list: plugins.list, change: plugins.change },
     release,
     navigate,
     goBack,

@@ -23,8 +23,9 @@ function validate(pkg) {
   check(Number.isSafeInteger(pkg.version) && pkg.version > 0);
   check(Array.isArray(pkg.sites) && pkg.sites.length > 0 && pkg.sites.length <= 12 &&
     pkg.sites.every(validSite) && new Set(pkg.sites).size === pkg.sites.length, "INVALID_SITE");
-  check(Array.isArray(pkg.permissions) && ["read,panel", "read,panel,storage"].includes(pkg.permissions.join()) &&
-    pkg.permissions.every(p => typeof p === "string" && !p.includes(",")), "INVALID_PERMISSION");
+  const permissions = pkg.permissions;
+  check(Array.isArray(permissions) && permissions[0] === "read" && permissions[1] === "panel" &&
+    (permissions.length === 2 || (permissions.length === 3 && permissions[2] === "storage")), "INVALID_PERMISSION");
   // Bounded simple selectors. No pseudo classes, nested selectors or arbitrary CSS.
   check(typeof pkg.selector === "string" && pkg.selector.length <= 160 &&
     pkg.selector.split(",").every(part => /^(?:[a-zA-Z][\w-]*|[.#][a-zA-Z][\w-]*|a\[href\*="[/\w.-]+"\])$/.test(part)));
@@ -177,11 +178,12 @@ function createPluginHost({ root, resolveLease, allowedUrl }) {
       // A rollback never restores revoked sites or private storage privileges.
       if (back) check(pkg.permissions.every(p => old.pkg.permissions.includes(p)), "APPROVAL_REQUIRED");
       const grants = back ? old.grants.filter(site => pkg.sites.includes(site)) : [...pkg.sites];
-      const data = pkg.permissions.includes("storage")
-        ? Object.fromEntries(Object.entries(old?.data ?? {}).filter(([site]) => grants.includes(site))) : {};
+      const retainedData = () => pkg.permissions.includes("storage")
+        ? Object.fromEntries(Object.entries(old?.data ?? {}).filter(([site]) => grants.includes(site)))
+        : {};
       await execute(pkg, { rows: ["Example"], query: "", state: "" });
       check(current(lease) === page && account.entries.get(id) === old, "STALE_OPERATION");
-      next = { ...candidate, grants, enabled: old?.enabled ?? true, data,
+      next = { ...candidate, grants, enabled: old?.enabled ?? true, data: retainedData(),
         previous: old && !back ? { pkg: old.pkg, digest: old.digest } : null };
       // Exercise the proposed version against live, approved pages before replacing the working one.
       for (const peer of peers()) {
@@ -189,11 +191,8 @@ function createPluginHost({ root, resolveLease, allowedUrl }) {
         await peer.probe(next);
       }
       check(current(lease) === page && account.entries.get(id) === old, "STALE_OPERATION");
-      if (old && pkg.permissions.includes("storage")) {
-        for (const origin of grants) {
-          if (Object.hasOwn(old.data, origin)) data[origin] = old.data[origin];
-        }
-      }
+      // A running tab may have saved fresh state during the asynchronous probes.
+      next.data = retainedData();
     } else if (action === "disable" || action === "enable") {
       next = { ...old, enabled: action === "enable" };
     } else if (action === "grant") {

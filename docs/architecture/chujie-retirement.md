@@ -92,7 +92,7 @@ related:
 
 ## CJ-03 插件宿主
 
-生产入口在 electron/main.cjs 创建的 Browser Host。每个已验证账号沿用原 Session，按活动标签 lease 取插件状态。Main 的 host.plugins 提供 outline、preview、list 和 change。网页、preload 与模型没有新增通用调用通道。CJ-04 接管理界面，CJ-05 接对话创作。未经安装的账号不运行插件。
+生产入口在 electron/main.cjs 创建的 Browser Host。每个已验证账号沿用原 Session，按活动标签 lease 取插件状态。Main 统一通过 host.pluginRequest 检查标签、来源和控制权，提供预览、列表和变更操作。网页、preload 与模型没有新增通用调用通道。CJ-04 接管理界面，CJ-05 接对话创作。未经安装的账号不运行插件。
 
 ### 插件协议
 

@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import "@/shared/i18n";
-import { act, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { StrictMode, useEffect } from "react";
 import userEvent from "@testing-library/user-event";
 import { MemoryRouter, useLocation } from "react-router-dom";
@@ -26,6 +26,7 @@ function createNative() {
   const bridge: DesktopBrowserBridge = {
     acquire: vi.fn(async () => ({ lease: `lease:${++sequence}`, profileId: "default", state: blank })),
     revoke: vi.fn(async () => undefined),
+    plugins: vi.fn(async () => ({ plugins: [] })),
     clearProfile: vi.fn(async () => true),
     release: vi.fn(async () => true),
     present: vi.fn(async () => true),
@@ -45,7 +46,9 @@ function createNative() {
   return { bridge, states, popups };
 }
 
-afterEach(() => {
+afterEach(async () => {
+  // Let the coordinator finish queued lease releases while the native bridge is still installed.
+  await act(async () => { cleanup(); });
   localStorage.clear();
   vi.restoreAllMocks();
   vi.unstubAllGlobals();

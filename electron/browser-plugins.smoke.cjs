@@ -18,7 +18,6 @@ async function run() {
   const pluginRoot = path.join(work, "chujie-plugins");
   const win = new BrowserWindow({ show: false });
   const host = createDesktopBrowserHost({ session, WebContentsView, View, pluginRoot });
-  const { plugins } = host;
   const open = account => {
     const { lease } = host.acquire(account);
     const view = host.resolveView(lease);
@@ -29,15 +28,23 @@ async function run() {
   const tab = open(owner);
   const { lease, wc } = tab;
   const id = "titles";
+  const list = tabLease => host.pluginRequest(tabLease, a, { kind: "list" });
+  const preview = pkg => host.pluginRequest(lease, a, { kind: "preview", pkg });
+  const change = (action, extra = {}, tabLease = lease) =>
+    host.pluginRequest(tabLease, a, { kind: "change", command: { action, id, ...extra } });
+  const install = async (pkg, action = "install") => {
+    const { digest } = await preview(pkg);
+    return change(action, { pkg, approvedDigest: digest });
+  };
   const inspect = (target, code) => target.executeJavaScriptInIsolatedWorld(1002, [{ code }], false);
   const panel = "globalThis.miraPanels.get('titles')";
-  const text = target => inspect(target, "globalThis.miraPanels?.get('titles')" + "?.output.textContent ?? ''");
+  const text = target => inspect(target, "globalThis.miraPanels?.get('titles')?.output.textContent ?? ''");
   async function expectText(expected, target = wc) {
     for (let n = 0; n < 60; n++) {
       if (await text(target) === expected) return;
       await wait(80);
     }
-    assert.equal(await text(target), expected, JSON.stringify(plugins.list(lease)));
+    assert.equal(await text(target), expected, "Unexpected plugin panel content");
   }
   async function navigate(target, url) {
     const loaded = once(target.wc, "did-finish-load");
@@ -49,8 +56,6 @@ async function run() {
     assert.equal(await target.executeJavaScript("document.querySelectorAll('[data-mira-plugin]').length"), 0);
     assert.equal(await inspect(target, "globalThis.miraPanels?.size ?? 0"), 0);
   }
-  const change = (action, extra = {}) => plugins.change(lease, { action, id, ...extra });
-  const install = (pkg, action = "install") => change(action, { pkg, approvedDigest: plugins.preview(pkg).digest });
   const v1 = { id, name: "Titles", version: 1, sites: [a], permissions: ["read", "panel", "storage"],
     selector: "h2", script: 'return { lines: rows.filter(t=>t.includes(query)).map(t=>"1:"+t), state:query || state };' };
   const v2 = { ...v1, version: 2, script: 'return {lines:rows.map(t=>"2:"+t+":"+state)};' };
@@ -58,9 +63,9 @@ async function run() {
     await navigate(tab, a);
     if (phase === "install") {
       await assert.rejects(change("install", { pkg: v1 }), /APPROVAL_REQUIRED/);
-      await assert.rejects(change("install", { pkg: { ...v1, sites: [a,b] }, approvedDigest: plugins.preview(v1).digest }), /APPROVAL_REQUIRED/);
-      assert.throws(() => plugins.preview({ ...v1, permissions: ["read","panel","network"] }), /INVALID_PERMISSION/);
-      assert.throws(() => plugins.preview({ ...v1, sites: ["https://*.example.org"] }), /INVALID_SITE/);
+      await assert.rejects(change("install", { pkg: { ...v1, sites: [a,b] }, approvedDigest: (await preview(v1)).digest }), /APPROVAL_REQUIRED/);
+      await assert.rejects(preview({ ...v1, permissions: ["read","panel","network"] }), /INVALID_PERMISSION/);
+      await assert.rejects(preview({ ...v1, sites: ["https://*.example.org"] }), /INVALID_SITE/);
       await install(v1);
       await expectText("1:Alpha");
       await wc.executeJavaScript("document.body.insertAdjacentHTML('beforeend','<h2>Next</h2>')");
@@ -104,19 +109,20 @@ async function run() {
       assert.deepEqual(JSON.parse(fs.readFileSync(path.join(pluginRoot, owner + ".json"), "utf8")), []);
       await install(v1);
       await host.setControl(lease, "ai");
+      await assert.rejects(change("disable"), /CONTROL_REQUIRED/);
       await host.setControl(lease, "human");
       const download = once(wc.session, "will-download");
       wc.downloadURL(a + "/download");
       assert.equal((await download)[0].defaultPrevented, true);
       const foreign = open(other);
-      assert.throws(() => plugins.list(lease), /lease/);
+      await assert.rejects(list(lease), /lease/);
       await navigate(foreign, a);
       await absent(foreign.wc);
-      assert.deepEqual(plugins.list(foreign.lease).plugins, []);
+      assert.deepEqual((await list(foreign.lease)).plugins, []);
       const back = open(owner);
       await navigate(back, a);
       await expectText("1:Alpha", back.wc);
-      await plugins.change(back.lease, { id, action: "uninstall" });
+      await change("uninstall", {}, back.lease);
       await absent(back.wc);
       console.log("PASS restart, state, invalid updates, sandbox, rollback, two tabs, revocation, uninstall, takeover, download, accounts");
     }
