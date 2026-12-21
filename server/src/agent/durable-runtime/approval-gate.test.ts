@@ -1,3 +1,5 @@
+import { wenshuConnector } from "@/wenshu/builtin";
+import { projectDurableExposure } from "./capability-projection";
 import { discoverNativeSkills, verifySkillReads } from "./skill";
 import { writeTool } from "@/tools/native/write.tool";
 import { terminalTool } from "@/tools/native/terminal-session.tool";
@@ -427,6 +429,42 @@ test("retired planner-encoded approval memos cannot authorize a native effect", 
     expect(fs.readFileSync(path.join(root,"note.txt"),"utf8")).toBe(marker);
   } finally { f.finish(); }
 });
+
+test.runIf(process.env.WENSHU_PYTHON)("connector catalog follows the deferred scope across a parked request", async () => {
+  const service = wenshuConnector(process.env.WENSHU_PYTHON!, () => ({
+    threadId: "scope-fixture", userId: 1, profileId: "fixture",
+  }));
+  const guide = "mcp:builtin~wenshu:tool:wenshu_guide";
+  const uri = "skill://wenshu-xlsx/SKILL.md";
+  try {
+    await service.setOwner("fixture");
+    expect(service.status).toBe("ready");
+    const view = projectDurableExposure(["read", "edit", guide], ["read", "edit"]);
+    const f = await fixture([
+      ctx => {
+        expect(JSON.stringify(ctx.messages)).toContain(uri);
+        return turn(call("park", "edit", args));
+      },
+      ctx => {
+        const prompt = JSON.stringify(ctx.messages);
+        expect(prompt.split(uri)).toHaveLength(2);
+        expect(prompt).not.toContain("Independently reconcile one period");
+        return turn(call("load", "read", {path:uri}));
+      },
+      fauxAssistantMessage("Done."),
+    ], false, view, true);
+    let h = await f.open("start");
+    try {
+      const request = await pending(h);
+      await h.close();
+      h = await f.open("resume");
+      await h.decide(1, request.identity, false);
+      const records = toolResults(await h.wait());
+      expect(records.at(-1)).toMatchObject({toolName:"read", isError:false});
+      expect(JSON.stringify(records.at(-1))).toContain("Independently reconcile one period");
+    } finally { await h.close(); f.finish(); }
+  } finally { await service.stop(); }
+}, 20000);
 
 function skillExposure() {
   const defs = [readTool, writeTool, terminalTool];

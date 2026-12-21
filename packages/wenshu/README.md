@@ -18,7 +18,7 @@ node src/bin.js /absolute/authorized/workspace
 
 ## 随连接器提供的技能
 
-`skills/wenshu-docx`、`skills/wenshu-xlsx`、`skills/wenshu-pptx`、`skills/wenshu-pdf` 分别维护 Word 审阅、Excel 建模、演示设计和 PDF 处理流程。每个目录的 SKILL.md 是独立 MCP 指南与 Mira 本地技能的共同来源。独立客户端通过 wenshu_guide 按格式获取，Mira 在选中或加载文枢工具时展示摘要，按需读取。修改工作流时只需维护对应的 SKILL.md。
+`skills/wenshu-docx`、`skills/wenshu-xlsx`、`skills/wenshu-pptx`、`skills/wenshu-pdf` 分别维护 Word 审阅、Excel 建模、演示设计和 PDF 处理流程。每个目录的 SKILL.md 是独立 MCP 指南与 Mira 本地技能的共同来源。独立客户端通过 wenshu_guide 按格式获取，Mira 在文枢就绪、当前会话获准使用 read 和文枢指南工具时，从首轮展示技能摘要和位置，按需读取正文。修改工作流时只需维护对应的 SKILL.md。
 
 ## 调用
 

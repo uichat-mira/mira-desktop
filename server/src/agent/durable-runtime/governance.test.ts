@@ -635,22 +635,52 @@ test.runIf(process.env.WENSHU_PYTHON)("local Pi discovers WenShu and delivers fo
     expect(service.view(profile)).toEqual({state:"ready",agentEnabled:false});
     expect((await service.update(profile,true)).state).toBe("ready");
     const uri = "skill://wenshu-xlsx/SKILL.md";
-    const marker = "Independently reconcile one period";
+    const marker = "Independently reconcile one period and any requested totals.";
+    const guide = "mcp:builtin~wenshu:tool:wenshu_guide";
+    // A package may already be bound while the current agent has a narrower live view.
+    for (const visible of [["read"], [guide]]) {
+      const limited = await run(projectDurableExposure(["read", guide], ["read"], visible), [
+        ctx => {
+          expect(JSON.stringify(ctx.messages)).not.toContain(uri);
+          return fauxAssistantMessage("Limited");
+        },
+      ], undefined, false, undefined, token, undefined, true);
+      expect(limited.result.status).toBe("answered");
+    }
     const inspect = await run(exposure([],[]), [
       ctx => {
         expect(JSON.stringify(ctx.messages).match(/Local Python and Node.js SDKs/g)).toHaveLength(1);
-        expect(JSON.stringify(ctx.messages)).not.toContain(uri);
+        const prompt = JSON.stringify(ctx.messages);
+        for (const format of ["docx", "xlsx", "pptx", "pdf"]) {
+          expect(prompt).toContain("skill://wenshu-" + format + "/SKILL.md");
+        }
+        expect(prompt).toContain("Build or audit Excel models");
+        expect(prompt).not.toContain(marker);
+        expect(prompt).not.toContain("warnIfSlideHasOverlaps");
+        const offered = ctx.messages.flatMap(m => m.role === "system" ? m.toolsAdded ?? [] : []);
+        expect(offered.some(t => t.name.startsWith("mcp__builtin_wenshu__"))).toBe(false);
         return turn(call("discover", "tool_search", {query:"xlsx_create"}));
       },
       ctx => {
         const prompt = JSON.stringify(ctx.messages);
-        expect(prompt).toContain(uri);
+        expect(prompt.split(uri)).toHaveLength(2);
         expect(prompt).not.toContain(marker);
+        const offered = ctx.messages.flatMap(m => m.role === "system" ? m.toolsAdded ?? [] : []);
+        expect(offered.map(t => t.name)).toContain(externalMcpModelName("mcp:builtin~wenshu:tool:xlsx_create"));
         return turn(call("guide", "read", {path:uri}));
       },
       fauxAssistantMessage("Read"),
     ], undefined, false, prepareDurableContext, token, undefined, true);
     expect(JSON.stringify(toolResults(inspect.result)[1])).toContain(marker);
+    const explicit = await run(exposure([], []), [
+      ctx => {
+        expect(JSON.stringify(ctx.messages).split(marker)).toHaveLength(2);
+        return fauxAssistantMessage("Ready");
+      },
+    ], input => ({...input, messages:[{role:"user", content:"$wenshu-xlsx"}]}),
+    false, prepareDurableContext, token, undefined, true);
+    expect(explicit.result.status).toBe("answered");
+    expect(toolResults(explicit.result)).toHaveLength(0);
     const group = withWorkbenchMetadata(listToolDefinitions())
       .find(tool => tool.id === "mcp:builtin~wenshu:tool:wenshu_guide")!.workbench!.groupId;
     const selected = await run(exposure([],[]), [
@@ -678,7 +708,8 @@ test.runIf(process.env.WENSHU_PYTHON)("local Pi discovers WenShu and delivers fo
       fauxAssistantMessage("[child.pdf](#mira-workspace/child.pdf)"),
     ],undefined,false,prepareDurableContext,token,[
       ctx => {
-        expect(JSON.stringify(ctx.messages)).not.toContain("skill://wenshu-pdf/");
+        expect(JSON.stringify(ctx.messages)).toContain("skill://wenshu-pdf/SKILL.md");
+        expect(JSON.stringify(ctx.messages)).not.toContain(marker);
         return turn(call("search","tool_search",{query:"pdf_create"}));
       },
       ctx => {
@@ -699,8 +730,13 @@ test.runIf(process.env.WENSHU_PYTHON)("local Pi discovers WenShu and delivers fo
         await service.update(profile, false);
         return turn(call("revoked", "write", {path:"revoked.cjs", skillUri:resource}));
       },
-      fauxAssistantMessage("Done"),
+      ctx => {
+        // Earlier messages can retain the initial catalog. Revocation must not publish it again.
+        expect(JSON.stringify(ctx.messages).split(uri).length).toBeLessThanOrEqual(2);
+        return fauxAssistantMessage("Done");
+      },
     ], undefined, false, prepareDurableContext, token, undefined, true);
+    expect(copy.result.status).toBe("answered");
     expect(toolResults(copy.result)).toMatchObject([
       {toolName:"write", isError:false}, {toolName:"write", isError:true},
     ]);

@@ -85,15 +85,14 @@ export function createDurableCapabilitySections(
   const profiles = resolveHarnessCapabilityProfiles(definitions);
   const requested = resolveRequestedToolGroupHints(definitions, state.requestedToolGroupIds);
   const attached = [...(skillScope?.values() ?? [])].flatMap(binding => binding.connector ?? []);
-  const selected = new Set(requested.flatMap(group => group.toolIds));
   return [
     ...(attached.length ? [section("connector-skills", ({agent}) => {
-      const active = agent.tools.map(tool => canonicalId(tool.name));
-      const available = new Set([...active, ...agent.deferred.map(tool => canonicalId(tool.name))]);
+      // Discovery depends on the governed snapshot, including tools Pi has not loaded yet.
+      const available = new Set([...agent.tools, ...agent.deferred].map(tool => canonicalId(tool.name)));
       if (!available.has("read")) return "";
-      return formatSkillCatalog(attached.filter(({prefix, requiredTool}) =>
-        available.has(requiredTool) && (selected.has(requiredTool) || active.some(id => id?.startsWith(prefix)))
-      ).map(entry => entry.summary));
+      return formatSkillCatalog(attached
+        .filter(({requiredTool}) => available.has(requiredTool))
+        .map(({summary}) => summary));
     })] : []),
     section("environment", () => {
       return [
