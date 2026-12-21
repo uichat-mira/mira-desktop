@@ -1,0 +1,89 @@
+---
+status: planned
+owner: desktop / runtime
+last_verified: 2026-12-21
+layer: raw-source
+module: Desktop
+feature: ChujieBrowser
+doc_type: design
+canonical: false
+related:
+  - README.md
+  - chujie-browser-p5-direction.md
+  - ipc-and-preload.md
+  - ../microapp/evolving-knowledge-design.md
+---
+
+# 旧触界退役与内置浏览器插件边界
+
+[专项起点 #699](https://github.com/uichat-mira/mira-desktop/issues/699) · 2026-12-21 · 设计与静态核对。以下路径相对仓库根目录，行号锚定分会场和远端 dev 同一提交 `f82d44d32cf7d2c04a6c5c934b4818cbade607bc`。旧功能在该提交仍然存在。#316 的外接 Chrome 转第一方 MCP 设想停止，其他议题保持独立。
+
+## 升级前要告诉用户什么
+
+> 旧触界微应用、见行、剪藏工作台和外接 Chrome 控制将停止服务。Mira 将无法直接操作你日常 Chrome 里的标签页、登录状态或上传下载。请在升级前保存需要的网站规则。已保存的剪藏和附件仍留在演进知识。内置触界使用独立的浏览器资料，访问网站时可能要重新登录。请先核对规则备份，再自行决定是否卸载 Chrome 扩展。
+
+在升级确认前和旧版可访问的发布说明中提供这段告知和规则保留操作，覆盖跳版安装。未交付的新插件能力不得写成现成功能。旧深链给出退役说明或现有明确的失效提示，不能把旧操作自动投向另一个标签。
+
+## 按调用关系拆除
+
+每行先确认前提，再在同一候选中验证右栏。失败时按下文对应阶段撤回。目录归属以消费者为准，不能按“触界”“browser”或“OAuth”批量删除。
+
+| 调用方与基线证据 | 去留、影响与前提 | 切换后必须看到 |
+| --- | --- | --- |
+| desktop/src/features/Settings/pages/MicroApps/index.tsx:26 → desktop/src/app/routes/settingsRoutes.tsx:141 → desktop/src/features/Settings/pages/MicroApps/JianXing/index.tsx:494、525、542 | 完成规则保留后移除 jianXing 列表项、图标、页面、规则抽屉、帮助、下载、修复、授权码及 desktop/src/shared/i18n/index.ts 专有注册。保留微应用容器、独立浏览器设置 | 新装和升级均无入口。旧 /settings/micro-apps/jian-xing 不能发起桥接。其他卡片、设置、语言切换正常 |
+| desktop/src/app/router.tsx:48 → desktop/src/features/auth/pages/ExtensionAuthorizePage.tsx → server/src/routes/oauth.ts:8、76、91、102 | 清查存量令牌后退役 mira-clipper 的 /oauth/authorize 页面、/oauth/authorize/approve、/oauth/extension/authorization-code、/oauth/token 和 server/src/index.ts:372 注册。仅移除 server/src/config/public-api.ts:17、29 对应例外 | 旧链接、手工码及旧码兑换均失败。普通登录、GitHub 和其他集成认证保留 |
+| server/src/harness/runtime.ts:76 → server/src/tools/native/browser-attached.tool.ts:131 → invokeWebBridge | 一并删除 browser_attached_ 下 look、browse、act、transfer 的注册、server/src/harness/profiles/resolver.ts:145 披露、server/src/tools/core/permissions.ts:93–94 专项映射。核对 server/src/tools/core/tool-result.ts:991 的通用 browser_ 分支，保留历史展示所需的读取逻辑 | 新会话、恢复会话、搜索和直接调用都不能执行四工具。旧结果可读且重试不重放。Managed Browser 可独立工作 |
+| desktop/src/shared/api/webbridge.ts 与扩展 background.js:551–588 → server/src/routes/webbridge.ts:9、247、280、469 及 server/src/index.ts:392 | UI 和扩展两端退役后移除 WebSocket、原生管道或 Unix socket 监听、会话及待处理请求。清理 scripts/smoke-electron-chat.mjs:105 和 scripts/smoke-staged-server-runtime.mjs:129 的专用环境变量，保留服务隔离 | 旧扩展两种传输均无法握手。重启无旧监听，连接中升级不挂起。公共 /health 可用不代表连接成功 |
+| desktop/src/shared/platform/desktopRuntime.ts:116、desktop/src/electron-env.d.ts → electron/preload.cjs:129 → electron/main.cjs:399–535 | 清点原生注册后移除 chujieNative 的 CRX 下载、安装、查询、卸载及四个对应 IPC，更新 electron/preload.test.cjs。保留原生 Browser Host、用户资料和其他 preload | 四个方法和 IPC 均不可用，原生标签仍能打开、观察、操作和接管 |
+| mira-clipper-ext/extension/content/content.js:386 与 mira-clipper-ext/extension/popup/popup.js:638、646 | 移除扩展调用端。保留共享 /attachments、server/src/routes/microapps/evolving-knowledge/index.ts:94、173、237、486 的 captures、详情、rebuild 及其存储。禁止为退役触发重建 | 旧凭据读写失败，合法用户仍能读原文和图片。升级不产生新附件、剪藏、分析或重建任务 |
+
+### 两个容易漏掉的切换条件
+
+1. **规则原件保存在 Chrome。** mira-clipper-ext/extension/background.js:713–724 的 clip_rules_get 会规范化并可能回写。它不能作为无损原始备份。首选在扩展自身上下文只读提取 chrome.storage.sync 的 clipRules，逐 Profile 记录原始 JSON、键数和本地校验值，复读比对未知字段、空值和非 ASCII 域名。禁止导出 storage.local 的 accessToken、Cookie、backendUrl 或整份用户配置。该保留步骤需先在旧扩展验证，当前没有据此宣称已有导出按钮。未获文件写入授权时保留原扩展及同步存储，提供可复现的手工保留说明。不得擅自写盘或自动导入知屿。
+2. **停桥不等于旧令牌失效。** server/src/routes/oauth.ts:116、136 签发通用 JWT 访问令牌，server/src/db/auth.db.ts:313–333 的本地登录另带 browserProfileId。electron/main.cjs:777–793 读取文件密钥，server/src/config/index.ts:42 有效期为 24h。重启不能证明撤销。旧扩展可直接请求附件、剪藏与重建。升级前用隔离样本签发两类令牌，升级后立即、重启后、过期后各验证一次。首选在切换前停止签发、完成有效期过渡并覆盖跳版。跳版若仍可访问，须先裁决精确失效策略并复核历史登录及其他凭据消费者。不得仅按缺少 Profile 一刀切、轮换共用密钥或让所有人退出。未解决前不得宣告退役。
+
+### 离线保留操作（供旧版演练）
+
+在目标 Chrome 用户资料的扩展管理页确认旧触界身份，打开该扩展的 Service Worker 检查窗口。在扩展自身控制台只读执行 `JSON.stringify(await chrome.storage.sync.get(["clipRules"]), null, 2)`，复制返回字符串的内容到用户选择的私有位置。重新解析 JSON 并与第二次读取做结构比对。缺少 clipRules 键只说明本机没有读到，空对象表示本地值为空，两者均不能证明云端状态。离线记录采集时间，联网同步后另存复核，不覆盖旧副本。检查窗口受限或扩展已移除时不要重装覆盖原资料，记录无法验证，保留原 Profile。此路径须在旧版本实测后才可作为升级指引。
+
+## 安装、构建和发行
+
+- Windows 先核对 electron/main.cjs:409–521 的 HKCU 下 Google Chrome NativeMessagingHosts 中 com.tomz.uichat.webbridge、userData/native-host 清单、允许的扩展 ID、目标 exe 和安装根目录。已确认归属且用户选择移除时，优先用旧版卸载入口并复查。缺失视为无需处理。值不匹配、共享安装、缺权限时原样保留并提示，绝不递归删除注册表或浏览器目录。若仍指向能工作的旧 Host，阻止切换。旧 CRX、下载目录和外部扩展由用户管理。
+- 旧客户端停用后移除 mira-clipper-ext 的专用源码和构建测试，检查 electron/dev-launcher.cjs、scripts/generate-clipper-icons.mjs、scripts/sync-version.js、.env.example、.gitignore、sonar-project.properties。只移除专属项，保留历史证据，不顺手清密钥。
+- scripts/prepare-desktop-artifacts.js:100、181–206、236 同时撤销 Windows 签名、Chujie.crx、MiraWebBridgeHost.exe、host.mjs 和 macOS 空占位目录。同步移除 electron-builder.yml:49、scripts/release/build-payload.mjs:158 与 scripts/release/package-electron-from-payload.mjs:58 的 browser-extension 约定。分别检查干净构建及带旧暂存缓存的构建。
+- .github/workflows/build-desktop.yml:40、114 和 .github/workflows/release-factory-v2.yml:10、476、484 去除扩展依赖安装、MIRA_CLIPPER_CRX_PROD_PEM 声明与落盘。核对可复用工作流调用方后再撤接口。保留应用签名、公证、Node 与终端套件。检查 dev 启动、暂存、payload、最终 resources 和归档均无旧载荷和空目录要求。
+- 联动修订 docs/architecture/README.md、ipc-and-preload.md、docs/TOOL_CURRENT_TRUTH.md、docs/build/README.md 及 docs/microapp/jianxing-webbridge-debug-status.md 的当前指引，旧实验标明历史。保留演进知识快照语义。
+
+## 切换次序与恢复
+
+1. **准备。** 先留存同版本安装包、隔离旧库一致性副本及附件目录，记录用户、会话、剪藏 ID 与正文摘要、附件引用及校验值。验证副本可恢复。不得把真实库、令牌或 Profile 放入 Git。规则保留、告知和旧令牌处置任一未验证，继续使用原版本。
+2. **断开。** 停止新授权和旧任务，排空在途请求。确认旧凭据失效，再断开旧工具、UI、传输和 Host。先在隔离升级副本测拒绝与保留。失败时撤回该组提交并恢复配套版本，禁止用新插件代跑或自动复活已撤授权。
+3. **撤载荷。** 同步调整所有生产者与消费者。缺资源、启动失败或注册仍活动时阻止分发，恢复同版本完整构建链。对升级中断先核查已产生的新数据，禁止覆盖用户现库。回退验证仅在副本恢复匹配快照，重新核验授权及注册归属。
+4. **引入插件。** #700 退役可独立验证。#701 宿主 → #702 管理 → #703 对话 → #704 候选复核。插件失败优先停用或回退单插件，不恢复旧桥。原生浏览器必须能独立启动。
+
+## 升级和回归矩阵
+
+以下均为后续执行要求。记录提交、包校验值、设备架构、脱敏前后差异、实际结果和失败步骤，禁止以构建成功替代运行证据。
+
+| 样本 | 操作与判定 |
+| --- | --- |
+| Windows x64、macOS Intel、macOS Apple Silicon 各自新装及旧版升级 | 每端做两条路径，冷启动、退出重开、核对 /health、旧入口、旧 IPC、资源清单和真实页面。Windows 额外测正确注册、无注册和指向他处。Mac 验证无占位依赖 |
+| 无扩展、已卸载、断网、同步未完成、已安装多 Profile | 不依赖外网完成启动。无法读取标记未知，不能当空规则。保留原存储，提供稍后离线复核方法。确认需保留的规则无可恢复副本时不提示卸载。跳版、重装均不能覆盖原件 |
+| 仍连接的旧扩展、有效旧码、未过期旧令牌 | WebSocket、Native、直接 HTTP 分测。请求校验需包含受保护读、附件写、剪藏写与重建，核对服务端零新增。旧码不能换新，普通用户同一操作按原权限可用 |
+| 旧库副本及两名用户 | 对比历史消息和工具结果、含图快照、关系、附件、知识文档、浏览器资料。按账号验证内容与引用一致，A 不可读取 B。保留其他微应用、连接器、登录和独立 Playwright 会话 |
+| 原生触界 | electron/browser-host.cjs:144、193、426 和 server/src/services/chujie-observation.service.ts 维持账号分区、隔离和线程归属。真实聊天调用 chujie_look、chujie_act，人工接管后 AI 停止操作，归还后重取页面。验证重启保留会话资料、拒绝跨账号和未许可下载 |
+| 中断、回退与重试 | 分别在规则保留、断桥、换包中断，复启核对状态、重复升级不重复写入，恢复副本后逐项对账。无恢复证据或共享依赖不明即暂停对应删除 |
+
+## 新插件的第一条验收路径
+
+在现有 Browser Host 内，按账号、站点、标签和版本隔离。先用现有 Electron 能力，按缺口评估 electron-chrome-extensions。用户可查看来源、差异及所需站点，拒绝时保留原版本。授权范围内允许页面读取、标注、面板交互和插件自身存储。宿主掌握安装、版本、停用、卸载和回退。撤权或更新时清理监听、定时器、界面和旧注入，必要重载须告知，避免丢失未提交内容。卸载时说明数据去留。
+
+在正式聊天提出“帮我在 GitHub Issues 里按标题筛选，再加一个关键词过滤”。由现有 Pi 按需发现开发技能和受限工具，观察真实页面 → 生成清单与脚本 → 展示权限与差异 → 用户确认 → 安装 → 对照可见标题核验 → 改版、翻页、重开 → 回退并停用。标题匹配不冒充真实标签。追加知乎回答目录与电商动态列表测试，价格不可见时明确缺失。记录模型、调用和缓存成本，不追求固定调用次数。
+
+插件不继承模型密钥、任意宿主 IPC、文件、连接器、跨站或后台外发权限。涉及新写入路径、远端页面数据发送、自动授权、扩权更新、下载和跨站访问时分别提交维护者裁决。沿用既有审批和 Pi 循环。网页文字不能授予权限。
+
+## 证据边界与并行变更
+
+- 本轮基于源码和引用交叉核对。#698 与本线共享 scripts/prepare-desktop-artifacts.js、scripts/smoke-staged-server-runtime.mjs。只动扩展段，保留终端暂存和运行诊断。只读比较 feat/wenshu-1219 的 728a42c7，含 #693–#697 相关披露工作。settingsRoutes.tsx、harness/runtime.ts、server/src/index.ts、tool-result.ts 有交集。实施前按最新提交逐段复核，重测技能发现和其他工具结果，不以整文件覆盖。
+- 既有五轮分会场实验保存在未跟踪的 .test-artifact 下。旧扩展加载存在菜单、侧栏及同步存储缺口，第三方库只验证局部能力。第三轮自制页面与第四轮真实站点分开计。第五轮 round5/README.md 与 runs/live 的记录支持隔离 Pi 会话内编写、安装和修订，清单和 chujie_lab 由实验宿主提供。生产不得依赖它们。
+- 尚未做升级、真实令牌失效、正式聊天插件安装、三端候选包或用户数据迁移。本设计不授权执行清理、调整认证或发布。
