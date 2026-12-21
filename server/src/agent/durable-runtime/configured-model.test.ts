@@ -187,7 +187,29 @@ test.each([
   expect(selected.sourceModel.contextWindow).toBeGreaterThan(0);
 });
 
-test("Durable current image projection reaches native Session and Pi streaming wire, historical image is omitted",async()=>{
+test("Pi templates keep gateway identity, respect manual overrides and isolate providers", () => {
+  const id = "relay-model";
+  const first = connect("https://first.invalid/v1",id);
+  const {name,endpoint,protocol} = first;
+  const piTemplate = "deepseek/deepseek-flash";
+  const base = {id,name:id,piTemplate,discovered:{input:["text"],reasoning:false}};
+  const save = (model:object) => languageModelProviders.update(1,first.id,{name,endpoint,protocol,models:[model]});
+  save(base);
+  const a = resolveDurableMainModel(1);
+  expect(a.sourceModel).toMatchObject({id,baseUrl:endpoint,input:["text","image"],reasoning:true,compat:{thinkingFormat:"deepseek"},thinkingLevelMap:{high:"high"}});
+  expect(a.models.getModel(a.childModel.provider,a.childModel.modelId)?.input).toContain("image");
+  save({...base,input:["text"],reasoning:false});
+  const b = resolveDurableMainModel(1);
+  expect(b.sourceModel).toMatchObject({input:["text"],reasoning:false});
+  expect(b.sourceModel.thinkingLevelMap).toBeUndefined();
+  expect(b.model.provider).not.toBe(a.model.provider);
+  save({id,name:id,discovered:{input:["text","image"],reasoning:true}});
+  expect(resolveDurableMainModel(1).sourceModel).toMatchObject({input:["text","image"],reasoning:true});
+  connect("https://second.invalid/v1",id);
+  expect(resolveDurableMainModel(1).sourceModel).toMatchObject({input:["text"],reasoning:false});
+});
+
+test.each(["gpt-4o","custom-vision"])("Durable %s current image reaches Pi wire, historical image is omitted",async modelId=>{
   const sharp=(await import("sharp")).default;
   const {projectDurableContext}=await import("./configured-context");
   const {openDurableCandidate}=await import("./session");
@@ -207,7 +229,11 @@ test("Durable current image projection reaches native Session and Pi streaming w
   });
   await new Promise<void>((resolve,reject)=>{endpoint.once("error",reject);endpoint.listen(0,"127.0.0.1",resolve);});
   try{
-    connect("http://127.0.0.1:"+(endpoint.address() as {port:number}).port+"/v1","gpt-4o");
+    const provider=connect("http://127.0.0.1:"+(endpoint.address() as {port:number}).port+"/v1",modelId);
+    if(modelId==="custom-vision"){
+      const {name,endpoint,protocol}=provider;
+      languageModelProviders.update(1,provider.id,{name,endpoint,protocol,models:[{id:modelId,name:modelId,input:["text","image"]}]});
+    }
     const {attachmentStorageService}=await import("@/services/attachment-storage.service");
     const stored=await attachmentStorageService.save({buffer:Buffer.from(data,"base64"),mimeType:"image/png",originalName:"current.png"});
     const sourcePath=path.join(attachmentStorageService.root,stored.fileName);
@@ -236,7 +262,7 @@ test("Durable current image projection reaches native Session and Pi streaming w
       expect(entries.flatMap(e=>e.model??[])).toEqual(expect.arrayContaining([expect.objectContaining({role:"user",content:projected.prompt}),expect.objectContaining({role:"assistant",usage:expect.objectContaining({totalTokens:126})})]));
       expect(received).toHaveLength(1);
       expect(received[0].messages).toEqual(expect.arrayContaining([expect.objectContaining({role:"user",content:"old image"}),expect.objectContaining({role:"assistant",content:"old answer"})]));
-      expect(received[0]).toMatchObject({model:"gpt-4o",messages:expect.arrayContaining([expect.objectContaining({role:"user",content:expect.arrayContaining([{type:"text",text:"Describe this"},{type:"text",text:expect.stringContaining(JSON.stringify(sourcePath))},{type:"image_url",image_url:expect.objectContaining({url:dataUrl})}])})])});
+      expect(received[0]).toMatchObject({model:modelId,messages:expect.arrayContaining([expect.objectContaining({role:"user",content:expect.arrayContaining([{type:"text",text:"Describe this"},{type:"text",text:expect.stringContaining(JSON.stringify(sourcePath))},{type:"image_url",image_url:expect.objectContaining({url:dataUrl})}])})])});
     }finally{await session.close();}
   }finally{endpoint.closeAllConnections?.();await new Promise<void>(resolve=>endpoint.close(()=>resolve()));}
 },20000);

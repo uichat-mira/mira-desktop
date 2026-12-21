@@ -112,6 +112,39 @@ describe("independent language model configuration", () => {
     } finally { network.mockRestore(); }
   });
 
+  it("limits templates to the selected protocol and verifies real PNG pixels without saving a capability",async()=>{
+    const templates = (await app.inject({url:"/language-models/templates"})).json().data;
+    expect(templates["openai-completions"]).toContain("deepseek/deepseek-flash");
+    for(const model of [{piTemplate:"deepseek/deepseek-flash"},{input:["image"]},{reasoning:"no"},{compat:{}}]){
+      expect((await app.inject({method:"POST",url:path,payload:{...input,protocol:"anthropic-messages",models:[{...input.models[0],...model}]}})).statusCode).toBe(400);
+    }
+    let correct = false;
+    const sharp = (await import("sharp")).default;
+    upstream = createServer(async (req,res)=>{
+      const chunks:Buffer[]=[];
+      for await(const data of req) chunks.push(Buffer.from(data));
+      const request=JSON.parse(Buffer.concat(chunks).toString());
+      const url=request.messages[0].content.find((part:{type:string})=>part.type==="image_url").image_url.url;
+      const pixels=await sharp(Buffer.from(url.split(",")[1],"base64")).removeAlpha().raw().toBuffer();
+      const answer=Array.from({length:6},(_,i)=>{
+        const index=3*(480*40+80*i+40);
+        const [r,g,b]=pixels.subarray(index,index+3);
+        return b?"B":r?g?"Y":"R":"G";
+      }).join("");
+      res.writeHead(200,{"Content-Type":"text/event-stream"});
+      const event={id:"vision",object:"chat.completion.chunk",created:1,model:request.model,choices:[{index:0,delta:{role:"assistant",content:correct?answer:"OK"},finish_reason:"stop"}]};
+      res.end("data: "+JSON.stringify(event)+"\n\ndata: [DONE]\n\n");
+    });
+    await new Promise<void>(resolve=>upstream!.listen(0,"127.0.0.1",resolve));
+    const endpoint="http://127.0.0.1:"+(upstream.address() as AddressInfo).port+"/v1";
+    const provider=languageModelProviders.create(1,{...input,endpoint});
+    const probe=()=>app.inject({method:"POST",url:path+"/"+provider.id+"/test-vision",payload:{modelId:input.models[0].id}});
+    expect((await probe()).statusCode).toBe(502);
+    correct=true;
+    expect((await probe()).statusCode).toBe(200);
+    expect(languageModelProviders.list(1)[0].models).toEqual(input.models);
+  });
+
   it("discovers and invokes the saved configuration over HTTP without reading old providers", async () => {
     const seen: { path: string; authorization?: string; model?: string }[] = [];
     const budgets: number[] = [];
@@ -123,7 +156,7 @@ describe("independent language model configuration", () => {
       seen.push({ path: req.url!, authorization: req.headers.authorization, model: body.model });
       if (req.url === "/prefix/v1/models") {
         res.writeHead(200, { "Content-Type": "application/json" });
-        res.end(JSON.stringify({ data: [{ id: "@cf/meta/model" }, { id: "new", display_name: "New model", context_length:131072,max_output_tokens:65536 }] }));
+        res.end(JSON.stringify({ data: [{ id: "@cf/meta/model" }, { id: "new", display_name: "New model", architecture:{input_modalities:["text","image"]}, reasoning:false, context_length:131072,max_output_tokens:65536 }] }));
         return;
       }
       if (req.url === "/prefix/v1/chat/completions") {
@@ -145,7 +178,7 @@ describe("independent language model configuration", () => {
     resetDatabaseClients();
     const discovered = await app.inject({ method: "POST", url: path + "/" + id + "/discover" });
     expect(discovered.statusCode).toBe(200);
-    expect(discovered.json().data).toEqual([{ id: "@cf/meta/model", name: "@cf/meta/model" }, { id: "new", name: "New model", discovered:{contextWindow:131072,maxTokens:65536} }]);
+    expect(discovered.json().data).toEqual([{ id: "@cf/meta/model", name: "@cf/meta/model" }, { id: "new", name: "New model", discovered:{input:["text","image"],reasoning:false,contextWindow:131072,maxTokens:65536} }]);
     expect((await app.inject({ url: path })).json().data[0].models).toEqual(input.models);
     expect((await app.inject({ method: "POST", url: path + "/" + id + "/test", payload: { modelId: "new" } })).statusCode).toBe(400);
     const tested = await app.inject({ method: "POST", url: path + "/" + id + "/test", payload: { modelId: "@cf/meta/model" } });

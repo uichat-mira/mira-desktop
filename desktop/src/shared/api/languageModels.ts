@@ -1,8 +1,10 @@
 import { get, post, put, del } from "@/shared/lib/request";
-import type { LanguageModelProvider, LanguageModelProviderInput, LanguageModelEntry, LanguageModelTestResult, AgentLanguageModelRole, AgentLanguageModelBinding, AgentLanguageModelBindings } from "@ui-chat-mira/core/language-models";
+import type { LanguageModelProvider, LanguageModelProviderInput, LanguageModelEntry, LanguageModelProtocol, LanguageModelTestResult, AgentLanguageModelRole, AgentLanguageModelBinding, AgentLanguageModelBindings } from "@ui-chat-mira/core/language-models";
 
 const changed = <T,>(result:T):T => {window.dispatchEvent(new Event("role-model-config-changed"));return result;};
 const path = "/language-models/providers";
+export const listPiTemplates = () => get<Record<LanguageModelProtocol, string[]>>("/language-models/templates");
+export const testModelVision = (id: string, modelId: string) => post<LanguageModelTestResult>(`${path}/${encodeURIComponent(id)}/test-vision`, { modelId });
 export const listLanguageModelProviders = () => get<LanguageModelProvider[]>(path);
 export const createLanguageModelProvider = (input: LanguageModelProviderInput) => post<LanguageModelProvider>(path, input).then(changed);
 export const updateLanguageModelProvider = (id: string, input: LanguageModelProviderInput) => put<LanguageModelProvider>(`${path}/${encodeURIComponent(id)}`, input).then(changed);

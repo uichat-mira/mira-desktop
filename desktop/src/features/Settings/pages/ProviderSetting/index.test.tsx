@@ -5,14 +5,15 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 import type { LanguageModelProvider } from "@ui-chat-mira/core/language-models";
 import ProviderSettings from "./index";
 import { message } from "@/shared/ui/Message";
-import { listLanguageModelProviders, createLanguageModelProvider, updateLanguageModelProvider, deleteLanguageModelProvider, discoverLanguageModelProviders, testLanguageModelProvider } from "@/shared/api/languageModels";
+import { listPiTemplates, testModelVision, listLanguageModelProviders, createLanguageModelProvider, updateLanguageModelProvider, deleteLanguageModelProvider, discoverLanguageModelProviders, testLanguageModelProvider } from "@/shared/api/languageModels";
 
 vi.mock("@/shared/ui/Message", () => ({ message: { success: vi.fn(), error: vi.fn() } }));
 vi.mock("react-i18next", () => ({ useTranslation: () => ({ t: (key: string) => key }) }));
-vi.mock("@/shared/api/languageModels", () => ({ listLanguageModelProviders: vi.fn(), createLanguageModelProvider: vi.fn(), updateLanguageModelProvider: vi.fn(), deleteLanguageModelProvider: vi.fn(), discoverLanguageModelProviders: vi.fn(), testLanguageModelProvider: vi.fn() }));
+vi.mock("@/shared/api/languageModels", () => ({ listPiTemplates: vi.fn(), testModelVision: vi.fn(), listLanguageModelProviders: vi.fn(), createLanguageModelProvider: vi.fn(), updateLanguageModelProvider: vi.fn(), deleteLanguageModelProvider: vi.fn(), discoverLanguageModelProviders: vi.fn(), testLanguageModelProvider: vi.fn() }));
 const provider: LanguageModelProvider = { id: "provider-1", name: "Custom API", endpoint: "https://example.test/v1", protocol: "openai-completions", hasApiKey: true, models: [] };
 beforeEach(() => {
   vi.resetAllMocks();
+  vi.mocked(listPiTemplates).mockResolvedValue({"openai-completions":["deepseek/deepseek-flash"],"openai-responses":[],"anthropic-messages":[]});
   vi.mocked(listLanguageModelProviders).mockResolvedValue([]);
   vi.mocked(createLanguageModelProvider).mockResolvedValue(provider);
   vi.mocked(updateLanguageModelProvider).mockImplementation(async (id, input) => ({ id, name: input.name, endpoint: input.endpoint, protocol: input.protocol, models: input.models, hasApiKey: input.apiKey === undefined || !!input.apiKey }));
@@ -103,6 +104,32 @@ describe("independent language model settings", () => {
     expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
     await openExisting(user);
     expect(screen.getByText("@cf/meta/model")).toBeInTheDocument();
+  });
+  it("tests vision only on demand and preserves Pi capabilities through discovery", async () => {
+    vi.mocked(listLanguageModelProviders).mockResolvedValue([{...provider,models:[{id:"relay",name:"Relay"}]}]);
+    vi.mocked(testModelVision).mockResolvedValue({text:"RGBRGB",stopReason:"stop",usage:{input:1,output:1,totalTokens:2}});
+    const user = userEvent.setup();
+    render(<ProviderSettings />);
+    const dialog = within(await openExisting(user));
+    const button = (name:string) => dialog.getByRole("button",{name:"settings.providers."+name});
+    expect(testModelVision).not.toHaveBeenCalled();
+    await user.click(button("testVision"));
+    expect(testModelVision).toHaveBeenCalledWith(provider.id,"relay");
+    await user.click(button("editModel"));
+    for (const [name,choice] of [["vision","withImages"],["reasoning","unsupported"]]) {
+      dialog.getByRole("combobox",{name:"settings.providers."+name}).focus();
+      await user.keyboard("[ArrowDown]");
+      await user.click(screen.getByRole("option",{name:"settings.providers."+choice}));
+    }
+    await user.click(button("piTemplate"));
+    await user.click(await screen.findByRole("option",{name:"deepseek/deepseek-flash"}));
+    await user.click(button("confirmDraft"));
+    vi.mocked(discoverLanguageModelProviders).mockResolvedValue([{id:"relay",name:"Other",discovered:{input:["text"]}}]);
+    await user.click(button("discover"));
+    await user.click(button("save"));
+    expect(updateLanguageModelProvider).toHaveBeenCalledWith(provider.id,expect.objectContaining({
+      models:[{id:"relay",name:"Relay",piTemplate:"deepseek/deepseek-flash",input:["text","image"],reasoning:false,discovered:{input:["text"]}}],
+    }));
   });
   it("validates model limits and persists numeric overrides", async () => {
     vi.mocked(listLanguageModelProviders).mockResolvedValue([provider]);

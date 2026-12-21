@@ -1,10 +1,15 @@
 export const languageModelProtocols = ["openai-completions", "openai-responses", "anthropic-messages"] as const;
 export type LanguageModelProtocol = typeof languageModelProtocols[number];
-export type LanguageModelEntry = {
+export type LanguageModelCapabilities = {
+  input?: ["text"] | ["text", "image"];
+  reasoning?: boolean;
+};
+export type LanguageModelEntry = LanguageModelCapabilities & {
+  piTemplate?: string;
   id: string; name: string;
   contextWindow?: number;
   maxTokens?: number;
-  discovered?: { contextWindow?: number; maxTokens?: number };
+  discovered?: LanguageModelCapabilities & { contextWindow?: number; maxTokens?: number };
 };
 export type LanguageModelProviderInput = {
   name: string;

@@ -1,4 +1,6 @@
 import type { FastifyPluginAsync, FastifyRequest } from "fastify";
+import { languageModelProtocols } from "@ui-chat-mira/core/language-models";
+import { listTemplates } from "./model-metadata.js";
 import { languageModelProviders, agentLanguageModelBindings } from "./repository.js";
 import { discoverLanguageModels, testLanguageModel } from "./provider-operations.js";
 import { errorResponse, success } from "@/utils/response.js";
@@ -21,6 +23,10 @@ const languageModelRoutes: FastifyPluginAsync = async app => {
   });
   app.get("/language-models/bindings", routeHandler("Could not load agent language model bindings", request => success(agentLanguageModelBindings.get(owner(request)))));
   app.put<{ Params: { role: string }; Body: unknown }>("/language-models/bindings/:role", routeHandler<{ Params: { role: string }; Body: unknown }>("Could not update agent language model binding", request => success(agentLanguageModelBindings.set(owner(request), request.params.role, request.body))));
+  app.get("/language-models/templates", routeHandler("Could not load Pi templates", request => {
+    owner(request);
+    return success(Object.fromEntries(languageModelProtocols.map(protocol => [protocol, listTemplates(protocol)])));
+  }));
   app.get(path, routeHandler("Could not list language model providers", request => success(languageModelProviders.list(owner(request)))));
   app.post<{ Body: unknown }>(path, routeHandler("Could not create language model provider", request => success(languageModelProviders.create(owner(request), request.body))));
   app.put<{ Params: { id: string }; Body: unknown }>(`${path}/:id`, routeHandler<{ Params: { id: string }; Body: unknown }>("Could not update language model provider", request => success(languageModelProviders.update(owner(request), request.params.id, request.body))));
@@ -29,6 +35,9 @@ const languageModelRoutes: FastifyPluginAsync = async app => {
   }));
   app.post<{ Params: { id: string }; Body: { modelId?: unknown } }>(`${path}/:id/test`, routeHandler<{ Params: { id: string }; Body: { modelId?: unknown } }>("Could not test language model", async request => {
     return success(await testLanguageModel(owner(request), request.params.id, request.body?.modelId));
+  }));
+  app.post<{ Params: { id: string }; Body: { modelId?: unknown } }>(`${path}/:id/test-vision`, routeHandler<{ Params: { id: string }; Body: { modelId?: unknown } }>("Could not test vision", async request => {
+    return success(await testLanguageModel(owner(request), request.params.id, request.body?.modelId, {vision:true}));
   }));
   app.delete<{ Params: { id: string } }>(`${path}/:id`, routeHandler<{ Params: { id: string } }>("Could not delete language model provider", request => {
     languageModelProviders.remove(owner(request), request.params.id);
