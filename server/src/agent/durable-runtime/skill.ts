@@ -1,7 +1,8 @@
 import { skillInvocation, parseFrontmatter, validateSkillSummary, formatSkillCatalog, type SkillSummary } from "@/skills/standard-manifest";
 import type { EntryRecord } from "@earendil-works/pi-durable";
 import path from "node:path";
-import { wenshuSkills } from "@ui-chat-mira/wenshu";
+import { connectorSkills } from "@/mcp/connector-packages";
+import { deriveProjectedToolId } from "@/mcp/external-tool-adapter";
 import { installedSkillEntries, resolveSkillRootCandidates } from "@/skills/context/scanner";
 import { isUnavailableSkillId } from "@/skills/availability";
 import { getBuiltInSkillPackage } from "@/skills/registry";
@@ -30,7 +31,7 @@ export async function discoverNativeSkills(query: string, eligibleToolIds: reado
     requested.add(match[1]);
   }
   const selected = new Map<string, string>();
-  const known = new Set(wenshuSkills.map(skill => skill.name));
+  const known = new Set(connectorSkills.keys());
   // The host owns these install roots. Never use the conversation workspace
   // or Pi's default ancestor, user and project discovery.
   const roots = resolveSkillRootCandidates();
@@ -47,7 +48,7 @@ export async function discoverNativeSkills(query: string, eligibleToolIds: reado
     const domainReady = !builtin?.runtimeCapabilities.length ||
       (!entry.userInstalled &&
         builtin.runtimeCapabilities.every(id => eligibleToolIds.includes(id)));
-    if (isUnavailableSkillId(name) || claimed.has(name) || !domainReady) continue;
+    if (connectorSkills.has(name) || isUnavailableSkillId(name) || claimed.has(name) || !domainReady) continue;
     let body: string;
     try {
       body = await readPackageText(file);
@@ -82,13 +83,13 @@ export async function discoverNativeSkills(query: string, eligibleToolIds: reado
   }
   // Connector packages stay outside the management scanner. Bind their bytes
   // for recovery, but leave disclosure to the live Pi tool snapshot.
-  const prefix = "mcp:builtin~wenshu:tool:";
-  const requiredTool = prefix + "wenshu_guide";
-  if (eligibleToolIds.includes(requiredTool) && eligibleToolIds.includes("read")) {
-    for (const { name, file } of wenshuSkills) {
-      if (claimed.has(name)) continue;
-      const directory = path.dirname(file);
-      const raw = await readPackageText(file);
+  if (eligibleToolIds.includes("read")) {
+    for (const [name, owner] of connectorSkills) {
+      const requiredTool = deriveProjectedToolId(owner.id, owner.requiredTool);
+      if (!eligibleToolIds.includes(requiredTool) || isUnavailableSkillId(name)) continue;
+      const prefix = `mcp:${owner.id}:tool:`;
+      const directory = path.join(owner.directory, name);
+      const raw = await readPackageText(path.join(directory, "SKILL.md"));
       const parsed = parseFrontmatter(raw);
       const summary = validateSkillSummary(parsed.frontmatter, name);
       if (!parsed.body || summary.disableModelInvocation) throw Error("Invalid connector Skill: " + name);

@@ -7,6 +7,7 @@ import {
   getWorkspaceRoot,
   resolveWorkspaceFilePath,
 } from "@/tools/workspace.js";
+import { wenshuPackage } from "./skill-package.js";
 import { BuiltinMcp } from "../mcp/builtin.js";
 import { inMemoryTransport } from "../mcp/in-memory.js";
 import { prepareRuntime, runtimePython } from "./runtime.js";
@@ -34,7 +35,7 @@ export function wenshuConnector(
 ) {
   return new BuiltinMcp(
     {
-      id: "builtin~wenshu",
+      id: wenshuPackage.id,
       displayName: "文枢 WenShu",
       description: "Word, Excel, PowerPoint and PDF in the current workspace. Create, inspect, edit, recalculate formulas, render pages and validate files. Local Python and Node.js SDKs support custom layouts and editable charts.",
       session,

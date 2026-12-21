@@ -1,3 +1,4 @@
+import { connectorPackages, stagedSkillDirectory } from "../server/src/mcp/connector-packages.ts";
 import { execFileSync, spawn } from "node:child_process";
 import assert from "node:assert/strict";
 import { createHash, randomUUID } from "node:crypto";
@@ -214,9 +215,17 @@ try {
     const retired = await request(route, method, method === "POST" ? {} : undefined, login.body.data.token);
     assert.equal(retired.status, 404, "Retired route still registered: " + route);
   }
-  for (const format of ["docx", "xlsx", "pptx", "pdf"]) {
-    const name = "wenshu-" + format;
-    assert.ok(fs.existsSync(path.join(serverRoot, "wenshu", "skills", name, "SKILL.md")), name);
+  for (const pkg of connectorPackages) {
+    const target = stagedSkillDirectory(serverRoot, pkg);
+    for (const {file} of pkg.skills) assert.ok(fs.existsSync(file), file);
+    const files = dir => fs.readdirSync(dir, {recursive: true, withFileTypes: true})
+      .filter(entry => entry.isFile())
+      .map(entry => path.relative(dir, path.join(entry.parentPath, entry.name))).sort();
+    const staged = files(target);
+    assert.deepEqual(staged, files(pkg.directory), pkg.id);
+    for (const name of staged) {
+      assert.ok(fs.readFileSync(path.join(target, name)).equals(fs.readFileSync(path.join(pkg.directory, name))), name);
+    }
   }
   const access = await request("/wenshu/agent", "GET", undefined, login.body.data.token);
   assert.equal(access.status, 200, "Document connector status unavailable");

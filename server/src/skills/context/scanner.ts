@@ -1,3 +1,4 @@
+import { connectorSkills } from "../../mcp/connector-packages.js";
 import bundledFiles from "../bundled-files.json";
 import { skillInvocation, parseFrontmatter, isStandardManifest, validateSkillSummary, projectSkillMetadata, MAX_SKILL_FRONTMATTER_BYTES } from "../standard-manifest.js";
 import { isUnavailableSkillId } from "../availability.js";
@@ -187,7 +188,8 @@ const readCandidateManifest = async (candidate: SkillCandidate): Promise<SkillMa
   const id = String(
     frontmatter.id || frontmatter.name || fallback?.id || candidate.directoryId,
   ).trim();
-  if (!id || isUnavailableSkillId(id) || isUnavailableSkillId(candidate.directoryId)) return null;
+  if (!id || isUnavailableSkillId(id) || isUnavailableSkillId(candidate.directoryId) ||
+      connectorSkills.has(id) || connectorSkills.has(candidate.directoryId)) return null;
 
   const requirements = frontmatter.runtimeRequirements || frontmatter.runtime;
   const rawSource = String(frontmatter.source || fallback?.source || "").trim();

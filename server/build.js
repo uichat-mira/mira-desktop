@@ -1,3 +1,4 @@
+import { connectorPackages, stagedSkillDirectory } from "./src/mcp/connector-packages.ts";
 import { build } from "esbuild";
 import { execFileSync } from "node:child_process";
 import fs from "node:fs";
@@ -214,7 +215,10 @@ copyStaticDir();
 
 const wenshu = path.join(projectRoot, "packages/wenshu");
 const documents = path.join(outputDir, "wenshu");
-fs.cpSync(path.join(wenshu, "skills"), path.join(documents, "skills"), { recursive: true });
+for (const pkg of connectorPackages) {
+  const target = stagedSkillDirectory(outputDir, pkg);
+  fs.cpSync(pkg.directory, target, { recursive: true });
+}
 fs.cpSync(path.join(wenshu, "python"), path.join(documents, "python"), {
   recursive:true,
   filter:file => fs.statSync(file).isDirectory() || file.endsWith(".py"),

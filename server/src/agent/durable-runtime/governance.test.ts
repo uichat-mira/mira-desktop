@@ -22,6 +22,7 @@ import { createRegistry, GenerationTask } from "@earendil-works/pi-durable";
 import { fauxProvider, fauxToolCall, fauxAssistantMessage } from "pi-ai-durable/providers/faux";
 import { clearHarnessRegistry, registerTool, unregisterTool } from "@/harness/registry";
 import { clearHarnessInvocations, getHarnessInvocation } from "@/harness/invocations";
+import { writeTool } from "@/tools/native/write.tool";
 import { readTool } from "@/tools/native/read.tool";
 import { listTool } from "@/tools/native/list.tool";
 import { editTool } from "@/tools/native/edit.tool";
@@ -616,6 +617,7 @@ test.runIf(process.env.WENSHU_PYTHON)("local Pi discovers WenShu and delivers fo
   const user = getSqlite().prepare("SELECT id,username,role FROM users WHERE id=1").get() as {id:number;username:string;role:"admin"};
   const token = createLocalLoginAccessToken(user);
   const profile = verifyLocalBrowserProfileToken(token)!;
+  registerTool(writeTool);
   const service = createWenshuBuiltin(root);
   const tasks = [
     ["docx_create",{output:"report.docx",title:"Northwind",sections:[{heading:"Sales",body:"120"}]}],
@@ -690,7 +692,20 @@ test.runIf(process.env.WENSHU_PYTHON)("local Pi discovers WenShu and delivers fo
     const collision=await invoke("docx_create",tasks[0][1]);
     expect(toolResults(collision.result)[1].isError).toBe(true);
     expect(service.view(profile).state).toBe("ready");
-    await service.update(profile,false);
+    const resource = "skill://wenshu-pptx/assets/layout.js";
+    const copy = await run(exposure([], []), [
+      turn(call("copy", "write", {path:"layout.cjs", skillUri:resource})),
+      async () => {
+        await service.update(profile, false);
+        return turn(call("revoked", "write", {path:"revoked.cjs", skillUri:resource}));
+      },
+      fauxAssistantMessage("Done"),
+    ], undefined, false, prepareDurableContext, token, undefined, true);
+    expect(toolResults(copy.result)).toMatchObject([
+      {toolName:"write", isError:false}, {toolName:"write", isError:true},
+    ]);
+    expect(fs.readFileSync(path.join(root, "layout.cjs"), "utf8")).toContain("warnIfSlideHasOverlaps");
+    expect(fs.existsSync(path.join(root, "revoked.cjs"))).toBe(false);
     const off = await run(exposure([],[]), [
       ctx => {
         expect(JSON.stringify(ctx.messages)).not.toContain(uri);
