@@ -84,7 +84,7 @@ const settingsPending = {
       approvalMode: {"auto": "自主执行（默认）", "confirm": "操作前确认", "observe": "仅观察"},
       approvalHint: {"auto": "在任务授权范围内自主操作网页，无需逐次确认。", "confirm": "允许自主观察网页，每次交互操作需要批准。", "observe": "允许读取已交给 Mira 的网页，不允许主动操作。"},
       approvalSaved: "浏览器操作策略已保存。",
-      approvalScope: "适用于内置、Managed 和 Attached 浏览器。人机接管及其他工具权限保持不变。",
+      approvalScope: "适用于内置浏览器和 Managed 浏览器。人机接管及其他工具权限保持不变。",
       "title": "触界",
       "description": "管理 Mira 的触界网页工作环境",
       "behavior": "浏览器行为",
@@ -429,7 +429,6 @@ const settingsPending = {
         mcp: "MCP",
         skill: "技能",
         toolkit: "工具包",
-        unclassified: "未分类",
       },
       search: {
         ariaLabel: "搜索微应用",
@@ -462,13 +461,6 @@ const settingsPending = {
           title: "Notion",
           description: "连接 Notion 工作区，管理页面检索、数据库查询、内容归档与知识库同步入口。",
           actions: { open: "进入 Notion" },
-        },
-        evolvingKnowledge: {
-          title: "洞见",
-          description: "多媒体知识捕获与 AI 自我整理系统。捕获网页、图片、音频、视频后，AI 自动重写、标签、发现概念关联与跨时间洞见。",
-          actions: {
-            open: "进入洞见",
-          },
         },
       },
       states: {

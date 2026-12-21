@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import "@/shared/i18n";
-import { act, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { StrictMode, useEffect } from "react";
 import userEvent from "@testing-library/user-event";
 import { MemoryRouter, useLocation } from "react-router-dom";
@@ -26,6 +26,7 @@ function createNative() {
   const bridge: DesktopBrowserBridge = {
     acquire: vi.fn(async () => ({ lease: `lease:${++sequence}`, profileId: "default", state: blank })),
     revoke: vi.fn(async () => undefined),
+    plugins: vi.fn(async () => ({ plugins: [] })),
     clearProfile: vi.fn(async () => true),
     release: vi.fn(async () => true),
     present: vi.fn(async () => true),
@@ -45,14 +46,16 @@ function createNative() {
   return { bridge, states, popups };
 }
 
-afterEach(() => {
+afterEach(async () => {
+  // Let the coordinator finish queued lease releases while the native bridge is still installed.
+  await act(async () => { cleanup(); });
   localStorage.clear();
   vi.restoreAllMocks();
   vi.unstubAllGlobals();
 });
 
 describe("Browser Workbench product integration", () => {
-  it("keeps settings and unavailable extensions in the existing overflow menu", async () => {
+  it("exposes plugins on the toolbar and settings in the overflow menu", async () => {
     createNative();
     let runtime!: WorkbenchRuntime;
     function Probe() {
@@ -66,13 +69,10 @@ describe("Browser Workbench product integration", () => {
     act(() => runtime.openSurface("browser", { instanceId: "browser:overflow" }));
     await screen.findByRole("textbox", { name: "网址" });
     expect(screen.queryByRole("link", { name: "触界" })).not.toBeInTheDocument();
-    expect(screen.queryByRole("button", { name: "扩展程序" })).not.toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "触界插件" })).toBeDisabled();
     expect(screen.queryByRole("menuitem", { name: "浏览器设置" })).not.toBeInTheDocument();
     await userEvent.click(screen.getByRole("button", { name: "更多浏览器操作" }));
     const settings = await screen.findByRole("menuitem", { name: "浏览器设置" });
-    const extensions = screen.getByRole("menuitem", { name: /管理扩展程序/ });
-    expect(extensions).toHaveAttribute("aria-disabled", "true");
-    expect(extensions).toHaveAttribute("title", "尚不支持浏览器扩展");
     await userEvent.click(settings);
     expect(screen.getByTestId("route")).toHaveTextContent("/settings/browser");
   });

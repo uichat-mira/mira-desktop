@@ -28,7 +28,6 @@ const createThreadTables = () => {
       agent_enabled INTEGER NOT NULL DEFAULT 0 CHECK (agent_enabled IN (0, 1)),
       agent_execution_strength TEXT CHECK (agent_execution_strength IN (${EFFORT_SQL_VALUES})),
       tool_approval_threshold TEXT CHECK (tool_approval_threshold IN ('off', 'low', 'medium', 'high')),
-      evolving_knowledge_enabled INTEGER NOT NULL DEFAULT 0 CHECK (evolving_knowledge_enabled IN (0, 1)),
       context_summary TEXT,
       context_summary_updated_at TEXT,
       status TEXT NOT NULL DEFAULT 'active' CHECK (status IN ('active', 'archived', 'deleted')),
@@ -593,11 +592,6 @@ const rebuildThreadsTableForWorkspaceSupport = () => {
   );
   const hasToolApprovalThresholdColumn = hasSqliteColumn(sqlite, "threads", "tool_approval_threshold");
   const hasAgentExecutionStrengthColumn = hasSqliteColumn(sqlite, "threads", "agent_execution_strength");
-  const hasEvolvingKnowledgeEnabledColumn = hasSqliteColumn(
-    sqlite,
-    "threads",
-    "evolving_knowledge_enabled",
-  );
   const hasContextSummaryColumn = hasSqliteColumn(
     sqlite,
     "threads",
@@ -627,7 +621,6 @@ const rebuildThreadsTableForWorkspaceSupport = () => {
         agent_enabled INTEGER NOT NULL DEFAULT 0 CHECK (agent_enabled IN (0, 1)),
       agent_execution_strength TEXT CHECK (agent_execution_strength IN (${EFFORT_SQL_VALUES})),
       tool_approval_threshold TEXT CHECK (tool_approval_threshold IN ('off', 'low', 'medium', 'high')),
-        evolving_knowledge_enabled INTEGER NOT NULL DEFAULT 0 CHECK (evolving_knowledge_enabled IN (0, 1)),
         context_summary TEXT,
         context_summary_updated_at TEXT,
         status TEXT NOT NULL DEFAULT 'active' CHECK (status IN ('active', 'archived', 'deleted')),
@@ -648,7 +641,6 @@ const rebuildThreadsTableForWorkspaceSupport = () => {
         agent_enabled,
         agent_execution_strength,
         tool_approval_threshold,
-        evolving_knowledge_enabled,
         context_summary,
         context_summary_updated_at,
         status,
@@ -666,7 +658,6 @@ const rebuildThreadsTableForWorkspaceSupport = () => {
         ${hasAgentEnabledColumn ? "COALESCE(agent_enabled, 0)" : "0"},
         ${hasAgentExecutionStrengthColumn ? "agent_execution_strength" : "NULL"},
         ${hasToolApprovalThresholdColumn ? "tool_approval_threshold" : "NULL"},
-        ${hasEvolvingKnowledgeEnabledColumn ? "COALESCE(evolving_knowledge_enabled, 0)" : "0"},
         ${hasContextSummaryColumn ? "context_summary" : "NULL"},
         ${hasContextSummaryUpdatedAtColumn ? "context_summary_updated_at" : "NULL"},
         status,
@@ -773,9 +764,6 @@ const ensureThreadAgentEnabledColumn = () => {
 
   if (!hasSqliteColumn(sqlite, "threads", "image_enabled")) {
     sqlite.exec("ALTER TABLE threads ADD COLUMN image_enabled INTEGER NOT NULL DEFAULT 0");
-  }
-  if (!hasSqliteColumn(sqlite, "threads", "evolving_knowledge_enabled")) {
-    sqlite.exec("ALTER TABLE threads ADD COLUMN evolving_knowledge_enabled INTEGER NOT NULL DEFAULT 0");
   }
 };
 
@@ -929,10 +917,5 @@ export const getThreadDatabaseHealth = () => ({
     getSqlite(),
     "threads",
     "agent_enabled",
-  ),
-  hasEvolvingKnowledgeEnabledColumn: hasSqliteColumn(
-    getSqlite(),
-    "threads",
-    "evolving_knowledge_enabled",
   ),
 });

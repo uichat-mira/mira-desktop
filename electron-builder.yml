@@ -26,6 +26,10 @@ files:
   - window-shell.cjs
   - workspace-files.cjs
   - browser-host.cjs
+  - browser-plugins.cjs
+  - browser-plugin-worker.cjs
+  - browser-plugin-page.cjs
+  - plugin-runtime/**/*
   - browser-observe.cjs
   - browser-native-action.cjs
   - browser-observation-ipc.cjs
@@ -46,8 +50,6 @@ extraResources:
       - "**/*"
   - from: ./backend
     to: server
-  - from: ./browser-extension
-    to: browser-extension
 
 mac:
   extraResources:

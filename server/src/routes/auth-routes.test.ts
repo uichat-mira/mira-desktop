@@ -6,7 +6,6 @@ import { sendRouteError } from "@/utils/route-errors.js";
 const authMocks = vi.hoisted(() => ({
   authenticateUser: vi.fn(),
   changeUserPassword: vi.fn(),
-  createAccessToken: vi.fn(),
   createLocalLoginAccessToken: vi.fn(),
   verifyLocalBrowserProfileToken: vi.fn(),
   requireAuth: vi.fn(async (request: { authUser?: unknown }) => {
@@ -19,7 +18,6 @@ vi.mock("@/db/auth.db.js", () => authMocks);
 import accountRoute from "./account.js";
 import loginRoute from "./login.js";
 import meRoute from "./me.js";
-import oauthRoute from "./oauth.js";
 
 const createApp = async (...plugins: Array<(app: never) => Promise<void>>) => {
   const app = Fastify();
@@ -33,7 +31,6 @@ const createApp = async (...plugins: Array<(app: never) => Promise<void>>) => {
 describe("authentication routes", () => {
   beforeEach(() => {
     vi.clearAllMocks();
-    authMocks.createAccessToken.mockReturnValue("signed-token");
     authMocks.createLocalLoginAccessToken.mockReturnValue("signed-token");
   });
 
@@ -122,56 +119,6 @@ describe("authentication routes", () => {
       payload: { currentPassword: "wrong", newPassword: "new-pass" },
     });
     expect(rejected.statusCode).toBe(401);
-    await app.close();
-  });
-
-  it("validates OAuth redirect and makes authorization codes single-use", async () => {
-    const app = Fastify();
-    app.setErrorHandler(sendRouteError);
-    app.addHook("preHandler", async (request) => {
-      request.authUser = { id: 7, username: "alice", role: "user" };
-    });
-    await app.register(oauthRoute);
-
-    const invalidRedirect = await app.inject({
-      method: "POST",
-      url: "/oauth/authorize/approve",
-      payload: {
-        client_id: "mira-clipper",
-        response_type: "code",
-        redirect_uri: "https://evil.example/callback",
-        state: "state-1",
-        code_challenge: "challenge",
-        code_challenge_method: "S256",
-      },
-    });
-    expect(invalidRedirect.statusCode).toBe(400);
-
-    const issued = await app.inject({
-      method: "POST",
-      url: "/oauth/extension/authorization-code",
-      payload: {},
-    });
-    expect(issued.statusCode).toBe(200);
-    const wrappedCode = String(issued.json().data.code);
-    const rawCode = wrappedCode.slice(wrappedCode.indexOf(".") + 1);
-
-    const exchange = () => app.inject({
-      method: "POST",
-      url: "/oauth/token",
-      payload: {
-        grant_type: "authorization_code",
-        client_id: "mira-clipper",
-        code: rawCode,
-      },
-    });
-    const first = await exchange();
-    expect(first.statusCode).toBe(200);
-    expect(first.json()).toMatchObject({ tokenType: "Bearer", accessToken: "signed-token" });
-
-    const replay = await exchange();
-    expect(replay.statusCode).toBe(401);
-    expect(authMocks.createAccessToken).toHaveBeenCalledOnce();
     await app.close();
   });
 });

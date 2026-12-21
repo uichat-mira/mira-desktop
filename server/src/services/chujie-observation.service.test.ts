@@ -185,7 +185,10 @@ describe("local Chujie authority and Harness", () => {
       expect((await executeHarnessInvocation({toolId:"chujie_look",args:{mode:"snapshot",tabId:"target"},userId:7,threadId:"thread-a"})).status).toBe("completed");
       expect((await executeHarnessInvocation({toolId:"chujie_act",args:{tabId:"target",action:{kind:"click",ref:"10000000-0000-4000-8000-000000000001:1"}},userId:7,threadId:"thread-a"})).status).toBe("completed");
       expect(channel.send.mock.calls).toHaveLength(count+4);
-      for(const action of [{kind:"click",x:20,y:30},{kind:"move",x:20,y:30},{kind:"scroll",x:10,y:10,deltaX:0,deltaY:100},{kind:"drag",x:20,y:30,toX:50,toY:60},{kind:"type",text:"native text"},{kind:"press",key:"Tab",code:"Tab",keyCode:9,modifiers:0},{kind:"zoom",factor:1.25}]){
+      for(const action of [
+        {kind:"plugin",pluginAction:"status",id:"example"},
+        {kind:"plugin",pluginAction:"request",id:"example",name:"Example",version:1,selector:"h2",script:"return {lines:rows};"},
+        {kind:"click",x:20,y:30},{kind:"move",x:20,y:30},{kind:"scroll",x:10,y:10,deltaX:0,deltaY:100},{kind:"drag",x:20,y:30,toX:50,toY:60},{kind:"type",text:"native text"},{kind:"press",key:"Tab",code:"Tab",keyCode:9,modifiers:0},{kind:"zoom",factor:1.25}]){
         const result=await executeHarnessInvocation({toolId:"chujie_act",args:{tabId:"target",action},userId:7,threadId:"thread-a"});
         expect(result.status).toBe("completed");
         expect(channel.send.mock.calls.at(-1)?.[0]).toMatchObject({mode:"act",tabId:"target",action});

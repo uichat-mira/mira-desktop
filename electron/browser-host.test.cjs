@@ -163,7 +163,7 @@ function createFakeParentView() {
   };
 }
 
-function createHarness({ applicationUrl = "http://127.0.0.1:5757/chat" } = {}) {
+function createHarness({ pluginRoot, applicationUrl = "http://127.0.0.1:5757/chat" } = {}) {
   FakeWebContentsView.instances = [];
   const profileSession = new FakeSession();
   const profileSessions = new Map();
@@ -181,6 +181,7 @@ function createHarness({ applicationUrl = "http://127.0.0.1:5757/chat" } = {}) {
     WebContentsView: FakeWebContentsView,
     View: FakeView,
     session,
+    pluginRoot,
     getApplicationUrl: () => applicationUrl,
     emit: (channel, payload) => emitted.push({ channel, payload }),
     randomUUID: () => ids.shift() ?? "fallback-uuid",
@@ -567,7 +568,7 @@ test("IPC handlers accept only Mira's current main renderer", async () => {
     },
   };
 
-  const trustedSender = {};
+  const trustedSender = { mainFrame: {} };
   const contentView = createFakeParentView();
   const mainWindow = {
     webContents: trustedSender,
@@ -624,6 +625,9 @@ test("IPC handlers accept only Mira's current main renderer", async () => {
     readSettings: async (token) => { assert.equal(token, "local-token"); return {profileId:ownerA,proxy:{mode:"system"}}; },
   });
 
+  const pluginHandler = handlers.get(DESKTOP_BROWSER_CHANNELS.plugins);
+  assert.throws(() => pluginHandler({ sender: trustedSender, senderFrame: {} }), /Invalid browser frame/);
+  assert.throws(() => pluginHandler({ sender: {} }), /main window/);
   await assert.rejects(
     () =>
       handlers.get(DESKTOP_BROWSER_CHANNELS.acquire)({
@@ -948,4 +952,55 @@ test("observation waiting for document readiness cannot cross human handoff", as
   wc.emit("dom-ready");
   await rejected;
   host.dispose();
+});
+
+function pluginDocument(t) {
+  const fs = require("node:fs");
+  const path = require("node:path");
+  const root = path.join(__dirname, "../.test-artifact");
+  fs.mkdirSync(root, { recursive: true });
+  const pluginRoot = fs.mkdtempSync(path.join(root, "plugin-control-"));
+  const { host, latestView } = createHarness({ pluginRoot });
+  t.after(() => { host.dispose(); fs.rmSync(pluginRoot, { recursive: true, force: true }); });
+  const { lease } = host.acquire(ownerA);
+  const wc = latestView().webContents;
+  const site = "https://example.org";
+  wc.url = site + "/hello";
+  wc.emit("dom-ready");
+  wc.isLoadingMainFrame = () => false;
+  return { host, lease, site, wc, pluginRoot };
+}
+
+test("handing control back to AI cannot revive an outstanding draft", async t => {
+  const { host, lease, site, wc } = pluginDocument(t);
+  const read = Promise.withResolvers();
+  wc.executeJavaScriptInIsolatedWorld = () => read.promise;
+  await host.setControl(lease, "ai");
+  const pending = host.interact(lease, { kind: "plugin", pluginAction: "request",
+    id: "sample", name: "Sample", version: 1, selector: "h2", script: "return {lines:rows};" });
+  await host.setControl(lease, "human");
+  await host.setControl(lease, "ai");
+  read.resolve({ rows: ["Title"] });
+  assert.deepEqual(await pending, { outcome: "rejected", reason: "PAGE_CHANGED" });
+  assert.equal((await host.pluginRequest(lease, site, { kind: "list" })).proposal, undefined);
+});
+
+test("plugin changes require a current human-controlled document through commit", async t => {
+  const { host, lease, site, wc, pluginRoot } = pluginDocument(t);
+  const fs = require("node:fs");
+  const { pkg, source, digest } = await host.pluginRequest(lease, site, { kind: "preview", builtin: true });
+  const install = () => host.pluginRequest(lease, site, { kind: "change",
+    command: { action: "install", id: pkg.id, source, pkg, approvedDigest: digest } });
+  await assert.rejects(host.pluginRequest(lease, "https://elsewhere.org", { kind: "list" }), /PAGE_CHANGED/);
+  const pending = install();
+  await host.setControl(lease, "ai");
+  await assert.rejects(pending, /CONTROL_REQUIRED/);
+  await assert.rejects(install(), /CONTROL_REQUIRED/);
+  await host.setControl(lease, "human");
+  const navigating = install();
+  wc.emit("did-start-navigation", { isMainFrame: true, isSameDocument: false });
+  await assert.rejects(navigating, /PAGE_CHANGED/);
+  assert.deepEqual(fs.readdirSync(pluginRoot), []);
+  host.acquire(ownerB);
+  await assert.rejects(install(), /lease/);
 });

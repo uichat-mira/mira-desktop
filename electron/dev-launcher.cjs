@@ -197,7 +197,7 @@ function resolveShellCommand(
 function developmentPreparationCommands(platform = process.platform) {
   const reports = "node scripts/generate-dev-coverage.js";
   if (platform === "win32") {
-    return [reports, "pnpm --dir mira-clipper-ext dev"];
+    return [reports];
   }
   if (platform === "darwin") {
     return [reports, "node scripts/prepare-electron-macos-dev.mjs", "node scripts/prepare-node-pty-macos-dev.mjs"];

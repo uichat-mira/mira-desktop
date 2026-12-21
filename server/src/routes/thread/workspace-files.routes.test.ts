@@ -1,8 +1,9 @@
+import { legacyExtensionToken } from "@/test-support/legacy-extension-token.js";
 import fs from "node:fs";
 import path from "node:path";
-import { afterEach, beforeEach, expect, test } from "vitest";
+import { afterEach, beforeEach, expect, test, vi } from "vitest";
 import Fastify, { type FastifyInstance } from "fastify";
-import { createAccessToken, createLocalLoginAccessToken, initializeAuthDatabase } from "@/db/auth.db";
+import { createLocalLoginAccessToken, initializeAuthDatabase } from "@/db/auth.db";
 import { initializeModelConfigDatabase } from "@/db/model-config.db";
 import { initializeKnowledgeBaseDatabase } from "@/db/knowledge-base.db";
 import { initializeRoleDatabase } from "@/db/role.db";
@@ -21,6 +22,7 @@ const originalDb = process.env.DATABASE_URL;
 let root: string;
 let app: FastifyInstance;
 beforeEach(async () => {
+  vi.stubEnv("JWT_SECRET", crypto.randomUUID());
   root = createTimestampedTestArtifactPath("workspace-reference", "contract");
   fs.mkdirSync(root, {recursive:true});
   process.env.DATABASE_URL = "file:" + path.join(root,"test.sqlite");
@@ -31,6 +33,7 @@ beforeEach(async () => {
   await app.register(threadRoute);
 });
 afterEach(async () => {
+  vi.unstubAllEnvs();
   await app?.close();
   resetDatabaseClients();
   if(originalDb===undefined)delete process.env.DATABASE_URL;else process.env.DATABASE_URL=originalDb;
@@ -94,8 +97,9 @@ test("reject missing, undeclared, traversal, symlink and other account/message",
   expect((await f.resolve(f.href,otherToken)).statusCode).toBe(404);
   const wrongThread=threadService.createThread({userId:f.user.id,title:"Wrong thread"});
   expect((await f.resolve(f.href,f.token,"/threads/"+wrongThread.id+"/workspace-files")).statusCode).toBe(404);
-  const nonLocal=createAccessToken({id:f.user.id,username:f.user.username,role:f.user.role});
-  expect((await f.resolve(f.href,nonLocal)).statusCode).toBe(403);
+  // Retired tokens fail authentication before the workspace policy runs.
+  const nonLocal=legacyExtensionToken(f.user);
+  expect((await f.resolve(f.href,nonLocal)).statusCode).toBe(401);
   fs.rmSync(path.join(f.workspace,"报告 1.svg"));
   expect((await f.resolve()).statusCode).toBe(404);
 });
@@ -160,7 +164,7 @@ test("file surface reads current and original roots independently; metadata, laz
   expect((await query({scopeKey:initial.target.scopeKey,relativePath:"."})).statusCode).toBe(403);
   expect(getRequiredRemoteScope("GET",url)).toBeNull();
   expect(getRequiredRemoteScope("GET",url+"/native-target")).toBeNull();
-  expect((await query({...scoped,relativePath:"image.svg"},createAccessToken({id:f.user.id,username:f.user.username,role:f.user.role}),"/native-target")).statusCode).toBe(403);
+  expect((await query({...scoped,relativePath:"image.svg"},legacyExtensionToken(f.user),"/native-target")).statusCode).toBe(401);
   const other=newUser();
   expect((await query({...scoped,relativePath:"image.svg"},createLocalLoginAccessToken({id:other.id,username:other.username,role:other.role}))).statusCode).toBe(404);
   fs.rmSync(path.join(f.workspace,"image.svg"));

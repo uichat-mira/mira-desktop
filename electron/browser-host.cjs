@@ -11,6 +11,15 @@ const number = n => typeof n === "number" && Number.isFinite(n);
 const point = (x,y) => [x,y].every(n=>number(n)&&n>=0);
 function validBrowserAction(a) {
   if (!a || typeof a !== "object" || Array.isArray(a)) return false;
+  if (a.kind === "plugin") {
+    const fields = ["kind","pluginAction","id"];
+    if (typeof a.id !== "string" || !/^[a-z][a-z0-9-]{0,47}$/.test(a.id)) return false;
+    if (a.pluginAction === "status" || a.pluginAction === "withdraw") return exact(a, fields);
+    return (a.pluginAction === "test" || a.pluginAction === "request") &&
+      exact(a, [...fields,"name","selector","script","version"]) && Number.isSafeInteger(a.version) &&
+      typeof a.name === "string" && a.name.length <= 64 && typeof a.selector === "string" &&
+      a.selector.length <= 160 && typeof a.script === "string" && a.script.length <= 32768;
+  }
   if (a.kind === "navigate") return exact(a,["kind","url"]) && typeof a.url === "string" && a.url.length > 0 && a.url.length <= 16384;
   if (a.kind === "click" && exact(a,["kind","ref"])) return typeof a.ref === "string" && REF.test(a.ref);
   if (a.kind === "fill") return exact(a,["kind","ref","value"]) && typeof a.ref === "string" && REF.test(a.ref) && typeof a.value === "string" && a.value.length <= 4000;
@@ -45,6 +54,7 @@ const DESKTOP_BROWSER_CHANNELS = Object.freeze({
   state: "desktop-browser:state",
   getState: "desktop-browser:get-state",
   setControl: "desktop-browser:set-control",
+  plugins: "desktop-browser:plugins",
   openRequested: "desktop-browser:open-requested",
   observationQuery: "desktop-browser:observation-query",
   observationReply: "desktop-browser:observation-reply",
@@ -164,6 +174,7 @@ function createDesktopBrowserHost({
   WebContentsView,
   View,
   session,
+  pluginRoot,
   getApplicationUrl = () => "",
   emit = () => {},
   randomUUID = defaultRandomUUID,
@@ -406,6 +417,43 @@ function createDesktopBrowserHost({
     }
   };
 
+  const plugins = pluginRoot && require("./browser-plugins.cjs").createPluginHost({
+    root: pluginRoot,
+    resolveLease: requireRecord,
+    allowedUrl: url => parseBrowserUrl(url, getApplicationUrl()),
+  });
+
+  // Only trusted browser chrome may review or change plugins. Bind async probes
+  // to the observed document and the controller that initiated the change.
+  const pluginRequest = async (lease, site, request) => {
+    const record = requireRecord(lease);
+    const revision = record.navigationRevision;
+    const control = controlRevision;
+    const assertCurrent = () => {
+      const { url, error, crashed } = browserState(requireRecord(lease));
+      const approved = parseBrowserUrl(url, getApplicationUrl());
+      if (request.kind !== "list" && (control !== controlRevision ||
+          [...records.values()].some(tab => tab.control !== "human"))) throw new Error("CONTROL_REQUIRED");
+      if (!approved || new URL(approved).origin !== site || error || crashed ||
+          revision !== record.navigationRevision || !record.documentReady) throw new Error("PAGE_CHANGED");
+    };
+    assertCurrent();
+    if (!plugins) throw new Error("PLUGIN_UNAVAILABLE");
+    if (request.kind === "list") return plugins.list(lease);
+    if (request.kind === "preview") {
+      const review = request.builtin
+        ? plugins.preview(plugins.outline([site]), "builtin")
+        : plugins.preview(request.pkg);
+      const current = plugins.list(lease).plugins.find(item => item.id === review.pkg.id);
+      if (current && current.version >= review.pkg.version) throw new Error("INVALID_VERSION");
+      return review;
+    }
+    if (request.kind !== "change") throw new Error("INVALID_ACTION");
+    const command = request.command;
+    if (command.action === "grant" && command.site !== site) throw new Error("PAGE_CHANGED");
+    return plugins.change(lease, command, assertCurrent);
+  };
+
   const acquire = (verifiedOwner) => {
     if (disposed) throw new Error("Browser host is disposed");
     if (clearing) throw new Error("Browser profile is being cleared");
@@ -454,6 +502,7 @@ function createDesktopBrowserHost({
     };
     records.set(lease, record);
     installWebContentsPolicy(record);
+    plugins?.attach(lease, verifiedOwner, view.webContents);
 
     return {
       lease,
@@ -810,6 +859,24 @@ function createDesktopBrowserHost({
     if (signal?.aborted || record.interacting || record.crashed || record.closeDebugger) {
       return {outcome:"rejected",reason:"target_busy_or_unavailable"};
     }
+    if (action.kind === "plugin") {
+      if (!plugins || !record.documentReady) return { outcome: "rejected", reason: "plugin_page_unavailable" };
+      const revision = record.navigationRevision;
+      const site = new URL(beginObservation(lease).url).origin;
+      try {
+        const result = await plugins.author(lease, site, action, () => {
+          if (signal?.aborted || record.released || record.control !== "ai" ||
+              revision !== record.navigationRevision) throw new Error("PAGE_CHANGED");
+        });
+        return { outcome: "dispatched", ...result };
+      } catch (err) {
+        // A renderer or script exception may contain private page data.
+        const reason = ["INVALID_SITE","INVALID_PACKAGE","INVALID_SOURCE","INVALID_VERSION","STALE_OPERATION",
+          "PAGE_CHANGED","ID_UNAVAILABLE","NO_PROPOSAL","PENDING_REVIEW","PLUGIN_EXECUTION_FAILED"].includes(err.message)
+          ? err.message : "PLUGIN_TEST_FAILED";
+        return { outcome: "rejected", reason };
+      }
+    }
     if (action.kind !== "navigate") return interactElement(lease,record,action,signal);
     // An explicit new navigation supersedes an old load in Chromium. Do not
     // wait for unrelated resources after DOM readiness.
@@ -960,6 +1027,7 @@ function createDesktopBrowserHost({
 
   return {
     acquire,
+    pluginRequest,
     release,
     navigate,
     goBack,
@@ -1170,6 +1238,14 @@ function attachDesktopBrowserIpc({ ipcMain, host, getMainWindow, readSettings, p
       (event, lease) => {
         authenticate(event);
         return host.hide(lease);
+      },
+    ],
+    [
+      DESKTOP_BROWSER_CHANNELS.plugins,
+      (event, lease, site, request) => {
+        const window = authenticate(event);
+        if (!event.senderFrame || event.senderFrame !== window.webContents.mainFrame) throw new Error("Invalid browser frame");
+        return host.pluginRequest(lease, site, request);
       },
     ],
     [

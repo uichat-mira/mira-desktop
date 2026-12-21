@@ -22,9 +22,6 @@ function loadPreload() {
   const ipcRenderer = {
     invoke(channel, ...args) {
       invocations.push([channel, ...args]);
-      if (channel === "desktop:get-native-host-status") {
-        return Promise.resolve({ status: "installed", installed: true });
-      }
       return Promise.resolve(true);
     },
     on(channel, listener) {
@@ -68,7 +65,6 @@ test("preload exposes capability-specific native bridges and no generic IPC pass
   const { exposed } = loadPreload();
 
   assert.deepEqual([...exposed.keys()].sort(), [
-    "chujieNative",
     "cloudAccount",
     "desktopBrowser",
     "desktopRuntime",
@@ -95,6 +91,7 @@ test("preload exposes capability-specific native bridges and no generic IPC pass
     "navigate",
     "onObservationQuery",
     "onOpenRequested",
+    "plugins",
     "present",
     "readSettings",
     "release",
@@ -104,14 +101,6 @@ test("preload exposes capability-specific native bridges and no generic IPC pass
     "stop",
     "subscribe",
     "updateProxy",
-  ]);
-
-  const chujieNative = exposed.get("chujieNative");
-  assert.deepEqual(Object.keys(chujieNative).sort(), [
-    "downloadBrowserExtension",
-    "getNativeMessagingHostStatus",
-    "installNativeMessagingHost",
-    "uninstallNativeMessagingHost",
   ]);
 });
 
@@ -141,11 +130,8 @@ test("preload maps named bridges to internal desktop IPC channels", async () => 
   await desktopBrowser.hide("lease-a");
   await desktopBrowser.getState("lease-a");
   await desktopBrowser.setControl("lease-a","human");
+  await desktopBrowser.plugins("lease-a", "https://example.com", { kind: "list" });
   await desktopBrowser.release("lease-a");
-  await exposed.get("chujieNative").downloadBrowserExtension();
-  await exposed.get("chujieNative").installNativeMessagingHost();
-  await exposed.get("chujieNative").getNativeMessagingHostStatus();
-  await exposed.get("chujieNative").uninstallNativeMessagingHost();
 
   assert.deepEqual(invocations, [
     ["desktop:open-external", "https://example.com"],
@@ -173,11 +159,8 @@ test("preload maps named bridges to internal desktop IPC channels", async () => 
     [DESKTOP_BROWSER_CHANNELS.hide, "lease-a"],
     [DESKTOP_BROWSER_CHANNELS.getState, "lease-a"],
     [DESKTOP_BROWSER_CHANNELS.setControl,"lease-a","human"],
+    [DESKTOP_BROWSER_CHANNELS.plugins, "lease-a", "https://example.com", { kind: "list" }],
     [DESKTOP_BROWSER_CHANNELS.release, "lease-a"],
-    ["desktop:download-browser-extension"],
-    ["desktop:install-native-host"],
-    ["desktop:get-native-host-status"],
-    ["desktop:uninstall-native-host"],
   ]);
 });
 

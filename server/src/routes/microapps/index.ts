@@ -1,18 +1,9 @@
 import { getAuthUserFromRequest } from "@/db/auth.db.js";
 import type { FastifyPluginAsync } from "fastify";
 import { errorResponse, ErrorCodes } from "@/utils/index.js";
-import type { EvolvingKnowledgeService } from "@/microapps/evolving-knowledge/index.js";
 import skillsRoutes from "../skills/index.js";
-import evolvingKnowledgeRoutes from "./evolving-knowledge/index.js";
 
-type MicroappsRouteOptions = {
-  evolvingKnowledgeService?: EvolvingKnowledgeService;
-};
-
-const microappsRoute: FastifyPluginAsync<MicroappsRouteOptions> = async (
-  app,
-  options,
-) => {
+const microappsRoute: FastifyPluginAsync = async (app) => {
   app.addHook("preHandler", async (request, reply) => {
     const authUser = getAuthUserFromRequest(request);
     if (authUser) {
@@ -33,14 +24,6 @@ const microappsRoute: FastifyPluginAsync<MicroappsRouteOptions> = async (
   });
 
   await app.register(skillsRoutes);
-
-  const evolvingKnowledgeService = options.evolvingKnowledgeService;
-
-  if (evolvingKnowledgeService) {
-    await app.register(evolvingKnowledgeRoutes, {
-      service: evolvingKnowledgeService,
-    });
-  }
 };
 
 export default microappsRoute;

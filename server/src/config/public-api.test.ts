@@ -33,8 +33,9 @@ describe("public api auth exemptions", () => {
     expect(isAuthExemptPath("/settings/docs")).toBe(false);
   });
 
-  it("exempts the WebBridge handshake path for message-level authentication", () => {
-    expect(isAuthExemptPath("/webbridge")).toBe(true);
+  it("does not exempt retired extension endpoints", () => {
+    expect(isAuthExemptPath("/webbridge")).toBe(false);
+    expect(isAuthExemptPath("/oauth/token")).toBe(false);
     expect(isAuthExemptPath("/webbridge/other")).toBe(false);
   });
 });

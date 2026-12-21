@@ -403,28 +403,28 @@ describe("CapabilitiesPage", () => {
         icon: "globe",
       },
     };
-    const attachedTool = {
+    const nativeBrowserTool = {
       ...capabilities.selectedTool,
-      id: "browser_attached_look",
-      title: "Attached Browser Look",
+      id: "chujie_look",
+      title: "Chujie Look",
       domain: "browser_action",
       workbench: {
-        groupId: "browser_attached",
-        groupLabel: "触界",
-        groupDescription: "通过 Chrome Extension 操作用户已连接的真实浏览器。",
-        groupOrder: 60,
+        groupId: "chujie_native",
+        groupLabel: "触界浏览器",
+        groupDescription: "当前任务的内置浏览器观察与原生交互。",
+        groupOrder: 55,
         icon: "globe",
       },
     };
 
     const groups = buildCapabilityGroups(
-      [browserTool, webTool, attachedTool],
+      [browserTool, webTool, nativeBrowserTool],
       translate,
     );
     const browserGroup = groups.find((group) => group.id === "native:browser");
     const webGroup = groups.find((group) => group.id === "native:web_search");
-    const attachedGroup = groups.find(
-      (group) => group.id === "native:browser_attached",
+    const nativeBrowserGroup = groups.find(
+      (group) => group.id === "native:chujie_native",
     );
 
     expect(browserGroup).toMatchObject({
@@ -436,7 +436,7 @@ describe("CapabilitiesPage", () => {
       "browser_snapshot",
     ]);
     expect(webGroup).toMatchObject({ label: "Web" });
-    expect(attachedGroup).toMatchObject({ label: "触界" });
+    expect(nativeBrowserGroup).toMatchObject({ label: "触界浏览器" });
     expect(new Set(groups.map((group) => group.id)).size).toBe(groups.length);
   });
 

@@ -649,7 +649,7 @@ export const createComputerUseBrowserTools = (
     definition: {
       id: "browser_tabs_list",
       title: "Browser Tabs List",
-      description: "List the tabs that belong to the current Managed Browser session. Returns bounded tab IDs, URL, title and which tab is selected. It never enumerates the user's Chrome or attached-browser tabs. Read-only; navigate first, then use browser_tab_select only with an ID returned here.",
+      description: "List the tabs that belong to the current Managed Browser session. Returns bounded tab IDs, URL, title and which tab is selected. It never enumerates the user's personal browser tabs. Read-only; navigate first, then use browser_tab_select only with an ID returned here.",
       domain: "browser_action",
       source: "internal",
       mode: "sync",

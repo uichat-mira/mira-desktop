@@ -1,6 +1,7 @@
 import bundledFiles from "./bundled-files.json";
 
 export type BuiltInSkillPackageId =
+  | "chujie-plugin"
   | "github-collaboration"
   | "wechat-article-layout";
 
@@ -17,9 +18,19 @@ export type BuiltInSkillPackageDefinition = {
   packageFiles: string[];
 };
 
-// Only these two packages support the original flat system layout.
+// Only registered packages support the original flat system layout.
 // Canonical packages declare their metadata directly in SKILL.md.
 const BUILT_IN_SKILL_PACKAGES: BuiltInSkillPackageDefinition[] = [
+  {
+    id: "chujie-plugin",
+    version: "1.0.0",
+    name: "触界插件开发",
+    source: MIRA_LAB_SKILL_SOURCE,
+    category: "开发协作",
+    description: "在当前触界网页制作、试跑和修订站点插件，提交用户核对。",
+    runtimeCapabilities: ["chujie_look", "chujie_act"],
+    packageFiles: bundledFiles["development/chujie-plugin"],
+  },
   {
     id: "github-collaboration",
     version: "0.1.0",

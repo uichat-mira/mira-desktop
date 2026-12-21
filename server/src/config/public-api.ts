@@ -14,7 +14,6 @@ type PublicApiRoute = {
 
 export const AUTH_EXEMPT_ROUTES: AuthExemptRoute[] = [
   { path: "/login", match: "exact" },
-  { path: "/oauth/token", match: "exact" },
   { path: "/health", match: "exact" },
   { path: "/app/meta", match: "exact" },
   { path: "/attachments", match: "prefix" },
@@ -26,7 +25,6 @@ export const AUTH_EXEMPT_ROUTES: AuthExemptRoute[] = [
   { path: "/remote/pairing/claim", match: "exact" },
   { path: "/remote/pairing/claims", match: "prefix" },
   // WebSocket clients authenticate in the first hello message because browser WebSocket cannot set Authorization headers.
-  { path: "/webbridge", match: "exact" },
   { path: CONFIG.SWAGGER_PREFIX, match: "prefix" },
 ];
 

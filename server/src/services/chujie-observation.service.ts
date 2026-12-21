@@ -16,6 +16,8 @@ type Scope = { transport: ChujieObservationTransport; userId: number; threadId: 
 const authority = new AsyncLocalStorage<Scope | undefined>();
 type Mode = "tabs" | "page" | "snapshot" | "screenshot";
 export type ChujieAction =
+  | {kind:"plugin";pluginAction:"test"|"request";id:string;version:number;name:string;selector:string;script:string}
+  | {kind:"plugin";pluginAction:"status"|"withdraw";id:string}
   | {kind:"navigate";url:string}
   | {kind:"click";ref:string}
   | {kind:"click"|"move";x:number;y:number}

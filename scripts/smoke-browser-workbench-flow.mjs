@@ -58,15 +58,11 @@ export async function smokeBrowserWorkbench(electronApp, page) {
     await address.fill("discard.example");
     await address.press("Escape");
     assert.equal(await address.inputValue(), new URL(origin).host);
-    // Reach uses a single overflow menu; extensions are explicitly unavailable.
+    await page.getByRole("button", { name: /^(触界插件|Reach plugins)$/ }).waitFor();
     await page.getByRole("button", { name: /^(更多浏览器操作|More browser actions)$/ }).click();
     const moreMenu = page.getByRole("menu");
     await moreMenu.getByText(/^(当前账号会话|Current account session)$/).waitFor();
     await moreMenu.getByText(/^(在系统浏览器打开|Open in system browser)$/).waitFor();
-    const extensions = moreMenu.getByRole("menuitem", { name: /^(管理扩展程序|Manage extensions)/ });
-    await extensions.waitFor();
-    assert.equal(await extensions.getAttribute("aria-disabled"), "true");
-    await extensions.getByText(/^(暂未开放|Not available yet)$/).waitFor();
     await until("more menu hides native page", () => firstView(false));
     await page.keyboard.press("Escape");
     await moreMenu.waitFor({ state: "hidden" });
@@ -189,7 +185,7 @@ export async function smokeBrowserWorkbench(electronApp, page) {
     await until("last live page destroyed", async () =>
       electronApp.evaluate(({ webContents }, id) => !webContents.fromId(id), renavigated.id));
     assert.equal((await views()).length, 0);
-    console.log(JSON.stringify({ browserWorkbench: "passed", nativeView: true, bounds: aligned.bounds, retained, actualModal: true, toolbarMenu: true, extensionsUnavailable: true, addressEditing: true, popup: true, tabClose: true,
+    console.log(JSON.stringify({ browserWorkbench: "passed", nativeView: true, bounds: aligned.bounds, retained, actualModal: true, toolbarMenu: true, pluginsToolbar: true, addressEditing: true, popup: true, tabClose: true,
       retryFailedDestination: true, rendererCrashRecovery: true, destroyedCarrierRecovery: true, destroyedCarrierAddressSubmission: true, remainingFixtureViews: 0 }));
   } finally {
     fixture.closeAllConnections?.();

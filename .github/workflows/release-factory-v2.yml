@@ -5,10 +5,7 @@ on:
     branches:
       - feature/release-factory-v2
   workflow_dispatch: {}
-  workflow_call:
-    secrets:
-      MIRA_CLIPPER_CRX_PROD_PEM:
-        required: false
+  workflow_call: {}
 
 concurrency:
   group: release-factory-v2-${{ github.ref }}
@@ -467,26 +464,12 @@ jobs:
         shell: pwsh
         run: |
           pnpm --dir "$env:MIRA_VALIDATION_ROOT" install --frozen-lockfile --prefer-offline
-          npm ci --prefix "$env:MIRA_VALIDATION_ROOT\mira-clipper-ext" --ignore-scripts --prefer-offline
 
       - name: Download passed validation evidence
         uses: actions/download-artifact@v4
         with:
           name: release-validation-windows-x64-${{ github.sha }}
           path: 'D:\mira-release\workspace\.artifacts\release-validation\windows-x64'
-
-      - name: Configure clipper signing key
-        shell: pwsh
-        env:
-          MIRA_CLIPPER_CRX_PROD_PEM: ${{ secrets.MIRA_CLIPPER_CRX_PROD_PEM }}
-        run: |
-          $keyRoot = Join-Path $env:MIRA_VALIDATION_ROOT 'mira-clipper-ext\.keys'
-          New-Item -ItemType Directory -Force -Path $keyRoot | Out-Null
-          [System.IO.File]::WriteAllText(
-            (Join-Path $keyRoot 'mira-clipper-prod.pem'),
-            $env:MIRA_CLIPPER_CRX_PROD_PEM,
-            [System.Text.UTF8Encoding]::new($false)
-          )
 
       - name: Build shared payload without repeating tests
         shell: pwsh

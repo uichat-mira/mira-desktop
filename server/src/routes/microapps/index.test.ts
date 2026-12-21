@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import fs from "node:fs";
 import { afterAll, test } from "vitest";
 import Fastify from "fastify";
-import { createAccessToken, initializeAuthDatabase } from "@/db/auth.db";
+import { createLocalLoginAccessToken, initializeAuthDatabase } from "@/db/auth.db";
 import { resetDatabaseClients } from "@/db/index.js";
 import { initializeKnowledgeBaseDatabase } from "@/db/knowledge-base.db";
 import { initializeModelConfigDatabase } from "@/db/model-config.db";
@@ -56,7 +56,7 @@ const createToken = () => {
     isActive: true,
   });
 
-  return createAccessToken({
+  return createLocalLoginAccessToken({
     id: user.id,
     username: user.username,
     role: user.role,
@@ -134,6 +134,25 @@ test("retired speech paths cannot access speech settings or synthesize", async (
   assert.equal((await app.inject({ method: "POST", url: "/microapps/tts/syntheses", headers, payload: { text: "test" } })).statusCode, 404);
   assert.equal((await app.inject({ method: "GET", url: "/microapps/provider-config/tts", headers })).statusCode, 404);
   await app.close();
+});
+
+test("retired capture and knowledge routes are absent after login", async () => {
+  const app = await createApp();
+  try {
+    const headers = { authorization: "Bearer " + createToken() };
+    for (const [method, path] of [
+      ["POST", "captures"],
+      ["GET", "captures/c"],
+      ["DELETE", "captures/c"],
+      ["POST", "query"],
+      ["POST", "rebuild"],
+    ] as const) {
+      const url = "/microapps/evolving-knowledge/" + path;
+      assert.equal((await app.inject({ method, url, headers })).statusCode, 404);
+    }
+  } finally {
+    await app.close();
+  }
 });
 
 test("Skill catalog stays authenticated after retiring the Office workbench", async () => {

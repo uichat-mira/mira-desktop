@@ -35,16 +35,6 @@ declare global {
     };
     desktopWorkspaceFiles?: import("./shared/platform/desktopWorkspaceFiles").DesktopWorkspaceFilesBridge;
     desktopBrowser?: import("./shared/platform/desktopBrowser").DesktopBrowserBridge;
-    chujieNative?: {
-      downloadBrowserExtension: () => Promise<unknown>;
-      installNativeMessagingHost: () => Promise<unknown>;
-      getNativeMessagingHostStatus: () => Promise<{
-        status: "installed" | "not_installed" | "repair_needed" | "unsupported";
-        installed: boolean;
-        reason?: string;
-      }>;
-      uninstallNativeMessagingHost: () => Promise<unknown>;
-    };
   }
 }
 

@@ -5,7 +5,7 @@ export const chujieActTool: ToolImplementation = {
   definition: {
     id: "chujie_act",
     title: "Chujie Browser Interact",
-    description: "Operate the same live Chujie native Tab. Use navigate with an HTTP(S) URL; loading=true is not page ready. Click/fill using a fresh snapshot ref, or use native click/move/drag/scroll at CSS viewport coordinates from screenshot or snapshot. Screenshot pixels may differ from CSS viewport; multiply capture pixels by screenshot.cssWidth/screenshot.width and screenshot.cssHeight/screenshot.height (also apply Pi resize notes if present). Scroll has a location (x,y) and deltaX/deltaY. Type inserts text at the focused element; press dispatches a key with DOM key/code, Windows virtual keyCode, modifiers bitmask (Alt=1 Ctrl=2 Meta=4 Shift=8). Zoom sets the Tab zoom factor. Re-observe after layout changes; ref actions invalidate the snapshot. A dispatched action is not proof of the page result. For fill verify valueConfirmed=true. Use tabId from chujie_look tabs, or new only with navigate. Login/verification and native file dialogs require human participation; no arbitrary JS/raw CDP. Respect human_control/control_changed; ask for the same Tab back. popupRequests describe denied background popups, not opened Tabs. Never blindly replay uncertain actions.",
+    description: "Operate the same live Chujie native Tab. Use navigate with an HTTP(S) URL; loading=true is not page ready. Click/fill using a fresh snapshot ref, or use native click/move/drag/scroll at CSS viewport coordinates from screenshot or snapshot. Screenshot pixels may differ from CSS viewport; multiply capture pixels by screenshot.cssWidth/screenshot.width and screenshot.cssHeight/screenshot.height (also apply Pi resize notes if present). Scroll has a location (x,y) and deltaX/deltaY. Type inserts text at the focused element; press dispatches a key with DOM key/code, Windows virtual keyCode, modifiers bitmask (Alt=1 Ctrl=2 Meta=4 Shift=8). Zoom sets the Tab zoom factor. Re-observe after layout changes; ref actions invalidate the snapshot. A dispatched action is not proof of the page result. For fill verify valueConfirmed=true. Use tabId from chujie_look tabs, or new only with navigate. Login/verification and native file dialogs require human participation; no arbitrary JS/raw CDP. Respect human_control/control_changed; ask for the same Tab back. popupRequests describe denied background popups, not opened Tabs. Never blindly replay uncertain actions. For a Chujie plugin use skill://chujie-plugin/SKILL.md. Test or request user review on this origin only. No installation authority.",
     domain: "browser_action", source: "internal", mode: "sync",
     inputSchema: {
       type:"object", additionalProperties:false, required:["tabId","action"],
@@ -13,6 +13,16 @@ export const chujieActTool: ToolImplementation = {
         tabId:{type:"string",minLength:1,maxLength:300,description:"Live opaque Tab ID from chujie_look tabs, or new for background navigation."},
         action:{
           oneOf:[
+            {type:"object",additionalProperties:false,required:["kind","pluginAction","id"],properties:{
+              kind:{const:"plugin"}, pluginAction:{type:"string",enum:["status","withdraw"]},
+              id:{type:"string",pattern:"^[a-z][a-z0-9-]{0,47}$"},
+            }},
+            {type:"object",additionalProperties:false,required:["kind","pluginAction","id","version","name","selector","script"],properties:{
+              kind:{const:"plugin"}, pluginAction:{type:"string",enum:["test","request"]},
+              id:{type:"string",pattern:"^[a-z][a-z0-9-]{0,47}$"}, version:{type:"integer",minimum:1},
+              name:{type:"string",minLength:1,maxLength:64}, selector:{type:"string",minLength:1,maxLength:160},
+              script:{type:"string",minLength:1,maxLength:32768,description:"Pure JS function body over rows (text array), query (string). Return {lines:string[]}. No DOM or I/O."},
+            }},
             {type:"object",additionalProperties:false,required:["kind","url"],properties:{kind:{const:"navigate"},url:{type:"string",minLength:1,maxLength:16384}}},
             {type:"object",additionalProperties:false,required:["kind","ref"],properties:{kind:{const:"click"},ref:{type:"string",minLength:38,maxLength:40}}},
             {type:"object",additionalProperties:false,required:["kind","ref","value"],properties:{kind:{const:"fill"},ref:{type:"string",minLength:38,maxLength:40},value:{type:"string",maxLength:4000}}},

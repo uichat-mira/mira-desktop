@@ -8,10 +8,6 @@ import {
   getRuntimeDisplayLabel,
   getRuntimeDescription,
   openExternalUrl,
-  getNativeMessagingHostStatus,
-  downloadBrowserExtension,
-  installNativeMessagingHost,
-  uninstallNativeMessagingHost,
   type DesktopRuntimeInfo,
 } from "../desktopRuntime";
 
@@ -28,7 +24,6 @@ describe("desktopRuntime", () => {
     setWindow(window);
     delete (window as unknown as Record<string, unknown>).desktopRuntime;
     delete (window as unknown as Record<string, unknown>).desktopShell;
-    delete (window as unknown as Record<string, unknown>).chujieNative;
   }
 
   beforeEach(() => {
@@ -229,67 +224,6 @@ describe("desktopRuntime", () => {
 
     await expect(openExternalUrl("https://example.com")).rejects.toThrow("Electron native bridge 不可用");
     expect(window.open).not.toHaveBeenCalled();
-  });
-
-  it("Electron 缺少 IPC 时扩展与 Native Messaging 操作明确失败", async () => {
-    const open = vi.fn();
-    setWindow({
-      ...window,
-      desktopRuntime: {
-        hostKind: "electron",
-        platform: "win32",
-        isPackaged: true,
-        backendUrl: "http://localhost:3000",
-      },
-      open,
-    } as unknown as typeof globalThis.window);
-
-    await expect(downloadBrowserExtension()).rejects.toThrow("Electron native bridge 不可用");
-    await expect(installNativeMessagingHost()).rejects.toThrow("Electron native bridge 不可用");
-    await expect(getNativeMessagingHostStatus()).rejects.toThrow("Electron native bridge 不可用");
-    await expect(uninstallNativeMessagingHost()).rejects.toThrow("Electron native bridge 不可用");
-    expect(open).not.toHaveBeenCalled();
-  });
-
-  it("Electron 环境通过 chujieNative bridge 调用触界原生能力", async () => {
-    const nativeStatus = { status: "installed" as const, installed: true };
-    const downloadBrowserExtensionBridge = vi.fn().mockResolvedValue("/tmp/chujie.crx");
-    const installNativeMessagingHostBridge = vi.fn().mockResolvedValue({ ok: true });
-    const getNativeMessagingHostStatusBridge = vi.fn().mockResolvedValue(nativeStatus);
-    const uninstallNativeMessagingHostBridge = vi.fn().mockResolvedValue({ ok: true });
-
-    setWindow({
-      ...window,
-      desktopRuntime: {
-        hostKind: "electron",
-        platform: "win32",
-        isPackaged: true,
-        backendUrl: "",
-      },
-      chujieNative: {
-        downloadBrowserExtension: downloadBrowserExtensionBridge,
-        installNativeMessagingHost: installNativeMessagingHostBridge,
-        getNativeMessagingHostStatus: getNativeMessagingHostStatusBridge,
-        uninstallNativeMessagingHost: uninstallNativeMessagingHostBridge,
-      },
-    } as unknown as typeof globalThis.window);
-
-    await expect(downloadBrowserExtension()).resolves.toBe("/tmp/chujie.crx");
-    await expect(installNativeMessagingHost()).resolves.toEqual({ ok: true });
-    await expect(getNativeMessagingHostStatus()).resolves.toEqual(nativeStatus);
-    await expect(uninstallNativeMessagingHost()).resolves.toEqual({ ok: true });
-
-    expect(downloadBrowserExtensionBridge).toHaveBeenCalledTimes(1);
-    expect(installNativeMessagingHostBridge).toHaveBeenCalledTimes(1);
-    expect(getNativeMessagingHostStatusBridge).toHaveBeenCalledTimes(1);
-    expect(uninstallNativeMessagingHostBridge).toHaveBeenCalledTimes(1);
-  });
-
-  it("getNativeMessagingHostStatus 浏览器环境返回不支持", async () => {
-    await expect(getNativeMessagingHostStatus()).resolves.toMatchObject({
-      status: "unsupported",
-      installed: false,
-    });
   });
 
   it("openExternalUrl electron 环境将 mailto 交给系统邮件客户端", async () => {

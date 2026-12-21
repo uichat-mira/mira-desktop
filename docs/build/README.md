@@ -312,17 +312,7 @@ resources/runtime.config.cjs
 resources/node-runtime/node.exe resources/server/server.cjs
 ```
 
-## 触界浏览器扩展产物
-
-浏览器扩展的产品名为“触界”，包含“见行”和“剪藏”两项能力。开发版和生产版分别通过以下命令生成：
-
-```bash
-pnpm --dir mira-clipper-ext dev
-pnpm --dir mira-clipper-ext dev:extension
-pnpm --dir mira-clipper-ext prod
-```
-
-`dev` 保持 Windows 开发流程：先构建 `MiraWebBridgeHost.exe`，再打包开发版扩展。`dev:extension` 只打包开发版 CRX，不构建 Native Host；它仍要求有效的开发签名密钥。macOS Electron Core 开发命令不自动执行扩展打包，Native Messaging 在对应平台实现完成前保持明确不可用。
+## 内置触界开发与联调
 
 macOS 上的 `pnpm dev` 会在启动前执行 `scripts/prepare-electron-macos-dev.mjs`。该脚本只在 Darwin 上为 npm 下载的 `Electron.app` 补本机 ad-hoc 开发签名，用于通过本地 Gatekeeper 执行检查；它不会进入 release payload，也不能替代正式包的 Developer ID 签名、公证与 staple。
 
@@ -347,10 +337,6 @@ Electron Chat smoke 使用 `.test-artifact/` 下的隔离数据库、Workspace �
 - 真实应用重启后先恢复休眠 checkpoint，不自动访问站点或创建 native view；显式恢复后验证页面与持久 Cookie，关闭后再次重启不得复活已关闭标签。
 
 全部断言通过、命令退出码为 0 才记为联合 smoke 通过。仅使用隔离 userData、数据库和 loopback 站点；不涉及真实账号网页、扩展执行、模型调用或安装包验收。运行时若启用了代理，应为测试进程设置 `NO_PROXY` / `no_proxy` 包含 `127.0.0.1,localhost`。UI 变更应同步更新用户入口与相应断言，不以旧按钮不可见为产品故障，也不通过删除实际能力断言获得绿灯。
-
-桌面端打包和用户下载统一使用 `Chujie.crx`，ZIP 产物使用 `Chujie.zip`。Electron 和 shared desktop artifacts 必须引用相同文件名。
-
-改名不改变扩展身份：签名密钥路径、Chrome 扩展 ID、Native Host 注册名和 `MiraWebBridgeHost.exe` 文件名保持稳定，确保已有安装可以继续升级和连接。
 
 ## Shared Desktop Artifacts 流程
 

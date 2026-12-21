@@ -38,17 +38,15 @@ const webDefinitions = (): ToolDefinition[] => [
   createDefinition("web_fetch", "web_search", ["web", "fetch", "url"]),
 ];
 
-const attachedDefinitions = (): ToolDefinition[] => [
-  createDefinition("browser_attached_look", "browser_action", ["browser"]),
-  createDefinition("browser_attached_browse", "browser_action", ["browser"]),
-  createDefinition("browser_attached_act", "browser_action", ["browser"]),
-  createDefinition("browser_attached_transfer", "browser_action", ["browser"]),
+const nativeDefinitions = (): ToolDefinition[] => [
+  createDefinition("chujie_look", "browser_action", ["browser"]),
+  createDefinition("chujie_act", "browser_action", ["browser"]),
 ];
 
 const allDefinitions = (): ToolDefinition[] => [
   ...managedBrowserDefinitions(),
   ...webDefinitions(),
-  ...attachedDefinitions(),
+  ...nativeDefinitions(),
 ];
 
 describe("browser capability projection", () => {
@@ -73,7 +71,7 @@ describe("browser capability projection", () => {
       expect.arrayContaining(["web_search", "web_fetch"]),
     );
     expect(browser?.supportingToolIds).not.toEqual(
-      expect.arrayContaining(["browser_attached_look"]),
+      expect.arrayContaining(["chujie_look"]),
     );
 
     const projected = withWorkbenchMetadata(definitions);
@@ -85,13 +83,13 @@ describe("browser capability projection", () => {
           ?.groupId,
       ).toBe("browser");
     }
-    for (const toolId of attachedDefinitions().map(
+    for (const toolId of nativeDefinitions().map(
       (definition) => definition.id,
     )) {
       expect(
         projected.find((definition) => definition.id === toolId)?.workbench
           ?.groupId,
-      ).toBe("browser_attached");
+      ).toBe("chujie_native");
     }
     expect(
       projected.find((definition) => definition.id === "web_search")?.workbench

@@ -88,7 +88,7 @@ Registry
 当前 registry / dynamic registration 还包括：
 
 - Managed Computer Use：`browser_observe / browser_act / browser_assert`；
-- Attached Browser：`browser_attached_look / browse / act / transfer`；
+- 内置触界浏览器使用 `chujie_look` 和 `chujie_act`；
 - GitHub：`github_repository / issue / pull_request / actions`；
 - External MCP：`mcp:<serverId>:tool:<toolName>`，需要连接、discovery 和 Agent Access；
 - 文枢通过内置 MCP 提供文档能力，授权和依赖由「连接器 → 内置 → 文枢」管理。

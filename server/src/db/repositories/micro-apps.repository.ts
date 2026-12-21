@@ -1,14 +1,10 @@
 import { asc, eq } from "drizzle-orm";
 import { getDb, getSqlite } from "../index";
 import { microApps } from "../schema";
+import { definitions } from "@/microapps/definitions.js";
 
-export type MicroAppType =
-  | "knowledge_query"
-  | "evolving_knowledge";
-
-export type MicroAppSupportedAccessPoint =
-  | "wecom.smart_robot"
-  | "desktop.evolving_knowledge_studio";
+export type MicroAppType = "knowledge_query";
+export type MicroAppSupportedAccessPoint = "wecom.smart_robot";
 
 export type MicroAppBindingFieldType =
   | "knowledge_base_select"
@@ -63,21 +59,6 @@ const parseJson = <T>(value: string, fallback: T): T => {
   }
 };
 
-const defaultDefinitionSeeds: Array<
-  Omit<MicroAppRecord, "id" | "createdAt" | "updatedAt">
-> = [
-  {
-    type: "evolving_knowledge",
-    name: "智识进化库",
-    description:
-      "多媒体知识捕获与 AI 自我整理系统。捕获网页、图片、音频、视频，AI 自动重写、标签、发现概念关联与跨时间洞见。",
-    supportedAccessPoints: ["desktop.evolving_knowledge_studio"],
-    bindingSchema: { fields: [] },
-    runtimeKey: "evolving_knowledge",
-    enabled: true,
-  },
-];
-
 const ensureTable = () => {
   const sqlite = getSqlite();
   sqlite.exec(`
@@ -108,108 +89,6 @@ const ensureTable = () => {
   `);
 };
 
-const seedDefaults = () => {
-  const existingTypes = new Set(
-    getDb()
-      .select({ type: microApps.type })
-      .from(microApps)
-      .all()
-      .map((row) => row.type),
-  );
-
-  for (const definition of defaultDefinitionSeeds) {
-    if (existingTypes.has(definition.type)) {
-      continue;
-    }
-
-    getDb()
-      .insert(microApps)
-      .values({
-        type: definition.type,
-        name: definition.name,
-        description: definition.description,
-        supportedAccessPointsJson: JSON.stringify(definition.supportedAccessPoints),
-        bindingSchemaJson: JSON.stringify(definition.bindingSchema),
-        runtimeKey: definition.runtimeKey,
-        enabled: definition.enabled,
-      })
-      .run();
-  }
-};
-
-const hasNonEmptyText = (value: string | null | undefined) =>
-  typeof value === "string" && value.trim().length > 0;
-
-const shouldBackfillAccessPoints = (
-  accessPoints: MicroAppSupportedAccessPoint[],
-  seed: Omit<MicroAppRecord, "id" | "createdAt" | "updatedAt">,
-) => accessPoints.length === 0 && seed.supportedAccessPoints.length > 0;
-
-const shouldBackfillBindingSchema = (
-  schema: MicroAppBindingSchema,
-  seed: Omit<MicroAppRecord, "id" | "createdAt" | "updatedAt">,
-) => schema.fields.length === 0 && seed.bindingSchema.fields.length > 0;
-
-const reconcileSeededDefinitions = () => {
-  const seededByType = new Map(
-    defaultDefinitionSeeds.map((definition) => [definition.type, definition]),
-  );
-  const existingRows = getDb().select().from(microApps).all();
-
-  for (const row of existingRows) {
-    const seed = seededByType.get(row.type as MicroAppType);
-    if (!seed) {
-      continue;
-    }
-
-    const parsedAccessPoints = parseJson<MicroAppSupportedAccessPoint[]>(
-      row.supportedAccessPointsJson ?? "[]",
-      [],
-    );
-    const parsedBindingSchema = parseJson<MicroAppBindingSchema>(
-      row.bindingSchemaJson ?? "{\"fields\":[]}",
-      { fields: [] },
-    );
-
-    const nextDescription = hasNonEmptyText(row.description)
-      ? row.description
-      : seed.description;
-    const nextAccessPoints = shouldBackfillAccessPoints(parsedAccessPoints, seed)
-      ? seed.supportedAccessPoints
-      : parsedAccessPoints;
-    const nextBindingSchema = shouldBackfillBindingSchema(parsedBindingSchema, seed)
-      ? seed.bindingSchema
-      : parsedBindingSchema;
-    const nextRuntimeKey = hasNonEmptyText(row.runtimeKey)
-      ? row.runtimeKey
-      : seed.runtimeKey;
-
-    const changed =
-      nextDescription !== row.description ||
-      JSON.stringify(nextAccessPoints) !== row.supportedAccessPointsJson ||
-      JSON.stringify(nextBindingSchema) !== row.bindingSchemaJson ||
-      nextRuntimeKey !== row.runtimeKey;
-
-    if (!changed) {
-      continue;
-    }
-
-    getDb()
-      .update(microApps)
-      .set({
-        description: nextDescription,
-        supportedAccessPointsJson: JSON.stringify(nextAccessPoints),
-        bindingSchemaJson: JSON.stringify(nextBindingSchema),
-        runtimeKey: nextRuntimeKey,
-        updatedAt: new Date().toISOString(),
-      })
-      .where(eq(microApps.id, row.id))
-      .run();
-  }
-};
-
-const supportedTypes = new Set<string>(defaultDefinitionSeeds.map((definition) => definition.type));
-
 const toRecord = (row: typeof microApps.$inferSelect): MicroAppRecord => ({
   id: row.id,
   type: row.type as MicroAppType,
@@ -232,8 +111,6 @@ const toRecord = (row: typeof microApps.$inferSelect): MicroAppRecord => ({
 export const microAppsRepository = {
   initialize() {
     ensureTable();
-    seedDefaults();
-    reconcileSeededDefinitions();
   },
 
   list(type?: MicroAppType) {
@@ -250,7 +127,7 @@ export const microAppsRepository = {
           .orderBy(asc(microApps.type), asc(microApps.createdAt))
           .all();
 
-    return rows.filter((row) => supportedTypes.has(row.type)).map(toRecord);
+    return rows.filter((row) => definitions.has(row.type)).map(toRecord);
   },
 
   getById(id: string) {
@@ -259,7 +136,7 @@ export const microAppsRepository = {
       .from(microApps)
       .where(eq(microApps.id, id))
       .get();
-    return row && supportedTypes.has(row.type) ? toRecord(row) : null;
+    return row && definitions.has(row.type) ? toRecord(row) : null;
   },
 
   getByType(type: MicroAppType) {
@@ -268,7 +145,7 @@ export const microAppsRepository = {
       .from(microApps)
       .where(eq(microApps.type, type))
       .get();
-    return row && supportedTypes.has(row.type) ? toRecord(row) : null;
+    return row && definitions.has(row.type) ? toRecord(row) : null;
   },
 
   update(id: string, input: MicroAppInput) {

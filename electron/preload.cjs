@@ -83,6 +83,7 @@ contextBridge.exposeInMainWorld("desktopBrowser", {
     ipcRenderer.invoke(DESKTOP_BROWSER_CHANNELS.present, lease, bounds),
   hide: (lease) =>
     ipcRenderer.invoke(DESKTOP_BROWSER_CHANNELS.hide, lease),
+  plugins: (lease, site, request) => ipcRenderer.invoke(DESKTOP_BROWSER_CHANNELS.plugins, lease, site, request),
   setControl: (lease,next) => ipcRenderer.invoke(DESKTOP_BROWSER_CHANNELS.setControl,lease,next),
   getState: (lease) =>
     ipcRenderer.invoke(DESKTOP_BROWSER_CHANNELS.getState, lease),
@@ -124,15 +125,4 @@ contextBridge.exposeInMainWorld("desktopBrowser", {
         listener,
       );
   },
-});
-
-contextBridge.exposeInMainWorld("chujieNative", {
-  downloadBrowserExtension: () =>
-    ipcRenderer.invoke("desktop:download-browser-extension"),
-  installNativeMessagingHost: () =>
-    ipcRenderer.invoke("desktop:install-native-host"),
-  getNativeMessagingHostStatus: () =>
-    ipcRenderer.invoke("desktop:get-native-host-status"),
-  uninstallNativeMessagingHost: () =>
-    ipcRenderer.invoke("desktop:uninstall-native-host"),
 });

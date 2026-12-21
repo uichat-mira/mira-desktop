@@ -106,13 +106,13 @@ P2 的核心命名不使用 `RightSidebar` / `RightPanel`；split-right 只是�
 
 ## 触界浏览器 · P5 的当前边界（方向核对：2026-12-05）
 
-P5.1 已接入本地 Agent 回合的 `chujie_look`，通过 Electron-owned child IPC 查询当前 Thread 的原生 Browser Surface 并观察页面。真实 Electron 隐藏 View 的四种观察模式已通过 Harness 联调；macOS 正式聊天 UI 与真实模型已验证 snapshot 读取随机页面文本、screenshot 识别仅绘制于 Canvas 的随机数字，均不改变隐藏状态。Windows 实机验证尚未覆盖。Managed/Attached Browser 与外部 Chrome 触界保持独立，不能代替原生观察验收。
+P5.1 已接入本地 Agent 回合的 `chujie_look`，通过 Electron-owned child IPC 查询当前 Thread 的原生 Browser Surface 并观察页面。真实 Electron 隐藏 View 的四种观察模式已通过 Harness 联调；macOS 正式聊天 UI 与真实模型已验证 snapshot 读取随机页面文本、screenshot 识别仅绘制于 Canvas 的随机数字，均不改变隐藏状态。Windows 实机验证尚未覆盖。Managed Browser 保持独立，不能代替原生观察验收。
 
 维护者已将 P5 定位收敛为「触界浏览器（Chujie Browser）」：主要供 Mira 使用的网页工作环境，人类可随时查看和接管。P4.1 的持久 Profile 可跨 Tab 与应用重启保存站点数据，但网站登录仍受 Cookie 类型、站点服务端有效期限制；P4.2 仅恢复 Tab/URL checkpoint，不恢复网页运行现场。
 
 产品原则为 Mira 在任务授权范围自主工作，AI / Human 双态接管，控制权按 Tab、任务进度归 Agent；不堆砌前台/后台观看模式，不把触界做成 IDE、完整 Chrome 扩展市场或 UI 测试平台。P5.3 已实现逐 Tab 双态控制；P5.4 已实现独立配置、代理、网站数据管理与三档浏览器策略。网页操作仍受当前任务授权、身份边界及现行审批合同约束。
 
-建议 P5.1 Observe（兼最小 POC）→ P5.2 Interact → P5.3 Handoff → P5.4 Browser Settings，逐片真实 Electron 验证并允许后续改案。旧双载体 Broker 路线不再是默认实施顺序，Chrome 插件去留待定。完整交接见 chujie-browser-p5-direction.md。
+外接 Chrome 微应用已退役。升级与数据保留说明见 [退役设计](chujie-retirement.md)。
 
 
 ## 运行时边界

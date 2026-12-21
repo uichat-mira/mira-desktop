@@ -90,8 +90,8 @@ const getWorkspaceBoundaryCandidates = (
 // Explicit built-in capability membership; a generic domain is not a
 // security boundary. Preserve the unrelated legacy WeCom decision until its
 // owning refactor. Observation never expands existing account/Tab authority.
-const browserReads = new Set(["chujie_look","browser_snapshot","browser_screenshot","browser_assert","browser_tabs_list","browser_wait_for","browser_attached_look"]);
-const browserWrites = new Set(["chujie_act","browser_navigate","browser_click","browser_fill","browser_press_key","browser_select_option","browser_scroll","browser_tab_select","browser_attached_browse","browser_attached_act","browser_attached_transfer"]);
+const browserReads = new Set(["chujie_look","browser_snapshot","browser_screenshot","browser_assert","browser_tabs_list","browser_wait_for"]);
+const browserWrites = new Set(["chujie_act","browser_navigate","browser_click","browser_fill","browser_press_key","browser_select_option","browser_scroll","browser_tab_select"]);
 export const isBrowserMutationTool = (id: string) => browserWrites.has(id);
 type BrowserPolicyTool = {id?: string;toolId?:string;domain?:ToolDefinition["domain"];source?:ToolDefinition["source"]};
 export const evaluateBrowserPolicy = (definition:BrowserPolicyTool,userId?:number):InvocationApprovalDecision|undefined => {

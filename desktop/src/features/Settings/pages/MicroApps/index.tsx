@@ -1,6 +1,6 @@
 import { useEffect, useState } from "react";
 import { useTranslation } from "react-i18next";
-import { BookOpen, BrainCircuit, ChevronRight, PlugZap, Search } from "lucide-react";
+import { BookOpen, ChevronRight, Search } from "lucide-react";
 import { Link } from "react-router-dom";
 import SettingsPageLayout from "../../components/SettingsPageLayout";
 import Alert from "@/shared/ui/Alert";
@@ -23,19 +23,9 @@ const microAppSummaryKey = (microApp: MicroAppRecord) => {
 
 const featuredStudioEntries = [
   {
-    key: "jianXing",
-    route: "/settings/micro-apps/jian-xing",
-    capabilityTags: ["toolkit"],
-  },
-  {
     key: "notion",
     route: "/settings/micro-apps/notion",
     capabilityTags: ["basic"],
-  },
-  {
-    key: "evolvingKnowledge",
-    route: "/settings/micro-apps/evolving-knowledge-studio",
-    capabilityTags: [],
   },
   {
     key: "github",
@@ -48,9 +38,7 @@ const featuredStudioEntries = [
 ] as const;
 
 const featuredStudioIcons = {
-  jianXing: PlugZap,
   notion: NotionIcon,
-  evolvingKnowledge: BrainCircuit,
   github: Github,
 } as const;
 
@@ -59,7 +47,6 @@ const capabilityFilters = [
   "basic",
   "mcp",
   "toolkit",
-  "unclassified",
 ] as const;
 
 type CapabilityFilter = (typeof capabilityFilters)[number];
@@ -69,7 +56,6 @@ const matchesCapabilityFilter = (
   filter: CapabilityFilter,
 ) => {
   if (filter === "all") return true;
-  if (filter === "unclassified") return tags.length === 0;
   return tags.includes(filter);
 };
 

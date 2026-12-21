@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import fs from "node:fs";
 import { afterAll, test } from "vitest";
 import Fastify from "fastify";
-import { initializeAuthDatabase, createAccessToken } from "@/db/auth.db";
+import { initializeAuthDatabase, createLocalLoginAccessToken } from "@/db/auth.db";
 import { initializeKnowledgeBaseDatabase } from "@/db/knowledge-base.db";
 import { initializeModelConfigDatabase } from "@/db/model-config.db";
 import { initializeRoleDatabase } from "@/db/role.db";
@@ -54,7 +54,7 @@ test("PATCH /threads/:id returns 200 when unbinding knowledgeBaseId to null", as
     role: "user",
     isActive: true,
   });
-  const token = createAccessToken({
+  const token = createLocalLoginAccessToken({
     id: user.id,
     username: user.username,
     role: user.role,
@@ -110,7 +110,7 @@ test("thread create and patch preserve image authorization without exposing the 
     role: "user",
     isActive: true,
   });
-  const token = createAccessToken({ id: user.id, username: user.username, role: user.role });
+  const token = createLocalLoginAccessToken({ id: user.id, username: user.username, role: user.role });
   const created = await app.inject({
     method: "POST",
     url: "/threads",
@@ -161,7 +161,7 @@ test("DELETE /threads/history removes all user threads and keeps workspaces", as
     role: "user",
     isActive: true,
   });
-  const token = createAccessToken({
+  const token = createLocalLoginAccessToken({
     id: user.id,
     username: user.username,
     role: user.role,
@@ -250,7 +250,7 @@ test("DELETE /threads/history returns private Agent workspace cleanup failures a
     role: "user",
     isActive: true,
   });
-  const token = createAccessToken({ id: user.id, username: user.username, role: user.role });
+  const token = createLocalLoginAccessToken({ id: user.id, username: user.username, role: user.role });
   const thread = threadService.createThread({ userId: user.id });
   const privateRoot = privateAgentWorkspaceService.ensure({ threadId: thread.id, userId: user.id });
   const logSpy = vi.spyOn(logFilesService, "clearLogs").mockResolvedValue({ directory: "test", clearedFiles: [] });
@@ -328,7 +328,7 @@ test("PATCH /threads/:id persists roleId and allows clearing it", async () => {
       constraints: "",
     }),
   });
-  const token = createAccessToken({
+  const token = createLocalLoginAccessToken({
     id: user.id,
     username: user.username,
     role: user.role,
@@ -388,7 +388,7 @@ test("POST /threads/:id/messages accepts pure image message parts with empty con
     role: "user",
     isActive: true,
   });
-  const token = createAccessToken({
+  const token = createLocalLoginAccessToken({
     id: user.id,
     username: user.username,
     role: user.role,
@@ -455,7 +455,7 @@ test("POST /threads/:id/context-summary generates and persists thread context su
     role: "user",
     isActive: true,
   });
-  const token = createAccessToken({
+  const token = createLocalLoginAccessToken({
     id: user.id,
     username: user.username,
     role: user.role,

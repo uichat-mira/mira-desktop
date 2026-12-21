@@ -97,57 +97,15 @@ MicroApps product hub
 
 ## 3. 严格 MicroApp Registry
 
-当前运行时注册一种微应用：
+严格注册表已无内置定义。运行时和数据库按同一份定义表筛选，历史记录不会重新激活。
 
-```text
-evolving_knowledge
-```
+## 4. 企业集成
 
-每个 `MicroAppDefinition` 至少声明：
+当前没有可绑定的内置微应用。旧 knowledge_query 类型仅用于识别历史记录。
 
-- `type`；
-- `label`；
-- `supportedAccessPoints`；
-- `runtimeKey`；
-- `bindingSchema`；
-- `invoke(...)`。
+## 5. 独立入口
 
-数据库会为五种 definition 建立 seed，但 seed 的 `enabled=true` 只表示定义启用，不表示对应领域 Runtime、外部连接或 Agent access 已经 ready。
-
-## 4. 当前唯一真实的 Integration MicroAPP
-
-### `knowledge_query`
-
-当前只有 `knowledge_query` 完成了统一 Integration invoke：
-
-```text
-WeCom smart robot
-  -> Integration Instance
-  -> wecom.smart_robot AccessPoint
-  -> MicroApp binding
-  -> knowledge_query
-  -> thirdPartyRagAdapter.answer(...)
-  -> text reply
-```
-
-当前边界：
-
-- 只支持 `wecom.smart_robot`；
-- binding 配置 `knowledgeBaseId`；
-- 空问题返回 `no_reply`；
-- 正常问题进入本地知识库 / RAG 链路；
-- 返回单条稳定文本；
-- 当前不把多轮 Agent、任意 Tool 或 Skill 自动带入机器人入口。
-
-Integration API 当前也只公开 `knowledge_query` 的列表、启停、AccessPoint binding 和配置。
-
-## 5. Registered Studio definitions
-
-这两个 definition 当前承担的是共享注册、桌面入口标识和稳定 runtime key。它们的 `MicroAppDefinition.invoke()` 会明确返回 Studio-only 或 not implemented，而真实能力运行在各自的领域 service 和 HTTP routes 中。
-
-| Definition | 产品 / Runtime 当前事实 | Integration invoke |
-| --- | --- | --- |
-| `evolving_knowledge` | 有可选 service 与桌面 Studio，仍处于实验和演进阶段 | 不承接外部调用 |
+GitHub、Notion 与文枢使用各自的入口。
 
 ## 6. 独立 Studio / 服务成熟度
 
@@ -177,16 +135,11 @@ AGT-074：移除 Studio、托管运行时及专属工具。代码探索使用通
 
 ### 智识进化库
 
-当前存在 service、数据库和桌面 Studio，但仍属于实验能力：
-
-- 有真实产品与后端入口；
-- 不等于已经形成稳定知识产品合同；
-- 不承接外部 AccessPoint invocation；
-- 不自动进入 Agent ToolExposure。
+剪藏、洞见工作台、分析、概念、观点、重建和查询服务已退役。升级删除专属表、旧绑定和会话开关，保留共享附件文件，新装不创建相关表。
 
 ## 7. 产品中心中不属于 strict registry 的能力
 
-MicroApps Hub 中仍有不属于当前五种 `MicroAppDefinition` 的入口；本节另记录已退役的邮件中心，不代表现行入口。
+本节列出独立入口和已退役的邮件中心。
 
 ### 已退役的本地邮件中心
 
@@ -231,7 +184,7 @@ Platform
 当前事实：
 
 - Provider 层目前只有 WeCom 标为 implemented；
-- `wecom.smart_robot` 是当前可绑定业务工作流的真实 AccessPoint；
+- `wecom.smart_robot` 保留接入点类型；
 - 一个 Capability 当前只有一条 MicroApp binding；
 - definition 与 binding 都必须 enabled；
 - AccessPoint 类型必须出现在 `supportedAccessPoints`；
@@ -255,7 +208,7 @@ Skill 的发现与 MCP 授权独立。
 
 ### Integration MicroAPP
 
-Integration MicroAPP 接收标准化外部消息，运行绑定工作流并返回平台可消费回复。当前只有 `knowledge_query` 完成这一闭环。
+旧协议保留了外部消息调用接口，目前没有注册的工作流。
 
 ## 10. 当前不变量
 

@@ -84,7 +84,7 @@ const settingsPending = {
       approvalMode: {"auto": "Autonomous (default)", "confirm": "Confirm before acting", "observe": "Observe only"},
       approvalHint: {"auto": "Act within the task without confirming each interaction.", "confirm": "Observe freely; confirm each page interaction before execution.", "observe": "Read pages entrusted to Mira, without performing page actions."},
       approvalSaved: "Browser action policy saved.",
-      approvalScope: "Applies to built-in, Managed and Attached browsers. Human handoff and other tool permissions remain unchanged.",
+      approvalScope: "Applies to built-in and Managed browsers. Human handoff and other tool permissions remain unchanged.",
       "title": "Reach",
       "description": "Manage Reach, Mira's web workspace",
       "behavior": "Browser behavior",
@@ -429,7 +429,6 @@ const settingsPending = {
         mcp: "MCP",
         skill: "Skill",
         toolkit: "Toolkit",
-        unclassified: "Unclassified",
       },
       search: {
         ariaLabel: "Search micro apps",
@@ -462,14 +461,6 @@ const settingsPending = {
           title: "Notion",
           description: "Connect a Notion workspace for page search, database queries, content archiving, and knowledge sync.",
           actions: { open: "Open Notion" },
-        },
-        evolvingKnowledge: {
-          title: "Insights",
-          description:
-            "A multimedia knowledge capture and AI self-organization system. Capture web pages, images, audio, and video; AI automatically rewrites, tags, discovers concept connections, and cross-time insights.",
-          actions: {
-            open: "Open Insights",
-          },
         },
       },
       states: {

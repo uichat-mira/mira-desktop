@@ -25,7 +25,6 @@ const createTempRoot = () =>
 test("standard development prepares only the current platform without running full tests", () => {
   assert.deepEqual(developmentPreparationCommands("win32"), [
     "node scripts/generate-dev-coverage.js",
-    "pnpm --dir mira-clipper-ext dev",
   ]);
   assert.deepEqual(developmentPreparationCommands("darwin"), [
     "node scripts/generate-dev-coverage.js",

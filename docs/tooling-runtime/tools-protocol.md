@@ -280,8 +280,6 @@ Definition 可声明：
 - public Edit；
 - `terminal`；
 - `browser_act`；
-- `browser_attached_act`；
-- `browser_attached_transfer`；
 - External MCP projected tools。
 
 ### Dynamic Approval

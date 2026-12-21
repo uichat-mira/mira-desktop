@@ -34,7 +34,7 @@ const definitions: ToolDefinition[] = [
   definition("github_repository", "github"),
   definition("mail_query", "mail"),
   definition("news_search", "web_search"),
-  definition("browser_attached_look", "browser_action"),
+  definition("chujie_look", "browser_action"),
 ];
 
 describe("core capability scope", () => {
@@ -62,7 +62,7 @@ describe("core capability scope", () => {
     expect(scope.toolIds.has("github_repository")).toBe(false);
     expect(scope.toolIds.has("mail_query")).toBe(false);
     expect(scope.toolIds.has("news_search")).toBe(false);
-    expect(scope.toolIds.has("browser_attached_look")).toBe(false);
+    expect(scope.toolIds.has("chujie_look")).toBe(false);
   });
 
   it("never marks a one-to-one fallback Tool as core", () => {
@@ -79,7 +79,7 @@ describe("core capability scope", () => {
     expect(coreFlags.get("apply_patch")).toBe(true);
     expect(coreFlags.get("browser_navigate")).toBe(true);
     expect(coreFlags.get("github_repository")).toBe(false);
-    expect(coreFlags.get("browser_attached_look")).toBe(false);
+    expect(coreFlags.get("chujie_look")).toBe(false);
   });
 
   it("does not include acceptance placeholders that are absent from the registry", () => {

@@ -2,6 +2,7 @@ import { connectorPackages, stagedSkillDirectory } from "./src/mcp/connector-pac
 import { build } from "esbuild";
 import { execFileSync } from "node:child_process";
 import fs from "node:fs";
+import { createRequire } from "node:module";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { writeAppMetaJsons } from "../scripts/app-meta-generator.js";
@@ -110,11 +111,9 @@ function resolveInstalledPackageSource(packageName) {
   return path.join(pnpmStore, packageDirName, "node_modules", packageName);
 }
 
-function copyPackage(packageName) {
+function copyPackage(packageName, source = resolveInstalledPackageSource(packageName)) {
   const serverPackage = readPackageJson(__dirname);
   const version = serverPackage.dependencies?.[packageName];
-  const source = resolveInstalledPackageSource(packageName);
-
   if (!source) {
     const suffix = version ? `@${version}` : "";
     throw new Error(`Cannot find installed pnpm package for ${packageName}${suffix}`);
@@ -131,21 +130,23 @@ function copyPackage(packageName) {
   console.log(`Copied native package ${packageName}`);
 }
 
-function copyPackageTree(packageName, copied = new Set()) {
+function copyPackageTree(packageName, copied = new Set(), parent = __dirname) {
   if (copied.has(packageName)) {
     return;
   }
 
   copied.add(packageName);
-  const source = resolveInstalledPackageSource(packageName);
-  if (!source) {
-    throw new Error(`Cannot find installed package ${packageName}`);
-  }
-
-  copyPackage(packageName);
+  // pnpm's hoisted links can point at a different major than the consumer uses.
+  const from = createRequire(path.join(parent, "package.json"));
+  const manifest = from.resolve.paths(packageName + "/package.json")
+    .map(dir => path.join(dir, packageName, "package.json"))
+    .find(file => fs.existsSync(file));
+  if (!manifest) throw new Error(`Cannot find ${packageName} from ${parent}`);
+  const source = path.dirname(fs.realpathSync(manifest));
+  copyPackage(packageName, source);
   const packageJson = readPackageJson(source);
   for (const dependencyName of Object.keys(packageJson.dependencies ?? {})) {
-    copyPackageTree(dependencyName, copied);
+    copyPackageTree(dependencyName, copied, source);
   }
 }
 

@@ -150,6 +150,7 @@ function NativeBrowserSurface({ context }: { context: WorkbenchSurfaceContext })
   </BrowserMessage>;
   if (!controller) return <BrowserMessage>{t(key + ".starting")}</BrowserMessage>;
   return <BrowserChrome controller={controller} visible={context.active && groupVisible}
+    lease={target.status === "ready" ? target.reservation.lease : undefined}
     onRetryTarget={retryTarget}
     onClearProfile={target.status === "ready" ? async () => {
       if (await clearDesktopBrowserProfile(target.reservation.lease)) {

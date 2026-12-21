@@ -108,3 +108,47 @@ it("retires only marketplace caches and preserves installed MCP data on repeated
     db.close();
   }
 });
+
+it("retires capture history, references and the thread flag without touching other knowledge data", () => {
+  const db = openFixture();
+  try {
+    db.exec(`
+      ALTER TABLE threads ADD COLUMN evolving_knowledge_enabled INTEGER NOT NULL DEFAULT 1 CHECK (evolving_knowledge_enabled IN (0, 1));
+      CREATE TABLE knowledge_captures (id TEXT PRIMARY KEY, raw_content TEXT);
+      INSERT INTO knowledge_captures VALUES ('c', 'private');
+      CREATE TABLE knowledge_attachments (capture_id TEXT REFERENCES knowledge_captures(id), file_path TEXT);
+      INSERT INTO knowledge_attachments VALUES ('c', '/attachments/shared.png');
+      INSERT INTO micro_app_definitions VALUES ('studio','evolving_knowledge');
+      INSERT INTO integration_capability_micro_app_bindings VALUES ('studio-binding','studio');
+      INSERT INTO micro_app_provider_configs VALUES ('evolving_knowledge');
+      INSERT INTO micro_app_capability_bindings VALUES ('evolving_knowledge');
+    `);
+    const result = migrateRetiredDesktopData(db);
+    expect(result.droppedTables.slice(0, 2)).toEqual(["knowledge_attachments", "knowledge_captures"]);
+    expect(db.prepare("SELECT * FROM threads").all()).toEqual([{ id: "keep", title: "Conversation" }]);
+    expect(db.prepare("SELECT * FROM knowledge_bases").all()).toEqual([{ id: "keep" }]);
+    expect(db.prepare("SELECT id FROM micro_app_definitions WHERE id='studio'").get()).toBeUndefined();
+    expect(db.prepare("SELECT id FROM integration_capability_micro_app_bindings").all()).toEqual([{ id: "keep-binding" }]);
+    expect(db.prepare("SELECT app FROM micro_app_provider_configs").all()).toEqual([{ app: "tts" }]);
+    expect(db.prepare("SELECT micro_app_code FROM micro_app_capability_bindings").all()).toEqual([{ micro_app_code: "image_generation" }]);
+    expect(migrateRetiredDesktopData(db).droppedTables).toEqual([]);
+  } finally {
+    db.close();
+  }
+});
+
+it("rolls back the capture cleanup if the legacy flag cannot be dropped", () => {
+  const db = openFixture();
+  try {
+    db.exec(`
+      CREATE TABLE knowledge_captures (id TEXT PRIMARY KEY);
+      INSERT INTO knowledge_captures VALUES ('keep-on-error');
+      ALTER TABLE threads ADD COLUMN evolving_knowledge_enabled INTEGER;
+      CREATE INDEX custom_flag_index ON threads(evolving_knowledge_enabled);
+    `);
+    expect(() => migrateRetiredDesktopData(db)).toThrow(/custom_flag_index/);
+    expect(db.prepare("SELECT id FROM knowledge_captures").get()).toEqual({ id: "keep-on-error" });
+  } finally {
+    db.close();
+  }
+});

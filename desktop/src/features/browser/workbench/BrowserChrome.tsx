@@ -1,11 +1,12 @@
 import { useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
-import { Bot, UserRound, ArrowLeft, ArrowRight, Ellipsis, ExternalLink, Puzzle, RotateCw, Settings, X } from "lucide-react";
+import { Bot, UserRound, ArrowLeft, ArrowRight, Ellipsis, ExternalLink, RotateCw, Settings, X } from "lucide-react";
 import { useTranslation } from "react-i18next";
 import { useInRouterContext, useNavigate } from "react-router-dom";
 import { Button, IconButton } from "@/shared/ui/Button";
 import DropdownMenu from "@/shared/ui/DropdownMenu";
 import { openExternalUrl } from "@/shared/platform/desktopRuntime";
 import type { BrowserOccurrenceController } from "./BrowserWorkbenchNativeCoordinator";
+import { BrowserPlugins } from "./BrowserPlugins";
 import { BrowserNativeViewport } from "./BrowserNativeViewport";
 import { parseBrowserAddress } from "@/features/browser/core/url";
 
@@ -24,6 +25,7 @@ export function BrowserMessage({ children }: { children: React.ReactNode }) {
 type BrowserChromeProps = {
   controller: BrowserOccurrenceController;
   visible: boolean;
+  lease?: string;
   onClearProfile?: () => Promise<void>;
   onRetryTarget?: (url?: string) => boolean;
 };
@@ -38,7 +40,7 @@ function RoutedBrowserChrome(props: BrowserChromeProps) {
   return <BrowserChromeContent {...props} onOpenSettings={() => navigate("/settings/browser")} />;
 }
 
-function BrowserChromeContent({ controller, visible, onClearProfile, onRetryTarget, onOpenSettings }: BrowserChromeProps & {
+function BrowserChromeContent({ controller, visible, lease, onClearProfile, onRetryTarget, onOpenSettings }: BrowserChromeProps & {
   onOpenSettings?: () => void;
 }) {
   const { t } = useTranslation();
@@ -181,6 +183,9 @@ function BrowserChromeContent({ controller, visible, onClearProfile, onRetryTarg
             }}
           />
         </form>
+        {visible && lease && <BrowserPlugins key={lease + current + human} lease={lease}
+          site={current ? new URL(current).origin : ""} triggerClass={MENU_TRIGGER_CLASS}
+          enabled={human && !switching && canOpenExternal && !frame.loading} />}
         <DropdownMenu
           align="end" sideOffset={6}
           trigger={<button type="button" className={MENU_TRIGGER_CLASS}
@@ -192,7 +197,6 @@ function BrowserChromeContent({ controller, visible, onClearProfile, onRetryTarg
             { id: "profile", label: t(key + ".profile"), title: t(key + ".profileHint"), trailingText: t(key + ".profilePersistent"), disabled: true },
             { id: "clear-profile", label: t(key + ".clearProfile"), disabled: !onClearProfile || clearing || frame.error?.code === "destroyed" },
             ...(onOpenSettings ? [{ id: "settings", label: t(key + ".settings"), leadingIcon: <Settings className="h-4 w-4" /> }] : []),
-            { id: "manage-extensions", label: t(key + ".manageExtensions"), leadingIcon: <Puzzle className="h-4 w-4" />, title: t(key + ".extensionsUnavailable"), disabled: true, trailingText: t(key + ".comingLater") },
           ]}
           onSelect={(item) => {
             if (item.id === "external") openExternal();

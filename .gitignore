@@ -9,7 +9,6 @@ dist/
 coverage/
 .artifacts/
 .keys/
-mira-clipper-ext/.keys/
 .test-artifact/
 
 # Python runtime and test artifacts

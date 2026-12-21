@@ -55,7 +55,6 @@ copyRequired(
 for (const name of [
   "runtime.config.cjs",
   "icons",
-  "browser-extension",
   "node-runtime",
   "terminal-runtime",
   "micro-apps",

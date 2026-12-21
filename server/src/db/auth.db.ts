@@ -29,6 +29,7 @@ export type AuthenticatedUser = {
 
 type AccessTokenPayload = {
   sub: string;
+  browserProfileId: string;
   username: string;
   role: "admin" | "user";
 };
@@ -310,19 +311,6 @@ const getJwtSecret = () => {
   return "uichat-rag-test-dev-secret";
 };
 
-export const createAccessToken = (user: AuthenticatedUser, browserProfileId?: string): string => {
-  return jwt.sign(
-    {
-      sub: String(user.id),
-      username: user.username,
-      role: user.role,
-      ...(browserProfileId ? { browserProfileId } : {}),
-    },
-    getJwtSecret(),
-    { expiresIn: CONFIG.JWT_EXPIRES_IN },
-  );
-};
-
 // Only password-authenticated local login issues browser-profile authority.
 export function createLocalLoginAccessToken(user: AuthenticatedUser): string {
   const sqlite = getSqlite();
@@ -330,37 +318,39 @@ export function createLocalLoginAccessToken(user: AuthenticatedUser): string {
     .run(user.id, randomUUID());
   const identity = sqlite.prepare("SELECT profile_id FROM browser_profile_identities WHERE user_id = ?")
     .get(user.id) as { profile_id: string };
-  return createAccessToken(user, identity.profile_id);
+  return jwt.sign(
+    { sub: String(user.id), username: user.username, role: user.role, browserProfileId: identity.profile_id },
+    getJwtSecret(),
+    { expiresIn: CONFIG.JWT_EXPIRES_IN },
+  );
 }
 
-export function verifyLocalBrowserProfileToken(token: string): string | null {
-  let decoded: AccessTokenPayload & { browserProfileId?: string };
+// Old extension JWTs share the signing key but lack a local login binding.
+// Check the active account instance for every local bearer, including shared APIs.
+function verifyLocalSession(token: string): AccessTokenPayload | null {
+  let decoded: AccessTokenPayload;
   try {
-    decoded = jwt.verify(token, getJwtSecret()) as typeof decoded;
+    decoded = jwt.verify(token, getJwtSecret()) as AccessTokenPayload;
   } catch {
     return null;
   }
   const id = Number(decoded.sub);
   if (!Number.isSafeInteger(id) || id <= 0 || typeof decoded.browserProfileId !== "string") return null;
   const row = getSqlite().prepare(`
-    SELECT p.profile_id FROM browser_profile_identities p
+    SELECT 1 FROM browser_profile_identities p
     JOIN users u ON u.id = p.user_id
     WHERE u.id = ? AND u.is_active = 1 AND u.username = ? AND p.profile_id = ?
-  `).get(id, decoded.username, decoded.browserProfileId) as { profile_id: string } | undefined;
-  return row?.profile_id ?? null;
+  `).get(id, decoded.username, decoded.browserProfileId);
+  return row ? decoded : null;
+}
+
+export function verifyLocalBrowserProfileToken(token: string): string | null {
+  return verifyLocalSession(token)?.browserProfileId ?? null;
 }
 
 export const verifyAccessToken = (token: string): AuthenticatedUser | null => {
-  try {
-    const decoded = jwt.verify(token, getJwtSecret()) as AccessTokenPayload;
-    return {
-      id: Number(decoded.sub),
-      username: decoded.username,
-      role: decoded.role,
-    };
-  } catch {
-    return null;
-  }
+  const session = verifyLocalSession(token);
+  return session ? { id: Number(session.sub), username: session.username, role: session.role } : null;
 };
 
 export const getAuthUserFromRequest = (

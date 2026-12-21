@@ -3,5 +3,4 @@ export * from "./auth";
 export * from "./wecom";
 export * from "./system";
 export * from "./tts";
-export * from "./evolvingKnowledge";
 export * from "./skills";
