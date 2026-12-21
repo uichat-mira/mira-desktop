@@ -186,6 +186,10 @@ function pruneNodePtyRuntime() {
       fs.rmSync(path.join(prebuildsRoot, nodePtyPrebuildName, entry), { force: true });
     }
   }
+  if (targetPlatform === "darwin") {
+    // A clean install can ship this helper as 0644. Set the payload mode independently of dev startup.
+    fs.chmodSync(path.join(prebuildsRoot, nodePtyPrebuildName, "spawn-helper"), 0o755);
+  }
   console.log(`Pruned node-pty to the ${nodePtyPrebuildName} runtime files`);
 }
 

@@ -52,6 +52,20 @@ try {
 } finally {
   db.close();
 }
+
+// Loading the native addon alone does not exercise the macOS spawn-helper.
+if (process.platform === 'darwin') {
+  const pty = require('./node_modules/node-pty').spawn('/bin/sh', ['-c', 'exit 17']);
+  const timer = setTimeout(() => {
+    pty.kill();
+    throw new Error('Staged node-pty did not exit');
+  }, 10000);
+  pty.onExit(({ exitCode, signal }) => {
+    clearTimeout(timer);
+    if (exitCode !== 17 || signal) throw new Error('Unexpected staged PTY exit: ' + exitCode);
+    console.log('Staged macOS PTY spawn passed');
+  });
+}
 `;
 
 const stagedServerSource = fs.readFileSync(stagedServerEntry, "utf8");
