@@ -42,7 +42,7 @@ Mira 的“微应用”目前有两层含义：
 | 能力 | 当前身份 | 当前状态 | 主要参考 |
 | --- | --- | --- | --- |
 | Playwright | 系统浏览器 + 原子 Tool | 独立浏览器能力；智控 Studio 和安装器已退役 | [[microapp/computer-use-frontend-manual-smoke-guide]] |
-| 智识进化库 | 已退役 | 原始数据保留，无查看入口 | [[MICROAPP_CURRENT_TRUTH]] |
+| 智识进化库 | 已退役 | 升级时删除专属历史数据 | [[MICROAPP_CURRENT_TRUTH]] |
 | 文枢 | Studio + Domain Runtime + Skill-private Runtime | Office Runtime 与 Skill-owned execution 已成立 | [[microapp/office-runtime-task-contract]] / [[microapp/wenshu-skill-runtime]] |
 | GitHub | Connection UI + Governed Tool Pack | Device Flow、installation 与四领域工具已成立 | [[microapp/github-capability-design]] |
 | Notion | Connection / AccessPoint partial implementation | 连接和部分资源能力存在；完整 Agent / sync 未完成 | [[microapp/notion-microapp-functional-design]] |
