@@ -56,6 +56,14 @@ describe("AGT-091.2-A installed package contract", () => {
     }
   });
 
+  it("scopes plugin authoring to a live browser with observation and actions", async () => {
+    for (const tools of [[], ["chujie_look"], ["chujie_act"]]) {
+      expect((await discoverNativeSkills("", tools)).scope.has("chujie-plugin")).toBe(false);
+    }
+    const { scope } = await discoverNativeSkills("", ["read", "chujie_look", "chujie_act"]);
+    expect((await readScopedSkill(scope, "skill://chujie-plugin/SKILL.md")).content).toContain("pluginAction");
+  });
+
   it("loads all four Office packages only from an eligible domain scope", async () => {
     const unavailable = await discoverNativeSkills("");
     expect(unavailable.scope.has("docx")).toBe(false);

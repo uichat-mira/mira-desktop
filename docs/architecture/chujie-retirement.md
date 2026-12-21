@@ -120,3 +120,22 @@ userData/chujie-plugins 下每个已验证账号一份 JSON，包含当前版本
 - 更新确认页列出新增和移除的站点、权限及前后两个版本的脚本。取消不写盘。提交时 Main 重新校验包摘要。插件详情提供启停、打开面板、撤销授权、重新授权、回退和移除。撤销站点授权同时清除该站点的私有状态。
 - React 仅调用 shared/platform/desktopBrowser 的专用适配器。Main 限定主窗口顶层 frame、有效 lease 和已提交站点，变更时检查控制权和导航版本，异步试跑后再次核对。管理修改会影响同账号多个标签，存在 AI 接管标签时应先接回控制权。
 - 在独立测试环境运行 node scripts/smoke-electron-chat.mjs --browser-plugins。使用两个合成版本验证拒绝、失败重试、扩权、回退、重启、授权、启停、卸载、焦点和遮挡。附加 --public-outline 可在公开 React Issues 页从工具栏添加、打开、停用页面目录。截图保存在日志标明的 .test-artifact/plugin-ui-* 目录。真实网页使用通用标题选择器，可能包含导航标题。正式对话创作属于 CJ-05。
+
+## CJ-05 对话创作
+
+沿用当前任务的 Pi Durable、模型绑定、触界工具和审批策略。只有观察和操作工具都可用时才把 chujie-plugin 加入原生技能目录。模型可按需读取技能。工具调用、网页文本、脚本输出均不能代替用户确认。
+
+- chujie_act 的 plugin 动作用 pluginAction 区分 test、request、status、withdraw。Main 从当前标签取得 origin，固定授予候选包 read 与 panel。试跑只返回匹配数、输出数和版本变更摘要。状态查询不返回包源码、筛选词或账号数据。
+- 每个文档只暂存一个待核对包。换页、撤回或拒绝会清掉草稿。用户接回控制权后在拼图弹窗里核对来源、站点、权限及脚本，确认时重新核对包摘要和已装版本。安装、更新和回退复用 CJ-04。
+- 复测先跑 pnpm smoke:browser-plugins。付费实测使用独立临时服务，显式提供 RESEARCH_BASE_URL、RESEARCH_MODELS 和 RESEARCH_API_KEY 后运行 node scripts/smoke-electron-chat.mjs --plugin-author。仅使用首个模型和公开页面。脚本在真实界面模拟用户接管和确认，不把确认权限给模型。
+
+### 2026-12-21 隔离实测记录
+
+macOS Electron，公开 https://github.com/react/react/issues ，使用 Mira 已配置的 deepseek-v4.1-flash-1214。普通聊天进入原生 Durable，测试程序只操作界面和核对结果，不注入脚本或模拟模型响应。
+
+| 轮次 | 脱敏对话摘要与实际结果 | 完成的工具轨迹 | reportedUsageTokens |
+| --- | --- | --- | ---: |
+| 1 | 用户要求列出议题并按关键词过滤，提示议题链接路径。模型提交 v1，确认前无面板，确认后 25 条逐条匹配页面链接标题。 | read → tool_search → chujie_look → chujie_act × 5 | 128013 |
+| 2 | 用户要求检查运行并给每个标题加「› 」前缀。模型提交 v2，确认前 v1 输出不变，确认后 25 行逐行带前缀，筛选剩 5 行。弹窗回退 v1 后与初次安装输出完全一致。 | read → tool_search → chujie_look → chujie_act × 4 | 73570 |
+
+表中为两次完成时从轨迹接口读取的报告值，不作为账单。早一次未提示链接路径时模型也交付了 25 行的 v1（183325 tokens），随后修订发生一次 uncertain，重新观察失败，运行 blocked。该次失败轮未取到用量，未查明回执异常原因。成功复测只要求观察标签标题和在插件内处理议题文字。报告不保存账户、页面正文、模型凭据和完整运行日志。

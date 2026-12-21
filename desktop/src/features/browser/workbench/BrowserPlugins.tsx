@@ -29,6 +29,7 @@ export function BrowserPlugins({ lease, site, enabled, triggerClass }: Props) {
   const body = useRef<HTMLDivElement>(null);
   const sequence = useRef(0);
   const active = list?.plugins.filter(p => p.applicable && !p.error).length ?? 0;
+  const proposal = list?.proposal;
   const action = review?.command.action;
   const candidate = review?.preview?.pkg;
   const item = review?.item;
@@ -78,17 +79,20 @@ export function BrowserPlugins({ lease, site, enabled, triggerClass }: Props) {
     else if (draft !== null) setDraft(null);
     else { setOpen(false); trigger.current?.focus(); }
   }
+  function reviewPackage(preview: PluginReview) {
+    const { pkg, digest, source } = preview;
+    const installed = list?.plugins.find(p => p.id === pkg.id);
+    setReview({ preview, item: installed, command: {
+      action: installed ? "update" : "install", id: pkg.id, pkg, source, approvedDigest: digest,
+    } });
+  }
   async function inspect() {
     setError(""); setBusy(true);
     try {
       if (draft && draft.length > 100000) throw new Error("INVALID_PACKAGE");
       const preview = await requestBrowserPlugins(lease, site, draft === null
         ? { kind: "preview", builtin: true } : { kind: "preview", pkg: JSON.parse(draft) });
-      const { pkg, digest, source } = preview;
-      const installed = list?.plugins.find(p => p.id === pkg.id);
-      setReview({ preview, item: installed, command: {
-        action: installed ? "update" : "install", id: pkg.id, pkg, source, approvedDigest: digest,
-      } });
+      reviewPackage(preview);
     } catch (err) { setError(err instanceof SyntaxError ? "INVALID_PACKAGE" : reason(err)); }
     finally { setBusy(false); }
   }
@@ -141,7 +145,7 @@ export function BrowserPlugins({ lease, site, enabled, triggerClass }: Props) {
       aria-label={label("title")} title={label(enabled ? "title" : "CONTROL_REQUIRED")}
       aria-haspopup="dialog" aria-expanded={open} disabled={!enabled} onClick={() => setOpen(true)}>
       <Puzzle size={16} />
-      {active > 0 && <span className="absolute -right-1 -top-1 rounded-full bg-primary px-1 text-[10px] leading-4 text-white">{active}</span>}
+      {proposal ? <span aria-label={label("pending")} className="absolute -right-1 -top-1 rounded-full bg-primary px-1 text-[10px] leading-4 text-white">!</span> : active > 0 && <span className="absolute -right-1 -top-1 rounded-full bg-primary px-1 text-[10px] leading-4 text-white">{active}</span>}
     </button>
     <Modal open={open && enabled} width={490} title={title} onClose={dismiss}
       closable={!busy} enableEscapeClose={false} maskClosable={!review && draft === null}
@@ -193,6 +197,16 @@ export function BrowserPlugins({ lease, site, enabled, triggerClass }: Props) {
             <Globe2 size={15} className="shrink-0" /><span className="truncate" title={site}>{site}</span>
             <span className="ml-auto shrink-0">{label("available")} {active}</span>
           </div>
+          {proposal && <div className="space-y-2 rounded-xl bg-surface-secondary p-3">
+            <div className="break-all font-medium">{proposal.pkg.name} · v{proposal.pkg.version}</div>
+            <div className="text-xs text-text-secondary">{label("pending")} · {t(prefix + "counts", { matched: proposal.matched, output: proposal.output })}</div>
+            <div className="flex justify-end gap-2">
+              <Button size="xs" variant="ghost" disabled={busy} onClick={() => void change({
+                action: "dismiss", id: proposal.pkg.id, digest: proposal.digest,
+              })}>{label("dismiss")}</Button>
+              <Button size="xs" disabled={busy} onClick={() => reviewPackage(proposal)}>{label("review")}</Button>
+            </div>
+          </div>}
           {list.plugins.length > 0 && <div>{list.plugins.map(details)}</div>}
           {!old && <div className="flex items-center gap-3 rounded-xl bg-surface-secondary p-3">
             <BookOpen size={20} className="shrink-0 text-primary" />

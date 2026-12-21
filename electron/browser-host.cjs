@@ -11,6 +11,15 @@ const number = n => typeof n === "number" && Number.isFinite(n);
 const point = (x,y) => [x,y].every(n=>number(n)&&n>=0);
 function validBrowserAction(a) {
   if (!a || typeof a !== "object" || Array.isArray(a)) return false;
+  if (a.kind === "plugin") {
+    const fields = ["kind","pluginAction","id"];
+    if (typeof a.id !== "string" || !/^[a-z][a-z0-9-]{0,47}$/.test(a.id)) return false;
+    if (a.pluginAction === "status" || a.pluginAction === "withdraw") return exact(a, fields);
+    return (a.pluginAction === "test" || a.pluginAction === "request") &&
+      exact(a, [...fields,"name","selector","script","version"]) && Number.isSafeInteger(a.version) &&
+      typeof a.name === "string" && a.name.length <= 64 && typeof a.selector === "string" &&
+      a.selector.length <= 160 && typeof a.script === "string" && a.script.length <= 32768;
+  }
   if (a.kind === "navigate") return exact(a,["kind","url"]) && typeof a.url === "string" && a.url.length > 0 && a.url.length <= 16384;
   if (a.kind === "click" && exact(a,["kind","ref"])) return typeof a.ref === "string" && REF.test(a.ref);
   if (a.kind === "fill") return exact(a,["kind","ref","value"]) && typeof a.ref === "string" && REF.test(a.ref) && typeof a.value === "string" && a.value.length <= 4000;
@@ -849,6 +858,24 @@ function createDesktopBrowserHost({
     if (record.control !== "ai") return {outcome:"rejected",reason:"human_control",control:record.control};
     if (signal?.aborted || record.interacting || record.crashed || record.closeDebugger) {
       return {outcome:"rejected",reason:"target_busy_or_unavailable"};
+    }
+    if (action.kind === "plugin") {
+      if (!plugins || !record.documentReady) return { outcome: "rejected", reason: "plugin_page_unavailable" };
+      const revision = record.navigationRevision;
+      const site = new URL(beginObservation(lease).url).origin;
+      try {
+        const result = await plugins.author(lease, site, action, () => {
+          if (signal?.aborted || record.released || record.control !== "ai" ||
+              revision !== record.navigationRevision) throw new Error("PAGE_CHANGED");
+        });
+        return { outcome: "dispatched", ...result };
+      } catch (err) {
+        // A renderer or script exception may contain private page data.
+        const reason = ["INVALID_SITE","INVALID_PACKAGE","INVALID_SOURCE","INVALID_VERSION","STALE_OPERATION",
+          "PAGE_CHANGED","ID_UNAVAILABLE","NO_PROPOSAL","PENDING_REVIEW","PLUGIN_EXECUTION_FAILED"].includes(err.message)
+          ? err.message : "PLUGIN_TEST_FAILED";
+        return { outcome: "rejected", reason };
+      }
     }
     if (action.kind !== "navigate") return interactElement(lease,record,action,signal);
     // An explicit new navigation supersedes an old load in Chromium. Do not

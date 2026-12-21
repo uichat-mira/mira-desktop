@@ -48,7 +48,7 @@ async function run() {
   }
   async function navigate(target, url) {
     const loaded = once(target.wc, "did-finish-load");
-    host.navigate(target.lease, url);
+    assert.notEqual(host.navigate(target.lease, url), false);
     await loaded;
   }
   async function absent(target) {
@@ -62,6 +62,28 @@ async function run() {
   try {
     await navigate(tab, a);
     if (phase === "install") {
+      if (wc.isLoadingMainFrame()) await once(wc, "did-stop-loading");
+      const draft = { kind: "plugin", id: "assistant-sample", name: "Assistant", version: 1,
+        selector: "h2", script: "return {lines:rows};" };
+      const act = (pluginAction, extra) => host.interact(lease, { ...draft, pluginAction, ...extra });
+      await host.setControl(lease, "ai");
+      await assert.rejects(act("request", { sites: [b] }), /Invalid browser action/);
+      assert.equal((await act("request", { script: "throw Error('private')" })).outcome, "rejected");
+      const probe = await act("test");
+      assert.equal(probe.outcome, "dispatched", probe.reason);
+      assert.equal(probe.matched, 1);
+      assert.equal(probe.output, 1);
+      assert.equal((await act("request")).needsHumanReview, true);
+      const withdraw = { kind: "plugin", id: draft.id, pluginAction: "withdraw" };
+      assert.equal((await host.interact(lease, withdraw)).withdrawn, true);
+      assert.equal((await host.interact(lease, withdraw)).reason, "NO_PROPOSAL");
+      await act("request");
+      await host.setControl(lease, "human");
+      const { proposal } = await list(lease);
+      await change("dismiss", { id: draft.id, digest: proposal.digest });
+      await assert.rejects(change("install", { id: draft.id, pkg: proposal.pkg,
+        approvedDigest: proposal.digest, source: "assistant" }), /STALE_OPERATION/);
+      await absent(wc);
       await assert.rejects(change("install", { pkg: v1 }), /APPROVAL_REQUIRED/);
       await assert.rejects(change("install", { pkg: { ...v1, sites: [a,b] }, approvedDigest: (await preview(v1)).digest }), /APPROVAL_REQUIRED/);
       await assert.rejects(preview({ ...v1, permissions: ["read","panel","network"] }), /INVALID_PERMISSION/);
@@ -83,9 +105,33 @@ async function run() {
       assert.equal(await inspect(wc, "typeof globalThis.miraPanels"), "undefined");
       await navigate(tab, a);
       await expectText("1:Alpha");
+      await host.setControl(lease, "ai");
+      assert.equal((await act("request")).needsHumanReview, true);
+      await host.setControl(lease, "human");
+      await navigate(tab, a + "/review");
+      assert.equal((await list(lease)).proposal, undefined);
+      if (wc.isLoadingMainFrame()) await once(wc, "did-stop-loading");
+      await host.setControl(lease, "ai");
+      assert.equal((await act("request")).needsHumanReview, true);
+      await host.setControl(lease, "human");
+      const fresh = (await list(lease)).proposal;
+      await change("install", { id: draft.id, pkg: fresh.pkg, source: fresh.source, approvedDigest: fresh.digest });
       console.log("PASS install, approval, dynamic content, filter, navigation, reload, site isolation");
     } else {
       await expectText("1:Alpha");
+      const sample = "assistant-sample";
+      await host.setControl(lease, "ai");
+      const status = { kind: "plugin", pluginAction: "status", id: sample };
+      const restored = await host.interact(lease, status);
+      assert.equal(restored.version, 1);
+      assert.equal(restored.installed, true);
+      const failed = await host.interact(lease, { ...status, pluginAction: "request", name: "Assistant",
+        version: 2, selector: "h2", script: "throw Error('not public')" });
+      assert.equal(failed.reason, "PLUGIN_EXECUTION_FAILED");
+      assert.equal((await host.interact(lease, status)).version, 1);
+      await host.setControl(lease, "human");
+      assert.equal((await list(lease)).proposal, undefined);
+      await change("uninstall", { id: sample });
       const second = open(owner);
       await navigate(second, a);
       await expectText("1:Alpha", second.wc);

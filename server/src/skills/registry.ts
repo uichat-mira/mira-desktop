@@ -5,6 +5,7 @@ export type BuiltInSkillPackageId =
   | "pdf"
   | "xlsx"
   | "pptx"
+  | "chujie-plugin"
   | "github-collaboration"
   | "wechat-article-layout";
 
@@ -78,6 +79,19 @@ const deferredStatefulRuntime = () => ({
  * contract for workflows that truly need lifecycle/state/reducers.
  */
 const BUILT_IN_SKILL_PACKAGES: BuiltInSkillPackageDefinition[] = [
+  {
+    id: "chujie-plugin",
+    version: "1.0.0",
+    name: "触界插件开发",
+    source: MIRA_LAB_SKILL_SOURCE,
+    category: "开发协作",
+    description: "在当前触界网页制作、试跑和修订站点插件，提交用户核对。",
+    bundled: true,
+    runtimeCapabilities: ["chujie_look", "chujie_act"],
+    packageFiles: ["SKILL.md"],
+    contextIntegration: progressiveContextIntegration(),
+    statefulRuntime: deferredStatefulRuntime(),
+  },
   {
     id: "github-collaboration",
     version: "0.1.0",

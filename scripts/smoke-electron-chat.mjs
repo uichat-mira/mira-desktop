@@ -1,3 +1,4 @@
+import { randomBytes } from "node:crypto";
 import { spawn, execFileSync } from "node:child_process";
 import fs from "node:fs";
 import net from "node:net";
@@ -18,11 +19,12 @@ const durableRestart=process.argv.includes("--durable-restart");
 const durableReal=process.argv.includes("--durable-real");
 const durableFixture=durableRestart||durableReal||process.argv.includes("--durable-fixture")||process.argv.includes("--workspace-files")||process.argv.includes("--agent-strength");
 const plugins = process.argv.includes("--browser-plugins");
+const authorPlugins = process.argv.includes("--plugin-author");
 const browserPolicy = process.argv.includes("--browser-policy");
 const browserSettings = process.argv.includes("--browser-settings");
 const handoff = process.argv.includes("--chujie-handoff");
 const continuity = process.argv.includes("--chujie-continuity");
-const observe = durableFixture || process.argv.includes("--chujie-observe") || continuity || handoff || browserSettings || browserPolicy;
+const observe = authorPlugins || durableFixture || process.argv.includes("--chujie-observe") || continuity || handoff || browserSettings || browserPolicy;
 
 if (!["darwin", "win32"].includes(process.platform)) {
   throw new Error("Electron Chat smoke requires macOS or Windows");
@@ -107,10 +109,14 @@ const smokeEnv = {
   ...(durableReal?{MIRA_USER_SKILLS_ROOT:path.join(smokeRoot,"user-skills")}:{}),
   JWT_SECRET: "macos-electron-chat-smoke-jwt",
   SETTINGS_SECRET: "macos-electron-chat-smoke-settings",
-  ...(durableFixture ? { MIRA_AGENT_RUNTIME:"durable" } : {}),
+  ...(authorPlugins ? { LANGUAGE_MODEL_SETTINGS_SECRET: randomBytes(32).toString("hex"), MIRA_USER_SKILLS_ROOT: path.join(smokeRoot, "user-skills") } : {}),
+  ...(durableFixture || authorPlugins ? { MIRA_AGENT_RUNTIME:"durable" } : {}),
   ...(observe ? { UI_CHAT_DEV_OWN_BACKEND:"1", UI_CHAT_DEV_NODE_BINARY:process.execPath, DATABASE_URL:"file:"+path.join(databaseDir,"uichat-rag-test.db") } : {}),
 };
 
+if (authorPlugins) {
+  for (const key of ["RESEARCH_BASE_URL","RESEARCH_MODELS","RESEARCH_API_KEY"]) delete smokeEnv[key];
+}
 const serviceProcesses = [];
 const serviceLogs = new Map();
 let electronApp = null;
@@ -264,6 +270,7 @@ try {
   console.log(JSON.stringify({phase:"electron-launched"}));
   electronApp.process().stderr?.on("data", (chunk) => appendLog("electron", chunk));
   const page = await waitForRendererWindow();
+  if (authorPlugins) page.setDefaultTimeout(20000);
   const rendererErrors = [];
   page.on("pageerror", (error) => rendererErrors.push(error.message));
 
@@ -286,7 +293,10 @@ try {
     throw new Error(`Unexpected desktop runtime: ${JSON.stringify(runtime)}`);
   }
 
-  if (plugins) {
+  if (authorPlugins) {
+    const { smokePluginAuthor } = await import("./smoke-plugin-author.mjs");
+    await smokePluginAuthor({ page, electronApp, backendOrigin });
+  } else if (plugins) {
     const { smokePlugins } = await import("./smoke-browser-plugin-ui.mjs");
     await smokePlugins({ page, electronApp, testArtifactRoot, restart: async () => {
       await electronApp.close();

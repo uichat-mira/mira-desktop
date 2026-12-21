@@ -93,7 +93,8 @@ function attachPluginPage({ contents, account, allowedUrl, execute }) {
     const origin = site();
     const sample = await read(item.pkg, origin);
     if (!sample || site() !== origin) throw new Error("PAGE_CHANGED");
-    await execute(item.pkg, { rows: sample.rows, query: "", state: item.data[origin] ?? "" });
+    const result = await execute(item.pkg, { rows: sample.rows, query: "", state: item.data[origin] ?? "" });
+    return { matched: sample.rows.length, output: result.lines.length };
   }
   async function tick(run) {
     const { item, origin } = run;
@@ -117,7 +118,10 @@ function attachPluginPage({ contents, account, allowedUrl, execute }) {
       }
       const painted = await invoke({ op: "paint", site: origin, id: pkg.id, title: pkg.name,
         lines: output.lines, position: [...runs.keys()].indexOf(pkg.id) });
-      if (painted && valid()) run.last = signature;
+      if (painted && valid()) {
+        run.last = signature;
+        run.counts = { matched: sample.rows.length, output: output.lines.length };
+      }
     } catch (error) {
       if (valid()) {
         run.error = error.message === "PLUGIN_STORAGE_FAILED" ? error.message : "PLUGIN_EXECUTION_FAILED";
@@ -125,7 +129,10 @@ function attachPluginPage({ contents, account, allowedUrl, execute }) {
       }
     } finally { run.busy = false; }
   }
+  // A proposal belongs to this document, never to the whole account.
+  let proposal;
   function stop() {
+    proposal = undefined;
     clearInterval(timer);
     timer = undefined;
     runs.clear();
@@ -156,9 +163,12 @@ function attachPluginPage({ contents, account, allowedUrl, execute }) {
     if (!run?.last || run.error || !eligible(run.item) ||
         !await invoke({ op: "open", site: run.origin, id })) throw new Error("PAGE_CHANGED");
   }
-  return { account, refresh, probe, open, close() { closed = true; stop(); }, status(item) {
+  return { account, refresh, probe, open,
+    get proposal() { return proposal; },
+    set proposal(value) { proposal = value; },
+    close() { closed = true; stop(); }, status(item) {
     const run = runs.get(item.pkg.id);
-    return { applicable: eligible(item), running: !!run?.last && !run.error, error: run?.error };
+    return { applicable: eligible(item), running: !!run?.last && !run.error, error: run?.error, ...run?.counts };
   }};
 }
 module.exports = { attachPluginPage };

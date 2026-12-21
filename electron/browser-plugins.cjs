@@ -73,7 +73,7 @@ function preview(input, source = "user") {
   const pkg = validate(structuredClone(input));
   if (source === "builtin") {
     check(require("node:util").isDeepStrictEqual(pkg, outline(pkg.sites)), "INVALID_SOURCE");
-  } else check(source === "user" && !pkg.id.startsWith("mira-"), "INVALID_SOURCE");
+  } else check((source === "user" || source === "assistant") && !pkg.id.startsWith("mira-"), "INVALID_SOURCE");
   const digest = createHash("sha256").update(JSON.stringify([source, pkg])).digest("hex");
   return { pkg, source, digest };
 }
@@ -147,11 +147,48 @@ function createPluginHost({ root, resolveLease, allowedUrl }) {
   function list(lease) {
     const page = current(lease);
     const { entries, problem } = page.account;
-    return { problem, plugins: [...entries.values()].map(item => ({
+    return { problem, proposal: structuredClone(page.proposal), plugins: [...entries.values()].map(item => ({
       ...structuredClone(item.pkg), source: item.source, grants: [...item.grants],
       enabled: item.enabled, previousVersion: item.previous?.pkg.version,
       ...page.status(item),
     })) };
+  }
+
+  // The agent can test a pure transform or offer it for review. It never receives
+  // existing code, storage, sampled page text or an installation capability.
+  async function author(lease, site, action, assertCurrent) {
+    const page = current(lease);
+    const { id, pluginAction } = action;
+    const existing = page.account.entries.get(id);
+    const prior = page.proposal;
+    const authorized = existing?.source === "assistant" && existing.grants.includes(site);
+    if (pluginAction === "status") {
+      return { pending: prior?.pkg.id === id, ...(authorized ? {
+        installed: true, version: existing.pkg.version, enabled: existing.enabled,
+        ...page.status(existing),
+      } : { installed: false }) };
+    }
+    if (pluginAction === "withdraw") {
+      check(prior?.pkg.id === id, "NO_PROPOSAL");
+      page.proposal = undefined;
+      return { withdrawn: true };
+    }
+    check(!existing || authorized, "ID_UNAVAILABLE");
+    const { name, selector, script, version } = action;
+    check(!existing || version > existing.pkg.version, "INVALID_VERSION");
+    const candidate = preview({ id, name, selector, script, version, sites: [site], permissions: ["read","panel"] }, "assistant");
+    const counts = await page.probe({ pkg: candidate.pkg, enabled: true, grants: [site], data: {} });
+    assertCurrent();
+    check(counts, "PAGE_CHANGED");
+    check(current(lease) === page && prior === page.proposal &&
+      existing === page.account.entries.get(id), "STALE_OPERATION");
+    const diff = { from: existing?.pkg.version ?? null, version,
+      selectorChanged: existing?.pkg.selector !== selector, scriptChanged: existing?.pkg.script !== script };
+    if (pluginAction === "request") {
+      check(!prior || prior.pkg.id === id, "PENDING_REVIEW");
+      page.proposal = { ...candidate, ...counts, from: diff.from };
+    }
+    return { ...counts, ...diff, needsHumanReview: pluginAction === "request" };
   }
 
   async function change(lease, command, assertCurrent = () => {}) {
@@ -161,6 +198,12 @@ function createPluginHost({ root, resolveLease, allowedUrl }) {
     const old = account.entries.get(id);
     const peers = () => [...pages.values()].filter(p => p.account === account);
     check(!account.problem, account.problem);
+    const proposal = page.proposal;
+    if (action === "dismiss") {
+      check(proposal && proposal.digest === command.digest, "STALE_OPERATION");
+      page.proposal = undefined;
+      return list(lease);
+    }
     if (action !== "install") check(old, "NOT_INSTALLED");
     if (action === "open") {
       await page.open(id);
@@ -175,6 +218,9 @@ function createPluginHost({ root, resolveLease, allowedUrl }) {
       check(pkg.id === id && (action !== "install" || !old), "ID_CONFLICT");
       check(!old || (source === old.source && (back || pkg.version > old.pkg.version)), "INVALID_VERSION");
       if (!back) check(command.approvedDigest === digest, "APPROVAL_REQUIRED");
+      if (!back && source === "assistant") {
+        check(proposal?.digest === digest && proposal.from === (old?.pkg.version ?? null), "STALE_OPERATION");
+      }
       // A rollback never restores revoked sites or private storage privileges.
       if (back) check(pkg.permissions.every(p => old.pkg.permissions.includes(p)), "APPROVAL_REQUIRED");
       const grants = back ? old.grants.filter(site => pkg.sites.includes(site)) : [...pkg.sites];
@@ -212,10 +258,14 @@ function createPluginHost({ root, resolveLease, allowedUrl }) {
     } else check(action === "uninstall", "INVALID_ACTION");
 
     assertCurrent();
+    if (command.source === "assistant") check(proposal === page.proposal, "STALE_OPERATION");
     account.save(id, next);
+    for (const peer of peers()) {
+      if (peer.proposal?.pkg.id === id) peer.proposal = undefined;
+    }
     await Promise.all(peers().map(p => p.refresh(id)));
     return list(lease);
   }
-  return { attach, list, change, preview, outline };
+  return { attach, list, change, preview, outline, author };
 }
 module.exports = { createPluginHost, preview, execute };

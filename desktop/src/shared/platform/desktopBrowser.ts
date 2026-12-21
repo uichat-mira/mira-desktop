@@ -47,13 +47,18 @@ export type BrowserPlugin = {
   id: string; name: string; version: number; selector: string; script: string;
   permissions: ("read" | "panel" | "storage")[]; sites: string[];
 };
-export type PluginReview = { pkg: BrowserPlugin; source: "builtin" | "user"; digest: string };
+export type PluginReview = { pkg: BrowserPlugin; source: "builtin" | "user" | "assistant"; digest: string };
 export type InstalledPlugin = BrowserPlugin & {
   source: PluginReview["source"]; grants: string[]; enabled: boolean; previousVersion?: number;
   applicable: boolean; running: boolean; error?: string;
 };
-export type PluginList = { problem?: string; plugins: InstalledPlugin[] };
+export type PluginList = {
+  problem?: string;
+  plugins: InstalledPlugin[];
+  proposal?: PluginReview & { matched: number; output: number; from: number | null };
+};
 export type PluginCommand =
+  | { action: "dismiss"; id: string; digest: string }
   | { action: "install" | "update"; id: string; pkg: BrowserPlugin; source: PluginReview["source"]; approvedDigest: string }
   | { action: "grant" | "revoke"; id: string; site: string }
   | { action: "open" | "enable" | "disable" | "rollback" | "uninstall"; id: string };
