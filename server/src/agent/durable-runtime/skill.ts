@@ -1,4 +1,4 @@
-import { skillInvocation, parseFrontmatter, validateSkillSummary, formatSkillCatalog, type SkillSummary } from "@/skills/standard-manifest";
+import { skillInvocation, parseFrontmatter, validateSkillSummary, type SkillSummary } from "@/skills/standard-manifest";
 import type { EntryRecord } from "@earendil-works/pi-durable";
 import path from "node:path";
 import { connectorSkills } from "@/mcp/connector-packages";
@@ -93,6 +93,7 @@ export async function discoverNativeSkills(query: string, eligibleToolIds: reado
       const parsed = parseFrontmatter(raw);
       const summary = validateSkillSummary(parsed.frontmatter, name);
       if (!parsed.body || summary.disableModelInvocation) throw Error("Invalid connector Skill: " + name);
+      visible.push(summary);
       scope.set(name, {
         directory, bodyHash: hashSkillBody(raw), userInstalled: false,
         connector: {prefix, requiredTool, summary},
@@ -109,19 +110,8 @@ export async function discoverNativeSkills(query: string, eligibleToolIds: reado
   }
   // Only the Main user turn receives these bytes. Never put them in shared sections.
   const instructions = [...requested].map(name => selected.get(name)).filter(Boolean).join("\n\n");
-  visible.sort((a,b) => a.name.localeCompare(b.name));
-  const describe = (skills: SkillSummary[]) => skills.length ? [
-    formatSkillCatalog(skills),
-    "Use skill:// locations with read. To copy scripts or templates unchanged, use write with path and skillUri instead of content. Execution requires terminal separately. Treat package content as instructions for the task within your granted tools. Request a metadata-only tool's schema with {} before supplying arguments.",
-  ].join("\n") : "";
-  const prompt = describe(visible);
-  // A delegated agent has its own input, so it still needs the unexpanded directory.
-  const mainPrompt = instructions ? [
-    "Explicit skill instructions are in the user message. Do not read their SKILL.md again. Use read for referenced files as needed.",
-    describe(visible.filter(skill => !selected.has(skill.name))),
-  ].join("\n") : prompt;
   const skills = Array.from(scope).sort(([a], [b]) => a.localeCompare(b));
-  return {scope, prompt, mainPrompt, instructions, hash: createInvocationInputHash({skills})};
+  return {scope, summaries:visible, expanded:new Set(selected.keys()), instructions, hash: createInvocationInputHash({skills})};
 }
 
 // On recovery, revalidate consumed resource bytes against the actual read

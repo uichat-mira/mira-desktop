@@ -1,6 +1,6 @@
 import type { AgentEffort, ModelEffort } from "@ui-chat-mira/core/agent-effort";
 import type { Models } from "pi-ai-durable";
-import { DEFAULT_COMPACTION_POLICY, createRegistry, section, type ModelRef } from "@earendil-works/pi-durable";
+import { DEFAULT_COMPACTION_POLICY, createRegistry, type ModelRef } from "@earendil-works/pi-durable";
 import { discoverNativeSkills, verifySkillReads } from "./skill";
 import { hasRetiredSkillDirective } from "./retired-skill-directive";
 import { frozenNativeExecution } from "../execution-settings";
@@ -165,8 +165,6 @@ export async function openPreparedDurableMain(
       const catalog = options.skills ? await discoverNativeSkills(latest?.role === "user" ? messageText(latest) : "", state.toolExposure.eligibleTools ?? []) : undefined;
       const canRead = state.toolExposure.eligibleTools?.includes("read");
       if (catalog?.instructions && !canRead) throw Error("Explicit Skill requires read access.");
-      const sections = catalog?.mainPrompt && canRead
-        ? [section("skills", () => catalog.mainPrompt)] : undefined;
       let originalOffered:string[]|undefined;
       let fingerprints:Record<string,string>|undefined;
       if(options.approval==="resume"){
@@ -189,10 +187,10 @@ export async function openPreparedDurableMain(
         parent:state,registry,model:binding.childModel,thinkingLevel:childEffort,maxTurns:options.maxTurns,durableApproval:Boolean(options.approval),catalog,
         parentAllows:id=>activeGovernance?.allowed(id)===true,
         parentVision:binding.sourceModel.input.includes("image"),
-        childVision:binding.models.getModel(binding.childModel.provider,binding.childModel.modelId)?.input.includes("image")===true,
+        childModel:binding.models.getModel(binding.childModel.provider,binding.childModel.modelId),
       }):undefined;
       const governance=createDurableGovernance(state,Boolean(options.approval),originalOffered,registry,
-        {delegation:delegation?.tool,skillScope:catalog?.scope,sections,fingerprints,vision:binding.sourceModel.input.includes("image")});
+        {delegation:delegation?.tool,catalog,contextWindow,fingerprints,vision:binding.sourceModel.input.includes("image")});
       activeGovernance=governance;
       if(options.approval==="resume"){
         if(delegation)await delegation.restore(session.harness,conversation.id,ctx);

@@ -90,29 +90,6 @@ export function projectSkillMetadata(frontmatter: SkillFrontmatter): Record<stri
   }));
 }
 
-const escapeXml = (value: string) => value.replace(/&/g, "&amp;").replace(/</g, "&lt;")
-  .replace(/>/g, "&gt;").replace(/"/g, "&quot;").replace(/'/g, "&apos;");
-
-export function formatSkillCatalog(skills: readonly SkillSummary[]): string {
-  const visible = skills.filter(skill => !skill.disableModelInvocation);
-  if (!visible.length) return "";
-  return [
-    "The following skills provide specialized instructions for specific tasks.",
-    "Use the read tool to load the selected Skill when its description matches the task.",
-    "Resolve package resources relative to the Skill's skill:// location.",
-    "",
-    "<available_skills>",
-    ...visible.flatMap(skill => [
-      "  <skill>",
-      "    <name>" + escapeXml(skill.name) + "</name>",
-      "    <description>" + escapeXml(skill.description) + "</description>",
-      "    <location>skill://" + escapeXml(skill.name) + "/SKILL.md</location>",
-      "  </skill>",
-    ]),
-    "</available_skills>",
-  ].join("\n");
-}
-
 // Management may still show an incompatible package for repair or removal.
 // Only an eligible package may be offered to the composer or Durable.
 export function skillInvocation(meta: SkillFrontmatter, name: string, userInstalled: boolean, summary: SkillSummary) {

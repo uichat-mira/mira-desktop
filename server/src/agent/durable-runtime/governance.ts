@@ -1,7 +1,8 @@
+import type { NativeSkillCatalog } from "./skill";
 import { builtinSources } from "@/mcp/builtin.js";
 import {
   createRegistry, defineExtension, defineTool, GenerationTask, ToolTask, hook,
-  ToolResultEntry, type EntryRecord, type EntryId, type Cursor, type ToolRegistration, type PromptSection,
+  ToolResultEntry, type EntryRecord, type EntryId, type Cursor, type ToolRegistration,
 } from "@earendil-works/pi-durable";
 import { createToolSearchTool, TOOL_SEARCH_TOOL_NAME } from "@earendil-works/pi-durable/tool-search";
 import { createNativeToolNameMap } from "@/mcp/external-tool-adapter";
@@ -16,7 +17,7 @@ import { agentRunStore } from "../run-store";
 import { isAgentRunCancellationRequested } from "../run-control";
 import { freezeNativeCall, invokeFrozenNativeCall, type NativeInvocationResult } from "./invocation";
 
-import { skillReadScope, parseSkillPath, type SkillReadScope, type SkillReadInvocation } from "@/skills/native-read";
+import { skillReadScope, parseSkillPath, type SkillReadInvocation } from "@/skills/native-read";
 import { projectNativeResult } from "./native-images";
 import { gateBeforeTool, executeGatedTool } from "./approval-gate";
 import { createDurableCapabilitySections } from "./capability-projection";
@@ -67,10 +68,10 @@ export const nativeToolScopeFingerprints = (state: DurableHostContext):Record<st
  */
 export function createDurableGovernance(state: DurableHostContext, durableApproval = false, initialOffered?: string[], registry = createRegistry(), options: {
   extensionName?: string;
-  skillScope?: SkillReadScope;
+  catalog?: NativeSkillCatalog;
+  contextWindow?: number;
   parentAllows?: (name: string) => boolean;
   delegation?: ToolRegistration;
-  sections?: readonly PromptSection[];
   fingerprints?: Record<string,string>;
   browserAuthority?:LocalChujieAuthorityBinding;
   vision?:boolean;
@@ -147,7 +148,7 @@ export function createDurableGovernance(state: DurableHostContext, durableApprov
         if (typeof skillPath === "string" && (id === "write" || skillPath.trim().startsWith("skill:/"))) {
           try {
             const {id} = parseSkillPath(skillPath.trim());
-            const binding = options.skillScope?.get(id);
+            const binding = options.catalog?.scope.get(id);
             if (!allowed("read") || !binding || (binding.connector && !allowed(binding.connector.requiredTool))) throw Error();
           } catch {
             return {block: "Skill resource is unavailable in the current governed scope."};
@@ -215,7 +216,7 @@ export function createDurableGovernance(state: DurableHostContext, durableApprov
         async execute(args, api, context) {
           return withAuthority(async()=>{
           const copyingSkill = meta.toolId === "write" && args && typeof args === "object" && "skillUri" in args;
-          const skillRead: SkillReadInvocation = {scope: options.skillScope ?? new Map()};
+          const skillRead: SkillReadInvocation = {scope: options.catalog?.scope ?? new Map()};
           let result: NativeInvocationResult;
           if (blocked() || context.abortSignal?.aborted || !allowed(meta.toolId) || (copyingSkill && !allowed("read"))) {
             result = { status: "blocked", text: "Tool is unavailable in the current governed scope." };
@@ -270,7 +271,7 @@ export function createDurableGovernance(state: DurableHostContext, durableApprov
   // frozen fingerprint, and a failed check revokes the tool for this run.
   // Reuse the extension and its registrations unless that set actually
   // changes; Pi resolves selection/modelTools by name, not by object.
-  const sections = [...createDurableCapabilitySections(state, canonicalId, options.skillScope), ...(options.sections ?? [])];
+  const sections = createDurableCapabilitySections(state, canonicalId, options);
   let extension = defineExtension({
     name: options.extensionName ?? "mira.governed-main", hooks, sections, tools: [],
   });

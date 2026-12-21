@@ -1,3 +1,4 @@
+import { renderDirectory } from "./directory";
 import { utilityModel } from "@/language-models/utility-model.js";
 import { DEFAULT_NATIVE_EXECUTION } from "../execution-settings";
 import sharp from "sharp";
@@ -288,6 +289,31 @@ afterEach(()=>{
   if(savedSkillRoot===undefined)delete process.env.MIRA_SKILLS_ROOT;else process.env.MIRA_SKILLS_ROOT=savedSkillRoot;
   if(savedUserRoot===undefined)delete process.env.MIRA_USER_SKILLS_ROOT;else process.env.MIRA_USER_SKILLS_ROOT=savedUserRoot;
 });
+test("Main receives complete locations and a truncation notice for a long catalog", async () => {
+  const category = path.dirname(path.dirname(skillFixture("user")));
+  for (let i = 0; i < 16; i++) {
+    const id = "item-" + i;
+    const dir = path.join(category, id);
+    fs.mkdirSync(dir);
+    fs.writeFileSync(path.join(dir, "SKILL.md"), [
+      "---", "name: " + id, "description: " + "预算".repeat(320), "---", "DO_NOT_LOAD",
+    ].join("\n"));
+  }
+  const f = await fixture(exposure(["read"], ["read"]), [ctx => {
+    const text = JSON.stringify(ctx.messages);
+    expect(text).toContain("[Directory shortened]");
+    expect(text).not.toContain("DO_NOT_LOAD");
+    expect(text.match(/skill:\/\/item-\d+\/SKILL\.md/g)).toHaveLength(16);
+    return fauxAssistantMessage("OK");
+  }], [], undefined, "Inspect note.txt");
+  try {
+    expect((await f.handle.wait()).status).toBe("answered");
+  } finally {
+    await f.handle.close();
+    finishAgentRunControl(f.owner.id, f.lease.leaseId);
+  }
+}, 20000);
+
 test("Child discovers instructions and reads them with ordinary governed evidence",async()=>{
   skillFixture("user","terminal");
   const f=await fixture(exposure(["read"],["read"]),[
@@ -360,12 +386,12 @@ test("explicit-only packages and resource boundaries apply to reads as well as t
   const file=skillFixture("user");
   fs.writeFileSync(file,fs.readFileSync(file,"utf8").replace("version:", "disable-model-invocation: true\nversion:"));
   const hidden=await discoverNativeSkills("inspect the fixture");
-  expect(hidden.prompt).not.toContain(skillId);
+  expect(renderDirectory([], new Set(["read"]), hidden)).not.toContain(skillId);
   const prefix="skill://"+skillId+"/";
   await expect(readScopedSkill(hidden.scope,prefix+"SKILL.md")).rejects.toThrow(/scope/);
   const explicit=await discoverNativeSkills("/skill:"+skillId+" inspect");
-  expect(explicit.prompt).toContain(prefix+"SKILL.md");
-  expect(explicit.prompt).not.toContain(instructionMarker);
+  expect(renderDirectory([], new Set(["read"]), explicit, true)).toContain(prefix+"SKILL.md");
+  expect(renderDirectory([], new Set(["read"]), explicit, true)).not.toContain(instructionMarker);
   expect(explicit.instructions).toContain(instructionMarker);
   expect(hidden.instructions).toBe("");
   const refs=path.join(path.dirname(file),"references");
@@ -1496,11 +1522,15 @@ test("elapsed duration uses only terminal root generations and omits missing or 
 
 
 test("compacted Main restores original scope and settled answer from raw native history",async()=>{
+  skillFixture("user");
   const f=await fixture(exposure(["read"],["read"]),[
-    turn(call("before-compact","read",{path:"note.txt"})),
+    ctx => {
+      expect(JSON.stringify(ctx.messages).split("skill://"+skillId+"/SKILL.md")).toHaveLength(2);
+      return turn(call("before-compact","read",{path:"note.txt"}));
+    },
     fauxAssistantMessage("Original answer: "+marker),
     fauxAssistantMessage("Native compaction summary."),
-  ],[],"start");
+  ],[],"start","Read note.txt");
   let h=f.handle;
   try {
     const original=await h.wait();

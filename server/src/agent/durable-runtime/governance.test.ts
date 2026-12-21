@@ -662,6 +662,10 @@ test.runIf(process.env.WENSHU_PYTHON)("local Pi discovers WenShu and delivers fo
         return turn(call("discover", "tool_search", {query:"xlsx_create"}));
       },
       ctx => {
+        expect(JSON.stringify(ctx.messages).split(uri)).toHaveLength(2);
+        return turn(call("repeat", "tool_search", {query:"xlsx_create"}));
+      },
+      ctx => {
         const prompt = JSON.stringify(ctx.messages);
         expect(prompt.split(uri)).toHaveLength(2);
         expect(prompt).not.toContain(marker);
@@ -671,10 +675,13 @@ test.runIf(process.env.WENSHU_PYTHON)("local Pi discovers WenShu and delivers fo
       },
       fauxAssistantMessage("Read"),
     ], undefined, false, prepareDurableContext, token, undefined, true);
-    expect(JSON.stringify(toolResults(inspect.result)[1])).toContain(marker);
+    expect(JSON.stringify(toolResults(inspect.result).at(-1))).toContain(marker);
     const explicit = await run(exposure([], []), [
       ctx => {
-        expect(JSON.stringify(ctx.messages).split(marker)).toHaveLength(2);
+        const prompt = JSON.stringify(ctx.messages);
+        expect(prompt.split(marker)).toHaveLength(2);
+        expect(prompt.split(uri)).toHaveLength(2);
+        expect(prompt).toContain("skill://wenshu-docx/SKILL.md");
         return fauxAssistantMessage("Ready");
       },
     ], input => ({...input, messages:[{role:"user", content:"$wenshu-xlsx"}]}),
@@ -728,6 +735,7 @@ test.runIf(process.env.WENSHU_PYTHON)("local Pi discovers WenShu and delivers fo
       turn(call("copy", "write", {path:"layout.cjs", skillUri:resource})),
       async () => {
         await service.update(profile, false);
+        await service.update(profile, true);
         return turn(call("revoked", "write", {path:"revoked.cjs", skillUri:resource}));
       },
       ctx => {
@@ -742,6 +750,7 @@ test.runIf(process.env.WENSHU_PYTHON)("local Pi discovers WenShu and delivers fo
     ]);
     expect(fs.readFileSync(path.join(root, "layout.cjs"), "utf8")).toContain("warnIfSlideHasOverlaps");
     expect(fs.existsSync(path.join(root, "revoked.cjs"))).toBe(false);
+    await service.update(profile, false);
     const off = await run(exposure([],[]), [
       ctx => {
         expect(JSON.stringify(ctx.messages)).not.toContain(uri);

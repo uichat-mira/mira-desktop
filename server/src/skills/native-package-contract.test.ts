@@ -2,6 +2,7 @@ import fs from "node:fs/promises";
 import path from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { parseFrontmatter } from "./standard-manifest";
+import { renderDirectory } from "@/agent/durable-runtime/directory";
 import { discoverNativeSkills } from "@/agent/durable-runtime/skill";
 import { createTimestampedTestArtifactPath } from "@/test-support/artifacts";
 import { getSkillCatalogDetail, listSkillCatalogSummaries } from "./catalog";
@@ -10,6 +11,8 @@ import { loadSkillResource } from "./context/loader";
 import { readScopedSkill, readScopedSkillBytes, hashSkillBody } from "./native-read";
 import { importMarkdownSkill, updateUserSkill, setUserSkillEnabled } from "./user-skills";
 
+const prompt = (catalog: Awaited<ReturnType<typeof discoverNativeSkills>>, child = true) =>
+  renderDirectory([], new Set(["read"]), catalog, child);
 const ordinary = ["skill-creator", "github-collaboration", "wechat-article-layout", "black-mirror-writer", "deep-interview", "product-critic"];
 const unavailable = ["miradocs", "fertility-assessment", "fertility-report"];
 const systemRoot = path.resolve(import.meta.dirname);
@@ -47,7 +50,7 @@ describe("AGT-091.2-A installed package contract", () => {
       expect(frontmatter.name).toBe(id);
       expect(typeof frontmatter.description).toBe("string");
       expect(Object.keys(frontmatter).sort()).toEqual(id === "skill-creator" ? ["description", "last-changed", "license", "metadata", "name"] : id === "wechat-article-layout" ? ["compatibility", "description", "metadata", "name"] : ["description", "metadata", "name"]);
-      expect(native.prompt).toContain(uri);
+      expect(prompt(native)).toContain(uri);
       const detail = await getSkillCatalogDetail(id);
       expect(detail).not.toBeNull();
       for (const file of detail!.files.filter(f => f.contentAvailable && f.path !== "SKILL.md")) {
@@ -65,10 +68,10 @@ describe("AGT-091.2-A installed package contract", () => {
     expect(await getSkillCatalogDetail(id)).toMatchObject({ invocation: "explicit" });
     const ordinary = await discoverNativeSkills("manual-example");
     const explicit = await discoverNativeSkills("/skill:manual-example");
-    expect(ordinary.prompt).not.toContain(uri);
-    expect(explicit.prompt).toContain(uri);
-    expect(explicit.prompt).not.toContain("PRIVATE_BODY");
-    expect(explicit.mainPrompt).not.toContain(uri);
+    expect(prompt(ordinary)).not.toContain(uri);
+    expect(prompt(explicit)).toContain(uri);
+    expect(prompt(explicit)).not.toContain("PRIVATE_BODY");
+    expect(prompt(explicit, false)).not.toContain(uri);
     expect(explicit.instructions).toContain("PRIVATE_BODY");
     await expect(readScopedSkill(explicit.scope, uri)).resolves.toMatchObject({ content: raw });
     await expect(readScopedSkill(ordinary.scope, uri)).rejects.toThrow("unavailable");
@@ -79,10 +82,11 @@ describe("AGT-091.2-A installed package contract", () => {
       const content = `---\nname: ${name}\ndescription: Fixture\n---\nBODY_${name}`;
       await importMarkdownSkill({ fileName: "SKILL.md", content });
     }
-    const { instructions, prompt } = await discoverNativeSkills("先 $second 再 $first，最后 $second");
+    const selection = await discoverNativeSkills("先 $second 再 $first，最后 $second");
+    const {instructions} = selection;
     expect(instructions.match(/BODY_\w+/g)).toEqual(["BODY_second", "BODY_first"]);
     expect(instructions).not.toContain("description:");
-    expect(prompt).not.toContain("BODY_");
+    expect(prompt(selection)).not.toContain("BODY_");
     expect((await discoverNativeSkills("echo $variable")).instructions).toBe("");
     await expect(discoverNativeSkills("/skill:missing")).rejects.toThrow("unavailable");
     await setUserSkillEnabled("first", false);
@@ -100,8 +104,8 @@ describe("AGT-091.2-A installed package contract", () => {
     const uri = `skill://${skillId}/references/guide.md`;
     const read = () => loadSkillResource({ skillId, uri });
     const native = await discoverNativeSkills("an unrelated task");
-    expect(native.prompt).toContain("Test references");
-    expect(native.prompt).not.toMatch(/BODY_MARKER|RESOURCE_MARKER|guide[.]md/);
+    expect(prompt(native)).toContain("Test references");
+    expect(prompt(native)).not.toMatch(/BODY_MARKER|RESOURCE_MARKER|guide[.]md/);
     await expect(readScopedSkill(native.scope, uri)).resolves.toMatchObject({ content: "RESOURCE_MARKER" });
     await expect(read()).resolves.toMatchObject({ content: "RESOURCE_MARKER" });
     await expect(loadSkillResource({ skillId, uri: uri.replace("guide.md", "../SKILL.md") }))
@@ -122,8 +126,8 @@ describe("AGT-091.2-A installed package contract", () => {
     for (const format of ["docx", "xlsx", "pptx", "pdf"]) {
       const name = "wenshu-" + format;
       expect(managed.some(item => item.id === name)).toBe(false);
-      expect(available.mainPrompt).not.toContain(name);
-      expect(available.prompt).not.toContain(name);
+      expect(prompt(available, false)).not.toContain(name);
+      expect(prompt(available)).not.toContain(name);
       expect(available.scope.get(name)?.connector?.summary.name).toBe(name);
       const uri = "skill://" + name + "/SKILL.md";
       const {content} = await readScopedSkill(available.scope, uri);
@@ -161,7 +165,7 @@ describe("AGT-091.2-A installed package contract", () => {
     expect((await discoverNativeSkills("standard-example")).scope.has(installed.id)).toBe(false);
     const explicit = await discoverNativeSkills("/skill:standard-example");
     expect((await readScopedSkill(explicit.scope, "skill://standard-example/SKILL.md")).content).toBe(raw);
-    expect((await discoverNativeSkills("Unrelated request")).prompt).not.toContain(installed.id);
+    expect(prompt(await discoverNativeSkills("Unrelated request"))).not.toContain(installed.id);
     expect((await discoverNativeSkills("$standard-example")).scope.has(installed.id)).toBe(true);
     const updated = await updateUserSkill(installed.entry, { name: "Example", version: "2026.12" });
     const { frontmatter, body } = parseFrontmatter(updated.content);
