@@ -1,5 +1,7 @@
 "use strict";
 
+const { withObservationDeadline } = require("./browser-observe.cjs");
+
 // Only this fixed adapter enters Chromium. Package code runs in a separate WASM VM.
 // No page-to-Main IPC, injected HTML, shared page storage or extension privileges.
 function panel({ op, site, id, selector, title, lines, position }) {
@@ -85,7 +87,7 @@ function attachPluginPage({ contents, account, allowedUrl, execute }) {
   const eligible = item => item.enabled && item.grants.includes(site());
   function invoke(params) {
     const code = "(" + panel.toString() + ")(" + JSON.stringify(params) + ")";
-    return contents.executeJavaScriptInIsolatedWorld(1002, [{ code }], false);
+    return withObservationDeadline(contents.executeJavaScriptInIsolatedWorld(1002, [{ code }], false));
   }
   const read = (pkg, origin) => invoke({ op: "read", site: origin, id: pkg.id, selector: pkg.selector });
   async function probe(item) {

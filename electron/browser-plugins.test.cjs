@@ -46,6 +46,29 @@ test("built-in identity is bound to the bundled script and chosen origin", async
   assert.deepEqual(await execute(outline, { rows: ["One", "Two"], query: "one" }), { lines: ["One"] });
 });
 
+test("updates keep revoked sites off while allowing newly approved sites", async t => {
+  const { host, change } = fixture(t);
+  const sites = [site, "https://b.example"];
+  await change("install", { ...pkg, sites });
+  await host.change("tab", { action: "revoke", site, id: pkg.id });
+  const { plugins } = await change("update", { ...pkg, version: 2, sites: [...sites, "https://c.example"] });
+  assert.deepEqual(plugins[0].grants, ["https://b.example", "https://c.example"]);
+  const granted = await host.change("tab", { action: "grant", site, id: pkg.id });
+  assert.ok(granted.plugins[0].grants.includes(site));
+});
+
+test("a stalled renderer cannot leave an author request pending", async t => {
+  const { host, wc } = fixture(t);
+  wc.getURL = () => site;
+  wc.isLoadingMainFrame = () => false;
+  wc.executeJavaScriptInIsolatedWorld = () => new Promise(() => {});
+  t.mock.timers.enable({ apis: ["setTimeout"] });
+  const pending = host.author("tab", site, { ...pkg, pluginAction: "request" }, () => {});
+  t.mock.timers.tick(5000);
+  await assert.rejects(pending, /timed out/);
+  assert.equal(host.list("tab").proposal, undefined);
+});
+
 test("revocation survives rollback and no version can be installed over a newer one", async t => {
   const { host, change } = fixture(t);
   await change("install");

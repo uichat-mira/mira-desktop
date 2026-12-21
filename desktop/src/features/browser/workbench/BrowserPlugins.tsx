@@ -169,8 +169,11 @@ export function BrowserPlugins({ lease, site, enabled, triggerClass }: Props) {
           {candidate ? <>
             <div className="rounded-lg bg-surface-secondary p-3 text-sm">
               <div className="mb-2 font-medium">{label("scope")}</div>
-              {candidate.sites.map(origin => <div className="break-all" key={origin}>
-                {item?.grants.includes(origin) ? "" : "+ "}{origin}</div>)}
+              {candidate.sites.map(origin => {
+                const revoked = item?.sites.includes(origin) && !item.grants.includes(origin);
+                return <div className={revoked ? "break-all line-through" : "break-all"} key={origin}>
+                  {item?.sites.includes(origin) ? "" : "+ "}{origin}</div>;
+              })}
               {item?.grants.filter(s => !candidate.sites.includes(s)).map(s =>
                 <div key={s} className="break-all line-through">− {s}</div>)}
               <div className="mt-3 border-t border-border pt-2">

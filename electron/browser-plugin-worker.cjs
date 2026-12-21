@@ -9,13 +9,14 @@ const runtime = fs.existsSync(staged) ? staged : path.dirname(require.resolve("q
 const { QuickJS } = require(path.join(runtime, "dist/index.js"));
 
 async function run() {
-  const deadline = Date.now() + 400;
+  let deadline = Infinity;
   const vm = await QuickJS.create({
     wasm: fs.readFileSync(path.join(runtime, "quickjs.wasm")),
     memoryLimit: 8 * 1024 * 1024,
     interruptHandler: () => Date.now() > deadline,
   });
   try {
+    deadline = Date.now() + 400;
     const { script, input } = workerData;
     const code = '"use strict";JSON.stringify((function({rows,query,state}){\n' +
       script + '\n})(' + JSON.stringify(input) + '))';

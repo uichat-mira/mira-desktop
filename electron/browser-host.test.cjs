@@ -954,7 +954,7 @@ test("observation waiting for document readiness cannot cross human handoff", as
   host.dispose();
 });
 
-test("plugin changes require a current human-controlled document through commit", async t => {
+function pluginDocument(t) {
   const fs = require("node:fs");
   const path = require("node:path");
   const root = path.join(__dirname, "../.test-artifact");
@@ -967,6 +967,27 @@ test("plugin changes require a current human-controlled document through commit"
   const site = "https://example.org";
   wc.url = site + "/hello";
   wc.emit("dom-ready");
+  wc.isLoadingMainFrame = () => false;
+  return { host, lease, site, wc, pluginRoot };
+}
+
+test("handing control back to AI cannot revive an outstanding draft", async t => {
+  const { host, lease, site, wc } = pluginDocument(t);
+  const read = Promise.withResolvers();
+  wc.executeJavaScriptInIsolatedWorld = () => read.promise;
+  await host.setControl(lease, "ai");
+  const pending = host.interact(lease, { kind: "plugin", pluginAction: "request",
+    id: "sample", name: "Sample", version: 1, selector: "h2", script: "return {lines:rows};" });
+  await host.setControl(lease, "human");
+  await host.setControl(lease, "ai");
+  read.resolve({ rows: ["Title"] });
+  assert.deepEqual(await pending, { outcome: "rejected", reason: "PAGE_CHANGED" });
+  assert.equal((await host.pluginRequest(lease, site, { kind: "list" })).proposal, undefined);
+});
+
+test("plugin changes require a current human-controlled document through commit", async t => {
+  const { host, lease, site, wc, pluginRoot } = pluginDocument(t);
+  const fs = require("node:fs");
   const { pkg, source, digest } = await host.pluginRequest(lease, site, { kind: "preview", builtin: true });
   const install = () => host.pluginRequest(lease, site, { kind: "change",
     command: { action: "install", id: pkg.id, source, pkg, approvedDigest: digest } });

@@ -225,7 +225,9 @@ function createPluginHost({ root, resolveLease, allowedUrl }) {
       }
       // A rollback never restores revoked sites or private storage privileges.
       if (back) check(pkg.permissions.every(p => old.pkg.permissions.includes(p)), "APPROVAL_REQUIRED");
-      const grants = back ? old.grants.filter(site => pkg.sites.includes(site)) : [...pkg.sites];
+      // An update may add approved origins, but only an explicit grant restores a revoked one.
+      const grants = pkg.sites.filter(site => !old || old.grants.includes(site) ||
+        (!back && !old.pkg.sites.includes(site)));
       const retainedData = () => pkg.permissions.includes("storage")
         ? Object.fromEntries(Object.entries(old?.data ?? {}).filter(([site]) => grants.includes(site)))
         : {};
