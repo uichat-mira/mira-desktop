@@ -244,6 +244,42 @@ describe("terminal tool", () => {
     );
   });
 
+  it("recognizes a PowerShell exit code through an 80-column ConPTY with a UUID invocation", async () => {
+    const mock = createMockSession({ id: "session-conpty" });
+    terminalMocks.createTerminalSessionMock.mockReturnValue(mock.session);
+    terminalMocks.writeTerminalSessionMock.mockImplementation(() => {
+      const line = extractMarker() + ":-2147483648";
+      queueMicrotask(() => {
+        mock.emitData("done\r\n");
+        mock.emitData(line.replace(/(.{80})/g, "$1\r\n") + "\r\n");
+      });
+      return mock.session;
+    });
+
+    const environment = createHarnessEnvironmentSnapshot();
+    const { terminalTool } = await import("./terminal-session.tool.js");
+    const result = await terminalTool.execute({
+      invocationId: crypto.randomUUID(),
+      args: { command: "cmd /c exit -2147483648", sessionMode: "persistent", timeoutMs: 500 },
+      signal: new AbortController().signal,
+      environment: {
+        ...environment,
+        terminal: {
+          ...environment.terminal,
+          shellProfile: {
+            ...environment.terminal.shellProfile,
+            shell: "powershell.exe", shellFamily: "powershell", argsMode: "powershell",
+          },
+        },
+      },
+      pushEvent() {},
+      addArtifact(artifact) { return { id: "a", ...artifact }; },
+    });
+    expect(result.structuredContent).toMatchObject({
+      commandCompleted: true, timedOut: false, exitCode: -2147483648, output: "done\r\n",
+    });
+  });
+
   it("supports attaching to an existing persistent terminal session", async () => {
     const mock = createMockSession({ id: "session-existing" });
     terminalMocks.getTerminalSessionMock.mockReturnValue(mock.session);

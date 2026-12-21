@@ -141,7 +141,11 @@ export const runPersistentCommand = async (input: {
     throw new Error("Terminal session aborted");
   }
 
-  const marker = buildTerminalCompletionMarker(input.invocationId);
+  // ConPTY inserts CRLF at column 80. Keep the full random nonce, but omit
+  // the variable-length invocation ID so even a signed exit code fits.
+  const marker = buildTerminalCompletionMarker(
+    input.shellProfile.argsMode === "powershell" ? "ps" : input.invocationId,
+  );
   const markerPattern = new RegExp(`${escapeRegex(marker)}:(-?\\d+)`);
   const wrappedCommand = buildWrappedCommand(
     input.shellProfile,
