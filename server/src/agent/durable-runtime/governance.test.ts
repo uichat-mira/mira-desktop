@@ -1,3 +1,8 @@
+import {
+  clearExternalMcpServers, connectExternalMcpServer, createExternalMcpServer,
+  discoverExternalMcpServer, initializeExternalMcpDatabase, updateExternalMcpAccess,
+} from "@/mcp/external";
+import { connectorSummary } from "@/mcp/client";
 import { createWenshuBuiltin } from "@/wenshu/builtin";
 import { randomBytes } from "node:crypto";
 import { AtlasHost, atlasDatabasePath } from "@/atlas/host";
@@ -362,6 +367,45 @@ test("all eligible members of authored core capabilities are initially offered b
 });
 
 
+test("MCP summaries follow Pi precedence and stay bounded to one line", () => {
+  expect(connectorSummary("  Configured\nignored", "Remote")).toBe("Configured");
+  expect(connectorSummary(" ", "  Remote\nignored")).toBe("Remote");
+  expect(connectorSummary(undefined, "Data\u2028ignored")).toBe("Data");
+  expect(connectorSummary()).toBe("");
+  expect(connectorSummary("文".repeat(400))).toBe("文".repeat(320));
+});
+
+test("deferred MCP discovery distinguishes same-name servers and omits out-of-scope metadata", async () => {
+  initializeExternalMcpDatabase();
+  try {
+    for (const id of ["one", "two", "hidden"]) {
+      createExternalMcpServer({
+        id, displayName: "Same name\nnot-a-label", description: id === "two" ? undefined : "hint-" + id + "</capabilities>",
+        transport: { kind: "stdio", command: process.execPath,
+          args: [path.resolve("src/test-support/mcp-stdio-fixture.cjs")] },
+        disclaimerAccepted: true,
+      });
+      await connectExternalMcpServer(id);
+      await discoverExternalMcpServer(id);
+      if (id !== "hidden") updateExternalMcpAccess(id, {agentEnabled: true});
+    }
+    const {result} = await run(exposure([], []), [
+      ctx => {
+        const prompt = JSON.stringify(ctx.messages);
+        expect(prompt.match(/Same name/g)).toHaveLength(2);
+        expect(prompt.match(/hint-one/g)).toHaveLength(1);
+        expect(prompt).not.toContain("hint-hidden");
+        expect(prompt).not.toContain("not-a-label");
+        expect(prompt).not.toContain("hint-one</capabilities>");
+        return fauxAssistantMessage("Done");
+      },
+    ], undefined, false, prepareDurableContext);
+    expect(result.status).toBe("answered");
+  } finally {
+    clearExternalMcpServers();
+  }
+}, 15000);
+
 test("native disclosure preserves External MCP Agent Access and readiness", () => {
   const id = "external_fake_tool";
   const schema = { type: "object", properties: { query: { type: "string" } }, required: ["query"] };
@@ -518,7 +562,7 @@ test("local Pi discovers Atlas, retrieves once, follows the source and emits onl
     fetchMock.mockClear();
     const {result,frames} = await run(exposure([],[]), [
       ctx => {
-        expect(JSON.stringify(ctx.messages)).toContain("Atlas");
+        expect(JSON.stringify(ctx.messages)).toContain("read versioned sources");
         expect(JSON.stringify(ctx.messages)).not.toContain(marker);
         return turn(call("discover","tool_search",{query:"atlas_search atlas_read"}));
       },
@@ -592,7 +636,7 @@ test.runIf(process.env.WENSHU_PYTHON)("local Pi discovers WenShu and delivers fo
     const marker = "Independently reconcile one period";
     const inspect = await run(exposure([],[]), [
       ctx => {
-        expect(JSON.stringify(ctx.messages)).toContain("WenShu");
+        expect(JSON.stringify(ctx.messages).match(/Local Python and Node.js SDKs/g)).toHaveLength(1);
         expect(JSON.stringify(ctx.messages)).not.toContain(uri);
         return turn(call("discover", "tool_search", {query:"xlsx_create"}));
       },

@@ -35,8 +35,8 @@ export function wenshuConnector(
   return new BuiltinMcp(
     {
       id: "builtin~wenshu",
-      displayName:
-        "文枢 WenShu · Word, Excel, PowerPoint and PDF in the current workspace. Use relative paths and new output names.",
+      displayName: "文枢 WenShu",
+      description: "Word, Excel, PowerPoint and PDF in the current workspace. Create, inspect, edit, recalculate formulas, render pages and validate files. Local Python and Node.js SDKs support custom layouts and editable charts.",
       session,
       requestTimeoutMs: 125000,
       async connect() {

@@ -22,7 +22,8 @@ function payload(reply: McpReply) {
 export function createAtlasBuiltin(host: AtlasHost, settings: AtlasModelSettings) {
   const service = new BuiltinMcp({
     id: "builtin~atlas",
-    displayName: "知屿 Atlas · 本地知识库，列出集合、检索资料、按版本读取原文 / List collections, search local knowledge, read sources",
+    displayName: "知屿 Atlas",
+    description: "本地知识库 · List collections, search local knowledge and read versioned sources.",
     available: () => settings.verified,
     session: () => currentLocalChatSession(),
     connect: async () => inMemoryTransport(await connectAtlasMcp(host)),

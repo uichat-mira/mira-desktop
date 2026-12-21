@@ -3,12 +3,13 @@ import { randomUUID } from "node:crypto";
 import type { McpClient, McpTransport } from "@earendil-works/pi-mcp";
 import { getToolImplementation, registerTool, unregisterTool } from "../harness/registry.js";
 import type { ToolImplementation, ToolInvocationContext, ToolPolicyMetadata } from "../tools/core/definitions.js";
-import { createClient, negotiate, normalizeDiscoveredTools, projectTool, toolResult, type McpReply } from "./client.js";
+import { connectorSummary, createClient, negotiate, normalizeDiscoveredTools, projectTool, toolResult, type McpReply } from "./client.js";
 
 type Session = { profileId: string; userId: number; threadId: string };
 type Connector = {
   id: `builtin~${string}`;
   displayName: string;
+  description?: string;
   connect(): Promise<McpTransport>;
   check(client: McpClient, tools: Awaited<ReturnType<McpClient["listTools"]>>, signal: AbortSignal): Promise<string | undefined>;
   failure(reply: McpReply): string | undefined;
@@ -85,6 +86,7 @@ export class BuiltinMcp {
       this.state = "ready";
       if (!this.owner) return;
       const binding = randomUUID();
+      const summary = connectorSummary(this.spec.description, client.instructions);
       for (const tool of discovered) {
         const id = tool.projectedCapabilityId;
         const authorized = (context?: ToolInvocationContext) => {
@@ -95,7 +97,7 @@ export class BuiltinMcp {
         };
         const implementation: ToolImplementation = {
           definition: {
-            ...projectTool(this.spec, tool),
+            ...projectTool(this.spec, tool, summary),
             ...(this.spec.policy ? { capabilities: this.spec.policy(tool) } : {}),
           },
           execute: async context => {
