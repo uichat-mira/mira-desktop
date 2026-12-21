@@ -1,6 +1,12 @@
 ---
 name: chujie-plugin
 description: "在当前触界网页开发、试跑、调试和更新原创站点插件。Create, test and revise a Reach browser plugin for human review."
+metadata:
+  displayName: "触界插件开发"
+  version: "1.0.0"
+  category: "development"
+  visibility: "public"
+  source: "Mira Lab"
 ---
 
 # 触界插件开发

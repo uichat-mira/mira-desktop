@@ -4,6 +4,9 @@
     "references/dark-mode-mapping.md",
     "scripts/build_wechat_html.py"
   ],
+  "development/chujie-plugin": [
+    "SKILL.md"
+  ],
   "development/github-collaboration": [
     "SKILL.md",
     "references/actions-triage.md",

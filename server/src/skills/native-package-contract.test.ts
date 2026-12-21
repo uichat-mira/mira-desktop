@@ -1,6 +1,7 @@
 import fs from "node:fs/promises";
 import path from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import bundledFiles from "./bundled-files.json";
 import { parseFrontmatter } from "./standard-manifest";
 import { renderDirectory } from "@/agent/durable-runtime/directory";
 import { discoverNativeSkills } from "@/agent/durable-runtime/skill";
@@ -65,6 +66,9 @@ describe("AGT-091.2-A installed package contract", () => {
       expect((await discoverNativeSkills("", tools)).scope.has("chujie-plugin")).toBe(false);
     }
     const { scope } = await discoverNativeSkills("", ["read", "chujie_look", "chujie_act"]);
+    const directory = "development/chujie-plugin";
+    expect(scope.get("chujie-plugin")?.directory).toBe(path.join(systemRoot, directory));
+    expect(bundledFiles[directory]).toContain("SKILL.md");
     expect((await readScopedSkill(scope, "skill://chujie-plugin/SKILL.md")).content).toContain("pluginAction");
   });
 

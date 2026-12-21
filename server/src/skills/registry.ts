@@ -29,7 +29,7 @@ const BUILT_IN_SKILL_PACKAGES: BuiltInSkillPackageDefinition[] = [
     category: "开发协作",
     description: "在当前触界网页制作、试跑和修订站点插件，提交用户核对。",
     runtimeCapabilities: ["chujie_look", "chujie_act"],
-    packageFiles: ["SKILL.md"],
+    packageFiles: bundledFiles["development/chujie-plugin"],
   },
   {
     id: "github-collaboration",
