@@ -154,6 +154,24 @@ export async function smokePlugins({ page, electronApp, testArtifactRoot, restar
         return (await wc.capturePage()).toPNG().toString("base64");
       }, origin);
       fs.writeFileSync(path.join(folder, "outline.png"), Buffer.from(capture, "base64"));
+      const typed = await electronApp.evaluate(async ({ webContents }, origin) => {
+        const wc = webContents.getAllWebContents().find(w => w.getURL().startsWith(origin));
+        const inspect = expr => wc.executeJavaScriptInIsolatedWorld(1002, [{
+          code: "((input) => " + expr + ")(globalThis.miraPanels.get('mira-outline').input)"
+        }], false);
+        const point = await inspect("({ x: Math.round(input.getBoundingClientRect().left + 10), y: Math.round(input.getBoundingClientRect().top + 8) })");
+        for (const type of ["mouseDown", "mouseUp"]) wc.sendInputEvent({ ...point, type, button: "left", clickCount: 1 });
+        const states = [];
+        for (const keyCode of "bug") {
+          await new Promise(resolve => setTimeout(resolve, 150));
+          if (!await inspect("input.matches(':focus') && document.hasFocus()")) break;
+          for (const type of ["keyDown", "char", "keyUp"]) wc.sendInputEvent({ type, keyCode });
+          await new Promise(resolve => setTimeout(resolve, 850));
+          states.push(await inspect("input.value"));
+        }
+        return states;
+      }, origin);
+      assert.deepEqual(typed, ["b", "bu", "bug"]);
       await toolbar().click();
       await dialog().getByRole("switch").click();
       await until(async () => !(await view(origin)).output.length);
