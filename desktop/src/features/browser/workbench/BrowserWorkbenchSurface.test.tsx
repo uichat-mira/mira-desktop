@@ -56,7 +56,7 @@ afterEach(async () => {
 
 describe("Browser Workbench product integration", () => {
   it("exposes plugins on the toolbar and settings in the overflow menu", async () => {
-    createNative();
+    const { bridge, states } = createNative();
     let runtime!: WorkbenchRuntime;
     function Probe() {
       runtime = useWorkbenchRuntime();
@@ -69,7 +69,18 @@ describe("Browser Workbench product integration", () => {
     act(() => runtime.openSurface("browser", { instanceId: "browser:overflow" }));
     await screen.findByRole("textbox", { name: "网址" });
     expect(screen.queryByRole("link", { name: "触界" })).not.toBeInTheDocument();
-    expect(screen.getByRole("button", { name: "触界插件" })).toBeDisabled();
+    const openPlugins = () => userEvent.click(screen.getByRole("button", { name: "触界插件" }));
+    await openPlugins();
+    expect(screen.getByRole("dialog")).toHaveTextContent("输入网址");
+    await userEvent.keyboard("{Escape}");
+    const page = { ...blank, url: "https://example.org/" };
+    act(() => states.get("lease:1")?.({ ...page, loading: true }));
+    await openPlugins();
+    expect(screen.getByRole("dialog")).toHaveTextContent("页面加载中");
+    expect(bridge.plugins).not.toHaveBeenCalled();
+    act(() => states.get("lease:1")?.({ ...page, url: "https://example.org/redirected" }));
+    await screen.findByText(/页面目录/);
+    await userEvent.keyboard("{Escape}");
     expect(screen.queryByRole("menuitem", { name: "浏览器设置" })).not.toBeInTheDocument();
     await userEvent.click(screen.getByRole("button", { name: "更多浏览器操作" }));
     const settings = await screen.findByRole("menuitem", { name: "浏览器设置" });

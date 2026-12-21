@@ -107,7 +107,10 @@ export async function smokePlugins({ page, electronApp, testArtifactRoot, restar
     await until(async () => (await view(site)).output.length);
     await escape();
     await button(/交还 AI|give to AI/).click();
-    assert.equal(await toolbar().isDisabled(), true);
+    await toolbar().click();
+    await dialog().getByText(/请先接回浏览器控制权|Take back browser control first/).waitFor();
+    assert.equal(await dialog().getByRole("switch").count(), 0);
+    await escape();
     await button(/AI 接管|AI control/).click();
     console.log("PASS cancel, invalid input, retry, expanded permissions, rollback, toggle, focus, occlusion, takeover");
     ({ page, electronApp } = await restart());
