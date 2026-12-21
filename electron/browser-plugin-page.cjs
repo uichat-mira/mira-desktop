@@ -124,6 +124,8 @@ function attachPluginPage({ contents, account, allowedUrl, execute }) {
       }
     } catch (error) {
       if (valid()) {
+        run.last = undefined;
+        run.counts = undefined;
         run.error = error.message === "PLUGIN_STORAGE_FAILED" ? error.message : "PLUGIN_EXECUTION_FAILED";
         await invoke({ op: "clear", site: origin, id: pkg.id }).catch(() => {});
       }
@@ -160,15 +162,18 @@ function attachPluginPage({ contents, account, allowedUrl, execute }) {
   contents.on("did-finish-load", ready);
   async function open(id) {
     const run = runs.get(id);
-    if (!run?.last || run.error || !eligible(run.item) ||
+    if (!run?.last || !eligible(run.item) ||
         !await invoke({ op: "open", site: run.origin, id })) throw new Error("PAGE_CHANGED");
   }
-  return { account, refresh, probe, open,
+  function status(item) {
+    const run = runs.get(item.pkg.id);
+    return { applicable: eligible(item), running: !!run?.last, error: run?.error, ...run?.counts };
+  }
+  return {
+    account, refresh, probe, open, status,
     get proposal() { return proposal; },
     set proposal(value) { proposal = value; },
-    close() { closed = true; stop(); }, status(item) {
-    const run = runs.get(item.pkg.id);
-    return { applicable: eligible(item), running: !!run?.last && !run.error, error: run?.error, ...run?.counts };
-  }};
+    close() { closed = true; stop(); },
+  };
 }
 module.exports = { attachPluginPage };

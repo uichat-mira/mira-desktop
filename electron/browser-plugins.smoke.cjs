@@ -64,7 +64,7 @@ async function run() {
     if (phase === "install") {
       if (wc.isLoadingMainFrame()) await once(wc, "did-stop-loading");
       const draft = { kind: "plugin", id: "assistant-sample", name: "Assistant", version: 1,
-        selector: "h2", script: "return {lines:rows};" };
+        selector: "h2,.fault", script: "if (rows.includes('Fail')) throw Error(); return {lines:rows};" };
       const act = (pluginAction, extra) => host.interact(lease, { ...draft, pluginAction, ...extra });
       await host.setControl(lease, "ai");
       await assert.rejects(act("request", { sites: [b] }), /Invalid browser action/);
@@ -122,13 +122,30 @@ async function run() {
       const sample = "assistant-sample";
       await host.setControl(lease, "ai");
       const status = { kind: "plugin", pluginAction: "status", id: sample };
-      const restored = await host.interact(lease, status);
+      async function waitForStatus(predicate) {
+        for (let i = 0; i < 60; i++) {
+          const result = await host.interact(lease, status);
+          if (predicate(result)) return result;
+          await wait(80);
+        }
+        assert.fail("Plugin status did not settle");
+      }
+      const restored = await waitForStatus(result => result.running);
+      assert.equal(restored.output, 1);
+      assert.equal(restored.matched, 1);
       assert.equal(restored.version, 1);
       assert.equal(restored.installed, true);
       const failed = await host.interact(lease, { ...status, pluginAction: "request", name: "Assistant",
         version: 2, selector: "h2", script: "throw Error('not public')" });
       assert.equal(failed.reason, "PLUGIN_EXECUTION_FAILED");
       assert.equal((await host.interact(lease, status)).version, 1);
+      await wc.executeJavaScript("document.body.insertAdjacentHTML('beforeend','<span class=fault>Fail</span>')");
+      const stopped = await waitForStatus(result => result.error);
+      assert.equal(stopped.error, "PLUGIN_EXECUTION_FAILED");
+      assert.equal(stopped.running, false);
+      assert.equal(stopped.matched, undefined);
+      assert.equal(stopped.output, undefined);
+      await wc.executeJavaScript("document.querySelector('.fault').remove()");
       await host.setControl(lease, "human");
       assert.equal((await list(lease)).proposal, undefined);
       await change("uninstall", { id: sample });

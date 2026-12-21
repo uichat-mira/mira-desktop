@@ -6,6 +6,8 @@ const { Worker } = require("node:worker_threads");
 const { createHash, randomUUID } = require("node:crypto");
 const { attachPluginPage } = require("./browser-plugin-page.cjs");
 
+const MAX_PLUGINS = 20;
+
 function check(ok, reason = "INVALID_PACKAGE") {
   if (!ok) throw new Error(reason);
 }
@@ -92,7 +94,7 @@ function createPluginHost({ root, resolveLease, allowedUrl }) {
     try {
       if (fs.existsSync(file)) {
         const saved = JSON.parse(fs.readFileSync(file, "utf8"));
-        check(Array.isArray(saved) && saved.length <= 20);
+        check(Array.isArray(saved) && saved.length <= MAX_PLUGINS);
         for (const item of saved) {
           const { pkg, source, digest } = preview(item.pkg, item.source);
           check(digest === item.digest && typeof item.enabled === "boolean" && !entries.has(pkg.id));
@@ -115,7 +117,7 @@ function createPluginHost({ root, resolveLease, allowedUrl }) {
       const copy = new Map(entries);
       if (next) copy.set(id, next);
       else copy.delete(id);
-      check(copy.size <= 20, "PLUGIN_LIMIT");
+      check(copy.size <= MAX_PLUGINS, "PLUGIN_LIMIT");
       fs.mkdirSync(root, { recursive: true, mode: 0o700 });
       const temp = file + "." + randomUUID();
       try {
