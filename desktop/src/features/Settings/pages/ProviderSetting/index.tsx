@@ -67,14 +67,15 @@ function ProviderDialog({ provider, onClose, onSaved, onDeleted }: { provider: P
     }
   };
   const [verified, setVerified] = useState<Model | null>(null);
-  const sourceChanged = provider && (draft.endpoint.trim() !== provider.endpoint || draft.protocol !== provider.protocol);
+  const savedModels = useMemo(() => new Set(provider?.models), [provider?.models]);
+  const sourceChanged = Boolean(provider && (draft.endpoint.trim() !== provider.endpoint || draft.protocol !== provider.protocol));
   const preview = useMemo(() => sourceChanged ? draft.models.map(({discovered,...model})=>model) : draft.models,[sourceChanged,draft.models]);
   const {values: resolved,failed} = useCapabilities(draft.endpoint,draft.protocol,preview,provider ?? undefined);
   const [editing, setEditing] = useState<{ model: Model | null } | null>(null);
   const [confirmDelete, setConfirmDelete] = useState(false);
   const [busy, setBusy] = useState(false);
-  const connectionChanged = Boolean(provider && (draft.endpoint.trim() !== provider.endpoint || draft.protocol !== provider.protocol || draft.apiKey !== undefined));
-  const credentialsNeedUpdate = Boolean(provider?.hasApiKey && draft.apiKey === undefined && (draft.endpoint.trim() !== provider.endpoint || draft.protocol !== provider.protocol));
+  const connectionChanged = sourceChanged || Boolean(provider && draft.apiKey !== undefined);
+  const credentialsNeedUpdate = sourceChanged && provider?.hasApiKey && draft.apiKey === undefined;
   const canSave = Boolean(draft.name.trim() && draft.endpoint.trim() && (!isWorkersAi || workersAiAccount(draft)) && !credentialsNeedUpdate && !editing && !busy);
   const save = async () => {
     if (!canSave) return;
@@ -114,10 +115,11 @@ function ProviderDialog({ provider, onClose, onSaved, onDeleted }: { provider: P
     } catch (err) { message.error(err instanceof Error ? err.message : t(key + "operationFailed")); }
     finally { setBusy(false); }
   };
+  const canTest = (model: Model) => !busy && !connectionChanged && !editing && savedModels.has(model);
   const test = async (model: Model, vision = false) => {
     const modelId = model.id;
+    if (!provider || !canTest(model)) return;
     if (vision) setVerified(null);
-    if (!provider || busy || connectionChanged || !provider.models.some(item => item.id === modelId)) return;
     setBusy(true);
     try {
       const response = await (vision ? testModelVision : testLanguageModelProvider)(provider.id, modelId);
@@ -126,7 +128,7 @@ function ProviderDialog({ provider, onClose, onSaved, onDeleted }: { provider: P
     } catch (err) { message.error(`${modelId} · ${err instanceof Error ? err.message : t(key + "operationFailed")}`); }
     finally { setBusy(false); }
   };
-  const editor = editing && <ModelEditor endpoint={draft.endpoint} protocol={draft.protocol} initial={editing.model} models={draft.models}
+  const editor = editing && <ModelEditor endpoint={draft.endpoint} protocol={draft.protocol} initial={preview.find(item => item.id === editing.model?.id) ?? null} models={preview}
     onClose={() => setEditing(null)} onSave={model => {
       setDraft({...draft, models: editing.model ? draft.models.map(item => item.id === editing.model?.id ? model : item) : [...draft.models,model]});
       setEditing(null);
@@ -179,7 +181,7 @@ function ProviderDialog({ provider, onClose, onSaved, onDeleted }: { provider: P
               {draft.models.map(model => {
                 const info = resolved?.[model.id];
                 const expanded = editing?.model === model;
-                const changed = !provider.models.includes(model);
+                const changed = !savedModels.has(model);
                 const summary = info && [
                   t(key+(info.vision ? "withImages" : info.sources.input==="unknown" ? "unconfirmed" : "textOnly")),
                   info.reasoning && t(key+"reasoning"),
@@ -201,8 +203,8 @@ function ProviderDialog({ provider, onClose, onSaved, onDeleted }: { provider: P
                   </div>
                 </div>
                 </button>
-                <Button size="xs" variant="ghost" disabled={busy || connectionChanged || Boolean(editing) || !provider.models.some(item => item.id === model.id)} onClick={() => test(model)}>{t(key + "testModel")}</Button>
-                <Button size="xs" variant="ghost" title={t(key + (changed ? "saveBeforeOperation" : "visionHint"))} disabled={busy || connectionChanged || Boolean(editing) || changed} onClick={() => test(model, true)}>{t(key + "testVision")}</Button>
+                <Button size="xs" variant="ghost" title={changed ? t(key + "saveBeforeOperation") : undefined} disabled={!canTest(model)} onClick={() => test(model)}>{t(key + "testModel")}</Button>
+                <Button size="xs" variant="ghost" title={t(key + (changed ? "saveBeforeOperation" : "visionHint"))} disabled={!canTest(model)} onClick={() => test(model, true)}>{t(key + "testVision")}</Button>
                 <IconButton size="xs" tone="danger" disabled={busy || Boolean(editing)} ariaLabel={t(key + "removeModel", { id: model.id })} onClick={() => setDraft({ ...draft, models: draft.models.filter(item => item.id !== model.id) })}><Trash2 size={13} /></IconButton>
                 </div>
                 {verified === model && !connectionChanged && !editing && <div className="flex items-center gap-3 pb-2 pl-6 text-xs text-text-secondary">

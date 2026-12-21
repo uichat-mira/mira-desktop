@@ -172,7 +172,7 @@ const settingsPending = {
       "retry": "重试",
       "testModel": "测试",
       "testSucceeded": "调用成功",
-      "saveBeforeOperation": "先保存连接配置，再获取或测试模型。",
+      "saveBeforeOperation": "请先保存更改，再获取或测试模型。",
       "operationFailed": "请求接入商失败",
       "anthropicEndpointHint": "Claude 服务根地址，不含 /v1",
       "importPiModels": "导入 Pi 内置模型",

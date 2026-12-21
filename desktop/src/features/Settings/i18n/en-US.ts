@@ -172,7 +172,7 @@ const settingsPending = {
       "retry": "Retry",
       "testModel": "Test",
       "testSucceeded": "Call succeeded",
-      "saveBeforeOperation": "Save connection settings before discovering or testing models.",
+      "saveBeforeOperation": "Save changes before discovering or testing models.",
       "operationFailed": "Provider request failed",
       "anthropicEndpointHint": "Claude service root, without /v1",
       "importPiModels": "Import Pi models",

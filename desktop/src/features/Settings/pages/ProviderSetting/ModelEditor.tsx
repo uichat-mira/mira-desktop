@@ -10,7 +10,7 @@ import { Select } from "@/shared/ui/Select";
 import { message } from "@/shared/ui/Message";
 
 const key = "settings.providers.";
-export function parseLimit(value:string) {
+function parseLimit(value:string) {
   if (!value) return undefined;
   const match = /^([1-9][0-9]*)([km]?)$/i.exec(value.trim());
   if (!match) return NaN;

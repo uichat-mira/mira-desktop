@@ -145,6 +145,7 @@ describe("independent language model settings", () => {
     await user.click(button("applyVision"));
     expect(updateLanguageModelProvider).not.toHaveBeenCalled();
     expect(button("testVision")).toBeDisabled();
+    expect(button("testModel")).toBeDisabled();
     await user.click(button("save"));
     expect(updateLanguageModelProvider).toHaveBeenCalledWith(provider.id,expect.objectContaining({models:[{id:"alias",name:"Relay",input:["text","image"]}]}));
   });
@@ -167,6 +168,27 @@ describe("independent language model settings", () => {
     await user.click(button("confirmDraft"));
     await user.click(button("save"));
     expect(updateLanguageModelProvider).toHaveBeenCalledWith(provider.id,expect.objectContaining({models:[{id:"alias",name:"Relay"}]}));
+  });
+
+  it("drops discovered limits in the editor when the endpoint changes", async () => {
+    vi.mocked(listLanguageModelProviders).mockResolvedValue([{ ...provider, models: [
+      { id: "relay", name: "Relay", discovered: { contextWindow: 131072 } },
+    ] }]);
+    vi.mocked(resolveCatalog).mockImplementation(async ({models}) => ({
+      relay: { vision: false, reasoning: false, levels: [], contextWindow: models[0].discovered?.contextWindow ?? 8192,
+        sources: {input:"unknown", reasoning:"unknown", maxTokens:"unknown", contextWindow:"catalog"} },
+    }));
+    const user = userEvent.setup();
+    render(<ProviderSettings />);
+    const dialog = within(await openExisting(user));
+    await user.click(dialog.getByRole("button", { name: "settings.providers.editModel" }));
+    expect(await dialog.findByPlaceholderText("128K")).toBeInTheDocument();
+    await user.click(dialog.getByRole("button", { name: "settings.providers.editModel" }));
+    const endpoint = dialog.getByRole("textbox", { name: "settings.providers.endpoint" });
+    await user.type(endpoint, "/other");
+    expect(endpoint).toHaveValue(provider.endpoint + "/other");
+    await user.click(dialog.getByRole("button", { name: "settings.providers.editModel" }));
+    expect(await dialog.findByPlaceholderText("8K")).toBeInTheDocument();
   });
 
   it("validates model limits and persists numeric overrides", async () => {
