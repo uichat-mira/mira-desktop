@@ -27,6 +27,8 @@ function stageTools(name, source, archive, cache, terminal) {
   const bin = path.join(terminal, "bin");
   if (name === "jq") {
     fs.copyFileSync(archive, path.join(bin, "jq"));
+    // A shared /Applications install must work for non-owner accounts.
+    // The verified executable contains no user data. Only its owner can write it.
     fs.chmodSync(path.join(bin, "jq"), 0o755);
     return;
   }

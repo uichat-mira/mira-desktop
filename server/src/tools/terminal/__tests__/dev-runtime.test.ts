@@ -7,6 +7,7 @@ import { afterEach, describe, expect, it } from "vitest";
 
 import {
   inspectTerminalDevRuntime,
+  resolveTerminalRuntimeExecutable,
   resolveTerminalDevRuntimeEnvironment,
 } from "../dev-runtime.js";
 
@@ -159,6 +160,28 @@ describe("Terminal Dev Runtime resolution", () => {
     );
   });
 
+  it("reserves project rg for the shell and keeps internal searches on trusted tools", () => {
+    const root = makeTempRoot();
+    const project = makeTempRoot();
+    const system = makeTempRoot();
+    const rg = systemExecutableName("rg");
+    writeManifest(root);
+    writeExecutable(project, rg);
+    writeExecutable(system, rg);
+    const env = {
+      UI_CHAT_DESKTOP_RESOURCES_ROOT: root,
+      UI_CHAT_WORKSPACE_ROOT: project,
+      PATH: [project, system].join(path.delimiter),
+    };
+    expect(inspectTerminalDevRuntime({ env }).components.ripgrep.source).toBe("project");
+    const bundled = path.join(root, "terminal-runtime/bin", rg);
+    expect(resolveTerminalRuntimeExecutable("ripgrep", env).executablePath).toBe(bundled);
+    fs.unlinkSync(bundled);
+    expect(resolveTerminalRuntimeExecutable("ripgrep", env).executablePath).toBe(path.join(system, rg));
+    fs.unlinkSync(path.join(system, rg));
+    expect(resolveTerminalRuntimeExecutable("ripgrep", env).source).toBe("unavailable");
+  });
+
   it("rejects a corrupted bundled executable and reports the system fallback", () => {
     const resourcesRoot = makeTempRoot();
     const systemRoot = makeTempRoot();
@@ -243,6 +266,18 @@ describe("Terminal environment diagnostics", () => {
     expect(process.env.PATH).toBe(original);
   });
 
+  it.runIf(process.platform === "darwin")("does not run Apple developer shims through PATH aliases", async () => {
+    const bin = makeTempRoot();
+    fs.symlinkSync("/usr/bin/git", path.join(bin, "git"));
+    fs.symlinkSync("/usr/bin/python3", path.join(bin, "python3"));
+    const result = await probeTerminalRuntime("absent", null, { PATH: bin });
+    for (const name of ["git", "python"]) {
+      expect(result.components.find((c) => c.component === name)).toMatchObject({
+        source: "system", status: "unknown",
+      });
+    }
+  });
+
   it("reports missing siblings and excludes the whole shared directory", () => {
     const root = makeTempRoot();
     writeManifest(root);
@@ -258,18 +293,20 @@ describe("Terminal environment diagnostics", () => {
     expect(components.uv.source).toBe("unavailable");
   });
 
-  it.skipIf(process.platform === "win32")(
-    "separates timeouts, malformed versions and failed inventories",
-    async () => {
+  it.skipIf(process.platform === "win32").each(["timeout", "invalid"])(
+    "classifies %s probes independently of unrelated tool startup",
+    async (scenario) => {
       const root = makeTempRoot();
       writeManifest(root);
       const file = path.join(root, "terminal-runtime/manifest.json");
       const manifest = JSON.parse(fs.readFileSync(file, "utf8"));
-      for (const [key, script] of Object.entries({
-        jq: "exec /bin/sleep 5",
-        ripgrep: "echo unknown",
-        uv: 'if [ "$1" = --version ]; then echo uv 1.2.3; else exit 1; fi',
-      })) {
+      const scripts: Record<string, string> = scenario === "timeout"
+        ? { jq: "exec /bin/sleep 5" }
+        : {
+            ripgrep: "echo unknown",
+            uv: 'if [ "$1" = --version ]; then echo uv 1.2.3; else exit 1; fi',
+          };
+      for (const [key, script] of Object.entries(scripts)) {
         const entry = manifest.components[key];
         const content = "#!/bin/sh\n" + script + "\n";
         fs.writeFileSync(path.join(root, entry.runtimePath), content);
@@ -283,17 +320,15 @@ describe("Terminal environment diagnostics", () => {
         "absent",
         null,
         { PATH: "", UI_CHAT_DESKTOP_RESOURCES_ROOT: root },
-        2500,
+        scenario === "timeout" ? 300 : undefined,
       );
       const statuses = Object.fromEntries(
         result.components.map((c) => [c.component, c.status]),
       );
-      expect(statuses).toMatchObject({
-        jq: "timeout",
-        ripgrep: "unknown",
-        managedPython: "failed",
-      });
+      if (scenario === "timeout") expect(statuses.jq).toBe("timeout");
+      else expect(statuses).toMatchObject({ ripgrep: "unknown", managedPython: "failed" });
     },
+    12_000,
   );
 });
 

@@ -204,6 +204,7 @@ export function inspectTerminalDevRuntime(
     env?: NodeJS.ProcessEnv;
     resourcesRoot?: string;
     systemPath?: string;
+    excludeProjectTools?: boolean;
     workspaceRoot?: string | null;
   } = {},
 ): TerminalDevRuntimeResolution {
@@ -309,7 +310,7 @@ export function inspectTerminalDevRuntime(
     if (windows && env.CONDA_PREFIX === virtual) project.unshift(virtual);
   }
   const search = [
-    ...new Set(project),
+    ...(input.excludeProjectTools ? [] : new Set(project)),
     ...pathEntries,
     ...dirs.filter((dir) => !project.includes(dir)),
   ];
@@ -399,8 +400,9 @@ export const resolveTerminalDevRuntimeEnvironment = (
 
 export const resolveTerminalRuntimeExecutable = (
   component: RuntimeComponentName,
+  env: NodeJS.ProcessEnv = process.env,
 ) => {
-  const result = inspectTerminalDevRuntime().components[component];
+  const result = inspectTerminalDevRuntime({ env, excludeProjectTools: true }).components[component];
   if (result.source === "project")
     return { source: "unavailable" as const, executablePath: undefined };
   return { ...result, source: result.source };

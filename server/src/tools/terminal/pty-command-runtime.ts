@@ -26,8 +26,8 @@ export type TerminalShellProfile =
 const escapeRegex = (input: string) =>
   input.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 
-const buildTerminalCompletionMarker = (invocationId: string) =>
-  `__MIRA_TERMINAL_DONE__:${invocationId}:${crypto.randomUUID().replace(/-/g, "")}`;
+const buildTerminalCompletionMarker = (mode: string) =>
+  `__MIRA_TERMINAL_DONE__:${mode}:${crypto.randomUUID().replace(/-/g, "")}`;
 
 const buildWrappedCommand = (
   profile: TerminalShellProfile,
@@ -35,10 +35,10 @@ const buildWrappedCommand = (
   marker: string,
 ) => {
   if (profile.argsMode === "powershell") {
-    return `& { ${command}; $code = if ($null -ne $LASTEXITCODE) { $LASTEXITCODE } else { 0 }; Write-Output "${marker}:$code" }`;
+    return `& { ${command}; $code = if ($null -ne $LASTEXITCODE) { $LASTEXITCODE } else { 0 }; Write-Output "\`n${marker}:$code" }`;
   }
   if (profile.argsMode === "cmd") {
-    return `(${command}) & echo ${marker}:%errorlevel%`;
+    return `(${command}) & echo. & echo ${marker}:%errorlevel%`;
   }
   return `{ ${command}; code=$?; printf '\\n${marker}:%s\\n' "$code"; }`;
 };
@@ -141,11 +141,9 @@ export const runPersistentCommand = async (input: {
     throw new Error("Terminal session aborted");
   }
 
-  // ConPTY inserts CRLF at column 80. Keep the full random nonce, but omit
-  // the variable-length invocation ID so even a signed exit code fits.
-  const marker = buildTerminalCompletionMarker(
-    input.shellProfile.argsMode === "powershell" ? "ps" : input.invocationId,
-  );
+  // Start each receipt on a fresh line. Keep the random nonce and leave room
+  // for a signed exit code even on an 80-column ConPTY.
+  const marker = buildTerminalCompletionMarker(input.shellProfile.argsMode);
   const markerPattern = new RegExp(`${escapeRegex(marker)}:(-?\\d+)`);
   const wrappedCommand = buildWrappedCommand(
     input.shellProfile,

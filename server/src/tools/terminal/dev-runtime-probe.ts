@@ -99,6 +99,12 @@ export async function probeTerminalRuntime(
       const name = item.component;
       // Never run user-provided script shims while displaying environment details.
       if (item.source !== "bundled") {
+        // Apple's developer shims can open the CLT installer even for --version.
+        if (process.platform === "darwin") {
+          const real = fs.realpathSync(file);
+          if (real === "/usr/bin/git" || real === "/usr/bin/python3")
+            return { ...item, status: "unknown" };
+        }
         const fd = fs.openSync(file, "r");
         const magic = Buffer.alloc(4);
         try {
