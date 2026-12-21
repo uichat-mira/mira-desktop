@@ -1,6 +1,6 @@
 # Skill Context / Progressive Disclosure 设计
 
-Status: Current
+Status: Superseded
 Protocol: V1 Settled
 Owner: chat / runtime / docs
 Last verified: 2026-07-23
@@ -8,12 +8,14 @@ Layer: raw-source
 Module: SKILL
 Feature: SkillContext
 Doc Type: design
-Canonical: true
+Canonical: false
 Related:
   - ./README.md
   - ./skill-runtime-design.md
   - ./skill-package-runtime-contract.md
   - ../harness/agentgraph-harness-protocol.md
+
+> SK01 已移除本文中的匹配器、披露视图和上下文提供器。当前行为见[技能合同](README.md)。
 
 ## Purpose
 
@@ -391,18 +393,8 @@ Runtime Pack / Environment
 → state.toolExposure
 ```
 
-文枢当前：
+文枢通过内置 MCP 提供文档能力，授权和依赖由「连接器 → 内置 → 文枢」管理。
 
-```text
-office_document
-→ built-in runtime capability
-
-wenshu-office verified ready
-→ office_pdf
-→ office_spreadsheet
-→ office_presentation
-eligible for Harness registry
-```
 
 Skill 命中不参与 capability 注册决策。
 
@@ -432,7 +424,9 @@ not_matched 时也必须明确记录，而不是无声缺失。
 
 ---
 
-## 14. 当前真实烟测结论
+## 14. 历史烟测记录
+
+以下 Office 示例记录旧版本行为，当前版本已退役这些内置包。
 
 ### 单轮 DCF
 

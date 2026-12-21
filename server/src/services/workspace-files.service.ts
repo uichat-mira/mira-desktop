@@ -10,6 +10,7 @@ import { badRequest, forbidden, notFound } from "@/utils/route-errors.js";
 
 const MAX_ENTRIES = 1000;
 const TEXT_LIMIT = 256 * 1024;
+const DOCUMENT_LIMIT = 16 * 1024 * 1024;
 const IMAGE_LIMIT = 2 * 1024 * 1024;
 const IMAGE_TYPES: Record<string,string> = {
   ".png":"image/png", ".jpg":"image/jpeg", ".jpeg":"image/jpeg",
@@ -37,8 +38,10 @@ async function resolveTarget(input: Input) {
 }
 
 async function boundedPreview(resource: Awaited<ReturnType<typeof resolveTarget>>): Promise<WorkspaceFilePreview> {
-  const mime=IMAGE_TYPES[path.extname(resource.real).toLowerCase()];
-  const limit=mime?IMAGE_LIMIT:TEXT_LIMIT;
+  const ext = path.extname(resource.real).toLowerCase();
+  const mime = IMAGE_TYPES[ext];
+  const format = (["docx","xlsx","pptx","pdf"] as const).find(name => ext === "." + name);
+  const limit = format ? DOCUMENT_LIMIT : mime ? IMAGE_LIMIT : TEXT_LIMIT;
   if (resource.stat.size>limit) return {kind:"unsupported"};
   // Read a bounded number of bytes from the opened regular file, not an
   // unbounded readFile; no executable HTML is ever sent to a preview iframe.
@@ -46,15 +49,17 @@ async function boundedPreview(resource: Awaited<ReturnType<typeof resolveTarget>
   try {
     const stat=await handle.stat();
     if (!stat.isFile() || stat.dev!==resource.stat.dev || stat.ino!==resource.stat.ino) throw forbidden("Workspace file changed; refresh before opening");
-    const buffer=Buffer.alloc(limit+1);
+    if (stat.size > limit) return {kind:"unsupported"};
+    const buffer=Buffer.alloc(stat.size+1);
     let bytesRead=0;
     while(bytesRead<buffer.length){
       const chunk=await handle.read(buffer,bytesRead,buffer.length-bytesRead,bytesRead);
       if(!chunk.bytesRead)break;
       bytesRead+=chunk.bytesRead;
     }
-    if (bytesRead>limit || stat.size>limit || (await handle.stat()).size>limit) return {kind:"unsupported"};
+    if (bytesRead!==stat.size || (await handle.stat()).size!==stat.size) return {kind:"unsupported"};
     const bytes=buffer.subarray(0,bytesRead);
+    if (format) return {kind:"document",format,base64:bytes.toString("base64")};
     if (mime) return {kind:"image",dataUrl:"data:"+mime+";base64,"+bytes.toString("base64")};
     try {
       const text=new TextDecoder("utf-8",{fatal:true}).decode(bytes);

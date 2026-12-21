@@ -2,7 +2,7 @@
 
 Status: In progress — Main/Utility runtime cutover
 Owner: language-models
-Last verified: 2026-12-16
+Last verified: 2026-12-21
 
 新语言模型配置不读取、同步、迁移或写入旧 Provider/ModelRoleConfig 数据。当前已建设独立配置数据域、模型发现及 Pi AI 原生调用测试入口；主模型和辅助模型绑定已独立建设；标题、长期记忆整理及显式线程摘要已切换至辅助模型；默认普通对话及 Durable Main/Child 已切换至新主模型；其余语言模型消费者也已切换。
 
@@ -39,12 +39,25 @@ Last verified: 2026-12-16
 
 - 新语言模型发现、测试及辅助调用使用同一中立 SOCKS5 transport（`services/model-network.ts`），复用通用代理设置。配置 SOCKS5 时，模型发现、测试、主模型和辅助模型请求通过 socks5h 将目标域名交给代理解析，代理失败时不回退直连。未配置代理时保持直连。主模型实际 SOCKS5 转发、逐步流式响应与拒绝直连回退已通过本地测试。
 
+## 模型能力定义
+
+- 模型条目可选 `input`（`["text"]` 或 `["text","image"]`）、`reasoning`（布尔值）及 `piTemplate`（Pi 接入商名与模型 ID，以首个斜杠分隔）。省略字段即自动。`GET /language-models/templates` 按协议返回本地 Pi 目录中的模板键。只允许当前协议的模板，失效时需重新选择或清空。
+- 输入模态、推理、窗口、输出上限逐项按手工值、指定模板、接入商发现值、Pi 同 ID 元数据的顺序解析。发现读取 `input_modalities` 或 `architecture.input_modalities` 以及布尔 `reasoning`，忽略未知形态。重新发现保留显式配置。切换协议时编辑器清除旧模板与发现值。
+- 思考档位和协议兼容参数来自 Pi 选定模型，不接受任意请求字段。模板不改变真实模型 ID、端点或认证。主、子智能体沿用现有模型身份与图片投影。辅助文本任务仍只接收文本。
+- `POST /language-models/providers/:id/test-vision` 接受 `{modelId}`。仅主动测试时向已保存模型发送随机六色块 PNG 和识别指令，独立于当前图片输入声明。只有答案匹配才成功，不读取工作区内容，不回写能力。识别失败可能来自模型回答格式或接入商，不能单凭失败断言模型不支持图片。
+
+### 界面能力预览
+
+- `GET /language-models/providers?resolved=1` 在每个接入商下返回按模型 ID 索引的 `resolved`。`POST /language-models/resolve` 只接受 `endpoint`、`protocol`、`models`，对未保存草稿执行同一解析，不收凭据、不访问接入商、不写库。已下架模板对应空值，可重新选择。
+- 展开模型可查看图片、推理、上下文与输出限制的来源。未知视觉按文本处理，单独标明未确认。容量可输入正整数、K 或 M，分别以 1024 和 1048576 换算。视觉测试通过后可将图片输入应用到草稿，保存接入商后生效。
+- 自定义 `thinkingLevelMap` 使用 Pi 原生档位，禁用值为 `null`，启用的推理档位映射为不重复的非空字符串。Off 允许时省略，关闭的协议编码交给 Pi。Responses 仅允许同名参数且不添加 max。恢复自动识别清除手工覆盖、模板和档位映射，保留发现信息。对话选择器显示模型视觉和实际档位，当前会话仍沿用原有强度选择逻辑。
+
 ## 主模型运行链路
 
 - `main-model.ts` 只解析当前账户的 main 绑定；默认普通对话 `main-chat.ts` 与 Durable Main/Child 使用同一 Pi 原生模型注册逻辑。Child 默认共享 Main，不读取旧 agentTask。历史会话的模型身份不自动迁移。
-- Pi 模型目录优先匹配精确 ID、协议与端点；输入模态及窗口仅在精确 ID 证据一致时复用。未知窗口传 0，未知输出上限应用 8192 token 请求策略，已知模型上限最多 32768。未知窗口不触发 Pi 原生阈值压缩；未知图像/推理能力不宣称支持。普通对话沿用现有原生上下文投影；文件解析后进入 Pi 文本输入，图片使用本地上传或 inline，不传宿主文件路径。
+- 自动匹配优先使用精确 ID、协议与端点，输入模态及窗口可复用 Pi 同 ID 一致值。未知窗口传 0，未知输出上限不向 OpenAI 协议填入虚构值，Claude 要求显式设置输出上限。未知窗口不触发 Pi 原生阈值压缩；未知图像/推理能力不宣称支持。普通对话沿用现有原生上下文投影；文件解析后进入 Pi 文本输入，图片使用本地上传或 inline，不传宿主文件路径。
 - 原生 ModelRef 由账户、接入商 ID、明确协议、端点及模型运行参数生成非凭据指纹；Run 在 admission 保存该身份，恢复时继续使用已有身份校验。改变绑定拒绝恢复，不重新执行旧工具。
-- 本地契约验证涵盖 Main/Child 同模型、实际 tool call/receipt、协议路径、图像、SOCKS5、空闲超时、会话身份及普通对话流式。真实商业服务验收尚未执行。
+- 本地契约验证涵盖 Main/Child 同模型、实际 tool call/receipt、协议路径、图像、SOCKS5、空闲超时、会话身份及普通对话流式。2026-12-21 主会场通过 OpenAI Chat Completions 在隔离配置使用 `deepseek/deepseek-flash` 模板验证 `deepseek-v4.1-flash-1214`，随机色块识别及主智能体读取合成 PNG 均通过。
 
 ## 第三批清退边界（历史）
 

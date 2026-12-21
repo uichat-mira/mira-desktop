@@ -117,7 +117,7 @@ describe("MicroAppsSettings", () => {
       "settings.microApps.capabilityTags.toolkit",
     );
     expect(screen.getByTestId("studio-entry-capability-notion-basic")).toBeInTheDocument();
-    expect(screen.getByTestId("studio-entry-capability-officeSuite-skill")).toBeInTheDocument();
+    expect(screen.queryByTestId("studio-entry-capability-officeSuite-skill")).not.toBeInTheDocument();
     expect(screen.queryByTestId("studio-entry-capability-newsHub-mcp")).not.toBeInTheDocument();
     expect(screen.queryByTestId("studio-entry-capability-mailCenter-mcp")).not.toBeInTheDocument();
     expect(screen.queryByTestId("studio-entry-icon-computerUse")).not.toBeInTheDocument();
@@ -140,13 +140,7 @@ describe("MicroAppsSettings", () => {
     );
 
     await screen.findByTestId("micro-apps-capability-filters");
-
-    await userEvent.click(
-      screen.getByRole("button", { name: "settings.microApps.filters.skill" }),
-    );
-    expect(screen.getByTestId("studio-entry-card-officeSuite")).toBeInTheDocument();
-    expect(screen.queryByTestId("studio-entry-card-notion")).not.toBeInTheDocument();
-    expect(screen.queryByTestId("studio-entry-card-evolvingKnowledge")).not.toBeInTheDocument();
+    expect(screen.queryByTestId("studio-entry-card-officeSuite")).not.toBeInTheDocument();
 
     await userEvent.click(
       screen.getByRole("button", { name: "settings.microApps.filters.unclassified" }),
@@ -168,6 +162,7 @@ describe("MicroAppsSettings", () => {
     );
 
     await screen.findByTestId("micro-apps-capability-filters");
+    expect(screen.queryByTestId("studio-entry-card-officeSuite")).not.toBeInTheDocument();
     expect(screen.getByTestId("micro-apps-search-control")).toHaveClass("w-8");
 
     await userEvent.click(

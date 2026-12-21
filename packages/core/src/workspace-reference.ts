@@ -48,6 +48,7 @@ export type WorkspaceFileNode = {
 export type WorkspaceFilePreview =
   | { kind: "text"; text: string }
   | { kind: "image"; dataUrl: string }
+  | { kind: "document"; format: "docx" | "xlsx" | "pptx" | "pdf"; base64: string }
   | { kind: "unsupported" };
 
 export type WorkspaceFileView = {

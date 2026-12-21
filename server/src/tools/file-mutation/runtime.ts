@@ -55,7 +55,7 @@ export type FileMutationRuntimeContext = {
 
 export type WriteMutationInput = {
   path: string;
-  content: string;
+  content: string | Buffer;
   overwrite?: boolean;
 };
 
@@ -289,12 +289,18 @@ export const executeWriteMutation = async (
         );
       }
 
-      const afterTextForDiff = existingFormat
-        ? adaptLineEndings(input.content, existingFormat.lineEnding)
-        : input.content;
-      const encoded = existingFormat
-        ? encodeMutationText(input.content, existingFormat)
-        : Buffer.from(input.content, "utf8");
+      let encoded: Buffer;
+      let afterTextForDiff: string;
+      if (typeof input.content === "string") {
+        afterTextForDiff = existingFormat ? adaptLineEndings(input.content, existingFormat.lineEnding) : input.content;
+        encoded = existingFormat ? encodeMutationText(input.content, existingFormat) : Buffer.from(input.content, "utf8");
+      } else {
+        // A package copy preserves the source bytes and never echoes a script or binary into model history.
+        encoded = input.content;
+        beforeTextForDiff = undefined;
+        afterTextForDiff = "";
+        diffUnavailableReason = "source_unavailable";
+      }
 
       context.pushEvent?.({
         type: "invocation:progress",

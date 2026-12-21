@@ -13,10 +13,10 @@ import {
 } from "../harness/invocations.js";
 import {
   getReadableResourceImplementation,
+  getToolImplementation,
   listInternalToolDefinitions,
   listReadableResourceDefinitions,
 } from "../harness/registry.js";
-import { isNativeOfficeTool } from "../harness/native-office-scope.js";
 import { resolveHarnessToolExposure } from "../harness/exposure.js";
 import { resolveHarnessCapabilityDiagnostics } from "../harness/capability-diagnostics.js";
 import { resolveHarnessToolCandidatesForTurn } from "../harness/tool-candidates.js";
@@ -205,6 +205,13 @@ const requireAuthenticatedUserId = (request: {
   }
   return userId;
 };
+
+// Reject unavailable tools before opening an SSE response. In-process
+// connectors require a live local chat session, never a Tool Lab request.
+function requireLabTool(id:string) {
+  if (id.startsWith("mcp:builtin~") || !getToolImplementation(id))
+    throw mcpNotFound("Tool is unavailable on this surface.");
+}
 
 const resolveToolLabBrowserRunStep = (input: {
   toolId: string;
@@ -876,7 +883,7 @@ const mcpRoutes: FastifyPluginAsync = async (app) => {
       },
     },
     routeHandler("Failed to list MCP tools", async (request) => {
-      const internalDefinitions = listInternalToolDefinitions().filter(definition => !isNativeOfficeTool(definition.id));
+      const internalDefinitions = listInternalToolDefinitions();
       if (!request.query.query && !request.query.source) {
         return success(
           projectToolDefinitionsRuntimeReadiness(
@@ -1075,7 +1082,7 @@ const mcpRoutes: FastifyPluginAsync = async (app) => {
       },
     },
     routeHandler("Failed to execute MCP invocation", async (request) => {
-      if (isNativeOfficeTool(request.body.toolId)) throw mcpNotFound("Tool is unavailable on this surface.");
+      requireLabTool(request.body.toolId);
       const runStep = resolveToolLabBrowserRunStep({
         toolId: request.body.toolId,
         args: request.body.args,
@@ -1144,7 +1151,7 @@ const mcpRoutes: FastifyPluginAsync = async (app) => {
       },
     },
     routeHandler("Failed to stream MCP invocation", async (request, reply) => {
-      if (isNativeOfficeTool(request.body.toolId)) throw mcpNotFound("Tool is unavailable on this surface.");
+      requireLabTool(request.body.toolId);
       const runStep = resolveToolLabBrowserRunStep({
         toolId: request.body.toolId,
         args: request.body.args,
@@ -1269,7 +1276,7 @@ const mcpRoutes: FastifyPluginAsync = async (app) => {
       },
     },
     routeHandler("Failed to resolve MCP invocation approval", async (request) => {
-      if (isNativeOfficeTool(request.body.toolId)) throw mcpNotFound("Tool is unavailable on this surface.");
+      if (request.body.toolId) requireLabTool(request.body.toolId);
       const resolution = await resolveHarnessInvocationApproval({
         invocationId: request.params.id,
         decision: request.body.decision,

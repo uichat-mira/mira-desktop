@@ -59,8 +59,6 @@ build-dist.js --mac
   -> pnpm version:sync
   -> pnpm internal:prepare:desktop-artifacts
        = node scripts/prepare-desktop-artifacts.js
-         + pnpm prepare:vivliostyle-runtime
-         + node scripts/stage-vivliostyle-runtime.mjs
   -> electron-builder --mac --projectDir=.artifacts/electron-app
   -> cleanup .artifacts / 旧 release
 ```
@@ -166,7 +164,6 @@ node-pty 包内含 prebuilds/darwin-x64 与 darwin-arm64
 
 ### ⑤ 已跨平台、无需改的环节
 
-- `scripts/prepare-vivliostyle-runtime.mjs` 已按 `process.platform` 分支（`vivliostyle.cmd` vs `vivliostyle`）；
 - `electron-builder.yml` 已声明 `mac.target: dmg` + `icons/icon.icns`；
 - `electron/main.cjs` 使用 `process.resourcesPath`，并在无 bundled node 时以 `ELECTRON_RUN_AS_NODE=1` + `process.execPath` 启动 backend，天然适配 `.app/Contents/Resources`；
 - `electron/preload.cjs` 暴露 `desktopRuntime.platform = process.platform`。
@@ -177,7 +174,7 @@ node-pty 包内含 prebuilds/darwin-x64 与 darwin-arm64
 | --- | --- | --- |
 | ① 仅 OS 相关 | Windows 二进制 / 注册表 / PowerShell | Native Host `.exe`、Piper、Terminal Runtime |
 | ② 仅架构相关 | native 包按平台选择 | `sharp` / `sqlite-vec` / `node-pty` 的 staging 选择 |
-| ③ 无需改 | 渲染器 / 后端 bundle / Vivliostyle / builder 配置 | `internal:build:desktop`、`.app` 资源结构 |
+| ③ 无需改 | 渲染器 / 后端 bundle / builder 配置 | `internal:build:desktop`、`.app` 资源结构 |
 
 ## 候选构建路线（Intel 优先，待确认）
 

@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { formatSkillCatalog, isStandardManifest, parseFrontmatter, projectSkillMetadata, validateSkillSummary } from "./standard-manifest";
+import { isStandardManifest, parseFrontmatter, projectSkillMetadata, validateSkillSummary } from "./standard-manifest";
 
 describe("Agent Skills standard metadata", () => {
   it("parses BOM, CRLF, folded YAML and nested metadata without changing source bytes", () => {
@@ -62,16 +62,5 @@ describe("Agent Skills standard metadata", () => {
     expect(projectSkillMetadata(frontmatter).allowedTools).toBe('["read","terminal"]');
     expect(() => validateSkillSummary(frontmatter, "another", true)).toThrow();
     expect(validateSkillSummary(frontmatter, "legacy", true).name).toBe("legacy");
-  });
-
-  it("only exposes summaries, escapes XML and filters explicit-only skills", () => {
-    const prompt = formatSkillCatalog([
-      {name: "visible", description: '<skill> & "quoted" \'text\'', disableModelInvocation: false},
-      {name: "hidden", description: "private content", disableModelInvocation: true},
-    ]);
-    expect(prompt).toContain("&lt;skill&gt; &amp; &quot;quoted&quot; &apos;text&apos;");
-    expect(prompt).toContain("skill://visible/SKILL.md");
-    expect(prompt).not.toContain("private content");
-    expect(formatSkillCatalog([])).toBe("");
   });
 });

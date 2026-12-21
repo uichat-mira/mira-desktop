@@ -120,11 +120,11 @@ const projectReadEvidence = (toolId: string, result: Record<string, unknown>, is
       typeof result.sizeBytes === "number" ? result.sizeBytes : undefined;
     const maxBytes =
       typeof result.maxBytes === "number" ? result.maxBytes : undefined;
-    const suggestedSkill =
-      typeof result.suggestedSkill === "string" ? result.suggestedSkill : undefined;
+    const suggestedConnector =
+      typeof result.suggestedConnector === "string" ? result.suggestedConnector : undefined;
     const gap =
       reason === "office_owned"
-        ? `Office-native file ${path} is owned by the ${suggestedSkill ?? fileType ?? "Office"} Skill domain.`
+        ? `Office-native file ${path} requires the authorized WenShu MCP connector.`
         : reason === "file_too_large"
           ? `Image file ${path} exceeds the canonical read image transport limit.`
           : reason === "unknown_encoding"
@@ -144,7 +144,7 @@ const projectReadEvidence = (toolId: string, result: Record<string, unknown>, is
         ...(mimeType ? [`mimeType=${mimeType}`] : []),
         ...(sizeBytes === undefined ? [] : [`sizeBytes=${sizeBytes}`]),
         ...(maxBytes === undefined ? [] : [`maxBytes=${maxBytes}`]),
-        ...(suggestedSkill ? [`suggestedSkill=${suggestedSkill}`] : []),
+        ...(suggestedConnector ? [`suggestedConnector=${suggestedConnector}`] : []),
       ],
       gaps: [gap],
       status: "partial",
@@ -158,7 +158,7 @@ const projectReadEvidence = (toolId: string, result: Record<string, unknown>, is
           ...(mimeType ? { mimeType } : {}),
           ...(sizeBytes === undefined ? {} : { sizeBytes }),
           ...(maxBytes === undefined ? {} : { maxBytes }),
-          ...(suggestedSkill ? { suggestedSkill } : {}),
+          ...(suggestedConnector ? { suggestedConnector } : {}),
         },
         truncated: false,
         redacted: false,
@@ -1118,31 +1118,6 @@ export const projectToolEvidence = (
         ...(Array.isArray(result.files) ? { fileCount: files } : {}),
         ...(Array.isArray(result.comments) ? { commentCount: comments } : {}),
         ...(Array.isArray(result.reviews) ? { reviewCount: reviews } : {}),
-      },
-    });
-  }
-
-  const unwrapped = asRecord(result.result) ?? result;
-
-  if (definition.id.startsWith("office_")) {
-    const operation = typeof result.operation === "string" ? result.operation : "unknown";
-    const pathFacts = [
-      typeof result.inputPath === "string" ? `Source: ${result.inputPath}` : undefined,
-      typeof result.outputPath === "string" ? `Output: ${result.outputPath}` : undefined,
-    ].filter((value): value is string => Boolean(value));
-    const detail = result.summary ?? result.runtime ?? result.validation ?? result.verification ?? result.recalculation ?? result.data;
-    return baseEvidence({
-      result,
-      isError: normalized.isError,
-      actionTaken: `Executed ${definition.id} operation ${operation}.`,
-      facts: [`toolId=${definition.id}`, ...pathFacts, ...(detail === undefined ? [] : [`Result: ${textPreview(detail)}`])],
-      data: {
-        kind: definition.id,
-        operation,
-        ...(typeof result.inputPath === "string" ? { inputPath: result.inputPath } : {}),
-        ...(typeof result.outputPath === "string" ? { outputPath: result.outputPath } : {}),
-        ...(detail === undefined ? {} : { detailPreview: textPreview(detail) }),
-        ...(typeof result.count === "number" ? { count: result.count } : {}),
       },
     });
   }

@@ -1,3 +1,4 @@
+import { modelMetadata } from "./model-metadata.js";
 import { normalizeContext, type Context, type Model, type SimpleStreamOptions } from "pi-ai-durable";
 import { openAICompletionsApi } from "pi-ai-durable/api/openai-completions.lazy";
 import { openAIResponsesApi } from "pi-ai-durable/api/openai-responses.lazy";
@@ -20,10 +21,13 @@ export function bindLanguageModel(connection: Connection, modelId: string, metad
   const entry = connection.models.find(model => model.id === modelId);
   if (!entry) throw badRequest("Model is not configured for this provider");
   if (!connection.apiKey) throw badRequest("The configured Pi AI protocol requires an API key");
+  const resolved = modelMetadata(entry, connection);
   const model: Model<LanguageModelProtocol> = {
     ...metadata,
-    contextWindow: entry.contextWindow ?? entry.discovered?.contextWindow ?? metadata.contextWindow,
-    maxTokens: Math.min(metadata.maxTokens, entry.maxTokens ?? entry.discovered?.maxTokens ?? metadata.maxTokens),
+    ...resolved.options,
+    // Text utilities and explicit image probes own their request modality and output cap.
+    contextWindow: resolved.contextWindow || metadata.contextWindow,
+    maxTokens: Math.min(metadata.maxTokens, resolved.maxTokens || metadata.maxTokens),
     id: entry.id,
     name: entry.name,
     provider: "mira-language-" + connection.id,

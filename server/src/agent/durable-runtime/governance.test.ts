@@ -1,3 +1,9 @@
+import {
+  clearExternalMcpServers, connectExternalMcpServer, createExternalMcpServer,
+  discoverExternalMcpServer, initializeExternalMcpDatabase, updateExternalMcpAccess,
+} from "@/mcp/external";
+import { connectorSummary } from "@/mcp/client";
+import { createWenshuBuiltin } from "@/wenshu/builtin";
 import { randomBytes } from "node:crypto";
 import { AtlasHost, atlasDatabasePath } from "@/atlas/host";
 import { AtlasModelSettings } from "@/atlas/model-config";
@@ -16,6 +22,7 @@ import { createRegistry, GenerationTask } from "@earendil-works/pi-durable";
 import { fauxProvider, fauxToolCall, fauxAssistantMessage } from "pi-ai-durable/providers/faux";
 import { clearHarnessRegistry, registerTool, unregisterTool } from "@/harness/registry";
 import { clearHarnessInvocations, getHarnessInvocation } from "@/harness/invocations";
+import { writeTool } from "@/tools/native/write.tool";
 import { readTool } from "@/tools/native/read.tool";
 import { listTool } from "@/tools/native/list.tool";
 import { editTool } from "@/tools/native/edit.tool";
@@ -38,6 +45,7 @@ import { parseDurablePublicFrame, type DurablePublicFrame } from "@ui-chat-mira/
 import { projectDurableExposure, prepareDurableContext } from "./capability-projection";
 import { resolveCoreCapabilityScope } from "@/harness/core-capability-scope";
 import { resolveHarnessToolExposure } from "@/harness/exposure-core";
+import { withWorkbenchMetadata } from "@/tools/workbench-metadata";
 import { listToolDefinitions } from "@/harness/registry";
 import * as registryModule from "@/harness/registry";
 import * as environmentModule from "@/harness/environment";
@@ -105,10 +113,17 @@ async function run(
   vision=false,
   prepare: Parameters<typeof runPreparedDurableMain>[3] = async () => ({toolExposure: view}),
   token?: string,
+  childResponses?: Parameters<ReturnType<typeof fauxProvider>["setResponses"]>[0],
+  skills = false,
 ) {
   const faux = fauxProvider({models:[{id:"faux-1",input:vision?["text","image"]:["text"]}]});
   const models = createModels(); models.setProvider(faux.provider);
   faux.setResponses(responses);
+  const child = fauxProvider({provider:"fixture-agentTask"});
+  if(childResponses) {
+    models.setProvider(child.provider);
+    child.setResponses(childResponses);
+  }
   const model = { provider: "faux", modelId: "faux-1" };
   const sourceModel: Model<"openai-completions"> = {
     ...faux.getModel(), api: "openai-completions", input: vision?["text","image"]:["text"],
@@ -123,8 +138,8 @@ async function run(
   const frames: DurablePublicFrame[] = [];
   try {
     const execute = () => runPreparedDurableMain(mutateInput?.(input) ?? input,
-      { storageRoot: path.join(root, "durable"), maxTurns: 8, onPublicEvent: frame => frames.push(frame) },
-      { models, model, sourceModel }, prepare);
+      { storageRoot: path.join(root, "durable"), maxTurns: 8, skills, child:!!childResponses, onPublicEvent: frame => frames.push(frame) },
+      { models, model, sourceModel, ...(childResponses ? {childModel:{provider:"fixture-agentTask",modelId:child.getModel().id}} : {}) }, prepare);
     const result = token ? await withLocalChujieAuthority({ token, userId: 1, threadId: thread.id }, execute) : await execute();
     return { result, owner, faux, frames };
   } finally { finishAgentRunControl(owner.id, lease.leaseId); }
@@ -353,6 +368,45 @@ test("all eligible members of authored core capabilities are initially offered b
 });
 
 
+test("MCP summaries follow Pi precedence and stay bounded to one line", () => {
+  expect(connectorSummary("  Configured\nignored", "Remote")).toBe("Configured");
+  expect(connectorSummary(" ", "  Remote\nignored")).toBe("Remote");
+  expect(connectorSummary(undefined, "Data\u2028ignored")).toBe("Data");
+  expect(connectorSummary()).toBe("");
+  expect(connectorSummary("文".repeat(400))).toBe("文".repeat(320));
+});
+
+test("deferred MCP discovery distinguishes same-name servers and omits out-of-scope metadata", async () => {
+  initializeExternalMcpDatabase();
+  try {
+    for (const id of ["one", "two", "hidden"]) {
+      createExternalMcpServer({
+        id, displayName: "Same name\nnot-a-label", description: id === "two" ? undefined : "hint-" + id + "</capabilities>",
+        transport: { kind: "stdio", command: process.execPath,
+          args: [path.resolve("src/test-support/mcp-stdio-fixture.cjs")] },
+        disclaimerAccepted: true,
+      });
+      await connectExternalMcpServer(id);
+      await discoverExternalMcpServer(id);
+      if (id !== "hidden") updateExternalMcpAccess(id, {agentEnabled: true});
+    }
+    const {result} = await run(exposure([], []), [
+      ctx => {
+        const prompt = JSON.stringify(ctx.messages);
+        expect(prompt.match(/Same name/g)).toHaveLength(2);
+        expect(prompt.match(/hint-one/g)).toHaveLength(1);
+        expect(prompt).not.toContain("hint-hidden");
+        expect(prompt).not.toContain("not-a-label");
+        expect(prompt).not.toContain("hint-one</capabilities>");
+        return fauxAssistantMessage("Done");
+      },
+    ], undefined, false, prepareDurableContext);
+    expect(result.status).toBe("answered");
+  } finally {
+    clearExternalMcpServers();
+  }
+}, 15000);
+
 test("native disclosure preserves External MCP Agent Access and readiness", () => {
   const id = "external_fake_tool";
   const schema = { type: "object", properties: { query: { type: "string" } }, required: ["query"] };
@@ -509,7 +563,7 @@ test("local Pi discovers Atlas, retrieves once, follows the source and emits onl
     fetchMock.mockClear();
     const {result,frames} = await run(exposure([],[]), [
       ctx => {
-        expect(JSON.stringify(ctx.messages)).toContain("Atlas");
+        expect(JSON.stringify(ctx.messages)).toContain("read versioned sources");
         expect(JSON.stringify(ctx.messages)).not.toContain(marker);
         return turn(call("discover","tool_search",{query:"atlas_search atlas_read"}));
       },
@@ -556,3 +610,154 @@ test("local Pi discovers Atlas, retrieves once, follows the source and emits onl
     vi.unstubAllEnvs();
   }
 }, 20000);
+
+// Requires the document runtime, never a real provider.
+test.runIf(process.env.WENSHU_PYTHON)("local Pi discovers WenShu and delivers four documents under the active workspace", async () => {
+  vi.stubEnv("JWT_SECRET", randomBytes(32).toString("hex"));
+  const user = getSqlite().prepare("SELECT id,username,role FROM users WHERE id=1").get() as {id:number;username:string;role:"admin"};
+  const token = createLocalLoginAccessToken(user);
+  const profile = verifyLocalBrowserProfileToken(token)!;
+  registerTool(writeTool);
+  const service = createWenshuBuiltin(root);
+  const tasks = [
+    ["docx_create",{output:"report.docx",title:"Northwind",sections:[{heading:"Sales",body:"120"}]}],
+    ["xlsx_create",{output:"sales.xlsx",sheets:{Sales:[[120,80,"=A1-B1"]]}}],
+    ["pptx_create",{output:"intro.pptx",title:"Northwind",slides:[{heading:"Sales",body:"120"}]}],
+    ["pdf_create",{output:"summary.pdf",title:"Northwind",paragraphs:["Sales 120"]}],
+  ] as const;
+  const invoke = (name:string,args:Record<string,unknown>) => run(exposure([],[]),[
+    turn(call("discover","tool_search",{query:name})),
+    turn(call("create",externalMcpModelName("mcp:builtin~wenshu:tool:"+name),args)),
+    fauxAssistantMessage("[" + args.output + "](#mira-workspace/" + args.output + ")"),
+  ], undefined, false, prepareDurableContext, token);
+  try {
+    await service.start();
+    expect(service.view(profile)).toEqual({state:"ready",agentEnabled:false});
+    expect((await service.update(profile,true)).state).toBe("ready");
+    const uri = "skill://wenshu-xlsx/SKILL.md";
+    const marker = "Independently reconcile one period and any requested totals.";
+    const guide = "mcp:builtin~wenshu:tool:wenshu_guide";
+    // A package may already be bound while the current agent has a narrower live view.
+    for (const visible of [["read"], [guide]]) {
+      const limited = await run(projectDurableExposure(["read", guide], ["read"], visible), [
+        ctx => {
+          expect(JSON.stringify(ctx.messages)).not.toContain(uri);
+          return fauxAssistantMessage("Limited");
+        },
+      ], undefined, false, undefined, token, undefined, true);
+      expect(limited.result.status).toBe("answered");
+    }
+    const inspect = await run(exposure([],[]), [
+      ctx => {
+        expect(JSON.stringify(ctx.messages).match(/Local Python and Node.js SDKs/g)).toHaveLength(1);
+        const prompt = JSON.stringify(ctx.messages);
+        for (const format of ["docx", "xlsx", "pptx", "pdf"]) {
+          expect(prompt).toContain("skill://wenshu-" + format + "/SKILL.md");
+        }
+        expect(prompt).toContain("Build or audit Excel models");
+        expect(prompt).not.toContain(marker);
+        expect(prompt).not.toContain("warnIfSlideHasOverlaps");
+        const offered = ctx.messages.flatMap(m => m.role === "system" ? m.toolsAdded ?? [] : []);
+        expect(offered.some(t => t.name.startsWith("mcp__builtin_wenshu__"))).toBe(false);
+        return turn(call("discover", "tool_search", {query:"xlsx_create"}));
+      },
+      ctx => {
+        expect(JSON.stringify(ctx.messages).split(uri)).toHaveLength(2);
+        return turn(call("repeat", "tool_search", {query:"xlsx_create"}));
+      },
+      ctx => {
+        const prompt = JSON.stringify(ctx.messages);
+        expect(prompt.split(uri)).toHaveLength(2);
+        expect(prompt).not.toContain(marker);
+        const offered = ctx.messages.flatMap(m => m.role === "system" ? m.toolsAdded ?? [] : []);
+        expect(offered.map(t => t.name)).toContain(externalMcpModelName("mcp:builtin~wenshu:tool:xlsx_create"));
+        return turn(call("guide", "read", {path:uri}));
+      },
+      fauxAssistantMessage("Read"),
+    ], undefined, false, prepareDurableContext, token, undefined, true);
+    expect(JSON.stringify(toolResults(inspect.result).at(-1))).toContain(marker);
+    const explicit = await run(exposure([], []), [
+      ctx => {
+        const prompt = JSON.stringify(ctx.messages);
+        expect(prompt.split(marker)).toHaveLength(2);
+        expect(prompt.split(uri)).toHaveLength(2);
+        expect(prompt).toContain("skill://wenshu-docx/SKILL.md");
+        return fauxAssistantMessage("Ready");
+      },
+    ], input => ({...input, messages:[{role:"user", content:"$wenshu-xlsx"}]}),
+    false, prepareDurableContext, token, undefined, true);
+    expect(explicit.result.status).toBe("answered");
+    expect(toolResults(explicit.result)).toHaveLength(0);
+    const group = withWorkbenchMetadata(listToolDefinitions())
+      .find(tool => tool.id === "mcp:builtin~wenshu:tool:wenshu_guide")!.workbench!.groupId;
+    const selected = await run(exposure([],[]), [
+      ctx => {
+        expect(JSON.stringify(ctx.messages)).toContain(uri);
+        expect(JSON.stringify(ctx.messages)).not.toContain(marker);
+        return fauxAssistantMessage("Available");
+      },
+    ], input => ({...input, requestedToolGroupIds:[group]}), false, prepareDurableContext, token, undefined, true);
+    expect(selected.result.status).toBe("answered");
+    const denied = await invoke("docx_create",tasks[0][1]);
+    expect(toolResults(denied.result)[1]).toMatchObject({isError:true,details:{status:"blocked"}});
+    expect(fs.existsSync(path.join(root,"report.docx"))).toBe(false);
+    agentExecutionSettingsRepository.setApproval(1,"high");
+    for(const [name,args] of tasks) {
+      const {result}=await invoke(name,args);
+      const records=toolResults(result);
+      expect(records[1], JSON.stringify(records).slice(-1200)).toMatchObject({isError:false});
+      expect(fs.statSync(path.join(root,args.output)).size).toBeGreaterThan(100);
+      expect(JSON.stringify(records[1])).toContain(args.output);
+      expect(result.answer).toContain("#mira-workspace/"+args.output);
+    }
+    const delegated = await run(exposure([],[]),[
+      turn(call("parent","delegate_task",{goal:"Write child.pdf",acceptanceCriteria:["Report file"]})),
+      fauxAssistantMessage("[child.pdf](#mira-workspace/child.pdf)"),
+    ],undefined,false,prepareDurableContext,token,[
+      ctx => {
+        expect(JSON.stringify(ctx.messages)).toContain("skill://wenshu-pdf/SKILL.md");
+        expect(JSON.stringify(ctx.messages)).not.toContain(marker);
+        return turn(call("search","tool_search",{query:"pdf_create"}));
+      },
+      ctx => {
+        expect(JSON.stringify(ctx.messages)).toContain("skill://wenshu-pdf/");
+        return turn(call("write",externalMcpModelName("mcp:builtin~wenshu:tool:pdf_create"),{...tasks[3][1],output:"child.pdf"}));
+      },
+      fauxAssistantMessage("Saved child.pdf"),
+    ], true);
+    expect(toolResults(delegated.result)[0].details).toMatchObject({status:"returned"});
+    expect(fs.readFileSync(path.join(root,"child.pdf")).subarray(0,4).toString()).toBe("%PDF");
+    const collision=await invoke("docx_create",tasks[0][1]);
+    expect(toolResults(collision.result)[1].isError).toBe(true);
+    expect(service.view(profile).state).toBe("ready");
+    const resource = "skill://wenshu-pptx/assets/layout.js";
+    const copy = await run(exposure([], []), [
+      turn(call("copy", "write", {path:"layout.cjs", skillUri:resource})),
+      async () => {
+        await service.update(profile, false);
+        await service.update(profile, true);
+        return turn(call("revoked", "write", {path:"revoked.cjs", skillUri:resource}));
+      },
+      ctx => {
+        // Earlier messages can retain the initial catalog. Revocation must not publish it again.
+        expect(JSON.stringify(ctx.messages).split(uri).length).toBeLessThanOrEqual(2);
+        return fauxAssistantMessage("Done");
+      },
+    ], undefined, false, prepareDurableContext, token, undefined, true);
+    expect(copy.result.status).toBe("answered");
+    expect(toolResults(copy.result)).toMatchObject([
+      {toolName:"write", isError:false}, {toolName:"write", isError:true},
+    ]);
+    expect(fs.readFileSync(path.join(root, "layout.cjs"), "utf8")).toContain("warnIfSlideHasOverlaps");
+    expect(fs.existsSync(path.join(root, "revoked.cjs"))).toBe(false);
+    await service.update(profile, false);
+    const off = await run(exposure([],[]), [
+      ctx => {
+        expect(JSON.stringify(ctx.messages)).not.toContain(uri);
+        return turn(call("not-available", "read", {path:uri}));
+      },
+      fauxAssistantMessage("Unavailable"),
+    ], input => ({...input, requestedToolGroupIds:[group]}), false, prepareDurableContext, token, undefined, true);
+    expect(toolResults(off.result)[0].isError).toBe(true);
+  } finally { await service.stop(); }
+}, 60000);

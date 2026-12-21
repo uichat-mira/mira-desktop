@@ -1,10 +1,11 @@
 import { useCallback, useEffect, useRef, useState } from "react";
-import { ArrowUpRight, BookOpen, PlugZap, Plus, RefreshCw, Search, Terminal } from "lucide-react";
+import { ArrowUpRight, BookOpen, FileText, PlugZap, Plus, RefreshCw, Search, Terminal } from "lucide-react";
 import { Link } from "react-router-dom";
 import { IconButton, TextInput } from "@/shared/ui";
 import ExtensionCard from "../ExtensionCard";
 import { EXTENSION_CATALOG_GRID_CLASS, EXTENSION_CATALOG_SCROLL_CLASS } from "../catalogStyles";
-import { getAtlasAgent, checkAtlasAgent, setAtlasAgent, type AtlasAgentAccess } from "@/shared/api/atlas";
+import { getWenshuAgent, checkWenshuAgent, installWenshu, setWenshuAgent } from "@/shared/api/wenshu";
+import { getAtlasAgent, checkAtlasAgent, setAtlasAgent } from "@/shared/api/atlas";
 import { useTranslation } from "react-i18next";
 import Alert from "@/shared/ui/Alert";
 import { message } from "@/shared/ui/Message";
@@ -24,6 +25,33 @@ import {
 import McpConfigModalContent from "./components/McpConfigModalContent";
 import McpManagementModal from "./components/McpManagementModal";
 import CustomMcpConfigModalContent from "./components/CustomMcpConfigModalContent";
+
+function useBuiltin(load:typeof getAtlasAgent) {
+  const { t } = useTranslation();
+  const [access, setAccess] = useState<{state:string;agentEnabled:boolean} | null>(null);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const serial = useRef(0);
+  const refresh = useCallback(async (request: () => Promise<{state:string;agentEnabled:boolean}>) => {
+    const id = ++serial.current;
+    setBusy(true);
+    setError(null);
+    try {
+      const status = await request();
+      if (id === serial.current) setAccess(status);
+    } catch (error) {
+      if (id !== serial.current) return;
+      setAccess(null);
+      setError(error instanceof Error ? error.message : t("atlas.settings.agent.host"));
+    } finally {
+      if (id === serial.current) setBusy(false);
+    }
+  }, [t]);
+
+  useEffect(() => { void refresh(load); }, [refresh, load]);
+
+  return {access, busy, error, refresh};
+}
 
 export default function ConnectorsPage() {
   const { t } = useTranslation();
@@ -135,27 +163,12 @@ export default function ConnectorsPage() {
     });
   };
 
-  const [atlas, setAtlas] = useState<AtlasAgentAccess | null>(null);
-  const [busy, setBusy] = useState(false);
-  const [atlasError, setAtlasError] = useState<string | null>(null);
-  const serial = useRef(0);
-  const readAtlas = useCallback(async (request: () => Promise<AtlasAgentAccess>) => {
-    const id = ++serial.current;
-    setBusy(true);
-    setAtlasError(null);
-    try {
-      const status = await request();
-      if (id === serial.current) setAtlas(status);
-    } catch (error) {
-      if (id !== serial.current) return;
-      setAtlas(null);
-      setAtlasError(error instanceof Error ? error.message : t("atlas.settings.agent.host"));
-    } finally {
-      if (id === serial.current) setBusy(false);
-    }
-  }, [t]);
-
-  useEffect(() => { void readAtlas(getAtlasAgent); }, [readAtlas]);
+  const {access:atlas, busy, error:atlasError, refresh:readAtlas} = useBuiltin(getAtlasAgent);
+  const ws = useBuiltin(getWenshuAgent);
+  const [wenshuOpen,setWenshuOpen] = useState(false);
+  const [installing,setInstalling] = useState(false);
+  const wsState = installing ? "installing" : ws.busy ? "checking" : ws.access?.state ?? "host";
+  const wsStatus = t("app.connectors.wenshuState." + wsState);
 
   const addServer = () => {
     const key = Modal.show({
@@ -192,6 +205,8 @@ export default function ConnectorsPage() {
   const mine = t("settings.mcp.installed.title");
   const showAtlas = filter !== "mine" && [atlasName, atlasSummary, "Atlas", "知屿", builtin]
     .some(value => value.toLowerCase().includes(keyword));
+  const showWenshu = filter !== "mine" && [t("app.connectors.wenshu"), t("app.connectors.wenshuSummary"), "WenShu", "文枢", builtin]
+    .some(value => value.toLowerCase().includes(keyword));
   const servers = filter === "builtin" ? [] : installedServers.filter(server =>
     [server.displayName, server.description, server.id, server.transport.kind]
       .some(value => value?.toLowerCase().includes(keyword)));
@@ -221,7 +236,7 @@ export default function ConnectorsPage() {
             <Plus size={14} />{t("app.connectors.custom.title")}
           </Button>
           <IconButton size="sm" ariaLabel={t("app.connectors.refresh")} disabled={busy || isInstalledLoading}
-            onClick={() => { void readAtlas(getAtlasAgent); void loadInstalledServers(); }}>
+            onClick={() => { void readAtlas(getAtlasAgent); void ws.refresh(getWenshuAgent); void loadInstalledServers(); }}>
             <RefreshCw size={16} />
           </IconButton>
           {searchOpen || query ? (
@@ -246,6 +261,12 @@ export default function ConnectorsPage() {
                 status={atlasStatus} statusClass={atlas?.state === "ready" && !busy ? "text-success-text" : "text-text-tertiary"}
                 description={atlasSummary} onOpen={() => setAtlasOpen(true)} />
             )}
+            {showWenshu && (
+              <ExtensionCard name={t("app.connectors.wenshu")} source={builtin + " · " + t("app.connectors.local")}
+                icon={FileText} className="bg-blue-50 text-blue-500"
+                status={wsStatus} statusClass={wsState === "ready" ? "text-success-text" : "text-text-tertiary"}
+                description={t("app.connectors.wenshuSummary")} onOpen={() => setWenshuOpen(true)} />
+            )}
             {servers.map(server => {
               const local = server.transport.kind === "stdio";
               return (
@@ -259,7 +280,7 @@ export default function ConnectorsPage() {
               );
             })}
           </div>
-          {!showAtlas && !servers.length && (filter === "builtin" || (hasInstalledSnapshot && !installedError)) && (
+          {!showAtlas && !showWenshu && !servers.length && (filter === "builtin" || (hasInstalledSnapshot && !installedError)) && (
             <p className="py-10 text-center text-sm text-text-secondary">
               {t(keyword ? "app.connectors.noMatches" : "app.connectors.custom.emptyTitle")}
             </p>
@@ -267,6 +288,39 @@ export default function ConnectorsPage() {
         </div>
       </div>
 
+      <ModalShell open={wenshuOpen} onClose={() => setWenshuOpen(false)} width={580} footer={null} title={t("app.connectors.wenshu")}>
+        <div className="space-y-4">
+          <div className="space-y-2">
+            <h3 className="text-sm font-medium">{t("app.connectors.wenshuSkills")}</h3>
+            <ul className="grid grid-cols-2 gap-x-3 gap-y-2 text-sm text-text-secondary">
+              {(["Word", "Excel", "PowerPoint", "PDF"] as const).map(format => (
+                <li key={format}>{t("app.connectors.wenshuSkill" + format)}</li>
+              ))}
+            </ul>
+          </div>
+          <div className="flex flex-wrap items-center gap-3 border-t border-border pt-4">
+            <span className="flex-1" role="status">{wsStatus}</span>
+            <Button size="xs" variant="secondary" disabled={ws.busy || installing} onClick={() => void ws.refresh(checkWenshuAgent)}>
+              {t("atlas.settings.agent.check")}
+            </Button>
+          </div>
+          {["python","dependencies","installFailed"].includes(wsState) && (
+            <Button size="xs" variant="secondary" onClick={async () => {
+              setInstalling(true);
+              try { await ws.refresh(installWenshu); } finally { setInstalling(false); }
+            }}>{t("app.connectors.wenshuInstall")}</Button>
+          )}
+          {ws.error && <Alert variant="warning" title={ws.error} />}
+          <label className="flex items-start gap-2 text-xs leading-5 text-text-secondary">
+            <input type="checkbox" className="mt-1" checked={ws.access?.agentEnabled ?? false}
+              disabled={ws.busy || !ws.access || installing} onChange={event => {
+                const enabled = event.currentTarget.checked;
+                void ws.refresh(() => setWenshuAgent(enabled));
+              }} />
+            {t("app.connectors.wenshuGrant")}
+          </label>
+        </div>
+      </ModalShell>
       <ModalShell open={atlasOpen} onClose={() => setAtlasOpen(false)} width={680} footer={null}
         title={
           <div className="flex items-center justify-between gap-3">

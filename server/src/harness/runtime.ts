@@ -27,7 +27,6 @@ import {
 } from "../mcp/external.js";
 import { webSearchSettingsRepository } from "@/db/repositories/web-search-settings.repository.js";
 import { registerTool, registerReadableResource } from "./registry.js";
-import { reconcileWenshuOfficeHarnessCapabilities } from "./wenshu-office-capability.js";
 import { resolveWebSearchHarnessRuntimeReadiness } from "./web-search-readiness.js";
 
 let initialized = false;
@@ -49,9 +48,6 @@ export const initializeHarnessRuntime = () => {
   registerTool(deleteTool);
   registerTool(applyPatchTool);
 
-  // Register domain execution independently of Skills; only the native Agent
-  // admission scope can disclose the migrated Office tools.
-  reconcileWenshuOfficeHarnessCapabilities();
 
   registerTool(webSearchTool, {
     resolveReadiness: resolveWebSearchHarnessRuntimeReadiness,

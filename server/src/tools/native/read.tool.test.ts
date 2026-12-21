@@ -188,7 +188,7 @@ describe("read tool", () => {
       path: "sample.docx",
       reason: "office_owned",
       fileType: "docx",
-      suggestedSkill: "docx",
+      suggestedConnector: "builtin~wenshu",
     });
   });
 

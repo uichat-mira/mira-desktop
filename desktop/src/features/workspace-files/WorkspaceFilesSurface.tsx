@@ -1,3 +1,4 @@
+import { SkillDraftButton } from "./SkillDraftButton";
 import { useEffect, useRef, useState } from "react";
 import { ChevronDown, ChevronRight, File, FileCode, FileImage, FileText, Folder, FolderOpen, RefreshCw, ExternalLink, PanelRight } from "lucide-react";
 import { useTranslation } from "react-i18next";
@@ -11,6 +12,7 @@ import { parseWorkspaceReference, workspaceRelativePath, type WorkspaceFileNode,
 import { readWorkspaceFiles } from "@/shared/api/workspaceFiles";
 import { isDesktopWorkspaceFilesAvailable } from "@/shared/platform/desktopWorkspaceFiles";
 import { WorkspaceFileActions, fileActionClass, runWorkspaceFileAction } from "./WorkspaceFileActions";
+import { WorkspaceDocumentPreview } from "./WorkspaceDocumentPreview";
 import { WorkspaceTextPreview } from "./WorkspaceTextPreview";
 
 export const WORKSPACE_FILES_DEFINITION_ID = "workspace-files";
@@ -141,6 +143,8 @@ function WorkspaceFilesBody({context,runtime,initial,threadId,visible}:{
   return <div className="flex h-full min-h-0 flex-col bg-surface-primary">
     <div className="flex h-10 shrink-0 items-center gap-1.5 border-b border-border px-3">
       <span className="min-w-0 flex-1 truncate text-xs font-medium text-text-primary" title={selected}>{basename(selected)}</span>
+      {view && !loading && /^skill-drafts\/[a-z0-9-]+\/SKILL\.md$/.test(view.node.relativePath) &&
+        <SkillDraftButton key={workspaceFileAddress(view.target)} target={view.target}/>}
       <Button size="xs" variant="outline" disabled={!view||loading} aria-label={t(key+".open")} title={t(key+".open")} onClick={()=>view&&void runWorkspaceFileAction(view.target,"open")}>
         <ExternalLink className="h-3.5 w-3.5"/>{t(key+".openShort")}
       </Button>
@@ -161,6 +165,8 @@ function WorkspaceFilesBody({context,runtime,initial,threadId,visible}:{
             <div className="flex min-h-0 flex-1 items-center justify-center overflow-hidden p-4">
               <img className="block max-h-full max-w-full object-contain" src={view.preview.dataUrl} alt={basename(view.node.relativePath)} draggable={false} onError={()=>setImageFailed(true)}/>
             </div>:
+          view.preview?.kind==="document"?
+            visible && <WorkspaceDocumentPreview preview={view.preview}/>:
           view.preview?.kind==="text"?
             <WorkspaceTextPreview path={view.node.relativePath} text={view.preview.text}/>:
             <Empty>{t(key+(imageFailed?".previewFailed":".unsupported"))}</Empty>:null}

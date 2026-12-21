@@ -82,6 +82,14 @@ test("Main and Child share the explicit account binding, and overrides reach act
     expect(custom.sourceModel.contextWindow).toBe(131072);
     await custom.models.completeSimple(custom.sourceModel,context);
     expect(received[3].body.max_tokens ?? received[3].body.max_completion_tokens).toBe(65536);
+    const thinkingLevelMap = {minimal:null,low:null,medium:null,high:"strong",xhigh:null,max:null};
+    languageModelProviders.update(1,c.id,{name,endpoint:base,protocol,models:models.map(m=>({...m,reasoning:true,thinkingLevelMap}))});
+    const mapped = resolveDurableMainModel(1);
+    expect(mapped.effort.levels).toEqual(["off","high"]);
+    await mapped.models.completeSimple(mapped.sourceModel,context,{reasoning:"high"});
+    expect(received[4].body.reasoning_effort).toBe("strong");
+    await mapped.models.completeSimple(mapped.sourceModel,context);
+    expect(received[5].body).not.toHaveProperty("reasoning_effort");
     expect(()=>resolveDurableMainModel(2)).toThrow("Main model is not configured");
   }finally{endpoint.closeAllConnections?.();await new Promise<void>(resolve=>endpoint.close(()=>resolve()));}
 },20000);
@@ -154,6 +162,15 @@ test("actual Pi AI streaming survives total duration beyond idle limit, then bou
   }finally{endpoint.closeAllConnections();await new Promise<void>(r=>endpoint.close(()=>r()));}
 },15000);
 
+test("retired skill directives cannot reach model selection when replaying an old turn", async () => {
+  const content = "MIRA_SKILL_DIRECTIVE_V1:" + JSON.stringify({ skillId: "fertility-assessment", phase: "ready" });
+  await expect(preflightConfiguredDurableChat({
+    userId: 1,
+    messages: [{ role: "user", content: "Continue" }],
+    requestContextMessages: [{ role: "system", content, parts: [], requestContextScope: "agent-execution" }],
+  })).rejects.toThrow("This skill flow has been retired.");
+});
+
 test("Main is explicitly required; Child uses Main and unknown capabilities are not invented",async()=>{
   const c=fixtureLanguageModelProvider(1,"https://fixture.invalid/v1",["utility-only","unknown-main"]);
   agentLanguageModelBindings.set(1,"utility",{binding:{providerId:c.id,modelId:"utility-only"}});
@@ -178,7 +195,29 @@ test.each([
   expect(selected.sourceModel.contextWindow).toBeGreaterThan(0);
 });
 
-test("Durable current image projection reaches native Session and Pi streaming wire, historical image is omitted",async()=>{
+test("Pi templates keep gateway identity, respect manual overrides and isolate providers", () => {
+  const id = "relay-model";
+  const first = connect("https://first.invalid/v1",id);
+  const {name,endpoint,protocol} = first;
+  const piTemplate = "deepseek/deepseek-flash";
+  const base = {id,name:id,piTemplate,discovered:{input:["text"],reasoning:false}};
+  const save = (model:object) => languageModelProviders.update(1,first.id,{name,endpoint,protocol,models:[model]});
+  save(base);
+  const a = resolveDurableMainModel(1);
+  expect(a.sourceModel).toMatchObject({id,baseUrl:endpoint,input:["text","image"],reasoning:true,compat:{thinkingFormat:"deepseek"},thinkingLevelMap:{high:"high"}});
+  expect(a.models.getModel(a.childModel.provider,a.childModel.modelId)?.input).toContain("image");
+  save({...base,input:["text"],reasoning:false});
+  const b = resolveDurableMainModel(1);
+  expect(b.sourceModel).toMatchObject({input:["text"],reasoning:false});
+  expect(b.sourceModel.thinkingLevelMap).toBeUndefined();
+  expect(b.model.provider).not.toBe(a.model.provider);
+  save({id,name:id,discovered:{input:["text","image"],reasoning:true}});
+  expect(resolveDurableMainModel(1).sourceModel).toMatchObject({input:["text","image"],reasoning:true});
+  connect("https://second.invalid/v1",id);
+  expect(resolveDurableMainModel(1).sourceModel).toMatchObject({input:["text"],reasoning:false});
+});
+
+test.each(["gpt-4o","custom-vision"])("Durable %s current image reaches Pi wire, historical image is omitted",async modelId=>{
   const sharp=(await import("sharp")).default;
   const {projectDurableContext}=await import("./configured-context");
   const {openDurableCandidate}=await import("./session");
@@ -198,7 +237,11 @@ test("Durable current image projection reaches native Session and Pi streaming w
   });
   await new Promise<void>((resolve,reject)=>{endpoint.once("error",reject);endpoint.listen(0,"127.0.0.1",resolve);});
   try{
-    connect("http://127.0.0.1:"+(endpoint.address() as {port:number}).port+"/v1","gpt-4o");
+    const provider=connect("http://127.0.0.1:"+(endpoint.address() as {port:number}).port+"/v1",modelId);
+    if(modelId==="custom-vision"){
+      const {name,endpoint,protocol}=provider;
+      languageModelProviders.update(1,provider.id,{name,endpoint,protocol,models:[{id:modelId,name:modelId,input:["text","image"]}]});
+    }
     const {attachmentStorageService}=await import("@/services/attachment-storage.service");
     const stored=await attachmentStorageService.save({buffer:Buffer.from(data,"base64"),mimeType:"image/png",originalName:"current.png"});
     const sourcePath=path.join(attachmentStorageService.root,stored.fileName);
@@ -227,7 +270,7 @@ test("Durable current image projection reaches native Session and Pi streaming w
       expect(entries.flatMap(e=>e.model??[])).toEqual(expect.arrayContaining([expect.objectContaining({role:"user",content:projected.prompt}),expect.objectContaining({role:"assistant",usage:expect.objectContaining({totalTokens:126})})]));
       expect(received).toHaveLength(1);
       expect(received[0].messages).toEqual(expect.arrayContaining([expect.objectContaining({role:"user",content:"old image"}),expect.objectContaining({role:"assistant",content:"old answer"})]));
-      expect(received[0]).toMatchObject({model:"gpt-4o",messages:expect.arrayContaining([expect.objectContaining({role:"user",content:expect.arrayContaining([{type:"text",text:"Describe this"},{type:"text",text:expect.stringContaining(JSON.stringify(sourcePath))},{type:"image_url",image_url:expect.objectContaining({url:dataUrl})}])})])});
+      expect(received[0]).toMatchObject({model:modelId,messages:expect.arrayContaining([expect.objectContaining({role:"user",content:expect.arrayContaining([{type:"text",text:"Describe this"},{type:"text",text:expect.stringContaining(JSON.stringify(sourcePath))},{type:"image_url",image_url:expect.objectContaining({url:dataUrl})}])})])});
     }finally{await session.close();}
   }finally{endpoint.closeAllConnections?.();await new Promise<void>(resolve=>endpoint.close(()=>resolve()));}
 },20000);
@@ -245,6 +288,12 @@ test("image-only, uploaded snapshot and malformed/remote/foreign path boundaries
     const {messages:snapshot}=await preflightConfiguredDurableChat({userId:1,messages:original});
     expect(original[0].parts?.[0]).toMatchObject({image:saved.url});
     const projected=projectDurableContext({messages:snapshot},resolveDurableMainModel(1).sourceModel);
+    const model = resolveDurableMainModel(1).sourceModel;
+    const expanded = projectDurableContext({messages:snapshot}, model, "SKILL_BODY");
+    expect(expanded.prompt).toEqual([{type:"text", text:"SKILL_BODY\n\n"}, ...projected.prompt]);
+    expect(JSON.stringify(snapshot)).not.toContain("SKILL_BODY");
+    expect(() => projectDurableContext({messages:snapshot}, {...model, contextWindow:128, maxTokens:64},
+      "SKILL_BODY ".repeat(1024))).toThrow(/exceeds the model window/);
     const storedPath=path.join(attachmentStorageService.root,saved.fileName);
     expect(projected.prompt).toEqual([
       {type:"text",text:expect.stringContaining(JSON.stringify(storedPath))},

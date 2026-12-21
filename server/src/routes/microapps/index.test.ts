@@ -135,3 +135,24 @@ test("retired speech paths cannot access speech settings or synthesize", async (
   assert.equal((await app.inject({ method: "GET", url: "/microapps/provider-config/tts", headers })).statusCode, 404);
   await app.close();
 });
+
+test("Skill catalog stays authenticated after retiring the Office workbench", async () => {
+  const app = await createApp();
+  try {
+    const headers = { authorization: "Bearer " + createToken() };
+    const url = "/skills/catalog";
+    assert.equal((await app.inject({ method: "GET", url })).statusCode, 401);
+    assert.equal((await app.inject({ method: "GET", url, headers })).statusCode, 200);
+    for (const route of [
+      "skills/catalog", "capability-pack/status", "runtime/status",
+      "skills/import", "capability-pack/install", "inspect", "create", "skill-task",
+      "document/verification-copy", "document/review-copy", "spreadsheet/verification-copy",
+    ]) {
+      const method = /\/(catalog|status)$/.test(route) ? "GET" : "POST";
+      const response = await app.inject({ method, url: "/microapps/office-suite/" + route, headers });
+      assert.equal(response.statusCode, 404, route);
+    }
+  } finally {
+    await app.close();
+  }
+});

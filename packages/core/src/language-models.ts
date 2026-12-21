@@ -1,10 +1,27 @@
+import type { AgentEffort } from "./agent-effort";
+export type CapabilitySource = "manual" | "template" | "discovered" | "catalog" | "unknown";
+export type EffectiveModel = {
+  vision: boolean;
+  reasoning: boolean;
+  contextWindow?: number;
+  maxTokens?: number;
+  levels: AgentEffort[];
+  thinkingLevelMap?: Partial<Record<AgentEffort,string|null>>;
+  sources: Record<"input" | "reasoning" | "contextWindow" | "maxTokens", CapabilitySource>;
+};
 export const languageModelProtocols = ["openai-completions", "openai-responses", "anthropic-messages"] as const;
 export type LanguageModelProtocol = typeof languageModelProtocols[number];
-export type LanguageModelEntry = {
+export type LanguageModelCapabilities = {
+  input?: ["text"] | ["text", "image"];
+  reasoning?: boolean;
+};
+export type LanguageModelEntry = LanguageModelCapabilities & {
+  piTemplate?: string;
+  thinkingLevelMap?: EffectiveModel["thinkingLevelMap"];
   id: string; name: string;
   contextWindow?: number;
   maxTokens?: number;
-  discovered?: { contextWindow?: number; maxTokens?: number };
+  discovered?: LanguageModelCapabilities & { contextWindow?: number; maxTokens?: number };
 };
 export type LanguageModelProviderInput = {
   name: string;
@@ -13,7 +30,7 @@ export type LanguageModelProviderInput = {
   apiKey?: string;
   models: LanguageModelEntry[];
 };
-export type LanguageModelProvider = Omit<LanguageModelProviderInput, "apiKey"> & { id: string; hasApiKey: boolean };
+export type LanguageModelProvider = Omit<LanguageModelProviderInput, "apiKey"> & { id: string; hasApiKey: boolean; resolved?: Record<string,EffectiveModel | null> };
 
 export type LanguageModelTestResult = { text: string; stopReason: string; usage: { input: number; output: number; totalTokens: number } };
 

@@ -2,19 +2,23 @@ import type { DocumentSource } from "@ui-chat-mira/core/durable-events";
 import { randomUUID } from "node:crypto";
 import type { McpClient, McpTransport } from "@earendil-works/pi-mcp";
 import { getToolImplementation, registerTool, unregisterTool } from "../harness/registry.js";
-import type { ToolImplementation, ToolInvocationContext } from "../tools/core/definitions.js";
-import { createClient, negotiate, normalizeDiscoveredTools, projectTool, toolResult, type McpReply } from "./client.js";
+import type { ToolImplementation, ToolInvocationContext, ToolPolicyMetadata } from "../tools/core/definitions.js";
+import { connectorSummary, createClient, negotiate, normalizeDiscoveredTools, projectTool, toolResult, type McpReply } from "./client.js";
 
 type Session = { profileId: string; userId: number; threadId: string };
 type Connector = {
   id: `builtin~${string}`;
   displayName: string;
+  description?: string;
   connect(): Promise<McpTransport>;
   check(client: McpClient, tools: Awaited<ReturnType<McpClient["listTools"]>>, signal: AbortSignal): Promise<string | undefined>;
   failure(reply: McpReply): string | undefined;
   sources?(text: string): DocumentSource[];
   session(): Session | undefined;
   available?(): boolean;
+  policy?(tool: ReturnType<typeof normalizeDiscoveredTools>[number]): ToolPolicyMetadata;
+  deliver?(context: ToolInvocationContext, reply: McpReply): void;
+  requestTimeoutMs?: number;
 };
 type Entry = { sources?: Connector["sources"]; implementation: ToolImplementation; binding(): string | undefined };
 const entries = new Map<string, Entry>();
@@ -55,7 +59,7 @@ export class BuiltinMcp {
 
   async check() {
     void this.stop("checking");
-    const client = createClient(30000);
+    const client = createClient(this.spec.requestTimeoutMs ?? 30000);
     const live = this.live = { client, abort: new AbortController() };
     const { signal } = live.abort;
     client.onClose(() => {
@@ -82,6 +86,7 @@ export class BuiltinMcp {
       this.state = "ready";
       if (!this.owner) return;
       const binding = randomUUID();
+      const summary = connectorSummary(this.spec.description, client.instructions);
       for (const tool of discovered) {
         const id = tool.projectedCapabilityId;
         const authorized = (context?: ToolInvocationContext) => {
@@ -91,7 +96,10 @@ export class BuiltinMcp {
             (!context || (session.threadId === context.threadId && session.userId === context.userId));
         };
         const implementation: ToolImplementation = {
-          definition: projectTool(this.spec, tool),
+          definition: {
+            ...projectTool(this.spec, tool, summary),
+            ...(this.spec.policy ? { capabilities: this.spec.policy(tool) } : {}),
+          },
           execute: async context => {
             if (!authorized(context)) throw Error("MCP access denied");
             const active = AbortSignal.any([signal, context.signal]);
@@ -112,6 +120,7 @@ export class BuiltinMcp {
               void this.stop(fault);
               throw Error("MCP self-check required");
             }
+            if (!reply.isError) this.spec.deliver?.(context, reply);
             return toolResult(this.spec.id, tool.name, reply);
           },
         };

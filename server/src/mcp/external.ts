@@ -15,7 +15,7 @@ import { createHash } from "node:crypto";
 import { redactSensitiveValue } from "../tools/core/redaction.js";
 import { deriveProjectedToolId } from "./external-tool-adapter.js";
 
-import { createClient, negotiate, normalizeDiscoveredTools, projectTool, toolResult } from "./client.js";
+import { connectorSummary, createClient, negotiate, normalizeDiscoveredTools, projectTool, toolResult } from "./client.js";
 import { builtinBinding, eligibleBuiltins } from "./builtin.js";
 const DISCLAIMER_TEXT_HASH = "external-mcp-disclaimer-v1";
 
@@ -90,6 +90,7 @@ export interface ExternalMcpServerConfigRecord {
 }
 
 export interface ExternalMcpRemoteServerInfo {
+  summary?: string;
   name?: string;
   title?: string;
   version?: string;
@@ -229,6 +230,7 @@ const parseRemoteServerInfo = (
       return undefined;
     }
     return {
+      ...(typeof parsed.summary === "string" && parsed.summary ? { summary: parsed.summary } : {}),
       ...(typeof parsed.name === "string" && parsed.name.trim() ? { name: parsed.name.trim() } : {}),
       ...(typeof parsed.title === "string" && parsed.title.trim() ? { title: parsed.title.trim() } : {}),
       ...(typeof parsed.version === "string" && parsed.version.trim() ? { version: parsed.version.trim() } : {}),
@@ -1241,13 +1243,15 @@ async function acquireClient(row: ExternalMcpServerRow): Promise<LiveMcp> {
     await negotiate(client, transport);
     if (sessions.get(row.id) !== entry) throw new Error("MCP configuration changed while connecting");
     const at=nowIso();
+    // Persist only the bounded, redacted initialize hint for registry restoration.
+    const summary = connectorSummary(undefined, redactExternalMcpText(client.instructions ?? "", row));
     const sessionId=transport instanceof StreamableHttpTransport ? transport.sessionId : "stdio:"+row.id;
     getSqlite().prepare(`
       UPDATE external_mcp_servers SET status='connected',last_connected_at=@at,
       last_error=NULL,session_id=@sessionId,protocol_version=@protocolVersion,
       remote_server_info_json=@info,remote_capabilities_json=@capabilities,updated_at=@at WHERE id=@id
     `).run({id:row.id,at,sessionId:sessionId??null,protocolVersion:client.protocolVersion??null,
-      info:JSON.stringify(client.serverInfo??null),
+      info:JSON.stringify({ ...client.serverInfo, summary: summary || undefined }),
       capabilities:JSON.stringify(summarizeRemoteCapabilities(client.serverCapabilities as Record<string,unknown>)??null)});
     established=true;
   })();
@@ -1276,8 +1280,9 @@ export const connectExternalMcpServer = async (serverId: string): Promise<Extern
 const registerProjectedTool = (
   server: ExternalMcpServerRecord,
   tool: ExternalMcpDiscoveredTool,
+  summary: string,
 ) => {
-  const projected = projectTool(server, tool);
+  const projected = projectTool(server, tool, summary);
   const implementation: ToolImplementation = {
     definition: projected,
     execute: async (context) => {
@@ -1356,11 +1361,15 @@ export const registerExternalMcpServerCapabilities = (
     return;
   }
   if(new Set(server.discoveredTools.map(t=>t.projectedCapabilityId)).size!==server.discoveredTools.length)return;
+  const summary = connectorSummary(
+    server.description && redactExternalMcpText(server.description, getServerRow(server.id)),
+    server.remoteServerInfo?.summary,
+  );
   for (const tool of server.discoveredTools) {
     if (tool.projectedCapabilityId !== deriveProjectedToolId(server.id, tool.name)) {
       continue;
     }
-    registerProjectedTool(server, tool);
+    registerProjectedTool(server, tool, summary);
   }
 };
 

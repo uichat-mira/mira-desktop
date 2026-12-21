@@ -18,7 +18,7 @@ export const DEFAULT_GENERIC_READ_LIMIT = 400;
 export const MAX_GENERIC_READ_LIMIT = 2_000;
 export const MAX_GENERIC_IMAGE_BYTES = 20 * 1024 * 1024;
 
-const OFFICE_SKILLS = new Map<string, "docx" | "xlsx" | "pptx" | "pdf">([
+const OFFICE_FORMATS = new Map<string, "docx" | "xlsx" | "pptx" | "pdf">([
   [".docx", "docx"],
   [".xlsx", "xlsx"],
   [".pptx", "pptx"],
@@ -98,7 +98,7 @@ export type GenericReadUnsupportedResult = {
     | "file_too_large";
   fileType?: string;
   mimeType?: string;
-  suggestedSkill?: "docx" | "xlsx" | "pptx" | "pdf";
+  suggestedConnector?: "builtin~wenshu";
   sizeBytes?: number;
   maxBytes?: number;
 };
@@ -387,19 +387,19 @@ export const executeGenericRead = async ({
   const stat = fs.statSync(targetPath);
 
   const extension = path.extname(targetPath).toLowerCase();
-  const officeSkill = OFFICE_SKILLS.get(extension);
-  if (officeSkill) {
+  const officeFormat = OFFICE_FORMATS.get(extension);
+  if (officeFormat) {
     pushEvent?.({
       type: "invocation:progress",
-      message: `Generic read routing: ${officeSkill} is owned by the Office/WenShu Skill domain`,
+      message: `Generic read routing: ${officeFormat} requires the authorized WenShu MCP connector`,
     });
     return {
       contents: {
         type: "unsupported",
         path: inputPath,
         reason: "office_owned",
-        fileType: officeSkill,
-        suggestedSkill: officeSkill,
+        fileType: officeFormat,
+        suggestedConnector: "builtin~wenshu",
       },
       artifacts: [],
     };

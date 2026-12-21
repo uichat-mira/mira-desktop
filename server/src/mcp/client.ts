@@ -1,4 +1,4 @@
-import { McpClient, StreamableHttpTransport, type McpTransport } from "@earendil-works/pi-mcp";
+import { mcpServerSummary, McpClient, StreamableHttpTransport, type McpTransport } from "@earendil-works/pi-mcp";
 import { parseToolAnnotations } from "@ui-chat-mira/core/tool-risk";
 import { toExternalMcpToolDefinition, toProjectedTool } from "./external-tool-adapter.js";
 import type { ExternalMcpDiscoveredTool } from "./external.js";
@@ -61,7 +61,14 @@ export const normalizeDiscoveredTools = (
       };
     });
 
-export function projectTool(server: { id: string; displayName: string }, tool: ExternalMcpDiscoveredTool) {
+// Keep the server's first line as data. Never concatenate a remote instruction block into a prompt.
+export function connectorSummary(description?: string, instructions?: string) {
+  const first = mcpServerSummary(description, instructions);
+  const line = first.split(/[\r\u0085\u2028\u2029]/u, 1)[0]!.replace(/[\p{Cc}\p{Cf}]/gu, " ").trim();
+  return Array.from(line).slice(0, 320).join("");
+}
+
+export function projectTool(server: { id: string; displayName: string }, tool: ExternalMcpDiscoveredTool, summary: string) {
   const projected = toProjectedTool({
     serverId: server.id,
     serverDisplayName: server.displayName,
@@ -72,7 +79,7 @@ export function projectTool(server: { id: string; displayName: string }, tool: E
     ...(tool.outputSchema ? { outputSchema: tool.outputSchema } : {}),
     ...(tool.annotations ? {annotations:tool.annotations} : {}),
   });
-  return toExternalMcpToolDefinition(projected);
+  return { ...toExternalMcpToolDefinition(projected), connector: { id: server.id, name: connectorSummary(server.displayName) || server.id, summary } };
 }
 
 export type McpReply = Awaited<ReturnType<McpClient["callTool"]>>;

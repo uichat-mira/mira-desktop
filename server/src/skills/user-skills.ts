@@ -1,3 +1,5 @@
+import { connectorSkills } from "../mcp/connector-packages.js";
+import { checkDirectory, checkPath, checkSkillId, type PackageFiles } from "./skill-package.js";
 import { parseFrontmatter, isStandardManifest, validateSkillSummary, projectSkillMetadata } from "./standard-manifest.js";
 import { isUnavailableSkillId } from "./availability.js";
 import { createHash, randomUUID } from "node:crypto";
@@ -7,7 +9,7 @@ import path from "node:path";
 import { resolveUserSkillsRoot } from "./context/scanner.js";
 
 const MAX_IMPORTED_SKILL_BYTES = 512 * 1024;
-const RESERVED_SKILL_IDS = new Set(["docx", "xlsx", "pdf", "pptx"]);
+const RESERVED_SKILL_IDS = new Set(["docx", "xlsx", "pdf", "pptx", ...connectorSkills.keys()]);
 const DEFAULT_CATEGORY = "内容创作";
 const BLOCKED_VISIBILITIES = new Set(["internal", "private", "hidden"]);
 const SEMVER_PATTERN = /^\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?(?:\+[0-9A-Za-z.-]+)?$/;
@@ -19,7 +21,6 @@ const parseMarkdown = (raw: string) => {
   const standard = isStandardManifest(frontmatter);
   if (standard) validateSkillSummary(frontmatter);
   const metadata = projectSkillMetadata(frontmatter);
-  if (standard) delete metadata.id; // Nested metadata cannot choose package identity.
   return {metadata, body, standard, frontmatter};
 };
 
@@ -102,6 +103,7 @@ const directoryExists = async (target: string) => {
 };
 
 const userSkillIdExists = async (root: string, id: string) => {
+  if (await fileExists(path.join(root, ".disabled-" + id, "SKILL.md"))) return true;
   if (await fileExists(path.join(root, id, "SKILL.md"))) return true;
   let categories: Dirent[];
   try {
@@ -203,6 +205,10 @@ export type UpdateUserSkillInput = {
 };
 
 export const importMarkdownSkill = async (input: {
+  files?: PackageFiles;
+  replace?: string;
+  protectedIds?: Set<string>;
+  verify?: (id: string, entry: string) => Promise<void>;
   fileName: string;
   content: string;
 }): Promise<ImportedMarkdownSkill> => {
@@ -222,7 +228,14 @@ export const importMarkdownSkill = async (input: {
   if (!name) throw new Error("Skill display name is required");
   const requestedId = slugify(parsed.metadata.id || parsed.metadata.name || name);
   if (isUnavailableSkillId(requestedId)) throw new Error("Skill identity is unavailable");
-  const id = await resolveAvailableSkillId(requestedId);
+  const root = resolveUserSkillsRoot();
+  const previous = input.replace ? await findUserSkillDirectory(requestedId, true) : null;
+  if (input.replace && (input.replace !== requestedId || !previous || RESERVED_SKILL_IDS.has(requestedId))) {
+    throw new Error("原技能已变更，请重新选择");
+  }
+  const id = previous ? requestedId : await resolveAvailableSkillId(requestedId);
+  if (input.protectedIds?.has(id) || (input.files && id !== requestedId)) throw new Error("技能名称已被占用");
+  checkSkillId(id);
   if (standard && id !== requestedId) throw new Error("Standard Skill identity already exists or is reserved");
   const version = standard ? String(parsed.metadata.version || "1.0.0") : normalizeVersion(String(parsed.metadata.version || "1.0.0"));
   const source = String(parsed.metadata.source || "用户导入").trim();
@@ -231,6 +244,7 @@ export const importMarkdownSkill = async (input: {
     parsed.metadata.description || deriveDescription(parsed.body, name),
   ).trim();
   const visibility = normalizeVisibility(parsed.metadata.visibility);
+  if (input.files && visibility !== "public") throw new Error("仅支持公开技能");
   const featured = booleanValue(parsed.metadata.featured);
 
   const preservedMetadata = Object.entries(parsed.metadata).filter(
@@ -261,27 +275,43 @@ export const importMarkdownSkill = async (input: {
     preservedMetadata,
   });
 
-  const root = resolveUserSkillsRoot();
-  const categoryDir = path.join(root, category);
-  const skillDir = path.join(categoryDir, id);
+  const skillDir = previous ?? path.join(root, category, id);
+  const categoryDir = path.dirname(skillDir);
   const stagingRoot = path.join(root, ".staging");
-  const stagingDir = path.join(stagingRoot, `${id}-${randomUUID()}`);
-  const stagingEntry = path.join(stagingDir, "SKILL.md");
-  await fs.mkdir(stagingDir, { recursive: true });
+  await fs.mkdir(stagingRoot, {recursive: true});
+  await checkDirectory(root, stagingRoot);
+  const stagingDir = path.join(stagingRoot, randomUUID());
+  const backup = stagingDir + "-previous";
+  await fs.mkdir(stagingDir);
   try {
-    await fs.writeFile(stagingEntry, content, { encoding: "utf8", flag: "wx" });
-    await fs.mkdir(categoryDir, { recursive: true });
-    await fs.rename(stagingDir, skillDir);
-  } catch (error) {
-    await fs.rm(stagingDir, { recursive: true, force: true });
-    throw error;
-  } finally {
-    try {
-      const remaining = await fs.readdir(stagingRoot);
-      if (remaining.length === 0) await fs.rmdir(stagingRoot);
-    } catch {
-      // Best-effort cleanup only.
+    for (const [name, data] of input.files ?? []) {
+      checkPath(name);
+      if (name === "SKILL.md") continue;
+      const target = path.join(stagingDir, name);
+      await fs.mkdir(path.dirname(target), {recursive: true});
+      await fs.writeFile(target, data, {flag: "wx"});
     }
+    await fs.writeFile(path.join(stagingDir, "SKILL.md"), input.files?.get("SKILL.md") ?? content, {flag: "wx"});
+    await fs.mkdir(categoryDir, {recursive: true});
+    if (categoryDir !== root) await checkDirectory(root, categoryDir);
+    if (previous) {
+      await checkDirectory(root, previous);
+      await fs.rename(previous, backup);
+    }
+    let published = false;
+    try {
+      await fs.rename(stagingDir, skillDir);
+      published = true;
+      await input.verify?.(id, path.join(skillDir, "SKILL.md"));
+    } catch (error) {
+      if (published) await fs.rename(skillDir, stagingDir);
+      if (previous) await fs.rename(backup, previous);
+      throw error;
+    }
+    if (previous) await fs.rm(backup, {recursive: true, force: true}).catch(() => undefined);
+  } finally {
+    await fs.rm(stagingDir, {recursive: true, force: true});
+    await fs.rmdir(stagingRoot).catch(() => undefined);
   }
 
   const entry = path.join(skillDir, "SKILL.md");
@@ -293,15 +323,19 @@ export const updateUserSkill = async (
   input: UpdateUserSkillInput,
 ): Promise<ImportedMarkdownSkill> => {
   const resolvedEntry = requireUserSkillEntry(entry);
+  await checkDirectory(resolveUserSkillsRoot(), path.dirname(resolvedEntry));
+  if (!(await fs.lstat(resolvedEntry)).isFile()) throw new Error("技能清单不支持链接");
   const raw = await fs.readFile(resolvedEntry, "utf8");
   const parsed = parseMarkdown(raw);
   const native = parsed.standard ? parsed.frontmatter : undefined;
   if (native) validateSkillSummary(native, path.basename(path.dirname(resolvedEntry)));
   const id = String(parsed.metadata.id || parsed.metadata.name || path.basename(path.dirname(resolvedEntry))).trim();
   if (isUnavailableSkillId(id)) throw new Error("Skill identity is unavailable");
-  const currentName = String(parsed.metadata.displayName || parsed.metadata.title || deriveTitle(parsed.body, "SKILL.md")).trim();
+  checkSkillId(id);
+  const currentName = String(parsed.metadata.displayName || parsed.metadata.title || (native ? id : deriveTitle(parsed.body, "SKILL.md"))).trim();
   const name = input.name?.trim() || currentName;
-  const version = input.version?.trim() ? normalizeVersion(input.version.trim()) : native ? String(parsed.metadata.version || "1.0.0") : normalizeVersion(String(parsed.metadata.version || "1.0.0"));
+  const versionText = input.version?.trim() || parsed.metadata.version || "1.0.0";
+  const version = native ? versionText : normalizeVersion(versionText);
   const source = input.source?.trim() || String(parsed.metadata.source || "用户导入").trim();
   const category = normalizeCategory(
     input.category?.trim() || String(parsed.metadata.category || DEFAULT_CATEGORY),
@@ -326,15 +360,23 @@ export const updateUserSkill = async (
         "featured",
       ].includes(key),
   );
-  if (native) validateSkillSummary({...native, name: id, description}, id);
+  // Keep one editable value per field. Top-level fields otherwise shadow metadata on reload.
+  const fields = { displayName: name, version, source, category, visibility, featured: String(featured) };
+  if (native) {
+    for (const key of Object.keys(fields)) delete native[key];
+  }
   const content = native
     ? ["---", ...Object.entries({
         ...native, name: id, description,
         metadata: { ...(native.metadata as Record<string, unknown> | undefined),
-          displayName: name, version, source, category, visibility, featured: String(featured) },
+          ...fields },
       }).map(([key, value]) => `${key}: ${JSON.stringify(value)}`), "---", "", parsed.body, ""].join("\n")
     : buildSkillMarkdown({ id, name, version, source, category, description, visibility, featured,
         body: parsed.body, preservedMetadata });
+  if (native) {
+    if (Buffer.byteLength(content) > MAX_IMPORTED_SKILL_BYTES) throw new Error("技能正文超过 512 KiB");
+    validateSkillSummary(parseFrontmatter(content).frontmatter, id);
+  }
   const root = resolveUserSkillsRoot();
   const currentSkillDir = path.dirname(resolvedEntry);
   const targetSkillDir = path.join(root, category, id);
@@ -345,6 +387,7 @@ export const updateUserSkill = async (
       throw new Error(`A Skill package already exists at category ${category}: ${id}`);
     }
     await fs.mkdir(path.dirname(targetSkillDir), { recursive: true });
+    await checkDirectory(root, path.dirname(targetSkillDir));
     await fs.rename(currentSkillDir, targetSkillDir);
     targetEntry = path.join(targetSkillDir, "SKILL.md");
   }
@@ -386,12 +429,14 @@ const findUserSkillDirectory = async (id: string, enabled: boolean) => {
 
 export const setUserSkillEnabled = async (id: string, enabled: boolean) => {
   if (enabled && isUnavailableSkillId(id)) throw new Error("Skill identity is unavailable");
+  checkSkillId(id);
   const source = await findUserSkillDirectory(id, !enabled);
   if (!source) {
     const already = await findUserSkillDirectory(id, enabled);
     if (already) return { id, enabled, entry: path.join(already, "SKILL.md") };
     throw new Error(`User Skill not found: ${id}`);
   }
+  await checkDirectory(resolveUserSkillsRoot(), source);
   const parent = path.dirname(source);
   const target = path.join(parent, enabled ? id : `.disabled-${id}`);
   if (await directoryExists(target)) {
@@ -407,6 +452,7 @@ export const deleteUserSkill = async (entry: string) => {
   const skillDir = path.dirname(resolvedEntry);
   const categoryDir = path.dirname(skillDir);
 
+  await checkDirectory(root, skillDir);
   await fs.rm(skillDir, { recursive: true, force: true });
 
   // Canonical user packages live at <root>/<category>/<skill-id>. When the deleted
