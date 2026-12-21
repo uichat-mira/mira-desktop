@@ -8,6 +8,38 @@ const settingsPending = {
       projectSupport: "Project & Support",
       developmentEnvironment: {
         title: "Development Environment Kit",
+        loading: "Checking developer tools…",
+        failure: "Could not load the development environment. Try again.",
+        refresh: "Refresh",
+        retry: "Retry",
+        shell: "Default shell",
+        managedPython: "Managed Python",
+        sources: {
+          bundled: "Bundled",
+          system: "System",
+          project: "Project",
+          uv: "uv"
+        },
+        states: {
+          available: "Available",
+          unknown: "Unknown version",
+          failed: "Check failed",
+          timeout: "Timed out",
+          unavailable: "Unavailable",
+          "not-installed": "Not installed (on demand)"
+        },
+        issues: {
+          missing: "Bundled file missing",
+          checksum: "Bundled file failed verification",
+          "wrong-target": "Platform or architecture mismatch",
+          "invalid-manifest": "Invalid manifest",
+          "missing-manifest": "Missing manifest",
+          "group-disabled": "Tool directory disabled after a failed check",
+          placeholder: "System placeholder unavailable",
+          "not-executable": "Bundled file is not executable",
+          "outside-bundle": "Entry points outside the bundle",
+          other: "Bundled tool issue"
+        },
       },
       updateCheck: {
         action: "Check for updates",

@@ -117,7 +117,7 @@ try {
       ephemeral: "ephemeral-ok",
       firstPersistent: "persistent-one",
       secondPersistent: "persistent-two",
-      controlled: "MIRA_TICK:",
+      controlled: "MIRA_TICK:1",
     },
   });
 

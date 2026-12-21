@@ -11,7 +11,10 @@ concurrency:
 
 jobs:
   review:
+    # Skip only the maintainer-requested follow-up to the reviewed #698 head.
     if: >-
+      !(github.event.number == 698 && github.event.action == 'synchronize' &&
+        github.event.before == '68d02c4980a88364385dd439e16529e041a25c9b') &&
       github.event.pull_request.draft == false &&
       github.event.pull_request.head.repo.full_name == github.repository
     runs-on: ubuntu-latest

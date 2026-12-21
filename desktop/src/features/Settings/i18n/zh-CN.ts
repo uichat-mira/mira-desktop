@@ -8,6 +8,38 @@ const settingsPending = {
       projectSupport: "项目与支持",
       developmentEnvironment: {
         title: "开发环境套件",
+        loading: "正在检查开发工具…",
+        failure: "无法读取开发环境，请重试。",
+        refresh: "刷新",
+        retry: "重试",
+        shell: "默认 Shell",
+        managedPython: "托管 Python",
+        sources: {
+          bundled: "随应用提供",
+          system: "系统",
+          project: "项目环境",
+          uv: "uv"
+        },
+        states: {
+          available: "可用",
+          unknown: "版本未知",
+          failed: "检查失败",
+          timeout: "检查超时",
+          unavailable: "不可用",
+          "not-installed": "按需安装（未安装）"
+        },
+        issues: {
+          missing: "随包文件缺失",
+          checksum: "随包文件校验失败",
+          "wrong-target": "随包工具与平台或架构不匹配",
+          "invalid-manifest": "随包清单无效",
+          "missing-manifest": "随包清单缺失",
+          "group-disabled": "同目录工具校验失败，已停用该目录",
+          placeholder: "系统占位入口不可用",
+          "not-executable": "随包文件无法执行",
+          "outside-bundle": "入口指向应用包外",
+          other: "随包工具异常"
+        },
       },
       updateCheck: {
         action: "检查更新",
