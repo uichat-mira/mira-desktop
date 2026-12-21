@@ -91,6 +91,7 @@ test("preload exposes capability-specific native bridges and no generic IPC pass
     "navigate",
     "onObservationQuery",
     "onOpenRequested",
+    "plugins",
     "present",
     "readSettings",
     "release",
@@ -129,6 +130,7 @@ test("preload maps named bridges to internal desktop IPC channels", async () => 
   await desktopBrowser.hide("lease-a");
   await desktopBrowser.getState("lease-a");
   await desktopBrowser.setControl("lease-a","human");
+  await desktopBrowser.plugins("lease-a", "https://example.com", { kind: "list" });
   await desktopBrowser.release("lease-a");
 
   assert.deepEqual(invocations, [
@@ -157,6 +159,7 @@ test("preload maps named bridges to internal desktop IPC channels", async () => 
     [DESKTOP_BROWSER_CHANNELS.hide, "lease-a"],
     [DESKTOP_BROWSER_CHANNELS.getState, "lease-a"],
     [DESKTOP_BROWSER_CHANNELS.setControl,"lease-a","human"],
+    [DESKTOP_BROWSER_CHANNELS.plugins, "lease-a", "https://example.com", { kind: "list" }],
     [DESKTOP_BROWSER_CHANNELS.release, "lease-a"],
   ]);
 });

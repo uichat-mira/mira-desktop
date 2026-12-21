@@ -14,6 +14,14 @@ function panel({ op, site, id, selector, title, lines, position }) {
   }
   const panels = globalThis.miraPanels ?? new Map();
   const current = panels.get(id);
+  if (op === "open") {
+    if (!current?.host.isConnected) return false;
+    for (const view of panels.values()) {
+      view.output.parentElement.open = view === current;
+      view.host.style.zIndex = view === current ? "2147483647" : "2147483646";
+    }
+    return true;
+  }
   if (op === "clear") {
     current?.host.remove();
     panels.delete(id);
@@ -143,7 +151,12 @@ function attachPluginPage({ contents, account, allowedUrl, execute }) {
   }
   contents.on("dom-ready", ready);
   contents.on("did-finish-load", ready);
-  return { account, refresh, probe, close() { closed = true; stop(); }, status(item) {
+  async function open(id) {
+    const run = runs.get(id);
+    if (!run?.last || run.error || !eligible(run.item) ||
+        !await invoke({ op: "open", site: run.origin, id })) throw new Error("PAGE_CHANGED");
+  }
+  return { account, refresh, probe, open, close() { closed = true; stop(); }, status(item) {
     const run = runs.get(item.pkg.id);
     return { applicable: eligible(item), running: !!run?.last && !run.error, error: run?.error };
   }};

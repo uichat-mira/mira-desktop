@@ -153,7 +153,7 @@ function createPluginHost({ root, resolveLease, allowedUrl }) {
     })) };
   }
 
-  async function change(lease, command) {
+  async function change(lease, command, assertCurrent = () => {}) {
     const page = current(lease);
     const account = page.account;
     const { action, id } = command;
@@ -161,6 +161,10 @@ function createPluginHost({ root, resolveLease, allowedUrl }) {
     const peers = () => [...pages.values()].filter(p => p.account === account);
     check(!account.problem, account.problem);
     if (action !== "install") check(old, "NOT_INSTALLED");
+    if (action === "open") {
+      await page.open(id);
+      return list(lease);
+    }
     let next;
     if (action === "install" || action === "update" || action === "rollback") {
       const back = action === "rollback";
@@ -180,7 +184,10 @@ function createPluginHost({ root, resolveLease, allowedUrl }) {
       next = { ...candidate, grants, enabled: old?.enabled ?? true, data,
         previous: old && !back ? { pkg: old.pkg, digest: old.digest } : null };
       // Exercise the proposed version against live, approved pages before replacing the working one.
-      for (const peer of peers()) await peer.probe(next);
+      for (const peer of peers()) {
+        assertCurrent();
+        await peer.probe(next);
+      }
       check(current(lease) === page && account.entries.get(id) === old, "STALE_OPERATION");
       if (old && pkg.permissions.includes("storage")) {
         for (const origin of grants) {
@@ -189,6 +196,15 @@ function createPluginHost({ root, resolveLease, allowedUrl }) {
       }
     } else if (action === "disable" || action === "enable") {
       next = { ...old, enabled: action === "enable" };
+    } else if (action === "grant") {
+      const { site } = command;
+      check(!old.grants.includes(site), "INVALID_SITE");
+      let pkg = old.pkg;
+      if (!pkg.sites.includes(site)) {
+        check(old.source === "builtin", "INVALID_SITE");
+        pkg = outline([...pkg.sites, site]);
+      }
+      next = { ...old, ...preview(pkg, old.source), grants: [...old.grants, site] };
     } else if (action === "revoke") {
       check(old.grants.includes(command.site), "INVALID_SITE");
       const data = { ...old.data };
@@ -196,6 +212,7 @@ function createPluginHost({ root, resolveLease, allowedUrl }) {
       next = { ...old, grants: old.grants.filter(s => s !== command.site), data };
     } else check(action === "uninstall", "INVALID_ACTION");
 
+    assertCurrent();
     account.save(id, next);
     await Promise.all(peers().map(p => p.refresh(id)));
     return list(lease);

@@ -45,6 +45,7 @@ const DESKTOP_BROWSER_CHANNELS = Object.freeze({
   state: "desktop-browser:state",
   getState: "desktop-browser:get-state",
   setControl: "desktop-browser:set-control",
+  plugins: "desktop-browser:plugins",
   openRequested: "desktop-browser:open-requested",
   observationQuery: "desktop-browser:observation-query",
   observationReply: "desktop-browser:observation-reply",
@@ -412,6 +413,37 @@ function createDesktopBrowserHost({
     resolveLease: requireRecord,
     allowedUrl: url => parseBrowserUrl(url, getApplicationUrl()),
   });
+
+  // Only trusted browser chrome may review or change plugins. Bind async probes
+  // to the observed document and the controller that initiated the change.
+  const pluginRequest = async (lease, site, request) => {
+    const record = requireRecord(lease);
+    const revision = record.navigationRevision;
+    const control = controlRevision;
+    const assertCurrent = () => {
+      const { url, error, crashed } = browserState(requireRecord(lease));
+      const approved = parseBrowserUrl(url, getApplicationUrl());
+      if (request.kind !== "list" && (control !== controlRevision ||
+          [...records.values()].some(tab => tab.control !== "human"))) throw new Error("CONTROL_REQUIRED");
+      if (!approved || new URL(approved).origin !== site || error || crashed ||
+          revision !== record.navigationRevision || !record.documentReady) throw new Error("PAGE_CHANGED");
+    };
+    assertCurrent();
+    if (!plugins) throw new Error("PLUGIN_UNAVAILABLE");
+    if (request.kind === "list") return plugins.list(lease);
+    if (request.kind === "preview") {
+      const review = request.builtin
+        ? plugins.preview(plugins.outline([site]), "builtin")
+        : plugins.preview(request.pkg);
+      const current = plugins.list(lease).plugins.find(item => item.id === review.pkg.id);
+      if (current && current.version >= review.pkg.version) throw new Error("INVALID_VERSION");
+      return review;
+    }
+    if (request.kind !== "change") throw new Error("INVALID_ACTION");
+    const command = request.command;
+    if (command.action === "grant" && command.site !== site) throw new Error("PAGE_CHANGED");
+    return plugins.change(lease, command, assertCurrent);
+  };
 
   const acquire = (verifiedOwner) => {
     if (disposed) throw new Error("Browser host is disposed");
@@ -968,6 +1000,7 @@ function createDesktopBrowserHost({
 
   return {
     acquire,
+    pluginRequest,
     plugins: plugins && { outline: plugins.outline, preview: plugins.preview, list: plugins.list, change: plugins.change },
     release,
     navigate,
@@ -1179,6 +1212,14 @@ function attachDesktopBrowserIpc({ ipcMain, host, getMainWindow, readSettings, p
       (event, lease) => {
         authenticate(event);
         return host.hide(lease);
+      },
+    ],
+    [
+      DESKTOP_BROWSER_CHANNELS.plugins,
+      (event, lease, site, request) => {
+        const window = authenticate(event);
+        if (!event.senderFrame || event.senderFrame !== window.webContents.mainFrame) throw new Error("Invalid browser frame");
+        return host.pluginRequest(lease, site, request);
       },
     ],
     [

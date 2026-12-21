@@ -17,6 +17,7 @@ import { smokeDurableRestart } from "./smoke-durable-restart-flow.mjs";
 const durableRestart=process.argv.includes("--durable-restart");
 const durableReal=process.argv.includes("--durable-real");
 const durableFixture=durableRestart||durableReal||process.argv.includes("--durable-fixture")||process.argv.includes("--workspace-files")||process.argv.includes("--agent-strength");
+const plugins = process.argv.includes("--browser-plugins");
 const browserPolicy = process.argv.includes("--browser-policy");
 const browserSettings = process.argv.includes("--browser-settings");
 const handoff = process.argv.includes("--chujie-handoff");
@@ -285,7 +286,14 @@ try {
     throw new Error(`Unexpected desktop runtime: ${JSON.stringify(runtime)}`);
   }
 
-  if(durableFixture){
+  if (plugins) {
+    const { smokePlugins } = await import("./smoke-browser-plugin-ui.mjs");
+    await smokePlugins({ page, electronApp, testArtifactRoot, restart: async () => {
+      await electronApp.close();
+      electronApp = await launch();
+      return { page: await waitForRendererWindow(), electronApp };
+    }});
+  } else if(durableFixture){
     if(durableReal)await smokeDurableReal({page,backendOrigin,workspaceRoot,artifactRoot:testArtifactRoot});
     else await smokeDurableFixture({electronApp,page,backendOrigin,workspaceRoot,artifactRoot:testArtifactRoot,databasePath:path.join(databaseDir,"uichat-rag-test.db")});
   }else{

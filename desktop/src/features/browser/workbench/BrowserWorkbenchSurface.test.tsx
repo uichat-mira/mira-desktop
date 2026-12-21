@@ -52,7 +52,7 @@ afterEach(() => {
 });
 
 describe("Browser Workbench product integration", () => {
-  it("keeps settings and unavailable extensions in the existing overflow menu", async () => {
+  it("exposes plugins on the toolbar and settings in the overflow menu", async () => {
     createNative();
     let runtime!: WorkbenchRuntime;
     function Probe() {
@@ -66,13 +66,10 @@ describe("Browser Workbench product integration", () => {
     act(() => runtime.openSurface("browser", { instanceId: "browser:overflow" }));
     await screen.findByRole("textbox", { name: "网址" });
     expect(screen.queryByRole("link", { name: "触界" })).not.toBeInTheDocument();
-    expect(screen.queryByRole("button", { name: "扩展程序" })).not.toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "触界插件" })).toBeDisabled();
     expect(screen.queryByRole("menuitem", { name: "浏览器设置" })).not.toBeInTheDocument();
     await userEvent.click(screen.getByRole("button", { name: "更多浏览器操作" }));
     const settings = await screen.findByRole("menuitem", { name: "浏览器设置" });
-    const extensions = screen.getByRole("menuitem", { name: /管理扩展程序/ });
-    expect(extensions).toHaveAttribute("aria-disabled", "true");
-    expect(extensions).toHaveAttribute("title", "尚不支持浏览器扩展");
     await userEvent.click(settings);
     expect(screen.getByTestId("route")).toHaveTextContent("/settings/browser");
   });
