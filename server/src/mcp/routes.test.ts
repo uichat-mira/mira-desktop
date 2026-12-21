@@ -43,12 +43,6 @@ const legacyBrowserApprovalFixture = (tool: ToolImplementation): ToolImplementat
       return tool.execute(context);
     },
   };
-import {
-  browserAttachedActTool,
-  browserAttachedBrowseTool,
-  browserAttachedLookTool,
-  browserAttachedTransferTool,
-} from "../tools/native/browser-attached.tool.js";
 
 const tempRoot = createTimestampedTestArtifactPath("workspace", "rag-demo-mcp-routes");
 const tempDatabasePath = createTimestampedTestArtifactPath("db", "rag-demo-mcp-routes", ".sqlite");
@@ -148,6 +142,42 @@ describe("mcp routes", () => {
     vi.unstubAllGlobals();
   });
 
+  it("rejects retired Chrome tools even when an old session calls their IDs directly", async () => {
+    const app = await createToolLabApp();
+    try {
+      const headers = { "x-test-user": "1" };
+      for (const url of ["/mcp/tools", "/mcp/tools?source=agent_intent"]) {
+        const response = await app.inject({ method: "GET", url, headers });
+        expect(response.statusCode).toBe(200);
+        expect(response.body).not.toContain("browser_attached_");
+      }
+      for (const action of ["look", "browse", "act", "transfer"]) {
+        const toolId = "browser_attached_" + action;
+        expect(getToolImplementation(toolId)).toBeUndefined();
+        for (const url of ["/mcp/invocations", "/mcp/invocations/stream"]) {
+          const response = await app.inject({
+            method: "POST", url, headers, payload: { toolId, args: {} },
+          });
+          if (url.endsWith("/stream")) {
+            expect(response.statusCode).toBe(200);
+            const events = response.body.split(/\r?\n/)
+              .filter(line => line.startsWith("data: "))
+              .map(line => JSON.parse(line.slice(6)));
+            expect(events).toEqual([
+              expect.objectContaining({ type: "invocation:error", message: `Tool not found: ${toolId}` }),
+              expect.objectContaining({ type: "invocation:finish", status: "failed" }),
+            ]);
+          } else {
+            expect(response.statusCode).toBe(404);
+            expect(response.body).toContain(`Tool not found: ${toolId}`);
+          }
+        }
+      }
+    } finally {
+      await app.close();
+    }
+  });
+
   it("keeps native Office tools out of direct MCP enumeration and execution", async () => {
     const app = await createToolLabApp();
     try {
@@ -179,12 +209,6 @@ describe("mcp routes", () => {
       act: async () => ({ ok: true }),
       assert: async () => ({ ok: true }),
     } as never).forEach(registerTool);
-    [
-      browserAttachedLookTool,
-      browserAttachedBrowseTool,
-      browserAttachedActTool,
-      browserAttachedTransferTool,
-    ].forEach(registerTool);
 
     const app = Fastify({
       logger: getLoggerConfig(),
@@ -303,19 +327,7 @@ describe("mcp routes", () => {
       "browser_tabs_list",
       "browser_wait_for",
     ]);
-    expect(
-      browserTools
-        .filter((tool) => tool.workbench?.groupId === "browser_attached")
-        .map((tool) => tool.id)
-        .sort(),
-    ).toEqual(
-      [
-        "browser_attached_act",
-        "browser_attached_browse",
-        "browser_attached_look",
-        "browser_attached_transfer",
-      ],
-    );
+    expect(browserTools.some(tool => tool.id.startsWith("browser_attached_"))).toBe(false);
 
     const resourceReadResponse = await app.inject({
       method: "POST",

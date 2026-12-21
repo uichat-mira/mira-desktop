@@ -39,10 +39,8 @@ describe("withWorkbenchMetadata", () => {
       createBrowserTool("browser_navigate"),
       createBrowserTool("browser_snapshot"),
       createBrowserTool("browser_assert"),
-      createBrowserTool("browser_attached_look"),
-      createBrowserTool("browser_attached_browse"),
-      createBrowserTool("browser_attached_act"),
-      createBrowserTool("browser_attached_transfer"),
+      createBrowserTool("chujie_look"),
+      createBrowserTool("chujie_act"),
     ];
 
     const projected = withWorkbenchMetadata(definitions);
@@ -55,22 +53,20 @@ describe("withWorkbenchMetadata", () => {
     ).toEqual(["browser_navigate", "browser_snapshot", "browser_assert"]);
     expect(
       projected
-        .filter((tool) => tool.workbench?.groupId === "browser_attached")
+        .filter((tool) => tool.workbench?.groupId === "chujie_native")
         .map((tool) => tool.id),
     ).toEqual([
-      "browser_attached_look",
-      "browser_attached_browse",
-      "browser_attached_act",
-      "browser_attached_transfer",
+      "chujie_look",
+      "chujie_act",
     ]);
     expect(projected.find((tool) => tool.id === "browser_navigate")?.workbench).toMatchObject({
       groupId: "browser",
       groupLabel: "Playwright",
       groupOrder: 50,
     });
-    expect(projected.find((tool) => tool.id === "browser_attached_look")?.workbench).toMatchObject({
-      groupLabel: "触界",
-      groupOrder: 60,
+    expect(projected.find((tool) => tool.id === "chujie_look")?.workbench).toMatchObject({
+      groupLabel: "触界浏览器",
+      groupOrder: 55,
     });
   });
 

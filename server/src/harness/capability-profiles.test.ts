@@ -221,17 +221,9 @@ describe("resolveHarnessCapabilityProfiles", () => {
     const profiles = resolveHarnessCapabilityProfiles([
       ...atomicToolIds.map((toolId) => createDefinition(toolId)),
       createDefinition("browser_assert"),
-      createDefinition("browser_attached_look"),
-      createDefinition("browser_attached_browse"),
-      createDefinition("browser_attached_act"),
-      createDefinition("browser_attached_transfer"),
     ]);
 
     const browser = profiles.find((profile) => profile.id === "browser");
-    const attached = profiles.find(
-      (profile) => profile.id === "browser_attached",
-    );
-
     expect(profiles.some((profile) => profile.id === "browser_computer_use")).toBe(
       false,
     );
@@ -278,42 +270,6 @@ describe("resolveHarnessCapabilityProfiles", () => {
       ]),
     );
 
-    expect(attached).toEqual(
-      expect.objectContaining({
-        id: "browser_attached",
-        title: "Attached Browser",
-        domain: "browser_action",
-        source: "internal",
-        preferredToolId: "browser_attached_look",
-        supportingToolIds: [
-          "browser_attached_look",
-          "browser_attached_browse",
-          "browser_attached_act",
-          "browser_attached_transfer",
-        ],
-        workbench: {
-          label: "触界",
-          description: expect.any(String),
-          order: 60,
-          icon: "globe",
-        },
-      }),
-    );
-    expect(attached?.tags).toEqual(
-      expect.arrayContaining([
-        "attached-browser",
-        "current-browser",
-        "authenticated-session",
-        "当前浏览器",
-        "已登录",
-      ]),
-    );
-    expect(attached?.supportingToolIds).not.toEqual(
-      expect.arrayContaining(["browser_assert"]),
-    );
-    expect(browser?.supportingToolIds).not.toEqual(
-      expect.arrayContaining(["browser_attached_look"]),
-    );
   });
 
   it("keeps web search and fetch independent from the browser profile", () => {

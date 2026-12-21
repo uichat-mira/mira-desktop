@@ -1,6 +1,6 @@
 import { useEffect, useState } from "react";
 import { useTranslation } from "react-i18next";
-import { BookOpen, BrainCircuit, ChevronRight, FileText, PlugZap, Search } from "lucide-react";
+import { BookOpen, BrainCircuit, ChevronRight, FileText, Search } from "lucide-react";
 import { Link } from "react-router-dom";
 import SettingsPageLayout from "../../components/SettingsPageLayout";
 import Alert from "@/shared/ui/Alert";
@@ -22,11 +22,6 @@ const microAppSummaryKey = (microApp: MicroAppRecord) => {
 };
 
 const featuredStudioEntries = [
-  {
-    key: "jianXing",
-    route: "/settings/micro-apps/jian-xing",
-    capabilityTags: ["toolkit"],
-  },
   {
     key: "notion",
     route: "/settings/micro-apps/notion",
@@ -56,7 +51,6 @@ const featuredStudioEntries = [
 ] as const;
 
 const featuredStudioIcons = {
-  jianXing: PlugZap,
   notion: NotionIcon,
   officeSuite: FileText,
   evolvingKnowledge: BrainCircuit,

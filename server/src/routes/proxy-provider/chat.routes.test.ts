@@ -12,7 +12,6 @@ import { afterAll, afterEach, test, vi } from "vitest";
 import Fastify from "fastify";
 import {
   initializeAuthDatabase,
-  createAccessToken,
   createLocalLoginAccessToken,
   getAuthUserFromRequest,
 } from "@/db/auth.db";
@@ -273,7 +272,7 @@ test("POST /proxy/chat/default routes non-RAG threads into persisted default cha
     userId: user.id,
     title: "Existing title",
   });
-  const token = createAccessToken({
+  const token = createLocalLoginAccessToken({
     id: user.id,
     username: user.username,
     role: user.role,
@@ -380,7 +379,7 @@ test("paired Direct credentials are denied while Mira Cloud is signed in and rec
     // authority; those independent positive controls keep working.
     const localJwt = await app.inject({
       method: "POST", url: "/proxy/chat/default",
-      headers: { authorization: `Bearer ${createAccessToken(user)}` },
+      headers: { authorization: `Bearer ${createLocalLoginAccessToken(user)}` },
       payload: makePayload(),
     });
     assert.equal(localJwt.statusCode, 200, localJwt.body);
@@ -699,7 +698,7 @@ test("POST /proxy/chat/default fails closed when an explicit Agent workspace has
     agentEnabled: true,
     workspaceId: workspace.id,
   });
-  const token = createAccessToken({
+  const token = createLocalLoginAccessToken({
     id: user.id,
     username: user.username,
     role: user.role,
@@ -751,7 +750,7 @@ test("POST /proxy/chat/default prepends thread context summary as a system reque
     title: "Summary thread",
     contextSummary: "用户偏好简洁回答，并且当前正在改 shared node。",
   });
-  const token = createAccessToken({
+  const token = createLocalLoginAccessToken({
     id: user.id,
     username: user.username,
     role: user.role,
@@ -835,7 +834,7 @@ test("POST /proxy/chat/default prepends bound role prompt before visible message
     title: "Role thread",
     roleId: role.id,
   });
-  const token = createAccessToken({
+  const token = createLocalLoginAccessToken({
     id: user.id,
     username: user.username,
     role: user.role,
@@ -918,7 +917,7 @@ test("POST /proxy/chat/default applies bound role llmProfile to the default chat
     title: "Role model profile thread",
     roleId: role.id,
   });
-  const token = createAccessToken({
+  const token = createLocalLoginAccessToken({
     id: user.id,
     username: user.username,
     role: user.role,
@@ -979,7 +978,7 @@ test("POST /proxy/chat/default persists canonical image parts for default chat t
     userId: user.id,
     title: "Image thread",
   });
-  const token = createAccessToken({
+  const token = createLocalLoginAccessToken({
     id: user.id,
     username: user.username,
     role: user.role,
@@ -1053,7 +1052,7 @@ test("POST /proxy/chat/default persists assistant answers after image user messa
     userId: user.id,
     title: "Image answer thread",
   });
-  const token = createAccessToken({
+  const token = createLocalLoginAccessToken({
     id: user.id,
     username: user.username,
     role: user.role,
@@ -1122,7 +1121,7 @@ test("POST /proxy/chat/default emits an explicit error when default chat returns
     userId: user.id,
     title: "Empty answer thread",
   });
-  const token = createAccessToken({
+  const token = createLocalLoginAccessToken({
     id: user.id,
     username: user.username,
     role: user.role,
@@ -1179,7 +1178,7 @@ test("POST /proxy/chat/default does not misroute pure image messages away from p
     userId: user.id,
     title: "Pure image default thread",
   });
-  const token = createAccessToken({
+  const token = createLocalLoginAccessToken({
     id: user.id,
     username: user.username,
     role: user.role,
@@ -1245,7 +1244,7 @@ test("POST /proxy/chat/default preserves pure image user messages with empty con
     userId: user.id,
     title: "Pure image thread",
   });
-  const token = createAccessToken({
+  const token = createLocalLoginAccessToken({
     id: user.id,
     username: user.username,
     role: user.role,
@@ -1318,7 +1317,7 @@ test("POST /proxy/chat/default generates a thread title for pure image messages"
     userId: user.id,
     title: "新对话",
   });
-  const token = createAccessToken({
+  const token = createLocalLoginAccessToken({
     id: user.id,
     username: user.username,
     role: user.role,
@@ -1389,7 +1388,7 @@ test("POST /proxy/chat/default falls back to the user's first sentence when LLM 
     userId: user.id,
     title: "新对话",
   });
-  const token = createAccessToken({
+  const token = createLocalLoginAccessToken({
     id: user.id,
     username: user.username,
     role: user.role,
@@ -1547,7 +1546,7 @@ test("G09-D local strength settings and thread override enforce account and remo
   const db=getSqlite();
   const user=userRepository.create({username:"strength-"+crypto.randomUUID(),passwordHash:"hash",role:"user",isActive:true});
   const other=userRepository.create({username:"strength-other-"+crypto.randomUUID(),passwordHash:"hash",role:"user",isActive:true});
-  const auth={authorization:"Bearer "+createAccessToken(user)}, foreign={authorization:"Bearer "+createAccessToken(other)};
+  const auth={authorization:"Bearer "+createLocalLoginAccessToken(user)}, foreign={authorization:"Bearer "+createLocalLoginAccessToken(other)};
   const paired={authorization:"Bearer "+createPairedDeviceCredential(user,["messages:write","threads:read"])};
   const settings="/agent-execution-settings";
   const cloudFor=(method:string,url:string)=>{
@@ -1675,7 +1674,7 @@ test("Durable alone admits local, paired and Cloud turns; context, workspace, hi
   // synchronous chat and Agent requests. Memory has its own tests.
   const {memoryService}=await import("@/memory/runtime");
   const memory=vi.spyOn(memoryService,"commitTurn").mockResolvedValue({created:0,replaced:0,deleted:0});
-  const auth={authorization:"Bearer "+createAccessToken(user)};
+  const auth={authorization:"Bearer "+createLocalLoginAccessToken(user)};
   const paired={authorization:"Bearer "+createPairedDeviceCredential(user,["messages:write","agent:read","agent:approve","agent:control"])};
   const readOnly={authorization:"Bearer "+createPairedDeviceCredential(user,["agent:read"])};
   const noRead={authorization:"Bearer "+createPairedDeviceCredential(user,["messages:write"])};
@@ -1734,7 +1733,7 @@ test("Durable alone admits local, paired and Cloud turns; context, workspace, hi
       assert.equal((await app.inject({method:"POST",url:url+"/recover",headers:readOnly,payload:{}})).statusCode,403);
       assert.equal((await app.inject({method:"POST",url:url+"/recover",headers:paired,payload:{}})).statusCode,200);
       assert.equal((await app.inject({method:"GET",url,headers:noRead})).statusCode,403);
-      assert.equal((await app.inject({method:"GET",url,headers:{authorization:"Bearer "+createAccessToken(other)}})).statusCode,404);
+      assert.equal((await app.inject({method:"GET",url,headers:{authorization:"Bearer "+createLocalLoginAccessToken(other)}})).statusCode,404);
       {
         const conflict=await app.inject({method:"POST",url:"/proxy/chat/default",headers:source==="local"?auth:source==="paired"?paired:cloud(),payload});
         assert.equal(conflict.statusCode,409,conflict.body);
@@ -1822,7 +1821,7 @@ test("SMOKE-07 uses the Main binding for Child delegation without a separate mod
     for(const _ of [0,1]){
       const thread=threadService.createThread({userId:user.id,title:"Existing title",agentEnabled:true});
       const id=crypto.randomUUID();
-      const response=await app.inject({method:"POST",url:"/proxy/chat/default",headers:{authorization:"Bearer "+createAccessToken(user)},payload:{
+      const response=await app.inject({method:"POST",url:"/proxy/chat/default",headers:{authorization:"Bearer "+createLocalLoginAccessToken(user)},payload:{
         id:thread.id,messageId:id,clientRequestId:crypto.randomUUID(),agentEnabled:true,
         messages:[{id,role:"user",parts:[{type:"text",text:"Complete this task directly"}]}],
       }});
@@ -1868,7 +1867,7 @@ test("default Task and ordinary Chat use separate account bindings and reject re
   const baseUrl="http://127.0.0.1:"+(endpoint.address() as {port:number}).port+"/v1";
   const c=languageModelProviders.create(user.id,{name:"Fixture",endpoint:baseUrl,protocol:"openai-completions",apiKey:"fixture-only",models:[{id:"main-fixture",name:"Main"},{id:"utility-fixture",name:"Utility"}]});
   agentLanguageModelBindings.set(user.id,"main",{binding:{providerId:c.id,modelId:"main-fixture"}});
-  const headers={authorization:"Bearer "+createAccessToken(user)};
+  const headers={authorization:"Bearer "+createLocalLoginAccessToken(user)};
   const payload={messages:[{role:"user",parts:[{type:"text",text:"First"}]},{role:"assistant",parts:[{type:"text",text:"Previous answer"}]},{role:"user",parts:[{type:"text",text:"Continue"}]}]};
   try{
     const missing=await app.inject({method:"POST",url:"/proxy/task/default",headers,payload});

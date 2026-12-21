@@ -1,10 +1,11 @@
+import { legacyExtensionToken } from "@/test-support/legacy-extension-token.js";
 import { randomBytes, randomUUID } from "node:crypto";
 import { mkdirSync, mkdtempSync, rmSync } from "node:fs";
 import path from "node:path";
 import Fastify from "fastify";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { getSqlite, resetDatabaseClients } from "@/db/index.js";
-import { createAccessToken, createLocalLoginAccessToken, initializeAuthDatabase } from "@/db/auth.db.js";
+import { createLocalLoginAccessToken, initializeAuthDatabase } from "@/db/auth.db.js";
 import { sendRouteError } from "@/utils/route-errors.js";
 import { AtlasHost, atlasDatabasePath } from "./host.js";
 import { createAtlasBuiltin } from "./builtin.js";
@@ -319,7 +320,7 @@ describe("Atlas dedicated model settings", () => {
     await registerAtlasModelRoutes(app, settings, builtin);
     expect((await app.inject({method:"PUT",url:"/atlas/agent",payload:{agentEnabled:true}})).statusCode).toBe(401);
     expect((await app.inject({method:"GET",url:"/atlas/model"})).statusCode).toBe(401);
-    expect((await app.inject({method:"PUT",url:"/atlas/model",headers:{authorization:"Bearer "+createAccessToken(user)},payload:config(true)})).statusCode).toBe(401);
+    expect((await app.inject({method:"PUT",url:"/atlas/model",headers:{authorization:"Bearer "+legacyExtensionToken(user)},payload:config(true)})).statusCode).toBe(401);
     const headers = {authorization:"Bearer "+createLocalLoginAccessToken(user)};
     const grant = await app.inject({method:"PUT",url:"/atlas/agent",headers,payload:{agentEnabled:true}});
     expect(grant.json().data).toEqual({state:"model",agentEnabled:true});

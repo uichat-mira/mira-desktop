@@ -10,8 +10,7 @@ function App() {
   const usesAuthenticatedWindowShell =
     Boolean(session) &&
     !isCheckingSession &&
-    location.pathname !== "/login" &&
-    !location.pathname.startsWith("/oauth/authorize");
+    location.pathname !== "/login";
 
   return (
     <div

@@ -113,9 +113,7 @@ describe("MicroAppsSettings", () => {
       "w-7",
     );
     expect(screen.queryByTestId("studio-entry-icon-codeGraph")).not.toBeInTheDocument();
-    expect(screen.getByTestId("studio-entry-capability-jianXing-toolkit")).toHaveTextContent(
-      "settings.microApps.capabilityTags.toolkit",
-    );
+    expect(screen.queryByTestId("studio-entry-icon-jianXing")).not.toBeInTheDocument();
     expect(screen.getByTestId("studio-entry-capability-notion-basic")).toBeInTheDocument();
     expect(screen.getByTestId("studio-entry-capability-officeSuite-skill")).toBeInTheDocument();
     expect(screen.queryByTestId("studio-entry-capability-newsHub-mcp")).not.toBeInTheDocument();

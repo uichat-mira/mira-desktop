@@ -3,7 +3,7 @@ import fs from "node:fs";
 import crypto from "node:crypto";
 import { afterAll, test } from "vitest";
 import Fastify from "fastify";
-import { createAccessToken, initializeAuthDatabase } from "@/db/auth.db";
+import { createLocalLoginAccessToken, initializeAuthDatabase } from "@/db/auth.db";
 import { resetDatabaseClients } from "@/db/index.js";
 import { initializeKnowledgeBaseDatabase } from "@/db/knowledge-base.db";
 import { initializeModelConfigDatabase } from "@/db/model-config.db";
@@ -60,7 +60,7 @@ const createToken = () => {
     isActive: true,
   });
 
-  return createAccessToken({
+  return createLocalLoginAccessToken({
     id: user.id,
     username: user.username,
     role: user.role,

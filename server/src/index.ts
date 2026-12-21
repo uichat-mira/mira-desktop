@@ -38,7 +38,6 @@ import dbHealthRoute from "@/routes/dbHealth";
 import generalSettingsRoute from "@/routes/general-settings";
 import logsRoute from "@/routes/logs";
 import loginRoute from "@/routes/login";
-import oauthRoute from "@/routes/oauth";
 import meRoute from "@/routes/me";
 import attachmentRoute from "@/routes/attachments";
 import proxyProviderRoute from "@/routes/proxy-provider/index.js";
@@ -54,7 +53,6 @@ import microappsRoute from "@/routes/microapps/index.js";
 import wecomRoute from "@/routes/integrations/wecom.js";
 import agentRoute from "@/agent/routes.js";
 import mcpRoutes from "@/mcp/routes.js";
-import webbridgeRoute from "@/routes/webbridge.js";
 import {
   initializeExternalMcpDatabase,
   registerAllExternalMcpCapabilities,
@@ -369,7 +367,6 @@ const setupRoutes = async () => {
   await app.register(generalSettingsRoute);
   await app.register(logsRoute);
   await app.register(loginRoute);
-  await app.register(oauthRoute);
   await app.register(meRoute);
   await app.register(attachmentRoute);
   await app.register(accountRoute);
@@ -389,7 +386,6 @@ const setupRoutes = async () => {
   await app.register(wecomRoute);
   await app.register(agentRoute);
   await app.register(mcpRoutes);
-  await app.register(webbridgeRoute);
   await app.register(forgeRoutes);
 };
 

@@ -166,7 +166,7 @@ Terminal 自身提供模型 content 与真实 structuredContent：合流只给�
 Pi Durable 1.8.0 本机实际实现：Agent.tools 是已提供的模型工具，Agent.deferred 是已启用但尚未提供的模型可调用工具；原生 tool_search 使用 BM25 匹配名称、描述、参数说明，control.addTools 加入持久化的 modelTools，后续请求与恢复由 Pi 管理。应用负责注册范围与真实权限，不再创建披露状态。
 
 - 退役 `nativeInitialToolIds` 及已无生产消费者的旧 Planner `disclosureToolIds`（类型、Profile 声明、映射一并删除）。初始披露直接复用现行 `resolveCoreCapabilityToolIds`，与注册、可用性、公有面、既有 edit facade 及 Run/Child scope 取交集，不加第二张名单；用户选择不参与工具加载。非核心扩展与外部 MCP 继续使用原生 deferred；只在有 deferred 时注册原生搜索。
-- 保持当前已定义的产品核心能力归属，不擅自将非核心扩展（含触界、attached browser）提升为 core；现有 core scope 同时用于远程 MCP 目录，未经裁决不改变该准入边界。实际 bootstrap 未注册旧 managed Playwright browser 工具，不能仅凭 Profile 蓝图认为它在默认模型请求中存在。
+- 保持当前已定义的产品核心能力归属，不擅自将非核心扩展（含内置触界）提升为 core；现有 core scope 同时用于远程 MCP 目录，未经裁决不改变该准入边界。实际 bootstrap 未注册旧 managed Playwright browser 工具，不能仅凭 Profile 蓝图认为它在默认模型请求中存在。
 - Main 初次准入使用已通过 readiness/public surface 的 definitions，不再紧接着重复 readiness；曝光 resolver 一次取拒绝原因，不再为同一事实重复查询。模型能力 Section 根据 Pi Agent.tools + Agent.deferred 的已发布范围组织说明，不再为提示词逐项重复 live authorization/readiness。静态 Run scope 成员使用 Set，native search 对 Run 活动状态只查一次而非逐候选查询。
 - 保留必要边界：工具指纹、当前账户/浏览器绑定、readiness、撤销、Parent 权限、真实操作前及执行时授权；原生搜索 wrapper 仅在搜索发生时过滤实时已撤销/不可用候选（原有回归验证首个模型请求之后、首次 tool_search 之前撤销的情形），未替代上游排名、addTools 或恢复。Registry 发布仍根据真实缩减的作用域更新，不用提示词事实替代实际执行边界。Main/Child 恢复保留已持久化初始 offer，不把新策略倒灌到正在恢复的运行。未改审批、Terminal、写入、预算、Pi 循环、SDK 依赖及 UI。
 
@@ -511,7 +511,7 @@ Universal Read 当前只存在 canonical `read / list / glob / grep` executable 
 动态注册还包括：
 
 - Managed Computer Use browser tools；
-- Attached Browser tools；
+- 内置触界浏览器工具；
 - 已连接且符合条件的 external MCP projected tools；
 - 其他运行时按真实服务状态注册或过滤的能力。
 
@@ -714,7 +714,7 @@ primitive 结果统一进入 `file_mutation` Evidence。旧 `write_file / replac
 - provider、proxy、parser 与安全实现细节不进入模型可见契约；
 - `sideEffect = network`，definition 当前 `requiresApproval = false`。
 
-`web_fetch` 不会因为页面依赖 JavaScript 或登录状态而自动升级为浏览器自动化；Attached / Managed Browser 仍是独立能力面。
+`web_fetch` 不会因为页面依赖 JavaScript 或登录状态而自动升级为浏览器自动化；内置触界与 Managed Browser 仍是独立能力面。
 
 ## 6. Terminal 是完整 Host Runtime
 
@@ -803,24 +803,9 @@ browser_assert
 - `browser_assert`：验证 title / url / text / visible / value；不需要审批；
 - Agent exposure schema 隐藏 `sessionId`，运行时按 thread 管理会话。
 
-### Attached Browser
+### 内置触界浏览器
 
-通过当前用户已连接的 WebBridge / 触界浏览器：
-
-```text
-browser_attached_look
-browser_attached_browse
-browser_attached_act
-browser_attached_transfer
-```
-
-- `look`：观察当前页、tabs、文本与 refs；不需要审批；
-- `browse`：导航、切换、滚动、等待等；当前不需要审批；
-- `act`：点击、填充、选择、按键等；需要审批；
-- `transfer`：上传显式内存文件或下载；需要审批；
-- 需要可信 authenticated user context。
-
-Managed Browser 和 Attached Browser 不能混写成同一个 session contract。
+本地授权任务可通过 `chujie_look` 与 `chujie_act` 操作当前工作台标签页。人工接管时 AI 不能继续操作。与 Playwright 会话分离。
 
 ## 8. GitHub
 
@@ -902,7 +887,7 @@ profiles：Workspace Lookup / Workspace Edit / Web / Browser / Terminal
 Execution）、runtime readiness 与 Remote V1 设备/Cloud Host Grant 准入，不新建
 Tool Registry 或执行链。核心标记同时投影为 `/mcp/tools` 的
 `coreCapability`，供 Desktop 能力页面显示「核心」；普通注册但非核心的 Tool
-（GitHub、Attached Browser、External MCP 等）不会
+（GitHub、内置触界、External MCP 等）不会
 仅因注册或 Agent Access 进入远程目录。`editFacade: "all"` 避免 `apply_patch`
 被第二套展示筛选排除；具体执行仍走既有 Policy / exact-call Approval。
 可选 `mira://service/mira-desktop/capabilities` Resource 只引用同一

@@ -16,7 +16,7 @@ related:
 
 # 旧触界退役与内置浏览器插件边界
 
-[专项起点 #699](https://github.com/uichat-mira/mira-desktop/issues/699) · 2026-12-21 · 设计与静态核对。以下路径相对仓库根目录，行号锚定分会场和远端 dev 同一提交 `f82d44d32cf7d2c04a6c5c934b4818cbade607bc`。旧功能在该提交仍然存在。#316 的外接 Chrome 转第一方 MCP 设想停止，其他议题保持独立。
+[专项起点 #699](https://github.com/uichat-mira/mira-desktop/issues/699) · 2026-12-21 · 设计与静态核对。以下路径相对仓库根目录，行号锚定分会场和远端 dev 同一提交 `f82d44d32cf7d2c04a6c5c934b4818cbade607bc`。旧功能在该基线仍然存在，以下清单用于追溯已删除的代码。#316 的外接 Chrome 转第一方 MCP 设想停止，其他议题保持独立。
 
 ## 升级前要告诉用户什么
 
@@ -40,11 +40,11 @@ related:
 ### 两个容易漏掉的切换条件
 
 1. **规则原件保存在 Chrome。** mira-clipper-ext/extension/background.js:713–724 的 clip_rules_get 会规范化并可能回写。它不能作为无损原始备份。首选在扩展自身上下文只读提取 chrome.storage.sync 的 clipRules，逐 Profile 记录原始 JSON、键数和本地校验值，复读比对未知字段、空值和非 ASCII 域名。禁止导出 storage.local 的 accessToken、Cookie、backendUrl 或整份用户配置。该保留步骤需先在旧扩展验证，当前没有据此宣称已有导出按钮。未获文件写入授权时保留原扩展及同步存储，提供可复现的手工保留说明。不得擅自写盘或自动导入知屿。
-2. **停桥不等于旧令牌失效。** server/src/routes/oauth.ts:116、136 签发通用 JWT 访问令牌，server/src/db/auth.db.ts:313–333 的本地登录另带 browserProfileId。electron/main.cjs:777–793 读取文件密钥，server/src/config/index.ts:42 有效期为 24h。重启不能证明撤销。旧扩展可直接请求附件、剪藏与重建。升级前用隔离样本签发两类令牌，升级后立即、重启后、过期后各验证一次。首选在切换前停止签发、完成有效期过渡并覆盖跳版。跳版若仍可访问，须先裁决精确失效策略并复核历史登录及其他凭据消费者。不得仅按缺少 Profile 一刀切、轮换共用密钥或让所有人退出。未解决前不得宣告退役。
+2. **停桥不等于旧令牌失效。** server/src/routes/oauth.ts:116、136 签发通用 JWT 访问令牌，server/src/db/auth.db.ts:313–333 的本地登录另带 browserProfileId。electron/main.cjs:777–793 读取文件密钥，server/src/config/index.ts:42 有效期为 24h。重启不能证明撤销。旧扩展可直接请求附件、剪藏与重建。升级前用隔离样本签发两类令牌，升级后立即、重启后、过期后各验证一次。维护者已批准升级立即拒绝旧凭据。所有本地 JWT 必须绑定当前有效账号、用户名与 Profile 身份。无绑定的早期本地会话重新登录，正常本地登录、Cloud 一次性授权和 Direct 设备凭据保持各自路径。不得轮换共用密钥。回退到旧服务会重新接受尚在有效期内的旧 JWT，恢复演练只在隔离副本执行。
 
-### 离线保留操作（供旧版演练）
+### 离线保留网站规则
 
-在目标 Chrome 用户资料的扩展管理页确认旧触界身份，打开该扩展的 Service Worker 检查窗口。在扩展自身控制台只读执行 `JSON.stringify(await chrome.storage.sync.get(["clipRules"]), null, 2)`，复制返回字符串的内容到用户选择的私有位置。重新解析 JSON 并与第二次读取做结构比对。缺少 clipRules 键只说明本机没有读到，空对象表示本地值为空，两者均不能证明云端状态。离线记录采集时间，联网同步后另存复核，不覆盖旧副本。检查窗口受限或扩展已移除时不要重装覆盖原资料，记录无法验证，保留原 Profile。此路径须在旧版本实测后才可作为升级指引。
+在目标 Chrome 用户资料的扩展管理页确认旧触界身份，打开该扩展的 Service Worker 检查窗口。在扩展自身控制台只读执行 `JSON.stringify(await chrome.storage.sync.get(["clipRules"]), null, 2)`，复制返回字符串的内容到用户选择的私有位置。重新解析 JSON 并与第二次读取做结构比对。缺少 clipRules 键只说明本机没有读到，空对象表示本地值为空，两者均不能证明云端状态。离线记录采集时间，联网同步后另存复核，不覆盖旧副本。检查窗口受限或扩展已移除时不要重装覆盖原资料，记录无法验证，保留原 Profile。已在旧版扩展隔离环境复核此读取方式。
 
 ## 安装、构建和发行
 
@@ -86,4 +86,6 @@ related:
 
 - 本轮基于源码和引用交叉核对。#698 与本线共享 scripts/prepare-desktop-artifacts.js、scripts/smoke-staged-server-runtime.mjs。只动扩展段，保留终端暂存和运行诊断。只读比较 feat/wenshu-1219 的 728a42c7，含 #693–#697 相关披露工作。settingsRoutes.tsx、harness/runtime.ts、server/src/index.ts、tool-result.ts 有交集。实施前按最新提交逐段复核，重测技能发现和其他工具结果，不以整文件覆盖。
 - 既有五轮分会场实验保存在未跟踪的 .test-artifact 下。旧扩展加载存在菜单、侧栏及同步存储缺口，第三方库只验证局部能力。第三轮自制页面与第四轮真实站点分开计。第五轮 round5/README.md 与 runs/live 的记录支持隔离 Pi 会话内编写、安装和修订，清单和 chujie_lab 由实验宿主提供。生产不得依赖它们。
-- 尚未做升级、真实令牌失效、正式聊天插件安装、三端候选包或用户数据迁移。本设计不授权执行清理、调整认证或发布。
+- CJ-02 在 macOS arm64 使用基线扩展与旧服务副本演练。Chrome for Testing 156 离线读取两条原始规则，未知字段、空值与中文域名保留，重启后复读一致，另一 Profile 无此数据。未验证云同步。
+- 旧服务手工授权码换出的有效 JWT 在停桥后仍能读取剪藏。启用账号绑定校验后，同一凭据在升级及重启后访问原文、上传附件、新增剪藏、触发重建均返回 401。旧版正常登录和新版登录读取原文均返回 200。新装和升级副本的四条旧路由均为 404。四工具的普通请求均返回 404，流式请求仅返回找不到工具和失败结束事件。
+- 对比合成旧库、升级及恢复副本的 threads、messages、knowledge_captures、knowledge_attachments、browser_profile_identities 和关联样本文件。未改真实数据。正式发行仍需核对 Windows 注册归属、三端安装包、用户告知和回退。

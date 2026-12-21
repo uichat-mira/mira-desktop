@@ -155,11 +155,6 @@ copyRequired(
   "server bundle",
 );
 copyRequired(
-  path.join(artifactsRoot, "browser-extension"),
-  path.join(payloadRoot, "browser-extension"),
-  "browser extension",
-);
-copyRequired(
   path.join(artifactsRoot, "node-runtime"),
   path.join(payloadRoot, "node-runtime"),
   "Node runtime",

@@ -37,9 +37,6 @@ jobs:
       - name: Sync package versions
         run: pnpm version:sync
 
-      - name: Install clipper extension dependencies
-        run: npm ci --prefix mira-clipper-ext --ignore-scripts
-
       - name: Type check
         run: pnpm check
 
@@ -110,20 +107,6 @@ jobs:
 
       - name: Sync package versions
         run: pnpm version:sync
-
-      - name: Install clipper extension dependencies
-        run: npm ci --prefix mira-clipper-ext --ignore-scripts
-
-      - name: Configure clipper extension signing key
-        env:
-          MIRA_CLIPPER_CRX_PROD_PEM: ${{ secrets.MIRA_CLIPPER_CRX_PROD_PEM }}
-        run: |
-          New-Item -ItemType Directory -Force mira-clipper-ext/.keys | Out-Null
-          [System.IO.File]::WriteAllText(
-            (Join-Path (Resolve-Path mira-clipper-ext/.keys) 'mira-clipper-prod.pem'),
-            $env:MIRA_CLIPPER_CRX_PROD_PEM,
-            [System.Text.UTF8Encoding]::new($false)
-          )
 
       - name: Type check
         run: pnpm check

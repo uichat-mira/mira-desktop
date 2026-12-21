@@ -46,8 +46,6 @@ extraResources:
       - "**/*"
   - from: ./backend
     to: server
-  - from: ./browser-extension
-    to: browser-extension
 
 mac:
   extraResources:

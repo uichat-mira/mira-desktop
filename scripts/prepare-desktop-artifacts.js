@@ -20,7 +20,6 @@ const runtimeConfigArtifactsPath = path.join(
   artifactsRoot,
   "runtime.config.cjs",
 );
-const browserExtensionArtifactsRoot = path.join(artifactsRoot, "browser-extension");
 const piperRelativePath = path.join("speech", "piper");
 const electronArtifactsRoot = path.join(artifactsRoot, "electron-app");
 const brandingSourceIconPath = path.join(
@@ -97,24 +96,6 @@ function copyTestResults(sourceDir, destinationDir, label) {
 
 console.log("Preparing shared desktop artifacts...");
 
-if (isWindowsHost) {
-  execSync("npm run prod", {
-    cwd: path.join(projectRoot, "mira-clipper-ext"),
-    stdio: "inherit",
-    env: process.env,
-  });
-
-  execSync("npm run native:build", {
-    cwd: path.join(projectRoot, "mira-clipper-ext"),
-    stdio: "inherit",
-    env: process.env,
-  });
-} else {
-  console.warn(
-    `[desktop-artifacts] Skipping browser extension packaging and Native Messaging host build on ${process.platform}: the CRX signing key is a CI-only secret and the Native Host launcher is Windows-only. Browser Native Messaging is explicitly unavailable on this platform.`,
-  );
-}
-
 removeDir(legacyServerArtifactsRoot, "legacy staged server bundle");
 
 const { writeAppMetaJsons } = await import(appMetaGeneratorUrl);
@@ -178,34 +159,6 @@ copyPath(
   runtimeConfigArtifactsPath,
   "runtime config",
 );
-if (isWindowsHost) {
-  copyPath(
-    path.join(
-      projectRoot,
-      "mira-clipper-ext",
-      "dist",
-      "prod",
-      "Chujie.crx",
-    ),
-    path.join(browserExtensionArtifactsRoot, "Chujie.crx"),
-    "production browser extension",
-  );
-  copyPath(
-    path.join(projectRoot, "mira-clipper-ext", "dist", "native", "MiraWebBridgeHost.exe"),
-    path.join(browserExtensionArtifactsRoot, "native", "MiraWebBridgeHost.exe"),
-    "production Native Messaging host",
-  );
-  copyPath(
-    path.join(projectRoot, "mira-clipper-ext", "dist", "native", "host.mjs"),
-    path.join(browserExtensionArtifactsRoot, "native", "host.mjs"),
-    "production Native Messaging host script",
-  );
-} else {
-  fs.mkdirSync(browserExtensionArtifactsRoot, { recursive: true });
-  console.warn(
-    `[desktop-artifacts] Staged an empty browser-extension directory on ${process.platform} so the packaged resource layout stays complete; browser extension and Native Messaging host are explicitly unavailable on this platform.`,
-  );
-}
 
 removeDir(electronArtifactsRoot, "old staged Electron app");
 fs.mkdirSync(electronArtifactsRoot, { recursive: true });
@@ -231,11 +184,6 @@ copyPath(
   iconsArtifactsRoot,
   path.join(electronArtifactsRoot, "icons"),
   "staged icons",
-);
-copyPath(
-  browserExtensionArtifactsRoot,
-  path.join(electronArtifactsRoot, "browser-extension"),
-  "staged browser extension",
 );
 if (isWindowsHost) {
   stageTerminalDevRuntime({

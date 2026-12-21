@@ -5,7 +5,6 @@ import net from "node:net";
 import http from "node:http";
 import { once } from "node:events";
 import { setTimeout as delay } from "node:timers/promises";
-import os from "node:os";
 import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
@@ -107,9 +106,7 @@ const invalidSkillDir = path.join(dirs.skills, "invalid-runtime-smoke");
 fs.mkdirSync(invalidSkillDir);
 fs.writeFileSync(path.join(invalidSkillDir, "SKILL.md"),
   "---\nname: invalid-runtime-smoke\ndescription: valid\ndescription: duplicate key\n---\nNever expose this.\n");
-const nonce = randomUUID();
 const password = randomUUID();
-const pipe = process.platform === "win32" ? "\\\\.\\pipe\\mira-stage-" + nonce : path.join(process.platform === "darwin" ? "/tmp" : os.tmpdir(), "mira-stage-" + nonce.slice(0, 12) + ".sock");
 const listener = net.createServer();
 listener.listen(0, "127.0.0.1");
 await once(listener, "listening");
@@ -126,7 +123,7 @@ const env = {
   UI_CHAT_DATABASE_DIR: dirs.data, UI_CHAT_LOG_DIR: dirs.logs,
   UI_CHAT_ATTACHMENTS_DIR: dirs.attachments, UI_CHAT_WORKSPACE_ROOT: dirs.workspace,
   MIRA_USER_SKILLS_ROOT: dirs.skills, MIRA_SKILLS_ROOT: path.join(serverRoot, "skills"),
-  UI_CHAT_WEBBRIDGE_PIPE: pipe, UI_CHAT_ALLOW_BACKEND_REUSE: "0",
+  UI_CHAT_ALLOW_BACKEND_REUSE: "0",
   UI_CHAT_ALLOW_DEFAULT_BOOTSTRAP: "1", SEED_ADMIN_USERNAME: "isolated-smoke",
   SEED_ADMIN_PASSWORD: password, JWT_SECRET: randomUUID(), SETTINGS_SECRET: randomUUID(),
   ...(packagedResources ? {UI_CHAT_DESKTOP_RESOURCES_ROOT: packagedResources} : {}),

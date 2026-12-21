@@ -988,13 +988,11 @@ export const projectToolEvidence = (
     });
   }
 
-  if (definition.id.startsWith("browser_") || definition.id.startsWith("browser_attached_")) {
+  if (definition.id.startsWith("browser_")) {
     const page = asRecord(result.page);
     const url = typeof result.url === "string" ? result.url : typeof page?.url === "string" ? page.url : undefined;
     const title = typeof result.title === "string" ? result.title : typeof page?.title === "string" ? page.title : undefined;
     const operation = definition.id === "browser_assert" ? "assert" : definition.id;
-    const attached = definition.id.startsWith("browser_attached_");
-    const provider = attached ? "chujie" : undefined;
     const observation = asRecord(result.observation);
     const assertion = asRecord(result.assertion);
     const visibleText = typeof observation?.visibleText === "string"
@@ -1020,7 +1018,6 @@ export const projectToolEvidence = (
       facts: [
         `operation=${operation}`,
         `ok=${result.ok === false ? "false" : "true"}`,
-        ...(provider ? [`provider=${provider}`] : []),
         ...(url ? [`url=${url}`] : []),
         ...(title ? [`title=${title}`] : []),
         ...(typeof page?.snapshotHash === "string" ? [`snapshotHash=${page.snapshotHash}`] : []),
@@ -1034,7 +1031,6 @@ export const projectToolEvidence = (
       data: {
         kind: "computer_use_browser",
         operation,
-        ...(provider ? { provider } : {}),
         ...(url ? { url } : {}),
         ...(title ? { title } : {}),
         ...(typeof page?.snapshotHash === "string" ? { snapshotHash: page.snapshotHash } : {}),

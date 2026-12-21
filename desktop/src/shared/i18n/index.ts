@@ -15,8 +15,6 @@ import remoteAccessZh from "@/features/MobileAccess/RemoteAccess/i18n/zh-CN";
 import remoteAccessEn from "@/features/MobileAccess/RemoteAccess/i18n/en-US";
 import skillsZh from "@/features/Extensions/Skills/i18n/zh-CN";
 import skillsEn from "@/features/Extensions/Skills/i18n/en-US";
-import jianXingZh from "@/features/Settings/pages/MicroApps/JianXing/i18n/zh-CN";
-import jianXingEn from "@/features/Settings/pages/MicroApps/JianXing/i18n/en-US";
 import integrationsZh from "@/features/Settings/pages/Integrations/i18n/zh-CN";
 import integrationsEn from "@/features/Settings/pages/Integrations/i18n/en-US";
 import atlasZh from "@/features/Atlas/i18n/zh-CN";
@@ -70,7 +68,6 @@ const shards = {
     settingsPendingZh,
     remoteAccessZh,
     skillsZh,
-    jianXingZh,
     integrationsZh,
     atlasZh,
     appZh,
@@ -82,7 +79,6 @@ const shards = {
     settingsPendingEn,
     remoteAccessEn,
     skillsEn,
-    jianXingEn,
     integrationsEn,
     atlasEn,
     appEn,

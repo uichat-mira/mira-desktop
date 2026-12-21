@@ -102,7 +102,7 @@ const smokeEnv = {
   UI_CHAT_LOG_DIR: logDir,
   UI_CHAT_ATTACHMENTS_DIR: attachmentsDir,
   UI_CHAT_WORKSPACE_ROOT: workspaceRoot,
-  ...(durableRestart ? {UI_CHAT_WEBBRIDGE_PIPE:path.join(smokeRoot,"webbridge.sock"),UI_CHAT_ALLOW_BACKEND_REUSE:"0"} : {}),
+  ...(durableRestart ? {UI_CHAT_ALLOW_BACKEND_REUSE:"0"} : {}),
   ...(durableReal?{MIRA_USER_SKILLS_ROOT:path.join(smokeRoot,"user-skills")}:{}),
   JWT_SECRET: "macos-electron-chat-smoke-jwt",
   SETTINGS_SECRET: "macos-electron-chat-smoke-settings",

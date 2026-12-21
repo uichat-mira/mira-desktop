@@ -1,17 +1,17 @@
+import { legacyExtensionToken } from "@/test-support/legacy-extension-token.js";
 import Fastify from "fastify";
 import accountRoute from "@/routes/account.js";
 import { sendRouteError } from "@/utils/route-errors.js";
 import { browserSettingsRepository } from "@/db/repositories/browser-settings.repository.js";
 import { createHash } from "node:crypto";
 import fs from "node:fs";
-import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 
 import { getSqlite, resetDatabaseClients, userRepository } from "@/db/index.js";
 import { createTimestampedTestArtifactPath } from "@/test-support/artifacts.js";
 import {
   authenticateUser,
   changeUserPassword,
-  createAccessToken,
   createLocalLoginAccessToken,
   verifyLocalBrowserProfileToken,
   initializeAuthDatabase,
@@ -25,6 +25,7 @@ const originalAdminPassword = process.env.SEED_ADMIN_PASSWORD;
 
 describe("authentication database", () => {
   beforeAll(() => {
+    vi.stubEnv("JWT_SECRET", crypto.randomUUID());
     process.env.DATABASE_URL = `file:${dbPath}`;
     process.env.SEED_ADMIN_USERNAME = "p0-admin";
     process.env.SEED_ADMIN_PASSWORD = "initial-secret";
@@ -33,6 +34,7 @@ describe("authentication database", () => {
   });
 
   afterAll(() => {
+    vi.unstubAllEnvs();
     resetDatabaseClients();
     if (originalDatabaseUrl === undefined) delete process.env.DATABASE_URL;
     else process.env.DATABASE_URL = originalDatabaseUrl;
@@ -95,7 +97,8 @@ describe("authentication database", () => {
 
   it("round-trips signed access tokens and rejects tampering", () => {
     const user = authenticateUser("p0-admin", "next-secret")!;
-    const token = createAccessToken(user);
+    const token = createLocalLoginAccessToken(user);
+    expect(verifyAccessToken(legacyExtensionToken(user))).toBeNull();
     expect(verifyAccessToken(token)).toEqual(user);
     expect(verifyAccessToken(`${token}tampered`)).toBeNull();
   });
@@ -114,7 +117,7 @@ describe("authentication database", () => {
         method: payload ? "PUT" : "GET", url: "/account/browser-settings",
         headers: { authorization: "Bearer " + bearer }, ...(payload ? {payload} : {}),
       });
-      expect((await request(createAccessToken(user))).statusCode).toBe(401);
+      expect((await request(legacyExtensionToken(user))).statusCode).toBe(401);
       expect((await request(token)).json().data).toEqual({profileId:id,proxy:{mode:"system"}});
       const proxy = { mode:"socks5", host:"127.0.0.1", port:1080 };
       expect((await request(token,proxy)).json().data).toEqual({profileId:id,proxy});
@@ -131,7 +134,7 @@ describe("authentication database", () => {
       expect((await policy(token)).json().data).toEqual({mode:"auto"});
       expect((await policy(token,"confirm")).json().data).toEqual({mode:"confirm"});
       expect((await policy(otherToken)).json().data).toEqual({mode:"auto"});
-      expect((await policy(createAccessToken(user),"observe")).statusCode).toBe(401);
+      expect((await policy(legacyExtensionToken(user),"observe")).statusCode).toBe(401);
       expect((await policy(token,"invalid")).statusCode).toBe(400);
       expect(browserSettingsRepository.getApprovalModeForUser(user.id)).toBe("confirm");
       expect(browserSettingsRepository.get(id)).toEqual({mode:"direct"});
@@ -149,15 +152,17 @@ describe("authentication database", () => {
     const identity = verifyLocalBrowserProfileToken(token);
     expect(identity).toMatch(/^[0-9a-f-]{36}$/);
     expect(verifyLocalBrowserProfileToken(createLocalLoginAccessToken(user))).toBe(identity);
-    expect(verifyLocalBrowserProfileToken(createAccessToken(user))).toBeNull();
+    expect(verifyLocalBrowserProfileToken(legacyExtensionToken(user))).toBeNull();
     expect(verifyLocalBrowserProfileToken(token + "tampered")).toBeNull();
     userRepository.update(user.id, { isActive: false });
     expect(verifyLocalBrowserProfileToken(token)).toBeNull();
+    expect(verifyAccessToken(token)).toBeNull();
     userRepository.update(user.id, { isActive: true });
     getSqlite().prepare("DELETE FROM browser_profile_identities WHERE user_id = ?").run(user.id);
     const newToken = createLocalLoginAccessToken(user);
     expect(verifyLocalBrowserProfileToken(newToken)).not.toBe(identity);
     expect(verifyLocalBrowserProfileToken(token)).toBeNull();
+    expect(verifyAccessToken(token)).toBeNull();
   });
 
 });

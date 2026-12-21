@@ -125,14 +125,3 @@ contextBridge.exposeInMainWorld("desktopBrowser", {
       );
   },
 });
-
-contextBridge.exposeInMainWorld("chujieNative", {
-  downloadBrowserExtension: () =>
-    ipcRenderer.invoke("desktop:download-browser-extension"),
-  installNativeMessagingHost: () =>
-    ipcRenderer.invoke("desktop:install-native-host"),
-  getNativeMessagingHostStatus: () =>
-    ipcRenderer.invoke("desktop:get-native-host-status"),
-  uninstallNativeMessagingHost: () =>
-    ipcRenderer.invoke("desktop:uninstall-native-host"),
-});

@@ -74,32 +74,6 @@ describe("browser-intent Harness candidate exposure", () => {
         }),
       );
     }
-    for (const id of [
-      "browser_attached_look",
-      "browser_attached_browse",
-      "browser_attached_act",
-      "browser_attached_transfer",
-    ]) {
-      registerTool(
-        createTool({
-          id,
-          domain: "browser_action",
-          tags: [
-            "browser",
-            "attached-browser",
-            "current-browser",
-            "authenticated-session",
-            "chrome",
-            "当前浏览器",
-            "已登录",
-          ],
-          sideEffect: id === "browser_attached_look" ? "none" : "network",
-          requiresApproval:
-            id === "browser_attached_act" || id === "browser_attached_transfer",
-          networkAccess: true,
-        }),
-      );
-    }
     registerTool(
       createTool({
         id: "write",
@@ -162,42 +136,20 @@ describe("browser-intent Harness candidate exposure", () => {
     );
   });
 
-  it("exposes Attached Browser for the user's current Chrome page", async () => {
+  it("does not offer retired tools for the current Chrome page", async () => {
     const result = await resolveHarnessToolCandidatesForTurn({
       source: "agent_intent",
       query: "看看我现在 Chrome 打开的这个页面",
     });
 
-    expect(result.toolExposure.exposedToolIds).toEqual(
-      expect.arrayContaining([
-        "browser_attached_look",
-        "browser_attached_browse",
-        "browser_attached_act",
-        "browser_attached_transfer",
-      ]),
-    );
-    expect(result.toolCandidates.map((candidate) => candidate.toolId)).toEqual(
-      expect.arrayContaining([
-        "browser_attached_look",
-        "browser_attached_browse",
-        "browser_attached_act",
-        "browser_attached_transfer",
-      ]),
-    );
+    expect(result.toolExposure.exposedToolIds.some(id => id.startsWith("browser_attached_"))).toBe(false);
   });
 
-  it("retains Edit exposure for an attached-browser and workspace compound task", async () => {
+  it("retains Edit for a workspace task mentioning personal Chrome", async () => {
     const result = await resolveHarnessToolCandidatesForTurn({
       source: "agent_intent",
       query: "读取我当前已登录后台的数据，然后写入工作区 Markdown",
     });
-
-    expect(result.toolExposure.exposedToolIds).toEqual(
-      expect.arrayContaining([
-        "browser_attached_look",
-        "browser_attached_act",
-        "write",
-      ]),
-    );
+    expect(result.toolExposure.exposedToolIds).toContain("write");
   });
 });

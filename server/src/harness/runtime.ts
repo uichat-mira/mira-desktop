@@ -17,7 +17,6 @@ import { readTool } from "../tools/native/read.tool.js";
 import { terminalSessionCompatibilityTool, terminalTool } from "../tools/native/terminal-session.tool.js";
 import { webSearchTool } from "../tools/native/web-search.tool.js";
 import { webFetchTool } from "../tools/native/web-fetch.tool.js";
-import { createBrowserAttachedTools } from "../tools/native/browser-attached.tool.js";
 import { chujieLookTool } from "../tools/native/chujie-look.tool.js";
 import { chujieActTool } from "../tools/native/chujie-act.tool.js";
 import { resolveChujieReadiness } from "@/services/chujie-observation.service.js";
@@ -73,9 +72,6 @@ export const initializeHarnessRuntime = () => {
   registerTool(terminalSessionCompatibilityTool);
   registerTool(chujieLookTool, { resolveReadiness: resolveChujieReadiness });
   registerTool(chujieActTool, { resolveReadiness: resolveChujieReadiness });
-  for (const tool of createBrowserAttachedTools()) {
-    registerTool(tool);
-  }
   // External MCP persistence is optional at bootstrap time. Some callers
   // (notably route-level tests and early app startup before DB wiring) only
   // need the built-in harness tools. In those cases we should not fail

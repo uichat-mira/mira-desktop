@@ -141,7 +141,7 @@ test("trajectory HTTP: live parallel runs, paged Main/Child facts, original hist
   const {default:Fastify}=await import("fastify");
   const {default:agentRoutes}=await import("../routes");
   const {sendRouteError}=await import("@/utils/route-errors");
-  const {createAccessToken}=await import("@/db/auth.db");
+  const {createLocalLoginAccessToken}=await import("@/db/auth.db");
   const {userRepository}=await import("@/db/repositories");
   const {getRequiredRemoteScope}=await import("@/services/remote-device-auth.service");
   const {cloudLocalRequestAuthority,CLOUD_INTERNAL_REQUEST_HEADER}=await import("@/services/cloud-local-request-authority.service");
@@ -152,7 +152,7 @@ test("trajectory HTTP: live parallel runs, paged Main/Child facts, original hist
   const app=Fastify();app.setErrorHandler(sendRouteError);await app.register(agentRoutes);
   const admin=userRepository.findById(1)!;
   const other=userRepository.create({username:"trace-other-"+crypto.randomUUID(),passwordHash:"fixture",role:"user",isActive:true});
-  const headers={authorization:"Bearer "+createAccessToken(admin)},foreign={authorization:"Bearer "+createAccessToken(other)};
+  const headers={authorization:"Bearer "+createLocalLoginAccessToken(admin)},foreign={authorization:"Bearer "+createLocalLoginAccessToken(other)};
   const title=vi.spyOn(utilityModel,"generateText").mockResolvedValue("Fixture title");
   const release=Promise.withResolvers<void>(),releaseB=Promise.withResolvers<void>();
   const atEnd=Promise.withResolvers<void>(),atB=Promise.withResolvers<void>();
@@ -291,7 +291,7 @@ test("trajectory scale: paired native executions, bounded live/history pages and
   const {default:Fastify}=await import("fastify");
   const {default:agentRoutes}=await import("../routes");
   const {sendRouteError}=await import("@/utils/route-errors");
-  const {createAccessToken}=await import("@/db/auth.db");
+  const {createLocalLoginAccessToken}=await import("@/db/auth.db");
   const {userRepository}=await import("@/db/repositories");
   type Page=import("@ui-chat-mira/core/trajectory").TrajectoryPage;
   type Row=import("@ui-chat-mira/core/trajectory").TrajectoryRow;
@@ -299,7 +299,7 @@ test("trajectory scale: paired native executions, bounded live/history pages and
   const previous=process.env.MIRA_AGENT_RUNTIME,previousRoot=process.env.UI_CHAT_DATABASE_DIR;
   process.env.MIRA_AGENT_RUNTIME="durable";process.env.UI_CHAT_DATABASE_DIR=root;
   const app=Fastify();app.setErrorHandler(sendRouteError);await app.register(agentRoutes);
-  const headers={authorization:"Bearer "+createAccessToken(userRepository.findById(1)!)};
+  const headers={authorization:"Bearer "+createLocalLoginAccessToken(userRepository.findById(1)!)};
   const address=await app.listen({host:"127.0.0.1",port:0});
   const title=vi.spyOn(utilityModel,"generateText").mockResolvedValue("Scale fixture");
   const spy=vi.spyOn(readTool,"execute");

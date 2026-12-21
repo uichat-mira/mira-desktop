@@ -38,22 +38,18 @@ describe("initializeHarnessRuntime tool registration", () => {
     expect(decision.exposedToolIds).not.toContain("codebase_explore");
   });
 
-  it("retires the external expert while preserving all attached-browser tools", () => {
+  it("retires the external expert and attached tools while preserving native Chujie", () => {
     initializeHarnessRuntime();
 
     const definitions = listToolDefinitions();
     const ids = definitions.map((definition) => definition.id);
     expect(ids).not.toContain("ask_external_expert");
     expect(definitions.some((definition) => definition.domain === "external_expert")).toBe(false);
-    expect(ids).toEqual(expect.arrayContaining([
-      "browser_attached_look",
-      "browser_attached_browse",
-      "browser_attached_act",
-      "browser_attached_transfer",
-    ]));
+    expect(ids.some(id => id.startsWith("browser_attached_"))).toBe(false);
+    expect(ids).toEqual(expect.arrayContaining(["chujie_look", "chujie_act"]));
     const profiles = resolveHarnessCapabilityProfiles(definitions);
     expect(profiles.map((profile) => profile.id)).not.toContain("external_expert");
-    expect(profiles.map((profile) => profile.id)).toContain("browser_attached");
+    expect(profiles.map((profile) => profile.id)).not.toContain("browser_attached");
   });
 
   it("registers only canonical read tools and retires legacy read wrappers", () => {

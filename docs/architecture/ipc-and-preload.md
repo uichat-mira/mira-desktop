@@ -55,11 +55,6 @@ Electron preload 只暴露具名、按 capability 划分的最小 surface：
   - `subscribe(lease, listener)`
   - `onOpenRequested(lease, listener)`
   - `onObservationQuery(listener)`：仅处理 Main 发起的一次性 Thread Browser membership 查询与 P5.2 新建后台 Tab 请求，不向 Renderer 开放 Agent 调用、页面脚本或通用 IPC。
-- `window.chujieNative`
-  - `downloadBrowserExtension()`
-  - `installNativeMessagingHost()`
-  - `getNativeMessagingHostStatus()`
-  - `uninstallNativeMessagingHost()`
 - `window.cloudAccount`
   - Cloud Account 的既有窄能力合同；账号凭据仍只由 Electron Main 持有
 
@@ -136,16 +131,6 @@ AI 控制时拦截 native before-mouse-event / before-input-event，并拒绝人
 ### P5.4 Browser Settings（配置页、代理与数据管理）
 
 设置路由 /settings/browser 和地址栏齿轮使用同一页面。Backend 通过 /account/browser-settings 复核本地登录 token，按已验证 profile UUID 持久化代理；Main 通过固定 IPC 读/写配置、清缓存、清全部网站数据。配置只应用于该账户的 Electron Browser partition，不覆盖默认 session、Cloud、模型或外部浏览器。新 lease 发放前应用配置；存在 live Tab 时拒绝代理变更。持久化成功但应用失败时显式报错，不静默直连。系统/直连/HTTP/SOCKS5 支持无认证代理；本地地址遵循 Chromium 默认绕过规则。清缓存不撤销 live lease；清全部数据经原生确认后关闭该账号所有 Browser lease 与 checkpoint，不影响其他账号。浏览器审批模式通过本地登录限定的 GET/PUT /account/browser-policy 按同一 profile UUID 持久化，与代理独立更新。Agent Policy、Tool Core 使用同一明确的浏览器工具分类与账号策略：auto（默认）放行、confirm 逐次确认交互、observe 禁止交互（旧批准不可绕过）。浏览器动作批准/拒绝 POST /agent/runs/:runId/approve 或 reject 需传当前 approvalId；过期或缺失返回 400。chujie_act 批准恢复通过当前本地登录身份重新取得短期 native authority，沿用 Thread 与目标校验；不保存 token、不自动重放。旧子 Agent 同参批准重用风险保留到新架构处理；企业微信机器人不改。
-
-### Native Messaging 状态
-
-触界的 Native Messaging Host 是本机集成能力，由桌面壳层检查，不由 renderer 推测或缓存：
-
-- preload 内部 IPC：`desktop:get-native-host-status`
-- preload surface：`window.chujieNative.getNativeMessagingHostStatus()`
-- renderer shared adapter：`getNativeMessagingHostStatus()`
-
-返回状态为 `installed`、`not_installed`、`repair_needed` 或 `unsupported`。检查会验证 Chrome 注册表、Native manifest、Host exe 和同目录 `host.mjs`；页面进入、安装和解除注册后都重新读取该状态。
 
 ## Dev Backend private IPC ownership
 
@@ -258,7 +243,7 @@ Remote V1 Tailscale pairing and cloud account remain separate.
 ## 当前禁止事项
 
 - renderer 直接访问 Node API
-- 在业务组件里直接读取 `window.desktopRuntime`、`window.desktopShell`、`window.desktopBrowser` 或 `window.chujieNative`；这些能力统一经 shared platform adapter 消费
+- 在业务组件里直接读取 `window.desktopRuntime`、`window.desktopShell` 或 `window.desktopBrowser`；这些能力统一经 shared platform adapter 消费
 - 扩大 `window.cloudAccount` 到非 Cloud Account / Remote Access owning feature；其现有专属 surface 本卡保持不变
 - 暴露 `invoke(channel)` / `send(channel)` / `on(channel)` 这类 generic renderer IPC passthrough
 - renderer 持有或拼写 native IPC channel 字符串

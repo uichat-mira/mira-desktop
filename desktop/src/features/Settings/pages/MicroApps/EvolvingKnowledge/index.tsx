@@ -463,7 +463,7 @@ export default function EvolvingKnowledgeStudioPage() {
         <Result
           type={hasTimelineContent ? "content" : "empty"}
           title="暂无捕获内容"
-          description="通过 Chrome 插件捕获网页和图片后，内容会出现在这里。"
+          description="已保存的网页和图片会显示在这里。"
         >
           {loading && captures.length === 0 ? (
           <div className="min-h-full space-y-3">

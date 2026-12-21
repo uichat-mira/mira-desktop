@@ -1,8 +1,9 @@
+import { legacyExtensionToken } from "@/test-support/legacy-extension-token.js";
 import assert from "node:assert/strict";
 import fs from "node:fs";
-import { afterAll, beforeEach, describe, expect, it, vi } from "vitest";
+import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import Fastify from "fastify";
-import { createAccessToken, initializeAuthDatabase } from "@/db/auth.db";
+import { createLocalLoginAccessToken, initializeAuthDatabase } from "@/db/auth.db";
 import { resetDatabaseClients } from "@/db/index.js";
 import { initializeModelConfigDatabase } from "@/db/model-config.db";
 import { initializeKnowledgeBaseDatabase } from "@/db/knowledge-base.db";
@@ -30,7 +31,10 @@ initializeKnowledgeBaseDatabase();
 initializeThreadDatabase();
 initializeRoleDatabase();
 
+beforeAll(() => { vi.stubEnv("JWT_SECRET", crypto.randomUUID()); });
+
 afterAll(() => {
+  vi.unstubAllEnvs();
   resetDatabaseClients();
   try {
     fs.rmSync(testDbPath, { force: true });
@@ -55,12 +59,10 @@ const createTestUser = () => {
   return user;
 };
 
-const createAuthToken = (userId: number) =>
-  createAccessToken({ id: userId, username: "test", role: "admin" });
-
 describe("evolving-knowledge routes", () => {
   let app: ReturnType<typeof Fastify>;
   let authToken: string;
+  let user: ReturnType<typeof createTestUser>;
 
   beforeEach(async () => {
     mockGenerateText.mockReset();
@@ -68,8 +70,8 @@ describe("evolving-knowledge routes", () => {
     app = Fastify({ logger: getLoggerConfig() });
     app.setErrorHandler(sendRouteError);
 
-    const user = createTestUser();
-    authToken = createAuthToken(user.id);
+    user = createTestUser();
+    authToken = createLocalLoginAccessToken(user);
 
     const { createEvolvingKnowledgeService } = await import(
       "@/microapps/evolving-knowledge/index.js"
@@ -77,6 +79,19 @@ describe("evolving-knowledge routes", () => {
     const service = createEvolvingKnowledgeService();
 
     await app.register(evolvingKnowledgeRoutes, { service });
+  });
+
+  it("rejects an unexpired legacy extension token on shared read and write routes", async () => {
+    const token = legacyExtensionToken(user);
+    const headers = { authorization: `Bearer ${token}` };
+    for (const [method, path] of [["GET", "captures"], ["POST", "captures"], ["POST", "rebuild"]] as const) {
+      const res = await app.inject({
+        method, url: `/microapps/evolving-knowledge/${path}`, headers,
+        ...(method === "POST" ? { payload: { rawContent: "retired client", processAi: false } } : {}),
+      });
+      expect(res.statusCode).toBe(401);
+    }
+    expect(mockGenerateText).not.toHaveBeenCalled();
   });
 
   it("POST /captures creates a capture", async () => {

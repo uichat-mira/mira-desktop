@@ -1,3 +1,4 @@
+import { legacyExtensionToken } from "@/test-support/legacy-extension-token.js";
 import { randomUUID } from "node:crypto";
 import { mkdirSync, mkdtempSync, rmSync } from "node:fs";
 import path from "node:path";
@@ -9,7 +10,6 @@ import {
 } from "@ui-chat-mira/atlas";
 import { getSqlite, resetDatabaseClients } from "@/db/index.js";
 import {
-  createAccessToken,
   createLocalLoginAccessToken,
   initializeAuthDatabase,
 } from "@/db/auth.db.js";
@@ -84,7 +84,7 @@ describe("Atlas management HTTP bridge", () => {
         await app.inject({
           method: "GET",
           url: "/atlas/collections",
-          headers: { authorization: "Bearer " + createAccessToken(user) },
+          headers: { authorization: "Bearer " + legacyExtensionToken(user) },
         })
       ).statusCode,
     ).toBe(401);
@@ -173,7 +173,7 @@ describe("Atlas management HTTP bridge", () => {
     expect(status).not.toHaveProperty("database.integrity");
     expect(status).toHaveProperty("database.dbPath", atlasDatabasePath(dir));
     expect((await app.inject({method:"GET",url:"/atlas/index"})).statusCode).toBe(401);
-    expect((await app.inject({method:"GET",url:"/atlas/index",headers:{authorization:"Bearer "+createAccessToken(user)}})).statusCode).toBe(401);
+    expect((await app.inject({method:"GET",url:"/atlas/index",headers:{authorization:"Bearer "+legacyExtensionToken(user)}})).statusCode).toBe(401);
     expect(status.jobs).toMatchObject({ queued: 0, dispatched: 0, succeeded: 0, failed: 0 });
 
     expect((await app.inject({ method: "DELETE", url: "/atlas/documents/pasted", headers })).statusCode).toBe(200);
