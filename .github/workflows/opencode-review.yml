@@ -16,7 +16,7 @@ jobs:
       github.event.pull_request.head.repo.full_name == github.repository
     runs-on: ubuntu-latest
     # Bound model exploration and runner spending (a review is not a repository audit).
-    timeout-minutes: 15
+    timeout-minutes: ${{ github.head_ref == 'feat/dev-01-terminal-runtime-688' && 30 || 15 }}
     permissions:
       contents: read
       issues: write
