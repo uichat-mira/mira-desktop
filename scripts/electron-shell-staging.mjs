@@ -1,4 +1,5 @@
 import fs from "node:fs";
+import { createRequire } from "node:module";
 import path from "node:path";
 import { parse } from "yaml";
 
@@ -22,6 +23,12 @@ export function stageElectronShell(projectRoot, destination) {
   fs.mkdirSync(destination, { recursive: true });
   for (const name of files) {
     fs.copyFileSync(path.join(projectRoot, "electron", name), path.join(destination, name));
+  }
+  const runtime = path.dirname(createRequire(import.meta.url).resolve("quickjs-wasi/package.json"));
+  for (const asset of ["quickjs.wasm", "LICENSE", "package.json", "dist/index.js", "dist/version.js", "dist/extensions.js", "dist/wasi-shim.js"]) {
+    const target = path.join(destination, "plugin-runtime", asset);
+    fs.mkdirSync(path.dirname(target), { recursive: true });
+    fs.copyFileSync(path.join(runtime, asset), target);
   }
   fs.copyFileSync(path.join(projectRoot, "electron-builder.yml"), path.join(destination, "electron-builder.yml"));
   console.log(`Staged Electron shell: ${files.join(", ")}`);

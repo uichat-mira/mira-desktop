@@ -164,6 +164,7 @@ function createDesktopBrowserHost({
   WebContentsView,
   View,
   session,
+  pluginRoot,
   getApplicationUrl = () => "",
   emit = () => {},
   randomUUID = defaultRandomUUID,
@@ -406,6 +407,12 @@ function createDesktopBrowserHost({
     }
   };
 
+  const plugins = pluginRoot && require("./browser-plugins.cjs").createPluginHost({
+    root: pluginRoot,
+    resolveLease: requireRecord,
+    allowedUrl: url => parseBrowserUrl(url, getApplicationUrl()),
+  });
+
   const acquire = (verifiedOwner) => {
     if (disposed) throw new Error("Browser host is disposed");
     if (clearing) throw new Error("Browser profile is being cleared");
@@ -454,6 +461,7 @@ function createDesktopBrowserHost({
     };
     records.set(lease, record);
     installWebContentsPolicy(record);
+    plugins?.attach(lease, verifiedOwner, view.webContents);
 
     return {
       lease,
@@ -960,6 +968,7 @@ function createDesktopBrowserHost({
 
   return {
     acquire,
+    plugins: plugins && { outline: plugins.outline, preview: plugins.preview, list: plugins.list, change: plugins.change },
     release,
     navigate,
     goBack,

@@ -89,3 +89,25 @@ related:
 - CJ-02 在 macOS arm64 使用基线扩展与旧服务副本演练。Chrome for Testing 156 离线读取两条原始规则，未知字段、空值与中文域名保留，重启后复读一致，另一 Profile 无此数据。未验证云同步。
 - CJ-02 第一阶段验证了旧扩展凭据失效。随后按产品决定一并退役智识进化库。macOS 暂存后端实测升级、重启和新装，持正常登录凭据访问全部 27 条旧接口均返回 404。后续产品决定覆盖 #700 原有的剪藏保留要求。核对升级后专属表和注册记录已删除，历史聊天、知屿、浏览器资料及共享附件样本不变。
 - 对比合成旧库、升级及恢复副本的 threads、messages、knowledge_captures、knowledge_attachments、browser_profile_identities 和关联样本文件。未改真实数据。正式发行仍需核对 Windows 注册归属、三端安装包、用户告知和回退。
+
+## CJ-03 插件宿主
+
+生产入口在 electron/main.cjs 创建的 Browser Host。每个已验证账号沿用原 Session，按活动标签 lease 取插件状态。Main 的 host.plugins 提供 outline、preview、list 和 change。网页、preload 与模型没有新增通用调用通道。CJ-04 接管理界面，CJ-05 接对话创作。未经安装的账号不运行插件。
+
+### 插件协议
+
+- 内置示例为页面目录 mira-outline。用户包包含 id、name、正整数 version、精确 sites、permissions、selector、script。站点按 origin 区分协议和端口，仅接受 HTTPS 和回环测试地址 http://127.0.0.1 的具体端口或默认端口。无通配、子域继承或 iframe 注入。
+- Main 将来源和完整包绑定到预览摘要。安装和更新时由受信任调用方在确认后提交对应摘要。摘要用于核对内容，用户同意仍须由 CJ-04 界面取得。内置来源必须逐项匹配随应用发布的定义。
+- 权限按顺序为 read、panel，可追加 storage。选择器支持标签、类、ID、链接 href 包含文本和逗号组合。固定适配器仅采样主文档匹配的文字，跳过隐藏和可编辑元素。每次至多扫描 500 项、提取 100 行，每行 384 字符。已授权标签每 600 毫秒检查变化，内容未变不重跑脚本。
+- script 是同步 JavaScript 函数体，读取 rows、query、state，返回含 lines 的对象，获准时可附带最长 4096 字符的 state。结果只作为面板纯文本显示。每次在独立 Worker 内创建 QuickJS WASM 实例，限制内存与执行时间，无宿主回调、任意 DOM、网络、文件或连接器接口。脚本不能安装页面监听器。
+- 旧实验使用的 electron-chrome-extensions 提供第三方 Chrome 扩展兼容能力。本期只需受限文本处理、交互面板与私有状态，未引入该库、商店或第二个浏览器。打包使用 electron-builder.yml 的壳文件清单及 scripts/electron-shell-staging.mjs 随附的 quickjs-wasi 运行时、WASM 与许可证。
+
+### 生命周期与恢复
+
+userData/chujie-plugins 下每个已验证账号一份 JSON，包含当前版本、上一版本、站点授权与按插件和 origin 分区的本地明文状态。不要用来保存密钥。写临时文件后同目录替换。损坏时不执行也不覆盖，状态报告 PLUGIN_STORE_INVALID。
+
+安装和升级先检查清单，再在样例和可用的获准页面试跑。失败保留原包。页面变化后的运行错误只停止该标签上的异常实例并报告。disable 保留数据，revoke 删除指定站点授权及状态，rollback 不恢复撤销的站点和存储权限，uninstall 移除两版代码和私有状态。切换时清除宿主管理的面板及轮询，过期返回值不得提交。不重载用户标签。
+
+### 复测
+
+在 macOS arm64 分会场运行 pnpm smoke:browser-plugins。脚本暂存生产壳并启动两次 Electron，使用两个独立本机 origin、两个合成账号、同账号两标签和两版标题筛选插件。核验动态内容、刷新、重启后私有状态、异常包、越权调用、超时、更新回滚、停用撤权、卸载、草稿保留、接管与下载拦截。pnpm check 包含宿主单测，pnpm smoke:browser-host:electron 复查原生浏览器。该记录不覆盖正式管理界面、对话创作、真实外站或三端发行包。

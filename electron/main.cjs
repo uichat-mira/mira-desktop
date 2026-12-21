@@ -678,6 +678,7 @@ app.whenReady().then(async () => {
   // local-account persistent profiles and opaque security leases. Renderer IPC receives no
   // partition name, WebContents object/id or arbitrary native channel access.
   desktopBrowserHost = createDesktopBrowserHost({
+    pluginRoot: path.join(app.getPath("userData"), "chujie-plugins"),
     WebContentsView, View,
     session,
     getApplicationUrl: () =>
