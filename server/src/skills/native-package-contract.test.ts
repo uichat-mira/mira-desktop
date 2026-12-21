@@ -7,7 +7,7 @@ import { createTimestampedTestArtifactPath } from "@/test-support/artifacts";
 import { getSkillCatalogDetail, listSkillCatalogSummaries } from "./catalog";
 import { SkillScanner, getDefaultSkillRegistry } from "./context/scanner";
 import { loadSkillResource } from "./context/loader";
-import { readScopedSkill, hashSkillBody } from "./native-read";
+import { readScopedSkill, readScopedSkillBytes, hashSkillBody } from "./native-read";
 import { importMarkdownSkill, updateUserSkill, setUserSkillEnabled } from "./user-skills";
 
 const ordinary = ["skill-creator", "github-collaboration", "wechat-article-layout", "black-mirror-writer", "deep-interview", "product-critic"];
@@ -133,6 +133,19 @@ describe("AGT-091.2-A installed package contract", () => {
       await expect(discoverNativeSkills("$" + name, ["read"])).rejects.toThrow("unavailable");
     }
     expect((await discoverNativeSkills("", [tool])).scope.has("wenshu-xlsx")).toBe(false);
+  });
+
+  it("loads the PDF guide and copyable slide helpers only in the WenShu scope", async () => {
+    const { scope } = await discoverNativeSkills("", ["read", "mcp:builtin~wenshu:tool:wenshu_guide"]);
+    const disabled = (await discoverNativeSkills("", ["read"])).scope;
+    const forms = "skill://wenshu-pdf/references/FORMS.md";
+    expect((await readScopedSkill(scope, forms)).content).toContain("Zoom Refinement");
+    await expect(readScopedSkill(disabled, forms)).rejects.toThrow("unavailable");
+    for (const [file, symbol] of [["image", "imageSizingCrop"], ["layout", "warnIfSlideHasOverlaps"]]) {
+      const uri = "skill://wenshu-pptx/assets/" + file + ".js";
+      expect((await readScopedSkillBytes(scope, uri)).toString()).toContain(symbol);
+      await expect(readScopedSkillBytes(disabled, uri)).rejects.toThrow("unavailable");
+    }
   });
 
   it("does not advertise retired Office packages", async () => {
