@@ -5,14 +5,15 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 import type { LanguageModelProvider } from "@ui-chat-mira/core/language-models";
 import ProviderSettings from "./index";
 import { message } from "@/shared/ui/Message";
-import { listPiTemplates, testModelVision, listLanguageModelProviders, createLanguageModelProvider, updateLanguageModelProvider, deleteLanguageModelProvider, discoverLanguageModelProviders, testLanguageModelProvider } from "@/shared/api/languageModels";
+import { resolveCatalog, listPiTemplates, testModelVision, listLanguageModelProviders, createLanguageModelProvider, updateLanguageModelProvider, deleteLanguageModelProvider, discoverLanguageModelProviders, testLanguageModelProvider } from "@/shared/api/languageModels";
 
 vi.mock("@/shared/ui/Message", () => ({ message: { success: vi.fn(), error: vi.fn() } }));
 vi.mock("react-i18next", () => ({ useTranslation: () => ({ t: (key: string) => key }) }));
-vi.mock("@/shared/api/languageModels", () => ({ listPiTemplates: vi.fn(), testModelVision: vi.fn(), listLanguageModelProviders: vi.fn(), createLanguageModelProvider: vi.fn(), updateLanguageModelProvider: vi.fn(), deleteLanguageModelProvider: vi.fn(), discoverLanguageModelProviders: vi.fn(), testLanguageModelProvider: vi.fn() }));
+vi.mock("@/shared/api/languageModels", () => ({ resolveCatalog: vi.fn(), listPiTemplates: vi.fn(), testModelVision: vi.fn(), listLanguageModelProviders: vi.fn(), createLanguageModelProvider: vi.fn(), updateLanguageModelProvider: vi.fn(), deleteLanguageModelProvider: vi.fn(), discoverLanguageModelProviders: vi.fn(), testLanguageModelProvider: vi.fn() }));
 const provider: LanguageModelProvider = { id: "provider-1", name: "Custom API", endpoint: "https://example.test/v1", protocol: "openai-completions", hasApiKey: true, models: [] };
 beforeEach(() => {
   vi.resetAllMocks();
+  vi.mocked(resolveCatalog).mockResolvedValue({});
   vi.mocked(listPiTemplates).mockResolvedValue({"openai-completions":["deepseek/deepseek-flash"],"openai-responses":[],"anthropic-messages":[]});
   vi.mocked(listLanguageModelProviders).mockResolvedValue([]);
   vi.mocked(createLanguageModelProvider).mockResolvedValue(provider);
@@ -116,11 +117,13 @@ describe("independent language model settings", () => {
     await user.click(button("testVision"));
     expect(testModelVision).toHaveBeenCalledWith(provider.id,"relay");
     await user.click(button("editModel"));
-    for (const [name,choice] of [["vision","withImages"],["reasoning","unsupported"]]) {
+    await user.click(dialog.getByRole("checkbox",{name:"settings.providers.vision"}));
+    { const name="reasoning",choice="unsupported";
       dialog.getByRole("combobox",{name:"settings.providers."+name}).focus();
       await user.keyboard("[ArrowDown]");
       await user.click(screen.getByRole("option",{name:"settings.providers."+choice}));
     }
+    await user.click(dialog.getByText("settings.providers.advanced"));
     await user.click(button("piTemplate"));
     await user.click(await screen.findByRole("option",{name:"deepseek/deepseek-flash"}));
     await user.click(button("confirmDraft"));
@@ -131,6 +134,41 @@ describe("independent language model settings", () => {
       models:[{id:"relay",name:"Relay",piTemplate:"deepseek/deepseek-flash",input:["text","image"],reasoning:false,discovered:{input:["text"]}}],
     }));
   });
+  it("applies a passing probe to the draft only and saves after confirmation",async()=>{
+    vi.mocked(listLanguageModelProviders).mockResolvedValue([{...provider,models:[{id:"alias",name:"Relay"}]}]);
+    vi.mocked(testModelVision).mockResolvedValue({text:"YRGGRB",stopReason:"stop",usage:{input:1,output:1,totalTokens:2}});
+    const user=userEvent.setup();
+    render(<ProviderSettings/>);
+    const dialog=within(await openExisting(user));
+    const button=(name:string)=>dialog.getByRole("button",{name:"settings.providers."+name});
+    await user.click(button("testVision"));
+    await user.click(button("applyVision"));
+    expect(updateLanguageModelProvider).not.toHaveBeenCalled();
+    expect(button("testVision")).toBeDisabled();
+    await user.click(button("save"));
+    expect(updateLanguageModelProvider).toHaveBeenCalledWith(provider.id,expect.objectContaining({models:[{id:"alias",name:"Relay",input:["text","image"]}]}));
+  });
+
+  it("expands beside the model, shows inherited values and clears manual overrides",async()=>{
+    const info={vision:true,reasoning:true,levels:["low","high"] as ("low"|"high")[],contextWindow:1048576,maxTokens:8192,
+      sources:{input:"catalog",reasoning:"catalog",maxTokens:"catalog",contextWindow:"catalog"} as const};
+    vi.mocked(listLanguageModelProviders).mockResolvedValue([{...provider,models:[{id:"alias",name:"Relay",reasoning:true,contextWindow:131072,piTemplate:"deepseek/deepseek-flash"}],resolved:{alias:{...info,contextWindow:131072}}}]);
+    vi.mocked(resolveCatalog).mockResolvedValue({alias:info});
+    const user=userEvent.setup();
+    render(<ProviderSettings/>);
+    const dialog=within(await openExisting(user));
+    const button=(name:string)=>dialog.getByRole("button",{name:"settings.providers."+name});
+    expect(dialog.getByText(/128K/)).toBeInTheDocument();
+    await user.click(button("editModel"));
+    expect(button("editModel")).toHaveAttribute("aria-expanded","true");
+    await user.click(button("resetCapabilities"));
+    expect(await dialog.findByPlaceholderText("1M")).toBeInTheDocument();
+    expect(dialog.getByRole("checkbox",{name:"settings.providers.vision"})).toBeChecked();
+    await user.click(button("confirmDraft"));
+    await user.click(button("save"));
+    expect(updateLanguageModelProvider).toHaveBeenCalledWith(provider.id,expect.objectContaining({models:[{id:"alias",name:"Relay"}]}));
+  });
+
   it("validates model limits and persists numeric overrides", async () => {
     vi.mocked(listLanguageModelProviders).mockResolvedValue([provider]);
     const user = userEvent.setup();
@@ -138,13 +176,13 @@ describe("independent language model settings", () => {
     const dialog = within(await openExisting(user));
     await user.click(dialog.getByRole("button", {name:"settings.providers.addModel"}));
     await user.type(dialog.getByLabelText("settings.providers.modelId"),"relay");
-    await user.type(dialog.getByLabelText("settings.providers.contextWindow"),"131072");
+    await user.type(dialog.getByLabelText("settings.providers.contextWindow"),"128K");
     const output = dialog.getByLabelText("settings.providers.maxTokens");
     await user.type(output,"131072");
     const confirm = dialog.getByRole("button",{name:"settings.providers.confirmDraft"});
     expect(confirm).toBeDisabled();
     await user.clear(output);
-    await user.type(output,"65536");
+    await user.type(output,"64k");
     await user.click(confirm);
     await user.click(dialog.getByRole("button",{name:"settings.providers.save"}));
     expect(updateLanguageModelProvider).toHaveBeenCalledWith(provider.id, expect.objectContaining({

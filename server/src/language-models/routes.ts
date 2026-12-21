@@ -1,10 +1,11 @@
 import type { FastifyPluginAsync, FastifyRequest } from "fastify";
 import { languageModelProtocols } from "@ui-chat-mira/core/language-models";
-import { listTemplates } from "./model-metadata.js";
+import { resolutionSchema } from "./config.js";
+import { listTemplates, resolveCatalog } from "./model-metadata.js";
 import { languageModelProviders, agentLanguageModelBindings } from "./repository.js";
 import { discoverLanguageModels, testLanguageModel } from "./provider-operations.js";
 import { errorResponse, success } from "@/utils/response.js";
-import { forbidden, routeHandler, sendRouteError, unauthorized } from "@/utils/route-errors.js";
+import { badRequest, forbidden, routeHandler, sendRouteError, unauthorized } from "@/utils/route-errors.js";
 
 const path = "/language-models/providers";
 function owner(request: FastifyRequest) {
@@ -27,7 +28,16 @@ const languageModelRoutes: FastifyPluginAsync = async app => {
     owner(request);
     return success(Object.fromEntries(languageModelProtocols.map(protocol => [protocol, listTemplates(protocol)])));
   }));
-  app.get(path, routeHandler("Could not list language model providers", request => success(languageModelProviders.list(owner(request)))));
+  app.get(path, routeHandler<{Querystring:{resolved?:string}}>("Could not list language model providers", request => {
+    const providers = languageModelProviders.list(owner(request));
+    return success(request.query.resolved === "1" ? providers.map(provider => ({...provider,resolved:resolveCatalog(provider)})) : providers);
+  }));
+  app.post("/language-models/resolve", routeHandler("Could not resolve model capabilities", request => {
+    owner(request);
+    const input = resolutionSchema.safeParse(request.body);
+    if (!input.success) throw badRequest("Invalid model capability preview");
+    return success(resolveCatalog(input.data));
+  }));
   app.post<{ Body: unknown }>(path, routeHandler("Could not create language model provider", request => success(languageModelProviders.create(owner(request), request.body))));
   app.put<{ Params: { id: string }; Body: unknown }>(`${path}/:id`, routeHandler<{ Params: { id: string }; Body: unknown }>("Could not update language model provider", request => success(languageModelProviders.update(owner(request), request.params.id, request.body))));
   app.post<{ Params: { id: string } }>(`${path}/:id/discover`, routeHandler<{ Params: { id: string } }>("Could not discover language models", async request => {

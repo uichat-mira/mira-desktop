@@ -1,13 +1,11 @@
-import { createModels, createProvider, getSupportedThinkingLevels, type Model, type Api, type ProviderStreams } from "pi-ai-durable";
-import { modelMetadata } from "./model-metadata.js";
+import { createModels, createProvider, type Model, type Api, type ProviderStreams } from "pi-ai-durable";
+import { mainModelEffort, modelMetadata } from "./model-metadata.js";
 import type { LanguageModelProtocol } from "@ui-chat-mira/core/language-models";
-import type { ModelEffort } from "@ui-chat-mira/core/agent-effort";
 import { createInvocationInputHash } from "@/agent/approval-fingerprint";
 import { createProxyAwareFetch, withModelBodyIdleTimeout } from "@/services/model-network";
 import { agentLanguageModelBindings, languageModelProviders } from "./repository";
 import { nativeLanguageModelApis } from "./pi-runtime";
 
-const noEffort: ModelEffort = { levels: [], defaultLevel: "off" };
 // Pi's simple stream supplies a numeric budget even for an unknown model.
 // Omit that synthesized field only for requests without an explicit budget.
 function omitUnknownBudget(payload: unknown) {
@@ -17,13 +15,6 @@ function omitUnknownBudget(payload: unknown) {
   delete body.max_completion_tokens;
   delete body.max_output_tokens;
   return body;
-}
-
-export function mainModelEffort(model: Model<Api>): ModelEffort {
-  if (!model.reasoning) return noEffort;
-  const levels = getSupportedThinkingLevels(model);
-  const unique = levels.filter((level, index) => levels.findIndex(other => (model.thinkingLevelMap?.[other] ?? other) === (model.thinkingLevelMap?.[level] ?? level)) === index);
-  return { levels: unique.length > 1 ? unique : [], defaultLevel: unique.includes("off") ? "off" : unique[0] ?? "off" };
 }
 
 export function resolveMainModel(userId: number, overrides?: Record<string, unknown>) {

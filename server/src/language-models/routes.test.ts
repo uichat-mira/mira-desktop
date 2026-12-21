@@ -112,6 +112,26 @@ describe("independent language model configuration", () => {
     } finally { network.mockRestore(); }
   });
 
+  it("previews the same Pi capability sources as the saved catalog without persisting draft values",async()=>{
+    const model={id:"alias",name:"Relay",piTemplate:"deepseek/deepseek-flash",discovered:{input:["text"]}};
+    const saved=languageModelProviders.create(1,{...input,models:[model]});
+    const query=async (models:object[])=>app.inject({method:"POST",url:"/language-models/resolve",payload:{endpoint:input.endpoint,protocol:input.protocol,models}});
+    const current=(await app.inject({url:path+"?resolved=1"})).json().data[0];
+    expect(current.resolved.alias).toMatchObject({vision:true,reasoning:true,sources:{input:"template",reasoning:"template"}});
+    expect(current.resolved).toEqual((await query([model])).json().data);
+    const changed={...model,input:["text"],reasoning:true,thinkingLevelMap:{minimal:null,low:null,medium:null,high:"strong",max:null,xhigh:null}};
+    expect((await query([changed])).json().data.alias).toMatchObject({vision:false,levels:["off","high"],sources:{input:"manual"},thinkingLevelMap:{high:"strong"}});
+    expect(languageModelProviders.list(1)[0].models).toEqual(saved.models);
+    const update = await app.inject({method:"PUT",url:path+"/"+saved.id,payload:{...input,models:[changed]}});
+    expect(update.statusCode).toBe(200);
+    expect((await app.inject({url:path+"?resolved=1"})).json().data[0].resolved.alias.levels).toEqual(["off","high"]);
+    expect((await app.inject({method:"POST",url:"/language-models/resolve",payload:input})).statusCode).toBe(400);
+    for(const thinkingLevelMap of [{off:"off"},{high:""},{medium:"strong",high:"strong"},{invalid:"low"}]){
+      expect((await app.inject({method:"POST",url:path,payload:{...input,models:[{...changed,thinkingLevelMap}]}})).statusCode).toBe(400);
+    }
+    owner=null;
+    expect((await query([model])).statusCode).toBe(401);
+  });
   it("limits templates to the selected protocol and verifies real PNG pixels without saving a capability",async()=>{
     const templates = (await app.inject({url:"/language-models/templates"})).json().data;
     expect(templates["openai-completions"]).toContain("deepseek/deepseek-flash");

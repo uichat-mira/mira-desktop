@@ -82,6 +82,14 @@ test("Main and Child share the explicit account binding, and overrides reach act
     expect(custom.sourceModel.contextWindow).toBe(131072);
     await custom.models.completeSimple(custom.sourceModel,context);
     expect(received[3].body.max_tokens ?? received[3].body.max_completion_tokens).toBe(65536);
+    const thinkingLevelMap = {minimal:null,low:null,medium:null,high:"strong",xhigh:null,max:null};
+    languageModelProviders.update(1,c.id,{name,endpoint:base,protocol,models:models.map(m=>({...m,reasoning:true,thinkingLevelMap}))});
+    const mapped = resolveDurableMainModel(1);
+    expect(mapped.effort.levels).toEqual(["off","high"]);
+    await mapped.models.completeSimple(mapped.sourceModel,context,{reasoning:"high"});
+    expect(received[4].body.reasoning_effort).toBe("strong");
+    await mapped.models.completeSimple(mapped.sourceModel,context);
+    expect(received[5].body).not.toHaveProperty("reasoning_effort");
     expect(()=>resolveDurableMainModel(2)).toThrow("Main model is not configured");
   }finally{endpoint.closeAllConnections?.();await new Promise<void>(resolve=>endpoint.close(()=>resolve()));}
 },20000);

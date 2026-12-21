@@ -1,16 +1,16 @@
-import { useEffect, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { useTranslation } from "react-i18next";
-import { ArrowUpRight, Pencil, Plus, Server, Trash2 } from "lucide-react";
+import { ArrowUpRight, ChevronDown, ChevronRight, Plus, Server, Trash2 } from "lucide-react";
 import SettingsPageLayout from "../../components/SettingsPageLayout";
 import { Button, IconButton } from "@/shared/ui/Button";
 import { TextInput } from "@/shared/ui/Input";
-import GroupedSearchSelect from "@/shared/ui/GroupedSearchSelect";
+import { ModelEditor, formatLimit, useCapabilities } from "./ModelEditor";
 import { Select } from "@/shared/ui/Select";
 import { Modal } from "@/shared/ui/Modal";
 import { message } from "@/shared/ui/Message";
 import ConfirmDialog from "@/shared/ui/ConfirmDialog";
 import { workersAiAccount, workersAiEndpoint, languageModelProtocols, type LanguageModelEntry as Model, type LanguageModelProtocol, type LanguageModelProvider as Provider, type LanguageModelProviderInput as Input } from "@ui-chat-mira/core/language-models";
-import { listPiTemplates, testModelVision, listLanguageModelProviders, createLanguageModelProvider, updateLanguageModelProvider, deleteLanguageModelProvider, discoverLanguageModelProviders, testLanguageModelProvider } from "@/shared/api/languageModels";
+import { testModelVision, listLanguageModelProviders, createLanguageModelProvider, updateLanguageModelProvider, deleteLanguageModelProvider, discoverLanguageModelProviders, testLanguageModelProvider } from "@/shared/api/languageModels";
 
 const key = "settings.providers.";
 const labels: Record<LanguageModelProtocol, string> = { "openai-completions": "OpenAI (v1)", "openai-responses": "OpenAI (Responses)", "anthropic-messages": "Claude" };
@@ -26,66 +26,6 @@ const empty: Input = { name: "", endpoint: "", protocol: "openai-completions", a
 function ProtocolField({ value, onChange }: { value: Preset; onChange: (value: Preset) => void }) {
   const { t } = useTranslation();
   return <Select compact label={t(key + "protocol")} value={value} onChange={value => onChange(value as Preset)} options={protocols} />;
-}
-
-function ModelEditor({ protocol, initial, models, onClose, onSave }: { protocol: LanguageModelProtocol; initial: Model | null; models: Model[]; onClose: () => void; onSave: (model: Model) => void }) {
-  const { t } = useTranslation();
-  const [model, setModel] = useState<Model>(initial ?? { id: "", name: "" });
-  const [templates, setTemplates] = useState<string[]>([]);
-  useEffect(() => {
-    let active = true;
-    listPiTemplates().then(data => { if (active) setTemplates(data[protocol]); })
-      .catch(() => { if (active) message.error(t(key + "templateError")); });
-    return () => { active = false; };
-  }, [protocol]);
-  const id = model.id.trim();
-  const [windowText, setWindow] = useState(String(initial?.contextWindow ?? ""));
-  const [outputText, setOutput] = useState(String(initial?.maxTokens ?? ""));
-  const valid = (text: string) => !text || (/^[1-9][0-9]*$/.test(text) && Number.isSafeInteger(Number(text)));
-  const validLimits = valid(windowText) && valid(outputText) &&
-    (!windowText || !outputText || Number(outputText) < Number(windowText));
-  const discovered = initial?.id === id ? initial.discovered : undefined;
-  const canSave = Boolean(validLimits && id && !models.some(item => item.id === id && item.id !== initial?.id));
-  return (
-    <div className="space-y-3 rounded-ui-control border border-border bg-surface-secondary p-3">
-      <div className="text-xs font-medium text-text-primary">{t(key + (initial ? "editModel" : "addModel"))}</div>
-      <div className="grid gap-3 sm:grid-cols-2">
-        <TextInput compact label={t(key + "modelId")} value={model.id} onChange={id => setModel({ ...model, id })} autoFocus />
-        <TextInput compact label={t(key + "modelName")} value={model.name} onChange={name => setModel({ ...model, name })} />
-        <TextInput compact label={t(key + "contextWindow")} value={windowText} onChange={setWindow}
-          placeholder={String(discovered?.contextWindow ?? t(key + "automatic"))} />
-        <TextInput compact label={t(key + "maxTokens")} value={outputText} onChange={setOutput}
-          placeholder={String(discovered?.maxTokens ?? t(key + "automatic"))} />
-        <Select compact label={t(key + "vision")} value={model.input ? model.input.length === 2 ? "image" : "text" : ""}
-          options={[{value:"", label:t(key + "automatic")}, {value:"image", label:t(key + "withImages")}, {value:"text", label:t(key + "textOnly")}]}
-          onChange={value => setModel({...model, input: value === "image" ? ["text","image"] : value === "text" ? ["text"] : undefined})} />
-        <Select compact label={t(key + "reasoning")} value={String(model.reasoning ?? "")}
-          options={[{value:"", label:t(key + "automatic")}, {value:"true", label:t(key + "supported")}, {value:"false", label:t(key + "unsupported")}]}
-          onChange={value => setModel({...model, reasoning: value ? value === "true" : undefined})} />
-      </div>
-      <div className="space-y-1">
-        <div className="text-xs text-text-secondary">{t(key + "piTemplate")}</div>
-        <GroupedSearchSelect ariaLabel={t(key + "piTemplate")} value={model.piTemplate ?? ""}
-          selectedLabel={model.piTemplate || t(key + "automatic")} searchPlaceholder={t(key + "searchTemplate")} emptyText={t(key + "noTemplate")}
-          groups={[{id:"auto", options:[{value:"", label:t(key + "automatic")}]},
-            {id:"pi", options:templates.map(value => ({value, label:value}))}]}
-          onChange={value => setModel({...model, piTemplate: value || undefined})} />
-        <p className="text-xs text-text-tertiary">{t(key + "templateHint")}</p>
-      </div>
-      {!validLimits && <p role="alert" className="text-xs text-danger">{t(key + "invalidLimits")}</p>}
-      <div className="flex justify-end gap-2">
-        <Button size="xs" variant="ghost" onClick={onClose}>{t("common.actions.cancel")}</Button>
-        <Button size="xs" variant="primary" disabled={!canSave} onClick={() => onSave({ id, name: model.name.trim() || id,
-          ...(model.input ? {input:model.input} : {}),
-          ...(model.reasoning !== undefined ? {reasoning:model.reasoning} : {}),
-          ...(model.piTemplate ? {piTemplate:model.piTemplate} : {}),
-          ...(discovered ? { discovered } : {}),
-          ...(windowText ? { contextWindow: Number(windowText) } : {}),
-          ...(outputText ? { maxTokens: Number(outputText) } : {}),
-        })}>{t(key + "confirmDraft")}</Button>
-      </div>
-    </div>
-  );
 }
 
 function ProviderCard({ provider, onOpen }: { provider: Provider; onOpen: () => void }) {
@@ -114,7 +54,7 @@ function ProviderDialog({ provider, onClose, onSaved, onDeleted }: { provider: P
   const [account, setAccount] = useState(() => workersAiAccount(draft));
   const isWorkersAi = account !== null;
   const modelsFor = (protocol: LanguageModelProtocol) => protocol === draft.protocol ? draft.models :
-    draft.models.map(({piTemplate, discovered, ...model}) => model);
+    draft.models.map(({piTemplate, thinkingLevelMap, discovered, ...model}) => model);
   const changePreset = (preset: Preset) => {
     if (preset === workersAi) {
       const id = workersAiAccount({ protocol: "openai-completions", endpoint: draft.endpoint });
@@ -126,6 +66,10 @@ function ProviderDialog({ provider, onClose, onSaved, onDeleted }: { provider: P
       setDraft({ ...draft, models: modelsFor(preset), protocol: preset, ...(isWorkersAi ? { endpoint: "", apiKey: undefined } : {}) });
     }
   };
+  const [verified, setVerified] = useState<Model | null>(null);
+  const sourceChanged = provider && (draft.endpoint.trim() !== provider.endpoint || draft.protocol !== provider.protocol);
+  const preview = useMemo(() => sourceChanged ? draft.models.map(({discovered,...model})=>model) : draft.models,[sourceChanged,draft.models]);
+  const {values: resolved,failed} = useCapabilities(draft.endpoint,draft.protocol,preview,provider ?? undefined);
   const [editing, setEditing] = useState<{ model: Model | null } | null>(null);
   const [confirmDelete, setConfirmDelete] = useState(false);
   const [busy, setBusy] = useState(false);
@@ -136,8 +80,7 @@ function ProviderDialog({ provider, onClose, onSaved, onDeleted }: { provider: P
     if (!canSave) return;
     setBusy(true);
     try {
-      const sourceChanged = provider && (draft.endpoint.trim() !== provider.endpoint || draft.protocol !== provider.protocol);
-      const data = sourceChanged ? { ...draft, models: draft.models.map(({discovered, ...model}) => model) } : draft;
+      const data = {...draft, models:preview};
       const saved = provider ? await updateLanguageModelProvider(provider.id, data) : await createLanguageModelProvider(draft);
       onSaved(saved);
     } catch (err) { message.error(err instanceof Error ? err.message : t(key + "saveFailed")); }
@@ -171,15 +114,23 @@ function ProviderDialog({ provider, onClose, onSaved, onDeleted }: { provider: P
     } catch (err) { message.error(err instanceof Error ? err.message : t(key + "operationFailed")); }
     finally { setBusy(false); }
   };
-  const test = async (modelId: string, vision = false) => {
+  const test = async (model: Model, vision = false) => {
+    const modelId = model.id;
+    if (vision) setVerified(null);
     if (!provider || busy || connectionChanged || !provider.models.some(item => item.id === modelId)) return;
     setBusy(true);
     try {
       const response = await (vision ? testModelVision : testLanguageModelProvider)(provider.id, modelId);
+      if (vision) setVerified(model);
       message.success(`${modelId} · ${t(key + (vision ? "visionSucceeded" : "testSucceeded"))} · ${response.usage.totalTokens} tokens`);
     } catch (err) { message.error(`${modelId} · ${err instanceof Error ? err.message : t(key + "operationFailed")}`); }
     finally { setBusy(false); }
   };
+  const editor = editing && <ModelEditor endpoint={draft.endpoint} protocol={draft.protocol} initial={editing.model} models={draft.models}
+    onClose={() => setEditing(null)} onSave={model => {
+      setDraft({...draft, models: editing.model ? draft.models.map(item => item.id === editing.model?.id ? model : item) : [...draft.models,model]});
+      setEditing(null);
+    }} />;
   const close = () => { if (!busy) onClose(); };
   const keyPlaceholder = provider?.hasApiKey && draft.apiKey === undefined ? t(key + "retainKey") : undefined;
   return (
@@ -191,7 +142,7 @@ function ProviderDialog({ provider, onClose, onSaved, onDeleted }: { provider: P
       </div>}>
       {confirmDelete ? <ConfirmDialog title={t(key + "deleteProvider")} description={t(key + "deleteConfirm")} confirmText={t(key + "deleteProvider")} cancelText={t("common.actions.cancel")} loading={busy} onCancel={() => setConfirmDelete(false)} onConfirm={remove} /> : (
         <div className="space-y-4 px-1">
-          <fieldset disabled={busy} className={provider ? "grid grid-cols-1 gap-x-5 gap-y-3 sm:grid-cols-2" : "space-y-3"}>
+          <fieldset disabled={busy || !!editing} className={provider ? "grid grid-cols-1 gap-x-5 gap-y-3 sm:grid-cols-2" : "space-y-3"}>
             <TextInput compact={Boolean(provider)} label={t(key + "name")} value={draft.name} onChange={name => setDraft({ ...draft, name })} autoFocus={!provider} />
             <ProtocolField value={isWorkersAi ? workersAi : draft.protocol} onChange={changePreset} />
             {isWorkersAi ? (
@@ -223,21 +174,48 @@ function ProviderDialog({ provider, onClose, onSaved, onDeleted }: { provider: P
             {connectionChanged && <p className="pb-2 text-xs text-text-tertiary">{t(key + "saveBeforeOperation")}</p>}
             <div className="divide-y divide-border">
               {draft.models.length === 0 && <p className="py-3 text-xs text-text-tertiary">{t(key + "emptyModels")}</p>}
-              {draft.models.map(model => <div key={model.id} className="flex min-w-0 items-center gap-2 py-1.5">
+              {failed && <p className="text-xs text-danger">{t(key+"templateError")}</p>}
+              {editing && !editing.model && editor}
+              {draft.models.map(model => {
+                const info = resolved?.[model.id];
+                const expanded = editing?.model === model;
+                const changed = !provider.models.includes(model);
+                const summary = info && [
+                  t(key+(info.vision ? "withImages" : info.sources.input==="unknown" ? "unconfirmed" : "textOnly")),
+                  info.reasoning && t(key+"reasoning"),
+                  formatLimit(info.contextWindow),
+                  model.piTemplate,
+                ].filter(Boolean).join(" · ");
+                return <div key={model.id}>
+                <div className="flex min-w-0 items-center gap-2 py-1.5">
+                <button type="button" aria-expanded={expanded} aria-label={t(key+"editModel")} disabled={busy || (!!editing && !expanded)}
+                  className="flex min-w-0 flex-1 items-center gap-2 rounded-ui-control text-left hover:bg-surface-secondary"
+                  onClick={() => setEditing(expanded ? null : {model})}>
+                {expanded ? <ChevronDown size={14}/> : <ChevronRight size={14}/>}
                 <div className="min-w-0 flex-1">
                   <div className="truncate text-[13px] text-text-primary" title={model.name}>{model.name}</div>
                   {model.name !== model.id && <div className="truncate font-mono text-[11px] text-text-tertiary" title={model.id}>{model.id}</div>}
+                  <div className="truncate text-[11px] text-text-secondary" title={summary || undefined}>
+                    {info === null ? t(key+"templateError") : summary}
+                    {changed && <span className="ml-2">{t(key+"draft")}</span>}
+                  </div>
                 </div>
-                <Button size="xs" variant="ghost" disabled={busy || connectionChanged || Boolean(editing) || !provider.models.some(item => item.id === model.id)} onClick={() => test(model.id)}>{t(key + "testModel")}</Button>
-                <Button size="xs" variant="ghost" title={t(key + "visionHint")} disabled={busy || connectionChanged || Boolean(editing) || !provider.models.some(item => item.id === model.id)} onClick={() => test(model.id, true)}>{t(key + "testVision")}</Button>
-                <IconButton size="xs" disabled={busy || Boolean(editing)} ariaLabel={t(key + "editModel")} onClick={() => setEditing({ model })}><Pencil size={13} /></IconButton>
+                </button>
+                <Button size="xs" variant="ghost" disabled={busy || connectionChanged || Boolean(editing) || !provider.models.some(item => item.id === model.id)} onClick={() => test(model)}>{t(key + "testModel")}</Button>
+                <Button size="xs" variant="ghost" title={t(key + (changed ? "saveBeforeOperation" : "visionHint"))} disabled={busy || connectionChanged || Boolean(editing) || changed} onClick={() => test(model, true)}>{t(key + "testVision")}</Button>
                 <IconButton size="xs" tone="danger" disabled={busy || Boolean(editing)} ariaLabel={t(key + "removeModel", { id: model.id })} onClick={() => setDraft({ ...draft, models: draft.models.filter(item => item.id !== model.id) })}><Trash2 size={13} /></IconButton>
-              </div>)}
+                </div>
+                {verified === model && !connectionChanged && !editing && <div className="flex items-center gap-3 pb-2 pl-6 text-xs text-text-secondary">
+                  {t(key+"visionSucceeded")}
+                  {!info?.vision && <Button size="xs" variant="outline" disabled={busy} onClick={() => {
+                    setDraft({...draft,models:draft.models.map(item=>item===model ? {...item,input:["text","image"]} : item)});
+                    setVerified(null);
+                  }}>{t(key+"applyVision")}</Button>}
+                </div>}
+                {expanded && editor}
+                </div>;
+              })}
             </div>
-            {editing && <ModelEditor protocol={draft.protocol} key={editing.model?.id ?? "new"} initial={editing.model} models={draft.models} onClose={() => setEditing(null)} onSave={model => {
-              setDraft({ ...draft, models: editing.model ? draft.models.map(item => item.id === editing.model?.id ? model : item) : [...draft.models, model] });
-              setEditing(null);
-            }} />}
           </div>}
         </div>
       )}
