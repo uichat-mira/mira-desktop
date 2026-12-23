@@ -43,6 +43,7 @@ it("only a local session can manage bindings", async () => {
     [{}, 401], [{ ...auth, "test-remote": "remoteDevice" }, 403], [{ ...auth, "test-remote": "cloudRemoteCaller" }, 403],
   ] as const) {
     expect((await app.inject({ method: "GET", url, headers })).statusCode).toBe(status);
+    expect((await app.inject({ method: "GET", url: "/integrations/pi-channel/pending", headers })).statusCode).toBe(status);
     const settings = "/integrations/pi-channel/settings";
     expect((await app.inject({method:"GET", url:settings, headers})).statusCode).toBe(status);
     expect((await app.inject({method:"PUT", url:settings, headers, payload:{}})).statusCode).toBe(status);

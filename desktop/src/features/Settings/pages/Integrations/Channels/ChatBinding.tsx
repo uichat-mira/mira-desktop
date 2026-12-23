@@ -1,7 +1,7 @@
 import { useEffect, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { bindWeixinThread, type WeixinPeer } from "@/shared/api/weixin";
-import { createBoundThread, bindWecomDirect, type ChannelBinding } from "@/shared/api/pi-channel";
+import { createBoundThread, bindBotDirect, type BotChannel, type ChannelBinding } from "@/shared/api/pi-channel";
 import { getThreads, listChatWorkspaces, type Thread } from "@/shared/api/thread";
 import { Modal } from "@/shared/ui/Modal";
 import { Button } from "@/shared/ui/Button";
@@ -10,7 +10,7 @@ import Switch from "@/shared/ui/Switch";
 
 export type BindingTarget =
   | { channel: "weixin"; peer: WeixinPeer; threadId?: string | null }
-  | { channel: "wecom"; botId: string; binding?: ChannelBinding };
+  | { channel: BotChannel; botId: string; binding?: ChannelBinding; senderId?: string };
 
 export function ChatBinding({ target, bindings, onClose, onSaved }: {
   target: BindingTarget;
@@ -22,7 +22,7 @@ export function ChatBinding({ target, bindings, onClose, onSaved }: {
   const wx = target.channel === "weixin";
   const bot = wx ? target.peer.botId : target.botId;
   const current = wx ? target.threadId : target.binding?.threadId;
-  const [peer, setPeer] = useState(wx ? target.peer.peerId : target.binding?.senderId ?? "");
+  const [peer, setPeer] = useState(wx ? target.peer.peerId : target.binding?.senderId ?? target.senderId ?? "");
   const [owner, setOwner] = useState(wx || target.binding?.audience === "owner");
   const [chosen, setChosen] = useState(owner ? current ?? "" : "");
   const [threads, setThreads] = useState<Thread[]>([]);
@@ -46,18 +46,20 @@ export function ChatBinding({ target, bindings, onClose, onSaved }: {
   const shared = new Set(bindings.filter(b => b.audience !== "owner").map(b => b.threadId));
   const label = (row: Thread) => [row.title || t("channelsPage.untitled"), spaces.get(row.workspaceId ?? "")].filter(Boolean).join(" · ");
   const options = threads.filter(row => !shared.has(row.id) && label(row).toLowerCase().includes(search.trim().toLowerCase()));
-  const duplicate = !wx && !target.binding && bindings.some(b => b.channel === "wecom" &&
+  const duplicate = !wx && !target.binding && bindings.some(b => b.channel === target.channel &&
     b.instanceId === bot && b.kind === "direct" && b.senderId === peer.trim());
 
+  const feishu = target.channel === "feishu";
+  const invalid = feishu && !!peer.trim() && !/^ou_[A-Za-z0-9_]+$/.test(peer.trim());
   async function save() {
     setSaving(true);
     setError("");
     try {
       if (!chosen) {
-        const name = wx ? t("channelsPage.weixin") : t("channelsPage.wecom");
+        const name = t("channelsPage." + target.channel);
         await createBoundThread(target.channel, bot, peer.trim(), owner, t("channelsPage.newTitle", { name }));
       } else if (wx) await bindWeixinThread(target.peer, chosen);
-      else await bindWecomDirect(bot, peer.trim(), chosen, owner);
+      else await bindBotDirect(target.channel, bot, peer.trim(), chosen, owner);
       onSaved();
     } catch {
       setError(t("channelsPage.bindFailed"));
@@ -66,18 +68,21 @@ export function ChatBinding({ target, bindings, onClose, onSaved }: {
   }
 
   return <Modal open width={460} title={t("channelsPage.bind")} onClose={onClose} closable={!saving}
-    footer={<Button onClick={save} disabled={saving || !peer.trim() || duplicate ||
+    footer={<Button onClick={save} disabled={saving || !peer.trim() || duplicate || invalid ||
       (!!chosen && !threads.some(row => row.id === chosen && !shared.has(row.id)))}>
       {t(chosen ? "channelsPage.bindExisting" : "channelsPage.createBind")}
     </Button>}>
     <div className="space-y-4">
       {wx ? <p className="break-all text-text-secondary">{t("channelsPage.scanPeer", { id: peer })}</p> : <>
-        <TextInput label={t("channelsPage.peerId")} value={peer} disabled={!!target.binding || saving}
+        <p className="break-all text-xs text-text-secondary">{t("channelsPage." + target.channel)} · {bot}</p>
+        <TextInput label={t(feishu ? "channelsPage.openId" : "channelsPage.peerId")} value={peer}
+          disabled={!!target.binding || !!target.senderId || saving}
           onChange={value => { setPeer(value); setOwner(false); setChosen(""); }}
-          error={duplicate ? t("channelsPage.duplicate") : undefined} />
+          error={duplicate ? t("channelsPage.duplicate") : invalid ? t("channelsPage.invalidPeer") : undefined} />
+        {target.senderId && <p className="text-xs text-text-secondary">{t("channelsPage.afterBind")}</p>}
         <div className="flex items-center justify-between">
-          <span>{t("channelsPage.ownerCheck")}</span>
-          <Switch checked={owner} ariaLabel={t("channelsPage.ownerCheck")} disabled={!peer.trim() || saving}
+          <span>{t(feishu ? "channelsPage.feishuOwner" : "channelsPage.ownerCheck")}</span>
+          <Switch checked={owner} ariaLabel={t(feishu ? "channelsPage.feishuOwner" : "channelsPage.ownerCheck")} disabled={!peer.trim() || saving}
             onChange={() => { setOwner(!owner); setChosen(""); setError(""); }} />
         </div>
       </>}

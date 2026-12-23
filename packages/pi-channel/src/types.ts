@@ -1,6 +1,6 @@
 export interface ChannelScope {
   readonly accountId: string;
-  readonly channel: "wecom" | "weixin";
+  readonly channel: "wecom" | "weixin" | "feishu";
   readonly instanceId: string;
 }
 

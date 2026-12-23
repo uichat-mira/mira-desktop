@@ -197,6 +197,40 @@ afterAll(async () => {
   else process.env.UI_CHAT_ATTACHMENTS_DIR = testUploads.previous;
 });
 
+it("identifies only fresh WeCom DMs and forgets the sender on binding or logout", async () => {
+  const instanceId = "discover-wecom";
+  const { app, manager, send } = await openHost({ ...config, instanceId });
+  const before = calls.length;
+  const peer = { senderId: "callback-user", target: { kind: "direct", chatId: "callback-user" } } as const;
+  try {
+    await send("unmentioned", "no-mention", { ...peer, target: { kind: "group", chatId: "team" } });
+    await send("", "old-button", { ...peer, action: { menuId: "stale", key: "select" } });
+    expect(manager.pendingPeers()).toEqual([]);
+    await send("hello", "first-contact", peer);
+    await send("second", "repeat-contact", peer);
+    expect(manager.pendingPeers()).toEqual([{
+      channel: "wecom", instanceId, senderId: "callback-user", receivedAt: expect.any(Number),
+    }]);
+    const threadId = newThread();
+    const link = app.piChannels.bind(userId, {
+      channel: "wecom", instanceId, kind: "direct", chatId: peer.senderId,
+      senderId: peer.senderId, threadId, asOwner: true,
+    });
+    expect(manager.pendingPeers()).toEqual([]);
+    await send("hello", "first-contact", peer);
+    expect(calls).toHaveLength(before);
+    expect(history(threadId)).toEqual([]);
+    expect(await send("/status", "new-contact", peer)).toMatchObject({ outcome: "idle" });
+    await app.piChannels.unbind(userId, link.id);
+    await send("new request", "after-unbind", peer);
+    expect(manager.pendingPeers()).toHaveLength(1);
+    await app.piChannels.logout(userId);
+    expect(manager.pendingPeers()).toEqual([]);
+  } finally {
+    await app.close();
+  }
+});
+
 it("requires the exact owner, instance, sender, chat kind and topic; switching invalidates old events", async () => {
   const before = calls.length;
   const { app, manager, send } = await openHost();

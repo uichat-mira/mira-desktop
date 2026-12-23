@@ -97,7 +97,8 @@ export function createDurableCapabilitySections(
   const budget = directoryBudget(options.contextWindow);
   const routes = state.toolExposure?.eligibleTools?.includes("channel_send")
     ? availableTargets(state.userId, state.channelAccess) : [];
-  const platform = (channel: "wecom" | "weixin") => channel === "wecom" ? "企业微信 (WeCom)" : "微信 (WeChat)";
+  const platform = (channel: "wecom" | "weixin" | "feishu") =>
+    channel === "wecom" ? "企业微信 (WeCom)" : channel === "feishu" ? "飞书 (Feishu)" : "微信 (WeChat)";
   const platforms = [...new Set(routes.map(b => platform(b.channel)))].join(", ");
   const source = routes.find(b => b.id === state.channelAccess?.id);
   return [

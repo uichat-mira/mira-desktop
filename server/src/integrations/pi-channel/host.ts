@@ -219,6 +219,21 @@ export function createPiChannelHost(
   onResult: (scope: ChannelScope, message: InboundMessage, result: ChannelResult,
     guard: ReplyGuard) => Promise<void>,
 ) {
+  // Discovery only. The account host owns this list, and each connection
+  // releases its senders on stop, logout, reconfiguration or disconnect.
+  type Peer = Pick<Binding, "channel" | "instanceId" | "senderId"> & { receivedAt: number };
+  const pending = new Map<AbortSignal, Map<string, Peer>>();
+  function rememberPeer(scope: ChannelScope, senderId: string, signal: AbortSignal) {
+    let peers = pending.get(signal);
+    if (!peers) {
+      peers = new Map();
+      pending.set(signal, peers);
+      signal.addEventListener("abort", () => pending.delete(signal), { once: true });
+    }
+    peers.delete(senderId);
+    peers.set(senderId, { channel: scope.channel, instanceId: scope.instanceId, senderId, receivedAt: Date.now() });
+    if (peers.size > 100) peers.delete(peers.keys().next().value!);
+  }
   const manager = createChannelManager({
     onConnected: adapters.onConnected,
     loadAdapter: channel => adapters.loadAdapter(channel),
@@ -242,7 +257,11 @@ export function createPiChannelHost(
         (address.data.kind === "group" && !message.action && !event.read() ? openGroupThread(userId, address.data) : undefined);
       const binding = active ?? ownerNavigation(userId, address.data);
       if (!binding) {
-        event.record(undefined, "ignored");
+        const first = event.record(undefined, "ignored");
+        if (first && !message.action && address.data.kind === "direct" &&
+            address.data.senderId === address.data.chatId && scope.channel !== "weixin") {
+          rememberPeer(scope, address.data.senderId, signal);
+        }
         return;
       }
       const current = () => !signal.aborted && resolveBinding(userId, address.data)?.id === binding.id;
@@ -270,6 +289,16 @@ export function createPiChannelHost(
   });
   return {
     ...manager,
+    pendingPeers() {
+      return [...pending.values()].flatMap(peers => [...peers.values()]).sort((a, b) => b.receivedAt - a.receivedAt);
+    },
+    forgetPeer(binding: Binding) {
+      if (binding.kind !== "direct") return;
+      for (const peers of pending.values()) {
+        const peer = peers.get(binding.senderId);
+        if (peer?.channel === binding.channel && peer.instanceId === binding.instanceId) peers.delete(binding.senderId);
+      }
+    },
     async start(config: Parameters<typeof manager.start>[0]) {
       if (config.accountId !== String(userId)) throw new Error("Channel owner mismatch");
       return manager.start(config);

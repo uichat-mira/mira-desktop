@@ -2,7 +2,7 @@ import { del, get, post, put } from "../lib/request";
 
 export type ChannelBinding = {
   id: string;
-  channel: "wecom" | "weixin";
+  channel: "wecom" | "weixin" | "feishu";
   instanceId: string;
   threadId: string;
   kind: "direct" | "group";
@@ -16,9 +16,13 @@ export type ChannelBinding = {
 const bindings = "/integrations/pi-channel/bindings";
 export const listChannelBindings = () => get<ChannelBinding[]>(bindings);
 
-export function bindWecomDirect(botId: string, userId: string, threadId: string, asOwner: boolean) {
+export type BotChannel = Exclude<ChannelBinding["channel"], "weixin">;
+export type PendingPeer = { channel: BotChannel; instanceId: string; senderId: string; receivedAt: number };
+export const listPendingPeers = () => get<PendingPeer[]>("/integrations/pi-channel/pending");
+
+export function bindBotDirect(channel: BotChannel, botId: string, userId: string, threadId: string, asOwner: boolean) {
   return put<ChannelBinding>(bindings, {
-    channel: "wecom", instanceId: botId, kind: "direct", chatId: userId,
+    channel, instanceId: botId, kind: "direct", chatId: userId,
     senderId: userId, threadId, asOwner,
   });
 }

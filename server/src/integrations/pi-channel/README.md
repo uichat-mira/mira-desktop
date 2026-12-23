@@ -54,7 +54,7 @@ POST `/integrations/pi-channel/threads` 在同一事务中新建并绑定私聊�
 
 ## 渠道接入
 
-[企业微信](../wecom/README.md)和[微信 ClawBot](../weixin/README.md)通过 `app.piChannels.register` 注册，在启动时调用 `app.piChannels.forUser(userId)` 共用一个账号宿主。传入通道包约定的延迟加载函数、凭据解析和按实例隔离的状态读写。用返回的管理器启动实例，`accountId` 必须是该用户 ID 的十进制字符串。账号退出调用 `app.piChannels.logout(userId)`。服务关闭时自动释放所有管理器。没有接收入站消息的 HTTP 接口。
+[企业微信](../wecom/README.md)、[微信 ClawBot](../weixin/README.md)和[飞书自建应用](../feishu/README.md)通过 `app.piChannels.register` 注册，在启动时调用 `app.piChannels.forUser(userId)` 共用一个账号宿主。传入通道包约定的延迟加载函数、凭据解析和按实例隔离的状态读写。用返回的管理器启动实例，`accountId` 必须是该用户 ID 的十进制字符串。账号退出调用 `app.piChannels.logout(userId)`。服务关闭时自动释放所有管理器。没有接收入站消息的 HTTP 接口。
 
 适配器应从平台已验证的事件提取稳定 ID，并等待 `ctx.receive` 成功后再推进游标。结果回调只供宿主消费。投递前仍需复核目标和授权，不能把内部运行 ID、审批参数或凭据转发到 IM。
 
@@ -165,3 +165,7 @@ POST `/integrations/pi-channel/threads` 在同一事务中新建并绑定私聊�
 附件在确认接收后才会进入对应线程工作区。等待下载和暂存时再次核实绑定，失败的组合不会只提交正文。原会话可收到权限不足、已过期、超过大小限制或下载失败提示。越权者不会获得提示或触发下载。
 
 在仓库根目录执行 `pnpm --dir server exec vitest run src/integrations/pi-channel src/routes/proxy-provider src/agent/durable-runtime/delegation.test.ts src/routes/thread/threads.routes.test.ts`。宿主测试使用内存适配器、本地模型替身、独立 SQLite 和真实 Pi Durable。测试日志的 `MPC-02 evidence` 每项依次为事件摘要、线程 ID 与运行 ID 的前十位。
+
+### 桌面发现私聊
+
+本机登录后，`GET /integrations/pi-channel/pending` 列出当前账号收到的未绑定企微和飞书私聊。只返回 `channel`、`instanceId`、`senderId`、`receivedAt`（毫秒）。每条连接在内存中保留最近 100 位发送者，断线后清空。首次消息仍记为忽略，不保存正文、不下载附件、不触发模型。群聊、卡片点击和微信扫码不进入此列表。桌面核对身份后沿用已有绑定接口，绑定成功从列表移除，下一条新消息进入所选对话。

@@ -37,7 +37,7 @@ export async function stageFile(
     });
     if (!staged) throw badRequest("Unable to stage attachment");
     return {
-      reference: (binding.channel === "wecom" ? "[企微附件] " : "[微信附件] ") + JSON.stringify({ name: staged.filename, relativePath: staged.relativePath }),
+      reference: (binding.channel === "wecom" ? "[企微附件] " : binding.channel === "feishu" ? "[飞书附件] " : "[微信附件] ") + JSON.stringify({ name: staged.filename, relativePath: staged.relativePath }),
       async discard() {
         await fs.rm(staged.absolutePath, { force: true });
         await fs.rmdir(path.dirname(staged.absolutePath));

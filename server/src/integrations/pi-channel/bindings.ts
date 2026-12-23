@@ -9,7 +9,7 @@ import { badRequest, notFound } from "@/utils/route-errors.js";
 
 const id = z.string().min(1).max(512).refine(value => value === value.trim() && !value.includes("\0"));
 export const addressSchema = z.object({
-  channel: z.enum(["wecom", "weixin"]), instanceId: id,
+  channel: z.enum(["wecom", "weixin", "feishu"]), instanceId: id,
   kind: z.enum(["direct", "group"]), chatId: id, topicId: id.optional(), senderId: id,
 }).strict();
 // A stored group route has no member key. Inbound events must still carry a real sender.
@@ -183,9 +183,9 @@ export function channelAccessCurrent(userId: number, threadId: string, access: C
   return current?.id === access.id && current.audience === access.audience;
 }
 
-// Called only on a new authenticated WeCom mention, never on reply checks or replays.
+// Called only on a new authenticated WeCom or Feishu mention, never on reply checks or replays.
 export function openGroupThread(userId: number, addr: Address) {
-  if (addr.channel !== "wecom" || addr.kind !== "group") return;
+  if ((addr.channel !== "wecom" && addr.channel !== "feishu") || addr.kind !== "group") return;
   return getSqlite().transaction(() => {
     if (!userRepository.findById(userId)?.isActive) return;
     if (lookup(userId, addr)) return resolveBinding(userId, addr);

@@ -57,6 +57,7 @@ export function restoreDeliveries(scope:ChannelScope) {
 }
 
 function supported(binding: Binding) {
+  if (binding.channel === "feishu") return true;
   return !binding.topicId && (binding.channel === "wecom" || binding.kind === "direct");
 }
 

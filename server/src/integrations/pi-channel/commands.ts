@@ -84,7 +84,7 @@ export function menuSession(user: number, binding: Binding, signal: AbortSignal)
   if (!sessions) connections.set(signal,sessions = new Map());
   const {channel,instanceId,kind,chatId,topicId,senderId} = binding;
   const key = JSON.stringify([user,channel,instanceId,kind,chatId,topicId,senderId]);
-  const native = channel === "wecom";
+  const native = channel === "wecom" || channel === "feishu";
   return {
     read(message: InboundMessage): Choice | "ignored" | "expired" | "invalid" | "unknown" | undefined {
       const menu = sessions.get(key);

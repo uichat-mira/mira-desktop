@@ -27,6 +27,7 @@
     "@fastify/swagger": "^8.15.0",
     "@fastify/swagger-ui": "^4.2.0",
     "@fastify/websocket": "^8.3.1",
+    "@larksuiteoapi/node-sdk": "^1.78.0",
     "@modelcontextprotocol/sdk": "1.29.0",
     "@mozilla/readability": "^0.6.0",
     "@ui-chat-mira/atlas": "workspace:^",

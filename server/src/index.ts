@@ -50,6 +50,7 @@ import roleRoute from "@/routes/role/index.js";
 import threadRoute from "@/routes/thread/index.js";
 import { installWeixin } from "@/integrations/weixin/routes.js";
 import { installWecomRobots } from "@/integrations/wecom/smart-robot.js";
+import { installFeishuBots } from "@/integrations/feishu/bots.js";
 import { installPiChannels } from "@/integrations/pi-channel/routes.js";
 import integrationsRoute from "@/routes/integrations/index.js";
 import skillsRoutes from "@/routes/skills/index.js";
@@ -377,6 +378,7 @@ const setupRoutes = async () => {
   await app.register(threadRoute);
   installPiChannels(app);
   installWecomRobots(app);
+  installFeishuBots(app);
   installWeixin(app);
   await app.register(integrationsRoute);
   await app.register(speechRoutes, { ttsService });

@@ -104,7 +104,9 @@ function channelAccounts(invalidateOffice:(robot:string)=>void) {
         if (!validate) throw forbidden("Weixin identity unavailable");
         validate(userId, parsed.data);
       }
-      return bindThread(userId, parsed.data);
+      const binding = bindThread(userId, parsed.data);
+      accounts.get(userId)?.forgetPeer(binding);
+      return binding;
     },
     async unbind(userId: number, id: string) {
       const target = listBindings(userId).find(binding => binding.id === id);
@@ -137,6 +139,8 @@ export function installPiChannels(app: FastifyInstance, cli?: typeof localOffice
   installPresets(app, localOwner);
   app.decorate("piChannels", channelAccounts(invalidateOffice));
   app.addHook("onClose", async () => app.piChannels.close());
+  app.get("/integrations/pi-channel/pending", routeHandler("List pending direct messages failed", async request =>
+    success(app.piChannels.get(localOwner(request))?.pendingPeers() ?? [])));
   const path = "/integrations/pi-channel/bindings";
   app.get(path, routeHandler("List channel bindings failed", async request =>
     success(listBindings(localOwner(request)))));

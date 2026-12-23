@@ -1,39 +1,49 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { getIntegrationInstances, getIntegrationCapabilityStatus, type IntegrationInstanceRecord } from "@/shared/api/integrations";
 import { listWeixinInstances } from "@/shared/api/weixin";
-import { listChannelBindings } from "@/shared/api/pi-channel";
+import { listChannelBindings, getWecomOffice, listPendingPeers } from "@/shared/api/pi-channel";
 import { getThreads } from "@/shared/api/thread";
 
 export const running = (state?: string) => state === "connected" || state === "connecting" || state === "reconnecting";
 
-async function readChannels(previous?: { instances: IntegrationInstanceRecord[]; titles: Map<string, string> }) {
-  const [wx, links, accounts] = await Promise.allSettled([
-    listWeixinInstances(),
-    listChannelBindings(),
-    previous ? Promise.resolve({ instances: previous.instances })
-      : getIntegrationInstances({ provider: "wecom", includeCapabilities: true }),
+async function readBots(provider: "wecom" | "lark", cached?: IntegrationInstanceRecord[]) {
+  const instances = cached ?? await getIntegrationInstances({ provider, includeCapabilities: true })
+    .then(result => result.instances).catch(() => null);
+  const type = provider === "lark" ? "lark.bot" : "wecom.smart_robot";
+  const robots = (instances ?? []).flatMap(instance => (instance.capabilities ?? [])
+    .filter(c => c.type === type).map(robot => ({ instance, robot })));
+  const rows = await Promise.all(robots.map(async item => {
+    const [status, office] = await Promise.all([
+      getIntegrationCapabilityStatus(item.robot.id).catch(() => null),
+      provider === "wecom" && item.robot.config.botId
+        ? getWecomOffice(item.robot.id).catch(() => null) : null,
+    ]);
+    return { ...item, status, office };
+  }));
+  return { instances: instances ?? [], rows, canConfigure: !!instances,
+    failed: !instances || rows.some(row => !row.status) };
+}
+
+type Bots = Awaited<ReturnType<typeof readBots>>;
+async function readChannels(previous?: { wecom: Bots; feishu: Bots; titles: Map<string, string> }) {
+  const [wx, links, pending, wecom, feishu] = await Promise.all([
+    listWeixinInstances().catch(() => null),
+    listChannelBindings().catch(() => null),
+    listPendingPeers().catch(() => null),
+    readBots("wecom", previous?.wecom.canConfigure ? previous.wecom.instances : undefined),
+    readBots("lark", previous?.feishu.canConfigure ? previous.feishu.instances : undefined),
   ]);
-  const instances = accounts.status === "fulfilled" ? accounts.value.instances : [];
-  const bindings = links.status === "fulfilled" ? links.value : [];
-  const robots = instances.flatMap(instance => (instance.capabilities ?? [])
-    .filter(c => c.type === "wecom.smart_robot").map(robot => ({ instance, robot })));
+  const bindings = links ?? [];
   const missing = bindings.some(b => !previous?.titles.has(b.threadId));
-  const [wecom, threads] = await Promise.all([
-    Promise.all(robots.map(async item => ({
-      ...item, status: await getIntegrationCapabilityStatus(item.robot.id).catch(() => null),
-    }))),
-    missing ? getThreads({ status: "active" }).catch(() => null) : undefined,
-  ]);
+  const threads = missing ? await getThreads({ status: "active" }).catch(() => null) : undefined;
   const titles = new Map(previous?.titles);
   if (threads) {
     for (const binding of bindings) titles.set(binding.threadId, "");
     for (const row of threads) if (titles.has(row.id)) titles.set(row.id, row.title);
   }
   return {
-    instances, wecom, titles, bindings, weixin: wx.status === "fulfilled" ? wx.value : [],
-    failed: wx.status === "rejected" || accounts.status === "rejected" || links.status === "rejected" ||
-      threads === null || wecom.some(row => !row.status),
-    canConfigure: accounts.status === "fulfilled", canBind: links.status === "fulfilled",
+    wecom, feishu, titles, bindings, weixin: wx ?? [], pending: pending ?? [],
+    failed: !links || threads === null, discoveryFailed: !pending, weixinFailed: !wx, canBind: !!links,
   };
 }
 
@@ -60,7 +70,9 @@ export function useChannels() {
   }, [refresh]);
   useEffect(() => {
     if (loading || !data) return;
-    if (!data.wecom.some(r => running(r.status?.status)) && !data.weixin.some(r => running(r.status) || r.status === "stopping")) return;
+    const bots = [...data.wecom.rows, ...data.feishu.rows];
+    if (!bots.some(r => running(r.status?.status) || r.office?.state === "checking") &&
+        !data.weixin.some(r => running(r.status) || r.status === "stopping")) return;
     const timer = setTimeout(() => {
       if (!document.hidden) void refresh(data);
     }, 5000);

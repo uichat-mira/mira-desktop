@@ -11,14 +11,21 @@ import {
   type IntegrationProviderValue,
 } from "@/integrations/core/providers.js";
 import { robotOwner } from "@/integrations/wecom/smart-robot.js";
+import { feishuBotOwner } from "@/integrations/feishu/bots.js";
 import type { IntegrationCapabilityRecord } from "@/db/repositories/integration-capabilities.repository.js";
 import { success } from "@/utils/index.js";
 import { badRequest, notFound, routeHandler } from "@/utils/route-errors.js";
 
 function publicCapability(item: IntegrationCapabilityRecord) {
-  if (item.type !== "wecom.smart_robot") return item;
-  const { secret, knowledgeBaseId, ...config } = item.config;
-  return { ...item, knowledgeBaseId: null, config };
+  if (item.type === "wecom.smart_robot") {
+    const { secret, knowledgeBaseId, ...config } = item.config;
+    return { ...item, knowledgeBaseId: null, config };
+  }
+  if (item.type === "lark.bot") {
+    const { appSecret, ...config } = item.config;
+    return { ...item, knowledgeBaseId: null, config };
+  }
+  return item;
 }
 
 const capabilitySchema = {
@@ -144,8 +151,8 @@ const integrationsRoute: FastifyPluginAsync = async (app) => {
         providers: INTEGRATION_PROVIDER_VALUES.map((code) => ({
           code,
           label: INTEGRATION_PROVIDER_LABELS[code],
-          enabled: code === "wecom",
-          implemented: code === "wecom",
+          enabled: code === "wecom" || code === "lark",
+          implemented: code === "wecom" || code === "lark",
         })),
       }),
     ),
@@ -381,6 +388,7 @@ const integrationsRoute: FastifyPluginAsync = async (app) => {
       if (request.body.enabled === false) {
         for (const item of integrationCapabilitiesRepository.listByInstance(request.params.id)) {
           if (item.type === "wecom.smart_robot") await app.wecomRobots.invalidate(robotOwner(request), item.id);
+          if (item.type === "lark.bot") await app.feishuBots.invalidate(feishuBotOwner(request), item.id);
         }
       }
       const instance = integrationInstancesRepository.update(request.params.id, {
@@ -470,6 +478,9 @@ const integrationsRoute: FastifyPluginAsync = async (app) => {
       if (instance.provider !== provider) {
         throw badRequest("instance provider and capability provider must match");
       }
+      if (request.body.type === "lark.bot" && provider !== "lark") {
+        throw badRequest("lark.bot capability requires lark provider");
+      }
 
       const capability = integrationCapabilitiesRepository.create({
         instanceId: request.body.instanceId,
@@ -477,7 +488,7 @@ const integrationsRoute: FastifyPluginAsync = async (app) => {
         type: request.body.type as never,
         name: request.body.name ?? "",
         enabled: request.body.enabled,
-        knowledgeBaseId: request.body.type === "wecom.smart_robot" ? null :
+        knowledgeBaseId: request.body.type === "wecom.smart_robot" || request.body.type === "lark.bot" ? null :
           typeof request.body.knowledgeBaseId === "string"
             ? request.body.knowledgeBaseId
             : request.body.knowledgeBaseId === null
@@ -539,21 +550,41 @@ const integrationsRoute: FastifyPluginAsync = async (app) => {
     routeHandler("Failed to update integration capability", async (request) => {
       const previous = integrationCapabilitiesRepository.getById(request.params.id);
       const robot = previous?.type === "wecom.smart_robot";
+      const larkBot = previous?.type === "lark.bot";
       if (robot && (request.body.enabled === false || request.body.config)) {
         await app.wecomRobots.invalidate(robotOwner(request), request.params.id);
+      }
+      let config = request.body.config;
+      if (robot && previous) config = { ...previous.config, ...config };
+      if (larkBot && previous && (request.body.enabled === false || config)) {
+        const owner = feishuBotOwner(request);
+        if (config) {
+          const old = previous.config;
+          const patch = config;
+          config = { ...old, ...patch };
+          const changed = String(config.appId ?? "").trim() !== String(old.appId ?? "").trim() ||
+            (config.domain === "lark") !== (old.domain === "lark");
+          if (typeof patch.appSecret !== "string" || !patch.appSecret.trim()) {
+            if (changed) throw badRequest("Feishu appSecret is required when changing appId or domain");
+            config.appSecret = old.appSecret;
+          }
+          // Bot open IDs are scoped to the application, even on a full form resubmit.
+          if (changed && config.botOpenId === old.botOpenId) delete config.botOpenId;
+        }
+        await app.feishuBots.invalidate(owner, request.params.id);
       }
       const capability = integrationCapabilitiesRepository.update(
         request.params.id,
         {
           name: request.body.name,
           enabled: request.body.enabled,
-          knowledgeBaseId: robot ? null :
+          knowledgeBaseId: robot || larkBot ? null :
             typeof request.body.knowledgeBaseId === "string"
               ? request.body.knowledgeBaseId
               : request.body.knowledgeBaseId === null
                 ? null
                 : undefined,
-          config: robot ? { ...previous.config, ...request.body.config } : request.body.config,
+          config,
           runtime: request.body.runtime,
           isDefault: request.body.isDefault,
         },
@@ -587,8 +618,12 @@ const integrationsRoute: FastifyPluginAsync = async (app) => {
       },
     },
     routeHandler("Failed to delete integration capability", async (request) => {
-      if (integrationCapabilitiesRepository.getById(request.params.id)?.type === "wecom.smart_robot") {
+      const existingType = integrationCapabilitiesRepository.getById(request.params.id)?.type;
+      if (existingType === "wecom.smart_robot") {
         await app.wecomRobots.invalidate(robotOwner(request), request.params.id);
+      }
+      if (existingType === "lark.bot") {
+        await app.feishuBots.invalidate(feishuBotOwner(request), request.params.id);
       }
       const deleted = integrationCapabilitiesRepository.delete(request.params.id);
       if (!deleted) {
@@ -637,7 +672,10 @@ const integrationsRoute: FastifyPluginAsync = async (app) => {
       },
     },
     routeHandler("Failed to get integration capability status", async (request) => {
-      const status = app.wecomRobots.status(robotOwner(request), request.params.id);
+      const isFeishu = integrationCapabilitiesRepository.getById(request.params.id)?.type === "lark.bot";
+      const status = isFeishu
+        ? app.feishuBots.status(feishuBotOwner(request), request.params.id)
+        : app.wecomRobots.status(robotOwner(request), request.params.id);
       return success(status);
     }),
   );
@@ -679,7 +717,10 @@ const integrationsRoute: FastifyPluginAsync = async (app) => {
       },
     },
     routeHandler("Failed to start integration capability runtime", async (request) => {
-      const status = await app.wecomRobots.start(robotOwner(request), request.params.id);
+      const isFeishu = integrationCapabilitiesRepository.getById(request.params.id)?.type === "lark.bot";
+      const status = isFeishu
+        ? await app.feishuBots.start(feishuBotOwner(request), request.params.id)
+        : await app.wecomRobots.start(robotOwner(request), request.params.id);
       return success(status);
     }),
   );
@@ -720,7 +761,10 @@ const integrationsRoute: FastifyPluginAsync = async (app) => {
       },
     },
     routeHandler("Failed to stop integration capability runtime", async (request) => {
-      const status = await app.wecomRobots.stop(robotOwner(request), request.params.id);
+      const isFeishu = integrationCapabilitiesRepository.getById(request.params.id)?.type === "lark.bot";
+      const status = isFeishu
+        ? await app.feishuBots.stop(feishuBotOwner(request), request.params.id)
+        : await app.wecomRobots.stop(robotOwner(request), request.params.id);
       return success(status);
     }),
   );
