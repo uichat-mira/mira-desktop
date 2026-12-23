@@ -11,7 +11,6 @@ related:
   - ../ROLE_CURRENT_TRUTH.md
   - page.md
   - runtime.md
-  - ../MICROAPP_CURRENT_TRUTH.md
 ---
 
 # Role Preview 与媒体联动

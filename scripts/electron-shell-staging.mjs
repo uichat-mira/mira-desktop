@@ -24,6 +24,13 @@ export function stageElectronShell(projectRoot, destination) {
   for (const name of files) {
     fs.copyFileSync(path.join(projectRoot, "electron", name), path.join(destination, name));
   }
+  fs.mkdirSync(path.join(destination, "terminal-zsh"), { recursive: true });
+  fs.copyFileSync(path.join(projectRoot, "electron/terminal-zsh/.zshenv"), path.join(destination, "terminal-zsh/.zshenv"));
+  for (const asset of ["xterm/lib/xterm.js", "xterm/css/xterm.css", "xterm/LICENSE", "addon-fit/lib/addon-fit.js", "addon-fit/LICENSE"]) {
+    const target = path.join(destination, "terminal-assets", asset);
+    fs.mkdirSync(path.dirname(target), { recursive: true });
+    fs.copyFileSync(path.join(projectRoot, "desktop/node_modules/@xterm", asset), target);
+  }
   const runtime = path.dirname(createRequire(import.meta.url).resolve("quickjs-wasi/package.json"));
   for (const asset of ["quickjs.wasm", "LICENSE", "package.json", "dist/index.js", "dist/version.js", "dist/extensions.js", "dist/wasi-shim.js"]) {
     const target = path.join(destination, "plugin-runtime", asset);

@@ -87,7 +87,6 @@ const normalizeThreadSummary = (thread: ThreadApiSummary): ChatThreadSummary => 
     modelName: thread.modelName,
     knowledgeBaseId: thread.knowledgeBaseId,
     roleId: thread.roleId,
-    agentEnabled: thread.agentEnabled,
     agentExecutionStrength: thread.agentExecutionStrength ?? null,
     toolApprovalThreshold: thread.toolApprovalThreshold ?? null,
     imageEnabled: thread.imageEnabled,
@@ -311,87 +310,7 @@ const readSseFrames = (
   };
 };
 
-// Maps the current backend SSE protocol into transport-agnostic uchat events.
-const toRunEvent = (payload: Record<string, unknown>): ChatRunEvent | null => {
-  if (payload.type === "text-delta" && typeof payload.delta === "string") {
-    return {
-      type: "message:part",
-      part: { type: "text", text: payload.delta },
-      ...(typeof payload.id === "string" ? { messageId: payload.id } : {}),
-    };
-  }
-
-  if (payload.type === "data-rag-sources") {
-    return {
-      type: "message:metadata",
-      metadata: {
-        rag: {
-          sources: payload.data,
-        },
-      },
-    };
-  }
-
-  if (payload.type === "data-rag-node") {
-    return {
-      type: "message:part",
-      part: {
-        type: "data",
-        name: "execution-node",
-        value: payload.data,
-      },
-    };
-  }
-
-  if (payload.type === "data-execution-node") {
-    return {
-      type: "message:part",
-      part: {
-        type: "data",
-        name: "execution-node",
-        value: payload.data,
-      },
-    };
-  }
-
-  if (payload.type === "data-tool-event" && payload.data && typeof payload.data === "object") {
-    const data = payload.data as Record<string, unknown>;
-    if (typeof data.toolName === "string" && typeof data.status === "string") {
-      return {
-        type: "message:tool",
-        ...(typeof data.callId === "string" ? { toolCallId: data.callId } : {}),
-        toolName: data.toolName,
-        status: data.status as "requested" | "running" | "succeeded" | "failed",
-        ...(data.input && typeof data.input === "object" ? { input: data.input as Record<string, unknown> } : {}),
-        ...(Object.prototype.hasOwnProperty.call(data, "output") ? { output: data.output } : {}),
-        ...(typeof data.errorMessage === "string" ? { errorMessage: data.errorMessage } : {}),
-      };
-    }
-  }
-
-  if (payload.type === "error" && typeof payload.errorText === "string") {
-    return {
-      type: "run:error",
-      errorMessage: payload.errorText,
-    };
-  }
-
-  if (
-    payload.type === "finish" &&
-    (payload.finishReason === undefined || payload.finishReason === "stop")
-  ) {
-    return { type: "message:finish" };
-  }
-
-  return null;
-};
-
-export const __protocolTestUtils = {
-  normalizeMessage,
-  parseEventPayload,
-  readSseFrames,
-  toRunEvent,
-};
+export const __protocolTestUtils = { normalizeMessage };
 
 // DesktopChatRepository adapts the current thread REST API to the uchat
 // repository interface. This is app glue, not part of core.
@@ -441,7 +360,6 @@ export class DesktopChatRepository implements ChatRepository {
         : createInput?.roleId;
     // Welcome settings are captured when the send starts; the active view may
     // have changed by the time its attachments finish uploading.
-    const agentEnabled = typeof input?.metadata?.agentEnabled === "boolean" || input?.metadata?.agentEnabled === null ? input.metadata.agentEnabled : createInput?.agentEnabled;
     const imageEnabled = typeof input?.metadata?.imageEnabled === "boolean" || input?.metadata?.imageEnabled === null ? input.metadata.imageEnabled : createInput?.imageEnabled;
     const strength = input?.metadata?.agentExecutionStrength;
     const nextStrength = strength === null || isAgentExecutionStrength(strength) ? strength : createInput?.agentExecutionStrength;
@@ -456,9 +374,6 @@ export class DesktopChatRepository implements ChatRepository {
         : {}),
       ...(typeof nextRoleId === "string" || nextRoleId === null
         ? { roleId: nextRoleId }
-        : {}),
-      ...(typeof agentEnabled === "boolean" || agentEnabled === null
-        ? { agentEnabled }
         : {}),
       ...(typeof imageEnabled === "boolean" || imageEnabled === null
         ? { imageEnabled }
@@ -564,13 +479,6 @@ export class DesktopChatRepository implements ChatRepository {
           ? metadata.roleId
           : undefined
         : undefined;
-    const nextAgentEnabled =
-      metadata && Object.prototype.hasOwnProperty.call(metadata, "agentEnabled")
-        ? typeof metadata.agentEnabled === "boolean" ||
-          metadata.agentEnabled === null
-          ? metadata.agentEnabled
-          : undefined
-        : undefined;
     const nextImageEnabled =
       metadata && Object.prototype.hasOwnProperty.call(metadata, "imageEnabled")
         ? typeof metadata.imageEnabled === "boolean" || metadata.imageEnabled === null
@@ -595,9 +503,6 @@ export class DesktopChatRepository implements ChatRepository {
         : {}),
       ...(typeof nextRoleId === "string" || nextRoleId === null
         ? { roleId: nextRoleId }
-        : {}),
-      ...(typeof nextAgentEnabled === "boolean" || nextAgentEnabled === null
-        ? { agentEnabled: nextAgentEnabled }
         : {}),
       ...(typeof nextImageEnabled === "boolean" || nextImageEnabled === null
         ? { imageEnabled: nextImageEnabled }
@@ -657,22 +562,19 @@ export class DesktopChatAttachmentDriver implements ChatAttachmentDriver {
 // events. This keeps protocol coupling outside the core package.
 export class DesktopChatRunDriver implements ChatRunDriver {
   async run(context: ChatRunContext, onEvent: (event: ChatRunEvent) => void | Promise<void>) {
-    const session=getSession();
-    const token=session?.token??"";
+    const session = getSession();
+    if (!session) throw new Error("Durable run requires authenticated session");
     const response = await fetch(getChatApiUrl(), {
       method: "POST",
       headers: {
         "Content-Type": "application/json",
-        ...(token ? { Authorization: `Bearer ${token}` } : {}),
+        Authorization: "Bearer " + session.token,
       },
       body: JSON.stringify({
         id: context.thread.id,
         messageId: context.message.id,
         clientRequestId: crypto.randomUUID(),
         messages: toProxyMessages([...context.history, context.message]),
-        ...(typeof context.options?.agentEnabled === "boolean"
-          ? { agentEnabled: context.options.agentEnabled }
-          : {}),
         ...(context.options?.requestedToolGroupIds?.length
           ? { requestedToolGroupIds: context.options.requestedToolGroupIds }
           : {}),
@@ -680,62 +582,16 @@ export class DesktopChatRunDriver implements ChatRunDriver {
       signal: context.signal,
     });
 
-    if(response.ok&&response.headers?.get("x-mira-agent-runtime")==="durable"){
-      if(!session)throw Error("Durable run requires authenticated session");
-      return this.consumeDurableRun(context,onEvent,session,undefined,response);
-    }
-
     if (!response.ok) {
-      throw new Error(`Chat request failed: ${response.status}`);
+      throw new Error("Chat request failed: " + response.status);
     }
-
-    if (!response.body) {
-      throw new Error("Chat stream body is empty");
+    if (response.headers.get("x-mira-agent-runtime") !== "durable") {
+      await response.body?.cancel();
+      throw new Error("Expected a Durable chat response");
     }
-
-    const reader = response.body.getReader();
-    const decoder = new TextDecoder();
-    let buffer = "";
-
-    while (true) {
-      const { done, value } = await reader.read();
-      if (done) {
-        break;
-      }
-
-      buffer += decoder.decode(value, { stream: true });
-      const { frames, rest } = readSseFrames(buffer);
-      buffer = rest;
-
-      for (const frame of frames) {
-        const payload = parseEventPayload(frame);
-        if (!payload) {
-          continue;
-        }
-
-        const runEvent = toRunEvent(payload);
-        if (runEvent) {
-          await onEvent(runEvent);
-        }
-      }
-    }
-
-    buffer += decoder.decode();
-    const { frames } = readSseFrames(`${buffer}\n\n`);
-    for (const frame of frames) {
-      const payload = parseEventPayload(frame);
-      if (!payload) {
-        continue;
-      }
-
-      const runEvent = toRunEvent(payload);
-      if (runEvent) {
-        await onEvent(runEvent);
-      }
-    }
-
-    await onEvent({ type: "run:finish" });
+    return this.consumeDurableRun(context, onEvent, session, undefined, response);
   }
+
   async reattach(context:{thread:ChatThread;assistant:ChatMessage;signal:AbortSignal},onEvent:(event:ChatRunEvent)=>void|Promise<void>){
     const session=getSession();
     const agent=context.assistant.metadata?.agent as {runtime?:string;runId?:string}|undefined;

@@ -295,6 +295,7 @@ async function waitForBackendReady(timeoutMs = BACKEND_START_TIMEOUT_MS) {
   return false;
 }
 
+let trustedRendererEntry;
 function resolveRendererEntry() {
   const candidates = [
     path.join(app.getAppPath(), "desktop", "dist", "index.html"),
@@ -338,17 +339,20 @@ function createWindow() {
   });
 
   mainWindow.on("closed", () => {
+    releaseUserTerminals();
     desktopBrowserHost?.releaseAll();
     mainWindow = null;
   });
 
   mainWindow.webContents.on("render-process-gone", (_event, details) => {
+    releaseUserTerminals();
     desktopBrowserHost?.releaseAll();
     console.error("Renderer process exited:", details);
   });
 
   mainWindow.webContents.on("did-start-navigation", (details) => {
     if (details.isMainFrame && !details.isSameDocument) {
+      releaseUserTerminals();
       desktopBrowserHost?.releaseAll();
     }
   });
@@ -361,8 +365,9 @@ function createWindow() {
     // Vite binds 127.0.0.1 (runtime.config.cjs). Using `localhost` here could
     // resolve to another project's IPv6 loopback service on Windows.
     const rendererHost = "127.0.0.1";
+    trustedRendererEntry = new URL(`http://${rendererHost}:${runtimeConfig.dev.desktopPort}`);
     void mainWindow
-      .loadURL(`http://${rendererHost}:${runtimeConfig.dev.desktopPort}`)
+      .loadURL(trustedRendererEntry.href)
       .then(() => {
         mainWindow?.webContents.openDevTools({ mode: "detach" });
       })
@@ -373,10 +378,22 @@ function createWindow() {
   }
 
   const indexPath = resolveRendererEntry();
+  trustedRendererEntry = require("node:url").pathToFileURL(indexPath);
   void mainWindow.loadFile(indexPath).catch((error) => {
     console.error("Failed to load packaged renderer:", error);
   });
 }
+
+const releaseUserTerminals = hasSingleInstanceLock && require("./user-terminal.cjs").attachUserTerminal({
+  ipcMain, getMainWindow: () => mainWindow, getBackendUrl, net,
+  isAppFrame: url => {
+    const current = new URL(url);
+    return trustedRendererEntry && current.protocol === trustedRendererEntry.protocol &&
+      current.host === trustedRendererEntry.host && (isDev || current.pathname === trustedRendererEntry.pathname);
+  },
+  getNode: () => backendProcess?.spawnfile,
+  serverDir: isDev ? path.resolve(__dirname,"../server") : path.join(process.resourcesPath,"server"),
+});
 
 if (hasSingleInstanceLock) attachWorkspaceFileIpc({ipcMain,getMainWindow:()=>mainWindow,getBackendUrl,net,shell,dialog,clipboard});
 

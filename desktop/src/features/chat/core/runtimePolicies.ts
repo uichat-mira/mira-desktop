@@ -16,7 +16,6 @@ export const createDesktopThreadCreationPolicy =
         | {
           workspaceId?: string | null;
           roleId?: string | null;
-          agentEnabled?: boolean | null;
           agentExecutionStrength?: AgentExecutionStrength | null;
           toolApprovalThreshold?: ToolApprovalThreshold | null;
           imageEnabled?: boolean | null;
@@ -40,14 +39,6 @@ export const createDesktopThreadCreationPolicy =
         (typeof createInput.roleId === "string" || createInput.roleId === null)
       ) {
         metadata.roleId = createInput.roleId;
-      }
-
-      if (
-        createInput &&
-        (typeof createInput.agentEnabled === "boolean" ||
-          createInput.agentEnabled === null)
-      ) {
-        metadata.agentEnabled = createInput.agentEnabled;
       }
 
       if (createInput?.agentExecutionStrength !== undefined) metadata.agentExecutionStrength = createInput.agentExecutionStrength;

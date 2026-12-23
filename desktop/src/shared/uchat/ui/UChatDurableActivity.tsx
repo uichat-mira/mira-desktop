@@ -10,7 +10,7 @@ import {
 } from "lucide-react";
 import {
   flattenActivity, nestActivity,
-  type ActivityAnchor, type ActivityNode, type ChildAnchor, type RunOutcome,
+  type ActivityAnchor, type ActivityNode, type ThinkingRow, type ChildAnchor, type RunOutcome,
 } from "./durableActivityPresentation";
 
 type OwnerLabels = ReadonlyMap<number, { ordinal: number; owner: ChildAnchor }>;
@@ -120,60 +120,92 @@ function ActivityRow({ node, owners, nested = false, focus, action }: {
   );
 }
 
-export function UChatDurableActivity({ items, owners, focus, action, running = false }: { items: ActivityAnchor[]; owners: OwnerLabels; focus?: ActivityFocus; action?: ActivityAction; running?: boolean }) {
+export function UChatProcessViewport({ running, focusRequest, children }: {
+  running: boolean;
+  focusRequest?: number;
+  children: ReactNode;
+}) {
   const { t } = useTranslation();
-  const [open, setOpen] = useProcessDisclosureChoice("group:" + items[0]?.id, true);
-  const nodes = nestActivity(items);
-  const revealsTarget=!!focus&&items.some(item=>item.id===focus.activityId);
   const viewport = useRef<HTMLDivElement>(null);
   const content = useRef<HTMLDivElement>(null);
   const followTail = useRef(running);
   useLayoutEffect(() => {
-    if (revealsTarget) {
+    if (focusRequest !== undefined) {
       // Exact native-ID navigation must win over automatic tail following.
       followTail.current = false;
-      setOpen(true);
     }
-  }, [focus?.requestId, revealsTarget]);
+  }, [focusRequest]);
   useLayoutEffect(() => {
     const body = viewport.current;
-    const rows = content.current;
-    if (!running || !open || !body || !rows) return;
+    const inner = content.current;
+    if (!body || !inner) return;
     const follow = () => {
       if (followTail.current && body.clientHeight > 0) body.scrollTop = body.scrollHeight;
     };
     follow();
-    if (typeof ResizeObserver === "undefined") return;
+    // The final chunk and settlement may arrive in the same React commit.
+    if (!running || typeof ResizeObserver === "undefined") return;
     const observer = new ResizeObserver(follow);
     observer.observe(body);
-    observer.observe(rows);
+    observer.observe(inner);
     return () => observer.disconnect();
-  }, [running, open]);
+  }, [running]);
   return (
-    <section data-durable-activity-group={items[0]?.id} className="my-2 min-w-0 max-w-full text-text-secondary">
+    <div ref={viewport} data-uchat-process-viewport
+      tabIndex={0} role="region"
+      aria-label={t(labelKey + "process")}
+      className="min-w-0 max-h-[min(400px,50vh)] overflow-y-auto hide-scrollbar focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-primary/20"
+      onScroll={() => {
+        const body = viewport.current;
+        if (body && body.clientHeight > 0)
+          followTail.current = body.scrollHeight - body.clientHeight - body.scrollTop <= 2;
+      }}>
+      <div ref={content} className="min-w-0">
+        {children}
+      </div>
+    </div>
+  );
+}
+
+export function UChatDurableActivity({ items, thinking = [], owners, focus, action }: { items: ActivityAnchor[]; thinking?: ThinkingRow[]; owners: OwnerLabels; focus?: ActivityFocus; action?: ActivityAction }) {
+  const { t } = useTranslation();
+  const [open, setOpen] = useProcessDisclosureChoice("group:" + items[0]?.id, true);
+  // A thought interrupts child nesting, but stays in the same scroll area.
+  const rows: ReactNode[] = [];
+  let start = 0;
+  const appendTools = (end: number) => {
+    for (const node of nestActivity(items.slice(start, end))) {
+      rows.push(<ActivityRow key={node.item.id} node={node} owners={owners} focus={focus} action={action} />);
+    }
+    start = end;
+  };
+  for (const thought of thinking) {
+    appendTools(thought.before);
+    rows.push(
+      <div key={thought.id} data-durable-thinking={thought.id} className="my-2 min-w-0 border-l border-border pl-3">
+        <div className="mb-1 text-chat-trace">{t(labelKey + "thinking")}</div>
+        <div className="whitespace-pre-wrap break-words [overflow-wrap:anywhere]">{thought.text}</div>
+      </div>,
+    );
+  }
+  appendTools(items.length);
+  const revealsTarget=!!focus&&items.some(item=>item.id===focus.activityId);
+  useLayoutEffect(() => {
+    if (revealsTarget) setOpen(true);
+  }, [focus?.requestId, revealsTarget]);
+  return (
+    <section data-durable-activity-group={items[0]?.id} className="my-2 min-w-0 max-w-full first:mt-0 text-text-secondary">
       {items.length > 1 && (
         <button type="button" aria-expanded={open}
-          className="flex w-full min-w-0 flex-wrap items-center gap-x-2 gap-y-1 rounded-ui-control px-1.5 py-1 text-left text-xs hover:bg-surface-secondary focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/30"
+          className="sticky top-0 z-10 flex w-full min-w-0 flex-wrap items-center gap-x-2 gap-y-1 bg-surface-secondary px-1.5 py-1 text-left text-xs hover:text-text-primary focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/30"
           onClick={() => setOpen(!open)}>
           <ChevronRight className={`size-3.5 shrink-0 motion-safe:transition-transform motion-safe:duration-100 ${open ? "rotate-90" : ""}`} aria-hidden="true" />
           <span className="font-medium">{t(labelKey + "title", { count: items.length })}</span>
           {!open && <ActivityCounts items={items} />}
         </button>
       )}
-      <UChatProcessDisclosure open={open || items.length === 1} immediate={revealsTarget}>
-        <div ref={viewport} data-uchat-process-viewport
-          tabIndex={items.length > 1 ? 0 : undefined}
-          aria-label={items.length > 1 ? t(labelKey + "title", { count: items.length }) : undefined}
-          className="min-w-0 max-h-[min(400px,50vh)] overflow-y-auto focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-primary/20"
-          onScroll={() => {
-            const body = viewport.current;
-            if (body && body.clientHeight > 0)
-              followTail.current = body.scrollHeight - body.clientHeight - body.scrollTop <= 2;
-          }}>
-          <div ref={content} className="min-w-0">
-            {nodes.map(node => <ActivityRow key={node.item.id} node={node} owners={owners} focus={focus} action={action} />)}
-          </div>
-        </div>
+      <UChatProcessDisclosure open={open || items.length <= 1} immediate={revealsTarget}>
+        {rows}
       </UChatProcessDisclosure>
     </section>
   );

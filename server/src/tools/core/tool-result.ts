@@ -1057,67 +1057,6 @@ export const projectToolEvidence = (
     });
   }
 
-  if (definition.id.startsWith("github_")) {
-    const repository = typeof result.repository === "string" ? result.repository : "unknown";
-    const operation = typeof result.operation === "string" ? result.operation : undefined;
-    const metadata = asRecord(result.metadata);
-    const issue = asRecord(result.issue);
-    const pullRequest = asRecord(result.pullRequest);
-    const run = asRecord(result.run);
-    const comments = Array.isArray(result.comments) ? result.comments.length : 0;
-    const files = Array.isArray(result.files) ? result.files.length : 0;
-    const reviews = Array.isArray(result.reviews) ? result.reviews.length : 0;
-    const facts = [`toolId=${definition.id}`, `repository=${repository}`];
-    if (definition.id === "github_repo_read") {
-      facts.push(`Default branch is ${typeof metadata?.defaultBranch === "string" && metadata.defaultBranch ? metadata.defaultBranch : "unknown"}.`);
-      facts.push(`Returned ${Array.isArray(result.commits) ? result.commits.length : 0} commit(s) and ${Array.isArray(result.branches) ? result.branches.length : 0} branch(es).`);
-    } else if (issue) {
-      facts.push(`Issue state is ${String(issue.state ?? "unknown")}.`, `Returned ${comments} comment(s).`);
-    } else if (pullRequest) {
-      facts.push(`Pull Request state is ${String(pullRequest.state ?? "unknown")}.`, `Returned ${files} file(s), ${comments} comment(s), and ${reviews} review(s).`);
-    } else if (run) {
-      facts.push(`Run status is ${String(run.status ?? "unknown")}.`, `Run conclusion is ${String(run.conclusion ?? "not completed")}.`, `Returned ${Array.isArray(result.jobs) ? result.jobs.length : 0} Job(s).`);
-    } else if (operation) {
-      facts.push(`operation=${operation}`);
-    }
-    const issueSummary = issue ? {
-      ...(typeof issue.number === "number" ? { number: issue.number } : {}),
-      ...(typeof issue.title === "string" ? { title: textPreview(issue.title, 180) } : {}),
-      ...(typeof issue.state === "string" ? { state: issue.state } : {}),
-    } : undefined;
-    const pullRequestSummary = pullRequest ? {
-      ...(typeof pullRequest.number === "number" ? { number: pullRequest.number } : {}),
-      ...(typeof pullRequest.title === "string" ? { title: textPreview(pullRequest.title, 180) } : {}),
-      ...(typeof pullRequest.state === "string" ? { state: pullRequest.state } : {}),
-    } : undefined;
-    const runSummary = run ? {
-      ...(typeof run.id === "number" || typeof run.id === "string" ? { id: run.id } : {}),
-      ...(typeof run.status === "string" ? { status: run.status } : {}),
-      ...(typeof run.conclusion === "string" ? { conclusion: run.conclusion } : {}),
-    } : undefined;
-    return baseEvidence({
-      result,
-      isError: normalized.isError,
-      actionTaken: `Executed ${definition.id}.`,
-      facts,
-      data: {
-        kind: "github",
-        repository,
-        ...(operation ? { operation } : {}),
-        ...(typeof metadata?.defaultBranch === "string" ? { defaultBranch: metadata.defaultBranch } : {}),
-        ...(issueSummary ? { issue: issueSummary } : {}),
-        ...(pullRequestSummary ? { pullRequest: pullRequestSummary } : {}),
-        ...(runSummary ? { run: runSummary } : {}),
-        ...(Array.isArray(result.commits) ? { commitCount: result.commits.length } : {}),
-        ...(Array.isArray(result.branches) ? { branchCount: result.branches.length } : {}),
-        ...(Array.isArray(result.jobs) ? { jobCount: result.jobs.length } : {}),
-        ...(Array.isArray(result.files) ? { fileCount: files } : {}),
-        ...(Array.isArray(result.comments) ? { commentCount: comments } : {}),
-        ...(Array.isArray(result.reviews) ? { reviewCount: reviews } : {}),
-      },
-    });
-  }
-
   const bounded = boundedStructuredPreview(result);
   return baseEvidence({
     result,

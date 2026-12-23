@@ -3,7 +3,7 @@ import { createComputerUseBrowserTools } from "./browser-tools.tool.js";
 import { clearInvocations, executeInvocation } from "../core/invocations.js";
 import { clearRegistry, registerTool } from "../core/registry.js";
 import { createInvocationInputHash } from "@/agent/approval-fingerprint.js";
-import { BrowserSessionManager } from "@/microapps/computer-use/session/manager.js";
+import { BrowserSessionManager } from "@/services/managed-browser/session/manager.js";
 
 const approve = (toolId: string, args: Record<string, unknown>) => ({ toolId, inputHash: createInvocationInputHash(args) });
 

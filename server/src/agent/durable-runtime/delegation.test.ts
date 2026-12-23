@@ -572,7 +572,8 @@ test("native public events express model text, owned Child lifecycle and actual 
     const last=ordered.findIndex(x=>x.kind==="text"&&x.committed&&x.text.startsWith("Finished."));
     expect(first).toBeGreaterThanOrEqual(0);expect(child).toBeGreaterThan(first);expect(read).toBeGreaterThan(child);expect(done).toBeGreaterThan(read);expect(last).toBeGreaterThan(done);
     const serialized=JSON.stringify(frames);
-    for(const secret of ["HIDDEN-REASONING","PRIVATE-THINK","PRIVATE-CHILD-ANSWER","PRIVATE-PARENT-HISTORY","note.txt","acceptanceCriteria","arguments","rawHash"])expect(serialized).not.toContain(secret);
+    expect(rows.filter(x=>x.kind==="model_thinking")).toMatchObject([{text:"HIDDEN-REASONINGPRIVATE-THINK",committed:true}]);
+    for(const secret of ["PRIVATE-CHILD-ANSWER","PRIVATE-PARENT-HISTORY","note.txt","acceptanceCriteria","arguments","rawHash"])expect(serialized).not.toContain(secret);
   }finally{await f.handle.close();finishAgentRunControl(f.owner.id,f.lease.leaseId);}
 },20000);
 
@@ -756,7 +757,7 @@ test("candidate chat SSE survives detach, native approval and terminal history r
   const child=fauxProvider({provider:"transport-child"});
   const models=createModels();models.setProvider(main.provider);models.setProvider(child.provider);
   let calls=0;
-  main.setResponses([()=>{calls++;return fauxAssistantMessage([fauxText("Checking. "),call("parent","delegate_task",{goal:"Edit note",acceptanceCriteria:["Exact edit"]})],{stopReason:"toolUse"});},()=>{calls++;return fauxAssistantMessage("Finished.");}]);
+  main.setResponses([()=>{calls++;return fauxAssistantMessage([fauxThinking("Local thought"),fauxText("Checking. "),call("parent","delegate_task",{goal:"Edit note",acceptanceCriteria:["Exact edit"]})],{stopReason:"toolUse"});},()=>{calls++;return fauxAssistantMessage("Finished.");}]);
   child.setResponses([()=>{calls++;return turn(call("edit-child","edit",editArgs));},()=>{calls++;return fauxAssistantMessage("Edited.");}]);
   const model={provider:"transport-main",modelId:main.getModel().id};
   const childModel={provider:"transport-child",modelId:child.getModel().id};
@@ -767,7 +768,7 @@ test("candidate chat SSE survives detach, native approval and terminal history r
   const messages=[{role:"user" as const,content:"Edit the note."}];
   threadService.createMessage(thread.id,1,{id:"transport-user",role:"user",content:messages[0].content,parts:[{type:"text",text:messages[0].content}]});
 
-  const started=startDurableChat({threadId:thread.id,userId:1,assistantMessageId:"transport-assistant",parentId:"transport-user",goalText:messages[0].content,runtimeInput:{messages,workspaceRoot:root}},
+  const started=startDurableChat({localReader:true,threadId:thread.id,userId:1,assistantMessageId:"transport-assistant",parentId:"transport-user",goalText:messages[0].content,runtimeInput:{messages,workspaceRoot:root}},
     (input,options)=>{
       expect(options.maxTurns).toBe(DEFAULT_NATIVE_EXECUTION.maxTurns);
       expect(options.autoCompaction).toBe(true);
@@ -816,8 +817,14 @@ test("candidate chat SSE survives detach, native approval and terminal history r
     const message=threadService.getMessageById("transport-assistant",1)!;
     expect(message.parts.filter(p=>p.type==="text").map(p=>p.text)).toEqual(["Checking. ","Finished."]);
     expect((message.metadata.agent as {status:string}).status).toBe("completed");
+    expect(JSON.stringify(frames)).toContain("Local thought");
+    expect(message.content).not.toContain("Local thought");
+    let remote="";
+    for await(const chunk of attachDurableChat(agentRunStore.get(started.run.id)!,1))remote+=String(chunk);
+    expect(remote).not.toContain("Local thought");
+    expect(remote).toContain("Finished.");
     const terminalFrames:DurablePublicFrame[]=[];
-    for await(const chunk of attachDurableChat(agentRunStore.get(started.run.id)!,1)){
+    for await(const chunk of attachDurableChat(agentRunStore.get(started.run.id)!,1,true)){
       for(const line of String(chunk).split("\n"))if(line.startsWith("data: {")){
         const packet=JSON.parse(line.slice(6));if(packet.type==="data-durable-public")terminalFrames.push(parseDurablePublicFrame(packet.data)!);
       }
@@ -1697,3 +1704,30 @@ test.each([true,false])("joint native Main/Child compaction policy enabled=%s",a
     expect(Object.values(r.usage.models).reduce((n,m)=>n+m.totalTokens,0)).toBe(summed);
   }finally{await f.handle.close();finishAgentRunControl(f.owner.id,f.lease.leaseId);}
 },30000);
+
+test("resume checks admitted skill bytes even when browser tools are offline", async () => {
+  process.env.MIRA_SKILLS_ROOT = path.resolve(import.meta.dirname, "../../skills");
+  process.env.MIRA_USER_SKILLS_ROOT = path.join(root, "user-skills");
+  const live = ["read", "edit"];
+  const admitted = [...live, "chujie_look", "chujie_act"];
+  const view = exposure(live, live, admitted);
+  const query = "Edit note";
+  expect((await discoverNativeSkills(query, admitted)).hash).not.toBe((await discoverNativeSkills(query, live)).hash);
+  const f = await fixture(view, [turn(call("main-edit", "edit", editArgs)), fauxAssistantMessage("Edited.")], [], "start", query);
+  let handle = f.handle;
+  try {
+    const pending = await pendingChild(handle);
+    const submission = handle.submissionId;
+    await handle.close();
+    view.eligibleTools = live;
+    handle = await f.open("resume");
+    expect(handle.submissionId).toBe(submission);
+    expect(await handle.pending()).toEqual([pending]);
+    expect(f.modelCalls()).toBe(1);
+    expect(await handle.decide(1, pending.identity, true)).toBe("delivered");
+    expect((await handle.wait()).status).toBe("answered");
+  } finally {
+    await handle.close();
+    finishAgentRunControl(f.owner.id, f.lease.leaseId);
+  }
+}, 20000);

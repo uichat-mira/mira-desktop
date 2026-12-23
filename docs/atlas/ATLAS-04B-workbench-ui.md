@@ -1,4 +1,20 @@
+---
+status: historical
+owner: Atlas
+last_verified: 2026-12-17
+layer: raw-source
+module: Atlas
+feature: AtlasWorkbenchUI
+doc_type: implementation-report
+canonical: false
+related:
+  - ../ATLAS_CURRENT_TRUTH.md
+  - README.md
+---
+
 # ATLAS-04B.2 — 知屿工作台 UI
+
+> 历史实现与验证记录（交付时状态）；文中测试数字与“现有入口”均指该交付基线。当前产品事实见 [[ATLAS_CURRENT_TRUTH]]。
 
 Owning work item: #598. This report records the renderer delivery for the
 approved ATLAS-04A design. Baseline `95bba284218f9d4464f4d8fde94792c41a769fb2`
@@ -10,8 +26,7 @@ on `feat/598-atlas-workbench-ui`.
   `AppPageLayout`/`PageHeader` and the shared page gutter. Tabs: 资料 / 检索 /
   设置, with arrow/Home/End keyboard switching and a header index summary.
 - Connector “内部” catalog now includes 知屿 → `/atlas` as a navigation entry.
-  It is not marked as a connected MCP server. The existing Knowledge Base entry,
-  routes, hooks and consumers are untouched.
+  It is not marked as a connected MCP server. 本报告交付时旧 Knowledge Base 入口仍存在；后续产品决定已将其退役，当前入口以 [[ATLAS_CURRENT_TRUTH]] 为准。
 - 资料: all/uncategorized/flat collection navigation; system collection
   protection; collection create/edit/enable/disable/delete with real API
   confirmation and CONFLICT surfacing; lightweight cursor-paginated

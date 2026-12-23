@@ -1,3 +1,7 @@
+import { availableTargets, channelTool } from "@/integrations/pi-channel/delivery";
+import { eligibleBuiltins } from "@/mcp/builtin";
+import { officePrefix } from "@/integrations/wecom-office/operations";
+import { isSharedAudience } from "@/integrations/pi-channel/bindings";
 import { allowsImages } from "@/tools/native/generate-image.tool";
 import { WORKSPACE_PRESENTATION } from "@ui-chat-mira/core";
 import { section } from "@earendil-works/pi-durable";
@@ -54,16 +58,22 @@ export function projectDurableExposure(eligibleIds: readonly string[], initially
 /** The native admission path uses the same Harness exposure policy as the
  * legacy resolver, without asking that resolver to rank or promote schemas. */
 export async function prepareDurableContext(state: DurableHostContext): Promise<Partial<DurableHostContext>> {
+  const sharedWorkspace = isSharedAudience(state.channelAccess);
+  const external = sharedWorkspace
+    ? eligibleBuiltins(state).filter(d=>d.id.startsWith(officePrefix))
+    : resolveAgentEligibleExternalMcpCapabilities(state.userId,state);
   const exposure = resolveHarnessToolExposure({
+    sharedWorkspace,
     source: "agent_intent",
     nativeAgent: true,
-    allowExternal: true,
-    allowedExternalToolIds: resolveAgentEligibleExternalMcpCapabilities().map(d => d.id),
+    allowExternal: external.length > 0,
+    allowedExternalToolIds: external.map(d=>d.id),
     editFacade: resolveWorkspaceEditFacadeForModel(state.mainModelHint),
   });
+  const messaging = availableTargets(state.userId, state.channelAccess).length > 0;
   // Admission has already checked readiness and the selected edit facade.
   return { toolExposure: projectAdmittedDefinitions(exposure.exposedDefinitions.filter(
-    d => d.id !== "generate_image" || allowsImages(state.threadId, state.userId)
+    d => channelTool(d.id) ? messaging : d.id !== "generate_image" || allowsImages(state.threadId, state.userId)
   ), listToolDefinitions()) };
 }
 
@@ -85,6 +95,11 @@ export function createDurableCapabilitySections(
   const profiles = resolveHarnessCapabilityProfiles(definitions);
   const requested = resolveRequestedToolGroupHints(definitions, state.requestedToolGroupIds);
   const budget = directoryBudget(options.contextWindow);
+  const routes = state.toolExposure?.eligibleTools?.includes("channel_send")
+    ? availableTargets(state.userId, state.channelAccess) : [];
+  const platform = (channel: "wecom" | "weixin") => channel === "wecom" ? "企业微信 (WeCom)" : "微信 (WeChat)";
+  const platforms = [...new Set(routes.map(b => platform(b.channel)))].join(", ");
+  const source = routes.find(b => b.id === state.channelAccess?.id);
   return [
     section("directory", ({agent}) => {
       const scope = new Set([...agent.tools, ...agent.deferred].map(tool => canonicalId(tool.name)));
@@ -97,8 +112,10 @@ export function createDurableCapabilitySections(
     section("environment", () => {
       return [
         `Platform: ${process.platform}`,
-        `Host shell: ${shell.shellFamily} (${shell.shell})`,
-        state.workspaceRoot ? `Workspace root: ${state.workspaceRoot}` : "No workspace root assigned.",
+        ...(isSharedAudience(state.channelAccess)
+          ? ["Workspace root: /workspace. Only this conversation's files and shared capabilities are available. Explain unavailable private resources to the user."]
+          : [`Host shell: ${shell.shellFamily} (${shell.shell})`,
+            state.workspaceRoot ? `Workspace root: ${state.workspaceRoot}` : "No workspace root assigned."]),
         ...(state.workspaceRoot ? ["Workspace directory arguments use paths relative to the workspace root (\".\" for the root), not the absolute host path. Follow each tool schema."] : []),
         "Use tools within the current governed scope; operations may require user approval.",
       ].join("\n");
@@ -116,10 +133,14 @@ export function createDurableCapabilitySections(
         if (!members.length) continue;
         if (profile.source === "external") continue;
         if (profile.fallback) {
-          ungrouped.push(...members.map(d => d.title));
+          ungrouped.push(...members.filter(d => !channelTool(d.id)).map(d => d.title));
         } else {
           entries.push(`- ${profile.title}: ${members.length === profile.supportingToolIds.length ? profile.description : members.map(d => d.title).join(", ")}`);
         }
+      }
+      if (available.has("channel_send") && platforms) {
+        const origin = source ? ` This turn came from a ${platform(source.channel)} ${source.kind} chat. Replies return automatically.` : "";
+        entries.push(`- IM delivery via ${platforms}.${origin} Use tool_search for channel_targets and channel_send on explicit delivery requests. A workspace link alone does not authorize sending. Messaging grants no office access.`);
       }
       if (ungrouped.length) entries.push(`- Other native tools: ${ungrouped.join(", ")}`);
       const preferences = requested.filter(group => group.toolIds.some(id => available.has(id))).map(group => group.groupLabel);

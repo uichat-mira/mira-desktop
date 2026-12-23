@@ -154,8 +154,8 @@ export async function smokeDurableFixture({electronApp,page,backendOrigin,worksp
     if(strengthMode)assert.deepEqual((await api("/agent-execution-settings")).effort.levels,["low","medium","high"]);
     const workspace=await api("/chat-workspaces","POST",{name:"Durable workspace "+suffix,rootPath:workspaceRoot});
     const title="D-"+suffix.slice(0,5),otherTitle="O-"+suffix.slice(0,5);
-    const thread=await api("/threads","POST",{title,agentEnabled:true,workspaceId:workspace.id});
-    const other=await api("/threads","POST",{title:otherTitle,agentEnabled:true});
+    const thread=await api("/threads","POST",{title,workspaceId:workspace.id});
+    const other=await api("/threads","POST",{title:otherTitle});
     let posts=0,subscriptions=0,recoveries=0;
     page.on("request",request=>{
       if(request.method()==="POST"&&request.url().endsWith("/proxy/chat/default"))posts++;
@@ -178,8 +178,8 @@ export async function smokeDurableFixture({electronApp,page,backendOrigin,worksp
     };
     if(titleMode){
       const reports=[];
-      for(const [label,agentEnabled,late] of [["A",false,false],["B",true,false],["C",true,true]]){
-        const owner=await api("/threads","POST",{title:"新对话",agentEnabled});
+      for(const [label,late] of [["A",false],["B",false],["C",true]]){
+        const owner=await api("/threads","POST",{title:"新对话"});
         await page.reload();
         const unnamed=page.getByRole("button",{name:"新对话",exact:true}).and(page.locator("[data-run-status]"));
         await unnamed.waitFor({timeout:30000});await unnamed.click();
@@ -190,7 +190,7 @@ export async function smokeDurableFixture({electronApp,page,backendOrigin,worksp
         const first=await persisted();
         assert.equal(first.messages.filter(m=>m.role==="user").length,1);
         assert.equal(first.title,"新对话");
-        assert.equal(mainRequests.get(label).tools>0,agentEnabled);
+        assert.equal(mainRequests.get(label).tools>0,true);
         const named=page.getByRole("button",{name:"标题"+label,exact:true}).and(page.locator("[data-run-status]"));
         if(late){
           mainRequests.get(label).finish();
@@ -210,7 +210,7 @@ export async function smokeDurableFixture({electronApp,page,backendOrigin,worksp
           await wait(async()=>await named.getAttribute("data-run-status")==="idle",30000);
           await page.getByText("Final-"+label+".",{exact:false}).first().waitFor({timeout:20000});
         }
-        reports.push({label,agentEnabled,titleBeforeMain:!late,title:(await persisted()).title,posts});
+        reports.push({label,titleBeforeMain:!late,title:(await persisted()).title,posts});
         console.log(JSON.stringify({phase:"thread-title-verified",...reports.at(-1)}));
       }
       assert.equal(titleRequests.size,3);assert.equal(mainRequests.size,3);assert.equal(posts,3);
@@ -239,7 +239,7 @@ export async function smokeDurableFixture({electronApp,page,backendOrigin,worksp
       await page.reload();
       for(const observed of process.argv.includes("--trajectory-scale-open-first")?[true,false]:[false,true]){
         const name=(observed?"V-":"H-")+suffix.slice(0,5);
-        const owner=await api("/threads","POST",{title:name,agentEnabled:true,workspaceId:workspace.id});
+        const owner=await api("/threads","POST",{title:name,workspaceId:workspace.id});
         await page.reload();await select(name);
         const details=()=>api("/threads/"+owner.id);
         const tail=async()=>(await details()).messages.filter(m=>m.role==="assistant").at(-1);
@@ -376,7 +376,7 @@ export async function smokeDurableFixture({electronApp,page,backendOrigin,worksp
     }
     if(concurrencyMode){
       const titles={A:title,B:otherTitle,C:"C-"+suffix.slice(0,5)};
-      const third=await api("/threads","POST",{title:titles.C,agentEnabled:false});
+      const third=await api("/threads","POST",{title:titles.C});
       const rows={A:thread,B:other,C:third};
       const details=label=>api("/threads/"+rows[label].id);
       const tail=async label=>(await details(label)).messages.filter(m=>m.role==="assistant").at(-1);
@@ -396,7 +396,7 @@ export async function smokeDurableFixture({electronApp,page,backendOrigin,worksp
       assert.ok([...concurrentResponses.values()].every(x=>!x.closed),"Model streams did not actually overlap");
       assert.equal(posts,3);
       assert.ok(concurrentResponses.get("A").tools>0&&concurrentResponses.get("B").tools>0);
-      assert.equal(concurrentResponses.get("C").tools,0);
+      assert.ok(concurrentResponses.get("C").tools>0);
       console.log(JSON.stringify({phase:"three-overlapping-model-streams",posts,modelRequests:[...concurrentResponses].map(([label,e])=>({label,startedAt:e.startedAt,tools:e.tools}))}));
       const screenshot=path.join(artifactRoot,"dsk040-three-active-"+suffix+".png");
       await page.screenshot({path:screenshot});

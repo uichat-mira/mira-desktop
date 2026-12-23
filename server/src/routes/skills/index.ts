@@ -1,3 +1,4 @@
+import { requireAuth } from "@/db/auth.db.js";
 import path from "node:path";
 import { exportPackage } from "@/skills/skill-package.js";
 import { publish, readUpload } from "./packages.js";
@@ -44,6 +45,7 @@ const invalidateSkillDiscovery = () => {
 };
 
 const skillsRoutes: FastifyPluginAsync = async (app) => {
+  app.addHook("preHandler", requireAuth);
   const migration = await migrateLegacyUserSkillPackages();
   if (migration.migrated.length > 0) invalidateSkillDiscovery();
 

@@ -240,7 +240,7 @@ build({
     "wenshu-mcp": path.join(wenshu, "src/bin.js"),
     "atlas-index": path.join(__dirname, "src/atlas/index-worker.ts"),
   },
-  define: { __ATLAS_BUNDLED__: "true", __WENSHU_BUNDLED__: "true" },
+  define: { __ATLAS_BUNDLED__: "true", __WENSHU_BUNDLED__: "true", __WECOM_OFFICE_BUNDLED__: "true" },
   bundle: true,
   platform: "node",
   format: "cjs",

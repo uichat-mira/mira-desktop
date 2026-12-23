@@ -24,8 +24,8 @@ export async function smokeDurableReal({page,backendOrigin,workspaceRoot,artifac
   const provider=await api("/language-models/providers","POST",{name:"094 authorized model",endpoint:baseUrl,protocol:"openai-completions",apiKey,models:[{id:model,name:model}]});
   for(const role of ["main","utility"])await api("/language-models/bindings/"+role,"PUT",{binding:{providerId:provider.id,modelId:model}});
   const ws=await api("/chat-workspaces","POST",{name:"094 synthetic "+suffix,rootPath:workspaceRoot});
-  const thread=await api("/threads","POST",{title:"A-"+suffix,agentEnabled:true,workspaceId:ws.id});
-  const direct=await api("/threads","POST",{title:"Q-"+suffix,agentEnabled:false});
+  const thread=await api("/threads","POST",{title:"A-"+suffix,workspaceId:ws.id});
+  const direct=await api("/threads","POST",{title:"Q-"+suffix});
   let posts=0,subscriptions=0;
   page.on("request",request=>{
     if(request.method()==="POST"&&request.url().endsWith("/proxy/chat/default"))posts++;
@@ -54,7 +54,7 @@ export async function smokeDurableReal({page,backendOrigin,workspaceRoot,artifac
   await send("Reply with exactly "+directMarker+". No tools.");
   const answer=await wait(async()=>{const m=await latest(direct.id);return m?.content?.includes(directMarker)?m:null;},60000);
   await page.getByText(directMarker,{exact:false}).first().waitFor({timeout:20000});
-  assert.notEqual(answer.metadata?.agent?.runtime,"durable");
+  assert.equal(answer.metadata?.agent?.runtime,"durable");
   console.log(JSON.stringify({phase:"ordinary",model,elapsedMs:Math.round(performance.now()-start),posts,agentRuntime:answer.metadata?.agent?.runtime??null}));
   await select(thread.title);
   start=performance.now();

@@ -178,8 +178,6 @@ const migrateWecomCapabilitiesFromLegacySettings = () => {
         name: "Default Smart Robot",
         enabled: true,
         isDefault: !hasDefault,
-        knowledgeBaseId:
-          decryptSecret(legacy.smartRobotKnowledgeBaseIdEncrypted ?? null) || null,
         configJsonEncrypted: encryptSecret(
           JSON.stringify({
             botId:

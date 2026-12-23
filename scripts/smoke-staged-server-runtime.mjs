@@ -219,6 +219,18 @@ try {
     assert.ok(!fs.existsSync(path.join(serverRoot, name)), "Obsolete document resources: " + name);
   }
   for (const [method, route] of [
+    ["GET", "/integrations/micro-apps"],
+    ["PATCH", "/integrations/micro-apps/stale"],
+    ["GET", "/integrations/capabilities/legacy/micro-app-binding"],
+    ["PUT", "/integrations/capabilities/legacy/micro-app-binding"],
+    ["GET", "/microapps/notion"],
+    ["GET", "/microapps/github"],
+    ["PUT", "/microapps/github"],
+    ["GET", "/microapps/github/repositories"],
+    ["POST", "/microapps/github/device-flow"],
+    ["POST", "/microapps/github/device-flow/stale/poll"],
+    ["POST", "/microapps/github/validate"],
+    ["POST", "/microapps/github/disconnect"],
     ["GET", "/microapps/office-suite/skills/catalog"],
     ["POST", "/microapps/office-suite/create"],
     ["POST", "/microapps/office-suite/inspect"],

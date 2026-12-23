@@ -243,6 +243,7 @@ export type McpWebSearchConfig = {
 };
 
 export type ExternalMcpServerRecord = {
+  oauth?: "required" | "authorized";
   id: string;
   source: "registry" | "manual";
   registryUrl?: string;
@@ -330,12 +331,24 @@ export type ManualMcpServer = {
   name: string;
   config:
     | { command: string; args?: string[]; env?: Record<string, string> }
-    | { url: string; headers?: Record<string, string> };
+    | { url: string; headers?: Record<string, string>; auth?: "oauth"; oauth?: import("@ui-chat-mira/core").ConnectorOAuth };
 };
 
 export function importExternalMcpServers(servers: ManualMcpServer[], disclaimerAccepted: boolean) {
   return post<string[]>("/mcp/external/servers/import", { servers, disclaimerAccepted }, {
     timeout: MCP_REQUEST_TIMEOUT_MS,
+  });
+}
+
+export function startMcpOAuth(id: string) {
+  return post<{ ticket: string; authorizationUrl: string; userCode?: string; expiresIn?: number }>(`/mcp/external/servers/${id}/oauth/start`, {}, {
+    timeout: MCP_REQUEST_TIMEOUT_MS,
+  });
+}
+
+export function updateMcpOAuth(id: string, action: "finish" | "cancel" | "revoke", ticket?: string, expiresIn?: number) {
+  return post<boolean>(`/mcp/external/servers/${id}/oauth/${action}`, { ticket }, {
+    timeout: expiresIn ? (expiresIn + 10) * 1000 : MCP_REQUEST_TIMEOUT_MS,
   });
 }
 

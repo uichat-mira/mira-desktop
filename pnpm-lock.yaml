@@ -86,6 +86,12 @@ importers:
       '@ui-chat-mira/core':
         specifier: workspace:^
         version: link:../packages/core
+      '@xterm/addon-fit':
+        specifier: 0.11.0
+        version: 0.11.0
+      '@xterm/xterm':
+        specifier: 6.0.0
+        version: 6.0.0
       axios:
         specifier: ^1.17.0
         version: 1.17.0
@@ -282,6 +288,12 @@ importers:
         specifier: ^5.6.3
         version: 5.9.3
 
+  packages/pi-channel:
+    devDependencies:
+      typescript:
+        specifier: ^5.6.3
+        version: 5.9.3
+
   packages/wenshu:
     dependencies:
       '@modelcontextprotocol/sdk':
@@ -344,6 +356,9 @@ importers:
       '@ui-chat-mira/core':
         specifier: workspace:^
         version: link:../packages/core
+      '@ui-chat-mira/pi-channel':
+        specifier: workspace:^
+        version: link:../packages/pi-channel
       '@ui-chat-mira/wenshu':
         specifier: workspace:^
         version: link:../packages/wenshu
@@ -3326,6 +3341,12 @@ packages:
     resolution: {integrity: sha512-A9gOqLdi6cV4ibazAjcQufGj0B1y/vDqYrcuP6d/6x8P27gRS8643Dj9o1dEKtB6O7fwxb2FgBmJS2mX7gpvdw==}
     engines: {node: '>=14.6'}
     deprecated: this version has critical issues, please update to the latest version
+
+  '@xterm/addon-fit@0.11.0':
+    resolution: {integrity: sha512-jYcgT6xtVYhnhgxh3QgYDnnNMYTcf8ElbxxFzX0IZo+vabQqSPAjC3c1wJrKB5E19VwQei89QCiZZP86DCPF7g==}
+
+  '@xterm/xterm@6.0.0':
+    resolution: {integrity: sha512-TQwDdQGtwwDt+2cgKDLn0IRaSxYu1tSUjgKarSDkUM0ZNiSRXFpjxEsvc/Zgc5kq5omJ+V0a8/kIM2WD3sMOYg==}
 
   abstract-logging@2.0.1:
     resolution: {integrity: sha512-2BjRTZxTPvheOvGbBslFSYOUkr+SjPtOnrLP33f+VIWLzezQpZcqVg7ja3L4dBXmzzgwT+a029jRx5PCi3JuiA==}
@@ -10737,6 +10758,10 @@ snapshots:
   '@xmldom/xmldom@0.8.15': {}
 
   '@xmldom/xmldom@0.9.10': {}
+
+  '@xterm/addon-fit@0.11.0': {}
+
+  '@xterm/xterm@6.0.0': {}
 
   abstract-logging@2.0.1: {}
 

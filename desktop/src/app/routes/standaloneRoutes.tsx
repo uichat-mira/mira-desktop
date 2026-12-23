@@ -1,3 +1,5 @@
+import AtlasPage from "@/features/Extensions/Connectors/components/AtlasPage";
+import WenshuPage from "@/features/Extensions/Connectors/components/wenshu/WenshuPage";
 import { Navigate } from "react-router-dom";
 import About from "@/features/Help/About/index";
 import DevelopmentSettings from "@/features/Help/Development/index";
@@ -48,6 +50,8 @@ export const standaloneRoutes = [
       { index: true, element: <Navigate to="capabilities" replace /> },
       { path: "capabilities", element: <CapabilitiesPage /> },
       { path: "connectors", element: <ConnectorsPage /> },
+      { path: "connectors/atlas", element: <AtlasPage /> },
+      { path: "connectors/wenshu/:format?", element: <WenshuPage /> },
       { path: "mcp", element: <Navigate to="/extensions/connectors" replace /> },
       { path: "skills", element: <SkillsPage /> },
       { path: "tools", element: <Navigate to="/extensions/capabilities" replace /> },

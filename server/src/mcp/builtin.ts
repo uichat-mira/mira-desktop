@@ -20,19 +20,46 @@ type Connector = {
   deliver?(context: ToolInvocationContext, reply: McpReply): void;
   requestTimeoutMs?: number;
 };
-type Entry = { sources?: Connector["sources"]; implementation: ToolImplementation; binding(): string | undefined };
+export type BuiltinScope = {
+  userId:number;
+  threadId:string;
+  channelAccess?:{ id:string; audience:string };
+};
+type Entry = {
+  sources?: Connector["sources"];
+  implementation: ToolImplementation;
+  binding(): string | undefined;
+  visible?(scope: BuiltinScope): boolean;
+};
 const entries = new Map<string, Entry>();
 export const builtinSources = (id: string, text: string) => entries.get(id)?.sources?.(text);
 export const builtinBinding = (id: string) => entries.get(id)?.binding();
-export const eligibleBuiltins = () => Array.from(entries.values())
-  .filter(entry => entry.binding()).map(entry => entry.implementation.definition);
+export const eligibleBuiltins = (scope?: BuiltinScope) => Array.from(entries.values())
+  .filter(entry => (!entry.visible || (scope && entry.visible(scope))) && entry.binding())
+  .map(entry => entry.implementation.definition);
+
+// In-process connectors and MCP clients share the registry and the same
+// revocable binding. A local CLI needs no background transport or listener.
+export function registerBuiltinTool(entry: Entry) {
+  const { implementation } = entry;
+  const { id } = implementation.definition;
+  if (!id.startsWith("mcp:builtin~") || entries.has(id) || getToolImplementation(id))
+    throw Error("Invalid or conflicting builtin tool");
+  entries.set(id,entry);
+  registerTool(implementation);
+  return () => {
+    if (entries.get(id) !== entry) return;
+    entries.delete(id);
+    if (getToolImplementation(id) === implementation) unregisterTool(id);
+  };
+}
 
 export class BuiltinMcp {
   private state = "stopped";
   get status() { return this.state; }
   private live?: { client: McpClient; abort: AbortController };
   private owner?: string;
-  private readonly registrations = new Set<string>();
+  private readonly registrations = new Set<() => void>();
   constructor(private readonly spec: Connector, private readonly timeoutMs = 5000) {}
 
   view(profile: string) {
@@ -48,10 +75,7 @@ export class BuiltinMcp {
     this.state = state;
     const old = this.live;
     this.live = undefined;
-    for (const id of this.registrations) {
-      if (getToolImplementation(id) === entries.get(id)?.implementation) unregisterTool(id);
-      entries.delete(id);
-    }
+    for (const remove of this.registrations) remove();
     this.registrations.clear();
     old?.abort.abort();
     return old?.client.close().catch(() => undefined);
@@ -124,9 +148,9 @@ export class BuiltinMcp {
             return toolResult(this.spec.id, tool.name, reply);
           },
         };
-        entries.set(id, { sources: this.spec.sources, implementation, binding: () => authorized() ? binding : undefined });
-        this.registrations.add(id);
-        registerTool(implementation);
+        this.registrations.add(registerBuiltinTool({
+          sources: this.spec.sources, implementation, binding: () => authorized() ? binding : undefined,
+        }));
       }
     };
     try {

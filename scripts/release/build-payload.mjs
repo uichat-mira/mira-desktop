@@ -165,8 +165,8 @@ copyRequired(
   "Terminal runtime",
 );
 copyRequired(
-  path.join(artifactsRoot, "micro-apps", "tts", "piper"),
-  path.join(payloadRoot, "micro-apps", "tts", "piper"),
+  path.join(artifactsRoot, "speech", "piper"),
+  path.join(payloadRoot, "speech", "piper"),
   "Piper runtime",
 );
 copyRequired(

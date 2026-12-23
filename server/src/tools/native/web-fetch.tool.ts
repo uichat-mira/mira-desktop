@@ -67,6 +67,7 @@ export const webFetchTool: ToolImplementation = {
       sideEffect: "network",
       requiresApproval: false,
       networkAccess: true,
+      publicDataOnly: true,
     },
   },
   execute: async (context) => {

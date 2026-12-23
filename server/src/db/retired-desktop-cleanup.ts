@@ -5,6 +5,9 @@ import type Database from "better-sqlite3";
 // once pre-retirement databases are no longer supported for direct upgrades.
 // Children precede parents. All table names are an exact retired-domain allowlist.
 const retiredTables = [
+  "notion_activities",
+  "notion_access_points",
+  "notion_connections",
   // CJ-02. Attachment paths can point to shared files. Only retire the database records.
   "knowledge_viewpoint_evidence",
   "knowledge_viewpoint_versions",

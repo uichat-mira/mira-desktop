@@ -21,7 +21,7 @@ export async function smokePluginAuthor({ page, electronApp, backendOrigin }) {
   for (const role of ["main","utility"]) {
     await api("/language-models/bindings/" + role, { binding: { providerId: provider.id, modelId: model } }, "PUT");
   }
-  const thread = await api("/threads", { title: "CJ05", agentEnabled: true });
+  const thread = await api("/threads", { title: "CJ05" });
   const button = name => page.getByRole("button", { name, exact: true }).first();
   const click = name => button(name).click({ timeout: 18000 });
   const toolbar = /^(触界插件|Reach plugins)$/;

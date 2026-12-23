@@ -9,6 +9,8 @@ export interface HarnessExposurePolicyInput {
   query?: string;
   /** Server-owned native Agent admission; never a client request option. */
   nativeAgent?: boolean;
+  /** A dedicated conversation workspace, without the account owner's authority. */
+  sharedWorkspace?: boolean;
   allowExternal?: boolean;
   allowedExternalToolIds?: string[];
   sandboxProfiles?: Partial<Record<SandboxProfile, boolean>>;

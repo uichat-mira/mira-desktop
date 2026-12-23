@@ -11,8 +11,7 @@ related:
   - ../CHAT_CURRENT_TRUTH.md
   - README.md
   - ../uchat.md
-  - ../KNOWLEDGE_BASE_CURRENT_TRUTH.md
-  - ../MICROAPP_CURRENT_TRUTH.md
+  - ../ATLAS_CURRENT_TRUTH.md
 ---
 
 # Chat 持久化、附件与媒体
@@ -79,71 +78,17 @@ Message 没有：
 
 ## 2. User Message 落库
 
-Backend 在三条 Chat 路径开始执行前都会调用 `persistVisibleUserMessage`。
-
-它会：
-
-1. 找到请求中最新 User Message；
-2. 使用 message.id、request messageId 或新 UUID；
-3. 计算前一条可见 Message id；
-4. 保存 content、parts 和 lineage metadata；
-5. 必要时裁掉旧 tail。
-
-因此模型、RAG 或 Agent 后续失败时，User Message 通常已经存在。
+桌面端提交当前分支的可见历史与最后一条用户消息。Host 在预检成功后将该消息的正文、parts 和父消息 ID 写入 Thread，并在同一事务中绑定 AgentRun。编辑和重新生成按父消息裁剪旧尾部。远端追加通过 `appendAtTail` 校验 Host 历史末条 ID。
 
 ## 3. Assistant Message 落库
 
-### Normal / Agent persisted stream
-
-只有：
-
-```text
-finishReason = stop
-+ answer is non-empty
-```
-
-才写 Assistant Message。
-
-Assistant id 在请求开始前生成，并与 AgentRun 可共享，用于把最终 Agent delivery 绑定到同一消息身份。
-
-### RAG
-
-RAG Assistant 成功后额外写 metadata：
-
-```text
-rag.enabled
-rag.question
-rag.topK
-rag.topN
-rag.sources[]
-rag.routeReason?
-```
-
-Knowledge Base 为空时固定拒答也会被持久化，并标记 `knowledge-base-empty`。
+Durable 使用绑定的 Assistant ID 持续更新消息投影。历史 RAG 来源仍可读取，已无独立 RAG 回答写入路径。
 
 ### Title
 
-首轮成功回答后，若 Thread title 为空或“新对话”：
-
-1. 使用 Task model 根据 question + answer 生成标题；
-2. 最长 50 字符；
-3. 失败则从 User 内容生成本地 fallback；
-4. 标题生成在 Assistant 持久化之后异步执行。
+首轮绑定成功后，未命名线程异步使用首条用户消息和辅助模型生成标题。标题写回前检查归属与当前标题，失败时使用用户首句。
 
 ## 4. 错误
-
-### SSE error
-
-Backend 可能发送：
-
-```text
-error
-finishReason = error
-```
-
-此时 Assistant 不满足持久化条件。
-
-Desktop UChat 会显示当前 error Message，但 reconcile 或应用刷新后，backend Thread 里可能没有这条 Assistant，只剩 User Message。
 
 ### Route / transport error
 
@@ -410,7 +355,6 @@ knowledge_bases delete
 ### Product decision
 
 - 是否恢复真正 branch / message version；
-- 是否启用 Normal Chat Tool Loop；
 - 是否实现 per-thread model binding；
 - Summary 是否自动滚动；
 - Memory slot 接入何种长期记忆来源。

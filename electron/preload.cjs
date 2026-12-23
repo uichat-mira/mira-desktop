@@ -55,6 +55,11 @@ contextBridge.exposeInMainWorld("desktopShell", {
   openExternal: (url) => ipcRenderer.invoke("desktop:open-external", url),
 });
 
+contextBridge.exposeInMainWorld("desktopUserTerminal", {
+  mount: (id,threadId,token,exitLabel) => require("./user-terminal-view.cjs").mount(id,threadId,token,exitLabel),
+  close: id => require("./user-terminal-view.cjs").close(id),
+});
+
 contextBridge.exposeInMainWorld("desktopWorkspaceFiles", {
   perform: (target, action, localAccessToken) =>
     ipcRenderer.invoke("desktop-workspace-files:action", target, action, localAccessToken),

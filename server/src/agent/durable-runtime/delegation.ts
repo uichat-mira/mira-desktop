@@ -53,6 +53,7 @@ export function createDurableDelegation(input: {
     return withAuthority(()=>{
     const goal={...createAgentGoal(task.goal),successCriteria:task.acceptanceCriteria};
     const state:DurableHostContext=createDurableHostContext({
+      channelAccess:parent.channelAccess,
       runId:parent.runId,runControlLeaseId:parent.runControlLeaseId,userId:parent.userId,threadId:parent.threadId,
       goal,messages:[{role:"user",content:JSON.stringify(task)}],workspaceRoot:parent.workspaceRoot,
     });

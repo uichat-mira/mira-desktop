@@ -15,6 +15,16 @@ const atlas = {
       backToConnectors: "返回内部连接器",
       title: "知屿",
     },
+    intro: {
+      back: "返回知屿首页",
+      headline: "让每个答案，都有出处。",
+      list: "浏览集合",
+      listDescription: "查看可用集合、标签和资料数量，选定查找范围。",
+      search: "检索资料",
+      searchDescription: "用关键词或一句话提问，在一个或多个集合中查找相关段落。",
+      read: "回到原文",
+      readDescription: "从检索结果定位原文，阅读上下文，核对引用和版本。",
+    },
     overview: {
       loadFailed: "无法读取知屿状态",
       loading: "正在读取状态",

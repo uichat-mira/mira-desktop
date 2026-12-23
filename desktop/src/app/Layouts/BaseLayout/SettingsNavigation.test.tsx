@@ -22,7 +22,7 @@ vi.mock("@/app/routes/settingsRoutes", () => ({
     { label: "settings.navigation.providers", icon: () => null, to: "/settings/providers", group: "basic", order: 35, match: "exact", preserveSearch: false },
     { label: "settings.navigation.agent", icon: () => null, to: "/settings/agent", group: "basic", order: 40, match: "exact", preserveSearch: false },
     { label: "settings.navigation.browser", icon: () => null, to: "/settings/browser", group: "integration", order: 10, match: "exact", preserveSearch: false },
-    { label: "settings.navigation.enterpriseIntegrations", icon: () => null, to: "/settings/integrations", group: "integration", order: 20, match: "exact", preserveSearch: false },
+    { label: "settings.navigation.channels", icon: () => null, to: "/settings/channels", group: "integration", order: 15, match: "exact", preserveSearch: false },
     { label: "settings.navigation.knowledgeBase", icon: () => null, to: "/settings/knowledge-base", group: "knowledge", order: 10, match: "prefix", preserveSearch: true },
     { label: "settings.navigation.evaluationCenter", icon: () => null, to: "/settings/evaluation/center", group: "knowledge", order: 20, match: "prefix", preserveSearch: false },
     { label: "settings.navigation.roles", icon: () => null, to: "/settings/roles", group: "app", order: 10, match: "exact", preserveSearch: false },
@@ -51,7 +51,7 @@ describe("SettingsNavigation", () => {
     expect(screen.getByText("settings.navigation.appGroup")).toBeInTheDocument();
     const integrations = screen.getByText("settings.navigation.integrationGroup").parentElement!;
     expect(integrations).toContainElement(screen.getByRole("link", { name: "settings.navigation.browser" }));
-    expect(integrations).toContainElement(screen.getByRole("link", { name: "settings.navigation.enterpriseIntegrations" }));
+    expect(integrations).toContainElement(screen.getByRole("link", { name: "settings.navigation.channels" }));
     expect(screen.getByText("settings.navigation.otherGroup")).toBeInTheDocument();
     expect(
       screen.queryByText("settings.navigation.developmentLogs"),

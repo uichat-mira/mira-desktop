@@ -517,3 +517,27 @@ test("G09-D upgrades an existing thread table and retains unrelated data",async(
   assert.equal(threadService.getThreadById(thread.id,user.id)?.toolApprovalThreshold,"medium");
   assert.throws(()=>db.prepare("UPDATE threads SET agent_execution_strength=? WHERE id=?").run("invalid",thread.id),/CHECK/);
 });
+
+test("a retry cannot truncate a running Durable reply before chat admission", async () => {
+  const { agentRunRepository } = await import("@/db/repositories/agent-run.repository");
+  const { createAgentGoal } = await import("@/agent/run-goal");
+  const { DEFAULT_NATIVE_EXECUTION } = await import("@/agent/execution-settings");
+  const app = Fastify();
+  app.setErrorHandler(sendRouteError);
+  await app.register(threadRoute);
+  const user = userRepository.create({username: crypto.randomUUID(), passwordHash: "hash", role: "user", isActive: true});
+  const token = createLocalLoginAccessToken({id: user.id, username: user.username, role: user.role});
+  const thread = threadService.createThread({userId: user.id});
+  const parent = threadService.createMessage(thread.id, user.id, {role:"user",content:"Question",parts:[{type:"text",text:"Question"}]});
+  const assistant = threadService.createMessage(thread.id, user.id, {role:"assistant",parentId:parent.id,content:"Working",parts:[{type:"text",text:"Working"}]});
+  const run = agentRunRepository.create({threadId:thread.id,userId:user.id,goal:createAgentGoal("Question"),
+    assistantMessageId:assistant.id,assistantParentId:parent.id,
+    runtimeInput:{messages:[{role:"user",content:"Question"}],durableCandidate:true,nativeExecution:DEFAULT_NATIVE_EXECUTION}});
+  agentRunRepository.update(run.id,{status:"running"});
+  try {
+    const response = await app.inject({method:"POST",url:"/threads/"+thread.id+"/messages",
+      headers:{authorization:"Bearer "+token},payload:{role:"user",id:parent.id,content:"Question?",parts:[{type:"text",text:"Question?"}],parentId:null}});
+    assert.equal(response.statusCode,409);
+    assert.deepEqual(threadService.getMessages(thread.id,user.id).map(m=>m.content),["Question","Working"]);
+  } finally { await app.close(); }
+});

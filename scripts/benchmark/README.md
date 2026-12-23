@@ -24,8 +24,8 @@ control surface only:
 | --- | --- |
 | environment preflight | `GET /health`, `POST /login` |
 | fixture binding | `POST /chat-workspaces` (`rootPath`) + `POST /threads` (`workspaceId`) |
-| submit a case | `POST /proxy/chat/:provider` (`agentEnabled: true`) — provider is explicit per selected case; no implicit `default` fallback |
-| raw execution events | `data-execution-node` SSE frames + persisted `execution-node` message parts (`GET /threads/:id/messages`) |
+| submit a case | POST /proxy/chat/default with a fresh clientRequestId per turn |
+| raw execution events | data-durable-binding identifies the run. The raw SSE trace retains Durable events. The legacy execution-node export only contains records when present. |
 | terminal-state polling | `GET /agent/runs/:runId` |
 | approval / resume | `run.pendingApproval` + `POST /agent/runs/:runId/approve` |
 | cancel | `POST /agent/runs/:runId/cancel` |

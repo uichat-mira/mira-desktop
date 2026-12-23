@@ -15,7 +15,8 @@ Doc Type: reference
 相关文档：
 
 - [[api-response-spec]]
-- [[provider-api-standards]]
+- [[LANGUAGE_MODELS_CURRENT_TRUTH]]
+- [[architecture/language-model-settings-api]]
 - [[maps/AREA_MAP_RUNTIME]]
 
 ## 基础地址

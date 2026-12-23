@@ -15,14 +15,13 @@ function WorkbenchFixture({ children }: { children: React.ReactNode }) {
   return <WorkbenchApplicationStateProvider sessionKey={1}>{children}</WorkbenchApplicationStateProvider>;
 }
 
-const picker = vi.hoisted(() => ({ configured: true, save: vi.fn() }));
+const picker = vi.hoisted(() => ({ configured: true, vision: false, save: vi.fn() }));
 vi.mock("@/shared/api/languageModels", () => ({ setAgentLanguageModelBinding: picker.save }));
 const sendMock = vi.fn();
 const updateThreadRuntimeMock = vi.fn();
 const refreshThreadMock = vi.fn();
 const setComposerTextMock = vi.fn();
 const setDraftWorkspaceIdMock = vi.fn();
-const setDraftAgentEnabledMock = vi.fn();
 const setDraftStrengthMock = vi.fn();
 const setDraftApprovalMock = vi.fn();
 const strengthSettingsMock=vi.hoisted(()=>vi.fn());
@@ -30,9 +29,6 @@ vi.mock("@/shared/api/agentExecution",async importOriginal=>({...(await importOr
 const messageErrorMock = vi.hoisted(() => vi.fn());
 const draftWorkspaceState = vi.hoisted(() => ({
   value: "workspace-1" as string | null,
-}));
-const draftAgentEnabledState = vi.hoisted(() => ({
-  value: true as boolean,
 }));
 const runtimeSelectorState = vi.hoisted(() => ({
   activeThreadId: null as string | null,
@@ -53,7 +49,7 @@ vi.mock("@/app/providers/ThemeProvider", () => ({
 vi.mock("@/app/providers/RoleModelConfigProvider", () => ({
   useRoleModelConfigs: () => ({
     hasDefaultLlm: picker.configured,
-    languageProviders: [{ id:"fixture", name:"Gateway", resolved:picker.configured ? {} : {"gpt-test":{vision:true,levels:["low","high"]}}, models:[{id:"gpt-test",name:"gpt-test"}] }],
+    languageProviders: [{ id:"fixture", name:"Gateway", resolved:picker.configured ? {"gpt-test":{vision:picker.vision}} : {"gpt-test":{vision:true,levels:["low","high"]}}, models:[{id:"gpt-test",name:"gpt-test"}] }],
     mainModel:picker.configured ? {binding:{providerId:"fixture",modelId:"gpt-test"},name:"gpt-test",key:"fixture"} : null,
   }),
 }));
@@ -84,7 +80,6 @@ vi.mock("@/features/chat/core/runtime", () => ({
   useChatThreadDraftState: () => ({
     draftKnowledgeBaseId: null,
     draftRoleId: null,
-    draftAgentEnabled: draftAgentEnabledState.value,
     draftAgentExecutionStrength: null,
     draftToolApprovalThreshold: null,
     setDraftToolApprovalThreshold: setDraftApprovalMock,
@@ -92,7 +87,6 @@ vi.mock("@/features/chat/core/runtime", () => ({
     draftWorkspaceId: draftWorkspaceState.value,
     setDraftKnowledgeBaseId: vi.fn(),
     setDraftRoleId: vi.fn(),
-    setDraftAgentEnabled: setDraftAgentEnabledMock,
     setDraftWorkspaceId: setDraftWorkspaceIdMock,
   }),
 }));
@@ -181,13 +175,11 @@ describe("UChatThread", () => {
     refreshThreadMock.mockReset();
     setComposerTextMock.mockReset();
     setDraftWorkspaceIdMock.mockReset();
-    setDraftAgentEnabledMock.mockReset();
     setDraftStrengthMock.mockReset();
     setDraftApprovalMock.mockReset();
     strengthSettingsMock.mockReset().mockResolvedValue({strength:"medium",effort:{levels:["low","medium","high"],defaultLevel:"medium"}});
     messageErrorMock.mockReset();
     draftWorkspaceState.value = "workspace-1";
-    draftAgentEnabledState.value = true;
     runtimeSelectorState.activeThreadId = null;
     runtimeSelectorState.threads = [];
     runtimeSelectorState.runStatuses = {};
@@ -206,7 +198,7 @@ describe("UChatThread", () => {
     await waitFor(() => {
       assert.equal(sendMock.mock.calls.length, 1);
     });
-    assert.deepEqual(sendMock.mock.calls[0]?.[0], { agentEnabled: true });
+    assert.equal(sendMock.mock.calls[0]?.[0], undefined);
   });
 
   test("unbound composer lets the user select the default main model", async () => {
@@ -225,6 +217,18 @@ describe("UChatThread", () => {
       assert.deepEqual(picker.save.mock.calls, [["main", {providerId:"fixture",modelId:"gpt-test"}]]);
     } finally {
       picker.configured = true;
+    }
+  });
+
+  test("image input has its own tooltip outside the model name", async () => {
+    picker.vision = true;
+    try {
+      await act(async () => { render(<UChatThread />, { wrapper: WorkbenchFixture }); });
+      const trigger = screen.getByRole("button", { name: "Default main model · gpt-test · Supports image input · Medium" });
+      assert.ok(trigger.querySelector('[title="Supports image input"] svg.lucide-eye'));
+      assert.equal(trigger.textContent, "gpt-testMedium");
+    } finally {
+      picker.vision = false;
     }
   });
 
@@ -300,7 +304,7 @@ describe("UChatThread", () => {
   });
   test("thread approval override writes only the selected thread and gates send during save",async()=>{
     runtimeSelectorState.activeThreadId="approval-thread";
-    runtimeSelectorState.threads=[{id:"approval-thread",title:"Approval",createdAt:"2026-01-01",updatedAt:"2026-01-01",metadata:{agentEnabled:true,agentExecutionStrength:"low",toolApprovalThreshold:"off"},messages:[]}];
+    runtimeSelectorState.threads=[{id:"approval-thread",title:"Approval",createdAt:"2026-01-01",updatedAt:"2026-01-01",metadata:{agentExecutionStrength:"low",toolApprovalThreshold:"off"},messages:[]}];
     let finish!:()=>void;
     updateThreadRuntimeMock.mockImplementation(()=>new Promise<void>(resolve=>{finish=resolve;}));
     const user=userEvent.setup();
@@ -317,7 +321,7 @@ describe("UChatThread", () => {
   });
   test("existing thread saves strength delta and gates send until save settles",async()=>{
     runtimeSelectorState.activeThreadId="strength-thread";
-    runtimeSelectorState.threads=[{id:"strength-thread",title:"Strength",workspaceId:null,createdAt:"2026-01-01",updatedAt:"2026-01-01",metadata:{agentEnabled:true,agentExecutionStrength:"low",roleId:"old-role"},messages:[]}];
+    runtimeSelectorState.threads=[{id:"strength-thread",title:"Strength",workspaceId:null,createdAt:"2026-01-01",updatedAt:"2026-01-01",metadata:{agentExecutionStrength:"low",roleId:"old-role"},messages:[]}];
     let finish!:()=>void;
     updateThreadRuntimeMock.mockImplementation(()=>new Promise<void>(resolve=>{finish=resolve;}));
     const user=userEvent.setup();
@@ -341,7 +345,7 @@ describe("UChatThread", () => {
   });
   test("failed thread strength save reports error, retains the saved value",async()=>{
     runtimeSelectorState.activeThreadId="strength-thread";
-    runtimeSelectorState.threads=[{id:"strength-thread",title:"Strength",workspaceId:null,createdAt:"2026-01-01",updatedAt:"2026-01-01",metadata:{agentEnabled:true,agentExecutionStrength:"low"},messages:[]}];
+    runtimeSelectorState.threads=[{id:"strength-thread",title:"Strength",workspaceId:null,createdAt:"2026-01-01",updatedAt:"2026-01-01",metadata:{agentExecutionStrength:"low"},messages:[]}];
     updateThreadRuntimeMock.mockRejectedValue(Error("Save denied"));
     const user=userEvent.setup();
     await act(async()=>{render(<UChatThread/>,{wrapper:WorkbenchFixture});});
@@ -366,62 +370,10 @@ describe("UChatThread", () => {
 
     await waitFor(() => assert.equal(sendMock.mock.calls.length, 1));
     assert.deepEqual(setComposerTextMock.mock.calls[0], ["请使用 $xlsx 分析"]);
-    assert.deepEqual(sendMock.mock.calls[0]?.[0], { agentEnabled: true });
+    assert.equal(sendMock.mock.calls[0]?.[0], undefined);
   });
 
-  test("agent toggle stays available in welcome state when workspace is missing", async () => {
-    draftWorkspaceState.value = null;
-    draftAgentEnabledState.value = false;
-
-    await act(async () => {
-      render(<UChatThread />, { wrapper: WorkbenchFixture });
-    });
-
-    const button = screen.getByRole("button", { name: "Return to Agent" });
-    assert.equal(button.hasAttribute("disabled"), false);
-
-    fireEvent.click(button);
-    await waitFor(() => {
-      assert.deepEqual(setDraftAgentEnabledMock.mock.calls[0], [true]);
-    });
-    assert.equal(messageErrorMock.mock.calls.length, 0);
-  });
-
-  test("agent toggle stays enabled once workspace is bound even if agent mode is still off", async () => {
-    draftWorkspaceState.value = "workspace-1";
-    draftAgentEnabledState.value = false;
-
-    await act(async () => {
-      render(<UChatThread />, { wrapper: WorkbenchFixture });
-    });
-
-    const button = screen.getByRole("button", { name: "Return to Agent" });
-    assert.equal(button.hasAttribute("disabled"), false);
-    fireEvent.click(button);
-
-    await waitFor(() => {
-      assert.deepEqual(setDraftAgentEnabledMock.mock.calls[0], [true]);
-    });
-  });
-
-  test("welcome state falls back to normal send when agent toggle is off", async () => {
-    draftAgentEnabledState.value = false;
-
-    await act(async () => {
-      render(<UChatThread />, { wrapper: WorkbenchFixture });
-    });
-
-    const button = screen.getByRole("button", { name: i18n.t("chat.thread.actions.send") });
-    assert.equal(button.hasAttribute("disabled"), false);
-    fireEvent.click(button);
-
-    await waitFor(() => {
-      assert.equal(sendMock.mock.calls.length, 1);
-    });
-    assert.equal(sendMock.mock.calls[0]?.length ?? 0, 0);
-  });
-
-  test("thread agent enabled plus running status passes agent running state to view", async () => {
+  test("running thread passes agent status to view", async () => {
     runtimeSelectorState.activeThreadId = "thread-1";
     runtimeSelectorState.runStatuses = { "thread-1": { type: "running" } };
     runtimeSelectorState.threads = [
@@ -432,7 +384,6 @@ describe("UChatThread", () => {
         createdAt: "2025-01-01T00:00:00.000Z",
         updatedAt: "2025-01-01T00:00:00.000Z",
         metadata: {
-          agentEnabled: true,
         },
         messages: [
           {
@@ -475,7 +426,6 @@ describe("UChatThread", () => {
         createdAt: "2025-01-01T00:00:00.000Z",
         updatedAt: "2025-01-01T00:00:00.000Z",
         metadata: {
-          agentEnabled: true,
           roleId: "role-1",
           knowledgeBaseId: null,
         },
@@ -512,7 +462,7 @@ describe("UChatThread", () => {
         workspaceId: "workspace-1",
         createdAt: "2025-01-01T00:00:00.000Z",
         updatedAt: "2025-01-01T00:00:00.000Z",
-        metadata: { agentEnabled: false },
+        metadata: {},
         messages: [],
       },
     ];
@@ -521,11 +471,7 @@ describe("UChatThread", () => {
       render(<UChatThread />, { wrapper: WorkbenchFixture });
     });
 
-    assert.ok(screen.getByRole("button", { name: "Default main model" }));
-    const editor = screen.getByRole("textbox");
-    assert.equal(editor.hasAttribute("disabled"), false);
-    fireEvent.change(editor, { target: { value: "thread two draft" } });
-    assert.deepEqual(setComposerTextMock.mock.calls.at(-1), ["thread two draft"]);
+    assert.equal(screen.queryByRole("button", { name: /Compatibility Chat|Return to Agent/ }), null);
     const sendButton = screen.getByRole("button", {
       name: i18n.t("chat.thread.actions.send"),
     });

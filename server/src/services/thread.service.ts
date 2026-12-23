@@ -32,7 +32,6 @@ export interface ThreadResponse {
   workspaceId: string | null;
   knowledgeBaseId: string | null;
   roleId: string | null;
-  agentEnabled: boolean;
   agentExecutionStrength: AgentExecutionStrength | null;
   toolApprovalThreshold: ToolApprovalThreshold | null;
   imageEnabled: boolean;
@@ -91,7 +90,6 @@ export interface CreateThreadInput {
   workspaceId?: string | null;
   knowledgeBaseId?: string | null;
   roleId?: string | null;
-  agentEnabled?: boolean | null;
   agentExecutionStrength?: AgentExecutionStrength | null;
   toolApprovalThreshold?: ToolApprovalThreshold | null;
   imageEnabled?: boolean | null;
@@ -259,7 +257,6 @@ const toThreadResponse = (
     workspaceId: thread.workspaceId ?? null,
     knowledgeBaseId: thread.knowledgeBaseId,
     roleId: thread.roleId ?? null,
-    agentEnabled: thread.agentEnabled ?? false,
     agentExecutionStrength: thread.agentExecutionStrength ?? null,
     toolApprovalThreshold: thread.toolApprovalThreshold ?? null,
     imageEnabled: thread.imageEnabled ?? false,
@@ -289,7 +286,6 @@ const toThreadResponseFromStats = (
     workspaceId: thread.workspaceId ?? null,
     knowledgeBaseId: thread.knowledgeBaseId,
     roleId: thread.roleId ?? null,
-    agentEnabled: thread.agentEnabled ?? false,
     agentExecutionStrength: thread.agentExecutionStrength ?? null,
     toolApprovalThreshold: thread.toolApprovalThreshold ?? null,
     imageEnabled: thread.imageEnabled ?? false,
@@ -420,18 +416,26 @@ export const threadService = {
   async generateContextSummary(
     id: string,
     userId: number,
+    canCommit?: () => boolean,
   ): Promise<Pick<ThreadResponse, "contextSummary" | "contextSummaryUpdatedAt"> | null> {
     const thread = threadRepository.findById(id, userId);
     if (!thread) {
       return null;
     }
 
-    const messages = messageRepository.listByThread(id).map(toMessageResponse);
-    const generated = await threadContextSummaryNode.generate(userId, messages);
-    const updated = threadRepository.updateById(id, {
-      contextSummary: generated.contextSummary || null,
-      contextSummaryUpdatedAt: generated.contextSummaryUpdatedAt,
-    });
+    const snapshot = messageRepository.listByThread(id);
+    const generated = await threadContextSummaryNode.generate(userId, snapshot.map(toMessageResponse));
+    const updated = getSqlite().transaction(() => {
+      // A channel may have lost its binding or raced a Desktop edit during generation.
+      if (canCommit && (!canCommit() || !generated.contextSummary ||
+          JSON.stringify(threadRepository.findById(id, userId)) !== JSON.stringify(thread) ||
+          JSON.stringify(messageRepository.listByThread(id)) !== JSON.stringify(snapshot))) return;
+      return threadRepository.updateById(id, {
+        contextSummary: generated.contextSummary || null,
+        contextSummaryUpdatedAt: generated.contextSummaryUpdatedAt,
+      });
+    }).immediate();
+    if (canCommit && !updated) return null;
 
     return {
       contextSummary: updated?.contextSummary ?? generated.contextSummary ?? null,
@@ -610,7 +614,6 @@ export const threadService = {
     const workspaceId = input.workspaceId?.trim();
     const knowledgeBaseId = input.knowledgeBaseId?.trim();
     const roleId = input.roleId?.trim();
-    const agentEnabled = input.agentEnabled;
     const imageEnabled = input.imageEnabled;
     const contextSummary = input.contextSummary?.trim();
 
@@ -629,7 +632,6 @@ export const threadService = {
       workspaceId: workspaceId ?? null,
       knowledgeBaseId: knowledgeBaseId ?? null,
       roleId: roleId ?? null,
-      agentEnabled: typeof agentEnabled === "boolean" ? agentEnabled : false,
       agentExecutionStrength: input.agentExecutionStrength ?? null,
       toolApprovalThreshold: input.toolApprovalThreshold ?? null,
       imageEnabled: typeof imageEnabled === "boolean"
@@ -640,7 +642,7 @@ export const threadService = {
       status: "active",
     });
 
-    if (created.agentEnabled && !created.workspaceId) {
+    if (!created.workspaceId) {
       privateAgentWorkspaceService.ensure({
         threadId: created.id,
         userId: input.userId,
@@ -667,7 +669,6 @@ export const threadService = {
       input.workspaceId === undefined &&
       input.knowledgeBaseId === undefined &&
       input.roleId === undefined &&
-      input.agentEnabled === undefined &&
       input.agentExecutionStrength === undefined &&
       input.toolApprovalThreshold === undefined &&
       input.imageEnabled === undefined &&
@@ -716,12 +717,6 @@ export const threadService = {
     }
     if (input.agentExecutionStrength !== undefined) updateData.agentExecutionStrength = input.agentExecutionStrength;
     if (input.toolApprovalThreshold !== undefined) updateData.toolApprovalThreshold = input.toolApprovalThreshold;
-    if (typeof input.agentEnabled === "boolean") {
-      updateData.agentEnabled = input.agentEnabled;
-    }
-    if (input.agentEnabled === null) {
-      updateData.agentEnabled = null;
-    }
     if (typeof input.imageEnabled === "boolean") updateData.imageEnabled = input.imageEnabled;
     if (input.imageEnabled === null) updateData.imageEnabled = false;
     if (typeof input.contextSummary === "string") {
@@ -741,7 +736,7 @@ export const threadService = {
       return null;
     }
 
-    if (updated.agentEnabled && !updated.workspaceId) {
+    if (!updated.knowledgeBaseId && !updated.workspaceId) {
       privateAgentWorkspaceService.ensure({
         threadId: updated.id,
         userId,

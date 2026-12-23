@@ -1,3 +1,4 @@
+import { isConnectorOAuth, validOAuthHeaders } from "@ui-chat-mira/core";
 import type { ManualMcpServer } from "@/shared/api/tools";
 
 export type CustomMcpMode = "local" | "cloud";
@@ -14,6 +15,8 @@ type CustomMcpParseError =
   | "cloudUrlRequired"
   | "cloudUrlInvalid"
   | "cloudHeadersInvalid"
+  | "oauthInvalid"
+  | "oauthHeadersInvalid"
   | "unsupportedProperty";
 
 type ParseResult =
@@ -37,7 +40,7 @@ function parseServerConfig(name: string, value: unknown, mode: CustomMcpMode): S
   const hasCommand = Object.hasOwn(value, "command");
   const hasUrl = Object.hasOwn(value, "url");
   if (hasCommand && hasUrl) return { ok: false, error: "mixedTransport" };
-  const supported = mode === "local" ? ["command", "args", "env"] : ["url", "headers"];
+  const supported = mode === "local" ? ["command", "args", "env"] : ["url", "headers", "auth", "oauth"];
   if (Object.keys(value).some((key) => !supported.includes(key))) {
     return { ok: false, error: hasCommand || hasUrl ? "modeMismatch" : "unsupportedProperty" };
   }
@@ -69,13 +72,21 @@ function parseServerConfig(name: string, value: unknown, mode: CustomMcpMode): S
   } catch {
     return { ok: false, error: "cloudUrlInvalid" };
   }
+  if ("auth" in value && value.auth !== "oauth") return { ok: false, error: "serverConfigInvalid" };
   if (Object.hasOwn(value, "headers") && !isStringRecord(value.headers)) return { ok: false, error: "cloudHeadersInvalid" };
+  const oauth = value.auth === "oauth" || "oauth" in value;
+  if (value.oauth !== undefined && !isConnectorOAuth(value.oauth)) return { ok: false, error: "oauthInvalid" };
+  if (oauth && isStringRecord(value.headers) && !validOAuthHeaders(value.headers)) {
+    return { ok: false, error: "oauthHeadersInvalid" };
+  }
   return {
     ok: true,
     server: {
       name,
       config: {
         url: value.url,
+        ...(oauth ? { auth: "oauth" as const } : {}),
+        ...(value.oauth !== undefined ? { oauth: value.oauth } : {}),
         ...(Object.hasOwn(value, "headers") ? { headers: value.headers as Record<string, string> } : {}),
       },
     },

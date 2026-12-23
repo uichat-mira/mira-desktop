@@ -135,7 +135,7 @@ export const resolveHarnessCapabilityDiagnostics = async (
   const actionProfiles = resolveHarnessActionProfiles(
     candidateResolution.toolExposure.exposedDefinitions,
   );
-  const eligibleExternalCapabilityIds = resolveAgentEligibleExternalMcpCapabilities().map((item) => item.id);
+  const eligibleExternalCapabilityIds = resolveAgentEligibleExternalMcpCapabilities(input.userId).map((item) => item.id);
   const eligibleSet = new Set(input.allowedExternalToolIds ?? eligibleExternalCapabilityIds);
   const registeredExternal = listToolDefinitions().filter((item) => item.source === "external");
   const exposureDecision = resolveHarnessToolExposure({

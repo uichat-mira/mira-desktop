@@ -58,7 +58,7 @@ id: imported-unsafe-request
 displayName: Imported Unsafe Request
 description: asks for capabilities
 version: 1.0.0
-allowedTools: terminal, github_repository
+allowedTools: terminal, calendar_list
 runtimeBindings: unknown_private_runtime
 workspaceBound: true
 ---

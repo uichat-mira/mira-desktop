@@ -35,6 +35,34 @@ const openFixture = () => {
 const tables = (db: Database.Database) => db.prepare("SELECT name FROM sqlite_master WHERE type='table' ORDER BY name").pluck().all();
 
 describe("DSK-024 one-time retirement migration", () => {
+  it("retires only legacy Notion tables and preserves GitHub and MCP credentials", () => {
+    const db = new Database(":memory:");
+    try {
+      db.pragma("foreign_keys = ON");
+      db.exec(`
+        CREATE TABLE notion_connections (token_encrypted TEXT);
+        INSERT INTO notion_connections VALUES ('legacy-token');
+        CREATE TABLE notion_access_points (id TEXT);
+        CREATE TABLE notion_activities (id TEXT);
+        CREATE TABLE github_connections (id TEXT);
+        INSERT INTO github_connections VALUES ('keep-github');
+        CREATE TABLE external_mcp_servers (id TEXT, secret_json TEXT);
+        INSERT INTO external_mcp_servers VALUES ('Notion', '{"oauth":"keep-grant"}');
+      `);
+      expect(migrateRetiredDesktopData(db).droppedTables).toEqual([
+        "notion_activities", "notion_access_points", "notion_connections",
+      ]);
+      expect(migrateRetiredDesktopData(db).droppedTables).toEqual([]);
+      expect(db.prepare("SELECT * FROM github_connections").all()).toEqual([{ id: "keep-github" }]);
+      expect(db.prepare("SELECT * FROM external_mcp_servers").all()).toEqual([
+        { id: "Notion", secret_json: '{"oauth":"keep-grant"}' },
+      ]);
+    } finally {
+      db.close();
+    }
+  });
+
+
   it("drops only the eight legacy tables, their indexes and retired bindings; repeated execution is a no-op", () => {
     const db = openFixture();
     try {

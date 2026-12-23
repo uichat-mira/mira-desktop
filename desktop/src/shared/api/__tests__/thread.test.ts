@@ -46,7 +46,6 @@ const sampleThread: Thread = {
   workspaceId: null,
   knowledgeBaseId: null,
   roleId: null,
-  agentEnabled: false,
   contextSummary: null,
   contextSummaryUpdatedAt: null,
   status: "active",

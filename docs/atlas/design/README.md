@@ -1,4 +1,20 @@
+---
+status: historical
+owner: Atlas
+last_verified: 2026-12-08
+layer: raw-source
+module: Atlas
+feature: AtlasWorkbenchDesign
+doc_type: design
+canonical: false
+related:
+  - ../ATLAS_CURRENT_TRUTH.md
+  - ../PRD.md
+---
+
 # 知屿 · Atlas 工作台设计
+
+> 历史设计稿（2026-12-08）：本文记录当时的工作台方案与原型；旧知识库与洞见后来已退役，默认返回数现为 5（原型中的 8 仅属当时设计）。当前事实见 [[ATLAS_CURRENT_TRUTH]]。
 
 DSK-036 / ATLAS-04A · 第二版评审稿 · 2026-12-08
 

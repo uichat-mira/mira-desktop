@@ -1,24 +1,36 @@
-import { mcpServerSummary, McpClient, StreamableHttpTransport, type McpTransport } from "@earendil-works/pi-mcp";
+import {
+  LATEST_PROTOCOL_VERSION, mcpServerSummary, McpClient, McpError, McpTimeoutError,
+  McpConnectionClosedError, StreamableHttpTransport, type McpTransport,
+} from "@earendil-works/pi-mcp";
+import { McpOAuthAuthorizationRequiredError } from "@earendil-works/pi-mcp/oauth";
 import { parseToolAnnotations } from "@ui-chat-mira/core/tool-risk";
 import { toExternalMcpToolDefinition, toProjectedTool } from "./external-tool-adapter.js";
 import type { ExternalMcpDiscoveredTool } from "./external.js";
 
-const MCP_PROTOCOL_VERSION = "2025-06-18";
 export function createClient(timeoutMs: number) {
   return new McpClient({
-    name: "Mira Desktop", version: "1.0.0", protocolVersion: MCP_PROTOCOL_VERSION,
+    name: "Mira Desktop", version: "1.0.0",
     requestTimeoutMs: timeoutMs, connectTimeoutMs: timeoutMs,
   });
 }
 
 export async function negotiate(client: McpClient, transport: McpTransport) {
-  if (transport instanceof StreamableHttpTransport) transport.setProtocolVersion(MCP_PROTOCOL_VERSION);
+  if (transport instanceof StreamableHttpTransport) transport.setProtocolVersion(LATEST_PROTOCOL_VERSION);
   await client.connect(transport);
-  // Preserve the currently supported session-based product contract.
-  // The newer stateless protocol can resend a tools/call with input/header
-  // negotiation; it needs a separate side-effect safety verification.
-  if (client.protocolVersion === "2026-07-28")
-    throw new Error("Stateless MCP protocol is not yet admitted by Mira's invocation contract");
+}
+
+export function callFailure(error: unknown) {
+  if (error instanceof McpOAuthAuthorizationRequiredError)
+    return { code: "external_mcp_rejected", reason: "OAuth authorization required" };
+  if (error instanceof McpError && [-32020, -32021, -32022, -32601, -32602].includes(error.code))
+    return { code: "external_mcp_rejected", reason: "MCP request rejected (" + error.code + ")" };
+  if (error instanceof Error && !(error instanceof McpError) &&
+      (error.message.startsWith("MCP server asked for input this client does not provide:") ||
+       error.message.startsWith("MCP tools/call still asks for input after ")))
+    return { code: "external_mcp_input_required", reason: "MCP tool requires additional input" };
+  const reason = error instanceof McpTimeoutError || (error instanceof Error && error.name === "TimeoutError")
+    ? "Request timed out" : error instanceof McpConnectionClosedError ? "Connection closed" : "No definitive reply";
+  return { code: "external_mcp_outcome_uncertain", reason };
 }
 
 interface ToolsListResult {

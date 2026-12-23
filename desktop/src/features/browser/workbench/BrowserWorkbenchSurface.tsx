@@ -5,7 +5,7 @@ import { parseBrowserAddress } from "@/features/browser/core/url";
 import { useTranslation } from "react-i18next";
 import i18n from "@/shared/i18n";
 import { clearDesktopBrowserProfile, isDesktopBrowserAvailable } from "@/shared/platform/desktopBrowser";
-import { useWorkbenchRuntime, useWorkbenchSelector } from "@/app/workbench/react";
+import { ResumeOnVisible, useWorkbenchRuntime, useWorkbenchSelector } from "@/app/workbench/react";
 import type { WorkbenchRuntime } from "@/app/workbench/runtime";
 import type { WorkbenchSurfaceContext, WorkbenchSurfaceOwner } from "@/app/workbench/types";
 import { BrowserChrome, BrowserMessage } from "./BrowserChrome";
@@ -80,7 +80,7 @@ export function registerBrowserWorkbench(
         return parsed.ok ? { resourceAddress: parsed.target.url, payload: { initialUrl: parsed.target.url } } : null;
       },
     },
-    create: (context) => <BrowserWorkbenchSurface key={context.owner.occurrenceId} context={context} native={native} runtime={runtime} />,
+    create: (context) => <BrowserWorkbenchSurface key={context.owner.occurrenceId} context={context} native={native} />,
   });
 }
 
@@ -90,23 +90,15 @@ export function BrowserWorkbenchRegistration() {
   return null;
 }
 
-function BrowserWorkbenchSurface({ context, native, runtime }: {
+function BrowserWorkbenchSurface({ context, native }: {
   context: WorkbenchSurfaceContext;
   native: boolean;
-  runtime: WorkbenchRuntime;
 }) {
   const { t } = useTranslation();
   if (!native) {
     return <BrowserMessage>{t(key + ".unavailable")}</BrowserMessage>;
   }
-  if (context.instance.dormant) {
-    return <BrowserMessage><div className="flex min-w-0 flex-col items-center gap-3">
-      <Globe className="h-8 w-8 text-icon-tertiary" aria-hidden="true" />
-      <div className="max-w-full truncate text-text-primary">{context.instance.title}</div>
-      {context.instance.resourceAddress && <div className="max-w-full break-all text-xs">{context.instance.resourceAddress}</div>}
-      <Button size="sm" onClick={() => runtime.resumeSurface(context.owner)}>{t(key + ".restorePage")}</Button>
-    </div></BrowserMessage>;
-  }
+  if (context.instance.dormant) return <ResumeOnVisible owner={context.owner} />;
   return <NativeBrowserSurface context={context} />;
 }
 

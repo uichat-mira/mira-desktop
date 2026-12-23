@@ -91,10 +91,10 @@ const externalDefinition = {
 
 const nonCoreInternalDefinition = {
   ...terminalDefinition,
-  id: "github_repository",
-  title: "GitHub Repository",
+  id: "calendar_list",
+  title: "Calendar List",
   description: "Registered but outside the curated core scope",
-  domain: "github",
+  domain: "calendar",
 };
 
 beforeEach(() => {

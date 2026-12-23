@@ -2,7 +2,7 @@ import { resolveModelEffort, type ModelEffort } from "@ui-chat-mira/core/agent-e
 import { TOOL_APPROVAL_THRESHOLDS, isToolApprovalThreshold, type ToolApprovalThreshold } from "@ui-chat-mira/core/tool-risk";
 import { AGENT_APPROVAL_SETTINGS_UPDATED, getAgentApprovalSettings } from "@/shared/api/agentExecution";
 import { createContext, useContext, useEffect, useState } from "react";
-import { ChevronUp } from "lucide-react";
+import { ChevronUp, Eye } from "lucide-react";
 import { useTranslation } from "react-i18next";
 import GroupedSearchSelect, { GroupedSearchPanel } from "@/shared/ui/GroupedSearchSelect";
 import DropdownMenu from "@/shared/ui/DropdownMenu";
@@ -10,7 +10,7 @@ import { AGENT_EXECUTION_SETTINGS_UPDATED, getAgentExecutionSettings, isAgentExe
 
 import { getImageReadiness } from "@/shared/api/tools";
 
-type Control = { image?: { enabled: boolean; toggle: () => void }; enabled: boolean; disabled: boolean; value: AgentExecutionStrength | null; modelPicker?: React.ComponentProps<typeof GroupedSearchSelect>; modelKey?:string; approvalValue: ToolApprovalThreshold | null; onApprovalSelect: (value: ToolApprovalThreshold | null) => void; onSelect: (value: AgentExecutionStrength | null) => void };
+type Control = { supportsImageInput?: boolean; image?: { enabled: boolean; toggle: () => void }; enabled: boolean; disabled: boolean; value: AgentExecutionStrength | null; modelPicker?: React.ComponentProps<typeof GroupedSearchSelect>; modelKey?:string; approvalValue: ToolApprovalThreshold | null; onApprovalSelect: (value: ToolApprovalThreshold | null) => void; onSelect: (value: AgentExecutionStrength | null) => void };
 export const AgentExecutionComposerContext = createContext<Control | null>(null);
 
 export function AgentExecutionComposerControl() {
@@ -82,11 +82,17 @@ export function AgentExecutionComposerControl() {
   const approval = control.approvalValue ?? defaultApproval;
   const approvalLabel = approval ? t("settings.agentApproval."+approval) : t("settings.agentExecution.inherit");
   const strengthTitle = t("settings.agentExecution.threadStrength");
-  const summary = [picker.selectedLabel, showEffort && label].filter(Boolean).join(" · ");
+  const imageInputLabel = control.supportsImageInput ? t("settings.providers.supportsImageInput") : "";
+  const summary = [picker.selectedLabel, imageInputLabel, showEffort && label].filter(Boolean).join(" · ");
   return <DropdownMenu open={open} onOpenChange={setOpen} side="top" align="end" trigger={
     <button type="button" disabled={disabled} title={summary} aria-label={picker.ariaLabel + " · " + summary}
       className="inline-flex h-8 min-w-0 max-w-full items-center gap-1.5 rounded-ui-control px-2 text-[13px] text-text-secondary hover:bg-surface-secondary data-[state=open]:bg-surface-secondary focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/20 disabled:opacity-50">
-      <span className="max-w-[min(12rem,35vw)] truncate text-text-primary">{picker.selectedLabel}</span>
+      <span className="min-w-0 max-w-[min(12rem,35vw)] truncate text-text-primary">{picker.selectedLabel}</span>
+      {imageInputLabel && (
+        <span title={imageInputLabel} aria-hidden="true" className="inline-flex shrink-0 items-center">
+          <Eye size={14} />
+        </span>
+      )}
       {showEffort && <span className="shrink-0 text-text-tertiary">{label}</span>}
       <ChevronUp className="h-3.5 w-3.5 shrink-0" />
     </button>

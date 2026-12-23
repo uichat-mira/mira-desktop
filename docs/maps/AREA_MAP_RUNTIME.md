@@ -16,9 +16,10 @@ Doc Type: overview
 - [[architecture/external-mcp-marketplace]]
 - [[tooling-runtime/README]]
 - [[architecture/api-response-spec]]
+- [[LANGUAGE_MODELS_CURRENT_TRUTH]]
+- [[architecture/language-model-settings-api]]
 - [[architecture/model-config-api]]
 - [[architecture/provider-proxy-api]]
-- [[architecture/provider-api-standards]]
 
 ## 单点真相页
 
@@ -27,8 +28,9 @@ Doc Type: overview
 - [[architecture/external-mcp-marketplace]]：MCP 连接器、外部服务与 Mira ID 协议草案
 - [[tooling-runtime/README]]：工具运行时总入口与协议分层
 - [[architecture/api-response-spec]]：统一 API 响应 envelope
-- [[architecture/model-config-api]]：模型配置相关接口契约
-- [[architecture/provider-proxy-api]]：chat / embeddings 代理层公开协议
+- [[LANGUAGE_MODELS_CURRENT_TRUTH]]：语言模型、模型目录与 main/utility 绑定
+- [[architecture/model-config-api]]：遗留非语言 Provider API（当前仅 `voice`）
+- [[architecture/provider-proxy-api]]：chat / task 代理层公开协议
 
 ## 推荐先抓的主线
 
@@ -51,7 +53,8 @@ Doc Type: overview
 1. [[architecture/README]]
 2. [[architecture/ipc-and-preload]]
 3. [[architecture/api-response-spec]]
-4. [[architecture/model-config-api]]
-5. [[tooling-runtime/README]]
-6. [[knowledge-system/FULL_MCP_AND_INDEX_ARCHITECTURE]]
-7. [[architecture/external-mcp-marketplace]]
+4. [[LANGUAGE_MODELS_CURRENT_TRUTH]]
+5. [[architecture/model-config-api]]
+6. [[tooling-runtime/README]]
+7. [[knowledge-system/FULL_MCP_AND_INDEX_ARCHITECTURE]]
+8. [[architecture/external-mcp-marketplace]]

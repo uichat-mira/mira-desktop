@@ -11,12 +11,14 @@ import {
 } from "../harness/registry.js";
 import { McpClient, StdioTransport, StreamableHttpTransport } from "@earendil-works/pi-mcp";
 import { isDeepStrictEqual } from "node:util";
-import { createHash } from "node:crypto";
+import { oauthConfig, readOAuthOptions } from "./oauth-options.js";
+import { assertOwner, cancelSignIn, oauthOwner, oauthProvider, validateOAuthUrl } from "./oauth.js";
+import { createHash, randomUUID } from "node:crypto";
 import { redactSensitiveValue } from "../tools/core/redaction.js";
 import { deriveProjectedToolId } from "./external-tool-adapter.js";
 
-import { connectorSummary, createClient, negotiate, normalizeDiscoveredTools, projectTool, toolResult } from "./client.js";
-import { builtinBinding, eligibleBuiltins } from "./builtin.js";
+import { callFailure, connectorSummary, createClient, negotiate, normalizeDiscoveredTools, projectTool, toolResult } from "./client.js";
+import { builtinBinding, eligibleBuiltins, type BuiltinScope } from "./builtin.js";
 const DISCLAIMER_TEXT_HASH = "external-mcp-disclaimer-v1";
 
 export type ExternalMcpTransportKind = "streamable-http" | "stdio";
@@ -115,6 +117,7 @@ export interface UpdateExternalMcpServerConfigInput {
 }
 
 export interface ExternalMcpServerRecord {
+  oauth?: "required" | "authorized";
   id: string;
   source: "registry" | "manual";
   registryUrl?: string;
@@ -303,12 +306,18 @@ const sessions = new Map<string, LiveMcp>();
 const secretsFor = (row?: ExternalMcpServerRow) => {
   if (!row) return [];
   const config = toRuntimeConfig(row);
-  return [config.bearerToken ?? "", ...Object.values(config.customHeaders), ...Object.values(config.env ?? {})].filter(Boolean);
+  // Ordinary OAuth application values (e.g. "1" or "issues") also occur in legitimate results.
+  const { oauth } = readOAuthOptions(row);
+  return [oauth.clientSecret ?? "", config.bearerToken ?? "", ...Object.values(config.customHeaders), ...Object.values(config.env ?? {})].filter(Boolean);
 };
 const redactExternalMcpText = (value: string, row?: ExternalMcpServerRow) =>
   String(redactSensitiveValue(value, secretsFor(row)));
-const externalMcpFailure = (error: unknown, row?: ExternalMcpServerRow) =>
-  new Error(redactExternalMcpText(error instanceof Error ? error.message : String(error), row));
+const externalMcpFailure = (error: unknown, row?: ExternalMcpServerRow) => {
+  const message = error instanceof Error ? error.message : String(error);
+  if (/^MCP server (selected unsupported protocol version|supports none of this client's protocol versions)/.test(message)
+      || message === "No common MCP protocol version") return new Error("No common MCP protocol version");
+  return new Error(row && oauthOwner(row) !== undefined ? "OAuth connector request failed" : redactExternalMcpText(message, row));
+};
 
 const toRuntimeConfig = (row: ExternalMcpServerRow): ExternalMcpRuntimeConfig => {
   const config = parseConfigJson(row.config_json);
@@ -390,6 +399,7 @@ const serializeHeadersJson = (headers: Record<string, string>) =>
 const toRecord = (row: ExternalMcpServerRow): ExternalMcpServerRecord => ({
   id: row.id,
   source: row.source,
+  ...(oauthOwner(row) !== undefined && { oauth: JSON.parse(row.secret_json).grant ? "authorized" : "required" }),
   ...(row.registry_url ? { registryUrl: row.registry_url } : {}),
   ...(row.package_name ? { packageName: row.package_name } : {}),
   ...(row.documentation_url ? { documentationUrl: row.documentation_url } : {}),
@@ -686,14 +696,38 @@ const getRequiredServer = (serverId: string): ExternalMcpServerRecord => {
 export const getExternalMcpServer = (serverId: string): ExternalMcpServerRecord =>
   getRequiredServer(serverId);
 
-export const listExternalMcpServers = (): ExternalMcpServerRecord[] => {
+export function checkedServerRow(id: string, userId?: number) {
+  const row = getServerRow(id);
+  if (!row) throw mcpNotFound("Connector unavailable");
+  assertOwner(row, userId);
+  return row;
+}
+
+export function revokeOAuth(id: string, userId: number) {
+  const row = checkedServerRow(id, userId);
+  if (oauthOwner(row) === undefined) throw mcpBadRequest("Not an OAuth connector");
+  cancelSignIn(id);
+  unregisterExternalMcpServerCapabilities(toRecord(row));
+  disposeExternalMcpServerSession(id);
+  getSqlite().prepare(`UPDATE external_mcp_servers SET secret_json='{}', enabled=0,
+    agent_enabled=0, status='configured', discovered_tools_json='[]', session_id=NULL,
+    remote_capabilities_json='null', remote_server_info_json='null', protocol_version=NULL,
+    last_error=NULL, last_connected_at=NULL, updated_at=? WHERE id=?`).run(nowIso(), id);
+}
+
+export const listExternalMcpServers = (userId?: number) => listServerRecords(userId);
+
+function listServerRecords(userId?: number | "all"): ExternalMcpServerRecord[] {
   initializeExternalMcpDatabase();
   return (
     getSqlite()
       .prepare("SELECT * FROM external_mcp_servers ORDER BY updated_at DESC")
       .all() as ExternalMcpServerRow[]
-  ).map(toRecord);
-};
+  ).filter(row => {
+    const owner = oauthOwner(row);
+    return userId === "all" || owner === undefined || owner === userId;
+  }).map(toRecord);
+}
 
 export type UpdateExternalMcpAccessInput = {
   agentEnabled: boolean;
@@ -751,7 +785,8 @@ export const updateExternalMcpEnabled = (
 
 export const clearExternalMcpServers = () => {
   initializeExternalMcpDatabase();
-  for (const server of listExternalMcpServers()) {
+  for (const server of listServerRecords("all")) {
+    cancelSignIn(server.id);
     unregisterExternalMcpServerCapabilities(server);
     disposeExternalMcpServerSession(server.id);
   }
@@ -760,6 +795,7 @@ export const clearExternalMcpServers = () => {
 
 export const deleteExternalMcpServer = (serverId: string): ExternalMcpServerRecord => {
   const existing = getRequiredServer(serverId);
+  cancelSignIn(serverId);
   unregisterExternalMcpServerCapabilities(existing);
   disposeExternalMcpServerSession(serverId);
   initializeExternalMcpDatabase();
@@ -823,6 +859,8 @@ const importSchema = z.object({
       }).strict(),
       z.object({
         url: z.string().url(),
+        auth: z.literal("oauth").optional(),
+        oauth: z.unknown().optional(),
         headers: z.record(z.string()).optional(),
       }).strict(),
     ]),
@@ -830,12 +868,17 @@ const importSchema = z.object({
 });
 
 // Never inherit an existing Agent grant, even on a normalized ID collision.
-export const importExternalMcpServers = (input: unknown) => {
+export const importExternalMcpServers = (input: unknown, userId?: number) => {
   const parsed = importSchema.safeParse(input);
   if (!parsed.success) throw mcpBadRequest("Invalid MCP configuration or missing consent");
   initializeExternalMcpDatabase();
   return getSqlite().transaction(() => parsed.data.servers.map(({ name, config }) => {
-    const id = slugifyServerId(name) || "manual-" + createHash("sha256").update(name).digest("hex").slice(0, 24);
+    const oauth = "url" in config && (config.auth === "oauth" || config.oauth !== undefined);
+    if (oauth) {
+      if (!userId) throw mcpBadRequest("OAuth requires a local account");
+      validateOAuthUrl(config.url);
+    }
+    const id = oauth ? "oauth-" + randomUUID() : slugifyServerId(name) || "manual-" + createHash("sha256").update(name).digest("hex").slice(0, 24);
     const local = "command" in config;
     createExternalMcpServer({
       id,
@@ -845,7 +888,10 @@ export const importExternalMcpServers = (input: unknown) => {
         ? { kind: "stdio", command: config.command, args: config.args }
         : { kind: "streamable-http", url: config.url },
     });
-    if (local ? config.env : config.headers) {
+    if (oauth) {
+      getSqlite().prepare("UPDATE external_mcp_servers SET config_json=?, enabled=0 WHERE id=?")
+        .run(oauthConfig(userId!, id, config.url, config.oauth, config.headers), id);
+    } else if (local ? config.env : config.headers) {
       updateExternalMcpServerConfig(id, {
         endpointUrl: local ? undefined : config.url,
         envJson: local ? JSON.stringify(config.env) : undefined,
@@ -1064,6 +1110,7 @@ export const updateExternalMcpServerConfig = (
     throw mcpNotFound(`External MCP server not found: ${serverId}`);
   }
 
+  if (oauthOwner(row) !== undefined) throw mcpBadRequest("Recreate OAuth connector to change endpoint");
   if (!Number.isFinite(input.timeoutMs) || input.timeoutMs <= 0) {
     throw mcpBadRequest("Timeout must be a positive number");
   }
@@ -1203,7 +1250,8 @@ const markConnectionFailed = (serverId: string, error: unknown, row: ExternalMcp
   ).run(externalMcpFailure(error,row).message, nowIso(), serverId);
 };
 
-async function acquireClient(row: ExternalMcpServerRow): Promise<LiveMcp> {
+async function acquireClient(row: ExternalMcpServerRow, userId?: number): Promise<LiveMcp> {
+  assertOwner(row, userId);
   let live = sessions.get(row.id);
   if (live) {
     await live.ready;
@@ -1212,7 +1260,8 @@ async function acquireClient(row: ExternalMcpServerRow): Promise<LiveMcp> {
     return live;
   }
   const config = toRuntimeConfig(row);
-  const headers = new Headers(config.customHeaders);
+  const oauth = oauthOwner(row) === undefined ? undefined : readOAuthOptions(row);
+  const headers = new Headers(oauth ? oauth.headers : config.customHeaders);
   if (config.authType === "bearer" && config.bearerToken)
     headers.set("Authorization", "Bearer " + config.bearerToken);
   const transport = row.transport_kind === "stdio"
@@ -1222,6 +1271,7 @@ async function acquireClient(row: ExternalMcpServerRow): Promise<LiveMcp> {
       })
     : new StreamableHttpTransport({
         url: config.endpointUrl!,
+        authProvider: oauth && oauthProvider(row, oauth),
         headers: Object.fromEntries(headers.entries()),
         // Existing connector contract uses request-scoped POST/SSE, not a
         // background notification subscription. Pi still owns SSE framing.
@@ -1250,7 +1300,7 @@ async function acquireClient(row: ExternalMcpServerRow): Promise<LiveMcp> {
       UPDATE external_mcp_servers SET status='connected',last_connected_at=@at,
       last_error=NULL,session_id=@sessionId,protocol_version=@protocolVersion,
       remote_server_info_json=@info,remote_capabilities_json=@capabilities,updated_at=@at WHERE id=@id
-    `).run({id:row.id,at,sessionId:sessionId??null,protocolVersion:client.protocolVersion??null,
+    `).run({id:row.id,at,sessionId:oauthOwner(row) === undefined ? sessionId ?? null : null,protocolVersion:client.protocolVersion??null,
       info:JSON.stringify({ ...client.serverInfo, summary: summary || undefined }),
       capabilities:JSON.stringify(summarizeRemoteCapabilities(client.serverCapabilities as Record<string,unknown>)??null)});
     established=true;
@@ -1269,10 +1319,10 @@ async function acquireClient(row: ExternalMcpServerRow): Promise<LiveMcp> {
   }
 }
 
-export const connectExternalMcpServer = async (serverId: string): Promise<ExternalMcpServerRecord> => {
+export const connectExternalMcpServer = async (serverId: string, userId?: number): Promise<ExternalMcpServerRecord> => {
   const row=getServerRow(serverId);
   if(!row) throw mcpNotFound(`External MCP server not found: ${serverId}`);
-  try { await acquireClient(row); }
+  try { await acquireClient(row, userId); }
   catch(error) { throw mcpInternalError(formatConnectFailureMessage(row,externalMcpFailure(error,row))); }
   return getRequiredServer(serverId);
 };
@@ -1305,7 +1355,7 @@ const registerProjectedTool = (
       const recoveryOccurred=!sessions.has(server.id);
       // Reconnect BEFORE dispatch only. A process restart may leave a
       // persisted connected record, but never a live client.
-      const live=await acquireClient(row);
+      const live=await acquireClient(row, context.userId);
       if(recoveryOccurred){
         const fresh=normalizeDiscoveredTools(server.id,await live.client.listTools({signal:context.signal}));
         if(new Set(fresh.map(t=>t.projectedCapabilityId)).size!==fresh.length || !fresh.some(item=>isDeepStrictEqual(item,tool)))
@@ -1318,13 +1368,15 @@ const registerProjectedTool = (
       try {
         remote=await live.client.callTool(tool.name,context.args,{signal:context.signal});
       }catch(error){
-        // Never repeat tools/call after sending it. A missing reply is not
-        // evidence the operation failed before producing a side effect.
+        const failure = callFailure(error);
+        if (failure.code !== "external_mcp_outcome_uncertain")
+          throw Object.assign(new Error(failure.reason), { code: failure.code, retryable: false });
+        // Only Pi handles protocol continuations. Never replay after a missing reply.
         if(sessions.get(server.id)===live){
           disposeExternalMcpServerSession(server.id);
           markConnectionFailed(server.id,error,row);
         }
-        throw Object.assign(new Error("External MCP outcome uncertain; reconcile before retrying. "+externalMcpFailure(error,row).message),
+        throw Object.assign(new Error("External MCP outcome uncertain; reconcile before retrying. "+failure.reason+". "+externalMcpFailure(error,row).message),
           {code:"external_mcp_outcome_uncertain",retryable:false,suggestedAction:"Reconcile external effects before another invocation."});
       }
       const safe=redactSensitiveValue(remote,secretsFor(row)) as typeof remote;
@@ -1374,7 +1426,7 @@ export const registerExternalMcpServerCapabilities = (
 };
 
 export const registerAllExternalMcpCapabilities = () => {
-  for (const server of listExternalMcpServers()) {
+  for (const server of listServerRecords("all")) {
     registerExternalMcpServerCapabilities(server);
   }
 };
@@ -1393,6 +1445,7 @@ const isExternalMcpTransportConfigured = (server: ExternalMcpServerRecord) => {
 
 const isExternalMcpRuntimeEligible = (server: ExternalMcpServerRecord) =>
   server.enabled &&
+  server.oauth !== "required" &&
   server.status === "connected" &&
   Boolean(server.disclaimerAcceptedAt && server.disclaimerTextHash) &&
   server.discoveredTools.length > 0 &&
@@ -1400,19 +1453,20 @@ const isExternalMcpRuntimeEligible = (server: ExternalMcpServerRecord) =>
 
 export const externalMcpBindingFingerprint = (id:string):string|undefined => {
   if (id.startsWith("mcp:builtin~")) return builtinBinding(id);
-  const matches=listExternalMcpServers().flatMap(server=>server.discoveredTools
+  const matches=listServerRecords("all").flatMap(server=>server.discoveredTools
     .filter(tool=>tool.projectedCapabilityId===id).map(tool=>({server,tool})));
   if(matches.length!==1)return undefined;
   const {server,tool}=matches[0]!;
   const row=getServerRow(server.id);
   if(!row || !server.agentEnabled || !isExternalMcpRuntimeEligible(server))return undefined;
+  const binding = server.oauth ? JSON.parse(row.secret_json).grant : row.secret_json;
   return createHash("sha256").update(JSON.stringify([server.id,tool.name,row.transport_kind,
-    row.endpoint_url,row.command,row.args_json,row.cwd,row.env_json,row.config_json,row.secret_json,...(tool.annotations ? [tool.annotations] : [])])).digest("hex");
+    row.endpoint_url,row.command,row.args_json,row.cwd,row.env_json,row.config_json,binding,...(tool.annotations ? [tool.annotations] : [])])).digest("hex");
 };
 
-export const resolveAgentEligibleExternalMcpCapabilities = (): ToolDefinition[] => {
-  const eligible: ToolDefinition[] = eligibleBuiltins();
-  for (const server of listExternalMcpServers()) {
+export const resolveAgentEligibleExternalMcpCapabilities = (userId?: number, scope?: BuiltinScope): ToolDefinition[] => {
+  const eligible: ToolDefinition[] = eligibleBuiltins(scope?.userId === userId ? scope : undefined);
+  for (const server of listExternalMcpServers(userId)) {
     if (!isExternalMcpRuntimeEligible(server) || !server.agentEnabled) {
       continue;
     }
@@ -1435,11 +1489,11 @@ export const resolveAgentEligibleExternalMcpCapabilities = (): ToolDefinition[] 
 };
 
 export const discoverExternalMcpServer = async (
-  serverId: string,
+  serverId: string, userId?: number,
 ): Promise<ExternalMcpServerRecord> => {
   const row=getServerRow(serverId);
   if(!row) throw mcpNotFound(`External MCP server not found: ${serverId}`);
-  const live=await acquireClient(row);
+  const live=await acquireClient(row, userId);
   const server=getRequiredServer(serverId);
   const discoveredTools=normalizeDiscoveredTools(server.id,await live.client.listTools().catch(error=>{throw externalMcpFailure(error,row)}));
   if(sessions.get(serverId)!==live) throw new Error("MCP configuration changed during discovery");

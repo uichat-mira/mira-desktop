@@ -7,15 +7,15 @@ export interface ChatMessagesBody {
   messages: ProxyChatMessageInput[];
 }
 
-/** Provider chat path parameter. `default` may route into the RAG pipeline. */
+/** Only the default conversation runtime is supported. */
 export interface ProviderChatParams {
   /** Provider code or `default` to use the configured default model route. */
   provider: ProviderCode | "default";
 }
 
-/** Provider chat body includes optional thread metadata for RAG persistence. */
+/** Provider chat body includes thread metadata for Durable admission. */
 export interface ProviderChatBody extends ChatMessagesBody {
-  /** Thread id from the desktop chat runtime. Required for RAG persistence. */
+  /** Thread id from the desktop chat runtime. Required for Durable admission. */
   id?: string;
   /** Client message id for the latest user message. A UUID is generated when absent. */
   messageId?: string;
@@ -23,7 +23,5 @@ export interface ProviderChatBody extends ChatMessagesBody {
   clientRequestId?: string;
   /** Host-authoritative optimistic append, separate from Desktop branch edits. */
   appendAtTail?: { expectedTailMessageId: string | null };
-  /** Per-send Agent mode request from the composer Agent button. */
-  agentEnabled?: boolean;
   requestedToolGroupIds?: string[];
 }

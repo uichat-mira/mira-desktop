@@ -93,7 +93,6 @@ export const threadRepository = {
         workspaceId: threads.workspaceId,
         knowledgeBaseId: threads.knowledgeBaseId,
         roleId: threads.roleId,
-        agentEnabled: threads.agentEnabled,
         imageEnabled: threads.imageEnabled,
         agentExecutionStrength: threads.agentExecutionStrength,
         toolApprovalThreshold: threads.toolApprovalThreshold,

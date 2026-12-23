@@ -4,6 +4,7 @@ export type PublicActivityIdentity={id:string;conversationId:number;parentConver
 export type PublicToolStatus="requested"|"running"|"approval_wait"|"approval_resumed"|"waiting"|"completed"|"failed"|"cancelled"|"uncertain";
 export type DocumentSource = { documentId: string; version: number; startOffset: number; endOffset: number };
 export type PublicActivity=PublicActivityIdentity & (
+  | {kind:"model_thinking";entryId?:number;taskId?:number;attempt?:number;text:string;committed:boolean}
   | {kind:"text";entryId?:number;taskId?:number;attempt?:number;block:number;text:string;committed:boolean;interrupted?:boolean}
   | {kind:"generation";taskId:number;attempt:number;status:"generating"|"retrying"|"deferred"}
   | {kind:"child";taskId:number;status:"started"|"completed"|"failed"|"cancelled"}
@@ -92,16 +93,17 @@ export function publicMessageParts(state:PublicMessageProjection,committedOnly=f
 /** LiveDoc memory updates are ephemeral. They carry no stored sequence
  * and must never change committed history, tool receipts or run outcomes. */
 function isTransientActivity(item:PublicActivity){
-  return item.kind==="generation"||(item.kind==="text"&&!item.committed);
+  return item.kind==="generation"||((item.kind==="text"||item.kind==="model_thinking")&&!item.committed);
 }
 function isLiveOperation(operation:unknown):operation is PublicOperation{
   if(!record(operation))return false;
   if(operation.op==="remove")return exact(operation,["op","id"])&&string(operation.id)&&
-    /^(?:partial:\d+:\d+:\d+:\d+|generation:\d+:\d+:\d+)$/.test(operation.id);
+    /^(?:thinking:\d+:\d+:\d+|partial:\d+:\d+:\d+:\d+|generation:\d+:\d+:\d+)$/.test(operation.id);
   if(operation.op!=="upsert"||!exact(operation,["op","item"])||!isPublicActivity(operation.item))return false;
   const item=operation.item;
   if(item.parentConversationId!==undefined||item.parentTaskId!==undefined)return false;
   if(item.kind==="generation")return item.id===`generation:${item.conversationId}:${item.taskId}:${item.attempt}`;
+  if(item.kind==="model_thinking")return !item.committed && item.entryId===undefined && item.id===`thinking:${item.conversationId}:${item.taskId}:${item.attempt}`;
   return item.kind==="text"&&!item.committed&&item.entryId===undefined&&item.interrupted===undefined&&
     item.id===`partial:${item.conversationId}:${item.taskId}:${item.attempt}:${item.block}`;
 }
@@ -129,6 +131,10 @@ export function isPublicActivity(value:unknown):value is PublicActivity{
     !optional(value.parentConversationId,integer)||!optional(value.parentTaskId,integer))return false;
   const base=["id","kind","conversationId","parentConversationId","parentTaskId"];
   switch(value.kind){
+    case "model_thinking": return exact(value,[...base,"entryId","taskId","attempt","text","committed"])&&
+      value.parentConversationId===undefined&&value.parentTaskId===undefined&&string(value.text)&&
+      (value.committed===true ? integer(value.entryId)&&value.taskId===undefined&&value.attempt===undefined&&value.id===`thinking:${value.entryId}`
+        : value.committed===false&&value.entryId===undefined&&integer(value.taskId)&&integer(value.attempt)&&value.id===`thinking:${value.conversationId}:${value.taskId}:${value.attempt}`);
     case "text": return exact(value,[...base,"entryId","taskId","attempt","block","text","committed","interrupted"])&&
       optional(value.entryId,integer)&&optional(value.taskId,integer)&&optional(value.attempt,integer)&&
       integer(value.block)&&string(value.text)&&typeof value.committed==="boolean"&&

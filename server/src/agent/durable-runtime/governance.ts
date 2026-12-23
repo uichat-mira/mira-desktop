@@ -1,3 +1,4 @@
+import { channelAccessCurrent, currentConversationRoot } from "@/integrations/pi-channel/bindings";
 import type { NativeSkillCatalog } from "./skill";
 import { builtinSources } from "@/mcp/builtin.js";
 import {
@@ -108,7 +109,11 @@ export function createDurableGovernance(state: DurableHostContext, durableApprov
   const blocked = () => {
     const run = agentRunStore.get(state.runId);
     return options.ownerInterrupted === true || isAgentRunCancellationRequested(state.runId, state.runControlLeaseId) ||
-      run?.status !== "running" || run.userId !== state.userId || run.threadId !== state.threadId;
+      run?.status !== "running" || run.userId !== state.userId || run.threadId !== state.threadId ||
+      (!!state.channelAccess && (
+        !channelAccessCurrent(state.userId, state.threadId, state.channelAccess) ||
+        currentConversationRoot(state.userId, state.threadId, state.channelAccess) !== state.workspaceRoot
+      ));
   };
   const nativeSearch=createToolSearchTool();
   const search=defineTool({...nativeSearch,executionMode:"sequential",

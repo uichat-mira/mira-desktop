@@ -31,6 +31,14 @@ describe("Skill presentation catalog", () => {
 
     const content = await getSkillCatalogFileContent("github-collaboration", "SKILL.md");
     expect(content?.content).toContain("description:");
+    expect(content?.content).toContain("actions_list");
+    expect(content?.content).toContain("issue_read");
+    expect(content?.content).toContain("issue_write");
+    expect(content?.content).toContain("GitHub 官方 MCP");
+    for (const file of detail!.files.filter(file => file.contentAvailable && file.path.endsWith(".md"))) {
+      const resource = await getSkillCatalogFileContent("github-collaboration", file.path);
+      expect(resource?.content).not.toMatch(/github_(repository|issue|pull_request|actions)\b/);
+    }
     expect(content?.truncated).toBe(false);
   });
 

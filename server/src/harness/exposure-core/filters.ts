@@ -1,3 +1,4 @@
+import { officePrefix } from "../../integrations/wecom-office/operations.js";
 import type { ToolDefinition } from "../../tools/core/definitions.js";
 import type { HarnessExposurePolicyInput } from "./types.js";
 import { resolveToolRuntimeReadiness } from "../runtime-readiness.js";
@@ -10,6 +11,24 @@ export const getDefinitionBlockReason = (
   definition: ToolDefinition,
   input?: HarnessExposurePolicyInput,
 ): string | undefined => {
+  if (definition.source === "internal" && definition.domain === "pi_channel") {
+    // Only Durable has an authenticated run, user and conversation. Its
+    // admission projection restricts shared audiences to their own chat.
+    if (!input?.nativeAgent) return "Channel delivery requires a native conversation.";
+    if (definition.id === "channel_targets" || definition.id === "channel_send") return undefined;
+  }
+  if (input?.sharedWorkspace) {
+    const access = definition.capabilities;
+    // A process can access the host even when its working directory is bound.
+    const local = access.workspaceBound && !access.networkAccess &&
+      (access.sideEffect === "none" || access.sideEffect === "local-write");
+    const publicRead = access.publicDataOnly && definition.behavior?.readOnly;
+    // Only the current robot's scoped methods can pass external admission below.
+    const office = input.nativeAgent && definition.source === "external" && definition.id.startsWith(officePrefix);
+    if (!office && (definition.source !== "internal" || !(local || publicRead))) {
+      return "This capability requires the account owner's private context.";
+    }
+  }
   if (
     definition.source === "internal" &&
     INTERNAL_TERMINAL_COMPAT_TOOL_IDS.has(definition.id)

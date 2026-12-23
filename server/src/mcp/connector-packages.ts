@@ -1,4 +1,5 @@
 import path from "node:path";
+import { wecomOfficePackage } from "../integrations/wecom-office/package.ts";
 import { wenshuPackage } from "../wenshu/skill-package.ts";
 
 // Trusted local packages only. MCP responses never supply host paths.
@@ -7,10 +8,10 @@ export type ConnectorPackage = {
   id: `builtin~${string}`;
   directory: string;
   requiredTool: string;
-  skills: readonly { name: string; file: string }[];
+  skills: readonly { name: string; file: string; requiredTool?: string }[];
 };
 
-export const connectorPackages: readonly ConnectorPackage[] = [wenshuPackage];
+export const connectorPackages: readonly ConnectorPackage[] = [wenshuPackage, wecomOfficePackage];
 
 export function stagedSkillDirectory(root: string, pkg: ConnectorPackage) {
   return path.join(root, pkg.id.slice("builtin~".length), "skills");
@@ -25,13 +26,13 @@ export function indexConnectorSkills(packages: readonly ConnectorPackage[]): Rea
     }
     ids.add(owner.id);
     if (!owner.requiredTool.trim()) throw Error("Missing connector Skill tool: " + owner.id);
-    for (const {name, file} of owner.skills) {
+    for (const {name, file, requiredTool} of owner.skills) {
       if (!/^[a-z0-9]+(?:-[a-z0-9]+)*$/.test(name) || name.length > 64 ||
           file !== path.join(owner.directory, name, "SKILL.md")) {
         throw Error("Invalid connector Skill identity or path: " + name);
       }
       if (owners.has(name)) throw Error("Duplicate connector Skill: " + name);
-      owners.set(name, owner);
+      owners.set(name, requiredTool ? {...owner, requiredTool} : owner);
     }
   }
   return owners;

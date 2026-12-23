@@ -17,6 +17,7 @@ type Boundary = {
   nativeCallId: string; rawHash: string; definitionHash: string; workspaceRoot: string | null;
   frozen: FrozenNativeCall; approval: AgentApprovalRequest | null;
 };
+export type ApprovalCheck = (approval: AgentApprovalRequest) => boolean;
 export type DurableApprovalIdentity = {
   userId: number; threadId: string; runId: string; taskId: TaskId; conversationId: ConversationId;
   nativeCallId: string; approvalId: string; frozenCallId: string; toolId: string; inputHash: string;
@@ -134,7 +135,8 @@ export async function listDurableApprovals(harness:Harness, owner:{userId:number
 
 /** Internal authenticated caller supplies actor separately from the requested
  * identity. No public raw-signal endpoint, no caller-chosen signal key. */
-export async function resolveDurableApproval(harness:Harness, actorUserId:number, request:DurableApprovalIdentity, allow:boolean, conversationId:ConversationId, includeChild = false) {
+export async function resolveDurableApproval(harness:Harness, actorUserId:number, request:DurableApprovalIdentity, allow:boolean, conversationId:ConversationId, includeChild = false,
+  current?: ApprovalCheck) {
   if (actorUserId !== request.userId || typeof allow !== "boolean" || (!includeChild && conversationId !== request.conversationId)) throw new Error("Approval identity mismatch.");
   const run = agentRunStore.get(request.runId);
   if (!run || run.userId !== actorUserId || run.threadId !== request.threadId || run.status !== "running")
@@ -148,7 +150,15 @@ export async function resolveDurableApproval(harness:Harness, actorUserId:number
         createInvocationInputHash(identity(b)) !== createInvocationInputHash(request) ||
         !record.state.signals?.some(s => s.signal === approvalSignal.name && s.key === key(b))) return "not_pending" as const;
     if (!(await belongsToApprovalScope(tx,conversationId,record.conversationId,includeChild))) return "not_pending" as const;
-    return tx.signal(record.id, approvalSignal, key(b), {allow});
+    // A remote grant can disappear while awaiting the native transaction.
+    // Check the actual memo here, and roll back a revocation during signal admission.
+    if (current && (b.approval.toolCallId !== b.frozen.id || b.approval.inputHash !== b.frozen.inputHash ||
+        b.approval.toolId !== b.frozen.toolId || b.definitionHash !== definitionHash(b.frozen.toolId) ||
+        b.frozen.inputHash !== createInvocationInputHash({toolId:b.frozen.toolId,args:b.frozen.args,source:b.frozen.source}) ||
+        !current(b.approval))) return "not_pending" as const;
+    const delivered = await tx.signal(record.id, approvalSignal, key(b), {allow});
+    if (current && !current(b.approval)) throw Error("Remote approval authority changed");
+    return delivered;
   }, ctx);
   // Resume only after a validated signal has been durably admitted.
   if (result === "delivered") harness.resume();

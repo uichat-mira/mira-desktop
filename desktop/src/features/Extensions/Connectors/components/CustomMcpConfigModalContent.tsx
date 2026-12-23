@@ -5,23 +5,6 @@ import type { ManualMcpServer } from "@/shared/api/tools";
 import type { CustomMcpMode } from "../manualConfig";
 import { parseCustomMcpConfig, formatCustomMcpConfig } from "../manualConfig";
 
-const LOCAL_TEMPLATE = `{
-  "mcpServers": {
-    "my-local-server": {
-      "command": "npx",
-      "args": ["-y", "@modelcontextprotocol/server-name"]
-    }
-  }
-}`;
-const CLOUD_TEMPLATE = `{
-  "mcpServers": {
-    "my-cloud-server": {
-      "url": "https://example.com/mcp",
-      "headers": {}
-    }
-  }
-}`;
-
 export default function CustomMcpConfigModalContent({
   onCancel,
   onSubmit,
@@ -31,8 +14,8 @@ export default function CustomMcpConfigModalContent({
 }) {
   const { t } = useTranslation();
   const [mode, setMode] = useState<CustomMcpMode>("local");
-  const [localJson, setLocalJson] = useState(LOCAL_TEMPLATE);
-  const [cloudJson, setCloudJson] = useState(CLOUD_TEMPLATE);
+  const [localJson, setLocalJson] = useState("");
+  const [cloudJson, setCloudJson] = useState("");
   const [accepted, setAccepted] = useState(false);
   const [saving, setSaving] = useState(false);
   const [saveError, setSaveError] = useState<string | null>(null);

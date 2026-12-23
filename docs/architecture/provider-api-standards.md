@@ -1,20 +1,23 @@
 ---
-status: current
+status: superseded
 owner: runtime
 last_verified: 2026-09-16
 layer: schema
 module: ModelSetting
 feature: ProviderStandards
-doc_type: current-contract
-canonical: true
+doc_type: historical
+canonical: false
+superseded_by: ../LANGUAGE_MODELS_CURRENT_TRUTH.md
 related:
-  - ../PROVIDER_CURRENT_TRUTH.md
-  - ../provider/README.md
-  - provider-proxy-api.md
+  - ../LANGUAGE_MODELS_CURRENT_TRUTH.md
+  - ../architecture/language-model-settings-api.md
+  - model-config-api.md
   - ../archive/provider/README.md
 ---
 
 # Provider Template 与 Adapter 标准
+
+> **历史合同（2026-12-21）**：本页描述的旧 ProviderTemplate / Chat·Embedding·Rerank adapter / 旧角色矩阵已不再描述当前语言模型实现。当前语言模型见 [[LANGUAGE_MODELS_CURRENT_TRUTH]] 与 [[architecture/language-model-settings-api]]；遗留非语言（voice）API 见 [[architecture/model-config-api]]。
 
 ## 1. 文档范围
 

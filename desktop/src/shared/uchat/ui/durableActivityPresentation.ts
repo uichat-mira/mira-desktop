@@ -5,9 +5,10 @@ export type ActivityAnchor = Extract<PublicActivity, { kind: "tool" | "child" }>
 export type ChildAnchor = Extract<ActivityAnchor, { kind: "child" }>;
 export type RunOutcome = Extract<PublicActivity, { kind: "run_outcome" }>;
 export type ActivityNode = { item: ActivityAnchor; children: ActivityNode[] };
+export type ThinkingRow = { id: string; text: string; before: number };
 export type ActivitySegment =
   | { kind: "content"; key: string; part: Exclude<ChatMessagePart, { type: "data" }> }
-  | { kind: "activity"; key: string; items: ActivityAnchor[] }
+  | { kind: "activity"; key: string; items: ActivityAnchor[]; thinking: ThinkingRow[] }
   | { kind: "outcome"; key: string; item: RunOutcome };
 
 export function readActivity(part: ChatMessagePart): PublicActivity | undefined {
@@ -37,12 +38,19 @@ export function projectActivity(parts: ChatMessagePart[]) {
       return;
     }
     const item = readActivity(part);
-    if (item?.kind === "tool" || item?.kind === "child") {
+    if (item?.kind === "model_thinking" || item?.kind === "tool" || item?.kind === "child") {
       if (!pending) {
-        pending = { kind: "activity", key: "activity:" + item.id, items: [] };
+        // The first live thought changes its native ID on commit. Keep the
+        // viewport mounted so a reader scrolling back retains their position.
+        const key = item.kind === "model_thinking" ? "thinking-window:" + segments.length : "activity:" + item.id;
+        pending = { kind: "activity", key, items: [], thinking: [] };
         segments.push(pending);
       }
-      pending.items.push(item);
+      if (item.kind === "model_thinking") {
+        pending.thinking.push({ id: item.id, text: item.text, before: pending.items.length });
+      } else {
+        pending.items.push(item);
+      }
     } else if (item?.kind === "run_outcome") {
       pending = undefined;
       // A successful direct answer needs no extra activity ornament.

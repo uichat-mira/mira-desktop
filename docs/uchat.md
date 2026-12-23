@@ -60,7 +60,6 @@ workspaceId
 modelName
 knowledgeBaseId
 roleId
-agentEnabled
 imageEnabled
 contextSummary
 contextSummaryUpdatedAt
@@ -129,7 +128,7 @@ OpenAI-compatible 原生 Provider 通过 Pi AI 1.8.0 ProviderRequestOptions.fetc
 
 ### Durable Activity 候选表达（AGT-086）
 
-UChat UI 只消费现有 canonical parts 的公开安全合同。Main 的每个公开正文块是顺序边界；连续真实 tool/child anchor 组成可折叠的紧凑 Activity 段，不跨正文移动活动。Child 只将连续、身份匹配的自有工具缩进；被其他活动或正文打断的后续工具保持原位置，并标注已知归属。状态直接映射 native anchor；折叠摘要仅统计可观察状态，不推断任务进展。已完成的 Child 默认收起，进行中或具有异常/待审批后代时默认展开。现有精确审批入口独立保留；普通成功问答不增加 Activity 或结算装饰。仅原生可公开的结果身份可用，目前没有安全结果 URL 合同，不制造链接、不展示调用参数、JSON、私有推理或 Child 私有正文。默认运行时及权限未改变。
+UChat UI 只消费现有 canonical parts 的公开安全合同。Main 的每个公开正文块是顺序边界；连续真实 tool/child anchor 组成可折叠的紧凑 Activity 段，不跨正文移动活动。Child 只将连续、身份匹配的自有工具缩进；被其他活动或正文打断的后续工具保持原位置，并标注已知归属。状态直接映射 native anchor；折叠摘要仅统计可观察状态，不推断任务进展。已完成的 Child 默认收起，进行中或具有异常/待审批后代时默认展开。现有精确审批入口独立保留；普通成功问答不增加 Activity 或结算装饰。仅原生可公开的结果身份可用，目前没有安全结果 URL 合同，不制造链接、不展示调用参数、JSON、签名或 Child 私有正文。默认运行时及权限未改变。
 
 Mac 实机可通过 `pnpm smoke:electron:chat:mac --durable-fixture --durable-child` 重现实际 native Child/read、折叠、Thread 切换与运行中刷新；该模式使用 loopback 协议 fixture 而非真实模型。真实模型后端烟测独立验证原生事件；真实模型与 Electron 联合验证和维护者视觉验收仍需完成。单独的 renderer 回归覆盖审批可达、等待/恢复、失败/取消、顺序和无活动问答。
 
@@ -149,7 +148,7 @@ R01 回归证据（2026-12-12，Mac）：真实 Streamdown DOM 新增回归验�
 - 终态以原生 `run_outcome.answerEntryId` 与精确的 `entry:<id>:<block>` 后缀识别最终答案；仅有明确答案且正常完成的过程可自动折叠。多块最终答案全部保留；失败、取消、不确定或缺少可信边界的历史保持可见，不猜测答案。
 - 过程和答案保留原有 keyed seat，收起不重挂载正文；Trajectory 反向定位以原始 activity/text ID 展开对应过程及嵌套活动。不移动审批控件、不改执行与授权。
 - R01 真人反馈发现成行/成段输出。SDK 实际默认 `progress.partialIntervalMs=100`、`persistWithinMs=1000`，旧 Chat 使用 `observeCommits()` 只能收到已落盘发布。改用原生 `observeDoc(LiveDoc)` 获取内存进度；存储提交仍负责工具/Child/Entry/结算顺序与 native seq。新 `live` 帧只承载根会话的临时文字/生成状态，不改已提交事实、不存入历史；同一会话流有序送达，最终 Entry 原子替换临时内容。保留现有安全过滤、owner/stream 隔离、SDK 写盘策略及普通 Remote Host committed-text 合同。无新增依赖或模型调用。
-- 正常生成统一使用三点等待动画（状态文字仅供辅助技术读取），重试等待和模型延迟仍显示真实状态；用户及助手气泡占满现有内容容器可用宽度，保留头像、角色对齐和外层最大宽度；没有原生状态不伪造，不转发 typed thinking、私有上下文或工具参数。正文不加淡入、逐字动画或人为缓冲；原生节流、模型分块、Markdown 渲染以及现有未完成凭据片段过滤仍可能影响实际可见粒度。
+- 正常生成统一使用三点等待动画（状态文字仅供辅助技术读取），重试等待和模型延迟仍显示真实状态；用户及助手气泡占满现有内容容器可用宽度，保留头像、角色对齐和外层最大宽度；没有原生状态不伪造，私有上下文和工具参数不转发，主模型思考展示见下文。正文不加淡入、逐字动画或人为缓冲；原生节流、模型分块、Markdown 渲染以及现有未完成凭据片段过滤仍可能影响实际可见粒度。
 - Mac 回归：服务端真实 Pi + faux provider 81 项通过（含安全片段、临时转提交、断线/恢复、审批及 Trajectory HTTP）；桌面端 51 项通过（含实时状态、历史折叠、原生 ID 双向定位、无重播）；root pnpm check exit 0。HTTP 测试本次用 NO_PROXY/no_proxy=127.0.0.1,localhost 排除本地代理误路由，未改全局配置。日志 .test-artifact/uchat-presentation/r02-live-{server-retry,desktop,check-retry}.log。
 - 缺口：未进行改后真实供应商/现场 Electron 复验；尚无完整的可信耗时展示，R03 过程动效、滚动锚定及线程恢复尚未施工。此轮仅施工与工程验证，不代替维护者验收。
 
@@ -193,7 +192,7 @@ R01 回归证据（2026-12-12，Mac）：真实 Streamdown DOM 新增回归验�
 
 - 消息、公开正文和活动的原生 ID 定位保留程序化 focus 与必要展开，不再为这些非交互容器绘制定位描边；按钮键盘焦点仍保留。
 - 明确 answered 且存在可信原生答案边界时，已完成/已失败的局部活动允许整轮默认收起；失败事实仍可展开，未结算、取消、不确定、审批等待不自动收起。耗时使用既有 elapsedMs 以本地化时分秒呈现，历史缺值不推测。
-- 相邻原生活动组独立限高 min(400px, 50vh)，短组保持自然高度，运行时贴底跟随，向上阅读停止，回到底部恢复；精确定位优先于跟随。公开发言保留原有分段和顺序，不合并跨公开文字的活动组。历史展开可浏览全部组内记录。跨多个公开发言的长过程整体布局仍待真人复验。
+- 每轮最多一个过程滚动区，按原顺序展示思考、中途发言和工具调用。公开发言仍分隔工具组，组内不单独滚动。短过程保持自然高度，上限为 min(400px, 50vh)。运行时跟随底部，上翻暂停，回到底部恢复，精确定位优先。生成中暂将最后一个活动之后的正文留在窗口外，出现后续活动时将中途发言纳入过程。完成后按 answerEntryId 划分最终答案，答案独立展示。
 - 本节只描述 UChat 过程表达，不涉及 Pi、审批、工具能力、预算或持久化。Trajectory 连续滚动见 [Trajectory Workbench](architecture/trajectory-workbench.md#dsk-046-continuous-event-browsing)，标题见下文。工程证据不代替维护者验收。
 
 ### 持久化边界
@@ -233,7 +232,7 @@ Thread detail
 
 ### DSK-046 · 首轮标题提前
 
-- 服务端标题触发及写回边界见 [CHAT_CURRENT_TRUTH · Normal Chat](CHAT_CURRENT_TRUTH.md#41-normal-chat)，普通问答与 Durable 共用该服务。
+- 服务端标题触发及写回边界见 [CHAT_CURRENT_TRUTH · 对话入口](CHAT_CURRENT_TRUTH.md#41-对话入口)。
 - Desktop 只对刚发送首轮的未命名线程观察摘要：共享单次在途读取，1 秒间隔、30 秒观察窗口、5 秒请求超时，命名或线程删除后停止，应用会话卸载时取消。只合并标题，不替换消息或触发主任务恢复；超出观察窗口时仍由正常历史刷新读取持久化标题。
 - Mac 实际 Electron + Host + Pi/SQLite + loopback 模型协议实验：普通问答和 Durable 均在 running 时显示新标题，Durable 主回复先结束后标题仍可独立显示；三次聊天 POST、三次主模型请求、三次标题请求，无重复。服务端相关回归 105/105，Desktop 相关回归 31/31，全仓 pnpm check exit 0。首次服务端测试失败原因为新增测试消息缺少 canonical text part，补齐后重跑通过。日志 .test-artifact/dsk-046/title-{server-r2,ui,electron,check}.log。Windows、真实模型和超过观察窗口的主会场体验未复验。
 - 收尾卫生复验：过期摘要不写回，流式增量不重复检查首轮命名资格；Desktop 76/76、Server 105/105、标题 Electron 三场景再次通过，root pnpm check exit 0。日志 .test-artifact/dsk-046/hygiene-{desktop,server,title-electron,check}.log。
@@ -246,11 +245,10 @@ Thread detail
 ```text
 activeThreadId = null
 composer draft exists
-draft agentEnabled = true
 no database Thread yet
 ```
 
-单纯进入 Welcome 不会预创建数据库 Thread。首次发送会通过 Repository 按当前 draft metadata（包括默认的 `agentEnabled=true`）创建 Thread；若用户在发送前执行需要持久 Thread 的显式操作（例如绑定 Workspace），Thread 可以由该操作提前创建。Sidebar 的“新对话”会 reset draft，并恢复同一个 Agent 默认值。
+单纯进入 Welcome 不会预创建数据库 Thread。首次发送会通过 Repository 按当前 draft metadata创建 Thread；若用户在发送前执行需要持久 Thread 的显式操作（例如绑定 Workspace），Thread 可以由该操作提前创建。Sidebar 的“新对话”会 reset draft。
 
 这避免仅打开 Welcome 页面就制造空历史记录。已有 Thread hydration 后继续使用自己的持久化 metadata；Welcome 默认值不会改写历史 Thread。
 
@@ -279,18 +277,9 @@ attachments[]
 
 Desktop integration 在现有模型/执行强度菜单增加 Thread 自动审批选择；Welcome draft 在创建 Thread 时一并提交，切换视图不改变其他线程配置。Thread metadata `toolApprovalThreshold` 仅传递 off/low/medium/high/null（null 继承）。账号默认由 Host /agent-approval-settings 持有，Composer 在保存期间仅禁止当前线程发送及冲突设置。普通审批由现有工具执行合同及 Pi Durable 所有；UChat 不自行审批、不复制评级或权限规则。具体规则与验收边界见 TOOL_CURRENT_TRUTH §0.18 SMOKE-04。
 
-### 7.1 默认 Agent 与兼容退路
+### 7.1 统一发送
 
-E05A 当前产品口径：
-
-- 新 Conversation 的 draft 默认 `agentEnabled=true`；
-- 主发送按钮始终表达为普通“发送”，不再把默认路径描述成“以智能体模式运行”；
-- Agent 开关暂时保留，作为历史 non-Agent / legacy RAG 的兼容退路；
-- 关闭后 UI 显式标记为 Compatibility Chat / 兼容 Chat，且不会改写历史 Thread；
-- Skill / Toolkit mention editor 与候选只在 Agent-enabled Conversation 中出现；
-- 角色对话不提供生图工具和手动配图入口。
-
-这是一阶段收口合同，不代表 legacy Normal/RAG 已退役。真正删除兼容路径属于 E05B。
+新建对话、续聊、编辑与重新生成统一使用 Pi Durable。输入框直接提供 Skill 和 Toolkit 候选，发送按钮不切换执行模式。旧知识库会话保持只读。角色对话不提供生图工具和手动配图入口。
 
 ## 8. 附件上传
 
@@ -462,3 +451,14 @@ UChat 当前能力缺口与非目标（区分已确认待修复缺陷和明确�
 - `desktop/src/features/chat/core/runtimePolicies.ts`；
 - `desktop/src/features/chat/components/UChatThread.tsx`；
 - `desktop/src/features/chat/adapters/chatMediaOrchestration.ts`。
+
+
+### 桌面端思考展示
+
+主模型返回的可读 thinking 与正文中的 `<think>` 内容按生成轮次归入独立的 `model_thinking` 活动，在对应工具调用之前显示，思考不会拆分滚动窗口。未完成的流式片段只在内存中保留，提交后写入消息 parts，不混入答案、标题或兼容文本流。有思考内容的过程在结束后默认展开，保留用户手动折叠选择。已脱敏标记的块、签名和子智能体私有内容不展示。远程设备和云端调用的历史与流式响应不包含该活动。已保存的旧消息不会自动回填。
+
+### 重启后恢复原任务
+
+恢复时按原任务准入时记录的工具范围校验技能包和已读资源。执行时仅保留原先获准、当前仍可用且指纹相同的工具，按交集重新确定可见技能。连接器临时离线不应导致无关任务恢复失败。技能内容变更、已读资源变更和请求身份不符仍拒绝恢复。
+
+存在未结算 Durable 任务时，独立的消息写入接口在修改会话历史前返回 409，避免重试覆盖用户消息并截断原助手绑定。任务结束后恢复普通写入。

@@ -265,16 +265,18 @@ describe("Browser Workbench product integration", () => {
   });
 
 
-  it("recovers the selected record without acquiring until explicit restore", async () => {
+  it("resumes only the visible saved page once and keeps other pages dormant", async () => {
     const { bridge } = createNative();
     const recovery = createLocalWorkbenchRecovery(localStorage, "test", (id) => id.startsWith("chat:thread:"));
     const sessionId = "chat:thread:recovery";
     const seed = new WorkbenchRuntime(recovery);
     registerBrowserWorkbench(seed, true);
     seed.activateSession(sessionId);
+    seed.openSurface("browser", { instanceId: "other", resourceAddress: "https://example.org/other" });
     seed.openSurface("browser", { instanceId: "saved", title: "Saved page", resourceAddress: "https://example.org/recovered" });
     seed.openSurface("browser", { instanceId: "closed", title: "Closed page" });
     seed.closeSurface("closed");
+    seed.setAuxiliaryVisible(false);
     seed.dispose();
     let runtime!: WorkbenchRuntime;
     function Probe() {
@@ -285,12 +287,18 @@ describe("Browser Workbench product integration", () => {
     const view = render(<WorkbenchApplicationStateProvider sessionKey={1} recovery={recovery}>
       <BrowserWorkbenchNativeProvider><BrowserWorkbenchRegistration /><Probe /></BrowserWorkbenchNativeProvider>
     </WorkbenchApplicationStateProvider>);
-    await screen.findByRole("button", { name: "恢复页面" });
+    await waitFor(() => expect(runtime.active()?.id).toBe("saved"));
     expect(runtime.tabs().some((tab) => tab.title === "Closed page")).toBe(false);
     expect(bridge.acquire).not.toHaveBeenCalled();
-    await userEvent.click(screen.getByRole("button", { name: "恢复页面" }));
+    act(() => runtime.setAuxiliaryVisible(true));
     await waitFor(() => expect(bridge.navigate).toHaveBeenCalledWith("lease:1", "https://example.org/recovered"));
+    act(() => runtime.setAuxiliaryVisible(false));
+    act(() => runtime.setAuxiliaryVisible(true));
     expect(bridge.acquire).toHaveBeenCalledTimes(1);
+    expect(bridge.navigate).toHaveBeenCalledTimes(1);
+    expect(runtime.store.getState().instances.other.dormant).toBe(true);
+    act(() => runtime.focusSurface("other"));
+    await waitFor(() => expect(bridge.navigate).toHaveBeenCalledWith("lease:2", "https://example.org/other"));
     view.unmount();
     await waitFor(() => expect(bridge.release).toHaveBeenCalledWith("lease:1"));
     expect(recovery.read(sessionId)?.tabs.some((tab) => tab.id === "saved")).toBe(true);

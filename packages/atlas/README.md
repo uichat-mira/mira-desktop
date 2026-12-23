@@ -1,10 +1,10 @@
 # @ui-chat-mira/atlas
 
-Atlas 知屿的数据底座与只读 MCP 候选实现（ATLAS-02 / ATLAS-03）。它在 `mira-desktop` workspace 内独立运行，拥有自己的入口、配置、数据库和测试；不导入 `desktop`、`server`、`core` 或 Agent/Harness，不依赖旧知识库或实验 POC 运行时。生产 schema 校验复用 Pi Schema，Embedding 复用 AI SDK，MCP 传输复用官方 `@modelcontextprotocol/sdk`；索引执行仅由独立 Pi Durable 1.8.0 Harness 原生 Task 承担，不共享 Mira Agent 的 Harness。
+Atlas 知屿的数据底座与只读 MCP 实现（ATLAS-02 / ATLAS-03，并由宿主侧 ATLAS-04B 装配）。它在 `mira-desktop` workspace 内独立运行，拥有自己的入口、配置、数据库和测试；不导入 `desktop`、`server`、`core` 或 Agent/Harness，不依赖旧知识库或实验 POC 运行时。生产 schema 校验复用 Pi Schema，Embedding 复用 AI SDK，MCP 传输复用官方 `@modelcontextprotocol/sdk`；索引执行仅由独立 Pi Durable 1.8.0 Harness 原生 Task 承担，不共享 Mira Agent 的 Harness。当前产品事实见 [docs/ATLAS_CURRENT_TRUTH.md](../../docs/ATLAS_CURRENT_TRUTH.md)。
 
 - 工作项：Issue #592 `[DSK-034] 知屿 ATLAS-02 — 独立工程与数据底座`；Issue #596 `[DSK-035] 知屿 ATLAS-03 — 正式混合检索与独立 MCP 服务`
 - 交付基线：`e9c7891b76b6361b77549b155a1124e350ec4c0f`（`dev`）
-- 状态：candidate implementation；包含独立 stdio MCP 只读服务，不包含 ATLAS-04/05 的管理 UI、产品打包或真实规模验收。
+- 状态：current implementation；包内提供独立 stdio 只读 MCP、数据底座与管理接口；宿主侧已接入 `/atlas` 工作台、加密模型设置与内置 MCP。产品打包、真实云端规模与 Windows 验收仍未完成，见 [docs/ATLAS_CURRENT_TRUTH.md](../../docs/ATLAS_CURRENT_TRUTH.md)。
 
 ## 1. 边界
 
@@ -18,7 +18,7 @@ Atlas 知屿的数据底座与只读 MCP 候选实现（ATLAS-02 / ATLAS-03）�
 - 独立 stdio MCP 服务：`atlas_list` / `atlas_search` / `atlas_read`；
 - 显式 Embedding Provider 配置与响应校验。
 
-不负责：MCP 写入/管理工具、Agent 接入、Rerank 实现、生成模型、Desktop 管理 UI、生产打包、旧知识库迁移、云端知识库。POC `experiments/atlas-poc/` 保留为历史实验基线，本包不导入它。
+不负责：MCP 写入/管理工具、Agent 工具装配（由宿主 `server/src/atlas/builtin.ts` 与 Harness 负责）、Rerank 实现、生成模型、Desktop 管理 UI（由 `desktop/src/features/Atlas` 提供）、生产打包、旧知识库迁移、云端知识库。POC `experiments/atlas-poc/` 保留为历史实验基线，本包不导入它。
 
 ## 2. 快速开始
 
@@ -146,14 +146,14 @@ atlas.close();
 
 - `AtlasManager` 是唯一管理写入面：collection/document 变更、游标分页轻量摘要列表（默认 50、上限 200、稳定 `(updatedAt DESC, id DESC)` 排序、键集游标绑定筛选）、任务 request/run/retry/inspect、状态统计。
 - `AtlasReader` 是只读消费面：`listCollections`、`search`、`read`、`stats`。它使用同一数据库和活动索引代，不修改原始资产；查询向量缓存可产生内部写入。list/read 不要求 Embedding 模型；search 是否需要模型由当前检索模式决定。
-- 检索策略全局持久化在共享数据库的 `meta.retrieval_policy`，管理 HTTP 搜索与独立 MCP 读取同一份配置，修改立即跨进程生效，不重建索引、不改模型指纹或语料版本。支持 `hybrid`、`lexical`（纯全文）和 `vector`（纯向量）；混合模式对两路候选做加权 RRF，默认等权 50/50、`k=60`、每路候选 40、默认返回 8。纯全文不请求查询向量且不需要模型；纯向量跳过全文召回。缺少必要依赖（模型授权或活动索引）时明确失败，不静默切换模式。
+- 检索策略全局持久化在共享数据库的 `meta.retrieval_policy`，管理 HTTP 搜索与独立 MCP 读取同一份配置，修改立即跨进程生效，不重建索引、不改模型指纹或语料版本。支持 `hybrid`、`lexical`（纯全文）和 `vector`（纯向量）；混合模式对两路候选做加权 RRF，默认等权 50/50、`k=60`、每路候选 40、默认返回 5。纯全文不请求查询向量且不需要模型；纯向量跳过全文召回。缺少必要依赖（模型授权或活动索引）时明确失败，不静默切换模式。
 - 检索结果包含原始字符区间；阅读时再次校验区间与原始内容完全一致，否则 `DATA_INTEGRITY`。`read` 支持 `startOffset` 和 `nextOffset`，用于按字符预算续读长文档。非零 startOffset 必须提供 documentVersion，在同一读取事务内校验当前版本。详见 [DSK-049 检索策略](../../docs/atlas/DSK-049-retrieval-policy.md)。
 - 检索 `meta` 保留生效参数：`mode`、`limit`/`limitSource`、`fusion.{rrfK,candidateLimit,weights}`、完整 `policy`、`index`、embedding/timing 统计。`rerank` 明确为 `not_configured`，生成调用为 0。
 - MCP 服务只包装 `AtlasReader`，不暴露 `AtlasManager`，因此无法通过协议创建、修改或删除知识。
 
 ### 检索策略与优先级
 
-策略字段严格校验：`mode` 为 `hybrid|lexical|vector`；`lexicalWeight`/`vectorWeight` 为 1–99 的整数且合计 100（纯模式保留混合权重，切换回混合时恢复；生效权重固定为 100/0 或 0/100）；`rrfK` 1–1000；`candidateLimit` 1–200 且不小于 `defaultLimit`；`defaultLimit` 1–20。未知字段、非整数、越界和不一致权重返回 `INVALID_ARGUMENT`；持久化值被篡改时返回 `DATA_INTEGRITY`，不静默回退默认值。恢复默认返回等权混合、`k=60`、候选 40、默认返回 8。
+策略字段严格校验：`mode` 为 `hybrid|lexical|vector`；`lexicalWeight`/`vectorWeight` 为 1–99 的整数且合计 100（纯模式保留混合权重，切换回混合时恢复；生效权重固定为 100/0 或 0/100）；`rrfK` 1–1000；`candidateLimit` 1–200 且不小于 `defaultLimit`；`defaultLimit` 1–20。未知字段、非整数、越界和不一致权重返回 `INVALID_ARGUMENT`；持久化值被篡改时返回 `DATA_INTEGRITY`，不静默回退默认值。恢复默认返回等权混合、`k=60`、候选 40、默认返回 5。
 
 - 优先级：调用方显式 `limit` 覆盖策略 `defaultLimit`；省略时使用策略默认。出厂配置沿用 `max(40, 5 × limit)`，自定义配置每路取 `max(policy.candidateLimit, effective limit)`，上限 200。管理搜索与 MCP 均遵循同一规则，MCP `limit` 省略时使用当前持久化默认值。
 - 集合规则：本项只有全局策略，不支持按集合覆盖；任何单集合或多集合范围使用同一份策略。跨集合候选在同一个全局 RRF 中排序，分数相同时按 `chunkId` 升序确定次序。
@@ -200,7 +200,7 @@ node packages/atlas/src/mcp-bin.ts --db /path/to/atlas.sqlite
 
 边界与预算：
 
-- 每次 search 默认 8 条、最多 20 条；每条片段最多 600 字符。
+- 每次 search 默认 5 条、最多 20 条；每条片段最多 600 字符。
 - `atlas_read` 默认 4000 字符、最多 12000 字符。
 - 文档阅读被截断时返回 `range`、`nextOffset` 和 `continuation`；用完整的 `continuation.arguments`（含 `document_version` 与 `start_offset`）继续读取下一段。非零偏移必须绑定版本；内容已改变时返回 `SOURCE_CHANGED`，重新检索/阅读，不返回不同版本片段。`start_offset` 是原始文档的绝对 UTF-16 code unit 位置，不能与 `chunk_id` 同时使用。
 - search 结果或 chunk 阅读若被截断，也带版本绑定的 `continuation`（重新读取完整的同版本 chunk，替换原截断预览而不是拼接）；当前片段上限 600 大于默认切片长度，因此正常情况下不会触发。
@@ -306,13 +306,15 @@ export ATLAS_OPENAI_EMBED_DIM=...
 - 中文词法仍为显式 CJK bigram；单字查询、词典分词、专有名词召回弱于 ICU/词典方案。
 - 一个数据库同一时刻只服务一个活动 provider fingerprint；模型切换需要完整重建并原子切换。
 - 没有多用户 ACL；访问边界是本地数据库内的 collection/document 状态。
-- 原生任务由显式 index run 驱动，无守护进程；远程响应返回但缓存未提交时崩溃可能重复实际模型调用，发布回执存在时不会重复发布。
+- 独立 CLI/MCP 不启动守护进程，索引任务需显式驱动；Mira 宿主则在启动、资产变更与显式恢复时唤醒同一 `AtlasHost` driver，应用退出后不承诺后台常驻，下一次启动恢复可恢复任务。远程响应返回但缓存未提交时崩溃可能重复实际模型调用，发布回执存在时不会重复发布。
 - 第一轮 Linux 验证见技术报告；第三轮在 Mac Apple Silicon、Node 26.13.1、SQLite 3.54.1 上完成 42 项测试、跨进程恢复、v1 迁移和原生扩展 smoke。Windows 与打包产物尚未复验。
 - 未执行真实 Cloudflare/OpenAI-compatible live 调用；未验证生产规模、账单、限流、Windows 原生扩展加载和打包成本。
 - MCP 自动化证据在 Linux 上使用官方 Node 26.13.1（与 Desktop 锁定 runtime 对齐）和 Node 24.22.3 均通过；Mac Node 26.13.1 已复验独立 stdio 协议；真实模型、Windows 实机与产品包联合验收仍归 ATLAS-05。Rerank 未实现，当前只有 `not_configured` 状态。
-- 管理 UI、检索测试面板与产品打包属于 ATLAS-04/05。
+- `/atlas` 管理 UI 已由宿主与桌面提供；独立检索测试面板、产品打包与真实规模验收仍未完成，见 [docs/ATLAS_CURRENT_TRUTH.md](../../docs/ATLAS_CURRENT_TRUTH.md)。
 
 ## 9. 验证
+
+> 以下保留历史验证记录；2026-12-21 文档审计在 Node 26.13.1 复跑 `pnpm --filter @ui-chat-mira/atlas test`，结果为 **74 tests / 74 pass**。历史数字不代表当前测试总数。
 
 最近一次维护者整改验证（详见 `docs/atlas/ATLAS-03-mcp-service.md`）：
 

@@ -1,3 +1,4 @@
+import { cancelSignIn, finishSignIn, oauthOwner, startSignIn } from "./oauth.js";
 import type { FastifyPluginAsync } from "fastify";
 import { Readable } from "node:stream";
 import { success } from "@/utils/index.js";
@@ -42,6 +43,7 @@ import {
 } from "../tools/tool-lab-browser-runs.js";
 
 import {
+  checkedServerRow, revokeOAuth,
   connectExternalMcpServer,
   importExternalMcpServers,
   deleteExternalMcpServer,
@@ -60,6 +62,7 @@ import { webSearchSettingsRepository } from "@/db/repositories/web-search-settin
 import { integrationCapabilitiesRepository } from "@/db/repositories/integration-capabilities.repository.js";
 import { integrationInstancesRepository } from "@/db/repositories/integration-instances.repository.js";
 import { wecomSettingsRepository } from "@/db/repositories/wecom-settings.repository.js";
+import { defaultRobotId, robotOwner } from "@/integrations/wecom/smart-robot.js";
 import { resolveWecomConfig } from "@/integrations/wecom/config.js";
 import { mcpBadRequest } from "../tools/core/errors.js";
 import { withWorkbenchMetadata } from "../tools/workbench-metadata.js";
@@ -78,8 +81,7 @@ const upsertDefaultWecomResources = (input: {
   smartRobotSecret?: string;
   smartRobotKnowledgeBaseId?: string;
   smartRobotReplyMode?: "stream" | "send";
-}) => {
-  const current = resolveWecomConfig();
+}, current: ReturnType<typeof resolveWecomConfig>) => {
   const next = {
     corpId: input.corpId?.trim() ?? current.corpId,
     agentId: input.agentId?.trim() ?? current.agentId,
@@ -92,7 +94,7 @@ const upsertDefaultWecomResources = (input: {
     smartRobotBotId:
       input.smartRobotBotId?.trim() ?? current.smartRobotBotId,
     smartRobotSecret:
-      input.smartRobotSecret?.trim() ?? current.smartRobotSecret,
+      input.smartRobotSecret?.trim() || current.smartRobotSecret,
     smartRobotKnowledgeBaseId:
       input.smartRobotKnowledgeBaseId?.trim() ?? current.smartRobotKnowledgeBaseId,
     smartRobotReplyMode:
@@ -127,7 +129,7 @@ const upsertDefaultWecomResources = (input: {
         appSecret: next.appSecret,
         contactsSecret: next.contactsSecret,
       },
-      enabled: true,
+      enabled: defaultInstance.enabled,
       isDefault: true,
     }) ?? defaultInstance;
 
@@ -168,9 +170,9 @@ const upsertDefaultWecomResources = (input: {
   if (smartRobotCapability) {
     integrationCapabilitiesRepository.update(smartRobotCapability.id, {
       name: smartRobotCapability.name || "Default Smart Robot",
-      enabled: true,
-      knowledgeBaseId: next.smartRobotKnowledgeBaseId || null,
+      knowledgeBaseId: null,
       config: {
+        ...smartRobotCapability.config,
         botId: next.smartRobotBotId,
         secret: next.smartRobotSecret,
         replyMode: next.smartRobotReplyMode,
@@ -184,7 +186,7 @@ const upsertDefaultWecomResources = (input: {
       name: "Default Smart Robot",
       enabled: true,
       isDefault: false,
-      knowledgeBaseId: next.smartRobotKnowledgeBaseId || null,
+      knowledgeBaseId: null,
       config: {
         botId: next.smartRobotBotId,
         secret: next.smartRobotSecret,
@@ -261,11 +263,38 @@ const resolveToolLabBrowserRunStep = (input: {
 
 const mcpRoutes: FastifyPluginAsync = async (app) => {
   initializeHarnessRuntime();
+  app.addHook("preHandler", async request => {
+    if (!request.routeOptions.url?.includes("/mcp/external/servers/:id")) return;
+    const row = checkedServerRow((request.params as { id: string }).id, request.authUser?.id);
+    if (oauthOwner(row) !== undefined && (request.remoteDevice || request.cloudRemoteCaller))
+      throw unauthorized("Local sign-in required");
+  });
+
+  type OAuthRequest = { Params: { id: string; action: string }; Body: { ticket?: string } };
+  app.post<OAuthRequest>(
+    "/mcp/external/servers/:id/oauth/:action",
+    routeHandler<OAuthRequest>("OAuth failed", async (request, reply) => {
+      const userId = requireAuthenticatedUserId(request);
+      const { id, action } = request.params;
+      const row = checkedServerRow(id, userId);
+      if (oauthOwner(row) === undefined) throw mcpNotFound("OAuth unavailable");
+      reply.header("Cache-Control", "no-store");
+      switch (action) {
+        case "start": return success(await startSignIn(row));
+        case "finish": await finishSignIn(id, request.body?.ticket); break;
+        case "cancel": cancelSignIn(id, request.body?.ticket); break;
+        case "revoke": revokeOAuth(id, userId); break;
+        default: throw mcpNotFound("Unknown OAuth action");
+      }
+      return success(true);
+    }),
+  );
+
   app.post(
     "/mcp/external/servers/import",
     { schema: { tags: ["Tools"], summary: "Import manual MCP servers without connecting" } },
     routeHandler("Failed to import MCP servers", async (request) =>
-      success(importExternalMcpServers(request.body))),
+      success(importExternalMcpServers(request.body, request.remoteDevice || request.cloudRemoteCaller ? undefined : request.authUser?.id))),
   );
 
   app.get(
@@ -282,8 +311,8 @@ const mcpRoutes: FastifyPluginAsync = async (app) => {
         },
       },
     },
-    routeHandler("Failed to list external MCP servers", async () =>
-      success(listExternalMcpServers())),
+    routeHandler("Failed to list external MCP servers", async (request) =>
+      success(listExternalMcpServers(request.remoteDevice || request.cloudRemoteCaller ? undefined : request.authUser?.id))),
   );
 
   app.post<{ Params: { id: string } }>(
@@ -298,7 +327,7 @@ const mcpRoutes: FastifyPluginAsync = async (app) => {
       },
     },
     routeHandler("Failed to connect external MCP server", async (request) =>
-      success(await connectExternalMcpServer(request.params.id))),
+      success(await connectExternalMcpServer(request.params.id, request.authUser?.id))),
   );
 
   app.patch<{
@@ -361,7 +390,7 @@ const mcpRoutes: FastifyPluginAsync = async (app) => {
       },
     },
     routeHandler("Failed to discover external MCP server capabilities", async (request) =>
-      success(await discoverExternalMcpServer(request.params.id))),
+      success(await discoverExternalMcpServer(request.params.id, request.authUser?.id))),
   );
 
   app.get<{ Params: { id: string } }>(
@@ -613,8 +642,7 @@ const mcpRoutes: FastifyPluginAsync = async (app) => {
       },
     },
     routeHandler("Failed to get WeCom config", async () => {
-      const current = resolveWecomConfig();
-      return success(current);
+      return success({ ...resolveWecomConfig(), smartRobotSecret: "" });
     }),
   );
 
@@ -690,20 +718,18 @@ const mcpRoutes: FastifyPluginAsync = async (app) => {
         const smartRobotKnowledgeBaseId = request.body.smartRobotKnowledgeBaseId?.trim();
         if (smartRobotKnowledgeBaseId) throw mcpBadRequest("Legacy knowledge-base binding has been retired");
 
-        const next = upsertDefaultWecomResources({
-          corpId: request.body.corpId,
-          agentId: request.body.agentId,
-          appSecret: request.body.appSecret,
-          contactsSecret: request.body.contactsSecret,
-          robotWebhookUrl: request.body.robotWebhookUrl,
-          robotWebhookSecret: request.body.robotWebhookSecret,
-          smartRobotBotId: request.body.smartRobotBotId,
-          smartRobotSecret: request.body.smartRobotSecret,
-          smartRobotKnowledgeBaseId: request.body.smartRobotKnowledgeBaseId,
-          smartRobotReplyMode: request.body.smartRobotReplyMode,
-        });
+        const robotId = defaultRobotId();
+        const current = resolveWecomConfig();
+        const { smartRobotBotId, smartRobotSecret, smartRobotReplyMode } = request.body;
+        const changed = (smartRobotBotId !== undefined && smartRobotBotId.trim() !== current.smartRobotBotId)
+          || smartRobotSecret?.trim()
+          || (smartRobotReplyMode && smartRobotReplyMode !== current.smartRobotReplyMode);
+        if (robotId && changed) {
+          await app.wecomRobots.invalidate(robotOwner(request), robotId);
+        }
+        const next = upsertDefaultWecomResources(request.body, current);
         wecomSettingsRepository.update(next);
-        return success(next);
+        return success({ ...next, smartRobotSecret: "" });
       }),
   );
 

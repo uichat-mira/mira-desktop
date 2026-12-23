@@ -1,8 +1,20 @@
-# 独立语言模型配置 API
+---
+status: current
+owner: language-models
+last_verified: 2026-12-21
+layer: raw-source
+module: LanguageModels
+feature: LanguageModelSettingsAPI
+doc_type: current-contract
+canonical: true
+related:
+  - ../LANGUAGE_MODELS_CURRENT_TRUTH.md
+  - ../provider/FIRST_MODEL_SETUP.md
+  - provider-proxy-api.md
+  - model-config-api.md
+---
 
-Status: In progress — Main/Utility runtime cutover
-Owner: language-models
-Last verified: 2026-12-21
+# 独立语言模型配置 API
 
 新语言模型配置不读取、同步、迁移或写入旧 Provider/ModelRoleConfig 数据。当前已建设独立配置数据域、模型发现及 Pi AI 原生调用测试入口；主模型和辅助模型绑定已独立建设；标题、长期记忆整理及显式线程摘要已切换至辅助模型；默认普通对话及 Durable Main/Child 已切换至新主模型；其余语言模型消费者也已切换。
 
@@ -54,14 +66,14 @@ Last verified: 2026-12-21
 
 ## 主模型运行链路
 
-- `main-model.ts` 只解析当前账户的 main 绑定；默认普通对话 `main-chat.ts` 与 Durable Main/Child 使用同一 Pi 原生模型注册逻辑。Child 默认共享 Main，不读取旧 agentTask。历史会话的模型身份不自动迁移。
+- `main-model.ts` 只解析当前账户的 main 绑定；Durable Main/Child 使用同一 Pi 原生模型注册逻辑。Child 默认共享 Main，不读取旧 agentTask。历史会话的模型身份不自动迁移。
 - 自动匹配优先使用精确 ID、协议与端点，输入模态及窗口可复用 Pi 同 ID 一致值。未知窗口传 0，未知输出上限不向 OpenAI 协议填入虚构值，Claude 要求显式设置输出上限。未知窗口不触发 Pi 原生阈值压缩；未知图像/推理能力不宣称支持。普通对话沿用现有原生上下文投影；文件解析后进入 Pi 文本输入，图片使用本地上传或 inline，不传宿主文件路径。
 - 原生 ModelRef 由账户、接入商 ID、明确协议、端点及模型运行参数生成非凭据指纹；Run 在 admission 保存该身份，恢复时继续使用已有身份校验。改变绑定拒绝恢复，不重新执行旧工具。
 - 本地契约验证涵盖 Main/Child 同模型、实际 tool call/receipt、协议路径、图像、SOCKS5、空闲超时、会话身份及普通对话流式。2026-12-21 主会场通过 OpenAI Chat Completions 在隔离配置使用 `deepseek/deepseek-flash` 模板验证 `deepseek-v4.1-flash-1214`，随机色块识别及主智能体读取合成 PNG 均通过。
 
 ## 第三批清退边界（历史）
 
-- 普通对话、Durable、Task、后台和业务 Skill 不再消费旧生成配置。删除旧 LLM service、Task model service、旧聊天工具循环、厂商聊天适配器及 Planner 结构化输出。旧 resolver 仅允许 embedding/rerank。
+- Durable、Task、后台和业务 Skill 不再消费旧生成配置。删除旧 LLM service、Task model service、旧聊天工具循环、厂商聊天适配器及 Planner 结构化输出。旧 resolver 仅允许 embedding/rerank。
 - 设置 → 检索模型仅保留向量与排序，旧混合备份入口不再展示。旧共享 Provider/ModelConfig 存储及 API 暂保留供检索与其他非语言域使用，不 DROP 表、不迁移或删除历史数据；它们不再是语言生成配置权威。
 - 聊天发送可用性与模型名称基于账户新 main 绑定及目录；修改新接入商或绑定触发刷新。
 

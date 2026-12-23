@@ -3,20 +3,15 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 vi.mock("@/shared/lib/request", () => ({
   get: vi.fn(),
   post: vi.fn(),
-  put: vi.fn(),
   patch: vi.fn(),
   del: vi.fn(),
 }));
 
-import { get, post, put, patch, del } from "@/shared/lib/request";
+import { get, post, patch, del } from "@/shared/lib/request";
 import {
   getIntegrationProviders,
   getIntegrationInstances,
   getIntegrationCapabilities,
-  getIntegrationMicroApps,
-  updateIntegrationMicroApp,
-  getIntegrationCapabilityMicroAppBinding,
-  updateIntegrationCapabilityMicroAppBinding,
   createIntegrationInstance,
   updateIntegrationInstance,
   createIntegrationCapability,
@@ -31,7 +26,6 @@ import {
   type IntegrationProviderSummary,
   type IntegrationInstanceRecord,
   type IntegrationCapabilityRecord,
-  type MicroAppRecord,
   type IntegrationCapabilityStatus,
 } from "../integrations";
 
@@ -65,19 +59,6 @@ const sampleCapability: IntegrationCapabilityRecord = {
   config: {},
   runtime: {},
   isDefault: true,
-  createdAt: "2026-07-06T00:00:00.000Z",
-  updatedAt: "2026-07-06T00:00:00.000Z",
-};
-
-const sampleMicroApp: MicroAppRecord = {
-  id: "app-1",
-  type: "knowledge_query",
-  name: "知识查询",
-  description: "desc",
-  supportedAccessPoints: ["wecom"],
-  bindingSchema: { fields: [] },
-  runtimeKey: "knowledge_query",
-  enabled: true,
   createdAt: "2026-07-06T00:00:00.000Z",
   updatedAt: "2026-07-06T00:00:00.000Z",
 };
@@ -131,52 +112,6 @@ describe("integrations api", () => {
       "/integrations/capabilities?provider=wecom&instanceId=inst-1",
     );
     expect(result.capabilities).toEqual([sampleCapability]);
-  });
-
-  it("getIntegrationMicroApps 支持 type 过滤", async () => {
-    vi.mocked(get).mockResolvedValueOnce({ microApps: [sampleMicroApp] });
-
-    const result = await getIntegrationMicroApps({ type: "knowledge_query" });
-
-    expect(get).toHaveBeenCalledWith("/integrations/micro-apps?type=knowledge_query");
-    expect(result.microApps).toEqual([sampleMicroApp]);
-  });
-
-  it("updateIntegrationMicroApp 更新微应用", async () => {
-    vi.mocked(patch).mockResolvedValueOnce({ microApp: sampleMicroApp });
-
-    const result = await updateIntegrationMicroApp("app-1", { name: "New" });
-
-    expect(patch).toHaveBeenCalledWith("/integrations/micro-apps/app-1", {
-      name: "New",
-    });
-    expect(result.microApp).toBe(sampleMicroApp);
-  });
-
-  it("getIntegrationCapabilityMicroAppBinding 获取能力微应用绑定", async () => {
-    vi.mocked(get).mockResolvedValueOnce({ binding: null, microApp: null });
-
-    const result = await getIntegrationCapabilityMicroAppBinding("cap-1");
-
-    expect(get).toHaveBeenCalledWith(
-      "/integrations/capabilities/cap-1/micro-app-binding",
-    );
-    expect(result.binding).toBeNull();
-  });
-
-  it("updateIntegrationCapabilityMicroAppBinding 更新绑定", async () => {
-    vi.mocked(put).mockResolvedValueOnce({ binding: null, microApp: null });
-
-    const result = await updateIntegrationCapabilityMicroAppBinding("cap-1", {
-      microAppId: "app-1",
-      enabled: true,
-    });
-
-    expect(put).toHaveBeenCalledWith(
-      "/integrations/capabilities/cap-1/micro-app-binding",
-      { microAppId: "app-1", enabled: true },
-    );
-    expect(result.binding).toBeNull();
   });
 
   it("createIntegrationInstance 创建实例", async () => {

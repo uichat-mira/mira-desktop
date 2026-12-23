@@ -433,7 +433,7 @@ test("native admission offers the complete ready core and does not promote user-
   registerTool(webFetchTool);
   registerToolRuntimeReadiness("web_search", () => ({state:"unavailable",reason:"Search provider not configured"}));
   registerTool({
-    definition: {...readTool.definition,id:"github_issue",title:"GitHub Issue",description:"Inspect GitHub issue fixture",domain:"github"},
+    definition: {...readTool.definition,id:"calendar_event",title:"Calendar Event",description:"Inspect calendar event fixture",domain:"calendar"},
     execute: () => ({}),
   });
   const {result} = await run(exposure([],[]), [
@@ -442,7 +442,7 @@ test("native admission offers the complete ready core and does not promote user-
       expect(sections.environment).toContain(`Workspace root: ${root}`);
       expect(sections.environment).toContain(`Platform: ${process.platform}`);
       expect(sections.environment).toContain('paths relative to the workspace root ("." for the root)');
-      expect(sections.capabilities).toContain("User-selected tool group preferences for this turn: GitHub");
+      expect(sections.capabilities).toContain("User-selected tool group preferences for this turn: Calendar");
       expect(sections.capabilities).toContain("Some explicitly selected tool groups are not available");
       expect(sections.capabilities).toContain("Workspace Lookup");
       expect(sections.capabilities).toContain("Web: Web Fetch");
@@ -450,28 +450,28 @@ test("native admission offers the complete ready core and does not promote user-
       expect(sections.capabilities).toContain("tool_search");
       const offered=ctx.messages.flatMap(m=>m.role==="system"?m.toolsAdded??[]:[]).map(t=>t.name);
       expect(offered).toEqual(expect.arrayContaining(["read","list","glob","write","edit","terminal","web_fetch","tool_search"]));
-      expect(offered).not.toContain("github_issue");
+      expect(offered).not.toContain("calendar_event");
       expect(offered).not.toContain("web_search");
-      return turn(call("read-core","read",{path:"note.txt"}),call("discover-extension","tool_search",{query:"github_issue",limit:1}));
+      return turn(call("read-core","read",{path:"note.txt"}),call("discover-extension","tool_search",{query:"calendar_event",limit:1}));
     },
     ctx => {
       const offered=ctx.messages.flatMap(m=>m.role==="system"?m.toolsAdded??[]:[]).map(t=>t.name);
-      expect(offered).toContain("github_issue");
+      expect(offered).toContain("calendar_event");
       expect(offered).not.toContain("web_search");
       return fauxAssistantMessage("Core read and extension discovery available.");
     },
-  ],input=>({...input,requestedToolGroupIds:["github","missing-package"]}),false,async state=>{
+  ],input=>({...input,requestedToolGroupIds:["calendar","missing-package"]}),false,async state=>{
     for(const field of ["currentTaskFrame","nextAction","iterationCount","maxIterations","progressiveResolution","finalizationPacket","pendingToolCall","policyDecision","checkpoint"])expect(state).not.toHaveProperty(field);
     const prepared=await prepareDurableContext(state);
     expect(prepared).not.toHaveProperty("progressiveResolution");
     expect(prepared).not.toHaveProperty("toolIntent");
     expect(prepared.toolExposure?.eligibleTools).not.toContain("web_search");
-    expect(prepared.toolExposure?.exposedTools).not.toContain("github_issue");
+    expect(prepared.toolExposure?.exposedTools).not.toContain("calendar_event");
     return prepared;
   });
   expect(result.status).toBe("answered");
   expect(result.accounting.committedResponses).toBe(2);
-  expect(toolResults(result).find(m=>m.toolName==="tool_search")?.details).toMatchObject({loaded:["github_issue"]});
+  expect(toolResults(result).find(m=>m.toolName==="tool_search")?.details).toMatchObject({loaded:["calendar_event"]});
 },20000);
 
 

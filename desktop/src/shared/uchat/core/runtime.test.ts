@@ -308,7 +308,6 @@ test("uchat runtime derives UI capabilities from configured drivers", () => {
     deleteThread: true,
     editMessage: true,
     attachments: true,
-    agentEnabled: false,
     composerActions: [],
     messagePresentation: {},
   });
@@ -2175,7 +2174,6 @@ test("uchat runtime exposes configured composer actions and message presentation
     deleteThread: true,
     editMessage: true,
     attachments: true,
-    agentEnabled: false,
     composerActions: [
       {
         id: "upload-image",
@@ -2231,7 +2229,6 @@ test("uchat runtime can refresh UI capabilities without recreating the store", (
     deleteThread: true,
     editMessage: true,
     attachments: false,
-    agentEnabled: false,
     composerActions: [
       {
         id: "knowledge-base-picker",
@@ -2246,10 +2243,10 @@ test("uchat runtime can refresh UI capabilities without recreating the store", (
   });
 });
 
-test("uchat runtime forwards per-send agentEnabled to the run driver", async () => {
+test("uchat runtime forwards per-send toolkit choices to the run driver", async () => {
   let capturedOptions:
     | {
-        agentEnabled?: boolean;
+        requestedToolGroupIds?: string[];
       }
     | undefined;
 
@@ -2277,9 +2274,9 @@ test("uchat runtime forwards per-send agentEnabled to the run driver", async () 
   await runtime.selectThread("thread-1");
   runtime.setComposerText("hello agent");
 
-  await runtime.send({ agentEnabled: true });
+  await runtime.send({ requestedToolGroupIds: ["browser"] });
 
-  assert.deepEqual(capturedOptions, { agentEnabled: true });
+  assert.deepEqual(capturedOptions, { requestedToolGroupIds: ["browser"] });
 });
 
 test("hydration attaches the existing Durable run once and does not resubmit on thread switches",async()=>{
@@ -2335,7 +2332,7 @@ test("a delayed welcome admission retains its input and does not steal the newly
   let notifyCreation!: () => void;
   const creating = new Promise<void>(resolve => notifyCreation = resolve);
   const gate = new Promise<ChatThread>(resolve => resolveCreation = resolve);
-  let draftAgentEnabled = true;
+  let draftRoleId = "welcome-role";
   let capturedMetadata: Record<string, unknown> | undefined;
   const requests = new Map<string, ChatMessage>();
   let newThread = false;
@@ -2351,7 +2348,7 @@ test("a delayed welcome admission retains its input and does not steal the newly
   const runtime = new ChatRuntime({
     repository: repo,
     policies: { threadSelection: { autoSelectAfterLoad: "none" }, threadCreation: {
-      buildCreateInput: () => ({ metadata: { agentEnabled: draftAgentEnabled, roleId: "welcome-role" } }),
+      buildCreateInput: () => ({ metadata: { roleId: draftRoleId } }),
     } },
     runDriver: { async run(context, onEvent) {
       requests.set(context.thread.id, context.message);
@@ -2366,7 +2363,7 @@ test("a delayed welcome admission retains its input and does not steal the newly
   await creating;
   assert.equal(runtime.getRunStatus(null).type, "running");
   await runtime.selectThread("existing");
-  draftAgentEnabled = false;
+  draftRoleId = "other-role";
   runtime.setComposerText("existing draft");
   await runtime.send();
   assert.equal(runtime.getState().activeThreadId, "existing");
@@ -2374,7 +2371,7 @@ test("a delayed welcome admission retains its input and does not steal the newly
   newThread = true;
   resolveCreation(createThread({ id: "created", metadata: capturedMetadata }));
   await welcome;
-  assert.deepEqual(capturedMetadata, { agentEnabled: true, roleId: "welcome-role" });
+  assert.deepEqual(capturedMetadata, { roleId: "welcome-role" });
   assert.equal(runtime.getState().activeThreadId, "existing");
   assert.deepEqual(requests.get("created")?.parts, [{ type: "text", text: "welcome draft" }]);
   assert.deepEqual(requests.get("existing")?.parts, [{ type: "text", text: "existing draft" }]);

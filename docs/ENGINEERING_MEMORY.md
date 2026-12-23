@@ -51,7 +51,7 @@ UIChat Mira 从 2026 年 8 月开始进入 **功能稳定迭代阶段**。
 
 UIChat Mira 是本地优先、桌面优先、多 Provider 的个人 AI 工作台。
 
-Chat、RAG、Agent、MCP、Skill、SubAgent 与微应用可以共存，但每项能力必须分别证明：
+Chat、RAG、Agent、MCP、Skill、SubAgent 与连接器可以共存，但每项能力必须分别证明：
 
 - 产品入口存在；
 - 边界清楚；

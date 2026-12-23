@@ -1,25 +1,23 @@
 ---
-status: current
+status: superseded
 owner: runtime
 last_verified: 2026-09-16
 layer: wiki
 module: ModelSetting
 feature: ProviderRuntimeTruth
-doc_type: current-snapshot
-canonical: true
+doc_type: historical
+canonical: false
+superseded_by: LANGUAGE_MODELS_CURRENT_TRUTH.md
 related:
+  - LANGUAGE_MODELS_CURRENT_TRUTH.md
   - provider/README.md
-  - provider/FIRST_MODEL_SETUP.md
-  - architecture/provider-api-standards.md
-  - architecture/provider-proxy-api.md
-  - EVALUATION_CURRENT_TRUTH.md
-  - CURRENT_PRODUCT_TRUTH.md
+  - architecture/language-model-settings-api.md
   - archive/provider/README.md
 ---
 
 # UIChat Mira Provider 当前真相
 
-> 本页只记录 `dev` 当前可由代码和测试核对的 Provider、模型绑定与调用事实。首次使用请先读 [[provider/FIRST_MODEL_SETUP]]。
+> **已被取代（2026-12-21）**：语言生成已切换到独立的 `language-models` 域，`main/utility` 绑定、三种 Pi 协议与加密接入商配置不再使用本页描述的旧 ProviderTemplate/Connection/ModelRoleConfig 链路。当前事实见 [[LANGUAGE_MODELS_CURRENT_TRUTH]]；本页保留为历史参考。旧非语言 Provider API（当前仅 `voice`）见 [[architecture/model-config-api]]。
 
 ## 1. 结论先说
 
@@ -397,7 +395,6 @@ Mira 当前没有承诺：
 - `server/src/services/provider-settings.service.ts`；
 - `server/src/services/provider-proxy.service/`；
 - `server/src/services/evaluation-package-generator.service.ts`；
-- `server/src/routes/microapps/index.ts`。
 
 主要回归：
 

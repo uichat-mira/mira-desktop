@@ -72,27 +72,16 @@ describe("initializeHarnessRuntime tool registration", () => {
     }
   });
 
-  it("registers exactly four GitHub domain tools and no legacy read wrappers", () => {
+  it("does not register or disclose retired GitHub tools for new conversations", () => {
     initializeHarnessRuntime();
 
-    const githubToolIds = listToolDefinitions()
-      .filter((definition) => definition.domain === "github")
-      .map((definition) => definition.id)
-      .sort();
-
-    expect(githubToolIds).toEqual([
-      "github_actions",
-      "github_issue",
-      "github_pull_request",
-      "github_repository",
-    ]);
-    expect(githubToolIds).not.toEqual(
-      expect.arrayContaining([
-        "github_repo_read",
-        "github_issue_read",
-        "github_pr_read",
-        "github_actions_status",
-      ]),
-    );
+    const definitions = listToolDefinitions();
+    const exposure = resolveHarnessToolExposure({
+      source: "agent_intent",
+      query: "读取 GitHub 仓库、Issue、Pull Request 和 Actions",
+    });
+    expect(definitions.some(({ domain }) => domain === "github")).toBe(false);
+    expect(definitions.filter(({ id }) => id.startsWith("github_"))).toEqual([]);
+    expect(exposure.exposedToolIds.filter(id => id.startsWith("github_"))).toEqual([]);
   });
 });

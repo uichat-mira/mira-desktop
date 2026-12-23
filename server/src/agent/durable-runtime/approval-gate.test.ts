@@ -187,6 +187,25 @@ test("same native task reopens; exact approve executes once and duplicate cannot
     expect(await h.decide(1,p.identity,true)).toBe("not_pending");
   }finally{await h.close();f.finish();}
 },20000);
+test("MPC-11 revocation during admission rolls back the signal and leaves the original request pending", async () => {
+  const f = await fixture([turn(call("remote","edit",args)),fauxAssistantMessage("Denied.")]);
+  const h = await f.open("start");
+  try {
+    const p = await pending(h);
+    let checks = 0;
+    await expect(h.decide(1,p.identity,true,request => request.id === p.approval.id && ++checks === 1))
+      .rejects.toThrow("Remote approval authority changed");
+    expect(checks).toBe(2);
+    expect(await h.pending()).toEqual([p]);
+    expect(await h.decide(1,p.identity,false)).toBe("delivered");
+    await h.wait();
+    expect(fs.readFileSync(path.join(root,"note.txt"),"utf8")).toBe(marker);
+  } finally {
+    await h.close();
+    f.finish();
+  }
+},20000);
+
 test("same-batch identical input is independently gated; denial cannot inherit approval",async()=>{
   const f=await fixture([turn(call("a","edit",args),call("b","edit",args)),fauxAssistantMessage("One approved.")]);
   const h=await f.open("start");

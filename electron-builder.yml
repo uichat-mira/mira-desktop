@@ -25,6 +25,10 @@ files:
   - cloud-relay-ticket-ipc.cjs
   - window-shell.cjs
   - workspace-files.cjs
+  - user-terminal.cjs
+  - user-terminal-worker.cjs
+  - user-terminal-view.cjs
+  - terminal-assets/**/*
   - browser-host.cjs
   - browser-plugins.cjs
   - browser-plugin-worker.cjs
@@ -53,6 +57,8 @@ extraResources:
 
 mac:
   extraResources:
+    - from: ./terminal-zsh/.zshenv
+      to: electron/terminal-zsh/.zshenv
     - from: ./speech/mira-dictation
       to: speech/mira-dictation
   extendInfo:
