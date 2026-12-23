@@ -135,7 +135,9 @@ jobs:
     uses: uichat-mira/.github/.github/workflows/mira-external-worker.yml@ffafbf0c79ad59daeaf3f78f88f9942a219a02e1
     with:
       issue_number: ${{ fromJSON(needs.enrollment.outputs.issue_number) }}
-      base_branch: dev
+      base_branch: feat/desktop-fixes-1221
+      provider: opencode-go
+      model: kimi-k3.2-flash
       timeout_minutes: 60
       # Only trusted manual dispatch selects a profile. Existing `/worker run`
       # comments retain their full legacy check until a repo-wide profile is approved.
