@@ -15,7 +15,7 @@ export const getDefinitionBlockReason = (
     // Only Durable has an authenticated run, user and conversation. Its
     // admission projection restricts shared audiences to their own chat.
     if (!input?.nativeAgent) return "Channel delivery requires a native conversation.";
-    if (definition.id === "channel_targets" || definition.id === "channel_send") return undefined;
+    if (definition.id === "channel_targets" || definition.id === "channel_send" || definition.id === "channel_history") return undefined;
   }
   if (input?.sharedWorkspace) {
     const access = definition.capabilities;

@@ -5,6 +5,8 @@ import type {
 } from "@ui-chat-mira/pi-channel";
 import { MAX_CHAT_ATTACHMENT_BYTES } from "@/services/attachment-storage.service.js";
 import { pendingMedia, safeFileName } from "./media.js";
+import { clip, normalizeMentions, renderMentions } from "./mentions.js";
+import { connectFeishuHistory } from "./history.js";
 import {
   APP_ID_PATTERN, CHAT_ID_PATTERN, OPEN_ID_PATTERN, SEND_FORBIDDEN_CODES, SEND_RETRYABLE_CODES,
   businessCode, classifyConnectError, connectReasonFromCode, createBoundedHttpInstance, errorStatus,
@@ -56,7 +58,7 @@ function sameTarget(a: ChannelTarget, b: ChannelTarget) {
   return a.kind === b.kind && a.chatId === b.chatId && (a.topicId ?? "") === (b.topicId ?? "");
 }
 
-const clip = (value: string, max: number) => Array.from(value).slice(0, max).join("");
+export { normalizeMentions, renderMentions } from "./mentions.js";
 
 function card(menu: ChannelMenu): Record<string, unknown> {
   const buttons = menu.buttons;
@@ -101,26 +103,6 @@ function eventEnvelope(data: unknown): { header: Record<string, unknown>; body: 
     header: isRecord(data.header) ? data.header : data,
     body: isRecord(data.event) ? data.event : data,
   };
-}
-
-function normalizeMentions(raw: unknown) {
-  if (!Array.isArray(raw)) return [];
-  return raw.filter(isRecord).map(entry => {
-    const id = entry.id;
-    const openId = typeof id === "string" ? id : isRecord(id) && typeof id.open_id === "string" ? id.open_id : undefined;
-    return { key: entry.key, openId, name: typeof entry.name === "string" ? entry.name.trim() : "" };
-  });
-}
-
-function renderMentions(text: string, mentions: ReturnType<typeof normalizeMentions>, botOpenId?: string) {
-  // Match whole Feishu tokens once. Names may contain other tokens, and _1 prefixes _10.
-  const replacements = new Map<string, string>();
-  for (const { key, openId, name } of mentions) {
-    if (typeof key !== "string") continue;
-    if (botOpenId && openId === botOpenId) replacements.set(key, "");
-    else if (name) replacements.set(key, "@" + name);
-  }
-  return text.replace(/@_user_\d+/g, key => replacements.get(key) ?? key).trim();
 }
 
 interface NormalizedInput {
@@ -433,11 +415,14 @@ export function feishuAdapter(options: (ctx: AdapterContext) => FeishuAdapterOpt
       let botOpenId: string | undefined;
       let wsClient: LarkWsClientLike | undefined;
       let pollTimer: ReturnType<typeof setInterval> | undefined;
+      let unregisterHistory: (() => void) | undefined;
 
       const close = () => {
         if (closed) return;
         closed = true;
         ready = false;
+        unregisterHistory?.();
+        unregisterHistory = undefined;
         if (pollTimer) clearInterval(pollTimer);
         pollTimer = undefined;
         ctx.signal.removeEventListener("abort", close);
@@ -592,6 +577,11 @@ export function feishuAdapter(options: (ctx: AdapterContext) => FeishuAdapterOpt
         });
 
         ctx.signal.throwIfAborted();
+        unregisterHistory = connectFeishuHistory(Number(ctx.instance.accountId), appId, {
+          client,
+          signal: ctx.signal,
+          isReady: () => !closed && ready && !ctx.signal.aborted,
+        });
         // With autoReconnect disabled, post-connect socket close leaves the SDK
         // in non-connected state without onError. Poll state and hand network
         // recovery to the channel manager's bounded backoff.

@@ -4,6 +4,7 @@ import { integrationCapabilitiesRepository as capabilities } from "@/db/reposito
 import { integrationInstancesRepository as instances } from "@/db/repositories/integration-instances.repository.js";
 import { badRequest, forbidden, notFound } from "@/utils/route-errors.js";
 import { feishuAdapter } from "./channel-adapter.js";
+import { installFeishuHistoryTools } from "./history.js";
 import { APP_ID_PATTERN, loadLarkSdk, type LoadLarkSdk } from "./sdk.js";
 
 type Account = NonNullable<ReturnType<FastifyInstance["piChannels"]["get"]>>;
@@ -172,5 +173,6 @@ declare module "fastify" {
 }
 
 export function installFeishuBots(app: FastifyInstance, loadSdk: LoadLarkSdk = loadLarkSdk) {
+  installFeishuHistoryTools();
   app.decorate("feishuBots", createBots(app, loadSdk));
 }

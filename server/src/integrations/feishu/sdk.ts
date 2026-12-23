@@ -42,7 +42,7 @@ export const APP_ID_PATTERN = /^cli_[0-9a-fA-F]{16}$/;
 export const OPEN_ID_PATTERN = /^ou_[A-Za-z0-9_]+$/;
 export const CHAT_ID_PATTERN = /^oc_[A-Za-z0-9_-]+$/;
 
-const UNAUTHORIZED_CODES = new Set([514, 10014, 99991661, 99991662, 99991663]);
+export const UNAUTHORIZED_CODES = new Set([514, 10014, 99991661, 99991662, 99991663]);
 const FORBIDDEN_CODES = new Set([403, 230006, 230027, 1000040350, 99991672, 99991679]);
 
 // Message-send permission/membership failures and explicit rate limits.
