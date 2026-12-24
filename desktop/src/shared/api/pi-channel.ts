@@ -71,3 +71,33 @@ const officePath = (id:string) => "/integrations/pi-channel/wecom/" + encodeURIC
 export const getWecomOffice = (id:string) => get<WecomOffice>(officePath(id));
 export const updateWecomOffice = (id:string, enabled:boolean, desktop?:boolean) =>
   put<WecomOffice>(officePath(id), {enabled, desktop}, {timeout:120_000});
+
+export type FeishuOfficeState = "disabled" | "ready" | "checking" | "missing" | "version" | "unauthorized" |
+  "unconfigured" | "mismatch" | "denied" | "unavailable";
+export interface FeishuOffice {
+  enabled: boolean;
+  desktop?: boolean;
+  version?: string;
+  state: FeishuOfficeState;
+  tools: string[];
+  grantedScopes?: string[];
+  missingScopes?: string[];
+}
+export interface FeishuOfficeLoginStart { flowId: string; verificationUrl: string; expiresAt: number }
+export interface FeishuOfficeLoginPoll {
+  status: "pending" | "ready" | "denied" | "expired" | "failed";
+  office?: FeishuOffice;
+  error?: string;
+}
+const feishuOfficePath = (id:string) => "/integrations/pi-channel/feishu/" + encodeURIComponent(id) + "/office";
+export const getFeishuOffice = (id:string) => get<FeishuOffice>(feishuOfficePath(id));
+export const updateFeishuOffice = (id:string, enabled:boolean, desktop?:boolean) =>
+  put<FeishuOffice>(feishuOfficePath(id), {enabled, desktop}, {timeout:120_000});
+export const startFeishuOfficeLogin = (id:string) =>
+  post<FeishuOfficeLoginStart>(feishuOfficePath(id) + "/login", {}, {timeout:120_000});
+export const pollFeishuOfficeLogin = (id:string, flowId:string) =>
+  post<FeishuOfficeLoginPoll>(feishuOfficePath(id) + "/login/poll", {flowId});
+export const cancelFeishuOfficeLogin = (id:string, flowId?:string) =>
+  post<{cancelled:boolean}>(feishuOfficePath(id) + "/login/cancel", flowId ? {flowId} : {});
+export const revokeFeishuOffice = (id:string) =>
+  post<FeishuOffice>(feishuOfficePath(id) + "/revoke", {}, {timeout:120_000});

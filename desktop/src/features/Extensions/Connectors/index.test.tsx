@@ -138,6 +138,53 @@ describe("Connectors", () => {
     getExternalMcpServersMock.mockResolvedValue([]);
   });
 
+  it("keeps discovery offline and imports only confirmed, edited MCP JSON", async () => {
+    const user = userEvent.setup();
+    modalShowMock.mockImplementation(({ content }) => { render(content); return "dialog"; });
+    importExternalMcpServersMock.mockResolvedValue(["added"]);
+    renderPage();
+    await user.click(await screen.findByText("app.connectors.catalog.discover"));
+    expect(screen.queryByText("app.connectors.wenshu")).toBeNull();
+    await user.click(screen.getByText("Wikipedia"));
+    const editor = screen.getByRole("textbox", { name: "app.connectors.custom.jsonLabel" });
+    expect(JSON.parse((editor as HTMLTextAreaElement).value)).toEqual({
+      mcpServers: { Wikipedia: { url: "https://wikipedia.caseyjhand.com/mcp" } },
+    });
+    expect(importExternalMcpServersMock).not.toHaveBeenCalled();
+    expect(discoverExternalMcpServerMock).not.toHaveBeenCalled();
+    expect(startOAuth).not.toHaveBeenCalled();
+    expect(openBrowser).not.toHaveBeenCalled();
+    const submit = screen.getByText("app.connectors.custom.confirm");
+    expect(submit).toBeDisabled();
+    const trust = screen.getByRole("checkbox", { name: "app.connectors.custom.securityHint" });
+    await user.click(trust);
+    const config = { url: "https://example.org/mcp", auth: "oauth" };
+    fireEvent.change(editor, { target: { value: JSON.stringify({ mcpServers: { Edited: config } }) } });
+    expect(submit).toBeDisabled();
+    expect(screen.getByText("app.connectors.catalog.edited")).toBeVisible();
+    await user.click(trust);
+    await user.click(submit);
+    expect(importExternalMcpServersMock).toHaveBeenCalledExactlyOnceWith([{ name: "Edited", config }], true);
+    expect(startOAuth).not.toHaveBeenCalled();
+    expect(discoverExternalMcpServerMock).not.toHaveBeenCalled();
+  });
+
+  it("opens an existing endpoint without duplicating or overwriting it", async () => {
+    const user = userEvent.setup();
+    getExternalMcpServersMock.mockResolvedValue([{
+      ...installedServer, transport: { kind: "streamable-http", url: "https://mcp.notion.com/mcp" },
+    }]);
+    renderPage();
+    const installed = await screen.findByRole("button", { name: /Remote Docs/ });
+    expect(installed.querySelector("img")).toHaveAttribute("src", expect.stringContaining("notion.png"));
+    expect(screen.queryByText("Notion")).toBeNull();
+    await user.click(screen.getByText("app.connectors.catalog.discover"));
+    await user.click(screen.getByText("Notion"));
+    expect(await screen.findByRole("button", { name: "settings.mcp.installed.remove" })).toBeVisible();
+    expect(modalShowMock).not.toHaveBeenCalled();
+    expect(importExternalMcpServersMock).not.toHaveBeenCalled();
+  });
+
   it("groups bundled skills with their tools and scopes the list to the selected format", async () => {
     const user = userEvent.setup();
     renderPage();

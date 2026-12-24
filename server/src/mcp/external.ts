@@ -1451,8 +1451,8 @@ const isExternalMcpRuntimeEligible = (server: ExternalMcpServerRecord) =>
   server.discoveredTools.length > 0 &&
   isExternalMcpTransportConfigured(server);
 
-export const externalMcpBindingFingerprint = (id:string):string|undefined => {
-  if (id.startsWith("mcp:builtin~")) return builtinBinding(id);
+export const externalMcpBindingFingerprint = (id:string, scope?: BuiltinScope):string|undefined => {
+  if (id.startsWith("mcp:builtin~")) return builtinBinding(id, scope);
   const matches=listServerRecords("all").flatMap(server=>server.discoveredTools
     .filter(tool=>tool.projectedCapabilityId===id).map(tool=>({server,tool})));
   if(matches.length!==1)return undefined;

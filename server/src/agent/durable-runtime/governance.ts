@@ -47,18 +47,18 @@ function reconciliationOf(entry:EntryRecord|undefined):ReconciliationReceipt|und
 // The existing eligible view remains the sole authorization envelope. The
 // native conversation owns disclosure: initial non-deferred registrations
 // and later modelTools.add entries. No additional disclosure ledger.
-const fingerprint=(id:string)=>{
+const fingerprint=(id:string, state?: DurableHostContext)=>{
   const d=getToolImplementation(id)?.definition;
   if(!d)return undefined;
   const browser=id==="chujie_look"||id==="chujie_act";
-  const binding=d.source==="external"?externalMcpBindingFingerprint(id):browser?currentChujieProfileBinding():undefined;
+  const binding=d.source==="external"?externalMcpBindingFingerprint(id, state):browser?currentChujieProfileBinding():undefined;
   if((d.source==="external"||browser)&&!binding)return undefined;
   return createInvocationInputHash({id:d.id,source:d.source,domain:d.domain,capabilities:d.capabilities,
     inputSchema:d.inputSchemaByExposure?.agent_intent??d.inputSchema,binding:binding??null});
 };
 export const nativeToolScopeFingerprints = (state: DurableHostContext):Record<string,string> => Object.fromEntries(
   (state.toolExposure?.toolMeta??[]).filter(m=>state.toolExposure?.eligibleTools?.includes(m.toolId)).flatMap(m=>{
-    const hash=fingerprint(m.toolId);
+    const hash=fingerprint(m.toolId, state);
     return hash?[[m.toolId,hash]]:[];
   })
 );
@@ -101,7 +101,7 @@ export function createDurableGovernance(state: DurableHostContext, durableApprov
     if (options.parentAllows && !options.parentAllows(name)) return false;
     if (options.delegation?.name === name) return true;
     const eligible=Boolean(eligibleIds.has(name) && visibleIds.has(name) &&
-      !!fingerprints[name] && fingerprints[name] === fingerprint(name) &&
+      !!fingerprints[name] && fingerprints[name] === fingerprint(name, state) &&
       resolveToolRuntimeReadiness(name).state !== "unavailable");
     if(!eligible)revoked.add(name);
     return eligible;
@@ -154,7 +154,8 @@ export function createDurableGovernance(state: DurableHostContext, durableApprov
           try {
             const {id} = parseSkillPath(skillPath.trim());
             const binding = options.catalog?.scope.get(id);
-            if (!allowed("read") || !binding || (binding.connector && !allowed(binding.connector.requiredTool))) throw Error();
+            const connectorTools = binding?.connector?.requiredTools ?? (binding?.connector ? [binding.connector.requiredTool] : []);
+            if (!allowed("read") || !binding || (binding.connector && !connectorTools.some(tool => allowed(tool)))) throw Error();
           } catch {
             return {block: "Skill resource is unavailable in the current governed scope."};
           }

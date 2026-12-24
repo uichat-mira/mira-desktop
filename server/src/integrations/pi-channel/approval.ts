@@ -1,5 +1,7 @@
 import { officeGrantMatches } from "../wecom-office/service";
 import { approvalSummary, officePrefix } from "../wecom-office/operations";
+import { officeGrantMatches as feishuOfficeGrantMatches } from "../feishu-office/service";
+import { approvalSummary as feishuApprovalSummary, officePrefix as feishuOfficePrefix } from "../feishu-office/operations";
 import { describeSend } from "./delivery-tools";
 import { randomBytes } from "node:crypto";
 import type { AgentApprovalRequest, AgentRun } from "@/agent/types";
@@ -82,6 +84,9 @@ function describe(run: AgentRun, request: AgentApprovalRequest, binding: Binding
     } else if (d.source === "external" && toolId.startsWith(officePrefix)) {
       if (!officeGrantMatches(run.userId,binding.id)) return;
       summary = approvalSummary(toolId.slice(officePrefix.length),input);
+    } else if (d.source === "external" && toolId.startsWith(feishuOfficePrefix)) {
+      if (!feishuOfficeGrantMatches(run.userId,binding.id)) return;
+      summary = feishuApprovalSummary(toolId.slice(feishuOfficePrefix.length),input);
     } else if (d.source === "external") {
       const action = toolId.split(":tool:").at(-1);
       const connector = d.connector?.name ?? toolId.split(":")[1];
@@ -153,7 +158,8 @@ export async function submitDecision(user: number, binding: Binding, event: Retu
       const pending = original.status === "running" ? (await readDurableChatRun(original,user)).pendingApproval : undefined;
       if (pending?.id !== approvalId)
         return finish("stale","原审批已不再等待确认。发送 /进度 查状态，/历史 看回复。");
-      if (pending.toolId.startsWith(officePrefix) && !current(pending)) return finish("stale",stale);
+      if ((pending.toolId.startsWith(officePrefix) || pending.toolId.startsWith(feishuOfficePrefix)) && !current(pending))
+        return finish("stale",stale);
     } catch {
       return finish("unavailable","暂时无法核实原审批，请回桌面查看。");
     }

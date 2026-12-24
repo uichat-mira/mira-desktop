@@ -1,3 +1,6 @@
+import { createHash, randomUUID } from "node:crypto";
+import { registerBotOffice } from "../feishu-office/bot-service.js";
+import { botProfileId, revokeOfficeProfile } from "../feishu-office/cli.js";
 import type { FastifyInstance, FastifyRequest } from "fastify";
 import type { ChannelScope } from "@ui-chat-mira/pi-channel";
 import { integrationCapabilitiesRepository as capabilities } from "@/db/repositories/integration-capabilities.repository.js";
@@ -12,6 +15,9 @@ type BotEntry = {
   owner: number;
   scope: ChannelScope;
   host: Account;
+  connection?: { signal: AbortSignal; fingerprint: string };
+  /** Rotates on real credential change or re-activation, never on reconnect. */
+  generation: string;
   error: string | null;
   state: Map<string, string>;
 };
@@ -56,6 +62,19 @@ function createBots(app: FastifyInstance, loadSdk: LoadLarkSdk) {
     return entry;
   }
 
+  const fingerprint = (config: ReturnType<typeof feishuBotSettings>) =>
+    createHash("sha256").update(JSON.stringify([config.appId, config.domain, config.appSecret])).digest("hex");
+  const office = registerBotOffice((owner, appId) => {
+    for (const [id, entry] of entries) {
+      if (entry.owner !== owner || entry.scope.instanceId !== appId || !entry.connection ||
+          !live(entry) || entry.host.status(entry.scope) !== "connected") continue;
+      const config = feishuBotSettings(id);
+      if (config.enabled && fingerprint(config) === entry.connection.fingerprint)
+        return { id, signal: entry.connection.signal,
+          binding: createHash("sha256").update(JSON.stringify([id, entry.generation, entry.connection.fingerprint])).digest("hex") };
+    }
+  });
+
   accounts.register("feishu", {
     async loadAdapter(channel) {
       if (channel !== "feishu") throw new Error("Unsupported channel");
@@ -73,11 +92,18 @@ function createBots(app: FastifyInstance, loadSdk: LoadLarkSdk) {
         };
       });
     },
-    async getCredential(scope, ref) {
+    async getCredential(scope, ref, signal) {
       const config = feishuBotSettings(ref);
       if (scope.channel !== "feishu" || !config.enabled || config.appId !== scope.instanceId || !config.appSecret) {
         throw new Error("Feishu configuration changed");
       }
+      const entry = forScope(scope);
+      const next = fingerprint(config);
+      // A reconnect with the same credentials is not an identity change: the
+      // generation stays, so the per-conversation binding is unchanged. Only a
+      // real credential change rotates it.
+      if (entry.connection && entry.connection.fingerprint !== next) entry.generation = randomUUID();
+      entry.connection = { signal, fingerprint: next };
       return config.appSecret;
     },
     async readState(scope, key) { return forScope(scope).state.get(key); },
@@ -89,7 +115,7 @@ function createBots(app: FastifyInstance, loadSdk: LoadLarkSdk) {
     logout(userId) {
       for (const [key, entry] of entries) if (entry.owner === userId) entries.delete(key);
     },
-    close() { entries.clear(); },
+    close() { office.close(); entries.clear(); },
   });
 
   function status(owner: number, id: string) {
@@ -129,7 +155,7 @@ function createBots(app: FastifyInstance, loadSdk: LoadLarkSdk) {
     if (entry && entry.host.status(entry.scope) === "failed") await entry.host.stop(entry.scope);
     if (!entry || !live(entry)) {
       entry = {
-        owner, host: accounts.forUser(owner), error: null, state: new Map(),
+        owner, host: accounts.forUser(owner), error: null, state: new Map(), generation: randomUUID(),
         scope: { channel: "feishu", instanceId: config.appId, accountId: String(owner) },
       };
       entries.set(id, entry);
@@ -153,6 +179,9 @@ function createBots(app: FastifyInstance, loadSdk: LoadLarkSdk) {
   // Config changes, instance disable and capability deletion must never leave
   // an old socket or its callbacks alive, even across local accounts.
   async function invalidate(_owner: number, id: string) {
+    // Revoke Feishu Office capabilities, DB grants and OAuth state before
+    // awaiting socket teardown (or alongside it when no socket is running).
+    const officeRevoke = accounts.invalidateFeishuOffice(id);
     const entry = entries.get(id);
     entries.delete(id);
     if (entry) {
@@ -161,6 +190,7 @@ function createBots(app: FastifyInstance, loadSdk: LoadLarkSdk) {
       }
       entry.error = null;
     }
+    await Promise.all([officeRevoke, revokeOfficeProfile(botProfileId(id))]);
   }
 
   return { start, stop, status, invalidate };

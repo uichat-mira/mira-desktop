@@ -1,6 +1,22 @@
 const app = {
   app: {
     connectors: {
+      catalog: {
+        edited: "配置已修改，请核对实际服务地址和认证方式。",
+        discover: "发现",
+        added: "已添加",
+        official: "官方",
+        community: "社区",
+        account: "按账号套餐",
+        limited: "免费有限额",
+        free: "免费",
+        paid: "付费",
+        device: "设备码",
+        oauth: "OAuth",
+        headers: "请求头",
+        queryKey: "自备 Key",
+        anonymous: "免登录",
+      },
       detail: {
         "back": "返回连接器",
         "missing": "找不到此连接器",
@@ -111,7 +127,7 @@ const app = {
         format: "格式化",
         securityHint: "我信任这些配置，了解启用时可能运行本地命令或发送数据。",
         cancel: "取消",
-        confirm: "添加并启用",
+        confirm: "添加",
         emptyTitle: "还没有添加连接器",
         errors: {
           invalidJson: "JSON 格式不正确。",
@@ -123,6 +139,7 @@ const app = {
           localArgsInvalid: "args 必须是字符串数组。",
           localEnvInvalid: "env 必须是字符串键值对象。",
           cloudUrlRequired: "云端服务需要填写 HTTP(S) url。",
+          cloudKeyRequired: "请在 URL 的 key= 后填写密钥。",
           cloudUrlInvalid: "url 必须是有效的 HTTP 或 HTTPS 地址。",
           oauthInvalid: "请检查 OAuth 客户端、回调地址和注册方式。CIMD 需要公开的 HTTPS 元数据地址。",
           oauthHeadersInvalid: "OAuth 仅允许业务请求头，请移除认证、协议保留或重复的请求头。",

@@ -28,14 +28,14 @@ export type BuiltinScope = {
 type Entry = {
   sources?: Connector["sources"];
   implementation: ToolImplementation;
-  binding(): string | undefined;
+  binding(scope?: BuiltinScope): string | undefined;
   visible?(scope: BuiltinScope): boolean;
 };
 const entries = new Map<string, Entry>();
 export const builtinSources = (id: string, text: string) => entries.get(id)?.sources?.(text);
-export const builtinBinding = (id: string) => entries.get(id)?.binding();
+export const builtinBinding = (id: string, scope?: BuiltinScope) => entries.get(id)?.binding(scope);
 export const eligibleBuiltins = (scope?: BuiltinScope) => Array.from(entries.values())
-  .filter(entry => (!entry.visible || (scope && entry.visible(scope))) && entry.binding())
+  .filter(entry => (!entry.visible || (scope && entry.visible(scope))) && entry.binding(scope))
   .map(entry => entry.implementation.definition);
 
 // In-process connectors and MCP clients share the registry and the same

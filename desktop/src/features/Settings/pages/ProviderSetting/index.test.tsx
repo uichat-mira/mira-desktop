@@ -38,6 +38,21 @@ async function openExisting(user: ReturnType<typeof userEvent.setup>) {
   return screen.getByRole("dialog");
 }
 describe("independent language model settings", () => {
+  it.each(["responses", "chat/completions/"])("corrects an official %s URL before discovery", async path => {
+    vi.mocked(listLanguageModelProviders).mockResolvedValue([{ ...provider, protocol: "openai-responses", endpoint: "https://api.openai.com/v1/" + path }]);
+    const user = userEvent.setup();
+    render(<ProviderSettings />);
+    const form = within(await openExisting(user));
+    expect(form.getByRole("button", { name: "settings.providers.discover" })).toBeDisabled();
+    const save = form.getByRole("button", { name: "settings.providers.save" });
+    expect(save).toBeDisabled();
+    await user.click(form.getByRole("button", { name: "settings.providers.fixOpenaiEndpoint" }));
+    expect(form.getByLabelText("settings.providers.endpoint")).toHaveValue("https://api.openai.com/v1");
+    expect(save).toBeEnabled();
+    await user.click(save);
+    expect(updateLanguageModelProvider).toHaveBeenCalledWith(provider.id, expect.objectContaining({ endpoint: "https://api.openai.com/v1" }));
+    expect(discoverLanguageModelProviders).not.toHaveBeenCalled();
+  });
   it("starts empty and derives the protocol summary from the supported options", async () => {
     render(<ProviderSettings />);
     expect(await screen.findByRole("button", { name: "settings.providers.add" })).toHaveAttribute("aria-haspopup", "dialog");

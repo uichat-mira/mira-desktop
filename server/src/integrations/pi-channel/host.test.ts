@@ -128,12 +128,13 @@ const newThread = () => threadService.createThread({ userId, title: "Test channe
 const history = (id: string) => threadService.getMessages(id, userId);
 const settled = (id: string) => vi.waitFor(() => expect(hasActiveDurableChat(id, userId)).toBe(false), { timeout: 6000 });
 
-async function openHost(instance = config, cli?: (robot:string,signal:AbortSignal)=>Promise<OfficeCli>) {
+async function openHost(instance = config, cli?: (robot:string,signal:AbortSignal)=>Promise<OfficeCli>,
+  feishu?: { open: Parameters<typeof installPiChannels>[2]; login: Parameters<typeof installPiChannels>[3] }) {
   let ctx: AdapterContext;
   const results = new Map<string, ChannelResult>();
   const app = Fastify();
-  if (cli) app.addHook("preHandler",async req=>{req.authUser=userRepository.findById(userId)!;});
-  installPiChannels(app,cli);
+  if (cli || feishu) app.addHook("preHandler",async req=>{req.authUser=userRepository.findById(userId)!;});
+  installPiChannels(app, cli, feishu?.open, feishu?.login, feishu ? async () => {} : undefined);
   await app.ready();
   const manager = app.piChannels.attach(userId, {
     async loadAdapter() {
@@ -3049,3 +3050,111 @@ if (process.env.MIRA_WECOM_OFFICE_SMOKE === "read") it("MPC-12 live read through
     integrationInstancesRepository.delete(instance.id);
   }
 },90000);
+
+it("MPC-15 discovers both Feishu Skills and applies host denial, approval and pre-execution revocation", async () => {
+  const { OFFICE_SCOPES } = await import("../feishu-office/cli");
+  const { officePrefix: prefix } = await import("../feishu-office/operations");
+  const appId = "cli_abcd1234abcd1234";
+  wecomSettingsRepository.initialize();
+  integrationInstancesRepository.initialize();
+  integrationCapabilitiesRepository.initialize();
+  const instance = integrationInstancesRepository.create({ provider: "lark", name: "Office 15", enabled: true });
+  const bot = integrationCapabilitiesRepository.create({
+    instanceId: instance.id, provider: "lark", type: "lark.bot", enabled: true,
+    config: { appId, appSecret: "fixture-secret-15" },
+  });
+  let docContent = "old";
+  const business = vi.fn(async (method: string, body?: Record<string, unknown>) => {
+    if (method === "docs.update") { docContent += "\n" + String(body?.content ?? ""); return {}; }
+    return method === "docs.fetch" ?
+      { document: { document_id: "docABC", revision_id: 3, content: docContent } } : {};
+  });
+  const { app, send } = await openHost({ ...config, channel: "feishu", instanceId: appId, credentialRef: bot.id }, undefined, {
+    open: async () => ({
+      version: "1.0.101", call: business,
+      verify: async () => ({ appId, openId: "ou_fixture", domain: "feishu", scopes: new Set(OFFICE_SCOPES) }),
+    }),
+    login: async () => ({ verificationUrl: "https://accounts.feishu.cn/device", expiresIn: 60, complete: async () => {} }),
+  });
+  const token = createLocalLoginAccessToken({ id: userId, username: "channel-user", role: "user" });
+  const post = (path: string, payload = {}) => app.inject({
+    url: "/integrations/pi-channel/feishu/" + bot.id + "/office/" + path,
+    headers: { authorization: "Bearer " + token }, method: "POST", payload,
+  });
+  const threadId = newThread();
+  const binding = bindThread(userId, { ...address, instanceId: appId, channel: "feishu", threadId, asOwner: true });
+  const tool = "feishu_doc_update";
+  const id = prefix + tool;
+  const start = calls.length;
+  try {
+    const flowId = (await post("login")).json().data.flowId;
+    await vi.waitFor(async () => expect((await post("login/poll", { flowId })).json().data.status).toBe("ready"));
+    for (const content of ["denied", "approved", "revoked"]) {
+      const args = { doc: "docABC", revisionId: 2, command: "append", content };
+      toolPlan.push({ name: "tool_search", args: { query: tool } }, { name: externalMcpModelName(id), args });
+      const result = await send("更新指定飞书文档");
+      const run = agentRunRepository.get(result!.runId!)!;
+      await vi.waitFor(async () => expect((await readDurableChatRun(run,userId)).pendingApproval?.toolId).toBe(id), { timeout: 5000 });
+      const approval = (await readDurableChatRun(run,userId)).pendingApproval!;
+      if (content === "revoked") expect((await post("revoke")).statusCode).toBe(200);
+      await decideDurableChat(run, userId, approval.id, content !== "denied");
+      await settled(threadId);
+      expect(business.mock.calls.map(c => c[0])).toEqual(content === "denied" ? [] : ["docs.fetch", "docs.update", "docs.fetch"]);
+    }
+    expect(calls[start]).toContain("skill://lark-doc/SKILL.md");
+    expect(calls[start]).toContain("skill://lark-base/SKILL.md");
+    expect(calls.slice(start).join("")).not.toContain("fixture-secret-15");
+  } finally {
+    toolPlan.length = 0;
+    await app.close();
+    unbindThread(userId, binding.id);
+    integrationInstancesRepository.delete(instance.id);
+  }
+}, 30000);
+
+it("MPC-17 uses bot identity in a Feishu group and honors denial and disconnection before execution", async () => {
+  const { registerBotOffice } = await import("../feishu-office/bot-service");
+  const { botPrefix } = await import("../feishu-office/bot-identity");
+  const { addShortcuts, shortcutSpec } = await import("../feishu-office/bot-catalog");
+  const appId = "cli_1234abcd1234abcd";
+  const { app, send } = await openHost({ ...config, channel: "feishu", instanceId: appId });
+  const lifetime = new AbortController();
+  const method = "docs.+create";
+  const catalog = new Map();
+  addShortcuts(catalog, "docs", "  +create  Create a document");
+  const entry = shortcutSpec(catalog.get(method), "Risk: write\n      --as string   identity type: user | bot\n      --title string    title");
+  const business = vi.fn(async () => ({ document_id: "newDoc17" }));
+  const office = registerBotOffice((user, id) => user === userId && appId === id
+    ? { id, signal: lifetime.signal } : undefined, async () => ({
+    catalog, describe: async () => entry, prepare: async () => {}, call: business,
+  }));
+  const room = { ...address, channel: "feishu" as const, instanceId: appId, kind: "group" as const, chatId: "team17" };
+  const threadId = newThread();
+  const binding = bindThread(userId, { ...room, threadId });
+  const start = calls.length;
+  const tool = "feishu_bot_write";
+  const id = botPrefix + tool;
+  try {
+    for (const title of ["denied", "approved", "disconnected"]) {
+      toolPlan.push({ name: "tool_search", args: { query: tool } },
+        { name: externalMcpModelName(id), args: { method, options: { title } } });
+      const result = await send("创建飞书文档 " + title, undefined, { target: { ...target, kind: "group", chatId: room.chatId }, mentioned: true });
+      const run = agentRunRepository.get(result!.runId!)!;
+      await vi.waitFor(async () => expect((await readDurableChatRun(run, userId)).pendingApproval?.toolId).toBe(id), { timeout: 6000 });
+      const approval = (await readDurableChatRun(run, userId)).pendingApproval!;
+      if (title === "disconnected") lifetime.abort();
+      await decideDurableChat(run, userId, approval.id, title !== "denied");
+      await settled(threadId);
+      expect(business).toHaveBeenCalledTimes(title === "denied" ? 0 : 1);
+    }
+    expect(business).toHaveBeenCalledWith({ args: ["docs", "+create", "--title=approved", "--as=bot"], stdin: undefined }, true, expect.any(AbortSignal));
+    expect(calls[start]).toContain("skill://lark-bot/SKILL.md");
+    expect(calls[start]).not.toContain("skill://lark-doc/SKILL.md");
+    expect(calls.slice(start).join("")).toContain("newDoc17");
+  } finally {
+    toolPlan.length = 0;
+    office.close();
+    await app.close();
+    unbindThread(userId, binding.id);
+  }
+}, 30000);

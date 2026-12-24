@@ -1,0 +1,18 @@
+{
+  "name": "高德地图",
+  "logo": "amap.png",
+  "homepage": "https://developer.amap.com/api/mcp-server/gettingstarted",
+  "category": "maps",
+  "description": {
+    "zh": "查地点、路线和天气。在 key= 后填入 Web 服务 Key，完整地址会在本机明文保存。",
+    "en": "Find places, routes and weather. Enter your Web Service Key after key=. The URL is stored locally in plain text."
+  },
+  "pricing": "limited",
+  "provider": "official",
+  "publisher": "Amap",
+  "mcpServers": {
+    "高德地图": {
+      "url": "https://mcp.amap.com/mcp?key="
+    }
+  }
+}

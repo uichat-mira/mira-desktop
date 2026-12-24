@@ -72,7 +72,7 @@ LanguageModelProvider（账户私有）
 
 - API Key 使用 AES-256-GCM 加密保存，AAD 绑定数据域、账号与记录 ID；运行环境必须提供有效且足够长的 `LANGUAGE_MODEL_SETTINGS_SECRET`，缺失或无效时明确返回存储不可用，不读取旧密钥兜底。
 - HTTP 读取只返回 `hasApiKey`，不返回明文；内部运行时解析才解密。
-- 更新时省略 `apiKey` 表示保留原密钥；显式空字符串表示清除。已有密钥时修改 endpoint 或 protocol，必须显式替换或清除密钥。
+- 更新时省略 `apiKey` 表示保留原密钥；显式空字符串表示清除。已有密钥时修改 endpoint 或 protocol，必须显式替换或清除密钥。唯一例外是协议不变，将 OpenAI 官方的 `https://api.openai.com/v1/responses` 或 `https://api.openai.com/v1/chat/completions` 修正为 `https://api.openai.com/v1` 时可保留原密钥。
 - 当前运行时要求已保存 API Key；本地 Ollama / LM Studio 也不能留空，否则模型解析或测试会报错。
 
 ## 3. 协议、目录发现与能力验证

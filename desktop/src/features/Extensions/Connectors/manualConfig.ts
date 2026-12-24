@@ -14,6 +14,7 @@ type CustomMcpParseError =
   | "localEnvInvalid"
   | "cloudUrlRequired"
   | "cloudUrlInvalid"
+  | "cloudKeyRequired"
   | "cloudHeadersInvalid"
   | "oauthInvalid"
   | "oauthHeadersInvalid"
@@ -69,6 +70,7 @@ function parseServerConfig(name: string, value: unknown, mode: CustomMcpMode): S
   try {
     const url = new URL(value.url);
     if (url.protocol !== "http:" && url.protocol !== "https:") return { ok: false, error: "cloudUrlInvalid" };
+    if (url.searchParams.getAll("key").some(key => !key.trim())) return { ok: false, error: "cloudKeyRequired" };
   } catch {
     return { ok: false, error: "cloudUrlInvalid" };
   }

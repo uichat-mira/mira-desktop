@@ -1,4 +1,4 @@
-import { officePrefix } from "../../integrations/wecom-office/operations.js";
+import { sharedOfficeTool } from "../../integrations/feishu-office/bot-identity.js";
 import type { ToolDefinition } from "../../tools/core/definitions.js";
 import type { HarnessExposurePolicyInput } from "./types.js";
 import { resolveToolRuntimeReadiness } from "../runtime-readiness.js";
@@ -24,7 +24,7 @@ export const getDefinitionBlockReason = (
       (access.sideEffect === "none" || access.sideEffect === "local-write");
     const publicRead = access.publicDataOnly && definition.behavior?.readOnly;
     // Only the current robot's scoped methods can pass external admission below.
-    const office = input.nativeAgent && definition.source === "external" && definition.id.startsWith(officePrefix);
+    const office = input.nativeAgent && definition.source === "external" && sharedOfficeTool(definition.id);
     if (!office && (definition.source !== "internal" || !(local || publicRead))) {
       return "This capability requires the account owner's private context.";
     }

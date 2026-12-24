@@ -1,6 +1,22 @@
 const app = {
   app: {
     connectors: {
+      catalog: {
+        edited: "Configuration edited. Check the service URL and authentication method.",
+        discover: "Discover",
+        added: "Added",
+        official: "Official",
+        community: "Community",
+        account: "Account plan",
+        limited: "Free with limits",
+        free: "Free",
+        paid: "Paid",
+        device: "Device code",
+        oauth: "OAuth",
+        headers: "Headers",
+        queryKey: "API key required",
+        anonymous: "No sign-in",
+      },
       detail: {
         "back": "Back to connectors",
         "missing": "Connector not found",
@@ -111,7 +127,7 @@ const app = {
         format: "Format",
         securityHint: "I trust these configurations. Enabling may run local commands or send data.",
         cancel: "Cancel",
-        confirm: "Add and enable",
+        confirm: "Add",
         emptyTitle: "No connectors added yet",
         errors: {
           invalidJson: "The JSON is invalid.",
@@ -123,6 +139,7 @@ const app = {
           localArgsInvalid: "args must be an array of strings.",
           localEnvInvalid: "env must be an object with string values.",
           cloudUrlRequired: "A cloud server needs an HTTP(S) url.",
+          cloudKeyRequired: "Enter your API key after key= in the URL.",
           cloudUrlInvalid: "url must be a valid HTTP or HTTPS address.",
           oauthInvalid: "Check the OAuth client, loopback callback and registration mode. CIMD requires a public HTTPS metadata URL.",
           oauthHeadersInvalid: "OAuth only accepts application headers. Remove credentials, reserved headers and duplicates.",

@@ -209,6 +209,7 @@ const settingsPending = {
       "operationFailed": "请求接入商失败",
       "anthropicEndpointHint": "Claude 服务根地址，不含 /v1",
       "importPiModels": "导入 Pi 内置模型",
+      "fixOpenaiEndpoint": "已填入请求路径，点击改用 https://api.openai.com/v1",
       "openaiEndpointHint": "填写完整 Base URL，例如 https://api.openai.com/v1"
     },
     speech: {

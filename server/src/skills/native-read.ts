@@ -10,7 +10,7 @@ export type PackageBinding = {
   directory: string;
   bodyHash: string;
   userInstalled: boolean;
-  connector?: { prefix: string; requiredTool: string; summary: SkillSummary };
+  connector?: { prefix: string; requiredTool: string; requiredTools?: readonly string[]; summary: SkillSummary };
 };
 export type SkillReadScope = ReadonlyMap<string, PackageBinding>;
 export type SkillReadReceipt = { uri: string; hash: string };

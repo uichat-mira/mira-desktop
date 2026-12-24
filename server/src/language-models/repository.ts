@@ -4,6 +4,7 @@ import { getSqlite } from "@/db/index.js";
 import { badRequest, notFound } from "@/utils/route-errors.js";
 import { providerInputSchema, agentLanguageModelBindingInputSchema, agentLanguageModelRoleSchema, type ProviderInput, type PublicProvider } from "./config.js";
 
+import { isOpenAiBaseCorrection } from "@ui-chat-mira/core/language-models";
 import type { AgentLanguageModelBindings, AgentLanguageModelRole, AgentLanguageModelBinding } from "@ui-chat-mira/core/language-models";
 
 type Row = { id: string; user_id: number; name: string; endpoint: string; protocol: PublicProvider["protocol"]; api_key_encrypted: string | null; models_json: string };
@@ -59,7 +60,7 @@ export const languageModelProviders = {
     const next = parse(input);
     return db().transaction(() => {
       const row = find(userId, id);
-      if (next.apiKey === undefined && row.api_key_encrypted !== null && (next.endpoint !== row.endpoint || next.protocol !== row.protocol)) {
+      if (next.apiKey === undefined && row.api_key_encrypted !== null && (next.endpoint !== row.endpoint || next.protocol !== row.protocol) && !isOpenAiBaseCorrection(row, next)) {
         throw badRequest("Changing endpoint or protocol requires an explicit API key");
       }
       const bound = db().prepare("SELECT model_id FROM agent_language_model_bindings WHERE user_id=? AND provider_id=?").all(userId, id) as { model_id: string }[];

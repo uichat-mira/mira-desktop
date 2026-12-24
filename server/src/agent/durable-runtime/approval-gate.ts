@@ -24,17 +24,17 @@ export type DurableApprovalIdentity = {
 };
 import { currentChujieProfileBinding } from "@/services/chujie-observation.service";
 import { externalMcpBindingFingerprint } from "@/mcp/external";
-const definitionHash = (name: string) => {
+const definitionHash = (name: string, state: DurableHostContext) => {
   const d = getToolImplementation(name)?.definition;
   const browser=name==="chujie_look"||name==="chujie_act";
-  const binding=d?.source==="external"?externalMcpBindingFingerprint(name):browser?currentChujieProfileBinding():undefined;
+  const binding=d?.source==="external"?externalMcpBindingFingerprint(name, state):browser?currentChujieProfileBinding():undefined;
   return d && ((d.source!=="external"&&!browser) || binding) && createInvocationInputHash({ id: d.id, source: d.source, domain: d.domain, capabilities: d.capabilities, inputSchema: d.inputSchema,...(binding?{binding}:{}) });
 };
 function validBoundary(b: Boundary, state: DurableHostContext, call: {name:string; id:string; arguments:Record<string,unknown>}, api: {taskId:TaskId;conversationId:ConversationId}) {
   return b.userId === state.userId && b.runId === state.runId && b.threadId === state.threadId &&
     b.workspaceRoot === (state.workspaceRoot ?? null) && b.taskId === api.taskId && b.conversationId === api.conversationId &&
     b.nativeCallId === call.id && b.frozen.toolId === call.name && b.rawHash === createInvocationInputHash(call.arguments) &&
-    b.definitionHash === definitionHash(call.name) &&
+    b.definitionHash === definitionHash(call.name, state) &&
     b.frozen.source === "native" &&
     b.frozen.inputHash === createInvocationInputHash({toolId: b.frozen.toolId, args: b.frozen.args, source: b.frozen.source}) &&
     (!b.approval || (b.approval.runId === b.runId && b.approval.toolCallId === b.frozen.id && b.approval.toolId === b.frozen.toolId &&
@@ -63,7 +63,7 @@ export async function gateBeforeTool(state:DurableHostContext, call:ToolHookCall
     catch(error){return {block:error instanceof Error?error.message:String(error)};}
     const p=policy(state,frozen);
     if (p.deny) return {block:"Current policy denies this invocation."};
-    const hash = definitionHash(call.name);
+    const hash = definitionHash(call.name, state);
     if (!hash) return {block:"Tool revoked."};
     const candidate:Boundary = {userId:state.userId,threadId:state.threadId,runId:state.runId,taskId:api.taskId,conversationId:api.conversationId,nativeCallId:call.id,
       rawHash:createInvocationInputHash(call.arguments),definitionHash:hash,workspaceRoot:state.workspaceRoot??null,frozen,approval:p.approval};
@@ -141,6 +141,9 @@ export async function resolveDurableApproval(harness:Harness, actorUserId:number
   const run = agentRunStore.get(request.runId);
   if (!run || run.userId !== actorUserId || run.threadId !== request.threadId || run.status !== "running")
     throw new Error("Approval owner mismatch.");
+  // Reconstruct only the scope fields the binding fingerprint needs from the
+  // run that created this approval boundary.
+  const approvalState = { ...(run as unknown as DurableHostContext), channelAccess: run.runtimeInput?.channelAccess };
   const result = await harness.commit(async tx => {
     const record = await tx.task(request.taskId);
     const b = record?.memos?.[memoName] as unknown as Boundary | undefined;
@@ -153,7 +156,7 @@ export async function resolveDurableApproval(harness:Harness, actorUserId:number
     // A remote grant can disappear while awaiting the native transaction.
     // Check the actual memo here, and roll back a revocation during signal admission.
     if (current && (b.approval.toolCallId !== b.frozen.id || b.approval.inputHash !== b.frozen.inputHash ||
-        b.approval.toolId !== b.frozen.toolId || b.definitionHash !== definitionHash(b.frozen.toolId) ||
+        b.approval.toolId !== b.frozen.toolId || b.definitionHash !== definitionHash(b.frozen.toolId, approvalState) ||
         b.frozen.inputHash !== createInvocationInputHash({toolId:b.frozen.toolId,args:b.frozen.args,source:b.frozen.source}) ||
         !current(b.approval))) return "not_pending" as const;
     const delivered = await tx.signal(record.id, approvalSignal, key(b), {allow});

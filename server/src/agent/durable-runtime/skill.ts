@@ -87,8 +87,8 @@ export async function discoverNativeSkills(query: string, eligibleToolIds: reado
   // for recovery, but leave disclosure to the live Pi tool snapshot.
   if (eligibleToolIds.includes("read")) {
     for (const [name, owner] of connectorSkills) {
-      const requiredTool = deriveProjectedToolId(owner.id, owner.requiredTool);
-      if (!eligibleToolIds.includes(requiredTool) || isUnavailableSkillId(name)) continue;
+      const requiredTools = owner.requiredTools ?? [deriveProjectedToolId(owner.id, owner.requiredTool)];
+      if (!requiredTools.some(tool => eligibleToolIds.includes(tool)) || isUnavailableSkillId(name)) continue;
       const prefix = `mcp:${owner.id}:tool:`;
       const directory = path.join(owner.directory, name);
       const raw = await readPackageText(path.join(directory, "SKILL.md"));
@@ -98,7 +98,7 @@ export async function discoverNativeSkills(query: string, eligibleToolIds: reado
       visible.push(summary);
       scope.set(name, {
         directory, bodyHash: hashSkillBody(raw), userInstalled: false,
-        connector: {prefix, requiredTool, summary},
+        connector: {prefix, requiredTool: requiredTools[0]!, requiredTools, summary},
       });
       if (requested.has(name)) {
         selected.set(name, expandSkill(name, parsed.body));

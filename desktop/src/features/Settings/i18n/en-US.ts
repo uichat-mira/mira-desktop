@@ -209,6 +209,7 @@ const settingsPending = {
       "operationFailed": "Provider request failed",
       "anthropicEndpointHint": "Claude service root, without /v1",
       "importPiModels": "Import Pi models",
+      "fixOpenaiEndpoint": "Request path detected. Use https://api.openai.com/v1",
       "openaiEndpointHint": "Full base URL, e.g. https://api.openai.com/v1"
     },
     speech: {

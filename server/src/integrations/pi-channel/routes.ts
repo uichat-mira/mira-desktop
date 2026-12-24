@@ -1,5 +1,7 @@
 import { installOffice } from "../wecom-office/routes";
 import type { localOfficeCli } from "../wecom-office/cli";
+import { installFeishuOffice } from "../feishu-office/routes";
+import type { localOfficeCli as localFeishuOfficeCli, startDeviceLogin as startFeishuDeviceLogin } from "../feishu-office/cli";
 import { installDeliveryTools } from "./delivery-tools";
 import { connectDelivery, deliverReturn, queueReturn } from "./delivery";
 import { agentRunRepository } from "@/db/repositories/agent-run.repository";
@@ -29,7 +31,7 @@ type Driver = Omit<ChannelHost, "onMessage"> & {
   replyFailed?(scope: ChannelScope): void;
 };
 
-function channelAccounts(invalidateOffice:(robot:string)=>void) {
+function channelAccounts(invalidateOffice:(robot:string)=>void, invalidateFeishuOffice:(grant:string)=>Promise<void>) {
   const accounts = new Map<number, AccountHost>();
   const drivers = new Map<ChannelScope["channel"], Driver>();
   let closed = false;
@@ -117,7 +119,7 @@ function channelAccounts(invalidateOffice:(robot:string)=>void) {
       }
       unbindThread(userId, id);
     },
-    attach, forUser, logout, invalidateOffice,
+    attach, forUser, logout, invalidateOffice, invalidateFeishuOffice,
     async close() {
       closed = true;
       for (const entry of drivers.values()) entry.close?.();
@@ -132,12 +134,19 @@ declare module "fastify" {
   }
 }
 
-export function installPiChannels(app: FastifyInstance, cli?: typeof localOfficeCli) {
+export function installPiChannels(
+  app: FastifyInstance,
+  cli?: typeof localOfficeCli,
+  feishuCli?: typeof localFeishuOfficeCli,
+  feishuLogin?: typeof startFeishuDeviceLogin,
+  feishuCleanup?: (grant: string) => Promise<void>,
+) {
   initializeChannelTables();
   installDeliveryTools();
   const invalidateOffice = installOffice(app, localOwner, cli);
+  const feishuOffice = installFeishuOffice(app, localOwner, feishuCli, feishuLogin, feishuCleanup);
   installPresets(app, localOwner);
-  app.decorate("piChannels", channelAccounts(invalidateOffice));
+  app.decorate("piChannels", channelAccounts(invalidateOffice, feishuOffice.invalidate));
   app.addHook("onClose", async () => app.piChannels.close());
   app.get("/integrations/pi-channel/pending", routeHandler("List pending direct messages failed", async request =>
     success(app.piChannels.get(localOwner(request))?.pendingPeers() ?? [])));

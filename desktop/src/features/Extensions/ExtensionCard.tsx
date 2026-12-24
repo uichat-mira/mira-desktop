@@ -5,7 +5,7 @@ type ExtensionCardProps = {
   name: string;
   source: string;
   description: string;
-  icon: LucideIcon;
+  icon: LucideIcon | string;
   className: string;
   status: string | null;
   statusClass: string;
@@ -20,7 +20,9 @@ export default function ExtensionCard({
     <Card interactive padding="none" className="min-h-[132px] overflow-hidden">
       <button type="button" onClick={onOpen} disabled={loading} className="group block h-full w-full p-4 text-left disabled:cursor-wait">
         <div className="flex items-start gap-3">
-          <div className={`flex h-11 w-11 shrink-0 items-center justify-center rounded-[11px] ${className}`}><Icon size={22} /></div>
+          <div className={`flex h-11 w-11 shrink-0 items-center justify-center rounded-[11px] ${className}`}>
+            {typeof Icon === "string" ? <img src={Icon} alt="" className="h-8 w-8 object-contain" /> : <Icon size={22} />}
+          </div>
           <div className="min-w-0 flex-1">
             <div className="flex flex-wrap items-center gap-x-2 gap-y-1">
               <h4 className="truncate text-sm font-semibold text-text-primary">{name}</h4>

@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { getIntegrationInstances, getIntegrationCapabilityStatus, type IntegrationInstanceRecord } from "@/shared/api/integrations";
 import { listWeixinInstances } from "@/shared/api/weixin";
-import { listChannelBindings, getWecomOffice, listPendingPeers } from "@/shared/api/pi-channel";
+import { listChannelBindings, getWecomOffice, getFeishuOffice, listPendingPeers } from "@/shared/api/pi-channel";
 import { getThreads } from "@/shared/api/thread";
 
 export const running = (state?: string) => state === "connected" || state === "connecting" || state === "reconnecting";
@@ -16,7 +16,9 @@ async function readBots(provider: "wecom" | "lark", cached?: IntegrationInstance
     const [status, office] = await Promise.all([
       getIntegrationCapabilityStatus(item.robot.id).catch(() => null),
       provider === "wecom" && item.robot.config.botId
-        ? getWecomOffice(item.robot.id).catch(() => null) : null,
+        ? getWecomOffice(item.robot.id).catch(() => null)
+        : provider === "lark" && item.robot.config.appId
+          ? getFeishuOffice(item.robot.id).catch(() => null) : null,
     ]);
     return { ...item, status, office };
   }));

@@ -1,4 +1,5 @@
 import { openExternalUrl } from "@/shared/platform/desktopRuntime";
+import { catalog, catalogUrl, describeEntry, type CatalogEntry } from "./catalog";
 import { useBuiltin } from "./useBuiltin";
 import { getWenshuAgent } from "@/shared/api/wenshu";
 import { useCallback, useEffect, useRef, useState } from "react";
@@ -29,7 +30,7 @@ import McpDetailsPage from "./components/McpDetailsPage";
 import CustomMcpConfigModalContent from "./components/CustomMcpConfigModalContent";
 
 export default function ConnectorsPage() {
-  const { t } = useTranslation();
+  const { t, i18n } = useTranslation();
   const [params, setParams] = useSearchParams();
   const selectedServerId = params.get("server");
   const [installedServers, setInstalledServers] = useState<ExternalMcpServerRecord[]>([]);
@@ -186,15 +187,16 @@ export default function ConnectorsPage() {
   const wsState = ws.busy ? "checking" : ws.access?.state ?? "host";
   const wsStatus = t("app.connectors.wenshuState." + wsState);
 
-  const addServer = () => {
+  const addServer = (entry?: CatalogEntry) => {
     const key = Modal.show({
-      title: t("app.connectors.custom.title"),
+      title: entry?.name ?? t("app.connectors.custom.title"),
       width: 680,
       maxHeight: "88vh",
       bodyClassName: "overflow-y-auto",
       footer: null,
       content: (
         <CustomMcpConfigModalContent
+          entry={entry}
           onCancel={() => Modal.close(key)}
           onSubmit={async (servers, accepted) => {
             const ids = await importExternalMcpServers(servers, accepted);
@@ -213,7 +215,7 @@ export default function ConnectorsPage() {
             });
             await loadInstalledServers();
             setPendingServerId(null);
-            setFilter("all");
+            setFilter(entry ? "mine" : "all");
             setQuery("");
           }}
         />
@@ -221,7 +223,7 @@ export default function ConnectorsPage() {
     });
   };
 
-  const [filter, setFilter] = useState<"all" | "builtin" | "mine">("all");
+  const [filter, setFilter] = useState<"all" | "builtin" | "discover" | "mine">("all");
   const [query, setQuery] = useState("");
   const [searchOpen, setSearchOpen] = useState(false);
   const keyword = query.trim().toLowerCase();
@@ -230,14 +232,23 @@ export default function ConnectorsPage() {
   const atlasStatus = t("atlas.settings.agent." + (busy ? "checking" : atlas?.state ?? "host"));
   const builtin = t("app.connectors.builtin");
   const mine = t("settings.mcp.installed.title");
-  const showAtlas = filter !== "mine" && [atlasName, atlasSummary, "Atlas", "知屿", builtin]
+  const showBuiltin = filter === "all" || filter === "builtin";
+  const showMine = filter === "all" || filter === "mine";
+  const showAtlas = showBuiltin && [atlasName, atlasSummary, "Atlas", "知屿", builtin]
     .some(value => value.toLowerCase().includes(keyword));
-  const showWenshu = filter !== "mine" && [t("app.connectors.wenshu"), t("app.connectors.wenshuSummary"), "WenShu", "文枢", builtin]
+  const showWenshu = showBuiltin && [t("app.connectors.wenshu"), t("app.connectors.wenshuSummary"), "WenShu", "文枢", builtin]
     .some(value => value.toLowerCase().includes(keyword));
-  const servers = filter === "builtin" ? [] : installedServers.filter(server =>
+  const servers = !showMine ? [] : installedServers.filter(server =>
     [server.displayName, server.description, server.id, server.transport.kind]
       .some(value => value?.toLowerCase().includes(keyword)));
-  const categories = { all: t("app.connectors.all"), builtin, mine } as const;
+  const categories = { all: t("app.connectors.all"), builtin, discover: t("app.connectors.catalog.discover"), mine } as const;
+  const installedByUrl = new Map(installedServers.flatMap(server =>
+    server.transport.kind === "streamable-http" ? [[catalogUrl(server.transport.url), server.id] as const] : []));
+  const entries = filter === "all" || filter === "discover" ? catalog.filter(entry =>
+    (filter === "discover" || !installedByUrl.has(entry.url)) &&
+    [entry.name, entry.publisher, entry.category, ...Object.values(entry.description)]
+      .some(value => value.toLowerCase().includes(keyword))
+  ) : [];
 
   if (selectedServerId) {
     return (
@@ -269,7 +280,7 @@ export default function ConnectorsPage() {
         <div className="flex min-w-0 shrink-0 flex-wrap items-center gap-3">
           <div className="stable-scrollbar min-w-0 flex-1 overflow-x-auto pb-1">
             <div className="flex gap-1">
-              {(["all", "builtin", "mine"] as const).map(key => (
+              {(["all", "builtin", "discover", "mine"] as const).map(key => (
                 <Button key={key} size="xs" variant={filter === key ? "secondary" : "ghost"}
                   aria-pressed={filter === key} onClick={() => setFilter(key)} className="shrink-0">
                   {categories[key]}
@@ -277,7 +288,7 @@ export default function ConnectorsPage() {
               ))}
             </div>
           </div>
-          <Button size="xs" variant="secondary" onClick={addServer}>
+          <Button size="xs" variant="secondary" onClick={() => addServer()}>
             <Plus size={14} />{t("app.connectors.custom.title")}
           </Button>
           <IconButton size="sm" ariaLabel={t("app.connectors.refresh")} disabled={busy || isInstalledLoading}
@@ -297,8 +308,8 @@ export default function ConnectorsPage() {
         </div>
 
         <div className={`${EXTENSION_CATALOG_SCROLL_CLASS} space-y-4`}>
-          {filter !== "builtin" && installedError && <Alert variant="warning" title={installedError} />}
-          {filter !== "builtin" && !hasInstalledSnapshot && isInstalledLoading && <p>{t("settings.mcp.config.loading")}</p>}
+          {showMine && installedError && <Alert variant="warning" title={installedError} />}
+          {showMine && !hasInstalledSnapshot && isInstalledLoading && <p>{t("settings.mcp.config.loading")}</p>}
           <div className={EXTENSION_CATALOG_GRID_CLASS}>
             {showAtlas && (
               <ExtensionCard name={atlasName} source={builtin + " · " + t("app.connectors.local")}
@@ -314,11 +325,14 @@ export default function ConnectorsPage() {
             )}
             {servers.map(server => {
               const enabled = isConnectorEnabled(server);
-              const local = server.transport.kind === "stdio";
+              const transport = server.transport;
+              const local = transport.kind === "stdio";
+              const preset = !local && catalog.find(entry => entry.url === catalogUrl(transport.url));
               return (
                 <ExtensionCard key={server.id} name={server.displayName}
                   source={mine + " · " + t(local ? "app.connectors.local" : "app.connectors.remote") + " · " + server.transport.kind}
-                  icon={local ? Terminal : PlugZap} className={local ? "bg-violet-50 text-violet-500" : "bg-blue-50 text-blue-500"}
+                  icon={preset ? preset.logo : local ? Terminal : PlugZap}
+                  className={preset ? "bg-white" : local ? "bg-violet-50 text-violet-500" : "bg-blue-50 text-blue-500"}
                   status={enabled ? t("settings.mcp.installed." + server.status) : t("app.connectors.disabled")}
                   statusClass={enabled && server.status === "failed" ? "text-danger-text" : "text-text-tertiary"}
                   description={server.description || server.remoteServerInfo?.title || server.remoteServerInfo?.name ||
@@ -326,8 +340,20 @@ export default function ConnectorsPage() {
                   onOpen={() => setParams({ server: server.id })} />
               );
             })}
+            {entries.map(entry => {
+              const existing = installedByUrl.get(entry.url);
+              return (
+                <ExtensionCard key={entry.url} name={entry.name} icon={entry.logo} className="bg-white"
+                  source={[t("app.connectors.catalog." + entry.provider), entry.publisher,
+                    t("app.connectors.catalog." + entry.auth)].join(" · ")}
+                  status={t("app.connectors.catalog." + (existing ? "added" : entry.pricing))}
+                  statusClass={existing ? "text-success-text" : "text-text-tertiary"}
+                  description={describeEntry(entry, i18n?.language)}
+                  onOpen={() => existing ? setParams({ server: existing }) : addServer(entry)} />
+              );
+            })}
           </div>
-          {!showAtlas && !showWenshu && !servers.length && (filter === "builtin" || (hasInstalledSnapshot && !installedError)) && (
+          {!showAtlas && !showWenshu && !servers.length && !entries.length && (!showMine || (hasInstalledSnapshot && !installedError)) && (
             <p className="py-10 text-center text-sm text-text-secondary">
               {t(keyword ? "app.connectors.noMatches" : "app.connectors.custom.emptyTitle")}
             </p>

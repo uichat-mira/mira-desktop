@@ -170,7 +170,7 @@ API Key 应直接填入 Mira，不要粘贴到日志、截图或公开文档。
 
 ### `401` / `403`
 
-检查 API Key 是否完整、是否属于当前 Base URL、账号是否有模型权限。修改 endpoint 或协议时必须显式替换或清除原密钥。
+检查 API Key 是否完整、是否属于当前 Base URL、账号是否有模型权限。修改 endpoint 或协议时必须显式替换或清除原密钥。唯一例外是协议不变，将 OpenAI 官方的 `https://api.openai.com/v1/responses` 或 `https://api.openai.com/v1/chat/completions` 修正为 `https://api.openai.com/v1` 时可保留原密钥。
 
 ### `404`
 

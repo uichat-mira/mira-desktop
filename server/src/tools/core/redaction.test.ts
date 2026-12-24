@@ -26,3 +26,10 @@ test("redacts external MCP secrets recursively in objects, arrays, and text", ()
     artifact: { headers: "[REDACTED]" },
   });
 });
+
+test("redacts URL key parameters while preserving other query fields", () => {
+  assert.equal(
+    redactSensitiveValue("https://example.org/mcp?key=abc%2F123&lang=zh&key=demo#test"),
+    "https://example.org/mcp?key=[REDACTED]&lang=zh&key=[REDACTED]#test",
+  );
+});

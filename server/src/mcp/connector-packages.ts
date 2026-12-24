@@ -1,5 +1,6 @@
 import path from "node:path";
 import { wecomOfficePackage } from "../integrations/wecom-office/package.ts";
+import { feishuOfficePackage, feishuBotPackage, feishuOfficialSkillsPackage } from "../integrations/feishu-office/package.ts";
 import { wenshuPackage } from "../wenshu/skill-package.ts";
 
 // Trusted local packages only. MCP responses never supply host paths.
@@ -8,10 +9,13 @@ export type ConnectorPackage = {
   id: `builtin~${string}`;
   directory: string;
   requiredTool: string;
+  // Optional any-of eligibility across identities (full projected tool ids).
+  // Used when one skill set is shared by the bot and personal tool families.
+  requiredTools?: readonly string[];
   skills: readonly { name: string; file: string; requiredTool?: string }[];
 };
 
-export const connectorPackages: readonly ConnectorPackage[] = [wenshuPackage, wecomOfficePackage];
+export const connectorPackages: readonly ConnectorPackage[] = [wenshuPackage, wecomOfficePackage, feishuOfficePackage, feishuBotPackage, feishuOfficialSkillsPackage];
 
 export function stagedSkillDirectory(root: string, pkg: ConnectorPackage) {
   return path.join(root, pkg.id.slice("builtin~".length), "skills");

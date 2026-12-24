@@ -1,4 +1,5 @@
-import { officePrefix } from "@/integrations/wecom-office/operations";
+import { sharedOfficeTool } from "@/integrations/feishu-office/bot-identity";
+import { officePrefix as feishuOfficePrefix } from "@/integrations/feishu-office/operations";
 import { channelTool } from "@/integrations/pi-channel/delivery";
 import { isSharedAudience } from "@/integrations/pi-channel/bindings";
 import { executeHarnessInvocation, getHarnessInvocationModelContent } from "@/harness/invocations";
@@ -66,7 +67,7 @@ export async function invokeFrozenNativeCall(state:DurableHostContext,call:Froze
   const environment=environmentFor(state);
   // One exact approval grant, scoped to this native invocation only.
   const invocation=await runWithWorkspaceRootOverride(state.workspaceRoot,()=>executeHarnessInvocation({
-    ...(call.toolId === "generate_image" || channelTool(call.toolId) || call.toolId === "channel_history" || call.toolId.startsWith(officePrefix) ? { turnId: state.runId } : {}),
+    ...(call.toolId === "generate_image" || channelTool(call.toolId) || call.toolId === "channel_history" || sharedOfficeTool(call.toolId) || call.toolId.startsWith(feishuOfficePrefix) ? { turnId: state.runId } : {}),
     toolId:call.toolId,args:structuredClone(call.args),userId:state.userId,threadId:state.threadId,agentThreadId:state.threadId,
     ...(environment?{environment}:{}),...(signal?{signal}:{}),
     ...(approved?{approvedInvocations:[{toolId:call.toolId,inputHash:createInvocationInputHash(call.args)}]}:{}),

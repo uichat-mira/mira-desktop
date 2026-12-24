@@ -1,6 +1,6 @@
 import { availableTargets, channelTool } from "@/integrations/pi-channel/delivery";
 import { eligibleBuiltins } from "@/mcp/builtin";
-import { officePrefix } from "@/integrations/wecom-office/operations";
+import { sharedOfficeTool } from "@/integrations/feishu-office/bot-identity";
 import { isSharedAudience } from "@/integrations/pi-channel/bindings";
 import { feishuHistoryAvailable } from "@/integrations/feishu/history";
 import { allowsImages } from "@/tools/native/generate-image.tool";
@@ -61,7 +61,7 @@ export function projectDurableExposure(eligibleIds: readonly string[], initially
 export async function prepareDurableContext(state: DurableHostContext): Promise<Partial<DurableHostContext>> {
   const sharedWorkspace = isSharedAudience(state.channelAccess);
   const external = sharedWorkspace
-    ? eligibleBuiltins(state).filter(d=>d.id.startsWith(officePrefix))
+    ? eligibleBuiltins(state).filter(d=>sharedOfficeTool(d.id))
     : resolveAgentEligibleExternalMcpCapabilities(state.userId,state);
   const exposure = resolveHarnessToolExposure({
     sharedWorkspace,
