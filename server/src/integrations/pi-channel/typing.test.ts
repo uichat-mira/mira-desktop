@@ -349,6 +349,30 @@ describe("channel typing indicators (best-effort, per-channel native mechanics)"
     h.release();
   });
 
+  it("WeCom: closes a still-open placeholder with an honest line instead of leaving 「正在输入…」", async () => {
+    const h = await wecomFixture();
+    const first = await h.post("wc-residue-1");
+    await h.manager.typing(h.scope, { runId: "wc-res-1", target: first.message.target, replyTo: first.message.eventId }, true);
+    const placeholderId = h.streamCalls.at(-1)!.streamId;
+    // Cancellation: the route passes the real outcome as closing text.
+    await h.manager.typing(h.scope, { runId: "wc-res-1", target: first.message.target, replyTo: first.message.eventId },
+      false, { closingText: "任务已停止。" });
+    const cancelled = h.streamCalls.filter(call => call.streamId === placeholderId).at(-1)!;
+    expect(cancelled.finish).toBe(true);
+    expect(cancelled.content).toBe("任务已停止。");
+    expect(cancelled.content).not.toContain("正在输入");
+
+    // No explicit closing text: still never leaves the loading placeholder behind.
+    const second = await h.post("wc-residue-2");
+    await h.manager.typing(h.scope, { runId: "wc-res-2", target: second.message.target, replyTo: second.message.eventId }, true);
+    const secondId = h.streamCalls.at(-1)!.streamId;
+    await h.manager.typing(h.scope, { runId: "wc-res-2", target: second.message.target, replyTo: second.message.eventId }, false);
+    const idle = h.streamCalls.filter(call => call.streamId === secondId).at(-1)!;
+    expect(idle.finish).toBe(true);
+    expect(idle.content).toBe("本轮已结束。");
+    h.release();
+  });
+
   async function weixinFixture(opts: { onTypingFetch?: (body: Record<string, unknown>) => Promise<void> } = {}) {
     const peer = "wx-peer-typing-1";
     const kv = new Map<string, string>();

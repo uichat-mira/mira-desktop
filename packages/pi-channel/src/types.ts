@@ -105,12 +105,24 @@ export interface ChannelConnection {
    * Optional best-effort typing/loading indicator. Never part of durable
    * delivery: implementations must not retry or block answers on failure.
    * `active=true` starts (or keeps alive) for a run; `active=false` stops it.
+   * A platform that already shows a visible placeholder must replace or close
+   * it when stopping, so no misleading "typing" state survives completion,
+   * failure, cancellation or an approval prompt.
    */
-  typing?(request: TypingIndicatorRequest, active: boolean): Promise<void>;
+  typing?(request: TypingIndicatorRequest, active: boolean, options?: TypingIndicatorOptions): Promise<void>;
 }
 
 export interface TypingIndicatorRequest {
   readonly runId: string;
   readonly target: ChannelTarget;
   readonly replyTo?: string;
+}
+
+export interface TypingIndicatorOptions {
+  /**
+   * Text to leave in a visible placeholder when it is closed without a
+   * replacement reply (failure, cancellation, approval, revoked binding).
+   * Platforms without a placeholder ignore it.
+   */
+  readonly closingText?: string;
 }

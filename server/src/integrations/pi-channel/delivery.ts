@@ -137,21 +137,105 @@ export function finalAnswer(run: AgentRun) {
   return answer.content.trim() || "任务已完成。";
 }
 
-// Keep UTF-8 characters intact. The same index always names the same part.
-export function splitText(text:string) {
-  const parts:string[] = [];
-  let current = "", bytes = 0;
-  for (const ch of text) {
-    const n = Buffer.byteLength(ch);
-    if (bytes+n > 3800) {
-      parts.push(current);
-      current = "";
-      bytes = 0;
+const PART_BYTES = 3800;
+const FENCE = /^\s*(```|~~~)/;
+
+// Fenced code blocks of one text, as absolute offsets.
+function fenceBlocks(text:string) {
+  const blocks:{start:number;end:number;marker:string}[] = [];
+  let open:{start:number;marker:string} | undefined;
+  let offset = 0;
+  for (const line of text.split("\n")) {
+    const marker = FENCE.exec(line)?.[1];
+    if (marker) {
+      if (open && open.marker === marker) {
+        blocks.push({start:open.start,end:offset+line.length,marker});
+        open = undefined;
+      } else if (!open) {
+        open = {start:offset,marker};
+      }
     }
-    current += ch;
-    bytes += n;
+    offset += line.length+1;
   }
-  if (current) parts.push(current);
+  if (open) blocks.push({start:open.start,end:text.length,marker:open.marker});
+  return blocks;
+}
+
+const byteLength = (text:string) => Buffer.byteLength(text);
+
+// Hard per-inbound-message reply caps. A long answer must not silently lose
+// its tail: one slot is kept for a short notice the user can act on.
+function replyPartLimit(target:Binding) {
+  if (target.channel !== "qq") return undefined;
+  return target.kind === "group" ? 5 : 4;
+}
+
+export const TRUNCATED_NOTICE = (omitted:number) =>
+  `（内容较长：还有 ${omitted} 段未发送，可回桌面查看完整答复。）`;
+
+/** Reply parts for one message, with a visible notice when a platform cap applies. */
+export function replyParts(text:string, limit?:number) {
+  const parts:{text:string}[] = splitText(text).map(value => ({text:value}));
+  if (!limit || parts.length <= limit) return parts;
+  const omitted = parts.length-(limit-1);
+  return [...parts.slice(0,limit-1),{text:TRUNCATED_NOTICE(omitted)}];
+}
+
+const cutWithin = (text:string, limit:number) => {
+  let bytes = 0, cut = 0;
+  for (const ch of text) {
+    const n = byteLength(ch);
+    if (bytes+n > limit) break;
+    bytes += n;
+    cut += ch.length;
+  }
+  return cut;
+};
+
+// Provisional cut for a byte budget: paragraph, then line, then hard boundary.
+function boundary(rest:string, cut:number) {
+  const window = rest.slice(0,cut);
+  const floor = Math.floor(cut*0.4);
+  const paragraph = window.lastIndexOf("\n\n");
+  const line = window.lastIndexOf("\n");
+  return paragraph >= floor ? paragraph+2 : line >= floor ? line+1 : cut;
+}
+
+function planCut(rest:string, blocks:ReturnType<typeof fenceBlocks>, limit:number) {
+  let at = boundary(rest, cutWithin(rest, limit));
+  const straddled = blocks.find(block => at > block.start && at < block.end);
+  if (straddled && straddled.start >= Math.floor(at*0.4)) at = straddled.start;
+  return { at, inside: blocks.find(block => at > block.start && at < block.end) };
+}
+
+/**
+ * Split a reply for platforms that cap one message. Cuts prefer a paragraph
+ * break, then a line break, never split a UTF-8 character, and never leave a
+ * fenced code block half-open: a block that must be cut is closed here and
+ * re-opened on the next part, so every part stays readable on its own.
+ */
+export function splitText(text:string, limit=PART_BYTES) {
+  if (byteLength(text) <= limit) return text.trim() ? [text] : [];
+  const parts:string[] = [];
+  let rest = text;
+  while (byteLength(rest) > limit) {
+    const blocks = fenceBlocks(rest);
+    let plan = planCut(rest, blocks, limit);
+    // Closing a straddled fence costs the marker on both sides of the cut.
+    if (plan.inside) plan = planCut(rest, blocks, Math.max(512, limit - (plan.inside.marker.length+2)));
+    const { at, inside } = plan;
+    let head = rest.slice(0,at);
+    let tail = rest.slice(at);
+    if (inside) {
+      head = head.replace(/\s+$/,"")+"\n"+inside.marker+"\n";
+      tail = inside.marker+"\n"+tail.replace(/^\n+/,"");
+    } else {
+      tail = tail.replace(/^\n+/,"");
+    }
+    if (head.trim()) parts.push(head.trimEnd());
+    rest = tail;
+  }
+  if (rest.trim()) parts.push(rest);
   return parts;
 }
 
@@ -218,7 +302,7 @@ async function deliver(id:string,replyTo?:string,signal?:AbortSignal) {
     const text = payload.kind === "result" ? answer : payload.text;
     if (!text) return fail("missing_content");
     row.digest ??= hash(text);
-    parts = splitText(text).map(text=>({text}));
+    parts = replyParts(text,replyPartLimit(target));
   }
   const receipts:string[] = JSON.parse(row.receipts);
   for (let i=row.next_part;i<parts.length;i++) {
