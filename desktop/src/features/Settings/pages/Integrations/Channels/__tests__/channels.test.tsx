@@ -5,6 +5,7 @@ import { MemoryRouter } from "react-router-dom";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { ModalProvider } from "@/shared/ui/Modal";
 import Channels from "../index";
+import { FeishuOfficeDialog } from "../FeishuOfficeDialog";
 
 const api = vi.hoisted(() => ({
   listWeixinInstances: vi.fn(), requestWeixinQr: vi.fn(), pollWeixinQr: vi.fn(),
@@ -14,7 +15,7 @@ const api = vi.hoisted(() => ({
   setChannelRemoteApproval: vi.fn(), unbindChannel: vi.fn(), bindBotDirect: vi.fn(), listPendingPeers: vi.fn(), createIntegrationInstance: vi.fn(), createBoundThread: vi.fn(), getChannelSettings: vi.fn(), saveChannelSettings: vi.fn(),
   getThreads: vi.fn(), listChatWorkspaces: vi.fn(), getIntegrationInstances: vi.fn(),
   getIntegrationCapabilityStatus: vi.fn(), createIntegrationCapability: vi.fn(),
-  updateIntegrationCapability: vi.fn(), startIntegrationCapability: vi.fn(),
+  updateIntegrationCapability: vi.fn(), deleteIntegrationCapability: vi.fn(), startIntegrationCapability: vi.fn(),
   stopIntegrationCapability: vi.fn(), updateIntegrationInstance: vi.fn(), sendWecomRobotCapabilityTestMessage: vi.fn(),
   getFeishuOffice: vi.fn(), updateFeishuOffice: vi.fn(), startFeishuOfficeLogin: vi.fn(),
   pollFeishuOfficeLogin: vi.fn(), cancelFeishuOfficeLogin: vi.fn(), revokeFeishuOffice: vi.fn(),
@@ -141,12 +142,14 @@ it("resets owner confirmation and the selected thread if the WeCom user changes"
 it("keeps stored WeCom secrets server-side and uses the capability ID for edits", async () => {
   await mount();
   openDetail("Mira");
-  fireEvent.click(drawer().getByRole("button", { name: "配置" }));
+  fireEvent.click(drawer().getByRole("button", { name: "连接配置" }));
   expect(screen.getByPlaceholderText("已保存，留空不修改")).toHaveValue("");
   fireEvent.click(button("保存"));
   await waitFor(() => expect(api.updateIntegrationCapability).toHaveBeenCalledWith("cap", {
     name: "Mira", enabled: true, config: { botId: "wc-a", mentionName: "米拉" },
   }));
+  expect(api.startIntegrationCapability).not.toHaveBeenCalled();
+  await waitFor(() => expect(drawer().getByTestId("channel-state")).toHaveTextContent("未连接"));
 });
 
 it("targets an owner conversation separately and refuses to edit it while busy", async () => {
@@ -157,7 +160,7 @@ it("targets an owner conversation separately and refuses to edit it while busy",
   api.getChannelSettings.mockImplementation(async scope => ({...response, busy: !!scope.bindingId}));
   await mount();
   openDetail("Mira");
-  fireEvent.click(drawer().getByRole("button", { name: "当前对话" }));
+  fireEvent.click(drawer().getByRole("button", { name: "对话设置" }));
   await screen.findByText(/任务运行中/);
   expect(api.getChannelSettings).toHaveBeenCalledWith({channel:"wecom",instanceId:"wc-a",bindingId:"link"});
   expect(button("保存")).toBeDisabled();
@@ -312,7 +315,7 @@ it("does not reuse a stored secret across app IDs, create duplicates or start on
   setBots([feishuBot, { ...feishuBot, id: "other", name: "Other", config: { appId: other } }]);
   await mount("飞书");
   openDetail("Mira Lab");
-  fireEvent.click(drawer().getByRole("button", { name: "配置" }));
+  fireEvent.click(drawer().getByRole("button", { name: "连接配置" }));
   expect(screen.getByLabelText("App Secret")).toHaveValue("");
   fireEvent.change(screen.getByLabelText("App ID"), { target: { value: other } });
   expect(screen.getByText("这个 App ID 已接入。")).toBeInTheDocument();
@@ -396,9 +399,11 @@ const fsAllTools = [
   "feishu_base_tables", "feishu_base_fields", "feishu_base_records_query", "feishu_base_record_get",
   "feishu_base_record_update", "feishu_doc_get", "feishu_doc_update",
 ];
+const fsAllOperations = fsAllTools.map(id => ({ id, available: true, missingScopes: [] }));
 const fsReady = (desktopFlag = true) => ({
   enabled: true, state: "ready", desktop: desktopFlag, version: "1.0.101",
   tools: fsAllTools, grantedScopes: fsAllScopes, missingScopes: [],
+  requestedScopes: fsAllScopes, actualScopes: fsAllScopes, operations: fsAllOperations,
 });
 const fsDisabled = { enabled: false, state: "disabled", tools: [] };
 const flowId1 = "11111111-2222-4333-8444-555555555555";
@@ -538,4 +543,316 @@ it("MPC-15 expires login links, cancels pending login on close, and shows CLI in
   await flush();
   expect(dlg().getByText("npm install -g @larksuite/cli")).toBeInTheDocument();
   expect(dlg().getByText("CLI 版本不支持")).toBeInTheDocument();
+});
+
+const qqBot = {
+  id: "cap-qq", instanceId: "qq-org", enabled: true, name: "QQ Bot", type: "qq.bot",
+  config: { appId: "102000001" },
+};
+
+it("sets up a QQ bot with the quick-create entry, validates and connects only on request", async () => {
+  const qqInstances: any[] = [];
+  api.getIntegrationInstances.mockImplementation(async ({ provider }: any) => ({
+    instances: provider === "qq" ? qqInstances : [{ id: "org", enabled: true, capabilities: [bot] }],
+  }));
+  api.createIntegrationInstance.mockResolvedValue({ instance: { id: "qq-org" } });
+  api.createIntegrationCapability.mockResolvedValue({ capability: qqBot });
+  await mount("QQ");
+  fireEvent.click(button("添加 QQ 机器人"));
+  expect(screen.getByRole("link", { name: /QQ 快速创建入口/ })).toHaveAttribute("href", "https://q.qq.com/qqbot/openclaw/");
+  const secret = screen.getByLabelText("App Secret");
+  expect(secret).toHaveAttribute("type", "password");
+  fireEvent.change(screen.getByLabelText("App ID"), { target: { value: "102000001" } });
+  expect(button("保存并连接")).toBeDisabled();
+  fireEvent.change(secret, { target: { value: "test-key" } });
+  fireEvent.click(button("保存并连接"));
+  await waitFor(() => expect(api.startIntegrationCapability).toHaveBeenCalledWith("cap-qq"));
+  expect(api.createIntegrationInstance).toHaveBeenCalledWith({ provider: "qq", name: "QQ" });
+  expect(api.createIntegrationCapability).toHaveBeenCalledWith({
+    provider: "qq", type: "qq.bot", instanceId: "qq-org", name: "102000001", enabled: true,
+    config: { appId: "102000001", appSecret: "test-key" },
+  });
+  expect(api.startIntegrationCapability).toHaveBeenCalledTimes(1);
+});
+
+it("edits a stored QQ bot without resending the secret or starting a second connection", async () => {
+  api.getIntegrationInstances.mockImplementation(async ({ provider }: any) => ({
+    instances: provider === "qq" ? [{ id: "qq-org", enabled: true, capabilities: [qqBot] }] : [],
+  }));
+  api.updateIntegrationCapability.mockResolvedValue({ capability: qqBot });
+  await mount("QQ");
+  expect(screen.getByText("QQ Bot")).toBeInTheDocument();
+  fireEvent.click(button("QQ Bot"));
+  fireEvent.click(drawer().getByRole("button", { name: "连接配置" }));
+  const secret = screen.getByLabelText("App Secret");
+  expect(secret).toHaveValue("");
+  expect(secret).toHaveAttribute("placeholder", "已保存，留空不修改");
+  fireEvent.click(button("保存"));
+  await waitFor(() => expect(api.updateIntegrationCapability).toHaveBeenCalledWith("cap-qq", {
+    name: "QQ Bot", enabled: true, config: { appId: "102000001" },
+  }));
+  expect(api.startIntegrationCapability).not.toHaveBeenCalled();
+});
+
+it("MPC-20 separates message connection from Feishu personal OAuth without repeating status columns", async () => {
+  setBots([feishuBot]);
+  api.getIntegrationCapabilityStatus.mockResolvedValue({
+    enabled: true, hasSecret: true, status: "connected", lastError: null, lastConnectedAt: null,
+  });
+  api.getFeishuOffice.mockResolvedValue({ ...fsDisabled, requestedScopes: fsAllScopes });
+  await mount("飞书");
+  openDetail("Mira Lab");
+  const state = drawer().getByTestId("channel-state");
+  expect(state).toHaveTextContent("已连接");
+  expect(state).not.toHaveTextContent("OAuth");
+  expect(state).not.toHaveTextContent("已配置");
+  expect(drawer().getByTestId("office-entry")).toHaveTextContent("未启用");
+});
+
+it("MPC-20 revoking personal OAuth does not mark the connected Feishu robot as disconnected", async () => {
+  setBots([feishuBot]);
+  api.getIntegrationCapabilityStatus.mockResolvedValue({
+    enabled: true, hasSecret: true, status: "connected", lastError: null, lastConnectedAt: null,
+  });
+  let office = fsReady();
+  api.getFeishuOffice.mockImplementation(async () => office);
+  api.revokeFeishuOffice.mockImplementation(async () => { office = fsDisabled; return office; });
+  await mount("飞书");
+  openDetail("Mira Lab");
+  expect(drawer().getByTestId("channel-state")).toHaveTextContent("已连接");
+  fireEvent.click(button("飞书办公"));
+  await screen.findByText("CLI 1.0.101");
+  fireEvent.click(dlg().getByRole("button", { name: "撤销授权" }));
+  await waitFor(() => expect(api.revokeFeishuOffice).toHaveBeenCalledWith(feishuBot.id));
+  await waitFor(() => expect(dlg().queryByRole("button", { name: "撤销授权" })).toBeNull());
+  // Message connection stays connected; the office entry updates from the onChanged refresh.
+  expect(drawer().getByTestId("channel-state")).toHaveTextContent("已连接");
+  await waitFor(() => expect(drawer().getByTestId("office-entry")).toHaveTextContent("未启用"));
+});
+
+it("MPC-20 shows actual extra scopes, missing operation scopes and the limits of default lists", async () => {
+  setBots([feishuBot]);
+  api.getFeishuOffice.mockResolvedValue({
+    ...fsReady(),
+    grantedScopes: fsAllScopes.filter(scope => scope !== "base:record:update"),
+    missingScopes: ["base:record:update"],
+    actualScopes: [...fsAllScopes.filter(scope => scope !== "base:record:update"), "sheets:spreadsheet:readonly"],
+    operations: fsAllOperations.map(item => item.id === "feishu_base_record_update"
+      ? { ...item, available: false, missingScopes: ["base:record:update"] } : item),
+    tools: fsAllTools.filter(id => id !== "feishu_base_record_update"),
+  });
+  await mount("飞书");
+  openDetail("Mira Lab");
+  fireEvent.click(button("飞书办公"));
+  await screen.findByText("CLI 1.0.101");
+  expect(dlg().getByText(/默认范围已授权 5\/6，额外 1 项/)).toBeInTheDocument();
+  fireEvent.click(dlg().getByText(/默认范围已授权 5\/6，额外 1 项/));
+  expect(dlg().getByText("sheets:spreadsheet:readonly")).toBeInTheDocument();
+  expect(dlg().getByText("缺少 base:record:update")).toBeInTheDocument();
+  expect(dlg().getByText(/默认范围与下列 7 项已接入操作不等于全部权限/)).toBeInTheDocument();
+  expect(screen.getByText("base:record:update").parentElement).toHaveTextContent("未授权");
+});
+
+it("MPC-20 labels unavailable Feishu scope and operation evidence as cannot-determine-yet", async () => {
+  setBots([feishuBot]);
+  api.getFeishuOffice.mockResolvedValue({ enabled: false, state: "unauthorized", tools: [], requestedScopes: fsAllScopes });
+  await mount("飞书");
+  openDetail("Mira Lab");
+  fireEvent.click(button("飞书办公"));
+  await screen.findByText("授权已失效");
+  expect(dlg().getByText(/当前身份实际授权 · 暂无法判断/)).toBeInTheDocument();
+  expect(dlg().getAllByText("暂无法判断").length).toBeGreaterThan(6);
+  expect(dlg().getByText("暂无法判断：需要先完成个人 OAuth 授权并通过校验。")).toBeInTheDocument();
+});
+
+it("MPC-20 drops the previous instance's Feishu Office data when the selected robot changes", async () => {
+  const robotA = { ...feishuBot, id: "cap-fs-a", instanceId: "lark-a", name: "Feishu A" };
+  const robotB = { ...feishuBot, id: "cap-fs-b", instanceId: "lark-b", name: "Feishu B" };
+  let resolveA!: (value: unknown) => void;
+  let resolveB!: (value: unknown) => void;
+  const deferredA = new Promise(resolve => { resolveA = resolve; });
+  const deferredB = new Promise(resolve => { resolveB = resolve; });
+  api.getFeishuOffice.mockImplementation((id: string) => id === robotA.id ? deferredA : deferredB);
+  const { rerender } = render(<ModalProvider><FeishuOfficeDialog robot={robotA} onClose={() => {}} /></ModalProvider>);
+  await waitFor(() => expect(api.getFeishuOffice).toHaveBeenCalledWith(robotA.id));
+  rerender(<ModalProvider><FeishuOfficeDialog robot={robotB} onClose={() => {}} /></ModalProvider>);
+  await waitFor(() => expect(api.getFeishuOffice).toHaveBeenCalledWith(robotB.id));
+  resolveB(fsReady());
+  await screen.findByText("CLI 1.0.101");
+  expect(screen.getByText(/额外 0 项/)).toBeInTheDocument();
+  // The old instance answers after the switch; it must not replace B's data.
+  resolveA({ ...fsReady(), actualScopes: [...fsAllScopes, "legacy:old:scope"] });
+  await new Promise(resolve => setTimeout(resolve, 20));
+  expect(screen.getByText(/额外 0 项/)).toBeInTheDocument();
+  expect(screen.queryByText(/额外 1 项/)).toBeNull();
+  expect(screen.queryByText("CLI 1.0.101")).toBeInTheDocument();
+});
+
+it("MPC-20 gives credential errors a config repair path without clearing saved fields", async () => {
+  setBots([feishuBot]);
+  api.getIntegrationCapabilityStatus.mockResolvedValue({
+    enabled: true, hasSecret: true, status: "error", lastError: "unauthorized", lastConnectedAt: null,
+  });
+  api.getFeishuOffice.mockResolvedValue({ ...fsDisabled, requestedScopes: fsAllScopes });
+  await mount("飞书");
+  openDetail("Mira Lab");
+  const alert = drawer().getByRole("alert");
+  expect(alert).toHaveTextContent("请核对机器人凭据");
+  fireEvent.click(within(alert).getByRole("button", { name: "检查配置" }));
+  const dialog = screen.getByRole("dialog");
+  expect(within(dialog).getByLabelText("App ID")).toHaveValue(appId);
+  const secret = within(dialog).getByLabelText("App Secret");
+  expect(secret).toHaveValue("");
+  expect(secret).toHaveAttribute("placeholder", "已保存，留空不修改");
+});
+
+it("MPC-20 offers retry for a network error and keeps config when live status is unavailable", async () => {
+  setBots([feishuBot]);
+  api.getIntegrationCapabilityStatus.mockResolvedValue({
+    enabled: true, hasSecret: true, status: "error", lastError: "network", lastConnectedAt: null,
+  });
+  api.startIntegrationCapability.mockResolvedValue({
+    enabled: true, hasSecret: true, status: "connected", lastError: null, lastConnectedAt: null,
+  });
+  await mount("飞书");
+  openDetail("Mira Lab");
+  fireEvent.click(within(drawer().getByRole("alert")).getByRole("button", { name: "重试" }));
+  await waitFor(() => expect(api.startIntegrationCapability).toHaveBeenCalledWith(feishuBot.id));
+
+  api.getIntegrationCapabilityStatus.mockRejectedValue(new Error("temporarily unavailable"));
+  api.getIntegrationInstances.mockResolvedValue({
+    instances: [{ id: "lark-org", enabled: true, capabilities: [{ ...feishuBot, hasSecret: true }] }],
+  });
+  await act(async () => { fireEvent.click(button("刷新")); });
+  openDetail("Mira Lab");
+  expect(drawer().getByTestId("channel-state")).toHaveTextContent("状态未知");
+  fireEvent.click(drawer().getByRole("button", { name: "连接配置" }));
+  expect(screen.getByLabelText("App Secret")).toHaveAttribute("placeholder", "已保存，留空不修改");
+});
+
+it("MPC-20 shows WeChat login-expiry as an authorization problem with a re-scan entry", async () => {
+  api.listWeixinInstances.mockResolvedValue([
+    { ...peer, status: "error", threadId: null, lastError: "login_expired" },
+  ]);
+  await mount("微信");
+  fireEvent.click(button("wx-a"));
+  expect(drawer().getByRole("alert")).toHaveTextContent("请重新扫码");
+  expect(within(drawer().getByRole("alert")).getByRole("button", { name: "重新扫码" })).toBeInTheDocument();
+  expect(drawer().getByTestId("channel-state")).toHaveTextContent("连接异常");
+});
+
+it("MPC-20 saves WeCom only on request and reports a failed connect attempt", async () => {
+  await mount();
+  openDetail("Mira");
+  fireEvent.click(drawer().getByRole("button", { name: "连接配置" }));
+  api.updateIntegrationCapability.mockResolvedValue({ capability: bot });
+  api.startIntegrationCapability.mockResolvedValue({
+    enabled: true, hasSecret: true, status: "error", lastError: "unauthorized", lastConnectedAt: null,
+  });
+  expect(button("保存并连接")).toBeInTheDocument();
+  fireEvent.click(button("保存并连接"));
+  await waitFor(() => expect(api.startIntegrationCapability).toHaveBeenCalledWith("cap"));
+  expect(api.updateIntegrationCapability).toHaveBeenCalledWith("cap", expect.objectContaining({
+    config: { botId: "wc-a", mentionName: "米拉" },
+  }));
+});
+
+it("MPC-20 removes one bot while another instance stays usable", async () => {
+  const secondBot = { ...feishuBot, id: "cap-fs-2", instanceId: "lark-two", name: "Mira Two" };
+  let removed = false;
+  api.getIntegrationInstances.mockImplementation(async ({ provider }: any) => ({
+    instances: provider === "lark" ? [
+      { id: "lark-org", enabled: true, capabilities: removed ? [] : [feishuBot] },
+      { id: "lark-two", enabled: true, capabilities: [secondBot] },
+    ] : [],
+  }));
+  api.getFeishuOffice.mockResolvedValue({ ...fsDisabled, requestedScopes: fsAllScopes });
+  api.deleteIntegrationCapability.mockImplementation(async (id: string) => {
+    if (id === feishuBot.id) removed = true;
+    return { deleted: true };
+  });
+  api.startIntegrationCapability.mockResolvedValue({
+    enabled: true, hasSecret: true, status: "connected", lastError: null, lastConnectedAt: null,
+  });
+  await mount("飞书");
+  fireEvent.click(button("Mira Lab"));
+  fireEvent.click(drawer().getByRole("button", { name: "移除机器人" }));
+  fireEvent.click(within(screen.getByRole("dialog")).getByRole("button", { name: "移除机器人" }));
+  await waitFor(() => expect(api.deleteIntegrationCapability).toHaveBeenCalledWith(feishuBot.id));
+  await waitFor(() => expect(screen.queryByText("Mira Lab")).toBeNull());
+  expect(button("Mira Two")).toBeInTheDocument();
+  fireEvent.click(button("Mira Two"));
+  fireEvent.click(drawer().getByRole("button", { name: "启动" }));
+  await waitFor(() => expect(api.startIntegrationCapability).toHaveBeenCalledWith(secondBot.id));
+});
+
+it("MPC-20 creates a WeCom bot through the minimal form and starts only on save & connect", async () => {
+  api.getIntegrationInstances.mockResolvedValue({ instances: [] });
+  api.createIntegrationInstance.mockResolvedValue({ instance: { id: "wc-new" } });
+  api.createIntegrationCapability.mockResolvedValue({
+    capability: { ...bot, id: "wc-new-cap", instanceId: "wc-new", name: "wc-new", config: { botId: "wc-new" } },
+  });
+  api.startIntegrationCapability.mockResolvedValue({
+    enabled: true, hasSecret: true, status: "connected", lastError: null, lastConnectedAt: null,
+  });
+  await mount();
+  fireEvent.click(button("添加机器人"));
+  fireEvent.change(screen.getByLabelText("Bot ID"), { target: { value: "wc-new" } });
+  fireEvent.change(screen.getByLabelText("Secret"), { target: { value: "wc-secret" } });
+  fireEvent.click(button("保存并连接"));
+  await waitFor(() => expect(api.startIntegrationCapability).toHaveBeenCalledWith("wc-new-cap"));
+  expect(api.createIntegrationInstance).toHaveBeenCalledWith({ provider: "wecom", name: "企业微信" });
+  expect(api.createIntegrationCapability).toHaveBeenCalledWith(expect.objectContaining({
+    instanceId: "wc-new", provider: "wecom", type: "wecom.smart_robot",
+    config: { botId: "wc-new", mentionName: "", secret: "wc-secret" },
+  }));
+});
+
+it("renders official local brand SVG icons in the sidebar and channel lists", async () => {
+  await mount("微信");
+  const nav = document.querySelector('nav[aria-label="消息通道"]')!;
+  const expected: Record<string, string> = { "微信": "wechat.svg", "企业微信": "wecom.svg", "飞书": "feishu.svg", "QQ": "qq.svg" };
+  for (const [name, file] of Object.entries(expected)) {
+    const btn = within(nav).getByRole("button", { name, exact: false });
+    const img = btn.querySelector("img")!;
+    expect(img, name).not.toBeNull();
+    expect(img.getAttribute("src"), name).toContain(file);
+  }
+});
+
+it("renders a single-line drawer header with brand icon and truncating, larger ID", async () => {
+  const longId = "a1bQ7XGKBTTau7paINDLFWKPe5t7RRAxZ23";
+  api.getIntegrationInstances.mockResolvedValue({
+    instances: [{ id: "org", enabled: true, capabilities: [{ ...bot, name: "苏帕", config: { botId: longId, mentionName: "" } }] }],
+  });
+  await mount();
+  openDetail("苏帕");
+  const aside = document.querySelector("aside")!;
+  const header = aside.querySelector("header")!;
+  expect(header.querySelector("img")?.getAttribute("src")).toContain("wecom.svg");
+  expect(header.querySelector(".h-9")).not.toBeNull();
+  expect(header.textContent).toBe("苏帕" + longId);
+  const idSpan = Array.from(header.querySelectorAll("span")).find(el => el.textContent === longId)!;
+  expect(idSpan.className).toContain("truncate");
+  expect(idSpan.className).toContain("text-[13px]");
+});
+
+it("groups drawer sections by user mental model and separates conversation actions from config", async () => {
+  api.listChannelBindings.mockResolvedValue([
+    { id: "link", instanceId: "wc-a", channel: "wecom", kind: "direct", audience: "owner", chatId: "me", threadId: "active", remoteApproval: false },
+    { id: "grp", instanceId: "wc-a", channel: "wecom", kind: "group", audience: "group", chatId: "room1", threadId: "active", remoteApproval: false },
+  ]);
+  await mount();
+  openDetail("Mira");
+  const headings = Array.from(document.querySelectorAll("aside section h3")).map(h => h.textContent);
+  expect(headings).toEqual(["绑定对话", "默认设置", "配置与扩展"]);
+  expect(drawer().queryByText(/\/进度、\/停止/)).toBeNull();
+  expect(drawer().getByRole("button", { name: "对话设置" })).toBeInTheDocument();
+  expect(drawer().getByRole("button", { name: "换绑" })).toBeInTheDocument();
+  expect(drawer().getAllByRole("button", { name: "解绑" }).length).toBe(2);
+  const configBtn = drawer().getByRole("button", { name: "连接配置" });
+  expect(configBtn).toHaveTextContent("Bot ID · Secret");
+  expect(drawer().getByRole("button", { name: "新对话默认值" })).toHaveTextContent("模型 · 工作区");
+  fireEvent.click(drawer().getByRole("button", { name: "换绑" }));
+  expect(screen.getByRole("dialog")).toBeInTheDocument();
 });

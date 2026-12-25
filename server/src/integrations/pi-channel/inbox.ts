@@ -21,6 +21,16 @@ export function submittedBy(userId: number, binding: Binding, runId: string) {
     .get(runId, binding.id, binding.threadId, userId);
 }
 
+// The platform message a run was admitted from. Only the originating binding
+// may use it as a passive reply anchor; a cross-target send gets no target.
+export function replyTargetForRun(userId: number, bindingId: string, threadId: string, runId: string) {
+  const row = getSqlite().prepare(`SELECT reply_to FROM pi_channel_inbox
+    WHERE user_id=? AND binding_id=? AND thread_id=? AND run_id=? AND outcome='submitted'
+      AND reply_to IS NOT NULL AND reply_to != '' LIMIT 1`)
+    .get(userId, bindingId, threadId, runId) as { reply_to: string } | undefined;
+  return row?.reply_to;
+}
+
 // The thread is reserved to one audience. A desktop turn added later has no
 // channel receipt and must not enter that audience's next model request.
 export function onlyChannelHistory(userId: number, threadId: string, messages: readonly { id: string }[]) {
@@ -47,9 +57,10 @@ export function inboundEvent(userId: number, scope: ChannelScope, eventId: strin
         FROM pi_channel_inbox WHERE event_key=? AND user_id=?`).get(key, userId) as Receipt | undefined;
     },
     record(binding: Binding | undefined, outcome: Outcome, runId?: string) {
-      return db.prepare(`INSERT INTO pi_channel_inbox(event_key,user_id,binding_id,thread_id,run_id,outcome)
-        VALUES(?,?,?,?,?,?) ON CONFLICT(event_key) DO NOTHING`)
-        .run(key, userId, binding?.id ?? null, binding?.threadId ?? null, runId ?? null, outcome).changes === 1;
+      return db.prepare(`INSERT INTO pi_channel_inbox(event_key,user_id,binding_id,thread_id,run_id,outcome,reply_to)
+        VALUES(?,?,?,?,?,?,?) ON CONFLICT(event_key) DO NOTHING`)
+        .run(key, userId, binding?.id ?? null, binding?.threadId ?? null, runId ?? null, outcome,
+          outcome === "submitted" && runId ? eventId : null).changes === 1;
     },
     finish(outcome: Outcome) {
       db.prepare("UPDATE pi_channel_inbox SET outcome=? WHERE event_key=? AND user_id=?")

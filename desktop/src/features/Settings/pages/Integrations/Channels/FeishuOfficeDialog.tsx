@@ -21,7 +21,9 @@ const scopes = [
 ];
 const loginErrors = new Set(["missing", "version", "unauthorized", "unconfigured", "denied", "unavailable"]);
 
-export function FeishuOfficeDialog({ robot, onClose }: { robot: IntegrationCapabilityRecord; onClose: () => void }) {
+export function FeishuOfficeDialog({ robot, onClose, onChanged }: {
+  robot: IntegrationCapabilityRecord; onClose: () => void; onChanged?: () => void;
+}) {
   const { t } = useTranslation();
   const label = (key: string) => t("channelsPage.feishuOffice." + key);
   const [data, setData] = useState<FeishuOffice>();
@@ -33,6 +35,8 @@ export function FeishuOfficeDialog({ robot, onClose }: { robot: IntegrationCapab
   const pendingFlow = useRef<string>();
   const timer = useRef<ReturnType<typeof setTimeout>>();
   const active = useRef(true);
+  const epoch = useRef(0);
+  const alive = (token: number) => active.current && epoch.current === token;
 
   function stopTimer() {
     if (timer.current) clearTimeout(timer.current);
@@ -40,15 +44,23 @@ export function FeishuOfficeDialog({ robot, onClose }: { robot: IntegrationCapab
   }
 
   useEffect(() => {
+    const token = ++epoch.current;
     active.current = true;
+    setData(undefined);
+    setError(false);
+    setBusy(false);
+    setFlow(undefined);
+    setLoginState(undefined);
+    setLoginError(undefined);
     const load = () => getFeishuOffice(robot.id).then(row => {
-      if (!active.current || pendingFlow.current) return;
+      if (!alive(token) || pendingFlow.current) return;
       setData(row);
       if (row.state === "checking") timer.current = setTimeout(load, 1500);
-    }, () => { if (active.current) setError(true); });
+    }, () => { if (alive(token)) setError(true); });
     void load();
     return () => {
       active.current = false;
+      epoch.current++;
       stopTimer();
       const id = pendingFlow.current;
       pendingFlow.current = undefined;
@@ -57,28 +69,35 @@ export function FeishuOfficeDialog({ robot, onClose }: { robot: IntegrationCapab
   }, [robot.id]);
 
   async function refresh() {
+    const token = epoch.current;
     try {
       const row = await getFeishuOffice(robot.id);
-      if (active.current) { setData(row); setError(false); }
-    } catch { if (active.current) setError(true); }
+      if (alive(token)) { setData(row); setError(false); onChanged?.(); }
+    } catch { if (alive(token)) setError(true); }
   }
 
   async function update(enabled: boolean, desktop?: boolean) {
+    const token = epoch.current;
     stopTimer();
     setBusy(true);
     setError(false);
-    try { setData(await updateFeishuOffice(robot.id, enabled, desktop)); }
-    catch { setError(true); }
-    finally { if (active.current) setBusy(false); }
+    try {
+      const row = await updateFeishuOffice(robot.id, enabled, desktop);
+      if (alive(token)) { setData(row); onChanged?.(); }
+    } catch { if (alive(token)) setError(true); }
+    finally { if (alive(token)) setBusy(false); }
   }
 
   async function revoke() {
+    const token = epoch.current;
     stopTimer();
     setBusy(true);
     setError(false);
-    try { setData(await revokeFeishuOffice(robot.id)); setLoginState(undefined); }
-    catch { setError(true); }
-    finally { if (active.current) setBusy(false); }
+    try {
+      const row = await revokeFeishuOffice(robot.id);
+      if (alive(token)) { setData(row); setLoginState(undefined); onChanged?.(); }
+    } catch { if (alive(token)) setError(true); }
+    finally { if (alive(token)) setBusy(false); }
   }
 
   async function cancelLogin() {
@@ -93,13 +112,13 @@ export function FeishuOfficeDialog({ robot, onClose }: { robot: IntegrationCapab
     await refresh();
   }
 
-  function watch(id: string, expiresAt: number) {
+  function watch(id: string, expiresAt: number, token: number) {
     stopTimer();
     const tick = async () => {
-      if (!active.current || pendingFlow.current !== id) return;
+      if (!alive(token) || pendingFlow.current !== id) return;
       try {
         const result = await pollFeishuOfficeLogin(robot.id, id);
-        if (!active.current || pendingFlow.current !== id) return;
+        if (!alive(token) || pendingFlow.current !== id) return;
         if (result.status === "pending") {
           timer.current = setTimeout(() => void tick(), 1500);
           return;
@@ -109,13 +128,15 @@ export function FeishuOfficeDialog({ robot, onClose }: { robot: IntegrationCapab
         if (result.status === "ready") {
           setLoginState(undefined);
           if (result.office) setData(result.office); else void refresh();
+          onChanged?.();
         } else {
           setLoginState(result.status);
           setLoginError(result.error);
           void refresh();
+          onChanged?.();
         }
       } catch {
-        if (!active.current || pendingFlow.current !== id) return;
+        if (!alive(token) || pendingFlow.current !== id) return;
         if (Date.now() < expiresAt) {
           timer.current = setTimeout(() => void tick(), 2000);
           return;
@@ -130,6 +151,7 @@ export function FeishuOfficeDialog({ robot, onClose }: { robot: IntegrationCapab
   }
 
   async function beginLogin() {
+    const token = epoch.current;
     stopTimer();
     setBusy(true);
     setLoginState(undefined);
@@ -142,7 +164,7 @@ export function FeishuOfficeDialog({ robot, onClose }: { robot: IntegrationCapab
         await cancelFeishuOfficeLogin(robot.id, old).catch(() => undefined);
       }
       const started = await startFeishuOfficeLogin(robot.id);
-      if (!active.current) {
+      if (!alive(token)) {
         void cancelFeishuOfficeLogin(robot.id, started.flowId).catch(() => undefined);
         return;
       }
@@ -150,17 +172,22 @@ export function FeishuOfficeDialog({ robot, onClose }: { robot: IntegrationCapab
       setFlow(started);
       setLoginState("pending");
       void openExternalUrl(started.verificationUrl).catch(() => undefined);
-      watch(started.flowId, started.expiresAt);
+      watch(started.flowId, started.expiresAt, token);
     } catch (err) {
+      if (!alive(token)) return;
       const code = err instanceof Error ? err.message : "";
       setLoginState("failed");
       setLoginError(loginErrors.has(code) ? code : "unavailable");
     } finally {
-      if (active.current) setBusy(false);
+      if (alive(token)) setBusy(false);
     }
   }
 
   const ready = data?.state === "ready";
+  const requestedScopes = data?.requestedScopes ?? scopes;
+  const grantedKnown = Array.isArray(data?.grantedScopes);
+  const actualScopes = ready ? data?.actualScopes : undefined;
+  const extraScopes = actualScopes?.filter(scope => !requestedScopes.includes(scope));
   const locked = busy || loginState === "pending";
   const statusKey = busy ? "checking" : error && !data ? "unavailable" : data?.state ?? "checking";
   return <Modal open width={540} title={label("title")} onClose={onClose} closable={!busy}
@@ -208,22 +235,59 @@ export function FeishuOfficeDialog({ robot, onClose }: { robot: IntegrationCapab
         </div>}
       {data && <div className="space-y-2 border-t border-border-primary pt-3">
         <p className="text-xs font-medium text-text-primary">{label("scopesTitle")}</p>
-        {scopes.map(s => {
-          const granted = (data.grantedScopes ?? []).includes(s);
+        {requestedScopes.map(s => {
+          const granted = grantedKnown && data.grantedScopes!.includes(s);
+          const known = grantedKnown && (ready || data.missingScopes?.includes(s));
           return <div key={s} className="flex items-center justify-between gap-2 text-xs">
             <code className="select-text text-text-secondary">{s}</code>
-            {(ready || data.missingScopes?.includes(s)) && <span className={granted ? "text-text-secondary" : "text-danger-text"}>
+            {known ? <span className={granted ? "text-text-secondary" : "text-danger-text"}>
               {label(granted ? "scopeGranted" : "scopeMissing")}
-            </span>}
+            </span> : <span className="text-text-tertiary">{label("scopeUnknown")}</span>}
           </div>;
         })}
+        <details className="rounded border border-border-primary p-2 text-xs">
+          <summary className="cursor-pointer text-text-secondary">
+            {label("scopeActualTitle")} · {actualScopes
+              ? t("channelsPage.feishuOffice.scopeActualSummary", {
+                count: actualScopes.length, granted: data.grantedScopes?.length ?? 0,
+                requested: requestedScopes.length, extra: extraScopes?.length ?? 0,
+              })
+              : label("scopeUnknown")}
+          </summary>
+          {ready && actualScopes ? <>
+            {extraScopes && extraScopes.length > 0
+              ? <ul className="mt-1 space-y-1">
+                {extraScopes.map(scope => <li key={scope}><code className="select-text text-text-secondary">{scope}</code></li>)}
+              </ul>
+              : <p className="mt-1 text-text-secondary">{label("scopeActualNoneExtra")}</p>}
+            <p className="mt-1 leading-5 text-text-tertiary">{label("scopeActualHint")}</p>
+          </> : <p className="mt-1 leading-5 text-text-secondary">{label("scopeActualUnavailable")}</p>}
+        </details>
+        <p className="text-xs leading-5 text-text-tertiary">{label("scopeNotice")}</p>
       </div>}
-      {ready && <div className="space-y-2 border-t border-border-primary pt-3">
-        {methods.map(key => <div key={key} className="flex items-center justify-between text-sm">
-          <span>{label(key)}</span>
-          <span className="text-xs text-text-secondary">{label(!data.tools.includes(key)
-            ? "notGranted" : writeTools.has(key) ? "approvalWrite" : "readOnly")}</span>
-        </div>)}
+      {data && <div className="space-y-2 border-t border-border-primary pt-3">
+        <p className="text-xs font-medium text-text-primary">{label("operationsTitle")}</p>
+        {methods.map(key => {
+          let detail: string;
+          if (!ready) {
+            detail = label("scopeUnknown");
+          } else {
+            const operation = data.operations?.find(item => item.id === key);
+            if (operation) {
+              detail = operation.available
+                ? label(writeTools.has(key) ? "approvalWrite" : "readOnly")
+                : operation.missingScopes.length > 0
+                  ? t("channelsPage.feishuOffice.scopeMissingScopes", { scopes: operation.missingScopes.join(", ") })
+                  : label("notGranted");
+            } else {
+              detail = label(!data.tools.includes(key) ? "notGranted" : writeTools.has(key) ? "approvalWrite" : "readOnly");
+            }
+          }
+          return <div key={key} className="flex items-center justify-between gap-2 text-sm">
+            <span>{label(key)}</span>
+            <span className="text-right text-xs text-text-secondary">{detail}</span>
+          </div>;
+        })}
       </div>}
       {ready && <div className="flex items-center justify-between">
         {label("desktop")}<Switch checked={!!data.desktop} ariaLabel={label("desktop")} disabled={locked}

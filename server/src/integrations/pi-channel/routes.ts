@@ -7,7 +7,7 @@ import { connectDelivery, deliverReturn, queueReturn } from "./delivery";
 import { agentRunRepository } from "@/db/repositories/agent-run.repository";
 import { z } from "zod";
 import { installPresets } from "./preset-routes";
-import type { ChannelHost, ChannelScope } from "@ui-chat-mira/pi-channel";
+import type { ChannelHost, ChannelScope, TypingIndicatorRequest } from "@ui-chat-mira/pi-channel";
 import type { FastifyInstance, FastifyRequest } from "fastify";
 import { createPiChannelHost } from "./host.js";
 import { channelReplyText, originalReply } from "./reply.js";
@@ -71,16 +71,31 @@ function channelAccounts(invalidateOffice:(robot:string)=>void, invalidateFeishu
       readState: (scope, key, signal) => driver(scope.channel).readState(scope, key, signal),
       writeState: (scope, key, value, signal) => driver(scope.channel).writeState(scope, key, value, signal),
     }, async (scope, message, result, guard) => {
+      // Only admitted runs show typing. Adapter send() consumes (replaces or
+      // clears) the indicator right before sending its own reply; the finally
+      // stop covers failures, cancellations, approval prompts and early exits.
+      const trackedRunId = result.runId && !result.replayed &&
+        (result.outcome === "submitted" || (result.outcome === "recovered" && !message.action))
+        ? result.runId : undefined;
+      const typingRequest: TypingIndicatorRequest | undefined = trackedRunId ? {
+        runId: trackedRunId, target: message.target,
+        ...(message.eventId ? { replyTo: message.eventId } : {}),
+      } : undefined;
       const reply = async () => {
-        const response = message.action && result.outcome === "recovered" && !result.replayed
-          ? "已接回原任务，发送 /进度 查看状态。"
-          : await channelReplyText(userId, result, guard);
-        if (!response || !guard.current()) return;
-        if (result.runId && (result.outcome === "submitted" || (result.outcome === "recovered" && !message.action)) &&
-            agentRunRepository.get(result.runId)?.status === "completed" &&
-            await deliverReturn(result.runId,result.outcome === "submitted" ? message.eventId : undefined)) return;
-        const {text,menu} = typeof response === "string" ? {text:response,menu:result.interaction?.menu} : response;
-        await host.send(scope, {...originalReply(message, text),menu});
+        try {
+          if (typingRequest && guard.current()) void host.typing(scope, typingRequest, true);
+          const response = message.action && result.outcome === "recovered" && !result.replayed
+            ? "已接回原任务，发送 /进度 查看状态。"
+            : await channelReplyText(userId, result, guard);
+          if (!response || !guard.current()) return;
+          if (result.runId && (result.outcome === "submitted" || (result.outcome === "recovered" && !message.action)) &&
+              agentRunRepository.get(result.runId)?.status === "completed" &&
+              await deliverReturn(result.runId,result.outcome === "submitted" ? message.eventId : undefined)) return;
+          const {text,menu} = typeof response === "string" ? {text:response,menu:result.interaction?.menu} : response;
+          await host.send(scope, {...originalReply(message, text),menu});
+        } finally {
+          if (typingRequest) await host.typing(scope, typingRequest, false).catch(() => undefined);
+        }
       };
       // A long poll must remain available for /stop while the admitted run is active.
       // WeCom keeps its original SDK reply frame only for the lifetime of receive().

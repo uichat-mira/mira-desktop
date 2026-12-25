@@ -1,9 +1,8 @@
-import { Bot, MessagesSquare, Send } from "lucide-react";
 import { useTranslation } from "react-i18next";
 import type { ChannelBinding } from "@/shared/api/pi-channel";
 import Badge from "@/shared/ui/Badge";
+import { ChannelBrandIcon } from "./ChannelBrandIcon";
 
-const icons = { weixin: MessagesSquare, wecom: Bot, feishu: Send };
 type Channel = ChannelBinding["channel"];
 
 export function ChannelSidebar({ selected, onSelect, counts, pending }: {
@@ -16,8 +15,7 @@ export function ChannelSidebar({ selected, onSelect, counts, pending }: {
   return <nav className="stable-scrollbar min-h-0 overflow-y-auto border-r border-border pr-3"
     aria-label={t("channelsPage.title")}>
     <ul className="divide-y divide-border">
-      {(["weixin", "wecom", "feishu"] as const).map(channel => {
-        const Icon = icons[channel];
+      {(["weixin", "wecom", "feishu", "qq"] as const).map(channel => {
         const active = selected === channel;
         const label = t("channelsPage." + channel);
         return <li key={channel}>
@@ -27,7 +25,7 @@ export function ChannelSidebar({ selected, onSelect, counts, pending }: {
               active ? "border-l-primary bg-surface-soft" : "border-l-transparent hover:bg-surface-secondary"}`}>
             <span className={`flex size-7 items-center justify-center rounded-ui-control ${
               active ? "bg-primary/10 text-primary" : "bg-surface-secondary text-icon-secondary"}`}>
-              <Icon className="size-4" />
+              <ChannelBrandIcon channel={channel} className="size-5" />
             </span>
             <span className="min-w-0 truncate text-sm font-medium text-text-primary">{label}</span>
             {pending[channel] ? <span title={t("channelsPage.awaiting") + " " + pending[channel]}>

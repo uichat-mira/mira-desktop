@@ -1,6 +1,6 @@
 import { useCallback, useState } from "react";
 import { useTranslation } from "react-i18next";
-import { Bot, ChevronRight, CircleHelp, MessagesSquare, Plus, QrCode, RefreshCw, Send } from "lucide-react";
+import { ChevronRight, CircleHelp, Plus, QrCode, RefreshCw } from "lucide-react";
 import { Button, IconButton } from "@/shared/ui/Button";
 import { Modal } from "@/shared/ui/Modal";
 import Skeleton from "@/shared/ui/Skeleton";
@@ -9,7 +9,9 @@ import { message } from "@/shared/ui/Message";
 import { updateIntegrationInstance, startIntegrationCapability } from "@/shared/api/integrations";
 import type { WeixinPeer } from "@/shared/api/weixin";
 import { ChannelSidebar } from "./ChannelSidebar";
+import { ChannelBrandIcon } from "./ChannelBrandIcon";
 import { FeishuRobot } from "./FeishuRobot";
+import { QQ_QUICK_CREATE_URL, QqRobot } from "./QqRobot";
 import SettingsPageLayout from "../../../components/SettingsPageLayout";
 import { ChatBinding } from "./ChatBinding";
 import { WecomRobot } from "./WecomRobot";
@@ -18,18 +20,11 @@ import { WecomWebhook } from "./WecomWebhook";
 import { OfficeDialog } from "./OfficeDialog";
 import { FeishuOfficeDialog } from "./FeishuOfficeDialog";
 import { PresetDialog } from "./PresetDialog";
-import { useChannels, running } from "./useChannels";
+import { useChannels } from "./useChannels";
+import { botDisplayState, statusDotClass } from "./channel-state";
 import { ChannelDetailDrawer, type ChannelDialog, type DetailSelection } from "./ChannelDetailDrawer";
 import type { ChannelBinding } from "@/shared/api/pi-channel";
 
-const channelIcon = { weixin: MessagesSquare, wecom: Bot, feishu: Send };
-
-function statusDotClass(state: string) {
-  if (state === "connected") return "bg-success";
-  if (state === "error" || state === "expired") return "bg-danger";
-  if (state === "connecting" || state === "reconnecting") return "bg-warning";
-  return "bg-cloudy-4";
-}
 
 export default function ChannelSettings() {
   const { t } = useTranslation();
@@ -43,7 +38,12 @@ export default function ChannelSettings() {
   async function connect(id: string) {
     setConnecting(id);
     try {
-      await startIntegrationCapability(id);
+      const status = await startIntegrationCapability(id);
+      if (status.status === "error") {
+        message.error(t("channelsPage.errors." + (status.lastError ?? "connect_failed"), {
+          defaultValue: t("channelsPage.errors.connect_failed"),
+        }));
+      }
     } finally {
       setConnecting(undefined);
     }
@@ -67,10 +67,12 @@ export default function ChannelSettings() {
       setBusy(false);
     }
   }
-  function remove(label: string, kind: "unlinkHint" | "unbindHint" | "groupHint", action: () => Promise<unknown>) {
+  function remove(label: string, kind: "unlinkHint" | "unbindHint" | "groupHint" | "removeBotHint", action: () => Promise<unknown>) {
+    const removeBot = kind === "removeBotHint";
     Modal.confirm({
-      title: t("channelsPage.unlink"), tone: "danger", description: t("channelsPage." + kind, { name: label }),
-      confirmText: t("channelsPage.unlink"), onConfirm: () => run(action),
+      title: t(removeBot ? "channelsPage.removeBot" : "channelsPage.unlink"), tone: "danger",
+      description: t("channelsPage." + kind, { name: label }),
+      confirmText: t(removeBot ? "channelsPage.removeBot" : "channelsPage.unlink"), onConfirm: () => run(action),
     });
   }
   function title(id: string) {
@@ -83,16 +85,16 @@ export default function ChannelSettings() {
   }
 
   const feishu = channel === "feishu";
-  const bots = feishu ? data?.feishu : data?.wecom;
+  const qq = channel === "qq";
+  const bots = qq ? data?.qq : feishu ? data?.feishu : data?.wecom;
   const instances = bots?.instances ?? [];
-  const blank = !feishu && bots?.rows.find(({ robot, status }) =>
+  const blank = channel === "wecom" && bots?.rows.find(({ robot, status }) =>
     robot.isDefault && !robot.config.botId && status && !status.hasSecret);
   const failed = data?.failed || (channel === "weixin" ? data?.weixinFailed : bots?.failed || data?.discoveryFailed);
   const ready = !!data && !loading && !failed;
-  const count = (key: "wecom" | "feishu") => data?.pending.filter(p => p.channel === key).length ?? 0;
+  const count = (key: "wecom" | "feishu" | "qq") => data?.pending.filter(p => p.channel === key).length ?? 0;
   const rows = bots?.rows.filter(row => row !== blank) ?? [];
   const orphanDisabled = instances.filter(i => !i.enabled && !rows.some(r => r.instance.id === i.id));
-  const Icon = channelIcon[channel];
 
   return <SettingsPageLayout miniTitle="Mira Pi Channel" title={t("channelsPage.title")}
     scrollBody={false} contentClassName="pt-6 !pb-0 !pr-0"
@@ -101,8 +103,8 @@ export default function ChannelSettings() {
     </Button>}>
     <div className="grid h-full min-h-0 grid-cols-[clamp(176px,22%,260px)_minmax(0,1fr)] overflow-hidden">
       <ChannelSidebar selected={channel} onSelect={switchChannel}
-        counts={{ weixin: data?.weixin.length ?? 0, wecom: data?.wecom.rows.filter(r => !r.robot.isDefault || !!r.robot.config.botId || r.status?.hasSecret).length ?? 0, feishu: data?.feishu.rows.length ?? 0 }}
-        pending={{ weixin: 0, wecom: count("wecom"), feishu: count("feishu") }} />
+        counts={{ weixin: data?.weixin.length ?? 0, wecom: data?.wecom.rows.filter(r => !r.robot.isDefault || !!r.robot.config.botId || r.status?.hasSecret).length ?? 0, feishu: data?.feishu.rows.length ?? 0, qq: data?.qq.rows.length ?? 0 }}
+        pending={{ weixin: 0, wecom: count("wecom"), feishu: count("feishu"), qq: count("qq") }} />
       <main key={channel} className="stable-scrollbar min-h-0 min-w-0 overflow-y-auto px-5 pb-6 xl:px-7">
         <header className="flex items-center gap-1.5 border-b border-border pb-3 pt-1">
           <h2 className="text-base font-semibold text-text-primary">{t("channelsPage." + channel)}</h2>
@@ -115,8 +117,8 @@ export default function ChannelSettings() {
                 <QrCode className="size-4" />{t("channelsPage.scan")}
               </Button> :
               <Button size="sm" disabled={!bots?.canConfigure || busy}
-                onClick={() => setDialog(feishu ? { type: "feishu" } : { type: "robot", robot: blank ? blank.robot : undefined })}>
-                <Plus className="size-4" />{t(feishu ? "channelsPage.addFeishu" : "channelsPage.add")}
+                onClick={() => setDialog(feishu ? { type: "feishu" } : qq ? { type: "qq" } : { type: "robot", robot: blank ? blank.robot : undefined })}>
+                <Plus className="size-4" />{t(feishu ? "channelsPage.addFeishu" : qq ? "channelsPage.addQq" : "channelsPage.add")}
               </Button>}
           </div>
         </header>
@@ -136,7 +138,7 @@ export default function ChannelSettings() {
               onClick={() => setDetail({ type: "weixin", botId: bot })}
               className="group flex w-full items-center gap-3 rounded-ui-control px-2 py-3 text-left hover:bg-surface-secondary focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/30">
               <span className="flex size-8 shrink-0 items-center justify-center rounded-ui-control bg-surface-secondary text-icon-secondary">
-                <Icon className="size-4" />
+                <ChannelBrandIcon channel={channel} className="size-5" />
               </span>
               <span className="min-w-0 flex-1 truncate font-mono text-[13px] font-medium text-text-primary" title={bot}>{bot}</span>
               <span className="min-w-0 flex-1 truncate text-xs text-text-secondary">
@@ -152,9 +154,9 @@ export default function ChannelSettings() {
             </button>;
           })}
         </div> : <>
-          {ready && !rows.length && (feishu ?
+          {ready && !rows.length && ((feishu || qq) ?
             <ol className="space-y-3 py-6">
-              {["appCredentials", "fsEvents", "fsFirst"].map((step, i) =>
+              {(feishu ? ["appCredentials", "fsEvents", "fsFirst"] : ["qqQuickCreate", "qqCredentials", "qqFirst"]).map((step, i) =>
                 <li key={step} className="flex items-start gap-3 text-sm leading-6 text-text-secondary">
                   <span className="flex size-5 shrink-0 items-center justify-center rounded-full bg-surface-secondary text-xs text-text-primary">{i + 1}</span>
                   {t("channelsPage." + step)}
@@ -168,17 +170,19 @@ export default function ChannelSettings() {
             </div>)}
           {!!rows.length && <div className="divide-y divide-border pt-1">
             {rows.map(({ instance, robot, status }) => {
-              const bot = String((feishu ? robot.config.appId : robot.config.botId) ?? "").trim();
+              const bot = String((feishu || qq ? robot.config.appId : robot.config.botId) ?? "").trim();
               const attached = data!.bindings.filter(b => b.channel === channel && b.instanceId === bot);
-              const state = connecting === robot.id ? "connecting" : !instance.enabled || !robot.enabled ? "disabled" :
-                !status ? "unknown" : !bot || !status.hasSecret ? "incomplete" : status.status;
+              const state = botDisplayState({
+                channel, instanceEnabled: instance.enabled, robot, status,
+                connecting: connecting === robot.id,
+              });
               const error = status?.lastError ? t("channelsPage.errors." + status.lastError, { defaultValue: t("channelsPage.actionFailed") }) : "";
               const label = robot.name || bot;
               return <button key={robot.id} type="button" aria-label={label}
                 onClick={() => setDetail({ type: "bot", channel, robotId: robot.id })}
                 className="flex w-full items-center gap-3 rounded-ui-control px-2 py-3 text-left hover:bg-surface-secondary focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/30">
                 <span className="flex size-8 shrink-0 items-center justify-center rounded-ui-control bg-surface-secondary text-icon-secondary">
-                  <Icon className="size-4" />
+                  <ChannelBrandIcon channel={channel} className="size-5" />
                 </span>
                 <span className="min-w-0 flex-1 truncate text-[13.5px] font-medium text-text-primary" title={label}>{label}</span>
                 <span className="min-w-0 flex-1 truncate text-xs text-text-secondary">
@@ -213,23 +217,38 @@ export default function ChannelSettings() {
       onRun={run} onRemove={remove} onConnect={id => void run(() => connect(id))} />
 
     {dialog?.type === "webhook" && <WecomWebhook target={dialog.target} onClose={closeDialog} />}
-    {dialog?.type === "office" && <OfficeDialog robot={dialog.robot} onClose={closeDialog} />}
-    {dialog?.type === "feishuOffice" && <FeishuOfficeDialog robot={dialog.robot} onClose={closeDialog} />}
+    {dialog?.type === "office" && <OfficeDialog key={dialog.robot.id} robot={dialog.robot} onClose={closeDialog} />}
+    {dialog?.type === "feishuOffice" && <FeishuOfficeDialog key={dialog.robot.id} robot={dialog.robot}
+      onClose={closeDialog} onChanged={() => void refresh()} />}
     {dialog?.type === "preset" && <PresetDialog scope={dialog.scope} onClose={closeDialog} />}
     {dialog?.type === "scan" && <WeixinScan replace={dialog.replace} onClose={closeDialog} onConfirmed={confirmed} />}
     {dialog?.type === "binding" && <ChatBinding target={dialog.target} bindings={data?.bindings ?? []} onClose={closeDialog} onSaved={closeDialog} />}
     {dialog?.type === "robot" && <WecomRobot robot={dialog.robot} hasSecret={dialog.hasSecret}
-      instances={data?.wecom.instances ?? []} onClose={closeDialog} onSaved={closeDialog} />}
+      instances={data?.wecom.instances ?? []} onClose={closeDialog} onSaved={(id, start) => {
+        setDialog(undefined);
+        if (start) void run(() => connect(id));
+        else void refresh();
+      }} />}
     {dialog?.type === "feishu" && <FeishuRobot robot={dialog.robot} hasSecret={dialog.hasSecret}
       instances={data?.feishu.instances ?? []} onClose={closeDialog} onSaved={(id, start) => {
         setDialog(undefined);
         if (start) void run(() => connect(id));
         else void refresh();
       }} />}
+    {dialog?.type === "qq" && <QqRobot robot={dialog.robot} hasSecret={dialog.hasSecret}
+      instances={data?.qq.instances ?? []} onClose={closeDialog} onSaved={(id, start) => {
+        setDialog(undefined);
+        if (start) void run(() => connect(id));
+        else void refresh();
+      }} />}
     {dialog?.type === "help" && <Modal open width={460} title={t("channelsPage.setupHelp")} onClose={closeDialog}>
       <div className="space-y-3 text-sm leading-6 text-text-secondary">
-        <p>{t(channel === "weixin" ? "channelsPage.wxHint" : feishu ? "channelsPage.fsEvents" : "channelsPage.credentials")}</p>
+        <p>{t(channel === "weixin" ? "channelsPage.wxHint" : feishu ? "channelsPage.fsEvents" : qq ? "channelsPage.qqHint" : "channelsPage.credentials")}</p>
         {feishu && <p>{t("channelsPage.fsFirst")}</p>}
+        {qq && <>
+          <p><a href={QQ_QUICK_CREATE_URL} target="_blank" rel="noopener noreferrer" className="text-primary hover:underline">{t("channelsPage.qqQuickCreate")} ↗</a></p>
+          <p>{t("channelsPage.qqFirst")}</p>
+        </>}
         <p className="border-t border-border pt-3 text-xs">{t("channelsPage.commands")}</p>
       </div>
     </Modal>}

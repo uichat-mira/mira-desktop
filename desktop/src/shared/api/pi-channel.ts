@@ -2,7 +2,7 @@ import { del, get, post, put } from "../lib/request";
 
 export type ChannelBinding = {
   id: string;
-  channel: "wecom" | "weixin" | "feishu";
+  channel: "wecom" | "weixin" | "feishu" | "qq";
   instanceId: string;
   threadId: string;
   kind: "direct" | "group";
@@ -74,6 +74,7 @@ export const updateWecomOffice = (id:string, enabled:boolean, desktop?:boolean) 
 
 export type FeishuOfficeState = "disabled" | "ready" | "checking" | "missing" | "version" | "unauthorized" |
   "unconfigured" | "mismatch" | "denied" | "unavailable";
+export type FeishuOfficeOperation = { id: string; available: boolean; missingScopes: string[] };
 export interface FeishuOffice {
   enabled: boolean;
   desktop?: boolean;
@@ -82,6 +83,9 @@ export interface FeishuOffice {
   tools: string[];
   grantedScopes?: string[];
   missingScopes?: string[];
+  requestedScopes?: string[];
+  actualScopes?: string[];
+  operations?: FeishuOfficeOperation[];
 }
 export interface FeishuOfficeLoginStart { flowId: string; verificationUrl: string; expiresAt: number }
 export interface FeishuOfficeLoginPoll {

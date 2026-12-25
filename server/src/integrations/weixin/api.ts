@@ -36,7 +36,7 @@ function parse(text: string): Packet {
   return data;
 }
 
-type Method = "get_bot_qrcode" | "get_qrcode_status" | "getupdates" | "getuploadurl" | "sendmessage";
+type Method = "get_bot_qrcode" | "get_qrcode_status" | "getupdates" | "getuploadurl" | "sendmessage" | "getconfig" | "sendtyping";
 
 export async function call(request: typeof fetch, origin: string, method: Method,
   data: Packet, signal: AbortSignal, token?: string, timeout = 15_000): Promise<Packet> {

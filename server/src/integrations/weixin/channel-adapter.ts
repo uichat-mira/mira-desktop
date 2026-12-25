@@ -1,8 +1,76 @@
 import { createHash } from "node:crypto";
 import { setTimeout as pause } from "node:timers/promises";
-import type { AdapterContext, ChannelAdapter, DeliveryResult, OutboundMessage } from "@ui-chat-mira/pi-channel";
+import type {
+  AdapterContext, ChannelAdapter, DeliveryResult, OutboundMessage, TypingIndicatorRequest,
+} from "@ui-chat-mira/pi-channel";
 import { call, field, LinkError, type Packet } from "./api.js";
 import { downloadFile, uploadFile } from "./media.js";
+
+// iLink typing_ticket + /ilink/bot/sendtyping (status 1 = typing, 2 = cancel).
+// Server-side typing hint lasts only a few seconds, so active runs refresh it.
+const WX_TYPING_REFRESH_MS = 4_000;
+const WX_TYPING_MAX_LIFETIME_MS = 15 * 60_000;
+const WX_TYPING_CANCEL_TIMEOUT_MS = 2_500;
+
+interface WeixinTypingRun {
+  eventId: string;
+  chatId: string;
+  timer: ReturnType<typeof setInterval>;
+  expiry: ReturnType<typeof setTimeout>;
+  chain: Promise<void>;
+}
+
+const wxTypingRuns = new Map<string, Map<string, WeixinTypingRun>>();
+const wxTypingTickets = new Map<string, string>();
+
+function wxTypingKey(instance: AdapterContext["instance"]) {
+  return `${instance.accountId}:${instance.instanceId}`;
+}
+
+async function wxTypingTicket(ctx: AdapterContext, session: Session, token: string, key: string): Promise<string> {
+  const cached = wxTypingTickets.get(key);
+  if (cached) return cached;
+  const contextToken = await ctx.readState("context");
+  const response = await call(session.request, session.origin, "getconfig", {
+    ilink_user_id: session.peer, ...(contextToken ? { context_token: contextToken } : {}),
+  }, ctx.signal, token, 5_000);
+  const ticket = field(response.typing_ticket);
+  if (ticket) wxTypingTickets.set(key, ticket);
+  return ticket;
+}
+
+function enqueueWxTyping(ctx: AdapterContext, session: Session, token: string, key: string,
+  run: WeixinTypingRun, status: 1 | 2): Promise<void> {
+  run.chain = run.chain.then(async () => {
+    if (ctx.signal.aborted && status === 1) return;
+    try {
+      const ticket = await wxTypingTicket(ctx, session, token, key);
+      if (!ticket) return;
+      await call(session.request, session.origin, "sendtyping", {
+        ilink_user_id: session.peer, typing_ticket: ticket, status,
+      }, ctx.signal, token, 5_000);
+    } catch (error) {
+      if (status === 1 && reason(error) === "login_expired") stopWxTypingRun(run);
+    }
+  }).catch(() => undefined);
+  return run.chain;
+}
+
+function stopWxTypingRun(run: WeixinTypingRun) {
+  clearInterval(run.timer);
+  clearTimeout(run.expiry);
+}
+
+async function cancelWxTypingRun(run: WeixinTypingRun, stop: () => Promise<void>) {
+  stopWxTypingRun(run);
+  await Promise.race([
+    run.chain.then(stop, stop),
+    new Promise<void>(resolve => {
+      const timer = setTimeout(resolve, WX_TYPING_CANCEL_TIMEOUT_MS);
+      timer.unref?.();
+    }),
+  ]);
+}
 
 interface Session {
   request: typeof fetch;
@@ -113,7 +181,8 @@ async function poll(ctx: AdapterContext, session: Session, token: string) {
   }
 }
 
-async function send(ctx: AdapterContext, session: Session, token: string, message: OutboundMessage): Promise<DeliveryResult> {
+async function send(ctx: AdapterContext, session: Session, token: string, message: OutboundMessage,
+  beforeSend?: () => Promise<void>): Promise<DeliveryResult> {
   const { peer, origin, request } = session;
   const { target, text, attachments = [] } = message;
   if (target.kind !== "direct" || target.chatId !== peer || target.topicId) return failed("invalid_target");
@@ -143,6 +212,7 @@ async function send(ctx: AdapterContext, session: Session, token: string, messag
   const clientId = "mira-" + createHash("sha256").update(JSON.stringify([
     ctx.instance.accountId, ctx.instance.botId, peer, message.deliveryId,
   ])).digest("hex").slice(0, 32);
+  if (beforeSend) await beforeSend();
   try {
     const response = await call(request, origin, "sendmessage", { msg: {
       from_user_id: "", to_user_id: peer, client_id: clientId, message_type: 2, message_state: 2,
@@ -164,7 +234,23 @@ export function weixinAdapter(options: (ctx: AdapterContext) => Session): Channe
     async connect(ctx) {
       const session = options(ctx);
       const token = await ctx.getCredential();
+      const key = wxTypingKey(ctx.instance);
+      let runs = wxTypingRuns.get(key);
+      const stopRun = async (runId: string) => {
+        const run = runs?.get(runId);
+        if (!run || !runs) return;
+        runs.delete(runId);
+        await cancelWxTypingRun(run, () => enqueueWxTyping(ctx, session, token, key, run, 2));
+      };
+      const clearForMessage = async (message: OutboundMessage) => {
+        if (!runs) return;
+        await Promise.all([...runs.keys()].filter(runId => {
+          const run = runs!.get(runId);
+          return run && (message.replyTo ? run.eventId === message.replyTo : run.chatId === message.target.chatId);
+        }).map(stopRun));
+      };
       const expire = () => {
+        if (runs) for (const run of runs.values()) stopWxTypingRun(run);
         session.expire();
         ctx.disconnect("unauthorized");
       };
@@ -176,14 +262,48 @@ export function weixinAdapter(options: (ctx: AdapterContext) => Session): Channe
         ctx.disconnect(code === "forbidden" ? "forbidden" : "network");
       });
       return {
-        async close() { await polling; },
+        async close() {
+          if (runs) {
+            for (const [runId] of [...runs]) void stopRun(runId);
+          }
+          await polling;
+        },
         async send(message) {
-          const result = await send(ctx, session, token, message);
+          const result = await send(ctx, session, token, message, () => clearForMessage(message));
           if (!ctx.signal.aborted) {
             session.report(result.status === "accepted" ? null : result.code);
             if (result.status === "failed" && result.code === "login_expired") expire();
           }
           return result;
+        },
+        async typing(request: TypingIndicatorRequest, active: boolean) {
+          if (!active) {
+            await stopRun(request.runId);
+            return;
+          }
+          if (ctx.signal.aborted || request.target.kind !== "direct" ||
+              request.target.chatId !== session.peer) return;
+          if (!runs) {
+            runs = new Map();
+            wxTypingRuns.set(key, runs);
+          }
+          if (runs.has(request.runId)) return;
+          let ticking = false;
+          const entry: WeixinTypingRun = {
+            eventId: request.replyTo ?? "",
+            chatId: session.peer,
+            timer: setInterval(() => {
+              if (ticking || ctx.signal.aborted) return;
+              ticking = true;
+              void enqueueWxTyping(ctx, session, token, key, entry, 1).finally(() => { ticking = false; });
+            }, WX_TYPING_REFRESH_MS),
+            expiry: setTimeout(() => { void stopRun(request.runId); }, WX_TYPING_MAX_LIFETIME_MS),
+            chain: Promise.resolve(),
+          };
+          entry.timer.unref?.();
+          entry.expiry.unref?.();
+          runs.set(request.runId, entry);
+          await enqueueWxTyping(ctx, session, token, key, entry, 1);
         },
       };
     },

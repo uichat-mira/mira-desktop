@@ -185,6 +185,26 @@ describe("Connectors", () => {
     expect(importExternalMcpServersMock).not.toHaveBeenCalled();
   });
 
+  it("recognizes an installed connector whose URL fills a catalog placeholder", async () => {
+    const user = userEvent.setup();
+    getExternalMcpServersMock.mockResolvedValue([{
+      ...installedServer, id: "supabase-project", displayName: "Supabase",
+      transport: {
+        kind: "streamable-http",
+        url: "https://mcp.supabase.com/mcp?project_ref=abc123&read_only=true&features=database,docs",
+      },
+      oauth: "authorized" as const,
+    }]);
+    renderPage();
+    await user.click(await screen.findByText("app.connectors.catalog.discover"));
+    const card = screen.getByRole("button", { name: /Supabase/ });
+    expect(card.querySelector("img")).toHaveAttribute("src", expect.stringContaining("supabase.svg"));
+    await user.click(card);
+    expect(await screen.findByRole("button", { name: "settings.mcp.installed.remove" })).toBeVisible();
+    expect(modalShowMock).not.toHaveBeenCalled();
+    expect(importExternalMcpServersMock).not.toHaveBeenCalled();
+  });
+
   it("groups bundled skills with their tools and scopes the list to the selected format", async () => {
     const user = userEvent.setup();
     renderPage();

@@ -26,6 +26,10 @@ function requireInstance(user: number, {channel, instanceId}: Instance) {
     if (integrationInstancesRepository.list("lark").some(i =>
       integrationCapabilitiesRepository.listByInstance(i.id).some(c =>
         c.type === "lark.bot" && String(c.config.appId ?? "").trim() === instanceId))) return;
+  } else if (channel === "qq") {
+    if (integrationInstancesRepository.list("qq").some(i =>
+      integrationCapabilitiesRepository.listByInstance(i.id).some(c =>
+        c.type === "qq.bot" && String(c.config.appId ?? "").trim() === instanceId))) return;
   } else if (integrationInstancesRepository.list("wecom").some(i =>
     integrationCapabilitiesRepository.listByInstance(i.id).some(c =>
       c.type === "wecom.smart_robot" && String(c.config.botId ?? "").trim() === instanceId))) return;

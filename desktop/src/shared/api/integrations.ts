@@ -1,6 +1,6 @@
 import { del, get, patch, post } from "../lib/request";
 
-export type IntegrationProviderCode = "wecom" | "lark" | "dingtalk";
+export type IntegrationProviderCode = "wecom" | "lark" | "dingtalk" | "qq";
 
 export type IntegrationProviderSummary = {
   code: IntegrationProviderCode;
@@ -30,6 +30,7 @@ export type IntegrationCapabilityRecord = {
   name: string;
   enabled: boolean;
   knowledgeBaseId: string | null;
+  hasSecret?: boolean;
   config: Record<string, unknown>;
   runtime: Record<string, unknown>;
   isDefault: boolean;

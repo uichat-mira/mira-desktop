@@ -1,6 +1,6 @@
 export interface ChannelScope {
   readonly accountId: string;
-  readonly channel: "wecom" | "weixin" | "feishu";
+  readonly channel: "wecom" | "weixin" | "feishu" | "qq";
   readonly instanceId: string;
 }
 
@@ -101,4 +101,16 @@ export interface ChannelConnection {
   send(message: OutboundMessage): Promise<DeliveryResult>;
   /** Resolve after all listeners and polling have stopped. */
   close(): Promise<void>;
+  /**
+   * Optional best-effort typing/loading indicator. Never part of durable
+   * delivery: implementations must not retry or block answers on failure.
+   * `active=true` starts (or keeps alive) for a run; `active=false` stops it.
+   */
+  typing?(request: TypingIndicatorRequest, active: boolean): Promise<void>;
+}
+
+export interface TypingIndicatorRequest {
+  readonly runId: string;
+  readonly target: ChannelTarget;
+  readonly replyTo?: string;
 }

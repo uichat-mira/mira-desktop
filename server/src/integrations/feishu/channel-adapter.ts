@@ -1,7 +1,7 @@
 import { createHash } from "node:crypto";
 import type {
   AdapterContext, ChannelAdapter, ChannelMenu, ChannelTarget, DeliveryResult, DisconnectReason,
-  InboundMessage, OutboundMessage, PendingAttachment,
+  InboundMessage, OutboundMessage, PendingAttachment, TypingIndicatorRequest,
 } from "@ui-chat-mira/pi-channel";
 import { MAX_CHAT_ATTACHMENT_BYTES } from "@/services/attachment-storage.service.js";
 import { pendingMedia, safeFileName } from "./media.js";
@@ -29,6 +29,51 @@ type MenuButton = { label: string; key: string };
 
 const MAP_LIMIT = 512;
 const MAX_BUTTONS = 30;
+const TYPING_EMOJI_TYPE = "Typing";
+const TYPING_MAX_LIFETIME_MS = 15 * 60_000;
+const TYPING_CLEANUP_TIMEOUT_MS = 3_000;
+
+interface FeishuTypingRun {
+  eventId: string;
+  chatId: string;
+  messageId: string;
+  reactionId?: string;
+  expiry: ReturnType<typeof setTimeout>;
+}
+
+// Reactions live on Feishu's servers across WebSocket reconnects, so active
+// handles are indexed per instance and cleaned by runId before replies or stop.
+const feishuTypingRuns = new Map<string, Map<string, FeishuTypingRun>>();
+
+function feishuTypingKey(instance: AdapterContext["instance"]) {
+  return `${instance.accountId}:${instance.instanceId}`;
+}
+
+function withDeadline<T>(promise: Promise<T>, ms: number): Promise<T | undefined> {
+  return new Promise(resolve => {
+    const timer = setTimeout(() => resolve(undefined), ms);
+    timer.unref?.();
+    promise.then(
+      value => { clearTimeout(timer); resolve(value); },
+      () => { clearTimeout(timer); resolve(undefined); },
+    );
+  });
+}
+
+async function deleteFeishuReaction(client: LarkClientLike, messageId: string, reactionId: string) {
+  if (!client.im.messageReaction) return;
+  await withDeadline(client.im.messageReaction.delete({
+    path: { message_id: messageId, reaction_id: reactionId },
+  }).catch(() => undefined), TYPING_CLEANUP_TIMEOUT_MS);
+}
+
+async function stopFeishuTypingRun(runs: Map<string, FeishuTypingRun> | undefined, client: LarkClientLike, runId: string) {
+  const entry = runs?.get(runId);
+  if (!runs || !entry) return;
+  runs.delete(runId);
+  clearTimeout(entry.expiry);
+  if (entry.reactionId) await deleteFeishuReaction(client, entry.messageId, entry.reactionId);
+}
 
 const failed = (code: string, retryable = false): DeliveryResult => ({ status: "failed", code, retryable });
 const unknownReceipt = (): DeliveryResult => ({ status: "unknown", code: "no_receipt" });
@@ -604,13 +649,62 @@ export function feishuAdapter(options: (ctx: AdapterContext) => FeishuAdapterOpt
         }
         config.authenticated?.();
 
+        const typingKey = feishuTypingKey(ctx.instance);
         return {
           async close() { close(); },
           async send(message) {
             if (closed || ctx.signal.aborted) return failed("disconnected");
+            // Clear the original message's Typing reaction right before its reply.
+            const runs = feishuTypingRuns.get(typingKey);
+            if (runs) {
+              await Promise.all([...runs.keys()].filter(runId => {
+                const entry = runs.get(runId);
+                return entry && (message.replyTo
+                  ? entry.eventId === message.replyTo
+                  : entry.chatId === message.target.chatId);
+              }).map(runId => stopFeishuTypingRun(runs, client, runId)));
+            }
             const result = await deliver(client, ctx, message, replies, targetByMessageId, topicAnchors, chatKinds);
             if (!closed && !ctx.signal.aborted) config.report?.(result.status === "accepted" ? null : result.code);
             return result;
+          },
+          async typing(request: TypingIndicatorRequest, active: boolean) {
+            const key = typingKey;
+            let runs = feishuTypingRuns.get(key);
+            if (!active) {
+              await stopFeishuTypingRun(runs, client, request.runId);
+              if (runs && runs.size === 0) feishuTypingRuns.delete(key);
+              return;
+            }
+            if (closed || ctx.signal.aborted || !client.im.messageReaction || !request.replyTo ||
+                !validId(request.replyTo) || runs?.has(request.runId)) return;
+            if (!runs) {
+              runs = new Map();
+              feishuTypingRuns.set(key, runs);
+            }
+            const store = runs;
+            const eventId = request.replyTo;
+            const expiry = setTimeout(() => {
+              void stopFeishuTypingRun(store, client, request.runId);
+            }, TYPING_MAX_LIFETIME_MS);
+            expiry.unref?.();
+            const entry: FeishuTypingRun = {
+              eventId, chatId: request.target.chatId, messageId: eventId, expiry,
+            };
+            store.set(request.runId, entry);
+            const response = await withDeadline(client.im.messageReaction!.create({
+              path: { message_id: eventId },
+              data: { reaction_type: { emoji_type: TYPING_EMOJI_TYPE } },
+            }).catch(() => undefined), 5_000) as { code?: number; data?: { reaction_id?: unknown } } | undefined;
+            const reactionId = response && (response.code === undefined || response.code === 0) &&
+              typeof response.data?.reaction_id === "string" ? response.data.reaction_id : undefined;
+            if (!reactionId) return;
+            // The task may have finished while create() was in flight.
+            if (store.get(request.runId) !== entry || closed || ctx.signal.aborted) {
+              await deleteFeishuReaction(client, eventId, reactionId);
+              return;
+            }
+            entry.reactionId = reactionId;
           },
         };
       } catch (error) {

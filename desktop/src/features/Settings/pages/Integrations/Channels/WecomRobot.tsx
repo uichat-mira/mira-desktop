@@ -15,7 +15,7 @@ export function WecomRobot({ instances, robot, hasSecret, onClose, onSaved }: {
   robot?: IntegrationCapabilityRecord;
   hasSecret?: boolean;
   onClose: () => void;
-  onSaved: () => void;
+  onSaved: (capabilityId: string, connect: boolean) => void;
 }) {
   const { t } = useTranslation();
   const [instance, setInstance] = useState(robot?.instanceId ?? instances.find(i => i.enabled)?.id ?? instances[0]?.id ?? "");
@@ -30,8 +30,12 @@ export function WecomRobot({ instances, robot, hasSecret, onClose, onSaved }: {
     c.id !== robot?.id && c.config.botId === bot.trim() && bot.trim() !== ""));
   const keepSecret = !!hasSecret && robot?.config.botId === bot.trim();
   const invalidMention = /[@＠]/.test(mention);
+  const targetInstance = robot?.instanceId ?? instance;
+  const canStart = enabled && !instances.some(i => i.id === targetInstance && !i.enabled);
+  const disabled = saving || !bot.trim() || duplicate || invalidMention || (!keepSecret && !secret.trim());
 
-  async function save() {
+  async function save(connect: boolean) {
+    if (disabled) return;
     setSaving(true);
     setError(false);
     try {
@@ -39,6 +43,7 @@ export function WecomRobot({ instances, robot, hasSecret, onClose, onSaved }: {
         name: name.trim() || mention.trim() || bot.trim(), enabled,
         config: { botId: bot.trim(), mentionName: mention.trim(), ...(secret.trim() && { secret: secret.trim() }) },
       };
+      let capabilityId = robot?.id;
       if (robot) {
         await updateIntegrationCapability(robot.id, payload);
       } else {
@@ -48,9 +53,11 @@ export function WecomRobot({ instances, robot, hasSecret, onClose, onSaved }: {
           instanceId = created.instance.id;
           setInstance(instanceId);
         }
-        await createIntegrationCapability({ instanceId, provider: "wecom", type: "wecom.smart_robot", ...payload });
+        const created = await createIntegrationCapability({ instanceId, provider: "wecom", type: "wecom.smart_robot", ...payload });
+        capabilityId = created.capability.id;
       }
-      onSaved();
+      if (capabilityId) onSaved(capabilityId, connect);
+      else { setSaving(false); setError(true); }
     } catch {
       setError(true);
       setSaving(false);
@@ -58,8 +65,11 @@ export function WecomRobot({ instances, robot, hasSecret, onClose, onSaved }: {
   }
 
   return <Modal open width={460} onClose={onClose} closable={!saving} title={t(robot?.config.botId ? "channelsPage.edit" : "channelsPage.add")}
-    footer={<Button disabled={saving || !bot.trim() || duplicate || invalidMention || (!keepSecret && !secret.trim())}
-      onClick={save}>{t("channelsPage.save")}</Button>}>
+    footer={<div className="flex gap-2">
+      <Button variant={canStart ? "outline" : "primary"} disabled={disabled}
+        onClick={() => void save(false)}>{t("channelsPage.save")}</Button>
+      {canStart && <Button disabled={disabled} onClick={() => void save(true)}>{t("channelsPage.saveConnect")}</Button>}
+    </div>}>
     <div className="space-y-4">
       <p className="text-xs leading-5 text-text-secondary">{t("channelsPage.credentials")}</p>
       {!robot && instances.length > 1 && <Select label={t("channelsPage.instance")} value={instance} onChange={setInstance}

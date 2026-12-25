@@ -9,7 +9,7 @@ import { badRequest, notFound } from "@/utils/route-errors.js";
 
 const id = z.string().min(1).max(512).refine(value => value === value.trim() && !value.includes("\0"));
 export const addressSchema = z.object({
-  channel: z.enum(["wecom", "weixin", "feishu"]), instanceId: id,
+  channel: z.enum(["wecom", "weixin", "feishu", "qq"]), instanceId: id,
   kind: z.enum(["direct", "group"]), chatId: id, topicId: id.optional(), senderId: id,
 }).strict();
 // A stored group route has no member key. Inbound events must still carry a real sender.
@@ -77,7 +77,8 @@ export function initializeChannelTables() {
     CREATE TABLE IF NOT EXISTS pi_channel_inbox (
       event_key TEXT PRIMARY KEY,
       user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
-      binding_id TEXT, thread_id TEXT, run_id TEXT, outcome TEXT NOT NULL
+      binding_id TEXT, thread_id TEXT, run_id TEXT, outcome TEXT NOT NULL,
+      reply_to TEXT
     );
     CREATE INDEX IF NOT EXISTS pi_channel_run_source ON pi_channel_inbox(run_id, binding_id) WHERE outcome='submitted';
   `);
@@ -88,6 +89,9 @@ export function initializeChannelTables() {
   }
   if (!db.prepare("SELECT 1 FROM pragma_table_info('pi_channel_bindings') WHERE name='remote_approval_grant'").get()) {
     db.exec("ALTER TABLE pi_channel_bindings ADD COLUMN remote_approval_grant TEXT");
+  }
+  if (!db.prepare("SELECT 1 FROM pragma_table_info('pi_channel_inbox') WHERE name='reply_to'").get()) {
+    db.exec("ALTER TABLE pi_channel_inbox ADD COLUMN reply_to TEXT");
   }
 }
 
@@ -183,9 +187,9 @@ export function channelAccessCurrent(userId: number, threadId: string, access: C
   return current?.id === access.id && current.audience === access.audience;
 }
 
-// Called only on a new authenticated WeCom or Feishu mention, never on reply checks or replays.
+// Called only on a new authenticated WeCom, Feishu or QQ mention, never on reply checks or replays.
 export function openGroupThread(userId: number, addr: Address) {
-  if ((addr.channel !== "wecom" && addr.channel !== "feishu") || addr.kind !== "group") return;
+  if ((addr.channel !== "wecom" && addr.channel !== "feishu" && addr.channel !== "qq") || addr.kind !== "group") return;
   return getSqlite().transaction(() => {
     if (!userRepository.findById(userId)?.isActive) return;
     if (lookup(userId, addr)) return resolveBinding(userId, addr);

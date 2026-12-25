@@ -29,6 +29,10 @@ export interface LarkClientLike {
     file: {
       create(options: unknown): Promise<unknown>;
     };
+    messageReaction?: {
+      create(options: unknown): Promise<unknown>;
+      delete(options: unknown): Promise<unknown>;
+    };
   };
 }
 

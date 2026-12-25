@@ -37,7 +37,11 @@ type LoginFlow = {
 export type FeishuOffice = {
   enabled: boolean; state: OfficeState; desktop?: boolean; version?: string;
   tools: string[]; grantedScopes?: string[]; missingScopes?: string[];
+  requestedScopes?: string[];
+  actualScopes?: string[];
+  operations?: FeishuOfficeOperation[];
 };
+export type FeishuOfficeOperation = { id: string; available: boolean; missingScopes: string[] };
 export type FeishuOfficeLoginPoll = {
   status: "pending" | "ready" | "denied" | "expired" | "failed"; office?: FeishuOffice; error?: string;
 };
@@ -231,24 +235,35 @@ export function createFeishuOffice(
       if (problem) {
         return {
           enabled: false, state: problem.state, tools: [],
+          requestedScopes: [...OFFICE_SCOPES],
           ...(problem.missingScopes ? { missingScopes: problem.missingScopes } : {}),
         };
       }
-      return { enabled: false, state: "disabled", tools: [] };
+      return { enabled: false, state: "disabled", tools: [], requestedScopes: [...OFFICE_SCOPES] };
     }
-    if (g.user !== user || g.profile !== profile) return { enabled: false, state: "disabled", tools: [] };
+    if (g.user !== user || g.profile !== profile) {
+      return { enabled: false, state: "disabled", tools: [], requestedScopes: [...OFFICE_SCOPES] };
+    }
     const active = ready(g);
     if (active) {
+      const scopes = active.who.scopes;
+      const operations: FeishuOfficeOperation[] = (Object.keys(tools) as Operation[]).map(id => ({
+        id, available: active.allowed.has(id), missingScopes: toolScopes[id].filter(scope => !scopes.has(scope)),
+      }));
       return {
         enabled: true, state: "ready", desktop: !!g.desktop, version: active.cli.version,
         tools: [...active.allowed],
-        grantedScopes: OFFICE_SCOPES.filter(s => active.who.scopes.has(s)),
-        missingScopes: OFFICE_SCOPES.filter(s => !active.who.scopes.has(s)),
+        requestedScopes: [...OFFICE_SCOPES],
+        grantedScopes: OFFICE_SCOPES.filter(s => scopes.has(s)),
+        missingScopes: OFFICE_SCOPES.filter(s => !scopes.has(s)),
+        actualScopes: [...scopes].sort(),
+        operations,
       };
     }
     const problem = problems.get(id);
     return {
       enabled: true, state: problem?.state ?? "unavailable", desktop: !!g.desktop, tools: [],
+      requestedScopes: [...OFFICE_SCOPES],
       grantedScopes: [], missingScopes: problem?.missingScopes ?? [],
     };
   }

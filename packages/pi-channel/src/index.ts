@@ -1,4 +1,6 @@
-import type { ChannelHost, ChannelInstance, ChannelScope, ChannelStatus, DeliveryResult, OutboundMessage } from "./types.js";
+import type {
+  ChannelHost, ChannelInstance, ChannelScope, ChannelStatus, DeliveryResult, OutboundMessage, TypingIndicatorRequest,
+} from "./types.js";
 import { createSession } from "./session.js";
 
 export type * from "./types.js";
@@ -59,6 +61,9 @@ export function createChannelManager(host: ChannelHost) {
       const session = sessions.get(keyOf(scope));
       if (!session) return { status: "failed", code: "not_connected", retryable: false };
       return session.send(message);
+    },
+    async typing(scope: ChannelScope, request: TypingIndicatorRequest, active: boolean): Promise<void> {
+      await sessions.get(keyOf(scope))?.typing(request, active);
     },
     stop,
     logout(accountId: string) { return stopAll(accountId); },

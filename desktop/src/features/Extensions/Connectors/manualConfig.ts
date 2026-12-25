@@ -15,6 +15,7 @@ type CustomMcpParseError =
   | "cloudUrlRequired"
   | "cloudUrlInvalid"
   | "cloudKeyRequired"
+  | "cloudPlaceholderRequired"
   | "cloudHeadersInvalid"
   | "oauthInvalid"
   | "oauthHeadersInvalid"
@@ -35,6 +36,8 @@ function isRecord(value: unknown): value is Record<string, unknown> {
 function isStringRecord(value: unknown): value is Record<string, string> {
   return isRecord(value) && Object.values(value).every((item) => typeof item === "string");
 }
+
+const placeholder = /<[A-Z][A-Z0-9_]+>/;
 
 function parseServerConfig(name: string, value: unknown, mode: CustomMcpMode): ServerConfigResult {
   if (!isRecord(value) || !name.trim()) return { ok: false, error: "serverConfigInvalid" };
@@ -67,13 +70,18 @@ function parseServerConfig(name: string, value: unknown, mode: CustomMcpMode): S
 
   if (hasCommand) return { ok: false, error: "modeMismatch" };
   if (typeof value.url !== "string" || !value.url.trim()) return { ok: false, error: "cloudUrlRequired" };
+  let url: URL;
   try {
-    const url = new URL(value.url);
+    url = new URL(value.url);
     if (url.protocol !== "http:" && url.protocol !== "https:") return { ok: false, error: "cloudUrlInvalid" };
-    if (url.searchParams.getAll("key").some(key => !key.trim())) return { ok: false, error: "cloudKeyRequired" };
   } catch {
     return { ok: false, error: "cloudUrlInvalid" };
   }
+  if (placeholder.test(value.url) ||
+      (isStringRecord(value.headers) && Object.values(value.headers).some(header => placeholder.test(header)))) {
+    return { ok: false, error: "cloudPlaceholderRequired" };
+  }
+  if (url.searchParams.getAll("key").some(key => !key.trim())) return { ok: false, error: "cloudKeyRequired" };
   if ("auth" in value && value.auth !== "oauth") return { ok: false, error: "serverConfigInvalid" };
   if (Object.hasOwn(value, "headers") && !isStringRecord(value.headers)) return { ok: false, error: "cloudHeadersInvalid" };
   const oauth = value.auth === "oauth" || "oauth" in value;

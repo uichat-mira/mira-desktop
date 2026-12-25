@@ -330,3 +330,36 @@ it("discovers and calls official personal capabilities through the shared dynami
     dynamicCatalog = new Map();
   }
 });
+
+it("reports requested, actual and per-operation scope evidence without treating defaults as full access", async () => {
+  const previous = new Set(grantedScopes);
+  grantedScopes = new Set([...OFFICE_SCOPES.filter(scope => scope !== "base:record:update"),
+    "sheets:spreadsheet:readonly", "im:message:readonly"]);
+  try {
+    await login();
+    const got = await app.inject({ method: "GET", url, headers: { authorization: "Bearer " + token } });
+    expect(got.statusCode, got.body).toBe(200);
+    const office = got.json().data;
+    expect(office.state).toBe("ready");
+    expect(office.requestedScopes).toEqual([...OFFICE_SCOPES]);
+    expect(office.grantedScopes).toEqual(OFFICE_SCOPES.filter(scope => scope !== "base:record:update"));
+    expect(office.missingScopes).toEqual(["base:record:update"]);
+    expect(office.actualScopes).toEqual(expect.arrayContaining(["sheets:spreadsheet:readonly", "im:message:readonly"]));
+    expect(office.actualScopes).not.toContain("base:record:update");
+    expect(office.operations).toHaveLength(7);
+    expect(office.operations.find((item: any) => item.id === "feishu_base_record_update"))
+      .toMatchObject({ available: false, missingScopes: expect.arrayContaining(["base:record:update"]) });
+    expect(office.operations.find((item: any) => item.id === "feishu_doc_get"))
+      .toMatchObject({ available: true, missingScopes: [] });
+    expect(office.tools).not.toContain("feishu_base_record_update");
+
+    const revoked = await post("/revoke");
+    expect(revoked.statusCode, revoked.body).toBe(200);
+    const after = revoked.json().data;
+    expect(after.actualScopes).toBeUndefined();
+    expect(after.operations).toBeUndefined();
+    expect(after.requestedScopes).toEqual([...OFFICE_SCOPES]);
+  } finally {
+    grantedScopes = previous;
+  }
+});

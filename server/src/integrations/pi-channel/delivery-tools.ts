@@ -10,7 +10,7 @@ import { DeliveryError, inspectFile, type FileRef } from "./delivery-file";
 function label(b:Binding) {
   const peer = b.channel === "weixin" ? "微信本人" : b.channel === "feishu" ?
     "飞书"+(b.kind === "group" ? "群 " : "私聊 ")+b.chatId+(b.topicId ? " 话题 "+b.topicId.slice(-6) : "") :
-    "企微"+(b.kind === "group" ? "群 " : "私聊 ")+b.chatId;
+    (b.channel === "qq" ? "QQ" : "企微")+(b.kind === "group" ? "群 " : "私聊 ")+b.chatId;
   return peer+" · "+targetId(b).slice(-6);
 }
 
@@ -43,9 +43,9 @@ const schema = (properties:Record<string,unknown>,required:string[]=[]) =>
 const tools:ToolImplementation[] = [
   {
     definition:{
-      id:"channel_targets", title:"WeChat / WeCom / Feishu recipients and delivery status", domain:"pi_channel",
-      source:"internal",mode:"sync",tags:["微信","企微","企业微信","飞书","收件人","文件","发送","channel","delivery"],
-      description:"List reachable WeChat, WeCom and Feishu targets for an explicit user request. current marks the originating chat. Ask the user if the recipient is ambiguous. To prepare a file pass fileHref, the exact #mira-workspace/ link already published in this conversation. For a delivery receipt pass deliveryId instead. Never guess a target ID.",
+      id:"channel_targets", title:"WeChat / WeCom / Feishu / QQ recipients and delivery status", domain:"pi_channel",
+      source:"internal",mode:"sync",tags:["微信","企微","企业微信","飞书","QQ","收件人","文件","发送","channel","delivery"],
+      description:"List reachable WeChat, WeCom, Feishu and QQ targets for an explicit user request. current marks the originating chat. Ask the user if the recipient is ambiguous. To prepare a file pass fileHref, the exact #mira-workspace/ link already published in this conversation. For a delivery receipt pass deliveryId instead. Never guess a target ID.",
       inputSchema:schema({fileHref:string,deliveryId:string}),
       behavior:{readOnly:true,openWorld:false},
       capabilities:{sideEffect:"none",requiresApproval:false},
@@ -70,9 +70,9 @@ const tools:ToolImplementation[] = [
   },
   {
     definition:{
-      id:"channel_send",title:"Send WeChat / WeCom / Feishu text or file on explicit request",domain:"pi_channel",
-      source:"internal",mode:"sync",tags:["微信","企业微信","企微","飞书","发送","交付","文件","channel","send","delivery"],
-      description:"Only when the user explicitly asks to send text or a file. Use one exact targetId from channel_targets and either text or its complete file object. For a new file first publish its Markdown workspace link, then use channel_targets(fileHref). Never send the ordinary chat reply with this tool. Accepted means platform acknowledgement, not read. For pending or unknown check deliveryId, never resend.",
+      id:"channel_send",title:"Send WeChat / WeCom / Feishu / QQ text or file on explicit request",domain:"pi_channel",
+      source:"internal",mode:"sync",tags:["微信","企业微信","企微","飞书","QQ","发送","交付","文件","channel","send","delivery"],
+      description:"Only when the user explicitly asks to send text or a file. Use one exact targetId from channel_targets and either text or its complete file object. For a new file first publish its Markdown workspace link, then use channel_targets(fileHref). Never send the ordinary chat reply with this tool. Accepted means platform acknowledgement, not read. For pending or unknown check deliveryId, never resend. QQ active sends to another target are not enabled by Mira yet.",
       inputSchema:schema({targetId:string,text:{...string,maxLength:64000},
         file:schema({messageId:string,href:string,sha256:{type:"string",pattern:"^[a-f0-9]{64}$"}},
           ["messageId","href","sha256"])},["targetId"]),

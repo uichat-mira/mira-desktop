@@ -557,6 +557,7 @@ async function wecomGateway() {
   await once(gateway, "listening");
   let socket: WebSocket;
   const frames: Array<{ cmd: string; headers: { req_id: string }; body: Record<string, unknown> }> = [];
+  const rawFrames: typeof frames = [];
   const control = { auth: 0, send: 0, subscriptions: 0, drop: false };
   gateway.on("connection", (peer: WebSocket) => {
     socket = peer;
@@ -569,7 +570,15 @@ async function wecomGateway() {
         control.subscriptions++;
         errcode = body.bot_id === "bot-ws" && body.secret === "secret-local-fixture" ? control.auth : 40014;
       } else {
-        frames.push(frame);
+        rawFrames.push(frame);
+        // Logical chat items delivered to the user: a stream card is only a
+        // delivered message on finish=true (and empty placeholder cleanup has
+        // no text bubble). Wire updates stay observable in rawFrames.
+        const stream = body && typeof body === "object"
+          ? (body as { stream?: { finish?: unknown; content?: unknown } }).stream : undefined;
+        if (!stream || (stream.finish === true && typeof stream.content === "string" && stream.content.length > 0)) {
+          frames.push(frame);
+        }
         if (control.drop) {
           control.drop = false;
           peer.close();
@@ -582,7 +591,7 @@ async function wecomGateway() {
     });
   });
   return {
-    frames, control, wsUrl: "ws://127.0.0.1:" + gateway.address().port,
+    frames, rawFrames, control, wsUrl: "ws://127.0.0.1:" + gateway.address().port,
     disconnect() { socket.close(); },
     click(msgid: string, card: {task_id:string}, key:string, userid = "peer", group?:string) {
       socket.send(JSON.stringify({cmd:"aibot_event_callback",headers:{req_id:"req-"+msgid},

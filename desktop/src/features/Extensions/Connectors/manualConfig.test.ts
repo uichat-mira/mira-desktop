@@ -39,6 +39,26 @@ describe("custom MCP config parsing", () => {
     expect(parseCustomMcpConfig(JSON.stringify({ mcpServers: { demo } }), "cloud")).toEqual({ ok: false, error: "oauthHeadersInvalid" });
   });
 
+  it("refuses to import URL or header placeholders before the user replaces them", () => {
+    const sentry = { url: "https://mcp.sentry.dev/mcp/<ORG_SLUG>/<PROJECT_SLUG>", auth: "oauth" };
+    expect(parseCustomMcpConfig(JSON.stringify({ mcpServers: { sentry } }), "cloud"))
+      .toEqual({ ok: false, error: "cloudPlaceholderRequired" });
+    const apifox = {
+      url: "https://api.apifox.com/mcp",
+      headers: { Authorization: "Bearer <APIFOX_ACCESS_TOKEN>", "X-Apifox-Api-Version": "2025-09-01" },
+    };
+    expect(parseCustomMcpConfig(JSON.stringify({ mcpServers: { apifox } }), "cloud"))
+      .toEqual({ ok: false, error: "cloudPlaceholderRequired" });
+    const filled = {
+      url: "https://mcp.sentry.dev/mcp/acme/backend",
+      auth: "oauth",
+    };
+    expect(parseCustomMcpConfig(JSON.stringify({ mcpServers: { sentry: filled } }), "cloud")).toEqual({
+      ok: true,
+      servers: [{ name: "sentry", config: filled }],
+    });
+  });
+
   it.each([
     ["invalid json", "{", "local", "invalidJson"],
     ["missing root", "{}", "local", "serversRequired"],

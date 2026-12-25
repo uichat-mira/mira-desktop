@@ -14,7 +14,8 @@ export type IntegrationCapabilityType =
   | "wecom.sales_agent"
   | "lark.bot"
   | "lark.webhook"
-  | "lark.knowledge_source";
+  | "lark.knowledge_source"
+  | "qq.bot";
 
 export type IntegrationCapabilityRecord = {
   id: string;

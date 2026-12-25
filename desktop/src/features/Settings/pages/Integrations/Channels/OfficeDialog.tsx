@@ -17,6 +17,9 @@ export function OfficeDialog({ robot, onClose }:{robot:IntegrationCapabilityReco
   useEffect(()=>{
     let active=true;
     let timer:ReturnType<typeof setTimeout>;
+    setData(undefined);
+    setError(false);
+    setBusy(false);
     const load = () => getWecomOffice(robot.id).then(row=>{
       if (!active) return;
       setData(row);

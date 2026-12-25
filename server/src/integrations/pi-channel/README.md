@@ -13,6 +13,8 @@ Fastify 在启动时安装 `installPiChannels(app)`。仅注册本机绑定接�
 | PUT | `/integrations/pi-channel/bindings/:id/remote-approval` | 本机为这一条本人私聊设置 `{"enabled":true}` 或 `{"enabled":false}` |
 | DELETE | `/integrations/pi-channel/bindings/:id` | 按当前绑定 ID 解绑 |
 
+渠道机器人 capability 的公共响应带 `hasSecret`（只表示本机已保存凭据，不返回凭据本身）；它与实时连接的 `status` / `lastError` 分开。桌面据此在状态接口暂时失败时仍能区分“已配置”与“待配置”；保存成功只表示配置已保存，启动并连接通过 `/integrations/capabilities/:id/start` 与 status 单独确认。
+
 PUT 的示例请求体如下。无话题时省略 `topicId`。
 
 ```json
@@ -27,7 +29,7 @@ PUT 的示例请求体如下。无话题时省略 `topicId`。
 }
 ```
 
-私聊按账号、渠道、机器人实例、会话、话题和发件人精确匹配。企微机器人入群后，首次收到有效 @ 时自动创建独立线程和工作区。同一账号、机器人、群和话题共用一个绑定，无需登记群或成员。群聊 PUT 可省略 `senderId`，实际发件人取自平台事件。
+私聊按账号、渠道、机器人实例、会话、话题和发件人精确匹配。企业微信、飞书及 QQ 机器人入群后，首次收到有效 @ 时自动创建独立线程和工作区。同一账号、机器人、群和话题共用一个绑定，无需登记群或成员。群聊 PUT 可省略 `senderId`，实际发件人取自平台事件。
 
 换绑会更换绑定 ID。若同一群和话题已有多条按成员建立的旧绑定，沿用最近绑定的线程，保留其他线程的独立历史。解绑后旧事件不会重新创建线程，下一次新的群 @ 会开启新线程。归档、删除、历史知识库线程不可接入。
 
@@ -54,7 +56,7 @@ POST `/integrations/pi-channel/threads` 在同一事务中新建并绑定私聊�
 
 ## 渠道接入
 
-[企业微信](../wecom/README.md)、[微信 ClawBot](../weixin/README.md)和[飞书自建应用](../feishu/README.md)通过 `app.piChannels.register` 注册，在启动时调用 `app.piChannels.forUser(userId)` 共用一个账号宿主。传入通道包约定的延迟加载函数、凭据解析和按实例隔离的状态读写。用返回的管理器启动实例，`accountId` 必须是该用户 ID 的十进制字符串。账号退出调用 `app.piChannels.logout(userId)`。服务关闭时自动释放所有管理器。没有接收入站消息的 HTTP 接口。
+[企业微信](../wecom/README.md)、[微信 ClawBot](../weixin/README.md)、[飞书自建应用](../feishu/README.md)和 [QQ 官方机器人](../qq/README.md)通过 `app.piChannels.register` 注册，在启动时调用 `app.piChannels.forUser(userId)` 共用一个账号宿主。传入通道包约定的延迟加载函数、凭据解析和按实例隔离的状态读写。用返回的管理器启动实例，`accountId` 必须是该用户 ID 的十进制字符串。账号退出调用 `app.piChannels.logout(userId)`。服务关闭时自动释放所有管理器。没有接收入站消息的 HTTP 接口。
 
 适配器应从平台已验证的事件提取稳定 ID，并等待 `ctx.receive` 成功后再推进游标。结果回调只供宿主消费。投递前仍需复核目标和授权，不能把内部运行 ID、审批参数或凭据转发到 IM。
 
@@ -64,7 +66,7 @@ POST `/integrations/pi-channel/threads` 在同一事务中新建并绑定私聊�
 | `/status` 或 `/进度` | 读取原运行状态和公开活动类型。驱动中断时返回 `interrupted` |
 | `/stop` 或 `/停止` | 取消当前运行。只有原生运行结算后才返回 `settled`，以 `runStatus` 为准 |
 | `/resume` 或 `/恢复` | 请求 Host 恢复原运行，失败时不重新提交 |
-| 微信私聊的单个文件或图片 | 在当前线程的工作区暂存原件，提交相对路径 |
+| 微信/QQ 私聊或 QQ 群 @ 的图片、文件 | 在当前线程的工作区暂存原件，提交相对路径 |
 | 企微图片、文件、图文组合或带附件的引用 | 核对受众和重复事件后按需下载，正文及全部相对路径作为一轮提交 |
 | 未识别的斜杠指令 | 返回 `unsupported` 并提示查看帮助 |
 
@@ -168,4 +170,4 @@ POST `/integrations/pi-channel/threads` 在同一事务中新建并绑定私聊�
 
 ### 桌面发现私聊
 
-本机登录后，`GET /integrations/pi-channel/pending` 列出当前账号收到的未绑定企微和飞书私聊。只返回 `channel`、`instanceId`、`senderId`、`receivedAt`（毫秒）。每条连接在内存中保留最近 100 位发送者，断线后清空。首次消息仍记为忽略，不保存正文、不下载附件、不触发模型。群聊、卡片点击和微信扫码不进入此列表。桌面核对身份后沿用已有绑定接口，绑定成功从列表移除，下一条新消息进入所选对话。
+本机登录后，`GET /integrations/pi-channel/pending` 列出当前账号收到的未绑定企业微信、飞书和 QQ 私聊。只返回 `channel`、`instanceId`、`senderId`、`receivedAt`（毫秒）。每条连接在内存中保留最近 100 位发送者，断线后清空。首次消息仍记为忽略，不保存正文、不下载附件、不触发模型。群聊、卡片点击和微信扫码不进入此列表。桌面核对身份后沿用已有绑定接口，绑定成功从列表移除，下一条新消息进入所选对话。

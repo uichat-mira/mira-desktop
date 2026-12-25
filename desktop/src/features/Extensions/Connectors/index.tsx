@@ -1,5 +1,5 @@
 import { openExternalUrl } from "@/shared/platform/desktopRuntime";
-import { catalog, catalogUrl, describeEntry, type CatalogEntry } from "./catalog";
+import { catalog, catalogEntryMatchesUrl, describeEntry, type CatalogEntry } from "./catalog";
 import { useBuiltin } from "./useBuiltin";
 import { getWenshuAgent } from "@/shared/api/wenshu";
 import { useCallback, useEffect, useRef, useState } from "react";
@@ -242,10 +242,10 @@ export default function ConnectorsPage() {
     [server.displayName, server.description, server.id, server.transport.kind]
       .some(value => value?.toLowerCase().includes(keyword)));
   const categories = { all: t("app.connectors.all"), builtin, discover: t("app.connectors.catalog.discover"), mine } as const;
-  const installedByUrl = new Map(installedServers.flatMap(server =>
-    server.transport.kind === "streamable-http" ? [[catalogUrl(server.transport.url), server.id] as const] : []));
+  const installedForEntry = (entry: CatalogEntry) => installedServers.find(server =>
+    server.transport.kind === "streamable-http" && catalogEntryMatchesUrl(entry.url, server.transport.url));
   const entries = filter === "all" || filter === "discover" ? catalog.filter(entry =>
-    (filter === "discover" || !installedByUrl.has(entry.url)) &&
+    (filter === "discover" || !installedForEntry(entry)) &&
     [entry.name, entry.publisher, entry.category, ...Object.values(entry.description)]
       .some(value => value.toLowerCase().includes(keyword))
   ) : [];
@@ -327,7 +327,7 @@ export default function ConnectorsPage() {
               const enabled = isConnectorEnabled(server);
               const transport = server.transport;
               const local = transport.kind === "stdio";
-              const preset = !local && catalog.find(entry => entry.url === catalogUrl(transport.url));
+              const preset = !local && catalog.find(entry => catalogEntryMatchesUrl(entry.url, transport.url));
               return (
                 <ExtensionCard key={server.id} name={server.displayName}
                   source={mine + " · " + t(local ? "app.connectors.local" : "app.connectors.remote") + " · " + server.transport.kind}
@@ -341,7 +341,7 @@ export default function ConnectorsPage() {
               );
             })}
             {entries.map(entry => {
-              const existing = installedByUrl.get(entry.url);
+              const existing = installedForEntry(entry)?.id;
               return (
                 <ExtensionCard key={entry.url} name={entry.name} icon={entry.logo} className="bg-white"
                   source={[t("app.connectors.catalog." + entry.provider), entry.publisher,

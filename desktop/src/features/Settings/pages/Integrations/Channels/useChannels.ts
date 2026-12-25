@@ -6,34 +6,37 @@ import { getThreads } from "@/shared/api/thread";
 
 export const running = (state?: string) => state === "connected" || state === "connecting" || state === "reconnecting";
 
-async function readBots(provider: "wecom" | "lark", cached?: IntegrationInstanceRecord[]) {
+async function readBots(provider: "wecom" | "lark" | "qq", cached?: IntegrationInstanceRecord[]) {
   const instances = cached ?? await getIntegrationInstances({ provider, includeCapabilities: true })
     .then(result => result.instances).catch(() => null);
-  const type = provider === "lark" ? "lark.bot" : "wecom.smart_robot";
+  const type = provider === "lark" ? "lark.bot" : provider === "qq" ? "qq.bot" : "wecom.smart_robot";
   const robots = (instances ?? []).flatMap(instance => (instance.capabilities ?? [])
     .filter(c => c.type === type).map(robot => ({ instance, robot })));
   const rows = await Promise.all(robots.map(async item => {
-    const [status, office] = await Promise.all([
+    const officeCall = provider === "wecom" && item.robot.config.botId
+      ? getWecomOffice(item.robot.id)
+      : provider === "lark" && item.robot.config.appId
+        ? getFeishuOffice(item.robot.id) : null;
+    const [status, officeResult] = await Promise.all([
       getIntegrationCapabilityStatus(item.robot.id).catch(() => null),
-      provider === "wecom" && item.robot.config.botId
-        ? getWecomOffice(item.robot.id).catch(() => null)
-        : provider === "lark" && item.robot.config.appId
-          ? getFeishuOffice(item.robot.id).catch(() => null) : null,
+      officeCall ? officeCall.then(value => ({ value, unavailable: false }),
+        () => ({ value: null, unavailable: true })) : Promise.resolve({ value: null, unavailable: false }),
     ]);
-    return { ...item, status, office };
+    return { ...item, status, office: officeResult.value, officeUnavailable: officeResult.unavailable };
   }));
   return { instances: instances ?? [], rows, canConfigure: !!instances,
     failed: !instances || rows.some(row => !row.status) };
 }
 
 type Bots = Awaited<ReturnType<typeof readBots>>;
-async function readChannels(previous?: { wecom: Bots; feishu: Bots; titles: Map<string, string> }) {
-  const [wx, links, pending, wecom, feishu] = await Promise.all([
+async function readChannels(previous?: { wecom: Bots; feishu: Bots; qq: Bots; titles: Map<string, string> }) {
+  const [wx, links, pending, wecom, feishu, qq] = await Promise.all([
     listWeixinInstances().catch(() => null),
     listChannelBindings().catch(() => null),
     listPendingPeers().catch(() => null),
     readBots("wecom", previous?.wecom.canConfigure ? previous.wecom.instances : undefined),
     readBots("lark", previous?.feishu.canConfigure ? previous.feishu.instances : undefined),
+    readBots("qq", previous?.qq.canConfigure ? previous.qq.instances : undefined),
   ]);
   const bindings = links ?? [];
   const missing = bindings.some(b => !previous?.titles.has(b.threadId));
@@ -44,7 +47,7 @@ async function readChannels(previous?: { wecom: Bots; feishu: Bots; titles: Map<
     for (const row of threads) if (titles.has(row.id)) titles.set(row.id, row.title);
   }
   return {
-    wecom, feishu, titles, bindings, weixin: wx ?? [], pending: pending ?? [],
+    wecom, feishu, qq, titles, bindings, weixin: wx ?? [], pending: pending ?? [],
     failed: !links || threads === null, discoveryFailed: !pending, weixinFailed: !wx, canBind: !!links,
   };
 }
@@ -72,7 +75,7 @@ export function useChannels() {
   }, [refresh]);
   useEffect(() => {
     if (loading || !data) return;
-    const bots = [...data.wecom.rows, ...data.feishu.rows];
+    const bots = [...data.wecom.rows, ...data.feishu.rows, ...data.qq.rows];
     if (!bots.some(r => running(r.status?.status) || r.office?.state === "checking") &&
         !data.weixin.some(r => running(r.status) || r.status === "stopping")) return;
     const timer = setTimeout(() => {

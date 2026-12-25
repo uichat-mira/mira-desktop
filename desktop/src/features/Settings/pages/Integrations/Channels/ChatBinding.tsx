@@ -50,6 +50,7 @@ export function ChatBinding({ target, bindings, onClose, onSaved }: {
     b.instanceId === bot && b.kind === "direct" && b.senderId === peer.trim());
 
   const feishu = target.channel === "feishu";
+  const qq = target.channel === "qq";
   const invalid = feishu && !!peer.trim() && !/^ou_[A-Za-z0-9_]+$/.test(peer.trim());
   async function save() {
     setSaving(true);
@@ -75,14 +76,14 @@ export function ChatBinding({ target, bindings, onClose, onSaved }: {
     <div className="space-y-4">
       {wx ? <p className="break-all text-text-secondary">{t("channelsPage.scanPeer", { id: peer })}</p> : <>
         <p className="break-all text-xs text-text-secondary">{t("channelsPage." + target.channel)} · {bot}</p>
-        <TextInput label={t(feishu ? "channelsPage.openId" : "channelsPage.peerId")} value={peer}
+        <TextInput label={t(feishu ? "channelsPage.openId" : qq ? "channelsPage.qqPeerId" : "channelsPage.peerId")} value={peer}
           disabled={!!target.binding || !!target.senderId || saving}
           onChange={value => { setPeer(value); setOwner(false); setChosen(""); }}
           error={duplicate ? t("channelsPage.duplicate") : invalid ? t("channelsPage.invalidPeer") : undefined} />
         {target.senderId && <p className="text-xs text-text-secondary">{t("channelsPage.afterBind")}</p>}
         <div className="flex items-center justify-between">
-          <span>{t(feishu ? "channelsPage.feishuOwner" : "channelsPage.ownerCheck")}</span>
-          <Switch checked={owner} ariaLabel={t(feishu ? "channelsPage.feishuOwner" : "channelsPage.ownerCheck")} disabled={!peer.trim() || saving}
+          <span>{t(feishu ? "channelsPage.feishuOwner" : qq ? "channelsPage.qqOwner" : "channelsPage.ownerCheck")}</span>
+          <Switch checked={owner} ariaLabel={t(feishu ? "channelsPage.feishuOwner" : qq ? "channelsPage.qqOwner" : "channelsPage.ownerCheck")} disabled={!peer.trim() || saving}
             onChange={() => { setOwner(!owner); setChosen(""); setError(""); }} />
         </div>
       </>}

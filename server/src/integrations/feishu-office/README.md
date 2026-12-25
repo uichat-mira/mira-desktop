@@ -30,6 +30,8 @@ feishu_bot_search 通过官方 schema 发现接受 bot 的标准方法，并通�
 
 `feishu_office_search` 的搜索结果按官方声明标出可用性：`required_scopes`（全部满足）或 `scopes`（任一满足）与当前授权比较得出 `granted`/`missing`，没有 scope 声明的快捷命令为 `unknown`（待官方返回缺权）。描述结果给出官方参数、风险、建议工具与官方技能名（`guide`）。
 
+桌面授权视图的 `requestedScopes` 是默认申请的 6 项；`grantedScopes`/`missingScopes` 只核对这 6 项。校验通过后 `actualScopes` 给出当前身份的实际 OAuth 授权（可能包含默认范围以外的 scope），`operations` 给出已接入 7 个固定工具的 `available` 与 `missingScopes`。未校验、授权失效或读取失败时不返回 `actualScopes`/`operations`，界面显示“暂无法判断”；默认 6 项、固定工具列表和目录可见性都不能证明全部权限或具体文档/表格可访问。
+
 官方 CLI 内置 Skills（`lark-cli skills list/read`）已 staged 到 `official-skills/`，通过现有连接器技能机制（`builtin~feishu-official-skills`，机器人 `feishu_bot_search` 或个人 `feishu_office_search` 可用时披露）按需读取：模型用 `read` 读 `skill://<官方技能名>/SKILL.md` 及其 references。升级 CLI 后可用 `LARK_CLI=/path/to/lark-cli node scripts/stage-feishu-official-skills.mjs` 重新生成；`official-skills/manifest.json` 记录 CLI 版本与每个技能的文件数/哈希，供核对。`lark-base`、`lark-doc` 仍是宿主适配版（已清理过时的能力限制并指向通用工具）；`guide` 就是对应官方技能名。
 
 快捷命令的必填项来自官方 `--dry-run` 校验信息；类型来自官方帮助。本机路径类参数（帮助中标注 local/path/directory）不进入参数表。消息发送/编辑/撤回、群历史类 im 快捷命令和 CLI 管理命令（auth/config/profile/update/api 等）不进入办公目录。

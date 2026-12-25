@@ -8,7 +8,7 @@ import { ownedWorkspaceReference } from "@/services/workspace-reference.service"
 import { threadService } from "@/services/thread.service";
 import { channelAccessCurrent, currentConversationRoot, isSharedAudience, listBindings, liveBinding,
   resolveBinding, type Binding, type ChannelAccess } from "./bindings";
-import { submittedBy } from "./inbox";
+import { replyTargetForRun, submittedBy } from "./inbox";
 import { DeliveryError, inspectFile, type FileRef } from "./delivery-file";
 
 type Transport = {
@@ -58,7 +58,7 @@ export function restoreDeliveries(scope:ChannelScope) {
 
 function supported(binding: Binding) {
   if (binding.channel === "feishu") return true;
-  return !binding.topicId && (binding.channel === "wecom" || binding.kind === "direct");
+  return !binding.topicId && (binding.channel === "wecom" || binding.channel === "qq" || binding.kind === "direct");
 }
 
 export function availableTargets(user:number, access?: ChannelAccess) {
@@ -183,6 +183,13 @@ async function deliver(id:string,replyTo?:string,signal?:AbortSignal) {
   }
   const port = ports.get(key(user,target));
   if (!port?.ready()) return;
+  // QQ replies are passive: derive the exact platform message of this run so
+  // delivery survives reconnect and distinguishes A from B. A send to a
+  // different binding has no inbox row here and stays active (QQ does not
+  // enable active sends). Other channels keep their existing reply semantics.
+  if (replyTo === undefined && target.channel === "qq") {
+    replyTo = replyTargetForRun(user, row.binding_id, row.thread_id, row.run_id);
+  }
   const payload:Payload = row.kind === "result" ? {kind:"result"} : JSON.parse(row.payload!);
   const current = () => {
     if (port.signal.aborted || signal?.aborted || !port.ready()) return false;
@@ -250,6 +257,14 @@ const errors: Record<string,string> = {
   forbidden:"平台拒绝", revoked:"授权已失效", unbound:"已解绑", cancelled:"任务已取消",
   file_changed:"文件已更改",file_unavailable:"文件已失效",file_too_large:"文件超限",
   session_unavailable:"会话不可用",login_expired:"登录已过期",upload_failed:"上传失败",
+  qq_passive_reply_limit:"QQ 被动回复已达上限",
+  qq_reply_target_unavailable:"QQ 回复目标不可用",
+  qq_reply_expired:"QQ 回复消息已过期",
+  qq_rate_limited:"QQ 请求过于频繁",
+  qq_unauthorized:"QQ 授权失效",
+  qq_active_not_supported:"QQ 主动发送暂未开放",
+  qq_attachment_too_large:"QQ 附件超过平台上限",
+  qq_upload_failed:"QQ 附件上传失败",
 };
 export function recentDeliveries(user:number, binding:Binding) {
   const rows = getSqlite().prepare(`SELECT id,kind,state,code,next_part,binding_id FROM pi_channel_deliveries

@@ -1,6 +1,7 @@
 import { randomUUID } from "node:crypto";
 import type {
-  AdapterContext, ChannelAdapter, ChannelMenu, ChannelTarget, DeliveryResult, InboundMessage, OutboundMessage, PendingAttachment,
+  AdapterContext, ChannelAdapter, ChannelMenu, ChannelTarget, DeliveryResult, InboundMessage, OutboundMessage,
+  PendingAttachment, TypingIndicatorRequest,
 } from "@ui-chat-mira/pi-channel";
 import { pendingMedia } from "./media.js";
 import type { BaseMessage, EventMessageWith, TemplateCard, TemplateCardEventData, FileContent, MixedContent, WSClient, WSClientOptions, WsFrame, WsFrameHeaders } from "@wecom/aibot-node-sdk";
@@ -17,6 +18,58 @@ interface AdapterOptions {
   replyMode: "stream" | "send";
   authenticated(): void;
   report(error: string | null): void;
+  typingPlaceholder?: string;
+  typingRefreshMs?: number;
+  typingMaxStreamMs?: number;
+}
+
+interface StreamTypingEntry {
+  runId: string;
+  eventId: string;
+  chatId: string;
+  streamId: string;
+  frame: WsFrameHeaders;
+  placeholder: string;
+  startedAt: number;
+  timer: ReturnType<typeof setInterval>;
+}
+
+type StreamTypingMap = Map<string, StreamTypingEntry>;
+
+const STREAM_TYPING_PLACEHOLDER = "正在输入…";
+const STREAM_TYPING_REFRESH_MS = 3 * 60_000;
+// Official rule (path/101463): a stream must finish=true within 10 minutes.
+const STREAM_TYPING_MAX_MS = 9.5 * 60_000;
+const STREAM_TYPING_STILL_RUNNING = "任务仍在运行，完成后将单独发送结果。";
+
+function findStreamFor(streams: StreamTypingMap, message: OutboundMessage): StreamTypingEntry | undefined {
+  if (message.replyTo) {
+    for (const entry of streams.values()) if (entry.eventId === message.replyTo) return entry;
+  }
+  for (const entry of streams.values()) if (entry.chatId === message.target.chatId) return entry;
+  return undefined;
+}
+
+function removeStream(streams: StreamTypingMap, runId: string) {
+  const entry = streams.get(runId);
+  if (!entry) return;
+  streams.delete(runId);
+  clearInterval(entry.timer);
+}
+
+// stream.content is optional in the official reply schema: finishing with no
+// content ends the loading card without adding an extra visible text bubble
+// above an approval card or file.
+async function closeStreamWithoutText(client: WSClient, entry: StreamTypingEntry) {
+  try {
+    if (typeof client.reply === "function") {
+      await client.reply(entry.frame, { msgtype: "stream", stream: { id: entry.streamId, finish: true } });
+    } else {
+      await client.replyStream(entry.frame, entry.streamId, entry.placeholder, true);
+    }
+  } catch {
+    // Best-effort cleanup of the transient stream.
+  }
 }
 
 // SDK diagnostics include raw frames, authentication details and response URLs.
@@ -108,6 +161,7 @@ interface ReplyContext {
 async function deliver(
   client: WSClient, ctx: AdapterContext, mode: AdapterOptions["replyMode"],
   message: OutboundMessage, replies: Map<string, ReplyContext>,
+  streams?: StreamTypingMap,
 ): Promise<DeliveryResult> {
   const { target, text, attachments = [], replyTo } = message;
   const reply = replyTo ? replies.get(replyTo) : undefined;
@@ -117,11 +171,16 @@ async function deliver(
     return failed("reply_target_mismatch");
   }
   if (attachments.length > 1 || (attachments.length && text)) return failed("send_one_part");
+  const typingEntry = streams && mode === "stream" ? findStreamFor(streams, message) : undefined;
   let uploading = false;
   try {
     let receipt: WsFrame;
     const file = attachments[0];
     if (message.menu || reply?.menuId) {
+      if (typingEntry) {
+        removeStream(streams!, typingEntry.runId);
+        await closeStreamWithoutText(client, typingEntry);
+      }
       if (!reply || file || (reply.menuId && message.menu && reply.menuId !== message.menu.id))
         return failed("invalid_menu_target");
       if (message.menu && (!message.menu.buttons.length || message.menu.buttons.length > 6))
@@ -139,14 +198,24 @@ async function deliver(
       if (ctx.signal.aborted) return failed("disconnected");
       if (message.isCurrent && !message.isCurrent()) return failed("revoked");
       uploading = false;
+      if (typingEntry) {
+        removeStream(streams!, typingEntry.runId);
+        await closeStreamWithoutText(client, typingEntry);
+      }
       receipt = reply && mode === "stream"
         ? await client.replyMedia(reply.frame, "file", upload.media_id)
         : await client.sendMediaMessage(target.chatId, "file", upload.media_id);
     } else {
       if (!text?.trim()) return failed("empty_message");
-      receipt = reply && mode === "stream"
-        ? await client.replyStream(reply.frame, "stream_" + randomUUID(), text, true)
-        : await client.sendMessage(target.chatId, { msgtype: "markdown", markdown: { content: text } });
+      if (typingEntry) {
+        // Same req_id + same stream.id + finish=true updates the card in place.
+        removeStream(streams!, typingEntry.runId);
+        receipt = await client.replyStream(typingEntry.frame, typingEntry.streamId, text, true);
+      } else {
+        receipt = reply && mode === "stream"
+          ? await client.replyStream(reply.frame, "stream_" + randomUUID(), text, true)
+          : await client.sendMessage(target.chatId, { msgtype: "markdown", markdown: { content: text } });
+      }
     }
     if (receipt.errcode !== 0) throw receipt;
     return { status: "accepted", receiptId: receipt.headers.req_id };
@@ -176,12 +245,14 @@ export function wecomAdapter(options: (ctx: AdapterContext) => AdapterOptions): 
       });
       ctx.signal.throwIfAborted();
       const replies = new Map<string, ReplyContext>();
+      const streams: StreamTypingMap = new Map();
       let ready = false;
       let closed = false;
       const close = () => {
         if (closed) return;
         closed = true;
         replies.clear();
+        for (const runId of [...streams.keys()]) removeStream(streams, runId);
         client.removeAllListeners();
         client.disconnect();
       };
@@ -242,9 +313,55 @@ export function wecomAdapter(options: (ctx: AdapterContext) => AdapterOptions): 
       return {
         async close() { close(); },
         async send(message) {
-          const result = await deliver(client, ctx, config.replyMode, message, replies);
+          const result = await deliver(client, ctx, config.replyMode, message, replies, streams);
           if (!ctx.signal.aborted) config.report(result.status === "accepted" ? null : result.code);
           return result;
+        },
+        async typing(request: TypingIndicatorRequest, active: boolean) {
+          const placeholder = config.typingPlaceholder ?? STREAM_TYPING_PLACEHOLDER;
+          if (!active) {
+            const entry = streams.get(request.runId);
+            if (!entry) return;
+            removeStream(streams, request.runId);
+            if (closed || ctx.signal.aborted || typeof client.replyStream !== "function") return;
+            await closeStreamWithoutText(client, entry);
+            return;
+          }
+          if (config.replyMode !== "stream" || closed || ctx.signal.aborted ||
+              typeof client.replyStream !== "function" ||
+              !request.replyTo || streams.has(request.runId)) return;
+          const reply = replies.get(request.replyTo);
+          if (!reply || reply.target.chatId !== request.target.chatId ||
+              reply.target.kind !== request.target.kind) return;
+          const streamId = "stream_" + randomUUID();
+          try {
+            const initial = await client.replyStream(reply.frame, streamId, placeholder, false);
+            if (initial.errcode !== 0) return;
+          } catch {
+            return;
+          }
+          if (closed || ctx.signal.aborted || streams.has(request.runId)) {
+            await client.replyStream(reply.frame, streamId, placeholder, true).catch(() => undefined);
+            return;
+          }
+          const startedAt = Date.now();
+          const refreshMs = config.typingRefreshMs ?? STREAM_TYPING_REFRESH_MS;
+          const maxMs = config.typingMaxStreamMs ?? STREAM_TYPING_MAX_MS;
+          const entry: StreamTypingEntry = {
+            runId: request.runId, eventId: request.replyTo, chatId: request.target.chatId,
+            streamId, frame: reply.frame, placeholder, startedAt,
+            timer: setInterval(() => {
+              if (closed || ctx.signal.aborted) return;
+              if (Date.now() - startedAt >= maxMs) {
+                removeStream(streams, request.runId);
+                void client.replyStream(reply.frame, streamId, STREAM_TYPING_STILL_RUNNING, true).catch(() => undefined);
+                return;
+              }
+              void client.replyStream(reply.frame, streamId, placeholder, false).catch(() => undefined);
+            }, refreshMs),
+          };
+          entry.timer.unref?.();
+          streams.set(request.runId, entry);
         },
       };
     },
