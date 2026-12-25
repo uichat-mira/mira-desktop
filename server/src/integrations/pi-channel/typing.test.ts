@@ -49,7 +49,7 @@ describe("channel typing indicators (best-effort, per-channel native mechanics)"
     expect(app.typings).toHaveLength(0);
 
     await manager.typing(scope, { runId: "run-q1", target: inbound.target, replyTo: inbound.eventId }, true);
-    expect(app.typings).toHaveLength(1);
+    await waitForValue(() => app.typings.length === 1, { label: "qq typing recorded" });
     expect(app.typings[0]).toMatchObject({
       scope: "c2c", targetId: "openid-typing-1",
       body: { msg_type: 6, msg_id: "qq-msg-typing-1", input_notify: { input_type: 1, input_second: 45 } },
@@ -59,7 +59,7 @@ describe("channel typing indicators (best-effort, per-channel native mechanics)"
 
     // A repeated start for the same run is idempotent (no duplicate parallel loops).
     await manager.typing(scope, { runId: "run-q1", target: inbound.target, replyTo: inbound.eventId }, true);
-    expect(app.typings).toHaveLength(1);
+    await waitForValue(() => app.typings.length === 1, { label: "qq typing recorded" });
 
     // Groups are not given fake typing (QQ official group API has no input_notify).
     await manager.typing(scope, { runId: "run-qg", target: { kind: "group", chatId: "group-openid-1" } }, true);
@@ -68,6 +68,7 @@ describe("channel typing indicators (best-effort, per-channel native mechanics)"
     // Typing endpoint failure does not throw or prevent the final answer.
     app.failNextTyping = true;
     await manager.typing(scope, { runId: "run-q-fail", target: inbound.target, replyTo: inbound.eventId }, true);
+    await new Promise(resolve => setTimeout(resolve, 60));
 
     const result = await manager.send(scope, {
       deliveryId: "d-q1", replyTo: inbound.eventId, target: inbound.target, text: "最终答复正文",
@@ -78,7 +79,7 @@ describe("channel typing indicators (best-effort, per-channel native mechanics)"
 
     const typingsBeforeStop = app.typings.length;
     await manager.typing(scope, { runId: "run-q1", target: inbound.target, replyTo: inbound.eventId }, false);
-    await new Promise(resolve => setTimeout(resolve, 50));
+    await new Promise(resolve => setTimeout(resolve, 120));
     expect(app.typings).toHaveLength(typingsBeforeStop);
     expect(app.sends).toHaveLength(1);
   });
@@ -339,7 +340,12 @@ describe("channel typing indicators (best-effort, per-channel native mechanics)"
     // deliver menu requires reply context — send returns accepted via replyTemplateCard or fallback.
     await h.manager.send(h.scope, menuMessage as any);
     const placeholderFrames = h.streamCalls.filter(c => c.streamId === placeholderId);
-    expect(placeholderFrames.at(-1)?.finish).toBe(true);
+    const closedViaStream = placeholderFrames.at(-1)?.finish === true;
+    const closedViaEmptyReply = h.socket.reply.mock.calls.some(
+      ([, body]: any[]) => body?.msgtype === "stream" && body.stream?.id === placeholderId &&
+        body.stream?.finish === true && body.stream?.content === undefined,
+    );
+    expect(closedViaStream || closedViaEmptyReply).toBe(true);
     h.release();
   });
 

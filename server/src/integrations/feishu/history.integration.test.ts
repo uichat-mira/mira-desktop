@@ -7,7 +7,7 @@ import type { ChannelScope } from "@ui-chat-mira/pi-channel";
 import Fastify from "fastify";
 import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from "vitest";
 import { agentRunStore, configureAgentRunPersistence } from "@/agent/run-store.js";
-import { hasActiveDurableChat, readDurableChatRun } from "@/agent/durable-runtime/chat-transport.js";
+import { cancelDurableChat, hasActiveDurableChat, readDurableChatRun } from "@/agent/durable-runtime/chat-transport.js";
 import { getSqlite, resetDatabaseClients } from "@/db/index.js";
 import { createLocalLoginAccessToken, getAuthUserFromRequest, initializeAuthDatabase } from "@/db/auth.db.js";
 import { initializeKnowledgeBaseDatabase } from "@/db/knowledge-base.db.js";
@@ -309,6 +309,7 @@ let workspaceId: string;
 let app: ReturnType<typeof Fastify>;
 let ownerHeaders: Record<string, string>;
 let botCapabilityId = "";
+let pendingApprovalRunId = "";
 
 const scopeOf = (appId: string): ChannelScope => ({ channel: "feishu", instanceId: appId, accountId: String(userId) });
 const inbox = (appId: string, eventId: string) => inboundEvent(userId, scopeOf(appId), eventId).read();
@@ -487,6 +488,12 @@ afterAll(async () => {
   vi.restoreAllMocks();
   if (app) {
     try { await stopBot(botCapabilityId); } catch { /* already stopped */ }
+    // The approval test intentionally leaves a durable run waiting for approval;
+    // cancel it so its SQLite handle is released before removing the artifact root.
+    if (pendingApprovalRunId) {
+      const pending = agentRunRepository.get(pendingApprovalRunId);
+      if (pending) await cancelDurableChat(pending, userId).catch(() => undefined);
+    }
     await app.close();
   }
   model.closeAllConnections();
@@ -698,6 +705,7 @@ describe("Feishu MPC-14 channel_history on real host path", () => {
     expect(codeMatch).not.toBeNull();
     const code = codeMatch![1];
     const approvalRun = agentRunRepository.findUnsettledDurableRun(dmThreadId, userId)!;
+    pendingApprovalRunId = approvalRun.id;
     expect((await readDurableChatRun(approvalRun, userId)).status).toBe("waiting_approval");
     // Owner DM run was not offered Feishu group history capability guidance.
     expect(JSON.stringify(modelBodies.slice(beforeDmModel)[0].messages)).not.toContain("Feishu history (read-only)");

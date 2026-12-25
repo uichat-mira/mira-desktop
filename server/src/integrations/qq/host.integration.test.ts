@@ -115,6 +115,10 @@ function sendsFor(appId: string) {
   return fake.apps.get(appId)!.sends;
 }
 
+function typingsFor(appId: string) {
+  return fake.apps.get(appId)!.typings;
+}
+
 function planChannelFileSend(binding: ReturnType<typeof bindQqDirect>, name: string) {
   fs.writeFileSync(`${root}/${name}`, "QQ outbound file fixture " + crypto.randomUUID());
   const href = "#mira-workspace/" + name;
@@ -755,5 +759,52 @@ describe("MPC-19 QQ host integration", () => {
     expect(appState.sends).toHaveLength(sendsBeforeRevoke);
     expect(appState.sends.filter(x => x.body.msg_type === 7)).toHaveLength(0);
     appState.uploadWait = null;
+  });
+  qqTest("shows QQ C2C typing while the run is in flight and stops without consuming reply quota", async () => {
+    const appId = "qq-app-typing";
+    const secret = "qq-secret-typing";
+    await startQq(appId, secret);
+    const openId = "qq-typing-owner";
+    const threadId = newThread("QQ typing");
+    bindQqDirect(appId, openId, threadId);
+    const holder = Promise.withResolvers<void>();
+    const started = Promise.withResolvers<void>();
+    holdRules.set("typing-fixture-hold", { started, release: holder });
+
+    fake.dispatch(appId, "C2C_MESSAGE_CREATE", c2c(appId, "typing-msg-1", openId, "typing-fixture-hold 请慢慢来"));
+    await started.promise;
+
+    // While the model is still generating, the platform sees input_notify only:
+    await waitForValue(() => typingsFor(appId).length >= 1, { label: "QQ typing during run", timeout: 12000 });
+    const typing = typingsFor(appId)[0];
+    expect(typing).toMatchObject({
+      scope: "c2c",
+      targetId: openId,
+      body: { msg_type: 6, msg_id: "typing-msg-1", input_notify: { input_type: 1, input_second: 45 } },
+    });
+    expect(sendsFor(appId)).toHaveLength(0);
+
+    holder.resolve();
+    await waitForValue(() => sendsFor(appId).length === 1, { label: "QQ final answer", timeout: 15000 });
+    const answer = sendsFor(appId)[0];
+    expect(answer.body).toMatchObject({ msg_type: 0, msg_id: "typing-msg-1" });
+    expect(answer.body.content).toContain("Mira QQ fixture answer");
+
+    // Typing stops once the answer is delivered and never consumes the 4-reply quota:
+    const typingCount = typingsFor(appId).length;
+    await new Promise(resolve => setTimeout(resolve, 700));
+    expect(typingsFor(appId)).toHaveLength(typingCount);
+    expect(sendsFor(appId)).toHaveLength(1);
+    // A second answer to the same msg_id still fits the passive quota.
+    const binding = app.piChannels.bind(ownerId, {
+      channel: "qq", instanceId: appId, kind: "direct", chatId: openId, senderId: openId, threadId, asOwner: true,
+    });
+    const extra = await app.piChannels.get(ownerId)!.send(
+      { accountId: String(ownerId), channel: "qq", instanceId: appId },
+      { deliveryId: "typing-msg-1-extra", replyTo: "typing-msg-1",
+        target: { kind: "direct", chatId: openId }, text: "第二条答复" },
+    );
+    expect(extra.status, JSON.stringify(extra)).toBe("accepted");
+    expect(binding.id).toBeTruthy();
   });
 });
