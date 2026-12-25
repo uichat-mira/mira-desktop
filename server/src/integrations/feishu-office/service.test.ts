@@ -331,6 +331,49 @@ it("discovers and calls official personal capabilities through the shared dynami
   }
 });
 
+it("reports a missing scope on a dynamic call without switching identity or retrying the write", async () => {
+  dynamicCatalog = buildDynamicCatalog();
+  grantedScopes = new Set([...OFFICE_SCOPES, "sheets:spreadsheet:readonly"]);
+  try {
+    await login();
+    const owner = bind("ou_me", true);
+    const payload = (raw: string) => {
+      const reply = JSON.parse(raw) as { content: { text: string }[]; isError: boolean };
+      return { isError: reply.isError, body: JSON.parse(reply.content[0]!.text) as Record<string, any> };
+    };
+    // The official CLI itself reports the missing scope for this call.
+    callCommand.mockRejectedValueOnce(new FeishuOfficeError("denied", "scope", ["sheets:spreadsheet:readonly"]));
+    const denied = payload(await runner(owner, "feishu_office_read")({
+      method: "sheets.spreadsheets.get", params: { spreadsheet_token: "s1" },
+    }));
+    expect(denied.isError).toBe(true);
+    expect(denied.body).toMatchObject({
+      identity: "user", error: "denied", detail: "scope",
+      missingScopes: ["sheets:spreadsheet:readonly"],
+    });
+    // The failure is attributed to permissions, and identity is never swapped.
+    expect(denied.body.action).toContain("权限");
+    // Immediately after the platform rejection the dynamic catalog must stop
+    // claiming that scope is granted (verified before any re-verify could run).
+    const found = payload(await runner(owner, "feishu_office_search")({ query: "sheets" }));
+    expect(found.body.methods.find((m: any) => m.method === "sheets.spreadsheets.get").availability)
+      .toBe("missing");
+    // A later call still speaks as the user identity: no bot fallback, no retry.
+    const after = payload(await runner(owner, "feishu_office_read")({
+      method: "sheets.spreadsheets.get", params: { spreadsheet_token: "s1" },
+    }));
+    expect(after.isError).toBe(false);
+    expect(callCommand).toHaveBeenLastCalledWith(
+      expect.objectContaining({ args: expect.arrayContaining(["--as=user"]) }),
+      false, expect.any(AbortSignal));
+    expect(after.body).toMatchObject({ identity: "user" });
+    expect(JSON.stringify(after.body)).not.toContain('"identity":"bot"');
+  } finally {
+    grantedScopes = new Set(OFFICE_SCOPES);
+    dynamicCatalog = new Map();
+  }
+});
+
 it("reports requested, actual and per-operation scope evidence without treating defaults as full access", async () => {
   const previous = new Set(grantedScopes);
   grantedScopes = new Set([...OFFICE_SCOPES.filter(scope => scope !== "base:record:update"),
