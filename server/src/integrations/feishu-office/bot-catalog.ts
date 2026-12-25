@@ -34,6 +34,12 @@ const typed = z.object({
   }),
 });
 
+// Messaging and chat history belong to the host for both identities: channel_send
+// (#712) delivers outbound messages and channel_history (#724) reads history
+// under the current binding/audience. The office catalog therefore exposes no
+// `im` operation at all, read or write, so the dynamic path cannot become a
+// cross-audience history or bypass-messaging shortcut.
+export const HOST_OWNED_DOMAINS = new Set(["im"]);
 // MPC-05 channel_send/channel_history own outbound message delivery. The bot
 // office catalog must not expose message send/edit/recall/urgent/forward
 // operations; local file carriers also need the host's attachment protocol.
@@ -50,6 +56,7 @@ export function parseBotCatalog(raw: string, identity: CatalogIdentity = "bot"):
     if (!result.success) continue;
     const { name, description, inputSchema, _meta } = result.data;
     if (!_meta.access_tokens.includes(identity) || messageOperation(name, _meta.risk)) continue;
+    if (HOST_OWNED_DOMAINS.has(name.split(" ")[0]!)) continue;
     const { params, data } = inputSchema.properties;
     if (Object.keys(inputSchema.properties).some(k => !["params", "data", "yes"].includes(k))) continue;
     const method = name.replaceAll(" ", ".");

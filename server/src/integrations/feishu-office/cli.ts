@@ -1,4 +1,4 @@
-import { addShortcuts, parseBotCatalog, parseDomainNames, shortcutSpec, type BotCatalog, type BotCommand, type CatalogIdentity, type Entry } from "./bot-catalog";
+import { addShortcuts, HOST_OWNED_DOMAINS, parseBotCatalog, parseDomainNames, shortcutSpec, type BotCatalog, type BotCommand, type CatalogIdentity, type Entry } from "./bot-catalog";
 import { execFile } from "node:child_process";
 import { createHash } from "node:crypto";
 import { existsSync, chmodSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
@@ -511,13 +511,11 @@ export async function enrichFlagSchemas(entry: Entry, run: (args: string[]) => P
 
 // The installed CLI's own top-level help names the business domains; each
 // domain's help lists its shortcuts. No domain or command allowlist is kept
-// here. Messaging and chat history stay with the host (channel_send /
-// channel_history), so the `im` shortcut domain is not part of the office catalog.
-const HOST_OWNED_SHORTCUT_DOMAINS = new Set(["im"]);
+// here beyond the host-owned messaging domain (see HOST_OWNED_DOMAINS).
 export async function loadCatalog(inspect: (args: string[]) => Promise<string>, identity: CatalogIdentity): Promise<BotCatalog> {
   const [schema, rootHelp] = await Promise.all([inspect(["schema"]), inspect(["--help"])]);
   const catalog = parseBotCatalog(schema, identity);
-  const domains = parseDomainNames(rootHelp).filter(domain => !HOST_OWNED_SHORTCUT_DOMAINS.has(domain));
+  const domains = parseDomainNames(rootHelp).filter(domain => !HOST_OWNED_DOMAINS.has(domain));
   if (!domains.length) console.warn("[feishu-office] no business domains found in CLI help");
   const helps = await Promise.all(domains.map(domain => inspect([domain, "--help"]).catch(error => {
     console.warn("[feishu-office] domain help unavailable", {
