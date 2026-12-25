@@ -256,7 +256,7 @@ export function createFeishuOffice(
         requestedScopes: [...OFFICE_SCOPES],
         grantedScopes: OFFICE_SCOPES.filter(s => scopes.has(s)),
         missingScopes: OFFICE_SCOPES.filter(s => !scopes.has(s)),
-        actualScopes: [...scopes].sort(),
+        actualScopes: [...scopes].sort((a, b) => a.localeCompare(b)),
         operations,
       };
     }

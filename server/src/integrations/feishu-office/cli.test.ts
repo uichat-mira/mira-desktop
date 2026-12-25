@@ -27,6 +27,9 @@ const logFile = path.join(root, "fake-log.txt");
 const binDir = path.join(root, "bin");
 const fakeBin = path.join(binDir, "lark-cli");
 
+// The fake CLI is compiled with cc and exercises POSIX mode bits and file handles.
+const describePosix = process.platform === "win32" ? describe.skip : describe;
+
 const C_SOURCE = String.raw`
 #include <stdio.h>
 #include <stdlib.h>
@@ -247,6 +250,7 @@ const problemOf = async (fn: () => unknown) => {
 };
 
 beforeAll(() => {
+  if (process.platform === "win32") return;
   fs.mkdirSync(binDir, { recursive: true });
   fs.mkdirSync(ctlDir, { recursive: true });
   execFileSync("cc", ["-O2", "-x", "c", "-", "-o", fakeBin], { input: C_SOURCE });
@@ -259,10 +263,11 @@ beforeAll(() => {
 
 afterAll(() => {
   vi.unstubAllEnvs();
-  fs.rmSync(root, { recursive: true, force: true });
+  if (process.platform === "win32") return;
+  fs.rmSync(root, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 });
 });
 
-describe("feishu-office argv, env, version and binary guards", () => {
+describePosix("feishu-office argv, env, version and binary guards", () => {
   it("builds exact official CLI argv for all 7 methods with secrets/content only via stdin where required", () => {
     const tail = ["--format=json", "--profile=mira-office", "--as=user"];
     expect(buildOfficeArgv("base.table-list", { baseToken: "bascn123456", offset: 0, limit: 50 }).args)
@@ -402,7 +407,7 @@ describe("feishu-office argv, env, version and binary guards", () => {
   });
 });
 
-describe("mapOfficeError matrix", () => {
+describePosix("mapOfficeError matrix", () => {
   const fromStderr = (error: Record<string, unknown>, writing = false, extraInfo: Record<string, unknown> = {}) =>
     mapOfficeError(JSON.stringify({ ok: false, error }), "", { code: 3, ...extraInfo }, { writing, aborted: false });
 
@@ -476,7 +481,7 @@ describe("mapOfficeError matrix", () => {
   });
 });
 
-describe("localOfficeCli against native fake lark-cli", () => {
+describePosix("localOfficeCli against native fake lark-cli", () => {
   beforeAll(() => {
     vi.stubEnv("LARKSUITE_APP_SECRET", "env-should-be-stripped-" + SECRET);
     vi.stubEnv("OPENCLAW_TOKEN", "openclaw-secret-marker");

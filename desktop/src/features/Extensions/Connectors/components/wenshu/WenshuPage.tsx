@@ -95,7 +95,7 @@ export default function WenshuPage() {
     const current = runtime.getState().composer.text;
     const example = insertExplicitSkill("$", skill) + prompt;
     runtime.setComposerText(current ? current + "\n" + example : example);
-    navigate("/chat");
+    void navigate("/chat");
   };
 
   return (

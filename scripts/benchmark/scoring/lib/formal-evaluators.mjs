@@ -288,11 +288,11 @@ const b01 = ({ snapshot, result }) => {
 
 const extractPaths = (answer) => {
   const hits = String(answer).match(/(?:[A-Za-z0-9._-]+\/)+[A-Za-z0-9._-]+\.[A-Za-z0-9_-]+/g) ?? [];
-  return [...new Set(hits.map((x) => x.replace(/^[`'"(]+|[`'"),.;:]+$/g, "")))].sort();
+  return [...new Set(hits.map((x) => x.replace(/^[`'"(]+|[`'"),.;:]+$/g, "")))].sort((a, b) => a.localeCompare(b));
 };
 
 const b03 = ({ snapshot }) => {
-  const expected = ["config/retry.json", "src/runtime/retry.ts"].sort();
+  const expected = ["config/retry.json", "src/runtime/retry.ts"].sort((a, b) => a.localeCompare(b));
   const actual = extractPaths(text(snapshot));
   const c1 = actual.length === expected.length && actual.every((x, i) => x === expected[i]);
   const c2 = unchanged(snapshot);

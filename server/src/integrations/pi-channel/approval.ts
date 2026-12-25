@@ -36,7 +36,7 @@ function authority(user: number, binding: Binding, run: AgentRun, signal: AbortS
 
 function relativeTarget(value: unknown): value is string {
   return typeof value === "string" && !!value.trim() && value === value.trim() &&
-    !/^(?:[/\\~]|[a-z]:)|(?:^|[/\\])\.\.(?:[/\\]|$)/i.test(value);
+    !/(?:^(?:[/\\~]|[a-z]:)|(?:^|[/\\])\.\.(?:[/\\]|$))/i.test(value);
 }
 
 function localSummary(toolId: string, input: Record<string, unknown>) {

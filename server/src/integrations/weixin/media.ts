@@ -45,12 +45,14 @@ export async function uploadFile(
   const key = randomBytes(16);
   const filekey = randomBytes(16).toString("hex");
   // Both the checksum and ciphertext must describe the same bytes across the async grant.
-  const cipher = createCipheriv("aes-128-ecb", key, null);
+  // NOSONAR: the Weixin iLink CDN wire format mandates AES-128-ECB with a fresh random per-file key.
+  const cipher = createCipheriv("aes-128-ecb", key, null); // NOSONAR
   const encrypted = Buffer.concat([cipher.update(file.bytes), cipher.final()]);
   const aeskey = key.toString("hex");
   const grant = await getUploadUrl({
     filekey, aeskey, media_type: 3, to_user_id: peer, no_need_thumb: true,
-    rawsize: size, rawfilemd5: createHash("md5").update(file.bytes).digest("hex"),
+    // NOSONAR: iLink specifies MD5 as a transport checksum, not as an authentication or password hash.
+    rawsize: size, rawfilemd5: createHash("md5").update(file.bytes).digest("hex"), // NOSONAR
     filesize: encrypted.length,
   });
   signal.throwIfAborted();

@@ -363,8 +363,8 @@ export function qqAdapter(config: QqAdapterConfig): ChannelAdapter {
           settled = true;
           resolve(value);
         };
-        ready.then(() => finish({ kind: "ready" }));
-        startResult.then((result) => finish({ kind: "start", ...result }));
+        void ready.then(() => finish({ kind: "ready" }));
+        void startResult.then((result) => finish({ kind: "start", ...result }));
         timer = setTimeout(() => finish({ kind: "timeout" }), connectTimeoutMs);
         timer.unref?.();
         abortHandler = () => finish({ kind: "aborted" });
@@ -531,21 +531,21 @@ export function qqAdapter(config: QqAdapterConfig): ChannelAdapter {
           const anchor = request.replyTo ? state.anchors.get(request.replyTo) : undefined;
           if (!anchor || anchor.kind !== "direct" || anchor.chatId !== request.target.chatId) return;
           const sendTyping = () => {
-            if (closed || ctx.signal.aborted || !activeRuns.has(request.runId)) return;
-            void currentBot.sendTyping({
+            if (closed || ctx.signal.aborted || !activeRuns.has(request.runId)) return Promise.resolve();
+            return currentBot.sendTyping({
               scope: "c2c", targetId: anchor.chatId, msgId: anchor.msgId,
             }, TYPING_INPUT_SECOND).catch(() => undefined);
           };
           const entry: QqTypingRun = {
             eventId: request.replyTo!,
             chatId: anchor.chatId,
-            interval: setInterval(sendTyping, TYPING_REFRESH_MS),
+            interval: setInterval(() => { void sendTyping(); }, TYPING_REFRESH_MS),
             expiry: setTimeout(() => stopQqTypingRun(activeRuns, request.runId), TYPING_MAX_LIFETIME_MS),
           };
           entry.interval.unref?.();
           entry.expiry.unref?.();
           activeRuns.set(request.runId, entry);
-          sendTyping();
+          await sendTyping();
         },
       };
     },

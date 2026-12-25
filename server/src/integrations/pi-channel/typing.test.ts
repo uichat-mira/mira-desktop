@@ -230,7 +230,17 @@ describe("channel typing indicators (best-effort, per-channel native mechanics)"
         streamCalls.push({ frame, streamId, content, finish });
         return receipt;
       }),
-      reply: vi.fn(async () => receipt),
+      reply: vi.fn(async (frame: any, body: any) => {
+        const stream = body?.stream;
+        if (stream && typeof stream.id === "string") {
+          streamCalls.push({
+            frame, streamId: stream.id,
+            content: typeof stream.content === "string" ? stream.content : "",
+            finish: stream.finish === true,
+          });
+        }
+        return receipt;
+      }),
       sendMessage: vi.fn(async () => receipt),
       replyMedia: vi.fn(async () => receipt),
       uploadMedia: vi.fn(async () => ({ media_id: "media-1" })),
@@ -365,10 +375,11 @@ describe("channel typing indicators (best-effort, per-channel native mechanics)"
       }
       throw new Error("unexpected url " + url);
     };
+    const recordedEvents = new Set<string>();
     const adapter = weixinAdapter(() => ({
       request: fakeFetch, peer, origin: "https://ilinkai.weixin.qq.com",
       binding: () => "binding-wx-1",
-      recorded: () => false, ignore() {}, expire() {}, ready() {}, report() {},
+      recorded: eventId => recordedEvents.has(eventId), ignore() {}, expire() {}, ready() {}, report() {},
     }));
     const received: InboundMessage[] = [];
     const instance: ChannelInstance = {
@@ -378,7 +389,7 @@ describe("channel typing indicators (best-effort, per-channel native mechanics)"
     const manager = createChannelManager({
       loadAdapter: async () => adapter, getCredential: async () => "wx-bot-token",
       readState: async (k) => kv.get(k), writeState: async (k, v) => { if (v === null) kv.delete(k); else kv.set(k, v); },
-      onMessage: async (_s, message) => { received.push(message); },
+      onMessage: async (_s, message) => { received.push(message); recordedEvents.add(message.eventId); },
     });
     cleanups.push(() => manager.close());
     expect(await manager.start(instance)).toBe("connected");

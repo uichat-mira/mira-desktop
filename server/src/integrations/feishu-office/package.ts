@@ -38,7 +38,7 @@ function officialSkillNames(): string[] {
   try {
     return fs.readdirSync(officialDirectory, { withFileTypes: true })
       .filter(entry => entry.isDirectory() && fs.existsSync(path.join(officialDirectory, entry.name, "SKILL.md")))
-      .map(entry => entry.name).sort();
+      .map(entry => entry.name).sort((a, b) => a.localeCompare(b));
   } catch { return []; }
 }
 

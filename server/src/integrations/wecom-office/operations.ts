@@ -53,7 +53,7 @@ export function requestFor(tool: Operation, args: Data, who: Principal) {
   }
   if (tool === "wecom_schedule_list") return window;
   const input = range.extend({subject:label,userids:users.optional()}).strict().parse(args);
-  const attendees = [...new Set((input.userids ?? []).map(map))].sort().map(userid => ({userid}));
+  const attendees = [...new Set((input.userids ?? []).map(map))].sort((a, b) => a.localeCompare(b)).map(userid => ({userid}));
   return {...window, subject:input.subject, ...(attendees.length && {attendees}),
     timezone:{timezone_id:"Asia/Shanghai"},allow_self_join:false, reminders:{is_remind:false}};
 }

@@ -483,7 +483,7 @@ const historyTool: ToolImplementation = {
       invisibleCount: stats.invisibleCount,
       recalledCount: stats.recalledCount,
       nonTextCount: stats.nonTextCount,
-      nonTextTypes: [...stats.nonTextTypes].sort(),
+      nonTextTypes: [...stats.nonTextTypes].sort((a, b) => a.localeCompare(b)),
       textClippedCount: stats.textClippedCount,
       outOfScopeCount,
       duplicatesSkipped,

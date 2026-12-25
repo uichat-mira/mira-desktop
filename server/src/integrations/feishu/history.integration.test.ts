@@ -496,8 +496,9 @@ afterAll(async () => {
   resetHarnessRuntime();
   resetDatabaseClients();
   vi.unstubAllEnvs();
-  fs.rmSync(root, { recursive: true, force: true });
-  fs.rmSync(testUploads.folder, { recursive: true, force: true });
+  // Windows can keep a transient lock on SQLite/artifact files after close.
+  fs.rmSync(root, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 });
+  fs.rmSync(testUploads.folder, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 });
   if (testUploads.previous === undefined) delete process.env.UI_CHAT_ATTACHMENTS_DIR;
   else process.env.UI_CHAT_ATTACHMENTS_DIR = testUploads.previous;
 });
