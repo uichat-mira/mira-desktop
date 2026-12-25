@@ -264,7 +264,11 @@ export function weixinAdapter(options: (ctx: AdapterContext) => Session): Channe
       return {
         async close() {
           if (runs) {
-            for (const [runId] of [...runs]) void stopRun(runId);
+            // Retire the per-instance typing state so a stopped channel does not
+            // keep a map entry (and its cancel calls) alive after teardown.
+            const pending = [...runs.keys()].map(runId => stopRun(runId));
+            await Promise.all(pending);
+            if (wxTypingRuns.get(key) === runs) wxTypingRuns.delete(key);
           }
           await polling;
         },

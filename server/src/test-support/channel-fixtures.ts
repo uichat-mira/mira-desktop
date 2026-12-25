@@ -38,7 +38,7 @@ export async function qqFixture(options: { appId?: string; secret?: string } = {
   expectStarted(await manager.start(instance));
   const app = () => server.apps.get(appId)!;
   return {
-    manager, scope, server, state, received, appId, secret,
+    manager, scope, instance, server, state, received, appId, secret,
     sends: () => app().sends,
     typings: () => app().typings,
     app: () => app(),
@@ -123,7 +123,7 @@ export async function feishuFixture() {
     await waitForValue(() => received.length > before, { label: "feishu inbound " + messageId });
     return received.at(-1)!;
   };
-  return { manager, scope, post, instances, received, client: () => instances[0], cleanup: () => manager.close() };
+  return { manager, scope, instance, post, instances, received, client: () => instances[0], cleanup: () => manager.close() };
 }
 
 export async function wecomFixture(options: { typingRefreshMs?: number; typingMaxStreamMs?: number } = {}) {
@@ -159,9 +159,10 @@ export async function wecomFixture(options: { typingRefreshMs?: number; typingMa
   });
   const received: InboundMessage[] = [];
   let releaseReceive: (() => void) | undefined;
+  const reports: Array<string | null> = [];
   const adapter = wecomAdapter(() => ({
     client: async () => socket as unknown as WSClient, mentionName: "bot", replyMode: "stream",
-    authenticated() {}, report() {},
+    authenticated() {}, report(code) { reports.push(code); },
     ...options,
   }));
   const instance: ChannelInstance = {
@@ -193,17 +194,23 @@ export async function wecomFixture(options: { typingRefreshMs?: number; typingMa
     return { message: received.at(-1)!, reqId };
   };
   return {
-    manager, scope, socket, streamCalls, sent, post,
+    manager, scope, instance, socket, streamCalls, sent, post, reports,
     release: () => releaseReceive?.(),
     cleanup: async () => { releaseReceive?.(); await manager.close(); },
   };
 }
 
-export async function weixinFixture(opts: { onTypingFetch?: (body: Record<string, unknown>) => Promise<void> } = {}) {
+export async function weixinFixture(opts: {
+  onTypingFetch?: (body: Record<string, unknown>) => Promise<void>;
+  /** Long-poll window the fake platform honors while idle. Default keeps tests fast. */
+  longPollMs?: number;
+} = {}) {
   const peer = "wx-peer-typing-1";
   const kv = new Map<string, string>();
   const events: Array<{ kind: string; status?: number; order: number; body?: Record<string, unknown> }> = [];
   const sentItems: Array<{ text?: string; type: number; fileName?: string }> = [];
+  let getupdatesCalls = 0;
+  const reports: Array<string | null> = [];
   let order = 0;
   const pendingMessages: Record<string, unknown>[] = [];
   const fakeFetch: typeof fetch = async (input, init) => {
@@ -213,8 +220,9 @@ export async function weixinFixture(opts: { onTypingFetch?: (body: Record<string
     }
     const body = init?.body ? JSON.parse(String(init.body)) as Record<string, unknown> : {};
     if (url.pathname === "/ilink/bot/getupdates") {
+      getupdatesCalls += 1;
       const msgs = pendingMessages.splice(0);
-      if (!msgs.length) await new Promise(resolve => setTimeout(resolve, 20));
+      if (!msgs.length) await new Promise(resolve => setTimeout(resolve, opts.longPollMs ?? 20));
       order += 1;
       return new Response(JSON.stringify({ ret: 0, msgs, get_updates_buf: "cursor-" + order, longpolling_timeout_ms: 1000 }), { status: 200 });
     }
@@ -248,7 +256,7 @@ export async function weixinFixture(opts: { onTypingFetch?: (body: Record<string
   const adapter = weixinAdapter(() => ({
     request: fakeFetch, peer, origin: "https://ilinkai.weixin.qq.com",
     binding: () => "binding-wx-1",
-    recorded: eventId => recordedEvents.has(eventId), ignore() {}, expire() {}, ready() {}, report() {},
+    recorded: eventId => recordedEvents.has(eventId), ignore() {}, expire() {}, ready() {}, report(code) { reports.push(code); },
   }));
   const received: InboundMessage[] = [];
   const instance: ChannelInstance = {
@@ -272,7 +280,11 @@ export async function weixinFixture(opts: { onTypingFetch?: (body: Record<string
     await waitForValue(() => received.length > before, { label: "weixin inbound " + messageId });
     return received.at(-1)!;
   };
-  return { manager, scope, post, events, kv, peer, sentItems, cleanup: () => manager.close() };
+  return {
+    manager, scope, instance, post, events, kv, peer, sentItems, reports, received,
+    getupdatesCalls: () => getupdatesCalls,
+    cleanup: () => manager.close(),
+  };
 }
 
 function expectStarted(status: string) {
