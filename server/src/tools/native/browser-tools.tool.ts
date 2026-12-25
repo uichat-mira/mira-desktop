@@ -3,13 +3,13 @@ import type {
   ToolImplementation,
 } from "../core/definitions.js";
 import { mcpBadRequest } from "../core/errors.js";
-import { BrowserService } from "@/microapps/computer-use/browser/service.js";
+import { BrowserService } from "@/services/managed-browser/browser/service.js";
 import type {
   BrowserAssertInput,
   BrowserToolResult,
   BrowserWaitInput,
-} from "@/microapps/computer-use/browser/types.js";
-import type { BrowserSessionManager } from "@/microapps/computer-use/session/manager.js";
+} from "@/services/managed-browser/browser/types.js";
+import type { BrowserSessionManager } from "@/services/managed-browser/session/manager.js";
 
 // Agent-created sessions must not live indefinitely; callers can override this finite idle bound.
 const AGENT_BROWSER_SESSION_IDLE_TIMEOUT_MS = 2 * 60 * 1000;

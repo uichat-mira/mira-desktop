@@ -69,12 +69,14 @@ test("preload exposes capability-specific native bridges and no generic IPC pass
     "desktopBrowser",
     "desktopRuntime",
     "desktopShell",
+    "desktopUserTerminal",
     "desktopWorkspaceFiles",
   ]);
   assert.equal(exposed.has("desktopApi"), false);
   assert.equal(exposed.has("electronAPI"), false);
 
   assert.deepEqual(Object.keys(exposed.get("desktopWorkspaceFiles")), ["perform"]);
+  assert.deepEqual(Object.keys(exposed.get("desktopUserTerminal")), ["mount","close"]);
   const desktopShell = exposed.get("desktopShell");
   assert.deepEqual(Object.keys(desktopShell), ["openExternal"]);
 

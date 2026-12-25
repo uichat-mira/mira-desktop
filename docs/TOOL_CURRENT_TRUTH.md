@@ -217,7 +217,7 @@ Pi Durable 1.8.0 本机实际实现：Agent.tools 是已提供的模型工具，
 
 **现行产品链路：** Pi 原生 presentation 说明文件表达；UChat 的原 Markdown AST slot 识别 #mira-workspace/ 引用；用户单击通过受限 HTTP 解析资源，再打开正式 workspace-files Workbench Surface。手动从「开始」页进入则读取当前 Thread 已存在的有效工作区（不代用户创建工作区）。历史链接使用原 assistant message/Run 冻结的 root；当前工作区改变不会把历史链接转向新根。目录树按需展开和刷新；链接目标定位并展开祖先，目录链接展开目标，后续人工折叠保留；只读文本/图片预览，SVG 仅通过 img 的 data image 载体而非 inline HTML/iframe，HTML 作为纯文本，非 UTF-8、超限或其他二进制明确不能预览。文本上限 256 KiB、图片 2 MiB，目录最多扫描 1000 项并明确提示截断；无全盘扫描、文件编辑、自动执行、云盘或批量打包。预览失败不妨碍系统操作。
 
-**标准接入：** WorkspaceFilesRegistration 位于 ChatApplicationStateBoundary，与 Browser 注册并列；Workbench Runtime 仍唯一拥有 Session/Tab/occurrence/布局。Files Provider 自有 opaque resourceAddress（Thread、原消息引用或当前工作区、scopeKey、相对路径），checkpoint 仅资源身份不保存文件字节、绝对路径或 token，手动恢复后重新验证；owner-scoped updateSurfaceMetadata 更新当前资源，异步结果不跨线程打开 Tab。Home launcher 由 Registry 动态投影；复用既有 Workbench tabs/maximize/close 和共享 Radix DropdownMenu（新增通用受控 open/onOpenChange，默认行为不变），没有平行侧栏或全局 UI store。
+**标准接入：** WorkspaceFilesRegistration 位于 ChatApplicationStateBoundary，与 Browser 注册并列；Workbench Runtime 仍唯一拥有 Session/Tab/occurrence/布局。Files Provider 自有 opaque resourceAddress（Thread、原消息引用或当前工作区、scopeKey、相对路径），checkpoint 仅资源身份不保存文件字节、绝对路径或 token，在工作台可见且文件标签选中时自动恢复并重新验证；owner-scoped updateSurfaceMetadata 更新当前资源，异步结果不跨线程打开 Tab。Home launcher 由 Registry 动态投影；复用既有 Workbench tabs/maximize/close 和共享 Radix DropdownMenu（新增通用受控 open/onOpenChange，默认行为不变），没有平行侧栏或全局 UI store。
 
 **资源与授权：** A 临时 GET /threads/:id/messages/:messageId/workspace-reference 已被唯一正式 GET /threads/:id/workspace-files?messageId&href&scopeKey&relativePath&view 取代，旧 A 测试迁入现行合同，无生产调用者需兼容。初次解析只能从明确引用或当前根开始；后续路径须持有 scopeKey（root/user/thread/run 与当前目录身份的摘要，不是授权 token）。每次后端重新验证本地登录、线程拥有者、原 Run 和已提交文本引用、路径规范、根目录实际身份、符号链接/junction 及 containment；当前工作区更换后旧 scope 明确拒绝，可重新打开当前根。普通 metadata/children/preview 不返回绝对路径；native-target 为同一 local-login 授权下的 Main 消费入口，返回经授权的实际路径与文件身份，不加入 Direct/Cloud scope；它并非仅 Main 能调用的私有 HTTP 凭据入口，授权依赖当前本地账号及资源合同。后端使用既有 auth/routeHandler/success envelope，renderer 经 shared request adapter，Main 通过固定 loopback endpoint + 当前本地登录 token 重查，不能由 renderer 传绝对路径或目的地。Main 对 sender/mainFrame、scope、realpath、文件类型与 dev/ino 复核；Save As 原生对话框选目标后再次验证，既有目标须再次确认，不覆盖源文件自身、符号链接或非普通文件。真实文件句柄有界复制，先写临时文件，既有目标确认后替换、新目标 COPYFILE_EXCL，字节不转换；取消不写文件。路径型系统 shell 仍存在 OS 并发替换的固有限制，不宣称绝对消除所有 TOCTOU。系统打开只在用户明确选择时派发。
 
@@ -809,39 +809,11 @@ browser_assert
 
 ## 8. GitHub
 
-### GitHub
+通过[官方远程 MCP](architecture/external-mcp-marketplace.md)接入。按当前账号启用状态、授权、服务工具目录与实际操作结果判断能力。GitHub 协作技能只提供方法，工具选择以本轮披露的完整标识为准。写入后回读确认，不能用公开搜索代替写权限验证。
 
-当前只暴露四个领域工具：
+[AGT-070 / #491](https://github.com/uichat-mira/mira-desktop/issues/491) 涉及的四个自研工具已从 Desktop 注册表及远程目录移除。旧工具名、审批和参数不映射到外部 MCP。依赖旧名称的客户端需重新发现当前工具。Direct 与 Cloud 远程目录只投影核心工具，不转发 Desktop 的外部 GitHub MCP。
 
-```text
-github_repository
-github_issue
-github_pull_request
-github_actions
-```
-
-每个工具用 `operation` 表达领域内动作。definition 通常保持网络工具可调用，远程写操作由 operation 级 `requireRemoteWriteApproval(...)` 要求审批，并执行 read-back 验证。
-
-不得重新拆成几十个 GitHub 原子工具，也不得绕过 installation repository scope。
-
-**跨端 Schema 兼容债（2026-11-23 实测）：**
-四个 GitHub 工具在 `server/src/tools/native/github-domain.schemas.ts` 的
-顶层采用 `oneOf`，各分支均为 `type: "object"`，但根节点未显式声明
-`type`。这种 JSON Schema 在语义上可以成立；然而
-`server/src/services/remote-tool-gateway.service.ts` 原样导出
-`inputSchema`，已在 Mobile 的 OpenAI-compatible Provider 第二轮请求
-触发过 HTTP 400。
-
-- **Desktop 责任**：保持领域操作与 `oneOf` 约束，补足对外参数 Schema
-  的对象根兼容契约和回归证据。技术债以
-  [AGT-070 / #491](https://github.com/uichat-mira/mira-desktop/issues/491)
-  为单一任务合同；本页不将它描述成已修复。
-- **Mobile 已采取的兼容措施**：合并的
-  [mira-mobile PR #358](https://github.com/uichat-mira/mira-mobile/pull/358)
-  在向 Provider 投影时，仅对所有 `oneOf` 分支显式为对象的情形
-  补根 `type: "object"`，不修改原始 Host Manifest、权限或审批。
-  已有 iOS 模拟器真实链路通过；不代表 Android / 公网搜索已验收，
-  也不代表可直接删除 Mobile 兼容层。
+本次不修改通用 Manifest Schema，也不修改 [Mobile #358](https://github.com/uichat-mira/mira-mobile/pull/358) 的对象根兼容处理。历史记录仍可按原始名称显示。
 
 ## 9. External MCP
 
@@ -887,7 +859,7 @@ profiles：Workspace Lookup / Workspace Edit / Web / Browser / Terminal
 Execution）、runtime readiness 与 Remote V1 设备/Cloud Host Grant 准入，不新建
 Tool Registry 或执行链。核心标记同时投影为 `/mcp/tools` 的
 `coreCapability`，供 Desktop 能力页面显示「核心」；普通注册但非核心的 Tool
-（GitHub、内置触界、External MCP 等）不会
+（内置触界、External MCP 等）不会
 仅因注册或 Agent Access 进入远程目录。`editFacade: "all"` 避免 `apply_patch`
 被第二套展示筛选排除；具体执行仍走既有 Policy / exact-call Approval。
 可选 `mira://service/mira-desktop/capabilities` Resource 只引用同一

@@ -1,4 +1,4 @@
-import type { BrowserRuntimeResolver } from "../microapps/computer-use/browser/types.js";
+import type { BrowserRuntimeResolver } from "../services/managed-browser/browser/types.js";
 import type {
   HarnessToolRuntimeReadiness,
   HarnessToolRuntimeReadinessResolver,

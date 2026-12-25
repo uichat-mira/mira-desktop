@@ -8,7 +8,7 @@ import {
   requestBrowserPlugins, type InstalledPlugin, type PluginList, type PluginCommand, type PluginReview,
 } from "@/shared/platform/desktopBrowser";
 
-type Props = { lease: string; site: string; enabled: boolean; triggerClass: string };
+type Props = { lease: string; url: string; blockedReason: string | null; triggerClass: string };
 type Review = { command: PluginCommand; item?: InstalledPlugin; preview?: PluginReview };
 const prefix = "app.workbench.browser.plugins.";
 const reason = (error: unknown) => {
@@ -16,10 +16,19 @@ const reason = (error: unknown) => {
   return code ?? "failed";
 };
 
-export function BrowserPlugins({ lease, site, enabled, triggerClass }: Props) {
+// Keep the dialog through redirects, but never carry a draft or approval to another document.
+export function BrowserPlugins(props: Props) {
+  const [open, setOpen] = useState(false);
+  return <PluginPanel key={props.url} {...props} open={open} setOpen={setOpen} />;
+}
+
+function PluginPanel({ lease, url, blockedReason, triggerClass, open, setOpen }: Props & {
+  open: boolean; setOpen: (value: boolean) => void;
+}) {
+  const site = url ? new URL(url).origin : "";
   const { t } = useTranslation();
   const label = (key: string) => t(prefix + key);
-  const [open, setOpen] = useState(false);
+  const enabled = blockedReason === null;
   const [list, setList] = useState<PluginList>();
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
@@ -37,7 +46,13 @@ export function BrowserPlugins({ lease, site, enabled, triggerClass }: Props) {
   const old = list?.plugins.find(p => p.id === "mira-outline");
 
   useEffect(() => {
-    if (!enabled) { setOpen(false); setReview(undefined); setDraft(null); return; }
+    if (!enabled) {
+      setList(undefined);
+      setError("");
+      setReview(undefined);
+      setDraft(null);
+      return;
+    }
     const ticket = ++sequence.current;
     let retry: ReturnType<typeof setTimeout>;
     const refresh = () => requestBrowserPlugins(lease, site, { kind: "list" }).then(result => {
@@ -141,15 +156,15 @@ export function BrowserPlugins({ lease, site, enabled, triggerClass }: Props) {
   );
 
   return <>
-    <button type="button" ref={trigger} className={triggerClass + " relative disabled:opacity-45"}
-      aria-label={label("title")} title={label(enabled ? "title" : "CONTROL_REQUIRED")}
-      aria-haspopup="dialog" aria-expanded={open} disabled={!enabled} onClick={() => setOpen(true)}>
+    <button type="button" ref={trigger} className={triggerClass + " relative"}
+      aria-label={label("title")} title={blockedReason ?? label("title")}
+      aria-haspopup="dialog" aria-expanded={open} onClick={() => setOpen(true)}>
       <Puzzle size={16} />
       {proposal ? <span aria-label={label("pending")} className="absolute -right-1 -top-1 rounded-full bg-primary px-1 text-[10px] leading-4 text-white">!</span> : active > 0 && <span className="absolute -right-1 -top-1 rounded-full bg-primary px-1 text-[10px] leading-4 text-white">{active}</span>}
     </button>
-    <Modal open={open && enabled} width={490} title={title} onClose={dismiss}
+    <Modal open={open} width={490} title={title} onClose={dismiss}
       closable={!busy} enableEscapeClose={false} maskClosable={!review && draft === null}
-      footer={review || draft !== null ? <>
+      footer={enabled && (review || draft !== null) ? <>
         <Button size="sm" variant="ghost" disabled={busy} onClick={dismiss}>{label("cancel")}</Button>
         <Button size="sm" variant={action === "uninstall" || action === "revoke" ? "danger" : "primary"}
           disabled={busy || (!review && !draft?.trim())}
@@ -157,7 +172,9 @@ export function BrowserPlugins({ lease, site, enabled, triggerClass }: Props) {
           {busy ? label("working") : label(action ?? "review")}
         </Button>
       </> : null}>
-      <div ref={body} tabIndex={-1} className="space-y-4 outline-none">
+      {blockedReason !== null ?
+        <div ref={body} tabIndex={-1} role="status" className="outline-none">{blockedReason}</div> :
+        <div ref={body} tabIndex={-1} className="space-y-4 outline-none">
         {error && <div role="alert" className="text-sm text-red-600">{label(error)}</div>}
         {review ? <div className="space-y-3">
           <div className="break-all font-medium">{candidate?.name ?? item?.name}
@@ -223,7 +240,7 @@ export function BrowserPlugins({ lease, site, enabled, triggerClass }: Props) {
             <Plus size={15} />{label("import")}
           </Button>
         </> : !error && <div role="status">{label("working")}</div>}
-      </div>
+        </div>}
     </Modal>
   </>;
 }

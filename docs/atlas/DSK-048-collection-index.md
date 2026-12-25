@@ -1,4 +1,20 @@
+---
+status: historical
+owner: Atlas
+last_verified: 2026-12-17
+layer: raw-source
+module: Atlas
+feature: AtlasCollectionIndex
+doc_type: implementation-report
+canonical: false
+related:
+  - ../ATLAS_CURRENT_TRUTH.md
+  - README.md
+---
+
 # 知屿集合索引与恢复
+
+> 历史实现与验证记录；当前产品事实见 [[ATLAS_CURRENT_TRUTH]]。
 
 [DSK-048 · #659](https://github.com/uichat-mira/mira-desktop/issues/659) 沿用 Pi Durable 单任务与 Atlas 请求回执。管理 API、MCP、模型选择和外发授权保持原合同。
 

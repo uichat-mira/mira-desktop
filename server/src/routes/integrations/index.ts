@@ -2,9 +2,7 @@ import type { FastifyPluginAsync } from "fastify";
 import { requireAuth } from "@/db/auth.db.js";
 import {
   integrationCapabilitiesRepository,
-  integrationCapabilityMicroAppsRepository,
   integrationInstancesRepository,
-  microAppsRepository,
 } from "@/db/repositories/index.js";
 import { deletedResponseSchema, errorEnvelope, idParamsSchema, successEnvelope } from "@/routes/schema-helpers.js";
 import {
@@ -12,14 +10,24 @@ import {
   INTEGRATION_PROVIDER_VALUES,
   type IntegrationProviderValue,
 } from "@/integrations/core/providers.js";
-import {
-  getSmartRobotStatusByCapability,
-  startWecomSmartRobotByCapability,
-  stopWecomSmartRobotByCapability,
-} from "@/integrations/wecom/smart-robot.js";
-import { microAppRuntime, supportsMicroAppBinding } from "@/microapps/runtime.js";
+import { robotOwner } from "@/integrations/wecom/smart-robot.js";
+import { feishuBotOwner } from "@/integrations/feishu/bots.js";
+import { qqBotOwner } from "@/integrations/qq/bots.js";
+import type { IntegrationCapabilityRecord } from "@/db/repositories/integration-capabilities.repository.js";
 import { success } from "@/utils/index.js";
 import { badRequest, notFound, routeHandler } from "@/utils/route-errors.js";
+
+function publicCapability(item: IntegrationCapabilityRecord) {
+  if (item.type === "wecom.smart_robot") {
+    const { secret, knowledgeBaseId, ...config } = item.config;
+    return { ...item, knowledgeBaseId: null, config, hasSecret: typeof secret === "string" && !!secret.trim() };
+  }
+  if (item.type === "lark.bot" || item.type === "qq.bot") {
+    const { appSecret, ...config } = item.config;
+    return { ...item, knowledgeBaseId: null, config, hasSecret: typeof appSecret === "string" && !!appSecret.trim() };
+  }
+  return item;
+}
 
 const capabilitySchema = {
   type: "object",
@@ -45,43 +53,10 @@ const capabilitySchema = {
     name: { type: "string" },
     enabled: { type: "boolean" },
     knowledgeBaseId: { type: ["string", "null"] },
+    hasSecret: { type: "boolean" },
     config: { type: "object", additionalProperties: true },
     runtime: { type: "object", additionalProperties: true },
     isDefault: { type: "boolean" },
-    createdAt: { type: "string" },
-    updatedAt: { type: "string" },
-  },
-} as const;
-
-const microAppSchema = {
-  type: "object",
-  required: [
-    "id",
-    "type",
-    "name",
-    "description",
-    "supportedAccessPoints",
-    "bindingSchema",
-    "runtimeKey",
-    "enabled",
-    "createdAt",
-    "updatedAt",
-  ],
-  properties: {
-    id: { type: "string" },
-    type: { type: "string", enum: ["knowledge_query"] },
-    name: { type: "string" },
-    description: { type: "string" },
-    supportedAccessPoints: {
-      type: "array",
-      items: { type: "string" },
-    },
-    bindingSchema: {
-      type: "object",
-      additionalProperties: true,
-    },
-    runtimeKey: { type: "string" },
-    enabled: { type: "boolean" },
     createdAt: { type: "string" },
     updatedAt: { type: "string" },
   },
@@ -178,8 +153,8 @@ const integrationsRoute: FastifyPluginAsync = async (app) => {
         providers: INTEGRATION_PROVIDER_VALUES.map((code) => ({
           code,
           label: INTEGRATION_PROVIDER_LABELS[code],
-          enabled: code === "wecom",
-          implemented: code === "wecom",
+          enabled: code === "wecom" || code === "lark" || code === "qq",
+          implemented: code === "wecom" || code === "lark" || code === "qq",
         })),
       }),
     ),
@@ -231,7 +206,7 @@ const integrationsRoute: FastifyPluginAsync = async (app) => {
         (instance) => ({
           ...instance,
           capabilities: includeCapabilities
-            ? integrationCapabilitiesRepository.listByInstance(instance.id)
+            ? integrationCapabilitiesRepository.listByInstance(instance.id).map(publicCapability)
             : [],
         }),
       );
@@ -298,9 +273,7 @@ const integrationsRoute: FastifyPluginAsync = async (app) => {
       );
 
       return success({
-        capabilities: provider
-          ? capabilities.filter((capability) => capability.provider === provider)
-          : capabilities,
+        capabilities: capabilities.filter(item => !provider || item.provider === provider).map(publicCapability),
       });
     }),
   );
@@ -414,6 +387,13 @@ const integrationsRoute: FastifyPluginAsync = async (app) => {
       },
     },
     routeHandler("Failed to update integration instance", async (request) => {
+      if (request.body.enabled === false) {
+        for (const item of integrationCapabilitiesRepository.listByInstance(request.params.id)) {
+          if (item.type === "wecom.smart_robot") await app.wecomRobots.invalidate(robotOwner(request), item.id);
+          if (item.type === "lark.bot") await app.feishuBots.invalidate(feishuBotOwner(request), item.id);
+          if (item.type === "qq.bot") await app.qqBots.invalidate(qqBotOwner(request), item.id);
+        }
+      }
       const instance = integrationInstancesRepository.update(request.params.id, {
         name: request.body.name,
         externalTenantId:
@@ -501,6 +481,12 @@ const integrationsRoute: FastifyPluginAsync = async (app) => {
       if (instance.provider !== provider) {
         throw badRequest("instance provider and capability provider must match");
       }
+      if (request.body.type === "lark.bot" && provider !== "lark") {
+        throw badRequest("lark.bot capability requires lark provider");
+      }
+      if (request.body.type === "qq.bot" && provider !== "qq") {
+        throw badRequest("qq.bot capability requires qq provider");
+      }
 
       const capability = integrationCapabilitiesRepository.create({
         instanceId: request.body.instanceId,
@@ -508,7 +494,7 @@ const integrationsRoute: FastifyPluginAsync = async (app) => {
         type: request.body.type as never,
         name: request.body.name ?? "",
         enabled: request.body.enabled,
-        knowledgeBaseId:
+        knowledgeBaseId: request.body.type === "wecom.smart_robot" || request.body.type === "lark.bot" || request.body.type === "qq.bot" ? null :
           typeof request.body.knowledgeBaseId === "string"
             ? request.body.knowledgeBaseId
             : request.body.knowledgeBaseId === null
@@ -519,7 +505,7 @@ const integrationsRoute: FastifyPluginAsync = async (app) => {
         isDefault: request.body.isDefault,
       });
 
-      return success({ capability });
+      return success({ capability: publicCapability(capability) });
     }),
   );
 
@@ -568,18 +554,63 @@ const integrationsRoute: FastifyPluginAsync = async (app) => {
       },
     },
     routeHandler("Failed to update integration capability", async (request) => {
+      const previous = integrationCapabilitiesRepository.getById(request.params.id);
+      const robot = previous?.type === "wecom.smart_robot";
+      const larkBot = previous?.type === "lark.bot";
+      const qqBot = previous?.type === "qq.bot";
+      if (robot && (request.body.enabled === false || request.body.config)) {
+        await app.wecomRobots.invalidate(robotOwner(request), request.params.id);
+      }
+      let config = request.body.config;
+      if (robot && previous) config = { ...previous.config, ...config };
+      if (larkBot && previous && (request.body.enabled === false || config)) {
+        const owner = feishuBotOwner(request);
+        if (config) {
+          const old = previous.config;
+          const patch = config;
+          config = { ...old, ...patch };
+          const changed = String(config.appId ?? "").trim() !== String(old.appId ?? "").trim() ||
+            (config.domain === "lark") !== (old.domain === "lark");
+          if (typeof patch.appSecret !== "string" || !patch.appSecret.trim()) {
+            if (changed) throw badRequest("Feishu appSecret is required when changing appId or domain");
+            config.appSecret = old.appSecret;
+          }
+          // Bot open IDs are scoped to the application, even on a full form resubmit.
+          if (changed && config.botOpenId === old.botOpenId) delete config.botOpenId;
+        }
+        await app.feishuBots.invalidate(owner, request.params.id);
+      }
+      if (qqBot && previous) {
+        const owner = qqBotOwner(request);
+        if (config) {
+          const old = previous.config;
+          const patch = config;
+          config = { ...old, ...patch };
+          const oldAppId = String(old.appId ?? "").trim();
+          const nextAppId = String(config.appId ?? "").trim();
+          if (typeof patch.appSecret !== "string" || !patch.appSecret.trim()) {
+            if (nextAppId !== oldAppId) throw badRequest("QQ appSecret is required when changing appId");
+            config.appSecret = old.appSecret;
+          } else {
+            config.appSecret = patch.appSecret.trim();
+          }
+          config.appId = nextAppId;
+        }
+        // Validate the replacement before tearing down the working socket.
+        if (request.body.enabled === false || config) await app.qqBots.invalidate(owner, request.params.id);
+      }
       const capability = integrationCapabilitiesRepository.update(
         request.params.id,
         {
           name: request.body.name,
           enabled: request.body.enabled,
-          knowledgeBaseId:
+          knowledgeBaseId: robot || larkBot || qqBot ? null :
             typeof request.body.knowledgeBaseId === "string"
               ? request.body.knowledgeBaseId
               : request.body.knowledgeBaseId === null
                 ? null
                 : undefined,
-          config: request.body.config,
+          config,
           runtime: request.body.runtime,
           isDefault: request.body.isDefault,
         },
@@ -591,271 +622,7 @@ const integrationsRoute: FastifyPluginAsync = async (app) => {
         );
       }
 
-      return success({ capability });
-    }),
-  );
-
-  app.get<{
-    Querystring: {
-      type?: string;
-    };
-  }>(
-    "/integrations/micro-apps",
-    {
-      schema: {
-        tags: ["Tools"],
-        summary: "List MicroAPPs",
-        security: [{ bearerAuth: [] }],
-        querystring: {
-          type: "object",
-          additionalProperties: false,
-          properties: {
-            type: { type: "string", enum: ["knowledge_query"] },
-          },
-        },
-        response: {
-          200: successEnvelope({
-            type: "object",
-            required: ["microApps"],
-            properties: {
-              microApps: {
-                type: "array",
-                items: microAppSchema,
-              },
-            },
-          }),
-          401: errorEnvelope,
-        },
-      },
-    },
-    routeHandler("Failed to list MicroAPPs", async (request) =>
-      success({
-        microApps: microAppsRepository
-          .list(request.query.type as "knowledge_query" | undefined)
-          .filter((item) =>
-            item.supportedAccessPoints.includes("wecom.smart_robot"),
-          ),
-      }),
-    ),
-  );
-
-  app.patch<{
-    Params: { id: string };
-    Body: {
-      name?: string;
-      description?: string;
-      enabled?: boolean;
-    };
-  }>(
-    "/integrations/micro-apps/:id",
-    {
-      schema: {
-        tags: ["Tools"],
-        summary: "Update MicroAPP",
-        security: [{ bearerAuth: [] }],
-        params: idParamsSchema,
-        body: {
-          type: "object",
-          additionalProperties: false,
-          properties: {
-            name: { type: "string" },
-            description: { type: "string" },
-            enabled: { type: "boolean" },
-          },
-        },
-        response: {
-          200: successEnvelope({
-            type: "object",
-            required: ["microApp"],
-            properties: {
-              microApp: microAppSchema,
-            },
-          }),
-          400: errorEnvelope,
-          401: errorEnvelope,
-          404: errorEnvelope,
-        },
-      },
-    },
-    routeHandler("Failed to update MicroAPP", async (request) => {
-      const microApp = microAppsRepository.update(request.params.id, {
-        name: request.body.name,
-        description: request.body.description,
-        enabled: request.body.enabled,
-      });
-
-      if (!microApp) {
-        throw notFound(`MicroAPP not found: ${request.params.id}`);
-      }
-
-      return success({ microApp });
-    }),
-  );
-
-  app.get<{
-    Params: { id: string };
-  }>(
-    "/integrations/capabilities/:id/micro-app-binding",
-    {
-      schema: {
-        tags: ["Tools"],
-        summary: "Get bound MicroAPP for integration capability",
-        security: [{ bearerAuth: [] }],
-        params: idParamsSchema,
-        response: {
-          200: successEnvelope({
-            type: "object",
-            required: ["binding", "microApp"],
-            properties: {
-              binding: {
-                anyOf: [
-                  { type: "null" },
-                  {
-                    type: "object",
-                    required: [
-                      "id",
-                      "capabilityId",
-                      "microAppDefinitionId",
-                      "enabled",
-                      "config",
-                      "createdAt",
-                      "updatedAt",
-                    ],
-                    properties: {
-                      id: { type: "string" },
-                      capabilityId: { type: "string" },
-                      microAppDefinitionId: { type: "string" },
-                      enabled: { type: "boolean" },
-                      config: { type: "object", additionalProperties: true },
-                      createdAt: { type: "string" },
-                      updatedAt: { type: "string" },
-                    },
-                  },
-                ],
-              },
-              microApp: {
-                anyOf: [{ type: "null" }, microAppSchema],
-              },
-            },
-          }),
-          401: errorEnvelope,
-          404: errorEnvelope,
-        },
-      },
-    },
-    routeHandler("Failed to get MicroAPP binding", async (request) => {
-      const capability = integrationCapabilitiesRepository.getById(request.params.id);
-      if (!capability) {
-        throw notFound(`Integration capability not found: ${request.params.id}`);
-      }
-
-      const resolvedMicroApp = await microAppRuntime.resolveBoundMicroApp(capability.id);
-      const binding =
-        integrationCapabilityMicroAppsRepository.getByCapabilityId(capability.id);
-
-      return success({
-        binding,
-        microApp: resolvedMicroApp?.microApp ?? null,
-      });
-    }),
-  );
-
-  app.put<{
-    Params: { id: string };
-    Body: {
-      microAppId: string | null;
-      enabled?: boolean;
-      config?: Record<string, unknown>;
-    };
-  }>(
-    "/integrations/capabilities/:id/micro-app-binding",
-    {
-      schema: {
-        tags: ["Tools"],
-        summary: "Bind integration capability to MicroAPP",
-        security: [{ bearerAuth: [] }],
-        params: idParamsSchema,
-        body: {
-          type: "object",
-          additionalProperties: false,
-          required: ["microAppId"],
-          properties: {
-            microAppId: { type: ["string", "null"] },
-            enabled: { type: "boolean" },
-            config: { type: "object", additionalProperties: true },
-          },
-        },
-        response: {
-          200: successEnvelope({
-            type: "object",
-            required: ["binding", "microApp"],
-            properties: {
-              binding: {
-                anyOf: [
-                  { type: "null" },
-                  {
-                    type: "object",
-                    required: [
-                      "id",
-                      "capabilityId",
-                      "microAppDefinitionId",
-                      "enabled",
-                      "config",
-                      "createdAt",
-                      "updatedAt",
-                    ],
-                    properties: {
-                      id: { type: "string" },
-                      capabilityId: { type: "string" },
-                      microAppDefinitionId: { type: "string" },
-                      enabled: { type: "boolean" },
-                      config: { type: "object", additionalProperties: true },
-                      createdAt: { type: "string" },
-                      updatedAt: { type: "string" },
-                    },
-                  },
-                ],
-              },
-              microApp: {
-                anyOf: [{ type: "null" }, microAppSchema],
-              },
-            },
-          }),
-          400: errorEnvelope,
-          401: errorEnvelope,
-          404: errorEnvelope,
-        },
-      },
-    },
-    routeHandler("Failed to bind MicroAPP", async (request) => {
-      const capability = integrationCapabilitiesRepository.getById(request.params.id);
-      if (!capability) {
-        throw notFound(`Integration capability not found: ${request.params.id}`);
-      }
-
-      const microAppId = request.body.microAppId?.trim() || null;
-      if (!microAppId) {
-        integrationCapabilityMicroAppsRepository.unbindByCapabilityId(capability.id);
-        return success({ binding: null, microApp: null });
-      }
-
-      const microApp = microAppsRepository.getById(microAppId);
-      if (!microApp) {
-        throw notFound(`MicroAPP not found: ${microAppId}`);
-      }
-
-      if (!supportsMicroAppBinding(capability.type, microApp.type)) {
-        throw badRequest(
-          `MicroAPP "${microApp.type}" does not support capability "${capability.type}"`,
-        );
-      }
-
-      const binding = integrationCapabilityMicroAppsRepository.bind(capability.id, {
-        microAppDefinitionId: microApp.id,
-        enabled: request.body.enabled,
-        config: request.body.config ?? {},
-      });
-      return success({ binding, microApp });
+      return success({ capability: publicCapability(capability) });
     }),
   );
 
@@ -877,6 +644,16 @@ const integrationsRoute: FastifyPluginAsync = async (app) => {
       },
     },
     routeHandler("Failed to delete integration capability", async (request) => {
+      const existingType = integrationCapabilitiesRepository.getById(request.params.id)?.type;
+      if (existingType === "wecom.smart_robot") {
+        await app.wecomRobots.invalidate(robotOwner(request), request.params.id);
+      }
+      if (existingType === "lark.bot") {
+        await app.feishuBots.invalidate(feishuBotOwner(request), request.params.id);
+      }
+      if (existingType === "qq.bot") {
+        await app.qqBots.invalidate(qqBotOwner(request), request.params.id);
+      }
       const deleted = integrationCapabilitiesRepository.delete(request.params.id);
       if (!deleted) {
         throw notFound(
@@ -924,11 +701,12 @@ const integrationsRoute: FastifyPluginAsync = async (app) => {
       },
     },
     routeHandler("Failed to get integration capability status", async (request) => {
-      const status = getSmartRobotStatusByCapability(request.params.id);
-      if (!status) {
-        throw notFound(`Integration capability not found: ${request.params.id}`);
-      }
-
+      const type = integrationCapabilitiesRepository.getById(request.params.id)?.type;
+      const status = type === "lark.bot"
+        ? app.feishuBots.status(feishuBotOwner(request), request.params.id)
+        : type === "qq.bot"
+          ? app.qqBots.status(qqBotOwner(request), request.params.id)
+          : app.wecomRobots.status(robotOwner(request), request.params.id);
       return success(status);
     }),
   );
@@ -970,7 +748,12 @@ const integrationsRoute: FastifyPluginAsync = async (app) => {
       },
     },
     routeHandler("Failed to start integration capability runtime", async (request) => {
-      const status = await startWecomSmartRobotByCapability(request.params.id);
+      const type = integrationCapabilitiesRepository.getById(request.params.id)?.type;
+      const status = type === "lark.bot"
+        ? await app.feishuBots.start(feishuBotOwner(request), request.params.id)
+        : type === "qq.bot"
+          ? await app.qqBots.start(qqBotOwner(request), request.params.id)
+          : await app.wecomRobots.start(robotOwner(request), request.params.id);
       return success(status);
     }),
   );
@@ -1011,7 +794,12 @@ const integrationsRoute: FastifyPluginAsync = async (app) => {
       },
     },
     routeHandler("Failed to stop integration capability runtime", async (request) => {
-      const status = stopWecomSmartRobotByCapability(request.params.id);
+      const type = integrationCapabilitiesRepository.getById(request.params.id)?.type;
+      const status = type === "lark.bot"
+        ? await app.feishuBots.stop(feishuBotOwner(request), request.params.id)
+        : type === "qq.bot"
+          ? await app.qqBots.stop(qqBotOwner(request), request.params.id)
+          : await app.wecomRobots.stop(robotOwner(request), request.params.id);
       return success(status);
     }),
   );

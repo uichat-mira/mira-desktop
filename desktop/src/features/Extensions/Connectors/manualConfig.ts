@@ -1,3 +1,4 @@
+import { isConnectorOAuth, validOAuthHeaders } from "@ui-chat-mira/core";
 import type { ManualMcpServer } from "@/shared/api/tools";
 
 export type CustomMcpMode = "local" | "cloud";
@@ -13,7 +14,11 @@ type CustomMcpParseError =
   | "localEnvInvalid"
   | "cloudUrlRequired"
   | "cloudUrlInvalid"
+  | "cloudKeyRequired"
+  | "cloudPlaceholderRequired"
   | "cloudHeadersInvalid"
+  | "oauthInvalid"
+  | "oauthHeadersInvalid"
   | "unsupportedProperty";
 
 type ParseResult =
@@ -32,12 +37,14 @@ function isStringRecord(value: unknown): value is Record<string, string> {
   return isRecord(value) && Object.values(value).every((item) => typeof item === "string");
 }
 
+const placeholder = /<[A-Z][A-Z0-9_]+>/;
+
 function parseServerConfig(name: string, value: unknown, mode: CustomMcpMode): ServerConfigResult {
   if (!isRecord(value) || !name.trim()) return { ok: false, error: "serverConfigInvalid" };
   const hasCommand = Object.hasOwn(value, "command");
   const hasUrl = Object.hasOwn(value, "url");
   if (hasCommand && hasUrl) return { ok: false, error: "mixedTransport" };
-  const supported = mode === "local" ? ["command", "args", "env"] : ["url", "headers"];
+  const supported = mode === "local" ? ["command", "args", "env"] : ["url", "headers", "auth", "oauth"];
   if (Object.keys(value).some((key) => !supported.includes(key))) {
     return { ok: false, error: hasCommand || hasUrl ? "modeMismatch" : "unsupportedProperty" };
   }
@@ -63,19 +70,33 @@ function parseServerConfig(name: string, value: unknown, mode: CustomMcpMode): S
 
   if (hasCommand) return { ok: false, error: "modeMismatch" };
   if (typeof value.url !== "string" || !value.url.trim()) return { ok: false, error: "cloudUrlRequired" };
+  let url: URL;
   try {
-    const url = new URL(value.url);
+    url = new URL(value.url);
     if (url.protocol !== "http:" && url.protocol !== "https:") return { ok: false, error: "cloudUrlInvalid" };
   } catch {
     return { ok: false, error: "cloudUrlInvalid" };
   }
+  if (placeholder.test(value.url) ||
+      (isStringRecord(value.headers) && Object.values(value.headers).some(header => placeholder.test(header)))) {
+    return { ok: false, error: "cloudPlaceholderRequired" };
+  }
+  if (url.searchParams.getAll("key").some(key => !key.trim())) return { ok: false, error: "cloudKeyRequired" };
+  if ("auth" in value && value.auth !== "oauth") return { ok: false, error: "serverConfigInvalid" };
   if (Object.hasOwn(value, "headers") && !isStringRecord(value.headers)) return { ok: false, error: "cloudHeadersInvalid" };
+  const oauth = value.auth === "oauth" || "oauth" in value;
+  if (value.oauth !== undefined && !isConnectorOAuth(value.oauth)) return { ok: false, error: "oauthInvalid" };
+  if (oauth && isStringRecord(value.headers) && !validOAuthHeaders(value.headers)) {
+    return { ok: false, error: "oauthHeadersInvalid" };
+  }
   return {
     ok: true,
     server: {
       name,
       config: {
         url: value.url,
+        ...(oauth ? { auth: "oauth" as const } : {}),
+        ...(value.oauth !== undefined ? { oauth: value.oauth } : {}),
         ...(Object.hasOwn(value, "headers") ? { headers: value.headers as Record<string, string> } : {}),
       },
     },

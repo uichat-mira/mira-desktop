@@ -348,7 +348,7 @@ export function UChatSidebarView({
                         return (
                           <div
                             key={thread.id}
-                            className={`group relative flex items-center rounded-[8px] px-1 py-0 text-text-secondary transition-all duration-150 hover:bg-[rgb(var(--color-primary)/0.04)] hover:text-text-primary ${
+                            className={`group relative flex items-center rounded-[8px] px-1 py-0 text-text-secondary motion-safe:transition-[background-color] motion-safe:duration-100 hover:bg-[rgb(var(--color-primary)/0.04)] hover:text-text-primary ${
                               isActive
                                 ? "bg-[rgb(var(--color-primary)/0.04)] text-text-primary"
                                 : ""
@@ -430,7 +430,7 @@ export function UChatSidebarView({
               return (
                 <div
                   key={thread.id}
-                  className={`group relative mb-0.5 flex items-center px-0.5 py-0 text-text-secondary transition-all duration-150 hover:bg-[rgb(var(--color-primary)/0.04)] hover:text-text-primary ${
+                  className={`group relative mb-0.5 flex items-center px-0.5 py-0 text-text-secondary motion-safe:transition-[background-color] motion-safe:duration-100 hover:bg-[rgb(var(--color-primary)/0.04)] hover:text-text-primary ${
                     isActive
                       ? "bg-[rgb(var(--color-primary)/0.04)] text-text-primary"
                       : ""

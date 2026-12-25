@@ -33,6 +33,7 @@ declare global {
     desktopShell?: {
       openExternal: (url: string) => Promise<unknown>;
     };
+    desktopUserTerminal?: import("./shared/platform/desktopUserTerminal").DesktopUserTerminal;
     desktopWorkspaceFiles?: import("./shared/platform/desktopWorkspaceFiles").DesktopWorkspaceFilesBridge;
     desktopBrowser?: import("./shared/platform/desktopBrowser").DesktopBrowserBridge;
   }

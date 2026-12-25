@@ -2,31 +2,26 @@ import type { ReactNode } from "react";
 import type { RouteObject } from "react-router-dom";
 import { useMemo } from "react";
 import { useTranslation } from "react-i18next";
-import { Navigate, Outlet } from "react-router-dom";
+import { Navigate } from "react-router-dom";
 import type { LucideIcon } from "lucide-react";
 import {
   Bot,
+  MessagesSquare,
   Globe,
   Bolt,
   AudioLines,
-  PanelsTopLeft,
   Server,
   SlidersHorizontal,
-  ShieldCheck,
   UserRoundPen,
 } from "lucide-react";
 import AgentSettings from "@/features/Settings/pages/Agent";
 import GeneralSettings from "@/features/Settings/pages/General/index";
 import PersonalizationSettings from "@/features/Settings/pages/Personalization/index";
 import ProviderSettings from "@/features/Settings/pages/ProviderSetting";
-import IntegrationsSettings from "@/features/Settings/pages/Integrations/index";
+import ChannelSettings from "@/features/Settings/pages/Integrations/Channels";
 import BrowserSettings from "@/features/Settings/pages/Browser";
 import RoleSettings from "@/features/Settings/pages/Personas/index";
-import MicroAppsSettings from "@/features/Settings/pages/MicroApps/index";
-import MicroAppDetailPage from "@/features/Settings/pages/MicroApps/Detail";
 import SpeechSettingsPage from "@/features/Settings/pages/Speech";
-import NotionMicroAppPage from "@/features/Settings/pages/MicroApps/Notion";
-import GitHubMicroAppPage from "@/features/Settings/pages/MicroApps/GitHub";
 
 export type SettingsNavGroup =
   | "basic"
@@ -104,47 +99,13 @@ const settingsRouteTree: SettingsRouteConfig[] = [
     element: <Navigate to="/extensions/skills" replace />,
   },
   {
-    path: "micro-apps",
-    element: <Outlet />,
-    nav: {
-      labelKey: "settings.navigation.microApps",
-      icon: PanelsTopLeft,
-      group: "app",
-      order: 15,
-      match: "prefix",
-    },
-    children: [
-      {
-        path: "",
-        element: <MicroAppsSettings />,
-      },
-      {
-        path: "notion",
-        element: <NotionMicroAppPage />,
-      },
-      {
-        path: "github",
-        element: <GitHubMicroAppPage />,
-      },
-      {
-        path: ":appId",
-        element: <MicroAppDetailPage />,
-      },
-    ],
-  },
-  {
     path: "mcp",
     element: <Navigate to="/extensions/connectors" replace />,
   },
   {
-    path: "integrations",
-    element: <IntegrationsSettings />,
-    nav: {
-      labelKey: "settings.navigation.enterpriseIntegrations",
-      icon: ShieldCheck,
-      group: "integration",
-      order: 20,
-    },
+    path: "channels",
+    element: <ChannelSettings />,
+    nav: { labelKey: "settings.navigation.channels", icon: MessagesSquare, group: "integration", order: 15 },
   },
   {
     path: "tools",

@@ -1,10 +1,12 @@
 # Chat / Agent 统一记忆系统 V1
 
-Status: Implemented on feature branch
+Status: Historical V1 design
 Owner: chat / agent / memory
 Last verified: 2026-08-01
 Layer: architecture
-Doc Type: canonical
+Doc Type: historical
+
+> 纯 Chat 已退役。本文保留 V1 设计记录。当前 Durable 可读取账号长期记忆，尚未接入自动提炼。运行现状见 [对话合同](../CHAT_CURRENT_TRUTH.md)。
 
 ## 1. 目标
 
@@ -17,7 +19,7 @@ Chat 与 Agent 必须共享：
 - 同一个 request-only 注入入口；
 - 同一个对话轮次提交策略。
 
-Memory 不属于 Role、RAG、Skill 或微应用。Role 只作为领域模块组织方式的参考；RAG、角色专属记忆和知识库暂不进入 V1。
+Memory 不属于 Role、RAG或 Skill。Role 只作为领域模块组织方式的参考；RAG、角色专属记忆和知识库暂不进入 V1。
 
 V1 中 RAG 明确不读、不写这套用户长期记忆。知识库线程开启 Agent 时仍按 Agent 路径处理；普通 RAG 路径保持原样。
 

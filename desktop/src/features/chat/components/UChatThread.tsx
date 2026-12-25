@@ -103,13 +103,11 @@ export default function UChatThread() {
     useRoleModelConfigs();
   const {
     draftRoleId,
-    draftAgentEnabled,
     draftAgentExecutionStrength,
     draftToolApprovalThreshold,
     setDraftToolApprovalThreshold,
     setDraftAgentExecutionStrength,
     setDraftRoleId,
-    setDraftAgentEnabled,
     setDraftWorkspaceId,
     draftImageEnabled,
     setDraftImageEnabled,
@@ -127,11 +125,6 @@ export default function UChatThread() {
 
   const activeThreadWorkspaceId =
     activeThread?.workspaceId ?? null;
-  const isThreadAgentEnabled =
-    typeof activeThread?.metadata?.agentEnabled === "boolean"
-      ? activeThread.metadata.agentEnabled
-      : false;
-  const isAgentEnabled = activeThreadId ? isThreadAgentEnabled : draftAgentEnabled;
   const persistedStrength = activeThread?.metadata?.agentExecutionStrength;
   const strength = activeThreadId ? (isAgentExecutionStrength(persistedStrength) ? persistedStrength : null) : draftAgentExecutionStrength ?? null;
   const persistedApproval = activeThread?.metadata?.toolApprovalThreshold;
@@ -181,7 +174,6 @@ export default function UChatThread() {
       setModelSaving(false);
     }
   };
-  const canRunAgent = isAgentEnabled && !strengthSaving;
   const isAgentRunning =
     isRunning &&
     Boolean(
@@ -189,7 +181,7 @@ export default function UChatThread() {
         ? latestAssistantAgentMetadata.status !== "waiting_approval" &&
           latestAssistantAgentMetadata.status !== "blocked" &&
           latestAssistantAgentMetadata.status !== "failed"
-        : isThreadAgentEnabled,
+        : true,
     );
   const historicalKnowledgeThread = Boolean(activeThread?.metadata?.knowledgeBaseId);
   const persistedRoleId =
@@ -425,42 +417,12 @@ export default function UChatThread() {
 
   const handleAgentSend = async () => {
     if (savingStrength.current.has(activeThreadId)) return;
-    if (!isAgentEnabled) {
-      message.error(t("chat.thread.agent.enableFirst"));
-      return;
-    }
-
     const requestedToolGroupIds = getExplicitToolkitIds(composer.text);
     const submissionText = resolveExplicitSkillsForSubmission(composer.text);
     if (submissionText !== composer.text) {
       runtime.setComposerText(submissionText);
     }
-    await runtime.send({
-      agentEnabled: true,
-      ...(requestedToolGroupIds.length > 0 ? { requestedToolGroupIds } : {}),
-    });
-  };
-
-  const handleToggleAgentEnabled = async () => {
-    const nextEnabled = !isAgentEnabled;
-    if (!nextEnabled) {
-      const plainText = resolveExplicitSkillsForSubmission(composer.text);
-      if (plainText !== composer.text) {
-        runtime.setComposerText(plainText);
-      }
-    }
-    if (activeThreadId && activeThread) {
-      await runtime.updateThread(activeThreadId, {
-        metadata: {
-
-          agentEnabled: nextEnabled,
-        },
-      });
-      await runtime.refreshThread(activeThreadId);
-      return;
-    }
-
-    setDraftAgentEnabled(nextEnabled);
+    await runtime.send(requestedToolGroupIds.length ? { requestedToolGroupIds } : undefined);
   };
 
   const handleApproveAgentRun = async (runId: string, approvalId?: string) => {
@@ -524,11 +486,12 @@ export default function UChatThread() {
   return (
     <>
       <AgentExecutionComposerContext.Provider value={{
+        supportsImageInput: !!currentVision,
         image: activeRoleId ? undefined : { enabled: imageEnabled, toggle: () => void toggleImage() },
-        enabled:isAgentEnabled && !historicalKnowledgeThread, disabled:isRunning || strengthSaving, value:strength, approvalValue:approval, onApprovalSelect:value=>void handleApproval(value), modelPicker: historicalKnowledgeThread ? undefined : {
+        enabled:!historicalKnowledgeThread, disabled:isRunning || strengthSaving, value:strength, approvalValue:approval, onApprovalSelect:value=>void handleApproval(value), modelPicker: historicalKnowledgeThread ? undefined : {
         ariaLabel: t("settings.agentModels.defaultMain"),
         value: mainModel ? JSON.stringify([mainModel.binding.providerId, mainModel.binding.modelId]) : "",
-        selectedLabel: mainModel ? mainModel.name + (currentVision ? " · "+t("settings.providers.vision") : "") : t("settings.agentModels.chooseMain"),
+        selectedLabel: mainModel ? mainModel.name : t("settings.agentModels.chooseMain"),
         groups: modelGroups, searchPlaceholder: t("settings.agentModels.search"),
         emptyText: modelError || t(modelGroups.some(group => group.options.length) ? "settings.agentModels.noMatches" : "settings.agentModels.emptyCatalog"),
         disabled: isRunning || modelSaving || modelsLoading, onChange: value => void changeMainModel(value),
@@ -564,20 +527,7 @@ export default function UChatThread() {
           onComposerAttachmentRemove={(attachmentId) =>
             runtime.removeComposerAttachment(attachmentId)
           }
-          onSend={() => {
-            if (savingStrength.current.has(activeThreadId)) return;
-            if (isAgentEnabled) {
-              return handleAgentSend();
-            }
-            const requestedToolGroupIds = getExplicitToolkitIds(composer.text);
-            const submissionText = resolveExplicitSkillsForSubmission(composer.text);
-            if (submissionText !== composer.text) {
-              runtime.setComposerText(submissionText);
-            }
-            return requestedToolGroupIds.length > 0
-              ? runtime.send({ requestedToolGroupIds })
-              : runtime.send();
-          }}
+          onSend={handleAgentSend}
           onCancelSend={() => runtime.cancelSend(activeThreadId)}
           onRegenerate={historicalKnowledgeThread || strengthSaving || isRunning ? undefined : regenerateMessage}
           onEditUserMessage={historicalKnowledgeThread || strengthSaving || isRunning ? undefined : editMessage}
@@ -589,54 +539,36 @@ export default function UChatThread() {
           assistantDisplayName={activeRole?.name}
           assistantTypingLabel={assistantTypingLabel}
           agent={{
-            enabled: isAgentEnabled,
             running: isAgentRunning,
-            toggleAvailability: {
-              enabled: true,
-            },
-            submissionAvailability: {
-              enabled: canRunAgent && !historicalKnowledgeThread,
-              disabledReason: !isAgentEnabled
-                ? t("chat.thread.agent.enableFirst")
-                : undefined,
-            },
-            onToggle: handleToggleAgentEnabled,
-            onSubmit: handleAgentSend,
             onApprove: handleApproveAgentRun,
             onReject: handleRejectAgentRun,
           }}
-          renderComposerEditor={
-            isAgentEnabled
-              ? (props) => (
-                  <AgentSkillComposerEditor
-                    inputRef={props.inputRef}
-                    text={props.value}
-                    placeholder={props.placeholder}
-                    disabled={props.disabled}
-                    onChange={props.onChange}
-                    onSubmit={props.onSubmit}
-                    onPasteFiles={props.onPasteFiles}
-                  />
-                )
-              : undefined
-          }
+          renderComposerEditor={(props) => (
+            <AgentSkillComposerEditor
+              inputRef={props.inputRef}
+              text={props.value}
+              placeholder={props.placeholder}
+              disabled={props.disabled}
+              onChange={props.onChange}
+              onSubmit={props.onSubmit}
+              onPasteFiles={props.onPasteFiles}
+            />
+          )}
           composerSuggestion={
-            isAgentEnabled ? (
-              <div className="space-y-1">
-                <AgentSkillComposerSuggestion
-                  text={composer.text}
-                  onSelect={(skillId) =>
-                    runtime.setComposerText(insertExplicitSkill(composer.text, skillId))
-                  }
-                />
-                <AgentToolkitComposerSuggestion
-                  text={composer.text}
-                  onSelect={(groupId) =>
-                    runtime.setComposerText(insertExplicitToolkit(composer.text, groupId))
-                  }
-                />
-              </div>
-            ) : undefined
+            <div className="space-y-1">
+              <AgentSkillComposerSuggestion
+                text={composer.text}
+                onSelect={(skillId) =>
+                  runtime.setComposerText(insertExplicitSkill(composer.text, skillId))
+                }
+              />
+              <AgentToolkitComposerSuggestion
+                text={composer.text}
+                onSelect={(groupId) =>
+                  runtime.setComposerText(insertExplicitToolkit(composer.text, groupId))
+                }
+              />
+            </div>
           }
           slots={desktopChatThreadSlots}
         />

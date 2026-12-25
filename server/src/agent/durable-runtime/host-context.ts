@@ -1,9 +1,10 @@
-import type { AgentGoal, AgentToolExposureState } from "../types";
+import type { AgentGoal, AgentRunRuntimeInput, AgentToolExposureState } from "../types";
 import type { ConfiguredContextInput } from "../configured-context-window";
 
 /** Host request facts, not an execution state machine. Native Tasks and Entries
  * own the evolving run, including approval and tool results. */
 export interface DurableHostRequest extends ConfiguredContextInput {
+  channelAccess?: AgentRunRuntimeInput["channelAccess"];
   runId: string;
   runControlLeaseId?: string;
   threadId: string;
@@ -21,6 +22,7 @@ export interface DurableHostContext extends DurableHostRequest {
 
 export function createDurableHostContext(input: DurableHostRequest): DurableHostContext {
   return {
+    channelAccess:input.channelAccess,
     runId:input.runId, runControlLeaseId:input.runControlLeaseId,
     threadId:input.threadId, userId:input.userId, goal:input.goal,
     messages:input.messages, requestContextMessages:input.requestContextMessages,

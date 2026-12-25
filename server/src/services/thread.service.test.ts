@@ -48,6 +48,11 @@ afterAll(() => {
   }
 });
 
+test("new thread tables have no execution mode switch", () => {
+  const column = getSqlite().prepare("SELECT name FROM pragma_table_info('threads') WHERE name = ?").get("agent_enabled");
+  assert.equal(column, undefined);
+});
+
 test("createThread rejects retired knowledge bindings", () => {
   const user = userRepository.create({
     username: `user-${crypto.randomUUID()}`,
@@ -596,7 +601,6 @@ test("deleteChatWorkspace removes threads bound to that workspace", () => {
   const boundThread = threadService.createThread({
     userId: user.id,
     workspaceId: workspace.id,
-    agentEnabled: true,
     title: "Bound Thread",
   });
   const unboundThread = threadService.createThread({
@@ -653,12 +657,10 @@ test("unbound Agent threads resolve stable isolated private workspaces", () => {
   const first = threadService.createThread({
     userId: user.id,
     title: "Private Agent A",
-    agentEnabled: true,
   });
   const second = threadService.createThread({
     userId: user.id,
     title: "Private Agent B",
-    agentEnabled: true,
   });
 
   assert.equal(first.workspaceId, null);
@@ -683,21 +685,7 @@ test("unbound Agent threads resolve stable isolated private workspaces", () => {
   assert.equal(relative.startsWith(".."), false);
   assert.equal(path.isAbsolute(relative), false);
 
-  const plain = threadService.createThread({
-    userId: user.id,
-    title: "Plain then Agent",
-  });
-  assert.equal(privateAgentWorkspaceService.get(plain.id, user.id), null);
-  assert.equal(
-    threadService.getEffectiveAgentWorkspaceRoot(plain.id, user.id),
-    null,
-  );
-  assert.equal(privateAgentWorkspaceService.get(plain.id, user.id), null);
-  const activated = threadService.updateThread(plain.id, user.id, {
-    agentEnabled: true,
-  });
-  assert.equal(activated?.workspaceId, null);
-  assert.ok(privateAgentWorkspaceService.get(plain.id, user.id));
+  assert.equal("agentEnabled" in first, false);
 });
 
 test("createMessage uses lineage.parentId for branch pruning", () => {

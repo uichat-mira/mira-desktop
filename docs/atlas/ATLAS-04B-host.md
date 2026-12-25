@@ -1,4 +1,20 @@
+---
+status: historical
+owner: Atlas
+last_verified: 2026-12-17
+layer: raw-source
+module: Atlas
+feature: AtlasHost
+doc_type: implementation-report
+canonical: false
+related:
+  - ../ATLAS_CURRENT_TRUTH.md
+  - README.md
+---
+
 # ATLAS-04B.1-A — Backend host
+
+> 历史实现与验证记录（交付时状态）；文中“当前/现有”均指该交付基线。当前产品事实见 [[ATLAS_CURRENT_TRUTH]]。
 
 Owning work item: #598; design: [knowledge workbench](design/README.md).
 

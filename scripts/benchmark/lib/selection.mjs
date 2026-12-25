@@ -92,7 +92,7 @@ export const resolveSelection = (selection, overrides, context = {}) => {
         `case "${entry.id}" must declare an explicit provider; the runner never falls back to "default"`,
       );
     }
-    if (!/^[A-Za-z0-9._-]+$/.test(entry.provider)) {
+    if (entry.provider !== "default") {
       throw new SelectionError(
         `case "${entry.id}" has an invalid provider "${entry.provider}"`,
       );

@@ -163,7 +163,6 @@ delete
 web_search
 terminal
 browser_observe
-github_repository
 ```
 
 当前 Universal Read 的公开 known-target reader 是 `read`。

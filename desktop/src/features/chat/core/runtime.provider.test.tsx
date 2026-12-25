@@ -54,11 +54,9 @@ function StateProbe({ label }: { label: string }) {
   );
   const {
     draftRoleId,
-    draftAgentEnabled,
     draftAgentExecutionStrength,
     setDraftAgentExecutionStrength,
     setDraftRoleId,
-    setDraftAgentEnabled,
     resetDraft,
   } = useChatThreadDraftState();
 
@@ -68,7 +66,6 @@ function StateProbe({ label }: { label: string }) {
       <div data-testid="composer-text">{composerText}</div>
       <div data-testid="attachment-count">{attachmentCount}</div>
       <div data-testid="draft-role">{draftRoleId ?? ""}</div>
-      <div data-testid="draft-agent-enabled">{String(draftAgentEnabled)}</div>
       <div data-testid="draft-strength">{draftAgentExecutionStrength??"inherit"}</div>
       <button type="button" onClick={()=>setDraftAgentExecutionStrength("high")}>high-strength</button>
       <div data-testid="run-status">{runStatus}</div>
@@ -78,9 +75,6 @@ function StateProbe({ label }: { label: string }) {
       </button>
       <button type="button" onClick={() => setDraftRoleId("role-1")}>
         set-role
-      </button>
-      <button type="button" onClick={() => setDraftAgentEnabled(false)}>
-        disable-agent-draft
       </button>
       <button type="button" onClick={() => resetDraft()}>
         reset-draft
@@ -105,45 +99,6 @@ beforeEach(() => {
   runtimeAdapterMocks.getThread.mockClear();
   runtimeAdapterMocks.getCreateThreadInput = undefined;
   globalThis.localStorage.clear();
-});
-
-test("new conversation draft defaults to Agent Runtime", async () => {
-  render(
-    <AppChatRuntimeProvider sessionKey="user-1">
-      <StateProbe label="chat" />
-    </AppChatRuntimeProvider>,
-  );
-
-  await waitFor(() => expect(runtimeAdapterMocks.listThreads).toHaveBeenCalledTimes(1));
-  expect(screen.getByTestId("draft-agent-enabled")).toHaveTextContent("true");
-});
-
-test("new conversation thread creation input selects Agent Runtime", async () => {
-  render(
-    <AppChatRuntimeProvider sessionKey="user-1">
-      <StateProbe label="chat" />
-    </AppChatRuntimeProvider>,
-  );
-
-  await waitFor(() => expect(runtimeAdapterMocks.listThreads).toHaveBeenCalledTimes(1));
-  expect(runtimeAdapterMocks.getCreateThreadInput?.()).toEqual(
-    expect.objectContaining({ agentEnabled: true }),
-  );
-});
-
-test("resetting to a new conversation restores the Agent Runtime default", async () => {
-  render(
-    <AppChatRuntimeProvider sessionKey="user-1">
-      <StateProbe label="chat" />
-    </AppChatRuntimeProvider>,
-  );
-
-  await waitFor(() => expect(runtimeAdapterMocks.listThreads).toHaveBeenCalledTimes(1));
-  fireEvent.click(screen.getByRole("button", { name: "disable-agent-draft" }));
-  expect(screen.getByTestId("draft-agent-enabled")).toHaveTextContent("false");
-
-  fireEvent.click(screen.getByRole("button", { name: "reset-draft" }));
-  expect(screen.getByTestId("draft-agent-enabled")).toHaveTextContent("true");
 });
 
 test("AgentRun running updates preserve the owning thread for the running UI", async () => {

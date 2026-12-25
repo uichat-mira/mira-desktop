@@ -1,22 +1,22 @@
 ---
-status: current
+status: superseded
 owner: model-settings
 last_verified: 2026-07-06
 layer: architecture
 module: ModelSettings
 feature: ModelRoleAndProviderRoadmap
-doc_type: roadmap
-canonical: true
+doc_type: historical
+canonical: false
+superseded_by: ../LANGUAGE_MODELS_CURRENT_TRUTH.md
 related:
-  - docs/architecture/model-config-api.md
-  - docs/project-control/model-settings-workboard.md
-  - docs/project-control/tasks/modelset_T001-role-expansion.md
-  - docs/project-control/tasks/modelset_T002-image-provider-adapters.md
-  - docs/project-control/tasks/modelset_T003-google-and-custom-openai-providers.md
-  - docs/project-control/tasks/modelset_T004-model-settings-ui-refinement.md
+  - ../LANGUAGE_MODELS_CURRENT_TRUTH.md
+  - model-config-api.md
+  - ../archive/provider/README.md
 ---
 
 # Model Settings Roadmap
+
+> **历史路线图（2026-12-21）**：本文记录 2026-07 的旧模型角色/Provider 演进路线；其中 `llm / task / agentTask / evaluation / embedding / rerank` 角色、六类模型卡与旧 Provider 流程已被当前独立 `language-models` 域取代。当前事实见 [[LANGUAGE_MODELS_CURRENT_TRUTH]]。
 
 本页定义模型配置系统的四阶段路线图。
 

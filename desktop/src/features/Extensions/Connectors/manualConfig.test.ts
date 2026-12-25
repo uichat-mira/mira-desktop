@@ -22,6 +22,43 @@ describe("custom MCP config parsing", () => {
     });
   });
 
+  it("round-trips a Pi OAuth client with application headers, marking the import for explicit sign-in", () => {
+    const config = {
+      url: "https://example.test/mcp",
+      oauth: { clientId: "desktop", callbackUrl: "http://127.0.0.1:8123/callback", scope: "read" },
+      headers: { "X-MCP-Toolsets": "issues" },
+    };
+    const result = formatCustomMcpConfig(JSON.stringify({ mcpServers: { demo: config } }), "cloud");
+    expect(result.ok && parseCustomMcpConfig(result.value, "cloud")).toEqual({
+      ok: true, servers: [{ name: "demo", config: { ...config, auth: "oauth" } }],
+    });
+  });
+
+  it.each(["Authorization", "aUThoRIZation", "Mcp-Protocol-Version", "MCP-Param-Id", "Cookie", "Host", "Content-Type", "X-Api-Key"])("blocks %s on OAuth imports", name => {
+    const demo = { url: "https://example.test", auth: "oauth", headers: { [name]: "x" } };
+    expect(parseCustomMcpConfig(JSON.stringify({ mcpServers: { demo } }), "cloud")).toEqual({ ok: false, error: "oauthHeadersInvalid" });
+  });
+
+  it("refuses to import URL or header placeholders before the user replaces them", () => {
+    const sentry = { url: "https://mcp.sentry.dev/mcp/<ORG_SLUG>/<PROJECT_SLUG>", auth: "oauth" };
+    expect(parseCustomMcpConfig(JSON.stringify({ mcpServers: { sentry } }), "cloud"))
+      .toEqual({ ok: false, error: "cloudPlaceholderRequired" });
+    const apifox = {
+      url: "https://api.apifox.com/mcp",
+      headers: { Authorization: "Bearer <APIFOX_ACCESS_TOKEN>", "X-Apifox-Api-Version": "2025-09-01" },
+    };
+    expect(parseCustomMcpConfig(JSON.stringify({ mcpServers: { apifox } }), "cloud"))
+      .toEqual({ ok: false, error: "cloudPlaceholderRequired" });
+    const filled = {
+      url: "https://mcp.sentry.dev/mcp/acme/backend",
+      auth: "oauth",
+    };
+    expect(parseCustomMcpConfig(JSON.stringify({ mcpServers: { sentry: filled } }), "cloud")).toEqual({
+      ok: true,
+      servers: [{ name: "sentry", config: filled }],
+    });
+  });
+
   it.each([
     ["invalid json", "{", "local", "invalidJson"],
     ["missing root", "{}", "local", "serversRequired"],

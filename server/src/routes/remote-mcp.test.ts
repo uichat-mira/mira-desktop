@@ -43,8 +43,8 @@ import {
 import { initializeHarnessRuntime, resetHarnessRuntime } from "@/harness/runtime.js";
 import { resolveCoreCapabilityToolIds } from "@/harness/core-capability-scope.js";
 import { createComputerUseBrowserTools } from "@/tools/native/browser-tools.tool.js";
-import { BrowserService } from "@/microapps/computer-use/browser/service.js";
-import { BrowserSessionManager } from "@/microapps/computer-use/session/manager.js";
+import { BrowserService } from "@/services/managed-browser/browser/service.js";
+import { BrowserSessionManager } from "@/services/managed-browser/session/manager.js";
 import { clearHarnessInvocations } from "@/harness/invocations.js";
 import { describeRemoteToolAdmission } from "@/services/remote-tool-gateway.service.js";
 import remoteMcpRoute, { MCP_PROTOCOL_VERSION } from "./remote-mcp.js";
@@ -100,14 +100,14 @@ const applyPatchDefinition: ToolDefinition = {
 };
 
 const nonCoreDefinition: ToolDefinition = {
-  id: "github_repository",
-  title: "GitHub Repository",
+  id: "calendar_list",
+  title: "Calendar List",
   description: "Registered but not part of the curated core scope",
-  domain: "github",
+  domain: "calendar",
   source: "internal",
   mode: "sync",
   inputSchema: { type: "object" },
-  tags: ["github"],
+  tags: ["calendar"],
   capabilities: { sideEffect: "network", requiresApproval: true },
 };
 
@@ -359,7 +359,7 @@ describe("remote MCP outlet", () => {
     // A newly registered core tool without reviewed behavior must stay unknown,
     // never become low-risk by inference from sideEffect.
     expect(tools.find((tool) => tool.name === "apply_patch")).not.toHaveProperty("annotations");
-    expect(tools.some((tool) => tool.name === "github_repository")).toBe(false);
+    expect(tools.some((tool) => tool.name === "calendar_list")).toBe(false);
     expect(tools.some((tool) => tool.name === "unavailable_tool")).toBe(false);
     expect(tools.some((tool) => tool.name === "terminal")).toBe(false);
     expect(tools.some((tool) => String(tool.name).startsWith("mcp"))).toBe(false);
@@ -404,6 +404,11 @@ describe("remote MCP outlet", () => {
           const tools = body.result.tools as Array<{ name: string; annotations?: unknown }>;
           expect(tools.map((tool) => tool.name).sort()).toEqual([...expected.keys()].sort());
           for (const tool of tools) expect(tool.annotations, tool.name).toEqual(expected.get(tool.name));
+          for (const name of ["github_repository", "github_issue", "github_pull_request", "github_actions"]) {
+            expect(getToolImplementation(name)).toBeUndefined();
+            const denied = await rpc(app, "tools/call", { name, arguments: {} });
+            expect(denied.body.error, name).toMatchObject({ code: -32602 });
+          }
         } finally {
           await app.close();
         }
@@ -435,7 +440,7 @@ describe("remote MCP outlet", () => {
       },
     ]);
     expect(admission.nonCoreRegisteredToolIds).toEqual(
-      expect.arrayContaining(["github_repository", "unavailable_tool"]),
+      expect.arrayContaining(["calendar_list", "unavailable_tool"]),
     );
     await app.close();
   });
@@ -655,7 +660,7 @@ describe("remote MCP outlet", () => {
     const app = await createApp();
 
     const { body } = await rpc(app, "tools/call", {
-      name: "github_repository",
+      name: "calendar_list",
       arguments: {},
     });
 

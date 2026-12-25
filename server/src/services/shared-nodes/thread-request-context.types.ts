@@ -5,7 +5,6 @@ export type RequestContextThread = {
   contextSummaryUpdatedAt: string | null;
   memoryContext?: string | null;
   memoryContextUpdatedAt?: string | null;
-  agentEnabled?: boolean | null;
   executionEnvironment?: {
     platform: NodeJS.Platform;
     shellFamily: "powershell" | "cmd" | "posix";

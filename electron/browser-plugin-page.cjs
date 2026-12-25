@@ -61,6 +61,10 @@ function panel({ op, site, id, selector, title, lines, position }) {
     input.placeholder = "筛选";
     input.maxLength = 128;
     input.autocomplete = "off";
+    // Outside the closed shadow root, shortcut handlers see a div rather than an editor.
+    for (const type of ["keydown", "keypress", "keyup"]) {
+      input.addEventListener(type, event => event.stopPropagation());
+    }
     input.style.cssText = "width:100%;box-sizing:border-box;margin:8px 0";
     const output = document.createElement("div");
     output.style.cssText = "max-height:38vh;overflow:auto;overflow-wrap:anywhere;white-space:pre-line";

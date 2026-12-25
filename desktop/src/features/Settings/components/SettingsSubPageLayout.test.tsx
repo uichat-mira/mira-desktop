@@ -7,8 +7,8 @@ describe("SettingsSubPageLayout", () => {
   it("renders the same header and body shell as the main settings layout", () => {
     const { container } = render(
       <SettingsSubPageLayout
-        miniTitle="Micro Apps"
-        title="News Hub"
+        miniTitle="Settings"
+        title="Notifications"
         description="Second-level workspace"
         slot={<button type="button">Action</button>}
       >
@@ -17,8 +17,8 @@ describe("SettingsSubPageLayout", () => {
     );
 
     expect(container.querySelector(".mira-window-chrome-region")).toBeInTheDocument();
-    expect(screen.getByText("Micro Apps")).toBeInTheDocument();
-    expect(screen.getByText("News Hub")).toBeInTheDocument();
+    expect(screen.getByText("Settings")).toBeInTheDocument();
+    expect(screen.getByText("Notifications")).toBeInTheDocument();
     expect(screen.getByText("Second-level workspace")).toBeInTheDocument();
     expect(screen.getByRole("button", { name: "Action" })).toBeInTheDocument();
     expect(screen.getByText("Body content")).toBeInTheDocument();

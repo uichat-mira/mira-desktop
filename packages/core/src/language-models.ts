@@ -42,6 +42,19 @@ export type AgentLanguageModelBindings = Record<AgentLanguageModelRole, AgentLan
 // A settings preset, not a fourth wire protocol. Existing canonical URLs work as-is.
 const workersAiRoot = "https://api.cloudflare.com/client/v4/accounts/";
 export const workersAiEndpoint = (accountId: string) => workersAiRoot + accountId + "/ai/v1";
+type ProviderAddress = Pick<LanguageModelProviderInput, "protocol" | "endpoint">;
+export const openAiBaseUrl = "https://api.openai.com/v1";
+
+export function isOpenAiRequestUrl({ protocol, endpoint }: ProviderAddress): boolean {
+  return (protocol === "openai-responses" || protocol === "openai-completions") &&
+    /^https:\/\/api\.openai\.com\/v1\/(responses|chat\/completions)\/?$/.test(endpoint);
+}
+
+export function isOpenAiBaseCorrection(previous: ProviderAddress, next: ProviderAddress): boolean {
+  return previous.protocol === next.protocol && isOpenAiRequestUrl(previous) &&
+    (next.endpoint === openAiBaseUrl || next.endpoint === openAiBaseUrl + "/");
+}
+
 export function workersAiAccount({ protocol, endpoint }: Pick<LanguageModelProviderInput, "protocol" | "endpoint">): string | null {
   if (protocol !== "openai-completions" || !endpoint.startsWith(workersAiRoot)) return null;
   const id = endpoint.slice(workersAiRoot.length, workersAiRoot.length + 32);

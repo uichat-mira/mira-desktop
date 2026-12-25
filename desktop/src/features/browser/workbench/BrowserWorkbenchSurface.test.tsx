@@ -56,7 +56,7 @@ afterEach(async () => {
 
 describe("Browser Workbench product integration", () => {
   it("exposes plugins on the toolbar and settings in the overflow menu", async () => {
-    createNative();
+    const { bridge, states } = createNative();
     let runtime!: WorkbenchRuntime;
     function Probe() {
       runtime = useWorkbenchRuntime();
@@ -69,7 +69,18 @@ describe("Browser Workbench product integration", () => {
     act(() => runtime.openSurface("browser", { instanceId: "browser:overflow" }));
     await screen.findByRole("textbox", { name: "网址" });
     expect(screen.queryByRole("link", { name: "触界" })).not.toBeInTheDocument();
-    expect(screen.getByRole("button", { name: "触界插件" })).toBeDisabled();
+    const openPlugins = () => userEvent.click(screen.getByRole("button", { name: "触界插件" }));
+    await openPlugins();
+    expect(screen.getByRole("dialog")).toHaveTextContent("输入网址");
+    await userEvent.keyboard("{Escape}");
+    const page = { ...blank, url: "https://example.org/" };
+    act(() => states.get("lease:1")?.({ ...page, loading: true }));
+    await openPlugins();
+    expect(screen.getByRole("dialog")).toHaveTextContent("页面加载中");
+    expect(bridge.plugins).not.toHaveBeenCalled();
+    act(() => states.get("lease:1")?.({ ...page, url: "https://example.org/redirected" }));
+    await screen.findByText(/页面目录/);
+    await userEvent.keyboard("{Escape}");
     expect(screen.queryByRole("menuitem", { name: "浏览器设置" })).not.toBeInTheDocument();
     await userEvent.click(screen.getByRole("button", { name: "更多浏览器操作" }));
     const settings = await screen.findByRole("menuitem", { name: "浏览器设置" });
@@ -254,16 +265,18 @@ describe("Browser Workbench product integration", () => {
   });
 
 
-  it("recovers the selected record without acquiring until explicit restore", async () => {
+  it("resumes only the visible saved page once and keeps other pages dormant", async () => {
     const { bridge } = createNative();
     const recovery = createLocalWorkbenchRecovery(localStorage, "test", (id) => id.startsWith("chat:thread:"));
     const sessionId = "chat:thread:recovery";
     const seed = new WorkbenchRuntime(recovery);
     registerBrowserWorkbench(seed, true);
     seed.activateSession(sessionId);
+    seed.openSurface("browser", { instanceId: "other", resourceAddress: "https://example.org/other" });
     seed.openSurface("browser", { instanceId: "saved", title: "Saved page", resourceAddress: "https://example.org/recovered" });
     seed.openSurface("browser", { instanceId: "closed", title: "Closed page" });
     seed.closeSurface("closed");
+    seed.setAuxiliaryVisible(false);
     seed.dispose();
     let runtime!: WorkbenchRuntime;
     function Probe() {
@@ -274,12 +287,18 @@ describe("Browser Workbench product integration", () => {
     const view = render(<WorkbenchApplicationStateProvider sessionKey={1} recovery={recovery}>
       <BrowserWorkbenchNativeProvider><BrowserWorkbenchRegistration /><Probe /></BrowserWorkbenchNativeProvider>
     </WorkbenchApplicationStateProvider>);
-    await screen.findByRole("button", { name: "恢复页面" });
+    await waitFor(() => expect(runtime.active()?.id).toBe("saved"));
     expect(runtime.tabs().some((tab) => tab.title === "Closed page")).toBe(false);
     expect(bridge.acquire).not.toHaveBeenCalled();
-    await userEvent.click(screen.getByRole("button", { name: "恢复页面" }));
+    act(() => runtime.setAuxiliaryVisible(true));
     await waitFor(() => expect(bridge.navigate).toHaveBeenCalledWith("lease:1", "https://example.org/recovered"));
+    act(() => runtime.setAuxiliaryVisible(false));
+    act(() => runtime.setAuxiliaryVisible(true));
     expect(bridge.acquire).toHaveBeenCalledTimes(1);
+    expect(bridge.navigate).toHaveBeenCalledTimes(1);
+    expect(runtime.store.getState().instances.other.dormant).toBe(true);
+    act(() => runtime.focusSurface("other"));
+    await waitFor(() => expect(bridge.navigate).toHaveBeenCalledWith("lease:2", "https://example.org/other"));
     view.unmount();
     await waitFor(() => expect(bridge.release).toHaveBeenCalledWith("lease:1"));
     expect(recovery.read(sessionId)?.tabs.some((tab) => tab.id === "saved")).toBe(true);

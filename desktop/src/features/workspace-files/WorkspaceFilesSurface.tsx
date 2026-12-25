@@ -4,7 +4,7 @@ import { ChevronDown, ChevronRight, File, FileCode, FileImage, FileText, Folder,
 import { useTranslation } from "react-i18next";
 import i18n from "@/shared/i18n";
 import { Button } from "@/shared/ui/Button";
-import { useWorkbenchRuntime, useWorkbenchSelector } from "@/app/workbench/react";
+import { ResumeOnVisible, useWorkbenchRuntime, useWorkbenchSelector } from "@/app/workbench/react";
 import type { WorkbenchRuntime } from "@/app/workbench/runtime";
 import type { WorkbenchSurfaceContext } from "@/app/workbench/types";
 import { chatWorkbenchThreadSessionId } from "@/features/chat/core/workbenchScope";
@@ -74,10 +74,7 @@ function WorkspaceFilesSurface({context,runtime,native}:{context:WorkbenchSurfac
   if(!native)return <Empty>{t(key+".unavailable")}</Empty>;
   if(!threadId)return <Empty>{t(key+".noThread")}</Empty>;
   if(context.instance.resourceAddress&&(!initial||initial.source.threadId!==threadId))return <Empty>{t(key+".unavailable")}</Empty>;
-  if(context.instance.dormant)return <Empty>
-    <div className="break-all">{initial?.relativePath??t(key+".title")}</div>
-    <Button size="sm" onClick={()=>runtime.resumeSurface(context.owner)}>{t(key+".restore")}</Button>
-  </Empty>;
+  if(context.instance.dormant)return <ResumeOnVisible owner={context.owner}/>;
   return <WorkspaceFilesBody context={context} runtime={runtime} initial={initial} threadId={threadId} visible={visible&&context.active}/>;
 }
 

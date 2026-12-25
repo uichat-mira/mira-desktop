@@ -10,7 +10,7 @@ import { Select } from "@/shared/ui/Select";
 import { Modal } from "@/shared/ui/Modal";
 import { message } from "@/shared/ui/Message";
 import ConfirmDialog from "@/shared/ui/ConfirmDialog";
-import { workersAiAccount, workersAiEndpoint, languageModelProtocols, type LanguageModelEntry as Model, type LanguageModelProtocol, type LanguageModelProvider as Provider, type LanguageModelProviderInput as Input } from "@ui-chat-mira/core/language-models";
+import { isOpenAiRequestUrl, isOpenAiBaseCorrection, openAiBaseUrl, workersAiAccount, workersAiEndpoint, languageModelProtocols, type LanguageModelEntry as Model, type LanguageModelProtocol, type LanguageModelProvider as Provider, type LanguageModelProviderInput as Input } from "@ui-chat-mira/core/language-models";
 import { testModelVision, listLanguageModelProviders, createLanguageModelProvider, updateLanguageModelProvider, deleteLanguageModelProvider, discoverLanguageModelProviders, testLanguageModelProvider } from "@/shared/api/languageModels";
 
 const key = "settings.providers.";
@@ -86,9 +86,11 @@ function ProviderDialog({ provider, onClose, onSaved, onDeleted }: { provider: P
   const [editing, setEditing] = useState<{ model: Model | null } | null>(null);
   const [confirmDelete, setConfirmDelete] = useState(false);
   const [busy, setBusy] = useState(false);
-  const connectionChanged = sourceChanged || Boolean(provider && draft.apiKey !== undefined);
-  const credentialsNeedUpdate = sourceChanged && provider?.hasApiKey && draft.apiKey === undefined;
-  const canSave = Boolean(draft.name.trim() && draft.endpoint.trim() && (!isWorkersAi || workersAiAccount(draft)) && !credentialsNeedUpdate && !editing && !busy);
+  const address = { protocol: draft.protocol, endpoint: draft.endpoint.trim() };
+  const fullOpenAiEndpoint = isOpenAiRequestUrl(address);
+  const connectionChanged = fullOpenAiEndpoint || sourceChanged || Boolean(provider && draft.apiKey !== undefined);
+  const credentialsNeedUpdate = sourceChanged && provider?.hasApiKey && draft.apiKey === undefined && !isOpenAiBaseCorrection(provider, address);
+  const canSave = Boolean(!fullOpenAiEndpoint && draft.name.trim() && draft.endpoint.trim() && (!isWorkersAi || workersAiAccount(draft)) && !credentialsNeedUpdate && !editing && !busy);
   const save = async () => {
     if (!canSave) return;
     setBusy(true);
@@ -170,7 +172,11 @@ function ProviderDialog({ provider, onClose, onSaved, onDeleted }: { provider: P
             ) : (
             <div className="space-y-1">
               <TextInput compact={Boolean(provider)} label={t(key + "endpoint")} value={draft.endpoint} onChange={endpoint => setDraft({ ...draft, endpoint })} />
-              <p className="text-xs text-text-tertiary">{t(key + (draft.protocol === "anthropic-messages" ? "anthropicEndpointHint" : "openaiEndpointHint"))}</p>
+              {fullOpenAiEndpoint ? (
+                <Button size="xs" variant="link" onClick={() => setDraft({ ...draft, endpoint: openAiBaseUrl })}>
+                  {t(key + "fixOpenaiEndpoint")}
+                </Button>
+              ) : <p className="text-xs text-text-tertiary">{t(key + (draft.protocol === "anthropic-messages" ? "anthropicEndpointHint" : "openaiEndpointHint"))}</p>}
             </div>
             )}
             <div className="space-y-1">
@@ -187,7 +193,7 @@ function ProviderDialog({ provider, onClose, onSaved, onDeleted }: { provider: P
                 <Button size="xs" variant="outline" disabled={busy || Boolean(editing)} onClick={() => setEditing({ model: null })}><Plus size={14} />{t(key + "addModel")}</Button>
               </div>
             </div>
-            {connectionChanged && <p className="pb-2 text-xs text-text-tertiary">{t(key + "saveBeforeOperation")}</p>}
+            {connectionChanged && !fullOpenAiEndpoint && <p className="pb-2 text-xs text-text-tertiary">{t(key + "saveBeforeOperation")}</p>}
             <div className="divide-y divide-border">
               {draft.models.length === 0 && <p className="py-3 text-xs text-text-tertiary">{t(key + "emptyModels")}</p>}
               {failed && <p className="text-xs text-danger">{t(key+"templateError")}</p>}

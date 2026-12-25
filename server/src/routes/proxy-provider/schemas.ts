@@ -118,10 +118,6 @@ export const chatMessagesBodySchema = {
         },
       },
     },
-    agentEnabled: {
-      type: "boolean",
-      description: "Per-send Agent mode request from the desktop composer.",
-    },
     requestedToolGroupIds: {
       type: "array",
       description: "Explicit tool package groups selected from the composer.",
@@ -167,10 +163,18 @@ export const proxyProviderRouteSchemas = {
     summary: providerChatRoute.summary,
     operationId: "proxyProviderChat",
     params: providerParamsSchema,
-    body: chatMessagesBodySchema,
+    body: {
+      ...chatMessagesBodySchema,
+      required: ["id", "messages"],
+      properties: {
+        ...chatMessagesBodySchema.properties,
+        id: { type: "string", minLength: 1 },
+        messageId: { type: "string", minLength: 1 },
+      },
+    },
     response: {
       200: {
-        description: "Server-Sent Events or desktop chat data stream.",
+        description: "Server-Sent Events for a Durable conversation.",
         type: "string",
       },
       400: errorEnvelope,

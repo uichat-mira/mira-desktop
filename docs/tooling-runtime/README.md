@@ -89,7 +89,7 @@ Registry
 
 - Managed Computer Use：`browser_observe / browser_act / browser_assert`；
 - 内置触界浏览器使用 `chujie_look` 和 `chujie_act`；
-- GitHub：`github_repository / issue / pull_request / actions`；
+- GitHub 通过官方远程 MCP 按连接器授权与实时目录提供工具。
 - External MCP：`mcp:<serverId>:tool:<toolName>`，需要连接、discovery 和 Agent Access；
 - 文枢通过内置 MCP 提供文档能力，授权和依赖由「连接器 → 内置 → 文枢」管理。
 

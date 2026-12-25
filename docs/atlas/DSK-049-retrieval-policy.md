@@ -1,4 +1,20 @@
+---
+status: historical
+owner: Atlas
+last_verified: 2026-12-17
+layer: raw-source
+module: Atlas
+feature: AtlasRetrievalPolicy
+doc_type: implementation-report
+canonical: false
+related:
+  - ../ATLAS_CURRENT_TRUTH.md
+  - README.md
+---
+
 # 知屿检索模式与加权 RRF 策略
+
+> 历史实现与验证记录；当前产品事实见 [[ATLAS_CURRENT_TRUTH]]。
 
 [DSK-049 · #660](https://github.com/uichat-mira/mira-desktop/issues/660)。本项在既有等权混合检索与集合索引基础上增加可配置检索模式与加权 RRF；不修改索引构建、分块策略、模型指纹或 Embedding 协议。
 
@@ -15,7 +31,7 @@
 | `defaultLimit` | 5 | 整数 1–20 |
 
 - 未知字段、非整数、越界、权重不一致或候选数小于返回数均在写入前以 `INVALID_ARGUMENT` 拒绝。
-- 恢复默认写回 `hybrid`、50/50、`rrfK=60`、候选 40、返回 8。重启后保留合法配置；若持久化 JSON 被篡改为非法值，读取返回 `DATA_INTEGRITY`，不会静默回退。
+- 恢复默认写回 `hybrid`、50/50、`rrfK=60`、候选 40、返回 5。重启后保留合法配置；若持久化 JSON 被篡改为非法值，读取返回 `DATA_INTEGRITY`，不会静默回退。
 - 策略更新与恢复只写 `meta.retrieval_policy`，不改变 `active_generation`、`index_target`、`corpus_version` 或队列，因此不会触发索引重建。
 
 管理接口（与现有 Atlas 管理路由相同的本地登录鉴权、错误脱敏与信封）：

@@ -8,40 +8,6 @@ export interface AssistantStreamUsage {
   outputTokens: number;
 }
 
-export type AssistantToolEventStatus =
-  | "requested"
-  | "running"
-  | "awaiting_approval"
-  | "succeeded"
-  | "failed";
-
-export interface AssistantToolEvent {
-  callId?: string;
-  toolName: string;
-  status: AssistantToolEventStatus;
-  input?: Record<string, unknown>;
-  output?: unknown;
-  errorMessage?: string;
-}
-
-export type AssistantExecutionNodePhase = "start" | "done" | "error";
-
-export interface AssistantExecutionNodeEvent {
-  nodeId: string;
-  nodeType: string;
-  phase: AssistantExecutionNodePhase;
-  label: string;
-  traceDomain?: "rag" | "agent" | "tool" | "generic";
-  slotKey?: string;
-  attemptKey?: string;
-  iteration?: number;
-  /** Actual emission time used to restore chronological order after refresh/resume merges. */
-  emittedAt?: string;
-  summary?: string;
-  details?: Record<string, unknown>;
-  environment?: Record<string, unknown>;
-}
-
 const DEFAULT_TEXT_ID = "text-1";
 
 export const defaultAssistantStreamUsage: AssistantStreamUsage = {
@@ -88,20 +54,6 @@ export const assistantErrorChunk = (errorText: string): string =>
   toAssistantSseChunk({
     type: "error",
     errorText,
-  });
-
-export const assistantToolEventChunk = (event: AssistantToolEvent): string =>
-  toAssistantSseChunk({
-    type: "data-tool-event",
-    data: event,
-  });
-
-export const assistantExecutionNodeChunk = (
-  event: AssistantExecutionNodeEvent,
-): string =>
-  toAssistantSseChunk({
-    type: "data-execution-node",
-    data: event,
   });
 
 export const assistantFinishStepChunk = (): string =>

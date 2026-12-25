@@ -12,8 +12,8 @@ related:
   - uchat.md
   - chat/persistence-and-media.md
   - AGENT_CURRENT_TRUTH.md
-  - KNOWLEDGE_BASE_CURRENT_TRUTH.md
-  - PROVIDER_CURRENT_TRUTH.md
+  - ATLAS_CURRENT_TRUTH.md
+  - LANGUAGE_MODELS_CURRENT_TRUTH.md
   - TOOL_CURRENT_TRUTH.md
   - archive/chat/README.md
 ---
@@ -24,29 +24,18 @@ related:
 
 ## 1. 结论先说
 
-Mira 当前 Chat 由桌面 UChat、Thread / Message 持久化、请求上下文装配和两条后端执行路径共同组成：
+Mira 当前 Chat 由桌面 UChat、Thread / Message 持久化、请求上下文装配和Pi Durable 执行路径共同组成：
 
 ```text
 ChatWorkspace
 → Thread
 → Message Parts / Metadata
 → Request-only Thread Context
-→ Normal Chat | Agent Chat
+→ AgentRun → Pi Durable Main
 → SSE Events
 → UChat Runtime
 → Persisted Assistant Message
 → Optional TTS / Image Media
-```
-
-两条真实发送链（旧 RAG 已退役）：
-
-```text
-Normal Chat
-→ global llm role
-
-Agent Chat
-→ AgentRun
-→ Pi Durable Main
 ```
 
 这些状态不能互相替代：
@@ -90,7 +79,7 @@ Agent Thread 可以显式绑定 ChatWorkspace，也可以保持 `workspaceId = n
 
 未绑定 Agent 使用 deterministic private workspace root；`conversation-workdirs` 仅保留为兼容既有本地文件的磁盘目录名，不再存在独立 `Conversation Workdir` 数据库/runtime identity。AgentRun 只冻结 `workspaceRoot`，Artifact 只冻结创建时的 `sourceRootPath + sourceRelativePath`。
 
-普通 Chat Thread 仍可以不绑定 Workspace。
+未显式绑定 Workspace 时，Agent 使用线程私有工作区。
 
 ### 2.2 `Thread`
 
@@ -102,7 +91,6 @@ modelName
 workspaceId
 knowledgeBaseId
 roleId
-agentEnabled
 imageEnabled
 contextSummary
 contextSummaryUpdatedAt
@@ -117,13 +105,12 @@ updatedAt
 | --- | --- |
 | `workspaceId` | 用户显式选择的 ChatWorkspace；Agent 为 null 时改用对话私有执行 namespace |
 | `knowledgeBaseId` | 历史只读绑定；禁止新绑定及旧检索执行 |
-| `roleId` | 注入 Role prompt；在 Normal / Agent persisted path 合并数值生成参数 |
-| `agentEnabled` | 持久化 Thread 的执行路径选择；Desktop 新对话 draft 默认 `true`，历史 Thread 已持久化的 `false` 继续保留 legacy Normal/RAG compatibility |
+| `roleId` | 注入 Role prompt；向 Durable 提交角色生成参数 |
 | `imageEnabled` | 普通智能体会话允许使用 `generate_image` |
 | `contextSummary` | 作为 request-only system context 注入 |
 | `modelName` | 当前持久化和显示；不驱动默认 Provider Resolution |
 
-Role 的 prompt 会进入 request-only context，包括 RAG；但 Role LLM profile 的 temperature、topP、topK、maxTokens 等参数当前只传给 persisted Normal / Agent path，独立 RAG route 没有接收这组覆盖参数。
+角色提示和模型支持的数值参数由 Durable 主模型处理。
 
 因此当前没有可靠的 per-thread model selection，也没有完全统一的 per-thread generation-parameter contract。
 
@@ -198,31 +185,15 @@ Core 不认识 Mira route、Provider、Knowledge Base、Role、TTS、Image 或 A
 activeThreadId = null
 ```
 
-Desktop Welcome draft 的 `agentEnabled` 默认是 `true`。单纯进入 Welcome 不会预创建数据库 Thread；首次发送会按当前 draft 创建 Thread 并写入该选择。若用户在发送前执行了需要持久 Thread 的显式操作（例如绑定 Workspace），Thread 可由该操作提前创建。重新进入“新对话”会恢复 Agent 默认值。
-
-已有 Thread 不跟随 Welcome 默认值重写；其执行路径继续由持久化的 `agentEnabled` 决定，因此历史 `agentEnabled=false` Thread 仍走普通问答；旧知识库会话只保留历史。
+进入 Welcome 不创建 Thread。首次发送或显式绑定工作区时，桌面端按当前草稿创建 Thread。历史消息保留，旧知识库会话只读。
 
 ## 4. 当前发送路径与退役边界
 
-### 4.1 Normal Chat
+### 4.1 对话入口
 
-条件：Agent 未启用；旧 RAG 路由已退役。
+`POST /proxy/chat/default` 只接受有归属的 Thread。桌面提交携带稳定的 `clientRequestId`，远端通过 `appendAtTail` 追加。纯 Chat、无 Thread 直连和模式切换已退役。辅助任务使用独立的 `/proxy/task/default`。
 
-```text
-Persist latest User Message
-→ prepend Role / Summary request context
-→ resolve global llm role
-→ generate text
-→ stream SSE
-→ persist non-empty Assistant on stop
-→ optional media
-```
-
-普通 Chat 与 Pi Durable 在未命名线程的首条用户消息持久化成功后独立启动 `server/src/services/thread-title.service.ts`（Durable 在原生 Run 绑定事务提交后）。只使用首条用户消息及当前全局 `llm`，不调用 `agentTask` 或 `task`。同线程在途请求合并；写回前复核所有权、未命名状态及首条消息 ID。标题请求独立于 Agent 预算，保留 15 秒 AbortSignal 及既有用户首句的失败回退，不等待主回答或成功 SSE 结束；主回答失败、取消、空结果及恢复不另触发命名。Desktop 运行中标题同步见 [UChat 首轮标题提前](uchat.md#dsk-046--首轮标题提前)。
-
-普通 Chat 当前不经过 Main Planner，也不调用 Harness Tool。
-
-旧 `executeDefaultChatToolLoop` 无生产调用方；普通问答直接使用既有 provider 流式路径，Agent=true 进入 Durable。
+未命名线程首轮绑定事务提交后，`server/src/services/thread-title.service.ts` 独立请求辅助模型生成标题。写回前复核线程归属、未命名状态和首条消息 ID。标题不阻塞主回答。
 
 ### 4.2 旧 RAG（已退役）
 
@@ -230,16 +201,9 @@ Persist latest User Message
 
 ### 4.3 Agent Chat
 
-条件：
-
 ```text
-agentEnabled = true
-```
-
-```text
-Persist latest User Message
-→ collect request-only Thread context
-→ create AgentRun
+Collect request-only context and validate model input
+→ Commit User Message and bind AgentRun
 → Pi Durable Main
 → approval / resume / Evidence / finalization
 → project result into Assistant Message
@@ -264,7 +228,7 @@ Role
 
 Role resolver 把 description、worldview、persona、scenario、example dialogues、style 和 constraints 拼成 system prompt。
 
-Normal / Agent persisted path 另外读取 Role LLM profile 的数值参数。
+Durable 请求另外读取 Role LLM profile 的数值参数。
 
 Role 不绑定独立 Provider，也不覆盖全局 `llm` Connection / model id。
 
@@ -280,9 +244,7 @@ Summary：
 
 ### Memory Slot
 
-代码有 `memoryContext` resolver，但 Thread schema、ThreadResponse 和桌面更新合同没有持久化来源。
-
-它是未来接入点，不是已交付长期记忆。
+已启用的长期记忆按账号读取，作为请求上下文注入。Durable 完成时尚未接入自动记忆提炼。
 
 ### Agent Execution Context
 
@@ -294,31 +256,15 @@ Agent context 还包含 platform、shell、workspace root、cwd 和可用 Tool i
 
 UChat 先在内存追加 optimistic User 和 streaming Assistant。
 
-Backend 收到 persistent Chat 请求后先写最新 User Message，再执行模型、RAG 或 Agent。
+Host 预检通过后，在同一事务中持久化用户消息并绑定 AgentRun。
 
-### 6.2 Assistant 成功
+### 6.2 Assistant 消息
 
-只有：
-
-```text
-finishReason = stop
-+ answer.trim() is not empty
-```
-
-才写 Assistant Message。
-
-成功后 desktop 重新读取 Thread，使乐观状态收敛到 backend truth。
+Durable 将可见输出投影到 Assistant Message。桌面端重新读取 Thread，与服务端历史同步。
 
 ### 6.3 失败
 
-Normal / RAG stream error 时：
-
-- User 通常已持久化；
-- Assistant error 多数只在当前 UChat 内存；
-- backend 不写空 Assistant error Message；
-- 刷新后错误气泡可能消失，只剩 User。
-
-Agent failure 的细节可能在 AgentRun 中，但不等于进入可见 Message。
+预检失败不会改写历史。进入执行后的失败由 AgentRun 和已持久化的消息投影记录。
 
 ### 6.4 Stop
 
@@ -383,19 +329,11 @@ Image part 保持图片输入协议；具体模型能否理解图片由 concrete
 - Message / Thread 删除 helper 只处理 File part，不处理普通 Image attachment；
 - 没有统一 asset reference table、引用计数或周期 GC。
 
-## 8.1 默认 Agent 的前台表达
+## 8.1 对话输入
 
-Desktop 新对话默认进入 Agent Runtime，但当前 UI 不把主发送动作呈现为另一种特殊提交：Agent-enabled 与 Compatibility Chat 都使用普通“发送”语义。
+所有可发送的对话使用同一个发送按钮、技能和工具包选择器。没有执行模式开关。
 
-Agent toggle 在 E05A 阶段仍保留，作用是 compatibility escape hatch：
-
-- `agentEnabled=true`：默认 Agent Runtime，保留 Skill / Toolkit composer 能力；
-- `agentEnabled=false`：显式显示 Compatibility Chat，继续保留历史 Normal / legacy RAG 行为；
-- E05A 不迁移已有 `agentEnabled=false` Thread，也不删除 legacy route。
-
-这层兼容存在是为了阶段收口，不是长期产品目标；删除条件由 E05B 决定。
-
-Role 手动图片生成入口不再依赖 `agentEnabled`。它与自动图片后处理使用同一真实资格边界：
+Role 手动图片生成入口与自动图片后处理使用同一资格边界：
 
 ```text
 roleId exists
@@ -450,13 +388,9 @@ Delete Knowledge Base
 
 这是高严重度数据删除缺陷，不是目标合同。目标应为 `SET NULL`，或在 service 中显式解绑并保留历史 Thread。
 
-### 11.2 Normal Chat Tool Loop 不可达
-
-存在实现文件，但当前路由条件使其不会执行。不能宣传普通 Chat 已支持 Harness Tool Calling。
-
 ### 11.3 `Thread.modelName` 不驱动默认 Chat
 
-默认 route 仍通过全局 `llm` role 做 Provider Resolution。
+Durable 使用账号配置的主模型。
 
 ### 11.4 Branch lineage 不持久化为树
 
@@ -466,28 +400,18 @@ Message 表没有 parentId。Edit / Regenerate 删除旧 tail，旧版本不可�
 
 Desktop abort 只停止当前 HTTP stream consumption；没有统一 backend cancellation contract。
 
-### 11.6 Error Assistant 不完整持久化
-
-Normal / RAG error 通常只存在当前 UChat state，刷新后可能只剩 User。
-
 ### 11.7 Attachment storage 缺少完整 GC
 
 Uploaded-but-unsent 和普通 Image attachment 可能成为孤儿文件。
 
-### 11.8 Memory resolver 是空插槽
+### 11.8 自动记忆提炼
 
-没有当前 Thread persistence source，不能据此声称长期记忆已接入 Chat。
-
-### 11.9 Role 参数未统一进入 RAG
-
-Role prompt 进入 RAG request context，但 Role LLM profile 的数值参数只传入 persisted Normal / Agent path。当前三条路径的 Role 参数语义并不完全一致。
+Durable 当前只读取账号长期记忆。纯 Chat 的回答保存回调已删除。
 
 ## 12. 当前非目标
 
 Mira 当前没有承诺：
 
-- 一个统一 route 完成 Normal、RAG 和 Agent 的全部行为；
-- 普通 Chat 自主调用 Harness Tool；
 - Thread modelName 是独立模型绑定；
 - Role 数值参数在三条路径完全一致；
 - Edit / Regenerate 保留多分支历史；

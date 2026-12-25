@@ -68,7 +68,7 @@ export async function smokeChujieObserve({electronApp,page,backendOrigin}) {
     }
     await page.evaluate(()=>window.dispatchEvent(new Event("role-model-config-changed")));
     const title="P51 fixture "+randomUUID().slice(0,8);
-    const created=await fetch(backendOrigin+"/threads",{method:"POST",headers,body:JSON.stringify({title,agentEnabled:true})});
+    const created=await fetch(backendOrigin+"/threads",{method:"POST",headers,body:JSON.stringify({title})});
     assert.equal(created.status,200);
     const threadId=(await created.json()).data.id;
     await page.reload();

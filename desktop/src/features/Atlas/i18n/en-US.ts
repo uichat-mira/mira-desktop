@@ -15,6 +15,16 @@ const atlas = {
       backToConnectors: "Back to internal connectors",
       title: "Atlas",
     },
+    intro: {
+      back: "Back to Atlas",
+      headline: "Trace answers to their sources.",
+      list: "Browse collections",
+      listDescription: "Explore available collections, tags and document counts to narrow your search.",
+      search: "Search documents",
+      searchDescription: "Use keywords or a question to find relevant passages across collections.",
+      read: "Read the source",
+      readDescription: "Follow a result to its source, check the context and verify the document version.",
+    },
     overview: {
       loadFailed: "Could not read Atlas status",
       loading: "Reading status",

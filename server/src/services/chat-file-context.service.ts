@@ -18,7 +18,7 @@ export type MaterializedChatFileAttachment = {
   absolutePath: string;
 };
 
-const AGENT_ATTACHMENT_STAGING_ROOT = [
+export const AGENT_ATTACHMENT_STAGING_ROOT = [
   ".mira",
   "staging",
   "chat-attachments",

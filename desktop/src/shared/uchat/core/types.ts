@@ -142,7 +142,6 @@ export interface ChatRuntimeCapabilities {
   editMessage?: boolean;
   regenerate?: boolean;
   attachments?: boolean;
-  agentEnabled?: boolean;
   composerActions?: ChatComposerAction[];
   sidebarEntries?: ChatSidebarEntry[];
   messagePresentation?: ChatMessagePresentationHints;
@@ -268,7 +267,6 @@ export interface ChatRunContext {
   history: ChatMessage[];
   signal?: AbortSignal;
   options?: {
-    agentEnabled?: boolean;
     requestedToolGroupIds?: string[];
   };
 }

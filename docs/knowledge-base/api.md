@@ -1,20 +1,22 @@
 ---
-status: current
+status: superseded
 owner: knowledge-base / runtime
 last_verified: 2026-07-31
 layer: raw-source
 module: KnowledgeBase
 feature: KnowledgeBaseAPI
-doc_type: current-contract
-canonical: true
+doc_type: historical
+canonical: false
+superseded_by: ../ATLAS_CURRENT_TRUTH.md
 related:
-  - ../KNOWLEDGE_BASE_CURRENT_TRUTH.md
+  - ../ATLAS_CURRENT_TRUTH.md
   - README.md
-  - backend-schema.md
-  - rag-runtime.md
+  - ../archive/knowledge-base/README.md
 ---
 
 # Knowledge Base API
+
+> **已退役（2026-12-21）**：旧 Knowledge Base 路由与 service 已移除，本页所列端点不是当前 API。当前知识系统见 [[ATLAS_CURRENT_TRUTH]]；Atlas 管理 API 见 [[atlas/ATLAS-04B-management-api]]。
 
 ## 1. 文档范围
 

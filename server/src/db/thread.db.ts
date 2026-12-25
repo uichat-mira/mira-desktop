@@ -25,7 +25,6 @@ const createThreadTables = () => {
       workspace_id TEXT REFERENCES chat_workspaces(id) ON DELETE SET NULL,
       knowledge_base_id TEXT REFERENCES knowledge_bases(id) ON DELETE CASCADE,
       role_id TEXT REFERENCES roles(id) ON DELETE SET NULL,
-      agent_enabled INTEGER NOT NULL DEFAULT 0 CHECK (agent_enabled IN (0, 1)),
       agent_execution_strength TEXT CHECK (agent_execution_strength IN (${EFFORT_SQL_VALUES})),
       tool_approval_threshold TEXT CHECK (tool_approval_threshold IN ('off', 'low', 'medium', 'high')),
       context_summary TEXT,
@@ -585,11 +584,6 @@ const rebuildThreadsTableForWorkspaceSupport = () => {
     "knowledge_base_id",
   );
   const hasRoleIdColumn = hasSqliteColumn(sqlite, "threads", "role_id");
-  const hasAgentEnabledColumn = hasSqliteColumn(
-    sqlite,
-    "threads",
-    "agent_enabled",
-  );
   const hasToolApprovalThresholdColumn = hasSqliteColumn(sqlite, "threads", "tool_approval_threshold");
   const hasAgentExecutionStrengthColumn = hasSqliteColumn(sqlite, "threads", "agent_execution_strength");
   const hasContextSummaryColumn = hasSqliteColumn(
@@ -618,9 +612,8 @@ const rebuildThreadsTableForWorkspaceSupport = () => {
         workspace_id TEXT REFERENCES chat_workspaces(id) ON DELETE SET NULL,
         knowledge_base_id TEXT REFERENCES knowledge_bases(id) ON DELETE CASCADE,
         role_id TEXT REFERENCES roles(id) ON DELETE SET NULL,
-        agent_enabled INTEGER NOT NULL DEFAULT 0 CHECK (agent_enabled IN (0, 1)),
-      agent_execution_strength TEXT CHECK (agent_execution_strength IN (${EFFORT_SQL_VALUES})),
-      tool_approval_threshold TEXT CHECK (tool_approval_threshold IN ('off', 'low', 'medium', 'high')),
+        agent_execution_strength TEXT CHECK (agent_execution_strength IN (${EFFORT_SQL_VALUES})),
+        tool_approval_threshold TEXT CHECK (tool_approval_threshold IN ('off', 'low', 'medium', 'high')),
         context_summary TEXT,
         context_summary_updated_at TEXT,
         status TEXT NOT NULL DEFAULT 'active' CHECK (status IN ('active', 'archived', 'deleted')),
@@ -638,7 +631,6 @@ const rebuildThreadsTableForWorkspaceSupport = () => {
         workspace_id,
         knowledge_base_id,
         role_id,
-        agent_enabled,
         agent_execution_strength,
         tool_approval_threshold,
         context_summary,
@@ -655,7 +647,6 @@ const rebuildThreadsTableForWorkspaceSupport = () => {
         NULL,
         ${hasKnowledgeBaseColumn ? "knowledge_base_id" : "NULL"},
         ${hasRoleIdColumn ? "role_id" : "NULL"},
-        ${hasAgentEnabledColumn ? "COALESCE(agent_enabled, 0)" : "0"},
         ${hasAgentExecutionStrengthColumn ? "agent_execution_strength" : "NULL"},
         ${hasToolApprovalThresholdColumn ? "tool_approval_threshold" : "NULL"},
         ${hasContextSummaryColumn ? "context_summary" : "NULL"},
@@ -737,15 +728,8 @@ const ensureThreadRoleColumn = () => {
   );
 };
 
-const ensureThreadAgentEnabledColumn = () => {
+const ensureThreadExecutionSettings = () => {
   const sqlite = getSqlite();
-
-  if (!hasSqliteColumn(sqlite, "threads", "agent_enabled")) {
-    sqlite.exec(`
-      ALTER TABLE threads
-      ADD COLUMN agent_enabled INTEGER NOT NULL DEFAULT 0 CHECK (agent_enabled IN (0, 1));
-    `);
-  }
 
   if (!hasSqliteColumn(sqlite, "threads", "agent_execution_strength")) {
     sqlite.exec(`ALTER TABLE threads ADD COLUMN agent_execution_strength TEXT CHECK (agent_execution_strength IN (${EFFORT_SQL_VALUES}))`);
@@ -876,7 +860,7 @@ export const initializeThreadDatabase = () => {
     ensureThreadWorkspaceColumn();
     ensureThreadKnowledgeBaseColumn();
     ensureThreadRoleColumn();
-    ensureThreadAgentEnabledColumn();
+    ensureThreadExecutionSettings();
     ensureThreadContextSummaryColumns();
     ensureMessagePartsJsonColumn();
     rebuildAgentRunsWithoutStaticPlan();
@@ -884,6 +868,10 @@ export const initializeThreadDatabase = () => {
     ensureAgentRunExecutionStateColumns();
     ensureAgentRunMessageLinkColumns();
     retireConversationWorkdirTable();
+    sqlite.exec(`CREATE TABLE IF NOT EXISTS thread_model_bindings (
+      thread_id TEXT PRIMARY KEY REFERENCES threads(id) ON DELETE CASCADE,
+      provider_id TEXT NOT NULL, model_id TEXT NOT NULL
+    )`);
   } catch (error) {
     console.error("Failed to initialize thread database:", error);
     throw error;
@@ -913,9 +901,4 @@ export const getThreadDatabaseHealth = () => ({
   ),
   hasThreadRoleIdColumn: hasSqliteColumn(getSqlite(), "threads", "role_id"),
   hasThreadAgentExecutionStrengthColumn: hasSqliteColumn(getSqlite(), "threads", "agent_execution_strength"),
-  hasThreadAgentEnabledColumn: hasSqliteColumn(
-    getSqlite(),
-    "threads",
-    "agent_enabled",
-  ),
 });

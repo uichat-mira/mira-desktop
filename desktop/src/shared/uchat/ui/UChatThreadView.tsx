@@ -27,9 +27,9 @@ import {
   Square,
   X,
 } from "lucide-react";
-import { projectActivity } from "./durableActivityPresentation";
+import { projectActivity, type ActivitySegment } from "./durableActivityPresentation";
 import { ProcessDisclosureScope, UChatProcessDisclosure, useProcessDisclosureChoice } from "./UChatProcessDisclosure";
-import { UChatDurableActivity, UChatDurableOutcome, UChatDurableOutcomeLabel } from "./UChatDurableActivity";
+import { UChatProcessViewport, UChatDurableActivity, UChatDurableOutcome, UChatDurableOutcomeLabel } from "./UChatDurableActivity";
 import type {
   ChatComposerAction,
   ChatComposerState,
@@ -64,9 +64,7 @@ import {
 } from "./UChatMessageBubbleShells";
 import { UChatExecutionTrace } from "./UChatExecutionTrace";
 import {
-  resolveUChatAgentSubmission,
   resolveUChatTypingLabel,
-  UChatAgentComposerTools,
   type UChatAgentUIController,
 } from "./UChatAgentControls";
 import { UChatAgentMessageStatus } from "./UChatAgentMessageStatus";
@@ -218,39 +216,34 @@ function UChatWaitingDots() {
   );
 }
 
-function UChatThreadLoadingSkeleton() {
+function ThreadLoadingSkeleton() {
+  const [visible, setVisible] = useState(false);
+  useEffect(() => {
+    const timer = window.setTimeout(() => setVisible(true), 500);
+    return () => window.clearTimeout(timer);
+  }, []);
+  if (!visible) return null;
   return (
     <div
-      className="flex flex-col gap-5 py-4"
+      aria-hidden="true"
       data-testid="uchat-thread-loading-skeleton"
+      className="pointer-events-none absolute inset-x-0 bottom-0 top-[var(--mira-workspace-header-height)] overflow-hidden px-4 pt-6 motion-safe:animate-pulse sm:px-6 lg:px-8 [mask-image:linear-gradient(to_bottom,black_0%,black_calc(100%_-_15rem),transparent_calc(100%_-_7rem))]"
     >
-      <div className="flex justify-start">
-        <div className="max-w-[min(100%,38rem)] rounded-[24px] border border-border/60 bg-surface-primary/65 px-4 py-3 shadow-[0_1px_2px_rgba(15,23,42,0.03)]">
+      {Array.from({ length: 10 }, (_, index) => (
+        <div key={index} className="mb-10 flex flex-col gap-7">
+          <div className="flex justify-end">
+            <Skeleton animate={false} radius="full" height={12} width={index % 2 ? "44%" : "32%"} className="!bg-text-primary/10" />
+          </div>
           <div className="flex items-start gap-3">
-            <Skeleton.Circle size={28} />
-            <div className="min-w-0 flex-1">
-              <Skeleton width="32%" height={12} className="mb-3" />
-              <Skeleton.Text lines={3} lastLineWidth="72%" />
+            <Skeleton.Circle animate={false} size={26} className="shrink-0 !bg-text-primary/10" />
+            <div className="min-w-0 flex-1 space-y-3 pt-2">
+              {(index % 2 ? [76, 90, 62] : [88, 96, 81, 47]).map(width => (
+                <Skeleton key={width} animate={false} radius="full" height={10} width={width + "%"} className="!bg-text-primary/[0.07]" />
+              ))}
             </div>
           </div>
         </div>
-      </div>
-      <div className="flex justify-end">
-        <div className="max-w-[min(100%,30rem)] rounded-[24px] border border-border/60 bg-surface-primary/55 px-4 py-3">
-          <Skeleton.Text lines={2} lastLineWidth="58%" />
-        </div>
-      </div>
-      <div className="flex justify-start">
-        <div className="max-w-[min(100%,40rem)] rounded-[24px] border border-border/60 bg-surface-primary/65 px-4 py-3 shadow-[0_1px_2px_rgba(15,23,42,0.03)]">
-          <div className="flex items-start gap-3">
-            <Skeleton.Circle size={28} />
-            <div className="min-w-0 flex-1">
-              <Skeleton width="24%" height={12} className="mb-3" />
-              <Skeleton.Text lines={4} lastLineWidth="64%" />
-            </div>
-          </div>
-        </div>
-      </div>
+      ))}
     </div>
   );
 }
@@ -462,12 +455,10 @@ export function UChatThreadView({
   const disclosureChoices = useRef(new Map<string, boolean>());
   const scrollFrameRef = useRef<number | null>(null);
   const shouldStickToBottomRef = useRef(true);
-  const agentSubmission = resolveUChatAgentSubmission({
-    controller: agent,
-    isSendDisabled,
-    onSend,
-  });
-
+  const readingOffsets = useRef(new Map<string, number>());
+  const loadingThread = useRef<string | null>(null);
+  const composerBox = useRef<HTMLDivElement>(null);
+  const welcomeTop = useRef<number | undefined>(undefined);
   const scrollToBottom = useCallback(() => {
     const viewport = scrollViewportRef.current;
     if (!viewport) {
@@ -484,41 +475,62 @@ export function UChatThreadView({
 
     scrollFrameRef.current = window.requestAnimationFrame(() => {
       scrollFrameRef.current = null;
-      scrollToBottom();
+      if (shouldStickToBottomRef.current) scrollToBottom();
     });
   }, [scrollToBottom]);
 
-  const requestScrollToBottom = useCallback(() => {
+  const prepareSubmission = () => {
+    welcomeTop.current = showWelcomeEmptyState ? composerBox.current?.getBoundingClientRect().top : undefined;
     shouldStickToBottomRef.current = true;
     scheduleScrollToBottom();
-  }, [scheduleScrollToBottom]);
+  };
 
-  useEffect(
-    () => () => {
+  useLayoutEffect(() => {
+    if (showWelcomeEmptyState) return;
+    const start = welcomeTop.current;
+    welcomeTop.current = undefined;
+    const box = composerBox.current;
+    if (!box || start === undefined || !isRunning || window.matchMedia?.("(prefers-reduced-motion: reduce)").matches) return;
+    const offset = start - box.getBoundingClientRect().top;
+    if (offset >= 0) return;
+    const slide = box.animate?.(
+      [{ transform: `translateY(${offset}px)` }, { transform: "translateY(0)" }],
+      { duration: 240, easing: "cubic-bezier(0.22, 1, 0.36, 1)" },
+    );
+    return () => slide?.cancel();
+  }, [activeThreadId, isRunning, showWelcomeEmptyState]);
+
+  // Restore before paint. Only readers away from the live tail need a saved offset.
+  useLayoutEffect(() => {
+    const viewport = scrollViewportRef.current;
+    if (!viewport) return;
+    const loaded = activeThreadId !== null && loadingThread.current === activeThreadId;
+    loadingThread.current = isHydratingPersistedThread ? activeThreadId : null;
+    const top = activeThreadId === null ? undefined : readingOffsets.current.get(activeThreadId);
+    shouldStickToBottomRef.current = top === undefined;
+    if (isHydratingPersistedThread) return;
+    viewport.scrollTop = top ?? viewport.scrollHeight;
+    if (loaded && !window.matchMedia?.("(prefers-reduced-motion: reduce)").matches) {
+      contentColumnRef.current?.animate?.([{ opacity: 0 }, { opacity: 1 }], {
+        duration: 120, easing: "ease-out",
+      });
+    }
+    const handleScroll = () => {
+      const atBottom = viewport.scrollHeight - viewport.scrollTop - viewport.clientHeight <= 48;
+      shouldStickToBottomRef.current = atBottom;
+      if (activeThreadId === null) return;
+      if (atBottom) readingOffsets.current.delete(activeThreadId);
+      else readingOffsets.current.set(activeThreadId, viewport.scrollTop);
+    };
+    viewport.addEventListener("scroll", handleScroll, { passive: true });
+    return () => {
+      viewport.removeEventListener("scroll", handleScroll);
       if (scrollFrameRef.current !== null) {
         window.cancelAnimationFrame(scrollFrameRef.current);
         scrollFrameRef.current = null;
       }
-    },
-    [],
-  );
-
-  useEffect(() => {
-    const viewport = scrollViewportRef.current;
-    if (!viewport) {
-      return;
-    }
-
-    const handleScroll = () => {
-      const distanceToBottom =
-        viewport.scrollHeight - viewport.scrollTop - viewport.clientHeight;
-      shouldStickToBottomRef.current = distanceToBottom <= 48;
     };
-
-    handleScroll();
-    viewport.addEventListener("scroll", handleScroll, { passive: true });
-    return () => viewport.removeEventListener("scroll", handleScroll);
-  }, []);
+  }, [activeThreadId, isHydratingPersistedThread]);
 
   // Native scroll anchoring preserves a reading position while disclosure
   // seats change height. A bottom-following reader instead stays at the end
@@ -548,7 +560,7 @@ export function UChatThreadView({
   }, [activeThreadId, messages, runStatus.type, scheduleScrollToBottom]);
 
   useEffect(()=>{
-    if(!focus||focus.threadId!==activeThreadId)return;
+    if(isHydratingPersistedThread||!focus||focus.threadId!==activeThreadId)return;
     const viewport=scrollViewportRef.current;
     if(!viewport)return;
     shouldStickToBottomRef.current=false;
@@ -568,7 +580,7 @@ export function UChatThreadView({
       element.focus({preventScroll:true});
     });
     return ()=>window.cancelAnimationFrame(frame);
-  },[focus,activeThreadId]);
+  },[focus,activeThreadId,isHydratingPersistedThread]);
 
   return (
     <div className="w-full">
@@ -589,12 +601,14 @@ export function UChatThreadView({
               <div className="relative flex min-h-0 min-w-0 flex-1 overflow-hidden">
                 <div
                   ref={scrollViewportRef}
+                  aria-busy={isHydratingPersistedThread}
                   className="stable-scrollbar relative flex min-h-0 min-w-0 flex-1 flex-col overflow-y-auto bg-surface-secondary"
                 >
                   <div
                     key={activeThreadId ?? "empty-thread"}
                     className="flex min-h-0 flex-1 flex-col bg-surface-secondary pt-[var(--mira-workspace-header-height)]"
                   >
+                    {isHydratingPersistedThread && <ThreadLoadingSkeleton />}
                     <div
                       ref={contentColumnRef}
                       className={`${contentColumnClassName} max-w-3xl xl:max-w-4xl`}
@@ -605,10 +619,6 @@ export function UChatThreadView({
                           isVisible={showWelcomeEmptyState}
                         />
                       </div>
-
-                      {isHydratingPersistedThread ? (
-                        <UChatThreadLoadingSkeleton />
-                      ) : null}
 
                       {messages.map((message, messageIndex) => {
                         const presentationKey = resolveMessagePresentationKey(message, messageIndex);
@@ -629,7 +639,7 @@ export function UChatThreadView({
                             editingUserMessage={editingUserMessage?.id === message.id ? editingUserMessage : null}
                             messagePresentation={messagePresentation}
                             resolveAttachmentSource={resolveAttachmentSource}
-                            onRequestScrollToBottom={requestScrollToBottom}
+                            onRequestScrollToBottom={scheduleScrollToBottom}
                             slots={slots}
                             onPreviewImage={setImagePreview}
                             onOpenProgressDetail={openProgressDetail}
@@ -678,7 +688,7 @@ export function UChatThreadView({
                         <div className="mb-2">{composerSuggestion}</div>
                       ) : null}
 
-                      <div className="overflow-hidden rounded-[20px] border border-cloudy-4/70 bg-pampas-2/90 shadow-[0_8px_22px_rgba(15,23,42,0.035)] backdrop-blur-xl">
+                      <div ref={composerBox} className="overflow-hidden rounded-[20px] border border-cloudy-4/70 bg-pampas-2/90 shadow-[0_8px_22px_rgba(15,23,42,0.035)] backdrop-blur-xl">
                         {composer.attachments.length > 0 ? (
                           <div className="flex flex-wrap gap-2 border-b border-cloudy-4/55 px-4 pb-3 pt-3">
                             {composer.attachments.map((attachment) => (
@@ -718,7 +728,7 @@ export function UChatThreadView({
                             onChange: onComposerTextChange,
                             onSubmit: () => {
                               if (isSendDisabled) return;
-                              requestScrollToBottom();
+                              prepareSubmission();
                               void onSend();
                             },
                             onPasteFiles: (files) =>
@@ -738,7 +748,7 @@ export function UChatThreadView({
                                 !isSendDisabled
                               ) {
                                 event.preventDefault();
-                                requestScrollToBottom();
+                                prepareSubmission();
                                 void onSend();
                               }
                             }}
@@ -767,18 +777,14 @@ export function UChatThreadView({
                           composerActions={capabilities.composerActions ?? []}
                           threadContextTags={threadContextTags}
                           isRunning={isRunning}
-                          submitDisabled={agentSubmission.disabled}
-                          submitDisabledReason={
-                            agentSubmission.disabledReason
-                          }
+                          submitDisabled={isSendDisabled}
                           submitLabel={t("chat.thread.actions.send")}
-                          composerTools={<UChatAgentComposerTools controller={agent} />}
                           composerEndTools={slots?.ComposerTools ? <slots.ComposerTools inputRef={composerInput} disabled={isComposerDisabled} threadId={activeThreadId} /> : null}
                           onComposerAction={onComposerAction}
                           onRemoveThreadContextTag={onRemoveThreadContextTag}
                           onSubmit={() => {
-                            requestScrollToBottom();
-                            return agentSubmission.submit();
+                            prepareSubmission();
+                            return onSend();
                           }}
                           onCancelSend={onCancelSend}
                           onComposerAttachmentsChange={
@@ -927,14 +933,30 @@ function UChatMessageRow({
     ? durablePresentation.turnProcess : undefined;
   const activeGeneration = hasDurableParts && isActiveRunMessage && !durablePresentation.outcome
     ? durablePresentation.generation : undefined;
-  const [chosenProcessOpen, setProcessOpen] = useProcessDisclosureChoice("turn:" + (turnProcess?.key ?? "pending"), false);
+  const hasThinking = durablePresentation.segments.some(segment => segment.kind === "activity" && segment.thinking.length > 0);
+  const [chosenProcessOpen, setProcessOpen] = useProcessDisclosureChoice("turn:" + (turnProcess?.key ?? "pending"), hasThinking);
   const processOpen = !turnProcess?.collapsible || chosenProcessOpen;
-  const revealProcess = Boolean(turnProcess && focus && durablePresentation.segments.some(segment =>
-    turnProcess.processKeys.has(segment.key) && (
-      (segment.kind === "content" && segment.part.type === "text" && focus.textId !== undefined && segment.part.id === focus.textId) ||
-      (segment.kind === "activity" && segment.items.some(item => item.id === focus.activityId))
-    )
+  const { segments } = durablePresentation;
+  // While streaming, only prose followed by activity is known to be intermediate.
+  // Leave the trailing reply outside until the native answer boundary arrives.
+  const processEnd = turnProcess?.processKeys.size ??
+    segments.reduce((end, segment, index) => segment.kind === "activity" ? index + 1 : end, 0);
+  const revealProcess = Boolean(focus && segments.slice(0, processEnd).some(segment =>
+    (segment.kind === "content" && segment.part.type === "text" && focus.textId !== undefined && segment.part.id === focus.textId) ||
+    (segment.kind === "activity" && segment.items.some(item => item.id === focus.activityId))
   ));
+  const renderSegment = (segment: ActivitySegment) => (
+    segment.kind === "activity" ? <UChatDurableActivity items={segment.items} thinking={segment.thinking} owners={durablePresentation.childLabels}
+      focus={focus?.activityId?{activityId:focus.activityId,requestId:focus.requestId}:undefined}
+      action={ActivityAction?activity=><ActivityAction message={message} activity={activity}/>:undefined} />
+      : segment.kind === "outcome" ? <UChatDurableOutcome item={segment.item} />
+      : <div data-durable-text-id={segment.part.type==="text"?segment.part.id:undefined} tabIndex={segment.part.type==="text"&&segment.part.id?-1:undefined} className="rounded-ui-control focus:outline-none"><MessagePartContent part={segment.part}
+          preferMarkdownForText={preferMarkdownForText}
+          isStreamingText={message.status === "streaming" && isActiveRunMessage && segment.part.type === "text" && segment.part.id?.startsWith("partial:") === true}
+          resolveAttachmentSource={resolveAttachmentSource}
+          onPreviewImage={onPreviewImage} onLoadMedia={onRequestScrollToBottom}
+          workspaceReference={slots?.WorkspaceReferenceLink ? { message, Link: slots.WorkspaceReferenceLink } : undefined} /></div>
+  );
   useLayoutEffect(() => {
     if (turnProcess && revealProcess) setProcessOpen(true);
   }, [turnProcess?.key, focus?.requestId, revealProcess]);
@@ -1088,29 +1110,25 @@ function UChatMessageRow({
                 {turnProcess.collapsible && <ChevronDown className={`size-3.5 shrink-0 motion-safe:transition-transform motion-safe:duration-100 ${processOpen ? "rotate-180" : ""}`} aria-hidden="true" />}
               </button>
             )}
-            {hasDurableParts ? durablePresentation.segments.map(segment => {
-              if (turnProcess && segment.kind === "outcome") return null;
-              const processMember = turnProcess?.processKeys.has(segment.key) === true;
-              const answerMember = turnProcess?.answerKeys.has(segment.key) === true;
-              // Keep the same keyed seats at settlement; only disclosure changes.
-              // A trajectory jump can reveal the original seat before focusing it.
-              return (
-                <UChatProcessDisclosure key={segment.key} open={!processMember || processOpen}
-                  immediate={revealProcess} processRow={processMember} answerRow={answerMember}>
-                  {segment.kind === "activity" ? <UChatDurableActivity items={segment.items} owners={durablePresentation.childLabels}
-                    running={isActiveRunMessage && message.status === "streaming"}
-                    focus={focus?.activityId?{activityId:focus.activityId,requestId:focus.requestId}:undefined}
-                    action={ActivityAction?activity=><ActivityAction message={message} activity={activity}/>:undefined} />
-                    : segment.kind === "outcome" ? <UChatDurableOutcome item={segment.item} />
-                    : <div data-durable-text-id={segment.part.type==="text"?segment.part.id:undefined} tabIndex={segment.part.type==="text"&&segment.part.id?-1:undefined} className="rounded-ui-control focus:outline-none"><MessagePartContent part={segment.part}
-                        preferMarkdownForText={preferMarkdownForText}
-                        isStreamingText={message.status === "streaming" && isActiveRunMessage && segment.part.type === "text" && segment.part.id?.startsWith("partial:") === true}
-                        resolveAttachmentSource={resolveAttachmentSource}
-                        onPreviewImage={onPreviewImage} onLoadMedia={onRequestScrollToBottom}
-                        workspaceReference={slots?.WorkspaceReferenceLink ? { message, Link: slots.WorkspaceReferenceLink } : undefined} /></div>}
-                </UChatProcessDisclosure>
-              );
-            }) : assistantContentParts.map((part, index) => (
+            {hasDurableParts ? (
+              <>
+                {processEnd > 0 && (
+                  <UChatProcessDisclosure open={processOpen} immediate={revealProcess} processRow={!!turnProcess}>
+                    <UChatProcessViewport running={isActiveRunMessage && message.status === "streaming"}
+                      focusRequest={revealProcess ? focus?.requestId : undefined}>
+                      {segments.slice(0, processEnd).map(segment => (
+                        <React.Fragment key={segment.key}>{renderSegment(segment)}</React.Fragment>
+                      ))}
+                    </UChatProcessViewport>
+                  </UChatProcessDisclosure>
+                )}
+                {segments.slice(processEnd).map(segment => turnProcess && segment.kind === "outcome" ? null : (
+                  <UChatProcessDisclosure key={segment.key} open answerRow={turnProcess?.answerKeys.has(segment.key)}>
+                    {renderSegment(segment)}
+                  </UChatProcessDisclosure>
+                ))}
+              </>
+            ) : assistantContentParts.map((part, index) => (
               <MessagePartContent
                 key={`${presentationKey}-${part.type}-${index}`}
                 part={part}

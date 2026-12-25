@@ -1,8 +1,9 @@
 // @vitest-environment jsdom
-import {fireEvent,render,screen,waitFor} from "@testing-library/react";
+import {act,fireEvent,render,screen,waitFor} from "@testing-library/react";
 import {afterEach,beforeAll,expect,test,vi} from "vitest";
 import "@/shared/i18n";
 import i18n from "@/shared/i18n";
+import {createLocalWorkbenchRecovery} from "@/app/workbench/recovery";
 import {WorkbenchRuntime} from "@/app/workbench/runtime";
 import {WorkbenchRuntimeProvider} from "@/app/workbench/react";
 import {WorkbenchSurfaceHost} from "@/app/workbench/WorkbenchSurfaceHost";
@@ -101,4 +102,34 @@ test("skill draft review shows changes, cancellation never saves and confirmatio
   mocks.draft.mockResolvedValueOnce({saved:true,id:"budget-review"});
   fireEvent.click(update);
   await waitFor(()=>expect(mocks.draft).toHaveBeenLastCalledWith(draft,"revision-a"));
+});
+
+test("restores only the selected visible file through its original scoped read",async()=>{
+  const recovery=createLocalWorkbenchRecovery(localStorage,"files-audit",id=>id==="chat:thread:t");
+  const seed=new WorkbenchRuntime(recovery);
+  registerWorkspaceFiles(seed,true);
+  seed.activateSession("chat:thread:t");
+  openWorkspaceFileSurface(seed,{...target,relativePath:"output/other.bin"});
+  const other=seed.active()!.id;
+  openWorkspaceFileSurface(seed,target);
+  seed.dispose();
+  const runtime=new WorkbenchRuntime(recovery);
+  registerWorkspaceFiles(runtime,true);
+  runtime.activateSession("chat:thread:t");
+  mocks.read.mockResolvedValue({target,node:file(target.relativePath),preview:{kind:"text",text:"restored text"}});
+  const hidden=vi.spyOn(document,"hidden","get").mockReturnValue(true);
+  try {
+    render(<WorkbenchRuntimeProvider runtime={runtime}><WorkbenchSurfaceHost primary={<div>Chat</div>}/></WorkbenchRuntimeProvider>);
+    expect(mocks.read).not.toHaveBeenCalled();
+    hidden.mockReturnValue(false);
+    act(()=>{document.dispatchEvent(new Event("visibilitychange"));});
+    expect(await screen.findByText("restored text")).toBeVisible();
+    expect(mocks.read).toHaveBeenCalledWith(source,{scopeKey,relativePath:target.relativePath,view:"preview"});
+    expect(mocks.read.mock.calls.filter(([,o])=>o.view==="preview")).toHaveLength(1);
+    expect(runtime.store.getState().instances[other].dormant).toBe(true);
+    expect(mocks.perform).not.toHaveBeenCalled();
+  } finally {
+    hidden.mockRestore();
+    recovery.remove("chat:thread:t");
+  }
 });

@@ -233,7 +233,6 @@ const deriveCapabilities = (options: ChatRuntimeOptions): ChatRuntimeCapabilitie
   attachments: typeof options.attachmentDriver === "function"
     ? true
     : Boolean(options.attachmentDriver),
-  agentEnabled: false,
   composerActions: options.policies?.composerActions ?? [],
   messagePresentation: options.policies?.messagePresentation ?? {},
 });

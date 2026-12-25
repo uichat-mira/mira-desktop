@@ -31,7 +31,7 @@ const definitions: ToolDefinition[] = [
   definition("web_fetch", "web_search"),
   definition("browser_navigate", "browser_action"),
   definition("browser_assert", "browser_action"),
-  definition("github_repository", "github"),
+  definition("calendar_list", "calendar"),
   definition("mail_query", "mail"),
   definition("news_search", "web_search"),
   definition("chujie_look", "browser_action"),
@@ -59,7 +59,7 @@ describe("core capability scope", () => {
       "web_search",
       "write",
     ]);
-    expect(scope.toolIds.has("github_repository")).toBe(false);
+    expect(scope.toolIds.has("calendar_list")).toBe(false);
     expect(scope.toolIds.has("mail_query")).toBe(false);
     expect(scope.toolIds.has("news_search")).toBe(false);
     expect(scope.toolIds.has("chujie_look")).toBe(false);
@@ -78,7 +78,7 @@ describe("core capability scope", () => {
     expect(coreFlags.get("read")).toBe(true);
     expect(coreFlags.get("apply_patch")).toBe(true);
     expect(coreFlags.get("browser_navigate")).toBe(true);
-    expect(coreFlags.get("github_repository")).toBe(false);
+    expect(coreFlags.get("calendar_list")).toBe(false);
     expect(coreFlags.get("chujie_look")).toBe(false);
   });
 

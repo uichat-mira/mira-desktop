@@ -105,7 +105,7 @@ P5.2 当前施工合同：[#553](https://github.com/uichat-mira/mira-desktop/iss
 
 ### 已裁决的技术方向
 
-- Pi 负责运行，Mira 负责治理，UChat 负责表达。触界唯一网页载体仍是原有 Main-owned sandboxed WebContentsView，保留账号 Session、Thread/occurrence/lease、手动恢复及人机接管。
+- Pi 负责运行，Mira 负责治理，UChat 负责表达。触界唯一网页载体仍是原有 Main-owned sandboxed WebContentsView，保留账号 Session、Thread/occurrence/lease、前台标签自动恢复及人机接管。
 - 学习 Codex：原生 CDP 优先，按需复用固定版本的 Apache-2.0 Playwright 开源组件。不复制 Codex 私有源码、不新增 Chromium、Puppeteer、完整 DevTools MCP、公共调试端口、通用 Broker、独立执行循环或长期双实现。
 - 先物理删除旧自研 DOM 遍历、角色推断、页面内引用 Map、合成 click/value/input/change 与相应旧实现约束。仅在督工分支允许暂缺 snapshot/click/fill/scroll；对模型撤下未实现能力、旧调用真实拒绝；人工浏览、Tab/身份隔离、现有安全保护继续保留。不得以该中间状态合并或宣称验收。
 - 普通导航与读取的事实、真实未确认副作用和权限撤销须区分。通用 Durable approval/resume 与其他工具不在首轮清退范围内；先验证触界自身的导航和错误合同，再单独审议通用治理变更。

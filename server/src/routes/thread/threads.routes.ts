@@ -1,3 +1,4 @@
+import { remoteMessage } from "./access.js";
 import type { FastifyInstance } from "fastify";
 import fs from "node:fs/promises";
 import path from "node:path";
@@ -53,6 +54,7 @@ export const registerThreadRoutes = async (app: FastifyInstance) => {
     routeHandler("Failed to get thread", async (request) => {
       const userId = request.authUser!.id;
       const result = threadService.getThreadById(request.params.id, userId);
+      if(result && (request.remoteDevice||request.cloudRemoteCaller))result.messages=result.messages.map(remoteMessage);
       if (!result) {
         throw notFound(THREAD_NOT_FOUND_MESSAGE);
       }

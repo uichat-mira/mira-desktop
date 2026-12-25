@@ -83,7 +83,7 @@ export async function smokeDurableRestart({backendOrigin,workspaceRoot,restart})
     // fixture. Real provider vision is tested separately by the paid smoke.
     scenario={vision:true,calls:0,fullCalls:0,imageVerified:false};
     const role=await api("/roles","POST",{name:"Vision fixture",llmProfile:{temperature:0.13,topP:0.81,maxTokens:777}});
-    const visionThread=await api("/threads","POST",{title:"Vision fixture",agentEnabled:true,workspaceId:w.id});
+    const visionThread=await api("/threads","POST",{title:"Vision fixture",workspaceId:w.id});
     await api("/threads/"+visionThread.id,"PATCH",{roleId:role.id});
     const png=await sharp({create:{width:32,height:32,channels:3,background:"#fa0000"}}).png().toBuffer();
     const form=new FormData();form.append("file",new Blob([png],{type:"image/png"}),"fixture.png");
@@ -91,7 +91,7 @@ export async function smokeDurableRestart({backendOrigin,workspaceRoot,restart})
     assert.equal(uploadResponse.status,200);
     const uploaded=(await uploadResponse.json()).data;
     const visionUser=randomUUID();
-    const visionResponse=await request("/proxy/chat/default","POST",{id:visionThread.id,messageId:visionUser,clientRequestId:randomUUID(),agentEnabled:true,messages:[{id:visionUser,role:"user",parts:[{type:"text",text:"Describe this attached image."},{type:"image",image:uploaded.url,fileId:uploaded.id,mediaType:uploaded.contentType}]}]});
+    const visionResponse=await request("/proxy/chat/default","POST",{id:visionThread.id,messageId:visionUser,clientRequestId:randomUUID(),messages:[{id:visionUser,role:"user",parts:[{type:"text",text:"Describe this attached image."},{type:"image",image:uploaded.url,fileId:uploaded.id,mediaType:uploaded.contentType}]}]});
     assert.equal(visionResponse.status,200);
     const visionStream=await visionResponse.text();
     const visionMessages=(await api("/threads/"+visionThread.id)).messages;
@@ -111,10 +111,10 @@ export async function smokeDurableRestart({backendOrigin,workspaceRoot,restart})
       scenario={filename:mode+".txt",oldText:"OLD-"+randomUUID(),newText:"NEW-"+randomUUID(),calls:0,fullCalls:0};
       const note=path.join(workspaceRoot,scenario.filename);
       fs.writeFileSync(note,scenario.oldText+"\n");
-      const thread=await api("/threads","POST",{title:"Restart "+mode,agentEnabled:true,workspaceId:w.id});
+      const thread=await api("/threads","POST",{title:"Restart "+mode,workspaceId:w.id});
       const userId=randomUUID(),prompt="Use edit on "+scenario.filename+" to replace "+scenario.oldText+" with "+scenario.newText+". Wait for approval.";
       const initialSubscription=new AbortController();
-      const chat=await request("/proxy/chat/default","POST",{id:thread.id,messageId:userId,clientRequestId:randomUUID(),agentEnabled:true,messages:[{id:userId,role:"user",parts:[{type:"text",text:prompt}]}]},initialSubscription.signal);
+      const chat=await request("/proxy/chat/default","POST",{id:thread.id,messageId:userId,clientRequestId:randomUUID(),messages:[{id:userId,role:"user",parts:[{type:"text",text:prompt}]}]},initialSubscription.signal);
       assert.equal(chat.status,200);
       const first=chat.text().catch(()=>null);
       const detail=()=>api("/threads/"+thread.id);

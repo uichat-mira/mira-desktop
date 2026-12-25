@@ -1,0 +1,27 @@
+{
+  "name": "GitHub",
+  "logo": "github.svg",
+  "homepage": "https://github.com/github/github-mcp-server",
+  "category": "development",
+  "description": {
+    "zh": "查看仓库和提交，处理 Issue、拉取请求与 Actions 工作流。",
+    "en": "Browse repositories, review pull requests, and work with issues and Actions."
+  },
+  "pricing": "account",
+  "provider": "official",
+  "publisher": "GitHub",
+  "mcpServers": {
+    "GitHub": {
+      "url": "https://api.githubcopilot.com/mcp/",
+      "auth": "oauth",
+      "oauth": {
+        "flow": "device",
+        "clientId": "Iv23li60DOYKM6wpvuXn",
+        "issuer": "https://github.com/login/oauth"
+      },
+      "headers": {
+        "X-MCP-Toolsets": "default,actions"
+      }
+    }
+  }
+}

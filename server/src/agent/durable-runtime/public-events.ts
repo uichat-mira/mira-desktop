@@ -9,7 +9,7 @@ import type { Context } from "@earendil-works/chord/context";
 import type { JsonValue } from "@earendil-works/chord/json";
 import type { AssistantMessage } from "pi-ai-durable";
 import { ThinkTagFilter } from "@/services/provider-proxy.service/stream-normalizer";
-import { redactSensitiveValue } from "@/tools/core/redaction";
+import { modelThinking, sanitizeModelText } from "./model-text";
 import { externalMcpModelName } from "@/mcp/external-tool-adapter";
 import { listToolDefinitions, getToolImplementation } from "@/harness/registry";
 
@@ -49,23 +49,7 @@ export function publicText(message:Pick<AssistantMessage,"content">,committed:bo
   // Collapse adjacent ordinary text into one stable public block; native
   // content indices are retained for single-block messages.
   const joined=blocks.map(b=>b.text).join("");
-  // A trailing fragment can become a credential prefix in the next native
-  // revision. Hold the unfinished lexical fragment BEFORE sanitizing. The
-  // committed Entry will release ordinary trailing prose. Never rely on
-  // retroactive redaction of text already sent to a client.
-  let end = joined.length;
-  if (!committed) {
-    while (end > 0) {
-      const code = joined.charCodeAt(end - 1);
-      if (code < 0x21 || code > 0x7e) break;
-      end--;
-    }
-  }
-  const publishable = joined.slice(0, end);
-  const text=String(redactSensitiveValue(publishable
-    .replace(/(["']?(?:api[-_]?key|authorization|password|secret|access[-_]?token|refresh[-_]?token)["']?\s*:\s*)["'][^"']*(?:["']|$)/giu,"$1[REDACTED]")
-    .replace(/\bBearer\s+[A-Za-z0-9._~+\/-]+=*/giu,"Bearer [REDACTED]")
-    .replace(/\b(?:sk-(?:proj-)?[A-Za-z0-9_-]+|gh[pousr]_[A-Za-z0-9_]+)\b/gu,"[REDACTED]")));
+  const {text,publishable}=sanitizeModelText(joined,committed);
   // Redaction can cross content-block boundaries. Coalesce only in that
   // case rather than expose one half of a secret in a different block.
   if(text!==publishable)return text?[{block:blocks[0].block,text}]:[];
@@ -111,6 +95,9 @@ export function createPublicProjection(root:ConversationId,requestId:string){
       removePartials(e.conversationId,ops);
       const m=e.model?.find(m=>m.role==="assistant");
       if(!m)return;
+      const thinking=modelThinking(m,true);
+      if(thinking)upsert({...identity("thinking:"+e.id,e.conversationId),kind:"model_thinking",
+        entryId:e.id,text:thinking,committed:true},ops);
       for(const b of publicText(m,true))upsert({...identity("entry:"+e.id+":"+b.block,e.conversationId),
         kind:"text",entryId:e.id,taskId:e.byTaskId,block:b.block,text:b.text,committed:true,
         ...(m.stopReason==="aborted"||m.stopReason==="error"||m.stopReason==="length"?{interrupted:true}:{})},ops);
@@ -153,6 +140,11 @@ export function createPublicProjection(root:ConversationId,requestId:string){
     const items:PublicActivity[]=m&&taskId&&attempt?publicText(m as AssistantMessage,false).map(b=>({
       ...identity("partial:"+id+":"+taskId+":"+attempt+":"+b.block,id),kind:"text",taskId,attempt,block:b.block,text:b.text,committed:false
     })):[];
+    if(m&&taskId&&attempt){
+      const thinking=modelThinking(m as AssistantMessage,false);
+      if(thinking)items.unshift({...identity("thinking:"+id+":"+taskId+":"+attempt,id),
+        kind:"model_thinking",taskId,attempt,text:thinking,committed:false});
+    }
     if(live.generation&&taskId&&attempt)items.unshift({
       ...identity("generation:"+id+":"+taskId+":"+attempt,id),kind:"generation",taskId,attempt,
       status:live.generation.retry?"retrying":live.generation.deferred?"deferred":"generating",

@@ -447,3 +447,15 @@ test("Durable provider identity rejects changes to the persisted native session 
   expect(changed.model.provider).not.toBe(original.model.provider);
   await expect(openDurableCandidate({storageRoot,owner,model:changed.model,models:changed.models})).rejects.toThrow(/binding changed/);
 });
+
+test("only retain credentials for a same-protocol official OpenAI path correction", () => {
+  const endpoint = "https://api.openai.com/v1";
+  const input = { name: "OpenAI", protocol: "openai-responses", models: [], endpoint };
+  const { id } = languageModelProviders.create(1, { ...input, endpoint: endpoint + "/responses", apiKey: "fixture-key" });
+  for (const change of [{ protocol: "openai-completions" }, { endpoint: "https://api.openai.com.example.org/v1" },
+    { endpoint: endpoint + "/other" }, { endpoint: "http://api.openai.com/v1" }]) {
+    expect(() => languageModelProviders.update(1, id, { ...input, ...change })).toThrow(/explicit API key/);
+  }
+  languageModelProviders.update(1, id, input);
+  expect(languageModelProviders.resolve(1, id)).toMatchObject({ endpoint, apiKey: "fixture-key" });
+});

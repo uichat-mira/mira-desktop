@@ -18,6 +18,8 @@ related:
 
 # Mira 能力与 MCP 架构收敛：维护者方向与调查
 
+> 历史研究说明（2026-12-21）：本文是 2026-12-09 的方向与调查记录，其中部分后续工作已经落地（Atlas 宿主、内置 MCP、统一客户端等）；当前事实见 [[ATLAS_CURRENT_TRUTH]]、[[TOOL_CURRENT_TRUTH]] 与 [[AGENT_CURRENT_TRUTH]]。本文不再代表当前实现状态。
+
 2026-12-09。维护者已确认以下三个方向，本文为决策记录及后续工程调查入口，不是当前实现真相、施工授权、任务台账或验收结论。调查基线为 Desktop dev `c18abc294580375240297a4b48f3adf57e28d36e`（本机工作树与远端 dev 当时一致）；Pi 安装版本 1.8.0。组织规范 main revision 2026-09-16.2。
 
 ## 1. 已确认的三大方向
@@ -55,9 +57,9 @@ related:
 | [harness/profiles/resolver.ts](../../server/src/harness/profiles/resolver.ts) | 已有 authored capability profiles 与 supportingToolIds。核心为 workspace_lookup(4)、workspace_edit(5)、web(2)、browser(12)、terminal_execution(1)；数字是蓝图成员数，不代表当前所有工具已就绪。 |
 | [mcp/core/definitions.ts](../../server/src/mcp/core/definitions.ts) / [harness/invocations.ts](../../server/src/harness/invocations.ts) | 中立业务工具合同、权限、调用生命周期仍依赖 MCP 目录；仅搬目录不足以完成解耦。 |
 | [mcp/external-tool-adapter.ts](../../server/src/mcp/external-tool-adapter.ts) | 协议工具投影为 Mira ToolDefinition，再进入 Registry；canonical ID 为 mcp:<serverId>:tool:<slug>。当前外部投影一律标 network/approval/longRunning；来源、transport、业务风险应分辨，不自动信任远端 annotations。仅 tool 被投影，resources/prompts 不等于工具。 |
-| [mcp/external.ts](../../server/src/mcp/external.ts) | 已用 Pi MCP McpClient、StdioTransport、StreamableHttpTransport。当前要求 2025-06-18，并明确拒绝协商到 2026-07-28；新协议不是当前生产能力。连接、发现、Agent Access、readiness 与实际调用分别校验。 |
+| [mcp/external.ts](../../server/src/mcp/external.ts) | 已用 Pi MCP McpClient、StdioTransport、StreamableHttpTransport。协议由 Pi 自动协商。已验证 2025-06-18、2025-11-25 与 2026-07-28，连接详情显示实际版本。连接、发现、Agent Access、readiness 与实际调用分别校验。 |
 | [agent/durable-runtime/governance.ts](../../server/src/agent/durable-runtime/governance.ts) | 已通过 defineExtension/defineTool 创建 run-local 原生注册与 deferred/tool_search；现有执行仍进入 Mira 治理/Harness，不能宣称全部原生化。 |
-| [ConnectorCatalog.tsx](../../desktop/src/features/Extensions/Connectors/components/ConnectorCatalog.tsx) | 内部 atlas/github/notion/touchRealm 是导航入口，注释明确不是 runtime connection records；外部 MCP 有连接状态和 agentEnabled。 |
+| [连接器](../../desktop/src/features/Extensions/Connectors/index.tsx) | Notion 通过外部 MCP 连接。连接状态和 Agent 使用权限分别记录。 |
 | [useCapabilities.ts](../../desktop/src/features/Extensions/Capabilities/hooks/useCapabilities.ts) / [utils.ts](../../desktop/src/features/Extensions/Capabilities/utils.ts) | 内外工具数据在前端拼接，外部 readiness 部分在前端再推导；统一后台投影有实际产品价值。 |
 | [mcp/routes.ts](../../server/src/mcp/routes.ts) / [routes/remote-mcp.ts](../../server/src/routes/remote-mcp.ts) | GET /mcp/tools、POST /mcp/invocations、/mcp/external/servers/* 是产品 API；POST /mcp 才是标准远程协议出口。不要因为路径同名而混淆。 |
 | [remote-tool-gateway.service.ts](../../server/src/services/remote-tool-gateway.service.ts) | 远程出口消费同一 authored core scope，但仅准入 internal 且满足现有条件的工具。解耦可反转依赖，不能自动将所有内部/外部 MCP 暴露给 Mobile/Relay。 |

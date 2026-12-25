@@ -228,15 +228,15 @@ test("UChatThreadView keeps attachments functional in the compact user message e
   assert.equal(submittedParts?.some((part) => part.type === "file"), true);
 });
 
-test("UChatThreadView shows loading skeleton instead of welcome hero while hydrating a persisted thread", () => {
-  render(
+function threadView(id: string, loading = false) {
+  return (
     <UChatThreadView
-      activeThreadId="thread-1"
+      activeThreadId={id}
       title="Thread"
-      messages={[]}
+      messages={loading ? [] : [baseAssistantMessage({ threadId: id })]}
       composer={{ text: "", attachments: [] }}
       runStatus={{ type: "idle" }}
-      threadStatus="loading"
+      threadStatus={loading ? "loading" : "ready"}
       capabilities={{ composerActions: [], messagePresentation: {} }}
       placeholder="Type"
       isSendDisabled={false}
@@ -246,11 +246,95 @@ test("UChatThreadView shows loading skeleton instead of welcome hero while hydra
       onComposerAction={() => {}}
       threadContextTags={[]}
       resolveAttachmentSource={(value) => value}
-    />,
+    />
   );
+}
 
-  assert.ok(screen.getByTestId("uchat-thread-loading-skeleton"));
-  assert.equal(screen.queryByText(i18n.t("chat.thread.empty.heading")), null);
+test("thread loading waits 500ms for the full viewport skeleton and fades only the requested history", () => {
+  vi.useFakeTimers();
+  const animate = vi.fn();
+  const original = Object.getOwnPropertyDescriptor(HTMLElement.prototype, "animate");
+  Object.defineProperty(HTMLElement.prototype, "animate", { configurable: true, value: animate });
+  try {
+    const { container, rerender } = render(threadView("a", true));
+    const skeleton = () => screen.queryByTestId("uchat-thread-loading-skeleton");
+    assert.ok(container.querySelector('[aria-busy="true"]'));
+    assert.equal(skeleton(), null);
+    assert.equal(screen.queryByText(i18n.t("chat.thread.empty.heading")), null);
+    act(() => vi.advanceTimersByTime(450));
+    rerender(threadView("b", true));
+    act(() => vi.advanceTimersByTime(499));
+    assert.equal(skeleton(), null);
+    act(() => vi.advanceTimersByTime(1));
+    assert.ok(skeleton());
+    rerender(threadView("b"));
+    assert.equal(skeleton(), null);
+    expect(animate).toHaveBeenCalledWith([{ opacity: 0 }, { opacity: 1 }], { duration: 120, easing: "ease-out" });
+    rerender(threadView("a"));
+    expect(animate).toHaveBeenCalledTimes(1);
+  } finally {
+    if (original) Object.defineProperty(HTMLElement.prototype, "animate", original);
+    else Reflect.deleteProperty(HTMLElement.prototype, "animate");
+    vi.useRealTimers();
+  }
+});
+
+test("welcome submission slides only the composer from its measured position", () => {
+  const animate = vi.fn();
+  const original = Object.getOwnPropertyDescriptor(HTMLElement.prototype, "animate");
+  Object.defineProperty(HTMLElement.prototype, "animate", { configurable: true, value: animate });
+  try {
+    const first = (id: string | null, messages: ChatMessage[]) => (
+      <UChatThreadView {...threadView("new").props} activeThreadId={id} messages={messages}
+        composer={{ text: "Hello", attachments: [] }} runStatus={{ type: id ? "running" : "idle" }} />
+    );
+    const { rerender } = render(first(null, []));
+    const editor = screen.getByPlaceholderText("Type");
+    let top = 280;
+    const rect = vi.spyOn(HTMLElement.prototype, "getBoundingClientRect").mockImplementation(() => new DOMRect(0, top, 600, 120));
+    try {
+      fireEvent.keyDown(editor, { key: "Enter", ctrlKey: true });
+      top = 640;
+      rerender(first("new", []));
+      expect(screen.getByPlaceholderText("Type")).toBe(editor);
+      expect(animate).toHaveBeenCalledWith(
+        [{ transform: "translateY(-360px)" }, { transform: "translateY(0)" }],
+        expect.objectContaining({ duration: 240 }),
+      );
+      rerender(first("new", [baseUserMessage(), baseAssistantMessage()]));
+      rerender(threadView("cached"));
+      expect(animate).toHaveBeenCalledTimes(1);
+    } finally {
+      rect.mockRestore();
+    }
+  } finally {
+    if (original) Object.defineProperty(HTMLElement.prototype, "animate", original);
+    else Reflect.deleteProperty(HTMLElement.prototype, "animate");
+  }
+});
+
+test("switching threads restores a reader and follows a growing tail independently", () => {
+  const { container, rerender } = render(threadView("a"));
+  const viewport = container.querySelector<HTMLElement>("[aria-busy]")!;
+  let height = 1200;
+  Object.defineProperties(viewport, {
+    clientHeight: { value: 400 },
+    scrollHeight: { get: () => height },
+  });
+  viewport.scrollTop = 235;
+  fireEvent.scroll(viewport);
+  rerender(threadView("b"));
+  assert.equal(viewport.scrollTop, height);
+  viewport.scrollTop = 800;
+  fireEvent.scroll(viewport);
+  rerender(threadView("a"));
+  assert.equal(viewport.scrollTop, 235);
+  height = 1800;
+  rerender(threadView("b"));
+  assert.equal(viewport.scrollTop, height);
+  rerender(threadView("a", true));
+  rerender(threadView("a"));
+  assert.equal(viewport.scrollTop, 235);
 });
 
 test("UChatThreadView still shows welcome hero for the draft welcome state", () => {
@@ -276,7 +360,7 @@ test("UChatThreadView still shows welcome hero for the draft welcome state", () 
 
   const heroImage = container.querySelector('img[src*="welcome-astronaut-hero.png"]');
   assert.ok(heroImage);
-  assert.equal(screen.queryByTestId("uchat-thread-loading-skeleton"), null);
+  assert.equal(container.querySelector('[aria-busy="true"]'), null);
 });
 
 test("UChatThreadView still shows legacy tool trace card when no execution trace exists", () => {
@@ -330,11 +414,8 @@ test("UChatThreadView calls onAgentSend when the Agent button is clicked", () =>
       isSendDisabled={false}
       onComposerTextChange={() => {}}
       onComposerAttachmentsChange={() => {}}
-      onSend={() => {}}
+      onSend={onAgentSend}
       agent={{
-        enabled: true,
-        submissionAvailability: { enabled: true },
-        onSubmit: onAgentSend,
         onApprove: () => {},
         onReject: () => {},
       }}
@@ -351,12 +432,12 @@ test("UChatThreadView calls onAgentSend when the Agent button is clicked", () =>
   fireEvent.click(submit);
   assert.equal(onAgentSend.mock.calls.length, 1);
   assert.equal(
-    screen.queryByRole("button", { name: i18n.t("chat.thread.agent.run") }),
+    screen.queryByRole("button", { name: /Run in Agent mode|以智能体模式运行/ }),
     null,
   );
 });
 
-test("UChatThreadView renders Agent mode through the composer tools slot", () => {
+test("UChatThreadView keeps composer tools without a mode switch", () => {
   render(
     <UChatThreadView
       activeThreadId="thread-1"
@@ -371,11 +452,6 @@ test("UChatThreadView renders Agent mode through the composer tools slot", () =>
       onComposerTextChange={() => {}}
       onComposerAttachmentsChange={() => {}}
       onSend={() => {}}
-      agent={{
-        enabled: false,
-        toggleAvailability: { enabled: true },
-        onToggle: () => {},
-      }}
       onComposerAction={() => {}}
       threadContextTags={[]}
       resolveAttachmentSource={(value) => value}
@@ -385,98 +461,11 @@ test("UChatThreadView renders Agent mode through the composer tools slot", () =>
     />,
   );
 
-  const toggle = screen.getByRole("button", { name: "Return to Agent" });
+  assert.equal(screen.queryByRole("button", { name: /Return to Agent|Compatibility Chat/ }), null);
   const additionalTool = screen.getByText("Additional composer tool");
   const composerSurface = screen.getByRole("textbox").parentElement;
   assert.ok(composerSurface);
-  assert.equal(composerSurface.contains(toggle), true);
   assert.equal(composerSurface.contains(additionalTool), true);
-});
-
-test("UChatThreadView disables send arrow when Agent is enabled but workspace is unavailable", () => {
-  const onAgentSend = vi.fn();
-  const onSend = vi.fn();
-
-  render(
-    <UChatThreadView
-      activeThreadId={null}
-      title="Thread"
-      messages={[]}
-      composer={{ text: "hello", attachments: [] }}
-      runStatus={{ type: "idle" }}
-      threadStatus="ready"
-      capabilities={{ composerActions: [], messagePresentation: {} }}
-      placeholder="Type"
-      isSendDisabled={false}
-      onComposerTextChange={() => {}}
-      onComposerAttachmentsChange={() => {}}
-      onSend={onSend}
-      agent={{
-        enabled: true,
-        onSubmit: onAgentSend,
-        onApprove: () => {},
-        onReject: () => {},
-        submissionAvailability: {
-          enabled: false,
-          disabledReason: "Bind a workspace before using Agent.",
-        },
-      }}
-      onComposerAction={() => {}}
-      threadContextTags={[]}
-      resolveAttachmentSource={(value) => value}
-    />,
-  );
-
-  const button = screen.getByRole("button", {
-    name: i18n.t("chat.thread.actions.send"),
-  });
-  assert.equal(button.hasAttribute("disabled"), true);
-  fireEvent.click(button);
-  assert.equal(onAgentSend.mock.calls.length, 0);
-  assert.equal(onSend.mock.calls.length, 0);
-});
-
-test("UChatThreadView keeps normal send enabled when Agent toggle is off", () => {
-  const onAgentSend = vi.fn();
-  const onSend = vi.fn();
-
-  render(
-    <UChatThreadView
-      activeThreadId={null}
-      title="Thread"
-      messages={[]}
-      composer={{ text: "hello", attachments: [] }}
-      runStatus={{ type: "idle" }}
-      threadStatus="ready"
-      capabilities={{ composerActions: [], messagePresentation: {} }}
-      placeholder="Type"
-      isSendDisabled={false}
-      onComposerTextChange={() => {}}
-      onComposerAttachmentsChange={() => {}}
-      onSend={onSend}
-      agent={{
-        enabled: false,
-        onSubmit: onAgentSend,
-        onApprove: () => {},
-        onReject: () => {},
-        submissionAvailability: {
-          enabled: false,
-          disabledReason: "Bind a workspace before using Agent.",
-        },
-      }}
-      onComposerAction={() => {}}
-      threadContextTags={[]}
-      resolveAttachmentSource={(value) => value}
-    />,
-  );
-
-  const button = screen.getByRole("button", {
-    name: i18n.t("chat.thread.actions.send"),
-  });
-  assert.equal(button.hasAttribute("disabled"), false);
-  fireEvent.click(button);
-  assert.equal(onSend.mock.calls.length, 1);
-  assert.equal(onAgentSend.mock.calls.length, 0);
 });
 
 test("UChatThreadView renders the ComposerTools slot", () => {
@@ -684,7 +673,7 @@ test("UChatThreadView shows agent running copy for streaming agent reply", () =>
       onComposerTextChange={() => {}}
       onComposerAttachmentsChange={() => {}}
       onSend={() => {}}
-      agent={{ enabled: true, running: true }}
+      agent={{ running: true }}
       onComposerAction={() => {}}
       threadContextTags={[]}
       resolveAttachmentSource={(value) => value}
@@ -725,7 +714,6 @@ test("UChatThreadView shows approve and reject actions for waiting approval agen
       onComposerAttachmentsChange={() => {}}
       onSend={() => {}}
       agent={{
-        enabled: true,
         onApprove: onApproveAgentRun,
         onReject: () => Promise.resolve(),
       }}
@@ -770,7 +758,6 @@ test("UChatThreadView calls approve action for waiting approval agent messages",
       onComposerAttachmentsChange={() => {}}
       onSend={() => {}}
       agent={{
-        enabled: true,
         onApprove: onApproveAgentRun,
         onReject: () => Promise.resolve(),
       }}
@@ -820,7 +807,6 @@ test("UChatThreadView calls reject action for waiting approval agent messages", 
       onComposerAttachmentsChange={() => {}}
       onSend={() => {}}
       agent={{
-        enabled: true,
         onApprove: () => Promise.resolve(),
         onReject: onRejectAgentRun,
       }}
@@ -872,7 +858,6 @@ test("UChatThreadView shows inline error and re-enables buttons when approval fa
       onComposerAttachmentsChange={() => {}}
       onSend={() => {}}
       agent={{
-        enabled: true,
         onApprove: onApproveAgentRun,
         onReject: () => Promise.resolve(),
       }}
@@ -1106,6 +1091,22 @@ test("native live generation remains visible after public prose and disappears a
   expect(container.querySelectorAll("[data-uchat-waiting-dots]")).toHaveLength(0);
   rerender(view([{...generation,value:{...generation.value,status:"deferred"}}],true));
   expect(screen.getByText("Waiting for the model…")).toBeVisible();
+  rerender(view([generation,{type:"data",name:"durable-activity",value:{
+    id:"thinking:1:2:1",kind:"model_thinking",conversationId:1,taskId:2,attempt:1,committed:false,text:"Checking"
+  }}],true));
+  expect(screen.getByText("Checking")).toBeVisible();
+  const processWindow = screen.getByText("Checking").closest("[data-uchat-process-viewport]");
+  expect(processWindow).not.toBeNull();
+  rerender(view([{type:"data",name:"durable-activity",value:{
+    id:"thinking:8",kind:"model_thinking",conversationId:1,entryId:8,committed:true,text:"Checked"
+  }},{type:"text",id:"entry:8:1",text:"Done"},{type:"data",name:"durable-activity",value:{
+    id:"outcome:run",kind:"run_outcome",conversationId:1,status:"answered",answerEntryId:8,effectsUncertain:false
+  }}],false));
+  expect(screen.queryByText("Checking")).toBeNull();
+  expect(screen.getByText("Checked")).toBeVisible();
+  expect(screen.getByText("Checked").closest("[data-uchat-process-viewport]")).toBe(processWindow);
+  expect(screen.getByText("Done").closest("[data-uchat-process-viewport]")).toBeNull();
+  expect(screen.getByText("Done")).toBeVisible();
   rerender(view([{type:"text",id:"entry:8:0",text:"Finished."},{type:"data",name:"durable-activity",value:{id:"outcome:run",kind:"run_outcome",conversationId:1,status:"answered",answerEntryId:8,effectsUncertain:false}}],false));
   expect(screen.queryByText("Model generating…")).toBeNull();
   expect(screen.queryByText("Waiting to retry…")).toBeNull();
@@ -1200,4 +1201,34 @@ test("user and assistant bubbles fill available message width without role-speci
   expect(assistant).toHaveClass("w-full","max-w-full");
   expect(assistant.parentElement).toHaveClass("flex-1","min-w-0");
   expect(user.className+user.parentElement!.className+assistant.parentElement!.className).not.toMatch(/max-w-\[/);
+});
+
+test("one process viewport spans thinking, public commentary and later tools, excluding the answer", () => {
+  const data = (value: object) => ({type:"data" as const, name:"durable-activity", value:{conversationId:1,...value}});
+  const parts: ChatMessage["parts"] = [
+    data({kind:"model_thinking",id:"thinking:1",entryId:1,committed:true,text:"First thought"}),
+    {type:"text",id:"entry:1:1",text:"I will check the standings."},
+    data({kind:"tool",id:"tool:2",taskId:2,callId:"a",toolId:"read",status:"failed"}),
+    data({kind:"model_thinking",id:"thinking:3",entryId:3,committed:true,text:"Second thought"}),
+    data({kind:"tool",id:"tool:4",taskId:4,callId:"b",toolId:"read",status:"completed"}),
+    {type:"text",id:"entry:5:0",text:"Final standings."},
+  ];
+  const view = (running:boolean) => <UChatThreadView activeThreadId="thread-1" title="Thread"
+    messages={[baseAssistantMessage({status:running?"streaming":"complete",parts:running?parts:[...parts,
+      data({kind:"run_outcome",id:"outcome:run",status:"answered",answerEntryId:5,effectsUncertain:false})]})]}
+    composer={{text:"",attachments:[]}} runStatus={{type:running?"running":"idle"}} threadStatus="ready"
+    capabilities={{composerActions:[],messagePresentation:{}}} placeholder="Type" isSendDisabled={false}
+    onComposerTextChange={()=>{}} onComposerAttachmentsChange={()=>{}} onSend={()=>{}} onComposerAction={()=>{}}
+    threadContextTags={[]} resolveAttachmentSource={v=>v}/>;
+  const {container,rerender} = render(view(true));
+  const viewport = container.querySelector("[data-uchat-process-viewport]")!;
+  for (const running of [true,false]) {
+    if (!running) rerender(view(false));
+    expect(container.querySelectorAll("[data-uchat-process-viewport]")).toHaveLength(1);
+    expect(viewport).toBeVisible();
+    expect(viewport).toContainElement(screen.getByText("I will check the standings."));
+    expect(viewport.querySelectorAll("[data-durable-thinking]")).toHaveLength(2);
+    expect(viewport.querySelectorAll("[data-durable-activity-id]")).toHaveLength(2);
+    expect(viewport).not.toContainElement(screen.getByText("Final standings."));
+  }
 });

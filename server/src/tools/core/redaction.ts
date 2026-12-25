@@ -9,6 +9,7 @@ export const redactSensitiveValue = (
     return secrets
       .filter(Boolean)
       .reduce((current, secret) => current.split(secret).join("[REDACTED]"), value)
+      .replace(/([?&]key=)[^&#\s"'<>]+/giu, "$1[REDACTED]")
       .replace(SENSITIVE_TEXT, "$1[REDACTED]");
   }
   if (Array.isArray(value)) {

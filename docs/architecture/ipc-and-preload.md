@@ -255,3 +255,13 @@ Remote V1 Tailscale pairing and cloud account remain separate.
 - `README.md`
 - `api-response-spec.md`
 - `model-config-api.md`
+
+## 右侧工作区的用户终端
+
+仅本机 Electron 主窗口的应用主 frame 可挂载用户终端。共享平台适配器调用 desktopUserTerminal.mount / close，隔离 preload 在封闭 Shadow DOM 内持有 xterm、输入和尺寸事件。业务页面不接收原始输出或命令发送接口。Main 通过 workspace-files 和 native-target 复核本地登录、Thread 工作区根及文件身份，未取得工作区时拒绝启动。工作区是初始目录，交互式 shell 使用当前系统用户权限，没有文件沙箱。
+
+每个 Workbench occurrence 拥有独立的 Node 子进程和 PTY。使用后端同款独立 Node 可执行文件和 server 目录中的 node-pty，通过私有 IPC 收发数据，不增加 HTTP 路由。shell 输入不经过 Agent 工具，Agent 不能附着用户会话。切换对话或隐藏面板保留进程和最多 3000 行滚动历史；关闭标签、释放会话、主页面重新导航或退出时断开。进程、终端内容及命令均不写入 Workbench 恢复记录。桌面打包使用共享 shell staging 同步 xterm、fit 插件及许可证。
+
+macOS 的用户终端在默认 Shell 为 Zsh 时，用随应用安装的 electron/terminal-zsh/.zshenv 引导提示符。worker 从 server 目录定位同级 electron 资源。引导脚本先还原原有 ZDOTDIR 并加载用户 .zshenv，其余登录文件和插件由 Zsh 正常加载。交互提示符用 workspace 表示初始目录，分支采用字面量展开。终端主题将扩展色 173 映射至品牌色。已有会话和 Agent 终端不注入命令。
+
+Windows 用户终端通过 powershell.exe -NoLogo -NoExit -Command 加载固定的两行 prompt 函数，保留用户 Profile 的正常加载顺序。工作区路径单独经进程环境传入，读取后移除该环境项。提示符显示当前相对路径与 Git 分支，保留上一条原生命令的退出码，不修改 Profile 文件。

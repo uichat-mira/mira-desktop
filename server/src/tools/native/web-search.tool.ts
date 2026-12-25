@@ -100,6 +100,7 @@ export const webSearchTool: ToolImplementation = {
       sideEffect: "network",
       requiresApproval: false,
       networkAccess: true,
+      publicDataOnly: true,
     },
   },
   execute: async (context) => {

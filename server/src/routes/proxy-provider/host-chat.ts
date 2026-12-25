@@ -1,0 +1,205 @@
+import { threadModel } from "@/language-models/thread-model";
+import { createHash } from "node:crypto";
+import { getHarnessEnvironmentSnapshot } from "@/harness/environment.js";
+import { channelAccessCurrent, currentConversationRoot, ensureConversationRoot, isSharedAudience, type Binding } from "@/integrations/pi-channel/bindings.js";
+import { threadService } from "@/services/thread.service.js";
+import {
+  roleService,
+  type RoleLlmProfileResponse,
+} from "@/services/role.service.js";
+import { threadRequestContextNode } from "@/services/shared-nodes/thread-request-context.node.js";
+import {
+  normalizeProxyChatMessages,
+  getNormalizedMessageText,
+  type NormalizedChatMessage,
+  type ProxyChatMessageInput,
+} from "@/services/provider-proxy.message-protocol.js";
+import { hasActiveDurableChat, startDurableChat } from "@/agent/durable-runtime/chat-transport";
+import { assertDurableHostRuntime } from "@/agent/runtime-selection";
+import { persistVisibleUserMessage } from "./message-persistence.js";
+import { resolveChatToolSurface } from "./chat-tool-surface.js";
+import { badRequest, createRouteError } from "@/utils/route-errors.js";
+import type { ProviderChatBody, ProviderChatParams } from "./types.js";
+
+const collectThreadRequestContext = (
+  thread: NonNullable<ReturnType<typeof threadService.getThreadSummaryById>>,
+  userId: number,
+  workspaceRoot: string,
+  privateContext: boolean,
+) => {
+  const { terminal } = getHarnessEnvironmentSnapshot();
+  return threadRequestContextNode.createRequestContext(
+    {
+      ...thread,
+      ...(privateContext ? {} : { roleId: null, memoryContext: null, contextSummary: null }),
+      executionEnvironment: {
+        platform: process.platform,
+        shellFamily: terminal.shellProfile.shellFamily,
+        shellExecutable: terminal.shellProfile.shell,
+        workspaceRoot: privateContext ? workspaceRoot : "/workspace",
+        cwd: privateContext ? workspaceRoot : "/workspace",
+        availableTools: resolveChatToolSurface(!privateContext).map((tool) => tool.id),
+      },
+    },
+    userId,
+  ).messages;
+};
+
+const resolveThreadRoleLlmParams = (
+  roleId: string | null,
+  userId: number,
+): Record<string, unknown> | undefined => {
+  if (!roleId) return undefined;
+  const role = roleService.getRoleById(roleId, userId);
+  if (!role) {
+    return undefined;
+  }
+
+  const profile = role.llmProfile as RoleLlmProfileResponse;
+  const params = Object.fromEntries(
+    Object.entries({
+      temperature: profile.temperature,
+      topP: profile.topP,
+      topK: profile.topK,
+      maxTokens: profile.maxTokens,
+      frequencyPenalty: profile.frequencyPenalty,
+      presencePenalty: profile.presencePenalty,
+    }).filter(([, value]) => typeof value === "number"),
+  );
+
+  return Object.keys(params).length > 0 ? params : undefined;
+};
+
+/**
+ * Build model context from the Host's persisted canonical conversation.
+ * Cloud/Mobile must never be the authority for an existing Host transcript.
+ */
+const hostHistoryForProvider = (
+  messages: ReturnType<typeof threadService.getMessages>,
+): NormalizedChatMessage[] => normalizeProxyChatMessages(
+  messages.flatMap((message): ProxyChatMessageInput[] => {
+    if (message.role !== "system" && message.role !== "user" &&
+        message.role !== "assistant") return [];
+    const parts = message.parts.filter(
+      (part): part is Extract<ProxyChatMessageInput["parts"][number],
+        { type: "text" | "image" | "file" }> => part.type !== "data",
+    );
+    if (!parts.length && message.content.trim()) {
+      parts.push({ type: "text", text: message.content });
+    }
+    if (!parts.length) return [];
+    return [{
+      id: message.id, role: message.role, parts,
+    }];
+  }),
+);
+
+/** Shared admission for the Desktop editor and authenticated append-only callers.
+ * The callback is internal and runs synchronously inside the Host transaction. */
+export async function submitHostChat({
+  userId, provider, body, isRemoteCaller, localBrowserToken, channelBinding, onAdmitted,
+}: {
+  userId: number | undefined;
+  provider: ProviderChatParams["provider"];
+  body: ProviderChatBody;
+  isRemoteCaller: boolean;
+  localBrowserToken?: string;
+  /** Trusted server-side binding only. Never sourced from the chat request body. */
+  channelBinding?: Binding;
+  onAdmitted?: (runId: string) => void;
+}) {
+  let messages = normalizeProxyChatMessages(body.messages);
+
+  if (messages.length === 0) {
+    throw badRequest("No valid chat messages provided");
+  }
+  const appendRequest = body.appendAtTail;
+  // Paired devices and Cloud Mobile both enter this same business route.
+  // Neither may use Desktop branch-edit persistence by omitting the
+  // canonical append cursor: that could truncate Host history the Mobile
+  // client has not seen yet.
+  if (isRemoteCaller && !appendRequest) {
+    throw badRequest(
+      "Remote chat sends require appendAtTail with the canonical Host tail",
+    );
+  }
+  if (appendRequest && (provider !== "default" ||
+      typeof body.id !== "string" || !userId ||
+      typeof body.messageId !== "string" ||
+      !body.messageId.trim() ||
+      messages.length !== 1 || messages[0]?.role !== "user")) {
+    throw badRequest("Canonical append requires a single user turn, thread, message id and authenticated owner");
+  }
+
+  if (provider !== "default") {
+    throw badRequest("Explicit legacy chat providers are retired; configure the main language model");
+  }
+  const { id: threadId } = body;
+  if (!threadId || !userId) throw badRequest("Durable Agent chat requires an authenticated owned thread");
+  const thread = threadService.getThreadSummaryById(threadId, userId);
+  if (!thread) throw createRouteError({ statusCode: 404, code: "THREAD_NOT_FOUND", message: "Thread not found" });
+  if (thread.knowledgeBaseId) throw badRequest("Legacy knowledge-base chat has been retired; start a new conversation with Atlas");
+  assertDurableHostRuntime();
+  if (hasActiveDurableChat(threadId, userId))
+    throw badRequest("An unsettled Durable run owns this thread; resolve the existing run before sending a new turn");
+  if (!appendRequest && !body.clientRequestId?.trim())
+    throw badRequest("Durable Desktop chat requires a stable clientRequestId for this send");
+
+  const before = threadService.getMessages(threadId, userId);
+  const appendMessage = appendRequest ? messages[0] : undefined;
+  const tailConflict = () => createRouteError({statusCode:409,code:"THREAD_TAIL_CONFLICT",message:"Desktop conversation changed; reload history before sending"});
+  if (appendRequest) {
+    if ((before.at(-1)?.id ?? null) !== appendRequest.expectedTailMessageId) throw tailConflict();
+    messages = [...hostHistoryForProvider(before), {...appendMessage!, id: body.messageId}];
+  }
+  const channelAccess = channelBinding && { id: channelBinding.id, audience: channelBinding.audience };
+  if (channelAccess && !channelAccessCurrent(userId, threadId, channelAccess)) throw badRequest("Channel binding changed");
+  const root = ensureConversationRoot(userId, threadId, channelAccess);
+  if (!root) throw badRequest("Agent workspace is unavailable");
+  const privateContext = !isSharedAudience(channelAccess);
+  const requestContextMessages = collectThreadRequestContext(thread, userId, root, privateContext);
+  const roleParams = privateContext ? resolveThreadRoleLlmParams(thread.roleId, userId) : undefined;
+  const selected = threadModel(threadId);
+  const roleLlmParams = selected ? { ...roleParams, threadModel: selected } : roleParams;
+  // Preflight the same resolver and context projection used by the
+  // native execution path. A failure must precede message persistence.
+  const { preflightConfiguredDurableChat } = await import("@/agent/durable-runtime/configured-model");
+  let prepared:Awaited<ReturnType<typeof preflightConfiguredDurableChat>>;
+  try {
+    prepared=await preflightConfiguredDurableChat({userId,messages,requestContextMessages,params:roleLlmParams});
+  } catch (error) {
+    const detail=error instanceof Error&&/^(Main model is not configured|The configured Pi AI protocol requires an API key|Configured Main model does not declare image input support|Durable images require|Invalid (?:or oversized )?Durable image|Durable document attachments)/.test(error.message)?": "+error.message:"";
+    throw badRequest("The configured main model or conversation context are not supported by the Durable candidate"+detail);
+  }
+  // The lazy module load yields. Recheck ownership immediately before
+  // the synchronous persistence/admission boundary.
+  if(hasActiveDurableChat(threadId,userId))
+    throw badRequest("An unsettled Durable run owns this thread; resolve the existing run before sending a new turn");
+  const liveModel = threadModel(threadId);
+  if (liveModel?.providerId !== selected?.providerId || liveModel?.modelId !== selected?.modelId) throw tailConflict();
+  const workspaceRoot = currentConversationRoot(userId, threadId, channelAccess);
+  if (!workspaceRoot || workspaceRoot !== root) throw tailConflict();
+  if (channelAccess && !channelAccessCurrent(userId, threadId, channelAccess)) throw badRequest("Channel binding changed");
+  const latest=messages.at(-1);
+  if(latest?.role!=="user")throw badRequest("Durable chat requires a final user turn");
+  const parentId=appendRequest?body.messageId!:(latest.id?.trim()?latest.id:body.messageId?.trim()?body.messageId:crypto.randomUUID());
+  const assistantMessageId=body.clientRequestId&&!appendRequest
+    ?"durable-"+createHash("sha256").update(JSON.stringify([userId,threadId,body.clientRequestId])).digest("hex")
+    :crypto.randomUUID();
+  return startDurableChat({localReader:!isRemoteCaller,onAdmitted,threadId,userId,assistantMessageId,parentId,
+    goalText:getNormalizedMessageText(latest).trim()||"回答用户当前问题",
+    effortModels:prepared.effortModels,
+    runtimeInput:{messages:prepared.messages,durableChildEnabled:prepared.durableChildEnabled,nativeModelProvider:prepared.nativeModelProvider,requestContextMessages,params:roleLlmParams,
+      workspaceRoot,requestedToolGroupIds:body.requestedToolGroupIds, ...(channelAccess && { channelAccess })},
+    persistParent:()=>{
+      // The append implementation checks tail, duplicate and pending
+      // user turn itself. Desktop also rejects changes during async
+      // preflight, without converting a deliberate edit into append.
+      if(JSON.stringify(threadService.getMessages(threadId,userId))!==JSON.stringify(before))throw tailConflict();
+      if(appendRequest)threadService.appendMessageAtTail(threadId,userId,appendRequest.expectedTailMessageId,{
+        id:parentId,role:"user",content:getNormalizedMessageText(appendMessage!),parts:appendMessage!.parts,
+      });
+      else persistVisibleUserMessage({threadId,userId,userMessageId:parentId,messages});
+    },
+  },undefined,isRemoteCaller ? undefined : localBrowserToken);
+}

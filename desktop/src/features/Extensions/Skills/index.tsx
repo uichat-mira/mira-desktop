@@ -163,9 +163,6 @@ const METADATA_TOOL_KEYS: Record<string, string> = {
   glob: "settings.skills.metadata.values.tools.glob",
   grep: "settings.skills.metadata.values.tools.grep",
   terminal: "settings.skills.metadata.values.tools.terminalSession",
-  github_repository: "settings.skills.metadata.values.tools.githubRepository",
-  github_pull_request: "settings.skills.metadata.values.tools.githubPullRequest",
-  github_actions: "settings.skills.metadata.values.tools.githubActions",
 };
 
 const translateMetadata = (t: TFunction, key: string, fallback: string) =>

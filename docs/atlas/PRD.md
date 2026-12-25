@@ -8,11 +8,14 @@ feature: LocalKnowledgeMCP
 doc_type: design
 canonical: true
 related:
-  - ../KNOWLEDGE_BASE_CURRENT_TRUTH.md
+  - ../ATLAS_CURRENT_TRUTH.md
+  - README.md
   - ../architecture/external-mcp-marketplace.md
 ---
 
 # 知屿 · Atlas 产品需求文档
+
+> 历史设计说明（2026-12-21）：本文保留 Atlas 初始产品需求与当时的决策；部分内容已被后续实现与产品决定取代（例如旧知识库与洞见已退役、Atlas 已接入桌面工作台与内置 MCP、默认返回数现为 5）。当前事实以 [[ATLAS_CURRENT_TRUTH]] 为准。
 
 版本：v0.1
 状态：待评审（产品方向已确认，技术方案待实测）

@@ -13,7 +13,7 @@
     "test:memory": "vitest run src/features/Settings/pages/Personalization/index.test.tsx",
     "test:watch": "vitest",
     "test:coverage": "vitest run --coverage",
-    "test:protocol": "tsx --tsconfig tsconfig.test.json --test --test-force-exit src/features/chat/transport/*.test.ts src/features/chat/adapters/*.test.ts src/shared/uchat/core/*.test.ts"
+    "test:protocol": "vitest run src/features/chat/core/protocol.test.ts src/features/chat/core/durable-public-adapter.test.ts src/features/chat/adapters src/shared/uchat/core"
   },
   "dependencies": {
     "@ant-design/colors": "^8.0.1",
@@ -32,6 +32,8 @@
     "@streamdown/mermaid": "^1.0.2",
     "@tanstack/react-table": "^8.21.3",
     "@ui-chat-mira/core": "workspace:^",
+    "@xterm/addon-fit": "0.11.0",
+    "@xterm/xterm": "6.0.0",
     "axios": "^1.17.0",
     "i18next": "^26.3.1",
     "i18next-browser-languagedetector": "^8.2.1",

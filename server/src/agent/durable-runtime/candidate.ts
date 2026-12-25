@@ -1,6 +1,7 @@
 import type { AgentEffort, ModelEffort } from "@ui-chat-mira/core/agent-effort";
 import type { Models } from "pi-ai-durable";
 import { DEFAULT_COMPACTION_POLICY, createRegistry, type ModelRef } from "@earendil-works/pi-durable";
+import { isSharedAudience } from "@/integrations/pi-channel/bindings";
 import { discoverNativeSkills, verifySkillReads } from "./skill";
 import { hasRetiredSkillDirective } from "./retired-skill-directive";
 import { frozenNativeExecution } from "../execution-settings";
@@ -18,7 +19,7 @@ import { resolveDurableMainModel } from "./configured-model";
 import { openDurableCandidate, readNativeEntries } from "./session";
 import { DurableNotAdmittedError } from "./admission";
 import { createDurableGovernance, isUncertainToolResult, nativeToolScopeFingerprints } from "./governance";
-import { listDurableApprovals, resolveDurableApproval, type DurableApprovalIdentity } from "./approval-gate";
+import { listDurableApprovals, resolveDurableApproval, type ApprovalCheck, type DurableApprovalIdentity } from "./approval-gate";
 import { createInvocationInputHash } from "../approval-fingerprint";
 import type { JsonValue } from "@earendil-works/chord/json";
 
@@ -162,19 +163,23 @@ export async function openPreparedDurableMain(
       }
       if (hasRetiredSkillDirective(state.requestContextMessages)) throw Error("This skill flow has been retired.");
       const latest = state.messages.filter(m => m.requestContextScope !== "agent-execution").at(-1);
-      const catalog = options.skills ? await discoverNativeSkills(latest?.role === "user" ? messageText(latest) : "", state.toolExposure.eligibleTools ?? []) : undefined;
-      const canRead = state.toolExposure.eligibleTools?.includes("read");
-      if (catalog?.instructions && !canRead) throw Error("Explicit Skill requires read access.");
+      const query = latest?.role === "user" ? messageText(latest) : "";
+      const discover = (eligible: readonly string[]) => discoverNativeSkills(query, eligible, isSharedAudience(state.channelAccess));
+      let catalog: Awaited<ReturnType<typeof discoverNativeSkills>> | undefined;
       let originalOffered:string[]|undefined;
       let fingerprints:Record<string,string>|undefined;
       if(options.approval==="resume"){
         const manifest=entries.find(e=>e.kind===scopeKind)?.data as unknown as
           {requestHash:string;maxTurns:number|null;eligible:string[];offered:string[];visible:string[];fingerprints:Record<string,string>;childModelHash?:string;skills?:boolean;skillHash?:string}|undefined;
-        if(!manifest||manifest.requestHash!==requestHash||manifest.maxTurns!==options.maxTurns||
+        // Bind package bytes to the original offer. Connector readiness can
+        // change across restarts without changing a single installed skill.
+        if (!manifest || !Array.isArray(manifest.eligible)) throw Error("Durable approval scope or request binding mismatch.");
+        const originalCatalog = options.skills ? await discover(manifest.eligible) : undefined;
+        if(manifest.requestHash!==requestHash||manifest.maxTurns!==options.maxTurns||
           manifest.childModelHash!==(options.child?createInvocationInputHash(binding.childModel!):undefined)||
-          Boolean(manifest.skills)!==Boolean(options.skills)||manifest.skillHash!==catalog?.hash||!manifest.fingerprints)
+          Boolean(manifest.skills)!==Boolean(options.skills)||manifest.skillHash!==originalCatalog?.hash||!manifest.fingerprints)
           throw Error("Durable approval scope or request binding mismatch.");
-        await verifySkillReads(catalog,entries);
+        await verifySkillReads(originalCatalog,entries);
         const view=state.toolExposure;
         const current=nativeToolScopeFingerprints(state);
         fingerprints=manifest.fingerprints;
@@ -182,7 +187,20 @@ export async function openPreparedDurableMain(
         const meta=view.toolMeta.filter(m=>eligible.includes(m.toolId)&&manifest.visible.includes(m.toolId));
         originalOffered=manifest.offered;
         state.toolExposure={...view,eligibleTools:eligible,exposedTools:originalOffered.filter(id=>eligible.includes(id)),toolMeta:meta};
+        if (originalCatalog) {
+          // Recompute disclosure only for the intersection of original and
+          // currently authorized tools. Never re-enable a missing capability.
+          catalog = eligible.length === manifest.eligible.length ? originalCatalog : await discover(eligible);
+          for (const [name,binding] of catalog.scope) {
+            const originalBinding = originalCatalog.scope.get(name);
+            if (!originalBinding || createInvocationInputHash({binding}) !== createInvocationInputHash({binding:originalBinding}))
+              throw Error("Durable Skill binding changed.");
+          }
+        }
+      } else if (options.skills) {
+        catalog = await discover(state.toolExposure.eligibleTools ?? []);
       }
+      if (catalog?.instructions && !state.toolExposure.eligibleTools?.includes("read")) throw Error("Explicit Skill requires read access.");
       const delegation=options.child&&binding.childModel?createDurableDelegation({
         parent:state,registry,model:binding.childModel,thinkingLevel:childEffort,maxTurns:options.maxTurns,durableApproval:Boolean(options.approval),catalog,
         parentAllows:id=>activeGovernance?.allowed(id)===true,
@@ -262,14 +280,29 @@ export async function openPreparedDurableMain(
     };
     return {
       conversationId: conversation.id, submissionId: submission.id,
+      // Pi can remain busy after answering, while its afterRun tasks finish.
+      // Check the original input inside the same commit as admission. Otherwise
+      // a late steer at that boundary could start a second native run.
+      steer: (requestId: string, content: string, current: () => boolean) =>
+        conversation.commit(async tx => {
+          const original = await tx.submissionByRequest(conversation.id, run.id);
+          if (original?.status !== "placed" || original.id !== submission.id ||
+              closed || cancelled || signal.aborted || !current()) return false;
+          await conversation.admit(tx, {
+            type: "input", requestId, content, whenBusy: "steer", whenIdle: "reject",
+          });
+          if (!current()) throw Error("Steering authority changed during admission");
+          return true;
+        }, ctx),
       trajectorySource: {harness:session.harness, context:ctx},
       pending: async () => (closed||cancelled||signal.aborted||recoverCancelled) ? [] : listDurableApprovals(session.harness, owner, conversation.id, Boolean(options.child && options.approval)),
-      decide: async (actor:number, request:DurableApprovalIdentity, allow:boolean) => {
+      decide: async (actor:number, request:DurableApprovalIdentity, allow:boolean,
+        current?: ApprovalCheck) => {
         if (closed || cancelled || signal.aborted || recoverCancelled) return "not_pending" as const;
         if (actor !== owner.userId ||
             request.runId !== owner.runId || request.threadId !== owner.threadId)
           throw new Error("Approval owner identity mismatch.");
-        return resolveDurableApproval(session.harness, actor, request, allow, conversation.id, Boolean(options.child && options.approval));
+        return resolveDurableApproval(session.harness, actor, request, allow, conversation.id, Boolean(options.child && options.approval),current);
       },
       cancel: async () => { onAbort();await abortOperation; },
       wait, close,

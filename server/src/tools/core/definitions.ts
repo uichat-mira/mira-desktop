@@ -81,6 +81,8 @@ export interface ToolPolicyMetadata {
     argTypes?: Partial<Record<string, "path" | "directory">>;
   };
   networkAccess?: boolean;
+  /** Native tool reads public resources without access to account data. */
+  publicDataOnly?: boolean;
   longRunning?: boolean;
   sandboxRequired?: boolean;
   sandboxProfile?: SandboxProfile;

@@ -18,7 +18,7 @@ import type {
  * 1. Role binding (`roleId`)
  * 2. Thread context summary (`contextSummary`)
  * 3. Thread long-term memory (`memoryContext`)
- * 4. Thread agent mode (`agentEnabled`)
+ * 4. Agent execution environment
  *
  * Future sources can be added as extra resolvers without changing the caller:
  * - vector memory hits

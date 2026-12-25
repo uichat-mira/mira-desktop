@@ -243,6 +243,8 @@ const chatPending = {
         inputPlaceholder: "Type a question and press Enter...",
       },
       durableActivity: {
+        process: "Task progress",
+        thinking: "Thinking",
         elapsedHours_one: "{{count}} hour",
         elapsedHours_other: "{{count}} hours",
         elapsedMinutes_one: "{{count}} minute",
@@ -292,13 +294,7 @@ const chatPending = {
         }
       },
       agent: {
-        workspaceRequired: "Bind a workspace before using Agent.",
-        enableFirst: "Enable Agent first.",
         running: "Agent is running...",
-        run: "Run in Agent mode",
-        toggleOn: "Return to Agent",
-        toggleOff: "Switch to Compatibility Chat",
-        compatibilityLabel: "Compatibility Chat",
         waitingApprovalTitle: "Waiting for approval",
         waitingApprovalDetail: "Agent needs manual confirmation before continuing.",
         blockedTitle: "Agent blocked",

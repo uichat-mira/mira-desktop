@@ -1,13 +1,10 @@
+import { initializeHarnessRuntime, resetHarnessRuntime } from "@/harness/runtime.js";
 import { fixtureMainModel } from "@/test-support/language-model-fixture";
-import { mainChat } from "@/language-models/main-chat.js";
-import { utilityModel } from "@/language-models/utility-model.js";
 import assert from "node:assert/strict";
 import { createHash, randomBytes } from "node:crypto";
 import http from "node:http";
-import { Readable } from "node:stream";
 import fs from "node:fs";
 import os from "node:os";
-import path from "node:path";
 import { afterAll, afterEach, test, vi } from "vitest";
 import Fastify from "fastify";
 import {
@@ -19,9 +16,6 @@ import { initializeKnowledgeBaseDatabase } from "@/db/knowledge-base.db";
 import { initializeModelConfigDatabase } from "@/db/model-config.db";
 import { initializeRoleDatabase } from "@/db/role.db";
 import { initializeThreadDatabase } from "@/db/thread.db";
-import { initializeHarnessRuntime, resetHarnessRuntime } from "@/harness/runtime.js";
-import { clearHarnessRegistry } from "@/harness/registry.js";
-import * as harnessInvocations from "@/harness/invocations.js";
 import {
   roleRepository,
   userRepository,
@@ -32,10 +26,6 @@ import { getLoggerConfig } from "@/logger";
 import { threadService } from "@/services/thread.service.js";
 import { sendRouteError } from "@/utils/route-errors.js";
 import * as durableTransport from "@/agent/durable-runtime/chat-transport";
-import {
-  resolveChatToolSurface,
-  __chatToolSurfaceTestUtils,
-} from "./chat-tool-surface.js";
 import {
   CLOUD_INTERNAL_REQUEST_HEADER,
   cloudLocalRequestAuthority,
@@ -60,43 +50,19 @@ const previousWorkspaceRoot = process.env.UI_CHAT_WORKSPACE_ROOT;
 process.env.DATABASE_URL = `file:${testDbPath}`;
 process.env.UI_CHAT_WORKSPACE_ROOT = defaultWorkspaceRoot;
 
-const originalWebSearchEnv = {
-  TAVILY_API_KEY: process.env.TAVILY_API_KEY,
-  SEARXNG_BASE_URL: process.env.SEARXNG_BASE_URL,
-};
-
-const restoreWebSearchEnv = () => {
-  if (originalWebSearchEnv.TAVILY_API_KEY === undefined) {
-    delete process.env.TAVILY_API_KEY;
-  } else {
-    process.env.TAVILY_API_KEY = originalWebSearchEnv.TAVILY_API_KEY;
-  }
-  if (originalWebSearchEnv.SEARXNG_BASE_URL === undefined) {
-    delete process.env.SEARXNG_BASE_URL;
-  } else {
-    process.env.SEARXNG_BASE_URL = originalWebSearchEnv.SEARXNG_BASE_URL;
-  }
-};
-
-const enableTestWebSearchProvider = () => {
-  process.env.TAVILY_API_KEY = "chat-surface-test-key";
-  delete process.env.SEARXNG_BASE_URL;
-};
-
-
 initializeAuthDatabase();
 initializeModelConfigDatabase();
 initializeKnowledgeBaseDatabase();
 initializeRoleDatabase();
 initializeThreadDatabase();
+initializeHarnessRuntime();
 
 afterEach(() => {
   vi.unstubAllEnvs();
-  restoreWebSearchEnv();
 });
 
 afterAll(() => {
-  restoreWebSearchEnv();
+  resetHarnessRuntime();
   // Vitest reuses a single fork across suites. Do not provision a default
   // workspace in the next suite from this suite's temporary root.
   if (previousWorkspaceRoot === undefined) {
@@ -213,114 +179,73 @@ const issueCloudChatCapability = (user: {
   return capability;
 };
 
-test("resolveChatToolSurface excludes the default web_search tool when its runtime is unavailable", () => {
-  delete process.env.TAVILY_API_KEY;
-  delete process.env.SEARXNG_BASE_URL;
-  clearHarnessRegistry();
-  resetHarnessRuntime();
-  initializeHarnessRuntime();
-
-  assert.deepEqual(resolveChatToolSurface(), []);
-});
-
-test("resolveChatToolSurface exposes only allowlisted safe chat tools by default", () => {
-  enableTestWebSearchProvider();
-  clearHarnessRegistry();
-  resetHarnessRuntime();
-  initializeHarnessRuntime();
-
-  const toolSurface = resolveChatToolSurface();
-
-  assert.ok(toolSurface.length > 0);
-  assert.deepEqual(
-    toolSurface.map((tool) => tool.id),
-    [...__chatToolSurfaceTestUtils.DEFAULT_CHAT_TOOL_ALLOWLIST],
-  );
-  assert.ok(toolSurface.every((tool) => tool.id !== "terminal"));
-});
-
-test("resolveChatToolSurface respects custom allowlist and maxTools trimming", () => {
-  enableTestWebSearchProvider();
-  clearHarnessRegistry();
-  resetHarnessRuntime();
-  initializeHarnessRuntime();
-
-  const toolSurface = resolveChatToolSurface({
-    allowlist: ["web_search", "read_list", "list", "read"],
-    maxTools: 3,
+async function startMainFixture(userId: number) {
+  const requests: Array<{messages: Array<{role: string; content: unknown}>}> = [];
+  const endpoint = http.createServer((req, res) => {
+    let raw = "";
+    req.on("data", chunk => raw += chunk);
+    req.on("end", () => {
+      const body = JSON.parse(raw);
+      requests.push(body);
+      const base = { id: "test", object: "chat.completion.chunk", created: 1, model: body.model };
+      res.writeHead(200, { "Content-Type": "text/event-stream" });
+      for (const choice of [
+        { delta: {role: "assistant", content: "Fixture answer"}, finish_reason: null },
+        { delta: {}, finish_reason: "stop" },
+      ]) res.write("data: " + JSON.stringify({...base, choices: [{index: 0, ...choice}]}) + "\n\n");
+      res.end("data: [DONE]\n\n");
+    });
   });
+  await new Promise<void>(resolve => endpoint.listen(0, "127.0.0.1", resolve));
+  fixtureMainModel(userId, "http://127.0.0.1:" + (endpoint.address() as { port: number }).port + "/v1", "gpt-4o");
+  configureAgentRunPersistence({
+    get: agentRunRepository.get.bind(agentRunRepository),
+    update: agentRunRepository.update.bind(agentRunRepository),
+    complete: agentRunRepository.complete.bind(agentRunRepository),
+  });
+  return {
+    requests,
+    async close() {
+      configureAgentRunPersistence(undefined);
+      endpoint.closeAllConnections();
+      await new Promise<void>(resolve => endpoint.close(() => resolve()));
+    },
+  };
+}
 
-  assert.equal(toolSurface.length, 3);
-  assert.deepEqual(
-    new Set(toolSurface.map((tool) => tool.id)),
-    new Set(["list", "read", "web_search"]),
-  );
-  assert.ok(toolSurface.every((tool) => tool.id !== "read_list"));
-  assert.ok(toolSurface.every((tool) => tool.id !== "terminal"));
-});
-
-
-
-test("POST /proxy/chat/default routes non-RAG threads into persisted default chat", async () => {
+test("Desktop follow-up keeps the same Durable thread and its visible history", async () => {
   const user = userRepository.create({
-    username: `user-${crypto.randomUUID()}`,
-    passwordHash: "hash",
-    role: "user",
-    isActive: true,
-  });
-  const thread = threadService.createThread({
-    userId: user.id,
-    title: "Existing title",
-  });
-  const token = createLocalLoginAccessToken({
-    id: user.id,
-    username: user.username,
-    role: user.role,
+    username: "follow-up-" + crypto.randomUUID(), passwordHash: "hash", role: "user", isActive: true,
   });
   const app = await createAuthedApp(user);
-
-  const originalPersistedStream = mainChat.createPersistedChatStream;
-  const nativeAdmissionSpy = vi.spyOn(durableTransport, "startDurableChat");
-  let persistedStreamCalls = 0;
-  let capturedThreadId = "";
-  let capturedUserMessageId = "";
-
-  mainChat.createPersistedChatStream = (input) => {
-    persistedStreamCalls += 1;
-    capturedThreadId = input.threadId;
-    capturedUserMessageId = input.userMessageId;
-    return Readable.from([""]);
-  };
-
+  const model = await startMainFixture(user.id);
+  const thread = threadService.createThread({userId: user.id, title: "Follow up"});
   try {
-    const response = await app.inject({
-      method: "POST",
-      url: "/proxy/chat/default",
-      headers: {
-        authorization: `Bearer ${token}`,
-        "content-type": "application/json",
-      },
-      payload: {
-        id: thread.id,
-        messageId: "user-message-1",
-        messages: [
-          {
-            id: "user-message-1",
-            role: "user",
-            parts: [{ type: "text", text: "hello default" }],
-          },
-        ],
-      },
-    });
-
-    assert.equal(response.statusCode, 200, response.body);
-    assert.equal(persistedStreamCalls, 1);
-    assert.equal(nativeAdmissionSpy.mock.calls.length, 0);
-    assert.equal(capturedThreadId, thread.id);
-    assert.equal(capturedUserMessageId, "user-message-1");
+    for (const text of ["First question", "Follow up question"]) {
+      const history = threadService.getMessages(thread.id, user.id);
+      const id = crypto.randomUUID();
+      const response = await app.inject({
+        method: "POST", url: "/proxy/chat/default",
+        payload: {
+          id: thread.id, messageId: id, clientRequestId: crypto.randomUUID(),
+          messages: [
+            ...history.map(m => ({id: m.id, role: m.role, parts: [{type: "text", text: m.content}]})),
+            {id, role: "user", parts: [{type: "text", text}]},
+          ],
+        },
+      });
+      assert.equal(response.statusCode, 200, response.body);
+      assert.equal(response.headers["x-mira-agent-runtime"], "durable");
+      await vi.waitFor(() => assert.equal(durableTransport.hasActiveDurableChat(thread.id, user.id), false));
+      const current = threadService.getMessages(thread.id, user.id);
+      assert.deepEqual(current.slice(0, -2), history);
+      assert.equal(current.at(-2)?.id, id);
+      assert.equal(current.at(-1)?.content, "Fixture answer");
+    }
+    assert.equal(model.requests.length, 2);
+    assert.match(JSON.stringify(model.requests[1].messages), /First question.*Fixture answer.*Follow up question/);
   } finally {
-    mainChat.createPersistedChatStream = originalPersistedStream;
-    nativeAdmissionSpy.mockRestore();
+    await model.close();
     await app.close();
   }
 });
@@ -354,9 +279,7 @@ test("paired Direct credentials are denied while Mira Cloud is signed in and rec
         parts: [{ type: "text", text: "Cloud mode question" }] }],
     };
   };
-  const original = mainChat.createPersistedChatStream;
-  const provider = vi.fn(() => Readable.from([""]));
-  mainChat.createPersistedChatStream = provider;
+  const model = await startMainFixture(user.id);
   try {
     const directPayload = makePayload();
     cloudRemoteAccessMode.applyNativeSessionState("signed_in");
@@ -365,7 +288,7 @@ test("paired Direct credentials are denied while Mira Cloud is signed in and rec
       payload: directPayload,
     });
     assert.equal(denied.statusCode, 403, denied.body);
-    assert.equal(provider.mock.calls.length, 0);
+    assert.equal(model.requests.length, 0);
 
     cloudRemoteAccessMode.applyNativeSessionState("restoring");
     const restoring = await app.inject({
@@ -373,7 +296,7 @@ test("paired Direct credentials are denied while Mira Cloud is signed in and rec
       payload: directPayload,
     });
     assert.equal(restoring.statusCode, 403, restoring.body);
-    assert.equal(provider.mock.calls.length, 0);
+    assert.equal(model.requests.length, 0);
 
     // A denied Direct request must not fall through to local or Cloud
     // authority; those independent positive controls keep working.
@@ -389,7 +312,7 @@ test("paired Direct credentials are denied while Mira Cloud is signed in and rec
       payload: makePayload(),
     });
     assert.equal(cloud.statusCode, 200, cloud.body);
-    assert.equal(provider.mock.calls.length, 2);
+    assert.equal(model.requests.length, 2);
 
     cloudRemoteAccessMode.applyNativeSessionState("signed_out");
     const allowed = await app.inject({
@@ -397,9 +320,9 @@ test("paired Direct credentials are denied while Mira Cloud is signed in and rec
       payload: directPayload,
     });
     assert.equal(allowed.statusCode, 200, allowed.body);
-    assert.equal(provider.mock.calls.length, 3);
+    assert.equal(model.requests.length, 3);
   } finally {
-    mainChat.createPersistedChatStream = original;
+    await model.close();
     cloudRemoteAccessMode.reset();
     await app.close();
   }
@@ -422,14 +345,7 @@ test("paired device append uses Host history and never truncates earlier message
   const app = await createRemoteGatewayApp();
   const credential = createPairedDeviceCredential(user);
   const auth = { authorization: `Bearer ${credential}` };
-  const original = mainChat.createPersistedChatStream;
-  let modelMessages: Array<{role:string;content:string;id?:string}> = [];
-  mainChat.createPersistedChatStream = (input) => {
-    modelMessages = input.messages.map(m=>({
-      role: m.role, content: m.content, id: m.id,
-    }));
-    return Readable.from([""]);
-  };
+  const model = await startMainFixture(user.id);
   const send = async (
     cursor: string | null,
     id: string,
@@ -465,72 +381,17 @@ test("paired device append uses Host history and never truncates earlier message
 
     const first = await send(reply.id,"remote-"+crypto.randomUUID());
     assert.equal(first.statusCode,200,first.body);
-    assert.deepEqual(modelMessages.filter(m=>m.role==="user"||m.role==="assistant")
-      .map(m=>m.content),["Earlier question","Earlier answer","New question"]);
+    const sent = JSON.stringify(model.requests[0].messages);
+    assert.match(sent, /Earlier question.*Earlier answer.*New question/);
     const snapshot=threadService.getMessages(thread.id,user.id);
-    assert.equal(snapshot.length,3);
+    assert.equal(snapshot.length,4);
     assert.deepEqual(snapshot.slice(0,2).map(m=>m.id),[before.id,reply.id]);
+    await vi.waitFor(() => assert.equal(durableTransport.hasActiveDurableChat(thread.id, user.id), false));
     const stale = await send(reply.id,"stale-"+crypto.randomUUID());
     assert.equal(stale.statusCode,409,stale.body);
-    assert.equal(threadService.getMessages(thread.id,user.id).length,3);
+    assert.equal(threadService.getMessages(thread.id,user.id).length,4);
   } finally {
-    mainChat.createPersistedChatStream=original;
-    await app.close();
-  }
-});
-
-test("paired canonical append recovers after definitive empty-model failure without losing history", async () => {
-  const user = userRepository.create({
-    username: "failed-followup-" + crypto.randomUUID(),
-    passwordHash: "hash", role: "user", isActive: true,
-  });
-  const thread = threadService.createThread({ userId: user.id, title: "Known conversation" });
-  const oldQuestion = threadService.createMessage(thread.id, user.id, {
-    id: "old-q-" + crypto.randomUUID(), role: "user",
-    content: "prior question", parts: [{ type: "text", text: "prior question" }],
-  });
-  const oldAnswer = threadService.createMessage(thread.id, user.id, {
-    id: "old-a-" + crypto.randomUUID(), parentId: oldQuestion.id,
-    role: "assistant", content: "prior answer",
-    parts: [{ type: "text", text: "prior answer" }],
-  });
-  const app = await createRemoteGatewayApp();
-  const credential = createPairedDeviceCredential(user);
-  const oldStream = mainChat.streamText;
-  const send = async (id: string, cursor: string) => app.inject({
-    method: "POST", url: "/proxy/chat/default",
-    headers: { authorization: `Bearer ${credential}` },
-    payload: {
-      id: thread.id, messageId: id,
-      appendAtTail: { expectedTailMessageId: cursor },
-      messages: [{ id, role: "user", parts: [{ type: "text", text: "new question" }] }],
-    },
-  });
-  try {
-    mainChat.streamText = async function* () {};
-    const failedId = "failed-" + crypto.randomUUID();
-    const failed = await send(failedId, oldAnswer.id);
-    assert.equal(failed.statusCode, 200, failed.body);
-    assert.match(failed.body, /"finishReason":"error"/);
-    assert.deepEqual(threadService.getMessages(thread.id, user.id).map(m => m.id),
-      [oldQuestion.id, oldAnswer.id, failedId]);
-    assert.equal(threadService.getMessages(thread.id, user.id).at(-1)?.metadata.remoteAppend?.status,
-      "failed");
-    mainChat.streamText = async function* () { yield "Recovery "; yield "worked"; };
-    const nextId = "recovery-" + crypto.randomUUID();
-    const recovered = await send(nextId, failedId);
-    assert.equal(recovered.statusCode, 200, recovered.body);
-    assert.match(recovered.body, /"finishReason":"stop"/);
-    const history = threadService.getMessages(thread.id, user.id);
-    assert.deepEqual(history.slice(0, 4).map(m => m.id),
-      [oldQuestion.id, oldAnswer.id, failedId, nextId]);
-    assert.equal(history[4]?.role, "assistant");
-    assert.equal(history[4]?.content, "Recovery worked");
-    const noReplay = await send(failedId, history[4]!.id);
-    assert.equal(noReplay.statusCode, 409, noReplay.body);
-    assert.equal(threadService.getMessages(thread.id, user.id).length, 5);
-  } finally {
-    mainChat.streamText = oldStream;
+    await model.close();
     await app.close();
   }
 });
@@ -557,12 +418,7 @@ test("Cloud append shares the Host contract and rejects cross-owner threads and 
   const app = await createRemoteGatewayApp();
   const otherCredential = createPairedDeviceCredential(other);
   const capability = issueCloudChatCapability(owner);
-  const original = mainChat.createPersistedChatStream;
-  let modelMessages: string[] = [];
-  mainChat.createPersistedChatStream = (input) => {
-    modelMessages = input.messages.map((message) => message.content);
-    return Readable.from([""]);
-  };
+  const model = await startMainFixture(owner.id);
   const send = async (
     credential: string,
     messageId: string,
@@ -601,14 +457,17 @@ test("Cloud append shares the Host contract and rejects cross-owner threads and 
       },
     });
     assert.equal(accepted.statusCode, 200, accepted.body);
-    assert.deepEqual(modelMessages, ["Host question", "Host answer", "Cloud follow up"]);
+    assert.match(JSON.stringify(model.requests[0].messages), /Host question.*Host answer.*Cloud follow up/);
+    const latest = threadService.getMessages(thread.id, owner.id).at(-1)!;
+    assert.equal(latest.role, "assistant");
 
+    await vi.waitFor(() => assert.equal(durableTransport.hasActiveDurableChat(thread.id, owner.id), false));
     const duplicate = await app.inject({
       method: "POST", url: "/proxy/chat/default",
       headers: { [CLOUD_INTERNAL_REQUEST_HEADER]: issueCloudChatCapability(owner) },
       payload: {
         id: thread.id, messageId: stableId,
-        appendAtTail: { expectedTailMessageId: stableId },
+        appendAtTail: { expectedTailMessageId: latest.id },
         messages: [{
           id: stableId, role: "user",
           parts: [{ type: "text", text: "Cloud follow up" }],
@@ -618,10 +477,10 @@ test("Cloud append shares the Host contract and rejects cross-owner threads and 
     assert.equal(duplicate.statusCode, 409, duplicate.body);
     assert.deepEqual(
       threadService.getMessages(thread.id, owner.id).map((message) => message.id),
-      [question.id, answer.id, stableId],
+      [question.id, answer.id, stableId, latest.id],
     );
   } finally {
-    mainChat.createPersistedChatStream = original;
+    await model.close();
     await app.close();
   }
 });
@@ -643,14 +502,13 @@ test("Desktop branch edit without appendAtTail keeps intentional pruning", async
     parts: [{ type: "text", text: "Original answer" }],
   });
   const app = await createAuthedApp(user);
-  const original = mainChat.createPersistedChatStream;
-  mainChat.createPersistedChatStream = () => Readable.from([""]);
+  const model = await startMainFixture(user.id);
   try {
     const branchId = "branch-edit-" + crypto.randomUUID();
     const response = await app.inject({
       method: "POST", url: "/proxy/chat/default",
       payload: {
-        id: thread.id, messageId: branchId,
+        id: thread.id, messageId: branchId, clientRequestId: crypto.randomUUID(),
         messages: [
           {
             id: parent.id, role: "user",
@@ -665,7 +523,7 @@ test("Desktop branch edit without appendAtTail keeps intentional pruning", async
     });
     assert.equal(response.statusCode, 200, response.body);
     assert.deepEqual(
-      threadService.getMessages(thread.id, user.id).map((message) => message.id),
+      threadService.getMessages(thread.id, user.id).slice(0, 2).map((message) => message.id),
       [parent.id, branchId],
     );
     assert.equal(
@@ -674,7 +532,7 @@ test("Desktop branch edit without appendAtTail keeps intentional pruning", async
       false,
     );
   } finally {
-    mainChat.createPersistedChatStream = original;
+    await model.close();
     await app.close();
   }
 });
@@ -695,7 +553,6 @@ test("POST /proxy/chat/default fails closed when an explicit Agent workspace has
   const thread = threadService.createThread({
     userId: user.id,
     title: "Unavailable Agent workspace",
-    agentEnabled: true,
     workspaceId: workspace.id,
   });
   const token = createLocalLoginAccessToken({
@@ -718,8 +575,7 @@ test("POST /proxy/chat/default fails closed when an explicit Agent workspace has
         id: thread.id,
         messageId: "user-agent-workspace-missing-root",
         clientRequestId: crypto.randomUUID(),
-        agentEnabled: true,
-        messages: [
+            messages: [
           {
             id: "user-agent-workspace-missing-root",
             role: "user",
@@ -738,717 +594,9 @@ test("POST /proxy/chat/default fails closed when an explicit Agent workspace has
   }
 });
 
-test("POST /proxy/chat/default prepends thread context summary as a system request message", async () => {
-  const user = userRepository.create({
-    username: `user-${crypto.randomUUID()}`,
-    passwordHash: "hash",
-    role: "user",
-    isActive: true,
-  });
-  const thread = threadService.createThread({
-    userId: user.id,
-    title: "Summary thread",
-    contextSummary: "用户偏好简洁回答，并且当前正在改 shared node。",
-  });
-  const token = createLocalLoginAccessToken({
-    id: user.id,
-    username: user.username,
-    role: user.role,
-  });
-  const app = await createAuthedApp(user);
-
-  const originalPersistedStream = mainChat.createPersistedChatStream;
-  let capturedMessages:
-    | Parameters<typeof mainChat.createPersistedChatStream>[0]["messages"]
-    | null = null;
-  let capturedParams:
-    | Parameters<typeof mainChat.createPersistedChatStream>[0]["params"]
-    | null = null;
-  mainChat.createPersistedChatStream = (input) => {
-    capturedMessages = input.messages;
-    capturedParams = input.params ?? null;
-    return Readable.from([""]);
-  };
-
-  try {
-    const response = await app.inject({
-      method: "POST",
-      url: "/proxy/chat/default",
-      headers: {
-        authorization: `Bearer ${token}`,
-        "content-type": "application/json",
-      },
-      payload: {
-        id: thread.id,
-        messageId: "user-summary-1",
-        messages: [
-          {
-            id: "user-summary-1",
-            role: "user",
-            parts: [{ type: "text", text: "继续说下去" }],
-          },
-        ],
-      },
-    });
-
-    assert.equal(response.statusCode, 200, response.body);
-    assert.ok(capturedMessages);
-    assert.equal(capturedMessages?.[0]?.role, "system");
-    assert.match(
-      capturedMessages?.[0]?.content ?? "",
-      /线程摘要|用户偏好简洁回答/,
-    );
-    assert.equal(capturedMessages?.[1]?.role, "user");
-  } finally {
-    mainChat.createPersistedChatStream = originalPersistedStream;
-    await app.close();
-  }
-});
-
-test("POST /proxy/chat/default prepends bound role prompt before visible messages", async () => {
-  const user = userRepository.create({
-    username: `user-${crypto.randomUUID()}`,
-    passwordHash: "hash",
-    role: "user",
-    isActive: true,
-  });
-  const role = roleRepository.create({
-    userId: user.id,
-    name: "Programmer",
-    summary: "Writes and verifies code carefully",
-    avatarId: "pilot-helper",
-    status: "active",
-    tagsJson: JSON.stringify(["code"]),
-    promptJson: JSON.stringify({
-      description: "你是一个程序员人设。",
-      worldview: "遇到可验证问题优先验证。",
-      persona: "直接、克制、基于事实。",
-      scenario: "",
-      exampleDialogues: "",
-      style: "简洁",
-      constraints: "不要假装运行过代码。",
-    }),
-  });
-  const thread = threadService.createThread({
-    userId: user.id,
-    title: "Role thread",
-    roleId: role.id,
-  });
-  const token = createLocalLoginAccessToken({
-    id: user.id,
-    username: user.username,
-    role: user.role,
-  });
-  const app = await createAuthedApp(user);
-
-  const originalPersistedStream = mainChat.createPersistedChatStream;
-  let capturedMessages:
-    | Parameters<typeof mainChat.createPersistedChatStream>[0]["messages"]
-    | null = null;
-  mainChat.createPersistedChatStream = (input) => {
-    capturedMessages = input.messages;
-    return Readable.from([""]);
-  };
-
-  try {
-    const response = await app.inject({
-      method: "POST",
-      url: "/proxy/chat/default",
-      headers: {
-        authorization: `Bearer ${token}`,
-        "content-type": "application/json",
-      },
-      payload: {
-        id: thread.id,
-        messageId: "user-role-1",
-        messages: [
-          {
-            id: "user-role-1",
-            role: "user",
-            parts: [{ type: "text", text: "帮我分析一下这段代码" }],
-          },
-        ],
-      },
-    });
-
-    assert.equal(response.statusCode, 200, response.body);
-    assert.ok(capturedMessages);
-    assert.equal(capturedMessages?.[0]?.role, "system");
-    assert.match(capturedMessages?.[0]?.content ?? "", /程序员人设|不要假装运行过代码/);
-    assert.equal(capturedMessages?.at(-1)?.role, "user");
-  } finally {
-    mainChat.createPersistedChatStream = originalPersistedStream;
-    await app.close();
-  }
-});
-
-test("POST /proxy/chat/default applies bound role llmProfile to the default chat invocation", async () => {
-  const user = userRepository.create({
-    username: `user-${crypto.randomUUID()}`,
-    passwordHash: "hash",
-    role: "user",
-    isActive: true,
-  });
-  const role = roleRepository.create({
-    userId: user.id,
-    name: "Focused Programmer",
-    summary: "Uses restrained generation parameters",
-    avatarId: "pilot-helper",
-    status: "active",
-    tagsJson: JSON.stringify(["code"]),
-    promptJson: JSON.stringify({
-      description: "你是一个程序员人设。",
-      worldview: "",
-      persona: "",
-      scenario: "",
-      exampleDialogues: "",
-      style: "",
-      constraints: "",
-    }),
-    llmProfileJson: JSON.stringify({
-      temperature: 0.1,
-      topP: 0.7,
-      topK: 12,
-      maxTokens: 640,
-    }),
-  });
-  const thread = threadService.createThread({
-    userId: user.id,
-    title: "Role model profile thread",
-    roleId: role.id,
-  });
-  const token = createLocalLoginAccessToken({
-    id: user.id,
-    username: user.username,
-    role: user.role,
-  });
-  const app = await createAuthedApp(user);
-
-  const originalPersistedStream = mainChat.createPersistedChatStream;
-  let capturedParams:
-    | Parameters<typeof mainChat.createPersistedChatStream>[0]["params"]
-    | null = null;
-  mainChat.createPersistedChatStream = (input) => {
-    capturedParams = input.params ?? null;
-    return Readable.from([""]);
-  };
-
-  try {
-    const response = await app.inject({
-      method: "POST",
-      url: "/proxy/chat/default",
-      headers: {
-        authorization: `Bearer ${token}`,
-        "content-type": "application/json",
-      },
-      payload: {
-        id: thread.id,
-        messageId: "user-role-profile-1",
-        messages: [
-          {
-            id: "user-role-profile-1",
-            role: "user",
-            parts: [{ type: "text", text: "给我一个简洁答案" }],
-          },
-        ],
-      },
-    });
-
-    assert.equal(response.statusCode, 200, response.body);
-    assert.deepEqual(capturedParams, {
-      temperature: 0.1,
-      topP: 0.7,
-      topK: 12,
-      maxTokens: 640,
-    });
-  } finally {
-    mainChat.createPersistedChatStream = originalPersistedStream;
-    await app.close();
-  }
-});
-
-test("POST /proxy/chat/default persists canonical image parts for default chat threads", async () => {
-  const user = userRepository.create({
-    username: `user-${crypto.randomUUID()}`,
-    passwordHash: "hash",
-    role: "user",
-    isActive: true,
-  });
-  const thread = threadService.createThread({
-    userId: user.id,
-    title: "Image thread",
-  });
-  const token = createLocalLoginAccessToken({
-    id: user.id,
-    username: user.username,
-    role: user.role,
-  });
-  const app = await createAuthedApp(user);
-
-  const originalPersistedStream = mainChat.createPersistedChatStream;
-
-  mainChat.createPersistedChatStream = () => Readable.from([""]);
-
-  try {
-    const response = await app.inject({
-      method: "POST",
-      url: "/proxy/chat/default",
-      headers: {
-        authorization: `Bearer ${token}`,
-        "content-type": "application/json",
-      },
-      payload: {
-        id: thread.id,
-        messageId: "user-image-1",
-        messages: [
-          {
-            id: "user-image-1",
-            role: "user",
-            parts: [
-              { type: "text", text: "这是什么图？" },
-              {
-                type: "image",
-                image: "/attachments/test-image.webp",
-                filename: "test-image.webp",
-                fileId: "file-1",
-                mediaType: "image/webp",
-              },
-            ],
-          },
-        ],
-      },
-    });
-
-    assert.equal(response.statusCode, 200, response.body);
-
-    const persistedThread = threadService.getThreadById(thread.id, user.id);
-    const persistedUserMessage = persistedThread?.messages.find(
-      (message) => message.id === "user-image-1",
-    );
-
-    assert.ok(persistedUserMessage);
-    assert.equal(persistedUserMessage?.parts.length, 2);
-    assert.deepEqual(persistedUserMessage?.parts[1], {
-      type: "image",
-      image: "/attachments/test-image.webp",
-      filename: "test-image.webp",
-      fileId: "file-1",
-      mediaType: "image/webp",
-    });
-  } finally {
-    mainChat.createPersistedChatStream = originalPersistedStream;
-    await app.close();
-  }
-});
-
-test("POST /proxy/chat/default persists assistant answers after image user messages", async () => {
-  const user = userRepository.create({
-    username: `user-${crypto.randomUUID()}`,
-    passwordHash: "hash",
-    role: "user",
-    isActive: true,
-  });
-  const thread = threadService.createThread({
-    userId: user.id,
-    title: "Image answer thread",
-  });
-  const token = createLocalLoginAccessToken({
-    id: user.id,
-    username: user.username,
-    role: user.role,
-  });
-  const app = await createAuthedApp(user);
-
-  const originalStreamTextForRole = mainChat.streamText;
-  mainChat.streamText = async function* () { yield "assistant "; yield "reply"; };
-
-  try {
-    const response = await app.inject({
-      method: "POST",
-      url: "/proxy/chat/default",
-      headers: {
-        authorization: `Bearer ${token}`,
-        "content-type": "application/json",
-      },
-      payload: {
-        id: thread.id,
-        messageId: "user-image-answer-1",
-        messages: [
-          {
-            id: "user-image-answer-1",
-            role: "user",
-            parts: [
-              { type: "text", text: "这是什么图？" },
-              {
-                type: "image",
-                image: "/attachments/test-image-answer.webp",
-                filename: "test-image-answer.webp",
-                fileId: "file-answer-1",
-                mediaType: "image/webp",
-              },
-            ],
-          },
-        ],
-      },
-    });
-
-    assert.equal(response.statusCode, 200, response.body);
-
-    const persistedThread = threadService.getThreadById(thread.id, user.id);
-    const assistantMessage = persistedThread?.messages.find(
-      (message) => message.role === "assistant",
-    );
-
-    assert.ok(assistantMessage);
-    assert.equal(assistantMessage?.content, "assistant reply");
-    assert.match(response.body, /"type":"text-delta"[^\n]*"delta":"assistant "/);
-    assert.match(response.body, /"type":"text-delta"[^\n]*"delta":"reply"/);
-    assert.equal(assistantMessage?.parts.at(0)?.type, "text");
-  } finally {
-    mainChat.streamText = originalStreamTextForRole;
-    await app.close();
-  }
-});
-
-test("POST /proxy/chat/default emits an explicit error when default chat returns empty text", async () => {
-  const user = userRepository.create({
-    username: `user-${crypto.randomUUID()}`,
-    passwordHash: "hash",
-    role: "user",
-    isActive: true,
-  });
-  const thread = threadService.createThread({
-    userId: user.id,
-    title: "Empty answer thread",
-  });
-  const token = createLocalLoginAccessToken({
-    id: user.id,
-    username: user.username,
-    role: user.role,
-  });
-  const app = await createAuthedApp(user);
-
-  const originalStreamTextForRole = mainChat.streamText;
-  mainChat.streamText = async function* () {  };
-
-  try {
-    const response = await app.inject({
-      method: "POST",
-      url: "/proxy/chat/default",
-      headers: {
-        authorization: `Bearer ${token}`,
-        "content-type": "application/json",
-      },
-      payload: {
-        id: thread.id,
-        messageId: "user-empty-answer-1",
-        messages: [
-          {
-            id: "user-empty-answer-1",
-            role: "user",
-            parts: [{ type: "text", text: "hello default" }],
-          },
-        ],
-      },
-    });
-
-    assert.equal(response.statusCode, 200, response.body);
-    assert.match(response.body, /Model returned empty assistant response/);
-    assert.match(response.body, /"finishReason":"error"/);
-
-    const persistedThread = threadService.getThreadById(thread.id, user.id);
-    const assistantMessages =
-      persistedThread?.messages.filter((message) => message.role === "assistant") ?? [];
-
-    assert.equal(assistantMessages.length, 0);
-  } finally {
-    mainChat.streamText = originalStreamTextForRole;
-    await app.close();
-  }
-});
-
-test("POST /proxy/chat/default does not misroute pure image messages away from persisted default chat on non-RAG threads", async () => {
-  const user = userRepository.create({
-    username: `user-${crypto.randomUUID()}`,
-    passwordHash: "hash",
-    role: "user",
-    isActive: true,
-  });
-  const thread = threadService.createThread({
-    userId: user.id,
-    title: "Pure image default thread",
-  });
-  const token = createLocalLoginAccessToken({
-    id: user.id,
-    username: user.username,
-    role: user.role,
-  });
-  const app = await createAuthedApp(user);
-
-  const originalPersistedStream = mainChat.createPersistedChatStream;
-  mainChat.createPersistedChatStream = () => Readable.from([""]);
-
-  try {
-    const response = await app.inject({
-      method: "POST",
-      url: "/proxy/chat/default",
-      headers: {
-        authorization: `Bearer ${token}`,
-        "content-type": "application/json",
-      },
-      payload: {
-        id: thread.id,
-        messageId: "user-image-default-1",
-        messages: [
-          {
-            id: "user-image-default-1",
-            role: "user",
-            parts: [
-              {
-                type: "image",
-                image: "/attachments/default-only.webp",
-                filename: "default-only.webp",
-                fileId: "default-image-1",
-                mediaType: "image/webp",
-              },
-            ],
-          },
-        ],
-      },
-    });
-
-    assert.equal(response.statusCode, 200, response.body);
-
-    const persistedThread = threadService.getThreadById(thread.id, user.id);
-    const persistedUserMessage = persistedThread?.messages.find(
-      (message) => message.id === "user-image-default-1",
-    );
-
-    assert.ok(persistedUserMessage);
-    assert.equal(persistedUserMessage?.content, "");
-    assert.equal(persistedUserMessage?.parts.length, 1);
-  } finally {
-    mainChat.createPersistedChatStream = originalPersistedStream;
-    await app.close();
-  }
-});
-
-test("POST /proxy/chat/default preserves pure image user messages with empty content", async () => {
-  const user = userRepository.create({
-    username: `user-${crypto.randomUUID()}`,
-    passwordHash: "hash",
-    role: "user",
-    isActive: true,
-  });
-  const thread = threadService.createThread({
-    userId: user.id,
-    title: "Pure image thread",
-  });
-  const token = createLocalLoginAccessToken({
-    id: user.id,
-    username: user.username,
-    role: user.role,
-  });
-  const app = await createAuthedApp(user);
-
-  const originalPersistedStream = mainChat.createPersistedChatStream;
-  mainChat.createPersistedChatStream = () => Readable.from([""]);
-
-  try {
-    const response = await app.inject({
-      method: "POST",
-      url: "/proxy/chat/default",
-      headers: {
-        authorization: `Bearer ${token}`,
-        "content-type": "application/json",
-      },
-      payload: {
-        id: thread.id,
-        messageId: "user-image-only-1",
-        messages: [
-          {
-            id: "user-image-only-1",
-            role: "user",
-            parts: [
-              {
-                type: "image",
-                image: "/attachments/test-image-only.webp",
-                filename: "test-image-only.webp",
-                fileId: "file-image-only",
-                mediaType: "image/webp",
-              },
-            ],
-          },
-        ],
-      },
-    });
-
-    assert.equal(response.statusCode, 200, response.body);
-
-    const persistedThread = threadService.getThreadById(thread.id, user.id);
-    const persistedUserMessage = persistedThread?.messages.find(
-      (message) => message.id === "user-image-only-1",
-    );
-
-    assert.ok(persistedUserMessage);
-    assert.equal(persistedUserMessage?.content, "");
-    assert.equal(persistedUserMessage?.parts.length, 1);
-    assert.deepEqual(persistedUserMessage?.parts[0], {
-      type: "image",
-      image: "/attachments/test-image-only.webp",
-      filename: "test-image-only.webp",
-      fileId: "file-image-only",
-      mediaType: "image/webp",
-    });
-  } finally {
-    mainChat.createPersistedChatStream = originalPersistedStream;
-    await app.close();
-  }
-});
-
-test("POST /proxy/chat/default generates a thread title for pure image messages", async () => {
-  const user = userRepository.create({
-    username: `user-${crypto.randomUUID()}`,
-    passwordHash: "hash",
-    role: "user",
-    isActive: true,
-  });
-  const thread = threadService.createThread({
-    userId: user.id,
-    title: "新对话",
-  });
-  const token = createLocalLoginAccessToken({
-    id: user.id,
-    username: user.username,
-    role: user.role,
-  });
-  const app = await createAuthedApp(user);
-
-  const originalGenerateUtilityText = utilityModel.generateText;
-  const originalStreamTextForRole = mainChat.streamText;
-  mainChat.streamText = async function* () { yield "这是一只猫"; };
-  const originalStreamTaskChatText = utilityModel.streamText;
-  utilityModel.generateText = async (userId, messages) => {
-    assert.equal(userId, user.id);
-    return messages[0]?.content.includes("生成一个简短的中文标题") ? "猫咪图片" : "这是一只猫";
-  };
-  utilityModel.streamText = async function* () {
-    throw new Error("Unexpected auxiliary model invocation");
-  };
-
-  try {
-    const response = await app.inject({
-      method: "POST",
-      url: "/proxy/chat/default",
-      headers: {
-        authorization: `Bearer ${token}`,
-        "content-type": "application/json",
-      },
-      payload: {
-        id: thread.id,
-        messageId: "user-image-title-1",
-        messages: [
-          {
-            id: "user-image-title-1",
-            role: "user",
-            parts: [
-              {
-                type: "image",
-                image: "/attachments/title-only.webp",
-                filename: "title-only.webp",
-                fileId: "title-image-1",
-                mediaType: "image/webp",
-              },
-            ],
-          },
-        ],
-      },
-    });
-
-    assert.equal(response.statusCode, 200, response.body);
-
-    const persistedThread = threadService.getThreadById(thread.id, user.id);
-    assert.equal(persistedThread?.title, "猫咪图片");
-  } finally {
-    mainChat.streamText = originalStreamTextForRole;
-    utilityModel.generateText = originalGenerateUtilityText;
-    utilityModel.streamText = originalStreamTaskChatText;
-    await app.close();
-  }
-});
-
-test("POST /proxy/chat/default falls back to the user's first sentence when LLM title generation fails", async () => {
-  const user = userRepository.create({
-    username: `user-${crypto.randomUUID()}`,
-    passwordHash: "hash",
-    role: "user",
-    isActive: true,
-  });
-  const thread = threadService.createThread({
-    userId: user.id,
-    title: "新对话",
-  });
-  const token = createLocalLoginAccessToken({
-    id: user.id,
-    username: user.username,
-    role: user.role,
-  });
-  const app = await createAuthedApp(user);
-
-  const originalGenerateUtilityText = utilityModel.generateText;
-  const originalStreamTextForRole = mainChat.streamText;
-  mainChat.streamText = async function* () { yield "主回复正常"; };
-  const originalStreamTaskChatText = utilityModel.streamText;
-  utilityModel.generateText = async (userId, messages) => {
-    assert.equal(userId, user.id);
-    if (messages[0]?.content.includes("生成一个简短的中文标题")) throw new Error("LLM unavailable");
-    return "主回复正常";
-  };
-  utilityModel.streamText = async function* () {
-    throw new Error("Unexpected auxiliary model invocation");
-  };
-
-  try {
-    const response = await app.inject({
-      method: "POST",
-      url: "/proxy/chat/default",
-      headers: {
-        authorization: `Bearer ${token}`,
-        "content-type": "application/json",
-      },
-      payload: {
-        id: thread.id,
-        messageId: "user-title-fallback-1",
-        messages: [
-          {
-            id: "user-title-fallback-1",
-            role: "user",
-            parts: [
-              {
-                type: "text",
-                text: "第一句标题。第二句不该进标题",
-              },
-            ],
-          },
-        ],
-      },
-    });
-
-    assert.equal(response.statusCode, 200, response.body);
-
-    const persistedThread = threadService.getThreadById(thread.id, user.id);
-    assert.equal(persistedThread?.title, "第一句标题。");
-  } finally {
-    mainChat.streamText = originalStreamTextForRole;
-    utilityModel.generateText = originalGenerateUtilityText;
-    utilityModel.streamText = originalStreamTaskChatText;
-    await app.close();
-  }
-});
-
 test("Durable cutover admission refuses an unsupported model before changing existing conversation history",async()=>{
   const user=userRepository.create({username:"cutover-"+crypto.randomUUID(),passwordHash:"hash",role:"user",isActive:true});
-  const thread=threadService.createThread({userId:user.id,title:"Cutover admission",agentEnabled:true});
+  const thread=threadService.createThread({userId:user.id,title:"Cutover admission"});
   threadService.createMessage(thread.id,user.id,{id:"original-user-"+thread.id,role:"user",content:"Original request",parts:[{type:"text",text:"Original request"}]});
   threadService.createMessage(thread.id,user.id,{id:"original-assistant-"+thread.id,role:"assistant",content:"Original answer",parts:[{type:"text",text:"Original answer"}]});
   const before=threadService.getMessages(thread.id,user.id);
@@ -1459,7 +607,7 @@ test("Durable cutover admission refuses an unsupported model before changing exi
   try{
     const result=await app.inject({method:"POST",url:"/proxy/chat/default",
       headers:{authorization:"Bearer "+createLocalLoginAccessToken(user)},
-      payload:{id:thread.id,messageId:before[0].id,clientRequestId:crypto.randomUUID(),agentEnabled:true,
+      payload:{id:thread.id,messageId:before[0].id,clientRequestId:crypto.randomUUID(),
         messages:[{id:before[0].id,role:"user",parts:[{type:"text",text:"Replacement request"}]}]}});
     assert.equal(result.statusCode,400);
     assert.match(result.body,/main model or conversation context/);
@@ -1473,11 +621,11 @@ test("Durable cutover admission refuses an unsupported model before changing exi
   }
 });
 
-test("persisted unsettled native run fences ordinary and candidate POST before history mutation",async()=>{
+test("persisted unsettled native run fences POST regardless of obsolete flags before history mutation",async()=>{
   const {agentRunRepository}=await import("@/db/repositories/agent-run.repository");
   const {createAgentGoal}=await import("@/agent/run-goal");
   const user=userRepository.create({username:"cutover-"+crypto.randomUUID(),passwordHash:"hash",role:"user",isActive:true});
-  const thread=threadService.createThread({userId:user.id,title:"Unsettled native",agentEnabled:true});
+  const thread=threadService.createThread({userId:user.id,title:"Unsettled native"});
   threadService.createMessage(thread.id,user.id,{id:"original-user-"+thread.id,role:"user",content:"Original request",parts:[{type:"text",text:"Original request"}]});
   const before=threadService.getMessages(thread.id,user.id);
   const run=agentRunRepository.create({threadId:thread.id,userId:user.id,goal:createAgentGoal("Original request"),
@@ -1505,7 +653,7 @@ test("persisted unsettled native run fences ordinary and candidate POST before h
 
 test("Durable image admission rejects text-only and unsafe images before visible history or model dispatch",async()=>{
   const user=userRepository.create({username:"vision-admission-"+crypto.randomUUID(),passwordHash:"hash",role:"user",isActive:true});
-  const thread=threadService.createThread({userId:user.id,title:"Vision admission",agentEnabled:true});
+  const thread=threadService.createThread({userId:user.id,title:"Vision admission"});
   threadService.createMessage(thread.id,user.id,{id:"original-user-"+thread.id,role:"user",content:"Original request",parts:[{type:"text",text:"Original request"}]});
   threadService.createMessage(thread.id,user.id,{id:"original-assistant-"+thread.id,role:"assistant",content:"Original answer",parts:[{type:"text",text:"Original answer"}]});
   const before=threadService.getMessages(thread.id,user.id);
@@ -1517,7 +665,7 @@ test("Durable image admission rejects text-only and unsafe images before visible
   const legacy=vi.spyOn(durableTransport,"startDurableChat");
   const request=(image:string)=>app.inject({method:"POST",url:"/proxy/chat/default",
     headers:{authorization:"Bearer "+createLocalLoginAccessToken(user)},
-    payload:{id:thread.id,messageId:before[0].id,clientRequestId:crypto.randomUUID(),agentEnabled:true,
+    payload:{id:thread.id,messageId:before[0].id,clientRequestId:crypto.randomUUID(),
       messages:[{id:before[0].id,role:"user",parts:[{type:"image",image}]}]}});
   try{
     const result=await request("data:image/png;base64,AAAA");
@@ -1641,22 +789,15 @@ test("Durable alone admits local, paired and Cloud turns; context, workspace, hi
   const endpoint=http.createServer((req,res)=>{
     let raw="";req.on("data",c=>raw+=c);req.on("end",()=>{
       const body=JSON.parse(raw);calls++;
-      if(!body.stream){
-        res.writeHead(200,{"Content-Type":"application/json"});
-        res.end(JSON.stringify({id:"direct-entry",object:"chat.completion",created:1,model:body.model,choices:[{index:0,message:{role:"assistant",content:"Direct answer"},finish_reason:"stop"}],usage:{prompt_tokens:10,completion_tokens:3,total_tokens:13}}));
-        return;
-      }
       const title=JSON.stringify(body.messages).includes("生成一个简短的中文标题");
       if(title){
         titleCalls++;
         assert.equal(body.model,"title-utility");
         assert.equal(Boolean(body.tools?.length),false,"Title generation must not expose Agent tools");
       }
-      const direct=JSON.stringify(body.messages).includes("Answer directly");
-      if(direct)assert.equal(Boolean(body.tools?.length),false,"Ordinary chat must not expose Agent tools");
       const base={id:"host-entry",object:"chat.completion.chunk",created:1,model:body.model};
       res.writeHead(200,{"Content-Type":"text/event-stream"});
-      res.write("data: "+JSON.stringify({...base,choices:[{index:0,delta:{role:"assistant",content:title?"实际会话标题":direct?"Direct answer":"Actual Host answer"},finish_reason:null}]})+"\n\n");
+      res.write("data: "+JSON.stringify({...base,choices:[{index:0,delta:{role:"assistant",content:title?"实际会话标题":"Actual Host answer"},finish_reason:null}]})+"\n\n");
       res.write("data: "+JSON.stringify({...base,choices:[{index:0,delta:{},finish_reason:"stop"}]})+"\n\n");
       res.end("data: [DONE]\n\n");
     });
@@ -1670,10 +811,6 @@ test("Durable alone admits local, paired and Cloud turns; context, workspace, hi
   const {languageModelProviders,agentLanguageModelBindings}=await import("@/language-models/repository.js");
   const utilityProvider=languageModelProviders.create(user.id,{name:"Title fixture",endpoint:"http://127.0.0.1:"+(endpoint.address() as {port:number}).port+"/v1",protocol:"openai-completions",apiKey:"fixture-only",models:[{id:"title-utility",name:"Title fixture"}]});
   agentLanguageModelBindings.set(user.id,"utility",{binding:{providerId:utilityProvider.id,modelId:"title-utility"}});
-  // Isolate the existing asynchronous memory consolidation from counts of
-  // synchronous chat and Agent requests. Memory has its own tests.
-  const {memoryService}=await import("@/memory/runtime");
-  const memory=vi.spyOn(memoryService,"commitTurn").mockResolvedValue({created:0,replaced:0,deleted:0});
   const auth={authorization:"Bearer "+createLocalLoginAccessToken(user)};
   const paired={authorization:"Bearer "+createPairedDeviceCredential(user,["messages:write","agent:read","agent:approve","agent:control"])};
   const readOnly={authorization:"Bearer "+createPairedDeviceCredential(user,["agent:read"])};
@@ -1685,7 +822,7 @@ test("Durable alone admits local, paired and Cloud turns; context, workspace, hi
     const {agentExecutionSettingsRepository}=await import("@/db/repositories/agent-execution-settings.repository");
     agentExecutionSettingsRepository.set(user.id,"high");
     for(const source of ["local","paired","cloud"] as const){
-      const thread=threadService.createThread({userId:user.id,title:source==="local"?"新对话":"Host "+source,agentEnabled:true,roleId:role.id,contextSummary:"Fixture context summary",...(source==="local"?{workspaceId:workspace.id,agentExecutionStrength:"low" as const}:{})});
+      const thread=threadService.createThread({userId:user.id,title:source==="local"?"新对话":"Host "+source,roleId:role.id,contextSummary:"Fixture context summary",...(source==="local"?{workspaceId:workspace.id,agentExecutionStrength:"low" as const}:{})});
       let historicalRunId:string|undefined;
       let oldHistory=threadService.getMessages(thread.id,user.id);
       if(source==="cloud") {
@@ -1697,7 +834,7 @@ test("Durable alone admits local, paired and Cloud turns; context, workspace, hi
         historicalRunId=historical.id;agentRunRepository.update(historical.id,{status:"waiting_approval"});
         oldHistory=threadService.getMessages(thread.id,user.id);
       }
-      const id=crypto.randomUUID(),payload={id:thread.id,messageId:id,clientRequestId:crypto.randomUUID(),messages:[{id,role:"user",parts:[{type:"text",text:"Answer in plain text"}]}],...(source==="local"?{agentEnabled:true}:{appendAtTail:{expectedTailMessageId:oldHistory.at(-1)?.id??null},agentEnabled:false})};
+      const id=crypto.randomUUID(),payload={id:thread.id,messageId:id,clientRequestId:crypto.randomUUID(),messages:[{id,role:"user",parts:[{type:"text",text:"Answer in plain text"}]}],...(source==="local"?{}:{appendAtTail:{expectedTailMessageId:oldHistory.at(-1)?.id??null},agentEnabled:false})};
       const headers=source==="local"?auth:source==="paired"?paired:cloud();
       const response=await app.inject({method:"POST",url:"/proxy/chat/default",headers,payload});
       assert.equal(response.statusCode,200,response.body);
@@ -1741,24 +878,26 @@ test("Durable alone admits local, paired and Cloud turns; context, workspace, hi
       }
     }
     assert.equal(calls,4);
-    const direct=threadService.createThread({userId:user.id,title:"Ordinary Host",agentEnabled:false});
+    const direct=threadService.createThread({userId:user.id,title:"Ordinary Host"});
     for(const override of ["durabl","pi_loop","langgraph",""]){
     process.env.MIRA_AGENT_RUNTIME=override;
-    const invalidThread=threadService.createThread({userId:user.id,title:"Invalid runtime",agentEnabled:true});
+    const invalidThread=threadService.createThread({userId:user.id,title:"Invalid runtime"});
     const invalidId=crypto.randomUUID();
-    const invalid=await app.inject({method:"POST",url:"/proxy/chat/default",headers:auth,payload:{id:invalidThread.id,messageId:invalidId,clientRequestId:crypto.randomUUID(),agentEnabled:true,messages:[{id:invalidId,role:"user",parts:[{type:"text",text:"Do not dispatch"}]}]}});
+    const invalid=await app.inject({method:"POST",url:"/proxy/chat/default",headers:auth,payload:{id:invalidThread.id,messageId:invalidId,clientRequestId:crypto.randomUUID(),messages:[{id:invalidId,role:"user",parts:[{type:"text",text:"Do not dispatch"}]}]}});
     assert.ok(invalid.statusCode>=400,invalid.body);
     assert.equal(threadService.getMessages(invalidThread.id,user.id).length,0);
     assert.equal(calls,4);
     }
-    const directId=crypto.randomUUID();
-    const ordinary=await app.inject({method:"POST",url:"/proxy/chat/default",headers:auth,payload:{id:direct.id,messageId:directId,agentEnabled:false,messages:[{id:directId,role:"user",parts:[{type:"text",text:"Answer directly"}]}]}});
-    assert.equal(ordinary.statusCode,200,ordinary.body);
-    assert.notEqual(ordinary.headers["x-mira-agent-runtime"],"durable");
-    assert.ok(ordinary.body.includes("Direct answer"));
-    assert.equal(calls,5);
     process.env.MIRA_AGENT_RUNTIME="durable";
-    const race=threadService.createThread({userId:user.id,title:"Concurrent append",agentEnabled:true});
+    const directId=crypto.randomUUID();
+    const retired=await app.inject({method:"POST",url:"/proxy/chat/default",headers:auth,payload:{
+      id:direct.id,messageId:directId,agentEnabled:false,
+      messages:[{id:directId,role:"user",parts:[{type:"text",text:"Answer directly"}]}],
+    }});
+    assert.equal(retired.statusCode,400,retired.body);
+    assert.equal(threadService.getMessages(direct.id,user.id).length,0);
+    assert.equal(calls,4);
+    const race=threadService.createThread({userId:user.id,title:"Concurrent append"});
     const sends=[0,1].map(()=>{
       const id=crypto.randomUUID();
       return app.inject({method:"POST",url:"/proxy/chat/default",headers:paired,payload:{id:race.id,messageId:id,appendAtTail:{expectedTailMessageId:null},messages:[{id,role:"user",parts:[{type:"text",text:"Concurrent append"}]}]}});
@@ -1767,10 +906,9 @@ test("Durable alone admits local, paired and Cloud turns; context, workspace, hi
     assert.equal(results.filter(r=>r.statusCode===200).length,1);
     assert.ok(results.some(r=>r.statusCode===400||r.statusCode===409));
     assert.equal(threadService.getMessages(race.id,user.id).length,2);
-    assert.equal(calls,6);
+    assert.equal(calls,5);
     assert.equal(titleCalls,1);
   }finally{
-    memory.mockRestore();
     configureAgentRunPersistence(undefined);
     if(prior===undefined)delete process.env.MIRA_AGENT_RUNTIME;else process.env.MIRA_AGENT_RUNTIME=prior;
     await app.close();endpoint.closeAllConnections();await new Promise<void>(r=>endpoint.close(()=>r()));
@@ -1785,7 +923,7 @@ test("retired knowledge-bound history is readable but cannot admit a new model r
   const before = threadService.createMessage(thread.id,user.id,{id:crypto.randomUUID(),role:"user",content:"Historical question",parts:[{type:"text",text:"Historical question"}]});
   getSqlite().prepare("UPDATE threads SET knowledge_base_id = (SELECT id FROM knowledge_bases LIMIT 1) WHERE id = ?").run(thread.id);
   const app = await createAuthedApp(user);
-  const model = vi.spyOn(mainChat,"createPersistedChatStream");
+  const model = vi.spyOn(durableTransport,"startDurableChat");
   try {
     for (const agentEnabled of [false,true]) {
       const response = await app.inject({method:"POST",url:"/proxy/chat/default",payload:{id:thread.id,agentEnabled,messages:[{id:crypto.randomUUID(),role:"user",parts:[{type:"text",text:"New question"}]}]}});
@@ -1819,10 +957,10 @@ test("SMOKE-07 uses the Main binding for Child delegation without a separate mod
   fixtureMainModel(user.id,"http://127.0.0.1:"+(endpoint.address() as {port:number}).port+"/v1","gpt-4o");
   try {
     for(const _ of [0,1]){
-      const thread=threadService.createThread({userId:user.id,title:"Existing title",agentEnabled:true});
+      const thread=threadService.createThread({userId:user.id,title:"Existing title"});
       const id=crypto.randomUUID();
       const response=await app.inject({method:"POST",url:"/proxy/chat/default",headers:{authorization:"Bearer "+createLocalLoginAccessToken(user)},payload:{
-        id:thread.id,messageId:id,clientRequestId:crypto.randomUUID(),agentEnabled:true,
+        id:thread.id,messageId:id,clientRequestId:crypto.randomUUID(),
         messages:[{id,role:"user",parts:[{type:"text",text:"Complete this task directly"}]}],
       }});
       assert.equal(response.statusCode,200,response.body);
@@ -1846,7 +984,7 @@ test("SMOKE-07 uses the Main binding for Child delegation without a separate mod
   }
 },20000);
 
-test("default Task and ordinary Chat use separate account bindings and reject retired explicit providers",async()=>{
+test("Task uses the auxiliary model and chat rejects threadless or explicit provider requests",async()=>{
   const requests: {model:string;messages:Array<{role:string;content:unknown}>;auth:string|undefined}[]=[];
   const endpoint=http.createServer((req,res)=>{
     let raw="";req.on("data",chunk=>raw+=chunk);req.on("end",()=>{
@@ -1877,10 +1015,10 @@ test("default Task and ordinary Chat use separate account bindings and reject re
     const task=await app.inject({method:"POST",url:"/proxy/task/default",headers,payload});
     assert.equal(task.statusCode,200,task.body);assert.match(task.body,/utility-fixture answer/);
     const main=await app.inject({method:"POST",url:"/proxy/chat/default",headers,payload});
-    assert.equal(main.statusCode,200,main.body);assert.match(main.body,/main-fixture answer/);
+    assert.equal(main.statusCode,400,main.body);
     const retired=await app.inject({method:"POST",url:"/proxy/chat/openai",headers,payload});
     assert.equal(retired.statusCode,400,retired.body);
-    assert.deepEqual(requests.map(r=>r.model),["utility-fixture","main-fixture"]);
+    assert.deepEqual(requests.map(r=>r.model),["utility-fixture"]);
     assert.ok(requests.every(r=>r.auth==="Bearer fixture-only"));
     assert.ok(requests.every(r=>r.messages.some(m=>m.role==="assistant"&&JSON.stringify(m.content).includes("Previous answer"))));
   }finally{await app.close();endpoint.closeAllConnections();await new Promise<void>(resolve=>endpoint.close(()=>resolve()));}

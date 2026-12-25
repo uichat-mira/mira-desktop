@@ -57,7 +57,7 @@ for (const name of [
   "icons",
   "node-runtime",
   "terminal-runtime",
-  "micro-apps",
+  "speech",
 ]) {
   copyRequired(
     path.join(payloadRoot, name),

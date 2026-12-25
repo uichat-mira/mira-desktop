@@ -405,6 +405,7 @@ export interface AgentWorkspaceOutputDeclaration {
 /** Persisted application Run input. Historical JSON is read as stored; old
  * executor metadata does not become a native execution request. */
 export interface AgentRunRuntimeInput {
+  channelAccess?: import("@/integrations/pi-channel/bindings").ChannelAccess;
   messages: NormalizedChatMessage[];
   requestContextMessages?: NormalizedChatMessage[];
   params?: Record<string, unknown>;

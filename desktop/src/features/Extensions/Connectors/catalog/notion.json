@@ -1,0 +1,19 @@
+{
+  "name": "Notion",
+  "logo": "notion.png",
+  "homepage": "https://developers.notion.com/guides/mcp/get-started-with-mcp",
+  "category": "productivity",
+  "description": {
+    "zh": "搜索工作区，整理页面、项目资料和数据库记录。",
+    "en": "Search your workspace and organize pages, projects and database entries."
+  },
+  "pricing": "account",
+  "provider": "official",
+  "publisher": "Notion",
+  "mcpServers": {
+    "Notion": {
+      "url": "https://mcp.notion.com/mcp",
+      "auth": "oauth"
+    }
+  }
+}

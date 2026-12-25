@@ -15,7 +15,8 @@ test("both packagers share the builder allowlist and stage all production shell 
   try {
     const files = stageElectronShell(root, staged);
     assert.deepEqual(files, getElectronShellFiles(root));
-    for (const name of ["window-shell.cjs", "browser-host.cjs", "browser-plugins.cjs", "browser-plugin-worker.cjs", "browser-plugin-page.cjs", "browser-observe.cjs", "browser-native-action.cjs", "workspace-files.cjs"]) {
+    assert.ok(fs.existsSync(path.join(staged, "terminal-zsh/.zshenv")));
+    for (const name of ["window-shell.cjs", "browser-host.cjs", "browser-plugins.cjs", "browser-plugin-worker.cjs", "browser-plugin-page.cjs", "browser-observe.cjs", "browser-native-action.cjs", "workspace-files.cjs", "user-terminal.cjs", "user-terminal-worker.cjs", "user-terminal-view.cjs"]) {
       assert.ok(files.includes(name), `Missing production module: ${name}`);
     }
     // All literal local CJS dependencies of the staged shell must be present.

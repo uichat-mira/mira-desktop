@@ -1,4 +1,20 @@
+---
+status: historical
+owner: Atlas
+last_verified: 2026-12-17
+layer: raw-source
+module: Atlas
+feature: AtlasManagementAPI
+doc_type: implementation-report
+canonical: false
+related:
+  - ../ATLAS_CURRENT_TRUTH.md
+  - README.md
+---
+
 # ATLAS-04B.1-C — Management HTTP API
+
+> 历史实现记录（04B.1-C 交付时状态）。后续 04B.2 与 DSK-047 已交付 `/atlas` 工作台、独立 stdio MCP 与游标分页；当前产品事实见 [[ATLAS_CURRENT_TRUTH]]。
 
 Owning work item: #598. This document is the direct consumption contract for
 04B.2. Routes live in the Electron-owned Fastify backend and never include the
@@ -257,7 +273,9 @@ introduced. Job execution is driven by the existing Host/Manager/Durable path.
 When no model is configured, imports still persist and management still works;
 no document text leaves the process.
 
-## Known boundary
+## Known boundary（04B.1-C 交付时）
+
+> 本段仅保留 04B.1-C 交付时的边界；后续工作已经补上桌面 `/atlas` 入口、独立 stdio MCP 与游标分页，当前状态见 [[ATLAS_CURRENT_TRUTH]]。
 
 The independent stdio MCP package entry (`atlas-mcp`) is not started or
 validated by this HTTP delivery, and no UI entry is claimed here. MCP actual

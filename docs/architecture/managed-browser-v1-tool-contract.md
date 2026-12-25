@@ -41,9 +41,9 @@ related:
 源码锚点：
 
 - `server/src/tools/native/browser-tools.tool.ts`：当前只注册原子 Browser Tool。旧 `browser_observe / browser_act` 已于 AGT-012 final cut 移除，不再注册、不再进入 Main / Generic Agent 的 `agent_intent` 暴露，也没有 Computer Use Studio / Debugger 消费者。`browser_assert` 保留为正式 v1 Tool。
-- `server/src/microapps/computer-use/browser/service.ts`：自制可见 DOM 清单（不是完整 ARIA/Accessibility Snapshot），`data-cu-ref` 元素引用、snapshot 文本哈希、可见正文、全页截图 Artifact；BrowserService 有单会话动作排队和基础超时。
-- `server/src/microapps/computer-use/session/manager.ts`：Playwright session 支持启动/关闭、domain/scheme 检查；`context.pages()` 中的同会话页面拥有稳定的 per-session tab ID，可列出并通过 `browser_tab_select` 切换当前活动页，切页不复用旧页面 observation。已有可选 `sessionTimeoutMs`；Agent 自动创建时的有限空闲时长由 Tool 层配置。
-- `server/src/microapps/computer-use/browser/types.ts`：`BrowserToolResult` 已包含 `ok / sessionId / invocationId / page / tabs? / observation? / assertion? / artifacts / error?`。
+- `server/src/services/managed-browser/browser/service.ts`：自制可见 DOM 清单（不是完整 ARIA/Accessibility Snapshot），`data-cu-ref` 元素引用、snapshot 文本哈希、可见正文、全页截图 Artifact；BrowserService 有单会话动作排队和基础超时。
+- `server/src/services/managed-browser/session/manager.ts`：Playwright session 支持启动/关闭、domain/scheme 检查；`context.pages()` 中的同会话页面拥有稳定的 per-session tab ID，可列出并通过 `browser_tab_select` 切换当前活动页，切页不复用旧页面 observation。已有可选 `sessionTimeoutMs`；Agent 自动创建时的有限空闲时长由 Tool 层配置。
+- `server/src/services/managed-browser/browser/types.ts`：`BrowserToolResult` 已包含 `ok / sessionId / invocationId / page / tabs? / observation? / assertion? / artifacts / error?`。
 - `server/src/harness/profiles/resolver.ts`：一级 `browser` Profile 拥有 Managed Browser 产品表面；`browser_computer_use` 兼容别名已移除，不再作为 capability-search 身份读取或投影。`browser_attached` 仍是独立 Profile。Profile 的 Tool ownership 与初始 schema disclosure 分离，避免分组选择时一次性展开整个 Browser catalog。
 - `server/src/index.ts` + `server/src/harness/managed-browser-readiness.ts`：[#355 / AGT-003](https://github.com/uichat-mira/mira-desktop/issues/355) 已在 dev 将三个 Managed Browser Tool 接到同一个运行时的 Harness Readiness Resolver；该完成项**不**等于已经做过真实 Playwright 浏览器烟测。
 

@@ -47,10 +47,6 @@ export const threadSchema = {
     },
     agentExecutionStrength: { enum: [...AGENT_EFFORT_LEVELS, null] },
     toolApprovalThreshold: { enum: ["off", "low", "medium", "high", null] },
-    agentEnabled: {
-      type: ["boolean", "null"],
-      description: "Whether built-in agent tools are enabled for this thread.",
-    },
     imageEnabled: {
       type: ["boolean", "null"],
       description: "Whether this thread opts in to the generate_image tool.",
@@ -210,10 +206,6 @@ const threadMutationBodySchema = {
     },
     agentExecutionStrength: { enum: [...AGENT_EFFORT_LEVELS, null] },
     toolApprovalThreshold: { enum: ["off", "low", "medium", "high", null] },
-    agentEnabled: {
-      type: ["boolean", "null"],
-      description: "Whether built-in agent tools are enabled for this thread.",
-    },
     contextSummary: {
       type: ["string", "null"],
       description: "Replacement thread context summary.",

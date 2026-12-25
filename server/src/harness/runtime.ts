@@ -7,12 +7,6 @@ import { applyPatchTool } from "../tools/native/apply-patch.tool.js";
 import { grepTool } from "../tools/native/grep.tool.js";
 import { globTool } from "../tools/native/glob.tool.js";
 import { listTool } from "../tools/native/list.tool.js";
-import {
-  githubActionsTool,
-  githubIssueTool,
-  githubPullRequestTool,
-  githubRepositoryTool,
-} from "../tools/native/github-domain.tool.js";
 import { readTool } from "../tools/native/read.tool.js";
 import { terminalSessionCompatibilityTool, terminalTool } from "../tools/native/terminal-session.tool.js";
 import { webSearchTool } from "../tools/native/web-search.tool.js";
@@ -47,18 +41,10 @@ export const initializeHarnessRuntime = () => {
   registerTool(deleteTool);
   registerTool(applyPatchTool);
 
-
   registerTool(webSearchTool, {
     resolveReadiness: resolveWebSearchHarnessRuntimeReadiness,
   });
   registerTool(webFetchTool);
-
-  // GitHub exposes exactly four stable domain tools. Legacy *_read implementations
-  // remain internal delegates but are intentionally not registered as tools.
-  registerTool(githubRepositoryTool);
-  registerTool(githubIssueTool);
-  registerTool(githubPullRequestTool);
-  registerTool(githubActionsTool);
 
   registerTool(terminalTool);
   // Compatibility-only alias for persisted approvals/runs created before the

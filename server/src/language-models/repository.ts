@@ -1,37 +1,16 @@
-import { createCipheriv, createDecipheriv, createHash, randomBytes, randomUUID } from "node:crypto";
+import { sealSecret, unsealSecret } from "@/utils/credential-seal.js";
+import { randomUUID } from "node:crypto";
 import { getSqlite } from "@/db/index.js";
-import { badRequest, createRouteError, notFound } from "@/utils/route-errors.js";
+import { badRequest, notFound } from "@/utils/route-errors.js";
 import { providerInputSchema, agentLanguageModelBindingInputSchema, agentLanguageModelRoleSchema, type ProviderInput, type PublicProvider } from "./config.js";
 
+import { isOpenAiBaseCorrection } from "@ui-chat-mira/core/language-models";
 import type { AgentLanguageModelBindings, AgentLanguageModelRole, AgentLanguageModelBinding } from "@ui-chat-mira/core/language-models";
 
 type Row = { id: string; user_id: number; name: string; endpoint: string; protocol: PublicProvider["protocol"]; api_key_encrypted: string | null; models_json: string };
-const unavailable = () => createRouteError({ statusCode: 503, code: "LANGUAGE_MODEL_STORAGE_UNAVAILABLE", message: "Secure language model settings are unavailable; check LANGUAGE_MODEL_SETTINGS_SECRET" });
-function key() {
-  const secret = process.env.LANGUAGE_MODEL_SETTINGS_SECRET?.trim();
-  if (!secret || secret.length < 32 || secret === "uichat-rag-test-secret-key-change-in-production") throw unavailable();
-  return createHash("sha256").update(secret).digest();
-}
 const aad = (userId: number, id: string) => Buffer.from(`mira.language-models/v1:${userId}:${id}`);
-function seal(value: string, userId: number, id: string) {
-  const iv = randomBytes(12);
-  const cipher = createCipheriv("aes-256-gcm", key(), iv);
-  cipher.setAAD(aad(userId, id));
-  const data = Buffer.concat([cipher.update(value, "utf8"), cipher.final()]);
-  return ["v1", iv.toString("base64"), cipher.getAuthTag().toString("base64"), data.toString("base64")].join(".");
-}
-function unseal(value: string, userId: number, id: string) {
-  try {
-    const parts = value.split(".");
-    if (parts.length !== 4 || parts[0] !== "v1") throw unavailable();
-    const [iv, tag, body] = parts.slice(1).map(part => Buffer.from(part, "base64"));
-    if (iv.length !== 12 || tag.length !== 16 || !body.length) throw unavailable();
-    const decipher = createDecipheriv("aes-256-gcm", key(), iv);
-    decipher.setAAD(aad(userId, id));
-    decipher.setAuthTag(tag);
-    return Buffer.concat([decipher.update(body), decipher.final()]).toString("utf8");
-  } catch { throw unavailable(); }
-}
+const seal = (value: string, userId: number, id: string) => sealSecret(value, aad(userId, id));
+const unseal = (value: string, userId: number, id: string) => unsealSecret(value, aad(userId, id));
 function publicView(row: Row): PublicProvider {
   return { id: row.id, name: row.name, endpoint: row.endpoint, protocol: row.protocol, hasApiKey: row.api_key_encrypted !== null, models: JSON.parse(row.models_json) };
 }
@@ -81,7 +60,7 @@ export const languageModelProviders = {
     const next = parse(input);
     return db().transaction(() => {
       const row = find(userId, id);
-      if (next.apiKey === undefined && row.api_key_encrypted !== null && (next.endpoint !== row.endpoint || next.protocol !== row.protocol)) {
+      if (next.apiKey === undefined && row.api_key_encrypted !== null && (next.endpoint !== row.endpoint || next.protocol !== row.protocol) && !isOpenAiBaseCorrection(row, next)) {
         throw badRequest("Changing endpoint or protocol requires an explicit API key");
       }
       const bound = db().prepare("SELECT model_id FROM agent_language_model_bindings WHERE user_id=? AND provider_id=?").all(userId, id) as { model_id: string }[];

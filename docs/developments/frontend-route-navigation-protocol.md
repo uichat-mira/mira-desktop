@@ -75,7 +75,7 @@ Related:
 | `/settings/model-setting` | 是 | 顶层入口 |
 | `/settings/roles` | 是 | 顶层入口 |
 | `/settings/mcp` | 是 | 顶层入口 |
-| `/settings/integrations` | 是 | 顶层入口 |
+| `/settings/channels` | 是 | 渠道，含企业微信群通知 Webhook |
 | `/settings/tools` | 是 | 顶层入口 |
 
 ### 手机图标菜单（2026-12-09）
@@ -328,7 +328,7 @@ type SettingsRouteNavMeta = {
 例如：
 
 - `mcp` route 存在
-- `integrations` route 存在
+- `channels` 路由存在，旧地址 `/settings/integrations` 不匹配
 - `development/logs` route 存在
 
 ### 2. navigation item 测试

@@ -84,6 +84,31 @@ const createToolLabApp = async () => {
 };
 
 describe("mcp routes", () => {
+  it("limits OAuth management and discovery to the connector owner", async () => {
+    const app = await createToolLabApp();
+    const root = "/mcp/external/servers";
+    const headers = { "x-test-user": "11" };
+    const other = { "x-test-user": "12" };
+    const config = { url: "https://example.invalid/mcp", auth: "oauth" };
+    const payload = { disclaimerAccepted: true, servers: [{ name: "Private", config }] };
+    try {
+      expect((await app.inject({ method: "POST", url: root + "/import", payload })).statusCode).toBe(400);
+      const result = await app.inject({ method: "POST", url: root + "/import", headers, payload });
+      expect(result.statusCode).toBe(200);
+      const url = root + "/" + result.json().data[0];
+      expect((await app.inject({ url, headers })).json().data).toMatchObject({ oauth: "required", enabled: false });
+      expect((await app.inject({ url: root, headers: other })).json().data).toEqual([]);
+      for (const path of ["/discover", "/oauth/start", "/oauth/revoke"]) {
+        expect((await app.inject({ method: "POST", url: url + path, headers: other })).statusCode).toBe(404);
+      }
+      expect((await app.inject({ method: "DELETE", url, headers: other })).statusCode).toBe(404);
+      expect((await app.inject({ method: "POST", url: url + "/oauth/revoke", headers })).statusCode).toBe(200);
+    } finally {
+      await app.close();
+    }
+  });
+
+
   it("manages native image generation without a microapp or a credential round trip", async () => {
     imageGenerationSettingsRepository.initialize();
     const app = await createToolLabApp();
@@ -785,6 +810,14 @@ describe("mcp routes", () => {
       smartRobotReplyMode: "send",
     });
 
+    expect(saveResponse.body).not.toContain("bot-secret");
+    const readBack = await app.inject({ method: "GET", url: "/mcp/wecom/config" });
+    expect(readBack.json().data.smartRobotSecret).toBe("");
+    const keepSecret = await app.inject({
+      method: "PUT", url: "/mcp/wecom/config", payload: { smartRobotSecret: "" },
+    });
+    expect(keepSecret.statusCode).toBe(200);
+    expect(keepSecret.body).not.toContain("bot-secret");
     const resolved = resolveWecomConfig();
     expect(resolved).toMatchObject({
       corpId: "ww-demo",
@@ -1367,7 +1400,8 @@ describe("mcp routes", () => {
     });
     expect(remoteCalls[0].headers.get("authorization")).toBe("Bearer secret-token");
     expect(remoteCalls[0].headers.get("x-org-id")).toBe("demo-org");
-    expect(remoteCalls[0].headers.get("mcp-protocol-version")).toBe("2025-06-18");
+    expect(remoteCalls[0].headers.get("mcp-protocol-version")).toBe("2025-11-25");
+    expect(remoteCalls[1].headers.get("mcp-protocol-version")).toBe("2025-06-18");
 
     expect(remoteCalls[1]).toMatchObject({
       url: "https://secure.example/mcp",

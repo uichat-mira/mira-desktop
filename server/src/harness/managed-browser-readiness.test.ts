@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
-import type { BrowserRuntimeResolver } from "@/microapps/computer-use/browser/types.js";
+import type { BrowserRuntimeResolver } from "@/services/managed-browser/browser/types.js";
 import { createComputerUseBrowserTools } from "@/tools/native/browser-tools.tool.js";
 import { projectDurableExposure } from "@/agent/durable-runtime/capability-projection";
 import { resolveHarnessToolExposure } from "./exposure.js";

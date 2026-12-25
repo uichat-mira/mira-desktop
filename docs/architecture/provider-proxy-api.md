@@ -8,9 +8,9 @@ feature: ProviderProxy
 doc_type: current-contract
 canonical: true
 related:
-  - ../PROVIDER_CURRENT_TRUTH.md
+  - ../LANGUAGE_MODELS_CURRENT_TRUTH.md
   - ../provider/FIRST_MODEL_SETUP.md
-  - provider-api-standards.md
+  - language-model-settings-api.md
   - ../archive/provider/README.md
 ---
 
@@ -20,7 +20,7 @@ related:
 
 | POST 路径 | 模型选择 |
 | --- | --- |
-| `/proxy/chat/default` | 当前用户的主模型。持久化对话通过会话运行链路处理。 |
+| `/proxy/chat/default` | 仅接受当前用户拥有的线程。桌面端携带 `clientRequestId`，远端使用 `appendAtTail`，统一执行 Pi Durable。 |
 | `/proxy/task/default` | 当前用户的辅助模型。任务消息通过校验后流式返回。 |
 
 聊天路由保留 `:provider` 路径参数，只接受 `default`。显式指定旧接入商会被拒绝。接入商、协议和模型绑定见[语言模型设置 API](language-model-settings-api.md)。

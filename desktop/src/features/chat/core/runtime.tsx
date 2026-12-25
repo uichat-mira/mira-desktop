@@ -37,13 +37,11 @@ import { createChatMediaLifecyclePolicy } from "../adapters/chatMediaOrchestrati
 
 type ChatThreadDraftStateValue = {
   draftRoleId: string | null;
-  draftAgentEnabled: boolean;
   draftAgentExecutionStrength: AgentExecutionStrength | null;
   draftToolApprovalThreshold: ToolApprovalThreshold | null;
   draftImageEnabled: boolean;
   draftWorkspaceId: string | null;
   setDraftRoleId: (roleId: string | null) => void;
-  setDraftAgentEnabled: (enabled: boolean) => void;
   setDraftAgentExecutionStrength: (strength: AgentExecutionStrength | null) => void;
   setDraftToolApprovalThreshold: (threshold: ToolApprovalThreshold | null) => void;
   setDraftImageEnabled: (enabled: boolean) => void;
@@ -88,7 +86,6 @@ export const createStableAppChatRuntime = (
         | {
           workspaceId?: string | null;
           roleId?: string | null;
-          agentEnabled?: boolean | null;
           agentExecutionStrength?: AgentExecutionStrength | null;
           toolApprovalThreshold?: ToolApprovalThreshold | null;
           imageEnabled?: boolean | null;
@@ -240,7 +237,6 @@ function AppChatRuntimeScope({
   children: ReactNode;
 }) {
   const [draftRoleId, setDraftRoleId] = useState<string | null>(null);
-  const [draftAgentEnabled, setDraftAgentEnabled] = useState(true);
   const [draftAgentExecutionStrength, setDraftStrengthState] = useState<AgentExecutionStrength | null>(null);
   const draftStrengthRef = useRef(draftAgentExecutionStrength);
   const setDraftAgentExecutionStrength = (strength: AgentExecutionStrength | null) => {
@@ -257,22 +253,18 @@ function AppChatRuntimeScope({
   const [draftWorkspaceId, setDraftWorkspaceId] = useState<string | null>(null);
   const draftWorkspaceIdRef = useRef<string | null>(draftWorkspaceId);
   const draftRoleIdRef = useRef<string | null>(draftRoleId);
-  const draftAgentEnabledRef = useRef<boolean>(draftAgentEnabled);
   const draftImageEnabledRef = useRef<boolean>(draftImageEnabled);
   draftWorkspaceIdRef.current = draftWorkspaceId;
   draftRoleIdRef.current = draftRoleId;
-  draftAgentEnabledRef.current = draftAgentEnabled;
   draftImageEnabledRef.current = draftImageEnabled;
   const draftState = useMemo<ChatThreadDraftStateValue>(
     () => ({
       draftRoleId,
-      draftAgentEnabled,
       draftAgentExecutionStrength,
       draftToolApprovalThreshold,
       draftImageEnabled,
       draftWorkspaceId,
       setDraftRoleId,
-      setDraftAgentEnabled,
       setDraftAgentExecutionStrength,
       setDraftToolApprovalThreshold,
       setDraftImageEnabled,
@@ -280,14 +272,12 @@ function AppChatRuntimeScope({
       resetDraft: () => {
         setDraftWorkspaceId(null);
         setDraftRoleId(null);
-        setDraftAgentEnabled(true);
         setDraftAgentExecutionStrength(null);
         setDraftToolApprovalThreshold(null);
         setDraftImageEnabled(false);
       },
     }),
     [
-      draftAgentEnabled,
       draftAgentExecutionStrength,
       draftToolApprovalThreshold,
       draftImageEnabled,
@@ -304,7 +294,6 @@ function AppChatRuntimeScope({
           createStableAppChatRuntime(() => ({
             workspaceId: draftWorkspaceIdRef.current,
             roleId: draftRoleIdRef.current,
-            agentEnabled: draftAgentEnabledRef.current,
             agentExecutionStrength: draftStrengthRef.current,
             toolApprovalThreshold: draftApprovalRef.current,
             imageEnabled: draftImageEnabledRef.current,

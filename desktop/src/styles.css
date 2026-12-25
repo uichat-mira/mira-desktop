@@ -188,6 +188,28 @@
 
     --scrollbar-thumb: var(--color-cloudy-5);
     --scrollbar-thumb-hover: var(--color-cloudy-6);
+
+    /* Local terminal: preserve black/white for CLI backgrounds. xterm
+       adjusts low-contrast foregrounds against the actual cell color. */
+    --terminal-font-size: 13px;
+    --terminal-line-height: 1.2;
+    --terminal-black: var(--color-ink);
+    --terminal-bright-black: var(--color-text-tertiary);
+    --terminal-red: var(--color-danger-text);
+    --terminal-green: var(--color-success-text);
+    --terminal-yellow: var(--color-warning-text);
+    --terminal-blue: var(--color-info-text);
+    --terminal-magenta: 132 73 135;
+    --terminal-cyan: 33 105 110;
+    --terminal-white: var(--color-cloudy-3);
+    --terminal-bright-red: var(--color-danger);
+    --terminal-bright-green: var(--color-success);
+    --terminal-bright-yellow: var(--color-warning);
+    --terminal-bright-blue: var(--color-info);
+    --terminal-bright-magenta: 172 89 169;
+    --terminal-bright-cyan: 34 136 143;
+    --terminal-bright-white: var(--color-text-inverted);
+
     --scrollbar-thumb-alpha: 0.18;
     --scrollbar-thumb-hover-alpha: 0.42;
 
@@ -283,6 +305,23 @@
 
     --scrollbar-thumb: var(--color-cloudy-4);
     --scrollbar-thumb-hover: var(--color-cloudy-5);
+
+    --terminal-black: var(--color-text-inverted);
+    --terminal-red: var(--color-danger);
+    --terminal-green: var(--color-success);
+    --terminal-yellow: var(--color-warning);
+    --terminal-blue: var(--color-info);
+    --terminal-magenta: 188 139 194;
+    --terminal-cyan: 99 177 181;
+    --terminal-white: var(--color-text-secondary);
+    --terminal-bright-red: var(--color-danger-text);
+    --terminal-bright-green: var(--color-success-text);
+    --terminal-bright-yellow: var(--color-warning-text);
+    --terminal-bright-blue: var(--color-info-text);
+    --terminal-bright-magenta: 224 177 226;
+    --terminal-bright-cyan: 144 214 217;
+    --terminal-bright-white: var(--color-text-primary);
+
     --scrollbar-thumb-alpha: 0.28;
     --scrollbar-thumb-hover-alpha: 0.56;
 

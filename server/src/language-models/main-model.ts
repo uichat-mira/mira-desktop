@@ -1,4 +1,5 @@
 import { createModels, createProvider, type Model, type Api, type ProviderStreams } from "pi-ai-durable";
+import { agentLanguageModelBindingInputSchema } from "./config";
 import { mainModelEffort, modelMetadata } from "./model-metadata.js";
 import type { LanguageModelProtocol } from "@ui-chat-mira/core/language-models";
 import { createInvocationInputHash } from "@/agent/approval-fingerprint";
@@ -18,7 +19,9 @@ function omitUnknownBudget(payload: unknown) {
 }
 
 export function resolveMainModel(userId: number, overrides?: Record<string, unknown>) {
-  const selected = agentLanguageModelBindings.get(userId).main;
+  const selected = overrides?.threadModel === undefined
+    ? agentLanguageModelBindings.get(userId).main
+    : agentLanguageModelBindingInputSchema.shape.binding.parse(overrides.threadModel);
   if (!selected) throw Error("Main model is not configured");
   const connection = languageModelProviders.resolve(userId, selected.providerId);
   const entry = connection.models.find(model => model.id === selected.modelId);

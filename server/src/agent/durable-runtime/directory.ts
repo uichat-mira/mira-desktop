@@ -32,7 +32,7 @@ export function renderDirectory(
     for (const skill of catalog.summaries) {
       if (expanded && catalog.expanded.has(skill.name)) continue;
       const binding = catalog.scope.get(skill.name)!;
-      if (binding.connector && !available.has(binding.connector.requiredTool)) continue;
+      if (binding.connector && !(binding.connector.requiredTools ?? [binding.connector.requiredTool]).some(tool => available.has(tool))) continue;
       rows.push({key: "skill://" + skill.name + "/SKILL.md", description: skill.description});
     }
   }

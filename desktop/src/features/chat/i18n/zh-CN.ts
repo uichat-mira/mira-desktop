@@ -237,6 +237,8 @@ const chatPending = {
         inputPlaceholder: "输入问题，回车发送...",
       },
       durableActivity: {
+        process: "任务过程",
+        thinking: "思考",
         elapsedHours: "{{count}} 小时",
         elapsedMinutes: "{{count}} 分钟",
         elapsedUnderSecond: "不足 1 秒",
@@ -283,13 +285,7 @@ const chatPending = {
         }
       },
       agent: {
-        workspaceRequired: "请先绑定工作空间，再使用 Agent。",
-        enableFirst: "请先开启智能体。",
         running: "Agent 正在执行...",
-        run: "以智能体模式运行",
-        toggleOn: "切回 Agent",
-        toggleOff: "切换到兼容 Chat",
-        compatibilityLabel: "兼容 Chat",
         waitingApprovalTitle: "等待审批",
         waitingApprovalDetail: "Agent 需要人工确认后继续。",
         blockedTitle: "Agent 已阻断",

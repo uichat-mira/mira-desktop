@@ -1,0 +1,19 @@
+{
+  "name": "Postman",
+  "logo": "postman.svg",
+  "homepage": "https://learning.postman.com/docs/reference/postman-api/postman-mcp-server/postman-mcp-remote-server/",
+  "category": "api",
+  "description": {
+    "zh": "查询个人 Postman 工作区的集合、请求定义和文档。预设使用美国区 OAuth；欧盟区账户请改写为 mcp.eu.postman.com 并配置 API Key。",
+    "en": "Look up collections, request definitions and docs in your personal Postman workspace. Preset uses US-region OAuth; EU accounts should switch to mcp.eu.postman.com with an API key."
+  },
+  "pricing": "account",
+  "provider": "official",
+  "publisher": "Postman",
+  "mcpServers": {
+    "Postman": {
+      "url": "https://mcp.postman.com/minimal",
+      "auth": "oauth"
+    }
+  }
+}

@@ -3,7 +3,7 @@ import type { EntryRecord } from "@earendil-works/pi-durable";
 import path from "node:path";
 import { connectorSkills } from "@/mcp/connector-packages";
 import { deriveProjectedToolId } from "@/mcp/external-tool-adapter";
-import { installedSkillEntries, resolveSkillRootCandidates } from "@/skills/context/scanner";
+import { installedSkillEntries, resolveSkillRootCandidates, resolveUserSkillsRoot } from "@/skills/context/scanner";
 import { isUnavailableSkillId } from "@/skills/availability";
 import { getBuiltInSkillPackage } from "@/skills/registry";
 import { hashSkillBody, readPackageText, type PackageBinding, readScopedSkillBytes, readScopedSkill, type SkillReadReceipt } from "@/skills/native-read";
@@ -21,7 +21,7 @@ function expandSkill(name: string, body: string) {
   ].join("\n");
 }
 
-export async function discoverNativeSkills(query: string, eligibleToolIds: readonly string[] = []) {
+export async function discoverNativeSkills(query: string, eligibleToolIds: readonly string[] = [], sharedWorkspace = false) {
   const command = /^(?:\/skill:|\$)([a-z0-9-]+)(?=\s|$)/.exec(query.trimStart())?.[1];
   // The composer serializes each selected chip as $name, including mid-sentence.
   // Unrecognized inline variables (e.g. shell examples) remain ordinary text.
@@ -34,11 +34,13 @@ export async function discoverNativeSkills(query: string, eligibleToolIds: reado
   const known = new Set(connectorSkills.keys());
   // The host owns these install roots. Never use the conversation workspace
   // or Pi's default ancestor, user and project discovery.
-  const roots = resolveSkillRootCandidates();
+  const roots = resolveSkillRootCandidates().filter(root =>
+    !sharedWorkspace || path.resolve(root) !== path.resolve(resolveUserSkillsRoot()));
   const scope = new Map<string, PackageBinding>();
   const claimed = new Set<string>();
   const visible: SkillSummary[] = [];
   for await (const entry of installedSkillEntries(roots, requested.size ? known : undefined)) {
+    if (sharedWorkspace && entry.userInstalled) continue;
     const file = entry.skillFile;
     const name = entry.directoryId;
     if (requested.has(name)) known.add(name);
@@ -85,8 +87,8 @@ export async function discoverNativeSkills(query: string, eligibleToolIds: reado
   // for recovery, but leave disclosure to the live Pi tool snapshot.
   if (eligibleToolIds.includes("read")) {
     for (const [name, owner] of connectorSkills) {
-      const requiredTool = deriveProjectedToolId(owner.id, owner.requiredTool);
-      if (!eligibleToolIds.includes(requiredTool) || isUnavailableSkillId(name)) continue;
+      const requiredTools = owner.requiredTools ?? [deriveProjectedToolId(owner.id, owner.requiredTool)];
+      if (!requiredTools.some(tool => eligibleToolIds.includes(tool)) || isUnavailableSkillId(name)) continue;
       const prefix = `mcp:${owner.id}:tool:`;
       const directory = path.join(owner.directory, name);
       const raw = await readPackageText(path.join(directory, "SKILL.md"));
@@ -96,7 +98,7 @@ export async function discoverNativeSkills(query: string, eligibleToolIds: reado
       visible.push(summary);
       scope.set(name, {
         directory, bodyHash: hashSkillBody(raw), userInstalled: false,
-        connector: {prefix, requiredTool, summary},
+        connector: {prefix, requiredTool: requiredTools[0]!, requiredTools, summary},
       });
       if (requested.has(name)) {
         selected.set(name, expandSkill(name, parsed.body));

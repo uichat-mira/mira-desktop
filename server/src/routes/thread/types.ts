@@ -20,11 +20,8 @@ export interface ThreadMutationBody {
   knowledgeBaseId?: string | null;
   /** Bound role id for this thread. */
   roleId?: string | null;
-  /** Whether built-in agent tools are enabled for this thread. */
-  agentEnabled?: boolean | null;
   agentExecutionStrength?: import("@/agent/execution-settings").AgentExecutionStrength | null;
   toolApprovalThreshold?: import("@ui-chat-mira/core/tool-risk").ToolApprovalThreshold | null;
-  /** Whether assistant TTS is enabled for this thread. */
   /** Whether this thread opts in to the generate_image tool. */
   imageEnabled?: boolean | null;
   /** Optional persisted thread context summary. */

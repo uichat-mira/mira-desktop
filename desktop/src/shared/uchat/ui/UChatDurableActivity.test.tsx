@@ -164,3 +164,19 @@ test("native elapsed time is displayed only when recorded, including subsecond r
   rerender(<UChatDurableOutcome item={{...outcome,elapsedMs:321}}/>);
   expect(screen.getByText("Task completed, less than 1 second elapsed")).toBeVisible();
 });
+
+test("thinking separates tool groups and stays outside the final answer", () => {
+  const view = projectActivity([data(parent), data({kind:"model_thinking",id:"thinking:12",conversationId:1,
+    entryId:12,committed:true,text:"核对"}), data(second), {type:"text",id:"entry:12:1",text:"答案"},data(outcome)]);
+  expect(view.segments.map(s=>s.kind)).toEqual(["activity","content","outcome"]);
+  const group = view.segments[0];
+  if (group.kind !== "activity") throw Error("Missing process group");
+  expect(view.turnProcess?.processKeys.has(group.key)).toBe(true);
+  expect(view.turnProcess?.answerKeys.has(group.key)).toBe(false);
+  const { container } = render(<UChatDurableActivity items={group.items} thinking={group.thinking} owners={view.childLabels} />);
+  const windows = container.querySelectorAll("[data-uchat-process-viewport]");
+  expect(windows).toHaveLength(0);
+  expect(Array.from(container.querySelectorAll("[data-durable-activity-id],[data-durable-thinking]"),
+    node => node.getAttribute("data-durable-activity-id") ?? node.getAttribute("data-durable-thinking")))
+    .toEqual([parent.id, "thinking:12", second.id]);
+});

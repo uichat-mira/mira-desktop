@@ -86,8 +86,6 @@ export async function smokeChujiePolicy({electronApp,page,backendOrigin}){
     await page.getByRole("button",{name:/新建对话|New conversation|New chat/i}).first().click();
     const composer=page.locator("textarea").last();
     await composer.waitFor({timeout:20000});
-    const agentOff=page.getByRole("button",{name:/Return to Agent|返回 Agent|切换到 Agent/});
-    if(await agentOff.isVisible())await agentOff.click();
     await composer.fill("Initialize the isolated continuity test. Reply P54-READY.");
     await page.getByRole("button",{name:/^(Send|发送)$/}).click();
     const threadId=await until("UI-created test thread",async()=>{

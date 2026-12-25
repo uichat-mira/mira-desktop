@@ -116,6 +116,10 @@ function BrowserChromeContent({ controller, visible, lease, onClearProfile, onRe
     frame.crashed ? t(key + ".crashed") :
     frame.error ? t(key + ".failed", { error: frame.error.description ?? String(frame.error.code ?? "") }) :
     frame.loading ? t(key + ".loading") : null;
+  const pluginBlock = handoff || switching ? t(key + ".handoffPending") :
+    !human ? t(key + ".plugins.CONTROL_REQUIRED") :
+    frame.loading ? t(key + ".loading") :
+    !canOpenExternal ? status ?? t(key + ".empty") : null;
   const showPage = visible && Boolean(frame.target) && !frame.crashed && !frame.error;
   const reloadLabel = t(key + (frame.loading ? ".stop" : ".reload"));
   return (
@@ -183,9 +187,9 @@ function BrowserChromeContent({ controller, visible, lease, onClearProfile, onRe
             }}
           />
         </form>
-        {visible && lease && <BrowserPlugins key={lease + current + human} lease={lease}
-          site={current ? new URL(current).origin : ""} triggerClass={MENU_TRIGGER_CLASS}
-          enabled={human && !switching && canOpenExternal && !frame.loading} />}
+        {visible && lease && <BrowserPlugins key={lease + human} lease={lease} url={current}
+          triggerClass={MENU_TRIGGER_CLASS}
+          blockedReason={pluginBlock} />}
         <DropdownMenu
           align="end" sideOffset={6}
           trigger={<button type="button" className={MENU_TRIGGER_CLASS}
