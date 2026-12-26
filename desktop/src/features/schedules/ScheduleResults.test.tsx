@@ -62,7 +62,7 @@ function layout() {
 }
 
 it("retrieves local results on demand, separates notification state and opens the original conversation", async () => {
-  read.mockResolvedValueOnce({ results: [reminder, {
+  read.mockResolvedValueOnce([]).mockResolvedValueOnce({ results: [reminder, {
     ...reminder, id: "monitor", title: "变化监测", reminder: undefined, delivery: undefined, status: "source_unread",
   }, {
     ...reminder, id: "report", title: "周报", reminder: undefined, threadId: "thread", runId: "run",
@@ -70,7 +70,8 @@ it("retrieves local results on demand, separates notification state and opens th
   }] });
   render(layout());
   expect(read).not.toHaveBeenCalled();
-  fireEvent.click(screen.getByRole("button", { name: "定时任务结果" }));
+  fireEvent.click(screen.getByRole("button", { name: "定时任务" }));
+  fireEvent.click(await screen.findByRole("button", { name: "最近结果" }));
   expect(await screen.findByText("带上会议资料")).toBeInTheDocument();
   expect(read).toHaveBeenCalledWith("/schedules/results", "Bearer owner");
   expect(screen.getByText("本机通知 · 不可用")).toBeInTheDocument();
@@ -111,4 +112,29 @@ it("resolves a click only for the signed-in account and discards late A → B �
   expect(screen.getByText("带上会议资料")).toBeInTheDocument();
   view.unmount();
   expect(click).toBeUndefined();
+});
+
+it("discards an in-flight overview across account changes and reopens with fresh data", async () => {
+  const original = auth.session;
+  const view = render(layout());
+  let release!: (value: unknown) => void;
+  read.mockReturnValueOnce(new Promise(resolve => { release = resolve; }));
+  fireEvent.click(screen.getByRole("button", { name: "定时任务" }));
+  await waitFor(() => expect(read).toHaveBeenCalledWith("/schedules", "Bearer owner"));
+  for (const session of [{ ...original, token: "other", user: { ...original.user, id: 2 } }, original]) {
+    auth.session = session;
+    writeSessionToStorage(session);
+    view.rerender(layout());
+    expect(screen.queryByRole("dialog")).toBeNull();
+  }
+  read.mockResolvedValueOnce([]);
+  fireEvent.click(screen.getByRole("button", { name: "定时任务" }));
+  await screen.findByText("还没有计划");
+  await act(async () => release([{
+    id: "old", version: 1, nextAt: null, state: "ended",
+    definition: { title: "过期数据", purpose: "reminder",
+      rule: { kind: "once", zone: "Asia/Shanghai", start: "2031-01-03T18:00:00+08:00" } },
+  }]));
+  expect(screen.getByText("还没有计划")).toBeInTheDocument();
+  expect(screen.queryByText("过期数据")).toBeNull();
 });

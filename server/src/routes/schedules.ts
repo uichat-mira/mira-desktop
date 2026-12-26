@@ -4,10 +4,12 @@ import { z } from "zod";
 import { getSqlite } from "@/db";
 import { requireAuth, verifyLocalBrowserProfileToken } from "@/db/auth.db";
 import { success } from "@/utils/index";
-import { badRequest, forbidden, routeHandler } from "@/utils/route-errors";
+import { badRequest, createRouteError, forbidden, routeHandler } from "@/utils/route-errors";
 
 const requestId = z.string().trim().min(1).max(128);
+const sourceKey = z.string().regex(/^[a-f0-9]{64}$/).optional();
 const identity = z.object({ id: z.string().uuid() });
+const planFilter = z.object({ planId: z.string().uuid().optional() });
 const revision = z.object({ version: z.number().int().positive() }).strict();
 
 function input<S extends z.ZodTypeAny>(schema: S, raw: unknown): z.output<S> {
@@ -15,6 +17,15 @@ function input<S extends z.ZodTypeAny>(schema: S, raw: unknown): z.output<S> {
   if (!parsed.success) throw badRequest("Invalid schedule input", { errors: parsed.error.issues });
   return parsed.data;
 }
+function checkSourceKey(expected: string | undefined, actual: string | undefined) {
+  if (expected !== undefined && expected !== actual)
+    throw createRouteError({
+      statusCode: 409,
+      code: "SCHEDULE_SOURCE_CHANGED",
+      message: "预览后来源文件已变更，请重新选择并确认。",
+    });
+}
+
 function localOwner(request: FastifyRequest) {
   const token = request.headers.authorization;
   if (
@@ -46,16 +57,24 @@ const schedules: FastifyPluginAsync<{ scheduler?: ScheduleHost }> = async (app, 
   app.get(
     "/schedules",
     routeHandler("List schedules", async (req) => {
+      const owner = localOwner(req);
+      const { view } = input(z.object({ view: z.literal("overview").optional() }), req.query);
       const { repo } = await management();
-      return success(repo.list(localOwner(req)));
+      if (view === "overview") {
+        const { scheduleOverview } = await import("@/schedules/outcome");
+        return success(await scheduleOverview(owner, repo.list(owner)));
+      }
+      return success(repo.list(owner));
     }),
   );
   app.get(
     "/schedules/results",
     routeHandler("List recent schedule results", async (req) => {
       const owner = localOwner(req);
+      const { planId } = input(planFilter, req.query);
+      if (planId) (await management()).repo.get(owner, planId);
       const { recentScheduleResults } = await import("@/schedules/outcome");
-      return success({ results: await recentScheduleResults(owner) });
+      return success({ results: await recentScheduleResults(owner, planId) });
     }),
   );
   app.get(
@@ -77,11 +96,14 @@ const schedules: FastifyPluginAsync<{ scheduler?: ScheduleHost }> = async (app, 
   app.post(
     "/schedules/preview",
     routeHandler("Preview schedule", async (req) => {
-      const { definitionSchema, validateSource, preview } = await management();
+      const { repo, definitionSchema, validateSource, preview } = await management();
       const owner = localOwner(req);
+      const { planId } = input(planFilter, req.query);
+      if (planId) repo.get(owner, planId);
       const definition = input(definitionSchema, req.body);
-      await validateSource(owner, definition);
-      return success({ definition, upcoming: preview(definition, Date.now()) });
+      const key = await validateSource(owner, definition, true);
+      const upcoming = preview(definition, Date.now(), planId ? repo.slotAvailable(owner, planId) : undefined);
+      return success({ definition, upcoming, ...(key && { sourceKey: key }) });
     }),
   );
   app.post(
@@ -89,8 +111,9 @@ const schedules: FastifyPluginAsync<{ scheduler?: ScheduleHost }> = async (app, 
     routeHandler("Create schedule", async (req) => {
       const { repo, definitionSchema, validateSource } = await management();
       const owner = localOwner(req);
-      const body = input(z.object({ requestId, definition: definitionSchema }).strict(), req.body);
-      const key = await validateSource(owner, body.definition);
+      const body = input(z.object({ requestId, sourceKey, definition: definitionSchema }).strict(), req.body);
+      const key = await validateSource(owner, body.definition, body.sourceKey !== undefined);
+      checkSourceKey(body.sourceKey, key);
       return changed(repo.create(localOwner(req), body.requestId, body.definition, Date.now(), key));
     }),
   );
@@ -100,9 +123,10 @@ const schedules: FastifyPluginAsync<{ scheduler?: ScheduleHost }> = async (app, 
       const { repo, definitionSchema, validateSource } = await management();
       const owner = localOwner(req);
       const { id } = input(identity, req.params);
-      const body = input(revision.extend({ definition: definitionSchema }), req.body);
+      const body = input(revision.extend({ sourceKey, definition: definitionSchema }), req.body);
       repo.get(owner, id);
-      const key = await validateSource(owner, body.definition);
+      const key = await validateSource(owner, body.definition, body.sourceKey !== undefined);
+      checkSourceKey(body.sourceKey, key);
       return changed(
         repo.change(localOwner(req), id, body.version, "edit", Date.now(), body.definition, key),
       );

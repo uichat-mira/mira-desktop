@@ -7,32 +7,36 @@ import type { ScheduleTarget } from "@/shared/platform/desktopRuntime";
 import { Button } from "@/shared/ui/Button";
 import { Modal } from "@/shared/ui/Modal";
 
-type Result = {
-  id: string;
-  planId: string;
-  title?: string;
-  scheduledAt: number | null;
-  recordedAt: number;
-  reminder?: string;
-  status: string;
-  reason?: string;
-  threadId: string | null;
-  runId: string | null;
-  delivery?: { event: string; status: string };
-};
+import { formatDate, type Plan, type ScheduleResult as Result } from "./api";
+import { useScheduleLabels } from "./labels";
 
-async function loadResults(target: ScheduleTarget | undefined, signal: AbortSignal) {
-  if (!target) return (await get<{ results: Result[] }>("/schedules/results", { signal })).results;
-  const { planId, occurrenceId } = target;
+async function loadResults(
+  target: ScheduleTarget | undefined,
+  planId: string | undefined,
+  signal: AbortSignal,
+) {
+  if (!target)
+    return (
+      await get<{ results: Result[] }>("/schedules/results", {
+        signal,
+        params: planId ? { planId } : undefined,
+      })
+    ).results;
   const result = await get<Result>(
-    "/schedules/" + encodeURIComponent(planId) + "/occurrences/" + encodeURIComponent(occurrenceId),
+    "/schedules/" +
+      encodeURIComponent(target.planId) +
+      "/occurrences/" +
+      encodeURIComponent(target.occurrenceId),
     { signal },
   );
-  if (result.planId !== planId || result.id !== occurrenceId) throw Error("Mismatched schedule result");
+  if (result.planId !== target.planId || result.id !== target.occurrenceId)
+    throw Error("Mismatched schedule result");
   return [result];
 }
 
-export default function ScheduleResults({ target, onClose }: { target?: ScheduleTarget; onClose: () => void }) {
+type Props = { target?: ScheduleTarget; plan?: Plan; onClose: () => void; onBack: () => void };
+export default function ScheduleResults({ target, plan, onClose, onBack }: Props) {
+  const l = useScheduleLabels();
   const { t, i18n } = useTranslation(undefined, { keyPrefix: "app.scheduleResults" });
   const runtime = useChatRuntime();
   const navigate = useNavigate();
@@ -45,12 +49,16 @@ export default function ScheduleResults({ target, onClose }: { target?: Schedule
     const request = new AbortController();
     active.current = request;
     setResults(undefined);
-    void loadResults(target, request.signal).then(
-      items => { if (!request.signal.aborted) setResults(items); },
-      () => { if (!request.signal.aborted) setResults(null); },
+    void loadResults(target, plan?.id, request.signal).then(
+      (items) => {
+        if (!request.signal.aborted) setResults(items);
+      },
+      () => {
+        if (!request.signal.aborted) setResults(null);
+      },
     );
     return () => request.abort();
-  }, [target]);
+  }, [target, plan?.id]);
 
   async function openThread(id: string) {
     const request = active.current;
@@ -74,14 +82,29 @@ export default function ScheduleResults({ target, onClose }: { target?: Schedule
   }
 
   return (
-    <Modal open onClose={onClose} title={t(target ? "detail" : "title")} footer={null} width={500}>
+    <Modal
+      open
+      onClose={onClose}
+      title={target ? t("detail") : plan ? l.history : t("title")}
+      footer={
+        <Button size="sm" variant="ghost" onClick={onBack}>
+          {l.list}
+        </Button>
+      }
+      width={520}
+    >
+      {plan && !target && (
+        <p className="mb-3 break-words text-text-secondary">
+          {plan.definition.title} · {l.historyWindow}
+        </p>
+      )}
       {!results?.length ? (
         <p role="status" className="text-text-secondary">
           {t(results === null ? "unavailable" : results ? "empty" : "loading")}
         </p>
       ) : (
         <ul className="divide-y divide-border">
-          {results.map(item => {
+          {results.map((item) => {
             const date = new Date(item.scheduledAt ?? item.recordedAt);
             const thread = item.threadId;
             return (
@@ -89,7 +112,11 @@ export default function ScheduleResults({ target, onClose }: { target?: Schedule
                 <div className="flex flex-wrap items-baseline justify-between gap-x-3 gap-y-1">
                   <h3 className="min-w-0 break-words font-medium">{item.title || t("detail")}</h3>
                   <time className="text-xs text-text-tertiary" dateTime={date.toISOString()}>
-                    {date.toLocaleString(i18n.language, { dateStyle: "medium", timeStyle: "short" })}
+                    {plan
+                      ? formatDate(date.getTime(), i18n.language, plan.definition.rule.zone) +
+                        " · " +
+                        plan.definition.rule.zone
+                      : date.toLocaleString(i18n.language, { dateStyle: "medium", timeStyle: "short" })}
                   </time>
                 </div>
                 {item.reminder && <p className="whitespace-pre-wrap break-words">{item.reminder}</p>}
@@ -97,16 +124,26 @@ export default function ScheduleResults({ target, onClose }: { target?: Schedule
                   <span>{t(["status." + item.status, "unknown"])}</span>
                   <span>
                     {t(item.delivery?.event === "approval" ? "approvalNotification" : "notification")}
-                    {" · "}{t(["delivery." + item.delivery?.status, "noReceipt"])}
+                    {" · "}
+                    {t(["delivery." + item.delivery?.status, "noReceipt"])}
                   </span>
                 </div>
                 {item.reason && <p className="text-xs text-text-secondary">{item.reason}</p>}
                 {thread && item.runId && (
-                  <Button variant="secondary" size="xs" disabled={!!opening} onClick={() => void openThread(thread)}>
+                  <Button
+                    variant="secondary"
+                    size="xs"
+                    disabled={!!opening}
+                    onClick={() => void openThread(thread)}
+                  >
                     {t(opening === thread ? "opening" : "open")}
                   </Button>
                 )}
-                {failed && failed === thread && <p role="alert" className="text-xs text-danger-text">{t("openFailed")}</p>}
+                {failed && failed === thread && (
+                  <p role="alert" className="text-xs text-danger-text">
+                    {t("openFailed")}
+                  </p>
+                )}
               </li>
             );
           })}

@@ -8,15 +8,23 @@
 
 | 方法与路径 | 输入与语义 |
 | --- | --- |
-| POST /schedules/preview | 提交定义，返回校验后的 definition 和未来最多三个 upcoming 时刻，无持久化 |
+| POST /schedules/preview | 请求体直接传定义，返回校验后的 definition、未来最多三个 upcoming 时刻及所选文件的 sourceKey。仅编辑时传查询参数 planId，扣除该计划已占用或跳过的时点。预览不写库 |
 | POST /schedules | requestId 与 definition。相同账号相同请求和原定义返回同一计划，重放不复活已结束计划 |
-| GET /schedules | 当前账号计划列表 |
-| GET /schedules/results | 当前账号最近 50 条有结果或需要处理的记录，按记录时间倒序，返回 results。略过跳过、重叠、基线和无变化 |
+| GET /schedules | 当前账号计划列表。可传 view=overview 附带最近一期 latest，以及被后续记录遮住的待处理原运行 pending。概览不附带提醒历史正文 |
+| GET /schedules/results | 当前账号最近 50 条有结果或需要处理的记录，按记录时间倒序，返回 results。默认略过跳过、重叠、基线和无变化。传 planId 则取该计划最近 50 条记录，包含静默检查和跳过 |
 | GET /schedules/:id/occurrences/:occurrenceId | 本期原始记录、当前运行状态、标题、提醒正文和最近一次通知事件及回执 |
 | GET /schedules/:id | 计划及其版本、状态、下次时间 |
 | PUT /schedules/:id | version 与完整 definition。重新计算未来时点，保留已跳过记录 |
 | POST /schedules/:id/pause 或 resume | 携带 version。暂停只管未来，恢复从当前时刻之后开始 |
 | POST /schedules/:id/skip 或 end | 携带 version。跳过一个尚未到期的时点，或结束计划并保留历史 |
+
+### Desktop 入口与确认
+
+左侧时钟按需加载定时任务。列表打开、窗口重新获得焦点、用户刷新和操作完成时读取概览。关闭界面只取消本次查询，调度仍由本机 Server 持有。通知点击直达原执行。登录变化会卸载弹窗并作废旧请求，即使重新登录原账号也不会带回上次打开的页面。
+
+- 管理入口和对话草案共用 `ScheduleDialog`。调用者可传 `draft` 和稳定的 `requestId`，编辑时改传 `editing`。先预览再明确确认，返回修改后必须重新预览。界面只转换本地时间和时区偏移，候选日期由服务端计算。
+- 选源只复用现有工作区内的单文件引用。创建和修改提交预览返回的原定义和 `sourceKey`。服务端按当前账号重新解析文件并比较身份，替换返回 409 / `SCHEDULE_SOURCE_CHANGED`。内容正常更新仍由增量监测处理。旧接口允许省略此字段。
+- 创建和立即运行在同一次确认的重试中复用请求 ID。编辑、暂停、恢复、跳过、结束和立即运行携带原版本，冲突后由用户重新加载并核对。结束保留历史，停止已受理的 Run 仍在原对话操作。
 
 示例为请求创建一份只读周报草稿。执行条件和交付能力取决于当前接入的宿主。
 
@@ -112,7 +120,7 @@ monitor 的来源必须是已选工作区内的一份授权普通文本文件。
 
 ## 本机提醒和结果
 
-普通提醒不依赖网络。到期后只写入 reminder 和原始提醒正文，不启动 Agent、标题模型或工具。提醒、结果、审批、补跑确认和需要处理的失败可以通知。过期只留记录。持续失败只在开始时提醒一次。用户从左侧时钟进入定时任务结果，即使通知不可用也可以找回记录并打开原对话。
+普通提醒不依赖网络。到期后只写入 reminder 和原始提醒正文，不启动 Agent、标题模型或工具。提醒、结果、审批、补跑确认和需要处理的失败可以通知。过期只留记录。持续失败只在开始时提醒一次。用户从左侧时钟进入定时任务的最近结果或单项历史，即使通知不可用也可以找回记录并打开原对话。
 
 - schedule_occurrences 增量保存触发时的 title、reminder 和 notification。既有历史不回填、不补发。schedule_deliveries 按触发与事件唯一，审批按原审批 ID 区分。只支持本机目标，独立记录投递结果。unknown 表示提交前已登记但尚无回执，重启不重发。submitted 仅代表 Electron 发出了 show 事件，opened 代表点击通过当前账号校验，均不推断用户已阅读。
 - silent 为单项静默。托盘「定时通知免打扰」仅本次启动有效，和持续故障的重复提醒一样记 suppressed。系统不支持时记 unavailable，收到失败或拒绝时记 failed。系统自身的专注模式仍可能隐藏已提交的通知。
@@ -126,7 +134,7 @@ monitor 的来源必须是已选工作区内的一份授权普通文本文件。
 
 ```sh
 node --test electron/schedule*.test.cjs electron/preload.test.cjs scripts/electron-shell-staging.test.mjs
-pnpm --dir desktop exec vitest run src/features/schedules src/app/providers/__tests__/AuthProvider.schedule.test.tsx src/shared/api/__tests__/auth.test.ts
+pnpm --dir desktop exec vitest run src/features/schedules src/app/Layouts/AppNavigationRail src/app/providers/__tests__/AuthProvider.schedule.test.tsx src/shared/api/__tests__/auth.test.ts
 pnpm --dir server exec vitest run src/services/host-notification src/services/notification-eligibility.test.ts src/schedules src/routes/schedules.test.ts src/agent/durable-runtime/schedule-governance.test.ts src/routes/proxy-provider/host-chat.schedule.test.ts
 ```
 

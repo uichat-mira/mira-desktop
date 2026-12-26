@@ -74,15 +74,20 @@ export class ScheduleRepository {
   }
 
   // Explicitly skipped future slots stay consumed across resume, edits and clock rollback.
-  freeSlot(owner: number, id: string, definition: Definition, at: number | null) {
+  slotAvailable(owner: number, id: string) {
     const occupied = this.db.prepare(
       "SELECT 1 FROM schedule_occurrences WHERE owner=? AND plan_id=? AND scheduled_at=?",
     );
-    if (at === null || !occupied.get(owner, id, at)) return at;
+    return (at: number) => !occupied.get(owner, id, at);
+  }
+
+  freeSlot(owner: number, id: string, definition: Definition, at: number | null) {
+    const available = this.slotAvailable(owner, id);
+    if (at === null || available(at)) return at;
     const clock = scheduleClock(definition.rule);
     do {
       at = clock.next(at);
-    } while (at !== null && occupied.get(owner, id, at));
+    } while (at !== null && !available(at));
     return at;
   }
 

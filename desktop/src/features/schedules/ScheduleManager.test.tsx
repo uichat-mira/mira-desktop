@@ -1,0 +1,173 @@
+// @vitest-environment jsdom
+import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { afterEach, beforeEach, expect, it, vi } from "vitest";
+import { client } from "@/shared/lib/request";
+import { clearSessionFromStorage, writeSessionToStorage } from "@/shared/lib/sessionStorage";
+import { ScheduleDialog } from "./ScheduleDialog";
+import ScheduleManager from "./ScheduleManager";
+import type { Definition, Plan } from "./api";
+
+vi.mock("@/app/providers/RoleModelConfigProvider", () => ({
+  useRoleModelConfigs: () => ({ loaded: true, mainModel: { name: "测试模型" } }),
+}));
+vi.mock("@/features/chat/core/runtime", () => ({
+  useChatRuntimeSelector: (select: (state: unknown) => unknown) =>
+    select({ threads: [], threadListStatus: "ready" }),
+}));
+
+const definition: Definition = {
+  title: "周报",
+  instructions: "整理上周进展",
+  purpose: "report",
+  notification: "local",
+  rule: {
+    kind: "calendar",
+    frequency: "WEEKLY",
+    zone: "Asia/Shanghai",
+    start: "2031-01-03T18:00:00+08:00",
+    weekdays: ["FR"],
+    every: 1,
+    exclude: [],
+  },
+};
+const upcoming = ["03", "10", "17"].map((day) => Date.parse("2031-01-" + day + "T18:00:00+08:00"));
+const plan: Plan = { id: "weekly", version: 3, definition, nextAt: upcoming[0], state: "active" };
+const original = client.defaults.adapter;
+const reply = vi.fn<(url: string, body: unknown, params: unknown) => unknown>();
+const ok = (data: unknown) => ({ success: true, data });
+
+beforeEach(() => {
+  writeSessionToStorage({ token: "test", user: { id: 1, username: "test", role: "user" } });
+  client.defaults.adapter = async (config) => ({
+    data: await reply(config.url!, config.data ? JSON.parse(config.data) : undefined, config.params),
+    status: 200,
+    statusText: "OK",
+    headers: {},
+    config,
+  });
+});
+afterEach(() => {
+  cleanup();
+  client.defaults.adapter = original;
+  clearSessionFromStorage();
+  reply.mockReset();
+});
+
+const click = (name: string) => fireEvent.click(screen.getByRole("button", { name }));
+
+it("previews the same weekly definition from a proposed draft and the manager without saving on cancel", async () => {
+  const onClose = vi.fn();
+  const onSaved = vi.fn();
+  const review = ok({ definition, upcoming });
+  reply
+    .mockResolvedValueOnce(review)
+    .mockResolvedValueOnce(ok([plan]))
+    .mockResolvedValueOnce(review);
+  const dialog = render(<ScheduleDialog draft={definition} onClose={onClose} onSaved={onSaved} />);
+  click("预览计划");
+  await screen.findByText("确认创建");
+  expect(screen.getByText(/测试模型/)).toBeInTheDocument();
+  const dates = () => Array.from(document.querySelectorAll("time"), (t) => t.dateTime);
+  expect(dates()).toEqual(upcoming.map((t) => new Date(t).toISOString()));
+  click("返回修改");
+  click("取消");
+  expect(onClose).toHaveBeenCalledOnce();
+  expect(onSaved).not.toHaveBeenCalled();
+  dialog.unmount();
+  render(<ScheduleManager onClose={onClose} />);
+  fireEvent.click(await screen.findByRole("button", { name: "编辑" }));
+  click("预览计划");
+  await screen.findByText("确认修改");
+  expect(dates()).toEqual(upcoming.map((t) => new Date(t).toISOString()));
+  expect(reply.mock.calls).toEqual([
+    ["/schedules/preview", definition, undefined],
+    ["/schedules", undefined, { view: "overview" }],
+    ["/schedules/preview", definition, { planId: plan.id }],
+  ]);
+});
+
+it("submits only the reviewed definition, locks repeat clicks and honors the proposal id", async () => {
+  const onSaved = vi.fn();
+  const canonical = { ...definition, title: "服务端确认的周报" };
+  let finish!: (value: unknown) => void;
+  reply.mockResolvedValueOnce(ok({ definition: canonical, upcoming })).mockReturnValueOnce(
+    new Promise((resolve) => {
+      finish = resolve;
+    }),
+  );
+  render(<ScheduleDialog draft={definition} requestId="proposal" onSaved={onSaved} onClose={vi.fn()} />);
+  click("预览计划");
+  const confirm = await screen.findByRole("button", { name: "确认创建" });
+  expect(screen.getByText(canonical.title)).toBeInTheDocument();
+  fireEvent.click(confirm);
+  fireEvent.click(confirm);
+  await waitFor(() => expect(reply).toHaveBeenCalledTimes(2));
+  expect(reply).toHaveBeenLastCalledWith(
+    "/schedules",
+    { definition: canonical, requestId: "proposal" },
+    undefined,
+  );
+  await act(async () => finish(ok(plan)));
+  expect(onSaved).toHaveBeenCalledExactlyOnceWith(plan);
+});
+
+it("rejects a stale edit and reloads the changed plan instead of writing over it", async () => {
+  reply
+    .mockResolvedValueOnce(ok([plan]))
+    .mockResolvedValueOnce(ok({ definition, upcoming }))
+    .mockResolvedValueOnce({ success: false, code: "SCHEDULE_CONFLICT", message: "stale" })
+    .mockResolvedValueOnce(ok([{ ...plan, version: 4, state: "paused" }]));
+  render(<ScheduleManager onClose={vi.fn()} />);
+  fireEvent.click(await screen.findByRole("button", { name: "编辑" }));
+  click("预览计划");
+  fireEvent.click(await screen.findByRole("button", { name: "确认修改" }));
+  expect(await screen.findByRole("alert")).toHaveTextContent("重新加载");
+  expect(reply).toHaveBeenLastCalledWith("/schedules/weekly", { version: 3, definition }, undefined);
+  click("重新加载");
+  await screen.findByText("已暂停");
+  expect(reply).toHaveBeenCalledTimes(4);
+});
+
+it("allows cancellation while preview is pending and ignores the late response", async () => {
+  let finish!: (value: unknown) => void;
+  reply
+    .mockResolvedValueOnce(ok([plan]))
+    .mockReturnValueOnce(
+      new Promise((resolve) => {
+        finish = resolve;
+      }),
+    )
+    .mockResolvedValueOnce(ok([plan]));
+  render(<ScheduleManager onClose={vi.fn()} />);
+  fireEvent.click(await screen.findByRole("button", { name: "编辑" }));
+  click("预览计划");
+  await waitFor(() => expect(reply).toHaveBeenCalledTimes(2));
+  click("取消");
+  await screen.findByRole("button", { name: "编辑" });
+  await act(async () => finish(ok({ definition, upcoming })));
+  expect(screen.queryByText("确认修改")).toBeNull();
+  expect(reply.mock.calls.map(([url]) => url)).toEqual(["/schedules", "/schedules/preview", "/schedules"]);
+});
+
+it("keeps the manual run id through a lost receipt and submits a single retry", async () => {
+  reply
+    .mockResolvedValueOnce(ok([plan]))
+    .mockRejectedValueOnce(new Error("offline"))
+    .mockResolvedValueOnce(ok({}))
+    .mockResolvedValueOnce(ok([plan]));
+  render(<ScheduleManager onClose={vi.fn()} />);
+  fireEvent.click(await screen.findByRole("button", { name: "立即运行" }));
+  click("立即运行");
+  await screen.findByText(/未能确认操作结果/);
+  const confirm = screen.getByRole("button", { name: "立即运行" });
+  fireEvent.click(confirm);
+  fireEvent.click(confirm);
+  await screen.findByText(/已受理/);
+  expect(reply.mock.calls[1]).toEqual([
+    "/schedules/weekly/run-now",
+    { version: 3, requestId: expect.any(String) },
+    undefined,
+  ]);
+  expect(reply.mock.calls[2]).toEqual(reply.mock.calls[1]);
+  expect(reply).toHaveBeenCalledTimes(4);
+});

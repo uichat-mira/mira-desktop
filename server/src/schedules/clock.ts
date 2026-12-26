@@ -84,9 +84,11 @@ export function scheduleClock(rule: Rule) {
     }
     return rule.kind === "interval" ? first + Math.floor((before - first) / rule.everyMs) * rule.everyMs : first;
   }
-  function preview(after: number) {
+  function preview(after: number, available?: (at: number) => boolean) {
     const times: number[] = [];
-    for (let at = next(after); at !== null && times.length < 3; at = next(at)) times.push(at);
+    for (let at = next(after); at !== null && times.length < 3; at = next(at)) {
+      if (!available || available(at)) times.push(at);
+    }
     return times;
   }
   return { first, next, latest, preview };

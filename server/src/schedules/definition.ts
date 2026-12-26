@@ -42,17 +42,20 @@ export const definitionSchema = z
   });
 export type Definition = z.infer<typeof definitionSchema>;
 
-export async function validateSource(owner: number, p: Definition) {
+export async function validateSource(owner: number, p: Definition, requireFile = false) {
   if (!p.workspace) return;
   const target = await resolveWorkspaceTarget({ ...p.workspace, userId: owner });
   if (p.purpose === "monitor" && target.node.kind !== "file")
     throw badRequest("Select a file for monitoring");
+  if (requireFile && (!target.stat.isFile() || target.stat.nlink !== 1 ||
+      target.target.relativePath.trim() !== target.target.relativePath || target.target.relativePath.startsWith("skill:")))
+    throw badRequest("请选择工作区内的普通文本文件，不能使用目录或链接。");
   return workspaceResourceKey(target);
 }
 
-export function preview(p: Definition, now: number) {
+export function preview(p: Definition, now: number, available?: (at: number) => boolean) {
   try {
-    return scheduleClock(p.rule).preview(now);
+    return scheduleClock(p.rule).preview(now, available);
   } catch (error) {
     if (error instanceof RangeError) throw badRequest(error.message);
     throw error;

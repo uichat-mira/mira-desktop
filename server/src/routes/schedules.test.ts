@@ -12,7 +12,8 @@ import { initializeKnowledgeBaseDatabase } from "@/db/knowledge-base.db";
 import { initializeRoleDatabase } from "@/db/role.db";
 import { initializeThreadDatabase } from "@/db/thread.db";
 import { initializeScheduleDatabase } from "@/db/schedule.db";
-import { userRepository } from "@/db/repositories";
+import { createAgentGoal } from "@/agent/run-goal";
+import { agentRunRepository, userRepository } from "@/db/repositories";
 import { threadService } from "@/services/thread.service";
 import { readWorkspaceFileView } from "@/services/workspace-files.service";
 import { createTimestampedTestArtifactPath } from "@/test-support/artifacts";
@@ -74,6 +75,7 @@ afterEach(async () => {
 it("previews without persistence, binds local ownership and preserves the cursor across migration", async () => {
   const preview = await send("/preview", definition);
   expect(preview.statusCode, preview.body).toBe(200);
+  expect(preview.json().data).not.toHaveProperty("sourceKey");
   const times = preview.json().data.upcoming;
   expect(times).toHaveLength(3);
   expect((await read()).json().data).toEqual([]);
@@ -89,6 +91,12 @@ it("previews without persistence, binds local ownership and preserves the cursor
   const url = "/" + plan.id;
   const skipped = (await send(url + "/skip", { version: 1 })).json().data;
   expect(skipped.nextAt).toBe(times[1]);
+  const editing = "/preview?planId=" + plan.id;
+  const remaining = (await send(editing, definition)).json().data.upcoming;
+  expect(remaining).toHaveLength(3);
+  expect(remaining.slice(0, 2)).toEqual(times.slice(1));
+  expect((await send(editing, definition, b)).statusCode).toBe(404);
+  expect((await send("/preview", definition)).json().data.upcoming).toEqual(times);
   resetDatabaseClients();
   initializeScheduleDatabase();
   expect((await read(url)).json().data).toEqual(skipped);
@@ -144,6 +152,7 @@ it("checks real workspace ownership and rejects obsolete scopes", async () => {
     "metadata",
   );
   const body = { ...create, definition: { ...definition, workspace: target } };
+  expect((await send("/preview", body.definition)).statusCode).toBe(400);
   expect((await send("", body)).statusCode).toBe(200);
   expect((await send("", body, b)).statusCode).toBe(404);
   fs.renameSync(folder, folder + ".prev");
@@ -172,11 +181,24 @@ it("cannot silently rebind a replaced file or a redirected workspace at commit",
     );
     const selected = { ...definition, workspace: { ...target, relativePath: "weekly.txt" } };
     const body = { ...create, definition: selected };
-    const plan = (await send("", body)).json().data;
+    fs.linkSync(file, file + ".link");
+    expect((await send("/preview", selected)).statusCode).toBe(400);
+    fs.unlinkSync(file + ".link");
+    const { sourceKey } = (await send("/preview", selected)).json().data;
+    expect(sourceKey).toMatch(/^[a-f0-9]{64}$/);
+    const plan = (await send("", { ...body, sourceKey })).json().data;
     const first = await prepareScheduleSource(plan, plan.nextAt);
     expect(() => assertScheduleAdmission(first.source, first.workspaceRoot)).not.toThrow();
     fs.renameSync(file, file + ".old");
     fs.writeFileSync(file, "two");
+    for (const response of [
+      await send("", { ...body, requestId: randomUUID(), sourceKey }),
+      await send("/" + plan.id, { version: plan.version, definition: selected, sourceKey }, a, "PUT"),
+    ]) {
+      expect(response.statusCode).toBe(409);
+      expect(response.json().code).toBe("SCHEDULE_SOURCE_CHANGED");
+    }
+    expect((await read()).json().data).toEqual([plan]);
     const replay = (await send("", body)).json().data;
     expect(replay.id).toBe(plan.id);
     await expect(prepareScheduleSource(replay, plan.nextAt)).rejects.toThrow();
@@ -221,4 +243,76 @@ it("separates manual request IDs from UTC slots and rejects duplicates across ve
     stmt.run(randomUUID(), owner, id, 1, at, request, Date.now());
     expect(() => stmt.run(randomUUID(), owner, id, 2, at, request, Date.now())).toThrow(/unique/i);
   }
+});
+
+it("preserves an older Run needing attention behind overlaps without exposing its contents", async () => {
+  const plan = (await send()).json().data;
+  const thread = threadService.createThread({ userId: a.id });
+  const run = agentRunRepository.create({
+    userId: a.id,
+    threadId: thread.id,
+    goal: createAgentGoal("private run goal"),
+    runtimeInput: {
+      messages: [],
+      durableCandidate: true,
+      scheduleSource: {
+        owner: a.id, purpose: "report", planId: plan.id, version: 1, revision: 1,
+        at: plan.nextAt, sessionId: "private session",
+      },
+    },
+  });
+  agentRunRepository.update(run.id, { status: "running" });
+  const insert = getSqlite().prepare(`INSERT INTO schedule_occurrences
+    (id,owner,plan_id,version,scheduled_at,recorded_at,decision,thread_id,run_id)
+    VALUES(?,?,?,1,?,?,?,?,?)`);
+  const id = randomUUID();
+  insert.run(id, a.id, plan.id, plan.nextAt, plan.nextAt, "admitted", thread.id, run.id);
+  const overview = async () => (await read("?view=overview")).json().data[0];
+  const interrupted = { id, runId: run.id, threadId: thread.id, status: "needs_recovery" };
+  expect(await overview()).toMatchObject({ latest: interrupted });
+  expect(await overview()).not.toHaveProperty("pending");
+  for (let i = 1; i <= 55; i++)
+    insert.run(randomUUID(), a.id, plan.id, plan.nextAt + i, plan.nextAt + i, "overlap", null, null);
+  expect(await overview()).toMatchObject({ latest: { status: "overlap" }, pending: interrupted });
+  agentRunRepository.update(run.id, { status: "waiting_approval" });
+  const item = await overview();
+  expect(item.pending).toMatchObject({ id, runId: run.id, status: "waiting_approval" });
+  expect(JSON.stringify(item)).not.toMatch(/private session|private run goal/);
+  expect((await read()).json().data).toEqual([plan]);
+  expect((await read("?view=overview", b)).json().data).toEqual([]);
+  agentRunRepository.update(run.id, { status: "completed" });
+  expect(await overview()).not.toHaveProperty("pending");
+});
+
+it("returns the latest decision per plan and limits explicit history independently of the default inbox", async () => {
+  const first = (await send()).json().data;
+  const second = (await send("", { ...create, requestId: "another-plan" })).json().data;
+  const insert = getSqlite().prepare(`INSERT INTO schedule_occurrences
+    (id,owner,plan_id,version,scheduled_at,recorded_at,decision,reminder)
+    VALUES(?,?,?,1,?,?,?,?)`);
+  const decisions = ["baseline", "unchanged", "skipped", "overlap"];
+  const history = Array.from({ length: 54 }, (_, i) => {
+    const id = randomUUID();
+    const decision = decisions[i % decisions.length];
+    insert.run(id, a.id, first.id, first.nextAt + i, first.nextAt, decision, null);
+    return { id, decision };
+  }).reverse();
+  const failure = randomUUID();
+  insert.run(failure, a.id, second.id, second.nextAt, second.nextAt, "source_invalid", "private snapshot");
+  getSqlite().prepare(`INSERT INTO schedule_deliveries (id, occurrence_id, event, event_key, status)
+    VALUES (?, ?, 'failure', 'failure', 'submitted')`).run(randomUUID(), failure);
+  const overview = (await read("?view=overview")).json().data;
+  expect(overview).toEqual(expect.arrayContaining([
+    expect.objectContaining({ id: first.id, latest: expect.objectContaining(history[0]) }),
+    expect.objectContaining({ id: second.id, latest: expect.objectContaining({
+      status: "source_invalid", delivery: { event: "failure", status: "submitted" },
+    }) }),
+  ]));
+  expect(JSON.stringify(overview)).not.toContain("private snapshot");
+  const url = "/results?planId=" + first.id;
+  expect((await read(url)).json().data.results).toMatchObject(history.slice(0, 50));
+  expect((await read("/results")).json().data.results).toMatchObject([{ id: failure }]);
+  expect((await read(url, b)).statusCode).toBe(404);
+  expect((await read("/results?planId=invalid")).statusCode).toBe(400);
+  expect((await read("/results?planId=" + randomUUID())).statusCode).toBe(404);
 });
