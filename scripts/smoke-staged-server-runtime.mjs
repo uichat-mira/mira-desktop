@@ -160,7 +160,7 @@ const env = {
   SEED_ADMIN_PASSWORD: password, JWT_SECRET: randomUUID(), SETTINGS_SECRET: randomUUID(),
   ...(packagedResources ? {UI_CHAT_DESKTOP_RESOURCES_ROOT: packagedResources} : {}),
 };
-const request = (route, method = "GET", body, token) => new Promise((resolve, reject) => {
+const requestText = (route, method = "GET", body, token) => new Promise((resolve, reject) => {
   const data = body === undefined ? null : JSON.stringify(body);
   const req = http.request({
     hostname: "127.0.0.1", port, path: route, method,
@@ -176,8 +176,7 @@ const request = (route, method = "GET", body, token) => new Promise((resolve, re
     response.setEncoding("utf8");
     response.on("data", chunk => {result += chunk;});
     response.on("end", () => {
-      try { resolve({status: response.statusCode, body: JSON.parse(result)}); }
-      catch (error) { reject(error); }
+      resolve({ status: response.statusCode, contentType: response.headers["content-type"], body: result });
     });
     response.on("error", reject);
   });
@@ -185,6 +184,29 @@ const request = (route, method = "GET", body, token) => new Promise((resolve, re
   req.on("error", reject);
   req.end(data ?? undefined);
 });
+const request = async (...args) => {
+  const response = await requestText(...args);
+  return { status: response.status, body: JSON.parse(response.body) };
+};
+
+async function verifyApiDocs() {
+  const page = await requestText("/api-docs/");
+  assert.equal(page.status, 200);
+  assert.match(page.contentType, /^text\/html/);
+  const assets = [...page.body.matchAll(/(?:src|href)="\.\/(static\/[^"]+\.(?:js|css))"/g)].map(match => match[1]);
+  assert.ok(assets.some(asset => asset.endsWith(".js")) && assets.some(asset => asset.endsWith(".css")));
+  for (const asset of assets) {
+    const response = await requestText("/api-docs/" + asset);
+    assert.equal(response.status, 200, asset);
+    assert.match(response.contentType, asset.endsWith(".css") ? /^text\/css/ : /javascript/, asset);
+    assert.ok(response.body.length > 0, asset);
+  }
+  for (const file of ["server.cjs", "package.json"]) {
+    assert.equal((await requestText("/api-docs/static/" + file)).status, 404, file);
+  }
+  console.log("Verified staged API documentation assets:", assets.length);
+}
+
 const logPath = path.join(fixture, "backend.log");
 const logFd = fs.openSync(logPath, "w");
 const backendStartedAt = performance.now();
@@ -211,6 +233,7 @@ try {
   }
   assert.equal(ready, true, "Staged backend did not return HTTP 200: " + lastHealth);
   console.log("Staged backend health ready (ms): " + Math.round(performance.now() - backendStartedAt));
+  await verifyApiDocs();
   const login = await request("/login", "POST", {username: "isolated-smoke", password});
   assert.equal(login.status, 200, "Staged backend login failed");
   assert.ok(login.body.data?.token, "Staged login did not issue a token");
