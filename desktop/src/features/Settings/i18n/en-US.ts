@@ -290,11 +290,9 @@ const settingsPending = {
       wecom: "WeCom",
       tools: "Tools",
       about: "About",
-      basicConfig: "Basic Settings",
-      knowledgeGroup: "Knowledge & Evaluation",
-      appGroup: "App",
-      integrationGroup: "Integrations",
-      otherGroup: "Other",
+      preferencesGroup: "Preferences",
+      intelligenceGroup: "AI Settings",
+      integrationGroup: "Connections & Integrations",
     },
     personalization: {
       page: {

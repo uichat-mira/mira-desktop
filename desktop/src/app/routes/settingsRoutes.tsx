@@ -16,12 +16,7 @@ import {
 } from "lucide-react";
 import RoleSettings from "@/features/Settings/pages/Personas/index";
 
-export type SettingsNavGroup =
-  | "basic"
-  | "knowledge"
-  | "app"
-  | "integration"
-  | "other";
+export type SettingsNavGroup = "preferences" | "intelligence" | "integration";
 
 export type SettingsNavMatchMode = "exact" | "prefix";
 
@@ -57,12 +52,12 @@ const settingsRouteTree: SettingsRouteConfig[] = [
   {
     path: "general",
     ...lazyPage(() => import("@/features/Settings/pages/General/index")),
-    nav: { labelKey: "settings.navigation.general", icon: Bolt, group: "basic", order: 10 },
+    nav: { labelKey: "settings.navigation.general", icon: Bolt, group: "preferences", order: 10 },
   },
   {
     path: "speech",
     ...lazyPage(() => import("@/features/Settings/pages/Speech")),
-    nav: { labelKey: "settings.navigation.speech", icon: AudioLines, group: "basic", order: 15 },
+    nav: { labelKey: "settings.navigation.speech", icon: AudioLines, group: "preferences", order: 30 },
   },
   {
     path: "personalization",
@@ -70,24 +65,24 @@ const settingsRouteTree: SettingsRouteConfig[] = [
     nav: {
       labelKey: "settings.navigation.personalization",
       icon: SlidersHorizontal,
-      group: "basic",
+      group: "preferences",
       order: 20,
     },
   },
   {
     path: "providers",
     ...lazyPage(() => import("@/features/Settings/pages/ProviderSetting")),
-    nav: { labelKey: "settings.navigation.providers", icon: Server, group: "basic", order: 35 },
+    nav: { labelKey: "settings.navigation.providers", icon: Server, group: "intelligence", order: 10 },
   },
   {
     path: "agent",
     ...lazyPage(() => import("@/features/Settings/pages/Agent")),
-    nav: { labelKey: "settings.navigation.agent", icon: Bot, group: "basic", order: 40 },
+    nav: { labelKey: "settings.navigation.agent", icon: Bot, group: "intelligence", order: 20 },
   },
   {
     path: "roles",
     element: <RoleSettings />,
-    nav: { labelKey: "settings.navigation.roles", icon: UserRoundPen, group: "app", order: 10 },
+    nav: { labelKey: "settings.navigation.roles", icon: UserRoundPen, group: "intelligence", order: 30 },
   },
   {
     path: "skills",

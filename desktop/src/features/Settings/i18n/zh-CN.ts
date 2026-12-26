@@ -290,11 +290,9 @@ const settingsPending = {
       wecom: "企业微信",
       tools: "工具",
       about: "关于",
-      basicConfig: "基础设置",
-      knowledgeGroup: "知识与评测",
-      appGroup: "应用",
-      integrationGroup: "集成",
-      otherGroup: "其他",
+      preferencesGroup: "使用偏好",
+      intelligenceGroup: "智能配置",
+      integrationGroup: "连接与集成",
     },
     personalization: {
       page: {

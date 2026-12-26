@@ -71,14 +71,14 @@ function NavigationProbe() {
 describe("settings routes", () => {
   it("mounts a separate provider settings page", async () => {
     renderNavigation();
-    expect(screen.getByText("settings.navigation.providers:/settings/providers:basic:35:exact:false")).toBeInTheDocument();
+    expect(screen.getByText("settings.navigation.providers:/settings/providers:intelligence:10:exact:false")).toBeInTheDocument();
     renderSettingsRoute("/settings/providers");
     expect(await screen.findByTestId("provider-settings-page")).toBeInTheDocument();
   });
   it("exposes the new Agent execution strength settings route", () => {
     renderNavigation();
     expect(settingsRoutes.some(route=>route.path==="agent")).toBe(true);
-    expect(screen.getByText("settings.navigation.agent:/settings/agent:basic:40:exact:false")).toBeInTheDocument();
+    expect(screen.getByText("settings.navigation.agent:/settings/agent:intelligence:20:exact:false")).toBeInTheDocument();
   });
 
   it("retired tools URL opens the single capability workbench without a settings menu item", async () => {
@@ -119,19 +119,19 @@ describe("settings routes", () => {
     renderNavigation();
 
     expect(
-      screen.queryByText("settings.navigation.mcp:/settings/mcp:basic:30:exact:false"),
+      screen.queryByText(/settings\.navigation\.mcp:/),
     ).not.toBeInTheDocument();
   });
 
-  it("includes general and personalization in basic settings and mounts personalization", async () => {
+  it("includes general and personalization in preferences and mounts personalization", async () => {
     renderNavigation();
 
-    expect(screen.getByText("settings.navigation.general:/settings/general:basic:10:exact:false")).toBeInTheDocument();
+    expect(screen.getByText("settings.navigation.general:/settings/general:preferences:10:exact:false")).toBeInTheDocument();
     expect(screen.queryByText(/model-setting/)).not.toBeInTheDocument();
-    expect(screen.getByText("settings.navigation.providers:/settings/providers:basic:35:exact:false")).toBeInTheDocument();
+    expect(screen.getByText("settings.navigation.providers:/settings/providers:intelligence:10:exact:false")).toBeInTheDocument();
     expect(
       screen.getByText(
-        "settings.navigation.personalization:/settings/personalization:basic:20:exact:false",
+        "settings.navigation.personalization:/settings/personalization:preferences:20:exact:false",
       ),
     ).toBeInTheDocument();
 
