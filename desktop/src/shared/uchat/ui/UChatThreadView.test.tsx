@@ -967,12 +967,16 @@ test("Durable direct answer does not create extra activity, legacy trace or sett
 test("Durable terminal failure is expressed once without the redundant legacy failure card",()=>{
   render(<UChatThreadView activeThreadId="thread-1" title="Thread" messages={[baseAssistantMessage({
     status:"error",metadata:{agent:{runtime:"durable",status:"failed",runId:"native-run"}},
-    parts:[{type:"data",name:"durable-activity",value:{id:"outcome:run",conversationId:1,kind:"run_outcome",status:"unanswered",effectsUncertain:false}}],
+    parts:[
+      {type:"data",name:"durable-activity",value:{id:"thinking:1",kind:"model_thinking",conversationId:1,entryId:1,committed:true,text:"Checking before failure."}},
+      {type:"data",name:"durable-activity",value:{id:"outcome:run",conversationId:1,kind:"run_outcome",status:"unanswered",effectsUncertain:false}},
+    ],
   })]} composer={{text:"",attachments:[]}} runStatus={{type:"idle"}} threadStatus="ready"
     capabilities={{composerActions:[],messagePresentation:{}}} placeholder="Type" isSendDisabled={false}
     onComposerTextChange={()=>{}} onComposerAttachmentsChange={()=>{}} onSend={()=>{}} onComposerAction={()=>{}}
     threadContextTags={[]} resolveAttachmentSource={v=>v}/>);
-  assert.ok(screen.getByText("Task ended without an answer"));
+  expect(screen.getByText("Task ended without an answer")).toBeVisible();
+  expect(screen.getByText("Checking before failure.")).toBeVisible();
   assert.equal(screen.queryByText("Agent failed"),null);
 });
 
@@ -1136,10 +1140,14 @@ test("native live generation remains visible after public prose and disappears a
     id:"outcome:run",kind:"run_outcome",conversationId:1,status:"answered",answerEntryId:8,effectsUncertain:false
   }}],false));
   expect(screen.queryByText("Checking")).toBeNull();
-  expect(screen.getByText("Checked")).toBeVisible();
+  const header = screen.getByRole("button", { name: "Task completed" });
+  expect(header).toHaveAttribute("aria-expanded", "false");
+  expect(screen.getByText("Checked")).not.toBeVisible();
   expect(screen.getByText("Checked").closest("[data-uchat-process-viewport]")).toBe(processWindow);
   expect(screen.getByText("Done").closest("[data-uchat-process-viewport]")).toBeNull();
   expect(screen.getByText("Done")).toBeVisible();
+  fireEvent.click(header);
+  expect(screen.getByText("Checked")).toBeVisible();
   rerender(view([{type:"text",id:"entry:8:0",text:"Finished."},{type:"data",name:"durable-activity",value:{id:"outcome:run",kind:"run_outcome",conversationId:1,status:"answered",answerEntryId:8,effectsUncertain:false}}],false));
   expect(screen.queryByText("Model generating…")).toBeNull();
   expect(screen.queryByText("Waiting to retry…")).toBeNull();
@@ -1150,6 +1158,7 @@ test("native live generation remains visible after public prose and disappears a
 test("disclosure choices survive thread remount and stay scoped to native run", () => {
   const parts: ChatMessage["parts"] = [
     {type:"text",id:"entry:3:0",text:"Preparing."},
+    {type:"data",name:"durable-activity",value:{id:"thinking:3",kind:"model_thinking",conversationId:1,entryId:3,committed:true,text:"Checking tools."}},
     {type:"data",name:"durable-activity",value:{id:"tool:4",kind:"tool",conversationId:1,taskId:4,callId:"call-4",toolId:"delegate_task",status:"completed"}},
     {type:"data",name:"durable-activity",value:{id:"child:5",kind:"child",conversationId:5,taskId:4,parentConversationId:1,parentTaskId:4,status:"completed"}},
     {type:"data",name:"durable-activity",value:{id:"tool:7",kind:"tool",conversationId:5,taskId:7,parentConversationId:1,parentTaskId:4,callId:"call-7",toolId:"read",status:"completed"}},
@@ -1166,6 +1175,7 @@ test("disclosure choices survive thread remount and stay scoped to native run", 
   const header=()=>screen.getByRole("button",{name:"Task completed"});
   const group=()=>screen.getByRole("button",{name:/^Activity · 3/});
   const child=()=>screen.getByRole("button",{name:"Collaborator 1 · Completed"});
+  expect(header()).toHaveAttribute("aria-expanded", "false");
   fireEvent.click(header()); fireEvent.click(child());
   expect(screen.getByText("Read file")).toBeVisible();
   fireEvent.click(group());
@@ -1180,6 +1190,7 @@ test("disclosure choices survive thread remount and stay scoped to native run", 
   expect(group()).toHaveAttribute("aria-expanded","false");
   fireEvent.click(group());
   expect(child()).toHaveAttribute("aria-expanded","true");
+  expect(screen.getByText("Checking tools.")).toBeVisible();
   expect(screen.getByText("Read file")).toBeVisible();
 });
 
@@ -1256,7 +1267,12 @@ test("one process viewport spans thinking, public commentary and later tools, ex
   const {container,rerender} = render(view(true));
   const viewport = container.querySelector("[data-uchat-process-viewport]")!;
   for (const running of [true,false]) {
-    if (!running) rerender(view(false));
+    if (!running) {
+      rerender(view(false));
+      expect(viewport).not.toBeVisible();
+      expect(screen.getByText("Final standings.")).toBeVisible();
+      fireEvent.click(screen.getByRole("button", { name: "Task completed" }));
+    }
     expect(container.querySelectorAll("[data-uchat-process-viewport]")).toHaveLength(1);
     expect(viewport).toBeVisible();
     expect(viewport).toContainElement(screen.getByText("I will check the standings."));

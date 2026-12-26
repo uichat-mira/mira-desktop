@@ -334,8 +334,7 @@ function UChatMessageRow({
     ? durablePresentation.turnProcess : undefined;
   const activeGeneration = hasDurableParts && isActiveRunMessage && !durablePresentation.outcome
     ? durablePresentation.generation : undefined;
-  const hasThinking = durablePresentation.segments.some(segment => segment.kind === "activity" && segment.thinking.length > 0);
-  const [chosenProcessOpen, setProcessOpen] = useProcessDisclosureChoice("turn:" + (turnProcess?.key ?? "pending"), hasThinking);
+  const [chosenProcessOpen, setProcessOpen] = useProcessDisclosureChoice("turn:" + (turnProcess?.key ?? "pending"), false);
   const processOpen = !turnProcess?.collapsible || chosenProcessOpen;
   const { segments } = durablePresentation;
   // While streaming, only prose followed by activity is known to be intermediate.

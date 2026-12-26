@@ -46,7 +46,7 @@ export function SettingsWorkspace({ visible }: { visible: boolean }) {
   }
 
   return (
-    <div className="flex min-h-0 flex-1 [--mira-context-sidebar-width:208px]">
+    <div className="flex min-h-0 flex-1">
       <WorkspaceShell
         sidebarHeader={<SettingsHeader />}
         sidebarContent={<SettingsNavigation />}
