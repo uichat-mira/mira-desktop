@@ -70,6 +70,10 @@ AuthProvider 在 `/me` 验证成功后通过 shared/platform/desktopRuntime 同�
 
 Electron 与其受管子进程使用现有私有 IPC 上的 `mira:schedule:v1`。子进程监听就绪后发送 ready，主进程发送带递增序号的 session。只有 session 可携带本机登录凭据。Main 仅在内存持有当前凭据，供子进程重启或恢复调度时重验，调度模块不写盘、不记录凭据。Server 使用已有本机登录校验提取账号、配置身份和到期时间，调度宿主在受理前复核。切号时先清空托盘投影，旧序号的状态和迟到回复失效。IPC 断开后该子进程停止调度。
 
+同一条受管 IPC 传递本机通知。notify 只传事件类型和一次性回执 ID，Main 用固定文案调用系统通知，锁屏和解锁后均不包含任务正文。receipt 只更新本机交付记录。点击后由 Server 在当前本机登录和原有归属下解析回执，只有核对通过才返回 open。旧序号、断开的子进程和重复点击无效。
+
+Main 在目标窗口加载完毕后复核窗口和顶层应用来源，通过 `mira:schedule:open` 传入 planId、occurrenceId。preload 的 `window.desktopSchedule.onOpen(listener)` 返回取消订阅函数，未挂载时只暂存最后一条。登录后的界面通过 shared/platform 订阅，用本机认证接口查询原记录。切账号丢弃旧响应，Renderer 没有系统通知发送接口。
+
 - status 只投影就绪状态和 UTC 时间，托盘按本机时间展示，未携带计划标题、正文或账号。
 - resume 与 network 进入同一个到期检查。报告和晨报在交给接收器前通过 probe 向 Main 复核当前系统联网信号，同期请求合并，超时按离线处理。系统联网信号无法保证外部服务可用。
 - 没有给 renderer 增加指定账号、控制宿主、模拟唤醒或读取其他账号计划的接口。独立启动的 Server 不具备本机自动调度身份。

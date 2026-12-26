@@ -2,6 +2,7 @@ const fs = require("node:fs");
 const path = require("node:path");
 const { createScheduleTray } = require("./schedule-tray.cjs");
 
+const { createScheduleNotices } = require("./schedule-notices.cjs");
 const channel = "mira:schedule:v1";
 
 // One controller per single-instance owner. Closing a window destroys its
@@ -16,6 +17,7 @@ function createScheduleDesktop({
   Menu,
   nativeImage,
   dialog,
+  Notification,
   getWindow,
   createWindow,
   isAppFrame,
@@ -36,8 +38,18 @@ function createScheduleDesktop({
   let ready = false,
     nextAt = null;
 
+  let quiet = false;
+  const notices = createScheduleNotices({
+    Notification,
+    getWindow,
+    open,
+    isAppFrame,
+    current: (epoch) => connected && !stopping && !paused && !!token && revision === epoch,
+    receipt: (id, status) => send("receipt", { id, status }),
+  });
+
   function render() {
-    tray?.update({ background, paused, ready, nextAt });
+    tray?.update({ background, paused, ready, nextAt, quiet });
   }
   function clearStatus() {
     ready = false;
@@ -50,6 +62,7 @@ function createScheduleDesktop({
     child?.off("close", detach);
     child = undefined;
     connected = false;
+    notices.clear();
     clearStatus();
   }
   function send(type, request) {
@@ -59,6 +72,10 @@ function createScheduleDesktop({
     const message = { channel, type, revision, online };
     if (type === "session") message.token = paused ? null : token;
     if (type === "probe") message.request = request;
+    if (type === "receipt") {
+      message.id = request.id;
+      message.status = request.status;
+    }
     function failed(error) {
       if (error && child === target) {
         // The old login must not continue if its revocation can't be delivered.
@@ -74,6 +91,7 @@ function createScheduleDesktop({
   }
   function sync() {
     ++revision;
+    notices.clear();
     clearStatus();
     send("session");
   }
@@ -88,6 +106,8 @@ function createScheduleDesktop({
       send("probe", m.request);
       return;
     }
+    if (m.type === "notify") return notices.show(m, quiet);
+    if (m.type === "open") return notices.reveal(m);
     if (
       m.type !== "status" ||
       m.revision !== revision ||
@@ -175,6 +195,10 @@ function createScheduleDesktop({
           onOpen: open,
           onQuit: () => app.quit(),
           onBackground: chooseBackground,
+          onQuiet(value) {
+            quiet = value;
+            render();
+          },
           onPause(value) {
             paused = value;
             sync();

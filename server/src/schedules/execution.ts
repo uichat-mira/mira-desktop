@@ -70,6 +70,7 @@ export function registerScheduleExecution(host: ScheduleHost) {
     const wake = () => host.wake("settled");
     void settled.then(wake, wake);
   };
+  void host.setReceiver("reminder", async ({ commit }) => commit({ kind: "reminder" }));
   void host.setReceiver("morning", execute);
   void host.setReceiver("report", execute);
 }

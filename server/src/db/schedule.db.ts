@@ -45,7 +45,22 @@ export function initializeScheduleDatabase(db: Database.Database = getSqlite()) 
       );
       CREATE UNIQUE INDEX IF NOT EXISTS schedule_bound_run ON schedule_occurrences(run_id) WHERE run_id IS NOT NULL;
       CREATE INDEX IF NOT EXISTS schedule_history ON schedule_occurrences(owner, plan_id, recorded_at);
+      CREATE INDEX IF NOT EXISTS schedule_results ON schedule_occurrences(owner,recorded_at);
+      CREATE TABLE IF NOT EXISTS schedule_deliveries (
+        id TEXT PRIMARY KEY,
+        occurrence_id TEXT NOT NULL REFERENCES schedule_occurrences(id) ON DELETE CASCADE,
+        event TEXT NOT NULL,
+        event_key TEXT NOT NULL,
+        status TEXT NOT NULL,
+        UNIQUE(occurrence_id,event_key)
+      );
     `);
+    const occurrences = db.prepare("PRAGMA table_info(schedule_occurrences)").all() as { name: string }[];
+    if (!occurrences.some((c) => c.name === "notification")) {
+      db.exec(`ALTER TABLE schedule_occurrences ADD COLUMN title TEXT;
+        ALTER TABLE schedule_occurrences ADD COLUMN reminder TEXT;
+        ALTER TABLE schedule_occurrences ADD COLUMN notification TEXT`);
+    }
     // The login marker invalidates pending grants across account changes. It
     // cannot activate a session. Existing file plans require reconfirmation.
     const install = db.prepare("PRAGMA table_info(schedule_installation)").all() as { name: string }[];

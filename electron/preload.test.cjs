@@ -68,6 +68,7 @@ test("preload exposes capability-specific native bridges and no generic IPC pass
     "cloudAccount",
     "desktopBrowser",
     "desktopRuntime",
+    "desktopSchedule",
     "desktopShell",
     "desktopUserTerminal",
     "desktopWorkspaceFiles",
@@ -104,6 +105,27 @@ test("preload exposes capability-specific native bridges and no generic IPC pass
     "subscribe",
     "updateProxy",
   ]);
+});
+
+test("schedule clicks survive cold login once, with no content or IPC access", () => {
+  const { exposed, listeners } = loadPreload();
+  const schedule = exposed.get("desktopSchedule");
+  assert.deepEqual(Object.keys(schedule), ["onOpen"]);
+  const send = listeners.get("mira:schedule:open");
+  const planId = "84c6bfb8-bcc9-4275-9919-45e6cf0874db";
+  const occurrenceId = "10a88069-8445-4689-818a-592d0fb55f4d";
+  const calls = [];
+  send({}, { planId, occurrenceId: planId });
+  send({ sender: "main" }, { planId, occurrenceId, reminder: "private" });
+  send({}, { planId, occurrenceId: "../escape" });
+  const stop = schedule.onOpen(target => calls.push({ ...target }));
+  assert.deepEqual(calls, [{ planId, occurrenceId }]);
+  stop();
+  const stopNext = schedule.onOpen(target => calls.push({ ...target }));
+  assert.equal(calls.length, 1);
+  send({}, { planId, occurrenceId });
+  assert.equal(calls.length, 2);
+  stopNext();
 });
 
 test("preload maps named bridges to internal desktop IPC channels", async () => {

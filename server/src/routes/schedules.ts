@@ -51,6 +51,14 @@ const schedules: FastifyPluginAsync<{ scheduler?: ScheduleHost }> = async (app, 
     }),
   );
   app.get(
+    "/schedules/results",
+    routeHandler("List recent schedule results", async (req) => {
+      const owner = localOwner(req);
+      const { recentScheduleResults } = await import("@/schedules/outcome");
+      return success({ results: await recentScheduleResults(owner) });
+    }),
+  );
+  app.get(
     "/schedules/:id",
     routeHandler("Read schedule", async (req) => {
       const { repo } = await management();

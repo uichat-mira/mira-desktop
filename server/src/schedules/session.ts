@@ -3,11 +3,16 @@ import type Database from "better-sqlite3";
 import type { LocalSession } from "./host";
 import { forbidden } from "@/utils/route-errors";
 
-const sessions = new WeakMap<Database.Database, { live: LocalSession; id: string }>();
+type RunEvent = (runId: string, approvalId?: string) => void;
+const sessions = new WeakMap<Database.Database, { live: LocalSession; id: string; onRun?: RunEvent }>();
+
+export function scheduleRunChanged(db: Database.Database, runId: string, approvalId?: string) {
+  sessions.get(db)?.onRun?.(runId, approvalId);
+}
 
 // A persisted generation can only revoke authority. Admission always requires
 // the live login supplied by Electron, even when recovering an existing Run.
-export function bindScheduleSession(db: Database.Database, live: LocalSession) {
+export function bindScheduleSession(db: Database.Database, live: LocalSession, onRun?: RunEvent) {
   const login = JSON.stringify([live.owner, live.profileId, live.expiresAt]);
   const id = db
     .prepare(
@@ -17,7 +22,7 @@ export function bindScheduleSession(db: Database.Database, live: LocalSession) {
     )
     .pluck()
     .get(login, randomUUID(), login) as string;
-  const entry = { live, id };
+  const entry = { live, id, onRun };
   sessions.set(db, entry);
   return () => {
     if (sessions.get(db) === entry) sessions.delete(db);

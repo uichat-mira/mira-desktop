@@ -164,6 +164,29 @@ async function restart() {
   await startHost();
 }
 
+it("delivers an offline reminder without a model, title request or tool invocation", async () => {
+  fixtureMainModel(userId, endpoint, "gpt-4o");
+  const title = vi.spyOn(await import("@/services/thread-title.service"), "generateFirstTurnTitle");
+  const tool = vi.spyOn(await import("@/harness/invocations"), "executeHarnessInvocation");
+  try {
+    const notify = vi.fn();
+    host.setDelivery(notify);
+    await host.setOnline(false);
+    repository().create(userId, randomUUID(), { ...weeklyDefinition(), purpose: "reminder" }, now);
+    now = at;
+    await Promise.all([host.wake("resume"), host.wake("timer")]);
+    expect(notify).toHaveBeenCalledTimes(1);
+    expect(notify).toHaveBeenCalledWith(expect.objectContaining({ event: "reminder" }));
+    expect(calls).toHaveLength(0);
+    expect(title).not.toHaveBeenCalled();
+    expect(tool).not.toHaveBeenCalled();
+    expect(receipts()).toHaveLength(0);
+  } finally {
+    title.mockRestore();
+    tool.mockRestore();
+  }
+});
+
 it("coalesces Friday's late report and isolates the next period without naming calls", async () => {
   fixtureMainModel(userId, endpoint, "gpt-4o");
   const untouched = threadService.createThread({ userId, title: "Manual" });
@@ -293,7 +316,11 @@ it("recovers the original durable Submission if the application missed native se
   stream.resume();
   expect((await released(binding)).status).toBe("completed");
   expect((await submission(binding.runId))?.id).toBe(original!.id);
-  expect(await execution(binding)).toMatchObject({ status: "completed", runId: binding.runId });
+  expect(await execution(binding)).toMatchObject({
+    status: "completed",
+    runId: binding.runId,
+    delivery: { event: "result", status: "unavailable" },
+  });
   expect(receipts()).toEqual([binding]);
   expect(calls).toHaveLength(1);
 }, 15000);
@@ -330,7 +357,11 @@ it.each(["allow", "cancel"])(
         timeout: 8000,
       });
       const pending = (await status()).pendingApproval!;
-      expect(await execution(binding)).toMatchObject({ status: "waiting_approval", runId: run.id });
+      expect(await execution(binding)).toMatchObject({
+        status: "waiting_approval",
+        runId: run.id,
+        delivery: { event: "approval", status: "unavailable" },
+      });
       expect(calls).toHaveLength(1);
       now += week;
       await host.wake("timer");

@@ -75,12 +75,16 @@ export function attachScheduleIpc(host: ScheduleHost, pipe: Transport = process)
         }
       }
       void host.setSession(proof, m.online);
+    } else if (m.revision === revision && m.type === "receipt" && typeof m.id === "string") {
+      const target = host.acknowledge(m.id, m.status);
+      if (target) send({ type: "open", revision, ...target });
     } else if (m.revision === revision && m.type === "probe" && m.request === request) {
       probe?.finish(m.online);
     } else if (m.revision === revision && (m.type === "resume" || m.type === "network")) {
       void host.setOnline(m.online, m.type);
     }
   }
+  host.setDelivery(({ id, event }) => send({ type: "notify", revision, id, event }));
   pipe.on("message", receive);
   pipe.on("disconnect", dispose);
   send({ type: "ready" });

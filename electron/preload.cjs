@@ -56,6 +56,32 @@ contextBridge.exposeInMainWorld("desktopShell", {
   syncScheduleSession: (token) => ipcRenderer.invoke("schedule:session", token),
 });
 
+// A notification can open a cold window before React verifies the login.
+// Keep only its latest opaque destination. The signed-in Host resolves it.
+let pendingScheduleOpen;
+const scheduleListeners = new Set();
+const scheduleId = /^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/i;
+ipcRenderer.on("mira:schedule:open", (_event, input) => {
+  const { planId, occurrenceId } = input ?? {};
+  if (![planId, occurrenceId].every(id => typeof id === "string" && scheduleId.test(id))) return;
+  const target = { planId, occurrenceId };
+  if (!scheduleListeners.size) pendingScheduleOpen = target;
+  for (const listener of scheduleListeners) listener(target);
+});
+
+contextBridge.exposeInMainWorld("desktopSchedule", {
+  onOpen(listener) {
+    if (typeof listener !== "function") throw new TypeError("Expected schedule listener");
+    scheduleListeners.add(listener);
+    if (pendingScheduleOpen) {
+      const target = pendingScheduleOpen;
+      pendingScheduleOpen = undefined;
+      listener(target);
+    }
+    return () => scheduleListeners.delete(listener);
+  },
+});
+
 contextBridge.exposeInMainWorld("desktopUserTerminal", {
   mount: (id,threadId,token,exitLabel) => require("./user-terminal-view.cjs").mount(id,threadId,token,exitLabel),
   close: id => require("./user-terminal-view.cjs").close(id),

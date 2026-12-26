@@ -3,6 +3,7 @@ import {
   Cable,
   PlugZap,
   CircleHelp,
+  Clock3,
   Cloud,
   ExternalLink,
   GitBranch,
@@ -355,7 +356,7 @@ function RemoteAccessMenu({ pathname }: { pathname: string }) {
   );
 }
 
-export function AppNavigationRail() {
+export function AppNavigationRail({ onResults }: { onResults?: () => void }) {
   const { pathname } = useLocation();
   const { t } = useTranslation();
   const activeItem = resolveActiveItem(pathname);
@@ -388,6 +389,18 @@ export function AppNavigationRail() {
         </div>
 
         <div className="mt-auto flex flex-col items-center gap-1">
+          {onResults && (
+            <button
+              type="button"
+              aria-label={t("app.scheduleResults.title")}
+              title={t("app.scheduleResults.title")}
+              aria-haspopup="dialog"
+              className="inline-flex h-10 w-10 items-center justify-center rounded-[12px] text-text-tertiary transition-colors hover:bg-surface-primary/70 hover:text-text-primary focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/30"
+              onClick={onResults}
+            >
+              <Clock3 className="h-[18px] w-[18px]" strokeWidth={1.8} />
+            </button>
+          )}
           <RailButton
             item={{
               id: "settings",

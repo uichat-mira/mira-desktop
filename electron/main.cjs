@@ -685,9 +685,9 @@ async function startBackend() {
 app.whenReady().then(async () => {
   // A secondary process must never initialize a competing Backend or OAuth owner.
   if (!hasSingleInstanceLock || quitting) return;
-  const { powerMonitor, autoUpdater, Tray, Menu, nativeImage } = require("electron");
+  const { powerMonitor, autoUpdater, Tray, Menu, nativeImage, Notification } = require("electron");
   scheduleDesktop = require("./schedule-desktop.cjs").createScheduleDesktop({
-    app, ipcMain, net, powerMonitor, autoUpdater, Tray, Menu, nativeImage, dialog,
+    app, ipcMain, net, powerMonitor, autoUpdater, Tray, Menu, nativeImage, dialog, Notification,
     getWindow: () => mainWindow, createWindow, isAppFrame,
   });
 

@@ -35,6 +35,8 @@ function fixture(t, platform = "darwin") {
     autoUpdater = new EventEmitter();
   const child = ownedChild();
   let win, menu, session;
+  const notices = [],
+    sent = [];
   const state = { quits: 0, windows: 0, trays: 0, destroyed: 0, online: true, restores: 0 };
   app.getPath = () => dir;
   app.quit = () => {
@@ -44,7 +46,11 @@ function fixture(t, platform = "darwin") {
   function createWindow() {
     state.windows++;
     win = {
-      webContents: { mainFrame: { url: "app:test" } },
+      webContents: Object.assign(new EventEmitter(), {
+        mainFrame: { url: "app:test" },
+        isLoadingMainFrame: () => state.loading,
+        send: (...args) => sent.push(args),
+      }),
       isDestroyed: () => false,
       isMinimized: () => true,
       restore: () => state.restores++,
@@ -69,6 +75,21 @@ function fixture(t, platform = "darwin") {
       },
     },
     net: { isOnline: () => state.online },
+    Notification: class extends EventEmitter {
+      static isSupported() {
+        return !state.unsupported;
+      }
+      constructor(options) {
+        super();
+        this.options = options;
+      }
+      show() {
+        notices.push(this);
+      }
+      close() {
+        this.emit("close");
+      }
+    },
     isAppFrame: (url) => url === "app:test",
     nativeImage: { createFromBitmap: () => ({ setTemplateImage() {} }) },
     Tray: class extends EventEmitter {
@@ -100,6 +121,9 @@ function fixture(t, platform = "darwin") {
     child,
     api,
     state,
+    notices,
+    sent,
+    contents: () => win.webContents,
     item: (prefix) => menu.find((i) => i.label?.startsWith(prefix)),
     close() {
       win = undefined;
@@ -201,4 +225,75 @@ test("only the current child receives reconnects, pause, restore and update shut
   assert.equal(f.state.destroyed, 1);
   assert.equal(second.sent.at(-1).token, null);
   assert.equal(second.listenerCount("disconnect"), 0);
+});
+
+test("offline reminder stays private with no window and opens only the verified current destination", (t) => {
+  const f = fixture(t);
+  f.state.online = false;
+  f.item("关窗后继续").click({ checked: true });
+  f.login(login);
+  const revision = f.child.sent.at(-1).revision;
+  f.child.status(revision);
+  f.close();
+  const delivery = { type: "notify", revision, id: "proof", event: "reminder", body: "private" };
+  f.child.receive(delivery);
+  f.child.receive(delivery);
+  assert.equal(f.state.windows, 1);
+  assert.equal(f.notices.length, 1);
+  const [notice] = f.notices;
+  assert.deepEqual(notice.options, { title: "Mira", body: "你有一条到期提醒", silent: true });
+  notice.emit("show");
+  notice.emit("click");
+  const receipts = f.child.sent.filter((m) => m.type === "receipt");
+  assert.deepEqual(
+    receipts.map((m) => m.status),
+    ["submitted", "opened"],
+  );
+  assert.ok(receipts.every((m) => m.online === false && m.id === "proof"));
+  assert.equal(f.state.windows, 1);
+  f.state.loading = true;
+  const target = { planId: "plan", occurrenceId: "slot" };
+  f.child.receive({ type: "open", ...target, revision });
+  assert.equal(f.state.windows, 2);
+  assert.equal(f.sent.length, 0);
+  f.contents().emit("did-finish-load");
+  assert.deepEqual(f.sent, [["mira:schedule:open", target]]);
+});
+
+test("quiet mode, unavailable and failed delivery never report a successful banner", (t) => {
+  const f = fixture(t);
+  f.login(login);
+  const revision = f.child.sent.at(-1).revision;
+  const send = (id) => f.child.receive({ type: "notify", revision, id, event: "result" });
+  f.item("定时通知免打扰").click({ checked: true });
+  send("muted");
+  f.item("定时通知免打扰").click({ checked: false });
+  f.state.unsupported = true;
+  send("disabled");
+  assert.equal(f.notices.length, 0);
+  f.state.unsupported = false;
+  send("denied");
+  f.notices[0].emit("failed", {}, "untrusted detail");
+  assert.deepEqual(
+    f.child.sent.filter((m) => m.type === "receipt").map((m) => m.status),
+    ["suppressed", "unavailable", "failed"],
+  );
+  assert.ok(!JSON.stringify(f.child.sent).includes("untrusted detail"));
+});
+
+test("switching login revokes clicks and an in-flight window load", (t) => {
+  const f = fixture(t);
+  f.login(login);
+  const revision = f.child.sent.at(-1).revision;
+  f.child.receive({ type: "notify", revision, id: "A", event: "approval" });
+  f.state.loading = true;
+  const reveal = { type: "open", revision, planId: "planA", occurrenceId: "old" };
+  f.child.receive(reveal);
+  f.login("local.B.".repeat(5));
+  const size = f.child.sent.length;
+  f.notices[0].emit("click");
+  f.child.receive(reveal);
+  f.contents().emit("did-finish-load");
+  assert.equal(f.child.sent.length, size);
+  assert.equal(f.sent.length, 0);
 });

@@ -34,7 +34,7 @@ function nextLabel(ready, nextAt, paused) {
   return "下次运行 " + time + "（本机时间）";
 }
 
-function createScheduleTray({ Tray, Menu, nativeImage, platform, onOpen, onQuit, onPause, onBackground }) {
+function createScheduleTray({ Tray, Menu, nativeImage, platform, onOpen, onQuit, onPause, onBackground, onQuiet }) {
   const mac = platform === "darwin";
   const tray = new Tray(clockIcon(nativeImage, mac));
   tray.setToolTip("Mira · 定时任务");
@@ -44,7 +44,7 @@ function createScheduleTray({ Tray, Menu, nativeImage, platform, onOpen, onQuit,
 
   let destroyed = false;
   let generation = 0;
-  function update({ background, ready, nextAt, paused }) {
+  function update({ background, ready, nextAt, paused, quiet = false }) {
     if (destroyed) return;
     // An event queued by a replaced menu must not act on a new session.
     const revision = ++generation;
@@ -59,6 +59,12 @@ function createScheduleTray({ Tray, Menu, nativeImage, platform, onOpen, onQuit,
         label: paused ? "恢复本机定时任务" : "暂停本机定时任务（仅本次启动）",
         enabled: ready || paused,
         click: current(() => onPause(!paused)),
+      },
+      {
+        type: "checkbox",
+        label: "定时通知免打扰（仅本次启动）",
+        checked: quiet,
+        click: current((item) => onQuiet(item.checked)),
       },
       { type: "separator" },
       {

@@ -200,6 +200,26 @@ const toOutboxRecord = (row: OutboxRow): NotificationOutboxRecord => ({
   updatedAt: row.updated_at,
 });
 
+// Only the Host admission binds a scheduled Run to its canonical assistant.
+// Message metadata can be replaced, and later turns in the same thread are
+// ordinary chat. If persisted input is corrupt, withhold remote delivery.
+function mustStayLocal(threadId: string, messageId: string) {
+  return Boolean(
+    getSqlite()
+      .prepare(
+        `SELECT 1 FROM agent_runs r
+         JOIN threads t ON t.id = r.thread_id AND t.user_id = r.user_id
+         WHERE r.thread_id = ? AND r.assistant_message_id = ?
+           AND r.runtime_input_json IS NOT NULL
+           AND CASE WHEN json_valid(r.runtime_input_json)
+             THEN json_type(r.runtime_input_json, '$.scheduleSource') IS NOT NULL
+             ELSE 1 END
+         LIMIT 1`,
+      )
+      .get(threadId, messageId),
+  );
+}
+
 export const hostNotificationRepository = {
   getIdentity(): HostNotificationIdentityRecord | null {
     const row = getSqlite()
@@ -606,6 +626,7 @@ export const hostNotificationRepository = {
     // decrypt delivery capabilities on the message transaction path; a corrupt
     // or rotated token must not be able to roll back the Assistant message.
     const installationIds = this.listActiveInstallationIdsForSource(input.sourceId);
+    if (!installationIds.length || mustStayLocal(input.sourceId, input.next.id)) return [];
     const insert = getSqlite().prepare(
       `INSERT OR IGNORE INTO notification_outbox (
         id, installation_id, canonical_message_id, source_id,
@@ -683,7 +704,7 @@ export const hostNotificationRepository = {
         }
       | undefined;
 
-    if (!row || row.thread_status !== "active") return false;
+    if (!row || row.thread_status !== "active" || mustStayLocal(row.thread_id, row.id)) return false;
 
     let metadata: Record<string, unknown> = {};
     if (row.metadata) {

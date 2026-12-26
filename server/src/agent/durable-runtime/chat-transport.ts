@@ -9,6 +9,7 @@ import {
 } from "@ui-chat-mira/core/durable-events";
 import { assistantDurablePublicChunk, assistantDoneChunk, assistantTextDeltaChunk, assistantFinishChunk, toAssistantSseChunk } from "@/services/chat-stream-events";
 import { getSqlite } from "@/db";
+import { scheduleRunChanged } from "@/schedules/session";
 import { messageRepository } from "@/db/repositories";
 import { agentRunRepository } from "@/db/repositories/agent-run.repository";
 import { threadService } from "@/services/thread.service";
@@ -120,7 +121,8 @@ class ChatProjection {
   setApproval(approval:ChatProjection["approval"]){
     if(this.finished||this.terminal||this.failure||JSON.stringify(approval)===JSON.stringify(this.approval))return;
     this.approval=approval;
-    try{this.persist();}catch(error){this.failure=error;this.disconnect();}
+    try{this.persist();}catch(error){this.failure=error;this.disconnect();return;}
+    if(approval && this.run.runtimeInput?.scheduleSource) scheduleRunChanged(getSqlite(),this.run.id,approval.id);
   }
   fail(status:"failed"|"cancelled"){
     this.failedStatus=status;this.approval=undefined;
@@ -337,6 +339,7 @@ function driveDurableChat(run:AgentRun,phase:"start"|"resume",open?:typeof openC
         agentRunStore.evictCachedRun(run.id);
         state.refreshBrowserAuthority=undefined;
         finishAgentRunControl(run.id,lease.leaseId);active.delete(run.id);
+        if(run.runtimeInput?.scheduleSource) scheduleRunChanged(getSqlite(),run.id);
       }
     }
   });

@@ -11,6 +11,8 @@
 | POST /schedules/preview | 提交定义，返回校验后的 definition 和未来最多三个 upcoming 时刻，无持久化 |
 | POST /schedules | requestId 与 definition。相同账号相同请求和原定义返回同一计划，重放不复活已结束计划 |
 | GET /schedules | 当前账号计划列表 |
+| GET /schedules/results | 当前账号最近 50 条有结果或需要处理的记录，按记录时间倒序，返回 results。略过跳过、重叠、基线和无变化 |
+| GET /schedules/:id/occurrences/:occurrenceId | 本期原始记录、当前运行状态、标题、提醒正文和最近一次通知事件及回执 |
 | GET /schedules/:id | 计划及其版本、状态、下次时间 |
 | PUT /schedules/:id | version 与完整 definition。重新计算未来时点，保留已跳过记录 |
 | POST /schedules/:id/pause 或 resume | 携带 version。暂停只管未来，恢复从当前时刻之后开始 |
@@ -55,7 +57,7 @@
 | setSession(live) | 由受信本机生命周期桥提供 owner、profileId 和同步 isCurrent()。切号或重新登录时替换，登出立即传 undefined。还会对照数据库中的活跃账号和配置身份。绝不持久化 token |
 | setOnline(boolean) | 宿主通知联网变化。报告与晨报等待网络，普通提醒和无模型本机检查可离线处理 |
 | wake("resume") | 系统恢复时使用。计划改动会通知 wake("change")，校时最多间隔一分钟，先到的时点优先。无须按计划轮询 |
-| setReceiver(purpose, receiver) | 按用途注册实际接收器，移除时传 undefined。缺少接收器不伪造已完成。正式报告、原生审批、系统提醒和监测分别由后续执行卡接入 |
+| setReceiver(purpose, receiver) | 按用途注册实际接收器，移除时传 undefined。缺少接收器不伪造已完成。本机提醒只提交触发记录，报告交给现有 Durable Host |
 | wake("settled") | 被占用的后台执行名额释放后通知重查 |
 | POST /schedules/:id/run-now | 携带 version 和 requestId，复用本机身份与同项互斥。重复请求取原回执，不挪动周期。当前会话、接收器或执行名额不可用时返回 409 |
 
@@ -87,7 +89,7 @@ Windows 单击托盘时钟打开 Mira，右击显示菜单。macOS 单击菜单�
 
 ## 独立报告和恢复
 
-本机 Server 只为 report 和 morning 注册正式接收器。每次新建独立线程。标题取计划名称和计划时区下的原定时刻。提交内容包含独立任务说明、授权文件相对路径、上次成功的计划截止、合并范围、本期截止和实际取数基准。缺失历史数据时标明取数时间。手动执行和失败记录不更新成功的统计截止。无显式模型时使用账号已配置的主模型，显式模型 ID 必须匹配当前主模型。不会为了标题或推荐模型额外生成请求。
+report 和 morning 每次新建独立线程。标题取计划名称和计划时区下的原定时刻。提交内容包含独立任务说明、授权文件相对路径、上次成功的计划截止、合并范围、本期截止和实际取数基准。缺失历史数据时标明取数时间。手动执行和失败记录不更新成功的统计截止。无显式模型时使用账号已配置的主模型，显式模型 ID 必须匹配当前主模型。不会为了标题或推荐模型额外生成请求。
 
 Host 先完成模型预检，然后在同一个应用 SQLite 事务内创建线程、规范追加消息、登记 Run、回查授权并提交触发记录与游标。事务提交后才启动 Pi Durable。新线程不继承来源对话、角色、浏览器权限或工作副本。以后在结果线程人工追问时重新按普通会话解析能力。
 
@@ -100,7 +102,15 @@ Host 先完成模型预检，然后在同一个应用 SQLite 事务内创建线�
 
 本机登录后可用 `GET /schedules/:id/occurrences/:occurrenceId` 查看单次决定、原定和记录时刻、Thread、Run 与当前状态。状态按绑定的原 Run 读取，不跟随后续追问。查询不会打开原生驱动。中断任务沿用 `POST /agent/runs/:runId/recover`，审批和取消沿用原 Run 入口。没有新增调度专用的恢复或审批协议。
 
-系统通知和增量监测仍待后续卡接入。集成测试使用临时账号、真实 SQLite、Pi Durable 原生存储和本机计数模型。
+## 本机提醒和结果
+
+普通提醒不依赖网络。到期后只写入 reminder 和原始提醒正文，不启动 Agent、标题模型或工具。提醒、结果、审批、补跑确认和需要处理的失败可以通知。过期只留记录。持续失败只在开始时提醒一次。用户从左侧时钟进入定时任务结果，即使通知不可用也可以找回记录并打开原对话。
+
+- schedule_occurrences 增量保存触发时的 title、reminder 和 notification。既有历史不回填、不补发。schedule_deliveries 按触发与事件唯一，审批按原审批 ID 区分。只支持本机目标，独立记录投递结果。unknown 表示提交前已登记但尚无回执，重启不重发。submitted 仅代表 Electron 发出了 show 事件，opened 代表点击通过当前账号校验，均不推断用户已阅读。
+- silent 为单项静默。托盘「定时通知免打扰」仅本次启动有效，和持续故障的重复提醒一样记 suppressed。系统不支持时记 unavailable，收到失败或拒绝时记 failed。系统自身的专注模式仍可能隐藏已提交的通知。
+- 所有系统文案均脱敏。只有点击并通过登录校验才可打开本期。计划的正式消息在旧跨端通知路径中按原 Run 和助手消息身份排除，普通追问不受影响。恢复通知权限不生成新报告。
+
+集成测试使用临时账号、真实 SQLite、Pi Durable 原生存储和本机计数模型。
 
 ### 验证
 
@@ -108,8 +118,8 @@ Host 先完成模型预检，然后在同一个应用 SQLite 事务内创建线�
 
 ```sh
 node --test electron/schedule*.test.cjs electron/preload.test.cjs scripts/electron-shell-staging.test.mjs
-pnpm --dir desktop exec vitest run src/app/providers/__tests__/AuthProvider.schedule.test.tsx src/shared/api/__tests__/auth.test.ts
-pnpm --dir server exec vitest run src/schedules src/routes/schedules.test.ts src/agent/durable-runtime/schedule-governance.test.ts src/routes/proxy-provider/host-chat.schedule.test.ts
+pnpm --dir desktop exec vitest run src/features/schedules src/app/providers/__tests__/AuthProvider.schedule.test.tsx src/shared/api/__tests__/auth.test.ts
+pnpm --dir server exec vitest run src/services/host-notification src/services/notification-eligibility.test.ts src/schedules src/routes/schedules.test.ts src/agent/durable-runtime/schedule-governance.test.ts src/routes/proxy-provider/host-chat.schedule.test.ts
 ```
 
 原生烟测使用独立 userData 和测试数据库。确认登录后勾选常驻，记录主进程与后端进程树。关窗后确认窗口数为零，重复唤醒时同一时点只提交一次。二次启动重开应复用原进程。开发态重启受管子进程时检查零窗口重新绑定。彻底退出后核对所有记录的进程已结束。合成 resume 事件只验证事件链路，双平台真机睡眠、唤醒和安装包整体验收另计。

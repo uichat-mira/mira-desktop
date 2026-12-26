@@ -1,6 +1,7 @@
 import { randomUUID } from "node:crypto";
 import { EventEmitter } from "node:events";
 import { attachScheduleIpc } from "./desktop-ipc";
+import { registerScheduleExecution } from "./execution";
 import fs from "node:fs";
 import path from "node:path";
 import Database from "better-sqlite3";
@@ -491,4 +492,120 @@ it("serializes competing background admissions but ignores non-scheduled chat", 
   agentRunRepository.update(String(rows()[0].run_id), { status: "completed" });
   await host.wake("settled");
   expect(rows()).toHaveLength(2);
+});
+
+// Same transport as the managed desktop child, without a renderer or network.
+async function offlineDesktop() {
+  const channel = "mira:schedule:v1";
+  const out: Array<Record<string, unknown>> = [];
+  const pipe = Object.assign(new EventEmitter(), {
+    connected: true,
+    send: (value: Record<string, unknown>) => Boolean(out.push(value)),
+  });
+  registerScheduleExecution(host);
+  attachScheduleIpc(host, pipe as unknown as Parameters<typeof attachScheduleIpc>[1]);
+  expect(out.shift()).toEqual({ channel, type: "ready" });
+  const send = (type: string, fields: object, revision = 1) =>
+    pipe.emit("message", { channel, type, online: false, revision, ...fields });
+  send("session", { token });
+  await host.start();
+  return { out, send, channel };
+}
+
+it("claims an offline reminder once without exposing the text or retrying a missing IPC receipt", async () => {
+  const p = plan();
+  const { out, send, channel } = await offlineDesktop();
+  now = at;
+  await Promise.all([host.wake("resume"), host.wake("timer"), host.wake("network")]);
+  await host.wake("resume");
+  expect(errors).toEqual([]);
+  expect(rows()).toMatchObject([{ decision: "reminder", run_id: null, thread_id: null }]);
+  expect(out).toEqual([{ channel, type: "notify", revision: 1, id: expect.any(String), event: "reminder" }]);
+  const { id } = out[0];
+  const status = () => db.prepare("SELECT status FROM schedule_deliveries WHERE id=?").pluck().get(id);
+  expect(status()).toBe("unknown");
+  expect(db.prepare("SELECT count(*) FROM agent_runs").pluck().get()).toBe(0);
+  expect(db.prepare("SELECT count(*) FROM threads").pluck().get()).toBe(0);
+  send("receipt", { id, status: "invented" });
+  expect(status()).toBe("unknown");
+  send("receipt", { id, status: "submitted" });
+  expect(status()).toBe("submitted");
+  send("receipt", { id, status: "opened" });
+  send("receipt", { id, status: "opened" });
+  expect(status()).toBe("opened");
+  expect(out.slice(1)).toEqual([
+    { channel, type: "open", revision: 1, planId: p.id, occurrenceId: rows()[0].id },
+  ]);
+  now += 24 * H;
+  await host.wake("timer");
+  const next = out[2].id;
+  send("session", { token: account().token }, 2);
+  send("receipt", { id: next, status: "opened" }, 1);
+  send("receipt", { id: next, status: "opened" }, 2);
+  expect(out).toHaveLength(3);
+  expect(db.prepare("SELECT status FROM schedule_deliveries WHERE id=?").pluck().get(next)).toBe("unknown");
+  host.stop();
+  host = makeHost(db);
+  expect((await offlineDesktop()).out).toEqual([]);
+  expect(rows()).toHaveLength(2);
+});
+
+it("sends only the confirmation notice when silent, expired and overdue work coincide", async () => {
+  const silent = plan();
+  repo.change(silent.owner, silent.id, silent.version, "edit", now, {
+    ...silent.definition,
+    notification: "silent",
+  });
+  const expired = plan("reminder", { kind: "once" });
+  const confirm = plan("report", { kind: "once" });
+  now = at + 25 * H;
+  const { out } = await offlineDesktop();
+  expect(out).toMatchObject([{ type: "notify", event: "confirm" }]);
+  const lookup = db.prepare(`SELECT o.decision, d.status FROM schedule_occurrences o
+    LEFT JOIN schedule_deliveries d ON d.occurrence_id=o.id WHERE o.plan_id=?`);
+  expect(lookup.get(silent.id)).toEqual({ decision: "reminder", status: "silent" });
+  expect(lookup.get(expired.id)).toEqual({ decision: "expired", status: null });
+  expect(lookup.get(confirm.id)).toEqual({ decision: "confirm", status: "unknown" });
+  expect(errors).toEqual([]);
+});
+
+it("keeps the original reminder available to its owner after delivery failure and plan edits", async () => {
+  const p = plan();
+  now = at;
+  const { out, send } = await offlineDesktop();
+  const id = out[0].id;
+  send("receipt", { id, status: "submitted" });
+  send("receipt", { id, status: "failed" });
+  send("receipt", { id, status: "opened" });
+  expect(out).toHaveLength(1);
+  repo.change(p.owner, p.id, p.version, "edit", now, {
+    ...p.definition,
+    title: "new title",
+    instructions: "new content",
+  });
+  const app = Fastify();
+  app.setErrorHandler(sendRouteError);
+  await app.register(schedules, { scheduler: host });
+  const get = (url: string, auth = token) =>
+    app.inject({ method: "GET", url, headers: { authorization: "Bearer " + auth } });
+  try {
+    const occurrence = rows()[0].id;
+    const url = "/schedules/" + p.id + "/occurrences/" + occurrence;
+    const snapshot = {
+      id: occurrence,
+      planId: p.id,
+      version: p.version,
+      title: p.definition.title,
+      reminder: p.definition.instructions,
+      status: "reminder",
+      delivery: { event: "reminder", status: "failed" },
+    };
+    expect((await get("/schedules/results")).json().data.results).toMatchObject([snapshot]);
+    expect((await get(url)).json().data).toMatchObject(snapshot);
+    const other = account();
+    expect((await get("/schedules/results", other.token)).json().data.results).toEqual([]);
+    expect((await get(url, other.token)).statusCode).toBe(404);
+  } finally {
+    await app.close();
+  }
 });

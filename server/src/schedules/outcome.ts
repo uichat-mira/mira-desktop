@@ -3,28 +3,65 @@ import { agentRunRepository } from "@/db/repositories/agent-run.repository";
 import { activeTrajectorySource, readDurableChatRun } from "@/agent/durable-runtime/chat-transport";
 import { notFound } from "@/utils/route-errors";
 
+type Row = {
+  id: string;
+  planId: string;
+  version: number;
+  title: string | null;
+  reminder: string | null;
+  scheduledAt: number | null;
+  fromAt: number;
+  recordedAt: number;
+  decision: string;
+  threadId: string | null;
+  runId: string | null;
+  status: string;
+  event: string | null;
+  receipt: string | null;
+};
+
+const select = `SELECT o.id, o.plan_id AS planId,o.version,o.title,o.reminder,
+    o.scheduled_at AS scheduledAt,o.from_at AS fromAt,o.recorded_at AS recordedAt,
+    o.decision,o.thread_id AS threadId,o.run_id AS runId,
+    CASE WHEN o.run_id IS NULL THEN o.decision ELSE COALESCE(r.status,'blocked') END AS status,
+    d.event, d.status AS receipt
+    FROM schedule_occurrences o LEFT JOIN agent_runs r ON r.id=o.run_id
+      AND r.user_id=o.owner AND r.thread_id=o.thread_id
+    LEFT JOIN schedule_deliveries d ON d.rowid=(
+      SELECT rowid FROM schedule_deliveries WHERE occurrence_id=o.id ORDER BY rowid DESC LIMIT 1)
+    WHERE o.owner=?`;
+
+function result({ event, receipt, title, reminder, ...item }: Row) {
+  return {
+    ...item,
+    ...(title && { title }),
+    ...(reminder && { reminder }),
+    ...(event && receipt && { delivery: { event, status: receipt } }),
+  };
+}
+
+// Use the same live projection as the detail for unsettled Runs only.
+export async function recentScheduleResults(owner: number) {
+  const rows = getSqlite()
+    .prepare(
+      select +
+        ` AND o.decision NOT IN ('skipped','baseline','unchanged','overlap')
+    ORDER BY o.recorded_at DESC,o.rowid DESC LIMIT 50`,
+    )
+    .all(owner) as Row[];
+  return Promise.all(
+    rows.map((row) => row.status === "running" ? readScheduleExecution(owner, row.planId, row.id) : result(row)),
+  );
+}
+
 // Read the bound Run, never the newest turn of its thread. Observing an
 // interrupted driver must not acquire the native lock or resubmit the chat.
 export async function readScheduleExecution(owner: number, planId: string, occurrenceId: string) {
-  const item = getSqlite()
-    .prepare(
-      `SELECT id,version,scheduled_at AS scheduledAt,from_at AS fromAt,
-    recorded_at AS recordedAt,decision,thread_id AS threadId,run_id AS runId
-    FROM schedule_occurrences WHERE owner=? AND plan_id=? AND id=?`,
-    )
-    .get(owner, planId, occurrenceId) as
-    | {
-        id: string;
-        version: number;
-        scheduledAt: number | null;
-        fromAt: number;
-        recordedAt: number;
-        decision: string;
-        threadId: string | null;
-        runId: string | null;
-      }
-    | undefined;
-  if (!item) throw notFound("Schedule occurrence not found");
+  const row = getSqlite()
+    .prepare(select + " AND o.plan_id=? AND o.id=?")
+    .get(owner, planId, occurrenceId) as Row | undefined;
+  if (!row) throw notFound("Schedule occurrence not found");
+  const item = result(row);
   if (!item.runId) return { ...item, status: item.decision };
   const run = agentRunRepository.get(item.runId);
   const source = run?.runtimeInput?.scheduleSource;

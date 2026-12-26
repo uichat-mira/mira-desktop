@@ -1,5 +1,6 @@
 import type Database from "better-sqlite3";
 import { bindScheduleSession } from "./session";
+import { deliver, receiveDelivery, type Notice } from "./delivery";
 import type { Manual, Receiver, Receipt } from "./admission";
 import type { Purpose } from "./clock";
 import { createRouteError } from "@/utils/route-errors";
@@ -25,6 +26,7 @@ function unavailable() {
 }
 
 export class ScheduleHost {
+  private delivery?: (notice: Notice) => void;
   private started = false;
   private session?: LocalSession;
   private unbind?: () => void;
@@ -53,6 +55,7 @@ export class ScheduleHost {
     this.online = false;
     this.generation++;
     this.receivers.clear();
+    this.delivery = undefined;
     this.pending.clear();
     clearTimeout(this.timer);
   }
@@ -64,7 +67,10 @@ export class ScheduleHost {
     this.epoch++;
     if (live) {
       try {
-        this.unbind = bindScheduleSession(this.options.db(), live);
+        const epoch = this.epoch;
+        this.unbind = bindScheduleSession(this.options.db(), live, (runId, approvalId) =>
+          this.notify(epoch, { runId, approvalId }),
+        );
         this.session = live;
       } catch (error) {
         this.options.onError(error);
@@ -80,6 +86,26 @@ export class ScheduleHost {
     if (receiver) this.receivers.set(purpose, receiver);
     else this.receivers.delete(purpose);
     return this.wake("receiver");
+  }
+  setDelivery(send: (notice: Notice) => void) {
+    this.delivery = send;
+  }
+  private notify(epoch: number, signal: Parameters<typeof deliver>[2]) {
+    try {
+      if (this.session && this.current(epoch))
+        deliver(this.options.db(), this.session.owner, signal, this.delivery);
+    } catch (error) {
+      // Delivery must not change the outcome of an already committed task.
+      this.options.onError(error);
+    }
+  }
+  acknowledge(id: string, status: unknown) {
+    try {
+      if (this.session && this.current(this.epoch))
+        return receiveDelivery(this.options.db(), this.session.owner, id, status);
+    } catch (error) {
+      this.options.onError(error);
+    }
   }
   private current(epoch: number) {
     const s = this.session;
@@ -185,7 +211,7 @@ export class ScheduleHost {
         .get(id, owner) as Purpose | undefined;
       const handler = row ? this.receivers.get(row) : undefined;
       const readOnline = this.options.readOnline;
-      return dispatch(
+      const result = await dispatch(
         db,
         owner,
         id,
@@ -202,6 +228,8 @@ export class ScheduleHost {
             return online;
           }),
       );
+      if (result && !result.runId) this.notify(epoch, { occurrenceId: result.id });
+      return result;
     })();
     this.pending.set(key, { request: manual?.requestId, work });
     try {

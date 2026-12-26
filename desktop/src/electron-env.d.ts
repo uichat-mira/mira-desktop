@@ -30,6 +30,9 @@ declare global {
       isPackaged: boolean;
       backendUrl: string;
     };
+    desktopSchedule?: {
+      onOpen: (listener: (target: import("./shared/platform/desktopRuntime").ScheduleTarget) => void) => () => void;
+    };
     desktopShell?: {
       openExternal: (url: string) => Promise<unknown>;
       syncScheduleSession?: (token: string | null) => Promise<void>;

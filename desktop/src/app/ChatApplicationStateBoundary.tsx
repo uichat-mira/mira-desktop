@@ -1,6 +1,7 @@
 "use client";
 
-import { useMemo } from "react";
+import { lazy, Suspense, useEffect, useMemo, useState } from "react";
+import { isDesktopShell, onScheduleOpen, type ScheduleTarget } from "@/shared/platform/desktopRuntime";
 import { message } from "@/shared/ui/Message";
 import i18n from "@/shared/i18n";
 import { createLocalWorkbenchRecovery, localWorkbenchAccountKey } from "@/app/workbench/recovery";
@@ -16,10 +17,19 @@ import { WorkspaceFilesRegistration } from "@/features/workspace-files/Workspace
 import { BrowserWorkbenchRegistration } from "@/features/browser/workbench/BrowserWorkbenchSurface";
 import { BrowserWorkbenchNativeProvider } from "@/features/browser/workbench/BrowserWorkbenchNativeProvider";
 
+const ScheduleResults = lazy(() => import("@/features/schedules/ScheduleResults"));
+
 // ChatApplicationStateBoundary keeps one UChat runtime for the authenticated
 // user while child workspace routes mount and unmount their visible surfaces.
 export function ChatApplicationStateBoundary() {
   const { session } = useAuth();
+  // A new login, even A → B → A, must not reopen an earlier response.
+  const scope = useMemo(() => Symbol(), [session?.token, session?.user.id]);
+  const [results, setResults] = useState<{ scope: symbol; target?: ScheduleTarget }>();
+  useEffect(() => {
+    if (session) return onScheduleOpen(target => setResults({ scope, target }));
+  }, [scope, session]);
+
   const accountKey = session ? localWorkbenchAccountKey(session.token) : null;
   const recovery = useMemo(() => {
     if (!accountKey) return undefined;
@@ -41,7 +51,7 @@ export function ChatApplicationStateBoundary() {
 
   return (
     <div className="flex h-full min-h-0 w-full overflow-hidden bg-surface-secondary">
-      <AppNavigationRail />
+      <AppNavigationRail onResults={isDesktopShell() ? () => setResults({ scope }) : undefined} />
       <div className="flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden">
         <WorkbenchApplicationStateProvider sessionKey={accountKey ?? session.user.id} recovery={recovery}>
           <BrowserWorkbenchNativeProvider>
@@ -51,6 +61,15 @@ export function ChatApplicationStateBoundary() {
             <TrajectoryRegistration />
             <AppChatRuntimeProvider sessionKey={session.user.id}>
               <ChatWorkbenchScopeBinding />
+              {results?.scope === scope && (
+                <Suspense fallback={null}>
+                  <ScheduleResults
+                    key={results.target?.occurrenceId ?? "recent"}
+                    target={results.target}
+                    onClose={() => setResults(undefined)}
+                  />
+                </Suspense>
+              )}
               <Outlet />
             </AppChatRuntimeProvider>
           </BrowserWorkbenchNativeProvider>

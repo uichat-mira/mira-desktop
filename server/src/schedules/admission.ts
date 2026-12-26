@@ -119,8 +119,9 @@ export async function dispatch(
       const occurrence = randomUUID();
       db.prepare(
         `INSERT INTO schedule_occurrences
-        (id,owner,plan_id,version,scheduled_at,request_id,from_at,recorded_at,decision,thread_id,run_id)
-        VALUES(?,?,?,?,?,?,?,?,?,?,?)`,
+        (id,owner,plan_id,version,scheduled_at,request_id,from_at,recorded_at,decision,thread_id,run_id,
+          title,reminder,notification)
+        VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,
       ).run(
         occurrence,
         owner,
@@ -133,6 +134,9 @@ export async function dispatch(
         outcome.kind,
         isRun ? outcome.threadId : null,
         isRun ? outcome.runId : null,
+        plan.definition.title,
+        purpose === "reminder" ? plan.definition.instructions : null,
+        plan.definition.notification,
       );
       if (slot) {
         const next = repo.freeSlot(owner, id, live.definition, slot.next);
