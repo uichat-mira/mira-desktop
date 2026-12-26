@@ -47,6 +47,8 @@ import modelConfigRoute from "@/routes/model-config";
 import providerSettingsRoute from "@/routes/provider-settings/index.js";
 import languageModelRoutes from "@/language-models/routes.js";
 import roleRoute from "@/routes/role/index.js";
+import scheduleRoute from "@/routes/schedules";
+import { initializeScheduleDatabase } from "@/db/schedule.db";
 import threadRoute from "@/routes/thread/index.js";
 import { installWeixin } from "@/integrations/weixin/routes.js";
 import { installWecomRobots } from "@/integrations/wecom/smart-robot.js";
@@ -377,6 +379,7 @@ const setupRoutes = async () => {
   await app.register(languageModelRoutes);
   await app.register(roleRoute);
   await app.register(threadRoute);
+  await app.register(scheduleRoute);
   installPiChannels(app);
   installWecomRobots(app);
   installFeishuBots(app);
@@ -410,6 +413,7 @@ const setupDatabase = async () => {
   initializeKnowledgeBaseDatabase({ historicalOnly: true });
   initializeRoleDatabase();
   initializeThreadDatabase();
+  initializeScheduleDatabase();
   retireLegacyRemoteRelaySettings();
   configureInvocationRetention({
     maxEntries: CONFIG.HARNESS_RETENTION_MAX_ENTRIES,
