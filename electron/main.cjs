@@ -297,17 +297,13 @@ async function waitForBackendReady(timeoutMs = BACKEND_START_TIMEOUT_MS) {
 
 let trustedRendererEntry;
 function resolveRendererEntry() {
-  const candidates = [
-    path.join(app.getAppPath(), "desktop", "dist", "index.html"),
-    path.join(app.getAppPath(), "dist", "index.html"),
-    path.join(__dirname, "desktop", "dist", "index.html"),
-    path.join(__dirname, "dist", "index.html"),
-    path.join(process.resourcesPath, "app.asar", "desktop", "dist", "index.html"),
-    path.join(process.resourcesPath, "app.asar", "dist", "index.html"),
-  ];
+  const roots = new Set([app.getAppPath(), __dirname, path.join(process.resourcesPath, "app.asar")]);
+  const candidates = Array.from(roots).flatMap((root) => [
+    path.join(root, "desktop", "dist", "index.html"),
+    path.join(root, "dist", "index.html"),
+  ]);
 
   for (const candidate of candidates) {
-    console.log("Checking renderer entry:", candidate, fs.existsSync(candidate));
     if (fs.existsSync(candidate)) {
       return candidate;
     }
@@ -785,9 +781,6 @@ app.whenReady().then(async () => {
   for (const url of queuedCloudCallbacks.splice(0)) receiveCloudCallback(url);
 
   console.log("App ready, isDev:", isDev);
-  console.log("__dirname:", __dirname);
-  console.log("app.getAppPath():", app.getAppPath());
-  console.log("process.resourcesPath:", process.resourcesPath);
 
   if (!process.argv.includes("--no-backend")) {
     await startBackend();

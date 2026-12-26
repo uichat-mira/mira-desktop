@@ -5,7 +5,7 @@ const fs = require("node:fs");
 const path = require("node:path");
 const test = require("node:test");
 const vm = require("node:vm");
-const { DESKTOP_BROWSER_CHANNELS } = require("./browser-host.cjs");
+const { DESKTOP_BROWSER_CHANNELS } = require("./browser-channels.cjs");
 
 function loadPreload() {
   const source = fs.readFileSync(path.join(__dirname, "preload.cjs"), "utf8");
