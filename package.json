@@ -40,7 +40,6 @@
   "scripts": {
     "dev": "pnpm --filter @ui-chat-mira/electron dev",
     "test:report": "node scripts/generate-dev-coverage.js --test",
-    "dev:trace": "cross-env AGENT_TRACE_PHOENIX=true PHOENIX_COLLECTOR_ENDPOINT=http://localhost:16006 AGENT_TRACE_PROJECT=uichat-mira-dev AGENT_TRACE_VERBOSE=true pnpm dev",
     "smoke:electron:chat:win": "node scripts/smoke-electron-chat.mjs",
     "smoke:electron:chat:mac": "node scripts/prepare-electron-macos-dev.mjs && node scripts/prepare-node-pty-macos-dev.mjs && node scripts/smoke-electron-chat.mjs",
     "smoke:terminal:mac": "node scripts/prepare-node-pty-macos-dev.mjs && pnpm --filter @ui-chat-mira/server exec tsx ../scripts/smoke-terminal-session-macos.ts",
@@ -86,7 +85,6 @@
   },
   "devDependencies": {
     "concurrently": "^9.0.1",
-    "cross-env": "^7.0.3",
     "electron": "45.1.0",
     "electron-builder": "^24.13.3",
     "jimp": "^1.6.1",
