@@ -1,12 +1,12 @@
 // @vitest-environment jsdom
-import { transferableAbortController } from "node:util";
+import { setupRouterTests } from "@/test/router";
 import { act, fireEvent, render, screen } from "@testing-library/react";
 import {
   createMemoryRouter,
   RouterProvider,
   Outlet,
 } from "react-router-dom";
-import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { lazyPage } from "./lazyPage";
 import { standaloneRoutes } from "./standaloneRoutes";
 
@@ -48,11 +48,7 @@ vi.mock("@/features/Atlas/index", () => ({
   default: () => <div data-testid="atlas-workbench">atlas-workbench</div>,
 }));
 
-beforeEach(() => {
-  // React Router constructs a Node Request, which needs Node's AbortSignal.
-  vi.stubGlobal("AbortController", transferableAbortController().constructor);
-});
-afterEach(() => vi.unstubAllGlobals());
+setupRouterTests();
 
 function renderStandaloneRoute(path: string) {
   const router = createMemoryRouter(standaloneRoutes, { initialEntries: [path] });

@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { transferableAbortController } from "node:util";
+import { setupRouterTests } from "@/test/router";
 import type { ReactNode } from "react";
 import React from "react";
 import { act, render, screen } from "@testing-library/react";
@@ -8,7 +8,7 @@ import {
   RouterProvider,
   useLocation,
 } from "react-router-dom";
-import { afterEach, beforeEach, expect, test, vi } from "vitest";
+import { beforeEach, expect, test, vi } from "vitest";
 import { ChatApplicationStateBoundary } from "./ChatApplicationStateBoundary";
 import { router as appRouter } from "./router";
 import { RequireAuth } from "./route-guards/RequireAuth";
@@ -81,15 +81,13 @@ const createWorkspaceRouter = () =>
     { initialEntries: ["/chat"] },
   );
 
+setupRouterTests();
+
 beforeEach(() => {
-  // Node's Request requires its own AbortSignal implementation, not jsdom's.
-  vi.stubGlobal("AbortController", transferableAbortController().constructor);
   boundaryState.mounts = 0;
   boundaryState.unmounts = 0;
   boundaryState.sessionUserId = 7;
 });
-
-afterEach(() => vi.unstubAllGlobals());
 
 test("keeps the application chat state boundary mounted across workspace routes", async () => {
   const router = createWorkspaceRouter();
