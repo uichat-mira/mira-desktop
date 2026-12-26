@@ -1,21 +1,18 @@
-import type { FastifyPluginAsync } from "fastify";
+import type { FastifyPluginAsync, FastifyRequest, RouteGenericInterface } from "fastify";
+import { z } from "zod";
 import { requireAuth } from "@/db/auth.db.js";
 import { memoryService } from "@/memory/runtime.js";
-import type { MemoryKind } from "@/memory/types.js";
 import {
-  errorEnvelope,
-  idParamsSchema,
-  successEnvelope,
-} from "@/routes/schema-helpers.js";
+  MemoryChangeError,
+  type MemoryChange,
+  type MemoryKind,
+  type MemoryTarget,
+} from "@/memory/types.js";
+import { errorEnvelope, idParamsSchema, successEnvelope } from "@/routes/schema-helpers.js";
 import { success } from "@/utils/index.js";
-import { notFound, routeHandler } from "@/utils/route-errors.js";
+import { badRequest, createRouteError, notFound, routeHandler } from "@/utils/route-errors.js";
 
-const MEMORY_KIND_VALUES: MemoryKind[] = [
-  "preference",
-  "fact",
-  "decision",
-  "constraint",
-];
+const MEMORY_KIND_VALUES = ["preference", "fact", "decision", "constraint"] as const;
 
 const memoryRecordSchema = {
   type: "object",
@@ -25,7 +22,8 @@ const memoryRecordSchema = {
     id: { type: "string" },
     kind: { type: "string", enum: MEMORY_KIND_VALUES },
     content: { type: "string" },
-    origin: { type: "string", enum: ["conversation", "manual"] },
+    origin: { type: "string", enum: ["conversation", "manual", "unknown"] },
+    version: { type: "integer", minimum: 1 },
     createdAt: { type: "string", format: "date-time" },
     updatedAt: { type: "string", format: "date-time" },
   },
@@ -37,6 +35,7 @@ const memoryOverviewSchema = {
   additionalProperties: false,
   properties: {
     enabled: { type: "boolean" },
+    autoRemember: { type: "boolean" },
     records: {
       type: "array",
       items: memoryRecordSchema,
@@ -54,8 +53,113 @@ const memoryMutationBodySchema = {
   },
 } as const;
 
+// Versioned commands must reject forged provenance and unexpected fields, not
+// silently strip them or coerce a boolean into a matching revision.
+const identifier = z.string().min(1).max(128).regex(/^\S+$/);
+const target = z
+  .object({
+    id: identifier,
+    expectedVersion: z.number().int().safe().positive(),
+  })
+  .strict() satisfies z.ZodType<MemoryTarget>;
+const value = {
+  kind: z.enum(MEMORY_KIND_VALUES),
+  content: z.string().trim().min(4).max(500),
+};
+const operation = { operationId: identifier };
+const change = z.discriminatedUnion("action", [
+  z.object({ ...operation, action: z.literal("create"), ...value }).strict(),
+  target.extend({ ...operation, action: z.literal("replace"), ...value }),
+  target.extend({ ...operation, action: z.literal("forget") }),
+  z.object({ ...operation, action: z.literal("undo"), receiptId: identifier }).strict(),
+]) satisfies z.ZodType<MemoryChange>;
+
+const memoryErrors = {
+  invalid: [400, "Invalid memory change"],
+  missing: [404, "Memory or receipt not found"],
+  conflict: [409, "Memory change conflicts with the current version"],
+  unavailable: [409, "Memory operation unavailable for this storage version"],
+} as const;
+
+const memoryHandler = <R extends RouteGenericInterface>(
+  message: string,
+  handler: (request: FastifyRequest<R>) => Promise<unknown>,
+) =>
+  routeHandler<R>(message, async (request) => {
+    try {
+      return await handler(request);
+    } catch (error) {
+      if (!(error instanceof MemoryChangeError)) throw error;
+      const [statusCode, message] = memoryErrors[error.code];
+      throw createRouteError({
+        statusCode,
+        code: `MEMORY_${error.code.toUpperCase()}`,
+        message,
+      });
+    }
+  });
+
+const mutationResponses = (properties: Record<string, unknown>) => ({
+  200: successEnvelope({
+    type: "object",
+    properties,
+    required: Object.keys(properties),
+    additionalProperties: false,
+  }),
+  400: errorEnvelope,
+  404: errorEnvelope,
+  409: errorEnvelope,
+  500: errorEnvelope,
+});
+
 const memoryRoute: FastifyPluginAsync = async (app) => {
   app.addHook("preHandler", requireAuth);
+
+  app.post(
+    "/memory/preview",
+    {
+      schema: {
+        tags: ["Memory"],
+        summary: "Preview affected memory versions and source count",
+        operationId: "previewMemoryChange",
+        response: mutationResponses({
+          id: { type: "string" },
+          version: { type: "integer" },
+          versions: { type: "array", items: { type: "integer" } },
+          sourceCount: { type: "integer" },
+        }),
+      },
+    },
+    memoryHandler("Failed to preview memory change", async (request) => {
+      const input = target.safeParse(request.body);
+      if (!input.success) throw badRequest("Invalid memory target");
+      return success(await memoryService.preview(request.authUser!.id, input.data));
+    }),
+  );
+
+  app.post(
+    "/memory/changes",
+    {
+      schema: {
+        tags: ["Memory"],
+        summary: "Apply an idempotent memory change",
+        operationId: "changeMemory",
+        response: mutationResponses({
+          receiptId: { type: "string" },
+          operationId: { type: "string" },
+          action: { type: "string", enum: ["create", "replace", "forget", "undo"] },
+          id: { type: "string" },
+          version: { type: "integer" },
+          active: { type: "boolean" },
+        }),
+      },
+    },
+    memoryHandler("Failed to change memory", async (request) => {
+      const input = change.safeParse(request.body);
+      if (!input.success) throw badRequest("Invalid memory change");
+      return success(await memoryService.change(request.authUser!.id, input.data));
+    }),
+  );
 
   app.get(
     "/memory",
@@ -66,12 +170,14 @@ const memoryRoute: FastifyPluginAsync = async (app) => {
         operationId: "getMemoryOverview",
         response: {
           200: successEnvelope(memoryOverviewSchema),
+          409: errorEnvelope,
           500: errorEnvelope,
         },
       },
     },
-    routeHandler("Failed to get memory overview", async (request) =>
-      success(await memoryService.getOverview(request.authUser!.id))),
+    memoryHandler("Failed to get memory overview", async (request) =>
+      success(await memoryService.getOverview(request.authUser!.id)),
+    ),
   );
 
   app.put<{ Body: { enabled: boolean } }>(
@@ -91,18 +197,17 @@ const memoryRoute: FastifyPluginAsync = async (app) => {
         },
         response: {
           200: successEnvelope(memoryOverviewSchema),
+          409: errorEnvelope,
           500: errorEnvelope,
         },
       },
     },
-    routeHandler("Failed to update memory settings", async (request) =>
+    memoryHandler("Failed to update memory settings", async (request) =>
       success(
-        await memoryService.setEnabled(
-          request.authUser!.id,
-          request.body.enabled,
-        ),
+        await memoryService.setEnabled(request.authUser!.id, request.body.enabled),
         "Memory settings updated",
-      )),
+      ),
+    ),
   );
 
   app.post<{ Body: { kind: MemoryKind; content: string } }>(
@@ -115,15 +220,17 @@ const memoryRoute: FastifyPluginAsync = async (app) => {
         body: memoryMutationBodySchema,
         response: {
           200: successEnvelope(memoryOverviewSchema),
+          409: errorEnvelope,
           500: errorEnvelope,
         },
       },
     },
-    routeHandler("Failed to create memory", async (request) =>
+    memoryHandler("Failed to create memory", async (request) =>
       success(
         await memoryService.createManual(request.authUser!.id, request.body),
         "Memory created",
-      )),
+      ),
+    ),
   );
 
   app.patch<{
@@ -141,11 +248,12 @@ const memoryRoute: FastifyPluginAsync = async (app) => {
         response: {
           200: successEnvelope(memoryOverviewSchema),
           404: errorEnvelope,
+          409: errorEnvelope,
           500: errorEnvelope,
         },
       },
     },
-    routeHandler("Failed to update memory", async (request) => {
+    memoryHandler("Failed to update memory", async (request) => {
       const overview = await memoryService.updateManual(
         request.authUser!.id,
         request.params.id,
@@ -167,11 +275,12 @@ const memoryRoute: FastifyPluginAsync = async (app) => {
         response: {
           200: successEnvelope(memoryOverviewSchema),
           404: errorEnvelope,
+          409: errorEnvelope,
           500: errorEnvelope,
         },
       },
     },
-    routeHandler("Failed to delete memory", async (request) => {
+    memoryHandler("Failed to delete memory", async (request) => {
       const overview = await memoryService.deleteManual(
         request.authUser!.id,
         request.params.id,

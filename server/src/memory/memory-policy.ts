@@ -39,7 +39,7 @@ const mergeSources = (sources: MemorySource[], source: MemorySource) => {
   return next;
 };
 
-const isValidContent = (value: string) => {
+export const isValidContent = (value: string) => {
   const normalized = value.trim();
   return (
     normalized.length >= MIN_CONTENT_LENGTH &&
@@ -92,10 +92,7 @@ export const validateMemoryPatchProposals = (input: {
     const normalizedContent = normalizeContent(content);
 
     if (proposal.operation === "create") {
-      if (
-        existingContents.has(normalizedContent) ||
-        acceptedContents.has(normalizedContent)
-      ) {
+      if (existingContents.has(normalizedContent) || acceptedContents.has(normalizedContent)) {
         continue;
       }
       acceptedContents.add(normalizedContent);

@@ -6,13 +6,15 @@ export interface MemoryRecord {
   id: string;
   kind: MemoryKind;
   content: string;
-  origin: "conversation" | "manual";
+  origin: "conversation" | "manual" | "unknown";
+  version?: number;
   createdAt: string;
   updatedAt: string;
 }
 
 export interface MemoryOverview {
   enabled: boolean;
+  autoRemember?: boolean;
   records: MemoryRecord[];
 }
 
@@ -21,15 +23,48 @@ export const getMemoryOverview = () => get<MemoryOverview>("/memory");
 export const updateMemorySettings = (enabled: boolean) =>
   put<MemoryOverview>("/memory/settings", { enabled });
 
-export const createMemory = (input: {
-  kind: MemoryKind;
-  content: string;
-}) => post<MemoryOverview>("/memory", input);
+export const createMemory = (input: { kind: MemoryKind; content: string }) =>
+  post<MemoryOverview>("/memory", input);
 
-export const updateMemory = (
-  id: string,
-  input: { kind: MemoryKind; content: string },
-) => patch<MemoryOverview>(`/memory/${encodeURIComponent(id)}`, input);
+export const updateMemory = (id: string, input: { kind: MemoryKind; content: string }) =>
+  patch<MemoryOverview>(`/memory/${encodeURIComponent(id)}`, input);
 
 export const deleteMemory = (id: string) =>
   del<MemoryOverview>(`/memory/${encodeURIComponent(id)}`);
+
+export interface MemoryTarget {
+  id: string;
+  expectedVersion: number;
+}
+
+type MemoryValue = Pick<MemoryRecord, "kind" | "content">;
+
+export type MemoryChange = { operationId: string } & (
+  | ({ action: "create" } & MemoryValue)
+  | ({ action: "replace" } & MemoryTarget & MemoryValue)
+  | ({ action: "forget" } & MemoryTarget)
+  | { action: "undo"; receiptId: string }
+);
+
+export interface MemoryReceipt {
+  receiptId: string;
+  operationId: string;
+  action: MemoryChange["action"];
+  id: string;
+  version: number;
+  active: boolean;
+}
+
+export interface MemoryPreview {
+  id: string;
+  version: number;
+  versions: number[];
+  sourceCount: number;
+}
+
+export const previewMemoryChange = (target: MemoryTarget) =>
+  post<MemoryPreview>("/memory/preview", target);
+
+// Keep the same operationId when retrying a request after a lost response.
+export const changeMemory = (input: MemoryChange) =>
+  post<MemoryReceipt>("/memory/changes", input);

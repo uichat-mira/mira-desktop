@@ -32,13 +32,10 @@ type MemoryTombstone = {
   deletedAt: string;
 };
 
-const isMemoryKind = (value: unknown): value is MemoryKind =>
-  value === "preference" ||
-  value === "fact" ||
-  value === "decision" ||
-  value === "constraint";
+export const isMemoryKind = (value: unknown): value is MemoryKind =>
+  value === "preference" || value === "fact" || value === "decision" || value === "constraint";
 
-const parseMemorySource = (value: unknown): MemorySource | null => {
+export const parseMemorySource = (value: unknown): MemorySource | null => {
   if (!value || typeof value !== "object" || Array.isArray(value)) {
     return null;
   }
@@ -69,12 +66,10 @@ const parseMemorySource = (value: unknown): MemorySource | null => {
   return null;
 };
 
-const parseMemorySources = (value: unknown): MemorySource[] | null => {
+export const parseMemorySources = (value: unknown): MemorySource[] | null => {
   if (!Array.isArray(value)) return null;
   const parsed = value.map(parseMemorySource);
-  return parsed.every((source): source is MemorySource => source !== null)
-    ? parsed
-    : null;
+  return parsed.every((source): source is MemorySource => source !== null) ? parsed : null;
 };
 
 const isSameSource = (left: MemorySource, right: MemorySource) => {
@@ -92,10 +87,14 @@ const isSameSource = (left: MemorySource, right: MemorySource) => {
   return false;
 };
 
-const parseMetadata = (raw: string): MemoryBlockMetadata | null => {
+const parseMetadata = (
+  raw: string,
+  allowMissingSources: boolean,
+): MemoryBlockMetadata | null => {
   try {
     const parsed = JSON.parse(raw) as Partial<MemoryBlockMetadata>;
-    const sources = parseMemorySources(parsed.sources);
+    const sources =
+      allowMissingSources && parsed.sources == null ? [] : parseMemorySources(parsed.sources);
     if (
       typeof parsed.id !== "string" ||
       !isMemoryKind(parsed.kind) ||
@@ -117,7 +116,10 @@ const parseMetadata = (raw: string): MemoryBlockMetadata | null => {
   }
 };
 
-export const parseMemoryDocument = (document: string): ParsedMemoryBlock[] => {
+export const parseMemoryDocument = (
+  document: string,
+  { allowMissingSources = false } = {},
+): ParsedMemoryBlock[] => {
   const blocks: ParsedMemoryBlock[] = [];
   let cursor = 0;
 
@@ -135,6 +137,7 @@ export const parseMemoryDocument = (document: string): ParsedMemoryBlock[] => {
     const end = blockEndStart + MEMORY_BLOCK_END.length;
     const metadata = parseMetadata(
       document.slice(metadataStart, metadataEnd).trim(),
+      allowMissingSources,
     );
     const content = document.slice(metadataEnd + 3, blockEndStart).trim();
 
@@ -202,10 +205,7 @@ const parseSettings = (raw: string): MemorySettings => {
   try {
     const parsed = JSON.parse(raw) as Partial<MemorySettings>;
     return {
-      enabled:
-        typeof parsed.enabled === "boolean"
-          ? parsed.enabled
-          : DEFAULT_SETTINGS.enabled,
+      enabled: typeof parsed.enabled === "boolean" ? parsed.enabled : DEFAULT_SETTINGS.enabled,
     };
   } catch {
     return { ...DEFAULT_SETTINGS };
@@ -273,13 +273,9 @@ export class FileMemoryRepository {
     return this.runSerialized(userId, async () => {
       const current = await this.getSettings(userId);
       const next: MemorySettings = {
-        enabled:
-          typeof update.enabled === "boolean" ? update.enabled : current.enabled,
+        enabled: typeof update.enabled === "boolean" ? update.enabled : current.enabled,
       };
-      await atomicWrite(
-        this.settingsPath(userId),
-        `${JSON.stringify(next, null, 2)}\n`,
-      );
+      await atomicWrite(this.settingsPath(userId), `${JSON.stringify(next, null, 2)}\n`);
       return next;
     });
   }
@@ -289,9 +285,7 @@ export class FileMemoryRepository {
       const memoryPath = this.memoryPath(userId);
       const stat = statSync(memoryPath);
       if (stat.size > MAX_SYNC_DOCUMENT_BYTES) return [];
-      return parseMemoryDocument(readFileSync(memoryPath, "utf8")).map(
-        (block) => block.record,
-      );
+      return parseMemoryDocument(readFileSync(memoryPath, "utf8")).map((block) => block.record);
     } catch (error) {
       if ((error as NodeJS.ErrnoException).code === "ENOENT") {
         return [];
@@ -361,10 +355,7 @@ export class FileMemoryRepository {
       });
   }
 
-  async apply(
-    userId: number,
-    patches: ValidatedMemoryPatch[],
-  ): Promise<MemoryApplyResult> {
+  async apply(userId: number, patches: ValidatedMemoryPatch[]): Promise<MemoryApplyResult> {
     return this.runSerialized(userId, async () => {
       let document = await readTextFile(this.memoryPath(userId), DEFAULT_DOCUMENT);
       const tombstones = await this.listTombstones(userId);
@@ -384,9 +375,7 @@ export class FileMemoryRepository {
             (tombstone) =>
               tombstone.normalizedContent === normalized &&
               patch.record.sources.some((source) =>
-                tombstone.sources.some((deletedSource) =>
-                  isSameSource(source, deletedSource),
-                ),
+                tombstone.sources.some((deletedSource) => isSameSource(source, deletedSource)),
               ),
           );
           if (alreadyExists || replaysDeletedEvidence) continue;

@@ -5,6 +5,7 @@ export interface ConversationMemorySource {
   threadId: string;
   userMessageId: string;
   assistantMessageId: string;
+  revision?: number;
 }
 
 export interface ManualMemorySource {
@@ -15,6 +16,7 @@ export interface ManualMemorySource {
 export type MemorySource = ConversationMemorySource | ManualMemorySource;
 
 export interface MemoryRecord {
+  version?: number;
   id: string;
   kind: MemoryKind;
   content: string;
@@ -83,6 +85,7 @@ export interface MemoryTurnLedger {
 
 export interface MemorySettings {
   enabled: boolean;
+  autoRemember?: boolean;
 }
 
 export interface MemoryContextSnapshot {
@@ -101,12 +104,45 @@ export interface MemoryOverviewRecord {
   id: string;
   kind: MemoryKind;
   content: string;
-  origin: MemorySource["type"];
+  origin: MemorySource["type"] | "unknown";
+  version?: number;
   createdAt: string;
   updatedAt: string;
 }
 
 export interface MemoryOverview {
   enabled: boolean;
+  autoRemember?: boolean;
   records: MemoryOverviewRecord[];
+}
+
+export type MemoryTarget = { id: string; expectedVersion: number };
+
+export type MemoryChange = { operationId: string } & (
+  | { action: "create"; kind: MemoryKind; content: string }
+  | ({ action: "replace"; kind: MemoryKind; content: string } & MemoryTarget)
+  | ({ action: "forget" } & MemoryTarget)
+  | { action: "undo"; receiptId: string }
+);
+
+export interface MemoryReceipt {
+  receiptId: string;
+  operationId: string;
+  action: MemoryChange["action"];
+  id: string;
+  version: number;
+  active: boolean;
+}
+
+export interface MemoryPreview {
+  id: string;
+  version: number;
+  versions: number[];
+  sourceCount: number;
+}
+
+export class MemoryChangeError extends Error {
+  constructor(readonly code: "conflict" | "missing" | "invalid" | "unavailable") {
+    super(`Memory change: ${code}`);
+  }
 }
