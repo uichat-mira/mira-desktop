@@ -15,7 +15,12 @@ export interface ManualMemorySource {
 
 export type MemorySource = ConversationMemorySource | ManualMemorySource;
 
+export type MemoryReference = { id: string; version: number };
+
 export interface MemoryRecord {
+  // Each group is independently sufficient. Every member of a group is required.
+  support?: MemoryReference[][];
+  expiresAt?: string;
   version?: number;
   id: string;
   kind: MemoryKind;
@@ -88,6 +93,18 @@ export interface MemorySettings {
   autoRemember?: boolean;
 }
 
+export interface MemoryAccessState {
+  enabled: boolean;
+  autoRemember: boolean;
+  access: string;
+}
+
+export interface MemoryProjectionState extends MemoryAccessState {
+  current: MemoryRecord[];
+  excluded: MemoryRecord[];
+  historical: MemoryRecord[];
+}
+
 export interface MemoryContextSnapshot {
   content: string;
   updatedAt: string | null;
@@ -125,6 +142,12 @@ export type MemoryChange = { operationId: string } & (
   | { action: "undo"; receiptId: string }
 );
 
+// Supplied by the trusted host, never by public manual CRUD.
+export type MemoryConversationChange =
+  | Extract<MemoryChange, { action: "forget" }>
+  | (Extract<MemoryChange, { action: "create" | "replace" }> &
+      Pick<MemoryRecord, "support" | "expiresAt">);
+
 export interface MemoryReceipt {
   receiptId: string;
   operationId: string;
@@ -139,6 +162,7 @@ export interface MemoryPreview {
   version: number;
   versions: number[];
   sourceCount: number;
+  affected?: MemoryReference[];
 }
 
 export class MemoryChangeError extends Error {

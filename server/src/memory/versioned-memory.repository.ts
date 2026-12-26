@@ -2,6 +2,7 @@ import { createHash, randomUUID } from "node:crypto";
 import { existsSync } from "node:fs";
 import type Database from "better-sqlite3";
 import { isMemoryKind } from "./file-memory.repository.js";
+import { effectiveMemories, projectMemory } from "./memory-selection.js";
 import { isValidContent } from "./memory-policy.js";
 import {
   appendRevision,
@@ -16,6 +17,8 @@ import {
   MemoryChangeError,
   type ConversationMemorySource,
   type MemoryChange,
+  type MemoryAccessState,
+  type MemoryConversationChange,
   type MemoryPreview,
   type MemoryReceipt,
   type MemoryRecord,
@@ -24,7 +27,32 @@ import {
 } from "./types.js";
 
 type Db = Database.Database;
-type FactChange = Exclude<MemoryChange, { action: "undo" }>;
+type FactChange = MemoryConversationChange;
+type Change = FactChange | Extract<MemoryChange, { action: "undo" }>;
+
+function accessState(db: Db): MemoryAccessState {
+  const state = db
+    .prepare<
+      [],
+      { enabled: number; autoRemember: number; access: string }
+    >("SELECT enabled,autoRemember,access FROM settings")
+    .get()!;
+  return {
+    enabled: Boolean(state.enabled),
+    autoRemember: Boolean(state.autoRemember),
+    access: state.access,
+  };
+}
+
+function currentRecords(db: Db) {
+  const rows = db
+    .prepare<[], Revision>("SELECT * FROM revisions WHERE current=1 ORDER BY changedAt DESC,id")
+    .all();
+  return {
+    updatedAt: rows[0]?.changedAt ?? null,
+    heads: rows.flatMap((row) => (row.record ? [JSON.parse(row.record) as MemoryRecord] : [])),
+  };
+}
 
 function requireTarget(db: Db, target: MemoryTarget) {
   const head = currentRevision(db, target.id);
@@ -64,11 +92,38 @@ function revise(db: Db, change: FactChange, source: MemorySource, now: string) {
   if (!isValidContent(change.content) || !isMemoryKind(change.kind)) {
     throw new MemoryChangeError("invalid");
   }
+  if (change.expiresAt !== undefined && !(Date.parse(change.expiresAt) > Date.parse(now))) {
+    throw new MemoryChangeError("invalid");
+  }
+  if (change.support !== undefined) {
+    if (
+      !change.support.length ||
+      change.support.some((group) => !group.length) ||
+      change.kind === "preference" ||
+      (prior && !prior.record.support)
+    ) {
+      throw new MemoryChangeError("invalid");
+    }
+    // Recheck every cited revision under the same write lock as publication.
+    const live = effectiveMemories(currentRecords(db).heads, Date.parse(now));
+    const versions = new Map(live.map((r) => [r.id, r.version]));
+    for (const group of change.support) {
+      if (
+        group.some(
+          (ref) => ref.id === id || !ref.version || versions.get(ref.id) !== ref.version,
+        )
+      ) {
+        throw new MemoryChangeError("conflict");
+      }
+    }
+  }
   const content = change.content.trim();
   if (
     prior &&
     prior.record.kind === change.kind &&
-    normalizeMemory(prior.record.content) === normalizeMemory(content)
+    normalizeMemory(prior.record.content) === normalizeMemory(content) &&
+    prior.record.expiresAt === change.expiresAt &&
+    JSON.stringify(prior.record.support) === JSON.stringify(change.support)
   ) {
     throw new MemoryChangeError("conflict");
   }
@@ -79,13 +134,17 @@ function revise(db: Db, change: FactChange, source: MemorySource, now: string) {
     content,
     kind: change.kind,
     sources: [source],
+    ...(change.support && {
+      support: change.support.map((group) => group.map(({ id, version }) => ({ id, version }))),
+    }),
+    ...(change.expiresAt && { expiresAt: change.expiresAt }),
     createdAt: prior?.record.createdAt ?? now,
     updatedAt: now,
   };
   return { id, version, record };
 }
 
-function digestOf(change: MemoryChange, source: MemorySource) {
+function digestOf(change: Change, source: MemorySource) {
   const fields = Object.entries(change).sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0));
   const evidence =
     source.type === "manual"
@@ -96,7 +155,7 @@ function digestOf(change: MemoryChange, source: MemorySource) {
     .digest("hex");
 }
 
-function lookup(db: Db, change: MemoryChange, source: MemorySource): MemoryReceipt | null {
+function lookup(db: Db, change: Change, source: MemorySource): MemoryReceipt | null {
   const previous = db
     .prepare<
       [string],
@@ -108,7 +167,7 @@ function lookup(db: Db, change: MemoryChange, source: MemorySource): MemoryRecei
   return JSON.parse(previous.receipt);
 }
 
-function commit(db: Db, change: MemoryChange, source: MemorySource): MemoryReceipt {
+function commit(db: Db, change: Change, source: MemorySource): MemoryReceipt {
   if (!change.operationId.trim()) throw new MemoryChangeError("invalid");
   const now = new Date().toISOString();
   const { id, version, record } =
@@ -118,9 +177,19 @@ function commit(db: Db, change: MemoryChange, source: MemorySource): MemoryRecei
     record &&
     db
       .prepare("SELECT 1 FROM revisions WHERE current=1 AND normalized=? AND id<>?")
-      .get(normalizeMemory(record.content), id)
+      .get(normalizeMemory(record.content), id) &&
+    effectiveMemories(currentRecords(db).heads).some(
+      (other) =>
+        other.id !== id && normalizeMemory(other.content) === normalizeMemory(record.content),
+    )
   ) {
     throw new MemoryChangeError("conflict");
+  }
+  if (change.action === "undo" && record && (record.expiresAt || record.support)) {
+    const heads = currentRecords(db).heads.filter((r) => r.id !== id);
+    if (!effectiveMemories([...heads, record], Date.parse(now)).some((r) => r.id === id)) {
+      throw new MemoryChangeError("conflict");
+    }
   }
   if (record) record.updatedAt = now;
   appendRevision(db, id, version, record, now);
@@ -168,36 +237,33 @@ export class VersionedMemoryRepository {
     );
   }
 
+  accessState(userId: number) {
+    return this.read(userId, accessState);
+  }
+
+  projectionState(userId: number) {
+    return this.read(userId, (db) => {
+      const state = accessState(db);
+      if (!state.enabled) return projectMemory(state, [], []);
+      const { heads } = currentRecords(db);
+      const previous = db
+        .prepare<[], { record: string }>(
+          "SELECT record FROM revisions WHERE current=0 AND record IS NOT NULL ORDER BY changedAt DESC,id,version DESC",
+        )
+        .all()
+        .map((row) => JSON.parse(row.record) as MemoryRecord);
+      return projectMemory(state, heads, previous);
+    });
+  }
+
   snapshot(userId: number, forContext = false) {
     return this.read(userId, (db) => {
-      const settings = db
-        .prepare<
-          [],
-          { enabled: number; autoRemember: number }
-        >("SELECT enabled,autoRemember FROM settings")
-        .get()!;
-      if (forContext && !settings.enabled) {
-        return {
-          enabled: false,
-          autoRemember: Boolean(settings.autoRemember),
-          updatedAt: null,
-          records: [],
-        };
+      const { enabled, autoRemember } = accessState(db);
+      if (forContext && !enabled) {
+        return { enabled, autoRemember, updatedAt: null, records: [] };
       }
-      const rows = db
-        .prepare<
-          [],
-          Revision
-        >("SELECT * FROM revisions WHERE current=1 ORDER BY changedAt DESC")
-        .all();
-      return {
-        enabled: Boolean(settings.enabled),
-        autoRemember: Boolean(settings.autoRemember),
-        updatedAt: rows[0]?.changedAt ?? null,
-        records: rows.flatMap((row) =>
-          row.record ? [JSON.parse(row.record) as MemoryRecord] : [],
-        ),
-      };
+      const { heads, updatedAt } = currentRecords(db);
+      return { enabled, autoRemember, updatedAt, records: effectiveMemories(heads) };
     });
   }
 
@@ -236,7 +302,19 @@ export class VersionedMemoryRepository {
           );
         }
       }
+      const now = Date.now();
+      const live = effectiveMemories(currentRecords(db).heads, now);
+      const remaining = new Set(
+        effectiveMemories(
+          live.filter((r) => r.id !== head.id),
+          now,
+        ).map((r) => r.id),
+      );
+      const affected = live
+        .filter((r) => r.id !== head.id && !remaining.has(r.id))
+        .map((r) => ({ id: r.id, version: r.version! }));
       return {
+        ...(affected.length ? { affected } : {}),
         id: head.id,
         version: head.version,
         versions: rows.map((r) => r.version),
@@ -298,7 +376,17 @@ export class VersionedMemoryRepository {
       ) {
         throw new MemoryChangeError("conflict");
       }
-      return changes.map((change) => commit(db, change, source));
+      const receipts = changes.map((change) => commit(db, change, source));
+      if (changes.some((change) => "support" in change && change.support)) {
+        // A later edit in this very batch can invalidate an earlier inference.
+        const live = new Set(
+          effectiveMemories(currentRecords(db).heads).map((record) => record.id),
+        );
+        if (receipts.some((receipt) => receipt.active && !live.has(receipt.id))) {
+          throw new MemoryChangeError("conflict");
+        }
+      }
+      return receipts;
     });
   }
 }

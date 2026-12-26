@@ -3,6 +3,7 @@ import fs from "node:fs/promises";
 import path from "node:path";
 import { legacyMemoryDirectory } from "./memory-layout.js";
 import type {
+  MemoryAccessState,
   MemoryApplyResult,
   MemoryKind,
   MemoryRecord,
@@ -218,7 +219,7 @@ export class FileMemoryRepository {
 
   constructor(private readonly rootDir: string) {}
 
-  private userDir(userId: number) {
+  userDir(userId: number) {
     return legacyMemoryDirectory(this.rootDir, userId);
   }
 
@@ -251,6 +252,23 @@ export class FileMemoryRepository {
     return current;
   }
 
+  accessState(userId: number): MemoryAccessState {
+    const initial = { enabled: true, autoRemember: false, access: `v1:${userId}` };
+    let raw: string;
+    try {
+      raw = readFileSync(this.settingsPath(userId), "utf8");
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code === "ENOENT") return initial;
+      throw error;
+    }
+    const value = JSON.parse(raw) as { enabled?: boolean; access?: string };
+    return {
+      ...initial,
+      enabled: value.enabled === true,
+      access: typeof value.access === "string" ? value.access : initial.access,
+    };
+  }
+
   getSettingsSync(userId: number): MemorySettings {
     try {
       return parseSettings(readFileSync(this.settingsPath(userId), "utf8"));
@@ -272,11 +290,15 @@ export class FileMemoryRepository {
     update: Partial<MemorySettings>,
   ): Promise<MemorySettings> {
     return this.runSerialized(userId, async () => {
-      const current = await this.getSettings(userId);
+      const current = this.accessState(userId);
       const next: MemorySettings = {
         enabled: typeof update.enabled === "boolean" ? update.enabled : current.enabled,
       };
-      await atomicWrite(this.settingsPath(userId), `${JSON.stringify(next, null, 2)}\n`);
+      const access = current.enabled === next.enabled ? current.access : crypto.randomUUID();
+      await atomicWrite(
+        this.settingsPath(userId),
+        `${JSON.stringify({ ...next, access }, null, 2)}\n`,
+      );
       return next;
     });
   }

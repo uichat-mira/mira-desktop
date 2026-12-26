@@ -53,6 +53,7 @@ export const validateMemoryPatchProposals = (input: {
   existing: MemoryRecord[];
   source: MemorySource;
   now?: string;
+  automatic?: boolean;
 }): ValidatedMemoryPatch[] => {
   const now = input.now ?? new Date().toISOString();
   const existingById = new Map(input.existing.map((record) => [record.id, record]));
@@ -73,6 +74,11 @@ export const validateMemoryPatchProposals = (input: {
       reason.length > MAX_REASON_LENGTH
     ) {
       continue;
+    }
+
+    if (input.automatic && proposal.operation !== "create") {
+      const target = existingById.get(proposal.targetId);
+      if (target && (target.kind === "preference" || target.kind === "constraint")) continue;
     }
 
     if (proposal.operation === "delete") {

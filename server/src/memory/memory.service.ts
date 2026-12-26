@@ -1,9 +1,14 @@
 import { FileMemoryRepository } from "./file-memory.repository.js";
 import { validateMemoryPatchProposals } from "./memory-policy.js";
 import { VersionedMemoryRepository } from "./versioned-memory.repository.js";
+import { LegacyMemoryProjection } from "./legacy-memory-projection.js";
+import { selectMemoryContext } from "./memory-selection.js";
 import { MemoryChangeError } from "./types.js";
 import type {
   MemoryChange,
+  MemoryAccessState,
+  MemoryConversationChange,
+  MemoryProjectionState,
   MemoryTarget,
   ConversationMemorySource,
   MemoryApplyResult,
@@ -17,8 +22,6 @@ import type {
   MemoryTurnLedger,
 } from "./types.js";
 
-const MAX_CONTEXT_RECORDS = 40;
-const MAX_CONTEXT_CHARACTERS = 6000;
 const EMPTY_APPLY_RESULT: MemoryApplyResult = {
   created: 0,
   replaced: 0,
@@ -28,38 +31,6 @@ const EMPTY_CONTEXT: MemoryContextSnapshot = {
   content: "",
   updatedAt: null,
   recordCount: 0,
-};
-
-const KIND_LABELS = {
-  preference: "偏好",
-  fact: "长期事实",
-  decision: "决定",
-  constraint: "约束",
-} as const;
-
-const buildSnapshot = (
-  records: MemoryRecord[],
-  updatedAt: string | null,
-): MemoryContextSnapshot => {
-  const sorted = [...records].sort((left, right) =>
-    right.updatedAt.localeCompare(left.updatedAt),
-  );
-  const lines: string[] = [];
-  let length = 0;
-
-  for (const record of sorted.slice(0, MAX_CONTEXT_RECORDS)) {
-    const line = `- [${KIND_LABELS[record.kind]}] ${record.content}`;
-    const nextLength = length + line.length + (lines.length > 0 ? 1 : 0);
-    if (nextLength > MAX_CONTEXT_CHARACTERS) break;
-    lines.push(line);
-    length = nextLength;
-  }
-
-  return {
-    content: lines.join("\n"),
-    updatedAt,
-    recordCount: lines.length,
-  };
 };
 
 const toOverviewRecord = (record: MemoryRecord): MemoryOverviewRecord => ({
@@ -84,6 +55,7 @@ const createManualSource = (): MemorySource => ({
 type Repository = FileMemoryRepository | VersionedMemoryRepository;
 
 export class MemoryService {
+  private readonly legacyProjection = new LegacyMemoryProjection();
   private readonly commitQueues = new Map<number, Promise<void>>();
 
   constructor(
@@ -121,7 +93,7 @@ export class MemoryService {
   recordConversation(
     userId: number,
     admission: ReturnType<VersionedMemoryRepository["admitConversation"]>,
-    changes: Exclude<MemoryChange, { action: "undo" }>[],
+    changes: MemoryConversationChange[],
   ) {
     return this.runCommitSerialized(userId, async () =>
       this.versioned(userId).recordConversation(userId, admission, changes),
@@ -175,25 +147,35 @@ export class MemoryService {
     });
   }
 
+  accessState(userId: number): MemoryAccessState {
+    return this.repositoryFor(userId).accessState(userId);
+  }
+
+  projectionState(userId: number): MemoryProjectionState {
+    const repository = this.repositoryFor(userId);
+    if (repository instanceof VersionedMemoryRepository)
+      return repository.projectionState(userId);
+    return this.legacyProjection.read(
+      repository.userDir(userId),
+      repository.accessState(userId),
+    );
+  }
+
   buildContextSync(userId: number): MemoryContextSnapshot {
     const repository = this.repositoryFor(userId);
     if (repository instanceof VersionedMemoryRepository) {
       const { enabled, records, updatedAt } = repository.snapshot(userId, true);
-      return enabled ? buildSnapshot(records, updatedAt) : { ...EMPTY_CONTEXT };
+      return enabled ? selectMemoryContext(records, updatedAt) : { ...EMPTY_CONTEXT };
     }
-    if (!repository.getSettingsSync(userId).enabled) {
+    const state = this.projectionState(userId);
+    if (!state.enabled) {
       return { ...EMPTY_CONTEXT };
     }
-    return buildSnapshot(repository.listSync(userId), repository.updatedAtSync(userId));
+    return selectMemoryContext(state.current, repository.updatedAtSync(userId));
   }
 
   async buildContext(userId: number): Promise<MemoryContextSnapshot> {
-    const repository = this.repositoryFor(userId);
-    if (repository instanceof VersionedMemoryRepository) return this.buildContextSync(userId);
-    if (!(await repository.getSettings(userId)).enabled) {
-      return { ...EMPTY_CONTEXT };
-    }
-    return buildSnapshot(await repository.list(userId), await repository.updatedAt(userId));
+    return this.buildContextSync(userId);
   }
 
   async commitTurn(input: {
@@ -233,6 +215,7 @@ export class MemoryService {
       });
       const patches = validateMemoryPatchProposals({
         proposals,
+        automatic: true,
         existing,
         source: input.source,
       });
