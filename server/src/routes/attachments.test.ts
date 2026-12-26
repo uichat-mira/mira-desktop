@@ -9,8 +9,10 @@ const mocks = vi.hoisted(() => ({
   save: vi.fn(),
   remove: vi.fn(),
   parseChatFilePart: vi.fn(),
+  registerStorageOwner: vi.fn(),
 }));
 
+vi.mock("@/services/storage-expiry.js", () => ({ registerStorageOwner: mocks.registerStorageOwner }));
 vi.mock("@/db/auth.db.js", () => ({
   getAuthUserFromRequest: mocks.getAuthUserFromRequest,
 }));
@@ -96,6 +98,17 @@ describe("attachment route", () => {
       originalName: "photo.png",
     }));
     expect(mocks.parseChatFilePart).not.toHaveBeenCalled();
+    expect(mocks.registerStorageOwner).toHaveBeenCalledWith(7, "attachment", "stored.png");
+    await app.close();
+  });
+
+  it("does not publish a file when its owner cannot be recorded", async () => {
+    mocks.registerStorageOwner.mockRejectedValueOnce(new Error("write failed"));
+    const app = await createApp();
+    const upload = multipartPayload("notes.txt", "text/plain", "hello");
+    const response = await app.inject({ method: "POST", url: "/attachments", ...upload });
+    expect(response.statusCode).toBe(500);
+    expect(mocks.remove).toHaveBeenCalledWith("stored.txt");
     await app.close();
   });
 
@@ -106,6 +119,7 @@ describe("attachment route", () => {
     const response = await app.inject({ method: "POST", url: "/attachments", ...upload });
     expect(response.statusCode).toBe(400);
     expect(mocks.remove).toHaveBeenCalledWith("stored.txt");
+    expect(mocks.registerStorageOwner).not.toHaveBeenCalled();
     expect(response.json().message).toContain("invalid document");
     await app.close();
   });

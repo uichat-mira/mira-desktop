@@ -86,6 +86,23 @@ const createThreadTables = () => {
     CREATE INDEX IF NOT EXISTS idx_messages_thread_id ON messages(thread_id);
     CREATE INDEX IF NOT EXISTS idx_messages_created_at ON messages(created_at);
 
+    CREATE TABLE IF NOT EXISTS storage_file_owners (
+      kind TEXT NOT NULL CHECK (kind IN ('attachment', 'tts')),
+      file_name TEXT NOT NULL,
+      user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+      created_at TEXT NOT NULL,
+      stamp TEXT NOT NULL,
+      PRIMARY KEY (kind, file_name)
+    );
+    CREATE INDEX IF NOT EXISTS idx_storage_file_owners_user ON storage_file_owners(user_id);
+
+    CREATE TABLE IF NOT EXISTS storage_pending_files (
+      id TEXT PRIMARY KEY,
+      user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+      payload TEXT NOT NULL
+    );
+    CREATE INDEX IF NOT EXISTS idx_storage_pending_user ON storage_pending_files(user_id);
+
     CREATE TABLE IF NOT EXISTS canonical_message_cleanup_jobs (
       id TEXT PRIMARY KEY,
       payload_json TEXT NOT NULL,

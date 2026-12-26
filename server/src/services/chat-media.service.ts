@@ -26,6 +26,9 @@ export const chatMediaService = {
   configureRoots(input: { imageGenerationRoot: string; ttsRoot: string }) {
     roots = [input.imageGenerationRoot, input.ttsRoot].map((root) => path.resolve(root));
   },
+  managedRoots() {
+    return { imageGenerationRoot: roots[0] as string | undefined, ttsRoot: roots[1] as string | undefined };
+  },
   async attach(input: { threadId: string; messageId: string; taskId: string; mediaType: ChatMediaType; absolutePath: string; mimeType: string }) {
     const thread = threadRepository.findById(input.threadId);
     const message = messageRepository.findById(input.messageId);
