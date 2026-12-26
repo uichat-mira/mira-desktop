@@ -71,7 +71,10 @@ const operation = { operationId: identifier };
 const change = z.discriminatedUnion("action", [
   z.object({ ...operation, action: z.literal("create"), ...value }).strict(),
   target.extend({ ...operation, action: z.literal("replace"), ...value }),
-  target.extend({ ...operation, action: z.literal("forget") }),
+  target.extend({
+    ...operation, action: z.literal("forget"),
+    expectedAffected: z.array(z.object({ id: identifier, version: z.number().int().positive() }).strict()).optional(),
+  }),
   z.object({ ...operation, action: z.literal("undo"), receiptId: identifier }).strict(),
 ]) satisfies z.ZodType<MemoryChange>;
 
@@ -208,6 +211,28 @@ const memoryRoute: FastifyPluginAsync = async (app) => {
       success(await memoryService.getOverview(request.authUser!.id)),
     ),
   );
+
+  app.post("/memory/source", memoryHandler("Get memory source", async request => {
+    const input = target.safeParse(request.body);
+    if (!input.success) throw badRequest("Invalid memory target");
+    const { locate } = await import("@/memory/chat-action.js");
+    const userId = request.authUser!.id;
+    const source = locate({ userId }, memoryService.sourceRecord(userId, input.data));
+    if (!source) throw notFound("Source unavailable");
+    return success(source);
+  }));
+
+  app.post("/memory/upgrade", memoryHandler("Upgrade memory", async request => {
+    if (!z.object({ confirm: z.literal(true) }).strict().safeParse(request.body).success)
+      throw badRequest("Confirmation required");
+    return success(await memoryService.upgradeProfile(request.authUser!.id));
+  }));
+
+  app.put("/memory/auto-remember", memoryHandler("Update memory preference", async request => {
+    const input = z.object({ enabled: z.boolean() }).strict().safeParse(request.body);
+    if (!input.success) throw badRequest("Invalid preference");
+    return success(await memoryService.setAutoRemember(request.authUser!.id, input.data.enabled));
+  }));
 
   app.put<{ Body: { enabled: boolean } }>(
     "/memory/settings",

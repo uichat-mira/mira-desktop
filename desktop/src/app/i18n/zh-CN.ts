@@ -414,6 +414,7 @@ const app = {
       },
     },
     navigation: {
+      memory: "记忆",
       schedules: "定时任务",
       home: "主页",
       forge: "淬行",

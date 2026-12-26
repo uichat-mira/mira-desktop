@@ -57,6 +57,13 @@ export function TrajectoryNavigationProvider({children}:{children:ReactNode}) {
     const state = chat.store.getState();
     if (state.activeThreadId !== intent.threadId) return;
     const thread = state.threads.find(item => item.id === intent.threadId);
+    if ("userMessageId" in intent) {
+      if (!thread?.messages.some(m => m.role === "user" && m.id === intent.userMessageId && m.threadId === intent.threadId)) return;
+      cancelLocate();
+      setTarget(undefined);
+      setFocus({ ...intent, messageId: intent.userMessageId, requestId: ++sequence.current });
+      return;
+    }
     const message = thread?.messages.find(item => item.id === intent.assistantMessageId);
     const binding = message && messageBinding(message);
     if (!binding || !sameBinding(binding, intent)) return;

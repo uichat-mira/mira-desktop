@@ -138,7 +138,7 @@ export type MemoryTarget = { id: string; expectedVersion: number };
 export type MemoryChange = { operationId: string } & (
   | { action: "create"; kind: MemoryKind; content: string }
   | ({ action: "replace"; kind: MemoryKind; content: string } & MemoryTarget)
-  | ({ action: "forget" } & MemoryTarget)
+  | ({ action: "forget"; expectedAffected?: MemoryReference[] } & MemoryTarget)
   | { action: "undo"; receiptId: string }
 );
 

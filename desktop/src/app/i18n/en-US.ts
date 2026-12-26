@@ -414,6 +414,7 @@ const app = {
       },
     },
     navigation: {
+      memory: "Memory",
       schedules: "Schedules",
       home: "Home",
       forge: "Forge",

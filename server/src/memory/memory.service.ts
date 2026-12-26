@@ -70,6 +70,7 @@ export class MemoryService {
     private readonly consolidator: MemoryConsolidator,
     private readonly turnLedger: MemoryTurnLedger,
     private readonly audience?: AudienceResolver,
+    private readonly upgrade?: (userId: number) => void,
   ) {}
 
   private repositoryFor(userId: number) {
@@ -173,6 +174,29 @@ export class MemoryService {
 
   getOverview(userId: number): Promise<MemoryOverview> {
     return this.readOverview(userId);
+  }
+
+  upgradeProfile(userId: number) {
+    return this.runCommitSerialized(userId, async () => {
+      if (!this.hasVersionedStore(userId)) {
+        if (!this.upgrade) throw new MemoryChangeError("unavailable");
+        this.upgrade(userId);
+      }
+      return this.readOverview(userId);
+    });
+  }
+
+  sourceRecord(userId: number, target: MemoryTarget) {
+    const record = this.versioned(userId).snapshot(userId).records.find(r => r.id === target.id);
+    if (!record || record.version !== target.expectedVersion) throw new MemoryChangeError("missing");
+    return record;
+  }
+
+  setAutoRemember(userId: number, enabled: boolean) {
+    return this.runCommitSerialized(userId, async () => {
+      this.versioned(userId).setAutoRemember(userId, enabled);
+      return this.readOverview(userId);
+    });
   }
 
   setEnabled(userId: number, enabled: boolean): Promise<MemoryOverview> {

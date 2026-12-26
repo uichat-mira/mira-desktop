@@ -88,7 +88,17 @@ function revise(db: Db, change: FactChange, source: MemorySource, now: string) {
   const prior = change.action === "create" ? null : requireTarget(db, change);
   const id = prior?.head.id ?? `mem_${randomUUID()}`;
   const version = (prior?.head.version ?? 0) + 1;
-  if (change.action === "forget") return { id, version, record: null };
+  if (change.action === "forget") {
+    if (change.expectedAffected) {
+      const before = effectiveMemories(currentRecords(db).heads, Date.parse(now));
+      const kept = new Set(effectiveMemories(before.filter(r => r.id !== id), Date.parse(now)).map(r => r.id));
+      const affected = before.filter(r => r.id !== id && !kept.has(r.id));
+      const expected = new Map(change.expectedAffected.map(r => [r.id, r.version]));
+      if (expected.size !== affected.length || affected.some(r => expected.get(r.id) !== r.version))
+        throw new MemoryChangeError("conflict");
+    }
+    return { id, version, record: null };
+  }
   if (!isValidContent(change.content) || !isMemoryKind(change.kind)) {
     throw new MemoryChangeError("invalid");
   }
@@ -315,6 +325,12 @@ export class VersionedMemoryRepository {
       }
       const { heads, updatedAt } = currentRecords(db);
       return { enabled, autoRemember, updatedAt, records: effectiveMemories(heads) };
+    });
+  }
+
+  setAutoRemember(userId: number, enabled: boolean) {
+    this.write(userId, db => {
+      db.prepare("UPDATE settings SET autoRemember=? WHERE autoRemember<>?").run(Number(enabled), Number(enabled));
     });
   }
 

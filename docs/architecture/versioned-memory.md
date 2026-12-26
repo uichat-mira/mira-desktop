@@ -2,17 +2,26 @@
 
 桌面服务按已认证的本地用户隔离。V1 继续使用原 Markdown 入口，V2 的事实版本、来源、已处理回合和操作回执放在同一个本地 SQLite 事务中，使用服务端已有的 better-sqlite3。这里不存知识库资料。从未建立过档案的账号第一次使用记忆时初始化空的 V2 库，默认开启显式记忆，关闭自动学习。若已有旧目录或待切换的候选库，继续按原状态读取。只有 V2 可以使用聊天里的记忆工具。
 
+## 桌面阅读与维护
+
+主导航「记忆」按个人偏好和共同经历分组。展开一句话即可修改或忘记。聊天来源按当前版本、账号和原消息核对后定位，手写记录只显示「由你记下」。忘记时先显示连带失效的推算，提交时再次核对版本及影响范围。别处已修改的内容不能被旧编辑覆盖。
+
+个性化设置保留「启用记忆」和「自动记住偏好」。关闭记忆仍允许本人手动维护。自动记住偏好只保存用户选择，后台提取另由 #766 实现。旧档需在阅读页明确确认升级。
+
 ## 服务端接口
 
-沿用已有认证和响应包装。桌面端通过 `desktop/src/shared/api/memory.ts` 访问。所有写命令都带 `operationId`，由发起端为每个意图生成，原样重试必须复用。标识符为 1 至 128 个非空白字符，版本为正整数。正文去除两端空白后长 4 至 500 个字符，类别沿用 preference、fact、decision、constraint。
+沿用已有认证和响应包装。桌面端通过 `desktop/src/shared/api/memory.ts` 访问。所有事实变更命令都带 `operationId`，由发起端为每个意图生成，原样重试必须复用。标识符为 1 至 128 个非空白字符，版本为正整数。正文去除两端空白后长 4 至 500 个字符，类别沿用 preference、fact、decision、constraint。
 
 | 入口 | 请求 | 数据 |
 | --- | --- | --- |
 | GET /memory | 无 | 已生效的记录和开关，V2 带 version、autoRemember，未知来源标明 unknown |
+| POST /memory/source | id、expectedVersion | 经校验的会话和原消息定位信息 |
+| POST /memory/upgrade | confirm 为 true | 升级后概览，保留原有开关 |
+| PUT /memory/auto-remember | enabled | 更新 V2 自动记住偏好设置后的概览 |
 | POST /memory/preview | id、expectedVersion | 当前 version、受影响的正文版本号 versions、去重来源数 sourceCount。存在连带失效时，affected 列出相关结论的 id 和 version。只读，不提供历史原文 |
 | POST /memory/changes | action 为 create，附 kind、content | 变更回执 |
 | POST /memory/changes | action 为 replace，附 id、expectedVersion、kind、content | 变更回执 |
-| POST /memory/changes | action 为 forget，附 id、expectedVersion | 变更回执 |
+| POST /memory/changes | action 为 forget，附 id、expectedVersion，阅读页同时提交预览中的 expectedAffected 版本列表 | 变更回执 |
 | POST /memory/changes | action 为 undo，附 receiptId | 一次撤销的回执 |
 
 回执包含 receiptId、operationId、action、id、version 和 active，描述该次操作提交时的结果。重放同一个操作不恢复历史状态，展示现状要重新读取。操作标识被复用到不同请求、目标变化或撤销已失效返回 409，目标或回执不可见返回 404，参数错误返回 400。未迁移的 V1 不接受 V2 命令，已迁移账号拒绝缺少版本的旧增删改，均返回 409。两种版本都支持 PUT /memory/settings 切换 enabled，手动管理与对话开关独立。

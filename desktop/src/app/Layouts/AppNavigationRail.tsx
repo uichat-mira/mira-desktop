@@ -1,4 +1,5 @@
 import {
+  BookOpen,
   Braces,
   Cable,
   PlugZap,
@@ -25,7 +26,7 @@ import DropdownMenu from "@/shared/ui/DropdownMenu";
 import { message } from "@/shared/ui/Message";
 import { openExternalUrl } from "@/shared/platform/desktopRuntime";
 
-type RailLinkId = "home" | "forge" | "settings";
+type RailLinkId = "home" | "memory" | "forge" | "settings";
 
 type RailLinkItem = {
   id: RailLinkId;
@@ -45,6 +46,7 @@ const primaryItems: PrimaryRailItem[] = [
     icon: MessageSquareText,
     to: "/chat",
   },
+  { id: "memory", label: "app.navigation.memory", icon: BookOpen, to: "/memory" },
   { id: "remote-access" },
   { id: "extensions" },
   {
@@ -65,6 +67,7 @@ function resolveActiveItem(pathname: string): RailLinkId | null {
     return null;
   }
   if (matchesRoute(pathname, "/settings")) return "settings";
+  if (matchesRoute(pathname, "/memory")) return "memory";
   if (matchesRoute(pathname, "/forge")) return "forge";
   return null;
 }

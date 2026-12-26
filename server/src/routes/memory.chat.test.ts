@@ -150,6 +150,37 @@ function turn(content: string, overrides: Record<string, unknown> = {}) {
     invoke: (args: object) => executeMemoryAction({ userId: owner, ...target }, args),
   };
 }
+it("upgrades only on explicit request, keeps enabled separate and locates an exact source",async()=>{
+ const call=(url:string,payload:object,method:"POST"|"PUT"="POST")=>app.inject({method,headers:user.headers,url:"/memory/"+url,payload});
+ await new FileMemoryRepository(root).updateSettings(owner,{enabled:false});
+ service=createMemoryService(root,{propose:vi.fn()});
+ expect((await call("upgrade",{})).statusCode).toBe(400);
+ expect(service.hasVersionedStore(owner)).toBe(false);
+ expect((await call("upgrade",{confirm:true})).json().data).toMatchObject({enabled:false,autoRemember:false});
+ expect((await call("auto-remember",{enabled:"false"},"PUT")).statusCode).toBe(400);
+ await service.setEnabled(owner,true);
+ expect((await call("auto-remember",{enabled:true},"PUT")).json().data.autoRemember).toBe(true);
+ const t=turn("记住，以后周报先给结论");
+ await t.invoke(remember);
+ const [record]=states();
+ await service.setEnabled(owner,false);
+ service=createMemoryService(root,{propose:vi.fn()});
+ expect(await service.getOverview(owner)).toMatchObject({enabled:false,autoRemember:true});
+ const target={id:record.id,expectedVersion:1};
+ expect((await call("source",target)).json().data).toMatchObject({threadId:"thread",userMessageId:t.parent});
+ const updated=await call("changes",{...target,operationId:"update-note",action:"replace",kind:"preference",content:"周报先列出结论和风险"});
+ expect(updated.statusCode).toBe(200);
+ expect((await call("source",target)).statusCode).toBe(404);
+ expect((await call("changes",{...target,operationId:"stale",action:"forget"})).statusCode).toBe(409);
+ const stalePreview=await call("changes",{...target,expectedVersion:2,operationId:"stale-preview",action:"forget",expectedAffected:[{id:"obsolete",version:1}]});
+ expect(stalePreview.statusCode).toBe(409);
+ const saved=await call("changes",{...target,expectedVersion:2,operationId:"remove-note",action:"forget",expectedAffected:[]});
+ expect(saved.statusCode).toBe(200);
+ expect((await service.getOverview(owner)).records).toHaveLength(0);
+ expect((await call("changes",{operationId:"restore-note",action:"undo",receiptId:saved.json().data.receiptId})).statusCode).toBe(200);
+ expect((await service.getOverview(owner)).records[0].content).toBe("周报先列出结论和风险");
+});
+
 const states = () => service.projectionState(owner).current;
 const topics = () => states().map((r) => r.content);
 const preference = "周报先给结论";

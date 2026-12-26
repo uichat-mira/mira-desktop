@@ -2,7 +2,8 @@ import type { ChatRuntime } from "@/shared/uchat/core";
 import type { UChatMessageFocus } from "@/shared/uchat/ui/UChatThreadView";
 import type { TrajectoryBinding } from "@ui-chat-mira/core/trajectory";
 
-type Intent = TrajectoryBinding & Pick<UChatMessageFocus, "approvalId" | "activityId">;
+type Intent = (TrajectoryBinding & Pick<UChatMessageFocus, "approvalId" | "activityId">)
+  | {threadId: string; userMessageId: string};
 type Receiver = (target: Intent) => void;
 
 // The chat route may not be mounted when a result is opened from Settings.

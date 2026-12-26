@@ -18,6 +18,14 @@ export interface MemoryOverview {
   records: MemoryRecord[];
 }
 
+export const setAutoRemember = (enabled: boolean) =>
+  put<MemoryOverview>("/memory/auto-remember", { enabled });
+
+export const upgradeMemory = () => post<MemoryOverview>("/memory/upgrade", { confirm: true });
+
+export const getMemorySource = (target: MemoryTarget) =>
+  post<{ type: "conversation"; threadId: string; userMessageId: string } | { type: "manual" }>("/memory/source", target);
+
 export const getMemoryOverview = () => get<MemoryOverview>("/memory");
 
 export const updateMemorySettings = (enabled: boolean) =>
@@ -42,7 +50,7 @@ type MemoryValue = Pick<MemoryRecord, "kind" | "content">;
 export type MemoryChange = { operationId: string } & (
   | ({ action: "create" } & MemoryValue)
   | ({ action: "replace" } & MemoryTarget & MemoryValue)
-  | ({ action: "forget" } & MemoryTarget)
+  | ({ action: "forget"; expectedAffected?: MemoryPreview["affected"] } & MemoryTarget)
   | { action: "undo"; receiptId: string }
 );
 

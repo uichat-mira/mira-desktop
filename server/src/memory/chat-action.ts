@@ -127,7 +127,7 @@ type Interaction = {
   retry?: "commit" | "undo";
 };
 
-function locate(o: Origin, item: MemoryRecord): MemoryChatView["source"] {
+export function locate(o: Pick<Origin, 'userId'>, item: MemoryRecord): MemoryChatView["source"] {
   for (const source of item.sources) {
     if (source.type === "manual") return { type: "manual" };
     const thread = getSqlite()

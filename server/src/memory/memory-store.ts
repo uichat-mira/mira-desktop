@@ -30,5 +30,6 @@ export function createMemoryService(
     consolidator,
     new FileMemoryTurnLedger(root),
     audience,
+    (userId) => migrateMemoryUser(root, userId),
   );
 }

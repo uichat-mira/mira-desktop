@@ -24,6 +24,7 @@ export const router = createHashRouter([
             element: <ChatApplicationStateBoundary />,
             children: [
               { index: true, element: <HomePage /> },
+              { path: "memory", ...lazyPage(() => import("@/features/memory/MemoryPage")) },
               { path: "forge", ...lazyPage(() => import("@/features/forge/pages/CuixingPage")) },
               ...standaloneRoutes,
               {
