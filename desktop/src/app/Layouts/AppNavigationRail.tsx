@@ -1,7 +1,6 @@
 import {
   Brain,
   Braces,
-  Cable,
   PlugZap,
   CircleHelp,
   Clock3,
@@ -154,6 +153,11 @@ function UserMenu() {
       }
       items={[
         {
+          id: "mira-id",
+          label: t("app.navigation.cloudAccount"),
+          leadingIcon: <Cloud className="h-4 w-4" />,
+        },
+        {
           id: "settings",
           label: t("app.navigation.settings"),
           leadingIcon: <Settings2 className="h-4 w-4" />,
@@ -166,6 +170,10 @@ function UserMenu() {
         },
       ]}
       onSelect={(item) => {
+        if (item.id === "mira-id") {
+          void navigate("/mira-id");
+          return;
+        }
         if (item.id === "settings") {
           void navigate("/settings/general");
           return;
@@ -316,46 +324,20 @@ function ResourceMenu({
 function RemoteAccessMenu({ pathname }: { pathname: string }) {
   const navigate = useNavigate();
   const { t } = useTranslation();
-  const remoteActive = matchesRoute(pathname, "/mobile-access/remote-access");
-  const cloudActive = matchesRoute(pathname, "/mobile-access/cloud-account");
   const active = matchesRoute(pathname, "/mobile-access");
-
   return (
-    <DropdownMenu
-      align="start"
-      side="right"
-      sideOffset={8}
-      trigger={
-        <button
-          type="button"
-          aria-label={t("app.navigation.remoteAccess")}
-          title={t("app.navigation.remoteAccess")}
-          aria-current={active ? "page" : undefined}
-          className={`group relative inline-flex h-10 w-10 items-center justify-center rounded-[12px] transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/30 ${
-            active
-              ? "bg-primary/10 text-primary"
-              : "text-text-tertiary hover:bg-surface-primary/70 hover:text-text-primary"
-          }`}
-        >
-          <Smartphone className="h-[18px] w-[18px]" strokeWidth={1.8} />
-        </button>
-      }
-      items={[
-        {
-          id: "cloud-account",
-          label: t("app.navigation.cloudAccount"),
-          leadingIcon: <Cloud className="h-4 w-4" />,
-          selected: cloudActive,
-        },
-        {
-          id: "remote-access",
-          label: t("app.navigation.remoteAccess"),
-          leadingIcon: <Cable className="h-4 w-4" />,
-          selected: remoteActive,
-        },
-      ]}
-      onSelect={(item) => void navigate(`/mobile-access/${item.id}`)}
-    />
+    <button
+      type="button"
+      aria-label={t("app.navigation.remoteAccess")}
+      title={t("app.navigation.remoteAccess")}
+      aria-current={active ? "page" : undefined}
+      onClick={() => void navigate("/mobile-access/remote-access")}
+      className={`group inline-flex h-10 w-10 items-center justify-center rounded-[12px] transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/30 ${
+        active ? "bg-primary/10 text-primary" : "text-text-tertiary hover:bg-surface-primary/70 hover:text-text-primary"
+      }`}
+    >
+      <Smartphone className="h-[18px] w-[18px]" strokeWidth={1.8} />
+    </button>
   );
 }
 

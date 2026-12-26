@@ -359,6 +359,12 @@ export function verifyScheduleLogin(token: string) {
   };
 }
 
+export function verifyLocalAccountIdentity(token: string) {
+  const session = verifyLocalSession(token);
+  if (!session || !Number.isSafeInteger(session.exp)) return null;
+  return { id: Number(session.sub), profileId: session.browserProfileId, expiresAt: session.exp! * 1000 };
+}
+
 export function verifyLocalBrowserProfileToken(token: string): string | null {
   return verifyLocalSession(token)?.browserProfileId ?? null;
 }

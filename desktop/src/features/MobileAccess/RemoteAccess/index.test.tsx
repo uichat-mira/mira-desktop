@@ -221,7 +221,7 @@ describe("RemoteAccessSettings", () => {
 
     expect(
       await screen.findByText(
-        "远程访问由 Mira Cloud 提供。退出 Mira Cloud 登录后，才能继续使用 Tailscale Direct。",
+        "已登录 Mira ID。退出 Mira ID 后才能使用 Tailscale 直连。",
       ),
     ).toBeInTheDocument();
     expect(screen.getByRole("switch", { name: "启用 Tailscale" })).toBeDisabled();
@@ -230,9 +230,9 @@ describe("RemoteAccessSettings", () => {
     ).toBeDisabled();
     expect(
       screen.getByRole("button", { name: "配对新设备" }),
-    ).toHaveAttribute("title", "Mira Cloud 登录期间不能配对 Tailscale Direct 设备");
+    ).toHaveAttribute("title", "Mira ID 登录期间不能配对 Tailscale Direct 设备");
     expect(screen.queryByText("可访问")).not.toBeInTheDocument();
-    expect(screen.getByText("由 Mira Cloud 接管")).toBeInTheDocument();
+    expect(screen.getByText("Mira ID 已登录")).toBeInTheDocument();
   });
 
   it("fails closed while the Cloud session is restoring or unknown", async () => {
@@ -244,7 +244,7 @@ describe("RemoteAccessSettings", () => {
 
     expect(
       await screen.findByText(
-        "正在确认 Mira Cloud 会话，Tailscale Direct 暂不可用。",
+        "正在确认 Mira ID 会话，Tailscale Direct 暂不可用。",
       ),
     ).toBeInTheDocument();
     expect(screen.getByRole("switch", { name: "启用 Tailscale" })).toBeDisabled();
@@ -258,7 +258,7 @@ describe("RemoteAccessSettings", () => {
 
     expect(
       await screen.findByText(
-        "无法确认 Mira Cloud 会话状态，Tailscale Direct 已暂停。",
+        "无法确认 Mira ID 会话状态，Tailscale Direct 已暂停。",
       ),
     ).toBeInTheDocument();
     expect(screen.getByRole("switch", { name: "启用 Tailscale" })).toBeDisabled();
@@ -288,7 +288,7 @@ describe("RemoteAccessSettings", () => {
 
     expect(
       await screen.findByText(
-        "远程访问由 Mira Cloud 提供。退出 Mira Cloud 登录后，才能继续使用 Tailscale Direct。",
+        "已登录 Mira ID。退出 Mira ID 后才能使用 Tailscale 直连。",
       ),
     ).toBeInTheDocument();
     expect(screen.getByRole("switch", { name: "启用 Tailscale" })).toBeDisabled();

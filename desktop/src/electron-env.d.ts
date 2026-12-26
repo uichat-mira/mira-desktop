@@ -1,8 +1,10 @@
+type MiraIdView = Awaited<ReturnType<NonNullable<Window["cloudAccount"]>["status"]>>;
 declare global {
   interface Window {
     cloudAccount?: {
-      status: () => Promise<{
-        status: "signed_out" | "signed_in" | "checking" | "authorizing" | "unavailable" | "rejected" | "setup_failed";
+      syncSession: (token: string | null) => Promise<void>;
+      status: (token: string) => Promise<{
+        status: "signed_out" | "signed_in" | "checking" | "authorizing" | "unavailable" | "rejected";
         account: { id: string; username: string } | null;
         hostId: string | null;
         scopes: string[];
@@ -11,18 +13,23 @@ declare global {
         localOwnerBound?: boolean;
         canResetCredentials?: boolean;
         canReenroll?: boolean;
+        relayBusy?: boolean;
+        relayEnabled?: boolean;
+        hasSession?: boolean;
         message: string;
       }>;
-      signIn: (scopes: string[], localAccessToken: string, reenroll?: boolean) => Promise<unknown>;
-      readHostPolicy: (localAccessToken: string) =>
-        Promise<{ scopes: string[]; revision: number }>;
-      updateHostPolicy: (scopes: string[], revision: number, localAccessToken: string) =>
-        ReturnType<NonNullable<Window["cloudAccount"]>["status"]>;
-      cancelSignIn: () => Promise<unknown>;
-      retryHostSetup: () => Promise<unknown>;
-      resetLocalCredentials: () => Promise<unknown>;
-      signOut: () => Promise<unknown>;
-      subscribe: (listener: (state: Awaited<ReturnType<NonNullable<Window["cloudAccount"]>["status"]>>) => void) => () => void;
+      signIn: (token: string, reenroll?: boolean) => Promise<MiraIdView>;
+      readHostPolicy: (token: string) => Promise<{ scopes: string[]; revision: number }>;
+      updateHostPolicy: (scopes: string[], revision: number, token: string) => Promise<MiraIdView>;
+      enableRelay: (token: string, scopes: string[]) => Promise<MiraIdView>;
+      disableRelay: (token: string) => Promise<MiraIdView>;
+      refresh: (token: string) => Promise<MiraIdView>;
+      listDevices: (token: string) => Promise<{ id: string; name: string; current: boolean; lastSeenAt: string | null }[]>;
+      openPortal: (token: string) => Promise<void>;
+      cancelSignIn: (token: string) => Promise<MiraIdView>;
+      resetLocalCredentials: (token: string) => Promise<MiraIdView>;
+      signOut: (token: string) => Promise<MiraIdView>;
+      subscribe: (listener: () => void) => () => void;
     };
     desktopRuntime?: {
       hostKind: "browser" | "electron";

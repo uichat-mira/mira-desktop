@@ -27,8 +27,10 @@ let devBackendLaunch = null;
 let devBackendWatcher = null;
 
 let cloudAccount;
+let cloudOwner;
+let ownerRevision = 0;
+let ownerExpiry;
 let cloudCallbackRegistered = false;
-const queuedCloudCallbacks = [];
 const hasSingleInstanceLock = app.requestSingleInstanceLock();
 if (!hasSingleInstanceLock) app.quit();
 
@@ -36,13 +38,15 @@ if (!hasSingleInstanceLock) app.quit();
 // availability. Restored/unknown states must never be reported as signed-out.
 function currentCloudSessionState() {
   if (!cloudSessionRestoreSettled || !cloudAccount) return "unknown";
-  return projectCloudSessionState(cloudAccount.status());
+  const mode = projectCloudSessionState(cloudAccount.status());
+  if (mode !== "signed_out") return mode;
+  return cloudAccount.otherSessionPresent() ? "unknown" : mode;
 }
 
 function receiveCloudCallback(url) {
-  if (typeof url !== "string" || !url.startsWith("mira-desktop://oauth/callback?")) return;
-  if (cloudAccount) void cloudAccount.handleCallback(url);
-  else if (queuedCloudCallbacks.length < 4) queuedCloudCallbacks.push(url);
+  if (typeof url === "string" && url.startsWith("mira-desktop://oauth/callback?")) {
+    void cloudAccount?.handleCallback(url);
+  }
 }
 app.on("open-url", (event, url) => {
   event.preventDefault();
@@ -55,14 +59,36 @@ app.on("second-instance", (_event, args) => {
 });
 
 function cloudIpcAuth(event) {
-  if (!mainWindow || event.sender !== mainWindow.webContents) {
+  if (!mainWindow || event.sender !== mainWindow.webContents ||
+      event.senderFrame !== mainWindow.webContents.mainFrame || !isAppFrame(event.senderFrame.url)) {
     throw new Error("Cloud Account IPC is only available to Mira's main window");
   }
 }
-ipcMain.handle("cloud-account:status", (event) => {
-  cloudIpcAuth(event);
-  return cloudAccount?.status() ?? { status: "checking", account: null, hostId: null, scopes: [], message: "", expiresAt: null, permissionsConfigured: false };
-});
+function notifyCloud(snapshot) {
+  cloudSessionStateBridge?.notifyState(currentCloudSessionState());
+  const available = snapshot?.status === "signed_in" && snapshot.permissionsConfigured &&
+    snapshot.localOwnerBound && Boolean(snapshot.hostId);
+  cloudRelayTicketBridge?.notifyAvailability(Boolean(available));
+  if (!available) {
+    const reason = snapshot?.status === "rejected" ? "reauth" : "signout";
+    cloudRelayTicketBridge?.notifyRevoked(reason);
+    cloudHostGrantBridge?.notifyRevoked(reason);
+  }
+  if (mainWindow && !mainWindow.isDestroyed() && !mainWindow.webContents.isDestroyed()) {
+    mainWindow.webContents.send("cloud-account:changed");
+  }
+}
+
+function detachCloudOwner() {
+  ++ownerRevision;
+  clearTimeout(ownerExpiry);
+  cloudSessionRestoreSettled = false;
+  cloudOwner = null;
+  cloudAccount?.dispose();
+  cloudAccount = null;
+  notifyCloud(null);
+}
+
 // This bearer already belongs to the local renderer session; Native checks
 // it against the local Backend instead of trusting a renderer-claimed user ID.
 async function verifyCloudLocalOwner(token) {
@@ -72,8 +98,8 @@ async function verifyCloudLocalOwner(token) {
   }
   let response;
   try {
-    response = await net.fetch(getBackendUrl() + "/me", {
-      method: "GET",
+    response = await net.fetch(getBackendUrl() + "/account/local-identity", {
+      method: "GET", redirect: "error",
       headers: { authorization: "Bearer " + token, accept: "application/json" },
       signal: AbortSignal.timeout(8000),
     });
@@ -82,14 +108,96 @@ async function verifyCloudLocalOwner(token) {
   }
   if (!response.ok) throw new Error("本地 Mira 登录状态已失效，请重新登录");
   const body = await response.json().catch(() => null);
-  const user = body?.success === true ? body.data?.user : null;
-  if (!Number.isSafeInteger(user?.id) || user.id <= 0 ||
-      typeof user.username !== "string" ||
-      (user.role !== "admin" && user.role !== "user")) {
-    throw new Error("本地 Mira 用户身份无效，拒绝关联云账号");
+  const identity = body?.success === true ? body.data : null;
+  if (!Number.isSafeInteger(identity?.id) || identity.id < 1 ||
+      !Number.isSafeInteger(identity.expiresAt) || identity.expiresAt <= Date.now() ||
+      !/^[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}$/i.test(identity.profileId)) {
+    throw new Error("请重新登录本地账号以使用 Mira ID");
   }
-  return user.id;
+  return identity;
 }
+
+async function syncCloudOwner(token) {
+  if (token && cloudOwner?.token === token && cloudOwner.expiresAt > Date.now()) return;
+  detachCloudOwner();
+  if (!token) return;
+  const generation = ownerRevision;
+  const owner = await verifyCloudLocalOwner(token);
+  if (generation !== ownerRevision) return;
+  cloudOwner = { ...owner, token };
+  const expire = () => {
+    if (generation !== ownerRevision) return;
+    const delay = owner.expiresAt - Date.now();
+    if (delay <= 0) detachCloudOwner();
+    else ownerExpiry = setTimeout(expire, Math.min(delay, 2147483647));
+  };
+  expire();
+  if (generation !== ownerRevision) return;
+
+  cloudAccount = createCloudAccountController({
+    app, owner, shell, safeStorage,
+    fetcher: (input, init) => net.fetch(input, init),
+    notify: (snapshot) => { if (generation === ownerRevision) notifyCloud(snapshot); },
+    async confirmRelayPolicy(scopes) {
+      if (generation !== ownerRevision || !mainWindow) return false;
+      const { response } = await dialog.showMessageBox(mainWindow, {
+        type: "question", title: "确认原有手机权限",
+        message: "云端保留的权限比这次选择的更多，仍要开启云中继吗？",
+        detail: scopes.join("、") + "。取消后不会开放连接。",
+        buttons: ["取消", "按原权限开启"], defaultId: 0, cancelId: 0, noLink: true,
+      });
+      return response === 1 && generation === ownerRevision;
+    },
+    async confirmAccount(account) {
+      if (generation !== ownerRevision || !mainWindow) return false;
+      const { response } = await dialog.showMessageBox(mainWindow, {
+        type: "question", title: "关联 Mira ID",
+        message: "使用 " + account.username + " 作为当前工作区的 Mira ID？",
+        detail: "登录将暂停 Tailscale 直连，保留配对记录。云中继需单独开启。",
+        buttons: ["取消", "关联"], defaultId: 1, cancelId: 0, noLink: true,
+      });
+      if (response !== 1 || generation !== ownerRevision) return false;
+      const verified = await verifyCloudLocalOwner(token);
+      return generation === ownerRevision && verified.profileId === owner.profileId;
+    },
+  });
+  await cloudAccount.initialize();
+  if (generation !== ownerRevision) return;
+  cloudSessionRestoreSettled = true;
+  notifyCloud(cloudAccount.status());
+}
+ipcMain.handle("cloud-account:sync", (event, token) => {
+  cloudIpcAuth(event);
+  return syncCloudOwner(token);
+});
+
+function cloudAction(channel, action) {
+  ipcMain.handle("cloud-account:" + channel, async (event, token, ...args) => {
+    cloudIpcAuth(event);
+    const current = cloudAccount;
+    const owner = cloudOwner;
+    if (!current || !owner || owner.token !== token || owner.expiresAt <= Date.now()) {
+      throw new Error("请先验证当前本地账号");
+    }
+    if (channel !== "status") {
+      const verified = await verifyCloudLocalOwner(token);
+      if (cloudAccount !== current || owner.profileId !== verified.profileId) throw new Error("本地账号已切换");
+    }
+    const result = await action(current, owner.id, ...args);
+    if (cloudAccount !== current) throw new Error("本地账号已切换");
+    return result;
+  });
+}
+cloudAction("status", account => account.status());
+cloudAction("devices", account => account.listDevices());
+cloudAction("portal", account => account.openPortal());
+cloudAction("refresh", account => account.refreshSession());
+cloudAction("cancel-login", account => account.cancelAuthorization());
+cloudAction("reset-credentials", account => account.resetLocalCredentials());
+cloudAction("logout", account => account.signOut());
+cloudAction("enable-relay", (account, _id, scopes) => account.enableRelay(scopes));
+cloudAction("disable-relay", account => account.disableRelay());
+cloudAction("read-host-policy", (account, id) => account.readHostPolicy(id));
 
 async function fetchBrowserSettings(token, proxy) {
   if (typeof token !== "string" || token.length < 20 || token.length > 4096) {
@@ -110,15 +218,12 @@ async function fetchBrowserSettings(token, proxy) {
   return { profileId: id, proxy: body.data.proxy };
 }
 
-ipcMain.handle("cloud-account:login", async (event, scopes, localAccessToken, reenroll) => {
-  cloudIpcAuth(event);
-  if (!cloudAccount) throw new Error("Cloud Account not initialized");
+cloudAction("login", async (account, _id, reenroll) => {
   if (!cloudCallbackRegistered) {
     throw new Error("当前桌面构建无法接收 Mira Cloud OAuth 回调；请使用已安装并注册协议的 Electron 版本。");
   }
-  const localOwnerUserId = await verifyCloudLocalOwner(localAccessToken);
   if (reenroll === true) {
-    if (!cloudAccount.status().canReenroll) throw new Error("当前设备无法重新登记");
+    if (!account.status().canReenroll) throw new Error("当前设备无法重新登记");
     const { response } = await dialog.showMessageBox(mainWindow, {
       type: "question",
       title: "重新登记此设备",
@@ -128,26 +233,14 @@ ipcMain.handle("cloud-account:login", async (event, scopes, localAccessToken, re
       defaultId: 0,
       cancelId: 0,
     });
-    if (response !== 1) return cloudAccount.status();
-    cloudIpcAuth(event);
-    return cloudAccount.begin(scopes, await verifyCloudLocalOwner(localAccessToken), true);
+    if (response !== 1 || account !== cloudAccount) return account.status();
   }
-  return cloudAccount.begin(scopes, localOwnerUserId);
+  return account.begin(reenroll === true);
 });
-ipcMain.handle("cloud-account:read-host-policy", async (event, localAccessToken) => {
-  cloudIpcAuth(event);
-  if (!cloudAccount) throw new Error("Cloud Account not initialized");
-  const localOwnerUserId = await verifyCloudLocalOwner(localAccessToken);
-  return cloudAccount.readHostPolicy(localOwnerUserId);
-});
-ipcMain.handle("cloud-account:update-host-policy", async (event, scopes, expectedRevision,
-  localAccessToken) => {
-  cloudIpcAuth(event);
-  if (!cloudAccount) throw new Error("Cloud Account not initialized");
-  const localOwnerUserId = await verifyCloudLocalOwner(localAccessToken);
-  return cloudAccount.updateHostPolicy(scopes, localOwnerUserId, expectedRevision,
+cloudAction("update-host-policy", (account, id, scopes, expectedRevision) =>
+  account.updateHostPolicy(scopes, id, expectedRevision,
     async (addedScopes) => {
-      cloudIpcAuth(event);
+      if (account !== cloudAccount) return false;
       const { response } = await dialog.showMessageBox(mainWindow, {
         type: "warning",
         title: "确认扩大手机访问权限",
@@ -159,29 +252,8 @@ ipcMain.handle("cloud-account:update-host-policy", async (event, scopes, expecte
         cancelId: 0,
         noLink: true,
       });
-      return response === 1;
-    });
-});
-ipcMain.handle("cloud-account:cancel-login", (event) => {
-  cloudIpcAuth(event);
-  if (!cloudAccount) throw new Error("Cloud Account not initialized");
-  return cloudAccount.cancelAuthorization();
-});
-ipcMain.handle("cloud-account:retry-host", (event) => {
-  cloudIpcAuth(event);
-  if (!cloudAccount) throw new Error("Cloud Account not initialized");
-  return cloudAccount.retryHostSetup();
-});
-ipcMain.handle("cloud-account:reset-credentials", (event) => {
-  cloudIpcAuth(event);
-  if (!cloudAccount) throw new Error("Cloud Account not initialized");
-  return cloudAccount.resetLocalCredentials();
-});
-ipcMain.handle("cloud-account:logout", (event) => {
-  cloudIpcAuth(event);
-  if (!cloudAccount) throw new Error("Cloud Account not initialized");
-  return cloudAccount.signOut();
-});
+      return response === 1 && account === cloudAccount;
+    }));
 
 const BACKEND_START_TIMEOUT_MS = 15000;
 const DEV_BACKEND_START_TIMEOUT_MS = 60000;
@@ -334,12 +406,14 @@ function createWindow() {
   });
 
   mainWindow.on("closed", () => {
+    detachCloudOwner();
     releaseUserTerminals();
     desktopBrowserHost?.releaseAll();
     mainWindow = null;
   });
 
   mainWindow.webContents.on("render-process-gone", (_event, details) => {
+    detachCloudOwner();
     releaseUserTerminals();
     desktopBrowserHost?.releaseAll();
     console.error("Renderer process exited:", details);
@@ -347,6 +421,7 @@ function createWindow() {
 
   mainWindow.webContents.on("did-start-navigation", (details) => {
     if (details.isMainFrame && !details.isSameDocument) {
+      detachCloudOwner();
       releaseUserTerminals();
       desktopBrowserHost?.releaseAll();
     }
@@ -494,6 +569,9 @@ async function startDevBackendChildAndWait(launch) {
   spawnDevBackendChild(launch);
   const backendReady = await waitForBackendReady(DEV_BACKEND_START_TIMEOUT_MS);
   if (!backendReady) {
+    const previousToken = cloudOwner?.token;
+    detachCloudOwner();
+    const generation = ownerRevision;
     await stopDevBackendChild();
     return false;
   }
@@ -514,6 +592,7 @@ async function restartOwnedDevBackend() {
       );
       return;
     }
+    if (generation === ownerRevision && previousToken) await syncCloudOwner(previousToken);
     console.log("Dev Backend restarted and reattached to Electron's private IPC channel.");
   } catch (error) {
     console.error("Dev Backend restart failed:", error);
@@ -733,44 +812,6 @@ app.whenReady().then(async () => {
     }),
   });
 
-  // Electron owns the Cloud credential, browser callback and network exchange.
-  // No bearer, PKCE verifier, password, or callback code is exposed to React.
-  cloudAccount = createCloudAccountController({
-    app, shell, safeStorage,
-    // Cloud Auth's edge resets TLS 1.3 ClientHellos that advertise only
-    // classical key exchange: it requires a post-quantum hybrid group to be
-    // offered. This was diagnosed under Electron 31 / Chromium 126 / Node 20;
-    // do not assume those TLS capabilities apply to Electron 45 / Node 24.
-    // Cloud traffic continues using Chromium net.fetch, with platform-default
-    // certificate verification enabled.
-    fetcher: (input, init) => net.fetch(input, init),
-    notify: (snapshot) => {
-      // DSK-018: Direct availability follows the native Cloud lifecycle, not
-      // Relay status. Send this before availability so the Backend's own
-      // admission gate never observes an older mode.
-      cloudSessionStateBridge?.notifyState(currentCloudSessionState());
-      // The official Cloud Host follows the authenticated native lifecycle,
-      // not a renderer setting or a second manual Relay activation.
-      // Non-ready states close the old account's socket before any new ticket.
-      cloudRelayTicketBridge?.notifyAvailability(
-        snapshot.status === "signed_in" &&
-        snapshot.permissionsConfigured === true &&
-        snapshot.localOwnerBound === true &&
-        typeof snapshot.hostId === "string" && snapshot.hostId.length > 0,
-      );
-      if (snapshot.status === "rejected" || snapshot.status === "signed_out") {
-        cloudRelayTicketBridge?.notifyRevoked(
-          snapshot.status === "rejected" ? "reauth" : "signout",
-        );
-        cloudHostGrantBridge?.notifyRevoked(
-          snapshot.status === "rejected" ? "reauth" : "signout",
-        );
-      }
-      if (mainWindow && !mainWindow.isDestroyed()) {
-        mainWindow.webContents.send("cloud-account:changed", snapshot);
-      }
-    },
-  });
   // Failure to register Cloud OAuth must never prevent local Mira startup.
   // macOS dev is prepared before launch with a Mira-specific bundle id,
   // CFBundleURLTypes and LaunchServices registration; unprepared direct
@@ -784,11 +825,6 @@ app.whenReady().then(async () => {
   } catch {
     cloudCallbackRegistered = false;
   }
-  const initialCallback = process.argv.find((arg) =>
-    arg.startsWith("mira-desktop://oauth/callback?"));
-  if (initialCallback) queuedCloudCallbacks.push(initialCallback);
-  for (const url of queuedCloudCallbacks.splice(0)) receiveCloudCallback(url);
-
   console.log("App ready, isDev:", isDev);
 
   if (!process.argv.includes("--no-backend")) {
@@ -797,12 +833,6 @@ app.whenReady().then(async () => {
 
   if (quitting) return;
   scheduleDesktop.start();
-  void cloudAccount.initialize().finally(() => {
-    // Restore has settled (including failure paths that keep a retained
-    // Session). Only now may a confirmed signed-out lifecycle open Direct.
-    cloudSessionRestoreSettled = true;
-    cloudSessionStateBridge?.notifyState(currentCloudSessionState());
-  }); // never block local UI on Cloud availability
 
 }).catch((error) => {
   const message = error instanceof Error ? error.message : String(error);

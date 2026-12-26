@@ -420,7 +420,7 @@ const app = {
       forge: "淬行",
       mobileAccess: "移动访问",
       remoteAccess: "远程连接",
-      cloudAccount: "云账号",
+      cloudAccount: "Mira ID",
       extensions: "扩展",
       capabilities: "能力",
       connectors: "连接器",

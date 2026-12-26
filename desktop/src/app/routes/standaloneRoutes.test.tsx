@@ -84,7 +84,7 @@ describe("standalone routes", () => {
   });
 
   it.each([
-    ["/mobile-access/cloud-account", "mobile-cloud-account"],
+    ["/mira-id", "mobile-cloud-account"],
     ["/mobile-access/remote-access", "mobile-remote-access"],
   ])("mounts the canonical mobile access page at %s", async (path, testId) => {
     const router = renderStandaloneRoute(path);
@@ -92,10 +92,16 @@ describe("standalone routes", () => {
     expect(router.state.location.pathname).toBe(path);
   });
 
-  it("defaults mobile access to cloud account without retaining separate top-level routes", async () => {
-    const router = renderStandaloneRoute("/mobile-access");
+  it("redirects the old cloud link to the independent account page", async () => {
+    const router = renderStandaloneRoute("/mobile-access/cloud-account");
     expect(await screen.findByTestId("mobile-cloud-account")).toBeInTheDocument();
-    expect(router.state.location.pathname).toBe("/mobile-access/cloud-account");
+    expect(router.state.location.pathname).toBe("/mira-id");
+  });
+
+  it("defaults mobile access to remote settings", async () => {
+    const router = renderStandaloneRoute("/mobile-access");
+    expect(await screen.findByTestId("mobile-remote-access")).toBeInTheDocument();
+    expect(router.state.location.pathname).toBe("/mobile-access/remote-access");
     expect(standaloneRoutes.some(route => route.path === "cloud-account" || route.path === "remote-access")).toBe(false);
   });
 

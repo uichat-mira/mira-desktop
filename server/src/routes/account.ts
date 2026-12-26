@@ -1,6 +1,6 @@
 import { FastifyPluginAsync } from "fastify";
 import { browserSettingsRepository, isBrowserProxy, isBrowserApprovalMode } from "@/db/repositories/browser-settings.repository.js";
-import { changeUserPassword, requireAuth, verifyLocalBrowserProfileToken } from "@/db/auth.db.js";
+import { changeUserPassword, requireAuth, verifyLocalAccountIdentity, verifyLocalBrowserProfileToken } from "@/db/auth.db.js";
 import { successEnvelope, errorEnvelope, userSchema } from "@/routes/schema-helpers.js";
 import {
   success,
@@ -19,6 +19,31 @@ type ChangePasswordBody = {
 };
 
 const accountRoute: FastifyPluginAsync = async (app) => {
+  app.get("/account/local-identity", {
+    schema: {
+      tags: ["Auth"],
+      security: [{ bearerAuth: [] }],
+      response: {
+        200: successEnvelope({
+          type: "object", required: ["id", "profileId", "expiresAt"],
+          properties: {
+            id: { type: "integer", minimum: 1 },
+            profileId: { type: "string", format: "uuid" },
+            expiresAt: { type: "integer" },
+          },
+        }),
+        401: errorEnvelope,
+      },
+    },
+  }, routeHandler("Failed to verify local account", async (request) => {
+    const auth = request.headers.authorization;
+    const identity = !request.remoteDevice && !request.cloudRemoteCaller && auth?.startsWith("Bearer ")
+      ? verifyLocalAccountIdentity(auth.slice(7))
+      : null;
+    if (!identity) throw unauthorized("A current local Mira login is required");
+    return success(identity);
+  }));
+
   app.get("/account/browser-profile", {
     schema: {
       tags: ["Auth"],

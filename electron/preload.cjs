@@ -30,20 +30,23 @@ const desktopRuntime = {
 };
 
 contextBridge.exposeInMainWorld("cloudAccount", {
-  status: () => ipcRenderer.invoke("cloud-account:status"),
-  signIn: (scopes, localAccessToken, reenroll) =>
-    ipcRenderer.invoke("cloud-account:login", scopes, localAccessToken, reenroll),
-  readHostPolicy: (localAccessToken) =>
-    ipcRenderer.invoke("cloud-account:read-host-policy", localAccessToken),
-  updateHostPolicy: (scopes, revision, localAccessToken) =>
-    ipcRenderer.invoke("cloud-account:update-host-policy", scopes, revision, localAccessToken),
-  cancelSignIn: () => ipcRenderer.invoke("cloud-account:cancel-login"),
-  retryHostSetup: () => ipcRenderer.invoke("cloud-account:retry-host"),
-  resetLocalCredentials: () => ipcRenderer.invoke("cloud-account:reset-credentials"),
-  signOut: () => ipcRenderer.invoke("cloud-account:logout"),
+  syncSession: token => ipcRenderer.invoke("cloud-account:sync", token),
+  status: token => ipcRenderer.invoke("cloud-account:status", token),
+  signIn: (token, reenroll) => ipcRenderer.invoke("cloud-account:login", token, reenroll),
+  cancelSignIn: token => ipcRenderer.invoke("cloud-account:cancel-login", token),
+  resetLocalCredentials: token => ipcRenderer.invoke("cloud-account:reset-credentials", token),
+  signOut: token => ipcRenderer.invoke("cloud-account:logout", token),
+  refresh: token => ipcRenderer.invoke("cloud-account:refresh", token),
+  listDevices: token => ipcRenderer.invoke("cloud-account:devices", token),
+  openPortal: token => ipcRenderer.invoke("cloud-account:portal", token),
+  enableRelay: (token, scopes) => ipcRenderer.invoke("cloud-account:enable-relay", token, scopes),
+  disableRelay: token => ipcRenderer.invoke("cloud-account:disable-relay", token),
+  readHostPolicy: token => ipcRenderer.invoke("cloud-account:read-host-policy", token),
+  updateHostPolicy: (scopes, revision, token) =>
+    ipcRenderer.invoke("cloud-account:update-host-policy", token, scopes, revision),
   subscribe: (callback) => {
     if (typeof callback !== "function") return () => {};
-    const listener = (_event, snapshot) => callback(snapshot);
+    const listener = () => callback();
     ipcRenderer.on("cloud-account:changed", listener);
     return () => ipcRenderer.removeListener("cloud-account:changed", listener);
   },
