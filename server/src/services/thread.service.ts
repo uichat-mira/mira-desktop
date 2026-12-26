@@ -786,48 +786,6 @@ export const threadService = {
     return threadRepository.deleteById(id);
   },
 
-  cleanupThreads(userId: number): {
-    deletedThreads: number;
-    deletedMessages: number;
-    failedThreads: number;
-    failedAgentWorkspaces: number;
-  } {
-    const threadsToDelete = [
-      ...threadRepository.list({ userId, status: "active", sortBy: "updatedAt", sortOrder: "asc" }),
-      ...threadRepository.list({ userId, status: "archived", sortBy: "updatedAt", sortOrder: "asc" }),
-    ];
-    let deletedThreads = 0;
-    let deletedMessages = 0;
-    let failedThreads = 0;
-    let failedAgentWorkspaces = 0;
-
-    for (const thread of threadsToDelete) {
-      try {
-        const messages = messageRepository.listByThread(thread.id);
-        try {
-          privateAgentWorkspaceService.cleanup({ threadId: thread.id, userId });
-        } catch {
-          failedAgentWorkspaces += 1;
-          continue;
-        }
-        const mediaCleanup = chatMediaService.removeForMessages(messages.map((message) => message.id));
-        if (mediaCleanup.failed > 0) {
-          throw new Error(`Failed to remove ${mediaCleanup.failed} media record(s)`);
-        }
-        if (!threadRepository.deleteById(thread.id)) {
-          failedThreads += 1;
-          continue;
-        }
-        deletedThreads += 1;
-        deletedMessages += messages.length;
-      } catch {
-        failedThreads += 1;
-      }
-    }
-
-    return { deletedThreads, deletedMessages, failedThreads, failedAgentWorkspaces };
-  },
-
   /**
    * Cross-device append is NOT branch editing. Compare the Host's canonical
    * tail and persist the user's next message in one SQLite transaction.

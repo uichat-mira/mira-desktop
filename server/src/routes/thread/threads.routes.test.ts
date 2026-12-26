@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import fs from "node:fs";
+import path from "node:path";
 import { afterAll, test, vi } from "vitest";
 import Fastify from "fastify";
 import { initializeAuthDatabase, createLocalLoginAccessToken } from "@/db/auth.db";
@@ -19,9 +20,9 @@ import { getLoggerConfig } from "@/logger";
 import { utilityModel } from "@/language-models/utility-model.js";
 import { sendRouteError } from "@/utils/route-errors.js";
 import { threadService } from "@/services/thread.service.js";
-import { managedMediaCleanupService } from "@/services/managed-media-cleanup.service.js";
-import { logFilesService } from "@/services/log-files.service.js";
-import { privateAgentWorkspaceService } from "@/services/agent-workspace.service.js";
+import * as storageFiles from "@/services/storage-files.js";
+import * as attachmentStorage from "@/services/attachment-storage.service.js";
+import { registerStorageOwner } from "@/services/storage-expiry.js";
 import { createTimestampedTestArtifactPath } from "@/test-support/artifacts.js";
 
 const testDbPath = createTimestampedTestArtifactPath("db", "rag-demo-thread-routes", ".sqlite");
@@ -331,159 +332,189 @@ test("thread create and patch preserve image authorization without exposing the 
   await app.close();
 });
 
-test("DELETE /threads/history removes all user threads and keeps workspaces", async () => {
+async function cleanupFixture(logRequests = false) {
+  const base = fs.mkdtempSync(createTimestampedTestArtifactPath("storage", "routes"));
+  const roots = {
+    attachment: path.join(base, "attachments"), image: path.join(base, "images"),
+    audio: path.join(base, "tts"), private: path.join(base, "private"), log: path.join(base, "logs"),
+  };
+  for (const dir of Object.values(roots)) fs.mkdirSync(dir);
+  const log = path.join(roots.log, "server.log");
+  fs.writeFileSync(log, "diagnostic");
+  const dirs = vi.spyOn(storageFiles, "storageRoots").mockReturnValue(roots);
+  const logs = vi.spyOn(storageFiles, "logFiles").mockReturnValue([log]);
+  const uploads = vi.spyOn(attachmentStorage, "attachmentStorageRoot", "get").mockReturnValue(roots.attachment);
+  const user = createHistoryUser();
+  const headers = historyHeaders(user);
   const app = Fastify({
-    logger: getLoggerConfig(),
-    serializerOpts: { encoding: "utf8" },
+    logger: logRequests ? { level: "info", stream: { write: (line: string) => fs.appendFileSync(log, line) } } : false,
   });
   app.setErrorHandler(sendRouteError);
+  app.addHook("preHandler", async request => {
+    if (request.headers["x-test-remote"]) Object.assign(request, { remoteDevice: { id: "paired" } });
+    if (request.headers["x-test-cloud"]) Object.assign(request, { cloudRemoteCaller: { id: "cloud" } });
+  });
   await app.register(threadRoute);
-
-  const user = userRepository.create({
-    username: `user-${crypto.randomUUID()}`,
-    passwordHash: "hash",
-    role: "user",
-    isActive: true,
-  });
-  const otherUser = userRepository.create({
-    username: `user-${crypto.randomUUID()}`,
-    passwordHash: "hash",
-    role: "user",
-    isActive: true,
-  });
-  const token = createLocalLoginAccessToken({
-    id: user.id,
-    username: user.username,
-    role: user.role,
-  });
-  const workspace = threadService.createChatWorkspace({
-    userId: user.id,
-    name: "Keep me",
-    rootPath:
-      process.platform === "win32"
-        ? "D:\\workspace\\keep-me"
-        : "/workspace/keep-me",
-  });
-  const archived = threadService.createThread({
-    userId: user.id,
-    workspaceId: workspace.id,
-  });
-  threadService.createMessage(archived.id, user.id, {
-    role: "user",
-    content: "history",
-    parts: [{ type: "text", text: "history" }],
-  });
-  threadService.archiveThread(archived.id, user.id);
-  const active = threadService.createThread({ userId: user.id });
-  const otherArchived = threadService.createThread({ userId: otherUser.id });
-  threadService.archiveThread(otherArchived.id, otherUser.id);
-
-  const mediaCleanupSpy = vi
-    .spyOn(managedMediaCleanupService, "clear")
-    .mockResolvedValue({
-      attachments: { files: 1, bytes: 100 },
-      generatedImages: { files: 1, bytes: 200 },
-      generatedAudio: { files: 1, bytes: 300 },
-      generatedVideos: { files: 0, bytes: 0 },
-    });
-
-  const response = await app.inject({
-    method: "DELETE",
-    url: "/threads/history",
-    headers: { authorization: `Bearer ${token}` },
-  });
-
-  assert.equal(response.statusCode, 200, response.body);
-  const cleanupData = response.json() as {
-    data: {
-      deletedThreads: number;
-      deletedMessages: number;
-      failedThreads: number;
-      failedAgentWorkspaces: number;
-      clearedLogBytes: number;
-      media: unknown;
-    };
+  const post = async (
+    endpoint: "preview" | "execute", payload: Record<string, unknown>, expected = 200,
+    auth: Record<string, string> = headers,
+  ) => {
+    const response = await app.inject({ method: "POST", url: "/threads/cleanup/" + endpoint, headers: auth, payload });
+    assert.equal(response.statusCode, expected, response.body);
+    assert.ok(!response.body.includes(base));
+    return response.json().data;
   };
-  assert.deepEqual(
-    {
-      deletedThreads: cleanupData.data.deletedThreads,
-      deletedMessages: cleanupData.data.deletedMessages,
-      failedThreads: cleanupData.data.failedThreads,
-      failedAgentWorkspaces: cleanupData.data.failedAgentWorkspaces,
+  return {
+    app, base, roots, log, user, headers, post,
+    async close() {
+      await app.close();
+      uploads.mockRestore();
+      logs.mockRestore();
+      dirs.mockRestore();
+      fs.rmSync(base, { recursive: true, force: true });
     },
-    { deletedThreads: 2, deletedMessages: 1, failedThreads: 0, failedAgentWorkspaces: 0 },
-  );
-  assert.equal(typeof cleanupData.data.clearedLogBytes, "number");
-  assert.deepEqual(cleanupData.data.media, {
-    attachments: { files: 1, bytes: 100 },
-    generatedImages: { files: 1, bytes: 200 },
-    generatedAudio: { files: 1, bytes: 300 },
-    generatedVideos: { files: 0, bytes: 0 },
-  });
-  assert.equal(threadService.getThreadById(archived.id, user.id), null);
-  assert.equal(threadService.getThreadById(active.id, user.id), null);
-  assert.ok(threadService.getThreadById(otherArchived.id, otherUser.id));
-  assert.equal(threadService.listChatWorkspaces(user.id).length, 1);
+  };
+}
 
-  mediaCleanupSpy.mockRestore();
-  await app.close();
+test("log preview and confirmation do not invalidate their own file snapshot", async () => {
+  const { post, log, close } = await cleanupFixture(true);
+  try {
+    const preview = await post("preview", { categories: ["logs"], olderThanDays: 30 });
+    assert.equal(preview.estimatedBytes, 10);
+    const result = await post("execute", { token: preview.token });
+    assert.equal(result.releasedBytes, 10);
+    assert.equal(fs.statSync(log).size, 0);
+  } finally {
+    await close();
+  }
 });
 
-test("DELETE /threads/history returns private Agent workspace cleanup failures and still clears logs/media", async () => {
-  const app = Fastify({ logger: getLoggerConfig(), serializerOpts: { encoding: "utf8" } });
-  app.setErrorHandler(sendRouteError);
-  await app.register(threadRoute);
-
-  const user = userRepository.create({
-    username: `user-${crypto.randomUUID()}`,
-    passwordHash: "hash",
-    role: "user",
-    isActive: true,
-  });
-  const token = createLocalLoginAccessToken({ id: user.id, username: user.username, role: user.role });
-  const thread = threadService.createThread({ userId: user.id });
-  const privateRoot = privateAgentWorkspaceService.ensure({ threadId: thread.id, userId: user.id });
-  const logSpy = vi.spyOn(logFilesService, "clearLogs").mockResolvedValue({ directory: "test", clearedFiles: [] });
-  const mediaSpy = vi.spyOn(managedMediaCleanupService, "clear").mockResolvedValue({
-    attachments: { files: 0, bytes: 0 },
-    generatedImages: { files: 0, bytes: 0 },
-    generatedAudio: { files: 0, bytes: 0 },
-    generatedVideos: { files: 0, bytes: 0 },
-  });
-  const rmSpy = vi.spyOn(fs, "rmSync").mockImplementation(() => {
-    throw Object.assign(new Error("busy"), { code: "EBUSY" });
-  });
-
+test("cleanup requires a local single-use confirmation bound to the preview owner and selection", async () => {
+  const { app, user, headers, post, log, close } = await cleanupFixture();
   try {
-    const response = await app.inject({
-      method: "DELETE",
-      url: "/threads/history",
-      headers: { authorization: `Bearer ${token}` },
-    });
-    assert.equal(response.statusCode, 200, response.body);
-    assert.deepEqual(response.json().data, {
-      deletedThreads: 0,
-      deletedMessages: 0,
-      failedThreads: 0,
-      failedAgentWorkspaces: 1,
-      clearedLogBytes: 0,
-      media: {
-        attachments: { files: 0, bytes: 0 },
-        generatedImages: { files: 0, bytes: 0 },
-        generatedAudio: { files: 0, bytes: 0 },
-        generatedVideos: { files: 0, bytes: 0 },
-      },
-    });
+    const thread = threadService.createThread({ userId: user.id });
+    const selection = { categories: ["history"], olderThanDays: 0 };
+    await post("preview", { ...selection, olderThanDays: 7 }, 400);
+    await post("preview", { ...selection, categories: ["media", "media"] }, 400);
+    await post("preview", { ...selection, path: "forbidden" }, 400);
+    await post("preview", selection, 401, {});
+    const empty = await post("preview", { categories: ["history"], olderThanDays: 30 });
+    assert.equal(empty.selectedCount, 0);
+    await post("execute", { token: empty.token }, 409);
+    const { token } = await post("preview", selection);
+    const legacy = await app.inject({ method: "DELETE", url: "/threads/history", headers });
+    assert.equal(legacy.statusCode, 410);
+    for (const edge of ["x-test-remote", "x-test-cloud"]) {
+      const remote = { ...headers, [edge]: "1" };
+      await post("preview", selection, 403, remote);
+      await post("execute", { token }, 403, remote);
+    }
+    await post("execute", { token }, 409, historyHeaders(createHistoryUser()));
+    await post("execute", { token, categories: ["logs"] }, 400);
+    const clock = vi.spyOn(Date, "now").mockReturnValue(Date.now() + 6 * 60_000);
+    try {
+      await post("execute", { token }, 409);
+    } finally {
+      clock.mockRestore();
+    }
     assert.ok(threadService.getThreadById(thread.id, user.id));
-    assert.equal(fs.existsSync(privateRoot), true);
-    assert.equal(logSpy.mock.calls.length, 1);
-    assert.equal(mediaSpy.mock.calls.length, 1);
+    const fresh = await post("preview", selection);
+    const added = threadService.createThread({ userId: user.id });
+    const result = await post("execute", { token: fresh.token });
+    assert.equal(result.deletedThreads, 1);
+    assert.equal(threadService.getThreadById(thread.id, user.id), null);
+    assert.ok(threadService.getThreadById(added.id, user.id));
+    await post("execute", { token: fresh.token }, 409);
+    assert.equal(fs.readFileSync(log, "utf8"), "diagnostic");
   } finally {
-    rmSpy.mockRestore();
-    logSpy.mockRestore();
-    mediaSpy.mockRestore();
-    privateAgentWorkspaceService.cleanup({ threadId: thread.id, userId: user.id });
-    await app.close();
+    await close();
+  }
+});
+
+test("cleanup keeps other accounts, shared uploads, workspaces, unselected logs and protected history", async () => {
+  const { user, roots, log, base, post, close } = await cleanupFixture();
+  try {
+    const other = createHistoryUser();
+    const workspaceRoot = path.join(base, "workspace");
+    fs.mkdirSync(workspaceRoot);
+    const source = path.join(workspaceRoot, "source.txt");
+    fs.writeFileSync(source, "original");
+    const workspace = threadService.createChatWorkspace({ userId: user.id, name: "Keep me", rootPath: workspaceRoot });
+    const archived = threadService.createThread({ userId: user.id, workspaceId: workspace.id });
+    const foreign = threadService.createThread({ userId: other.id });
+    const active = threadService.createThread({ userId: user.id });
+    const busy = threadService.createThread({ userId: user.id });
+    getSqlite().prepare(`INSERT INTO agent_runs(thread_id,user_id,status,goal_json,trace_id)
+      VALUES (?,?,'waiting_approval','{}','guard')`).run(busy.id, user.id);
+    const name = crypto.randomUUID() + ".txt";
+    const shared = path.join(roots.attachment, name);
+    fs.writeFileSync(shared, "shared");
+    await registerStorageOwner(user.id, "attachment", name);
+    for (const id of [archived.id, foreign.id]) {
+      const parts = [{ type: "file", filename: "input.txt", data: "/attachments/" + name, mimeType: "text/plain" }];
+      getSqlite().prepare("INSERT INTO messages(thread_id,role,content,parts_json) VALUES (?,'user','',?)")
+        .run(id, JSON.stringify(parts));
+    }
+    threadService.archiveThread(archived.id, user.id);
+    threadService.archiveThread(foreign.id, other.id);
+    const view = await post("preview", { categories: ["history","archived"], olderThanDays: 0 });
+    assert.equal(view.selectedCount, 2);
+    assert.equal(view.categories.history.protectedCount, 1);
+    assert.equal(view.categories.archived.count, 1);
+    assert.equal(view.estimatedBytes, 0);
+    assert.ok(threadService.getThreadById(archived.id, user.id));
+    assert.equal(fs.readFileSync(shared, "utf8"), "shared");
+    const result = await post("execute", { token: view.token });
+    assert.deepEqual(result, {
+      cleaned: 2, skipped: 0, failed: 0, releasedBytes: 0, deletedThreads: 2, deletedMessages: 1,
+    });
+    assert.equal(threadService.getThreadById(archived.id, user.id), null);
+    assert.equal(threadService.getThreadById(active.id, user.id), null);
+    assert.ok(threadService.getThreadById(foreign.id, other.id));
+    assert.ok(threadService.getThreadById(busy.id, user.id));
+    assert.equal(threadService.listChatWorkspaces(user.id)[0].id, workspace.id);
+    assert.equal(fs.readFileSync(source, "utf8"), "original");
+    assert.equal(fs.readFileSync(shared, "utf8"), "shared");
+    assert.equal(fs.readFileSync(log, "utf8"), "diagnostic");
+  } finally {
+    await close();
+  }
+});
+
+test("a busy private file yields a retry scoped to the remaining file, without clearing logs", async () => {
+  const { user, roots, log, post, close } = await cleanupFixture();
+  try {
+    const thread = threadService.createThread({ userId: user.id });
+    const dir = storageFiles.privateDirectory(roots, user.id, thread.id);
+    fs.mkdirSync(dir, { recursive: true });
+    const file = path.join(dir, "busy");
+    fs.writeFileSync(file, "pending");
+    const view = await post("preview", { categories: ["history"], olderThanDays: 0 });
+    assert.equal(view.estimatedBytes, 7);
+    const unlink = fs.unlinkSync;
+    const busy = vi.spyOn(fs, "unlinkSync").mockImplementation(target => {
+      if (target === file) throw Object.assign(new Error("busy"), { code: "EBUSY" });
+      unlink(target);
+    });
+    const result = await post("execute", { token: view.token }).finally(() => busy.mockRestore());
+    assert.equal(result.failed, 1);
+    assert.equal(result.deletedThreads, 1);
+    assert.equal(result.releasedBytes, 0);
+    assert.equal(fs.readFileSync(file, "utf8"), "pending");
+    assert.equal(fs.readFileSync(log, "utf8"), "diagnostic");
+    const later = threadService.createThread({ userId: user.id });
+    await post("execute", { token: result.retryToken }, 409);
+    const retry = await post("preview", { retryToken: result.retryToken });
+    assert.equal(retry.selectedCount, 1);
+    const retried = await post("execute", { token: retry.token });
+    assert.equal(retried.failed, 0);
+    assert.equal(retried.deletedThreads, 0);
+    assert.equal(retried.releasedBytes, 7);
+    assert.equal(fs.existsSync(dir), false);
+    assert.ok(threadService.getThreadById(later.id, user.id));
+    assert.equal(fs.readFileSync(log, "utf8"), "diagnostic");
+  } finally {
+    await close();
   }
 });
 

@@ -88,7 +88,6 @@ import { migrateImageGeneration } from "@/db/migrate-image-generation.js";
 import { chatMediaService } from "@/services/chat-media.service.js";
 import { hostNotificationDeliveryService } from "@/services/host-notification-delivery.service.js";
 import { canonicalMessageCleanupService } from "@/services/canonical-message-cleanup.service.js";
-import { managedMediaCleanupService } from "@/services/managed-media-cleanup.service.js";
 import { getSqlite, initializeVectorStore } from "@/db";
 import { migrateRetiredDesktopData } from "@/db/retired-desktop-cleanup.js";
 import CONFIG from "@/config";
@@ -229,7 +228,6 @@ for (const tool of createComputerUseBrowserTools(computerUseBrowserService, { se
 }
 const ttsService = createTtsService({ artifactRoot: ttsArtifactRoot });
 chatMediaService.configureRoots({ imageGenerationRoot: imageGenerationArtifactRoot, ttsRoot: ttsArtifactRoot });
-managedMediaCleanupService.configureRoots({ imageGenerationRoot: imageGenerationArtifactRoot, ttsRoot: ttsArtifactRoot });
 const setupPlugins = async () => {
   const appMeta = getAppMeta();
 

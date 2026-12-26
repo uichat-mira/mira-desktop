@@ -3,8 +3,7 @@ import type { FastifyInstance } from "fastify";
 import fs from "node:fs/promises";
 import path from "node:path";
 import { threadService } from "@/services/thread.service";
-import { logFilesService } from "@/services/log-files.service.js";
-import { managedMediaCleanupService } from "@/services/managed-media-cleanup.service.js";
+import { registerStorageRoutes } from "./storage.routes.js";
 import { chatMediaService } from "@/services/chat-media.service.js";
 import {
   success,
@@ -206,31 +205,7 @@ export const registerThreadRoutes = async (app: FastifyInstance) => {
     }),
   );
 
-  app.delete(
-    "/threads/history",
-    { schema: threadRouteSchemas.cleanupThreads },
-    routeHandler("Failed to clean conversation threads", async (request) => {
-      const threadResult = threadService.cleanupThreads(request.authUser!.id);
-      const logResult = await logFilesService.clearLogs();
-      const mediaResult = await managedMediaCleanupService.clear();
-      const clearedLogBytes = logResult.clearedFiles.reduce(
-        (total, file) => total + file.previousSize,
-        0,
-      );
-      const cleanupMessage =
-        threadResult.failedThreads > 0 || threadResult.failedAgentWorkspaces > 0
-          ? "Conversation cleanup completed with failures; user Workspaces were not changed"
-          : "Conversations, private Agent workspaces, server logs, and media cleaned; user Workspaces were not changed";
-      return success(
-        {
-          ...threadResult,
-          clearedLogBytes,
-          media: mediaResult,
-        },
-        cleanupMessage,
-      );
-    }),
-  );
+  registerStorageRoutes(app);
 
   app.delete<{ Params: { id: string } }>(
     "/threads/:id",
