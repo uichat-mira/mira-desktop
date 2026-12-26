@@ -313,22 +313,37 @@ export async function deleteThread(id: string): Promise<{ deleted: boolean }> {
   return del<{ deleted: boolean }>(`/threads/${id}`, CHAT_REQUEST_CONFIG);
 }
 
-export interface CleanupThreadsResult {
+export const cleanupCategories = [
+  "temporary", "expired", "logs", "media", "history", "archived",
+] as const;
+export type CleanupCategory = (typeof cleanupCategories)[number];
+export type CleanupSelection = {
+  categories: CleanupCategory[];
+  olderThanDays: 0 | 30 | 90 | 180;
+};
+export type CleanupPreview = {
+  token: string;
+  categories: Record<CleanupCategory, { count: number; bytes: number; protectedCount: number }>;
+  selectedCount: number;
+  estimatedBytes: number;
+  protectedCount: number;
+};
+export type CleanupResult = {
+  cleaned: number;
+  skipped: number;
+  failed: number;
+  releasedBytes: number;
   deletedThreads: number;
   deletedMessages: number;
-  failedThreads: number;
-  failedAgentWorkspaces: number;
-  clearedLogBytes: number;
-  media: {
-    attachments: { files: number; bytes: number };
-    generatedImages: { files: number; bytes: number };
-    generatedAudio: { files: number; bytes: number };
-    generatedVideos: { files: number; bytes: number };
-  };
+  retryToken?: string;
+};
+
+export function previewCleanup(input: CleanupSelection | { retryToken: string }, signal?: AbortSignal) {
+  return post<CleanupPreview>("/threads/cleanup/preview", input, { ...CHAT_REQUEST_CONFIG, signal });
 }
 
-export async function cleanupThreads(): Promise<CleanupThreadsResult> {
-  return del<CleanupThreadsResult>("/threads/history", CHAT_REQUEST_CONFIG);
+export function executeCleanup(token: string) {
+  return post<CleanupResult>("/threads/cleanup/execute", { token }, CHAT_REQUEST_CONFIG);
 }
 
 export async function listChatWorkspaces(): Promise<ChatWorkspace[]> {

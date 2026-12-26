@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { act, render, screen, waitFor } from "@testing-library/react";
+import { render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import General from "./index";
@@ -11,16 +11,12 @@ const preferences = vi.hoisted(() => ({
 }));
 const api = vi.hoisted(() => ({
   changePassword: vi.fn(),
-  cleanupThreads: vi.fn(),
+  previewCleanup: vi.fn(),
+  executeCleanup: vi.fn(),
   getGeneralSettings: vi.fn(),
   updateGeneralSettings: vi.fn(),
 }));
-const modal = vi.hoisted(() => ({ confirm: vi.fn(), show: vi.fn() }));
-const messages = vi.hoisted(() => ({
-  error: vi.fn(),
-  success: vi.fn(),
-  warning: vi.fn(),
-}));
+const modal = vi.hoisted(() => ({ show: vi.fn() }));
 const stableT = (key: string, values?: Record<string, unknown>) =>
   values ? `${key}:${JSON.stringify(values)}` : key;
 
@@ -52,13 +48,19 @@ vi.mock("@/app/providers/ThemeProvider", () => ({
   }),
 }));
 vi.mock("@/shared/api", () => ({ changePassword: api.changePassword }));
-vi.mock("@/shared/api/thread", () => ({ cleanupThreads: api.cleanupThreads }));
+vi.mock("@/shared/api/thread", async importOriginal => ({
+  ...await importOriginal<typeof import("@/shared/api/thread")>(),
+  previewCleanup: api.previewCleanup,
+  executeCleanup: api.executeCleanup,
+}));
 vi.mock("@/shared/api/generalSettings", () => ({
   getGeneralSettings: api.getGeneralSettings,
   updateGeneralSettings: api.updateGeneralSettings,
 }));
-vi.mock("@/shared/ui/Modal", () => ({ Modal: modal }));
-vi.mock("@/shared/ui/Message", () => ({ message: messages }));
+vi.mock("@/shared/ui/Modal", async importOriginal => ({
+  ...await importOriginal<typeof import("@/shared/ui/Modal")>(),
+  Modal: modal,
+}));
 vi.mock("@/shared/ui/Select", () => ({
   Select: ({
     value,
@@ -156,16 +158,9 @@ describe("General settings page", () => {
     ).toBeInTheDocument();
   });
 
-  it("opens current password and cleanup dialogs and executes cleanup", async () => {
+  it("opens the password dialog and starts storage management with a preview", async () => {
     const user = userEvent.setup();
-    api.cleanupThreads.mockResolvedValue({
-      deletedThreads: 2,
-      deletedMessages: 4,
-      failedThreads: 0,
-      failedAgentWorkspaces: 0,
-      clearedLogBytes: 2048,
-      media: { images: { files: 3 } },
-    });
+    api.previewCleanup.mockImplementation(() => new Promise(() => {}));
     render(<General />);
     await waitFor(() => expect(api.getGeneralSettings).toHaveBeenCalled());
 
@@ -184,41 +179,14 @@ describe("General settings page", () => {
     await user.click(
       screen.getByRole("button", { name: "settings.general.cleanup.action" }),
     );
-    const confirmation = modal.confirm.mock.calls[0]?.[0];
-    expect(confirmation).toMatchObject({
-      title: "settings.general.cleanup.title",
-      tone: "danger",
-    });
-    await act(async () => confirmation.onConfirm());
-
-    expect(api.cleanupThreads).toHaveBeenCalled();
-    expect(messages.success).toHaveBeenCalledWith(
-      expect.stringContaining("settings.general.cleanup.success"),
+    expect(screen.getByRole("dialog", { name: "settings.general.cleanup.label" })).toBeVisible();
+    expect(api.previewCleanup).toHaveBeenCalledWith(
+      { categories: ["temporary", "expired"], olderThanDays: 30 },
+      expect.any(AbortSignal),
     );
-  });
-
-  it("uses a warning notification when cleanup is partial", async () => {
-    const user = userEvent.setup();
-    api.cleanupThreads.mockResolvedValue({
-      deletedThreads: 1,
-      deletedMessages: 2,
-      failedThreads: 0,
-      failedAgentWorkspaces: 1,
-      clearedLogBytes: 0,
-      media: { images: { files: 0 } },
-    });
-    render(<General />);
-    await waitFor(() => expect(api.getGeneralSettings).toHaveBeenCalled());
-
-    await user.click(
-      screen.getByRole("button", { name: "settings.general.cleanup.action" }),
-    );
-    const confirmation = modal.confirm.mock.calls[0]?.[0];
-    await act(async () => confirmation.onConfirm());
-
-    expect(messages.warning).toHaveBeenCalledWith(
-      expect.stringContaining("settings.general.cleanup.partial"),
-    );
-    expect(messages.success).not.toHaveBeenCalled();
+    expect(api.executeCleanup).not.toHaveBeenCalled();
+    await user.keyboard("{Escape}");
+    expect(screen.queryByRole("dialog")).toBeNull();
+    expect(api.executeCleanup).not.toHaveBeenCalled();
   });
 });

@@ -1,10 +1,10 @@
 import { FormEvent, useEffect, useMemo, useState } from "react";
 import { useTranslation } from "react-i18next";
-import { CheckCircle2, KeyRound, Trash2 } from "lucide-react";
+import { CheckCircle2, HardDrive, KeyRound } from "lucide-react";
 import { useAuth } from "@/app/providers/AuthProvider";
 import { useLanguagePreferences } from "@/app/providers/LanguageProvider";
 import { changePassword } from "@/shared/api";
-import { cleanupThreads } from "@/shared/api/thread";
+import StorageCleanupDialog from "./StorageCleanupDialog";
 import {
   getGeneralSettings,
   updateGeneralSettings,
@@ -17,7 +17,6 @@ import Badge from "@/shared/ui/Badge";
 import { Button } from "@/shared/ui/Button";
 import SectionCard, { SectionCardRow } from "@/shared/ui/SectionCard";
 import { TextInput } from "@/shared/ui/Input";
-import { message } from "@/shared/ui/Message";
 import { Modal } from "@/shared/ui/Modal";
 import { Select } from "@/shared/ui/Select";
 import Switch from "@/shared/ui/Switch";
@@ -171,7 +170,7 @@ export default function General() {
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [errorMessage, setErrorMessage] = useState("");
   const [successMessage, setSuccessMessage] = useState("");
-  const [isCleaningConversations, setIsCleaningConversations] = useState(false);
+  const [managingStorage, setManagingStorage] = useState(false);
   const themeMetadata = useMemo(
     () =>
       ({
@@ -336,56 +335,6 @@ export default function General() {
     });
   };
 
-  const handleCleanupConversations = () => {
-    Modal.confirm({
-      title: t("settings.general.cleanup.title"),
-      description: t("settings.general.cleanup.confirmDescription"),
-      tone: "danger",
-      confirmText: t("settings.general.cleanup.confirm"),
-      cancelText: t("common.actions.cancel"),
-      onConfirm: async () => {
-        try {
-          setIsCleaningConversations(true);
-          const result = await cleanupThreads();
-          const mediaFiles = Object.values(result.media).reduce(
-            (total, summary) => total + summary.files,
-            0,
-          );
-          const failedCleanups = result.failedThreads + result.failedAgentWorkspaces;
-          if (result.deletedThreads === 0 && failedCleanups === 0) {
-            message.success(t("settings.general.cleanup.empty"));
-            return;
-          }
-          const notify = failedCleanups > 0 ? message.warning : message.success;
-          notify(
-            t(
-              failedCleanups > 0
-                ? "settings.general.cleanup.partial"
-                : "settings.general.cleanup.success",
-              {
-                threads: result.deletedThreads,
-                messages: result.deletedMessages,
-                failed: failedCleanups,
-                logs: (result.clearedLogBytes / 1024).toFixed(1),
-                media: mediaFiles,
-              },
-            ),
-          );
-          window.dispatchEvent(new Event("uichat:threads-cleaned"));
-        } catch (requestError) {
-          message.error(
-            requestError instanceof ApiError
-              ? requestError.message
-              : t("settings.general.cleanup.failed"),
-          );
-        } finally {
-          setIsCleaningConversations(false);
-        }
-      },
-      onCancel: () => void 0,
-    });
-  };
-
   const handleProxyFieldChange = (patch: Partial<ProxyFormState>) => {
     setProxyForm((previous) => ({ ...previous, ...patch }));
     setProxyError("");
@@ -527,17 +476,20 @@ export default function General() {
             </div>
           </div>
           <Button
-            variant="danger-ghost"
+            variant="secondary"
             size="sm"
             className="shrink-0 gap-1.5"
-            onClick={handleCleanupConversations}
-            disabled={isCleaningConversations}
+            onClick={() => setManagingStorage(true)}
           >
-            <Trash2 className="h-4 w-4" />
+            <HardDrive className="h-4 w-4" />
             {t("settings.general.cleanup.action")}
           </Button>
         </SectionCardRow>
       </SectionCard>
+
+      {managingStorage && (
+        <StorageCleanupDialog key={session?.user.id} onClose={() => setManagingStorage(false)} />
+      )}
 
       <SectionCard
         title={t("settings.general.proxy.title")}

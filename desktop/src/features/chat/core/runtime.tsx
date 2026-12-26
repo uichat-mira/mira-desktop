@@ -156,11 +156,27 @@ function AppChatRuntimeEffects({
   }, [runtime, storageKey]);
 
   useEffect(() => {
-    const handleThreadsCleaned = () => {
-      void runtime.loadThreads().then(() => {
-        if (!runtime.getState().activeThreadId) {
-          runtime.enterWelcomeState();
+    const handleThreadsCleaned = (event: Event) => {
+      const mediaChanged = (event as CustomEvent<{ mediaChanged?: boolean }>).detail?.mediaChanged;
+      void runtime.loadThreads().then(async () => {
+        if (!mediaChanged) return;
+        // List reconciliation intentionally preserves loaded message windows.
+        // Drop only stale media windows, leaving drafts and attached runs alone.
+        const state = runtime.getState();
+        const affected = new Set(state.threads.filter(thread =>
+          !runtime.isThreadBusy(thread.id) && thread.messages.some(message => message.metadata?.media)
+        ).map(thread => thread.id));
+        if (!affected.size) return;
+        runtime.store.setState({
+          hydratedThreadIds: state.hydratedThreadIds.filter(id => !affected.has(id)),
+          threads: state.threads.map(thread => affected.has(thread.id)
+            ? { ...thread, history: undefined, messages: [] } : thread),
+        });
+        if (state.activeThreadId && affected.has(state.activeThreadId)) {
+          await runtime.selectThread(state.activeThreadId);
         }
+      }).catch(() => {
+        // The runtime exposes the failed read through threadListStatus/threadStatus.
       });
     };
 

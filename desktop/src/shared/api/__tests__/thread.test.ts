@@ -18,7 +18,8 @@ import {
   archiveThread,
   restoreThread,
   deleteThread,
-  cleanupThreads,
+  previewCleanup,
+  executeCleanup,
   listChatWorkspaces,
   createChatWorkspace,
   updateChatWorkspace,
@@ -72,6 +73,7 @@ const sampleThreadWithMessages: ThreadWithMessages = {
 const sampleWorkspace: ChatWorkspace = {
   id: "ws-1",
   name: "Workspace",
+  isDefault: false,
   rootPath: "/workspace",
   status: "active",
   createdAt: "2026-07-06T00:00:00.000Z",
@@ -192,26 +194,22 @@ describe("thread api", () => {
     expect(result).toEqual({ deleted: true });
   });
 
-  it("cleanupThreads 清理对话", async () => {
-    const cleanupResult = {
-      deletedThreads: 2,
-      deletedMessages: 5,
-      failedThreads: 0,
-      failedAgentWorkspaces: 0,
-      clearedLogBytes: 1024,
-      media: {
-        attachments: { files: 1, bytes: 100 },
-        generatedImages: { files: 1, bytes: 200 },
-        generatedAudio: { files: 1, bytes: 300 },
-        generatedVideos: { files: 0, bytes: 0 },
-      },
-    };
-    vi.mocked(del).mockResolvedValueOnce(cleanupResult);
+  it("previews the selected categories or an isolated retry set without deleting data", async () => {
+    const selection = { categories: ["archived" as const], olderThanDays: 90 as const };
+    const { signal } = new AbortController();
+    vi.mocked(post).mockResolvedValueOnce({ token: "preview" });
+    expect(await previewCleanup(selection, signal)).toEqual({ token: "preview" });
+    expect(post).toHaveBeenCalledWith("/threads/cleanup/preview", selection, { ...noTimeoutConfig, signal });
+    await previewCleanup({ retryToken: "failed-only" });
+    expect(post).toHaveBeenLastCalledWith("/threads/cleanup/preview", { retryToken: "failed-only" }, noTimeoutConfig);
+    expect(del).not.toHaveBeenCalled();
+  });
 
-    const result = await cleanupThreads();
-
-    expect(del).toHaveBeenCalledWith("/threads/history", noTimeoutConfig);
-    expect(result).toEqual(cleanupResult);
+  it("executes only the reviewed cleanup token", async () => {
+    vi.mocked(post).mockResolvedValueOnce({ cleaned: 3, releasedBytes: 234 });
+    expect(await executeCleanup("confirmed")).toEqual({ cleaned: 3, releasedBytes: 234 });
+    expect(post).toHaveBeenCalledWith("/threads/cleanup/execute", { token: "confirmed" }, noTimeoutConfig);
+    expect(del).not.toHaveBeenCalled();
   });
 
   it("listChatWorkspaces 获取工作区列表", async () => {
