@@ -1,3 +1,4 @@
+import { privateMemoryAudience } from "@/integrations/pi-channel/bindings.js";
 import path from "node:path";
 import CONFIG from "@/config/index.js";
 import { createMemoryService } from "./memory-store.js";
@@ -16,4 +17,5 @@ const lazyConsolidator: MemoryConsolidator = {
   },
 };
 
-export const memoryService = createMemoryService(memoryRoot, lazyConsolidator);
+export const memoryService = createMemoryService(memoryRoot, lazyConsolidator, (userId, threadId, channel) =>
+  privateMemoryAudience(userId, threadId, channel));

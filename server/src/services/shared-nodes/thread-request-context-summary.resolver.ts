@@ -6,7 +6,18 @@ import type { RequestContextResolver } from "./thread-request-context.types.js";
  * Reuses the dedicated summary prompt builder so summary wording stays
  * centralized and does not drift when we tweak summary behavior later.
  */
-export const resolveSummaryContext: RequestContextResolver = ({ thread }) => {
+export const resolveSummaryContext: RequestContextResolver = ({ thread, userId }) => {
+  const scope = thread.memoryScope;
+  if (
+    scope &&
+    (scope.userId !== userId ||
+      scope.temporary ||
+      scope.scheduled ||
+      scope.child ||
+      scope.audience === "shared" ||
+      scope.audience === "unknown")
+  )
+    return null;
   const normalized = thread.contextSummary?.trim();
   if (!normalized) {
     return null;
@@ -15,6 +26,7 @@ export const resolveSummaryContext: RequestContextResolver = ({ thread }) => {
   return {
     message: {
       role: "system",
+      memoryProjection: "summary",
       content: createThreadContextSummaryPrompt(normalized),
     },
     executionNode: {

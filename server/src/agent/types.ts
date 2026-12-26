@@ -405,6 +405,8 @@ export interface AgentWorkspaceOutputDeclaration {
 /** Persisted application Run input. Historical JSON is read as stored; old
  * executor metadata does not become a native execution request. */
 export interface AgentRunRuntimeInput {
+  /** Host admission, never accepted from model or HTTP request fields. */
+  memoryScope?: import("@/memory/memory-access").MemoryScope & { access?: string };
   scheduleSource?: import("@/schedules/authority").ScheduleSource;
   channelAccess?: import("@/integrations/pi-channel/bindings").ChannelAccess;
   messages: NormalizedChatMessage[];

@@ -1,3 +1,4 @@
+import { currentMemoryScope, isMemoryTool } from "./memory-authority";
 import { channelAccessCurrent, currentConversationRoot } from "@/integrations/pi-channel/bindings";
 import type { NativeSkillCatalog } from "./skill";
 import { builtinSources } from "@/mcp/builtin.js";
@@ -116,6 +117,7 @@ export function createDurableGovernance(state: DurableHostContext, durableApprov
   const revoked=new Set<string>();
   const allowed = (name: string) => withAuthority(()=>{
     if(revoked.has(name))return false;
+    if (isMemoryTool(name) && (options.parentAllows || !currentMemoryScope(state))) return false;
     if (source && (!source.file || !initial.has(name) || !isScheduleRead(name))) return false;
     if (options.parentAllows && !options.parentAllows(name)) return false;
     if (options.delegation?.name === name) return true;

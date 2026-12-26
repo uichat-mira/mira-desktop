@@ -3,7 +3,9 @@ import type { ScheduleSource } from "@/schedules/authority";
 import type { ConfiguredContextInput } from "@/agent/configured-context-window";
 import { createHash } from "node:crypto";
 import { getHarnessEnvironmentSnapshot } from "@/harness/environment.js";
-import { channelAccessCurrent, currentConversationRoot, ensureConversationRoot, isSharedAudience, type Binding } from "@/integrations/pi-channel/bindings.js";
+import { channelAccessCurrent, currentConversationRoot, ensureConversationRoot, privateMemoryAudience, type Binding } from "@/integrations/pi-channel/bindings.js";
+import { privateMemoryScope, type MemoryScope } from "@/memory/memory-access.js";
+import { memoryService } from "@/memory/runtime.js";
 import { threadService } from "@/services/thread.service.js";
 import {
   roleService,
@@ -23,17 +25,33 @@ import { resolveChatToolSurface } from "./chat-tool-surface.js";
 import { badRequest, createRouteError } from "@/utils/route-errors.js";
 import type { ProviderChatBody, ProviderChatParams } from "./types.js";
 
+function admitMemory(scope: MemoryScope): MemoryScope {
+  if (privateMemoryScope(scope)) {
+    try {
+      const settings = memoryService.accessState(scope.userId);
+      if (settings.enabled && settings.access) return { ...scope, access: settings.access };
+    } catch {
+      // A settings read failure must not authorize memory or block the chat itself.
+      return { ...scope, disabled: true };
+    }
+  }
+  return { ...scope, disabled: true };
+}
+
 const collectThreadRequestContext = (
   thread: NonNullable<ReturnType<typeof threadService.getThreadSummaryById>>,
   userId: number,
   workspaceRoot: string,
   privateContext: boolean,
+  memoryScope: MemoryScope,
 ) => {
   const { terminal } = getHarnessEnvironmentSnapshot();
   return threadRequestContextNode.createRequestContext(
     {
       ...thread,
-      ...(privateContext ? {} : { roleId: null, memoryContext: null, contextSummary: null }),
+      ...(privateContext ? {} : { roleId: null, contextSummary: null }),
+      memoryScope,
+      memoryContext: memoryScope.disabled ? null : undefined,
       executionEnvironment: {
         platform: process.platform,
         shellFamily: terminal.shellProfile.shellFamily,
@@ -111,7 +129,7 @@ async function preflightHostChat(input: ConfiguredContextInput & { userId: numbe
 /** Shared admission for the Desktop editor and authenticated append-only callers.
  * The callback is internal and runs synchronously inside the Host transaction. */
 export async function submitHostChat({
-  userId, provider, body, isRemoteCaller, localBrowserToken, channelBinding, onAdmitted,
+  userId, provider, body, isRemoteCaller, localBrowserToken, channelBinding, onAdmitted, temporary,
 }: {
   userId: number | undefined;
   provider: ProviderChatParams["provider"];
@@ -120,6 +138,8 @@ export async function submitHostChat({
   localBrowserToken?: string;
   /** Trusted server-side binding only. Never sourced from the chat request body. */
   channelBinding?: Binding;
+  /** Host-selected session mode. Client hints can only narrow access. */
+  temporary?: boolean;
   onAdmitted?: (runId: string) => void;
 }) {
   let messages = normalizeProxyChatMessages(body.messages);
@@ -170,8 +190,16 @@ export async function submitHostChat({
   if (channelAccess && !channelAccessCurrent(userId, threadId, channelAccess)) throw badRequest("Channel binding changed");
   const root = ensureConversationRoot(userId, threadId, channelAccess);
   if (!root) throw badRequest("Agent workspace is unavailable");
-  const privateContext = !isSharedAudience(channelAccess);
-  const requestContextMessages = collectThreadRequestContext(thread, userId, root, privateContext);
+  const audience = privateMemoryAudience(userId, threadId, channelAccess);
+  const privateContext = audience === "desktop" || audience === "owner";
+  const suppressMemory = "memoryContext" in body && body.memoryContext !== undefined;
+  const scope: MemoryScope = {
+    userId, audience, knowledgeBaseId: thread.knowledgeBaseId,
+    temporary: temporary === true || ("temporary" in body && body.temporary === true),
+    disabled: suppressMemory,
+  };
+  let memoryScope = admitMemory(scope);
+  let requestContextMessages = collectThreadRequestContext(thread, userId, root, privateContext, memoryScope);
   const roleParams = privateContext ? resolveThreadRoleLlmParams(thread.roleId, userId) : undefined;
   const selected = threadModel(threadId);
   const roleLlmParams = selected ? { ...roleParams, threadModel: selected } : roleParams;
@@ -185,6 +213,11 @@ export async function submitHostChat({
   const workspaceRoot = currentConversationRoot(userId, threadId, channelAccess);
   if (!workspaceRoot || workspaceRoot !== root) throw tailConflict();
   if (channelAccess && !channelAccessCurrent(userId, threadId, channelAccess)) throw badRequest("Channel binding changed");
+  if (privateMemoryAudience(userId, threadId, channelAccess) !== audience) throw tailConflict();
+  if (memoryScope.access && admitMemory(scope).access !== memoryScope.access) {
+    memoryScope = { ...scope, disabled: true };
+    requestContextMessages = requestContextMessages.filter(m => m.memoryProjection !== "memory");
+  }
   const latest=messages.at(-1);
   if(latest?.role!=="user")throw badRequest("Durable chat requires a final user turn");
   const parentId=appendRequest?body.messageId!:(latest.id?.trim()?latest.id:body.messageId?.trim()?body.messageId:crypto.randomUUID());
@@ -194,7 +227,7 @@ export async function submitHostChat({
   return startDurableChat({localReader:!isRemoteCaller,onAdmitted,threadId,userId,assistantMessageId,parentId,
     goalText:getNormalizedMessageText(latest).trim()||"回答用户当前问题",
     effortModels:prepared.effortModels,
-    runtimeInput:{messages:prepared.messages,durableChildEnabled:prepared.durableChildEnabled,nativeModelProvider:prepared.nativeModelProvider,requestContextMessages,params:roleLlmParams,
+    runtimeInput:{memoryScope,messages:prepared.messages,durableChildEnabled:prepared.durableChildEnabled,nativeModelProvider:prepared.nativeModelProvider,requestContextMessages,params:roleLlmParams,
       workspaceRoot,requestedToolGroupIds:body.requestedToolGroupIds, ...(channelAccess && { channelAccess })},
     persistParent:()=>{
       // The append implementation checks tail, duplicate and pending

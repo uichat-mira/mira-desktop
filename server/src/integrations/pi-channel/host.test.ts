@@ -430,15 +430,28 @@ it("opens a shared thread on the first mention, with separate groups, topics and
   }
 }, 15000);
 
+function isolateChannelMemory(name: string) {
+  const memoryRoot = path.join(root, name);
+  const isolated = new MemoryService(new FileMemoryRepository(memoryRoot),
+    { propose: async () => [] }, new FileMemoryTurnLedger(memoryRoot));
+  const access = vi.spyOn(memoryService, "accessState").mockImplementation(id => isolated.accessState(id));
+  const read = vi.spyOn(memoryService, "buildContextSync").mockImplementation(id => isolated.buildContextSync(id));
+  const projection = vi.spyOn(memoryService, "projectionState").mockImplementation(id => isolated.projectionState(id));
+  return { isolated, read, access, projection, restore() {
+    projection.mockRestore();
+    read.mockRestore();
+    access.mockRestore();
+  } };
+}
+
 it("keeps personal memory out of group and guest turns and locks a guest transcript to its peer", async () => {
   const { app, send } = await openHost();
   const guestId = newThread(), roomId = newThread();
   const guest = { ...address, senderId: "other", chatId: "other", threadId: guestId };
   const room = { ...address, kind: "group" as const, chatId: "room-memory", threadId: roomId };
-  const memory = vi.spyOn(memoryService, "buildContextSync").mockReturnValue({
-    content: "OWNER-ONLY-CANARY", recordCount: 1, updatedAt: null,
-  } as ReturnType<typeof memoryService.buildContextSync>);
+  const memory = isolateChannelMemory("private-audience");
   try {
+    await memory.isolated.createManual(userId, { kind: "preference", content: "OWNER-ONLY-CANARY" });
     const restricted = bindThread(userId, guest);
     bindThread(userId, room);
     const group = { target: { ...target, kind: room.kind, chatId: room.chatId }, mentioned: true };
@@ -455,6 +468,14 @@ it("keeps personal memory out of group and guest turns and locks a guest transcr
     await settled(guestId);
     expect(calls.at(-1)).toContain("guest request");
     expect(calls.at(-1)).toContain("guest follow-up");
+    for (const raw of calls.slice(-3)) {
+      const request = JSON.parse(raw);
+      expect(raw).not.toMatch(/OWNER-ONLY-CANARY|recordCount|memoryProjection|长期记忆：/);
+      expect(request.tools?.map((tool: { function: { name: string } }) => tool.function.name) ?? [])
+        .not.toEqual(expect.arrayContaining([expect.stringMatching(/^(?:memory|session_search)(?:_|$)/)]));
+    }
+    expect(memory.read).not.toHaveBeenCalled();
+    expect((await memory.isolated.getOverview(userId)).records).toHaveLength(1);
     const count = calls.length;
     threadService.createMessage(roomId, userId, { role: "user", content: "desktop-only",
       parts: [{ type: "text", text: "desktop-only" }] });
@@ -470,7 +491,7 @@ it("keeps personal memory out of group and guest turns and locks a guest transcr
     expect(calls.at(-1)).toContain("OWNER-ONLY-CANARY");
     expect(() => bindThread(userId, { ...guest, threadId: ownerId })).toThrow();
   } finally {
-    memory.mockRestore();
+    memory.restore();
     await app.close();
   }
 }, 15000);
@@ -1312,11 +1333,9 @@ async function desktopTurn(threadId: string, text: string) {
 }
 
 it("continues a desktop choice on mobile with independent memory and persona, even after summary and reopen", async () => {
-  const memoryRoot = path.join(root, "mpc-memory");
-  const isolated = new MemoryService(new FileMemoryRepository(memoryRoot),
-    { propose: async () => [] }, new FileMemoryTurnLedger(memoryRoot));
+  const memory = isolateChannelMemory("mpc-memory");
+  const isolated = memory.isolated;
   await isolated.createManual(userId, { kind: "preference", content: "用户偏好用薄荷绿标记已完成的任务。" });
-  const memory = vi.spyOn(memoryService, "buildContextSync").mockImplementation(id => isolated.buildContextSync(id));
   const role = roleService.createRole({ userId, name: "校对员", prompt: { persona: "擅长古籍校订" } });
   const summary = vi.spyOn(utilityModel, "generateText").mockResolvedValue("压缩记录：第二个方案选榆木。");
   const { app, send } = await openHost();
@@ -1353,7 +1372,7 @@ it("continues a desktop choice on mobile with independent memory and persona, ev
       expect(history(id).slice(-4).map(m => m.role)).toEqual(["user", "assistant", "user", "assistant"]);
     }
   } finally {
-    memory.mockRestore();
+    memory.restore();
     summary.mockRestore();
     await app.close();
   }

@@ -64,6 +64,7 @@ export type NormalizedChatMessage = {
    * project only role/content/parts, so this field never enters provider payloads.
    */
   requestContextScope?: "agent-execution";
+  memoryProjection?: "memory" | "summary";
 };
 
 export const getNormalizedMessageText = (

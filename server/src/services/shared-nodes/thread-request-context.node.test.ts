@@ -1,4 +1,5 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
+import { memoryService } from "@/memory/runtime.js";
 import { roleService } from "@/services/role.service.js";
 import { threadRequestContextNode } from "./thread-request-context.node.js";
 
@@ -81,6 +82,7 @@ describe("threadRequestContextNode", () => {
     expect(context.messages[0]).toEqual({
       role: "system",
       content: expect.stringContaining("线程摘要"),
+      memoryProjection: "summary",
     });
     expect(context.messages[0]?.content).toContain("用户偏好简洁回答");
   });
@@ -123,6 +125,7 @@ describe("threadRequestContextNode", () => {
   });
 
   it("keeps resolver order stable when memory is present: role, summary, memory, agent", () => {
+    vi.spyOn(memoryService, "accessState").mockReturnValue({ enabled: true, autoRemember: false, access: "live" });
     vi.spyOn(roleService, "getRoleById").mockReturnValue({
       id: "role-1",
       name: "Programmer",
@@ -148,6 +151,7 @@ describe("threadRequestContextNode", () => {
         roleId: "role-1",
         contextSummary: "当前线程摘要",
         contextSummaryUpdatedAt: "2026-06-26T00:00:00.000Z",
+        memoryScope: { userId: 1, audience: "desktop", access: "live" },
         memoryContext: "用户长期偏好：先给结论。",
         memoryContextUpdatedAt: "2026-06-27T00:00:00.000Z",
       },
@@ -158,6 +162,7 @@ describe("threadRequestContextNode", () => {
     expect(context.messages[0]?.content).toContain("角色名：Programmer");
     expect(context.messages[1]?.content).toContain("线程摘要");
     expect(context.messages[2]?.content).toContain("长期记忆");
+    expect(context.messages[2]?.memoryProjection).toBe("memory");
     expect(context.messages[3]?.content).toContain("智能体模式");
     expect(context.messages[3]?.requestContextScope).toBe("agent-execution");
   });

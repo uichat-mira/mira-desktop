@@ -1,3 +1,5 @@
+import type { ChannelAccess } from "@/integrations/pi-channel/bindings";
+import { memoryAllowed, privateMemoryScope, type MemoryScope, type MemoryAudience } from "./memory-access.js";
 import { FileMemoryRepository } from "./file-memory.repository.js";
 import { validateMemoryPatchProposals } from "./memory-policy.js";
 import { VersionedMemoryRepository } from "./versioned-memory.repository.js";
@@ -54,7 +56,11 @@ const createManualSource = (): MemorySource => ({
 
 type Repository = FileMemoryRepository | VersionedMemoryRepository;
 
+export type AudienceResolver = (userId: number, threadId: string, channel?: ChannelAccess) => MemoryAudience;
+type ConversationGrant = { scope: MemoryScope; channelAccess?: ChannelAccess; action: "write" | "learn" };
+
 export class MemoryService {
+  private readonly cancellations = new Map<number, number>();
   private readonly legacyProjection = new LegacyMemoryProjection();
   private readonly commitQueues = new Map<number, Promise<void>>();
 
@@ -62,6 +68,7 @@ export class MemoryService {
     private readonly storage: Repository | ((userId: number) => Repository),
     private readonly consolidator: MemoryConsolidator,
     private readonly turnLedger: MemoryTurnLedger,
+    private readonly audience?: AudienceResolver,
   ) {}
 
   private repositoryFor(userId: number) {
@@ -86,18 +93,31 @@ export class MemoryService {
     );
   }
 
-  admitConversation(userId: number, source: ConversationMemorySource) {
-    return this.versioned(userId).admitConversation(userId, source);
+  private permitted(userId: number, source: ConversationMemorySource, grant?: ConversationGrant) {
+    // Standalone repositories have no host route. Hosted services always
+    // require a live binding, including after waiting for a serialized write.
+    if (!this.audience) return !grant;
+    if (!grant || !privateMemoryScope(grant.scope) || !grant.scope.access ||
+        grant.scope.userId !== userId ||
+        this.audience(userId, source.threadId, grant.channelAccess) !== grant.scope.audience) return false;
+    return memoryAllowed(grant.scope, grant.action, this.accessState(userId));
+  }
+
+  admitConversation(userId: number, source: ConversationMemorySource, grant?: ConversationGrant) {
+    if (!this.permitted(userId, source, grant)) throw new MemoryChangeError("unavailable");
+    const admission = this.versioned(userId).admitConversation(userId, source);
+    return { ...admission, grant: grant && structuredClone(grant) };
   }
 
   recordConversation(
     userId: number,
-    admission: ReturnType<VersionedMemoryRepository["admitConversation"]>,
+    admission: ReturnType<MemoryService["admitConversation"]>,
     changes: MemoryConversationChange[],
   ) {
-    return this.runCommitSerialized(userId, async () =>
-      this.versioned(userId).recordConversation(userId, admission, changes),
-    );
+    return this.runCommitSerialized(userId, async () => {
+      if (!this.permitted(userId, admission.source, admission.grant)) throw new MemoryChangeError("unavailable");
+      return this.versioned(userId).recordConversation(userId, admission, changes);
+    });
   }
 
   private runCommitSerialized<T>(userId: number, operation: () => Promise<T>): Promise<T> {
@@ -136,6 +156,7 @@ export class MemoryService {
   }
 
   setEnabled(userId: number, enabled: boolean): Promise<MemoryOverview> {
+    if (!enabled) this.cancellations.set(userId, (this.cancellations.get(userId) ?? 0) + 1);
     return this.runCommitSerialized(userId, async () => {
       const repository = this.repositoryFor(userId);
       if (repository instanceof VersionedMemoryRepository) {
@@ -179,11 +200,17 @@ export class MemoryService {
   }
 
   async commitTurn(input: {
+    grant?: ConversationGrant;
     userId: number;
     source: ConversationMemorySource;
     userText: string;
     assistantText: string;
   }): Promise<MemoryApplyResult> {
+    const generation = this.cancellations.get(input.userId);
+    const allowed = () => this.cancellations.get(input.userId) === generation &&
+      (!input.grant || input.grant.action === "learn") &&
+      this.permitted(input.userId, input.source, input.grant);
+    if (!allowed()) return { ...EMPTY_APPLY_RESULT };
     const userText = input.userText.trim();
     const assistantText = input.assistantText.trim();
     if (!userText || !assistantText) {
@@ -191,6 +218,7 @@ export class MemoryService {
     }
 
     return this.runCommitSerialized(input.userId, async () => {
+      if (!allowed()) return { ...EMPTY_APPLY_RESULT };
       // V1's unversioned consolidator cannot write through a V2 cutover.
       const repository = this.repositoryFor(input.userId);
       if (repository instanceof VersionedMemoryRepository) {
@@ -206,6 +234,7 @@ export class MemoryService {
       }
 
       const existing = await repository.list(input.userId);
+      if (!allowed()) return { ...EMPTY_APPLY_RESULT };
       const proposals = await this.consolidator.propose({
         userId: input.userId,
         source: input.source,
@@ -213,6 +242,7 @@ export class MemoryService {
         assistantText,
         existing,
       });
+      if (!allowed()) return { ...EMPTY_APPLY_RESULT };
       const patches = validateMemoryPatchProposals({
         proposals,
         automatic: true,

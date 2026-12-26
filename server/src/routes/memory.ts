@@ -1,6 +1,7 @@
 import type { FastifyPluginAsync, FastifyRequest, RouteGenericInterface } from "fastify";
 import { z } from "zod";
 import { requireAuth } from "@/db/auth.db.js";
+import { memoryAllowed } from "@/memory/memory-access.js";
 import { memoryService } from "@/memory/runtime.js";
 import {
   MemoryChangeError,
@@ -10,7 +11,7 @@ import {
 } from "@/memory/types.js";
 import { errorEnvelope, idParamsSchema, successEnvelope } from "@/routes/schema-helpers.js";
 import { success } from "@/utils/index.js";
-import { badRequest, createRouteError, notFound, routeHandler } from "@/utils/route-errors.js";
+import { badRequest, createRouteError, forbidden, notFound, routeHandler } from "@/utils/route-errors.js";
 
 const MEMORY_KIND_VALUES = ["preference", "fact", "decision", "constraint"] as const;
 
@@ -114,6 +115,16 @@ const mutationResponses = (properties: Record<string, unknown>) => ({
 
 const memoryRoute: FastifyPluginAsync = async (app) => {
   app.addHook("preHandler", requireAuth);
+  app.addHook("preHandler", async (request) => {
+    const user = request.authUser;
+    const remote = request.remoteDevice || request.cloudRemoteCaller;
+    if (
+      !user ||
+      !memoryAllowed({ userId: user.id, audience: remote ? "unknown" : "desktop" }, "manage")
+    ) {
+      throw forbidden("Memory management requires the local owner");
+    }
+  });
 
   app.post(
     "/memory/preview",

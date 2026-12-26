@@ -4,6 +4,7 @@ import type { ConfiguredContextInput } from "../configured-context-window";
 /** Host request facts, not an execution state machine. Native Tasks and Entries
  * own the evolving run, including approval and tool results. */
 export interface DurableHostRequest extends ConfiguredContextInput {
+  memoryScope?: AgentRunRuntimeInput["memoryScope"];
   channelAccess?: AgentRunRuntimeInput["channelAccess"];
   scheduleSource?: AgentRunRuntimeInput["scheduleSource"];
   runId: string;
@@ -23,6 +24,7 @@ export interface DurableHostContext extends DurableHostRequest {
 
 export function createDurableHostContext(input: DurableHostRequest): DurableHostContext {
   return {
+    memoryScope:input.memoryScope,
     channelAccess:input.channelAccess,
     scheduleSource:input.scheduleSource,
     runId:input.runId, runControlLeaseId:input.runControlLeaseId,

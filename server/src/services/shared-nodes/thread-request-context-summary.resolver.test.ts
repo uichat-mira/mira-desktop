@@ -36,6 +36,7 @@ describe("resolveSummaryContext", () => {
 
     expect(context?.message).toEqual({
       role: "system",
+      memoryProjection: "summary",
       content: expect.stringContaining("线程摘要"),
     });
     expect(context?.message?.content).toContain("用户偏好简洁回答，并保持当前调试上下文。");

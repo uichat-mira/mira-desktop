@@ -1,6 +1,7 @@
 import { newChannelThread } from "./presets";
 import { randomUUID } from "node:crypto";
 import { z } from "zod";
+import type { MemoryAudience } from "@/memory/memory-access.js";
 import { getSqlite } from "@/db";
 import { chatWorkspaceRepository, threadRepository, userRepository } from "@/db/repositories";
 import { privateAgentWorkspaceService } from "@/services/agent-workspace.service.js";
@@ -185,6 +186,25 @@ export function channelAccessCurrent(userId: number, threadId: string, access: C
   if (!row) return false;
   const current = resolveBinding(userId, binding(row));
   return current?.id === access.id && current.audience === access.audience;
+}
+
+// A Desktop reopening a guest/group conversation has no channelAccess, but
+// its transcript remains reserved even after the binding has been revoked.
+export function privateMemoryAudience(
+  userId: number, threadId: string, access?: ChannelAccess,
+): MemoryAudience {
+  if (access !== undefined) {
+    if (!access?.id || !channelAccessCurrent(userId, threadId, access)) return "unknown";
+    return access.audience === "owner" ? "owner" : "shared";
+  }
+  if (!userRepository.findById(userId)?.isActive || !writable(userId, threadId)) return "unknown";
+  const db = getSqlite();
+  const tables = db.prepare(
+    "SELECT name FROM sqlite_master WHERE type='table' AND name IN ('pi_channel_group_threads','pi_channel_bindings')",
+  ).all();
+  if (tables.length === 0) return "desktop";
+  if (tables.length !== 2) return "unknown";
+  return reservation(threadId) !== undefined ? "shared" : "desktop";
 }
 
 // Called only on a new authenticated WeCom, Feishu or QQ mention, never on reply checks or replays.

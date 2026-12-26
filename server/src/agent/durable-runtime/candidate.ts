@@ -1,3 +1,4 @@
+import { restrictMemoryTools } from "./memory-authority";
 import type { AgentEffort, ModelEffort } from "@ui-chat-mira/core/agent-effort";
 import type { Models } from "pi-ai-durable";
 import { scheduledModels, type CurrentModel } from "./schedule-models";
@@ -100,7 +101,9 @@ export async function openPreparedDurableMain(
   };
   const mainEffort=effective(binding.effort,run.runtimeInput.nativeEffort?.main);
   const childEffort=effective(binding.childEffort,run.runtimeInput.nativeEffort?.child);
-  const state: DurableHostContext = createDurableHostContext(input);
+  const state: DurableHostContext = createDurableHostContext({
+    ...input, memoryScope: source ? undefined : run.runtimeInput.memoryScope,
+  });
   // One run owns one Terminal environment fact source: Main and its delegated
   // Child share a single probe, and a new run probes again so installation,
   // workspace or PATH changes are visible without a separate cache service.
@@ -189,6 +192,7 @@ export async function openPreparedDurableMain(
       if (!state.toolExposure) {
         throw new Error("Canonical capability preparation did not produce a fresh governed scope.");
       }
+      state.toolExposure = restrictMemoryTools(state, state.toolExposure);
       if (isAgentRunCancellationRequested(input.runId, input.runControlLeaseId)) throw new Error("Run cancelled.");
       if (options.child && !binding.childModel) {
         throw new Error("Child candidate requires a configured Main model.");
