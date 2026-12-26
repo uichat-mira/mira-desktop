@@ -17,6 +17,8 @@ import { userRepository } from "@/db/repositories/user.repository";
 import { createTimestampedTestArtifactPath } from "@/test-support/artifacts";
 import { sendRouteError } from "@/utils/route-errors";
 
+import { recall, discardMemoryIndex } from "@/memory/recall";
+import * as encoding from "@/memory/memory-encoder";
 import memoryRoute from "./memory";
 import { FileMemoryRepository } from "@/memory/file-memory.repository";
 import { createMemoryService } from "@/memory/memory-store";
@@ -57,6 +59,7 @@ function restart() {
   );
 }
 beforeEach(async () => {
+  vi.stubEnv("MIRA_MEMORY_EMBED_PORT", "");
   root = createTimestampedTestArtifactPath("memory", "chat-actions");
   fs.mkdirSync(root, { recursive: true });
   vi.stubEnv("JWT_SECRET", randomUUID());
@@ -150,6 +153,69 @@ function turn(content: string, overrides: Record<string, unknown> = {}) {
     invoke: (args: object) => executeMemoryAction({ userId: owner, ...target }, args),
   };
 }
+const search = (query: string, question = query) =>
+  recall({ scope: {userId: owner, audience:"desktop"}, query, question });
+
+it("finds an early user message once, rejects changes and never searches temporary or foreign threads", async () => {
+  const db=getSqlite();
+  const first=turn("潮汐计划改在北楼三层");
+  db.prepare("INSERT INTO threads(id,user_id,title,temporary) VALUES('temp',?,'',1),('other',?,'',0)").run(owner,account().login.owner);
+  const insert=db.prepare("INSERT INTO messages(id,thread_id,role,content) VALUES(?,?,?,?)");
+  for(let i=0;i<51;i++) insert.run(randomUUID(),"thread","user","记录条目"+i);
+  for(const id of ["temp","other"]) insert.run(randomUUID(),id,"user","潮汐计划在南楼");
+  insert.run(randomUUID(),"thread","assistant","潮汐计划在西楼");
+  turn("潮汐计划是不是换到东楼了？");
+  const found=await search("潮汐计划");
+  expect(found.matches).toMatchObject([{text:"潮汐计划改在北楼三层",source:{threadId:"thread",userMessageId:first.parent}}]);
+  expect(found.usedVector).toBe(false);
+  discardMemoryIndex();
+  expect((await search("潮汐计划")).matches).toEqual(found.matches);
+  for(const audience of ["shared","unknown"] as const)
+    await expect(recall({query:"潮汐计划",question:"潮汐计划",scope:{userId:owner,audience}})).rejects.toThrow();
+  db.prepare("UPDATE messages SET content='潮汐计划在中庭' WHERE id=?").run(first.parent);
+  expect(found.check).toThrow();
+  const edited=await search("潮汐计划");
+  expect(edited.matches.map(m=>m.text)).toEqual(["潮汐计划在中庭"]);
+  db.prepare("DELETE FROM messages WHERE id=?").run(first.parent);
+  expect(edited.check).toThrow();
+  expect((await search("潮汐计划")).matches).toEqual([]);
+  expect((await service.getOverview(owner)).records).toEqual([]);
+});
+
+it("checks canonical rows again after slow local encoding and falls back on encoder failure", async () => {
+  const row=turn("琥珀项目暂停上线");
+  const encoder=vi.spyOn(encoding,"localMemoryEncoder");
+  try {
+    const embed=vi.fn(async(input:string[])=>{
+      if(input[0].includes("暂停")) getSqlite().prepare("DELETE FROM messages WHERE id=?").run(row.parent);
+      return input.map(()=>Float32Array.of(1));
+    });
+    encoder.mockReturnValue({descriptor:{id:"local",model:"test",dimensions:1,fingerprint:"test"},
+      stats:{cacheHits:0,providerRequests:0,textsSent:0},embed});
+    await expect(search("发版")).rejects.toMatchObject({code:"conflict"});
+    expect((await search("发版")).matches).toEqual([]);
+    turn("琥珀项目可以上线");
+    embed.mockRejectedValue(Error("offline"));
+    const result=await search("琥珀");
+    expect(result.usedVector).toBe(false);
+    expect(result.matches).toMatchObject([{text:"琥珀项目可以上线"}]);
+    await service.setEnabled(owner,false);
+    expect(result.check).toThrow();
+    await expect(search("琥珀")).rejects.toThrow();
+  } finally {encoder.mockRestore()}
+});
+
+it("requires a real historical question and keeps forgotten versions out of the entire result",async()=>{
+  const first=await service.change(owner,{operationId:randomUUID(),action:"create",kind:"constraint",content:"澄灯每分钟 23 次"});
+  const next=await service.change(owner,{operationId:randomUUID(),action:"replace",id:first.id,expectedVersion:first.version,kind:"constraint",content:"澄灯每分钟 31 次"});
+  expect((await search("之前澄灯","现在澄灯呢")).matches.map(x=>x.text)).toEqual(["澄灯每分钟 31 次"]);
+  const dated=await search("澄灯","之前澄灯呢");
+  expect(dated.matches).toContainEqual(expect.objectContaining({text:"澄灯每分钟 23 次",period:"past",source:{type:"manual"}}));
+  await service.change(owner,{operationId:randomUUID(),action:"forget",id:next.id,expectedVersion:next.version});
+  expect(dated.check).toThrow();
+  expect((await search("之前澄灯")).matches).toEqual([]);
+});
+
 it("upgrades only on explicit request, keeps enabled separate and locates an exact source",async()=>{
  const call=(url:string,payload:object,method:"POST"|"PUT"="POST")=>app.inject({method,headers:user.headers,url:"/memory/"+url,payload});
  await new FileMemoryRepository(root).updateSettings(owner,{enabled:false});

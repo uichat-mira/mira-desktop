@@ -1,4 +1,4 @@
-import { MEMORY_TOOL } from "../../tools/native/memory.tool.js";
+import { MEMORY_TOOL, SESSION_SEARCH } from "../../tools/native/memory.tool.js";
 import { sharedOfficeTool } from "../../integrations/feishu-office/bot-identity.js";
 import type { ToolDefinition } from "../../tools/core/definitions.js";
 import type { HarnessExposurePolicyInput } from "./types.js";
@@ -12,7 +12,7 @@ export const getDefinitionBlockReason = (
   definition: ToolDefinition,
   input?: HarnessExposurePolicyInput,
 ): string | undefined => {
-  if (definition.id === MEMORY_TOOL && (!input?.nativeAgent || input.sharedWorkspace || input.source !== "agent_intent"))
+  if ((definition.id === MEMORY_TOOL || definition.id === SESSION_SEARCH) && (!input?.nativeAgent || input.sharedWorkspace || input.source !== "agent_intent"))
     return "This capability requires the account owner's private conversation.";
   if (definition.source === "internal" && definition.domain === "pi_channel") {
     // Only Durable has an authenticated run, user and conversation. Its

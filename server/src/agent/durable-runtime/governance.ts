@@ -1,5 +1,6 @@
-import { MEMORY_TOOL, memoryCall, memoryTool } from "@/tools/native/memory.tool";
-import { memoryToolAllowed, isMemoryTool } from "./memory-authority";
+import { messageText } from "../configured-context-window";
+import { MEMORY_TOOL, SESSION_SEARCH, memoryCall, memoryTool, sessionSearchTool } from "@/tools/native/memory.tool";
+import { currentMemoryScope, memoryToolAllowed, isMemoryTool } from "./memory-authority";
 import { PROPOSE_SCHEDULE, scheduleProposalCall, scheduleProposalTool } from "@/tools/native/schedule-proposal.tool";
 import { proposalAuthor } from "@/schedules/proposal-authority";
 import { safeCall } from "./public-events";
@@ -122,7 +123,7 @@ export function createDurableGovernance(state: DurableHostContext, durableApprov
   const allowed = (name: string) => withAuthority(()=>{
     if(revoked.has(name))return false;
     if (isMemoryTool(name) && (!durableApproval || options.parentAllows ||
-        (name === MEMORY_TOOL && getToolImplementation(name) !== memoryTool) || !memoryToolAllowed(state))) return false;
+        getToolImplementation(name) !== (name === MEMORY_TOOL ? memoryTool : sessionSearchTool) || !memoryToolAllowed(state))) return false;
     if (source && (!source.file || !initial.has(name) || !isScheduleRead(name))) return false;
     if (name === PROPOSE_SCHEDULE && (!durableApproval || options.parentAllows || state.channelAccess ||
         getToolImplementation(name) !== scheduleProposalTool || !proposalAuthor(state))) {
@@ -269,14 +270,30 @@ export function createDurableGovernance(state: DurableHostContext, durableApprov
             result=await skillReadScope.run(skillRead,async()=>{
               if (durableApproval) {
                 const execute = () => executeGatedTool(state, meta.toolId, args as Record<string,unknown>, api, context);
-                if (meta.toolId !== PROPOSE_SCHEDULE && meta.toolId !== MEMORY_TOOL) return execute();
+                if (meta.toolId !== PROPOSE_SCHEDULE && !isMemoryTool(meta.toolId)) return execute();
                 if (api.conversationId !== ROOT_CONVERSATION_ID)
                   return { status: "blocked" as const, text: "This action requires the original Main conversation." };
-                const scope = meta.toolId === MEMORY_TOOL ? memoryCall : scheduleProposalCall;
-                return scope.run({
+                const search = meta.toolId === SESSION_SEARCH ? {
+                  state,
+                  async lookup(query: string, signal: AbortSignal) {
+                    const {recall} = await import("@/memory/recall");
+                    const scope = currentMemoryScope(state);
+                    const turn = state.messages.at(-1);
+                    if (!scope || !turn || turn.role !== "user") throw Error("Search is unavailable");
+                    const result = await recall({
+                      query, scope, question: messageText(turn), exclude: turn.id, signal,
+                      authorize: () => Boolean(currentMemoryScope(state)),
+                    });
+                    return { check: result.check, text: JSON.stringify({ candidates: result.matches }) };
+                  },
+                } : undefined;
+                const scope = isMemoryTool(meta.toolId) ? memoryCall : scheduleProposalCall;
+                const origin = {
+                  ...(search && { search }),
                   runId: state.runId, threadId: state.threadId, userId: state.userId,
                   taskId: api.taskId, callId: safeCall(api.callId),
-                }, execute);
+                };
+                return scope.run(origin, execute);
               }
               let frozen;
               try{frozen=freezeNativeCall(meta.toolId,args as Record<string,unknown>);}

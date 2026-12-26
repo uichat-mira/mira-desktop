@@ -60,7 +60,8 @@ const model = http.createServer(async (req, res) => {
     "\n\n";
   if (calls.length === 2) await beforeCall?.();
   res.writeHead(200, { "Content-Type": "text/event-stream" });
-  const name = calls.length === 1 ? "tool_search" : "memory";
+  const tool = action?.query && !action.action ? "session_search" : "memory";
+  const name = calls.length === 1 ? "tool_search" : tool;
   const invoke = action && calls.length <= 2;
   const delta = invoke
     ? {
@@ -71,7 +72,7 @@ const model = http.createServer(async (req, res) => {
             type: "function",
             function: {
               name,
-              arguments: JSON.stringify(calls.length === 1 ? { query: "memory" } : action),
+              arguments: JSON.stringify(calls.length === 1 ? { query: tool } : action),
             },
           },
         ],
@@ -225,6 +226,18 @@ it.each([false,true])("keeps temporary history private across reopen with learni
   expect((await service.getOverview(userId)).records.map(r=>r.content)).toEqual(["PRIVATE-ORDINARY-763"]);
   expect(service.accessState(userId)).toMatchObject({enabled:true,autoRemember:auto});
 },60000);
+
+it("projects private search evidence only at owner model dispatch", async () => {
+  const origin=await send("晴岚会议定在竹园北楼");
+  const {run}=await send("晴岚会议在哪？",{query:"晴岚会议"});
+  expect(calls[1].names).toContain("session_search");
+  expect(calls[2].body).toContain("竹园北楼");
+  expect(calls[2].body).toContain(origin.run.assistantParentId);
+  expect(calls[2].body).not.toContain("mira-search:");
+  expect(JSON.stringify(run)).not.toContain("竹园北楼");
+  await send("晴岚会议在哪？",{query:"晴岚会议"},{audience:"guest"});
+  expect(calls.every(c=>!c.body.includes("竹园北楼") && !c.names.includes("session_search"))).toBe(true);
+}, 30000);
 
 async function invoke(text: string, args: Record<string, unknown>, audience?: "owner") {
   const { run, activity } = await send(text, args, { audience });

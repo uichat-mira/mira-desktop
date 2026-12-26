@@ -1,4 +1,4 @@
-import { memoryTool } from "../tools/native/memory.tool.js";
+import { memoryTool, sessionSearchTool } from "../tools/native/memory.tool.js";
 import { workspaceResource } from "../tools/resources/workspace-resource.js";
 import { writeTool } from "../tools/native/write.tool.js";
 import { editTool } from "../tools/native/edit.tool.js";
@@ -56,6 +56,7 @@ export const initializeHarnessRuntime = () => {
   registerTool(terminalSessionCompatibilityTool);
   registerTool(chujieLookTool, { resolveReadiness: resolveChujieReadiness });
   registerTool(memoryTool);
+  registerTool(sessionSearchTool);
   registerTool(scheduleProposalTool, { resolveReadiness: proposalReadiness });
   registerTool(chujieActTool, { resolveReadiness: resolveChujieReadiness });
   // External MCP persistence is optional at bootstrap time. Some callers

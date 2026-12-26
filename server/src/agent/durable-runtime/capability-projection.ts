@@ -1,5 +1,5 @@
 import { memoryToolAllowed, isMemoryTool } from "./memory-authority";
-import { MEMORY_TOOL } from "@/tools/native/memory.tool";
+import { MEMORY_TOOL, SESSION_SEARCH } from "@/tools/native/memory.tool";
 import { PROPOSE_SCHEDULE } from "@/tools/native/schedule-proposal.tool";
 import { proposalAuthor } from "@/schedules/proposal-authority";
 import { availableTargets, channelTool } from "@/integrations/pi-channel/delivery";
@@ -175,6 +175,9 @@ export function createDurableCapabilitySections(
         } else {
           entries.push(`- ${profile.title}: ${members.length === profile.supportingToolIds.length ? profile.description : members.map(d => d.title).join(", ")}`);
         }
+      }
+      if (available.has(SESSION_SEARCH)) {
+        entries.push("- For an owner's question about prior conversations or agreements use tool_search for session_search. Check evidence, distinguish old dates from current facts and do not assume the closest match answers the question.");
       }
       if (available.has(MEMORY_TOOL)) {
         entries.push("- Personal memory: use tool_search for memory on the owner's direct request to remember, correct, forget or show a source. Skip one-off instructions. A preview is not a change. Never claim success before the host confirms it.");

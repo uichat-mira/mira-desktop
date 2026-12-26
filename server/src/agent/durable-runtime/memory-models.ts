@@ -1,7 +1,8 @@
 import type { Context, Message, Models, ModelsRequestTransforms } from "pi-ai-durable";
 import { beforeModelSend, assertModelSend } from "@/language-models/request-guard";
-import { obsoleteEvidence, projectionVersion } from "@/memory/memory-evidence";
+import { asksAboutPast, obsoleteEvidence, projectionVersion } from "@/memory/memory-evidence";
 import { selectMemoryContext } from "@/memory/memory-selection";
+import { resolveSearch, SESSION_SEARCH } from "@/tools/native/memory.tool";
 import { memoryService } from "@/memory/runtime";
 import type { MemoryProjectionState } from "@/memory/types";
 import { createThreadMemoryContextPrompt } from "@/services/shared-nodes/thread-request-context-memory.resolver";
@@ -33,11 +34,7 @@ function live(state: DurableHostContext) {
 
 function memoryText(view: MemoryProjectionState, question: string) {
   let requested: MemoryProjectionState["historical"] = [];
-  if (
-    /之前|以前|曾经|原先|原来|当时|此前|过去|历史|旧(?:约定|规定|规则|限额)|\b(?:previous(?:ly)?|formerly|used to|originally)\b/iu.test(
-      question,
-    )
-  ) {
+  if (asksAboutPast(question)) {
     // A unit shared by two policies does not identify either one. Include
     // withdrawn rows as disambiguators only, never as historical candidates.
     const terms = new Set(
@@ -173,6 +170,8 @@ const summarizing = "context summarization assistant";
 
 function projectRequest(
   context: Context,
+  state: DurableHostContext,
+  checks: Array<() => void>,
   { view, slots, revoked, affected, evidence, current }: Snapshot,
 ): Context {
   const system = (value: string) => {
@@ -260,6 +259,20 @@ function projectRequest(
           : !stale(p) && !(p.type === "text" && evidence.contains(p.text)),
       );
       if (content.length) messages.push({ ...m, content });
+    } else if (m.role === "toolResult" && m.toolName === SESSION_SEARCH) {
+      if (!view || blocked.has(m.toolCallId)) continue;
+      let text = '{"candidates":[]}';
+      const grant = resolveSearch(state, JSON.stringify(m.content));
+      if (grant) {
+        try {
+          grant.check();
+          checks.push(grant.check);
+          text = grant.text;
+        } catch {
+          // A deleted message or expired fact invalidates the entire receipt.
+        }
+      }
+      messages.push({ ...m, content: [{ type: "text", text }] });
     } else if (m.role !== "toolResult" || !blocked.has(m.toolCallId)) {
       messages.push(m);
     }
@@ -276,10 +289,12 @@ export function memoryModels(state: DurableHostContext, models: Models): Models 
   if (state.scheduleSource || (!state.memoryScope && !state.requestContextMessages?.some(kind)))
     return models;
   function prepare(context: Context, options?: ModelsRequestTransforms) {
+    const checks: Array<() => void> = [];
     const projection = snapshot(state);
     const version = projection.view && projectionVersion(projection.view);
     function check() {
       assertModelSend(options);
+      for (const verify of checks) verify();
       if (!version) return;
       const view = live(state);
       if (!view || projectionVersion(view) !== version) {
@@ -287,7 +302,7 @@ export function memoryModels(state: DurableHostContext, models: Models): Models 
       }
     }
     return {
-      context: projectRequest(context, projection),
+      context: projectRequest(context, state, checks, projection),
       guard: {
         [beforeModelSend]: check,
         async transformHeaders(headers) {

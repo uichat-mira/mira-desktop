@@ -1,3 +1,4 @@
+export { tokenize } from './tokenizer.ts';
 export { AtlasDatabase, ATLAS_APPLICATION_ID, ATLAS_SCHEMA_VERSION } from './db.ts';
 export {
   CHUNK_STRATEGY,

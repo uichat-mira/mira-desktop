@@ -7,6 +7,10 @@ export type SourceMessage = { id?: string; role: string; content: string };
 const canonical = (text: string) => text.normalize("NFKC").toLowerCase().replace(/\s+/gu, "");
 const distinct = (text: string) => text.length >= 4 && /\p{L}/u.test(text);
 
+export function asksAboutPast(question: string) {
+  return /之前|以前|曾经|原先|原来|当时|此前|过去|历史|旧(?:约定|规定|规则|限额)|\b(?:previous(?:ly)?|formerly|used to|originally)\b/iu.test(question);
+}
+
 export function obsoleteEvidence(
   threadId: string,
   records: MemoryRecord[],
