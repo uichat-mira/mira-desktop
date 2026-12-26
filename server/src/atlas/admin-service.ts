@@ -252,12 +252,11 @@ export class AtlasAdminService {
   async listCollections() {
     return this.host.access((runtime) =>
       runtime.store.read(() =>
-        runtime.store.listCollections(true).map((collection) => ({
-          ...collection,
-          isSystem: collection.id === UNCATEGORIZED_COLLECTION.id,
-          activeDocuments: runtime.store.countDocuments(collection.id, "active"),
-          disabledDocuments: runtime.store.countDocuments(collection.id, "disabled"),
-          deletedDocuments: runtime.store.countDocuments(collection.id, "deleted"),
+        runtime.store.listCollectionsWithCounts(true).map(({ collection, active, disabled, deleted }) => ({
+          ...this.collectionView(collection),
+          activeDocuments: active,
+          disabledDocuments: disabled,
+          deletedDocuments: deleted,
         })),
       ),
     );

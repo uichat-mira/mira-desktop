@@ -319,6 +319,10 @@ describe("Atlas management HTTP bridge", () => {
       await app.inject({ method: "GET", url: "/atlas/collections", headers }),
     );
     expect(collections).toHaveLength(1);
+    expect(collections[0]).toMatchObject({
+      id: UNCATEGORIZED_COLLECTION.id, isSystem: true,
+      activeDocuments: 12, disabledDocuments: 0, deletedDocuments: 0,
+    });
 
     expect(
       (await app.inject({

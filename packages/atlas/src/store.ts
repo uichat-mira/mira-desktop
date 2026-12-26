@@ -678,6 +678,24 @@ export class AtlasStore {
     return (this.database.db.prepare(sql).all() as unknown as CollectionRow[]).map(toCollection);
   }
 
+  listCollectionsWithCounts(includeDisabled = false) {
+    const rows = this.database.db.prepare(`
+      SELECT c.*,
+             COUNT(*) FILTER (WHERE d.status = 'active') AS active,
+             COUNT(*) FILTER (WHERE d.status = 'disabled') AS disabled,
+             COUNT(*) FILTER (WHERE d.status = 'deleted') AS deleted
+      FROM collections c LEFT JOIN documents d ON d.collection_id = c.id
+      ${includeDisabled ? '' : "WHERE c.status = 'active'"}
+      GROUP BY c.id ORDER BY c.name, c.id
+    `).all() as unknown as Array<CollectionRow & Record<DocumentStatus, number>>;
+    return rows.map((row) => ({
+      collection: toCollection(row),
+      active: row.active,
+      disabled: row.disabled,
+      deleted: row.deleted,
+    }));
+  }
+
   activeCollectionIds(): string[] {
     return (
       this.database.db

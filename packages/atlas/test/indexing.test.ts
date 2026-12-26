@@ -4,7 +4,6 @@ import { openAtlas } from '../src/runtime.ts';
 import { DeterministicTestProvider, FlakyProvider } from './support/providers.ts';
 import {
   FIXTURE_DOCUMENTS,
-  openTestAtlas,
   runAllJobs,
   seedFixtureAtlas,
   virtualTableNames,

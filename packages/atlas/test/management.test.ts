@@ -15,7 +15,7 @@ test('collections support CRUD, status, statistics and safe deletion', async () 
     });
     assert.equal(alpha.status, 'active');
     assert.deepEqual(alpha.tags, ['a', 'b']);
-    const beta = runtime.manager.createCollection({ id: 'beta', name: 'Beta' });
+    runtime.manager.createCollection({ id: 'beta', name: 'Beta' });
     assert.equal(runtime.store.listCollections().length, 2);
     assert.throws(() => runtime.manager.createCollection({ id: 'alpha-2', name: 'Alpha' }), { code: 'CONFLICT' });
 
@@ -48,6 +48,38 @@ test('collections support CRUD, status, statistics and safe deletion', async () 
     assert.equal(runtime.store.collectionStats('alpha').documents.deleted, 1);
     runtime.manager.deleteCollection('alpha');
     assert.equal(runtime.store.getCollection('alpha'), null);
+  } finally {
+    runtime.close();
+  }
+});
+
+test('collection counts preserve empty and disabled collections without per-collection reads', (t) => {
+  const { runtime } = openTestAtlas('collection-counts');
+  try {
+    const { manager, reader, store } = runtime;
+    for (const id of ['disabled', 'empty', 'active']) manager.createCollection({ id, name: id });
+    for (const id of ['live', 'off', 'gone', 'hidden']) {
+      manager.importDocument({
+        id, collectionId: id === 'hidden' ? 'disabled' : 'active',
+        title: id, mediaType: 'text/plain', content: 'test ' + id,
+      });
+    }
+    manager.disableDocument('off');
+    manager.deleteDocument('gone');
+    manager.setCollectionStatus('disabled', 'disabled');
+    const visible = store.listCollections();
+    const prepare = t.mock.method(store.database.db, 'prepare');
+    assert.deepEqual(reader.listCollections(), visible.map((collection) => ({
+      ...collection, documentCount: collection.id === 'active' ? 1 : 0,
+    })));
+    assert.equal(prepare.mock.callCount(), 1);
+    prepare.mock.resetCalls();
+    const counts = store.listCollectionsWithCounts(true);
+    assert.equal(prepare.mock.callCount(), 1);
+    assert.deepEqual(counts.map(({ collection, active, disabled, deleted }) =>
+      [collection.id, active, disabled, deleted]), [
+      ['active', 1, 1, 1], ['disabled', 1, 0, 0], ['empty', 0, 0, 0],
+    ]);
   } finally {
     runtime.close();
   }

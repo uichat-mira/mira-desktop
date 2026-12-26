@@ -213,9 +213,9 @@ export class AtlasReader {
 
   listCollections(): Array<CollectionRecord & { documentCount: number }> {
     return this.store.read(() =>
-      this.store.listCollections(false).map((collection) => ({
+      this.store.listCollectionsWithCounts().map(({ collection, active }) => ({
         ...collection,
-        documentCount: this.store.countDocuments(collection.id, 'active'),
+        documentCount: active,
       })),
     );
   }
