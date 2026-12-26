@@ -39,53 +39,44 @@ const logsRoute: FastifyPluginAsync = async (app) => {
 
       const stream = Readable.from(
         (async function* () {
+          if (reply.raw.destroyed) return;
           const queue: string[] = [];
-          const preSnapshotQueue: string[] = [];
-          let resolvePending: (() => void) | null = null;
-          let snapshotSent = false;
-
+          let wake: (() => void) | undefined;
+          let closed = false;
           const unsubscribe = logStreamService.subscribe((event) => {
-            const serialized = `data: ${JSON.stringify(event)}\n\n`;
-            if (!snapshotSent) {
-              preSnapshotQueue.push(serialized);
-              return;
-            }
-
-            queue.push(serialized);
-            resolvePending?.();
-            resolvePending = null;
+            queue.push(`data: ${JSON.stringify(event)}\n\n`);
+            wake?.();
           });
 
+          // Destroying a Readable cannot interrupt a generator awaiting its next log.
+          const close = () => {
+            if (closed) return;
+            closed = true;
+            unsubscribe();
+            wake?.();
+          };
+          reply.raw.once("close", close);
+
           try {
-            yield `data: ${JSON.stringify(
-              await buildRuntimeLogSnapshotEvent(
-                request.query.limit ?? DEFAULT_LOG_STREAM_LIMIT,
-              ),
-            )}\n\n`;
-            snapshotSent = true;
-
-            while (preSnapshotQueue.length > 0) {
-              yield preSnapshotQueue.shift()!;
-            }
-
-            while (true) {
-              while (queue.length > 0) {
+            const snapshot = await buildRuntimeLogSnapshotEvent(
+              request.query.limit ?? DEFAULT_LOG_STREAM_LIMIT,
+            );
+            if (closed) return;
+            yield `data: ${JSON.stringify(snapshot)}\n\n`;
+            while (!closed) {
+              if (queue.length) {
                 yield queue.shift()!;
+              } else {
+                await new Promise<void>((resolve) => { wake = resolve; });
+                wake = undefined;
               }
-
-              await new Promise<void>((resolve) => {
-                resolvePending = resolve;
-              });
             }
           } finally {
-            unsubscribe();
+            reply.raw.off("close", close);
+            close();
           }
         })(),
       );
-
-      request.raw.on("close", () => {
-        stream.destroy();
-      });
 
       return reply.send(stream);
     }),

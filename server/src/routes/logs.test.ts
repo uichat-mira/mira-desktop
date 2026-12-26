@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import Fastify, { type FastifyInstance } from "fastify";
-import { afterEach, test } from "vitest";
+import { afterEach, expect, test, vi } from "vitest";
+import { logStreamService } from "@/services/log-stream.service.js";
 import logsRoute from "@/routes/logs";
 import { getLoggerConfig, writeStructuredLog } from "@/logger";
 import { sendRouteError } from "@/utils/route-errors.js";
@@ -22,6 +23,7 @@ const parseSseFrames = (buffer: string) =>
 const runningApps: FastifyInstance[] = [];
 
 afterEach(async () => {
+  vi.restoreAllMocks();
   await Promise.all(
     runningApps.splice(0).map(async (app) => {
       await app.close();
@@ -109,4 +111,56 @@ test("GET /logs/stream returns snapshot then live append events", async () => {
   assert.match(appendEvents[0]?.entry ?? "", /logs route append test/);
 
   await reader.cancel();
+});
+
+async function openQuietLogServer() {
+  // The next log line must not be needed to release a disconnected reader.
+  const app = Fastify({ logger: false });
+  runningApps.push(app);
+  await app.register(logsRoute);
+  const address = await app.listen({ host: "127.0.0.1", port: 0 });
+  const subscribe = logStreamService.subscribe;
+  const released = vi.fn();
+  vi.spyOn(logStreamService, "subscribe").mockImplementation((listener) => {
+    const unsubscribe = subscribe(listener);
+    return () => {
+      unsubscribe();
+      released();
+    };
+  });
+  return { url: address + "/logs/stream", released };
+}
+
+test("idle log readers unsubscribe independently without another log event", async () => {
+  const { url, released } = await openQuietLogServer();
+  const first = (await fetch(url)).body!.getReader();
+  const second = (await fetch(url)).body!.getReader();
+  try {
+    await Promise.all([first.read(), second.read()]);
+    expect(released).not.toHaveBeenCalled();
+    await first.cancel();
+    await vi.waitFor(() => expect(released).toHaveBeenCalledTimes(1));
+    await second.cancel();
+    await vi.waitFor(() => expect(released).toHaveBeenCalledTimes(2));
+  } finally {
+    await Promise.all([first.cancel(), second.cancel()]);
+  }
+});
+
+test("disconnect during snapshot releases the live subscription immediately", async () => {
+  const { url, released } = await openQuietLogServer();
+  let finish!: (lines: string[]) => void;
+  const pending = new Promise<string[]>((resolve) => { finish = resolve; });
+  const snapshot = vi.spyOn(logStreamService, "getRecentEntries").mockReturnValueOnce(pending);
+  const controller = new AbortController();
+  const response = fetch(url, { signal: controller.signal });
+  try {
+    await vi.waitFor(() => expect(snapshot).toHaveBeenCalledTimes(1));
+    controller.abort();
+    await expect(response).rejects.toMatchObject({ name: "AbortError" });
+    await vi.waitFor(() => expect(released).toHaveBeenCalledTimes(1));
+  } finally {
+    controller.abort();
+    finish([]);
+  }
 });
