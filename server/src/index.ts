@@ -47,6 +47,7 @@ import modelConfigRoute from "@/routes/model-config";
 import providerSettingsRoute from "@/routes/provider-settings/index.js";
 import languageModelRoutes from "@/language-models/routes.js";
 import roleRoute from "@/routes/role/index.js";
+import { ScheduleHost } from "@/schedules/host";
 import scheduleRoute from "@/routes/schedules";
 import { initializeScheduleDatabase } from "@/db/schedule.db";
 import threadRoute from "@/routes/thread/index.js";
@@ -163,9 +164,17 @@ const readSwaggerLogo = async () => {
   return fs.readFile(logoPath);
 };
 
+const scheduleHost = new ScheduleHost({
+  db: getSqlite,
+  onError: (error, planId) => app.log.warn({
+    planId, error: error instanceof Error ? error.name : "unknown",
+  }, "Schedule admission failed"),
+});
+
 app.setErrorHandler(sendRouteError);
 
 app.addHook("onClose", async () => {
+  scheduleHost.stop();
   canonicalMessageCleanupService.stop();
   hostNotificationDeliveryService.stop();
   try {
@@ -379,7 +388,7 @@ const setupRoutes = async () => {
   await app.register(languageModelRoutes);
   await app.register(roleRoute);
   await app.register(threadRoute);
-  await app.register(scheduleRoute);
+  await app.register(scheduleRoute, { scheduler: scheduleHost });
   installPiChannels(app);
   installWecomRobots(app);
   installFeishuBots(app);
@@ -506,6 +515,7 @@ const start = async () => {
     await setupDatabase();
     await setupRoutes();
     await startServer();
+    void scheduleHost.start();
     try {
       atlasHost.start(null);
       try {

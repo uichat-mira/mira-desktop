@@ -1,3 +1,4 @@
+import type { ScheduleHost } from "@/schedules/host";
 import type { FastifyPluginAsync, FastifyRequest } from "fastify";
 import { z } from "zod";
 import { getSqlite } from "@/db";
@@ -36,7 +37,11 @@ async function management() {
   return { repo: new ScheduleRepository(getSqlite()), ...definition };
 }
 
-const schedules: FastifyPluginAsync = async (app) => {
+const schedules: FastifyPluginAsync<{ scheduler?: ScheduleHost }> = async (app, { scheduler }) => {
+  function changed<T>(plan: T) {
+    void scheduler?.wake("change");
+    return success(plan);
+  }
   app.addHook("preHandler", requireAuth);
   app.get(
     "/schedules",
@@ -69,7 +74,7 @@ const schedules: FastifyPluginAsync = async (app) => {
       const owner = localOwner(req);
       const body = input(z.object({ requestId, definition: definitionSchema }).strict(), req.body);
       await validateSource(owner, body.definition);
-      return success(repo.create(localOwner(req), body.requestId, body.definition, Date.now()));
+      return changed(repo.create(localOwner(req), body.requestId, body.definition, Date.now()));
     }),
   );
   app.put(
@@ -81,7 +86,19 @@ const schedules: FastifyPluginAsync = async (app) => {
       const body = input(revision.extend({ definition: definitionSchema }), req.body);
       repo.get(owner, id);
       await validateSource(owner, body.definition);
-      return success(repo.change(localOwner(req), id, body.version, "edit", Date.now(), body.definition));
+      return changed(repo.change(localOwner(req), id, body.version, "edit", Date.now(), body.definition));
+    }),
+  );
+  app.post(
+    "/schedules/:id/run-now",
+    routeHandler("Run schedule now", async (req) => {
+      const owner = localOwner(req);
+      const { id } = input(identity, req.params);
+      const command = input(revision.extend({ requestId }), req.body);
+      const { repo } = await management();
+      repo.get(owner, id);
+      if (!scheduler) throw forbidden("Desktop scheduling is unavailable");
+      return success(await scheduler.runNow(localOwner(req), { id, ...command }));
     }),
   );
   for (const action of ["pause", "resume", "skip", "end"] as const) {
@@ -93,7 +110,7 @@ const schedules: FastifyPluginAsync = async (app) => {
         const { id } = input(identity, req.params);
         const { version } = input(revision, req.body);
         if (action === "resume") await validateSource(owner, repo.get(owner, id).definition);
-        return success(repo.change(localOwner(req), id, version, action, Date.now()));
+        return changed(repo.change(localOwner(req), id, version, action, Date.now()));
       }),
     );
   }

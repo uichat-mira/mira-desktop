@@ -73,6 +73,25 @@ export class ScheduleRepository {
       .immediate();
   }
 
+  // Explicitly skipped future slots stay consumed across resume, edits and clock rollback.
+  freeSlot(owner: number, id: string, definition: Definition, at: number | null) {
+    const occupied = this.db.prepare(
+      "SELECT 1 FROM schedule_occurrences WHERE owner=? AND plan_id=? AND scheduled_at=?",
+    );
+    if (at === null || !occupied.get(owner, id, at)) return at;
+    const clock = scheduleClock(definition.rule);
+    do {
+      at = clock.next(at);
+    } while (at !== null && occupied.get(owner, id, at));
+    return at;
+  }
+
+  private restart(owner: number, id: string, definition: Definition, now: number) {
+    const next = this.freeSlot(owner, id, definition, nextStart(definition, now));
+    if (next === null) throw badRequest("No remaining occurrence");
+    return next;
+  }
+
   change(owner: number, id: string, version: number, action: Change, now: number, edited?: Definition) {
     return this.db
       .transaction(() => {
@@ -88,7 +107,7 @@ export class ScheduleRepository {
             break;
           case "resume":
             if (state !== "paused") throw conflict();
-            nextAt = nextStart(definition, now);
+            nextAt = this.restart(owner, id, definition, now);
             state = "active";
             break;
           case "end":
@@ -104,14 +123,14 @@ export class ScheduleRepository {
             VALUES (?,?,?,?,?,?,?,'skipped')`,
               )
               .run(randomUUID(), owner, id, version, nextAt, nextAt, now);
-            nextAt = scheduleClock(definition.rule).next(nextAt);
+            nextAt = this.freeSlot(owner, id, definition, scheduleClock(definition.rule).next(nextAt));
             if (nextAt === null) state = "ended";
             break;
           case "edit":
             if (!edited) throw badRequest("Missing schedule definition");
-            const first = nextStart(edited, now);
-            if (state === "active" && JSON.stringify(edited.rule) !== JSON.stringify(definition.rule))
-              nextAt = first;
+            // Never apply a newly confirmed definition retroactively to a missed slot.
+            const first = this.restart(owner, id, edited, now);
+            if (state === "active") nextAt = first;
             definition = edited;
             break;
         }

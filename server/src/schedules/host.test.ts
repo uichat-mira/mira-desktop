@@ -1,0 +1,387 @@
+import { randomUUID } from "node:crypto";
+import fs from "node:fs";
+import path from "node:path";
+import Database from "better-sqlite3";
+import Fastify from "fastify";
+import { it, expect, vi, beforeEach, afterEach } from "vitest";
+import { getSqlite, resetDatabaseClients } from "@/db";
+import {
+  initializeAuthDatabase,
+  createLocalLoginAccessToken,
+  verifyLocalBrowserProfileToken,
+} from "@/db/auth.db";
+import { initializeModelConfigDatabase } from "@/db/model-config.db";
+import { initializeKnowledgeBaseDatabase } from "@/db/knowledge-base.db";
+import { initializeRoleDatabase } from "@/db/role.db";
+import { initializeThreadDatabase } from "@/db/thread.db";
+import { initializeScheduleDatabase } from "@/db/schedule.db";
+import { agentRunRepository, userRepository } from "@/db/repositories";
+import { ScheduleRepository } from "@/db/repositories/schedule.repository";
+import { createAgentGoal } from "@/agent/run-goal";
+import { threadService } from "@/services/thread.service";
+import { createTimestampedTestArtifactPath } from "@/test-support/artifacts";
+import { sendRouteError } from "@/utils/route-errors";
+import schedules from "@/routes/schedules";
+import { ScheduleHost, type LocalSession } from "./host";
+import { definitionSchema } from "./definition";
+import type { Offer } from "./admission";
+
+const H = 3600000;
+const start = "2026-12-25T18:00:00+08:00",
+  at = Date.parse(start);
+let now: number, dir: string, db: Database.Database, repo: ScheduleRepository, other: Database.Database;
+let session: LocalSession, token: string, host: ScheduleHost;
+const errors: unknown[] = [];
+function account() {
+  const u = userRepository.create({
+    username: "user-" + randomUUID(),
+    passwordHash: "x",
+    role: "user",
+    isActive: true,
+  });
+  const token = createLocalLoginAccessToken({ id: u.id, username: u.username, role: u.role });
+  return {
+    token,
+    session: { owner: u.id, profileId: verifyLocalBrowserProfileToken(token)!, isCurrent: () => true },
+  };
+}
+function makeHost(database: Database.Database) {
+  return new ScheduleHost({ db: () => database, now: () => now, onError: (e) => errors.push(e) });
+}
+function plan(purpose = "reminder", rule: object = { kind: "interval", everyMs: 24 * H }) {
+  const def = definitionSchema.parse({
+    title: "test",
+    instructions: "local",
+    purpose,
+    rule: { start, zone: "Asia/Shanghai", ...rule },
+  });
+  return repo.create(session.owner, randomUUID(), def, now);
+}
+const rows = () =>
+  db.prepare("SELECT * FROM schedule_occurrences ORDER BY rowid").all() as Record<string, unknown>[];
+async function connect(h = host) {
+  await h.setSession(session);
+  await h.start();
+}
+beforeEach(() => {
+  now = at - H;
+  errors.length = 0;
+  dir = createTimestampedTestArtifactPath("schedules", "host");
+  fs.mkdirSync(dir, { recursive: true });
+  const file = path.join(dir, "test.sqlite");
+  vi.stubEnv("JWT_SECRET", randomUUID());
+  vi.stubEnv("DATABASE_URL", "file:" + file);
+  resetDatabaseClients();
+  initializeAuthDatabase();
+  initializeModelConfigDatabase();
+  initializeKnowledgeBaseDatabase();
+  initializeRoleDatabase();
+  initializeThreadDatabase();
+  initializeScheduleDatabase();
+  db = getSqlite();
+  other = new Database(file);
+  repo = new ScheduleRepository(db);
+  ({ token, session } = account());
+  host = makeHost(db);
+});
+afterEach(() => {
+  host.stop();
+  other.close();
+  resetDatabaseClients();
+  vi.useRealTimers();
+  vi.unstubAllEnvs();
+  fs.rmSync(dir, { recursive: true, force: true });
+});
+it("sleeps with zero plans, arms one bounded timer for 100 future items and cleans up", async () => {
+  vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+  await connect();
+  expect(vi.getTimerCount()).toBe(0);
+  for (let n = 0; n < 100; n++) plan();
+  const sql = vi.spyOn(db, "prepare");
+  await host.wake("change");
+  expect(sql.mock.calls.length).toBeLessThan(8);
+  expect(vi.getTimerCount()).toBe(1);
+  now = at - H / 2;
+  await vi.advanceTimersByTimeAsync(60_000);
+  expect(rows()).toEqual([]);
+  expect(vi.getTimerCount()).toBe(1);
+  host.stop();
+  expect(vi.getTimerCount()).toBe(0);
+  sql.mockRestore();
+});
+it("coalesces four offline slots under competing SQLite owners and does not replay on rollback of time", async () => {
+  const p = plan(),
+    second = makeHost(other);
+  let entered = 0,
+    delivered = 0;
+  const barrier = Promise.withResolvers<void>();
+  const handler = async ({ commit }: Offer) => {
+    if (++entered === 2) barrier.resolve();
+    await barrier.promise;
+    commit({ kind: "reminder" });
+    delivered++;
+  };
+  try {
+    await host.setReceiver("reminder", handler);
+    await second.setReceiver("reminder", handler);
+    await connect();
+    await connect(second);
+    now = at + 91 * H;
+    await Promise.all([host.wake("resume"), host.wake("network"), second.wake("resume")]);
+    expect(delivered).toBe(1);
+    expect(rows()).toMatchObject([{ from_at: at, scheduled_at: at + 72 * H }]);
+    expect(repo.get(session.owner, p.id).nextAt).toBe(at + 96 * H);
+    now = at;
+    await host.wake("timer");
+    expect(delivered).toBe(1);
+  } finally {
+    second.stop();
+  }
+});
+it("rolls back a failing cursor update and isolates the other plan", async () => {
+  const p = plan();
+  plan();
+  db.exec(`CREATE TRIGGER fail_cursor BEFORE UPDATE OF next_at ON schedule_plans
+    WHEN old.id='${p.id}' BEGIN SELECT RAISE(ABORT,'injected fault'); END`);
+  await host.setReceiver("reminder", async (o) => o.commit({ kind: "reminder" }));
+  now = at;
+  await connect();
+  expect(errors).toHaveLength(1);
+  expect(rows()).toHaveLength(1);
+  expect(repo.get(session.owner, p.id).nextAt).toBe(at);
+  db.exec("DROP TRIGGER fail_cursor");
+  await host.wake("resume");
+  expect(rows()).toHaveLength(2);
+});
+it("rechecks expiry on reconnect and never starts a model for an expired slot", async () => {
+  plan("report", { kind: "calendar", frequency: "WEEKLY" });
+  const receiver = vi.fn(async (_: Offer) => {
+    throw new Error("expired");
+  });
+  await host.setReceiver("report", receiver);
+  now = at;
+  await connect();
+  expect(rows()).toEqual([]);
+  now += 24 * H + 1;
+  await host.setOnline(true);
+  expect(rows()).toMatchObject([{ decision: "expired" }]);
+  expect(receiver).not.toHaveBeenCalled();
+});
+it("delivers a short-delay timer exactly once and leaves late one-shot work for confirmation", async () => {
+  vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+  const p = plan("reminder", { kind: "once" });
+  plan("report", { kind: "once" });
+  await host.setReceiver("reminder", async (o) => o.commit({ kind: "reminder" }));
+  now = at - 250;
+  await connect();
+  now = at + 61_000;
+  await vi.advanceTimersByTimeAsync(250);
+  await host.wake("resume");
+  expect(
+    rows()
+      .map((r) => r.decision)
+      .sort(),
+  ).toEqual(["confirm", "reminder"]);
+  expect(repo.get(session.owner, p.id).state).toBe("ended");
+  expect(vi.getTimerCount()).toBe(0);
+});
+it("keeps explicitly skipped dates consumed after pause, edits and another skip", () => {
+  const p = plan();
+  const change = (v: number, action: "skip" | "pause" | "resume" | "edit", everyMs = 24 * H) =>
+    repo.change(p.owner, p.id, v, action, now, {
+      ...p.definition,
+      rule: { kind: "interval", start, zone: "Asia/Shanghai", everyMs },
+    });
+  change(1, "skip");
+  change(2, "pause");
+  expect(change(3, "resume").nextAt).toBe(at + 24 * H);
+  change(4, "edit", 12 * H);
+  expect(change(5, "edit").nextAt).toBe(at + 24 * H);
+  expect(change(6, "skip").nextAt).toBe(at + 48 * H);
+});
+it.each(["pause", "switch", "logout", "stop"] as const)(
+  "invalidates a prepared callback on %s",
+  async (action) => {
+    const p = plan();
+    const gate = Promise.withResolvers<void>(),
+      ready = Promise.withResolvers<void>();
+    await host.setReceiver("reminder", async (o) => {
+      ready.resolve();
+      await gate.promise;
+      o.commit({ kind: "reminder" });
+    });
+    await host.start();
+    now = at;
+    await host.wake("timer");
+    expect(rows()).toEqual([]);
+    const work = host.setSession(session);
+    await ready.promise;
+    if (action === "pause") repo.change(p.owner, p.id, 1, "pause", now);
+    if (action === "switch") void host.setSession(account().session);
+    if (action === "logout") void host.setSession(undefined);
+    if (action === "stop") host.stop();
+    gate.resolve();
+    await work;
+    expect(rows()).toEqual([]);
+  },
+);
+it("binds inside a real Run transaction, rolls back before commit, and skips waiting approval", async () => {
+  const p = plan("report");
+  const thread = threadService.createThread({ userId: p.owner, title: "scheduled" });
+  let rollback = true;
+  await host.setOnline(true);
+  await host.setReceiver("report", async (o) => {
+    db.transaction(() => {
+      const run = agentRunRepository.create({
+        userId: p.owner,
+        threadId: thread.id,
+        assistantMessageId: randomUUID(),
+        assistantParentId: randomUUID(),
+        goal: createAgentGoal("test"),
+        runtimeInput: { messages: [], durableCandidate: true },
+      });
+      o.commit({ kind: "admitted", threadId: thread.id, runId: run.id });
+      if (rollback) throw new Error("after binding");
+      agentRunRepository.update(run.id, { status: "waiting_approval" });
+    }).immediate();
+  });
+  now = at + 19 * H;
+  await connect();
+  expect(rows()).toEqual([]);
+  expect(repo.get(p.owner, p.id).nextAt).toBe(at);
+  rollback = false;
+  await host.wake("resume");
+  expect(rows(), String(errors)).toMatchObject([{ scheduled_at: at, decision: "admitted" }]);
+  const restarted = makeHost(other);
+  now = at + 24 * H;
+  try {
+    await connect(restarted);
+    expect(rows().map((x) => x.decision)).toEqual(["admitted", "overlap"]);
+  } finally {
+    restarted.stop();
+  }
+});
+it("deduplicates manual requests through Fastify without moving the automatic cursor", async () => {
+  const p = plan();
+  await connect();
+  const app = Fastify();
+  app.setErrorHandler(sendRouteError);
+  await app.register(schedules, { scheduler: host });
+  const send = () =>
+    app.inject({
+      method: "POST",
+      url: "/schedules/" + p.id + "/run-now",
+      headers: { authorization: "Bearer " + token },
+      payload: { version: 1, requestId: "button" },
+    });
+  try {
+    expect((await send()).statusCode).toBe(409);
+    await host.setReceiver("reminder", async (o) => o.commit({ kind: "reminder" }));
+    const calls = await Promise.all([send(), send(), send()]);
+    expect(calls.map((r) => r.statusCode)).toEqual([200, 200, 200]);
+    expect(new Set(calls.map((r) => r.json().data.id)).size).toBe(1);
+    expect(rows()).toMatchObject([{ scheduled_at: null, request_id: "button" }]);
+    expect(repo.get(p.owner, p.id).nextAt).toBe(at);
+  } finally {
+    await app.close();
+  }
+});
+it("does not let a deferred preflight starve an unrelated reminder or a timer", async () => {
+  const slow = plan("report");
+  plan("reminder", { kind: "once" });
+  const gate = Promise.withResolvers<void>(),
+    fast = Promise.withResolvers<void>();
+  host.setReceiver("report", async (o) => {
+    await gate.promise;
+    o.commit({ kind: "failed" });
+  });
+  host.setReceiver("reminder", async (o) => {
+    o.commit({ kind: "reminder" });
+    fast.resolve();
+  });
+  await host.setOnline(true);
+  now = at;
+  const work = connect();
+  await fast.promise;
+  expect(rows().map((r) => r.decision)).toEqual(["reminder"]);
+  host.stop();
+  gate.resolve();
+  await work;
+  expect(repo.get(session.owner, slow.id).nextAt).toBe(at);
+});
+it("advances beyond a consumed merged slot after a change in cadence", async () => {
+  const p = plan();
+  repo.change(p.owner, p.id, 1, "skip", now);
+  repo.change(p.owner, p.id, 2, "edit", now, {
+    ...p.definition,
+    rule: { kind: "interval", start: "2026-12-25T17:30:00+08:00", zone: "Asia/Shanghai", everyMs: H / 2 },
+  });
+  const handle = vi.fn(async (o: Offer) => o.commit({ kind: "reminder" }));
+  await host.setReceiver("reminder", handle);
+  now = at;
+  await connect();
+  expect(handle).not.toHaveBeenCalled();
+  expect(repo.get(p.owner, p.id).nextAt).toBe(at + H / 2);
+  expect(rows()).toHaveLength(1);
+});
+it("allows one explicit confirmation after an overdue once and rejects a different second request", async () => {
+  const p = plan("report", { kind: "once" });
+  const thread = threadService.createThread({ userId: p.owner, title: "confirmation" });
+  now = at + H;
+  await host.setOnline(true);
+  await host.setReceiver("report", async (o) =>
+    db
+      .transaction(() => {
+        const run = agentRunRepository.create({
+          userId: p.owner,
+          threadId: thread.id,
+          assistantMessageId: randomUUID(),
+          assistantParentId: randomUUID(),
+          goal: createAgentGoal("test"),
+          runtimeInput: { messages: [], durableCandidate: true },
+        });
+        o.commit({ kind: "admitted", threadId: thread.id, runId: run.id });
+      })
+      .immediate(),
+  );
+  await connect();
+  expect(rows()).toMatchObject([{ decision: "confirm" }]);
+  const cmd = { id: p.id, version: 1, requestId: "confirm" };
+  const result = await host.runNow(p.owner, cmd);
+  expect(result.decision).toBe("admitted");
+  expect(await host.runNow(p.owner, cmd)).toEqual(result);
+  await expect(host.runNow(p.owner, { ...cmd, requestId: "another" })).rejects.toThrow();
+  expect(repo.get(p.owner, p.id).state).toBe("ended");
+  expect(rows()).toHaveLength(2);
+});
+it("serializes competing background admissions but ignores non-scheduled chat", async () => {
+  plan("report");
+  plan("report");
+  function newRun() {
+    const thread = threadService.createThread({ userId: session.owner, title: "test" });
+    return agentRunRepository.create({
+      userId: session.owner,
+      threadId: thread.id,
+      assistantMessageId: randomUUID(),
+      assistantParentId: randomUUID(),
+      goal: createAgentGoal("report"),
+      runtimeInput: { messages: [], durableCandidate: true },
+    });
+  }
+  newRun();
+  await host.setOnline(true);
+  await host.setReceiver("report", async (o) =>
+    db
+      .transaction(() => {
+        const run = newRun();
+        o.commit({ kind: "admitted", threadId: run.threadId, runId: run.id });
+      })
+      .immediate(),
+  );
+  now = at;
+  await connect();
+  expect(rows()).toHaveLength(1);
+  agentRunRepository.update(String(rows()[0].run_id), { status: "completed" });
+  await host.wake("settled");
+  expect(rows()).toHaveLength(2);
+});

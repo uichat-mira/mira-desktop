@@ -43,6 +43,7 @@ export function initializeScheduleDatabase(db: Database.Database = getSqlite()) 
         UNIQUE(owner, plan_id, scheduled_at),
         UNIQUE(owner, plan_id, request_id)
       );
+      CREATE UNIQUE INDEX IF NOT EXISTS schedule_bound_run ON schedule_occurrences(run_id) WHERE run_id IS NOT NULL;
       CREATE INDEX IF NOT EXISTS schedule_history ON schedule_occurrences(owner, plan_id, recorded_at);
     `);
     db.prepare("INSERT OR IGNORE INTO schedule_installation(singleton,id) VALUES(1,?)").run(randomUUID());

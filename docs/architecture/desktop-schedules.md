@@ -12,7 +12,7 @@
 | POST /schedules | requestId 与 definition。相同账号相同请求和原定义返回同一计划，重放不复活已结束计划 |
 | GET /schedules | 当前账号计划列表 |
 | GET /schedules/:id | 计划及其版本、状态、下次时间 |
-| PUT /schedules/:id | version 与完整 definition。规则变化时重新从现在计算，改标题不挪动时点 |
+| PUT /schedules/:id | version 与完整 definition。重新计算未来时点，保留已跳过记录 |
 | POST /schedules/:id/pause 或 resume | 携带 version。暂停只管未来，恢复从当前时刻之后开始 |
 | POST /schedules/:id/skip 或 end | 携带 version。跳过一个尚未到期的时点，或结束计划并保留历史 |
 
@@ -46,3 +46,21 @@
 在现有用户与线程表就绪后执行 initializeScheduleDatabase。幂等新增 schedule_installation、schedule_plans、schedule_occurrences 与索引，不回填已有对话。安装标识归当前本机数据库，不能用它证明物理设备的唯一性。整库复制不属于跨设备转移授权。
 
 自动时点按账号、计划、原定 UTC 毫秒唯一。版本只用于拒绝过期操作。手动请求用独立 requestId。触发记录关联可选的 thread_id、run_id，保留合并起点与当时版本，不复制原生运行状态。回退到没有此功能的代码时停止调度，保留这些表及原有线程，不自动执行破坏性回退。
+## 到期检查与执行接入
+
+应用持有一个 ScheduleHost，在 Server 成功 listen 后 start，在 onClose 停止。前台关闭和禁止休眠分开处理。没有实时会话时不启动计时器，也不根据最后一条 HTTP 请求激活账号。
+
+| 调用 | 调用者与合同 |
+| --- | --- |
+| setSession(live) | 由受信本机生命周期桥提供 owner、profileId 和同步 isCurrent()。切号或重新登录时替换，登出立即传 undefined。还会对照数据库中的活跃账号和配置身份。绝不持久化 token |
+| setOnline(boolean) | 宿主通知联网变化。报告与晨报等待网络，普通提醒和无模型本机检查可离线处理 |
+| wake("resume") | 系统恢复时使用。计划改动会通知 wake("change")，校时最多间隔一分钟，先到的时点优先。无须按计划轮询 |
+| setReceiver(purpose, receiver) | 按用途注册实际接收器，移除时传 undefined。缺少接收器不伪造已完成。正式报告、原生审批、系统提醒和监测分别由后续执行卡接入 |
+| wake("settled") | 被占用的后台执行名额释放后通知重查 |
+| POST /schedules/:id/run-now | 携带 version 和 requestId，复用本机身份与同项互斥。重复请求取原回执，不挪动周期。当前会话、接收器或执行名额不可用时返回 409 |
+
+一次发生使用原定 at 和最早合并时点 from。启动、唤醒和时钟校准采用同一检查。改期或重新确认定义只从现在向后生效，已经跳过或已有执行关联的日期不能再次派发。迟到的一次性工作需要确认时保留 confirm 记录，计划仍 active、nextAt 为空，允许显式立即运行一次，受理后结束。
+
+**提交边界**　接收器可以先做只读预检，应在完成准入后立即返回。需要模型时，必须在现有 onAdmitted 的同一应用数据库事务中同步调用 commit({kind:"admitted",threadId,runId})，任意冲突须抛出并回滚整个事务。绑定同一 Run 的唯一约束禁止多次使用。提醒在本地交付前记录 reminder，无变化用 unchanged，确定失败可记 failed。状态指触发决定，不表示外部动作已经成功。未提交不能执行外部动作，回执未知时不得盲目重试。
+
+本阶段仅提供调度和接收接口。尚未连接桌面登录与系统唤醒桥、实际 Pi 提交、系统通知和监测来源。集成测试使用临时账号、真实 SQLite 和计数接收器，不能替代带这些功能的桌面端验收。
