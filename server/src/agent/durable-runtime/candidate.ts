@@ -21,6 +21,7 @@ import { DurableNotAdmittedError } from "./admission";
 import { createDurableGovernance, isUncertainToolResult, nativeToolScopeFingerprints } from "./governance";
 import { listDurableApprovals, resolveDurableApproval, type ApprovalCheck, type DurableApprovalIdentity } from "./approval-gate";
 import { createInvocationInputHash } from "../approval-fingerprint";
+import { createTerminalDevRuntimeFacts } from "@/tools/terminal/dev-runtime-facts";
 import type { JsonValue } from "@earendil-works/chord/json";
 
 type Binding = ReturnType<typeof resolveDurableMainModel>;
@@ -79,6 +80,10 @@ export async function openPreparedDurableMain(
   const mainEffort=effective(binding.effort,run.runtimeInput.nativeEffort?.main);
   const childEffort=effective(binding.childEffort,run.runtimeInput.nativeEffort?.child);
   const state: DurableHostContext = createDurableHostContext(input);
+  // One run owns one Terminal environment fact source: Main and its delegated
+  // Child share a single probe, and a new run probes again so installation,
+  // workspace or PATH changes are visible without a separate cache service.
+  const devRuntime = createTerminalDevRuntimeFacts();
   state.mainModelHint = binding.sourceModel.id;
   const registry = createRegistry();
   const {contextWindow, maxTokens} = binding.sourceModel;
@@ -206,9 +211,10 @@ export async function openPreparedDurableMain(
         parentAllows:id=>activeGovernance?.allowed(id)===true,
         parentVision:binding.sourceModel.input.includes("image"),
         childModel:binding.models.getModel(binding.childModel.provider,binding.childModel.modelId),
+        devRuntime,
       }):undefined;
       const governance=createDurableGovernance(state,Boolean(options.approval),originalOffered,registry,
-        {delegation:delegation?.tool,catalog,contextWindow,fingerprints,vision:binding.sourceModel.input.includes("image")});
+        {delegation:delegation?.tool,catalog,contextWindow,fingerprints,vision:binding.sourceModel.input.includes("image"),devRuntime});
       activeGovernance=governance;
       if(options.approval==="resume"){
         if(delegation)await delegation.restore(session.harness,conversation.id,ctx);

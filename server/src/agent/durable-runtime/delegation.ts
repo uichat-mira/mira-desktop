@@ -17,6 +17,7 @@ import { createAgentGoal } from "../run-goal";
 import { type NativeSkillCatalog, verifySkillReads } from "./skill";
 import { createDurableGovernance, isUncertainToolResult } from "./governance";
 import { projectDurableExposure } from "./capability-projection";
+import type { TerminalDevRuntimeFacts } from "@/tools/terminal/dev-runtime-facts";
 import { readNativeAnswer } from "./native-answer";
 import { readNativeEntries } from "./session";
 
@@ -45,6 +46,8 @@ export function createDurableDelegation(input: {
   parentAllows?: (id:string)=>boolean;
   parentVision?:boolean;
   childModel?: {contextWindow: number; input: readonly string[]};
+  /** The parent run's Terminal environment facts: the same environment reuses them. */
+  devRuntime?: TerminalDevRuntimeFacts;
 }) {
   const { parent, registry } = input;
   const withAuthority=captureLocalChujieAuthority();
@@ -70,6 +73,7 @@ export function createDurableDelegation(input: {
       browserAuthority:withAuthority,
       vision:input.childModel?.input.includes("image")===true,
       parentAllows:name=>Boolean(parent.toolExposure?.eligibleTools?.includes(name))&&(input.parentAllows?.(name)??true),
+      devRuntime:input.devRuntime,
     });
     return {state,governance};
     });

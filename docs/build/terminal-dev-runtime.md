@@ -197,6 +197,16 @@ resources/
 - 工具缺失、摘要错误、目标不符或同组目录被禁用时，bundleIssue 与实际来源并列展示。Windows System32 的 bash 占位入口不能作为可用 Bash。关于页不得按清单推断可用性。项目工具和未验证的脚本入口只报告来源，版本未知，查询不执行项目脚本。
 - python 表示 PATH 中的解释器，managedPython 表示 uv 离线清单中的安装。仅用 uv python list 查询已有安装，禁止下载。空清单为 not-installed，查询异常为 failed 或 timeout。此接口不记录过去的安装操作，也不主动获取 Python。
 
+### 模型侧环境披露（AGT-191）
+
+Pi Durable 的 `environment` section 复用同一探测模块，不经过 HTTP、不另设探测器。`server/src/tools/terminal/dev-runtime-facts.ts` 把 `probeTerminalRuntime` 的结果压缩为有界摘要：已验证的 bundled/system 组件与版本、仅存在但未验证的入口、不在 Terminal PATH 的组件、工作区本地未验证入口，以及 uv 管理的 Python 状态。摘要不包含绝对安装路径、完整 PATH、凭据或项目脚本执行结果；版本缺失或探测失败一律如实报告，不按清单推断可用性。
+
+- 披露条件为「私有受众且当前 Agent 作用域实际持有 `terminal` Tool」。共享群聊、无 Terminal 权限的作用域，以及被撤回 Terminal 的后续请求都不披露；作用域变化由 Pi 原生 section 差分撤回。
+- 一个 run 创建一个事实源实例，Main 与其委派 Child 共用一次探测；同一环境内的连续请求直接复用结果。快照键包含工作区、Shell 与 PATH/VIRTUAL_ENV/CONDA_PREFIX/资源根等环境输入，键变化才重新探测；新 run 重新探测，因此安装状态变化在下一 run 生效。不新增独立缓存服务。
+- 实测（Darwin arm64 开发检出，无 bundled 资源根）：每次 run 的首次探测约 30–180 ms（冷进程首次 116–180 ms，随后 28–45 ms），命中后每次 render 0 ms；摘要 350 字符 / 5 行。登录启动文件仍可能重排 system 命令（见上一节），因此 system 来源的版本行标注该边界；快照只声明 Mira Terminal PATH 的解析结果，不冒充 PTY 会话内实时 PATH。
+
+针对性证据见 `server/src/tools/terminal/__tests__/dev-runtime-facts.test.ts` 与 `server/src/agent/durable-runtime/dev-runtime-disclosure.test.ts`。
+
 ### 验证矩阵（2026-12-21）
 
 | 环境 | 结果 |
