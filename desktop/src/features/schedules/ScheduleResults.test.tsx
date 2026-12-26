@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import type { ReactNode } from "react";
+import { StrictMode, type ReactNode } from "react";
 import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { MemoryRouter, Route, Routes, useLocation } from "react-router-dom";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
@@ -106,6 +106,28 @@ it("opens recent results from the tray without requesting the plan list", async 
   expect(await screen.findByText("带上会议资料")).toBeInTheDocument();
   expect(read).toHaveBeenCalledExactlyOnceWith("/schedules/results", "Bearer owner");
   expect(runtime.selectThread).not.toHaveBeenCalled();
+});
+
+it.each([
+  { destination: { view: "recent" } as const, url: "/schedules/results", data: { results: [reminder] } },
+  { destination: target, url: "/schedules/plan/occurrences/item", data: reminder },
+])("honors a pending desktop request on cold window startup for $url", async ({ destination, url, data }) => {
+  let pending: ScheduleOpen | undefined = destination;
+  vi.stubGlobal("desktopSchedule", {
+    onOpen(listener: (value: ScheduleOpen) => void) {
+      if (pending) {
+        const value = pending;
+        pending = undefined;
+        listener(value);
+      }
+      return () => {};
+    },
+  });
+  read.mockImplementation(path => path === url ? data : []);
+  render(<StrictMode>{layout()}</StrictMode>);
+  await waitFor(() => expect(read).toHaveBeenCalledWith(url, "Bearer owner"));
+  expect(await screen.findByText("带上会议资料")).toBeInTheDocument();
+  expect(read.mock.calls.every(([path]) => path === url)).toBe(true);
 });
 
 it("resolves a click only for the signed-in account and discards late A → B → A replies", async () => {

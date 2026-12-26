@@ -47,8 +47,11 @@ export function ChatApplicationStateBoundary() {
   useEffect(() => {
     if (session) return onScheduleOpen(target => openSchedules("view" in target ? { recent: true } : { target }));
   }, [session, openSchedules]);
+  // The preload may deliver a queued target synchronously before navigation commits.
+  const previousPath = useRef(pathname);
   useEffect(() => {
-    if (pathname !== "/schedules") closeSchedules();
+    if (previousPath.current === "/schedules" && pathname !== "/schedules") closeSchedules();
+    previousPath.current = pathname;
   }, [pathname, closeSchedules]);
   const staleSchedules = !!schedules && schedules.scope !== scope;
   useEffect(() => {
