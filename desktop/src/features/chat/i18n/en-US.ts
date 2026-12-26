@@ -2,7 +2,7 @@ const chatPending = {
   chat: {
     sidebar: {
       temporary: "Temporary chat",
-      temporaryHint: "No memory or recent chat entry",
+      temporaryHint: "This chat won’t read or save personal memories or appear in recent chats.",
       temporaryExit: "Exit temporary chat",
       temporaryFailed: "Could not start temporary chat",
       newConversation: "+ New Conversation",

@@ -107,7 +107,7 @@ export function UChatThreadView(props: UChatThreadViewProps) {
   const isHydratingPersistedThread =
     activeThreadId !== null && threadStatus === "loading" && messages.length === 0;
   const showWelcomeEmptyState =
-    activeThreadId === null && threadStatus !== "loading" && messages.length === 0;
+    (activeThreadId === null || !!slots?.Welcome) && threadStatus !== "loading" && messages.length === 0;
   const [imagePreview, setImagePreview] = useState<ImagePreviewState | null>(
     null,
   );
@@ -155,7 +155,7 @@ export function UChatThreadView(props: UChatThreadViewProps) {
   }, [activeThreadId]);
 
   return (
-    <div className="w-full">
+    <div className="h-full min-h-0 w-full">
       <div className={shellClassName}>
         <div className={backdropOrbsClassName} aria-hidden="true">
           <div className="absolute left-[-6rem] top-[-7rem] h-44 w-44 rounded-full bg-pampas-5/55 blur-3xl" />

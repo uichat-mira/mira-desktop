@@ -1,5 +1,5 @@
 import {
-  BookOpen,
+  Brain,
   Braces,
   Cable,
   PlugZap,
@@ -46,7 +46,7 @@ const primaryItems: PrimaryRailItem[] = [
     icon: MessageSquareText,
     to: "/chat",
   },
-  { id: "memory", label: "app.navigation.memory", icon: BookOpen, to: "/memory" },
+  { id: "memory", label: "app.navigation.memory", icon: Brain, to: "/memory" },
   { id: "remote-access" },
   { id: "extensions" },
   {
@@ -359,7 +359,7 @@ function RemoteAccessMenu({ pathname }: { pathname: string }) {
   );
 }
 
-export function AppNavigationRail({ onSchedules }: { onSchedules?: () => void }) {
+export function AppNavigationRail({ onSchedules, temporary }: { onSchedules?: () => void; temporary?: boolean }) {
   const { pathname } = useLocation();
   const { t } = useTranslation();
   const activeItem = resolveActiveItem(pathname);
@@ -374,7 +374,11 @@ export function AppNavigationRail({ onSchedules }: { onSchedules?: () => void })
         <div className="mt-1 flex flex-col items-center gap-1">
           {primaryItems.map((item) => (
             <div key={item.id}>
-              {item.id === "remote-access" ? (
+              {item.id === "memory" && temporary ? (
+                <button disabled aria-label={t(item.label)} title={t("chat.sidebar.temporaryHint")} className="flex h-9 w-9 items-center justify-center text-text-tertiary opacity-40">
+                  <Brain size={18} />
+                </button>
+              ) : item.id === "remote-access" ? (
                 <RemoteAccessMenu pathname={pathname} />
               ) : item.id === "extensions" ? (
                 <ExtensionsMenu

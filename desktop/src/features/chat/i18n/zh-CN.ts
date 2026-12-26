@@ -2,7 +2,7 @@ const chatPending = {
   chat: {
     sidebar: {
       temporary: "临时对话",
-      temporaryHint: "不读写记忆，不出现在最近对话中",
+      temporaryHint: "本次不读取或写入私人记忆，不加入最近对话。",
       temporaryExit: "退出临时对话",
       temporaryFailed: "无法开始临时对话",
       newConversation: "+ 新建对话",

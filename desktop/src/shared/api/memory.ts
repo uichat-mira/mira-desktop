@@ -24,7 +24,7 @@ export const setAutoRemember = (enabled: boolean) =>
 export const upgradeMemory = () => post<MemoryOverview>("/memory/upgrade", { confirm: true });
 
 export const getMemorySource = (target: MemoryTarget) =>
-  post<{ type: "conversation"; threadId: string; userMessageId: string } | { type: "manual" }>("/memory/source", target);
+  post<{ type: "conversation"; threadId: string; userMessageId: string; title: string } | { type: "manual" }>("/memory/source", target);
 
 export const getMemoryOverview = () => get<MemoryOverview>("/memory");
 

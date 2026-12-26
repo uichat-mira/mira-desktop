@@ -1,6 +1,7 @@
 // @vitest-environment jsdom
 import assert from "node:assert/strict";
 import React from "react";
+import { MemoryRouter } from "react-router-dom";
 import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterAll, beforeAll, beforeEach, describe, test, vi } from "vitest";
 import "@/shared/i18n";
@@ -18,7 +19,7 @@ import { WorkbenchApplicationStateProvider } from "@/app/workbench/react";
 function WorkbenchFixture({ children }: { children: React.ReactNode }) {
   return (
     <WorkbenchApplicationStateProvider sessionKey={1}>
-      <ChatWorkspacesProvider>{children}</ChatWorkspacesProvider>
+      <MemoryRouter><ChatWorkspacesProvider>{children}</ChatWorkspacesProvider></MemoryRouter>
     </WorkbenchApplicationStateProvider>
   );
 }

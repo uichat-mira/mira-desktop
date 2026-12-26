@@ -75,6 +75,7 @@ export function UChatComposer({
 }: ComposerProps) {
   const { t } = useTranslation();
   const { themeMode } = useThemePreferences();
+  const Welcome = slots?.Welcome;
   const chatStartLogo = themeMode === "dark" ? chatStartLogoDark : chatStartLogoLight;
   const composerInput = useRef<HTMLTextAreaElement | null>(null);
   const composerBox = useRef<HTMLDivElement>(null);
@@ -115,7 +116,7 @@ export function UChatComposer({
         }
       >
         <div className="pointer-events-auto mx-auto w-full max-w-3xl xl:max-w-4xl">
-          {showWelcomeEmptyState ? (
+          {showWelcomeEmptyState && Welcome ? <Welcome /> : showWelcomeEmptyState ? (
             <div className="mb-[80px] flex translate-y-[30px] items-center justify-center gap-3 font-serif text-[36px] font-semibold leading-tight tracking-[0.02em] text-ink">
               <img
                 src={chatStartLogo}

@@ -17,4 +17,5 @@ export type UChatThreadSlots = {
   MessageExtensions?: ComponentType<UChatMessageExtensionProps>;
   ComposerTools?: ComponentType<{ inputRef: RefObject<HTMLTextAreaElement>; disabled: boolean; threadId: string | null }>;
   HeaderCorner?: ComponentType;
+  Welcome?: ComponentType;
 };

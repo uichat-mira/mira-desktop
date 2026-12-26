@@ -22,6 +22,7 @@ vi.mock("react-i18next", () => ({
       ({
         "app.navigation.primary": "主导航",
         "app.navigation.home": "主页",
+        "app.navigation.memory": "记忆",
         "app.navigation.remoteAccess": "远程连接",
         "app.navigation.cloudAccount": "云账号",
         "app.navigation.dashboard": "工作台",
@@ -55,6 +56,12 @@ function renderRail(path = "/chat") {
     </MemoryRouter>,
   );
 }
+
+it("disables the memory link while a temporary chat is selected", () => {
+  render(<MemoryRouter><AppNavigationRail temporary /></MemoryRouter>);
+  expect(screen.queryByRole("link", {name:"记忆"})).toBeNull();
+  expect(screen.getByRole("button", {name:"记忆"})).toBeDisabled();
+});
 
 describe("AppNavigationRail extensions menu", () => {
   it("opens Extensions with Capabilities, Connectors, and Skills entries", async () => {

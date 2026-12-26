@@ -8,7 +8,7 @@ import { createLocalWorkbenchRecovery, localWorkbenchAccountKey } from "@/app/wo
 import { Outlet } from "react-router-dom";
 import { useAuth } from "@/app/providers/AuthProvider";
 import { onScheduleProposal, type ProposalTarget } from "@/features/schedules/proposal-events";
-import { AppChatRuntimeProvider } from "@/features/chat/core/runtime";
+import { AppChatRuntimeProvider, useChatRuntimeSelector } from "@/features/chat/core/runtime";
 import { ChatWorkbenchScopeBinding } from "@/features/chat/core/ChatWorkbenchScopeBinding";
 import { AppNavigationRail } from "@/app/Layouts/AppNavigationRail";
 import { WorkbenchApplicationStateProvider } from "@/app/workbench/react";
@@ -19,6 +19,12 @@ import { BrowserWorkbenchRegistration } from "@/features/browser/workbench/Brows
 import { BrowserWorkbenchNativeProvider } from "@/features/browser/workbench/BrowserWorkbenchNativeProvider";
 
 const ScheduleManager = lazy(() => import("@/features/schedules/ScheduleManager"));
+
+function RuntimeRail({onSchedules}: {onSchedules?: () => void}) {
+  const temporary = useChatRuntimeSelector(state =>
+    state.threads.some(thread => thread.id === state.activeThreadId && thread.metadata?.temporary));
+  return <AppNavigationRail onSchedules={onSchedules} temporary={temporary} />;
+}
 
 // ChatApplicationStateBoundary keeps one UChat runtime for the authenticated
 // user while child workspace routes mount and unmount their visible surfaces.
@@ -55,8 +61,9 @@ export function ChatApplicationStateBoundary() {
   }
 
   return (
+    <AppChatRuntimeProvider sessionKey={session.user.id}>
     <div className="flex h-full min-h-0 w-full overflow-hidden bg-surface-secondary">
-      <AppNavigationRail onSchedules={isDesktopShell() ? () => setSchedules({ scope }) : undefined} />
+      <RuntimeRail onSchedules={isDesktopShell() ? () => setSchedules({ scope }) : undefined} />
       <div className="flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden">
         <WorkbenchApplicationStateProvider sessionKey={accountKey ?? session.user.id} recovery={recovery}>
           <BrowserWorkbenchNativeProvider>
@@ -64,7 +71,6 @@ export function ChatApplicationStateBoundary() {
             <WorkspaceFilesRegistration />
             <UserTerminalRegistration />
             <TrajectoryRegistration />
-            <AppChatRuntimeProvider sessionKey={session.user.id}>
               <ChatWorkbenchScopeBinding />
               {schedules?.scope === scope && (
                 <Suspense fallback={null}>
@@ -78,10 +84,10 @@ export function ChatApplicationStateBoundary() {
                 </Suspense>
               )}
               <Outlet />
-            </AppChatRuntimeProvider>
           </BrowserWorkbenchNativeProvider>
         </WorkbenchApplicationStateProvider>
       </div>
     </div>
+    </AppChatRuntimeProvider>
   );
 }

@@ -58,7 +58,7 @@ import { AgentExecutionComposerContext, AgentExecutionComposerControl } from "./
 import { isAgentExecutionStrength, type AgentExecutionStrength } from "@/shared/api/agentExecution";
 import { TrajectoryActivityAction, useTrajectoryNavigation } from "@/features/trajectory/navigation";
 import { messageBinding, sameBinding } from "@/features/trajectory/identity";
-import { TemporaryChatBar } from "./TemporaryChatBar";
+import { ChatMemoryActions, TemporaryChatBar, TemporaryWelcome } from "./TemporaryChatBar";
 import { MemorySourceNavigation } from "./MemoryChatOutput";
 import { WorkspaceReferenceLink } from "./WorkspaceReferenceLink";
 
@@ -70,14 +70,19 @@ const desktopChatThreadSlots = {
     {!disabled && <ComposerDictation key={threadId} inputRef={inputRef} />}
   </>,
   MessageExtensions: DesktopChatMessageExtensions,
-  HeaderCorner: WorkbenchWindowToggle,
+  HeaderCorner: ChatCorner,
 } satisfies UChatThreadSlots;
+
+function ChatCorner() {
+  const runtime = useChatRuntime();
+  return <><ChatMemoryActions runtime={runtime}/><WorkbenchWindowToggle/></>;
+}
 
 function TemporaryCorner(){
   const runtime = useChatRuntime();
   return <><TemporaryChatBar runtime={runtime}/><WorkbenchWindowToggle/></>;
 }
-const temporarySlots = {...desktopChatThreadSlots, HeaderCorner: TemporaryCorner};
+const temporarySlots = {...desktopChatThreadSlots, HeaderCorner: TemporaryCorner, Welcome: TemporaryWelcome};
 
 export default function UChatThread() {
   const { t } = useTranslation();

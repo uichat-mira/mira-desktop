@@ -39,6 +39,7 @@ vi.mock("@/features/chat/core/ChatWorkbenchScopeBinding", () => ({
 }));
 
 vi.mock("@/features/chat/core/runtime", () => ({
+  useChatRuntimeSelector: () => false,
   AppChatRuntimeProvider: ({
     sessionKey,
     children,
@@ -145,6 +146,7 @@ test("production routes place home, chat, and settings below one application sta
   expect(applicationStateRoute?.children?.map((route) => route.path ?? "index"))
     .toEqual([
       "index",
+      "memory",
       "forge",
       "mobile-access",
       "atlas",
