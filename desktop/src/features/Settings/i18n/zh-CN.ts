@@ -329,7 +329,7 @@ const settingsPending = {
       },
       memory: {
         auto: "自动记住偏好",
-        autoHint: "允许 Mira 从已完成的本人对话中学习长期偏好。",
+        autoHint: "回复完成后，Mira 会将可能表达长期偏好的本人原话交给辅助模型判断。",
         upgrade: "请先在「记忆」页升级旧档。",
         title: "记忆",
         enable: "启用记忆",

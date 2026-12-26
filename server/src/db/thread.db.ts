@@ -823,6 +823,12 @@ const ensureAgentRunMessageLinkColumns = () => {
 const ensureAgentRunExecutionStateColumns = () => {
   const sqlite = getSqlite();
 
+  // Discovery pointer for post-answer Pi work. Task state belongs to the
+  // original Pi session. Unselected turns never carry a grant.
+  if (!hasSqliteColumn(sqlite, "agent_runs", "preference_grant"))
+    sqlite.exec("ALTER TABLE agent_runs ADD COLUMN preference_grant TEXT");
+  sqlite.exec("CREATE INDEX IF NOT EXISTS idx_preference_grant ON agent_runs(status) WHERE preference_grant IS NOT NULL");
+
   if (!hasSqliteColumn(sqlite, "agent_runs", "blocked_reason")) {
     sqlite.exec(`
       ALTER TABLE agent_runs

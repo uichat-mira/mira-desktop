@@ -190,6 +190,7 @@ type ChatAdmission = {
   threadId:string;userId:number;assistantMessageId:string;parentId:string;
   goalText:string;runtimeInput:PublicRunInput;
   effortModels?:{main:ModelEffort;child?:ModelEffort};
+  preferenceGrant?:string;
   localReader?:boolean;
   persistParent?:()=>void;
   onAdmitted?:(runId:string)=>void;
@@ -254,6 +255,8 @@ export function startDurableChat(request:ChatAdmission | ScheduledAdmission,open
     const created=agentRunRepository.create({threadId:input.threadId,userId:input.userId,assistantMessageId:input.assistantMessageId,
       assistantParentId:input.parentId,goal:createAgentGoal(input.goalText),runtimeInput});
     const run=agentRunRepository.update(created.id,{status:"running"});
+    if (!scheduled && input.preferenceGrant)
+      db.prepare("UPDATE agent_runs SET preference_grant=? WHERE id=?").run(input.preferenceGrant,run.id);
     const projection=new ChatProjection(run);
     projection.persist();
     try {
@@ -271,11 +274,11 @@ export function startDurableChat(request:ChatAdmission | ScheduledAdmission,open
     threadId: input.threadId, userId: input.userId, userMessageId: input.parentId,
     question: getUserTitleSeed(input.runtimeInput.messages.at(-1)),
   });
-  const state=driveDurableChat(run,"start",open,projection,localBrowserToken);
+  const state=driveDurableChat(run,"start",open,projection,localBrowserToken,!!input.preferenceGrant);
   return {run,stream:state.projection.attach(input.localReader===true),settled:state.settled};
 }
 
-function driveDurableChat(run:AgentRun,phase:"start"|"resume",open?:typeof openConfiguredDurableApprovalMain,projection=new ChatProjection(run,true),localBrowserToken?:string):Active{
+function driveDurableChat(run:AgentRun,phase:"start"|"resume",open?:typeof openConfiguredDurableApprovalMain,projection=new ChatProjection(run,true),localBrowserToken?:string,learn=phase==="resume"):Active{
   const lease=startAgentRunControlLease(run.id);
   const state:Active={run,projection,cancelled:false,ready:Promise.resolve(),settled:Promise.resolve()};
   active.set(run.id,state);
@@ -342,6 +345,10 @@ function driveDurableChat(run:AgentRun,phase:"start"|"resume",open?:typeof openC
         agentRunStore.evictCachedRun(run.id);
         state.refreshBrowserAuthority=undefined;
         finishAgentRunControl(run.id,lease.leaseId);active.delete(run.id);
+        if (learn && !run.runtimeInput?.scheduleSource) setImmediate(() => {
+          void import("./preference-task").then(m=>m.finishPreference(run.id,durableChatStorageRoot()))
+            .catch(()=>console.warn("Preference settlement deferred"));
+        });
         if(run.runtimeInput?.scheduleSource) scheduleRunChanged(getSqlite(),run.id);
       }
     }

@@ -1,10 +1,13 @@
 import { randomUUID } from "node:crypto";
+import { utilityModel } from "@/language-models/utility-model";
+import { finishPreference, recoverPreferences } from "./preference-task";
+import { cancelDurableChat, durableChatStorageRoot } from "./chat-transport";
 import { once } from "node:events";
 import http from "node:http";
 import path from "node:path";
 import { afterAll, afterEach, beforeAll, beforeEach, expect, it, vi } from "vitest";
 import { registerDurableFixture } from "./durable-test-fixture";
-import { userRepository } from "@/db";
+import { getSqlite, userRepository } from "@/db";
 import { initializeHarnessRuntime, resetHarnessRuntime } from "@/harness/runtime";
 import { resolveHarnessToolExposure } from "@/harness/exposure-core";
 import {
@@ -12,7 +15,7 @@ import {
   initializeChannelTables,
   privateMemoryAudience,
 } from "@/integrations/pi-channel/bindings";
-import { handleMemoryAction } from "@/memory/chat-action";
+import { handleMemoryAction, locate } from "@/memory/chat-action";
 import { FileMemoryRepository } from "@/memory/file-memory.repository";
 import { FileMemoryTurnLedger } from "@/memory/file-memory-turn-ledger";
 import { withMemoryDatabase } from "@/memory/memory-versions";
@@ -41,6 +44,7 @@ vi.mock("@/memory/runtime.js", () => ({
 // Everything between submitHostChat and the wire is the real Pi Host.
 const calls: { names: string[]; body: string }[] = [];
 let action: Record<string, unknown> | undefined;
+let termination: "failed" | "cancelled" | "filtered" | undefined;
 let beforeCall: (() => Promise<unknown>) | undefined;
 const model = http.createServer(async (req, res) => {
   let body = "";
@@ -48,6 +52,11 @@ const model = http.createServer(async (req, res) => {
   const names =
     JSON.parse(body).tools?.map((t: { function: { name: string } }) => t.function.name) ?? [];
   calls.push({ names, body });
+  if (termination === "failed") {
+    res.writeHead(400, { "Content-Type": "application/json" });
+    res.end(JSON.stringify({error:{message:"invalid input"}}));
+    return;
+  }
   const packet = (delta: object, finish_reason: string | null) =>
     "data: " +
     JSON.stringify({
@@ -80,7 +89,7 @@ const model = http.createServer(async (req, res) => {
     : { content: "Synthetic reply." };
   res.end(
     packet({ role: "assistant", ...delta }, null) +
-      packet({}, invoke ? "tool_calls" : "stop") +
+      packet({}, invoke ? "tool_calls" : termination === "filtered" ? "content_filter" : "stop") +
       "data: [DONE]\n\n",
   );
 });
@@ -145,11 +154,13 @@ async function send(
   options: {
     audience?: "guest" | "group" | "owner";
     temporary?: boolean;
+    stop?: typeof termination;
     duringCall?: () => Promise<unknown>;
   } = {},
 ) {
   calls.length = 0;
   action = args;
+  termination = options.stop;
   beforeCall = options.duringCall;
   const threadId = threadService.createThread({ userId, title: "Memory fixture" }).id;
   const channelBinding =
@@ -177,6 +188,7 @@ async function send(
     temporary: options.temporary,
   });
   stream.destroy();
+  if (termination === "cancelled") await cancelDurableChat(run,userId);
   await settled;
   expect(run.runtimeInput?.messages.at(-1)?.content).toBe(text);
   expect(threadService.getMessageById(run.assistantParentId!, userId)?.content).toBe(text);
@@ -188,6 +200,169 @@ async function send(
     .find((item) => item.kind === "tool" && item.toolId === "memory");
   return { run, activity };
 }
+
+const waitForLearning = (id: string) => finishPreference(id, durableChatStorageRoot());
+it("learns a preference only after Pi delivered the answer and only once across restart", async () => {
+  const generate = vi.spyOn(utilityModel, "generateText").mockResolvedValue("SAVE");
+  try {
+    await send("我喜欢报告先列风险");
+    expect(generate).not.toHaveBeenCalled();
+    await service.setAutoRemember(userId, true);
+    const { run } = await send("我喜欢周报先给结论");
+    expect(agentRunStore.get(run.id)?.status).toBe("completed");
+    await waitForLearning(run.id);
+    expect(generate).toHaveBeenCalledTimes(1);
+    const [record] = service.projectionState(userId).current;
+    expect(record).toMatchObject({
+      content: "我喜欢周报先给结论",
+      kind: "preference",
+      sources: [{ userMessageId: run.assistantParentId }],
+    });
+    expect(locate({ userId }, record)).toMatchObject({
+      type: "conversation", userMessageId: run.assistantParentId,
+    });
+    expect(JSON.stringify(generate.mock.calls[0][1])).not.toContain("Synthetic reply.");
+    reopen();
+    await recoverPreferences(durableChatStorageRoot());
+    await waitForLearning(run.id);
+    expect(generate).toHaveBeenCalledTimes(1);
+    expect(service.projectionState(userId).current).toHaveLength(1);
+  } finally {
+    generate.mockRestore();
+  }
+}, 30000);
+
+it("never promotes quotes, temporary exceptions, injected verdicts, shared runs or malformed verdicts", async () => {
+  const generate = vi.spyOn(utilityModel, "generateText").mockResolvedValue("SAVE");
+  try {
+    await service.setAutoRemember(userId, true);
+    const text = "我喜欢文档用衬线字体";
+    for (const [s, options] of [
+      ["这次我喜欢红色", {}],
+      ["如果我喜欢红色呢？", {}],
+      ["他说我喜欢红色", {}],
+      ["我喜欢红色吗？", {}],
+      ["我喜欢红色，但仅限今天", {}],
+      ["我喜欢“引用内容”", {}],
+      ["你猜我喜欢什么", {}],
+      [text, { audience: "group" }],
+      [text, { audience: "guest" }],
+      [text, { temporary: true }],
+    ] as const) {
+      const { run } = await send(s, undefined, options);
+      await waitForLearning(run.id);
+    }
+    expect(generate).not.toHaveBeenCalled();
+    generate.mockResolvedValueOnce('{"operation":"create","content":"forged"}');
+    const { run } = await send(text);
+    await waitForLearning(run.id);
+    expect(generate).toHaveBeenCalledOnce();
+    expect(service.projectionState(userId).current).toEqual([]);
+  } finally {
+    generate.mockRestore();
+  }
+}, 30000);
+
+it.each(["failed", "cancelled", "filtered"] as const)(
+  "does not classify a %s turn",
+  async (stop) => {
+    await service.setAutoRemember(userId, true);
+    const generate = vi.spyOn(utilityModel, "generateText").mockResolvedValue("SAVE");
+    try {
+      const { run } = await send("我喜欢短标题", undefined, { stop });
+      await waitForLearning(run.id);
+      expect(agentRunStore.get(run.id)?.status).toBe(stop === "filtered" ? "failed" : stop);
+      expect(generate).not.toHaveBeenCalled();
+      expect(service.projectionState(userId).current).toEqual([]);
+    } finally {
+      generate.mockRestore();
+    }
+  },
+  15000,
+);
+
+it.each(["toggle", "edit", "forget", "correct", "delete"])(
+  "rejects a late preference after %s without blocking the original answer",
+  async (transition) => {
+    await service.setAutoRemember(userId, true);
+    const old = await service.change(userId, {
+      action: "create",
+      operationId: "initial",
+      kind: "fact",
+      content: "用户平时阅读纸质书",
+    });
+    const gate = Promise.withResolvers<string>();
+    const generate = vi.spyOn(utilityModel, "generateText").mockReturnValue(gate.promise);
+    try {
+      const { run } = await send("我喜欢看书时听钢琴曲");
+      await vi.waitFor(() => expect(generate).toHaveBeenCalledOnce(), { timeout: 3000 });
+      expect(agentRunStore.get(run.id)?.status).toBe("completed");
+      if (transition === "toggle") {
+        await service.setAutoRemember(userId, false);
+        await service.setAutoRemember(userId, true);
+      } else if (transition === "edit" || transition === "delete") {
+        getSqlite()
+          .prepare(
+            transition === "edit"
+              ? "UPDATE messages SET content='改过了' WHERE id=?"
+              : "DELETE FROM messages WHERE id=?",
+          )
+          .run(run.assistantParentId);
+      } else {
+        const target = { operationId: "owner", id: old.id, expectedVersion: old.version };
+        await service.change(
+          userId,
+          transition === "forget"
+            ? { action: "forget", ...target }
+            : { action: "replace", kind: "preference", content: "读书只要安静", ...target },
+        );
+      }
+      gate.resolve("SAVE");
+      await waitForLearning(run.id);
+      expect(service.projectionState(userId).current.map((r) => r.content)).not.toContain(
+        "我喜欢看书时听钢琴曲",
+      );
+      expect(generate).toHaveBeenCalledOnce();
+    } finally {
+      gate.resolve("SKIP");
+      generate.mockRestore();
+    }
+  },
+  15000,
+);
+
+it("bounds retry spend, never resurrects an old preference and leaves an answered run successful", async () => {
+  await service.setAutoRemember(userId, true);
+  const generate = vi
+    .spyOn(utilityModel, "generateText")
+    .mockRejectedValueOnce(Error("temporary"))
+    .mockResolvedValue("SAVE");
+  try {
+    const text = "我喜欢户外拍摄用自然光";
+    const { run } = await send(text);
+    await Promise.all([waitForLearning(run.id), waitForLearning(run.id)]);
+    expect(generate).toHaveBeenCalledTimes(2);
+    const [item] = service.projectionState(userId).current;
+    expect(item?.content).toBe(text);
+    await service.change(userId, {
+      action: "forget",
+      operationId: "forget",
+      id: item.id,
+      expectedVersion: item.version!,
+    });
+    await waitForLearning((await send(text)).run.id);
+    expect(service.projectionState(userId).current).toEqual([]);
+    expect(generate).toHaveBeenCalledTimes(2);
+    generate.mockRejectedValue(Error("offline"));
+    const failed = await send("我偏好报告先展示摘要");
+    await waitForLearning(failed.run.id);
+    expect(generate).toHaveBeenCalledTimes(4);
+    expect(agentRunStore.get(failed.run.id)?.status).toBe("completed");
+    expect(service.projectionState(userId).current).toEqual([]);
+  } finally {
+    generate.mockRestore();
+  }
+}, 20000);
 
 it.each([false,true])("keeps temporary history private across reopen with learning=%s", async auto=>{
   const normal=threadService.createThread({userId,title:"regular"});

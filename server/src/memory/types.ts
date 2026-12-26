@@ -97,6 +97,7 @@ export interface MemoryAccessState {
   enabled: boolean;
   autoRemember: boolean;
   access: string;
+  learningEpoch?: string;
 }
 
 export interface MemoryProjectionState extends MemoryAccessState {

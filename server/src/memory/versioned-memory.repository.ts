@@ -34,13 +34,16 @@ function accessState(db: Db): MemoryAccessState {
   const state = db
     .prepare<
       [],
-      { enabled: number; autoRemember: number; access: string }
-    >("SELECT enabled,autoRemember,access FROM settings")
+      { enabled: number; autoRemember: number; access: string; learningEpoch?: string; barrier: string }
+    >("SELECT * FROM settings")
     .get()!;
   return {
     enabled: Boolean(state.enabled),
     autoRemember: Boolean(state.autoRemember),
     access: state.access,
+    ...(state.enabled && state.autoRemember && {
+      learningEpoch: [state.access, state.barrier, state.learningEpoch].join("/"),
+    }),
   };
 }
 
@@ -330,7 +333,12 @@ export class VersionedMemoryRepository {
 
   setAutoRemember(userId: number, enabled: boolean) {
     this.write(userId, db => {
-      db.prepare("UPDATE settings SET autoRemember=? WHERE autoRemember<>?").run(Number(enabled), Number(enabled));
+      // Rotate only the learning grant. Changing this option must not
+      // invalidate an explicit memory action awaiting the owner's decision.
+      if (!db.prepare("SELECT 1 FROM pragma_table_info('settings') WHERE name='learningEpoch'").get())
+        db.exec("ALTER TABLE settings ADD COLUMN learningEpoch TEXT");
+      db.prepare("UPDATE settings SET autoRemember=?, learningEpoch=? WHERE autoRemember<>?")
+        .run(Number(enabled), randomUUID(), Number(enabled));
     });
   }
 

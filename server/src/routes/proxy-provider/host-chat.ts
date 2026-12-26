@@ -5,6 +5,7 @@ import { createHash } from "node:crypto";
 import { getHarnessEnvironmentSnapshot } from "@/harness/environment.js";
 import { channelAccessCurrent, currentConversationRoot, ensureConversationRoot, privateMemoryAudience, type Binding } from "@/integrations/pi-channel/bindings.js";
 import { privateMemoryScope, type MemoryScope } from "@/memory/memory-access.js";
+import { preferenceCandidate } from "@/memory/preference-candidate";
 import { memoryService } from "@/memory/runtime.js";
 import { threadService } from "@/services/thread.service.js";
 import {
@@ -25,11 +26,12 @@ import { resolveChatToolSurface } from "./chat-tool-surface.js";
 import { badRequest, createRouteError } from "@/utils/route-errors.js";
 import type { ProviderChatBody, ProviderChatParams } from "./types.js";
 
-function admitMemory(scope: MemoryScope): MemoryScope {
+function admitMemory(scope: MemoryScope): MemoryScope & { learningEpoch?: string } {
   if (privateMemoryScope(scope)) {
     try {
       const settings = memoryService.accessState(scope.userId);
-      if (settings.enabled && settings.access) return { ...scope, access: settings.access };
+      if (settings.enabled && settings.access) return { ...scope, access: settings.access,
+        ...(settings.learningEpoch && {learningEpoch:settings.learningEpoch}) };
     } catch {
       // A settings read failure must not authorize memory or block the chat itself.
       return { ...scope, disabled: true };
@@ -199,7 +201,8 @@ export async function submitHostChat({
     temporary: thread.temporary === true || temporary === true || ("temporary" in body && body.temporary === true),
     disabled: suppressMemory,
   };
-  let memoryScope = admitMemory(scope);
+  const { learningEpoch, ...admitted } = admitMemory(scope);
+  let memoryScope: MemoryScope = admitted;
   let requestContextMessages = collectThreadRequestContext(thread, userId, root, privateContext, memoryScope);
   const roleParams = privateContext ? resolveThreadRoleLlmParams(thread.roleId, userId) : undefined;
   const selected = threadModel(threadId);
@@ -225,7 +228,9 @@ export async function submitHostChat({
   const assistantMessageId=body.clientRequestId&&!appendRequest
     ?"durable-"+createHash("sha256").update(JSON.stringify([userId,threadId,body.clientRequestId])).digest("hex")
     :crypto.randomUUID();
-  return startDurableChat({localReader:!isRemoteCaller,onAdmitted,threadId,userId,assistantMessageId,parentId,
+  const preferenceGrant = learningEpoch && memoryScope.access && preferenceCandidate(latest.content)
+    ? learningEpoch : undefined;
+  return startDurableChat({preferenceGrant,localReader:!isRemoteCaller,onAdmitted,threadId,userId,assistantMessageId,parentId,
     goalText:getNormalizedMessageText(latest).trim()||"回答用户当前问题",
     effortModels:prepared.effortModels,
     runtimeInput:{memoryScope,messages:prepared.messages,durableChildEnabled:prepared.durableChildEnabled,nativeModelProvider:prepared.nativeModelProvider,requestContextMessages,params:roleLlmParams,

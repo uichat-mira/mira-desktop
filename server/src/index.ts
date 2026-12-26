@@ -519,6 +519,9 @@ const start = async () => {
     await setupDatabase();
     await setupRoutes();
     await startServer();
+    void Promise.all([import("./agent/durable-runtime/preference-task"), import("./agent/durable-runtime/chat-transport")])
+      .then(([tasks, chat]) => tasks.recoverPreferences(chat.durableChatStorageRoot()))
+      .catch(() => app.log.warn("Could not check completed preference tasks"));
     registerScheduleExecution(scheduleHost);
     void scheduleHost.start();
     scheduleIpc = attachScheduleIpc(scheduleHost);

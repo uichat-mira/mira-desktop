@@ -329,7 +329,7 @@ const settingsPending = {
       },
       memory: {
         auto: "Remember preferences automatically",
-        autoHint: "Allow Mira to learn lasting preferences from your completed conversations.",
+        autoHint: "After replying, Mira sends your own statements that may express lasting preferences to the auxiliary model for review.",
         upgrade: "Upgrade the existing profile on the Memory page first.",
         title: "Memory",
         enable: "Enable memory",

@@ -1,4 +1,5 @@
 import { createHash } from "node:crypto";
+import { existsSync } from "node:fs";
 import { mkdir, realpath } from "node:fs/promises";
 import path from "node:path";
 import { DatabaseSync } from "node:sqlite";
@@ -20,7 +21,7 @@ export async function openDurableCandidate(input: {
   /** Trusted server-owned directory, never a model- or request-supplied path. */
   storageRoot: string;
   owner: DurableCandidateOwner;
-  model: ModelRef;
+  model: ModelRef | null;
   models: HarnessOptions["models"];
   registry?: HarnessOptions["registry"];
   settings?: HarnessOptions["settings"];
@@ -34,6 +35,8 @@ export async function openDurableCandidate(input: {
   await mkdir(input.storageRoot, { recursive: true, mode: 0o700 });
   const root = await realpath(input.storageRoot);
   const file = path.join(root,durableStoreFilename(input.owner));
+  // Post-answer tasks can only re-open the existing, already-bound store.
+  if (input.model === null && !existsSync(file)) throw Error("Durable store unavailable");
   if (openStores.has(file)) throw new Error("Durable candidate Session is already open.");
   const lease = Symbol();
   openStores.set(file, lease);
@@ -66,9 +69,9 @@ export async function openDurableCandidate(input: {
     }, context);
     const session = harness;
     void session.closed.then(releaseDriver);
-    const conversation = await session.root(context, { agent: { model: input.model } });
+    const conversation = await session.root(context, input.model ? { agent: { model: input.model } } : undefined);
     const bound = (await conversation.agent(context)).model;
-    if (bound?.provider !== input.model.provider || bound.modelId !== input.model.modelId) {
+    if (!bound || (input.model && (bound.provider !== input.model.provider || bound.modelId !== input.model.modelId))) {
       throw new Error("Durable candidate model binding changed.");
     }
     return { harness: session, conversation, context, close: () => session.close(context) };
