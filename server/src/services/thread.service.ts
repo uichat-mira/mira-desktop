@@ -417,23 +417,38 @@ export const threadService = {
     }
 
     const snapshot = messageRepository.listByThread(id);
-    const generated = await threadContextSummaryNode.generate(userId, snapshot.map(toMessageResponse));
+    const current = () =>
+      (!canCommit || canCommit()) &&
+      JSON.stringify(threadRepository.findById(id, userId)) === JSON.stringify(thread) &&
+      JSON.stringify(messageRepository.listByThread(id)) === JSON.stringify(snapshot);
+    const conflict = () => {
+      // Channel actions use null to distinguish a conflict from a provider failure.
+      if (canCommit) return null;
+      throw createAppError({
+        statusCode: 409,
+        code: "THREAD_SUMMARY_CONFLICT",
+        message: "无法确认摘要与当前对话和记忆一致，已保留原聊天。请重试。",
+      });
+    };
+    const generated = await threadContextSummaryNode.generate(
+      userId,
+      snapshot.map(toMessageResponse),
+      { threadId: id, knowledgeBaseId: thread.knowledgeBaseId, current },
+    );
+    if (!generated || (canCommit && !generated.contextSummary)) return conflict();
     const updated = getSqlite().transaction(() => {
-      // A channel may have lost its binding or raced a Desktop edit during generation.
-      if (canCommit && (!canCommit() || !generated.contextSummary ||
-          JSON.stringify(threadRepository.findById(id, userId)) !== JSON.stringify(thread) ||
-          JSON.stringify(messageRepository.listByThread(id)) !== JSON.stringify(snapshot))) return;
+      // Both Desktop and channel summaries can race a forgotten fact, an edit or a rebind.
+      if (!generated.canPublish()) return;
       return threadRepository.updateById(id, {
         contextSummary: generated.contextSummary || null,
         contextSummaryUpdatedAt: generated.contextSummaryUpdatedAt,
       });
     }).immediate();
-    if (canCommit && !updated) return null;
+    if (!updated) return conflict();
 
     return {
-      contextSummary: updated?.contextSummary ?? generated.contextSummary ?? null,
-      contextSummaryUpdatedAt:
-        updated?.contextSummaryUpdatedAt ?? generated.contextSummaryUpdatedAt ?? null,
+      contextSummary: updated.contextSummary,
+      contextSummaryUpdatedAt: updated.contextSummaryUpdatedAt,
     };
   },
 

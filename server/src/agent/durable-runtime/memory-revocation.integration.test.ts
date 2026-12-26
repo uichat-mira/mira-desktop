@@ -1,0 +1,530 @@
+import fs from "node:fs";
+import path from "node:path";
+import { expect, test, vi } from "vitest";
+import { createModels, type Model } from "pi-ai-durable";
+import { fauxProvider, fauxAssistantMessage, fauxText } from "pi-ai-durable/providers/faux";
+import { resetDatabaseClients } from "@/db";
+import { threadService } from "@/services/thread.service";
+import { createThreadContextSummaryPrompt } from "@/services/shared-nodes/thread-context-summary.node";
+import { createThreadMemoryContextPrompt } from "@/services/shared-nodes/thread-request-context-memory.resolver";
+import { FileMemoryTurnLedger } from "@/memory/file-memory-turn-ledger";
+import { MemoryService } from "@/memory/memory.service";
+import { VersionedMemoryRepository } from "@/memory/versioned-memory.repository";
+import { finishAgentRunControl, startAgentRunControlLease } from "../run-control";
+import { createAgentGoal } from "../run-goal";
+import { agentRunStore } from "../run-store";
+import { openPreparedDurableMain } from "./candidate";
+import {
+  call,
+  exposure,
+  marker,
+  registerDurableFixture,
+  turn,
+  type Responses,
+} from "./durable-test-fixture";
+
+let root: string;
+let service: MemoryService;
+const userId = 1;
+const rule = "澄灯每分钟 23 次";
+const correction = "澄灯每分钟 31 次";
+const signature = "澄灯每次请求都要签名";
+const plan = "澄灯每批排 46 份任务 PLAN_ONLY";
+const stale =
+  /每分钟 23 次|两分钟最多 46 次|HISTORY_ONLY|REPLY_ONLY|SUMMARY_ONLY|PLAN_ONLY|COMPACTION_ONLY/;
+const unrelated = "展会的座位编号为 23";
+const question = "当前输入 23 号展位，澄灯的规则是什么？";
+const oldSource = {
+  type: "conversation",
+  userMessageId: "source",
+  assistantMessageId: "reply",
+} as const;
+
+// Only redirect the app singleton to this fixture's real, per-owner SQLite store.
+vi.mock("@/memory/runtime.js", () => ({
+  get memoryService() {
+    return service;
+  },
+}));
+function reopenStore() {
+  const directory = path.join(root, "memory");
+  service = new MemoryService(
+    new VersionedMemoryRepository(directory),
+    {
+      async propose() {
+        throw new Error("No background model expected");
+      },
+    },
+    new FileMemoryTurnLedger(directory),
+  );
+}
+registerDurableFixture((directory) => {
+  root = directory;
+  reopenStore();
+});
+
+function append(threadId: string, id: string, role: "user" | "assistant", content: string) {
+  threadService.createMessage(threadId, userId, {
+    id,
+    role,
+    content,
+    parts: [{ type: "text", text: content }],
+  });
+}
+
+async function setup() {
+  const { id: threadId } = threadService.createThread({ userId, title: "Memory regression" });
+  append(threadId, "source", "user", rule + "，" + signature + "。仅历史原话标记 HISTORY_ONLY");
+  append(threadId, "reply", "assistant", "了解，两分钟最多 46 次。仅回复标记 REPLY_ONLY");
+  append(threadId, "planning", "user", "能把它换算成两分钟一批吗？");
+  append(threadId, "planned", "assistant", plan);
+  append(threadId, "other", "user", unrelated);
+  append(threadId, "other-reply", "assistant", "已记录展位。");
+  append(threadId, "current", "user", question);
+  const admission = service.admitConversation(userId, { ...oldSource, threadId });
+  const [quota] = await service.recordConversation(userId, admission, [
+    { action: "create", operationId: "limit", kind: "constraint", content: rule },
+    { action: "create", operationId: "sign", kind: "constraint", content: signature },
+  ]);
+  await service.recordConversation(
+    userId,
+    service.admitConversation(userId, {
+      type: "conversation",
+      threadId,
+      userMessageId: "planning",
+      assistantMessageId: "planned",
+    }),
+    [
+      {
+        action: "create",
+        operationId: "plan",
+        kind: "fact",
+        content: plan,
+        support: [[{ id: quota.id, version: 1 }]],
+      },
+    ],
+  );
+  const requestContextMessages = [
+    { role: "system" as const, content: "保留全局规则 SYSTEM_KEEP" },
+    {
+      role: "system" as const,
+      content: createThreadContextSummaryPrompt("澄灯按旧限额排程 SUMMARY_ONLY"),
+    },
+    {
+      role: "system" as const,
+      content: createThreadMemoryContextPrompt(service.buildContextSync(userId).content),
+    },
+  ];
+  const correct = () =>
+    service.change(userId, {
+      action: "replace",
+      operationId: "correct",
+      id: quota.id,
+      expectedVersion: 1,
+      kind: "constraint",
+      content: correction,
+    });
+  const forget = (expectedVersion = 1) =>
+    service.change(userId, {
+      action: "forget",
+      operationId: "forget",
+      id: quota.id,
+      expectedVersion,
+    });
+  return { threadId, requestContextMessages, correct, forget };
+}
+
+type Scene = Awaited<ReturnType<typeof setup>>;
+type SessionOptions = { window?: number; disabled?: boolean };
+function run(scene: Scene, responses: Responses, options: SessionOptions = {}) {
+  const { threadId, requestContextMessages } = scene;
+  const messages = threadService.getMessages(threadId, userId).map(({ role, content, id }) => ({
+    id,
+    role: role as "user" | "assistant",
+    content,
+    parts: [{ type: "text" as const, text: content }],
+  }));
+  const memoryScope = {
+    userId,
+    audience: "desktop" as const,
+    ...(options.disabled ? { disabled: true } : { access: service.accessState(userId).access }),
+  };
+  const runtimeInput = { messages, requestContextMessages, workspaceRoot: root, memoryScope };
+  const goal = createAgentGoal(messages.at(-1)!.content);
+  const owner = agentRunStore.create({ userId, threadId, goal, runtimeInput });
+  agentRunStore.update(owner.id, { status: "running" });
+  const lease = startAgentRunControlLease(owner.id);
+  const input = {
+    ...runtimeInput,
+    runId: owner.id,
+    runControlLeaseId: lease.leaseId,
+    goal,
+    userId,
+    threadId,
+  };
+  const provider = fauxProvider({
+    models: [
+      {
+        id: "faux-1",
+        ...(options.window ? { contextWindow: options.window, maxTokens: 16384 } : {}),
+      },
+    ],
+  });
+  const models = createModels();
+  models.setProvider(provider.provider);
+  const sent: string[] = [];
+  provider.setResponses(
+    responses.map((step) => (context, ...args) => {
+      sent.push(JSON.stringify(context.messages));
+      return typeof step === "function" ? step(context, ...args) : step;
+    }),
+  );
+  const binding = {
+    models,
+    model: { provider: "faux", modelId: "faux-1" },
+    sourceModel: {
+      ...provider.getModel(),
+      api: "openai-completions",
+      input: ["text"],
+    } as Model<"openai-completions">,
+  };
+  const prepare = async () => ({
+    toolExposure: exposure(["read", "edit", "list"], ["read", "edit"]),
+  });
+  const open = (approval: "start" | "resume" = "start") =>
+    openPreparedDurableMain(
+      input,
+      { storageRoot: path.join(root, "durable"), maxTurns: 8, approval },
+      binding,
+      prepare,
+    );
+  return { open, sent, owner, finish: () => finishAgentRunControl(owner.id, lease.leaseId) };
+}
+
+async function execute(scene: Scene, responses: Responses, options?: SessionOptions) {
+  const fixture = run(scene, responses, options);
+  const handle = await fixture.open();
+  try {
+    const result = await handle.wait();
+    expect(result.status).toBe("answered");
+    return { result, sent: fixture.sent };
+  } finally {
+    await handle.close();
+    fixture.finish();
+  }
+}
+
+function assertCurrent(request: string) {
+  expect(request).toContain(signature);
+  expect(request).toContain("SYSTEM_KEEP");
+  expect(request).toContain(unrelated);
+  expect(request).toContain(question);
+  expect(request.match(stale)?.[0]).toBeUndefined();
+}
+
+test("a reopened thread refreshes the current rule, then suppresses all versions without editing the transcript", async () => {
+  const scene = await setup();
+  const original = threadService.getMessages(scene.threadId, userId);
+  await scene.correct();
+  reopenStore();
+  const updated = await execute(scene, [fauxAssistantMessage("Corrected.")]);
+  expect(updated.sent).toHaveLength(1);
+  assertCurrent(updated.sent[0]);
+  expect(updated.sent[0]).toContain(correction);
+  await scene.forget(2);
+  reopenStore();
+  const removed = await execute(scene, [fauxAssistantMessage("Unknown.")]);
+  assertCurrent(removed.sent[0]);
+  expect(removed.sent[0]).not.toContain(correction);
+  expect(threadService.getMessages(scene.threadId, userId)).toEqual(original);
+}, 20000);
+
+test("a native transport retry revalidates the same Run after a withdrawal", async () => {
+  const scene = await setup();
+  const { sent } = await execute(scene, [
+    async () => {
+      await scene.forget();
+      return fauxAssistantMessage("", { stopReason: "error", errorMessage: "fetch failed" });
+    },
+    fauxAssistantMessage("Recovered."),
+  ]);
+  expect(sent).toHaveLength(2);
+  expect(sent[0]).toContain(rule);
+  expect(sent[0]).toContain(plan);
+  assertCurrent(sent[1]);
+}, 20000);
+
+test("approval reopens the exact native call after forgetting, but its next request excludes stale tool arguments and results", async () => {
+  const scene = await setup();
+  const queryMarker = "OLD-ARGUMENT-ONLY";
+  const resultMarker = "OLD-RESULT-ONLY";
+  fs.writeFileSync(path.join(root, "facts.txt"), resultMarker);
+  const edit = { path: "note.txt", edits: [{ oldText: marker, newText: "APPLIED-ONCE" }] };
+  const fixture = run(scene, [
+    turn(
+      call("search-original", "tool_search", { query: queryMarker }),
+      call("read-original", "read", { path: "facts.txt" }),
+    ),
+    turn(call("effect", "edit", edit)),
+    fauxAssistantMessage("Settled."),
+  ]);
+  let handle = await fixture.open();
+  try {
+    let pending = (await handle.pending())[0];
+    for (let attempt = 0; !pending && attempt < 300; attempt++) {
+      await new Promise((resolve) => setTimeout(resolve, 10));
+      pending = (await handle.pending())[0];
+    }
+    expect(pending.approval.input).toEqual(edit);
+    const submission = handle.submissionId;
+    await handle.close();
+    const second = JSON.parse(fixture.sent[1]) as { role: string }[];
+    const carrying = (value: string) =>
+      second
+        .filter((message) => JSON.stringify(message).includes(value))
+        .map((message) => message.role);
+    expect(carrying(queryMarker)).toEqual(["assistant"]);
+    expect(carrying(resultMarker)).toEqual(["toolResult"]);
+    const { id: otherThread } = threadService.createThread({
+      userId,
+      title: "Memory management",
+    });
+    append(otherThread, "tools", "user", queryMarker + " and " + resultMarker);
+    append(otherThread, "tool-answer", "assistant", "Recorded.");
+    const records = await service.recordConversation(
+      userId,
+      service.admitConversation(userId, {
+        type: "conversation",
+        threadId: otherThread,
+        userMessageId: "tools",
+        assistantMessageId: "tool-answer",
+      }),
+      [queryMarker, resultMarker].map((content, i) => ({
+        action: "create" as const,
+        kind: "fact" as const,
+        operationId: "artifact-" + i,
+        content,
+      })),
+    );
+
+    await scene.forget();
+    for (const item of records)
+      await service.change(userId, {
+        action: "forget",
+        id: item.id,
+        operationId: "drop-" + item.id,
+        expectedVersion: 1,
+      });
+    agentRunStore.evictCachedRun(fixture.owner.id);
+    resetDatabaseClients();
+    reopenStore();
+    handle = await fixture.open("resume");
+    expect(handle.submissionId).toBe(submission);
+    expect(await handle.decide(userId, pending.identity, true)).toBe("delivered");
+    expect(await handle.decide(userId, pending.identity, true)).not.toBe("delivered");
+    const result = await handle.wait();
+    expect(result.status).toBe("answered");
+    expect(fixture.sent).toHaveLength(3);
+    assertCurrent(fixture.sent[2]);
+    expect(fixture.sent[2]).not.toContain(queryMarker);
+    expect(fixture.sent[2]).not.toContain(resultMarker);
+    expect(fs.readFileSync(path.join(root, "note.txt"), "utf8")).toBe("APPLIED-ONCE");
+    expect(
+      result.entries
+        .flatMap((e) => e.model ?? [])
+        .filter((m) => m.role === "toolResult" && m.toolCallId === "effect"),
+    ).toHaveLength(1);
+    await handle.close();
+    handle = await fixture.open("resume");
+    expect((await handle.wait()).status).toBe("answered");
+    expect(fixture.sent).toHaveLength(3);
+  } finally {
+    await handle.close();
+    fixture.finish();
+  }
+}, 30000);
+
+test("native compaction cannot republish a summary made stale while the summarizer was running", async () => {
+  const scene = await setup();
+  let rounds = 0;
+  let switchAt = 0;
+  let summaries = 0;
+  const step: Extract<Responses[number], Function> = async (context, _options, state) => {
+    const summary = context.messages.some(
+      (message) =>
+        message.role === "system" &&
+        typeof message.content === "string" &&
+        message.content.includes("context summarization assistant"),
+    );
+    if (summary) {
+      summaries++;
+      if (!switchAt) {
+        switchAt = state.callCount;
+        await scene.correct();
+      }
+      return fauxAssistantMessage("COMPACTION_ONLY 废弃排程，" + rule);
+    }
+    rounds++;
+    if (rounds <= 5)
+      return fauxAssistantMessage(
+        [
+          fauxText(("Synthetic local reasoning " + rounds + " ").repeat(1450)),
+          call("read-" + rounds, "read", { path: "note.txt" }),
+        ],
+        { stopReason: "toolUse" },
+      );
+    return fauxAssistantMessage("Done.");
+  };
+  const { result, sent } = await execute(
+    scene,
+    Array.from({ length: 22 }, () => step),
+    { window: 64000 },
+  );
+  expect(summaries).toBeGreaterThan(0);
+  expect(result.accounting.perConversation[0].compactionEntries).toBeGreaterThan(0);
+  expect(switchAt).toBeGreaterThan(0);
+  expect(sent.length).toBeGreaterThan(switchAt);
+  const afterward = sent.slice(switchAt);
+  for (const request of afterward) {
+    expect(request.match(stale)?.[0]).toBeUndefined();
+  }
+  expect(afterward.at(-1)).toContain(signature);
+  expect(afterward.at(-1)).toContain(correction);
+}, 30000);
+
+test("closing memory before a retry discards the private system projection even if enabled again", async () => {
+  const scene = await setup();
+  const preference = "PRIVATE-PREFERENCE-ONLY";
+  await service.change(userId, {
+    action: "create",
+    operationId: "private",
+    kind: "preference",
+    content: preference,
+  });
+  scene.requestContextMessages[2].content = createThreadMemoryContextPrompt(
+    service.buildContextSync(userId).content,
+  );
+  const { sent } = await execute(scene, [
+    async () => {
+      await service.setEnabled(userId, false);
+      await service.setEnabled(userId, true);
+      return fauxAssistantMessage("", { stopReason: "error", errorMessage: "fetch failed" });
+    },
+    fauxAssistantMessage("Resumed without the old authorization."),
+  ]);
+  expect(sent).toHaveLength(2);
+  expect(sent[0]).toContain(preference);
+  expect(sent[1]).not.toContain(preference);
+  expect(sent[1]).toContain(question);
+  expect(
+    (await service.getOverview(userId)).records.some((record) => record.content === preference),
+  ).toBe(true);
+}, 20000);
+
+test("a disabled thread keeps unrelated history without reading private memory or replaying forgotten turns", async () => {
+  const scene = await setup();
+  await scene.forget();
+  await service.setEnabled(userId, false);
+  reopenStore();
+  const projection = vi.spyOn(service, "projectionState");
+  try {
+    const fresh = "我回到了 23 号展位，继续讲澄灯的限额。";
+    append(scene.threadId, "ack", "assistant", "请继续。");
+    append(scene.threadId, "fresh", "user", fresh);
+    const { sent } = await execute(
+      { ...scene, requestContextMessages: [scene.requestContextMessages[0]] },
+      [fauxAssistantMessage("No memory available.")],
+      { disabled: true },
+    );
+    expect(projection).not.toHaveBeenCalled();
+    expect(sent).toHaveLength(1);
+    expect(sent[0]).toContain("SYSTEM_KEEP");
+    expect(sent[0]).toContain(unrelated);
+    expect(sent[0]).toContain(fresh);
+    expect(sent[0]).not.toContain(signature);
+    expect(sent[0].match(stale)?.[0]).toBeUndefined();
+  } finally {
+    projection.mockRestore();
+  }
+}, 20000);
+
+test("a fresh thread gets dated superseded evidence only on an explicit history question and never after forgetting", async () => {
+  // Make the prior rule date distinguishable from a clock in the system prompt.
+  vi.useFakeTimers({ toFake: ["Date"], now: new Date("2025-03-11T08:00:00Z") });
+  let scene: Scene;
+  try {
+    scene = await setup();
+  } finally {
+    vi.useRealTimers();
+  }
+  const prior = service
+    .projectionState(userId)
+    .current.find((record) => record.content === rule)!;
+  await scene.correct();
+  const otherLimit = "青汀每分钟 11 次";
+  const otherCurrent = "青汀每分钟 17 次";
+  const other = await service.change(userId, {
+    action: "create",
+    operationId: "other-limit",
+    kind: "constraint",
+    content: otherLimit,
+  });
+  await service.change(userId, {
+    action: "replace",
+    operationId: "correct-other",
+    id: other.id,
+    expectedVersion: 1,
+    kind: "constraint",
+    content: otherCurrent,
+  });
+  const query = async (content: string) => {
+    const thread = threadService.createThread({ userId, title: "New private conversation" });
+    append(thread.id, crypto.randomUUID(), "user", content);
+    const now = createThreadMemoryContextPrompt(service.buildContextSync(userId).content);
+    const { sent } = await execute(
+      {
+        ...scene,
+        threadId: thread.id,
+        requestContextMessages: [{ role: "system", content: now }],
+      },
+      [fauxAssistantMessage("Checked.")],
+    );
+    expect(sent).toHaveLength(1);
+    expect(sent[0]).toContain(content);
+    expect(sent[0]).toContain(signature);
+    return sent[0];
+  };
+  const current = await query("澄灯两分钟能发几次？");
+  expect(current).toContain(correction);
+  expect(current.match(stale)?.[0]).toBeUndefined();
+  expect(current).toContain(otherCurrent);
+  expect(current).not.toContain(otherLimit);
+  const history = "澄灯之前的限额是多少？";
+  const dated = await query(history);
+  expect(dated).toContain(rule);
+  expect(dated).toContain(prior.updatedAt.slice(0, 10));
+  expect(dated).not.toContain(otherLimit);
+  const perMinute = "澄灯之前每分钟能发几次？";
+  const sameUnit = await query(perMinute);
+  expect(sameUnit).toContain(rule);
+  expect(sameUnit).not.toContain(otherLimit);
+  const separate = await query("青汀之前的限额是多少？");
+  expect(separate).toContain(otherLimit);
+  expect(separate).not.toContain(rule);
+  await scene.forget(2);
+  reopenStore();
+  const forgotten = await query(history);
+  expect(forgotten.match(stale)?.[0]).toBeUndefined();
+  expect(forgotten).not.toContain(correction);
+  expect(forgotten).not.toContain(otherLimit);
+  const noMatch = await query(perMinute);
+  expect(noMatch.match(stale)?.[0]).toBeUndefined();
+  expect(noMatch).not.toContain(correction);
+  expect(noMatch).not.toContain(otherLimit);
+  const quotation = "我正在输入：" + rule + "。不要存入记忆。";
+  const quoted = await query(quotation);
+  expect(quoted.split(rule)).toHaveLength(2);
+  expect(service.projectionState(userId).current.some((item) => item.content === rule)).toBe(
+    false,
+  );
+}, 20000);

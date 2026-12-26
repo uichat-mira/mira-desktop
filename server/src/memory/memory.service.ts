@@ -1,3 +1,4 @@
+import { FileMemoryTurnLedger } from "./file-memory-turn-ledger.js";
 import type { ChannelAccess } from "@/integrations/pi-channel/bindings";
 import { memoryAllowed, privateMemoryScope, type MemoryScope, type MemoryAudience } from "./memory-access.js";
 import { FileMemoryRepository } from "./file-memory.repository.js";
@@ -166,6 +167,17 @@ export class MemoryService {
       }
       return this.readOverview(userId);
     });
+  }
+
+  processedTurns(userId: number, threadId: string, channel?: ChannelAccess) {
+    const audience = this.audience?.(userId, threadId, channel);
+    if (this.audience && audience !== "desktop" && audience !== "owner") {
+      throw new MemoryChangeError("unavailable");
+    }
+    const repo = this.repositoryFor(userId);
+    if (repo instanceof VersionedMemoryRepository) return repo.processedTurns(userId, threadId);
+    if (this.turnLedger instanceof FileMemoryTurnLedger) return this.turnLedger.processedTurns(userId, threadId);
+    throw new MemoryChangeError("unavailable");
   }
 
   accessState(userId: number): MemoryAccessState {

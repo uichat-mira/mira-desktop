@@ -289,6 +289,13 @@ describe("Memory selection at the durable version boundary", () => {
     assert.ok(packed.content.length <= 6000);
     assert.match(packed.content, /周报先说结论/);
     assert.ok(packed.recordCount < 40);
+    const old = { ...sameTime[0], content: "历史偏好样例", updatedAt: "2025-03-11" };
+    for (const candidates of [sameTime, large]) {
+      const history = selectMemoryContext(candidates, null, [old]);
+      assert.ok(history.recordCount <= 40 && history.content.length <= 6000);
+      assert.match(history.content, /周报先说结论/);
+      assert.match(history.content, /历史约定.*2025-03-11.*历史偏好样例/);
+    }
   });
 
   it("treats unsupported cycles as invalid and propagates independent support", () => {

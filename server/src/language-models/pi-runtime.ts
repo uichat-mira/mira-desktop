@@ -1,3 +1,4 @@
+import { assertModelSend, beforeModelSend } from "./request-guard.js";
 import { modelMetadata } from "./model-metadata.js";
 import { normalizeContext, type Context, type Model, type SimpleStreamOptions } from "pi-ai-durable";
 import { openAICompletionsApi } from "pi-ai-durable/api/openai-completions.lazy";
@@ -15,7 +16,7 @@ export const nativeLanguageModelApis = {
 };
 type Connection = ReturnType<typeof languageModelProviders.resolve>;
 type Metadata = Omit<Model<LanguageModelProtocol>, "id" | "name" | "provider" | "baseUrl" | "api" | "headers" | "type">;
-type Options = Pick<SimpleStreamOptions, "signal" | "reasoning" | "thinkingBudgets" | "maxTokens" | "temperature" | "toolChoice" | "timeoutMs" | "maxRetries" | "onProviderStreamEvent">;
+type Options = Pick<SimpleStreamOptions, "signal" | "reasoning" | "thinkingBudgets" | "maxTokens" | "temperature" | "toolChoice" | "timeoutMs" | "maxRetries" | "onProviderStreamEvent"> & { [beforeModelSend]?: () => void };
 
 export function bindLanguageModel(connection: Connection, modelId: string, metadata: Metadata, fetcher: typeof globalThis.fetch = globalThis.fetch) {
   const entry = connection.models.find(model => model.id === modelId);
@@ -41,7 +42,10 @@ export function bindLanguageModel(connection: Connection, modelId: string, metad
       // This binding does not resolve ambient credentials or run tool calls.
       return nativeLanguageModelApis[connection.protocol].streamSimple(model, normalizeContext(context), {
         ...options, maxTokens: Math.min(options.maxTokens ?? model.maxTokens, model.maxTokens), apiKey: connection.apiKey, cacheRetention: "none",
-        fetch: (input, init) => fetcher(input, { ...init, redirect: "error" }),
+        fetch: (input, init) => {
+          assertModelSend(options);
+          return fetcher(input, { ...init, redirect: "error" });
+        },
       });
     },
   };

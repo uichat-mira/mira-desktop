@@ -1,3 +1,4 @@
+import { readFileSync } from "node:fs";
 import fs from "node:fs/promises";
 import path from "node:path";
 import { legacyMemoryDirectory } from "./memory-layout.js";
@@ -32,6 +33,20 @@ export class FileMemoryTurnLedger implements MemoryTurnLedger {
       ".meta",
       "processed-turns.jsonl",
     );
+  }
+
+  processedTurns(userId: number, threadId: string) {
+    const ids = new Set<string>();
+    try {
+      for (const line of readFileSync(this.ledgerPath(userId), "utf8").split(/\r?\n/)) {
+        if (!line.trim()) continue;
+        const { source } = JSON.parse(line) as ProcessedTurnEntry;
+        if (source.threadId === threadId) ids.add(source.userMessageId);
+      }
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error;
+    }
+    return ids;
   }
 
   async has(userId: number, source: ConversationMemorySource): Promise<boolean> {

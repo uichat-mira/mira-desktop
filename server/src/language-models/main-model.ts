@@ -1,3 +1,4 @@
+import { assertModelSend } from "./request-guard";
 import { createModels, createProvider, type Model, type Api, type ProviderStreams } from "pi-ai-durable";
 import { agentLanguageModelBindingInputSchema } from "./config";
 import { mainModelEffort, modelMetadata } from "./model-metadata.js";
@@ -52,7 +53,10 @@ export function resolveMainModel(userId: number, overrides?: Record<string, unkn
   model.provider = "mira-language-" + createInvocationInputHash({ userId, connection: connection.id, model: { ...model, name: undefined } });
   const api = nativeLanguageModelApis[connection.protocol];
   const fetcher = createProxyAwareFetch({streamResponse:true,strictSettings:true});
-  const network = (timeout?: number) => withModelBodyIdleTimeout((input, init) => fetcher(input, {...init, redirect:"error"}), timeout);
+  const network = (options?: {timeoutMs?: number}) => withModelBodyIdleTimeout((input, init) => {
+    assertModelSend(options);
+    return fetcher(input, {...init, redirect:"error"});
+  }, options?.timeoutMs);
   const payloadOptions = (options?: {maxTokens?: number; onPayload?: import("pi-ai-durable").SimpleStreamOptions["onPayload"]}) =>
     maxTokens || options?.maxTokens ? {} : {
       onPayload: async (payload: unknown, target: Model<Api>) => {
@@ -61,8 +65,8 @@ export function resolveMainModel(userId: number, overrides?: Record<string, unkn
       },
     };
   const streams: ProviderStreams = {
-    stream: (model, context, options) => api.stream(model, context, {...options, ...payloadOptions(options), cacheRetention:"none", fetch:network(options?.timeoutMs)}),
-    streamSimple: (model, context, options) => api.streamSimple(model, context, {...options, ...payloadOptions(options), cacheRetention:"none", fetch:network(options?.timeoutMs)}),
+    stream: (model, context, options) => api.stream(model, context, {...options, ...payloadOptions(options), cacheRetention:"none", fetch:network(options)}),
+    streamSimple: (model, context, options) => api.streamSimple(model, context, {...options, ...payloadOptions(options), cacheRetention:"none", fetch:network(options)}),
   };
   const models = createModels();
   models.setProvider(createProvider({

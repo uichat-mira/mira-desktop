@@ -16,7 +16,7 @@ import { getAgentRunSignal, isAgentRunCancellationRequested } from "../run-contr
 import { prepareDurableContext } from "./capability-projection";
 import { readNativeAnswer } from "./native-answer";
 import { messageText } from "../configured-context-window";
-import { projectDurableContext } from "./configured-context";
+import { memoryModels, projectMemoryContext } from "./memory-models";
 import { resolveDurableMainModel } from "./configured-model";
 import { openDurableCandidate, readNativeEntries } from "./session";
 import { DurableNotAdmittedError } from "./admission";
@@ -121,7 +121,7 @@ export async function openPreparedDurableMain(
   const session = await openDurableCandidate({
     storageRoot: options.storageRoot,
     owner: { userId: input.userId, runId: input.runId },
-    model: binding.model, models: scheduledModels(state, binding.models, binding.resolveCurrent), registry,
+    model: binding.model, models: memoryModels(state, scheduledModels(state, binding.models, binding.resolveCurrent)), registry,
     settings: { toolExecution: "sequential", compaction: { enabled: options.autoCompaction ?? true,
       ...(contextWindow > 0 ? {reserveTokens, keepRecentTokens, backgroundTokens} : {}),
     } },
@@ -256,7 +256,7 @@ export async function openPreparedDurableMain(
       await attachPublicEvents();
     } else {
     if (entries.length) throw new Error("Cannot start an existing Durable submission.");
-    const projected = projectDurableContext(state, binding.sourceModel, catalog?.instructions);
+    const projected = projectMemoryContext(state, binding.sourceModel, catalog?.instructions);
     await attachPublicEvents();
     await conversation.configure({
       extensions: [governance.extension],

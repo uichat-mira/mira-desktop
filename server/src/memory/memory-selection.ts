@@ -94,6 +94,7 @@ const RESERVED = { count: 8, chars: 1600 };
 export function selectMemoryContext(
   records: MemoryRecord[],
   updatedAt: string | null,
+  historical: MemoryRecord[] = [],
 ): MemoryContextSnapshot {
   const ordered = [...records].sort(
     (a, b) =>
@@ -125,6 +126,19 @@ export function selectMemoryContext(
     ),
     RESERVED,
   );
+  // A history question shares the same total budget. Reserve the live rule
+  // before the dated evidence so the model can distinguish the two.
+  if (historical.length) {
+    const requested = new Set(historical.map(record => record.id));
+    fill(ordered.filter(record => requested.has(record.id)), TOTAL);
+    for (const record of historical) {
+      if (!selected.has(record.id) || lines.length >= TOTAL.count) continue;
+      const line = `- [历史约定，已失效，仅供回答历史问题 ${record.updatedAt.slice(0, 10)}] ${record.content}`;
+      if (length + line.length + 1 > TOTAL.chars) continue;
+      length += line.length + 1;
+      lines.push(line);
+    }
+  }
   // Unused space returns to the general pool. Overflow competes by recency.
   fill(ordered, TOTAL);
   return { content: lines.join("\n"), updatedAt, recordCount: lines.length };

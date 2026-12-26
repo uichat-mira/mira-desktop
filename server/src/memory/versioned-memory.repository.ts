@@ -241,6 +241,14 @@ export class VersionedMemoryRepository {
     return this.read(userId, accessState);
   }
 
+  processedTurns(userId: number, threadId: string) {
+    // This ledger only contains turn identifiers. Never select a fact body
+    // or infer whether a particular fact still exists while memory is off.
+    return this.read(userId, db => new Set(db
+      .prepare<[string], { userMessageId: string }>("SELECT userMessageId FROM processed WHERE threadId=?")
+      .all(threadId).map(row => row.userMessageId)));
+  }
+
   projectionState(userId: number) {
     return this.read(userId, (db) => {
       const state = accessState(db);
