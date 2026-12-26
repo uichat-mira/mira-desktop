@@ -43,6 +43,22 @@ describe("Atlas management API contract", () => {
     vi.clearAllMocks();
   });
 
+  it("forwards cancellation to overview and job reads without changing URLs", async () => {
+    const signal = new AbortController().signal;
+    await listAtlasCollections({ signal });
+    await getAtlasModel({ signal });
+    await getAtlasRetrieval({ signal });
+    await getAtlasIndexStatus({ signal });
+    await listAtlasIndexJobs(undefined, { signal });
+    expect(vi.mocked(get).mock.calls).toEqual([
+      ["/atlas/collections", { signal }],
+      ["/atlas/model", { signal }],
+      ["/atlas/retrieval", { signal }],
+      ["/atlas/index", { signal }],
+      ["/atlas/index/jobs", { signal }],
+    ]);
+  });
+
   it("maps collection lifecycle routes including system status endpoints", async () => {
     vi.mocked(get).mockResolvedValueOnce([{ id: "atlas-uncategorized" }]);
     vi.mocked(post).mockResolvedValueOnce({ id: "new" });

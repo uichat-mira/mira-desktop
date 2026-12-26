@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { render, screen } from "@testing-library/react";
+import { act, fireEvent, render, screen } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
@@ -136,6 +136,33 @@ describe("Atlas workbench shell", () => {
     api.getAtlasIndexStatus.mockResolvedValue(indexStatus);
     api.getAtlasModel.mockResolvedValue(model);
     api.getAtlasRetrieval.mockResolvedValue(retrieval);
+  });
+
+  it("cancels overview reads while hidden, resumes immediately and drops stale results", async () => {
+    const hidden = vi.spyOn(document, "hidden", "get").mockReturnValue(false);
+    let rejectOld!: (reason: Error) => void;
+    api.getAtlasIndexStatus.mockImplementationOnce(() => new Promise((_, reject) => { rejectOld = reject; }));
+    try {
+      const { unmount } = render(<AtlasWorkbench />);
+      const { signal } = api.getAtlasIndexStatus.mock.calls[0][0];
+      expect(api.getAtlasModel).toHaveBeenCalledWith({ signal });
+      expect(api.getAtlasRetrieval).toHaveBeenCalledWith({ signal });
+      expect(api.listAtlasCollections).toHaveBeenCalledWith({ signal });
+      hidden.mockReturnValue(true);
+      fireEvent(document, new Event("visibilitychange"));
+      expect(signal.aborted).toBe(true);
+      hidden.mockReturnValue(false);
+      fireEvent(document, new Event("visibilitychange"));
+      await screen.findByTitle("atlas.overview.ready");
+      await act(async () => { rejectOld(new Error("late error")); });
+      expect(screen.queryByText("late error")).not.toBeInTheDocument();
+      expect(api.getAtlasIndexStatus).toHaveBeenCalledTimes(2);
+      unmount();
+      fireEvent(document, new Event("visibilitychange"));
+      expect(api.getAtlasIndexStatus).toHaveBeenCalledTimes(2);
+    } finally {
+      hidden.mockRestore();
+    }
   });
 
   it("has no tabs and only one settings entry", async () => {

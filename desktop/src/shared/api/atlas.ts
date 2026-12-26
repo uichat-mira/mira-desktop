@@ -396,8 +396,14 @@ export interface AtlasModelTestResult {
   fingerprint: string;
 }
 
-export async function listAtlasCollections(): Promise<AtlasCollection[]> {
-  return get<AtlasCollection[]>("/atlas/collections");
+type AtlasReadOptions = { signal?: AbortSignal };
+
+function readAtlasResource<T>(url: string, options?: AtlasReadOptions) {
+  return options?.signal ? get<T>(url, { signal: options.signal }) : get<T>(url);
+}
+
+export async function listAtlasCollections(options?: AtlasReadOptions): Promise<AtlasCollection[]> {
+  return readAtlasResource<AtlasCollection[]>("/atlas/collections", options);
 }
 
 export async function createAtlasCollection(input: { name: string; description?: string; tags?: string[] }): Promise<AtlasCollection> {
@@ -476,8 +482,8 @@ export async function readAtlas(
   return post<AtlasReadResponse>("/atlas/read", input, { signal: options.signal });
 }
 
-export async function getAtlasRetrieval(): Promise<AtlasRetrievalView> {
-  return get<AtlasRetrievalView>("/atlas/retrieval");
+export async function getAtlasRetrieval(options?: AtlasReadOptions): Promise<AtlasRetrievalView> {
+  return readAtlasResource<AtlasRetrievalView>("/atlas/retrieval", options);
 }
 
 export async function saveAtlasRetrieval(policy: AtlasRetrievalPolicy): Promise<AtlasRetrievalView> {
@@ -488,12 +494,12 @@ export async function resetAtlasRetrieval(): Promise<AtlasRetrievalView> {
   return post<AtlasRetrievalView>("/atlas/retrieval/reset");
 }
 
-export async function getAtlasIndexStatus(): Promise<AtlasIndexStatus> {
-  return get<AtlasIndexStatus>("/atlas/index");
+export async function getAtlasIndexStatus(options?: AtlasReadOptions): Promise<AtlasIndexStatus> {
+  return readAtlasResource<AtlasIndexStatus>("/atlas/index", options);
 }
 
-export async function listAtlasIndexJobs(status?: AtlasJobStatus): Promise<AtlasIndexJob[]> {
-  return get<AtlasIndexJob[]>(`/atlas/index/jobs${status ? `?status=${status}` : ""}`);
+export async function listAtlasIndexJobs(status?: AtlasJobStatus, options?: AtlasReadOptions): Promise<AtlasIndexJob[]> {
+  return readAtlasResource<AtlasIndexJob[]>(`/atlas/index/jobs${status ? `?status=${status}` : ""}`, options);
 }
 
 export async function rebuildAtlasIndex(): Promise<AtlasRebuildResult> {
@@ -512,8 +518,8 @@ export async function retryAtlasIndexJob(id: string): Promise<AtlasIndexJob> {
   return post<AtlasIndexJob>(`/atlas/index/jobs/${encodeURIComponent(id)}/retry`);
 }
 
-export async function getAtlasModel(): Promise<AtlasModelView> {
-  return get<AtlasModelView>("/atlas/model");
+export async function getAtlasModel(options?: AtlasReadOptions): Promise<AtlasModelView> {
+  return readAtlasResource<AtlasModelView>("/atlas/model", options);
 }
 
 export async function saveAtlasModel(input: AtlasModelSaveInput): Promise<AtlasModelView> {

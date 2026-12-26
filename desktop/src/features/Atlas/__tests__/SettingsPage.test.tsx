@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
@@ -162,6 +162,61 @@ describe("Atlas SettingsPage", () => {
     api.resumeAtlasIndex.mockResolvedValue({ requested: true, reason: "admitted" });
     api.cancelAtlasIndex.mockResolvedValue({ cancellationRequested: false });
     api.retryAtlasIndexJob.mockResolvedValue(runningJob);
+  });
+
+  it("only reads jobs on a visible index tab and never overlaps a slow poll", async () => {
+    const hidden = vi.spyOn(document, "hidden", "get").mockReturnValue(false);
+    vi.useFakeTimers();
+    const { unmount } = renderPage();
+    try {
+      await act(() => vi.advanceTimersByTimeAsync(10_000));
+      expect(api.listAtlasIndexJobs).not.toHaveBeenCalled();
+      expect(api.getAtlasIndexStatus).not.toHaveBeenCalled();
+      api.listAtlasIndexJobs.mockImplementationOnce(() => new Promise(() => {}));
+      fireEvent.mouseDown(screen.getByRole("tab", { name: "atlas.settings.index.section" }));
+      await act(() => vi.advanceTimersByTimeAsync(16_000));
+      expect(api.listAtlasIndexJobs).toHaveBeenCalledTimes(1);
+      const first = api.listAtlasIndexJobs.mock.calls[0][1].signal;
+      hidden.mockReturnValue(true);
+      fireEvent(document, new Event("visibilitychange"));
+      expect(first.aborted).toBe(true);
+      await act(() => vi.advanceTimersByTimeAsync(10_000));
+      expect(api.listAtlasIndexJobs).toHaveBeenCalledTimes(1);
+      hidden.mockReturnValue(false);
+      fireEvent(document, new Event("visibilitychange"));
+      await act(() => vi.advanceTimersByTimeAsync(5_000));
+      expect(api.listAtlasIndexJobs).toHaveBeenCalledTimes(3);
+      fireEvent.mouseDown(screen.getByRole("tab", { name: "atlas.settings.model.section" }));
+      await act(() => vi.advanceTimersByTimeAsync(10_000));
+      expect(api.listAtlasIndexJobs).toHaveBeenCalledTimes(3);
+      api.listAtlasIndexJobs.mockImplementationOnce(() => new Promise(() => {}));
+      fireEvent.mouseDown(screen.getByRole("tab", { name: "atlas.settings.index.section" }));
+      const last = api.listAtlasIndexJobs.mock.calls[3][1].signal;
+      unmount();
+      expect(last.aborted).toBe(true);
+      fireEvent(document, new Event("visibilitychange"));
+      expect(api.listAtlasIndexJobs).toHaveBeenCalledTimes(4);
+    } finally {
+      hidden.mockRestore();
+      vi.useRealTimers();
+    }
+  });
+
+  it("ignores an old job result after an explicit refresh and recovers from a read failure", async () => {
+    let resolveOld!: (jobs: unknown[]) => void;
+    api.listAtlasIndexJobs.mockImplementationOnce(() => new Promise(resolve => { resolveOld = resolve; }));
+    api.listAtlasIndexJobs.mockRejectedValueOnce(new Error("jobs offline"));
+    const user = userEvent.setup();
+    renderPage();
+    await user.click(await screen.findByRole("tab", { name: "atlas.settings.index.section" }));
+    await user.click(screen.getByRole("button", { name: "atlas.common.refresh" }));
+    expect(await screen.findByText("jobs offline")).toBeVisible();
+    expect(api.listAtlasIndexJobs.mock.calls[0][1].signal.aborted).toBe(true);
+    await user.click(screen.getByRole("button", { name: "atlas.common.refresh" }));
+    expect(await screen.findByText("job-failed")).toBeVisible();
+    await act(async () => { resolveOld([]); });
+    expect(screen.getByText("job-failed")).toBeVisible();
+    expect(screen.queryByText("jobs offline")).not.toBeInTheDocument();
   });
 
   it("keeps Agent consent separate from embedding consent and supports recheck", async () => {

@@ -22,7 +22,6 @@ import Skeleton from "@/shared/ui/Skeleton";
 import Slider from "@/shared/ui/Slider";
 import {
   cancelAtlasIndex,
-  getAtlasIndexStatus,
   getAtlasModel,
   getAtlasAgent, checkAtlasAgent, setAtlasAgent, type AtlasAgentAccess,
   getAtlasRetrieval,
@@ -43,6 +42,7 @@ import {
   type AtlasRetrievalPolicy,
   type AtlasRetrievalView,
 } from "@/shared/api/atlas";
+import { useVisiblePolling } from "@/shared/lib/useVisiblePolling";
 import { ApiError } from "@/shared/lib/request";
 import { copyTextToClipboard } from "@/shared/lib/clipboard";
 import { AtlasConfirmDialog } from "../components/AtlasConfirmDialog";
@@ -115,12 +115,14 @@ function errorText(error: unknown, fallback: string) {
 
 export default function SettingsPage({
   model,
-  indexStatus,
+  indexStatus: status,
+  indexError,
   onRefreshOverview,
   onClose,
 }: {
   model: AtlasModelView | null;
   indexStatus: AtlasIndexStatus | null;
+  indexError?: string;
   onRefreshOverview: () => Promise<void>;
   onClose: () => void;
 }) {
@@ -129,8 +131,9 @@ export default function SettingsPage({
   const [modelView, setModelView] = useState<AtlasModelView | null>(model);
   const [retrievalView, setRetrievalView] = useState<AtlasRetrievalView | null>(null);
   const [retrievalForm, setRetrievalForm] = useState<RetrievalForm | null>(null);
-  const [status, setStatus] = useState<AtlasIndexStatus | null>(indexStatus);
-  const [jobs, setJobs] = useState<AtlasIndexJob[]>([]);
+  const [tab, setTab] = useState("model");
+  const [jobs, setJobs] = useState<AtlasIndexJob[] | null>(null);
+  const [jobsError, setJobsError] = useState("");
   const [loading, setLoading] = useState(true);
   const [loadError, setLoadError] = useState("");
   const [form, setForm] = useState<ModelForm>(() => formFromView(model));
@@ -183,15 +186,11 @@ export default function SettingsPage({
       setLoading(true);
       setLoadError("");
       try {
-        const [nextModel, nextStatus, nextJobs, nextRetrieval] = await Promise.all([
+        const [nextModel, nextRetrieval] = await Promise.all([
           getAtlasModel(),
-          getAtlasIndexStatus(),
-          listAtlasIndexJobs(),
           getAtlasRetrieval(),
         ]);
         applyModelView(nextModel, initializeForm && !formTouched.current);
-        setStatus(nextStatus);
-        setJobs(nextJobs);
         setRetrievalView(nextRetrieval);
         if (!retrievalTouched.current) {
           setRetrievalForm(retrievalFormFromPolicy(nextRetrieval.policy));
@@ -209,23 +208,18 @@ export default function SettingsPage({
     void loadAll(true);
   }, [loadAll]);
 
-  useEffect(() => {
-    const timer = window.setInterval(() => {
-      void (async () => {
-        try {
-          const [nextStatus, nextJobs] = await Promise.all([
-            getAtlasIndexStatus(),
-            listAtlasIndexJobs(),
-          ]);
-          setStatus(nextStatus);
-          setJobs(nextJobs);
-        } catch {
-          // Polling is supplemental; the visible load error owns messaging.
-        }
-      })();
-    }, 5000);
-    return () => window.clearInterval(timer);
-  }, []);
+  const readJobs = useCallback(async (signal: AbortSignal) => {
+    try {
+      const next = await listAtlasIndexJobs(undefined, { signal });
+      if (signal.aborted) return;
+      setJobs(next);
+      setJobsError("");
+    } catch (error) {
+      if (!signal.aborted) setJobsError(errorText(error, t("atlas.settings.loadFailed")));
+    }
+  }, [t]);
+  const refreshJobs = useVisiblePolling(readJobs, tab === "index" ? 5000 : null);
+  const refreshIndex = () => Promise.all([onRefreshOverview(), refreshJobs()]);
 
   const config = modelView?.config ?? null;
   const providerEndpointChanged =
@@ -451,8 +445,7 @@ export default function SettingsPage({
     try {
       const notice = await action();
       setActionNotice(notice);
-      await loadAll(false);
-      await onRefreshOverview();
+      await refreshIndex();
     } catch (error) {
       setActionError(errorText(error, t("atlas.settings.index.actionFailed")));
     } finally {
@@ -493,7 +486,7 @@ export default function SettingsPage({
     });
 
   const activeJobs = status ? status.jobs.queued + status.jobs.dispatched : 0;
-  const failedJobs = jobs.filter((job) => job.status === "failed");
+  const failedJobs = (jobs ?? []).filter((job) => job.status === "failed");
   const hasFailure = Boolean(status?.driverFailure) || failedJobs.length > 0;
 
   const jobStatusLabel = (job: AtlasIndexJob) => {
@@ -557,7 +550,7 @@ export default function SettingsPage({
         onClose={requestClose}
       >
       {loading && !modelView && !status ? <Skeleton height={360} /> : (
-      <Tabs.Root defaultValue="model" className="flex h-full min-h-0 flex-col">
+      <Tabs.Root value={tab} onValueChange={setTab} className="flex h-full min-h-0 flex-col">
         <Tabs.List aria-label={t("atlas.settings.title")}
           className="flex shrink-0 gap-5 overflow-x-auto border-b border-border sm:gap-7">
           {(["model", "index", "retrieval", "mcp", "storage"] as const).map(tab => (
@@ -581,6 +574,12 @@ export default function SettingsPage({
             {loadError}
           </Alert>
         ) : null}
+        {indexError && (
+          <Alert variant="danger" title={t("atlas.settings.loadFailed")}
+            action={<Button size="xs" variant="outline" onClick={() => void onRefreshOverview()}>{t("atlas.common.retry")}</Button>}>
+            {indexError}
+          </Alert>
+        )}
         {actionError ? (
           <Alert variant="danger" title={t("atlas.settings.index.actionFailed")} onClose={() => setActionError("")}>
             {actionError}
@@ -808,6 +807,11 @@ export default function SettingsPage({
             </span>
           </div>
 
+          {jobsError && (
+            <Alert variant="danger" className="mt-3" title={t("atlas.settings.loadFailed")}>
+              {jobsError}
+            </Alert>
+          )}
           {generation?.stale ? (
             <Alert variant="warning" className="mt-3" title={t("atlas.settings.index.staleTitle")}>
               {t("atlas.settings.index.staleDescription")}
@@ -855,7 +859,7 @@ export default function SettingsPage({
             <Button
               size="sm"
               variant="ghost"
-              onClick={() => void loadAll(false)}
+              onClick={() => void refreshIndex()}
               disabled={loading}
             >
               <RefreshCw className="h-3.5 w-3.5" aria-hidden="true" />
@@ -921,7 +925,7 @@ export default function SettingsPage({
                   <ListChecks className="h-3.5 w-3.5" aria-hidden="true" />
                   {t("atlas.settings.index.jobsTitle")}
                 </div>
-                {jobs.length === 0 ? (
+                {jobs === null ? (jobsError ? null : <Skeleton height={32} />) : jobs.length === 0 ? (
                   <p className="text-xs text-text-tertiary">{t("atlas.settings.index.noJobs")}</p>
                 ) : (
                   <ul className="divide-y divide-border rounded-ui-panel border border-border">

@@ -98,6 +98,44 @@ afterEach(() => {
 });
 
 describe("useForgeWorkspace", () => {
+  it("pauses live reads while hidden, drops superseded work and stops on unmount", async () => {
+    const hidden = vi.spyOn(document, "hidden", "get").mockReturnValue(false);
+    const loadShell = vi.fn().mockResolvedValue(shell);
+    const loadProject = vi.fn().mockResolvedValue({
+      ...projectData,
+      threadSnapshot: { thread: { ...thread, status: "running" }, events: [] },
+    });
+    const protocol = { loadShell, loadProject } as unknown as ForgeDesktopProtocol;
+    vi.useFakeTimers();
+    const { result, unmount } = renderHook(() => useForgeWorkspace({ protocol }));
+    const visibility = (value: boolean) => act(async () => {
+      hidden.mockReturnValue(value);
+      document.dispatchEvent(new Event("visibilitychange"));
+    });
+    try {
+      await act(() => vi.advanceTimersByTimeAsync(0));
+      expect(loadShell).toHaveBeenCalledTimes(1);
+      let finish!: (value: typeof shell) => void;
+      loadShell.mockImplementationOnce(() => new Promise(resolve => { finish = resolve; }));
+      await act(() => vi.advanceTimersByTimeAsync(9000));
+      expect(loadShell).toHaveBeenCalledTimes(2);
+      await visibility(true);
+      await act(() => vi.advanceTimersByTimeAsync(9000));
+      expect(loadShell).toHaveBeenCalledTimes(2);
+      await visibility(false);
+      expect(loadShell).toHaveBeenCalledTimes(3);
+      await act(async () => { finish(shell); });
+      expect(loadProject).toHaveBeenCalledTimes(2);
+      expect(result.current.error).toBeNull();
+      unmount();
+      await visibility(false);
+      await act(() => vi.advanceTimersByTimeAsync(6000));
+      expect(loadShell).toHaveBeenCalledTimes(3);
+    } finally {
+      hidden.mockRestore();
+    }
+  });
+
   it("starts refresh polling while a Main Thread send request is still in flight", async () => {
     let resolveSend:
       | ((value: typeof projectData.threadSnapshot) => void)
