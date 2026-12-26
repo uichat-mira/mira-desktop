@@ -1,4 +1,6 @@
 import { threadModel } from "@/language-models/thread-model";
+import type { ScheduleSource } from "@/schedules/authority";
+import type { ConfiguredContextInput } from "@/agent/configured-context-window";
 import { createHash } from "node:crypto";
 import { getHarnessEnvironmentSnapshot } from "@/harness/environment.js";
 import { channelAccessCurrent, currentConversationRoot, ensureConversationRoot, isSharedAudience, type Binding } from "@/integrations/pi-channel/bindings.js";
@@ -94,6 +96,18 @@ const hostHistoryForProvider = (
   }),
 );
 
+async function preflightHostChat(input: ConfiguredContextInput & { userId: number; params?: Record<string, unknown> }) {
+  // Preflight the same resolver and context projection used by the
+  // native execution path. A failure must precede message persistence.
+  const { preflightConfiguredDurableChat } = await import("@/agent/durable-runtime/configured-model");
+  try {
+    return await preflightConfiguredDurableChat(input);
+  } catch (error) {
+    const detail=error instanceof Error&&/^(Main model is not configured|The configured Pi AI protocol requires an API key|Configured Main model does not declare image input support|Durable images require|Invalid (?:or oversized )?Durable image|Durable document attachments)/.test(error.message)?": "+error.message:"";
+    throw badRequest("The configured main model or conversation context are not supported by the Durable candidate"+detail);
+  }
+}
+
 /** Shared admission for the Desktop editor and authenticated append-only callers.
  * The callback is internal and runs synchronously inside the Host transaction. */
 export async function submitHostChat({
@@ -161,16 +175,7 @@ export async function submitHostChat({
   const roleParams = privateContext ? resolveThreadRoleLlmParams(thread.roleId, userId) : undefined;
   const selected = threadModel(threadId);
   const roleLlmParams = selected ? { ...roleParams, threadModel: selected } : roleParams;
-  // Preflight the same resolver and context projection used by the
-  // native execution path. A failure must precede message persistence.
-  const { preflightConfiguredDurableChat } = await import("@/agent/durable-runtime/configured-model");
-  let prepared:Awaited<ReturnType<typeof preflightConfiguredDurableChat>>;
-  try {
-    prepared=await preflightConfiguredDurableChat({userId,messages,requestContextMessages,params:roleLlmParams});
-  } catch (error) {
-    const detail=error instanceof Error&&/^(Main model is not configured|The configured Pi AI protocol requires an API key|Configured Main model does not declare image input support|Durable images require|Invalid (?:or oversized )?Durable image|Durable document attachments)/.test(error.message)?": "+error.message:"";
-    throw badRequest("The configured main model or conversation context are not supported by the Durable candidate"+detail);
-  }
+  const prepared = await preflightHostChat({userId,messages,requestContextMessages,params:roleLlmParams});
   // The lazy module load yields. Recheck ownership immediately before
   // the synchronous persistence/admission boundary.
   if(hasActiveDurableChat(threadId,userId))
@@ -202,4 +207,49 @@ export async function submitHostChat({
       else persistVisibleUserMessage({threadId,userId,userMessageId:parentId,messages});
     },
   },undefined,isRemoteCaller ? undefined : localBrowserToken);
+}
+
+/** Internal scheduler entry only. No caller-provided transcript, role, tools,
+ * channel identity or browser authority crosses this boundary. */
+export async function submitScheduledChat({
+  userId, title, prompt, model, workspaceRoot, source, onAdmitted,
+}: {
+  userId: number;
+  title: string;
+  prompt: string;
+  model?: string;
+  workspaceRoot?: string;
+  source: ScheduleSource;
+  onAdmitted: (runId: string, threadId: string) => void;
+}) {
+  assertDurableHostRuntime();
+  if (!userId || !title.trim() || !prompt.trim() || source?.owner !== userId)
+    throw badRequest("Scheduled chat requires an owner, title, prompt and scope");
+  const parentId = crypto.randomUUID();
+  const messages = normalizeProxyChatMessages([{
+    id: parentId, role: "user", parts: [{type: "text", text: prompt}],
+  }]);
+  const parent = messages[0];
+  if (!parent) throw badRequest("Scheduled chat requires a user turn");
+  const { resolveDurableMainModel } = await import("@/agent/durable-runtime/configured-model");
+  const prepared = await preflightHostChat({ userId, messages, requestContextMessages: [] });
+  return startDurableChat({
+    userId, title: title.trim(), scheduleSource: source, onAdmitted,
+    parentId, assistantMessageId: crypto.randomUUID(), goalText: getNormalizedMessageText(parent),
+    effortModels: { main: prepared.effortModels.main },
+    runtimeInput: {
+      messages: prepared.messages, requestContextMessages: [], workspaceRoot,
+      nativeModelProvider: prepared.nativeModelProvider, durableChildEnabled: false,
+    },
+    persistParent: threadId => {
+      // Resolve the live account binding under the same write lock. A plan's
+      // model ID is a constraint on Main, never permission to switch models.
+      const live = resolveDurableMainModel(userId, false).model;
+      if (live.provider !== prepared.nativeModelProvider || (model !== undefined && model !== live.modelId))
+        throw badRequest("Scheduled chat requires the configured main model");
+      threadService.appendMessageAtTail(threadId, userId, null, {
+        id: parentId, role: "user", content: getNormalizedMessageText(parent), parts: parent.parts,
+      });
+    },
+  });
 }

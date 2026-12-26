@@ -85,7 +85,22 @@ Windows 单击托盘时钟打开 Mira，右击显示菜单。macOS 单击菜单�
 
 切号、注销、登录失效和受管服务断开都会撤销原会话的调度资格。后台运行不延长现有本机登录有效期，凭据过期后需重新登录。应用完全退出后重新启动也需等待本机身份验证。唤醒、子进程重新就绪和登录恢复均复用同一个调度宿主。没有计划时无需后台轮询。常驻偏好仅占用 userData 下的 `schedule-background` 标记文件，不含账号信息。
 
-实际 Pi 提交、系统通知和监测来源分别由后续执行卡接入。当前集成验证采用临时本机账号、真实 SQLite 和无副作用的计数接收器。
+## 独立报告和恢复
+
+本机 Server 只为 report 和 morning 注册正式接收器。每次新建独立线程。标题取计划名称和计划时区下的原定时刻。提交内容包含独立任务说明、授权文件相对路径、上次成功的计划截止、合并范围、本期截止和实际取数基准。缺失历史数据时标明取数时间。手动执行和失败记录不更新成功的统计截止。无显式模型时使用账号已配置的主模型，显式模型 ID 必须匹配当前主模型。不会为了标题或推荐模型额外生成请求。
+
+Host 先完成模型预检，然后在同一个应用 SQLite 事务内创建线程、规范追加消息、登记 Run、回查授权并提交触发记录与游标。事务提交后才启动 Pi Durable。新线程不继承来源对话、角色、浏览器权限或工作副本。以后在结果线程人工追问时重新按普通会话解析能力。
+
+| 中断位置 | 处理 |
+| --- | --- |
+| 模型预检失败或事务回滚 | 不留空线程、消息、Run 或错误游标，原时点仍可按时效规则判断 |
+| 应用已提交，原生回执未明 | 保留原 Run，显示 needs_recovery。不得重新发送 chat。由原生恢复入口查询原 Submission，未能核实时保持阻塞 |
+| 确认原生未受理 | 仅按既有 Durable 空占位规则结算为失败，原时点不自动重试 |
+| 原生已有 Submission | 在原 Run 的原生存储中按请求身份恢复。审批继续定位原工具调用，已有结果按原回执结算。未决期间同一计划的后续时点记为 overlap |
+
+本机登录后可用 `GET /schedules/:id/occurrences/:occurrenceId` 查看单次决定、原定和记录时刻、Thread、Run 与当前状态。状态按绑定的原 Run 读取，不跟随后续追问。查询不会打开原生驱动。中断任务沿用 `POST /agent/runs/:runId/recover`，审批和取消沿用原 Run 入口。没有新增调度专用的恢复或审批协议。
+
+系统通知和增量监测仍待后续卡接入。集成测试使用临时账号、真实 SQLite、Pi Durable 原生存储和本机计数模型。
 
 ### 验证
 
@@ -94,7 +109,7 @@ Windows 单击托盘时钟打开 Mira，右击显示菜单。macOS 单击菜单�
 ```sh
 node --test electron/schedule*.test.cjs electron/preload.test.cjs scripts/electron-shell-staging.test.mjs
 pnpm --dir desktop exec vitest run src/app/providers/__tests__/AuthProvider.schedule.test.tsx src/shared/api/__tests__/auth.test.ts
-pnpm --dir server exec vitest run src/schedules/clock.test.ts src/routes/schedules.test.ts src/schedules/host.test.ts
+pnpm --dir server exec vitest run src/schedules src/routes/schedules.test.ts src/agent/durable-runtime/schedule-governance.test.ts src/routes/proxy-provider/host-chat.schedule.test.ts
 ```
 
 原生烟测使用独立 userData 和测试数据库。确认登录后勾选常驻，记录主进程与后端进程树。关窗后确认窗口数为零，重复唤醒时同一时点只提交一次。二次启动重开应复用原进程。开发态重启受管子进程时检查零窗口重新绑定。彻底退出后核对所有记录的进程已结束。合成 resume 事件只验证事件链路，双平台真机睡眠、唤醒和安装包整体验收另计。

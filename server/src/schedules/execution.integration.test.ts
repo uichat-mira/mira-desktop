@@ -1,0 +1,379 @@
+import { randomUUID } from "node:crypto";
+import { once } from "node:events";
+import fs from "node:fs";
+import http from "node:http";
+import path from "node:path";
+import { ROOT_CONVERSATION_ID } from "@earendil-works/pi-durable";
+import { afterAll, afterEach, beforeAll, beforeEach, expect, it, vi } from "vitest";
+import { agentRunStore } from "@/agent/run-store";
+import {
+  activeTrajectorySource,
+  cancelDurableChat,
+  decideDurableChat,
+  durableChatStorageRoot,
+  readDurableChatRun,
+  recoverDurableChat,
+} from "@/agent/durable-runtime/chat-transport";
+import { marker, registerDurableFixture } from "@/agent/durable-runtime/durable-test-fixture";
+import { openTrajectoryReader } from "@/agent/durable-runtime/trajectory-reader";
+import { getSqlite, resetDatabaseClients } from "@/db";
+import { createLocalLoginAccessToken, verifyScheduleLogin } from "@/db/auth.db";
+import { userRepository } from "@/db/repositories";
+import { agentRunRepository } from "@/db/repositories/agent-run.repository";
+import { ScheduleRepository } from "@/db/repositories/schedule.repository";
+import { initializeScheduleDatabase } from "@/db/schedule.db";
+import { initializeHarnessRuntime, resetHarnessRuntime } from "@/harness/runtime";
+import { initializeChannelTables } from "@/integrations/pi-channel/bindings";
+import { threadService } from "@/services/thread.service";
+import { fixtureMainModel } from "@/test-support/language-model-fixture";
+import { readTool } from "@/tools/native/read.tool";
+import { readWorkspaceFileView } from "@/services/workspace-files.service";
+import { submitHostChat } from "@/routes/proxy-provider/host-chat";
+import { definitionSchema, validateSource, type Definition } from "./definition";
+import { registerScheduleExecution } from "./execution";
+import { readScheduleExecution } from "./outcome";
+import { ScheduleHost, type LocalSession } from "./host";
+
+const friday = "2026-12-25T18:00:00+08:00";
+const at = Date.parse(friday);
+const week = 7 * 24 * 3600_000;
+let requestRead = false;
+const calls: string[] = [];
+const errors: unknown[] = [];
+// Count every completion, including any unexpected title or retry request.
+const model = http.createServer(async (req, res) => {
+  let body = "";
+  for await (const chunk of req) body += chunk;
+  calls.push(body);
+  const packet = (delta: object, finish_reason: string | null) =>
+    "data: " +
+    JSON.stringify({
+      id: "schedule-fixture",
+      object: "chat.completion.chunk",
+      created: 1,
+      model: "gpt-4o",
+      choices: [{ index: 0, delta, finish_reason }],
+    }) +
+    "\n\n";
+  res.writeHead(200, { "Content-Type": "text/event-stream" });
+  if (requestRead) {
+    requestRead = false;
+    const tool = {
+      index: 0,
+      id: "call-read",
+      type: "function",
+      function: { name: "read", arguments: JSON.stringify({ path: "note.txt" }) },
+    };
+    res.end(
+      packet({ role: "assistant", tool_calls: [tool] }, null) + packet({}, "tool_calls") + "data: [DONE]\n\n",
+    );
+    return;
+  }
+  res.end(
+    packet({ role: "assistant", content: "Draft " + calls.length }, null) +
+      packet({}, "stop") +
+      "data: [DONE]\n\n",
+  );
+});
+let endpoint: string, session: LocalSession, userId: number, now: number, host: ScheduleHost;
+beforeAll(async () => {
+  model.listen(0, "127.0.0.1");
+  await once(model, "listening");
+  endpoint = "http://127.0.0.1:" + (model.address() as { port: number }).port + "/v1";
+});
+afterAll(async () => {
+  model.closeAllConnections();
+  await new Promise<void>((resolve) => model.close(() => resolve()));
+});
+
+let root: string;
+registerDurableFixture((dir) => {
+  root = dir;
+  vi.stubEnv("UI_CHAT_DATABASE_DIR", root);
+  vi.stubEnv("UI_CHAT_WORKSPACE_ROOT", root);
+  vi.stubEnv("LANGUAGE_MODEL_SETTINGS_SECRET", randomUUID());
+  vi.stubEnv("JWT_SECRET", randomUUID());
+});
+
+async function startHost() {
+  host = new ScheduleHost({ db: getSqlite, now: () => now, onError: (error) => errors.push(error) });
+  registerScheduleExecution(host);
+  await host.setSession(session, true);
+  await host.start();
+}
+
+beforeEach(async () => {
+  calls.length = errors.length = 0;
+  now = at - 3600_000;
+  initializeScheduleDatabase();
+  initializeChannelTables();
+  initializeHarnessRuntime();
+  const user = userRepository.create({ username: "local", passwordHash: "x", role: "user", isActive: true });
+  userId = user.id;
+  session = verifyScheduleLogin(createLocalLoginAccessToken(user))!;
+  await startHost();
+});
+afterEach(() => {
+  host.stop();
+  resetHarnessRuntime();
+  vi.unstubAllEnvs();
+});
+
+const repository = () => new ScheduleRepository(getSqlite());
+function weeklyDefinition(workspace?: Definition["workspace"]) {
+  return definitionSchema.parse({
+    workspace,
+    title: "稳定性周报",
+    instructions: "Prepare a private draft",
+    purpose: "report",
+    rule: { kind: "calendar", frequency: "WEEKLY", weekdays: ["FR"], zone: "Asia/Shanghai", start: friday },
+  });
+}
+const weekly = () => repository().create(userId, randomUUID(), weeklyDefinition(), now);
+type Binding = { id: string; planId: string; scheduledAt: number; threadId: string; runId: string };
+function receipts() {
+  return getSqlite()
+    .prepare(
+      `SELECT id,plan_id AS planId,scheduled_at AS scheduledAt,
+    thread_id AS threadId,run_id AS runId FROM schedule_occurrences
+    WHERE owner=? AND decision='admitted' ORDER BY scheduled_at`,
+    )
+    .all(userId) as Binding[];
+}
+const execution = (b: Binding, owner = userId) => readScheduleExecution(owner, b.planId, b.id);
+async function released(binding: Binding) {
+  const run = { id: binding.runId, threadId: binding.threadId, userId };
+  await vi.waitFor(() => expect(activeTrajectorySource(run)).toBeUndefined(), { timeout: 10000 });
+  return agentRunRepository.get(binding.runId)!;
+}
+async function submission(runId: string) {
+  const reader = await openTrajectoryReader(durableChatStorageRoot(), { userId, runId });
+  try {
+    return await reader.harness.commit(
+      (tx) => tx.submissionByRequest(ROOT_CONVERSATION_ID, runId),
+      reader.context,
+    );
+  } finally {
+    await reader.close();
+  }
+}
+async function restart() {
+  host.stop();
+  agentRunStore.clear();
+  resetDatabaseClients();
+  await startHost();
+}
+
+it("coalesces Friday's late report and isolates the next period without naming calls", async () => {
+  fixtureMainModel(userId, endpoint, "gpt-4o");
+  const untouched = threadService.createThread({ userId, title: "Manual" });
+  const plan = weekly();
+  now = at + 19 * 3600_000;
+  await Promise.all([host.wake("resume"), host.wake("timer")]);
+  expect(errors).toEqual([]);
+  expect(receipts()).toMatchObject([{ planId: plan.id, scheduledAt: at }]);
+  const [first] = receipts();
+  expect((await released(first)).status).toBe("completed");
+  expect((await submission(first.runId))?.id).toBeDefined();
+  expect(await execution(first)).toMatchObject({
+    id: first.id,
+    threadId: first.threadId,
+    runId: first.runId,
+    scheduledAt: at,
+    status: "completed",
+  });
+  await expect(execution(first, userId + 1)).rejects.toThrow(/not found/);
+  expect(calls).toHaveLength(1);
+  for (const text of [
+    "原定截止",
+    new Date(at).toISOString(),
+    "实际取数",
+    new Date(now).toISOString(),
+    "无法回溯",
+  ]) {
+    expect(calls[0]).toContain(text);
+  }
+  now = at + week;
+  await host.wake("timer");
+  expect(errors).toEqual([]);
+  expect(receipts()).toMatchObject([first, { planId: plan.id, scheduledAt: now }]);
+  const second = receipts()[1];
+  expect(second.threadId).not.toBe(first.threadId);
+  expect(second.runId).not.toBe(first.runId);
+  expect((await released(second)).status).toBe("completed");
+  expect((await submission(second.runId))?.id).toBeDefined();
+  expect(calls).toHaveLength(2);
+  expect(calls[1]).not.toContain("Draft 1");
+  expect(calls[1]).toContain("统计区间");
+  expect(calls[1]).toContain(new Date(at).toISOString());
+  expect(calls[1]).toContain(new Date(at + week).toISOString());
+  expect(threadService.getMessages(untouched.id, userId)).toEqual([]);
+  for (const { threadId, runId } of [first, second]) {
+    const history = threadService.getMessages(threadId, userId);
+    expect(history.map((m) => m.role)).toEqual(["user", "assistant"]);
+    expect(history[1].metadata?.agent).toMatchObject({ runId });
+    expect(threadService.getThreadSummaryById(threadId, userId)?.title).toContain(plan.definition.title);
+  }
+}, 20000);
+
+it("leaves no thread, messages or Run after a missing model or late SQLite rollback", async () => {
+  const plan = weekly();
+  const state = () =>
+    ["threads", "messages", "agent_runs", "schedule_occurrences"].map((table) =>
+      getSqlite()
+        .prepare("SELECT count(*) FROM " + table)
+        .pluck()
+        .get(),
+    );
+  const before = state();
+  now = at;
+  await host.wake("timer");
+  expect(errors).toHaveLength(1);
+  expect(state()).toEqual(before);
+  expect(repository().get(userId, plan.id).nextAt).toBe(at);
+  fixtureMainModel(userId, endpoint, "gpt-4o");
+  getSqlite().exec(`CREATE TEMP TRIGGER reject_cursor BEFORE UPDATE OF next_at ON schedule_plans
+    BEGIN SELECT RAISE(ABORT,'injected cursor failure'); END`);
+  await host.wake("resume");
+  expect(errors).toHaveLength(2);
+  expect(String(errors[1])).toContain("injected cursor failure");
+  expect(state()).toEqual(before);
+  expect(repository().get(userId, plan.id).nextAt).toBe(at);
+  expect(calls).toHaveLength(0);
+  getSqlite().exec("DROP TRIGGER reject_cursor");
+  await host.wake("resume");
+  expect(receipts()).toHaveLength(1);
+  expect((await released(receipts()[0])).status).toBe("completed");
+  expect(calls).toHaveLength(1);
+}, 15000);
+
+it("blocks unresolved native storage and never resubmits after a confirmed absence", async () => {
+  fixtureMainModel(userId, endpoint, "gpt-4o");
+  weekly();
+  // Make the native directory unavailable after SQL admission without replacing the native driver.
+  const root = durableChatStorageRoot();
+  fs.writeFileSync(root, "unavailable");
+  now = at;
+  await host.wake("timer");
+  expect(receipts()).toHaveLength(1);
+  const [binding] = receipts();
+  expect((await released(binding)).status).toBe("running");
+  await restart();
+  const run = agentRunRepository.get(binding.runId)!;
+  await expect(recoverDurableChat(run, userId)).rejects.toThrow(/could not be recovered/);
+  expect((await released(binding)).status).toBe("running");
+  expect(await execution(binding)).toMatchObject({ status: "needs_recovery", runId: binding.runId });
+  fs.unlinkSync(root);
+  await expect(recoverDurableChat(run, userId)).rejects.toThrow(/never admitted/);
+  expect(await released(binding)).toMatchObject({ status: "failed", terminalReason: "durable_not_admitted" });
+  expect(await execution(binding)).toMatchObject({ status: "failed", reason: expect.any(String) });
+  expect(await submission(binding.runId)).toBeUndefined();
+  await host.wake("resume");
+  expect(receipts()).toEqual([binding]);
+  expect(calls).toHaveLength(0);
+}, 15000);
+
+it("recovers the original durable Submission if the application missed native settlement", async () => {
+  fixtureMainModel(userId, endpoint, "gpt-4o");
+  weekly();
+  getSqlite().exec(`CREATE TEMP TRIGGER reject_completion BEFORE UPDATE OF status ON agent_runs
+    WHEN NEW.status='completed' BEGIN SELECT RAISE(ABORT,'injected settlement failure'); END`);
+  now = at;
+  await host.wake("timer");
+  expect(receipts()).toHaveLength(1);
+  const [binding] = receipts();
+  expect((await released(binding)).status).toBe("running");
+  expect(await execution(binding)).toMatchObject({ status: "needs_recovery", runId: binding.runId });
+  const original = await submission(binding.runId);
+  expect(original?.id).toBeDefined();
+  expect(calls).toHaveLength(1);
+  // A new app connection removes the temporary trigger. Pi retains its original receipt.
+  await restart();
+  const stream = await recoverDurableChat(agentRunRepository.get(binding.runId)!, userId);
+  stream.resume();
+  expect((await released(binding)).status).toBe("completed");
+  expect((await submission(binding.runId))?.id).toBe(original!.id);
+  expect(await execution(binding)).toMatchObject({ status: "completed", runId: binding.runId });
+  expect(receipts()).toEqual([binding]);
+  expect(calls).toHaveLength(1);
+}, 15000);
+
+it.each(["allow", "cancel"])(
+  "preserves the original approval across overlap, pause and manual chat (%s)",
+  async (action) => {
+    fixtureMainModel(userId, endpoint, "gpt-4o");
+    const workspace = threadService.createChatWorkspace({ userId, name: "Local", rootPath: root });
+    const thread = threadService.createThread({ userId, title: "Manual", workspaceId: workspace.id });
+    const { target } = await readWorkspaceFileView({ userId, source: { threadId: thread.id } }, "metadata");
+    const definition = weeklyDefinition({ ...target, relativePath: "note.txt" });
+    const plan = repository().create(
+      userId,
+      randomUUID(),
+      definition,
+      now,
+      await validateSource(userId, definition),
+    );
+    const capabilities = readTool.definition.capabilities;
+    const original = capabilities.requiresApproval;
+    // Simulate a stricter tool contract without replacing the registered implementation or approval gate.
+    capabilities.requiresApproval = true;
+    requestRead = true;
+    try {
+      now = at;
+      await host.wake("timer");
+      expect(errors).toEqual([]);
+      expect(receipts()).toHaveLength(1);
+      const [binding] = receipts();
+      const run = agentRunRepository.get(binding.runId)!;
+      const status = () => readDurableChatRun(run, userId);
+      await vi.waitFor(async () => expect((await status()).pendingApproval?.toolId).toBe("read"), {
+        timeout: 8000,
+      });
+      const pending = (await status()).pendingApproval!;
+      expect(await execution(binding)).toMatchObject({ status: "waiting_approval", runId: run.id });
+      expect(calls).toHaveLength(1);
+      now += week;
+      await host.wake("timer");
+      expect(
+        getSqlite()
+          .prepare("SELECT decision FROM schedule_occurrences WHERE plan_id=? AND scheduled_at=?")
+          .pluck()
+          .get(plan.id, now),
+      ).toBe("overlap");
+      expect(receipts()).toEqual([binding]);
+      repository().change(userId, plan.id, plan.version, "pause", now);
+      await host.wake("change");
+      expect((await status()).pendingApproval?.id).toBe(pending.id);
+      const chat = await submitHostChat({
+        userId,
+        provider: "default",
+        isRemoteCaller: false,
+        body: {
+          id: thread.id,
+          clientRequestId: randomUUID(),
+          messages: [{ role: "user", parts: [{ type: "text", text: "Separate manual chat" }] }],
+        },
+      });
+      chat.stream.destroy();
+      await chat.settled;
+      expect(agentRunRepository.get(chat.run.id)?.status).toBe("completed");
+      expect(calls).toHaveLength(2);
+      expect((await status()).pendingApproval?.id).toBe(pending.id);
+      if (action === "allow") {
+        await decideDurableChat(run, userId, pending.id, true);
+        expect((await released(binding)).status).toBe("completed");
+        expect(calls).toHaveLength(3);
+        expect(calls[2]).toContain(marker);
+      } else {
+        expect((await cancelDurableChat(run, userId)).status).toBe("cancelled");
+        expect(await execution(binding)).toMatchObject({ status: "cancelled", runId: run.id });
+        expect(calls).toHaveLength(2);
+      }
+      expect(repository().get(userId, plan.id).state).toBe("paused");
+    } finally {
+      capabilities.requiresApproval = original;
+      requestRead = false;
+    }
+  },
+  20000,
+);

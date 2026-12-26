@@ -183,18 +183,44 @@ function nativeOptions(run:AgentRun) {
   const policy=frozenNativeExecution(run.runtimeInput?.nativeExecution);
   return {storageRoot:durableChatStorageRoot(),maxTurns:policy.maxTurns,autoCompaction:policy.autoCompaction,child:run.runtimeInput?.durableChildEnabled !== false,skills:true};
 }
-export function startDurableChat(input:{
+type ChatAdmission = {
   threadId:string;userId:number;assistantMessageId:string;parentId:string;
   goalText:string;runtimeInput:PublicRunInput;
   effortModels?:{main:ModelEffort;child?:ModelEffort};
   localReader?:boolean;
   persistParent?:()=>void;
   onAdmitted?:(runId:string)=>void;
-},open?:typeof openConfiguredDurableApprovalMain,localBrowserToken?:string){
+};
+
+// Only the internal Host can request a fresh scheduled thread. Its scope is
+// kept out of PublicRunInput, HTTP chat bodies and ordinary thread settings.
+type ScheduledAdmission = Omit<ChatAdmission, "threadId" | "persistParent" | "onAdmitted" | "localReader"> & {
+  title: string;
+  scheduleSource: NonNullable<AgentRunRuntimeInput["scheduleSource"]>;
+  persistParent: (threadId: string) => void;
+  onAdmitted: (runId: string, threadId: string) => void;
+};
+
+export function startDurableChat(request:ChatAdmission | ScheduledAdmission,open?:typeof openConfiguredDurableApprovalMain,localBrowserToken?:string){
   assertDurableHostRuntime();
+  const db = getSqlite();
+  const scheduled = !("threadId" in request);
+  if ("scheduleSource" in request.runtimeInput ||
+      (scheduled && (!request.scheduleSource || db.inTransaction || localBrowserToken || request.runtimeInput.channelAccess)))
+    throw badRequest("Invalid scheduled chat admission");
   // The application binding is one SQLite transaction, not a second
   // execution ledger. No native driver can start before it commits.
-  const {run,projection,titleEligible}=getSqlite().transaction(()=>{
+  const {run,projection,titleEligible,input}=db.transaction(()=>{
+    // A schedule needs no new filesystem working copy. A later manual turn
+    // will lazily ensure its own private directory via ensureConversationRoot.
+    const threadId = scheduled
+      ? threadRepository.create({ userId: request.userId, title: request.title }).id
+      : request.threadId;
+    const input: ChatAdmission = scheduled ? {
+      ...request, threadId,
+      persistParent: () => request.persistParent(threadId),
+      onAdmitted: runId => request.onAdmitted(runId, threadId),
+    } : request;
     if(hasActiveDurableChat(input.threadId,input.userId))
       throw badRequest("An unsettled Agent run already owns this thread");
     if(agentRunRepository.findRunByAssistantMessage(input.threadId,input.userId,input.assistantMessageId))
@@ -203,7 +229,7 @@ export function startDurableChat(input:{
     if(input.assistantMessageId===input.parentId||messageRepository.findById(input.assistantMessageId))
       throw createRouteError({statusCode:409,code:"AGENT_REQUEST_DUPLICATE",message:"Assistant message identity is already in use"});
     const titleThread = threadRepository.findById(input.threadId,input.userId);
-    const titleEligible = !!titleThread && shouldGenerateTitle(titleThread.title) &&
+    const titleEligible = !scheduled && !!titleThread && shouldGenerateTitle(titleThread.title) &&
       (!input.persistParent || !threadService.getMessages(input.threadId,input.userId).some(message => message.role === "user"));
     if(input.persistParent)input.persistParent();
     const parent=threadService.getMessageById(input.parentId,input.userId);
@@ -217,14 +243,22 @@ export function startDurableChat(input:{
       main:resolveModelEffort(effort.main,preference,account),
       ...(effort.child?{child:resolveModelEffort(effort.child,preference,account)}:{})
     }:undefined;
-    const runtimeInput:AgentRunRuntimeInput={...input.runtimeInput,durableCandidate:true,nativeExecution:agentExecutionSettingsRepository.getNativeExecution(input.userId),...(nativeEffort?{nativeEffort}:{})};
+    const runtimeInput:AgentRunRuntimeInput={...input.runtimeInput,durableCandidate:true,
+      ...(scheduled ? {scheduleSource:request.scheduleSource,durableChildEnabled:false} : {}),
+      nativeExecution:agentExecutionSettingsRepository.getNativeExecution(input.userId),...(nativeEffort?{nativeEffort}:{})};
     const created=agentRunRepository.create({threadId:input.threadId,userId:input.userId,assistantMessageId:input.assistantMessageId,
       assistantParentId:input.parentId,goal:createAgentGoal(input.goalText),runtimeInput});
     const run=agentRunRepository.update(created.id,{status:"running"});
     const projection=new ChatProjection(run);
     projection.persist();
-    input.onAdmitted?.(run.id);
-    return {run,projection,titleEligible};
+    try {
+      input.onAdmitted?.(run.id);
+    } finally {
+      // A receipt check may have read this Run through the in-memory store.
+      // Never retain a transaction-local snapshot after rollback or commit.
+      if (scheduled) agentRunStore.evictCachedRun(run.id);
+    }
+    return {run,projection,titleEligible,input};
   }).immediate();
   // Start auxiliary naming only after the original user/Run binding commits.
   // Resume/reattach never start another title request.

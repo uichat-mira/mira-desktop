@@ -57,6 +57,15 @@ const schedules: FastifyPluginAsync<{ scheduler?: ScheduleHost }> = async (app, 
       return success(repo.get(localOwner(req), input(identity, req.params).id));
     }),
   );
+  app.get(
+    "/schedules/:id/occurrences/:occurrenceId",
+    routeHandler("Read schedule execution", async (req) => {
+      const owner = localOwner(req);
+      const { id, occurrenceId } = input(identity.extend({ occurrenceId: z.string().uuid() }), req.params);
+      const { readScheduleExecution } = await import("@/schedules/outcome");
+      return success(await readScheduleExecution(owner, id, occurrenceId));
+    }),
+  );
   app.post(
     "/schedules/preview",
     routeHandler("Preview schedule", async (req) => {

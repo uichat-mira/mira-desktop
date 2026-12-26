@@ -12,6 +12,7 @@ export type Offer = {
   plan: Plan;
   from: number;
   at: number;
+  observedAt: number;
   requestId?: string;
   // Call synchronously inside onAdmitted, or before a local notification.
   commit: (result: Accepted) => void;
@@ -176,7 +177,7 @@ export async function dispatch(
     await validateSource(owner, plan.definition);
     if (!current()) throw conflict();
     try {
-      await receiver({ plan, from, at, requestId: manual?.requestId, commit });
+      await receiver({ plan, from, at, observedAt: time, requestId: manual?.requestId, commit });
     } finally {
       closed = true;
     }

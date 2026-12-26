@@ -48,6 +48,7 @@ import providerSettingsRoute from "@/routes/provider-settings/index.js";
 import languageModelRoutes from "@/language-models/routes.js";
 import roleRoute from "@/routes/role/index.js";
 import { ScheduleHost } from "@/schedules/host";
+import { registerScheduleExecution } from "@/schedules/execution";
 import { attachScheduleIpc } from "@/schedules/desktop-ipc";
 import scheduleRoute from "@/routes/schedules";
 import { initializeScheduleDatabase } from "@/db/schedule.db";
@@ -520,6 +521,7 @@ const start = async () => {
     await setupDatabase();
     await setupRoutes();
     await startServer();
+    registerScheduleExecution(scheduleHost);
     void scheduleHost.start();
     scheduleIpc = attachScheduleIpc(scheduleHost);
     try {
