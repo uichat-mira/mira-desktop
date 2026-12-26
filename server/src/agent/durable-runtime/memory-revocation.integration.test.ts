@@ -175,7 +175,32 @@ function run(scene: Scene, responses: Responses, options: SessionOptions = {}) {
   const sent: string[] = [];
   provider.setResponses(
     responses.map((step) => (context, ...args) => {
-      sent.push(JSON.stringify(context.messages));
+      const request = JSON.stringify(context.messages);
+      sent.push(request);
+      // Opt-in evidence contains only synthetic marker hits. Never log
+      // messages, prompts, tool arguments, credentials or local paths.
+      if (process.env.MIRA_MEMORY_TRACE === "1") {
+        const markers = {
+          rule,
+          correction,
+          signature,
+          plan,
+          unrelated,
+          total46: "两分钟最多 46 次",
+          total62: "两分钟最多 62 次",
+          source: "HISTORY_ONLY",
+          reply: "REPLY_ONLY",
+          summary: "SUMMARY_ONLY",
+          compaction: "COMPACTION_ONLY",
+          args: "OLD-ARGUMENT-ONLY",
+          result: "OLD-RESULT-ONLY",
+          private: "PRIVATE-PREFERENCE-ONLY",
+        };
+        const hits = Object.entries(markers)
+          .filter(([, value]) => request.includes(value))
+          .map(([id]) => id);
+        console.log("MEMORY_PROBE", JSON.stringify({ step: sent.length, hits }));
+      }
       return typeof step === "function" ? step(context, ...args) : step;
     }),
   );
@@ -225,17 +250,41 @@ function assertCurrent(request: string) {
 test("a reopened thread refreshes the current rule, then suppresses all versions without editing the transcript", async () => {
   const scene = await setup();
   const original = threadService.getMessages(scene.threadId, userId);
-  await scene.correct();
+  const corrected = await scene.correct();
+  const total = "澄灯两分钟最多 62 次";
+  const calculation = threadService.createThread({ userId, title: "New calculation" });
+  append(calculation.id, "calc-user", "user", "换算新限额");
+  append(calculation.id, "calc-reply", "assistant", "按新限额计算，" + total);
+  await service.recordConversation(
+    userId,
+    service.admitConversation(userId, {
+      type: "conversation",
+      threadId: calculation.id,
+      userMessageId: "calc-user",
+      assistantMessageId: "calc-reply",
+    }),
+    [
+      {
+        action: "create",
+        operationId: "recalculated",
+        content: total,
+        kind: "fact",
+        support: [[{ id: corrected.id, version: corrected.version }]],
+      },
+    ],
+  );
   reopenStore();
   const updated = await execute(scene, [fauxAssistantMessage("Corrected.")]);
   expect(updated.sent).toHaveLength(1);
   assertCurrent(updated.sent[0]);
   expect(updated.sent[0]).toContain(correction);
+  expect(updated.sent[0]).toContain(total);
   await scene.forget(2);
   reopenStore();
   const removed = await execute(scene, [fauxAssistantMessage("Unknown.")]);
   assertCurrent(removed.sent[0]);
   expect(removed.sent[0]).not.toContain(correction);
+  expect(removed.sent[0]).not.toContain(total);
   expect(threadService.getMessages(scene.threadId, userId)).toEqual(original);
 }, 20000);
 

@@ -6,7 +6,7 @@ Last verified: 2026-08-01
 Layer: architecture
 Doc Type: historical
 
-> 纯 Chat 已退役。本文保留 V1 设计记录。当前 Durable 可读取账号长期记忆，尚未接入自动提炼。运行现状见 [对话合同](../CHAT_CURRENT_TRUTH.md)。
+> 纯 Chat 已退役。本文只记录旧 Markdown 档案的设计与导入背景。未升级档案仍可读取，V1 提取器不负责当前 Pi 回合的自动学习。版本、依赖失效、按需学习和撤回以[版本化私人记忆](versioned-memory.md)为准。
 
 ## 1. 目标
 

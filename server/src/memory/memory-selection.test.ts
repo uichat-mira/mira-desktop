@@ -73,6 +73,146 @@ const forget = (target: MemoryReference) => ({
 });
 const texts = (rows: MemoryRecord[]) => rows.map((r) => r.content).sort();
 
+
+// #655 uses real V2 version references, not inferred project scopes. Reopen
+// before reading so an in-memory list cannot mask a persistence error.
+describe("Stale conclusions (#655)", () => {
+  it.each([
+    ["C01", "项目A使用数据库X", "项目A的部署脚本按数据库X编写", "项目A改用数据库Y"],
+    ["C02", "用户住在城市P", "给用户推荐城市P本地活动", "用户已搬到城市Q"],
+    ["C03", "用户在公司C任职", "按公司C的作息安排提醒", null],
+  ] as const)(
+    "%s removes the old premise and linked conclusions",
+    async (id, before, derived, after) => {
+      const s = open();
+      const kind = id === "C01" ? "decision" : "fact";
+      const [source] = await record(s, "source", [
+        { action: "create", operationId: "root", kind, content: before },
+      ]);
+      const [first] = await record(s, "derived", [create("first", derived, [[ref(source)]])]);
+      await record(s, "child", [create("child", "继承同一方案", [[ref(first)]])]);
+      assert.deepEqual(
+        texts(open().projectionState(1).current),
+        [before, derived, "继承同一方案"].sort(),
+      );
+      await s.change(
+        1,
+        after
+          ? {
+              action: "replace",
+              id: source.id,
+              expectedVersion: source.version,
+              kind,
+              operationId: "correct",
+              content: after,
+            }
+          : forget(source),
+      );
+      assert.deepEqual(texts(open().projectionState(1).current), after ? [after] : []);
+      const prompt = open().buildContextSync(1).content;
+      for (const removed of [before, derived, "继承同一方案"]) assert.ok(!prompt.includes(removed));
+      if (after) assert.ok(prompt.includes(after));
+    },
+  );
+
+  it("C04 blocks an old message even under a new operation ID", async () => {
+    const s = open();
+    const [old] = await record(s, "one", [create("original", "用户喜欢饮料D")]);
+    await s.change(1, forget(old));
+    await assert.rejects(record(open(), "one", [create("again", "用户喜欢饮料D")]), {
+      code: "conflict",
+    });
+    assert.equal(open().buildContextSync(1).recordCount, 0);
+  });
+
+  it("C05 preserves a product decision despite new platform evidence", async () => {
+    const s = open();
+    const decision = "用户决定产品不支持平台W";
+    await s.change(1, {
+      action: "create",
+      operationId: "decision",
+      content: decision,
+      kind: "decision",
+    });
+    const evidence = "测试显示平台W现在可运行";
+    await record(s, "test", [create("test", evidence)]);
+    assert.deepEqual(texts(open().projectionState(1).current), [decision, evidence].sort());
+    assert.ok(open().buildContextSync(1).content.includes(decision));
+  });
+
+  it("C06 updates only A when A and B used the same framework", async () => {
+    const s = open();
+    const [a, b] = await record(s, "origins", [
+      create("a", "项目A使用框架F"),
+      create("b", "项目B使用框架F"),
+    ]);
+    await record(s, "instructions", [
+      create("A", "项目A按框架F的约定写代码", [[ref(a)]]),
+      create("B", "项目B按框架F的约定写代码", [[ref(b)]]),
+    ]);
+    await s.change(1, {
+      action: "replace",
+      operationId: "move",
+      id: a.id,
+      expectedVersion: a.version,
+      kind: "fact",
+      content: "项目A改用框架G",
+    });
+    assert.deepEqual(
+      texts(open().projectionState(1).current),
+      ["项目A改用框架G", "项目B使用框架F", "项目B按框架F的约定写代码"].sort(),
+    );
+  });
+
+  it("C09 expires a seven-day premise and its undated consequence before day 60", async () => {
+    vi.useFakeTimers({ toFake: ["Date"] });
+    const start = Date.UTC(2026, 0, 1);
+    vi.setSystemTime(start);
+    const s = open();
+    const [office] = await record(s, "office", [
+      {
+        action: "create",
+        operationId: "location",
+        content: "本周临时在城市P办公",
+        kind: "fact",
+        expiresAt: "2026-01-08T00:00:00Z",
+      },
+    ]);
+    await record(s, "timezone", [create("meeting", "按城市P的时区安排会议", [[ref(office)]])]);
+    assert.equal(open().buildContextSync(1).recordCount, 2);
+    for (const days of [7, 59]) {
+      vi.setSystemTime(start + days * 86400000);
+      assert.equal(open().buildContextSync(1).recordCount, 0);
+    }
+  });
+
+  it("Q2 withdraws a conclusion after losing one of five required premises", async () => {
+    const s = open();
+    const sources = await record(
+      s,
+      "bases",
+      [1, 2, 3, 4, 5].map((n) => create("s" + n, "验收依据第" + n + "项")),
+    );
+    const [result] = await record(s, "result", [
+      create("ready", "五项条件全部成立", [sources.map(ref)]),
+    ]);
+    assert.equal(open().buildContextSync(1).recordCount, 6);
+    const [withdrawn, ...remaining] = sources;
+    assert.deepEqual((await s.preview(1, { id: withdrawn.id, expectedVersion: 1 })).affected, [
+      ref(result),
+    ]);
+    await s.change(1, forget(withdrawn));
+    assert.deepEqual(
+      new Set(
+        open()
+          .projectionState(1)
+          .current.map((r) => r.id),
+      ),
+      new Set(remaining.map((r) => r.id)),
+    );
+  });
+});
+
 describe("Memory selection at the durable version boundary", () => {
   it("recomputes from the current rate, retires indirect plans and preserves the unrelated signature", async () => {
     const service = open();
@@ -265,10 +405,11 @@ describe("Memory selection at the durable version boundary", () => {
     assert.deepEqual(automatic, []);
   });
 
-  it("reserves a bounded seat for older explicit requirements and keeps selection stable on restart", async () => {
+  it("C10 reserves a bounded seat for older explicit requirements and keeps selection stable on restart", async () => {
     const s = open();
     await record(s, "long", [
       { action: "create", kind: "preference", operationId: "weekly", content: "周报先说结论" },
+      { action: "create", kind: "constraint", operationId: "export", content: "生产数据不得导出到外部服务" },
     ]);
     await record(
       s,
@@ -277,7 +418,8 @@ describe("Memory selection at the durable version boundary", () => {
     );
     const context = s.buildContextSync(1);
     assert.equal(context.recordCount, 40);
-    assert.match(context.content, /^.*周报先说结论/);
+    assert.match(context.content, /周报先说结论/);
+    assert.match(context.content, /生产数据不得导出到外部服务/);
     assert.deepEqual(await open().buildContext(1), context);
     const sameTime = s
       .projectionState(1)

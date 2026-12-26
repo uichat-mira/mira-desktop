@@ -12,6 +12,9 @@ import {
 import { initializeModelConfigDatabase } from "@/db/model-config.db";
 import { initializeKnowledgeBaseDatabase } from "@/db/knowledge-base.db";
 import { initializeRoleDatabase } from "@/db/role.db";
+import { ScheduleRepository } from "@/db/repositories/schedule.repository";
+import { initializeScheduleDatabase } from "@/db/schedule.db";
+import { definitionSchema } from "@/schedules/definition";
 import { initializeThreadDatabase } from "@/db/thread.db";
 import { userRepository } from "@/db/repositories/user.repository";
 import { createTimestampedTestArtifactPath } from "@/test-support/artifacts";
@@ -261,6 +264,71 @@ const ask = async (question: string) => {
   return res.json().data;
 };
 
+it("C08 retires a mixed instruction, preserves the signature and recomputes with the new rate", async () => {
+  const model = vi.spyOn(utilityModel, "generateText").mockResolvedValue('{"ids":[0]}');
+  try {
+    const save = (text: string, changes: Parameters<MemoryService["recordConversation"]>[2]) => {
+      const source = turn(text);
+      return service.recordConversation(
+        owner,
+        service.admitConversation(owner, {
+          type: "conversation",
+          threadId: "thread",
+          userMessageId: source.parent,
+          assistantMessageId: source.assistant,
+        }),
+        changes,
+      );
+    };
+    const limit = "接口I每分钟 100 次",
+      sign = "接口I每次都要签名";
+    const [a, b] = await save(
+      limit + "，" + sign,
+      [limit, sign].map((content, i) => ({
+        action: "create" as const,
+        kind: "constraint" as const,
+        operationId: "rule-" + i,
+        content,
+      })),
+    );
+    const mixed = "调用接口I带签名并按每分钟 100 次限流";
+    await save(mixed, [
+      {
+        action: "create",
+        kind: "fact",
+        operationId: "both",
+        content: mixed,
+        support: [
+          [
+            { id: a.id, version: a.version },
+            { id: b.id, version: b.version },
+          ],
+        ],
+      },
+    ]);
+    expect(topics()).toContain(mixed);
+    const content = "接口I每分钟 1000 次";
+    await service.change(owner, {
+      action: "replace",
+      operationId: "new-rate",
+      id: a.id,
+      expectedVersion: a.version,
+      kind: "constraint",
+      content,
+    });
+    restart();
+    expect(topics().sort()).toEqual([content, sign].sort());
+    expect(await ask("接口I两分钟最多能发几次")).toMatchObject({
+      calculation: { total: 2000 },
+      sources: [{ text: content }],
+    });
+    expect(await ask("接口I还需要签名吗？")).toMatchObject({ sources: [{ text: sign }] });
+    expect(JSON.stringify(model.mock.calls.map((call) => call[1]))).not.toContain("每分钟 100 次");
+  } finally {
+    model.mockRestore();
+  }
+});
+
 it("answers with checked evidence only and never stores a question or a guessed value", async () => {
   const model = vi.spyOn(utilityModel, "generateText").mockResolvedValue('{"ids":[0]}');
   try {
@@ -302,6 +370,8 @@ it("answers with checked evidence only and never stores a question or a guessed 
       operationId: "drop",
     });
     expect((await postMemory("verify", proof)).statusCode).toBe(409);
+    discardMemoryIndex();
+    restart();
     expect(await ask("之前是每分钟 23 次吗")).toMatchObject({ kind: "insufficient", sources: [] });
     expect(await ask("两分钟最多能发几次")).toMatchObject({ kind: "insufficient" });
     const kept = await ask("澄灯请求还要签名吗？");
@@ -418,6 +488,17 @@ it("does not learn temporary instructions, model suggestions, quotes or unverifi
 });
 it("refreshes the exact impact, requires explicit confirmation and accepts undo once", async () => {
   const rate = await setupRate();
+  initializeScheduleDatabase();
+  const db = getSqlite();
+  new ScheduleRepository(db).create(owner, randomUUID(), definitionSchema.parse({
+    title: "澄灯提醒",
+    instructions: "按原约定两分钟 46 次，请复核",
+    purpose: "reminder",
+    rule: { kind: "once", start: "2030-03-12T08:00:00+08:00", zone: "Asia/Shanghai" },
+  }), Date.parse("2030-03-11T08:00:00+08:00"));
+  const readPlan = () => db.prepare("SELECT * FROM schedule_plans WHERE owner=?").all(owner);
+  const scheduled = readPlan();
+  expect(scheduled).toHaveLength(1);
   const change = turn("澄灯每分钟改成 31 次");
   await change.invoke({ action: "correct", content: "澄灯每分钟 31 次", query: "澄灯" });
   expect((await change.view()).state).toBe("done");
@@ -455,6 +536,16 @@ it("refreshes the exact impact, requires explicit confirmation and accepts undo 
   expect((await drop.view("undo", done.token)).state).toBe("undone");
   expect((await drop.view("undo", done.token)).state).toBe("undone");
   expect(states().find((r) => r.id === rate.id)?.version).toBe(5);
+  const repeat = turn("忘记这条限额");
+  await repeat.invoke({ action: "forget", query: "限额" });
+  const fresh = await repeat.view();
+  expect(fresh.state).toBe("preview");
+  expect((await repeat.view("confirm", fresh.token)).state).toBe("done");
+  restart();
+  expect(topics()).toEqual(["澄灯每次都要签名"]);
+  await drop.view("undo", done.token);
+  expect(topics()).toEqual(["澄灯每次都要签名"]);
+  expect(readPlan()).toEqual(scheduled);
 });
 it("selects a target, previews indirect effects and keeps cancellation terminal", async () => {
   const rate = await setupRate();

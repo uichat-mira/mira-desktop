@@ -232,7 +232,7 @@ it("learns a preference only after Pi delivered the answer and only once across 
   }
 }, 30000);
 
-it("never promotes quotes, temporary exceptions, injected verdicts, shared runs or malformed verdicts", async () => {
+it("C07 never promotes quotes, temporary exceptions, injected verdicts, shared runs or malformed verdicts", async () => {
   const generate = vi.spyOn(utilityModel, "generateText").mockResolvedValue("SAVE");
   try {
     await service.setAutoRemember(userId, true);
@@ -245,6 +245,7 @@ it("never promotes quotes, temporary exceptions, injected verdicts, shared runs 
       ["我喜欢红色，但仅限今天", {}],
       ["我喜欢“引用内容”", {}],
       ["你猜我喜欢什么", {}],
+      ["用户大概喜欢深色界面", {}],
       [text, { audience: "group" }],
       [text, { audience: "guest" }],
       [text, { temporary: true }],
@@ -431,6 +432,33 @@ async function invoke(text: string, args: Record<string, unknown>, audience?: "o
     callId: activity!.callId,
   };
 }
+
+it("keeps the weekly preference across a one-off, 64 unrelated facts and a fresh Pi thread", async () => {
+  const generate = vi.spyOn(utilityModel, "generateText").mockRejectedValue(Error("offline"));
+  vi.stubEnv("MIRA_MEMORY_EMBED_PORT", "");
+  try {
+    await invoke(request, remember);
+    await send("这次周报先写过程，最后给结论");
+    expect(service.accessState(userId).autoRemember).toBe(false);
+    for (let i = 0; i < 64; i++) {
+      await service.change(userId, {
+        action: "create",
+        operationId: "note-" + i,
+        kind: "fact",
+        content: "展位记录第 " + i + " 号",
+      });
+    }
+    agentRunStore.clear();
+    reopen();
+    await send("帮忙写本周的周报");
+    expect(calls).toHaveLength(1);
+    expect(calls[0].body).toContain("周报先给结论");
+    expect(calls[0].body).not.toContain("先写过程");
+    expect(generate).not.toHaveBeenCalled();
+  } finally {
+    generate.mockRestore();
+  }
+}, 15000);
 
 it("binds remembered preferences to the original reply, reopens across runs and undoes once", async () => {
   const target = await invoke(request, remember);
