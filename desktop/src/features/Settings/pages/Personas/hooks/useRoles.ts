@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useTranslation } from "react-i18next";
 import {
   createRole as createRoleRequest,
   deleteRole as deleteRoleRequest,
@@ -25,6 +26,7 @@ import {
 
 export function useRoles() {
   const t = useRoleTranslation();
+  const { t: globalT } = useTranslation();
   const skipSelectedRoleHydrationRef = useRef(false);
   const [roles, setRoles] = useState<RoleRecord[]>([]);
   const [selectedRoleId, setSelectedRoleId] = useState("");
@@ -385,7 +387,7 @@ export function useRoles() {
       }),
       tone: "danger",
       confirmText: t("deleteModal.confirm"),
-      cancelText: t("common.actions.cancel"),
+      cancelText: globalT("common.actions.cancel"),
       onConfirm: async () => {
         await deleteRoleRequest(selectedRole.id);
         setRoles((current) => {
@@ -401,7 +403,7 @@ export function useRoles() {
         message.success(t("messages.deleted", { name: selectedRole.name }));
       },
     });
-  }, [selectedRole, selectedRoleId, t]);
+  }, [globalT, selectedRole, selectedRoleId, t]);
 
   const previewPrompt = useMemo(() => {
     const knowledgeBlock =

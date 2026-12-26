@@ -1,5 +1,8 @@
 const enUS = {
   common: {
+    status: {
+      loading: "Loading…",
+    },
     actions: {
       cancel: "Cancel",
       approve: "Approve",

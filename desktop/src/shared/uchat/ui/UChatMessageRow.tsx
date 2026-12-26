@@ -2,6 +2,7 @@
 
 import React, { useLayoutEffect, useMemo } from "react";
 import { useTranslation } from "react-i18next";
+import type { TFunction } from "i18next";
 import {
   AlertCircle,
   Copy,
@@ -129,8 +130,21 @@ function UChatWaitingDots() {
   );
 }
 
+function imageAttachmentLabel(part: Extract<ChatMessagePart, { type: "image" }>, t: TFunction) {
+  const name = part.name?.trim();
+  if (name) return name;
+
+  // Only display a path filename. Data URLs, blob IDs and query strings are not labels.
+  if (!/^(data|blob):/i.test(part.source)) {
+    const filename = part.source.split(/[?#]/, 1)[0].split("/").pop()?.trim();
+    if (filename && /\.[a-z0-9]+$/i.test(filename)) return filename;
+  }
+  return t("chat.thread.actions.imageAttachment");
+}
+
 // MessagePartContent renders one canonical message part into visible content.
 function MessagePartContent({
+  t,
   part,
   preferMarkdownForText,
   isStreamingText = false,
@@ -139,6 +153,7 @@ function MessagePartContent({
   onLoadMedia,
   workspaceReference,
 }: {
+  t: TFunction;
   part: ChatMessagePart;
   preferMarkdownForText: boolean;
   isStreamingText?: boolean;
@@ -184,7 +199,7 @@ function MessagePartContent({
       >
         <img
           src={imageUrl}
-          alt={part.name ?? ""}
+          alt={imageAttachmentLabel(part, t)}
           className="block max-h-[18rem] min-h-24 w-full cursor-zoom-in object-cover"
           onLoad={onLoadMedia}
           draggable={false}
@@ -336,7 +351,7 @@ function UChatMessageRow({
       focus={focus?.activityId?{activityId:focus.activityId,requestId:focus.requestId}:undefined}
       action={ActivityAction?activity=><ActivityAction message={message} activity={activity}/>:undefined} />
       : segment.kind === "outcome" ? <UChatDurableOutcome item={segment.item} />
-      : <div data-durable-text-id={segment.part.type==="text"?segment.part.id:undefined} tabIndex={segment.part.type==="text"&&segment.part.id?-1:undefined} className="rounded-ui-control focus:outline-none"><MessagePartContent part={segment.part}
+      : <div data-durable-text-id={segment.part.type==="text"?segment.part.id:undefined} tabIndex={segment.part.type==="text"&&segment.part.id?-1:undefined} className="rounded-ui-control focus:outline-none"><MessagePartContent t={t} part={segment.part}
           preferMarkdownForText={preferMarkdownForText}
           isStreamingText={message.status === "streaming" && isActiveRunMessage && segment.part.type === "text" && segment.part.id?.startsWith("partial:") === true}
           resolveAttachmentSource={resolveAttachmentSource}
@@ -390,6 +405,7 @@ function UChatMessageRow({
           <UChatUserBubbleShell>
             {textAndMediaParts.map((part, index) => (
               <MessagePartContent
+                t={t}
                 key={`${presentationKey}-${part.type}-${index}`}
                 part={part}
                 preferMarkdownForText={preferMarkdownForText}
@@ -519,6 +535,7 @@ function UChatMessageRow({
               </>
             ) : assistantContentParts.map((part, index) => (
               <MessagePartContent
+                t={t}
                 key={`${presentationKey}-${part.type}-${index}`}
                 part={part}
                 preferMarkdownForText={preferMarkdownForText}
@@ -738,6 +755,7 @@ function InlineUserMessageEditor({
                 {visibleAttachmentParts.map(({ part, index }) => {
                   if (part.type !== "image") return null;
                   const imageUrl = resolveAttachmentSource(part.source);
+                  const label = imageAttachmentLabel(part, t);
                   const attachmentKey = `${part.type}-${index}`;
 
                   return (
@@ -747,7 +765,7 @@ function InlineUserMessageEditor({
                     >
                       <img
                         src={imageUrl}
-                        alt={part.name ?? ""}
+                        alt={label}
                         className="h-full w-full object-cover"
                         draggable={false}
                       />
@@ -761,9 +779,7 @@ function InlineUserMessageEditor({
                         <X className="h-2.5 w-2.5" />
                       </button>
                       <span className="absolute inset-x-0 bottom-0 truncate bg-black/35 px-1 py-0.5 text-[9px] text-white/95 opacity-0 transition-opacity group-hover:opacity-100">
-                        {part.name ??
-                          part.source.split("/").pop() ??
-                          t("chat.thread.actions.imageAttachment")}
+                        {label}
                       </span>
                     </div>
                   );

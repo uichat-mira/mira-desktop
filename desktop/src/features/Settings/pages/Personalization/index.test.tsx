@@ -1,7 +1,8 @@
 // @vitest-environment jsdom
-import { render, screen, waitFor } from "@testing-library/react";
+import { act, render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
-import { beforeEach, describe, expect, it, vi } from "vitest";
+import { afterAll, beforeEach, describe, expect, it, vi } from "vitest";
+import i18n from "@/shared/i18n";
 import PersonalizationSettings from "./index";
 
 const memoryApi = vi.hoisted(() => ({
@@ -14,18 +15,18 @@ const memoryApi = vi.hoisted(() => ({
 
 vi.mock("@/shared/api/memory", () => memoryApi);
 
-vi.mock("react-i18next", () => ({
-  useTranslation: () => ({
-    t: (key: string) => key,
-  }),
-}));
-
 const emptyOverview = {
   enabled: true,
   records: [],
 };
 
-beforeEach(() => {
+const initialLanguage = i18n.language;
+afterAll(async () => {
+  await i18n.changeLanguage(initialLanguage);
+});
+
+beforeEach(async () => {
+  await i18n.changeLanguage("en-US");
   vi.clearAllMocks();
   memoryApi.getMemoryOverview.mockResolvedValue(emptyOverview);
   memoryApi.updateMemorySettings.mockImplementation(async (enabled: boolean) => ({
@@ -42,7 +43,7 @@ const waitForMemoryLoaded = async () => {
     expect(memoryApi.getMemoryOverview).toHaveBeenCalledTimes(1);
     expect(
       screen.getByRole("button", {
-        name: "settings.personalization.memory.manage",
+        name: "Manage",
       }),
     ).toBeEnabled();
   });
@@ -53,28 +54,55 @@ describe("PersonalizationSettings", () => {
     render(<PersonalizationSettings />);
 
     expect(
-      screen.getByText("settings.personalization.tone.label"),
+      screen.getByText("Base style and tone"),
     ).toBeInTheDocument();
     expect(
-      screen.getByLabelText("settings.personalization.instructions.label"),
+      screen.getByLabelText("Custom instructions"),
     ).toBeInTheDocument();
     expect(
-      screen.getByLabelText("settings.personalization.aboutYou.nickname"),
+      screen.getByLabelText("Nickname"),
     ).toBeInTheDocument();
 
     await waitForMemoryLoaded();
     await userEvent.click(
       screen.getByRole("button", {
-        name: "settings.personalization.memory.manage",
+        name: "Manage",
       }),
     );
 
+    expect(screen.getByText("Manage memories")).toBeInTheDocument();
+    expect(screen.getByText("0 memories")).toBeInTheDocument();
+    expect(screen.getByText("No memories yet.")).toBeInTheDocument();
     expect(
-      screen.getByText("settings.personalization.memory.drawerTitle"),
+      screen.getByLabelText("Add or update"),
     ).toBeInTheDocument();
-    expect(
-      screen.getByLabelText("settings.personalization.memory.updateLabel"),
-    ).toBeInTheDocument();
+  });
+
+  it("renders loading, categories, origins and editing in both languages", async () => {
+    const user = userEvent.setup();
+    memoryApi.getMemoryOverview.mockResolvedValue({
+      enabled: true,
+      records: ["preference", "fact", "decision", "constraint"].map((kind) => ({
+        id: kind, kind, content: "Example " + kind, origin: "conversation",
+      })),
+    });
+    render(<PersonalizationSettings />);
+    expect(screen.getByText("Loading memories…")).toBeInTheDocument();
+    await waitForMemoryLoaded();
+    await user.click(screen.getByRole("button", { name: "Manage" }));
+    expect(screen.getByText("4 memories")).toBeInTheDocument();
+    for (const label of ["Preference", "Fact", "Decision", "Constraint", "From conversation"]) {
+      expect(screen.getAllByText(label).length).toBeGreaterThan(0);
+    }
+    await user.click(screen.getAllByRole("button", { name: "Edit memory" })[0]);
+    expect(screen.getByRole("button", { name: "Save changes" })).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Cancel" })).toBeInTheDocument();
+    expect(document.body.textContent).not.toMatch(/[一-鿿]|settings\.personalization\./);
+    await act(async () => { await i18n.changeLanguage("zh-CN"); });
+    expect(screen.getByText("4 条记忆")).toBeInTheDocument();
+    expect(screen.getByText("长期事实")).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "保存修改" })).toBeInTheDocument();
+    expect(memoryApi.getMemoryOverview).toHaveBeenCalledTimes(1);
   });
 
   it("persists the existing memory switch and disables management", async () => {
@@ -82,7 +110,7 @@ describe("PersonalizationSettings", () => {
 
     await waitForMemoryLoaded();
     const memorySwitch = screen.getByRole("switch", {
-      name: "settings.personalization.memory.enable",
+      name: "Enable memory",
     });
     expect(memorySwitch).toBeEnabled();
     await userEvent.click(memorySwitch);
@@ -92,7 +120,7 @@ describe("PersonalizationSettings", () => {
     });
     expect(
       screen.getByRole("button", {
-        name: "settings.personalization.memory.manage",
+        name: "Manage",
       }),
     ).toBeDisabled();
   });
@@ -116,16 +144,16 @@ describe("PersonalizationSettings", () => {
     await waitForMemoryLoaded();
     await userEvent.click(
       screen.getByRole("button", {
-        name: "settings.personalization.memory.manage",
+        name: "Manage",
       }),
     );
     await userEvent.type(
-      screen.getByLabelText("settings.personalization.memory.updateLabel"),
+      screen.getByLabelText("Add or update"),
       "技术讨论先给结论。",
     );
     await userEvent.click(
       screen.getByRole("button", {
-        name: "settings.personalization.memory.add",
+        name: "Add memory",
       }),
     );
 
@@ -136,5 +164,7 @@ describe("PersonalizationSettings", () => {
       });
     });
     expect(screen.getByText("技术讨论先给结论。")).toBeInTheDocument();
+    expect(screen.getByText("1 memory")).toBeInTheDocument();
+    expect(screen.getByText("Added manually")).toBeInTheDocument();
   });
 });

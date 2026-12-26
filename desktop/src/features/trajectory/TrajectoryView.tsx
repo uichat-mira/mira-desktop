@@ -134,8 +134,8 @@ function ConversationView({ run, conversationId, conversations, goTo, selected, 
   return <>
     <div className="flex shrink-0 items-center gap-2 border-b border-border px-3 py-2 text-xs text-text-secondary">
       {conversations.length > 1 && <Button variant="ghost" size="xs" onClick={() => goTo(conversations.slice(0, -1))}><ArrowLeft className="h-3 w-3"/>{t(key + "back")}</Button>}
-      {conversations.length===1&&conversationId!==1&&<Button variant="ghost" size="xs" onClick={()=>goTo([1])}><ArrowLeft className="h-3 w-3"/>Main</Button>}
-      <span className="flex-1 truncate">{conversationId === 1 ? "Main" : "Child #" + conversationId}</span>
+      {conversations.length===1&&conversationId!==1&&<Button variant="ghost" size="xs" onClick={()=>goTo([1])}><ArrowLeft className="h-3 w-3"/>{t(key + "main")}</Button>}
+      <span className="flex-1 truncate">{conversationId === 1 ? t(key + "main") : t(key + "kinds.child") + " #" + conversationId}</span>
       {data && <span>{data.source === "live" ? t(key + "live") : t(key + "history")} · {data.reportedUsageTokens === null ? t(key + "unknown") : data.reportedUsageTokens.toLocaleString()} tok</span>}
       <Button variant="ghost" size="xs" aria-label={t(key + "refresh")} onClick={retryObservation}><RefreshCw className="h-3.5 w-3.5"/></Button>
     </div>

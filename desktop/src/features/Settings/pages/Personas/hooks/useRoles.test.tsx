@@ -4,6 +4,7 @@ import { act, renderHook, waitFor } from "@testing-library/react";
 import { afterAll, beforeAll, beforeEach, test, vi } from "vitest";
 import i18n from "@/shared/i18n";
 import "../i18n";
+import { Modal } from "@/shared/ui/Modal";
 import { useRoles } from "./useRoles";
 
 const listRolesMock = vi.fn();
@@ -69,6 +70,15 @@ beforeEach(() => {
   messageSuccessMock.mockReset();
   messageErrorMock.mockReset();
   listRolesMock.mockResolvedValue([baseRole]);
+});
+
+test("deleting a role combines the role prompt with the global cancel label", async () => {
+  const { result } = renderHook(() => useRoles());
+  await waitFor(() => assert.ok(result.current.selectedRole));
+  result.current.handleDelete();
+  const dialog = vi.mocked(Modal.confirm).mock.calls.at(-1)?.[0];
+  assert.equal(dialog?.title, "Delete Role");
+  assert.equal(dialog?.cancelText, "Cancel");
 });
 
 test("useRoles persists llm profile from the drawer without sending unrelated form drafts", async () => {

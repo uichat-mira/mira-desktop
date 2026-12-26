@@ -54,6 +54,7 @@ const chatPending = {
       },
     },
     thread: {
+      legacyKnowledgeReadOnly: "Legacy knowledge-base conversation · read only",
       workspaceReferenceUnavailable: "Workspace reference unavailable",
       workspaceReferenceResolved: "Workspace resource located: {{path}}",
       header: {
@@ -175,6 +176,7 @@ const chatPending = {
         empty: "No source content to display.",
       },
       actions: {
+        imageAttachment: "Image attachment",
         send: "Send",
         copy: "Copy",
         copySuccess: "Copied",

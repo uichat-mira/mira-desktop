@@ -479,7 +479,7 @@ export default function UChatThread() {
           runStatus={currentThreadRunStatus}
           threadStatus={threadStatus}
           capabilities={capabilities}
-          placeholder={historicalKnowledgeThread ? t("chat.thread.legacyKnowledgeReadOnly", { defaultValue: "Legacy knowledge-base conversation · read only" }) : placeholder}
+          placeholder={historicalKnowledgeThread ? t("chat.thread.legacyKnowledgeReadOnly") : placeholder}
           isComposerDisabled={isComposerDisabled || historicalKnowledgeThread}
           isSendDisabled={isSendDisabled || historicalKnowledgeThread || strengthSaving || modelSaving || modelsLoading}
           onComposerTextChange={(value) => runtime.setComposerText(value)}

@@ -27,13 +27,6 @@ type TonePreset = "friendly" | "professional" | "concise" | "direct";
 
 const DEFAULT_MEMORY_KIND: MemoryKind = "preference";
 
-const getMemoryKindDefaultLabel = (kind: MemoryKind) => {
-  if (kind === "preference") return "偏好";
-  if (kind === "fact") return "长期事实";
-  if (kind === "decision") return "决定";
-  return "约束";
-};
-
 export default function PersonalizationSettings() {
   const { t } = useTranslation();
   const [tone, setTone] = useState<TonePreset>("friendly");
@@ -68,9 +61,7 @@ export default function PersonalizationSettings() {
       (["preference", "fact", "decision", "constraint"] as const).map(
         (value) => ({
           value,
-          label: t(`settings.personalization.memory.kinds.${value}`, {
-            defaultValue: getMemoryKindDefaultLabel(value),
-          }),
+          label: t(`settings.personalization.memory.kinds.${value}`),
         }),
       ),
     [t],
@@ -249,12 +240,9 @@ export default function PersonalizationSettings() {
           meta={
             <span>
               {memoryLoading
-                ? t("settings.personalization.memory.loading", {
-                    defaultValue: "正在读取",
-                  })
+                ? t("settings.personalization.memory.loading")
                 : t("settings.personalization.memory.recordCount", {
                     count: memoryRecords.length,
-                    defaultValue: `${memoryRecords.length} 条记忆`,
                   })}
             </span>
           }
@@ -314,9 +302,7 @@ export default function PersonalizationSettings() {
               {t("settings.personalization.memory.drawerTitle")}
             </div>
             <div className="mt-1 text-xs text-text-tertiary">
-              {t("settings.personalization.memory.drawerLiveDescription", {
-                defaultValue: "这里显示 Mira 当前实际使用的长期记忆。",
-              })}
+              {t("settings.personalization.memory.drawerDescription")}
             </div>
           </div>
         }
@@ -339,9 +325,7 @@ export default function PersonalizationSettings() {
           <div className="space-y-2">
             {memoryRecords.length === 0 ? (
               <div className="rounded-ui-panel border border-dashed border-border px-4 py-8 text-center text-sm text-text-tertiary">
-                {t("settings.personalization.memory.empty", {
-                  defaultValue: "还没有长期记忆。",
-                })}
+                {t("settings.personalization.memory.empty")}
               </div>
             ) : (
               memoryRecords.map((record) => (
@@ -353,23 +337,13 @@ export default function PersonalizationSettings() {
                     <div className="min-w-0">
                       <div className="flex flex-wrap items-center gap-2 text-xs text-text-tertiary">
                         <span>
-                          {t(
-                            `settings.personalization.memory.kinds.${record.kind}`,
-                            {
-                              defaultValue: getMemoryKindDefaultLabel(record.kind),
-                            },
-                          )}
+                          {t(`settings.personalization.memory.kinds.${record.kind}`)}
                         </span>
                         <span>·</span>
                         <span>
                           {record.origin === "manual"
-                            ? t("settings.personalization.memory.manualOrigin", {
-                                defaultValue: "手工维护",
-                              })
-                            : t(
-                                "settings.personalization.memory.conversationOrigin",
-                                { defaultValue: "对话沉淀" },
-                              )}
+                            ? t("settings.personalization.memory.manualOrigin")
+                            : t("settings.personalization.memory.conversationOrigin")}
                         </span>
                       </div>
                       <p className="mt-1 whitespace-pre-wrap text-sm leading-6 text-text-primary">
@@ -379,9 +353,7 @@ export default function PersonalizationSettings() {
                     <div className="flex shrink-0 items-center gap-1">
                       <IconButton
                         size="sm"
-                        ariaLabel={t("settings.personalization.memory.edit", {
-                          defaultValue: "编辑记忆",
-                        })}
+                        ariaLabel={t("settings.personalization.memory.edit")}
                         onClick={() => handleEditMemory(record)}
                         disabled={memorySaving}
                       >
@@ -390,9 +362,7 @@ export default function PersonalizationSettings() {
                       <IconButton
                         size="sm"
                         tone="danger"
-                        ariaLabel={t("settings.personalization.memory.delete", {
-                          defaultValue: "删除记忆",
-                        })}
+                        ariaLabel={t("settings.personalization.memory.delete")}
                         onClick={() => void handleDeleteMemory(record.id)}
                         disabled={memorySaving}
                       >
@@ -417,9 +387,7 @@ export default function PersonalizationSettings() {
             <TextArea
               label={
                 editingMemoryId
-                  ? t("settings.personalization.memory.editLabel", {
-                      defaultValue: "修改记忆",
-                    })
+                  ? t("settings.personalization.memory.editLabel")
                   : t("settings.personalization.memory.updateLabel")
               }
               value={memoryDraft}
@@ -431,9 +399,7 @@ export default function PersonalizationSettings() {
             />
             <div className="flex items-center justify-between gap-3">
               <div className="text-xs text-text-tertiary">
-                {t("settings.personalization.memory.liveUpdateHint", {
-                  defaultValue: "保存后会立即用于后续 Chat 与 Agent 对话。",
-                })}
+                {t("settings.personalization.memory.updateHint")}
               </div>
               <div className="flex shrink-0 items-center gap-2">
                 {editingMemoryId ? (
@@ -443,9 +409,7 @@ export default function PersonalizationSettings() {
                     onClick={resetMemoryEditor}
                     disabled={memorySaving}
                   >
-                    {t("settings.personalization.memory.cancelEdit", {
-                      defaultValue: "取消",
-                    })}
+                    {t("common.actions.cancel")}
                   </Button>
                 ) : null}
                 <Button
@@ -455,12 +419,8 @@ export default function PersonalizationSettings() {
                   disabled={memoryDraft.trim().length < 4 || memorySaving}
                 >
                   {editingMemoryId
-                    ? t("settings.personalization.memory.saveEdit", {
-                        defaultValue: "保存修改",
-                      })
-                    : t("settings.personalization.memory.add", {
-                        defaultValue: "添加记忆",
-                      })}
+                    ? t("settings.personalization.memory.saveEdit")
+                    : t("settings.personalization.memory.add")}
                 </Button>
               </div>
             </div>

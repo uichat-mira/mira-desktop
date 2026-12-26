@@ -1,5 +1,8 @@
 const zhCN = {
   common: {
+    status: {
+      loading: "加载中…",
+    },
     actions: {
       cancel: "取消",
       approve: "批准",
@@ -7,7 +10,6 @@ const zhCN = {
       confirm: "确认",
       reset: "重置",
       save: "保存",
-      imageAttachment: "图片附件",
       backToChat: "返回聊天",
       close: "关闭",
       resize: "调整大小",

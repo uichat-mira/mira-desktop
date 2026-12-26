@@ -54,6 +54,7 @@ const chatPending = {
       },
     },
     thread: {
+      legacyKnowledgeReadOnly: "旧版知识库对话仅供查看",
       workspaceReferenceUnavailable: "工作区文件引用不可用",
       workspaceReferenceResolved: "已定位工作区资源：{{path}}",
       header: {
@@ -172,6 +173,7 @@ const chatPending = {
         empty: "暂无可展示的来源内容。",
       },
       actions: {
+        imageAttachment: "图片附件",
         send: "发送",
         copy: "复制",
         copySuccess: "已复制",

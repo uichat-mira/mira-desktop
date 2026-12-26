@@ -231,6 +231,36 @@ test("UChatThreadView keeps attachments functional in the compact user message e
   assert.equal(submittedParts?.some((part) => part.type === "file"), true);
 });
 
+test("image labels survive editing when the source has no filename", async () => {
+  const message = baseUserMessage({
+    parts: [
+      { type: "text", text: "question" },
+      { type: "image", source: "/attachments/", name: " " },
+      { type: "image", source: "/attachments/report.png?version=2" },
+    ],
+  });
+  render(
+    <UChatThreadView
+      activeThreadId="thread-1" title="Thread" messages={[message]}
+      composer={{ text: "", attachments: [] }} runStatus={{ type: "idle" }}
+      threadStatus="ready" capabilities={{ composerActions: [], messagePresentation: {} }}
+      placeholder="Type" isSendDisabled={false} onComposerTextChange={vi.fn()}
+      onComposerAttachmentsChange={vi.fn()} onSend={vi.fn()} onEditUserMessage={vi.fn()}
+      onComposerAction={vi.fn()} threadContextTags={[]} resolveAttachmentSource={(value) => value}
+    />,
+  );
+  expect(screen.getByRole("img", { name: "Image attachment" })).toBeInTheDocument();
+  fireEvent.click(screen.getByRole("button", { name: "Edit" }));
+  expect(screen.getByText("Image attachment")).toBeInTheDocument();
+  expect(screen.getByText("report.png")).toBeInTheDocument();
+  try {
+    await act(async () => { await i18n.changeLanguage("zh-CN"); });
+    expect(screen.getByText("图片附件")).toBeInTheDocument();
+  } finally {
+    await act(async () => { await i18n.changeLanguage("en-US"); });
+  }
+});
+
 function threadView(id: string, loading = false) {
   return (
     <UChatThreadView
