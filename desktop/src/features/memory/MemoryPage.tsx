@@ -250,14 +250,14 @@ export function MemoryReader({
   return (
     <main className="h-full min-h-0 flex-1 overflow-auto bg-surface-primary text-text-primary">
       <WindowChromeRegion className="w-full" />
-      <div className="flex items-center justify-between px-5 py-3.5 sm:px-7 sm:py-[17px]">
+      <div className="flex items-center justify-between px-4 py-3.5 sm:px-7 sm:py-[17px]">
         <span className="font-serif text-[21px] font-semibold leading-none tracking-tight">Mira</span>
         <button type="button" className={secondary} onClick={onChat}>
           <ArrowLeft size={14} />
           {say("回到对话", "Back to chat")}
         </button>
       </div>
-      <div className="mx-auto w-full max-w-[826px] px-4 pb-10 pt-[13px] min-[601px]:px-5 min-[761px]:px-[38px] min-[761px]:pt-[clamp(13px,3.3vh,39px)]">
+      <div className="w-full px-4 pb-10 pt-[13px] sm:px-7 min-[761px]:pt-[clamp(13px,3.3vh,39px)]">
         <header className="flex items-center justify-between gap-3">
           <h1 className="font-serif text-[28px] font-semibold leading-[1.4] tracking-[1px] min-[761px]:text-[32px]">
             {say("记忆", "Memory")}
