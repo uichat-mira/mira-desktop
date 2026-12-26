@@ -58,6 +58,7 @@ import { AgentExecutionComposerContext, AgentExecutionComposerControl } from "./
 import { isAgentExecutionStrength, type AgentExecutionStrength } from "@/shared/api/agentExecution";
 import { TrajectoryActivityAction, useTrajectoryNavigation } from "@/features/trajectory/navigation";
 import { messageBinding, sameBinding } from "@/features/trajectory/identity";
+import { MemorySourceNavigation } from "./MemoryChatOutput";
 import { WorkspaceReferenceLink } from "./WorkspaceReferenceLink";
 
 const desktopChatThreadSlots = {
@@ -83,9 +84,11 @@ export default function UChatThread() {
   const messages = activeThread?.messages ?? [];
   const navigation = useTrajectoryNavigation();
   const intent = navigation?.focus;
-  const owner = intent && messages.find(item => item.id === intent.assistantMessageId);
+  const owner = intent && messages.find(item => item.id === intent.messageId && item.threadId === intent.threadId);
   const binding = owner && messageBinding(owner);
-  const focus = intent && binding && sameBinding(intent,binding) ? intent : undefined;
+  const focus = intent && "userMessageId" in intent
+    ? owner?.role === "user" && owner.id === intent.userMessageId ? intent : undefined
+    : intent && binding && sameBinding(intent,binding) ? intent : undefined;
   const isRunning = currentThreadRunStatus.type === "running";
   const latestAssistantMessage =
     [...messages].reverse().find((message) => message.role === "assistant") ?? null;
@@ -461,6 +464,7 @@ export default function UChatThread() {
         emptyText: modelError || t(modelGroups.some(group => group.options.length) ? "settings.agentModels.noMatches" : "settings.agentModels.emptyCatalog"),
         disabled: isRunning || modelSaving || modelsLoading, onChange: value => void changeMainModel(value),
       }, modelKey:mainModel?.key??"", onSelect:value=>void handleStrength(value)}}>
+      <MemorySourceNavigation.Provider value={navigation?.locateSource}>
       <DesktopChatMessageExtensionsProvider
         threadId={activeThreadId}
         onRequestTts={handleRequestTts}
@@ -545,6 +549,7 @@ export default function UChatThread() {
           slots={desktopChatThreadSlots}
         />
       </DesktopChatMessageExtensionsProvider>
+      </MemorySourceNavigation.Provider>
       </AgentExecutionComposerContext.Provider>
 
       <SearchSelectModal<RoleSummary[]>

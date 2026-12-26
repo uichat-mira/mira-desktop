@@ -5,9 +5,9 @@ import { useWorkbenchRuntime, useWorkbenchSelector } from "@/app/workbench/react
 import type { WorkbenchRuntimeState } from "@/app/workbench/types";
 import { useChatRuntime, useChatRuntimeSelector } from "@/features/chat/core/runtime";
 import { receiveChatMessageFocus } from "@/features/chat/core/message-focus";
-import { chatWorkbenchThreadSessionId } from "@/features/chat/core/workbenchScope";
+import { activateExistingChatWorkbenchSession, chatWorkbenchThreadSessionId } from "@/features/chat/core/workbenchScope";
 import { message as notice } from "@/shared/ui/Message";
-import type { ChatMessage } from "@/shared/uchat/core";
+import type { ChatMessage, ChatThread } from "@/shared/uchat/core";
 import type { ActivityAnchor } from "@/shared/uchat/ui/durableActivityPresentation";
 import type { UChatMessageFocus } from "@/shared/uchat/ui/UChatThreadView";
 import type { TrajectoryBinding, TrajectoryRow } from "@ui-chat-mira/core/trajectory";
@@ -15,7 +15,7 @@ import { activityTarget, chatLocation, messageBinding, sameBinding, type ChatLoc
 
 export const TRAJECTORY_ID = "trajectory";
 export const TRAJECTORY_INSTANCE_ID = "trajectory:thread";
-type ChatIntent = UChatMessageFocus & TrajectoryBinding;
+type ChatIntent = UChatMessageFocus & (TrajectoryBinding | {userMessageId: string});
 type Navigation = {
   available:boolean;
   target?: TrajectoryTarget;
@@ -23,6 +23,7 @@ type Navigation = {
   open: (message:ChatMessage, activity:ActivityAnchor)=>void;
   locate: (binding:TrajectoryBinding,row:TrajectoryRow)=>void;
   locationKind: (binding:TrajectoryBinding,row:TrajectoryRow)=>"activity"|"message"|undefined;
+  locateSource: (threadId:string, userMessageId:string, signal:AbortSignal)=>Promise<boolean | undefined>;
   cancelLocate: ()=>void;
   browse: ()=>void;
 };
@@ -103,6 +104,56 @@ export function TrajectoryNavigationProvider({children}:{children:ReactNode}) {
       const location = locationFor(binding, row);
       if (location === "older") return olderCount > 0 ? "activity" : undefined;
       return location ? (location.activityId || location.textId ? "activity" : "message") : undefined;
+    },
+    async locateSource(sourceThread, userMessageId, signal) {
+      if (!threadId || signal.aborted || chat.getState().activeThreadId !== threadId) return;
+      cancelLocate();
+      const initialSession = workbench.getActiveSessionId();
+      const invalidate = () => {
+        if (chat.getState().activeThreadId !== threadId ||
+            workbench.getActiveSessionId() !== initialSession) stop();
+      };
+      const offChat = chat.store.subscribe(invalidate);
+      const offWorkbench = workbench.store.subscribe(invalidate);
+      const stop = () => {
+        offChat();
+        offWorkbench();
+        signal.removeEventListener("abort", stop);
+        if (pending.current === stop) pending.current = undefined;
+      };
+      pending.current = stop;
+      signal.addEventListener("abort", stop, { once: true });
+      // Resolve the original user row before leaving the current conversation.
+      // A stale source or a late page must never hijack a newer selection.
+      try {
+        let thread: ChatThread | null = await chat.refreshThread(sourceThread);
+        while (thread && pending.current === stop) {
+          const source = thread.messages.find(item => item.id === userMessageId);
+          if (source) {
+            if (source.role !== "user" || source.threadId !== sourceThread) return false;
+            stop();
+            await chat.selectThread(sourceThread);
+            if (chat.getState().activeThreadId !== sourceThread) return;
+            const currentSession = workbench.getActiveSessionId();
+            if (currentSession !== initialSession && currentSession !== chatWorkbenchThreadSessionId(sourceThread)) return;
+            activateExistingChatWorkbenchSession(workbench, sourceThread);
+            workbench.setAuxiliaryVisible(false);
+            setTarget(undefined);
+            setFocus({threadId:sourceThread, userMessageId, messageId:userMessageId, requestId:++sequence.current});
+            return true;
+          }
+          if (!thread.history?.olderCount || !(await chat.loadOlderMessages(sourceThread))) break;
+          thread = chat.getThread(sourceThread);
+        }
+        // Superseded navigation is different from an unavailable original.
+        if (pending.current !== stop) return;
+        if (chat.getThread(sourceThread)?.history?.status === "error") throw new Error("History unavailable");
+        return false;
+      } catch (error) {
+        if (pending.current === stop) throw error;
+      } finally {
+        if (pending.current === stop) stop();
+      }
     },
     async locate(binding, row) {
       cancelLocate();

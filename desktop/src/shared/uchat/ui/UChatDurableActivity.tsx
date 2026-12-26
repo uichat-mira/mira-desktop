@@ -21,7 +21,7 @@ const issueStatuses = new Set(["failed", "cancelled", "uncertain", "approval_wai
 const toolLabels: Record<string, string> = {
   read: "read", list: "list", edit: "edit", write: "write",
   web_search: "search", web_fetch: "fetch", terminal: "terminal",
-  delegate_task: "delegate", unavailable_tool: "unavailable",
+  memory: "memory", delegate_task: "delegate", unavailable_tool: "unavailable",
 };
 
 function StatusIcon({ status }: { status: string }) {

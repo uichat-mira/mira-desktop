@@ -16,6 +16,7 @@ import { getChatMediaPreviewUrl } from "@/shared/api/thread";
 import type { ChatMessage } from "@/shared/uchat/core";
 import type { UChatMessageExtensionProps } from "@/shared/uchat/ui";
 import { autoReadEnabled, AUTO_READ_CHANGED, REPLY_COMPLETED } from "@/shared/lib/autoRead";
+import { MemoryChatOutput } from "./MemoryChatOutput";
 import { ScheduleProposalOutput } from "./ScheduleProposalOutput";
 import { SkillReportOutput } from "./SkillReportOutput";
 
@@ -292,6 +293,7 @@ function ChatMediaAudioAction({ message }: { message: ChatMessage }) {
 export function DesktopChatMessageExtensions({
   message,
   placement,
+  onRequestLayout,
   onPreviewImage,
 }: UChatMessageExtensionProps) {
   if (placement === "content") {
@@ -303,6 +305,7 @@ export function DesktopChatMessageExtensions({
         />
         <SkillReportOutput message={message} />
         <ScheduleProposalOutput message={message} />
+        <MemoryChatOutput message={message} onRequestLayout={onRequestLayout} />
       </>
     );
   }
