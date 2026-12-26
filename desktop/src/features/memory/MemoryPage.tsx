@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from "react";
+import { useMemoryAnswer, type RevealSource } from "./useMemoryAnswer";
 import { useTranslation } from "react-i18next";
 import { Navigate, useNavigate } from "react-router-dom";
 import {
@@ -44,7 +45,7 @@ export default function MemoryPage() {
     <MemoryReader
       onSettings={() => void navigate("/settings/personalization")}
       onChat={() => void navigate("/chat")}
-      onSource={async (threadId, messageId, signal) => {
+      onSource={async (threadId, messageId, signal, verify) => {
         const initial = chat.getState().activeThreadId;
         let thread: ReturnType<typeof chat.getThread> = await chat.refreshThread(threadId);
         while (thread && !signal.aborted && initial === chat.getState().activeThreadId) {
@@ -53,6 +54,8 @@ export default function MemoryPage() {
               (m) => m.id === messageId && m.role === "user" && m.threadId === threadId,
             )
           ) {
+            await verify?.();
+            if (signal.aborted || initial !== chat.getState().activeThreadId) return false;
             await chat.selectThread(threadId);
             if (signal.aborted || chat.getState().activeThreadId !== threadId) return false;
             revealChatMessage(chat, { threadId, userMessageId: messageId });
@@ -79,13 +82,13 @@ export function MemoryReader({
 }: {
   onSettings: () => void;
   onChat: () => void;
-  onSource: (thread: string, message: string, signal: AbortSignal) => Promise<boolean>;
+  onSource: RevealSource;
 }) {
   const { i18n } = useTranslation();
   const en = i18n.language?.startsWith("en");
   const say = (cn: string, english: string) => (en ? english : cn);
   const [data, setData] = useState<MemoryOverview>();
-  const [search, setSearch] = useState("");
+  const [search, setInput] = useState("");
   const [source, setSource] = useState<{ id: string; version: number; title?: string }>();
   const [expanded, setExpanded] = useState<string>();
   const [edit, setEdit] = useState<Edit>();
@@ -93,6 +96,11 @@ export function MemoryReader({
   const [undo, setUndo] = useState<{ receipt: MemoryReceipt; operationId: string }>();
   const [error, setError] = useState("");
   const [loadError, setLoadError] = useState(false);
+  const answer = useMemoryAnswer(loadError ? undefined : data, onSource, !!en);
+  const setSearch = (value: string) => {
+    answer.reset();
+    setInput(value);
+  };
   const [busy, setBusy] = useState(false);
   const ticket = useRef(0);
   const active = useRef<AbortController>();
@@ -125,6 +133,7 @@ export function MemoryReader({
   const run = async (fn: (signal: AbortSignal) => Promise<void>) => {
     if (active.current) return;
     const op = new AbortController();
+    answer.reset();
     active.current = op;
     setBusy(true);
     setError("");
@@ -166,6 +175,7 @@ export function MemoryReader({
   };
   const begin = (record?: MemoryRecord) => {
     cancel();
+    answer.reset();
     setEdit({ record, text: record?.content ?? "", operationId: crypto.randomUUID() });
   };
   const save = () =>
@@ -229,7 +239,7 @@ export function MemoryReader({
     });
   const query = data?.enabled ? search.trim().toLowerCase() : "";
   const preference = say("偏好", "Preferences");
-  const visible = query
+  const visible = query && !answer.answered
     ? records.filter(
         (r) =>
           r.content.toLowerCase().includes(query) ||
@@ -296,7 +306,8 @@ export function MemoryReader({
                 className="mt-[18px] flex items-center gap-2 rounded-[14px] border border-text-tertiary/35 bg-surface-elevated py-2 pl-3 pr-2.5 text-text-tertiary shadow-sm focus-within:border-primary/60 focus-within:ring-2 focus-within:ring-primary/10 min-[761px]:gap-3 min-[761px]:py-[9px] min-[761px]:pl-[17px]"
                 onSubmit={(e) => {
                   e.preventDefault();
-                  showMatches();
+                  if (legacy || search === preference) showMatches();
+                  else void answer.submit(search);
                 }}
               >
                 <Search aria-hidden size={19} />
@@ -305,7 +316,8 @@ export function MemoryReader({
                   maxLength={180}
                   autoComplete="off"
                   aria-label={say("搜索已有记忆", "Search memories")}
-                  placeholder={say("搜索已有记忆", "Search memories")}
+                  placeholder={legacy ? say("搜索已有记忆", "Search memories") :
+                    say("想知道我还记得什么？", "What do you want to know about my memories?")}
                   value={search}
                   onChange={(e) => setSearch(e.target.value)}
                   className="min-w-0 flex-1 bg-transparent py-1 text-[15px] text-text-primary outline-none placeholder:text-text-tertiary [&::-webkit-search-cancel-button]:hidden"
@@ -321,14 +333,15 @@ export function MemoryReader({
                 )}
                 <button
                   type="submit"
-                  disabled={!query}
+                  disabled={!query || busy || answer.pending}
                   aria-label={say("查看搜索结果", "Show matches")}
                   className="flex h-8 w-8 shrink-0 items-center justify-center rounded-[9px] bg-text-secondary text-surface-primary disabled:opacity-35"
                 >
                   <ArrowUp size={17} />
                 </button>
               </form>
-              {records.some((r) => r.kind === "preference") && (
+              {answer.panel}
+              {!answer.panel && records.some((r) => r.kind === "preference") && (
                 <div className="mt-2.5 flex items-center gap-1 text-[12.5px] text-text-tertiary">
                   {say("试着搜", "Try")}
                   <button type="button" className={secondary} onClick={() => setSearch(preference)}>
@@ -356,7 +369,7 @@ export function MemoryReader({
         )}
         {!edit && !preview && errorMessage}
         <div ref={book}>
-          {data && !visible.length && (
+          {data && !answer.panel && !visible.length && (
             <p className="pt-14 text-center text-sm text-text-tertiary">
               {query
                 ? say("没有找到相关记忆。", "No matching memories.")

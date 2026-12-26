@@ -1,4 +1,4 @@
-import type { FastifyPluginAsync, FastifyRequest, RouteGenericInterface } from "fastify";
+import type { FastifyPluginAsync, FastifyReply, FastifyRequest, RouteGenericInterface } from "fastify";
 import { z } from "zod";
 import { requireAuth } from "@/db/auth.db.js";
 import { memoryAllowed } from "@/memory/memory-access.js";
@@ -87,11 +87,11 @@ const memoryErrors = {
 
 const memoryHandler = <R extends RouteGenericInterface>(
   message: string,
-  handler: (request: FastifyRequest<R>) => Promise<unknown>,
+  handler: (request: FastifyRequest<R>, reply: FastifyReply) => Promise<unknown>,
 ) =>
-  routeHandler<R>(message, async (request) => {
+  routeHandler<R>(message, async (request, reply) => {
     try {
-      return await handler(request);
+      return await handler(request, reply);
     } catch (error) {
       if (!(error instanceof MemoryChangeError)) throw error;
       const [statusCode, message] = memoryErrors[error.code];
@@ -138,6 +138,69 @@ const memoryRoute: FastifyPluginAsync = async (app) => {
       return success(await handleMemoryAction(request.authUser!.id, command, request.body));
     }));
   }
+
+  app.post(
+    "/memory/ask",
+    memoryHandler("Ask about personal memory", async (request, reply) => {
+      const input = z
+        .object({ question: z.string().trim().min(1).max(180) })
+        .strict()
+        .safeParse(request.body);
+      if (!input.success) throw badRequest("Invalid memory question");
+      reply.header("Cache-Control", "no-store");
+      const controller = new AbortController();
+      const cancel = () => controller.abort();
+      reply.raw.once("close", cancel);
+      try {
+        const { askMemory } = await import("@/memory/answer.js");
+        return success(await askMemory(request.authUser!.id, input.data.question, controller.signal));
+      } finally {
+        reply.raw.off("close", cancel);
+      }
+    }),
+  );
+
+  app.post(
+    "/memory/verify",
+    memoryHandler("Verify personal memory sources", async (request) => {
+      const input = z
+        .object({
+          revision: z.string().regex(/^[0-9a-f]{64}$/),
+          sources: z
+            .array(
+              z
+                .object({
+                  id: identifier,
+                  version: z.union([z.number().int().positive(), z.string().regex(/^[0-9a-f]{64}$/)]),
+                  period: z.enum(["past", "current", "message"]),
+                  source: z.discriminatedUnion("type", [
+                    z.object({ type: z.literal("manual") }).strict(),
+                    z
+                      .object({
+                        type: z.literal("conversation"),
+                        threadId: identifier,
+                        userMessageId: identifier,
+                      })
+                      .strict(),
+                  ]),
+                })
+                .strict(),
+            )
+            .min(1)
+            .max(8),
+        })
+        .strict()
+        .safeParse(request.body);
+      if (!input.success) throw badRequest("Invalid memory references");
+      const { verifyEvidence } = await import("@/memory/recall.js");
+      verifyEvidence(
+        { scope: { userId: request.authUser!.id, audience: "desktop" } },
+        input.data.revision,
+        input.data.sources,
+      );
+      return success({ valid: true });
+    }),
+  );
 
   app.post(
     "/memory/preview",

@@ -19,6 +19,8 @@ import { sendRouteError } from "@/utils/route-errors";
 
 import { recall, discardMemoryIndex } from "@/memory/recall";
 import * as encoding from "@/memory/memory-encoder";
+import { utilityModel } from "@/language-models/utility-model";
+import { beforeModelSend } from "@/language-models/request-guard";
 import memoryRoute from "./memory";
 import { FileMemoryRepository } from "@/memory/file-memory.repository";
 import { createMemoryService } from "@/memory/memory-store";
@@ -251,6 +253,96 @@ const states = () => service.projectionState(owner).current;
 const topics = () => states().map((r) => r.content);
 const preference = "周报先给结论";
 const remember = { action: "remember", kind: "preference", content: preference };
+const postMemory = (route: string, payload: object, headers = user.headers) =>
+  app.inject({ method: "POST", url: "/memory/" + route, headers, payload });
+const ask = async (question: string) => {
+  const res = await postMemory("ask", { question });
+  expect(res.statusCode, res.body).toBe(200);
+  return res.json().data;
+};
+
+it("answers with checked evidence only and never stores a question or a guessed value", async () => {
+  const model = vi.spyOn(utilityModel, "generateText").mockResolvedValue('{"ids":[0]}');
+  try {
+    const original = await setupRate();
+    const next = await service.change(owner, {
+      id: original.id,
+      expectedVersion: 1,
+      action: "replace",
+      operationId: "next",
+      kind: "constraint",
+      content: "澄灯每分钟 31 次",
+    });
+    turn("第23次记录");
+    const other = account();
+    const before = getSqlite().prepare("select total_changes() n").get();
+    const view = service.projectionState(owner);
+    expect(await ask("澄灯")).toMatchObject({ kind: "matches" });
+    expect(model).not.toHaveBeenCalled();
+    expect(await ask("两分钟最多能发几次")).toMatchObject({
+      calculation: { total: 62 },
+      sources: [{ source: { type: "manual" } }],
+    });
+    const old = await ask("之前是每分钟 23 次吗");
+    expect(old.sources).toMatchObject([
+      { text: "澄灯每分钟 23 次", period: "past", source: { type: "conversation" } },
+    ]);
+    const { id, version, period, source } = old.sources[0];
+    const proof = { revision: old.revision, sources: [{ id, version, period, source }] };
+    expect((await postMemory("verify", proof)).statusCode).toBe(200);
+    expect((await postMemory("verify", proof, other.headers)).statusCode).toBe(409);
+
+    expect(await ask("之前是每分钟 72 次吗")).toMatchObject({ kind: "insufficient" });
+    expect(getSqlite().prepare("select total_changes() n").get()).toEqual(before);
+    expect(service.projectionState(owner)).toEqual(view);
+    await service.change(owner, {
+      id: next.id,
+      expectedVersion: next.version,
+      action: "forget",
+      operationId: "drop",
+    });
+    expect((await postMemory("verify", proof)).statusCode).toBe(409);
+    expect(await ask("之前是每分钟 23 次吗")).toMatchObject({ kind: "insufficient", sources: [] });
+    expect(await ask("两分钟最多能发几次")).toMatchObject({ kind: "insufficient" });
+    const kept = await ask("澄灯请求还要签名吗？");
+    expect(kept.sources).toMatchObject([{ text: "澄灯每次都要签名", source }]);
+    expect(JSON.stringify(model.mock.calls.at(-1)?.[1])).not.toMatch(/每分钟|46 次/);
+    await service.setEnabled(owner, false);
+    expect((await postMemory("ask", { question: "签名" })).statusCode).toBe(409);
+    expect(model).toHaveBeenCalledTimes(3);
+  } finally {
+    model.mockRestore();
+  }
+});
+it("rejects removed originals, stale model results, fabricated citations and ambiguous rates", async () => {
+  const model = vi
+    .spyOn(utilityModel, "generateText")
+    .mockResolvedValue('{"ids":[77],"text":"invented"}');
+  try {
+    const { parent } = turn("暮雪会议安排在白楼二层");
+    expect(await ask("暮雪会议在哪？")).toMatchObject({ kind: "insufficient" });
+    model.mockImplementationOnce(async (_id, _messages, opts) => {
+      opts[beforeModelSend]?.();
+      getSqlite().prepare("DELETE FROM messages WHERE id=?").run(parent);
+      return '{"ids":[0]}';
+    });
+    const stale = await postMemory("ask", { question: "暮雪会议在哪？" });
+    expect(stale.statusCode).toBe(409);
+    expect(stale.body).not.toContain("白楼");
+    for (const content of ["服务一每分钟 12 次", "服务二每分钟 14 次"])
+      await service.change(owner, {
+        operationId: randomUUID(),
+        action: "create",
+        kind: "constraint",
+        content,
+      });
+    expect(await ask("两分钟最多能发几次")).toMatchObject({ kind: "insufficient" });
+    expect(model).toHaveBeenCalledTimes(2);
+  } finally {
+    model.mockRestore();
+  }
+});
+
 async function setupRate() {
   const original = turn("澄灯每分钟 23 次，每次都要签名");
   const admission = service.admitConversation(owner, {

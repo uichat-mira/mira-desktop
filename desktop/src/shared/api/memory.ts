@@ -26,6 +26,40 @@ export const upgradeMemory = () => post<MemoryOverview>("/memory/upgrade", { con
 export const getMemorySource = (target: MemoryTarget) =>
   post<{ type: "conversation"; threadId: string; userMessageId: string; title: string } | { type: "manual" }>("/memory/source", target);
 
+export interface MemoryEvidence {
+  id: string;
+  version: number | string;
+  date: string;
+  text: string;
+  period: "current" | "past" | "message";
+  source: { type: "manual" } | { type: "conversation"; threadId: string; userMessageId: string };
+}
+
+export interface MemoryAnswer {
+  kind: "insufficient" | "matches" | "answer" | "unavailable";
+  revision: string;
+  sources: MemoryEvidence[];
+  calculation?: { minutes: number; rate: number; total: number };
+}
+
+export const askMemory = (question: string, signal: AbortSignal) =>
+  post<MemoryAnswer>("/memory/ask", { question }, { signal, timeout: 70000 });
+
+export const verifyMemoryAnswer = (answer: MemoryAnswer, signal: AbortSignal) =>
+  post<{ valid: true }>(
+    "/memory/verify",
+    {
+      revision: answer.revision,
+      sources: answer.sources.map(({ id, version, period, source }) => ({
+        id,
+        version,
+        period,
+        source,
+      })),
+    },
+    { signal },
+  );
+
 export const getMemoryOverview = () => get<MemoryOverview>("/memory");
 
 export const updateMemorySettings = (enabled: boolean) =>

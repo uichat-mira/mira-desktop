@@ -179,7 +179,7 @@ export const UChatMessageList = forwardRef<UChatMessageListHandle, Props>(functi
   const onScroll = (event: UIEvent<HTMLElement>) => {
     if (loading) return;
     const viewport = event.currentTarget;
-    follow.current = viewport.scrollHeight - viewport.scrollTop - viewport.clientHeight <= 48;
+    follow.current = !pending && viewport.scrollHeight - viewport.scrollTop - viewport.clientHeight <= 48;
     if (!activeThreadId) return;
     if (follow.current) reading.current.delete(activeThreadId);
     else reading.current.set(activeThreadId, readingPosition(viewport));
@@ -278,6 +278,16 @@ export const UChatMessageList = forwardRef<UChatMessageListHandle, Props>(functi
     }
   }, [targetIndex, pending, virtual]);
 
+  // A route can deliver its intent after Virtuoso has already queued its
+  // initial jump to LAST. If that window wins, seek the still-pending row
+  // when the range is known. Stop listening once the exact row has focus.
+  const seekPending = useCallback(({ startIndex, endIndex }: { startIndex: number; endIndex: number }) => {
+    const absolute = firstItemIndex + targetIndex;
+    if (pending && targetIndex >= 0 && (absolute < startIndex || absolute > endIndex)) {
+      virtuoso.current?.scrollToIndex({ index: targetIndex, align: "center" });
+    }
+  }, [firstItemIndex, pending, targetIndex]);
+
   const renderRow = (absoluteIndex: number, message: ChatMessage) => {
     // Virtuoso offsets item keys and content, but scrollToIndex, focus and
     // the host's streaming tail all use positions in the loaded array.
@@ -311,6 +321,7 @@ export const UChatMessageList = forwardRef<UChatMessageListHandle, Props>(functi
         increaseViewportBy={200}
         initialTopMostItemIndex={targetIndex >= 0 ? { index: targetIndex, align: "center" } : start.location}
         onScroll={onScroll}
+        rangeChanged={pending ? seekPending : undefined}
         totalListHeightChanged={scheduleTail}
         computeItemKey={(i, message) => resolveMessagePresentationKey(message, i)}
         itemContent={renderRow}

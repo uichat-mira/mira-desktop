@@ -110,6 +110,14 @@ test("prepending pages preserves the key and reading offset, including the final
   expect(current.loadOlder).toHaveBeenCalledTimes(2);
 });
 
+test("a source request on route entry wins over the initial scroll to the tail", async () => {
+  const current = { ...history(), olderCount: 0, hasOlder: false };
+  const { container, rerender } = render(page(current));
+  viewport(container);
+  rerender(page(current, { threadId: "A", requestId: 1, messageId: "A0" }));
+  await waitFor(() => expect(screen.getByText("A0")).toHaveFocus());
+});
+
 test("offscreen trajectory focus uses the loaded index across prepends, appends and switches", async () => {
   const current = history();
   const { container, rerender } = render(page(current));
