@@ -1,3 +1,4 @@
+import { scheduledRead } from "@/schedules/read-scope";
 import { skillReadScope, readScopedSkill, hashSkillBody } from "@/skills/native-read";
 import { loadSkillResource } from "@/skills/context/index.js";
 import { createArtifact } from "../core/artifacts.js";
@@ -145,6 +146,17 @@ export const readTool: ToolImplementation = {
       throw mcpBadRequest("path is required");
     }
 
+    const scoped = scheduledRead.getStore();
+    if (scoped) {
+      const text = await scoped(pathValue);
+      const { text: body, ...page } = sliceGenericText(text, context.args);
+      return {
+        structuredContent: {
+          type: "read", path: pathValue, ...page,
+          source: { kind: "text", mimeType: "text/plain", text: body },
+        },
+      };
+    }
     const normalizedPath = pathValue.trim();
     const skillResourceUri = canonicalizeSkillResourceUri(normalizedPath);
     const result = skillResourceUri

@@ -46,6 +46,20 @@ export function initializeScheduleDatabase(db: Database.Database = getSqlite()) 
       CREATE UNIQUE INDEX IF NOT EXISTS schedule_bound_run ON schedule_occurrences(run_id) WHERE run_id IS NOT NULL;
       CREATE INDEX IF NOT EXISTS schedule_history ON schedule_occurrences(owner, plan_id, recorded_at);
     `);
+    // The login marker invalidates pending grants across account changes. It
+    // cannot activate a session. Existing file plans require reconfirmation.
+    const install = db.prepare("PRAGMA table_info(schedule_installation)").all() as { name: string }[];
+    if (!install.some((c) => c.name === "login_id")) {
+      db.exec(
+        "ALTER TABLE schedule_installation ADD COLUMN login_key TEXT; ALTER TABLE schedule_installation ADD COLUMN login_id TEXT",
+      );
+    }
+    const plans = db.prepare("PRAGMA table_info(schedule_plans)").all() as { name: string }[];
+    if (!plans.some((c) => c.name === "scope_revision")) {
+      db.exec(
+        "ALTER TABLE schedule_plans ADD COLUMN resource_key TEXT; ALTER TABLE schedule_plans ADD COLUMN scope_revision INTEGER NOT NULL DEFAULT 1",
+      );
+    }
     db.prepare("INSERT OR IGNORE INTO schedule_installation(singleton,id) VALUES(1,?)").run(randomUUID());
   }).immediate();
 }

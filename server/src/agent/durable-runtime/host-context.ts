@@ -5,6 +5,7 @@ import type { ConfiguredContextInput } from "../configured-context-window";
  * own the evolving run, including approval and tool results. */
 export interface DurableHostRequest extends ConfiguredContextInput {
   channelAccess?: AgentRunRuntimeInput["channelAccess"];
+  scheduleSource?: AgentRunRuntimeInput["scheduleSource"];
   runId: string;
   runControlLeaseId?: string;
   threadId: string;
@@ -23,6 +24,7 @@ export interface DurableHostContext extends DurableHostRequest {
 export function createDurableHostContext(input: DurableHostRequest): DurableHostContext {
   return {
     channelAccess:input.channelAccess,
+    scheduleSource:input.scheduleSource,
     runId:input.runId, runControlLeaseId:input.runControlLeaseId,
     threadId:input.threadId, userId:input.userId, goal:input.goal,
     messages:input.messages, requestContextMessages:input.requestContextMessages,

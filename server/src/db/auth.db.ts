@@ -354,6 +354,7 @@ export function verifyScheduleLogin(token: string) {
   return {
     owner: Number(session.sub),
     profileId: session.browserProfileId,
+    expiresAt,
     isCurrent: () => Date.now() < expiresAt,
   };
 }

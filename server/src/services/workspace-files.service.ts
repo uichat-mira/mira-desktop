@@ -5,6 +5,7 @@ import { createHash } from "node:crypto";
 import type { WorkspaceFileSource, WorkspaceFileTarget, WorkspaceFileView, WorkspaceFilePreview, WorkspaceFileNode } from "@ui-chat-mira/core";
 import { workspaceRelativePath } from "@ui-chat-mira/core";
 import { threadService } from "@/services/thread.service.js";
+import { threadRepository } from "@/db/repositories/thread.repository.js";
 import { ownedWorkspaceReference, resolveWorkspaceResource, translateWorkspaceError } from "./workspace-reference.service.js";
 import { badRequest, forbidden, notFound } from "@/utils/route-errors.js";
 
@@ -18,14 +19,21 @@ const IMAGE_TYPES: Record<string,string> = {
 };
 
 type Input = { userId: number; source: WorkspaceFileSource; scopeKey?: string; relativePath?: string };
-async function resolveTarget(input: Input) {
+export function workspaceSelection(input: Input) {
   const {source,userId}=input;
-  if (!threadService.getThreadById(source.threadId,userId)) throw notFound("Workspace thread not found");
+  // Authorization requires ownership, never the source conversation transcript.
+  if (!threadRepository.findById(source.threadId,userId)) throw notFound("Workspace thread not found");
   const reference=source.reference
     ? ownedWorkspaceReference({userId,threadId:source.threadId,...source.reference})
     : undefined;
   const root=reference?.root ?? threadService.getEffectiveAgentWorkspaceRoot(source.threadId,userId);
   if (!root) throw notFound("This conversation has no workspace yet");
+  return {root,reference};
+}
+
+async function resolveTarget(input: Input) {
+  const {source,userId}=input;
+  const {root,reference}=workspaceSelection(input);
   const initialPath=reference?.relativePath ?? ".";
   const relativePath=input.relativePath ?? initialPath;
   if (!input.scopeKey && relativePath!==initialPath) throw forbidden("Resolve the workspace before selecting another resource");
@@ -37,7 +45,17 @@ async function resolveTarget(input: Input) {
   return {...resource,target,node};
 }
 
-async function boundedPreview(resource: Awaited<ReturnType<typeof resolveTarget>>): Promise<WorkspaceFilePreview> {
+export async function resolveWorkspaceTarget(input: Input) {
+  try { return await resolveTarget(input); }
+  catch(error) { return translateWorkspaceError(error); }
+}
+
+export function workspaceResourceKey(resource: Pick<Awaited<ReturnType<typeof resolveTarget>>, "stat" | "real" | "target">) {
+  const { dev, ino, birthtimeMs } = resource.stat;
+  return createHash("sha256").update(JSON.stringify([resource.target.scopeKey,resource.real,dev,ino,birthtimeMs])).digest("hex");
+}
+
+export async function boundedPreview(resource: Awaited<ReturnType<typeof resolveTarget>>): Promise<WorkspaceFilePreview> {
   const ext = path.extname(resource.real).toLowerCase();
   const mime = IMAGE_TYPES[ext];
   const format = (["docx","xlsx","pptx","pdf"] as const).find(name => ext === "." + name);

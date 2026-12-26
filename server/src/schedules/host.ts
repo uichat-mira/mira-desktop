@@ -1,11 +1,12 @@
 import type Database from "better-sqlite3";
+import { bindScheduleSession } from "./session";
 import type { Manual, Receiver, Receipt } from "./admission";
 import type { Purpose } from "./clock";
 import { createRouteError } from "@/utils/route-errors";
 
 // Only a trusted desktop lifecycle bridge can provide this live proof. A saved
 // browser profile or a request to the local HTTP port is not a login event.
-export type LocalSession = { owner: number; profileId: string; isCurrent: () => boolean };
+export type LocalSession = { owner: number; profileId: string; expiresAt?: number; isCurrent: () => boolean };
 type Wake = "start" | "session" | "change" | "resume" | "network" | "timer" | "receiver" | "settled";
 type HostOptions = {
   db: () => Database.Database;
@@ -26,6 +27,7 @@ function unavailable() {
 export class ScheduleHost {
   private started = false;
   private session?: LocalSession;
+  private unbind?: () => void;
   private online = false;
   private epoch = 0;
   private timer?: ReturnType<typeof setTimeout>;
@@ -45,6 +47,8 @@ export class ScheduleHost {
   stop() {
     this.started = false;
     this.epoch++;
+    this.unbind?.();
+    this.unbind = undefined;
     this.session = undefined;
     this.online = false;
     this.generation++;
@@ -55,8 +59,17 @@ export class ScheduleHost {
   setSession(live: LocalSession | undefined, online = this.online) {
     this.online = online;
     this.pending.clear();
-    this.session = live;
+    this.unbind?.();
+    this.session = undefined;
     this.epoch++;
+    if (live) {
+      try {
+        this.unbind = bindScheduleSession(this.options.db(), live);
+        this.session = live;
+      } catch (error) {
+        this.options.onError(error);
+      }
+    }
     return this.wake("session");
   }
   setOnline(online: boolean, reason: "network" | "resume" = "network") {

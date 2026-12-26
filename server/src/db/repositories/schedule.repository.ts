@@ -48,7 +48,7 @@ export class ScheduleRepository {
     );
   }
 
-  create(owner: number, requestId: string, definition: Definition, now: number) {
+  create(owner: number, requestId: string, definition: Definition, now: number, resourceKey?: string) {
     const json = JSON.stringify(definition);
     const hash = createHash("sha256").update(json).digest("hex");
     return this.db
@@ -64,10 +64,10 @@ export class ScheduleRepository {
         this.db
           .prepare(
             `INSERT INTO schedule_plans
-        (id,owner,installation,request_id,request_hash,definition,state,next_at,created_at,updated_at)
-        VALUES (?,?,(SELECT id FROM schedule_installation WHERE singleton=1),?,?,?,'active',?,?,?)`,
+        (id,owner,installation,request_id,request_hash,definition,state,next_at,created_at,updated_at,resource_key)
+        VALUES (?,?,(SELECT id FROM schedule_installation WHERE singleton=1),?,?,?,'active',?,?,?,?)`,
           )
-          .run(id, owner, requestId, hash, json, nextStart(definition, now), now, now);
+          .run(id, owner, requestId, hash, json, nextStart(definition, now), now, now, resourceKey ?? null);
         return this.get(owner, id);
       })
       .immediate();
@@ -92,7 +92,15 @@ export class ScheduleRepository {
     return next;
   }
 
-  change(owner: number, id: string, version: number, action: Change, now: number, edited?: Definition) {
+  change(
+    owner: number,
+    id: string,
+    version: number,
+    action: Change,
+    now: number,
+    edited?: Definition,
+    resourceKey?: string,
+  ) {
     return this.db
       .transaction(() => {
         const old = this.get(owner, id);
@@ -137,9 +145,21 @@ export class ScheduleRepository {
         const result = this.db
           .prepare(
             `UPDATE schedule_plans SET state=?,next_at=?,definition=?,
-        updated_at=?,version=version+1 WHERE owner=? AND id=? AND version=?`,
+        updated_at=?,version=version+1,scope_revision=scope_revision+?,
+        resource_key=CASE WHEN ? THEN ? ELSE resource_key END WHERE owner=? AND id=? AND version=?`,
           )
-          .run(state, nextAt, JSON.stringify(definition), now, owner, id, version);
+          .run(
+            state,
+            nextAt,
+            JSON.stringify(definition),
+            now,
+            Number(action === "edit" || action === "end"),
+            Number(action === "edit"),
+            resourceKey ?? null,
+            owner,
+            id,
+            version,
+          );
         if (result.changes !== 1) throw conflict();
         return this.get(owner, id);
       })

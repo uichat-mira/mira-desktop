@@ -1,6 +1,6 @@
 import { z } from "zod";
 import { dateTime, purposeSchema, ruleSchema, scheduleClock } from "./clock";
-import { readWorkspaceFileView } from "@/services/workspace-files.service";
+import { resolveWorkspaceTarget, workspaceResourceKey } from "@/services/workspace-files.service";
 import { badRequest } from "@/utils/route-errors";
 
 const id = z.string().trim().min(1).max(128);
@@ -44,8 +44,10 @@ export type Definition = z.infer<typeof definitionSchema>;
 
 export async function validateSource(owner: number, p: Definition) {
   if (!p.workspace) return;
-  const { node } = await readWorkspaceFileView({ ...p.workspace, userId: owner }, "metadata");
-  if (p.purpose === "monitor" && node.kind !== "file") throw badRequest("Select a file for monitoring");
+  const target = await resolveWorkspaceTarget({ ...p.workspace, userId: owner });
+  if (p.purpose === "monitor" && target.node.kind !== "file")
+    throw badRequest("Select a file for monitoring");
+  return workspaceResourceKey(target);
 }
 
 export function preview(p: Definition, now: number) {

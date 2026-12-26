@@ -6,6 +6,8 @@ import { executeHarnessInvocation, getHarnessInvocationModelContent } from "@/ha
 import { getHarnessLlmContentImages, getHarnessLlmContentText, type HarnessLlmImageBlock } from "@/harness/llm-content";
 import { createHarnessEnvironmentSnapshot } from "@/harness/environment";
 import { getToolImplementation } from "@/harness/registry";
+import { readTool } from "@/tools/native/read.tool";
+import { assertScheduleAuthority, withScheduleRead } from "@/schedules/authority";
 import { evaluateInvocationApproval } from "@/tools/core/permissions";
 import { normalizeWorkspaceBoundaryArgs } from "@/tools/workspace-path-args";
 import { validateInvocationArgs } from "@/tools/core/schema";
@@ -56,6 +58,13 @@ export function nativeInvocationPolicy(state:DurableHostContext,call:FrozenNativ
   return {...identity,type:decision.type,reason:decision.reason??"Allowed by the tool invocation contract."};
 }
 
+// The name and a matching schema alone cannot grant a replacement tool access.
+export function isScheduleRead(name: string) {
+  const d = readTool.definition;
+  return name === "read" && getToolImplementation(name) === readTool && d.source === "internal" &&
+    d.behavior?.readOnly === true && d.behavior.openWorld === false && d.capabilities.sideEffect === "none";
+}
+
 export async function invokeFrozenNativeCall(state:DurableHostContext,call:FrozenNativeCall,approved:boolean,nativeSignal?:AbortSignal):Promise<NativeInvocationResult>{
   const identity={frozenCallId:call.id,inputHash:call.inputHash};
   const policyDecision=nativeInvocationPolicy(state,call);
@@ -66,12 +75,23 @@ export async function invokeFrozenNativeCall(state:DurableHostContext,call:Froze
   if(signal?.aborted||isAgentRunCancellationRequested(state.runId,state.runControlLeaseId))return blocked("Run cancelled before execution.");
   const environment=environmentFor(state);
   // One exact approval grant, scoped to this native invocation only.
-  const invocation=await runWithWorkspaceRootOverride(state.workspaceRoot,()=>executeHarnessInvocation({
+  const execute = () => runWithWorkspaceRootOverride(state.workspaceRoot,()=>executeHarnessInvocation({
     ...(call.toolId === "generate_image" || channelTool(call.toolId) || call.toolId === "channel_history" || sharedOfficeTool(call.toolId) || call.toolId.startsWith(feishuOfficePrefix) ? { turnId: state.runId } : {}),
     toolId:call.toolId,args:structuredClone(call.args),userId:state.userId,threadId:state.threadId,agentThreadId:state.threadId,
     ...(environment?{environment}:{}),...(signal?{signal}:{}),
     ...(approved?{approvedInvocations:[{toolId:call.toolId,inputHash:createInvocationInputHash(call.args)}]}:{}),
   }));
+  const source = state.scheduleSource;
+  if (source) {
+    await assertScheduleAuthority(source, state.runId, { id: call.toolId, args: call.args }, state.workspaceRoot);
+    if (!isScheduleRead(call.toolId) || signal?.aborted) return blocked("Scheduled read is no longer available.");
+  }
+  const invocation = await (source ? withScheduleRead(source, state.runId, execute) : execute());
+  if (source) {
+    await assertScheduleAuthority(source, state.runId, { id: call.toolId, args: call.args }, state.workspaceRoot);
+    if (invocation.status !== "completed" || invocation.toolIsError)
+      return { ...identity, status: "failed", text: "The authorized file could not be read." };
+  }
   const settled=invocation.status==="completed";
   const completed=settled&&!invocation.toolIsError;
   const awaiting=invocation.status==="awaiting_approval";

@@ -8,7 +8,8 @@ import type { DurableHostContext } from "./host-context";
 import type { AgentApprovalRequest } from "../types";
 import { agentRunStore } from "../run-store";
 import { GENERIC_TASK_DELEGATE_TOOL_ID } from "../delegation/contract";
-import { freezeNativeCall, nativeInvocationPolicy, invokeFrozenNativeCall, type FrozenNativeCall } from "./invocation";
+import { freezeNativeCall, nativeInvocationPolicy, invokeFrozenNativeCall, isScheduleRead, type FrozenNativeCall } from "./invocation";
+import { assertScheduleAuthority } from "@/schedules/authority";
 
 const approvalSignal = defineSignal({ name: "mira.main.approval", version: 1, schema: obj({ allow: bool() }) });
 const memoName = "mira.main.frozen-approval.v1";
@@ -56,6 +57,15 @@ function policy(state:DurableHostContext,frozen:FrozenNativeCall) {
   return {deny:decision.type==="deny",approval};
 }
 export async function gateBeforeTool(state:DurableHostContext, call:ToolHookCall, api:HookApi, context:Context) {
+  const source = state.scheduleSource;
+  if (source) {
+    // Check the literal path before the workspace normalizer can rewrite aliases.
+    try {
+      await assertScheduleAuthority(source, state.runId, { id: call.name, args: call.arguments }, state.workspaceRoot);
+    } catch {
+      return { block: "This invocation is outside the scheduled task's authorization." };
+    }
+  }
   let b = await api.memo<JsonValue>(memoName, context) as unknown as Boundary | undefined;
   if (!b) {
     let frozen:FrozenNativeCall;
@@ -70,6 +80,10 @@ export async function gateBeforeTool(state:DurableHostContext, call:ToolHookCall
     b = await api.memo(memoName,JSON.parse(JSON.stringify(candidate)) as JsonValue,context) as unknown as Boundary;
   }
   if (!validBoundary(b,state,call,api)) return {block:"Frozen approval boundary changed."};
+  if (source) {
+    await assertScheduleAuthority(source, state.runId, { id: b.frozen.toolId, args: b.frozen.args }, state.workspaceRoot);
+    if (!isScheduleRead(b.frozen.toolId)) return { block: "Scheduled read was revoked." };
+  }
   const p = policy(state,b.frozen);
   if (p.deny || (!b.approval && p.approval)) return {block:"Current policy no longer authorizes the invocation."};
   if (!b.approval) return undefined;
@@ -159,7 +173,15 @@ export async function resolveDurableApproval(harness:Harness, actorUserId:number
         b.approval.toolId !== b.frozen.toolId || b.definitionHash !== definitionHash(b.frozen.toolId, approvalState) ||
         b.frozen.inputHash !== createInvocationInputHash({toolId:b.frozen.toolId,args:b.frozen.args,source:b.frozen.source}) ||
         !current(b.approval))) return "not_pending" as const;
+    const source = run.runtimeInput?.scheduleSource;
+    const checkGrant = async () => {
+      if (!source || !allow) return;
+      await assertScheduleAuthority(source, run.id, { id: b.frozen.toolId, args: b.frozen.args }, b.workspaceRoot);
+      if (!isScheduleRead(b.frozen.toolId)) throw Error("Scheduled read was revoked.");
+    };
+    if (source && allow) await checkGrant();
     const delivered = await tx.signal(record.id, approvalSignal, key(b), {allow});
+    if (source && allow) await checkGrant();
     if (current && !current(b.approval)) throw Error("Remote approval authority changed");
     return delivered;
   }, ctx);

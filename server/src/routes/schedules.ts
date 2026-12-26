@@ -73,8 +73,8 @@ const schedules: FastifyPluginAsync<{ scheduler?: ScheduleHost }> = async (app, 
       const { repo, definitionSchema, validateSource } = await management();
       const owner = localOwner(req);
       const body = input(z.object({ requestId, definition: definitionSchema }).strict(), req.body);
-      await validateSource(owner, body.definition);
-      return changed(repo.create(localOwner(req), body.requestId, body.definition, Date.now()));
+      const key = await validateSource(owner, body.definition);
+      return changed(repo.create(localOwner(req), body.requestId, body.definition, Date.now(), key));
     }),
   );
   app.put(
@@ -85,8 +85,10 @@ const schedules: FastifyPluginAsync<{ scheduler?: ScheduleHost }> = async (app, 
       const { id } = input(identity, req.params);
       const body = input(revision.extend({ definition: definitionSchema }), req.body);
       repo.get(owner, id);
-      await validateSource(owner, body.definition);
-      return changed(repo.change(localOwner(req), id, body.version, "edit", Date.now(), body.definition));
+      const key = await validateSource(owner, body.definition);
+      return changed(
+        repo.change(localOwner(req), id, body.version, "edit", Date.now(), body.definition, key),
+      );
     }),
   );
   app.post(
