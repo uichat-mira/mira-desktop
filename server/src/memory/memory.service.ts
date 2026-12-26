@@ -81,34 +81,41 @@ const createManualSource = (): MemorySource => ({
   operationId: `manual_${crypto.randomUUID()}`,
 });
 
+type Repository = FileMemoryRepository | VersionedMemoryRepository;
+
 export class MemoryService {
   private readonly commitQueues = new Map<number, Promise<void>>();
 
   constructor(
-    private readonly repository: FileMemoryRepository | VersionedMemoryRepository,
+    private readonly storage: Repository | ((userId: number) => Repository),
     private readonly consolidator: MemoryConsolidator,
     private readonly turnLedger: MemoryTurnLedger,
   ) {}
 
-  private versioned() {
-    if (!(this.repository instanceof VersionedMemoryRepository)) {
+  private repositoryFor(userId: number) {
+    return typeof this.storage === "function" ? this.storage(userId) : this.storage;
+  }
+
+  private versioned(userId: number) {
+    const repository = this.repositoryFor(userId);
+    if (!(repository instanceof VersionedMemoryRepository)) {
       throw new MemoryChangeError("unavailable");
     }
-    return this.repository;
+    return repository;
   }
 
   async preview(userId: number, target: MemoryTarget) {
-    return this.versioned().preview(userId, target);
+    return this.versioned(userId).preview(userId, target);
   }
 
   change(userId: number, change: MemoryChange) {
     return this.runCommitSerialized(userId, async () =>
-      this.versioned().change(userId, change),
+      this.versioned(userId).change(userId, change),
     );
   }
 
   admitConversation(userId: number, source: ConversationMemorySource) {
-    return this.versioned().admitConversation(userId, source);
+    return this.versioned(userId).admitConversation(userId, source);
   }
 
   recordConversation(
@@ -117,7 +124,7 @@ export class MemoryService {
     changes: Exclude<MemoryChange, { action: "undo" }>[],
   ) {
     return this.runCommitSerialized(userId, async () =>
-      this.versioned().recordConversation(userId, admission, changes),
+      this.versioned(userId).recordConversation(userId, admission, changes),
     );
   }
 
@@ -135,13 +142,14 @@ export class MemoryService {
   }
 
   private async readOverview(userId: number): Promise<MemoryOverview> {
-    if (this.repository instanceof VersionedMemoryRepository) {
-      const { enabled, autoRemember, records } = this.repository.snapshot(userId);
+    const repository = this.repositoryFor(userId);
+    if (repository instanceof VersionedMemoryRepository) {
+      const { enabled, autoRemember, records } = repository.snapshot(userId);
       return { enabled, autoRemember, records: records.map(toOverviewRecord) };
     }
     const [settings, records] = await Promise.all([
-      this.repository.getSettings(userId),
-      this.repository.list(userId),
+      repository.getSettings(userId),
+      repository.list(userId),
     ]);
     return {
       enabled: settings.enabled,
@@ -157,39 +165,35 @@ export class MemoryService {
 
   setEnabled(userId: number, enabled: boolean): Promise<MemoryOverview> {
     return this.runCommitSerialized(userId, async () => {
-      if (this.repository instanceof VersionedMemoryRepository) {
-        this.repository.setEnabled(userId, enabled);
+      const repository = this.repositoryFor(userId);
+      if (repository instanceof VersionedMemoryRepository) {
+        repository.setEnabled(userId, enabled);
       } else {
-        await this.repository.updateSettings(userId, { enabled });
+        await repository.updateSettings(userId, { enabled });
       }
       return this.readOverview(userId);
     });
   }
 
   buildContextSync(userId: number): MemoryContextSnapshot {
-    if (this.repository instanceof VersionedMemoryRepository) {
-      const { enabled, records, updatedAt } = this.repository.snapshot(userId, true);
+    const repository = this.repositoryFor(userId);
+    if (repository instanceof VersionedMemoryRepository) {
+      const { enabled, records, updatedAt } = repository.snapshot(userId, true);
       return enabled ? buildSnapshot(records, updatedAt) : { ...EMPTY_CONTEXT };
     }
-    if (!this.repository.getSettingsSync(userId).enabled) {
+    if (!repository.getSettingsSync(userId).enabled) {
       return { ...EMPTY_CONTEXT };
     }
-    return buildSnapshot(
-      this.repository.listSync(userId),
-      this.repository.updatedAtSync(userId),
-    );
+    return buildSnapshot(repository.listSync(userId), repository.updatedAtSync(userId));
   }
 
   async buildContext(userId: number): Promise<MemoryContextSnapshot> {
-    if (this.repository instanceof VersionedMemoryRepository)
-      return this.buildContextSync(userId);
-    if (!(await this.repository.getSettings(userId)).enabled) {
+    const repository = this.repositoryFor(userId);
+    if (repository instanceof VersionedMemoryRepository) return this.buildContextSync(userId);
+    if (!(await repository.getSettings(userId)).enabled) {
       return { ...EMPTY_CONTEXT };
     }
-    return buildSnapshot(
-      await this.repository.list(userId),
-      await this.repository.updatedAt(userId),
-    );
+    return buildSnapshot(await repository.list(userId), await repository.updatedAt(userId));
   }
 
   async commitTurn(input: {
@@ -206,19 +210,20 @@ export class MemoryService {
 
     return this.runCommitSerialized(input.userId, async () => {
       // V1's unversioned consolidator cannot write through a V2 cutover.
-      if (this.repository instanceof VersionedMemoryRepository) {
+      const repository = this.repositoryFor(input.userId);
+      if (repository instanceof VersionedMemoryRepository) {
         return { ...EMPTY_APPLY_RESULT };
       }
       if (await this.turnLedger.has(input.userId, input.source)) {
         return { ...EMPTY_APPLY_RESULT };
       }
 
-      if (!(await this.repository.getSettings(input.userId)).enabled) {
+      if (!(await repository.getSettings(input.userId)).enabled) {
         await this.turnLedger.mark(input.userId, input.source);
         return { ...EMPTY_APPLY_RESULT };
       }
 
-      const existing = await this.repository.list(input.userId);
+      const existing = await repository.list(input.userId);
       const proposals = await this.consolidator.propose({
         userId: input.userId,
         source: input.source,
@@ -233,7 +238,7 @@ export class MemoryService {
       });
       const result =
         patches.length > 0
-          ? await this.repository.apply(input.userId, patches)
+          ? await repository.apply(input.userId, patches)
           : { ...EMPTY_APPLY_RESULT };
 
       await this.turnLedger.mark(input.userId, input.source);
@@ -246,9 +251,10 @@ export class MemoryService {
     input: { kind: MemoryKind; content: string },
   ): Promise<MemoryOverview> {
     return this.runCommitSerialized(userId, async () => {
-      if (this.repository instanceof VersionedMemoryRepository)
+      const repository = this.repositoryFor(userId);
+      if (repository instanceof VersionedMemoryRepository)
         throw new MemoryChangeError("unavailable");
-      const existing = await this.repository.list(userId);
+      const existing = await repository.list(userId);
       const patches = validateMemoryPatchProposals({
         existing,
         source: createManualSource(),
@@ -263,7 +269,7 @@ export class MemoryService {
         ],
       });
       if (patches.length > 0) {
-        await this.repository.apply(userId, patches);
+        await repository.apply(userId, patches);
       }
       return this.readOverview(userId);
     });
@@ -275,9 +281,10 @@ export class MemoryService {
     input: { kind: MemoryKind; content: string },
   ): Promise<MemoryOverview | null> {
     return this.runCommitSerialized(userId, async () => {
-      if (this.repository instanceof VersionedMemoryRepository)
+      const repository = this.repositoryFor(userId);
+      if (repository instanceof VersionedMemoryRepository)
         throw new MemoryChangeError("unavailable");
-      const existing = await this.repository.list(userId);
+      const existing = await repository.list(userId);
       if (!existing.some((record) => record.id === id)) return null;
 
       const patches = validateMemoryPatchProposals({
@@ -295,7 +302,7 @@ export class MemoryService {
         ],
       });
       if (patches.length > 0) {
-        await this.repository.apply(userId, patches);
+        await repository.apply(userId, patches);
       }
       return this.readOverview(userId);
     });
@@ -303,9 +310,10 @@ export class MemoryService {
 
   async deleteManual(userId: number, id: string): Promise<MemoryOverview | null> {
     return this.runCommitSerialized(userId, async () => {
-      if (this.repository instanceof VersionedMemoryRepository)
+      const repository = this.repositoryFor(userId);
+      if (repository instanceof VersionedMemoryRepository)
         throw new MemoryChangeError("unavailable");
-      const existing = await this.repository.list(userId);
+      const existing = await repository.list(userId);
       if (!existing.some((record) => record.id === id)) return null;
 
       const patches = validateMemoryPatchProposals({
@@ -321,7 +329,7 @@ export class MemoryService {
         ],
       });
       if (patches.length > 0) {
-        await this.repository.apply(userId, patches);
+        await repository.apply(userId, patches);
       }
       return this.readOverview(userId);
     });

@@ -1,6 +1,7 @@
 import { readFileSync, statSync } from "node:fs";
 import fs from "node:fs/promises";
 import path from "node:path";
+import { legacyMemoryDirectory } from "./memory-layout.js";
 import type {
   MemoryApplyResult,
   MemoryKind,
@@ -14,7 +15,7 @@ const MEMORY_BLOCK_START = "<!-- mira:memory";
 const MEMORY_BLOCK_END = "<!-- /mira:memory -->";
 const DEFAULT_DOCUMENT = "# Mira Memory\n\n";
 const DEFAULT_SETTINGS: MemorySettings = { enabled: true };
-const MAX_SYNC_DOCUMENT_BYTES = 256 * 1024;
+export const MAX_SYNC_DOCUMENT_BYTES = 256 * 1024;
 
 type ParsedMemoryBlock = {
   record: MemoryRecord;
@@ -218,7 +219,7 @@ export class FileMemoryRepository {
   constructor(private readonly rootDir: string) {}
 
   private userDir(userId: number) {
-    return path.join(this.rootDir, "users", String(userId));
+    return legacyMemoryDirectory(this.rootDir, userId);
   }
 
   private memoryPath(userId: number) {

@@ -1,19 +1,19 @@
 import { mkdirSync } from "node:fs";
 import path from "node:path";
 import Database from "better-sqlite3";
+import { memoryPaths } from "./memory-layout.js";
 import type { ConversationMemorySource, MemoryRecord } from "./types.js";
 
 type Db = Database.Database;
 
 export function memoryDatabasePath(root: string, userId: number) {
-  if (!Number.isSafeInteger(userId) || userId <= 0) throw new Error("Invalid memory owner");
-  return path.join(root, "v2", String(userId), "memory.sqlite");
+  return memoryPaths(root, userId).database;
 }
 
 const schema = `
   CREATE TABLE settings (
     owner INTEGER PRIMARY KEY, enabled INTEGER NOT NULL DEFAULT 1,
-    autoRemember INTEGER NOT NULL DEFAULT 0,
+    autoRemember INTEGER NOT NULL DEFAULT 0, published INTEGER NOT NULL DEFAULT 0,
     access TEXT NOT NULL DEFAULT (lower(hex(randomblob(16)))),
     barrier TEXT NOT NULL DEFAULT (lower(hex(randomblob(16))))
   );
