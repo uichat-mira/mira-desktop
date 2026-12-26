@@ -1,4 +1,5 @@
 // @vitest-environment jsdom
+import { transferableAbortController } from "node:util";
 import { render, screen } from "@testing-library/react";
 import {
   createMemoryRouter,
@@ -8,7 +9,7 @@ import {
   useRoutes,
   useLocation,
 } from "react-router-dom";
-import { describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { settingsRoutes, useSettingsNavigationItems } from "./settingsRoutes";
 
 vi.mock("react-i18next", async (importOriginal) => {
@@ -37,6 +38,12 @@ vi.mock("@/features/Settings/pages/Speech", () => ({
   default: () => <div data-testid="speech-page">speech-page</div>,
 }));
 
+beforeEach(() => {
+  // React Router constructs a Node Request, which needs Node's AbortSignal.
+  vi.stubGlobal("AbortController", transferableAbortController().constructor);
+});
+afterEach(() => vi.unstubAllGlobals());
+
 function NavigationProbe() {
   const items = useSettingsNavigationItems();
 
@@ -52,12 +59,12 @@ function NavigationProbe() {
 }
 
 describe("settings routes", () => {
-  it("mounts a separate provider settings page", () => {
+  it("mounts a separate provider settings page", async () => {
     render(<MemoryRouter><NavigationProbe /></MemoryRouter>);
     expect(screen.getByText("settings.navigation.providers:/settings/providers:basic:35:exact:false")).toBeInTheDocument();
     const router = createMemoryRouter([{path: "/settings", children: settingsRoutes}], {initialEntries: ["/settings/providers"]});
     render(<RouterProvider router={router} />);
-    expect(screen.getByTestId("provider-settings-page")).toBeInTheDocument();
+    expect(await screen.findByTestId("provider-settings-page")).toBeInTheDocument();
   });
   it("exposes the new Agent execution strength settings route", () => {
     render(<MemoryRouter><NavigationProbe /></MemoryRouter>);
@@ -74,14 +81,14 @@ describe("settings routes", () => {
     expect(await screen.findByTestId("capabilities")).toBeInTheDocument();
     expect(screen.queryByText(/settings.navigation.tools/)).not.toBeInTheDocument();
   });
-  it("exposes Reach under integrations as a first-level settings destination", () => {
+  it("exposes Reach under integrations as a first-level settings destination", async () => {
     render(<MemoryRouter><NavigationProbe /></MemoryRouter>);
     expect(screen.getByText("settings.navigation.browser:/settings/browser:integration:10:exact:false")).toBeInTheDocument();
     expect(screen.getByText("settings.navigation.channels:/settings/channels:integration:15:exact:false")).toBeInTheDocument();
     expect(screen.queryByText(/enterpriseIntegrations/)).not.toBeInTheDocument();
     const router=createMemoryRouter([{path:"/settings",children:settingsRoutes}],{initialEntries:["/settings/browser"]});
     render(<RouterProvider router={router} />);
-    expect(screen.getByTestId("browser-settings-page")).toBeInTheDocument();
+    expect(await screen.findByTestId("browser-settings-page")).toBeInTheDocument();
   });
   it("removes Cloud Account from settings routes and navigation", () => {
     expect(settingsRoutes.some((route) => route.path === "account")).toBe(false);
@@ -123,7 +130,7 @@ describe("settings routes", () => {
     ).not.toBeInTheDocument();
   });
 
-  it("includes general and personalization in basic settings and mounts personalization", () => {
+  it("includes general and personalization in basic settings and mounts personalization", async () => {
     render(
       <MemoryRouter>
         <NavigationProbe />
@@ -150,7 +157,7 @@ describe("settings routes", () => {
     );
 
     render(<RouterProvider router={router} />);
-    expect(screen.getByTestId("personalization-page")).toBeInTheDocument();
+    expect(await screen.findByTestId("personalization-page")).toBeInTheDocument();
   });
 
   it("omits the retired micro apps section from settings navigation", () => {
@@ -166,7 +173,7 @@ describe("settings routes", () => {
     expect(matchRoutes(routes, `/settings/micro-apps/${page}`)).toBeNull();
   });
 
-  it("mounts voice settings at /settings/speech", () => {
+  it("mounts voice settings at /settings/speech", async () => {
     const router = createMemoryRouter(
       [
         {
@@ -181,6 +188,6 @@ describe("settings routes", () => {
 
     render(<RouterProvider router={router} />);
 
-    expect(screen.getByTestId("speech-page")).toBeInTheDocument();
+    expect(await screen.findByTestId("speech-page")).toBeInTheDocument();
   });
 });

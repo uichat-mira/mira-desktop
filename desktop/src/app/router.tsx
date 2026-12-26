@@ -8,7 +8,7 @@ import HomePage from "@/features/home/pages/HomePage";
 import { RouteErrorBoundary } from "@/shared/ui/ErrorBoundary";
 import { settingsRoutes } from "@/app/routes/settingsRoutes";
 import { ChatApplicationStateBoundary } from "@/app/ChatApplicationStateBoundary";
-import CuixingPage from "@/features/forge/pages/CuixingPage";
+import { lazyPage } from "./routes/lazyPage";
 import { standaloneRoutes } from "./routes/standaloneRoutes";
 
 export const router = createHashRouter([
@@ -24,7 +24,7 @@ export const router = createHashRouter([
             element: <ChatApplicationStateBoundary />,
             children: [
               { index: true, element: <HomePage /> },
-              { path: "forge", element: <CuixingPage /> },
+              { path: "forge", ...lazyPage(() => import("@/features/forge/pages/CuixingPage")) },
               ...standaloneRoutes,
               {
                 path: "chat",

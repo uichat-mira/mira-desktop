@@ -1,12 +1,13 @@
 // @vitest-environment jsdom
-import { fireEvent, render, screen } from "@testing-library/react";
+import { transferableAbortController } from "node:util";
+import { act, fireEvent, render, screen } from "@testing-library/react";
 import {
-  MemoryRouter,
-  useRoutes,
-  useLocation,
+  createMemoryRouter,
+  RouterProvider,
   Outlet,
 } from "react-router-dom";
-import { describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { lazyPage } from "./lazyPage";
 import { standaloneRoutes } from "./standaloneRoutes";
 
 vi.mock("@/app/Layouts/StandaloneWorkspace", () => ({
@@ -47,19 +48,45 @@ vi.mock("@/features/Atlas/index", () => ({
   default: () => <div data-testid="atlas-workbench">atlas-workbench</div>,
 }));
 
+beforeEach(() => {
+  // React Router constructs a Node Request, which needs Node's AbortSignal.
+  vi.stubGlobal("AbortController", transferableAbortController().constructor);
+});
+afterEach(() => vi.unstubAllGlobals());
+
 function renderStandaloneRoute(path: string) {
-  // These routes have no data loaders. MemoryRouter exercises redirects without
-  // mixing Node's Request with jsdom's AbortSignal.
-  const router = { state: { location: { pathname: "", search: "" } } };
-  function TestRoutes() {
-    router.state.location = useLocation();
-    return useRoutes(standaloneRoutes);
-  }
-  render(<MemoryRouter initialEntries={[path]}><TestRoutes /></MemoryRouter>);
+  const router = createMemoryRouter(standaloneRoutes, { initialEntries: [path] });
+  render(<RouterProvider router={router} />);
   return router;
 }
 
 describe("standalone routes", () => {
+  it("loads pages on demand and keeps parent state when a chunk fails", async () => {
+    const load = vi.fn(async () => ({ default: () => <div>Loaded page</div> }));
+    const router = createMemoryRouter([{
+      path: "/",
+      element: <><input aria-label="session" /><Outlet /></>,
+      children: [
+        { index: true, element: <div>Home</div> },
+        { path: "page", ...lazyPage(load) },
+        { path: "broken", ...lazyPage(async () => { throw new Error("Chunk unavailable"); }) },
+      ],
+    }]);
+    render(<RouterProvider router={router} />);
+    const session = screen.getByLabelText("session");
+    fireEvent.change(session, { target: { value: "keep" } });
+    expect(load).not.toHaveBeenCalled();
+    await act(() => router.navigate("/page"));
+    expect(await screen.findByText("Loaded page")).toBeInTheDocument();
+    await act(() => router.navigate("/broken"));
+    expect(await screen.findByText("Chunk unavailable")).toBeInTheDocument();
+    expect(screen.getByLabelText("session")).toBe(session);
+    await act(() => router.navigate("/page"));
+    expect(screen.getByText("Loaded page")).toBeInTheDocument();
+    expect(session).toHaveValue("keep");
+    expect(load).toHaveBeenCalledTimes(1);
+  });
+
   it.each([
     ["/mobile-access/cloud-account", "mobile-cloud-account"],
     ["/mobile-access/remote-access", "mobile-remote-access"],
@@ -110,7 +137,7 @@ describe("standalone routes", () => {
 
   it("switches development tabs via relative routes", async () => {
     const router = renderStandaloneRoute("/help/development/logs");
-    const database = screen.getByRole("button", { name: /数据库|Database|settings.development.tabs.database/ });
+    const database = await screen.findByRole("button", { name: /数据库|Database|settings.development.tabs.database/ });
     fireEvent.click(database);
     expect(await screen.findByTestId("development-database")).toBeInTheDocument();
     expect(router.state.location.pathname).toBe("/help/development/database");

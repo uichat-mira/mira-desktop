@@ -1,4 +1,4 @@
-import type { ReactNode } from "react";
+import { lazyPage } from "./lazyPage";
 import type { RouteObject } from "react-router-dom";
 import { useMemo } from "react";
 import { useTranslation } from "react-i18next";
@@ -14,14 +14,7 @@ import {
   SlidersHorizontal,
   UserRoundPen,
 } from "lucide-react";
-import AgentSettings from "@/features/Settings/pages/Agent";
-import GeneralSettings from "@/features/Settings/pages/General/index";
-import PersonalizationSettings from "@/features/Settings/pages/Personalization/index";
-import ProviderSettings from "@/features/Settings/pages/ProviderSetting";
-import ChannelSettings from "@/features/Settings/pages/Integrations/Channels";
-import BrowserSettings from "@/features/Settings/pages/Browser";
 import RoleSettings from "@/features/Settings/pages/Personas/index";
-import SpeechSettingsPage from "@/features/Settings/pages/Speech";
 
 export type SettingsNavGroup =
   | "basic"
@@ -41,9 +34,11 @@ type SettingsRouteNavMeta = {
   preserveSearch?: boolean;
 };
 
-type SettingsRouteConfig = {
+type SettingsRouteConfig = Pick<
+  RouteObject,
+  "element" | "lazy" | "ErrorBoundary" | "HydrateFallback"
+> & {
   path: string;
-  element?: ReactNode;
   children?: SettingsRouteConfig[];
   nav?: SettingsRouteNavMeta;
 };
@@ -61,17 +56,17 @@ export type SettingsNavigationItem = {
 const settingsRouteTree: SettingsRouteConfig[] = [
   {
     path: "general",
-    element: <GeneralSettings />,
+    ...lazyPage(() => import("@/features/Settings/pages/General/index")),
     nav: { labelKey: "settings.navigation.general", icon: Bolt, group: "basic", order: 10 },
   },
   {
     path: "speech",
-    element: <SpeechSettingsPage />,
+    ...lazyPage(() => import("@/features/Settings/pages/Speech")),
     nav: { labelKey: "settings.navigation.speech", icon: AudioLines, group: "basic", order: 15 },
   },
   {
     path: "personalization",
-    element: <PersonalizationSettings />,
+    ...lazyPage(() => import("@/features/Settings/pages/Personalization/index")),
     nav: {
       labelKey: "settings.navigation.personalization",
       icon: SlidersHorizontal,
@@ -81,12 +76,12 @@ const settingsRouteTree: SettingsRouteConfig[] = [
   },
   {
     path: "providers",
-    element: <ProviderSettings />,
+    ...lazyPage(() => import("@/features/Settings/pages/ProviderSetting")),
     nav: { labelKey: "settings.navigation.providers", icon: Server, group: "basic", order: 35 },
   },
   {
     path: "agent",
-    element: <AgentSettings />,
+    ...lazyPage(() => import("@/features/Settings/pages/Agent")),
     nav: { labelKey: "settings.navigation.agent", icon: Bot, group: "basic", order: 40 },
   },
   {
@@ -104,7 +99,7 @@ const settingsRouteTree: SettingsRouteConfig[] = [
   },
   {
     path: "channels",
-    element: <ChannelSettings />,
+    ...lazyPage(() => import("@/features/Settings/pages/Integrations/Channels")),
     nav: { labelKey: "settings.navigation.channels", icon: MessagesSquare, group: "integration", order: 15 },
   },
   {
@@ -113,18 +108,15 @@ const settingsRouteTree: SettingsRouteConfig[] = [
   },
   {
     path: "browser",
-    element: <BrowserSettings />,
+    ...lazyPage(() => import("@/features/Settings/pages/Browser")),
     nav: { labelKey: "settings.navigation.browser", icon: Globe, group: "integration", order: 10 },
   },
 ];
 
 function buildSettingsRouteObjects(routes: SettingsRouteConfig[]): RouteObject[] {
-  return routes.map((route) => ({
-    path: route.path,
-    element: route.element,
-    children: route.children
-      ? buildSettingsRouteObjects(route.children)
-      : undefined,
+  return routes.map(({ nav: _nav, children, ...route }) => ({
+    ...route,
+    children: children ? buildSettingsRouteObjects(children) : undefined,
   }));
 }
 
