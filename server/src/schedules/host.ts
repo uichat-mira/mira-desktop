@@ -10,6 +10,9 @@ type Wake = "start" | "session" | "change" | "resume" | "network" | "timer" | "r
 type HostOptions = {
   db: () => Database.Database;
   now?: () => number;
+  // undefined = unavailable, null = verified but no scheduled time.
+  onStatus?: (nextAt: number | null | undefined) => void;
+  readOnline?: () => Promise<boolean>;
   onError: (error: unknown, planId?: string) => void;
 };
 function unavailable() {
@@ -49,15 +52,16 @@ export class ScheduleHost {
     this.pending.clear();
     clearTimeout(this.timer);
   }
-  setSession(live: LocalSession | undefined) {
+  setSession(live: LocalSession | undefined, online = this.online) {
+    this.online = online;
     this.pending.clear();
     this.session = live;
     this.epoch++;
     return this.wake("session");
   }
-  setOnline(online: boolean) {
+  setOnline(online: boolean, reason: "network" | "resume" = "network") {
     this.online = online;
-    return this.wake("network");
+    return this.wake(reason);
   }
   setReceiver(purpose: Purpose, receiver: Receiver | undefined) {
     if (receiver) this.receivers.set(purpose, receiver);
@@ -87,9 +91,9 @@ export class ScheduleHost {
     const generation = ++this.generation;
     const epoch = this.epoch;
     clearTimeout(this.timer);
-    if (!this.started || !this.session) return;
+    if (!this.started) return;
     try {
-      if (!this.current(epoch)) return;
+      if (!this.session || !this.current(epoch)) return this.options.onStatus?.(undefined);
       const owner = this.session.owner;
       const cutoff = this.now();
       const rows = this.options
@@ -113,8 +117,10 @@ export class ScheduleHost {
       if (generation === this.generation) {
         clearTimeout(this.timer);
         if (this.current(epoch)) this.arm(cutoff);
+        else this.options.onStatus?.(undefined);
       }
     } catch (error) {
+      this.options.onStatus?.(undefined);
       this.options.onError(error);
     }
   }
@@ -130,14 +136,16 @@ export class ScheduleHost {
       .pluck()
       .get(owner, cutoff) as number | undefined;
     const outstanding =
-      next !== undefined ||
-      db
+      next ??
+      (db
         .prepare(
-          `SELECT 1 FROM schedule_plans
-      WHERE owner=? AND state='active' AND next_at IS NOT NULL LIMIT 1`,
+          `SELECT next_at FROM schedule_plans
+      WHERE owner=? AND state='active' AND next_at IS NOT NULL ORDER BY next_at LIMIT 1`,
         )
-        .get(owner);
-    if (!outstanding) return;
+        .pluck()
+        .get(owner) as number | undefined);
+    this.options.onStatus?.(outstanding ?? null);
+    if (outstanding === undefined) return;
     const delay = next === undefined ? 60_000 : Math.max(0, Math.min(60_000, next - now));
     this.timer = setTimeout(() => void this.wake("timer"), delay);
     this.timer.unref();
@@ -163,6 +171,7 @@ export class ScheduleHost {
         .pluck()
         .get(id, owner) as Purpose | undefined;
       const handler = row ? this.receivers.get(row) : undefined;
+      const readOnline = this.options.readOnline;
       return dispatch(
         db,
         owner,
@@ -172,6 +181,13 @@ export class ScheduleHost {
         () => this.online,
         handler,
         manual,
+        readOnline &&
+          (async () => {
+            const online = await readOnline();
+            if (this.epoch !== epoch) return false;
+            this.online = online;
+            return online;
+          }),
       );
     })();
     this.pending.set(key, { request: manual?.requestId, work });

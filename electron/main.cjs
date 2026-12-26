@@ -11,6 +11,8 @@ const { attachWorkspaceFileIpc } = require("./workspace-files.cjs");
 const { attachBrowserObservationIpc } = require("./browser-observation-ipc.cjs");
 
 let mainWindow;
+let scheduleDesktop;
+let quitting = false;
 let backendProcess;
 let cloudRelayTicketBridge = null;
 let cloudHostGrantBridge = null;
@@ -49,10 +51,7 @@ app.on("open-url", (event, url) => {
 app.on("second-instance", (_event, args) => {
   const candidate = args.find((arg) => arg.startsWith("mira-desktop://oauth/callback?"));
   if (candidate) receiveCloudCallback(candidate);
-  if (mainWindow) {
-    if (mainWindow.isMinimized()) mainWindow.restore();
-    mainWindow.focus();
-  }
+  scheduleDesktop?.open();
 });
 
 function cloudIpcAuth(event) {
@@ -375,13 +374,14 @@ function createWindow() {
   });
 }
 
+function isAppFrame(url) {
+  const current = new URL(url);
+  return trustedRendererEntry && current.protocol === trustedRendererEntry.protocol &&
+    current.host === trustedRendererEntry.host && (isDev || current.pathname === trustedRendererEntry.pathname);
+}
+
 const releaseUserTerminals = hasSingleInstanceLock && require("./user-terminal.cjs").attachUserTerminal({
-  ipcMain, getMainWindow: () => mainWindow, getBackendUrl, net,
-  isAppFrame: url => {
-    const current = new URL(url);
-    return trustedRendererEntry && current.protocol === trustedRendererEntry.protocol &&
-      current.host === trustedRendererEntry.host && (isDev || current.pathname === trustedRendererEntry.pathname);
-  },
+  ipcMain, getMainWindow: () => mainWindow, getBackendUrl, net, isAppFrame,
   getNode: () => backendProcess?.spawnfile,
   serverDir: isDev ? path.resolve(__dirname,"../server") : path.join(process.resourcesPath,"server"),
 });
@@ -403,6 +403,7 @@ ipcMain.handle("desktop:open-external", async (_event, url) => {
 });
 
 function attachBackendProcessHandlers(child) {
+  scheduleDesktop.attach(child);
   const relayBridge = attachCloudRelayTicketIpc(child, () => cloudAccount);
   const grantBridge = attachCloudHostGrantIpc(child, () => cloudAccount);
   const sessionBridge = attachCloudSessionStateIpc(child, currentCloudSessionState);
@@ -502,6 +503,7 @@ async function startDevBackendChildAndWait(launch) {
 async function restartOwnedDevBackend() {
   try {
     await stopDevBackendChild();
+    if (quitting) return;
     if (!devBackendLaunch) {
       throw new Error("Dev Backend launch configuration is unavailable");
     }
@@ -557,6 +559,7 @@ async function startOwnedDevBackend() {
   }
 
   await assertBackendPortAvailable(runtimeConfig.backend.host, runtimeConfig.backend.port);
+  if (quitting) return;
 
   console.log("Dev: Electron Main is starting the source Backend with its private Cloud IPC channel.");
   if (!(await startDevBackendChildAndWait(launch))) {
@@ -566,6 +569,7 @@ async function startOwnedDevBackend() {
     );
   }
 
+  if (quitting) return;
   devBackendLaunch = launch;
   const restartQueue = createRestartQueue(restartOwnedDevBackend);
   devBackendWatcher = createDevBackendWatcher({
@@ -680,7 +684,12 @@ async function startBackend() {
 
 app.whenReady().then(async () => {
   // A secondary process must never initialize a competing Backend or OAuth owner.
-  if (!hasSingleInstanceLock) return;
+  if (!hasSingleInstanceLock || quitting) return;
+  const { powerMonitor, autoUpdater, Tray, Menu, nativeImage } = require("electron");
+  scheduleDesktop = require("./schedule-desktop.cjs").createScheduleDesktop({
+    app, ipcMain, net, powerMonitor, autoUpdater, Tray, Menu, nativeImage, dialog,
+    getWindow: () => mainWindow, createWindow, isAppFrame,
+  });
 
   // P3.2: Main exclusively owns Browser WebContentsView instances, the
   // local-account persistent profiles and opaque security leases. Renderer IPC receives no
@@ -786,7 +795,8 @@ app.whenReady().then(async () => {
     await startBackend();
   }
 
-  createWindow();
+  if (quitting) return;
+  scheduleDesktop.start();
   void cloudAccount.initialize().finally(() => {
     // Restore has settled (including failure paths that keep a retained
     // Session). Only now may a confirmed signed-out lifecycle open Direct.
@@ -794,11 +804,6 @@ app.whenReady().then(async () => {
     cloudSessionStateBridge?.notifyState(currentCloudSessionState());
   }); // never block local UI on Cloud availability
 
-  app.on("activate", () => {
-    if (BrowserWindow.getAllWindows().length === 0) {
-      createWindow();
-    }
-  });
 }).catch((error) => {
   const message = error instanceof Error ? error.message : String(error);
   console.error("Electron startup failed:", error);
@@ -806,13 +811,9 @@ app.whenReady().then(async () => {
   app.quit();
 });
 
-app.on("window-all-closed", () => {
-  if (process.platform !== "darwin") {
-    app.quit();
-  }
-});
-
 app.on("before-quit", () => {
+  quitting = true;
+  scheduleDesktop?.dispose();
   browserObservationBridge?.dispose();
   browserObservationBridge = null;
   desktopBrowserIpc?.dispose();

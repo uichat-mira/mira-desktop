@@ -24,6 +24,8 @@ files:
   - cloud-account.cjs
   - cloud-relay-ticket-ipc.cjs
   - window-shell.cjs
+  - schedule-desktop.cjs
+  - schedule-tray.cjs
   - workspace-files.cjs
   - user-terminal.cjs
   - user-terminal-worker.cjs

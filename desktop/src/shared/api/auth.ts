@@ -24,8 +24,8 @@ export async function login(
   return post<LoginResponse>("/login", credentials);
 }
 
-export async function getCurrentUser(): Promise<{ user: SessionUser }> {
-  return get<{ user: SessionUser }>("/me");
+export async function getCurrentUser(signal?: AbortSignal): Promise<{ user: SessionUser }> {
+  return get<{ user: SessionUser }>("/me", { signal });
 }
 
 export async function changePassword(

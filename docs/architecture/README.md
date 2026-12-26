@@ -47,6 +47,8 @@ Related:
 
 ## Desktop Window Shell
 
+Windows 托盘和 macOS 菜单栏提供关窗继续运行的选项，默认关闭。采用受管后端时，关闭最后一窗默认退出。开启常驻后仍会销毁窗口并释放触界页面和终端。重开窗口、系统激活或二次启动复用同一 Main 和后端。详见[本机计划与后台运行](desktop-schedules.md)。
+
 Electron Main 持有桌面窗口 Chrome 的平台事实，不由 renderer 模拟系统窗口按钮。
 
 当前实现：

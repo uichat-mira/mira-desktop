@@ -48,6 +48,7 @@ import providerSettingsRoute from "@/routes/provider-settings/index.js";
 import languageModelRoutes from "@/language-models/routes.js";
 import roleRoute from "@/routes/role/index.js";
 import { ScheduleHost } from "@/schedules/host";
+import { attachScheduleIpc } from "@/schedules/desktop-ipc";
 import scheduleRoute from "@/routes/schedules";
 import { initializeScheduleDatabase } from "@/db/schedule.db";
 import threadRoute from "@/routes/thread/index.js";
@@ -164,7 +165,10 @@ const readSwaggerLogo = async () => {
   return fs.readFile(logoPath);
 };
 
+let scheduleIpc: ReturnType<typeof attachScheduleIpc>;
 const scheduleHost = new ScheduleHost({
+  onStatus: (nextAt) => scheduleIpc?.publish(nextAt),
+  readOnline: () => scheduleIpc?.readOnline() ?? Promise.resolve(false),
   db: getSqlite,
   onError: (error, planId) => app.log.warn({
     planId, error: error instanceof Error ? error.name : "unknown",
@@ -174,7 +178,8 @@ const scheduleHost = new ScheduleHost({
 app.setErrorHandler(sendRouteError);
 
 app.addHook("onClose", async () => {
-  scheduleHost.stop();
+  if (scheduleIpc) scheduleIpc.dispose();
+  else scheduleHost.stop();
   canonicalMessageCleanupService.stop();
   hostNotificationDeliveryService.stop();
   try {
@@ -516,6 +521,7 @@ const start = async () => {
     await setupRoutes();
     await startServer();
     void scheduleHost.start();
+    scheduleIpc = attachScheduleIpc(scheduleHost);
     try {
       atlasHost.start(null);
       try {

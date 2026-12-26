@@ -28,6 +28,7 @@ export type AuthenticatedUser = {
 };
 
 type AccessTokenPayload = {
+  exp?: number;
   sub: string;
   browserProfileId: string;
   username: string;
@@ -342,6 +343,19 @@ function verifyLocalSession(token: string): AccessTokenPayload | null {
     WHERE u.id = ? AND u.is_active = 1 AND u.username = ? AND p.profile_id = ?
   `).get(id, decoded.username, decoded.browserProfileId);
   return row ? decoded : null;
+}
+
+// Hand the scheduler an expiring proof, never the bearer. Its host rechecks
+// the active account and profile binding on every admission and commit.
+export function verifyScheduleLogin(token: string) {
+  const session = verifyLocalSession(token);
+  if (!session || !Number.isSafeInteger(session.exp)) return;
+  const expiresAt = session.exp! * 1000;
+  return {
+    owner: Number(session.sub),
+    profileId: session.browserProfileId,
+    isCurrent: () => Date.now() < expiresAt,
+  };
 }
 
 export function verifyLocalBrowserProfileToken(token: string): string | null {

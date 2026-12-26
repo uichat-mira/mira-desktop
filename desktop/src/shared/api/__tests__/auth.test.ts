@@ -46,9 +46,10 @@ describe("auth api", () => {
   it("getCurrentUser 获取当前用户", async () => {
     vi.mocked(get).mockResolvedValueOnce({ user: sampleUser });
 
-    const result = await getCurrentUser();
+    const { signal } = new AbortController();
+    const result = await getCurrentUser(signal);
 
-    expect(get).toHaveBeenCalledWith("/me");
+    expect(get).toHaveBeenCalledWith("/me", { signal });
     expect(result).toEqual({ user: sampleUser });
   });
 

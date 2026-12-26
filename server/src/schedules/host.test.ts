@@ -1,4 +1,6 @@
 import { randomUUID } from "node:crypto";
+import { EventEmitter } from "node:events";
+import { attachScheduleIpc } from "./desktop-ipc";
 import fs from "node:fs";
 import path from "node:path";
 import Database from "better-sqlite3";
@@ -9,6 +11,7 @@ import {
   initializeAuthDatabase,
   createLocalLoginAccessToken,
   verifyLocalBrowserProfileToken,
+  verifyScheduleLogin,
 } from "@/db/auth.db";
 import { initializeModelConfigDatabase } from "@/db/model-config.db";
 import { initializeKnowledgeBaseDatabase } from "@/db/knowledge-base.db";
@@ -92,6 +95,110 @@ afterEach(() => {
   vi.unstubAllEnvs();
   fs.rmSync(dir, { recursive: true, force: true });
 });
+it("binds the private login only, publishes a scoped time and invalidates old revisions on disconnect", async () => {
+  const statuses: Record<string, unknown>[] = [];
+  const pipe = Object.assign(new EventEmitter(), {
+    connected: true,
+    send: (m: Record<string, unknown>) => {
+      statuses.push(m);
+      return true;
+    },
+  });
+  let bridge: ReturnType<typeof attachScheduleIpc>;
+  host = new ScheduleHost({
+    db: () => db,
+    now: () => now,
+    onError: (e) => errors.push(e),
+    onStatus: (next) => bridge?.publish(next),
+  });
+  plan();
+  await host.setReceiver("reminder", async (o) => o.commit({ kind: "reminder" }));
+  await host.start();
+  bridge = attachScheduleIpc(host, pipe as unknown as Parameters<typeof attachScheduleIpc>[1]);
+  const channel = "mira:schedule:v1";
+  expect(statuses).toEqual([{ channel, type: "ready" }]);
+  const send = (revision: number, value: string | null) =>
+    pipe.emit("message", { channel, type: "session", token: value, revision, online: true });
+  send(1, token);
+  expect(statuses.at(-1)).toEqual({ channel, type: "status", revision: 1, ready: true, nextAt: at });
+  send(2, account().token);
+  expect(statuses.at(-1)).toMatchObject({ revision: 2, ready: true, nextAt: null });
+  send(3, "mira_device_" + "x".repeat(60));
+  expect(statuses.at(-1)).toMatchObject({ revision: 3, ready: false, nextAt: null });
+  send(1, token);
+  now = at;
+  await host.wake("resume");
+  expect(rows()).toHaveLength(0);
+  send(4, token);
+  await vi.waitFor(() => expect(rows()).toHaveLength(1));
+  expect(statuses.at(-1)).toMatchObject({ revision: 4, ready: true, nextAt: at + 24 * H });
+  expect(JSON.stringify(statuses)).not.toContain(token);
+  send(5, null);
+  now = at + 24 * H;
+  await host.wake("timer");
+  expect(rows()).toHaveLength(1);
+  pipe.emit("disconnect");
+  expect(pipe.listenerCount("message")).toBe(0);
+  send(6, token);
+  await host.wake("timer");
+  expect(rows()).toHaveLength(1);
+});
+
+it("requests current connectivity only for network work and discards late replies across logins", async () => {
+  const out: Record<string, unknown>[] = [];
+  const pipe = Object.assign(new EventEmitter(), {
+    connected: true,
+    send: (m: Record<string, unknown>) => {
+      out.push(m);
+      return true;
+    },
+  });
+  let bridge: ReturnType<typeof attachScheduleIpc>;
+  host = new ScheduleHost({
+    db: () => db,
+    now: () => now,
+    onError: (e) => errors.push(e),
+    readOnline: () => bridge!.readOnline(),
+  });
+  const receiver = vi.fn(async ({ commit }: Offer) => commit({ kind: "failed" }));
+  await host.setReceiver("report", receiver);
+  await host.start();
+  bridge = attachScheduleIpc(host, pipe as unknown as Parameters<typeof attachScheduleIpc>[1]);
+  const channel = "mira:schedule:v1";
+  pipe.emit("message", { channel, type: "session", revision: 1, online: true, token });
+  plan("report");
+  plan("report");
+  await host.wake("change");
+  expect(out).toEqual([{ channel, type: "ready" }]);
+  now = at;
+  const pending = host.wake("timer");
+  await vi.waitFor(() => expect(out.at(-1)?.type).toBe("probe"));
+  expect(out).toHaveLength(2);
+  pipe.emit("message", { ...out[1], online: false });
+  await pending;
+  expect(receiver).not.toHaveBeenCalled();
+  const reconnect = host.wake("timer");
+  await vi.waitFor(() => expect(out).toHaveLength(3));
+  pipe.emit("message", { channel, type: "session", revision: 2, online: true, token: null });
+  pipe.emit("message", { ...out[2], online: true });
+  await reconnect;
+  expect(receiver).not.toHaveBeenCalled();
+  pipe.emit("message", { channel, type: "session", revision: 3, online: false, token });
+  await vi.waitFor(() => expect(out).toHaveLength(4));
+  pipe.emit("message", { ...out[3], online: true });
+  await vi.waitFor(() => expect(rows()).toHaveLength(2));
+  expect(errors).toEqual([]);
+  bridge!.dispose();
+});
+it("rejects expired local authority even if the profile is still active", async () => {
+  const proof = verifyScheduleLogin(token)!;
+  expect(proof.isCurrent()).toBe(true);
+  vi.useFakeTimers({ toFake: ["Date"] });
+  vi.setSystemTime(Date.now() + 25 * H);
+  expect(proof.isCurrent()).toBe(false);
+  expect(verifyScheduleLogin(token)).toBeUndefined();
+});
+
 it("sleeps with zero plans, arms one bounded timer for 100 future items and cleans up", async () => {
   vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
   await connect();

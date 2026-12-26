@@ -53,6 +53,7 @@ export async function dispatch(
   online: () => boolean,
   receiver: Receiver | undefined,
   manual?: Manual,
+  readOnline?: () => Promise<boolean>,
 ) {
   const repo = new ScheduleRepository(db);
   const plan = repo.get(owner, id);
@@ -169,7 +170,9 @@ export async function dispatch(
   } else if (due?.action === "expired" || due?.action === "confirm") {
     commit({ kind: due.action });
   } else {
-    if (!receiver || (needsNetwork && (!online() || busy(db, plan, true)))) return;
+    if (!receiver || (needsNetwork && busy(db, plan, true))) return;
+    if (needsNetwork && !(readOnline ? await readOnline() : online())) return;
+    if (!current()) throw conflict();
     await validateSource(owner, plan.definition);
     if (!current()) throw conflict();
     try {

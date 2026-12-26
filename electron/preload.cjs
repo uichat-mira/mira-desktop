@@ -53,6 +53,7 @@ contextBridge.exposeInMainWorld("desktopRuntime", desktopRuntime);
 
 contextBridge.exposeInMainWorld("desktopShell", {
   openExternal: (url) => ipcRenderer.invoke("desktop:open-external", url),
+  syncScheduleSession: (token) => ipcRenderer.invoke("schedule:session", token),
 });
 
 contextBridge.exposeInMainWorld("desktopUserTerminal", {

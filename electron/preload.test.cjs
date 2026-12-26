@@ -78,7 +78,7 @@ test("preload exposes capability-specific native bridges and no generic IPC pass
   assert.deepEqual(Object.keys(exposed.get("desktopWorkspaceFiles")), ["perform"]);
   assert.deepEqual(Object.keys(exposed.get("desktopUserTerminal")), ["mount","close"]);
   const desktopShell = exposed.get("desktopShell");
-  assert.deepEqual(Object.keys(desktopShell), ["openExternal"]);
+  assert.deepEqual(Object.keys(desktopShell), ["openExternal", "syncScheduleSession"]);
 
   const desktopBrowser = exposed.get("desktopBrowser");
   assert.deepEqual(Object.keys(desktopBrowser).sort(), [
@@ -110,6 +110,8 @@ test("preload maps named bridges to internal desktop IPC channels", async () => 
   const { exposed, invocations } = loadPreload();
 
   await exposed.get("desktopShell").openExternal("https://example.com");
+  await exposed.get("desktopShell").syncScheduleSession("local-token");
+  await exposed.get("desktopShell").syncScheduleSession(null);
   const desktopBrowser = exposed.get("desktopBrowser");
   await desktopBrowser.acquire("local-token");
   await desktopBrowser.clearProfile("lease-a");
@@ -137,6 +139,8 @@ test("preload maps named bridges to internal desktop IPC channels", async () => 
 
   assert.deepEqual(invocations, [
     ["desktop:open-external", "https://example.com"],
+    ["schedule:session", "local-token"],
+    ["schedule:session", null],
     [DESKTOP_BROWSER_CHANNELS.acquire, "local-token"],
     [DESKTOP_BROWSER_CHANNELS.clearProfile, "lease-a"],
     [DESKTOP_BROWSER_CHANNELS.readSettings,"local-token"],

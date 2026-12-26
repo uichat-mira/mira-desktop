@@ -81,6 +81,13 @@ export function getRuntimeDescription(runtime = getDesktopRuntime()) {
   return "当前为浏览器预览模式，状态检查通过 /api 代理访问后端。";
 }
 
+export async function syncScheduleSession(token: string | null): Promise<void> {
+  if (!isDesktopShell()) return;
+  const sync = globalThis.window?.desktopShell?.syncScheduleSession;
+  if (!sync) throw new Error("Schedule session bridge unavailable");
+  await sync(token);
+}
+
 export async function openExternalUrl(url: string) {
   const trimmedUrl = url.trim();
   const runtime = getDesktopRuntime();

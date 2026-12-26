@@ -32,6 +32,7 @@ declare global {
     };
     desktopShell?: {
       openExternal: (url: string) => Promise<unknown>;
+      syncScheduleSession?: (token: string | null) => Promise<void>;
     };
     desktopUserTerminal?: import("./shared/platform/desktopUserTerminal").DesktopUserTerminal;
     desktopWorkspaceFiles?: import("./shared/platform/desktopWorkspaceFiles").DesktopWorkspaceFilesBridge;

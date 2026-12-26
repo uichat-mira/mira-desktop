@@ -44,6 +44,7 @@ Electron preload 只暴露具名、按 capability 划分的最小 surface：
   - `backendUrl`
 - `window.desktopShell`
   - `openExternal(url)`
+  - `syncScheduleSession(localLoginToken | null)`，仅同步桌面本机登录的建立与撤销
 - `window.desktopBrowser`
   - `acquire(localLoginToken)`
   - `revoke()` / `clearProfile(lease)`
@@ -62,6 +63,16 @@ Electron preload 只暴露具名、按 capability 划分的最小 surface：
 
 Electron 直接暴露 Node 平台值，Windows 为 `win32`、macOS 为
 `darwin`。renderer 通过 shared platform adapter 消费统一的 `desktopRuntime` 合同；业务代码不直接读取 preload globals。
+
+### 本机计划生命周期
+
+AuthProvider 在 `/me` 验证成功后通过 shared/platform/desktopRuntime 同步本机登录，切号、失效和登出时传 `null`。组件卸载仅取消该窗口未完成的验证。preload 只调用固定的 `schedule:session`。Main 检查当前主窗口、顶层 frame 和应用入口，拒绝子 frame 与其他来源。网页预览没有这个入口。
+
+Electron 与其受管子进程使用现有私有 IPC 上的 `mira:schedule:v1`。子进程监听就绪后发送 ready，主进程发送带递增序号的 session。只有 session 可携带本机登录凭据。Main 仅在内存持有当前凭据，供子进程重启或恢复调度时重验，调度模块不写盘、不记录凭据。Server 使用已有本机登录校验提取账号、配置身份和到期时间，调度宿主在受理前复核。切号时先清空托盘投影，旧序号的状态和迟到回复失效。IPC 断开后该子进程停止调度。
+
+- status 只投影就绪状态和 UTC 时间，托盘按本机时间展示，未携带计划标题、正文或账号。
+- resume 与 network 进入同一个到期检查。报告和晨报在交给接收器前通过 probe 向 Main 复核当前系统联网信号，同期请求合并，超时按离线处理。系统联网信号无法保证外部服务可用。
+- 没有给 renderer 增加指定账号、控制宿主、模拟唤醒或读取其他账号计划的接口。独立启动的 Server 不具备本机自动调度身份。
 
 ### Desktop Browser native boundary
 
