@@ -14,7 +14,8 @@ const mocks = vi.hoisted(() => ({
 vi.mock("@/db/auth.db.js", () => ({
   getAuthUserFromRequest: mocks.getAuthUserFromRequest,
 }));
-vi.mock("@/services/attachment-storage.service.js", () => ({
+vi.mock("@/services/attachment-storage.service.js", async (importOriginal) => ({
+  ...await importOriginal<typeof import("@/services/attachment-storage.service.js")>(),
   attachmentStorageService: { save: mocks.save, remove: mocks.remove },
 }));
 vi.mock("@/services/chat-file-context.service.js", () => ({

@@ -12,7 +12,7 @@ export type WecomIntegrationStatus = {
   smartRobotKnowledgeBaseId: string | null;
   smartRobot: {
     enabled: boolean;
-    status: "idle" | "connecting" | "connected" | "stopped" | "error";
+    status: "idle" | "connecting" | "reconnecting" | "connected" | "stopped" | "error";
     botId: string;
     hasSecret: boolean;
     lastError: string | null;

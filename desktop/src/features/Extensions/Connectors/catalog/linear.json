@@ -1,0 +1,22 @@
+{
+  "name": "Linear",
+  "logo": "linear.svg",
+  "homepage": "https://linear.app/docs/mcp",
+  "category": "productivity",
+  "description": {
+    "zh": "只读访问 Linear 工作区的项目、Issue 与评论。适用于已用 Linear 管理任务的团队，每个工作区单独授权。",
+    "en": "Read-only access to projects, issues and comments in a Linear workspace. For teams using Linear; authorize each workspace separately."
+  },
+  "pricing": "account",
+  "provider": "official",
+  "publisher": "Linear",
+  "mcpServers": {
+    "Linear": {
+      "url": "https://mcp.linear.app/mcp/readonly",
+      "auth": "oauth",
+      "oauth": {
+        "scope": "read"
+      }
+    }
+  }
+}

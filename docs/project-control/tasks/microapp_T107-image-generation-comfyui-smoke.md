@@ -12,8 +12,8 @@ related:
   - docs/project-control/tasks/microapp_T103-image-generation-server-http-surface.md
   - docs/project-control/tasks/microapp_T105-image-generation-desktop-debug-workspace.md
   - docs/project-control/tasks/microapp_T106-image-generation-desktop-entry-integration.md
-  - docs/microapp/image-generation-comfyui-smoke-guide.md
-  - docs/microapp/workflows/image_z_image_turbo.comfyui-api.json
+  - docs/archive/microapp/image-generation-comfyui-smoke-guide.md
+  - docs/archive/microapp/workflows/image_z_image_turbo.comfyui-api.json
 task_state: DONE
 ---
 
@@ -55,7 +55,7 @@ task_state: DONE
 2. 切到 `Workflow 模式`
 3. provider 自动收敛到 `ComfyUI Local`
 4. 使用仓库内样例 workflow：
-   - `docs/microapp/workflows/image_z_image_turbo.comfyui-api.json`
+   - `docs/archive/microapp/workflows/image_z_image_turbo.comfyui-api.json`
 5. 不改 workflow 主 prompt，只改别的可观察参数后提交
 6. 观察真实任务终态，或者在进入任务生命周期前拿到明确的环境阻塞错误，并保留证据
 
@@ -105,7 +105,7 @@ task_state: DONE
 #### Round 1
 
 - 使用 workflow：
-  - `docs/microapp/workflows/image_z_image_turbo.comfyui-api.json`
+  - `docs/archive/microapp/workflows/image_z_image_turbo.comfyui-api.json`
 - 本次没有改 workflow 主 prompt。
 - 本次只改了两个非 prompt 参数：
   - `57:3.inputs.seed`

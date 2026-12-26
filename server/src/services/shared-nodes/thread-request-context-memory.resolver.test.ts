@@ -14,7 +14,6 @@ describe("resolveMemoryContext", () => {
         contextSummaryUpdatedAt: null,
         memoryContext: null,
         memoryContextUpdatedAt: null,
-        agentEnabled: false,
       },
       userId: 1,
     });
@@ -30,7 +29,6 @@ describe("resolveMemoryContext", () => {
         contextSummaryUpdatedAt: null,
         memoryContext: "用户长期偏好：优先看结论，再展开理由。",
         memoryContextUpdatedAt: "2026-06-27T00:00:00.000Z",
-        agentEnabled: false,
       },
       userId: 1,
     });

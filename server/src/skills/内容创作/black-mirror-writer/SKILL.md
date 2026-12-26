@@ -1,12 +1,12 @@
 ---
-id: black-mirror-writer
 name: black-mirror-writer
-displayName: 黑镜小说工坊
-description: 把现实技术、平台规则和普通人的生活摩擦，推演成带有社会讽刺和冷峻后果的近未来故事。
-version: 1.0.0
-source: Mira Lab
-category: 内容创作
-visibility: public
+description: "把现实技术、平台规则和普通人的生活摩擦，推演成带有社会讽刺和冷峻后果的近未来故事。"
+metadata:
+  displayName: "黑镜小说工坊"
+  version: "1.0.0"
+  category: "内容创作"
+  visibility: "public"
+  source: "Mira Lab"
 ---
 
 # 黑镜小说工坊

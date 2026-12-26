@@ -2,6 +2,7 @@
 import { render, screen } from "@testing-library/react";
 import {
   createMemoryRouter,
+  matchRoutes,
   MemoryRouter,
   RouterProvider,
   useRoutes,
@@ -27,38 +28,13 @@ vi.mock("@/features/Settings/pages/General/index", () => ({
 vi.mock("@/features/Settings/pages/Personalization/index", () => ({
   default: () => <div data-testid="personalization-page">personalization-page</div>,
 }));
-vi.mock("@/features/Settings/pages/ModelSetting", () => ({
-  default: () => null,
-}));
-vi.mock("@/features/Settings/pages/Tools/index", () => ({
-  default: () => null,
-}));
+vi.mock("@/features/Settings/pages/ProviderSetting", () => ({ default: () => <div data-testid="provider-settings-page" /> }));
+vi.mock("@/features/Settings/pages/Browser", () => ({ default: () => <div data-testid="browser-settings-page" /> }));
 vi.mock("@/features/Settings/pages/Personas/index", () => ({
   default: () => null,
 }));
-vi.mock("@/features/Settings/pages/MicroApps/index", () => ({
-  default: () => null,
-}));
-vi.mock("@/features/Settings/pages/MicroApps/Detail", () => ({
-  default: () => null,
-}));
-vi.mock("@/features/Settings/pages/MicroApps/Notion", () => ({
-  default: () => <div data-testid="notion-micro-app-page">notion-micro-app-page</div>,
-}));
-vi.mock("@/features/Settings/pages/MicroApps/NewsHub", () => ({
-  default: () => <div data-testid="news-hub-page">news-hub-page</div>,
-}));
-vi.mock("@/features/Settings/pages/MicroApps/ImageGeneration", () => ({
-  default: () => <div data-testid="image-generation-studio-page">image-generation-studio-page</div>,
-}));
-vi.mock("@/features/Settings/pages/MicroApps/ComputerUse", () => ({
-  default: () => <div data-testid="computer-use-debugger-page">computer-use-debugger-page</div>,
-}));
-vi.mock("@/features/Settings/pages/MicroApps/MailCenter", () => ({
-  default: () => <div data-testid="mail-center-page">mail-center-page</div>,
-}));
-vi.mock("@/features/Settings/pages/MicroApps/Tts", () => ({
-  default: () => <div data-testid="tts-studio-page">tts-studio-page</div>,
+vi.mock("@/features/Settings/pages/Speech", () => ({
+  default: () => <div data-testid="speech-page">speech-page</div>,
 }));
 
 function NavigationProbe() {
@@ -76,12 +52,43 @@ function NavigationProbe() {
 }
 
 describe("settings routes", () => {
+  it("mounts a separate provider settings page", () => {
+    render(<MemoryRouter><NavigationProbe /></MemoryRouter>);
+    expect(screen.getByText("settings.navigation.providers:/settings/providers:basic:35:exact:false")).toBeInTheDocument();
+    const router = createMemoryRouter([{path: "/settings", children: settingsRoutes}], {initialEntries: ["/settings/providers"]});
+    render(<RouterProvider router={router} />);
+    expect(screen.getByTestId("provider-settings-page")).toBeInTheDocument();
+  });
+  it("exposes the new Agent execution strength settings route", () => {
+    render(<MemoryRouter><NavigationProbe /></MemoryRouter>);
+    expect(settingsRoutes.some(route=>route.path==="agent")).toBe(true);
+    expect(screen.getByText("settings.navigation.agent:/settings/agent:basic:40:exact:false")).toBeInTheDocument();
+  });
+
+  it("retired tools URL opens the single capability workbench without a settings menu item", async () => {
+    function TestRoutes() {
+      return useRoutes([{path:"/settings",children:settingsRoutes},
+        {path:"/extensions/capabilities",element:<div data-testid="capabilities" />}]);
+    }
+    render(<MemoryRouter initialEntries={["/settings/tools"]}><NavigationProbe /><TestRoutes /></MemoryRouter>);
+    expect(await screen.findByTestId("capabilities")).toBeInTheDocument();
+    expect(screen.queryByText(/settings.navigation.tools/)).not.toBeInTheDocument();
+  });
+  it("exposes Reach under integrations as a first-level settings destination", () => {
+    render(<MemoryRouter><NavigationProbe /></MemoryRouter>);
+    expect(screen.getByText("settings.navigation.browser:/settings/browser:integration:10:exact:false")).toBeInTheDocument();
+    expect(screen.getByText("settings.navigation.channels:/settings/channels:integration:15:exact:false")).toBeInTheDocument();
+    expect(screen.queryByText(/enterpriseIntegrations/)).not.toBeInTheDocument();
+    const router=createMemoryRouter([{path:"/settings",children:settingsRoutes}],{initialEntries:["/settings/browser"]});
+    render(<RouterProvider router={router} />);
+    expect(screen.getByTestId("browser-settings-page")).toBeInTheDocument();
+  });
   it("removes Cloud Account from settings routes and navigation", () => {
     expect(settingsRoutes.some((route) => route.path === "account")).toBe(false);
     render(<MemoryRouter><NavigationProbe /></MemoryRouter>);
     expect(screen.queryByText(/settings.navigation.account/)).not.toBeInTheDocument();
   });
-  it("redirects the legacy settings MCP URL to the connector marketplace", async () => {
+  it("redirects the legacy settings MCP URL to the connector list", async () => {
     function TestRoutes() {
       const location = useLocation();
       const routes = useRoutes([
@@ -92,14 +99,16 @@ describe("settings routes", () => {
     }
     render(<MemoryRouter initialEntries={["/settings/mcp"]}><TestRoutes /></MemoryRouter>);
     await screen.findByTestId("connector-market");
-    expect(screen.getByTestId("route-location")).toHaveTextContent("/extensions/connectors?view=external");
+    expect(screen.getByTestId("route-location")).toHaveTextContent("/extensions/connectors");
   });
   it("includes mcp route in route objects", () => {
     expect(settingsRoutes.some((route) => route.path === "mcp")).toBe(true);
   });
 
-  it("includes the enterprise integrations route", () => {
-    expect(settingsRoutes.some((route) => route.path === "integrations")).toBe(true);
+  it("retires enterprise integrations while keeping channels reachable", () => {
+    const routes = [{ path: "/settings", children: settingsRoutes }];
+    expect(matchRoutes(routes, "/settings/integrations")).toBeNull();
+    expect(matchRoutes(routes, "/settings/channels")).not.toBeNull();
   });
 
   it("omits the migrated MCP entry from settings navigation", () => {
@@ -114,16 +123,19 @@ describe("settings routes", () => {
     ).not.toBeInTheDocument();
   });
 
-  it("includes personalization below general and mounts its page", () => {
+  it("includes general and personalization in basic settings and mounts personalization", () => {
     render(
       <MemoryRouter>
         <NavigationProbe />
       </MemoryRouter>,
     );
 
+    expect(screen.getByText("settings.navigation.general:/settings/general:basic:10:exact:false")).toBeInTheDocument();
+    expect(screen.queryByText(/model-setting/)).not.toBeInTheDocument();
+    expect(screen.getByText("settings.navigation.providers:/settings/providers:basic:35:exact:false")).toBeInTheDocument();
     expect(
       screen.getByText(
-        "settings.navigation.personalization:/settings/personalization:general:20:exact:false",
+        "settings.navigation.personalization:/settings/personalization:basic:20:exact:false",
       ),
     ).toBeInTheDocument();
 
@@ -141,41 +153,20 @@ describe("settings routes", () => {
     expect(screen.getByTestId("personalization-page")).toBeInTheDocument();
   });
 
-
-  it("includes micro apps route in navigation items", () => {
-    render(
-      <MemoryRouter>
-        <NavigationProbe />
-      </MemoryRouter>,
-    );
-
-    expect(
-      screen.getByText("settings.navigation.microApps:/settings/micro-apps:app:15:prefix:false"),
-    ).toBeInTheDocument();
+  it("omits the retired micro apps section from settings navigation", () => {
+    render(<MemoryRouter><NavigationProbe /></MemoryRouter>);
+    expect(screen.queryByText(/microApps|micro-apps/)).not.toBeInTheDocument();
   });
 
-  it("marks micro apps navigation as prefix-matched for detail pages", () => {
-    render(
-      <MemoryRouter>
-        <NavigationProbe />
-      </MemoryRouter>,
-    );
-
-    expect(
-      screen.getByText("settings.navigation.microApps:/settings/micro-apps:app:15:prefix:false"),
-    ).toBeInTheDocument();
+  it.each([
+    "", "github", "notion", "app-1", "news-hub", "image-generation-studio",
+    "computer-use-studio", "mail-center", "tts-studio",
+  ])("does not resolve the retired settings URL for micro-apps/%s", (page) => {
+    const routes = [{ path: "/settings", children: settingsRoutes }];
+    expect(matchRoutes(routes, `/settings/micro-apps/${page}`)).toBeNull();
   });
 
-  it("includes the news hub route under the micro apps path", () => {
-    const microAppsRoute = settingsRoutes.find((route) => route.path === "micro-apps");
-    expect(
-      microAppsRoute?.children?.some(
-        (route) => route.path === "news-hub",
-      ),
-    ).toBe(true);
-  });
-
-  it("mounts the news hub page at /settings/micro-apps/news-hub", () => {
+  it("mounts voice settings at /settings/speech", () => {
     const router = createMemoryRouter(
       [
         {
@@ -184,139 +175,12 @@ describe("settings routes", () => {
         },
       ],
       {
-        initialEntries: ["/settings/micro-apps/news-hub"],
+        initialEntries: ["/settings/speech"],
       },
     );
 
     render(<RouterProvider router={router} />);
 
-    expect(screen.getByTestId("news-hub-page")).toBeInTheDocument();
-  });
-
-
-  it("mounts the Notion micro app at /settings/micro-apps/notion", () => {
-    const router = createMemoryRouter(
-      [
-        {
-          path: "/settings",
-          children: settingsRoutes,
-        },
-      ],
-      {
-        initialEntries: ["/settings/micro-apps/notion"],
-      },
-    );
-
-    render(<RouterProvider router={router} />);
-
-    expect(screen.getByTestId("notion-micro-app-page")).toBeInTheDocument();
-  });
-
-  it("includes the image generation studio route under the micro apps path", () => {
-    const microAppsRoute = settingsRoutes.find((route) => route.path === "micro-apps");
-    expect(
-      microAppsRoute?.children?.some(
-        (route) => route.path === "image-generation-studio",
-      ),
-    ).toBe(true);
-  });
-
-  it("mounts the image generation studio page at /settings/micro-apps/image-generation-studio", () => {
-    const router = createMemoryRouter(
-      [
-        {
-          path: "/settings",
-          children: settingsRoutes,
-        },
-      ],
-      {
-        initialEntries: ["/settings/micro-apps/image-generation-studio"],
-      },
-    );
-
-    render(<RouterProvider router={router} />);
-
-    expect(screen.getByTestId("image-generation-studio-page")).toBeInTheDocument();
-  });
-
-  it("includes the computer use route under the micro apps path", () => {
-    const microAppsRoute = settingsRoutes.find((route) => route.path === "micro-apps");
-    expect(
-      microAppsRoute?.children?.some(
-        (route) => route.path === "computer-use-studio",
-      ),
-    ).toBe(true);
-  });
-
-  it("mounts the debugger page at /settings/micro-apps/computer-use-studio", () => {
-    const router = createMemoryRouter(
-      [
-        {
-          path: "/settings",
-          children: settingsRoutes,
-        },
-      ],
-      {
-        initialEntries: ["/settings/micro-apps/computer-use-studio"],
-      },
-    );
-
-    render(<RouterProvider router={router} />);
-
-    expect(screen.getByTestId("computer-use-debugger-page")).toBeInTheDocument();
-  });
-
-  it("includes the mail center route under the micro apps path", () => {
-    const microAppsRoute = settingsRoutes.find((route) => route.path === "micro-apps");
-    expect(
-      microAppsRoute?.children?.some(
-        (route) => route.path === "mail-center",
-      ),
-    ).toBe(true);
-  });
-
-  it("mounts the mail center page at /settings/micro-apps/mail-center", () => {
-    const router = createMemoryRouter(
-      [
-        {
-          path: "/settings",
-          children: settingsRoutes,
-        },
-      ],
-      {
-        initialEntries: ["/settings/micro-apps/mail-center"],
-      },
-    );
-
-    render(<RouterProvider router={router} />);
-
-    expect(screen.getByTestId("mail-center-page")).toBeInTheDocument();
-  });
-
-  it("includes the tts studio route under the micro apps path", () => {
-    const microAppsRoute = settingsRoutes.find((route) => route.path === "micro-apps");
-    expect(
-      microAppsRoute?.children?.some(
-        (route) => route.path === "tts-studio",
-      ),
-    ).toBe(true);
-  });
-
-  it("mounts the tts studio page at /settings/micro-apps/tts-studio", () => {
-    const router = createMemoryRouter(
-      [
-        {
-          path: "/settings",
-          children: settingsRoutes,
-        },
-      ],
-      {
-        initialEntries: ["/settings/micro-apps/tts-studio"],
-      },
-    );
-
-    render(<RouterProvider router={router} />);
-
-    expect(screen.getByTestId("tts-studio-page")).toBeInTheDocument();
+    expect(screen.getByTestId("speech-page")).toBeInTheDocument();
   });
 });

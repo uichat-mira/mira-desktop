@@ -1,8 +1,8 @@
 import fs from "node:fs";
 import path from "node:path";
-import { PassThrough } from "node:stream";
 import Fastify from "fastify";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { imageGenerationSettingsRepository } from "@/db/repositories/image-generation-settings.repository.js";
 import mcpRoutes from "./routes.js";
 import {
   clearHarnessRegistry,
@@ -13,12 +13,13 @@ import {
   clearHarnessInvocations,
   getHarnessInvocation,
 } from "../harness/invocations.js";
-import { resetHarnessRuntime } from "./bootstrap.js";
-import { clearWorkspaceSelection } from "./workspace.js";
-import { clearExternalMcpServers } from "./external.js";
-import { clearToolLabBrowserRuns, createToolLabBrowserRun } from "./tool-lab-browser-runs.js";
+import { resetHarnessRuntime } from "@/harness/runtime.js";
+import { clearWorkspaceSelection } from "../tools/workspace.js";
+import { clearExternalMcpServers, createExternalMcpServer, getExternalMcpServer } from "./external.js";
+import { clearToolLabBrowserRuns, createToolLabBrowserRun } from "../tools/tool-lab-browser-runs.js";
 import { sendRouteError } from "@/utils/route-errors.js";
 import { getLoggerConfig } from "@/logger";
+import { initializeAuthDatabase } from "@/db/auth.db";
 import { initializeKnowledgeBaseDatabase } from "@/db/knowledge-base.db";
 import { initializeModelConfigDatabase } from "@/db/model-config.db";
 import { integrationCapabilitiesRepository } from "@/db/repositories/integration-capabilities.repository.js";
@@ -28,114 +29,20 @@ import { resolveWecomConfig } from "@/integrations/wecom/config.js";
 import {
   createTimestampedTestArtifactPath,
 } from "@/test-support/artifacts.js";
-import { createComputerUseBrowserTools } from "./tools/browser-tools.tool.js";
-import {
-  browserAttachedActTool,
-  browserAttachedBrowseTool,
-  browserAttachedLookTool,
-  browserAttachedTransferTool,
-} from "./tools/browser-attached.tool.js";
+import { createComputerUseBrowserTools } from "../tools/native/browser-tools.tool.js";
+import { ToolApprovalRequiredError } from "../tools/core/errors.js";
+import type { ToolImplementation } from "../tools/core/definitions.js";
 
-type StdioMockHandler = (request: {
-  method?: string;
-  params?: Record<string, unknown>;
-}) => {
-  result?: unknown;
-  error?: { code?: number; message?: string };
-} | null;
-
-const stdioMockHandlers: StdioMockHandler[] = [];
-
-const encodeStdioFrame = (payload: unknown) => {
-  return Buffer.from(`${JSON.stringify(payload)}\n`, "utf8");
-};
-
-vi.mock("node:child_process", async (importOriginal) => {
-  const actual = await importOriginal<typeof import("node:child_process")>();
-  return {
-    ...actual,
-    spawn: vi.fn((_command: string, _args: string[]) => {
-      const stdout = new PassThrough();
-      const stderr = new PassThrough();
-      const stdin = new PassThrough();
-      const exitHandlers: Array<(code: number | null, signal: NodeJS.Signals | null) => void> = [];
-      const errorHandlers: Array<(error: Error) => void> = [];
-      const handler = stdioMockHandlers.shift();
-      let buffer = "";
-      let killed = false;
-
-      const processMock = {
-        stdout,
-        stderr,
-        stdin,
-        killed,
-        kill: vi.fn(() => {
-          killed = true;
-          processMock.killed = true;
-          for (const exitHandler of exitHandlers) {
-            exitHandler(0, null);
-          }
-          return true;
-        }),
-        on: vi.fn((event: string, callback: (...args: unknown[]) => void) => {
-          if (event === "exit") {
-            exitHandlers.push(callback as (code: number | null, signal: NodeJS.Signals | null) => void);
-          }
-          if (event === "error") {
-            errorHandlers.push(callback as (error: Error) => void);
-          }
-          return processMock;
-        }),
-      };
-
-      stdin.on("data", (chunk: Buffer) => {
-        buffer += chunk.toString("utf8");
-        while (true) {
-          const newlineIndex = buffer.indexOf("\n");
-          if (newlineIndex === -1) {
-            return;
-          }
-
-          const line = buffer.slice(0, newlineIndex).trim();
-          buffer = buffer.slice(newlineIndex + 1);
-          if (!line) {
-            continue;
-          }
-
-          let request: { id?: string | number; method?: string; params?: Record<string, unknown> };
-          try {
-            request = JSON.parse(line) as {
-              id?: string | number;
-              method?: string;
-              params?: Record<string, unknown>;
-            };
-          } catch (error) {
-            for (const errorHandler of errorHandlers) {
-              errorHandler(error instanceof Error ? error : new Error(String(error)));
-            }
-            return;
-          }
-
-          const response = handler?.({
-            method: request.method,
-            params: request.params,
-          });
-          if (request.id !== undefined && response) {
-            stdout.write(
-              encodeStdioFrame({
-                jsonrpc: "2.0",
-                id: request.id,
-                ...(response.error ? { error: response.error } : { result: response.result }),
-              }),
-            );
-          }
-        }
-      });
-
-      return processMock;
-    }),
+// Represents the legacy pending browser invocation at the execution boundary.
+// Current browser calls use the real policy and never require this gate.
+const legacyBrowserApprovalFixture = (tool: ToolImplementation): ToolImplementation =>
+  tool.definition.id !== "browser_navigate" ? tool : {
+    ...tool,
+    execute: context => {
+      if (!context.approval?.granted) throw new ToolApprovalRequiredError("Legacy pending browser approval");
+      return tool.execute(context);
+    },
   };
-});
 
 const tempRoot = createTimestampedTestArtifactPath("workspace", "rag-demo-mcp-routes");
 const tempDatabasePath = createTimestampedTestArtifactPath("db", "rag-demo-mcp-routes", ".sqlite");
@@ -177,6 +84,57 @@ const createToolLabApp = async () => {
 };
 
 describe("mcp routes", () => {
+  it("limits OAuth management and discovery to the connector owner", async () => {
+    const app = await createToolLabApp();
+    const root = "/mcp/external/servers";
+    const headers = { "x-test-user": "11" };
+    const other = { "x-test-user": "12" };
+    const config = { url: "https://example.invalid/mcp", auth: "oauth" };
+    const payload = { disclaimerAccepted: true, servers: [{ name: "Private", config }] };
+    try {
+      expect((await app.inject({ method: "POST", url: root + "/import", payload })).statusCode).toBe(400);
+      const result = await app.inject({ method: "POST", url: root + "/import", headers, payload });
+      expect(result.statusCode).toBe(200);
+      const url = root + "/" + result.json().data[0];
+      expect((await app.inject({ url, headers })).json().data).toMatchObject({ oauth: "required", enabled: false });
+      expect((await app.inject({ url: root, headers: other })).json().data).toEqual([]);
+      for (const path of ["/discover", "/oauth/start", "/oauth/revoke"]) {
+        expect((await app.inject({ method: "POST", url: url + path, headers: other })).statusCode).toBe(404);
+      }
+      expect((await app.inject({ method: "DELETE", url, headers: other })).statusCode).toBe(404);
+      expect((await app.inject({ method: "POST", url: url + "/oauth/revoke", headers })).statusCode).toBe(200);
+    } finally {
+      await app.close();
+    }
+  });
+
+
+  it("manages native image generation without a microapp or a credential round trip", async () => {
+    imageGenerationSettingsRepository.initialize();
+    const app = await createToolLabApp();
+    const url = "/mcp/image-generation/config";
+    const payload = { baseUrl: "https://example.invalid/v1", modelId: "gpt-image-1" };
+    const readiness = async () => (await app.inject({ url: "/mcp/image-generation/readiness" })).json().data.state;
+    try {
+      const save = await app.inject({ method: "PUT", url, payload: { ...payload, apiKey: "fixture-secret" } });
+      expect(save.statusCode).toBe(200);
+      expect(save.body).not.toContain("fixture-secret");
+      expect((await app.inject({ url })).json().data).toEqual({ ...payload, enabled: true, hasApiKey: true });
+      expect(await readiness()).toBe("ready");
+      const toggle = await app.inject({ method: "PUT", url: "/mcp/image-generation/enabled", payload: { enabled: false } });
+      expect(toggle.statusCode).toBe(200);
+      expect(await readiness()).toBe("unavailable");
+      const edit = await app.inject({ method: "PUT", url, payload: { ...payload, modelId: "new" } });
+      expect(edit.json().data.enabled).toBe(false);
+      for (const baseUrl of ["https://other.invalid", "https://example.invalid/v2", "file:///tmp"]) {
+        expect((await app.inject({ method: "PUT", url, payload: { ...payload, baseUrl } })).statusCode).toBe(400);
+      }
+      expect(imageGenerationSettingsRepository.credentials()).toMatchObject({
+        apiKey: "fixture-secret", baseUrl: payload.baseUrl, modelId: "new", enabled: false,
+      });
+    } finally { await app.close(); }
+  });
+
   beforeEach(() => {
     fs.mkdirSync(tempRoot, { recursive: true });
     process.env.UI_CHAT_WORKSPACE_ROOT = tempRoot;
@@ -190,7 +148,7 @@ describe("mcp routes", () => {
     clearExternalMcpServers();
     clearToolLabBrowserRuns();
     vi.unstubAllGlobals();
-    stdioMockHandlers.length = 0;
+    initializeAuthDatabase();
     initializeModelConfigDatabase();
     initializeKnowledgeBaseDatabase();
     wecomSettingsRepository.initialize();
@@ -199,6 +157,7 @@ describe("mcp routes", () => {
   });
 
   afterEach(() => {
+    clearExternalMcpServers();
     fs.rmSync(tempRoot, { recursive: true, force: true });
     delete process.env.DATABASE_URL;
     delete process.env.UI_CHAT_DATABASE_DIR;
@@ -206,7 +165,58 @@ describe("mcp routes", () => {
     restoreWebSearchEnv();
     clearWorkspaceSelection();
     vi.unstubAllGlobals();
-    stdioMockHandlers.length = 0;
+  });
+
+  it("rejects retired Chrome tools even when an old session calls their IDs directly", async () => {
+    const app = await createToolLabApp();
+    try {
+      const headers = { "x-test-user": "1" };
+      for (const url of ["/mcp/tools", "/mcp/tools?source=agent_intent"]) {
+        const response = await app.inject({ method: "GET", url, headers });
+        expect(response.statusCode).toBe(200);
+        expect(response.body).not.toContain("browser_attached_");
+      }
+      for (const action of ["look", "browse", "act", "transfer"]) {
+        const toolId = "browser_attached_" + action;
+        expect(getToolImplementation(toolId)).toBeUndefined();
+        for (const url of ["/mcp/invocations", "/mcp/invocations/stream", "/mcp/invocations/old-session/approval"]) {
+          const payload = url.endsWith("/approval") ? { toolId, decision: "approved" } : { toolId, args: {} };
+          const response = await app.inject({ method: "POST", url, headers, payload });
+          // Reject stale IDs before opening SSE or looking up an approval.
+          expect(response.statusCode).toBe(404);
+          expect(response.headers["content-type"]).toContain("application/json");
+          expect(response.json()).toMatchObject({
+            success: false, code: "NOT_FOUND", message: "Tool is unavailable on this surface.",
+          });
+        }
+      }
+    } finally {
+      await app.close();
+    }
+  });
+
+  it("keeps native Office tools out of direct MCP enumeration and execution", async () => {
+    const app = await createToolLabApp();
+    try {
+      expect(getToolImplementation("office_document")).toBeUndefined();
+      expect(getToolImplementation("office_pdf")).toBeUndefined();
+      for (const url of ["/mcp/tools", "/mcp/tools?source=agent_intent"]) {
+        const response = await app.inject({ method: "GET", url, headers: {"x-test-user":"1"} });
+        expect(response.statusCode).toBe(200);
+        expect(response.body).not.toContain('"id":"office_document"');
+        expect(response.body).not.toContain('"id":"office_pdf"');
+        expect(response.body).not.toContain('"id":"office_presentation"');
+        expect(response.body).not.toContain('"id":"office_spreadsheet"');
+      }
+      for (const url of ["/mcp/invocations", "/mcp/invocations/stream"]) {
+        for (const toolId of ["office_document","office_pdf","office_presentation","office_spreadsheet","mcp:builtin~wenshu:tool:docx_create"]) {
+          const response = await app.inject({ method: "POST", url, headers: {"x-test-user":"1"},
+            payload: {toolId,args:{operation:"create",outputPath:"forged.docx",title:"No"}} });
+          expect(response.statusCode).toBe(404);
+        }
+      }
+      expect(fs.existsSync(path.join(tempRoot,"forged.docx"))).toBe(false);
+    } finally { await app.close(); }
   });
 
   it("lists tools/resources and streams invocation events", async () => {
@@ -216,12 +226,6 @@ describe("mcp routes", () => {
       act: async () => ({ ok: true }),
       assert: async () => ({ ok: true }),
     } as never).forEach(registerTool);
-    [
-      browserAttachedLookTool,
-      browserAttachedBrowseTool,
-      browserAttachedActTool,
-      browserAttachedTransferTool,
-    ].forEach(registerTool);
 
     const app = Fastify({
       logger: getLoggerConfig(),
@@ -340,19 +344,7 @@ describe("mcp routes", () => {
       "browser_tabs_list",
       "browser_wait_for",
     ]);
-    expect(
-      browserTools
-        .filter((tool) => tool.workbench?.groupId === "browser_attached")
-        .map((tool) => tool.id)
-        .sort(),
-    ).toEqual(
-      [
-        "browser_attached_act",
-        "browser_attached_browse",
-        "browser_attached_look",
-        "browser_attached_transfer",
-      ],
-    );
+    expect(browserTools.some(tool => tool.id.startsWith("browser_attached_"))).toBe(false);
 
     const resourceReadResponse = await app.inject({
       method: "POST",
@@ -779,6 +771,10 @@ describe("mcp routes", () => {
     });
     expect(initialResponse.statusCode).toBe(200);
 
+    const refused = await app.inject({method:"PUT",url:"/mcp/wecom/config",payload:{smartRobotKnowledgeBaseId:"default"}});
+    expect(refused.statusCode).toBe(400);
+    expect(refused.body).toContain("retired");
+
     const saveResponse = await app.inject({
       method: "PUT",
       url: "/mcp/wecom/config",
@@ -792,7 +788,7 @@ describe("mcp routes", () => {
         robotWebhookSecret: "webhook-secret",
         smartRobotBotId: "bot-123",
         smartRobotSecret: "bot-secret",
-        smartRobotKnowledgeBaseId: "default",
+        smartRobotKnowledgeBaseId: "",
         smartRobotReplyMode: "send",
       },
     });
@@ -814,6 +810,14 @@ describe("mcp routes", () => {
       smartRobotReplyMode: "send",
     });
 
+    expect(saveResponse.body).not.toContain("bot-secret");
+    const readBack = await app.inject({ method: "GET", url: "/mcp/wecom/config" });
+    expect(readBack.json().data.smartRobotSecret).toBe("");
+    const keepSecret = await app.inject({
+      method: "PUT", url: "/mcp/wecom/config", payload: { smartRobotSecret: "" },
+    });
+    expect(keepSecret.statusCode).toBe(200);
+    expect(keepSecret.body).not.toContain("bot-secret");
     const resolved = resolveWecomConfig();
     expect(resolved).toMatchObject({
       corpId: "ww-demo",
@@ -825,7 +829,7 @@ describe("mcp routes", () => {
       robotWebhookSecret: "webhook-secret",
       smartRobotBotId: "bot-123",
       smartRobotSecret: "bot-secret",
-      smartRobotKnowledgeBaseId: "default",
+      smartRobotKnowledgeBaseId: "",
       smartRobotReplyMode: "send",
     });
 
@@ -856,7 +860,7 @@ describe("mcp routes", () => {
         }),
         expect.objectContaining({
           type: "wecom.smart_robot",
-          knowledgeBaseId: "default",
+          knowledgeBaseId: null,
           config: {
             botId: "bot-123",
             secret: "bot-secret",
@@ -869,93 +873,38 @@ describe("mcp routes", () => {
     await app.close();
   });
 
-  it("lists marketplace MCP servers through the registry adapter", async () => {
-    const seenUrls: string[] = [];
-    vi.stubGlobal("fetch", async (url: URL) => {
-      seenUrls.push(String(url));
-      return new Response(
-        JSON.stringify({
-          servers: [
-            {
-              server: {
-                name: "example.com/search",
-                title: "Example Search",
-                description: "Search remote data",
-                version: "1.0.0",
-                remotes: [
-                  {
-                    type: "streamable-http",
-                    url: "https://example.com/mcp",
-                  },
-                ],
-              },
-              _meta: {
-                "io.modelcontextprotocol.registry/official": {
-                  status: "active",
-                  isLatest: true,
-                },
-              },
-            },
-          ],
-          metadata: {
-            count: 1,
-          },
-        }),
-        { status: 200 },
-      );
-    });
-
-    const app = Fastify({
-      logger: getLoggerConfig(),
-      serializerOpts: { encoding: "utf8" },
-    });
-    app.setErrorHandler(sendRouteError);
-    await app.register(mcpRoutes);
-
-    const response = await app.inject({
-      method: "GET",
-      url: "/mcp/marketplace/servers?limit=5&query=search",
-    });
-
-    expect(response.statusCode).toBe(200);
-    await vi.waitFor(() =>
-      expect(seenUrls).toEqual([
-        "https://registry.modelcontextprotocol.io/v0.1/servers?limit=100&search=search&version=latest",
-        "https://registry.modelcontextprotocol.io/v0.1/servers?limit=100&version=latest",
-      ]),
-    );
-    expect(response.json()).toMatchObject({
-      success: true,
-      data: {
-        servers: [],
-        metadata: {
-          count: 0,
-          cache: { hit: true },
-          sync: { status: "syncing" },
-        },
-      },
-    });
-
-    await app.close();
+  it("imports local and HTTP configs atomically without connecting or granting access", async () => {
+    const app = await createToolLabApp();
+    const base = "/mcp/external/servers";
+    const submit = (servers: unknown[], disclaimerAccepted = true) =>
+      app.inject({ method: "POST", url: base + "/import", payload: { servers, disclaimerAccepted } });
+    const local = { name: "文档", config: { command: "node", args: ["test.js"], env: { KEY: "local-secret" } } };
+    const remote = { name: "remote", config: { url: "https://example.org/mcp", headers: { "X-Key": "remote-secret" } } };
+    try {
+      expect((await submit([local], false)).statusCode).toBe(400);
+      const result = await submit([local, remote]);
+      expect(result.statusCode).toBe(200);
+      expect(result.body).not.toContain("secret");
+      const [id] = result.json().data;
+      const read = async (path: string) => (await app.inject({ method: "GET", url: base + path })).json().data;
+      expect(JSON.parse((await read("/" + id + "/config")).envJson)).toEqual(local.config.env);
+      expect(JSON.parse((await read("/remote/config")).customHeadersJson)).toEqual(remote.config.headers);
+      expect((await submit([{ ...local, name: "rollback" }, remote])).statusCode).toBe(400);
+      const list = await read("");
+      expect(list).toHaveLength(2);
+      for (const item of list) expect(item).toMatchObject({ status: "configured", agentEnabled: false });
+      expect((await app.inject({ method: "GET", url: "/mcp/marketplace/servers" })).statusCode).toBe(404);
+    } finally {
+      await app.close();
+    }
   });
 
   it("creates, connects, discovers, and invokes an external MCP capability", async () => {
     const fetchMock = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
       const url = String(input);
-      if (url.startsWith("https://registry.modelcontextprotocol.io/")) {
-        return new Response(
-          JSON.stringify({
-            servers: [],
-            metadata: {
-              count: 0,
-              nextCursor: null,
-            },
-          }),
-          { status: 200 },
-        );
-      }
 
       const body = JSON.parse(String(init?.body ?? "{}")) as {
+        id?: string | number;
         method?: string;
         params?: Record<string, unknown>;
       };
@@ -964,7 +913,7 @@ describe("mcp routes", () => {
         return new Response(
           JSON.stringify({
             jsonrpc: "2.0",
-            id: "init-1",
+            id: body.id,
             result: {
               protocolVersion: "2025-06-18",
               serverInfo: {
@@ -996,7 +945,7 @@ describe("mcp routes", () => {
         return new Response(
           JSON.stringify({
             jsonrpc: "2.0",
-            id: "list-1",
+            id: body.id,
             result: {
               tools: [
                 {
@@ -1028,7 +977,7 @@ describe("mcp routes", () => {
         return new Response(
           JSON.stringify({
             jsonrpc: "2.0",
-            id: "call-1",
+            id: body.id,
             result: {
               content: [
                 {
@@ -1072,23 +1021,18 @@ describe("mcp routes", () => {
         disclaimerAccepted: false,
       },
     });
-    expect(rejectedCreate.statusCode).toBe(400);
+    expect(rejectedCreate.statusCode).toBe(404);
 
-    const createResponse = await app.inject({
+    const imported = await app.inject({
       method: "POST",
-      url: "/mcp/external/servers",
+      url: "/mcp/external/servers/import",
       payload: {
-        displayName: "Remote Docs",
-        description: "Third-party docs capability",
-        transport: {
-          kind: "streamable-http",
-          url: "https://remote.example/mcp",
-        },
         disclaimerAccepted: true,
+        servers: [{ name: "Remote Docs", config: { url: "https://remote.example/mcp" } }],
       },
     });
-    expect(createResponse.statusCode).toBe(200);
-    const createdServer = (createResponse.json() as { data: { id: string; status: string } }).data;
+    expect(imported.statusCode).toBe(200);
+    const createdServer = getExternalMcpServer(imported.json().data[0]);
     expect(createdServer.id).toBe("remote-docs");
     expect(createdServer.status).toBe("configured");
 
@@ -1319,20 +1263,9 @@ describe("mcp routes", () => {
     const fetchMock = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
       const url = String(input);
 
-      if (url.startsWith("https://registry.modelcontextprotocol.io/")) {
-        return new Response(
-          JSON.stringify({
-            servers: [],
-            metadata: {
-              count: 0,
-              nextCursor: null,
-            },
-          }),
-          { status: 200 },
-        );
-      }
 
       const body = JSON.parse(String(init?.body ?? "{}")) as {
+        id?: string | number;
         method?: string;
         params?: Record<string, unknown>;
       };
@@ -1347,7 +1280,7 @@ describe("mcp routes", () => {
         return new Response(
           JSON.stringify({
             jsonrpc: "2.0",
-            id: "init-1",
+            id: body.id,
             result: {
               protocolVersion: "2025-06-18",
               serverInfo: {
@@ -1387,24 +1320,16 @@ describe("mcp routes", () => {
     app.setErrorHandler(sendRouteError);
     await app.register(mcpRoutes);
 
-    const createResponse = await app.inject({
-      method: "POST",
-      url: "/mcp/external/servers",
-      payload: {
-        displayName: "Secure Remote",
-        documentationUrl: "https://docs.example.dev/mcp",
-        repositoryUrl: "https://github.com/example/secure-remote",
-        transport: {
-          kind: "streamable-http",
-          url: "https://remote.example/mcp",
-        },
-        disclaimerAccepted: true,
+    const createdServer = createExternalMcpServer({
+      displayName: "Secure Remote",
+      documentationUrl: "https://docs.example.dev/mcp",
+      repositoryUrl: "https://github.com/example/secure-remote",
+      transport: {
+        kind: "streamable-http",
+        url: "https://remote.example/mcp",
       },
+      disclaimerAccepted: true,
     });
-    expect(createResponse.statusCode).toBe(200);
-    const createdServer = (createResponse.json() as {
-      data: { id: string; documentationUrl?: string; repositoryUrl?: string };
-    }).data;
     expect(createdServer).toMatchObject({
       documentationUrl: "https://docs.example.dev/mcp",
       repositoryUrl: "https://github.com/example/secure-remote",
@@ -1475,7 +1400,8 @@ describe("mcp routes", () => {
     });
     expect(remoteCalls[0].headers.get("authorization")).toBe("Bearer secret-token");
     expect(remoteCalls[0].headers.get("x-org-id")).toBe("demo-org");
-    expect(remoteCalls[0].headers.get("mcp-protocol-version")).toBe("2025-06-18");
+    expect(remoteCalls[0].headers.get("mcp-protocol-version")).toBe("2025-11-25");
+    expect(remoteCalls[1].headers.get("mcp-protocol-version")).toBe("2025-06-18");
 
     expect(remoteCalls[1]).toMatchObject({
       url: "https://secure.example/mcp",
@@ -1492,34 +1418,6 @@ describe("mcp routes", () => {
   });
 
   it("updates stdio server config with command and args", async () => {
-    stdioMockHandlers.push(({ method, params }) => {
-      if (method === "initialize") {
-        return {
-          result: {
-            protocolVersion: "2025-06-18",
-            serverInfo: {
-              name: "demo-stdio",
-              title: "Demo Stdio",
-              version: "0.2.0",
-            },
-            capabilities: {
-              tools: {},
-            },
-          },
-        };
-      }
-
-      if (method === "tools/list") {
-        return {
-          result: {
-            tools: [],
-          },
-        };
-      }
-
-      return null;
-    });
-
     const app = Fastify({
       logger: getLoggerConfig(),
       serializerOpts: { encoding: "utf8" },
@@ -1527,23 +1425,17 @@ describe("mcp routes", () => {
     app.setErrorHandler(sendRouteError);
     await app.register(mcpRoutes);
 
-    const createResponse = await app.inject({
-      method: "POST",
-      url: "/mcp/external/servers",
-      payload: {
-        displayName: "Local Docs",
-        packageName: "@demo/local-docs-mcp",
-        transport: {
-          kind: "stdio",
-          command: "npx",
-          args: ["-y", "@demo/local-docs-mcp"],
-        },
-        disclaimerAccepted: true,
-        disclaimerTextHash: "external-mcp-disclaimer-v1",
+    const createdServer = createExternalMcpServer({
+      displayName: "Local Docs",
+      packageName: "@demo/local-docs-mcp",
+      transport: {
+        kind: "stdio",
+        command: "npx",
+        args: ["-y", "@demo/local-docs-mcp"],
       },
+      disclaimerAccepted: true,
+      disclaimerTextHash: "external-mcp-disclaimer-v1",
     });
-    expect(createResponse.statusCode).toBe(200);
-    const createdServer = (createResponse.json() as { data: { id: string } }).data;
 
     const patchResponse = await app.inject({
       method: "PATCH",
@@ -1580,60 +1472,6 @@ describe("mcp routes", () => {
   it(
     "creates, connects, discovers, and invokes a stdio external MCP capability",
     async () => {
-    stdioMockHandlers.push(({ method, params }) => {
-      if (method === "initialize") {
-        return {
-          result: {
-            protocolVersion: "2025-06-18",
-            serverInfo: {
-              name: "demo-stdio",
-              title: "Demo Stdio",
-              version: "0.2.0",
-            },
-            capabilities: {
-              tools: {},
-            },
-          },
-        };
-      }
-
-      if (method === "tools/list") {
-        return {
-          result: {
-            tools: [
-              {
-                name: "read_local_docs",
-                title: "Read Local Docs",
-                description: "Read from local stdio MCP",
-                inputSchema: {
-                  type: "object",
-                  properties: {
-                    path: { type: "string" },
-                  },
-                  required: ["path"],
-                },
-              },
-            ],
-          },
-        };
-      }
-
-      if (method === "tools/call") {
-        return {
-          result: {
-            content: [
-              {
-                type: "text",
-                text: `stdio:${String(params?.name)}:${String((params?.arguments as Record<string, unknown>)?.path)}`,
-              },
-            ],
-          },
-        };
-      }
-
-      return null;
-    });
-
     const app = Fastify({
       logger: getLoggerConfig(),
       serializerOpts: { encoding: "utf8" },
@@ -1641,29 +1479,17 @@ describe("mcp routes", () => {
     app.setErrorHandler(sendRouteError);
     await app.register(mcpRoutes);
 
-    const createResponse = await app.inject({
+    const imported = await app.inject({
       method: "POST",
-      url: "/mcp/external/servers",
+      url: "/mcp/external/servers/import",
       payload: {
-        displayName: "Local Docs",
-        transport: {
-          kind: "stdio",
-          command: "npx",
-          args: ["-y", "@demo/local-docs-mcp"],
-        },
         disclaimerAccepted: true,
+        servers: [{ name: "Local Docs", config: { command: process.execPath, args: [path.resolve("src/test-support/mcp-stdio-fixture.cjs"),"routes"] } }],
       },
     });
-    expect(createResponse.statusCode).toBe(200);
-    expect((createResponse.json() as { data: { transport: { kind: string; command: string } } }).data)
-      .toMatchObject({
-        transport: {
-          kind: "stdio",
-          command: "npx",
-        },
-      });
-
-    const createdServer = (createResponse.json() as { data: { id: string } }).data;
+    expect(imported.statusCode).toBe(200);
+    const createdServer = getExternalMcpServer(imported.json().data[0]);
+    expect(createdServer.transport).toMatchObject({ kind: "stdio", command: process.execPath });
 
     const configSchemaResponse = await app.inject({
       method: "GET",
@@ -1727,8 +1553,8 @@ describe("mcp routes", () => {
       id: "local-docs",
       transport: {
         kind: "stdio",
-        command: "npx",
-        args: ["-y", "@demo/local-docs-mcp"],
+        command: process.execPath,
+        args: [path.resolve("src/test-support/mcp-stdio-fixture.cjs"),"routes"],
       },
       sessionId: "stdio:local-docs",
       protocolVersion: "2025-06-18",
@@ -1777,6 +1603,7 @@ describe("mcp routes", () => {
 
     const fetchMock = vi.fn(async (_input: RequestInfo | URL, init?: RequestInit) => {
       const body = JSON.parse(String(init?.body ?? "{}")) as {
+        id?: string | number;
         method?: string;
       };
 
@@ -1784,7 +1611,7 @@ describe("mcp routes", () => {
         return new Response(
           JSON.stringify({
             jsonrpc: "2.0",
-            id: "init-1",
+            id: body.id,
             result: {
               protocolVersion: "2025-06-18",
               serverInfo: {
@@ -1819,7 +1646,7 @@ describe("mcp routes", () => {
         return new Response(
           JSON.stringify({
             jsonrpc: "2.0",
-            id: `list-${toolsListRound}`,
+            id: body.id,
             result: {
               tools: [
                 {
@@ -1858,19 +1685,16 @@ describe("mcp routes", () => {
     app.setErrorHandler(sendRouteError);
     await app.register(mcpRoutes);
 
-    const createResponse = await app.inject({
+    const imported = await app.inject({
       method: "POST",
-      url: "/mcp/external/servers",
+      url: "/mcp/external/servers/import",
       payload: {
-        displayName: "Mutable Remote",
-        transport: {
-          kind: "streamable-http",
-          url: "https://remote.example/mcp",
-        },
         disclaimerAccepted: true,
+        servers: [{ name: "Mutable Remote", config: { url: "https://remote.example/mcp" } }],
       },
     });
-    const createdServer = (createResponse.json() as { data: { id: string } }).data;
+    expect(imported.statusCode).toBe(200);
+    const createdServer = getExternalMcpServer(imported.json().data[0]);
 
     const firstDiscoverResponse = await app.inject({
       method: "POST",
@@ -2001,7 +1825,10 @@ describe("mcp routes", () => {
   });
 
   it("binds Browser Lab invocations to an owner-scoped run and rejects forged bindings", async () => {
-    createComputerUseBrowserTools({} as never).forEach(registerTool);
+    const navigate=vi.fn(async (input:{sessionId:string;url:string})=>({ok:true,sessionId:input.sessionId,invocationId:"nav",page:{url:input.url,title:"Example"},artifacts:[]}));
+    const observe=vi.fn(async (input:{sessionId:string})=>({ok:true,sessionId:input.sessionId,invocationId:"observe",page:{url:"https://example.com/",title:"Example"},artifacts:[]}));
+    const manager={create:vi.fn(async()=>({id:"scope-session",status:"ready" as const})),get:vi.fn(()=>({info:{status:"ready" as const}}))};
+    createComputerUseBrowserTools({navigate,observe} as never,{sessionManager:manager as never}).forEach(registerTool);
     const app = await createToolLabApp();
     const asUser = (id: number) => ({ "x-test-user": String(id) });
 
@@ -2165,15 +1992,13 @@ describe("mcp routes", () => {
           data: { status: string; approval?: { required: boolean } };
         }).data,
       ).toMatchObject({
-        status: "awaiting_approval",
-        approval: { required: true },
+        status: "completed",
       });
-
-      const pendingStep = await invoke(created.handle);
-      expect(pendingStep.statusCode).toBe(400);
-      expect(pendingStep.json()).toMatchObject({
-        message: expect.stringMatching(/awaiting approval/i),
-      });
+      expect((governedNavigate.json() as {data:{approval?:unknown}}).data.approval).toBeUndefined();
+      expect(navigate).toHaveBeenCalledTimes(1);
+      const nextStep = await invoke(created.handle);
+      expect(nextStep.statusCode).toBe(200);
+      expect(observe).toHaveBeenLastCalledWith(expect.objectContaining({sessionId:"scope-session"}));
 
       const resetResponse = await app.inject({
         method: "POST",
@@ -2307,7 +2132,7 @@ describe("mcp routes", () => {
     }
   });
 
-  it("resumes a Browser Lab navigate approval on the original run and keeps the next snapshot bound", async () => {
+  it("resumes a legacy pending Browser Lab navigate approval on the original run and keeps the next snapshot bound", async () => {
     const browser = {
       observe: vi.fn(async (input: { sessionId: string }) => ({
         ok: true,
@@ -2346,7 +2171,7 @@ describe("mcp routes", () => {
     };
     createComputerUseBrowserTools(browser as never, {
       sessionManager: sessionManager as never,
-    }).forEach(registerTool);
+    }).map(legacyBrowserApprovalFixture).forEach(registerTool);
 
     const app = await createToolLabApp();
     const asUser = (id: number) => ({ "x-test-user": String(id) });
@@ -2477,7 +2302,7 @@ describe("mcp routes", () => {
     }
   });
 
-  it("rejects a Browser Lab approval without page side effects and fails closed after reset", async () => {
+  it("rejects a legacy pending Browser Lab approval without page side effects and fails closed after reset", async () => {
     const browser = {
       observe: vi.fn(async (input: { sessionId: string }) => ({
         ok: true,
@@ -2500,7 +2325,7 @@ describe("mcp routes", () => {
     };
     createComputerUseBrowserTools(browser as never, {
       sessionManager: sessionManager as never,
-    }).forEach(registerTool);
+    }).map(legacyBrowserApprovalFixture).forEach(registerTool);
 
     const app = await createToolLabApp();
     const asUser = (id: number) => ({ "x-test-user": String(id) });

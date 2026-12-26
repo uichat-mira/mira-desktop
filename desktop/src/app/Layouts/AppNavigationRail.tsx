@@ -7,7 +7,6 @@ import {
   ExternalLink,
   GitBranch,
   Info,
-  LayoutDashboard,
   LogOut,
   MessageSquareText,
   Puzzle,
@@ -19,13 +18,13 @@ import {
 } from "lucide-react";
 import { NavLink, useLocation, useNavigate } from "react-router-dom";
 import { useTranslation } from "react-i18next";
+import { WindowChromeRegion } from "@/app/Layouts/WindowChromeRegion";
 import { useAuth } from "@/app/providers/AuthProvider";
 import DropdownMenu from "@/shared/ui/DropdownMenu";
 import { message } from "@/shared/ui/Message";
 import { openExternalUrl } from "@/shared/platform/desktopRuntime";
-import logoIcon from "@/assets/branding/uichat-logo-icon.png";
 
-type RailLinkId = "home" | "dashboard" | "forge" | "settings";
+type RailLinkId = "home" | "forge" | "settings";
 
 type RailLinkItem = {
   id: RailLinkId;
@@ -46,12 +45,6 @@ const primaryItems: PrimaryRailItem[] = [
     to: "/chat",
   },
   { id: "remote-access" },
-  {
-    id: "dashboard",
-    label: "app.navigation.dashboard",
-    icon: LayoutDashboard,
-    to: "/dashboard",
-  },
   { id: "extensions" },
   {
     id: "forge",
@@ -72,23 +65,19 @@ function resolveActiveItem(pathname: string): RailLinkId | null {
   }
   if (matchesRoute(pathname, "/settings")) return "settings";
   if (matchesRoute(pathname, "/forge")) return "forge";
-  if (matchesRoute(pathname, "/dashboard")) return "dashboard";
   return null;
 }
 
 function isResourceRoute(pathname: string) {
-  return (
-    matchesRoute(pathname, "/about") ||
-    matchesRoute(pathname, "/development")
-  );
+  return matchesRoute(pathname, "/help");
 }
 
 function isAboutRoute(pathname: string) {
-  return matchesRoute(pathname, "/about");
+  return matchesRoute(pathname, "/help/about");
 }
 
 function isDevelopmentRoute(pathname: string) {
-  return matchesRoute(pathname, "/development");
+  return matchesRoute(pathname, "/help/development");
 }
 
 function isExtensionCapabilitiesRoute(pathname: string) {
@@ -307,9 +296,9 @@ function ResourceMenu({
       ]}
       onSelect={(item) => {
         if (item.id === "about") {
-          void navigate("/about");
+          void navigate("/help/about");
         } else if (item.id === "development") {
-          void navigate("/development/logs");
+          void navigate("/help/development/logs");
         } else if (item.id === "help") {
           void openExternalUrl("https://mira.tomz.io").catch(() => {
             message.error(t("app.navigation.helpOpenFailed"));
@@ -323,9 +312,9 @@ function ResourceMenu({
 function RemoteAccessMenu({ pathname }: { pathname: string }) {
   const navigate = useNavigate();
   const { t } = useTranslation();
-  const remoteActive = matchesRoute(pathname, "/remote-access");
-  const cloudActive = matchesRoute(pathname, "/cloud-account");
-  const active = remoteActive || cloudActive;
+  const remoteActive = matchesRoute(pathname, "/mobile-access/remote-access");
+  const cloudActive = matchesRoute(pathname, "/mobile-access/cloud-account");
+  const active = matchesRoute(pathname, "/mobile-access");
 
   return (
     <DropdownMenu
@@ -361,7 +350,7 @@ function RemoteAccessMenu({ pathname }: { pathname: string }) {
           selected: remoteActive,
         },
       ]}
-      onSelect={(item) => void navigate(`/${item.id}`)}
+      onSelect={(item) => void navigate(`/mobile-access/${item.id}`)}
     />
   );
 }
@@ -374,55 +363,43 @@ export function AppNavigationRail() {
   return (
     <nav
       aria-label={t("app.navigation.primary")}
-      className="flex h-[100dvh] w-[52px] shrink-0 flex-col items-center border-r border-border/70 bg-surface-tertiary px-1.5 py-3"
+      className="flex h-full w-[52px] shrink-0 flex-col items-center bg-surface-tertiary"
     >
-      <NavLink
-        to="/chat"
-        aria-label={t("app.navigation.home")}
-        title={t("app.navigation.home")}
-        className="mb-4 inline-flex h-9 w-9 items-center justify-center rounded-[11px] text-text-primary transition-colors hover:bg-surface-primary/70 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/30"
-      >
-        <img
-          src={logoIcon}
-          alt=""
-          aria-hidden="true"
-          draggable={false}
-          className="h-7 w-7 rounded-[7px] object-contain"
-        />
-      </NavLink>
+      <WindowChromeRegion className="w-full" />
+      <div className="flex min-h-0 w-full flex-1 flex-col items-center border-r border-border/70 px-1.5 pb-3">
+        <div className="mt-1 flex flex-col items-center gap-1">
+          {primaryItems.map((item) => (
+            <div key={item.id}>
+              {item.id === "remote-access" ? (
+                <RemoteAccessMenu pathname={pathname} />
+              ) : item.id === "extensions" ? (
+                <ExtensionsMenu
+                  active={isExtensionsRoute(pathname)}
+                  pathname={pathname}
+                />
+              ) : (
+                <RailButton
+                  item={{ ...item, label: t(item.label) }}
+                  active={activeItem === item.id}
+                />
+              )}
+            </div>
+          ))}
+        </div>
 
-      <div className="flex flex-col items-center gap-1">
-        {primaryItems.map((item) => (
-          <div key={item.id}>
-            {item.id === "remote-access" ? (
-              <RemoteAccessMenu pathname={pathname} />
-            ) : item.id === "extensions" ? (
-              <ExtensionsMenu
-                active={isExtensionsRoute(pathname)}
-                pathname={pathname}
-              />
-            ) : (
-              <RailButton
-                item={{ ...item, label: t(item.label) }}
-                active={activeItem === item.id}
-              />
-            )}
-          </div>
-        ))}
-      </div>
-
-      <div className="mt-auto flex flex-col items-center gap-1">
-        <RailButton
-          item={{
-            id: "settings",
-            label: t("app.navigation.settings"),
-            icon: Settings2,
-            to: "/settings/general",
-          }}
-          active={activeItem === "settings"}
-        />
-        <ResourceMenu active={isResourceRoute(pathname)} pathname={pathname} />
-        <UserMenu />
+        <div className="mt-auto flex flex-col items-center gap-1">
+          <RailButton
+            item={{
+              id: "settings",
+              label: t("app.navigation.settings"),
+              icon: Settings2,
+              to: "/settings/general",
+            }}
+            active={activeItem === "settings"}
+          />
+          <ResourceMenu active={isResourceRoute(pathname)} pathname={pathname} />
+          <UserMenu />
+        </div>
       </div>
     </nav>
   );

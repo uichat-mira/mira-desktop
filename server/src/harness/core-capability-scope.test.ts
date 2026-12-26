@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
-import type { ToolDefinition } from "@/mcp/core/definitions.js";
-import { withWorkbenchMetadata } from "@/mcp/workbench-metadata.js";
+import type { ToolDefinition } from "@/tools/core/definitions.js";
+import { withWorkbenchMetadata } from "@/tools/workbench-metadata.js";
 import {
   resolveCoreCapabilityScope,
   resolveCoreCapabilityToolIds,
@@ -31,11 +31,10 @@ const definitions: ToolDefinition[] = [
   definition("web_fetch", "web_search"),
   definition("browser_navigate", "browser_action"),
   definition("browser_assert", "browser_action"),
-  definition("github_repository", "github"),
+  definition("calendar_list", "calendar"),
   definition("mail_query", "mail"),
   definition("news_search", "web_search"),
-  definition("browser_attached_look", "browser_action"),
-  definition("ask_external_expert", "external_expert"),
+  definition("chujie_look", "browser_action"),
 ];
 
 describe("core capability scope", () => {
@@ -60,11 +59,10 @@ describe("core capability scope", () => {
       "web_search",
       "write",
     ]);
-    expect(scope.toolIds.has("github_repository")).toBe(false);
+    expect(scope.toolIds.has("calendar_list")).toBe(false);
     expect(scope.toolIds.has("mail_query")).toBe(false);
     expect(scope.toolIds.has("news_search")).toBe(false);
-    expect(scope.toolIds.has("browser_attached_look")).toBe(false);
-    expect(scope.toolIds.has("ask_external_expert")).toBe(false);
+    expect(scope.toolIds.has("chujie_look")).toBe(false);
   });
 
   it("never marks a one-to-one fallback Tool as core", () => {
@@ -80,9 +78,8 @@ describe("core capability scope", () => {
     expect(coreFlags.get("read")).toBe(true);
     expect(coreFlags.get("apply_patch")).toBe(true);
     expect(coreFlags.get("browser_navigate")).toBe(true);
-    expect(coreFlags.get("github_repository")).toBe(false);
-    expect(coreFlags.get("browser_attached_look")).toBe(false);
-    expect(coreFlags.get("ask_external_expert")).toBe(false);
+    expect(coreFlags.get("calendar_list")).toBe(false);
+    expect(coreFlags.get("chujie_look")).toBe(false);
   });
 
   it("does not include acceptance placeholders that are absent from the registry", () => {

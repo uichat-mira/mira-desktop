@@ -1,44 +1,11 @@
 import { Readable } from "node:stream";
+import type { DurablePublicFrame } from "@ui-chat-mira/core/durable-events";
 
 export type AssistantStreamFinishReason = "stop" | "error";
 
 export interface AssistantStreamUsage {
   inputTokens: number;
   outputTokens: number;
-}
-
-export type AssistantToolEventStatus =
-  | "requested"
-  | "running"
-  | "awaiting_approval"
-  | "succeeded"
-  | "failed";
-
-export interface AssistantToolEvent {
-  callId?: string;
-  toolName: string;
-  status: AssistantToolEventStatus;
-  input?: Record<string, unknown>;
-  output?: unknown;
-  errorMessage?: string;
-}
-
-export type AssistantExecutionNodePhase = "start" | "done" | "error";
-
-export interface AssistantExecutionNodeEvent {
-  nodeId: string;
-  nodeType: string;
-  phase: AssistantExecutionNodePhase;
-  label: string;
-  traceDomain?: "rag" | "agent" | "tool" | "generic";
-  slotKey?: string;
-  attemptKey?: string;
-  iteration?: number;
-  /** Actual emission time used to restore chronological order after refresh/resume merges. */
-  emittedAt?: string;
-  summary?: string;
-  details?: Record<string, unknown>;
-  environment?: Record<string, unknown>;
 }
 
 const DEFAULT_TEXT_ID = "text-1";
@@ -53,6 +20,10 @@ export const toAssistantSseChunk = (data: unknown): string =>
   `data: ${JSON.stringify(data)}\n\n`;
 
 /** Terminal SSE marker used by the desktop chat stream. */
+/** Candidate transport envelope. No route is enabled by defining it. */
+export const assistantDurablePublicChunk = (frame: DurablePublicFrame): string =>
+  toAssistantSseChunk({type:"data-durable-public",data:frame});
+
 export const assistantDoneChunk = (): string => "data: [DONE]\n\n";
 
 export const assistantStartChunk = (messageId?: string): string =>
@@ -83,20 +54,6 @@ export const assistantErrorChunk = (errorText: string): string =>
   toAssistantSseChunk({
     type: "error",
     errorText,
-  });
-
-export const assistantToolEventChunk = (event: AssistantToolEvent): string =>
-  toAssistantSseChunk({
-    type: "data-tool-event",
-    data: event,
-  });
-
-export const assistantExecutionNodeChunk = (
-  event: AssistantExecutionNodeEvent,
-): string =>
-  toAssistantSseChunk({
-    type: "data-execution-node",
-    data: event,
   });
 
 export const assistantFinishStepChunk = (): string =>

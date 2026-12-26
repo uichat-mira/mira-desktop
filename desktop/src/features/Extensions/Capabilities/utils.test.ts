@@ -82,8 +82,8 @@ describe("Capability view helpers", () => {
       domain: "browser_action",
       workbench: {
         groupId: "browser",
-        groupLabel: "智控",
-        groupDescription: "Playwright / Managed Browser 浏览器自动化工具。",
+        groupLabel: "Playwright",
+        groupDescription: "使用系统 Chrome / Edge 的独立 Playwright 浏览器自动化工具。",
         groupOrder: 50,
         icon: "mouse-pointer",
       },
@@ -122,22 +122,22 @@ describe("Capability view helpers", () => {
   });
 
   it("keeps 触界 outside Managed Browser ownership", () => {
-    const attachedTool = toNativeCapabilityTool({
+    const nativeBrowserTool = toNativeCapabilityTool({
       ...readTool,
-      id: "browser_attached_look",
-      title: "Attached Browser Look",
+      id: "chujie_look",
+      title: "Chujie Look",
       domain: "browser_action",
       workbench: {
-        groupId: "browser_attached",
-        groupLabel: "触界",
-        groupDescription: "通过 Chrome Extension 操作用户已连接的真实浏览器。",
-        groupOrder: 60,
+        groupId: "chujie_native",
+        groupLabel: "触界浏览器",
+        groupDescription: "当前任务的内置浏览器观察与原生交互。",
+        groupOrder: 55,
         icon: "globe",
       },
     });
 
-    expect(isManagedBrowserTool(attachedTool)).toBe(false);
-    expect(resolveToolReadiness(attachedTool)).toBe("ready");
+    expect(isManagedBrowserTool(nativeBrowserTool)).toBe(false);
+    expect(resolveToolReadiness(nativeBrowserTool)).toBe("ready");
   });
 
   it("uses the localized reason when Managed Browser readiness is missing", () => {
@@ -148,8 +148,8 @@ describe("Capability view helpers", () => {
       domain: "browser_action",
       workbench: {
         groupId: "browser",
-        groupLabel: "智控",
-        groupDescription: "Playwright / Managed Browser 浏览器自动化工具。",
+        groupLabel: "Playwright",
+        groupDescription: "使用系统 Chrome / Edge 的独立 Playwright 浏览器自动化工具。",
         groupOrder: 50,
         icon: "mouse-pointer",
       },
@@ -204,7 +204,7 @@ describe("Capability view helpers", () => {
       }),
     ).toMatchObject({
       state: "unavailable",
-      settingsPath: "/settings/tools",
+      settingsPath: "/extensions/capabilities",
     });
 
     expect(

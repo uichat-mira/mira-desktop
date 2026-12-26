@@ -28,6 +28,21 @@ describe("ModalShell", () => {
     expect(screen.getByTestId("content")).toBeInTheDocument();
   });
 
+  it("keeps large dialogs inside the chrome-safe viewport and exposes a clickable close button", async () => {
+    const onClose = vi.fn();
+    render(
+      <ModalShell open title="Large dialog" height={760} maxHeight="90vh" onClose={onClose} footer={null}>
+        Content
+      </ModalShell>,
+    );
+    const dialog = screen.getByRole("dialog", { name: "Large dialog" });
+    expect(dialog.parentElement).toHaveClass("mira-modal-viewport", "mira-window-no-drag");
+    expect(dialog).toHaveClass("min-h-0");
+    expect(dialog.style.maxHeight).toBe("min(100%, 90vh)");
+    await userEvent.click(screen.getAllByLabelText("ui.modal.closeAria")[1]);
+    expect(onClose).toHaveBeenCalledTimes(1);
+  });
+
   it("calls onClose when mask clicked", async () => {
     const handleClose = vi.fn();
     render(

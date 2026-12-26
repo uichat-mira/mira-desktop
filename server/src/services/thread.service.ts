@@ -1,9 +1,9 @@
+import type { ToolApprovalThreshold } from "@ui-chat-mira/core/tool-risk";
 import {
   canonicalMessageCleanupRepository,
   chatWorkspaceRepository,
   hostNotificationRepository,
   messageRepository,
-  knowledgeBaseRepository,
   threadRepository,
   type ThreadListFilters,
   type ThreadWithMessageCount,
@@ -23,6 +23,8 @@ import {
 } from "@/services/chat-file-context.service.js";
 import type { NotificationCanonicalMessage } from "@/services/notification-eligibility.js";
 
+import type { AgentExecutionStrength } from "@/agent/execution-settings";
+
 export interface ThreadResponse {
   id: string;
   title: string;
@@ -30,8 +32,8 @@ export interface ThreadResponse {
   workspaceId: string | null;
   knowledgeBaseId: string | null;
   roleId: string | null;
-  agentEnabled: boolean;
-  ttsEnabled: boolean;
+  agentExecutionStrength: AgentExecutionStrength | null;
+  toolApprovalThreshold: ToolApprovalThreshold | null;
   imageEnabled: boolean;
   contextSummary: string | null;
   contextSummaryUpdatedAt: string | null;
@@ -50,6 +52,7 @@ export interface MessageResponse {
   parts: Array<
     | {
         type: "text";
+        id?: string;
         text: string;
       }
     | {
@@ -87,8 +90,8 @@ export interface CreateThreadInput {
   workspaceId?: string | null;
   knowledgeBaseId?: string | null;
   roleId?: string | null;
-  agentEnabled?: boolean | null;
-  ttsEnabled?: boolean | null;
+  agentExecutionStrength?: AgentExecutionStrength | null;
+  toolApprovalThreshold?: ToolApprovalThreshold | null;
   imageEnabled?: boolean | null;
   contextSummary?: string | null;
 }
@@ -121,6 +124,7 @@ export interface CreateMessageInput {
   parts?: Array<
     | {
         type: "text";
+        id?: string;
         text: string;
       }
     | {
@@ -146,6 +150,7 @@ export interface CreateMessageInput {
   metadata?: Record<string, unknown>;
   /** Update this message in place without pruning later messages in the thread. */
   preserveDescendants?: boolean;
+  preserveAttachedMedia?: boolean;
 }
 
 const parsePartsJson = (
@@ -252,8 +257,8 @@ const toThreadResponse = (
     workspaceId: thread.workspaceId ?? null,
     knowledgeBaseId: thread.knowledgeBaseId,
     roleId: thread.roleId ?? null,
-    agentEnabled: thread.agentEnabled ?? false,
-    ttsEnabled: thread.ttsEnabled ?? false,
+    agentExecutionStrength: thread.agentExecutionStrength ?? null,
+    toolApprovalThreshold: thread.toolApprovalThreshold ?? null,
     imageEnabled: thread.imageEnabled ?? false,
     contextSummary: thread.contextSummary ?? null,
     contextSummaryUpdatedAt: thread.contextSummaryUpdatedAt ?? null,
@@ -281,8 +286,8 @@ const toThreadResponseFromStats = (
     workspaceId: thread.workspaceId ?? null,
     knowledgeBaseId: thread.knowledgeBaseId,
     roleId: thread.roleId ?? null,
-    agentEnabled: thread.agentEnabled ?? false,
-    ttsEnabled: thread.ttsEnabled ?? false,
+    agentExecutionStrength: thread.agentExecutionStrength ?? null,
+    toolApprovalThreshold: thread.toolApprovalThreshold ?? null,
     imageEnabled: thread.imageEnabled ?? false,
     contextSummary: thread.contextSummary ?? null,
     contextSummaryUpdatedAt: thread.contextSummaryUpdatedAt ?? null,
@@ -411,18 +416,26 @@ export const threadService = {
   async generateContextSummary(
     id: string,
     userId: number,
+    canCommit?: () => boolean,
   ): Promise<Pick<ThreadResponse, "contextSummary" | "contextSummaryUpdatedAt"> | null> {
     const thread = threadRepository.findById(id, userId);
     if (!thread) {
       return null;
     }
 
-    const messages = messageRepository.listByThread(id).map(toMessageResponse);
-    const generated = await threadContextSummaryNode.generate(messages);
-    const updated = threadRepository.updateById(id, {
-      contextSummary: generated.contextSummary || null,
-      contextSummaryUpdatedAt: generated.contextSummaryUpdatedAt,
-    });
+    const snapshot = messageRepository.listByThread(id);
+    const generated = await threadContextSummaryNode.generate(userId, snapshot.map(toMessageResponse));
+    const updated = getSqlite().transaction(() => {
+      // A channel may have lost its binding or raced a Desktop edit during generation.
+      if (canCommit && (!canCommit() || !generated.contextSummary ||
+          JSON.stringify(threadRepository.findById(id, userId)) !== JSON.stringify(thread) ||
+          JSON.stringify(messageRepository.listByThread(id)) !== JSON.stringify(snapshot))) return;
+      return threadRepository.updateById(id, {
+        contextSummary: generated.contextSummary || null,
+        contextSummaryUpdatedAt: generated.contextSummaryUpdatedAt,
+      });
+    }).immediate();
+    if (canCommit && !updated) return null;
 
     return {
       contextSummary: updated?.contextSummary ?? generated.contextSummary ?? null,
@@ -601,8 +614,6 @@ export const threadService = {
     const workspaceId = input.workspaceId?.trim();
     const knowledgeBaseId = input.knowledgeBaseId?.trim();
     const roleId = input.roleId?.trim();
-    const agentEnabled = input.agentEnabled;
-    const ttsEnabled = input.ttsEnabled;
     const imageEnabled = input.imageEnabled;
     const contextSummary = input.contextSummary?.trim();
 
@@ -610,8 +621,8 @@ export const threadService = {
       throw new Error("Workspace not found");
     }
 
-    if (knowledgeBaseId && !knowledgeBaseRepository.getById(knowledgeBaseId)) {
-      throw new Error("Knowledge base not found");
+    if (knowledgeBaseId) {
+      throw new Error("Legacy knowledge-base binding has been retired");
     }
 
     const created = threadRepository.create({
@@ -621,17 +632,17 @@ export const threadService = {
       workspaceId: workspaceId ?? null,
       knowledgeBaseId: knowledgeBaseId ?? null,
       roleId: roleId ?? null,
-      agentEnabled: typeof agentEnabled === "boolean" ? agentEnabled : false,
-      ttsEnabled: typeof ttsEnabled === "boolean" ? ttsEnabled : false,
+      agentExecutionStrength: input.agentExecutionStrength ?? null,
+      toolApprovalThreshold: input.toolApprovalThreshold ?? null,
       imageEnabled: typeof imageEnabled === "boolean"
         ? imageEnabled
-        : Boolean(roleId && !knowledgeBaseId),
+        : false,
       contextSummary: contextSummary || null,
       contextSummaryUpdatedAt: contextSummary ? new Date().toISOString() : null,
       status: "active",
     });
 
-    if (created.agentEnabled && !created.workspaceId) {
+    if (!created.workspaceId) {
       privateAgentWorkspaceService.ensure({
         threadId: created.id,
         userId: input.userId,
@@ -658,8 +669,8 @@ export const threadService = {
       input.workspaceId === undefined &&
       input.knowledgeBaseId === undefined &&
       input.roleId === undefined &&
-      input.agentEnabled === undefined &&
-      input.ttsEnabled === undefined &&
+      input.agentExecutionStrength === undefined &&
+      input.toolApprovalThreshold === undefined &&
       input.imageEnabled === undefined &&
       input.contextSummary === undefined
     ) {
@@ -692,16 +703,7 @@ export const threadService = {
       updateData.workspaceId = null;
     }
     if (typeof input.knowledgeBaseId === "string") {
-      const knowledgeBaseId = input.knowledgeBaseId.trim();
-      if (!knowledgeBaseId) {
-        throw new Error("Knowledge base id is required");
-      }
-
-      if (!knowledgeBaseRepository.getById(knowledgeBaseId)) {
-        throw new Error("Knowledge base not found");
-      }
-
-      updateData.knowledgeBaseId = knowledgeBaseId;
+      throw new Error("Legacy knowledge-base binding has been retired");
     }
     if (input.knowledgeBaseId === null) {
       updateData.knowledgeBaseId = null;
@@ -713,14 +715,8 @@ export const threadService = {
     if (input.roleId === null) {
       updateData.roleId = null;
     }
-    if (typeof input.agentEnabled === "boolean") {
-      updateData.agentEnabled = input.agentEnabled;
-    }
-    if (input.agentEnabled === null) {
-      updateData.agentEnabled = null;
-    }
-    if (typeof input.ttsEnabled === "boolean") updateData.ttsEnabled = input.ttsEnabled;
-    if (input.ttsEnabled === null) updateData.ttsEnabled = false;
+    if (input.agentExecutionStrength !== undefined) updateData.agentExecutionStrength = input.agentExecutionStrength;
+    if (input.toolApprovalThreshold !== undefined) updateData.toolApprovalThreshold = input.toolApprovalThreshold;
     if (typeof input.imageEnabled === "boolean") updateData.imageEnabled = input.imageEnabled;
     if (input.imageEnabled === null) updateData.imageEnabled = false;
     if (typeof input.contextSummary === "string") {
@@ -740,7 +736,7 @@ export const threadService = {
       return null;
     }
 
-    if (updated.agentEnabled && !updated.workspaceId) {
+    if (!updated.knowledgeBaseId && !updated.workspaceId) {
       privateAgentWorkspaceService.ensure({
         threadId: updated.id,
         userId,
@@ -992,7 +988,7 @@ export const threadService = {
           ),
         ];
         const cleanupMediaIds = [
-          existing.id,
+          ...(input.preserveAttachedMedia ? [] : [existing.id]),
           ...staleMessages.map((message) => message.id),
         ];
         const cleanupPayload = buildCanonicalCleanupPayload(

@@ -31,7 +31,6 @@ export type TerminalContractSmokeConfig = {
     secondPersistent: string;
     controlled: string;
   };
-  waitBeforeContinuationMs?: number;
   assertEphemeral?: (result: TerminalRunResult) => void | Promise<void>;
   assertFirstPersistent?: (result: TerminalRunResult) => void | Promise<void>;
   assertSecondPersistent?: (result: TerminalRunResult) => void | Promise<void>;
@@ -65,6 +64,7 @@ export const runTerminalSessionContractSmoke = async (
 
   const first = await config.run(config.commands.firstPersistent);
   if (
+    first.contents.exitCode !== 0 ||
     !first.contents.sessionId ||
     !first.contents.output.includes(config.markers.firstPersistent)
   ) {
@@ -79,6 +79,7 @@ export const runTerminalSessionContractSmoke = async (
     config.commands.secondPersistent(first.contents.sessionId),
   );
   if (
+    second.contents.exitCode !== 0 ||
     !second.contents.reusedSession ||
     !second.contents.output.includes(config.markers.secondPersistent)
   ) {
@@ -122,15 +123,23 @@ export const runTerminalSessionContractSmoke = async (
     );
   }
 
-  await new Promise((resolve) =>
-    setTimeout(resolve, config.waitBeforeContinuationMs ?? 350),
-  );
-
-  const continued = await config.run({
-    continuationId: controlled.contents.continuationId,
-    outputOffset: controlled.contents.nextOutputOffset,
-    outputLimitBytes: 4096,
-  });
+  // A cold PowerShell can still be printing its prompt on the first read.
+  // Re-read from the original offset so a marker split across chunks is visible.
+  const deadline = Date.now() + 10_000;
+  let continued: TerminalRunResult;
+  do {
+    await new Promise((resolve) => setTimeout(resolve, 150));
+    continued = await config.run({
+      continuationId: controlled.contents.continuationId,
+      outputOffset: controlled.contents.nextOutputOffset,
+      outputLimitBytes: 4096,
+    });
+    if (
+      continued.contents.sessionId !== controlled.contents.sessionId ||
+      continued.contents.state !== "running" ||
+      continued.contents.output.includes(config.markers.controlled)
+    ) break;
+  } while (Date.now() < deadline);
   if (
     continued.contents.sessionId !== controlled.contents.sessionId ||
     !continued.contents.output.includes(config.markers.controlled)

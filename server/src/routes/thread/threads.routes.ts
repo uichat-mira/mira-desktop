@@ -1,3 +1,4 @@
+import { remoteMessage } from "./access.js";
 import type { FastifyInstance } from "fastify";
 import fs from "node:fs/promises";
 import path from "node:path";
@@ -9,7 +10,7 @@ import {
   success,
   THREAD_NOT_FOUND_MESSAGE,
 } from "@/utils/index.js";
-import { notFound, routeHandler } from "@/utils/route-errors.js";
+import { badRequest, forbidden, notFound, routeHandler } from "@/utils/route-errors.js";
 import { isThreadAccessError } from "./access.js";
 import { threadRouteSchemas } from "./schemas.js";
 import type {
@@ -53,6 +54,7 @@ export const registerThreadRoutes = async (app: FastifyInstance) => {
     routeHandler("Failed to get thread", async (request) => {
       const userId = request.authUser!.id;
       const result = threadService.getThreadById(request.params.id, userId);
+      if(result && (request.remoteDevice||request.cloudRemoteCaller))result.messages=result.messages.map(remoteMessage);
       if (!result) {
         throw notFound(THREAD_NOT_FOUND_MESSAGE);
       }
@@ -65,6 +67,8 @@ export const registerThreadRoutes = async (app: FastifyInstance) => {
     { schema: threadRouteSchemas.createThread },
     routeHandler("Failed to create thread", async (request) => {
       const userId = request.authUser!.id;
+      if ((request.remoteDevice || request.cloudRemoteCaller) && (request.body.agentExecutionStrength !== undefined || request.body.toolApprovalThreshold !== undefined)) throw forbidden("Remote callers cannot configure Agent execution settings");
+      if (typeof request.body.knowledgeBaseId === "string") throw badRequest("Legacy knowledge-base binding has been retired");
       const result = threadService.createThread({
         userId,
         ...request.body,
@@ -90,6 +94,8 @@ export const registerThreadRoutes = async (app: FastifyInstance) => {
           "[thread] update thread request received",
         );
 
+        if ((request.remoteDevice || request.cloudRemoteCaller) && (request.body.agentExecutionStrength !== undefined || request.body.toolApprovalThreshold !== undefined)) throw forbidden("Remote callers cannot configure Agent execution settings");
+      if (typeof request.body.knowledgeBaseId === "string") throw badRequest("Legacy knowledge-base binding has been retired");
         const result = threadService.updateThread(
           request.params.id,
           userId,
@@ -238,10 +244,10 @@ export const registerThreadRoutes = async (app: FastifyInstance) => {
 
   app.post<{
     Params: { id: string };
-    Body: { messageId: string; taskId: string; mediaType: "audio" | "image"; absolutePath: string; mimeType: string };
+    Body: { messageId: string; taskId: string; mediaType: "audio"; absolutePath: string; mimeType: string };
   }>("/threads/:id/media", { schema: threadRouteSchemas.attachChatMedia }, routeHandler("Failed to attach chat media", async (request) => {
     const params = request.params as { id: string };
-    const body = request.body as { messageId: string; taskId: string; mediaType: "audio" | "image"; absolutePath: string; mimeType: string };
+    const body = request.body as { messageId: string; taskId: string; mediaType: "audio"; absolutePath: string; mimeType: string };
     const thread = threadService.getThreadById(params.id, request.authUser!.id);
     if (!thread) throw notFound(THREAD_NOT_FOUND_MESSAGE);
     return success(await chatMediaService.attach({ threadId: params.id, ...body }), "Chat media attached");

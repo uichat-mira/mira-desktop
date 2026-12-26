@@ -1,41 +1,6 @@
-import type { KnowledgeBaseSummary } from "@/shared/api/knowledgeBase";
 import type { RoleSummary } from "@/shared/api/roles";
 import type { BuiltinAvatarOption } from "@/shared/avatars";
 import type { ChatThreadContextTag } from "@/shared/uchat/core";
-
-export type ChatMediaSettings = {
-  ttsEnabled: boolean;
-  imageEnabled: boolean;
-};
-
-export const resolveChatMediaSettings = ({
-  hasPersistedThread,
-  persistedSettings,
-  welcomeSettings,
-  hasRole,
-  hasKnowledgeBase,
-}: {
-  hasPersistedThread: boolean;
-  persistedSettings?: Partial<ChatMediaSettings>;
-  welcomeSettings: ChatMediaSettings;
-  hasRole: boolean;
-  hasKnowledgeBase: boolean;
-}): ChatMediaSettings => ({
-  ttsEnabled: hasPersistedThread
-    ? persistedSettings?.ttsEnabled === true
-    : welcomeSettings.ttsEnabled,
-  imageEnabled: hasPersistedThread
-    ? persistedSettings?.imageEnabled ?? (hasRole && !hasKnowledgeBase)
-    : welcomeSettings.imageEnabled,
-});
-
-export const shouldShowRoleImageAction = ({
-  roleId,
-  knowledgeBaseId,
-}: {
-  roleId: string | null;
-  knowledgeBaseId: string | null;
-}) => Boolean(roleId && !knowledgeBaseId);
 
 export const resolveActiveRoleId = ({
   hasPersistedThread,
@@ -76,11 +41,9 @@ export const upsertRoleSummary = (
 };
 
 export const buildThreadContextTags = ({
-  knowledgeBase,
   role,
   roleAvatarSrc,
 }: {
-  knowledgeBase: KnowledgeBaseSummary | null;
   role: RoleSummary | null;
   roleAvatarSrc: string | null;
 }): ChatThreadContextTag[] => {
@@ -94,16 +57,6 @@ export const buildThreadContextTags = ({
       tooltip: role.summary || role.name,
       removable: true,
       avatarSrc: roleAvatarSrc ?? undefined,
-    });
-  }
-
-  if (knowledgeBase) {
-    tags.push({
-      id: `knowledge-base:${knowledgeBase.id}`,
-      kind: "knowledge-base",
-      label: knowledgeBase.name,
-      tooltip: `${knowledgeBase.name} (${knowledgeBase.enabledDocumentCount} enabled documents)`,
-      removable: true,
     });
   }
 

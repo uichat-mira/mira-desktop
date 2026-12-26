@@ -1,12 +1,10 @@
 import type { Dirent } from "node:fs";
 import fs from "node:fs/promises";
 import path from "node:path";
-import { resolveWenshuToolPath } from "@/microapps/office-suite/python-runtime.js";
-import { getDefaultSkillRegistry, resolveUserSkillsRoot } from "./context/scanner.js";
-import { getBuiltInSkillPackage, listBuiltInSkillPackages } from "./registry.js";
-import type { SkillManifest } from "./context/types.js";
+import { getDefaultSkillRegistry } from "./context/scanner.js";
+import { getBuiltInSkillPackage } from "./registry.js";
+import type { SkillManifest, SkillPackageOrigin } from "./context/types.js";
 
-const LEGACY_TEXT_PREVIEW_EXTENSIONS = new Set([".md", ".txt", ".json", ".yaml", ".yml"]);
 const TEXT_FILE_EXTENSIONS = new Set([
   ".md",
   ".txt",
@@ -28,27 +26,9 @@ const TEXT_FILE_EXTENSIONS = new Set([
   ".csv",
 ]);
 const MAX_CATALOG_FILES = 200;
-const MAX_PREVIEW_BYTES = 256 * 1024;
 const MAX_FILE_CONTENT_BYTES = 512 * 1024;
-const MAX_FRONTMATTER_BYTES = 32 * 1024;
 
-const EXTERNAL_PACKAGE_FILE_MAP: Record<string, Record<string, string>> = {
-  xlsx: {
-    "runtime/xlsx_runtime.py": "xlsx/xlsx_runtime.py",
-    "runtime/xlsx_finalize.py": "xlsx/xlsx_finalize.py",
-    "runtime/xlsx_tools.py": "xlsx/xlsx_tools.py",
-    "LICENSE.txt": "xlsx/LICENSE.txt",
-  },
-  pdf: {
-    "runtime/pdf_create_runtime.py": "pdf/pdf_create_runtime.py",
-    "runtime/pdf_runtime.py": "pdf/pdf_runtime.py",
-  },
-  pptx: {
-    "runtime/pptx_runtime.py": "pptx/pptx_runtime.py",
-  },
-};
-
-export type SkillPackageOrigin = "built-in" | "user" | "external";
+export type { SkillPackageOrigin } from "./context/types.js";
 export type SkillFileKind =
   | "entry"
   | "reference"
@@ -68,6 +48,7 @@ export type SkillCatalogSummary = {
   description: string;
   origin: SkillPackageOrigin;
   featured: boolean;
+  invocation: SkillManifest["invocation"];
   license?: string;
   runtimeRequirements: string[];
 };
@@ -118,98 +99,25 @@ const listRelativeFiles = async (root: string) => {
   return files;
 };
 
-const readTextPreview = async (filePath: string) => {
-  try {
-    const stat = await fs.stat(filePath);
-    if (!stat.isFile() || stat.size > MAX_PREVIEW_BYTES) return undefined;
-    return await fs.readFile(filePath, "utf8");
-  } catch {
-    return undefined;
-  }
-};
-
-const readFrontmatterMetadata = async (filePath: string) => {
-  try {
-    const handle = await fs.open(filePath, "r");
-    try {
-      const buffer = Buffer.alloc(MAX_FRONTMATTER_BYTES);
-      const { bytesRead } = await handle.read(buffer, 0, buffer.length, 0);
-      const lines = buffer.subarray(0, bytesRead).toString("utf8").replace(/^\uFEFF/, "").split(/\r?\n/);
-      if (lines[0]?.trim() !== "---") return {} as Record<string, string>;
-      const metadata: Record<string, string> = {};
-      for (let index = 1; index < lines.length; index += 1) {
-        const line = lines[index]?.trim() ?? "";
-        if (line === "---") return metadata;
-        const separator = line.indexOf(":");
-        if (separator <= 0) continue;
-        const key = line.slice(0, separator).trim();
-        let value = line.slice(separator + 1).trim();
-        if (
-          (value.startsWith('"') && value.endsWith('"')) ||
-          (value.startsWith("'") && value.endsWith("'"))
-        ) {
-          value = value.slice(1, -1);
-        }
-        if (key && value) metadata[key] = value;
-      }
-      return {} as Record<string, string>;
-    } finally {
-      await handle.close();
-    }
-  } catch {
-    return {} as Record<string, string>;
-  }
-};
-
-const deferredStatefulRuntime = () => ({
-  status: "deferred" as const,
-  reason:
-    "Base SkillContext is active; Stateful Skill Runtime is optional and only needed for workflows that require lifecycle/state/reducer contracts.",
-  requiredContracts: [
-    "SkillDefinition version binding",
-    "SkillInstance state/stage",
-    "Evidence-driven reducer",
-    "stage-specific tool constraints",
-    "completion criteria evaluation",
-  ],
-});
-
 const isPathWithin = (root: string, target: string) => {
   const relative = path.relative(path.resolve(root), path.resolve(target));
   return relative === "" || (!relative.startsWith("..") && !path.isAbsolute(relative));
 };
 
-const parseBoolean = (value: string | undefined) =>
-  Boolean(value && ["true", "1", "yes", "on"].includes(value.trim().toLowerCase()));
-
-const parseRuntimeRequirements = (value: string | undefined) =>
-  value
-    ? value.split(",").map((item) => item.trim()).filter(Boolean)
-    : [];
-
-const resolveOrigin = (manifest: SkillManifest): SkillPackageOrigin => {
-  if (getBuiltInSkillPackage(manifest.id)) return "built-in";
-  return isPathWithin(resolveUserSkillsRoot(), manifest.entry) ? "user" : "external";
-};
-
-const toSummary = async (manifest: SkillManifest): Promise<SkillCatalogSummary> => {
+const toSummary = (manifest: SkillManifest): SkillCatalogSummary => {
   const builtIn = getBuiltInSkillPackage(manifest.id);
-  const metadata = builtIn?.featured ? {} : await readFrontmatterMetadata(manifest.entry);
-  const runtimeRequirements = manifest.runtimeRequirements
-    ? [...manifest.runtimeRequirements]
-    : builtIn?.runtimePack
-      ? [`${builtIn.runtimePack.id}@${builtIn.runtimePack.version}`]
-      : parseRuntimeRequirements(metadata.runtimeRequirements || metadata.runtime);
+  const runtimeRequirements = manifest.runtimeRequirements ?? [];
   return {
     id: manifest.id,
     version: manifest.version,
     name: manifest.name,
-    source: manifest.source || builtIn?.source || "Mira",
+    source: manifest.source || (manifest.origin === "user" ? "用户导入" : builtIn?.source || "Mira"),
     category: manifest.category || builtIn?.category || "其他",
     description: manifest.description,
-    origin: resolveOrigin(manifest),
-    featured: builtIn?.featured ?? parseBoolean(metadata.featured),
-    ...(manifest.license || builtIn?.license ? { license: manifest.license || builtIn?.license } : {}),
+    origin: manifest.origin,
+    featured: manifest.featured ?? false,
+    invocation: manifest.invocation,
+    ...(manifest.license ? { license: manifest.license } : {}),
     runtimeRequirements,
   };
 };
@@ -247,7 +155,7 @@ const kindFor = (relativePath: string): SkillFileKind => {
 const normalizeRelativePath = (relativePath: string) =>
   relativePath.replace(/^\/+/, "").split("\\").join("/");
 
-const resolvePackageFilePath = async (skillId: string, root: string, relativePath: string) => {
+const resolvePackageFilePath = async (root: string, relativePath: string) => {
   const normalized = normalizeRelativePath(relativePath);
   if (!normalized || normalized.split("/").some((segment) => segment === "..")) return null;
 
@@ -256,28 +164,19 @@ const resolvePackageFilePath = async (skillId: string, root: string, relativePat
     try {
       if ((await fs.stat(local)).isFile()) return local;
     } catch {
-      // Continue to explicit packaged-file mappings below.
+      return null;
     }
   }
-
-  const toolRelativePath = EXTERNAL_PACKAGE_FILE_MAP[skillId]?.[normalized];
-  if (!toolRelativePath) return null;
-  try {
-    const toolPath = resolveWenshuToolPath(toolRelativePath);
-    return (await fs.stat(toolPath)).isFile() ? toolPath : null;
-  } catch {
-    return null;
-  }
+  return null;
 };
 
 const inspectFile = async (
-  skillId: string,
   root: string,
   relativePath: string,
 ): Promise<SkillFileDescriptor> => {
   const normalized = normalizeRelativePath(relativePath);
   const extension = path.extname(normalized).toLowerCase();
-  const resolved = await resolvePackageFilePath(skillId, root, normalized);
+  const resolved = await resolvePackageFilePath(root, normalized);
   let size: number | null = null;
   if (resolved) {
     try {
@@ -306,21 +205,21 @@ const getManifest = async (id: string) => {
   return registry.get(id);
 };
 
-export const listSkillCatalogSummaries = async (): Promise<SkillCatalogSummary[]> => {
+export const listSkillCatalogSummaries = async (disabledIds?: Set<string>): Promise<SkillCatalogSummary[]> => {
   const registry = getDefaultSkillRegistry();
-  const manifests = await registry.refresh();
-  return await Promise.all(manifests.map((manifest) => toSummary(manifest)));
+  const manifests = await registry.refresh(disabledIds);
+  return manifests.map(toSummary);
 };
 
 export const getSkillCatalogDetail = async (id: string): Promise<SkillCatalogDetail | null> => {
   const manifest = await getManifest(id);
   if (!manifest) return null;
-  const summary = await toSummary(manifest);
+  const summary = toSummary(manifest);
   const root = path.dirname(manifest.entry);
   const discoveredFiles = await listRelativeFiles(root);
-  const declaredFiles = getBuiltInSkillPackage(id)?.packageFiles ?? [];
+  const declaredFiles = summary.origin === "built-in" ? getBuiltInSkillPackage(id)?.packageFiles ?? [] : [];
   const filePaths = [...new Set(["SKILL.md", ...declaredFiles, ...discoveredFiles])];
-  const files = await Promise.all(filePaths.map((relativePath) => inspectFile(id, root, relativePath)));
+  const files = await Promise.all(filePaths.map((relativePath) => inspectFile(root, relativePath)));
   return { ...summary, files };
 };
 
@@ -335,7 +234,7 @@ export const getSkillCatalogFileContent = async (
   if (!normalized || normalized.split("/").some((segment) => segment === "..")) return null;
   const extension = path.extname(normalized).toLowerCase();
   if (!(TEXT_FILE_EXTENSIONS.has(extension) || normalized.toLowerCase() === "skill.md")) return null;
-  const resolved = await resolvePackageFilePath(id, root, normalized);
+  const resolved = await resolvePackageFilePath(root, normalized);
   if (!resolved) return null;
   try {
     const stat = await fs.stat(resolved);
@@ -358,69 +257,4 @@ export const getSkillCatalogFileContent = async (
   } catch {
     return null;
   }
-};
-
-/**
- * Legacy WenShu workbench catalog payload.
- *
- * Keep this while dev callers migrate to the canonical /skills API. New UI code
- * must use listSkillCatalogSummaries/getSkillCatalogDetail/file content instead,
- * so list rendering never pulls every package file into one response.
- */
-export const listSkillCatalogPackages = async () => {
-  const registry = getDefaultSkillRegistry();
-  const manifests = await registry.refresh();
-  const builtIns = new Map(listBuiltInSkillPackages().map((definition) => [definition.id, definition]));
-
-  return await Promise.all(
-    manifests.map(async (manifest) => {
-      const builtIn = builtIns.get(manifest.id) ?? getBuiltInSkillPackage(manifest.id);
-      const root = path.dirname(manifest.entry);
-      const discoveredFiles = await listRelativeFiles(root);
-      const packageFiles = builtIn?.packageFiles?.length
-        ? [...builtIn.packageFiles]
-        : discoveredFiles.length
-          ? discoveredFiles
-          : ["SKILL.md"];
-      const content = await readTextPreview(manifest.entry);
-      const fileContents: Record<string, string> = {};
-      for (const relativePath of discoveredFiles) {
-        if (relativePath === "SKILL.md") continue;
-        if (!LEGACY_TEXT_PREVIEW_EXTENSIONS.has(path.extname(relativePath).toLowerCase())) continue;
-        const preview = await readTextPreview(path.join(root, relativePath));
-        if (preview !== undefined) fileContents[relativePath] = preview;
-      }
-
-      if (builtIn) {
-        return {
-          ...builtIn,
-          name: manifest.name || builtIn.name,
-          description: manifest.description || builtIn.description,
-          source: manifest.source || builtIn.source,
-          category: manifest.category || builtIn.category,
-          ...(content ? { content } : {}),
-          fileContents,
-        };
-      }
-
-      return {
-        id: manifest.id,
-        version: manifest.version,
-        name: manifest.name,
-        source: manifest.source || "Mira",
-        category: manifest.category || "内容创作",
-        description: manifest.description,
-        bundled: true,
-        runtimeCapabilities: [] as string[],
-        packageFiles,
-        ...(content ? { content } : {}),
-        fileContents,
-        contextIntegration: {
-          status: "ready" as const,
-          mode: "progressive-disclosure" as const,
-        },
-        statefulRuntime: deferredStatefulRuntime(),
-      };
-    }),
-  );
 };

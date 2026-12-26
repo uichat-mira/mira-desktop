@@ -4,13 +4,13 @@
 
 ## 读取顺序
 
-1. `github_repository.get`
+1. `search_repositories`
    - 默认分支、更新时间、语言、开放 Issue 数、最近提交。
-2. `github_issue.list`
+2. `list_issues`
    - `state=open`，按 `updated desc`。
-3. `github_pull_request.list`
+3. `list_pull_requests`
    - `state=open`，按 `updated desc`。
-4. `github_actions.list_runs`
+4. `actions_list`
    - 最近运行，优先识别失败、取消、超时和长时间进行中的 run。
 5. 仅当风险判断需要时继续读取具体 Issue、PR、run 或日志。
 

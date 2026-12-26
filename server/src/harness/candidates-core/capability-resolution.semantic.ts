@@ -1,5 +1,6 @@
+import { trimEdges } from "@/utils/trim-edges.js";
 import { writeStructuredLog } from "@/logger";
-import { collectTaskModelText } from "@/services/task-model.service.js";
+import { utilityModel } from "@/language-models/utility-model.js";
 import {
   resolveCapabilityCascade,
   type CapabilityResolutionDocument,
@@ -11,13 +12,13 @@ import {
 /**
  * Cheap production semantic Resolver.
  *
- * It reuses the existing bounded task-model route (default AgentTask/Task
- * model, V4.1 Flash by default) instead of introducing a new provider route.
+ * It uses the account-owned auxiliary model, never a global or fallback role.
  * The prompt is intentionally tiny: the cascade has already narrowed the space
  * to a bounded shortlist, so this is one low-token classification call and
  * never the recursive multi-call resolution the #243 POC used.
  */
 export const createTaskModelCapabilityResolver = (
+  userId: number | undefined,
   capabilities: readonly CapabilityResolutionDocument[] = [],
 ): SemanticCapabilityResolver => {
   const capabilityById = new Map(
@@ -54,9 +55,10 @@ export const createTaskModelCapabilityResolver = (
 
     let output: string;
     try {
-      output = await collectTaskModelText(
+      if(!userId)throw Error("Semantic resolution requires an authenticated model owner");
+      output = await utilityModel.generateText(userId,
         [{ role: "user", content: prompt }],
-        { maxTokens: 64, temperature: 0, purpose: "capability_resolution" },
+        { maxTokens: 64, temperature: 0 },
       );
     } catch (error) {
       writeStructuredLog("warn", {
@@ -70,9 +72,7 @@ export const createTaskModelCapabilityResolver = (
     const normalized = output.trim().toLowerCase();
     if (!normalized) return undefined;
 
-    const unwrapped = normalized
-      .replace(/^\`+|\`+$/g, "")
-      .trim();
+    const unwrapped = trimEdges(normalized, "`").trim();
     if (unwrapped === "none") return undefined;
 
     const candidateById = new Map(
@@ -88,6 +88,7 @@ export const createTaskModelCapabilityResolver = (
 export interface ProgressiveCapabilitySearchInput
   extends Omit<ResolveCapabilityCascadeInput, "capabilities"> {
   readonly capabilities: readonly CapabilityResolutionDocument[];
+  readonly userId?:number;
 }
 
 /**
@@ -102,5 +103,5 @@ export const resolveProgressiveCapabilitySearch = (
   resolveCapabilityCascade({
     ...input,
     semanticResolver:
-      input.semanticResolver ?? createTaskModelCapabilityResolver(input.capabilities),
+      input.semanticResolver ?? createTaskModelCapabilityResolver(input.userId,input.capabilities),
   });

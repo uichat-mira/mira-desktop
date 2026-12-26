@@ -16,6 +16,15 @@ if (typeof DataTransfer === "undefined") {
       },
     };
     files: File[] = [];
+    private readonly textData = new Map<string, string>();
+
+    setData(format: string, data: string) {
+      this.textData.set(format.toLowerCase() === "text" ? "text/plain" : format.toLowerCase(), data);
+    }
+
+    getData(format: string) {
+      return this.textData.get(format.toLowerCase() === "text" ? "text/plain" : format.toLowerCase()) ?? "";
+    }
   }
   Object.assign(globalThis, { DataTransfer: DataTransferPolyfill });
 }

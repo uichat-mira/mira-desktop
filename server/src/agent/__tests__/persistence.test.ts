@@ -19,17 +19,14 @@ import { initializeKnowledgeBaseDatabase } from "@/db/knowledge-base.db";
 import { initializeModelConfigDatabase } from "@/db/model-config.db";
 import { initializeRoleDatabase } from "@/db/role.db";
 import { initializeThreadDatabase } from "@/db/thread.db";
-import { getDb, getSqlite } from "@/db/index";
-import { conversationArtifacts } from "@/db/schema.js";
+import { getSqlite } from "@/db/index";
 import { hasSqliteColumn } from "@/db/sqlite-utils";
 import { threadService } from "@/services/thread.service";
 import { privateAgentWorkspaceService } from "@/services/agent-workspace.service.js";
 import { configureAgentRunPersistence, agentRunStore } from "../run-store";
 import { agentRunRepository } from "@/db/repositories/agent-run.repository";
-import { createAgentGoal } from "../nodes/index";
+import { createAgentGoal } from "../run-goal";
 import { getAgentRunById } from "../run-read";
-import { persistAgentAssistantState, resumeApprovedAgentRun } from "../resume";
-import { agentGraph } from "../graph";
 import { createInvocationInputHash } from "../approval-fingerprint";
 import { createTimestampedTestArtifactPath } from "@/test-support/artifacts.js";
 
@@ -58,7 +55,6 @@ const setupDb = () => {
     },
     get: agentRunRepository.get.bind(agentRunRepository),
     update: agentRunRepository.update.bind(agentRunRepository),
-    addObservation: agentRunRepository.addObservation.bind(agentRunRepository),
     complete: agentRunRepository.complete.bind(agentRunRepository),
   });
   activeDbPath = dbPath;
@@ -137,32 +133,21 @@ const createPersistedWaitingApprovalRun = (options?: {
         }),
   });
 
-  agentRunStore.update(run.id, {
-    status: "waiting_approval",
-    selectedToolId: "web-search",
-    pendingApproval: {
-      id: "approval-1",
-      runId: run.id,
-      stepId: "approval",
-      toolId: "web-search",
-      toolCallId: "pending-1",
-      reason: "needs approval",
-      input: { query: "hello" },
-      inputHash: createInvocationInputHash({ query: "hello" }),
-      createdAt: "2026-06-28T00:00:00.000Z",
-      ...(options?.pendingApproval ?? {}),
-    },
-    pendingToolCall: {
-      id: "pending-1",
-      toolId: "web-search",
-      args: { query: "hello" },
-      inputHash: createInvocationInputHash({ query: "hello" }),
-      source: "planner",
-      status: "frozen",
-      createdAt: "2026-06-28T00:00:00.000Z",
-      ...(options?.pendingToolCall ?? {}),
-    },
-  });
+  const pendingApproval = {
+    id: "approval-1", runId: run.id, stepId: "approval", toolId: "web-search",
+    toolCallId: "pending-1", reason: "needs approval", input: { query: "hello" },
+    inputHash: createInvocationInputHash({ query: "hello" }),
+    createdAt: "2026-06-28T00:00:00.000Z", ...options?.pendingApproval,
+  };
+  const pendingToolCall = {
+    id: "pending-1", toolId: "web-search", args: { query: "hello" },
+    inputHash: createInvocationInputHash({ query: "hello" }),
+    source: "planner", status: "frozen", createdAt: "2026-06-28T00:00:00.000Z",
+    ...options?.pendingToolCall,
+  };
+  getSqlite().prepare(
+    "UPDATE agent_runs SET status='waiting_approval', selected_tool_id=?, pending_approval_json=?, pending_tool_call_json=? WHERE id=?"
+  ).run("web-search", JSON.stringify(pendingApproval), JSON.stringify(pendingToolCall), run.id);
 
   agentRunStore.clear();
   resetDatabaseClients();
@@ -183,256 +168,24 @@ test("getAgentRunById reads from repository when in-memory run is missing", () =
   assert.equal(restored?.pendingApproval?.toolId, "web-search");
 });
 
-test("resumeApprovedAgentRun can continue from repository after in-memory state is lost", async () => {
+test("historical Run input is read unchanged without constructing a legacy executor", () => {
   const run = createPersistedWaitingApprovalRun();
-  threadService.createMessage(run.threadId, 1, {
-    id: "user-persisted-1",
-    role: "user",
-    content: "hello",
-    parts: [{ type: "text", text: "hello" }],
-  });
-  threadService.createMessage(run.threadId, 1, {
-    id: "assistant-persisted-1",
-    parentId: "user-persisted-1",
-    role: "assistant",
-    content: "等待审批",
-    parts: [{ type: "text", text: "等待审批" }],
-    metadata: {
-      agent: {
-        status: "waiting_approval",
-        runId: run.id,
-      },
-    },
-  });
-
-  const runSpy = vi.spyOn(agentGraph, "run").mockResolvedValue({
-    answer: "done",
-    observations: [],
-    evidence: {
-      observations: [],
-      toolExecutions: [],
-      retrievals: [],
-    },
-    retrievedChunks: [],
-    status: "completed",
-    contextBudget: {
-      policy: "task-chat",
-      model: "test-model",
-      providerCode: "test-provider",
-      modelContextTokens: 8192,
-      reservedOutputTokens: 1024,
-      maxInputTokens: 7168,
-      totalEstimatedTokensBefore: 120,
-      totalEstimatedTokensAfter: 90,
-      sections: [],
-      warnings: [],
-    },
-  } as never);
-
-  try {
-    const result = await resumeApprovedAgentRun(run.id);
-
-    assert.equal(runSpy.mock.calls.length, 1);
-    assert.equal(runSpy.mock.calls[0]?.[0].selectedToolId, "web-search");
-    assert.equal(result.run?.status, "completed");
-    assert.equal(result.run?.pendingApproval, undefined);
-    assert.equal(result.run?.pendingToolCall, undefined);
-    assert.equal(result.run?.selectedToolId, "web-search");
-    agentRunStore.clear();
-    const restored = getAgentRunById(run.id);
-    assert.equal(restored?.status, "completed");
-    assert.equal(restored?.pendingApproval, undefined);
-    assert.equal(restored?.pendingToolCall, undefined);
-    const persistedThread = threadService.getThreadById(run.threadId, 1);
-    const assistantMessage = persistedThread?.messages.find(
-      (message) => message.id === "assistant-persisted-1",
-    );
-    assert.ok(assistantMessage);
-    assert.equal(assistantMessage?.content, "done");
-    assert.equal(
-      (assistantMessage?.metadata.agent as { status?: string } | undefined)
-        ?.status,
-      "completed",
-    );
-  } finally {
-    runSpy.mockRestore();
-  }
-});
-
-test("resumeApprovedAgentRun reuses the frozen Agent workspace root after reload", async () => {
-  const run = createPersistedWaitingApprovalRun();
-  threadService.createMessage(run.threadId, 1, {
-    id: "user-persisted-1",
-    role: "user",
-    content: "hello",
-    parts: [{ type: "text", text: "hello" }],
-  });
-  threadService.createMessage(run.threadId, 1, {
-    id: "assistant-persisted-1",
-    parentId: "user-persisted-1",
-    role: "assistant",
-    content: "等待审批",
-    parts: [{ type: "text", text: "等待审批" }],
-    metadata: { agent: { status: "waiting_approval", runId: run.id } },
-  });
-
-  const runSpy = vi.spyOn(agentGraph, "run").mockResolvedValue({
-    answer: "done",
-    observations: [],
-    evidence: { observations: [], toolExecutions: [], retrievals: [] },
-    retrievedChunks: [],
-    status: "completed",
-  } as never);
-  try {
-    await resumeApprovedAgentRun(run.id);
-    const resumedInput = runSpy.mock.calls[0]?.[0];
-    assert.equal(
-      resumedInput?.workspaceRoot,
-      getAgentRunById(run.id)?.runtimeInput?.workspaceRoot,
-    );
-  } finally {
-    runSpy.mockRestore();
-  }
-});
-
-test("synchronous approval resume finalizes failed when final artifact registration fails", async () => {
-  const run = createPersistedWaitingApprovalRun();
-  const persisted = getAgentRunById(run.id);
-  const rootPath = persisted?.runtimeInput?.workspaceRoot;
-  assert.ok(rootPath);
-  fs.writeFileSync(path.join(rootPath, "first.txt"), "first");
-  agentRunStore.update(run.id, {
-    runtimeInput: {
-      ...persisted?.runtimeInput,
-      workspaceOutputs: [
-        { sourceRelativePath: "first.txt", lifecycle: "final" },
-        { sourceRelativePath: "missing.txt", lifecycle: "final" },
-      ],
-    },
-  });
-
-  const runSpy = vi.spyOn(agentGraph, "run").mockResolvedValue({
-    answer: "done",
-    observations: [],
-    evidence: { observations: [], toolExecutions: [], retrievals: [] },
-    retrievedChunks: [],
-    status: "completed",
-    workspaceOutputs: [
-      { sourceRelativePath: "first.txt", lifecycle: "final" },
-      { sourceRelativePath: "missing.txt", lifecycle: "final" },
-    ],
-  } as never);
-
-  try {
-    await assert.rejects(
-      () => resumeApprovedAgentRun(run.id),
-      /Artifact source is missing/,
-    );
-    assert.equal(getAgentRunById(run.id)?.status, "failed");
-    assert.equal(getDb().select().from(conversationArtifacts).all().length, 0);
-  } finally {
-    runSpy.mockRestore();
-  }
-});
-
-test("resumeApprovedAgentRun fails closed when the persisted workspace root is missing", async () => {
-  const run = createPersistedWaitingApprovalRun();
-  const persisted = getAgentRunById(run.id);
-  const rootPath = persisted?.runtimeInput?.workspaceRoot;
-  assert.ok(rootPath);
-  fs.rmSync(rootPath, { recursive: true, force: true });
-
-  await assert.rejects(
-    () => resumeApprovedAgentRun(run.id),
-    /Agent workspace root is missing/,
-  );
-
-  agentRunStore.clear();
-  const reloaded = getAgentRunById(run.id);
-  assert.equal(reloaded?.status, "waiting_approval");
-  assert.equal(reloaded?.pendingApproval?.id, "approval-1");
-  assert.equal(reloaded?.pendingToolCall?.id, "pending-1");
-});
-
-test("resumeApprovedAgentRun fails hard when persisted run misses runtime input", async () => {
-  const run = createPersistedWaitingApprovalRun({
-    withRuntimeInput: false,
-  });
-
-  await assert.rejects(
-    () => resumeApprovedAgentRun(run.id),
-    /AgentRun missing runtime input/,
-  );
-});
-
-test("resumeApprovedAgentRun fails hard when run does not exist in memory or repository", async () => {
-  setupDb();
-
-  await assert.rejects(
-    () => resumeApprovedAgentRun("missing-run"),
-    /AgentRun not found/,
-  );
-});
-
-test("persisted reject clears approval state across repository reload", () => {
-  const run = createPersistedWaitingApprovalRun();
-
-  const next = agentRunStore.complete(run.id, {
-    status: "blocked",
-    pendingApproval: undefined,
-    pendingToolCall: undefined,
-    selectedToolId: undefined,
-    blockedReason: "User rejected the pending approval request.",
-    terminalReason: "approval_rejected",
-  });
-
-  persistAgentAssistantState({
-    run: next,
-    status: "blocked",
-    content: "你已拒绝这次需要审批的工具调用，工具没有执行。",
-    blockedReason: "User rejected the pending approval request.",
-    terminalReason: "approval_rejected",
-  });
-
-  agentRunStore.clear();
+  const stored = {
+    messages: [{ role: "user", content: "historical request" }],
+    workspaceRoot: "/historical/workspace",
+    knowledgeBaseId: "historical-kb",
+    intentConfig: { topK: 3, minScore: 0.5 },
+    workspaceOutputs: [{ sourceRelativePath: "old.txt", lifecycle: "final" }],
+    checkpoint: { nextAction: { type: "use_tool", toolId: "read" } },
+    progressiveResolution: { budget: { limit: 8, consumed: 2 } },
+  };
+  const sqlite = getSqlite();
+  sqlite.prepare("UPDATE agent_runs SET runtime_input_json = ? WHERE id = ?").run(JSON.stringify(stored), run.id);
   const restored = getAgentRunById(run.id);
-
-  assert.equal(restored?.status, "blocked");
-  assert.equal(restored?.pendingApproval, undefined);
-  assert.equal(restored?.pendingToolCall, undefined);
-  assert.equal(restored?.selectedToolId, undefined);
-  assert.equal(restored?.terminalReason, "approval_rejected");
-});
-
-test("mismatch approval clears persisted approval state across repository reload", async () => {
-  const run = createPersistedWaitingApprovalRun({
-    pendingApproval: {
-      toolCallId: "pending-other",
-    },
-    pendingToolCall: {
-      id: "pending-actual",
-    },
-  });
-
-  const runSpy = vi.spyOn(agentGraph, "run");
-
-  try {
-    await assert.rejects(
-      () => resumeApprovedAgentRun(run.id),
-      /approved toolCallId pending-other does not match frozen pendingToolCall\.id pending-actual/i,
-    );
-    assert.equal(runSpy.mock.calls.length, 0);
-
-    agentRunStore.clear();
-    const restored = getAgentRunById(run.id);
-    assert.equal(restored?.status, "blocked");
-    assert.equal(restored?.pendingApproval, undefined);
-    assert.equal(restored?.pendingToolCall, undefined);
-    assert.equal(restored?.selectedToolId, undefined);
-    assert.equal(restored?.terminalReason, "approval_resume_mismatch");
-  } finally {
-    runSpy.mockRestore();
-  }
+  assert.deepEqual(restored?.runtimeInput, stored);
+  assert.equal(restored?.pendingToolCall?.source, "planner");
+  const row = sqlite.prepare("SELECT runtime_input_json FROM agent_runs WHERE id = ?").get(run.id) as { runtime_input_json: string };
+  assert.equal(row.runtime_input_json, JSON.stringify(stored));
 });
 
 test("initializeThreadDatabase upgrades legacy agent_runs columns for execution state", () => {

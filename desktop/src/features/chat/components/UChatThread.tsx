@@ -1,15 +1,8 @@
-"use client";
+import { isToolApprovalThreshold, type ToolApprovalThreshold } from "@ui-chat-mira/core/tool-risk";
 
-import React, { useEffect, useMemo, useState } from "react";
+import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
-import {
-  BowArrow,
-  EthernetPort,
-  FileImage,
-  MessageCircleCode,
-} from "lucide-react";
 import { useRoleModelConfigs } from "@/app/providers/RoleModelConfigProvider";
-import { useChatKnowledgeBaseState } from "@/features/chat/core/knowledgeBaseState";
 import {
   useChatRuntime,
   useChatRuntimeSelector,
@@ -17,13 +10,11 @@ import {
 } from "@/features/chat/core/runtime";
 import { useUChatComposerState } from "@/features/chat/core/composerPolicy";
 import { resolveAttachmentSource } from "@/features/chat/core/protocol";
-import type { KnowledgeBaseSummary } from "@/shared/api/knowledgeBase";
 import { listRoles, type RoleSummary } from "@/shared/api/roles";
 import {
   approveAgentRun,
   rejectAgentRun,
   createChatWorkspace,
-  listChatWorkspaces,
   updateThread,
   type ChatWorkspace,
 } from "@/shared/api/thread";
@@ -33,20 +24,20 @@ import {
   UChatThreadView,
   type UChatThreadSlots,
 } from "@/shared/uchat/ui";
+import { getThreadRunStatus } from "@/shared/uchat/core";
 import type { ChatComposerAction, ChatThreadContextTag } from "@/shared/uchat/core";
+import { WorkbenchWindowToggle } from "@/app/workbench/WorkbenchWindowToggle";
 import { Modal, SearchSelectModal, message, TextInput, Button } from "@/shared/ui";
 import {
   buildThreadContextTags,
   formatRoleReplyingLabel,
   resolveActiveRoleId,
   resolveRoleAvatarSrc,
-  shouldShowRoleImageAction,
   upsertRoleSummary,
 } from "./roleChatState";
 import { isValidWorkspaceRootPath } from "../core/runtimePolicies";
 import ThreadContextSummaryModalContent from "./ThreadContextSummaryModalContent";
 import {
-  generateChatMessageImage,
   synthesizeChatMessageTts,
 } from "../adapters/chatMediaOrchestration";
 import {
@@ -63,46 +54,41 @@ import {
   resolveExplicitSkillsForSubmission,
 } from "./AgentSkillComposerSuggestion";
 
+import { setAgentLanguageModelBinding } from "@/shared/api/languageModels";
+import { ComposerDictation } from "./ComposerDictation";
+import { AgentExecutionComposerContext, AgentExecutionComposerControl } from "./AgentExecutionComposerControl";
+import { isAgentExecutionStrength, type AgentExecutionStrength } from "@/shared/api/agentExecution";
+import { TrajectoryActivityAction, useTrajectoryNavigation } from "@/features/trajectory/navigation";
+import { messageBinding, sameBinding } from "@/features/trajectory/identity";
+import { WorkspaceReferenceLink } from "./WorkspaceReferenceLink";
+
 const desktopChatThreadSlots = {
+  WorkspaceReferenceLink,
+  DurableActivityAction: TrajectoryActivityAction,
+  ComposerTools: ({ inputRef, disabled, threadId }) => <>
+    <AgentExecutionComposerControl />
+    {!disabled && <ComposerDictation key={threadId} inputRef={inputRef} />}
+  </>,
   MessageExtensions: DesktopChatMessageExtensions,
+  HeaderCorner: WorkbenchWindowToggle,
 } satisfies UChatThreadSlots;
-
-const modelBadgeMeta = {
-  llm: { label: "LLM", icon: EthernetPort },
-  task: { label: "Task", icon: MessageCircleCode },
-  embedding: { label: "Embedding", icon: BowArrow },
-  rerank: { label: "Rerank", icon: FileImage },
-} as const;
-
-const isConfiguredModelName = (name: string) => {
-  const normalized = name.trim();
-  return Boolean(
-    normalized &&
-      !normalized.startsWith("未配置") &&
-      !normalized.startsWith("Unconfigured"),
-  );
-};
 
 export default function UChatThread() {
   const { t } = useTranslation();
   const runtime = useChatRuntime();
   const activeThreadId = useChatRuntimeSelector((state) => state.activeThreadId);
-  const threads = useChatRuntimeSelector((state) => state.threads);
+  const activeThread = useChatRuntimeSelector(state => state.threads.find(thread => thread.id === state.activeThreadId) ?? null);
   const composer = useChatRuntimeSelector((state) => state.composer);
-  const runStatus = useChatRuntimeSelector((state) => state.runStatus);
-  const activeRunThreadId = useChatRuntimeSelector(
-    (state) => state.activeRunThreadId,
-  );
+  const currentThreadRunStatus = useChatRuntimeSelector((state) => getThreadRunStatus(state, state.activeThreadId));
   const threadStatus = useChatRuntimeSelector((state) => state.threadStatus);
   const capabilities = useChatRuntimeSelector((state) => state.capabilities);
-  const activeThread =
-    threads.find((thread) => thread.id === activeThreadId) ?? null;
   const messages = activeThread?.messages ?? [];
-  const hasRunningTask = runStatus.type === "running";
-  const isRunning = hasRunningTask && activeRunThreadId === activeThreadId;
-  const currentThreadRunStatus = isRunning
-    ? runStatus
-    : ({ type: "idle" } as const);
+  const navigation = useTrajectoryNavigation();
+  const intent = navigation?.focus;
+  const owner = intent && messages.find(item => item.id === intent.assistantMessageId);
+  const binding = owner && messageBinding(owner);
+  const focus = intent && binding && sameBinding(intent,binding) ? intent : undefined;
+  const isRunning = currentThreadRunStatus.type === "running";
   const latestAssistantMessage =
     [...messages].reverse().find((message) => message.role === "assistant") ?? null;
   const latestAssistantAgentMetadata =
@@ -113,23 +99,21 @@ export default function UChatThread() {
           status?: "waiting_approval" | "blocked" | "completed" | "failed";
         })
       : null;
-  const { configMap, hasDefaultEmbedding, hasDefaultLlm } =
+  const { hasDefaultLlm, mainModel, languageProviders = [], loading: modelsLoading, errorMessage: modelError } =
     useRoleModelConfigs();
-  const { knowledgeBases } = useChatKnowledgeBaseState();
   const {
-    draftKnowledgeBaseId,
     draftRoleId,
-    draftAgentEnabled,
-    setDraftKnowledgeBaseId,
+    draftAgentExecutionStrength,
+    draftToolApprovalThreshold,
+    setDraftToolApprovalThreshold,
+    setDraftAgentExecutionStrength,
     setDraftRoleId,
-    setDraftAgentEnabled,
     setDraftWorkspaceId,
+    draftImageEnabled,
     setDraftImageEnabled,
   } = useChatThreadDraftState();
-  const [isKnowledgeBasePickerOpen, setKnowledgeBasePickerOpen] = useState(false);
   const [isRolePickerOpen, setRolePickerOpen] = useState(false);
   const [roles, setRoles] = useState<RoleSummary[]>([]);
-  const [workspaces, setWorkspaces] = useState<ChatWorkspace[]>([]);
   const [workspacePickerOpen, setWorkspacePickerOpen] = useState(false);
   const [workspaceCreateOpen, setWorkspaceCreateOpen] = useState(false);
   const [workspaceName, setWorkspaceName] = useState("");
@@ -141,12 +125,55 @@ export default function UChatThread() {
 
   const activeThreadWorkspaceId =
     activeThread?.workspaceId ?? null;
-  const isThreadAgentEnabled =
-    typeof activeThread?.metadata?.agentEnabled === "boolean"
-      ? activeThread.metadata.agentEnabled
-      : false;
-  const isAgentEnabled = activeThreadId ? isThreadAgentEnabled : draftAgentEnabled;
-  const canRunAgent = isAgentEnabled;
+  const persistedStrength = activeThread?.metadata?.agentExecutionStrength;
+  const strength = activeThreadId ? (isAgentExecutionStrength(persistedStrength) ? persistedStrength : null) : draftAgentExecutionStrength ?? null;
+  const persistedApproval = activeThread?.metadata?.toolApprovalThreshold;
+  const approval = activeThreadId ? (isToolApprovalThreshold(persistedApproval) ? persistedApproval : null) : draftToolApprovalThreshold ?? null;
+  const savingStrength = useRef(new Set<string | null>());
+  const [savingStrengthIds, setSavingStrengthIds] = useState<Set<string | null>>(new Set());
+  const strengthSaving = savingStrengthIds.has(activeThreadId);
+  const handleStrength = async (value: AgentExecutionStrength | null) => {
+    if (savingStrength.current.has(activeThreadId) || isRunning || value === strength) return;
+    if (!activeThreadId) { setDraftAgentExecutionStrength(value); return; }
+    savingStrength.current.add(activeThreadId); setSavingStrengthIds(new Set(savingStrength.current));
+    try {
+      await runtime.updateThread(activeThreadId, { metadata: { agentExecutionStrength: value } });
+    } catch (error) {
+      message.error(error instanceof Error ? error.message : t("settings.agentExecution.saveFailed"));
+    } finally { savingStrength.current.delete(activeThreadId); setSavingStrengthIds(new Set(savingStrength.current)); }
+  };
+  const handleApproval = async (value: ToolApprovalThreshold | null) => {
+    if (savingStrength.current.has(activeThreadId) || isRunning || value === approval) return;
+    if (!activeThreadId) { setDraftToolApprovalThreshold(value); return; }
+    savingStrength.current.add(activeThreadId); setSavingStrengthIds(new Set(savingStrength.current));
+    try { await runtime.updateThread(activeThreadId, { metadata: { toolApprovalThreshold: value } }); }
+    catch (error) { message.error(error instanceof Error ? error.message : t("settings.agentApproval.saveFailed")); }
+    finally { savingStrength.current.delete(activeThreadId); setSavingStrengthIds(new Set(savingStrength.current)); }
+  };
+  const [modelSaving, setModelSaving] = useState(false);
+  const modelGroups = useMemo(() => languageProviders.map(provider => ({
+    id: provider.id, label: provider.name,
+    options: provider.models.map(model => {
+      const info = provider.resolved?.[model.id];
+      const label = [model.name, info?.vision && t("settings.providers.vision"),
+        ...(info?.levels ?? []).map(level=>t("settings.agentExecution."+level))].filter(Boolean).join(" · ");
+      return {value: JSON.stringify([provider.id, model.id]), label, keywords: [model.id]};
+    }),
+  })), [languageProviders,t]);
+  const currentVision = mainModel && languageProviders.find(p=>p.id===mainModel.binding.providerId)?.resolved?.[mainModel.binding.modelId]?.vision;
+  const changeMainModel = async (value: string) => {
+    if (isRunning || modelSaving || modelsLoading) return;
+    const [providerId, modelId] = JSON.parse(value) as [string, string];
+    setModelSaving(true);
+    try {
+      await setAgentLanguageModelBinding("main", { providerId, modelId });
+      message.success(t("settings.agentModels.saved"));
+    } catch (error) {
+      message.error(error instanceof Error ? error.message : t("settings.agentModels.saveFailed"));
+    } finally {
+      setModelSaving(false);
+    }
+  };
   const isAgentRunning =
     isRunning &&
     Boolean(
@@ -154,18 +181,9 @@ export default function UChatThread() {
         ? latestAssistantAgentMetadata.status !== "waiting_approval" &&
           latestAssistantAgentMetadata.status !== "blocked" &&
           latestAssistantAgentMetadata.status !== "failed"
-        : isThreadAgentEnabled,
+        : true,
     );
-  const threadKnowledgeBaseId =
-    typeof activeThread?.metadata?.knowledgeBaseId === "string" ||
-    activeThread?.metadata?.knowledgeBaseId === null
-      ? activeThread.metadata.knowledgeBaseId
-      : undefined;
-  const activeKnowledgeBaseId =
-    threadKnowledgeBaseId !== undefined
-      ? threadKnowledgeBaseId
-      : draftKnowledgeBaseId;
-  const hasKnowledgeBase = Boolean(activeKnowledgeBaseId);
+  const historicalKnowledgeThread = Boolean(activeThread?.metadata?.knowledgeBaseId);
   const persistedRoleId =
     typeof activeThread?.metadata?.roleId === "string" ||
     activeThread?.metadata?.roleId === null
@@ -174,37 +192,9 @@ export default function UChatThread() {
 
   const { isComposerDisabled, isSendDisabled, placeholder } =
     useUChatComposerState({
-      hasRunningTask,
       isCurrentThreadRunning: isRunning,
-      hasKnowledgeBase,
       hasDefaultLlm,
-      hasDefaultEmbedding,
     });
-
-  const modelBadges = useMemo(() => {
-    const items = [
-      { key: "llm", name: configMap.llm?.name ?? t("chat.thread.models.llm") },
-      { key: "task", name: configMap.task?.name ?? t("chat.thread.models.task") },
-      { key: "embedding", name: configMap.embedding?.name ?? t("chat.thread.models.embedding") },
-      { key: "rerank", name: configMap.rerank?.name ?? t("chat.thread.models.rerank") },
-    ] as const;
-
-    return items
-      .filter((item) => isConfiguredModelName(item.name))
-      .map((item) => ({
-        ...item,
-        label: modelBadgeMeta[item.key].label,
-        icon: modelBadgeMeta[item.key].icon,
-      }));
-  }, [configMap, t]);
-
-  const activeKnowledgeBase = useMemo(
-    () =>
-      activeKnowledgeBaseId
-        ? knowledgeBases.find((item) => item.id === activeKnowledgeBaseId) ?? null
-        : null,
-    [activeKnowledgeBaseId, knowledgeBases],
-  );
 
   useEffect(() => {
     let disposed = false;
@@ -241,26 +231,6 @@ export default function UChatThread() {
     return () => window.removeEventListener("uichat:chat-media-updated", handleMediaUpdated);
   }, [activeThreadId, runtime]);
 
-  useEffect(() => {
-    let disposed = false;
-    const loadWorkspaces = async () => {
-      try {
-        setWorkspaces(await listChatWorkspaces());
-      } catch (error) {
-        if (!disposed) {
-          message.error(
-            error instanceof Error ? error.message : t("chat.sidebar.workspaceLoadFailed"),
-          );
-        }
-      }
-    };
-
-    void loadWorkspaces();
-    return () => {
-      disposed = true;
-    };
-  }, [t]);
-
   const activeRoleId = resolveActiveRoleId({
     hasPersistedThread: Boolean(activeThreadId),
     persistedRoleId,
@@ -283,22 +253,11 @@ export default function UChatThread() {
   const threadContextTags = useMemo<ChatThreadContextTag[]>(
     () =>
       buildThreadContextTags({
-        knowledgeBase: activeKnowledgeBase,
         role: activeRole,
         roleAvatarSrc: activeRoleAvatarSrc,
       }),
-    [activeKnowledgeBase, activeRole, activeRoleAvatarSrc],
+    [activeRole, activeRoleAvatarSrc],
   );
-
-  const handleUpdateThreadKnowledgeBase = async (nextKnowledgeBaseId: string | null) => {
-    if (!activeThreadId || !activeThread) return;
-    await runtime.updateThread(activeThreadId, {
-      metadata: {
-        knowledgeBaseId: nextKnowledgeBaseId,
-      },
-    });
-    await runtime.refreshThread(activeThreadId);
-  };
 
   const openWorkspacePicker = (threadId: string | null) => {
     setWorkspaceTargetThreadId(threadId);
@@ -308,11 +267,6 @@ export default function UChatThread() {
   const handleComposerAction = async (action: ChatComposerAction) => {
     if (action.id === "role-picker") {
       setRolePickerOpen(true);
-      return;
-    }
-
-    if (action.id === "knowledge-base-picker") {
-      setKnowledgeBasePickerOpen(true);
       return;
     }
 
@@ -356,7 +310,7 @@ export default function UChatThread() {
             onSaved={({ contextSummary, contextSummaryUpdatedAt }) => {
               void runtime.updateThread(activeThreadId, {
                 metadata: {
-                  ...((activeThread.metadata ?? {}) as Record<string, unknown>),
+
                   contextSummary,
                   contextSummaryUpdatedAt,
                 },
@@ -378,26 +332,17 @@ export default function UChatThread() {
     if (activeThreadId) {
       await runtime.updateThread(activeThreadId, {
         metadata: {
-          ...((activeThread?.metadata ?? {}) as Record<string, unknown>),
+
           roleId,
-          ...(!hasKnowledgeBase ? { imageEnabled: true } : {}),
+          imageEnabled: false,
         },
       });
       await runtime.refreshThread(activeThreadId);
       setDraftRoleId(null);
     } else {
       setDraftRoleId(roleId);
-      setDraftImageEnabled(true);
+      setDraftImageEnabled(false);
     }
-    return true;
-  };
-
-  const handleSelectKnowledgeBase = async (knowledgeBaseId: string) => {
-    if (!activeThreadId || !activeThread) {
-      setDraftKnowledgeBaseId(knowledgeBaseId);
-      return true;
-    }
-    await handleUpdateThreadKnowledgeBase(knowledgeBaseId);
     return true;
   };
 
@@ -406,8 +351,9 @@ export default function UChatThread() {
       if (activeThreadId) {
         await runtime.updateThread(activeThreadId, {
           metadata: {
-            ...((activeThread?.metadata ?? {}) as Record<string, unknown>),
+
             roleId: null,
+            imageEnabled: false,
           },
         });
         await runtime.refreshThread(activeThreadId);
@@ -419,11 +365,6 @@ export default function UChatThread() {
       return;
     }
 
-    if (!activeThreadId || !activeThread) {
-      setDraftKnowledgeBaseId(null);
-      return;
-    }
-    await handleUpdateThreadKnowledgeBase(null);
   };
 
   const handleCreateWorkspace = async () => {
@@ -446,7 +387,6 @@ export default function UChatThread() {
     try {
       await createChatWorkspace({ name, rootPath });
       setWorkspaceCreateOpen(false);
-      setWorkspaces(await listChatWorkspaces());
     } catch (error) {
       setWorkspaceRootPathError(t("chat.sidebar.workspaceRootPathInvalid"));
     }
@@ -473,51 +413,21 @@ export default function UChatThread() {
     await runtime.refreshThread(targetThreadId);
     setWorkspacePickerOpen(false);
     setWorkspaceTargetThreadId(null);
-    setWorkspaces(await listChatWorkspaces());
   };
 
   const handleAgentSend = async () => {
-    if (!isAgentEnabled) {
-      message.error(t("chat.thread.agent.enableFirst"));
-      return;
-    }
-
+    if (savingStrength.current.has(activeThreadId)) return;
     const requestedToolGroupIds = getExplicitToolkitIds(composer.text);
     const submissionText = resolveExplicitSkillsForSubmission(composer.text);
     if (submissionText !== composer.text) {
       runtime.setComposerText(submissionText);
     }
-    await runtime.send({
-      agentEnabled: true,
-      ...(requestedToolGroupIds.length > 0 ? { requestedToolGroupIds } : {}),
-    });
+    await runtime.send(requestedToolGroupIds.length ? { requestedToolGroupIds } : undefined);
   };
 
-  const handleToggleAgentEnabled = async () => {
-    const nextEnabled = !isAgentEnabled;
-    if (!nextEnabled) {
-      const plainText = resolveExplicitSkillsForSubmission(composer.text);
-      if (plainText !== composer.text) {
-        runtime.setComposerText(plainText);
-      }
-    }
-    if (activeThreadId && activeThread) {
-      await runtime.updateThread(activeThreadId, {
-        metadata: {
-          ...((activeThread.metadata ?? {}) as Record<string, unknown>),
-          agentEnabled: nextEnabled,
-        },
-      });
-      await runtime.refreshThread(activeThreadId);
-      return;
-    }
-
-    setDraftAgentEnabled(nextEnabled);
-  };
-
-  const handleApproveAgentRun = async (runId: string) => {
+  const handleApproveAgentRun = async (runId: string, approvalId?: string) => {
     try {
-      await approveAgentRun(runId);
+      await approveAgentRun(runId, approvalId);
       if (activeThreadId) {
         await runtime.refreshThread(activeThreadId);
       }
@@ -532,9 +442,9 @@ export default function UChatThread() {
     }
   };
 
-  const handleRejectAgentRun = async (runId: string) => {
+  const handleRejectAgentRun = async (runId: string, approvalId?: string) => {
     try {
-      await rejectAgentRun(runId);
+      await rejectAgentRun(runId, approvalId);
       if (activeThreadId) {
         await runtime.refreshThread(activeThreadId);
       }
@@ -549,55 +459,64 @@ export default function UChatThread() {
     }
   };
 
-  const handleRequestTts = async (assistantMessage: (typeof messages)[number]) => {
-    if (!activeThread) return;
-    await synthesizeChatMessageTts(activeThread, assistantMessage);
-    if (activeThreadId) await runtime.refreshThread(activeThreadId);
-  };
-
-  const handleRequestImage = async (assistantMessage: (typeof messages)[number]) => {
-    if (!activeThread || !activeRoleId || hasKnowledgeBase) return;
-    try {
-      await generateChatMessageImage(activeThread, assistantMessage);
-      if (activeThreadId) await runtime.refreshThread(activeThreadId);
-    } catch (error) {
-      if (activeThreadId) {
-        await runtime.refreshThread(activeThreadId).catch(() => undefined);
-      }
-      const detail = error instanceof Error ? error.message : t("chat.thread.media.unknownError");
-      message.error(`${t("chat.thread.media.imageFailed")}: ${detail}`);
+  const handleRequestTts = useCallback(async (assistantMessage: (typeof messages)[number]) => {
+    if (!activeThread || assistantMessage.threadId !== activeThread.id) {
+      throw new Error("The active thread changed.");
     }
+    return synthesizeChatMessageTts(activeThread, assistantMessage);
+  }, [activeThread]);
+
+  const regenerateMessage = useCallback((messageId: string) =>
+    savingStrength.current.has(activeThreadId) ? undefined : runtime.regenerate(messageId),
+    [runtime, activeThreadId]);
+  const editMessage = useCallback<NonNullable<React.ComponentProps<typeof UChatThreadView>["onEditUserMessage"]>>(
+    (messageId, text, parts) => savingStrength.current.has(activeThreadId) ? undefined : runtime.editUserMessage(messageId, text, parts),
+    [runtime, activeThreadId]);
+  const imageEnabled = activeThreadId ? activeThread?.metadata?.imageEnabled === true : draftImageEnabled;
+  const toggleImage = async () => {
+    if (isRunning || savingStrength.current.has(activeThreadId)) return;
+    if (!activeThreadId) { setDraftImageEnabled(!imageEnabled); return; }
+    savingStrength.current.add(activeThreadId);
+    setSavingStrengthIds(new Set(savingStrength.current));
+    try { await runtime.updateThread(activeThreadId, {metadata:{imageEnabled:!imageEnabled}}); }
+    catch (e) { message.error(String(e)); }
+    finally { savingStrength.current.delete(activeThreadId); setSavingStrengthIds(new Set(savingStrength.current)); }
   };
-  const showImageAction = shouldShowRoleImageAction({
-    roleId: activeRoleId,
-    knowledgeBaseId: activeKnowledgeBaseId ?? null,
-  });
 
   return (
     <>
+      <AgentExecutionComposerContext.Provider value={{
+        supportsImageInput: !!currentVision,
+        image: activeRoleId ? undefined : { enabled: imageEnabled, toggle: () => void toggleImage() },
+        enabled:!historicalKnowledgeThread, disabled:isRunning || strengthSaving, value:strength, approvalValue:approval, onApprovalSelect:value=>void handleApproval(value), modelPicker: historicalKnowledgeThread ? undefined : {
+        ariaLabel: t("settings.agentModels.defaultMain"),
+        value: mainModel ? JSON.stringify([mainModel.binding.providerId, mainModel.binding.modelId]) : "",
+        selectedLabel: mainModel ? mainModel.name : t("settings.agentModels.chooseMain"),
+        groups: modelGroups, searchPlaceholder: t("settings.agentModels.search"),
+        emptyText: modelError || t(modelGroups.some(group => group.options.length) ? "settings.agentModels.noMatches" : "settings.agentModels.emptyCatalog"),
+        disabled: isRunning || modelSaving || modelsLoading, onChange: value => void changeMainModel(value),
+      }, modelKey:mainModel?.key??"", onSelect:value=>void handleStrength(value)}}>
       <DesktopChatMessageExtensionsProvider
+        threadId={activeThreadId}
         onRequestTts={handleRequestTts}
-        onRequestImage={showImageAction ? handleRequestImage : undefined}
-        showImageAction={showImageAction}
       >
         <UChatThreadView
           activeThreadId={activeThreadId}
+          focus={focus}
           title={
             activeThread?.title ||
             (messages.length === 0
               ? t("chat.thread.header.newConversation")
               : t("chat.thread.header.untitledConversation"))
           }
-          badges={modelBadges}
           messages={messages}
           composer={composer}
           runStatus={currentThreadRunStatus}
           threadStatus={threadStatus}
           capabilities={capabilities}
-          hasKnowledgeBase={hasKnowledgeBase}
-          placeholder={placeholder}
-          isComposerDisabled={isComposerDisabled}
-          isSendDisabled={isSendDisabled}
+          placeholder={historicalKnowledgeThread ? t("chat.thread.legacyKnowledgeReadOnly", { defaultValue: "Legacy knowledge-base conversation · read only" }) : placeholder}
+          isComposerDisabled={isComposerDisabled || historicalKnowledgeThread}
+          isSendDisabled={isSendDisabled || historicalKnowledgeThread || strengthSaving || modelSaving || modelsLoading}
           onComposerTextChange={(value) => runtime.setComposerText(value)}
           onComposerAttachmentsChange={(files) =>
             runtime.setComposerAttachments(files)
@@ -608,24 +527,10 @@ export default function UChatThread() {
           onComposerAttachmentRemove={(attachmentId) =>
             runtime.removeComposerAttachment(attachmentId)
           }
-          onSend={() => {
-            if (isAgentEnabled) {
-              return handleAgentSend();
-            }
-            const requestedToolGroupIds = getExplicitToolkitIds(composer.text);
-            const submissionText = resolveExplicitSkillsForSubmission(composer.text);
-            if (submissionText !== composer.text) {
-              runtime.setComposerText(submissionText);
-            }
-            return requestedToolGroupIds.length > 0
-              ? runtime.send({ requestedToolGroupIds })
-              : runtime.send();
-          }}
-          onCancelSend={() => runtime.cancelSend()}
-          onRegenerate={(messageId) => runtime.regenerate(messageId)}
-          onEditUserMessage={(messageId, text, parts) =>
-            runtime.editUserMessage(messageId, text, parts)
-          }
+          onSend={handleAgentSend}
+          onCancelSend={() => runtime.cancelSend(activeThreadId)}
+          onRegenerate={historicalKnowledgeThread || strengthSaving || isRunning ? undefined : regenerateMessage}
+          onEditUserMessage={historicalKnowledgeThread || strengthSaving || isRunning ? undefined : editMessage}
           onComposerAction={handleComposerAction}
           threadContextTags={threadContextTags}
           onRemoveThreadContextTag={handleRemoveThreadContextTag}
@@ -634,57 +539,41 @@ export default function UChatThread() {
           assistantDisplayName={activeRole?.name}
           assistantTypingLabel={assistantTypingLabel}
           agent={{
-            enabled: isAgentEnabled,
             running: isAgentRunning,
-            toggleAvailability: {
-              enabled: true,
-            },
-            submissionAvailability: {
-              enabled: canRunAgent,
-              disabledReason: !isAgentEnabled
-                ? t("chat.thread.agent.enableFirst")
-                : undefined,
-            },
-            onToggle: handleToggleAgentEnabled,
-            onSubmit: handleAgentSend,
             onApprove: handleApproveAgentRun,
             onReject: handleRejectAgentRun,
           }}
-          renderComposerEditor={
-            isAgentEnabled
-              ? (props) => (
-                  <AgentSkillComposerEditor
-                    text={props.value}
-                    placeholder={props.placeholder}
-                    disabled={props.disabled}
-                    onChange={props.onChange}
-                    onSubmit={props.onSubmit}
-                    onPasteFiles={props.onPasteFiles}
-                  />
-                )
-              : undefined
-          }
+          renderComposerEditor={(props) => (
+            <AgentSkillComposerEditor
+              inputRef={props.inputRef}
+              text={props.value}
+              placeholder={props.placeholder}
+              disabled={props.disabled}
+              onChange={props.onChange}
+              onSubmit={props.onSubmit}
+              onPasteFiles={props.onPasteFiles}
+            />
+          )}
           composerSuggestion={
-            isAgentEnabled ? (
-              <div className="space-y-1">
-                <AgentSkillComposerSuggestion
-                  text={composer.text}
-                  onSelect={(skillId) =>
-                    runtime.setComposerText(insertExplicitSkill(composer.text, skillId))
-                  }
-                />
-                <AgentToolkitComposerSuggestion
-                  text={composer.text}
-                  onSelect={(groupId) =>
-                    runtime.setComposerText(insertExplicitToolkit(composer.text, groupId))
-                  }
-                />
-              </div>
-            ) : undefined
+            <div className="space-y-1">
+              <AgentSkillComposerSuggestion
+                text={composer.text}
+                onSelect={(skillId) =>
+                  runtime.setComposerText(insertExplicitSkill(composer.text, skillId))
+                }
+              />
+              <AgentToolkitComposerSuggestion
+                text={composer.text}
+                onSelect={(groupId) =>
+                  runtime.setComposerText(insertExplicitToolkit(composer.text, groupId))
+                }
+              />
+            </div>
           }
           slots={desktopChatThreadSlots}
         />
       </DesktopChatMessageExtensionsProvider>
+      </AgentExecutionComposerContext.Provider>
 
       <SearchSelectModal<RoleSummary[]>
         open={isRolePickerOpen}
@@ -709,30 +598,6 @@ export default function UChatThread() {
         }
         onCheck={(item) => handleSelectRole(item.id)}
         onClose={() => setRolePickerOpen(false)}
-      />
-
-      <SearchSelectModal<KnowledgeBaseSummary[]>
-        open={isKnowledgeBasePickerOpen}
-        title={t("chat.thread.knowledgeBase.title")}
-        url="/knowledge-bases?status=active&sortBy=updatedAt&sortOrder=desc"
-        width={520}
-        selectedId={activeKnowledgeBaseId}
-        searchPlaceholder={t("chat.thread.knowledgeBase.searchPlaceholder")}
-        emptyText={t("chat.thread.knowledgeBase.empty")}
-        loadingText={t("chat.thread.knowledgeBase.loading")}
-        loadErrorText={t("chat.thread.knowledgeBase.loadFailed")}
-        normalizeItems={(items) =>
-          items.map((item) => ({
-            id: item.id,
-            label: item.name,
-            description: item.description,
-            keywords: [item.id, item.name, item.description ?? ""],
-            meta: item.status,
-            title: item.name,
-          }))
-        }
-        onCheck={(item) => handleSelectKnowledgeBase(item.id)}
-        onClose={() => setKnowledgeBasePickerOpen(false)}
       />
 
       <SearchSelectModal<ChatWorkspace[]>

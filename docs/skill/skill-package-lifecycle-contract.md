@@ -144,12 +144,7 @@ Skill 可以声明：
 runtimeRequirements
 ```
 
-例如：
-
-```text
-xlsx/pdf/pptx
--> wenshu-office@1.0.0
-```
+文枢依赖由内置 MCP 单独管理。
 
 Runtime 状态独立表达：
 

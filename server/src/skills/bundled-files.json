@@ -1,0 +1,34 @@
+{
+  "content/wechat-article-layout": [
+    "SKILL.md",
+    "references/dark-mode-mapping.md",
+    "scripts/build_wechat_html.py"
+  ],
+  "development/chujie-plugin": [
+    "SKILL.md"
+  ],
+  "development/github-collaboration": [
+    "SKILL.md",
+    "references/actions-triage.md",
+    "references/delivery-flow.md",
+    "references/issue-stewardship.md",
+    "references/pr-review.md",
+    "references/project-pulse.md",
+    "templates/delivery-summary.md",
+    "templates/issue-template.md",
+    "templates/pr-review-template.md"
+  ],
+  "内容创作/black-mirror-writer": [
+    "SKILL.md"
+  ],
+  "内容创作/deep-interview": [
+    "SKILL.md"
+  ],
+  "工程研发/product-critic": [
+    "SKILL.md"
+  ],
+  "development/skill-creator": [
+    "SKILL.md",
+    "LICENSE"
+  ]
+}

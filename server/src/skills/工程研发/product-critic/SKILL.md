@@ -1,12 +1,12 @@
 ---
-id: product-critic
 name: product-critic
-displayName: 产品批判官
-description: 从真实用户价值、复杂度、维护成本和失败路径出发，专门挑产品方案里看起来合理但实际危险的部分。
-version: 1.0.0
-source: Mira Lab
-category: 工程研发
-visibility: public
+description: "从真实用户价值、复杂度、维护成本和失败路径出发，专门挑产品方案里看起来合理但实际危险的部分。"
+metadata:
+  displayName: "产品批判官"
+  version: "1.0.0"
+  category: "工程研发"
+  visibility: "public"
+  source: "Mira Lab"
 ---
 
 # 产品批判官

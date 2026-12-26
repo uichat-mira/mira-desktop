@@ -8,54 +8,42 @@ import {
 describe("Skill presentation catalog", () => {
   it("keeps list payload lightweight and separates Skill origin from runtime requirements", async () => {
     const skills = await listSkillCatalogSummaries();
-    const docx = skills.find((skill) => skill.id === "docx");
-    const xlsx = skills.find((skill) => skill.id === "xlsx");
+    const example = skills.find((skill) => skill.id === "github-collaboration");
 
-    expect(docx).toMatchObject({
-      id: "docx",
+    const builtIns = skills.filter((skill) => skill.origin === "built-in");
+    for (const id of ["docx", "xlsx", "pptx", "pdf"]) {
+      expect(builtIns.some((skill) => skill.id === id)).toBe(false);
+    }
+    expect(example).toMatchObject({
+      id: "github-collaboration",
       origin: "built-in",
-      featured: true,
     });
-    expect(docx).not.toHaveProperty("packageStatus");
-    expect(docx?.runtimeRequirements).toEqual([]);
-    expect(xlsx).toMatchObject({
-      id: "xlsx",
-      origin: "built-in",
-      featured: true,
-      runtimeRequirements: ["wenshu-office@1.0.0"],
-    });
-    expect(xlsx).not.toHaveProperty("packageStatus");
-    expect(docx).not.toHaveProperty("files");
-    expect(docx).not.toHaveProperty("content");
-    expect(docx).not.toHaveProperty("fileContents");
+    expect(example).not.toHaveProperty("packageStatus");
+    expect(example?.runtimeRequirements).toEqual([]);
+    expect(example).not.toHaveProperty("files");
+    expect(example).not.toHaveProperty("content");
+    expect(example).not.toHaveProperty("fileContents");
   });
 
   it("loads file descriptors only for detail and reads text content on demand", async () => {
-    const detail = await getSkillCatalogDetail("docx");
+    const detail = await getSkillCatalogDetail("github-collaboration");
     expect(detail?.files.some((file) => file.path === "SKILL.md" && file.contentAvailable)).toBe(true);
 
-    const content = await getSkillCatalogFileContent("docx", "SKILL.md");
+    const content = await getSkillCatalogFileContent("github-collaboration", "SKILL.md");
     expect(content?.content).toContain("description:");
+    expect(content?.content).toContain("actions_list");
+    expect(content?.content).toContain("issue_read");
+    expect(content?.content).toContain("issue_write");
+    expect(content?.content).toContain("GitHub 官方 MCP");
+    for (const file of detail!.files.filter(file => file.contentAvailable && file.path.endsWith(".md"))) {
+      const resource = await getSkillCatalogFileContent("github-collaboration", file.path);
+      expect(resource?.content).not.toMatch(/github_(repository|issue|pull_request|actions)\b/);
+    }
     expect(content?.truncated).toBe(false);
   });
 
-  it("resolves packaged WenShu runtime source files without inlining them into catalog lists", async () => {
-    const detail = await getSkillCatalogDetail("xlsx");
-    expect(
-      detail?.files.find((file) => file.path === "runtime/xlsx_runtime.py"),
-    ).toMatchObject({
-      kind: "runtime",
-      previewable: true,
-      contentAvailable: true,
-      declaredOnly: false,
-    });
-
-    const content = await getSkillCatalogFileContent("xlsx", "runtime/xlsx_runtime.py");
-    expect(content?.content).toContain("WenShu spreadsheet runtime");
-  });
-
   it("rejects path traversal and missing package files", async () => {
-    await expect(getSkillCatalogFileContent("docx", "../registry.ts")).resolves.toBeNull();
+    await expect(getSkillCatalogFileContent("github-collaboration", "../registry.ts")).resolves.toBeNull();
     await expect(getSkillCatalogFileContent("missing", "SKILL.md")).resolves.toBeNull();
   });
 });

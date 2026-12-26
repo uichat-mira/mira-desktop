@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { isValidWorkspaceRootPath } from "./runtimePolicies";
+import { createDesktopThreadCreationPolicy, isValidWorkspaceRootPath } from "./runtimePolicies";
 
 describe("isValidWorkspaceRootPath", () => {
   describe("on Windows", () => {
@@ -57,4 +57,9 @@ describe("isValidWorkspaceRootPath", () => {
       );
     });
   });
+});
+
+it("preserves explicit draft strength and inheritance in creation metadata",()=>{
+  expect(createDesktopThreadCreationPolicy(()=>({agentExecutionStrength:"high"})).buildCreateInput({} as never)).toEqual({metadata:{agentExecutionStrength:"high"}});
+  expect(createDesktopThreadCreationPolicy(()=>({agentExecutionStrength:null})).buildCreateInput({} as never)).toEqual({metadata:{agentExecutionStrength:null}});
 });

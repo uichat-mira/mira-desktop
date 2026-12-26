@@ -23,21 +23,22 @@ related:
 
 ## 1. Runtime 关系
 
-`AgentGraph` 是稳定运行时门面，不等于 LangGraph 本身。
+本页以下描述历史 AgentGraph/Planner 合同，AGT-087 默认新 Agent Run 由正式聊天入口交给 Pi Durable；历史门面仅在显式选择旧引擎时使用，禁止失败回退。
 
 ```text
 AgentRun
   -> agentGraph.run(...)
-  -> Pi Loop（应用默认）
+  -> Pi Loop（显式历史对照）
      或 LangGraph（显式兼容 / 测试对照）
 ```
 
 | 条件 | 实际运行时 |
 | --- | --- |
-| 正常应用未设置环境变量 | `pi_loop` |
+| 正常应用未设置环境变量 | `durable` |
+| `MIRA_AGENT_RUNTIME=durable` | Pi Durable |
 | `MIRA_AGENT_RUNTIME=pi_loop` | `pi_loop` |
 | `MIRA_AGENT_RUNTIME=langgraph` | LangGraph 兼容运行时 |
-| 测试环境未显式指定 | `pi_loop`（与应用默认执行路径一致） |
+| 测试环境未显式指定 | `durable`（与应用默认执行路径一致） |
 
 两种运行时共用 AgentRun、input / output、checkpoint、语义步骤、execution node、Planner、Harness、Evidence 与 Generate。
 
@@ -310,18 +311,9 @@ Read / Edit 继续遵守 workspace boundary。
 
 External MCP 必须成为 eligible capability、投影为 concrete tool、进入受治理 surface、形成 exact invocation、经过 Policy / Approval，并把结果写入 Evidence。
 
-## 13. CodeGraph
+## 13. 代码探索
 
-Planner 只看见 `codebase_explore`。
-
-```text
-CodeGraph
-  -> scoped search_text
-  -> workspace_inventory
-  -> read_file_slice
-```
-
-CodeGraph 是受控代码理解入口，不是第二个 Planner；候选和 verified excerpts 不能穿透成 capability invocation。
+AGT-074 已退役 CodeGraph；代码探索使用通用 Read 工具，权限边界保持不变。
 
 ## 14. Trace 与 UI
 

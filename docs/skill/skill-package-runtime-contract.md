@@ -1,6 +1,9 @@
 # Skill Package / Runtime Pack 合同
 
-Status: Current
+Status: Superseded
+
+> 旧版实现记录。文档能力现由[文枢内置 MCP](../architecture/builtin-mcp.md)提供。通用技能目录见 [Skill](../skill/README.md)。
+
 Owner: chat / runtime / desktop
 Last verified: 2026-07-23
 Layer: raw-source
@@ -340,7 +343,7 @@ Package / Runtime Pack：
 - `server/src/microapps/office-suite/runtime-pack-paths.ts`
 - `server/src/routes/microapps/office-suite/capability-pack.ts`
 - `server/tools/wenshu/requirements.txt`
-- `desktop/src/features/Skills/`
+- `desktop/src/features/Extensions/Skills/`
 
 Harness execution eligibility：
 

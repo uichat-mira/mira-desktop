@@ -30,14 +30,12 @@ declare global {
       isPackaged: boolean;
       backendUrl: string;
     };
-    desktopApi?: {
-      platform: string;
-      isPackaged: boolean;
-      backendUrl: string;
+    desktopShell?: {
+      openExternal: (url: string) => Promise<unknown>;
     };
-    electronAPI?: {
-      invoke: (channel: string, data?: unknown) => Promise<unknown>;
-    };
+    desktopUserTerminal?: import("./shared/platform/desktopUserTerminal").DesktopUserTerminal;
+    desktopWorkspaceFiles?: import("./shared/platform/desktopWorkspaceFiles").DesktopWorkspaceFilesBridge;
+    desktopBrowser?: import("./shared/platform/desktopBrowser").DesktopBrowserBridge;
   }
 }
 

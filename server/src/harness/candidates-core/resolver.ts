@@ -45,6 +45,7 @@ export const resolveHarnessToolCandidatesForTurn = async (
       (source === "tools_list"
         ? "all"
         : resolveWorkspaceEditFacadeForModel(input.modelHint)),
+    nativeAgent: input.nativeAgent,
     allowExternal: input.allowExternal,
     allowedExternalToolIds: input.allowedExternalToolIds,
     sandboxProfiles: input.sandboxProfiles,
@@ -88,7 +89,7 @@ export const resolveHarnessToolCandidatesForTurn = async (
     const resolution =
       input.query.trim() && selectionProfiles.length > 0
         ? await resolveProgressiveCapabilitySearch({
-            query: input.query,
+    userId:input.userId,            query: input.query,
             capabilities: buildCapabilityResolutionDocuments(selectionProfiles),
             ...(input.knownCapabilityId
               ? { knownCapabilityId: input.knownCapabilityId }
@@ -152,7 +153,7 @@ export const resolveHarnessToolCandidatesForTurn = async (
   }
 
   const resolution = await resolveProgressiveCapabilitySearch({
-    query: input.query,
+    userId:input.userId,    query: input.query,
     capabilities: buildCapabilityResolutionDocuments(profiles),
     ...(input.knownCapabilityId
       ? { knownCapabilityId: input.knownCapabilityId }

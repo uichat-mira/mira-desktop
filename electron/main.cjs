@@ -1,16 +1,23 @@
-const { app, BrowserWindow, dialog, ipcMain, shell, safeStorage, net } = require("electron");
+const { app, BrowserWindow, WebContentsView, View, dialog, ipcMain, shell, clipboard, safeStorage, net, session } = require("electron");
+const { getWindowShellOptions } = require("./window-shell.cjs");
 const path = require("path");
 const fs = require("fs");
-const { spawn, execFileSync } = require("child_process");
+const { spawn } = require("child_process");
 const { createCloudAccountController } = require("./cloud-account.cjs");
 const { attachCloudRelayTicketIpc, attachCloudHostGrantIpc,
   attachCloudSessionStateIpc, projectCloudSessionState } = require("./cloud-relay-ticket-ipc.cjs");
+const { createDesktopBrowserHost, attachDesktopBrowserIpc } = require("./browser-host.cjs");
+const { attachWorkspaceFileIpc } = require("./workspace-files.cjs");
+const { attachBrowserObservationIpc } = require("./browser-observation-ipc.cjs");
 
 let mainWindow;
 let backendProcess;
 let cloudRelayTicketBridge = null;
 let cloudHostGrantBridge = null;
 let cloudSessionStateBridge = null;
+let desktopBrowserHost = null;
+let desktopBrowserIpc = null;
+let browserObservationBridge = null;
 // Until the encrypted Cloud Session restore has settled, the controller's
 // default view is not proof of sign-out. Keep Direct closed during restore.
 let cloudSessionRestoreSettled = false;
@@ -83,6 +90,25 @@ async function verifyCloudLocalOwner(token) {
     throw new Error("本地 Mira 用户身份无效，拒绝关联云账号");
   }
   return user.id;
+}
+
+async function fetchBrowserSettings(token, proxy) {
+  if (typeof token !== "string" || token.length < 20 || token.length > 4096) {
+    throw new Error("Mira local login required");
+  }
+  const response = await net.fetch(getBackendUrl() + "/account/browser-settings", {
+    ...(proxy === undefined ? {} : { method: "PUT", body: JSON.stringify(proxy) }),
+    headers: { authorization: "Bearer " + token, accept: "application/json", "content-type": "application/json" },
+    redirect: "error",
+    signal: AbortSignal.timeout(8000),
+  });
+  if (!response.ok) throw new Error("请重新登录 Mira 以启用浏览器会话 / Sign in to Mira again to enable Browser");
+  const body = await response.json();
+  const id = body?.success === true ? body.data?.profileId : null;
+  if (typeof id !== "string" || !/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(id)) {
+    throw new Error("Invalid local browser profile identity");
+  }
+  return { profileId: id, proxy: body.data.proxy };
 }
 
 ipcMain.handle("cloud-account:login", async (event, scopes, localAccessToken, reenroll) => {
@@ -165,12 +191,18 @@ const BACKEND_START_POLL_INTERVAL_MS = 300;
 const isDev = !app.isPackaged;
 
 function configureDevChromiumPaths() {
-  if (!isDev) return;
+  if (!isDev || !hasSingleInstanceLock) return;
 
-  // 每个开发实例使用独立的 Chromium 临时目录，避免旧 Electron 进程锁住 cache/session 数据导致新窗口白屏。
-  const devSessionRoot = path.join(app.getPath("temp"), `uichat-mira-electron-${process.pid}`);
-  app.setPath("cache", path.join(devSessionRoot, "cache"));
-  app.setPath("sessionData", path.join(devSessionRoot, "session"));
+  // The single-instance lock is scoped to userData. Keep dev Chromium
+  // session data durable under that same owner; only transient cache stays
+  // process-local. A PID-scoped sessionData path defeats persistent Browser
+  // partitions and Workbench localStorage across real app restarts.
+  const devSessionRoot = path.join(app.getPath("userData"), "chromium-dev-session");
+  const devCacheRoot = path.join(app.getPath("temp"), `uichat-mira-electron-${process.pid}`, "cache");
+  fs.mkdirSync(devSessionRoot, { recursive: true });
+  fs.mkdirSync(devCacheRoot, { recursive: true });
+  app.setPath("cache", devCacheRoot);
+  app.setPath("sessionData", devSessionRoot);
 }
 
 configureDevChromiumPaths();
@@ -263,6 +295,7 @@ async function waitForBackendReady(timeoutMs = BACKEND_START_TIMEOUT_MS) {
   return false;
 }
 
+let trustedRendererEntry;
 function resolveRendererEntry() {
   const candidates = [
     path.join(app.getAppPath(), "desktop", "dist", "index.html"),
@@ -291,6 +324,7 @@ function createWindow() {
     height: 800,
     show: false,
     autoHideMenuBar: true,
+    ...getWindowShellOptions(process.platform),
     webPreferences: {
       preload: path.join(__dirname, "preload.cjs"),
       sandbox: false,
@@ -305,11 +339,22 @@ function createWindow() {
   });
 
   mainWindow.on("closed", () => {
+    releaseUserTerminals();
+    desktopBrowserHost?.releaseAll();
     mainWindow = null;
   });
 
   mainWindow.webContents.on("render-process-gone", (_event, details) => {
+    releaseUserTerminals();
+    desktopBrowserHost?.releaseAll();
     console.error("Renderer process exited:", details);
+  });
+
+  mainWindow.webContents.on("did-start-navigation", (details) => {
+    if (details.isMainFrame && !details.isSameDocument) {
+      releaseUserTerminals();
+      desktopBrowserHost?.releaseAll();
+    }
   });
 
   mainWindow.webContents.on("unresponsive", () => {
@@ -320,8 +365,9 @@ function createWindow() {
     // Vite binds 127.0.0.1 (runtime.config.cjs). Using `localhost` here could
     // resolve to another project's IPv6 loopback service on Windows.
     const rendererHost = "127.0.0.1";
+    trustedRendererEntry = new URL(`http://${rendererHost}:${runtimeConfig.dev.desktopPort}`);
     void mainWindow
-      .loadURL(`http://${rendererHost}:${runtimeConfig.dev.desktopPort}`)
+      .loadURL(trustedRendererEntry.href)
       .then(() => {
         mainWindow?.webContents.openDevTools({ mode: "detach" });
       })
@@ -332,10 +378,24 @@ function createWindow() {
   }
 
   const indexPath = resolveRendererEntry();
+  trustedRendererEntry = require("node:url").pathToFileURL(indexPath);
   void mainWindow.loadFile(indexPath).catch((error) => {
     console.error("Failed to load packaged renderer:", error);
   });
 }
+
+const releaseUserTerminals = hasSingleInstanceLock && require("./user-terminal.cjs").attachUserTerminal({
+  ipcMain, getMainWindow: () => mainWindow, getBackendUrl, net,
+  isAppFrame: url => {
+    const current = new URL(url);
+    return trustedRendererEntry && current.protocol === trustedRendererEntry.protocol &&
+      current.host === trustedRendererEntry.host && (isDev || current.pathname === trustedRendererEntry.pathname);
+  },
+  getNode: () => backendProcess?.spawnfile,
+  serverDir: isDev ? path.resolve(__dirname,"../server") : path.join(process.resourcesPath,"server"),
+});
+
+if (hasSingleInstanceLock) attachWorkspaceFileIpc({ipcMain,getMainWindow:()=>mainWindow,getBackendUrl,net,shell,dialog,clipboard});
 
 ipcMain.handle("desktop:open-external", async (_event, url) => {
   if (typeof url !== "string") {
@@ -351,155 +411,6 @@ ipcMain.handle("desktop:open-external", async (_event, url) => {
   return true;
 });
 
-function getBrowserExtensionSourcePath() {
-  return isDev
-    ? path.join(__dirname, "..", "mira-clipper-ext", "dist", "dev", "Chujie.crx")
-    : path.join(process.resourcesPath, "browser-extension", "Chujie.crx");
-}
-
-function getNativeHostSourcePath() {
-  return isDev
-    ? path.join(__dirname, "..", "mira-clipper-ext", "dist", "native", "MiraWebBridgeHost.exe")
-    : path.join(process.resourcesPath, "browser-extension", "native", "MiraWebBridgeHost.exe");
-}
-
-const NATIVE_MESSAGING_HOST_NAME = "com.tomz.uichat.webbridge";
-const NATIVE_MESSAGING_REGISTRY_KEY = `HKCU\\Software\\Google\\Chrome\\NativeMessagingHosts\\${NATIVE_MESSAGING_HOST_NAME}`;
-const NATIVE_MESSAGING_ALLOWED_ORIGINS = [
-  // Development unpacked extension signed by mira-clipper-dev.pem.
-  "chrome-extension://omdcdmcedejkenmjmkepgpinnehhmfkj/",
-  // Production CRX signed by mira-clipper-prod.pem.
-  "chrome-extension://nmoaglalgogogfaednbhpfadmdlpelag/",
-];
-
-function getNativeHostManifestPath() {
-  return path.join(app.getPath("userData"), "native-host", `${NATIVE_MESSAGING_HOST_NAME}.json`);
-}
-
-function isSameWindowsPath(left, right) {
-  return path.resolve(left).toLowerCase() === path.resolve(right).toLowerCase();
-}
-
-function getRegisteredNativeHostManifestPath() {
-  try {
-    const output = execFileSync("reg.exe", ["QUERY", NATIVE_MESSAGING_REGISTRY_KEY, "/ve"], {
-      windowsHide: true,
-      encoding: "utf8",
-      stdio: ["ignore", "pipe", "ignore"],
-    });
-    const registryLine = output.split(/\r?\n/).find((line) => line.includes("REG_SZ"));
-    if (!registryLine) return "";
-    return registryLine.slice(registryLine.indexOf("REG_SZ") + "REG_SZ".length).trim();
-  } catch {
-    return "";
-  }
-}
-
-function getNativeMessagingHostStatus() {
-  if (process.platform !== "win32") {
-    return { status: "unsupported", installed: false, reason: "Native Messaging 当前仅支持 Windows" };
-  }
-
-  const manifestPath = getNativeHostManifestPath();
-  const registeredManifestPath = getRegisteredNativeHostManifestPath();
-  const manifestExists = fs.existsSync(manifestPath);
-
-  if (!registeredManifestPath && !manifestExists) {
-    return { status: "not_installed", installed: false };
-  }
-  if (!registeredManifestPath) {
-    return { status: "repair_needed", installed: false, reason: "Chrome Native 注册项缺失" };
-  }
-  if (!isSameWindowsPath(registeredManifestPath, manifestPath)) {
-    return { status: "repair_needed", installed: false, reason: "Chrome 注册项未指向当前 Mira" };
-  }
-  if (!manifestExists) {
-    return { status: "repair_needed", installed: false, reason: "Native manifest 文件缺失" };
-  }
-
-  let manifest;
-  try {
-    manifest = JSON.parse(fs.readFileSync(manifestPath, "utf8"));
-  } catch {
-    return { status: "repair_needed", installed: false, reason: "Native manifest 无法读取" };
-  }
-
-  const hostPath = typeof manifest.path === "string" ? manifest.path : "";
-  const hostScriptPath = hostPath ? path.join(path.dirname(hostPath), "host.mjs") : "";
-  const allowedOrigins = Array.isArray(manifest.allowed_origins) ? manifest.allowed_origins : [];
-  if (manifest.name !== NATIVE_MESSAGING_HOST_NAME || manifest.type !== "stdio" || NATIVE_MESSAGING_ALLOWED_ORIGINS.some((origin) => !allowedOrigins.includes(origin))) {
-    return { status: "repair_needed", installed: false, reason: "Native manifest 配置不匹配" };
-  }
-  if (!hostPath || !fs.existsSync(hostPath) || !fs.existsSync(hostScriptPath)) {
-    return { status: "repair_needed", installed: false, reason: "Native Host 文件缺失" };
-  }
-  if (!isSameWindowsPath(hostPath, getNativeHostSourcePath())) {
-    return { status: "repair_needed", installed: false, reason: "Native Host 需要更新" };
-  }
-
-  return { status: "installed", installed: true };
-}
-
-function installNativeMessagingHost() {
-  if (process.platform !== "win32") throw new Error("Native Messaging 当前仅支持 Windows");
-  const sourcePath = getNativeHostSourcePath();
-  if (!fs.existsSync(sourcePath)) throw new Error(`Native Messaging Host 未打包：${sourcePath}`);
-  const hostPath = sourcePath;
-  const manifestPath = getNativeHostManifestPath();
-  const hostScriptPath = path.join(path.dirname(sourcePath), "host.mjs");
-  if (!fs.existsSync(hostScriptPath)) throw new Error(`Native Messaging Host script 未打包：${hostScriptPath}`);
-  fs.mkdirSync(path.dirname(manifestPath), { recursive: true });
-  fs.writeFileSync(manifestPath, JSON.stringify({
-    name: NATIVE_MESSAGING_HOST_NAME,
-    description: "触界 Native Messaging Host",
-    path: hostPath,
-    type: "stdio",
-    allowed_origins: NATIVE_MESSAGING_ALLOWED_ORIGINS,
-  }, null, 2));
-  execFileSync("reg.exe", ["ADD", NATIVE_MESSAGING_REGISTRY_KEY, "/ve", "/t", "REG_SZ", "/d", manifestPath, "/f"], { windowsHide: true });
-  return { installed: true, hostPath, manifestPath, version: "0.7.1" };
-}
-
-ipcMain.handle("desktop:install-native-host", () => installNativeMessagingHost());
-ipcMain.handle("desktop:get-native-host-status", () => getNativeMessagingHostStatus());
-
-function uninstallNativeMessagingHost() {
-  if (process.platform !== "win32") throw new Error("Native Messaging 当前仅支持 Windows");
-  const manifestPath = getNativeHostManifestPath();
-  try {
-    execFileSync("reg.exe", ["DELETE", NATIVE_MESSAGING_REGISTRY_KEY, "/f"], { windowsHide: true, stdio: "ignore" });
-  } catch {
-    // 注册项不存在时，解除注册仍然视为成功。
-  }
-  if (fs.existsSync(manifestPath)) fs.rmSync(manifestPath, { force: true });
-  return { uninstalled: true, manifestPath };
-}
-
-ipcMain.handle("desktop:uninstall-native-host", () => uninstallNativeMessagingHost());
-
-function getAvailableDownloadPath() {
-  const downloadsDir = app.getPath("downloads");
-  const baseName = "Chujie";
-  let candidate = path.join(downloadsDir, `${baseName}.crx`);
-  let suffix = 1;
-  while (fs.existsSync(candidate)) {
-    candidate = path.join(downloadsDir, `${baseName} (${suffix}).crx`);
-    suffix += 1;
-  }
-  return candidate;
-}
-
-ipcMain.handle("desktop:download-browser-extension", async () => {
-  const sourcePath = getBrowserExtensionSourcePath();
-  if (!fs.existsSync(sourcePath)) {
-    throw new Error(`Browser extension package not found: ${sourcePath}`);
-  }
-
-  const destinationPath = getAvailableDownloadPath();
-  fs.copyFileSync(sourcePath, destinationPath);
-  return destinationPath;
-});
-
 function attachBackendProcessHandlers(child) {
   const relayBridge = attachCloudRelayTicketIpc(child, () => cloudAccount);
   const grantBridge = attachCloudHostGrantIpc(child, () => cloudAccount);
@@ -507,6 +418,8 @@ function attachBackendProcessHandlers(child) {
   cloudRelayTicketBridge = relayBridge;
   cloudHostGrantBridge = grantBridge;
   cloudSessionStateBridge = sessionBridge;
+  const observationBridge = attachBrowserObservationIpc({ child, ipcMain, host: desktopBrowserHost, getMainWindow: () => mainWindow });
+  browserObservationBridge = observationBridge;
 
   if (child.stdout) {
     child.stdout.on("data", (data) => {
@@ -526,6 +439,8 @@ function attachBackendProcessHandlers(child) {
     relayBridge.dispose();
     grantBridge.dispose();
     sessionBridge.dispose();
+    observationBridge.dispose();
+    if (browserObservationBridge === observationBridge) browserObservationBridge = null;
     if (cloudRelayTicketBridge === relayBridge) {
       cloudRelayTicketBridge = null;
     }
@@ -546,6 +461,8 @@ function attachBackendProcessHandlers(child) {
 async function stopDevBackendChild() {
   const child = backendProcess;
   backendProcess = null;
+  browserObservationBridge?.dispose();
+  browserObservationBridge = null;
   cloudRelayTicketBridge?.dispose();
   cloudRelayTicketBridge = null;
   cloudHostGrantBridge?.dispose();
@@ -626,7 +543,7 @@ async function startOwnedDevBackend() {
   if (!nodeBinary || !path.isAbsolute(nodeBinary) || !fs.existsSync(nodeBinary)) {
     throw new Error(
       "The standard Desktop dev launch must start through electron/dev-launcher.cjs " +
-      "(pnpm dev:electron:win or pnpm dev:electron:mac). No Electron-owned Backend was started.",
+      "(pnpm dev). No Electron-owned Backend was started.",
     );
   }
 
@@ -687,7 +604,7 @@ async function startBackend() {
     // remains unavailable instead of falling back to HTTP credentials.
     console.log(
       "Dev mode: Backend is managed outside this Electron process; " +
-      "Cloud Host requires the standard pnpm dev:electron:<platform> launch.",
+      "Cloud Host requires the standard pnpm dev launch.",
     );
     return true;
   }
@@ -699,12 +616,6 @@ async function startBackend() {
     process.resourcesPath,
     "node-runtime",
     bundledNodeBinary,
-  );
-  const localModelResourceRoot = path.join(process.resourcesPath, "model-packs");
-  const localOnnxWasmRoot = path.join(
-    process.resourcesPath,
-    "model-runtime",
-    "onnxruntime-web",
   );
   if (!fs.existsSync(bundledNodePath)) {
     throw new Error(
@@ -749,6 +660,7 @@ async function startBackend() {
       PORT: String(runtimeConfig.backend.port),
       JWT_SECRET: jwtSecret,
       SETTINGS_SECRET: settingsSecret,
+      LANGUAGE_MODEL_SETTINGS_SECRET: settingsSecret,
       UI_CHAT_ALLOW_DEFAULT_BOOTSTRAP: "1",
       UI_CHAT_BACKEND_URL: getBackendUrl(),
       // Non-secret marker: only this Electron-owned Backend child can ask
@@ -758,9 +670,6 @@ async function startBackend() {
       UI_CHAT_DATABASE_DIR: dataDir,
       UI_CHAT_LOG_DIR: logDir,
       UI_CHAT_WORKSPACE_ROOT: defaultWorkspaceRoot,
-      LOCAL_MODEL_RESOURCE_ROOT: localModelResourceRoot,
-      LOCAL_MODEL_USER_DATA_DIR: userDataDir,
-      LOCAL_ONNX_WASM_ROOT: localOnnxWasmRoot,
     },
     // Private parent/child IPC: never exposed via HTTP, preload or Renderer.
     stdio: ["ignore", "pipe", "pipe", "ipc"],
@@ -781,6 +690,48 @@ async function startBackend() {
 app.whenReady().then(async () => {
   // A secondary process must never initialize a competing Backend or OAuth owner.
   if (!hasSingleInstanceLock) return;
+
+  // P3.2: Main exclusively owns Browser WebContentsView instances, the
+  // local-account persistent profiles and opaque security leases. Renderer IPC receives no
+  // partition name, WebContents object/id or arbitrary native channel access.
+  desktopBrowserHost = createDesktopBrowserHost({
+    pluginRoot: path.join(app.getPath("userData"), "chujie-plugins"),
+    WebContentsView, View,
+    session,
+    getApplicationUrl: () =>
+      mainWindow && !mainWindow.isDestroyed()
+        ? mainWindow.webContents.getURL()
+        : "",
+    emit: (channel, payload) => {
+      if (mainWindow && !mainWindow.isDestroyed()) {
+        mainWindow.webContents.send(channel, payload);
+      }
+    },
+  });
+  desktopBrowserIpc = attachDesktopBrowserIpc({
+    ipcMain,
+    host: desktopBrowserHost,
+    getMainWindow: () => mainWindow,
+    readSettings: token => fetchBrowserSettings(token),
+    persistSettings: (token, proxy) => fetchBrowserSettings(token, proxy),
+    confirmClearProfile: async (window) => {
+      const { response } = await dialog.showMessageBox(window, {
+        type: "warning",
+        title: "清除内置浏览器数据 / Clear browser data",
+        message: "关闭当前账号的全部浏览器标签页并清除网站数据？",
+        detail: "All browser tabs for this local Mira account will close. Website sign-ins and stored site data will be removed.",
+        buttons: ["取消 / Cancel", "清除 / Clear"],
+        defaultId: 0,
+        cancelId: 0,
+      });
+      return response === 1;
+    },
+    reportClearFailure: (window) => dialog.showMessageBox(window, {
+      type: "error",
+      message: "浏览器数据未能完全清除 / Browser data could not be fully cleared",
+      detail: "请重试。Please try again.",
+    }),
+  });
 
   // Electron owns the Cloud credential, browser callback and network exchange.
   // No bearer, PKCE verifier, password, or callback code is exposed to React.
@@ -874,6 +825,12 @@ app.on("window-all-closed", () => {
 });
 
 app.on("before-quit", () => {
+  browserObservationBridge?.dispose();
+  browserObservationBridge = null;
+  desktopBrowserIpc?.dispose();
+  desktopBrowserIpc = null;
+  desktopBrowserHost?.dispose();
+  desktopBrowserHost = null;
   devBackendWatcher?.close();
   devBackendWatcher = null;
   cloudRelayTicketBridge?.dispose();

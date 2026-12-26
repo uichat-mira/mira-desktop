@@ -1,12 +1,10 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
-import * as embedding from "@/services/internal-capabilities/local-embedding.js";
-import * as rerank from "@/services/internal-capabilities/local-rerank.js";
 import { clearHarnessRegistry, registerTool } from "./registry.js";
 import { resolveHarnessCapabilityDiagnostics } from "./capability-diagnostics.js";
-import { readTool } from "../mcp/tools/read.tool.js";
-import { listTool } from "../mcp/tools/list.tool.js";
-import { webSearchTool } from "../mcp/tools/web-search.tool.js";
-import { terminalTool } from "../mcp/tools/terminal-session.tool.js";
+import { readTool } from "../tools/native/read.tool.js";
+import { listTool } from "../tools/native/list.tool.js";
+import { webSearchTool } from "../tools/native/web-search.tool.js";
+import { terminalTool } from "../tools/native/terminal-session.tool.js";
 import { resolveAgentEligibleExternalMcpCapabilities } from "@/mcp/external";
 
 vi.mock("@/mcp/external", () => ({
@@ -31,38 +29,6 @@ const externalFakeTool = {
   execute() {
     return {};
   },
-};
-
-const mockRecallOrder = (preferredCapabilityIds: string[] = []) => {
-  vi.spyOn(embedding, "executeLocalEmbedding").mockRejectedValue(
-    new Error("LOCAL_MODEL_RAW_ROOT is not set."),
-  );
-  vi.spyOn(rerank, "executeLocalRerank").mockImplementation(
-    async ({ candidates }) => {
-      const scored = candidates
-        .map((candidate) => {
-          const orderIndex = preferredCapabilityIds.indexOf(candidate.id);
-          return {
-            id: candidate.id,
-            text: candidate.text,
-            score: orderIndex === -1 ? 0.1 : 1 - orderIndex * 0.1,
-            probability:
-              orderIndex === -1 ? 0.1 : 0.95 - orderIndex * 0.1,
-            rank:
-              orderIndex === -1
-                ? preferredCapabilityIds.length + 1
-                : orderIndex + 1,
-          };
-        })
-        .sort((left, right) => right.probability - left.probability);
-
-      return {
-        rerankedCandidates: scored,
-        rerankModel: "test-rerank",
-        rerankModelConfigId: "test-rerank-config",
-      };
-    },
-  );
 };
 
 describe("resolveHarnessCapabilityDiagnostics", () => {
@@ -93,27 +59,6 @@ describe("resolveHarnessCapabilityDiagnostics", () => {
       },
     });
 
-    vi.spyOn(embedding, "executeLocalEmbedding").mockResolvedValue({
-      embeddingModel: "Xenova/multilingual-e5-small",
-      embeddingModelConfigId: "local:multilingual-e5-small",
-      embeddings: [
-        [1, 0, 0],
-        [0.95, 0.05, 0],
-      ],
-    });
-    vi.spyOn(rerank, "executeLocalRerank").mockResolvedValue({
-      rerankedCandidates: [
-        {
-          id: "workspace_lookup",
-          text: "Workspace Lookup",
-          score: 1.2,
-          probability: 0.73,
-          rank: 1,
-        },
-      ],
-      rerankModel: "Xenova/ms-marco-MiniLM-L-6-v2",
-      rerankModelConfigId: "local:ms-marco-MiniLM-L-6-v2",
-    });
 
     const result = await resolveHarnessCapabilityDiagnostics({
       query: "帮我找一下文件",
@@ -142,16 +87,6 @@ describe("resolveHarnessCapabilityDiagnostics", () => {
     registerTool(readTool);
     registerTool(listTool);
 
-    vi.spyOn(embedding, "executeLocalEmbedding").mockRejectedValue(
-      new Error("LOCAL_MODEL_RAW_ROOT is not set."),
-    );
-    const rerankSpy = vi
-      .spyOn(rerank, "executeLocalRerank")
-      .mockResolvedValue({
-        rerankedCandidates: [],
-        rerankModel: "test-rerank",
-        rerankModelConfigId: "test-rerank-config",
-      });
 
     const result = await resolveHarnessCapabilityDiagnostics({
       query: "帮我看看文件夹下有啥",
@@ -167,33 +102,11 @@ describe("resolveHarnessCapabilityDiagnostics", () => {
     expect(result.exposureReasons).toContain(
       "All public tools are exposed because the tool set is at most 20 tools.",
     );
-    expect(rerankSpy).not.toHaveBeenCalled();
   });
 
   it("returns action profile metadata for terminal capability diagnostics", async () => {
     registerTool(terminalTool);
 
-    vi.spyOn(embedding, "executeLocalEmbedding").mockResolvedValue({
-      embeddingModel: "test",
-      embeddingModelConfigId: "test-config",
-      embeddings: [
-        [1, 0, 0],
-        [0.9, 0.1, 0],
-      ],
-    });
-    vi.spyOn(rerank, "executeLocalRerank").mockResolvedValue({
-      rerankedCandidates: [
-        {
-          id: "terminal_execution",
-          text: "Terminal Execution",
-          score: 1,
-          probability: 0.8,
-          rank: 1,
-        },
-      ],
-      rerankModel: "test-rerank",
-      rerankModelConfigId: "test-rerank-config",
-    });
 
     const result = await resolveHarnessCapabilityDiagnostics({
       query: "run pnpm check",
@@ -221,27 +134,6 @@ describe("resolveHarnessCapabilityDiagnostics", () => {
     registerTool(readTool);
     registerTool(webSearchTool);
 
-    vi.spyOn(embedding, "executeLocalEmbedding").mockResolvedValue({
-      embeddingModel: "test",
-      embeddingModelConfigId: "test-config",
-      embeddings: [
-        [1, 0],
-        [1, 0],
-      ],
-    });
-    vi.spyOn(rerank, "executeLocalRerank").mockResolvedValue({
-      rerankedCandidates: [
-        {
-          id: "workspace_lookup",
-          text: "Workspace Lookup",
-          score: 1,
-          probability: 0.88,
-          rank: 1,
-        },
-      ],
-      rerankModel: "test-rerank",
-      rerankModelConfigId: "test-rerank-config",
-    });
 
     const result = await resolveHarnessCapabilityDiagnostics({
       query: "请打开 README.md 看看 Runtime 部分",
@@ -265,7 +157,6 @@ describe("resolveHarnessCapabilityDiagnostics", () => {
       query: "请打开 README.md 看看 Runtime 部分",
       source: "agent_intent" as const,
       tools: [readTool, webSearchTool, externalFakeTool],
-      rerankOrder: ["read"],
       expectedExposedToolIds: ["read", "web_search"],
       expectedBlockedCapabilityIds: ["external_fake_tool"],
       expectedReason:
@@ -277,7 +168,6 @@ describe("resolveHarnessCapabilityDiagnostics", () => {
       query: "今天最新新闻是什么",
       source: "chat_surface" as const,
       tools: [readTool, webSearchTool, terminalTool, externalFakeTool],
-      rerankOrder: ["web", "read"],
       expectedExposedToolIds: ["read", "web_search", "terminal"],
       expectedBlockedCapabilityIds: ["external_fake_tool"],
       expectedReason:
@@ -289,7 +179,6 @@ describe("resolveHarnessCapabilityDiagnostics", () => {
       query: "帮我总结 README.md",
       source: "agent_intent" as const,
       tools: [terminalTool, externalFakeTool],
-      rerankOrder: [],
       expectedExposedToolIds: ["terminal"],
       expectedBlockedCapabilityIds: ["external_fake_tool"],
       expectedReason:
@@ -303,7 +192,6 @@ describe("resolveHarnessCapabilityDiagnostics", () => {
       tools: [externalFakeTool],
       allowExternal: true,
       allowedExternalToolIds: ["external_fake_tool"],
-      rerankOrder: ["external_fake_tool"],
       expectedExposedToolIds: ["external_fake_tool"],
       expectedBlockedCapabilityIds: [],
       expectedReason: undefined,
@@ -315,7 +203,6 @@ describe("resolveHarnessCapabilityDiagnostics", () => {
       source: "agent_intent" as const,
       tools: [terminalTool, externalFakeTool],
       sandboxProfiles: { command: false },
-      rerankOrder: ["terminal_execution"],
       expectedExposedToolIds: ["terminal"],
       expectedBlockedCapabilityIds: ["external_fake_tool"],
       expectedReason:
@@ -331,7 +218,6 @@ describe("resolveHarnessCapabilityDiagnostics", () => {
       allowExternal,
       allowedExternalToolIds,
       sandboxProfiles,
-      rerankOrder,
       expectedExposedToolIds,
       expectedBlockedCapabilityIds,
       expectedReason,
@@ -340,7 +226,6 @@ describe("resolveHarnessCapabilityDiagnostics", () => {
       for (const tool of tools) {
         registerTool(tool);
       }
-      mockRecallOrder(rerankOrder);
 
       const result = await resolveHarnessCapabilityDiagnostics({
         query,
@@ -415,24 +300,6 @@ describe("resolveHarnessCapabilityDiagnostics", () => {
     vi.mocked(resolveAgentEligibleExternalMcpCapabilities).mockReturnValue(
       eligibleTools.map((tool) => tool.definition),
     );
-    vi.spyOn(embedding, "executeLocalEmbedding").mockResolvedValue({
-      embeddingModel: "test-embedding",
-      embeddingModelConfigId: "test-embedding-config",
-      embeddings: Array.from({ length: eligibleTools.length + 2 }, () => [1, 0]),
-    });
-    vi.spyOn(rerank, "executeLocalRerank").mockResolvedValue({
-      rerankedCandidates: [
-        {
-          id: eligibleTools[0]!.definition.id,
-          text: eligibleTools[0]!.definition.title,
-          score: 1,
-          probability: 0.99,
-          rank: 1,
-        },
-      ],
-      rerankModel: "test-rerank",
-      rerankModelConfigId: "test-rerank-config",
-    });
 
     const allowedExternalToolIds = eligibleTools.map(
       (tool) => tool.definition.id,

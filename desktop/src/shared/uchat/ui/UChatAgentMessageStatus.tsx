@@ -10,7 +10,7 @@ import type { UChatAgentUIController } from "./UChatAgentControls";
 type AgentMessageMetadata = {
   status?: "waiting_approval" | "blocked" | "completed" | "failed";
   runId?: string;
-  pendingApproval?: { toolId?: string; reason?: string };
+  pendingApproval?: { id?: string; toolId?: string; reason?: string };
   blockedReason?: string | null;
   terminalReason?: string | null;
   errorMessage?: string | null;
@@ -81,13 +81,14 @@ export function UChatAgentMessageStatus({
           };
 
   const runAction = async (action: "approve" | "reject", runId: string) => {
+    const approvalId = metadata.pendingApproval?.id;
     setActionError(null);
     setPendingAction({ runId, action });
     try {
       if (action === "approve") {
-        await controller?.onApprove?.(runId);
+        await (approvalId ? controller?.onApprove?.(runId, approvalId) : controller?.onApprove?.(runId));
       } else {
-        await controller?.onReject?.(runId);
+        await (approvalId ? controller?.onReject?.(runId, approvalId) : controller?.onReject?.(runId));
       }
     } catch (error) {
       setActionError({

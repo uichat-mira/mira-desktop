@@ -1,8 +1,8 @@
 import { spawnSync } from "node:child_process";
 import path from "node:path";
-import type { ToolExecutionEnvironment } from "../mcp/core/definitions.js";
-import { getWorkspaceSelection } from "../mcp/workspace.js";
-import { probeRipgrepProvider } from "../mcp/read/ripgrep-provider.js";
+import type { ToolExecutionEnvironment } from "../tools/core/definitions.js";
+import { getWorkspaceSelection } from "../tools/workspace.js";
+import { probeRipgrepProvider } from "../tools/read/ripgrep-provider.js";
 
 export interface HarnessToolConfig {
   web_search?: {
@@ -39,6 +39,7 @@ const resolveWindowsShellExecutable = () => {
     );
     const result = spawnSync(candidate, ["-NoProfile", "-Command", "$PSVersionTable.PSVersion.ToString()"], {
       encoding: "utf-8",
+      timeout: 3000,
       windowsHide: true,
     });
     if (!result.error && result.status === 0) {
@@ -196,7 +197,7 @@ const defaultTerminalCapabilities: ToolExecutionEnvironment["terminal"]["capabil
 // Resolved per snapshot instead of once at module load so the platform is read
 // at call time. Import-time evaluation froze the first host's shell profile for
 // the whole process, which made platform-dependent behavior untestable.
-const createDefaultTerminalShellProfile = (): ToolExecutionEnvironment["terminal"]["shellProfile"] =>
+export const createDefaultTerminalShellProfile = (): ToolExecutionEnvironment["terminal"]["shellProfile"] =>
   process.platform === "win32"
     ? {
         shell: resolveWindowsShellExecutable(),

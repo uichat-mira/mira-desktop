@@ -1,16 +1,28 @@
 // @vitest-environment jsdom
-import { act, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { fireEvent, render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { beforeEach, describe, expect, it, vi } from "vitest";
+import WenshuPage from "./components/wenshu/WenshuPage";
+import AtlasPage from "./components/AtlasPage";
 import McpSettings from "./index";
-import { MemoryRouter, useLocation, useNavigate } from "react-router-dom";
+import { MemoryRouter, Route, Routes } from "react-router-dom";
 import { resolveGithubMirrorUrl } from "@/shared/github";
 
-const getMcpMarketplaceServersMock = vi.fn();
-const getMcpMarketplaceSyncStatusMock = vi.fn();
-const requestMcpMarketplaceSyncMock = vi.fn();
+const draft = vi.hoisted(()=>({
+  isThreadBusy:vi.fn(()=>false), enterWelcomeState:vi.fn(), setComposerText:vi.fn(),
+  getState:()=>({composer:{text:"Draft"}}),
+}));
+vi.mock("@/features/chat/core/runtime",()=>({useChatRuntime:()=>draft,useChatThreadDraftState:()=>draft}));
+
+const startOAuth = vi.fn();
+const updateOAuth = vi.fn();
+const openBrowser = vi.fn();
+vi.mock("@/shared/platform/desktopRuntime", async importOriginal => ({
+  ...await importOriginal<typeof import("@/shared/platform/desktopRuntime")>(),
+  openExternalUrl: (url: string) => openBrowser(url),
+}));
 const getExternalMcpServersMock = vi.fn();
-const createExternalMcpServerMock = vi.fn();
+const importExternalMcpServersMock = vi.fn();
 const connectExternalMcpServerMock = vi.fn();
 const discoverExternalMcpServerMock = vi.fn();
 const deleteExternalMcpServerMock = vi.fn();
@@ -24,6 +36,7 @@ const modalCloseMock = vi.fn();
 const messageSuccessMock = vi.fn();
 const messageErrorMock = vi.fn();
 const actionLabels: Record<string, string> = { "app.connectors.agentAccess": "允许 Agent 使用", "app.connectors.discovered": "已发现" };
+const enabledMock = vi.fn();
 const tMock = (key: string) => actionLabels[key] ?? key;
 
 vi.mock("react-i18next", () => ({
@@ -33,23 +46,22 @@ vi.mock("react-i18next", () => ({
 }));
 
 vi.mock("@/shared/api/tools", () => ({
-  getMcpMarketplaceServers: (...args: unknown[]) => getMcpMarketplaceServersMock(...args),
-  getMcpMarketplaceSyncStatus: (...args: unknown[]) =>
-    getMcpMarketplaceSyncStatusMock(...args),
-  requestMcpMarketplaceSync: (...args: unknown[]) =>
-    requestMcpMarketplaceSyncMock(...args),
+  startMcpOAuth: (...args: unknown[]) => startOAuth(...args),
+  updateMcpOAuth: (...args: unknown[]) => updateOAuth(...args),
   getExternalMcpServers: (...args: unknown[]) => getExternalMcpServersMock(...args),
-  createExternalMcpServer: (...args: unknown[]) => createExternalMcpServerMock(...args),
+  importExternalMcpServers: (...args: unknown[]) => importExternalMcpServersMock(...args),
   connectExternalMcpServer: (...args: unknown[]) => connectExternalMcpServerMock(...args),
   discoverExternalMcpServer: (...args: unknown[]) => discoverExternalMcpServerMock(...args),
   deleteExternalMcpServer: (...args: unknown[]) => deleteExternalMcpServerMock(...args),
   getExternalMcpServerConfigSchema: (...args: unknown[]) => getExternalMcpServerConfigSchemaMock(...args),
   getExternalMcpServerConfig: (...args: unknown[]) => getExternalMcpServerConfigMock(...args),
   updateExternalMcpServerConfig: (...args: unknown[]) => updateExternalMcpServerConfigMock(...args),
+  updateExternalMcpEnabled: (...args: unknown[]) => enabledMock(...args),
   updateExternalMcpAccess: (...args: unknown[]) => updateExternalMcpAccessMock(...args),
 }));
 
-vi.mock("@/shared/ui/Modal", () => ({
+vi.mock("@/shared/ui/Modal", async (original) => ({
+  ...await original<typeof import("@/shared/ui/Modal")>(),
   Modal: {
     confirm: (...args: unknown[]) => modalConfirmMock(...args),
     show: (...args: unknown[]) => modalShowMock(...args),
@@ -64,14 +76,21 @@ vi.mock("@/shared/ui/Message", () => ({
   },
 }));
 
-function LocationProbe() {
-  const location = useLocation();
-  const navigate = useNavigate();
-  return <><output data-testid="location">{location.pathname}{location.search}</output><button onClick={() => navigate(-1)}>Back</button><button onClick={() => navigate(1)}>Forward</button></>;
-}
 
-function renderPage(route = "/extensions/connectors?view=external") {
-  return render(<MemoryRouter initialEntries={[route]}><McpSettings /><LocationProbe /></MemoryRouter>);
+const ws = vi.hoisted(() => ({ getWenshuAgent: vi.fn(), setWenshuAgent: vi.fn(), checkWenshuAgent: vi.fn(), installWenshu:vi.fn() }));
+vi.mock("@/shared/api/wenshu", () => ws);
+
+const atlas = vi.hoisted(() => ({ getAtlasAgent: vi.fn(), setAtlasAgent: vi.fn(), checkAtlasAgent: vi.fn() }));
+vi.mock("@/shared/api/atlas", () => atlas);
+
+function renderPage() {
+  return render(<MemoryRouter initialEntries={["/extensions/connectors"]}><Routes>
+    <Route path="/extensions/connectors" element={<McpSettings/>}/>
+    <Route path="/extensions/connectors/wenshu/:format?" element={<WenshuPage/>}/>
+    <Route path="/extensions/connectors/atlas" element={<AtlasPage/>}/>
+    <Route path="/atlas" element={<div>Atlas workbench</div>}/>
+    <Route path="/chat" element={<div>Chat destination</div>}/>
+  </Routes></MemoryRouter>);
 }
 
 const installedServer = {
@@ -83,95 +102,7 @@ const installedServer = {
 
 describe("Connectors", () => {
   beforeEach(() => {
-    getMcpMarketplaceServersMock.mockReset();
-    getMcpMarketplaceSyncStatusMock.mockReset();
-    requestMcpMarketplaceSyncMock.mockReset();
-    getExternalMcpServersMock.mockReset();
-    createExternalMcpServerMock.mockReset();
-    connectExternalMcpServerMock.mockReset();
-    discoverExternalMcpServerMock.mockReset();
-    deleteExternalMcpServerMock.mockReset();
-    getExternalMcpServerConfigSchemaMock.mockReset();
-    getExternalMcpServerConfigMock.mockReset();
-    updateExternalMcpServerConfigMock.mockReset();
-    updateExternalMcpAccessMock.mockReset();
-    modalConfirmMock.mockReset();
-    modalShowMock.mockReset();
-    modalCloseMock.mockReset();
-    messageSuccessMock.mockReset();
-    messageErrorMock.mockReset();
-
-    getMcpMarketplaceServersMock.mockResolvedValue({
-      servers: [
-        {
-          id: "remote-docs",
-          name: "remote-docs",
-          title: "Remote Docs",
-          description: "Third-party docs MCP",
-          version: "1.0.0",
-          status: "active",
-          isLatest: true,
-          publishedAt: null,
-          updatedAt: null,
-          websiteUrl: "https://docs.example.dev/mcp",
-          repositoryUrl: "https://github.com/example/remote-docs",
-          transports: [
-            {
-              kind: "streamable-http",
-              packageType: "remote",
-              installable: true,
-              label: "Remote HTTP",
-              url: "https://remote.example/mcp",
-            },
-          ],
-        },
-      ],
-      metadata: {
-        count: 1,
-        nextCursor: null,
-        sourceUrl: "https://registry.modelcontextprotocol.io/v0/servers",
-      },
-    });
-    getExternalMcpServersMock.mockResolvedValue([]);
-    getMcpMarketplaceSyncStatusMock.mockResolvedValue({
-      sourceUrl: "https://registry.modelcontextprotocol.io/v0.1/servers",
-      status: "idle",
-      mode: "incremental",
-      lastAttemptAt: null,
-      lastSuccessfulSyncAt: null,
-      lastFullSyncAt: null,
-      updatedCount: 0,
-      lastError: null,
-      nextAutoSyncAt: null,
-    });
-    requestMcpMarketplaceSyncMock.mockResolvedValue({
-      started: true,
-      status: {
-        sourceUrl: "https://registry.modelcontextprotocol.io/v0.1/servers",
-        status: "syncing",
-        mode: "incremental",
-        lastAttemptAt: "2026-07-31T00:00:00.000Z",
-        lastSuccessfulSyncAt: null,
-        lastFullSyncAt: null,
-        updatedCount: 0,
-        lastError: null,
-        nextAutoSyncAt: null,
-      },
-    });
-    createExternalMcpServerMock.mockResolvedValue({
-      id: "remote-docs",
-      source: "registry",
-      displayName: "Remote Docs",
-      transport: {
-        kind: "streamable-http",
-        url: "https://remote.example/mcp",
-      },
-      status: "configured",
-      enabled: true,
-      createdAt: "2026-06-25T00:00:00.000Z",
-      updatedAt: "2026-06-25T00:00:00.000Z",
-      discoveredTools: [],
-    });
+    vi.resetAllMocks();
     modalConfirmMock.mockImplementation(async (options: { onConfirm: () => Promise<void> | void }) => {
       await options.onConfirm();
     });
@@ -201,282 +132,302 @@ describe("Connectors", () => {
       customHeadersJson: '{\n  "X-Org-Id": "demo"\n}',
       hasBearerToken: true,
     });
-    updateExternalMcpAccessMock.mockResolvedValue({
-      id: "remote-docs",
-      agentEnabled: true,
-    });
+
+    ws.getWenshuAgent.mockResolvedValue({state:"python",agentEnabled:false});
+    atlas.getAtlasAgent.mockResolvedValue({ state: "ready", agentEnabled: false });
+    getExternalMcpServersMock.mockResolvedValue([]);
   });
 
-
-  it("shows the four exclusive views and defaults to installed records", async () => {
-    getExternalMcpServersMock.mockResolvedValue([installedServer]);
-    renderPage("/extensions/connectors");
-    for (const view of ["installed", "internal", "external", "custom"]) {
-      expect(screen.getByRole("button", { name: `app.connectors.views.${view}` })).toBeInTheDocument();
-    }
-    expect(await screen.findByRole("button", { name: "Remote Docs", exact: true })).toBeInTheDocument();
-    expect(screen.getAllByRole("button", { name: "Remote Docs", exact: true })).toHaveLength(1);
-    expect(screen.getByRole("button", { name: "app.connectors.views.installed" })).toHaveAttribute("aria-pressed", "true");
-    await userEvent.setup().click(screen.getByRole("button", { name: "app.connectors.views.external" }));
-    expect(screen.queryByRole("button", { name: "Remote Docs", exact: true })).not.toBeInTheDocument();
-    expect(screen.queryByRole("button", { name: "settings.mcp.tabs.marketplace" })).not.toBeInTheDocument();
-  });
-
-  it("adds and removes session-only custom MCP drafts without calling MCP mutation APIs", async () => {
+  it("keeps discovery offline and imports only confirmed, edited MCP JSON", async () => {
     const user = userEvent.setup();
-    renderPage("/extensions/connectors?view=custom");
-    await waitFor(() => expect(getExternalMcpServersMock).toHaveBeenCalled());
-    const apiMocks = [
-      getMcpMarketplaceServersMock, getMcpMarketplaceSyncStatusMock, requestMcpMarketplaceSyncMock,
-      getExternalMcpServersMock, createExternalMcpServerMock, connectExternalMcpServerMock,
-      discoverExternalMcpServerMock, deleteExternalMcpServerMock, getExternalMcpServerConfigSchemaMock,
-      getExternalMcpServerConfigMock, updateExternalMcpServerConfigMock, updateExternalMcpAccessMock,
-    ];
-    const callsBeforeDraft = apiMocks.map((apiMock) => apiMock.mock.calls.length);
-    await user.click(screen.getByRole("button", { name: "app.connectors.custom.add" }));
-    const configContent = modalShowMock.mock.calls.at(-1)?.[0].content;
-    const { unmount } = render(configContent);
-    fireEvent.change(screen.getByRole("textbox", { name: "app.connectors.custom.jsonLabel" }), {
-      target: { value: '{"mcpServers":{"draft docs":{"command":"npx","args":["-y","docs-mcp"]}}}' },
+    modalShowMock.mockImplementation(({ content }) => { render(content); return "dialog"; });
+    importExternalMcpServersMock.mockResolvedValue(["added"]);
+    renderPage();
+    await user.click(await screen.findByText("app.connectors.catalog.discover"));
+    expect(screen.queryByText("app.connectors.wenshu")).toBeNull();
+    await user.click(screen.getByText("Wikipedia"));
+    const editor = screen.getByRole("textbox", { name: "app.connectors.custom.jsonLabel" });
+    expect(JSON.parse((editor as HTMLTextAreaElement).value)).toEqual({
+      mcpServers: { Wikipedia: { url: "https://wikipedia.caseyjhand.com/mcp" } },
     });
-    await user.click(screen.getByRole("button", { name: "app.connectors.custom.confirm" }));
-    unmount();
-    expect(await screen.findByRole("button", { name: "draft docs" })).toBeInTheDocument();
-    expect(screen.getByText("app.connectors.custom.draftStatus")).toBeInTheDocument();
-    expect(createExternalMcpServerMock).not.toHaveBeenCalled();
-    expect(connectExternalMcpServerMock).not.toHaveBeenCalled();
+    expect(importExternalMcpServersMock).not.toHaveBeenCalled();
     expect(discoverExternalMcpServerMock).not.toHaveBeenCalled();
-    expect(deleteExternalMcpServerMock).not.toHaveBeenCalled();
-    expect(updateExternalMcpServerConfigMock).not.toHaveBeenCalled();
-    expect(updateExternalMcpAccessMock).not.toHaveBeenCalled();
-
-    await user.click(screen.getByRole("button", { name: "app.connectors.custom.removeDraft" }));
-    expect(screen.getByText("app.connectors.custom.emptyTitle")).toBeInTheDocument();
-    expect(apiMocks.map((apiMock) => apiMock.mock.calls.length)).toEqual(callsBeforeDraft);
+    expect(startOAuth).not.toHaveBeenCalled();
+    expect(openBrowser).not.toHaveBeenCalled();
+    const submit = screen.getByText("app.connectors.custom.confirm");
+    expect(submit).toBeDisabled();
+    const trust = screen.getByRole("checkbox", { name: "app.connectors.custom.securityHint" });
+    await user.click(trust);
+    const config = { url: "https://example.org/mcp", auth: "oauth" };
+    fireEvent.change(editor, { target: { value: JSON.stringify({ mcpServers: { Edited: config } }) } });
+    expect(submit).toBeDisabled();
+    expect(screen.getByText("app.connectors.catalog.edited")).toBeVisible();
+    await user.click(trust);
+    await user.click(submit);
+    expect(importExternalMcpServersMock).toHaveBeenCalledExactlyOnceWith([{ name: "Edited", config }], true);
+    expect(startOAuth).not.toHaveBeenCalled();
+    expect(discoverExternalMcpServerMock).not.toHaveBeenCalled();
   });
 
-  it.each(["/extensions/connectors", "/extensions/connectors?tab=unknown"])("shows real builtin entry links on the default view at %s", async (route) => {
+  it("opens an existing endpoint without duplicating or overwriting it", async () => {
     const user = userEvent.setup();
-    renderPage(route);
-    await user.click(screen.getByRole("button", { name: "app.connectors.views.internal" }));
-    const destinations = [
-      ["knowledgeBase", "/knowledge-base"], ["github", "/settings/micro-apps/github"],
-      ["notion", "/settings/micro-apps/notion"], ["mailCenter", "/settings/micro-apps/mail-center"],
-      ["newsHub", "/settings/micro-apps/news-hub"], ["touchRealm", "/settings/micro-apps/jian-xing"],
-      ["codeGraph", "/settings/micro-apps/codegraph-studio"],
-    ];
-    for (const [id, href] of destinations) {
-      expect(await screen.findByRole("link", { name: `app.connectors.builtins.${id}.name` })).toHaveAttribute("href", href);
+    getExternalMcpServersMock.mockResolvedValue([{
+      ...installedServer, transport: { kind: "streamable-http", url: "https://mcp.notion.com/mcp" },
+    }]);
+    renderPage();
+    const installed = await screen.findByRole("button", { name: /Remote Docs/ });
+    expect(installed.querySelector("img")).toHaveAttribute("src", expect.stringContaining("notion.png"));
+    expect(screen.queryByText("Notion")).toBeNull();
+    await user.click(screen.getByText("app.connectors.catalog.discover"));
+    await user.click(screen.getByText("Notion"));
+    expect(await screen.findByRole("button", { name: "settings.mcp.installed.remove" })).toBeVisible();
+    expect(modalShowMock).not.toHaveBeenCalled();
+    expect(importExternalMcpServersMock).not.toHaveBeenCalled();
+  });
+
+  it("recognizes an installed connector whose URL fills a catalog placeholder", async () => {
+    const user = userEvent.setup();
+    getExternalMcpServersMock.mockResolvedValue([{
+      ...installedServer, id: "supabase-project", displayName: "Supabase",
+      transport: {
+        kind: "streamable-http",
+        url: "https://mcp.supabase.com/mcp?project_ref=abc123&read_only=true&features=database,docs",
+      },
+      oauth: "authorized" as const,
+    }]);
+    renderPage();
+    await user.click(await screen.findByText("app.connectors.catalog.discover"));
+    const card = screen.getByRole("button", { name: /Supabase/ });
+    expect(card.querySelector("img")).toHaveAttribute("src", expect.stringContaining("supabase.svg"));
+    await user.click(card);
+    expect(await screen.findByRole("button", { name: "settings.mcp.installed.remove" })).toBeVisible();
+    expect(modalShowMock).not.toHaveBeenCalled();
+    expect(importExternalMcpServersMock).not.toHaveBeenCalled();
+  });
+
+  it("groups bundled skills with their tools and scopes the list to the selected format", async () => {
+    const user = userEvent.setup();
+    renderPage();
+    await user.click(await screen.findByText("app.connectors.wenshu"));
+    await user.click(screen.getByText(/app.connectors.wenshuSkills/));
+    for (const id of ["docx", "xlsx", "pptx", "pdf"]) {
+      expect(screen.getByText("wenshu-" + id)).toBeVisible();
+      expect(screen.getByText(id + "_create")).toBeVisible();
     }
-    await waitFor(() => expect(screen.getByRole("button", { name: "settings.mcp.installed.refresh" })).toBeEnabled());
-    expect(screen.queryByText("原型预览")).not.toBeInTheDocument();
+    await user.click(screen.getByRole("link", {name: /Excel/}));
+    await user.click(screen.getByText(/app.connectors.wenshuSkills/));
+    expect(screen.getByText("wenshu-xlsx")).toBeVisible();
+    expect(screen.getByText("wenshu_guide")).toBeVisible();
+    expect(screen.queryByText("wenshu-pdf")).toBeNull();
+    expect(screen.queryByText("pdf_create")).toBeNull();
   });
 
-  it("restores flat views with history and preserves the shared submitted search", async () => {
+  it("opens a WenShu example in a draft without sending or losing existing text", async () => {
     const user = userEvent.setup();
-    renderPage("/extensions/connectors");
-    await user.click(screen.getByRole("button", { name: "app.connectors.search", exact: true }));
-    const search = screen.getByRole("textbox", { name: "app.connectors.search" });
-    await user.type(search, "docs{Enter}");
-    await user.click(screen.getByRole("button", { name: "app.connectors.views.external" }));
-    expect(screen.getByTestId("location")).toHaveTextContent("view=external");
-    await user.click(screen.getByRole("button", { name: "Back" }));
-    expect(screen.getByRole("button", { name: "app.connectors.views.installed" })).toHaveAttribute("aria-pressed", "true");
-    expect(search).toHaveValue("docs");
-    await user.click(screen.getByRole("button", { name: "Forward" }));
-    expect(screen.getByRole("button", { name: "app.connectors.views.external" })).toHaveAttribute("aria-pressed", "true");
-    expect(search).toHaveValue("docs");
+    ws.getWenshuAgent.mockResolvedValue({state:"ready",agentEnabled:true});
+    renderPage();
+    await user.click(await screen.findByText("app.connectors.wenshu"));
+    await user.click(screen.getByRole("link",{name:/Excel/}));
+    await user.click(screen.getAllByRole("radio")[1]);
+    await user.click(screen.getByText("app.connectors.gallery.use"));
+    expect(await screen.findByText("Chat destination")).toBeVisible();
+    expect(draft.setComposerText).toHaveBeenCalledWith("Draft\n@(wenshu-xlsx) app.connectors.gallery.xlsx.p1");
   });
 
-  it("opens installed items for management without exposing a marketplace duplicate", async () => {
+  it("repairs WenShu independently from granting access", async () => {
     const user = userEvent.setup();
+    ws.installWenshu.mockResolvedValue({state:"ready",agentEnabled:false});
+    ws.setWenshuAgent.mockResolvedValue({state:"ready",agentEnabled:true});
+    renderPage();
+    await user.click(await screen.findByText("app.connectors.wenshu"));
+    expect(screen.queryByRole("dialog")).toBeNull();
+    await user.click(screen.getByRole("link", {name:/Word/}));
+    await user.click(screen.getByRole("link", {name:"app.connectors.gallery.back"}));
+    for (const format of ["Word", "Excel", "PowerPoint", "PDF"]) {
+      expect(screen.getByText("app.connectors.wenshuSkill" + format)).toBeTruthy();
+    }
+    await user.click(await screen.findByText("app.connectors.wenshuInstall"));
+    expect(ws.installWenshu).toHaveBeenCalledOnce();
+    expect(screen.getByRole("checkbox")).not.toBeChecked();
+    await user.click(screen.getByRole("checkbox"));
+    expect(ws.setWenshuAgent).toHaveBeenCalledWith(true);
+    expect(atlas.setAtlasAgent).not.toHaveBeenCalled();
+  });
+
+  it("shows real Atlas status independently from external loading and grant", async () => {
+    const user = userEvent.setup();
+    getExternalMcpServersMock.mockRejectedValueOnce(new Error("offline"));
+    atlas.setAtlasAgent.mockResolvedValue({ state: "ready", agentEnabled: true });
+    atlas.checkAtlasAgent.mockResolvedValue({ state: "model", agentEnabled: true });
+    renderPage();
+    expect(await screen.findByText("offline")).toBeInTheDocument();
+    expect(await screen.findByText(/atlas\.settings\.agent\.ready/)).toBeInTheDocument();
+    await user.click(screen.getByText("app.connectors.atlas"));
+    expect(screen.queryByRole("dialog")).toBeNull();
+    expect(screen.getByRole("link", { name: "app.connectors.openAtlas" })).toHaveAttribute("href", "/atlas");
+    await user.click(screen.getByRole("checkbox"));
+    expect(atlas.setAtlasAgent).toHaveBeenCalledWith(true);
+    await user.click(screen.getByText("atlas.settings.agent.check"));
+    expect(await screen.findByText("atlas.settings.agent.model")).toBeInTheDocument();
+    expect(screen.getByRole("checkbox")).toBeChecked();
+  });
+
+  it("opens the Atlas workbench from connector details without granting access", async () => {
+    const user = userEvent.setup();
+    renderPage();
+    await user.click(await screen.findByText("app.connectors.atlas"));
+    for (const tool of ["atlas_list", "atlas_search", "atlas_read"]) {
+      expect(screen.getByText(tool)).toBeVisible();
+    }
+    expect(screen.queryByText("Atlas workbench")).toBeNull();
+    await user.click(screen.getByRole("link", { name: "app.connectors.openAtlas" }));
+    expect(await screen.findByText("Atlas workbench")).toBeInTheDocument();
+    expect(atlas.setAtlasAgent).not.toHaveBeenCalled();
+  });
+
+  it("keeps the Atlas workbench reachable after failed self-check and supports filtering", async () => {
+    const user = userEvent.setup();
+    atlas.getAtlasAgent.mockRejectedValueOnce(new Error("offline")).mockRejectedValueOnce(new Error("offline"));
     getExternalMcpServersMock.mockResolvedValue([installedServer]);
-    renderPage("/extensions/connectors");
-    await user.click(await screen.findByRole("button", { name: "Remote Docs", exact: true }));
-    expect(await screen.findByRole("dialog", { name: "Remote Docs" })).toBeInTheDocument();
-    expect(screen.getByTestId("location")).toHaveTextContent("/extensions/connectors");
-    expect(createExternalMcpServerMock).not.toHaveBeenCalled();
-    expect(screen.getByRole("button", { name: "允许 Agent 使用" })).toHaveAttribute("aria-pressed", "false");
-  });
-
-  it("keeps a failed installation in the market with its search and error feedback", async () => {
-    const user = userEvent.setup();
-    createExternalMcpServerMock.mockRejectedValue(new Error("install rejected"));
     renderPage();
-    await user.click(screen.getByRole("button", { name: "app.connectors.search", exact: true }));
-    await user.type(screen.getByRole("textbox", { name: "app.connectors.search" }), "docs{Enter}");
-    await user.click(await screen.findByRole("button", { name: "Remote Docs", exact: true }));
-    await user.click(await screen.findByRole("button", { name: "settings.mcp.marketplace.install" }));
-    await waitFor(() => expect(messageErrorMock).toHaveBeenCalledWith("install rejected"));
-    expect(screen.getByTestId("location")).toHaveTextContent("view=external");
-    expect(screen.getByRole("textbox", { name: "app.connectors.search" })).toHaveValue("docs");
-  });
-
-  it("selects the newly installed item even when refreshing the installed list fails", async () => {
-    const user = userEvent.setup();
-    getExternalMcpServersMock.mockResolvedValueOnce([]).mockRejectedValue(new Error("list offline"));
-    renderPage();
-    await user.click(await screen.findByRole("button", { name: "Remote Docs", exact: true }));
-    await user.click(await screen.findByRole("button", { name: "settings.mcp.marketplace.install" }));
-    expect(await screen.findByRole("dialog", { name: "Remote Docs" })).toBeInTheDocument();
-    expect(screen.getAllByText("list offline").length).toBeGreaterThan(0);
-    expect(screen.getByTestId("location")).toHaveTextContent("view=installed");
-  });
-
-  it("keeps internal entries and installed MCP records in separate views", async () => {
-    const user = userEvent.setup();
-    getExternalMcpServersMock.mockResolvedValue([installedServer]);
-    renderPage("/extensions/connectors");
-    await screen.findByRole("button", { name: "Remote Docs", exact: true });
-    await user.click(screen.getByRole("button", { name: "app.connectors.views.internal" }));
+    await user.click(await screen.findByText("app.connectors.builtin", { exact: true }));
     expect(screen.queryByText("Remote Docs")).not.toBeInTheDocument();
-    expect(screen.getByRole("link", { name: "app.connectors.builtins.github.name" })).toBeInTheDocument();
-    await user.click(screen.getByRole("button", { name: "app.connectors.views.external" }));
-    expect(screen.queryByText("Remote Docs")).not.toBeInTheDocument();
-    expect(screen.queryByRole("link", { name: "app.connectors.builtins.github.name" })).not.toBeInTheDocument();
-    await user.click(screen.getByRole("button", { name: "app.connectors.views.installed" }));
-    expect(screen.getByRole("button", { name: "Remote Docs", exact: true })).toBeInTheDocument();
-  });
-
-
-  it("preserves the selected drawer while refreshed capabilities change", async () => {
-    const user = userEvent.setup();
-    const tool = { name: "read_doc", title: "Read doc", description: "Read", inputSchema: { type: "object" }, projectedCapabilityId: "mcp:remote-docs:read_doc" };
-    getExternalMcpServersMock.mockResolvedValueOnce([installedServer]).mockResolvedValue([{ ...installedServer, discoveredTools: [tool] }]);
-    discoverExternalMcpServerMock.mockResolvedValue({ ...installedServer, discoveredTools: [tool] });
-    renderPage("/extensions/connectors");
-    await user.click(await screen.findByRole("button", { name: "Remote Docs", exact: true }));
-    await user.click(screen.getByRole("button", { name: "settings.mcp.installed.discover" }));
-    const expand = await screen.findByRole("button", { name: /已发现 1 settings\.mcp\.installed\.tools/ });
-    await user.click(expand);
-    expect(screen.getByText("settings.mcp.installed.projectedId: mcp:remote-docs:read_doc")).toBeInTheDocument();
-    expect(screen.getByRole("dialog", { name: "Remote Docs" })).toBeInTheDocument();
-    expect(screen.getByRole("button", { name: "允许 Agent 使用" })).toHaveAttribute("aria-pressed", "false");
-  });
-
-  it("keeps internal entries available after a failed list request and supports retry", async () => {
-    const user = userEvent.setup();
-    getExternalMcpServersMock.mockRejectedValueOnce(new Error("list offline")).mockResolvedValue([installedServer]);
-    renderPage("/extensions/connectors");
-    expect(await screen.findByText("list offline")).toBeInTheDocument();
-    await user.click(screen.getByRole("button", { name: "app.connectors.views.internal" }));
-    expect(screen.getByRole("link", { name: "app.connectors.builtins.github.name" })).toHaveAttribute("href", "/settings/micro-apps/github");
-    await user.click(screen.getByRole("button", { name: "settings.mcp.marketplace.retry" }));
-    await user.click(screen.getByRole("button", { name: "app.connectors.views.installed" }));
-    expect(await screen.findByRole("button", { name: "Remote Docs", exact: true })).toBeInTheDocument();
-    expect(screen.queryByText("list offline")).not.toBeInTheDocument();
-  });
-
-  it("withholds marketplace cards after an installed-list failure and retries before showing them", async () => {
-    const user = userEvent.setup();
-    getExternalMcpServersMock.mockRejectedValueOnce(new Error("cannot check installed")).mockResolvedValue([]);
-    renderPage();
-    expect(await screen.findByText("cannot check installed")).toBeInTheDocument();
-    expect(screen.queryByRole("button", { name: "Remote Docs", exact: true })).not.toBeInTheDocument();
-    await user.click(screen.getByRole("button", { name: "settings.mcp.marketplace.retry" }));
-    expect(await screen.findByRole("button", { name: "Remote Docs", exact: true })).toBeInTheDocument();
-    await user.click(screen.getByRole("button", { name: "Remote Docs", exact: true }));
-    expect(screen.getByRole("button", { name: "settings.mcp.marketplace.install" })).toBeEnabled();
-    expect(screen.queryByText("cannot check installed")).not.toBeInTheDocument();
-  });
-
-  it("retains successful marketplace results when refreshing the same query fails", async () => {
-    const user = userEvent.setup();
-    renderPage();
-    await screen.findByText("Remote Docs");
-    getMcpMarketplaceServersMock.mockRejectedValue(new Error("market offline"));
-    requestMcpMarketplaceSyncMock.mockResolvedValue({ started: true, status: { status: "idle", lastSuccessfulSyncAt: null } });
-    await user.click(screen.getByRole("button", { name: "settings.mcp.installed.refresh" }));
-    expect(await screen.findByText("market offline")).toBeInTheDocument();
+    await user.click(screen.getByText("app.connectors.atlas"));
+    expect(await screen.findByText("offline")).toBeInTheDocument();
+    expect(screen.getByRole("link", { name: "app.connectors.openAtlas" })).toHaveAttribute("href", "/atlas");
+    expect(screen.getByRole("checkbox")).toBeDisabled();
+    await user.click(screen.getByRole("link", { name: "atlas.page.backToConnectors" }));
+    await user.click(screen.getByText("app.connectors.all"));
+    await user.click(screen.getByRole("button", { name: "app.connectors.search" }));
+    await user.type(screen.getByRole("textbox"), "Remote");
+    expect(screen.queryByText("app.connectors.atlas")).not.toBeInTheDocument();
     expect(screen.getByText("Remote Docs")).toBeInTheDocument();
-    expect(screen.getByRole("button", { name: "settings.mcp.marketplace.retry" })).toBeEnabled();
   });
 
-  it("does not show a global no-match message when a builtin search result exists", async () => {
+  it("enables a stopped connector only after fresh discovery", async () => {
     const user = userEvent.setup();
-    renderPage("/extensions/connectors");
-    await waitFor(() => expect(screen.getByRole("button", { name: "settings.mcp.installed.refresh" })).toBeEnabled());
-    await user.click(screen.getByRole("button", { name: "app.connectors.views.internal" }));
-    await user.click(screen.getByRole("button", { name: "app.connectors.search", exact: true }));
-    await user.type(screen.getByRole("textbox", { name: "app.connectors.search" }), "github{Enter}");
-    expect(screen.getByRole("link", { name: "app.connectors.builtins.github.name" })).toBeInTheDocument();
-    expect(screen.queryByText("app.connectors.noMatches")).not.toBeInTheDocument();
-  });
-
-  it("blocks repeat installation while the first request is pending", async () => {
-    const user = userEvent.setup();
-    let rejectInstall!: (reason: Error) => void;
-    createExternalMcpServerMock.mockImplementation(() => new Promise((_, reject) => { rejectInstall = reject; }));
+    const stopped = { ...installedServer, enabled: false, agentEnabled: true };
+    getExternalMcpServersMock.mockResolvedValueOnce([stopped])
+      .mockResolvedValueOnce([{...stopped,enabled:true}]);
+    discoverExternalMcpServerMock.mockResolvedValue(stopped);
     renderPage();
-    await user.click(await screen.findByRole("button", { name: "Remote Docs", exact: true }));
-    const install = await screen.findByRole("button", { name: "settings.mcp.marketplace.install" });
-    await waitFor(() => expect(install).toBeEnabled());
-    await user.dblClick(install);
-    expect(install).toBeDisabled();
-    expect(createExternalMcpServerMock).toHaveBeenCalledTimes(1);
-    rejectInstall(new Error("cancel test request"));
-    await waitFor(() => expect(install).toBeEnabled());
+    await user.click(await screen.findByRole("button", { name: /Remote Docs/ }));
+    expect(screen.queryByText("settings.mcp.installed.connect")).toBeNull();
+    await user.click(screen.getByText("app.connectors.enable"));
+    expect(await screen.findByText("app.connectors.disable")).toBeVisible();
+    expect(discoverExternalMcpServerMock).toHaveBeenCalledBefore(enabledMock);
+    expect(enabledMock).toHaveBeenCalledWith("remote-docs", true);
+    expect(updateExternalMcpAccessMock).not.toHaveBeenCalled();
   });
 
-  it("keeps the selected server when connecting fails", async () => {
+  it("waits for an explicit OAuth action before opening the browser and discovering tools", async () => {
     const user = userEvent.setup();
-    getExternalMcpServersMock.mockResolvedValue([installedServer]);
-    connectExternalMcpServerMock.mockRejectedValue(new Error("connection refused"));
-    renderPage("/extensions/connectors");
-    await user.click(await screen.findByRole("button", { name: "Remote Docs", exact: true }));
-    await user.click(screen.getByRole("button", { name: "settings.mcp.installed.connect" }));
-    await waitFor(() => expect(messageErrorMock).toHaveBeenCalledWith(expect.stringContaining("connection refused")));
-    expect(screen.getByRole("dialog", { name: "Remote Docs" })).toBeInTheDocument();
-    expect(screen.getByRole("button", { name: "settings.mcp.installed.connect" })).toBeEnabled();
-  });
-
-  it("installs a marketplace server, switches to installed and opens management", async () => {
-    const user = userEvent.setup();
-
-    getExternalMcpServersMock.mockResolvedValueOnce([]).mockResolvedValue([installedServer]);
+    modalShowMock.mockImplementation(({ content }) => { render(content); return "dialog"; });
+    importExternalMcpServersMock.mockResolvedValue(["remote-docs"]);
+    const pending = { ...installedServer, enabled: false, oauth: "required" };
+    getExternalMcpServersMock.mockResolvedValueOnce([]).mockResolvedValue([pending]);
+    startOAuth.mockResolvedValue({ ticket: "fixture", authorizationUrl: "https://example.com/authorize" });
+    discoverExternalMcpServerMock.mockResolvedValue(pending);
     renderPage();
-    await user.click(screen.getByRole("button", { name: "app.connectors.search", exact: true }));
-    await user.type(screen.getByRole("textbox", { name: "app.connectors.search" }), "docs{Enter}");
-    await user.click(await screen.findByRole("button", { name: "Remote Docs", exact: true }));
-
-    await waitFor(() => {
-      expect(
-        screen.getByRole("button", {
-          name: "settings.mcp.marketplace.install",
-        }),
-      ).toBeEnabled();
-    });
-
-    const installButton = screen.getByRole("button", {
-      name: "settings.mcp.marketplace.install",
-    });
-
-    await user.click(installButton);
-
-    await waitFor(() => {
-      expect(createExternalMcpServerMock).toHaveBeenCalledWith(
-        expect.objectContaining({
-          id: "remote-docs",
-          documentationUrl: "https://docs.example.dev/mcp",
-          repositoryUrl: "https://github.com/example/remote-docs",
-          disclaimerAccepted: true,
-          transport: {
-            kind: "streamable-http",
-            url: "https://remote.example/mcp",
-          },
-        }),
-      );
-    });
-
-    await waitFor(() => {
-      expect(screen.getByRole("dialog", { name: "Remote Docs" })).toBeInTheDocument();
-    });
-    expect(screen.getByTestId("location")).toHaveTextContent("view=installed");
-    expect(screen.getByRole("button", { name: "app.connectors.views.installed" })).toHaveAttribute("aria-pressed", "true");
-    expect(screen.getByRole("textbox", { name: "app.connectors.search" })).toHaveValue("docs");
+    await user.click(await screen.findByText("app.connectors.custom.title"));
+    await user.click(screen.getByText("app.connectors.custom.modes.cloud"));
+    await user.click(screen.getByRole("textbox", { name: "app.connectors.custom.jsonLabel" }));
+    await user.paste(JSON.stringify({ mcpServers: {
+      Notion: { url: "https://mcp.notion.com/mcp", auth: "oauth" },
+    } }));
+    await user.click(screen.getByRole("checkbox", { name: "app.connectors.custom.securityHint" }));
+    await user.click(screen.getByText("app.connectors.custom.confirm"));
+    const authorize = await screen.findByText("app.connectors.authorize");
+    expect(importExternalMcpServersMock).toHaveBeenCalledWith([
+      { name: "Notion", config: { url: "https://mcp.notion.com/mcp", auth: "oauth" } },
+    ], true);
+    expect(openBrowser).not.toHaveBeenCalled();
+    expect(discoverExternalMcpServerMock).not.toHaveBeenCalled();
+    await user.click(authorize);
+    await waitFor(() => expect(discoverExternalMcpServerMock).toHaveBeenCalledTimes(1));
+    expect(openBrowser).toHaveBeenCalledWith("https://example.com/authorize");
+    expect(updateOAuth).toHaveBeenCalledWith("remote-docs", "finish", "fixture");
+    expect(updateOAuth).toHaveBeenCalledBefore(discoverExternalMcpServerMock);
   });
 
-  it("deletes an installed MCP server from the installed tab", async () => {
+  it("shows the device code and waits for GitHub authorization before discovery", async () => {
+    const user = userEvent.setup();
+    modalShowMock.mockImplementation(({ content }) => { render(content); return "dialog"; });
+    importExternalMcpServersMock.mockResolvedValue(["remote-docs"]);
+    const pending = { ...installedServer, enabled: false, oauth: "required" };
+    getExternalMcpServersMock.mockResolvedValueOnce([]).mockResolvedValue([pending]);
+    startOAuth.mockResolvedValue({ ticket: "fixture", userCode: "ABCD-EFGH", expiresIn: 900, authorizationUrl: "https://example.com/authorize" });
+    discoverExternalMcpServerMock.mockResolvedValue(pending);
+    renderPage();
+    await user.click(await screen.findByText("app.connectors.custom.title"));
+    await user.click(screen.getByText("app.connectors.custom.modes.cloud"));
+    const config = {
+      url: "https://api.githubcopilot.com/mcp/",
+      oauth: { flow: "device", clientId: "desktop", issuer: "https://github.com/login/oauth" },
+      headers: { "X-MCP-Toolsets": "default,actions" },
+    };
+    await user.click(screen.getByRole("textbox", { name: "app.connectors.custom.jsonLabel" }));
+    await user.paste(JSON.stringify({ mcpServers: { GitHub: config } }));
+    await user.click(screen.getByRole("checkbox", { name: "app.connectors.custom.securityHint" }));
+    await user.click(screen.getByText("app.connectors.custom.confirm"));
+    const authorize = await screen.findByText("app.connectors.authorize");
+    expect(importExternalMcpServersMock).toHaveBeenCalledWith([
+      { name: "GitHub", config: { ...config, auth: "oauth" } },
+    ], true);
+    expect(openBrowser).not.toHaveBeenCalled();
+    expect(discoverExternalMcpServerMock).not.toHaveBeenCalled();
+    await user.click(authorize);
+    await waitFor(() => expect(discoverExternalMcpServerMock).toHaveBeenCalledTimes(1));
+    expect(screen.getByText("ABCD-EFGH")).toBeInTheDocument();
+    expect(openBrowser).toHaveBeenCalledWith("https://example.com/authorize");
+    expect(updateOAuth).toHaveBeenCalledWith("remote-docs", "finish", "fixture", 900);
+    expect(updateOAuth).toHaveBeenCalledBefore(discoverExternalMcpServerMock);
+  });
+
+  it("cancels the matching device ticket when the user closes the dialog", async () => {
+    const user = userEvent.setup();
+    const pending = { ...installedServer, enabled: false, oauth: "required" };
+    getExternalMcpServersMock.mockResolvedValue([pending]);
+    startOAuth.mockResolvedValue({ ticket: "cancel-this", userCode: "ABCD", expiresIn: 900, authorizationUrl: "https://example.com/device" });
+    let stop!: () => void;
+    const waiting = new Promise<void>(resolve => { stop = resolve; });
+    updateOAuth.mockImplementation((_id, action) => action === "finish" ? waiting : Promise.resolve());
+    modalShowMock.mockImplementation(({ content, onClose }) => {
+      render(<div>{content}<button onClick={onClose}>Cancel device sign-in</button></div>);
+      return "device";
+    });
+    renderPage();
+    await user.click(await screen.findByRole("button", { name: /Remote Docs/ }));
+    await user.click(await screen.findByText("app.connectors.authorize"));
+    await user.click(await screen.findByText("Cancel device sign-in"));
+    expect(updateOAuth).toHaveBeenCalledWith("remote-docs", "cancel", "cancel-this");
+    stop();
+    await waitFor(() => expect(modalCloseMock).toHaveBeenCalledWith("device"));
+    expect(discoverExternalMcpServerMock).not.toHaveBeenCalled();
+  });
+
+  it("discovers and grants only the confirmed import, isolating failed servers", async () => {
+    const user = userEvent.setup();
+    modalShowMock.mockImplementation(({ content }) => { render(content); return "dialog"; });
+    importExternalMcpServersMock.mockResolvedValue(["remote-docs", "broken"]);
+    discoverExternalMcpServerMock.mockResolvedValueOnce(installedServer).mockRejectedValueOnce(new Error("offline"));
+    getExternalMcpServersMock.mockResolvedValueOnce([]).mockResolvedValueOnce([installedServer]);
+    renderPage();
+    await user.click(await screen.findByText("app.connectors.custom.title"));
+    fireEvent.change(screen.getByRole("textbox", { name: "app.connectors.custom.jsonLabel" }), {
+      target: { value: JSON.stringify({ mcpServers: { "remote-docs": { command: "docs" }, broken: { command: "broken" } } }) },
+    });
+    await user.click(screen.getByRole("checkbox", { name: "app.connectors.custom.securityHint" }));
+    await user.click(screen.getByText("app.connectors.custom.confirm"));
+    expect(importExternalMcpServersMock).toHaveBeenCalledWith(expect.any(Array), true);
+    await waitFor(() => expect(getExternalMcpServersMock).toHaveBeenCalledTimes(2));
+    expect(discoverExternalMcpServerMock).toHaveBeenCalledTimes(2);
+    expect(updateExternalMcpAccessMock).toHaveBeenCalledExactlyOnceWith("remote-docs", true);
+    expect(messageErrorMock).toHaveBeenCalled();
+    expect(connectExternalMcpServerMock).not.toHaveBeenCalled();
+  });
+
+  it("deletes an installed MCP server from the details page", async () => {
     const user = userEvent.setup();
 
     getExternalMcpServersMock.mockResolvedValueOnce([
@@ -505,12 +456,7 @@ describe("Connectors", () => {
 
     renderPage();
 
-    await user.click(
-      await screen.findByRole("button", {
-        name: "app.connectors.views.installed",
-      }),
-    );
-    await user.click(await screen.findByRole("button", { name: "Remote Docs", exact: true }));
+    await user.click(await screen.findByRole("button", { name: /Remote Docs/ }));
 
     expect(screen.getByRole("link", { name: "Docs" })).toHaveAttribute(
       "href",
@@ -528,65 +474,44 @@ describe("Connectors", () => {
     );
 
     expect(modalConfirmMock).toHaveBeenCalledTimes(1);
+    await user.click(await screen.findByText("settings.mcp.installed.title"));
 
     await waitFor(() => {
       expect(deleteExternalMcpServerMock).toHaveBeenCalledWith("remote-docs");
     });
 
     await waitFor(() => {
-      expect(screen.getByText("app.connectors.noMatches")).toBeInTheDocument();
+      expect(screen.getByText("app.connectors.custom.emptyTitle")).toBeInTheDocument();
     });
   });
 
-  it("renders and toggles Agent Access, then reports update failures", async () => {
+  it("keeps old ungranted installs off until a single enable action and never grants on refresh", async () => {
     const user = userEvent.setup();
-    const server = {
-      id: "remote-docs",
-      source: "registry" as const,
-      displayName: "Remote Docs",
-      transport: {
-        kind: "streamable-http" as const,
-        url: "https://remote.example/mcp",
-      },
-      status: "connected" as const,
-      enabled: true,
-      agentEnabled: false,
-      createdAt: "2026-06-25T00:00:00.000Z",
-      updatedAt: "2026-06-25T00:00:00.000Z",
-      discoveredTools: [],
-    };
-    getExternalMcpServersMock.mockResolvedValueOnce([server]);
-    getExternalMcpServersMock.mockResolvedValueOnce([{ ...server, agentEnabled: true }]);
-    updateExternalMcpAccessMock.mockResolvedValueOnce({ ...server, agentEnabled: true });
-
+    const active = { ...installedServer, agentEnabled: true };
+    getExternalMcpServersMock.mockResolvedValueOnce([installedServer]).mockResolvedValue([active]);
+    discoverExternalMcpServerMock.mockResolvedValueOnce(installedServer).mockResolvedValue(active);
     renderPage();
-    await user.click(
-      await screen.findByRole("button", {
-        name: "app.connectors.views.installed",
-      }),
-    );
-    await user.click(await screen.findByRole("button", { name: "Remote Docs", exact: true }));
+    await user.click(await screen.findByRole("button", { name: /Remote Docs/ }));
+    expect(screen.queryByRole("button", {name:"允许 Agent 使用"})).toBeNull();
+    expect(updateExternalMcpAccessMock).not.toHaveBeenCalled();
+    await user.click(screen.getByText("app.connectors.enable"));
+    await user.click(await screen.findByText("settings.mcp.installed.discover"));
+    expect(discoverExternalMcpServerMock).toHaveBeenCalledTimes(2);
+    expect(updateExternalMcpAccessMock).toHaveBeenCalledExactlyOnceWith("remote-docs", true);
+    await user.click(screen.getByText("app.connectors.disable"));
+    expect(enabledMock).toHaveBeenCalledWith("remote-docs", false);
+  });
 
-    const accessButton = await screen.findByRole("button", {
-      name: "允许 Agent 使用",
-    });
-    expect(accessButton).toHaveAttribute("aria-pressed", "false");
-    await user.click(accessButton);
-
-    await waitFor(() => {
-      expect(updateExternalMcpAccessMock).toHaveBeenCalledWith("remote-docs", true);
-    });
-    expect(await screen.findByRole("button", {
-      name: "允许 Agent 使用",
-    })).toHaveAttribute("aria-pressed", "true");
-
-    updateExternalMcpAccessMock.mockRejectedValueOnce(new Error("access update failed"));
-    await user.click(screen.getByRole("button", {
-      name: "允许 Agent 使用",
-    }));
-    await waitFor(() => {
-      expect(messageErrorMock).toHaveBeenCalledWith("access update failed");
-    });
+  it("does not grant after failed discovery and allows retry", async () => {
+    const user = userEvent.setup();
+    getExternalMcpServersMock.mockResolvedValue([installedServer]);
+    discoverExternalMcpServerMock.mockRejectedValueOnce(new Error("offline"));
+    renderPage();
+    await user.click(await screen.findByRole("button", {name:/Remote Docs/}));
+    await user.click(screen.getByText("app.connectors.enable"));
+    await waitFor(() => expect(messageErrorMock).toHaveBeenCalledWith("offline"));
+    expect(updateExternalMcpAccessMock).not.toHaveBeenCalled();
+    expect(screen.getByText("app.connectors.enable").closest("button")).toBeEnabled();
   });
 
   it("opens config modal and saves MCP server config", async () => {
@@ -634,12 +559,7 @@ describe("Connectors", () => {
 
     renderPage();
 
-    await user.click(
-      await screen.findByRole("button", {
-        name: "app.connectors.views.installed",
-      }),
-    );
-    await user.click(await screen.findByRole("button", { name: "Remote Docs", exact: true }));
+    await user.click(await screen.findByRole("button", { name: /Remote Docs/ }));
 
 
     await user.click(
@@ -685,7 +605,7 @@ describe("Connectors", () => {
     expect(modalCloseMock).toHaveBeenCalledWith("modal_1");
   });
 
-  it("renders discovered MCP tools inside a collapsible panel", async () => {
+  it("shows tool descriptions, searches and expands individual schemas", async () => {
     const user = userEvent.setup();
 
     getExternalMcpServersMock.mockResolvedValueOnce([
@@ -707,7 +627,8 @@ describe("Connectors", () => {
           {
             name: "discover_themes",
             title: "discover_themes",
-            description: "",
+            description: "Find a slide theme",
+            outputSchema: {type: "array"},
             inputSchema: { type: "object" },
             projectedCapabilityId: "mcp:io.github.06ketan-slideshot:tool:discover_themes",
           },
@@ -724,30 +645,20 @@ describe("Connectors", () => {
 
     renderPage();
 
-    await user.click(
-      await screen.findByRole("button", {
-        name: "app.connectors.views.installed",
-      }),
-    );
-    await user.click(await screen.findByRole("button", { name: "Slideshot", exact: true }));
+    await user.click(await screen.findByRole("button", { name: /Slideshot/ }));
 
-    expect(
-      screen.getByRole("button", {
-        name: /已发现 2 settings\.mcp\.installed\.tools/i,
-      }),
-    ).toBeInTheDocument();
-    expect(screen.queryByText(/Projected ID:/i)).not.toBeInTheDocument();
-
-    await user.click(
-      screen.getByRole("button", {
-        name: /已发现 2 settings\.mcp\.installed\.tools/i,
-      }),
-    );
-
-    expect(screen.getByText("discover_themes")).toBeInTheDocument();
-    expect(
-      screen.getByText(/mcp:io\.github\.06ketan-slideshot:tool:discover_themes/i),
-    ).toBeInTheDocument();
+    expect(screen.queryByRole("dialog")).toBeNull();
+    expect(screen.getByText("app.connectors.detail.noSkills")).toBeVisible();
+    expect(screen.getByText("Find a slide theme")).toBeVisible();
+    await user.type(screen.getByRole("searchbox"), "slide theme");
+    expect(screen.queryByText("create_slides")).toBeNull();
+    expect(screen.queryByText("app.connectors.detail.inputSchema")).toBeNull();
+    await user.click(screen.getByText("discover_themes"));
+    expect(await screen.findByText("app.connectors.detail.inputSchema")).toBeVisible();
+    expect(screen.getByText("app.connectors.detail.outputSchema")).toBeVisible();
+    expect(screen.getByText(/mcp:io\.github\.06ketan-slideshot:tool:discover_themes/i)).toBeVisible();
+    await user.click(screen.getByRole("link",{name:"app.connectors.detail.back"}));
+    expect(await screen.findByRole("button",{name:/Slideshot/})).toBeVisible();
   });
 
   it("renders stdio config fields for installed stdio servers", async () => {
@@ -830,12 +741,7 @@ describe("Connectors", () => {
 
     renderPage();
 
-    await user.click(
-      await screen.findByRole("button", {
-        name: "app.connectors.views.installed",
-      }),
-    );
-    await user.click(await screen.findByRole("button", { name: "Local Docs", exact: true }));
+    await user.click(await screen.findByRole("button", { name: /Local Docs/ }));
 
     await user.click(
       screen.getByRole("button", {
@@ -887,473 +793,6 @@ describe("Connectors", () => {
         bearerToken: null,
       });
     });
-  });
-
-  it("shows unsupported package transports without allowing install", async () => {
-    getMcpMarketplaceServersMock.mockResolvedValueOnce({
-      servers: [
-        {
-          id: "oci-only",
-          name: "oci-only",
-          title: "OCI Only",
-          description: "Container image MCP",
-          version: "1.0.0",
-          status: "active",
-          isLatest: true,
-          publishedAt: null,
-          updatedAt: null,
-          websiteUrl: null,
-          repositoryUrl: null,
-          transports: [
-            {
-              kind: "package",
-              packageType: "oci",
-              installable: false,
-              label: "OCI image",
-              packageIdentifier: "ghcr.io/example/oci-only:1.0.0",
-            },
-          ],
-        },
-      ],
-      metadata: {
-        count: 1,
-        nextCursor: null,
-        sourceUrl: "https://registry.modelcontextprotocol.io/v0/servers",
-        cache: {
-          hit: false,
-          stale: false,
-          cachedAt: null,
-        },
-      },
-    });
-
-    renderPage();
-
-    await userEvent.click(await screen.findByRole("button", { name: "OCI Only", exact: true }));
-    expect(
-      screen.getByRole("button", {
-        name: "settings.mcp.marketplace.unsupported",
-      }),
-    ).toBeDisabled();
-    expect(createExternalMcpServerMock).not.toHaveBeenCalled();
-  });
-
-  it("shows a cached marketplace hint when stale cached results are returned", async () => {
-    getMcpMarketplaceServersMock.mockResolvedValueOnce({
-      servers: [
-        {
-          id: "remote-docs",
-          name: "remote-docs",
-          title: "Remote Docs",
-          description: "Third-party docs MCP",
-          version: "1.0.0",
-          status: "active",
-          isLatest: true,
-          publishedAt: null,
-          updatedAt: null,
-          websiteUrl: "https://docs.example.dev/mcp",
-          repositoryUrl: "https://github.com/example/remote-docs",
-          transports: [
-            {
-              kind: "streamable-http",
-              packageType: "remote",
-              installable: true,
-              label: "Remote HTTP",
-              url: "https://remote.example/mcp",
-            },
-          ],
-        },
-      ],
-      metadata: {
-        count: 1,
-        nextCursor: null,
-        sourceUrl: "https://registry.modelcontextprotocol.io/v0/servers",
-        cache: {
-          hit: true,
-          stale: true,
-          cachedAt: "2026-06-27T01:05:00.000Z",
-        },
-      },
-    });
-
-    renderPage();
-
-    expect(
-      await screen.findByText(/app.connectors.cachedMarket/i),
-    ).toBeInTheDocument();
-  });
-
-  it("deduplicates marketplace servers with the same id before rendering", async () => {
-    getMcpMarketplaceServersMock.mockResolvedValueOnce({
-      servers: [
-        {
-          id: "ac.tandem/docs-mcp",
-          name: "docs-mcp",
-          title: "Docs MCP",
-          description: "First entry",
-          version: "1.0.0",
-          status: "active",
-          isLatest: true,
-          publishedAt: null,
-          updatedAt: null,
-          websiteUrl: null,
-          repositoryUrl: null,
-          transports: [
-            {
-              kind: "streamable-http",
-              packageType: "remote",
-              installable: true,
-              label: "Remote HTTP",
-              url: "https://example.com/mcp",
-            },
-          ],
-        },
-        {
-          id: "ac.tandem/docs-mcp",
-          name: "docs-mcp",
-          title: "Docs MCP Duplicate",
-          description: "Duplicate entry",
-          version: "1.0.1",
-          status: "active",
-          isLatest: true,
-          publishedAt: null,
-          updatedAt: null,
-          websiteUrl: null,
-          repositoryUrl: null,
-          transports: [
-            {
-              kind: "streamable-http",
-              packageType: "remote",
-              installable: true,
-              label: "Remote HTTP",
-              url: "https://example.com/mcp-2",
-            },
-          ],
-        },
-      ],
-      metadata: {
-        count: 2,
-        nextCursor: null,
-        sourceUrl: "https://registry.modelcontextprotocol.io/v0/servers",
-        cache: {
-          hit: false,
-          stale: false,
-          cachedAt: null,
-        },
-      },
-    });
-
-    renderPage();
-
-    await screen.findByText("Docs MCP");
-    expect(screen.queryByText("Docs MCP Duplicate")).not.toBeInTheDocument();
-    expect(screen.getAllByRole("button", { name: "Docs MCP", exact: true })).toHaveLength(1);
-  });
-
-  it("opens marketplace details with registry metadata and links", async () => {
-    const user = userEvent.setup();
-
-    renderPage();
-
-    await user.click(
-      await screen.findByRole("button", {
-        name: "Remote Docs", exact: true,
-      }),
-    );
-
-    expect(
-      await screen.findByText("settings.mcp.marketplace.detailsDrawer.identity"),
-    ).toBeInTheDocument();
-    expect(
-      screen.getByRole("link", {
-        name: "settings.mcp.marketplace.detailsDrawer.website",
-      }),
-    ).toHaveAttribute("href", "https://docs.example.dev/mcp");
-    expect(
-      screen.getByRole("link", {
-        name: "settings.mcp.marketplace.detailsDrawer.repository",
-      }),
-    ).toHaveAttribute("href", "https://github.com/example/remote-docs");
-    expect(screen.getByText("https://remote.example/mcp")).toBeInTheDocument();
-  });
-
-  it("filters marketplace results by installability and transport", async () => {
-    const user = userEvent.setup();
-    getMcpMarketplaceServersMock.mockResolvedValueOnce({
-      servers: [
-        {
-          id: "remote-server",
-          name: "remote-server",
-          title: "Remote Server",
-          description: "Remote MCP",
-          version: "1.0.0",
-          status: "active",
-          isLatest: true,
-          publishedAt: null,
-          updatedAt: null,
-          websiteUrl: null,
-          repositoryUrl: null,
-          transports: [
-            {
-              kind: "streamable-http",
-              packageType: "remote",
-              installable: true,
-              label: "Remote HTTP",
-              url: "https://remote.example/mcp",
-            },
-          ],
-        },
-        {
-          id: "local-server",
-          name: "local-server",
-          title: "Local Server",
-          description: "Local npm MCP",
-          version: "1.0.0",
-          status: "active",
-          isLatest: true,
-          publishedAt: null,
-          updatedAt: null,
-          websiteUrl: null,
-          repositoryUrl: null,
-          transports: [
-            {
-              kind: "stdio",
-              packageType: "npm",
-              installable: true,
-              label: "npm package",
-              command: "npx",
-              args: ["-y", "local-server"],
-              packageIdentifier: "local-server",
-            },
-          ],
-        },
-        {
-          id: "oci-server",
-          name: "oci-server",
-          title: "OCI Server",
-          description: "OCI MCP",
-          version: "1.0.0",
-          status: "active",
-          isLatest: true,
-          publishedAt: null,
-          updatedAt: null,
-          websiteUrl: null,
-          repositoryUrl: null,
-          transports: [
-            {
-              kind: "package",
-              packageType: "oci",
-              installable: false,
-              label: "OCI image",
-              packageIdentifier: "ghcr.io/example/oci-server:1.0.0",
-            },
-          ],
-        },
-      ],
-      metadata: {
-        count: 3,
-        nextCursor: null,
-        sourceUrl: "https://registry.modelcontextprotocol.io/v0.1/servers",
-        cache: {
-          hit: false,
-          stale: false,
-          cachedAt: null,
-        },
-      },
-    });
-
-    renderPage();
-    await screen.findByText("Remote Server");
-
-    await user.click(screen.getByRole("button", { name: "app.connectors.filterMenu" }));
-    await user.hover(screen.getByRole("menuitem", { name: "settings.mcp.marketplace.filterLabel" }));
-    fireEvent.click(await screen.findByRole("menuitem", { name: "settings.mcp.marketplace.filters.local" }));
-    await waitFor(() =>
-      expect(getMcpMarketplaceServersMock).toHaveBeenLastCalledWith(
-        expect.objectContaining({ transport: "local" }),
-      ),
-    );
-
-    await user.click(screen.getByRole("button", { name: "app.connectors.filterMenu" }));
-    await user.hover(screen.getByRole("menuitem", { name: "settings.mcp.marketplace.filterLabel" }));
-    fireEvent.click(await screen.findByRole("menuitem", { name: "settings.mcp.marketplace.filters.installable" }));
-    await waitFor(() =>
-      expect(getMcpMarketplaceServersMock).toHaveBeenLastCalledWith(
-        expect.objectContaining({ installable: true }),
-      ),
-    );
-
-    await user.click(screen.getByRole("button", { name: "app.connectors.filterMenu" }));
-    await user.hover(screen.getByRole("menuitem", { name: "settings.mcp.marketplace.categoryLabel" }));
-    fireEvent.click(await screen.findByRole("menuitem", { name: "settings.mcp.marketplace.categories.searchKnowledge" }));
-    await waitFor(() =>
-      expect(getMcpMarketplaceServersMock).toHaveBeenLastCalledWith(
-        expect.objectContaining({ category: "search-knowledge" }),
-      ),
-    );
-  });
-
-  it.each(["/extensions/connectors?tab=marketplace", "/extensions/connectors?view=external"])("opens the external view from %s", async (route) => {
-    renderPage(route);
-    expect(screen.getByRole("button", { name: "app.connectors.views.external" })).toHaveAttribute("aria-pressed", "true");
-    await screen.findByRole("button", { name: "Remote Docs", exact: true });
-  });
-
-  it("does not fetch the market in internal or installed views", async () => {
-    const user = userEvent.setup();
-    getExternalMcpServersMock.mockResolvedValue([{ ...installedServer, id: "delisted", enabled: false, status: "failed" }]);
-    renderPage("/extensions/connectors?view=builtin");
-    await waitFor(() => expect(screen.getByRole("button", { name: "settings.mcp.installed.refresh" })).toBeEnabled());
-    expect(getMcpMarketplaceServersMock).not.toHaveBeenCalled();
-    await user.click(screen.getByRole("button", { name: "app.connectors.views.installed" }));
-    expect(screen.getByRole("button", { name: "Remote Docs", exact: true })).toBeInTheDocument();
-    expect(getMcpMarketplaceServersMock).not.toHaveBeenCalled();
-    expect(screen.getByText("app.connectors.disabled")).toBeInTheDocument();
-    expect(screen.getByText("settings.mcp.installed.failed")).toBeInTheDocument();
-  });
-
-  it("only submits search on Enter, retains it across views and supports clearing", async () => {
-    const user = userEvent.setup();
-    getExternalMcpServersMock.mockResolvedValue([{ ...installedServer, id: "other-installed" }]);
-    renderPage();
-    await screen.findByRole("button", { name: "Remote Docs", exact: true });
-    await user.click(screen.getByRole("button", { name: "app.connectors.search", exact: true }));
-    const search = screen.getByRole("textbox", { name: "app.connectors.search" });
-    const requests = getMcpMarketplaceServersMock.mock.calls.length;
-    await user.type(search, "nonexistent");
-    expect(getMcpMarketplaceServersMock).toHaveBeenCalledTimes(requests);
-    expect(screen.getByRole("button", { name: "Remote Docs", exact: true })).toBeInTheDocument();
-    getMcpMarketplaceServersMock.mockResolvedValue({ servers: [], metadata: { nextCursor: null, sourceUrl: "https://registry.test" } });
-    await user.keyboard("{Enter}");
-    await waitFor(() => expect(getMcpMarketplaceServersMock).toHaveBeenLastCalledWith(expect.objectContaining({ query: "nonexistent" })));
-    expect(screen.queryByRole("button", { name: "Remote Docs", exact: true })).not.toBeInTheDocument();
-    await user.click(screen.getByRole("button", { name: "app.connectors.views.installed" }));
-    expect(search).toHaveValue("nonexistent");
-    await user.click(screen.getByRole("button", { name: "app.connectors.views.external" }));
-    getMcpMarketplaceServersMock.mockResolvedValue({ servers: [
-      { id: "remote-docs", name: "remote-docs", title: "Remote Docs", description: "Third-party docs MCP", category: "data", transports: [{ kind: "streamable-http", packageType: "remote", installable: true, label: "Remote", url: "https://remote.example/mcp" }] },
-    ], metadata: { nextCursor: null, sourceUrl: "https://registry.test" } });
-    await user.click(screen.getByRole("button", { name: "app.connectors.clearSearch" }));
-    await waitFor(() => expect(getMcpMarketplaceServersMock).toHaveBeenLastCalledWith(expect.objectContaining({ query: "" })));
-    expect(await screen.findByRole("button", { name: "Remote Docs", exact: true })).toBeInTheDocument();
-  });
-
-  it("suspends external-only filters in internal and installed, then restores them", async () => {
-    const user = userEvent.setup();
-    getExternalMcpServersMock.mockResolvedValue([{ ...installedServer, id: "delisted" }]);
-    renderPage();
-    await screen.findByRole("button", { name: "Remote Docs", exact: true });
-    await user.click(screen.getByRole("button", { name: "app.connectors.filterMenu" }));
-    await user.hover(screen.getByRole("menuitem", { name: "settings.mcp.marketplace.categoryLabel" }));
-    fireEvent.click(await screen.findByRole("menuitem", { name: "settings.mcp.marketplace.categories.data" }));
-    await waitFor(() => expect(getMcpMarketplaceServersMock).toHaveBeenLastCalledWith(expect.objectContaining({ category: "data" })));
-    expect(screen.queryByText("app.connectors.installed · MCP")).not.toBeInTheDocument();
-    const marketplaceRequestsBeforeLeaving = getMcpMarketplaceServersMock.mock.calls.length;
-    await user.click(screen.getByRole("button", { name: "app.connectors.views.internal" }));
-    expect(screen.queryByRole("button", { name: "app.connectors.filterMenu" })).not.toBeInTheDocument();
-    expect(getMcpMarketplaceServersMock).toHaveBeenCalledTimes(marketplaceRequestsBeforeLeaving);
-    await user.click(screen.getByRole("button", { name: "app.connectors.views.installed" }));
-    expect(screen.getByRole("button", { name: "Remote Docs", exact: true })).toBeInTheDocument();
-    await user.click(screen.getByRole("button", { name: "app.connectors.views.external" }));
-    await waitFor(() => expect(getMcpMarketplaceServersMock).toHaveBeenLastCalledWith(expect.objectContaining({ category: "data" })));
-  });
-
-  it("does not report an installed record as an uninstalled market result when the market fails", async () => {
-    getExternalMcpServersMock.mockResolvedValue([{ ...installedServer, id: "delisted" }]);
-    getMcpMarketplaceServersMock.mockRejectedValue(new Error("market unavailable"));
-    renderPage();
-    await screen.findByText("market unavailable");
-    expect(screen.queryByRole("button", { name: "Remote Docs", exact: true })).not.toBeInTheDocument();
-    expect(screen.queryByText("app.connectors.noMatches")).not.toBeInTheDocument();
-  });
-
-  it("retains pagination results and cursor on a failed page, then deduplicates on retry", async () => {
-    const user = userEvent.setup();
-    const first = await getMcpMarketplaceServersMock();
-    getMcpMarketplaceServersMock.mockClear();
-    getMcpMarketplaceServersMock.mockResolvedValueOnce({ ...first, metadata: { ...first.metadata, nextCursor: "page-2" } })
-      .mockRejectedValueOnce(new Error("page unavailable"))
-      .mockResolvedValue({ servers: [first.servers[0], { ...first.servers[0], id: "next", title: "Next service" }], metadata: { nextCursor: null, sourceUrl: first.metadata.sourceUrl } });
-    renderPage();
-    await user.click(await screen.findByRole("button", { name: "settings.mcp.marketplace.loadMore" }));
-    await screen.findByText("page unavailable");
-    expect(screen.getByRole("button", { name: "Remote Docs", exact: true })).toBeInTheDocument();
-    await user.click(screen.getByRole("button", { name: "settings.mcp.marketplace.loadMore" }));
-    await screen.findByRole("button", { name: "Next service", exact: true });
-    expect(screen.getAllByRole("button", { name: "Remote Docs", exact: true })).toHaveLength(1);
-    expect(getMcpMarketplaceServersMock).toHaveBeenLastCalledWith(expect.objectContaining({ cursor: "page-2" }));
-  });
-
-  it("restores a market details card after deleting an installed service", async () => {
-    const user = userEvent.setup();
-    getExternalMcpServersMock.mockResolvedValueOnce([installedServer]).mockResolvedValue([]);
-    deleteExternalMcpServerMock.mockResolvedValue({ id: "remote-docs" });
-    renderPage("/extensions/connectors");
-    await user.click(await screen.findByRole("button", { name: "Remote Docs", exact: true }));
-    await user.click(screen.getByRole("button", { name: "settings.mcp.installed.remove" }));
-    await waitFor(() => expect(screen.queryByRole("dialog", { name: "Remote Docs" })).not.toBeInTheDocument());
-    await user.click(screen.getByRole("button", { name: "app.connectors.views.external" }));
-    await user.click(screen.getByRole("button", { name: "Remote Docs", exact: true }));
-    expect(await screen.findByRole("button", { name: "settings.mcp.marketplace.install" })).toBeEnabled();
-  });
-
-  it("offers the next page before claiming an empty catalog when the current page is empty", async () => {
-    getMcpMarketplaceServersMock.mockResolvedValue({ servers: [], metadata: { nextCursor: "next", sourceUrl: "https://registry.test" } });
-    renderPage();
-    expect(await screen.findByRole("button", { name: "settings.mcp.marketplace.loadMore" })).toBeInTheDocument();
-    expect(screen.queryByText("app.connectors.noMatches")).not.toBeInTheDocument();
-  });
-  it("blocks duplicate search submissions while the same submitted query is loading", async () => {
-    const user = userEvent.setup();
-    renderPage();
-    await screen.findByRole("button", { name: "Remote Docs", exact: true });
-    await user.click(screen.getByRole("button", { name: "app.connectors.search", exact: true }));
-    let resolveSearch!: (value: unknown) => void;
-    getMcpMarketplaceServersMock.mockImplementation(() => new Promise((resolve) => { resolveSearch = resolve; }));
-    const before = getMcpMarketplaceServersMock.mock.calls.length;
-    await user.type(screen.getByRole("textbox", { name: "app.connectors.search" }), "docs{Enter}{Enter}{Enter}");
-    expect(getMcpMarketplaceServersMock).toHaveBeenCalledTimes(before + 1);
-    resolveSearch({ servers: [], metadata: { nextCursor: null, sourceUrl: "https://registry.test" } });
-    await screen.findByText("app.connectors.noMatches");
-  });
-
-  it("does not let a delayed refresh replace a newer submitted search", async () => {
-    const user = userEvent.setup();
-    renderPage();
-    await screen.findByRole("button", { name: "Remote Docs", exact: true });
-    let finishSync!: (value: unknown) => void;
-    requestMcpMarketplaceSyncMock.mockImplementation(() => new Promise((resolve) => { finishSync = resolve; }));
-    await user.click(screen.getByRole("button", { name: "settings.mcp.installed.refresh" }));
-    await user.click(screen.getByRole("button", { name: "app.connectors.search", exact: true }));
-    await user.type(screen.getByRole("textbox", { name: "app.connectors.search" }), "new query{Enter}");
-    await waitFor(() => expect(getMcpMarketplaceServersMock).toHaveBeenLastCalledWith(expect.objectContaining({ query: "new query" })));
-    const calls = getMcpMarketplaceServersMock.mock.calls.length;
-    finishSync({ started: true, status: { status: "idle", lastSuccessfulSyncAt: null } });
-    await waitFor(() => expect(screen.getByRole("button", { name: "settings.mcp.installed.refresh" })).toBeEnabled());
-    expect(getMcpMarketplaceServersMock).toHaveBeenCalledTimes(calls);
-  });
-
-  it.each(["success", "failure"])("ignores an obsolete sync poll %s after a new search", async (outcome) => {
-    const user = userEvent.setup();
-    const first = await getMcpMarketplaceServersMock();
-    getMcpMarketplaceServersMock.mockClear();
-    getMcpMarketplaceServersMock.mockResolvedValue({ ...first, metadata: { ...first.metadata, sync: { status: "syncing" } } });
-    let finishStatus!: (value: unknown) => void;
-    let rejectStatus!: (error: Error) => void;
-    getMcpMarketplaceSyncStatusMock.mockImplementation(() => new Promise((resolve, reject) => { finishStatus = resolve; rejectStatus = reject; }));
-    renderPage();
-    await waitFor(() => expect(getMcpMarketplaceSyncStatusMock).toHaveBeenCalledTimes(1), { timeout: 2000 });
-    await user.click(screen.getByRole("button", { name: "app.connectors.search", exact: true }));
-    await user.type(screen.getByRole("textbox", { name: "app.connectors.search" }), "new query{Enter}");
-    await waitFor(() => expect(getMcpMarketplaceServersMock).toHaveBeenLastCalledWith(expect.objectContaining({ query: "new query" })));
-    const calls = getMcpMarketplaceServersMock.mock.calls.length;
-    await act(async () => {
-      if (outcome === "success") finishStatus({ status: "idle", lastSuccessfulSyncAt: null });
-      else rejectStatus(new Error("obsolete poll error"));
-    });
-    expect(screen.queryByText("obsolete poll error")).not.toBeInTheDocument();
-    expect(getMcpMarketplaceServersMock).toHaveBeenCalledTimes(calls);
-    expect(screen.getByRole("button", { name: "Remote Docs", exact: true })).toBeInTheDocument();
   });
 
 });

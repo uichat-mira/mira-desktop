@@ -1,0 +1,22 @@
+{
+  "name": "Apifox",
+  "logo": "apifox.svg",
+  "homepage": "https://docs.apifox.com/8395000m0",
+  "category": "api",
+  "description": {
+    "zh": "在 Apifox 项目中查询接口路径、请求参数和响应模型。远程 MCP 仍在测试，需在配置中把 <APIFOX_ACCESS_TOKEN> 换成 API 访问令牌；不会直接调用业务接口。",
+    "en": "Look up API paths, request parameters and response schemas in Apifox projects. The remote MCP is in beta; replace <APIFOX_ACCESS_TOKEN> with an API access token. It does not call your business APIs."
+  },
+  "pricing": "account",
+  "provider": "official",
+  "publisher": "Apifox",
+  "mcpServers": {
+    "Apifox": {
+      "url": "https://api.apifox.com/mcp",
+      "headers": {
+        "Authorization": "Bearer <APIFOX_ACCESS_TOKEN>",
+        "X-Apifox-Api-Version": "2025-09-01"
+      }
+    }
+  }
+}

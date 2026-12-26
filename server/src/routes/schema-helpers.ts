@@ -1,6 +1,6 @@
 import {
   MESSAGE_ROLE_VALUES,
-  MODEL_TYPE_VALUES,
+  NON_LANGUAGE_MODEL_TYPES,
   USER_ROLE_VALUES,
 } from "@/constants/domain.js";
 import { PROVIDER_STATUS_VALUES } from "@/providers/codes.js";
@@ -45,7 +45,7 @@ export const userSchema = {
 
 export const modelTypeSchema = {
   type: "string",
-  enum: MODEL_TYPE_VALUES,
+  enum: NON_LANGUAGE_MODEL_TYPES,
 } as const;
 
 export const messageRoleSchema = {

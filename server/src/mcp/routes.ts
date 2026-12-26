@@ -1,9 +1,10 @@
+import { cancelSignIn, finishSignIn, oauthOwner, startSignIn } from "./oauth.js";
 import type { FastifyPluginAsync } from "fastify";
 import { Readable } from "node:stream";
 import { success } from "@/utils/index.js";
-import { routeHandler, unauthorized } from "@/utils/route-errors.js";
+import { badRequest, notFound, routeHandler, unauthorized } from "@/utils/route-errors.js";
 import { successEnvelope } from "@/routes/schema-helpers.js";
-import { initializeHarnessRuntime } from "./bootstrap.js";
+import { initializeHarnessRuntime } from "../harness/runtime.js";
 import {
   executeHarnessInvocation,
   getHarnessInvocation,
@@ -13,6 +14,7 @@ import {
 } from "../harness/invocations.js";
 import {
   getReadableResourceImplementation,
+  getToolImplementation,
   listInternalToolDefinitions,
   listReadableResourceDefinitions,
 } from "../harness/registry.js";
@@ -23,14 +25,14 @@ import {
   createHarnessEnvironmentSnapshot,
   getHarnessEnvironmentSnapshot,
 } from "../harness/environment.js";
-import { toSseChunk } from "./core/events.js";
-import { mcpNotFound } from "./core/errors.js";
-import { getWorkspaceSelection, selectWorkspaceRoot } from "./workspace.js";
+import { toSseChunk } from "../tools/core/events.js";
+import { mcpNotFound } from "../tools/core/errors.js";
+import { getWorkspaceSelection, selectWorkspaceRoot } from "../tools/workspace.js";
 import {
   getManagedToolLabWorkspaceSelection,
   getToolLabWorkspaceSelection,
-} from "./tool-lab-workspace.js";
-import { resetToolLabFixture } from "./tool-lab-fixtures.js";
+} from "../tools/tool-lab-workspace.js";
+import { resetToolLabFixture } from "../tools/tool-lab-fixtures.js";
 import {
   acquireToolLabBrowserRunStep,
   createToolLabBrowserRun,
@@ -38,11 +40,12 @@ import {
   isToolLabBrowserTool,
   projectToolLabBrowserInvocation,
   resetToolLabBrowserRun,
-} from "./tool-lab-browser-runs.js";
-import { createMcpMarketplaceCatalog } from "./marketplace-catalog.js";
+} from "../tools/tool-lab-browser-runs.js";
+
 import {
+  checkedServerRow, revokeOAuth,
   connectExternalMcpServer,
-  createExternalMcpServer,
+  importExternalMcpServers,
   deleteExternalMcpServer,
   discoverExternalMcpServer,
   getExternalMcpServer,
@@ -53,14 +56,16 @@ import {
   updateExternalMcpAccess,
   updateExternalMcpEnabled,
 } from "./external.js";
+import { imageGenerationSettingsRepository, type ImageConfigInput } from "@/db/repositories/image-generation-settings.repository.js";
+import { imageReadiness } from "@/harness/image-generation-readiness.js";
 import { webSearchSettingsRepository } from "@/db/repositories/web-search-settings.repository.js";
 import { integrationCapabilitiesRepository } from "@/db/repositories/integration-capabilities.repository.js";
 import { integrationInstancesRepository } from "@/db/repositories/integration-instances.repository.js";
 import { wecomSettingsRepository } from "@/db/repositories/wecom-settings.repository.js";
+import { defaultRobotId, robotOwner } from "@/integrations/wecom/smart-robot.js";
 import { resolveWecomConfig } from "@/integrations/wecom/config.js";
-import { knowledgeBaseService } from "@/services/knowledge-base.service.js";
-import { mcpBadRequest } from "./core/errors.js";
-import { withWorkbenchMetadata } from "./workbench-metadata.js";
+import { mcpBadRequest } from "../tools/core/errors.js";
+import { withWorkbenchMetadata } from "../tools/workbench-metadata.js";
 import { projectToolDefinitionsRuntimeReadiness } from "@/harness/runtime-readiness.js";
 
 const objectSchema = { type: "object", additionalProperties: true } as const;
@@ -76,8 +81,7 @@ const upsertDefaultWecomResources = (input: {
   smartRobotSecret?: string;
   smartRobotKnowledgeBaseId?: string;
   smartRobotReplyMode?: "stream" | "send";
-}) => {
-  const current = resolveWecomConfig();
+}, current: ReturnType<typeof resolveWecomConfig>) => {
   const next = {
     corpId: input.corpId?.trim() ?? current.corpId,
     agentId: input.agentId?.trim() ?? current.agentId,
@@ -90,7 +94,7 @@ const upsertDefaultWecomResources = (input: {
     smartRobotBotId:
       input.smartRobotBotId?.trim() ?? current.smartRobotBotId,
     smartRobotSecret:
-      input.smartRobotSecret?.trim() ?? current.smartRobotSecret,
+      input.smartRobotSecret?.trim() || current.smartRobotSecret,
     smartRobotKnowledgeBaseId:
       input.smartRobotKnowledgeBaseId?.trim() ?? current.smartRobotKnowledgeBaseId,
     smartRobotReplyMode:
@@ -125,7 +129,7 @@ const upsertDefaultWecomResources = (input: {
         appSecret: next.appSecret,
         contactsSecret: next.contactsSecret,
       },
-      enabled: true,
+      enabled: defaultInstance.enabled,
       isDefault: true,
     }) ?? defaultInstance;
 
@@ -166,9 +170,9 @@ const upsertDefaultWecomResources = (input: {
   if (smartRobotCapability) {
     integrationCapabilitiesRepository.update(smartRobotCapability.id, {
       name: smartRobotCapability.name || "Default Smart Robot",
-      enabled: true,
-      knowledgeBaseId: next.smartRobotKnowledgeBaseId || null,
+      knowledgeBaseId: null,
       config: {
+        ...smartRobotCapability.config,
         botId: next.smartRobotBotId,
         secret: next.smartRobotSecret,
         replyMode: next.smartRobotReplyMode,
@@ -182,7 +186,7 @@ const upsertDefaultWecomResources = (input: {
       name: "Default Smart Robot",
       enabled: true,
       isDefault: false,
-      knowledgeBaseId: next.smartRobotKnowledgeBaseId || null,
+      knowledgeBaseId: null,
       config: {
         botId: next.smartRobotBotId,
         secret: next.smartRobotSecret,
@@ -203,6 +207,13 @@ const requireAuthenticatedUserId = (request: {
   }
   return userId;
 };
+
+// Reject unavailable tools before opening an SSE response. In-process
+// connectors require a live local chat session, never a Tool Lab request.
+function requireLabTool(id:string) {
+  if (id.startsWith("mcp:builtin~") || !getToolImplementation(id))
+    throw mcpNotFound("Tool is unavailable on this surface.");
+}
 
 const resolveToolLabBrowserRunStep = (input: {
   toolId: string;
@@ -252,84 +263,38 @@ const resolveToolLabBrowserRunStep = (input: {
 
 const mcpRoutes: FastifyPluginAsync = async (app) => {
   initializeHarnessRuntime();
-  const marketplaceCatalog = createMcpMarketplaceCatalog();
-  const stopMarketplaceAutoSync = marketplaceCatalog.startAutoSync();
-  app.addHook("onClose", async () => {
-    stopMarketplaceAutoSync();
+  app.addHook("preHandler", async request => {
+    if (!request.routeOptions.url?.includes("/mcp/external/servers/:id")) return;
+    const row = checkedServerRow((request.params as { id: string }).id, request.authUser?.id);
+    if (oauthOwner(row) !== undefined && (request.remoteDevice || request.cloudRemoteCaller))
+      throw unauthorized("Local sign-in required");
   });
 
-  app.get<{
-    Querystring: {
-      cursor?: string;
-      limit?: number;
-      query?: string;
-      category?: string;
-      transport?: "remote" | "local";
-      installable?: boolean;
-    };
-  }>(
-    "/mcp/marketplace/servers",
-    {
-      schema: {
-        tags: ["Tools"],
-        summary: "List marketplace MCP servers",
-        querystring: {
-          type: "object",
-          properties: {
-            cursor: { type: "string" },
-            limit: { type: "integer", minimum: 1, maximum: 100 },
-            query: { type: "string" },
-            category: { type: "string" },
-            transport: { type: "string", enum: ["remote", "local"] },
-            installable: { type: "boolean" },
-          },
-          additionalProperties: false,
-        },
-        response: {
-          200: successEnvelope(objectSchema),
-        },
-      },
-    },
-    routeHandler("Failed to list marketplace MCP servers", async (request) =>
-      success(
-        marketplaceCatalog.list({
-          cursor: request.query.cursor,
-          limit: request.query.limit ?? 20,
-          query: request.query.query,
-          category: request.query.category,
-          transport: request.query.transport,
-          installable: request.query.installable,
-        }),
-      )),
-  );
-
-  app.get(
-    "/mcp/marketplace/sync-status",
-    {
-      schema: {
-        tags: ["Tools"],
-        summary: "Get MCP marketplace catalog sync status",
-        response: { 200: successEnvelope(objectSchema) },
-      },
-    },
-    routeHandler("Failed to get MCP marketplace sync status", async () =>
-      success(marketplaceCatalog.getStatus()),
-    ),
+  type OAuthRequest = { Params: { id: string; action: string }; Body: { ticket?: string } };
+  app.post<OAuthRequest>(
+    "/mcp/external/servers/:id/oauth/:action",
+    routeHandler<OAuthRequest>("OAuth failed", async (request, reply) => {
+      const userId = requireAuthenticatedUserId(request);
+      const { id, action } = request.params;
+      const row = checkedServerRow(id, userId);
+      if (oauthOwner(row) === undefined) throw mcpNotFound("OAuth unavailable");
+      reply.header("Cache-Control", "no-store");
+      switch (action) {
+        case "start": return success(await startSignIn(row));
+        case "finish": await finishSignIn(id, request.body?.ticket); break;
+        case "cancel": cancelSignIn(id, request.body?.ticket); break;
+        case "revoke": revokeOAuth(id, userId); break;
+        default: throw mcpNotFound("Unknown OAuth action");
+      }
+      return success(true);
+    }),
   );
 
   app.post(
-    "/mcp/marketplace/sync",
-    {
-      schema: {
-        tags: ["Tools"],
-        summary: "Request an MCP marketplace catalog update",
-        response: { 200: successEnvelope(objectSchema) },
-      },
-    },
-    routeHandler("Failed to start MCP marketplace sync", async () => {
-      const result = marketplaceCatalog.requestSync();
-      return success({ started: true, status: result.status });
-    }),
+    "/mcp/external/servers/import",
+    { schema: { tags: ["Tools"], summary: "Import manual MCP servers without connecting" } },
+    routeHandler("Failed to import MCP servers", async (request) =>
+      success(importExternalMcpServers(request.body, request.remoteDevice || request.cloudRemoteCaller ? undefined : request.authUser?.id))),
   );
 
   app.get(
@@ -346,60 +311,8 @@ const mcpRoutes: FastifyPluginAsync = async (app) => {
         },
       },
     },
-    routeHandler("Failed to list external MCP servers", async () =>
-      success(listExternalMcpServers())),
-  );
-
-  app.post<{
-    Body: {
-      id?: string;
-      registryUrl?: string;
-      packageName?: string;
-      documentationUrl?: string;
-      repositoryUrl?: string;
-      displayName: string;
-      description?: string;
-      version?: string;
-      transport:
-        | {
-            kind: "streamable-http";
-            url: string;
-          }
-        | {
-            kind: "stdio";
-            command: string;
-            args?: string[];
-          };
-      disclaimerAccepted: boolean;
-      disclaimerTextHash?: string;
-    };
-  }>(
-    "/mcp/external/servers",
-    {
-      schema: {
-        tags: ["Tools"],
-        summary: "Create one external MCP server record",
-        response: {
-          200: successEnvelope(objectSchema),
-        },
-      },
-    },
-    routeHandler("Failed to create external MCP server", async (request) =>
-      success(
-        createExternalMcpServer({
-          id: request.body.id,
-          registryUrl: request.body.registryUrl,
-          packageName: request.body.packageName,
-          documentationUrl: request.body.documentationUrl,
-          repositoryUrl: request.body.repositoryUrl,
-          displayName: request.body.displayName,
-          description: request.body.description,
-          version: request.body.version,
-          transport: request.body.transport,
-          disclaimerAccepted: request.body.disclaimerAccepted,
-          disclaimerTextHash: request.body.disclaimerTextHash,
-        }),
-      )),
+    routeHandler("Failed to list external MCP servers", async (request) =>
+      success(listExternalMcpServers(request.remoteDevice || request.cloudRemoteCaller ? undefined : request.authUser?.id))),
   );
 
   app.post<{ Params: { id: string } }>(
@@ -414,7 +327,7 @@ const mcpRoutes: FastifyPluginAsync = async (app) => {
       },
     },
     routeHandler("Failed to connect external MCP server", async (request) =>
-      success(await connectExternalMcpServer(request.params.id))),
+      success(await connectExternalMcpServer(request.params.id, request.authUser?.id))),
   );
 
   app.patch<{
@@ -477,7 +390,7 @@ const mcpRoutes: FastifyPluginAsync = async (app) => {
       },
     },
     routeHandler("Failed to discover external MCP server capabilities", async (request) =>
-      success(await discoverExternalMcpServer(request.params.id))),
+      success(await discoverExternalMcpServer(request.params.id, request.authUser?.id))),
   );
 
   app.get<{ Params: { id: string } }>(
@@ -581,6 +494,38 @@ const mcpRoutes: FastifyPluginAsync = async (app) => {
     routeHandler("Failed to delete external MCP server", async (request) =>
       success(deleteExternalMcpServer(request.params.id))),
   );
+
+  app.get("/mcp/image-generation/config", {
+    schema: { tags: ["Tools"], summary: "Get image generation settings without credentials" },
+  }, routeHandler("Failed to load image settings", async () =>
+    success(imageGenerationSettingsRepository.get())));
+
+  app.put<{ Body: ImageConfigInput }>("/mcp/image-generation/config", {
+    schema: {
+      tags: ["Tools"], summary: "Save OpenAI Images settings",
+      body: {
+        type: "object", required: ["baseUrl", "modelId"], additionalProperties: false,
+        properties: { baseUrl: { type: "string" }, modelId: { type: "string" }, apiKey: { type: "string" } },
+      },
+    },
+  }, routeHandler("Failed to save image settings", async request => {
+    const saved = imageGenerationSettingsRepository.save(request.body as ImageConfigInput);
+    if (!saved) throw badRequest("Provide an OpenAI Images URL, model and key. Changing endpoints requires a new key.");
+    return success(saved);
+  }));
+
+  app.put("/mcp/image-generation/enabled", {
+    schema: { tags: ["Tools"], summary: "Enable or disable image generation" },
+  }, routeHandler("Failed to update image generation", async request => {
+    const enabled = (request.body as { enabled?: unknown } | null)?.enabled;
+    if (typeof enabled !== "boolean") throw badRequest("Expected enabled boolean");
+    if (!imageGenerationSettingsRepository.setEnabled(enabled)) throw notFound("Image generation is not configured");
+    return success({ enabled });
+  }));
+
+  app.get("/mcp/image-generation/readiness", {
+    schema: { tags: ["Tools"], summary: "Check local image generation readiness" },
+  }, async () => success(imageReadiness()));
 
   app.get(
     "/mcp/web-search/config",
@@ -697,8 +642,7 @@ const mcpRoutes: FastifyPluginAsync = async (app) => {
       },
     },
     routeHandler("Failed to get WeCom config", async () => {
-      const current = resolveWecomConfig();
-      return success(current);
+      return success({ ...resolveWecomConfig(), smartRobotSecret: "" });
     }),
   );
 
@@ -772,27 +716,20 @@ const mcpRoutes: FastifyPluginAsync = async (app) => {
     },
       routeHandler("Failed to save WeCom config", async (request) => {
         const smartRobotKnowledgeBaseId = request.body.smartRobotKnowledgeBaseId?.trim();
-        if (
-          smartRobotKnowledgeBaseId &&
-          !knowledgeBaseService.getKnowledgeBaseById(smartRobotKnowledgeBaseId)
-        ) {
-          throw mcpBadRequest(`Knowledge base not found: ${smartRobotKnowledgeBaseId}`);
-        }
+        if (smartRobotKnowledgeBaseId) throw mcpBadRequest("Legacy knowledge-base binding has been retired");
 
-        const next = upsertDefaultWecomResources({
-          corpId: request.body.corpId,
-          agentId: request.body.agentId,
-          appSecret: request.body.appSecret,
-          contactsSecret: request.body.contactsSecret,
-          robotWebhookUrl: request.body.robotWebhookUrl,
-          robotWebhookSecret: request.body.robotWebhookSecret,
-          smartRobotBotId: request.body.smartRobotBotId,
-          smartRobotSecret: request.body.smartRobotSecret,
-          smartRobotKnowledgeBaseId: request.body.smartRobotKnowledgeBaseId,
-          smartRobotReplyMode: request.body.smartRobotReplyMode,
-        });
+        const robotId = defaultRobotId();
+        const current = resolveWecomConfig();
+        const { smartRobotBotId, smartRobotSecret, smartRobotReplyMode } = request.body;
+        const changed = (smartRobotBotId !== undefined && smartRobotBotId.trim() !== current.smartRobotBotId)
+          || smartRobotSecret?.trim()
+          || (smartRobotReplyMode && smartRobotReplyMode !== current.smartRobotReplyMode);
+        if (robotId && changed) {
+          await app.wecomRobots.invalidate(robotOwner(request), robotId);
+        }
+        const next = upsertDefaultWecomResources(request.body, current);
         wecomSettingsRepository.update(next);
-        return success(next);
+        return success({ ...next, smartRobotSecret: "" });
       }),
   );
 
@@ -1035,7 +972,7 @@ const mcpRoutes: FastifyPluginAsync = async (app) => {
     routeHandler("Failed to resolve Harness tool candidates", async (request) =>
       success(
         await resolveHarnessToolCandidatesForTurn({
-          query: request.query.query,
+          userId:request.authUser?.id,          query: request.query.query,
           source: request.query.source ?? "agent_intent",
           maxTools: request.query.maxTools,
           topK: request.query.topK,
@@ -1083,7 +1020,7 @@ const mcpRoutes: FastifyPluginAsync = async (app) => {
     routeHandler("Failed to resolve Harness capability diagnostics", async (request) =>
       success(
         await resolveHarnessCapabilityDiagnostics({
-          query: request.query.query,
+          userId:request.authUser?.id,          query: request.query.query,
           source: request.query.source,
           topK: request.query.topK,
           minScore: request.query.minScore,
@@ -1171,6 +1108,7 @@ const mcpRoutes: FastifyPluginAsync = async (app) => {
       },
     },
     routeHandler("Failed to execute MCP invocation", async (request) => {
+      requireLabTool(request.body.toolId);
       const runStep = resolveToolLabBrowserRunStep({
         toolId: request.body.toolId,
         args: request.body.args,
@@ -1239,6 +1177,7 @@ const mcpRoutes: FastifyPluginAsync = async (app) => {
       },
     },
     routeHandler("Failed to stream MCP invocation", async (request, reply) => {
+      requireLabTool(request.body.toolId);
       const runStep = resolveToolLabBrowserRunStep({
         toolId: request.body.toolId,
         args: request.body.args,
@@ -1363,6 +1302,7 @@ const mcpRoutes: FastifyPluginAsync = async (app) => {
       },
     },
     routeHandler("Failed to resolve MCP invocation approval", async (request) => {
+      if (request.body.toolId) requireLabTool(request.body.toolId);
       const resolution = await resolveHarnessInvocationApproval({
         invocationId: request.params.id,
         decision: request.body.decision,

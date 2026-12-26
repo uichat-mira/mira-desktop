@@ -1,0 +1,9 @@
+.workspace-word { padding: clamp(16px, 5%, 40px); line-height: 1.7; overflow-wrap: anywhere; }
+.workspace-word :is(h1,h2,h3,h4,h5,h6) { font-weight: 600; margin: 1em 0 .5em; }
+.workspace-word h1 { font-size: 1.55em; }
+.workspace-word h2 { font-size: 1.3em; }
+.workspace-word p { margin: .65em 0; }
+.workspace-word img { max-width: 100%; height: auto; }
+.workspace-word table { border-collapse: collapse; }
+.workspace-word :is(td,th) { border: 1px solid currentColor; padding: .25em .6em; }
+.workspace-word :is(ul,ol) { padding-left: 1.5em; list-style: revert; }

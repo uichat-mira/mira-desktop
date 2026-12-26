@@ -1,25 +1,22 @@
 ---
-status: current
+status: superseded
 owner: knowledge-base / docs
 last_verified: 2026-07-31
 layer: wiki
 module: KnowledgeBase
 feature: Overview
-doc_type: overview
-canonical: true
+doc_type: historical
+canonical: false
+superseded_by: ../ATLAS_CURRENT_TRUTH.md
 related:
-  - ../KNOWLEDGE_BASE_CURRENT_TRUTH.md
-  - api.md
-  - backend-schema.md
-  - rag-runtime.md
-  - ../PROVIDER_CURRENT_TRUTH.md
-  - ../evaluation/README.md
+  - ../ATLAS_CURRENT_TRUTH.md
+  - ../atlas/README.md
   - ../archive/knowledge-base/README.md
 ---
 
 # Knowledge Base 模块入口
 
-> 这页是 Knowledge Base、索引和 RAG 的阅读入口。当前总真相以 [[KNOWLEDGE_BASE_CURRENT_TRUTH]] 为准。
+> **已退役（2026-12-21）**：旧 Knowledge Base / RAG 已退役，本页仅作历史参考。当前知识系统见 [[ATLAS_CURRENT_TRUTH]] 与 [[atlas/README]]。
 
 ## 先读这里
 
@@ -45,7 +42,7 @@ Knowledge Base
 - RAG Graph 消费知识库索引并组织查询链；
 - Evaluation 使用知识库和 RAG 结果做验证；
 - Markdown Workspace 是历史设计方向，不是当前正式知识库 Runtime；
-- `knowledge_query` 是企业集成 MicroApp 对 RAG 的调用入口；
+- 企业微信通过 Pi Channel 接入，历史知识库绑定不生效。
 - Agent retrieve 是 Agent Runtime 对 RAG 的接入路径。
 
 ## 当前产品入口

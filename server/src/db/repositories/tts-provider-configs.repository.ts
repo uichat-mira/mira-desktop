@@ -1,12 +1,10 @@
-import { asc, eq } from "drizzle-orm";
+import { and, asc, eq, inArray } from "drizzle-orm";
 import { getDb, getSqlite } from "../index";
 import { ttsProviderConfigs } from "../schema";
 
-export type TtsProviderId =
-  | "windows_builtin"
-  | "piper_local"
-  | "gpt_sovits"
-  | "api_provider";
+
+export const ttsProviderIds = ["windows_builtin", "macos_builtin", "piper_local", "api_provider"] as const;
+export type TtsProviderId = (typeof ttsProviderIds)[number];
 
 export type TtsProviderConfigRecord = {
   id: string;
@@ -18,21 +16,18 @@ export type TtsProviderConfigRecord = {
   updatedAt: string;
 };
 
-type TtsProviderConfigInput = {
-  enabled?: boolean;
-  displayName?: string;
-  config?: Record<string, unknown>;
-};
-
-const isAlwaysEnabledProvider = (providerId: TtsProviderId) =>
-  providerId === "windows_builtin" || providerId === "piper_local";
-
 const defaultSeeds: Array<{
   providerId: TtsProviderId;
   displayName: string;
   enabled: boolean;
   config: Record<string, unknown>;
 }> = [
+  {
+    providerId: "macos_builtin",
+    displayName: "macOS",
+    enabled: true,
+    config: { defaultVoice: "", rate: 0 },
+  },
   {
     providerId: "windows_builtin",
     displayName: "Windows Built-in Voice",
@@ -46,21 +41,10 @@ const defaultSeeds: Array<{
   {
     providerId: "piper_local",
     displayName: "Piper Local",
-    enabled: false,
-    config: {
-      modelPath: "",
-      voiceLabel: "",
-      speaker: "",
-    },
-  },
-  {
-    providerId: "gpt_sovits",
-    displayName: "GPT-SoVITS",
     enabled: true,
     config: {
-      baseUrl: "http://127.0.0.1:9872",
-      gptModel: "",
-      sovitsModel: "",
+      modelPath: "",
+      speaker: "",
     },
   },
   {
@@ -82,8 +66,6 @@ const parseJson = (value: string, fallback: Record<string, unknown>) => {
     return fallback;
   }
 };
-
-const normalizeText = (value: string) => value.trim();
 
 const ensureTable = () => {
   const sqlite = getSqlite();
@@ -109,7 +91,7 @@ const toRecord = (
 ): TtsProviderConfigRecord => ({
   id: row.id,
   providerId: row.providerId as TtsProviderId,
-  displayName: normalizeText(row.displayName),
+  displayName: row.displayName.trim(),
   enabled: Boolean(row.enabled),
   config: parseJson(row.configJson ?? "{}", {}),
   createdAt: row.createdAt,
@@ -142,36 +124,31 @@ const seedDefaults = () => {
   }
 };
 
-const normalizeAlwaysEnabledProviders = () => {
-  for (const providerId of ["windows_builtin", "piper_local"] as const) {
-    getDb()
-      .update(ttsProviderConfigs)
-      .set({
-        enabled: true,
-        updatedAt: new Date().toISOString(),
-      })
-      .where(eq(ttsProviderConfigs.providerId, providerId))
-      .run();
-  }
-};
-
 export const ttsProviderConfigsRepository = {
   initialize() {
     ensureTable();
     seedDefaults();
-    normalizeAlwaysEnabledProviders();
+    // Older workbench databases could mark bundled engines disabled.
+    getDb().update(ttsProviderConfigs)
+      .set({ enabled: true, updatedAt: new Date().toISOString() })
+      .where(and(
+        inArray(ttsProviderConfigs.providerId, ["windows_builtin", "piper_local"]),
+        eq(ttsProviderConfigs.enabled, false),
+      )).run();
   },
 
   list() {
     return getDb()
       .select()
       .from(ttsProviderConfigs)
+      .where(inArray(ttsProviderConfigs.providerId, ttsProviderIds))
       .orderBy(asc(ttsProviderConfigs.providerId))
       .all()
       .map(toRecord);
   },
 
   getByProviderId(providerId: TtsProviderId) {
+    if (!ttsProviderIds.includes(providerId)) return null;
     const row = getDb()
       .select()
       .from(ttsProviderConfigs)
@@ -180,40 +157,12 @@ export const ttsProviderConfigsRepository = {
     return row ? toRecord(row) : null;
   },
 
-  upsert(providerId: TtsProviderId, input: TtsProviderConfigInput) {
-    const normalizedEnabled = isAlwaysEnabledProvider(providerId)
-      ? true
-      : (input.enabled ?? true);
-
-    const current = this.getByProviderId(providerId);
-    if (!current) {
-      const row = getDb()
-        .insert(ttsProviderConfigs)
-        .values({
-          providerId,
-          displayName: normalizeText(input.displayName ?? providerId),
-          enabled: normalizedEnabled,
-          configJson: JSON.stringify(input.config ?? {}),
-        })
-        .returning()
-        .get();
-      return toRecord(row);
-    }
-
-    const row = getDb()
-      .update(ttsProviderConfigs)
-      .set({
-        displayName:
-          typeof input.displayName === "string"
-            ? normalizeText(input.displayName)
-            : current.displayName,
-        enabled: normalizedEnabled,
-        configJson: JSON.stringify(input.config ?? current.config),
-        updatedAt: new Date().toISOString(),
-      })
-      .where(eq(ttsProviderConfigs.id, current.id))
-      .returning()
-      .get();
-    return toRecord(row);
+  saveConfig(providerId: TtsProviderId, config: Record<string, unknown>) {
+    if (!ttsProviderIds.includes(providerId)) throw new Error("Unsupported TTS provider");
+    const result = getDb().update(ttsProviderConfigs)
+      .set({ enabled: true, configJson: JSON.stringify(config), updatedAt: new Date().toISOString() })
+      .where(eq(ttsProviderConfigs.providerId, providerId))
+      .run();
+    if (!result.changes) throw new Error("Missing TTS provider configuration");
   },
 };

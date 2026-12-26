@@ -32,3 +32,12 @@ export function removeDir(targetPath, label) {
 export function cleanupArtifactsRoot() {
   return removeDir(artifactsRoot, "temporary .artifacts");
 }
+
+// Local builds follow the Node host; CI retains explicit target arguments.
+export function resolveDesktopBuildTarget(explicitTarget, platform = process.platform, arch = process.arch) {
+  if (explicitTarget) return explicitTarget.toLowerCase();
+  if (platform === "win32" && arch === "x64") return "win";
+  if (platform === "darwin" && arch === "x64") return "mac";
+  if (platform === "darwin" && arch === "arm64") return "mac-arm64";
+  throw new Error(`Unsupported desktop build host ${platform}/${arch}.`);
+}

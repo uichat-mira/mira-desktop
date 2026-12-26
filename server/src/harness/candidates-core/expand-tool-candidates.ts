@@ -1,4 +1,4 @@
-import type { ToolDefinition } from "../../mcp/core/definitions.js";
+import type { ToolDefinition } from "../../tools/core/definitions.js";
 import { resolveHarnessCapabilityProfiles } from "../profiles/index.js";
 import { toReason } from "./scoring.js";
 import type { HarnessToolCandidate, ResolvedHarnessCapabilityMatch } from "./types.js";

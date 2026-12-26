@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import fs from "node:fs";
 import { afterAll, test } from "vitest";
 import Fastify from "fastify";
-import { initializeAuthDatabase, createAccessToken } from "@/db/auth.db";
+import { initializeAuthDatabase, createLocalLoginAccessToken } from "@/db/auth.db";
 import { initializeKnowledgeBaseDatabase } from "@/db/knowledge-base.db";
 import { initializeModelConfigDatabase } from "@/db/model-config.db";
 import { initializeRoleDatabase } from "@/db/role.db";
@@ -11,7 +11,7 @@ import { resetDatabaseClients } from "@/db/index.js";
 import { knowledgeBaseRepository, roleRepository, userRepository } from "@/db/repositories";
 import threadRoute from "@/routes/thread/index.js";
 import { getLoggerConfig } from "@/logger";
-import { llmService } from "@/services/llm.service.js";
+import { utilityModel } from "@/language-models/utility-model.js";
 import { sendRouteError } from "@/utils/route-errors.js";
 import { threadService } from "@/services/thread.service.js";
 import { managedMediaCleanupService } from "@/services/managed-media-cleanup.service.js";
@@ -54,7 +54,7 @@ test("PATCH /threads/:id returns 200 when unbinding knowledgeBaseId to null", as
     role: "user",
     isActive: true,
   });
-  const token = createAccessToken({
+  const token = createLocalLoginAccessToken({
     id: user.id,
     username: user.username,
     role: user.role,
@@ -68,8 +68,8 @@ test("PATCH /threads/:id returns 200 when unbinding knowledgeBaseId to null", as
   });
   const thread = threadService.createThread({
     userId: user.id,
-    knowledgeBaseId: knowledgeBase.id,
   });
+  (await import("@/db")).getSqlite().prepare("UPDATE threads SET knowledge_base_id=? WHERE id=?").run(knowledgeBase.id,thread.id);
 
   const response = await app.inject({
     method: "PATCH",
@@ -100,7 +100,7 @@ test("PATCH /threads/:id returns 200 when unbinding knowledgeBaseId to null", as
   await app.close();
 });
 
-test("thread media switches persist through create and patch", async () => {
+test("thread create and patch preserve image authorization without exposing the retired speech switch", async () => {
   const app = Fastify({ logger: getLoggerConfig(), serializerOpts: { encoding: "utf8" } });
   app.setErrorHandler(sendRouteError);
   await app.register(threadRoute);
@@ -110,7 +110,7 @@ test("thread media switches persist through create and patch", async () => {
     role: "user",
     isActive: true,
   });
-  const token = createAccessToken({ id: user.id, username: user.username, role: user.role });
+  const token = createLocalLoginAccessToken({ id: user.id, username: user.username, role: user.role });
   const created = await app.inject({
     method: "POST",
     url: "/threads",
@@ -118,9 +118,16 @@ test("thread media switches persist through create and patch", async () => {
     payload: { ttsEnabled: true, imageEnabled: true },
   });
   assert.equal(created.statusCode, 200, created.body);
-  const createdThread = created.json().data as { id: string; ttsEnabled: boolean; imageEnabled: boolean };
-  assert.equal(createdThread.ttsEnabled, true);
+  const createdThread = created.json().data as { id: string; imageEnabled: boolean };
+  assert.ok(!("ttsEnabled" in createdThread));
   assert.equal(createdThread.imageEnabled, true);
+  const legacyAttach = await app.inject({
+    method: "POST",
+    url: "/threads/" + createdThread.id + "/media",
+    headers: { authorization: "Bearer " + token },
+    payload: { messageId: "m", taskId: "old", mediaType: "image", absolutePath: "/old.png", mimeType: "image/png" },
+  });
+  assert.equal(legacyAttach.statusCode, 400);
 
   const updated = await app.inject({
     method: "PATCH",
@@ -129,7 +136,7 @@ test("thread media switches persist through create and patch", async () => {
     payload: { ttsEnabled: false, imageEnabled: false },
   });
   assert.equal(updated.statusCode, 200, updated.body);
-  assert.equal(updated.json().data.ttsEnabled, false);
+  assert.ok(!("ttsEnabled" in updated.json().data));
   assert.equal(updated.json().data.imageEnabled, false);
   await app.close();
 });
@@ -154,7 +161,7 @@ test("DELETE /threads/history removes all user threads and keeps workspaces", as
     role: "user",
     isActive: true,
   });
-  const token = createAccessToken({
+  const token = createLocalLoginAccessToken({
     id: user.id,
     username: user.username,
     role: user.role,
@@ -243,7 +250,7 @@ test("DELETE /threads/history returns private Agent workspace cleanup failures a
     role: "user",
     isActive: true,
   });
-  const token = createAccessToken({ id: user.id, username: user.username, role: user.role });
+  const token = createLocalLoginAccessToken({ id: user.id, username: user.username, role: user.role });
   const thread = threadService.createThread({ userId: user.id });
   const privateRoot = privateAgentWorkspaceService.ensure({ threadId: thread.id, userId: user.id });
   const logSpy = vi.spyOn(logFilesService, "clearLogs").mockResolvedValue({ directory: "test", clearedFiles: [] });
@@ -321,7 +328,7 @@ test("PATCH /threads/:id persists roleId and allows clearing it", async () => {
       constraints: "",
     }),
   });
-  const token = createAccessToken({
+  const token = createLocalLoginAccessToken({
     id: user.id,
     username: user.username,
     role: user.role,
@@ -381,7 +388,7 @@ test("POST /threads/:id/messages accepts pure image message parts with empty con
     role: "user",
     isActive: true,
   });
-  const token = createAccessToken({
+  const token = createLocalLoginAccessToken({
     id: user.id,
     username: user.username,
     role: user.role,
@@ -433,7 +440,7 @@ test("POST /threads/:id/messages accepts pure image message parts with empty con
 
 test("POST /threads/:id/context-summary generates and persists thread context summary", async () => {
   const generateSpy = vi
-    .spyOn(llmService, "generateText")
+    .spyOn(utilityModel, "generateText")
     .mockResolvedValue("用户偏好简洁回答；当前正在继续后端改造。");
   const app = Fastify({
     logger: getLoggerConfig(),
@@ -448,7 +455,7 @@ test("POST /threads/:id/context-summary generates and persists thread context su
     role: "user",
     isActive: true,
   });
-  const token = createAccessToken({
+  const token = createLocalLoginAccessToken({
     id: user.id,
     username: user.username,
     role: user.role,
@@ -491,4 +498,46 @@ test("POST /threads/:id/context-summary generates and persists thread context su
   assert.equal(generateSpy.mock.calls.length, 1);
 
   await app.close();
+});
+
+test("G09-D upgrades an existing thread table and retains unrelated data",async()=>{
+  const {getSqlite}=await import("@/db");
+  const db=getSqlite();
+  const user=userRepository.create({username:"strength-migration-"+crypto.randomUUID(),passwordHash:"hash",role:"user",isActive:true});
+  const thread=threadService.createThread({userId:user.id,title:"Legacy thread"});
+  db.exec("ALTER TABLE threads DROP COLUMN agent_execution_strength");
+  db.exec("ALTER TABLE threads DROP COLUMN tool_approval_threshold");
+  initializeThreadDatabase();
+  const migrated=threadService.getThreadById(thread.id,user.id);
+  assert.equal(migrated?.title,"Legacy thread");assert.equal(migrated?.agentExecutionStrength,null);
+  assert.equal(migrated?.toolApprovalThreshold,null);
+  threadService.updateThread(thread.id,user.id,{agentExecutionStrength:"high",toolApprovalThreshold:"medium"});
+  initializeThreadDatabase();
+  assert.equal(threadService.getThreadById(thread.id,user.id)?.agentExecutionStrength,"high");
+  assert.equal(threadService.getThreadById(thread.id,user.id)?.toolApprovalThreshold,"medium");
+  assert.throws(()=>db.prepare("UPDATE threads SET agent_execution_strength=? WHERE id=?").run("invalid",thread.id),/CHECK/);
+});
+
+test("a retry cannot truncate a running Durable reply before chat admission", async () => {
+  const { agentRunRepository } = await import("@/db/repositories/agent-run.repository");
+  const { createAgentGoal } = await import("@/agent/run-goal");
+  const { DEFAULT_NATIVE_EXECUTION } = await import("@/agent/execution-settings");
+  const app = Fastify();
+  app.setErrorHandler(sendRouteError);
+  await app.register(threadRoute);
+  const user = userRepository.create({username: crypto.randomUUID(), passwordHash: "hash", role: "user", isActive: true});
+  const token = createLocalLoginAccessToken({id: user.id, username: user.username, role: user.role});
+  const thread = threadService.createThread({userId: user.id});
+  const parent = threadService.createMessage(thread.id, user.id, {role:"user",content:"Question",parts:[{type:"text",text:"Question"}]});
+  const assistant = threadService.createMessage(thread.id, user.id, {role:"assistant",parentId:parent.id,content:"Working",parts:[{type:"text",text:"Working"}]});
+  const run = agentRunRepository.create({threadId:thread.id,userId:user.id,goal:createAgentGoal("Question"),
+    assistantMessageId:assistant.id,assistantParentId:parent.id,
+    runtimeInput:{messages:[{role:"user",content:"Question"}],durableCandidate:true,nativeExecution:DEFAULT_NATIVE_EXECUTION}});
+  agentRunRepository.update(run.id,{status:"running"});
+  try {
+    const response = await app.inject({method:"POST",url:"/threads/"+thread.id+"/messages",
+      headers:{authorization:"Bearer "+token},payload:{role:"user",id:parent.id,content:"Question?",parts:[{type:"text",text:"Question?"}],parentId:null}});
+    assert.equal(response.statusCode,409);
+    assert.deepEqual(threadService.getMessages(thread.id,user.id).map(m=>m.content),["Question","Working"]);
+  } finally { await app.close(); }
 });

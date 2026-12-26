@@ -19,7 +19,7 @@ related:
 
 ## 文档范围
 
-本页说明 Role 如何从 Workbench 数据进入 Thread、Request Context，以及 Normal / RAG / Agent 三条 Chat 路径。
+本页说明 Role 如何从 Workbench 数据进入 Thread、Request Context，以及 Pi Durable 对话。
 
 ## 状态所有权
 
@@ -93,40 +93,7 @@ Role
 → Agent execution context
 ```
 
-Memory slot 当前没有稳定 Thread persistence source，不能写成已完成长期记忆。
-
-## Normal Chat
-
-```text
-Role system message
-→ visible messages
-→ role llm params
-→ providerProxyService.generateTextForRole("llm")
-```
-
-Role Prompt 与 LLM Profile 都进入默认普通 Chat。
-
-Role 不改变实际模型绑定；模型仍由全局 `llm` role 解析。
-
-## RAG Chat
-
-```text
-Role system message
-→ requestContextMessages
-→ RAG generate
-```
-
-Role 不进入：
-
-- rewrite；
-- embedding；
-- vector / lexical retrieve；
-- rerank；
-- sources。
-
-RAG generate 的顺序由当前 Graph 合同维护：Role / Summary 等 request context 与 RAG guardrail、retrieval context 一起进入生成。
-
-当前独立 RAG route 没有传 Role LLM Profile params。
+长期记忆按账号读取，角色之间没有单独的记忆分区。
 
 ## Agent Chat
 
@@ -201,7 +168,7 @@ Role 删除不会自动清除 Thread.contextSummary。若 Summary 含有旧人�
 | tags | 是 | 否 | 否 | 否 |
 | status | 是 | 否 | 否 | Chat picker 过滤，Runtime 不过滤 |
 | prompt.* | Preview / Editor | 是 | 否 | 否 |
-| llmProfile.* | Editor | 否 | Normal / Agent | RAG 当前缺失 |
+| llmProfile.* | Editor | 否 | Durable Main | 具体支持范围由模型决定 |
 
 ## 当前不变量
 
@@ -217,7 +184,6 @@ Role 删除不会自动清除 Thread.contextSummary。若 Summary 含有旧人�
 | 偏差 | 影响 |
 | --- | --- |
 | draft Role 后端仍注入 | UI 与请求不一致 |
-| RAG 不接 Role params | 模式间采样不一致 |
 | Role 修改立即影响全部 Thread | 没有版本可追溯 |
 | Summary 不随 Role 解绑清除 | 可能保留旧语境 |
 | Role params 无范围验证 | Provider 可能拒绝 |

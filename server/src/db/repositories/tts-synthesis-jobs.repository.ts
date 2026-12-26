@@ -1,12 +1,8 @@
-import { desc, eq } from "drizzle-orm";
+import { eq } from "drizzle-orm";
 import { getDb, getSqlite } from "../index";
 import { ttsSynthesisJobs } from "../schema";
 
-export type TtsProviderId =
-  | "windows_builtin"
-  | "piper_local"
-  | "gpt_sovits"
-  | "api_provider";
+import type { TtsProviderId } from "./tts-provider-configs.repository.js";
 export type TtsSynthesisStatus = "queued" | "running" | "succeeded" | "failed";
 
 export type TtsSynthesisJobRecord = {
@@ -80,16 +76,6 @@ const toRecord = (
 export const ttsSynthesisJobsRepository = {
   initialize() {
     ensureTable();
-  },
-
-  listRecent(limit = 20) {
-    return getDb()
-      .select()
-      .from(ttsSynthesisJobs)
-      .orderBy(desc(ttsSynthesisJobs.createdAt))
-      .limit(limit)
-      .all()
-      .map(toRecord);
   },
 
   getById(id: string) {

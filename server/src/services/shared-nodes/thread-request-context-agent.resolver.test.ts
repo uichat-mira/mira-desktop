@@ -28,27 +28,12 @@ describe("resolveAgentContext", () => {
     assert.match(prompt, /terminal/);
   });
 
-  it("returns null when agent is disabled", () => {
-    const context = resolveAgentContext({
-      thread: {
-        roleId: null,
-        contextSummary: null,
-        contextSummaryUpdatedAt: null,
-        agentEnabled: false,
-      },
-      userId: 1,
-    });
-
-    assert.equal(context, null);
-  });
-
   it("marks the agent prompt as execution-only request context", () => {
     const context = resolveAgentContext({
       thread: {
         roleId: null,
         contextSummary: null,
         contextSummaryUpdatedAt: null,
-        agentEnabled: true,
       },
       userId: 1,
     });

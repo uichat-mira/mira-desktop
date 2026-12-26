@@ -1,0 +1,4367 @@
+{
+  "generatedAt": "2026-12-08T06:54:42.399Z",
+  "baseline": {
+    "sha": "b6b3f70d976d1829da44dd9b24455c6690001daa",
+    "branch": "feat/580-atlas-poc",
+    "node": "v26.13.1",
+    "platform": "darwin-arm64",
+    "sqlite": "3.54.1",
+    "sqliteVec": "v0.1.9",
+    "packages": {
+      "@modelcontextprotocol/sdk": "1.32.2",
+      "@orama/orama": "3.1.18",
+      "sqlite-vec": "0.1.9",
+      "zod": "4.6.7"
+    }
+  },
+  "setup": {
+    "fixtureVersion": 1,
+    "collections": 3,
+    "documents": 12,
+    "queries": 13,
+    "queryLanguages": {
+      "zh": 4,
+      "en": 4,
+      "mixed": 5
+    },
+    "embeddingProvider": "deterministic/hash-token-v1 (synthetic; NOT a real model quality claim)",
+    "embeddingFingerprint": "atlas-poc/deterministic/hash-token-v1/d256/v1/sentence-window-v1",
+    "sharedRealVectors": false,
+    "embeddingExecution": "deterministic",
+    "collectionEvidence": null,
+    "embeddingDimensions": 256,
+    "chunkStrategy": "sentence-window-v1 max=240 overlap=48",
+    "fusion": "RRF k=60",
+    "rerank": "not_configured",
+    "generationCalls": 0,
+    "repeats": 4,
+    "resultLimit": 10,
+    "candidateLimit": 50
+  },
+  "builds": [
+    {
+      "engine": "fts5",
+      "layout": "shared",
+      "buildMs": 18.588,
+      "chunks": 36,
+      "dbBytes": 3428352,
+      "walBytes": 0,
+      "oramaSnapshotBytes": 0,
+      "oramaStats": {
+        "lexicalQueries": 143
+      },
+      "seed": {
+        "collections": 3,
+        "documents": 12,
+        "chunks": 36,
+        "corpusVersion": 1,
+        "providerRequests": 1,
+        "textsSent": 36,
+        "cacheHits": 0,
+        "embeddingMs": 4.861084000000005
+      }
+    },
+    {
+      "engine": "fts5",
+      "layout": "per-collection",
+      "buildMs": 12.292,
+      "chunks": 36,
+      "dbBytes": 3485696,
+      "walBytes": 0,
+      "oramaSnapshotBytes": 0,
+      "oramaStats": {
+        "lexicalQueries": 143
+      },
+      "seed": {
+        "collections": 3,
+        "documents": 12,
+        "chunks": 36,
+        "corpusVersion": 1,
+        "providerRequests": 1,
+        "textsSent": 36,
+        "cacheHits": 0,
+        "embeddingMs": 2.6796249999999873
+      }
+    },
+    {
+      "engine": "orama",
+      "layout": "shared",
+      "buildMs": 12.943,
+      "chunks": 36,
+      "dbBytes": 3428352,
+      "walBytes": 0,
+      "oramaSnapshotBytes": 136370,
+      "oramaStats": {
+        "rebuilds": 1,
+        "rebuildMs": 4.072375000000079,
+        "queries": 143,
+        "staleReloads": 0,
+        "snapshotLoads": 0
+      },
+      "seed": {
+        "collections": 3,
+        "documents": 12,
+        "chunks": 36,
+        "corpusVersion": 1,
+        "providerRequests": 1,
+        "textsSent": 36,
+        "cacheHits": 0,
+        "embeddingMs": 2.5964159999999765
+      }
+    },
+    {
+      "engine": "orama",
+      "layout": "per-collection",
+      "buildMs": 18.437,
+      "chunks": 36,
+      "dbBytes": 3485696,
+      "walBytes": 0,
+      "oramaSnapshotBytes": 136370,
+      "oramaStats": {
+        "rebuilds": 1,
+        "rebuildMs": 2.4717919999999367,
+        "queries": 143,
+        "staleReloads": 0,
+        "snapshotLoads": 0
+      },
+      "seed": {
+        "collections": 3,
+        "documents": 12,
+        "chunks": 36,
+        "corpusVersion": 1,
+        "providerRequests": 1,
+        "textsSent": 36,
+        "cacheHits": 0,
+        "embeddingMs": 2.9346249999999827
+      }
+    }
+  ],
+  "warmups": [
+    {
+      "engine": "fts5",
+      "layout": "shared",
+      "firstQueryMs": 25.441,
+      "coldProviderRequests": 13,
+      "coldCacheHits": 0
+    },
+    {
+      "engine": "fts5",
+      "layout": "per-collection",
+      "firstQueryMs": 30.621,
+      "coldProviderRequests": 13,
+      "coldCacheHits": 0
+    },
+    {
+      "engine": "orama",
+      "layout": "shared",
+      "firstQueryMs": 25.083,
+      "coldProviderRequests": 13,
+      "coldCacheHits": 0
+    },
+    {
+      "engine": "orama",
+      "layout": "per-collection",
+      "firstQueryMs": 34.281,
+      "coldProviderRequests": 13,
+      "coldCacheHits": 0
+    }
+  ],
+  "filtering": [
+    {
+      "engine": "fts5",
+      "layout": "shared",
+      "timing": "prefilter",
+      "p50": 0.778,
+      "p95": 3.219
+    },
+    {
+      "engine": "fts5",
+      "layout": "shared",
+      "timing": "postfilter",
+      "p50": 1.094,
+      "p95": 1.561
+    },
+    {
+      "engine": "fts5",
+      "layout": "per-collection",
+      "timing": "prefilter",
+      "p50": 1.331,
+      "p95": 6.995
+    },
+    {
+      "engine": "fts5",
+      "layout": "per-collection",
+      "timing": "postfilter",
+      "p50": 0.799,
+      "p95": 3.34
+    },
+    {
+      "engine": "orama",
+      "layout": "shared",
+      "timing": "prefilter",
+      "p50": 0.597,
+      "p95": 3.541
+    },
+    {
+      "engine": "orama",
+      "layout": "shared",
+      "timing": "postfilter",
+      "p50": 1.6,
+      "p95": 5.41
+    },
+    {
+      "engine": "orama",
+      "layout": "per-collection",
+      "timing": "prefilter",
+      "p50": 1.043,
+      "p95": 2.494
+    },
+    {
+      "engine": "orama",
+      "layout": "per-collection",
+      "timing": "postfilter",
+      "p50": 1.226,
+      "p95": 10.889
+    }
+  ],
+  "configs": [
+    {
+      "engine": "fts5",
+      "layout": "shared",
+      "mode": "hybrid",
+      "overall": {
+        "recall5": 0.9231,
+        "recall10": 1,
+        "ndcg5": 0.8323,
+        "ndcg10": 0.8597
+      },
+      "byLanguage": {
+        "zh": {
+          "recall5": 1,
+          "recall10": 1,
+          "ndcg5": 1,
+          "ndcg10": 1
+        },
+        "en": {
+          "recall5": 0.75,
+          "recall10": 1,
+          "ndcg5": 0.5327,
+          "ndcg10": 0.6218
+        },
+        "mixed": {
+          "recall5": 1,
+          "recall10": 1,
+          "ndcg5": 0.9377,
+          "ndcg10": 0.9377
+        }
+      },
+      "latency": {
+        "p50": 0.668,
+        "p95": 1.456,
+        "samples": 52
+      },
+      "perQuery": [
+        {
+          "id": "q-zh-backup",
+          "language": "zh",
+          "latencyMs": 0.731,
+          "latencySamples": [
+            1.05,
+            0.709,
+            0.571,
+            0.594
+          ],
+          "results": [
+            "zh-ops-backup#c1",
+            "zh-ops-release#c0",
+            "zh-ops-backup#c0",
+            "zh-ops-backup#c2",
+            "zh-ops-network#c0",
+            "zh-ops-incident#c0",
+            "zh-ops-incident#c2",
+            "zh-ops-release#c2",
+            "zh-ops-release#c1",
+            "zh-ops-network#c1"
+          ],
+          "providerRequests": 0,
+          "cacheHits": 4
+        },
+        {
+          "id": "q-zh-incident",
+          "language": "zh",
+          "latencyMs": 0.575,
+          "latencySamples": [
+            0.576,
+            0.545,
+            0.592,
+            0.586
+          ],
+          "results": [
+            "zh-ops-incident#c0",
+            "zh-ops-release#c2",
+            "zh-ops-incident#c1",
+            "zh-ops-incident#c2",
+            "zh-ops-network#c1",
+            "zh-ops-release#c0",
+            "zh-ops-backup#c0",
+            "zh-ops-network#c0",
+            "zh-ops-network#c2",
+            "zh-ops-backup#c2"
+          ],
+          "providerRequests": 0,
+          "cacheHits": 4
+        },
+        {
+          "id": "q-zh-network",
+          "language": "zh",
+          "latencyMs": 0.653,
+          "latencySamples": [
+            0.615,
+            0.627,
+            0.655,
+            0.715
+          ],
+          "results": [
+            "zh-ops-network#c0",
+            "zh-ops-network#c1",
+            "zh-ops-incident#c0",
+            "zh-ops-incident#c1",
+            "zh-ops-release#c1",
+            "zh-ops-backup#c0",
+            "zh-ops-backup#c2",
+            "zh-ops-network#c2",
+            "zh-ops-incident#c2",
+            "zh-ops-release#c0"
+          ],
+          "providerRequests": 0,
+          "cacheHits": 4
+        },
+        {
+          "id": "q-zh-release",
+          "language": "zh",
+          "latencyMs": 0.629,
+          "latencySamples": [
+            0.668,
+            0.602,
+            0.581,
+            0.665
+          ],
+          "results": [
+            "zh-ops-release#c0",
+            "zh-ops-release#c2",
+            "zh-ops-release#c1",
+            "zh-ops-backup#c1",
+            "zh-ops-network#c1",
+            "zh-ops-incident#c2",
+            "zh-ops-backup#c2",
+            "zh-ops-backup#c0",
+            "zh-ops-incident#c1",
+            "zh-ops-network#c0"
+          ],
+          "providerRequests": 0,
+          "cacheHits": 4
+        },
+        {
+          "id": "q-en-auth",
+          "language": "en",
+          "latencyMs": 0.671,
+          "latencySamples": [
+            0.887,
+            0.596,
+            0.638,
+            0.565
+          ],
+          "results": [
+            "en-api-auth#c0",
+            "en-api-auth#c1",
+            "en-api-errors#c1",
+            "en-api-rate#c0",
+            "en-api-webhook#c2",
+            "en-api-auth#c2",
+            "en-api-errors#c2",
+            "en-api-webhook#c1",
+            "en-api-rate#c2",
+            "en-api-rate#c1"
+          ],
+          "providerRequests": 0,
+          "cacheHits": 4
+        },
+        {
+          "id": "q-en-rate",
+          "language": "en",
+          "latencyMs": 0.602,
+          "latencySamples": [
+            0.593,
+            0.601,
+            0.615,
+            0.599
+          ],
+          "results": [
+            "en-api-webhook#c2",
+            "en-api-rate#c0",
+            "en-api-rate#c2",
+            "en-api-errors#c2",
+            "en-api-errors#c1",
+            "en-api-auth#c0",
+            "en-api-errors#c0",
+            "en-api-rate#c1",
+            "en-api-webhook#c1",
+            "en-api-webhook#c0"
+          ],
+          "providerRequests": 0,
+          "cacheHits": 4
+        },
+        {
+          "id": "q-en-webhook",
+          "language": "en",
+          "latencyMs": 0.521,
+          "latencySamples": [
+            0.503,
+            0.53,
+            0.532,
+            0.518
+          ],
+          "results": [
+            "en-api-rate#c2",
+            "en-api-webhook#c0",
+            "en-api-webhook#c1",
+            "en-api-auth#c0",
+            "en-api-auth#c1",
+            "en-api-auth#c2",
+            "en-api-errors#c0",
+            "en-api-errors#c1",
+            "en-api-errors#c2",
+            "en-api-rate#c0"
+          ],
+          "providerRequests": 0,
+          "cacheHits": 4
+        },
+        {
+          "id": "q-en-errors",
+          "language": "en",
+          "latencyMs": 1.106,
+          "latencySamples": [
+            0.56,
+            2.638,
+            0.683,
+            0.543
+          ],
+          "results": [
+            "en-api-errors#c2",
+            "en-api-errors#c0",
+            "en-api-webhook#c1",
+            "en-api-auth#c0",
+            "en-api-auth#c1",
+            "en-api-errors#c1",
+            "en-api-rate#c1",
+            "en-api-rate#c2",
+            "en-api-webhook#c2",
+            "en-api-rate#c0"
+          ],
+          "providerRequests": 0,
+          "cacheHits": 4
+        },
+        {
+          "id": "q-mixed-scope",
+          "language": "mixed",
+          "latencyMs": 1.186,
+          "latencySamples": [
+            1.192,
+            1.253,
+            1.178,
+            1.12
+          ],
+          "results": [
+            "mixed-scope#c0",
+            "mixed-scope#c1",
+            "mixed-index#c2",
+            "mixed-cost#c0",
+            "zh-ops-backup#c1",
+            "zh-ops-incident#c0",
+            "zh-ops-incident#c1",
+            "mixed-read#c0",
+            "zh-ops-release#c0",
+            "mixed-cost#c1"
+          ],
+          "providerRequests": 0,
+          "cacheHits": 4
+        },
+        {
+          "id": "q-mixed-index",
+          "language": "mixed",
+          "latencyMs": 1.365,
+          "latencySamples": [
+            1.247,
+            1.362,
+            1.396,
+            1.456
+          ],
+          "results": [
+            "mixed-index#c1",
+            "mixed-cost#c0",
+            "mixed-cost#c1",
+            "mixed-index#c0",
+            "zh-ops-incident#c2",
+            "mixed-read#c2",
+            "zh-ops-release#c1",
+            "zh-ops-backup#c0",
+            "zh-ops-release#c2",
+            "zh-ops-release#c0"
+          ],
+          "providerRequests": 0,
+          "cacheHits": 4
+        },
+        {
+          "id": "q-mixed-read",
+          "language": "mixed",
+          "latencyMs": 1.087,
+          "latencySamples": [
+            1.207,
+            1.016,
+            1.042,
+            1.081
+          ],
+          "results": [
+            "mixed-read#c1",
+            "mixed-read#c0",
+            "mixed-read#c2",
+            "mixed-scope#c0",
+            "mixed-index#c1",
+            "zh-ops-backup#c1",
+            "zh-ops-release#c0",
+            "mixed-cost#c2",
+            "zh-ops-release#c1",
+            "zh-ops-network#c0"
+          ],
+          "providerRequests": 0,
+          "cacheHits": 4
+        },
+        {
+          "id": "q-mixed-cost",
+          "language": "mixed",
+          "latencyMs": 1.293,
+          "latencySamples": [
+            1.499,
+            1.321,
+            1.173,
+            1.178
+          ],
+          "results": [
+            "mixed-cost#c0",
+            "mixed-cost#c1",
+            "zh-ops-network#c0",
+            "mixed-index#c0",
+            "mixed-index#c1",
+            "mixed-scope#c0",
+            "mixed-cost#c2",
+            "en-api-errors#c2",
+            "zh-ops-release#c0",
+            "mixed-read#c1"
+          ],
+          "providerRequests": 0,
+          "cacheHits": 4
+        },
+        {
+          "id": "q-multi-collection",
+          "language": "mixed",
+          "latencyMs": 0.95,
+          "latencySamples": [
+            0.711,
+            0.839,
+            1.196,
+            1.052
+          ],
+          "results": [
+            "en-api-rate#c0",
+            "en-api-rate#c2",
+            "zh-ops-network#c0",
+            "en-api-webhook#c2",
+            "en-api-webhook#c1",
+            "en-api-webhook#c0",
+            "en-api-rate#c1",
+            "en-api-errors#c1",
+            "en-api-errors#c2",
+            "zh-ops-incident#c1"
+          ],
+          "providerRequests": 0,
+          "cacheHits": 4
+        }
+      ]
+    },
+    {
+      "engine": "fts5",
+      "layout": "shared",
+      "mode": "lexical",
+      "overall": {
+        "recall5": 1,
+        "recall10": 1,
+        "ndcg5": 0.9298,
+        "ndcg10": 0.9298
+      },
+      "byLanguage": {
+        "zh": {
+          "recall5": 1,
+          "recall10": 1,
+          "ndcg5": 1,
+          "ndcg10": 1
+        },
+        "en": {
+          "recall5": 1,
+          "recall10": 1,
+          "ndcg5": 0.875,
+          "ndcg10": 0.875
+        },
+        "mixed": {
+          "recall5": 1,
+          "recall10": 1,
+          "ndcg5": 0.9174,
+          "ndcg10": 0.9174
+        }
+      },
+      "latency": {
+        "p50": 0.344,
+        "p95": 0.483,
+        "samples": 52
+      },
+      "perQuery": [
+        {
+          "id": "q-zh-backup",
+          "language": "zh",
+          "latencyMs": 0.278,
+          "latencySamples": [
+            0.312,
+            0.277,
+            0.263,
+            0.262
+          ],
+          "results": [
+            "zh-ops-backup#c1",
+            "zh-ops-release#c0",
+            "zh-ops-backup#c0",
+            "zh-ops-backup#c2"
+          ],
+          "providerRequests": 0,
+          "cacheHits": 0
+        },
+        {
+          "id": "q-zh-incident",
+          "language": "zh",
+          "latencyMs": 0.308,
+          "latencySamples": [
+            0.317,
+            0.327,
+            0.294,
+            0.293
+          ],
+          "results": [
+            "zh-ops-incident#c0",
+            "zh-ops-incident#c1",
+            "zh-ops-release#c2",
+            "zh-ops-incident#c2"
+          ],
+          "providerRequests": 0,
+          "cacheHits": 0
+        },
+        {
+          "id": "q-zh-network",
+          "language": "zh",
+          "latencyMs": 0.296,
+          "latencySamples": [
+            0.277,
+            0.274,
+            0.32,
+            0.313
+          ],
+          "results": [
+            "zh-ops-network#c0",
+            "zh-ops-network#c1"
+          ],
+          "providerRequests": 0,
+          "cacheHits": 0
+        },
+        {
+          "id": "q-zh-release",
+          "language": "zh",
+          "latencyMs": 0.344,
+          "latencySamples": [
+            0.335,
+            0.354,
+            0.342,
+            0.344
+          ],
+          "results": [
+            "zh-ops-release#c0",
+            "zh-ops-release#c1",
+            "zh-ops-release#c2",
+            "zh-ops-backup#c1"
+          ],
+          "providerRequests": 0,
+          "cacheHits": 0
+        },
+        {
+          "id": "q-en-auth",
+          "language": "en",
+          "latencyMs": 0.429,
+          "latencySamples": [
+            0.447,
+            0.455,
+            0.419,
+            0.397
+          ],
+          "results": [
+            "en-api-auth#c0",
+            "en-api-auth#c1",
+            "en-api-rate#c0",
+            "en-api-errors#c1",
+            "en-api-auth#c2",
+            "en-api-webhook#c2",
+            "en-api-rate#c2",
+            "en-api-errors#c2",
+            "en-api-webhook#c1",
+            "en-api-errors#c0"
+          ],
+          "providerRequests": 0,
+          "cacheHits": 0
+        },
+        {
+          "id": "q-en-rate",
+          "language": "en",
+          "latencyMs": 0.441,
+          "latencySamples": [
+            0.455,
+            0.425,
+            0.445,
+            0.439
+          ],
+          "results": [
+            "en-api-rate#c0",
+            "en-api-rate#c2",
+            "en-api-webhook#c2",
+            "en-api-errors#c2",
+            "en-api-errors#c0",
+            "en-api-errors#c1",
+            "en-api-rate#c1",
+            "en-api-auth#c0",
+            "en-api-auth#c2",
+            "en-api-webhook#c1"
+          ],
+          "providerRequests": 0,
+          "cacheHits": 0
+        },
+        {
+          "id": "q-en-webhook",
+          "language": "en",
+          "latencyMs": 0.233,
+          "latencySamples": [
+            0.238,
+            0.244,
+            0.227,
+            0.221
+          ],
+          "results": [
+            "en-api-webhook#c1",
+            "en-api-rate#c2",
+            "en-api-webhook#c0"
+          ],
+          "providerRequests": 0,
+          "cacheHits": 0
+        },
+        {
+          "id": "q-en-errors",
+          "language": "en",
+          "latencyMs": 0.403,
+          "latencySamples": [
+            0.397,
+            0.393,
+            0.405,
+            0.416
+          ],
+          "results": [
+            "en-api-errors#c2",
+            "en-api-errors#c0",
+            "en-api-errors#c1",
+            "en-api-webhook#c1",
+            "en-api-auth#c1",
+            "en-api-auth#c0",
+            "en-api-webhook#c2",
+            "en-api-rate#c2",
+            "en-api-rate#c0",
+            "en-api-rate#c1"
+          ],
+          "providerRequests": 0,
+          "cacheHits": 0
+        },
+        {
+          "id": "q-mixed-scope",
+          "language": "mixed",
+          "latencyMs": 0.334,
+          "latencySamples": [
+            0.339,
+            0.324,
+            0.327,
+            0.347
+          ],
+          "results": [
+            "mixed-scope#c0",
+            "mixed-scope#c1",
+            "mixed-index#c2",
+            "mixed-cost#c0",
+            "zh-ops-backup#c1"
+          ],
+          "providerRequests": 0,
+          "cacheHits": 0
+        },
+        {
+          "id": "q-mixed-index",
+          "language": "mixed",
+          "latencyMs": 0.372,
+          "latencySamples": [
+            0.333,
+            0.362,
+            0.345,
+            0.45
+          ],
+          "results": [
+            "mixed-index#c1",
+            "mixed-cost#c0",
+            "mixed-index#c0",
+            "mixed-cost#c1"
+          ],
+          "providerRequests": 0,
+          "cacheHits": 0
+        },
+        {
+          "id": "q-mixed-read",
+          "language": "mixed",
+          "latencyMs": 0.38,
+          "latencySamples": [
+            0.382,
+            0.35,
+            0.369,
+            0.419
+          ],
+          "results": [
+            "mixed-read#c1",
+            "mixed-read#c0",
+            "mixed-read#c2",
+            "mixed-scope#c0",
+            "mixed-index#c1"
+          ],
+          "providerRequests": 0,
+          "cacheHits": 0
+        },
+        {
+          "id": "q-mixed-cost",
+          "language": "mixed",
+          "latencyMs": 0.476,
+          "latencySamples": [
+            0.483,
+            0.501,
+            0.474,
+            0.449
+          ],
+          "results": [
+            "mixed-cost#c0",
+            "mixed-cost#c1",
+            "mixed-index#c1",
+            "zh-ops-network#c0",
+            "mixed-cost#c2",
+            "mixed-scope#c0",
+            "mixed-index#c0"
+          ],
+          "providerRequests": 0,
+          "cacheHits": 0
+        },
+        {
+          "id": "q-multi-collection",
+          "language": "mixed",
+          "latencyMs": 0.832,
+          "latencySamples": [
+            0.234,
+            0.231,
+            2.628,
+            0.234
+          ],
+          "results": [
+            "en-api-rate#c2",
+            "en-api-rate#c0",
+            "zh-ops-network#c0"
+          ],
+          "providerRequests": 0,
+          "cacheHits": 0
+        }
+      ]
+    },
+    {
+      "engine": "fts5",
+      "layout": "shared",
+      "mode": "vector",
+      "overall": {
+        "recall5": 0.8077,
+        "recall10": 0.8846,
+        "ndcg5": 0.7182,
+        "ndcg10": 0.7405
+      },
+      "byLanguage": {
+        "zh": {
+          "recall5": 1,
+          "recall10": 1,
+          "ndcg5": 0.9077,
+          "ndcg10": 0.9077
+        },
+        "en": {
+          "recall5": 0.5,
+          "recall10": 0.75,
+          "ndcg5": 0.3577,
+          "ndcg10": 0.4299
+        },
+        "mixed": {
+          "recall5": 0.9,
+          "recall10": 0.9,
+          "ndcg5": 0.8551,
+          "ndcg10": 0.8551
+        }
+      },
+      "latency": {
+        "p50": 0.384,
+        "p95": 1.421,
+        "samples": 52
+      },
+      "perQuery": [
+        {
+          "id": "q-zh-backup",
+          "language": "zh",
+          "latencyMs": 0.517,
+          "latencySamples": [
+            0.826,
+            0.46,
+            0.397,
+            0.384
+          ],
+          "results": [
+            "zh-ops-backup#c1",
+            "zh-ops-network#c0",
+            "zh-ops-backup#c2",
+            "zh-ops-backup#c0",
+            "zh-ops-release#c0",
+            "zh-ops-incident#c0",
+            "zh-ops-incident#c2",
+            "zh-ops-release#c2",
+            "zh-ops-release#c1",
+            "zh-ops-network#c1"
+          ],
+          "providerRequests": 0,
+          "cacheHits": 4
+        },
+        {
+          "id": "q-zh-incident",
+          "language": "zh",
+          "latencyMs": 0.363,
+          "latencySamples": [
+            0.361,
+            0.354,
+            0.358,
+            0.381
+          ],
+          "results": [
+            "zh-ops-network#c1",
+            "zh-ops-incident#c0",
+            "zh-ops-release#c2",
+            "zh-ops-release#c0",
+            "zh-ops-incident#c2",
+            "zh-ops-incident#c1",
+            "zh-ops-backup#c0",
+            "zh-ops-network#c0",
+            "zh-ops-network#c2",
+            "zh-ops-backup#c2"
+          ],
+          "providerRequests": 0,
+          "cacheHits": 4
+        },
+        {
+          "id": "q-zh-network",
+          "language": "zh",
+          "latencyMs": 0.346,
+          "latencySamples": [
+            0.352,
+            0.35,
+            0.343,
+            0.341
+          ],
+          "results": [
+            "zh-ops-network#c0",
+            "zh-ops-network#c1",
+            "zh-ops-incident#c0",
+            "zh-ops-incident#c1",
+            "zh-ops-release#c1",
+            "zh-ops-backup#c0",
+            "zh-ops-backup#c2",
+            "zh-ops-network#c2",
+            "zh-ops-incident#c2",
+            "zh-ops-release#c0"
+          ],
+          "providerRequests": 0,
+          "cacheHits": 4
+        },
+        {
+          "id": "q-zh-release",
+          "language": "zh",
+          "latencyMs": 0.341,
+          "latencySamples": [
+            0.346,
+            0.343,
+            0.34,
+            0.336
+          ],
+          "results": [
+            "zh-ops-release#c0",
+            "zh-ops-network#c1",
+            "zh-ops-incident#c2",
+            "zh-ops-backup#c2",
+            "zh-ops-backup#c0",
+            "zh-ops-release#c2",
+            "zh-ops-incident#c1",
+            "zh-ops-network#c0",
+            "zh-ops-release#c1",
+            "zh-ops-backup#c1"
+          ],
+          "providerRequests": 0,
+          "cacheHits": 4
+        },
+        {
+          "id": "q-en-auth",
+          "language": "en",
+          "latencyMs": 0.404,
+          "latencySamples": [
+            0.574,
+            0.337,
+            0.342,
+            0.363
+          ],
+          "results": [
+            "en-api-auth#c0",
+            "en-api-errors#c1",
+            "en-api-webhook#c2",
+            "en-api-auth#c1",
+            "en-api-auth#c2",
+            "en-api-rate#c0",
+            "en-api-errors#c2",
+            "en-api-webhook#c1",
+            "en-api-rate#c1",
+            "en-api-webhook#c0"
+          ],
+          "providerRequests": 0,
+          "cacheHits": 4
+        },
+        {
+          "id": "q-en-rate",
+          "language": "en",
+          "latencyMs": 0.358,
+          "latencySamples": [
+            0.416,
+            0.368,
+            0.326,
+            0.321
+          ],
+          "results": [
+            "en-api-webhook#c2",
+            "en-api-errors#c1",
+            "en-api-errors#c2",
+            "en-api-rate#c0",
+            "en-api-rate#c2",
+            "en-api-auth#c0",
+            "en-api-webhook#c1",
+            "en-api-webhook#c0",
+            "en-api-rate#c1",
+            "en-api-errors#c0"
+          ],
+          "providerRequests": 0,
+          "cacheHits": 4
+        },
+        {
+          "id": "q-en-webhook",
+          "language": "en",
+          "latencyMs": 0.326,
+          "latencySamples": [
+            0.325,
+            0.317,
+            0.328,
+            0.332
+          ],
+          "results": [
+            "en-api-rate#c2",
+            "en-api-webhook#c0",
+            "en-api-auth#c0",
+            "en-api-auth#c1",
+            "en-api-auth#c2",
+            "en-api-errors#c0",
+            "en-api-errors#c1",
+            "en-api-errors#c2",
+            "en-api-rate#c0",
+            "en-api-rate#c1"
+          ],
+          "providerRequests": 0,
+          "cacheHits": 4
+        },
+        {
+          "id": "q-en-errors",
+          "language": "en",
+          "latencyMs": 0.354,
+          "latencySamples": [
+            0.349,
+            0.335,
+            0.32,
+            0.411
+          ],
+          "results": [
+            "en-api-errors#c2",
+            "en-api-errors#c0",
+            "en-api-webhook#c1",
+            "en-api-rate#c1",
+            "en-api-auth#c0",
+            "en-api-auth#c1",
+            "en-api-rate#c2",
+            "en-api-rate#c0",
+            "en-api-webhook#c2",
+            "en-api-errors#c1"
+          ],
+          "providerRequests": 0,
+          "cacheHits": 4
+        },
+        {
+          "id": "q-mixed-scope",
+          "language": "mixed",
+          "latencyMs": 1.15,
+          "latencySamples": [
+            1.081,
+            1.17,
+            1.154,
+            1.195
+          ],
+          "results": [
+            "mixed-scope#c0",
+            "zh-ops-incident#c0",
+            "zh-ops-incident#c1",
+            "mixed-read#c0",
+            "mixed-scope#c1",
+            "zh-ops-release#c0",
+            "mixed-cost#c1",
+            "mixed-cost#c0",
+            "mixed-index#c2",
+            "zh-ops-incident#c2"
+          ],
+          "providerRequests": 0,
+          "cacheHits": 4
+        },
+        {
+          "id": "q-mixed-index",
+          "language": "mixed",
+          "latencyMs": 1.118,
+          "latencySamples": [
+            0.988,
+            1.1,
+            1.174,
+            1.21
+          ],
+          "results": [
+            "mixed-index#c1",
+            "mixed-cost#c0",
+            "zh-ops-incident#c2",
+            "mixed-read#c2",
+            "zh-ops-release#c1",
+            "zh-ops-backup#c0",
+            "zh-ops-release#c2",
+            "mixed-cost#c1",
+            "zh-ops-release#c0",
+            "en-api-webhook#c0"
+          ],
+          "providerRequests": 0,
+          "cacheHits": 4
+        },
+        {
+          "id": "q-mixed-read",
+          "language": "mixed",
+          "latencyMs": 1.78,
+          "latencySamples": [
+            3.046,
+            1.534,
+            1.235,
+            1.304
+          ],
+          "results": [
+            "mixed-read#c1",
+            "zh-ops-backup#c1",
+            "zh-ops-release#c0",
+            "mixed-cost#c2",
+            "mixed-read#c0",
+            "zh-ops-release#c1",
+            "zh-ops-network#c0",
+            "mixed-read#c2",
+            "mixed-cost#c0",
+            "mixed-index#c0"
+          ],
+          "providerRequests": 0,
+          "cacheHits": 4
+        },
+        {
+          "id": "q-mixed-cost",
+          "language": "mixed",
+          "latencyMs": 1.254,
+          "latencySamples": [
+            1.358,
+            1.231,
+            1.421,
+            1.004
+          ],
+          "results": [
+            "mixed-cost#c0",
+            "en-api-errors#c2",
+            "zh-ops-network#c0",
+            "mixed-cost#c1",
+            "zh-ops-release#c0",
+            "mixed-index#c0",
+            "mixed-read#c1",
+            "mixed-read#c2",
+            "en-api-auth#c0",
+            "en-api-errors#c1"
+          ],
+          "providerRequests": 0,
+          "cacheHits": 4
+        },
+        {
+          "id": "q-multi-collection",
+          "language": "mixed",
+          "latencyMs": 0.718,
+          "latencySamples": [
+            0.602,
+            0.719,
+            0.722,
+            0.828
+          ],
+          "results": [
+            "en-api-rate#c0",
+            "en-api-webhook#c2",
+            "en-api-rate#c2",
+            "en-api-webhook#c1",
+            "en-api-webhook#c0",
+            "en-api-rate#c1",
+            "en-api-errors#c1",
+            "en-api-errors#c2",
+            "zh-ops-incident#c1",
+            "zh-ops-release#c1"
+          ],
+          "providerRequests": 0,
+          "cacheHits": 4
+        }
+      ]
+    },
+    {
+      "engine": "fts5",
+      "layout": "per-collection",
+      "mode": "hybrid",
+      "overall": {
+        "recall5": 0.9231,
+        "recall10": 1,
+        "ndcg5": 0.8323,
+        "ndcg10": 0.8597
+      },
+      "byLanguage": {
+        "zh": {
+          "recall5": 1,
+          "recall10": 1,
+          "ndcg5": 1,
+          "ndcg10": 1
+        },
+        "en": {
+          "recall5": 0.75,
+          "recall10": 1,
+          "ndcg5": 0.5327,
+          "ndcg10": 0.6218
+        },
+        "mixed": {
+          "recall5": 1,
+          "recall10": 1,
+          "ndcg5": 0.9377,
+          "ndcg10": 0.9377
+        }
+      },
+      "latency": {
+        "p50": 0.642,
+        "p95": 3.095,
+        "samples": 52
+      },
+      "perQuery": [
+        {
+          "id": "q-zh-backup",
+          "language": "zh",
+          "latencyMs": 0.649,
+          "latencySamples": [
+            0.728,
+            0.615,
+            0.625,
+            0.626
+          ],
+          "results": [
+            "zh-ops-backup#c1",
+            "zh-ops-release#c0",
+            "zh-ops-backup#c0",
+            "zh-ops-backup#c2",
+            "zh-ops-network#c0",
+            "zh-ops-incident#c0",
+            "zh-ops-incident#c2",
+            "zh-ops-release#c2",
+            "zh-ops-release#c1",
+            "zh-ops-network#c1"
+          ],
+          "providerRequests": 0,
+          "cacheHits": 4
+        },
+        {
+          "id": "q-zh-incident",
+          "language": "zh",
+          "latencyMs": 0.683,
+          "latencySamples": [
+            0.689,
+            0.699,
+            0.699,
+            0.646
+          ],
+          "results": [
+            "zh-ops-incident#c0",
+            "zh-ops-release#c2",
+            "zh-ops-incident#c1",
+            "zh-ops-incident#c2",
+            "zh-ops-network#c1",
+            "zh-ops-release#c0",
+            "zh-ops-backup#c0",
+            "zh-ops-network#c0",
+            "zh-ops-network#c2",
+            "zh-ops-backup#c2"
+          ],
+          "providerRequests": 0,
+          "cacheHits": 4
+        },
+        {
+          "id": "q-zh-network",
+          "language": "zh",
+          "latencyMs": 0.623,
+          "latencySamples": [
+            0.653,
+            0.631,
+            0.613,
+            0.596
+          ],
+          "results": [
+            "zh-ops-network#c0",
+            "zh-ops-network#c1",
+            "zh-ops-incident#c0",
+            "zh-ops-incident#c1",
+            "zh-ops-release#c1",
+            "zh-ops-backup#c0",
+            "zh-ops-backup#c2",
+            "zh-ops-network#c2",
+            "zh-ops-incident#c2",
+            "zh-ops-release#c0"
+          ],
+          "providerRequests": 0,
+          "cacheHits": 4
+        },
+        {
+          "id": "q-zh-release",
+          "language": "zh",
+          "latencyMs": 0.606,
+          "latencySamples": [
+            0.603,
+            0.602,
+            0.621,
+            0.596
+          ],
+          "results": [
+            "zh-ops-release#c0",
+            "zh-ops-release#c2",
+            "zh-ops-release#c1",
+            "zh-ops-backup#c1",
+            "zh-ops-network#c1",
+            "zh-ops-incident#c2",
+            "zh-ops-backup#c2",
+            "zh-ops-backup#c0",
+            "zh-ops-incident#c1",
+            "zh-ops-network#c0"
+          ],
+          "providerRequests": 0,
+          "cacheHits": 4
+        },
+        {
+          "id": "q-en-auth",
+          "language": "en",
+          "latencyMs": 0.575,
+          "latencySamples": [
+            0.592,
+            0.58,
+            0.58,
+            0.549
+          ],
+          "results": [
+            "en-api-auth#c0",
+            "en-api-auth#c1",
+            "en-api-errors#c1",
+            "en-api-rate#c0",
+            "en-api-webhook#c2",
+            "en-api-auth#c2",
+            "en-api-errors#c2",
+            "en-api-webhook#c1",
+            "en-api-rate#c2",
+            "en-api-rate#c1"
+          ],
+          "providerRequests": 0,
+          "cacheHits": 4
+        },
+        {
+          "id": "q-en-rate",
+          "language": "en",
+          "latencyMs": 0.601,
+          "latencySamples": [
+            0.592,
+            0.586,
+            0.583,
+            0.642
+          ],
+          "results": [
+            "en-api-webhook#c2",
+            "en-api-rate#c0",
+            "en-api-rate#c2",
+            "en-api-errors#c2",
+            "en-api-errors#c1",
+            "en-api-auth#c0",
+            "en-api-errors#c0",
+            "en-api-rate#c1",
+            "en-api-webhook#c1",
+            "en-api-webhook#c0"
+          ],
+          "providerRequests": 0,
+          "cacheHits": 4
+        },
+        {
+          "id": "q-en-webhook",
+          "language": "en",
+          "latencyMs": 0.515,
+          "latencySamples": [
+            0.528,
+            0.507,
+            0.513,
+            0.51
+          ],
+          "results": [
+            "en-api-rate#c2",
+            "en-api-webhook#c0",
+            "en-api-webhook#c1",
+            "en-api-auth#c0",
+            "en-api-auth#c1",
+            "en-api-auth#c2",
+            "en-api-errors#c0",
+            "en-api-errors#c1",
+            "en-api-errors#c2",
+            "en-api-rate#c0"
+          ],
+          "providerRequests": 0,
+          "cacheHits": 4
+        },
+        {
+          "id": "q-en-errors",
+          "language": "en",
+          "latencyMs": 0.548,
+          "latencySamples": [
+            0.573,
+            0.542,
+            0.537,
+            0.54
+          ],
+          "results": [
+            "en-api-errors#c2",
+            "en-api-errors#c0",
+            "en-api-webhook#c1",
+            "en-api-auth#c0",
+            "en-api-auth#c1",
+            "en-api-errors#c1",
+            "en-api-rate#c1",
+            "en-api-rate#c2",
+            "en-api-webhook#c2",
+            "en-api-rate#c0"
+          ],
+          "providerRequests": 0,
+          "cacheHits": 4
+        },
+        {
+          "id": "q-mixed-scope",
+          "language": "mixed",
+          "latencyMs": 1.102,
+          "latencySamples": [
+            0.994,
+            1.525,
+            0.953,
+            0.937
+          ],
+          "results": [
+            "mixed-scope#c0",
+            "mixed-scope#c1",
+            "mixed-index#c2",
+            "mixed-cost#c0",
+            "zh-ops-backup#c1",
+            "zh-ops-incident#c0",
+            "zh-ops-incident#c1",
+            "mixed-read#c0",
+            "zh-ops-release#c0",
+            "mixed-cost#c1"
+          ],
+          "providerRequests": 0,
+          "cacheHits": 4
+        },
+        {
+          "id": "q-mixed-index",
+          "language": "mixed",
+          "latencyMs": 0.986,
+          "latencySamples": [
+            0.991,
+            0.981,
+            0.987,
+            0.986
+          ],
+          "results": [
+            "mixed-index#c1",
+            "mixed-cost#c0",
+            "mixed-cost#c1",
+            "mixed-index#c0",
+            "zh-ops-incident#c2",
+            "mixed-read#c2",
+            "zh-ops-release#c1",
+            "zh-ops-backup#c0",
+            "zh-ops-release#c2",
+            "zh-ops-release#c0"
+          ],
+          "providerRequests": 0,
+          "cacheHits": 4
+        },
+        {
+          "id": "q-mixed-read",
+          "language": "mixed",
+          "latencyMs": 2.936,
+          "latencySamples": [
+            3.095,
+            0.897,
+            0.886,
+            6.867
+          ],
+          "results": [
+            "mixed-read#c1",
+            "mixed-read#c0",
+            "mixed-read#c2",
+            "mixed-scope#c0",
+            "mixed-index#c1",
+            "zh-ops-backup#c1",
+            "zh-ops-release#c0",
+            "mixed-cost#c2",
+            "zh-ops-release#c1",
+            "zh-ops-network#c0"
+          ],
+          "providerRequests": 0,
+          "cacheHits": 4
+        },
+        {
+          "id": "q-mixed-cost",
+          "language": "mixed",
+          "latencyMs": 3.115,
+          "latencySamples": [
+            1.618,
+            1.266,
+            1.244,
+            8.329
+          ],
+          "results": [
+            "mixed-cost#c0",
+            "mixed-cost#c1",
+            "zh-ops-network#c0",
+            "mixed-index#c0",
+            "mixed-index#c1",
+            "mixed-scope#c0",
+            "mixed-cost#c2",
+            "en-api-errors#c2",
+            "zh-ops-release#c0",
+            "mixed-read#c1"
+          ],
+          "providerRequests": 0,
+          "cacheHits": 4
+        },
+        {
+          "id": "q-multi-collection",
+          "language": "mixed",
+          "latencyMs": 1.289,
+          "latencySamples": [
+            2.468,
+            1.041,
+            0.848,
+            0.798
+          ],
+          "results": [
+            "en-api-rate#c0",
+            "en-api-rate#c2",
+            "zh-ops-network#c0",
+            "en-api-webhook#c2",
+            "en-api-webhook#c1",
+            "en-api-webhook#c0",
+            "en-api-rate#c1",
+            "en-api-errors#c1",
+            "en-api-errors#c2",
+            "zh-ops-incident#c1"
+          ],
+          "providerRequests": 0,
+          "cacheHits": 4
+        }
+      ]
+    },
+    {
+      "engine": "fts5",
+      "layout": "per-collection",
+      "mode": "lexical",
+      "overall": {
+        "recall5": 1,
+        "recall10": 1,
+        "ndcg5": 0.9298,
+        "ndcg10": 0.9298
+      },
+      "byLanguage": {
+        "zh": {
+          "recall5": 1,
+          "recall10": 1,
+          "ndcg5": 1,
+          "ndcg10": 1
+        },
+        "en": {
+          "recall5": 1,
+          "recall10": 1,
+          "ndcg5": 0.875,
+          "ndcg10": 0.875
+        },
+        "mixed": {
+          "recall5": 1,
+          "recall10": 1,
+          "ndcg5": 0.9174,
+          "ndcg10": 0.9174
+        }
+      },
+      "latency": {
+        "p50": 0.352,
+        "p95": 0.529,
+        "samples": 52
+      },
+      "perQuery": [
+        {
+          "id": "q-zh-backup",
+          "language": "zh",
+          "latencyMs": 0.327,
+          "latencySamples": [
+            0.371,
+            0.301,
+            0.314,
+            0.323
+          ],
+          "results": [
+            "zh-ops-backup#c1",
+            "zh-ops-release#c0",
+            "zh-ops-backup#c0",
+            "zh-ops-backup#c2"
+          ],
+          "providerRequests": 0,
+          "cacheHits": 0
+        },
+        {
+          "id": "q-zh-incident",
+          "language": "zh",
+          "latencyMs": 0.311,
+          "latencySamples": [
+            0.328,
+            0.305,
+            0.304,
+            0.306
+          ],
+          "results": [
+            "zh-ops-incident#c0",
+            "zh-ops-incident#c1",
+            "zh-ops-release#c2",
+            "zh-ops-incident#c2"
+          ],
+          "providerRequests": 0,
+          "cacheHits": 0
+        },
+        {
+          "id": "q-zh-network",
+          "language": "zh",
+          "latencyMs": 0.271,
+          "latencySamples": [
+            0.276,
+            0.27,
+            0.268,
+            0.27
+          ],
+          "results": [
+            "zh-ops-network#c0",
+            "zh-ops-network#c1"
+          ],
+          "providerRequests": 0,
+          "cacheHits": 0
+        },
+        {
+          "id": "q-zh-release",
+          "language": "zh",
+          "latencyMs": 0.345,
+          "latencySamples": [
+            0.341,
+            0.34,
+            0.366,
+            0.335
+          ],
+          "results": [
+            "zh-ops-release#c0",
+            "zh-ops-release#c1",
+            "zh-ops-release#c2",
+            "zh-ops-backup#c1"
+          ],
+          "providerRequests": 0,
+          "cacheHits": 0
+        },
+        {
+          "id": "q-en-auth",
+          "language": "en",
+          "latencyMs": 0.419,
+          "latencySamples": [
+            0.428,
+            0.425,
+            0.412,
+            0.413
+          ],
+          "results": [
+            "en-api-auth#c0",
+            "en-api-auth#c1",
+            "en-api-rate#c0",
+            "en-api-errors#c1",
+            "en-api-auth#c2",
+            "en-api-webhook#c2",
+            "en-api-rate#c2",
+            "en-api-errors#c2",
+            "en-api-webhook#c1",
+            "en-api-errors#c0"
+          ],
+          "providerRequests": 0,
+          "cacheHits": 0
+        },
+        {
+          "id": "q-en-rate",
+          "language": "en",
+          "latencyMs": 0.498,
+          "latencySamples": [
+            0.534,
+            0.528,
+            0.483,
+            0.448
+          ],
+          "results": [
+            "en-api-rate#c0",
+            "en-api-rate#c2",
+            "en-api-webhook#c2",
+            "en-api-errors#c2",
+            "en-api-errors#c0",
+            "en-api-errors#c1",
+            "en-api-rate#c1",
+            "en-api-auth#c0",
+            "en-api-auth#c2",
+            "en-api-webhook#c1"
+          ],
+          "providerRequests": 0,
+          "cacheHits": 0
+        },
+        {
+          "id": "q-en-webhook",
+          "language": "en",
+          "latencyMs": 0.215,
+          "latencySamples": [
+            0.232,
+            0.214,
+            0.216,
+            0.198
+          ],
+          "results": [
+            "en-api-webhook#c1",
+            "en-api-rate#c2",
+            "en-api-webhook#c0"
+          ],
+          "providerRequests": 0,
+          "cacheHits": 0
+        },
+        {
+          "id": "q-en-errors",
+          "language": "en",
+          "latencyMs": 0.487,
+          "latencySamples": [
+            0.464,
+            0.487,
+            0.535,
+            0.463
+          ],
+          "results": [
+            "en-api-errors#c2",
+            "en-api-errors#c0",
+            "en-api-errors#c1",
+            "en-api-webhook#c1",
+            "en-api-auth#c1",
+            "en-api-auth#c0",
+            "en-api-webhook#c2",
+            "en-api-rate#c2",
+            "en-api-rate#c0",
+            "en-api-rate#c1"
+          ],
+          "providerRequests": 0,
+          "cacheHits": 0
+        },
+        {
+          "id": "q-mixed-scope",
+          "language": "mixed",
+          "latencyMs": 0.352,
+          "latencySamples": [
+            0.369,
+            0.35,
+            0.337,
+            0.352
+          ],
+          "results": [
+            "mixed-scope#c0",
+            "mixed-scope#c1",
+            "mixed-index#c2",
+            "mixed-cost#c0",
+            "zh-ops-backup#c1"
+          ],
+          "providerRequests": 0,
+          "cacheHits": 0
+        },
+        {
+          "id": "q-mixed-index",
+          "language": "mixed",
+          "latencyMs": 0.359,
+          "latencySamples": [
+            0.365,
+            0.325,
+            0.365,
+            0.382
+          ],
+          "results": [
+            "mixed-index#c1",
+            "mixed-cost#c0",
+            "mixed-index#c0",
+            "mixed-cost#c1"
+          ],
+          "providerRequests": 0,
+          "cacheHits": 0
+        },
+        {
+          "id": "q-mixed-read",
+          "language": "mixed",
+          "latencyMs": 0.379,
+          "latencySamples": [
+            0.407,
+            0.361,
+            0.385,
+            0.364
+          ],
+          "results": [
+            "mixed-read#c1",
+            "mixed-read#c0",
+            "mixed-read#c2",
+            "mixed-scope#c0",
+            "mixed-index#c1"
+          ],
+          "providerRequests": 0,
+          "cacheHits": 0
+        },
+        {
+          "id": "q-mixed-cost",
+          "language": "mixed",
+          "latencyMs": 0.488,
+          "latencySamples": [
+            0.486,
+            0.464,
+            0.529,
+            0.474
+          ],
+          "results": [
+            "mixed-cost#c0",
+            "mixed-cost#c1",
+            "mixed-index#c1",
+            "zh-ops-network#c0",
+            "mixed-cost#c2",
+            "mixed-scope#c0",
+            "mixed-index#c0"
+          ],
+          "providerRequests": 0,
+          "cacheHits": 0
+        },
+        {
+          "id": "q-multi-collection",
+          "language": "mixed",
+          "latencyMs": 0.227,
+          "latencySamples": [
+            0.235,
+            0.231,
+            0.217,
+            0.224
+          ],
+          "results": [
+            "en-api-rate#c2",
+            "en-api-rate#c0",
+            "zh-ops-network#c0"
+          ],
+          "providerRequests": 0,
+          "cacheHits": 0
+        }
+      ]
+    },
+    {
+      "engine": "fts5",
+      "layout": "per-collection",
+      "mode": "vector",
+      "overall": {
+        "recall5": 0.8077,
+        "recall10": 0.8846,
+        "ndcg5": 0.7182,
+        "ndcg10": 0.7405
+      },
+      "byLanguage": {
+        "zh": {
+          "recall5": 1,
+          "recall10": 1,
+          "ndcg5": 0.9077,
+          "ndcg10": 0.9077
+        },
+        "en": {
+          "recall5": 0.5,
+          "recall10": 0.75,
+          "ndcg5": 0.3577,
+          "ndcg10": 0.4299
+        },
+        "mixed": {
+          "recall5": 0.9,
+          "recall10": 0.9,
+          "ndcg5": 0.8551,
+          "ndcg10": 0.8551
+        }
+      },
+      "latency": {
+        "p50": 0.665,
+        "p95": 2.883,
+        "samples": 52
+      },
+      "perQuery": [
+        {
+          "id": "q-zh-backup",
+          "language": "zh",
+          "latencyMs": 0.643,
+          "latencySamples": [
+            0.696,
+            0.643,
+            0.666,
+            0.567
+          ],
+          "results": [
+            "zh-ops-backup#c1",
+            "zh-ops-network#c0",
+            "zh-ops-backup#c2",
+            "zh-ops-backup#c0",
+            "zh-ops-release#c0",
+            "zh-ops-incident#c0",
+            "zh-ops-incident#c2",
+            "zh-ops-release#c2",
+            "zh-ops-release#c1",
+            "zh-ops-network#c1"
+          ],
+          "providerRequests": 0,
+          "cacheHits": 4
+        },
+        {
+          "id": "q-zh-incident",
+          "language": "zh",
+          "latencyMs": 0.515,
+          "latencySamples": [
+            0.524,
+            0.525,
+            0.509,
+            0.503
+          ],
+          "results": [
+            "zh-ops-network#c1",
+            "zh-ops-incident#c0",
+            "zh-ops-release#c2",
+            "zh-ops-release#c0",
+            "zh-ops-incident#c2",
+            "zh-ops-incident#c1",
+            "zh-ops-backup#c0",
+            "zh-ops-network#c0",
+            "zh-ops-network#c2",
+            "zh-ops-backup#c2"
+          ],
+          "providerRequests": 0,
+          "cacheHits": 4
+        },
+        {
+          "id": "q-zh-network",
+          "language": "zh",
+          "latencyMs": 0.542,
+          "latencySamples": [
+            0.497,
+            0.557,
+            0.561,
+            0.554
+          ],
+          "results": [
+            "zh-ops-network#c0",
+            "zh-ops-network#c1",
+            "zh-ops-incident#c0",
+            "zh-ops-incident#c1",
+            "zh-ops-release#c1",
+            "zh-ops-backup#c0",
+            "zh-ops-backup#c2",
+            "zh-ops-network#c2",
+            "zh-ops-incident#c2",
+            "zh-ops-release#c0"
+          ],
+          "providerRequests": 0,
+          "cacheHits": 4
+        },
+        {
+          "id": "q-zh-release",
+          "language": "zh",
+          "latencyMs": 1.451,
+          "latencySamples": [
+            2.883,
+            0.607,
+            0.53,
+            1.784
+          ],
+          "results": [
+            "zh-ops-release#c0",
+            "zh-ops-network#c1",
+            "zh-ops-incident#c2",
+            "zh-ops-backup#c2",
+            "zh-ops-backup#c0",
+            "zh-ops-release#c2",
+            "zh-ops-incident#c1",
+            "zh-ops-network#c0",
+            "zh-ops-release#c1",
+            "zh-ops-backup#c1"
+          ],
+          "providerRequests": 0,
+          "cacheHits": 4
+        },
+        {
+          "id": "q-en-auth",
+          "language": "en",
+          "latencyMs": 1.84,
+          "latencySamples": [
+            5.44,
+            0.6,
+            0.727,
+            0.595
+          ],
+          "results": [
+            "en-api-auth#c0",
+            "en-api-errors#c1",
+            "en-api-webhook#c2",
+            "en-api-auth#c1",
+            "en-api-auth#c2",
+            "en-api-rate#c0",
+            "en-api-errors#c2",
+            "en-api-webhook#c1",
+            "en-api-rate#c1",
+            "en-api-webhook#c0"
+          ],
+          "providerRequests": 0,
+          "cacheHits": 4
+        },
+        {
+          "id": "q-en-rate",
+          "language": "en",
+          "latencyMs": 0.567,
+          "latencySamples": [
+            0.513,
+            0.516,
+            0.573,
+            0.665
+          ],
+          "results": [
+            "en-api-webhook#c2",
+            "en-api-errors#c1",
+            "en-api-errors#c2",
+            "en-api-rate#c0",
+            "en-api-rate#c2",
+            "en-api-auth#c0",
+            "en-api-webhook#c1",
+            "en-api-webhook#c0",
+            "en-api-rate#c1",
+            "en-api-errors#c0"
+          ],
+          "providerRequests": 0,
+          "cacheHits": 4
+        },
+        {
+          "id": "q-en-webhook",
+          "language": "en",
+          "latencyMs": 0.504,
+          "latencySamples": [
+            0.58,
+            0.494,
+            0.48,
+            0.46
+          ],
+          "results": [
+            "en-api-rate#c2",
+            "en-api-webhook#c0",
+            "en-api-auth#c0",
+            "en-api-auth#c1",
+            "en-api-auth#c2",
+            "en-api-errors#c0",
+            "en-api-errors#c1",
+            "en-api-errors#c2",
+            "en-api-rate#c0",
+            "en-api-rate#c1"
+          ],
+          "providerRequests": 0,
+          "cacheHits": 4
+        },
+        {
+          "id": "q-en-errors",
+          "language": "en",
+          "latencyMs": 0.48,
+          "latencySamples": [
+            0.456,
+            0.456,
+            0.503,
+            0.503
+          ],
+          "results": [
+            "en-api-errors#c2",
+            "en-api-errors#c0",
+            "en-api-webhook#c1",
+            "en-api-rate#c1",
+            "en-api-auth#c0",
+            "en-api-auth#c1",
+            "en-api-rate#c2",
+            "en-api-rate#c0",
+            "en-api-webhook#c2",
+            "en-api-errors#c1"
+          ],
+          "providerRequests": 0,
+          "cacheHits": 4
+        },
+        {
+          "id": "q-mixed-scope",
+          "language": "mixed",
+          "latencyMs": 2.185,
+          "latencySamples": [
+            5.689,
+            1.211,
+            0.935,
+            0.905
+          ],
+          "results": [
+            "mixed-scope#c0",
+            "zh-ops-incident#c0",
+            "zh-ops-incident#c1",
+            "mixed-read#c0",
+            "mixed-scope#c1",
+            "zh-ops-release#c0",
+            "mixed-cost#c1",
+            "mixed-cost#c0",
+            "mixed-index#c2",
+            "zh-ops-incident#c2"
+          ],
+          "providerRequests": 0,
+          "cacheHits": 4
+        },
+        {
+          "id": "q-mixed-index",
+          "language": "mixed",
+          "latencyMs": 1.012,
+          "latencySamples": [
+            0.94,
+            0.957,
+            0.955,
+            1.197
+          ],
+          "results": [
+            "mixed-index#c1",
+            "mixed-cost#c0",
+            "zh-ops-incident#c2",
+            "mixed-read#c2",
+            "zh-ops-release#c1",
+            "zh-ops-backup#c0",
+            "zh-ops-release#c2",
+            "mixed-cost#c1",
+            "zh-ops-release#c0",
+            "en-api-webhook#c0"
+          ],
+          "providerRequests": 0,
+          "cacheHits": 4
+        },
+        {
+          "id": "q-mixed-read",
+          "language": "mixed",
+          "latencyMs": 0.818,
+          "latencySamples": [
+            0.766,
+            0.763,
+            0.708,
+            1.035
+          ],
+          "results": [
+            "mixed-read#c1",
+            "zh-ops-backup#c1",
+            "zh-ops-release#c0",
+            "mixed-cost#c2",
+            "mixed-read#c0",
+            "zh-ops-release#c1",
+            "zh-ops-network#c0",
+            "mixed-read#c2",
+            "mixed-cost#c0",
+            "mixed-index#c0"
+          ],
+          "providerRequests": 0,
+          "cacheHits": 4
+        },
+        {
+          "id": "q-mixed-cost",
+          "language": "mixed",
+          "latencyMs": 0.912,
+          "latencySamples": [
+            1.022,
+            0.873,
+            0.848,
+            0.905
+          ],
+          "results": [
+            "mixed-cost#c0",
+            "en-api-errors#c2",
+            "zh-ops-network#c0",
+            "mixed-cost#c1",
+            "zh-ops-release#c0",
+            "mixed-index#c0",
+            "mixed-read#c1",
+            "mixed-read#c2",
+            "en-api-auth#c0",
+            "en-api-errors#c1"
+          ],
+          "providerRequests": 0,
+          "cacheHits": 4
+        },
+        {
+          "id": "q-multi-collection",
+          "language": "mixed",
+          "latencyMs": 1.143,
+          "latencySamples": [
+            0.79,
+            0.757,
+            1.56,
+            1.464
+          ],
+          "results": [
+            "en-api-rate#c0",
+            "en-api-webhook#c2",
+            "en-api-rate#c2",
+            "en-api-webhook#c1",
+            "en-api-webhook#c0",
+            "en-api-rate#c1",
+            "en-api-errors#c1",
+            "en-api-errors#c2",
+            "zh-ops-incident#c1",
+            "zh-ops-release#c1"
+          ],
+          "providerRequests": 0,
+          "cacheHits": 4
+        }
+      ]
+    },
+    {
+      "engine": "orama",
+      "layout": "shared",
+      "mode": "hybrid",
+      "overall": {
+        "recall5": 0.9231,
+        "recall10": 0.9231,
+        "ndcg5": 0.8323,
+        "ndcg10": 0.8323
+      },
+      "byLanguage": {
+        "zh": {
+          "recall5": 1,
+          "recall10": 1,
+          "ndcg5": 1,
+          "ndcg10": 1
+        },
+        "en": {
+          "recall5": 0.75,
+          "recall10": 0.75,
+          "ndcg5": 0.5327,
+          "ndcg10": 0.5327
+        },
+        "mixed": {
+          "recall5": 1,
+          "recall10": 1,
+          "ndcg5": 0.9377,
+          "ndcg10": 0.9377
+        }
+      },
+      "latency": {
+        "p50": 0.574,
+        "p95": 2.223,
+        "samples": 52
+      },
+      "perQuery": [
+        {
+          "id": "q-zh-backup",
+          "language": "zh",
+          "latencyMs": 0.907,
+          "latencySamples": [
+            2.115,
+            0.636,
+            0.457,
+            0.421
+          ],
+          "results": [
+            "zh-ops-backup#c1",
+            "zh-ops-backup#c0",
+            "zh-ops-backup#c2",
+            "zh-ops-release#c0",
+            "zh-ops-network#c0",
+            "zh-ops-incident#c0",
+            "zh-ops-incident#c2",
+            "zh-ops-release#c2",
+            "zh-ops-release#c1",
+            "zh-ops-network#c1"
+          ],
+          "providerRequests": 0,
+          "cacheHits": 4
+        },
+        {
+          "id": "q-zh-incident",
+          "language": "zh",
+          "latencyMs": 0.425,
+          "latencySamples": [
+            0.415,
+            0.432,
+            0.404,
+            0.447
+          ],
+          "results": [
+            "zh-ops-incident#c0",
+            "zh-ops-release#c2",
+            "zh-ops-incident#c1",
+            "zh-ops-incident#c2",
+            "zh-ops-network#c1",
+            "zh-ops-release#c0",
+            "zh-ops-backup#c0",
+            "zh-ops-network#c0",
+            "zh-ops-network#c2",
+            "zh-ops-backup#c2"
+          ],
+          "providerRequests": 0,
+          "cacheHits": 4
+        },
+        {
+          "id": "q-zh-network",
+          "language": "zh",
+          "latencyMs": 0.449,
+          "latencySamples": [
+            0.45,
+            0.424,
+            0.435,
+            0.486
+          ],
+          "results": [
+            "zh-ops-network#c0",
+            "zh-ops-network#c1",
+            "zh-ops-incident#c0",
+            "zh-ops-incident#c1",
+            "zh-ops-release#c1",
+            "zh-ops-backup#c0",
+            "zh-ops-backup#c2",
+            "zh-ops-network#c2",
+            "zh-ops-incident#c2",
+            "zh-ops-release#c0"
+          ],
+          "providerRequests": 0,
+          "cacheHits": 4
+        },
+        {
+          "id": "q-zh-release",
+          "language": "zh",
+          "latencyMs": 0.435,
+          "latencySamples": [
+            0.459,
+            0.438,
+            0.422,
+            0.42
+          ],
+          "results": [
+            "zh-ops-release#c0",
+            "zh-ops-release#c2",
+            "zh-ops-release#c1",
+            "zh-ops-backup#c1",
+            "zh-ops-network#c1",
+            "zh-ops-incident#c2",
+            "zh-ops-backup#c2",
+            "zh-ops-backup#c0",
+            "zh-ops-incident#c1",
+            "zh-ops-network#c0"
+          ],
+          "providerRequests": 0,
+          "cacheHits": 4
+        },
+        {
+          "id": "q-en-auth",
+          "language": "en",
+          "latencyMs": 0.613,
+          "latencySamples": [
+            0.708,
+            0.585,
+            0.584,
+            0.574
+          ],
+          "results": [
+            "en-api-auth#c0",
+            "en-api-auth#c1",
+            "en-api-webhook#c2",
+            "en-api-rate#c0",
+            "en-api-auth#c2",
+            "en-api-errors#c1",
+            "en-api-webhook#c1",
+            "en-api-errors#c0",
+            "en-api-webhook#c0",
+            "en-api-errors#c2"
+          ],
+          "providerRequests": 0,
+          "cacheHits": 4
+        },
+        {
+          "id": "q-en-rate",
+          "language": "en",
+          "latencyMs": 0.46,
+          "latencySamples": [
+            0.503,
+            0.553,
+            0.397,
+            0.386
+          ],
+          "results": [
+            "en-api-webhook#c2",
+            "en-api-rate#c0",
+            "en-api-errors#c2",
+            "en-api-rate#c2",
+            "en-api-errors#c1",
+            "en-api-auth#c0",
+            "en-api-errors#c0",
+            "en-api-rate#c1",
+            "en-api-webhook#c1",
+            "en-api-webhook#c0"
+          ],
+          "providerRequests": 0,
+          "cacheHits": 4
+        },
+        {
+          "id": "q-en-webhook",
+          "language": "en",
+          "latencyMs": 0.368,
+          "latencySamples": [
+            0.383,
+            0.369,
+            0.363,
+            0.358
+          ],
+          "results": [
+            "en-api-rate#c2",
+            "en-api-webhook#c0",
+            "en-api-webhook#c1",
+            "en-api-auth#c0",
+            "en-api-auth#c1",
+            "en-api-auth#c2",
+            "en-api-errors#c0",
+            "en-api-errors#c1",
+            "en-api-errors#c2",
+            "en-api-rate#c0"
+          ],
+          "providerRequests": 0,
+          "cacheHits": 4
+        },
+        {
+          "id": "q-en-errors",
+          "language": "en",
+          "latencyMs": 0.858,
+          "latencySamples": [
+            0.396,
+            0.382,
+            2.223,
+            0.431
+          ],
+          "results": [
+            "en-api-errors#c0",
+            "en-api-webhook#c1",
+            "en-api-auth#c1",
+            "en-api-errors#c2",
+            "en-api-auth#c0",
+            "en-api-webhook#c2",
+            "en-api-rate#c0",
+            "en-api-rate#c1",
+            "en-api-auth#c2",
+            "en-api-rate#c2"
+          ],
+          "providerRequests": 0,
+          "cacheHits": 4
+        },
+        {
+          "id": "q-mixed-scope",
+          "language": "mixed",
+          "latencyMs": 1.45,
+          "latencySamples": [
+            1.152,
+            1.566,
+            1.781,
+            1.3
+          ],
+          "results": [
+            "mixed-scope#c0",
+            "mixed-scope#c1",
+            "mixed-index#c2",
+            "mixed-cost#c0",
+            "en-api-auth#c1",
+            "zh-ops-backup#c1",
+            "zh-ops-incident#c0",
+            "zh-ops-incident#c1",
+            "mixed-read#c0",
+            "zh-ops-release#c0"
+          ],
+          "providerRequests": 0,
+          "cacheHits": 4
+        },
+        {
+          "id": "q-mixed-index",
+          "language": "mixed",
+          "latencyMs": 3.345,
+          "latencySamples": [
+            2.053,
+            4.909,
+            5.077,
+            1.339
+          ],
+          "results": [
+            "mixed-index#c1",
+            "mixed-cost#c0",
+            "mixed-cost#c1",
+            "mixed-index#c0",
+            "zh-ops-incident#c2",
+            "mixed-read#c2",
+            "zh-ops-release#c1",
+            "zh-ops-backup#c0",
+            "zh-ops-release#c2",
+            "zh-ops-release#c0"
+          ],
+          "providerRequests": 0,
+          "cacheHits": 4
+        },
+        {
+          "id": "q-mixed-read",
+          "language": "mixed",
+          "latencyMs": 1.019,
+          "latencySamples": [
+            1.025,
+            1.004,
+            1.08,
+            0.97
+          ],
+          "results": [
+            "mixed-read#c1",
+            "mixed-read#c0",
+            "mixed-read#c2",
+            "mixed-scope#c0",
+            "mixed-index#c1",
+            "zh-ops-backup#c1",
+            "zh-ops-release#c0",
+            "mixed-cost#c2",
+            "zh-ops-release#c1",
+            "zh-ops-network#c0"
+          ],
+          "providerRequests": 0,
+          "cacheHits": 4
+        },
+        {
+          "id": "q-mixed-cost",
+          "language": "mixed",
+          "latencyMs": 1.209,
+          "latencySamples": [
+            1.157,
+            1.218,
+            1.305,
+            1.156
+          ],
+          "results": [
+            "mixed-cost#c0",
+            "mixed-cost#c1",
+            "zh-ops-network#c0",
+            "mixed-index#c0",
+            "mixed-index#c1",
+            "mixed-scope#c0",
+            "mixed-cost#c2",
+            "en-api-errors#c2",
+            "zh-ops-release#c0",
+            "mixed-read#c1"
+          ],
+          "providerRequests": 0,
+          "cacheHits": 4
+        },
+        {
+          "id": "q-multi-collection",
+          "language": "mixed",
+          "latencyMs": 1.239,
+          "latencySamples": [
+            1.007,
+            1.247,
+            1.331,
+            1.372
+          ],
+          "results": [
+            "en-api-rate#c0",
+            "en-api-rate#c2",
+            "zh-ops-network#c0",
+            "en-api-webhook#c2",
+            "en-api-webhook#c1",
+            "en-api-webhook#c0",
+            "en-api-rate#c1",
+            "en-api-errors#c1",
+            "en-api-errors#c2",
+            "zh-ops-incident#c1"
+          ],
+          "providerRequests": 0,
+          "cacheHits": 4
+        }
+      ]
+    },
+    {
+      "engine": "orama",
+      "layout": "shared",
+      "mode": "lexical",
+      "overall": {
+        "recall5": 0.9231,
+        "recall10": 1,
+        "ndcg5": 0.8913,
+        "ndcg10": 0.9135
+      },
+      "byLanguage": {
+        "zh": {
+          "recall5": 1,
+          "recall10": 1,
+          "ndcg5": 1,
+          "ndcg10": 1
+        },
+        "en": {
+          "recall5": 0.75,
+          "recall10": 1,
+          "ndcg5": 0.75,
+          "ndcg10": 0.8223
+        },
+        "mixed": {
+          "recall5": 1,
+          "recall10": 1,
+          "ndcg5": 0.9174,
+          "ndcg10": 0.9174
+        }
+      },
+      "latency": {
+        "p50": 0.193,
+        "p95": 0.362,
+        "samples": 52
+      },
+      "perQuery": [
+        {
+          "id": "q-zh-backup",
+          "language": "zh",
+          "latencyMs": 0.202,
+          "latencySamples": [
+            0.292,
+            0.195,
+            0.163,
+            0.159
+          ],
+          "results": [
+            "zh-ops-backup#c1",
+            "zh-ops-backup#c0",
+            "zh-ops-backup#c2",
+            "zh-ops-release#c0"
+          ],
+          "providerRequests": 0,
+          "cacheHits": 0
+        },
+        {
+          "id": "q-zh-incident",
+          "language": "zh",
+          "latencyMs": 0.174,
+          "latencySamples": [
+            0.188,
+            0.172,
+            0.179,
+            0.156
+          ],
+          "results": [
+            "zh-ops-incident#c0",
+            "zh-ops-incident#c1",
+            "zh-ops-release#c2",
+            "zh-ops-incident#c2"
+          ],
+          "providerRequests": 0,
+          "cacheHits": 0
+        },
+        {
+          "id": "q-zh-network",
+          "language": "zh",
+          "latencyMs": 0.113,
+          "latencySamples": [
+            0.123,
+            0.11,
+            0.11,
+            0.108
+          ],
+          "results": [
+            "zh-ops-network#c0",
+            "zh-ops-network#c1"
+          ],
+          "providerRequests": 0,
+          "cacheHits": 0
+        },
+        {
+          "id": "q-zh-release",
+          "language": "zh",
+          "latencyMs": 0.163,
+          "latencySamples": [
+            0.168,
+            0.156,
+            0.158,
+            0.168
+          ],
+          "results": [
+            "zh-ops-release#c0",
+            "zh-ops-release#c1",
+            "zh-ops-release#c2",
+            "zh-ops-backup#c1"
+          ],
+          "providerRequests": 0,
+          "cacheHits": 0
+        },
+        {
+          "id": "q-en-auth",
+          "language": "en",
+          "latencyMs": 0.335,
+          "latencySamples": [
+            0.366,
+            0.355,
+            0.312,
+            0.305
+          ],
+          "results": [
+            "en-api-auth#c0",
+            "en-api-auth#c1",
+            "en-api-rate#c0",
+            "en-api-auth#c2",
+            "en-api-webhook#c2",
+            "en-api-webhook#c1",
+            "en-api-errors#c0",
+            "en-api-webhook#c0",
+            "en-api-errors#c1",
+            "en-api-rate#c1"
+          ],
+          "providerRequests": 0,
+          "cacheHits": 0
+        },
+        {
+          "id": "q-en-rate",
+          "language": "en",
+          "latencyMs": 0.31,
+          "latencySamples": [
+            0.302,
+            0.334,
+            0.302,
+            0.303
+          ],
+          "results": [
+            "en-api-rate#c0",
+            "en-api-webhook#c2",
+            "en-api-errors#c0",
+            "en-api-rate#c2",
+            "en-api-auth#c0",
+            "en-api-errors#c2",
+            "en-api-rate#c1",
+            "en-api-errors#c1",
+            "en-api-auth#c2",
+            "en-api-webhook#c0"
+          ],
+          "providerRequests": 0,
+          "cacheHits": 0
+        },
+        {
+          "id": "q-en-webhook",
+          "language": "en",
+          "latencyMs": 0.133,
+          "latencySamples": [
+            0.139,
+            0.137,
+            0.131,
+            0.123
+          ],
+          "results": [
+            "en-api-webhook#c1",
+            "en-api-rate#c2",
+            "en-api-webhook#c0"
+          ],
+          "providerRequests": 0,
+          "cacheHits": 0
+        },
+        {
+          "id": "q-en-errors",
+          "language": "en",
+          "latencyMs": 0.343,
+          "latencySamples": [
+            0.365,
+            0.342,
+            0.362,
+            0.304
+          ],
+          "results": [
+            "en-api-auth#c1",
+            "en-api-errors#c0",
+            "en-api-webhook#c1",
+            "en-api-webhook#c2",
+            "en-api-auth#c0",
+            "en-api-rate#c0",
+            "en-api-auth#c2",
+            "en-api-webhook#c0",
+            "en-api-errors#c2",
+            "en-api-errors#c1"
+          ],
+          "providerRequests": 0,
+          "cacheHits": 0
+        },
+        {
+          "id": "q-mixed-scope",
+          "language": "mixed",
+          "latencyMs": 0.214,
+          "latencySamples": [
+            0.246,
+            0.212,
+            0.193,
+            0.204
+          ],
+          "results": [
+            "mixed-scope#c0",
+            "en-api-auth#c1",
+            "mixed-scope#c1",
+            "mixed-index#c2",
+            "mixed-cost#c0",
+            "zh-ops-backup#c1"
+          ],
+          "providerRequests": 0,
+          "cacheHits": 0
+        },
+        {
+          "id": "q-mixed-index",
+          "language": "mixed",
+          "latencyMs": 0.168,
+          "latencySamples": [
+            0.169,
+            0.151,
+            0.154,
+            0.198
+          ],
+          "results": [
+            "mixed-index#c1",
+            "mixed-cost#c0",
+            "mixed-index#c0",
+            "mixed-cost#c1"
+          ],
+          "providerRequests": 0,
+          "cacheHits": 0
+        },
+        {
+          "id": "q-mixed-read",
+          "language": "mixed",
+          "latencyMs": 0.22,
+          "latencySamples": [
+            0.249,
+            0.226,
+            0.205,
+            0.2
+          ],
+          "results": [
+            "mixed-read#c1",
+            "mixed-read#c0",
+            "mixed-read#c2",
+            "mixed-scope#c0",
+            "mixed-index#c1"
+          ],
+          "providerRequests": 0,
+          "cacheHits": 0
+        },
+        {
+          "id": "q-mixed-cost",
+          "language": "mixed",
+          "latencyMs": 0.268,
+          "latencySamples": [
+            0.355,
+            0.245,
+            0.242,
+            0.23
+          ],
+          "results": [
+            "mixed-cost#c0",
+            "mixed-cost#c1",
+            "mixed-index#c1",
+            "mixed-cost#c2",
+            "zh-ops-network#c0",
+            "mixed-index#c0",
+            "mixed-scope#c0"
+          ],
+          "providerRequests": 0,
+          "cacheHits": 0
+        },
+        {
+          "id": "q-multi-collection",
+          "language": "mixed",
+          "latencyMs": 0.15,
+          "latencySamples": [
+            0.145,
+            0.141,
+            0.172,
+            0.142
+          ],
+          "results": [
+            "en-api-rate#c2",
+            "en-api-rate#c0",
+            "zh-ops-network#c0"
+          ],
+          "providerRequests": 0,
+          "cacheHits": 0
+        }
+      ]
+    },
+    {
+      "engine": "orama",
+      "layout": "shared",
+      "mode": "vector",
+      "overall": {
+        "recall5": 0.8077,
+        "recall10": 0.8846,
+        "ndcg5": 0.7182,
+        "ndcg10": 0.7405
+      },
+      "byLanguage": {
+        "zh": {
+          "recall5": 1,
+          "recall10": 1,
+          "ndcg5": 0.9077,
+          "ndcg10": 0.9077
+        },
+        "en": {
+          "recall5": 0.5,
+          "recall10": 0.75,
+          "ndcg5": 0.3577,
+          "ndcg10": 0.4299
+        },
+        "mixed": {
+          "recall5": 0.9,
+          "recall10": 0.9,
+          "ndcg5": 0.8551,
+          "ndcg10": 0.8551
+        }
+      },
+      "latency": {
+        "p50": 0.606,
+        "p95": 2.339,
+        "samples": 52
+      },
+      "perQuery": [
+        {
+          "id": "q-zh-backup",
+          "language": "zh",
+          "latencyMs": 0.516,
+          "latencySamples": [
+            0.726,
+            0.416,
+            0.441,
+            0.48
+          ],
+          "results": [
+            "zh-ops-backup#c1",
+            "zh-ops-network#c0",
+            "zh-ops-backup#c2",
+            "zh-ops-backup#c0",
+            "zh-ops-release#c0",
+            "zh-ops-incident#c0",
+            "zh-ops-incident#c2",
+            "zh-ops-release#c2",
+            "zh-ops-release#c1",
+            "zh-ops-network#c1"
+          ],
+          "providerRequests": 0,
+          "cacheHits": 4
+        },
+        {
+          "id": "q-zh-incident",
+          "language": "zh",
+          "latencyMs": 0.409,
+          "latencySamples": [
+            0.422,
+            0.408,
+            0.403,
+            0.404
+          ],
+          "results": [
+            "zh-ops-network#c1",
+            "zh-ops-incident#c0",
+            "zh-ops-release#c2",
+            "zh-ops-release#c0",
+            "zh-ops-incident#c2",
+            "zh-ops-incident#c1",
+            "zh-ops-backup#c0",
+            "zh-ops-network#c0",
+            "zh-ops-network#c2",
+            "zh-ops-backup#c2"
+          ],
+          "providerRequests": 0,
+          "cacheHits": 4
+        },
+        {
+          "id": "q-zh-network",
+          "language": "zh",
+          "latencyMs": 0.937,
+          "latencySamples": [
+            0.405,
+            0.5,
+            0.502,
+            2.339
+          ],
+          "results": [
+            "zh-ops-network#c0",
+            "zh-ops-network#c1",
+            "zh-ops-incident#c0",
+            "zh-ops-incident#c1",
+            "zh-ops-release#c1",
+            "zh-ops-backup#c0",
+            "zh-ops-backup#c2",
+            "zh-ops-network#c2",
+            "zh-ops-incident#c2",
+            "zh-ops-release#c0"
+          ],
+          "providerRequests": 0,
+          "cacheHits": 4
+        },
+        {
+          "id": "q-zh-release",
+          "language": "zh",
+          "latencyMs": 0.455,
+          "latencySamples": [
+            0.483,
+            0.494,
+            0.445,
+            0.396
+          ],
+          "results": [
+            "zh-ops-release#c0",
+            "zh-ops-network#c1",
+            "zh-ops-incident#c2",
+            "zh-ops-backup#c2",
+            "zh-ops-backup#c0",
+            "zh-ops-release#c2",
+            "zh-ops-incident#c1",
+            "zh-ops-network#c0",
+            "zh-ops-release#c1",
+            "zh-ops-backup#c1"
+          ],
+          "providerRequests": 0,
+          "cacheHits": 4
+        },
+        {
+          "id": "q-en-auth",
+          "language": "en",
+          "latencyMs": 0.416,
+          "latencySamples": [
+            0.592,
+            0.358,
+            0.358,
+            0.356
+          ],
+          "results": [
+            "en-api-auth#c0",
+            "en-api-errors#c1",
+            "en-api-webhook#c2",
+            "en-api-auth#c1",
+            "en-api-auth#c2",
+            "en-api-rate#c0",
+            "en-api-errors#c2",
+            "en-api-webhook#c1",
+            "en-api-rate#c1",
+            "en-api-webhook#c0"
+          ],
+          "providerRequests": 0,
+          "cacheHits": 4
+        },
+        {
+          "id": "q-en-rate",
+          "language": "en",
+          "latencyMs": 0.412,
+          "latencySamples": [
+            0.388,
+            0.463,
+            0.405,
+            0.394
+          ],
+          "results": [
+            "en-api-webhook#c2",
+            "en-api-errors#c1",
+            "en-api-errors#c2",
+            "en-api-rate#c0",
+            "en-api-rate#c2",
+            "en-api-auth#c0",
+            "en-api-webhook#c1",
+            "en-api-webhook#c0",
+            "en-api-rate#c1",
+            "en-api-errors#c0"
+          ],
+          "providerRequests": 0,
+          "cacheHits": 4
+        },
+        {
+          "id": "q-en-webhook",
+          "language": "en",
+          "latencyMs": 0.839,
+          "latencySamples": [
+            0.761,
+            1.26,
+            0.831,
+            0.503
+          ],
+          "results": [
+            "en-api-rate#c2",
+            "en-api-webhook#c0",
+            "en-api-auth#c0",
+            "en-api-auth#c1",
+            "en-api-auth#c2",
+            "en-api-errors#c0",
+            "en-api-errors#c1",
+            "en-api-errors#c2",
+            "en-api-rate#c0",
+            "en-api-rate#c1"
+          ],
+          "providerRequests": 0,
+          "cacheHits": 4
+        },
+        {
+          "id": "q-en-errors",
+          "language": "en",
+          "latencyMs": 0.529,
+          "latencySamples": [
+            0.451,
+            0.385,
+            0.606,
+            0.675
+          ],
+          "results": [
+            "en-api-errors#c2",
+            "en-api-errors#c0",
+            "en-api-webhook#c1",
+            "en-api-rate#c1",
+            "en-api-auth#c0",
+            "en-api-auth#c1",
+            "en-api-rate#c2",
+            "en-api-rate#c0",
+            "en-api-webhook#c2",
+            "en-api-errors#c1"
+          ],
+          "providerRequests": 0,
+          "cacheHits": 4
+        },
+        {
+          "id": "q-mixed-scope",
+          "language": "mixed",
+          "latencyMs": 3.586,
+          "latencySamples": [
+            6.717,
+            4.651,
+            1.641,
+            1.335
+          ],
+          "results": [
+            "mixed-scope#c0",
+            "zh-ops-incident#c0",
+            "zh-ops-incident#c1",
+            "mixed-read#c0",
+            "mixed-scope#c1",
+            "zh-ops-release#c0",
+            "mixed-cost#c1",
+            "mixed-cost#c0",
+            "mixed-index#c2",
+            "zh-ops-incident#c2"
+          ],
+          "providerRequests": 0,
+          "cacheHits": 4
+        },
+        {
+          "id": "q-mixed-index",
+          "language": "mixed",
+          "latencyMs": 1.504,
+          "latencySamples": [
+            1.324,
+            1.453,
+            1.441,
+            1.798
+          ],
+          "results": [
+            "mixed-index#c1",
+            "mixed-cost#c0",
+            "zh-ops-incident#c2",
+            "mixed-read#c2",
+            "zh-ops-release#c1",
+            "zh-ops-backup#c0",
+            "zh-ops-release#c2",
+            "mixed-cost#c1",
+            "zh-ops-release#c0",
+            "en-api-webhook#c0"
+          ],
+          "providerRequests": 0,
+          "cacheHits": 4
+        },
+        {
+          "id": "q-mixed-read",
+          "language": "mixed",
+          "latencyMs": 1.111,
+          "latencySamples": [
+            1.325,
+            1.03,
+            1.062,
+            1.026
+          ],
+          "results": [
+            "mixed-read#c1",
+            "zh-ops-backup#c1",
+            "zh-ops-release#c0",
+            "mixed-cost#c2",
+            "mixed-read#c0",
+            "zh-ops-release#c1",
+            "zh-ops-network#c0",
+            "mixed-read#c2",
+            "mixed-cost#c0",
+            "mixed-index#c0"
+          ],
+          "providerRequests": 0,
+          "cacheHits": 4
+        },
+        {
+          "id": "q-mixed-cost",
+          "language": "mixed",
+          "latencyMs": 1.343,
+          "latencySamples": [
+            1.35,
+            1.465,
+            1.281,
+            1.274
+          ],
+          "results": [
+            "mixed-cost#c0",
+            "en-api-errors#c2",
+            "zh-ops-network#c0",
+            "mixed-cost#c1",
+            "zh-ops-release#c0",
+            "mixed-index#c0",
+            "mixed-read#c1",
+            "mixed-read#c2",
+            "en-api-auth#c0",
+            "en-api-errors#c1"
+          ],
+          "providerRequests": 0,
+          "cacheHits": 4
+        },
+        {
+          "id": "q-multi-collection",
+          "language": "mixed",
+          "latencyMs": 0.842,
+          "latencySamples": [
+            0.729,
+            0.863,
+            0.835,
+            0.94
+          ],
+          "results": [
+            "en-api-rate#c0",
+            "en-api-webhook#c2",
+            "en-api-rate#c2",
+            "en-api-webhook#c1",
+            "en-api-webhook#c0",
+            "en-api-rate#c1",
+            "en-api-errors#c1",
+            "en-api-errors#c2",
+            "zh-ops-incident#c1",
+            "zh-ops-release#c1"
+          ],
+          "providerRequests": 0,
+          "cacheHits": 4
+        }
+      ]
+    },
+    {
+      "engine": "orama",
+      "layout": "per-collection",
+      "mode": "hybrid",
+      "overall": {
+        "recall5": 0.9231,
+        "recall10": 0.9231,
+        "ndcg5": 0.8323,
+        "ndcg10": 0.8323
+      },
+      "byLanguage": {
+        "zh": {
+          "recall5": 1,
+          "recall10": 1,
+          "ndcg5": 1,
+          "ndcg10": 1
+        },
+        "en": {
+          "recall5": 0.75,
+          "recall10": 0.75,
+          "ndcg5": 0.5327,
+          "ndcg10": 0.5327
+        },
+        "mixed": {
+          "recall5": 1,
+          "recall10": 1,
+          "ndcg5": 0.9377,
+          "ndcg10": 0.9377
+        }
+      },
+      "latency": {
+        "p50": 0.591,
+        "p95": 1.657,
+        "samples": 52
+      },
+      "perQuery": [
+        {
+          "id": "q-zh-backup",
+          "language": "zh",
+          "latencyMs": 0.636,
+          "latencySamples": [
+            0.769,
+            0.621,
+            0.565,
+            0.587
+          ],
+          "results": [
+            "zh-ops-backup#c1",
+            "zh-ops-backup#c0",
+            "zh-ops-backup#c2",
+            "zh-ops-release#c0",
+            "zh-ops-network#c0",
+            "zh-ops-incident#c0",
+            "zh-ops-incident#c2",
+            "zh-ops-release#c2",
+            "zh-ops-release#c1",
+            "zh-ops-network#c1"
+          ],
+          "providerRequests": 0,
+          "cacheHits": 4
+        },
+        {
+          "id": "q-zh-incident",
+          "language": "zh",
+          "latencyMs": 0.6,
+          "latencySamples": [
+            0.637,
+            0.618,
+            0.583,
+            0.56
+          ],
+          "results": [
+            "zh-ops-incident#c0",
+            "zh-ops-release#c2",
+            "zh-ops-incident#c1",
+            "zh-ops-incident#c2",
+            "zh-ops-network#c1",
+            "zh-ops-release#c0",
+            "zh-ops-backup#c0",
+            "zh-ops-network#c0",
+            "zh-ops-network#c2",
+            "zh-ops-backup#c2"
+          ],
+          "providerRequests": 0,
+          "cacheHits": 4
+        },
+        {
+          "id": "q-zh-network",
+          "language": "zh",
+          "latencyMs": 0.572,
+          "latencySamples": [
+            0.566,
+            0.547,
+            0.54,
+            0.634
+          ],
+          "results": [
+            "zh-ops-network#c0",
+            "zh-ops-network#c1",
+            "zh-ops-incident#c0",
+            "zh-ops-incident#c1",
+            "zh-ops-release#c1",
+            "zh-ops-backup#c0",
+            "zh-ops-backup#c2",
+            "zh-ops-network#c2",
+            "zh-ops-incident#c2",
+            "zh-ops-release#c0"
+          ],
+          "providerRequests": 0,
+          "cacheHits": 4
+        },
+        {
+          "id": "q-zh-release",
+          "language": "zh",
+          "latencyMs": 0.549,
+          "latencySamples": [
+            0.559,
+            0.524,
+            0.566,
+            0.549
+          ],
+          "results": [
+            "zh-ops-release#c0",
+            "zh-ops-release#c2",
+            "zh-ops-release#c1",
+            "zh-ops-backup#c1",
+            "zh-ops-network#c1",
+            "zh-ops-incident#c2",
+            "zh-ops-backup#c2",
+            "zh-ops-backup#c0",
+            "zh-ops-incident#c1",
+            "zh-ops-network#c0"
+          ],
+          "providerRequests": 0,
+          "cacheHits": 4
+        },
+        {
+          "id": "q-en-auth",
+          "language": "en",
+          "latencyMs": 0.57,
+          "latencySamples": [
+            0.591,
+            0.511,
+            0.529,
+            0.649
+          ],
+          "results": [
+            "en-api-auth#c0",
+            "en-api-auth#c1",
+            "en-api-webhook#c2",
+            "en-api-rate#c0",
+            "en-api-auth#c2",
+            "en-api-errors#c1",
+            "en-api-webhook#c1",
+            "en-api-errors#c0",
+            "en-api-webhook#c0",
+            "en-api-errors#c2"
+          ],
+          "providerRequests": 0,
+          "cacheHits": 4
+        },
+        {
+          "id": "q-en-rate",
+          "language": "en",
+          "latencyMs": 0.525,
+          "latencySamples": [
+            0.575,
+            0.535,
+            0.494,
+            0.498
+          ],
+          "results": [
+            "en-api-webhook#c2",
+            "en-api-rate#c0",
+            "en-api-errors#c2",
+            "en-api-rate#c2",
+            "en-api-errors#c1",
+            "en-api-auth#c0",
+            "en-api-errors#c0",
+            "en-api-rate#c1",
+            "en-api-webhook#c1",
+            "en-api-webhook#c0"
+          ],
+          "providerRequests": 0,
+          "cacheHits": 4
+        },
+        {
+          "id": "q-en-webhook",
+          "language": "en",
+          "latencyMs": 0.468,
+          "latencySamples": [
+            0.481,
+            0.474,
+            0.454,
+            0.463
+          ],
+          "results": [
+            "en-api-rate#c2",
+            "en-api-webhook#c0",
+            "en-api-webhook#c1",
+            "en-api-auth#c0",
+            "en-api-auth#c1",
+            "en-api-auth#c2",
+            "en-api-errors#c0",
+            "en-api-errors#c1",
+            "en-api-errors#c2",
+            "en-api-rate#c0"
+          ],
+          "providerRequests": 0,
+          "cacheHits": 4
+        },
+        {
+          "id": "q-en-errors",
+          "language": "en",
+          "latencyMs": 0.501,
+          "latencySamples": [
+            0.503,
+            0.504,
+            0.521,
+            0.477
+          ],
+          "results": [
+            "en-api-errors#c0",
+            "en-api-webhook#c1",
+            "en-api-auth#c1",
+            "en-api-errors#c2",
+            "en-api-auth#c0",
+            "en-api-webhook#c2",
+            "en-api-rate#c0",
+            "en-api-rate#c1",
+            "en-api-auth#c2",
+            "en-api-rate#c2"
+          ],
+          "providerRequests": 0,
+          "cacheHits": 4
+        },
+        {
+          "id": "q-mixed-scope",
+          "language": "mixed",
+          "latencyMs": 0.905,
+          "latencySamples": [
+            0.951,
+            0.91,
+            0.881,
+            0.878
+          ],
+          "results": [
+            "mixed-scope#c0",
+            "mixed-scope#c1",
+            "mixed-index#c2",
+            "mixed-cost#c0",
+            "en-api-auth#c1",
+            "zh-ops-backup#c1",
+            "zh-ops-incident#c0",
+            "zh-ops-incident#c1",
+            "mixed-read#c0",
+            "zh-ops-release#c0"
+          ],
+          "providerRequests": 0,
+          "cacheHits": 4
+        },
+        {
+          "id": "q-mixed-index",
+          "language": "mixed",
+          "latencyMs": 1.06,
+          "latencySamples": [
+            0.942,
+            1.542,
+            0.891,
+            0.866
+          ],
+          "results": [
+            "mixed-index#c1",
+            "mixed-cost#c0",
+            "mixed-cost#c1",
+            "mixed-index#c0",
+            "zh-ops-incident#c2",
+            "mixed-read#c2",
+            "zh-ops-release#c1",
+            "zh-ops-backup#c0",
+            "zh-ops-release#c2",
+            "zh-ops-release#c0"
+          ],
+          "providerRequests": 0,
+          "cacheHits": 4
+        },
+        {
+          "id": "q-mixed-read",
+          "language": "mixed",
+          "latencyMs": 0.763,
+          "latencySamples": [
+            0.706,
+            0.698,
+            0.806,
+            0.843
+          ],
+          "results": [
+            "mixed-read#c1",
+            "mixed-read#c0",
+            "mixed-read#c2",
+            "mixed-scope#c0",
+            "mixed-index#c1",
+            "zh-ops-backup#c1",
+            "zh-ops-release#c0",
+            "mixed-cost#c2",
+            "zh-ops-release#c1",
+            "zh-ops-network#c0"
+          ],
+          "providerRequests": 0,
+          "cacheHits": 4
+        },
+        {
+          "id": "q-mixed-cost",
+          "language": "mixed",
+          "latencyMs": 2.474,
+          "latencySamples": [
+            1.657,
+            1.513,
+            4.622,
+            2.107
+          ],
+          "results": [
+            "mixed-cost#c0",
+            "mixed-cost#c1",
+            "zh-ops-network#c0",
+            "mixed-index#c0",
+            "mixed-index#c1",
+            "mixed-scope#c0",
+            "mixed-cost#c2",
+            "en-api-errors#c2",
+            "zh-ops-release#c0",
+            "mixed-read#c1"
+          ],
+          "providerRequests": 0,
+          "cacheHits": 4
+        },
+        {
+          "id": "q-multi-collection",
+          "language": "mixed",
+          "latencyMs": 0.848,
+          "latencySamples": [
+            0.916,
+            0.89,
+            0.781,
+            0.806
+          ],
+          "results": [
+            "en-api-rate#c0",
+            "en-api-rate#c2",
+            "zh-ops-network#c0",
+            "en-api-webhook#c2",
+            "en-api-webhook#c1",
+            "en-api-webhook#c0",
+            "en-api-rate#c1",
+            "en-api-errors#c1",
+            "en-api-errors#c2",
+            "zh-ops-incident#c1"
+          ],
+          "providerRequests": 0,
+          "cacheHits": 4
+        }
+      ]
+    },
+    {
+      "engine": "orama",
+      "layout": "per-collection",
+      "mode": "lexical",
+      "overall": {
+        "recall5": 0.9231,
+        "recall10": 1,
+        "ndcg5": 0.8913,
+        "ndcg10": 0.9135
+      },
+      "byLanguage": {
+        "zh": {
+          "recall5": 1,
+          "recall10": 1,
+          "ndcg5": 1,
+          "ndcg10": 1
+        },
+        "en": {
+          "recall5": 0.75,
+          "recall10": 1,
+          "ndcg5": 0.75,
+          "ndcg10": 0.8223
+        },
+        "mixed": {
+          "recall5": 1,
+          "recall10": 1,
+          "ndcg5": 0.9174,
+          "ndcg10": 0.9174
+        }
+      },
+      "latency": {
+        "p50": 0.198,
+        "p95": 0.359,
+        "samples": 52
+      },
+      "perQuery": [
+        {
+          "id": "q-zh-backup",
+          "language": "zh",
+          "latencyMs": 0.2,
+          "latencySamples": [
+            0.242,
+            0.207,
+            0.183,
+            0.169
+          ],
+          "results": [
+            "zh-ops-backup#c1",
+            "zh-ops-backup#c0",
+            "zh-ops-backup#c2",
+            "zh-ops-release#c0"
+          ],
+          "providerRequests": 0,
+          "cacheHits": 0
+        },
+        {
+          "id": "q-zh-incident",
+          "language": "zh",
+          "latencyMs": 0.185,
+          "latencySamples": [
+            0.193,
+            0.169,
+            0.213,
+            0.166
+          ],
+          "results": [
+            "zh-ops-incident#c0",
+            "zh-ops-incident#c1",
+            "zh-ops-release#c2",
+            "zh-ops-incident#c2"
+          ],
+          "providerRequests": 0,
+          "cacheHits": 0
+        },
+        {
+          "id": "q-zh-network",
+          "language": "zh",
+          "latencyMs": 0.123,
+          "latencySamples": [
+            0.143,
+            0.115,
+            0.115,
+            0.12
+          ],
+          "results": [
+            "zh-ops-network#c0",
+            "zh-ops-network#c1"
+          ],
+          "providerRequests": 0,
+          "cacheHits": 0
+        },
+        {
+          "id": "q-zh-release",
+          "language": "zh",
+          "latencyMs": 0.591,
+          "latencySamples": [
+            1.671,
+            0.216,
+            0.302,
+            0.174
+          ],
+          "results": [
+            "zh-ops-release#c0",
+            "zh-ops-release#c1",
+            "zh-ops-release#c2",
+            "zh-ops-backup#c1"
+          ],
+          "providerRequests": 0,
+          "cacheHits": 0
+        },
+        {
+          "id": "q-en-auth",
+          "language": "en",
+          "latencyMs": 1.265,
+          "latencySamples": [
+            0.337,
+            4.121,
+            0.314,
+            0.288
+          ],
+          "results": [
+            "en-api-auth#c0",
+            "en-api-auth#c1",
+            "en-api-rate#c0",
+            "en-api-auth#c2",
+            "en-api-webhook#c2",
+            "en-api-webhook#c1",
+            "en-api-errors#c0",
+            "en-api-webhook#c0",
+            "en-api-errors#c1",
+            "en-api-rate#c1"
+          ],
+          "providerRequests": 0,
+          "cacheHits": 0
+        },
+        {
+          "id": "q-en-rate",
+          "language": "en",
+          "latencyMs": 0.312,
+          "latencySamples": [
+            0.309,
+            0.28,
+            0.34,
+            0.317
+          ],
+          "results": [
+            "en-api-rate#c0",
+            "en-api-webhook#c2",
+            "en-api-errors#c0",
+            "en-api-rate#c2",
+            "en-api-auth#c0",
+            "en-api-errors#c2",
+            "en-api-rate#c1",
+            "en-api-errors#c1",
+            "en-api-auth#c2",
+            "en-api-webhook#c0"
+          ],
+          "providerRequests": 0,
+          "cacheHits": 0
+        },
+        {
+          "id": "q-en-webhook",
+          "language": "en",
+          "latencyMs": 0.143,
+          "latencySamples": [
+            0.15,
+            0.14,
+            0.147,
+            0.133
+          ],
+          "results": [
+            "en-api-webhook#c1",
+            "en-api-rate#c2",
+            "en-api-webhook#c0"
+          ],
+          "providerRequests": 0,
+          "cacheHits": 0
+        },
+        {
+          "id": "q-en-errors",
+          "language": "en",
+          "latencyMs": 0.321,
+          "latencySamples": [
+            0.301,
+            0.359,
+            0.296,
+            0.329
+          ],
+          "results": [
+            "en-api-auth#c1",
+            "en-api-errors#c0",
+            "en-api-webhook#c1",
+            "en-api-webhook#c2",
+            "en-api-auth#c0",
+            "en-api-rate#c0",
+            "en-api-auth#c2",
+            "en-api-webhook#c0",
+            "en-api-errors#c2",
+            "en-api-errors#c1"
+          ],
+          "providerRequests": 0,
+          "cacheHits": 0
+        },
+        {
+          "id": "q-mixed-scope",
+          "language": "mixed",
+          "latencyMs": 0.206,
+          "latencySamples": [
+            0.228,
+            0.202,
+            0.199,
+            0.193
+          ],
+          "results": [
+            "mixed-scope#c0",
+            "en-api-auth#c1",
+            "mixed-scope#c1",
+            "mixed-index#c2",
+            "mixed-cost#c0",
+            "zh-ops-backup#c1"
+          ],
+          "providerRequests": 0,
+          "cacheHits": 0
+        },
+        {
+          "id": "q-mixed-index",
+          "language": "mixed",
+          "latencyMs": 0.151,
+          "latencySamples": [
+            0.161,
+            0.151,
+            0.147,
+            0.146
+          ],
+          "results": [
+            "mixed-index#c1",
+            "mixed-cost#c0",
+            "mixed-index#c0",
+            "mixed-cost#c1"
+          ],
+          "providerRequests": 0,
+          "cacheHits": 0
+        },
+        {
+          "id": "q-mixed-read",
+          "language": "mixed",
+          "latencyMs": 0.198,
+          "latencySamples": [
+            0.213,
+            0.186,
+            0.194,
+            0.198
+          ],
+          "results": [
+            "mixed-read#c1",
+            "mixed-read#c0",
+            "mixed-read#c2",
+            "mixed-scope#c0",
+            "mixed-index#c1"
+          ],
+          "providerRequests": 0,
+          "cacheHits": 0
+        },
+        {
+          "id": "q-mixed-cost",
+          "language": "mixed",
+          "latencyMs": 0.241,
+          "latencySamples": [
+            0.24,
+            0.229,
+            0.239,
+            0.258
+          ],
+          "results": [
+            "mixed-cost#c0",
+            "mixed-cost#c1",
+            "mixed-index#c1",
+            "mixed-cost#c2",
+            "zh-ops-network#c0",
+            "mixed-index#c0",
+            "mixed-scope#c0"
+          ],
+          "providerRequests": 0,
+          "cacheHits": 0
+        },
+        {
+          "id": "q-multi-collection",
+          "language": "mixed",
+          "latencyMs": 0.143,
+          "latencySamples": [
+            0.153,
+            0.141,
+            0.14,
+            0.139
+          ],
+          "results": [
+            "en-api-rate#c2",
+            "en-api-rate#c0",
+            "zh-ops-network#c0"
+          ],
+          "providerRequests": 0,
+          "cacheHits": 0
+        }
+      ]
+    },
+    {
+      "engine": "orama",
+      "layout": "per-collection",
+      "mode": "vector",
+      "overall": {
+        "recall5": 0.8077,
+        "recall10": 0.8846,
+        "ndcg5": 0.7182,
+        "ndcg10": 0.7405
+      },
+      "byLanguage": {
+        "zh": {
+          "recall5": 1,
+          "recall10": 1,
+          "ndcg5": 0.9077,
+          "ndcg10": 0.9077
+        },
+        "en": {
+          "recall5": 0.5,
+          "recall10": 0.75,
+          "ndcg5": 0.3577,
+          "ndcg10": 0.4299
+        },
+        "mixed": {
+          "recall5": 0.9,
+          "recall10": 0.9,
+          "ndcg5": 0.8551,
+          "ndcg10": 0.8551
+        }
+      },
+      "latency": {
+        "p50": 0.565,
+        "p95": 0.977,
+        "samples": 52
+      },
+      "perQuery": [
+        {
+          "id": "q-zh-backup",
+          "language": "zh",
+          "latencyMs": 0.723,
+          "latencySamples": [
+            0.675,
+            0.588,
+            0.695,
+            0.932
+          ],
+          "results": [
+            "zh-ops-backup#c1",
+            "zh-ops-network#c0",
+            "zh-ops-backup#c2",
+            "zh-ops-backup#c0",
+            "zh-ops-release#c0",
+            "zh-ops-incident#c0",
+            "zh-ops-incident#c2",
+            "zh-ops-release#c2",
+            "zh-ops-release#c1",
+            "zh-ops-network#c1"
+          ],
+          "providerRequests": 0,
+          "cacheHits": 4
+        },
+        {
+          "id": "q-zh-incident",
+          "language": "zh",
+          "latencyMs": 0.556,
+          "latencySamples": [
+            0.621,
+            0.565,
+            0.527,
+            0.514
+          ],
+          "results": [
+            "zh-ops-network#c1",
+            "zh-ops-incident#c0",
+            "zh-ops-release#c2",
+            "zh-ops-release#c0",
+            "zh-ops-incident#c2",
+            "zh-ops-incident#c1",
+            "zh-ops-backup#c0",
+            "zh-ops-network#c0",
+            "zh-ops-network#c2",
+            "zh-ops-backup#c2"
+          ],
+          "providerRequests": 0,
+          "cacheHits": 4
+        },
+        {
+          "id": "q-zh-network",
+          "language": "zh",
+          "latencyMs": 0.514,
+          "latencySamples": [
+            0.544,
+            0.514,
+            0.495,
+            0.502
+          ],
+          "results": [
+            "zh-ops-network#c0",
+            "zh-ops-network#c1",
+            "zh-ops-incident#c0",
+            "zh-ops-incident#c1",
+            "zh-ops-release#c1",
+            "zh-ops-backup#c0",
+            "zh-ops-backup#c2",
+            "zh-ops-network#c2",
+            "zh-ops-incident#c2",
+            "zh-ops-release#c0"
+          ],
+          "providerRequests": 0,
+          "cacheHits": 4
+        },
+        {
+          "id": "q-zh-release",
+          "language": "zh",
+          "latencyMs": 0.53,
+          "latencySamples": [
+            0.582,
+            0.539,
+            0.519,
+            0.481
+          ],
+          "results": [
+            "zh-ops-release#c0",
+            "zh-ops-network#c1",
+            "zh-ops-incident#c2",
+            "zh-ops-backup#c2",
+            "zh-ops-backup#c0",
+            "zh-ops-release#c2",
+            "zh-ops-incident#c1",
+            "zh-ops-network#c0",
+            "zh-ops-release#c1",
+            "zh-ops-backup#c1"
+          ],
+          "providerRequests": 0,
+          "cacheHits": 4
+        },
+        {
+          "id": "q-en-auth",
+          "language": "en",
+          "latencyMs": 0.468,
+          "latencySamples": [
+            0.503,
+            0.474,
+            0.449,
+            0.444
+          ],
+          "results": [
+            "en-api-auth#c0",
+            "en-api-errors#c1",
+            "en-api-webhook#c2",
+            "en-api-auth#c1",
+            "en-api-auth#c2",
+            "en-api-rate#c0",
+            "en-api-errors#c2",
+            "en-api-webhook#c1",
+            "en-api-rate#c1",
+            "en-api-webhook#c0"
+          ],
+          "providerRequests": 0,
+          "cacheHits": 4
+        },
+        {
+          "id": "q-en-rate",
+          "language": "en",
+          "latencyMs": 0.439,
+          "latencySamples": [
+            0.445,
+            0.431,
+            0.43,
+            0.451
+          ],
+          "results": [
+            "en-api-webhook#c2",
+            "en-api-errors#c1",
+            "en-api-errors#c2",
+            "en-api-rate#c0",
+            "en-api-rate#c2",
+            "en-api-auth#c0",
+            "en-api-webhook#c1",
+            "en-api-webhook#c0",
+            "en-api-rate#c1",
+            "en-api-errors#c0"
+          ],
+          "providerRequests": 0,
+          "cacheHits": 4
+        },
+        {
+          "id": "q-en-webhook",
+          "language": "en",
+          "latencyMs": 0.456,
+          "latencySamples": [
+            0.45,
+            0.464,
+            0.475,
+            0.437
+          ],
+          "results": [
+            "en-api-rate#c2",
+            "en-api-webhook#c0",
+            "en-api-auth#c0",
+            "en-api-auth#c1",
+            "en-api-auth#c2",
+            "en-api-errors#c0",
+            "en-api-errors#c1",
+            "en-api-errors#c2",
+            "en-api-rate#c0",
+            "en-api-rate#c1"
+          ],
+          "providerRequests": 0,
+          "cacheHits": 4
+        },
+        {
+          "id": "q-en-errors",
+          "language": "en",
+          "latencyMs": 0.436,
+          "latencySamples": [
+            0.438,
+            0.434,
+            0.441,
+            0.431
+          ],
+          "results": [
+            "en-api-errors#c2",
+            "en-api-errors#c0",
+            "en-api-webhook#c1",
+            "en-api-rate#c1",
+            "en-api-auth#c0",
+            "en-api-auth#c1",
+            "en-api-rate#c2",
+            "en-api-rate#c0",
+            "en-api-webhook#c2",
+            "en-api-errors#c1"
+          ],
+          "providerRequests": 0,
+          "cacheHits": 4
+        },
+        {
+          "id": "q-mixed-scope",
+          "language": "mixed",
+          "latencyMs": 0.928,
+          "latencySamples": [
+            0.922,
+            0.862,
+            0.952,
+            0.977
+          ],
+          "results": [
+            "mixed-scope#c0",
+            "zh-ops-incident#c0",
+            "zh-ops-incident#c1",
+            "mixed-read#c0",
+            "mixed-scope#c1",
+            "zh-ops-release#c0",
+            "mixed-cost#c1",
+            "mixed-cost#c0",
+            "mixed-index#c2",
+            "zh-ops-incident#c2"
+          ],
+          "providerRequests": 0,
+          "cacheHits": 4
+        },
+        {
+          "id": "q-mixed-index",
+          "language": "mixed",
+          "latencyMs": 0.903,
+          "latencySamples": [
+            0.922,
+            0.891,
+            0.884,
+            0.917
+          ],
+          "results": [
+            "mixed-index#c1",
+            "mixed-cost#c0",
+            "zh-ops-incident#c2",
+            "mixed-read#c2",
+            "zh-ops-release#c1",
+            "zh-ops-backup#c0",
+            "zh-ops-release#c2",
+            "mixed-cost#c1",
+            "zh-ops-release#c0",
+            "en-api-webhook#c0"
+          ],
+          "providerRequests": 0,
+          "cacheHits": 4
+        },
+        {
+          "id": "q-mixed-read",
+          "language": "mixed",
+          "latencyMs": 0.75,
+          "latencySamples": [
+            0.723,
+            0.714,
+            0.708,
+            0.857
+          ],
+          "results": [
+            "mixed-read#c1",
+            "zh-ops-backup#c1",
+            "zh-ops-release#c0",
+            "mixed-cost#c2",
+            "mixed-read#c0",
+            "zh-ops-release#c1",
+            "zh-ops-network#c0",
+            "mixed-read#c2",
+            "mixed-cost#c0",
+            "mixed-index#c0"
+          ],
+          "providerRequests": 0,
+          "cacheHits": 4
+        },
+        {
+          "id": "q-mixed-cost",
+          "language": "mixed",
+          "latencyMs": 0.952,
+          "latencySamples": [
+            0.948,
+            1.004,
+            0.977,
+            0.877
+          ],
+          "results": [
+            "mixed-cost#c0",
+            "en-api-errors#c2",
+            "zh-ops-network#c0",
+            "mixed-cost#c1",
+            "zh-ops-release#c0",
+            "mixed-index#c0",
+            "mixed-read#c1",
+            "mixed-read#c2",
+            "en-api-auth#c0",
+            "en-api-errors#c1"
+          ],
+          "providerRequests": 0,
+          "cacheHits": 4
+        },
+        {
+          "id": "q-multi-collection",
+          "language": "mixed",
+          "latencyMs": 0.685,
+          "latencySamples": [
+            0.657,
+            0.65,
+            0.67,
+            0.762
+          ],
+          "results": [
+            "en-api-rate#c0",
+            "en-api-webhook#c2",
+            "en-api-rate#c2",
+            "en-api-webhook#c1",
+            "en-api-webhook#c0",
+            "en-api-rate#c1",
+            "en-api-errors#c1",
+            "en-api-errors#c2",
+            "zh-ops-incident#c1",
+            "zh-ops-release#c1"
+          ],
+          "providerRequests": 0,
+          "cacheHits": 4
+        }
+      ]
+    }
+  ],
+  "integrity": {
+    "fts5-shared": "ok",
+    "fts5-per-collection": "ok",
+    "orama-shared": "ok",
+    "orama-per-collection": "ok"
+  },
+  "cost": {
+    "currency": null,
+    "basis": "Deterministic fixture run; no external requests or model charge.",
+    "actualExternalRequests": 0,
+    "actualExternalTexts": 0,
+    "recordedCollectionRequests": 0,
+    "recordedCollectionTexts": 0,
+    "warmProviderRequests": 0,
+    "generationCalls": 0
+  }
+}

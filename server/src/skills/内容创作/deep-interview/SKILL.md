@@ -1,12 +1,12 @@
 ---
-id: deep-interview
 name: deep-interview
-displayName: 深度访谈
-description: 通过逐层追问和具体经历还原，把模糊叙述推进成有信息密度的访谈内容。
-version: 1.0.0
-source: Mira Lab
-category: 内容创作
-visibility: public
+description: "通过逐层追问和具体经历还原，把模糊叙述推进成有信息密度的访谈内容。"
+metadata:
+  displayName: "深度访谈"
+  version: "1.0.0"
+  category: "内容创作"
+  visibility: "public"
+  source: "Mira Lab"
 ---
 
 # 深度访谈

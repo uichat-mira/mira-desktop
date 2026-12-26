@@ -1,0 +1,18 @@
+{
+  "name": "DeepWiki",
+  "logo": "deepwiki.png",
+  "homepage": "https://docs.devin.ai/work-with-devin/deepwiki-mcp",
+  "category": "development",
+  "description": {
+    "zh": "阅读公开 GitHub 仓库的 DeepWiki 文档并提问，快速了解代码结构与设计。仅限公开仓库，无需账号。",
+    "en": "Read DeepWiki documentation and ask questions about public GitHub repositories to understand code structure and design. Public repositories only; no account needed."
+  },
+  "pricing": "free",
+  "provider": "official",
+  "publisher": "Cognition",
+  "mcpServers": {
+    "DeepWiki": {
+      "url": "https://mcp.deepwiki.com/mcp"
+    }
+  }
+}

@@ -1,6 +1,8 @@
+import { connectorPackages, stagedSkillDirectory } from "./src/mcp/connector-packages.ts";
 import { build } from "esbuild";
 import { execFileSync } from "node:child_process";
 import fs from "node:fs";
+import { createRequire } from "node:module";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { writeAppMetaJsons } from "../scripts/app-meta-generator.js";
@@ -30,35 +32,24 @@ function writeAppMetaJson() {
   writeAppMetaJsons(projectRoot, [path.join(outputDir, "app-meta.json")]);
 }
 
-function copyToolsDir() {
-  const toolsSource = path.join(__dirname, "tools");
-  const toolsDest = path.join(outputDir, "tools");
-
-  if (!fs.existsSync(toolsSource)) {
-    return;
-  }
-
-  fs.cpSync(toolsSource, toolsDest, { recursive: true, dereference: true });
-  console.log(`Copied built-in tools: ${toolsDest}`);
-}
-
 function copySkillsDir() {
   const skillsSource = path.join(__dirname, "src", "skills");
   const skillsDest = path.join(outputDir, "skills");
 
-  if (!fs.existsSync(skillsSource)) {
-    return;
+  const packages = JSON.parse(fs.readFileSync(path.join(skillsSource, "bundled-files.json"), "utf8"));
+  for (const [directory, files] of Object.entries(packages)) {
+    for (const file of files) {
+      const relative = directory + "/" + file;
+      const source = path.join(skillsSource, relative);
+      if (relative.split("/").some(part => !part || part.startsWith(".") || part.includes("\\") || part.includes(":")) ||
+          fs.realpathSync(source) !== source || !fs.statSync(source).isFile()) {
+        throw new Error("Invalid bundled Skill resource: " + relative);
+      }
+      const target = path.join(skillsDest, relative);
+      fs.mkdirSync(path.dirname(target), {recursive: true});
+      fs.copyFileSync(source, target);
+    }
   }
-
-  fs.cpSync(skillsSource, skillsDest, {
-    recursive: true,
-    dereference: true,
-    filter: (source) => {
-      if (fs.statSync(source).isDirectory()) return true;
-      const extension = path.extname(source).toLowerCase();
-      return [".md", ".txt", ".json", ".yaml", ".yml"].includes(extension);
-    },
-  });
   console.log(`Copied built-in Skill resources: ${skillsDest}`);
 }
 
@@ -120,11 +111,9 @@ function resolveInstalledPackageSource(packageName) {
   return path.join(pnpmStore, packageDirName, "node_modules", packageName);
 }
 
-function copyPackage(packageName) {
+function copyPackage(packageName, source = resolveInstalledPackageSource(packageName)) {
   const serverPackage = readPackageJson(__dirname);
   const version = serverPackage.dependencies?.[packageName];
-  const source = resolveInstalledPackageSource(packageName);
-
   if (!source) {
     const suffix = version ? `@${version}` : "";
     throw new Error(`Cannot find installed pnpm package for ${packageName}${suffix}`);
@@ -141,21 +130,23 @@ function copyPackage(packageName) {
   console.log(`Copied native package ${packageName}`);
 }
 
-function copyPackageTree(packageName, copied = new Set()) {
+function copyPackageTree(packageName, copied = new Set(), parent = __dirname) {
   if (copied.has(packageName)) {
     return;
   }
 
   copied.add(packageName);
-  const source = resolveInstalledPackageSource(packageName);
-  if (!source) {
-    throw new Error(`Cannot find installed package ${packageName}`);
-  }
-
-  copyPackage(packageName);
+  // pnpm's hoisted links can point at a different major than the consumer uses.
+  const from = createRequire(path.join(parent, "package.json"));
+  const manifest = from.resolve.paths(packageName + "/package.json")
+    .map(dir => path.join(dir, packageName, "package.json"))
+    .find(file => fs.existsSync(file));
+  if (!manifest) throw new Error(`Cannot find ${packageName} from ${parent}`);
+  const source = path.dirname(fs.realpathSync(manifest));
+  copyPackage(packageName, source);
   const packageJson = readPackageJson(source);
   for (const dependencyName of Object.keys(packageJson.dependencies ?? {})) {
-    copyPackageTree(dependencyName, copied);
+    copyPackageTree(dependencyName, copied, source);
   }
 }
 
@@ -176,6 +167,10 @@ function pruneNodePtyRuntime() {
     if (entry.endsWith(".pdb")) {
       fs.rmSync(path.join(prebuildsRoot, nodePtyPrebuildName, entry), { force: true });
     }
+  }
+  if (targetPlatform === "darwin") {
+    // A clean install can ship this helper as 0644. Set the payload mode independently of dev startup.
+    fs.chmodSync(path.join(prebuildsRoot, nodePtyPrebuildName, "spawn-helper"), 0o755);
   }
   console.log(`Pruned node-pty to the ${nodePtyPrebuildName} runtime files`);
 }
@@ -200,6 +195,7 @@ function writeBackendPackageJson() {
       jsdom: serverPackage.dependencies.jsdom,
       "playwright-core": serverPackage.dependencies["playwright-core"],
       sharp: serverPackage.dependencies.sharp,
+      "@earendil-works/pi-images": serverPackage.dependencies["@earendil-works/pi-images"],
       "sqlite-vec": serverPackage.dependencies["sqlite-vec"],
       "node-pty": serverPackage.dependencies["node-pty"],
       bindings: "^1.5.0",
@@ -219,18 +215,40 @@ fs.mkdirSync(outputDir, { recursive: true });
 fs.mkdirSync(outputNodeModules, { recursive: true });
 writeBackendPackageJson();
 writeAppMetaJson();
-copyToolsDir();
 copySkillsDir();
 copyStaticDir();
 
+const wenshu = path.join(projectRoot, "packages/wenshu");
+const documents = path.join(outputDir, "wenshu");
+for (const pkg of connectorPackages) {
+  const target = stagedSkillDirectory(outputDir, pkg);
+  fs.cpSync(pkg.directory, target, { recursive: true });
+}
+fs.cpSync(path.join(wenshu, "python"), path.join(documents, "python"), {
+  recursive:true,
+  filter:file => fs.statSync(file).isDirectory() || file.endsWith(".py"),
+});
+for (const name of ["requirements.txt","requirements.lock"]) {
+  fs.copyFileSync(path.join(wenshu, name), path.join(documents, name));
+}
+
 build({
-  entryPoints: [path.join(__dirname, "src/index.ts")],
+  entryPoints: {
+    server: path.join(__dirname, "src/index.ts"),
+    "wenshu/pptx-sdk": path.join(wenshu, "src/pptx-sdk.cjs"),
+    "wenshu/deck": path.join(wenshu, "src/deck.js"),
+    "wenshu-mcp": path.join(wenshu, "src/bin.js"),
+    "atlas-index": path.join(__dirname, "src/atlas/index-worker.ts"),
+  },
+  define: { __ATLAS_BUNDLED__: "true", __WENSHU_BUNDLED__: "true", __WECOM_OFFICE_BUNDLED__: "true", __FEISHU_OFFICE_BUNDLED__: "true" },
   bundle: true,
   platform: "node",
   format: "cjs",
-  outfile: path.join(outputDir, "server.cjs"),
+  outdir: outputDir,
+  outExtension: { ".js": ".cjs" },
   absWorkingDir: __dirname,
   external: [
+    "./pptx-sdk.cjs",
     "better-sqlite3",
     "jsdom",
     "playwright-core",
@@ -245,6 +263,7 @@ build({
     copyPackageTree("jsdom");
     copyPackage("playwright-core");
     copyPackage("sharp");
+    copyPackage("@earendil-works/pi-images");
     copyPackage("detect-libc");
     copyPackage("semver");
     copyPackage("@img/colour");

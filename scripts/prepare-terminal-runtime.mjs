@@ -1,4 +1,5 @@
-import crypto from "node:crypto";
+import { createRequire } from "node:module";
+import { buildManifest, portableGitFiles, cacheDirectory, selectTarget, sha256File, verifyEntries } from "./terminal-runtime-contract.mjs";
 import { execFileSync } from "node:child_process";
 import fs from "node:fs";
 import path from "node:path";
@@ -7,11 +8,12 @@ import { fileURLToPath } from "node:url";
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
 const projectRoot = path.join(__dirname, "..");
-const lockPath = path.join(__dirname, "terminal-runtime.lock.json");
-const lock = JSON.parse(fs.readFileSync(lockPath, "utf8"));
-const cacheRoot = process.env.MIRA_TERMINAL_RUNTIME_CACHE_ROOT?.trim()
-  ? path.resolve(process.env.MIRA_TERMINAL_RUNTIME_CACHE_ROOT.trim())
-  : path.join(projectRoot, ".local-runtimes", "terminal-dev", "windows-x64");
+const lock = selectTarget();
+const cacheRoot = cacheDirectory(
+  path.resolve(process.env.MIRA_TERMINAL_RUNTIME_CACHE_ROOT?.trim() ||
+    path.join(projectRoot, ".local-runtimes", "terminal-dev")),
+  lock,
+);
 const artifactsRoot = process.env.MIRA_TERMINAL_RUNTIME_ARTIFACTS_ROOT?.trim()
   ? path.resolve(process.env.MIRA_TERMINAL_RUNTIME_ARTIFACTS_ROOT.trim())
   : path.join(projectRoot, ".artifacts");
@@ -24,23 +26,6 @@ const offline = ["1", "true"].includes(
 const ensureDir = (targetPath) => fs.mkdirSync(targetPath, { recursive: true });
 const removeDir = (targetPath) =>
   fs.rmSync(targetPath, { recursive: true, force: true });
-const normalizePath = (value) => value.replaceAll("\\", "/");
-
-function assertSupportedHost() {
-  if (process.platform !== lock.platform || process.arch !== lock.architecture) {
-    throw new Error(
-      `Terminal Dev Runtime preparation requires ${lock.platform}/${lock.architecture}; current host is ${process.platform}/${process.arch}.`,
-    );
-  }
-}
-
-function sha256File(filePath) {
-  const hash = crypto.createHash("sha256");
-  const contents = fs.readFileSync(filePath);
-  hash.update(contents);
-  return hash.digest("hex");
-}
-
 function toPowerShellLiteral(value) {
   return `'${value.replaceAll("'", "''")}'`;
 }
@@ -107,17 +92,9 @@ async function ensureArchive(componentName, component) {
   return { archivePath, componentCacheRoot };
 }
 
-function extractArchive(componentName, component, archivePath, componentCacheRoot) {
+function extractArchive(archivePath, componentCacheRoot) {
   const extractedRoot = path.join(componentCacheRoot, "extracted");
-  const markerPath = path.join(extractedRoot, ".archive-sha256");
-  if (
-    fs.existsSync(markerPath) &&
-    fs.readFileSync(markerPath, "utf8").trim() === component.sha256
-  ) {
-    console.log(`Using cached extracted ${componentName} runtime: ${extractedRoot}`);
-    return extractedRoot;
-  }
-
+  // A marker cannot prove that the extracted files are still intact.
   removeDir(extractedRoot);
   ensureDir(extractedRoot);
   execFileSync(
@@ -133,7 +110,6 @@ function extractArchive(componentName, component, archivePath, componentCacheRoo
     ],
     { stdio: "inherit", windowsHide: true },
   );
-  fs.writeFileSync(markerPath, `${component.sha256}\n`);
   return extractedRoot;
 }
 
@@ -194,6 +170,34 @@ function stageGit(extractedRoot) {
   fs.cpSync(runtimeRoot, path.join(terminalStageRoot, "git"), { recursive: true });
 }
 
+function stageWindowsTools(prepared) {
+  // Use electron-builder's bundled extractor. Never run the PortableGit installer.
+  const resolve = createRequire(import.meta.url);
+  const { path7za } = createRequire(resolve.resolve("electron-builder"))("7zip-bin");
+  const git = path.join(terminalStageRoot, "git");
+  const licenses = path.join(terminalStageRoot, "licenses");
+  ensureDir(licenses);
+  const texts = {
+    "usr/share/licenses/unzip/LICENSE": "unzip.txt",
+    "mingw64/share/licenses/bzip2/LICENSE": "bzip2.txt",
+    "mingw64/share/licenses/libiconv/COPYING": "GPL-3.0.txt",
+  };
+  const temp = path.join(prepared.bash.componentCacheRoot, "selected");
+  removeDir(temp);
+  const files = portableGitFiles.map(name => "usr/bin/" + name);
+  execFileSync(path7za, ["x", "-y", "-o" + temp, prepared.bash.archivePath,
+    ...[...files, ...Object.keys(texts)].map(file => path.normalize(file))],
+    { windowsHide: true });
+  for (const file of files) {
+    fs.copyFileSync(path.join(temp, file), path.join(git, file), fs.constants.COPYFILE_EXCL);
+  }
+  for (const [file, dest] of Object.entries(texts)) {
+    fs.copyFileSync(path.join(temp, file), path.join(licenses, dest));
+  }
+  fs.copyFileSync(path.join(__dirname, "macos-runtime-licenses/jq.txt"), path.join(licenses, "jq.txt"));
+  fs.copyFileSync(prepared.jq.archivePath, path.join(terminalStageRoot, "bin/jq.exe"));
+}
+
 function stageStandaloneExecutable(extractedRoot, filename) {
   const sourcePath = findFile(extractedRoot, filename);
   if (!sourcePath) {
@@ -233,40 +237,26 @@ function writeNotices(npmVersion) {
     ),
     `| npm / npx | ${npmVersion} | Artistic-2.0 and bundled dependency licenses | distributed in ${components.node.url} | \`${components.node.sha256}\` |`,
     "",
+    "PortableGit additions under git/usr/bin: " + portableGitFiles.join(", "),
+    "Bash, coreutils, gzip, patch, tar and which use the GNU GPL. See licenses/ for GPLv3, bzip2, unzip and jq.",
+    "MSYS2 runtime tools and libraries use their respective licenses. See git/LICENSE.txt and git/usr/share/licenses.",
+    "Source recipes: https://github.com/git-for-windows/MSYS2-packages and https://github.com/msys2/MSYS2-packages",
+    "Before redistribution supply matching sources, patches and build scripts for copyleft components.",
     "Node's archive supplies npm and npx; their license file is retained at `node-runtime/node_modules/npm/LICENSE`. MinGit retains its bundled component license files under the Git runtime directory.",
     "",
   ].join("\n");
   fs.writeFileSync(path.join(terminalStageRoot, "THIRD_PARTY_NOTICES.md"), contents);
 }
 
-function createComponent(component, runtimePath, version, sizes, extras = {}) {
-  return {
-    component: extras.component ?? path.basename(runtimePath, path.extname(runtimePath)),
-    version,
-    runtimePath: normalizePath(runtimePath),
-    architecture: lock.architecture,
-    sourceUrl: component.url,
-    archiveSha256: component.sha256,
-    license: component.license,
-    downloadSizeBytes: sizes.downloadSizeBytes,
-    stagedSizeBytes: sizes.stagedSizeBytes,
-    ...extras,
-  };
-}
-
 async function main() {
-  assertSupportedHost();
+  fs.rmSync(path.join(terminalStageRoot, "manifest.json"), { force: true });
   const prepared = {};
   for (const [name, component] of Object.entries(lock.components)) {
     const cached = await ensureArchive(name, component);
     prepared[name] = {
       ...cached,
-      extractedRoot: extractArchive(
-        name,
-        component,
-        cached.archivePath,
-        cached.componentCacheRoot,
-      ),
+      extractedRoot: name === "bash" || name === "jq" ? null :
+        extractArchive(cached.archivePath, cached.componentCacheRoot),
     };
   }
 
@@ -274,9 +264,12 @@ async function main() {
   ensureDir(path.join(terminalStageRoot, "bin"));
   stageNode(prepared.node.extractedRoot);
   stageGit(prepared.git.extractedRoot);
+  stageWindowsTools(prepared);
+  stageStandaloneExecutable(prepared.uv.extractedRoot, "uvx.exe");
   stageStandaloneExecutable(prepared.uv.extractedRoot, "uv.exe");
   stageStandaloneExecutable(prepared.ripgrep.extractedRoot, "rg.exe");
 
+  verifyEntries(lock, artifactsRoot);
   const nodeVersion = commandVersion(path.join(nodeStageRoot, "node.exe"), ["--version"])
     .replace(/^v/, "");
   const npmVersion = commandVersion(path.join(nodeStageRoot, "node.exe"), [
@@ -292,6 +285,10 @@ async function main() {
   const ripgrepVersion = commandVersion(path.join(terminalStageRoot, "bin", "rg.exe"), [
     "--version",
   ]).split(/\s+/)[1];
+  const uvxVersion = commandVersion(path.join(terminalStageRoot, "bin/uvx.exe"), ["--version"]).split(/\s+/)[1];
+  const jqVersion = commandVersion(path.join(terminalStageRoot, "bin/jq.exe"), ["--version"]).replace(/^jq-/, "");
+  const bashVersion = commandVersion(path.join(artifactsRoot, lock.paths.bash), ["--noprofile", "--norc", "-c",
+    'printf "%s" "$BASH_VERSION"']).split("(")[0];
   writeNotices(npmVersion);
 
   const archiveSize = (name) => fs.statSync(prepared[name].archivePath).size;
@@ -299,70 +296,36 @@ async function main() {
     fs.statSync(path.join(nodeStageRoot, "LICENSE")).size;
   const npmSize = directorySize(path.join(nodeStageRoot, "node_modules", "npm")) +
     fs.statSync(path.join(nodeStageRoot, "npm.cmd")).size;
-  const gitSize = directorySize(path.join(terminalStageRoot, "git"));
+  const fileSize = name => fs.statSync(path.join(artifactsRoot, lock.paths[name])).size;
+  const bashSize = portableGitFiles.reduce((bytes, file) =>
+    bytes + fs.statSync(path.join(terminalStageRoot, "git/usr/bin", file)).size, 0);
+  const gitSize = directorySize(path.join(terminalStageRoot, "git")) - bashSize;
   const uvSize = fs.statSync(path.join(terminalStageRoot, "bin", "uv.exe")).size;
   const rgSize = fs.statSync(path.join(terminalStageRoot, "bin", "rg.exe")).size;
 
-  const manifest = {
-    version: 1,
-    platform: "windows",
-    architecture: lock.architecture,
-    components: {
-      node: createComponent(lock.components.node, "node-runtime/node.exe", nodeVersion, {
-        downloadSizeBytes: archiveSize("node"),
-        stagedSizeBytes: nodeCoreSize,
-      }, { component: "node", runtimeSha256: sha256File(path.join(nodeStageRoot, "node.exe")) }),
-      npm: createComponent(lock.components.node, "node-runtime/npm.cmd", npmVersion, {
-        downloadSizeBytes: 0,
-        stagedSizeBytes: npmSize,
-      }, {
-        component: "npm",
-        distributedWith: "node",
-        license: "Artistic-2.0 and bundled dependency licenses",
-        licenseUrl: `https://github.com/npm/cli/blob/v${npmVersion}/LICENSE`,
-        runtimeSha256: sha256File(path.join(nodeStageRoot, "npm.cmd")),
-      }),
-      npx: createComponent(lock.components.node, "node-runtime/npx.cmd", npmVersion, {
-        downloadSizeBytes: 0,
-        stagedSizeBytes: fs.statSync(path.join(nodeStageRoot, "npx.cmd")).size,
-      }, {
-        component: "npx",
-        distributedWith: "node",
-        license: "Artistic-2.0 and bundled dependency licenses",
-        licenseUrl: `https://github.com/npm/cli/blob/v${npmVersion}/LICENSE`,
-        runtimeSha256: sha256File(path.join(nodeStageRoot, "npx.cmd")),
-      }),
-      git: createComponent(lock.components.git, "terminal-runtime/git/cmd/git.exe", gitVersion, {
-        downloadSizeBytes: archiveSize("git"),
-        stagedSizeBytes: gitSize,
-      }, { component: "git", distribution: "MinGit", runtimeSha256: sha256File(path.join(terminalStageRoot, "git", "cmd", "git.exe")) }),
-      uv: createComponent(lock.components.uv, "terminal-runtime/bin/uv.exe", uvVersion, {
-        downloadSizeBytes: archiveSize("uv"),
-        stagedSizeBytes: uvSize,
-      }, { component: "uv", runtimeSha256: sha256File(path.join(terminalStageRoot, "bin", "uv.exe")) }),
-      ripgrep: createComponent(lock.components.ripgrep, "terminal-runtime/bin/rg.exe", ripgrepVersion, {
-        downloadSizeBytes: archiveSize("ripgrep"),
-        stagedSizeBytes: rgSize,
-      }, { component: "ripgrep", runtimeSha256: sha256File(path.join(terminalStageRoot, "bin", "rg.exe")) }),
+  const downloads = Object.fromEntries(
+    Object.keys(prepared).map(name => [name, archiveSize(name)]),
+  );
+  const nodeBytes = directorySize(nodeStageRoot);
+  const terminalBytes = directorySize(terminalStageRoot);
+  const manifest = buildManifest(
+    lock, artifactsRoot,
+    { node: nodeVersion, npm: npmVersion, git: gitVersion, uv: uvVersion, ripgrep: ripgrepVersion,
+      bash: bashVersion, jq: jqVersion, uvx: uvxVersion },
+    downloads,
+    {
+      node: nodeCoreSize, npm: npmSize,
+      npx: fs.statSync(path.join(nodeStageRoot, "npx.cmd")).size,
+      git: gitSize, uv: uvSize, ripgrep: rgSize,
+      bash: bashSize, jq: fileSize("jq"), uvx: fileSize("uvx"),
     },
-    pathOrder: [
-      "node-runtime",
-      "terminal-runtime/bin",
-      "terminal-runtime/git/cmd",
-      "terminal-runtime/git/mingw64/bin",
-      "terminal-runtime/git/usr/bin",
-      "system",
-    ],
-    sizes: {
-      nodeRuntimeStagedBytes: directorySize(nodeStageRoot),
-      terminalRuntimeStagedBytes: directorySize(terminalStageRoot),
-      totalStagedBytes: directorySize(nodeStageRoot) + directorySize(terminalStageRoot),
-      totalDownloadBytes: Object.keys(lock.components).reduce(
-        (total, name) => total + archiveSize(name),
-        0,
-      ),
+    {
+      nodeRuntimeStagedBytes: nodeBytes,
+      terminalRuntimeStagedBytes: terminalBytes,
+      totalStagedBytes: nodeBytes + terminalBytes,
+      totalDownloadBytes: Object.values(downloads).reduce((sum, bytes) => sum + bytes, 0),
     },
-  };
+  );
   fs.writeFileSync(
     path.join(terminalStageRoot, "manifest.json"),
     `${JSON.stringify(manifest, null, 2)}\n`,
@@ -373,4 +336,9 @@ async function main() {
   console.log(JSON.stringify(manifest.sizes, null, 2));
 }
 
-await main();
+if (process.platform === "darwin") {
+  const { prepareMacTerminal } = await import("./prepare-macos-terminal.mjs");
+  await prepareMacTerminal(lock, artifactsRoot, cacheRoot, offline);
+} else {
+  await main();
+}

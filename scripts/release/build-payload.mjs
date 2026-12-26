@@ -2,7 +2,6 @@ import fs from "node:fs";
 import path from "node:path";
 import {
   artifactsRoot,
-  copyOptional,
   copyRequired,
   payloadRoot,
   projectRoot,
@@ -156,11 +155,6 @@ copyRequired(
   "server bundle",
 );
 copyRequired(
-  path.join(artifactsRoot, "browser-extension"),
-  path.join(payloadRoot, "browser-extension"),
-  "browser extension",
-);
-copyRequired(
   path.join(artifactsRoot, "node-runtime"),
   path.join(payloadRoot, "node-runtime"),
   "Node runtime",
@@ -171,8 +165,8 @@ copyRequired(
   "Terminal runtime",
 );
 copyRequired(
-  path.join(artifactsRoot, "micro-apps", "tts", "piper"),
-  path.join(payloadRoot, "micro-apps", "tts", "piper"),
+  path.join(artifactsRoot, "speech", "piper"),
+  path.join(payloadRoot, "speech", "piper"),
   "Piper runtime",
 );
 copyRequired(
@@ -185,19 +179,6 @@ copyRequired(
   path.join(payloadRoot, "runtime.config.cjs"),
   "runtime configuration",
 );
-
-const copiedModels = copyOptional(
-  path.join(artifactsRoot, "model-packs", "dist"),
-  path.join(payloadRoot, "model-packs"),
-  "local model packs",
-);
-if (copiedModels) {
-  copyRequired(
-    path.join(projectRoot, "node_modules", "onnxruntime-web", "dist"),
-    path.join(payloadRoot, "model-runtime", "onnxruntime-web"),
-    "ONNX Runtime Web",
-  );
-}
 
 const manifest = writePayloadManifest(validation);
 verifyPayload({

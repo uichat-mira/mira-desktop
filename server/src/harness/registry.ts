@@ -1,9 +1,9 @@
 import type {
-  McpResourceDefinition,
-  McpResourceImplementation,
+  ToolResourceDefinition,
+  ToolResourceImplementation,
   ToolDefinition,
   ToolImplementation,
-} from "../mcp/core/definitions.js";
+} from "../tools/core/definitions.js";
 import {
   clearRegistry,
   getResourceImplementation as getCoreResourceImplementation,
@@ -13,7 +13,7 @@ import {
   registerResource as registerCoreResource,
   registerTool as registerCoreTool,
   unregisterTool as unregisterCoreTool,
-} from "../mcp/core/registry.js";
+} from "../tools/core/registry.js";
 
 import {
   clearToolRuntimeReadiness,
@@ -50,7 +50,7 @@ export const unregisterTool = (toolId: string) => {
   return unregisterCoreTool(toolId);
 };
 
-export const registerReadableResource = (resource: McpResourceImplementation) =>
+export const registerReadableResource = (resource: ToolResourceImplementation) =>
   registerCoreResource(resource);
 
 export const listToolDefinitions = (): ToolDefinition[] => listCoreToolDefinitions();
@@ -58,7 +58,7 @@ export const listToolDefinitions = (): ToolDefinition[] => listCoreToolDefinitio
 export const listInternalToolDefinitions = (): ToolDefinition[] =>
   listCoreToolDefinitions().filter((definition) => definition.source === "internal");
 
-export const listReadableResourceDefinitions = (): McpResourceDefinition[] =>
+export const listReadableResourceDefinitions = (): ToolResourceDefinition[] =>
   listCoreResourceDefinitions();
 
 export const getToolImplementation = (toolId: string) => getCoreToolImplementation(toolId);

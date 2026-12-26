@@ -21,9 +21,7 @@ export const resolveMemoryContext: RequestContextResolver = ({ thread, userId })
     return null;
   }
 
-  // V1 serves ordinary Chat and Agent only. A non-Agent knowledge-base thread
-  // follows the RAG branch and must not consume the new user memory module yet.
-  if (!hasExplicitProjection && thread.knowledgeBaseId && !thread.agentEnabled) {
+  if (!hasExplicitProjection && thread.knowledgeBaseId) {
     return null;
   }
 

@@ -14,15 +14,15 @@ related:
   - ../uchat.md
   - persistence-and-media.md
   - ../AGENT_CURRENT_TRUTH.md
-  - ../KNOWLEDGE_BASE_CURRENT_TRUTH.md
-  - ../PROVIDER_CURRENT_TRUTH.md
+  - ../ATLAS_CURRENT_TRUTH.md
+  - ../LANGUAGE_MODELS_CURRENT_TRUTH.md
   - ../TOOL_CURRENT_TRUTH.md
   - ../archive/chat/README.md
 ---
 
 # Chat 模块总览
 
-> Chat 的第一真相入口是 [[CHAT_CURRENT_TRUTH]]。本页只负责阅读导航，不用 Agent 文档代写普通 Chat、RAG、Thread 或 Message 合同。
+> 当前执行合同见 [[CHAT_CURRENT_TRUTH]]。下文提供 Thread、Message 和 UChat 的阅读导航。
 
 ## 先读这里
 
@@ -32,8 +32,8 @@ related:
 4. [[uchat]]：桌面 UChat core / ui / integration 合同；
 5. [[chat/persistence-and-media]]：消息落库、编辑重跑、附件、TTS、图片与删除行为；
 6. [[AGENT_CURRENT_TRUTH]]：AgentRun、审批、恢复与终止语义；
-7. [[KNOWLEDGE_BASE_CURRENT_TRUTH]]：Knowledge Base 与 RAG；
-8. [[PROVIDER_CURRENT_TRUTH]]：模型角色与调用解析；
+7. [[ATLAS_CURRENT_TRUTH]]：Atlas 知屿与本地知识；
+8. [[LANGUAGE_MODELS_CURRENT_TRUTH]]：语言模型、main/utility 绑定与调用解析；
 9. [[TOOL_CURRENT_TRUTH]]：Harness Tool 公共面与审批。
 
 ## 当前对象链
@@ -43,7 +43,7 @@ ChatWorkspace
 → Thread
 → Message Parts / Metadata
 → Request-only Thread Context
-→ Normal Chat | RAG Chat | Agent Chat
+→ AgentRun → Pi Durable
 → SSE Events
 → UChat Runtime
 → Persisted Assistant Message
@@ -62,43 +62,11 @@ ChatWorkspace
 - `AgentRun`：Agent 的运行、审批、Evidence 与 checkpoint 真相；
 - `ChatMedia`：成功 Assistant 后附加的音频或图片结果。
 
-默认空间的目录创建、自定义路径缺失语义和 MiraDocs staging 以 [[chat/workspace]] 为准。
+默认空间的目录创建及自定义路径缺失语义以 [[chat/workspace]] 为准。
 
-## 三条真实发送链
+## 发送链路
 
-### Normal Chat
-
-```text
-User Message
-→ request-only Role / Summary context
-→ global llm role
-→ Assistant Message
-```
-
-普通 Chat 当前不经过 Main Planner，也不调用 Harness Tool。
-
-### RAG Chat
-
-```text
-Bound Knowledge Base
-+ non-Agent text question
-→ RAG Pipeline
-→ Answer + Sources
-```
-
-RAG 是独立路径，不等于“普通 Chat 额外拼一段知识文本”。
-
-### Agent Chat
-
-```text
-agentEnabled = true
-→ AgentRun
-→ Main Agent Runtime
-→ Evidence / Approval / Finalization
-→ Assistant delivery
-```
-
-Agent 详细行为必须回到 [[AGENT_CURRENT_TRUTH]]，不能由 Chat UI 文档重新定义。
+桌面和远端使用 `POST /proxy/chat/default`。Host 预检后将用户消息与 AgentRun 一并提交。桌面端只消费绑定到当前会话的 Durable 事件。旧知识库会话只读。
 
 ## Thread 当前保存什么
 
@@ -110,8 +78,6 @@ modelName
 workspaceId
 knowledgeBaseId
 roleId
-agentEnabled
-ttsEnabled
 imageEnabled
 contextSummary
 status
@@ -120,10 +86,9 @@ status
 其中：
 
 - `workspaceId` 选择数据库 ChatWorkspace；实际路径来自对应 `rootPath`；
-- `knowledgeBaseId` 决定非 Agent RAG 路由，或作为 Agent 检索输入；
+- `knowledgeBaseId` 标记旧知识库历史；
 - `roleId` 注入 Role prompt；
-- `agentEnabled` 选择 Agent 路径；
-- `ttsEnabled / imageEnabled` 控制成功回答后的媒体任务；
+- `imageEnabled` 控制会话生图授权，自动朗读由本机账号设置控制；
 - `contextSummary` 作为不可见 request-only context；
 - `modelName` 当前不驱动默认 Chat Provider Resolution。
 
@@ -164,7 +129,7 @@ UChat 负责：
 UChat 不负责：
 
 - 选择 Provider Connection；
-- 决定 RAG、Agent 的后端合同；
+- 决定 Durable 的后端合同；
 - 创建默认物理 Workspace 目录；
 - 执行 Tool；
 - 持有 AgentRun；
@@ -190,13 +155,10 @@ ON DELETE CASCADE
 其他已知漂移：
 
 - 生产 launcher 传入默认 Workspace 路径前未明确创建物理目录；
-- MiraDocs GitHub 模式此前没有独立 task staging 合同；
-- Normal Chat Tool Loop 当前不可达；
 - `Thread.modelName` 不驱动默认 Chat；
 - Stop 不保证后台工作停止；
-- 普通 Chat / RAG 错误 Assistant 不完整持久化；
 - 附件 storage 缺少完整 GC；
-- Memory resolver 还没有 Thread persistence source。
+- 账号记忆已接入读取，Durable 暂未触发自动提炼。
 
 默认空间相关缺陷与整改边界见 [[chat/workspace]]。
 

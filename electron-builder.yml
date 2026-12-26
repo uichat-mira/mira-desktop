@@ -23,6 +23,20 @@ files:
   - main.cjs
   - cloud-account.cjs
   - cloud-relay-ticket-ipc.cjs
+  - window-shell.cjs
+  - workspace-files.cjs
+  - user-terminal.cjs
+  - user-terminal-worker.cjs
+  - user-terminal-view.cjs
+  - terminal-assets/**/*
+  - browser-host.cjs
+  - browser-plugins.cjs
+  - browser-plugin-worker.cjs
+  - browser-plugin-page.cjs
+  - plugin-runtime/**/*
+  - browser-observe.cjs
+  - browser-native-action.cjs
+  - browser-observation-ipc.cjs
   - preload.cjs
   - runtime.config.cjs
   - package.json
@@ -34,24 +48,21 @@ extraResources:
     to: node-runtime
   - from: ./terminal-runtime
     to: terminal-runtime
-  - from: ./micro-apps/tts/piper
-    to: micro-apps/tts/piper
-    filter:
-      - "**/*"
-  - from: ./model-packs
-    to: model-packs
-    filter:
-      - "**/*"
-  - from: ./model-runtime
-    to: model-runtime
+  - from: ./speech/piper
+    to: speech/piper
     filter:
       - "**/*"
   - from: ./backend
     to: server
-  - from: ./browser-extension
-    to: browser-extension
 
 mac:
+  extraResources:
+    - from: ./terminal-zsh/.zshenv
+      to: electron/terminal-zsh/.zshenv
+    - from: ./speech/mira-dictation
+      to: speech/mira-dictation
+  extendInfo:
+    NSMicrophoneUsageDescription: "用于您主动开启的语音输入和录音测试。"
   target: dmg
   icon: icons/icon.icns
 

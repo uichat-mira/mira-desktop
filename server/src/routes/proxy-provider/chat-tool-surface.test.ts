@@ -12,36 +12,6 @@ describe("chat tool surface", () => {
     resolveHarnessToolExposureMock.mockReset();
   });
 
-  it("exposes the default allowlisted chat tools for normal chat", () => {
-    resolveHarnessToolExposureMock.mockReturnValue({
-      visibleDefinitions: [
-        {
-          id: "web_search",
-          title: "Web Search",
-          description: "Search the web.",
-          domain: "web_search",
-          mode: "sync",
-          inputSchema: { type: "object" },
-          tags: ["search"],
-          capabilities: {
-            sideEffect: "network",
-            requiresApproval: false,
-          },
-        },
-      ],
-      blockedCapabilityIds: ["terminal"],
-      reasons: [],
-    });
-
-    const tools = resolveChatToolSurface();
-
-    expect(resolveHarnessToolExposureMock).toHaveBeenCalledWith({
-      source: "chat_surface",
-    });
-
-    expect(tools.map((tool) => tool.id)).toEqual(["web_search"]);
-  });
-
   it("exposes all built-in tools in agent mode", () => {
     resolveHarnessToolExposureMock.mockReturnValue({
       visibleDefinitions: [
@@ -90,9 +60,7 @@ describe("chat tool surface", () => {
       reasons: [],
     });
 
-    const tools = resolveChatToolSurface({
-      agentEnabled: true,
-    });
+    const tools = resolveChatToolSurface();
 
     expect(resolveHarnessToolExposureMock).toHaveBeenCalledWith({
       source: "agent_intent",
@@ -103,101 +71,6 @@ describe("chat tool surface", () => {
       "web_search",
       "terminal",
     ]);
-  });
-
-  it("keeps the normal chat surface narrow even when more tools exist", () => {
-    resolveHarnessToolExposureMock.mockReturnValue({
-      visibleDefinitions: [
-      {
-        id: "read_list",
-        title: "Read List",
-        description: "List the workspace directory.",
-        domain: "read",
-        mode: "sync",
-        inputSchema: { type: "object" },
-        tags: ["read", "workspace"],
-        capabilities: {
-          sideEffect: "none",
-          requiresApproval: false,
-          workspaceBound: true,
-        },
-      },
-      {
-        id: "web_search",
-        title: "Web Search",
-        description: "Search the web.",
-        domain: "web_search",
-        mode: "sync",
-        inputSchema: { type: "object" },
-        tags: ["search"],
-        capabilities: {
-          sideEffect: "network",
-          requiresApproval: false,
-        },
-      },
-      ],
-      blockedCapabilityIds: [],
-      reasons: [],
-    });
-
-    const tools = resolveChatToolSurface();
-
-    expect(tools.map((tool) => tool.id)).toEqual(["web_search"]);
-  });
-
-  it("supports a caller-provided allowlist and maxTools cap", () => {
-    resolveHarnessToolExposureMock.mockReturnValue({
-      visibleDefinitions: [
-      {
-        id: "web_search",
-        title: "Web Search",
-        description: "Search the web.",
-        domain: "web_search",
-        mode: "sync",
-        inputSchema: { type: "object" },
-        tags: ["search"],
-        capabilities: {
-          sideEffect: "network",
-          requiresApproval: false,
-        },
-      },
-      {
-        id: "read_list",
-        title: "Read List",
-        description: "List the workspace directory.",
-        domain: "read",
-        mode: "sync",
-        inputSchema: { type: "object" },
-        tags: ["read"],
-        capabilities: {
-          sideEffect: "none",
-          requiresApproval: false,
-        },
-      },
-      {
-        id: "edit",
-        title: "Edit",
-        description: "Edit workspace files.",
-        domain: "edit",
-        mode: "sync",
-        inputSchema: { type: "object" },
-        tags: ["edit"],
-        capabilities: {
-          sideEffect: "local-write",
-          requiresApproval: true,
-        },
-      },
-      ],
-      blockedCapabilityIds: [],
-      reasons: [],
-    });
-
-    const tools = resolveChatToolSurface({
-      allowlist: ["read_list", "edit"],
-      maxTools: 1,
-    });
-
-    expect(tools.map((tool) => tool.id)).toEqual(["read_list"]);
   });
 
   it("does not expose external MCP projections in agent mode even when they look tool-like", () => {
@@ -236,9 +109,7 @@ describe("chat tool surface", () => {
       reasons: [],
     });
 
-    const tools = resolveChatToolSurface({
-      agentEnabled: true,
-    });
+    const tools = resolveChatToolSurface();
 
     expect(tools.map((tool) => tool.id)).toEqual(["terminal"]);
   });

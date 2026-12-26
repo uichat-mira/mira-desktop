@@ -1,11 +1,10 @@
 import type { FastifyInstance } from "fastify";
 import { getAuthUserFromRequest } from "@/db/auth.db.js";
-import { attachmentStorageService } from "@/services/attachment-storage.service.js";
+import { attachmentStorageService, MAX_CHAT_ATTACHMENT_BYTES } from "@/services/attachment-storage.service.js";
 import { parseChatFilePart } from "@/services/chat-file-context.service.js";
 import { success } from "@/utils/index.js";
 import { badRequest, routeHandler, unauthorized } from "@/utils/route-errors.js";
 
-const MAX_CHAT_ATTACHMENT_BYTES = 8 * 1024 * 1024;
 const IMAGE_EXTENSIONS = new Set([".webp", ".png", ".jpg", ".jpeg", ".gif"]);
 const CHAT_FILE_EXTENSIONS = new Set([
   ".txt", ".md", ".markdown", ".csv", ".tsv", ".json", ".jsonl",

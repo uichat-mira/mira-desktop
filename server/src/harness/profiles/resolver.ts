@@ -1,4 +1,4 @@
-import type { ToolDefinition } from "../../mcp/core/definitions.js";
+import type { ToolDefinition } from "../../tools/core/definitions.js";
 import type { HarnessCapabilityProfile } from "./types.js";
 
 const INTERNAL_PROFILE_BLUEPRINTS: Array<{
@@ -10,7 +10,6 @@ const INTERNAL_PROFILE_BLUEPRINTS: Array<{
   preferredToolId?: string;
   core?: boolean;
   supportingToolIds: string[];
-  disclosureToolIds?: string[];
   aliases?: string[];
   actionProfileId?: string;
   actionProfileTitle?: string;
@@ -21,29 +20,11 @@ const INTERNAL_PROFILE_BLUEPRINTS: Array<{
     id: "workspace_lookup",
     title: "Workspace Lookup",
     description:
-      "Inspect workspace paths and contents when local file context is relevant to the current task.",
+      "Inspect workspace paths, file contents, symbols, references, architecture and cross-file relationships using targeted file discovery and reads.",
     domain: "read",
     tags: ["workspace", "read", "list", "directory", "glob", "pattern", "lookup", "locate", "search", "grep", "symbol", "reference", "open"],
     core: true,
     supportingToolIds: ["glob", "grep", "list", "read"],
-  },
-  {
-    id: "codebase_understanding",
-    title: "Codebase Understanding",
-    description:
-      "Explore codebase architecture, affected areas, and cross-file relationships through the controlled CodeGraph wrapper.",
-    domain: "read",
-    tags: [
-      "codebase",
-      "architecture",
-      "dependency",
-      "impact",
-      "flow",
-      "codegraph",
-      "explore",
-    ],
-    preferredToolId: "codebase_explore",
-    supportingToolIds: ["codebase_explore"],
   },
   {
     id: "workspace_edit",
@@ -54,6 +35,12 @@ const INTERNAL_PROFILE_BLUEPRINTS: Array<{
     tags: ["workspace", "edit", "write", "replace", "delete", "move", "rename"],
     core: true,
     supportingToolIds: ["write", "edit", "delete", "move", "apply_patch"],
+  },
+  {
+    id: "image_generation", title: "Image Generation", domain: "image_generation",
+    description: "Generate an image from a text prompt and deliver it in chat.",
+    tags: ["image", "generation"], core: true, supportingToolIds: ["generate_image"],
+    workbench: { label: "图像生成", description: "根据文字描述生成图片。", icon: "image", order: 35 },
   },
   {
     id: "web",
@@ -137,86 +124,22 @@ const INTERNAL_PROFILE_BLUEPRINTS: Array<{
       "browser_tabs_list",
       "browser_tab_select",
     ],
-    // Native Managed Browser ownership is complete above, but the initial
-    // disclosure stage stays empty: a grouped selection must not eagerly inject
-    // the whole Browser catalog. AGT-017 generic mid-run disclosure materializes
-    // the concrete Tool schema the Planner actually requests.
-    disclosureToolIds: [],
     workbench: {
-      label: "智控",
-      description: "Playwright / Managed Browser 浏览器自动化工具。",
+      label: "Playwright",
+      description: "使用系统 Chrome / Edge 的独立 Playwright 浏览器自动化工具。",
       order: 50,
       icon: "mouse-pointer",
     },
   },
   {
-    id: "browser_attached",
-    title: "Attached Browser",
-    description:
-      "Observe and operate the user's already-connected browser, including existing tabs and authenticated web sessions.",
+    id: "chujie_native",
+    title: "Chujie Browser",
+    description: "Observe and operate native Chujie Browser tabs in the current local task, with native accessibility snapshots, screenshots, navigation, scoped element actions and development of site-specific Chujie plugins for human review.",
     domain: "browser_action",
-    tags: [
-      "browser",
-      "attached-browser",
-      "current-browser",
-      "existing-tab",
-      "authenticated-session",
-      "chrome",
-      "webpage",
-      "网页",
-      "当前页面",
-      "当前浏览器",
-      "已登录",
-    ],
-    preferredToolId: "browser_attached_look",
-    supportingToolIds: [
-      "browser_attached_look",
-      "browser_attached_browse",
-      "browser_attached_act",
-      "browser_attached_transfer",
-    ],
-    workbench: {
-      label: "触界",
-      description: "通过 Chrome Extension 操作用户已连接的真实浏览器。",
-      order: 60,
-      icon: "globe",
-    },
-  },
-  {
-    id: "external_expert",
-    title: "External Expert",
-    description:
-      "Ask the user's connected external expert for a second opinion and return the advice as evidence for Mira.",
-    domain: "external_expert",
-    tags: [
-      "external-expert",
-      "expert-advice",
-      "consult",
-      "问策",
-      "专家",
-      "第二意见",
-      "咨询建议",
-    ],
-    preferredToolId: "ask_external_expert",
-    supportingToolIds: ["ask_external_expert"],
-  },
-  {
-    id: "news_research",
-    title: "News Research",
-    description: "Search the locally collected News Hub cache from configured news feeds and sources.",
-    domain: "web_search",
-    tags: ["news", "local-news", "news-hub", "feed", "rss", "headline", "资讯", "新闻", "订阅源"],
-    preferredToolId: "news_search",
-    supportingToolIds: ["news_search"],
-  },
-  {
-    id: "mail_reading",
-    title: "Mail Reading",
-    description: "Search and inspect the current user's locally cached mail.",
-    domain: "mail",
-    tags: ["mail", "email", "inbox", "邮件", "收件箱", "未读", "附件"],
-    preferredToolId: "mail_query",
-    supportingToolIds: ["mail_query"],
+    tags: ["chujie", "browser", "current-page", "existing-tab", "snapshot", "screenshot", "navigate", "click", "fill", "scroll", "触界", "当前网页", "观察", "截图", "触界插件", "plugin"],
+    preferredToolId: "chujie_look",
+    supportingToolIds: ["chujie_look", "chujie_act"],
+    workbench: { label: "触界浏览器", description: "当前任务的内置浏览器观察与原生交互。", order: 55, icon: "globe" },
   },
   {
     id: "terminal_execution",
@@ -296,13 +219,6 @@ export const resolveHarnessCapabilityProfiles = (
       ...(blueprint.core ? { core: true } : {}),
       ...(blueprint.preferredToolId ? { preferredToolId: blueprint.preferredToolId } : {}),
       supportingToolIds: matchedToolIds,
-      ...(blueprint.disclosureToolIds
-        ? {
-            disclosureToolIds: blueprint.disclosureToolIds.filter((toolId) =>
-              matchedToolIds.includes(toolId),
-            ),
-          }
-        : {}),
       ...(blueprint.aliases ? { aliases: blueprint.aliases } : {}),
       ...(blueprint.workbench ? { workbench: blueprint.workbench } : {}),
       ...(blueprint.actionProfileId

@@ -1,6 +1,8 @@
 import { execFileSync, spawnSync } from "node:child_process";
 import fs from "node:fs";
+import { prepareMacDictation } from "./prepare-macos-dictation.mjs";
 import path from "node:path";
+import { fileURLToPath } from "node:url";
 import { createRequire } from "node:module";
 
 const require = createRequire(import.meta.url);
@@ -182,3 +184,4 @@ function prepareElectronMacosDev() {
 }
 
 prepareElectronMacosDev();
+prepareMacDictation(fileURLToPath(new URL("../.artifacts", import.meta.url)));

@@ -15,6 +15,12 @@ interface NavigationCardTabsProps<T extends string> {
   onChange: (value: T) => void;
   className?: string;
   activeTabStyle?: "default" | "plain";
+  ariaLabel?: string;
+  rootClassName?: string;
+  beforePanel?: React.ReactNode;
+  panel?: React.ReactNode;
+  panelClassName?: string;
+  triggerRef?: (value: T, element: HTMLButtonElement | null) => void;
 }
 
 const TAB_GAP = 4;
@@ -187,6 +193,12 @@ export default function NavigationCardTabs<T extends string>({
   onChange,
   className = "",
   activeTabStyle = "default",
+  ariaLabel = "Navigation tabs",
+  rootClassName,
+  beforePanel,
+  panel,
+  panelClassName,
+  triggerRef,
 }: NavigationCardTabsProps<T>) {
   const listRef = useRef<HTMLDivElement>(null);
   const measureRef = useRef<HTMLDivElement>(null);
@@ -247,10 +259,10 @@ export default function NavigationCardTabs<T extends string>({
   const tabStateClassName = getTabStateClassName(activeTabStyle);
 
   return (
-    <Tabs.Root value={value} onValueChange={(nextValue) => onChange(nextValue as T)}>
+    <Tabs.Root value={value} className={rootClassName} onValueChange={(nextValue) => onChange(nextValue as T)}>
       <Tabs.List
         ref={listRef}
-        aria-label="Navigation tabs"
+        aria-label={ariaLabel}
         className={[
           className,
           "relative flex items-end gap-1 overflow-hidden after:pointer-events-none after:absolute after:inset-x-0 after:bottom-0 after:z-0 after:border-b after:border-border/80",
@@ -262,6 +274,7 @@ export default function NavigationCardTabs<T extends string>({
           <Tabs.Trigger
             key={tab.value}
             value={tab.value}
+            ref={triggerRef ? (element) => triggerRef(tab.value, element) : undefined}
             aria-label={typeof tab.label === "string" ? tab.label : undefined}
             className={[
               tabSurfaceClassName,
@@ -345,6 +358,10 @@ export default function NavigationCardTabs<T extends string>({
           ))}
         </div>
       </Tabs.List>
+      {beforePanel}
+      {panel !== undefined ? (
+        <Tabs.Content value={value} className={panelClassName}>{panel}</Tabs.Content>
+      ) : null}
     </Tabs.Root>
   );
 }

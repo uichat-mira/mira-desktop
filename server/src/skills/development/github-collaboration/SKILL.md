@@ -1,34 +1,22 @@
 ---
-id: github-collaboration
-displayName: GitHub 协作
+name: github-collaboration
 description: "理解和维护已授权的 GitHub 项目，管理 Issue、审查 Pull Request、诊断 Actions，并在 Harness 审批边界内安全推进远程变更。"
-version: 0.1.0
-category: development
-visibility: public
-source: Mira
-status: draft
-executionContext: fork
-agent: subAgent
-allowedTools: github_repository, github_issue, github_pull_request, github_actions
-workspaceBound: false
+metadata:
+  displayName: "GitHub 协作"
+  version: "0.1.0"
+  category: "development"
+  visibility: "public"
+  source: "Mira"
+  status: "draft"
 ---
 
-# Draft status
-
-这是一份 GitHub 协作 Base Skill 拟稿。
+# GitHub 协作
 
 它通过渐进式披露向 Agent 提供 GitHub 项目协作方法、执行顺序、质量规则和交付格式。它不是 Tool，不注册能力，不扩大 `state.toolExposure`，不绕过 Harness 的仓库授权、Policy、审批、Evidence 或 Trace。
 
-当前执行边界由四个 GitHub 领域工具独立提供：
+先从当前账号可用的连接器目录确认 GitHub 官方 MCP 服务、仓库和所需能力，按需读取该连接器的实际工具与参数。工具名以本轮披露的完整标识为准。下文的远端名称只作查找提示。
 
-```text
-github_repository
-github_issue
-github_pull_request
-github_actions
-```
-
-Skill 命中只表示“当前任务应该采用 GitHub 协作方法”。四个工具是否真实可用，继续以 Harness 和当前环境为准。
+连接器未启用、未授权、工具缺失、服务拒绝和执行结果未知要分开报告。GitHub 的 404 也可能意味着资源不可见。不要自动切换到其他账号、终端、浏览器或 PAT。
 
 # 一句话目标
 
@@ -48,7 +36,7 @@ Skill 命中只表示“当前任务应该采用 GitHub 协作方法”。四个
 不适用于：
 
 - 用户只想讨论 Git / GitHub 一般知识；
-- 目标仓库未通过 GitHub App installation 授权给 Mira；
+- 当前 GitHub 连接器没有目标操作所需的仓库权限；
 - 用户要求绕过审批、仓库权限、分支保护或组织安全策略；
 - 本地工作区代码理解可以独立完成且任务并不涉及 GitHub 远程事实或操作。
 
@@ -108,9 +96,9 @@ Harness 审批远程写入
 高风险操作包括但不限于：
 
 ```text
-github_repository.delete_file
-github_pull_request.merge
-github_actions.cancel
+delete_file
+merge_pull_request
+取消运行中的 workflow
 ```
 
 这些操作除了普通写入检查，还必须明确说明对象、影响和不可逆部分。
@@ -141,10 +129,10 @@ github_actions.cancel
 优先组合：
 
 ```text
-github_repository.get / list_commits
-github_issue.list
-github_pull_request.list
-github_actions.list_runs
+search_repositories / list_commits
+list_issues
+list_pull_requests
+actions_list
 ```
 
 输出至少包含：项目状态、正在进行、阻塞与风险、最近失败、建议优先处理。
@@ -244,16 +232,15 @@ skill://github-collaboration/references/actions-triage.md
 
 # 工具路由
 
-| 用户目标 | 主要工具 | 常用 operation |
-| --- | --- | --- |
-| 仓库概览、分支、提交、文件 | `github_repository` | `get`、`list_branches`、`list_commits`、`read_file`、`compare_commits` |
-| 分支和文件远程变更 | `github_repository` | `create_branch`、`write_file`、`delete_file` |
-| Issue 查询与维护 | `github_issue` | `list`、`search`、`get`、`create`、`update`、`comment`、`close`、`reopen` |
-| PR 查询、审查与推进 | `github_pull_request` | `list`、`get`、`create`、`update`、`comment`、`review`、`merge` |
-| Actions 状态与诊断 | `github_actions` | `list_runs`、`get_run`、`get_logs` |
-| Actions 远程操作 | `github_actions` | `dispatch`、`rerun`、`cancel` |
+| 用户目标 | 在当前连接器内查找 |
+| --- | --- |
+| 仓库、分支、提交和文件 | `search_repositories`、`list_branches`、`list_commits`、`get_file_contents` |
+| 分支和文件变更 | `create_branch`、`create_or_update_file`、`push_files`、`delete_file` |
+| Issue | `list_issues`、`search_issues`、`issue_read`、`issue_write`、`add_issue_comment` |
+| PR | `list_pull_requests`、`pull_request_read`、`create_pull_request`、`pull_request_review_write`、`merge_pull_request` |
+| Actions | `actions_list`、`actions_get`、`get_job_logs`、`actions_run_trigger` |
 
-不要因为 Skill 命中就假设这些工具已进入本轮 ToolExposure。Planner 只能使用当前真实暴露的能力。
+先读对应工具的参数定义，再选择方法。Actions 需要连接器请求 actions 工具集。不要从工具可见性推断仓库写权限。Pages、任意提交比较和安装授权清单需逐项核实，不能把 PR 差异当作任意两次提交的比较。
 
 # 输出风格
 
@@ -295,4 +282,4 @@ skill://github-collaboration/references/actions-triage.md
 - 执行结果已回读验证；
 - 用户能看到关键编号、状态、链接或提交标识；
 - 未完成、阻塞、权限不足或需要人工决定的部分被明确列出；
-- 没有越过 installation、Policy、审批或分支保护边界。
+- 没有越过连接器授权、仓库权限、审批或分支保护边界。

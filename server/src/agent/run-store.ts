@@ -1,6 +1,6 @@
 import type {
   AgentGoal,
-  AgentObservation,
+  AgentRunPatch,
   AgentRun,
   AgentRunStore,
 } from "./types";
@@ -17,12 +17,11 @@ type AgentRunPersistence = {
   get?: (runId: string) => AgentRun | undefined;
   update?: (
     runId: string,
-    patch: Partial<Omit<AgentRun, "id" | "createdAt">>,
+    patch: AgentRunPatch,
   ) => void;
-  addObservation?: (runId: string, observation: AgentObservation) => void;
   complete?: (
     runId: string,
-    patch: Partial<Omit<AgentRun, "id" | "createdAt" | "status">> & {
+    patch: Omit<AgentRunPatch, "status"> & {
       status: Extract<
         AgentRun["status"],
         | "completed"
@@ -99,8 +98,6 @@ export class InMemoryAgentRunStore implements AgentRunStore {
       status: "queued",
       observations: [],
       traceId: crypto.randomUUID(),
-      approvedInvocations: [],
-      contextBudget: undefined,
       assistantMessageId: input.assistantMessageId,
       assistantParentId: input.assistantParentId,
       runtimeInput: input.runtimeInput,
@@ -120,7 +117,7 @@ export class InMemoryAgentRunStore implements AgentRunStore {
 
   update(
     runId: string,
-    patch: Partial<Omit<AgentRun, "id" | "createdAt">>,
+    patch: AgentRunPatch,
   ): AgentRun {
     const current = getStoredRun(this.runs, runId);
     if (!current) {
@@ -138,29 +135,9 @@ export class InMemoryAgentRunStore implements AgentRunStore {
     return next;
   }
 
-  addObservation(runId: string, observation: AgentObservation): AgentRun {
-    const current = getStoredRun(this.runs, runId);
-    if (!current) {
-      throw new Error(`AgentRun not found: ${runId}`);
-    }
-    if (current.observations.some((item) => item.id === observation.id)) {
-      return current;
-    }
-
-    const next: AgentRun = {
-      ...current,
-      observations: [...current.observations, observation],
-      updatedAt: nowIso(),
-    };
-    this.runs.set(runId, next);
-    agentRunPersistence?.addObservation?.(runId, observation);
-    this.sweep();
-    return next;
-  }
-
   complete(
     runId: string,
-    patch: Partial<Omit<AgentRun, "id" | "createdAt" | "status">> & {
+    patch: Omit<AgentRunPatch, "status"> & {
       status: Extract<
         AgentRun["status"],
         | "completed"
@@ -187,6 +164,11 @@ export class InMemoryAgentRunStore implements AgentRunStore {
     agentRunPersistence?.complete?.(runId, patch);
     this.sweep();
     return next;
+  }
+
+  /** Drop only the cached projection; the persisted Run remains authoritative. */
+  evictCachedRun(runId: string): void {
+    this.runs.delete(runId);
   }
 
   clear(): void {

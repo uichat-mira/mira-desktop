@@ -7,7 +7,7 @@ Doc Type: reference
 
 Status: Current
 Owner: runtime
-Last verified: 2026-06-25
+Last verified: 2026-12-01
 
 ## 单点真相范围
 
@@ -118,4 +118,4 @@ export function getUsers() {
 }
 ```
 
-开发态会在 Axios `baseURL` 层自动加 `/api`。生产态会直接使用 `window.desktopApi.backendUrl`。
+开发态会在 Axios `baseURL` 层自动加 `/api`。生产态通过 shared request/runtime adapter 使用 `window.desktopRuntime.backendUrl`。

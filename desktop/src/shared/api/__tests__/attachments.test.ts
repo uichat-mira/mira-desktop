@@ -1,15 +1,5 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
-vi.mock("browser-image-compression", () => ({
-  default: vi.fn((file: File) =>
-    Promise.resolve(
-      new File(["compressed"], file.name.replace(/\.[^.]+$/, ".webp"), {
-        type: "image/webp",
-      }),
-    ),
-  ),
-}));
-
 vi.mock("@/shared/lib/request", () => ({
   post: vi.fn(),
 }));
@@ -41,7 +31,7 @@ describe("attachments api", () => {
     vi.mocked(isDesktopShell).mockReturnValue(false);
   });
 
-  it("uploadChatAttachment 对图片进行 webp 压缩后上传", async () => {
+  it("uploadChatAttachment 保留原始图片格式与字节", async () => {
     vi.mocked(post).mockResolvedValueOnce(sampleAttachment);
 
     const file = new File(["image"], "photo.png", { type: "image/png" });
@@ -53,7 +43,11 @@ describe("attachments api", () => {
     );
     const formData = vi.mocked(post).mock.calls[0][1] as FormData;
     expect(formData.get("file") instanceof File).toBe(true);
-    expect((formData.get("file") as File).name).toBe("photo.webp");
+    const uploaded = formData.get("file") as File;
+    expect(uploaded.name).toBe("photo.png");
+    expect(uploaded.type).toBe("image/png");
+    expect(uploaded.size).toBe(file.size);
+    expect(new Uint8Array(await uploaded.arrayBuffer())).toEqual(new Uint8Array(await file.arrayBuffer()));
     expect(result).toBe(sampleAttachment);
   });
 

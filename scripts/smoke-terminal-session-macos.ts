@@ -28,8 +28,8 @@ const [
   { clearTerminalSessions, getTerminalSession, listTerminalSessions },
 ] = await Promise.all([
   import("../server/src/harness/environment.js"),
-  import("../server/src/mcp/terminal/runtime-host.js"),
-  import("../server/src/mcp/terminal-sessions.js"),
+  import("../server/src/tools/terminal/runtime-host.js"),
+  import("../server/src/tools/terminal-sessions.js"),
 ]);
 
 const environment = createHarnessEnvironmentSnapshot();

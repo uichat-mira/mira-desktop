@@ -10,7 +10,7 @@ doc_type: task-card
 canonical: true
 related:
   - docs/project-control/tasks/microapp_T010-image-generation-parallel-code-isolation.md
-  - docs/microapp/image-generation-microapp-poc.md
+  - docs/archive/microapp/image-generation-microapp-poc.md
 task_state: READY_FOR_REVIEW
 ---
 

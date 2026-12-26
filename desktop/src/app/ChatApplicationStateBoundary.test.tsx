@@ -32,6 +32,12 @@ vi.mock("@/app/providers/AuthProvider", () => ({
   }),
 }));
 
+vi.mock("@/features/chat/core/ChatWorkbenchScopeBinding", () => ({
+  ChatWorkbenchScopeBinding: () => (
+    <div data-testid="chat-workbench-scope-binding" />
+  ),
+}));
+
 vi.mock("@/features/chat/core/runtime", () => ({
   AppChatRuntimeProvider: ({
     sessionKey,
@@ -63,6 +69,12 @@ const createWorkspaceRouter = () =>
         children: [
           { path: "/chat", element: <CurrentRoute /> },
           { path: "/settings/general", element: <CurrentRoute /> },
+          { path: "/forge", element: <CurrentRoute /> },
+          { path: "/extensions/capabilities", element: <CurrentRoute /> },
+          { path: "/mobile-access/cloud-account", element: <CurrentRoute /> },
+          { path: "/mobile-access/remote-access", element: <CurrentRoute /> },
+          { path: "/help/about", element: <CurrentRoute /> },
+          { path: "/help/development/logs", element: <CurrentRoute /> },
         ],
       },
     ],
@@ -84,12 +96,27 @@ test("keeps the application chat state boundary mounted across workspace routes"
   render(<RouterProvider router={router} />);
 
   expect(screen.getByText("/chat")).toBeInTheDocument();
+  expect(screen.getByTestId("chat-workbench-scope-binding")).toBeInTheDocument();
   expect(boundaryState).toMatchObject({ mounts: 1, unmounts: 0 });
 
   await act(() => router.navigate("/settings/general"));
 
   expect(screen.getByText("/settings/general")).toBeInTheDocument();
   expect(boundaryState).toMatchObject({ mounts: 1, unmounts: 0 });
+
+  await act(() => router.navigate("/forge"));
+  expect(screen.getByText("/forge")).toBeInTheDocument();
+  expect(boundaryState).toMatchObject({ mounts: 1, unmounts: 0 });
+
+  await act(() => router.navigate("/extensions/capabilities"));
+  expect(screen.getByText("/extensions/capabilities")).toBeInTheDocument();
+  expect(boundaryState).toMatchObject({ mounts: 1, unmounts: 0 });
+
+  for (const path of ["/mobile-access/cloud-account", "/mobile-access/remote-access", "/help/about", "/help/development/logs"]) {
+    await act(() => router.navigate(path));
+    expect(screen.getByText(path)).toBeInTheDocument();
+    expect(boundaryState).toMatchObject({ mounts: 1, unmounts: 0 });
+  }
 
   await act(() => router.navigate("/chat"));
 
@@ -104,7 +131,7 @@ test("passes the authenticated user id to the UChat application state host", () 
   expect(container.querySelector("[data-session-key='7']")).toBeInTheDocument();
 });
 
-test("production routes place home, chat, dashboard, and settings below one application state boundary", () => {
+test("production routes place home, chat, and settings below one application state boundary", () => {
   const rootRoute = appRouter.routes[0];
   const authenticatedRoute = rootRoute?.children?.find(
     (route) =>
@@ -121,15 +148,19 @@ test("production routes place home, chat, dashboard, and settings below one appl
     .toEqual([
       "index",
       "forge",
-      "dashboard",
-      "remote-access",
-      "cloud-account",
-      "knowledge-base",
-      "evaluation",
-      "about",
+      "mobile-access",
+      "atlas",
+      "help",
       "extensions",
-      "development",
       "chat",
       "settings",
     ]);
+  const mobileAccessRoute = applicationStateRoute?.children?.find(
+    (route) => route.path === "mobile-access",
+  );
+  expect(mobileAccessRoute?.children?.map((route) => route.path ?? "index"))
+    .toEqual(["index", "cloud-account", "remote-access"]);
+  const helpRoute = applicationStateRoute?.children?.find(route => route.path === "help");
+  expect(helpRoute?.children?.map(route => route.path ?? "index"))
+    .toEqual(["index", "about", "development"]);
 });

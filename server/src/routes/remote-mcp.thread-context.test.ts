@@ -1,7 +1,7 @@
 import Fastify, { type FastifyInstance } from "fastify";
 import { describe, expect, it, vi } from "vitest";
 import { sendRouteError } from "@/utils/route-errors.js";
-import type { ToolDefinition } from "@/mcp/core/definitions.js";
+import type { ToolDefinition } from "@/tools/core/definitions.js";
 
 const mocks = vi.hoisted(() => ({
   execute: vi.fn(),

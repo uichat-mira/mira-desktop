@@ -1,6 +1,8 @@
 # 企业微信接入 MicroAPP 接口设计
 
-Status: Planned
+Status: Superseded
+
+此设计已退役。当前接入见 [Pi Channel 与独立 Webhook](../../server/src/integrations/wecom/README.md)。
 Owner: integrations / runtime / knowledge-base
 Last verified: 2026-07-02
 Layer: raw-source

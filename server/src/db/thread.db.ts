@@ -1,4 +1,4 @@
-import path from "node:path";
+import { EFFORT_SQL_VALUES } from "@/agent/execution-settings";
 import { getSqlite } from "@/db";
 import { applySqliteConnectionPragmas } from "@/db/init-utils";
 import { hasSqliteColumn, hasSqliteTable } from "@/db/sqlite-utils";
@@ -25,8 +25,8 @@ const createThreadTables = () => {
       workspace_id TEXT REFERENCES chat_workspaces(id) ON DELETE SET NULL,
       knowledge_base_id TEXT REFERENCES knowledge_bases(id) ON DELETE CASCADE,
       role_id TEXT REFERENCES roles(id) ON DELETE SET NULL,
-      agent_enabled INTEGER NOT NULL DEFAULT 0 CHECK (agent_enabled IN (0, 1)),
-      evolving_knowledge_enabled INTEGER NOT NULL DEFAULT 0 CHECK (evolving_knowledge_enabled IN (0, 1)),
+      agent_execution_strength TEXT CHECK (agent_execution_strength IN (${EFFORT_SQL_VALUES})),
+      tool_approval_threshold TEXT CHECK (tool_approval_threshold IN ('off', 'low', 'medium', 'high')),
       context_summary TEXT,
       context_summary_updated_at TEXT,
       status TEXT NOT NULL DEFAULT 'active' CHECK (status IN ('active', 'archived', 'deleted')),
@@ -365,106 +365,6 @@ const migrateConversationArtifactsOffWorkdirIdentity = () => {
   }
 };
 
-const migrateAgentRunWorkspaceRuntimeInput = () => {
-  const sqlite = getSqlite();
-  if (!hasSqliteTable(sqlite, "agent_runs")) return;
-
-  const rows = sqlite
-    .prepare(
-      "SELECT id, runtime_input_json FROM agent_runs WHERE runtime_input_json IS NOT NULL",
-    )
-    .all() as Array<{ id: string; runtime_input_json: string }>;
-
-  const samePath = (left: string, right: string) => {
-    const normalize = (value: string) => {
-      const resolved = path.resolve(value);
-      return process.platform === "win32"
-        ? resolved.toLowerCase()
-        : resolved;
-    };
-    return normalize(left) === normalize(right);
-  };
-
-  const update = sqlite.prepare(
-    "UPDATE agent_runs SET runtime_input_json = ?, updated_at = datetime('now') WHERE id = ?",
-  );
-
-  for (const row of rows) {
-    let runtimeInput: Record<string, unknown>;
-    try {
-      runtimeInput = JSON.parse(row.runtime_input_json) as Record<string, unknown>;
-    } catch {
-      throw new Error(
-        `AgentRun ${row.id} has invalid runtime_input_json; refusing workspace migration`,
-      );
-    }
-
-    let changed = false;
-    const legacyWorkdir =
-      runtimeInput.conversationWorkdir &&
-      typeof runtimeInput.conversationWorkdir === "object" &&
-      !Array.isArray(runtimeInput.conversationWorkdir)
-        ? (runtimeInput.conversationWorkdir as Record<string, unknown>)
-        : undefined;
-    const legacyRoot =
-      typeof legacyWorkdir?.rootPath === "string"
-        ? legacyWorkdir.rootPath.trim()
-        : "";
-    const workspaceRoot =
-      typeof runtimeInput.workspaceRoot === "string"
-        ? runtimeInput.workspaceRoot.trim()
-        : "";
-
-    if (!workspaceRoot && legacyRoot) {
-      runtimeInput.workspaceRoot = legacyRoot;
-      changed = true;
-    } else if (workspaceRoot && legacyRoot && samePath(workspaceRoot, legacyRoot)) {
-      // Same physical root, only the duplicate identity is being removed.
-    }
-
-    if ("conversationWorkdir" in runtimeInput) {
-      delete runtimeInput.conversationWorkdir;
-      changed = true;
-    }
-
-    if (
-      !("workspaceOutputs" in runtimeInput) &&
-      Array.isArray(runtimeInput.conversationWorkdirOutputs)
-    ) {
-      runtimeInput.workspaceOutputs = runtimeInput.conversationWorkdirOutputs;
-      changed = true;
-    }
-    if ("conversationWorkdirOutputs" in runtimeInput) {
-      delete runtimeInput.conversationWorkdirOutputs;
-      changed = true;
-    }
-
-    const checkpoint =
-      runtimeInput.checkpoint &&
-      typeof runtimeInput.checkpoint === "object" &&
-      !Array.isArray(runtimeInput.checkpoint)
-        ? (runtimeInput.checkpoint as Record<string, unknown>)
-        : undefined;
-    if (checkpoint) {
-      if (
-        !("workspaceOutputs" in checkpoint) &&
-        Array.isArray(checkpoint.conversationWorkdirOutputs)
-      ) {
-        checkpoint.workspaceOutputs = checkpoint.conversationWorkdirOutputs;
-        changed = true;
-      }
-      if ("conversationWorkdirOutputs" in checkpoint) {
-        delete checkpoint.conversationWorkdirOutputs;
-        changed = true;
-      }
-    }
-
-    if (changed) {
-      update.run(JSON.stringify(runtimeInput), row.id);
-    }
-  }
-};
-
 const retireConversationWorkdirTable = () => {
   const sqlite = getSqlite();
   if (!hasSqliteTable(sqlite, "conversation_workdirs")) return;
@@ -684,16 +584,8 @@ const rebuildThreadsTableForWorkspaceSupport = () => {
     "knowledge_base_id",
   );
   const hasRoleIdColumn = hasSqliteColumn(sqlite, "threads", "role_id");
-  const hasAgentEnabledColumn = hasSqliteColumn(
-    sqlite,
-    "threads",
-    "agent_enabled",
-  );
-  const hasEvolvingKnowledgeEnabledColumn = hasSqliteColumn(
-    sqlite,
-    "threads",
-    "evolving_knowledge_enabled",
-  );
+  const hasToolApprovalThresholdColumn = hasSqliteColumn(sqlite, "threads", "tool_approval_threshold");
+  const hasAgentExecutionStrengthColumn = hasSqliteColumn(sqlite, "threads", "agent_execution_strength");
   const hasContextSummaryColumn = hasSqliteColumn(
     sqlite,
     "threads",
@@ -720,8 +612,8 @@ const rebuildThreadsTableForWorkspaceSupport = () => {
         workspace_id TEXT REFERENCES chat_workspaces(id) ON DELETE SET NULL,
         knowledge_base_id TEXT REFERENCES knowledge_bases(id) ON DELETE CASCADE,
         role_id TEXT REFERENCES roles(id) ON DELETE SET NULL,
-        agent_enabled INTEGER NOT NULL DEFAULT 0 CHECK (agent_enabled IN (0, 1)),
-        evolving_knowledge_enabled INTEGER NOT NULL DEFAULT 0 CHECK (evolving_knowledge_enabled IN (0, 1)),
+        agent_execution_strength TEXT CHECK (agent_execution_strength IN (${EFFORT_SQL_VALUES})),
+        tool_approval_threshold TEXT CHECK (tool_approval_threshold IN ('off', 'low', 'medium', 'high')),
         context_summary TEXT,
         context_summary_updated_at TEXT,
         status TEXT NOT NULL DEFAULT 'active' CHECK (status IN ('active', 'archived', 'deleted')),
@@ -739,8 +631,8 @@ const rebuildThreadsTableForWorkspaceSupport = () => {
         workspace_id,
         knowledge_base_id,
         role_id,
-        agent_enabled,
-        evolving_knowledge_enabled,
+        agent_execution_strength,
+        tool_approval_threshold,
         context_summary,
         context_summary_updated_at,
         status,
@@ -755,8 +647,8 @@ const rebuildThreadsTableForWorkspaceSupport = () => {
         NULL,
         ${hasKnowledgeBaseColumn ? "knowledge_base_id" : "NULL"},
         ${hasRoleIdColumn ? "role_id" : "NULL"},
-        ${hasAgentEnabledColumn ? "COALESCE(agent_enabled, 0)" : "0"},
-        ${hasEvolvingKnowledgeEnabledColumn ? "COALESCE(evolving_knowledge_enabled, 0)" : "0"},
+        ${hasAgentExecutionStrengthColumn ? "agent_execution_strength" : "NULL"},
+        ${hasToolApprovalThresholdColumn ? "tool_approval_threshold" : "NULL"},
         ${hasContextSummaryColumn ? "context_summary" : "NULL"},
         ${hasContextSummaryUpdatedAtColumn ? "context_summary_updated_at" : "NULL"},
         status,
@@ -836,24 +728,26 @@ const ensureThreadRoleColumn = () => {
   );
 };
 
-const ensureThreadAgentEnabledColumn = () => {
+const ensureThreadExecutionSettings = () => {
   const sqlite = getSqlite();
 
-  if (!hasSqliteColumn(sqlite, "threads", "agent_enabled")) {
-    sqlite.exec(`
-      ALTER TABLE threads
-      ADD COLUMN agent_enabled INTEGER NOT NULL DEFAULT 0 CHECK (agent_enabled IN (0, 1));
-    `);
+  if (!hasSqliteColumn(sqlite, "threads", "agent_execution_strength")) {
+    sqlite.exec(`ALTER TABLE threads ADD COLUMN agent_execution_strength TEXT CHECK (agent_execution_strength IN (${EFFORT_SQL_VALUES}))`);
   }
 
-  if (!hasSqliteColumn(sqlite, "threads", "tts_enabled")) {
-    sqlite.exec("ALTER TABLE threads ADD COLUMN tts_enabled INTEGER NOT NULL DEFAULT 0");
+  const definition=(sqlite.prepare("SELECT sql FROM sqlite_master WHERE type='table' AND name='threads'").get() as {sql:string}).sql;
+  if(!definition.includes("'xhigh'"))sqlite.transaction(()=>{
+    sqlite.exec("ALTER TABLE threads RENAME COLUMN agent_execution_strength TO retired_effort");
+    sqlite.exec(`ALTER TABLE threads ADD COLUMN agent_execution_strength TEXT CHECK (agent_execution_strength IN (${EFFORT_SQL_VALUES}))`);
+    sqlite.exec("UPDATE threads SET agent_execution_strength=retired_effort");
+    sqlite.exec("ALTER TABLE threads DROP COLUMN retired_effort");
+  })();
+  if (!hasSqliteColumn(sqlite, "threads", "tool_approval_threshold")) {
+    sqlite.exec("ALTER TABLE threads ADD COLUMN tool_approval_threshold TEXT CHECK (tool_approval_threshold IN ('off', 'low', 'medium', 'high'))");
   }
+
   if (!hasSqliteColumn(sqlite, "threads", "image_enabled")) {
     sqlite.exec("ALTER TABLE threads ADD COLUMN image_enabled INTEGER NOT NULL DEFAULT 0");
-  }
-  if (!hasSqliteColumn(sqlite, "threads", "evolving_knowledge_enabled")) {
-    sqlite.exec("ALTER TABLE threads ADD COLUMN evolving_knowledge_enabled INTEGER NOT NULL DEFAULT 0");
   }
 };
 
@@ -966,15 +860,18 @@ export const initializeThreadDatabase = () => {
     ensureThreadWorkspaceColumn();
     ensureThreadKnowledgeBaseColumn();
     ensureThreadRoleColumn();
-    ensureThreadAgentEnabledColumn();
+    ensureThreadExecutionSettings();
     ensureThreadContextSummaryColumns();
     ensureMessagePartsJsonColumn();
     rebuildAgentRunsWithoutStaticPlan();
     createAgentRunTables();
     ensureAgentRunExecutionStateColumns();
     ensureAgentRunMessageLinkColumns();
-    migrateAgentRunWorkspaceRuntimeInput();
     retireConversationWorkdirTable();
+    sqlite.exec(`CREATE TABLE IF NOT EXISTS thread_model_bindings (
+      thread_id TEXT PRIMARY KEY REFERENCES threads(id) ON DELETE CASCADE,
+      provider_id TEXT NOT NULL, model_id TEXT NOT NULL
+    )`);
   } catch (error) {
     console.error("Failed to initialize thread database:", error);
     throw error;
@@ -1003,14 +900,5 @@ export const getThreadDatabaseHealth = () => ({
     "knowledge_base_id",
   ),
   hasThreadRoleIdColumn: hasSqliteColumn(getSqlite(), "threads", "role_id"),
-  hasThreadAgentEnabledColumn: hasSqliteColumn(
-    getSqlite(),
-    "threads",
-    "agent_enabled",
-  ),
-  hasEvolvingKnowledgeEnabledColumn: hasSqliteColumn(
-    getSqlite(),
-    "threads",
-    "evolving_knowledge_enabled",
-  ),
+  hasThreadAgentExecutionStrengthColumn: hasSqliteColumn(getSqlite(), "threads", "agent_execution_strength"),
 });

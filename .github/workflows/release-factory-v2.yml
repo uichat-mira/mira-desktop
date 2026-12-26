@@ -5,12 +5,7 @@ on:
     branches:
       - feature/release-factory-v2
   workflow_dispatch: {}
-  workflow_call:
-    secrets:
-      MIRA_CLIPPER_CRX_PROD_PEM:
-        required: false
-      HF_TOKEN:
-        required: false
+  workflow_call: {}
 
 concurrency:
   group: release-factory-v2-${{ github.ref }}
@@ -426,8 +421,6 @@ jobs:
     timeout-minutes: 65
     env:
       MIRA_VALIDATION_ROOT: 'D:\mira-release\workspace'
-      LOCAL_MODEL_RAW_ROOT: 'D:\mira-release\binary-cache\local-models'
-      LOCAL_MODEL_ALLOW_NETWORK: '1'
       CI: 'true'
     steps:
       - uses: actions/checkout@v4
@@ -467,25 +460,10 @@ jobs:
           path: 'D:\mira-release\workspace\.local-runtimes\piper'
           key: windows-release-factory-piper-${{ hashFiles('scripts/prepare-piper-runtime.mjs') }}
 
-      - name: Cache Vivliostyle Runtime
-        uses: actions/cache@v4
-        with:
-          path: 'D:\mira-release\workspace\.local-runtimes\vivliostyle'
-          key: windows-release-factory-vivliostyle-${{ hashFiles('scripts/prepare-vivliostyle-runtime.mjs') }}
-
-      - name: Cache local model sources
-        uses: actions/cache@v4
-        with:
-          path: 'D:\mira-release\binary-cache\local-models'
-          key: windows-release-factory-models-${{ hashFiles('scripts/prepare-local-model-packs.mjs') }}
-          restore-keys: |
-            windows-release-factory-models-
-
       - name: Install build dependencies
         shell: pwsh
         run: |
           pnpm --dir "$env:MIRA_VALIDATION_ROOT" install --frozen-lockfile --prefer-offline
-          npm ci --prefix "$env:MIRA_VALIDATION_ROOT\mira-clipper-ext" --ignore-scripts --prefer-offline
 
       - name: Download passed validation evidence
         uses: actions/download-artifact@v4
@@ -493,23 +471,8 @@ jobs:
           name: release-validation-windows-x64-${{ github.sha }}
           path: 'D:\mira-release\workspace\.artifacts\release-validation\windows-x64'
 
-      - name: Configure clipper signing key
-        shell: pwsh
-        env:
-          MIRA_CLIPPER_CRX_PROD_PEM: ${{ secrets.MIRA_CLIPPER_CRX_PROD_PEM }}
-        run: |
-          $keyRoot = Join-Path $env:MIRA_VALIDATION_ROOT 'mira-clipper-ext\.keys'
-          New-Item -ItemType Directory -Force -Path $keyRoot | Out-Null
-          [System.IO.File]::WriteAllText(
-            (Join-Path $keyRoot 'mira-clipper-prod.pem'),
-            $env:MIRA_CLIPPER_CRX_PROD_PEM,
-            [System.Text.UTF8Encoding]::new($false)
-          )
-
       - name: Build shared payload without repeating tests
         shell: pwsh
-        env:
-          HF_TOKEN: ${{ secrets.HF_TOKEN }}
         run: pnpm --dir "$env:MIRA_VALIDATION_ROOT" release:payload:win:validated
 
       - name: Upload frozen shared payload

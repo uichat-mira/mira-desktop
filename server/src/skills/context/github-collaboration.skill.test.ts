@@ -21,17 +21,7 @@ describe("GitHub collaboration Skill package", () => {
       category: "工程研发",
       source: "Mira Lab",
       origin: "built-in",
-      execution: {
-        context: "fork",
-        agent: "subAgent",
-        allowedTools: [
-          "github_repository",
-          "github_issue",
-          "github_pull_request",
-          "github_actions",
-        ],
-        workspaceBound: false,
-      },
+      invocation: "automatic",
     });
 
     const resources = await new SkillLoader().listResources(manifest!);

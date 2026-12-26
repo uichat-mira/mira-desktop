@@ -2,6 +2,8 @@ packages:
   - desktop
   - server
   - packages/*
+  # Historical selection experiment; retain source/evidence outside the product build.
+  - '!packages/deepagents-spike'
   - '!packages/remote-relay'
   - '!packages/push-broker'
   - electron

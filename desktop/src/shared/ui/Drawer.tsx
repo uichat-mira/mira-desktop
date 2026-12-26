@@ -77,7 +77,7 @@ function Drawer({
   }
 
   return createPortal(
-    <div className="fixed inset-0 z-[90]">
+    <div data-native-surface-occluder="" className="fixed inset-0 z-[90]">
       <button
         type="button"
         aria-label={closeMaskLabel ?? closeLabel ?? "Close drawer"}

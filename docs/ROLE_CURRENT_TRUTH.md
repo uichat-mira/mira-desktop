@@ -14,7 +14,7 @@ related:
   - role/runtime.md
   - role/preview-and-media.md
   - CHAT_CURRENT_TRUTH.md
-  - PROVIDER_CURRENT_TRUTH.md
+  - LANGUAGE_MODELS_CURRENT_TRUTH.md
   - archive/role/README.md
 ---
 
@@ -32,7 +32,7 @@ Role Row
 → Optional LLM Profile
 → Thread.roleId
 → Request-only System Context
-→ Normal Chat | RAG Generate | Agent Runtime
+→ Pi Durable Main
 ```
 
 Role 不是：
@@ -354,56 +354,11 @@ role_id REFERENCES roles(id) ON DELETE SET NULL
 ```text
 Role
 → Thread Summary
-→ Thread Memory slot（当前通常为空）
-→ Agent execution context（Agent 时）
+→ 已启用的账号长期记忆
+→ Agent execution context
 ```
 
-在 RAG generate 阶段，后面还会合并 RAG guardrail 与 retrieval context。
-
-Role 不进入：
-
-- 可见消息列表；
-- RAG rewrite；
-- Embedding；
-- Retrieve；
-- Rerank；
-- Knowledge Base document / chunk。
-
-## 8. 三条 Chat 路径
-
-### 8.1 Normal Chat
-
-```text
-Thread.roleId
-→ Role system message
-→ visible history
-→ global llm role
-```
-
-Role Prompt 生效。
-
-Role LLM Profile 会作为本轮 params 传入默认 Chat 调用。
-
-### 8.2 RAG Chat
-
-```text
-Thread.roleId
-→ requestContextMessages
-→ RAG generate
-```
-
-Role Prompt 只在 generate 阶段生效，不污染检索 query 和 sources。
-
-当前独立 RAG route 没有接收 Role LLM Profile 参数。因此：
-
-```text
-Role Prompt 生效
-Role LLM Profile 不生效
-```
-
-这是 Medium 一致性缺口，已经记录在 Chat 当前真相，不是新设计。
-
-### 8.3 Agent Chat
+## 8. 角色对话
 
 Role Prompt 作为 request-only context 进入 Agent input；Role LLM Profile 作为 params 传入 Agent Runtime 入口。
 
@@ -504,27 +459,7 @@ Role-shaped Answer
 
 ### 11.2 Image Generation
 
-当前桌面选择 Role 时：
-
-- Welcome 状态会同时把 image draft 开关设为 true；
-- 已有 Thread 且未绑定 Knowledge Base 时，会写入 `imageEnabled: true`。
-
-自动图片任务还要求：
-
-```text
-imageEnabled = true
-+ Thread.roleId 存在
-+ 未绑定 Knowledge Base
-+ Image capability 已配置
-```
-
-Assistant 成功后，文字回答会直接作为图片 prompt。
-
-因此选择 Role 可能触发额外图片任务、等待和远端成本。这不是 Role 数据模型本身，而是当前桌面产品集成的隐式耦合。
-
-严重度：Medium product side effect。
-
-删除或解绑 Role 后，图片任务因缺少 roleId 不会继续触发，但 `imageEnabled` 持久化值可能仍保留。
+桌面选择角色时关闭会话生图开关。角色对话不披露 `generate_image`，也不会在文本完成后自动请求图片。历史图片仍可预览。
 
 ## 12. Starter Role
 
@@ -579,10 +514,8 @@ Backend 内置三个英文示例：
 | 问题 | 原因 | 影响 | 严重度 |
 | --- | --- | --- | --- |
 | draft Role 仍可被后端注入 | Runtime 不检查 status，Chat picker 只列 active | UI 与真实请求分叉 | Medium |
-| RAG 不应用 Role LLM Profile | 独立 RAG route 未传 role params | 同一 Role 在不同模式采样行为不一致 | Medium |
 | Preview 不是真实请求或模型结果 | 前端手写展示与固定模板回复 | 用户可能错误判断 Role 已生效 | Medium |
 | LLM Profile 无范围校验 | UI / API 只检查 number | 远端拒绝或行为漂移 | Medium |
-| 选择 Role 自动打开 Image | 桌面集成隐式设置 imageEnabled | 可能产生额外任务与成本 | Medium |
 | Starter Role 只做全表空 seed | seed gate 不是 per-user | 后创建用户没有示例角色 | Low–Medium |
 | Preview 使用 summary，Runtime 不使用 | 展示模板与 resolver 字段不一致 | 编辑判断偏差 | Low–Medium |
 | `{{user}} / {{char}}` 不替换 | 当前没有 Role template compiler | 示例变量只是字面文本 | Low |
@@ -600,7 +533,7 @@ Backend 内置三个英文示例：
 - Personas workbench、useRoles、Preview 和 LLM Profile drawer；
 - Chat Role picker 与 welcome / Thread binding；
 - Thread request context Role resolver；
-- Normal / RAG / Agent route 分流与 role params；
+- Durable 角色上下文与模型参数；
 - Chat media lifecycle；
 - Thread Role 外键删除行为。
 

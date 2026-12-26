@@ -2,6 +2,12 @@
 
 > 适用范围：`desktop/src/shared/ui` 以及所有依赖这套 UI token 的前端页面。
 
+## Native Surface 浮层
+
+标准 ModalShell 使用与窗口一致的 chrome 安全区，弹窗和遮罩避开原生标题栏，内容最大高度不得超过可用工作区；浮层显式 no-drag，确保关闭按钮等可操作。
+
+原生工作面向在 DOM 之上绘制。全屏遮罩 / 自定义 portal 浮层应声明 `data-native-surface-occluder`（标准 Modal 的 aria-modal、Radix open menu/listbox 亦被识别）；浮层消失后由 native coordinator 恢复原页面，不由组件管理 lease。
+
 ## 1. 目标
 
 - 低噪音：减少无意义装饰，让内容本身更突出
@@ -243,6 +249,8 @@
 
 ## 7.2 Tabs 组件约束
 
+- 内部连接器独立工作台复用 InternalConnectorWorkbenchLayout，组合现有页面壳与页面级页签；标题、返回、图标、顶部操作、提示和内容边界统一，工作台默认全宽并保留标准页边距；标题区使用紧凑 workbench 变体（最小高度 64px），返回、品牌组、操作区垂直居中；品牌图标 20px，与标题间距 8px，返回按钮与品牌组间距 16px；辅助标识与说明按需提供，说明采用简短定位而非宣传文案，有页签时由页签承担分隔线，无页签时由工作台内容区承担分隔线；临时检索及设置优先通过弹窗进入，业务面板与状态留在连接器内。
+
 - 页面级 tabs 优先复用 `NavigationCardTabs`，不要在业务页重复手写 tab rail
 - `NavigationCardTabs` 可基于 Radix Tabs primitives 实现交互与可访问性，但视觉仍需保持紧凑、低噪音
 - tab trigger 默认用 `surface-* + border + text-*` 建层，激活态只做轻量顶部强调，不铺满高饱和主色
@@ -345,11 +353,14 @@
 - Input / Select：默认 `bg-surface-primary border-border text-text-primary`，focus 使用 `primary`
 - Modal / Tooltip / Dropdown：优先 `surface-elevated + border`
 - DropdownMenu / Submenu 必须通过 portal 渲染，并显式高于底部悬浮 Composer、抽屉和普通卡片层
+- 资源行右键和可见操作入口复用同一个 DropdownMenu，受控开启时仍使用原生键盘、焦点及 portal 合同，不另造浮层。
 - 竖直侧栏中的 `DropdownMenu` 优先使用 `side="right"`，让菜单沿导航方向展开，避免向下覆盖主内容。
 - `selected` 仅用于表达菜单项对应当前路由或当前上下文的常驻选中态；多选、开关等状态继续使用 `checked`，不要混用语义。
+- 临时检索工作台可使用宽幅 ModalShell，正文独立滚动，不卸载底层业务页；来源子弹窗打开时停用父弹窗 Escape 关闭。
 - 搜索选择类弹窗优先使用共享 `SearchSelectModal`，并保持“固定搜索头 + 独立滚动结果区”
 - 搜索选择类弹窗默认走更紧凑的 modal 壳层，列表项应以单行标题、轻量元信息和较小圆角为主，避免大卡片堆叠
 - 加载占位优先使用共享 `Skeleton`，不要在业务页重复散落 `animate-pulse + bg-surface-secondary + rounded-*`
+- 工作台工具栏的搜索、筛选与小按钮采用 32px 控件高度，筛选隐藏可见 label 时保留可访问名称；短资料表使用 fit 高度，避免空白边框铺满工作区。
 - Table：用 `surface-*`、`border`、`text-*` 建结构，不做厚重报表蓝灰底
 - 共享 `Table` 默认使用开发报告表格的 `text-xs + px-3 py-2` 密度；更窄的业务表格再使用 `compact` 压缩为 `px-2.5 py-1.5`
 - 表头分隔线应由 `th` 承载，sticky 场景下更稳定
@@ -392,11 +403,13 @@
 - 输入区优先 `surface-primary`
 - 配置页允许更紧凑密度，但不要牺牲可读性
 - 表单优先复用 `shared/ui` 组件，不要在业务页重复写同一套输入框、文本域、按钮或卡片类名
-- `Select` 触发器可以按布局收窄，但下拉面板必须允许按选项内容扩展，并受可用视口宽度约束
+- 多分组、可搜索的本地单选目录使用 `GroupedSearchSelect`，保持固定搜索栏、分组标题、独立滚动和选中标记；复用当前主题，不硬编码深色皮肤。键盘操作时保持搜索框焦点，上下键移动高亮，Enter 选中。
+- `Select` 触发器可以按布局收窄，长文本应截断并保留末尾箭头和操作按钮；下拉面板必须允许按选项内容扩展，并受可用视口宽度约束
 - 默认设计应相对紧凑，慎用大圆角、厚阴影和大面积卡片堆叠
 - 普通配置面板、浅底分组、虚线空态优先复用共享 `Card` 变体，不要在页面里重复拼装 `rounded + border + bg + shadow`
 - 带标题栏和多行配置的信息组优先使用 `SectionCard + SectionCardRow`：外层只保留一层 `rounded-ui-panel + border + surface`，内容行依靠分隔线组织，不再嵌套第二层卡片壳；分组级操作使用 `SectionCard.action`
 - 工作台类页面允许左右分栏，但左右两侧都应控制信息密度，避免噪音堆积
+- 有明确范围的数字配置应展示合法范围，并使用共享输入组件的原生范围属性；校验以业务合同为准，不静默截断用户输入
 - 布尔开关优先使用共享 `Switch`
 - 行内二级操作优先使用共享 `IconButton`
 - `IconButton` 不再在业务页手写尺寸；统一使用 `xs / sm / md / lg`，默认 `ghost + default`
@@ -459,6 +472,7 @@
 
 - 调整聊天密度时优先修改 token，不在 UChat 组件内重新写任意值。
 - `MarkdownText` 的全局默认排版保持独立；聊天页通过 UChat 传入 `chat-*` 类，不能让聊天密度修改影响知识页等其他 Markdown 消费方。
+- 聊天流式正文直接呈现已接收内容；仅实时文本启用流式 Markdown，已提交/历史文本静态呈现。切换线程、恢复和结束不得重播既有内容；动效不允许延迟正文可见性。
 - 助手回复中的 LaTeX 由 `MarkdownText` 统一解析：`$...$` 用于行内公式，`$$...$$` 用于块级公式；业务页面不要绕过该组件直接注入公式 HTML。
 - 同一批 token 调整数值前必须做聊天长文、短消息、附件、执行轨迹和小屏宽度的视觉回归。
 
@@ -531,3 +545,5 @@ Composer 是 AI 产品的主舞台，默认遵守：
 - `desktop/src/shared/ui/COMPONENTS.md`
 - `desktop/src/shared/ui/ui-design-guidelines-tailwind.md`
 - 若变更影响主题结构或预设含义，同时更新 [colorThemes.ts](/D:/workspace/rag-demo/desktop/src/shared/theme/colorThemes.ts) 附近注释或相关设置文案
+
+- DropdownMenu 子菜单支持 trailingText 展示当前值。可用 panel 嵌入 GroupedSearchPanel 搜索目录，由外层控制菜单关闭。搜索框保留输入和上下键选择，Esc 退出子菜单。

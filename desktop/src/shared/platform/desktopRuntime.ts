@@ -32,21 +32,6 @@ const isDesktopRuntimeInfo = (
   );
 };
 
-const getLegacyElectronRuntime = (): DesktopRuntimeInfo | null => {
-  const desktopApi = globalThis.window?.desktopApi;
-
-  if (!desktopApi) {
-    return null;
-  }
-
-  return {
-    hostKind: "electron",
-    platform: desktopApi.platform,
-    isPackaged: desktopApi.isPackaged,
-    backendUrl: desktopApi.backendUrl,
-  };
-};
-
 export function getDesktopRuntime(): DesktopRuntimeInfo {
   const injectedRuntime = globalThis.window?.desktopRuntime;
 
@@ -54,7 +39,7 @@ export function getDesktopRuntime(): DesktopRuntimeInfo {
     return injectedRuntime;
   }
 
-  return getLegacyElectronRuntime() ?? browserRuntime;
+  return browserRuntime;
 }
 
 export function isDesktopShell(runtime = getDesktopRuntime()) {
@@ -115,82 +100,15 @@ export async function openExternalUrl(url: string) {
     throw new Error("仅支持打开 http(s) 或 mailto 外部链接");
   }
 
-  if (runtime.hostKind === "electron" && globalThis.window?.electronAPI?.invoke) {
-    await globalThis.window.electronAPI.invoke("desktop:open-external", trimmedUrl);
+  if (runtime.hostKind === "electron") {
+    const desktopShell = globalThis.window?.desktopShell;
+    if (!desktopShell) {
+      throw new Error("Electron native bridge 不可用，无法打开外部链接");
+    }
+
+    await desktopShell.openExternal(trimmedUrl);
     return;
   }
 
-  if (runtime.hostKind === "electron") {
-    throw new Error("Electron IPC 不可用，无法打开外部链接");
-  }
-
   globalThis.window?.open(trimmedUrl, "_blank", "noopener,noreferrer");
-}
-
-export type NativeMessagingHostStatusKind =
-  | "installed"
-  | "not_installed"
-  | "repair_needed"
-  | "unsupported";
-
-export interface NativeMessagingHostStatus {
-  status: NativeMessagingHostStatusKind;
-  installed: boolean;
-  reason?: string;
-}
-
-export async function downloadBrowserExtension(): Promise<string> {
-  const runtime = getDesktopRuntime();
-
-  if (runtime.hostKind === "electron" && globalThis.window?.electronAPI?.invoke) {
-    return String(
-      await globalThis.window.electronAPI.invoke("desktop:download-browser-extension"),
-    );
-  }
-
-  if (runtime.hostKind === "electron") {
-    throw new Error("Electron IPC 不可用，无法下载浏览器扩展");
-  }
-
-  throw new Error("浏览器扩展下载仅支持 Electron 桌面端");
-}
-
-export async function installNativeMessagingHost(): Promise<unknown> {
-  const runtime = getDesktopRuntime();
-  if (runtime.hostKind === "electron" && globalThis.window?.electronAPI?.invoke) {
-    return globalThis.window.electronAPI.invoke("desktop:install-native-host");
-  }
-  if (runtime.hostKind === "electron") {
-    throw new Error("Electron IPC 不可用，无法安装 Native Messaging");
-  }
-
-  throw new Error("Native Messaging 安装仅支持 Electron 桌面端");
-}
-
-export async function getNativeMessagingHostStatus(): Promise<NativeMessagingHostStatus> {
-  const runtime = getDesktopRuntime();
-  if (runtime.hostKind === "electron" && globalThis.window?.electronAPI?.invoke) {
-    return globalThis.window.electronAPI.invoke("desktop:get-native-host-status") as Promise<NativeMessagingHostStatus>;
-  }
-  if (runtime.hostKind === "electron") {
-    throw new Error("Electron IPC 不可用，无法查询 Native Messaging 状态");
-  }
-
-  return {
-    status: "unsupported",
-    installed: false,
-    reason: "Native Messaging 仅在桌面版 Windows 上可用",
-  };
-}
-
-export async function uninstallNativeMessagingHost(): Promise<unknown> {
-  const runtime = getDesktopRuntime();
-  if (runtime.hostKind === "electron" && globalThis.window?.electronAPI?.invoke) {
-    return globalThis.window.electronAPI.invoke("desktop:uninstall-native-host");
-  }
-  if (runtime.hostKind === "electron") {
-    throw new Error("Electron IPC 不可用，无法注销 Native Messaging");
-  }
-
-  throw new Error("Native Messaging 注销仅支持 Electron 桌面端");
 }

@@ -1,0 +1,3 @@
+# AGT-076 independent Durable 1.8.0 research
+Historical fixture sources copied from the Mac research worktree. The standalone package and lock are not the server runtime dependency owner. Install with npm ci inside this directory when reproducing the historical experiment; pass a disposable run directory below the repository .test-artifact tree. Never commit generated databases, credentials or outputs.
+The original no-op onWake callback owns and discards scheduled wakes; this is retained here as historical evidence, not an example for the new server runtime. The AGT-077 candidate uses native timer scheduling and tests retry explicitly.

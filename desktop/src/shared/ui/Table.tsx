@@ -29,6 +29,7 @@ type Props<T> = {
   stickyHeader?: boolean;
   stickyFirstColumn?: boolean;
   compact?: boolean;
+  heightMode?: "fill" | "fit";
   emptyState?: React.ReactNode;
   getRowProps?: (row: Row<T>) => React.HTMLAttributes<HTMLTableRowElement>;
   scrollRef?: React.RefObject<HTMLDivElement>;
@@ -128,6 +129,7 @@ export function MinimalTable<T extends object>({
   stickyHeader = false,
   stickyFirstColumn = false,
   compact = false,
+  heightMode = "fill",
   emptyState,
   getRowProps,
   scrollRef: externalScrollRef,
@@ -246,7 +248,7 @@ export function MinimalTable<T extends object>({
 
   return (
     <div
-      className={`relative h-full overflow-hidden rounded-ui-control border border-border/70 bg-surface-primary ${className}`}
+      className={`relative ${heightMode === "fit" ? "flex min-h-0 max-h-full flex-col" : "h-full"} overflow-hidden rounded-ui-control border border-border/70 bg-surface-primary ${className}`}
     >
       {showLeftShadow ? (
         <div className="pointer-events-none absolute inset-y-0 left-0 z-40 w-4 bg-gradient-to-r from-black/8 to-transparent" />
@@ -255,7 +257,7 @@ export function MinimalTable<T extends object>({
         <div className="pointer-events-none absolute inset-y-0 right-0 z-40 w-4 bg-gradient-to-l from-black/8 to-transparent" />
       ) : null}
 
-      <div ref={scrollRef} className="h-full overflow-auto">
+      <div ref={scrollRef} className={heightMode === "fit" ? "min-h-0 overflow-auto" : "h-full overflow-auto"}>
         <table className="w-max min-w-full border-collapse text-left text-xs">
           <thead>
             {table.getHeaderGroups().map((headerGroup) => (

@@ -1,27 +1,24 @@
 ---
-status: current
+status: superseded
 owner: evaluation / runtime
 last_verified: 2026-07-31
 layer: wiki
 module: Evaluation
 feature: EvaluationRuntimeTruth
-doc_type: current-snapshot
-canonical: true
+doc_type: historical
+canonical: false
+superseded_by: evaluation/README.md
 related:
   - evaluation/README.md
-  - evaluation/workbench.md
-  - evaluation/package-format.md
-  - evaluation/runtime.md
-  - evaluation/metrics.md
-  - KNOWLEDGE_BASE_CURRENT_TRUTH.md
-  - PROVIDER_CURRENT_TRUTH.md
-  - CURRENT_PRODUCT_TRUTH.md
   - archive/evaluation/README.md
+  - CURRENT_PRODUCT_TRUTH.md
+  - ATLAS_CURRENT_TRUTH.md
+  - LANGUAGE_MODELS_CURRENT_TRUTH.md
 ---
 
 # UIChat Mira Evaluation 当前真相
 
-> 本页只记录 `dev` 当前可由代码和现有回归核对的评测工作台、评测包、运行、指标和报告事实。它不把启发式分数包装成标准学术指标，也不把评测结果包装成生产验收结论。
+> **已退役（2026-12-21）**：Evaluation 已于 2026-12-09 随旧 RAG/冗余工具工作台退役（提交 `03581bd20`）；评测中心、评测工作台、评测包、Run、指标与报告不再是当前产品能力。本页保留为退役前的历史总真相；当前状态见 [[evaluation/README]]。
 
 ## 1. 结论先说
 

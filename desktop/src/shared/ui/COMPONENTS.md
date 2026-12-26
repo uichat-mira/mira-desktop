@@ -27,7 +27,6 @@
 - `FileListItem`
 - `FileUploadDropzone`
 - `GithubIcon`
-- `NotionIcon`
 - `FullPageStatus`
 - `ImagePreviewOverlay`
 - `IconButton`
@@ -38,13 +37,13 @@
 - `Modal`
 - `NavItem`
 - `NavigationCardTabs`
+- `GroupedSearchSelect`
 - `SearchSelectModal`
 - `Skeleton`
 - `Select`
 - `SegmentedTabs`
 - `StatusIndicator`
 - `StepIndicator`
-- `StreamingTextRenderer`
 - `Switch`
 - `TabCard`
 - `Table`
@@ -347,6 +346,8 @@
 
 ## Drawer
 
+Drawer 的 portal 根节点声明 `data-native-surface-occluder`，用于 Native Surface 的遮挡协调（包含退场动画），不依赖 Browser 或 Workbench。
+
 用于从页面右侧滑出展示详情，适合表格行详情、运行记录复盘和保持当前列表上下文的查看场景。
 
 ### 使用建议
@@ -428,20 +429,19 @@
 - 拖拽激活可用 `primary/10` 或更清晰的 `border-primary/30`
 - disabled 时降低对比度，不显示可点击暗示
 
-## GithubIcon / NotionIcon
+## GithubIcon
 
 品牌图标组件，用于第三方服务的品牌标识展示。
 
 ### 说明
 
 - lucide-react 已移除品牌图标（如 `Github`），这里以官方 SVG path 内联实现
-- 均使用 `currentColor`，颜色由外层容器通过文本色类控制
+- 使用 `currentColor`，颜色由外层容器通过文本色类控制
 - 通过 `className` 控制尺寸（例如 `h-[22px] w-[22px]`），不提供 `size` 属性
 
 ### 来源
 
 - `GithubIcon`：Octicons `mark-github`
-- `NotionIcon`：Wikimedia `Notion-logo.svg`
 
 ## FullPageStatus
 
@@ -473,6 +473,7 @@
 - `autoFocus`：挂载后自动聚焦输入框
 - `ariaLabel`：没有可见 label 时的可访问名称
 - `onBlur`：输入框失去焦点时的回调
+- `min` / `max`：数字类型 TextInput 的可选原生范围属性；保留字符串编辑状态，不自动截断数值，业务层仍负责校验
 
 ### 色彩约束
 
@@ -545,6 +546,8 @@
 
 ## Select
 
+- 工具栏内可省略可见 label，使用 ariaLabel 提供可访问名称；compact 保持与小按钮一致的 32px 高度。
+
 共享选择器，基于 Radix Select 原语封装。
 
 ### 当前能力
@@ -557,7 +560,7 @@
 - 下拉浮层默认使用更高层级，避免被弹窗、抽屉和聊天悬浮区遮挡
 - 为兼容业务层空字符串值，组件内部会对 option value 做编码映射；外部仍保持原始字符串 API
 - 即使当前 value 尚未出现在异步加载的 options 中，Radix 根节点也保持受控，避免加载完成时产生 uncontrolled/controlled 切换警告
-- 触发器对长文本保持单行截断；下拉面板至少与触发器等宽，并可按选项内容扩展到当前可用视口宽度，避免窄触发器裁切完整选项
+- 触发器对长文本保持单行截断并预留末尾图标、操作按钮空间；下拉面板至少与触发器等宽，并可按选项内容扩展到当前可用视口宽度，避免窄触发器裁切完整选项
 
 ### 色彩约束
 
@@ -613,26 +616,12 @@ message.destroy();
 - `features="basic"` 不加载上述可选解析插件，适合只需要基础 Markdown 的内容。
 - KaTeX 样式由组件统一引入，业务组件不要重复加载或自行拼装公式 HTML。
 
-## StreamingTextRenderer
+### Chat streaming content
 
-用于把持续增长的完整文本转换为按帧追赶的可见文本，不自行添加 DOM 容器，也不绑定 Markdown、聊天状态或传输协议。
-
-### Props
-
-| 属性 | 类型 | 默认值 | 说明 |
-| --- | --- | --- | --- |
-| `text` | `string` | - | 调用方持有的完整文本 |
-| `isStreaming` | `boolean` | `false` | 是否启用按帧追赶；关闭时立即显示完整文本 |
-| `children` | `(visibleText: string) => ReactNode` | - | 使用当前可见文本完成实际渲染 |
-
-### 行为约束
-
-- 第一批流式文本立即显示一个短前缀；如果首批就是整段答案，其余内容仍进入显示节奏控制
-- 使用中文区域的 Unicode 字素边界，不能截断 emoji 或组合字符
-- 积压量越大，每帧追赶越多；不得使用固定的缓慢打字机速度
-- 传输结束后继续完成已有显示队列；文本发生非追加替换或用户启用减少动态效果时，立即显示完整文本
-- 组件只控制显示前缀，不得接管 canonical message、持久化内容或 SSE 分片
-- Markdown 等具体内容渲染器由 `children` 注入，避免在共享组件中耦合聊天业务
+- UChat passes canonical received Markdown directly to `MarkdownText`: live text uses Streamdown streaming mode; committed and historical text uses static mode.
+- Mounting, switching threads, or settling a response must never replay an already received prefix. There is no artificial character playback queue.
+- Streamdown 2.5.0 native word/character animations are not enabled in Chat: mounting a nonempty stream animates previously received characters. Re-evaluate append-only visual motion separately from text visibility.
+- Ordinary Markdown consumers retain the existing component defaults; code, math, Mermaid and workspace references keep their existing plugin contract.
 
 ## MarkdownEditor
 
@@ -688,6 +677,10 @@ message.destroy();
 - tabs 继续复用 `SegmentedTabs`，`TabCard` 负责统一头部承托与内容区壳层
 - 右上角辅助说明通过 `headerAside` 传入，保持弱信息层级
 
+## InternalConnectorWorkbenchLayout
+
+位于 app/Layouts；紧凑标题行最小高度 64px，返回按钮、品牌组及操作区垂直居中；品牌组内使用 20px 图标和 8px 间距，返回按钮与品牌组间距 16px；辅助标识与说明均可省略；提供时主标题与辅助标识同排，次行仅保留简短定位，不重复添加标题分隔线；内部连接器工作台统一复用 AppPageLayout（标题、全宽工作区、标准页边距）；需要页签时可选 NavigationCardTabs（受控页签、窄窗口折叠、键盘导航），无页签时直接渲染内容区及统一分隔线。可传入返回链接、图标、标题操作区、提示区、当前业务内容和浮层；业务数据、未保存确认、页签切换决策及各面板滚动由调用方负责。不在 Layout 内写连接器业务逻辑。
+
 ## NavigationCardTabs
 
 用于页面顶部的页签导航场景，适合少量入口之间的切换，强调标签本身的压边感和当前选中态。
@@ -706,8 +699,8 @@ message.destroy();
 ### 使用建议
 
 - 适合 2 到 5 个入口，不适合复杂表单或长内容
-- 只负责页签切换，不承担内容区和主 CTA
-- 组件本身只输出 tab strip，不再额外包 badge、内容壳或卡片外层
+- 默认只输出 tab strip，不额外包 badge、内容壳或卡片外层；不承担主 CTA。
+- 可选 ariaLabel、rootClassName、beforePanel、panel、panelClassName、triggerRef 供工作台组合。传入 panel 时由同一 Radix Tabs.Root 生成实际选中页签对应的 Tabs.Content，保持无障碍关联；切换决策由受控 onChange 负责。
 - tab 选中态优先通过顶部强调线、底边遮盖和轻阴影表达
 - 如果页面需要无背景的选中态，可传入 `activeTabStyle="plain"`；默认样式保持不变
 - 页面本身是工作台时继续优先用 `TabCard`；页面职责是“需要页签切换”时，用这个组件更合适
@@ -770,12 +763,12 @@ message.destroy();
 | --- | --- | --- |
 | `width` | `number \| string` | 弹窗宽度，支持像素或 CSS 尺寸值 |
 | `height` | `number \| string` | 显式固定高度；不传时按内容自适应 |
-| `maxHeight` | `number \| string` | 最大高度，默认限制在视口内 |
+| `maxHeight` | `number \| string` | 最大高度，默认及显式高度均受窗口安全区和弹窗边距约束 |
 
 ### 设计约束
 
 - 默认用于短任务，不承载过长整页内容
-- Header / Footer 固定，Body 滚动
+- Header / Footer 固定，Body 滚动；传入 title 时对话框以标题作为可访问名称。Portal 复用原生窗口 chrome 安全区，浮层显式 no-drag，避免窗口控件与弹窗交互冲突。
 - 主操作不超过一个
 - 默认优先内容自适应，仅在复杂表单或长内容场景下再显式传入 `height / maxHeight`
 - 涉及删除、清空、不可逆等二次确认，优先使用 `Modal.confirm(...)`
@@ -786,6 +779,12 @@ message.destroy();
 
 - 主体内容优先 `surface-primary`
 - 遮罩和弹层都应克制，避免强黑压迫感
+
+## GroupedSearchSelect
+
+打开后焦点留在搜索框，通过 aria-activedescendant 指向当前选项。选项不逐项占用 Tab 顺序。
+
+用于本地已有目录的紧凑、单选下拉框（例如按接入商选择模型）。基于 Radix Popover，提供固定搜索头、分组滚动列表、当前选中标记及上下键/Enter/Escape 操作。外部通过 `value`、`selectedLabel`、`groups` 与 `onChange` 控制选择；每组选项提供唯一 `value`、`label`、可选 `keywords`，组标题与选项文本均可搜索。组件不负责请求、保存或业务数据解析。普通少量无搜索选项继续使用 Select。
 
 ## SearchSelectModal
 
@@ -902,6 +901,8 @@ message.destroy();
 
 ## Table
 
+- 默认 heightMode 为 fill；fit 模式让短表按实际行数收高，长表仍受父容器高度限制并内部滚动。
+
 轻量表格容器，适合简单数据行展示。
 
 ### 当前能力
@@ -974,6 +975,7 @@ message.destroy();
 - 基于 Radix Dropdown Menu 原语封装
 - 支持 portal 渲染，避免被滚动容器、底部悬浮输入区和抽屉裁切
 - 支持点击外部关闭、Esc 关闭、键盘导航和子菜单
+- 支持可选受控 open / onOpenChange，供资源行右键等显式用户操作复用同一个菜单；默认仍为原非受控行为
 - 支持通过 `side` 指定弹出方向（默认 `bottom`，可设 `right` 等），适配侧边栏等竖直排列的触发器
 - 支持前导图标、尾部说明文本和选中勾选态
 - 支持 `selected` 常驻选中态（用于标记菜单项对应当前路由），与交互高亮态并存
@@ -1043,3 +1045,5 @@ UChat 的排版与密度已从组件中的任意值抽到 `styles.css` 的 `--ch
 
 - `desktop/src/shared/ui/COMPONENTS.md`
 - `desktop/src/shared/ui/ui-design-guidelines-tailwind.md`
+
+- DropdownMenu 子菜单支持 trailingText 展示当前值。可用 panel 嵌入 GroupedSearchPanel 搜索目录，由外层控制菜单关闭。搜索框保留输入和上下键选择，Esc 退出子菜单。

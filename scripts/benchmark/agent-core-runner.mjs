@@ -357,15 +357,14 @@ export const runRepetition = async ({
       {
         threadId: thread.id,
         provider: selectionEntry.provider,
-        agentEnabled: true,
         signal: clientAbort.signal,
         messages: [{ role: "user", parts: [{ type: "text", text }] }],
       },
       {
         onEvent: (event) => {
           sseFrames.push(event);
-          if (event.type === "data-execution-node" && event.data?.details?.runId) {
-            onRunId?.(event.data.details.runId);
+          if (event.type === "data-durable-binding" && event.data?.runId) {
+            onRunId?.(event.data.runId);
           }
         },
       },
@@ -407,7 +406,6 @@ export const runRepetition = async ({
     thread = await client.createThread({
       title: `bench-${selectionEntry.id}-rep${repetitionIndex}`,
       workspaceId: workspace.id,
-      agentEnabled: true,
     });
 
     // Contract: timing starts immediately before Mira receives the case, not
@@ -812,5 +810,5 @@ const runCli = () =>
   });
 
 if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
-  runCli();
+  void runCli();
 }

@@ -5,6 +5,7 @@ import type {
   ChatMessagePart,
   ChatRuntimeCapabilities,
   ChatRuntimeState,
+  ChatRunStatus,
   ChatThread,
   ComposerAttachmentDraft,
 } from "./types";
@@ -18,10 +19,7 @@ type ChatRuntimeActions = {
   activateComposerForThread: (threadId: string | null) => void;
   setThreadListStatus: (status: ChatRuntimeState["threadListStatus"]) => void;
   setThreadStatus: (status: ChatRuntimeState["threadStatus"]) => void;
-  setRunStatus: (
-    status: ChatRuntimeState["runStatus"],
-    activeRunThreadId?: string | null,
-  ) => void;
+  setRunStatus: (threadId: string | null, status: ChatRunStatus) => void;
   setComposerText: (text: string) => void;
   setComposerTextForThread: (threadId: string | null, text: string) => void;
   resetComposer: () => void;
@@ -67,8 +65,7 @@ const initialState: ChatRuntimeState = {
   composerDrafts: {},
   threadListStatus: "idle",
   threadStatus: "idle",
-  runStatus: { type: "idle" },
-  activeRunThreadId: null,
+  runStatuses: {},
   hydratedThreadIds: [],
   capabilities: {
     attachments: true,
@@ -78,6 +75,9 @@ const initialState: ChatRuntimeState = {
 };
 
 const composerDraftKey = (threadId: string | null) => threadId ?? "__welcome__";
+const idleRunStatus: ChatRunStatus = { type: "idle" };
+export const getThreadRunStatus = (state: ChatRuntimeState, threadId: string | null): ChatRunStatus =>
+  state.runStatuses[composerDraftKey(threadId)] ?? idleRunStatus;
 
 const cloneComposerState = (composer: ChatComposerState): ChatComposerState => ({
   text: composer.text,
@@ -162,11 +162,13 @@ export const createChatRuntimeStore = () =>
       }),
     setThreadListStatus: (threadListStatus) => set({ threadListStatus }),
     setThreadStatus: (threadStatus) => set({ threadStatus }),
-    setRunStatus: (runStatus, activeRunThreadId = null) =>
-      set({
-        runStatus,
-        activeRunThreadId:
-          runStatus.type === "running" ? activeRunThreadId : null,
+    setRunStatus: (threadId, status) =>
+      set((state) => {
+        const key = composerDraftKey(threadId);
+        const runStatuses = { ...state.runStatuses };
+        if (status.type === "idle") delete runStatuses[key];
+        else runStatuses[key] = status;
+        return { runStatuses };
       }),
     setComposerText: (text) =>
       set((state) => ({

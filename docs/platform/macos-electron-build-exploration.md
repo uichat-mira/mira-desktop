@@ -1,6 +1,6 @@
 # macOS Electron 构建独立探索（Intel 优先）
 
-Status: Planned
+Status: Historical
 Owner: platform
 Last verified: 2026-10-01
 Layer: raw-source
@@ -18,6 +18,8 @@ Related:
   - ../../scripts/prepare-desktop-artifacts.js
   - ../../server/build.js
 
+> 历史研究记录：保留 2026-10-01 Intel 主机探针及当时的判断，不再作为当前执行方案。现行三平台构建和发行边界见 [Build](../build/README.md)，尚待验收的 macOS 能力见 [平台分期](./macos-implementation-phases.md)。
+
 ## 单点真相范围
 
 这页是 [macos-implementation-phases.md](./macos-implementation-phases.md) 的**后续探索**。
@@ -29,7 +31,7 @@ Related:
 - 在 Intel（`darwin-x64`）主机上以实测探针定位真实失败点；
 - 给出 Intel 优先、后续可扩展 arm64 的构建路线候选。
 
-这页是 **research / Planning 文档**，不是 current-contract。它不宣称 macOS 已支持，也不替代任何现有 Windows 合同。任何结论在落地前都必须经项目负责人确认。
+这页是 **Historical 研究记录**，不是 current-contract。以下内容保留当时的探索判断与验证约束，不再作为当前构建或施工依据。
 
 ## 背景与定位
 
@@ -57,8 +59,6 @@ build-dist.js --mac
   -> pnpm version:sync
   -> pnpm internal:prepare:desktop-artifacts
        = node scripts/prepare-desktop-artifacts.js
-         + pnpm prepare:vivliostyle-runtime
-         + node scripts/stage-vivliostyle-runtime.mjs
   -> electron-builder --mac --projectDir=.artifacts/electron-app
   -> cleanup .artifacts / 旧 release
 ```
@@ -69,7 +69,7 @@ build-dist.js --mac
 mira-clipper-ext: prod                      -> 打包扩展（跨平台）
 mira-clipper-ext: native:build              -> 编译 Native Host ①OS 阻塞
 writeAppMetaJsons / generateDesktopIcons    -> 跨平台
-prepare/archive:local-model-packs           -> 仅当配置了 LOCAL_MODEL_* 时
+[historical] prepare/archive:local-model-packs -> DSK-023 已退役，不是当前构建步骤
 generateReleaseTestReports                  -> 纯 JS，跨平台
 internal:build:desktop                      -> 纯 JS/TS，跨平台
 internal:build:server                       -> esbuild + native 复制 ②架构阻塞
@@ -164,7 +164,6 @@ node-pty 包内含 prebuilds/darwin-x64 与 darwin-arm64
 
 ### ⑤ 已跨平台、无需改的环节
 
-- `scripts/prepare-vivliostyle-runtime.mjs` 已按 `process.platform` 分支（`vivliostyle.cmd` vs `vivliostyle`）；
 - `electron-builder.yml` 已声明 `mac.target: dmg` + `icons/icon.icns`；
 - `electron/main.cjs` 使用 `process.resourcesPath`，并在无 bundled node 时以 `ELECTRON_RUN_AS_NODE=1` + `process.execPath` 启动 backend，天然适配 `.app/Contents/Resources`；
 - `electron/preload.cjs` 暴露 `desktopRuntime.platform = process.platform`。
@@ -175,7 +174,7 @@ node-pty 包内含 prebuilds/darwin-x64 与 darwin-arm64
 | --- | --- | --- |
 | ① 仅 OS 相关 | Windows 二进制 / 注册表 / PowerShell | Native Host `.exe`、Piper、Terminal Runtime |
 | ② 仅架构相关 | native 包按平台选择 | `sharp` / `sqlite-vec` / `node-pty` 的 staging 选择 |
-| ③ 无需改 | 渲染器 / 后端 bundle / Vivliostyle / builder 配置 | `internal:build:desktop`、`.app` 资源结构 |
+| ③ 无需改 | 渲染器 / 后端 bundle / builder 配置 | `internal:build:desktop`、`.app` 资源结构 |
 
 ## 候选构建路线（Intel 优先，待确认）
 
