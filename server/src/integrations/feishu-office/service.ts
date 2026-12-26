@@ -268,16 +268,28 @@ export function createFeishuOffice(
     };
   }
 
+  // Official scope feedback must be reflected in what Mira reports, for both the
+  // seven fixed tools and the dynamically discovered ones; otherwise a granted
+  // scope keeps looking available after the platform rejected it.
+  function pruneScopes(g: GrantRow, active: Access, missing: Iterable<string>) {
+    if (accounts.get(g.id) !== active) return;
+    let changed = false;
+    for (const scope of missing) {
+      if (!active.who.scopes.delete(scope)) continue;
+      changed = true;
+    }
+    if (!changed) return;
+    active.allowed = discover(active.who.scopes);
+    publish();
+  }
+
   function handleRuntimeError(error: unknown, g: GrantRow, active: Access, tool: Operation, fallback: Problem) {
     const err = error instanceof FeishuOfficeError ? error : undefined;
     const code: Problem = err ? err.code : fallback;
     if (accounts.get(g.id) === active) {
       if (code === "denied" && err?.detail === "scope") {
-        let missing = new Set((err.missingScopes ?? []).filter(s => (OFFICE_SCOPES as readonly string[]).includes(s)));
-        if (!missing.size) missing = new Set(toolScopes[tool]);
-        for (const s of missing) active.who.scopes.delete(s);
-        active.allowed = discover(active.who.scopes);
-        publish();
+        const reported = (err.missingScopes ?? []).filter(s => (OFFICE_SCOPES as readonly string[]).includes(s));
+        pruneScopes(g, active, reported.length ? reported : toolScopes[tool]);
       } else if (code === "denied" && err?.detail === "app") {
         stop(g.id, "denied");
       } else if (["mismatch", "unauthorized", "unconfigured", "missing", "version"].includes(code)) {
@@ -520,6 +532,11 @@ export function createFeishuOffice(
         if (["unknown", "cancelled", "unavailable"].includes(code))
           return reply({ error: "unknown", action: "写入结果未确认。只读核对目标，不要重复提交。" }, true);
         claim.done(false);
+      }
+      // A dynamic method has no fixed Operation, so trust exactly the scopes the
+      // official CLI reported (never invent one) and reflect them in availability.
+      if (code === "denied" && failure?.detail === "scope" && failure.missingScopes?.length) {
+        pruneScopes(g, active, failure.missingScopes);
       }
       return reply({ identity: "user", error: code, detail: failure?.detail, missingScopes: failure?.missingScopes,
         action: actionFor(code) }, true);

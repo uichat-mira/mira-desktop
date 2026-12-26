@@ -1,7 +1,7 @@
 import { randomUUID } from "node:crypto";
 import type {
   AdapterContext, ChannelAdapter, ChannelMenu, ChannelTarget, DeliveryResult, InboundMessage, OutboundMessage,
-  PendingAttachment, TypingIndicatorRequest,
+  PendingAttachment, TypingIndicatorOptions, TypingIndicatorRequest,
 } from "@ui-chat-mira/pi-channel";
 import { pendingMedia } from "./media.js";
 import type { BaseMessage, EventMessageWith, TemplateCard, TemplateCardEventData, FileContent, MixedContent, WSClient, WSClientOptions, WsFrame, WsFrameHeaders } from "@wecom/aibot-node-sdk";
@@ -41,6 +41,9 @@ const STREAM_TYPING_REFRESH_MS = 3 * 60_000;
 // Official rule (path/101463): a stream must finish=true within 10 minutes.
 const STREAM_TYPING_MAX_MS = 9.5 * 60_000;
 const STREAM_TYPING_STILL_RUNNING = "任务仍在运行，完成后将单独发送结果。";
+// Used only when a placeholder is closed without a replacement reply; leaving
+// "正在输入…" behind after a failure, cancellation or approval is misleading.
+const STREAM_TYPING_IDLE_CLOSE = "本轮已结束。";
 
 function findStreamFor(streams: StreamTypingMap, message: OutboundMessage): StreamTypingEntry | undefined {
   if (message.replyTo) {
@@ -317,14 +320,19 @@ export function wecomAdapter(options: (ctx: AdapterContext) => AdapterOptions): 
           if (!ctx.signal.aborted) config.report(result.status === "accepted" ? null : result.code);
           return result;
         },
-        async typing(request: TypingIndicatorRequest, active: boolean) {
+        async typing(request: TypingIndicatorRequest, active: boolean, options?: TypingIndicatorOptions) {
           const placeholder = config.typingPlaceholder ?? STREAM_TYPING_PLACEHOLDER;
           if (!active) {
             const entry = streams.get(request.runId);
             if (!entry) return;
             removeStream(streams, request.runId);
             if (closed || ctx.signal.aborted || typeof client.replyStream !== "function") return;
-            await closeStreamWithoutText(client, entry);
+            const closing = options?.closingText ?? STREAM_TYPING_IDLE_CLOSE;
+            if (closing) {
+              await client.replyStream(entry.frame, entry.streamId, closing, true).catch(() => undefined);
+            } else {
+              await closeStreamWithoutText(client, entry);
+            }
             return;
           }
           if (config.replyMode !== "stream" || closed || ctx.signal.aborted ||

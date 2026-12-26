@@ -9,7 +9,7 @@ import { z } from "zod";
 import { installPresets } from "./preset-routes";
 import type { ChannelHost, ChannelScope, TypingIndicatorRequest } from "@ui-chat-mira/pi-channel";
 import type { FastifyInstance, FastifyRequest } from "fastify";
-import { createPiChannelHost } from "./host.js";
+import { createPiChannelHost, type ChannelResult } from "./host.js";
 import { channelReplyText, originalReply } from "./reply.js";
 import { success } from "@/utils/index.js";
 import { badRequest, forbidden, unauthorized, routeHandler } from "@/utils/route-errors.js";
@@ -19,6 +19,19 @@ export function localOwner(request: FastifyRequest) {
   if (!request.authUser) throw unauthorized("Sign in on the desktop");
   if (request.remoteDevice || request.cloudRemoteCaller) throw forbidden("Channel settings require the desktop");
   return request.authUser.id;
+}
+
+// Short, honest line for a visible loading placeholder that is being closed
+// without a replacement reply. Never claims success or keeps "typing" alive.
+function typingClosingText(result: ChannelResult) {
+  switch (result.runStatus) {
+    case "cancelled": return "任务已停止。";
+    case "failed":
+    case "blocked": return "任务未完成，请回桌面查看。";
+    case "waiting_approval": return "这一步需要你回桌面确认。";
+    case "waiting_user": return "正在等你补充信息。";
+    default: return "本轮已结束。";
+  }
 }
 
 type AccountHost = ReturnType<typeof createPiChannelHost>;
@@ -81,6 +94,9 @@ function channelAccounts(invalidateOffice:(robot:string)=>void, invalidateFeishu
         runId: trackedRunId, target: message.target,
         ...(message.eventId ? { replyTo: message.eventId } : {}),
       } : undefined;
+      // A visible placeholder must never survive as "typing" when this turn
+      // ends without a replacement reply (failure, cancel, approval, revoked).
+      let delivered = false;
       const reply = async () => {
         try {
           if (typingRequest && guard.current()) void host.typing(scope, typingRequest, true);
@@ -90,11 +106,18 @@ function channelAccounts(invalidateOffice:(robot:string)=>void, invalidateFeishu
           if (!response || !guard.current()) return;
           if (result.runId && (result.outcome === "submitted" || (result.outcome === "recovered" && !message.action)) &&
               agentRunRepository.get(result.runId)?.status === "completed" &&
-              await deliverReturn(result.runId,result.outcome === "submitted" ? message.eventId : undefined)) return;
+              await deliverReturn(result.runId,result.outcome === "submitted" ? message.eventId : undefined)) {
+            delivered = true;
+            return;
+          }
           const {text,menu} = typeof response === "string" ? {text:response,menu:result.interaction?.menu} : response;
           await host.send(scope, {...originalReply(message, text),menu});
+          delivered = true;
         } finally {
-          if (typingRequest) await host.typing(scope, typingRequest, false).catch(() => undefined);
+          if (typingRequest) {
+            await host.typing(scope, typingRequest, false,
+              delivered ? undefined : { closingText: typingClosingText(result) }).catch(() => undefined);
+          }
         }
       };
       // A long poll must remain available for /stop while the admitted run is active.

@@ -85,15 +85,24 @@ it("parses strings/bool/int flag types and declares required options from offici
   });
 });
 
-it("keeps message mutations out of the bot office catalog but keeps message reads", () => {
-  const cat = parseBotCatalog(JSON.stringify([
+it("keeps every im operation out of the office catalog for both identities", () => {
+  // Messaging and history stay with the host (channel_send #712 / channel_history
+  // #724): an office-tool read of chat history would bypass binding/audience.
+  const rows = JSON.stringify([
     { ...row, name: "im messages urgent_sms", _meta: { ...row._meta, risk: "write" } },
     { ...row, name: "im messages patch", _meta: { ...row._meta, risk: "write" } },
     { ...row, name: "im messages delete", _meta: { ...row._meta, risk: "high-risk-write" } },
     { ...row, name: "im threads forward", _meta: { ...row._meta, risk: "write" } },
     { ...row, name: "im messages read_users", _meta: { ...row._meta, risk: "read" } },
-  ]));
-  expect([...cat.keys()]).toEqual(["im.messages.read_users"]);
+    { ...row, name: "im messages list", _meta: { ...row._meta, risk: "read" } },
+    { ...row, name: "im chats get", _meta: { ...row._meta, risk: "read" } },
+    { ...row, name: "calendar calendars list" },
+  ]);
+  for (const identity of ["bot", "user"] as const) {
+    const cat = parseBotCatalog(rows, identity);
+    expect([...cat.keys()], identity).toEqual(["calendar.calendars.list"]);
+    expect([...cat.keys()].some(key => key.startsWith("im.")), identity).toBe(false);
+  }
 });
 
 it("reads required shortcut flags only from the official --dry-run validation message", () => {

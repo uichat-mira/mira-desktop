@@ -495,7 +495,7 @@ describe("MPC-19 QQ host integration", () => {
     expect(threadService.getMessages(threadB, ownerId).some(m => JSON.stringify(m.parts).includes("task A"))).toBe(false);
   });
 
-  qqTest("splits long text into ordered parts on one msg_id and fails explicitly when the passive quota is exhausted", async () => {
+  qqTest("splits long text into ordered parts on one msg_id and shows the passive cap instead of dropping the tail", async () => {
     const appId = "qq-app-longtext";
     const secret = "qq-secret-longtext";
     await startQq(appId, secret);
@@ -511,19 +511,25 @@ describe("MPC-19 QQ host integration", () => {
     expect(new Set(chunks.map(x => x.body.msg_seq)).size).toBe(3);
     expect(chunks.map(x => x.body.content).join("")).toBe(expected);
 
+    // Beyond the 4-reply passive cap the last slot carries a visible notice, so
+    // the user learns the answer was cut instead of seeing a silent stop.
     const overApp = "qq-app-overlimit";
     await startQq(overApp, "qq-secret-overlimit");
     const overThread = newThread("QQ over limit");
     bindQqDirect(overApp, "qq-over-owner", overThread);
     fake.dispatch(overApp, "C2C_MESSAGE_CREATE", c2c(overApp, "over-limit-msg", "qq-over-owner", "over-limit-answer-fixture"));
-    await waitForValue(() => {
-      const row = getSqlite().prepare("SELECT state,code FROM pi_channel_deliveries WHERE run_id IN (SELECT run_id FROM pi_channel_inbox WHERE outcome='submitted') AND state != 'pending' ORDER BY rowid DESC LIMIT 1").get() as any;
-      return sendsFor(overApp).length >= 4 && row?.state === "failed";
-    }, { label: "over-limit explicit failure", timeout: 15000 });
-    expect(sendsFor(overApp)).toHaveLength(4);
-    expect(new Set(sendsFor(overApp).map(x => x.body.msg_seq)).size).toBe(4);
+    await waitForValue(() => sendsFor(overApp).length === 4, { label: "capped chunks with notice", timeout: 15000 });
+    await new Promise(resolve => setTimeout(resolve, 300));
+    const capped = sendsFor(overApp);
+    expect(capped).toHaveLength(4);
+    expect(new Set(capped.map(x => x.body.msg_seq)).size).toBe(4);
+    expect(capped.every(x => x.body.msg_id === "over-limit-msg")).toBe(true);
+    // Three content parts plus the notice; the notice names the limit and the way out.
+    expect(capped.at(-1)!.body.content).toContain("可回桌面查看完整答复");
+    expect(capped.at(-1)!.body.content).toContain("段未发送");
+    expect(capped.slice(0, 3).every(x => !x.body.content.includes("段未发送"))).toBe(true);
     const row = getSqlite().prepare("SELECT state, code, next_part FROM pi_channel_deliveries ORDER BY rowid DESC LIMIT 1").get() as any;
-    expect(row).toMatchObject({ state: "failed", code: "qq_passive_reply_limit", next_part: 4 });
+    expect(row).toMatchObject({ state: "accepted", code: null, next_part: 4 });
   });
 
   qqTest("isolates QQ group @ threads from the owner private thread and ignores unmentioned group chatter", async () => {

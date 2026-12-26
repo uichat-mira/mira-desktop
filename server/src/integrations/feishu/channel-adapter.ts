@@ -461,7 +461,27 @@ export function feishuAdapter(options: (ctx: AdapterContext) => FeishuAdapterOpt
       let wsClient: LarkWsClientLike | undefined;
       let pollTimer: ReturnType<typeof setInterval> | undefined;
       let unregisterHistory: (() => void) | undefined;
+      let larkClient: LarkClientLike | undefined;
 
+      const typingKey = feishuTypingKey(ctx.instance);
+      // A reaction lives on Feishu's side, so stopping the channel must retire
+      // its handles explicitly; otherwise a stale "typing" marker survives the
+      // stop (and any process restart) until the 15-minute safety expiry.
+      const retireTyping = async () => {
+        const runs = feishuTypingRuns.get(typingKey);
+        if (!runs) return;
+        const active = larkClient;
+        if (active) await Promise.all([...runs.keys()].map(runId => stopFeishuTypingRun(runs, active, runId)));
+        else {
+          // No client handle (connect never completed): drop handles and timers.
+          for (const runId of [...runs.keys()]) {
+            const entry = runs.get(runId);
+            if (entry) clearTimeout(entry.expiry);
+            runs.delete(runId);
+          }
+        }
+        if (runs.size === 0) feishuTypingRuns.delete(typingKey);
+      };
       const close = () => {
         if (closed) return;
         closed = true;
@@ -508,6 +528,7 @@ export function feishuAdapter(options: (ctx: AdapterContext) => FeishuAdapterOpt
           cache: new sdk.DefaultCache(),
           logger: silentLogger, loggerLevel: sdk.LoggerLevel.error, httpInstance,
         }) as unknown as LarkClientLike;
+        larkClient = client;
 
         const onMessageEvent = (data: unknown) => {
           void (async () => {
@@ -649,9 +670,11 @@ export function feishuAdapter(options: (ctx: AdapterContext) => FeishuAdapterOpt
         }
         config.authenticated?.();
 
-        const typingKey = feishuTypingKey(ctx.instance);
         return {
-          async close() { close(); },
+          async close() {
+            await retireTyping();
+            close();
+          },
           async send(message) {
             if (closed || ctx.signal.aborted) return failed("disconnected");
             // Clear the original message's Typing reaction right before its reply.

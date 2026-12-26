@@ -1,6 +1,6 @@
 import type {
   AdapterContext, ChannelConnection, ChannelHost, ChannelInstance, ChannelScope,
-  ChannelStatus, DeliveryResult, FailureReason, OutboundMessage, TypingIndicatorRequest,
+  ChannelStatus, DeliveryResult, FailureReason, OutboundMessage, TypingIndicatorOptions, TypingIndicatorRequest,
 } from "./types.js";
 
 function backoff(signal: AbortSignal, delay: number) {
@@ -130,11 +130,11 @@ export function createSession(host: ChannelHost, config: ChannelInstance) {
         return { status: "unknown", code: "no_receipt" };
       }
     },
-    async typing(request: TypingIndicatorRequest, active: boolean): Promise<void> {
+    async typing(request: TypingIndicatorRequest, active: boolean, options?: TypingIndicatorOptions): Promise<void> {
       if (!connection?.typing) return;
       if (active && (status !== "connected" || lifetime.signal.aborted)) return;
       try {
-        await connection.typing(request, active);
+        await connection.typing(request, active, options);
       } catch {
         // Typing indicators are best-effort and must never affect delivery.
       }
