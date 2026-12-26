@@ -156,30 +156,6 @@ const normalizePart = (
   );
 };
 
-const getPartSummary = (part: NormalizedChatMessagePart) => {
-  if (part.type === "text") {
-    return part.text;
-  }
-
-  if (part.type === "image") {
-    if (part.fileId) {
-      return part.filename
-        ? `[Image attachment: ${part.filename} (${part.fileId})]`
-        : `[Image attachment: ${part.fileId}]`;
-    }
-
-    return part.filename
-      ? `[Image attachment: ${part.filename}]`
-      : "[Image attachment]";
-  }
-
-  if (part.type === "file" && part.fileId) {
-    return `[File attachment: ${part.filename} (${part.fileId})]`;
-  }
-
-  return `[File attachment: ${part.filename}]`;
-};
-
 /**
  * Normalize the single app-owned frontend protocol into provider-ready
  * messages. This is intentionally strict: no legacy `content`, no mixed file

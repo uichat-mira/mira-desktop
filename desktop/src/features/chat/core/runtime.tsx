@@ -55,14 +55,6 @@ const ChatThreadDraftStateContext =
 const activeThreadStorageKey = (sessionKey: string | number) =>
   `rag-demo-chat-active-thread-id:${String(sessionKey)}`;
 
-const desktopRuntimeBaseCapabilities = {
-  renameThread: true,
-  archiveThread: true,
-  deleteThread: true,
-  attachments: true,
-  messagePresentation: desktopMessagePresentationHints,
-} as const;
-
 const syncRuntimeStatusFromAgentRun = (runtime: ChatRuntime, run: AgentRun) => {
   // The attached stream owns its local projection, including terminal status.
   // An out-of-band event for an older Run must not overwrite it.

@@ -32,21 +32,6 @@ export type UChatExecutionFailurePresentation = {
   rawErrorMessage?: string;
 };
 
-const isRagSourceLike = (value: unknown): value is RagSourceLike => {
-  if (!value || typeof value !== "object") {
-    return false;
-  }
-
-  const candidate = value as Partial<RagSourceLike>;
-  return (
-    (typeof candidate.chunkId === "string" ||
-      typeof candidate.chunkId === "number") &&
-    typeof candidate.documentName === "string" &&
-    typeof candidate.score === "number" &&
-    typeof candidate.content === "string"
-  );
-};
-
 const toRagNodeLike = (value: unknown): RagNodeLike | null => {
   if (!value || typeof value !== "object") {
     return null;

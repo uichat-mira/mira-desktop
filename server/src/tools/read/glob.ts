@@ -1,4 +1,3 @@
-import fs from "node:fs";
 import path from "node:path";
 import { createArtifact } from "../core/artifacts.js";
 import type {

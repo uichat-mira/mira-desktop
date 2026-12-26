@@ -100,7 +100,7 @@ const rebalanceForMaxInput = (input: {
   );
 };
 
-export const packContextBudget = <TMeta = unknown>(
+export const packContextBudget = (
   input: ContextBudgetPackInput,
 ): ContextBudgetPackResult => {
   const policy = getContextBudgetPolicy({

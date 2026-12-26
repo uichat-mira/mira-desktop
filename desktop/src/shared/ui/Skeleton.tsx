@@ -1,5 +1,3 @@
-import React from "react";
-
 type SkeletonRadius = "control" | "panel" | "full";
 
 interface SkeletonProps {

@@ -710,7 +710,7 @@ message.destroy();
 
 ## TerminalPanel
 
-用于模拟终端、运行日志、命令输出和过程回放面板。
+用于模拟终端、运行日志、命令输出和过程回放面板。输出区直接渲染 `children`，通过 `scrollRef` 访问滚动容器。
 
 ### 使用建议
 

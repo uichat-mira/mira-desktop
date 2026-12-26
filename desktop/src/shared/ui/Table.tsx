@@ -324,7 +324,7 @@ export function MinimalTable<T extends object>({
                 </td>
               </tr>
             ) : (
-              table.getRowModel().rows.map((row, index) => {
+              table.getRowModel().rows.map((row) => {
                 const rowProps = getRowProps?.(row);
                 let stickyLeftOffset = 0;
 

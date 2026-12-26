@@ -1,7 +1,6 @@
 import crypto from "node:crypto";
-import fs from "node:fs";
 import path from "node:path";
-import type { BrowserActInput, BrowserArtifact, BrowserAssertInput, BrowserAssertion, BrowserInspectInput, BrowserNavigateInput, BrowserTabSelectInput, BrowserTabsListInput, BrowserToolError, BrowserToolResult, BrowserWaitInput } from "./types.js";
+import type { BrowserActInput, BrowserArtifact, BrowserAssertInput, BrowserInspectInput, BrowserNavigateInput, BrowserTabSelectInput, BrowserTabsListInput, BrowserToolError, BrowserToolResult, BrowserWaitInput } from "./types.js";
 import { BrowserActionTimeoutError, BrowserTabNotFoundError, BrowserTabPolicyError } from "../session/manager.js";
 import type { BrowserPage, BrowserSessionManager, ManagedBrowserSession } from "../session/manager.js";
 

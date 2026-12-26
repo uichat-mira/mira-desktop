@@ -1,7 +1,5 @@
 import type {
-  ToolResourceDefinition,
   ToolResourceImplementation,
-  ToolDefinition,
   ToolImplementation,
 } from "./definitions.js";
 

@@ -346,7 +346,7 @@
 
 - Button：`primary` 负责主操作，`secondary` / `outline` 回到 `surface-* + border`，危险幽灵操作优先 `danger-ghost`，`link` 只用于行内文本动作
 - Badge：通用胶囊优先复用共享 `Badge`，只保留少量 `neutral / primary / success / warning / danger / muted` 变体
-- CodeBlock / TerminalPanel：代码块、日志块、模拟终端优先复用共享组件，不要在业务页反复手写 `font-mono + border + bg + scroll`
+- 静态代码片段使用 `CodeBlock`。持续追加的日志和模拟终端使用 `TerminalPanel`，直接传入输出内容，避免嵌套两个滚动区。
 - 当日志区已经嵌入 `TabCard`、详情壳或其他主容器时，优先使用 `TerminalPanel` 的轻壳/无壳变体，而不是在业务页重复手写去边框去圆角样式
 - SegmentedTabs：胶囊 tab 优先复用共享 `SegmentedTabs`，不要在业务页重复拼 active / inactive 样式
 - TabCard：当 tabs、辅助说明和内容区属于同一张工作台卡片时，优先复用共享 `TabCard`，不要在业务页重复手写 `tabs + header + body`

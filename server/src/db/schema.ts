@@ -2,7 +2,6 @@ import { AGENT_EFFORT_LEVELS } from "@ui-chat-mira/core/agent-effort";
 import {
   index,
   integer,
-  blob,
   primaryKey,
   real,
   sqliteTable,

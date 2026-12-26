@@ -1,7 +1,6 @@
 import fs from "node:fs/promises";
 import fsSync from "node:fs";
 import path from "node:path";
-import CONFIG from "@/config/index.js";
 import { attachmentStorageRoot } from "@/services/attachment-storage.service.js";
 import { chatMediaRepository } from "@/db/repositories/chat-media.repository.js";
 

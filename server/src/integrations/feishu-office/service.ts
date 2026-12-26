@@ -327,7 +327,7 @@ export function createFeishuOffice(
     };
   }
 
-  async function verifyAndRefresh(g: GrantRow, active: Access, signal: AbortSignal) {
+  async function verifyAndRefresh(active: Access, signal: AbortSignal) {
     const principal = await active.cli.verify(signal);
     if (principal.appId !== active.who.appId || principal.openId !== active.who.openId ||
         principal.domain !== active.who.domain) throw new FeishuOfficeError("mismatch");
@@ -369,7 +369,7 @@ export function createFeishuOffice(
     catch { return reply({ error: "invalid", action: actionFor("invalid") }, true); }
 
     try {
-      await verifyAndRefresh(g, active, signal);
+      await verifyAndRefresh(active, signal);
       if (signal.aborted) return reply({ error: "cancelled", action: actionFor("cancelled") }, true);
       if (!current()) return reply({ error: "revoked", action: actionFor("revoked") }, true);
       if (!active.allowed.has(tool)) return reply({ error: "denied", action: actionFor("denied") }, true);
@@ -503,7 +503,7 @@ export function createFeishuOffice(
       if (!current()) return reply({ error: "revoked", action: actionFor("revoked") }, true);
       const command = buildBotCommand(entry, args, spec.risk, "user");
       try {
-        await verifyAndRefresh(g, active, signal);
+        await verifyAndRefresh(active, signal);
       } catch (error) {
         const code = error instanceof FeishuOfficeError ? error.code : "unavailable";
         if (["mismatch", "unauthorized", "unconfigured", "missing", "version"].includes(code)) stop(g.id, code);

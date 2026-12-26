@@ -1,5 +1,4 @@
 import { z } from "zod";
-import { getSqlite } from "@/db";
 import { agentRunRepository } from "@/db/repositories/agent-run.repository";
 import { registerBuiltinTool, type BuiltinScope } from "@/mcp/builtin";
 import { normalizeDiscoveredTools, projectTool, toolResult } from "@/mcp/client";

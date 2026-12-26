@@ -1,5 +1,4 @@
 import React from "react";
-import CodeBlock from "./CodeBlock";
 
 interface TerminalPanelProps {
   title?: React.ReactNode;
