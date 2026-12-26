@@ -1,12 +1,13 @@
 // @vitest-environment jsdom
 import type { ReactNode } from "react";
 import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
-import { MemoryRouter, useLocation } from "react-router-dom";
+import { MemoryRouter, Route, Routes, useLocation } from "react-router-dom";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { ChatApplicationStateBoundary } from "@/app/ChatApplicationStateBoundary";
 import { client } from "@/shared/lib/request";
 import { clearSessionFromStorage, writeSessionToStorage } from "@/shared/lib/sessionStorage";
-import "./ScheduleManager";
+import ScheduleWorkspace from "./ScheduleWorkspace";
+import { openScheduleProposal } from "./proposal-events";
 import type { ScheduleOpen } from "@/shared/platform/desktopRuntime";
 
 const auth = vi.hoisted(() => ({ session: { token: "owner", user: { id: 1, username: "test", role: "user" as const } } }));
@@ -15,6 +16,7 @@ vi.mock("@/app/providers/AuthProvider", () => ({ useAuth: () => auth }));
 vi.mock("@/features/chat/core/runtime", () => ({
   AppChatRuntimeProvider: ({ children }: { children: ReactNode }) => children,
   useChatRuntime: () => runtime,
+  useChatRuntimeSelector: (select: (state: unknown) => unknown) => select({ threads: [], activeThreadId: null }),
 }));
 vi.mock("@/features/chat/core/ChatWorkbenchScopeBinding", () => ({ ChatWorkbenchScopeBinding: () => null }));
 
@@ -60,8 +62,12 @@ function Path() {
 function layout() {
   return (
     <MemoryRouter initialEntries={["/settings"]}>
-      <ChatApplicationStateBoundary />
-      <Path />
+      <Routes>
+        <Route element={<ChatApplicationStateBoundary />}>
+          <Route path="/schedules" element={<ScheduleWorkspace />} />
+          <Route path="*" element={<Path />} />
+        </Route>
+      </Routes>
     </MemoryRouter>
   );
 }
@@ -76,6 +82,9 @@ it("retrieves local results on demand, separates notification state and opens th
   render(layout());
   expect(read).not.toHaveBeenCalled();
   fireEvent.click(screen.getByRole("button", { name: "定时任务" }));
+  expect(await screen.findByRole("heading", { name: "定时任务" })).toBeInTheDocument();
+  expect(screen.getByRole("button", { name: "定时任务" })).toHaveAttribute("aria-current", "page");
+  expect(screen.queryByRole("dialog")).toBeNull();
   fireEvent.click(await screen.findByRole("button", { name: "最近结果" }));
   expect(await screen.findByText("带上会议资料")).toBeInTheDocument();
   expect(read).toHaveBeenCalledWith("/schedules/results", "Bearer owner");
@@ -109,7 +118,7 @@ it("resolves a click only for the signed-in account and discards late A → B �
   auth.session = { token: "other", user: { ...original.user, id: 2 } };
   writeSessionToStorage(auth.session);
   view.rerender(layout());
-  expect(screen.queryByRole("dialog")).toBeNull();
+  expect(screen.queryByText("带上会议资料")).toBeNull();
   read.mockRejectedValueOnce(Error("Not found"));
   act(() => click!(target));
   await screen.findByText(/当前账号无法查看/);
@@ -118,7 +127,7 @@ it("resolves a click only for the signed-in account and discards late A → B �
   writeSessionToStorage(original);
   view.rerender(layout());
   await act(async () => release(reminder));
-  expect(screen.queryByRole("dialog")).toBeNull();
+  expect(screen.queryByText("带上会议资料")).toBeNull();
   expect(runtime.selectThread).not.toHaveBeenCalled();
   read.mockResolvedValueOnce({ ...reminder, delivery: { status: "opened" } });
   act(() => click!(target));
@@ -139,7 +148,7 @@ it("discards an in-flight overview across account changes and reopens with fresh
     auth.session = session;
     writeSessionToStorage(session);
     view.rerender(layout());
-    expect(screen.queryByRole("dialog")).toBeNull();
+    expect(screen.queryByText("过期数据")).toBeNull();
   }
   read.mockResolvedValueOnce([]);
   fireEvent.click(screen.getByRole("button", { name: "定时任务" }));
@@ -151,4 +160,14 @@ it("discards an in-flight overview across account changes and reopens with fresh
   }]));
   expect(screen.getByText("还没有计划")).toBeInTheDocument();
   expect(screen.queryByText("过期数据")).toBeNull();
+});
+
+it("opens a conversation proposal directly as a page without reading the plan list", async () => {
+  read.mockResolvedValueOnce({ state: "expired" });
+  render(layout());
+  act(() => openScheduleProposal({ threadId: "thread", runId: "run", taskId: 1, callId: "call" }));
+  expect(await screen.findByText("这份草案已过期，请在对话中重新提出。")).toBeInTheDocument();
+  expect(screen.getByRole("heading", { name: "定时任务" })).toBeInTheDocument();
+  expect(screen.queryByRole("dialog")).toBeNull();
+  expect(read).toHaveBeenCalledExactlyOnceWith("/schedules/proposals/open", "Bearer owner");
 });

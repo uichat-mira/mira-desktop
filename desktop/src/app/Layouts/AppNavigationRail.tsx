@@ -401,8 +401,12 @@ export function AppNavigationRail({ onSchedules, temporary }: { onSchedules?: ()
               type="button"
               aria-label={t("app.navigation.schedules")}
               title={t("app.navigation.schedules")}
-              aria-haspopup="dialog"
-              className="inline-flex h-10 w-10 items-center justify-center rounded-[12px] text-text-tertiary transition-colors hover:bg-surface-primary/70 hover:text-text-primary focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/30"
+              aria-current={matchesRoute(pathname, "/schedules") ? "page" : undefined}
+              className={`inline-flex h-10 w-10 items-center justify-center rounded-[12px] transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/30 ${
+                matchesRoute(pathname, "/schedules")
+                  ? "bg-primary/10 text-primary"
+                  : "text-text-tertiary hover:bg-surface-primary/70 hover:text-text-primary"
+              }`}
               onClick={onSchedules}
             >
               <Clock3 className="h-[18px] w-[18px]" strokeWidth={1.8} />

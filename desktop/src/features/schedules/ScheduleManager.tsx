@@ -1,14 +1,14 @@
-import { useState } from "react";
+import { useState, type ReactNode } from "react";
 import type { ScheduleTarget } from "@/shared/platform/desktopRuntime";
 import ConfirmDialog from "@/shared/ui/ConfirmDialog";
-import { Modal } from "@/shared/ui/Modal";
 import { change, type Action, type Plan } from "./api";
 import { useScheduleLabels } from "./labels";
 import type { ProposalTarget } from "./proposal-events";
 import ScheduleProposal from "./ScheduleProposal";
-import { ScheduleDialog } from "./ScheduleDialog";
+import { ScheduleEditor } from "./ScheduleEditor";
 import { ScheduleList } from "./ScheduleList";
 import ScheduleResults from "./ScheduleResults";
+import { SchedulePanel } from "./SchedulePanel";
 import { useScheduleAction } from "./useScheduleAction";
 
 type View =
@@ -36,13 +36,20 @@ export default function ScheduleManager({
         ? { kind: "results", target }
         : { kind: "list" },
   );
+  // Direct links keep their on-demand read contract. Once entered from the
+  // manager, the plan list remains alongside the active detail/editor.
+  const [hasList, setHasList] = useState(view.kind === "list");
+  const [selectedId, setSelectedId] = useState(target?.planId);
   const [revision, setRevision] = useState(0);
   const l = useScheduleLabels();
   const { busy, problem, submit, setProblem } = useScheduleAction();
-  function list(notice?: string) {
+
+  function list(notice?: string, focusId?: string) {
     setProblem(undefined);
+    if (focusId) setSelectedId(focusId);
+    setHasList(true);
     setRevision((v) => v + 1);
-    setView({ kind: "list", notice });
+    setView({ kind: "list", notice, focusId });
   }
   function perform(plan: Plan, action: Action, requestId: string) {
     void submit(
@@ -50,25 +57,21 @@ export default function ScheduleManager({
       () => list(action === "run-now" ? l.started : l.updated),
     );
   }
-  if (view.kind === "proposal")
-    return (
-      <ScheduleProposal
-        target={view.target}
-        onClose={onClose}
-        manage={(focusId) => setView({ kind: "list", focusId })}
-      />
-    );
-  if (view.kind === "edit")
-    return (
-      <ScheduleDialog
+
+  let panel: ReactNode;
+  if (view.kind === "proposal") {
+    panel = <ScheduleProposal target={view.target} onClose={onClose} manage={(id) => list(undefined, id)} />;
+  } else if (view.kind === "edit") {
+    panel = (
+      <ScheduleEditor
         editing={view.plan}
         onClose={() => list()}
-        onSaved={() => list(view.plan ? l.saved : l.added)}
+        onSaved={(plan) => list(view.plan ? l.saved : l.added, plan.id)}
       />
     );
-  if (view.kind === "results")
-    return <ScheduleResults target={view.target} plan={view.plan} onClose={onClose} onBack={() => list()} />;
-  if (view.kind === "confirm") {
+  } else if (view.kind === "results") {
+    panel = <ScheduleResults key={view.target ? view.target.planId + "/" + view.target.occurrenceId : view.plan?.id ?? "recent"} target={view.target} plan={view.plan} onClose={onClose} onBack={() => list()} />;
+  } else if (view.kind === "confirm") {
     const { action, plan, requestId } = view;
     const description =
       action === "end"
@@ -78,37 +81,54 @@ export default function ScheduleManager({
           : plan.nextAt === null
             ? l.confirmLate
             : l.runNote;
-    return (
-      <Modal open width={430} title={l[action]} closable={!busy} footer={null} onClose={() => list()}>
-        <ConfirmDialog
-          title={plan.definition.title}
-          description={description}
-          tone={action === "end" ? "danger" : "default"}
-          loading={busy}
-          errorMessage={problem?.message}
-          cancelText={l.cancel}
-          loadingText={l.saving}
-          confirmText={problem?.conflict ? l.retry : l[action]}
-          onCancel={() => list()}
-          onConfirm={() => (problem?.conflict ? list() : perform(plan, action, requestId))}
-        />
-      </Modal>
+    panel = (
+      <SchedulePanel title={l[action]}>
+        <div className="max-w-xl">
+          <ConfirmDialog
+            title={plan.definition.title}
+            description={description}
+            tone={action === "end" ? "danger" : "default"}
+            loading={busy}
+            errorMessage={problem?.message}
+            cancelText={l.cancel}
+            loadingText={l.saving}
+            confirmText={problem?.conflict ? l.retry : l[action]}
+            onCancel={() => list()}
+            onConfirm={() => (problem?.conflict ? list() : perform(plan, action, requestId))}
+          />
+        </div>
+      </SchedulePanel>
     );
   }
+
+  if (!hasList) return <div className="min-h-0 flex-1">{panel}</div>;
+
   return (
     <ScheduleList
       key={revision}
+      selectedId={view.kind === "edit" ? view.plan?.id : view.kind === "results" ? view.plan?.id ?? view.target?.planId : selectedId}
+      panel={panel}
+      lockSelection={view.kind === "edit" || view.kind === "confirm" || view.kind === "proposal"}
+      onSelect={(id) => {
+        setProblem(undefined);
+        setSelectedId(id);
+        setView({ kind: "list" });
+      }}
       onReload={() => setProblem(undefined)}
-      onClose={onClose}
       busy={busy}
-      notice={view.notice}
-      focusId={view.focusId}
-      error={problem?.message}
-      edit={(plan) => setView({ kind: "edit", plan })}
-      results={(plan, item) =>
-        setView({ kind: "results", plan, target: item && { planId: item.planId, occurrenceId: item.id } })
-      }
+      notice={view.kind === "list" ? view.notice : undefined}
+      focusId={view.kind === "list" ? view.focusId : undefined}
+      error={view.kind === "list" ? problem?.message : undefined}
+      edit={(plan) => {
+        if (plan) setSelectedId(plan.id);
+        setView({ kind: "edit", plan });
+      }}
+      results={(plan, item) => {
+        if (plan) setSelectedId(plan.id);
+        setView({ kind: "results", plan, target: item && { planId: item.planId, occurrenceId: item.id } });
+      }}
       act={(plan, action) => {
+        setSelectedId(plan.id);
         setProblem(undefined);
         if (action === "pause" || action === "resume") return perform(plan, action, "");
         setView({ kind: "confirm", plan, action, requestId: crypto.randomUUID() });

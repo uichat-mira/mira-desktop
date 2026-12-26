@@ -2,7 +2,7 @@ import { useEffect, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import type { ScheduleTarget } from "@/shared/platform/desktopRuntime";
 import { Button } from "@/shared/ui/Button";
-import { Modal } from "@/shared/ui/Modal";
+import { SchedulePanel } from "./SchedulePanel";
 import { formatDate, type Plan } from "./api";
 import { useScheduleLabels } from "./labels";
 import { useHistoryLabels } from "./historyLabels";
@@ -123,7 +123,10 @@ function Results({ target, plan, onClose, filter }: ResultsProps) {
               </div>
               {item.reminder && <p className="whitespace-pre-wrap break-words">{item.reminder}</p>}
               <div className="flex flex-wrap gap-x-4 gap-y-1 text-xs text-text-secondary">
-                <span>{t(["status." + item.status, "unknown"])}</span>
+                <span className={["failed", "source_failed", "blocked"].includes(item.status) ? "text-danger-text" :
+                  ["waiting_approval", "waiting_user", "needs_recovery", "confirm", "source_invalid", "source_unread"].includes(item.status) ? "text-warning-text" : ""}>
+                  {t(["status." + item.status, "unknown"])}
+                </span>
                 <span>
                   {t(item.delivery?.event === "approval" ? "approvalNotification" : "notification")} ·{" "}
                   {t(["delivery." + item.delivery?.status, "noReceipt"])}
@@ -202,13 +205,10 @@ export default function ScheduleResults({ target, plan, onClose, onBack }: Props
   const [filter, setFilter] = useState<Filter>("all");
   const [revision, setRevision] = useState(0);
   return (
-    <Modal
-      open
-      width={570}
-      onClose={onClose}
+    <SchedulePanel
       title={target ? t("detail") : plan ? names.history : t("title")}
-      footer={
-        <div className="flex w-full justify-between">
+      actions={
+        <div className="flex flex-wrap items-center gap-2">
           <Button size="sm" variant="ghost" onClick={onBack}>
             {names.list}
           </Button>
@@ -245,6 +245,6 @@ export default function ScheduleResults({ target, plan, onClose, onBack }: Props
         filter={filter}
         onClose={onClose}
       />
-    </Modal>
+    </SchedulePanel>
   );
 }

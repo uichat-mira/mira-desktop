@@ -3,7 +3,7 @@ import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-libra
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { client } from "@/shared/lib/request";
 import { clearSessionFromStorage, writeSessionToStorage } from "@/shared/lib/sessionStorage";
-import { ScheduleDialog } from "./ScheduleDialog";
+import { ScheduleEditor } from "./ScheduleEditor";
 import ScheduleManager from "./ScheduleManager";
 import type { Definition, Plan } from "./api";
 
@@ -63,7 +63,7 @@ it("previews the same weekly definition from a proposed draft and the manager wi
     .mockResolvedValueOnce(review)
     .mockResolvedValueOnce(ok([plan]))
     .mockResolvedValueOnce(review);
-  const dialog = render(<ScheduleDialog draft={definition} onClose={onClose} onSaved={onSaved} />);
+  const dialog = render(<ScheduleEditor draft={definition} onClose={onClose} onSaved={onSaved} />);
   click("预览计划");
   await screen.findByText("确认创建");
   expect(screen.getByText(/测试模型/)).toBeInTheDocument();
@@ -95,7 +95,7 @@ it("submits only the reviewed definition, locks repeat clicks and honors the pro
       finish = resolve;
     }),
   );
-  render(<ScheduleDialog draft={definition} requestId="proposal" onSaved={onSaved} onClose={vi.fn()} />);
+  render(<ScheduleEditor draft={definition} requestId="proposal" onSaved={onSaved} onClose={vi.fn()} />);
   click("预览计划");
   const confirm = await screen.findByRole("button", { name: "确认创建" });
   expect(screen.getByText(canonical.title)).toBeInTheDocument();
@@ -124,7 +124,7 @@ it("rejects a stale edit and reloads the changed plan instead of writing over it
   expect(await screen.findByRole("alert")).toHaveTextContent("重新加载");
   expect(reply).toHaveBeenLastCalledWith("/schedules/weekly", { version: 3, definition }, undefined);
   click("重新加载");
-  await screen.findByText("已暂停");
+  expect((await screen.findAllByText("已暂停")).length).toBeGreaterThan(0);
   expect(reply).toHaveBeenCalledTimes(4);
 });
 
@@ -192,7 +192,7 @@ it("binds a chat preview to a single confirmation and locates its plan from the 
   ]);
   click("确认创建");
   fireEvent.click(await screen.findByRole("button", { name: "管理此计划" }));
-  const match = await screen.findByText("周报");
+  const match = await screen.findByRole("button", { name: "周报" });
   await waitFor(() => expect(match.closest("li")).toHaveFocus());
   expect(reply.mock.calls[2]).toEqual([
     "/schedules/proposals/confirm",
@@ -219,4 +219,26 @@ it("keeps a proposed file access pending until selection and cancels without cre
     "/schedules/proposals/open",
     "/schedules/proposals/cancel",
   ]);
+});
+
+it("selects a plan and keeps its list alongside the page editor without opening a dialog", async () => {
+  const other = { ...plan, id: "other", definition: { ...definition, title: "晨间提醒", instructions: "查看今日行程" } };
+  reply.mockResolvedValueOnce(ok([plan, other])).mockResolvedValueOnce(ok({ definition: other.definition, upcoming }));
+  render(<ScheduleManager onClose={vi.fn()} />);
+  const first = await screen.findByRole("button", { name: "周报" });
+  expect(first).toHaveAttribute("aria-pressed", "true");
+  const second = screen.getByRole("button", { name: "晨间提醒" });
+  fireEvent.click(second);
+  expect(second).toHaveAttribute("aria-pressed", "true");
+  expect(screen.getByRole("heading", { name: "晨间提醒" })).toBeInTheDocument();
+  expect(screen.getByText("查看今日行程")).toBeInTheDocument();
+  expect(screen.queryByText("整理上周进展")).not.toBeInTheDocument();
+  click("编辑");
+  expect(screen.getByRole("heading", { name: "编辑计划" })).toBeInTheDocument();
+  expect(second).toBeDisabled();
+  expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
+  click("预览计划");
+  await screen.findByRole("button", { name: "确认修改" });
+  expect(reply).toHaveBeenLastCalledWith("/schedules/preview", other.definition, { planId: other.id });
+  expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
 });

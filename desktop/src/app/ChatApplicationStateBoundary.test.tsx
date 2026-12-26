@@ -71,6 +71,7 @@ const createWorkspaceRouter = () =>
           { path: "/chat", element: <CurrentRoute /> },
           { path: "/settings/general", element: <CurrentRoute /> },
           { path: "/forge", element: <CurrentRoute /> },
+          { path: "/schedules", element: <CurrentRoute /> },
           { path: "/extensions/capabilities", element: <CurrentRoute /> },
           { path: "/mobile-access/cloud-account", element: <CurrentRoute /> },
           { path: "/mobile-access/remote-access", element: <CurrentRoute /> },
@@ -101,6 +102,11 @@ test("keeps the application chat state boundary mounted across workspace routes"
   await act(() => router.navigate("/settings/general"));
 
   expect(screen.getByText("/settings/general")).toBeInTheDocument();
+  expect(boundaryState).toMatchObject({ mounts: 1, unmounts: 0 });
+
+  await act(() => router.navigate("/schedules"));
+
+  expect(screen.getByText("/schedules")).toBeInTheDocument();
   expect(boundaryState).toMatchObject({ mounts: 1, unmounts: 0 });
 
   await act(() => router.navigate("/forge"));
@@ -147,6 +153,7 @@ test("production routes place home, chat, and settings below one application sta
     .toEqual([
       "index",
       "memory",
+      "schedules",
       "forge",
       "mobile-access",
       "atlas",

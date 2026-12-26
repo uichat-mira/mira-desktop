@@ -25,6 +25,7 @@ export const router = createHashRouter([
             children: [
               { index: true, element: <HomePage /> },
               { path: "memory", ...lazyPage(() => import("@/features/memory/MemoryPage")) },
+              { path: "schedules", ...lazyPage(() => import("@/features/schedules/ScheduleWorkspace")) },
               { path: "forge", ...lazyPage(() => import("@/features/forge/pages/CuixingPage")) },
               ...standaloneRoutes,
               {

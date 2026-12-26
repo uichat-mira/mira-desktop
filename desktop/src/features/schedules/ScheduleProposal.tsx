@@ -1,10 +1,10 @@
 import { useEffect, useState } from "react";
 import { Button } from "@/shared/ui/Button";
-import { Modal } from "@/shared/ui/Modal";
+import { SchedulePanel } from "./SchedulePanel";
 import { post } from "@/shared/lib/request";
 import { formatDate, type Definition, type Plan } from "./api";
 import { useScheduleLabels } from "./labels";
-import { ScheduleDialog } from "./ScheduleDialog";
+import { ScheduleEditor } from "./ScheduleEditor";
 import type { ProposalTarget } from "./proposal-events";
 import { useTranslation } from "react-i18next";
 
@@ -45,7 +45,7 @@ export default function ScheduleProposal({ target, onClose, manage }: Props) {
   };
   if (value?.state === "pending")
     return (
-      <ScheduleDialog
+      <ScheduleEditor
         draft={value.draft}
         proposal={target}
         requiresFile={value.requiresFile}
@@ -59,22 +59,19 @@ export default function ScheduleProposal({ target, onClose, manage }: Props) {
     );
   const plan = value?.state === "created" ? value.plan : undefined;
   return (
-    <Modal
-      open
-      width={440}
+    <SchedulePanel
       title={plan ? l.added : l.proposal}
-      closable={!closing || !!value}
-      onClose={onClose}
       footer={
-        plan ? (
-          <Button size="sm" variant="primary" onClick={() => manage(plan.id)}>
-            {l.manage}
-          </Button>
-        ) : value?.state === "unavailable" ? (
-          <Button size="sm" onClick={retry}>
-            {l.retry}
-          </Button>
-        ) : null
+        <div className="flex flex-wrap justify-end gap-2">
+          <Button size="sm" variant="ghost" disabled={closing && !value} onClick={onClose}>{l.list}</Button>
+          {plan ? (
+            <Button size="sm" variant="primary" onClick={() => manage(plan.id)}>
+              {l.manage}
+            </Button>
+          ) : value?.state === "unavailable" ? (
+            <Button size="sm" onClick={retry}>{l.retry}</Button>
+          ) : null}
+        </div>
       }
     >
       {plan ? (
@@ -105,6 +102,6 @@ export default function ScheduleProposal({ target, onClose, manage }: Props) {
                 : l.missingProposal}
         </p>
       )}
-    </Modal>
+    </SchedulePanel>
   );
 }

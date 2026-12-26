@@ -1,7 +1,7 @@
 import { useId, useState } from "react";
 import { Button } from "@/shared/ui/Button";
 import { TextArea, TextInput } from "@/shared/ui/Input";
-import { Modal } from "@/shared/ui/Modal";
+import { SchedulePanel } from "./SchedulePanel";
 import { Select } from "@/shared/ui/Select";
 import { Switch } from "@/shared/ui/Switch";
 import { preview, save, type Definition, type Plan, type Preview, type Purpose } from "./api";
@@ -28,7 +28,7 @@ const purposes: Purpose[] = ["reminder", "report", "morning", "monitor"];
 
 // Both the management entry and a conversation proposal start in edit
 // mode. Only an explicit second action can submit the exact server preview.
-export function ScheduleDialog({
+export function ScheduleEditor({
   editing,
   draft,
   requestId,
@@ -97,12 +97,7 @@ export function ScheduleDialog({
     void submit((signal) => save(review, key, editing, signal, proposal), onSaved);
   };
   return (
-    <Modal
-      open
-      width={588}
-      maskClosable={false}
-      closable={!busy || !review}
-      onClose={onClose}
+    <SchedulePanel
       title={review ? l.review : editing ? l.editTitle : l.add}
       footer={
         <div className="flex w-full flex-wrap items-center justify-end gap-2">
@@ -138,10 +133,12 @@ export function ScheduleDialog({
       }
     >
       {review ? (
-        <ScheduleReview value={review} paused={editing?.state === "paused"} />
+        <div className="max-w-3xl">
+          <ScheduleReview value={review} paused={editing?.state === "paused"} />
+        </div>
       ) : (
         <form
-          id={form}
+          id={form} className="max-w-3xl"
           onSubmit={(event) => {
             event.preventDefault();
             check();
@@ -206,6 +203,6 @@ export function ScheduleDialog({
           </fieldset>
         </form>
       )}
-    </Modal>
+    </SchedulePanel>
   );
 }

@@ -163,7 +163,7 @@ function calendarSummary(draft: TimingDraft, frequency: Frequency) {
   return label + " " + start.slice(11);
 }
 
-export function summarizeTiming(input: Timing): string {
+export function summarizeTiming(input: Timing, compact = false): string {
   const draft = makeTiming(input);
   const { frequency, zone, start, end } = draft;
   const fold = (time: string, offset?: string) => wallOffsets(time, zone).length > 1 ? " UTC" + offset : "";
@@ -176,6 +176,7 @@ export function summarizeTiming(input: Timing): string {
     parts.push(calendarSummary(draft, frequency) + fold(start, draft.startOffset));
     parts.push(wording("始于 ", "From ") + start.slice(0, 10));
   }
+  if (compact) return parts[0];
   parts.push(zone);
   if (draft.count) parts.push(draft.count + wording(" 次", " runs"));
   if (end) {
