@@ -16,6 +16,8 @@ related:
 
 2026-12-26 · Mac mini 主会场 · [dev 快照 37e5e632](https://github.com/uichat-mira/mira-desktop/commit/37e5e632cbca1fc49a90b4d07718c7be77316e7f) · 工作分支 `feat/frontend-perf-1226`
 
+> **后续安排（2026-12-26）** 角色模块留待重构，本页涉及角色编辑器的建议暂缓。启动性能以[服务端与 Electron 对照实测](./MiraDesktop-Runtime-Performance-R1-20261226.md)为后续排查依据。以下保留首轮审计时的判断。
+
 **建议先修账号切换时模型配置串写，再统一工作区创建入口。** 启动优化的第一个对照项选角色编辑器。一次延迟导入就能把入口的静态 JS 减少 1,340,809 字节。16 个入口不可达文件都没有进入本次生产构建，清理收益主要在维护成本。
 
 ## 1. 本轮判断
