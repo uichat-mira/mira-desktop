@@ -10,6 +10,7 @@ import {
   type ReactNode,
 } from "react";
 import { ChatRuntime } from "@/shared/uchat/core";
+import { observeTemporaryChats } from "./temporary";
 import { observeFirstTurnTitles } from "./thread-title-observation";
 import {
   UChatApplicationStateProvider,
@@ -107,6 +108,7 @@ function AppChatRuntimeEffects({
   const storageKey = activeThreadStorageKey(sessionKey);
 
   useEffect(() => observeFirstTurnTitles(runtime), [runtime]);
+  useEffect(() => observeTemporaryChats(runtime), [runtime]);
 
   useEffect(() => {
     return runtime.store.subscribe((state, previous) => {
@@ -115,6 +117,7 @@ function AppChatRuntimeEffects({
       }
 
       if (state.activeThreadId) {
+        if (state.threads.find(t => t.id === state.activeThreadId)?.metadata?.temporary) return;
         globalThis.localStorage.setItem(storageKey, state.activeThreadId);
         return;
       }

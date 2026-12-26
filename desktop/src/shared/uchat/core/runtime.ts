@@ -265,7 +265,7 @@ export class ChatRuntime {
       ]));
       // A list started before a welcome send must not drop its local projection.
       for (const thread of this.getState().threads) {
-        if (this.operations.has(thread.id)) byId.set(thread.id, thread);
+        if (this.operations.has(thread.id) || (thread.metadata?.temporary && this.getState().activeThreadId === thread.id)) byId.set(thread.id, thread);
       }
       for (const id of this.reads.keys()) if (!byId.has(id)) this.reads.delete(id);
       for (const id of this.olderReads.keys()) if (!byId.has(id)) this.olderReads.delete(id);
@@ -312,7 +312,7 @@ export class ChatRuntime {
     if (threadId) return this.selectThread(threadId);
     if (this.isThreadBusy(null)) throw new Error("Welcome send is in progress");
     const selected = this.getState().activeThreadId;
-    const reusable = this.policies.threadCreation?.findReusableThread?.(this.getState());
+    const reusable = createOverrides?.metadata?.temporary ? undefined : this.policies.threadCreation?.findReusableThread?.(this.getState());
     if (reusable) return this.selectThread(reusable);
     const operation = this.beginOperation(null);
     try {

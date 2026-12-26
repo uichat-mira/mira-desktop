@@ -51,7 +51,7 @@ export const threadRepository = {
     const db = getDb();
     const conditions: any[] = [];
 
-    conditions.push(eq(threads.userId, filters.userId));
+    conditions.push(eq(threads.userId, filters.userId), eq(threads.temporary, false));
 
     if (filters.status) {
       conditions.push(eq(threads.status, filters.status));
@@ -77,7 +77,7 @@ export const threadRepository = {
     const db = getDb();
     const conditions: any[] = [];
 
-    conditions.push(eq(threads.userId, filters.userId));
+    conditions.push(eq(threads.userId, filters.userId), eq(threads.temporary, false));
 
     if (filters.status) {
       conditions.push(eq(threads.status, filters.status));

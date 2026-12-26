@@ -1,5 +1,7 @@
 "use client";
 
+import { startTemporaryChat } from "../core/temporary";
+import { message } from "@/shared/ui/Message";
 import { useMemo, useState } from "react";
 import { useTranslation } from "react-i18next";
 import {
@@ -44,7 +46,8 @@ export function UChatThreadListSidebar() {
   const runtime = useChatRuntime();
   const workbenchRuntime = useWorkbenchRuntime();
   const { resetDraft } = useChatThreadDraftState();
-  const threads = useChatRuntimeSelector((state) => state.threads);
+  const allThreads = useChatRuntimeSelector((state) => state.threads);
+  const threads = useMemo(()=>allThreads.filter(item=>!item.metadata?.temporary),[allThreads]);
   const runStatuses = useChatRuntimeSelector((state) => state.runStatuses);
   const activeThreadId = useChatRuntimeSelector((state) => state.activeThreadId);
   const threadListStatus = useChatRuntimeSelector((state) => state.threadListStatus);
@@ -76,11 +79,13 @@ export function UChatThreadListSidebar() {
     return { workspaceGroups: Array.from(groups.values()), regular, scheduled: scheduled.sort(sortByUpdatedAtDesc) };
   }, [workspaces, threads]);
 
+  const temporary = !!allThreads.find(item=>item.id===activeThreadId)?.metadata?.temporary;
   const sidebarEntries = useMemo<ChatSidebarEntry[]>(
     () => [
+      ...(!temporary ? [{id:"temporary-chat",label:t("chat.sidebar.temporary")}] : []),
       { id: "chat-search", label: t("chat.sidebar.tools.search") },
     ],
-    [t],
+    [t,temporary],
   );
 
   const handleCreateThread = () => {
@@ -122,6 +127,11 @@ export function UChatThreadListSidebar() {
   };
 
   const handleSidebarEntryClick = async (entry: ChatSidebarEntry) => {
+    if (entry.id === "temporary-chat") {
+      try { await startTemporaryChat(runtime); }
+      catch { message.error(t("chat.sidebar.temporaryFailed")); }
+      return;
+    }
     if (entry.id === "chat-search") {
       setToolsModalMode("search");
       return;

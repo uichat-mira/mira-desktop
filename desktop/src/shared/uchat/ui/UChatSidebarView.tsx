@@ -1,6 +1,6 @@
 "use client";
 
-import { ChevronDown, ChevronRight, Folder, FolderOpen, MoreHorizontal, Loader2, Plus, Search } from "lucide-react";
+import { ChevronDown, ChevronRight, Folder, FolderOpen, MoreHorizontal, Loader2, Plus, MessageSquareDashed, Search } from "lucide-react";
 import { useMemo, useState } from "react";
 import { useTranslation } from "react-i18next";
 import type { ChatSidebarEntry, ChatThreadSummary, ChatRunStatus } from "../core";
@@ -222,7 +222,7 @@ export function UChatSidebarView({
                   className="flex w-full items-center justify-between rounded-[10px] px-3 py-2 text-left transition-all duration-150 hover:bg-[rgb(var(--color-primary)/0.045)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/20 focus-visible:ring-offset-2 focus-visible:ring-offset-surface-primary disabled:cursor-not-allowed disabled:opacity-50"
                 >
                   <span className="flex min-w-0 items-center gap-2">
-                    {isWorkspaceCreate ? (
+                    {entry.id === "temporary-chat" ? <MessageSquareDashed className="h-3.5 w-3.5 shrink-0 text-text-tertiary" /> : isWorkspaceCreate ? (
                       <Plus className="h-3.5 w-3.5 shrink-0 text-text-tertiary" />
                     ) : (
                       <Search data-testid="chat-search-icon" className="h-3.5 w-3.5 shrink-0 text-text-tertiary" />

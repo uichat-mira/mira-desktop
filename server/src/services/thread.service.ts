@@ -34,6 +34,7 @@ export interface ThreadResponse {
   roleId: string | null;
   agentExecutionStrength: AgentExecutionStrength | null;
   toolApprovalThreshold: ToolApprovalThreshold | null;
+  temporary?: boolean;
   imageEnabled: boolean;
   contextSummary: string | null;
   contextSummaryUpdatedAt: string | null;
@@ -92,6 +93,7 @@ export interface CreateThreadInput {
   roleId?: string | null;
   agentExecutionStrength?: AgentExecutionStrength | null;
   toolApprovalThreshold?: ToolApprovalThreshold | null;
+  temporary?: boolean;
   imageEnabled?: boolean | null;
   contextSummary?: string | null;
 }
@@ -258,6 +260,7 @@ const buildThreadResponse = (
     roleId: thread.roleId ?? null,
     agentExecutionStrength: thread.agentExecutionStrength ?? null,
     toolApprovalThreshold: thread.toolApprovalThreshold ?? null,
+    ...(thread.temporary && {temporary:true}),
     imageEnabled: thread.imageEnabled ?? false,
     contextSummary: thread.contextSummary ?? null,
     contextSummaryUpdatedAt: thread.contextSummaryUpdatedAt ?? null,
@@ -416,6 +419,7 @@ export const threadService = {
       return null;
     }
 
+    if (thread.temporary) return null;
     const snapshot = messageRepository.listByThread(id);
     const current = () =>
       (!canCommit || canCommit()) &&
@@ -619,6 +623,8 @@ export const threadService = {
   },
 
   createThread(input: CreateThreadInput): ThreadResponse {
+    if (input.temporary && (input.workspaceId || input.roleId || input.contextSummary || input.toolApprovalThreshold))
+      throw new Error("Temporary chats require a fresh private workspace");
     const workspaceId = input.workspaceId?.trim();
     const knowledgeBaseId = input.knowledgeBaseId?.trim();
     const roleId = input.roleId?.trim();
@@ -634,6 +640,7 @@ export const threadService = {
     }
 
     const created = threadRepository.create({
+      temporary: input.temporary === true,
       userId: input.userId,
       title: input.title?.trim() || "",
       modelName: input.modelName?.trim() || undefined,
@@ -663,7 +670,7 @@ export const threadService = {
   updateThread(
     id: string,
     userId: number,
-    input: Partial<Omit<CreateThreadInput, "userId">>,
+    input: Partial<Omit<CreateThreadInput, "userId" | "temporary">>,
   ): ThreadResponse | null {
     const existing = threadRepository.findById(id, userId);
     if (!existing) {
@@ -689,6 +696,8 @@ export const threadService = {
     }
 
     const updateData: Record<string, unknown> = {};
+    if (existing.temporary && (input.workspaceId || input.roleId || input.contextSummary || input.toolApprovalThreshold))
+      throw new Error("Cannot import context into a temporary chat");
     if (typeof input.title === "string") {
       updateData.title = input.title.trim();
     }

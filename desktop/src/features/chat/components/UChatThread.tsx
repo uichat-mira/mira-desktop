@@ -58,6 +58,7 @@ import { AgentExecutionComposerContext, AgentExecutionComposerControl } from "./
 import { isAgentExecutionStrength, type AgentExecutionStrength } from "@/shared/api/agentExecution";
 import { TrajectoryActivityAction, useTrajectoryNavigation } from "@/features/trajectory/navigation";
 import { messageBinding, sameBinding } from "@/features/trajectory/identity";
+import { TemporaryChatBar } from "./TemporaryChatBar";
 import { MemorySourceNavigation } from "./MemoryChatOutput";
 import { WorkspaceReferenceLink } from "./WorkspaceReferenceLink";
 
@@ -71,6 +72,12 @@ const desktopChatThreadSlots = {
   MessageExtensions: DesktopChatMessageExtensions,
   HeaderCorner: WorkbenchWindowToggle,
 } satisfies UChatThreadSlots;
+
+function TemporaryCorner(){
+  const runtime = useChatRuntime();
+  return <><TemporaryChatBar runtime={runtime}/><WorkbenchWindowToggle/></>;
+}
+const temporarySlots = {...desktopChatThreadSlots, HeaderCorner: TemporaryCorner};
 
 export default function UChatThread() {
   const { t } = useTranslation();
@@ -473,7 +480,7 @@ export default function UChatThread() {
           activeThreadId={activeThreadId}
           focus={focus}
           title={
-            activeThread?.title ||
+            activeThread?.metadata?.temporary ? t("chat.sidebar.temporary") : activeThread?.title ||
             (messages.length === 0
               ? t("chat.thread.header.newConversation")
               : t("chat.thread.header.untitledConversation"))
@@ -489,7 +496,9 @@ export default function UChatThread() {
           composer={composer}
           runStatus={currentThreadRunStatus}
           threadStatus={threadStatus}
-          capabilities={capabilities}
+          capabilities={activeThread?.metadata?.temporary ? {
+            ...capabilities, composerActions: capabilities.composerActions?.filter(action => action.kind === 'attachment'),
+          } : capabilities}
           placeholder={historicalKnowledgeThread ? t("chat.thread.legacyKnowledgeReadOnly") : placeholder}
           isComposerDisabled={isComposerDisabled || historicalKnowledgeThread}
           isSendDisabled={isSendDisabled || historicalKnowledgeThread || strengthSaving || modelSaving || modelsLoading}
@@ -546,7 +555,7 @@ export default function UChatThread() {
               />
             </div>
           }
-          slots={desktopChatThreadSlots}
+          slots={activeThread?.metadata?.temporary ? temporarySlots : desktopChatThreadSlots}
         />
       </DesktopChatMessageExtensionsProvider>
       </MemorySourceNavigation.Provider>

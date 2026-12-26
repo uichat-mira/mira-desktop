@@ -48,6 +48,7 @@ const buildConditions = (input: {
     eq(threads.userId, input.userId),
     eq(threads.workspaceId, input.workspaceId),
     eq(threads.status, input.status),
+    eq(threads.temporary, false),
   ];
 
   if (input.cursor) {

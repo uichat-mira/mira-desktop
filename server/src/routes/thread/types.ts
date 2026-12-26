@@ -23,6 +23,7 @@ export interface ThreadMutationBody {
   agentExecutionStrength?: import("@/agent/execution-settings").AgentExecutionStrength | null;
   toolApprovalThreshold?: import("@ui-chat-mira/core/tool-risk").ToolApprovalThreshold | null;
   /** Whether this thread opts in to the generate_image tool. */
+  temporary?: boolean;
   imageEnabled?: boolean | null;
   /** Optional persisted thread context summary. */
   contextSummary?: string | null;

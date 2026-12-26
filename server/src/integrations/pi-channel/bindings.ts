@@ -154,7 +154,7 @@ function lookup(userId: number, addr: Address) {
 
 function writable(userId: number, threadId: string) {
   const thread = threadRepository.findById(threadId, userId);
-  if (thread?.status !== "active" || thread.knowledgeBaseId) return false;
+  if (thread?.status !== "active" || thread.temporary || thread.knowledgeBaseId) return false;
   if (!thread.workspaceId) return true;
   const workspace = chatWorkspaceRepository.findById(thread.workspaceId, userId);
   return workspace?.status === "active" && !!workspace.rootPath;

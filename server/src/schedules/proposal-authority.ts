@@ -31,7 +31,7 @@ export function proposalAuthor(state: Pick<DurableHostContext, "runId" | "userId
   const input = run?.runtimeInput;
   const author = input?.localScheduleAuthor;
   if (run?.status !== "running" || run.threadId !== current.threadId || run.userId !== current.userId ||
-      !input?.durableCandidate || input.channelAccess || input.scheduleSource ||
+      !input?.durableCandidate || input.memoryScope?.temporary || input.channelAccess || input.scheduleSource ||
       !author || current.profileId !== author.profileId || author.sessionId !== sessionId(current.userId)) return;
   return author;
 }

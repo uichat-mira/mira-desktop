@@ -763,6 +763,9 @@ const ensureThreadExecutionSettings = () => {
     sqlite.exec("ALTER TABLE threads ADD COLUMN tool_approval_threshold TEXT CHECK (tool_approval_threshold IN ('off', 'low', 'medium', 'high'))");
   }
 
+  if (!hasSqliteColumn(sqlite, "threads", "temporary")) {
+    sqlite.exec("ALTER TABLE threads ADD COLUMN temporary INTEGER NOT NULL DEFAULT 0");
+  }
   if (!hasSqliteColumn(sqlite, "threads", "image_enabled")) {
     sqlite.exec("ALTER TABLE threads ADD COLUMN image_enabled INTEGER NOT NULL DEFAULT 0");
   }

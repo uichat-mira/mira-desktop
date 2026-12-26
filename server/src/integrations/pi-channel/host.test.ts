@@ -1572,6 +1572,7 @@ it("MPC-09 pages same-title Desktop threads, switches by id and preserves the Ho
     username:"other-09",passwordHash:"fixture",role:"user",isActive:true,
   });
   const foreign = threadService.createThread({userId:outsider.id,title:"同名-09"}).id;
+  const temporary = threadService.createThread({userId, title:"同名-09", temporary:true}).id;
   const shared = create(space.id);
   bindThread(userId,{...address,kind:"group",chatId:"reserved09",threadId:shared});
   threadService.archiveThread(archived, userId);
@@ -1592,7 +1593,8 @@ it("MPC-09 pages same-title Desktop threads, switches by id and preserves the Ho
     if (second.outcome !== "listed") throw Error("Missing second page");
     expect([first.items[0].id, second.items[0].id].sort()).toEqual([a,b].sort());
     expect(JSON.stringify([first,second])).not.toContain(root);
-    for (const id of [archived,deleted,readonly,foreign,shared,"同名-09"]) {
+    expect(second.next).toBeUndefined();
+    for (const id of [archived,deleted,readonly,foreign,shared,temporary,"同名-09"]) {
       expect(await act(userId,bound,crypto.randomUUID(), {type:"select",threadId:id})).toMatchObject({outcome:"unavailable"});
     }
     const guest = bindThread(userId,{...address,chatId:"other09",senderId:"other09",threadId:newThread()});

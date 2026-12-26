@@ -80,6 +80,11 @@ export const registerThreadRoutes = async (app: FastifyInstance) => {
       const userId = request.authUser!.id;
       if ((request.remoteDevice || request.cloudRemoteCaller) && (request.body.agentExecutionStrength !== undefined || request.body.toolApprovalThreshold !== undefined)) throw forbidden("Remote callers cannot configure Agent execution settings");
       if (typeof request.body.knowledgeBaseId === "string") throw badRequest("Legacy knowledge-base binding has been retired");
+      if (request.body.temporary) {
+        if (request.remoteDevice || request.cloudRemoteCaller) throw forbidden("Temporary chat is local");
+        if (request.body.workspaceId || request.body.roleId || request.body.contextSummary || request.body.toolApprovalThreshold)
+          throw badRequest("Temporary chat cannot inherit context");
+      }
       const result = threadService.createThread({
         userId,
         ...request.body,

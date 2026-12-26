@@ -48,6 +48,7 @@ export const threadSchema = {
     },
     agentExecutionStrength: { enum: [...AGENT_EFFORT_LEVELS, null] },
     toolApprovalThreshold: { enum: ["off", "low", "medium", "high", null] },
+    temporary: { type: "boolean" },
     imageEnabled: {
       type: ["boolean", "null"],
       description: "Whether this thread opts in to the generate_image tool.",
@@ -429,7 +430,10 @@ export const threadRouteSchemas = {
     tags: ["Thread"],
     summary: "Create a new thread",
     operationId: "createThread",
-    body: threadMutationBodySchema,
+    body: {
+      ...threadMutationBodySchema,
+      properties: { ...threadMutationBodySchema.properties, temporary: {type:"boolean"} },
+    },
     response: {
       200: successEnvelope(threadSchema),
       500: errorEnvelope,

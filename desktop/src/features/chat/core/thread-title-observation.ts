@@ -67,7 +67,7 @@ export function observeFirstTurnTitles(
     for (let index = 0; index < state.threads.length; index++) {
       const thread = state.threads[index];
       const atIndex = previous.threads[index];
-      if (atIndex === thread || thread.history?.olderCount || !isUntitled(thread.title) || pending.has(thread.id)) continue;
+      if (atIndex === thread || thread.metadata?.temporary || thread.history?.olderCount || !isUntitled(thread.title) || pending.has(thread.id)) continue;
       if (atIndex?.id !== thread.id && !previousById) {
         previousById = new Map(previous.threads.map(item => [item.id, item]));
       }

@@ -801,6 +801,7 @@ export const threads = sqliteTable(
     }),
     agentExecutionStrength: text("agent_execution_strength", { enum: AGENT_EFFORT_LEVELS }),
     toolApprovalThreshold: text("tool_approval_threshold", { enum: ["off", "low", "medium", "high"] }),
+    temporary: integer("temporary", { mode: "boolean" }).notNull().default(false),
     imageEnabled: integer("image_enabled", { mode: "boolean" })
       .notNull()
       .default(false),

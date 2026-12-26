@@ -210,10 +210,10 @@ function mustStayLocal(threadId: string, messageId: string) {
         `SELECT 1 FROM agent_runs r
          JOIN threads t ON t.id = r.thread_id AND t.user_id = r.user_id
          WHERE r.thread_id = ? AND r.assistant_message_id = ?
-           AND r.runtime_input_json IS NOT NULL
+           AND (t.temporary=1 OR (r.runtime_input_json IS NOT NULL
            AND CASE WHEN json_valid(r.runtime_input_json)
              THEN json_type(r.runtime_input_json, '$.scheduleSource') IS NOT NULL
-             ELSE 1 END
+             ELSE 1 END))
          LIMIT 1`,
       )
       .get(threadId, messageId),

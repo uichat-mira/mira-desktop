@@ -232,7 +232,7 @@ export function startDurableChat(request:ChatAdmission | ScheduledAdmission,open
     if(input.assistantMessageId===input.parentId||messageRepository.findById(input.assistantMessageId))
       throw createRouteError({statusCode:409,code:"AGENT_REQUEST_DUPLICATE",message:"Assistant message identity is already in use"});
     const titleThread = threadRepository.findById(input.threadId,input.userId);
-    const titleEligible = !scheduled && !!titleThread && shouldGenerateTitle(titleThread.title) &&
+    const titleEligible = !scheduled && !titleThread?.temporary && !!titleThread && shouldGenerateTitle(titleThread.title) &&
       (!input.persistParent || !threadService.getMessages(input.threadId,input.userId).some(message => message.role === "user"));
     if(input.persistParent)input.persistParent();
     const parent=threadService.getMessageById(input.parentId,input.userId);
@@ -247,7 +247,7 @@ export function startDurableChat(request:ChatAdmission | ScheduledAdmission,open
       ...(effort.child?{child:resolveModelEffort(effort.child,preference,account)}:{})
     }:undefined;
     const runtimeInput:AgentRunRuntimeInput={...input.runtimeInput,durableCandidate:true,
-      localScheduleAuthor: !scheduled && input.localReader && !input.runtimeInput.channelAccess && localBrowserToken
+      localScheduleAuthor: !scheduled && !titleThread?.temporary && !input.runtimeInput.memoryScope?.temporary && input.localReader && !input.runtimeInput.channelAccess && localBrowserToken
         ? localScheduleAuthor(input.userId, localBrowserToken) : undefined,
       ...(scheduled ? {scheduleSource:request.scheduleSource,durableChildEnabled:false} : {}),
       nativeExecution:agentExecutionSettingsRepository.getNativeExecution(input.userId),...(nativeEffort?{nativeEffort}:{})};

@@ -8,6 +8,7 @@ import type { WorkbenchLifecycleEvent } from "@/app/workbench/types";
 
 const chatState = vi.hoisted(() => ({
   activeThreadId: null as string | null,
+  threads: [{ id: "temp", metadata: { temporary: true } }],
 }));
 
 vi.mock("./runtime", () => ({
@@ -33,6 +34,33 @@ function renderBinding(runtime: WorkbenchRuntime) {
 describe("ChatWorkbenchScopeBinding", () => {
   beforeEach(() => {
     chatState.activeThreadId = null;
+  });
+
+  it("preserves welcome tabs and discards the temporary workbench on exit", () => {
+    const runtime = new WorkbenchRuntime();
+    registerWorkbenchBuiltins(runtime);
+    runtime.registerSurface({
+      id: "browser", kind: "browser", title: "Browser", keepAlive: true, create: () => null,
+    });
+    const view = renderBinding(runtime);
+    const select = (id: string | null) => {
+      chatState.activeThreadId = id;
+      view.rerender(
+        <WorkbenchRuntimeProvider runtime={runtime}>
+          <ChatWorkbenchScopeBinding />
+        </WorkbenchRuntimeProvider>,
+      );
+    };
+    runtime.openSurface("browser", { instanceId: "browser:original" });
+    select("temp");
+    const temporary = runtime.getActiveSessionId();
+    expect(temporary).not.toBe(chatWorkbenchThreadSessionId("temp"));
+    expect(runtime.store.getState().instances["browser:original"]).toBeUndefined();
+    runtime.openSurface("browser", { instanceId: "browser:private" });
+    select(null);
+    expect(runtime.store.getState().instances["browser:original"]).toBeDefined();
+    expect(runtime.store.getState().instances["browser:private"]).toBeUndefined();
+    expect(runtime.hasSession(temporary)).toBe(false);
   });
 
   it("moves the welcome workbench into the thread created by first send", () => {

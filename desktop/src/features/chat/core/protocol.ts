@@ -91,6 +91,7 @@ const normalizeThreadSummary = (thread: ThreadApiSummary & { schedulePlanId?: st
     roleId: thread.roleId,
     agentExecutionStrength: thread.agentExecutionStrength ?? null,
     toolApprovalThreshold: thread.toolApprovalThreshold ?? null,
+    ...(thread.temporary && {temporary:true}),
     imageEnabled: thread.imageEnabled,
     contextSummary: thread.contextSummary,
     contextSummaryUpdatedAt: thread.contextSummaryUpdatedAt,
@@ -342,6 +343,11 @@ export class DesktopChatRepository implements ChatRepository {
 
   // Creates a thread using the app's current KB and RAG defaults.
   async createThread(input?: { title?: string; metadata?: Record<string, unknown> }) {
+    if (input?.metadata?.temporary === true) {
+      const thread = await createThread({temporary:true});
+      if (!thread.temporary) throw new Error("Temporary chat unavailable");
+      return { ...normalizeThreadSummary(thread), messages: [] };
+    }
     const createInput = this.getCreateThreadInput();
     const inputWorkspaceId =
       input?.metadata && Object.prototype.hasOwnProperty.call(input.metadata, "workspaceId")

@@ -188,6 +188,44 @@ async function send(
   return { run, activity };
 }
 
+it.each([false,true])("keeps temporary history private across reopen with learning=%s", async auto=>{
+  const normal=threadService.createThread({userId,title:"regular"});
+  const temp=threadService.createThread({userId,temporary:true});
+  expect(temp.temporary).toBe(true);
+  await service.change(userId,{action:"create",operationId:"base",kind:"preference",content:"PRIVATE-ORDINARY-763"});
+  await service.setAutoRemember(userId,auto);
+  const turn=async(id:string, text:string)=>{
+    calls.length=0; action=undefined;beforeCall=undefined;
+    const tail=threadService.getMessages(id,userId).at(-1)?.id??null;
+    const {run,stream,settled}=await submitHostChat({userId,provider:"default",isRemoteCaller:false,
+      body:{id,clientRequestId:randomUUID(),messageId:randomUUID(),appendAtTail:{expectedTailMessageId:tail},
+        messages:[{role:"user",parts:[{type:"text",text}]}]}});
+    stream.destroy();await settled;
+    expect(calls).toHaveLength(1);
+    return {request:calls[0].body,run};
+  };
+  const original=await turn(normal.id,"ORDINARY-HISTORY-763");
+  expect(original.request).toContain("PRIVATE-ORDINARY-763");
+  const first=await turn(temp.id,"记住，TEMP-SECRET-763");
+  expect(first.run.runtimeInput?.memoryScope).toMatchObject({temporary:true});
+  expect(first.run.runtimeInput?.localScheduleAuthor).toBeUndefined();
+  expect(first.request).not.toMatch(/ORDINARY-|Personal memory:|schedule_proposal/);
+  reopen();
+  expect(threadService.getThreadSummaryById(temp.id,userId)?.temporary).toBe(true);
+  expect(threadService.getThreadSummaryById(temp.id,userId+1)).toBeNull();
+  expect(threadService.listThreads({userId}).map(t=>t.id)).toEqual([normal.id]);
+  expect(await threadService.generateContextSummary(temp.id,userId)).toBeNull();
+  const second=await turn(temp.id,"刚才说了什么？");
+  expect(second.request).toContain("TEMP-SECRET-763");
+  expect(second.request).not.toMatch(/ORDINARY-|Personal memory:/);
+  expect(agentRunStore.get(first.run.id)?.runtimeInput?.memoryScope?.temporary).toBe(true);
+  const resumed=await turn(normal.id,"继续原来的工作");
+  expect(resumed.request).toContain("ORDINARY-HISTORY-763");
+  expect(resumed.request).not.toContain("TEMP-SECRET-763");
+  expect((await service.getOverview(userId)).records.map(r=>r.content)).toEqual(["PRIVATE-ORDINARY-763"]);
+  expect(service.accessState(userId)).toMatchObject({enabled:true,autoRemember:auto});
+},60000);
+
 async function invoke(text: string, args: Record<string, unknown>, audience?: "owner") {
   const { run, activity } = await send(text, args, { audience });
   expect(calls[0].body).toContain("Personal memory:");

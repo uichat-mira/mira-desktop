@@ -61,6 +61,34 @@ const historyHeaders = (user: ReturnType<typeof createHistoryUser>) => ({
   })}`,
 });
 
+test("temporary threads and their messages stay local even with a known thread ID", async () => {
+  const app = Fastify();
+  app.setErrorHandler(sendRouteError);
+  app.addHook("preHandler", async request => {
+    if (request.headers["x-test-remote"]) Object.assign(request, { remoteDevice: { id: "paired" } });
+    if (request.headers["x-test-cloud"]) Object.assign(request, { cloudRemoteCaller: { id: "cloud" } });
+  });
+  await app.register(threadRoute);
+  try {
+    const headers = historyHeaders(createHistoryUser());
+    const create = { method: "POST" as const, url: "/threads", payload: { temporary: true } };
+    const response = await app.inject({ ...create, headers });
+    assert.equal(response.statusCode, 200, response.body);
+    const { id, temporary } = response.json().data;
+    assert.equal(temporary, true);
+    const url = `/threads/${id}`;
+    assert.equal((await app.inject({ url, headers })).json().data.temporary, true);
+    for (const caller of ["x-test-remote", "x-test-cloud"]) {
+      const remote = { ...headers, [caller]: "1" };
+      assert.equal((await app.inject({ ...create, headers: remote })).statusCode, 403);
+      for (const suffix of ["", "/messages"])
+        assert.equal((await app.inject({ url: url + suffix, headers: remote })).statusCode, 404);
+    }
+  } finally {
+    await app.close();
+  }
+});
+
 test("GET /threads/:id pages history in canonical order with whole-thread stats", async () => {
   const app = Fastify();
   app.setErrorHandler(sendRouteError);

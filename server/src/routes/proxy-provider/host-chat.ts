@@ -172,6 +172,7 @@ export async function submitHostChat({
   if (!threadId || !userId) throw badRequest("Durable Agent chat requires an authenticated owned thread");
   const thread = threadService.getThreadSummaryById(threadId, userId);
   if (!thread) throw createRouteError({ statusCode: 404, code: "THREAD_NOT_FOUND", message: "Thread not found" });
+  if (thread.temporary && (isRemoteCaller || channelBinding)) throw badRequest("Temporary chat is local");
   if (thread.knowledgeBaseId) throw badRequest("Legacy knowledge-base chat has been retired; start a new conversation with Atlas");
   assertDurableHostRuntime();
   if (hasActiveDurableChat(threadId, userId))
@@ -195,7 +196,7 @@ export async function submitHostChat({
   const suppressMemory = "memoryContext" in body && body.memoryContext !== undefined;
   const scope: MemoryScope = {
     userId, audience, knowledgeBaseId: thread.knowledgeBaseId,
-    temporary: temporary === true || ("temporary" in body && body.temporary === true),
+    temporary: thread.temporary === true || temporary === true || ("temporary" in body && body.temporary === true),
     disabled: suppressMemory,
   };
   let memoryScope = admitMemory(scope);
