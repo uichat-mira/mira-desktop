@@ -115,6 +115,7 @@ export function UChatSidebarView({
   workspaceGroups,
   onCreateThread,
   onCreateWorkspace,
+  onRetryWorkspaces,
   onSidebarEntryClick,
   onToggleWorkspaceGroup,
   onDeleteWorkspace,
@@ -134,6 +135,7 @@ export function UChatSidebarView({
   workspaceGroups?: ChatWorkspaceGroup[];
   onCreateThread: () => void | Promise<void>;
   onCreateWorkspace?: () => void | Promise<void>;
+  onRetryWorkspaces?: () => void;
   onSidebarEntryClick?: (entry: ChatSidebarEntry) => void | Promise<void>;
   onToggleWorkspaceGroup?: (workspaceId: string) => void | Promise<void>;
   onDeleteWorkspace?: (workspaceId: string) => void | Promise<void>;
@@ -147,27 +149,21 @@ export function UChatSidebarView({
   );
   const [isHistoryCollapsed, setHistoryCollapsed] = useState(false);
 
-  // The list is sorted in the view so the latest updated thread always floats
-  // to the top even if the repository returns a stale ordering.
-  const sortedThreads = useMemo(
-    () =>
-      [...threads].sort((left, right) =>
-        right.updatedAt.localeCompare(left.updatedAt),
-      ),
-    [threads],
-  );
-
   const workspaceList = workspaceGroups ?? [];
-  const workspaceThreadIds = new Set(
-    workspaceList.flatMap((workspace) =>
-      workspace.threads.map((thread) => thread.id),
-    ),
-  );
   const hasWorkspaceSection = workspaceList.length > 0 || Boolean(onCreateWorkspace);
   const hasWorkspaceGroups = workspaceList.length > 0;
-  const visibleThreads = sortedThreads.filter(
-    (thread) => !workspaceThreadIds.has(thread.id),
-  );
+
+  // Only threads in visible groups leave history. Default or missing workspaces
+  // must not hide their threads, and run-status updates need no regrouping.
+  const visibleThreads = useMemo(() => {
+    const grouped = new Set<string>();
+    for (const group of workspaceGroups ?? []) {
+      for (const thread of group.threads) grouped.add(thread.id);
+    }
+    return threads
+      .filter((thread) => !grouped.has(thread.id))
+      .sort((left, right) => right.updatedAt.localeCompare(left.updatedAt));
+  }, [threads, workspaceGroups]);
 
   const toggleWorkspaceExpanded = (workspaceId: string) => {
     setCollapsedWorkspaceIds((current) => {
@@ -247,6 +243,14 @@ export function UChatSidebarView({
                 </button>
               ) : null}
             </div>
+            {onRetryWorkspaces && (
+              <div role="alert" className="flex items-center justify-between gap-2 px-2 py-1 text-xs text-danger-text">
+                {t("chat.sidebar.workspaceLoadFailed")}
+                <button type="button" className="shrink-0 text-primary underline" onClick={onRetryWorkspaces}>
+                  {t("common.actions.refresh")}
+                </button>
+              </div>
+            )}
             <div className="space-y-1">
               {hasWorkspaceGroups
                 ? workspaceList.map((workspace) => {

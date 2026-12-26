@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useMemo, useState } from "react";
+import { useMemo, useState } from "react";
 import { useTranslation } from "react-i18next";
 import {
   useChatRuntime,
@@ -9,17 +9,11 @@ import {
 } from "@/features/chat/core/runtime";
 import type { ChatSidebarEntry, ChatThreadSummary } from "@/shared/uchat/core";
 import { UChatSidebarView } from "@/shared/uchat/ui";
-import { Modal, TextInput } from "@/shared/ui";
-import {
-  createChatWorkspace,
-  deleteChatWorkspace,
-  listChatWorkspaces,
-  type ChatWorkspace,
-} from "@/shared/api/thread";
-import { getDesktopRuntime } from "@/shared/platform/desktopRuntime";
+import { Modal } from "@/shared/ui";
+import type { ChatWorkspace } from "@/shared/api/thread";
 import { useWorkbenchRuntime } from "@/app/workbench/react";
 import { UChatSidebarToolsModal } from "./UChatSidebarToolsModal";
-import { isValidWorkspaceRootPath } from "../core/runtimePolicies";
+import { useChatWorkspaceList, useOpenCreateWorkspace } from "./ChatWorkspacesProvider";
 import {
   activateExistingChatWorkbenchSession,
   activateFreshChatWorkbenchWelcomeSession,
@@ -37,6 +31,7 @@ type WorkspaceGroup = {
 const sortByUpdatedAtDesc = (left: { updatedAt: string }, right: { updatedAt: string }) =>
   right.updatedAt.localeCompare(left.updatedAt);
 
+// Legacy rows can retain a reserved name even when their root path no longer matches.
 const isSystemDefaultWorkspace = (
   workspace: Pick<ChatWorkspace, "isDefault" | "name">,
 ) =>
@@ -54,58 +49,24 @@ export function UChatThreadListSidebar() {
   const activeThreadId = useChatRuntimeSelector((state) => state.activeThreadId);
   const threadListStatus = useChatRuntimeSelector((state) => state.threadListStatus);
   const capabilities = useChatRuntimeSelector((state) => state.capabilities);
-  const [workspaces, setWorkspaces] = useState<ChatWorkspace[]>([]);
-  const [workspaceGroups, setWorkspaceGroups] = useState<WorkspaceGroup[]>([]);
-  const [createWorkspaceOpen, setCreateWorkspaceOpen] = useState(false);
-  const [workspaceName, setWorkspaceName] = useState("");
-  const [workspaceNameError, setWorkspaceNameError] = useState("");
-  const [workspaceRootPath, setWorkspaceRootPath] = useState("");
-  const [workspaceRootPathError, setWorkspaceRootPathError] = useState("");
-  const [toolsModalMode, setToolsModalMode] = useState<"search" | "workspace" | null>(null);
+  const openCreateWorkspace = useOpenCreateWorkspace();
+  const { workspaces, removeWorkspace, retryLoad } = useChatWorkspaceList();
+  const [toolsModalMode, setToolsModalMode] = useState<"search" | null>(null);
+  const [workspaceInput, setWorkspaceInput] = useState("");
 
-  const refreshWorkspaces = async () => {
-    setWorkspaces(await listChatWorkspaces());
-  };
-
-  useEffect(() => {
-    void refreshWorkspaces();
-  }, []);
-
-  const groupedThreadIds = useMemo(() => {
-    const set = new Set<string>();
-    for (const workspace of workspaceGroups) {
-      for (const thread of workspace.threads) {
-        set.add(thread.id);
+  const workspaceGroups = useMemo(() => {
+    const groups = new Map<string, WorkspaceGroup>();
+    for (const workspace of workspaces) {
+      if (!isSystemDefaultWorkspace(workspace)) {
+        groups.set(workspace.id, { ...workspace, threads: [] });
       }
     }
-    return set;
-  }, [workspaceGroups]);
-
-  const ungroupedThreads = useMemo(
-    () =>
-      [...threads]
-        .filter((thread) => !groupedThreadIds.has(thread.id))
-        .sort(sortByUpdatedAtDesc),
-    [groupedThreadIds, threads],
-  );
-
-  useEffect(() => {
-    const nextGroups = workspaces
-      // Older installs may retain the reserved default workspace name while
-      // root-path drift makes the backend report isDefault=false. Keep the
-      // system default hidden until those legacy rows are normalized.
-      .filter((workspace) => !isSystemDefaultWorkspace(workspace))
-      .map<WorkspaceGroup>((workspace) => ({
-        id: workspace.id,
-        name: workspace.name,
-        rootPath: workspace.rootPath,
-        isDefault: workspace.isDefault,
-        threads: [...threads]
-          .filter((thread) => thread.workspaceId === workspace.id)
-          .sort(sortByUpdatedAtDesc),
-      }));
-    setWorkspaceGroups(nextGroups);
-  }, [threads, workspaces]);
+    for (const thread of threads) {
+      if (thread.workspaceId) groups.get(thread.workspaceId)?.threads.push(thread);
+    }
+    for (const group of groups.values()) group.threads.sort(sortByUpdatedAtDesc);
+    return Array.from(groups.values());
+  }, [workspaces, threads]);
 
   const sidebarEntries = useMemo<ChatSidebarEntry[]>(
     () => [
@@ -165,60 +126,20 @@ export function UChatThreadListSidebar() {
     }
   };
 
-  const handleOpenCreateWorkspace = () => {
-    setWorkspaceName("");
-    setWorkspaceNameError("");
-    setWorkspaceRootPath("");
-    setWorkspaceRootPathError("");
-    setCreateWorkspaceOpen(true);
-  };
-
-  const handleCreateWorkspace = async () => {
-    setWorkspaceNameError("");
-    setWorkspaceRootPathError("");
-    const name = workspaceName.trim();
-    if (!name) {
-      setWorkspaceNameError(t("chat.sidebar.workspaceNameRequired"));
-      return;
-    }
-    const rootPath = workspaceRootPath.trim();
-    if (!rootPath) {
-      setWorkspaceRootPathError(t("chat.sidebar.workspaceRootPathRequired"));
-      return;
-    }
-    if (!isValidWorkspaceRootPath(rootPath, getDesktopRuntime().platform)) {
-      setWorkspaceRootPathError(t("chat.sidebar.workspaceRootPathInvalid"));
-      return;
-    }
-
-    try {
-      await createChatWorkspace({ name, rootPath });
-      await refreshWorkspaces();
-      setCreateWorkspaceOpen(false);
-    } catch (error) {
-      setWorkspaceRootPathError(
-        t("chat.sidebar.workspaceRootPathInvalid"),
-      );
-    }
-  };
-
   const handleWorkspaceDelete = async (workspaceId: string) => {
     Modal.confirm({
       title: t("chat.sidebar.workspaceDeleteTitle"),
       description: t("chat.sidebar.workspaceDeleteDescription"),
       confirmText: t("chat.sidebar.workspaceDeleteConfirm"),
       tone: "danger",
-      onConfirm: async () => {
-        await deleteChatWorkspace(workspaceId);
-        await refreshWorkspaces();
-      },
+      onConfirm: () => removeWorkspace(workspaceId),
     });
   };
 
   return (
     <>
       <UChatSidebarView
-        threads={ungroupedThreads}
+        threads={threads}
         activeThreadId={activeThreadId}
         runStatuses={runStatuses}
         threadListStatus={threadListStatus}
@@ -226,7 +147,8 @@ export function UChatThreadListSidebar() {
         sidebarEntries={sidebarEntries}
         workspaceGroups={workspaceGroups}
         onCreateThread={handleCreateThread}
-        onCreateWorkspace={handleOpenCreateWorkspace}
+        onCreateWorkspace={openCreateWorkspace}
+        onRetryWorkspaces={retryLoad}
         onSidebarEntryClick={handleSidebarEntryClick}
         onToggleWorkspaceGroup={() => {}}
         onDeleteWorkspace={handleWorkspaceDelete}
@@ -241,57 +163,14 @@ export function UChatThreadListSidebar() {
         threads={threads}
         activeThreadId={activeThreadId}
         workspaceSelection={null}
-        workspaceInput={workspaceRootPath}
+        workspaceInput={workspaceInput}
         isWorkspaceLoading={false}
         isWorkspaceSubmitting={false}
-        onWorkspaceInputChange={setWorkspaceRootPath}
+        onWorkspaceInputChange={setWorkspaceInput}
         onWorkspaceApply={() => {}}
         onSelectThread={handleSelectThread}
         onClose={() => setToolsModalMode(null)}
       />
-
-      <Modal
-        open={createWorkspaceOpen}
-        title={t("chat.sidebar.workspaceCreate")}
-        footer={null}
-        onClose={() => setCreateWorkspaceOpen(false)}
-      >
-        <div className="space-y-4">
-          <TextInput
-            label={t("chat.sidebar.workspaceName")}
-            value={workspaceName}
-            onChange={setWorkspaceName}
-            placeholder={t("chat.sidebar.workspaceNamePlaceholder")}
-            error={workspaceNameError || undefined}
-          />
-          <TextInput
-            label={t("chat.sidebar.workspaceRootPath")}
-            value={workspaceRootPath}
-            onChange={setWorkspaceRootPath}
-            placeholder={t("chat.sidebar.workspaceRootPathPlaceholder")}
-            error={workspaceRootPathError || undefined}
-          />
-          <div className="flex justify-end gap-2">
-            <button
-              type="button"
-              className="rounded-ui-control border border-border px-3 py-2 text-sm"
-              onClick={() => setCreateWorkspaceOpen(false)}
-            >
-              {t("common.actions.cancel")}
-            </button>
-            <button
-              type="button"
-              className="rounded-ui-control bg-primary px-3 py-2 text-sm text-white"
-              onClick={() => {
-                void handleCreateWorkspace();
-              }}
-            >
-              {t("chat.sidebar.workspaceCreate")}
-            </button>
-          </div>
-        </div>
-      </Modal>
-
     </>
   );
 }

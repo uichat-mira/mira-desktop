@@ -8,6 +8,8 @@ const chatPending = {
       workspaces: "工作空间",
       historyThreads: "历史对话",
       workspaceCreate: "创建工作空间",
+      workspaceCreateFailed: "创建工作空间失败，请重试",
+      workspaceLoadFailed: "加载工作空间列表失败",
       workspaceAddThread: "添加到工作空间",
       workspaceSelect: "选择工作空间",
       workspaceSearchPlaceholder: "按工作空间名称或路径搜索",

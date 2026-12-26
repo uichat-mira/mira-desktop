@@ -1,18 +1,26 @@
 // @vitest-environment jsdom
 import assert from "node:assert/strict";
 import React from "react";
-import { act, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterAll, beforeAll, beforeEach, describe, test, vi } from "vitest";
 import "@/shared/i18n";
 import i18n from "@/shared/i18n";
 import UChatThread from "./UChatThread";
+import { ChatWorkspacesProvider } from "./ChatWorkspacesProvider";
+import { UChatThreadListSidebar } from "./UChatThreadListSidebar";
+import { createDesktopComposerActions } from "../core/runtimePolicies";
+import { createChatWorkspace, listChatWorkspaces, updateThread, type ChatWorkspace } from "@/shared/api/thread";
 import userEvent from "@testing-library/user-event";
 import { WorkbenchApplicationStateProvider } from "@/app/workbench/react";
 
 // Match the real application-owned Workbench context. Keep the existing
 // chat mocks and assertions; do not stub the WindowToggle or runtime.
 function WorkbenchFixture({ children }: { children: React.ReactNode }) {
-  return <WorkbenchApplicationStateProvider sessionKey={1}>{children}</WorkbenchApplicationStateProvider>;
+  return (
+    <WorkbenchApplicationStateProvider sessionKey={1}>
+      <ChatWorkspacesProvider>{children}</ChatWorkspacesProvider>
+    </WorkbenchApplicationStateProvider>
+  );
 }
 
 const picker = vi.hoisted(() => ({ configured: true, vision: false, save: vi.fn() }));
@@ -33,6 +41,7 @@ const draftWorkspaceState = vi.hoisted(() => ({
 const runtimeSelectorState = vi.hoisted(() => ({
   activeThreadId: null as string | null,
   threads: [] as any[],
+  composerActions: [] as ReturnType<typeof createDesktopComposerActions>,
   runStatuses: {} as Record<string, { type: "idle" | "running" }>,
 }));
 
@@ -75,7 +84,7 @@ vi.mock("@/features/chat/core/runtime", () => ({
       composer: { text: composerTextState.value, attachments: [] },
       runStatuses: runtimeSelectorState.runStatuses,
       threadStatus: "ready",
-      capabilities: { composerActions: [], messagePresentation: {} },
+      capabilities: { composerActions: runtimeSelectorState.composerActions, messagePresentation: {} },
     }),
   useChatThreadDraftState: () => ({
     draftKnowledgeBaseId: null,
@@ -114,6 +123,11 @@ vi.mock("@/shared/api/roles", () => ({
 }));
 const composerTextState = vi.hoisted(() => ({ value: "hello" }));
 
+vi.mock("@/shared/api/speechInput", () => ({
+  SPEECH_INPUT_UPDATED: "speech-input-updated",
+  loadInput: vi.fn().mockResolvedValue({ engine: "api", baseUrl: "" }),
+}));
+
 vi.mock("@/shared/api/skills", () => ({
   getSkillCatalog: vi.fn().mockResolvedValue({ skills: [] }),
 }));
@@ -125,6 +139,8 @@ vi.mock("@/shared/api/tools", () => ({
 
 vi.mock("@/shared/api/thread", () => ({
   createChatWorkspace: vi.fn(),
+  listChatWorkspaces: vi.fn(),
+  deleteChatWorkspace: vi.fn(),
   updateThread: vi.fn(),
   approveAgentRun: vi.fn(),
   rejectAgentRun: vi.fn(),
@@ -182,8 +198,85 @@ describe("UChatThread", () => {
     draftWorkspaceState.value = "workspace-1";
     runtimeSelectorState.activeThreadId = null;
     runtimeSelectorState.threads = [];
+    runtimeSelectorState.composerActions = [];
+    vi.mocked(listChatWorkspaces).mockReset().mockResolvedValue([]);
+    vi.mocked(createChatWorkspace).mockReset();
+    vi.mocked(updateThread).mockClear();
     runtimeSelectorState.runStatuses = {};
     composerTextState.value = "hello";
+  });
+
+  test("both creation menus update the mounted sidebar and retry only the failed list read", async () => {
+    runtimeSelectorState.composerActions = createDesktopComposerActions();
+    const user = userEvent.setup();
+    const rows: ChatWorkspace[] = [];
+    vi.mocked(listChatWorkspaces).mockImplementation(async () => [...rows]);
+    vi.mocked(createChatWorkspace).mockImplementation(async ({ name, rootPath }) => {
+      const created: ChatWorkspace = {
+        id: name, name, rootPath: rootPath ?? null, isDefault: false, status: "active",
+        createdAt: "2026-12-26T00:00:00Z", updatedAt: "2026-12-26T00:00:00Z",
+      };
+      rows.unshift(created);
+      return created;
+    });
+    const createLabel = i18n.t("chat.sidebar.workspaceCreate");
+    const save = async (name: string) => {
+      const dialog = within(await screen.findByRole("dialog"));
+      const input = dialog.getByPlaceholderText(i18n.t("chat.sidebar.workspaceNamePlaceholder"));
+      assert.equal((input as HTMLInputElement).value, "");
+      await user.type(input, name);
+      await user.type(dialog.getByPlaceholderText(i18n.t("chat.sidebar.workspaceRootPathPlaceholder")), "D:/" + name);
+      await user.click(dialog.getByRole("button", { name: createLabel }));
+      await waitFor(() => assert.ok(!screen.queryByRole("dialog")));
+    };
+
+    render(<><UChatThreadListSidebar /><UChatThread /></>, { wrapper: WorkbenchFixture });
+    await user.click(screen.getByRole("button", { name: createLabel }));
+    await save("FromSidebar");
+    const originalRow = await screen.findByText("FromSidebar");
+
+    await user.click(screen.getByRole("button", { name: "Composer menu" }));
+    await user.click(await screen.findByRole("menuitem", { name: "Workspace" }));
+    fireEvent.click(await screen.findByRole("menuitem", { name: /^Create workspace$/i }));
+    vi.mocked(listChatWorkspaces).mockRejectedValueOnce(new Error("offline"));
+    await save("FromComposer");
+    await screen.findByText("FromComposer");
+    assert.equal(screen.getByText("FromSidebar"), originalRow);
+    const alert = await screen.findByRole("alert");
+    assert.ok(alert.textContent?.includes(i18n.t("chat.sidebar.workspaceLoadFailed")));
+    await user.click(within(alert).getByRole("button", { name: i18n.t("common.actions.refresh") }));
+    await waitFor(() => assert.ok(!screen.queryByRole("alert")));
+    assert.equal(screen.getAllByText("FromComposer").length, 1);
+    assert.equal(vi.mocked(createChatWorkspace).mock.calls.length, 2);
+    assert.equal(vi.mocked(listChatWorkspaces).mock.calls.length, 4);
+    assert.equal(vi.mocked(updateThread).mock.calls.length, 0);
+    assert.equal(setDraftWorkspaceIdMock.mock.calls.length, 0);
+  });
+
+  test("only visible workspaces take threads out of history and both lists keep newest first", async () => {
+    const workspace = (name: string, isDefault = false): ChatWorkspace => ({
+      id: name, name, rootPath: null, isDefault, status: "active",
+      createdAt: "2026-12-26T00:00:00Z", updatedAt: "2026-12-26T00:00:00Z",
+    });
+    vi.mocked(listChatWorkspaces).mockResolvedValue([
+      workspace("Project"), workspace("Mira BASE"), workspace("Default Workspace"), workspace("System", true),
+    ]);
+    const thread = (title: string, workspaceId: string | null, day: number) => ({
+      id: title, title, workspaceId, updatedAt: "2026-12-" + day + "T00:00:00Z",
+    });
+    runtimeSelectorState.threads = [
+      thread("Old", "Project", 11), thread("Free", null, 12), thread("Hidden", "System", 15),
+      thread("New", "Project", 14), thread("Legacy", "Mira BASE", 13), thread("Lost", "gone", 16),
+    ];
+    render(<UChatThreadListSidebar />, { wrapper: WorkbenchFixture });
+    await screen.findByText("Project");
+    for (const name of ["System", "Default Workspace", "Mira BASE"]) {
+      assert.ok(!screen.queryByText(name));
+    }
+    assert.deepEqual(
+      screen.getAllByText(/^(Old|Free|Hidden|New|Legacy|Lost)$/).map((node) => node.textContent),
+      ["New", "Old", "Lost", "Hidden", "Legacy", "Free"],
+    );
   });
 
   test("welcome state can run agent without an explicit workspace", async () => {

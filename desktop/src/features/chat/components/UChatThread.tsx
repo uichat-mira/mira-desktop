@@ -14,12 +14,10 @@ import { listRoles, type RoleSummary } from "@/shared/api/roles";
 import {
   approveAgentRun,
   rejectAgentRun,
-  createChatWorkspace,
   updateThread,
   type ChatWorkspace,
 } from "@/shared/api/thread";
 import { getBuiltinAvatarPack16Options } from "@/shared/avatars";
-import { getDesktopRuntime } from "@/shared/platform/desktopRuntime";
 import {
   UChatThreadView,
   type UChatThreadSlots,
@@ -27,7 +25,7 @@ import {
 import { getThreadRunStatus } from "@/shared/uchat/core";
 import type { ChatComposerAction, ChatThreadContextTag } from "@/shared/uchat/core";
 import { WorkbenchWindowToggle } from "@/app/workbench/WorkbenchWindowToggle";
-import { Modal, SearchSelectModal, message, TextInput, Button } from "@/shared/ui";
+import { Modal, SearchSelectModal, message } from "@/shared/ui";
 import {
   buildThreadContextTags,
   formatRoleReplyingLabel,
@@ -35,7 +33,7 @@ import {
   resolveRoleAvatarSrc,
   upsertRoleSummary,
 } from "./roleChatState";
-import { isValidWorkspaceRootPath } from "../core/runtimePolicies";
+import { useOpenCreateWorkspace } from "./ChatWorkspacesProvider";
 import ThreadContextSummaryModalContent from "./ThreadContextSummaryModalContent";
 import {
   synthesizeChatMessageTts,
@@ -115,11 +113,7 @@ export default function UChatThread() {
   const [isRolePickerOpen, setRolePickerOpen] = useState(false);
   const [roles, setRoles] = useState<RoleSummary[]>([]);
   const [workspacePickerOpen, setWorkspacePickerOpen] = useState(false);
-  const [workspaceCreateOpen, setWorkspaceCreateOpen] = useState(false);
-  const [workspaceName, setWorkspaceName] = useState("");
-  const [workspaceNameError, setWorkspaceNameError] = useState("");
-  const [workspaceRootPath, setWorkspaceRootPath] = useState("");
-  const [workspaceRootPathError, setWorkspaceRootPathError] = useState("");
+  const openCreateWorkspace = useOpenCreateWorkspace();
   const [workspaceTargetThreadId, setWorkspaceTargetThreadId] = useState<string | null>(null);
   const avatarOptions = useMemo(() => getBuiltinAvatarPack16Options(), []);
 
@@ -276,11 +270,7 @@ export default function UChatThread() {
     }
 
     if (action.id === "workspace-create") {
-      setWorkspaceName("");
-      setWorkspaceNameError("");
-      setWorkspaceRootPath("");
-      setWorkspaceRootPathError("");
-      setWorkspaceCreateOpen(true);
+      openCreateWorkspace();
       return;
     }
 
@@ -365,31 +355,6 @@ export default function UChatThread() {
       return;
     }
 
-  };
-
-  const handleCreateWorkspace = async () => {
-    setWorkspaceNameError("");
-    setWorkspaceRootPathError("");
-    const name = workspaceName.trim();
-    if (!name) {
-      setWorkspaceNameError(t("chat.sidebar.workspaceNameRequired"));
-      return;
-    }
-    const rootPath = workspaceRootPath.trim();
-    if (!rootPath) {
-      setWorkspaceRootPathError(t("chat.sidebar.workspaceRootPathRequired"));
-      return;
-    }
-    if (!isValidWorkspaceRootPath(rootPath, getDesktopRuntime().platform)) {
-      setWorkspaceRootPathError(t("chat.sidebar.workspaceRootPathInvalid"));
-      return;
-    }
-    try {
-      await createChatWorkspace({ name, rootPath });
-      setWorkspaceCreateOpen(false);
-    } catch (error) {
-      setWorkspaceRootPathError(t("chat.sidebar.workspaceRootPathInvalid"));
-    }
   };
 
   const handleAssignWorkspace = async (workspaceId: string) => {
@@ -631,43 +596,6 @@ export default function UChatThread() {
           setWorkspaceTargetThreadId(null);
         }}
       />
-
-      <Modal
-        open={workspaceCreateOpen}
-        title={t("chat.sidebar.workspaceCreate")}
-        footer={null}
-        onClose={() => setWorkspaceCreateOpen(false)}
-      >
-        <div className="space-y-4">
-          <TextInput
-            label={t("chat.sidebar.workspaceName")}
-            value={workspaceName}
-            onChange={setWorkspaceName}
-            placeholder={t("chat.sidebar.workspaceNamePlaceholder")}
-            error={workspaceNameError || undefined}
-          />
-          <TextInput
-            label={t("chat.sidebar.workspaceRootPath")}
-            value={workspaceRootPath}
-            onChange={setWorkspaceRootPath}
-            placeholder={t("chat.sidebar.workspaceRootPathPlaceholder")}
-            error={workspaceRootPathError || undefined}
-          />
-          <div className="flex justify-end gap-2">
-            <Button variant="outline" onClick={() => setWorkspaceCreateOpen(false)}>
-              {t("common.actions.cancel")}
-            </Button>
-            <Button
-              variant="primary"
-              onClick={() => {
-                void handleCreateWorkspace();
-              }}
-            >
-              {t("chat.sidebar.workspaceCreate")}
-            </Button>
-          </div>
-        </div>
-      </Modal>
     </>
   );
 }
