@@ -98,6 +98,49 @@ afterEach(() => {
 });
 
 describe("useForgeWorkspace", () => {
+  it("keeps task order and selects the same batch in the list and inspector", async () => {
+    const task = { id: "repo", title: "Repo", status: "reviewing", dependsOn: [] };
+    const archived = { id: "archive", status: "integrated", updatedAt: "2026-09-04" };
+    const active = { id: "current", status: "active", updatedAt: "2026-09-03" };
+    const project = {
+      ...projectData,
+      taskSource: { ...projectData.taskSource, tasks: [task, { ...task, id: "repo-only" }] },
+      batches: [
+        { ...archived, tasks: [{ ...task, id: "runtime" }, task] },
+        { ...active, id: "old", updatedAt: "2026-09-02", tasks: [task] },
+        { ...active, tasks: [task] },
+        { ...active, id: "tie", tasks: [task] },
+      ],
+      dispatches: [
+        { id: "other", taskId: "runtime", updatedAt: "2026-09-05" },
+        { id: "d1", taskId: "repo", updatedAt: "2026-09-02" },
+        { id: "d2", taskId: "repo", updatedAt: "2026-09-03" },
+      ],
+    };
+    const loadInspector = vi.fn().mockResolvedValue(null);
+    const protocol = {
+      loadShell: vi.fn().mockResolvedValue(shell),
+      loadProject: vi.fn().mockResolvedValue(project),
+      loadInspector,
+    } as unknown as ForgeDesktopProtocol;
+
+    const { result } = renderHook(() => useForgeWorkspace({ protocol }));
+    await waitFor(() => expect(result.current.snapshot?.selectedTaskId).toBe("repo"));
+    expect(result.current.snapshot?.tasks.map(({ id, batchId }) => [id, batchId])).toEqual([
+      ["repo", "current"], ["repo-only", null], ["runtime", "archive"],
+    ]);
+    expect(loadInspector).toHaveBeenLastCalledWith({
+      projectId: "P-1", taskId: "repo", batchId: "current", dispatchId: "d2", threadId: "MT-1",
+    });
+
+    await act(() => result.current.selectTask("runtime"));
+    await act(() => result.current.refresh());
+    expect(result.current.snapshot?.selectedTaskId).toBe("runtime");
+    expect(loadInspector).toHaveBeenLastCalledWith({
+      projectId: "P-1", taskId: "runtime", batchId: "archive", dispatchId: "other", threadId: "MT-1",
+    });
+  });
+
   it("pauses live reads while hidden, drops superseded work and stops on unmount", async () => {
     const hidden = vi.spyOn(document, "hidden", "get").mockReturnValue(false);
     const loadShell = vi.fn().mockResolvedValue(shell);

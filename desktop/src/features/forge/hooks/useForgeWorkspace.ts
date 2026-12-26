@@ -18,7 +18,7 @@ import {
   type ForgeProjectData,
   type ForgeShellData,
 } from "../core/protocol";
-import { buildForgeWorkspaceSnapshot } from "../core/workspaceModel";
+import { buildForgeWorkspaceSnapshot, indexForgeTasks } from "../core/workspaceModel";
 
 export interface UseForgeWorkspaceOptions {
   protocol?: ForgeDesktopProtocol;
@@ -76,27 +76,16 @@ export function useForgeWorkspace(
       projectData: ForgeProjectData | null,
       projectId: string | null,
       taskId: string | null,
+      tasks = indexForgeTasks(projectData),
     ) => {
       if (!projectData || !projectId || !taskId) return null;
 
-      const matchingBatches = [...projectData.batches]
-        .filter((batch) =>
-          batch.tasks.some((task) => task.id === taskId),
-        )
-        .sort((left, right) =>
-          right.updatedAt.localeCompare(left.updatedAt),
-        );
-      const taskBatch =
-        matchingBatches.find(
-          (batch) => batch.status !== "integrated",
-        ) ??
-        matchingBatches[0] ??
-        null;
-      const dispatch = [...projectData.dispatches]
-        .sort((left, right) =>
-          right.updatedAt.localeCompare(left.updatedAt),
-        )
-        .find((item) => item.taskId === taskId);
+      const taskBatch = tasks.get(taskId)?.batch;
+      let dispatch: ForgeProjectData["dispatches"][number] | undefined;
+      for (const item of projectData.dispatches) {
+        if (item.taskId !== taskId) continue;
+        if (!dispatch || item.updatedAt.localeCompare(dispatch.updatedAt) > 0) dispatch = item;
+      }
 
       return protocol
         .loadInspector({
@@ -154,26 +143,12 @@ export function useForgeWorkspace(
           : null;
 
         if (stale()) return;
-        const availableTaskIds = new Set([
-          ...(projectData?.taskSource?.tasks.map((task) => task.id) ??
-            []),
-          ...(projectData?.batches.flatMap((batch) =>
-            batch.tasks.map((task) => task.id),
-          ) ?? []),
-        ]);
-        const taskIdCandidate =
-          preferredTaskId ??
-          selectedTaskIdRef.current;
-        const taskId =
-          taskIdCandidate &&
-          availableTaskIds.has(taskIdCandidate)
-            ? taskIdCandidate
-            : [...availableTaskIds][0] ?? null;
-        const inspector = await loadInspector(
-          projectData,
-          projectId,
-          taskId,
-        );
+        const tasks = indexForgeTasks(projectData);
+        const candidate = preferredTaskId ?? selectedTaskIdRef.current;
+        const taskId = candidate && tasks.has(candidate)
+          ? candidate
+          : tasks.keys().next().value ?? null;
+        const inspector = await loadInspector(projectData, projectId, taskId, tasks);
 
         if (stale()) return;
 
