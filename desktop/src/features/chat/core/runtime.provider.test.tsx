@@ -11,7 +11,7 @@ import {
 
 const runtimeAdapterMocks = vi.hoisted(() => ({
   repositoryConstructions: 0,
-  listThreads: vi.fn(async () => []),
+  listThreads: vi.fn(async (): Promise<{ id: string; title: string }[]> => []),
   getThread: vi.fn(),
   getCreateThreadInput: undefined as undefined | (() => unknown),
 }));
@@ -102,6 +102,9 @@ beforeEach(() => {
 });
 
 test("AgentRun running updates preserve the owning thread for the running UI", async () => {
+  const thread = { id: "thread-1", title: "Thread" };
+  runtimeAdapterMocks.listThreads.mockResolvedValueOnce([thread]);
+  runtimeAdapterMocks.getThread.mockResolvedValueOnce({ ...thread, messages: [] });
   render(
     <AppChatRuntimeProvider sessionKey="user-1">
       <StateProbe label="chat" />
@@ -130,6 +133,17 @@ test("AgentRun running updates preserve the owning thread for the running UI", a
     expect(screen.getByTestId("run-status")).toHaveTextContent("running");
     expect(screen.getByTestId("active-run-thread-id")).toHaveTextContent("thread-1");
   });
+});
+
+test("a delayed AgentRun event cannot restore an absent thread", async () => {
+  render(<AppChatRuntimeProvider sessionKey="user-1"><StateProbe label="chat" /></AppChatRuntimeProvider>);
+  await waitFor(() => expect(runtimeAdapterMocks.listThreads).toHaveBeenCalledTimes(1));
+  window.dispatchEvent(new CustomEvent("uichat:agent-run-updated", {
+    detail: { run: { id: "run-1", threadId: "thread-1", status: "running" } },
+  }));
+  await waitFor(() => expect(runtimeAdapterMocks.listThreads).toHaveBeenCalledTimes(2));
+  expect(runtimeAdapterMocks.getThread).not.toHaveBeenCalled();
+  expect(screen.getByTestId("run-status")).toHaveTextContent("idle");
 });
 
 test("desktop integration preserves runtime and business drafts for the same session", async () => {

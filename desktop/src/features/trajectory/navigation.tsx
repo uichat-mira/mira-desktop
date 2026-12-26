@@ -1,7 +1,8 @@
-import { createContext, useContext, useEffect, useRef, useState, type ReactNode } from "react";
+import { createContext, useCallback, useContext, useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import { Activity } from "lucide-react";
 import { useTranslation } from "react-i18next";
 import { useWorkbenchRuntime, useWorkbenchSelector } from "@/app/workbench/react";
+import type { WorkbenchRuntimeState } from "@/app/workbench/types";
 import { useChatRuntime, useChatRuntimeSelector } from "@/features/chat/core/runtime";
 import { chatWorkbenchThreadSessionId } from "@/features/chat/core/workbenchScope";
 import { message as notice } from "@/shared/ui/Message";
@@ -9,7 +10,7 @@ import type { ChatMessage } from "@/shared/uchat/core";
 import type { ActivityAnchor } from "@/shared/uchat/ui/durableActivityPresentation";
 import type { UChatMessageFocus } from "@/shared/uchat/ui/UChatThreadView";
 import type { TrajectoryBinding, TrajectoryRow } from "@ui-chat-mira/core/trajectory";
-import { activityTarget, chatLocation, messageBinding, sameBinding, type TrajectoryTarget } from "./identity";
+import { activityTarget, chatLocation, messageBinding, sameBinding, type ChatLocation, type TrajectoryTarget } from "./identity";
 
 export const TRAJECTORY_ID = "trajectory";
 export const TRAJECTORY_INSTANCE_ID = "trajectory:thread";
@@ -21,10 +22,18 @@ type Navigation = {
   open: (message:ChatMessage, activity:ActivityAnchor)=>void;
   locate: (binding:TrajectoryBinding,row:TrajectoryRow)=>void;
   locationKind: (binding:TrajectoryBinding,row:TrajectoryRow)=>"activity"|"message"|undefined;
+  cancelLocate: ()=>void;
   browse: ()=>void;
 };
 const Context = createContext<Navigation | null>(null);
 export const useTrajectoryNavigation = () => useContext(Context);
+
+function visibleTrajectory(state: WorkbenchRuntimeState, threadId: string | null) {
+  if (threadId && state.activeSessionId === chatWorkbenchThreadSessionId(threadId) &&
+      state.auxiliaryVisible && state.auxiliaryGroup.activeSurfaceId === TRAJECTORY_INSTANCE_ID) {
+    return state.instances[TRAJECTORY_INSTANCE_ID]?.occurrenceId;
+  }
+}
 
 /** Transient intent belongs to the visible ChatWorkspace, not the runtime,
  * recovery store or another account. Workbench keeps owning tab identity. */
@@ -33,7 +42,12 @@ export function TrajectoryNavigationProvider({children}:{children:ReactNode}) {
   const workbench=useWorkbenchRuntime(), chat=useChatRuntime();
   const threadId=useChatRuntimeSelector(state=>state.activeThreadId);
   const available=useWorkbenchSelector(state=>state.registeredDefinitionIds.includes(TRAJECTORY_ID));
-  const shown=useWorkbenchSelector(state=>!!threadId&&state.activeSessionId===chatWorkbenchThreadSessionId(threadId)&&state.auxiliaryVisible && state.auxiliaryGroup.activeSurfaceId===TRAJECTORY_INSTANCE_ID);
+  const shown = useWorkbenchSelector(state => visibleTrajectory(state, threadId));
+  const olderCount = useChatRuntimeSelector(state => shown
+    ? state.threads.find(thread => thread.id === threadId)?.history?.olderCount ?? 0 : 0);
+  const pending = useRef<() => void>();
+  const cancelLocate = useCallback(() => pending.current?.(), []);
+  useLayoutEffect(() => cancelLocate, [cancelLocate, chat.store, workbench]);
   const [target,setTarget]=useState<TrajectoryTarget>();
   const [focus,setFocus]=useState<ChatIntent>();
   const sequence=useRef(0);
@@ -41,36 +55,74 @@ export function TrajectoryNavigationProvider({children}:{children:ReactNode}) {
     setTarget(previous=>previous?.threadId===threadId && shown?previous:undefined);
     setFocus(previous=>previous?.threadId===threadId?previous:undefined);
   },[threadId,shown]);
-  const currentMessage=(binding:TrajectoryBinding)=>{
-    const state=chat.store.getState();
-    if(state.activeThreadId!==binding.threadId || workbench.getActiveSessionId()!==chatWorkbenchThreadSessionId(binding.threadId))return;
-    const actual=state.threads.find(thread=>thread.id===binding.threadId)?.messages.find(item=>item.id===binding.assistantMessageId);
-    const owner=actual&&messageBinding(actual);
-    if(actual&&owner&&sameBinding(owner,binding))return actual;
+  const currentMessage = (binding: TrajectoryBinding): ChatMessage | "older" | undefined => {
+    const state = chat.store.getState();
+    if (state.activeThreadId !== binding.threadId || workbench.getActiveSessionId() !== chatWorkbenchThreadSessionId(binding.threadId)) return;
+    const thread = state.threads.find(thread => thread.id === binding.threadId);
+    const message = thread?.messages.find(item => item.id === binding.assistantMessageId);
+    if (!message) return (thread?.history?.olderCount ?? 0) > 0 ? "older" : undefined;
+    // A conflicting run must never trigger a search through older pages.
+    const owner = messageBinding(message);
+    if (owner && sameBinding(owner, binding)) return message;
   };
-  const locationFor=(binding:TrajectoryBinding,row:TrajectoryRow)=>{
-    const current=currentMessage(binding);
-    return current&&chatLocation(current,binding,row);
+  const locationFor = (binding: TrajectoryBinding, row: TrajectoryRow): ChatLocation | "older" | undefined => {
+    const current = currentMessage(binding);
+    return current && current !== "older" ? chatLocation(current, binding, row) : current;
   };
   const unavailable=()=>notice.warning(t("app.workbench.trajectory.targetUnavailable"));
   return <Context.Provider value={{
     available,
     target: target?.threadId===threadId && shown?target:undefined,
     focus:focus?.threadId===threadId?focus:undefined,
-    browse:()=>setTarget(undefined),
+    cancelLocate,
+    browse() {
+      cancelLocate();
+      setTarget(undefined);
+    },
     open(source,activity){
-      const binding=messageBinding(source), current=binding&&currentMessage(binding);
-      const next=current&&activityTarget(current,activity);
+      cancelLocate();
+      const binding = messageBinding(source), current = binding && currentMessage(binding);
+      const next = current && current !== "older" && activityTarget(current, activity);
       if(!next||!workbench.getSurfaceDefinition(TRAJECTORY_ID)){unavailable();return;}
       workbench.openSurface(TRAJECTORY_ID,{instanceId:TRAJECTORY_INSTANCE_ID});
       setTarget({...next,requestId:++sequence.current});
     },
     locationKind(binding,row){
-      const location=locationFor(binding,row);
-      return location?(location.activityId||location.textId?"activity":"message"):undefined;
+      const location = locationFor(binding, row);
+      if (location === "older") return olderCount > 0 ? "activity" : undefined;
+      return location ? (location.activityId || location.textId ? "activity" : "message") : undefined;
     },
-    locate(binding,row){
-      const location=locationFor(binding,row);
+    async locate(binding, row) {
+      cancelLocate();
+      let location = locationFor(binding, row);
+      if (location === "older") {
+        const current = () => chat.store.getState().activeThreadId === binding.threadId &&
+          visibleTrajectory(workbench.store.getState(), binding.threadId) === shown;
+        if (!shown || !current()) return;
+        // Observe switches even when React batches A → B → A. Cancel only this
+        // intent: another reader may be using the same history request.
+        const invalidate = () => { if (!current()) stop(); };
+        const offChat = chat.store.subscribe(invalidate);
+        const offWorkbench = workbench.store.subscribe(invalidate);
+        const stop = () => {
+          offChat();
+          offWorkbench();
+          pending.current = undefined;
+        };
+        pending.current = stop;
+        try {
+          while (location === "older") {
+            const loaded = await chat.loadOlderMessages(binding.threadId);
+            if (pending.current !== stop) return;
+            location = loaded ? locationFor(binding, row) : undefined;
+          }
+        } catch {
+          if (pending.current !== stop) return;
+          location = undefined;
+        } finally {
+          if (pending.current === stop) stop();
+        }
+      }
       if(!location){unavailable();return;}
       // Reveal Chat even if the existing Workbench is maximized; keep the
       // tab alive for reopening. This is presentation only, never cancellation.

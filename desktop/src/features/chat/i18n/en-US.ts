@@ -54,6 +54,10 @@ const chatPending = {
       },
     },
     thread: {
+      history: {
+        loadOlder: "Load earlier messages",
+        retryOlder: "Couldn’t load messages. Try again",
+      },
       legacyKnowledgeReadOnly: "Legacy knowledge-base conversation · read only",
       workspaceReferenceUnavailable: "Workspace reference unavailable",
       workspaceReferenceResolved: "Workspace resource located: {{path}}",

@@ -97,9 +97,6 @@ export function UChatThreadListSidebar() {
   const handleArchiveThread = async (threadId: string) => {
     if (!capabilities.archiveThread) return;
     await runtime.archiveThread(threadId);
-    if (runtime.getState().activeThreadId === threadId) {
-      runtime.store.getState().setActiveThreadId(null);
-    }
   };
 
   const handleDeleteThread = async (threadId: string) => {
@@ -112,9 +109,6 @@ export function UChatThreadListSidebar() {
       onConfirm: async () => {
         await runtime.deleteThread(threadId);
         discardDeletedChatWorkbenchSession(workbenchRuntime, threadId);
-        if (runtime.getState().activeThreadId === threadId) {
-          runtime.store.getState().setActiveThreadId(null);
-        }
       },
     });
   };

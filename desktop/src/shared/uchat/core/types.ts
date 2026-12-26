@@ -81,6 +81,7 @@ export interface ChatThread {
   createdAt: string;
   updatedAt: string;
   messages: ChatMessage[];
+  history?: { olderCount: number; status?: "loading" | "error" };
   metadata?: Record<string, unknown>;
 }
 
@@ -205,7 +206,7 @@ export interface ChatSendLifecyclePolicy {
 // against any HTTP API, local DB, SDK, or mock source.
 export interface ChatRepository {
   listThreads(): Promise<ChatThreadSummary[]>;
-  getThread(threadId: string): Promise<ChatThread>;
+  getThread(threadId: string, page?: { limit: number; beforeMessageId?: string }): Promise<ChatThread>;
   createThread(input?: {
     title?: string;
     metadata?: Record<string, unknown>;

@@ -69,7 +69,13 @@ export interface Message {
   createdAt: string;
 }
 
+export interface ThreadHistoryQuery {
+  limit: number;
+  beforeMessageId?: string;
+}
+
 export interface ThreadWithMessages extends Thread {
+  historyPage?: { previousMessageId: string | null };
   messages: Message[];
 }
 
@@ -224,8 +230,8 @@ export async function getThreads(
 }
 
 // 获取对话详情（含消息）
-export async function getThreadById(id: string): Promise<ThreadWithMessages> {
-  return get<ThreadWithMessages>(`/threads/${id}`, CHAT_REQUEST_CONFIG);
+export async function getThreadById(id: string, page?: ThreadHistoryQuery): Promise<ThreadWithMessages> {
+  return get<ThreadWithMessages>(`/threads/${id}`, page ? { ...CHAT_REQUEST_CONFIG, params: page } : CHAT_REQUEST_CONFIG);
 }
 
 // 创建新对话

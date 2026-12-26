@@ -54,6 +54,10 @@ const chatPending = {
       },
     },
     thread: {
+      history: {
+        loadOlder: "加载更早的消息",
+        retryOlder: "加载失败，点击重试",
+      },
       legacyKnowledgeReadOnly: "旧版知识库对话仅供查看",
       workspaceReferenceUnavailable: "工作区文件引用不可用",
       workspaceReferenceResolved: "已定位工作区资源：{{path}}",

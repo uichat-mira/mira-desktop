@@ -13,7 +13,8 @@ import {
   type UIEvent,
 } from "react";
 import { Virtuoso, type VirtuosoHandle } from "react-virtuoso";
-import { Skeleton } from "@/shared/ui";
+import { useTranslation } from "react-i18next";
+import { Button, Skeleton } from "@/shared/ui";
 import type { ChatMessage } from "../core";
 import type { UChatMessageFocus } from "./UChatThreadView";
 import { UChatWelcomeEmptyState } from "./UChatWelcomeEmptyState";
@@ -28,8 +29,42 @@ const resolveMessagePresentationKey = (
 
 const windowingThreshold = 40;
 const column = "mx-auto w-full max-w-3xl px-4 sm:px-6 lg:px-8 xl:max-w-4xl";
+
+export type UChatHistory = {
+  olderCount: number;
+  hasOlder: boolean;
+  loading: boolean;
+  error: boolean;
+  loadOlder: () => void;
+};
+
+function HistoryHeader({ context: history }: { context?: UChatHistory }) {
+  const { t } = useTranslation();
+  // Keep the same measured header height when the last page arrives.
+  const [reserved] = useState(history?.hasOlder);
+  return (
+    <div className="pt-[var(--mira-workspace-header-height)]">
+      <div className={reserved || history?.hasOlder ? "flex h-10 items-center justify-center" : "h-4"}>
+        {history?.hasOlder && (
+          <Button
+            variant="ghost"
+            size="xs"
+            disabled={history.loading}
+            onClick={history.loadOlder}
+            aria-live="polite"
+          >
+            {history.loading ? t("common.status.loading") : history.error
+              ? t("chat.thread.history.retryOlder")
+              : t("chat.thread.history.loadOlder")}
+          </Button>
+        )}
+      </div>
+    </div>
+  );
+}
+
 const spacers = {
-  Header: () => <div className="h-[calc(var(--mira-workspace-header-height)+1rem)]" />,
+  Header: HistoryHeader,
   Footer: () => <div className="h-[12.5rem]" />,
 };
 
@@ -70,6 +105,7 @@ type Props = {
   activeThreadId: string | null;
   messages: ChatMessage[];
   focus?: UChatMessageFocus;
+  history?: UChatHistory;
   loading: boolean;
   welcome: boolean;
   running: boolean;
@@ -83,9 +119,11 @@ type Props = {
 };
 
 export const UChatMessageList = forwardRef<UChatMessageListHandle, Props>(function UChatMessageList(
-  { activeThreadId, messages, focus, loading, welcome, running, children }, ref,
+  { activeThreadId, messages, focus, history, loading, welcome, running, children }, ref,
 ) {
-  const virtual = messages.length > windowingThreshold;
+  const virtual = messages.length > windowingThreshold || Boolean(messages.length && history?.hasOlder);
+  const firstItemIndex = history?.olderCount ?? 0;
+  const awayFromTop = useRef(false);
   const viewportRef = useRef<HTMLElement | null>(null);
   // Virtuoso delivers its ref in a passive effect. A stale null callback
   // must not clear the short list's already-mounted ref on a thread switch.
@@ -102,7 +140,7 @@ export const UChatMessageList = forwardRef<UChatMessageListHandle, Props>(functi
     const anchor = saved?.anchor;
     const index = virtual && anchor ? messages.findIndex(m => m.id === anchor.id) : -1;
     return {
-      saved,
+      saved: virtual && index < 0 ? undefined : saved,
       location: index >= 0
         ? { index, offset: anchor?.offset }
         : { index: "LAST" as const, align: "end" as const },
@@ -141,12 +179,23 @@ export const UChatMessageList = forwardRef<UChatMessageListHandle, Props>(functi
     if (!activeThreadId) return;
     if (follow.current) reading.current.delete(activeThreadId);
     else reading.current.set(activeThreadId, readingPosition(viewport));
+
+    // Virtuoso can measure index zero before jumping to LAST. Only a return
+    // to the top from lower down can request a page, once per crossing.
+    if (!history?.hasOlder) return;
+    const atTop = viewport.scrollTop <= 8;
+    const reachedTop = atTop && awayFromTop.current;
+    awayFromTop.current = !atTop;
+    if (reachedTop && !follow.current && !pending && !history.loading && !history.error) {
+      history.loadOlder();
+    }
   };
 
   useLayoutEffect(() => {
     const viewport = viewportRef.current;
     const loaded = activeThreadId !== null && loadingThread.current === activeThreadId;
     loadingThread.current = loading ? activeThreadId : null;
+    awayFromTop.current = false;
     if (loading) return;
     follow.current = !start.saved;
     if (!virtual && viewport) viewport.scrollTop = start.saved?.top ?? viewport.scrollHeight;
@@ -225,8 +274,11 @@ export const UChatMessageList = forwardRef<UChatMessageListHandle, Props>(functi
     }
   }, [targetIndex, pending, virtual]);
 
-  const renderRow = (index: number, message: ChatMessage) => {
-    const key = resolveMessagePresentationKey(message, index);
+  const renderRow = (absoluteIndex: number, message: ChatMessage) => {
+    // Virtuoso offsets item keys and content, but scrollToIndex, focus and
+    // the host's streaming tail all use positions in the loaded array.
+    const index = absoluteIndex - firstItemIndex;
+    const key = resolveMessagePresentationKey(message, absoluteIndex);
     return (
       <div
         key={key}
@@ -248,6 +300,8 @@ export const UChatMessageList = forwardRef<UChatMessageListHandle, Props>(functi
         aria-busy={false}
         className="stable-scrollbar min-h-0 min-w-0 flex-1 bg-surface-secondary"
         components={spacers}
+        context={history}
+        firstItemIndex={firstItemIndex}
         data={messages}
         defaultItemHeight={96}
         increaseViewportBy={200}
@@ -276,7 +330,7 @@ export const UChatMessageList = forwardRef<UChatMessageListHandle, Props>(functi
           <div className={welcome ? "hidden" : undefined}>
             <UChatWelcomeEmptyState activeThreadId={activeThreadId} isVisible={welcome} />
           </div>
-          {messages.map((message, index) => renderRow(index, message))}
+          {messages.map((message, index) => renderRow(index + firstItemIndex, message))}
         </div>
       </div>
     </div>

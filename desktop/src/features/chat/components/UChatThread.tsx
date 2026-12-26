@@ -475,6 +475,13 @@ export default function UChatThread() {
               : t("chat.thread.header.untitledConversation"))
           }
           messages={messages}
+          history={activeThread?.history && {
+            hasOlder: activeThread.history.olderCount > 0,
+            olderCount: activeThread.history.olderCount,
+            loading: activeThread.history.status === "loading",
+            error: activeThread.history.status === "error",
+            loadOlder: () => { void runtime.loadOlderMessages(activeThread.id); },
+          }}
           composer={composer}
           runStatus={currentThreadRunStatus}
           threadStatus={threadStatus}

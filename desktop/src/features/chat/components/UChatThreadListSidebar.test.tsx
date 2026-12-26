@@ -35,14 +35,14 @@ const mockSidebarState = {
       workspaceId: null,
     },
   ],
-  activeThreadId: null,
+  activeThreadId: null as string | null,
   runStatuses: {},
   threadListStatus: "ready",
   capabilities: {
     archiveThread: true,
     deleteThread: true,
   },
-} as const;
+};
 
 vi.mock("react-router-dom", () => ({
   useNavigate: () => mockedApis.navigateMock,
@@ -53,7 +53,6 @@ vi.mock("@/features/chat/core/runtime", () => ({
     isThreadBusy: () => false,
     enterWelcomeState: mockedApis.runtimeEnterWelcomeStateMock,
     selectThread: mockedApis.runtimeSelectThreadMock,
-    getState: () => ({ activeThreadId: mockSidebarState.activeThreadId }),
     archiveThread: mockedApis.runtimeArchiveThreadMock,
     deleteThread: mockedApis.runtimeDeleteThreadMock,
     refreshThread: vi.fn(),
@@ -124,6 +123,7 @@ vi.mock("@/shared/uchat/ui", () => ({
     onSelectThread,
     onCreateWorkspace,
     onDeleteWorkspace,
+    onArchiveThread,
     onDeleteThread,
   }: {
     sidebarEntries?: Array<{ id: string; label: string }>;
@@ -133,6 +133,7 @@ vi.mock("@/shared/uchat/ui", () => ({
     onSelectThread?: (threadId: string) => void | Promise<void>;
     onCreateWorkspace?: () => void | Promise<void>;
     onDeleteWorkspace?: (workspaceId: string) => void | Promise<void>;
+    onArchiveThread?: (threadId: string) => void | Promise<void>;
     onDeleteThread?: (threadId: string) => void | Promise<void>;
   }) => (
     <div>
@@ -163,6 +164,9 @@ vi.mock("@/shared/uchat/ui", () => ({
       </button>
       <button type="button" onClick={() => void onDeleteWorkspace?.("workspace-1")}>
         Delete Workspace
+      </button>
+      <button type="button" onClick={() => void onArchiveThread?.("thread-1")}>
+        Archive Thread
       </button>
       <button type="button" onClick={() => void onDeleteThread?.("thread-1")}>
         Delete Thread
@@ -330,7 +334,7 @@ describe("UChatThreadListSidebar", () => {
     expect(mockedApis.runtimeDeleteThreadMock).not.toHaveBeenCalled();
   });
 
-  it("clears the active thread after deleting the selected history thread", async () => {
+  it("discards only the deleted workbench and lets the runtime manage selection", async () => {
     const user = userEvent.setup();
     mockSidebarState.activeThreadId = "thread-1";
 
@@ -351,19 +355,17 @@ describe("UChatThreadListSidebar", () => {
       mockedApis.workbenchRuntime,
       "thread-1",
     );
-    expect(mockedApis.runtimeSetActiveThreadIdMock).toHaveBeenCalledWith(null);
+    expect(mockedApis.runtimeSetActiveThreadIdMock).not.toHaveBeenCalled();
     mockSidebarState.activeThreadId = null;
   });
 
-  it("clears the active thread after archiving the selected history thread", async () => {
+  it("archives through the runtime without overwriting a newer selection", async () => {
+    const user = userEvent.setup();
     mockSidebarState.activeThreadId = "thread-1";
-
-    const runtime = (await import("@/features/chat/core/runtime")).useChatRuntime();
-    await runtime.archiveThread("thread-1");
-    runtime.store.getState().setActiveThreadId(null);
-
+    renderSidebar();
+    await user.click(screen.getByRole("button", { name: "Archive Thread" }));
     expect(mockedApis.runtimeArchiveThreadMock).toHaveBeenCalledWith("thread-1");
-    expect(mockedApis.runtimeSetActiveThreadIdMock).toHaveBeenCalledWith(null);
+    expect(mockedApis.runtimeSetActiveThreadIdMock).not.toHaveBeenCalled();
     mockSidebarState.activeThreadId = null;
   });
 

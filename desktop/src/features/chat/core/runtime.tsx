@@ -175,17 +175,18 @@ function AppChatRuntimeEffects({
 
     const handleAgentRunUpdated = (event: Event) => {
       const run = (event as CustomEvent<AgentRunUpdatedEventDetail>).detail?.run;
-      if (!run?.threadId) {
+      if (!run?.threadId || runtime.hasLocalRun(run.threadId)) {
         return;
       }
 
-      syncRuntimeStatusFromAgentRun(runtime, run);
       const refresh = (refreshChains.get(run.threadId) ?? Promise.resolve())
         .then(async () => {
+          // A queued notification can outlive an archived thread. Discover
+          // externally created threads via the active list before reading them.
+          if (!runtime.getThread(run.threadId)) await runtime.loadThreads();
+          if (!runtime.getThread(run.threadId) || runtime.hasLocalRun(run.threadId)) return;
+          syncRuntimeStatusFromAgentRun(runtime, run);
           await runtime.refreshThread(run.threadId);
-          if (run.status !== "queued" && run.status !== "running") {
-            await runtime.loadThreads();
-          }
         })
         .catch(() => undefined);
       refreshChains.set(run.threadId, refresh);

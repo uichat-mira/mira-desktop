@@ -9,6 +9,7 @@ import type {
   Message as ThreadApiMessage,
   Thread as ThreadApiSummary,
   ThreadWithMessages,
+  ThreadHistoryQuery,
 } from "@/shared/api/thread";
 import {
   archiveThread,
@@ -207,7 +208,7 @@ const normalizeMessage = (
 
 // Normalizes one backend thread detail payload into the uchat canonical model.
 const normalizeThread = (thread: ThreadWithMessages): ChatThread => {
-  let previousMessageId: string | null = null;
+  let previousMessageId = thread.historyPage?.previousMessageId ?? null;
   const messages = thread.messages.map((message) => {
     const normalized = normalizeMessage(thread.id, message, previousMessageId);
     previousMessageId = normalized.id;
@@ -217,6 +218,9 @@ const normalizeThread = (thread: ThreadWithMessages): ChatThread => {
   return {
     ...normalizeThreadSummary(thread),
     messages,
+    ...(thread.historyPage ? {
+      history: { olderCount: thread.historyPage.previousMessageId ? thread.messageCount - messages.length : 0 },
+    } : {}),
   };
 };
 
@@ -329,9 +333,9 @@ export class DesktopChatRepository implements ChatRepository {
     return threads.map(normalizeThreadSummary);
   }
 
-  // Loads one hydrated thread with its full history.
-  async getThread(threadId: string) {
-    const thread = await getThreadById(threadId);
+  // Omit the page for a complete prompt, use a window for reading.
+  async getThread(threadId: string, page?: ThreadHistoryQuery) {
+    const thread = await getThreadById(threadId, page);
     return normalizeThread(thread);
   }
 

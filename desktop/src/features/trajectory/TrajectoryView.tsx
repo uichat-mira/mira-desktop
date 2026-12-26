@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { Virtuoso } from "react-virtuoso";
 import { useTrajectoryPages } from "./useTrajectoryPages";
 import { ArrowLeft, ChevronRight, MessageSquareText, RefreshCw, X } from "lucide-react";
@@ -45,6 +45,8 @@ function RowDetail({ run, conversationId, row, revision, onClose, onChild, initi
   const { t } = useTranslation();
   const navigation=useTrajectoryNavigation();
   const location=navigation?.locationKind(run,row);
+  const cancelLocate = navigation?.cancelLocate;
+  useLayoutEffect(() => cancelLocate, [cancelLocate]);
   const [tab, setTab] = useState<"overview" | "content">(initialContent && (row.kind==="tool"||row.kind==="receipt")?"content":"overview");
   const [retry, setRetry] = useState(0);
   const hasContent = row.kind === "tool" || row.kind === "receipt";

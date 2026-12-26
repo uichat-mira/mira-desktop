@@ -18,7 +18,7 @@ import { UChatRagSourceDetailDrawer } from "./UChatRagSourceDetailDrawer";
 import { UChatThreadHeader } from "./UChatThreadHeader";
 import type { UChatThreadSlots } from "./UChatThreadSlots";
 import { UChatComposer } from "./UChatComposer";
-import { UChatMessageList, type UChatMessageListHandle } from "./UChatMessageList";
+import { UChatMessageList, type UChatHistory, type UChatMessageListHandle } from "./UChatMessageList";
 import {
   UChatScopedMessageRow,
   type DisplayMessagePart,
@@ -45,6 +45,7 @@ export type UChatMessageFocus = {
 export type UChatThreadViewProps = {
   activeThreadId: string | null;
   focus?: UChatMessageFocus;
+  history?: UChatHistory;
   title: string;
   messages: ChatMessage[];
   composer: ChatComposerState;
@@ -174,6 +175,7 @@ export function UChatThreadView(props: UChatThreadViewProps) {
                   activeThreadId={activeThreadId}
                   messages={messages}
                   focus={focus}
+                  history={props.history}
                   loading={isHydratingPersistedThread}
                   welcome={showWelcomeEmptyState}
                   running={isRunning}

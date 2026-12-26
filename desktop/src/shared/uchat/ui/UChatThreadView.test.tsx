@@ -938,7 +938,7 @@ test("Durable approval is reachable with exact identity even when activity is co
   })]} composer={{text:"",attachments:[]}} runStatus={{type:"running"}} threadStatus="ready"
     capabilities={{composerActions:[],messagePresentation:{}}} placeholder="Type" isSendDisabled={false}
     onComposerTextChange={()=>{}} onComposerAttachmentsChange={()=>{}} onSend={()=>{}} onComposerAction={()=>{}}
-    agent={{enabled:true,onApprove,onReject:()=>Promise.resolve()}} threadContextTags={[]} resolveAttachmentSource={v=>v}/>);
+    agent={{onApprove,onReject:()=>Promise.resolve()}} threadContextTags={[]} resolveAttachmentSource={v=>v}/>);
   const group=screen.getByRole("button",{name:"Activity · 2"});
   assert.ok(container.querySelector('[data-durable-status="approval_wait"]'));
   fireEvent.click(group);
@@ -1212,7 +1212,7 @@ test("unchanged history avoids repeated row work during live output, without fre
       capabilities={capabilities} placeholder="Type" isSendDisabled={false}
       onComposerTextChange={noop} onComposerAttachmentsChange={noop} onSend={noop} onComposerAction={noop}
       threadContextTags={[]} resolveAttachmentSource={identity} slots={slots}
-      agent={{enabled:true,running:true,onApprove}} onRegenerate={onRegenerate}/>;
+      agent={{running:true,onApprove}} onRegenerate={onRegenerate}/>;
   const {rerender}=render(view(current,""));
   const node=screen.getByText("Stable historical answer.");
   Extension.mockClear();
