@@ -4,6 +4,7 @@ import { useTranslation } from "react-i18next";
 import { useWorkbenchRuntime, useWorkbenchSelector } from "@/app/workbench/react";
 import type { WorkbenchRuntimeState } from "@/app/workbench/types";
 import { useChatRuntime, useChatRuntimeSelector } from "@/features/chat/core/runtime";
+import { receiveChatMessageFocus } from "@/features/chat/core/message-focus";
 import { chatWorkbenchThreadSessionId } from "@/features/chat/core/workbenchScope";
 import { message as notice } from "@/shared/ui/Message";
 import type { ChatMessage } from "@/shared/uchat/core";
@@ -51,6 +52,17 @@ export function TrajectoryNavigationProvider({children}:{children:ReactNode}) {
   const [target,setTarget]=useState<TrajectoryTarget>();
   const [focus,setFocus]=useState<ChatIntent>();
   const sequence=useRef(0);
+  useLayoutEffect(() => receiveChatMessageFocus(chat, intent => {
+    const state = chat.store.getState();
+    if (state.activeThreadId !== intent.threadId) return;
+    const thread = state.threads.find(item => item.id === intent.threadId);
+    const message = thread?.messages.find(item => item.id === intent.assistantMessageId);
+    const binding = message && messageBinding(message);
+    if (!binding || !sameBinding(binding, intent)) return;
+    cancelLocate();
+    setTarget(undefined);
+    setFocus({ ...intent, messageId: intent.assistantMessageId, requestId: ++sequence.current });
+  }), [chat, cancelLocate]);
   useEffect(()=>{
     setTarget(previous=>previous?.threadId===threadId && shown?previous:undefined);
     setFocus(previous=>previous?.threadId===threadId?previous:undefined);

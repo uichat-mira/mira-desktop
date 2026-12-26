@@ -246,6 +246,7 @@ it("separates manual request IDs from UTC slots and rejects duplicates across ve
 });
 
 it("preserves an older Run needing attention behind overlaps without exposing its contents", async () => {
+  await app.register((await import("./thread/index")).default);
   const plan = (await send()).json().data;
   const thread = threadService.createThread({ userId: a.id });
   const run = agentRunRepository.create({
@@ -274,6 +275,22 @@ it("preserves an older Run needing attention behind overlaps without exposing it
   for (let i = 1; i <= 55; i++)
     insert.run(randomUUID(), a.id, plan.id, plan.nextAt + i, plan.nextAt + i, "overlap", null, null);
   expect(await overview()).toMatchObject({ latest: { status: "overlap" }, pending: interrupted });
+  const base = "/" + plan.id + "/occurrences";
+  expect((await read(base + "?filter=pending")).json().data).toMatchObject({
+    results: [{ ...interrupted, messageAvailable: false, threadAvailable: true }], nextCursor: null,
+  });
+  const detail = (await read(base + "/" + id)).json().data;
+  expect(detail).toMatchObject({ ...interrupted, startedAt: expect.any(Number), cost: null });
+  expect(JSON.stringify(detail)).not.toMatch(/private session|private run goal/);
+  // Local thread links come from admission, never a matching title.
+  const manual = threadService.createThread({ userId: a.id, title: thread.title });
+  const threads = async (suffix: string, user = a) =>
+    (await app.inject({ url: "/threads" + suffix, headers: user.headers })).json().data;
+  const linked = { id: thread.id, schedulePlanId: plan.id };
+  expect(await threads("")).toEqual(expect.arrayContaining([expect.objectContaining(linked)]));
+  expect(await threads("/" + thread.id + "?limit=1")).toMatchObject(linked);
+  expect(await threads("/" + manual.id)).not.toHaveProperty("schedulePlanId");
+  expect(await threads("", b)).toEqual([]);
   agentRunRepository.update(run.id, { status: "waiting_approval" });
   const item = await overview();
   expect(item.pending).toMatchObject({ id, runId: run.id, status: "waiting_approval" });
@@ -291,7 +308,7 @@ it("returns the latest decision per plan and limits explicit history independent
     (id,owner,plan_id,version,scheduled_at,recorded_at,decision,reminder)
     VALUES(?,?,?,1,?,?,?,?)`);
   const decisions = ["baseline", "unchanged", "skipped", "overlap"];
-  const history = Array.from({ length: 54 }, (_, i) => {
+  const history = Array.from({ length: 154 }, (_, i) => {
     const id = randomUUID();
     const decision = decisions[i % decisions.length];
     insert.run(id, a.id, first.id, first.nextAt + i, first.nextAt, decision, null);
@@ -315,4 +332,40 @@ it("returns the latest decision per plan and limits explicit history independent
   expect((await read(url, b)).statusCode).toBe(404);
   expect((await read("/results?planId=invalid")).statusCode).toBe(400);
   expect((await read("/results?planId=" + randomUUID())).statusCode).toBe(404);
+
+  const base = "/" + first.id + "/occurrences";
+  const other = "/" + second.id + "/occurrences";
+  const page = (await read(base + "?limit=35")).json().data;
+  expect(page.results).toMatchObject(history.slice(0, 35));
+  const after = "?cursor=" + page.nextCursor;
+  expect((await read(other + after)).statusCode).toBe(400);
+  expect((await read(base + after + "&filter=failed")).statusCode).toBe(400);
+  expect((await read(base + after, b)).statusCode).toBe(404);
+  expect((await read(other + "/" + failure, b)).statusCode).toBe(404);
+  expect((await read(base + "/" + failure)).statusCode).toBe(404);
+  expect((await read(base + "?limit=51")).statusCode).toBe(400);
+  expect((await read(base + "?filter=other")).statusCode).toBe(400);
+  const failed = (await read(other + "?filter=failed")).json().data;
+  expect(failed).toMatchObject({
+    nextCursor: null,
+    results: [{ id: failure, status: "source_invalid", reason: expect.any(String), threadAvailable: false }],
+  });
+  // Newer arrivals and equal timestamps cannot move the seam between pages.
+  insert.run(randomUUID(), a.id, first.id, first.nextAt + 999, first.nextAt + 1, "confirm", null);
+  const seen = [...page.results];
+  let cursor = page.nextCursor;
+  for (let count = 0; cursor && count < 5; count++) {
+    const next = (await read(base + "?cursor=" + cursor)).json().data;
+    seen.push(...next.results);
+    cursor = next.nextCursor;
+  }
+  expect(cursor).toBeNull();
+  expect(seen).toMatchObject(history);
+  expect(seen.every(item => !item.threadId && !item.runId && !item.messageAvailable)).toBe(true);
+  const pending = async () => (await read(base + "?filter=pending")).json().data.results;
+  expect(await pending()).toEqual([]);
+  getSqlite().prepare("UPDATE schedule_plans SET next_at=NULL WHERE id=?").run(first.id);
+  expect(await pending()).toMatchObject([{ status: "confirm" }]);
+  getSqlite().prepare("UPDATE schedule_plans SET version=version+1 WHERE id=?").run(first.id);
+  expect(await pending()).toEqual([]);
 });

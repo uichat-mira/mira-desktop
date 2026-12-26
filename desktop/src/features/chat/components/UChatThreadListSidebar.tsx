@@ -40,7 +40,7 @@ const isSystemDefaultWorkspace = (
   workspace.name === "Mira BASE";
 
 export function UChatThreadListSidebar() {
-  const { t } = useTranslation();
+  const { t, i18n } = useTranslation();
   const runtime = useChatRuntime();
   const workbenchRuntime = useWorkbenchRuntime();
   const { resetDraft } = useChatThreadDraftState();
@@ -54,18 +54,26 @@ export function UChatThreadListSidebar() {
   const [toolsModalMode, setToolsModalMode] = useState<"search" | null>(null);
   const [workspaceInput, setWorkspaceInput] = useState("");
 
-  const workspaceGroups = useMemo(() => {
+  const { workspaceGroups, regular, scheduled } = useMemo(() => {
     const groups = new Map<string, WorkspaceGroup>();
+    const regular: ChatThreadSummary[] = [];
+    const scheduled: ChatThreadSummary[] = [];
     for (const workspace of workspaces) {
       if (!isSystemDefaultWorkspace(workspace)) {
         groups.set(workspace.id, { ...workspace, threads: [] });
       }
     }
     for (const thread of threads) {
+      const plan = thread.metadata?.schedulePlanId;
+      if (typeof plan === "string" && plan) {
+        scheduled.push(thread);
+        continue;
+      }
+      regular.push(thread);
       if (thread.workspaceId) groups.get(thread.workspaceId)?.threads.push(thread);
     }
     for (const group of groups.values()) group.threads.sort(sortByUpdatedAtDesc);
-    return Array.from(groups.values());
+    return { workspaceGroups: Array.from(groups.values()), regular, scheduled: scheduled.sort(sortByUpdatedAtDesc) };
   }, [workspaces, threads]);
 
   const sidebarEntries = useMemo<ChatSidebarEntry[]>(
@@ -133,7 +141,11 @@ export function UChatThreadListSidebar() {
   return (
     <>
       <UChatSidebarView
-        threads={threads}
+        threads={regular}
+        secondaryHistory={{
+          label: i18n.language?.startsWith("en") ? "Scheduled runs" : "定时任务记录",
+          threads: scheduled,
+        }}
         activeThreadId={activeThreadId}
         runStatuses={runStatuses}
         threadListStatus={threadListStatus}

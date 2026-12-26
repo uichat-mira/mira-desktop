@@ -75,6 +75,20 @@ const schedules: FastifyPluginAsync<{ scheduler?: ScheduleHost }> = async (app, 
     }),
   );
   app.get(
+    "/schedules/:id/occurrences",
+    routeHandler("List schedule history", async (req) => {
+      const owner = localOwner(req);
+      const { id } = input(identity, req.params);
+      const query = input(z.object({
+        limit: z.coerce.number().int().min(1).max(50).default(30),
+        filter: z.enum(["all", "pending", "failed"]).default("all"),
+        cursor: z.string().min(1).max(256).optional(),
+      }).strict(), req.query);
+      const { listScheduleHistory } = await import("@/schedules/outcome");
+      return success(await listScheduleHistory(owner, id, query));
+    }),
+  );
+  app.get(
     "/schedules/:id/occurrences/:occurrenceId",
     routeHandler("Read schedule execution", async (req) => {
       const owner = localOwner(req);

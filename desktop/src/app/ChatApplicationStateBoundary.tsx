@@ -26,13 +26,13 @@ export function ChatApplicationStateBoundary() {
   const { session } = useAuth();
   // A new login, even A → B → A, must not reopen an earlier response.
   const scope = useMemo(() => Symbol(), [session?.token, session?.user.id]);
-  const [schedules, setSchedules] = useState<{ scope: symbol; target?: ScheduleTarget; proposal?: ProposalTarget }>();
+  const [schedules, setSchedules] = useState<{ scope: symbol; target?: ScheduleTarget; recent?: boolean; proposal?: ProposalTarget }>();
   const closeSchedules = useCallback(() => setSchedules(undefined), []);
   useEffect(() => {
     if (session && isDesktopShell()) return onScheduleProposal(proposal => setSchedules({ scope, proposal }));
   }, [scope, session]);
   useEffect(() => {
-    if (session) return onScheduleOpen(target => setSchedules({ scope, target }));
+    if (session) return onScheduleOpen(target => setSchedules("view" in target ? { scope, recent: true } : { scope, target }));
   }, [scope, session]);
 
   const accountKey = session ? localWorkbenchAccountKey(session.token) : null;
@@ -69,8 +69,9 @@ export function ChatApplicationStateBoundary() {
               {schedules?.scope === scope && (
                 <Suspense fallback={null}>
                   <ScheduleManager
-                    key={schedules.proposal ? JSON.stringify(schedules.proposal) : schedules.target?.occurrenceId ?? "list"}
+                    key={schedules.proposal ? JSON.stringify(schedules.proposal) : schedules.recent ? "recent" : schedules.target?.occurrenceId ?? "list"}
                     proposal={schedules.proposal}
+                    recent={schedules.recent}
                     target={schedules.target}
                     onClose={closeSchedules}
                   />

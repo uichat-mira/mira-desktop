@@ -125,6 +125,8 @@ test("schedule clicks survive cold login once, with no content or IPC access", (
   assert.equal(calls.length, 1);
   send({}, { planId, occurrenceId });
   assert.equal(calls.length, 2);
+  send({}, { view: "recent", title: "private", occurrenceId });
+  assert.deepEqual(calls[2], { view: "recent" });
   stopNext();
 });
 

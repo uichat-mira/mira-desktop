@@ -33,6 +33,7 @@ export const threadSchema = {
       description: "Display name of the model associated with the thread.",
       type: ["string", "null"],
     },
+    schedulePlanId: { type: "string" },
     workspaceId: {
       type: ["string", "null"],
       description: "Workspace bound to this thread.",

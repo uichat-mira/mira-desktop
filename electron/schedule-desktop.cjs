@@ -193,6 +193,7 @@ function createScheduleDesktop({
           nativeImage,
           platform,
           onOpen: open,
+          onResults: () => notices.recent(revision),
           onQuit: () => app.quit(),
           onBackground: chooseBackground,
           onQuiet(value) {

@@ -113,6 +113,7 @@ export function UChatSidebarView({
   capabilities,
   sidebarEntries,
   workspaceGroups,
+  secondaryHistory,
   onCreateThread,
   onCreateWorkspace,
   onRetryWorkspaces,
@@ -133,6 +134,7 @@ export function UChatSidebarView({
   };
   sidebarEntries?: ChatSidebarEntry[];
   workspaceGroups?: ChatWorkspaceGroup[];
+  secondaryHistory?: { label: string; threads: ChatThreadSummary[] };
   onCreateThread: () => void | Promise<void>;
   onCreateWorkspace?: () => void | Promise<void>;
   onRetryWorkspaces?: () => void;
@@ -148,6 +150,7 @@ export function UChatSidebarView({
     () => new Set(),
   );
   const [isHistoryCollapsed, setHistoryCollapsed] = useState(false);
+  const [secondaryCollapsed, setSecondaryCollapsed] = useState(true);
 
   const workspaceList = workspaceGroups ?? [];
   const hasWorkspaceSection = workspaceList.length > 0 || Boolean(onCreateWorkspace);
@@ -164,6 +167,18 @@ export function UChatSidebarView({
       .filter((thread) => !grouped.has(thread.id))
       .sort((left, right) => right.updatedAt.localeCompare(left.updatedAt));
   }, [threads, workspaceGroups]);
+
+  const history = [{
+    id: "history", label: t("chat.sidebar.historyThreads"), rows: visibleThreads,
+    collapsed: isHistoryCollapsed, toggle: () => setHistoryCollapsed(current => !current),
+  }];
+  if (secondaryHistory?.threads.length) {
+    history.unshift({
+      id: "secondary", label: secondaryHistory.label,
+      rows: secondaryCollapsed ? [] : secondaryHistory.threads,
+      collapsed: secondaryCollapsed, toggle: () => setSecondaryCollapsed(current => !current),
+    });
+  }
 
   const toggleWorkspaceExpanded = (workspaceId: string) => {
     setCollapsedWorkspaceIds((current) => {
@@ -399,81 +414,85 @@ export function UChatSidebarView({
           </div>
         ) : null}
 
-        <div className="flex min-h-0 flex-col overflow-hidden">
-          <button
-            type="button"
-            onClick={() => setHistoryCollapsed((current) => !current)}
-            className="mb-2 flex items-center justify-between gap-2 rounded-[10px] px-1 py-1 text-left transition-colors hover:bg-[rgb(var(--color-primary)/0.04)] focus-visible:outline-none"
-          >
-            <span className="text-xs font-medium uppercase tracking-[0.18em] text-text-tertiary">
-              {t("chat.sidebar.historyThreads")}
-            </span>
-            <span className="inline-flex h-4 w-4 shrink-0 items-center justify-center text-text-tertiary transition-transform duration-200 ease-out">
-              {isHistoryCollapsed ? (
-                <ChevronRight className="h-3.5 w-3.5" />
-              ) : (
-                <ChevronDown className="h-3.5 w-3.5" />
-              )}
-            </span>
-          </button>
-          <div
-            className={`grid overflow-hidden transition-[grid-template-rows,opacity] duration-200 ease-out ${
-              !isHistoryCollapsed ? "grid-rows-[1fr] opacity-100" : "grid-rows-[0fr] opacity-0"
-            }`}
-          >
-            <div className="min-h-0 pr-0.5">
-            {threadListStatus === "loading" && visibleThreads.length === 0 ? (
-              <div className="px-4 py-3 text-sm text-text-secondary">
-                {t("common.status.loading")}
-              </div>
-            ) : null}
-
-            {visibleThreads.map((thread) => {
-              const isActive = thread.id === activeThreadId;
-
-              return (
-                <div
-                  key={thread.id}
-                  className={`group relative mb-0.5 flex items-center px-0.5 py-0 text-text-secondary motion-safe:transition-[background-color] motion-safe:duration-100 hover:bg-[rgb(var(--color-primary)/0.04)] hover:text-text-primary ${
-                    isActive
-                      ? "bg-[rgb(var(--color-primary)/0.04)] text-text-primary"
-                      : ""
-                  }`}
-                >
-                  <button
-                    type="button"
-                    onClick={() => {
-                      void onSelectThread(thread.id);
-                    }}
-                    data-run-status={runStatuses[thread.id]?.type ?? "idle"}
-                    aria-description={runStatuses[thread.id]?.type === "running" ? t("chat.thread.agent.running") : undefined}
-                    className={`${threadTitleButtonClassName} px-4 py-2 pr-11`}
-                  >
-                    {runStatuses[thread.id]?.type === "running" && <Loader2 aria-hidden="true" className="mr-1.5 size-3.5 shrink-0 self-center animate-spin" />}
-                    <span className="min-w-0 flex-1 overflow-hidden">
-                      <span className="block truncate text-sm leading-5">
-                        {formatThreadTitle(
-                          thread.title || t("chat.sidebar.untitledConversation"),
-                        )}
-                      </span>
-                    </span>
-                  </button>
-
-                  <div className="absolute right-1 top-1/2 z-10 -translate-y-1/2 shrink-0">
-                    <ThreadActionsMenu
-                      threadId={thread.id}
-                      isActive={isActive}
-                      capabilities={runStatuses[thread.id]?.type === "running" ? {} : capabilities}
-                      onArchiveThread={onArchiveThread}
-                      onDeleteThread={onDeleteThread}
-                    />
-                  </div>
+        {history.map(({ id, label, rows, collapsed, toggle }) => (
+          <div key={id} className="flex min-h-0 flex-col overflow-hidden">
+            <button
+              type="button"
+              aria-expanded={!collapsed}
+              onClick={toggle}
+              className="mb-2 flex items-center justify-between gap-2 rounded-[10px] px-1 py-1 text-left transition-colors hover:bg-[rgb(var(--color-primary)/0.04)] focus-visible:outline-none"
+            >
+              <span className="text-xs font-medium uppercase tracking-[0.18em] text-text-tertiary">
+                {label}
+              </span>
+              <span className="inline-flex h-4 w-4 shrink-0 items-center justify-center text-text-tertiary transition-transform duration-200 ease-out">
+                {collapsed ? (
+                  <ChevronRight className="h-3.5 w-3.5" />
+                ) : (
+                  <ChevronDown className="h-3.5 w-3.5" />
+                )}
+              </span>
+            </button>
+            <div
+              className={`grid overflow-hidden transition-[grid-template-rows,opacity] duration-200 ease-out ${
+                !collapsed ? "grid-rows-[1fr] opacity-100" : "grid-rows-[0fr] opacity-0"
+              }`}
+            >
+              <div className="min-h-0 pr-0.5">
+              {id === "history" && threadListStatus === "loading" && !rows.length ? (
+                <div className="px-4 py-3 text-sm text-text-secondary">
+                  {t("common.status.loading")}
                 </div>
-              );
-            })}
+              ) : null}
+
+              {rows.map((thread) => {
+                const isActive = thread.id === activeThreadId;
+
+                return (
+                  <div
+                    key={thread.id}
+                    className={`group relative mb-0.5 flex items-center px-0.5 py-0 text-text-secondary motion-safe:transition-[background-color] motion-safe:duration-100 hover:bg-[rgb(var(--color-primary)/0.04)] hover:text-text-primary ${
+                      isActive
+                        ? "bg-[rgb(var(--color-primary)/0.04)] text-text-primary"
+                        : ""
+                    }`}
+                  >
+                    <button
+                      type="button"
+                      onClick={() => {
+                        void onSelectThread(thread.id);
+                      }}
+                      title={id === "secondary" ? thread.title : undefined}
+                      data-run-status={runStatuses[thread.id]?.type ?? "idle"}
+                      aria-description={runStatuses[thread.id]?.type === "running" ? t("chat.thread.agent.running") : undefined}
+                      className={`${threadTitleButtonClassName} px-4 py-2 pr-11`}
+                    >
+                      {runStatuses[thread.id]?.type === "running" && <Loader2 aria-hidden="true" className="mr-1.5 size-3.5 shrink-0 self-center animate-spin" />}
+                      <span className="min-w-0 flex-1 overflow-hidden">
+                        <span className="block truncate text-sm leading-5">
+                          {id === "secondary" && thread.title
+                            ? thread.title
+                            : formatThreadTitle(thread.title || t("chat.sidebar.untitledConversation"))}
+                        </span>
+                      </span>
+                    </button>
+
+                    <div className="absolute right-1 top-1/2 z-10 -translate-y-1/2 shrink-0">
+                      <ThreadActionsMenu
+                        threadId={thread.id}
+                        isActive={isActive}
+                        capabilities={runStatuses[thread.id]?.type === "running" ? {} : capabilities}
+                        onArchiveThread={onArchiveThread}
+                        onDeleteThread={onDeleteThread}
+                      />
+                    </div>
+                  </div>
+                );
+              })}
+              </div>
             </div>
           </div>
-        </div>
+        ))}
       </div>
     </div>
   );

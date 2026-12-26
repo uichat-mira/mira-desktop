@@ -83,7 +83,9 @@ export function getRuntimeDescription(runtime = getDesktopRuntime()) {
 
 export type ScheduleTarget = { planId: string; occurrenceId: string };
 
-export function onScheduleOpen(listener: (target: ScheduleTarget) => void) {
+export type ScheduleOpen = ScheduleTarget | { view: "recent" };
+
+export function onScheduleOpen(listener: (target: ScheduleOpen) => void) {
   if (!isDesktopShell()) return;
   return globalThis.window?.desktopSchedule?.onOpen(listener);
 }

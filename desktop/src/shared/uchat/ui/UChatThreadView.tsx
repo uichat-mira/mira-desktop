@@ -38,6 +38,7 @@ export type UChatMessageFocus = {
   threadId: string;
   messageId: string;
   activityId?: string;
+  approvalId?: string;
   textId?: string;
   requestId: number;
 };

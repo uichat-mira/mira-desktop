@@ -6,7 +6,8 @@ import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { ChatApplicationStateBoundary } from "@/app/ChatApplicationStateBoundary";
 import { client } from "@/shared/lib/request";
 import { clearSessionFromStorage, writeSessionToStorage } from "@/shared/lib/sessionStorage";
-import type { ScheduleTarget } from "@/shared/platform/desktopRuntime";
+import "./ScheduleManager";
+import type { ScheduleOpen } from "@/shared/platform/desktopRuntime";
 
 const auth = vi.hoisted(() => ({ session: { token: "owner", user: { id: 1, username: "test", role: "user" as const } } }));
 const runtime = vi.hoisted(() => ({ refreshThread: vi.fn(), selectThread: vi.fn() }));
@@ -22,7 +23,7 @@ const reminder = {
   id: "item", planId: "plan", title: "明日会议", reminder: "带上会议资料",
   recordedAt: 1, status: "reminder", delivery: { event: "reminder", status: "unavailable" },
 };
-let click: ((value: ScheduleTarget) => void) | undefined;
+let click: ((value: ScheduleOpen) => void) | undefined;
 const originalAdapter = client.defaults.adapter;
 const read = vi.fn<(url: string | undefined, auth: unknown) => unknown>();
 
@@ -34,6 +35,10 @@ beforeEach(() => {
       return () => { click = undefined; };
     },
   });
+  const thread = { id: "thread", messages: [{ id: "assistant", threadId: "thread", role: "assistant",
+    metadata: { agent: { runtime: "durable",runId:"run",status:"completed" } }, parts: [] }] };
+  runtime.refreshThread.mockResolvedValue(thread);
+  runtime.selectThread.mockResolvedValue(thread);
   writeSessionToStorage(auth.session);
   client.defaults.adapter = async config => ({
     data: { success: true, data: await read(config.url, config.headers.Authorization) },
@@ -83,6 +88,15 @@ it("retrieves local results on demand, separates notification state and opens th
   expect(await screen.findByText("/chat")).toBeInTheDocument();
   expect(runtime.refreshThread).toHaveBeenCalledWith("thread");
   expect(runtime.selectThread).toHaveBeenCalledWith("thread");
+});
+
+it("opens recent results from the tray without requesting the plan list", async () => {
+  read.mockResolvedValueOnce({ results: [reminder] });
+  render(layout());
+  act(() => click!({ view: "recent" }));
+  expect(await screen.findByText("带上会议资料")).toBeInTheDocument();
+  expect(read).toHaveBeenCalledExactlyOnceWith("/schedules/results", "Bearer owner");
+  expect(runtime.selectThread).not.toHaveBeenCalled();
 });
 
 it("resolves a click only for the signed-in account and discards late A → B → A replies", async () => {

@@ -60,6 +60,7 @@ export function initializeScheduleDatabase(db: Database.Database = getSqlite()) 
         UNIQUE(owner, plan_id, request_id)
       );
       CREATE UNIQUE INDEX IF NOT EXISTS schedule_bound_run ON schedule_occurrences(run_id) WHERE run_id IS NOT NULL;
+      CREATE INDEX IF NOT EXISTS schedule_thread ON schedule_occurrences(owner,thread_id) WHERE run_id IS NOT NULL;
       CREATE INDEX IF NOT EXISTS schedule_history ON schedule_occurrences(owner, plan_id, recorded_at);
       CREATE INDEX IF NOT EXISTS schedule_results ON schedule_occurrences(owner,recorded_at);
       CREATE TABLE IF NOT EXISTS schedule_deliveries (

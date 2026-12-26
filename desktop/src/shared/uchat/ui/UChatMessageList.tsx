@@ -88,6 +88,10 @@ function readingPosition(viewport: HTMLElement): ReadingPosition {
 function focusTarget(message: HTMLElement, focus: UChatMessageFocus) {
   // A history refresh may have removed the target. Fall back to its own
   // message, never another activity with a matching display name.
+  if (focus.approvalId) {
+    const approval = message.querySelector<HTMLElement>("[data-uchat-approval-id]");
+    return approval?.dataset.uchatApprovalId === focus.approvalId ? approval : message;
+  }
   if (focus.activityId) {
     return Array.from(message.querySelectorAll<HTMLElement>("[data-durable-activity-id]"))
       .find(item => item.dataset.durableActivityId === focus.activityId) ?? message;

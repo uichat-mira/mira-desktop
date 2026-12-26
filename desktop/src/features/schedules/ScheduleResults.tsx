@@ -1,154 +1,250 @@
 import { useEffect, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
-import { useNavigate } from "react-router-dom";
-import { useChatRuntime } from "@/features/chat/core/runtime";
-import { get } from "@/shared/lib/request";
 import type { ScheduleTarget } from "@/shared/platform/desktopRuntime";
 import { Button } from "@/shared/ui/Button";
 import { Modal } from "@/shared/ui/Modal";
-
-import { formatDate, type Plan, type ScheduleResult as Result } from "./api";
+import { formatDate, type Plan } from "./api";
 import { useScheduleLabels } from "./labels";
-
-async function loadResults(
-  target: ScheduleTarget | undefined,
-  planId: string | undefined,
-  signal: AbortSignal,
-) {
-  if (!target)
-    return (
-      await get<{ results: Result[] }>("/schedules/results", {
-        signal,
-        params: planId ? { planId } : undefined,
-      })
-    ).results;
-  const result = await get<Result>(
-    "/schedules/" +
-      encodeURIComponent(target.planId) +
-      "/occurrences/" +
-      encodeURIComponent(target.occurrenceId),
-    { signal },
-  );
-  if (result.planId !== target.planId || result.id !== target.occurrenceId)
-    throw Error("Mismatched schedule result");
-  return [result];
-}
+import { useHistoryLabels } from "./historyLabels";
+import { useScheduleHistory, readOccurrence, type Filter, type RunRecord } from "./useScheduleHistory";
+import { ScheduleDetails } from "./ScheduleDetails";
+import { useScheduleThread } from "./useScheduleThread";
 
 type Props = { target?: ScheduleTarget; plan?: Plan; onClose: () => void; onBack: () => void };
-export default function ScheduleResults({ target, plan, onClose, onBack }: Props) {
-  const l = useScheduleLabels();
+type Detail = { id: string; record?: RunRecord; failed?: boolean };
+type ResultsProps = Pick<Props, "plan" | "target" | "onClose"> & { filter: Filter };
+
+function Results({ target, plan, onClose, filter }: ResultsProps) {
+  const l = useHistoryLabels();
   const { t, i18n } = useTranslation(undefined, { keyPrefix: "app.scheduleResults" });
-  const runtime = useChatRuntime();
-  const navigate = useNavigate();
-  const [results, setResults] = useState<Result[] | null>();
+  const names = useScheduleLabels();
+  const zone = plan?.definition.rule.zone ?? Intl.DateTimeFormat().resolvedOptions().timeZone;
+  const { page, failed, busy, more } = useScheduleHistory(plan?.id, target, filter);
+  const open = useScheduleThread();
+  const [detail, setDetail] = useState<Detail>();
   const [opening, setOpening] = useState<string>();
-  const [failed, setFailed] = useState<string>();
-  const active = useRef<AbortController | null>(null);
+  const [problem, setProblem] = useState<{ id: string; message: string }>();
+  const read = useRef<AbortController | null>(null);
+  const jump = useRef<AbortController | null>(null);
+  useEffect(
+    () => () => {
+      read.current?.abort();
+      jump.current?.abort();
+    },
+    [],
+  );
 
-  useEffect(() => {
-    const request = new AbortController();
-    active.current = request;
-    setResults(undefined);
-    void loadResults(target, plan?.id, request.signal).then(
-      (items) => {
-        if (!request.signal.aborted) setResults(items);
-      },
-      () => {
-        if (!request.signal.aborted) setResults(null);
-      },
-    );
-    return () => request.abort();
-  }, [target, plan?.id]);
-
-  async function openThread(id: string) {
-    const request = active.current;
-    if (!request || request.signal.aborted || opening) return;
-    setOpening(id);
-    setFailed(undefined);
+  async function expand(item: RunRecord) {
+    read.current?.abort();
+    if (detail?.id === item.id && !detail.failed) {
+      setDetail(undefined);
+      return;
+    }
+    const controller = new AbortController();
+    read.current = controller;
+    setDetail({ id: item.id });
     try {
-      // Recheck the signed-in owner's thread before changing the active composer.
-      await runtime.refreshThread(id);
-      if (request.signal.aborted) return;
-      await runtime.selectThread(id);
-      if (request.signal.aborted) return;
-      onClose();
-      void navigate("/chat");
+      const record = await readOccurrence({ planId: item.planId, occurrenceId: item.id }, controller.signal);
+      if (!controller.signal.aborted) setDetail({ id: item.id, record });
     } catch {
-      if (!request.signal.aborted) {
-        setOpening(undefined);
-        setFailed(id);
-      }
+      if (!controller.signal.aborted) setDetail({ id: item.id, failed: true });
     }
   }
 
+  async function locate(item: RunRecord) {
+    if (jump.current || !item.threadId || !item.runId) return;
+    const controller = new AbortController();
+    jump.current = controller;
+    setOpening(item.id);
+    setProblem(undefined);
+    const approving = item.status === "waiting_approval";
+    try {
+      const resolved = approving
+        ? await readOccurrence({ planId: item.planId, occurrenceId: item.id }, controller.signal)
+        : item;
+      if (
+        approving &&
+        (resolved.threadId !== item.threadId ||
+          resolved.runId !== item.runId ||
+          resolved.status !== "waiting_approval" ||
+          !resolved.approvalId ||
+          !resolved.toolCallId ||
+          (item.approvalId && resolved.approvalId !== item.approvalId) ||
+          (item.toolCallId && resolved.toolCallId !== item.toolCallId))
+      )
+        throw Error("Stale approval");
+      await open(
+        {
+          threadId: item.threadId,
+          runId: item.runId,
+          assistantMessageId: resolved.assistantMessageId,
+          approvalId: resolved.approvalId,
+          toolCallId: resolved.toolCallId,
+        },
+        controller.signal,
+      );
+      if (!controller.signal.aborted) onClose();
+    } catch {
+      if (!controller.signal.aborted)
+        setProblem({ id: item.id, message: approving ? l.changed : t("openFailed") });
+    } finally {
+      jump.current = null;
+      if (!controller.signal.aborted) setOpening(undefined);
+    }
+  }
   return (
-    <Modal
-      open
-      onClose={onClose}
-      title={target ? t("detail") : plan ? l.history : t("title")}
-      footer={
-        <Button size="sm" variant="ghost" onClick={onBack}>
-          {l.list}
-        </Button>
-      }
-      width={520}
-    >
-      {plan && !target && (
-        <p className="mb-3 break-words text-text-secondary">
-          {plan.definition.title} · {l.historyWindow}
+    <>
+      {page?.results.length === 0 && (
+        <p role="status" className="py-5 text-text-secondary">
+          {filter === "all" ? t("empty") : l.noMatch}
         </p>
       )}
-      {!results?.length ? (
-        <p role="status" className="text-text-secondary">
-          {t(results === null ? "unavailable" : results ? "empty" : "loading")}
-        </p>
-      ) : (
-        <ul className="divide-y divide-border">
-          {results.map((item) => {
-            const date = new Date(item.scheduledAt ?? item.recordedAt);
-            const thread = item.threadId;
-            return (
-              <li key={item.id} className="space-y-1.5 py-3 first:pt-0 last:pb-0">
-                <div className="flex flex-wrap items-baseline justify-between gap-x-3 gap-y-1">
-                  <h3 className="min-w-0 break-words font-medium">{item.title || t("detail")}</h3>
-                  <time className="text-xs text-text-tertiary" dateTime={date.toISOString()}>
-                    {plan
-                      ? formatDate(date.getTime(), i18n.language, plan.definition.rule.zone) +
-                        " · " +
-                        plan.definition.rule.zone
-                      : date.toLocaleString(i18n.language, { dateStyle: "medium", timeStyle: "short" })}
-                  </time>
-                </div>
-                {item.reminder && <p className="whitespace-pre-wrap break-words">{item.reminder}</p>}
-                <div className="flex flex-wrap gap-x-3 gap-y-1 text-xs text-text-secondary">
-                  <span>{t(["status." + item.status, "unknown"])}</span>
-                  <span>
-                    {t(item.delivery?.event === "approval" ? "approvalNotification" : "notification")}
-                    {" · "}
-                    {t(["delivery." + item.delivery?.status, "noReceipt"])}
-                  </span>
-                </div>
-                {item.reason && <p className="text-xs text-text-secondary">{item.reason}</p>}
-                {thread && item.runId && (
+      <ul className="divide-y divide-border">
+        {page?.results.map((summary) => {
+          const selected = detail?.id === summary.id ? detail : undefined;
+          const item = selected?.record ?? summary;
+          const time = item.scheduledAt ?? item.recordedAt;
+          const deleted =
+            item.artifactStatus === "missing" ||
+            (!!item.runId && (item.threadAvailable === false || item.messageAvailable === false));
+          return (
+            <li key={item.id} className="space-y-2 py-3 first:pt-1 last:pb-1">
+              <div className="flex flex-wrap items-baseline justify-between gap-x-3 gap-y-1">
+                <h3 className="min-w-0 break-words font-medium">
+                  {item.title || plan?.definition.title || t("detail")}
+                </h3>
+                <time
+                  className="text-xs tabular-nums text-text-tertiary"
+                  dateTime={new Date(time).toISOString()}
+                >
+                  {item.scheduledAt === null ? l.manual + " · " : ""}
+                  {formatDate(time, i18n.language, zone, item.scheduledAt === null ? "medium" : "short")}
+                </time>
+              </div>
+              {item.reminder && <p className="whitespace-pre-wrap break-words">{item.reminder}</p>}
+              <div className="flex flex-wrap gap-x-4 gap-y-1 text-xs text-text-secondary">
+                <span>{t(["status." + item.status, "unknown"])}</span>
+                <span>
+                  {t(item.delivery?.event === "approval" ? "approvalNotification" : "notification")} ·{" "}
+                  {t(["delivery." + item.delivery?.status, "noReceipt"])}
+                </span>
+              </div>
+              {(item.reason || deleted) && (
+                <p className="break-words text-xs text-text-secondary">{item.reason || l.missing}</p>
+              )}
+              {(target || selected?.record) && <ScheduleDetails item={item} zone={zone} />}
+              {selected && !selected.record && (
+                <p role="status" className="text-xs">
+                  {selected.failed ? l.unavailable : t("loading")}
+                </p>
+              )}
+              <div className="flex flex-wrap gap-2">
+                {!target && (
+                  <Button
+                    variant="ghost"
+                    size="xs"
+                    aria-expanded={!!selected}
+                    onClick={() => void expand(item)}
+                  >
+                    {selected?.failed ? names.retry : selected ? l.less : l.more}
+                  </Button>
+                )}
+                {item.threadId && item.runId && !deleted && (
                   <Button
                     variant="secondary"
                     size="xs"
                     disabled={!!opening}
-                    onClick={() => void openThread(thread)}
+                    onClick={() => void locate(item)}
                   >
-                    {t(opening === thread ? "opening" : "open")}
+                    {opening === item.id
+                      ? t("opening")
+                      : item.status === "waiting_approval"
+                        ? l.approve
+                        : item.artifactStatus === "available"
+                          ? l.follow
+                          : t("open")}
                   </Button>
                 )}
-                {failed && failed === thread && (
-                  <p role="alert" className="text-xs text-danger-text">
-                    {t("openFailed")}
-                  </p>
-                )}
-              </li>
-            );
-          })}
-        </ul>
+              </div>
+              {problem?.id === item.id && (
+                <p role="alert" className="text-xs text-danger-text">
+                  {problem.message}
+                </p>
+              )}
+            </li>
+          );
+        })}
+      </ul>
+      {busy && (
+        <p role="status" className="py-3 text-xs text-text-secondary">
+          {t("loading")}
+        </p>
       )}
+      {failed && (
+        <p role="alert" className="py-2 text-text-secondary">
+          {target ? t("unavailable") : l.unavailable}
+        </p>
+      )}
+      {(failed || page?.nextCursor) && (
+        <Button size="sm" variant="ghost" disabled={busy} onClick={more}>
+          {failed ? names.retry : l.older}
+        </Button>
+      )}
+    </>
+  );
+}
+
+const filters: Filter[] = ["all", "pending", "failed"];
+export default function ScheduleResults({ target, plan, onClose, onBack }: Props) {
+  const l = useHistoryLabels();
+  const names = useScheduleLabels();
+  const { t } = useTranslation(undefined, { keyPrefix: "app.scheduleResults" });
+  const [filter, setFilter] = useState<Filter>("all");
+  const [revision, setRevision] = useState(0);
+  return (
+    <Modal
+      open
+      width={570}
+      onClose={onClose}
+      title={target ? t("detail") : plan ? names.history : t("title")}
+      footer={
+        <div className="flex w-full justify-between">
+          <Button size="sm" variant="ghost" onClick={onBack}>
+            {names.list}
+          </Button>
+          <Button size="sm" variant="ghost" onClick={() => setRevision((v) => v + 1)}>
+            {l.refresh}
+          </Button>
+        </div>
+      }
+    >
+      {plan && !target && (
+        <div className="mb-3 space-y-2">
+          <p className="break-words text-text-secondary">
+            {plan.definition.title} · {plan.definition.rule.zone}
+          </p>
+          <div className="flex flex-wrap gap-1">
+            {filters.map((f) => (
+              <Button
+                key={f}
+                size="xs"
+                variant={f === filter ? "secondary" : "ghost"}
+                aria-pressed={filter === f}
+                onClick={() => setFilter(f)}
+              >
+                {l[f]}
+              </Button>
+            ))}
+          </div>
+        </div>
+      )}
+      <Results
+        key={[plan?.id, target?.planId, target?.occurrenceId, filter, revision].join("/")}
+        plan={plan}
+        target={target}
+        filter={filter}
+        onClose={onClose}
+      />
     </Modal>
   );
 }

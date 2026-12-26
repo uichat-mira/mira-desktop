@@ -2,6 +2,7 @@ import { isThreadAccessError, remoteMessage } from "./access.js";
 import type { FastifyInstance } from "fastify";
 import fs from "node:fs/promises";
 import path from "node:path";
+import { linkScheduleThreads } from "@/schedules/thread-links";
 import { threadService } from "@/services/thread.service";
 import { registerStorageRoutes } from "./storage.routes.js";
 import { chatMediaService } from "@/services/chat-media.service.js";
@@ -36,7 +37,7 @@ export const registerThreadRoutes = async (app: FastifyInstance) => {
           sortBy: request.query.sortBy,
           sortOrder: request.query.sortOrder,
         };
-        return success(threadService.listThreads(filters));
+        return success(linkScheduleThreads(request, threadService.listThreads(filters)));
       } catch (err) {
         if (isThreadAccessError(err)) {
           throw notFound(THREAD_NOT_FOUND_MESSAGE, { cause: err });
@@ -66,8 +67,9 @@ export const registerThreadRoutes = async (app: FastifyInstance) => {
       }
       if (request.remoteDevice || request.cloudRemoteCaller) {
         result.messages = result.messages.map(remoteMessage);
+        return success(result);
       }
-      return success(result);
+      return success(linkScheduleThreads(request, [result])[0]);
     }),
   );
 

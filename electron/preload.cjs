@@ -63,8 +63,9 @@ const scheduleListeners = new Set();
 const scheduleId = /^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/i;
 ipcRenderer.on("mira:schedule:open", (_event, input) => {
   const { planId, occurrenceId } = input ?? {};
-  if (![planId, occurrenceId].every(id => typeof id === "string" && scheduleId.test(id))) return;
-  const target = { planId, occurrenceId };
+  const recent = input?.view === "recent";
+  if (!recent && ![planId, occurrenceId].every(id => typeof id === "string" && scheduleId.test(id))) return;
+  const target = recent ? { view: "recent" } : { planId, occurrenceId };
   if (!scheduleListeners.size) pendingScheduleOpen = target;
   for (const listener of scheduleListeners) listener(target);
 });

@@ -72,7 +72,7 @@ Electron 与其受管子进程使用现有私有 IPC 上的 `mira:schedule:v1`�
 
 同一条受管 IPC 传递本机通知。notify 只传事件类型和一次性回执 ID，Main 用固定文案调用系统通知，锁屏和解锁后均不包含任务正文。receipt 只更新本机交付记录。点击后由 Server 在当前本机登录和原有归属下解析回执，只有核对通过才返回 open。旧序号、断开的子进程和重复点击无效。
 
-Main 在目标窗口加载完毕后复核窗口和顶层应用来源，通过 `mira:schedule:open` 传入 planId、occurrenceId。preload 的 `window.desktopSchedule.onOpen(listener)` 返回取消订阅函数，未挂载时只暂存最后一条。登录后的界面通过 shared/platform 订阅，用本机认证接口查询原记录。切账号丢弃旧响应，Renderer 没有系统通知发送接口。
+Main 在目标窗口加载完毕后复核窗口和顶层应用来源，通过 `mira:schedule:open` 传入 planId、occurrenceId。preload 的 `window.desktopSchedule.onOpen(listener)` 返回取消订阅函数，未挂载时只暂存最后一条。登录后的界面通过 shared/platform 订阅，用本机认证接口查询原记录。切账号丢弃旧响应，Renderer 没有系统通知发送接口。托盘的「查看定时任务结果」沿用同一入口，只传固定的 `view=recent`，不接受标题、用户标识或对话内容。列表由当前本机账号重新查询，打开单项时再核对计划和触发记录。
 
 - status 只投影就绪状态和 UTC 时间，托盘按本机时间展示，未携带计划标题、正文或账号。
 - resume 与 network 进入同一个到期检查。报告和晨报在交给接收器前通过 probe 向 Main 复核当前系统联网信号，同期请求合并，超时按离线处理。系统联网信号无法保证外部服务可用。

@@ -109,6 +109,8 @@ export function UChatAgentMessageStatus({
 
   return (
     <div
+      data-uchat-approval-id={metadata.status === "waiting_approval" ? metadata.pendingApproval?.id : undefined}
+      tabIndex={metadata.status === "waiting_approval" ? -1 : undefined}
       className={`inline-flex max-w-full items-start gap-2 rounded-2xl px-3 py-2.5 text-sm ${tone.containerClassName}`}
     >
       <AlertCircle className="mt-0.5 h-4 w-4 shrink-0" />

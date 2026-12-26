@@ -30,6 +30,7 @@ function fixture(platform) {
     },
     platform,
     onOpen: () => actions.push("open"),
+    onResults: () => actions.push("results"),
     onQuit: () => actions.push("quit"),
     onPause: (value) => actions.push(["pause", value]),
     onBackground: (value) => actions.push(["background", value]),
@@ -65,6 +66,18 @@ test("Windows click opens once; replacing menus and destroying the tray release 
   assert.deepEqual(actions, ["open"]);
   assert.equal(native.listenerCount("click"), 0);
   assert.equal(native.destroyed, 1);
+});
+
+test("the results shortcut follows the active menu and exposes no record IDs", () => {
+  const { api, get, actions } = fixture("darwin");
+  assert.equal(get("查看定时任务结果").enabled, false);
+  api.update(ready);
+  const entry = get("查看定时任务结果");
+  entry.click();
+  api.update({ ...ready, ready: false });
+  entry.click();
+  assert.deepEqual(actions, ["results"]);
+  api.destroy();
 });
 
 test("background mode is opt-in and the owner supplies the committed preference", () => {

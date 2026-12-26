@@ -43,14 +43,23 @@ function createScheduleNotices({ Notification, current, receipt, getWindow, open
   // Only a verified click round-trip from the managed server can open a
   // destination. Recheck the renderer after a cold window has loaded.
   function reveal({ revision, planId, occurrenceId }) {
-    if (!current(revision) || typeof planId !== "string" || typeof occurrenceId !== "string") return;
+    if (typeof planId !== "string" || typeof occurrenceId !== "string") return;
+    present(revision, { planId, occurrenceId });
+  }
+
+  function recent(revision) {
+    present(revision, { view: "recent" });
+  }
+
+  function present(revision, target) {
+    if (!current(revision)) return;
     open();
     const win = getWindow();
     if (!win || win.isDestroyed()) return;
     const contents = win.webContents;
     function navigate() {
       if (current(revision) && win === getWindow() && !win.isDestroyed() && isAppFrame(contents.mainFrame.url))
-        contents.send("mira:schedule:open", { planId, occurrenceId });
+        contents.send("mira:schedule:open", target);
     }
     if (contents.isLoadingMainFrame() || !contents.mainFrame.url) contents.once("did-finish-load", navigate);
     else navigate();
@@ -61,7 +70,7 @@ function createScheduleNotices({ Notification, current, receipt, getWindow, open
     active.clear();
   }
 
-  return { show, reveal, clear };
+  return { show, reveal, recent, clear };
 }
 
 module.exports = { createScheduleNotices };

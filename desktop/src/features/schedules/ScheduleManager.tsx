@@ -20,17 +20,19 @@ type View =
 
 export default function ScheduleManager({
   target,
+  recent,
   proposal,
   onClose,
 }: {
   target?: ScheduleTarget;
+  recent?: boolean;
   proposal?: ProposalTarget;
   onClose: () => void;
 }) {
   const [view, setView] = useState<View>(() =>
     proposal
       ? { kind: "proposal", target: proposal }
-      : target
+      : target || recent
         ? { kind: "results", target }
         : { kind: "list" },
   );

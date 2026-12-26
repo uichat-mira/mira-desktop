@@ -77,7 +77,7 @@ type ProxyMessagePartInput =
     };
 
 // Thread list summaries are mapped into the protocol-agnostic uchat shape.
-const normalizeThreadSummary = (thread: ThreadApiSummary): ChatThreadSummary => ({
+const normalizeThreadSummary = (thread: ThreadApiSummary & { schedulePlanId?: string }): ChatThreadSummary => ({
   id: thread.id,
   title: thread.title,
   workspaceId: thread.workspaceId ?? null,
@@ -85,6 +85,7 @@ const normalizeThreadSummary = (thread: ThreadApiSummary): ChatThreadSummary => 
   updatedAt: thread.updatedAt,
   metadata: {
     workspaceId: thread.workspaceId,
+    ...(thread.schedulePlanId && { schedulePlanId: thread.schedulePlanId }),
     modelName: thread.modelName,
     knowledgeBaseId: thread.knowledgeBaseId,
     roleId: thread.roleId,

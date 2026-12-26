@@ -34,7 +34,7 @@ function nextLabel(ready, nextAt, paused) {
   return "下次运行 " + time + "（本机时间）";
 }
 
-function createScheduleTray({ Tray, Menu, nativeImage, platform, onOpen, onQuit, onPause, onBackground, onQuiet }) {
+function createScheduleTray({ Tray, Menu, nativeImage, platform, onOpen, onResults, onQuit, onPause, onBackground, onQuiet }) {
   const mac = platform === "darwin";
   const tray = new Tray(clockIcon(nativeImage, mac));
   tray.setToolTip("Mira · 定时任务");
@@ -53,6 +53,7 @@ function createScheduleTray({ Tray, Menu, nativeImage, platform, onOpen, onQuit,
     };
     const menu = Menu.buildFromTemplate([
       { label: "打开 Mira", click: current(open) },
+      { label: "查看定时任务结果", enabled: ready && !paused, click: current(() => onResults()) },
       { type: "separator" },
       { label: nextLabel(ready, nextAt, paused), enabled: false },
       {

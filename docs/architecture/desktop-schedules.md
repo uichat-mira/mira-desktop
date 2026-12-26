@@ -61,7 +61,7 @@
 
 ## 存储和迁移
 
-在现有用户与线程表就绪后执行 initializeScheduleDatabase。幂等新增 schedule_installation、schedule_plans、schedule_occurrences 与索引，不回填已有对话。安装标识归当前本机数据库，不能用它证明物理设备的唯一性。整库复制不属于跨设备转移授权。
+在现有用户与线程表就绪后执行 initializeScheduleDatabase。幂等新增 schedule_installation、schedule_plans、schedule_proposals、schedule_occurrences、schedule_deliveries 与索引，不回填已有对话。安装标识归当前本机数据库，不能用它证明物理设备的唯一性。整库复制不属于跨设备转移授权。
 
 自动时点按账号、计划、原定 UTC 毫秒唯一。版本只用于拒绝过期操作。手动请求用独立 requestId。触发记录关联可选的 thread_id、run_id，保留合并起点与当时版本，不复制原生运行状态。回退到没有此功能的代码时停止调度，保留这些表及原有线程，不自动执行破坏性回退。
 ## 到期检查与执行接入
@@ -134,6 +134,15 @@ monitor 的来源必须是已选工作区内的一份授权普通文本文件。
 - silent 为单项静默。托盘「定时通知免打扰」仅本次启动有效，和持续故障的重复提醒一样记 suppressed。系统不支持时记 unavailable，收到失败或拒绝时记 failed。系统自身的专注模式仍可能隐藏已提交的通知。
 - 所有系统文案均脱敏。只有点击并通过登录校验才可打开本期。计划的正式消息在旧跨端通知路径中按原 Run 和助手消息身份排除，普通追问不受影响。恢复通知权限不生成新报告。
 
+## 逐期历史与追问
+
+左侧时钟进入计划列表。托盘结果入口与最近结果展示当前本机账号的收件列表，点击本机通知可直达对应的一次执行。单计划的「查看历史」包含静默、跳过、合并补跑和重叠等决定。历史只按需加载，切换账号、筛选或关闭弹窗会丢弃迟到响应。
+
+- `GET /schedules/:id/occurrences` 接收 `filter=all|pending|failed`、`limit` 和可选 `cursor`。默认每页 30 条，最多 50 条。下一页使用返回的 `nextCursor`，相同时间的记录按原插入顺序倒排。游标绑定账号、计划和筛选条件。
+- 执行详情区分原定时刻、合并起点、实际开始、统计截止和计划当前的下次时间。手动触发不冒充计划时点。用量按原生轨迹实际报告，未报告的 Token 和无账单的费用显示未知。执行结论和通知回执分别显示。
+- 独立执行线程在侧栏折叠展示，搜索仍覆盖原文。历史不缓存聊天副本。点击后在当前账号刷新原线程，按需向前分页并校验原助手消息与 Run。待批还需匹配原审批 ID 和公开调用标识，随后定位 UChat 原审批，用户自行操作。已删除、失效或发生变化的目标不能改跳其他运行。
+- 追问沿用打开的这期独立线程，未发起 Run 的提醒、无变化和跳过记录没有聊天入口。
+
 集成测试使用临时账号、真实 SQLite、Pi Durable 原生存储和本机计数模型。
 
 ### 验证
@@ -142,8 +151,8 @@ monitor 的来源必须是已选工作区内的一份授权普通文本文件。
 
 ```sh
 node --test electron/schedule*.test.cjs electron/preload.test.cjs scripts/electron-shell-staging.test.mjs
-pnpm --dir desktop exec vitest run src/features/schedules src/app/Layouts/AppNavigationRail src/app/providers/__tests__/AuthProvider.schedule.test.tsx src/shared/api/__tests__/auth.test.ts
-pnpm --dir server exec vitest run src/services/host-notification src/services/notification-eligibility.test.ts src/schedules src/routes/schedules.test.ts src/agent/durable-runtime/schedule-governance.test.ts src/routes/proxy-provider/host-chat.schedule.test.ts
+pnpm --dir desktop exec vitest run src/features/schedules src/features/chat/components/DesktopChatMessageExtensions.test.tsx src/features/chat/components/UChatThreadListSidebar.test.tsx src/features/trajectory/navigation.test.tsx src/app/Layouts/AppNavigationRail src/app/providers/__tests__/AuthProvider.schedule.test.tsx src/shared/api/__tests__/auth.test.ts
+pnpm --dir server exec vitest run src/services/host-notification src/services/notification-eligibility.test.ts src/schedules src/routes/schedules.test.ts src/routes/schedule-proposals.test.ts src/agent/durable-runtime/schedule-governance.test.ts src/routes/proxy-provider/host-chat.schedule.test.ts
 ```
 
 原生烟测使用独立 userData 和测试数据库。确认登录后勾选常驻，记录主进程与后端进程树。关窗后确认窗口数为零，重复唤醒时同一时点只提交一次。二次启动重开应复用原进程。开发态重启受管子进程时检查零窗口重新绑定。彻底退出后核对所有记录的进程已结束。合成 resume 事件只验证事件链路，双平台真机睡眠、唤醒和安装包整体验收另计。

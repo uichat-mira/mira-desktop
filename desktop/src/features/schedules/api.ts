@@ -73,11 +73,11 @@ export function change(plan: Plan, action: Action, requestId: string, signal: Ab
     { signal },
   );
 }
-export function formatDate(value: number, language: string, timeZone: string) {
+export function formatDate(value: number, language: string, timeZone: string, timeStyle: "short" | "medium" = "short") {
   return new Date(value).toLocaleString(language, {
     timeZone,
     dateStyle: "medium",
-    timeStyle: "short",
+    timeStyle,
     hourCycle: "h23",
   });
 }

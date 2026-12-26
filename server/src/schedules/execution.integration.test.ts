@@ -32,7 +32,7 @@ import { submitHostChat } from "@/routes/proxy-provider/host-chat";
 import { definitionSchema, validateSource, type Definition } from "./definition";
 import { registerScheduleExecution } from "./execution";
 import { monitorCursor } from "./monitor";
-import { readScheduleExecution } from "./outcome";
+import { listScheduleHistory, readScheduleExecution } from "./outcome";
 import { ScheduleHost, type LocalSession } from "./host";
 
 const friday = "2026-12-25T18:00:00+08:00";
@@ -217,13 +217,25 @@ it("coalesces Friday's late report and isolates the next period without naming c
   const [first] = receipts();
   expect((await released(first)).status).toBe("completed");
   expect((await submission(first.runId))?.id).toBeDefined();
-  expect(await execution(first)).toMatchObject({
+  const detail = await execution(first);
+  expect(detail).toMatchObject({
     id: first.id,
     threadId: first.threadId,
     runId: first.runId,
+    assistantMessageId: threadService.getMessages(first.threadId, userId)[1].id,
     scheduledAt: at,
+    startedAt: expect.any(Number),
+    cutoffAt: at,
+    nextAt: at + week,
+    source: { purpose: "report" },
     status: "completed",
+    threadAvailable: true,
+    messageAvailable: true,
+    artifactStatus: "available",
+    reportedUsageTokens: null,
+    cost: null,
   });
+  expect(JSON.stringify(detail)).not.toMatch(/Draft 1|private draft|sessionId|runtimeInput/);
   await expect(execution(first, userId + 1)).rejects.toThrow(/not found/);
   expect(calls).toHaveLength(1);
   for (const text of [
@@ -256,6 +268,42 @@ it("coalesces Friday's late report and isolates the next period without naming c
     expect(history[1].metadata?.agent).toMatchObject({ runId });
     expect(threadService.getThreadSummaryById(threadId, userId)?.title).toContain(plan.definition.title);
   }
+  const page = await listScheduleHistory(userId, plan.id, { limit: 10, filter: "all" });
+  expect(page.results).toMatchObject([second, first]);
+  const original = await execution(second);
+  expect(original.assistantMessageId).not.toBe(detail.assistantMessageId);
+  const before = repository().get(userId, plan.id);
+  const previous = threadService.getMessages(first.threadId, userId);
+  const followup = await submitHostChat({
+    userId,
+    provider: "default",
+    isRemoteCaller: false,
+    body: {
+      id: original.threadId!,
+      messageId: randomUUID(),
+      appendAtTail: { expectedTailMessageId: original.assistantMessageId! },
+      messages: [{ role: "user", parts: [{ type: "text", text: "Explain this report" }] }],
+    },
+  });
+  followup.stream.destroy();
+  await followup.settled;
+  expect(agentRunRepository.get(followup.run.id)?.status).toBe("completed");
+  expect(calls).toHaveLength(3);
+  expect(calls[2]).toContain("Draft 2");
+  expect(calls[2]).not.toContain("Draft 1");
+  expect(threadService.getMessages(second.threadId, userId)).toHaveLength(4);
+  expect(threadService.getMessages(first.threadId, userId)).toEqual(previous);
+  expect(repository().get(userId, plan.id)).toEqual(before);
+  expect(receipts()).toEqual([first, second]);
+
+  getSqlite().prepare("DELETE FROM messages WHERE id=?").run(detail.assistantMessageId);
+  expect(await execution(first)).toMatchObject({
+    messageAvailable: false, threadAvailable: true, artifactStatus: "missing", reason: expect.stringContaining("消息"),
+  });
+  getSqlite().prepare("UPDATE threads SET status='deleted' WHERE id=?").run(first.threadId);
+  expect(await execution(first)).toMatchObject({ threadAvailable: false, reason: expect.stringContaining("线程") });
+  expect(await execution(second)).toEqual(original);
+  expect(calls).toHaveLength(3);
 }, 20000);
 
 it("leaves no thread, messages or Run after a missing model or late SQLite rollback", async () => {
@@ -370,11 +418,19 @@ it.each(["allow", "cancel"])(
         timeout: 8000,
       });
       const pending = (await status()).pendingApproval!;
-      expect(await execution(binding)).toMatchObject({
+      const location = {
         status: "waiting_approval",
         runId: run.id,
+        assistantMessageId: run.assistantMessageId,
+        threadId: run.threadId,
+        approvalId: pending.id,
+        toolCallId: createHash("sha256").update("call-read-0").digest("hex"),
+        source: { purpose: "report", relativePath: "note.txt" },
         delivery: { event: "approval", status: "unavailable" },
-      });
+      };
+      const detail = await execution(binding);
+      expect(detail).toMatchObject(location);
+      expect(JSON.stringify(detail)).not.toMatch(/call-read-0|sessionId|workspaceRoot|inputHash/);
       expect(calls).toHaveLength(1);
       now += week;
       await host.wake("timer");
@@ -385,6 +441,8 @@ it.each(["allow", "cancel"])(
           .get(plan.id, now),
       ).toBe("overlap");
       expect(receipts()).toEqual([binding]);
+      const page = await listScheduleHistory(userId, plan.id, { limit: 1, filter: "pending" });
+      expect(page).toMatchObject({ results: [location], nextCursor: null });
       repository().change(userId, plan.id, plan.version, "pause", now);
       await host.wake("change");
       expect((await status()).pendingApproval?.id).toBe(pending.id);
@@ -414,6 +472,7 @@ it.each(["allow", "cancel"])(
         expect(calls).toHaveLength(2);
       }
       expect(repository().get(userId, plan.id).state).toBe("paused");
+      expect((await listScheduleHistory(userId, plan.id, { limit: 1, filter: "pending" })).results).toEqual([]);
     } finally {
       capabilities.requiresApproval = original;
       requestRead = false;

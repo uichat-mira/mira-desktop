@@ -31,7 +31,7 @@ declare global {
       backendUrl: string;
     };
     desktopSchedule?: {
-      onOpen: (listener: (target: import("./shared/platform/desktopRuntime").ScheduleTarget) => void) => () => void;
+      onOpen: (listener: (target: import("./shared/platform/desktopRuntime").ScheduleOpen) => void) => () => void;
     };
     desktopShell?: {
       openExternal: (url: string) => Promise<unknown>;
