@@ -1,4 +1,4 @@
-import { remoteMessage } from "./access.js";
+import { isThreadAccessError, remoteMessage } from "./access.js";
 import type { FastifyInstance } from "fastify";
 import fs from "node:fs/promises";
 import path from "node:path";
@@ -11,7 +11,6 @@ import {
   THREAD_NOT_FOUND_MESSAGE,
 } from "@/utils/index.js";
 import { badRequest, forbidden, notFound, routeHandler } from "@/utils/route-errors.js";
-import { isThreadAccessError } from "./access.js";
 import { threadRouteSchemas } from "./schemas.js";
 import type {
   ChatWorkspaceMutationBody,
@@ -48,15 +47,26 @@ export const registerThreadRoutes = async (app: FastifyInstance) => {
     }),
   );
 
-  app.get<{ Params: { id: string } }>(
+  app.get<{
+    Params: { id: string };
+    Querystring: { limit?: number; beforeMessageId?: string };
+  }>(
     "/threads/:id",
     { schema: threadRouteSchemas.getThread },
     routeHandler("Failed to get thread", async (request) => {
       const userId = request.authUser!.id;
-      const result = threadService.getThreadById(request.params.id, userId);
-      if(result && (request.remoteDevice||request.cloudRemoteCaller))result.messages=result.messages.map(remoteMessage);
+      const { limit, beforeMessageId } = request.query;
+      if (limit === undefined && beforeMessageId !== undefined) {
+        throw badRequest("beforeMessageId requires limit");
+      }
+      const result = limit === undefined
+        ? threadService.getThreadById(request.params.id, userId)
+        : threadService.getThreadHistoryPage(request.params.id, userId, limit, beforeMessageId);
       if (!result) {
         throw notFound(THREAD_NOT_FOUND_MESSAGE);
+      }
+      if (request.remoteDevice || request.cloudRemoteCaller) {
+        result.messages = result.messages.map(remoteMessage);
       }
       return success(result);
     }),

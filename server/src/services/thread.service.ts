@@ -240,15 +240,14 @@ const isLegacyAssistantUiTextSuppressed = (
   !Array.isArray(metadata.assistantUi) &&
   (metadata.assistantUi as { textWasEmpty?: unknown }).textWasEmpty === true;
 
-const toThreadResponse = (
+const buildThreadResponse = (
   thread: Thread,
-  messages?: Message[],
+  messageCount: number,
+  lastContent?: string | null,
 ): ThreadResponse => {
-  const messageCount = messages?.length ?? 0;
-  const lastMessage = messages?.length
-    ? messages[messages.length - 1].content.substring(0, 50) +
-      (messages[messages.length - 1].content.length > 50 ? "..." : "")
-    : undefined;
+  const lastMessage = lastContent == null
+    ? undefined
+    : lastContent.substring(0, 50) + (lastContent.length > 50 ? "..." : "");
 
   return {
     id: thread.id,
@@ -270,34 +269,11 @@ const toThreadResponse = (
   };
 };
 
-// 优化版本：从预计算的统计数据转换
-const toThreadResponseFromStats = (
-  thread: ThreadWithMessageCount,
-): ThreadResponse => {
-  const lastMessage = thread.lastMessageContent
-    ? thread.lastMessageContent.substring(0, 50) +
-      (thread.lastMessageContent.length > 50 ? "..." : "")
-    : undefined;
+const toThreadResponse = (thread: Thread, messages?: Message[]) =>
+  buildThreadResponse(thread, messages?.length ?? 0, messages?.at(-1)?.content);
 
-  return {
-    id: thread.id,
-    title: thread.title || "新对话",
-    modelName: thread.modelName ?? null,
-    workspaceId: thread.workspaceId ?? null,
-    knowledgeBaseId: thread.knowledgeBaseId,
-    roleId: thread.roleId ?? null,
-    agentExecutionStrength: thread.agentExecutionStrength ?? null,
-    toolApprovalThreshold: thread.toolApprovalThreshold ?? null,
-    imageEnabled: thread.imageEnabled ?? false,
-    contextSummary: thread.contextSummary ?? null,
-    contextSummaryUpdatedAt: thread.contextSummaryUpdatedAt ?? null,
-    status: thread.status,
-    createdAt: thread.createdAt,
-    updatedAt: thread.updatedAt,
-    messageCount: thread.messageCount,
-    lastMessage,
-  };
-};
+const toThreadResponseFromStats = (thread: ThreadWithMessageCount) =>
+  buildThreadResponse(thread, thread.messageCount, thread.lastMessageContent || undefined);
 
 const toChatWorkspaceResponse = (
   workspace: {
@@ -401,6 +377,23 @@ export const threadService = {
     return {
       ...toThreadResponse(result.thread, result.messages),
       messages: result.messages.map(toMessageResponse),
+    };
+  },
+
+  getThreadHistoryPage(
+    id: string,
+    userId: number,
+    limit: number,
+    beforeMessageId?: string,
+  ) {
+    const result = threadRepository.findHistoryPage(id, userId, limit, beforeMessageId);
+    if (!result) return null;
+
+    const { thread, messages, previousMessageId } = result;
+    return {
+      ...buildThreadResponse(thread, thread.messageCount, thread.lastMessageContent),
+      messages: messages.map(toMessageResponse),
+      historyPage: { previousMessageId },
     };
   },
 

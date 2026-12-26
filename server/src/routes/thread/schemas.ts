@@ -175,6 +175,17 @@ export const threadWithMessagesSchema = {
   required: [...threadSchema.required, "messages"],
   properties: {
     ...threadSchema.properties,
+    historyPage: {
+      type: "object",
+      description: "Only returned for paged history reads.",
+      required: ["previousMessageId"],
+      properties: {
+        previousMessageId: {
+          type: ["string", "null"],
+          description: "ID immediately preceding the first message in this window, or null at the start.",
+        },
+      },
+    },
     messages: {
       type: "array",
       description: "Messages ordered by the service for conversation display.",
@@ -389,8 +400,26 @@ export const threadRouteSchemas = {
     summary: "Get thread detail with messages",
     operationId: "getThread",
     params: idParamsSchema,
+    querystring: {
+      type: "object",
+      additionalProperties: false,
+      properties: {
+        limit: {
+          type: "integer",
+          minimum: 1,
+          maximum: 500,
+          description: "Return only the newest N messages. Omit for the complete thread.",
+        },
+        beforeMessageId: {
+          type: "string",
+          minLength: 1,
+          description: "Exclusive cursor. Pass the first returned message ID with limit to load older messages.",
+        },
+      },
+    },
     response: {
       200: successEnvelope(threadWithMessagesSchema),
+      400: errorEnvelope,
       404: errorEnvelope,
       500: errorEnvelope,
     },

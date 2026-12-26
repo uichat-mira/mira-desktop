@@ -1,14 +1,19 @@
 import assert from "node:assert/strict";
 import fs from "node:fs";
-import { afterAll, test } from "vitest";
+import { afterAll, test, vi } from "vitest";
 import Fastify from "fastify";
 import { initializeAuthDatabase, createLocalLoginAccessToken } from "@/db/auth.db";
 import { initializeKnowledgeBaseDatabase } from "@/db/knowledge-base.db";
 import { initializeModelConfigDatabase } from "@/db/model-config.db";
 import { initializeRoleDatabase } from "@/db/role.db";
 import { initializeThreadDatabase } from "@/db/thread.db";
-import { resetDatabaseClients } from "@/db/index.js";
-import { knowledgeBaseRepository, roleRepository, userRepository } from "@/db/repositories";
+import { getSqlite, resetDatabaseClients } from "@/db/index.js";
+import {
+  knowledgeBaseRepository,
+  roleRepository,
+  threadRepository,
+  userRepository,
+} from "@/db/repositories";
 import threadRoute from "@/routes/thread/index.js";
 import { getLoggerConfig } from "@/logger";
 import { utilityModel } from "@/language-models/utility-model.js";
@@ -17,7 +22,6 @@ import { threadService } from "@/services/thread.service.js";
 import { managedMediaCleanupService } from "@/services/managed-media-cleanup.service.js";
 import { logFilesService } from "@/services/log-files.service.js";
 import { privateAgentWorkspaceService } from "@/services/agent-workspace.service.js";
-import { vi } from "vitest";
 import { createTimestampedTestArtifactPath } from "@/test-support/artifacts.js";
 
 const testDbPath = createTimestampedTestArtifactPath("db", "rag-demo-thread-routes", ".sqlite");
@@ -37,6 +41,192 @@ afterAll(() => {
     fs.rmSync(testDbPath, { force: true });
   } catch {
     // ignore cleanup failure on Windows file locking
+  }
+});
+
+const createHistoryUser = () =>
+  userRepository.create({
+    username: `user-${crypto.randomUUID()}`,
+    passwordHash: "hash",
+    role: "user",
+    isActive: true,
+  });
+
+const historyHeaders = (user: ReturnType<typeof createHistoryUser>) => ({
+  authorization: `Bearer ${createLocalLoginAccessToken({
+    id: user.id,
+    username: user.username,
+    role: user.role,
+  })}`,
+});
+
+test("GET /threads/:id pages history in canonical order with whole-thread stats", async () => {
+  const app = Fastify();
+  app.setErrorHandler(sendRouteError);
+  const user = createHistoryUser();
+  const headers = historyHeaders(user);
+  app.addHook("preHandler", async (request) => {
+    if (request.headers["x-test-remote"]) {
+      request.remoteDevice = {
+        id: "test-device",
+        userId: user.id,
+        name: "test",
+        platform: "android",
+        publicKey: null,
+        tokenHash: "hash",
+        permissions: ["threads:read"],
+        createdAt: "2026-08-01T00:00:00.000Z",
+        lastSeenAt: null,
+      };
+    }
+  });
+  await app.register(threadRoute);
+  const thread = threadService.createThread({ userId: user.id });
+  const read = async (query: string, remote = false) => {
+    const response = await app.inject({
+      method: "GET",
+      url: `/threads/${thread.id}${query}`,
+      headers: remote ? { ...headers, "x-test-remote": "1" } : headers,
+    });
+    assert.equal(response.statusCode, 200, response.body);
+    return response.json().data;
+  };
+
+  try {
+    const empty = await read("?limit=500");
+    assert.deepEqual(empty.messages, []);
+    assert.deepEqual(empty.historyPage, { previousMessageId: null });
+
+    // Deliberately disagree with both lexical ID order and insertion order.
+    const insert = getSqlite().prepare(
+      "INSERT INTO messages(id, thread_id, role, content, parts_json, created_at) VALUES (?, ?, 'assistant', ?, ?, ?)",
+    );
+    const entries = [
+      ["z", "02"],
+      ["k", "01"],
+      ["a", "02"],
+      ["y", "02"],
+      ["b", "02"],
+    ] as const;
+    for (const [id, day] of entries) {
+      const parts = [
+        { type: "text", text: id },
+        { type: "data", name: "durable-activity", value: { kind: "model_thinking" } },
+      ];
+      insert.run(id, thread.id, id, JSON.stringify(parts), `2026-08-${day}T00:00:00.000Z`);
+    }
+
+    const full = await read("");
+    assert.equal("historyPage" in full, false);
+    assert.deepEqual(full.messages.map(({ id }: { id: string }) => id), ["k", "z", "a", "y", "b"]);
+    assert.equal(full.messages[4].parts.length, 2);
+    const remoteFull = await read("", true);
+    assert.equal("historyPage" in remoteFull, false);
+    assert.equal(remoteFull.messages.length, 5);
+    assert.equal(remoteFull.messages[4].parts.length, 1);
+    const latest = await read("?limit=2");
+    const middle = await read("?limit=2&beforeMessageId=y");
+    const oldest = await read("?limit=2&beforeMessageId=z");
+    assert.deepEqual(latest.historyPage, { previousMessageId: "a" });
+    assert.deepEqual(middle.historyPage, { previousMessageId: "k" });
+    assert.deepEqual(oldest.historyPage, { previousMessageId: null });
+    assert.deepEqual(latest.messages, full.messages.slice(3));
+    assert.deepEqual(middle.messages, full.messages.slice(1, 3));
+    assert.deepEqual(oldest.messages, full.messages.slice(0, 1));
+    const pastStart = await read("?limit=1&beforeMessageId=k");
+    assert.deepEqual(pastStart.messages, []);
+    assert.deepEqual(pastStart.historyPage, { previousMessageId: null });
+    for (const page of [latest, middle, oldest, pastStart]) {
+      assert.equal(page.messageCount, 5);
+      assert.equal(page.lastMessage, "b");
+    }
+    const remote = await read("?limit=1", true);
+    assert.deepEqual(remote.messages[0].parts, [{ type: "text", text: "b" }]);
+  } finally {
+    await app.close();
+  }
+});
+
+test("GET /threads/:id bounds history body size without a full detail read", async () => {
+  const app = Fastify();
+  app.setErrorHandler(sendRouteError);
+  await app.register(threadRoute);
+  const user = createHistoryUser();
+  const headers = historyHeaders(user);
+  const { id } = threadService.createThread({ userId: user.id });
+  const sqlite = getSqlite();
+  const insert = sqlite.prepare(
+    "INSERT INTO messages(id, thread_id, role, content, created_at) VALUES (?, ?, 'user', ?, ?)",
+  );
+  const content = "x".repeat(1024);
+  sqlite.transaction(() => {
+    for (let i = 0; i < 1000; i++) {
+      insert.run(`msg-${i}`, id, content, "2026-12-01T00:00:00.000Z");
+    }
+  })();
+
+  const fullRead = vi.spyOn(threadRepository, "findByIdWithMessages");
+  try {
+    const url = `/threads/${id}`;
+    const page = await app.inject({ method: "GET", url: `${url}?limit=60`, headers });
+    assert.equal(page.statusCode, 200);
+    assert.equal(fullRead.mock.calls.length, 0);
+    const data = page.json().data;
+    assert.equal(data.messageCount, 1000);
+    assert.equal(data.messages.length, 60);
+    assert.equal(data.historyPage.previousMessageId, "msg-939");
+    assert.equal(data.lastMessage, "x".repeat(50) + "...");
+
+    const full = await app.inject({ method: "GET", url, headers });
+    assert.equal(full.statusCode, 200);
+    assert.equal(full.json().data.messages.length, 1000);
+    assert.ok(page.rawPayload.byteLength < full.rawPayload.byteLength / 10);
+  } finally {
+    fullRead.mockRestore();
+    await app.close();
+  }
+});
+
+test("GET /threads/:id validates history options and scopes thread and cursor to owner", async () => {
+  const app = Fastify();
+  app.setErrorHandler(sendRouteError);
+  await app.register(threadRoute);
+  const user = createHistoryUser();
+  const headers = historyHeaders(user);
+  const thread = threadService.createThread({ userId: user.id });
+  const sibling = threadService.createThread({ userId: user.id });
+  const foreign = threadService.createThread({ userId: createHistoryUser().id });
+  const get = (query: string, id = thread.id) =>
+    app.inject({ method: "GET", url: `/threads/${id}?${query}`, headers });
+
+  try {
+    for (const query of [
+      "limit=0",
+      "limit=501",
+      "limit=1.5",
+      "limit=bad",
+      "beforeMessageId=x",
+      "limit=1&beforeMessageId=",
+    ]) {
+      assert.equal((await get(query)).statusCode, 400, query);
+    }
+    const anonymous = await app.inject(`/threads/${thread.id}?limit=1`);
+    assert.equal(anonymous.statusCode, 401);
+    assert.equal((await get("limit=1", foreign.id)).statusCode, 404);
+    const missing = await get("limit=1&beforeMessageId=missing");
+    assert.equal(missing.statusCode, 404);
+    const insert = getSqlite().prepare(
+      "INSERT INTO messages(id, thread_id, role, content) VALUES (?, ?, 'user', 'private')",
+    );
+    for (const { id } of [sibling, foreign]) {
+      const cursor = crypto.randomUUID();
+      insert.run(cursor, id);
+      const response = await get(`limit=1&beforeMessageId=${cursor}`);
+      assert.equal(response.statusCode, 404);
+      assert.equal(response.json().message, missing.json().message);
+    }
+  } finally {
+    await app.close();
   }
 });
 

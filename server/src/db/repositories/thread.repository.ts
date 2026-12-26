@@ -1,4 +1,4 @@
-import { and, asc, desc, eq, sql } from "drizzle-orm";
+import { and, asc, desc, eq, getTableColumns, inArray, sql } from "drizzle-orm";
 import { getDb } from "@/db";
 import {
   messages,
@@ -21,6 +21,20 @@ export interface ThreadWithMessageCount extends Thread {
   messageCount: number;
   lastMessageContent: string | null;
 }
+
+// Resolve the newest row before reading its body so the sort only sees keys.
+const selectThreadWithStats = {
+  ...getTableColumns(threads),
+  messageCount: sql<number>`(
+    SELECT COUNT(*) FROM messages WHERE thread_id = threads.id
+  )`.as("message_count"),
+  lastMessageContent: sql<string | null>`(
+    SELECT content FROM messages WHERE rowid = (
+      SELECT rowid FROM messages WHERE thread_id = threads.id
+      ORDER BY created_at DESC, rowid DESC LIMIT 1
+    )
+  )`.as("last_message_content"),
+};
 
 const selectMessageColumns = {
   id: messages.id,
@@ -74,44 +88,14 @@ export const threadRepository = {
     const orderColumn =
       filters.sortBy === "createdAt" ? threads.createdAt : threads.updatedAt;
 
-    // 使用子查询获取每个线程的消息数量和最后一条消息
-    const messageCountSubquery = sql<number>`(
-      SELECT COUNT(*) FROM messages WHERE ${messages.threadId} = ${threads.id}
-    )`;
-    const lastMessageSubquery = sql<string | null>`(
-      SELECT content FROM messages 
-      WHERE ${messages.threadId} = ${threads.id}
-      ORDER BY created_at DESC, rowid DESC LIMIT 1
-    )`;
-
-    // 手动映射结果，避免类型转换问题
-    const results = db
-      .select({
-        id: threads.id,
-        title: threads.title,
-        modelName: threads.modelName,
-        workspaceId: threads.workspaceId,
-        knowledgeBaseId: threads.knowledgeBaseId,
-        roleId: threads.roleId,
-        imageEnabled: threads.imageEnabled,
-        agentExecutionStrength: threads.agentExecutionStrength,
-        toolApprovalThreshold: threads.toolApprovalThreshold,
-        contextSummary: threads.contextSummary,
-        contextSummaryUpdatedAt: threads.contextSummaryUpdatedAt,
-        status: threads.status,
-        createdAt: threads.createdAt,
-        updatedAt: threads.updatedAt,
-        messageCount: messageCountSubquery.as("message_count"),
-        lastMessageContent: lastMessageSubquery.as("last_message_content"),
-      })
+    return db
+      .select(selectThreadWithStats)
       .from(threads)
       .where(and(...conditions))
       .orderBy(
         filters.sortOrder === "asc" ? asc(orderColumn) : desc(orderColumn),
       )
       .all();
-
-    return results as ThreadWithMessageCount[];
   },
 
   findById(id: string, userId?: number): Thread | undefined {
@@ -149,6 +133,55 @@ export const threadRepository = {
       .all();
 
     return { thread, messages: messagesResult };
+  },
+
+  findHistoryPage(
+    id: string,
+    userId: number,
+    limit: number,
+    beforeMessageId?: string,
+  ) {
+    return getDb().transaction((tx) => {
+      const thread = tx
+        .select(selectThreadWithStats)
+        .from(threads)
+        .where(and(eq(threads.id, id), eq(threads.userId, userId)))
+        .get();
+      if (!thread) return null;
+
+      const belongsToThread = eq(messages.threadId, id);
+      const cursor = beforeMessageId === undefined
+        ? undefined
+        : tx
+            .select({ createdAt: messages.createdAt, rowId: sql<number>`rowid` })
+            .from(messages)
+            .where(and(belongsToThread, eq(messages.id, beforeMessageId)))
+            .get();
+      if (beforeMessageId !== undefined && !cursor) return null;
+
+      // Read one extra key for lineage, never its parts or metadata.
+      const keys = tx
+        .select({ id: messages.id })
+        .from(messages)
+        .where(and(
+          belongsToThread,
+          cursor
+            ? sql`(${messages.createdAt}, rowid) < (${cursor.createdAt}, ${cursor.rowId})`
+            : undefined,
+        ))
+        .orderBy(desc(messages.createdAt), sql`rowid desc`)
+        .limit(limit + 1)
+        .all();
+      const previousMessageId = keys[limit]?.id ?? null;
+      const pageIds = keys.slice(0, limit).map((key) => key.id);
+      const page = tx
+        .select(selectMessageColumns)
+        .from(messages)
+        .where(inArray(messages.id, pageIds))
+        .orderBy(asc(messages.createdAt), sql`rowid asc`)
+        .all();
+      return { thread, messages: page, previousMessageId };
+    });
   },
 
   create(data: Omit<NewThread, "id" | "createdAt" | "updatedAt">): Thread {
