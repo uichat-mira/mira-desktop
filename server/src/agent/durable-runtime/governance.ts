@@ -17,6 +17,7 @@ import { createInvocationInputHash } from "../approval-fingerprint";
 import { agentRunStore } from "../run-store";
 import { isAgentRunCancellationRequested } from "../run-control";
 import { freezeNativeCall, invokeFrozenNativeCall, type NativeInvocationResult } from "./invocation";
+import type { TerminalDevRuntimeFacts } from "@/tools/terminal/dev-runtime-facts";
 
 import { skillReadScope, parseSkillPath, type SkillReadInvocation } from "@/skills/native-read";
 import { projectNativeResult } from "./native-images";
@@ -76,6 +77,8 @@ export function createDurableGovernance(state: DurableHostContext, durableApprov
   fingerprints?: Record<string,string>;
   browserAuthority?:LocalChujieAuthorityBinding;
   vision?:boolean;
+  /** Facts shared with the delegated Child; the projection probes once. */
+  devRuntime?: TerminalDevRuntimeFacts;
   /** Recovered native unsafe owner is being aborted by Durable. */
   ownerInterrupted?:boolean;
 } = {}) {

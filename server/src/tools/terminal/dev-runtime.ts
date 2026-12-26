@@ -41,7 +41,7 @@ export type TerminalDevRuntimeResolution = {
   components: Record<RuntimeComponentName, TerminalDevRuntimeComponentStatus>;
 };
 
-const componentCommands = {
+export const componentCommands = {
   node: "node",
   npm: "npm",
   npx: "npx",

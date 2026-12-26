@@ -4,6 +4,10 @@ import { sharedOfficeTool } from "@/integrations/feishu-office/bot-identity";
 import { isSharedAudience } from "@/integrations/pi-channel/bindings";
 import { feishuHistoryAvailable } from "@/integrations/feishu/history";
 import { allowsImages } from "@/tools/native/generate-image.tool";
+import {
+  createTerminalDevRuntimeFacts,
+  type TerminalDevRuntimeFacts,
+} from "@/tools/terminal/dev-runtime-facts";
 import { WORKSPACE_PRESENTATION } from "@ui-chat-mira/core";
 import { section } from "@earendil-works/pi-durable";
 import { getHarnessEnvironmentSnapshot } from "@/harness/environment";
@@ -92,9 +96,16 @@ export async function prepareDurableContext(state: DurableHostContext): Promise<
 export function createDurableCapabilitySections(
   state: DurableHostContext,
   canonicalId: (name: string) => string | undefined,
-  options: {catalog?: NativeSkillCatalog; contextWindow?: number; parentAllows?: (id:string)=>boolean} = {},
+  options: {
+    catalog?: NativeSkillCatalog;
+    contextWindow?: number;
+    parentAllows?: (id: string) => boolean;
+    /** Shared by this scope and its delegated Child; one probe per environment. */
+    devRuntime?: TerminalDevRuntimeFacts;
+  } = {},
 ) {
   const shell = getHarnessEnvironmentSnapshot().terminal.shellProfile;
+  const devRuntime = options.devRuntime ?? createTerminalDevRuntimeFacts();
   const definitions = listToolDefinitions();
   const profiles = resolveHarnessCapabilityProfiles(definitions);
   const requested = resolveRequestedToolGroupHints(definitions, state.requestedToolGroupIds);
@@ -115,13 +126,23 @@ export function createDurableCapabilitySections(
       }
       return renderDirectory([...connectors.values()], scope, options.catalog, !!options.parentAllows, budget);
     }),
-    section("environment", () => {
+    section("environment", async ({ agent }) => {
+      const shared = isSharedAudience(state.channelAccess);
+      // Only a private scope that holds the terminal tool learns the host CLI
+      // facts. The native Agent snapshot is the live authorized scope, so a
+      // later request without terminal drops the facts with this section.
+      const terminal = !shared && [...agent.tools, ...agent.deferred]
+        .some(tool => canonicalId(tool.name) === "terminal");
+      const devTools = terminal
+        ? await devRuntime.environmentFacts({ workspaceRoot: state.workspaceRoot, shell: shell.shell })
+        : undefined;
       return [
         `Platform: ${process.platform}`,
-        ...(isSharedAudience(state.channelAccess)
+        ...(shared
           ? ["Workspace root: /workspace. Only this conversation's files and shared capabilities are available. Explain unavailable private resources to the user."]
           : [`Host shell: ${shell.shellFamily} (${shell.shell})`,
             state.workspaceRoot ? `Workspace root: ${state.workspaceRoot}` : "No workspace root assigned."]),
+        ...(devTools ? [devTools] : []),
         ...(state.workspaceRoot ? ["Workspace directory arguments use paths relative to the workspace root (\".\" for the root), not the absolute host path. Follow each tool schema."] : []),
         "Use tools within the current governed scope; operations may require user approval.",
       ].join("\n");
