@@ -1,4 +1,5 @@
 // @vitest-environment jsdom
+import { VirtuosoMockContext } from "react-virtuoso";
 import assert from "node:assert/strict";
 import { act, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
@@ -162,18 +163,18 @@ test("UChatThreadView keeps attachments functional in the compact user message e
           parts: [
             { type: "text", text: "question" },
             {
-              type: "image",
-              source: "/attachments/diagram.png",
-              name: "diagram.png",
-              mimeType: "image/png",
-              assetId: "image-1",
-            },
-            {
               type: "file",
               source: "/attachments/report.pdf",
               name: "report.pdf",
               mimeType: "application/pdf",
               assetId: "file-1",
+            },
+            {
+              type: "image",
+              source: "/attachments/diagram.png",
+              name: "diagram.png",
+              mimeType: "image/png",
+              assetId: "image-1",
             },
           ],
         }),
@@ -212,6 +213,8 @@ test("UChatThreadView keeps attachments functional in the compact user message e
 
   fireEvent.click(screen.getByRole("button", { name: "Delete" }));
   assert.equal(screen.queryByRole("img", { name: "diagram.png" }), null);
+  fireEvent.change(editor, { target: { value: "edited after removal" } });
+  assert.equal(screen.queryByRole("img", { name: "diagram.png" }), null);
   fireEvent.click(screen.getByRole("button", { name: "Save" }));
 
   await waitFor(() => {
@@ -222,7 +225,7 @@ test("UChatThreadView keeps attachments functional in the compact user message e
     | undefined;
   assert.deepEqual(submittedParts?.[0], {
     type: "text",
-    text: "first line\nsecond line\nthird line",
+    text: "edited after removal",
   });
   assert.equal(submittedParts?.some((part) => part.type === "image"), false);
   assert.equal(submittedParts?.some((part) => part.type === "file"), true);
@@ -1231,4 +1234,92 @@ test("one process viewport spans thinking, public commentary and later tools, ex
     expect(viewport.querySelectorAll("[data-durable-activity-id]")).toHaveLength(2);
     expect(viewport).not.toContainElement(screen.getByText("Final standings."));
   }
+});
+
+test("long histories mount a window and resolve exact offscreen focus only once", async () => {
+  const messages = Array.from({ length: 501 }, (_, i) => baseAssistantMessage({
+    id: "m" + i, threadId: "A", parentId: "p" + i,
+    parts: [
+      { type: "text", id: "entry:1:0", text: "Reply " + i },
+      { type: "data", name: "durable-activity", value: {
+        id: "outcome:" + i, conversationId: 1, kind: "run_outcome",
+        status: "answered", answerEntryId: 1, effectsUncertain: false,
+      } },
+    ],
+  }));
+  const focus = { threadId: "A", requestId: 1, messageId: "m31", textId: "entry:1:0" };
+  const view = (request?: typeof focus, list = messages) => (
+    <VirtuosoMockContext.Provider value={{ viewportHeight: 600, itemHeight: 96 }}>
+      <UChatThreadView {...threadView("A").props} messages={list} focus={request} />
+    </VirtuosoMockContext.Provider>
+  );
+  const { container, rerender } = render(view());
+  const row = (id: string) => container.querySelector('[data-uchat-message-id="' + id + '"]');
+  await waitFor(() => expect(row("m500")).toBeInTheDocument());
+  expect(row("m31")).toBeNull();
+  expect(container.querySelectorAll("[data-uchat-message-id]").length).toBeLessThan(25);
+  rerender(view(focus));
+  await waitFor(() => expect(row("m31")?.querySelector('[data-durable-text-id="entry:1:0"]')).toHaveFocus());
+  const input = screen.getByPlaceholderText("Type");
+  input.focus();
+  rerender(view({ ...focus }, [...messages, baseAssistantMessage({ id: "m501", threadId: "A" })]));
+  await act(async () => { await new Promise(requestAnimationFrame); });
+  expect(document.activeElement).toBe(input);
+  rerender(view({ ...focus, requestId: 2, messageId: "m480" }));
+  rerender(threadView("B"));
+  await act(async () => { await new Promise(requestAnimationFrame); });
+  expect(document.activeElement).not.toHaveTextContent("Reply 480");
+});
+
+test("an initial trajectory jump waits until the measured row becomes visible", async () => {
+  const messages = Array.from({ length: 80 }, (_, i) => baseAssistantMessage({
+    id: "cold-" + i, threadId: "A", parentId: "parent-" + i,
+  }));
+  const { container } = render(
+    <VirtuosoMockContext.Provider value={{ viewportHeight: 600, itemHeight: 96 }}>
+      <UChatThreadView {...threadView("A").props} messages={messages}
+        focus={{ threadId: "A", messageId: "cold-12", requestId: 2 }} />
+    </VirtuosoMockContext.Provider>,
+  );
+  const viewport = container.querySelector<HTMLElement>("[aria-busy]")!;
+  viewport.style.visibility = "hidden";
+  const row = await waitFor(() => {
+    const item = container.querySelector('[data-uchat-message-id="cold-12"]');
+    expect(item).toBeInTheDocument();
+    return item!;
+  });
+  await act(async () => { await new Promise(requestAnimationFrame); });
+  expect(row).not.toHaveFocus();
+  viewport.style.visibility = "visible";
+  await waitFor(() => expect(row).toHaveFocus());
+});
+
+test("recycling an edited row keeps the draft and removed images without taking focus", async () => {
+  const messages = Array.from({ length: 90 }, (_, i) => baseAssistantMessage({
+    id: "m" + i, threadId: "A", parentId: "p" + i,
+  }));
+  messages.push(baseUserMessage({
+    id: "editing", threadId: "A", parts: [
+      { type: "text", text: "original" },
+      { type: "image", name: "draft.png", source: "/draft.png", mimeType: "image/png", assetId: "img" },
+    ],
+  }));
+  const submit = vi.fn();
+  const view = (focus?: { threadId: string; messageId: string; requestId: number }) => (
+    <VirtuosoMockContext.Provider value={{ viewportHeight: 600, itemHeight: 96 }}>
+      <UChatThreadView {...threadView("A").props} messages={messages} focus={focus} onEditUserMessage={submit} />
+    </VirtuosoMockContext.Provider>
+  );
+  const { container, rerender } = render(view());
+  fireEvent.click(await screen.findByRole("button", { name: "Edit" }));
+  fireEvent.click(screen.getByRole("button", { name: "Delete" }));
+  fireEvent.change(screen.getByPlaceholderText("Edit"), { target: { value: "keep this draft" } });
+  rerender(view({ threadId: "A", messageId: "m4", requestId: 1 }));
+  await waitFor(() => expect(screen.queryByPlaceholderText("Edit")).toBeNull());
+  // Bring the edited row back with a jump to its neighbor.
+  rerender(view({ threadId: "A", messageId: "m89", requestId: 2 }));
+  await waitFor(() => expect(container.querySelector('[data-uchat-message-id="m89"]')).toHaveFocus());
+  expect(screen.getByPlaceholderText("Edit")).toHaveValue("keep this draft");
+  expect(screen.queryByRole("img", { name: "draft.png" })).toBeNull();
+  expect(submit).not.toHaveBeenCalled();
 });

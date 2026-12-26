@@ -18,6 +18,7 @@ import type {
   ChatThreadSelectionPolicy,
   ChatThread,
 } from "./types";
+import { mergeThreadMessagesPreservingRuntimeState } from "./reconcileThread";
 import { buildOutgoingUserParts } from "./send-utils";
 
 type ChatRuntimePolicies = {
@@ -69,132 +70,6 @@ const mergeMetadata = (
   ...(base ?? {}),
   ...patch,
 });
-
-const mergeMessagePartsPreservingRuntimeData = (
-  persistedParts: ChatMessagePart[],
-  currentParts: ChatMessagePart[],
-) => {
-  // Durable activity is an authoritative ordered snapshot, not a collection
-  // of append-only legacy trace fragments. Never reappend stale activity
-  // statuses to the persisted message during reconciliation.
-  const isDurable = (part: ChatMessagePart) =>
-    part.type === "data" && part.name === "durable-activity";
-  if (persistedParts.some(isDurable)) return persistedParts;
-  const runtimeDataParts = currentParts.filter((part): part is Extract<ChatMessagePart, { type: "data" }> => part.type === "data" && !isDurable(part));
-  if (runtimeDataParts.length === 0) {
-    return persistedParts;
-  }
-
-  const persistedDataKeys = new Set(
-    persistedParts
-      .filter(
-        (part): part is Extract<ChatMessagePart, { type: "data" }> =>
-          part.type === "data",
-      )
-      .map((part) => `${part.name}:${JSON.stringify(part.value)}`),
-  );
-
-  const nextRuntimeDataParts = runtimeDataParts.filter(
-    (part) => !persistedDataKeys.has(`${part.name}:${JSON.stringify(part.value)}`),
-  );
-
-  return nextRuntimeDataParts.length > 0
-    ? [...persistedParts, ...nextRuntimeDataParts]
-    : persistedParts;
-};
-
-const mergeThreadMessagesPreservingRuntimeState = (
-  persistedThread: ChatThread,
-  currentThread: ChatThread | null,
-): ChatThread => {
-  if (!currentThread || currentThread.messages.length === 0) {
-    return persistedThread;
-  }
-
-  const remainingCurrentMessages = [...currentThread.messages];
-  const mergedMessages = persistedThread.messages.map((persistedMessage, index) => {
-    const byIdIndex = remainingCurrentMessages.findIndex(
-      (message) => message.id === persistedMessage.id,
-    );
-    const fallbackIndex =
-      byIdIndex >= 0
-        ? byIdIndex
-        : remainingCurrentMessages.findIndex(
-            (message) =>
-              message.role === persistedMessage.role &&
-              message.parentId === persistedMessage.parentId &&
-              message.status !== "error",
-          );
-    const currentMessage =
-      fallbackIndex >= 0 ? remainingCurrentMessages.splice(fallbackIndex, 1)[0] : null;
-
-    if (!currentMessage) {
-      return persistedMessage;
-    }
-
-    if((persistedMessage.metadata?.agent as {runtime?:string}|undefined)?.runtime==="durable"){
-      return persistedMessage;
-    }
-    return {
-      ...persistedMessage,
-      parts: mergeMessagePartsPreservingRuntimeData(
-        persistedMessage.parts,
-        currentMessage.parts,
-      ),
-      toolTrace:
-        persistedMessage.toolTrace && persistedMessage.toolTrace.length > 0
-          ? persistedMessage.toolTrace
-          : currentMessage.toolTrace,
-      metadata:
-        currentMessage.metadata || persistedMessage.metadata
-          ? {
-              ...(currentMessage.metadata ?? {}),
-              ...(persistedMessage.metadata ?? {}),
-            }
-          : undefined,
-      errorMessage:
-        persistedMessage.errorMessage ?? currentMessage.errorMessage ?? undefined,
-      status:
-        persistedMessage.status === "complete" ? "complete" : currentMessage.status,
-    };
-  });
-
-  const optimisticUserMessages =
-    persistedThread.messages.length === 0
-      ? remainingCurrentMessages.filter(
-          (message) => message.role === "user" && message.status === "complete",
-        )
-      : [];
-  const erroredRuntimeMessages = remainingCurrentMessages.filter(
-    (message) => message.status === "error",
-  );
-  const latestPersistedMessage = persistedThread.messages.at(-1);
-  const runtimeAssistantTail =
-    latestPersistedMessage?.role === "user"
-      ? remainingCurrentMessages.filter(
-          (message) =>
-            message.role === "assistant" &&
-            message.status !== "error" &&
-            message.parentId === latestPersistedMessage.id &&
-            message.parts.length > 0,
-        )
-      : [];
-
-  return {
-    ...persistedThread,
-    messages:
-      optimisticUserMessages.length > 0 ||
-      runtimeAssistantTail.length > 0 ||
-      erroredRuntimeMessages.length > 0
-        ? [
-            ...mergedMessages,
-            ...optimisticUserMessages,
-            ...runtimeAssistantTail,
-            ...erroredRuntimeMessages,
-          ]
-        : mergedMessages,
-  };
-};
 
 const mergeToolTraceEntry = (
   current: ChatToolTraceEntry | undefined,

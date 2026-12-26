@@ -620,7 +620,8 @@ message.destroy();
 
 - UChat passes canonical received Markdown directly to `MarkdownText`: live text uses Streamdown streaming mode; committed and historical text uses static mode.
 - Mounting, switching threads, or settling a response must never replay an already received prefix. There is no artificial character playback queue.
-- Streamdown 2.5.0 native word/character animations are not enabled in Chat: mounting a nonempty stream animates previously received characters. Re-evaluate append-only visual motion separately from text visibility.
+- Chat uses Streamdown 2.8.4 without character or word animations. A chunk can replace a previous paragraph and start a new block at once. Render the entire current value, including corrections of equal length.
+- A virtualized UChat row can unmount and return. Keep editing and disclosure choices outside the row and treat a remount as a snapshot, never as a new stream.
 - Ordinary Markdown consumers retain the existing component defaults; code, math, Mermaid and workspace references keep their existing plugin contract.
 
 ## MarkdownEditor

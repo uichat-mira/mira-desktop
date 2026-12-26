@@ -52,7 +52,7 @@
     "react-typewriter-plus": "^1.0.3",
     "react-virtuoso": "^4.18.26",
     "shiki": "3.23.0",
-    "streamdown": "^2.5.0",
+    "streamdown": "^2.8.4",
     "yaml": "^2.9.0",
     "zustand": "^5.0.14"
   },
