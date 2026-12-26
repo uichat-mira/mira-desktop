@@ -3,10 +3,11 @@ import type Database from "better-sqlite3";
 import { conflict, ScheduleRepository, type Plan } from "@/db/repositories/schedule.repository";
 import { decideDue } from "./clock";
 import { validateSource } from "./definition";
+import type { Observation } from "./monitor";
 
 export type Accepted =
   | { kind: "admitted"; threadId: string; runId: string }
-  | { kind: "reminder" | "unchanged" | "failed" };
+  | { kind: "reminder" | "unchanged" | "failed" | "baseline" | "source_failed" | "source_invalid" };
 type Outcome = Accepted | { kind: "expired" | "confirm" | "overlap" };
 export type Offer = {
   plan: Plan;
@@ -14,6 +15,7 @@ export type Offer = {
   at: number;
   observedAt: number;
   requestId?: string;
+  observation?: Observation;
   // Call synchronously inside onAdmitted, or before a local notification.
   commit: (result: Accepted) => void;
 };
@@ -83,7 +85,7 @@ export async function dispatch(
     return;
   }
   const purpose = plan.definition.purpose;
-  const needsNetwork = purpose === "report" || purpose === "morning";
+  let observation: Observation | undefined;
   let recorded: Receipt | undefined;
   let closed = false;
   function commit(outcome: Outcome) {
@@ -115,13 +117,14 @@ export async function dispatch(
           throw conflict();
       }
       if (outcome.kind === "reminder" && purpose !== "reminder") throw conflict();
-      if (outcome.kind === "unchanged" && purpose !== "monitor") throw conflict();
+      if ((outcome.kind === "baseline" || outcome.kind === "unchanged") && !observation) throw conflict();
+      const snapshot = isRun || outcome.kind === "baseline" ? observation : undefined;
       const occurrence = randomUUID();
       db.prepare(
         `INSERT INTO schedule_occurrences
         (id,owner,plan_id,version,scheduled_at,request_id,from_at,recorded_at,decision,thread_id,run_id,
-          title,reminder,notification)
-        VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,
+          title,reminder,notification,fingerprint,source_revision)
+        VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,
       ).run(
         occurrence,
         owner,
@@ -137,6 +140,8 @@ export async function dispatch(
         plan.definition.title,
         purpose === "reminder" ? plan.definition.instructions : null,
         plan.definition.notification,
+        snapshot?.digest ?? null,
+        snapshot?.source.revision ?? null,
       );
       if (slot) {
         const next = repo.freeSlot(owner, id, live.definition, slot.next);
@@ -175,13 +180,30 @@ export async function dispatch(
   } else if (due?.action === "expired" || due?.action === "confirm") {
     commit({ kind: due.action });
   } else {
-    if (!receiver || (needsNetwork && busy(db, plan, true))) return;
-    if (needsNetwork && !(readOnline ? await readOnline() : online())) return;
-    if (!current()) throw conflict();
-    await validateSource(owner, plan.definition);
+    if (!receiver) return;
+    if (purpose === "monitor") {
+      const { inspectMonitor, monitorCursor } = await import("./monitor");
+      if (!current()) throw conflict();
+      const checked = await inspectMonitor(plan, at);
+      if (typeof checked === "string") {
+        commit({ kind: checked });
+        return recorded;
+      }
+      observation = checked;
+      const cursor = monitorCursor(owner, id);
+      if (!cursor || cursor === checked.digest) {
+        commit({ kind: cursor ? "unchanged" : "baseline" });
+        return recorded;
+      }
+    }
+    if (purpose !== "reminder") {
+      if (busy(db, plan, true) || !(readOnline ? await readOnline() : online())) return;
+      if (!current()) throw conflict();
+      if (!observation) await validateSource(owner, plan.definition);
+    }
     if (!current()) throw conflict();
     try {
-      await receiver({ plan, from, at, observedAt: time, requestId: manual?.requestId, commit });
+      await receiver({ plan, from, at, observedAt: time, requestId: manual?.requestId, observation, commit });
     } finally {
       closed = true;
     }

@@ -61,6 +61,14 @@ export function initializeScheduleDatabase(db: Database.Database = getSqlite()) 
         ALTER TABLE schedule_occurrences ADD COLUMN reminder TEXT;
         ALTER TABLE schedule_occurrences ADD COLUMN notification TEXT`);
     }
+    if (!occurrences.some((c) => c.name === "fingerprint")) {
+      db.exec(`ALTER TABLE schedule_occurrences ADD COLUMN fingerprint TEXT;
+        ALTER TABLE schedule_occurrences ADD COLUMN source_revision INTEGER;
+        ALTER TABLE schedule_occurrences ADD COLUMN source_read INTEGER;
+        ALTER TABLE schedule_occurrences ADD COLUMN source_offset INTEGER NOT NULL DEFAULT 0;
+        CREATE INDEX schedule_monitor_cursor ON schedule_occurrences(owner,plan_id,source_revision)
+          WHERE fingerprint IS NOT NULL`);
+    }
     // The login marker invalidates pending grants across account changes. It
     // cannot activate a session. Existing file plans require reconfirmation.
     const install = db.prepare("PRAGMA table_info(schedule_installation)").all() as { name: string }[];

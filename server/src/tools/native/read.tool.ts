@@ -148,8 +148,9 @@ export const readTool: ToolImplementation = {
 
     const scoped = scheduledRead.getStore();
     if (scoped) {
-      const text = await scoped(pathValue);
+      const { text, onPage } = await scoped(pathValue);
       const { text: body, ...page } = sliceGenericText(text, context.args);
+      onPage?.(page);
       return {
         structuredContent: {
           type: "read", path: pathValue, ...page,

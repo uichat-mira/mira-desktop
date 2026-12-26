@@ -1,10 +1,10 @@
-import { randomUUID } from "node:crypto";
+import { createHash, randomUUID } from "node:crypto";
 import { once } from "node:events";
 import fs from "node:fs";
 import http from "node:http";
 import path from "node:path";
 import { ROOT_CONVERSATION_ID } from "@earendil-works/pi-durable";
-import { afterAll, afterEach, beforeAll, beforeEach, expect, it, vi } from "vitest";
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { agentRunStore } from "@/agent/run-store";
 import {
   activeTrajectorySource,
@@ -31,6 +31,7 @@ import { readWorkspaceFileView } from "@/services/workspace-files.service";
 import { submitHostChat } from "@/routes/proxy-provider/host-chat";
 import { definitionSchema, validateSource, type Definition } from "./definition";
 import { registerScheduleExecution } from "./execution";
+import { monitorCursor } from "./monitor";
 import { readScheduleExecution } from "./outcome";
 import { ScheduleHost, type LocalSession } from "./host";
 
@@ -38,6 +39,8 @@ const friday = "2026-12-25T18:00:00+08:00";
 const at = Date.parse(friday);
 const week = 7 * 24 * 3600_000;
 let requestRead = false;
+let continueRead = false;
+let modelReply: "reject" | Promise<void> | undefined;
 const calls: string[] = [];
 const errors: unknown[] = [];
 // Count every completion, including any unexpected title or retry request.
@@ -45,6 +48,12 @@ const model = http.createServer(async (req, res) => {
   let body = "";
   for await (const chunk of req) body += chunk;
   calls.push(body);
+  if (modelReply === "reject") {
+    res.writeHead(400, { "Content-Type": "application/json" });
+    res.end(JSON.stringify({ error: { message: "fixture rejected" } }));
+    return;
+  }
+  if (!requestRead && modelReply) await modelReply;
   const packet = (delta: object, finish_reason: string | null) =>
     "data: " +
     JSON.stringify({
@@ -56,13 +65,15 @@ const model = http.createServer(async (req, res) => {
     }) +
     "\n\n";
   res.writeHead(200, { "Content-Type": "text/event-stream" });
-  if (requestRead) {
+  if (requestRead || continueRead) {
+    const offset = requestRead ? 0 : 400;
+    if (!requestRead) continueRead = false;
     requestRead = false;
     const tool = {
       index: 0,
-      id: "call-read",
+      id: "call-read-" + offset,
       type: "function",
-      function: { name: "read", arguments: JSON.stringify({ path: "note.txt" }) },
+      function: { name: "read", arguments: JSON.stringify({ path: "note.txt", offset }) },
     };
     res.end(
       packet({ role: "assistant", tool_calls: [tool] }, null) + packet({}, "tool_calls") + "data: [DONE]\n\n",
@@ -102,13 +113,17 @@ async function startHost() {
   await host.start();
 }
 
+const createUser = (username: string) =>
+  userRepository.create({ username, passwordHash: "x", role: "user", isActive: true });
+
 beforeEach(async () => {
   calls.length = errors.length = 0;
+  requestRead = continueRead = false;
   now = at - 3600_000;
   initializeScheduleDatabase();
   initializeChannelTables();
   initializeHarnessRuntime();
-  const user = userRepository.create({ username: "local", passwordHash: "x", role: "user", isActive: true });
+  const user = createUser("local");
   userId = user.id;
   session = verifyScheduleLogin(createLocalLoginAccessToken(user))!;
   await startHost();
@@ -130,6 +145,10 @@ function weeklyDefinition(workspace?: Definition["workspace"]) {
   });
 }
 const weekly = () => repository().create(userId, randomUUID(), weeklyDefinition(), now);
+async function createAuthorizedPlan(definition: Definition) {
+  const identity = await validateSource(userId, definition);
+  return repository().create(userId, randomUUID(), definition, now, identity);
+}
 type Binding = { id: string; planId: string; scheduledAt: number; threadId: string; runId: string };
 function receipts() {
   return getSqlite()
@@ -333,13 +352,7 @@ it.each(["allow", "cancel"])(
     const thread = threadService.createThread({ userId, title: "Manual", workspaceId: workspace.id });
     const { target } = await readWorkspaceFileView({ userId, source: { threadId: thread.id } }, "metadata");
     const definition = weeklyDefinition({ ...target, relativePath: "note.txt" });
-    const plan = repository().create(
-      userId,
-      randomUUID(),
-      definition,
-      now,
-      await validateSource(userId, definition),
-    );
+    const plan = await createAuthorizedPlan(definition);
     const capabilities = readTool.definition.capabilities;
     const original = capabilities.requiresApproval;
     // Simulate a stricter tool contract without replacing the registered implementation or approval gate.
@@ -408,3 +421,233 @@ it.each(["allow", "cancel"])(
   },
   20000,
 );
+
+describe("one authorized text monitor", () => {
+  const notified = vi.fn();
+  const digest = (text: string) => createHash("sha256").update(text).digest("hex");
+  const initial = "fixture-original";
+  const update = "fixture-changed";
+  let planId: string, threadId: string, file: string;
+  const cursor = () => monitorCursor(userId, planId);
+  const decisions = () =>
+    getSqlite()
+      .prepare("SELECT decision FROM schedule_occurrences WHERE plan_id=? ORDER BY recorded_at,rowid")
+      .pluck()
+      .all(planId);
+  function count(table: "threads" | "schedule_deliveries") {
+    return getSqlite().prepare(`SELECT count(*) FROM ${table}`).pluck().get();
+  }
+  function holdReply() {
+    let release!: () => void;
+    const wait = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    return { wait, release };
+  }
+  async function tick(index: number) {
+    now = at + index * 60_000;
+    await host.wake("timer");
+  }
+  async function completed(index: number, content = update) {
+    const item = receipts()[index];
+    expect(item).toBeDefined();
+    expect((await released(item)).status).toBe("completed");
+    expect((await submission(item.runId))?.id).toBeDefined();
+    expect(calls.at(-2)).not.toContain(content);
+    expect(calls.at(-1)).toContain(content);
+  }
+
+  beforeEach(async () => {
+    notified.mockClear();
+    host.setDelivery(notified);
+    const folder = path.join(root, "source");
+    fs.mkdirSync(folder);
+    file = path.join(folder, "note.txt");
+    fs.writeFileSync(file, initial);
+    const workspace = threadService.createChatWorkspace({ userId, name: "Monitor", rootPath: folder });
+    threadId = threadService.createThread({ userId, title: "Source", workspaceId: workspace.id }).id;
+    const { target } = await readWorkspaceFileView({ userId, source: { threadId } }, "metadata");
+    const definition = definitionSchema.parse({
+      title: "监测文件",
+      purpose: "monitor",
+      instructions: "Summarize new text.",
+      rule: { kind: "interval", start: friday, zone: "Asia/Shanghai", everyMs: 60_000 },
+      workspace: { ...target, relativePath: "note.txt" },
+    });
+    planId = (await createAuthorizedPlan(definition)).id;
+    fixtureMainModel(userId, endpoint, "gpt-4o");
+    await host.setOnline(false);
+    await tick(0);
+    expect(decisions()).toEqual(["baseline"]);
+    expect(cursor()).toBe(digest(initial));
+    expect(calls).toHaveLength(0);
+  });
+
+  it("stays silent offline, coalesces missed checks, and never reports a completed digest again", async () => {
+    await tick(1);
+    fs.writeFileSync(file, initial);
+    await tick(2);
+    expect(decisions()).toEqual(["baseline", "unchanged", "unchanged"]);
+    expect(count("threads")).toBe(1);
+    expect(count("schedule_deliveries")).toBe(0);
+    expect(notified).not.toHaveBeenCalled();
+    fs.writeFileSync(file, update);
+    await tick(3);
+    await tick(8);
+    const manual = { id: planId, version: repository().get(userId, planId).version, requestId: randomUUID() };
+    await expect(host.runNow(userId, manual)).rejects.toThrow();
+    expect(calls).toHaveLength(0);
+    expect(cursor()).toBe(digest(initial));
+    expect(repository().get(userId, planId).nextAt).toBe(at + 3 * 60_000);
+    requestRead = true;
+    await host.setOnline(true);
+    await completed(0);
+    expect(receipts()).toMatchObject([{ planId, scheduledAt: now }]);
+    expect(cursor()).toBe(digest(update));
+    expect(calls).toHaveLength(2);
+    expect(count("threads")).toBe(2);
+    expect(notified).toHaveBeenCalledTimes(1);
+    await restart();
+    host.setDelivery(notified);
+    await tick(9);
+    expect(decisions()).toEqual(["baseline", "unchanged", "unchanged", "admitted", "unchanged"]);
+    expect(calls).toHaveLength(2);
+    expect(count("schedule_deliveries")).toBe(1);
+    expect(notified).toHaveBeenCalledTimes(1);
+  }, 15000);
+
+  it("confirms consecutive pages only after the last authorized read", async () => {
+    const large = "line\n".repeat(405) + "tail-final";
+    fs.writeFileSync(file, large);
+    requestRead = true;
+    continueRead = true;
+    await host.setOnline(true);
+    await tick(1);
+    const [item] = receipts();
+    expect((await released(item)).status).toBe("completed");
+    expect(calls).toHaveLength(3);
+    expect(calls[1]).not.toContain("tail-final");
+    expect(calls[2]).toContain("tail-final");
+    expect(cursor()).toBe(digest(large));
+    expect(notified).toHaveBeenCalledOnce();
+  }, 15000);
+
+  it("does not confirm a partial native read even when the model answers", async () => {
+    fs.writeFileSync(file, "line\n".repeat(405) + "tail-not-yet-read");
+    requestRead = true;
+    await host.setOnline(true);
+    await tick(1);
+    const [first] = receipts();
+    expect((await released(first)).status).toBe("completed");
+    expect(calls).toHaveLength(2);
+    expect(calls[1]).not.toContain("tail-not-yet-read");
+    expect((await execution(first)).status).toBe("source_unread");
+    expect(cursor()).toBe(digest(initial));
+    expect(notified).toHaveBeenCalledWith(expect.objectContaining({ event: "failure" }));
+  }, 15000);
+
+  it.each(["failed", "cancelled", "unread"])(
+    "keeps the change eligible after reopening (%s)",
+    async (state) => {
+      await host.setOnline(true);
+      fs.writeFileSync(file, update);
+      const { wait, release } = holdReply();
+      modelReply = state === "failed" ? "reject" : state === "cancelled" ? wait : undefined;
+      try {
+        await tick(1);
+        await vi.waitFor(() => expect(calls).toHaveLength(1), { timeout: 5000 });
+        const [first] = receipts();
+        if (state === "cancelled") await cancelDurableChat(agentRunRepository.get(first.runId)!, userId);
+        expect((await released(first)).status).toBe(state === "unread" ? "completed" : state);
+        expect((await execution(first)).status).toBe(state === "unread" ? "source_unread" : state);
+        expect(notified.mock.calls.map(([notice]) => notice.event)).toEqual(
+          state === "cancelled" ? [] : ["failure"],
+        );
+      } finally {
+        modelReply = undefined;
+        release();
+      }
+      expect(cursor()).toBe(digest(initial));
+      await restart();
+      host.setDelivery(notified);
+      requestRead = true;
+      await tick(2);
+      await completed(1);
+      expect(cursor()).toBe(digest(update));
+      expect(calls).toHaveLength(3);
+      expect(count("threads")).toBe(3);
+      expect(notified).toHaveBeenLastCalledWith(expect.objectContaining({ event: "result" }));
+    },
+    20000,
+  );
+
+  it("never confirms a newer version with a late response to the previous snapshot", async () => {
+    await host.setOnline(true);
+    fs.writeFileSync(file, update);
+    const { wait, release } = holdReply();
+    modelReply = wait;
+    const latest = "fixture-current";
+    requestRead = true;
+    try {
+      await tick(1);
+      await vi.waitFor(() => expect(calls).toHaveLength(2), { timeout: 5000 });
+      fs.writeFileSync(file, "intermediate");
+      fs.writeFileSync(file, latest);
+      await tick(2);
+      expect(cursor()).toBe(digest(initial));
+      expect(decisions()).toEqual(["baseline", "admitted", "overlap"]);
+    } finally {
+      modelReply = undefined;
+      release();
+    }
+    await completed(0);
+    expect(cursor()).toBe(digest(update));
+    requestRead = true;
+    await tick(3);
+    await completed(1, latest);
+    expect(cursor()).toBe(digest(latest));
+    expect(calls).toHaveLength(4);
+  }, 20000);
+
+  it("distinguishes an incomplete or invalid read from identical input", async () => {
+    await host.setOnline(true);
+    fs.writeFileSync(file, Buffer.alloc(256 * 1024 + 1, 65));
+    await tick(1);
+    fs.writeFileSync(file, Buffer.from([0xff]));
+    await tick(2);
+    expect(decisions()).toEqual(["baseline", "source_failed", "source_failed"]);
+    expect(notified).toHaveBeenCalledTimes(1);
+    expect(calls).toHaveLength(0);
+    expect(cursor()).toBe(digest(initial));
+    fs.writeFileSync(file, update);
+    requestRead = true;
+    await tick(3);
+    await completed(0);
+    expect(cursor()).toBe(digest(update));
+  }, 15000);
+
+  it.each(["file", "root", "owner", "hardlink"])(
+    "rejects lost authorization or resource identity (%s)",
+    async (which) => {
+      await host.setOnline(true);
+      if (which === "owner") {
+        const other = createUser("other");
+        await host.setSession(verifyScheduleLogin(createLocalLoginAccessToken(other)));
+        await tick(1);
+        expect(decisions()).toEqual(["baseline"]);
+        expect(threadService.deleteThread(threadId, userId)).toBe(true);
+        await host.setSession(session);
+      } else {
+        const target = which === "root" ? path.dirname(file) : file;
+        fs.renameSync(target, target + ".original");
+        if (which === "root") fs.mkdirSync(target);
+        if (which === "hardlink") fs.linkSync(path.join(root, "note.txt"), file);
+        else fs.writeFileSync(file, initial);
+        await tick(1);
+      }
+      expect(decisions()).toEqual(["baseline", "source_invalid"]);
+      expect(calls).toHaveLength(0);
+      expect(receipts()).toEqual([]);
+    },
+  );
+});

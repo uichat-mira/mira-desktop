@@ -1,3 +1,4 @@
+import { createHash } from "node:crypto";
 import { lstatSync, realpathSync } from "node:fs";
 import { join } from "node:path";
 import { getSqlite } from "@/db";
@@ -80,7 +81,7 @@ export async function prepareScheduleSource(plan: Plan, at: number) {
       },
     }),
   };
-  return { source, workspaceRoot: target?.realRoot };
+  return { source, workspaceRoot: target?.realRoot, target };
 }
 
 // Called inside Host's SQLite transaction. No async authorization gap between
@@ -171,8 +172,17 @@ export async function assertScheduleAuthority(
   await authorize(source, runId, tool, root);
 }
 
-export function withScheduleRead<T>(source: ScheduleSource, runId: string, invoke: () => T): T {
-  return scheduledRead.run(async (path) => {
+export function fileDigest(text: string) {
+  return createHash("sha256").update(text).digest("hex");
+}
+
+export async function withScheduleRead<T extends { status: string; toolIsError?: boolean }>(
+  source: ScheduleSource,
+  runId: string,
+  invoke: () => Promise<T>,
+): Promise<T> {
+  let recordPage: (() => void) | undefined;
+  const result = await scheduledRead.run(async (path) => {
     // Reuse the workspace's bounded, descriptor-checked reader. Never reopen a
     // model-chosen path through the generic file or skill URI implementations.
     const root = getSqlite()
@@ -186,6 +196,32 @@ export function withScheduleRead<T>(source: ScheduleSource, runId: string, invok
     const preview = await boundedPreview(target);
     verifyBinding(source, runId);
     if (preview.kind !== "text") throw forbidden("来源不是可读取的 UTF-8 文本或超过工作区文本预览上限。");
-    return preview.text;
+    const { text } = preview;
+    if (source.purpose !== "monitor") return { text };
+    const digest = fileDigest(text);
+    const db = getSqlite();
+    if (
+      !db
+        .prepare("SELECT 1 FROM schedule_occurrences WHERE run_id=? AND owner=? AND fingerprint=?")
+        .get(runId, source.owner, digest)
+    )
+      return denied();
+    return {
+      text,
+      onPage({ startLine, endLine, totalLines }) {
+        // Only successful contiguous pages count. Reading the last page or
+        // returning early must not consume unseen changes.
+        recordPage = () =>
+          db
+            .prepare(
+              `UPDATE schedule_occurrences SET
+          source_offset=max(source_offset,?),source_read=CASE WHEN ?=? THEN 1 ELSE source_read END
+          WHERE run_id=? AND owner=? AND fingerprint=? AND source_offset>=?`,
+            )
+            .run(endLine, endLine, totalLines, runId, source.owner, digest, startLine - 1);
+      },
+    };
   }, invoke);
+  if (result.status === "completed" && !result.toolIsError) recordPage?.();
+  return result;
 }

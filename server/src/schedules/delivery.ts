@@ -2,6 +2,10 @@ import { randomUUID } from "node:crypto";
 import type Database from "better-sqlite3";
 
 export type Notice = { id: string; event: "reminder" | "confirm" | "approval" | "result" | "failure" };
+export const scheduleRunStatus = `CASE
+  WHEN r.status='completed' AND o.fingerprint IS NOT NULL AND o.source_read IS NULL THEN 'source_unread'
+  ELSE r.status END`;
+
 type Signal = { occurrenceId: string } | { runId: string; approvalId?: string };
 
 function eventFor(decision: string, status: string | null, approvalId?: string): Notice["event"] | undefined {
@@ -9,6 +13,8 @@ function eventFor(decision: string, status: string | null, approvalId?: string):
     case "reminder":
     case "confirm":
       return decision;
+    case "source_failed":
+    case "source_invalid":
     case "failed":
       return "failure";
     case "admitted":
@@ -29,7 +35,7 @@ export function deliver(
   const byRun = "runId" in signal;
   const record = db
     .prepare(
-      `SELECT o.id,o.plan_id,o.decision,o.notification,r.status
+      `SELECT o.id,o.plan_id,o.decision,o.notification,${scheduleRunStatus} AS status
     FROM schedule_occurrences o LEFT JOIN agent_runs r
     ON o.run_id=r.id AND o.owner=r.user_id AND o.thread_id=r.thread_id
     WHERE o.owner=? AND ${byRun ? "o.run_id=?" : "o.id=? AND o.run_id IS NULL"}`,
