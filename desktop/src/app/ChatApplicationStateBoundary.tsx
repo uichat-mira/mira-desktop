@@ -1,12 +1,13 @@
 "use client";
 
-import { lazy, Suspense, useEffect, useMemo, useState } from "react";
+import { lazy, Suspense, useCallback, useEffect, useMemo, useState } from "react";
 import { isDesktopShell, onScheduleOpen, type ScheduleTarget } from "@/shared/platform/desktopRuntime";
 import { message } from "@/shared/ui/Message";
 import i18n from "@/shared/i18n";
 import { createLocalWorkbenchRecovery, localWorkbenchAccountKey } from "@/app/workbench/recovery";
 import { Outlet } from "react-router-dom";
 import { useAuth } from "@/app/providers/AuthProvider";
+import { onScheduleProposal, type ProposalTarget } from "@/features/schedules/proposal-events";
 import { AppChatRuntimeProvider } from "@/features/chat/core/runtime";
 import { ChatWorkbenchScopeBinding } from "@/features/chat/core/ChatWorkbenchScopeBinding";
 import { AppNavigationRail } from "@/app/Layouts/AppNavigationRail";
@@ -25,7 +26,11 @@ export function ChatApplicationStateBoundary() {
   const { session } = useAuth();
   // A new login, even A → B → A, must not reopen an earlier response.
   const scope = useMemo(() => Symbol(), [session?.token, session?.user.id]);
-  const [schedules, setSchedules] = useState<{ scope: symbol; target?: ScheduleTarget }>();
+  const [schedules, setSchedules] = useState<{ scope: symbol; target?: ScheduleTarget; proposal?: ProposalTarget }>();
+  const closeSchedules = useCallback(() => setSchedules(undefined), []);
+  useEffect(() => {
+    if (session && isDesktopShell()) return onScheduleProposal(proposal => setSchedules({ scope, proposal }));
+  }, [scope, session]);
   useEffect(() => {
     if (session) return onScheduleOpen(target => setSchedules({ scope, target }));
   }, [scope, session]);
@@ -64,9 +69,10 @@ export function ChatApplicationStateBoundary() {
               {schedules?.scope === scope && (
                 <Suspense fallback={null}>
                   <ScheduleManager
-                    key={schedules.target?.occurrenceId ?? "list"}
+                    key={schedules.proposal ? JSON.stringify(schedules.proposal) : schedules.target?.occurrenceId ?? "list"}
+                    proposal={schedules.proposal}
                     target={schedules.target}
-                    onClose={() => setSchedules(undefined)}
+                    onClose={closeSchedules}
                   />
                 </Suspense>
               )}

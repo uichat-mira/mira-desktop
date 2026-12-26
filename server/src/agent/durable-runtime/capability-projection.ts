@@ -1,3 +1,5 @@
+import { PROPOSE_SCHEDULE } from "@/tools/native/schedule-proposal.tool";
+import { proposalAuthor } from "@/schedules/proposal-authority";
 import { availableTargets, channelTool } from "@/integrations/pi-channel/delivery";
 import { eligibleBuiltins } from "@/mcp/builtin";
 import { sharedOfficeTool } from "@/integrations/feishu-office/bot-identity";
@@ -79,7 +81,8 @@ export async function prepareDurableContext(state: DurableHostContext): Promise<
   const history = feishuHistoryAvailable(state.userId, state.threadId, state.channelAccess);
   // Admission has already checked readiness and the selected edit facade.
   return { toolExposure: projectAdmittedDefinitions(exposure.exposedDefinitions.filter(
-    d => d.id === "channel_history" ? history
+    d => d.id === PROPOSE_SCHEDULE ? !state.channelAccess && !state.scheduleSource && !!proposalAuthor(state)
+      : d.id === "channel_history" ? history
       : channelTool(d.id) ? messaging
       : d.id !== "generate_image" || allowsImages(state.threadId, state.userId)
   ), listToolDefinitions()) };
@@ -138,6 +141,11 @@ export function createDurableCapabilitySections(
         : undefined;
       return [
         `Platform: ${process.platform}`,
+        ...([...agent.tools, ...agent.deferred].some(tool => canonicalId(tool.name) === PROPOSE_SCHEDULE)
+          ? ["Local schedule time: " + new Intl.DateTimeFormat("sv-SE", {
+              dateStyle: "short", timeStyle: "medium", hourCycle: "h23",
+            }).format(Date.now()) + " (" + Intl.DateTimeFormat().resolvedOptions().timeZone + ")."]
+          : []),
         ...(shared
           ? ["Workspace root: /workspace. Only this conversation's files and shared capabilities are available. Explain unavailable private resources to the user."]
           : [`Host shell: ${shell.shellFamily} (${shell.shell})`,
@@ -160,10 +168,13 @@ export function createDurableCapabilitySections(
         if (!members.length) continue;
         if (profile.source === "external") continue;
         if (profile.fallback) {
-          ungrouped.push(...members.filter(d => !channelTool(d.id) && d.id !== "channel_history").map(d => d.title));
+          ungrouped.push(...members.filter(d => !channelTool(d.id) && d.id !== "channel_history" && d.id !== PROPOSE_SCHEDULE).map(d => d.title));
         } else {
           entries.push(`- ${profile.title}: ${members.length === profile.supportingToolIds.length ? profile.description : members.map(d => d.title).join(", ")}`);
         }
+      }
+      if (available.has(PROPOSE_SCHEDULE)) {
+        entries.push("- For explicit reminders or recurring tasks, use tool_search for schedule_proposal (定时任务). Clarify ambiguous time, source or time zone. Draft only. The owner must review and confirm in Desktop before anything is scheduled.");
       }
       if (available.has("channel_send") && platforms) {
         const origin = source ? ` This turn came from a ${platform(source.channel)} ${source.kind} chat. Replies return automatically.` : "";

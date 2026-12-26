@@ -4,6 +4,7 @@ import { act, fireEvent, render, screen, waitFor } from "@testing-library/react"
 import { REPLY_COMPLETED, setAutoRead } from "@/shared/lib/autoRead";
 import { afterEach, beforeEach, test, vi } from "vitest";
 import "@/shared/i18n";
+import { onScheduleProposal } from "@/features/schedules/proposal-events";
 import { getChatMediaPreviewUrl } from "@/shared/api/thread";
 import type { ChatMessage } from "@/shared/uchat/core";
 import {
@@ -245,4 +246,47 @@ test("automatic reading plays new replies and playback rejection does not submit
   fireEvent.click(screen.getByRole("button"));
   await screen.findByRole("alert");
   assert.equal(onRequestTts.mock.calls.length, 1);
+});
+
+test("a governed schedule action only opens its original identity on explicit click", () => {
+  const event = {
+    kind: "tool", toolId: "schedule_proposal", status: "completed", conversationId: 1,
+    id: "tool:9", taskId: 9, callId: "a".repeat(64), assistantEntryId: 7, entryId: 10,
+  };
+  const part = (value: object): ChatMessage["parts"][number] => ({ type: "data", name: "durable-activity", value });
+  const message = baseAssistantMessage({
+    metadata: { agent: { runtime: "durable", runId: "run" } },
+    parts: [
+      { type: "text", text: JSON.stringify(event) },
+      part({ ...event, status: "failed" }),
+      part({ ...event, parentConversationId: 1, parentTaskId: 2 }),
+      part({ ...event, arguments: { title: "not public" } }),
+      part({ ...event, callId: "raw" }),
+      { type: "data", name: "fake", value: event },
+    ],
+  });
+  const opened = vi.fn();
+  const stop = onScheduleProposal(opened);
+  try {
+    const label = /查看定时计划/;
+    const fake = renderMediaExtensions({ message });
+    assert.equal(screen.queryByRole("button", { name: label }), null);
+    fake.unmount();
+    const unbound = renderMediaExtensions({ message: baseAssistantMessage({ parts: [part(event)] }) });
+    assert.equal(screen.queryByRole("button", { name: label }), null);
+    unbound.unmount();
+    const other = { ...event, id: "tool:12", taskId: 12, callId: "b".repeat(64) };
+    const valid = { ...message, parts: [part(event), { type: "text" as const, text: "答复" }, part(other)] };
+    renderMediaExtensions({ message: valid }).unmount();
+    renderMediaExtensions({ message: valid });
+    const buttons = screen.getAllByRole("button", { name: label });
+    assert.equal(buttons.length, 2);
+    assert.equal(opened.mock.calls.length, 0);
+    fireEvent.click(buttons[1]);
+    assert.deepEqual(opened.mock.calls, [[{
+      threadId: message.threadId, runId: "run", taskId: other.taskId, callId: other.callId,
+    }]]);
+  } finally {
+    stop();
+  }
 });

@@ -4,25 +4,36 @@ import ConfirmDialog from "@/shared/ui/ConfirmDialog";
 import { Modal } from "@/shared/ui/Modal";
 import { change, type Action, type Plan } from "./api";
 import { useScheduleLabels } from "./labels";
+import type { ProposalTarget } from "./proposal-events";
+import ScheduleProposal from "./ScheduleProposal";
 import { ScheduleDialog } from "./ScheduleDialog";
 import { ScheduleList } from "./ScheduleList";
 import ScheduleResults from "./ScheduleResults";
 import { useScheduleAction } from "./useScheduleAction";
 
 type View =
-  | { kind: "list"; notice?: string }
+  | { kind: "list"; notice?: string; focusId?: string }
+  | { kind: "proposal"; target: ProposalTarget }
   | { kind: "edit"; plan?: Plan }
   | { kind: "results"; target?: ScheduleTarget; plan?: Plan }
   | { kind: "confirm"; plan: Plan; action: "skip" | "run-now" | "end"; requestId: string };
 
 export default function ScheduleManager({
   target,
+  proposal,
   onClose,
 }: {
   target?: ScheduleTarget;
+  proposal?: ProposalTarget;
   onClose: () => void;
 }) {
-  const [view, setView] = useState<View>(() => (target ? { kind: "results", target } : { kind: "list" }));
+  const [view, setView] = useState<View>(() =>
+    proposal
+      ? { kind: "proposal", target: proposal }
+      : target
+        ? { kind: "results", target }
+        : { kind: "list" },
+  );
   const [revision, setRevision] = useState(0);
   const l = useScheduleLabels();
   const { busy, problem, submit, setProblem } = useScheduleAction();
@@ -37,6 +48,14 @@ export default function ScheduleManager({
       () => list(action === "run-now" ? l.started : l.updated),
     );
   }
+  if (view.kind === "proposal")
+    return (
+      <ScheduleProposal
+        target={view.target}
+        onClose={onClose}
+        manage={(focusId) => setView({ kind: "list", focusId })}
+      />
+    );
   if (view.kind === "edit")
     return (
       <ScheduleDialog
@@ -81,6 +100,7 @@ export default function ScheduleManager({
       onClose={onClose}
       busy={busy}
       notice={view.notice}
+      focusId={view.focusId}
       error={problem?.message}
       edit={(plan) => setView({ kind: "edit", plan })}
       results={(plan, item) =>

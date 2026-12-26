@@ -1,9 +1,12 @@
 import { currentMemoryScope, isMemoryTool } from "./memory-authority";
+import { PROPOSE_SCHEDULE, scheduleProposalCall, scheduleProposalTool } from "@/tools/native/schedule-proposal.tool";
+import { proposalAuthor } from "@/schedules/proposal-authority";
+import { safeCall } from "./public-events";
 import { channelAccessCurrent, currentConversationRoot } from "@/integrations/pi-channel/bindings";
 import type { NativeSkillCatalog } from "./skill";
 import { builtinSources } from "@/mcp/builtin.js";
 import {
-  createRegistry, defineExtension, defineTool, GenerationTask, ToolTask, hook, section,
+  createRegistry, defineExtension, defineTool, GenerationTask, ToolTask, hook, section, ROOT_CONVERSATION_ID,
   ToolResultEntry, type EntryRecord, type EntryId, type Cursor, type ToolRegistration,
 } from "@earendil-works/pi-durable";
 import { createToolSearchTool, TOOL_SEARCH_TOOL_NAME } from "@earendil-works/pi-durable/tool-search";
@@ -119,6 +122,11 @@ export function createDurableGovernance(state: DurableHostContext, durableApprov
     if(revoked.has(name))return false;
     if (isMemoryTool(name) && (options.parentAllows || !currentMemoryScope(state))) return false;
     if (source && (!source.file || !initial.has(name) || !isScheduleRead(name))) return false;
+    if (name === PROPOSE_SCHEDULE && (!durableApproval || options.parentAllows || state.channelAccess ||
+        getToolImplementation(name) !== scheduleProposalTool || !proposalAuthor(state))) {
+      revoked.add(name);
+      return false;
+    }
     if (options.parentAllows && !options.parentAllows(name)) return false;
     if (options.delegation?.name === name) return true;
     const eligible=Boolean(eligibleIds.has(name) && visibleIds.has(name) &&
@@ -257,7 +265,16 @@ export function createDurableGovernance(state: DurableHostContext, durableApprov
             result = { status: "failed", text: "Tool arguments must be an object." };
           } else {
             result=await skillReadScope.run(skillRead,async()=>{
-              if(durableApproval)return executeGatedTool(state,meta.toolId,args as Record<string,unknown>,api,context);
+              if (durableApproval) {
+                const execute = () => executeGatedTool(state, meta.toolId, args as Record<string,unknown>, api, context);
+                if (meta.toolId !== PROPOSE_SCHEDULE) return execute();
+                if (api.conversationId !== ROOT_CONVERSATION_ID)
+                  return { status: "blocked" as const, text: "Only the original Desktop conversation may propose schedules." };
+                return scheduleProposalCall.run({
+                  runId: state.runId, threadId: state.threadId, userId: state.userId,
+                  taskId: api.taskId, callId: safeCall(api.callId),
+                }, execute);
+              }
               let frozen;
               try{frozen=freezeNativeCall(meta.toolId,args as Record<string,unknown>);}
               catch(error){return {status:"failed" as const,text:error instanceof Error?error.message:String(error)};}

@@ -20,7 +20,7 @@ const target = z
   })
   .strict();
 
-export const definitionSchema = z
+export const scheduleFields = z
   .object({
     title: z.string().trim().min(1).max(160),
     instructions: z.string().trim().min(1).max(16000),
@@ -31,15 +31,16 @@ export const definitionSchema = z
     model: id.optional(),
     notification: z.enum(["local", "silent"]).default("local"),
   })
-  .strict()
-  .superRefine((p, ctx) => {
-    const reject = (message: string) => ctx.addIssue({ code: "custom", message });
-    if (p.purpose === "monitor" && !p.workspace) reject("Monitor requires a workspace source");
-    if (p.purpose === "reminder" && (p.workspace || p.model))
-      reject("Reminders run without a workspace or model");
-    if (p.deadline && (p.rule.kind !== "once" || Date.parse(p.deadline) < Date.parse(p.rule.start)))
-      reject("Deadline requires a one-time plan and cannot precede its start");
-  });
+  .strict();
+
+export const definitionSchema = scheduleFields.superRefine((p, ctx) => {
+  const reject = (message: string) => ctx.addIssue({ code: "custom", message });
+  if (p.purpose === "monitor" && !p.workspace) reject("Monitor requires a workspace source");
+  if (p.purpose === "reminder" && (p.workspace || p.model))
+    reject("Reminders run without a workspace or model");
+  if (p.deadline && (p.rule.kind !== "once" || Date.parse(p.deadline) < Date.parse(p.rule.start)))
+    reject("Deadline requires a one-time plan and cannot precede its start");
+});
 export type Definition = z.infer<typeof definitionSchema>;
 
 export async function validateSource(owner: number, p: Definition, requireFile = false) {
@@ -47,8 +48,13 @@ export async function validateSource(owner: number, p: Definition, requireFile =
   const target = await resolveWorkspaceTarget({ ...p.workspace, userId: owner });
   if (p.purpose === "monitor" && target.node.kind !== "file")
     throw badRequest("Select a file for monitoring");
-  if (requireFile && (!target.stat.isFile() || target.stat.nlink !== 1 ||
-      target.target.relativePath.trim() !== target.target.relativePath || target.target.relativePath.startsWith("skill:")))
+  if (
+    requireFile &&
+    (!target.stat.isFile() ||
+      target.stat.nlink !== 1 ||
+      target.target.relativePath.trim() !== target.target.relativePath ||
+      target.target.relativePath.startsWith("skill:"))
+  )
     throw badRequest("请选择工作区内的普通文本文件，不能使用目录或链接。");
   return workspaceResourceKey(target);
 }

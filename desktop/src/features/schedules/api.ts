@@ -1,5 +1,6 @@
 import type { WorkspaceFileTarget } from "@ui-chat-mira/core";
 import { get, post, put } from "@/shared/lib/request";
+import type { ProposalTarget } from "./proposal-events";
 import type { Timing } from "./timing";
 
 export type Purpose = "reminder" | "report" | "morning" | "monitor";
@@ -33,20 +34,34 @@ export type Plan = {
   latest?: ScheduleResult;
   pending?: ScheduleResult;
 };
-export type Preview = { definition: Definition; upcoming: number[]; sourceKey?: string };
+export type Preview = { definition: Definition; upcoming: number[]; sourceKey?: string; reviewId?: string };
 export type Action = "pause" | "resume" | "skip" | "end" | "run-now";
 const path = (id: string) => "/schedules/" + encodeURIComponent(id);
 export const overview = (signal: AbortSignal) =>
   get<Plan[]>("/schedules", { params: { view: "overview" }, signal });
-export const preview = (definition: Definition, signal: AbortSignal, planId?: string) =>
-  post<Preview>("/schedules/preview", definition, { signal, params: planId ? { planId } : undefined });
+export const preview = (
+  definition: Definition,
+  signal: AbortSignal,
+  planId?: string,
+  target?: ProposalTarget,
+) =>
+  target
+    ? post<Preview>("/schedules/proposals/preview", { target, definition }, { signal })
+    : post<Preview>("/schedules/preview", definition, { signal, params: planId ? { planId } : undefined });
 
 export function save(
-  { definition, sourceKey }: Preview,
+  { definition, sourceKey, reviewId }: Preview,
   requestId: string,
   editing: Plan | undefined,
   signal: AbortSignal,
+  target?: ProposalTarget,
 ) {
+  if (target)
+    return post<Plan>(
+      "/schedules/proposals/confirm",
+      { target, definition, sourceKey, reviewId },
+      { signal },
+    );
   return editing
     ? put<Plan>(path(editing.id), { definition, sourceKey, version: editing.version }, { signal })
     : post<Plan>("/schedules", { definition, sourceKey, requestId }, { signal });

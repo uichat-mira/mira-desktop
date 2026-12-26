@@ -5,6 +5,7 @@ import { Modal } from "@/shared/ui/Modal";
 import { Select } from "@/shared/ui/Select";
 import { Switch } from "@/shared/ui/Switch";
 import { preview, save, type Definition, type Plan, type Preview, type Purpose } from "./api";
+import type { ProposalTarget } from "./proposal-events";
 import { useScheduleAction } from "./useScheduleAction";
 import { useScheduleLabels } from "./labels";
 import { makeTiming, toTiming } from "./timing";
@@ -15,6 +16,9 @@ import { ScheduleSource } from "./ScheduleSource";
 type Props = {
   onClose: () => void;
   onSaved: (plan: Plan) => void;
+  onReload?: () => void;
+  proposal?: ProposalTarget;
+  requiresFile?: boolean;
 } & (
   | { editing: Plan; draft?: never; requestId?: never }
   | { editing?: never; draft?: Definition; requestId?: string }
@@ -22,9 +26,18 @@ type Props = {
 
 const purposes: Purpose[] = ["reminder", "report", "morning", "monitor"];
 
-// Both the management entry and a future conversation proposal start in edit
+// Both the management entry and a conversation proposal start in edit
 // mode. Only an explicit second action can submit the exact server preview.
-export function ScheduleDialog({ editing, draft, requestId, onClose, onSaved }: Props) {
+export function ScheduleDialog({
+  editing,
+  draft,
+  requestId,
+  onClose,
+  onSaved,
+  proposal,
+  requiresFile,
+  onReload,
+}: Props) {
   const initial = editing?.definition ?? draft;
   const [key] = useState(() => requestId ?? crypto.randomUUID());
   const [purpose, setPurpose] = useState<Purpose>(initial?.purpose ?? "reminder");
@@ -40,11 +53,12 @@ export function ScheduleDialog({ editing, draft, requestId, onClose, onSaved }: 
   const form = useId();
   const reminder = purpose === "reminder";
 
+  const fileRequired = purpose === "monitor" || (!reminder && !!requiresFile);
   function check() {
     if (!title.trim() || !instructions.trim()) return setProblem({ message: l.missing });
     if (title.trim().length > 160 || instructions.trim().length > 16000)
       return setProblem({ message: l.tooLong });
-    if (purpose === "monitor" && !workspace) return setProblem({ message: l.needsFile });
+    if (fileRequired && !workspace) return setProblem({ message: l.needsFile });
     let definition: Definition;
     try {
       definition = {
@@ -60,7 +74,7 @@ export function ScheduleDialog({ editing, draft, requestId, onClose, onSaved }: 
       return;
     }
     void submit(
-      (signal) => preview(definition, signal, editing?.id),
+      (signal) => preview(definition, signal, editing?.id, proposal),
       (value) => {
         if (!value.upcoming.length) return setProblem({ message: l.noTime });
         if (definition.workspace && !value.sourceKey) return setProblem({ message: l.sourceError });
@@ -80,7 +94,7 @@ export function ScheduleDialog({ editing, draft, requestId, onClose, onSaved }: 
       setReview(undefined);
       return;
     }
-    void submit((signal) => save(review, key, editing, signal), onSaved);
+    void submit((signal) => save(review, key, editing, signal, proposal), onSaved);
   };
   return (
     <Modal
@@ -108,7 +122,7 @@ export function ScheduleDialog({ editing, draft, requestId, onClose, onSaved }: 
             {review ? l.back : l.cancel}
           </Button>
           {problem?.conflict ? (
-            <Button size="sm" onClick={onClose}>
+            <Button size="sm" onClick={onReload ?? onClose}>
               {l.retry}
             </Button>
           ) : review ? (
@@ -134,6 +148,7 @@ export function ScheduleDialog({ editing, draft, requestId, onClose, onSaved }: 
           }}
         >
           <fieldset disabled={busy} className="min-w-0 space-y-3">
+            {proposal && <p className="text-xs text-text-secondary">{l.proposalHint}</p>}
             <div className="grid grid-cols-1 gap-3 sm:grid-cols-[10rem_minmax(0,1fr)]">
               <Select
                 compact
@@ -161,7 +176,7 @@ export function ScheduleDialog({ editing, draft, requestId, onClose, onSaved }: 
             />
             {!reminder && (
               <div className="space-y-1">
-                <ScheduleSource value={workspace} onChange={setWorkspace} required={purpose === "monitor"} />
+                <ScheduleSource value={workspace} onChange={setWorkspace} required={fileRequired} />
                 {editing && workspace && <p className="text-xs text-text-tertiary">{l.renew}</p>}
                 {model && (
                   <p className="text-xs text-text-secondary">

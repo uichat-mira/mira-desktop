@@ -25,6 +25,22 @@ export function initializeScheduleDatabase(db: Database.Database = getSqlite()) 
         UNIQUE(owner, id)
       );
       CREATE INDEX IF NOT EXISTS schedule_due ON schedule_plans(owner, state, next_at);
+      CREATE TABLE IF NOT EXISTS schedule_proposals (
+        id TEXT PRIMARY KEY,
+        owner INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+        session_id TEXT NOT NULL,
+        thread_id TEXT NOT NULL REFERENCES threads(id) ON DELETE CASCADE,
+        run_id TEXT NOT NULL REFERENCES agent_runs(id) ON DELETE CASCADE,
+        task_id INTEGER NOT NULL,
+        call_id TEXT NOT NULL,
+        draft TEXT,
+        expires_at INTEGER NOT NULL,
+        review_id TEXT,
+        review_hash TEXT,
+        first_at INTEGER,
+        plan_id TEXT REFERENCES schedule_plans(id),
+        UNIQUE(run_id, task_id, call_id)
+      );
       CREATE TABLE IF NOT EXISTS schedule_occurrences (
         id TEXT PRIMARY KEY,
         owner INTEGER NOT NULL,

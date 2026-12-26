@@ -9,6 +9,7 @@ import {
 } from "@ui-chat-mira/core/durable-events";
 import { assistantDurablePublicChunk, assistantDoneChunk, assistantTextDeltaChunk, assistantFinishChunk, toAssistantSseChunk } from "@/services/chat-stream-events";
 import { getSqlite } from "@/db";
+import { localScheduleAuthor } from "@/schedules/proposal-authority";
 import { scheduleRunChanged } from "@/schedules/session";
 import { messageRepository } from "@/db/repositories";
 import { agentRunRepository } from "@/db/repositories/agent-run.repository";
@@ -246,6 +247,8 @@ export function startDurableChat(request:ChatAdmission | ScheduledAdmission,open
       ...(effort.child?{child:resolveModelEffort(effort.child,preference,account)}:{})
     }:undefined;
     const runtimeInput:AgentRunRuntimeInput={...input.runtimeInput,durableCandidate:true,
+      localScheduleAuthor: !scheduled && input.localReader && !input.runtimeInput.channelAccess && localBrowserToken
+        ? localScheduleAuthor(input.userId, localBrowserToken) : undefined,
       ...(scheduled ? {scheduleSource:request.scheduleSource,durableChildEnabled:false} : {}),
       nativeExecution:agentExecutionSettingsRepository.getNativeExecution(input.userId),...(nativeEffort?{nativeEffort}:{})};
     const created=agentRunRepository.create({threadId:input.threadId,userId:input.userId,assistantMessageId:input.assistantMessageId,

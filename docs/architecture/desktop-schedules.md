@@ -51,6 +51,14 @@
 - 迟到只合并到最近一期。morning 默认 3 小时，report 与 reminder 默认 24 小时。一次性可传 deadline 明确截止。一次性智能体任务没有截止时允许 60 秒计时偏差，过后待手动确认。monitor 核对一次变化。一次性到期后不再产生新自动时点。
 - notification 为 local 或 silent。reminder 不接受 workspace 或 model。monitor 需要工作区文件。workspace 使用现有工作区接口返回的 target，包含 source、scopeKey、relativePath。传入的是授权引用，执行时仍需复核。不要在任务说明中放入密钥。
 
+## 从对话提出计划
+
+仅本机本人发起的普通主对话可经 `tool_search` 发现 `schedule_proposal`。工具提交自足的说明、用途和带时区的时间规则，需要文件时由用户在桌面弹窗选择。工具不能指定模型、工作区凭据或审批结论。渠道、远程、子智能体和定时 Run 均不可递归创建草案。
+
+- 只有原 Run 在原助手消息上提交成功的根工具活动才能打开草案。UChat 传入 threadId、runId、taskId 和公开 callId 定位，消息正文与第三方工具内容不能确认。重放同一调用不会刷新有效期。
+- 本机通过 `POST /schedules/proposals/open` 查原草案或已创建回执。草案有效期 24 小时，切换登录后需要重新提出。取消走 `cancel`，不创建计划。重挂载不会自动提交。
+- `preview` 绑定本次草案、规范化定义、文件身份及首个时点。只有用户核对后发出的 `confirm` 才能按原版本创建。修改后须重新预览，重复提交同一确认只返回同一计划。计划和回执在同一事务内写入，未来运行的审批权限保持独立。
+
 ## 存储和迁移
 
 在现有用户与线程表就绪后执行 initializeScheduleDatabase。幂等新增 schedule_installation、schedule_plans、schedule_occurrences 与索引，不回填已有对话。安装标识归当前本机数据库，不能用它证明物理设备的唯一性。整库复制不属于跨设备转移授权。

@@ -16,6 +16,7 @@ import type { GenericTaskSpec } from "../delegation/contract";
 import { createAgentGoal } from "../run-goal";
 import { type NativeSkillCatalog, verifySkillReads } from "./skill";
 import { createDurableGovernance, isUncertainToolResult } from "./governance";
+import { PROPOSE_SCHEDULE } from "@/tools/native/schedule-proposal.tool";
 import { projectDurableExposure } from "./capability-projection";
 import type { TerminalDevRuntimeFacts } from "@/tools/terminal/dev-runtime-facts";
 import { readNativeAnswer } from "./native-answer";
@@ -61,7 +62,7 @@ export function createDurableDelegation(input: {
       goal,messages:[{role:"user",content:JSON.stringify(task)}],workspaceRoot:parent.workspaceRoot,
     });
     const delegated = (parent.toolExposure?.eligibleTools ?? []).filter(id =>
-      id !== GENERIC_TASK_DELEGATE_TOOL_ID && (!scope || scope.eligible.includes(id)));
+      id !== PROPOSE_SCHEDULE && id !== GENERIC_TASK_DELEGATE_TOOL_ID && (!scope || scope.eligible.includes(id)));
     state.toolExposure = projectDurableExposure(delegated, scope?.offered ?? parent.toolExposure?.exposedTools ?? [], scope?.visible);
     const offered = scope?.offered ?? state.toolExposure.exposedTools;
     const governance=createDurableGovernance(state,Boolean(input.durableApproval),offered,registry,{

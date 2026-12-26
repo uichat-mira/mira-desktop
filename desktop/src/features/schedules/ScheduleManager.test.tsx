@@ -171,3 +171,52 @@ it("keeps the manual run id through a lost receipt and submits a single retry", 
   expect(reply.mock.calls[2]).toEqual(reply.mock.calls[1]);
   expect(reply).toHaveBeenCalledTimes(4);
 });
+
+const target = { threadId: "thread", runId: "run", taskId: 7, callId: "a".repeat(64) };
+it("binds a chat preview to a single confirmation and locates its plan from the receipt", async () => {
+  const pending = ok({ state: "pending", draft: definition, requiresFile: false });
+  const reviewId = "preview-v1";
+  const second = { ...plan, id: "other", definition: { ...definition, title: "其他计划" } };
+  reply
+    .mockResolvedValueOnce(pending)
+    .mockResolvedValueOnce(ok({ definition, upcoming, reviewId }))
+    .mockResolvedValueOnce(ok(plan))
+    .mockResolvedValueOnce(ok([second, plan]))
+    .mockResolvedValueOnce(ok({ state: "created", plan }));
+  const view = render(<ScheduleManager proposal={target} onClose={vi.fn()} />);
+  fireEvent.click(await screen.findByRole("button", { name: "预览计划" }));
+  expect(await screen.findByText("确认计划")).toBeInTheDocument();
+  expect(reply.mock.calls.map((c) => c[0])).toEqual([
+    "/schedules/proposals/open",
+    "/schedules/proposals/preview",
+  ]);
+  click("确认创建");
+  fireEvent.click(await screen.findByRole("button", { name: "管理此计划" }));
+  const match = await screen.findByText("周报");
+  await waitFor(() => expect(match.closest("li")).toHaveFocus());
+  expect(reply.mock.calls[2]).toEqual([
+    "/schedules/proposals/confirm",
+    { target, reviewId, definition },
+    undefined,
+  ]);
+  view.unmount();
+  render(<ScheduleManager proposal={target} onClose={vi.fn()} />);
+  await screen.findByText("管理此计划");
+  expect(reply.mock.calls.filter(([url]) => url.endsWith("confirm"))).toHaveLength(1);
+});
+
+it("keeps a proposed file access pending until selection and cancels without creating a plan", async () => {
+  const onClose = vi.fn();
+  reply
+    .mockResolvedValueOnce(ok({ state: "pending", draft: definition, requiresFile: true }))
+    .mockResolvedValueOnce(ok({ state: "cancelled" }));
+  render(<ScheduleManager proposal={target} onClose={onClose} />);
+  fireEvent.click(await screen.findByRole("button", { name: "预览计划" }));
+  expect(await screen.findByRole("alert")).toHaveTextContent("请选择");
+  click("取消");
+  await waitFor(() => expect(onClose).toHaveBeenCalledOnce());
+  expect(reply.mock.calls.map(([url]) => url)).toEqual([
+    "/schedules/proposals/open",
+    "/schedules/proposals/cancel",
+  ]);
+});

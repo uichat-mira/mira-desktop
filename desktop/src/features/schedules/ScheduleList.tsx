@@ -26,6 +26,7 @@ type Props = {
   results: (plan?: Plan, result?: ScheduleResult) => void;
   act: (plan: Plan, action: Action) => void;
   notice?: string;
+  focusId?: string;
   onReload: () => void;
   busy: boolean;
   error?: string;
@@ -37,11 +38,16 @@ function PlanRow({
   results,
   act,
   busy,
-}: Pick<Props, "edit" | "results" | "act" | "busy"> & { plan: Plan }) {
+  focusId,
+}: Pick<Props, "edit" | "results" | "act" | "busy" | "focusId"> & { plan: Plan }) {
   const l = useScheduleLabels();
   const { i18n, t } = useTranslation(undefined, { keyPrefix: "app.scheduleResults" });
   const [more, setMore] = useState(false);
   const { definition: d, latest, pending, nextAt, state } = plan;
+  const row = useRef<HTMLLIElement>(null);
+  useEffect(() => {
+    if (focusId === plan.id) row.current?.focus();
+  }, [focusId, plan.id]);
   const active = state === "active";
   const ended = state === "ended";
   const Icon = icons[d.purpose];
@@ -64,7 +70,11 @@ function PlanRow({
     waiting &&
     ["running", "queued", "waiting_approval", "waiting_user", "needs_recovery"].includes(waiting.status);
   return (
-    <li className="flex gap-3 py-4 first:pt-2 last:pb-1">
+    <li
+      ref={row}
+      tabIndex={-1}
+      className="flex gap-3 py-4 first:pt-2 last:pb-1 focus:rounded-ui-control focus:bg-surface-secondary focus:outline-none"
+    >
       <div className="hidden h-9 w-9 shrink-0 items-center justify-center rounded-ui-control bg-surface-secondary text-text-secondary sm:flex">
         <Icon aria-hidden className="h-[18px] w-[18px]" />
       </div>

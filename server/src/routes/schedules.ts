@@ -1,8 +1,10 @@
 import type { ScheduleHost } from "@/schedules/host";
-import type { FastifyPluginAsync, FastifyRequest } from "fastify";
+import type { FastifyPluginAsync } from "fastify";
 import { z } from "zod";
 import { getSqlite } from "@/db";
-import { requireAuth, verifyLocalBrowserProfileToken } from "@/db/auth.db";
+import { requireAuth } from "@/db/auth.db";
+import { localOwner } from "@/schedules/local-owner";
+import scheduleProposals from "./schedule-proposals";
 import { success } from "@/utils/index";
 import { badRequest, createRouteError, forbidden, routeHandler } from "@/utils/route-errors";
 
@@ -26,19 +28,6 @@ function checkSourceKey(expected: string | undefined, actual: string | undefined
     });
 }
 
-function localOwner(request: FastifyRequest) {
-  const token = request.headers.authorization;
-  if (
-    request.remoteDevice ||
-    request.cloudRemoteCaller ||
-    !token?.startsWith("Bearer ") ||
-    !verifyLocalBrowserProfileToken(token.slice(7))
-  ) {
-    throw forbidden("Schedules require a local desktop login");
-  }
-  return request.authUser!.id;
-}
-
 // Keep the calendar library off the path to the first chat.
 async function management() {
   const [{ ScheduleRepository }, definition] = await Promise.all([
@@ -54,6 +43,7 @@ const schedules: FastifyPluginAsync<{ scheduler?: ScheduleHost }> = async (app, 
     return success(plan);
   }
   app.addHook("preHandler", requireAuth);
+  await app.register(scheduleProposals, { scheduler });
   app.get(
     "/schedules",
     routeHandler("List schedules", async (req) => {

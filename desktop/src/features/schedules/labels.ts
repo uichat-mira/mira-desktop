@@ -93,6 +93,12 @@ const zh = {
   notLatest: "首个预览时间已过，请重新预览。",
   historyWindow: "最近 50 次",
   onceMonitor: "仅一次只会建立基线。要发现后续变化，请设置重复频率。",
+  proposal: "对话中的计划草案",
+  manage: "管理此计划",
+  cancelledProposal: "这份草案已取消，未创建计划。",
+  expiredProposal: "这份草案已过期，请在对话中重新提出。",
+  missingProposal: "无法核对原始草案或当前登录，请重新加载。",
+  proposalHint: "确认后才会创建。任务会独立运行，不继承本次对话的内容和权限。",
 };
 const en: typeof zh = {
   title: "Schedules",
@@ -189,6 +195,12 @@ const en: typeof zh = {
   notLatest: "The first preview time has passed. Preview again.",
   historyWindow: "Last 50 runs",
   onceMonitor: "A single check only sets a baseline. Choose a repeating schedule to detect later changes.",
+  proposal: "Schedule proposal",
+  manage: "Manage this schedule",
+  cancelledProposal: "This proposal was cancelled. No schedule was created.",
+  expiredProposal: "This proposal has expired. Ask for a new one in the conversation.",
+  missingProposal: "Unable to verify the original proposal or current login. Reload to check.",
+  proposalHint: "Confirm to create a schedule. Runs do not inherit this conversation or its permissions.",
 };
 
 export function useScheduleLabels() {

@@ -29,11 +29,15 @@ export function bindScheduleSession(db: Database.Database, live: LocalSession, o
   };
 }
 
-export function currentScheduleSession(db: Database.Database, owner: number) {
+export function currentScheduleSession(db: Database.Database, owner: number, reader?: LocalSession) {
   const entry = sessions.get(db);
   if (
     !entry ||
     entry.live.owner !== owner ||
+    (reader &&
+      (reader.owner !== owner ||
+        reader.profileId !== entry.live.profileId ||
+        reader.expiresAt !== entry.live.expiresAt)) ||
     !entry.live.isCurrent() ||
     !db
       .prepare(
