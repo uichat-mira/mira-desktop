@@ -166,7 +166,8 @@ ON DELETE CASCADE
 
 以下内容只作为决策输入，不是当前合同：
 
-- [[chat/assistant-ui-replacement-evaluation]]：assistant-ui 替代 uchat 的可行性研究（Planning；当前建议维持 uchat）。
+- [UChat 前端引擎选型与替换实验](uchat-engine-evaluation-20261226.md)，2026-12-26。对照现有消息行、Virtuoso、assistant-ui 0.16.0 与 AI SDK 的接入成本，供选型参考。
+- [[chat/assistant-ui-replacement-evaluation]]，2026-10-31。基于 assistant-ui 0.15.32 的早期评估。
 
 ## 历史与施工资料
 
