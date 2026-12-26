@@ -60,6 +60,7 @@ export interface MemoryPreview {
   version: number;
   versions: number[];
   sourceCount: number;
+  affected?: Array<{ id: string; version: number }>;
 }
 
 export const previewMemoryChange = (target: MemoryTarget) =>

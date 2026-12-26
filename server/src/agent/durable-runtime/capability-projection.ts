@@ -1,3 +1,5 @@
+import { memoryToolAllowed, isMemoryTool } from "./memory-authority";
+import { MEMORY_TOOL } from "@/tools/native/memory.tool";
 import { PROPOSE_SCHEDULE } from "@/tools/native/schedule-proposal.tool";
 import { proposalAuthor } from "@/schedules/proposal-authority";
 import { availableTargets, channelTool } from "@/integrations/pi-channel/delivery";
@@ -81,7 +83,8 @@ export async function prepareDurableContext(state: DurableHostContext): Promise<
   const history = feishuHistoryAvailable(state.userId, state.threadId, state.channelAccess);
   // Admission has already checked readiness and the selected edit facade.
   return { toolExposure: projectAdmittedDefinitions(exposure.exposedDefinitions.filter(
-    d => d.id === PROPOSE_SCHEDULE ? !state.channelAccess && !state.scheduleSource && !!proposalAuthor(state)
+    d => isMemoryTool(d.id) ? memoryToolAllowed(state)
+      : d.id === PROPOSE_SCHEDULE ? !state.channelAccess && !state.scheduleSource && !!proposalAuthor(state)
       : d.id === "channel_history" ? history
       : channelTool(d.id) ? messaging
       : d.id !== "generate_image" || allowsImages(state.threadId, state.userId)
@@ -168,10 +171,13 @@ export function createDurableCapabilitySections(
         if (!members.length) continue;
         if (profile.source === "external") continue;
         if (profile.fallback) {
-          ungrouped.push(...members.filter(d => !channelTool(d.id) && d.id !== "channel_history" && d.id !== PROPOSE_SCHEDULE).map(d => d.title));
+          ungrouped.push(...members.filter(d => !channelTool(d.id) && d.id !== "channel_history" && d.id !== PROPOSE_SCHEDULE && !isMemoryTool(d.id)).map(d => d.title));
         } else {
           entries.push(`- ${profile.title}: ${members.length === profile.supportingToolIds.length ? profile.description : members.map(d => d.title).join(", ")}`);
         }
+      }
+      if (available.has(MEMORY_TOOL)) {
+        entries.push("- Personal memory: use tool_search for memory on the owner's direct request to remember, correct, forget or show a source. Skip one-off instructions. A preview is not a change. Never claim success before the host confirms it.");
       }
       if (available.has(PROPOSE_SCHEDULE)) {
         entries.push("- For explicit reminders or recurring tasks, use tool_search for schedule_proposal (定时任务). Clarify ambiguous time, source or time zone. Draft only. The owner must review and confirm in Desktop before anything is scheduled.");

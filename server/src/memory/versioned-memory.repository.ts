@@ -213,6 +213,16 @@ function commit(db: Db, change: Change, source: MemorySource): MemoryReceipt {
   return receipt;
 }
 
+export interface MemoryActionStore {
+  barrier: string;
+  current: MemoryRecord[];
+  revision(id: string): number | undefined;
+  sources(id:string): MemorySource[];
+  read(): string | undefined;
+  save(state: string): void;
+  publish(change: MemoryChange): MemoryReceipt;
+}
+
 export class VersionedMemoryRepository {
   constructor(
     private readonly root: string,
@@ -239,6 +249,39 @@ export class VersionedMemoryRepository {
 
   accessState(userId: number) {
     return this.read(userId, accessState);
+  }
+
+  // Keep the interaction and the fact in the same SQLite transaction.
+  // A failed fact write rolls back its source consumption and receipt as well.
+  chatAction<T>(
+    userId: number, source: ConversationMemorySource, access: string, key: string,
+    operation: (store: MemoryActionStore) => T,
+  ): T {
+    return this.write(userId, db => {
+      const settings = accessState(db);
+      if (!settings.enabled || settings.access !== access) throw new MemoryChangeError("unavailable");
+      db.exec(`CREATE TABLE IF NOT EXISTS chat_actions (
+        key TEXT PRIMARY KEY, state TEXT NOT NULL
+      ) WITHOUT ROWID`);
+      return operation({
+        barrier: db.prepare<[], {barrier:string}>("SELECT barrier FROM settings").get()!.barrier,
+        current: effectiveMemories(currentRecords(db).heads),
+        revision: id => currentRevision(db, id)?.version,
+        sources: id => db.prepare<[string],{sources:string}>(
+          "SELECT json_extract(record,'$.sources') AS sources FROM revisions WHERE id=? AND record IS NOT NULL"
+        ).all(id).flatMap(row => JSON.parse(row.sources) as MemorySource[]),
+        read: () => db.prepare<[string], {state:string}>("SELECT state FROM chat_actions WHERE key=?").get(key)?.state,
+        save: state => {
+          db.prepare("INSERT INTO chat_actions VALUES (?,?) ON CONFLICT(key) DO UPDATE SET state=excluded.state").run(key,state);
+        },
+        publish: change => db.transaction(() => {
+          const replay = lookup(db, change, source);
+          if (replay) return replay;
+          if (change.action !== "undo" && !consumeSource(db, source)) throw new MemoryChangeError("conflict");
+          return commit(db, change, source);
+        })(),
+      });
+    });
   }
 
   processedTurns(userId: number, threadId: string) {

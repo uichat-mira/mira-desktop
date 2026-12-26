@@ -13,6 +13,7 @@ import {
 } from "@/shared/ui";
 import SectionCard, { SectionCardRow } from "@/shared/ui/SectionCard";
 import {
+  changeMemory,
   createMemory,
   deleteMemory,
   getMemoryOverview,
@@ -43,7 +44,8 @@ export default function PersonalizationSettings() {
   const [memoryDraft, setMemoryDraft] = useState("");
   const [memoryKind, setMemoryKind] =
     useState<MemoryKind>(DEFAULT_MEMORY_KIND);
-  const [editingMemoryId, setEditingMemoryId] = useState<string | null>(null);
+  const [versioned, setVersioned] = useState(false);
+  const [editingMemory, setEditingMemory] = useState<MemoryRecord | null>(null);
 
   const toneOptions = useMemo(
     () =>
@@ -69,6 +71,7 @@ export default function PersonalizationSettings() {
 
   const applyMemoryOverview = useCallback((overview: MemoryOverview) => {
     setMemoryEnabled(overview.enabled);
+    setVersioned(overview.autoRemember !== undefined);
     setMemoryRecords(overview.records);
     setMemoryError("");
   }, []);
@@ -89,7 +92,7 @@ export default function PersonalizationSettings() {
   }, [loadMemory]);
 
   const resetMemoryEditor = useCallback(() => {
-    setEditingMemoryId(null);
+    setEditingMemory(null);
     setMemoryDraft("");
     setMemoryKind(DEFAULT_MEMORY_KIND);
   }, []);
@@ -118,16 +121,24 @@ export default function PersonalizationSettings() {
 
     setMemorySaving(true);
     try {
-      const overview = editingMemoryId
-        ? await updateMemory(editingMemoryId, {
-            kind: memoryKind,
-            content,
-          })
-        : await createMemory({
-            kind: memoryKind,
-            content,
-          });
-      applyMemoryOverview(overview);
+      const value = { kind: memoryKind, content };
+      if (editingMemory?.version !== undefined) {
+        await changeMemory({
+          operationId: crypto.randomUUID(),
+          action: "replace",
+          id: editingMemory.id,
+          expectedVersion: editingMemory.version,
+          ...value,
+        });
+        applyMemoryOverview(await getMemoryOverview());
+      } else if (!editingMemory && versioned) {
+        await changeMemory({ operationId: crypto.randomUUID(), action: "create", ...value });
+        applyMemoryOverview(await getMemoryOverview());
+      } else {
+        applyMemoryOverview(editingMemory
+          ? await updateMemory(editingMemory.id, value)
+          : await createMemory(value));
+      }
       resetMemoryEditor();
     } catch (error) {
       setMemoryError(error instanceof Error ? error.message : String(error));
@@ -137,17 +148,27 @@ export default function PersonalizationSettings() {
   };
 
   const handleEditMemory = (record: MemoryRecord) => {
-    setEditingMemoryId(record.id);
+    setEditingMemory(record);
     setMemoryKind(record.kind);
     setMemoryDraft(record.content);
   };
 
-  const handleDeleteMemory = async (id: string) => {
+  const handleDeleteMemory = async ({ id, version }: MemoryRecord) => {
     if (memorySaving) return;
     setMemorySaving(true);
     try {
-      applyMemoryOverview(await deleteMemory(id));
-      if (editingMemoryId === id) resetMemoryEditor();
+      if (version !== undefined) {
+        await changeMemory({
+          operationId: crypto.randomUUID(),
+          action: "forget",
+          id,
+          expectedVersion: version,
+        });
+        applyMemoryOverview(await getMemoryOverview());
+      } else {
+        applyMemoryOverview(await deleteMemory(id));
+      }
+      if (editingMemory?.id === id) resetMemoryEditor();
     } catch (error) {
       setMemoryError(error instanceof Error ? error.message : String(error));
     } finally {
@@ -277,7 +298,7 @@ export default function PersonalizationSettings() {
             <Button
               size="sm"
               onClick={() => setMemoryDrawerOpen(true)}
-              disabled={!memoryEnabled || memoryLoading}
+              disabled={(!versioned && !memoryEnabled) || memoryLoading || memorySaving}
             >
               {t("settings.personalization.memory.manage")}
             </Button>
@@ -363,7 +384,7 @@ export default function PersonalizationSettings() {
                         size="sm"
                         tone="danger"
                         ariaLabel={t("settings.personalization.memory.delete")}
-                        onClick={() => void handleDeleteMemory(record.id)}
+                        onClick={() => void handleDeleteMemory(record)}
                         disabled={memorySaving}
                       >
                         <Trash2 className="h-4 w-4" />
@@ -386,7 +407,7 @@ export default function PersonalizationSettings() {
             </div>
             <TextArea
               label={
-                editingMemoryId
+                editingMemory
                   ? t("settings.personalization.memory.editLabel")
                   : t("settings.personalization.memory.updateLabel")
               }
@@ -402,7 +423,7 @@ export default function PersonalizationSettings() {
                 {t("settings.personalization.memory.updateHint")}
               </div>
               <div className="flex shrink-0 items-center gap-2">
-                {editingMemoryId ? (
+                {editingMemory ? (
                   <Button
                     size="sm"
                     variant="ghost"
@@ -418,7 +439,7 @@ export default function PersonalizationSettings() {
                   onClick={() => void handleSaveMemory()}
                   disabled={memoryDraft.trim().length < 4 || memorySaving}
                 >
-                  {editingMemoryId
+                  {editingMemory
                     ? t("settings.personalization.memory.saveEdit")
                     : t("settings.personalization.memory.add")}
                 </Button>

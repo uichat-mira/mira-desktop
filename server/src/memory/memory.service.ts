@@ -3,7 +3,7 @@ import type { ChannelAccess } from "@/integrations/pi-channel/bindings";
 import { memoryAllowed, privateMemoryScope, type MemoryScope, type MemoryAudience } from "./memory-access.js";
 import { FileMemoryRepository } from "./file-memory.repository.js";
 import { validateMemoryPatchProposals } from "./memory-policy.js";
-import { VersionedMemoryRepository } from "./versioned-memory.repository.js";
+import { VersionedMemoryRepository, type MemoryActionStore } from "./versioned-memory.repository.js";
 import { LegacyMemoryProjection } from "./legacy-memory-projection.js";
 import { selectMemoryContext } from "./memory-selection.js";
 import { MemoryChangeError } from "./types.js";
@@ -76,6 +76,10 @@ export class MemoryService {
     return typeof this.storage === "function" ? this.storage(userId) : this.storage;
   }
 
+  hasVersionedStore(userId: number) {
+    return this.repositoryFor(userId) instanceof VersionedMemoryRepository;
+  }
+
   private versioned(userId: number) {
     const repository = this.repositoryFor(userId);
     if (!(repository instanceof VersionedMemoryRepository)) {
@@ -97,11 +101,26 @@ export class MemoryService {
   private permitted(userId: number, source: ConversationMemorySource, grant?: ConversationGrant) {
     // Standalone repositories have no host route. Hosted services always
     // require a live binding, including after waiting for a serialized write.
-    if (!this.audience) return !grant;
+    if (!this.audience && !grant) return true;
     if (!grant || !privateMemoryScope(grant.scope) || !grant.scope.access ||
         grant.scope.userId !== userId ||
-        this.audience(userId, source.threadId, grant.channelAccess) !== grant.scope.audience) return false;
+        (this.audience && this.audience(userId, source.threadId, grant.channelAccess) !== grant.scope.audience)) return false;
     return memoryAllowed(grant.scope, grant.action, this.accessState(userId));
+  }
+
+  // Resolve the caller and original message *after* any prior turn or
+  // settings change has drained. No async work inside the SQLite transaction.
+  chatAction<T>(
+    userId: number, key: string,
+    authorize: () => { source: ConversationMemorySource; grant: ConversationGrant },
+    operation: (store: MemoryActionStore) => T,
+  ): Promise<T> {
+    return this.runCommitSerialized(userId, async () => {
+      const { source, grant } = authorize();
+      if (!grant.scope.access || !this.permitted(userId,source,grant))
+        throw new MemoryChangeError("unavailable");
+      return this.versioned(userId).chatAction(userId,source,grant.scope.access,key,operation);
+    });
   }
 
   admitConversation(userId: number, source: ConversationMemorySource, grant?: ConversationGrant) {

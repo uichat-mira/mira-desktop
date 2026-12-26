@@ -1,4 +1,5 @@
-import { currentMemoryScope, isMemoryTool } from "./memory-authority";
+import { MEMORY_TOOL, memoryCall, memoryTool } from "@/tools/native/memory.tool";
+import { memoryToolAllowed, isMemoryTool } from "./memory-authority";
 import { PROPOSE_SCHEDULE, scheduleProposalCall, scheduleProposalTool } from "@/tools/native/schedule-proposal.tool";
 import { proposalAuthor } from "@/schedules/proposal-authority";
 import { safeCall } from "./public-events";
@@ -120,7 +121,8 @@ export function createDurableGovernance(state: DurableHostContext, durableApprov
   const revoked=new Set<string>();
   const allowed = (name: string) => withAuthority(()=>{
     if(revoked.has(name))return false;
-    if (isMemoryTool(name) && (options.parentAllows || !currentMemoryScope(state))) return false;
+    if (isMemoryTool(name) && (!durableApproval || options.parentAllows ||
+        (name === MEMORY_TOOL && getToolImplementation(name) !== memoryTool) || !memoryToolAllowed(state))) return false;
     if (source && (!source.file || !initial.has(name) || !isScheduleRead(name))) return false;
     if (name === PROPOSE_SCHEDULE && (!durableApproval || options.parentAllows || state.channelAccess ||
         getToolImplementation(name) !== scheduleProposalTool || !proposalAuthor(state))) {
@@ -267,10 +269,11 @@ export function createDurableGovernance(state: DurableHostContext, durableApprov
             result=await skillReadScope.run(skillRead,async()=>{
               if (durableApproval) {
                 const execute = () => executeGatedTool(state, meta.toolId, args as Record<string,unknown>, api, context);
-                if (meta.toolId !== PROPOSE_SCHEDULE) return execute();
+                if (meta.toolId !== PROPOSE_SCHEDULE && meta.toolId !== MEMORY_TOOL) return execute();
                 if (api.conversationId !== ROOT_CONVERSATION_ID)
-                  return { status: "blocked" as const, text: "Only the original Desktop conversation may propose schedules." };
-                return scheduleProposalCall.run({
+                  return { status: "blocked" as const, text: "This action requires the original Main conversation." };
+                const scope = meta.toolId === MEMORY_TOOL ? memoryCall : scheduleProposalCall;
+                return scope.run({
                   runId: state.runId, threadId: state.threadId, userId: state.userId,
                   taskId: api.taskId, callId: safeCall(api.callId),
                 }, execute);

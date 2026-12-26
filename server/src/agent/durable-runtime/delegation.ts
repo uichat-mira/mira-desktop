@@ -1,3 +1,4 @@
+import { isMemoryTool } from "./memory-authority";
 import type { AgentEffort } from "@ui-chat-mira/core/agent-effort";
 import { projectNativeResult } from "./native-images";
 import { captureLocalChujieAuthority } from "@/services/chujie-observation.service";
@@ -62,7 +63,7 @@ export function createDurableDelegation(input: {
       goal,messages:[{role:"user",content:JSON.stringify(task)}],workspaceRoot:parent.workspaceRoot,
     });
     const delegated = (parent.toolExposure?.eligibleTools ?? []).filter(id =>
-      id !== PROPOSE_SCHEDULE && id !== GENERIC_TASK_DELEGATE_TOOL_ID && (!scope || scope.eligible.includes(id)));
+      !isMemoryTool(id) && id !== PROPOSE_SCHEDULE && id !== GENERIC_TASK_DELEGATE_TOOL_ID && (!scope || scope.eligible.includes(id)));
     state.toolExposure = projectDurableExposure(delegated, scope?.offered ?? parent.toolExposure?.exposedTools ?? [], scope?.visible);
     const offered = scope?.offered ?? state.toolExposure.exposedTools;
     const governance=createDurableGovernance(state,Boolean(input.durableApproval),offered,registry,{

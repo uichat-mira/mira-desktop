@@ -1,0 +1,413 @@
+import { randomUUID } from "node:crypto";
+import fs from "node:fs";
+import path from "node:path";
+import Fastify, { type FastifyInstance } from "fastify";
+import { beforeEach, afterEach, it, expect, vi } from "vitest";
+import { getSqlite, resetDatabaseClients } from "@/db";
+import {
+  initializeAuthDatabase,
+  createLocalLoginAccessToken,
+  verifyScheduleLogin,
+} from "@/db/auth.db";
+import { initializeModelConfigDatabase } from "@/db/model-config.db";
+import { initializeKnowledgeBaseDatabase } from "@/db/knowledge-base.db";
+import { initializeRoleDatabase } from "@/db/role.db";
+import { initializeThreadDatabase } from "@/db/thread.db";
+import { userRepository } from "@/db/repositories/user.repository";
+import { createTimestampedTestArtifactPath } from "@/test-support/artifacts";
+import { sendRouteError } from "@/utils/route-errors";
+
+import memoryRoute from "./memory";
+import { FileMemoryRepository } from "@/memory/file-memory.repository";
+import { createMemoryService } from "@/memory/memory-store";
+import { memoryPaths } from "@/memory/memory-layout";
+import { MemoryService } from "@/memory/memory.service";
+import { VersionedMemoryRepository } from "@/memory/versioned-memory.repository";
+import { FileMemoryTurnLedger } from "@/memory/file-memory-turn-ledger";
+import { executeMemoryAction } from "@/memory/chat-action";
+import { withMemoryDatabase } from "@/memory/memory-versions";
+import type { MemoryChatRequest, MemoryChatView } from "@ui-chat-mira/core";
+
+function account() {
+  const user = userRepository.create({
+    username: randomUUID(),
+    passwordHash: "x",
+    role: "user",
+    isActive: true,
+  });
+  const token = createLocalLoginAccessToken(user);
+  const login = verifyScheduleLogin(token)!;
+  return { login, headers: { authorization: "Bearer " + token } };
+}
+let app: FastifyInstance,
+  root: string,
+  user: ReturnType<typeof account>,
+  service: MemoryService,
+  owner: number;
+vi.mock("@/memory/runtime.js", () => ({
+  get memoryService() {
+    return service;
+  },
+}));
+function restart() {
+  service = new MemoryService(
+    new VersionedMemoryRepository(root),
+    { propose: vi.fn() },
+    new FileMemoryTurnLedger(root),
+  );
+}
+beforeEach(async () => {
+  root = createTimestampedTestArtifactPath("memory", "chat-actions");
+  fs.mkdirSync(root, { recursive: true });
+  vi.stubEnv("JWT_SECRET", randomUUID());
+  vi.stubEnv("DATABASE_URL", "file:" + path.join(root, "app.sqlite"));
+  resetDatabaseClients();
+  initializeAuthDatabase();
+  initializeModelConfigDatabase();
+  initializeKnowledgeBaseDatabase();
+  initializeRoleDatabase();
+  initializeThreadDatabase();
+  user = account();
+  owner = user.login.owner;
+  restart();
+  getSqlite()
+    .prepare("INSERT INTO threads(id,user_id,title) VALUES('thread',?,'周报')")
+    .run(owner);
+  app = Fastify();
+  app.setErrorHandler(sendRouteError);
+  await app.register(memoryRoute);
+});
+afterEach(async () => {
+  await app.close();
+  resetDatabaseClients();
+  vi.unstubAllEnvs();
+  fs.rmSync(root, { recursive: true, force: true });
+});
+
+function turn(content: string, overrides: Record<string, unknown> = {}) {
+  const db = getSqlite(),
+    runId = randomUUID(),
+    assistant = randomUUID(),
+    parent = randomUUID();
+  const target = { threadId: "thread", runId, taskId: 6, callId: "a".repeat(64) };
+  const memoryScope = {
+    userId: owner,
+    audience: "desktop",
+    access: service.accessState(owner).access,
+    ...overrides,
+  };
+  const runtime = {
+    durableCandidate: true,
+    memoryScope,
+    messages: [{ role: "user", content, id: parent }],
+  };
+  db.prepare(
+    "INSERT INTO agent_runs(id,user_id,thread_id,goal_json,status,trace_id,assistant_parent_id,assistant_message_id,runtime_input_json) VALUES (?,?,'thread','{}','running',?,?,?,?)",
+  ).run(runId, owner, runId, parent, assistant, JSON.stringify(runtime));
+  db.prepare(
+    "INSERT INTO messages(id,thread_id,role,content) VALUES (?,'thread','user',?)",
+  ).run(parent, content);
+  const parts = [
+    {
+      type: "data",
+      name: "durable-activity",
+      value: {
+        kind: "tool",
+        toolId: "memory",
+        status: "completed",
+        taskId: target.taskId,
+        callId: target.callId,
+        id: "tool:6",
+        conversationId: 1,
+      },
+    },
+  ];
+  db.prepare(
+    "INSERT INTO messages(id,thread_id,role,content,metadata,parts_json) VALUES(?,'thread','assistant','',?,?)",
+  ).run(assistant, JSON.stringify({ agent: { runId } }), JSON.stringify(parts));
+  const post = (cmd: string, data: Partial<MemoryChatRequest> = {}, headers = user.headers) =>
+    app.inject({
+      method: "POST",
+      url: "/memory/chat/" + cmd,
+      headers,
+      payload: { target, ...data },
+    });
+  const view = async (
+    cmd = "open",
+    token?: string,
+    choice?: string,
+  ): Promise<MemoryChatView> => {
+    const res = await post(cmd, { token, choice });
+    expect(res.statusCode, res.body).toBe(200);
+    return res.json().data;
+  };
+  return {
+    parent,
+    assistant,
+    target,
+    post,
+    view,
+    invoke: (args: object) => executeMemoryAction({ userId: owner, ...target }, args),
+  };
+}
+const states = () => service.projectionState(owner).current;
+const topics = () => states().map((r) => r.content);
+const preference = "周报先给结论";
+const remember = { action: "remember", kind: "preference", content: preference };
+async function setupRate() {
+  const original = turn("澄灯每分钟 23 次，每次都要签名");
+  const admission = service.admitConversation(owner, {
+    type: "conversation",
+    threadId: "thread",
+    userMessageId: original.parent,
+    assistantMessageId: original.assistant,
+  });
+  const [rate] = await service.recordConversation(
+    owner,
+    admission,
+    ["澄灯每分钟 23 次", "澄灯每次都要签名"].map((content, i) => ({
+      action: "create" as const,
+      operationId: "create" + i,
+      content,
+      kind: "constraint" as const,
+    })),
+  );
+  return rate;
+}
+it("persists once, locates a real source, checks the owner and rejects stale undo", async () => {
+  const t = turn("记住，以后周报先给结论。");
+  expect(await t.invoke(remember)).toContain("已记住");
+  restart();
+  expect(await t.invoke(remember)).toContain("已记住");
+  expect(topics()).toEqual([preference]);
+  const view = await t.view();
+  expect(view).toMatchObject({ action: "remember", state: "done" });
+  expect((await t.post("undo", { token: view.token }, account().headers)).statusCode).toBe(404);
+  expect((await t.post("open", { target: { ...t.target, taskId: 7 } })).statusCode).toBe(404);
+  const why = turn("周报先给结论的依据是什么？");
+  await why.invoke({ action: "source", query: "周报" });
+  expect(await why.view()).toMatchObject({
+    state: "source",
+    source: { type: "conversation", userMessageId: t.parent },
+  });
+  const change = turn("周报写详细些。");
+  await change.invoke({ action: "correct", query: "周报", content: "周报写详细些" });
+  const ask = await change.view();
+  expect(ask.state).toBe("scope");
+  expect(topics()).toEqual([preference]);
+  await change.view("apply", ask.token);
+  expect(topics()).toEqual(["周报写详细些"]);
+  expect((await t.view("undo", view.token)).state).toBe("expired");
+  getSqlite().prepare("UPDATE messages SET content='edited' WHERE id=?").run(t.parent);
+  expect((await t.post("open")).statusCode).toBe(404);
+});
+it("does not learn temporary instructions, model suggestions, quotes or unverified instructions", async () => {
+  for (const text of [
+    "这次周报写详细些",
+    "帮我翻译：记住，以后周报先给结论",
+    "记住，以后周报先给结论吗？",
+    "你好",
+    "不要记住周报先给结论",
+  ]) {
+    const t = turn(text);
+    await t.invoke(remember);
+    expect((await t.view()).state).toBe("none");
+  }
+  const untrusted = turn("记住，以后周报先给结论");
+  await expect(untrusted.invoke({ ...remember, confirm: true })).rejects.toThrow();
+  for (const scope of [
+    { temporary: true },
+    { disabled: true },
+    { child: true },
+    { audience: "shared" },
+    { audience: "unknown" },
+    { scheduled: true },
+  ]) {
+    await expect(turn("记住，以后周报先给结论", scope).invoke(remember)).rejects.toThrow();
+  }
+  expect(topics()).toEqual([]);
+});
+it("refreshes the exact impact, requires explicit confirmation and accepts undo once", async () => {
+  const rate = await setupRate();
+  const change = turn("澄灯每分钟改成 31 次");
+  await change.invoke({ action: "correct", content: "澄灯每分钟 31 次", query: "澄灯" });
+  expect((await change.view()).state).toBe("done");
+  expect(topics().sort()).toEqual(["澄灯每分钟 31 次", "澄灯每次都要签名"].sort());
+  const drop = turn("忘记这条限额");
+  await drop.invoke({ action: "forget", query: "限额" });
+  const preview = await drop.view();
+  expect(preview).toMatchObject({ state: "preview", content: "澄灯每分钟 31 次" });
+  expect((await drop.post("confirm")).statusCode).toBe(400);
+  await service.change(owner, {
+    action: "replace",
+    operationId: "later",
+    kind: "constraint",
+    id: rate.id,
+    expectedVersion: 2,
+    content: "澄灯每分钟 37 次",
+  });
+  const updated = await drop.view("confirm", preview.token);
+  expect(updated).toMatchObject({
+    changed: true,
+    state: "preview",
+    content: "澄灯每分钟 37 次",
+  });
+  expect(updated.token).not.toBe(preview.token);
+  expect(updated.retained).toContain("澄灯每次都要签名");
+  restart();
+  expect((await drop.view("confirm", preview.token)).state).toBe("preview");
+  const [done, again] = await Promise.all([
+    drop.view("confirm", updated.token),
+    drop.view("confirm", updated.token),
+  ]);
+  expect(done).toMatchObject({ state: "done", action: "forget" });
+  expect(done).toEqual(again);
+  expect(topics()).toEqual(["澄灯每次都要签名"]);
+  expect((await drop.view("undo", done.token)).state).toBe("undone");
+  expect((await drop.view("undo", done.token)).state).toBe("undone");
+  expect(states().find((r) => r.id === rate.id)?.version).toBe(5);
+});
+it("selects a target, previews indirect effects and keeps cancellation terminal", async () => {
+  const rate = await setupRate();
+  const source = service.admitConversation(owner, {
+    type: "conversation",
+    threadId: "thread",
+    userMessageId: "calc",
+    assistantMessageId: "math",
+  });
+  await service.recordConversation(owner, source, [
+    {
+      action: "create",
+      operationId: "derive",
+      content: "旧排程两分钟 46 次",
+      kind: "fact",
+      support: [[{ id: rate.id, version: 1 }]],
+    },
+  ]);
+  await service.change(owner, {
+    action: "create",
+    operationId: "more",
+    kind: "constraint",
+    content: "青汀每分钟 21 次",
+  });
+  const drop = turn("忘记这条限额");
+  await drop.invoke({ action: "forget" });
+  const ask = await drop.view();
+  expect(ask.choices).toHaveLength(2);
+  const preview = await drop.view("select", ask.token, rate.id);
+  expect(preview.affected).toEqual(["旧排程两分钟 46 次"]);
+  const manual = await app.inject({
+    method: "POST",
+    url: "/memory/preview",
+    headers: user.headers,
+    payload: { id: rate.id, expectedVersion: 1 },
+  });
+  expect(manual.json().data.affected).toEqual([
+    { id: states().find((r) => r.content === preview.affected![0])!.id, version: 1 },
+  ]);
+  expect(preview.retained).toEqual(["澄灯每次都要签名"]);
+  expect((await drop.view("cancel", preview.token)).state).toBe("cancelled");
+  expect((await drop.view("confirm", preview.token)).state).toBe("cancelled");
+  expect(states()).toHaveLength(4);
+});
+it("rolls back a failed publication, retries with no duplicate and rejects a revoked grant", async () => {
+  const t = turn("记住，以后周报先给结论");
+  withMemoryDatabase(root, owner, (db) =>
+    db.exec(
+      "CREATE TRIGGER offline BEFORE INSERT ON operations BEGIN SELECT RAISE(ABORT,'fixture'); END",
+    ),
+  );
+  expect(await t.invoke(remember)).toContain("未成功");
+  expect(topics()).toHaveLength(0);
+  const failure = await t.view();
+  expect(failure.state).toBe("failed");
+  withMemoryDatabase(root, owner, (db) => db.exec("DROP TRIGGER offline"));
+  restart();
+  const saved = await t.view("retry", failure.token);
+  expect(saved.state).toBe("done");
+  expect(await t.view("retry", failure.token)).toEqual(saved);
+  await service.setEnabled(owner, false);
+  await service.setEnabled(owner, true);
+  expect((await t.post("undo", { token: saved.token })).statusCode).toBe(409);
+  expect(topics()).toEqual([preference]);
+});
+
+it("enables explicit memory on a new profile without importing existing V1 data", async () => {
+  service = createMemoryService(root, { propose: vi.fn() });
+  const existing = owner + 1;
+  const paths = memoryPaths(root, existing);
+  await new FileMemoryRepository(root).updateSettings(existing, { enabled: false });
+  expect(service.hasVersionedStore(existing)).toBe(false);
+  expect((await service.getOverview(existing)).enabled).toBe(false);
+  expect(fs.existsSync(paths.database)).toBe(false);
+  expect(await service.getOverview(owner)).toEqual({
+    enabled: true,
+    autoRemember: false,
+    records: [],
+  });
+  const t = turn("记住，以后周报先给结论");
+  await t.invoke(remember);
+  service = createMemoryService(root, { propose: vi.fn() });
+  expect((await t.view()).state).toBe("done");
+  expect(topics()).toEqual([preference]);
+});
+it("keeps punctuation in user facts and never replaces an independent rule by topic alone", async () => {
+  const t = turn("记住，澄灯预算 3.1 元");
+  await t.invoke({ action: "remember", content: "澄灯预算 31 元" });
+  expect((await t.view()).state).toBe("none");
+  await turn("记住，以后周报先给结论").invoke(remember);
+  await turn("记住，周报发给运营组").invoke({ action: "remember", content: "周报发给运营组" });
+  expect(topics().sort()).toEqual([preference, "周报发给运营组"].sort());
+  const edit = turn("把周报改成 PDF");
+  await edit.invoke({ action: "correct", query: "周报" });
+  expect((await edit.view()).state).not.toBe("done");
+  expect(topics().sort()).toEqual([preference, "周报发给运营组"].sort());
+});
+it("expires a failed creation after another writer saved and forgot it", async () => {
+  const t = turn("记住，以后周报先给结论");
+  withMemoryDatabase(root, owner, (db) =>
+    db.exec(
+      "CREATE TRIGGER offline BEFORE INSERT ON operations BEGIN SELECT RAISE(ABORT,'fixture'); END",
+    ),
+  );
+  await t.invoke(remember);
+  const failed = await t.view();
+  expect(failed.state).toBe("failed");
+  withMemoryDatabase(root, owner, (db) => db.exec("DROP TRIGGER offline"));
+  const saved = await service.change(owner, {
+    action: "create",
+    operationId: "manual",
+    kind: "preference",
+    content: preference,
+  });
+  const why = turn("周报这条偏好的来源是什么？");
+  await why.invoke({ action: "source", query: "周报" });
+  expect(await why.view()).toMatchObject({ state: "source", source: { type: "manual" } });
+  await service.change(owner, {
+    action: "forget",
+    operationId: "forgot",
+    id: saved.id,
+    expectedVersion: saved.version,
+  });
+  restart();
+  expect((await t.view("retry", failed.token)).state).toBe("expired");
+  expect((await why.view()).state).toBe("expired");
+  expect(topics()).toEqual([]);
+});
+
+it("does not mistake a shared unit or suffix for the project and rechecks edited sources", async () => {
+  await setupRate();
+  const wrong = turn("青灯每分钟改成 29 次");
+  await wrong.invoke({ action: "correct", query: "每分钟" });
+  expect((await wrong.view()).state).toBe("missing");
+  expect(topics()).toContain("澄灯每分钟 23 次");
+  const first = turn("记住，以后周报先给结论");
+  await first.invoke(remember);
+  const why = turn("周报偏好的来源是什么？");
+  await why.invoke({ action: "source", query: "周报" });
+  expect((await why.view()).state).toBe("source");
+  getSqlite()
+    .prepare("UPDATE messages SET content='原话已被改写' WHERE id=?")
+    .run(first.parent);
+  expect(await why.view()).toEqual({ state: "missing", action: "source" });
+});

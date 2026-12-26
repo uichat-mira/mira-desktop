@@ -8,6 +8,7 @@ import PersonalizationSettings from "./index";
 const memoryApi = vi.hoisted(() => ({
   getMemoryOverview: vi.fn(),
   updateMemorySettings: vi.fn(),
+  changeMemory: vi.fn(),
   createMemory: vi.fn(),
   updateMemory: vi.fn(),
   deleteMemory: vi.fn(),
@@ -123,6 +124,35 @@ describe("PersonalizationSettings", () => {
         name: "Manage",
       }),
     ).toBeDisabled();
+  });
+
+  it("uses the displayed versions when managing chat memories, even with memory disabled", async () => {
+    const user = userEvent.setup();
+    const record = { id: "one", kind: "preference", content: "Weekly notes", origin: "conversation" };
+    const overview = { enabled: false, autoRemember: false, records: [] };
+    memoryApi.getMemoryOverview
+      .mockResolvedValueOnce(overview)
+      .mockResolvedValueOnce({ ...overview, records: [{ ...record, version: 1 }] })
+      .mockResolvedValueOnce({ ...overview, records: [{ ...record, version: 2 }] })
+      .mockResolvedValueOnce(overview);
+    render(<PersonalizationSettings />);
+    await waitForMemoryLoaded();
+    await user.click(screen.getByRole("button", { name: "Manage" }));
+    await user.type(screen.getByLabelText("Add or update"), record.content);
+    await user.click(screen.getByRole("button", { name: "Add memory" }));
+    await user.click(await screen.findByRole("button", { name: "Edit memory" }));
+    await user.type(screen.getByDisplayValue(record.content), " first");
+    await user.click(screen.getByRole("button", { name: "Save changes" }));
+    await user.click(await screen.findByRole("button", { name: "Delete memory" }));
+    await waitFor(() => expect(memoryApi.changeMemory).toHaveBeenCalledTimes(3));
+    const calls = memoryApi.changeMemory.mock.calls.map(([command]) => command);
+    expect(calls).toMatchObject([
+      { action: "create", content: record.content },
+      { action: "replace", id: "one", expectedVersion: 1 },
+      { action: "forget", id: "one", expectedVersion: 2 },
+    ]);
+    expect(new Set(calls.map(c => c.operationId)).size).toBe(3);
+    expect(memoryApi.deleteMemory).not.toHaveBeenCalled();
   });
 
   it("creates a manual memory from the existing drawer input", async () => {

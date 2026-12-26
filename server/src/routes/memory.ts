@@ -100,11 +100,14 @@ const memoryHandler = <R extends RouteGenericInterface>(
     }
   });
 
-const mutationResponses = (properties: Record<string, unknown>) => ({
+const mutationResponses = (
+  properties: Record<string, unknown>,
+  required = Object.keys(properties),
+) => ({
   200: successEnvelope({
     type: "object",
     properties,
-    required: Object.keys(properties),
+    required,
     additionalProperties: false,
   }),
   400: errorEnvelope,
@@ -126,6 +129,13 @@ const memoryRoute: FastifyPluginAsync = async (app) => {
     }
   });
 
+  for (const command of ["open", "select", "once", "apply", "cancel", "confirm", "retry", "undo"] as const) {
+    app.post("/memory/chat/" + command, memoryHandler("Memory chat action", async (request) => {
+      const { handleMemoryAction } = await import("@/memory/chat-action.js");
+      return success(await handleMemoryAction(request.authUser!.id, command, request.body));
+    }));
+  }
+
   app.post(
     "/memory/preview",
     {
@@ -138,7 +148,15 @@ const memoryRoute: FastifyPluginAsync = async (app) => {
           version: { type: "integer" },
           versions: { type: "array", items: { type: "integer" } },
           sourceCount: { type: "integer" },
-        }),
+          affected: {
+            type: "array",
+            items: {
+              type: "object",
+              required: ["id", "version"],
+              properties: { id: { type: "string" }, version: { type: "integer" } },
+            },
+          },
+        }, ["id", "version", "versions", "sourceCount"]),
       },
     },
     memoryHandler("Failed to preview memory change", async (request) => {

@@ -1,0 +1,412 @@
+import { randomUUID } from "node:crypto";
+import { once } from "node:events";
+import http from "node:http";
+import path from "node:path";
+import { afterAll, afterEach, beforeAll, beforeEach, expect, it, vi } from "vitest";
+import { registerDurableFixture } from "./durable-test-fixture";
+import { userRepository } from "@/db";
+import { initializeHarnessRuntime, resetHarnessRuntime } from "@/harness/runtime";
+import { resolveHarnessToolExposure } from "@/harness/exposure-core";
+import {
+  bindThread,
+  initializeChannelTables,
+  privateMemoryAudience,
+} from "@/integrations/pi-channel/bindings";
+import { handleMemoryAction } from "@/memory/chat-action";
+import { FileMemoryRepository } from "@/memory/file-memory.repository";
+import { FileMemoryTurnLedger } from "@/memory/file-memory-turn-ledger";
+import { withMemoryDatabase } from "@/memory/memory-versions";
+import { MemoryService } from "@/memory/memory.service";
+import { VersionedMemoryRepository } from "@/memory/versioned-memory.repository";
+import { submitHostChat } from "@/routes/proxy-provider/host-chat";
+import { threadService } from "@/services/thread.service";
+import { fixtureMainModel } from "@/test-support/language-model-fixture";
+import { agentRunStore } from "../run-store";
+import { safeCall } from "./public-events";
+
+let service: MemoryService;
+let userId: number;
+let root: string;
+let endpoint: string;
+const preference = "以后周报先给结论";
+const request = "记住，" + preference;
+const remember = { action: "remember", kind: "preference", content: preference };
+vi.mock("@/memory/runtime.js", () => ({
+  get memoryService() {
+    return service;
+  },
+}));
+
+// The network peer supplies deterministic OpenAI SSE, including tool_search.
+// Everything between submitHostChat and the wire is the real Pi Host.
+const calls: { names: string[]; body: string }[] = [];
+let action: Record<string, unknown> | undefined;
+let beforeCall: (() => Promise<unknown>) | undefined;
+const model = http.createServer(async (req, res) => {
+  let body = "";
+  for await (const chunk of req) body += chunk;
+  const names =
+    JSON.parse(body).tools?.map((t: { function: { name: string } }) => t.function.name) ?? [];
+  calls.push({ names, body });
+  const packet = (delta: object, finish_reason: string | null) =>
+    "data: " +
+    JSON.stringify({
+      id: "memory-fixture",
+      object: "chat.completion.chunk",
+      created: 1,
+      model: "gpt-4o",
+      choices: [{ index: 0, delta, finish_reason }],
+    }) +
+    "\n\n";
+  if (calls.length === 2) await beforeCall?.();
+  res.writeHead(200, { "Content-Type": "text/event-stream" });
+  const name = calls.length === 1 ? "tool_search" : "memory";
+  const invoke = action && calls.length <= 2;
+  const delta = invoke
+    ? {
+        tool_calls: [
+          {
+            index: 0,
+            id: "call-" + calls.length,
+            type: "function",
+            function: {
+              name,
+              arguments: JSON.stringify(calls.length === 1 ? { query: "memory" } : action),
+            },
+          },
+        ],
+      }
+    : { content: "Synthetic reply." };
+  res.end(
+    packet({ role: "assistant", ...delta }, null) +
+      packet({}, invoke ? "tool_calls" : "stop") +
+      "data: [DONE]\n\n",
+  );
+});
+
+beforeAll(async () => {
+  model.listen(0, "127.0.0.1");
+  await once(model, "listening");
+  endpoint = "http://127.0.0.1:" + (model.address() as { port: number }).port + "/v1";
+});
+afterAll(async () => {
+  model.closeAllConnections();
+  await new Promise<void>((resolve) => model.close(() => resolve()));
+});
+
+function reopen(legacy = false) {
+  service = new MemoryService(
+    legacy ? new FileMemoryRepository(root) : new VersionedMemoryRepository(root),
+    {
+      async propose() {
+        throw Error("No background model expected");
+      },
+    },
+    new FileMemoryTurnLedger(root),
+    privateMemoryAudience,
+  );
+}
+
+registerDurableFixture((directory) => {
+  root = path.join(directory, "memory");
+  vi.stubEnv("UI_CHAT_DATABASE_DIR", directory);
+  vi.stubEnv("UI_CHAT_WORKSPACE_ROOT", directory);
+  vi.stubEnv("LANGUAGE_MODEL_SETTINGS_SECRET", randomUUID());
+  vi.stubEnv("JWT_SECRET", randomUUID());
+  reopen();
+});
+beforeEach(() => {
+  initializeChannelTables();
+  initializeHarnessRuntime();
+  userId = userRepository.create({
+    username: "local",
+    passwordHash: "x",
+    role: "user",
+    isActive: true,
+  }).id;
+  fixtureMainModel(userId, endpoint, "gpt-4o");
+});
+afterEach(() => {
+  resetHarnessRuntime();
+  vi.unstubAllEnvs();
+});
+
+type Activity = {
+  kind: string;
+  toolId?: string;
+  taskId: number;
+  callId: string;
+  status: string;
+};
+async function send(
+  text: string,
+  args?: Record<string, unknown>,
+  options: {
+    audience?: "guest" | "group" | "owner";
+    temporary?: boolean;
+    duringCall?: () => Promise<unknown>;
+  } = {},
+) {
+  calls.length = 0;
+  action = args;
+  beforeCall = options.duringCall;
+  const threadId = threadService.createThread({ userId, title: "Memory fixture" }).id;
+  const channelBinding =
+    options.audience &&
+    bindThread(userId, {
+      channel: "wecom",
+      instanceId: "fixture",
+      threadId,
+      senderId: "peer",
+      chatId: "peer",
+      kind: options.audience === "group" ? "group" : "direct",
+      asOwner: options.audience === "owner",
+    });
+  const body = {
+    id: threadId,
+    clientRequestId: randomUUID(),
+    messages: [{ role: "user" as const, parts: [{ type: "text" as const, text }] }],
+  };
+  const { run, stream, settled } = await submitHostChat({
+    userId,
+    provider: "default",
+    isRemoteCaller: false,
+    body,
+    channelBinding,
+    temporary: options.temporary,
+  });
+  stream.destroy();
+  await settled;
+  expect(run.runtimeInput?.messages.at(-1)?.content).toBe(text);
+  expect(threadService.getMessageById(run.assistantParentId!, userId)?.content).toBe(text);
+  const assistant = threadService.getMessageById(run.assistantMessageId!, userId)!;
+  const activity = assistant.parts
+    .flatMap((part) =>
+      part.type === "data" && part.name === "durable-activity" ? [part.value as Activity] : [],
+    )
+    .find((item) => item.kind === "tool" && item.toolId === "memory");
+  return { run, activity };
+}
+
+async function invoke(text: string, args: Record<string, unknown>, audience?: "owner") {
+  const { run, activity } = await send(text, args, { audience });
+  expect(calls[0].body).toContain("Personal memory:");
+  expect(calls[0].names).not.toContain("memory");
+  expect(calls[1].names).toContain("memory");
+  expect(calls).toHaveLength(3);
+  expect(activity).toMatchObject({ status: "completed", callId: safeCall("call-2") });
+  expect(activity).not.toHaveProperty("token");
+  expect(activity).not.toHaveProperty("arguments");
+  expect(JSON.stringify(activity)).not.toContain(text);
+  return {
+    threadId: run.threadId,
+    runId: run.id,
+    taskId: activity!.taskId,
+    callId: activity!.callId,
+  };
+}
+
+it("binds remembered preferences to the original reply, reopens across runs and undoes once", async () => {
+  const target = await invoke(request, remember);
+  expect(service.buildContextSync(userId).content).toContain("周报先给结论");
+  const done = await handleMemoryAction(userId, "open", { target });
+  expect(done.state).toBe("done");
+  expect(done.token).toBeTruthy();
+  expect(calls[2].body).not.toContain(done.token!);
+  agentRunStore.evictCachedRun(target.runId);
+  reopen();
+  expect((await handleMemoryAction(userId, "open", { target })).state).toBe("done");
+  await send("帮忙写本周的周报");
+  expect(calls).toHaveLength(1);
+  expect(calls[0].body).toContain("周报先给结论");
+  const undo = await handleMemoryAction(userId, "undo", { target, token: done.token });
+  expect(undo.state).toBe("undone");
+  expect(service.buildContextSync(userId).recordCount).toBe(0);
+}, 30000);
+
+it("updates the unique limit, previews without deleting, and respects cancellation and explicit confirmation", async () => {
+  const rule = "澄灯每分钟 23 次",
+    signature = "澄灯每次请求都要签名";
+  for (const [operationId, content] of [
+    ["quota", rule],
+    ["sign", signature],
+  ]) {
+    await service.change(userId, {
+      operationId,
+      action: "create",
+      kind: "constraint",
+      content,
+    });
+  }
+  const target = await invoke("澄灯每分钟改成 31 次", {
+    action: "correct",
+    query: "澄灯每分钟",
+    content: "澄灯每分钟 31 次",
+    kind: "constraint",
+  });
+  expect((await handleMemoryAction(userId, "open", { target })).state).toBe("done");
+  expect(service.buildContextSync(userId).content).toMatch(/31/);
+  expect(service.buildContextSync(userId).content).not.toContain(rule);
+  for (const decision of ["cancel", "confirm"] as const) {
+    const target = await invoke("忘记澄灯每分钟的限额", {
+      action: "forget",
+      query: "澄灯每分钟",
+    });
+    const preview = await handleMemoryAction(userId, "open", { target });
+    expect(preview.state).toBe("preview");
+    expect(preview.token).toBeTruthy();
+    expect(preview.retained).toContain(signature);
+    expect(service.buildContextSync(userId).content).toMatch(/31/);
+    const reply = await handleMemoryAction(userId, decision, { target, token: preview.token });
+    expect(reply.state).toBe(decision === "cancel" ? "cancelled" : "done");
+  }
+  await send("澄灯的规则是什么？");
+  expect(calls[0].body).not.toMatch(/澄灯每分钟\s*(23|31)/);
+  expect(calls[0].body).toContain(signature);
+}, 30000);
+
+it("does not authorize a quotation or an invented confirmation in model arguments", async () => {
+  await send("请翻译「" + request + "」", remember);
+  expect(service.buildContextSync(userId).recordCount).toBe(0);
+  await send(request, { ...remember, confirm: true, token: "invented" });
+  expect(service.buildContextSync(userId).recordCount).toBe(0);
+}, 30000);
+
+it("revokes the tool even after successful native discovery", async () => {
+  await send(request, remember, {
+    duringCall: async () => {
+      await service.setEnabled(userId, false);
+      await service.setEnabled(userId, true);
+    },
+  });
+  expect(calls[1].names).toContain("memory");
+  expect(service.buildContextSync(userId).recordCount).toBe(0);
+}, 30000);
+
+it("keeps memory outside tools_list, guest, group, temporary and disabled conversations", async () => {
+  expect(resolveHarnessToolExposure({ source: "tools_list" }).exposedToolIds).not.toContain(
+    "memory",
+  );
+  for (const options of [
+    { audience: "guest" },
+    { audience: "group" },
+    { temporary: true },
+    {},
+  ] as const) {
+    if (!Object.keys(options).length) await service.setEnabled(userId, false);
+    await send(request, remember, options);
+    expect(calls[0].body).not.toContain("Personal memory:");
+    expect(calls.every((call) => !call.names.includes("memory"))).toBe(true);
+    expect((await service.getOverview(userId)).records).toHaveLength(0);
+  }
+}, 45000);
+
+it("honors an owner binding, but never advertises writes on an unmigrated account", async () => {
+  await invoke(request, remember, "owner");
+  expect(service.buildContextSync(userId).content).toContain("周报先给结论");
+  reopen(true);
+  await service.createManual(userId, { kind: "preference", content: "旧偏好继续可读" });
+  await service.setEnabled(userId, false);
+  await service.setEnabled(userId, true);
+  await send(request, remember);
+  expect(calls[0].body).toContain("旧偏好继续可读");
+  expect(calls[0].body).not.toContain("Personal memory:");
+  expect(calls.every((call) => !call.names.includes("memory"))).toBe(true);
+  expect((await service.getOverview(userId)).records).toHaveLength(1);
+}, 30000);
+
+it("links a remembered preference to its user message and asks only when duration is ambiguous", async () => {
+  const original = await invoke(request, remember);
+  const target = await invoke("你为什么记得周报先给结论？", {
+    action: "source",
+    query: "周报",
+  });
+  const view = await handleMemoryAction(userId, "open", { target });
+  expect(view).toMatchObject({
+    state: "source",
+    source: { type: "conversation", threadId: original.threadId },
+  });
+  if (view.source?.type !== "conversation") throw Error("Missing user message");
+  expect(threadService.getMessageById(view.source.userMessageId, userId)?.content).toBe(
+    request,
+  );
+  const content = "周报写详细些";
+  const args = { action: "correct", query: "周报", content };
+  const single = await invoke("这次" + content, args);
+  expect((await handleMemoryAction(userId, "open", { target: single })).state).toBe("none");
+  for (const decision of ["once", "apply"] as const) {
+    const target = await invoke(content, args);
+    const scope = await handleMemoryAction(userId, "open", { target });
+    expect(scope.state).toBe("scope");
+    expect(service.buildContextSync(userId).content).toContain(preference);
+    const decisionView = await handleMemoryAction(userId, decision, {
+      target,
+      token: scope.token,
+    });
+    expect(decisionView.state).toBe(decision === "once" ? "none" : "done");
+  }
+  expect(service.buildContextSync(userId).content).toContain(content);
+  const expired = await handleMemoryAction(userId, "open", { target: original });
+  expect(expired.state).toBe("expired");
+}, 30000);
+
+it("requires a fresh confirmation when a selected target changes", async () => {
+  for (const content of ["澄灯每分钟 23 次", "澄灯请求需要签名"]) {
+    await service.change(userId, {
+      operationId: randomUUID(),
+      action: "create",
+      kind: "constraint",
+      content,
+    });
+  }
+  const target = await invoke("忘记澄灯", { action: "forget", query: "澄灯" });
+  const choices = await handleMemoryAction(userId, "open", { target });
+  expect(choices.state).toBe("choose");
+  expect(choices.choices).toHaveLength(2);
+  const choice = choices.choices!.find((item) => item.content.includes("23"))!.id;
+  const preview = await handleMemoryAction(userId, "select", {
+    target,
+    token: choices.token,
+    choice,
+  });
+  expect(preview.state).toBe("preview");
+  await invoke("澄灯每分钟改成 31 次", {
+    action: "correct",
+    query: "澄灯每分钟",
+    content: "澄灯每分钟 31 次",
+  });
+  const changed = await handleMemoryAction(userId, "confirm", { target, token: preview.token });
+  expect(changed).toMatchObject({
+    state: "preview",
+    changed: true,
+    content: "澄灯每分钟 31 次",
+  });
+  expect(changed.token).not.toBe(preview.token);
+  expect(service.buildContextSync(userId).recordCount).toBe(2);
+  await handleMemoryAction(userId, "confirm", { target, token: changed.token });
+  expect(service.buildContextSync(userId).recordCount).toBe(1);
+  expect(service.buildContextSync(userId).content).toContain("签名");
+}, 30000);
+
+it("rolls back a failed fact write and consumes the source only once on retry", async () => {
+  withMemoryDatabase(root, userId, (db) =>
+    db.exec(
+      "CREATE TRIGGER reject_write BEFORE INSERT ON revisions BEGIN SELECT RAISE(ABORT, 'fixture failure'); END",
+    ),
+  );
+  const target = await invoke(request, remember);
+  expect(calls[2].body).not.toContain("fixture failure");
+  expect(service.buildContextSync(userId).recordCount).toBe(0);
+  const failed = await handleMemoryAction(userId, "open", { target });
+  expect(failed.state).toBe("failed");
+  withMemoryDatabase(root, userId, (db) => db.exec("DROP TRIGGER reject_write"));
+  agentRunStore.evictCachedRun(target.runId);
+  reopen();
+  for (let click = 0; click < 2; click++) {
+    expect(
+      (await handleMemoryAction(userId, "retry", { target, token: failed.token })).state,
+    ).toBe("done");
+  }
+  expect(service.buildContextSync(userId).recordCount).toBe(1);
+  expect(service.buildContextSync(userId).content).toContain(preference);
+}, 30000);
