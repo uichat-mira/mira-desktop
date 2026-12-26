@@ -1,7 +1,7 @@
 const { contextBridge, ipcRenderer } = require("electron");
 const path = require("path");
 const fs = require("fs");
-const { DESKTOP_BROWSER_CHANNELS } = require("./browser-host.cjs");
+const { DESKTOP_BROWSER_CHANNELS } = require("./browser-channels.cjs");
 
 function loadRuntimeConfig() {
   const candidates = [

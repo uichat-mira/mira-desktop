@@ -1,5 +1,5 @@
 const { app, BrowserWindow, WebContentsView, View, dialog, ipcMain, shell, clipboard, safeStorage, net, session } = require("electron");
-const { getWindowShellOptions } = require("./window-shell.cjs");
+const { getWindowShellOptions, loadDevRenderer } = require("./window-shell.cjs");
 const path = require("path");
 const fs = require("fs");
 const { spawn } = require("child_process");
@@ -366,14 +366,9 @@ function createWindow() {
     // resolve to another project's IPv6 loopback service on Windows.
     const rendererHost = "127.0.0.1";
     trustedRendererEntry = new URL(`http://${rendererHost}:${runtimeConfig.dev.desktopPort}`);
-    void mainWindow
-      .loadURL(trustedRendererEntry.href)
-      .then(() => {
-        mainWindow?.webContents.openDevTools({ mode: "detach" });
-      })
-      .catch((error) => {
-        console.error("Failed to load dev renderer:", error);
-      });
+    void loadDevRenderer(mainWindow, trustedRendererEntry.href).catch((error) => {
+      console.error("Failed to load dev renderer:", error);
+    });
     return;
   }
 

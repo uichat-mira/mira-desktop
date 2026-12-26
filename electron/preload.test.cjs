@@ -34,7 +34,7 @@ function loadPreload() {
 
   const mockedRequire = (name) => {
     if (name === "electron") return { contextBridge, ipcRenderer };
-    if (name === "./browser-host.cjs") return { DESKTOP_BROWSER_CHANNELS };
+    if (name === "./browser-channels.cjs") return require(name);
     if (name === "path") return path;
     if (name === "fs") {
       return {

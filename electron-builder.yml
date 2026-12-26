@@ -29,6 +29,7 @@ files:
   - user-terminal-worker.cjs
   - user-terminal-view.cjs
   - terminal-assets/**/*
+  - browser-channels.cjs
   - browser-host.cjs
   - browser-plugins.cjs
   - browser-plugin-worker.cjs

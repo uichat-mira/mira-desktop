@@ -21,7 +21,15 @@ function getWindowShellOptions(platform = process.platform) {
   return {};
 }
 
+async function loadDevRenderer(window, url, env = process.env) {
+  await window.loadURL(url);
+  if (env.UI_CHAT_OPEN_DEVTOOLS === "1" && !window.isDestroyed()) {
+    window.webContents.openDevTools({ mode: "detach" });
+  }
+}
+
 module.exports = {
+  loadDevRenderer,
   WINDOW_CHROME_HEIGHT,
   getWindowShellOptions,
 };

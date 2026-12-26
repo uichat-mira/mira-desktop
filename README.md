@@ -96,6 +96,8 @@ pnpm dev
 
 `pnpm dev` 是 Windows 和 macOS 共用的开发入口。主机与端口见 [runtime.config.cjs](runtime.config.cjs)。后端端口必须空闲。Vite 端口冲突时会临时分配新端口。
 
+开发时默认不自动打开独立 DevTools。需要随窗口打开时，在启动前设置环境变量 `UI_CHAT_OPEN_DEVTOOLS=1`，例如在 macOS 上运行 `UI_CHAT_OPEN_DEVTOOLS=1 pnpm dev`。
+
 Electron 主进程启动和管理源码后端，通过私有 IPC 挂载 Cloud Relay Ticket 和 Host Grant。后端源码变更时会重启子进程并重新挂载 IPC，渲染进程保留热更新。登录 Mira Cloud 后无需额外启动命令或设置 `UI_CHAT_CLOUD_PILOT`。
 
 开发版和打包版均默认连接 `https://cloud-relay.tomz.io`，不依赖本机 `.env`。受控部署可通过 `UI_CHAT_CLOUD_RELAY_URL` 覆盖。旧地址 `relay.tomz.io` 和不安全配置会被拒绝。
