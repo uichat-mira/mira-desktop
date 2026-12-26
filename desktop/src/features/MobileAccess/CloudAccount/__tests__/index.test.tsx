@@ -1,7 +1,6 @@
 // @vitest-environment jsdom
-import { fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { act, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { MemoryRouter } from "react-router-dom";
 import { RelaySettings } from "../../RemoteAccess/RelaySettings";
 import CloudAccountPage from "../index";
 
@@ -29,97 +28,43 @@ afterEach(() => {
   localAuth.token = "signed.local.jwt";
 });
 
-const bridge = () => ({
-  syncSession: vi.fn().mockResolvedValue(undefined),
-  status: vi.fn().mockResolvedValue(empty),
-  signIn: vi.fn().mockResolvedValue({ ...empty, status: "authorizing" }),
-  cancelSignIn: vi.fn().mockResolvedValue(empty),
-  resetLocalCredentials: vi.fn().mockResolvedValue(empty),
-  signOut: vi.fn().mockResolvedValue(empty),
-  listDevices: vi.fn().mockResolvedValue([]), openPortal: vi.fn(), refresh: vi.fn(),
-  enableRelay: vi.fn(), disableRelay: vi.fn(), readHostPolicy: vi.fn(), updateHostPolicy: vi.fn(),
-  subscribe: vi.fn().mockReturnValue(() => {}),
-});
-const signed = {
-  ...empty, status: "signed_in" as const, account: { id: "a", username: "mira-a" },
-  localOwnerBound: true, hasSession: true,
-};
-const accountPage = () => render(<MemoryRouter><CloudAccountPage /></MemoryRouter>);
-const relayPage = () => render(<MemoryRouter><RelaySettings /></MemoryRouter>);
+describe("DSK-005 Cloud Account page", () => {
+  it("fails closed in a non-native shell without prompting for a password or local JWT", () => {
+    render(<CloudAccountPage />);
+    expect(screen.getByText(/此构建尚不支持原生 Cloud OAuth/)).toBeInTheDocument();
+    expect(screen.getByText("移动访问")).toBeInTheDocument();
+    expect(screen.getByRole("heading", { name: "云账号", exact: true }).closest(".max-w-none")).not.toBeNull();
+    expect(screen.queryByRole("button", { name: /系统浏览器登录/ })).not.toBeInTheDocument();
+  });
 
-describe("Mira ID and independent cloud relay", () => {
-  it("does not offer OAuth without the native app", () => {
-    accountPage();
-    expect(screen.getByText("请在桌面客户端中登录。")).toBeInTheDocument();
-    expect(screen.queryByRole("button", { name: /系统浏览器登录/ })).toBeNull();
-  });
-  it("does not issue native calls when local login is missing", () => {
-    localAuth.token = null;
-    const b = window.cloudAccount = bridge();
-    accountPage();
-    expect(screen.getByText("请先登录本地账号。")).toBeInTheDocument();
-    expect(b.status).not.toHaveBeenCalled();
-    expect(b.signIn).not.toHaveBeenCalled();
-  });
-  it("can cancel browser login without choosing phone scopes or starting a Host", async () => {
-    const b = window.cloudAccount = bridge();
-    accountPage();
-    expect(await screen.findByText(/登录后将暂停 Tailscale/)).toBeInTheDocument();
+  it("starts OAuth without showing or requesting phone access", async () => {
+    const signIn = vi.fn().mockResolvedValue({ ...empty, status: "authorizing" });
+    const signOut = vi.fn().mockResolvedValue(empty);
+    const status = vi.fn().mockResolvedValue(empty);
+    const subscribe = vi.fn().mockReturnValue(() => {});
+    window.cloudAccount = {
+      readHostPolicy: vi.fn(), updateHostPolicy: vi.fn(), signIn, cancelSignIn: vi.fn(), enableRelay: vi.fn(), disableRelay: vi.fn(),
+      resetLocalCredentials: vi.fn(), signOut, status, subscribe };
+    render(<CloudAccountPage />);
+    await screen.findByText("当前未登录云账号");
     expect(screen.queryByRole("checkbox")).toBeNull();
-    fireEvent.click(screen.getByRole("button", {name:"使用系统浏览器登录"}));
-    expect(await screen.findByRole("button",{name:"取消授权"})).toBeEnabled();
-    expect(b.signIn).toHaveBeenCalledWith(localAuth.token, undefined);
-    fireEvent.click(screen.getByRole("button",{name:"取消授权"}));
-    expect(await screen.findByRole("button",{name:"使用系统浏览器登录"})).toBeEnabled();
-    expect(b.enableRelay).not.toHaveBeenCalled();
+    fireEvent.click(screen.getByRole("button", { name: /使用系统浏览器登录云账号/ }));
+    await waitFor(() => expect(signIn).toHaveBeenCalledWith("signed.local.jwt"));
+    expect(window.cloudAccount.enableRelay).not.toHaveBeenCalled();
+    expect(subscribe).toHaveBeenCalled();
   });
-  it("requires an explicit action to re-enroll a revoked device", async () => {
-    const b = window.cloudAccount = bridge();
-    b.status.mockResolvedValue({...empty, canReenroll:true});
-    accountPage();
-    fireEvent.click(await screen.findByRole("button",{name:"重新登记此设备"}));
-    await waitFor(()=>expect(b.signIn).toHaveBeenCalledWith(localAuth.token,true));
-  });
-  it("offers explicit recovery for unreadable cloud credentials", async () => {
-    const b = window.cloudAccount = bridge();
-    b.status.mockResolvedValue({...empty,status:"unavailable",canResetCredentials:true});
-    accountPage();
-    fireEvent.click(await screen.findByRole("button",{name:"重置本机云凭据"}));
-    await waitFor(()=>expect(b.resetLocalCredentials).toHaveBeenCalledWith(localAuth.token));
-  });
-  it("lists devices without opening the browser, then hands off explicitly and signs out", async () => {
-    const b = window.cloudAccount = bridge();
-    b.status.mockResolvedValue(signed);
-    b.listDevices.mockResolvedValue([{id:"device",name:"Mac mini",current:true}]);
-    accountPage();
-    expect(await screen.findByText("Mac mini")).toBeInTheDocument();
-    expect(b.openPortal).not.toHaveBeenCalled();
-    fireEvent.click(screen.getByRole("button",{name:"管理 Mira ID"}));
-    await waitFor(()=>expect(b.openPortal).toHaveBeenCalledWith(localAuth.token));
-    await waitFor(()=>expect(screen.getByRole("button",{name:"退出 Mira ID"})).toBeEnabled());
-    fireEvent.click(screen.getByRole("button",{name:"退出 Mira ID"}));
-    await waitFor(()=>expect(screen.queryByText("Mac mini")).toBeNull());
-    expect(b.signOut).toHaveBeenCalledWith(localAuth.token);
-  });
-  it("can disable a paused relay without signing out or reconnecting", async () => {
-    const b = window.cloudAccount = bridge();
-    b.status.mockResolvedValue({ ...signed, status: "unavailable", relayEnabled: true });
-    b.disableRelay.mockResolvedValue({ ...signed, status: "unavailable", relayEnabled: false });
-    relayPage();
-    expect(await screen.findByText("已暂停")).toBeInTheDocument();
-    fireEvent.click(screen.getByRole("button", { name: "关闭云中继" }));
-    expect(await screen.findByText("已关闭")).toBeInTheDocument();
-    expect(b.disableRelay).toHaveBeenCalledWith(localAuth.token);
-    expect(b.signOut).not.toHaveBeenCalled();
-    expect(b.enableRelay).not.toHaveBeenCalled();
-  });
-  it("keeps both modes off until the owner explicitly enables the tool scope", async () => {
-    const b = window.cloudAccount = bridge();
-    b.status.mockResolvedValue(signed);
-    b.enableRelay.mockResolvedValue({...signed,permissionsConfigured:true,hostId:"host",scopes:["tools:read"]});
-    b.disableRelay.mockResolvedValue(signed);
-    relayPage();
-    fireEvent.click(await screen.findByRole("button",{name:"设置云中继"}));
+
+  it("offers two independent modes and submits only the explicit tool mode", async () => {
+    const signed = { ...empty, status: "signed_in", account: { id: "cloud-a", username: "user" }, localOwnerBound: true };
+    const enableRelay = vi.fn().mockResolvedValue({ ...signed, permissionsConfigured: true, hostId: "host-a" });
+    const disableRelay = vi.fn().mockResolvedValue(signed);
+    window.cloudAccount = {
+      status: vi.fn().mockResolvedValue(signed), signIn: vi.fn(), enableRelay, disableRelay,
+      cancelSignIn: vi.fn(), resetLocalCredentials: vi.fn(), readHostPolicy: vi.fn(), updateHostPolicy: vi.fn(),
+      signOut: vi.fn(), subscribe: vi.fn().mockReturnValue(() => {}),
+    };
+    render(<RelaySettings />);
+    fireEvent.click(await screen.findByRole("button", { name: "设置云中继" }));
     const tools = screen.getByRole("checkbox", { name: "工具模式" });
     const direct = screen.getByRole("checkbox", { name: "直连模式" });
     expect(tools).not.toBeChecked();
@@ -134,16 +79,132 @@ describe("Mira ID and independent cloud relay", () => {
     fireEvent.click(direct);
     expect(tools).toBeChecked();
     expect(direct).not.toBeChecked();
-    expect(b.enableRelay).not.toHaveBeenCalled();
-    fireEvent.click(screen.getByRole("button",{name:"开启云中继"}));
-    await waitFor(()=>expect(b.enableRelay).toHaveBeenCalledWith(localAuth.token,
-      ["tools:read", "tools:invoke", "tools:approve", "tools:control"]));
-    fireEvent.click(await screen.findByRole("button",{name:"关闭云中继"}));
-    await waitFor(()=>expect(b.disableRelay).toHaveBeenCalledWith(localAuth.token));
-    expect(b.signOut).not.toHaveBeenCalled();
-    fireEvent.click(await screen.findByRole("button",{name:"设置云中继"}));
-    expect(screen.getByRole("checkbox",{name:"工具模式"})).not.toBeChecked();
+    fireEvent.click(screen.getByRole("button", { name: "开启云中继" }));
+    await waitFor(() => expect(enableRelay).toHaveBeenCalledWith(
+      ["tools:read", "tools:invoke", "tools:approve", "tools:control"], "signed.local.jwt"));
+    fireEvent.click(await screen.findByRole("button", { name: "关闭云中继" }));
+    expect(await screen.findByRole("button", { name: "设置云中继" })).toBeEnabled();
+    expect(disableRelay).toHaveBeenCalledWith("signed.local.jwt");
+    expect(window.cloudAccount.signOut).not.toHaveBeenCalled();
   });
+
+  it("offers re-enrollment after Cloud Auth identifies a revoked device", async () => {
+    const signIn = vi.fn().mockResolvedValue({ ...empty, status: "authorizing" });
+    window.cloudAccount = {
+      readHostPolicy: vi.fn(), updateHostPolicy: vi.fn(),
+      status: vi.fn().mockResolvedValue({ ...empty, canReenroll: true }),
+      signIn, cancelSignIn: vi.fn(), enableRelay: vi.fn(), disableRelay: vi.fn(), resetLocalCredentials: vi.fn(),
+      signOut: vi.fn(), subscribe: vi.fn().mockReturnValue(() => {}),
+    };
+    render(<CloudAccountPage />);
+    const reenroll = await screen.findByRole("button", { name: "重新登记此设备" });
+    expect(screen.queryByRole("button", { name: /使用系统浏览器登录云账号/ })).not.toBeInTheDocument();
+    fireEvent.click(reenroll);
+    await waitFor(() => expect(signIn).toHaveBeenCalledWith("signed.local.jwt", true));
+    expect(await screen.findByRole("button", { name: "取消本次授权" })).toBeEnabled();
+  });
+
+  it("provides a cancel action during browser authorization and returns to sign-in", async () => {
+    const signIn = vi.fn().mockResolvedValue({ ...empty, status: "authorizing" });
+    const cancelSignIn = vi.fn().mockResolvedValue(empty);
+    window.cloudAccount = {
+      readHostPolicy: vi.fn(), updateHostPolicy: vi.fn(),
+      status: vi.fn().mockResolvedValue(empty),
+      signIn, cancelSignIn, enableRelay: vi.fn(), disableRelay: vi.fn(), resetLocalCredentials: vi.fn(),
+      signOut: vi.fn().mockResolvedValue(empty),
+      subscribe: vi.fn().mockReturnValue(() => {}),
+    };
+    render(<CloudAccountPage />);
+    await screen.findByText("当前未登录云账号");
+    fireEvent.click(screen.getByRole("button", { name: /使用系统浏览器登录云账号/ }));
+    fireEvent.click(await screen.findByRole("button", { name: "取消本次授权" }));
+    await waitFor(() => expect(cancelSignIn).toHaveBeenCalledOnce());
+    expect(await screen.findByText("当前未登录云账号")).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: /使用系统浏览器登录云账号/ })).toBeEnabled();
+  });
+
+  it("allows retry after Host failure without a second OAuth login", async () => {
+    const signed = { ...empty, status: "signed_in", account: { id: "a", username: "owner" }, localOwnerBound: true };
+    const enableRelay = vi.fn()
+      .mockResolvedValueOnce({ ...signed, message: "未能开启云中继" })
+      .mockResolvedValueOnce({ ...signed, permissionsConfigured: true, hostId: "h1" });
+    const signIn = vi.fn();
+    window.cloudAccount = {
+      status: vi.fn().mockResolvedValue(signed), signIn, enableRelay, disableRelay: vi.fn(),
+      cancelSignIn: vi.fn(), resetLocalCredentials: vi.fn(), readHostPolicy: vi.fn(), updateHostPolicy: vi.fn(),
+      signOut: vi.fn(), subscribe: vi.fn().mockReturnValue(() => {}),
+    };
+    render(<RelaySettings />);
+    fireEvent.click(await screen.findByRole("button", { name: "设置云中继" }));
+    fireEvent.click(screen.getByRole("button", { name: "开启云中继" }));
+    expect(await screen.findByText("未能开启云中继")).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "开启云中继" }));
+    expect(await screen.findByText("已保存的手机访问权限")).toBeInTheDocument();
+    expect(signIn).not.toHaveBeenCalled();
+  });
+
+  it("offers explicit recovery for unreadable Cloud credentials", async () => {
+    const resetLocalCredentials = vi.fn().mockResolvedValue(empty);
+    window.cloudAccount = {
+      readHostPolicy: vi.fn(), updateHostPolicy: vi.fn(),
+      status: vi.fn().mockResolvedValue({
+        ...empty, status: "unavailable",
+        canResetCredentials: true,
+        message: "本机加密 Cloud 凭据无法读取",
+      }),
+      signIn: vi.fn(), cancelSignIn: vi.fn(), enableRelay: vi.fn(), disableRelay: vi.fn(),
+      resetLocalCredentials, signOut: vi.fn(),
+      subscribe: vi.fn().mockReturnValue(() => {}),
+    };
+    render(<CloudAccountPage />);
+    fireEvent.click(await screen.findByRole("button", { name: "重置本机 Cloud 凭据" }));
+    await waitFor(() => expect(resetLocalCredentials).toHaveBeenCalledOnce());
+    expect(await screen.findByText("当前未登录云账号")).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: /使用系统浏览器登录云账号/ })).toBeEnabled();
+  });
+
+  it("keeps a second cloud login independent of the previous Host scopes", async () => {
+    let notify: ((state: Awaited<ReturnType<NonNullable<Window["cloudAccount"]>["status"]>>) => void) | undefined;
+    const signIn = vi.fn().mockResolvedValue({ ...empty, status: "authorizing" });
+    const signOut = vi.fn().mockResolvedValue(empty);
+    window.cloudAccount = {
+      readHostPolicy: vi.fn(), updateHostPolicy: vi.fn(),
+      status: vi.fn().mockResolvedValue(empty), signIn,
+      cancelSignIn: vi.fn(), enableRelay: vi.fn(), disableRelay: vi.fn(), resetLocalCredentials: vi.fn(),
+      signOut, subscribe: vi.fn().mockImplementation((listener) => {
+        notify = listener;
+        return () => {};
+      }),
+    };
+    render(<CloudAccountPage />);
+    await screen.findByText("当前未登录云账号");
+    expect(screen.queryByRole("checkbox")).toBeNull();
+    act(() => notify?.({ ...empty, status: "signed_in",
+      account: { id: "user-a", username: "owner-a" },
+      hostId: "host-a", permissionsConfigured: true,
+      scopes: ["tools:control"] }));
+    fireEvent.click(await screen.findByRole("button", { name: "退出云账号" }));
+    await waitFor(() => expect(signOut).toHaveBeenCalledOnce());
+    fireEvent.click(await screen.findByRole("button", { name: /使用系统浏览器登录云账号/ }));
+    await waitFor(() => expect(signIn).toHaveBeenCalledWith("signed.local.jwt"));
+  });
+
+  it("refuses Cloud login without an authenticated local Mira session", async () => {
+    localAuth.token = null;
+    const signIn = vi.fn();
+    window.cloudAccount = {
+      readHostPolicy: vi.fn(), updateHostPolicy: vi.fn(),
+      status: vi.fn().mockResolvedValue(empty), signIn,
+      cancelSignIn: vi.fn(), enableRelay: vi.fn(), disableRelay: vi.fn(),
+      resetLocalCredentials: vi.fn(), signOut: vi.fn(),
+      subscribe: vi.fn().mockReturnValue(() => {}),
+    };
+    render(<CloudAccountPage />);
+    expect(await screen.findByRole("button",
+      { name: /使用系统浏览器登录云账号/ })).toBeDisabled();
+    expect(signIn).not.toHaveBeenCalled();
+  });
+
   it("only saves widened Host scope with an explicit signed-in owner confirmation", async () => {
     const owned = {
       ...empty,
@@ -160,13 +221,13 @@ describe("Mira ID and independent cloud relay", () => {
     const readHostPolicy = vi.fn().mockResolvedValue({
       revision: 7, scopes: ["threads:read"],
     });
-    window.cloudAccount = { ...bridge(),
+    window.cloudAccount = {
       status: vi.fn().mockResolvedValue(owned), readHostPolicy,
-      signIn: vi.fn(), updateHostPolicy, cancelSignIn: vi.fn(),
+      signIn: vi.fn(), updateHostPolicy, cancelSignIn: vi.fn(), enableRelay: vi.fn(), disableRelay: vi.fn(),
       resetLocalCredentials: vi.fn(), signOut: vi.fn(),
       subscribe: vi.fn().mockReturnValue(() => {}),
     };
-    relayPage();
+    render(<RelaySettings />);
     const edit = await screen.findByRole("button", { name: "调整 Host 权限上限" });
     expect(updateHostPolicy).not.toHaveBeenCalled();
     fireEvent.click(edit);
@@ -193,14 +254,14 @@ describe("Mira ID and independent cloud relay", () => {
     };
     const latest = vi.fn().mockResolvedValue({ revision: 18, scopes: ["threads:read"] });
     const write = vi.fn().mockResolvedValue({ ...cached, scopes: ["threads:read"] });
-    window.cloudAccount = { ...bridge(),
+    window.cloudAccount = {
       status: vi.fn().mockResolvedValue(cached),
       readHostPolicy: latest, updateHostPolicy: write,
-      signIn: vi.fn(), cancelSignIn: vi.fn(),
+      signIn: vi.fn(), cancelSignIn: vi.fn(), enableRelay: vi.fn(), disableRelay: vi.fn(),
       resetLocalCredentials: vi.fn(), signOut: vi.fn(),
       subscribe: vi.fn().mockReturnValue(() => {}),
     };
-    relayPage();
+    render(<RelaySettings />);
     fireEvent.click(await screen.findByRole("button", { name: "调整 Host 权限上限" }));
     const mode = await screen.findByLabelText("直连模式");
     expect(mode).toBePartiallyChecked();
@@ -221,13 +282,13 @@ describe("Mira ID and independent cloud relay", () => {
       scopes: ["threads:read"], permissionsConfigured: true, localOwnerBound: true,
     };
     const updateHostPolicy = vi.fn();
-    window.cloudAccount = { ...bridge(),
+    window.cloudAccount = {
       status: vi.fn().mockResolvedValue(owned),
       readHostPolicy: vi.fn().mockResolvedValue({ revision: 18, scopes: ["threads:read"] }),
-      updateHostPolicy, signIn: vi.fn(), cancelSignIn: vi.fn(),
+      updateHostPolicy, signIn: vi.fn(), cancelSignIn: vi.fn(), enableRelay: vi.fn(), disableRelay: vi.fn(),
       resetLocalCredentials: vi.fn(), signOut: vi.fn(), subscribe: vi.fn().mockReturnValue(() => {}),
     };
-    relayPage();
+    render(<RelaySettings />);
     fireEvent.click(await screen.findByRole("button", { name: "调整 Host 权限上限" }));
     fireEvent.click(await screen.findByRole("checkbox", { name: "工具模式" }));
     fireEvent.click(screen.getByRole("button", { name: "取消", exact: true }));
@@ -244,14 +305,14 @@ describe("Mira ID and independent cloud relay", () => {
       permissionsConfigured: true, localOwnerBound: true,
     };
     const write = vi.fn();
-    window.cloudAccount = { ...bridge(),
+    window.cloudAccount = {
       status: vi.fn().mockResolvedValue(owned),
       readHostPolicy: vi.fn().mockRejectedValue(new Error("Cloud Auth 不可用")),
       updateHostPolicy: write, signIn: vi.fn(), cancelSignIn: vi.fn(),
-       resetLocalCredentials: vi.fn(), signOut: vi.fn(),
+      enableRelay: vi.fn(), disableRelay: vi.fn(), resetLocalCredentials: vi.fn(), signOut: vi.fn(),
       subscribe: vi.fn().mockReturnValue(() => {}),
     };
-    relayPage();
+    render(<RelaySettings />);
     fireEvent.click(await screen.findByRole("button", { name: "调整 Host 权限上限" }));
     expect(await screen.findByText("Cloud Auth 不可用")).toBeInTheDocument();
     expect(screen.queryByRole("button", { name: "保存 Host 授权" })).not.toBeInTheDocument();
@@ -267,17 +328,40 @@ describe("Mira ID and independent cloud relay", () => {
       localOwnerBound: false,
     };
     const updateHostPolicy = vi.fn();
-    window.cloudAccount = { ...bridge(),
-      status: vi.fn().mockResolvedValue(unbound),
-      signIn: vi.fn(), updateHostPolicy, cancelSignIn: vi.fn(),
+    window.cloudAccount = {
+      status: vi.fn().mockResolvedValue(unbound), readHostPolicy: vi.fn(),
+      signIn: vi.fn(), updateHostPolicy, cancelSignIn: vi.fn(), enableRelay: vi.fn(), disableRelay: vi.fn(),
       resetLocalCredentials: vi.fn(), signOut: vi.fn(),
       subscribe: vi.fn().mockReturnValue(() => {}),
     };
-    relayPage();
-    expect(await screen.findByText(/手机访问仍被拒绝/)).toBeInTheDocument();
+    render(<RelaySettings />);
+    expect(await screen.findByText(/此云登录早于本地用户绑定/)).toBeInTheDocument();
     expect(screen.queryByRole("button", { name: "调整 Host 权限上限" }))
       .not.toBeInTheDocument();
     expect(updateHostPolicy).not.toHaveBeenCalled();
   });
 
+  it("shows existing cloud account without reusing local credentials", async () => {
+    const status = vi.fn().mockResolvedValue({
+      ...empty,
+      status: "signed_in",
+      account: { id: "cloud-a", username: "cloud-owner" },
+      message: "已保留云端原有 Host 权限",
+      hostId: "host-1",
+      scopes: ["threads:read"],
+      permissionsConfigured: true,
+    });
+    window.cloudAccount = {
+      readHostPolicy: vi.fn(), updateHostPolicy: vi.fn(),
+      status, signIn: vi.fn(), cancelSignIn: vi.fn(), enableRelay: vi.fn(), disableRelay: vi.fn(),
+      resetLocalCredentials: vi.fn(), signOut: vi.fn().mockResolvedValue(empty),
+      subscribe: vi.fn().mockReturnValue(() => {}),
+    };
+    render(<CloudAccountPage />);
+    expect(await screen.findByText("cloud-owner")).toBeInTheDocument();
+    expect(screen.queryByText("已保存的手机访问权限")).toBeNull();
+    expect(screen.queryByText(/已保留云端原有 Host 权限/)).toBeNull();
+    expect(screen.queryByRole("checkbox")).toBeNull();
+    expect(screen.queryByRole("button", { name: /使用系统浏览器登录云账号/ })).not.toBeInTheDocument();
+  });
 });

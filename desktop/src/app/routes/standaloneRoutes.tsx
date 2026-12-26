@@ -5,16 +5,11 @@ import StandaloneWorkspace from "@/app/Layouts/StandaloneWorkspace";
 
 export const standaloneRoutes: RouteObject[] = [
   {
-    path: "mira-id",
-    element: <StandaloneWorkspace />,
-    children: [{ index: true, ...lazyPage(() => import("@/features/MobileAccess/CloudAccount/index")) }],
-  },
-  {
     path: "mobile-access",
     element: <StandaloneWorkspace />,
     children: [
-      { index: true, element: <Navigate to="remote-access" replace /> },
-      { path: "cloud-account", element: <Navigate to="/mira-id" replace /> },
+      { index: true, element: <Navigate to="cloud-account" replace /> },
+      { path: "cloud-account", ...lazyPage(() => import("@/features/MobileAccess/CloudAccount/index")) },
       { path: "remote-access", ...lazyPage(() => import("@/features/MobileAccess/RemoteAccess/index")) },
     ],
   },

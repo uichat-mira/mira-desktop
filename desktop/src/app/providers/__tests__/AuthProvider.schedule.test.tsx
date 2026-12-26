@@ -17,13 +17,10 @@ const session = (id: number) => ({
 const wrapper = ({ children }: { children: ReactNode }) => <AuthProvider>{children}</AuthProvider>;
 const adapter = client.defaults.adapter;
 const sync = vi.fn<(token: string | null) => Promise<void>>();
-const cloudSync = vi.fn<(token: string | null) => Promise<void>>();
 const checks: Array<{ token: string; finish: (id: number | null) => void }> = [];
 
 beforeEach(() => {
   checks.length = 0;
-  cloudSync.mockReset().mockResolvedValue(undefined);
-  vi.stubGlobal("cloudAccount", { syncSession: cloudSync });
   sync.mockReset().mockResolvedValue(undefined);
   vi.stubGlobal("desktopRuntime", {
     hostKind: "electron", platform: "darwin", isPackaged: false, backendUrl: "http://localhost",
@@ -56,7 +53,6 @@ it("forwards only the validated local bearer, without waiting for IPC or logging
   const { result, unmount } = renderHook(() => useAuth(), { wrapper });
   await waitFor(() => expect(checks).toHaveLength(1));
   expect(sync).not.toHaveBeenCalled();
-  expect(cloudSync).not.toHaveBeenCalled();
   await act(async () => checks[0].finish(1));
   expect(result.current.isCheckingSession).toBe(false);
   unmount();
@@ -79,7 +75,6 @@ it("clears immediately on account changes and never revives a stale validation",
   expect(sync.mock.calls).toEqual([[checks[0].token], [null], [null], [checks[2].token]]);
   act(() => result.current.logout());
   expect(sync).toHaveBeenLastCalledWith(null);
-  expect(cloudSync.mock.calls).toEqual(sync.mock.calls);
 });
 
 it("clears a missing or rejected login and never publishes an unverified token", async () => {
@@ -90,7 +85,6 @@ it("clears a missing or rejected login and never publishes an unverified token",
   await act(async () => checks[0].finish(null));
   expect(sync.mock.calls).toEqual([[null], [null]]);
   expect(result.current.session).toBeNull();
-  expect(cloudSync.mock.calls).toEqual([[null], [null]]);
 });
 
 it("does not leak an IPC rejection into login or diagnostics", async () => {

@@ -1,5 +1,4 @@
 import { useEffect, useState } from "react";
-import { getMiraId } from "@/shared/platform/miraId";
 import { RelaySettings } from "./RelaySettings";
 import { useTranslation } from "react-i18next";
 import {
@@ -114,7 +113,7 @@ export default function RemoteAccessSettings() {
   // authoritative backend projection instead of deriving a local switch, and
   // never leave a pairing dialog open after Cloud takes over remote access.
   useEffect(() => {
-    const subscribe = getMiraId()?.subscribe;
+    const subscribe = window.cloudAccount?.subscribe;
     if (typeof subscribe !== "function") return;
 
     let cancelled = false;
@@ -360,7 +359,7 @@ export default function RemoteAccessSettings() {
         contentMode="flow"
       >
         {error ? <AppNotice tone="danger">{error}</AppNotice> : null}
-        {getMiraId()?.syncSession ? <RelaySettings /> : null}
+        {window.cloudAccount && <RelaySettings />}
         {cloudNotice ? (
           <AppNotice tone="warning">{cloudNotice}</AppNotice>
         ) : null}

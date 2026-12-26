@@ -20,10 +20,7 @@ import { getCurrentUser } from "@/shared/api/auth";
 import { revokeDesktopBrowserScope } from "@/shared/platform/desktopBrowser";
 import { syncScheduleSession } from "@/shared/platform/desktopRuntime";
 
-import { getMiraId } from "@/shared/platform/miraId";
-
-function publishLocalSession(token: string | null) {
-  void getMiraId()?.syncSession?.(token).catch(() => console.warn("[Mira ID] Local session verification failed"));
+function publishScheduleSession(token: string | null) {
   // IPC failures cannot change the local login. Never log the bearer or IPC arguments.
   void syncScheduleSession(token).catch(() => console.warn("[Schedules] Session sync failed"));
 }
@@ -62,7 +59,7 @@ export function AuthProvider({ children }: AuthProviderProps) {
   const logout = useCallback((message = "") => {
     sessionRevisionRef.current += 1;
     tokenRef.current = null;
-    publishLocalSession(null);
+    publishScheduleSession(null);
     void revokeDesktopBrowserScope().catch((error) => console.error("[Browser scope revoke]", error));
     clearSessionFromStorage();
     setSession(null);
@@ -72,7 +69,7 @@ export function AuthProvider({ children }: AuthProviderProps) {
   const login = useCallback((nextSession: SessionState) => {
     sessionRevisionRef.current += 1;
     if (tokenRef.current !== nextSession.token) {
-      if (tokenRef.current) publishLocalSession(null);
+      if (tokenRef.current) publishScheduleSession(null);
       void revokeDesktopBrowserScope().catch((error) => console.error("[Browser scope revoke]", error));
       tokenRef.current = nextSession.token;
     }
@@ -104,7 +101,7 @@ export function AuthProvider({ children }: AuthProviderProps) {
 
     const validateCurrentSession = async () => {
       if (!currentToken) {
-        if (validationRevision === 0) publishLocalSession(null);
+        if (validationRevision === 0) publishScheduleSession(null);
         setIsCheckingSession(false);
         return;
       }
@@ -117,7 +114,7 @@ export function AuthProvider({ children }: AuthProviderProps) {
             token: currentToken,
             user,
           });
-          publishLocalSession(currentToken);
+          publishScheduleSession(currentToken);
         }
       } catch {
         if (!validation.signal.aborted && sessionRevisionRef.current === validationRevision) {

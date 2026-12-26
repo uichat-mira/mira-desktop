@@ -14,7 +14,6 @@ import {
   changeUserPassword,
   createLocalLoginAccessToken,
   verifyLocalBrowserProfileToken,
-  verifyLocalAccountIdentity,
   initializeAuthDatabase,
   verifyAccessToken,
 } from "./auth.db.js";
@@ -103,29 +102,6 @@ describe("authentication database", () => {
     expect(verifyAccessToken(token)).toEqual(user);
     expect(verifyAccessToken(`${token}tampered`)).toBeNull();
   });
-  it("verifies only local account instances for the native Mira ID owner", async () => {
-    const user = authenticateUser("p0-admin", "next-secret")!;
-    const token = createLocalLoginAccessToken(user);
-    const app = Fastify();
-    app.setErrorHandler(sendRouteError);
-    await app.register(accountRoute);
-    try {
-      const read = (bearer: string) => app.inject({
-        method: "GET", url: "/account/local-identity",
-        headers: { authorization: "Bearer " + bearer },
-      });
-      const reply = await read(token);
-      expect(reply.statusCode).toBe(200);
-      expect(reply.json().data).toEqual({
-        id: user.id, profileId: verifyLocalBrowserProfileToken(token), expiresAt: expect.any(Number),
-      });
-      expect(reply.json().data.expiresAt).toBeGreaterThan(Date.now());
-      for (const invalid of [legacyExtensionToken(user), token + "tampered", "mira_device_test", "mcs_v1.other.session"]) {
-        expect((await read(invalid)).statusCode).toBe(401);
-      }
-    } finally { await app.close(); }
-  });
-
   it("persists browser proxy per local account and rejects unverified or malformed changes", async () => {
     const user = authenticateUser("p0-admin", "next-secret")!;
     const other = authenticateUser("legacy-user", "legacy-secret")!;
@@ -185,8 +161,6 @@ describe("authentication database", () => {
     getSqlite().prepare("DELETE FROM browser_profile_identities WHERE user_id = ?").run(user.id);
     const newToken = createLocalLoginAccessToken(user);
     expect(verifyLocalBrowserProfileToken(newToken)).not.toBe(identity);
-    expect(verifyLocalAccountIdentity(token)).toBeNull();
-    expect(verifyLocalAccountIdentity(newToken)?.profileId).toBe(verifyLocalBrowserProfileToken(newToken));
     expect(verifyLocalBrowserProfileToken(token)).toBeNull();
     expect(verifyAccessToken(token)).toBeNull();
   });

@@ -180,22 +180,13 @@ Remote V1 Tailscale pairing and cloud account remain separate.
   identity and the same `CFBundleURLTypes` scheme, re-signs it ad hoc, refreshes
   LaunchServices, and then registers the handler in Electron main. Bypassing that
   preparation fails closed instead of starting an OAuth flow that cannot return.
-- The main application frame synchronizes the validated local session with
-  `cloud-account:sync`. Main checks the local bearer against
-  `GET /account/local-identity`. The backend verifies the signed local JWT,
-  active account, instance UUID and expiration. Remote credentials have no
-  such authority. The renderer receives invalidation notifications and reads
-  redacted status using its own local bearer. Main detaches the previous owner
-  on logout, replacement, expiry and window teardown. Stale callbacks cannot
-  bind the next workspace. Only a confirmed native sign-out permits Direct.
-- The narrow `window.cloudAccount` bridge offers login, cancellation, logout,
-  recovery, session revalidation, active devices and browser handoff.
-  Short codes are obtained and opened by Main only on a user action. The
-  `mira-id/<local instance UUID>.enc` files are OS-encrypted. A legacy numeric
-  user id cannot authorize reuse of a session. Fresh OAuth and confirmation
-  of the original cloud account retire the old record without enabling a Host.
-- Relay enable/disable and read/update Host policy are separate actions.
-  Only explicit activation registers a Host. Updating an
+- Native Electron IPC: `cloud-account:status`, `cloud-account:login`,
+  `cloud-account:read-host-policy`, `cloud-account:update-host-policy`,
+  `cloud-account:cancel-login`,
+  `cloud-account:enable-relay`, `cloud-account:disable-relay`,
+  `cloud-account:reset-credentials`,
+  `cloud-account:logout`; preload exposes only the narrow
+  `window.cloudAccount` wrapper and redacted subscription. Updating an
   existing Host scope ceiling is exclusively a verified owner action: Electron
   revalidates the current Desktop-local JWT through the native Backend, matches
   the user ID to the OS-encrypted Cloud Host owner and first reads the current
@@ -208,8 +199,8 @@ Remote V1 Tailscale pairing and cloud account remain separate.
   confirmation. The optimistic revision-checked policy PUT runs only after
   the verified owner confirms; cancellations, account changes and stale
   revisions fail closed. This never gives Cloud Auth tokens to the renderer
-  or bypasses per-Mobile grant overrides and Host Gateway scope checks. A failed setup leaves the session usable. On explicit retry the
-  server-side policy takes precedence over initial scope choices. A broken encrypted local record can be reset **only by an
+  or bypasses per-Mobile grant overrides and Host Gateway scope checks. Re-enabling relay reads the current
+  server policy and asks for confirmation if it exceeds the selected scopes. A broken encrypted local record can be reset **only by an
   explicit user action**, which cannot claim remote session revocation.
 - Cloud Auth source: `https://cloud-auth.tomzlab.cn`; credentials must never
   be written to React storage, the backend SQLite database, or logs.
@@ -221,10 +212,12 @@ Remote V1 Tailscale pairing and cloud account remain separate.
   This observation explains the original transport choice, not the current TLS
   capability of Electron 45 / Node 24 or the edge configuration. Validate any
   renewed handshake failure against the actual installed versions and endpoint.
-- OAuth sign-in, session restore and single-flight renewal never enable a Host.
-  Disabling relay invalidates ticket and grant admission and stops lease
-  refresh. This leaves Mira ID signed in and Tailscale Direct disabled.
-  When sign-in cannot be confirmed, the native state stays unknown or restoring.
+- Sign-in retains the existing system-browser OAuth flow, local owner check
+  through `/me`, and encrypted `cloud-account.v1.enc` session. Login and
+  restore do not register a Host. Only an explicit Remote Access action by
+  that owner sets `relayEnabled` after Host setup. An older auto-registered
+  Host alone cannot authorize access. Turning off relay stops lease renewal,
+  tickets, and grants while preserving the cloud session and Direct exclusion.
 - If Cloud Auth identifies a revoked Desktop installation during token exchange,
   Main saves that state in the encrypted record and offers re-enrollment. Main
   confirms the action in a native dialog and starts fresh browser authorization.
@@ -232,8 +225,8 @@ Remote V1 Tailscale pairing and cloud account remain separate.
   successful exchange. The new Host uses the normal initial permission setup
   and never inherits the old Host grants.
 - The OS secret store must be available; plaintext fallbacks are forbidden. If
-  Cloud is unreachable, local work continues. Direct stays blocked while a cloud
-  session could still be active. Cloud credential revocation is not reported as confirmed if the server
+  Cloud is unreachable, the local Desktop account and its other transports remain
+  usable. Cloud credential revocation is not reported as confirmed if the server
   could not be contacted.
 - Manual packaged-app callback smoke remains required on Windows/macOS before
   claiming native end-to-end acceptance.
