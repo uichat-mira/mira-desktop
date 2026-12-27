@@ -1,5 +1,5 @@
 import { and, asc, desc, eq, getTableColumns, inArray, sql } from "drizzle-orm";
-import { getDb } from "@/db";
+import { getDb, getSqlite } from "@/db";
 import {
   messages,
   threads,
@@ -234,6 +234,33 @@ export const threadRepository = {
 };
 
 export const messageRepository = {
+  saveLocalAnswer(owner: { userId: number; threadId: string; runId: string }, text: string) {
+    // The Host already created the assistant message before starting Pi.
+    // Never create a detached answer or attach it to a replacement message.
+    const result = getSqlite().prepare(`
+      INSERT INTO local_message_answers (message_id, run_id, answer)
+      SELECT m.id, r.id, ? FROM agent_runs r
+      JOIN messages m ON m.id = r.assistant_message_id AND m.thread_id = r.thread_id
+      JOIN threads t ON t.id = m.thread_id AND t.user_id = r.user_id
+      WHERE r.id = ? AND r.user_id = ? AND r.thread_id = ? AND r.status = 'running'
+        AND m.role = 'assistant' AND json_extract(m.metadata, '$.agent.runId') = r.id
+    `).run(text, owner.runId, owner.userId, owner.threadId);
+    if (result.changes !== 1) throw Error("Original local message is unavailable");
+  },
+
+  // Reading saved history belongs to the local account, independently of
+  // whether its old model, connector, approval or login session is still live.
+  findLocalAnswer(userId: number, runId: string) {
+    return getSqlite().prepare(`
+      SELECT a.answer AS text, m.thread_id AS threadId, m.id AS messageId
+      FROM local_message_answers a JOIN messages m ON m.id = a.message_id
+      JOIN threads t ON t.id = m.thread_id
+      WHERE a.run_id = ? AND t.user_id = ? AND t.status <> 'deleted'
+        AND m.role = 'assistant' AND json_extract(m.metadata, '$.agent.runId') = a.run_id
+        AND json_extract(m.metadata, '$.agent.status') = 'completed'
+    `).get(runId, userId) as { text: string; threadId: string; messageId: string } | undefined;
+  },
+
   listByThread(threadId: string): Message[] {
     const db = getDb();
     return db

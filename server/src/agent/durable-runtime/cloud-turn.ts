@@ -85,7 +85,7 @@ export function cloudApproval(state: DurableHostContext, tool: CloudTool) {
     tool.definition.connector.name + " · " + action,
     "操作参数将发送至 " + tool.origin,
     "数据类别为受保护的服务结果（含未分类内容）" + (tool.scopes.length ? " · " + tool.scopes.join(", ") : ""),
-    "仅本次将结果发送给 " + turns.get(state)!.recipient + " 生成回答。回答仅在本机短时显示。",
+    "仅本次将结果发送给 " + turns.get(state)!.recipient + " 生成回答。回答保存在本地聊天记录中，不会自动带入后续对话、摘要或记忆。",
   ].join("\n");
 }
 

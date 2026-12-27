@@ -5,7 +5,11 @@ import { once } from "node:events";
 import http from "node:http";
 import { afterAll, afterEach, beforeAll, beforeEach, expect, it, vi } from "vitest";
 import { registerDurableFixture } from "@/agent/durable-runtime/durable-test-fixture";
-import { getSqlite } from "@/db";
+import { getSqlite, resetDatabaseClients } from "@/db";
+import { initializeThreadDatabase } from "@/db/thread.db";
+import { messageRepository } from "@/db/repositories/thread.repository";
+import { utilityModel } from "@/language-models/utility-model";
+import { memoryService } from "@/memory/runtime";
 import { createLocalLoginAccessToken, verifyScheduleLogin } from "@/db/auth.db";
 import { userRepository } from "@/db/repositories";
 import { initializeScheduleDatabase } from "@/db/schedule.db";
@@ -22,9 +26,9 @@ import { join } from "node:path";
 import { cloudToolsFor, attachCloudServices } from "@/mcp/cloud-services";
 import { externalMcpModelName } from "@/mcp/external-tool-adapter";
 import { decideDurableChat, readDurableChatRun, cancelDurableChat } from "./chat-transport";
-import { localCloudAnswer } from "./cloud-models";
 
 const marker = "PRIVATE-DATA-776";
+const answer = "Local answer PRIVATE-ANSWER-776";
 const channel = "mira:application-services:v1";
 const binding = "a".repeat(64);
 const service = "https://mail.example.test/mcp";
@@ -56,7 +60,7 @@ const model = http.createServer(async (req, res) => {
   const delta = invoke ? { tool_calls: [{
     index: 0, id: "call-" + calls.length, type: "function",
     function: { name, arguments: JSON.stringify(calls.length === 1 ? { query: "mailbox" } : {}) },
-  }] } : { content: body.includes(marker) ? "Private reply " + marker : "No result." };
+  }] } : { content: body.includes(marker) ? answer : "No result." };
   res.end(packet({ role: "assistant", ...delta }, null) + packet({}, invoke ? "tool_calls" : "stop") + "data: [DONE]\n\n");
 });
 
@@ -119,10 +123,15 @@ afterEach(() => {
 
 async function send(mode = "desktop", threadId = threadService.createThread({ userId, title: "Local thread" }).id) {
   await vi.waitFor(() => expect(cloudToolsFor(userId)).toHaveLength(1));
+  // A normal Desktop follow-up includes the previous message IDs. Omitting
+  // them deliberately replaces the branch and deletes its saved answers.
+  const history = threadService.getMessages(threadId, userId).map(m => ({
+    id: m.id, role: m.role, parts: m.parts.filter(p => p.type === "text"),
+  }));
   const body = {
     id: threadId, messageId: randomUUID(), clientRequestId: randomUUID(),
     ...(["remote", "append"].includes(mode) && { appendAtTail: {expectedTailMessageId:null} }),
-    messages: [{ role: "user" as const, parts: [{ type: "text" as const, text: "Check my mailbox." }] }],
+    messages: [...history, { role: "user" as const, parts: [{ type: "text" as const, text: "Check my mailbox." }] }],
   };
   const live = await submitHostChat({ userId, provider: "default", isRemoteCaller: mode === "remote", body,
     localBrowserToken: mode === "unknown" ? undefined : token });
@@ -148,11 +157,16 @@ function checkDisk(dir: string) {
   for (const item of readdirSync(dir, {withFileTypes:true})) {
     const file = join(dir, item.name);
     if (item.isDirectory()) checkDisk(file);
-    else if (item.isFile()) expect(readFileSync(file).includes(marker),file).toBe(false);
+    else if (item.isFile()) {
+      const bytes = readFileSync(file);
+      expect(bytes.includes(marker), file).toBe(false);
+      if (![getSqlite().name, getSqlite().name + "-wal"].includes(file))
+        expect(bytes.includes(answer), file).toBe(false);
+    }
   }
 }
 
-it("delivers one explicit local result to the named model, never to public chat, automatic context or storage", async () => {
+it("keeps the approved answer in local history only, across restart and withdrawal", async () => {
   const {run, pending, settled, events} = await waiting();
   expect(calls[0].names).not.toContain(tool);
   expect(calls[0].body).toContain("Fixture Mail");
@@ -178,26 +192,57 @@ it("delivers one explicit local result to the named model, never to public chat,
   await settled;
   const response = await app.inject({url:url + "/local-answer",headers});
   expect(response.headers["cache-control"]).toBe("no-store");
-  expect(response.json().data).toMatchObject({threadId:run.threadId, messageId:run.assistantMessageId, text:"Private reply " + marker});
-  expect((await app.inject({url:url + "/local-answer",headers:remote})).body).not.toContain(marker);
-  await app.close();
+  expect(response.json().data).toMatchObject({threadId:run.threadId, messageId:run.assistantMessageId, text:answer});
+  expect(response.json().data).not.toHaveProperty("expiresAt");
+  expect((await app.inject({url:url + "/local-answer",headers:remote})).statusCode).toBe(404);
+  const other = userRepository.create({username:"another",passwordHash:"x",role:"user",isActive:true});
+  const otherHeaders = {authorization:"Bearer " + createLocalLoginAccessToken(other)};
+  expect((await app.inject({url:url + "/local-answer",headers:otherHeaders})).body).not.toContain(answer);
   expect(effects).toBe(1);
   expect(checks).toBe(2);
   expect(calls.filter(c => c.body.includes(marker))).toHaveLength(1);
   expect(calls[2].names).toHaveLength(0);
-  expect(localCloudAnswer(run)).toBeUndefined();
-  expect(localCloudAnswer(run,token)?.text).toContain(marker);
+  expect(events()).not.toContain(answer);
   expect(events()).not.toContain(marker);
-  expect(events()).toContain("仅在本机短时显示");
+  expect(events()).toContain("仅在本机可见");
   expect(events()).toContain(pending.toolId);
   expect(events()).not.toContain("fixture-only-credential");
-  expect(JSON.stringify(threadService.getMessages(run.threadId,userId))).not.toContain(marker);
+  const history = JSON.stringify(threadService.getMessages(run.threadId, userId));
+  expect(history).not.toContain(marker);
+  expect(history).not.toContain(answer);
+  const summary = vi.spyOn(utilityModel, "generateText").mockResolvedValue("Public summary");
+  try {
+    await threadService.generateContextSummary(run.threadId, userId);
+    expect(summary).toHaveBeenCalledOnce();
+    expect(JSON.stringify(summary.mock.calls)).not.toContain(answer);
+    expect(JSON.stringify(summary.mock.calls)).not.toContain(marker);
+  } finally {
+    summary.mockRestore();
+  }
   scenario = "passive";
   await (await send("desktop",run.threadId)).settled;
+  expect(calls.at(-1)?.body).toContain("仅在本机可见");
   expect(calls.at(-1)?.body).not.toContain(marker);
+  expect(calls.at(-1)?.body).not.toContain(answer);
+  expect(JSON.stringify(memoryService.projectionState(userId))).not.toContain(answer);
+  expect(messageRepository.findLocalAnswer(userId, run.id)?.text).toBe(answer);
   checkDisk(directory);
   post({type:"permission",allowAgent:false});
-  expect(localCloudAnswer(run,token)).toBeUndefined();
+  unbind();
+  resetDatabaseClients();
+  initializeThreadDatabase();
+  const now = Date.now();
+  const clock = vi.spyOn(Date, "now").mockReturnValue(now + 180000);
+  try {
+    const renewed = createLocalLoginAccessToken({id:userId, username:"local", role:"user"});
+    const reopened = await app.inject({url:url + "/local-answer",headers:{authorization:"Bearer " + renewed}});
+    expect(reopened.json().data).toEqual(response.json().data);
+  } finally {
+    clock.mockRestore();
+    await app.close();
+  }
+  expect(threadService.deleteMessage(run.assistantMessageId!, userId)).toBe(true);
+  expect(getSqlite().prepare("SELECT 1 FROM local_message_answers WHERE run_id=?").get(run.id)).toBeUndefined();
 },15000);
 
 it.each(["deny","switch","changed","withdraw","lost","permission","logout"])("does not reuse approval or retry after %s", async mode => {
@@ -212,7 +257,7 @@ it.each(["deny","switch","changed","withdraw","lost","permission","logout"])("do
   await decideDurableChat(run,userId,pending.id,mode !== "deny",token);
   await settled;
   expect(effects).toBe(["withdraw","lost"].includes(mode) ? 1 : 0);
-  expect(localCloudAnswer(run,token)).toBeUndefined();
+  expect(messageRepository.findLocalAnswer(userId, run.id)).toBeUndefined();
   expect(calls.some(c=>c.body.includes(marker))).toBe(false);
   expect(events()).not.toContain(marker);
   if (mode === "lost") expect(events()).toContain("uncertain");
@@ -227,7 +272,7 @@ it("does not send an authorized payload twice or journal a model error body", as
   expect(effects).toBe(1);
   expect(calls.filter(c => c.body.includes(marker))).toHaveLength(1);
   expect(events()).not.toContain(marker);
-  expect(localCloudAnswer(run,token)).toBeUndefined();
+  expect(messageRepository.findLocalAnswer(userId, run.id)).toBeUndefined();
   checkDisk(directory);
 },15000);
 

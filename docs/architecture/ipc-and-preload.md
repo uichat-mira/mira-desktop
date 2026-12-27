@@ -261,7 +261,7 @@ Remote V1 Tailscale pairing and cloud account remain separate.
 5. 目录最多缓存五分钟，显式刷新和回到前台时检查，已启用服务到期后复核。工具有效期还受短票和会话到期限制。停用、切号、断开私有通道、会话失效或授权变化时撤下旧工具，迟到结果无效。目录暂不可用时保留展示并暂停使用，确认撤权或修订冲突则清除相关选择。纯图标变化保留选择。
 
 6. `permission` 只变更当前任务的智能体开关。关闭后重开会换用新的授权标识。仅本机主对话向 Pi Durable 提供延迟工具。通过原审批后，调用前和模型接收结果前各执行一次 `check`。Main 刷新目录并确认原任务、属主、授权和有效期后按请求 ID 返回 `confirmed`。Backend 用原实例的 Pi MCP 连接参数复核工具定义。仅业务调用可以发起一次 `tools/call`。没有明确回执时沿用 Durable 的结果待核对状态。
-7. 原始结果只在当前调用的短时内存中等待交付。模型只收到一次获准的内容，回答通过本机登录校验的 `GET /agent/runs/:runId/local-answer` 读取，响应禁止缓存。远端不能通过同账号审批或读取回答。详见 [UChat](../uchat.md)。
+7. 原始工具结果只在内存中等待本次交付。最终回答保存在聊天库的 `local_message_answers` 中，与原助手消息关联并随消息级联删除。本机登录账号通过 `GET /agent/runs/:runId/local-answer` 读取自己对话中的回答，响应禁止缓存。历史查看无需续用原服务授权。通用消息查询不加载该表，远端不能通过同账号审批或读取回答。详见 [UChat](../uchat.md)。
 
 目录样本、替换和撤权场景见 `electron/cloud-services.test.cjs`。实际 Pi 协议次序、版本拒绝、工具隔离与清理见 `server/src/mcp/cloud-services.test.ts`。
 

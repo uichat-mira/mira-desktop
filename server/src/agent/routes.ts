@@ -4,7 +4,7 @@ import { routeHandler } from "@/utils/route-errors";
 import { success } from "@/utils/index";
 import { successEnvelope, errorEnvelope } from "@/routes/schema-helpers";
 import { notFound, badRequest } from "@/utils/route-errors";
-import { localCloudAnswer } from "./durable-runtime/cloud-models";
+import { messageRepository } from "@/db/repositories/thread.repository";
 import { isCloudTool, localCloudReader } from "./durable-runtime/cloud-turn";
 import type { AgentRun } from "./types";
 import { getAgentRunById } from "./run-read";
@@ -144,12 +144,9 @@ const registerAgentRoutes: FastifyPluginAsync = async (app: FastifyInstance) => 
 
   app.get<{Params:AgentRouteParams}>("/agent/runs/:runId/local-answer", routeHandler("读取本机回答失败", async(request, reply) => {
     reply.header("Cache-Control", "no-store");
-    const token = localBrowserToken(request);
-    const run = token && request.authUser && verifyRunOwnership(
-      getAgentRunById((request.params as AgentRouteParams).runId), request.authUser.id);
-    if (!run || !isDurableChatRun(run)) throw notFound("Agent run not found");
-    const answer = localCloudAnswer(run, token);
-    return success(answer ? { ...answer, threadId: run.threadId, messageId: run.assistantMessageId } : null);
+    if (!request.authUser || !localBrowserToken(request)) throw notFound("Agent run not found");
+    const { runId } = request.params as AgentRouteParams;
+    return success(messageRepository.findLocalAnswer(request.authUser.id, runId) ?? null);
   }));
 
   app.get<{Params:AgentRouteParams}>("/agent/runs/:runId/events",routeHandler("获取 Durable 事件失败",async(request,reply)=>{

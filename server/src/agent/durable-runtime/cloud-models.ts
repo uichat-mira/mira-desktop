@@ -3,22 +3,13 @@ import {
   type AssistantMessageEventStream, type Context, type Model, type Models, type ModelsRequestTransforms,
 } from "pi-ai-durable";
 import { assertModelSend, beforeModelSend } from "@/language-models/request-guard";
-import type { AgentRun } from "../types";
+import { messageRepository } from "@/db/repositories/thread.repository";
 import type { DurableHostContext } from "./host-context";
-import { cloudTurn, localCloudReader } from "./cloud-turn";
+import { cloudTurn } from "./cloud-turn";
 
-// Final text can quote the source verbatim. Only the original local login can
-// read it briefly. Neither the reply nor the raw tool result is a chat part.
-type Answer = { text: string; expiresAt: number; current: () => boolean };
-const answers = new Map<string, Answer>();
-
-export function localCloudAnswer(run: AgentRun, token?: string) {
-  const answer = answers.get(run.id);
-  if (!answer || !localCloudReader(run, token) || !answer.current() || answer.expiresAt <= Date.now()) return;
-  return { text: answer.text, expiresAt: answer.expiresAt };
-}
-
-const notice = "本次云服务回答仅在本机短时显示，不写入历史。";
+// Only the local message owns the answer. Pi and its downstream consumers
+// receive a non-sensitive acknowledgement even when the model quotes the tool.
+const notice = "此条回答仅在本机可见。";
 const withheld = "云服务已执行，但未能安全交付结果。请先核对，避免重复操作。";
 
 // Only a complete, plain-text answer reaches the local reader. No provider
@@ -99,14 +90,7 @@ export function cloudModels(state: DurableHostContext, models: Models): Models {
         if (!sent || reply.stopReason !== "stop" || reply.content.some(block => block.type === "toolCall")) throw Error();
         const text = reply.content.flatMap(block => block.type === "text" ? [block.text] : []).join("\n").trim();
         if (!text) throw Error();
-        const answer = { text, expiresAt: Date.now() + 120000, current };
-        answers.set(state.runId, answer);
-        const clear = () => {
-          if (answers.get(state.runId) === answer) answers.delete(state.runId);
-          for (const tool of tools) tool.signal.removeEventListener("abort", clear);
-        };
-        setTimeout(clear, 120000).unref();
-        for (const tool of tools) tool.signal.addEventListener("abort", clear, { once: true });
+        messageRepository.saveLocalAnswer(state, text);
         return publicAnswer(model, reply, notice);
       } catch {
         return publicAnswer(model, reply, withheld);

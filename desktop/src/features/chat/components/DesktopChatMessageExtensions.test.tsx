@@ -6,7 +6,6 @@ import { afterEach, beforeEach, test, vi } from "vitest";
 import "@/shared/i18n";
 import { onScheduleProposal } from "@/features/schedules/proposal-events";
 import * as request from "@/shared/lib/request";
-import * as services from "@/shared/platform/cloudServices";
 import { getChatMediaPreviewUrl } from "@/shared/api/thread";
 import type { ChatMessage } from "@/shared/uchat/core";
 import {
@@ -250,7 +249,7 @@ test("automatic reading plays new replies and playback rejection does not submit
   assert.equal(onRequestTts.mock.calls.length, 1);
 });
 
-test("a local cloud answer is plain transient text and clears when the account changes", async () => {
+test("reopening local history displays the saved answer without adding it to outbound chat parts", async () => {
   const value = {
     kind: "tool", toolId: "mcp:mira-id-" + "a".repeat(64) + ":tool:search", status: "completed", conversationId: 1,
     id: "tool:9", taskId: 9, callId: "a".repeat(64), assistantEntryId: 7, entryId: 10,
@@ -260,24 +259,24 @@ test("a local cloud answer is plain transient text and clears when the account c
     parts: [{type:"data", name:"durable-activity", value}],
   });
   const marker = "local-only ![pixel](https://example.test/pixel)";
-  let changed!: () => void;
-  const bridge = vi.spyOn(services, "getCloudServices").mockReturnValue({
-    subscribe(listener) { changed = listener; return () => {}; },
-    status: vi.fn(), refresh: vi.fn(), brand: vi.fn(), change: vi.fn(),
-  });
   const get = vi.spyOn(request, "get").mockResolvedValue({
-    messageId: message.id, threadId: message.threadId, text: marker, expiresAt: Date.now() + 60000,
+    messageId: message.id, threadId: message.threadId, text: marker,
   });
   try {
-    renderMediaExtensions({ message });
+    const first = renderMediaExtensions({ message });
     assert.ok(await screen.findByText(marker));
     assert.equal(screen.queryByRole("img"), null);
+    first.unmount();
+    const reopened = renderMediaExtensions({ message });
+    assert.ok(await screen.findByText(marker));
+    assert.equal(get.mock.calls.length, 2);
     assert.ok(!JSON.stringify(message).includes(marker));
-    act(() => changed());
+    reopened.unmount();
+    get.mockResolvedValueOnce({ threadId: "other", messageId: message.id, text: marker });
+    await act(async () => { renderMediaExtensions({ message }); });
     assert.equal(screen.queryByText(marker), null);
   } finally {
     get.mockRestore();
-    bridge.mockRestore();
   }
 });
 

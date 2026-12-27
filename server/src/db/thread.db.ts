@@ -894,6 +894,13 @@ export const initializeThreadDatabase = () => {
     ensureAgentRunExecutionStateColumns();
     ensureAgentRunMessageLinkColumns();
     retireConversationWorkdirTable();
+    // Kept outside ordinary message projections (history sent to models,
+    // summaries, memory, notifications and remote clients).
+    sqlite.exec(`CREATE TABLE IF NOT EXISTS local_message_answers (
+      message_id TEXT PRIMARY KEY REFERENCES messages(id) ON DELETE CASCADE,
+      run_id TEXT NOT NULL UNIQUE,
+      answer TEXT NOT NULL
+    )`);
     sqlite.exec(`CREATE TABLE IF NOT EXISTS thread_model_bindings (
       thread_id TEXT PRIMARY KEY REFERENCES threads(id) ON DELETE CASCADE,
       provider_id TEXT NOT NULL, model_id TEXT NOT NULL
