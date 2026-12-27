@@ -361,7 +361,7 @@ export interface AtlasReadResponse {
   nextOffset: number | null;
 }
 
-export type AtlasModelProvider = "cloudflare" | "openai-compatible";
+export type AtlasModelProvider = "builtin" | "cloudflare" | "openai-compatible";
 export type AtlasModelStatus = "unconfigured" | "authorization-required" | "configured" | "unavailable";
 
 export interface AtlasModelConfig {

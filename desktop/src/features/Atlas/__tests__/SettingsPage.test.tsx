@@ -307,6 +307,20 @@ describe("Atlas SettingsPage", () => {
     expect(document.body.textContent).not.toContain("secret-value");
   });
 
+  it("switches to the built-in model without a key or cloud permission", async () => {
+    const user = userEvent.setup();
+    renderPage();
+    const provider = await screen.findByLabelText("atlas.settings.model.provider");
+    await user.click(provider);
+    await user.click(await screen.findByText("atlas.settings.model.providerBuiltin"));
+    expect(screen.queryByLabelText("atlas.settings.model.credential")).not.toBeInTheDocument();
+    expect(screen.queryByRole("checkbox", { name: /atlas.settings.model.egress/ })).not.toBeInTheDocument();
+    await user.click(screen.getByRole("button", { name: "atlas.settings.model.save" }));
+    expect(api.saveAtlasModel).toHaveBeenCalledWith({
+      provider: "builtin", model: "bge-small-zh-v1.5", dimensions: 512, endpoint: "", allowCloudTextEgress: false,
+    });
+  });
+
   it("defaults egress authorization off and saves it only after explicit consent", async () => {
     const user = userEvent.setup();
     api.getAtlasModel.mockResolvedValue(unconfiguredModel);

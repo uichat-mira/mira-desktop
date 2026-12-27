@@ -226,6 +226,7 @@ export default function SettingsPage({
     !config ||
     config.provider !== form.provider ||
     config.endpoint !== form.endpoint.trim();
+  const local = form.provider === "builtin";
   const credentialRequired = !config || providerEndpointChanged || !config.hasCredential;
   const overview = deriveOverview(status, modelView, loading);
   const retrievalMode = retrievalForm?.mode ?? "hybrid";
@@ -260,7 +261,7 @@ export default function SettingsPage({
       setFormError(t("atlas.settings.model.modelRequired"));
       return;
     }
-    if (!trimmedEndpoint) {
+    if (!local && !trimmedEndpoint) {
       setFormError(
         form.provider === "cloudflare"
           ? t("atlas.settings.model.accountRequired")
@@ -272,7 +273,7 @@ export default function SettingsPage({
       setFormError(t("atlas.settings.model.dimensionsInvalid"));
       return;
     }
-    if (credentialRequired && !credential.trim()) {
+    if (!local && credentialRequired && !credential.trim()) {
       setFormError(
         providerEndpointChanged
           ? t("atlas.settings.model.endpointCredentialRequired")
@@ -629,95 +630,110 @@ export default function SettingsPage({
               label={t("atlas.settings.model.provider")}
               value={form.provider}
               onChange={(value) => {
-                updateForm({ provider: value as AtlasModelProvider });
+                if (value === "builtin") {
+                  updateForm({ ...emptyForm, provider: "builtin", model: "bge-small-zh-v1.5", dimensions: 512 });
+                } else {
+                  updateForm({ ...emptyForm, provider: value as AtlasModelProvider });
+                }
                 setCredential("");
               }}
               options={[
+                { value: "builtin", label: t("atlas.settings.model.providerBuiltin") },
                 { value: "cloudflare", label: t("atlas.settings.model.providerCloudflare") },
                 { value: "openai-compatible", label: t("atlas.settings.model.providerOpenAi") },
               ]}
             />
-            <TextInput
-              label={t("atlas.settings.model.model")}
-              value={form.model}
-              onChange={(value) => updateForm({ model: value })}
-              placeholder={form.provider === "cloudflare" ? "@cf/baai/bge-m3" : "embedding-model"}
-            />
-            <TextInput
-              label={
-                form.provider === "cloudflare"
-                  ? t("atlas.settings.model.accountId")
-                  : t("atlas.settings.model.endpoint")
-              }
-              value={form.endpoint}
-              onChange={(value) => updateForm({ endpoint: value })}
-              placeholder={
-                form.provider === "cloudflare"
-                  ? t("atlas.settings.model.accountPlaceholder")
-                  : "https://example.com/v1"
-              }
-            />
-            <TextInput
-              label={t("atlas.settings.model.credential")}
-              value={credential}
-              onChange={(value) => {
-                formTouched.current = true;
-                setCredential(value);
-              }}
-              type="password"
-              autoComplete="new-password"
-              placeholder={t("atlas.settings.model.credentialPlaceholder")}
-            />
-          </div>
-          <p className="mt-2 text-xs leading-5 text-text-tertiary">
-            {t("atlas.settings.model.credentialHint")}
-          </p>
-          <ExpandableSection
-            className="mt-2"
-            collapsedLabel={t("atlas.settings.model.advanced")}
-            expandedLabel={t("atlas.common.collapse")}
-            contentClassName="pt-2"
-          >
-            <NumberInput
-              label={t("atlas.settings.model.dimensions")}
-              value={form.dimensions}
-              onChange={(value) => updateForm({ dimensions: value })}
-            />
-            <p className="mt-2 text-xs leading-5 text-text-tertiary">
-              {t("atlas.settings.model.dimensionsHint", {
-                provider:
-                  form.provider === "cloudflare"
-                    ? "Cloudflare Workers AI"
-                    : "OpenAI-compatible",
-              })}
-            </p>
-            {modelView?.providerFingerprint && (
-              <p className="mt-2 break-all font-mono text-xs text-text-tertiary">
-                {t("atlas.settings.model.providerFingerprint")}: {modelView.providerFingerprint}
-              </p>
+            {!local && (
+              <>
+                <TextInput
+                  label={t("atlas.settings.model.model")}
+                  value={form.model}
+                  onChange={(value) => updateForm({ model: value })}
+                  placeholder={form.provider === "cloudflare" ? "@cf/baai/bge-m3" : "embedding-model"}
+                />
+                <TextInput
+                  label={
+                    form.provider === "cloudflare"
+                      ? t("atlas.settings.model.accountId")
+                      : t("atlas.settings.model.endpoint")
+                  }
+                  value={form.endpoint}
+                  onChange={(value) => updateForm({ endpoint: value })}
+                  placeholder={
+                    form.provider === "cloudflare"
+                      ? t("atlas.settings.model.accountPlaceholder")
+                      : "https://example.com/v1"
+                  }
+                />
+                <TextInput
+                  label={t("atlas.settings.model.credential")}
+                  value={credential}
+                  onChange={(value) => {
+                    formTouched.current = true;
+                    setCredential(value);
+                  }}
+                  type="password"
+                  autoComplete="new-password"
+                  placeholder={t("atlas.settings.model.credentialPlaceholder")}
+                />
+              </>
             )}
-          </ExpandableSection>
+          </div>
+          {local ? (
+            <p className="mt-2 text-xs leading-5 text-text-secondary">{t("atlas.settings.model.localHint")}</p>
+          ) : (
+            <>
+              <p className="mt-2 text-xs leading-5 text-text-tertiary">
+                {t("atlas.settings.model.credentialHint")}
+              </p>
+              <ExpandableSection
+                className="mt-2"
+                collapsedLabel={t("atlas.settings.model.advanced")}
+                expandedLabel={t("atlas.common.collapse")}
+                contentClassName="pt-2"
+              >
+                <NumberInput
+                  label={t("atlas.settings.model.dimensions")}
+                  value={form.dimensions}
+                  onChange={(value) => updateForm({ dimensions: value })}
+                />
+                <p className="mt-2 text-xs leading-5 text-text-tertiary">
+                  {t("atlas.settings.model.dimensionsHint", {
+                    provider:
+                      form.provider === "cloudflare"
+                        ? "Cloudflare Workers AI"
+                        : "OpenAI-compatible",
+                  })}
+                </p>
+                {modelView?.providerFingerprint && (
+                  <p className="mt-2 break-all font-mono text-xs text-text-tertiary">
+                    {t("atlas.settings.model.providerFingerprint")}: {modelView.providerFingerprint}
+                  </p>
+                )}
+              </ExpandableSection>
 
-          <label htmlFor={egressId} className="mt-4 flex items-start gap-2 border-t border-border pt-4 text-sm text-text-secondary">
-            <input
-              type="checkbox"
-              className="mt-1"
-              id={egressId}
-              checked={form.allowCloudTextEgress}
-              onChange={(event) => updateForm({ allowCloudTextEgress: event.target.checked })}
-            />
-            <span className="min-w-0">
-              <span className="font-medium text-text-primary">
-                {t("atlas.settings.model.egress")}
-              </span>
-              <span className="mt-0.5 block break-words text-xs leading-5 text-text-tertiary">
-                {t("atlas.settings.model.egressDescription", {
-                  endpoint: form.endpoint.trim() || t("atlas.settings.model.endpointUnset"),
-                  model: form.model.trim() || t("atlas.settings.model.modelUnset"),
-                })}
-              </span>
-            </span>
-          </label>
+              <label htmlFor={egressId} className="mt-4 flex items-start gap-2 border-t border-border pt-4 text-sm text-text-secondary">
+                <input
+                  type="checkbox"
+                  className="mt-1"
+                  id={egressId}
+                  checked={form.allowCloudTextEgress}
+                  onChange={(event) => updateForm({ allowCloudTextEgress: event.target.checked })}
+                />
+                <span className="min-w-0">
+                  <span className="font-medium text-text-primary">
+                    {t("atlas.settings.model.egress")}
+                  </span>
+                  <span className="mt-0.5 block break-words text-xs leading-5 text-text-tertiary">
+                    {t("atlas.settings.model.egressDescription", {
+                      endpoint: form.endpoint.trim() || t("atlas.settings.model.endpointUnset"),
+                      model: form.model.trim() || t("atlas.settings.model.modelUnset"),
+                    })}
+                  </span>
+                </span>
+              </label>
+            </>
+          )}
 
           {formError ? (
             <p className="mt-2 text-sm text-danger-text" role="alert">
@@ -1204,7 +1220,7 @@ export default function SettingsPage({
             <div className="flex justify-between gap-3">
               <dt>{t("atlas.settings.storage.egress")}</dt>
               <dd className="text-right">
-                {config?.allowCloudTextEgress
+                {config?.provider === "builtin" ? t("atlas.settings.model.providerBuiltin") : config?.allowCloudTextEgress
                   ? t("atlas.settings.storage.egressGranted")
                   : t("atlas.settings.storage.egressNotGranted")}
               </dd>

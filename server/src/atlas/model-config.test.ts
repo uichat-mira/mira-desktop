@@ -69,6 +69,32 @@ afterEach(async () => {
 });
 
 describe("Atlas dedicated model settings", () => {
+  it("indexes locally without egress, reopens unchanged, and requires a fresh cloud grant", async () => {
+    const { settings, host } = await setup();
+    expect(settings.view().status).toBe("unconfigured");
+    await seed(host, "演示时首选深色投影主题");
+    await expect(settings.save({ provider: "builtin", allowCloudTextEgress: true })).rejects.toMatchObject({ code: "INVALID_ARGUMENT" });
+    const view = await settings.save({ provider: "builtin" });
+    expect(view.config).toMatchObject({ dimensions: 512, hasCredential: false, allowCloudTextEgress: false });
+    await host.idle();
+    expect(await settings.testConnection()).toMatchObject({ ok: true, dimensions: 512 });
+    expect(await host.access(r => r.store.getActiveGeneration()?.documentVersions.d)).toBe(1);
+    const hits = await host.access(r => r.reader.search({ query: "投影主题" }));
+    expect(JSON.stringify(hits)).toContain('"documentId":"d"');
+    await settings.close();
+    await host.close();
+    const reopened = await setup();
+    expect(reopened.settings.view()).toEqual(view);
+    expect(reopened.settings.verified).toBe(true);
+    expect((await reopened.settings.save(config(false))).status).toBe("authorization-required");
+    await reopened.host.idle();
+    expect(wire).not.toHaveBeenCalled();
+    await reopened.settings.save(config(true));
+    await reopened.host.idle();
+    expect(wire).toHaveBeenCalled();
+    expect(await reopened.host.access(r => r.store.getDocument("d")?.content)).toContain("投影");
+  }, 20000);
+
   it("negotiates Pi MCP, gates all tools, revokes old handles and recovers without billing probes", async () => {
     const { host, settings } = await setup();
     const service = createAtlasBuiltin(host, settings);

@@ -31,7 +31,7 @@ export interface AtlasOverviewState {
 }
 
 export function modelIsActive(model: AtlasModelView | null): boolean {
-  return model?.status === "configured" && !model.changing && model.config?.allowCloudTextEgress === true && Boolean(model.providerFingerprint);
+  return model?.status === "configured" && !model.changing && (model.config?.provider === "builtin" || model.config?.allowCloudTextEgress === true) && Boolean(model.providerFingerprint);
 }
 
 export function indexMatchesModel(
