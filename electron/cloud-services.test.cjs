@@ -14,19 +14,7 @@ const entry = {
   resource: endpoint, scopes: ["mail.read"], revision: 1, manifestRevision: 2,
 };
 const second = { ...entry, appId: "app-test-002" };
-const session = { localOwnerUserId: 7, sessionToken: "fixture-only", deviceId: "device",
-  account: { id: "account" }, expiresAt: new Date(Date.now() + 86400000).toISOString() };
-const encode = object => Buffer.from(JSON.stringify(object)).toString("base64url");
-function ticket(item = entry, patch = {}) {
-  const { appId, serviceId, resource, revision, scopes } = item;
-  const iat = Math.floor(Date.now() / 1000);
-  const claims = { iss: "mira:cloud-auth", sub: session.account.id, device_id: session.deviceId,
-    app_id: appId, service_id: serviceId, resource, aud: resource, scope: scopes,
-    iat, nbf: iat, exp: iat + 300, ...patch };
-  const token = encode({ alg: "EdDSA", typ: "JWT", kid: "fixture" }) + "." + encode(claims) + ".fixture";
-  return { appId, serviceId, resource, revision, scopes, tokenType: "Bearer", token,
-    expiresAt: new Date(claims.exp * 1000).toISOString() };
-}
+const { session, ticket } = require("./fixtures/cloud-ticket.cjs");
 
 function fixture(t, services = [entry]) {
   const calls = [], sent = [], saved = [];
@@ -161,8 +149,8 @@ test("rejects wrong account, device, revision, resource, scope and expired or su
     { resource: "https://other.test" }, { aud: "wrong" }, { scope: ["write"] }, { exp: 1 }]) {
     assert.throws(() => readCredential(ticket(entry, patch), entry, session));
   }
-  assert.throws(() => readCredential({ ...ticket(), revision: 2 }, entry, session));
-  assert.throws(() => readCredential({ ...ticket(), token: "mcs_v1.a.b" }, entry, session));
+  assert.throws(() => readCredential({ ...ticket(entry), revision: 2 }, entry, session));
+  assert.throws(() => readCredential({ ...ticket(entry), token: "mcs_v1.a.b" }, entry, session));
 });
 
 test("a rejected grant affects only that instance and cannot silently re-enable after refresh", async t => {
@@ -197,7 +185,7 @@ test("late directory and credential responses cannot cross identities or a child
   await f.api.refresh();
   f.api.change(f.list()[0].key, "enable");
   f.api.setSession({ ...session, sessionToken: "changed", localOwnerUserId: 8 });
-  issue.resolve(ticket());
+  issue.resolve(ticket(entry));
   await flush();
   assert.equal(f.list()[0].enabled, false);
   assert.equal(f.sent.some(m => m.type === "discover"), false);
