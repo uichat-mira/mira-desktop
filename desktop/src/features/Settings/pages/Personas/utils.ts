@@ -92,6 +92,24 @@ export function summarizeLlmProfile(
   return summaryParts.slice(0, 3).join(" · ");
 }
 
+// Presentation only: never persist this label or use it for model input.
+export function localRoleLabels<T extends { id: string; name: string }>(roles: T[]) {
+  const names = new Set<string>();
+  const repeated = new Set<string>();
+  for (const { name } of roles) {
+    if (names.has(name)) repeated.add(name);
+    names.add(name);
+  }
+  if (!repeated.size) return roles;
+
+  // Keep identifiers stable across sorting. Show the full ID on prefix collisions.
+  const keys = roles.map(role => role.id.slice(0, 6));
+  const short = new Set(keys).size === roles.length;
+  return roles.map((role, index) => repeated.has(role.name)
+    ? { ...role, name: "#" + (short ? keys[index] : role.id) + " · " + role.name }
+    : role);
+}
+
 export function statusTone(status: RoleStatus) {
   if (status === "draft") return "muted" as const;
   return "primary" as const;

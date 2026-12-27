@@ -18,7 +18,7 @@ import RoleVersions, { versionName } from "./components/RoleVersions";
 import RolePlacement from "./components/RolePlacement";
 import { useRoles } from "./hooks/useRoles";
 import { useRoleTranslation } from "./i18n/useRoleTranslation";
-import { isCoreContentEmpty } from "./utils";
+import { isCoreContentEmpty, localRoleLabels } from "./utils";
 import "./i18n";
 
 type Transfer = "import" | "export" | "lifecycle";
@@ -31,6 +31,8 @@ function PersonaManager() {
   const t = useRoleTranslation();
   const manager = useRoles();
   const { selectedRole, history, roles, draft, isEdited, isLoading, busy, enabled, failure } = manager;
+  const labeled = useMemo(() => localRoleLabels(roles), [roles]);
+  const transferTarget = labeled.find(role => role.id === selectedRole?.id);
   const [transfer, openTransfer] = useState<Transfer>();
   const [versions, showVersions] = useState(false);
   const [sample, setSample] = useState<RoleContent>();
@@ -57,7 +59,7 @@ function PersonaManager() {
       <SettingsPageLayout miniTitle={t("page.miniTitle")} title={t("page.title")}
         description={t("page.description")} contentClassName="pt-4">
         <div className="grid min-h-0 min-w-0 flex-1 grid-cols-[minmax(188px,27%)_minmax(0,1fr)] overflow-hidden rounded-ui-panel border border-border">
-          <RoleList roles={roles} isLoading={isLoading} selectedRoleId={manager.selectedRoleId}
+          <RoleList roles={labeled} isLoading={isLoading} selectedRoleId={manager.selectedRoleId}
             avatarSrcMap={avatarSrcMap} onSelectRoleId={manager.setSelectedRoleId}
             onNewRole={manager.handleNewRole} onImport={openImport} disabled={busy || isLoading} />
           {isLoading || (!history && selectedRole && !failure) ? (
@@ -116,7 +118,7 @@ function PersonaManager() {
           )}
         </div>
       </SettingsPageLayout>
-      {transfer && <RoleTransfer mode={transfer} role={selectedRole ?? null} history={history}
+      {transfer && <RoleTransfer mode={transfer} role={transferTarget ?? null} history={history}
         onClose={() => openTransfer(undefined)}
         onChanged={id => { openTransfer(undefined); manager.refresh(id); }} />}
       {versions && history && draft && (

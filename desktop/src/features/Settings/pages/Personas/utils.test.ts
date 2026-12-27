@@ -1,10 +1,24 @@
 import assert from "node:assert/strict";
 import { test } from "vitest";
 import {
+  localRoleLabels,
   normalizeLlmProfile,
   patchLlmProfileNumber,
   summarizeLlmProfile,
 } from "./utils";
+
+test("disambiguates local instances without changing the original name or relying on list order", () => {
+  const a = { id: "abcd1234", name: "澜音" };
+  const b = { id: "23456789", name: "澜音" };
+  const c = { id: "c", name: "月" };
+  const labels = localRoleLabels([a, b, c]);
+  assert.equal(labels[0].name, "#abcd12 · 澜音");
+  assert.equal(labels[2], c);
+  assert.equal(localRoleLabels([b, a])[1].name, labels[0].name);
+  const collision = localRoleLabels([a, { ...a, id: "abcd1235" }]);
+  assert.notEqual(collision[0].name, collision[1].name);
+  assert.equal(a.name, "澜音");
+});
 
 const createT = () => {
   const dictionary: Record<string, string> = {
