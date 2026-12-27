@@ -185,7 +185,7 @@ Remote V1 Tailscale pairing and cloud account remain separate.
 - Native Electron IPC: `cloud-account:status`, `cloud-account:login`,
   `cloud-account:read-host-policy`, `cloud-account:update-host-policy`,
   `cloud-account:cancel-login`, `cloud-account:local-session`, `cloud-account:retry-session`,
-  `cloud-account:enable-relay`, `cloud-account:disable-relay`,
+  `cloud-account:retry-relay`,
   `cloud-account:reset-credentials`,
   `cloud-account:logout`; preload exposes only the narrow
   `window.cloudAccount` wrapper and redacted subscription. Updating an
@@ -201,7 +201,7 @@ Remote V1 Tailscale pairing and cloud account remain separate.
   confirmation. The optimistic revision-checked policy PUT runs only after
   the verified owner confirms; cancellations, account changes and stale
   revisions fail closed. This never gives Cloud Auth tokens to the renderer
-  or bypasses per-Mobile grant overrides and Host Gateway scope checks. Re-enabling relay reads the current
+  or bypasses per-Mobile grant overrides and Host Gateway scope checks. Relay setup reads the current
   server policy and asks for confirmation if it exceeds the selected scopes. A broken encrypted local record can be reset **only by an
   explicit user action**, which cannot claim remote session revocation.
 - Cloud Auth source: `https://cloud-auth.tomzlab.cn`; credentials must never
@@ -215,11 +215,15 @@ Remote V1 Tailscale pairing and cloud account remain separate.
   capability of Electron 45 / Node 24 or the edge configuration. Validate any
   renewed handshake failure against the actual installed versions and endpoint.
 - Sign-in retains the existing system-browser OAuth flow, local owner check
-  through `/me`, and encrypted `cloud-account.v1.enc` session. Login and
-  restore do not register a Host. Only an explicit Remote Access action by
-  that owner sets `relayEnabled` after Host setup. An older auto-registered
-  Host alone cannot authorize access. Turning off relay stops lease renewal,
-  tickets, and grants while preserving the cloud session and Direct exclusion.
+  through `/me`, and encrypted `cloud-account.v1.enc` session.
+  The main process holds the selected mobile scopes (empty by default) with
+  the pending OAuth transaction. After verifying and saving the session it
+  makes connectors available and starts Cloud Relay setup automatically.
+  Only completed Host setup persists `relayEnabled`. The owner can retry a
+  failed or declined setup without signing in again. Restore resumes only
+  a previously configured Relay, preserving legacy opt-outs. Sign-out stops
+  lease renewal and revokes local ticket and grant admission. Direct remains
+  blocked for the full signed-in session, including Relay failures.
 - DSK-096 / DSK-097. AuthProvider clears the native owner on local logout
   or account change. Only the main frame can send the validated local login.
   Main checks it against the local Backend's `/me`, keeps only the owner ID
@@ -231,8 +235,8 @@ Remote V1 Tailscale pairing and cloud account remain separate.
   missing device ID from Cloud Auth. Each check starts with `GET /v1/auth/session`.
   In the last 10% of the saved lifetime (at most 24 hours), a single
   `POST /v1/auth/session/renew` rotates the credential. Host requests wait for
-  durable storage and read the current bearer. Rotation preserves explicit
-  Relay changes. A 401 or failure to save a rotated credential requires login.
+  durable storage and read the current bearer. Rotation preserves the
+  existing Relay configuration. A 401 or failure to save a rotated credential requires login.
   A lost response pauses remote access. Manual verification starts with GET again.
 - If Cloud Auth identifies a revoked Desktop installation during token exchange,
   Main saves that state in the encrypted record and offers re-enrollment. Main
@@ -252,7 +256,7 @@ Remote V1 Tailscale pairing and cloud account remain separate.
 桌面端消费 [Cloud Auth V1 服务目录与凭据](https://github.com/uichat-mira/cloud-auth/blob/prod/docs/open-platform-service-credentials-v1.md)。
 登录与本地属主验证沿用 Cloud Account。只有受管 Backend 在私有通道
 `mira:application-services:v1` 声明支持 V1 MCP 和 Streamable HTTP 后，Main 才展示对应服务。
-独立运行的 Backend 没有此入口。中继开关、Host Grant、手机专属目录和手工 MCP 配置均不参与这条链路。
+独立运行的 Backend 没有此入口。中继状态、Host Grant、手机专属目录和手工 MCP 配置均不参与这条链路。
 
 1. Main 读取 `GET /v1/application-services`。逐项检查目标终端、协议与版本、来源、资源和修订后，按应用实例聚合。图标只经 Cloud Auth 的 `GET /v1/application-brand/{appId}` 获取，省略凭据、拒绝重定向、限制图片类型和大小。页面不能指定取图或取票地址。
 2. `cloud-services:status`、`:brand`、`:refresh`、`:change` 只对经过本地身份校验的应用主窗口开放。`:changed` 仅提示重新读取。打开页面只读取状态。首次启用和允许 Mira 使用是两项选择。加密的账号记录仅增加已启用服务的绑定摘要及智能体选择，摘要覆盖本地账号、云账号、设备、应用、服务、资源、授权与声明修订、端点、协议版本和范围。

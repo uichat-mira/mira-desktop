@@ -228,7 +228,7 @@ describe("RemoteAccessSettings", () => {
 
     expect(
       await screen.findByText(
-        "退出 Mira Cloud 登录后，才能继续使用 Tailscale Direct。关闭云中继不会退出账号。",
+        "退出 Mira ID 后，才能继续使用 Tailscale 直连。",
       ),
     ).toBeInTheDocument();
     expect(screen.getByRole("switch", { name: "启用 Tailscale" })).toBeDisabled();
@@ -295,11 +295,12 @@ describe("RemoteAccessSettings", () => {
     expect(await screen.findByText("可访问")).toBeInTheDocument();
 
     act(() => listeners.forEach(listener => listener(session)));
-    expect(await screen.findByRole("button", { name: "设置云中继" })).toBeEnabled();
+    expect(await screen.findByText("请在「云账号」重试云中继。")).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: /设置云中继|开启云中继|关闭云中继/ })).toBeNull();
 
     expect(
       await screen.findByText(
-        "退出 Mira Cloud 登录后，才能继续使用 Tailscale Direct。关闭云中继不会退出账号。",
+        "退出 Mira ID 后，才能继续使用 Tailscale 直连。",
       ),
     ).toBeInTheDocument();
     expect(screen.getByRole("switch", { name: "启用 Tailscale" })).toBeDisabled();

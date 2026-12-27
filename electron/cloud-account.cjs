@@ -234,8 +234,7 @@ function createCloudAccountController(options) {
   function ownsSession() {
     return isLocalOwner(record?.localOwnerUserId);
   }
-  // Older sessions can have an automatically registered Host. Only a user
-  // action in Remote Access establishes intent to receive new connections.
+  // A legacy Host ID alone is not proof of a completed Relay setup.
   function relayEnabled() {
     return record?.relayEnabled === true && Boolean(record.sessionToken &&
       record.permissionsConfigured && record.hostId && ownsSession());
@@ -405,8 +404,7 @@ function createCloudAccountController(options) {
     }
   }
 
-  // Session invalidation also cancels Host operations. Relay changes alone
-  // advance only revision, so they cannot lose a newly rotated credential.
+  // Session invalidation also cancels in-flight Host operations.
   function invalidateSessionWork() {
     ++sessionEpoch;
     ++revision;
@@ -475,7 +473,7 @@ function createCloudAccountController(options) {
         if (verified && verified.sessionToken !== stored.sessionToken) void sessions.discard(verified.sessionToken);
         return status();
       }
-      // Merge into the current record: relay may have been turned off in flight.
+      // Preserve any connector preferences saved while verification was in flight.
       const next = { ...record, ...verified };
       persist(next);
       record = next;
@@ -550,7 +548,7 @@ function createCloudAccountController(options) {
       canResetCredentials: false,
       message: "已重置本机 Cloud 凭据；旧云端会话未确认撤销，请在 Cloud Portal 检查并撤销旧设备。" });
   }
-  async function begin(localOwnerUserId, reenroll = false) {
+  async function begin(localOwnerUserId, scopes = [], reenroll = false) {
     if (!isLocalOwner(localOwnerUserId)) {
       throw new Error("本地 Mira 用户 ID 无效");
     }
@@ -561,6 +559,7 @@ function createCloudAccountController(options) {
     if (record && record.sessionToken) throw new Error("请先退出当前云账号");
     if (reenroll && !status().canReenroll) throw new Error("当前设备无法重新登记");
     if (!reenroll && record?.deviceRevoked === true) throw new Error(DEVICE_REVOKED_MESSAGE);
+    const selected = validateScopes(scopes);
     if (reenroll && !record.reenrollmentId) {
       // Reuse the candidate after a lost exchange response to avoid registering a second device.
       const recoveryRecord = { ...record, reenrollmentId: crypto.randomUUID() };
@@ -571,7 +570,7 @@ function createCloudAccountController(options) {
     const state = crypto.randomBytes(32).toString("base64url");
     const challenge = crypto.createHash("sha256").update(verifier).digest("base64url");
     const transaction = {
-      state, verifier, localOwnerUserId, revision: ++revision,
+      state, verifier, localOwnerUserId, selected, revision: ++revision,
       installationId: reenroll ? record.reenrollmentId : record.installationId,
     };
     pending = transaction;
@@ -606,7 +605,7 @@ function createCloudAccountController(options) {
     clearPending();
     return publish({ status: "signed_out", message: "已取消云账号授权，可重新发起登录。" });
   }
-  async function configureHost(selected, expectedRevision, confirmPolicy) {
+  async function configureHost(selected, expectedRevision) {
     const host = await requestHost("/v1/hosts", "POST", {});
     if (expectedRevision !== revision) return null;
     if (!host || !host.id || typeof host.id !== "string" || host.deviceId !== record.deviceId) {
@@ -625,7 +624,7 @@ function createCloudAccountController(options) {
     const existingPolicy = snapshot.policyConfigured;
     const scopes = existingPolicy ? validateScopes(snapshot.policyScopes) : selected;
     if (existingPolicy && scopes.some(scope => !selected.includes(scope))) {
-      if (!await confirmPolicy(scopes) || expectedRevision !== revision) return null;
+      if (!await options.confirmRelayPolicy?.(scopes) || expectedRevision !== revision) return null;
     }
     if (!existingPolicy) {
       const policy = await requestHost("/v1/hosts/" + encodeURIComponent(host.id) + "/grant-policy",
@@ -748,25 +747,26 @@ function createCloudAccountController(options) {
       expiresAt: record.expiresAt, hostId: result.hostId,
       scopes: result.scopes, permissionsConfigured: true,
       message: result.existingPolicy
-        ? "云账号已登录，已保留云端原有 Host 权限；本页可调整 Host 上限，单手机限制仍在 Cloud Portal 管理。"
-        : "云账号已登录，Host 权限范围已保存。实际调用仍由 Desktop Gateway 决定。" });
+        ? "已保留云端原有手机权限。"
+        : "手机访问权限已保存。" });
   }
-  function requireRelayOwner(userId) {
+  async function retryRelay(scopes, userId) {
     if (!record?.sessionToken || !ownsSession() || userId !== localOwner) {
       throw new Error("只有绑定的 Mira 本地账户才能管理云中继");
     }
-  }
-  async function enableRelay(scopes, userId, confirmPolicy) {
-    requireRelayOwner(userId);
+
     if (view.status !== "signed_in" || relayEnabled() || relayBusy) {
       throw new Error("当前无法开启云中继");
     }
-    const selected = validateScopes(scopes);
+    return setupRelay(validateScopes(scopes));
+  }
+  async function setupRelay(selected) {
     const expected = ++revision;
     relayBusy = true;
-    publish({ message: "" });
+    // A verified session is usable immediately, with setup already in progress.
+    publishSession();
     try {
-      const result = await configureHost(selected, expected, confirmPolicy);
+      const result = await configureHost(selected, expected);
       if (expected !== revision) return status();
       relayBusy = false;
       return result ? publishConfiguredHost(result) : publish({ message: "已取消开启云中继。" });
@@ -776,23 +776,6 @@ function createCloudAccountController(options) {
       if (error.code === "reauth") return resetRejectedSession();
       return publish({ message: "未能开启云中继，请检查网络和授权后重试。" });
     }
-  }
-  function disableRelay(userId) {
-    requireRelayOwner(userId);
-    if (!relayEnabled() && !relayBusy && !view.permissionsConfigured) return status();
-    const disabled = { ...record, relayEnabled: false, permissionsConfigured: false, hostId: null, scopes: [] };
-    ++revision;
-    relayBusy = false;
-    lastHostPresence = null;
-    // Keep the shutdown in memory even if a concurrent rotation is the
-    // first operation able to persist it.
-    record = disabled;
-    try { persist(disabled); }
-    catch {
-      return publish({ status: "unavailable", hostId: null, scopes: [], permissionsConfigured: true,
-        message: "已暂停远程访问，未能保存关闭设置。请重试，重启后可能恢复。" });
-    }
-    return publish({ hostId: null, scopes: [], permissionsConfigured: false, message: "" });
   }
   function relayFailure(error, expectedRevision) {
     if (expectedRevision !== revision) {
@@ -959,7 +942,6 @@ function createCloudAccountController(options) {
         localOwnerUserId: transaction.localOwnerUserId };
       persist(authenticated);
       record = authenticated;
-      publishSession();
     } catch (error) {
       if (transaction.revision !== revision) return true;
       const revoked = error.status === 400 && error.serverCode === "OAUTH_DEVICE_REVOKED";
@@ -969,9 +951,12 @@ function createCloudAccountController(options) {
         catch { publish({ ...empty, status: "unavailable", message: "无法保存设备状态，请检查系统安全存储。" }); return true; }
       }
       publish({ ...empty, message: revoked ? DEVICE_REVOKED_MESSAGE : "云登录失败，请重新验证。" });
+      return true;
     } finally {
       if (result && result.sessionToken !== record?.sessionToken) void sessions.discard(result.sessionToken);
     }
+    // OAuth is complete. Host setup can fail or be declined independently.
+    await setupRelay(transaction.selected);
     return true;
   }
   async function signOut() {
@@ -999,7 +984,7 @@ function createCloudAccountController(options) {
     }
     return status();
   }
-  return { services, initialize, setLocalOwner, isLocalOwner, refreshSession, begin, cancelAuthorization, handleCallback, enableRelay, disableRelay,
+  return { services, initialize, setLocalOwner, isLocalOwner, refreshSession, begin, cancelAuthorization, handleCallback, retryRelay,
     resetLocalCredentials, signOut, status, withRelayHostTicket,
     requestHostGrantSnapshot, readHostPolicy, updateHostPolicy, getBoundLocalOwnerUserId };
 }

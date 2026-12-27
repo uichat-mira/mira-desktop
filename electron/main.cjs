@@ -138,7 +138,7 @@ function cloudOwnerAction(channel, action) {
   });
 }
 
-cloudOwnerAction("cloud-account:login", async (localOwnerUserId, event, localAccessToken, reenroll) => {
+cloudOwnerAction("cloud-account:login", async (localOwnerUserId, event, localAccessToken, scopes, reenroll) => {
   if (!cloudCallbackRegistered) {
     throw new Error("当前桌面构建无法接收 Mira Cloud OAuth 回调；请使用已安装并注册协议的 Electron 版本。");
   }
@@ -156,9 +156,8 @@ cloudOwnerAction("cloud-account:login", async (localOwnerUserId, event, localAcc
     if (response !== 1) return cloudAccount.status();
     cloudIpcAuth(event);
     if (await verifyCloudLocalOwner(localAccessToken) !== localOwnerUserId) throw new Error("本地登录已变化");
-    return cloudAccount.begin(localOwnerUserId, true);
   }
-  return cloudAccount.begin(localOwnerUserId);
+  return cloudAccount.begin(localOwnerUserId, scopes, reenroll === true);
 });
 cloudOwnerAction("cloud-account:read-host-policy", owner => cloudAccount.readHostPolicy(owner));
 cloudOwnerAction("cloud-account:update-host-policy", (localOwnerUserId, event, _token, scopes, expectedRevision) => {
@@ -179,19 +178,8 @@ cloudOwnerAction("cloud-account:update-host-policy", (localOwnerUserId, event, _
       return response === 1;
     });
 });
-cloudOwnerAction("cloud-account:enable-relay", (owner, event, _token, scopes) => {
-  return cloudAccount.enableRelay(scopes, owner, async (policy) => {
-    cloudIpcAuth(event);
-    const { response } = await dialog.showMessageBox(mainWindow, {
-      type: "question", title: "确认原有手机权限",
-      message: "云端保留的权限比这次选择的更多，仍要开启云中继吗？",
-      detail: policy.join("、") + "。取消后不会开放连接。",
-      buttons: ["取消", "按原权限开启"], defaultId: 0, cancelId: 0, noLink: true,
-    });
-    return response === 1;
-  });
-});
-cloudOwnerAction("cloud-account:disable-relay", owner => cloudAccount.disableRelay(owner));
+cloudOwnerAction("cloud-account:retry-relay", (owner, _event, _token, scopes) =>
+  cloudAccount.retryRelay(scopes, owner));
 cloudOwnerAction("cloud-account:cancel-login", () => cloudAccount.cancelAuthorization());
 cloudOwnerAction("cloud-account:retry-session", () => cloudAccount.refreshSession());
 cloudOwnerAction("cloud-account:reset-credentials", () => cloudAccount.resetLocalCredentials());
@@ -772,6 +760,16 @@ app.whenReady().then(async () => {
     // Cloud traffic continues using Chromium net.fetch, with platform-default
     // certificate verification enabled.
     fetcher: (input, init) => net.fetch(input, init),
+    confirmRelayPolicy: async (scopes) => {
+      if (!mainWindow || mainWindow.isDestroyed()) return false;
+      const { response } = await dialog.showMessageBox(mainWindow, {
+        type: "question", title: "确认原有手机权限",
+        message: "云端保留的权限比这次选择的更多，仍要开启云中继吗？",
+        detail: scopes.join("、") + "。取消后保留云账号登录，手机无法连接。",
+        buttons: ["取消", "按原权限开启"], defaultId: 0, cancelId: 0, noLink: true,
+      });
+      return response === 1;
+    },
     notifyServices: () => {
       if (mainWindow && !mainWindow.isDestroyed()) mainWindow.webContents.send("cloud-services:changed");
     },
@@ -780,8 +778,7 @@ app.whenReady().then(async () => {
       // Relay status. Send this before availability so the Backend's own
       // admission gate never observes an older mode.
       cloudSessionStateBridge?.notifyState(currentCloudSessionState());
-      // Closing relay also drops existing transport and grant state. Direct
-      // continues to follow the authenticated session projected above.
+      // Ticket and grant admission also require a configured Host.
       const available = snapshot.status === "signed_in" && snapshot.permissionsConfigured &&
         snapshot.localOwnerBound && Boolean(snapshot.hostId);
       cloudRelayTicketBridge?.notifyAvailability(Boolean(available));

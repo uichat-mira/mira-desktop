@@ -4,6 +4,8 @@
 
 验证基线为 `feat/frontend-perf-1226` 的 `3d916a6b`，桌面 0.107.1、Electron 45.1.0、后端 Node 26.13.1、Pi MCP 1.8.0。两端核对了相同的账号、IPC、直连及 MCP 核心源码和新增参考用例。Windows 使用同版相关源码和原生依赖，未制作安装包。
 
+> 本文保留原构建的验收结果。后续 [#773](https://github.com/uichat-mira/mira-desktop/issues/773) 已改为登录自动配置 Cloud Relay，移除独立开关。下文的手动启停验证仅适用于原构建。
+
 ## 真机与打包态
 
 | 项目 | Mac mini · macOS 26.6 arm64 | Windows PC · Windows 10 Pro 19043 x64 |

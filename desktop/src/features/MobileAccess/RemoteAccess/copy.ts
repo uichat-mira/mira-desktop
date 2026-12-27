@@ -41,7 +41,7 @@ const zh = {
   },
   cloud: {
     title: "Mira Cloud 登录模式",
-    signed_in: "退出 Mira Cloud 登录后，才能继续使用 Tailscale Direct。关闭云中继不会退出账号。",
+    signed_in: "退出 Mira ID 后，才能继续使用 Tailscale 直连。",
     restoring: "正在确认 Mira Cloud 会话，Tailscale Direct 暂不可用。",
     unknown: "无法确认 Mira Cloud 会话状态，Tailscale Direct 已暂停。",
     states: {
@@ -130,7 +130,7 @@ const en = {
   },
   cloud: {
     title: "Mira Cloud sign-in mode",
-    signed_in: "Sign out of Mira Cloud to use Tailscale Direct. Turning off relay keeps you signed in.",
+    signed_in: "Sign out of Mira ID to use Tailscale Direct.",
     restoring: "Confirming the Mira Cloud session; Tailscale Direct is unavailable until it settles.",
     unknown: "The Mira Cloud session state cannot be confirmed, so Tailscale Direct is suspended.",
     states: {

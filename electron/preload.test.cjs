@@ -61,6 +61,19 @@ function loadPreload() {
   return { exposed, invocations, listeners };
 }
 
+test("Mira ID passes mobile scopes at login and only exposes retry for incomplete Relay setup", async () => {
+  const { exposed, invocations } = loadPreload();
+  const api = exposed.get("cloudAccount");
+  await api.signIn(["threads:read"], "local", false);
+  await api.retryRelay([], "local");
+  assert.deepEqual(invocations, [
+    ["cloud-account:login", "local", ["threads:read"], false],
+    ["cloud-account:retry-relay", "local", []],
+  ]);
+  assert.equal(api.enableRelay, undefined);
+  assert.equal(api.disableRelay, undefined);
+});
+
 test("preload exposes capability-specific native bridges and no generic IPC passthrough", () => {
   const { exposed } = loadPreload();
 

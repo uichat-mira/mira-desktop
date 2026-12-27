@@ -16,13 +16,12 @@ export interface CloudAccountBridge {
   status: () => Promise<CloudAccountView>;
   setLocalSession: (localAccessToken: string | null) => Promise<void>;
   retrySession: (localAccessToken: string) => Promise<CloudAccountView>;
-  signIn: (localAccessToken: string, reenroll?: boolean) => Promise<CloudAccountView>;
+  signIn: (scopes: string[], localAccessToken: string, reenroll?: boolean) => Promise<CloudAccountView>;
   readHostPolicy: (localAccessToken: string) =>
     Promise<{ scopes: string[]; revision: number }>;
   updateHostPolicy: (scopes: string[], revision: number, localAccessToken: string) => Promise<CloudAccountView>;
   cancelSignIn: (localAccessToken: string) => Promise<CloudAccountView>;
-  enableRelay: (scopes: string[], localAccessToken: string) => Promise<CloudAccountView>;
-  disableRelay: (localAccessToken: string) => Promise<CloudAccountView>;
+  retryRelay: (scopes: string[], localAccessToken: string) => Promise<CloudAccountView>;
   resetLocalCredentials: (localAccessToken: string) => Promise<CloudAccountView>;
   signOut: (localAccessToken: string) => Promise<CloudAccountView>;
   subscribe: (listener: (state: CloudAccountView) => void) => () => void;
