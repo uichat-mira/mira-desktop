@@ -20,6 +20,7 @@ export type ConsolidationState = {
   // V2 revisions are append-only, including tombstones. New facts can
   // introduce conflicts without rotating the single-statement barrier.
   head: number;
+  observations: number;
   settings: StoredSettings;
 };
 
@@ -27,7 +28,8 @@ export function readConsolidation(db: Database.Database): ConsolidationState {
   type Row = Omit<ConsolidationState, "settings"> & { consolidation: string | null };
   const { consolidation, ...state } = db.prepare<[], Row>(
     `SELECT enabled,autoRemember,access,learningEpoch,barrier,consolidation,
-            (SELECT coalesce(max(rowid),0) FROM revisions) AS head
+            (SELECT coalesce(max(rowid),0) FROM revisions) AS head,
+            (SELECT coalesce(max(rowid),0) FROM observations) AS observations
      FROM settings`,
   ).get()!;
   const settings: StoredSettings = consolidation === null

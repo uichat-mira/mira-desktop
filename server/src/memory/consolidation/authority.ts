@@ -82,19 +82,29 @@ export type ConsolidationBatch = {
   proof: string;
 };
 
+// No grant means single-turn mode. An existing but suspended grant must
+// fail closed instead of silently selecting another model.
+export function activeConsolidation(owner: number, reader?: Login) {
+  const state = memoryService.consolidationState(owner);
+  const { grant, model } = state.settings;
+  if (!grant) return;
+  const db = getSqlite();
+  const session = currentScheduleSession(db, owner, reader);
+  const targets = consolidationTargets(owner, model);
+  if (status(state, grant.profileId, targets) !== "ready" ||
+      !db.prepare("SELECT 1 FROM browser_profile_identities WHERE user_id=? AND profile_id=?").get(owner, grant.profileId))
+    throw new MemoryChangeError("unavailable");
+  return { state, epoch: grant.epoch, session };
+}
+
 // Host only. At each admission, send and commit compare against the ORIGINAL
 // proof. Reopening a Pi store or knowing a batch ID supplies no authority.
 export function authorizeConsolidation(owner: number, expected?: ConsolidationBatch) {
-  const db = getSqlite();
-  const session = currentScheduleSession(db, owner);
-  const state = memoryService.consolidationState(owner);
-  const { grant, model, revision } = state.settings;
-  const targets = consolidationTargets(owner, model);
-  if (!grant || status(state, grant.profileId, targets) !== "ready" ||
-      !db.prepare("SELECT 1 FROM browser_profile_identities WHERE user_id=? AND profile_id=?").get(owner, grant.profileId))
-    throw new MemoryChangeError("unavailable");
-  const { epoch } = grant;
-  const proof = fingerprint(owner, session, epoch, revision, state.access, state.learningEpoch, state.barrier, state.head);
+  const active = activeConsolidation(owner);
+  if (!active) throw new MemoryChangeError("unavailable");
+  const { state, session, epoch } = active;
+  const { revision } = state.settings;
+  const proof = fingerprint(owner, session, epoch, revision, state.access, state.learningEpoch, state.barrier, state.head, state.observations);
   if (expected && (expected.owner !== owner || expected.epoch !== epoch ||
       expected.revision !== revision || expected.proof !== proof))
     throw new MemoryChangeError("conflict");

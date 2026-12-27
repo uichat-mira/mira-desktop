@@ -1,3 +1,4 @@
+import type { Observation } from "./learning/observations.js";
 import type { ConsolidationState, StoredSettings } from "./consolidation/storage.js";
 import { FileMemoryTurnLedger } from "./file-memory-turn-ledger.js";
 import type { ChannelAccess } from "@/integrations/pi-channel/bindings";
@@ -191,6 +192,16 @@ export class MemoryService {
     const record = this.versioned(userId).snapshot(userId).records.find(r => r.id === target.id);
     if (!record || record.version !== target.expectedVersion) throw new MemoryChangeError("missing");
     return record;
+  }
+
+  registerObservation(userId: number, resolve: () => Observation | undefined) {
+    return this.runCommitSerialized(userId, async () =>
+      this.versioned(userId).registerObservation(userId, resolve),
+    );
+  }
+
+  observations(userId: number, epoch: string, ids?: string[]) {
+    return this.versioned(userId).observations(userId, epoch, ids);
   }
 
   consolidationState(userId: number) {

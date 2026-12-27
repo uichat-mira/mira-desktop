@@ -34,6 +34,22 @@ it("requires the explicit V1 cutover and initializes an empty owner independentl
   }
 });
 
+it("adds an empty observation store to version 3 without changing its grant", async () => {
+  const service = open();
+  await service.setAutoRemember(1, true);
+  const epoch = randomUUID();
+  await service.updateConsolidation(1, state => ({
+    ...state.settings,
+    grant: { profileId: randomUUID(), epoch, generation: randomUUID(), embedding: randomUUID() },
+  }));
+  const before = service.consolidationState(1);
+  withMemoryDatabase(root, 1, db =>
+    db.exec("DROP TRIGGER withdraw_observations; DROP TABLE observations; PRAGMA user_version=3"),
+  );
+  expect(open().consolidationState(1)).toEqual(before);
+  expect(open().observations(1, epoch)).toEqual([]);
+});
+
 it.each(["disabled", "explicit", "learning"])("upgrades the actual V2 layout after process death (%s)", async mode => {
   const service = open();
   const first = await service.change(1, {
@@ -51,7 +67,7 @@ it.each(["disabled", "explicit", "learning"])("upgrades the actual V2 layout aft
   const previous = await service.getOverview(1);
   const file = memoryPaths(root, 1).database;
   const db = new Database(file);
-  db.exec("ALTER TABLE settings DROP COLUMN consolidation; PRAGMA user_version=2");
+  db.exec("DROP TRIGGER withdraw_observations; DROP TABLE observations; ALTER TABLE settings DROP COLUMN consolidation; PRAGMA user_version=2");
   if (mode !== "learning") db.exec("ALTER TABLE settings DROP COLUMN learningEpoch");
   db.close();
 

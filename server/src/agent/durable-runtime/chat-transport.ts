@@ -8,6 +8,7 @@ import {
   type DurablePublicFrame, type PublicActivity,
 } from "@ui-chat-mira/core/durable-events";
 import { assistantDurablePublicChunk, assistantDoneChunk, assistantTextDeltaChunk, assistantFinishChunk, toAssistantSseChunk } from "@/services/chat-stream-events";
+import type { LearningTicket } from "@/memory/learning/admission";
 import { getSqlite } from "@/db";
 import { isCloudTool, localCloudReader } from "./cloud-turn";
 import { localScheduleAuthor } from "@/schedules/proposal-authority";
@@ -231,7 +232,7 @@ type ChatAdmission = {
   threadId:string;userId:number;assistantMessageId:string;parentId:string;
   goalText:string;runtimeInput:PublicRunInput;
   effortModels?:{main:ModelEffort;child?:ModelEffort};
-  preferenceGrant?:string;
+  preferenceGrant?:LearningTicket;
   localReader?:boolean;
   persistParent?:()=>void;
   onAdmitted?:(runId:string)=>void;
@@ -296,8 +297,12 @@ export function startDurableChat(request:ChatAdmission | ScheduledAdmission,open
     const created=agentRunRepository.create({threadId:input.threadId,userId:input.userId,assistantMessageId:input.assistantMessageId,
       assistantParentId:input.parentId,goal:createAgentGoal(input.goalText),runtimeInput});
     const run=agentRunRepository.update(created.id,{status:"running"});
-    if (!scheduled && input.preferenceGrant)
-      db.prepare("UPDATE agent_runs SET preference_grant=? WHERE id=?").run(input.preferenceGrant,run.id);
+    if (!scheduled && input.preferenceGrant) {
+      const ticket = input.preferenceGrant;
+      const single = typeof ticket === "string";
+      db.prepare("UPDATE agent_runs SET preference_grant=?,observation_binding=? WHERE id=?")
+        .run(single ? ticket : JSON.stringify(ticket), single ? null : ticket.binding, run.id);
+    }
     const projection=new ChatProjection(run);
     projection.persist();
     try {

@@ -2,6 +2,7 @@ import { createHash, randomUUID } from "node:crypto";
 import { existsSync } from "node:fs";
 import type Database from "better-sqlite3";
 import { changeConsolidation, readConsolidation, type ConsolidationState, type StoredSettings } from "./consolidation/storage.js";
+import { observe, observations, type Observation } from "./learning/observations.js";
 import { isMemoryKind } from "./file-memory.repository.js";
 import { effectiveMemories, projectMemory } from "./memory-selection.js";
 import { isValidContent } from "./memory-policy.js";
@@ -356,6 +357,17 @@ export class VersionedMemoryRepository {
       if (forContext) markLearned(db, heads);
       return { enabled, autoRemember, updatedAt, records: effectiveMemories(heads) };
     });
+  }
+
+  registerObservation(userId: number, resolve: () => Observation | undefined) {
+    return this.write(userId, db => {
+      const row = resolve();
+      if (row) observe(db, row);
+    });
+  }
+
+  observations(userId: number, epoch: string, ids?: string[]) {
+    return this.read(userId, db => observations(db, epoch, ids));
   }
 
   consolidationState(userId: number) {

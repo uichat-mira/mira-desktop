@@ -168,7 +168,14 @@ const readSwaggerLogo = async () => {
 
 let cloudServices: ReturnType<typeof attachCloudServices> | undefined;
 let scheduleIpc: ReturnType<typeof attachScheduleIpc>;
+function recoverLearning(owner?: number) {
+  void Promise.all([import("./agent/durable-runtime/preference-task"), import("./agent/durable-runtime/chat-transport")])
+    .then(([tasks, chat]) => tasks.recoverPreferences(chat.durableChatStorageRoot(), owner))
+    .catch(() => app.log.warn("Could not check completed preference tasks"));
+}
+
 const scheduleHost = new ScheduleHost({
+  onLogin: recoverLearning,
   onStatus: (nextAt) => scheduleIpc?.publish(nextAt),
   readOnline: () => scheduleIpc?.readOnline() ?? Promise.resolve(false),
   db: getSqlite,
@@ -522,9 +529,7 @@ const start = async () => {
     await setupDatabase();
     await setupRoutes();
     await startServer();
-    void Promise.all([import("./agent/durable-runtime/preference-task"), import("./agent/durable-runtime/chat-transport")])
-      .then(([tasks, chat]) => tasks.recoverPreferences(chat.durableChatStorageRoot()))
-      .catch(() => app.log.warn("Could not check completed preference tasks"));
+    recoverLearning();
     registerScheduleExecution(scheduleHost);
     void scheduleHost.start();
     scheduleIpc = attachScheduleIpc(scheduleHost);

@@ -7,7 +7,7 @@ import { createHash } from "node:crypto";
 import { getHarnessEnvironmentSnapshot } from "@/harness/environment.js";
 import { channelAccessCurrent, currentConversationRoot, ensureConversationRoot, privateMemoryAudience, type Binding } from "@/integrations/pi-channel/bindings.js";
 import { privateMemoryScope, type MemoryScope } from "@/memory/memory-access.js";
-import { issuePreferenceGrant } from "@/memory/preference-candidate";
+import { issueLearningTicket } from "@/memory/learning/admission";
 import { memoryService } from "@/memory/runtime.js";
 import { threadService } from "@/services/thread.service.js";
 import {
@@ -218,6 +218,18 @@ export async function submitHostChat({
   const contextThread = role?.source || !roleId ? { ...thread, roleId: null } : thread;
   const latest = messages.at(-1);
   if (latest?.role !== "user") throw badRequest("Durable chat requires a final user turn");
+  // Capture the permitted path before asynchronous preflight. A grant
+  // issued during that wait must not reach a message already submitted.
+  const parentId=appendRequest?body.messageId!:(latest.id?.trim()?latest.id:body.messageId?.trim()?body.messageId:crypto.randomUUID());
+  const previous = before.find(m => m.id === parentId);
+  const ticket = learningEpoch && memoryScope.access && latest.parts?.every(p => p.type === "text") &&
+    (!previous || (previous.role === "user" && previous.content !== latest.content))
+    ? issueLearningTicket({
+        owner: userId, learningEpoch, id: parentId, text: latest.content,
+        desktopToken: desktopPersona ? localBrowserToken : undefined,
+        fresh: !previous && (messages.at(-2)?.id ?? null) === (before.at(-1)?.id ?? null),
+      })
+    : undefined;
   let requestContextMessages = collectThreadRequestContext(
     contextThread, userId, root, privateContext, memoryScope, getNormalizedMessageText(latest) || latest.content,
   );
@@ -242,17 +254,10 @@ export async function submitHostChat({
     memoryScope = { ...scope, disabled: true };
     requestContextMessages = requestContextMessages.filter(m => m.memoryProjection !== "memory");
   }
-  const parentId=appendRequest?body.messageId!:(latest.id?.trim()?latest.id:body.messageId?.trim()?body.messageId:crypto.randomUUID());
   const assistantMessageId=body.clientRequestId&&!appendRequest
     ?"durable-"+createHash("sha256").update(JSON.stringify([userId,threadId,body.clientRequestId])).digest("hex")
     :crypto.randomUUID();
-  // Regenerating an answer is not a new preference, even if auto-learning
-  // was enabled since the original turn. A real user edit has new evidence.
-  const preferenceGrant =
-    learningEpoch && memoryScope.access && latest.parts?.every(p => p.type === "text") &&
-    !before.some(m => m.id === parentId && (m.role !== "user" || m.content === latest.content))
-      ? issuePreferenceGrant(learningEpoch, parentId, latest.content)?.grant
-      : undefined;
+  const preferenceGrant = memoryScope.access ? ticket : undefined;
   return startDurableChat({preferenceGrant,localReader:!isRemoteCaller,onAdmitted,threadId,userId,assistantMessageId,parentId,
     goalText:getNormalizedMessageText(latest).trim()||"回答用户当前问题",
     effortModels:prepared.effortModels,

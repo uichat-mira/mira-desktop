@@ -14,6 +14,7 @@ type HostOptions = {
   now?: () => number;
   // undefined = unavailable, null = verified but no scheduled time.
   onStatus?: (nextAt: number | null | undefined) => void;
+  onLogin?: (owner: number) => void;
   readOnline?: () => Promise<boolean>;
   onError: (error: unknown, planId?: string) => void;
 };
@@ -72,6 +73,7 @@ export class ScheduleHost {
           this.notify(epoch, { runId, approvalId }),
         );
         this.session = live;
+        this.options.onLogin?.(live.owner);
       } catch (error) {
         this.options.onError(error);
       }

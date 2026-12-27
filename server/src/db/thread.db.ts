@@ -895,6 +895,27 @@ export const initializeThreadDatabase = () => {
     createAgentRunTables();
     ensureAgentRunExecutionStateColumns();
     ensureAgentRunMessageLinkColumns();
+    // A source changed and then changed back must not revive an old grant.
+    // The seal lives on the admitted run, never on a client-supplied message.
+    if (!hasSqliteColumn(sqlite, "agent_runs", "observation_binding"))
+      sqlite.exec("ALTER TABLE agent_runs ADD COLUMN observation_binding TEXT");
+    sqlite.exec(`
+      CREATE INDEX IF NOT EXISTS idx_observation_parent ON agent_runs(assistant_parent_id)
+        WHERE observation_binding IS NOT NULL;
+      CREATE TRIGGER IF NOT EXISTS memory_source_modified
+      AFTER UPDATE OF content, parts_json, thread_id, role, id, created_at ON messages
+      WHEN OLD.role='user' AND (NEW.content IS NOT OLD.content OR NEW.parts_json IS NOT OLD.parts_json
+        OR NEW.thread_id<>OLD.thread_id OR NEW.role<>OLD.role OR NEW.id<>OLD.id OR NEW.created_at<>OLD.created_at)
+      BEGIN
+        UPDATE agent_runs SET observation_binding=NULL
+        WHERE assistant_parent_id=OLD.id AND observation_binding IS NOT NULL;
+      END;
+      CREATE TRIGGER IF NOT EXISTS memory_source_deleted AFTER DELETE ON messages WHEN OLD.role='user'
+      BEGIN
+        UPDATE agent_runs SET observation_binding=NULL
+        WHERE assistant_parent_id=OLD.id AND observation_binding IS NOT NULL;
+      END;
+    `);
     retireConversationWorkdirTable();
     // Kept outside ordinary message projections (history sent to models,
     // summaries, memory, notifications and remote clients).

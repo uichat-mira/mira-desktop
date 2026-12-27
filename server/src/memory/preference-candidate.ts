@@ -20,12 +20,16 @@ export function preferenceCandidate(raw: string, decision = decidePreferenceScop
   );
 }
 
+export function preferenceBinding(epoch: string, evidence: ReturnType<typeof bindPreferenceScope>) {
+  return createHash("sha256").update(JSON.stringify([epoch, evidence])).digest("hex");
+}
+
 // Persist only the binding, never a second copy of the text. An old
 // epoch-only ticket cannot authorize a send after upgrade or restart.
 export function issuePreferenceGrant(epoch: string, userMessageId: string, raw: string) {
   const evidence = bindPreferenceScope(userMessageId, raw);
   if (evidence.scope !== "shared" || !preferenceCandidate(raw, evidence)) return;
   const { start, end } = evidence.fragment;
-  const grant = createHash("sha256").update(JSON.stringify([epoch, evidence])).digest("hex");
-  return { grant, text: raw.slice(start, end) };
+  const grant = preferenceBinding(epoch, evidence);
+  return { grant, text: raw.slice(start, end), evidence };
 }

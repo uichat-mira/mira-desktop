@@ -2,7 +2,7 @@ import { lstatSync } from "node:fs";
 import path from "node:path";
 import Database from "better-sqlite3";
 
-export const MEMORY_SCHEMA_VERSION = 3;
+export const MEMORY_SCHEMA_VERSION = 4;
 
 // Moving the complete legacy directory is the cutover point. Never consult
 // a restored V1 file when the corresponding archive is present.
@@ -31,7 +31,7 @@ export function isVersionedMemory(root: string, userId: number) {
     const state = db
       .prepare<[number], { published: number }>("SELECT published FROM settings WHERE owner=?")
       .get(userId);
-    if (!state || (version !== 2 && version !== MEMORY_SCHEMA_VERSION)) {
+    if (!state || (version !== 2 && version !== 3 && version !== MEMORY_SCHEMA_VERSION)) {
       throw new Error("Memory store version or owner mismatch");
     }
     return state.published === 1;

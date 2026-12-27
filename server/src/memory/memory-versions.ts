@@ -1,3 +1,4 @@
+import { observationSchema } from "./learning/observations.js";
 import { mkdirSync } from "node:fs";
 import path from "node:path";
 import Database from "better-sqlite3";
@@ -48,7 +49,7 @@ export function withMemoryDatabase<T>(
     const version = () => db.pragma("user_version", { simple: true });
     const ownsStore = () => db.prepare("SELECT 1 FROM settings WHERE owner=?").get(userId);
     const initial = version();
-    if ((initial === 0 && create) || initial === 2) {
+    if ((initial === 0 && create) || initial === 2 || initial === 3) {
       db.transaction(() => {
         if (version() === 0 && create) {
           db.exec(schema);
@@ -60,7 +61,11 @@ export function withMemoryDatabase<T>(
           if (!db.prepare("SELECT 1 FROM pragma_table_info('settings') WHERE name='learningEpoch'").get())
             db.exec("ALTER TABLE settings ADD COLUMN learningEpoch TEXT");
           db.exec(`ALTER TABLE settings ADD COLUMN consolidation TEXT;
-                   PRAGMA user_version = ${MEMORY_SCHEMA_VERSION}`);
+                   PRAGMA user_version = 3`);
+        }
+        if (version() === 3 && ownsStore()) {
+          db.exec(observationSchema);
+          db.pragma(`user_version = ${MEMORY_SCHEMA_VERSION}`);
         }
       }).immediate();
     }

@@ -1,5 +1,6 @@
 import { createRegistry, defineExtension, defineTask } from "@earendil-works/pi-durable";
 import { getSqlite } from "@/db";
+import { registerObservation } from "@/memory/learning/register";
 import { learnPreference } from "@/memory/learn-preference";
 import { openDurableCandidate } from "./session";
 
@@ -54,7 +55,11 @@ async function settle(runId: string, storageRoot: string) {
     )
     .get(runId) as { userId: number; epoch: string; status: string } | undefined;
   if (!row || !["completed", "failed", "cancelled", "blocked"].includes(row.status)) return;
-  if (row.status === "completed") {
+  if (row.status === "completed" && row.epoch.startsWith("{")) {
+    // A host-issued observation is local bookkeeping. Never reopen a chat
+    // or start the single-statement classifier for this kind of marker.
+    await registerObservation(row.userId, runId, JSON.parse(row.epoch));
+  } else if (row.status === "completed") {
     const registry = createRegistry();
     registry.install(defineExtension({ name: "mira.preference", tasks: [Preference] }));
     // Never reopen the primary agent, its tools, or a generation on startup.
@@ -120,12 +125,17 @@ export function finishPreference(runId: string, storageRoot: string) {
 
 // Covers death after publishing the answer but before creating the Pi task,
 // during a phase, or between committing the memory and acknowledging the task.
-export async function recoverPreferences(storageRoot: string) {
+// Single-turn tasks retain their startup path. Observation recovery waits
+// for Electron to restore the matching owner instead of spending a grant
+// in the gap between opening SQLite and receiving the live login.
+export async function recoverPreferences(storageRoot: string, owner?: number) {
+  const filter = owner === undefined
+    ? "preference_grant NOT LIKE '{%'"
+    : "preference_grant LIKE '{%' AND user_id=?";
   const ids = getSqlite()
-    .prepare(
-      "SELECT id FROM agent_runs WHERE preference_grant IS NOT NULL AND status IN ('completed','failed','cancelled','blocked')",
-    )
-    .all() as { id: string }[];
+    .prepare(`SELECT id FROM agent_runs WHERE preference_grant IS NOT NULL
+      AND status IN ('completed','failed','cancelled','blocked') AND ${filter}`)
+    .all(...(owner === undefined ? [] : [owner])) as { id: string }[];
   for (const { id } of ids) {
     try {
       await finishPreference(id, storageRoot);
