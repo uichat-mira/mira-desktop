@@ -1,4 +1,3 @@
-import { parentPort } from "node:worker_threads";
 import { readFileSync } from "node:fs";
 import { createHash } from "node:crypto";
 import { Tokenizer } from "@huggingface/tokenizers";
@@ -12,6 +11,7 @@ function checked(name, digest) {
   return data;
 }
 
+process.once("disconnect", () => process.exit(0));
 const vocab = checked("tokenizer.json", "48cea5d44424912a6fd1ea647bf4fe50b55ab8b1e5879c3275f80e339e8fae26");
 const tokenizer = new Tokenizer(JSON.parse(vocab.toString("utf8")), {});
 ort.env.wasm.numThreads = 1;
@@ -37,9 +37,9 @@ async function encode(text) {
 }
 
 // The host dispatches one small batch at a time. No provider credentials or network.
-parentPort.on("message", async (input) => {
+process.on("message", async (input) => {
   const vectors = [];
   for (const text of input) vectors.push(await encode(text));
-  parentPort.postMessage(vectors, vectors.map((v) => v.buffer));
+  process.send(vectors);
 });
 

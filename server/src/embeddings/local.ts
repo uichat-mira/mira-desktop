@@ -1,4 +1,4 @@
-import { Worker } from "node:worker_threads";
+import { fork, type ChildProcess } from "node:child_process";
 import path from "node:path";
 import { modelFingerprint, type EmbeddingProvider } from "@ui-chat-mira/vector";
 
@@ -11,7 +11,7 @@ const entry = typeof __ATLAS_BUNDLED__ !== "undefined" && __ATLAS_BUNDLED__
 // One FIFO shared by both consumers. Yield between small batches so a large
 // Atlas import cannot monopolize the model while a user is waiting.
 export class LocalInference {
-  private worker?: Worker;
+  private worker?: ChildProcess;
   private idle?: NodeJS.Timeout;
   private tail: Promise<void> = Promise.resolve();
   private pending = 0;
@@ -23,12 +23,25 @@ export class LocalInference {
   get running() { return !!this.worker; }
 
   private start() {
-    const worker = new Worker(entry, { env: {}, execArgv: [] });
+    // A worker thread leaves WASM allocator pages in the server after exit.
+    // A child returns its complete address space, including native allocations.
+    const worker = fork(entry, [], {
+      env: { ELECTRON_RUN_AS_NODE: "1", SystemRoot: process.env.SystemRoot },
+      execArgv: [], serialization: "advanced", stdio: ["ignore", "ignore", "ignore", "ipc"],
+    });
     this.worker = worker;
     worker.once("exit", () => {
       if (this.worker === worker) this.worker = undefined;
     });
     return worker;
+  }
+
+  private stop(worker: ChildProcess): Promise<void> {
+    if (worker.exitCode !== null || worker.signalCode !== null || !worker.pid) return Promise.resolve();
+    return new Promise(resolve => {
+      worker.once("exit", () => resolve());
+      worker.kill("SIGKILL");
+    });
   }
 
   private batch(input: string[], signal?: AbortSignal): Promise<Float32Array[]> {
@@ -38,6 +51,7 @@ export class LocalInference {
       signal?.throwIfAborted();
       const worker = this.worker ?? this.start();
       worker.ref();
+      worker.channel?.ref();
       const result = await new Promise<Float32Array[]>((resolve, reject) => {
         const timer = setTimeout(() => fail(new Error("Local embedding timed out")), 30_000);
         const cleanup = () => {
@@ -52,9 +66,10 @@ export class LocalInference {
         worker.once("message", receive);
         worker.once("error", fail);
         worker.once("exit", exit);
-        worker.postMessage(input);
+        worker.send(input, error => { if (error) fail(error); });
       }).catch(async (error) => {
-        await worker.terminate();
+        await this.stop(worker);
+        if (this.worker === worker) this.worker = undefined;
         throw error;
       });
       signal?.throwIfAborted();
@@ -63,11 +78,11 @@ export class LocalInference {
     const finish = () => {
       if (--this.pending || !this.worker) return;
       this.worker.unref();
+      this.worker.channel?.unref();
       this.idle = setTimeout(() => {
         const worker = this.worker;
         if (!worker || this.pending) return;
-        this.worker = undefined;
-        this.tail = worker.terminate().then(() => {});
+        this.tail = this.stop(worker);
       }, this.idleMs);
       this.idle.unref();
     };
