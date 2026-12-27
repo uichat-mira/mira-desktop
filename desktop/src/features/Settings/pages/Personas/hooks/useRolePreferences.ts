@@ -80,7 +80,7 @@ export function useRolePreferences(id: string) {
   }
 
   return {
-    draft, status, busy, hasSavedValues,
+    draft, status, busy, hasSavedValues, revision: prefs?.revision,
     canSave: !busy && !invalid && Object.keys(changes).length > 0,
     retry: () => setAttempt(value => value + 1),
     edit(patch: Partial<Draft>) {

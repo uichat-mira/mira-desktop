@@ -62,6 +62,7 @@ export function createDurableDelegation(input: {
       runId:parent.runId,runControlLeaseId:parent.runControlLeaseId,userId:parent.userId,threadId:parent.threadId,
       goal,messages:[{role:"user",content:JSON.stringify(task)}],workspaceRoot:parent.workspaceRoot,
     });
+    state.roleCurrent = parent.roleCurrent;
     const delegated = (parent.toolExposure?.eligibleTools ?? []).filter(id =>
       !isMemoryTool(id) && id !== PROPOSE_SCHEDULE && id !== GENERIC_TASK_DELEGATE_TOOL_ID && (!scope || scope.eligible.includes(id)));
     state.toolExposure = projectDurableExposure(delegated, scope?.offered ?? parent.toolExposure?.exposedTools ?? [], scope?.visible);
@@ -145,7 +146,8 @@ export function createDurableDelegation(input: {
       const parsed = parseGenericTaskDelegationArgs(args);
       if (!parsed.ok) return fail(parsed.error);
       if(wantsImages(args)&&!input.parentVision)return fail("Main model does not support image input; delegate without image transfer if Child can verify the task.");
-      if (context.abortSignal?.aborted) return fail("Parent is blocked or cancelled.");
+      if (context.abortSignal?.aborted || parent.roleCurrent?.() === false)
+        return fail("Parent is blocked or cancelled.");
       const existing = await api.commit(async tx => (await tx.scanConversations({ownerTaskId:api.taskId},1)).items[0],context);
       const settled = await api.readSignal(SubmissionSettled,SIGNAL,context);
       if (existing) {

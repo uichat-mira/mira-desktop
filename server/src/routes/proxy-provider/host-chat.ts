@@ -1,3 +1,4 @@
+import { getBoundRole, readRoleGrant } from "@/db/role-lifecycle";
 import { threadModel } from "@/language-models/thread-model";
 import type { ScheduleSource } from "@/schedules/authority";
 import type { ConfiguredContextInput } from "@/agent/configured-context-window";
@@ -66,6 +67,14 @@ const collectThreadRequestContext = (
     userId,
   ).messages;
 };
+
+function bindRole(userId: number, threadId: string, roleId: string) {
+  const grant = readRoleGrant(userId, roleId);
+  const role = getBoundRole(userId, threadId, roleId);
+  if (!grant || !role) throw badRequest("当前人格已不可用，请重新选择后再发起对话。");
+  const { revisionId, name, avatarId } = role;
+  return { roleId, grant, revisionId, name, avatarId };
+}
 
 const resolveThreadRoleLlmParams = (
   roleId: string | null,
@@ -195,6 +204,8 @@ export async function submitHostChat({
   if (!root) throw badRequest("Agent workspace is unavailable");
   const audience = privateMemoryAudience(userId, threadId, channelAccess);
   const privateContext = audience === "desktop" || audience === "owner";
+  const roleId = privateContext ? thread.roleId : null;
+  const roleBinding = roleId ? bindRole(userId, threadId, roleId) : undefined;
   const suppressMemory = "memoryContext" in body && body.memoryContext !== undefined;
   const scope: MemoryScope = {
     userId, audience, knowledgeBaseId: thread.knowledgeBaseId,
@@ -218,6 +229,8 @@ export async function submitHostChat({
   if (!workspaceRoot || workspaceRoot !== root) throw tailConflict();
   if (channelAccess && !channelAccessCurrent(userId, threadId, channelAccess)) throw badRequest("Channel binding changed");
   if (privateMemoryAudience(userId, threadId, channelAccess) !== audience) throw tailConflict();
+  if (roleBinding && readRoleGrant(userId, roleBinding.roleId) !== roleBinding.grant)
+    throw badRequest("当前人格已不可用，请重新选择后再发起对话。");
   if (memoryScope.access && admitMemory(scope).access !== memoryScope.access) {
     memoryScope = { ...scope, disabled: true };
     requestContextMessages = requestContextMessages.filter(m => m.memoryProjection !== "memory");
@@ -239,6 +252,7 @@ export async function submitHostChat({
     goalText:getNormalizedMessageText(latest).trim()||"回答用户当前问题",
     effortModels:prepared.effortModels,
     runtimeInput:{...(!appendRequest && !channelBinding && !isRemoteCaller && localBrowserToken ? {desktopOrigin:true as const} : {}),
+      ...(roleBinding && { roleBinding }),
       memoryScope,messages:prepared.messages,durableChildEnabled:prepared.durableChildEnabled,nativeModelProvider:prepared.nativeModelProvider,requestContextMessages,params:roleLlmParams,
       workspaceRoot,requestedToolGroupIds:body.requestedToolGroupIds, ...(channelAccess && { channelAccess })},
     persistParent:()=>{

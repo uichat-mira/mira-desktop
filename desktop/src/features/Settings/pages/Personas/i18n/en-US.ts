@@ -318,7 +318,11 @@ const roleTranslations = {
   },
   deleteModal: {
     title: "Delete Role",
-    description: 'Delete “{{name}}” and its interaction preferences? Chats and shared memories will be kept.',
+    description: 'Delete “{{name}}”? Chats and shared memories will be kept.',
+    choose: 'Delete “{{name}}” and keep its preferences for manual recovery? Chats and shared memories will be kept either way.',
+    keep: "Delete and keep preferences",
+    clear: "Delete and clear preferences",
+    failed: "Could not delete. Refresh the role and its preferences, then try again.",
     confirm: "Delete",
   },
   defaults: {

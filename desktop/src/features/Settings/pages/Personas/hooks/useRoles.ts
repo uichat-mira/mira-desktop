@@ -1,14 +1,12 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { useTranslation } from "react-i18next";
 import {
   createRole as createRoleRequest,
-  deleteRole as deleteRoleRequest,
   listRoles,
   type RoleSummary,
   updateRole as updateRoleRequest,
 } from "@/shared/api/roles";
 import { message } from "@/shared/ui/Message";
-import { Modal } from "@/shared/ui/Modal";
+import { showRoleRemoval } from "../components/RoleRemovalDialog";
 import type {
   RolePreviewMode,
   RoleField,
@@ -26,7 +24,6 @@ import {
 
 export function useRoles() {
   const t = useRoleTranslation();
-  const { t: globalT } = useTranslation();
   const skipSelectedRoleHydrationRef = useRef(false);
   const [roles, setRoles] = useState<RoleSummary[]>([]);
   const [selectedRoleId, setSelectedRoleId] = useState("");
@@ -383,30 +380,13 @@ export function useRoles() {
       return;
     }
 
-    Modal.confirm({
-      title: t("deleteModal.title"),
-      description: t("deleteModal.description", {
-        name: selectedRole.name,
-      }),
-      tone: "danger",
-      confirmText: t("deleteModal.confirm"),
-      cancelText: globalT("common.actions.cancel"),
-      onConfirm: async () => {
-        await deleteRoleRequest(selectedRole.id);
-        setRoles((current) => {
-          const next = current.filter((role) => role.id !== selectedRole.id);
-          if (
-            next.length > 0 &&
-            !next.some((role) => role.id === selectedRoleId)
-          ) {
-            setSelectedRoleId(next[0].id);
-          }
-          return next;
-        });
-        message.success(t("messages.deleted", { name: selectedRole.name }));
-      },
-    });
-  }, [globalT, selectedRole, selectedRoleId, t]);
+    showRoleRemoval(selectedRole, () => {
+      setRoles(current => current.filter(role => role.id !== selectedRole.id));
+      setSelectedRoleId(current => current === selectedRole.id
+        ? roles.find(role => role.id !== selectedRole.id)?.id ?? "" : current);
+      message.success(t("messages.deleted", { name: selectedRole.name }));
+    }, t("deleteModal.title"));
+  }, [roles, selectedRole, t]);
 
   const previewPrompt = useMemo(() => {
     const knowledgeBlock =

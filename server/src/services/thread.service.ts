@@ -9,6 +9,7 @@ import {
   type ThreadWithMessageCount,
 } from "@/db/repositories";
 import { getSqlite } from "@/db/index.js";
+import { assertCanBindRole } from "@/db/role-lifecycle";
 import type { Message, MessageRole, Thread, ThreadStatus } from "@/db/schema";
 import { threadContextSummaryNode } from "@/services/shared-nodes/thread-context-summary.node.js";
 import { isValidWorkspaceRootPath } from "@/services/workspace-path-validation.js";
@@ -628,6 +629,7 @@ export const threadService = {
     const workspaceId = input.workspaceId?.trim();
     const knowledgeBaseId = input.knowledgeBaseId?.trim();
     const roleId = input.roleId?.trim();
+    if (roleId) assertCanBindRole(input.userId, roleId);
     const imageEnabled = input.imageEnabled;
     const contextSummary = input.contextSummary?.trim();
 
@@ -727,6 +729,7 @@ export const threadService = {
     }
     if (typeof input.roleId === "string") {
       const normalizedRoleId = input.roleId.trim();
+      if (normalizedRoleId && normalizedRoleId !== existing.roleId) assertCanBindRole(userId, normalizedRoleId);
       updateData.roleId = normalizedRoleId || null;
     }
     if (input.roleId === null) {

@@ -1,3 +1,5 @@
+import { roleLifecycle } from "./role-lifecycle";
+import { getBoundRole, disabledRoles } from "@/db/role-lifecycle";
 import { roleConflict, roleRepository } from "@/db/repositories";
 import {
   readRoleRevision, type StoredRoleContent,
@@ -240,7 +242,15 @@ function requireRevision(role: Role, revisionId: string) {
 
 export const roleService = {
   listRoles(input: RoleListInput): RoleResponse[] {
-    return roleRepository.list(input).map(toRoleResponse);
+    const roles = roleRepository.list(input);
+    if (input.status !== "active") return roles.map(toRoleResponse);
+    const disabled = disabledRoles(input.userId);
+    return roles.filter(role => !disabled.has(role.id)).map(toRoleResponse);
+  },
+
+  getThreadRole(userId: number, threadId: string, roleId: string) {
+    const bound = getBoundRole(userId, threadId, roleId);
+    return bound && { name: bound.name, prompt: parsePrompt(bound.promptJson) };
   },
 
   getRoleById(id: string, userId: number): RoleResponse | null {
@@ -334,12 +344,5 @@ export const roleService = {
     return toRoleResponse(roleRepository.create({ ...content, userId, status: "draft" }));
   },
 
-  deleteRole(id: string, userId: number): boolean {
-    const existing = roleRepository.findById(id, userId);
-    if (!existing) {
-      return false;
-    }
-
-    return roleRepository.deleteById(id);
-  },
+  deleteRole: roleLifecycle.deleteUnconfigured,
 };

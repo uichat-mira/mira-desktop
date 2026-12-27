@@ -31,6 +31,7 @@ const updateThreadRuntimeMock = vi.fn();
 const refreshThreadMock = vi.fn();
 const setComposerTextMock = vi.fn();
 const setDraftWorkspaceIdMock = vi.fn();
+const draftRole = vi.hoisted(() => ({ id: null as string | null, set: vi.fn(), list: vi.fn() }));
 const setDraftStrengthMock = vi.fn();
 const setDraftApprovalMock = vi.fn();
 const strengthSettingsMock=vi.hoisted(()=>vi.fn());
@@ -89,14 +90,14 @@ vi.mock("@/features/chat/core/runtime", () => ({
     }),
   useChatThreadDraftState: () => ({
     draftKnowledgeBaseId: null,
-    draftRoleId: null,
+    draftRoleId: draftRole.id,
     draftAgentExecutionStrength: null,
     draftToolApprovalThreshold: null,
     setDraftToolApprovalThreshold: setDraftApprovalMock,
     setDraftAgentExecutionStrength: setDraftStrengthMock,
     draftWorkspaceId: draftWorkspaceState.value,
     setDraftKnowledgeBaseId: vi.fn(),
-    setDraftRoleId: vi.fn(),
+    setDraftRoleId: draftRole.set,
     setDraftWorkspaceId: setDraftWorkspaceIdMock,
   }),
 }));
@@ -120,7 +121,7 @@ vi.mock("@/features/chat/core/protocol", () => ({
 }));
 
 vi.mock("@/shared/api/roles", () => ({
-  listRoles: vi.fn().mockResolvedValue([]),
+  listRoles: draftRole.list,
 }));
 const composerTextState = vi.hoisted(() => ({ value: "hello" }));
 
@@ -192,6 +193,9 @@ describe("UChatThread", () => {
     refreshThreadMock.mockReset();
     setComposerTextMock.mockReset();
     setDraftWorkspaceIdMock.mockReset();
+    draftRole.id = null;
+    draftRole.set.mockReset();
+    draftRole.list.mockReset().mockResolvedValue([]);
     setDraftStrengthMock.mockReset();
     setDraftApprovalMock.mockReset();
     strengthSettingsMock.mockReset().mockResolvedValue({strength:"medium",effort:{levels:["low","medium","high"],defaultLevel:"medium"}});
@@ -278,6 +282,17 @@ describe("UChatThread", () => {
       screen.getAllByText(/^(Old|Free|Hidden|New|Legacy|Lost)$/).map((node) => node.textContent),
       ["New", "Old", "Lost", "Hidden", "Legacy", "Free"],
     );
+  });
+
+  test("clears a retired welcome selection only after an authoritative list response", async () => {
+    draftRole.id = "retired";
+    draftRole.list.mockRejectedValueOnce(new Error("unavailable"));
+    const first = render(<UChatThread />, { wrapper: WorkbenchFixture });
+    await waitFor(() => assert.equal(messageErrorMock.mock.calls.length, 1));
+    assert.equal(draftRole.set.mock.calls.length, 0);
+    first.unmount();
+    render(<UChatThread />, { wrapper: WorkbenchFixture });
+    await waitFor(() => assert.deepEqual(draftRole.set.mock.calls, [[null]]));
   });
 
   test("welcome state can run agent without an explicit workspace", async () => {

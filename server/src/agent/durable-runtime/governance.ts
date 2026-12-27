@@ -143,7 +143,7 @@ export function createDurableGovernance(state: DurableHostContext, durableApprov
   });
   const blocked = () => {
     const run = agentRunStore.get(state.runId);
-    return options.ownerInterrupted === true || isAgentRunCancellationRequested(state.runId, state.runControlLeaseId) ||
+    return state.roleCurrent?.() === false || options.ownerInterrupted === true || isAgentRunCancellationRequested(state.runId, state.runControlLeaseId) ||
       run?.status !== "running" || run.userId !== state.userId || run.threadId !== state.threadId ||
       (!!state.channelAccess && (
         !channelAccessCurrent(state.userId, state.threadId, state.channelAccess) ||

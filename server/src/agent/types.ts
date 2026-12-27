@@ -407,6 +407,14 @@ export interface AgentWorkspaceOutputDeclaration {
 export interface AgentRunRuntimeInput {
   /** Host admission, never accepted from model or HTTP request fields. */
   memoryScope?: import("@/memory/memory-access").MemoryScope & { access?: string };
+  /** Frozen local identity and revocable grant. Prompt text stays in the existing request context. */
+  roleBinding?: {
+    roleId: string;
+    grant: string;
+    revisionId: string;
+    name: string;
+    avatarId: string | null;
+  };
   scheduleSource?: import("@/schedules/authority").ScheduleSource;
   channelAccess?: import("@/integrations/pi-channel/bindings").ChannelAccess;
   messages: NormalizedChatMessage[];

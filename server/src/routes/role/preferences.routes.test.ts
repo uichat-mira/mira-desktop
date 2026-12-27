@@ -119,6 +119,8 @@ it("rejects stale requests, invalid fields, foreign devices, other owners and re
   expect(writes.map(w => w.statusCode).sort()).toEqual([200,409]);
   expect((await request(id, "POST", { expectedRevision: 0 })).statusCode).toBe(409);
   expect(rolePreferencesService.get(id, owner)?.revision).toBe(1);
+  expect(() => roleService.deleteRole(id, owner)).toThrow(/Confirm removal/);
+  rolePreferencesService.reset(id, owner, 1);
   expect(roleService.deleteRole(id, owner)).toBe(true);
   expect((await save(id, 1, prefs)).statusCode).toBe(404);
   expect(getSqlite().prepare("SELECT * FROM role_preferences WHERE role_id=?").get(id)).toBeUndefined();

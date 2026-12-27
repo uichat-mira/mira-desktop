@@ -1,4 +1,5 @@
 import { EFFORT_SQL_VALUES } from "@/agent/execution-settings";
+import { initializeThreadRoleBindings } from "./role-lifecycle";
 import { getSqlite } from "@/db";
 import { applySqliteConnectionPragmas } from "@/db/init-utils";
 import { hasSqliteColumn, hasSqliteTable } from "@/db/sqlite-utils";
@@ -886,6 +887,7 @@ export const initializeThreadDatabase = () => {
     ensureThreadWorkspaceColumn();
     ensureThreadKnowledgeBaseColumn();
     ensureThreadRoleColumn();
+    initializeThreadRoleBindings();
     ensureThreadExecutionSettings();
     ensureThreadContextSummaryColumns();
     ensureMessagePartsJsonColumn();

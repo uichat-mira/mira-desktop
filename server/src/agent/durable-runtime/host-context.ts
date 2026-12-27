@@ -18,6 +18,8 @@ export interface DurableHostRequest extends ConfiguredContextInput {
 }
 
 export interface DurableHostContext extends DurableHostRequest {
+  /** Only the live check is shared with delegates, never the role or its settings. */
+  roleCurrent?: () => boolean;
   mainModelHint?: string;
   toolExposure?: AgentToolExposureState;
 }

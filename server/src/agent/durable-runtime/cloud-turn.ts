@@ -49,6 +49,7 @@ export function prepareCloudTurn(state: DurableHostContext) {
   const withLocal = captureLocalChujieAuthority();
   const provider = input.nativeModelProvider;
   function current() {
+    if (state.roleCurrent?.() === false) throw Error("Role revoked during cloud authorization.");
     if (!withLocal(() => currentLocalAuthor(state)) ||
         privateMemoryAudience(state.userId, state.threadId) !== "desktop" ||
         isAgentRunCancellationRequested(state.runId, state.runControlLeaseId)) throw Error("Local session changed");

@@ -127,6 +127,8 @@ export default function UChatThread() {
   } = useChatThreadDraftState();
   const [isRolePickerOpen, setRolePickerOpen] = useState(false);
   const [roles, setRoles] = useState<RoleSummary[]>([]);
+  const currentDraftRole = useRef(draftRoleId);
+  currentDraftRole.current = draftRoleId;
   const [workspacePickerOpen, setWorkspacePickerOpen] = useState(false);
   const openCreateWorkspace = useOpenCreateWorkspace();
   const [workspaceTargetThreadId, setWorkspaceTargetThreadId] = useState<string | null>(null);
@@ -208,6 +210,7 @@ export default function UChatThread() {
   useEffect(() => {
     let disposed = false;
 
+    const selectedAtStart = currentDraftRole.current;
     const loadRoleList = async () => {
       try {
         const nextRoles = await listRoles({
@@ -217,6 +220,11 @@ export default function UChatThread() {
         });
         if (!disposed) {
           setRoles(nextRoles);
+          // Clear only the original welcome selection after a successful lookup.
+          if (selectedAtStart && selectedAtStart === currentDraftRole.current &&
+              !nextRoles.some(role => role.id === selectedAtStart)) {
+            setDraftRoleId(null);
+          }
         }
       } catch (error) {
         if (!disposed) {
@@ -229,7 +237,7 @@ export default function UChatThread() {
     return () => {
       disposed = true;
     };
-  }, [t]);
+  }, [t, setDraftRoleId]);
 
   useEffect(() => {
     const handleMediaUpdated = (event: Event) => {

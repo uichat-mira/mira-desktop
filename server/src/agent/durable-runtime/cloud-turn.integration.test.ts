@@ -6,6 +6,11 @@ import http from "node:http";
 import { afterAll, afterEach, beforeAll, beforeEach, expect, it, vi } from "vitest";
 import { registerDurableFixture } from "@/agent/durable-runtime/durable-test-fixture";
 import { getSqlite, resetDatabaseClients } from "@/db";
+import { readRoleGrant, setRoleEnabled } from "@/db/role-lifecycle";
+import { roleLifecycle } from "@/services/role-lifecycle";
+import { rolePreferencesService } from "@/services/role-preferences.service";
+import { roleService } from "@/services/role.service";
+import { agentRunRepository } from "@/db/repositories/agent-run.repository";
 import { initializeThreadDatabase } from "@/db/thread.db";
 import { messageRepository } from "@/db/repositories/thread.repository";
 import { utilityModel } from "@/language-models/utility-model";
@@ -38,6 +43,7 @@ const bodyMarker = "PRIVATE-BODY-776";
 const tool = externalMcpModelName("mcp:mira-id-" + binding + ":tool:" + action);
 let effects: number, checks: number, directory: string;
 let scenario: string;
+let onConnectorCheck: ((index: number) => void) | undefined;
 let finishReply: (() => void) | undefined;
 const methods: string[] = [];
 let registry: ReturnType<typeof attachCloudServices>;
@@ -99,6 +105,7 @@ beforeEach(() => {
   calls.length = methods.length = 0;
   finishReply = undefined;
   scenario = "active";
+  onConnectorCheck = undefined;
   effects = checks = 0;
   initializeScheduleDatabase();
   initializeChannelTables();
@@ -112,6 +119,7 @@ beforeEach(() => {
   const port = Object.assign(new EventEmitter(), { connected: true, send: (m: {type:string; requestId:string}) => {
     if (m.type !== "check") return;
     checks++;
+    onConnectorCheck?.(checks);
     if (scenario === "withdraw" && checks === 2) post({ type: "retire" });
     else post({ type: "confirmed", requestId: m.requestId });
   } });
@@ -163,8 +171,8 @@ async function send(mode = "desktop", threadId = threadService.createThread({ us
   return { ...live, events: () => events };
 }
 
-async function waiting() {
-  const live = await send();
+async function waiting(threadId?: string) {
+  const live = await send("desktop", threadId);
   const { run } = live;
   const read = async () => (await readDurableChatRun(run,userId)).pendingApproval;
   try {
@@ -189,6 +197,79 @@ function checkDisk(dir: string) {
     }
   }
 }
+
+it.each(["waiting", "uninstall", "before call", "after call", "update"])(
+  "uses the original persona grant across cloud approval at %s",
+  async phase => {
+    const role = roleService.createRole({
+      userId, name: "船长", avatarId: "captain", status: "active", prompt: { style: "ORIGINAL-STYLE" },
+    });
+    const thread = threadService.createThread({ userId, title: "Role fixture", roleId: role.id });
+    const { run, settled, pending, events } = await waiting(thread.id);
+    const binding = {
+      roleId: role.id, name: role.name, avatarId: role.avatarId,
+      revisionId: role.revisionId, grant: readRoleGrant(userId, role.id),
+    };
+    try {
+      expect(agentRunRepository.get(run.id)?.runtimeInput?.roleBinding).toEqual(binding);
+      expect(calls[0].body).toContain("ORIGINAL-STYLE");
+      expect(calls[0].body).not.toContain(binding.grant!);
+      const disable = () => {
+        setRoleEnabled(userId, role.id, role.generation, false);
+        setRoleEnabled(userId, role.id, role.generation + 1, true);
+      };
+      if (phase === "waiting" || phase === "uninstall") {
+        if (phase === "uninstall") {
+          roleLifecycle.uninstall(userId, role.id, {
+            expectedGeneration: role.generation,
+            expectedRevision: rolePreferencesService.get(role.id, userId)!.revision,
+            preferences: "clear",
+          });
+          const replacement = roleService.createRole({ userId, name: role.name, status: "active" });
+          expect(replacement.id).not.toBe(role.id);
+          threadService.updateThread(thread.id, userId, { roleId: replacement.id });
+        } else {
+          disable();
+        }
+        await expect(decideDurableChat(run,userId,pending.id,true,token)).rejects.toThrow("人格");
+      } else {
+        if (phase === "update") {
+          roleService.updateRole(role.id, userId, {
+            expectedGeneration: role.generation, name: "新名字", prompt: { style: "NEW-STYLE" },
+          });
+          threadService.updateThread(thread.id, userId, { roleId: null });
+        } else {
+          onConnectorCheck = index => {
+            if (index === (phase === "before call" ? 1 : 2)) disable();
+          };
+        }
+        await decideDurableChat(run,userId,pending.id,true,token);
+      }
+      await settled;
+      const status = phase === "update" ? "completed" : "blocked";
+      const stored = agentRunRepository.get(run.id)!;
+      expect(stored.status).toBe(status);
+      expect(stored.runtimeInput?.roleBinding).toEqual(binding);
+      expect(events()).not.toContain(binding.grant!);
+      expect(effects).toBe(phase === "update" || phase === "after call" ? 1 : 0);
+      expect(calls).toHaveLength(phase === "update" ? 3 : 2);
+      if (phase === "update") {
+        expect(calls[2].body).toContain("ORIGINAL-STYLE");
+        expect(calls[2].body).not.toContain("NEW-STYLE");
+      } else {
+        const message = threadService.getMessageById(run.assistantMessageId!, userId)!;
+        expect(stored.blockedReason).toContain("人格");
+        expect(message.metadata?.agent).toMatchObject({ status, blockedReason: stored.blockedReason });
+        expect(messageRepository.findLocalAnswer(userId, run.id)).toBeUndefined();
+        expect(calls.some(call => call.body.includes(marker))).toBe(false);
+        await expect(decideDurableChat(run,userId,pending.id,true,token)).rejects.toThrow();
+        expect(effects).toBe(phase === "after call" ? 1 : 0);
+      }
+    } finally {
+      if (agentRunRepository.get(run.id)?.status === "running") await cancelDurableChat(run, userId);
+    }
+  }, 15000,
+);
 
 it("keeps the approved answer in local history only, across restart and withdrawal", async () => {
   const {run, pending, settled, events} = await waiting();

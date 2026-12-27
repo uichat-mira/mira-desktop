@@ -15,8 +15,11 @@ import type {
 const buildRolePromptContent = (
   roleId: string,
   userId: number,
+  threadId?: string,
 ): string | null => {
-  const role = roleService.getRoleById(roleId, userId);
+  const role = threadId
+    ? roleService.getThreadRole(userId, threadId, roleId)
+    : roleService.getRoleById(roleId, userId);
   if (!role) {
     return null;
   }
@@ -65,7 +68,7 @@ export const resolveRoleContext: RequestContextResolver = ({ thread, userId }) =
     return null;
   }
 
-  const content = buildRolePromptContent(thread.roleId, userId);
+  const content = buildRolePromptContent(thread.roleId, userId, thread.id);
   if (!content) {
     return null;
   }

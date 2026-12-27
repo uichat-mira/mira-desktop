@@ -1,3 +1,5 @@
+import { readRoleGrant } from "@/db/role-lifecycle";
+import { badRequest } from "@/utils/route-errors";
 import { prepareCloudTurn } from "./cloud-turn";
 import { cloudModels } from "./cloud-models";
 import { restrictMemoryTools } from "./memory-authority";
@@ -29,6 +31,7 @@ import { createInvocationInputHash } from "../approval-fingerprint";
 import { createTerminalDevRuntimeFacts } from "@/tools/terminal/dev-runtime-facts";
 import type { JsonValue } from "@earendil-works/chord/json";
 
+const revokedRoleMessage = "原任务使用的人格已停用或移除。请先核对已执行的操作，再选择可用人格继续未完成的任务。";
 type Binding = ReturnType<typeof resolveDurableMainModel>;
 type CandidateOptions = {
   storageRoot: string;
@@ -107,6 +110,12 @@ export async function openPreparedDurableMain(
   const state: DurableHostContext = createDurableHostContext({
     ...input, memoryScope: source ? undefined : run.runtimeInput.memoryScope,
   });
+  // The original grant survives a rename, update or thread switch. Never
+  // look up a replacement from the current thread when resuming a Run.
+  const role = source ? undefined : run.runtimeInput.roleBinding;
+  const hasRoleGrant = () => !role || (!!role.grant && readRoleGrant(run.userId, role.roleId) === role.grant);
+  let roleRevoked = false;
+  if (role) state.roleCurrent = hasRoleGrant;
   // One run owns one Terminal environment fact source: Main and its delegated
   // Child share a single probe, and a new run probes again so installation,
   // workspace or PATH changes are visible without a separate cache service.
@@ -155,6 +164,13 @@ export async function openPreparedDurableMain(
     abortOperation??=conversation.abort(ctx);
     void abortOperation.catch(()=>{ /* propagated by wait/close */ });
   };
+  if (role) state.roleCurrent = () => {
+    if (!roleRevoked && hasRoleGrant()) return true;
+    roleRevoked = true;
+    // Let Pi settle the original submission and preserve its tool receipts.
+    onAbort();
+    return false;
+  };
   try {
     // Check the native admission before preparation (which can call a model)
     // or scope reconstruction. No other driver can submit while this
@@ -171,7 +187,12 @@ export async function openPreparedDurableMain(
     // failure or process death between native settlement and app settlement.
     const settledResume=Boolean(original&&(original.status==="done"||original.status==="unanswered")&&
       (await session.harness.inspect(ctx)).tasks.length===0);
-    const terminalResume=settledResume||recoverCancelled;
+    // A crash can occur after Pi aborts the work but before the host saves
+    // the blocked projection. Do not reclassify an already completed answer.
+    roleRevoked = !!original && !recoverCancelled &&
+      (!settledResume || (original.status === "unanswered" && original.reason === "aborted")) &&
+      !hasRoleGrant();
+    const terminalResume=settledResume||recoverCancelled||roleRevoked;
     if(terminalResume){
       // Verify the immutable owner/request and native original submission
       // before cleanup. Do not prepare capabilities or install executable
@@ -184,7 +205,7 @@ export async function openPreparedDurableMain(
       if(!handle)throw Error("Original Durable submission cannot be reopened.");
       submission=handle;
       await attachPublicEvents();
-      if(recoverCancelled&&!settledResume){onAbort();await abortOperation;}
+      if((recoverCancelled || roleRevoked) && !settledResume){onAbort();await abortOperation;}
     }else{
       if (source) {
         await assertScheduleAuthority(source, run.id, undefined, state.workspaceRoot);
@@ -298,12 +319,13 @@ export async function openPreparedDurableMain(
     const accounting=await nativeRunAccounting(session.harness,ctx);
     const uncertain=entries.some(isUncertainToolResult)||accounting.effectsUncertain;
     const wasCancelled=settlement.status==="unanswered"&&(signal.aborted||cancelled||recoverCancelled||settlement.reason==="aborted");
-    const status = wasCancelled ? "cancelled" as const : uncertain ? "blocked" as const :
+    const status = roleRevoked ? "blocked" as const : wasCancelled ? "cancelled" as const : uncertain ? "blocked" as const :
       settlement.status === "done" && !outputLimited && answer.trim() ? "answered" as const : "unanswered" as const;
     const reason = status === "unanswered" ? (outputLimited ? "output_limit" as const : settlement.status==="unanswered"&&settlement.reason==="turn_limit" ? "turn_limit" as const : undefined) : undefined;
     const outcome = {
       status,
       ...(reason ? {reason} : {}),
+      ...(roleRevoked && { blockedReason: revokedRoleMessage }),
       answer: uncertain&&!answer.trim()
         ? "Tool execution was interrupted; its external effects are uncertain. Reconcile before retrying." : answer,
       entries,
@@ -343,6 +365,7 @@ export async function openPreparedDurableMain(
         if (actor !== owner.userId ||
             request.runId !== owner.runId || request.threadId !== owner.threadId)
           throw new Error("Approval owner identity mismatch.");
+        if (allow && state.roleCurrent?.() === false) throw badRequest(revokedRoleMessage);
         if (source && allow && !activeGovernance?.allowed(request.toolId)) return "not_pending" as const;
         return resolveDurableApproval(session.harness, actor, request, allow, conversation.id, Boolean(options.child && options.approval),current);
       },

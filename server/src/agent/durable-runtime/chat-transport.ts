@@ -33,7 +33,7 @@ import { badRequest, notFound, createRouteError } from "@/utils/route-errors";
 
 export const isDurableChatRun=(run:AgentRun)=>run.runtimeInput?.durableCandidate===true;
 type NativeHandle=Awaited<ReturnType<typeof openConfiguredDurableApprovalMain>>;
-type PublicRunInput=Pick<AgentRunRuntimeInput,"desktopOrigin"|"memoryScope"|"channelAccess"|"messages"|"requestContextMessages"|"params"|"workspaceRoot"|"requestedToolGroupIds"|"durableChildEnabled"|"nativeModelProvider">;
+type PublicRunInput=Pick<AgentRunRuntimeInput,"desktopOrigin"|"roleBinding"|"memoryScope"|"channelAccess"|"messages"|"requestContextMessages"|"params"|"workspaceRoot"|"requestedToolGroupIds"|"durableChildEnabled"|"nativeModelProvider">;
 // Visibility belongs to the authenticated reader, including when a different
 // device reattaches to a run that started locally.
 function readerFrame(frame:DurablePublicFrame,local:boolean):DurablePublicFrame {
@@ -57,6 +57,7 @@ class ChatProjection {
   private failure:unknown;
   private terminal:Terminal|undefined;
   private approval:Pick<NonNullable<AgentRun["pendingApproval"]>,"id"|"toolId"|"reason">|undefined;
+  private blockedReason?: string;
   private failedStatus:"failed"|"cancelled"|undefined;
   private imageId?: string;
   private persisted=false;
@@ -75,7 +76,7 @@ class ChatProjection {
     if (this.persisted && !previous) throw Error("Durable assistant message was removed");
     const media = previous?.metadata?.media as {image?:{mediaId?:string}} | undefined;
     this.imageId = media?.image?.mediaId;
-    const metadata={...(media ? {media} : {}),lineage:{parentId:this.run.assistantParentId},agent:{runId:this.run.id,traceId:this.run.traceId,runtime:"durable",status:publicStatus,...(this.approval?{pendingApproval:this.approval}:{})}};
+    const metadata={...(media ? {media} : {}),lineage:{parentId:this.run.assistantParentId},agent:{runId:this.run.id,traceId:this.run.traceId,runtime:"durable",status:publicStatus,...(this.blockedReason && {blockedReason:this.blockedReason}),...(this.approval?{pendingApproval:this.approval}:{})}};
     const fingerprint=JSON.stringify([safeParts,metadata]);
     if(fingerprint===this.lastPersisted)return;
     threadService.createMessage(this.run.threadId,this.run.userId,{
@@ -125,6 +126,10 @@ class ChatProjection {
     this.approval=approval;
     try{this.persist();}catch(error){this.failure=error;this.disconnect();return;}
     if(approval && this.run.runtimeInput?.scheduleSource) scheduleRunChanged(getSqlite(),this.run.id,approval.id);
+  }
+  explainBlock(reason: string) {
+    this.blockedReason = reason;
+    this.persist();
   }
   fail(status:"failed"|"cancelled"){
     this.failedStatus=status;this.approval=undefined;
@@ -319,7 +324,8 @@ function driveDurableChat(run:AgentRun,phase:"start"|"resume",open?:typeof openC
       const result=await state.handle!.wait();
       projection.assertTerminal();
       const status=result.status==="answered"?"completed":result.status==="cancelled"?"cancelled":result.status==="blocked"?"blocked":"failed";
-      agentRunStore.complete(run.id,{status,...(projection.outcome?.reason?{terminalReason:projection.outcome.reason}:{})});
+      if (result.blockedReason) projection.explainBlock(result.blockedReason);
+      agentRunStore.complete(run.id,{status,...(result.blockedReason && {blockedReason:result.blockedReason}),...(projection.outcome?.reason?{terminalReason:projection.outcome.reason}:{})});
       projection.finish();
       // Give the original live reply frame first use. After an approval or
       // reconnect there may be no reader left. Only an admitted return can send.

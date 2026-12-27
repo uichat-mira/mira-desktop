@@ -1,0 +1,246 @@
+import Fastify from "fastify";
+import { createHash } from "node:crypto";
+import { readFileSync, rmSync, writeFileSync } from "node:fs";
+import sharp from "sharp";
+import { afterAll, afterEach, beforeAll, beforeEach, expect, it, vi } from "vitest";
+import { getSqlite, resetDatabaseClients } from "@/db";
+import { createLocalLoginAccessToken, initializeAuthDatabase } from "@/db/auth.db";
+import { initializeKnowledgeBaseDatabase } from "@/db/knowledge-base.db";
+import { initializeModelConfigDatabase } from "@/db/model-config.db";
+import { userRepository } from "@/db/repositories";
+import { readRoleGrant, setRoleEnabled } from "@/db/role-lifecycle";
+import { initializeRoleDatabase } from "@/db/role.db";
+import { initializeThreadDatabase } from "@/db/thread.db";
+import { exportPersonaPackage, type PersonaManifest } from "@/persona-package";
+import { rolePreferencesService } from "@/services/role-preferences.service";
+import { roleService } from "@/services/role.service";
+import { createTimestampedTestArtifactPath } from "@/test-support/artifacts";
+import { sendRouteError } from "@/utils/route-errors";
+import roleRoute from "./index";
+
+const path = createTimestampedTestArtifactPath("db", "installation", ".sqlite");
+const app = Fastify();
+const previewUrl = "/roles/packages/preview";
+const confirmUrl = "/roles/packages/confirm";
+const manifest: PersonaManifest = {
+  schemaVersion: 1, packageId: "io.example.test", name: "希尔薇", author: "Example", version: "1.0.0",
+  files: { soul: "SOUL.md", identity: "IDENTITY.md", examples: ["examples/test.md"], avatar: "avatar.png" },
+};
+const install = { kind: "install" };
+let owner: number, token: string, other: string, first: string, second: string;
+
+beforeAll(async () => {
+  app.setErrorHandler(sendRouteError);
+  await app.register(roleRoute);
+  const avatar = await sharp({ create: { width: 6, height: 6, channels: 3, background: "blue" } }).png().toBuffer();
+  first = (await exportPersonaPackage({
+    manifest, soul: "原设定\n", avatar, identity: "自己的身份",
+    examples: [{ path: "examples/test.md", text: "示例原文" }],
+  })).toString("base64");
+  second = (await exportPersonaPackage({
+    manifest: { ...manifest, version: "1.1.0", files: { soul: "SOUL.md", style: "STYLE.md" } },
+    soul: "新设定", style: "简明",
+  })).toString("base64");
+});
+
+beforeEach(() => {
+  resetDatabaseClients();
+  process.env.DATABASE_URL = "file:" + path;
+  initializeAuthDatabase();
+  initializeModelConfigDatabase();
+  initializeKnowledgeBaseDatabase();
+  const [a, b] = ["primary", "secondary"].map(username =>
+    userRepository.create({ username, passwordHash: "test", role: "user", isActive: true }));
+  owner = a.id;
+  token = createLocalLoginAccessToken(a);
+  other = createLocalLoginAccessToken(b);
+  initializeRoleDatabase();
+  initializeThreadDatabase();
+});
+
+afterEach(() => {
+  vi.restoreAllMocks();
+  resetDatabaseClients();
+  rmSync(path, { force: true });
+});
+afterAll(() => app.close());
+
+async function send(url: string, payload?: object, status = 200, login = token) {
+  const reply = await app.inject({
+    method: payload ? "POST" : "GET", url, payload, headers: { authorization: "Bearer " + login },
+  });
+  expect(reply.statusCode, reply.body).toBe(status);
+  return reply.json().data;
+}
+
+async function preview(archiveBase64 = first, target: object = install) {
+  const data = await send(previewUrl, { archiveBase64, target });
+  const confirmation = {
+    archiveBase64, target, previewId: data.previewId, sha256: data.package.sha256, confirmed: true,
+  };
+  return { data, confirmation };
+}
+
+async function add() {
+  return send(confirmUrl, (await preview()).confirmation);
+}
+
+const update = (personaId: string, expectedGeneration = 1) => ({ kind: "update", personaId, expectedGeneration });
+const version = (id: string, revision: string) => "/roles/" + id + "/versions/" + revision + "/package";
+
+it("does not activate previews and binds the exact bytes, session and owner to single-use consent", async () => {
+  const count = () => roleService.listRoles({ userId: owner }).length;
+  const before = count();
+  await send(previewUrl, { target: install, path: "local-path" }, 400);
+  await send(previewUrl, { target: install, archiveBase64: "YWJj" }, 400);
+  const { data, confirmation } = await preview();
+  expect(data).toMatchObject({ requiresConfirmation: true, authorVerified: false, package: { soul: "原设定\n" } });
+  await send(confirmUrl, { ...confirmation, confirmed: false }, 400);
+  await send(confirmUrl, { ...confirmation, llmProfile: { topK: 3 } }, 400);
+  await send(confirmUrl, { ...confirmation, archiveBase64: second }, 409);
+  await send(confirmUrl, { ...confirmation, sha256: "a".repeat(64) }, 409);
+  await send(confirmUrl, confirmation, 409, other);
+  const clock = vi.spyOn(Date, "now").mockReturnValue(Date.now() + 2000);
+  const relogin = createLocalLoginAccessToken({ id: owner, username: "primary", role: "user" });
+  clock.mockRestore();
+  expect(relogin).not.toBe(token);
+  await send(confirmUrl, confirmation, 409, relogin);
+  expect(count()).toBe(before);
+  const role = await send(confirmUrl, confirmation);
+  expect(role).toMatchObject({ generation: 1, status: "active", source: { sha256: data.package.sha256 } });
+  expect(count()).toBe(before + 1);
+  await send(confirmUrl, confirmation, 409);
+  expect(await send(version(role.personaId, role.revisionId))).toEqual(data.package);
+  await send(version(role.personaId, role.revisionId), undefined, 404, other);
+});
+
+it("expires abandoned previews and never restores consent after a database restart", async () => {
+  const expired = await preview();
+  const clock = vi.spyOn(Date, "now").mockReturnValue(expired.data.expiresAt);
+  await send(confirmUrl, expired.confirmation, 409);
+  clock.mockRestore();
+  const pending = await preview();
+  resetDatabaseClients();
+  initializeRoleDatabase();
+  await send(confirmUrl, pending.confirmation, 409);
+});
+
+it("preserves original pins, local preferences and model on update, rollback and independent same-name install", async () => {
+  const role = await add();
+  const id = role.personaId;
+  const db = getSqlite();
+  db.prepare("INSERT INTO threads (id,user_id,role_id) VALUES ('old',?,?)").run(owner, id);
+  const prefs = rolePreferencesService.update(id, owner, 0, { selfName: "姐" });
+  const profile = { temperature: 0.38 };
+  roleService.updateRole(id, owner, { expectedGeneration: 1, llmProfile: profile });
+  const grant = readRoleGrant(owner, id);
+  const { data, confirmation } = await preview(second, update(id, 2));
+  expect(data.previous.manifest).toEqual(manifest);
+  expect(data.changes).toEqual(expect.arrayContaining([
+    expect.objectContaining({ path: "avatar.png", change: "removed" }),
+    expect.objectContaining({ path: "SOUL.md", change: "changed" }),
+    expect.objectContaining({ path: "STYLE.md", change: "added" }),
+  ]));
+  const updated = await send(confirmUrl, confirmation);
+  expect(updated).toMatchObject({ personaId: id, generation: 3 });
+  expect(updated.revisionId).not.toBe(role.revisionId);
+  expect(roleService.getThreadRole(owner, "old", id)?.prompt.persona).toBe("原设定\n");
+  expect(roleService.getRoleById(id, owner)).toMatchObject({
+    prompt: { persona: "新设定", style: "简明", description: "", exampleDialogues: "" },
+    avatarId: null, llmProfile: profile,
+  });
+  expect(rolePreferencesService.get(id, owner)).toEqual(prefs);
+  expect(readRoleGrant(owner, id)).toBe(grant);
+  const duplicate = await add();
+  expect(duplicate.personaId).not.toBe(id);
+  expect(rolePreferencesService.get(duplicate.personaId, owner)?.revision).toBe(0);
+  expect(roleService.getRoleById(duplicate.personaId, owner)?.llmProfile).toEqual({});
+  resetDatabaseClients();
+  initializeRoleDatabase();
+  expect(await send(version(id, role.revisionId))).toEqual(data.previous);
+  expect(await send(version(id, updated.revisionId))).toEqual(data.package);
+  const restored = roleService.rollback(id, owner, 3, role.revisionId);
+  expect(restored).toMatchObject({ prompt: { persona: "原设定\n", exampleDialogues: "示例原文" }, llmProfile: profile });
+  expect(rolePreferencesService.get(id, owner)).toEqual(prefs);
+});
+
+it("rejects changing target, publisher, local drafts or enabled state behind the preview", async () => {
+  const a = await add(), b = await add();
+  const target = update(a.personaId);
+  const { confirmation } = await preview(second, target);
+  await send(confirmUrl, { ...confirmation, target: install }, 409);
+  await send(confirmUrl, { ...confirmation, target: update(b.personaId) }, 409);
+  await send(previewUrl, { target, archiveBase64: second }, 404, other);
+  const forged = await exportPersonaPackage({
+    manifest: { ...manifest, author: "Someone else", files: { soul: "SOUL.md" } }, soul: "冒名",
+  });
+  await send(previewUrl, { target, archiveBase64: forged.toString("base64") }, 409);
+  const current = roleService.getRoleById(a.personaId, owner)!;
+  roleService.saveDraft(a.personaId, owner, 1, { ...current, name: "未发布" });
+  await send(confirmUrl, confirmation, 409);
+  await send(previewUrl, { target: update(a.personaId, 2), archiveBase64: second }, 409);
+  expect(roleService.getVersions(a.personaId, owner)?.draft?.name).toBe("未发布");
+  const pending = await preview(second, update(b.personaId));
+  setRoleEnabled(owner, b.personaId, 1, false);
+  await send(confirmUrl, pending.confirmation, 409);
+  await send(previewUrl, { target: update(b.personaId, 2), archiveBase64: second }, 409);
+  setRoleEnabled(owner, b.personaId, 2, true);
+  await send(confirmUrl, pending.confirmation, 409);
+});
+
+it("rechecks a replaced file even if the client recomputes its digest and handles concurrent submissions", async () => {
+  const file = createTimestampedTestArtifactPath("persona", "candidate", ".mira-persona");
+  try {
+    writeFileSync(file, first, "base64");
+    const { confirmation } = await preview(readFileSync(file, "base64"));
+    writeFileSync(file, second, "base64");
+    const bytes = readFileSync(file);
+    await send(confirmUrl, {
+      ...confirmation, archiveBase64: bytes.toString("base64"),
+      sha256: createHash("sha256").update(bytes).digest("hex"),
+    }, 409);
+    const submit = () => app.inject({
+      method: "POST", url: confirmUrl, payload: confirmation, headers: { authorization: "Bearer " + token },
+    });
+    const replies = await Promise.all([submit(), submit()]);
+    expect(replies.map(reply => reply.statusCode).sort()).toEqual([200, 409]);
+  } finally {
+    rmSync(file, { force: true });
+  }
+});
+
+it("invalidates pending updates on uninstall and never links a fresh install to retired preferences", async () => {
+  const role = await add();
+  const legacy = await app.inject({
+    method: "DELETE", url: "/roles/" + role.personaId, headers: { authorization: "Bearer " + token },
+  });
+  expect(legacy.statusCode).toBe(409);
+  rolePreferencesService.update(role.personaId, owner, 0, { selfName: "姐" });
+  const { confirmation } = await preview(second, update(role.personaId));
+  const retired = await send("/roles/" + role.personaId + "/uninstall", {
+    confirmed: true, expectedGeneration: 1, expectedRevision: 1, preferences: "keep",
+  });
+  await send(confirmUrl, confirmation, 404);
+  await send(version(role.personaId, role.revisionId), undefined, 404);
+  expect(getSqlite().prepare("SELECT 1 FROM role_install_assets WHERE revision_id=?").get(role.revisionId))
+    .toBeUndefined();
+  const fresh = await add();
+  expect(fresh.personaId).not.toBe(role.personaId);
+  expect(rolePreferencesService.get(fresh.personaId, owner)).toEqual({ personaId: fresh.personaId, revision: 0 });
+  const restored = await send("/roles/" + fresh.personaId + "/restore-preferences", {
+    confirmed: true, expectedGeneration: 1, expectedRevision: 0, retainedId: retired.retainedId,
+  });
+  expect(restored).toMatchObject({ personaId: fresh.personaId, selfName: "姐" });
+});
+
+it("rolls back the revision, asset and confirmation together on a failed update", async () => {
+  const a = await add();
+  const { confirmation } = await preview(second, update(a.personaId));
+  const db = getSqlite();
+  db.exec("CREATE TRIGGER fail_asset BEFORE INSERT ON role_install_assets BEGIN SELECT RAISE(ABORT,'fault'); END");
+  await send(confirmUrl, confirmation, 500);
+  expect(roleService.getVersions(a.personaId, owner)?.versions).toHaveLength(1);
+  expect(roleService.getRoleById(a.personaId, owner)).toMatchObject({ generation: 1, revisionId: a.revisionId });
+  db.exec("DROP TRIGGER fail_asset");
+  expect((await send(confirmUrl, confirmation)).generation).toBe(2);
+});

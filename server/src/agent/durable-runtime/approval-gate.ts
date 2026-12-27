@@ -121,6 +121,8 @@ export async function executeGatedTool(state:DurableHostContext, name:string,arg
     const d = await api.readSignal(approvalSignal,key(b),context);
     if (d?.kind !== "value" || !d.value.allow) return blocked("No exact approval.");
   }
+  // A disable can land while reading the persisted approval signal.
+  if (state.roleCurrent?.() === false) return blocked("Role revoked before execution.");
   if (isCloudTool(name)) {
     if (!b.approval) return blocked("This operation needs explicit permission.");
     return invokeCloudTool(state, b.frozen, b.nativeCallId, context.abortSignal);

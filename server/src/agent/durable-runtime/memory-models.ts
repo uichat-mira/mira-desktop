@@ -286,13 +286,15 @@ function projectRequest(
 }
 
 export function memoryModels(state: DurableHostContext, models: Models): Models {
-  if (state.scheduleSource || (!state.memoryScope && !state.requestContextMessages?.some(kind)))
+  if (state.scheduleSource || (!state.roleCurrent && !state.memoryScope && !state.requestContextMessages?.some(kind)))
     return models;
   function prepare(context: Context, options?: ModelsRequestTransforms) {
+    if (state.roleCurrent?.() === false) throw Error("Role revoked before request.");
     const checks: Array<() => void> = [];
     const projection = snapshot(state);
     const version = projection.view && projectionVersion(projection.view);
     function check() {
+      if (state.roleCurrent?.() === false) throw Error("Role revoked before dispatch.");
       assertModelSend(options);
       for (const verify of checks) verify();
       if (!version) return;

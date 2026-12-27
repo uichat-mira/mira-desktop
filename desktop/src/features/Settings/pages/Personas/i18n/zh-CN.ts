@@ -315,7 +315,11 @@ const roleTranslations = {
   },
   deleteModal: {
     title: "删除角色",
-    description: "删除“{{name}}”会一并清除它的相处偏好，聊天记录和共同记忆将保留。",
+    description: "确认删除“{{name}}”？聊天记录和共同记忆会保留。",
+    choose: "删除“{{name}}”后，聊天记录和共同记忆会保留。要保留这份相处偏好吗？重新安装时不会自动恢复。",
+    keep: "删除并保留偏好",
+    clear: "删除并清除偏好",
+    failed: "未能删除。请刷新角色和相处偏好后重试。",
     confirm: "确认删除",
   },
   defaults: {

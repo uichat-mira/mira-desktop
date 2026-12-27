@@ -1,6 +1,7 @@
 import type { MemoryScope } from "@/memory/memory-access.js";
 
 export type RequestContextThread = {
+  id?: string;
   roleId: string | null;
   knowledgeBaseId?: string | null;
   contextSummary: string | null;
