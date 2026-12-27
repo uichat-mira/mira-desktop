@@ -33,6 +33,7 @@
 
 | 接口 | 行为 |
 | --- | --- |
+| `GET /roles/:id/versions/:revisionId/avatar` | 读取指定版本的本机头像。克隆只复制清洗后的头像和公开设定，不继承原包来源或安装授权。原实例卸载后，副本仍可读取自己的头像 |
 | `GET /roles/:id/activation` | 查看启用状态和实例代次 |
 | `PATCH /roles/:id/activation` | 设置 `enabled`。停用时解绑线程，重新启用不恢复旧绑定或授权 |
 | `POST /roles/:id/uninstall` | 必须指定 `preferences` 为 `keep` 或 `clear`。只有选择保留且设置非空才会返回非空的 `retainedId` |

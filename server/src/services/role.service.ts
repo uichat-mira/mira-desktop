@@ -341,7 +341,7 @@ export const roleService = {
     const role = roleRepository.findById(id, userId);
     if (!role) return null;
     const { content } = requireRevision(role, revisionId);
-    return toRoleResponse(roleRepository.create({ ...content, userId, status: "draft" }));
+    return toRoleResponse(roleLifecycle.clone(userId, id, revisionId, content));
   },
 
   deleteRole: roleLifecycle.deleteUnconfigured,

@@ -14,8 +14,13 @@ const confirmation = z.object({
 const uninstall = confirmation.extend({ preferences: z.enum(["keep", "clear"]) });
 const restore = confirmation.extend({ retainedId: z.string().uuid() });
 type Params = { Params: { id: string } };
+type Version = { Params: { id: string; revisionId: string } };
 
 export function registerRoleLifecycleRoutes(app: FastifyInstance) {
+  app.get<Version>("/roles/:id/versions/:revisionId/avatar", routeHandler<Version>("Cannot read avatar", async request =>
+    success(roleLifecycle.avatar(request.authUser!.id, request.params.id, request.params.revisionId)),
+  ));
+
   app.get<Params>("/roles/:id/activation", routeHandler<Params>("Cannot read activation", async request =>
     success(roleLifecycle.inspect(request.authUser!.id, request.params.id)),
   ));

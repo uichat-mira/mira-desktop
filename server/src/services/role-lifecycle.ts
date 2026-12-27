@@ -1,6 +1,8 @@
 import { randomUUID } from "node:crypto";
 import { getSqlite } from "@/db";
 import { roleConflict, roleRepository } from "@/db/repositories/role.repository";
+import { readRoleAvatar, recordRoleAssets } from "@/db/repositories/role-installations";
+import type { StoredRoleContent } from "@/db/repositories/role-versions";
 import { readRoleGrant, setRoleEnabled } from "@/db/role-lifecycle";
 import { rolePreferencesService, type PreferenceChanges } from "./role-preferences.service";
 import { notFound } from "@/utils/route-errors";
@@ -80,6 +82,23 @@ function restore(userId: number, id: string, target: Target & { retainedId: stri
 
 export const roleLifecycle = {
   inspect,
+  avatar(userId: number, id: string, revisionId: string) {
+    const data = readRoleAvatar(userId, id, revisionId);
+    if (!data) throw notFound("Role avatar not found");
+    return { avatarBase64: data.toString("base64") };
+  },
+  clone(userId: number, id: string, revisionId: string, content: StoredRoleContent) {
+    return getSqlite().transaction(() => {
+      const copy = roleRepository.create({ ...content, userId, status: "draft" });
+      if (content.avatarId?.startsWith("package:")) {
+        const avatar = readRoleAvatar(userId, id, revisionId);
+        if (!avatar) throw roleConflict("The original avatar is unavailable.");
+        // A local draft keeps only the sanitized image, never a package identity.
+        recordRoleAssets(copy.revisionId, JSON.stringify({ kind: "local-avatar" }), avatar);
+      }
+      return copy;
+    }).immediate();
+  },
   // The legacy endpoint has no preference choice or package confirmation.
   deleteUnconfigured(id: string, userId: number) {
     return getSqlite().transaction(() => {

@@ -233,6 +233,32 @@ it("invalidates pending updates on uninstall and never links a fresh install to 
   expect(restored).toMatchObject({ personaId: fresh.personaId, selfName: "姐" });
 });
 
+it("keeps the cloned avatar and prompt without inheriting the original package or preferences", async () => {
+  const original = await add();
+  const id = original.personaId;
+  rolePreferencesService.update(id, owner, 0, { tone: "自然" });
+  const files = await send(version(id, original.revisionId));
+  expect(files.avatarBase64).toBeTruthy();
+  const clone = await send("/roles/" + id + "/versions/" + original.revisionId + "/clone", {});
+  expect(clone.id).not.toBe(id);
+  expect(clone.status).toBe("draft");
+  expect(rolePreferencesService.get(clone.id, owner)).toEqual({ personaId: clone.id, revision: 0 });
+  await send("/roles/" + id + "/uninstall", {
+    confirmed: true, expectedGeneration: 1, expectedRevision: 1, preferences: "clear",
+  });
+  resetDatabaseClients();
+  initializeRoleDatabase();
+  const image = (rev: string) => "/roles/" + clone.id + "/versions/" + rev + "/avatar";
+  const snapshot = roleService.getVersion(clone.id, owner, clone.revisionId)!;
+  expect(snapshot.source).toBeNull();
+  expect(snapshot.content.prompt.persona).toBe(files.soul);
+  await send(version(clone.id, clone.revisionId), undefined, 404);
+  await send(image(clone.revisionId), undefined, 404, other);
+  expect(await send(image(clone.revisionId))).toEqual({ avatarBase64: files.avatarBase64 });
+  const published = roleService.publishDraft(clone.id, owner, clone.generation)!;
+  expect(await send(image(published.revisionId))).toEqual({ avatarBase64: files.avatarBase64 });
+});
+
 it("rolls back the revision, asset and confirmation together on a failed update", async () => {
   const a = await add();
   const { confirmation } = await preview(second, update(a.personaId));

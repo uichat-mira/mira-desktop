@@ -46,3 +46,18 @@ export function readRoleAssets(userId: number, personaId: string, revisionId: st
     WHERE r.user_id = ? AND r.id = ? AND a.revision_id = ?
   `).get(userId, personaId, revisionId);
 }
+
+// Local edits can keep the same avatar across revisions. Only search the
+// target's own immutable versions, even if another role has the same digest.
+export function readRoleAvatar(userId: number, personaId: string, revisionId: string) {
+  return getSqlite().prepare<[number, string, string], { avatar: Buffer }>(`
+    SELECT a.avatar FROM roles r
+    JOIN role_revisions target ON target.role_id = r.id
+    JOIN role_revisions origin ON origin.role_id = r.id
+    JOIN role_install_assets a ON a.revision_id = origin.revision_id
+    WHERE r.user_id = ? AND r.id = ? AND target.revision_id = ?
+      AND origin.content_json->>'$.avatarId' = target.content_json->>'$.avatarId'
+      AND a.avatar IS NOT NULL
+    LIMIT 1
+  `).get(userId, personaId, revisionId)?.avatar;
+}
