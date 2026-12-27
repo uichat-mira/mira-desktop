@@ -1,9 +1,9 @@
 // @vitest-environment jsdom
-import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { MemoryRouter } from "react-router-dom";
-import type { MemoryChatRequest, MemoryChatView } from "@ui-chat-mira/core";
+import type { MemoryChatPreference, MemoryChatRequest, MemoryChatView } from "@ui-chat-mira/core";
 import { WorkbenchRuntime } from "@/app/workbench/runtime";
 import { WorkbenchRuntimeProvider } from "@/app/workbench/react";
 import { DesktopChatRepository } from "@/features/chat/core/protocol";
@@ -306,6 +306,190 @@ it("isolates delayed replies across thread switches and account remounts", async
   await act(async () => delayed.resolve(remembered));
   expect(screen.queryByText("已记住")).toBeNull();
   expect(screen.queryByRole("button")).toBeNull();
+});
+
+const preferenceView = (...preferences: MemoryChatPreference[]): MemoryChatView => ({
+  state: "preferences",
+  action: "remember",
+  preferences,
+});
+const nickname: MemoryChatPreference = {
+  content: "以后叫我小船",
+  state: "pending",
+  scope: "choose",
+  persona: "希尔薇",
+  token: "nickname",
+};
+
+it.each([
+  ["仅当前人格", "persona", "仅「希尔薇」使用"],
+  ["所有人格", "shared", "已记住"],
+  ["仅这次", "once", null],
+] as const)("uses the keyboard and the fragment token for %s", async (label, scope, result) => {
+  const once = scope === "once";
+  reply
+    .mockResolvedValueOnce(preferenceView(nickname))
+    .mockResolvedValueOnce(preferenceView(once
+      ? { ...nickname, state: "once" }
+      : { ...nickname, state: "done", scope, token: "undo", persona: scope === "persona" ? nickname.persona : undefined },
+    ))
+    .mockResolvedValueOnce(preferenceView({ ...nickname, state: "undone", token: undefined }));
+  render(extensions());
+  await screen.findByText("当前人格 · 希尔薇");
+  screen.getByText("已单独设置的人格保留自己的约定。");
+  const user = userEvent.setup();
+  button(label).focus();
+  await user.keyboard("{Enter}");
+  expect(reply.mock.calls[1]).toEqual(once
+    ? ["/memory/chat/once", { target, token: "nickname" }]
+    : ["/memory/chat/select", { target, token: "nickname", choice: scope }]);
+  if (!result) {
+    await waitFor(() => expect(screen.queryByRole("group")).toBeNull());
+    return;
+  }
+  await screen.findByText(result);
+  fireEvent.click(button("撤销"));
+  await screen.findByText("已撤销");
+  expect(reply).toHaveBeenLastCalledWith("/memory/chat/undo", { target, token: "undo" });
+  expect(screen.queryByRole("button")).toBeNull();
+});
+
+it("binds each mixed fragment separately, shows partial failure and reads fresh references after a lost reply", async () => {
+  const named = { ...nickname, scope: "persona", content: "只有希尔薇叫我小船" } as const;
+  const report = { state: "pending", scope: "shared", content: "周报先写结论", token: "report" } as const;
+  const saved = { ...named, state: "done", token: "saved" } as const;
+  const failed = { ...report, state: "failed", retry: "commit", token: "retry" } as const;
+  const writing = Promise.withResolvers<MemoryChatView>();
+  reply
+    .mockResolvedValueOnce(preferenceView(named, report))
+    .mockReturnValueOnce(writing.promise)
+    .mockResolvedValueOnce(preferenceView(saved, failed))
+    .mockRejectedValueOnce(new Error("lost"))
+    .mockResolvedValueOnce(preferenceView({ ...saved, token: "latest" }, { ...report, state: "done", token: undefined }))
+    .mockResolvedValueOnce(preferenceView({ ...saved, state: "expired", token: undefined }, { ...report, state: "done", token: undefined }));
+  render(extensions());
+  await screen.findByText("只为「希尔薇」保存这条约定？");
+  expect(screen.queryByRole("button", { name: "所有人格" })).toBeNull();
+  const confirm = (name: string) => within(screen.getByRole("group", { name })).getByRole("button", { name: "确认" });
+  const first = confirm(named.content);
+  fireEvent.click(first);
+  fireEvent.click(first);
+  expect(confirm(report.content)).toBeDisabled();
+  await act(async () => writing.resolve(preferenceView(saved, { ...report, token: "fresh" })));
+  fireEvent.click(confirm(report.content));
+  await screen.findByText("这条约定未保存");
+  screen.getByText("仅「希尔薇」使用");
+  expect(screen.queryByText("已记住")).toBeNull();
+  fireEvent.click(button("重试"));
+  await screen.findByText("暂时无法确认结果");
+  expect(screen.queryByRole("button", { name: "撤销" })).toBeNull();
+  fireEvent.click(button("重试"));
+  await screen.findByText("已记住");
+  fireEvent.click(button("撤销"));
+  await screen.findByText("操作已失效");
+  expect(screen.queryByRole("button")).toBeNull();
+  expect(reply.mock.calls).toEqual([
+    ["/memory/chat/open", { target }],
+    ["/memory/chat/select", { target, token: "nickname", choice: "persona" }],
+    ["/memory/chat/select", { target, token: "fresh", choice: "shared" }],
+    ["/memory/chat/retry", { target, token: "retry" }],
+    ["/memory/chat/open", { target }],
+    ["/memory/chat/undo", { target, token: "latest" }],
+  ]);
+});
+
+it("does not silently retarget an old receipt or retain private preference controls on access loss", async () => {
+  reply
+    .mockResolvedValueOnce(preferenceView(nickname))
+    .mockResolvedValueOnce(preferenceView({ ...nickname, state: "expired", token: undefined }))
+    .mockResolvedValueOnce(preferenceView({ ...nickname, persona: undefined, token: "new" }))
+    .mockRejectedValueOnce(new ApiError({
+      success: false, code: ErrorCodes.FORBIDDEN, message: "Access revoked", timestamp: message.createdAt,
+    }));
+  const page = render(extensions());
+  fireEvent.click(await screen.findByRole("button", { name: "仅当前人格" }));
+  await screen.findByText("操作已失效");
+  expect(screen.queryByText(/希尔薇/)).toBeNull();
+  expect(screen.queryByRole("button")).toBeNull();
+  page.unmount();
+  render(extensions());
+  const shared = await screen.findByRole("button", { name: "所有人格" });
+  expect(screen.queryByRole("button", { name: "仅当前人格" })).toBeNull();
+  fireEvent.click(shared);
+  await waitFor(() => expect(screen.queryByRole("group")).toBeNull());
+  expect(screen.queryByText(nickname.content)).toBeNull();
+  expect(reply.mock.calls.slice(2)).toEqual([
+    ["/memory/chat/open", { target }],
+    ["/memory/chat/select", { target, token: "new", choice: "shared" }],
+  ]);
+});
+
+it("labels each undo with its own fragment and undoes just that fragment", async () => {
+  const saved = { ...nickname, scope: "persona", state: "done" } as const;
+  const shared = { content: "周报先写结论", scope: "shared", state: "done", token: "weekly" } as const;
+  reply
+    .mockResolvedValueOnce(preferenceView(saved, shared))
+    .mockResolvedValueOnce(preferenceView(saved, { ...shared, state: "undone", token: undefined }));
+  render(extensions());
+  const [personaUndo, sharedUndo] = await screen.findAllByRole("button", { name: "撤销" });
+  expect(personaUndo).toHaveAccessibleDescription(nickname.content);
+  expect(sharedUndo).toHaveAccessibleDescription(shared.content);
+  fireEvent.click(sharedUndo);
+  await screen.findByText("已撤销");
+  expect(button("撤销")).toHaveAccessibleDescription(nickname.content);
+  expect(reply).toHaveBeenLastCalledWith("/memory/chat/undo", { target, token: "weekly" });
+});
+
+it("distinguishes inherited and disabled addresses from forgetting a fact", async () => {
+  reply
+    .mockResolvedValueOnce(preferenceView({
+      ...nickname, scope: "persona", content: "不用昵称", addressMode: "none",
+    }))
+    .mockResolvedValueOnce(preferenceView({
+      ...nickname, scope: "persona", content: "不用昵称", addressMode: "none", state: "done", token: "restore",
+    }))
+    .mockResolvedValueOnce(preferenceView({
+      ...nickname, scope: "persona", content: "不用昵称", addressMode: "inherit", state: "undone", token: undefined,
+    }));
+  render(extensions());
+  await screen.findByText("不使用昵称");
+  fireEvent.click(button("确认"));
+  fireEvent.click(await screen.findByRole("button", { name: "撤销" }));
+  await screen.findByText(/沿用通用称呼/);
+  expect(screen.queryByText("已忘记")).toBeNull();
+  expect(screen.queryByText(/不使用昵称/)).toBeNull();
+});
+
+it("keeps a local answer as the copy source beside a fact and a cancellable preference", async () => {
+  const copyText = { current: null as string | null };
+  const marker = "仅本机展示的正文";
+  const local = { ...activity, taskId: 10, id: "tool:10", callId: "b".repeat(64),
+    toolId: "mcp:mira-id-" + "a".repeat(64) + ":tool:search" };
+  const fact = { ...activity, taskId: 11, id: "tool:11", callId: "c".repeat(64) };
+  const answer = {
+    ...message,
+    metadata: { agent: { runtime: "durable", runId: "r", status: "completed" } },
+    parts: [...message.parts, anchor(local), anchor(fact)],
+  };
+  history.mockReturnValue({ threadId: message.threadId, messageId: message.id, text: marker });
+  reply.mockImplementation((path, body) => {
+    if (body.target.taskId === fact.taskId) return remembered;
+    return preferenceView({
+      ...nickname, scope: "persona", state: path.endsWith("/cancel") ? "cancelled" : "pending",
+    });
+  });
+  render(<DesktopChatMessageExtensions
+    placement="content" message={answer} copyText={copyText} onPreviewImage={vi.fn()}
+  />);
+  await screen.findByText(marker);
+  await screen.findByText("已记住");
+  fireEvent.click(await screen.findByRole("button", { name: "取消" }));
+  await screen.findByText("已取消");
+  expect(reply).toHaveBeenLastCalledWith("/memory/chat/cancel", { target, token: "nickname" });
+  screen.getByText("已记住");
+  expect(copyText.current).toBe(marker);
+  expect(JSON.stringify(answer)).not.toContain(marker);
+  expect(JSON.stringify(answer)).not.toContain(nickname.content);
 });
 
 function Thread() {

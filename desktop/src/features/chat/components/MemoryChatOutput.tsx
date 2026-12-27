@@ -19,6 +19,7 @@ import { ApiError, ErrorCodes, post } from "@/shared/lib/request";
 import type { ChatMessage } from "@/shared/uchat/core";
 import { readActivity } from "@/shared/uchat/ui/durableActivityPresentation";
 import { Button } from "@/shared/ui/Button";
+import { PreferenceReceipt } from "./PreferenceReceipt";
 
 export const MemorySourceNavigation = createContext<
   | ((threadId: string, userMessageId: string, signal: AbortSignal) => Promise<boolean | undefined>)
@@ -171,7 +172,7 @@ function MemoryReceipt({
     }
   }, [view, uncertain, busy]);
 
-  const act = (command: MemoryChatCommand, choice?: string) => {
+  const perform = (command: MemoryChatCommand, token?: string, choice?: string) => {
     if (request.current) return;
     if (region.current?.contains(document.activeElement)) {
       // "Just this time" removes the entire receipt. Keep keyboard navigation
@@ -179,8 +180,10 @@ function MemoryReceipt({
       restore.current =
         region.current.closest<HTMLElement>("[data-uchat-message-id]") ?? region.current;
     }
-    void send(command, command === "open" ? undefined : view?.token, choice);
+    void send(command, token, choice);
   };
+  const act = (command: MemoryChatCommand, choice?: string) =>
+    perform(command, command === "open" ? undefined : view?.token, choice);
 
   const openSource = () => {
     const original = view?.source;
@@ -227,6 +230,17 @@ function MemoryReceipt({
       );
     if (!view || view.state === "none") return null;
     switch (view.state) {
+      case "preferences": {
+        const rows = view.preferences?.filter((item) => item.state !== "once");
+        if (!rows?.length) return null;
+        return (
+          <div className="space-y-2">
+            {rows.map((item, index) => (
+              <PreferenceReceipt key={item.token ?? index} item={item} busy={busy} onAction={perform} />
+            ))}
+          </div>
+        );
+      }
       case "choose":
         return (
           <>
