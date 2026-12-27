@@ -1,11 +1,11 @@
 import { randomUUID } from "node:crypto";
 import type { EmbeddingProvider } from "@ui-chat-mira/vector";
 import { getSqlite } from "@/db";
-import { bindGrant, configuredProvider } from "../embeddings/provider";
-import { builtinConfig, type ModelConfig, parseConfig, publicConfig } from "../embeddings/settings";
-import { seal, unseal } from "../embeddings/sealed-settings";
+import { bindGrant, configuredProvider } from "@/embeddings/provider";
+import { builtinConfig, type ModelConfig, parseConfig, publicConfig } from "@/embeddings/settings";
+import { seal, unseal } from "@/embeddings/sealed-settings";
 import { discardVectors } from "./private-vectors";
-import { MemoryChangeError } from "./types";
+import { MemoryChangeError } from "../types";
 
 type Grant = { controller: AbortController; revision: string };
 const sessions = new WeakMap<ReturnType<typeof getSqlite>, Map<number, Grant>>();

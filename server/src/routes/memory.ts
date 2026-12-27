@@ -1,7 +1,7 @@
 import type { FastifyPluginAsync, FastifyReply, FastifyRequest, RouteGenericInterface } from "fastify";
 import { z } from "zod";
 import { requireAuth, verifyLocalBrowserProfileToken } from "@/db/auth.db.js";
-import { memoryModelView, saveMemoryModel } from "@/memory/memory-encoder.js";
+import { memoryModelView, saveMemoryModel } from "@/memory/retrieval/model.js";
 import { errorResponse } from "@/utils/response.js";
 import { memoryAllowed } from "@/memory/memory-access.js";
 import { memoryService } from "@/memory/runtime.js";

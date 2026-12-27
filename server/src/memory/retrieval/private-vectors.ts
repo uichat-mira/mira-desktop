@@ -48,8 +48,9 @@ class PrivateVectors {
   }
 
   // Eligibility is always decided from live sources. Pruning is only for space.
-  prune(live: Set<string>) {
+  prune(rows: readonly { key: string }[]) {
     if (++this.scans % 32) return;
+    const live = new Set(rows.map(row => row.key));
     const expired: string[] = [];
     for (const row of this.keys.iterate()) {
       if (!live.has(String(row.id))) expired.push(String(row.id));
