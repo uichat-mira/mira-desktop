@@ -1,3 +1,4 @@
+import type { EmbeddingSettings } from "@ui-chat-mira/core";
 import { del, get, patch, post, put } from "../lib/request";
 
 /**
@@ -361,15 +362,10 @@ export interface AtlasReadResponse {
   nextOffset: number | null;
 }
 
-export type AtlasModelProvider = "builtin" | "cloudflare" | "openai-compatible";
+export type AtlasModelProvider = EmbeddingSettings["provider"];
 export type AtlasModelStatus = "unconfigured" | "authorization-required" | "configured" | "unavailable";
 
-export interface AtlasModelConfig {
-  provider: AtlasModelProvider;
-  model: string;
-  dimensions: number;
-  endpoint: string;
-  allowCloudTextEgress: boolean;
+export interface AtlasModelConfig extends EmbeddingSettings {
   hasCredential: boolean;
 }
 
@@ -381,13 +377,8 @@ export interface AtlasModelView {
   changing: boolean;
 }
 
-export interface AtlasModelSaveInput {
-  provider: AtlasModelProvider;
-  model: string;
-  dimensions: number;
-  endpoint: string;
+export interface AtlasModelSaveInput extends EmbeddingSettings {
   credential?: string;
-  allowCloudTextEgress: boolean;
 }
 
 export interface AtlasModelTestResult {

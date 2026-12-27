@@ -1,4 +1,9 @@
-import { BUILTIN_EMBEDDING, type EmbeddingSettings, trimTrailingSlash } from "@ui-chat-mira/core";
+import {
+  BUILTIN_EMBEDDING,
+  type EmbeddingSettings,
+  trimTrailingSlash,
+  validEmbeddingDimensions,
+} from "@ui-chat-mira/core";
 
 export type ModelConfig = EmbeddingSettings & { credential: string };
 type PublicConfig = EmbeddingSettings & { hasCredential: boolean };
@@ -37,8 +42,7 @@ export function parseConfig(value: unknown, previous: ModelConfig | null): Model
   if (v.provider !== "cloudflare" && v.provider !== "openai-compatible") throw invalid();
   const model = textField(v.model, 256);
   if (!/^[A-Za-z0-9@._:/-]+$/.test(model) || model.includes("..")) throw invalid();
-  if (typeof v.dimensions !== "number" || !Number.isInteger(v.dimensions)
-    || v.dimensions < 1 || v.dimensions > 8192 || typeof v.allowCloudTextEgress !== "boolean") throw invalid();
+  if (!validEmbeddingDimensions(v.dimensions) || typeof v.allowCloudTextEgress !== "boolean") throw invalid();
   const endpoint = cloudEndpoint(v.provider, v.endpoint, model);
   // A retained credential may only be used for the same account/endpoint.
   const credential = v.credential === undefined

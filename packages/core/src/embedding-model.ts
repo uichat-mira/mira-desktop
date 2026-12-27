@@ -15,3 +15,7 @@ export const BUILTIN_EMBEDDING = {
   endpoint: "",
   allowCloudTextEgress: false,
 } as const satisfies EmbeddingSettings;
+
+export function validEmbeddingDimensions(value: unknown): value is number {
+  return typeof value === "number" && Number.isInteger(value) && value >= 1 && value <= 8192;
+}

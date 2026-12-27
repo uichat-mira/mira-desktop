@@ -1,16 +1,45 @@
+import { validEmbeddingDimensions } from "@ui-chat-mira/core";
 import { useEffect, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { Button, NumberInput, Select, TextInput } from "@/shared/ui";
 import {
-  getMemoryEmbedding, saveMemoryEmbedding, type MemoryCloudModel, type MemoryEmbedding,
+  getMemoryEmbedding,
+  saveMemoryEmbedding,
+  type MemoryCloudModel,
+  type MemoryEmbedding,
 } from "@/shared/api/memory";
 
 function blank(provider: MemoryCloudModel["provider"]): MemoryCloudModel {
   const cf = provider === "cloudflare";
   return {
-    provider, model: cf ? "@cf/baai/bge-m3" : "", dimensions: cf ? 1024 : 1536,
-    endpoint: "", credential: "", allowCloudTextEgress: false,
+    provider,
+    model: cf ? "@cf/baai/bge-m3" : "",
+    dimensions: cf ? 1024 : 1536,
+    endpoint: "",
+    credential: "",
+    allowCloudTextEgress: false,
   };
+}
+
+function draftFrom(current: MemoryEmbedding): MemoryCloudModel {
+  if (current.provider === "builtin") return blank("cloudflare");
+  const { provider, endpoint, dimensions, model } = current;
+  return { ...blank(provider), endpoint, dimensions, model };
+}
+
+function canSaveCloud(draft: MemoryCloudModel): boolean {
+  return draft.allowCloudTextEgress &&
+    !!draft.credential.trim() &&
+    !!draft.endpoint.trim() &&
+    !!draft.model.trim() &&
+    validEmbeddingDimensions(draft.dimensions);
+}
+
+function modelSummary(current: MemoryEmbedding | null, label: (key: string) => string): string {
+  if (!current) return label("unavailable");
+  if (current.provider === "builtin") return label("local") + " · " + current.model;
+  const provider = current.provider === "cloudflare" ? "Cloudflare" : "OpenAI-compatible";
+  return [provider, current.endpoint, current.model].join(" · ");
 }
 
 export default function MemoryEmbeddingSettings() {
@@ -48,16 +77,13 @@ export default function MemoryEmbeddingSettings() {
   };
   if (current === undefined) return null;
   const local = current?.provider === "builtin";
-  const summary = !current ? label("unavailable") : local
-    ? label("local") + " · " + current.model
-    : [current.provider === "cloudflare" ? "Cloudflare" : "OpenAI-compatible", current.endpoint, current.model].join(" · ");
   const cf = draft?.provider === "cloudflare";
   return (
     <div className="border-t border-border px-4 py-3">
       <div className="flex flex-wrap items-center gap-2">
         <div className="min-w-0 flex-1">
           <div className="text-sm font-medium text-text-primary">{label("retrieval")}</div>
-          <p className="mt-0.5 break-all text-xs leading-5 text-text-secondary">{summary}</p>
+          <p className="mt-0.5 break-all text-xs leading-5 text-text-secondary">{modelSummary(current, label)}</p>
         </div>
         {!local && (
           <Button size="sm" variant="outline" disabled={saving} onClick={() => void save({ provider: "builtin" })}>
@@ -65,12 +91,16 @@ export default function MemoryEmbeddingSettings() {
           </Button>
         )}
         {!draft && current && (
-          <Button size="sm" variant="ghost" onClick={() => {
-            setDraft(current.provider === "builtin" ? blank("cloudflare") : {
-              ...blank(current.provider), endpoint: current.endpoint, dimensions: current.dimensions, model: current.model,
-            });
-            setFailed(false);
-          }}>{label(local ? "useCloud" : "changeCloud")}</Button>
+          <Button
+            size="sm"
+            variant="ghost"
+            onClick={() => {
+              setDraft(draftFrom(current));
+              setFailed(false);
+            }}
+          >
+            {label(local ? "useCloud" : "changeCloud")}
+          </Button>
         )}
       </div>
       {draft && (
@@ -103,10 +133,9 @@ export default function MemoryEmbeddingSettings() {
             <Button variant="ghost" size="sm" onClick={() => { setDraft(undefined); setFailed(false); }}>
               {label("cancel")}
             </Button>
-            <Button size="sm" disabled={saving || !draft.allowCloudTextEgress || !draft.credential.trim()
-              || !draft.endpoint.trim() || !draft.model.trim() || !Number.isInteger(draft.dimensions)
-              || draft.dimensions < 1 || draft.dimensions > 8192}
-              onClick={() => void save(draft)}>{label("saveCloud")}</Button>
+            <Button size="sm" disabled={saving || !canSaveCloud(draft)} onClick={() => void save(draft)}>
+              {label("saveCloud")}
+            </Button>
           </div>
         </fieldset>
       )}

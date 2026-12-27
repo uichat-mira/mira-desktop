@@ -1,19 +1,12 @@
+import type { EmbeddingSettings } from "@ui-chat-mira/core";
 import { del, get, patch, post, put } from "@/shared/lib/request";
 
-export type MemoryCloudModel = {
-  provider: "cloudflare" | "openai-compatible";
-  model: string;
-  dimensions: number;
-  endpoint: string;
+export type MemoryCloudModel = EmbeddingSettings & {
+  provider: Exclude<EmbeddingSettings["provider"], "builtin">;
   credential: string;
-  allowCloudTextEgress: boolean;
 };
-export type MemoryEmbedding = {
-  provider: "builtin" | MemoryCloudModel["provider"];
-  model: string;
-  dimensions: number;
-  endpoint: string;
-};
+export type MemoryEmbedding = Pick<EmbeddingSettings, "provider" | "model" | "dimensions" | "endpoint">;
+
 export const getMemoryEmbedding = () => get<MemoryEmbedding | null>("/memory/embedding");
 export const saveMemoryEmbedding = (config: MemoryCloudModel | { provider: "builtin" }) =>
   put<MemoryEmbedding>("/memory/embedding", config);
