@@ -432,7 +432,11 @@ export const threadRouteSchemas = {
     operationId: "createThread",
     body: {
       ...threadMutationBodySchema,
-      properties: { ...threadMutationBodySchema.properties, temporary: {type:"boolean"} },
+      properties: {
+        ...threadMutationBodySchema.properties,
+        temporary: { type: "boolean" },
+        roleRevisionId: { type: ["string", "null"], minLength: 1, maxLength: 128 },
+      },
     },
     response: {
       200: successEnvelope(threadSchema),

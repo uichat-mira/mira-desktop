@@ -86,6 +86,7 @@ export interface CreateThreadInput {
   workspaceId?: string | null;
   knowledgeBaseId?: string | null;
   roleId?: string | null;
+  roleRevisionId?: string;
   agentExecutionStrength?: AgentExecutionStrength | null;
   toolApprovalThreshold?: ToolApprovalThreshold | null;
   contextSummary?: string | null;

@@ -14,6 +14,7 @@ export type UChatMessageExtensionProps = {
 };
 
 export type UChatThreadSlots = {
+  assistantIdentity?: (message: ChatMessage) => { name: string; avatar: ReactNode } | undefined;
   WorkspaceReferenceLink?: ComponentType<{ message: Pick<ChatMessage, "id" | "threadId">; href: string; children?: ReactNode }>;
   DurableActivityAction?: ComponentType<{ message: ChatMessage; activity: ActivityAnchor }>;
   MessageExtensions?: ComponentType<UChatMessageExtensionProps>;

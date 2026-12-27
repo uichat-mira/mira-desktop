@@ -10,14 +10,15 @@ import {
 } from "@/features/chat/core/runtime";
 import { useUChatComposerState } from "@/features/chat/core/composerPolicy";
 import { resolveAttachmentSource } from "@/features/chat/core/protocol";
-import { listRoles, type RoleSummary } from "@/shared/api/roles";
+import { PersonaPicker } from "./PersonaPicker";
+import { basePersona, personaTaskHint, samePersona, useChatPersona } from "./useChatPersona";
+import { assistantIdentity, messagePersona, PersonaAvatarScope, usePersonaAvatar } from "./PersonaAvatar";
 import {
   approveAgentRun,
   rejectAgentRun,
   updateThread,
   type ChatWorkspace,
 } from "@/shared/api/thread";
-import { getBuiltinAvatarPack16Options } from "@/shared/avatars";
 import {
   UChatThreadView,
   type UChatThreadSlots,
@@ -30,8 +31,6 @@ import {
   buildThreadContextTags,
   formatRoleReplyingLabel,
   resolveActiveRoleId,
-  resolveRoleAvatarSrc,
-  upsertRoleSummary,
 } from "./roleChatState";
 import { useOpenCreateWorkspace } from "./ChatWorkspacesProvider";
 import ThreadContextSummaryModalContent from "./ThreadContextSummaryModalContent";
@@ -63,6 +62,7 @@ import { MemorySourceNavigation } from "./MemoryChatOutput";
 import { WorkspaceReferenceLink } from "./WorkspaceReferenceLink";
 
 const desktopChatThreadSlots = {
+  assistantIdentity,
   WorkspaceReferenceLink,
   DurableActivityAction: TrajectoryActivityAction,
   ComposerTools: ({ inputRef, disabled, threadId }) => <>
@@ -85,6 +85,10 @@ function TemporaryCorner(){
 const temporarySlots = {...desktopChatThreadSlots, HeaderCorner: TemporaryCorner, Welcome: TemporaryWelcome};
 
 export default function UChatThread() {
+  return <PersonaAvatarScope><DesktopThread /></PersonaAvatarScope>;
+}
+
+function DesktopThread() {
   const { t } = useTranslation();
   const runtime = useChatRuntime();
   const activeThreadId = useChatRuntimeSelector((state) => state.activeThreadId);
@@ -110,6 +114,7 @@ export default function UChatThread() {
     !Array.isArray(latestAssistantMessage.metadata.agent)
       ? (latestAssistantMessage.metadata.agent as {
           status?: "waiting_approval" | "blocked" | "completed" | "failed";
+          runId?: string;
         })
       : null;
   const { hasDefaultLlm, mainModel, languageProviders = [], loading: modelsLoading, errorMessage: modelError } =
@@ -120,19 +125,13 @@ export default function UChatThread() {
     draftToolApprovalThreshold,
     setDraftToolApprovalThreshold,
     setDraftAgentExecutionStrength,
-    setDraftRoleId,
     setDraftWorkspaceId,
     draftImageEnabled,
     setDraftImageEnabled,
   } = useChatThreadDraftState();
-  const [isRolePickerOpen, setRolePickerOpen] = useState(false);
-  const [roles, setRoles] = useState<RoleSummary[]>([]);
-  const currentDraftRole = useRef(draftRoleId);
-  currentDraftRole.current = draftRoleId;
   const [workspacePickerOpen, setWorkspacePickerOpen] = useState(false);
   const openCreateWorkspace = useOpenCreateWorkspace();
   const [workspaceTargetThreadId, setWorkspaceTargetThreadId] = useState<string | null>(null);
-  const avatarOptions = useMemo(() => getBuiltinAvatarPack16Options(), []);
 
   const activeThreadWorkspaceId =
     activeThread?.workspaceId ?? null;
@@ -208,38 +207,6 @@ export default function UChatThread() {
     });
 
   useEffect(() => {
-    let disposed = false;
-
-    const selectedAtStart = currentDraftRole.current;
-    const loadRoleList = async () => {
-      try {
-        const nextRoles = await listRoles({
-          status: "active",
-          sortBy: "updatedAt",
-          sortOrder: "desc",
-        });
-        if (!disposed) {
-          setRoles(nextRoles);
-          // Clear only the original welcome selection after a successful lookup.
-          if (selectedAtStart && selectedAtStart === currentDraftRole.current &&
-              !nextRoles.some(role => role.id === selectedAtStart)) {
-            setDraftRoleId(null);
-          }
-        }
-      } catch (error) {
-        if (!disposed) {
-          message.error(error instanceof Error ? error.message : t("chat.thread.roles.loadFailed"));
-        }
-      }
-    };
-
-    void loadRoleList();
-    return () => {
-      disposed = true;
-    };
-  }, [t, setDraftRoleId]);
-
-  useEffect(() => {
     const handleMediaUpdated = (event: Event) => {
       const threadId = (event as CustomEvent<{ threadId?: string }>).detail?.threadId;
       if (threadId && threadId === activeThreadId) void runtime.refreshThread(threadId);
@@ -248,33 +215,33 @@ export default function UChatThread() {
     return () => window.removeEventListener("uichat:chat-media-updated", handleMediaUpdated);
   }, [activeThreadId, runtime]);
 
-  const activeRoleId = resolveActiveRoleId({
+  const allowPersona = !historicalKnowledgeThread && !activeThread?.metadata?.temporary;
+  const persona = useChatPersona(activeThreadId, allowPersona);
+  const selection = persona.selected;
+  const activeRoleId = allowPersona && resolveActiveRoleId({
     hasPersistedThread: Boolean(activeThreadId),
-    persistedRoleId,
-    welcomeRoleId: draftRoleId,
+    persistedRoleId: selection ? selection.roleId : persistedRoleId,
+    welcomeRoleId: selection ? selection.roleId : draftRoleId ?? null,
   });
-  const activeRole = useMemo(
-    () => roles.find((item) => item.id === activeRoleId) ?? null,
-    [activeRoleId, roles],
-  );
-  const activeRoleAvatarSrc = useMemo(
-    () => resolveRoleAvatarSrc(activeRole?.avatarId ?? null, avatarOptions),
-    [activeRole?.avatarId, avatarOptions],
-  );
+  const activeRoleAvatarSrc = usePersonaAvatar(selection?.avatarId);
+  const inFlight = isRunning || latestAssistantAgentMetadata?.status === "waiting_approval";
+  const liveReply = inFlight && latestAssistantMessage?.status === "streaming" ? latestAssistantMessage : null;
+  const actor = messagePersona(liveReply) ??
+    (liveReply && latestAssistantAgentMetadata?.runId ? basePersona : undefined);
+  const switching = actor && selection && !samePersona(actor, selection);
   const assistantTypingLabel = formatRoleReplyingLabel(
-    activeRole?.name ?? null,
+    actor?.name ?? null,
     t("chat.thread.assistantTyping"),
     t("chat.thread.roles.replyingSuffix"),
   );
-
-  const threadContextTags = useMemo<ChatThreadContextTag[]>(
-    () =>
-      buildThreadContextTags({
-        role: activeRole,
-        roleAvatarSrc: activeRoleAvatarSrc,
-      }),
-    [activeRole, activeRoleAvatarSrc],
-  );
+  const threadContextTags = useMemo<ChatThreadContextTag[]>(() => {
+    if (!activeRoleId || !selection?.name) return [];
+    const name = switching ? t("chat.thread.roles.next", { name: selection.name }) : selection.name;
+    return buildThreadContextTags({
+      role: { id: activeRoleId, name, summary: selection.name },
+      roleAvatarSrc: activeRoleAvatarSrc,
+    });
+  }, [activeRoleId, activeRoleAvatarSrc, selection, switching, t]);
 
   const openWorkspacePicker = (threadId: string | null) => {
     setWorkspaceTargetThreadId(threadId);
@@ -283,7 +250,7 @@ export default function UChatThread() {
 
   const handleComposerAction = async (action: ChatComposerAction) => {
     if (action.id === "role-picker") {
-      setRolePickerOpen(true);
+      persona.show();
       return;
     }
 
@@ -337,49 +304,6 @@ export default function UChatThread() {
     }
   };
 
-  const handleSelectRole = async (roleId: string) => {
-    const selectedRole = roles.find((item) => item.id === roleId) ?? null;
-    if (selectedRole) {
-      setRoles((currentRoles) => upsertRoleSummary(currentRoles, selectedRole));
-    }
-    if (activeThreadId) {
-      await runtime.updateThread(activeThreadId, {
-        metadata: {
-
-          roleId,
-          imageEnabled: false,
-        },
-      });
-      await runtime.refreshThread(activeThreadId);
-      setDraftRoleId(null);
-    } else {
-      setDraftRoleId(roleId);
-      setDraftImageEnabled(false);
-    }
-    return true;
-  };
-
-  const handleRemoveThreadContextTag = async (tag: ChatThreadContextTag) => {
-    if (tag.kind === "role") {
-      if (activeThreadId) {
-        await runtime.updateThread(activeThreadId, {
-          metadata: {
-
-            roleId: null,
-            imageEnabled: false,
-          },
-        });
-        await runtime.refreshThread(activeThreadId);
-        setDraftRoleId(null);
-      } else {
-        setDraftRoleId(null);
-        setDraftImageEnabled(false);
-      }
-      return;
-    }
-
-  };
-
   const handleAssignWorkspace = async (workspaceId: string) => {
     const targetThreadId = workspaceTargetThreadId ?? activeThreadId;
     if (!targetThreadId) {
@@ -404,7 +328,7 @@ export default function UChatThread() {
   };
 
   const handleAgentSend = async () => {
-    if (savingStrength.current.has(activeThreadId)) return;
+    if (persona.busy || savingStrength.current.has(activeThreadId)) return;
     const requestedToolGroupIds = getExplicitToolkitIds(composer.text);
     const submissionText = resolveExplicitSkillsForSubmission(composer.text);
     if (submissionText !== composer.text) {
@@ -511,10 +435,15 @@ export default function UChatThread() {
           threadStatus={threadStatus}
           capabilities={activeThread?.metadata?.temporary ? {
             ...capabilities, composerActions: capabilities.composerActions?.filter(action => action.kind === 'attachment'),
-          } : capabilities}
+          } : {
+            ...capabilities,
+            composerActions: capabilities.composerActions?.map(action => action.id === "role-picker"
+              ? { ...action, label: t("chat.thread.roles.title"), title: t("chat.thread.roles.title"), disabled: !allowPersona || persona.busy }
+              : action),
+          }}
           placeholder={historicalKnowledgeThread ? t("chat.thread.legacyKnowledgeReadOnly") : placeholder}
           isComposerDisabled={isComposerDisabled || historicalKnowledgeThread}
-          isSendDisabled={isSendDisabled || historicalKnowledgeThread || strengthSaving || modelSaving || modelsLoading}
+          isSendDisabled={isSendDisabled || historicalKnowledgeThread || strengthSaving || persona.busy || modelSaving || modelsLoading}
           onComposerTextChange={(value) => runtime.setComposerText(value)}
           onComposerAttachmentsChange={(files) =>
             runtime.setComposerAttachments(files)
@@ -527,14 +456,12 @@ export default function UChatThread() {
           }
           onSend={handleAgentSend}
           onCancelSend={() => runtime.cancelSend(activeThreadId)}
-          onRegenerate={historicalKnowledgeThread || strengthSaving || isRunning ? undefined : regenerateMessage}
-          onEditUserMessage={historicalKnowledgeThread || strengthSaving || isRunning ? undefined : editMessage}
+          onRegenerate={historicalKnowledgeThread || strengthSaving || persona.busy || isRunning ? undefined : regenerateMessage}
+          onEditUserMessage={historicalKnowledgeThread || strengthSaving || persona.busy || isRunning ? undefined : editMessage}
           onComposerAction={handleComposerAction}
           threadContextTags={threadContextTags}
-          onRemoveThreadContextTag={handleRemoveThreadContextTag}
+          onRemoveThreadContextTag={tag => tag.kind === "role" ? persona.choose(basePersona) : undefined}
           resolveAttachmentSource={resolveAttachmentSource}
-          assistantAvatarSrc={activeRoleAvatarSrc}
-          assistantDisplayName={activeRole?.name}
           assistantTypingLabel={assistantTypingLabel}
           agent={{
             running: isAgentRunning,
@@ -554,6 +481,11 @@ export default function UChatThread() {
           )}
           composerSuggestion={
             <div className="space-y-1">
+              {switching && (
+                <p role="status" className="px-2 text-xs leading-5 text-text-secondary">
+                  {personaTaskHint(t, actor, selection)}
+                </p>
+              )}
               <AgentSkillComposerSuggestion
                 text={composer.text}
                 onSelect={(skillId) =>
@@ -574,30 +506,9 @@ export default function UChatThread() {
       </MemorySourceNavigation.Provider>
       </AgentExecutionComposerContext.Provider>
 
-      <SearchSelectModal<RoleSummary[]>
-        open={isRolePickerOpen}
-        title={t("chat.thread.roles.title")}
-        url="/roles?status=active&sortBy=updatedAt&sortOrder=desc"
-        width={520}
-        selectedId={activeRoleId}
-        searchPlaceholder={t("chat.thread.roles.searchPlaceholder")}
-        emptyText={t("chat.thread.roles.empty")}
-        loadingText={t("chat.thread.roles.loading")}
-        loadErrorText={t("chat.thread.roles.loadFailed")}
-        normalizeItems={(items) =>
-          items.map((item) => ({
-            id: item.id,
-            label: item.name,
-            description: item.summary,
-            keywords: [item.id, ...item.tags],
-            meta: item.status,
-            title: item.name,
-            leadingAvatarSrc: resolveRoleAvatarSrc(item.avatarId, avatarOptions),
-          }))
-        }
-        onCheck={(item) => handleSelectRole(item.id)}
-        onClose={() => setRolePickerOpen(false)}
-      />
+      {persona.open && (
+        <PersonaPicker picker={persona} threadId={activeThreadId} running={inFlight} actor={actor} />
+      )}
 
       <SearchSelectModal<ChatWorkspace[]>
         open={workspacePickerOpen}

@@ -78,6 +78,8 @@ vi.mock("@/features/chat/core/runtime", () => ({
     removeComposerAttachment: vi.fn(),
     updateThread: updateThreadRuntimeMock,
     refreshThread: refreshThreadMock,
+    getThread: (id: string) => runtimeSelectorState.threads.find(thread => thread.id === id),
+    store: { getState: () => ({ upsertThread: persona.upsert }) },
   }),
   useChatRuntimeSelector: (selector: (state: any) => unknown) =>
     selector({
@@ -120,7 +122,17 @@ vi.mock("@/features/chat/core/protocol", () => ({
   resolveAttachmentSource: (value: string) => value,
 }));
 
+const persona = vi.hoisted(() => ({
+  get: vi.fn(), save: vi.fn(), upsert: vi.fn(), versions: vi.fn(), version: vi.fn(), avatar: vi.fn(),
+}));
+vi.mock("@/shared/api/personaSelection", () => ({
+  getPersonaSelection: persona.get,
+  updatePersonaSelection: persona.save,
+  getPersonaAvatar: persona.avatar,
+}));
 vi.mock("@/shared/api/roles", () => ({
+  getRoleVersions: persona.versions,
+  getRoleVersion: persona.version,
   listRoles: draftRole.list,
 }));
 const composerTextState = vi.hoisted(() => ({ value: "hello" }));
@@ -149,7 +161,7 @@ vi.mock("@/shared/api/thread", () => ({
 }));
 
 vi.mock("@/shared/avatars", () => ({
-  getBuiltinAvatarPack16Options: () => [],
+  getBuiltinAvatarPack16Options: () => [{ id: "avatar-a", src: "/fixture-a.png" }],
 }));
 
 vi.mock("@/shared/platform/desktopRuntime", () => ({
@@ -166,6 +178,7 @@ vi.mock("@/shared/ui", async () => {
     ...actual,
     message: {
       error: messageErrorMock,
+      success: vi.fn(),
     },
   };
 });
@@ -200,6 +213,9 @@ describe("UChatThread", () => {
     setDraftApprovalMock.mockReset();
     strengthSettingsMock.mockReset().mockResolvedValue({strength:"medium",effort:{levels:["low","medium","high"],defaultLevel:"medium"}});
     messageErrorMock.mockReset();
+    for (const mock of Object.values(persona)) mock.mockReset();
+    persona.get.mockResolvedValue({ ...basic, generation: 0 });
+    persona.avatar.mockResolvedValue({ mediaType: "image/png", base64: "AAAA" });
     draftWorkspaceState.value = "workspace-1";
     runtimeSelectorState.activeThreadId = null;
     runtimeSelectorState.threads = [];
@@ -209,6 +225,133 @@ describe("UChatThread", () => {
     vi.mocked(updateThread).mockClear();
     runtimeSelectorState.runStatuses = {};
     composerTextState.value = "hello";
+  });
+
+  const first = { roleId: "a", revisionId: "a1", name: "Amber", avatarId: "avatar-a" };
+  const second = { roleId: "b", revisionId: "b2", name: "Birch", avatarId: null };
+  const basic = { roleId: null, revisionId: null, name: null, avatarId: null };
+
+  function setupPersonas() {
+    runtimeSelectorState.composerActions = createDesktopComposerActions();
+    draftRole.list.mockResolvedValue([first, second].map(({ roleId, ...rest }) => ({
+      id: roleId, ...rest, status: "active", summary: "", tags: [],
+    })));
+    persona.get.mockImplementation(async (id) => id
+      ? { ...first, generation: 3 }
+      : { ...basic, generation: 8 });
+    persona.versions.mockImplementation(async (id) => ({
+      versions: (id === "b" ? ["b2", "b1"] : ["a1"]).map(revisionId => ({
+        revisionId, status: "active", createdAt: "2026-12-26T00:00:00Z",
+      })),
+    }));
+    persona.version.mockResolvedValue({ content: { name: "Birch Original", avatarId: null } });
+    persona.save.mockImplementation(async (_id, generation, value) => ({ ...value, generation: generation + 1 }));
+  }
+
+  async function openPersonas(user: ReturnType<typeof userEvent.setup>) {
+    await user.click(screen.getByRole("button", { name: "Composer menu" }));
+    await user.click(await screen.findByRole("menuitem", { name: /Switch persona/i }));
+    const dialog = within(await screen.findByRole("dialog"));
+    await dialog.findByText("Birch");
+    return dialog;
+  }
+
+  test("a welcome draft selects an exact version independently of the new chat default", async () => {
+    setupPersonas();
+    const user = userEvent.setup();
+    render(<UChatThread />, { wrapper: WorkbenchFixture });
+    const dialog = await openPersonas(user);
+    await user.click(dialog.getByText("Birch"));
+    await user.selectOptions(await dialog.findByLabelText("Content version"), "b1");
+    const apply = dialog.getByRole("button", { name: "Use this time" });
+    await waitFor(() => assert.equal((apply as HTMLButtonElement).disabled, false));
+    await user.click(apply);
+    assert.deepEqual(draftRole.set.mock.calls, [["b", { ...second, revisionId: "b1", name: "Birch Original" }]]);
+    assert.equal(persona.save.mock.calls.length, 0);
+    assert.equal(sendMock.mock.calls.length, 0);
+  });
+
+  test("defaults do not rewrite a thread, switching preserves its running reply, prior identity and old messages", async () => {
+    setupPersonas();
+    const user = userEvent.setup();
+    runtimeSelectorState.activeThreadId = "same-thread";
+    runtimeSelectorState.runStatuses = { "same-thread": { type: "running" } };
+    const historical = { ...second, revisionId: "b1", name: "Original", avatarId: "package:" + "a".repeat(64) };
+    const thread = {
+      id: "same-thread", title: "Thread", createdAt: "", updatedAt: "",
+      metadata: { roleId: "a", imageEnabled: true, agentExecutionStrength: "low" },
+      messages: [undefined, historical, first].map((snapshot, index) => ({
+        role: "assistant", threadId: "same-thread", id: "answer-" + index,
+        parts: [{ type: "text", text: "Answer " + index }], parentId: null,
+        status: index === 2 ? "streaming" : "complete", createdAt: "2026-12-26T00:00:00Z",
+        metadata: snapshot ? { agent: { runId: "run-" + index, persona: snapshot } } : {},
+      })),
+    };
+    runtimeSelectorState.threads = [thread];
+    render(<UChatThread />, { wrapper: WorkbenchFixture });
+    const row = (index: number) => within(document.querySelector('[data-uchat-message-id="answer-' + index + '"]') as HTMLElement);
+    const defaults = await openPersonas(user);
+    await user.click(defaults.getByText("Birch"));
+    await user.click(defaults.getByRole("button", { name: "Set as default for new chats" }));
+    await waitFor(() => assert.ok(!screen.queryByRole("dialog")));
+    assert.deepEqual(persona.save.mock.calls, [[null, 8, second]]);
+    assert.equal(persona.upsert.mock.calls.length, 0);
+
+    const dialog = await openPersonas(user);
+    await user.click(dialog.getByText("Birch"));
+    assert.ok(dialog.getByText("Amber continues this task. Birch will take the next one."));
+    await user.click(dialog.getByRole("button", { name: "Use for next task" }));
+    await waitFor(() => assert.ok(!screen.queryByRole("dialog")));
+    assert.deepEqual(persona.save.mock.calls[1], [thread.id, 3, second]);
+    assert.deepEqual(persona.upsert.mock.calls, [[{ ...thread, metadata: { ...thread.metadata, roleId: "b" } }]]);
+    assert.ok(screen.getByText("Amber continues this task. Birch will take the next one."));
+    assert.equal(row(0).queryByText(/Amber|Birch/), null);
+    assert.equal(row(1).getByAltText("Original").getAttribute("src"), "data:image/png;base64,AAAA");
+    assert.equal(row(2).getByAltText("Amber").getAttribute("src"), "/fixture-a.png");
+    assert.equal(persona.avatar.mock.calls.length, 1);
+    assert.equal(sendMock.mock.calls.length, 0);
+    assert.equal(refreshThreadMock.mock.calls.length, 0);
+    assert.equal(setComposerTextMock.mock.calls.length, 0);
+  });
+
+  test("a pending approval keeps its pinned revision when the same persona has a newer version", async () => {
+    setupPersonas();
+    runtimeSelectorState.activeThreadId = "approval";
+    runtimeSelectorState.threads = [{
+      id: "approval", title: "Approval", metadata: { roleId: first.roleId },
+      messages: [{
+        role: "assistant", threadId: "approval", id: "pending", status: "streaming", parts: [],
+        metadata: { agent: {
+          runtime: "durable", runId: "run", status: "waiting_approval",
+          persona: { ...first, revisionId: "a0" },
+        } },
+      }],
+    }];
+    render(<UChatThread />, { wrapper: WorkbenchFixture });
+    assert.ok(await screen.findByText("Amber keeps the original version for this task. The selected version applies to the next task."));
+    assert.equal(persona.save.mock.calls.length, 0);
+    assert.equal(refreshThreadMock.mock.calls.length, 0);
+  });
+
+  test("a rejected switch reloads the generation, keeps the choice and requires an explicit retry", async () => {
+    setupPersonas();
+    const user = userEvent.setup();
+    runtimeSelectorState.activeThreadId = "conflict";
+    runtimeSelectorState.threads = [{ id: "conflict", title: "Thread", messages: [], metadata: { roleId: "a" } }];
+    persona.save.mockImplementationOnce(async () => {
+      persona.get.mockResolvedValue({ ...first, generation: 5 });
+      throw new Error("Conflict");
+    });
+    render(<UChatThread />, { wrapper: WorkbenchFixture });
+    const dialog = await openPersonas(user);
+    await user.click(dialog.getByText("Standard voice"));
+    const apply = dialog.getByRole("button", { name: "Use in this chat" });
+    await user.click(apply);
+    await waitFor(() => assert.equal(messageErrorMock.mock.calls.length, 1));
+    assert.equal(persona.save.mock.calls.length, 1);
+    assert.equal(persona.upsert.mock.calls.length, 0);
+    await user.click(apply);
+    await waitFor(() => assert.deepEqual(persona.save.mock.calls[1], ["conflict", 5, basic]));
   });
 
   test("both creation menus update the mounted sidebar and retry only the failed list read", async () => {

@@ -9,6 +9,7 @@ import {
   type ThreadWithMessageCount,
 } from "@/db/repositories";
 import { getSqlite } from "@/db/index.js";
+import { syncRoleAvatar } from "@/db/role-avatars";
 import { assertCanBindRole } from "@/db/role-lifecycle";
 import type { Message, MessageRole, Thread, ThreadStatus } from "@/db/schema";
 import { threadContextSummaryNode } from "@/services/shared-nodes/thread-context-summary.node.js";
@@ -990,6 +991,7 @@ export const threadService = {
 
           threadRepository.updateById(threadId, {});
           const next = toMessageResponse(updated);
+          syncRoleAvatar(userId, next, previous);
           hostNotificationRepository.enqueueEligibleTransition({
             previous: toNotificationCanonicalMessage(previous),
             next: toNotificationCanonicalMessage(next),
@@ -1073,6 +1075,7 @@ export const threadService = {
 
       threadRepository.updateById(threadId, {});
       const next = toMessageResponse(created);
+      syncRoleAvatar(userId, next);
       hostNotificationRepository.enqueueEligibleTransition({
         previous: null,
         next: toNotificationCanonicalMessage(next),

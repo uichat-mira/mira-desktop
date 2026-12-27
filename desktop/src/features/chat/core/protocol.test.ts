@@ -2,7 +2,32 @@ import assert from "node:assert/strict";
 import { afterEach, expect, test, vi } from "vitest";
 import type { Message as ThreadApiMessage } from "@/shared/api/thread";
 import { subscribeLocalAnswer } from "./local-answer";
-import { __protocolTestUtils, DesktopChatRunDriver } from "./protocol";
+import type { ChatRuntimeState } from "@/shared/uchat/core";
+import { createThread } from "@/shared/api/thread";
+import { createDesktopThreadCreationPolicy } from "./runtimePolicies";
+import { __protocolTestUtils, DesktopChatRepository, DesktopChatRunDriver } from "./protocol";
+
+vi.mock("@/shared/api/thread", () => ({ createThread: vi.fn() }));
+
+test("thread creation distinguishes a default, an explicit Mira draft and a pinned revision even across uploads", async () => {
+  const laterDraft = { roleId: "later", roleRevisionId: "later-revision" };
+  const repository = new DesktopChatRepository(() => laterDraft);
+  const create = vi.mocked(createThread);
+  create.mockResolvedValue({ id: "t", title: "Test" } as Awaited<ReturnType<typeof createThread>>);
+  for (const [draft, expected] of [
+    [{ roleId: undefined }, {}],
+    [{ roleId: null }, { roleId: null }],
+    [{ roleId: "b", roleRevisionId: "b1" }, { roleId: "b", roleRevisionId: "b1" }],
+  ] as const) {
+    const policy = createDesktopThreadCreationPolicy(() => draft);
+    const captured = policy.buildCreateInput!({} as ChatRuntimeState);
+    await repository.createThread(captured);
+    expect(create).toHaveBeenLastCalledWith(expected);
+  }
+  create.mockResolvedValue({ id: "tmp", title: "Private", temporary: true } as Awaited<ReturnType<typeof createThread>>);
+  await repository.createThread({ metadata: { temporary: true, ...laterDraft } });
+  expect(create).toHaveBeenLastCalledWith({ temporary: true });
+});
 
 vi.mock("@/shared/lib/sessionStorage", () => ({
   getSession: () => ({user: {id: 7}, token: "fixture"}),
@@ -33,8 +58,9 @@ test("a plain SSE success cannot complete a conversation", async () => {
 test("one Durable request finishes only from its bound outcome", async () => {
   const owner = {userId: 7, threadId: "t", runId: "run-a"};
   const header = {...owner, version: 1, streamId: "stream-a"};
+  const persona = { name: "Amber", roleId: "a", avatarId: null, revisionId: "a1" };
   const frames = [
-    {type: "data-durable-binding", data: {...owner, messageId: "assistant"}},
+    {type: "data-durable-binding", data: {...owner, messageId: "assistant", persona: { ...persona, privateNote: "omit" }}},
     {type: "data-local-answer", data: {delta: "only on this device"}},
     {type: "data-durable-public", data: {...header, kind: "snapshot", items: [
       {id: "entry:10:0", kind: "text", conversationId: 1, entryId: 10, taskId: 9, block: 0, text: "Answer", committed: true},
@@ -50,7 +76,11 @@ test("one Durable request finishes only from its bound outcome", async () => {
   const render = vi.fn();
   const unsubscribe = subscribeLocalAnswer(owner.runId, render);
   try {
-    await new DesktopChatRunDriver().run(context, emit);
+    const old = { ...context.message, id: "old", role: "assistant" as const,
+      parts: [{ type: "text" as const, text: "Public placeholder" }],
+      metadata: { agent: { persona, runId: "old-run" } },
+    };
+    await new DesktopChatRunDriver().run({ ...context, history: [old] }, emit);
     expect(render).toHaveBeenCalledWith("only on this device");
     expect(render).toHaveBeenLastCalledWith("");
     expect(JSON.stringify(emit.mock.calls)).not.toContain("only on this device");
@@ -61,6 +91,15 @@ test("one Durable request finishes only from its bound outcome", async () => {
   const payload = JSON.parse(send.mock.calls[0][1].body);
   expect(payload).toMatchObject({id: "t", messageId: "m", clientRequestId: expect.any(String)});
   expect(payload).not.toHaveProperty("agentEnabled");
+  expect(payload.messages[0]).toEqual({
+    id: "old", role: "assistant", parts: [{ type: "text", text: "Public placeholder" }],
+  });
+  expect(JSON.stringify(payload)).not.toContain("Amber");
+  const agents = emit.mock.calls.flatMap(([event]) =>
+    event.type === "message:metadata" ? [event.metadata.agent] : []);
+  expect(agents[0].status).toBe("running");
+  expect(agents.at(-1).status).toBe("completed");
+  for (const agent of agents) expect(agent.persona).toEqual(persona);
   expect(emit).toHaveBeenLastCalledWith({type: "run:finish"});
 });
 

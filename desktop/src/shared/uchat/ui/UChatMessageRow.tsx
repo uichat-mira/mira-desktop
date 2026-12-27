@@ -472,14 +472,13 @@ function UChatMessageRow({
     );
   }
 
+  const identity = slots?.assistantIdentity?.(message);
   return (
     <div data-uchat-message-id={message.id} tabIndex={-1} className="group flex justify-start rounded-ui-control px-0 py-chat-message-row-y focus:outline-none sm:py-chat-message-row-y-sm">
       <div className="flex w-full items-start gap-chat-avatar-gap">
-        <UChatAssistantAvatar
-          src={assistantAvatarSrc}
-          name={assistantDisplayName}
-        />
+        {identity?.avatar ?? <UChatAssistantAvatar src={assistantAvatarSrc} name={assistantDisplayName} />}
         <div className="min-w-0 flex-1">
+          {identity && <div className="mb-1 truncate text-xs font-medium text-text-secondary">{identity.name}</div>}
           {!hasDurableParts && <UChatExecutionTrace
             messageId={message.id}
             steps={messageTrace.steps}

@@ -1,3 +1,4 @@
+import { readPersona } from "./persona";
 import { isToolApprovalThreshold } from "@ui-chat-mira/core/tool-risk";
 import { isAgentExecutionStrength } from "@/shared/api/agentExecution";
 import { updateLocalAnswer } from "./local-answer";
@@ -356,20 +357,14 @@ export class DesktopChatRepository implements ChatRepository {
           ? input.metadata.workspaceId
           : undefined
         : undefined;
-    const inputRoleId =
-      input?.metadata && Object.prototype.hasOwnProperty.call(input.metadata, "roleId")
-        ? typeof input.metadata.roleId === "string" || input.metadata.roleId === null
-          ? input.metadata.roleId
-          : undefined
-        : undefined;
+    const roleCaptured = input?.metadata && Object.prototype.hasOwnProperty.call(input.metadata, "roleId");
     const nextWorkspaceId =
       typeof inputWorkspaceId === "string" || inputWorkspaceId === null
         ? inputWorkspaceId
         : createInput?.workspaceId;
-    const nextRoleId =
-      typeof inputRoleId === "string" || inputRoleId === null
-        ? inputRoleId
-        : createInput?.roleId;
+    // Capture role and revision together before attachment uploads.
+    const nextRoleId = roleCaptured ? input.metadata?.roleId : createInput?.roleId;
+    const revisionId = roleCaptured ? input.metadata?.roleRevisionId : createInput?.roleRevisionId;
     // Welcome settings are captured when the send starts; the active view may
     // have changed by the time its attachments finish uploading.
     const imageEnabled = typeof input?.metadata?.imageEnabled === "boolean" || input?.metadata?.imageEnabled === null ? input.metadata.imageEnabled : createInput?.imageEnabled;
@@ -387,6 +382,7 @@ export class DesktopChatRepository implements ChatRepository {
       ...(typeof nextRoleId === "string" || nextRoleId === null
         ? { roleId: nextRoleId }
         : {}),
+      ...(nextRoleId && typeof revisionId === "string" ? { roleRevisionId: revisionId } : {}),
       ...(typeof imageEnabled === "boolean" || imageEnabled === null
         ? { imageEnabled }
         : {}),
@@ -606,15 +602,17 @@ export class DesktopChatRunDriver implements ChatRunDriver {
 
   async reattach(context:{thread:ChatThread;assistant:ChatMessage;signal:AbortSignal},onEvent:(event:ChatRunEvent)=>void|Promise<void>){
     const session=getSession();
-    const agent=context.assistant.metadata?.agent as {runtime?:string;runId?:string}|undefined;
+    const agent=context.assistant.metadata?.agent as {runtime?:string;runId?:string;persona?:unknown}|undefined;
     const user=context.thread.messages.find(m=>m.id===context.assistant.parentId&&m.role==="user");
     if(!session||agent?.runtime!=="durable"||!agent.runId||!user)throw Error("Invalid Durable reattachment");
-    return this.consumeDurableRun({thread:context.thread,message:user,history:[],signal:context.signal},onEvent,session,{runId:agent.runId,messageId:context.assistant.id});
+    return this.consumeDurableRun({thread:context.thread,message:user,history:[],signal:context.signal},onEvent,session,{runId:agent.runId,messageId:context.assistant.id,persona:agent.persona});
   }
-  private async consumeDurableRun(context:ChatRunContext,onEvent:(event:ChatRunEvent)=>void|Promise<void>,session:NonNullable<ReturnType<typeof getSession>>,resume?:{runId:string;messageId:string},initialResponse?:Response){
+  private async consumeDurableRun(context:ChatRunContext,onEvent:(event:ChatRunEvent)=>void|Promise<void>,session:NonNullable<ReturnType<typeof getSession>>,resume?:{runId:string;messageId:string;persona?:unknown},initialResponse?:Response){
     const headers={Authorization:"Bearer "+session.token,"Content-Type":"application/json"};
     const owner={userId:session.user.id,threadId:context.thread.id};
     let runId=resume?.runId,messageId=resume?.messageId;
+    let persona = readPersona(resume?.persona);
+    const binding = () => ({ runtime: "durable", runId, ...(persona && { persona }) });
     let adapter=runId?createDurablePublicAdapter({...owner,runId}):undefined;
     let lastApprovalState="";
     const base=getApiBaseUrl();
@@ -633,11 +631,12 @@ export class DesktopChatRunDriver implements ChatRunDriver {
           const b=payload.data as Record<string,unknown>|undefined;
           if(!b||b.userId!==owner.userId||b.threadId!==owner.threadId||typeof b.runId!=="string"||typeof b.messageId!=="string"||
             (runId!==undefined&&(runId!==b.runId||messageId!==b.messageId)))throw Error("Durable run binding mismatch");
+          persona ??= readPersona(b.persona);
           if(!runId){
             runId=b.runId;messageId=b.messageId;
             adapter=createDurablePublicAdapter({...owner,runId});
             await onEvent({type:"message:start",messageId});
-            await onEvent({type:"message:metadata",metadata:{agent:{runtime:"durable",runId,status:"running"}}});
+            await onEvent({type:"message:metadata",metadata:{agent:{...binding(),status:"running"}}});
           }
           return;
         }
@@ -661,7 +660,7 @@ export class DesktopChatRunDriver implements ChatRunDriver {
         if(state===lastApprovalState)return;
         lastApprovalState=state;
         if(!waiting){
-          await onEvent({type:"message:metadata",metadata:{agent:{runtime:"durable",runId,status:"running"}}});
+          await onEvent({type:"message:metadata",metadata:{agent:{...binding(),status:"running"}}});
           return;
         }
         const reply=await fetch(base+"/agent/runs/"+encodeURIComponent(runId!),{headers,signal:context.signal});
@@ -675,7 +674,7 @@ export class DesktopChatRunDriver implements ChatRunDriver {
           const detail = cloud && reason
             ? reason + (input && Object.keys(input).length ? "\n" + JSON.stringify(input) : "")
             : "The tool requires your approval.";
-          await onEvent({type:"message:metadata",metadata:{agent:{runtime:"durable",runId,status:"waiting_approval",
+          await onEvent({type:"message:metadata",metadata:{agent:{...binding(),status:"waiting_approval",
             pendingApproval:{id,toolId,reason:detail}}}});
         }else lastApprovalState="";
       };
@@ -720,7 +719,7 @@ export class DesktopChatRunDriver implements ChatRunDriver {
       if(context.signal?.aborted)throw new DOMException("Chat cancelled","AbortError");
       const outcome=adapter?.outcome();
       if(!outcome)throw lastError??Error("Durable stream ended without a governed outcome; refresh history");
-      await onEvent({type:"message:metadata",metadata:{agent:{runtime:"durable",runId,status:outcome.status==="answered"?"completed":outcome.status==="cancelled"?"cancelled":outcome.status==="blocked"||outcome.status==="budget_exhausted"?"blocked":"failed"}}});
+      await onEvent({type:"message:metadata",metadata:{agent:{...binding(),status:outcome.status==="answered"?"completed":outcome.status==="cancelled"?"cancelled":outcome.status==="blocked"||outcome.status==="budget_exhausted"?"blocked":"failed"}}});
       if(outcome.status==="answered"){await onEvent({type:"message:finish"});await onEvent({type:"run:finish"});}
       else if(outcome.status==="cancelled")await onEvent({type:"run:cancelled"});
       else await onEvent({type:"run:error",errorMessage:outcome.status});

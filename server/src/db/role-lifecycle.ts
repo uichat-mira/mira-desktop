@@ -1,6 +1,7 @@
 import { randomUUID } from "node:crypto";
 import { getSqlite } from "@/db";
 import { hasSqliteColumn, hasSqliteTable } from "./sqlite-utils";
+import { initializeRoleDefaults, initializeThreadSelections, clearRoleDefault } from "./role-selection";
 import { roleConflict } from "./repositories/role.repository";
 
 export function initializeRoleLifecycle() {
@@ -19,6 +20,7 @@ export function initializeRoleLifecycle() {
     );
     CREATE INDEX IF NOT EXISTS retained_role_owner ON retained_role_preferences(user_id);
   `);
+  initializeRoleDefaults();
   initializeThreadRoleBindings();
 }
 
@@ -50,6 +52,7 @@ export function initializeThreadRoleBindings() {
           SELECT NEW.id, revision_id FROM roles WHERE id=NEW.role_id AND user_id=NEW.user_id;
       END;
   `);
+  initializeThreadSelections();
 }
 
 // Local instance IDs are unique and never recycled. The first toggle replaces
@@ -109,7 +112,10 @@ export function setRoleEnabled(userId: number, roleId: string, expectedGeneratio
       ON CONFLICT(role_id) DO UPDATE SET grant_id=excluded.grant_id, enabled=excluded.enabled
     `).run(roleId, randomUUID(), Number(enabled));
     db.prepare("UPDATE roles SET generation=generation+1 WHERE id=?").run(roleId);
-    if (!enabled) db.prepare("UPDATE threads SET role_id=NULL WHERE role_id=? AND user_id=?").run(roleId, userId);
+    if (!enabled) {
+      clearRoleDefault(userId, roleId);
+      db.prepare("UPDATE threads SET role_id=NULL WHERE role_id=? AND user_id=?").run(roleId, userId);
+    }
     return true;
   }).immediate();
 }

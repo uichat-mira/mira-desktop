@@ -1,3 +1,4 @@
+import type { PersonaChoice } from "@/shared/api/personaSelection";
 import type { ToolApprovalThreshold } from "@ui-chat-mira/core/tool-risk";
 import type { AgentExecutionStrength } from "@/shared/api/agentExecution";
 import {
@@ -37,12 +38,13 @@ import {
 import { createChatMediaLifecyclePolicy } from "../adapters/chatMediaOrchestration";
 
 type ChatThreadDraftStateValue = {
-  draftRoleId: string | null;
+  draftRoleId: string | null | undefined;
+  draftPersona?: PersonaChoice;
   draftAgentExecutionStrength: AgentExecutionStrength | null;
   draftToolApprovalThreshold: ToolApprovalThreshold | null;
   draftImageEnabled: boolean;
   draftWorkspaceId: string | null;
-  setDraftRoleId: (roleId: string | null) => void;
+  setDraftRoleId: (roleId: string | null, detail?: PersonaChoice) => void;
   setDraftAgentExecutionStrength: (strength: AgentExecutionStrength | null) => void;
   setDraftToolApprovalThreshold: (threshold: ToolApprovalThreshold | null) => void;
   setDraftImageEnabled: (enabled: boolean) => void;
@@ -79,6 +81,7 @@ export const createStableAppChatRuntime = (
         | {
           workspaceId?: string | null;
           roleId?: string | null;
+          roleRevisionId?: string;
           agentExecutionStrength?: AgentExecutionStrength | null;
           toolApprovalThreshold?: ToolApprovalThreshold | null;
           imageEnabled?: boolean | null;
@@ -248,7 +251,13 @@ function AppChatRuntimeScope({
   sessionKey: string | number;
   children: ReactNode;
 }) {
-  const [draftRoleId, setDraftRoleId] = useState<string | null>(null);
+  // Undefined inherits the host default. Null explicitly chooses basic Mira.
+  const [draftPersona, setDraftPersona] = useState<PersonaChoice>();
+  const draftPersonaRef = useRef<PersonaChoice | undefined>(undefined);
+  const chooseDraft = (choice?: PersonaChoice) => {
+    draftPersonaRef.current = choice;
+    setDraftPersona(choice);
+  };
   const [draftAgentExecutionStrength, setDraftStrengthState] = useState<AgentExecutionStrength | null>(null);
   const draftStrengthRef = useRef(draftAgentExecutionStrength);
   const setDraftAgentExecutionStrength = (strength: AgentExecutionStrength | null) => {
@@ -264,26 +273,27 @@ function AppChatRuntimeScope({
   const [draftImageEnabled, setDraftImageEnabled] = useState(false);
   const [draftWorkspaceId, setDraftWorkspaceId] = useState<string | null>(null);
   const draftWorkspaceIdRef = useRef<string | null>(draftWorkspaceId);
-  const draftRoleIdRef = useRef<string | null>(draftRoleId);
   const draftImageEnabledRef = useRef<boolean>(draftImageEnabled);
   draftWorkspaceIdRef.current = draftWorkspaceId;
-  draftRoleIdRef.current = draftRoleId;
   draftImageEnabledRef.current = draftImageEnabled;
   const draftState = useMemo<ChatThreadDraftStateValue>(
     () => ({
-      draftRoleId,
+      draftPersona,
+      draftRoleId: draftPersona?.roleId,
       draftAgentExecutionStrength,
       draftToolApprovalThreshold,
       draftImageEnabled,
       draftWorkspaceId,
-      setDraftRoleId,
+      setDraftRoleId: (roleId, detail) => chooseDraft(
+        detail ?? { roleId, revisionId: null, name: null, avatarId: null },
+      ),
       setDraftAgentExecutionStrength,
       setDraftToolApprovalThreshold,
       setDraftImageEnabled,
       setDraftWorkspaceId,
       resetDraft: () => {
         setDraftWorkspaceId(null);
-        setDraftRoleId(null);
+        chooseDraft();
         setDraftAgentExecutionStrength(null);
         setDraftToolApprovalThreshold(null);
         setDraftImageEnabled(false);
@@ -293,7 +303,7 @@ function AppChatRuntimeScope({
       draftAgentExecutionStrength,
       draftToolApprovalThreshold,
       draftImageEnabled,
-      draftRoleId,
+      draftPersona,
       draftWorkspaceId,
     ],
   );
@@ -305,7 +315,8 @@ function AppChatRuntimeScope({
         createRuntime={() =>
           createStableAppChatRuntime(() => ({
             workspaceId: draftWorkspaceIdRef.current,
-            roleId: draftRoleIdRef.current,
+            roleId: draftPersonaRef.current?.roleId,
+            roleRevisionId: draftPersonaRef.current?.revisionId ?? undefined,
             agentExecutionStrength: draftStrengthRef.current,
             toolApprovalThreshold: draftApprovalRef.current,
             imageEnabled: draftImageEnabledRef.current,

@@ -4,6 +4,7 @@ import { forbidden } from "@/utils/route-errors";
 import { registerRoleInstallationRoutes } from "./installation.routes.js";
 import { registerRoleLifecycleRoutes } from "./lifecycle.routes.js";
 import { registerRolePreferences } from "./preferences.routes.js";
+import { registerRoleSelectionRoutes } from "./selection.routes.js";
 import { registerRoleRoutes } from "./roles.routes.js";
 
 const roleRoute: FastifyPluginAsync = async (app) => {
@@ -18,6 +19,7 @@ const roleRoute: FastifyPluginAsync = async (app) => {
     });
     registerRoleInstallationRoutes(local);
     registerRoleLifecycleRoutes(local);
+    registerRoleSelectionRoutes(local);
   });
 };
 

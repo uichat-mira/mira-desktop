@@ -3,6 +3,7 @@ import type { FastifyInstance } from "fastify";
 import fs from "node:fs/promises";
 import path from "node:path";
 import { linkScheduleThreads } from "@/schedules/thread-links";
+import { createDesktopThread } from "@/services/role-selection";
 import { threadService } from "@/services/thread.service";
 import { registerStorageRoutes } from "./storage.routes.js";
 import { chatMediaService } from "@/services/chat-media.service.js";
@@ -73,7 +74,7 @@ export const registerThreadRoutes = async (app: FastifyInstance) => {
     }),
   );
 
-  app.post<{ Body: ThreadMutationBody }>(
+  app.post<{ Body: ThreadMutationBody & { roleRevisionId?: string | null } }>(
     "/threads",
     { schema: threadRouteSchemas.createThread },
     routeHandler("Failed to create thread", async (request) => {
@@ -85,10 +86,12 @@ export const registerThreadRoutes = async (app: FastifyInstance) => {
         if (request.body.workspaceId || request.body.roleId || request.body.contextSummary || request.body.toolApprovalThreshold)
           throw badRequest("Temporary chat cannot inherit context");
       }
-      const result = threadService.createThread({
-        userId,
-        ...request.body,
-      });
+      const { roleRevisionId, ...settings } = request.body;
+      const local = !request.remoteDevice && !request.cloudRemoteCaller && !settings.temporary;
+      if (!local && roleRevisionId != null) throw forbidden("Version selection requires a local conversation");
+      const result = local
+        ? createDesktopThread({ ...settings, userId }, roleRevisionId)
+        : threadService.createThread({ ...settings, userId });
       return success(result, "Thread created");
     }),
   );
