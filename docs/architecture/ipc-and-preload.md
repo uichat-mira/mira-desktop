@@ -182,7 +182,7 @@ Remote V1 Tailscale pairing and cloud account remain separate.
   preparation fails closed instead of starting an OAuth flow that cannot return.
 - Native Electron IPC: `cloud-account:status`, `cloud-account:login`,
   `cloud-account:read-host-policy`, `cloud-account:update-host-policy`,
-  `cloud-account:cancel-login`,
+  `cloud-account:cancel-login`, `cloud-account:local-session`, `cloud-account:retry-session`,
   `cloud-account:enable-relay`, `cloud-account:disable-relay`,
   `cloud-account:reset-credentials`,
   `cloud-account:logout`; preload exposes only the narrow
@@ -218,6 +218,20 @@ Remote V1 Tailscale pairing and cloud account remain separate.
   that owner sets `relayEnabled` after Host setup. An older auto-registered
   Host alone cannot authorize access. Turning off relay stops lease renewal,
   tickets, and grants while preserving the cloud session and Direct exclusion.
+- DSK-096 / DSK-097. AuthProvider clears the native owner on local logout
+  or account change. Only the main frame can send the validated local login.
+  Main checks it against the local Backend's `/me`, keeps only the owner ID
+  and restores the existing encrypted record only for its owner. An unknown
+  owner, another local user or an unavailable Cloud session blocks Relay and
+  Direct. Switching local users never transfers the session or its Host.
+- `electron/cloud-session.cjs` validates the account, native device and expiry
+  during exchange, restore and renewal. A valid older v1 session can learn its
+  missing device ID from Cloud Auth. Each check starts with `GET /v1/auth/session`.
+  In the last 10% of the saved lifetime (at most 24 hours), a single
+  `POST /v1/auth/session/renew` rotates the credential. Host requests wait for
+  durable storage and read the current bearer. Rotation preserves explicit
+  Relay changes. A 401 or failure to save a rotated credential requires login.
+  A lost response pauses remote access. Manual verification starts with GET again.
 - If Cloud Auth identifies a revoked Desktop installation during token exchange,
   Main saves that state in the encrypted record and offers re-enrollment. Main
   confirms the action in a native dialog and starts fresh browser authorization.

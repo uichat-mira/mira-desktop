@@ -22,6 +22,7 @@ files:
   - desktop/dist/**/*
   - main.cjs
   - cloud-account.cjs
+  - cloud-session.cjs
   - cloud-relay-ticket-ipc.cjs
   - window-shell.cjs
   - schedule-desktop.cjs

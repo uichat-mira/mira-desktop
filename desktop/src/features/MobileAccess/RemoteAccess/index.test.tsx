@@ -5,7 +5,10 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 import RemoteAccessSettings from "./index";
 
 vi.mock("@/app/providers/AuthProvider", () => ({
-  useAuth: () => ({ session: { token: "local-account" }, isCheckingSession: false }),
+  useAuth: () => ({
+    session: { token: "local-account", user: { id: 7, username: "owner", role: "user" } },
+    isCheckingSession: false,
+  }),
 }));
 
 const apiMocks = vi.hoisted(() => ({

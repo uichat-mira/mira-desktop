@@ -43,6 +43,7 @@ describe("DSK-005 Cloud Account page", () => {
     const status = vi.fn().mockResolvedValue(empty);
     const subscribe = vi.fn().mockReturnValue(() => {});
     window.cloudAccount = {
+      setLocalSession: vi.fn(), retrySession: vi.fn(),
       readHostPolicy: vi.fn(), updateHostPolicy: vi.fn(), signIn, cancelSignIn: vi.fn(), enableRelay: vi.fn(), disableRelay: vi.fn(),
       resetLocalCredentials: vi.fn(), signOut, status, subscribe };
     render(<CloudAccountPage />);
@@ -59,6 +60,7 @@ describe("DSK-005 Cloud Account page", () => {
     const enableRelay = vi.fn().mockResolvedValue({ ...signed, permissionsConfigured: true, hostId: "host-a" });
     const disableRelay = vi.fn().mockResolvedValue(signed);
     window.cloudAccount = {
+      setLocalSession: vi.fn(), retrySession: vi.fn(),
       status: vi.fn().mockResolvedValue(signed), signIn: vi.fn(), enableRelay, disableRelay,
       cancelSignIn: vi.fn(), resetLocalCredentials: vi.fn(), readHostPolicy: vi.fn(), updateHostPolicy: vi.fn(),
       signOut: vi.fn(), subscribe: vi.fn().mockReturnValue(() => {}),
@@ -91,6 +93,7 @@ describe("DSK-005 Cloud Account page", () => {
   it("offers re-enrollment after Cloud Auth identifies a revoked device", async () => {
     const signIn = vi.fn().mockResolvedValue({ ...empty, status: "authorizing" });
     window.cloudAccount = {
+      setLocalSession: vi.fn(), retrySession: vi.fn(),
       readHostPolicy: vi.fn(), updateHostPolicy: vi.fn(),
       status: vi.fn().mockResolvedValue({ ...empty, canReenroll: true }),
       signIn, cancelSignIn: vi.fn(), enableRelay: vi.fn(), disableRelay: vi.fn(), resetLocalCredentials: vi.fn(),
@@ -108,6 +111,7 @@ describe("DSK-005 Cloud Account page", () => {
     const signIn = vi.fn().mockResolvedValue({ ...empty, status: "authorizing" });
     const cancelSignIn = vi.fn().mockResolvedValue(empty);
     window.cloudAccount = {
+      setLocalSession: vi.fn(), retrySession: vi.fn(),
       readHostPolicy: vi.fn(), updateHostPolicy: vi.fn(),
       status: vi.fn().mockResolvedValue(empty),
       signIn, cancelSignIn, enableRelay: vi.fn(), disableRelay: vi.fn(), resetLocalCredentials: vi.fn(),
@@ -118,9 +122,26 @@ describe("DSK-005 Cloud Account page", () => {
     await screen.findByText("当前未登录云账号");
     fireEvent.click(screen.getByRole("button", { name: /使用系统浏览器登录云账号/ }));
     fireEvent.click(await screen.findByRole("button", { name: "取消本次授权" }));
-    await waitFor(() => expect(cancelSignIn).toHaveBeenCalledOnce());
+    await waitFor(() => expect(cancelSignIn).toHaveBeenCalledWith("signed.local.jwt"));
     expect(await screen.findByText("当前未登录云账号")).toBeInTheDocument();
     expect(screen.getByRole("button", { name: /使用系统浏览器登录云账号/ })).toBeEnabled();
+  });
+
+  it("revalidates an unavailable session without OAuth or Host setup", async () => {
+    const signed = { ...empty, status: "signed_in", account: { id: "a", username: "owner" } };
+    const retrySession = vi.fn().mockResolvedValue(signed);
+    window.cloudAccount = {
+      status: vi.fn().mockResolvedValue({ ...signed, status: "unavailable" }),
+      setLocalSession: vi.fn(), retrySession, subscribe: vi.fn().mockReturnValue(() => {}),
+      signIn: vi.fn(), signOut: vi.fn(), cancelSignIn: vi.fn(), resetLocalCredentials: vi.fn(),
+      enableRelay: vi.fn(), disableRelay: vi.fn(), readHostPolicy: vi.fn(), updateHostPolicy: vi.fn(),
+    };
+    render(<CloudAccountPage />);
+    fireEvent.click(await screen.findByRole("button", { name: "重新验证" }));
+    expect(await screen.findByText("云账号已登录")).toBeInTheDocument();
+    expect(retrySession).toHaveBeenCalledWith("signed.local.jwt");
+    expect(window.cloudAccount.signIn).not.toHaveBeenCalled();
+    expect(window.cloudAccount.enableRelay).not.toHaveBeenCalled();
   });
 
   it("allows retry after Host failure without a second OAuth login", async () => {
@@ -130,6 +151,7 @@ describe("DSK-005 Cloud Account page", () => {
       .mockResolvedValueOnce({ ...signed, permissionsConfigured: true, hostId: "h1" });
     const signIn = vi.fn();
     window.cloudAccount = {
+      setLocalSession: vi.fn(), retrySession: vi.fn(),
       status: vi.fn().mockResolvedValue(signed), signIn, enableRelay, disableRelay: vi.fn(),
       cancelSignIn: vi.fn(), resetLocalCredentials: vi.fn(), readHostPolicy: vi.fn(), updateHostPolicy: vi.fn(),
       signOut: vi.fn(), subscribe: vi.fn().mockReturnValue(() => {}),
@@ -146,6 +168,7 @@ describe("DSK-005 Cloud Account page", () => {
   it("offers explicit recovery for unreadable Cloud credentials", async () => {
     const resetLocalCredentials = vi.fn().mockResolvedValue(empty);
     window.cloudAccount = {
+      setLocalSession: vi.fn(), retrySession: vi.fn(),
       readHostPolicy: vi.fn(), updateHostPolicy: vi.fn(),
       status: vi.fn().mockResolvedValue({
         ...empty, status: "unavailable",
@@ -158,7 +181,7 @@ describe("DSK-005 Cloud Account page", () => {
     };
     render(<CloudAccountPage />);
     fireEvent.click(await screen.findByRole("button", { name: "重置本机 Cloud 凭据" }));
-    await waitFor(() => expect(resetLocalCredentials).toHaveBeenCalledOnce());
+    await waitFor(() => expect(resetLocalCredentials).toHaveBeenCalledWith("signed.local.jwt"));
     expect(await screen.findByText("当前未登录云账号")).toBeInTheDocument();
     expect(screen.getByRole("button", { name: /使用系统浏览器登录云账号/ })).toBeEnabled();
   });
@@ -168,6 +191,7 @@ describe("DSK-005 Cloud Account page", () => {
     const signIn = vi.fn().mockResolvedValue({ ...empty, status: "authorizing" });
     const signOut = vi.fn().mockResolvedValue(empty);
     window.cloudAccount = {
+      setLocalSession: vi.fn(), retrySession: vi.fn(),
       readHostPolicy: vi.fn(), updateHostPolicy: vi.fn(),
       status: vi.fn().mockResolvedValue(empty), signIn,
       cancelSignIn: vi.fn(), enableRelay: vi.fn(), disableRelay: vi.fn(), resetLocalCredentials: vi.fn(),
@@ -184,7 +208,7 @@ describe("DSK-005 Cloud Account page", () => {
       hostId: "host-a", permissionsConfigured: true,
       scopes: ["tools:control"] }));
     fireEvent.click(await screen.findByRole("button", { name: "退出云账号" }));
-    await waitFor(() => expect(signOut).toHaveBeenCalledOnce());
+    await waitFor(() => expect(signOut).toHaveBeenCalledWith("signed.local.jwt"));
     fireEvent.click(await screen.findByRole("button", { name: /使用系统浏览器登录云账号/ }));
     await waitFor(() => expect(signIn).toHaveBeenCalledWith("signed.local.jwt"));
   });
@@ -193,6 +217,7 @@ describe("DSK-005 Cloud Account page", () => {
     localAuth.token = null;
     const signIn = vi.fn();
     window.cloudAccount = {
+      setLocalSession: vi.fn(), retrySession: vi.fn(),
       readHostPolicy: vi.fn(), updateHostPolicy: vi.fn(),
       status: vi.fn().mockResolvedValue(empty), signIn,
       cancelSignIn: vi.fn(), enableRelay: vi.fn(), disableRelay: vi.fn(),
@@ -222,6 +247,7 @@ describe("DSK-005 Cloud Account page", () => {
       revision: 7, scopes: ["threads:read"],
     });
     window.cloudAccount = {
+      setLocalSession: vi.fn(), retrySession: vi.fn(),
       status: vi.fn().mockResolvedValue(owned), readHostPolicy,
       signIn: vi.fn(), updateHostPolicy, cancelSignIn: vi.fn(), enableRelay: vi.fn(), disableRelay: vi.fn(),
       resetLocalCredentials: vi.fn(), signOut: vi.fn(),
@@ -255,6 +281,7 @@ describe("DSK-005 Cloud Account page", () => {
     const latest = vi.fn().mockResolvedValue({ revision: 18, scopes: ["threads:read"] });
     const write = vi.fn().mockResolvedValue({ ...cached, scopes: ["threads:read"] });
     window.cloudAccount = {
+      setLocalSession: vi.fn(), retrySession: vi.fn(),
       status: vi.fn().mockResolvedValue(cached),
       readHostPolicy: latest, updateHostPolicy: write,
       signIn: vi.fn(), cancelSignIn: vi.fn(), enableRelay: vi.fn(), disableRelay: vi.fn(),
@@ -283,6 +310,7 @@ describe("DSK-005 Cloud Account page", () => {
     };
     const updateHostPolicy = vi.fn();
     window.cloudAccount = {
+      setLocalSession: vi.fn(), retrySession: vi.fn(),
       status: vi.fn().mockResolvedValue(owned),
       readHostPolicy: vi.fn().mockResolvedValue({ revision: 18, scopes: ["threads:read"] }),
       updateHostPolicy, signIn: vi.fn(), cancelSignIn: vi.fn(), enableRelay: vi.fn(), disableRelay: vi.fn(),
@@ -306,6 +334,7 @@ describe("DSK-005 Cloud Account page", () => {
     };
     const write = vi.fn();
     window.cloudAccount = {
+      setLocalSession: vi.fn(), retrySession: vi.fn(),
       status: vi.fn().mockResolvedValue(owned),
       readHostPolicy: vi.fn().mockRejectedValue(new Error("Cloud Auth 不可用")),
       updateHostPolicy: write, signIn: vi.fn(), cancelSignIn: vi.fn(),
@@ -329,6 +358,7 @@ describe("DSK-005 Cloud Account page", () => {
     };
     const updateHostPolicy = vi.fn();
     window.cloudAccount = {
+      setLocalSession: vi.fn(), retrySession: vi.fn(),
       status: vi.fn().mockResolvedValue(unbound), readHostPolicy: vi.fn(),
       signIn: vi.fn(), updateHostPolicy, cancelSignIn: vi.fn(), enableRelay: vi.fn(), disableRelay: vi.fn(),
       resetLocalCredentials: vi.fn(), signOut: vi.fn(),
@@ -352,6 +382,7 @@ describe("DSK-005 Cloud Account page", () => {
       permissionsConfigured: true,
     });
     window.cloudAccount = {
+      setLocalSession: vi.fn(), retrySession: vi.fn(),
       readHostPolicy: vi.fn(), updateHostPolicy: vi.fn(),
       status, signIn: vi.fn(), cancelSignIn: vi.fn(), enableRelay: vi.fn(), disableRelay: vi.fn(),
       resetLocalCredentials: vi.fn(), signOut: vi.fn().mockResolvedValue(empty),

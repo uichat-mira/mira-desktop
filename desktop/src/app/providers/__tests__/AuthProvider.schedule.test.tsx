@@ -17,10 +17,13 @@ const session = (id: number) => ({
 const wrapper = ({ children }: { children: ReactNode }) => <AuthProvider>{children}</AuthProvider>;
 const adapter = client.defaults.adapter;
 const sync = vi.fn<(token: string | null) => Promise<void>>();
+const syncCloud = vi.fn<typeof sync>();
 const checks: Array<{ token: string; finish: (id: number | null) => void }> = [];
 
 beforeEach(() => {
   checks.length = 0;
+  syncCloud.mockReset().mockResolvedValue(undefined);
+  vi.stubGlobal("cloudAccount", { setLocalSession: syncCloud });
   sync.mockReset().mockResolvedValue(undefined);
   vi.stubGlobal("desktopRuntime", {
     hostKind: "electron", platform: "darwin", isPackaged: false, backendUrl: "http://localhost",
@@ -53,6 +56,7 @@ it("forwards only the validated local bearer, without waiting for IPC or logging
   const { result, unmount } = renderHook(() => useAuth(), { wrapper });
   await waitFor(() => expect(checks).toHaveLength(1));
   expect(sync).not.toHaveBeenCalled();
+  expect(syncCloud).not.toHaveBeenCalled();
   await act(async () => checks[0].finish(1));
   expect(result.current.isCheckingSession).toBe(false);
   unmount();
@@ -75,6 +79,7 @@ it("clears immediately on account changes and never revives a stale validation",
   expect(sync.mock.calls).toEqual([[checks[0].token], [null], [null], [checks[2].token]]);
   act(() => result.current.logout());
   expect(sync).toHaveBeenLastCalledWith(null);
+  expect(syncCloud.mock.calls).toEqual(sync.mock.calls);
 });
 
 it("clears a missing or rejected login and never publishes an unverified token", async () => {
@@ -85,15 +90,18 @@ it("clears a missing or rejected login and never publishes an unverified token",
   await act(async () => checks[0].finish(null));
   expect(sync.mock.calls).toEqual([[null], [null]]);
   expect(result.current.session).toBeNull();
+  expect(syncCloud.mock.calls).toEqual(sync.mock.calls);
 });
 
 it("does not leak an IPC rejection into login or diagnostics", async () => {
   const warn = vi.spyOn(console, "warn").mockImplementation(() => undefined);
   writeSessionToStorage(session(1));
+  syncCloud.mockRejectedValue(new Error("ignored " + session(1).token));
   sync.mockRejectedValue(new Error("ignored " + session(1).token));
   const { result } = renderHook(() => useAuth(), { wrapper });
   await waitFor(() => expect(checks).toHaveLength(1));
   await act(async () => checks[0].finish(1));
   expect(result.current.session).toEqual(session(1));
+  expect(warn).toHaveBeenCalledWith("[Mira ID] Session sync failed");
   expect(warn).toHaveBeenCalledWith("[Schedules] Session sync failed");
 });

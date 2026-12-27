@@ -31,17 +31,19 @@ const desktopRuntime = {
 
 contextBridge.exposeInMainWorld("cloudAccount", {
   status: () => ipcRenderer.invoke("cloud-account:status"),
+  setLocalSession: token => ipcRenderer.invoke("cloud-account:local-session", token),
+  retrySession: token => ipcRenderer.invoke("cloud-account:retry-session", token),
   signIn: (localAccessToken, reenroll) =>
     ipcRenderer.invoke("cloud-account:login", localAccessToken, reenroll),
   readHostPolicy: (localAccessToken) =>
     ipcRenderer.invoke("cloud-account:read-host-policy", localAccessToken),
   updateHostPolicy: (scopes, revision, localAccessToken) =>
-    ipcRenderer.invoke("cloud-account:update-host-policy", scopes, revision, localAccessToken),
-  cancelSignIn: () => ipcRenderer.invoke("cloud-account:cancel-login"),
-  enableRelay: (scopes, localAccessToken) => ipcRenderer.invoke("cloud-account:enable-relay", scopes, localAccessToken),
+    ipcRenderer.invoke("cloud-account:update-host-policy", localAccessToken, scopes, revision),
+  cancelSignIn: token => ipcRenderer.invoke("cloud-account:cancel-login", token),
+  enableRelay: (scopes, localAccessToken) => ipcRenderer.invoke("cloud-account:enable-relay", localAccessToken, scopes),
   disableRelay: localAccessToken => ipcRenderer.invoke("cloud-account:disable-relay", localAccessToken),
-  resetLocalCredentials: () => ipcRenderer.invoke("cloud-account:reset-credentials"),
-  signOut: () => ipcRenderer.invoke("cloud-account:logout"),
+  resetLocalCredentials: token => ipcRenderer.invoke("cloud-account:reset-credentials", token),
+  signOut: token => ipcRenderer.invoke("cloud-account:logout", token),
   subscribe: (callback) => {
     if (typeof callback !== "function") return () => {};
     const listener = (_event, snapshot) => callback(snapshot);

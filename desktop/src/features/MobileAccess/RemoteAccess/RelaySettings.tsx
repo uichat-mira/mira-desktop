@@ -7,26 +7,19 @@ import { useAuth } from "@/app/providers/AuthProvider";
 
 import MobileAccessPermissions from "../shared/MobileAccessPermissions";
 import { MOBILE_ACCESS_SCOPES } from "../shared/mobileAccessModes";
-
-type CloudView = Awaited<ReturnType<NonNullable<Window["cloudAccount"]>["status"]>>;
-const emptyView: CloudView = {
-  status: "checking", account: null, hostId: null, scopes: [],
-  message: "", expiresAt: null, permissionsConfigured: false,
-};
+import { useCloudAccount } from "../shared/useCloudAccount";
 
 export function RelaySettings() {
-  const api = window.cloudAccount;
   const { session, isCheckingSession } = useAuth();
   const { i18n } = useTranslation();
   const english = i18n.resolvedLanguage?.toLowerCase().startsWith("en") ?? false;
-  const [view, setView] = useState<CloudView>(emptyView);
+  const { api, view, setView, error, setError } = useCloudAccount(isCheckingSession ? undefined : session?.user.id);
   const [setup, setSetup] = useState(false);
   const [selected, setSelected] = useState<string[]>([]);
   const [editingPolicy, setEditingPolicy] = useState(false);
   const [policyScopes, setPolicyScopes] = useState<string[]>([]);
   const [policyRevision, setPolicyRevision] = useState<number | null>(null);
   const [busy, setBusy] = useState(false);
-  const [error, setError] = useState("");
 
   // Different Cloud accounts never inherit a previous user's initial Host scope choices.
   useEffect(() => {
@@ -36,19 +29,6 @@ export function RelaySettings() {
     setPolicyScopes([]);
     setPolicyRevision(null);
   }, [view.account?.id, view.permissionsConfigured, session?.token]);
-
-  useEffect(() => {
-    if (!api) return;
-    let active = true;
-    let updated = false;
-    const dispose = api.subscribe((next) => {
-      updated = true;
-      if (active) setView(next);
-    });
-    void api.status().then((next) => { if (active && !updated) setView(next); })
-      .catch(() => { if (active) setError("无法读取 Cloud Account 状态"); });
-    return () => { active = false; dispose(); };
-  }, [api]);
 
   const beginPolicyEdit = async () => {
     if (!api || !session?.token || isCheckingSession ||

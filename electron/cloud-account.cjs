@@ -4,6 +4,7 @@
 const fs = require("node:fs");
 const path = require("node:path");
 const crypto = require("node:crypto");
+const { createCloudSessionClient, renewalTime } = require("./cloud-session.cjs");
 const ORIGIN = "https://cloud-auth.tomzlab.cn";
 const CALLBACK = "mira-desktop://oauth/callback";
 const SCOPES = Object.freeze([
@@ -180,6 +181,12 @@ function createCloudAccountController(options) {
         presenceRefreshIntervalMs <= 0)) {
     throw new Error("Invalid Host presence refresh interval");
   }
+  const sessions = createCloudSessionClient(send);
+  let localOwner = null;
+  let sessionEpoch = 0;
+  let sessionTimer = null;
+  let sessionFlight = null;
+  const currentCheck = () => sessionFlight?.epoch === sessionEpoch ? sessionFlight.promise : null;
   let record = null;
   let pending = null;
   let authorizationTimer = null;
@@ -195,9 +202,11 @@ function createCloudAccountController(options) {
     authorizationTimer = null;
     pending = null;
   }
-  let view = { status: "signed_out", account: null, hostId: null,
+  const empty = { status: "signed_out", account: null, hostId: null,
     scopes: [], message: "", expiresAt: null, permissionsConfigured: false,
     canResetCredentials: false };
+
+  let view = empty;
 
   function publish(patch) {
     view = { ...view, ...patch };
@@ -206,14 +215,20 @@ function createCloudAccountController(options) {
     return status();
   }
   const validLocalOwner = (id) => Number.isSafeInteger(id) && id > 0;
+  function isLocalOwner(id) {
+    return validLocalOwner(id) && localOwner === id;
+  }
+  function ownsSession() {
+    return isLocalOwner(record?.localOwnerUserId);
+  }
   // Older sessions can have an automatically registered Host. Only a user
   // action in Remote Access establishes intent to receive new connections.
   function relayEnabled() {
     return record?.relayEnabled === true && Boolean(record.sessionToken &&
-      record.permissionsConfigured && record.hostId && validLocalOwner(record.localOwnerUserId));
+      record.permissionsConfigured && record.hostId && ownsSession());
   }
   function hostPresenceEligible() {
-    return view.status === "signed_in" && relayEnabled();
+    return view.status === "signed_in" && relayEnabled() && Date.parse(record.expiresAt) > Date.now();
   }
   function scheduleHostPresenceRefresh(delayMs) {
     if (presenceTimer) clearTimeout(presenceTimer);
@@ -228,12 +243,11 @@ function createCloudAccountController(options) {
   async function refreshHostPresence() {
     if (!hostPresenceEligible() || presenceInFlight) return;
     const expectedRevision = revision;
-    const token = record.sessionToken;
     const hostId = record.hostId;
     presenceInFlight = true;
     let nextDelay = HOST_PRESENCE_RETRY_MS;
     try {
-      const host = await request("/v1/hosts", "POST", token, {});
+      const host = await requestHost("/v1/hosts", "POST", {});
       if (expectedRevision !== revision || !hostPresenceEligible()) return;
       validateHostPresence(host, hostId);
       lastHostPresence = host;
@@ -253,8 +267,7 @@ function createCloudAccountController(options) {
   function status() {
     return { ...view, scopes: [...view.scopes], relayBusy,
       canReenroll: view.status === "signed_out" && record?.deviceRevoked === true,
-      localOwnerBound: Boolean(record?.sessionToken &&
-        validLocalOwner(record.localOwnerUserId)) };
+      localOwnerBound: Boolean(record?.sessionToken && ownsSession()) };
   }
   function getBoundLocalOwnerUserId() {
     if (!hostPresenceEligible()) return null;
@@ -285,13 +298,36 @@ function createCloudAccountController(options) {
         !/^[0-9a-f-]{36}$/.test(parsed.installationId)) {
       throw new Error("本机 Cloud 身份记录损坏，需要重新配置");
     }
+    if (parsed.sessionToken) {
+      if (!validLocalOwner(parsed.localOwnerUserId)) {
+        throw Object.assign(new Error("旧凭据未记录本地属主"), { code: "missing_owner" });
+      }
+      const { id, username } = parsed.account ?? {};
+      if (typeof id !== "string" || !id || typeof username !== "string" || !username) {
+        throw new Error("本机 Cloud 账号信息缺失");
+      }
+      parsed.account = { id, username };
+    }
     return parsed;
   }
-  async function request(route, method, token, body) {
+  // A Host request arriving during a rotation waits for the verified bearer.
+  // Changing owner, disabling relay or signing out supersedes the request.
+  async function requestHost(route, method, body) {
+    const expected = revision;
+    const pendingCheck = currentCheck();
+    if (pendingCheck) await pendingCheck;
+    if (revision !== expected || view.status !== "signed_in" || !ownsSession() ||
+        Date.parse(record.expiresAt) <= Date.now()) {
+      throw new Error("云账号或远程访问状态已变化");
+    }
+    return send(route, method, record.sessionToken, body);
+  }
+
+  async function send(route, method, token, body) {
     let response;
     try {
       response = await fetcher(origin + route, {
-        method,
+        method, redirect: "error",
         headers: {
           accept: "application/json",
           ...(body === undefined ? {} : { "content-type": "application/json" }),
@@ -338,67 +374,133 @@ function createCloudAccountController(options) {
       throw err;
     }
   }
-  function validateAccount(result) {
-    if (!result || !result.account || typeof result.account.id !== "string" ||
-      typeof result.account.username !== "string" ||
-      typeof result.expiresAt !== "string") throw new Error("Cloud Auth 会话响应无效");
-  }
-  function resetRejectedSession() {
-    relayBusy = false;
-    // Revocation invalidates every in-flight Host/Relay request using this session.
+
+  // Session invalidation also cancels Host operations. Relay changes alone
+  // advance only revision, so they cannot lose a newly rotated credential.
+  function invalidateSessionWork() {
+    ++sessionEpoch;
     ++revision;
+    clearTimeout(sessionTimer);
+    relayBusy = false;
     lastHostPresence = null;
+    clearPending();
+  }
+  function resetRejectedSession(message = "云账号会话已撤销或过期，请重新登录；本地 Mira 不受影响。") {
+    invalidateSessionWork();
     record = { installationId: record.installationId };
-    persist(record);
-    return publish({ status: "rejected", account: null, scopes: [],
-      hostId: null, permissionsConfigured: false, expiresAt: null,
-      canResetCredentials: false,
-      message: "云账号会话已撤销或过期，请重新登录；本地 Mira 不受影响。" });
+    try {
+      persist(record);
+      return publish({ ...empty, status: "rejected", message });
+    } catch {
+      credentialRecoveryAvailable = true;
+      record = null;
+      return publish({ ...empty, status: "unavailable", canResetCredentials: true,
+        message: "无法清除失效的云凭据，已暂停远程访问。请检查系统安全存储。" });
+    }
+  }
+  function scheduleCheck() {
+    clearTimeout(sessionTimer);
+    const delay = renewalTime(record) - Date.now();
+    sessionTimer = setTimeout(() => {
+      if (renewalTime(record) > Date.now()) scheduleCheck();
+      else void refreshSession();
+    }, Math.max(1000, Math.min(delay, 2147483647)));
+    sessionTimer.unref?.();
+  }
+  function publishSession() {
+    scheduleCheck();
+    const active = relayEnabled();
+    return publish({ ...empty, status: "signed_in", account: record.account,
+      expiresAt: record.expiresAt, hostId: active ? record.hostId : null,
+      scopes: active ? record.scopes : [], permissionsConfigured: active });
+  }
+  function refreshSession() {
+    const pendingCheck = currentCheck();
+    if (pendingCheck) return pendingCheck;
+    if (!record?.sessionToken || !ownsSession()) return Promise.resolve(status());
+    clearTimeout(sessionTimer);
+    // Prevent a late 401 from the old bearer from rejecting a rotated one.
+    ++revision;
+    relayBusy = false;
+    const epoch = sessionEpoch;
+    // A quick switch away and back must not rotate the same bearer twice.
+    const promise = verifySession(epoch, sessionFlight?.promise).finally(() => {
+      if (sessionFlight?.epoch === epoch) sessionFlight = null;
+    });
+    sessionFlight = { epoch, promise };
+    return promise;
+  }
+  async function verifySession(epoch, previous) {
+    const current = () => epoch === sessionEpoch;
+    const stored = record;
+    if (view.status !== "signed_in" || Date.parse(stored.expiresAt) <= Date.now()) {
+      publish({ ...empty, status: "checking", message: "正在验证云账号会话" });
+    }
+    let verified;
+    try {
+      if (previous) await previous;
+      if (!current()) return status();
+      verified = await sessions.restore(stored, current);
+      if (!current()) {
+        if (verified && verified.sessionToken !== stored.sessionToken) void sessions.discard(verified.sessionToken);
+        return status();
+      }
+      // Merge into the current record: relay may have been turned off in flight.
+      const next = { ...record, ...verified };
+      persist(next);
+      record = next;
+      return publishSession();
+    } catch (error) {
+      if (!current()) return status();
+      if (error.code === "reauth") return resetRejectedSession();
+      if (verified && verified.sessionToken !== stored.sessionToken) {
+        void sessions.discard(verified.sessionToken);
+        return resetRejectedSession("无法保存已续期的会话，请重新登录云账号。");
+      }
+      const mismatch = error.code === "identity_mismatch";
+      return publish({ ...empty, status: "unavailable", account: stored.account,
+        expiresAt: stored.expiresAt, permissionsConfigured: relayEnabled(),
+        message: mismatch ? "账号或设备与原会话不符，请退出云账号后重新登录。" :
+          "暂时无法验证云账号。已保留本机会话，请重新验证。" });
+    }
+  }
+
+  function setLocalOwner(userId) {
+    if (userId !== null && !validLocalOwner(userId)) throw new Error("本地 Mira 用户 ID 无效");
+    if (userId === localOwner) return currentCheck() ?? status();
+    localOwner = userId;
+    invalidateSessionWork();
+    if (!record) return status();
+    return restoreOwner();
+  }
+  function restoreOwner() {
+    if (!record.sessionToken) return publish({ ...empty, message: record.deviceRevoked ? DEVICE_REVOKED_MESSAGE : "" });
+    if (!ownsSession()) {
+      return publish({ ...empty, status: "unavailable",
+        message: !localOwner ? "等待本地登录验证" : "请切回原本地账号管理云登录。" });
+    }
+    view = empty;
+    return refreshSession();
   }
   async function initialize() {
+    if (record) return currentCheck() ?? status();
     try {
       record = load();
       if (!record) {
-        record = { installationId: crypto.randomUUID() };
-        persist(record);
-        return status();
+        const fresh = { installationId: crypto.randomUUID() };
+        persist(fresh);
+        record = fresh;
       }
-      if (!record.sessionToken) {
-        if (record.deviceRevoked === true) return publish({ message: DEVICE_REVOKED_MESSAGE });
-        return status();
+    } catch (error) {
+      credentialRecoveryAvailable = secureAvailable() && fs.existsSync(storagePath);
+      let message = "系统安全凭据存储不可用；本地 Mira 不受影响。";
+      if (credentialRecoveryAvailable) {
+        const reason = error.code === "missing_owner" ? "旧凭据缺少本地账号信息" : "本机加密 Cloud 凭据无法读取";
+        message = reason + "。可重置本机记录，旧云端会话不会自动撤销。";
       }
-      const restoreRevision = revision;
-      const restoreToken = record.sessionToken;
-      publish({ status: "checking", message: "正在验证云账号会话" });
-      try {
-        const result = await request("/v1/auth/session", "GET", restoreToken);
-        if (restoreRevision !== revision) return status();
-        validateAccount(result);
-        record = { ...record, account: result.account, expiresAt: result.expiresAt };
-        persist(record);
-        const active = relayEnabled();
-        return publish({ status: "signed_in", account: result.account,
-          hostId: active ? record.hostId : null, scopes: active ? record.scopes : [],
-          permissionsConfigured: active, expiresAt: result.expiresAt, message: "" });
-      } catch (error) {
-        if (restoreRevision !== revision) return status();
-        if (error.code === "reauth") {
-          return resetRejectedSession();
-        }
-        return publish({ status: "unavailable", account: record.account || null,
-          hostId: null, scopes: [], permissionsConfigured: relayEnabled(),
-          expiresAt: record.expiresAt || null,
-          message: "无法联系 Cloud Auth；保留原会话，本地功能不受影响。" });
-      }
-    } catch {
-      credentialRecoveryAvailable = !record && secureAvailable() && fs.existsSync(storagePath);
-      return publish({ status: "unavailable", account: null, hostId: null, scopes: [],
-        permissionsConfigured: false, expiresAt: null,
-        canResetCredentials: credentialRecoveryAvailable,
-        message: credentialRecoveryAvailable
-          ? "本机加密 Cloud 凭据无法读取；可明确重置本机记录，旧云端会话不会自动撤销。"
-          : "系统安全凭据存储不可用；本地 Mira 不受影响。" });
+      return publish({ ...empty, status: "unavailable", canResetCredentials: credentialRecoveryAvailable, message });
     }
+    return restoreOwner();
   }
   function resetLocalCredentials() {
     if (!credentialRecoveryAvailable || record || !secureAvailable()) {
@@ -418,17 +520,17 @@ function createCloudAccountController(options) {
       canResetCredentials: false,
       message: "已重置本机 Cloud 凭据；旧云端会话未确认撤销，请在 Cloud Portal 检查并撤销旧设备。" });
   }
-  async function begin(localOwnerUserId = null, reenroll = false) {
-    if (localOwnerUserId !== null && !validLocalOwner(localOwnerUserId)) {
+  async function begin(localOwnerUserId, reenroll = false) {
+    if (!isLocalOwner(localOwnerUserId)) {
       throw new Error("本地 Mira 用户 ID 无效");
     }
     if (!secureAvailable()) throw new Error("系统安全凭据存储不可用，无法安全登录");
+    if (!record || view.status === "unavailable") throw new Error("请先恢复本机云账号状态");
     if (pending) throw new Error("已有登录流程正在等待浏览器授权");
     if (view.status === "checking") throw new Error("正在验证云账号，请稍候");
     if (record && record.sessionToken) throw new Error("请先退出当前云账号");
     if (reenroll && !status().canReenroll) throw new Error("当前设备无法重新登记");
     if (!reenroll && record?.deviceRevoked === true) throw new Error(DEVICE_REVOKED_MESSAGE);
-    if (!record) { record = { installationId: crypto.randomUUID() }; persist(record); }
     if (reenroll && !record.reenrollmentId) {
       // Reuse the candidate after a lost exchange response to avoid registering a second device.
       const recoveryRecord = { ...record, reenrollmentId: crypto.randomUUID() };
@@ -474,12 +576,14 @@ function createCloudAccountController(options) {
     clearPending();
     return publish({ status: "signed_out", message: "已取消云账号授权，可重新发起登录。" });
   }
-  async function configureHost(token, selected, expectedRevision, confirmPolicy) {
-    const host = await request("/v1/hosts", "POST", token, {});
+  async function configureHost(selected, expectedRevision, confirmPolicy) {
+    const host = await requestHost("/v1/hosts", "POST", {});
     if (expectedRevision !== revision) return null;
-    if (!host || typeof host.id !== "string") throw new Error("Cloud Host 注册响应无效");
-    const snapshot = await request("/v1/hosts/" + encodeURIComponent(host.id) + "/grants",
-      "GET", token);
+    if (!host || !host.id || typeof host.id !== "string" || host.deviceId !== record.deviceId) {
+      throw new Error("Cloud Host 注册响应无效");
+    }
+    const snapshot = await requestHost("/v1/hosts/" + encodeURIComponent(host.id) + "/grants",
+      "GET");
     if (expectedRevision !== revision) return null;
     if (!snapshot || snapshot.hostId !== host.id || snapshot.accountId !== record.account.id ||
         !Number.isSafeInteger(snapshot.revision) || snapshot.revision < 0 ||
@@ -494,8 +598,8 @@ function createCloudAccountController(options) {
       if (!await confirmPolicy(scopes) || expectedRevision !== revision) return null;
     }
     if (!existingPolicy) {
-      const policy = await request("/v1/hosts/" + encodeURIComponent(host.id) + "/grant-policy",
-        "PUT", token, { expectedRevision: snapshot.revision, scopes });
+      const policy = await requestHost("/v1/hosts/" + encodeURIComponent(host.id) + "/grant-policy",
+        "PUT", { expectedRevision: snapshot.revision, scopes });
       if (expectedRevision !== revision) return null;
       if (!policy || !Number.isSafeInteger(policy.revision) || policy.hostId !== host.id) {
         throw new Error("云端权限保存响应无效");
@@ -515,18 +619,17 @@ function createCloudAccountController(options) {
       throw new Error("只有当前绑定的 Mira 本地账户才能调整此 Host 权限");
     }
     const currentRevision = revision;
-    const token = record.sessionToken;
     const hostId = record.hostId;
     const accountId = record.account?.id;
     const stillOwner = () => currentRevision === revision &&
-      view.status === "signed_in" && record?.sessionToken === token &&
+      hostPresenceEligible() &&
       record?.hostId === hostId &&
       record?.localOwnerUserId === verifiedLocalOwnerUserId;
-    return { token, hostId, accountId, stillOwner };
+    return { hostId, accountId, stillOwner };
   }
   async function trustedHostPolicySnapshot(context) {
-    const snapshot = await request("/v1/hosts/" +
-      encodeURIComponent(context.hostId) + "/grants", "GET", context.token);
+    const snapshot = await requestHost("/v1/hosts/" +
+      encodeURIComponent(context.hostId) + "/grants", "GET");
     if (!context.stillOwner()) {
       throw new Error("云账号或本地用户已变更，权限操作已取消");
     }
@@ -540,7 +643,11 @@ function createCloudAccountController(options) {
   }
   async function readHostPolicy(verifiedLocalOwnerUserId) {
     const context = currentPolicyOwner(verifiedLocalOwnerUserId);
-    return trustedHostPolicySnapshot(context);
+    try { return await trustedHostPolicySnapshot(context); }
+    catch (error) {
+      if (error.code === "reauth" && context.stillOwner()) resetRejectedSession();
+      throw error;
+    }
   }
   async function updateHostPolicy(selectedScopes, verifiedLocalOwnerUserId,
     expectedServerRevision, confirmWidening) {
@@ -570,9 +677,9 @@ function createCloudAccountController(options) {
       }
       if (snapshot.scopes.length !== selected.length ||
           snapshot.scopes.some((scope, index) => scope !== selected[index])) {
-        const result = await request("/v1/hosts/" +
+        const result = await requestHost("/v1/hosts/" +
           encodeURIComponent(context.hostId) + "/grant-policy", "PUT",
-          context.token, { expectedRevision: snapshot.revision, scopes: selected });
+          { expectedRevision: snapshot.revision, scopes: selected });
         if (!context.stillOwner()) {
           throw new Error("云账号已变更，拒绝恢复旧用户状态");
         }
@@ -615,7 +722,7 @@ function createCloudAccountController(options) {
         : "云账号已登录，Host 权限范围已保存。实际调用仍由 Desktop Gateway 决定。" });
   }
   function requireRelayOwner(userId) {
-    if (!record?.sessionToken || !validLocalOwner(userId) || record.localOwnerUserId !== userId) {
+    if (!record?.sessionToken || !ownsSession() || userId !== localOwner) {
       throw new Error("只有绑定的 Mira 本地账户才能管理云中继");
     }
   }
@@ -629,7 +736,7 @@ function createCloudAccountController(options) {
     relayBusy = true;
     publish({ message: "" });
     try {
-      const result = await configureHost(record.sessionToken, selected, expected, confirmPolicy);
+      const result = await configureHost(selected, expected, confirmPolicy);
       if (expected !== revision) return status();
       relayBusy = false;
       return result ? publishConfiguredHost(result) : publish({ message: "已取消开启云中继。" });
@@ -642,17 +749,19 @@ function createCloudAccountController(options) {
   }
   function disableRelay(userId) {
     requireRelayOwner(userId);
-    if (!relayEnabled() && !relayBusy) return status();
+    if (!relayEnabled() && !relayBusy && !view.permissionsConfigured) return status();
     const disabled = { ...record, relayEnabled: false, permissionsConfigured: false, hostId: null, scopes: [] };
     ++revision;
     relayBusy = false;
     lastHostPresence = null;
+    // Keep the shutdown in memory even if a concurrent rotation is the
+    // first operation able to persist it.
+    record = disabled;
     try { persist(disabled); }
     catch {
       return publish({ status: "unavailable", hostId: null, scopes: [], permissionsConfigured: true,
         message: "已暂停远程访问，未能保存关闭设置。请重试，重启后可能恢复。" });
     }
-    record = disabled;
     return publish({ hostId: null, scopes: [], permissionsConfigured: false, message: "" });
   }
   function relayFailure(error, expectedRevision) {
@@ -689,7 +798,7 @@ function createCloudAccountController(options) {
         (host.availability !== "available" && host.availability !== "offline")) {
       throw invalid();
     }
-    if (host.id !== expectedHostId) {
+    if (host.id !== expectedHostId || host.deviceId !== record.deviceId) {
       throw relayTicketError(RELAY_TICKET_ERROR_CODES.HOST_MISMATCH,
         "云端返回的 Host 归属与本机 Cloud Host 不匹配，已拒绝申请 Relay 票据。");
     }
@@ -706,14 +815,13 @@ function createCloudAccountController(options) {
       throw relayTicketError(RELAY_TICKET_ERROR_CODES.NOT_CONFIGURED,
         "当前没有已完成 Host 配置的 Cloud Session，无法申请 Relay 票据。");
     }
-    const token = record.sessionToken;
     const accountId = record.account.id;
     const expectedRevision = revision;
     let host;
     try {
       // Refresh the server-owned Host lease and read the authoritative room.
       // The renderer never supplies an account, room, role, or audience.
-      host = await request("/v1/hosts", "POST", token, {});
+      host = await requestHost("/v1/hosts", "POST", {});
     } catch (error) {
       throw relayFailure(error, expectedRevision);
     }
@@ -723,7 +831,7 @@ function createCloudAccountController(options) {
     scheduleHostPresenceRefresh(hostPresenceRenewDelay(host));
     let ticket;
     try {
-      ticket = await request("/v1/service-credentials", "POST", token, {
+      ticket = await requestHost("/v1/service-credentials", "POST", {
         audience: RELAY_TRANSPORT_AUDIENCE,
         relay: { room: host.relayRoom, role: "host" },
       });
@@ -747,8 +855,8 @@ function createCloudAccountController(options) {
     const accountId = record.account.id;
     let snapshot;
     try {
-      snapshot = await request("/v1/hosts/" + encodeURIComponent(hostId) + "/grants",
-        "GET", record.sessionToken);
+      snapshot = await requestHost("/v1/hosts/" + encodeURIComponent(hostId) + "/grants",
+        "GET");
     } catch (error) {
       if (expectedRevision !== revision) {
         const aborted = new Error("Cloud Host grant request superseded");
@@ -791,7 +899,9 @@ function createCloudAccountController(options) {
     if (typeof consumer !== "function") {
       throw new Error("Relay 票据只能交给受信任的原生连接消费接口");
     }
+    const expected = revision;
     const ticket = await requestRelayHostTicket();
+    if (expected !== revision || !hostPresenceEligible()) throw relayFailure(null, expected);
     // The ticket is delivered only to trusted native code. It is never stored
     // in the renderer-visible status, local JWT/DB, or logs.
     await consumer(ticket);
@@ -807,68 +917,59 @@ function createCloudAccountController(options) {
     }
     // Do not keep displaying a cancel action that cannot cancel an exchanged bearer.
     publish({ status: "checking", message: "正在完成云账号登录…" });
+    let result;
     try {
-      const result = await request("/v1/oauth/token", "POST", null, {
+      result = await sessions.exchange({
         grant_type: "authorization_code", client_id: "mira-desktop",
         redirect_uri: CALLBACK, code: parsed.code, code_verifier: transaction.verifier,
         installation_id: transaction.installationId, platform: "desktop",
-      }).catch((error) => {
-        if (transaction.revision === revision && error.status === 400 &&
-            error.serverCode === "OAUTH_DEVICE_REVOKED") {
-          const revokedRecord = { installationId: record.installationId, deviceRevoked: true };
-          persist(revokedRecord);
-          record = revokedRecord;
-        }
-        throw error;
       });
-      if (!result || typeof result.sessionToken !== "string" ||
-          !result.sessionToken.startsWith("mcs_v1.")) throw new Error("Cloud Auth 凭据响应无效");
-      validateAccount(result);
-      if (transaction.revision !== revision) {
-        // A sign-out during the network exchange must not leave a newly
-        // issued Cloud Session usable, even though React never saw the token.
-        try { await request("/v1/auth/logout", "POST", result.sessionToken); }
-        catch { /* no bearer is retained; server TTL remains the upper bound */ }
-        return true;
-      }
-      const sessionToken = result.sessionToken;
-      const authenticatedRecord = { installationId: transaction.installationId,
-        sessionToken, account: result.account, expiresAt: result.expiresAt,
-        ...(validLocalOwner(transaction.localOwnerUserId)
-          ? { localOwnerUserId: transaction.localOwnerUserId } : {}) };
-      persist(authenticatedRecord);
-      record = authenticatedRecord;
-      publish({ status: "signed_in", account: record.account, expiresAt: record.expiresAt,
-        hostId: null, scopes: [], permissionsConfigured: false, message: "" });
+      if (transaction.revision !== revision) return true;
+      const authenticated = { installationId: transaction.installationId, ...result,
+        localOwnerUserId: transaction.localOwnerUserId };
+      persist(authenticated);
+      record = authenticated;
+      publishSession();
     } catch (error) {
       if (transaction.revision !== revision) return true;
-      const deviceRevoked = record?.deviceRevoked === true && error.status === 400 &&
-        error.serverCode === "OAUTH_DEVICE_REVOKED";
-      publish({ status: "signed_out", message: deviceRevoked
-        ? DEVICE_REVOKED_MESSAGE : "云登录失败：" + error.message });
+      const revoked = error.status === 400 && error.serverCode === "OAUTH_DEVICE_REVOKED";
+      if (revoked) {
+        record = { installationId: record.installationId, deviceRevoked: true };
+        try { persist(record); }
+        catch { publish({ ...empty, status: "unavailable", message: "无法保存设备状态，请检查系统安全存储。" }); return true; }
+      }
+      publish({ ...empty, message: revoked ? DEVICE_REVOKED_MESSAGE : "云登录失败，请重新验证。" });
+    } finally {
+      if (result && result.sessionToken !== record?.sessionToken) void sessions.discard(result.sessionToken);
     }
     return true;
   }
   async function signOut() {
-    relayBusy = false;
-    ++revision;
-    clearPending();
-    lastHostPresence = null;
-    const token = record && record.sessionToken;
-    const installationId = (record && record.installationId) || crypto.randomUUID();
-    if (record?.deviceRevoked !== true) record = { installationId };
-    persist(record);
-    publish({ status: "signed_out", account: null, hostId: null, scopes: [],
-      expiresAt: null, permissionsConfigured: false, message: "" });
+    if (!record || !localOwner || (record.sessionToken && !ownsSession())) throw new Error("请使用原本地账号退出云登录");
+    invalidateSessionWork();
+    const epoch = sessionEpoch;
+    const token = record?.sessionToken;
+    const fresh = { installationId: record.installationId };
+    if (record.deviceRevoked) fresh.deviceRevoked = true;
+    try { persist(fresh); }
+    catch {
+      if (token) void sessions.discard(token);
+      return publish({ ...empty, status: "unavailable", account: record.account,
+        message: "无法保存退出状态，已暂停远程访问。请检查系统安全存储。" });
+    }
+    record = fresh;
+    publish({ ...empty });
     if (token) {
-      try { await request("/v1/auth/logout", "POST", token); }
+      try { await sessions.logout(token); }
       catch {
-        publish({ message: "本机已退出云账号，但云端撤销未确认。可前往 Cloud Portal 撤销该设备。" });
+        if (sessionEpoch === epoch && view.status === "signed_out") {
+          publish({ message: "本机已退出云账号，但云端撤销未确认。可前往 Cloud Portal 撤销该设备。" });
+        }
       }
     }
     return status();
   }
-  return { initialize, begin, cancelAuthorization, handleCallback, enableRelay, disableRelay,
+  return { initialize, setLocalOwner, isLocalOwner, refreshSession, begin, cancelAuthorization, handleCallback, enableRelay, disableRelay,
     resetLocalCredentials, signOut, status, withRelayHostTicket,
     requestHostGrantSnapshot, readHostPolicy, updateHostPolicy, getBoundLocalOwnerUserId };
 }

@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useState } from "react";
 import { useTranslation } from "react-i18next";
 import { Cloud, LockKeyhole, RefreshCw } from "lucide-react";
 import { Button } from "@/shared/ui/Button";
@@ -6,68 +6,28 @@ import SectionCard, { SectionCardRow } from "@/shared/ui/SectionCard";
 import AppPageLayout from "@/app/Layouts/AppPageLayout";
 import { useAuth } from "@/app/providers/AuthProvider";
 
-type CloudView = Awaited<ReturnType<NonNullable<Window["cloudAccount"]>["status"]>>;
-const emptyView: CloudView = {
-  status: "checking", account: null, hostId: null, scopes: [],
-  message: "", expiresAt: null, permissionsConfigured: false,
-};
+import { useCloudAccount } from "../shared/useCloudAccount";
 
 export default function CloudAccountPage() {
-  const api = window.cloudAccount;
   const { session, isCheckingSession } = useAuth();
   const { t, i18n } = useTranslation();
   const english = i18n.resolvedLanguage?.toLowerCase().startsWith("en") ?? false;
-  const [view, setView] = useState<CloudView>(emptyView);
+  const { api, view, setView, error, setError } = useCloudAccount(isCheckingSession ? undefined : session?.user.id);
   const [busy, setBusy] = useState(false);
-  const [error, setError] = useState("");
 
-  useEffect(() => {
-    if (!api) return;
-    let active = true;
-    const dispose = api.subscribe((next) => { if (active) setView(next); });
-    void api.status().then((next) => { if (active) setView(next); })
-      .catch(() => { if (active) setError("无法读取 Cloud Account 状态"); });
-    return () => { active = false; dispose(); };
-  }, [api]);
-
-  const signIn = async () => {
-    if (!api) return;
-    setBusy(true); setError("");
+  const run = async (action: "signIn" | "signOut" | "cancelSignIn" | "retrySession" | "resetLocalCredentials") => {
+    if (!api || !session?.token || isCheckingSession) return;
+    setBusy(true);
+    setError("");
     try {
-      if (isCheckingSession || !session?.token) {
-        throw new Error("请先登录 Mira 本地账户，再关联云账号");
-      }
-      const result = view.canReenroll
+      setView(action === "signIn" && view.canReenroll
         ? await api.signIn(session.token, true)
-        : await api.signIn(session.token);
-      if (result && typeof result === "object" && "status" in result) {
-        setView(result as CloudView);
-      }
+        : await api[action](session.token));
     } catch (err) {
-      setError(err instanceof Error ? err.message : "无法发起云登录");
+      setError(err instanceof Error ? err.message : "云账号操作失败");
     } finally {
       setBusy(false);
     }
-  };
-  const cancelSignIn = async () => {
-    if (!api) return;
-    setError("");
-    try { setView(await api.cancelSignIn() as CloudView); }
-    catch (err) { setError(err instanceof Error ? err.message : "无法取消云账号授权"); }
-  };
-  const resetLocalCredentials = async () => {
-    if (!api) return;
-    setBusy(true); setError("");
-    try { setView(await api.resetLocalCredentials() as CloudView); }
-    catch (err) { setError(err instanceof Error ? err.message : "无法重置本机 Cloud 凭据"); }
-    finally { setBusy(false); }
-  };
-  const signOut = async () => {
-    if (!api) return;
-    setBusy(true); setError("");
-    try { setView(await api.signOut() as CloudView); }
-    catch (err) { setError(err instanceof Error ? err.message : "云账号退出失败"); }
-    finally { setBusy(false); }
   };
   const hasNative = Boolean(api);
   const canSignIn = hasNative && !busy && !isCheckingSession &&
@@ -105,16 +65,21 @@ export default function CloudAccountPage() {
             </div>
             {signedIn ?
               <div className="flex flex-wrap gap-2">
-                <Button variant="outline" disabled={busy} onClick={() => void signOut()}>
+                {view.status === "unavailable" && (
+                  <Button variant="outline" disabled={busy} onClick={() => void run("retrySession")}>
+                    {english ? "Verify again" : "重新验证"}
+                  </Button>
+                )}
+                <Button variant="outline" disabled={busy} onClick={() => void run("signOut")}>
                   {english ? "Sign out" : "退出云账号"}
                 </Button>
               </div> :
               view.status === "authorizing" && hasNative ?
-              <Button variant="outline" onClick={() => void cancelSignIn()}>
+              <Button variant="outline" onClick={() => void run("cancelSignIn")}>
                 {english ? "Cancel sign-in" : "取消本次授权"}
               </Button> :
               hasNative ? (
-                <Button variant="primary" disabled={!canSignIn} onClick={() => void signIn()}>
+                <Button variant="primary" disabled={!canSignIn} onClick={() => void run("signIn")}>
                   {busy ? <RefreshCw size={16} /> : <Cloud size={16} />}
                   {view.canReenroll
                     ? (english ? "Re-enroll this device" : "重新登记此设备")
@@ -129,7 +94,7 @@ export default function CloudAccountPage() {
           {view.status !== "signed_in" && view.message ? <p role="status" className="px-4 pb-3 text-sm text-text-secondary">{view.message}</p> : null}
           {view.canResetCredentials && !view.account && hasNative ? (
             <div className="px-4 pb-3">
-              <Button variant="outline" disabled={busy} onClick={() => void resetLocalCredentials()}>
+              <Button variant="outline" disabled={busy} onClick={() => void run("resetLocalCredentials")}>
                 {english ? "Reset local Cloud credentials" : "重置本机 Cloud 凭据"}
               </Button>
             </div>

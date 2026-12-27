@@ -173,7 +173,7 @@ function makeTicket(options = {}) {
   const claims = {
     iss: "mira:cloud-auth",
     sub: "account-a",
-    device_id: "device-a",
+    device_id: DEVICE_A,
     aud: RELAY_AUDIENCE,
     scope: [RELAY_SCOPE],
     relay: { room: RELAY_ROOM, role: "host" },
@@ -185,6 +185,9 @@ function makeTicket(options = {}) {
   if (options.omit) for (const key of options.omit) delete claims[key];
   return [base64urlJson(header), base64urlJson(claims), "c2lnbmF0dXJl"].join(".");
 }
+
+const DEVICE_A = "73cb16ba-7260-4fb2-a613-ad351139b57a";
+const futureExpiry = () => new Date(Date.now() + 86_400_000).toISOString();
 
 function issuedTicket(options = {}) {
   const now = options.now ?? Math.floor(Date.now() / 1000);
@@ -199,7 +202,7 @@ function issuedTicket(options = {}) {
 
 function hostPayload(overrides = {}) {
   return {
-    id: "host-1", deviceId: "device-a", displayName: "Mira Desktop",
+    id: "host-1", deviceId: DEVICE_A, displayName: "Mira Desktop",
     clientVersion: "1.0.0", availability: "available", relayRoom: RELAY_ROOM,
     registeredAt: "2026-10-25T12:00:00.000Z",
     lastAdvertisedAt: "2026-10-25T12:00:30.000Z",
@@ -239,7 +242,7 @@ function fixture() {
     if (url.endsWith("/v1/oauth/token")) return Response.json({
       sessionToken: "mcs_v1.session.secret",
       account: { id: "account-a", username: "test-a" },
-      expiresAt: "2026-12-12T00:00:00.000Z",
+      deviceId: DEVICE_A, expiresAt: futureExpiry(),
     });
     if (url.endsWith("/v1/hosts") && opts.method === "POST") {
       if (hostFailuresRemaining > 0) {
@@ -250,7 +253,7 @@ function fixture() {
         const custom = await hostHandler({ url, opts });
         if (custom) return custom;
       }
-      return Response.json({ id: "host-1", deviceId: "device-a",
+      return Response.json({ id: "host-1", deviceId: DEVICE_A,
         displayName: "Mira Desktop", clientVersion: "1.0.0",
         availability: "available", relayRoom: RELAY_ROOM,
         registeredAt: "2026-10-25T12:00:00.000Z",
@@ -287,21 +290,27 @@ function fixture() {
     }
     if (url.endsWith("/v1/auth/session")) {
       if (beforeSessionRestore) await beforeSessionRestore();
-      return Response.json({ account: { id: "account-a", username: "test-a" }, expiresAt: "2026-12-12T00:00:00.000Z" });
+      return Response.json({ account: { id: "account-a", username: "test-a" }, deviceId: DEVICE_A, expiresAt: futureExpiry() });
     }
     if (url.endsWith("/v1/auth/logout")) return new Response(null, { status: 204 });
     throw new Error("unexpected route " + url);
   };
-  const build = (overrides = {}) => createCloudAccountController({
-    app: { getPath: () => dir }, safeStorage: storage,
-    shell: { openExternal: async (url) => {
-      opened.push(url);
-      if (beforeOpenExternal) await beforeOpenExternal();
-    } },
-    notify: () => {}, fetcher, storagePath: store,
-    ...overrides,
-  });
-  return { dir, store, opened, calls, build, storage,
+  const build = (overrides = {}) => {
+    const controller = createCloudAccountController({
+      app: { getPath: () => dir }, safeStorage: storage,
+      shell: { openExternal: async (url) => {
+        opened.push(url);
+        if (beforeOpenExternal) await beforeOpenExternal();
+      } },
+      notify: () => {}, fetcher, storagePath: store,
+      ...overrides,
+    });
+    controller.setLocalOwner(7);
+    return controller;
+  };
+  const read = () => JSON.parse(storage.decryptString(fs.readFileSync(store)));
+  const save = value => fs.writeFileSync(store, storage.encryptString(JSON.stringify(value)));
+  return { dir, store, opened, calls, build, storage, fetcher, read, save,
     setOffline: (yes) => { offline = yes; },
     setStoredPolicy: (scopes) => { storedPolicy = scopes; policyRevision = 7; },
     failHostRegistration: (count = 1) => { hostFailuresRemaining = count; },
@@ -379,15 +388,15 @@ test("only a revoked installation can start explicit OAuth re-enrollment", async
   let responseCode = "OAUTH_INVALID_GRANT";
   const exchanges = [];
   const account = { id: "account-a", username: "test-a" };
-  const expiresAt = "2026-12-12T00:00:00.000Z";
+  const expiresAt = futureExpiry();
   const fetcher = async (url, opts) => {
     if (url.endsWith("/v1/oauth/token")) {
       exchanges.push(JSON.parse(opts.body));
       if (responseCode === "network") throw new Error("connection reset");
       return responseCode ? Response.json({ error: { code: responseCode } }, { status: 400 })
-        : Response.json({ sessionToken: "mcs_v1.session.secret", account, expiresAt });
+        : Response.json({ sessionToken: "mcs_v1.session.secret", account, expiresAt, deviceId: DEVICE_A });
     }
-    if (url.endsWith("/v1/auth/session")) return Response.json({ account, expiresAt });
+    if (url.endsWith("/v1/auth/session")) return Response.json({ account, expiresAt, deviceId: DEVICE_A });
     if (url.endsWith("/v1/hosts")) return Response.json(hostPayload());
     if (url.endsWith("/grants")) return Response.json({
       hostId: "host-1", accountId: account.id, revision: 0, policyConfigured: false, policyScopes: [],
@@ -589,10 +598,7 @@ test("Host policy edit rejects other local users, invalid scopes and missing own
   await controller.signOut();
   const legacy = f.build();
   await legacy.initialize();
-  await legacy.begin();
-  const state = new URL(f.opened.at(-1)).searchParams.get("state");
-  await legacy.handleCallback("mira-desktop://oauth/callback?state=" + state +
-    "&code=mca_v1.id.secret");
+  await assert.rejects(legacy.begin(), /本地 Mira 用户 ID 无效/);
   assert.equal(legacy.status().localOwnerBound, false);
   await assert.rejects(legacy.updateHostPolicy(["messages:read"], 7, 7), /绑定的 Mira 本地账户/);
   assert.equal(f.calls.filter((call) => call.url.endsWith("/grant-policy")).length, 0);
@@ -1335,14 +1341,17 @@ test("DSK-007 legacy Cloud sessions without local owner never yield Host busines
   t.after(() => fs.rmSync(f.dir, { recursive: true, force: true }));
   const account = f.build();
   await account.initialize();
-  await account.begin(); // legacy native flow, no verified owner
-  const state = new URL(f.opened.at(-1)).searchParams.get("state");
-  await account.handleCallback("mira-desktop://oauth/callback?state=" + state +
-    "&code=mca_v1.id.secret");
-  assert.equal(account.status().status, "signed_in");
-  assert.equal(account.status().localOwnerBound, false);
-  await rejectsCode(account.requestHostGrantSnapshot(), "cloud_grant_not_configured");
-  assert.equal(account.getBoundLocalOwnerUserId(), null);
+  f.save({ ...f.read(), sessionToken: "mcs_v1.legacy.secret", account: { id: "account-a", username: "owner" },
+    relayEnabled: true, hostId: "host-1", permissionsConfigured: true });
+  const restored = f.build();
+  await restored.initialize();
+  assert.equal(restored.status().status, "unavailable");
+  assert.equal(restored.status().account, null);
+  assert.equal(restored.status().canResetCredentials, true);
+  assert.equal(f.calls.length, 0);
+  assert.equal(restored.status().localOwnerBound, false);
+  await rejectsCode(restored.requestHostGrantSnapshot(), "cloud_grant_not_configured");
+  assert.equal(restored.getBoundLocalOwnerUserId(), null);
   await assert.rejects(account.begin(-7), /本地 Mira 用户 ID 无效/);
 });
 
@@ -1371,6 +1380,7 @@ test("existing v1 credentials restore without OAuth, migration or implicit Host 
   const restored = JSON.parse(f.storage.decryptString(fs.readFileSync(file)));
   assert.equal(restored.installationId, existing.installationId);
   assert.equal(restored.sessionToken, existing.sessionToken);
+  assert.equal(restored.deviceId, DEVICE_A);
   assert.equal(restored.localOwnerUserId, 7);
   assert.equal(restored.hostId, existing.hostId);
   await account.enableRelay(["threads:read"], 7);
@@ -1434,4 +1444,240 @@ test("the owner can turn off a previously enabled relay during an offline restor
   const view = await f.build().initialize();
   assert.equal(view.permissionsConfigured, false);
   assert.equal(view.status, "signed_in");
+});
+
+const ROTATED_TOKEN = "mcs_v1.rotated.fixture";
+const DEVICE_B = "51fb6485-cd41-4fec-bf4d-b61d0562b83a";
+
+function sessionFixture(t) {
+  const f = fixture();
+  t.after(() => fs.rmSync(f.dir, { recursive: true, force: true }));
+  const original = {
+    account: { id: "account-a", username: "test-a" }, deviceId: DEVICE_A,
+    expiresAt: new Date(Date.now() + 60000).toISOString(),
+  };
+  f.save({ ...original, installationId: "0e14da53-260d-456a-825a-fda2552c8a11",
+    savedAt: Date.now() - 86400000, sessionToken: "mcs_v1.original.fixture",
+    localOwnerUserId: 7, permissionsConfigured: true, relayEnabled: true,
+    hostId: "host-1", scopes: ["threads:read"] });
+  const renewed = { ...original, expiresAt: futureExpiry(), sessionToken: ROTATED_TOKEN };
+  const requests = [];
+  const build = (get, renew) => f.build({ fetcher: async (url, opts) => {
+    const route = new URL(url).pathname;
+    requests.push({ route, ...opts });
+    if (route === "/v1/auth/session") return get ? get() : Response.json(original);
+    if (route === "/v1/auth/session/renew") return renew ? renew() : Response.json(renewed);
+    return f.fetcher(url, opts);
+  } });
+  return { ...f, build, original, renewed, requests };
+}
+
+test("concurrent restore and renewal share a single rotation and both ticket steps use its new bearer", async t => {
+  const f = sessionFixture(t);
+  const rotation = Promise.withResolvers();
+  const entered = Promise.withResolvers();
+  let due = false;
+  const account = f.build(() => Response.json(due ? f.original : { ...f.original, expiresAt: futureExpiry() }),
+    () => { entered.resolve(); return rotation.promise; });
+  await account.initialize();
+  due = true;
+  const first = account.refreshSession();
+  const second = account.refreshSession();
+  await entered.promise;
+  let delivered = false;
+  const ticket = account.withRelayHostTicket(() => { delivered = true; });
+  assert.equal(f.calls.length, 0);
+  rotation.resolve(Response.json(f.renewed));
+  const [view] = await Promise.all([first, second, ticket]);
+  assert.equal(delivered, true);
+  assert.deepEqual(f.requests.map(r => r.route), ["/v1/auth/session", "/v1/auth/session",
+    "/v1/auth/session/renew", "/v1/hosts", "/v1/service-credentials"]);
+  assert.equal(f.requests[2].method, "POST");
+  assert.equal(f.requests[2].body, undefined);
+  for (const call of f.calls) assert.equal(call.opts.headers.authorization, "Bearer " + ROTATED_TOKEN);
+  assert.equal(f.read().sessionToken, ROTATED_TOKEN);
+  assert.equal(view.status, "signed_in");
+  assert.doesNotMatch(JSON.stringify(view), /mcs_v1|deviceId|localOwnerUserId/);
+  account.disableRelay(7);
+});
+
+test("a relay shutdown during renewal survives rotation and restart", async t => {
+  const f = sessionFixture(t);
+  const rotation = Promise.withResolvers();
+  const account = f.build(undefined, () => rotation.promise);
+  const ready = account.initialize();
+  account.disableRelay(7);
+  rotation.resolve(Response.json(f.renewed));
+  await ready;
+  assert.equal(f.read().sessionToken, ROTATED_TOKEN);
+  assert.equal(f.read().relayEnabled, false);
+  const restarted = f.build(() => Response.json({ ...f.original, expiresAt: futureExpiry() }));
+  assert.equal((await restarted.initialize()).permissionsConfigured, false);
+  assert.equal(restarted.getBoundLocalOwnerUserId(), null);
+  assert.equal(f.calls.length, 0);
+});
+
+test("local logout and another owner cannot read, renew or revoke the stored cloud identity", async t => {
+  const f = sessionFixture(t);
+  const account = f.build();
+  await account.setLocalOwner(null);
+  await account.initialize();
+  await account.setLocalOwner(8);
+  const view = account.status();
+  assert.equal(view.status, "unavailable");
+  assert.equal(view.account, null);
+  assert.equal(view.hostId, null);
+  assert.deepEqual(view.scopes, []);
+  assert.equal(account.getBoundLocalOwnerUserId(), null);
+  await account.refreshSession();
+  await assert.rejects(account.signOut(), /原本地账号/);
+  await assert.rejects(account.enableRelay([], 8), /绑定/);
+  assert.equal(f.requests.length, 0);
+  await account.setLocalOwner(7);
+  assert.equal(account.getBoundLocalOwnerUserId(), 7);
+  await account.setLocalOwner(null);
+  assert.equal(account.getBoundLocalOwnerUserId(), null);
+  assert.equal(account.status().account, null);
+  assert.equal(f.read().localOwnerUserId, 7);
+});
+
+for (const reason of ["sign-out", "switch"]) {
+  test("late rotation is discarded on local " + reason, async t => {
+    const f = sessionFixture(t);
+    const rotation = Promise.withResolvers();
+    const entered = Promise.withResolvers();
+    const account = f.build(undefined, () => { entered.resolve(); return rotation.promise; });
+    const ready = account.initialize();
+    await entered.promise;
+    if (reason === "switch") await account.setLocalOwner(8);
+    else await account.signOut();
+    rotation.resolve(Response.json(f.renewed));
+    await ready;
+    assert.equal(account.getBoundLocalOwnerUserId(), null);
+    assert.equal(account.status().account, null);
+    assert.notEqual(f.read().sessionToken, ROTATED_TOKEN);
+    assert.equal(f.requests.at(-1).route, "/v1/auth/logout");
+    assert.equal(f.requests.at(-1).headers.authorization, "Bearer " + ROTATED_TOKEN);
+  });
+}
+
+test("a lost rotation response requires revalidation before another renewal", async t => {
+  const f = sessionFixture(t);
+  let lost = false;
+  const account = f.build(() => lost ? new Response(null, { status: 401 }) : Response.json(f.original),
+    () => { lost = true; throw new Error("lost response"); });
+  assert.equal((await account.initialize()).status, "unavailable");
+  assert.ok(f.read().sessionToken);
+  assert.equal(account.getBoundLocalOwnerUserId(), null);
+  assert.equal((await account.refreshSession()).status, "rejected");
+  assert.equal(f.read().sessionToken, undefined);
+  assert.deepEqual(f.requests.map(r => r.route), ["/v1/auth/session", "/v1/auth/session/renew", "/v1/auth/session"]);
+});
+
+test("rotation storage failure revokes the new secret and retires the old one", async t => {
+  const f = sessionFixture(t);
+  const encrypt = f.storage.encryptString;
+  f.storage.encryptString = value => {
+    if (value.includes(ROTATED_TOKEN)) throw new Error("fixture write failure");
+    return encrypt(value);
+  };
+  const account = f.build();
+  const view = await account.initialize();
+  assert.equal(view.status, "rejected");
+  assert.equal(account.getBoundLocalOwnerUserId(), null);
+  assert.equal(f.read().sessionToken, undefined);
+  assert.equal(f.requests.at(-1).route, "/v1/auth/logout");
+  assert.equal(f.requests.at(-1).headers.authorization, "Bearer " + ROTATED_TOKEN);
+});
+
+test("a changed account, foreign device or invalid expiry never restores remote access", async t => {
+  for (const patch of [{ account: { id: "b", username: "other" } }, { deviceId: DEVICE_B },
+    { deviceId: null }, { expiresAt: "invalid" }, { expiresAt: new Date(0).toISOString() }]) {
+    const f = sessionFixture(t);
+    const account = f.build(() => Response.json({ ...f.original, ...patch }));
+    assert.equal((await account.initialize()).status, "unavailable");
+    assert.equal(account.getBoundLocalOwnerUserId(), null);
+    assert.equal(f.requests.length, 1);
+  }
+  const f = sessionFixture(t);
+  const account = f.build(undefined, () => Response.json({ ...f.renewed, deviceId: DEVICE_B }));
+  assert.equal((await account.initialize()).status, "unavailable");
+  assert.equal(f.requests.at(-1).route, "/v1/auth/logout");
+  assert.notEqual(f.read().sessionToken, ROTATED_TOKEN);
+});
+
+test("a Host for a different device cannot read or change phone grants", async t => {
+  const f = sessionFixture(t);
+  const account = f.build();
+  await account.initialize();
+  account.disableRelay(7);
+  f.setHostHandler(() => Response.json({ id: "host-1", deviceId: DEVICE_B }));
+  await account.enableRelay(["threads:read"], 7);
+  assert.equal(account.status().status, "signed_in");
+  assert.equal(account.getBoundLocalOwnerUserId(), null);
+  assert.equal(f.calls.length, 1);
+  assert.ok(f.calls[0].url.endsWith("/v1/hosts"));
+});
+
+test("automatic renewal is scheduled for the final tenth of the lifetime, capped at one day", async t => {
+  const { renewalTime } = require("./cloud-session.cjs");
+  const day = 86400000;
+  const start = Date.now();
+  t.mock.timers.enable({ apis: ["Date", "setTimeout"], now: start });
+  assert.equal(renewalTime({ savedAt: start, expiresAt: new Date(start + 30 * day).toISOString() }),
+    start + 29 * day);
+  const f = sessionFixture(t);
+  f.save({ ...f.read(), savedAt: start, relayEnabled: false });
+  const account = f.build();
+  await account.initialize();
+  t.mock.timers.tick(53999);
+  assert.equal(f.requests.length, 1);
+  t.mock.timers.tick(1);
+  assert.equal(f.requests.length, 2);
+  await account.refreshSession();
+  assert.equal(f.read().sessionToken, ROTATED_TOKEN);
+  assert.equal(f.requests.length, 3);
+  assert.equal(f.calls.length, 0);
+  await account.setLocalOwner(null);
+  t.mock.timers.tick(day);
+  assert.equal(f.requests.length, 3);
+});
+
+test("a quick owner switch serializes the next verification behind a pending rotation", async t => {
+  const f = sessionFixture(t);
+  const rotation = Promise.withResolvers();
+  const entered = Promise.withResolvers();
+  let attempts = 0;
+  const account = f.build(() => ++attempts === 1 ? Response.json(f.original) : new Response(null, { status: 401 }),
+    () => { entered.resolve(); return rotation.promise; });
+  const first = account.initialize();
+  await entered.promise;
+  await account.setLocalOwner(8);
+  const restored = account.setLocalOwner(7);
+  assert.equal(attempts, 1);
+  rotation.resolve(Response.json(f.renewed));
+  await Promise.all([first, restored]);
+  assert.equal(attempts, 2);
+  assert.equal(f.requests.filter(r => r.route.endsWith("/renew")).length, 1);
+  assert.equal(account.status().status, "rejected");
+  assert.equal(account.getBoundLocalOwnerUserId(), null);
+});
+
+test("a late 401 from the old bearer cannot reject an already rotated session", async t => {
+  const f = sessionFixture(t);
+  const issued = Promise.withResolvers();
+  const entered = Promise.withResolvers();
+  let due = false;
+  const account = f.build(() => Response.json(due ? f.original : { ...f.original, expiresAt: futureExpiry() }));
+  await account.initialize();
+  f.setServiceCredentialHandler(() => { entered.resolve(); return issued.promise; });
+  const ticket = account.withRelayHostTicket(() => assert.fail("late ticket"));
+  await entered.promise;
+  due = true;
+  await account.refreshSession();
+  issued.resolve(new Response(null, { status: 401 }));
+  await rejectsCode(ticket, RELAY_TICKET_ERROR_CODES.ABORTED);
+  assert.equal(account.status().status, "signed_in");
+  assert.equal(f.read().sessionToken, ROTATED_TOKEN);
+  account.disableRelay(7);
 });

@@ -55,7 +55,9 @@ app.on("second-instance", (_event, args) => {
 });
 
 function cloudIpcAuth(event) {
-  if (!mainWindow || event.sender !== mainWindow.webContents) {
+  if (!mainWindow || event.sender !== mainWindow.webContents ||
+      !event.senderFrame || event.senderFrame !== event.sender.mainFrame ||
+      !isAppFrame(event.senderFrame.url)) {
     throw new Error("Cloud Account IPC is only available to Mira's main window");
   }
 }
@@ -73,7 +75,7 @@ async function verifyCloudLocalOwner(token) {
   let response;
   try {
     response = await net.fetch(getBackendUrl() + "/me", {
-      method: "GET",
+      method: "GET", redirect: "error",
       headers: { authorization: "Bearer " + token, accept: "application/json" },
       signal: AbortSignal.timeout(8000),
     });
@@ -110,13 +112,35 @@ async function fetchBrowserSettings(token, proxy) {
   return { profileId: id, proxy: body.data.proxy };
 }
 
-ipcMain.handle("cloud-account:login", async (event, localAccessToken, reenroll) => {
+// A late /me response must never reinstall the owner after a local logout.
+let cloudOwnerRevision = 0;
+ipcMain.handle("cloud-account:local-session", async (event, token) => {
   cloudIpcAuth(event);
-  if (!cloudAccount) throw new Error("Cloud Account not initialized");
+  const revision = ++cloudOwnerRevision;
+  cloudAccount.setLocalOwner(null);
+  if (token === null) return;
+  const owner = await verifyCloudLocalOwner(token);
+  if (revision === cloudOwnerRevision) await cloudAccount.setLocalOwner(owner);
+});
+
+function cloudOwnerAction(channel, action) {
+  ipcMain.handle(channel, async (event, token, ...args) => {
+    cloudIpcAuth(event);
+    const revision = cloudOwnerRevision;
+    const owner = await verifyCloudLocalOwner(token);
+    if (revision !== cloudOwnerRevision || !cloudAccount.isLocalOwner(owner)) {
+      throw new Error("本地登录已变化，请重试");
+    }
+    const result = await action(owner, event, token, ...args);
+    if (revision !== cloudOwnerRevision) throw new Error("本地登录已变化，请重试");
+    return result;
+  });
+}
+
+cloudOwnerAction("cloud-account:login", async (localOwnerUserId, event, localAccessToken, reenroll) => {
   if (!cloudCallbackRegistered) {
     throw new Error("当前桌面构建无法接收 Mira Cloud OAuth 回调；请使用已安装并注册协议的 Electron 版本。");
   }
-  const localOwnerUserId = await verifyCloudLocalOwner(localAccessToken);
   if (reenroll === true) {
     if (!cloudAccount.status().canReenroll) throw new Error("当前设备无法重新登记");
     const { response } = await dialog.showMessageBox(mainWindow, {
@@ -130,21 +154,13 @@ ipcMain.handle("cloud-account:login", async (event, localAccessToken, reenroll) 
     });
     if (response !== 1) return cloudAccount.status();
     cloudIpcAuth(event);
-    return cloudAccount.begin(await verifyCloudLocalOwner(localAccessToken), true);
+    if (await verifyCloudLocalOwner(localAccessToken) !== localOwnerUserId) throw new Error("本地登录已变化");
+    return cloudAccount.begin(localOwnerUserId, true);
   }
   return cloudAccount.begin(localOwnerUserId);
 });
-ipcMain.handle("cloud-account:read-host-policy", async (event, localAccessToken) => {
-  cloudIpcAuth(event);
-  if (!cloudAccount) throw new Error("Cloud Account not initialized");
-  const localOwnerUserId = await verifyCloudLocalOwner(localAccessToken);
-  return cloudAccount.readHostPolicy(localOwnerUserId);
-});
-ipcMain.handle("cloud-account:update-host-policy", async (event, scopes, expectedRevision,
-  localAccessToken) => {
-  cloudIpcAuth(event);
-  if (!cloudAccount) throw new Error("Cloud Account not initialized");
-  const localOwnerUserId = await verifyCloudLocalOwner(localAccessToken);
+cloudOwnerAction("cloud-account:read-host-policy", owner => cloudAccount.readHostPolicy(owner));
+cloudOwnerAction("cloud-account:update-host-policy", (localOwnerUserId, event, _token, scopes, expectedRevision) => {
   return cloudAccount.updateHostPolicy(scopes, localOwnerUserId, expectedRevision,
     async (addedScopes) => {
       cloudIpcAuth(event);
@@ -162,14 +178,7 @@ ipcMain.handle("cloud-account:update-host-policy", async (event, scopes, expecte
       return response === 1;
     });
 });
-ipcMain.handle("cloud-account:cancel-login", (event) => {
-  cloudIpcAuth(event);
-  if (!cloudAccount) throw new Error("Cloud Account not initialized");
-  return cloudAccount.cancelAuthorization();
-});
-ipcMain.handle("cloud-account:enable-relay", async (event, scopes, localAccessToken) => {
-  cloudIpcAuth(event);
-  const owner = await verifyCloudLocalOwner(localAccessToken);
+cloudOwnerAction("cloud-account:enable-relay", (owner, event, _token, scopes) => {
   return cloudAccount.enableRelay(scopes, owner, async (policy) => {
     cloudIpcAuth(event);
     const { response } = await dialog.showMessageBox(mainWindow, {
@@ -181,20 +190,11 @@ ipcMain.handle("cloud-account:enable-relay", async (event, scopes, localAccessTo
     return response === 1;
   });
 });
-ipcMain.handle("cloud-account:disable-relay", async (event, localAccessToken) => {
-  cloudIpcAuth(event);
-  return cloudAccount.disableRelay(await verifyCloudLocalOwner(localAccessToken));
-});
-ipcMain.handle("cloud-account:reset-credentials", (event) => {
-  cloudIpcAuth(event);
-  if (!cloudAccount) throw new Error("Cloud Account not initialized");
-  return cloudAccount.resetLocalCredentials();
-});
-ipcMain.handle("cloud-account:logout", (event) => {
-  cloudIpcAuth(event);
-  if (!cloudAccount) throw new Error("Cloud Account not initialized");
-  return cloudAccount.signOut();
-});
+cloudOwnerAction("cloud-account:disable-relay", owner => cloudAccount.disableRelay(owner));
+cloudOwnerAction("cloud-account:cancel-login", () => cloudAccount.cancelAuthorization());
+cloudOwnerAction("cloud-account:retry-session", () => cloudAccount.refreshSession());
+cloudOwnerAction("cloud-account:reset-credentials", () => cloudAccount.resetLocalCredentials());
+cloudOwnerAction("cloud-account:logout", () => cloudAccount.signOut());
 
 const BACKEND_START_TIMEOUT_MS = 15000;
 const DEV_BACKEND_START_TIMEOUT_MS = 60000;
