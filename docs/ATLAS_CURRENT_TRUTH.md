@@ -1,7 +1,7 @@
 ---
 status: current
 owner: atlas / runtime
-last_verified: 2026-12-21
+last_verified: 2026-12-27
 layer: wiki
 module: Atlas
 feature: AtlasRuntimeTruth
@@ -29,7 +29,7 @@ related:
 ```text
 Collection / Document / DocumentVersion
   -> 文本规范化与切片
-  -> 显式授权的 Embedding Provider
+  -> 已选择的本机模型或已授权的云端模型
   -> FTS5（CJK bigram）+ sqlite-vec 索引代
   -> 加权 RRF 检索
   -> AtlasReader
@@ -82,7 +82,8 @@ Collection / Document / DocumentVersion
 ## 4. 模型配置与文本外发
 
 - Atlas 使用**独立的加密 Embedding 模型设置**，不读取全局语言模型绑定，也不进入全局模型角色选择器。
-- 支持 Cloudflare Workers AI 与 OpenAI-compatible Embedding；配置包含 provider、model、dimensions、endpoint、credential 与显式 `allowCloudTextEgress`。凭据用 AES-256-GCM 加密保存，读取接口不返回明文。
+- 桌面版可选择本机 BGE-small-zh-v1.5（512 维）。本机无需外发授权或密钥。与记忆共用按需启动的推理子进程，分开维护向量、索引、检索策略和授权。升级时保留原配置，包括未配置、已授权和已撤销状态。只有主动变更模型指纹才会安排换代，原文保留。切到本机会替换原云端配置，再切回需重新填写凭据并授权。
+- 云端支持 Cloudflare Workers AI 与 OpenAI-compatible Embedding；配置包含 provider、model、dimensions、endpoint、credential 与显式 `allowCloudTextEgress`。凭据用 AES-256-GCM 加密保存，读取接口不返回明文。
 - 保存配置会清除之前的“连接已验证”状态；显式连接测试只向 Provider 发送固定合成测试文本，不代表真实文档质量。启动与「重新自检」只验证本地依赖，不探测云端凭证。
 - 授权撤销或配置变更先撤销旧 Provider 的准入，再异步切换；旧请求可能已经到达 Provider，但后续批次会被 fencing。纯 `lexical` 检索不需要模型或外发授权。
 
@@ -104,7 +105,7 @@ Collection / Document / DocumentVersion
 
 - **内置 MCP 连接器** `builtin~atlas` 使用进程内传输，向当前本地对话暴露只读工具 `atlas_list / atlas_search / atlas_read`（`atlas-mcp/v1`），不提供写入或管理工具。
 - 进入 Agent 工具面需要同时满足：宿主与协议自检成功、Embedding 配置已验证、至少有一个含文档的可用集合、索引检查通过，并且当前本地登录账号显式开启 Agent Access（`GET/PUT /atlas/agent`、`POST /atlas/agent/check`）。连接器存在或自检成功不等于自动授权。
-- 内置 MCP 的调用仍需经过 Pi 工具发现、Mira Harness 的授权/审批与工具范围校验；它不能绕过 `settings.allowCloudTextEgress`，也不把资料自动发送给对话模型，除非当前会话拥有该工具并实际调用。
+- 内置 MCP 的调用仍需经过 Pi 工具发现、Mira Harness 的授权/审批与工具范围校验；它不能绕过云端的 `settings.allowCloudTextEgress`，也不把资料自动发送给对话模型，除非当前会话拥有该工具并实际调用。
 - **独立 stdio MCP** `atlas-mcp` 使用显式数据库路径与独立进程环境，提供同一组只读工具；它不依赖桌面进程，也不共享桌面加密配置。独立客户端必须自行配置 Embedding Provider 与外发授权。
 
 ## 6. 与旧 Knowledge Base / RAG 的关系
