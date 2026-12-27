@@ -233,7 +233,8 @@ export async function submitHostChat({
   return startDurableChat({preferenceGrant,localReader:!isRemoteCaller,onAdmitted,threadId,userId,assistantMessageId,parentId,
     goalText:getNormalizedMessageText(latest).trim()||"回答用户当前问题",
     effortModels:prepared.effortModels,
-    runtimeInput:{memoryScope,messages:prepared.messages,durableChildEnabled:prepared.durableChildEnabled,nativeModelProvider:prepared.nativeModelProvider,requestContextMessages,params:roleLlmParams,
+    runtimeInput:{...(!appendRequest && !channelBinding && !isRemoteCaller && localBrowserToken ? {desktopOrigin:true as const} : {}),
+      memoryScope,messages:prepared.messages,durableChildEnabled:prepared.durableChildEnabled,nativeModelProvider:prepared.nativeModelProvider,requestContextMessages,params:roleLlmParams,
       workspaceRoot,requestedToolGroupIds:body.requestedToolGroupIds, ...(channelAccess && { channelAccess })},
     persistParent:()=>{
       // The append implementation checks tail, duplicate and pending

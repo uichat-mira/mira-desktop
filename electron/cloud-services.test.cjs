@@ -103,6 +103,30 @@ test("discovery requires a capable child and explicit opt-in, with separate agen
   assert.deepEqual(f.list()[0].tools, []);
 });
 
+test("confirms only the active agent choice after a live catalog check", async t => {
+  const f = fixture(t);
+  f.ready();
+  await f.api.refresh();
+  const { key } = f.list()[0];
+  f.api.change(key, "enable");
+  await flush();
+  const job = f.sent[0];
+  assert.equal(job.allowAgent, false);
+  f.result(job, ["search"]);
+  const check = requestId => f.child.emit("message", { channel: CHANNEL, type: "check", id: job.id, requestId });
+  check("before");
+  f.api.change(key, "allow");
+  assert.deepEqual(f.sent.at(-1), { channel: CHANNEL, type: "permission", id: job.id, allowAgent: true });
+  check("allowed");
+  await flush();
+  assert.deepEqual(f.sent.at(-1), { channel: CHANNEL, type: "confirmed", id: job.id, requestId: "allowed" });
+  f.state.services = [];
+  check("withdrawn");
+  await flush();
+  assert.equal(f.sent.at(-1).type, "retire");
+  assert.deepEqual(f.sent.filter(m => m.type === "confirmed").map(m => m.requestId), ["allowed"]);
+});
+
 test("icon-only refresh preserves preference, grant revisions, withdrawals and failures stop stale tools", async t => {
   const f = fixture(t);
   f.ready();

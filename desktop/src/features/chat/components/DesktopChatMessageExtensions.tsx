@@ -16,6 +16,7 @@ import { getChatMediaPreviewUrl } from "@/shared/api/thread";
 import type { ChatMessage } from "@/shared/uchat/core";
 import type { UChatMessageExtensionProps } from "@/shared/uchat/ui";
 import { autoReadEnabled, AUTO_READ_CHANGED, REPLY_COMPLETED } from "@/shared/lib/autoRead";
+import { CloudChatOutput } from "./CloudChatOutput";
 import { MemoryChatOutput } from "./MemoryChatOutput";
 import { ScheduleProposalOutput } from "./ScheduleProposalOutput";
 import { SkillReportOutput } from "./SkillReportOutput";
@@ -305,6 +306,7 @@ export function DesktopChatMessageExtensions({
         />
         <SkillReportOutput message={message} />
         <ScheduleProposalOutput message={message} />
+        <CloudChatOutput message={message} onRequestLayout={onRequestLayout} />
         <MemoryChatOutput message={message} onRequestLayout={onRequestLayout} />
       </>
     );

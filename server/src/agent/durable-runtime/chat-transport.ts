@@ -9,6 +9,7 @@ import {
 } from "@ui-chat-mira/core/durable-events";
 import { assistantDurablePublicChunk, assistantDoneChunk, assistantTextDeltaChunk, assistantFinishChunk, toAssistantSseChunk } from "@/services/chat-stream-events";
 import { getSqlite } from "@/db";
+import { isCloudTool, localCloudReader } from "./cloud-turn";
 import { localScheduleAuthor } from "@/schedules/proposal-authority";
 import { scheduleRunChanged } from "@/schedules/session";
 import { messageRepository } from "@/db/repositories";
@@ -32,7 +33,7 @@ import { badRequest, notFound, createRouteError } from "@/utils/route-errors";
 
 export const isDurableChatRun=(run:AgentRun)=>run.runtimeInput?.durableCandidate===true;
 type NativeHandle=Awaited<ReturnType<typeof openConfiguredDurableApprovalMain>>;
-type PublicRunInput=Pick<AgentRunRuntimeInput,"memoryScope"|"channelAccess"|"messages"|"requestContextMessages"|"params"|"workspaceRoot"|"requestedToolGroupIds"|"durableChildEnabled"|"nativeModelProvider">;
+type PublicRunInput=Pick<AgentRunRuntimeInput,"desktopOrigin"|"memoryScope"|"channelAccess"|"messages"|"requestContextMessages"|"params"|"workspaceRoot"|"requestedToolGroupIds"|"durableChildEnabled"|"nativeModelProvider">;
 // Visibility belongs to the authenticated reader, including when a different
 // device reattaches to a run that started locally.
 function readerFrame(frame:DurablePublicFrame,local:boolean):DurablePublicFrame {
@@ -448,6 +449,8 @@ export async function decideDurableChat(run:AgentRun,userId:number,approvalId:st
   const live=active.get(run.id);
   if(!live?.handle||!approvalId)throw badRequest("Durable approval is no longer attached");
   const pending=(await live.handle.pending()).find(p=>p.identity.approvalId===approvalId);
+  if (pending && isCloudTool(pending.identity.toolId) && (current || !localCloudReader(run, localBrowserToken)))
+    throw badRequest("请在发起对话的本机账号中确认云服务操作。");
   if(pending&&allow&&pending.identity.toolId==="chujie_act"&&
      (!localBrowserToken||!live.refreshBrowserAuthority||!await live.refreshBrowserAuthority(localBrowserToken)))
     throw badRequest("Native browser approval requires the original live local profile and thread");

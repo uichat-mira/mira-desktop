@@ -1,3 +1,4 @@
+import { cloudFingerprint, invokeCloudTool, isCloudTool } from "./cloud-turn";
 import { defineSignal, SubmissionSettled, type Harness, type HookApi, type TaskId, type ConversationId, type ToolHookCall, type ToolExecutionApi, type Tx, type EntryId } from "@earendil-works/pi-durable";
 import { BACKGROUND_CONTEXT as ctx, type Context } from "@earendil-works/chord/context";
 import { obj, bool } from "@earendil-works/pi-schema";
@@ -26,6 +27,7 @@ export type DurableApprovalIdentity = {
 import { currentChujieProfileBinding } from "@/services/chujie-observation.service";
 import { externalMcpBindingFingerprint } from "@/mcp/external";
 const definitionHash = (name: string, state: DurableHostContext) => {
+  if (isCloudTool(name)) return cloudFingerprint(state, name);
   const d = getToolImplementation(name)?.definition;
   const browser=name==="chujie_look"||name==="chujie_act";
   const binding=d?.source==="external"?externalMcpBindingFingerprint(name, state):browser?currentChujieProfileBinding():undefined;
@@ -69,7 +71,7 @@ export async function gateBeforeTool(state:DurableHostContext, call:ToolHookCall
   let b = await api.memo<JsonValue>(memoName, context) as unknown as Boundary | undefined;
   if (!b) {
     let frozen:FrozenNativeCall;
-    try { frozen=freezeNativeCall(call.name,call.arguments); }
+    try { frozen=freezeNativeCall(call.name,call.arguments,state); }
     catch(error){return {block:error instanceof Error?error.message:String(error)};}
     const p=policy(state,frozen);
     if (p.deny) return {block:"Current policy denies this invocation."};
@@ -101,6 +103,10 @@ export async function executeGatedTool(state:DurableHostContext, name:string,arg
   if (b.approval) {
     const d = await api.readSignal(approvalSignal,key(b),context);
     if (d?.kind !== "value" || !d.value.allow) return blocked("No exact approval.");
+  }
+  if (isCloudTool(name)) {
+    if (!b.approval) return blocked("This operation needs explicit permission.");
+    return invokeCloudTool(state, b.frozen, b.nativeCallId, context.abortSignal);
   }
   return invokeFrozenNativeCall(state,b.frozen,Boolean(b.approval),context.abortSignal);
 }

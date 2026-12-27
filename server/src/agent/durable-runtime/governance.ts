@@ -1,3 +1,4 @@
+import { cloudFingerprint, cloudTool, isCloudTool } from "./cloud-turn";
 import { messageText } from "../configured-context-window";
 import { MEMORY_TOOL, SESSION_SEARCH, memoryCall, memoryTool, sessionSearchTool } from "@/tools/native/memory.tool";
 import { currentMemoryScope, memoryToolAllowed, isMemoryTool } from "./memory-authority";
@@ -57,6 +58,7 @@ function reconciliationOf(entry:EntryRecord|undefined):ReconciliationReceipt|und
 // native conversation owns disclosure: initial non-deferred registrations
 // and later modelTools.add entries. No additional disclosure ledger.
 const fingerprint=(id:string, state?: DurableHostContext)=>{
+  if (isCloudTool(id)) return state && cloudFingerprint(state, id);
   const d=getToolImplementation(id)?.definition;
   if(!d)return undefined;
   const browser=id==="chujie_look"||id==="chujie_act";
@@ -115,13 +117,14 @@ export function createDurableGovernance(state: DurableHostContext, durableApprov
   // On resume, the initial non-deferred set is immutable. Pi owns all
   // subsequent loads through the persisted modelTools filter.
   const initial=new Set(initialOffered??state.toolExposure?.exposedTools??[]);
-  for(const id of [...initial])if(getToolImplementation(id)?.definition.source==="external")initial.delete(id);
+  for(const id of [...initial])if(isCloudTool(id) || getToolImplementation(id)?.definition.source==="external")initial.delete(id);
   const canonicalId=(name:string)=>names.id(name);
   const eligibleIds=new Set(state.toolExposure?.eligibleTools??[]);
   const visibleIds=new Set((state.toolExposure?.toolMeta??[]).map(meta=>meta.toolId));
   const revoked=new Set<string>();
   const allowed = (name: string) => withAuthority(()=>{
     if(revoked.has(name))return false;
+    if (isCloudTool(name) && (!durableApproval || options.parentAllows || source)) return false;
     if (isMemoryTool(name) && (!durableApproval || options.parentAllows ||
         getToolImplementation(name) !== (name === MEMORY_TOOL ? memoryTool : sessionSearchTool) || !memoryToolAllowed(state))) return false;
     if (source && (!source.file || !initial.has(name) || !isScheduleRead(name))) return false;
@@ -134,7 +137,7 @@ export function createDurableGovernance(state: DurableHostContext, durableApprov
     if (options.delegation?.name === name) return true;
     const eligible=Boolean(eligibleIds.has(name) && visibleIds.has(name) &&
       !!fingerprints[name] && fingerprints[name] === fingerprint(name, state) &&
-      resolveToolRuntimeReadiness(name).state !== "unavailable");
+      (isCloudTool(name) || resolveToolRuntimeReadiness(name).state !== "unavailable"));
     if(!eligible)revoked.add(name);
     return eligible;
   });
@@ -180,6 +183,8 @@ export function createDurableGovernance(state: DurableHostContext, durableApprov
         return withAuthority(async()=>{
         const id=canonicalId(call.name);
         const discovery=call.name===TOOL_SEARCH_TOOL_NAME;
+        if (id && isCloudTool(id) && api.conversationId !== ROOT_CONVERSATION_ID)
+          return { block: "This action requires the original local conversation." };
         if ((source && discovery) || blocked() || (!discovery && (!id || !allowed(id)))) return { block: "Tool is unavailable in the current governed scope." };
         const skillPath = id === "read" ? call.arguments.path : id === "write" ? call.arguments.skillUri : undefined;
         if (typeof skillPath === "string" && (id === "write" || skillPath.trim().startsWith("skill:/"))) {
@@ -245,7 +250,7 @@ export function createDurableGovernance(state: DurableHostContext, durableApprov
   const registrationFor = (meta: (typeof toolMeta)[number]): ToolRegistration => {
     const cached = registrations.get(meta.toolId);
     if (cached) return cached;
-    const definition=getToolImplementation(meta.toolId)!.definition;
+    const definition = cloudTool(state, meta.toolId)?.definition ?? getToolImplementation(meta.toolId)!.definition;
     const schema = createProviderVisibleInputSchema(definition.inputSchemaByExposure?.agent_intent ?? definition.inputSchema);
     const registration = defineTool({
         name: names.name(meta.toolId)!,

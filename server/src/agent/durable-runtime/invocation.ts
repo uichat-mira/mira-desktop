@@ -5,6 +5,7 @@ import { isSharedAudience } from "@/integrations/pi-channel/bindings";
 import { executeHarnessInvocation, getHarnessInvocationModelContent } from "@/harness/invocations";
 import { getHarnessLlmContentImages, getHarnessLlmContentText, type HarnessLlmImageBlock } from "@/harness/llm-content";
 import { createHarnessEnvironmentSnapshot } from "@/harness/environment";
+import { cloudTool, cloudApproval, isCloudTool } from "./cloud-turn";
 import { getToolImplementation } from "@/harness/registry";
 import { readTool } from "@/tools/native/read.tool";
 import { assertScheduleAuthority, withScheduleRead } from "@/schedules/authority";
@@ -34,8 +35,8 @@ export type NativeInvocationResult = {
   reconciliation?: {toolId:string;argsHash:string};
   images?: HarnessLlmImageBlock[];
 };
-export function freezeNativeCall(toolId:string, raw:Record<string,unknown>):FrozenNativeCall {
-  const definition=getToolImplementation(toolId)?.definition;
+export function freezeNativeCall(toolId:string, raw:Record<string,unknown>, state?:DurableHostContext):FrozenNativeCall {
+  const definition = isCloudTool(toolId) ? state && cloudTool(state, toolId)?.definition : getToolImplementation(toolId)?.definition;
   if(!definition)throw Error("Tool revoked.");
   const normalized=normalizeWorkspaceBoundaryArgs(definition,raw);
   if("rejectReason" in normalized)throw Error(normalized.rejectReason);
@@ -48,10 +49,13 @@ const environmentFor=(state:DurableHostContext)=>state.workspaceRoot?createHarne
 /** Project the tool execution contract into the native approval hook.
  * No separate Agent-domain approval policy. */
 export function nativeInvocationPolicy(state:DurableHostContext,call:FrozenNativeCall):AgentPolicyDecision {
-  const definition=getToolImplementation(call.toolId)?.definition;
+  const cloud = cloudTool(state, call.toolId);
+  const definition = isCloudTool(call.toolId) ? cloud?.definition : getToolImplementation(call.toolId)?.definition;
   const identity={toolId:call.toolId,inputHash:call.inputHash};
   if(!definition)return {...identity,type:"deny",reason:"Tool revoked."};
   const decision=evaluateInvocationApproval({definition,args:call.args,userId:state.userId,agentThreadId:state.threadId,environment:environmentFor(state),inputHash:createInvocationInputHash(call.args)});
+  // A risk threshold cannot consent to sending private data to a model.
+  if (cloud && decision.type !== "deny") return { ...identity, type: "require_approval", reason: cloudApproval(state, cloud) };
   if (isSharedAudience(state.channelAccess) && decision.scope === "workspace") {
     return { ...identity, type: "deny", reason: "This file is outside the conversation workspace." };
   }

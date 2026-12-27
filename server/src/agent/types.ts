@@ -420,6 +420,8 @@ export interface AgentRunRuntimeInput {
   /** Frozen account-owned Pi provider identity, never credentials. */
   nativeModelProvider?: string;
   /** Original local Desktop login. A live session is still required to draft or confirm. */
+  /** Set only by the local Desktop send path, never by a Host append. */
+  desktopOrigin?: true;
   localScheduleAuthor?: { profileId: string; sessionId: string };
   nativeExecution?: import("./execution-settings").NativeExecutionPolicy;
   nativeEffort?: { main:import("@ui-chat-mira/core/agent-effort").AgentEffort; child?:import("@ui-chat-mira/core/agent-effort").AgentEffort };

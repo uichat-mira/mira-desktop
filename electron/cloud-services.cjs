@@ -173,6 +173,10 @@ function createCloudServices({ request, save, notify, fetcher, origin }) {
       pump();
     }
     if (action === "enable") enqueue(key);
+    const job = jobs.get(key);
+    if (job?.deadline && (action === "allow" || action === "deny")) {
+      send({ type: "permission", id: job.id, allowAgent: action === "allow" });
+    }
     notify();
   }
 
@@ -212,7 +216,8 @@ function createCloudServices({ request, save, notify, fetcher, origin }) {
       job.deadline = Math.min(expiresAt, validUntil, Date.parse(session.expiresAt));
       const ownerId = session.localOwnerUserId;
       if (job.deadline <= Date.now() || !send({ type: "discover", id: job.id, ownerId, binding: key,
-        endpoint, token, expiresAt: job.deadline })) return fail(job);
+        label: service.appName + " · " + service.name, scopes: service.scopes,
+        allowAgent: preferences.get(key) === true, endpoint, token, expiresAt: job.deadline })) return fail(job);
       job.timer = setTimeout(() => fail(job), Math.min(job.deadline - Date.now(), 30000));
       job.timer.unref();
     } catch (error) {
@@ -243,6 +248,15 @@ function createCloudServices({ request, save, notify, fetcher, origin }) {
       return;
     }
     const job = [...jobs.values()].find(item => item.id === message.id);
+    if (message.type === "check" && typeof message.requestId === "string") {
+      const current = () => job?.state === "ready" && jobs.get(job.key) === job &&
+        preferences.get(job.key) === true && job.deadline > Date.now();
+      if (!current()) return;
+      void refresh().then(() => {
+        if (current() && phase === "ready") send({ type: "confirmed", id: job.id, requestId: message.requestId });
+      });
+      return;
+    }
     if (!job || job.state !== "discovering" || !job.deadline) return;
     if (message.type !== "tools" || !Array.isArray(message.names) ||
         !message.names.every(n => typeof n === "string" && n.length <= 128) ||

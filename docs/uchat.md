@@ -291,6 +291,14 @@ attachments[]
 
 2026-12-11 候选验证：Mac Node 26.13.1 / Electron 45.1.0，聊天相关 40 文件 276 测试通过；实际 Electron + Host + Pi Durable 使用隔离 loopback 模型协议夹具，两个 Durable 线程和一个普通问答线程的三次模型请求同时在途，刷新后逐线程重新订阅两个 Durable Run，取消其中一个不影响另一个完成，三次 POST 无重复提交、每线程一条 user/assistant、内容不串线。复现命令：`pnpm smoke:electron:chat:mac --durable-fixture --thread-concurrency`（仅测试进程 NO_PROXY 包含 localhost/127.0.0.1）。这是候选证据，不代表已合入 dev 或通过整个 DSK-040 验收；真实模型、跨平台及并行审批/共享工具竞争仍待验证。
 
+### Mira ID 云连接器（AGT-203）
+
+只有从本机登录会话主动发送的普通主对话能使用云连接器。临时对话、Host 追加、远程请求、渠道、子任务和定时任务均不继承。已启用且允许智能体使用的服务进入现有 MCP 目录，Pi 的 `tool_search` 按需加载具体工具。
+
+UChat 从当前 Run 取回冻结的操作、参数、服务、授权范围和实际模型接收方。所有云结果均按受保护数据处理，包含未分类结果。一次批准同时允许执行所示操作和交给所示模型生成一次回答。自动审批阈值不代替这次许可。账号、应用授权、工具定义或模型接收端变化后，需要重新发起。
+
+原始结果最多在内存等候 60 秒。交付时关闭后续工具调用。模型回答可能复述私人数据，UChat 仅以纯文本在本机短时显示，最长两分钟。消息、公共流、轨迹、历史、自动压缩、记忆与朗读仅见状态提示。过期后如需再次处理，须重新授权。验证见 `cloud-turn.integration.test.ts` 与 `DesktopChatMessageExtensions.test.tsx`。
+
 ### 7.0.1 智能体自动审批设置（SMOKE-04）
 
 Desktop integration 在现有模型/执行强度菜单增加 Thread 自动审批选择；Welcome draft 在创建 Thread 时一并提交，切换视图不改变其他线程配置。Thread metadata `toolApprovalThreshold` 仅传递 off/low/medium/high/null（null 继承）。账号默认由 Host /agent-approval-settings 持有，Composer 在保存期间仅禁止当前线程发送及冲突设置。普通审批由现有工具执行合同及 Pi Durable 所有；UChat 不自行审批、不复制评级或权限规则。具体规则与验收边界见 TOOL_CURRENT_TRUTH §0.18 SMOKE-04。

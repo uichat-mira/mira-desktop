@@ -4,6 +4,8 @@ import { routeHandler } from "@/utils/route-errors";
 import { success } from "@/utils/index";
 import { successEnvelope, errorEnvelope } from "@/routes/schema-helpers";
 import { notFound, badRequest } from "@/utils/route-errors";
+import { localCloudAnswer } from "./durable-runtime/cloud-models";
+import { isCloudTool, localCloudReader } from "./durable-runtime/cloud-turn";
 import type { AgentRun } from "./types";
 import { getAgentRunById } from "./run-read";
 import { attachDurableChat, cancelDurableChat, decideDurableChat, isDurableChatRun, readDurableChatRun, recoverDurableChat } from "./durable-runtime/chat-transport";
@@ -129,11 +131,26 @@ const registerAgentRoutes: FastifyPluginAsync = async (app: FastifyInstance) => 
       }
 
       if(isDurableChatRun(visibleRun)){
-        return success(await readDurableChatRun(visibleRun,authUser.id));
+        const result = await readDurableChatRun(visibleRun, authUser.id);
+        if (result.pendingApproval && isCloudTool(result.pendingApproval.toolId) &&
+            !localCloudReader(visibleRun, localBrowserToken(request))) {
+          return success({ ...result, pendingApproval: undefined });
+        }
+        return success(result);
       }
       return success(visibleRun);
     }),
   );
+
+  app.get<{Params:AgentRouteParams}>("/agent/runs/:runId/local-answer", routeHandler("读取本机回答失败", async(request, reply) => {
+    reply.header("Cache-Control", "no-store");
+    const token = localBrowserToken(request);
+    const run = token && request.authUser && verifyRunOwnership(
+      getAgentRunById((request.params as AgentRouteParams).runId), request.authUser.id);
+    if (!run || !isDurableChatRun(run)) throw notFound("Agent run not found");
+    const answer = localCloudAnswer(run, token);
+    return success(answer ? { ...answer, threadId: run.threadId, messageId: run.assistantMessageId } : null);
+  }));
 
   app.get<{Params:AgentRouteParams}>("/agent/runs/:runId/events",routeHandler("获取 Durable 事件失败",async(request,reply)=>{
     if(!request.authUser)throw notFound("Agent run not found");
@@ -212,7 +229,7 @@ const registerAgentRoutes: FastifyPluginAsync = async (app: FastifyInstance) => 
       }
 
       if(isDurableChatRun(visibleRun)){
-        return success(await decideDurableChat(visibleRun,authUser.id,request.body?.approvalId,false));
+        return success(await decideDurableChat(visibleRun,authUser.id,request.body?.approvalId,false,localBrowserToken(request)));
       }
       if (TERMINAL_AGENT_RUN_STATUSES.has(visibleRun.status)) return success(visibleRun);
       throw badRequest("Historical Agent runs are read-only and cannot resume under the Durable Host");

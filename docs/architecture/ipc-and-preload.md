@@ -247,7 +247,7 @@ Remote V1 Tailscale pairing and cloud account remain separate.
 - Manual packaged-app callback smoke remains required on Windows/macOS before
   claiming native end-to-end acceptance.
 
-## DSK-098 / AGT-202 · Mira ID 云连接器
+## DSK-098 / AGT-202 / AGT-203 · Mira ID 云连接器
 
 桌面端消费 [Cloud Auth V1 服务目录与凭据](https://github.com/uichat-mira/cloud-auth/blob/prod/docs/open-platform-service-credentials-v1.md)。
 登录与本地属主验证沿用 Cloud Account。只有受管 Backend 在私有通道
@@ -257,8 +257,11 @@ Remote V1 Tailscale pairing and cloud account remain separate.
 1. Main 读取 `GET /v1/application-services`。逐项检查目标终端、协议与版本、来源、资源和修订后，按应用实例聚合。图标只经 Cloud Auth 的 `GET /v1/application-brand/{appId}` 获取，省略凭据、拒绝重定向、限制图片类型和大小。页面不能指定取图或取票地址。
 2. `cloud-services:status`、`:brand`、`:refresh`、`:change` 只对经过本地身份校验的应用主窗口开放。`:changed` 仅提示重新读取。打开页面只读取状态。首次启用和允许 Mira 使用是两项选择。加密的账号记录仅增加已启用服务的绑定摘要及智能体选择，摘要覆盖本地账号、云账号、设备、应用、服务、资源、授权与声明修订、端点、协议版本和范围。
 3. 启用或恢复有效选择后，Main 按绑定合并并发，最多同时发现两项服务。使用目录的 `appId` 和 `serviceId` 请求 `POST /v1/application-services/{appId}/{serviceId}/credential`，正文只有 `resource` 和 `expectedRevision`。Main 比对签发响应与当前绑定。资源服务负责验签和业务权限检查。
-4. 受管子进程只收到单次发现所需的地址、短票、关联标识和有效期。Pi MCP 使用 `2026-07-28`，依次执行 `server/discover` 与 `tools/list`。发现结束关闭客户端，工具定义仅在进程内保存。返回页面的只有状态和工具名。此阶段不注册为模型可调用工具，不执行 `tools/call`。
+4. 受管子进程在同一私有通道收到地址、实例短票、绑定、显示名、授权范围、有效期和智能体开关。Pi MCP 使用 `2026-07-28`，依次执行 `server/discover` 与 `tools/list`。发现结束关闭客户端。短票与工具定义只在有效任务的进程内存中使用。发现结果只向页面返回状态与工具名。
 5. 目录最多缓存五分钟，显式刷新和回到前台时检查，已启用服务到期后复核。工具有效期还受短票和会话到期限制。停用、切号、断开私有通道、会话失效或授权变化时撤下旧工具，迟到结果无效。目录暂不可用时保留展示并暂停使用，确认撤权或修订冲突则清除相关选择。纯图标变化保留选择。
+
+6. `permission` 只变更当前任务的智能体开关。关闭后重开会换用新的授权标识。仅本机主对话向 Pi Durable 提供延迟工具。通过原审批后，调用前和模型接收结果前各执行一次 `check`。Main 刷新目录并确认原任务、属主、授权和有效期后按请求 ID 返回 `confirmed`。Backend 用原实例的 Pi MCP 连接参数复核工具定义。仅业务调用可以发起一次 `tools/call`。没有明确回执时沿用 Durable 的结果待核对状态。
+7. 原始结果只在当前调用的短时内存中等待交付。模型只收到一次获准的内容，回答通过本机登录校验的 `GET /agent/runs/:runId/local-answer` 读取，响应禁止缓存。远端不能通过同账号审批或读取回答。详见 [UChat](../uchat.md)。
 
 目录样本、替换和撤权场景见 `electron/cloud-services.test.cjs`。实际 Pi 协议次序、版本拒绝、工具隔离与清理见 `server/src/mcp/cloud-services.test.ts`。
 

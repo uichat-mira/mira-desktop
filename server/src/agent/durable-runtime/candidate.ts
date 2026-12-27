@@ -1,3 +1,5 @@
+import { prepareCloudTurn } from "./cloud-turn";
+import { cloudModels } from "./cloud-models";
 import { restrictMemoryTools } from "./memory-authority";
 import type { AgentEffort, ModelEffort } from "@ui-chat-mira/core/agent-effort";
 import type { Models } from "pi-ai-durable";
@@ -109,6 +111,7 @@ export async function openPreparedDurableMain(
   // workspace or PATH changes are visible without a separate cache service.
   const devRuntime = createTerminalDevRuntimeFacts();
   state.mainModelHint = binding.sourceModel.id;
+  if (options.approval && !source) prepareCloudTurn(state);
   const registry = createRegistry();
   const {contextWindow, maxTokens} = binding.sourceModel;
   // Keep Pi defaults when they fit. On small windows leave room for a retained tail
@@ -121,7 +124,7 @@ export async function openPreparedDurableMain(
   const session = await openDurableCandidate({
     storageRoot: options.storageRoot,
     owner: { userId: input.userId, runId: input.runId },
-    model: binding.model, models: memoryModels(state, scheduledModels(state, binding.models, binding.resolveCurrent)), registry,
+    model: binding.model, models: memoryModels(state, cloudModels(state, scheduledModels(state, binding.models, binding.resolveCurrent))), registry,
     settings: { toolExecution: "sequential", compaction: { enabled: options.autoCompaction ?? true,
       ...(contextWindow > 0 ? {reserveTokens, keepRecentTokens, backgroundTokens} : {}),
     } },

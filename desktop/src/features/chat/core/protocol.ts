@@ -660,12 +660,17 @@ export class DesktopChatRunDriver implements ChatRunDriver {
         }
         const reply=await fetch(base+"/agent/runs/"+encodeURIComponent(runId!),{headers,signal:context.signal});
         if(!reply.ok)throw Error("Durable approval status unavailable");
-        const result=await reply.json() as {data?:{id?:string;threadId?:string;status?:string;pendingApproval?:{id?:string;toolId?:string}}};
+        const result=await reply.json() as {data?:{id?:string;threadId?:string;status?:string;pendingApproval?:{id?:string;toolId?:string;reason?:string;input?:Record<string,unknown>}}};
         const run=result.data;
         if(!run||run.id!==runId||run.threadId!==owner.threadId)throw Error("Durable approval owner mismatch");
         if(run.status==="waiting_approval"&&run.pendingApproval?.id){
+          const { id, toolId, reason, input } = run.pendingApproval;
+          const cloud = toolId?.startsWith("mcp:mira-id-");
+          const detail = cloud && reason
+            ? reason + (input && Object.keys(input).length ? "\n" + JSON.stringify(input) : "")
+            : "The tool requires your approval.";
           await onEvent({type:"message:metadata",metadata:{agent:{runtime:"durable",runId,status:"waiting_approval",
-            pendingApproval:{id:run.pendingApproval.id,toolId:run.pendingApproval.toolId,reason:"The tool requires your approval."}}}});
+            pendingApproval:{id,toolId,reason:detail}}}});
         }else lastApprovalState="";
       };
       try{

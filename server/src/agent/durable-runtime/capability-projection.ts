@@ -1,3 +1,4 @@
+import { cloudTurn } from "./cloud-turn";
 import { memoryToolAllowed, isMemoryTool } from "./memory-authority";
 import { MEMORY_TOOL, SESSION_SEARCH } from "@/tools/native/memory.tool";
 import { PROPOSE_SCHEDULE } from "@/tools/native/schedule-proposal.tool";
@@ -82,13 +83,14 @@ export async function prepareDurableContext(state: DurableHostContext): Promise<
   const messaging = availableTargets(state.userId, state.channelAccess).length > 0;
   const history = feishuHistoryAvailable(state.userId, state.threadId, state.channelAccess);
   // Admission has already checked readiness and the selected edit facade.
+  const cloud = [...(cloudTurn(state)?.tools.values() ?? [])].map(tool => tool.definition);
   return { toolExposure: projectAdmittedDefinitions(exposure.exposedDefinitions.filter(
     d => isMemoryTool(d.id) ? memoryToolAllowed(state)
       : d.id === PROPOSE_SCHEDULE ? !state.channelAccess && !state.scheduleSource && !!proposalAuthor(state)
       : d.id === "channel_history" ? history
       : channelTool(d.id) ? messaging
       : d.id !== "generate_image" || allowsImages(state.threadId, state.userId)
-  ), listToolDefinitions()) };
+  ).concat(cloud), listToolDefinitions()) };
 }
 
 /** Describe only the governed scope. Partial groups cannot advertise the
@@ -112,7 +114,9 @@ export function createDurableCapabilitySections(
 ) {
   const shell = getHarnessEnvironmentSnapshot().terminal.shellProfile;
   const devRuntime = options.devRuntime ?? createTerminalDevRuntimeFacts();
-  const definitions = listToolDefinitions();
+  const definitions = listToolDefinitions().concat(
+    [...(cloudTurn(state)?.tools.values() ?? [])].map(tool => tool.definition),
+  );
   const profiles = resolveHarnessCapabilityProfiles(definitions);
   const requested = resolveRequestedToolGroupHints(definitions, state.requestedToolGroupIds);
   const budget = directoryBudget(options.contextWindow);

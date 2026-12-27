@@ -54,6 +54,11 @@ export function UChatAgentMessageStatus({
     return null;
   }
 
+  const approval = metadata.pendingApproval;
+  const cloud = approval?.toolId?.startsWith("mcp:mira-id-");
+  // A restored history row has only a placeholder until the local Run
+  // endpoint returns the operation and recipient for this exact approval.
+  const awaitingDetails = cloud && (!approval?.reason || approval.reason === "The tool requires your approval.");
   const currentPendingAction =
     pendingAction && pendingAction.runId === metadata.runId
       ? pendingAction.action
@@ -122,7 +127,7 @@ export function UChatAgentMessageStatus({
               ? t("chat.thread.agent.failedTitle")
               : t("chat.thread.agent.waitingApprovalTitle")}
         </div>
-        <div className={`mt-1 break-words text-xs ${tone.detailClassName}`}>
+        <div className={`mt-1 whitespace-pre-wrap break-words text-xs ${tone.detailClassName}`}>
           {metadata.status === "blocked"
             ? metadata.blockedReason ??
               metadata.errorMessage ??
@@ -139,7 +144,7 @@ export function UChatAgentMessageStatus({
               variant="primary"
               size="sm"
               className="min-w-[4.5rem] justify-center"
-              disabled={currentPendingAction !== null}
+              disabled={currentPendingAction !== null || awaitingDetails}
               onClick={() => {
                 void runAction("approve", metadata.runId as string);
               }}
